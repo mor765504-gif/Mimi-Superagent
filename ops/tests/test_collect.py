@@ -21,6 +21,23 @@ class ParseShowTests(unittest.TestCase):
         self.assertEqual((state.active_state, state.result, state.exit_status), ('active', 'success', 0))
         self.assertEqual(state.last_trigger, datetime.fromtimestamp(1757807097, tz=timezone.utc))
 
+    def test_formatted_utc_timestamp_as_printed_by_systemd_255(self):
+        state = collect.unit_state_from(collect.parse_show('ActiveState=active\nLastTriggerUSec=Mon 2026-09-14 07:57:37 UTC'), {})
+        self.assertEqual(state.last_trigger, datetime(2026, 9, 14, 7, 57, 37, tzinfo=timezone.utc))
+
+    def test_systemctl_is_called_with_utc_timezone(self):
+        calls = []
+
+        def fake_run(args, **kwargs):
+            calls.append((args, kwargs))
+
+            class R:
+                stdout = 'ActiveState=active\nLastTriggerUSec=Mon 2026-09-14 07:57:37 UTC\n'
+            return R()
+        props = collect._systemctl_show('x.timer', run=fake_run)
+        self.assertEqual(props['LastTriggerUSec'], 'Mon 2026-09-14 07:57:37 UTC')
+        self.assertEqual(calls[0][1]['env']['TZ'], 'UTC')
+
     def test_never_triggered(self):
         for raw in ('LastTriggerUSec=n/a', 'LastTriggerUSec=', 'LastTriggerUSec=0'):
             self.assertIsNone(collect.unit_state_from(collect.parse_show('ActiveState=active\n' + raw), {}).last_trigger, raw)

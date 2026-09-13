@@ -37,10 +37,16 @@ def parse_show(text: str) -> dict:
 
 
 def _trigger(value: Optional[str]) -> Optional[datetime]:
-    if not value or value in ('n/a', '0') or not value.startswith('@'):
+    """systemd prints '@<unix>' or, on 255 even with --timestamp=unix, 'Mon 2026-09-14 07:57:37 UTC' (we force TZ=UTC)."""
+    if not value or value in ('n/a', '0'):
         return None
-    seconds = int(value[1:].split('.')[0])
-    return datetime.fromtimestamp(seconds, tz=timezone.utc) if seconds > 0 else None
+    if value.startswith('@'):
+        seconds = int(value[1:].split('.')[0])
+        return datetime.fromtimestamp(seconds, tz=timezone.utc) if seconds > 0 else None
+    parts = value.split()
+    if len(parts) == 4 and parts[3] == 'UTC':
+        return datetime.strptime(f'{parts[1]} {parts[2]}', '%Y-%m-%d %H:%M:%S').replace(tzinfo=timezone.utc)
+    return None
 
 
 def unit_state_from(timer_or_unit: dict, service: dict) -> UnitState:
@@ -58,10 +64,11 @@ class System:
     usage: Callable[[], Tuple[float, float]]
 
 
-def _systemctl_show(unit: str) -> dict:
-    result = subprocess.run(['systemctl', 'show', unit, '--timestamp=unix', '--no-pager',
-                             '-p', 'ActiveState,Result,ExecMainStatus,LastTriggerUSec'],
-                            capture_output=True, text=True, timeout=15, check=False)
+def _systemctl_show(unit: str, run=subprocess.run) -> dict:
+    result = run(['systemctl', 'show', unit, '--timestamp=unix', '--no-pager',
+                  '-p', 'ActiveState,Result,ExecMainStatus,LastTriggerUSec'],
+                 capture_output=True, text=True, timeout=15, check=False,
+                 env={'TZ': 'UTC', 'LC_ALL': 'C', 'PATH': '/usr/bin:/bin'})
     return parse_show(result.stdout)
 
 
