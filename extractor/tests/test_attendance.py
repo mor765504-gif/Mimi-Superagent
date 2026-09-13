@@ -145,6 +145,15 @@ class ConsensusTests(unittest.TestCase):
         self.assertEqual((t19.attendance_code, t19.status), ('TKWV2', 'verified'))
         self.assertFalse(more)
 
+    def test_hesitant_read_outvoted_by_two_confident_identical_reads(self):
+        rows = [('Tutorial', 'Thursday, 17 Sep', '03', '2:00PM', '87B7R')]
+        hesitant = validate(vision_payload(rows, confidence=0.95), week_hint=8, course='MGM3782')
+        sure = validate(vision_payload(rows), week_hint=8, course='MGM3782')
+        merged, _ = merge_consensus([hesitant, sure])
+        self.assertEqual(merged.candidates[0].status, 'ambiguous')  # only one confident read
+        merged, _ = merge_consensus([hesitant, sure, sure])
+        self.assertEqual((merged.candidates[0].attendance_code, merged.candidates[0].status), ('87B7R', 'verified'))
+
     def test_read_that_skips_the_table_forces_tiebreak(self):
         empty = validate({'is_attendance_table': False, 'rows': [], 'notes': ''}, week_hint=4, course='MKW1120')
         merged, more = merge_consensus([empty, self.read(self.ROWS)])

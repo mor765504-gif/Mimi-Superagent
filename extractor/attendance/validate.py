@@ -273,8 +273,15 @@ def merge_consensus(reads: List[Validation], min_agree: int = 2) -> tuple:
             status = 'ambiguous'
             notes.append('no_read_consensus:' + ','.join(f'{k}x{v}' for k, v in sorted(counts.items())))
             needs_more = True
-        elif any(c.status != 'verified' for c in agreeing):
+        elif any('?' in c.attendance_code for c in agreeing):
             status = 'ambiguous'
+        else:
+            # A hesitant read (e.g. confidence 0.95) does not veto when at least
+            # `min_agree` other reads are individually confident and identical.
+            confident = [c for c in agreeing if c.status == 'verified']
+            status = 'verified' if len(confident) >= min_agree else 'ambiguous'
+            if status == 'verified' and len(confident) < len(agreeing):
+                notes.append('hesitant_read_outvoted')
         notes.append(f'consensus_{votes}_of_{len(valid)}')
         merged.append(Candidate(best.course_code, best.week, best.activity_type, best.tutorial_group, best.tutorial_group_raw,
                                 best.class_date, best.class_time, code, min(c.confidence for c in agreeing), status, notes,
