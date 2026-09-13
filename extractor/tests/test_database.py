@@ -18,7 +18,7 @@ from fixtures_builder import MGW3681_ORDER, build_docx, tiny_png  # noqa: E402
 from test_attendance import MGW_WEEK7_ROWS, vision_payload  # noqa: E402
 
 URL = os.environ.get('ATTENDANCE_TEST_DATABASE_URL')
-MIGRATION = Path(__file__).resolve().parents[2] / 'migrations' / '012_attendance_codes.sql'
+MIGRATIONS = sorted((Path(__file__).resolve().parents[2] / 'migrations').glob('*.sql'))
 
 
 class FakeVision:
@@ -41,7 +41,8 @@ class PipelineDatabaseTests(unittest.TestCase):
         self.conn = psycopg.connect(URL, row_factory=dict_row, autocommit=True)
         self.conn.execute(f'CREATE SCHEMA {self.schema}')
         self.conn.execute(f'SET search_path TO {self.schema}')
-        self.conn.execute(MIGRATION.read_text())
+        for migration in MIGRATIONS:
+            self.conn.execute(migration.read_text())
 
     def tearDown(self):
         self.conn.execute(f'DROP SCHEMA {self.schema} CASCADE')
@@ -162,6 +163,25 @@ class PipelineDatabaseTests(unittest.TestCase):
         self.conn.execute("""UPDATE attendance_notifications SET payload = payload || jsonb_build_object('resolved_at', now())
                              WHERE dedupe_key LIKE 'moodle_login_required:%%' AND NOT (payload ? 'resolved_at')""".replace('%%', '%'))
         self.assertIsNone(get_my_attendance_codes(self.conn, 8)['moodle_login_alert'])
+
+    def test_my_attendance_codes_view_only_returns_my_verified_groups(self):
+        def code(course, group, value, status='verified', week=7):
+            self.conn.execute(
+                """INSERT INTO attendance_codes(teaching_period,course_code,week,activity_type,tutorial_group,class_date,attendance_code,
+                     confidence,status,source_kind,raw_extraction_json)
+                   VALUES('S2 2026',%s,%s,'Tutorial',%s,'2026-09-10',%s,1,%s,'moodle_image','{}')""",
+                (course, week, group, value, status))
+        code('MKW1120', '10', '77REK')
+        code('MKW1120', '12', 'Z3M2F')
+        code('MKW1120', '20', 'YZ2M2')
+        code('MGM3782', '3', 'UZ4Z4')
+        code('MGM3782', '4', 'AAAAA')
+        code('BTW3201', '5', 'BBBBB', status='ambiguous')
+        rows = self.conn.execute('SELECT course_code, tutorial_group, attendance_code FROM my_attendance_codes WHERE week=7 ORDER BY course_code').fetchall()
+        self.assertEqual([(r['course_code'], r['tutorial_group'], r['attendance_code']) for r in rows],
+                         [('MGM3782', '3', 'UZ4Z4'), ('MKW1120', '10', '77REK')])
+        comment = self.conn.execute("SELECT obj_description('attendance_codes'::regclass) AS c").fetchone()['c']
+        self.assertIn('my_attendance_codes', comment)
 
 
 if __name__ == '__main__':

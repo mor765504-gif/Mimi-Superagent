@@ -7,7 +7,7 @@ import os
 import sys
 from pathlib import Path
 
-MIGRATION = Path(__file__).resolve().parents[2] / 'migrations' / '012_attendance_codes.sql'
+MIGRATIONS = sorted((Path(__file__).resolve().parents[2] / 'migrations').glob('*.sql'))
 
 
 def connect():
@@ -41,8 +41,9 @@ def main(argv=None):
 
     with connect() as conn:
         if args.command == 'migrate':
-            conn.execute(MIGRATION.read_text())
-            print('migrated', MIGRATION.name)
+            for migration in MIGRATIONS:  # every file is idempotent
+                conn.execute(migration.read_text())
+                print('migrated', migration.name)
         elif args.command == 'run':
             from .pipeline import run_once
             from .vision import make_vision_client

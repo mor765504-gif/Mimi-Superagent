@@ -59,8 +59,19 @@ def openapi_document():
     doc = original_openapi()
     doc['paths']['/v1/attendance'] = {'get': {
         'operationId': 'getMyAttendanceCodes',
-        'summary': "Get the student's verified attendance codes for a teaching week (deterministic lookup, no model).",
-        'parameters': [{'name': 'week', 'in': 'query', 'required': False, 'schema': {'type': 'integer', 'minimum': 1, 'maximum': 20}}],
+        'summary': "The student's OWN attendance code (签到码) per course for a week. Call this first for any attendance-code question.",
+        'description': (
+            "Source of truth for attendance codes / 签到码 / attendance code questions. Call this FIRST; do not search Gmail "
+            "and do not read the raw attendance_codes table (it holds every tutorial group of each unit, not the student's). "
+            "Each course item is already filtered to the student's own class (student_class_map: MGW3681 T3, BTW3201 T5, "
+            "MGM3782 T3, MKW1120 T10). When state == 'code_verified', attendance_code is the ONE code to give the student, "
+            "with detail.class_date/class_time. Other states: not_published (not released yet), candidate_found (being "
+            "extracted, check again in a few minutes), resource_unreadable / extraction_ambiguous (say so, do not guess), "
+            "group_unknown (class mapping missing). Never give another tutorial group's code as the student's. "
+            "moodle_login_alert non-null means the Moodle login expired: relay its message so the student can log in. "
+            "Omit week for the current teaching week. Deterministic database lookup, zero model calls."),
+        'parameters': [{'name': 'week', 'in': 'query', 'required': False, 'description': 'Teaching week 1-12; omit for the current week.',
+                        'schema': {'type': 'integer', 'minimum': 1, 'maximum': 20}}],
         'security': [{'bearerAuth': []}],
         'responses': {'200': {'description': 'Per-course state and code'}, '401': {'description': 'Unauthorized'}},
     }}
