@@ -4,6 +4,7 @@ import process from "node:process";
 import { chromium } from "playwright";
 import pg from "pg";
 import { assignmentLinks, assignmentPageTitle, resolveAssignmentTitle } from "./assignment_titles.mjs";
+import { captureAttendance } from "./attendance_capture.mjs";
 
 const { Pool } = pg;
 const url = process.env.MOODLE_URL || "https://learning.monash.edu/my/courses.php";
@@ -144,7 +145,16 @@ async function scrape(page) {
       await detail.close();
     }
   }
-  return saveSnapshot(courses, assignments);
+  const counts = await saveSnapshot(courses, assignments);
+  if (process.env.ATTENDANCE_CAPTURE_ENABLED !== "false") {
+    try {
+      counts.attendance = await captureAttendance(page.context(), pool, courses);
+    } catch (error) {
+      console.error("attendance_capture_failed", error.message);
+      counts.attendance = { error: String(error.message).slice(0, 300) };
+    }
+  }
+  return counts;
 }
 
 await health("starting");

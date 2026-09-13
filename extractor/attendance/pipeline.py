@@ -1,0 +1,276 @@
+"""Host-side attendance extraction run (oneshot, systemd timer).
+
+1. linked documents -> DOCX -> Week heading <-> image assets
+2. pending assets -> text parser / vision -> validation -> attendance_codes
+3. retry assets whose batch misses the student's expected row
+4. notification outbox (current week only, deduplicated)
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+from datetime import datetime, timezone
+from typing import List, Optional
+
+from .docx_map import DocxError, map_docx
+from .documents import DocumentUnreadable, fetch_docx
+from .query import get_my_attendance_codes
+from .text_parser import parse_post_text
+from .validate import TeachingWeek, Validation, decide_code_write, validate_extraction
+from .vision import VisionFailure
+
+MAX_VISION_ATTEMPTS = 3  # lifetime per asset version (initial + retries across runs)
+
+
+def _sha(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def load_calendar(conn, period) -> List[TeachingWeek]:
+    return [TeachingWeek(r['week'], r['starts_on'], r['ends_on'], r['source'])
+            for r in conn.execute('SELECT * FROM teaching_weeks WHERE teaching_period=%s ORDER BY week', (period,)).fetchall()]
+
+
+def period_year(period: str) -> int:
+    return int(period.split()[-1])
+
+
+# ---------------------------------------------------------------- documents
+def process_linked_documents(conn, period: str, fetcher=fetch_docx, recheck_minutes: int = None) -> dict:
+    if recheck_minutes is None:
+        recheck_minutes = int(os.environ.get('ATTENDANCE_DOC_RECHECK_MINUTES', '30'))
+    stats = {'documents': 0, 'unreadable': 0, 'new_images': 0}
+    docs = conn.execute(
+        '''SELECT DISTINCT ON (source_url) id, post_id, course_code, source_url FROM attendance_assets
+           WHERE teaching_period=%s AND source_kind='linked_document' ORDER BY source_url, id DESC''', (period,)).fetchall()
+    for doc in docs:
+        stats['documents'] += 1
+        recent = conn.execute(
+            '''SELECT 1 FROM attendance_document_checks WHERE document_url=%s AND status='fetched'
+               AND checked_at > now() - make_interval(mins => %s) LIMIT 1''', (doc['source_url'], recheck_minutes)).fetchone()
+        if recent:
+            stats['skipped_recent'] = stats.get('skipped_recent', 0) + 1
+            continue
+        try:
+            data = fetcher(doc['source_url'])
+            mapped = map_docx(data)
+        except (DocumentUnreadable, DocxError) as exc:
+            stats['unreadable'] += 1
+            with conn.transaction():
+                conn.execute('''INSERT INTO attendance_document_checks(teaching_period,course_code,document_url,status,error)
+                                VALUES(%s,%s,%s,'unreadable',%s)''', (period, doc['course_code'], doc['source_url'], str(exc)[:300]))
+            continue
+        sha = _sha(data)
+        with conn.transaction():
+            conn.execute('''INSERT INTO attendance_document_checks(teaching_period,course_code,document_url,status,sha256,weeks_found)
+                            VALUES(%s,%s,%s,'fetched',%s,%s)''',
+                         (period, doc['course_code'], doc['source_url'], sha, sorted(set(mapped.headings))))
+            conn.execute("UPDATE attendance_assets SET extraction_status='container', last_seen_at=now() WHERE id=%s", (doc['id'],))
+            for img in mapped.images:
+                if img.week is None:
+                    continue  # images before any Week heading (logos etc.)
+                # Locator is document structure (week + ordinal under heading),
+                # never the media filename.
+                locator = f'week:{img.week}:n:{img.ordinal_in_week}'
+                row = conn.execute(
+                    '''INSERT INTO attendance_assets(post_id,parent_asset_id,teaching_period,course_code,source_kind,source_url,locator,
+                         week_hint,week_hint_source,heading_text,doc_position,mime,bytes,sha256,byte_length,fetch_status)
+                       VALUES(%s,%s,%s,%s,'docx_image',%s,%s,%s,'docx_heading',%s,%s,%s,%s,%s,%s,'fetched')
+                       ON CONFLICT(source_url,locator,sha256) DO UPDATE SET last_seen_at=now(), doc_position=EXCLUDED.doc_position
+                       RETURNING id,(xmax=0) AS inserted''',
+                    (doc['post_id'], doc['id'], period, doc['course_code'], doc['source_url'], locator, img.week,
+                     img.heading, img.position, img.mime, img.bytes, _sha(img.bytes), len(img.bytes))).fetchone()
+                if row['inserted']:
+                    stats['new_images'] += 1
+                    conn.execute('''UPDATE attendance_assets SET extraction_status='superseded'
+                                    WHERE source_url=%s AND locator=%s AND id<>%s AND extraction_status<>'superseded' ''',
+                                 (doc['source_url'], locator, row['id']))
+    return stats
+
+
+# ------------------------------------------------------------------ assets
+def _record_run(conn, asset_id, attempt, outcome, meta=None, raw=None, notes=None):
+    conn.execute('''INSERT INTO attendance_extraction_runs(asset_id,attempt,model,response_id,outcome,usage,raw_output,notes)
+                    VALUES(%s,%s,%s,%s,%s,%s,%s,%s)''',
+                 (asset_id, attempt, (meta or {}).get('model'), (meta or {}).get('response_id'), outcome,
+                  json.dumps((meta or {}).get('usage')), json.dumps(raw) if raw is not None else None, json.dumps(notes or [])))
+
+
+def _asset_context(asset) -> dict:
+    return {'course_code': asset['course_code'], 'week_from_post_or_heading': asset['week_hint'],
+            'document_heading': asset.get('heading_text'), 'post_title': asset.get('post_title')}
+
+
+def write_candidates(conn, asset, validation: Validation, payload) -> dict:
+    counts = {'verified': 0, 'ambiguous': 0, 'kept': 0, 'changed': 0}
+    for cand in validation.candidates:
+        existing = conn.execute(
+            '''SELECT c.*, a.extraction_status AS asset_status FROM attendance_codes c LEFT JOIN attendance_assets a ON a.id=c.source_asset_id
+               WHERE c.teaching_period=%s AND c.course_code=%s AND c.week=%s AND c.activity_type=%s AND c.tutorial_group=%s FOR UPDATE OF c''',
+            (asset['teaching_period'], cand.course_code, cand.week, cand.activity_type, cand.tutorial_group)).fetchone()
+        live = bool(existing) and existing['source_asset_id'] != asset['id'] and existing.get('asset_status') not in (None, 'superseded')
+        action, previous = decide_code_write(existing, cand, existing_asset_live=live)
+        if action == 'keep':
+            counts['kept'] += 1
+            continue
+        if action == 'touch' and existing['source_asset_sha256'] == asset['sha256']:
+            continue  # same announcement seen again: no duplicate, no churn (test I)
+        params = (asset['teaching_period'], cand.course_code, cand.week, cand.activity_type, cand.tutorial_group, cand.tutorial_group_raw,
+                  cand.class_date, cand.class_time, cand.attendance_code, round(cand.confidence, 3), cand.status, asset['source_kind'],
+                  asset.get('post_url'), asset['source_url'], asset['id'], asset['sha256'], asset.get('source_modified_at'),
+                  json.dumps({'row': cand.raw, 'payload_notes': payload.get('notes') if isinstance(payload, dict) else None}),
+                  json.dumps(validation.notes + cand.notes), previous)
+        conn.execute(
+            '''INSERT INTO attendance_codes(teaching_period,course_code,week,activity_type,tutorial_group,tutorial_group_raw,class_date,class_time,
+                 attendance_code,confidence,status,source_kind,source_post_url,source_asset_url,source_asset_id,source_asset_sha256,
+                 source_modified_at,raw_extraction_json,validation_notes,previous_code)
+               VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
+               ON CONFLICT(teaching_period,course_code,week,activity_type,tutorial_group) DO UPDATE SET
+                 tutorial_group_raw=EXCLUDED.tutorial_group_raw,class_date=EXCLUDED.class_date,class_time=EXCLUDED.class_time,
+                 attendance_code=EXCLUDED.attendance_code,confidence=EXCLUDED.confidence,status=EXCLUDED.status,source_kind=EXCLUDED.source_kind,
+                 source_post_url=EXCLUDED.source_post_url,source_asset_url=EXCLUDED.source_asset_url,source_asset_id=EXCLUDED.source_asset_id,
+                 source_asset_sha256=EXCLUDED.source_asset_sha256,source_modified_at=EXCLUDED.source_modified_at,extracted_at=now(),
+                 raw_extraction_json=EXCLUDED.raw_extraction_json,validation_notes=EXCLUDED.validation_notes,previous_code=EXCLUDED.previous_code,
+                 updated_at=now()''', params)
+        counts[cand.status] += 1
+        if previous and existing and previous == existing['attendance_code'] and previous != cand.attendance_code:
+            counts['changed'] += 1
+    return counts
+
+
+def extract_asset(conn, asset, vision, calendar, period, force_retry=False) -> str:
+    """Process one asset; returns the new extraction_status."""
+    year = period_year(period)
+    kwargs = dict(course_code=asset['course_code'], week_hint=asset['week_hint'], week_hint_source=asset.get('week_hint_source'),
+                  period_year=year, calendar=calendar)
+    if asset['source_kind'] == 'moodle_text':
+        body = json.loads(bytes(asset['bytes']).decode())
+        payload = parse_post_text(body.get('text', ''), body.get('tables', []))
+        validation = validate_extraction(payload, **kwargs)
+        attempt = asset['attempts'] + 1
+        _record_run(conn, asset['id'], attempt, 'text_parser', {'model': None}, payload, validation.notes)
+    else:
+        if vision is None:
+            return 'pending'
+        payload, validation = None, None
+        attempt = asset['attempts']
+        tries_left = 2 if not force_retry else 1
+        while tries_left and attempt < MAX_VISION_ATTEMPTS:
+            attempt += 1
+            tries_left -= 1
+            try:
+                payload, meta = vision.extract(bytes(asset['bytes']), asset['mime'], _asset_context(asset))
+            except VisionFailure as exc:
+                _record_run(conn, asset['id'], attempt, f'vision_failure:{exc}')
+                conn.execute('UPDATE attendance_assets SET attempts=%s, extraction_error=%s WHERE id=%s', (attempt, str(exc)[:300], asset['id']))
+                if exc.retryable and attempt < MAX_VISION_ATTEMPTS:
+                    return 'pending'
+                conn.execute("UPDATE attendance_assets SET extraction_status='failed' WHERE id=%s", (asset['id'],))
+                return 'failed'
+            validation = validate_extraction(payload, **kwargs)
+            _record_run(conn, asset['id'], attempt, 'structural_error' if validation.structural_error else 'ok', meta, payload,
+                        validation.notes + ([validation.structural_error] if validation.structural_error else []))
+            # Retry (same model) only for '?' or structurally invalid output.
+            if not validation.needs_retry:
+                break
+        conn.execute('UPDATE attendance_assets SET attempts=%s WHERE id=%s', (attempt, asset['id']))
+        if validation is None:
+            conn.execute("UPDATE attendance_assets SET extraction_status='failed', extraction_error='attempts_exhausted' WHERE id=%s", (asset['id'],))
+            return 'failed'
+
+    if validation.structural_error:
+        status, error = 'extraction_ambiguous', validation.structural_error
+    elif not validation.candidates:
+        status, error = 'not_attendance', None
+    else:
+        write_candidates(conn, asset, validation, payload)
+        status = 'extraction_ambiguous' if any(c.status != 'verified' for c in validation.candidates) else 'extracted'
+        error = None if status == 'extracted' else ';'.join(sorted({n for c in validation.candidates for n in c.notes}))[:300]
+    conn.execute('UPDATE attendance_assets SET extraction_status=%s, extraction_error=%s, extracted_at=now() WHERE id=%s',
+                 (status, error, asset['id']))
+    return status
+
+
+ASSET_SELECT = '''SELECT a.*, p.post_url, p.title AS post_title FROM attendance_assets a LEFT JOIN attendance_posts p ON p.id=a.post_id'''
+
+
+def process_pending_assets(conn, vision, period, limit=25) -> dict:
+    calendar = load_calendar(conn, period)
+    stats = {}
+    rows = conn.execute(ASSET_SELECT + ''' WHERE a.teaching_period=%s AND a.extraction_status='pending' AND a.fetch_status='fetched'
+                          AND a.source_kind IN ('moodle_text','moodle_image','docx_image')
+                        ORDER BY a.week_hint DESC NULLS FIRST, a.id LIMIT %s''', (period, limit)).fetchall()
+    for asset in rows:
+        with conn.transaction():
+            status = extract_asset(conn, asset, vision, calendar, period)
+        stats[status] = stats.get(status, 0) + 1
+    return stats
+
+
+def retry_missing_expected_rows(conn, vision, period) -> dict:
+    """Retry image assets once when the week's codes miss the student's group."""
+    if vision is None:
+        return {}
+    calendar = load_calendar(conn, period)
+    missing = conn.execute(
+        '''SELECT DISTINCT m.course_code, c.week FROM student_class_map m
+           JOIN attendance_codes c ON c.teaching_period=m.teaching_period AND c.course_code=m.course_code
+           WHERE m.teaching_period=%s AND NOT EXISTS (
+             SELECT 1 FROM attendance_codes x WHERE x.teaching_period=m.teaching_period AND x.course_code=m.course_code
+               AND x.week=c.week AND x.activity_type=m.activity_type AND x.tutorial_group=m.tutorial_group)''', (period,)).fetchall()
+    stats = {'retried': 0}
+    for item in missing:
+        assets = conn.execute(ASSET_SELECT + ''' WHERE a.teaching_period=%s AND a.course_code=%s AND a.week_hint=%s
+                                AND a.source_kind IN ('moodle_image','docx_image') AND a.extraction_status IN ('extracted','not_attendance')
+                                AND a.attempts < 2''', (period, item['course_code'], item['week'])).fetchall()
+        for asset in assets:
+            with conn.transaction():
+                extract_asset(conn, asset, vision, calendar, period, force_retry=True)
+            stats['retried'] += 1
+    return stats
+
+
+# ----------------------------------------------------------- notifications
+def emit_notifications(conn, period, now: Optional[datetime] = None) -> List[dict]:
+    result = get_my_attendance_codes(conn, None, period, now)
+    week = result.get('week')
+    created = []
+    if week is None:
+        return created
+    for course in result['courses']:
+        state = course['state']
+        if state == 'code_verified':
+            d = course['detail']
+            changed_from = conn.execute(
+                '''SELECT previous_code FROM attendance_codes WHERE teaching_period=%s AND course_code=%s AND week=%s
+                   AND tutorial_group=%s AND activity_type=%s''',
+                (period, course['course_code'], week, d['tutorial_group'], d['activity_type'])).fetchone()
+            previous = changed_from['previous_code'] if changed_from else None
+            kind = 'code_changed' if previous and previous != course['attendance_code'] else 'code_verified'
+            key = f"{kind}:{period}:{course['course_code']}:w{week}:{d['tutorial_group']}:{course['attendance_code']}"
+            message = f"{course['course_code']} Week {week} T{d['tutorial_group']} attendance code: {course['attendance_code']}" + \
+                (f" (changed from {previous})" if kind == 'code_changed' else '')
+        elif state in ('resource_unreadable', 'extraction_ambiguous'):
+            kind = 'action_required'
+            key = f"action:{period}:{course['course_code']}:w{week}:{state}:{'|'.join(course['reasons'])[:200]}"
+            message = f"{course['course_code']} Week {week}: {state} ({'; '.join(course['reasons'][:2])})"
+        else:
+            continue
+        row = conn.execute(
+            '''INSERT INTO attendance_notifications(dedupe_key,kind,teaching_period,course_code,week,message,payload)
+               VALUES(%s,%s,%s,%s,%s,%s,%s) ON CONFLICT(dedupe_key) DO NOTHING RETURNING id''',
+            (key, kind, period, course['course_code'], week, message, json.dumps(course, default=str))).fetchone()
+        if row:
+            created.append({'kind': kind, 'message': message})
+    return created
+
+
+def run_once(conn, vision, period='S2 2026', fetcher=fetch_docx, limit=25, now: Optional[datetime] = None) -> dict:
+    summary = {'at': datetime.now(timezone.utc).isoformat(), 'period': period}
+    summary['documents'] = process_linked_documents(conn, period, fetcher)
+    summary['assets'] = process_pending_assets(conn, vision, period, limit)
+    summary['missing_row_retries'] = retry_missing_expected_rows(conn, vision, period)
+    with conn.transaction():
+        summary['notifications'] = emit_notifications(conn, period, now)
+    return summary

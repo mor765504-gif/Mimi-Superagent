@@ -1,0 +1,76 @@
+# assisthub-attendance
+
+An attendance-code extraction sub-pipeline for AssistHub. It adds to the existing Moodle ingestion; it does not replace it.
+Moodle login, the 15-minute polling, Neon and the Secretary API are all reused.
+
+```
+assisthub-moodle (existing persistent Playwright session, every 15 min)
+  └─ attendance_capture.mjs     discover announcements → open the original Moodle post → text/tables/links + image bytes
+         │   (Gmail is not a source of truth)
+         ▼
+Neon: attendance_posts / attendance_assets (evidence, sha256, provenance)
+         ▼
+assisthub-attendance-extract.timer (host, every 5 min)
+  ├─ moodle_text   → text_parser (no model)
+  ├─ moodle_image  → vision (gpt-5.6-terra, same model on retry)
+  └─ linked_document → Google Doc export DOCX → word/document.xml document order
+                      "Week N" heading ↔ following image (never imageN.png) → vision
+         ▼
+validate.py (character uncertainty / week-date cross-check / structural validation) → attendance_codes
+         ▼
+get_my_attendance_codes(week)  ← GET /v1/attendance?week=N, /v1/secretary/brief.attendance
+         (deterministic lookup, model_calls = 0)
+```
+
+## Layout
+
+| Path | Contents |
+|---|---|
+| `moodle/` | Production collector (baseline commit a70bdc7) + `attendance_helpers.mjs` / `attendance_capture.mjs` |
+| `migrations/012_attendance_codes.sql` | Idempotent migration; seeds the S2 2026 teaching weeks and the student's classes |
+| `extractor/attendance/` | `docx_map` `documents` `vision` `transport` `validate` `text_parser` `pipeline` `query` |
+| `api/attendance_api.py` | Wraps the pinned API release and adds `/v1/attendance` |
+| `deploy/` | `deploy.sh`, systemd units |
+
+## Status semantics
+
+`not_published` · `candidate_found` · `resource_unreadable` · `extraction_ambiguous` · `group_unknown` · `code_verified`
+
+- An image that can't be downloaded or a DOCX without access → `resource_unreadable`, never "no code".
+- Vision output containing `?`, confidence below 0.99, or dates in the image that contradict the heading week → `ambiguous`; the code is not shown as your code.
+- No class mapping → returns every candidate group with `needs_group_mapping=true`; it never guesses.
+
+## Student classes (student_class_map)
+
+MGW3681 T3 · BTW3201 T5 · MGM3782 T3 · MKW1120 T10 (S2 2026)
+
+## Common commands
+
+```bash
+node --test moodle/                                   # discovery/image-filter tests
+cd extractor && python3 -m unittest discover -s tests # offline tests (DB tests are skipped)
+deploy/deploy.sh release && deploy/deploy.sh db-test  # PostgreSQL tests in a throwaway schema on the VPS
+deploy/deploy.sh all
+```
+
+On the VPS:
+
+```bash
+cd /opt/assisthub/attendance/current/extractor
+runuser -u assisthub -- /opt/assisthub/intelligence-eval/venv/bin/python \
+  /opt/assisthub/intelligence-production/current/deploy/run_with_env.py /etc/runcaihub/secrets/neon-app.env -- \
+  /opt/assisthub/intelligence-eval/venv/bin/python -m attendance query --week 8
+```
+
+## Rollback
+
+- Collector: copy `collector.mjs Dockerfile compose.yaml` back from `/opt/assisthub/moodle/backups/attendance-*/`, then `docker compose build && up -d`
+  (or set `ATTENDANCE_CAPTURE_ENABLED=false`).
+- API: delete `/etc/systemd/system/assisthub-api.service.d/zz-attendance.conf` → `daemon-reload` → `restart assisthub-api`.
+- Extraction: `systemctl disable --now assisthub-attendance-extract.timer`.
+- The tables are additive only and do not change any existing table.
+
+## Notifications
+
+`attendance_notifications` is a deduplicated outbox. It only records a new verified code for your class this week, a change to an already verified code, or a failure that needs your action.
+AssistHub currently has no outbound push channel (the WhatsApp collector is read-only), so notifications appear in the brief/API and no messages are sent.

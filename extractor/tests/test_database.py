@@ -1,0 +1,149 @@
+"""Pipeline tests against real PostgreSQL in a throwaway schema.
+
+Skipped unless ATTENDANCE_TEST_DATABASE_URL is set. Creates schema
+attendance_it_<random>, runs the migration there, and drops it afterwards.
+"""
+import hashlib
+import os
+import secrets
+import sys
+import unittest
+from datetime import datetime, timezone
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from fixtures_builder import MGW3681_ORDER, build_docx, tiny_png  # noqa: E402
+from test_attendance import MGW_WEEK7_ROWS, vision_payload  # noqa: E402
+
+URL = os.environ.get('ATTENDANCE_TEST_DATABASE_URL')
+MIGRATION = Path(__file__).resolve().parents[2] / 'migrations' / '012_attendance_codes.sql'
+
+
+class FakeVision:
+    def __init__(self, responses):
+        self.responses = responses  # sha256 -> payload (or callable)
+        self.calls = []
+
+    def extract(self, image, mime, context):
+        sha = hashlib.sha256(image).hexdigest()
+        self.calls.append(sha)
+        return self.responses[sha], {'model': 'fake-vision', 'response_id': f'r{len(self.calls)}', 'usage': {}}
+
+
+@unittest.skipUnless(URL, 'ATTENDANCE_TEST_DATABASE_URL not set')
+class PipelineDatabaseTests(unittest.TestCase):
+    def setUp(self):
+        import psycopg
+        from psycopg.rows import dict_row
+        self.schema = 'attendance_it_' + secrets.token_hex(4)
+        self.conn = psycopg.connect(URL, row_factory=dict_row, autocommit=True)
+        self.conn.execute(f'CREATE SCHEMA {self.schema}')
+        self.conn.execute(f'SET search_path TO {self.schema}')
+        self.conn.execute(MIGRATION.read_text())
+
+    def tearDown(self):
+        self.conn.execute(f'DROP SCHEMA {self.schema} CASCADE')
+        self.conn.close()
+
+    def post(self, course, post_id, title, week):
+        return self.conn.execute(
+            '''INSERT INTO attendance_posts(teaching_period,course_code,discussion_id,post_id,post_url,title,posted_at,body_text,week_hint,content_sha256)
+               VALUES('S2 2026',%s,%s,%s,%s,%s,%s,'Enclosed attendance code.',%s,%s) RETURNING id''',
+            (course, 'd' + post_id, post_id, f'https://learning.monash.edu/mod/forum/discuss.php?d=d{post_id}#p{post_id}', title,
+             datetime(2026, 9, 12, tzinfo=timezone.utc), week, 'h' + post_id)).fetchone()['id']
+
+    def image(self, post_id, course, png, week, locator='post:1/image.png', fetch='fetched'):
+        sha = hashlib.sha256(png).hexdigest() if png else ''
+        return self.conn.execute(
+            '''INSERT INTO attendance_assets(post_id,teaching_period,course_code,source_kind,source_url,locator,week_hint,week_hint_source,mime,bytes,sha256,fetch_status,extraction_status,fetch_error)
+               VALUES(%s,'S2 2026',%s,'moodle_image','https://learning.monash.edu/tokenpluginfile.php/<token>/1/mod_forum/post/1/image.png',%s,%s,'post_title','image/png',%s,%s,%s,%s,%s)
+               RETURNING id''',
+            (post_id, course, locator, week, png, sha, fetch, 'pending' if fetch == 'fetched' else 'resource_unreadable',
+             None if fetch == 'fetched' else 'image_fetch_failed:403')).fetchone()['id']
+
+    def codes(self, course):
+        return self.conn.execute('SELECT * FROM attendance_codes WHERE course_code=%s ORDER BY tutorial_group', (course,)).fetchall()
+
+    def test_I_repeated_announcement_no_duplicate_and_J_edit_reextracts(self):
+        from attendance.pipeline import run_once
+        from attendance.query import get_my_attendance_codes
+        png1 = tiny_png(81)
+        rows_v1 = [('Tutorial', 'Tuesday, 15 Sep', '03', '2:00PM', 'MGM3A'), ('Tutorial', 'Tuesday, 15 Sep', '04', '4:00PM', 'MGM4B')]
+        vision = FakeVision({hashlib.sha256(png1).hexdigest(): vision_payload(rows_v1)})
+        pid = self.post('MGM3782', '900', 'Week 8 International Students Attendance Codes', 8)
+        self.image(pid, 'MGM3782', png1, 8)
+        now = datetime(2026, 9, 14, 3, tzinfo=timezone.utc)
+        run_once(self.conn, vision, fetcher=lambda url: None, now=now)
+        run_once(self.conn, vision, fetcher=lambda url: None, now=now)
+        # the collector sees the same image again (ON CONFLICT path)
+        self.conn.execute('''INSERT INTO attendance_assets(post_id,teaching_period,course_code,source_kind,source_url,locator,week_hint,mime,bytes,sha256,fetch_status)
+                             SELECT post_id,teaching_period,course_code,source_kind,source_url,locator,week_hint,mime,bytes,sha256,fetch_status FROM attendance_assets WHERE post_id=%s
+                             ON CONFLICT(source_url,locator,sha256) DO UPDATE SET last_seen_at=now()''', (pid,))
+        run_once(self.conn, vision, fetcher=lambda url: None, now=now)
+        self.assertEqual(len(vision.calls), 1, 'same asset must be extracted exactly once')
+        self.assertEqual([(c['tutorial_group'], c['attendance_code']) for c in self.codes('MGM3782')], [('3', 'MGM3A'), ('4', 'MGM4B')])
+        result = get_my_attendance_codes(self.conn, 8, now=now)
+        mgm = next(c for c in result['courses'] if c['course_code'] == 'MGM3782')
+        self.assertEqual((mgm['state'], mgm['attendance_code']), ('code_verified', 'MGM3A'))
+        notes1 = self.conn.execute("SELECT count(*) AS n FROM attendance_notifications WHERE course_code='MGM3782'").fetchone()['n']
+
+        # J: lecturer replaces the image -> new sha -> re-extraction, old version superseded
+        png2 = tiny_png(82)
+        rows_v2 = [('Tutorial', 'Tuesday, 15 Sep', '03', '2:00PM', 'MGM3Z'), ('Tutorial', 'Tuesday, 15 Sep', '04', '4:00PM', 'MGM4B')]
+        vision.responses[hashlib.sha256(png2).hexdigest()] = vision_payload(rows_v2)
+        new_id = self.image(pid, 'MGM3782', png2, 8)
+        self.conn.execute("UPDATE attendance_assets SET extraction_status='superseded' WHERE post_id=%s AND id<>%s", (pid, new_id))
+        run_once(self.conn, vision, fetcher=lambda url: None, now=now)
+        self.assertEqual(len(vision.calls), 2)
+        mine = next(c for c in self.codes('MGM3782') if c['tutorial_group'] == '3')
+        self.assertEqual((mine['attendance_code'], mine['previous_code'], mine['source_asset_id']), ('MGM3Z', 'MGM3A', new_id))
+        self.assertEqual(len(self.codes('MGM3782')), 2)
+        kinds = [r['kind'] for r in self.conn.execute("SELECT kind FROM attendance_notifications WHERE course_code='MGM3782' ORDER BY id").fetchall()]
+        self.assertIn('code_changed', kinds)
+        self.assertEqual(len(kinds), notes1 + 1, 'polling again must not re-notify')
+
+    def test_MGW3681_docx_week7_by_position_end_to_end(self):
+        from attendance.pipeline import run_once
+        from attendance.query import get_my_attendance_codes
+        media = {name: tiny_png(week) for week, name in MGW3681_ORDER.items()}
+        docx = build_docx(MGW3681_ORDER, media_bytes=media)
+        pid = self.post('MGW3681', '700', 'Reminder on MGW3681 Attendance Codes', None)
+        self.conn.execute('''INSERT INTO attendance_assets(post_id,teaching_period,course_code,source_kind,source_url,locator,fetch_status)
+                             VALUES(%s,'S2 2026','MGW3681','linked_document','https://docs.google.com/document/d/1F__t9gNxBo_HLkO_ljfGnXxThXfZIYnS/edit','google_document:1F__',%s)''',
+                          (pid, 'fetched'))
+        week7_sha = hashlib.sha256(tiny_png(7)).hexdigest()
+        image7_sha = hashlib.sha256(media['image7.png']).hexdigest()  # belongs to Week 2
+        responses = {hashlib.sha256(tiny_png(w)).hexdigest(): {'is_attendance_table': True, 'notes': '', 'rows': []} for w in MGW3681_ORDER}
+        responses[week7_sha] = vision_payload(MGW_WEEK7_ROWS)
+        responses[image7_sha] = vision_payload([('Tutorial', 'Tuesday, 4 Aug', '03', '10:00AM', 'WRONG')])
+        vision = FakeVision(responses)
+        run_once(self.conn, vision, fetcher=lambda url: docx, limit=50)
+        asset = self.conn.execute("SELECT * FROM attendance_assets WHERE source_kind='docx_image' AND week_hint=7").fetchone()
+        self.assertEqual((asset['sha256'], asset['doc_position'], asset['locator']), (week7_sha, 6, 'week:7:n:0'))
+        result = get_my_attendance_codes(self.conn, 7, now=datetime(2026, 9, 8, tzinfo=timezone.utc))
+        mgw = next(c for c in result['courses'] if c['course_code'] == 'MGW3681')
+        self.assertEqual((mgw['state'], mgw['attendance_code']), ('code_verified', 'VXRJF'))
+        self.assertEqual(result['model_calls'], 0)
+        # Week 8 is not in the document yet -> not_published (doc was fetched)
+        w8 = next(c for c in get_my_attendance_codes(self.conn, 8)['courses'] if c['course_code'] == 'MGW3681')
+        self.assertEqual(w8['state'], 'not_published')
+        # the docx is fetched again unchanged -> no new assets, no new vision calls
+        calls = len(vision.calls)
+        run_once(self.conn, vision, fetcher=lambda url: docx, limit=50)
+        self.assertEqual(len(vision.calls), calls)
+
+    def test_H_unreadable_image_state(self):
+        from attendance.pipeline import run_once
+        from attendance.query import get_my_attendance_codes
+        pid = self.post('BTW3201', '800', 'WEEK 8 - ATTENDANCE CODE', 8)
+        self.image(pid, 'BTW3201', None, 8, fetch='unreadable')
+        run_once(self.conn, FakeVision({}), fetcher=lambda url: None)
+        btw = next(c for c in get_my_attendance_codes(self.conn, 8)['courses'] if c['course_code'] == 'BTW3201')
+        self.assertEqual(btw['state'], 'resource_unreadable')
+        self.assertIsNone(btw['attendance_code'])
+
+
+if __name__ == '__main__':
+    unittest.main()

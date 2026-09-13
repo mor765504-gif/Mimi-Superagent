@@ -1,0 +1,38 @@
+#!/usr/bin/env bash
+# Usage: deploy/deploy.sh {release|migrate|db-test|moodle|extractor|api|all}
+# Deploys the committed HEAD (never the dirty tree) to the AssistHub VPS.
+set -euo pipefail
+HOST=${ASSISTHUB_HOST:-root@23.27.96.23}
+PORT=${ASSISTHUB_SSH_PORT:-2222}
+SHA=$(git rev-parse --short=16 HEAD)
+REL=/opt/assisthub/attendance/releases/$SHA
+PY=/opt/assisthub/intelligence-eval/venv/bin/python
+S="ssh -p $PORT -o BatchMode=yes $HOST"
+
+release() {
+  git diff --quiet HEAD || { echo "working tree dirty; commit first" >&2; exit 1; }
+  git archive HEAD | $S "set -e; mkdir -p $REL; tar -x -C $REL; chown -R assisthub:assisthub /opt/assisthub/attendance; chmod -R go-w $REL; ln -sfn $REL /opt/assisthub/attendance/current.new; mv -T /opt/assisthub/attendance/current.new /opt/assisthub/attendance/current; echo release $SHA"
+}
+envrun() { # run as assisthub with secret env files, never printing them
+  $S "cd /opt/assisthub/attendance/current/extractor && runuser -u assisthub -- $PY /opt/assisthub/intelligence-production/current/deploy/run_with_env.py $1 -- ${*:2}"
+}
+migrate() { envrun /etc/runcaihub/secrets/neon-app.env $PY -m attendance migrate; }
+db_test() {
+  $S "cd /opt/assisthub/attendance/current/extractor && runuser -u assisthub -- $PY /opt/assisthub/intelligence-production/current/deploy/run_with_env.py /etc/runcaihub/secrets/neon-app.env -- /bin/sh -c 'ATTENDANCE_TEST_DATABASE_URL=\"\$DATABASE_URL\" $PY -m unittest discover -s tests -v'"
+}
+moodle() {
+  $S "set -e; cd /opt/assisthub/moodle; B=backups/attendance-\$(date -u +%Y%m%dT%H%M%SZ); mkdir -p \$B; cp collector.mjs Dockerfile compose.yaml \$B/;
+      for f in collector.mjs attendance_helpers.mjs attendance_capture.mjs Dockerfile compose.yaml; do cp /opt/assisthub/attendance/current/moodle/\$f .; done;
+      docker compose build && docker compose up -d && echo backup=\$B"
+}
+extractor() {
+  $S "set -e; cp /opt/assisthub/attendance/current/deploy/systemd/assisthub-attendance-extract.{service,timer} /etc/systemd/system/; systemctl daemon-reload; systemctl enable --now assisthub-attendance-extract.timer"
+}
+api() {
+  $S "set -e; cp /opt/assisthub/attendance/current/deploy/systemd/assisthub-api.service.d-zz-attendance.conf /etc/systemd/system/assisthub-api.service.d/zz-attendance.conf; systemctl daemon-reload; systemctl restart assisthub-api; sleep 3; systemctl is-active assisthub-api; curl -fsS http://127.0.0.1:8787/health"
+}
+case "${1:-}" in
+  release) release ;; migrate) migrate ;; db-test) db_test ;; moodle) moodle ;; extractor) extractor ;; api) api ;;
+  all) release; migrate; db_test; moodle; extractor; api ;;
+  *) echo "usage: $0 {release|migrate|db-test|moodle|extractor|api|all}" >&2; exit 2 ;;
+esac
