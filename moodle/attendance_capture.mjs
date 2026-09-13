@@ -119,19 +119,22 @@ async function upsertPost(client, meta, post) {
 
 // Insert an asset version; identical (url, locator, sha) is a no-op touch.
 // A new sha for the same (post, locator) supersedes older versions (test J).
-async function upsertAsset(client, asset) {
+// A resulting fetched+pending row wakes the extractor: pg_notify inside the
+// caller's transaction is delivered on COMMIT. The row is the durable queue;
+// the notification is only a hint.
+export async function upsertAsset(client, asset) {
   const inserted = await client.query(
     `INSERT INTO attendance_assets(post_id,teaching_period,course_code,source_kind,source_url,locator,week_hint,week_hint_source,
        mime,bytes,sha256,byte_length,fetch_status,fetch_error,extraction_status)
      VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)
      ON CONFLICT(source_url,locator,sha256) DO UPDATE SET last_seen_at=now(),week_hint=COALESCE(EXCLUDED.week_hint,attendance_assets.week_hint),
        extraction_status=CASE WHEN attendance_assets.extraction_status='resource_unreadable' AND EXCLUDED.fetch_status='fetched' THEN 'pending' ELSE attendance_assets.extraction_status END
-     RETURNING id, (xmax = 0) AS inserted`,
+     RETURNING id, (xmax = 0) AS inserted, fetch_status, extraction_status`,
     [asset.postId, asset.period, asset.courseCode, asset.kind, asset.url, asset.locator, asset.weekHint, asset.weekHintSource,
       asset.mime || null, asset.bytes || null, asset.sha || "", asset.bytes ? asset.bytes.length : null,
       asset.fetchStatus, asset.fetchError || null, asset.fetchStatus === "fetched" ? "pending" : "resource_unreadable"],
   );
-  const { id, inserted: isNew } = inserted.rows[0];
+  const { id, inserted: isNew, fetch_status: fetchStatus, extraction_status: extractionStatus } = inserted.rows[0];
   if (isNew && asset.sha) {
     await client.query(
       `UPDATE attendance_assets SET extraction_status='superseded'
@@ -139,7 +142,9 @@ async function upsertAsset(client, asset) {
       [asset.postId, asset.locator, id],
     );
   }
-  return { id, isNew };
+  const wakeRequested = fetchStatus === "fetched" && extractionStatus === "pending";
+  if (wakeRequested) await client.query("SELECT pg_notify('assisthub_attendance_ready', $1)", [String(id)]);
+  return { id, isNew, extractionStatus, wakeRequested };
 }
 
 async function captureDiscussion(page, pool, meta, discussion, stats) {

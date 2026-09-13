@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { captureAttendanceTargets, normalizeAttendanceTargets } from "./attendance_capture.mjs";
+import { captureAttendanceTargets, normalizeAttendanceTargets, upsertAsset } from "./attendance_capture.mjs";
 
 const FORUM = "https://learning.monash.edu/mod/forum/view.php?id=1";
 const target = (over = {}) => ({ courseCode: "MGW3681", period: "S2 2026", courseId: "44468", forumUrl: FORUM, forumTitle: "Announcements", ...over });
@@ -68,4 +68,57 @@ test("a failing forum is recorded and does not stop other targets", async () => 
   assert.equal(stats.forums, 1);
   assert.match(stats.errors[0], /^MGW3681:/);
   assert.deepEqual(page.visited, [other]);
+});
+
+// Fake pg client: the UPSERT returns the row state the database would.
+function fakeClient(row) {
+  const calls = [];
+  return {
+    calls,
+    query: async (sql, params) => {
+      calls.push({ sql, params });
+      if (/INSERT INTO attendance_assets/.test(sql)) return { rows: [row] };
+      return { rows: [] };
+    },
+  };
+}
+const notifies = (client) => client.calls.filter((c) => /pg_notify/.test(c.sql));
+const asset = (over = {}) => ({ postId: 1, period: "S2 2026", courseCode: "MGW3681", kind: "moodle_image", url: "u", locator: "post:1/a.png",
+  bytes: Buffer.from("x"), mime: "image/png", sha: "abc", fetchStatus: "fetched", ...over });
+
+test("T4: new fetched pending asset wakes the worker once, on the asset channel", async () => {
+  const client = fakeClient({ id: 42, inserted: true, fetch_status: "fetched", extraction_status: "pending" });
+  const r = await upsertAsset(client, asset());
+  assert.deepEqual(r, { id: 42, isNew: true, extractionStatus: "pending", wakeRequested: true });
+  assert.equal(notifies(client).length, 1);
+  assert.match(notifies(client)[0].sql, /pg_notify\('assisthub_attendance_ready', \$1\)/);
+  assert.deepEqual(notifies(client)[0].params, ["42"]);
+});
+
+test("T4: already extracted asset seen again does not wake", async () => {
+  const client = fakeClient({ id: 7, inserted: false, fetch_status: "fetched", extraction_status: "extracted" });
+  const r = await upsertAsset(client, asset());
+  assert.equal(r.wakeRequested, false);
+  assert.equal(notifies(client).length, 0);
+});
+
+test("T4: unreadable asset does not wake", async () => {
+  const client = fakeClient({ id: 8, inserted: true, fetch_status: "unreadable", extraction_status: "resource_unreadable" });
+  const r = await upsertAsset(client, asset({ bytes: null, sha: "", fetchStatus: "unreadable", fetchError: "image_not_loaded" }));
+  assert.equal(r.wakeRequested, false);
+  assert.equal(notifies(client).length, 0);
+});
+
+test("T4: resource_unreadable row refetched into pending wakes once", async () => {
+  const client = fakeClient({ id: 9, inserted: false, fetch_status: "fetched", extraction_status: "pending" });
+  const r = await upsertAsset(client, asset());
+  assert.equal(r.isNew, false);
+  assert.equal(r.wakeRequested, true);
+  assert.equal(notifies(client).length, 1);
+});
+
+test("T4: upsert returns the resulting fetch and extraction status", async () => {
+  const client = fakeClient({ id: 1, inserted: true, fetch_status: "fetched", extraction_status: "pending" });
+  await upsertAsset(client, asset());
+  assert.match(client.calls[0].sql, /RETURNING id, \(xmax = 0\) AS inserted, fetch_status, extraction_status/);
 });
