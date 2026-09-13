@@ -1,5 +1,5 @@
 // Attendance evidence capture, run inside the existing authenticated
-// Playwright context after each collector cycle. It only discovers and stores
+// Playwright context by the attendance watcher (or after a full sync). It only discovers and stores
 // evidence (post text/tables/links + image bytes). Vision/DOCX extraction runs
 // on the host (extractor/), never here.
 import fs from "node:fs/promises";
@@ -195,41 +195,80 @@ async function captureDiscussion(page, pool, meta, discussion, stats) {
   }
 }
 
-export async function captureAttendance(context, pool, courses) {
-  const stats = { courses: 0, discussions: 0, posts: 0, images: 0, unreadable: 0, newAssets: 0, errors: [] };
-  const now = Date.now();
-  const currentWeek = currentTeachingWeek(new Date(now), week1Start);
-  const page = await context.newPage();
+export function normalizeAttendanceTargets(targets) {
+  const seen = new Set();
+  const out = [];
+  for (const t of targets || []) {
+    if (!t || !t.courseCode || !t.period || !t.forumUrl || seen.has(t.forumUrl)) continue;
+    seen.add(t.forumUrl);
+    out.push({ courseCode: t.courseCode, period: t.period, courseId: t.courseId ?? null, forumUrl: t.forumUrl, forumTitle: t.forumTitle || "" });
+  }
+  return out;
+}
+
+// Slow path (every ~30 min): open course pages and pick the forums that carry
+// attendance announcements. The result is cached by the watcher.
+export async function discoverAttendanceTargets(page, courses) {
+  const targets = [];
+  const errors = [];
+  for (const course of courses) {
+    const courseCode = courseCodeFromName(course.name);
+    const period = teachingPeriodFromName(course.name);
+    if (!courseCode || period !== periodFilter) continue;
+    try {
+      await page.goto(course.url, { waitUntil: "domcontentloaded", timeout: 60_000 });
+      await settle(page);
+      const forums = await forumLinks(page);
+      const chosen = forums.filter((f) => /announcement|attendance|news/i.test(f.text));
+      for (const forum of (chosen.length ? chosen : forums).slice(0, 3)) {
+        targets.push({ courseCode, period, courseId: course.externalId, forumUrl: forum.href, forumTitle: forum.text });
+      }
+    } catch (error) {
+      errors.push(`${courseCode}:discover:${String(error.message).slice(0, 120)}`);
+    }
+  }
+  const result = normalizeAttendanceTargets(targets);
+  result.errors = errors;
+  return result;
+}
+
+const legacyPolicy = ({ weekHint, lastCapturedAt, now, currentWeek }) =>
+  shouldCaptureDiscussion({ weekHint, lastCapturedAt, now, currentWeek, recaptureMs });
+
+// Fast path: scan cached forum targets only; open a discussion when the
+// policy says so. options.page reuses a caller-owned page (left open).
+export async function captureAttendanceTargets(context, pool, targets, options = {}) {
+  const stats = { courses: 0, forums: 0, discussions: 0, posts: 0, images: 0, unreadable: 0, newAssets: 0, errors: [] };
+  const now = options.now ?? Date.now();
+  const currentWeek = options.currentWeek ?? currentTeachingWeek(new Date(now), week1Start);
+  const seenMap = options.lastCaptured || lastCaptured;
+  const shouldCapture = options.shouldCapture || legacyPolicy;
+  const dumpDir = options.debugDir ?? debugDir;
+  const ownPage = !options.page;
+  const page = options.page || await context.newPage();
+  const courses = new Set();
   try {
-    for (const course of courses) {
-      const courseCode = courseCodeFromName(course.name);
-      const period = teachingPeriodFromName(course.name);
-      if (!courseCode || period !== periodFilter) continue;
-      stats.courses += 1;
+    for (const target of targets) {
+      const { courseCode, period, courseId } = target;
+      courses.add(courseCode);
       try {
-        await page.goto(course.url, { waitUntil: "domcontentloaded", timeout: 60_000 });
+        await page.goto(target.forumUrl, { waitUntil: "domcontentloaded", timeout: 60_000 });
         await settle(page);
-        const forums = await forumLinks(page);
-        const chosen = forums.filter((f) => /announcement|attendance|news/i.test(f.text));
-        for (const forum of (chosen.length ? chosen : forums).slice(0, 3)) {
-          await page.goto(forum.href, { waitUntil: "domcontentloaded", timeout: 60_000 });
-          await settle(page);
-          const allDiscussions = await discussionLinks(page);
-          if (debugDir) {
-            await fs.mkdir(debugDir, { recursive: true }).catch(() => {});
-            await fs.writeFile(`${debugDir}/forum-${courseCode}.json`, JSON.stringify({ forums, forum, allDiscussions, url: page.url() }, null, 1)).catch(() => {});
-          }
-          const discussions = allDiscussions.filter((d) => isAttendanceCandidate(d.title));
-          for (const discussion of discussions) {
-            const weekHint = weekFromText(discussion.title);
-            if (!shouldCaptureDiscussion({ weekHint, lastCapturedAt: lastCaptured.get(discussion.id), now, currentWeek, recaptureMs })) continue;
-            try {
-              await captureDiscussion(page, pool, { period, courseCode, courseId: course.externalId }, discussion, stats);
-              lastCaptured.set(discussion.id, now);
-              stats.discussions += 1;
-            } catch (error) {
-              stats.errors.push(`${courseCode}:d${discussion.id}:${String(error.message).slice(0, 120)}`);
-            }
+        const allDiscussions = await discussionLinks(page);
+        stats.forums += 1;
+        if (dumpDir) {
+          await fs.mkdir(dumpDir, { recursive: true }).catch(() => {});
+          await fs.writeFile(`${dumpDir}/forum-${courseCode}.json`, JSON.stringify({ target, allDiscussions, url: page.url() }, null, 1)).catch(() => {});
+        }
+        for (const discussion of allDiscussions.filter((d) => isAttendanceCandidate(d.title))) {
+          const weekHint = weekFromText(discussion.title);
+          if (!shouldCapture({ discussion, weekHint, lastCapturedAt: seenMap.get(discussion.id), now, currentWeek })) continue;
+          try {
+            await captureDiscussion(page, pool, { period, courseCode, courseId }, discussion, stats);
+            seenMap.set(discussion.id, now);
+            stats.discussions += 1;
+          } catch (error) {
+            stats.errors.push(`${courseCode}:d${discussion.id}:${String(error.message).slice(0, 120)}`);
           }
         }
       } catch (error) {
@@ -237,7 +276,20 @@ export async function captureAttendance(context, pool, courses) {
       }
     }
   } finally {
+    if (ownPage) await page.close();
+  }
+  stats.courses = courses.size;
+  return { ...stats, currentWeek, errors: stats.errors.slice(0, 5) };
+}
+
+// Compatibility wrapper: one discovery + one scan with the legacy policy.
+export async function captureAttendance(context, pool, courses) {
+  const page = await context.newPage();
+  try {
+    const targets = await discoverAttendanceTargets(page, courses);
+    const stats = await captureAttendanceTargets(context, pool, targets, { page });
+    return { ...stats, errors: [...targets.errors, ...stats.errors].slice(0, 5) };
+  } finally {
     await page.close();
   }
-  return { ...stats, currentWeek, errors: stats.errors.slice(0, 5) };
 }
