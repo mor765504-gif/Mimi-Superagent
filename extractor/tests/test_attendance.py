@@ -99,6 +99,14 @@ class ValidationTests(unittest.TestCase):
         self.assertEqual(v.candidates[0].status, 'ambiguous')
         self.assertIn('week_conflict', v.candidates[0].notes)
 
+    def test_rows_spilling_into_next_week_use_their_own_date(self):
+        # Real MGM3782 Week 7 image: ends with next Monday's (14 Sep) rows.
+        rows = [('Tutorial', 'Monday, 7 Sep', '06', '8:00AM', 'ZYJ2N'), ('Tutorial', 'Thursday, 10 Sep', '03', '2:00PM', 'UZ4Z4'),
+                ('Tutorial', 'Monday, 14 Sep', '06', '8:00AM', 'RXTP9')]
+        v = validate(vision_payload(rows), week_hint=7, course='MGM3782', source='post_title')
+        got = sorted((c.week, c.tutorial_group, c.attendance_code, c.status) for c in v.candidates)
+        self.assertEqual(got, [(7, '3', 'UZ4Z4', 'verified'), (7, '6', 'ZYJ2N', 'verified'), (8, '6', 'RXTP9', 'verified')])
+
     def test_week_derived_from_dates_when_no_hint(self):
         v = validate(vision_payload([('Tutorial', 'Monday, 14 Sep', 'T10', '9:00AM', 'K2P9Q')]), week_hint=None, course='MKW1120')
         self.assertEqual(v.candidates[0].week, 8)

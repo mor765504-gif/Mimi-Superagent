@@ -184,11 +184,18 @@ def validate_extraction(payload, *, course_code: str, week_hint: Optional[int], 
             status = 'ambiguous'; reasons.append(f'confidence_{confidence:.2f}')
         if week_conflict:
             status = 'ambiguous'; reasons.append('week_conflict')
+        row_week = week
         if class_date and week is not None:
             tw = week_of_date(class_date, calendar)
             if tw and tw.week != week:
-                reasons.append(f'class_date_in_week_{tw.week}')
-        cand = Candidate(course_code, week, activity, group, None if group_raw is None else str(group_raw), class_date,
+                if not week_conflict and week in date_weeks:
+                    # Table spills into an adjacent week (e.g. MGM3782 lists next
+                    # Monday's classes): the row's own date decides its week.
+                    row_week = tw.week
+                    reasons.append(f'row_week_from_class_date_{tw.week}')
+                else:
+                    reasons.append(f'class_date_in_week_{tw.week}')
+        cand = Candidate(course_code, row_week, activity, group, None if group_raw is None else str(group_raw), class_date,
                          (str(row.get('class_time')).strip() or None) if row.get('class_time') is not None else None,
                          code, confidence, status, reasons, raw=row)
         prev = candidates.get(cand.key)
