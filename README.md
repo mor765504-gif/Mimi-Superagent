@@ -65,7 +65,10 @@ Every model call now runs on **DeepSeek `deepseek-flash`**. The mechanism is a t
   - `response_transport.py`
   - `budget_gateway.count_request`
   - `app/assisthub_api.py`
-- `gpt-5.6-terra/sol/luna`, `gpt-6-astra` in the code have become **role names** that are all executed by `deepseek-flash`. For traceability, `response_id` in the ledger carries the `deepseek:` prefix.
+- `gpt-5.6-terra/sol/luna`, `gpt-6-astra` in the code have become **role names** that are all executed by `deepseek-flash`.
+  - The `model` column of `ai_budget_reservations` / `ai_shadow_results` still shows those role names, and the ledger does not store response_id.
+  - **Tell backends apart by time**: the switch happened at 2026-09-13 22:21 UTC. Every call after that went to DeepSeek; before that it was OpenAI.
+  - `response_id` with the `deepseek:` prefix only appears in the meta returned by the transport layer.
 - Strict json_schema → `json_object` + the schema placed in the system prompt; callers still validate with jsonschema.
 - DeepSeek has no token-counting endpoint. The UTF-8 byte count of the request is used instead; that is never lower than the true token count, so budget reservations only over-reserve.
 - The budget still uses OpenAI's price table, so DeepSeek's real spend is overestimated (conservative).
@@ -78,6 +81,11 @@ Every model call now runs on **DeepSeek `deepseek-flash`**. The mechanism is a t
 | attendance-extract | — | (attendance repo) | Uses DeepSeek directly, with two-read consensus |
 
 Services that make no model calls stay unchanged: shadow-discovery, strategy-discovery.
+
+**Queue reconciliation (2026-09-14)**:
+- Two shadow jobs had been stuck in `uncertain` since 9/11 because of OpenAI quota exhaustion, occupying all max_inflight=2 slots.
+- Evidence: ledger `failed`, and the result was `failed/generation_failed` (`generation_terminal=false`).
+- Handling: queue status was manually set to `failed`, `last_error=reconciled_2026-09-14_openai_quota_exhausted_generation_failed`. The ledger was not changed.
 
 **Rollback**: delete `zz-deepseek.conf` → `systemctl daemon-reload` → restart the corresponding services.
 
