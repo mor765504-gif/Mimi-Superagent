@@ -113,6 +113,20 @@ export function shouldCaptureDiscussion({ weekHint, lastCapturedAt, now, current
   return stale && weekHint >= currentWeek - 1;
 }
 
+// Realtime watcher: how long a seen discussion waits before it is reopened.
+// null = never (old or future known week; codes there no longer change).
+export function attendanceRecaptureDelayMs({ weekHint, currentWeek, activeMs, previousMs }) {
+  if (weekHint == null || weekHint === currentWeek) return activeMs;
+  if (weekHint === currentWeek - 1) return previousMs;
+  return null;
+}
+
+export function shouldCaptureDiscussionRealtime({ weekHint, lastCapturedAt, now, currentWeek, activeMs, previousMs }) {
+  if (!lastCapturedAt) return true;
+  const delay = attendanceRecaptureDelayMs({ weekHint, currentWeek, activeMs, previousMs });
+  return delay != null && now - lastCapturedAt >= delay;
+}
+
 const DATE_LIKE = /^(mon|tue|wed|thu|fri|sat|sun)[a-z]*,?\s+\d{1,2}\s+[a-z]{3,9}\.?\s+\d{4}|^\d{1,2}\s+[a-z]{3,9}\s+\d{4}|^(reply|replies|\d+ repl)/i;
 
 // A discussion appears in several links (title, last-post date, author...).

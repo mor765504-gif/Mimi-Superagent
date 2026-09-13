@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   courseCodeFromName, currentTeachingWeek, imageLocator, isAttendanceCandidate, linkedDocuments,
-  groupDiscussionLinks, isMoodleHost, isStrayPage, postContentHash, withSessionRestore, selectContentImages, shouldCaptureDiscussion, teachingPeriodFromName, weekFromText,
+  groupDiscussionLinks, isMoodleHost, isStrayPage, postContentHash, withSessionRestore, selectContentImages, shouldCaptureDiscussion, shouldCaptureDiscussionRealtime, attendanceRecaptureDelayMs, teachingPeriodFromName, weekFromText,
 } from "./attendance_helpers.mjs";
 
 const TOKEN = "https://learning.monash.edu/tokenpluginfile.php/52be9b74/7244206/mod_forum/post/1694613";
@@ -110,4 +110,38 @@ test("session restore preference is set without dropping existing prefs", () => 
   const out = withSessionRestore({ session: { startup_urls: ["x"] }, profile: { name: "p" } });
   assert.deepEqual(out, { session: { startup_urls: ["x"], restore_on_startup: 1 }, profile: { name: "p" } });
   assert.deepEqual(withSessionRestore(null), { session: { restore_on_startup: 1 } });
+});
+
+const ACTIVE = 90_000;
+const PREVIOUS = 15 * 60_000;
+const NOW = Date.parse("2026-09-14T02:00:00Z");
+const realtime = (weekHint, agoMs) => shouldCaptureDiscussionRealtime({
+  weekHint, lastCapturedAt: agoMs == null ? undefined : NOW - agoMs, now: NOW, currentWeek: 8, activeMs: ACTIVE, previousMs: PREVIOUS,
+});
+
+test("realtime watcher recaptures current and persistent threads quickly", () => {
+  assert.equal(realtime(8, 91_000), true);
+  assert.equal(realtime(8, 30_000), false);
+  assert.equal(realtime(null, 91_000), true);
+  assert.equal(realtime(null, 30_000), false);
+});
+
+test("realtime watcher throttles previous week and ignores old or future known weeks", () => {
+  assert.equal(realtime(7, 16 * 60_000), true);
+  assert.equal(realtime(7, 5 * 60_000), false);
+  assert.equal(realtime(5, 24 * 3600_000), false);
+  assert.equal(realtime(9, 24 * 3600_000), false);
+});
+
+test("realtime watcher captures any unseen discussion once", () => {
+  for (const week of [null, 3, 7, 8, 9]) assert.equal(realtime(week, null), true, String(week));
+});
+
+test("recapture delay per week class", () => {
+  const delay = (weekHint) => attendanceRecaptureDelayMs({ weekHint, currentWeek: 8, activeMs: ACTIVE, previousMs: PREVIOUS });
+  assert.equal(delay(8), ACTIVE);
+  assert.equal(delay(null), ACTIVE);
+  assert.equal(delay(7), PREVIOUS);
+  assert.equal(delay(6), null);
+  assert.equal(delay(9), null);
 });
