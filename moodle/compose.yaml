@@ -4,6 +4,7 @@ services:
     container_name: assisthub-moodle
     restart: unless-stopped
     init: true
+    stop_grace_period: 30s
     env_file:
       - /etc/runcaihub/secrets/neon-app.env
     environment:

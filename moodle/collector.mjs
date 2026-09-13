@@ -5,6 +5,7 @@ import { chromium } from "playwright";
 import pg from "pg";
 import { assignmentLinks, assignmentPageTitle, resolveAssignmentTitle } from "./assignment_titles.mjs";
 import { captureAttendance } from "./attendance_capture.mjs";
+import { isMoodleHost, isStrayPage, withSessionRestore } from "./attendance_helpers.mjs";
 
 const { Pool } = pg;
 const url = process.env.MOODLE_URL || "https://learning.monash.edu/my/courses.php";
@@ -84,13 +85,29 @@ async function saveSnapshot(courses, assignments) {
   }
 }
 
+async function closeStrayPages(keep, loggedIn) {
+  let closed = 0;
+  for (const other of keep.context().pages()) {
+    if (other === keep || !isStrayPage(other.url(), { loggedIn })) continue;
+    await other.close().catch(() => {});
+    closed += 1;
+  }
+  if (closed) console.log("closed_stray_pages", closed);
+}
+
 async function scrape(page) {
   if (page.url() === "about:blank") {
     await page.goto(url, { waitUntil: "domcontentloaded", timeout: 90_000 });
   }
-  const currentHost = new URL(page.url()).hostname;
-  if (!["learning.monash.edu", "lms.monash.edu"].includes(currentHost)) {
-    await health("login_required", { page: currentHost });
+  if (!isMoodleHost(page.url())) {
+    // The user may have logged in from another tab: re-check by navigating.
+    await page.goto(url, { waitUntil: "domcontentloaded", timeout: 90_000 }).catch(() => {});
+    await page.waitForLoadState("networkidle", { timeout: 15_000 }).catch(() => {});
+  }
+  const loggedIn = isMoodleHost(page.url());
+  await closeStrayPages(page, loggedIn);
+  if (!loggedIn) {
+    await health("login_required", { page: new URL(page.url()).hostname });
     return null;
   }
   await page.goto(url, { waitUntil: "domcontentloaded", timeout: 90_000 });
@@ -158,11 +175,27 @@ async function scrape(page) {
 }
 
 await health("starting");
+try {
+  const prefsPath = "/data/profile/Default/Preferences";
+  const prefs = JSON.parse(await fs.readFile(prefsPath, "utf8"));
+  await fs.writeFile(prefsPath, JSON.stringify(withSessionRestore(prefs)));
+} catch { /* first run: no profile yet */ }
 const context = await chromium.launchPersistentContext("/data/profile", {
   headless: false,
   viewport: { width: 1360, height: 780 },
   args: ["--disable-dev-shm-usage", "--no-first-run", "--no-default-browser-check", "--restore-last-session"],
 });
+let shuttingDown = false;
+for (const signal of ["SIGTERM", "SIGINT"]) {
+  process.on(signal, async () => {
+    if (shuttingDown) return;
+    shuttingDown = true;
+    // Graceful close lets Chromium persist the session for restore on restart.
+    await context.close().catch(() => {});
+    await pool.end().catch(() => {});
+    process.exit(0);
+  });
+}
 const pages = context.pages();
 const page = pages[0] || await context.newPage();
 

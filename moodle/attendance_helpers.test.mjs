@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   courseCodeFromName, currentTeachingWeek, imageLocator, isAttendanceCandidate, linkedDocuments,
-  groupDiscussionLinks, postContentHash, selectContentImages, shouldCaptureDiscussion, teachingPeriodFromName, weekFromText,
+  groupDiscussionLinks, isMoodleHost, isStrayPage, postContentHash, withSessionRestore, selectContentImages, shouldCaptureDiscussion, teachingPeriodFromName, weekFromText,
 } from "./attendance_helpers.mjs";
 
 const TOKEN = "https://learning.monash.edu/tokenpluginfile.php/52be9b74/7244206/mod_forum/post/1694613";
@@ -94,4 +94,20 @@ test("forum list: subject wins over longer last-post date link (BTW3201 week 8)"
   ]);
   assert.deepEqual(got.map((d) => [d.id, d.title]), [["797732", "WEEK 8 - ATTENDANCE CODE"], ["729283", "WEEK 1 - ATTENDANCE CODE"]]);
   assert.ok(got.every((d) => isAttendanceCandidate(d.title)));
+});
+
+test("stray pages: blank tabs always, login tabs only after login", () => {
+  assert.equal(isStrayPage("about:blank", { loggedIn: false }), true);
+  assert.equal(isStrayPage("chrome://newtab/", { loggedIn: false }), true);
+  assert.equal(isStrayPage("https://monashuni.okta.com/app/x", { loggedIn: false }), false);
+  assert.equal(isStrayPage("https://monashuni.okta.com/app/x", { loggedIn: true }), true);
+  assert.equal(isStrayPage("https://learning.monash.edu/my/courses.php", { loggedIn: true }), false);
+  assert.equal(isMoodleHost("https://learning.monash.edu/my/"), true);
+  assert.equal(isMoodleHost("https://monashuni.okta.com/"), false);
+});
+
+test("session restore preference is set without dropping existing prefs", () => {
+  const out = withSessionRestore({ session: { startup_urls: ["x"] }, profile: { name: "p" } });
+  assert.deepEqual(out, { session: { startup_urls: ["x"], restore_on_startup: 1 }, profile: { name: "p" } });
+  assert.deepEqual(withSessionRestore(null), { session: { restore_on_startup: 1 } });
 });

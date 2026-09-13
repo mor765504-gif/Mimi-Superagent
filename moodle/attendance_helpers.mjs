@@ -133,3 +133,27 @@ export function groupDiscussionLinks(links) {
     return { id: e.id, href: e.href, title: subjects[0] || e.texts[0] };
   });
 }
+
+const BLANK_PAGE = /^(about:blank|chrome:\/\/(newtab|new-tab-page)\/?|chrome-search:\/\/local-ntp)/i;
+const LOGIN_HOSTS = /(^|\.)okta\.com$|(^|\.)microsoftonline\.com$|^login\.monash\.edu$|^sso\.monash\.edu$/i;
+
+// Pages the collector may close. Blank tabs always; leftover login tabs only
+// once the main page is confirmed logged in (never while the user is typing).
+export function isStrayPage(pageUrl, { loggedIn }) {
+  const value = String(pageUrl || "");
+  if (!value || BLANK_PAGE.test(value)) return true;
+  if (!loggedIn) return false;
+  try { return LOGIN_HOSTS.test(new URL(value).hostname); } catch { return false; }
+}
+
+export function isMoodleHost(pageUrl) {
+  try { return ["learning.monash.edu", "lms.monash.edu"].includes(new URL(pageUrl).hostname); } catch { return false; }
+}
+
+// Chromium only restores session cookies (MoodleSession is one) across a
+// restart when "continue where you left off" is on (restore_on_startup = 1).
+export function withSessionRestore(preferences) {
+  const prefs = preferences && typeof preferences === "object" ? { ...preferences } : {};
+  prefs.session = { ...(prefs.session || {}), restore_on_startup: 1 };
+  return prefs;
+}
