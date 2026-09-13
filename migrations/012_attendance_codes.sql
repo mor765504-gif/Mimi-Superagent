@@ -170,3 +170,15 @@ INSERT INTO student_class_map (teaching_period, course_code, activity_type, tuto
   ('S2 2026','MGM3782','Tutorial','3','2026-07-27','2026-11-30','student_declared_2026-09-14'),
   ('S2 2026','MKW1120','Tutorial','10','2026-07-27','2026-11-30','student_declared_2026-09-14')
 ON CONFLICT DO NOTHING;
+
+-- Runtime role (collector, extractor, API) — least privilege, no DDL.
+DO $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'runcaihub_app') THEN
+    GRANT SELECT ON teaching_weeks, student_class_map TO runcaihub_app;
+    GRANT SELECT, INSERT, UPDATE ON attendance_posts, attendance_assets, attendance_extraction_runs,
+      attendance_codes, attendance_notifications, attendance_document_checks TO runcaihub_app;
+    GRANT USAGE, SELECT ON SEQUENCE attendance_posts_id_seq, attendance_assets_id_seq, attendance_extraction_runs_id_seq,
+      attendance_codes_id_seq, attendance_notifications_id_seq, attendance_document_checks_id_seq TO runcaihub_app;
+  END IF;
+END $$;

@@ -13,12 +13,16 @@ release() {
   git diff --quiet HEAD || { echo "working tree dirty; commit first" >&2; exit 1; }
   git archive HEAD | $S "set -e; mkdir -p $REL; tar -x -C $REL; chown -R assisthub:assisthub /opt/assisthub/attendance; chmod -R go-w $REL; ln -sfn $REL /opt/assisthub/attendance/current.new; mv -T /opt/assisthub/attendance/current.new /opt/assisthub/attendance/current; echo release $SHA"
 }
-envrun() { # run as assisthub with secret env files, never printing them
-  $S "cd /opt/assisthub/attendance/current/extractor && runuser -u assisthub -- $PY /opt/assisthub/intelligence-production/current/deploy/run_with_env.py $1 -- ${*:2}"
+# Run as the assisthub user with secret env files loaded by systemd (as for the
+# production services); secrets are never read or printed by this script.
+envrun() {
+  local envs=$1; shift
+  local props=""; for f in $envs; do props="$props -p EnvironmentFile=$f"; done
+  $S "systemd-run --quiet --wait --pipe --collect -p User=assisthub -p Group=assisthub $props -p WorkingDirectory=/opt/assisthub/attendance/current/extractor $*"
 }
-migrate() { envrun /etc/runcaihub/secrets/neon-app.env $PY -m attendance migrate; }
+migrate() { envrun /etc/runcaihub/secrets/intelligence-eval-admin.env $PY -m attendance migrate; }
 db_test() {
-  $S "cd /opt/assisthub/attendance/current/extractor && runuser -u assisthub -- $PY /opt/assisthub/intelligence-production/current/deploy/run_with_env.py /etc/runcaihub/secrets/neon-app.env -- /bin/sh -c 'ATTENDANCE_TEST_DATABASE_URL=\"\$DATABASE_URL\" $PY -m unittest discover -s tests -v'"
+  envrun /etc/runcaihub/secrets/intelligence-eval-admin.env /bin/sh -c "'ATTENDANCE_TEST_DATABASE_URL=\$DATABASE_URL exec $PY -m unittest discover -s tests -v'"
 }
 moodle() {
   $S "set -e; cd /opt/assisthub/moodle; B=backups/attendance-\$(date -u +%Y%m%dT%H%M%SZ); mkdir -p \$B; cp collector.mjs Dockerfile compose.yaml \$B/;
