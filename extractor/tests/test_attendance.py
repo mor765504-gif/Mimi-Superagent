@@ -16,7 +16,7 @@ from attendance.query import compute_course_view  # noqa: E402
 from attendance.text_parser import parse_post_text  # noqa: E402
 from attendance.validate import (Candidate, contiguous_calendar, decide_code_write, normalize_group,  # noqa: E402
                                  parse_class_date, validate_extraction)
-from attendance.vision import SCHEMA, VisionClient, VisionFailure  # noqa: E402
+from attendance.vision import SCHEMA, DeepSeekVisionClient, VisionClient, VisionFailure  # noqa: E402
 from fixtures_builder import MGW3681_ORDER, build_docx, tiny_png  # noqa: E402
 
 CAL = contiguous_calendar(date(2026, 7, 27))
@@ -224,6 +224,38 @@ class VisionAndDocumentTransportTests(unittest.TestCase):
         with self.assertRaises(VisionFailure) as ctx:
             VisionClient(base_url='https://api.openai.com', key='k', opener=opener).extract(tiny_png(1), 'image/png', {})
         self.assertTrue(ctx.exception.retryable)
+
+    def test_deepseek_request_uses_image_url_and_json_mode(self):
+        seen = {}
+
+        def opener(request, timeout):
+            seen['url'] = request.full_url
+            seen['body'] = json.loads(request.data)
+            out = {'id': 'ds_1', 'model': 'deepseek-flash', 'usage': {},
+                   'choices': [{'finish_reason': 'stop', 'message': {'content': json.dumps(vision_payload(MGW_WEEK7_ROWS))}}]}
+            return FakeResponse(json.dumps(out).encode())
+
+        client = DeepSeekVisionClient(base_url='https://api.deepseek.com', key='k', model='deepseek-flash', opener=opener)
+        payload, meta = client.extract(tiny_png(1), 'image/png', {'course_code': 'MGW3681'})
+        self.assertEqual(seen['url'], 'https://api.deepseek.com/chat/completions')
+        content = seen['body']['messages'][1]['content']
+        self.assertEqual(content[1]['type'], 'image_url')
+        self.assertEqual(seen['body']['response_format'], {'type': 'json_object'})
+        self.assertIn('"attendance_code"', seen['body']['messages'][0]['content'])
+        mine = next(c for c in validate(payload).candidates if c.tutorial_group == '3')
+        self.assertEqual((mine.attendance_code, mine.status), ('VXRJF', 'verified'))
+
+    def test_deepseek_truncated_output_is_structural_error_and_402_is_quota(self):
+        def truncated(request, timeout):
+            return FakeResponse(json.dumps({'choices': [{'finish_reason': 'length', 'message': {'content': ''}}]}).encode())
+        payload, _ = DeepSeekVisionClient(key='k', opener=truncated).extract(tiny_png(1), 'image/png', {})
+        self.assertEqual(validate(payload).structural_error, 'rows_missing')
+
+        def broke(request, timeout):
+            raise urllib.error.HTTPError(request.full_url, 402, 'Insufficient Balance', {}, None)
+        with self.assertRaises(VisionFailure) as ctx:
+            DeepSeekVisionClient(key='k', opener=broke).extract(tiny_png(1), 'image/png', {})
+        self.assertEqual(str(ctx.exception), 'model_quota_exhausted')
 
     def test_H_google_doc_access_denied_is_unreadable(self):
         class Opener:

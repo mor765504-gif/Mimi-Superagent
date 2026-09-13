@@ -1,4 +1,6 @@
-"""Single vision-model path (OpenAI Responses API, existing AssistHub egress).
+"""Single vision-model path. Provider chosen by ATTENDANCE_VISION_PROVIDER (openai|deepseek).
+
+OpenAI: Responses API via existing AssistHub egress.
 
 Uses the same env contract as intelligence-eval/provider.py + ai_transport.py:
 OPENAI_BASE_URL, OPENAI_API_KEY, ASSISTHUB_AI_PROXY_URL, ASSISTHUB_AI_PROXY_REQUIRED.
@@ -11,6 +13,7 @@ import json
 import os
 import socket
 import urllib.error
+import urllib.parse
 import urllib.request
 
 from .transport import ModelOpener
@@ -152,3 +155,106 @@ class VisionClient:
             return json.loads(text), meta
         except ValueError:
             return {'_unparseable_output': text[:2000]}, meta
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs):
+        return None
+
+
+def _host_locked_opener(base_url):
+    """Direct HTTPS egress to exactly one provider host; no ambient proxy, no redirects."""
+    allowed = urllib.parse.urlsplit(base_url).hostname
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirect)
+
+    def open_(request, timeout=60):
+        target = urllib.parse.urlsplit(request.full_url)
+        if target.scheme != 'https' or target.hostname != allowed or target.port not in (None, 443):
+            raise RuntimeError('ai_destination_not_allowed')
+        return opener.open(request, timeout=timeout)
+    return open_
+
+
+class DeepSeekVisionClient:
+    """DeepSeek Chat Completions (OpenAI-compatible) with image input.
+
+    DeepSeek has no strict json_schema mode: the schema is given in the system
+    prompt, response_format=json_object enforces JSON, and validate.py performs
+    the structural checks (invalid structure -> same-model retry).
+    """
+
+    def __init__(self, base_url=None, key=None, model=None, timeout=180, opener=None, effort=None):
+        self.base = (base_url or os.environ.get('DEEPSEEK_BASE_URL', 'https://api.deepseek.com')).rstrip('/')
+        self.key = key or os.environ.get('DEEPSEEK_API_KEY', '')
+        self.model = model or os.environ.get('ATTENDANCE_VISION_MODEL', 'deepseek-flash')
+        self.effort = effort or os.environ.get('ATTENDANCE_VISION_EFFORT', 'low')
+        self.timeout = timeout
+        if not self.base.startswith('https://'):
+            raise ValueError('HTTPS provider required')
+        self._opener = opener or _host_locked_opener(self.base)
+
+    def body(self, image: bytes, mime: str, context: dict) -> dict:
+        if mime not in SUPPORTED_MIME:
+            raise VisionFailure(f'unsupported_image_type:{mime}')
+        hint = ('Context (from the Moodle post, not from the image): '
+                + json.dumps({k: v for k, v in context.items() if v is not None}, ensure_ascii=False))
+        system = PROMPT + '\n\nReturn ONLY one JSON object that matches this JSON Schema exactly:\n' + json.dumps(SCHEMA)
+        body = {
+            'model': self.model, 'temperature': 0, 'max_tokens': 16000,
+            'response_format': {'type': 'json_object'},
+            'messages': [
+                {'role': 'system', 'content': system},
+                {'role': 'user', 'content': [
+                    {'type': 'text', 'text': hint},
+                    {'type': 'image_url', 'image_url': {'url': f'data:{mime};base64,' + base64.b64encode(image).decode()}},
+                ]},
+            ],
+        }
+        if self.effort == 'disabled':
+            body['thinking'] = {'type': 'disabled'}
+        else:
+            body['reasoning_effort'] = self.effort
+        return body
+
+    def extract(self, image: bytes, mime: str, context: dict):
+        if not self.key:
+            raise VisionFailure('DEEPSEEK_API_KEY_missing')
+        request = urllib.request.Request(self.base + '/chat/completions', data=json.dumps(self.body(image, mime, context)).encode(),
+                                         headers={'Authorization': 'Bearer ' + self.key, 'Content-Type': 'application/json'},
+                                         method='POST')
+        try:
+            with self._opener(request, timeout=self.timeout) as response:
+                raw = response.read(2_000_001)
+        except urllib.error.HTTPError as exc:
+            if exc.code == 402:
+                raise VisionFailure('model_quota_exhausted', True) from None
+            raise VisionFailure(f'http_{exc.code}', exc.code == 429 or 500 <= exc.code <= 599) from None
+        except (TimeoutError, socket.timeout):
+            raise VisionFailure('timeout', True) from None
+        except urllib.error.URLError:
+            raise VisionFailure('connection_error', True) from None
+        if len(raw) > 2_000_000:
+            raise VisionFailure('response_too_large')
+        try:
+            result = json.loads(raw)
+            choice = result['choices'][0]
+        except (ValueError, KeyError, IndexError):
+            raise VisionFailure('invalid_provider_json') from None
+        meta = {'model': self.model, 'provider_model': result.get('model'), 'response_id': result.get('id'),
+                'usage': result.get('usage', {})}
+        if choice.get('finish_reason') not in ('stop', None):
+            return {'_unparseable_output': f"finish_reason={choice.get('finish_reason')}"}, meta
+        text = (choice.get('message') or {}).get('content') or ''
+        try:
+            return json.loads(text), meta
+        except ValueError:
+            return {'_unparseable_output': text[:2000]}, meta
+
+
+def make_vision_client():
+    provider = os.environ.get('ATTENDANCE_VISION_PROVIDER', 'openai').lower()
+    if provider == 'deepseek':
+        return DeepSeekVisionClient()
+    if provider == 'openai':
+        return VisionClient()
+    raise ValueError(f'unknown ATTENDANCE_VISION_PROVIDER={provider}')

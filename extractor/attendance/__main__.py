@@ -45,8 +45,8 @@ def main(argv=None):
             print('migrated', MIGRATION.name)
         elif args.command == 'run':
             from .pipeline import run_once
-            from .vision import VisionClient
-            vision = None if args.no_vision else VisionClient()
+            from .vision import make_vision_client
+            vision = None if args.no_vision else make_vision_client()
             print(json.dumps(run_once(conn, vision, args.period, limit=args.limit), default=str))
         elif args.command == 'query':
             from .query import get_my_attendance_codes, render_table
