@@ -18,6 +18,13 @@ from fixtures_builder import MGW3681_ORDER, build_docx, tiny_png  # noqa: E402
 from test_attendance import MGW_WEEK7_ROWS, vision_payload  # noqa: E402
 
 URL = os.environ.get('ATTENDANCE_TEST_DATABASE_URL')
+
+
+def direct_url(url):
+    # Neon's pooler reuses server sessions across clients, so a session-level
+    # SET search_path would leak into other connections of the same role.
+    # Tests always use the direct endpoint of the same host.
+    return url.replace('-pooler.', '.', 1) if url else url
 MIGRATIONS = sorted((Path(__file__).resolve().parents[2] / 'migrations').glob('*.sql'))
 
 
@@ -38,13 +45,14 @@ class PipelineDatabaseTests(unittest.TestCase):
         import psycopg
         from psycopg.rows import dict_row
         self.schema = 'attendance_it_' + secrets.token_hex(4)
-        self.conn = psycopg.connect(URL, row_factory=dict_row, autocommit=True)
+        self.conn = psycopg.connect(direct_url(URL), row_factory=dict_row, autocommit=True)
         self.conn.execute(f'CREATE SCHEMA {self.schema}')
         self.conn.execute(f'SET search_path TO {self.schema}')
         for migration in MIGRATIONS:
             self.conn.execute(migration.read_text())
 
     def tearDown(self):
+        self.conn.execute('RESET search_path')
         self.conn.execute(f'DROP SCHEMA {self.schema} CASCADE')
         self.conn.close()
 
@@ -182,6 +190,13 @@ class PipelineDatabaseTests(unittest.TestCase):
                          [('MGM3782', '3', 'UZ4Z4'), ('MKW1120', '10', '77REK')])
         comment = self.conn.execute("SELECT obj_description('attendance_codes'::regclass) AS c").fetchone()['c']
         self.assertIn('my_attendance_codes', comment)
+
+
+class DirectUrlTests(unittest.TestCase):
+    def test_pooler_host_is_rewritten_to_direct_endpoint(self):
+        self.assertEqual(direct_url('postgresql://u:p@ep-x-123-pooler.ap-southeast-1.aws.neon.tech/db?sslmode=require'),
+                         'postgresql://u:p@ep-x-123.ap-southeast-1.aws.neon.tech/db?sslmode=require')
+        self.assertEqual(direct_url('postgresql://u:p@ep-x-123.aws.neon.tech/db'), 'postgresql://u:p@ep-x-123.aws.neon.tech/db')
 
 
 if __name__ == '__main__':

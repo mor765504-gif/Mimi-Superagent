@@ -41,6 +41,7 @@ def main(argv=None):
 
     with connect() as conn:
         if args.command == 'migrate':
+            conn.execute('SET search_path TO public')  # never inherit a pooled session's path
             for migration in MIGRATIONS:  # every file is idempotent
                 conn.execute(migration.read_text())
                 print('migrated', migration.name)
