@@ -14,7 +14,7 @@ from datetime import datetime, timezone
 from typing import List, Optional
 
 from .docx_map import DocxError, map_docx
-from .documents import DocumentUnreadable, fetch_docx
+from .documents import DocumentUnreadable, canonical_document_url, fetch_docx, google_file_id
 from .query import get_my_attendance_codes
 from .text_parser import parse_post_text
 from .validate import TeachingWeek, Validation, decide_code_write, validate_extraction
@@ -44,7 +44,14 @@ def process_linked_documents(conn, period: str, fetcher=fetch_docx, recheck_minu
     docs = conn.execute(
         '''SELECT DISTINCT ON (source_url) id, post_id, course_code, source_url FROM attendance_assets
            WHERE teaching_period=%s AND source_kind='linked_document' ORDER BY source_url, id DESC''', (period,)).fetchall()
+    seen_files = set()
     for doc in docs:
+        file_key = google_file_id(doc['source_url']) or doc['source_url']
+        if file_key in seen_files:
+            conn.execute("UPDATE attendance_assets SET extraction_status='container' WHERE id=%s", (doc['id'],))
+            continue  # several posts link the same document
+        seen_files.add(file_key)
+        doc = dict(doc, source_url=canonical_document_url(doc['source_url']))
         stats['documents'] += 1
         recent = conn.execute(
             '''SELECT 1 FROM attendance_document_checks WHERE document_url=%s AND status='fetched'

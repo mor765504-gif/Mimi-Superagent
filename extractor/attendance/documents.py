@@ -29,6 +29,14 @@ def google_file_id(url: str) -> Optional[str]:
     return m.group(1) if m else None
 
 
+def canonical_document_url(url: str) -> str:
+    file_id = google_file_id(url)
+    if not file_id:
+        return url.split('#')[0]
+    kind = 'document' if 'docs.google.com/document' in url else 'file'
+    return f'https://docs.google.com/document/d/{file_id}' if kind == 'document' else f'https://drive.google.com/file/d/{file_id}'
+
+
 def export_urls(url: str):
     file_id = google_file_id(url)
     if not file_id:
