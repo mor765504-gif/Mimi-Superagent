@@ -210,8 +210,8 @@ def check_ra(desired_state: str, stats: dict, now: datetime, fetch_interval_s: i
 
 
 def apply_desired_state(health: Health, desired_state: str) -> Health:
-    if desired_state in (None, 'active'):
-        return health
+    if desired_state in (None, 'active') or health.reason_code == f'desired_{desired_state}':
+        return health  # active, or the check already accounted for the desired state (ra-monitor)
     detail = dict(health.detail, observed_health=health.health, observed_reason=health.reason_code)
     return replace(health, health='not_applicable', reason_code=f'desired_{desired_state}',
                    summary=f'{desired_state}; observed {health.health} ({health.reason_code})', detail=detail, user_action=False)

@@ -140,6 +140,10 @@ class RaAndDesiredStateTests(unittest.TestCase):
         h = checks.check_ra('active', self.STATS, NOW)
         self.assertEqual((h.health, h.reason_code), ('failed', 'config_drift'))
 
+    def test_desired_state_is_not_applied_twice(self):
+        h = checks.apply_desired_state(checks.check_ra('maintenance', self.STATS, NOW), 'maintenance')
+        self.assertTrue(h.summary.startswith('RA monitoring maintenance'))
+
     def test_desired_state_overrides_other_checks(self):
         h = checks.apply_desired_state(checks.check_api(None, 'timeout'), 'disabled')
         self.assertEqual((h.health, h.reason_code), ('not_applicable', 'desired_disabled'))
