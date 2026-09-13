@@ -7,6 +7,7 @@ import { assignmentLinks, assignmentPageTitle, resolveAssignmentTitle } from "./
 import { captureAttendance } from "./attendance_capture.mjs";
 import { isMoodleHost, strayPagesToClose, withSessionRestore } from "./attendance_helpers.mjs";
 import { ensureMoodleSession, runAttendanceWatchLoop, watchConfig } from "./attendance_watch.mjs";
+import { createLoginMonitor } from "./login_monitor.mjs";
 
 const { Pool } = pg;
 const url = process.env.MOODLE_URL || "https://learning.monash.edu/my/courses.php";
@@ -15,6 +16,7 @@ const healthPath = process.env.MOODLE_HEALTH_PATH || "/data/health.json";
 const captureEnabled = process.env.ATTENDANCE_CAPTURE_ENABLED !== "false";
 const watchEnabled = captureEnabled && process.env.ATTENDANCE_WATCH_ENABLED !== "false";
 const pool = new Pool({ connectionString: process.env.DATABASE_URL, max: 3 });
+const loginMonitor = createLoginMonitor({ pool });
 
 // Top-level status/at belong to the full sync (the Docker healthcheck reads
 // `at`); the watcher only fills its own block. Writes are serialized.
@@ -108,6 +110,7 @@ let latestCourses = null;
 // Last login state seen by the full sync. While logged out the watcher does
 // not navigate (a fresh Okta flow could disturb the user's login in noVNC).
 let sessionLoggedIn = null;
+let wakeFullSync = () => {};
 
 async function closeStrayPages(context, loggedIn) {
   const stray = strayPagesToClose(context.pages(), protectedPages, { loggedIn });
@@ -137,6 +140,7 @@ async function scrape(page) {
   }
   const loggedIn = isMoodleHost(page.url());
   sessionLoggedIn = loggedIn;
+  await loginMonitor.observe(loggedIn, "full_sync");
   await closeStrayPages(page.context(), loggedIn);
   if (!loggedIn) {
     await health("login_required", { page: new URL(page.url()).hostname });
@@ -242,7 +246,19 @@ if (watchEnabled) {
   runAttendanceWatchLoop({
     context, pool, page: attendancePage, getCourses, signal: watchAbort.signal, config: watchConfig(),
     onNewPage: (replacement) => protectedPages.add(replacement),
-    deps: { ensureSession: async (watcherPage) => sessionLoggedIn !== false && ensureMoodleSession(watcherPage, url) },
+    deps: {
+      ensureSession: async (watcherPage) => {
+        if (sessionLoggedIn === false) return false; // full sync owns re-checks while logged out
+        const ok = await ensureMoodleSession(watcherPage, url);
+        await loginMonitor.observe(ok, "watcher");
+        if (!ok) {
+          // Session lost between full syncs: re-check now instead of in up to 15 min.
+          sessionLoggedIn = false;
+          wakeFullSync();
+        }
+        return ok;
+      },
+    },
     healthSink: (block) => {
       watchHealth = block;
       if (block.status !== "ok" || block.new_assets || block.errors?.length) console.log("attendance_watch", JSON.stringify(block));
@@ -261,5 +277,9 @@ while (true) {
     console.error("moodle_sync_failed", error.message);
     await health("error", { error: error.message.slice(0, 300) });
   }
-  await new Promise((resolve) => setTimeout(resolve, delay));
+  await new Promise((resolve) => {
+    const timer = setTimeout(resolve, delay);
+    wakeFullSync = () => { clearTimeout(timer); resolve(); };
+  });
+  wakeFullSync = () => {};
 }

@@ -25,8 +25,8 @@ db_test() {
   envrun /etc/runcaihub/secrets/neon-prod.env /bin/sh -c "'ATTENDANCE_TEST_DATABASE_URL=\$DATABASE_URL exec $PY -m unittest discover -s tests -v'"
 }
 moodle() {
-  $S "set -e; cd /opt/assisthub/moodle; B=backups/attendance-\$(date -u +%Y%m%dT%H%M%SZ); mkdir -p \$B; cp collector.mjs attendance_helpers.mjs attendance_capture.mjs Dockerfile compose.yaml \$B/; cp attendance_watch.mjs \$B/ 2>/dev/null || true;
-      for f in collector.mjs attendance_helpers.mjs attendance_capture.mjs attendance_watch.mjs Dockerfile compose.yaml; do cp /opt/assisthub/attendance/current/moodle/\$f .; done;
+  $S "set -e; cd /opt/assisthub/moodle; B=backups/attendance-\$(date -u +%Y%m%dT%H%M%SZ); mkdir -p \$B; cp collector.mjs attendance_helpers.mjs attendance_capture.mjs Dockerfile compose.yaml \$B/; cp attendance_watch.mjs login_monitor.mjs \$B/ 2>/dev/null || true;
+      for f in collector.mjs attendance_helpers.mjs attendance_capture.mjs attendance_watch.mjs login_monitor.mjs Dockerfile compose.yaml; do cp /opt/assisthub/attendance/current/moodle/\$f .; done;
       docker compose build && docker compose up -d && echo backup=\$B"
 }
 extractor() {

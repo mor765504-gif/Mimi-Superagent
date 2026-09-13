@@ -144,6 +144,25 @@ class PipelineDatabaseTests(unittest.TestCase):
         self.assertEqual(btw['state'], 'resource_unreadable')
         self.assertIsNone(btw['attendance_code'])
 
+    def test_open_moodle_login_alert_is_surfaced_until_resolved(self):
+        from attendance.query import get_my_attendance_codes, render_table
+        self.assertIsNone(get_my_attendance_codes(self.conn, 8)['moodle_login_alert'])
+        # Same row shape login_monitor.mjs writes.
+        self.conn.execute(
+            """INSERT INTO attendance_notifications(dedupe_key,kind,teaching_period,course_code,week,message,payload)
+               VALUES('moodle_login_required:2026-09-14T01:00:00.000Z','action_required','S2 2026','MOODLE',NULL,
+                      'Moodle 登录已失效，请重新登录。','{"reason":"moodle_login_required","down_since":"2026-09-14T01:00:00.000Z"}')""")
+        result = get_my_attendance_codes(self.conn, 8)
+        alert = result['moodle_login_alert']
+        self.assertEqual(alert['status'], 'login_required')
+        self.assertEqual(alert['down_since'], '2026-09-14T01:00:00.000Z')
+        self.assertIn('重新登录', alert['message'])
+        self.assertIn('重新登录', render_table(result).splitlines()[0])
+        self.assertEqual(result['model_calls'], 0)
+        self.conn.execute("""UPDATE attendance_notifications SET payload = payload || jsonb_build_object('resolved_at', now())
+                             WHERE dedupe_key LIKE 'moodle_login_required:%%' AND NOT (payload ? 'resolved_at')""".replace('%%', '%'))
+        self.assertIsNone(get_my_attendance_codes(self.conn, 8)['moodle_login_alert'])
+
 
 if __name__ == '__main__':
     unittest.main()

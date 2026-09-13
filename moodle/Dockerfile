@@ -8,7 +8,7 @@ COPY package.json ./
 ENV PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1
 RUN npm install --omit=dev && npm cache clean --force
 COPY --chmod=0555 entrypoint.sh ./
-COPY --chmod=0444 collector.mjs assignment_titles.mjs attendance_helpers.mjs attendance_capture.mjs attendance_watch.mjs ./
+COPY --chmod=0444 collector.mjs assignment_titles.mjs attendance_helpers.mjs attendance_capture.mjs attendance_watch.mjs login_monitor.mjs ./
 RUN mkdir -p /data/profile && chown -R pwuser:pwuser /data
 USER pwuser
 ENTRYPOINT ["/app/entrypoint.sh"]

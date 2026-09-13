@@ -44,7 +44,8 @@ def brief(limit=20):
         current = read_attendance()
         result['attendance'] = {'week': current['week'], 'model_calls': 0,
                                 'courses': [{k: c.get(k) for k in ('course_code', 'state', 'attendance_code', 'my_class', 'needs_group_mapping')}
-                                            for c in current['courses']]}
+                                            for c in current['courses']],
+                                'moodle_login_alert': current.get('moodle_login_alert')}
     except Exception:
         result['attendance'] = {'status': 'unavailable'}
     return result

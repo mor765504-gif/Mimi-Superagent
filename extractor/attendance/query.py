@@ -80,7 +80,20 @@ def compute_course_view(course_code: str, week: int, my_classes: List[dict], cod
     return view
 
 
+def open_moodle_login_alert(conn) -> Optional[dict]:
+    """Unresolved login alert written by moodle/login_monitor.mjs, else None."""
+    row = conn.execute(
+        """SELECT message, payload->>'down_since' AS down_since, created_at FROM attendance_notifications
+           WHERE dedupe_key LIKE %s AND NOT (payload ? 'resolved_at') ORDER BY id DESC LIMIT 1""",
+        ('moodle_login_required:%',)).fetchone()
+    if not row:
+        return None
+    return {'status': 'login_required', 'down_since': row['down_since'], 'message': row['message'],
+            'alerted_at': row['created_at'].isoformat()}
+
+
 def get_my_attendance_codes(conn, week: Optional[int] = None, teaching_period: str = 'S2 2026', now: Optional[datetime] = None) -> dict:
+    login_alert = open_moodle_login_alert(conn)
     today = today_local(now)
     calendar = conn.execute('SELECT week, starts_on, ends_on, source FROM teaching_weeks WHERE teaching_period=%s ORDER BY week',
                             (teaching_period,)).fetchall()
@@ -88,7 +101,8 @@ def get_my_attendance_codes(conn, week: Optional[int] = None, teaching_period: s
     if week is None:
         week = current
     if week is None:
-        return {'teaching_period': teaching_period, 'week': None, 'error': 'week_not_in_calendar', 'courses': []}
+        return {'teaching_period': teaching_period, 'week': None, 'error': 'week_not_in_calendar', 'courses': [],
+                'moodle_login_alert': login_alert}
     tw = next((r for r in calendar if r['week'] == week), None)
     week_start = tw['starts_on'] if tw else None
 
@@ -132,11 +146,14 @@ def get_my_attendance_codes(conn, week: Optional[int] = None, teaching_period: s
             courses[-1]['reasons'].append('vision_model_quota_exhausted_action_required')
     return {'teaching_period': teaching_period, 'week': week, 'current_week': current,
             'week_dates': {'starts_on': tw['starts_on'].isoformat(), 'ends_on': tw['ends_on'].isoformat(), 'source': tw['source']} if tw else None,
-            'generated_at': datetime.now(timezone.utc).isoformat(), 'model_calls': 0, 'courses': courses}
+            'generated_at': datetime.now(timezone.utc).isoformat(), 'model_calls': 0, 'courses': courses,
+            'moodle_login_alert': login_alert}
 
 
 def render_table(result: dict) -> str:
-    lines = [f"{result['teaching_period']} Week {result['week']}"
+    alert = result.get('moodle_login_alert')
+    lines = [f"!! {alert['message']}"] if alert else []
+    lines += [f"{result['teaching_period']} Week {result['week']}"
              + (f" ({result['week_dates']['starts_on']} – {result['week_dates']['ends_on']})" if result.get('week_dates') else '')]
     for c in result['courses']:
         group = c['my_class']['tutorial_group'] if c.get('my_class') else '?'
