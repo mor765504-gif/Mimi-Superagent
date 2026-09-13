@@ -237,3 +237,46 @@ def decide_code_write(existing: Optional[dict], new: Candidate, *, existing_asse
         return 'keep', existing.get('previous_code')
     previous = existing['attendance_code'] if existing['status'] == 'verified' and existing['attendance_code'] != new.attendance_code else existing.get('previous_code')
     return 'update', previous
+
+
+def merge_consensus(reads: List[Validation], min_agree: int = 2) -> tuple:
+    """Combine independent reads of one image. Returns (Validation, needs_more_reads).
+
+    A code is verified only if at least `min_agree` structurally valid reads
+    produced the identical code for the same (week, activity, group) key and
+    none of the agreeing reads marked it ambiguous. Disagreement or a row seen
+    by a single read stays ambiguous -- never resolved by picking one.
+    """
+    valid = [r for r in reads if r.structural_error is None]
+    if not valid:
+        return Validation([], [], structural_error='all_reads_invalid'), True
+    if all(not r.candidates for r in valid):
+        attendance = any(r.is_attendance for r in valid)
+        # two reads agreeing there is nothing to extract is enough
+        return Validation([], [], is_attendance=attendance), len(valid) < min_agree
+    by_key: Dict[tuple, List[Candidate]] = {}
+    for r in valid:
+        for c in r.candidates:
+            by_key.setdefault(c.key, []).append(c)
+    merged, needs_more = [], len(valid) < min_agree
+    for key, cands in by_key.items():
+        counts: Dict[str, int] = {}
+        for c in cands:
+            counts[c.attendance_code] = counts.get(c.attendance_code, 0) + 1
+        code, votes = max(counts.items(), key=lambda kv: kv[1])
+        tied = sum(1 for v in counts.values() if v == votes) > 1
+        agreeing = [c for c in cands if c.attendance_code == code]
+        best = agreeing[0]
+        notes = list(dict.fromkeys(n for c in agreeing for n in c.notes))
+        status = best.status
+        if votes < min_agree or tied:
+            status = 'ambiguous'
+            notes.append('no_read_consensus:' + ','.join(f'{k}x{v}' for k, v in sorted(counts.items())))
+            needs_more = True
+        elif any(c.status != 'verified' for c in agreeing):
+            status = 'ambiguous'
+        notes.append(f'consensus_{votes}_of_{len(valid)}')
+        merged.append(Candidate(best.course_code, best.week, best.activity_type, best.tutorial_group, best.tutorial_group_raw,
+                                best.class_date, best.class_time, code, min(c.confidence for c in agreeing), status, notes,
+                                raw={'reads': [c.raw for c in cands]}))
+    return Validation(merged, list(dict.fromkeys(n for r in valid for n in r.notes))), needs_more

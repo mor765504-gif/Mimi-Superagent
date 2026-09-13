@@ -14,7 +14,7 @@ from attendance.docx_map import DocxError, map_docx  # noqa: E402
 from attendance.documents import DocumentUnreadable, export_urls, fetch_docx  # noqa: E402
 from attendance.query import compute_course_view  # noqa: E402
 from attendance.text_parser import parse_post_text  # noqa: E402
-from attendance.validate import (Candidate, contiguous_calendar, decide_code_write, normalize_group,  # noqa: E402
+from attendance.validate import (Candidate, contiguous_calendar, decide_code_write, merge_consensus, normalize_group,  # noqa: E402
                                  parse_class_date, validate_extraction)
 from attendance.vision import SCHEMA, DeepSeekVisionClient, VisionClient, VisionFailure  # noqa: E402
 from fixtures_builder import MGW3681_ORDER, build_docx, tiny_png  # noqa: E402
@@ -121,6 +121,40 @@ class ValidationTests(unittest.TestCase):
         self.assertEqual([normalize_group(x) for x in ['03', 'T3', 'Tutorial 3', 'TG 03', '10']], ['3', '3', '3', '3', '10'])
         self.assertEqual(parse_class_date('17.8.2026', 2026), date(2026, 8, 17))
         self.assertEqual(parse_class_date('2026-09-08', 2026), date(2026, 9, 8))
+
+
+class ConsensusTests(unittest.TestCase):
+    ROWS = [('Tutorial', 'Monday, 27 Jul', '19', '10:00AM', 'TKWV2'), ('Tutorial', 'Monday, 27 Jul', '14', '8:00AM', 'E2ZDN')]
+
+    def read(self, rows):
+        return validate(vision_payload(rows), week_hint=1, course='MKW1120', source='post_body')
+
+    def test_agreeing_reads_verify(self):
+        merged, more = merge_consensus([self.read(self.ROWS), self.read(self.ROWS)])
+        self.assertFalse(more)
+        self.assertTrue(all(c.status == 'verified' for c in merged.candidates))
+
+    def test_real_transposition_TKWV2_vs_TKVW2_is_not_verified_until_majority(self):
+        wrong = [('Tutorial', 'Monday, 27 Jul', '19', '10:00AM', 'TKVW2'), self.ROWS[1]]
+        merged, more = merge_consensus([self.read(self.ROWS), self.read(wrong)])
+        t19 = next(c for c in merged.candidates if c.tutorial_group == '19')
+        self.assertTrue(more)
+        self.assertEqual(t19.status, 'ambiguous')
+        merged, more = merge_consensus([self.read(self.ROWS), self.read(wrong), self.read(self.ROWS)])
+        t19 = next(c for c in merged.candidates if c.tutorial_group == '19')
+        self.assertEqual((t19.attendance_code, t19.status), ('TKWV2', 'verified'))
+        self.assertFalse(more)
+
+    def test_read_that_skips_the_table_forces_tiebreak(self):
+        empty = validate({'is_attendance_table': False, 'rows': [], 'notes': ''}, week_hint=4, course='MKW1120')
+        merged, more = merge_consensus([empty, self.read(self.ROWS)])
+        self.assertTrue(more)
+        self.assertTrue(all(c.status == 'ambiguous' for c in merged.candidates))
+
+    def test_structurally_invalid_read_does_not_vote(self):
+        merged, more = merge_consensus([validate({'rows': 'x'}), self.read(self.ROWS)])
+        self.assertTrue(more)
+        self.assertTrue(all(c.status == 'ambiguous' for c in merged.candidates))
 
 
 class TextParserTests(unittest.TestCase):

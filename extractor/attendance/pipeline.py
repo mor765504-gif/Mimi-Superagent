@@ -17,7 +17,7 @@ from .docx_map import DocxError, map_docx
 from .documents import DocumentUnreadable, canonical_document_url, fetch_docx, google_file_id
 from .query import get_my_attendance_codes
 from .text_parser import parse_post_text
-from .validate import TeachingWeek, Validation, decide_code_write, validate_extraction
+from .validate import TeachingWeek, Validation, decide_code_write, merge_consensus, validate_extraction
 from .vision import VisionFailure
 
 MAX_VISION_ATTEMPTS = 3  # lifetime per asset version (initial + retries across runs)
@@ -157,6 +157,10 @@ def extract_asset(conn, asset, vision, calendar, period, force_retry=False) -> s
         validation = validate_extraction(payload, **kwargs)
         attempt = asset['attempts'] + 1
         _record_run(conn, asset['id'], attempt, 'text_parser', {'model': None}, payload, validation.notes)
+    elif getattr(vision, 'readers', None):
+        payload, validation, attempt = _consensus_read(conn, asset, vision, kwargs)
+        if validation is None:
+            return 'pending' if payload == 'retry_later' else 'failed'
     else:
         if vision is None:
             return 'pending'
@@ -201,6 +205,47 @@ def extract_asset(conn, asset, vision, calendar, period, force_retry=False) -> s
     conn.execute('UPDATE attendance_assets SET extraction_status=%s, extraction_error=%s, extracted_at=now() WHERE id=%s',
                  (status, error, asset['id']))
     return status
+
+
+MAX_CONSENSUS_READS_PER_RUN = 3
+MAX_CONSENSUS_ATTEMPTS = 9  # lifetime reads per asset version
+
+
+def _consensus_read(conn, asset, vision, kwargs):
+    """Run independent reads until two agree (max 3 per run). Returns (payload, Validation|None, attempts)."""
+    attempt = asset['attempts']
+    reads, payloads = [], []
+    queue = list(vision.readers)
+    while queue and attempt < MAX_CONSENSUS_ATTEMPTS:
+        reader = queue.pop(0)
+        attempt += 1
+        try:
+            payload, meta = reader.extract(bytes(asset['bytes']), asset['mime'], _asset_context(asset))
+        except VisionFailure as exc:
+            if str(exc) == 'model_quota_exhausted':
+                raise
+            _record_run(conn, asset['id'], attempt, f'vision_failure:{exc}', {'model': getattr(reader, 'model', None)})
+            conn.execute('UPDATE attendance_assets SET attempts=%s, extraction_error=%s WHERE id=%s', (attempt, str(exc)[:300], asset['id']))
+            if exc.retryable and attempt < MAX_CONSENSUS_ATTEMPTS:
+                return 'retry_later', None, attempt
+            conn.execute("UPDATE attendance_assets SET extraction_status='failed' WHERE id=%s", (asset['id'],))
+            return 'failed', None, attempt
+        meta = dict(meta, reasoning=getattr(reader, 'effort', None))
+        v = validate_extraction(payload, **kwargs)
+        _record_run(conn, asset['id'], attempt, 'structural_error' if v.structural_error else 'ok', meta, payload,
+                    v.notes + ([v.structural_error] if v.structural_error else []))
+        reads.append(v)
+        payloads.append(payload)
+        if not queue:
+            merged, needs_more = merge_consensus(reads)
+            if needs_more and len(reads) < MAX_CONSENSUS_READS_PER_RUN:
+                queue.append(vision.tiebreaker)
+    conn.execute('UPDATE attendance_assets SET attempts=%s WHERE id=%s', (attempt, asset['id']))
+    if not reads:
+        conn.execute("UPDATE attendance_assets SET extraction_status='failed', extraction_error='attempts_exhausted' WHERE id=%s", (asset['id'],))
+        return 'failed', None, attempt
+    merged, _ = merge_consensus(reads)
+    return {'reads': payloads, 'notes': 'consensus'}, merged, attempt
 
 
 ASSET_SELECT = '''SELECT a.*, p.post_url, p.title AS post_title FROM attendance_assets a LEFT JOIN attendance_posts p ON p.id=a.post_id'''

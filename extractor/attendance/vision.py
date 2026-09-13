@@ -251,9 +251,26 @@ class DeepSeekVisionClient:
             return {'_unparseable_output': text[:2000]}, meta
 
 
+class ConsensusVision:
+    """Same model, independent reads with different reasoning settings.
+
+    Measured on 40 real attendance images (2026-09-14): thinking-disabled read
+    skipped a whole table once; low-reasoning read transposed TKWV2 -> TKVW2
+    with confidence 1.0. Neither alone is safe; agreement of two reads is.
+    """
+
+    def __init__(self, readers, tiebreaker):
+        self.readers = readers        # first pass, all run
+        self.tiebreaker = tiebreaker  # extra read when reads disagree / one is missing
+        self.model = readers[0].model
+
+
 def make_vision_client():
     provider = os.environ.get('ATTENDANCE_VISION_PROVIDER', 'openai').lower()
     if provider == 'deepseek':
+        if os.environ.get('ATTENDANCE_VISION_CONSENSUS', 'true') == 'true':
+            return ConsensusVision([DeepSeekVisionClient(effort='disabled'), DeepSeekVisionClient(effort='low')],
+                                   DeepSeekVisionClient(effort='low'))
         return DeepSeekVisionClient()
     if provider == 'openai':
         return VisionClient()

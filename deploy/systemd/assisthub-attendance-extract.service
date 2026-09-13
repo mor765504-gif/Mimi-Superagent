@@ -11,7 +11,7 @@ EnvironmentFile=/etc/runcaihub/secrets/neon-app.env
 Environment="ATTENDANCE_TEACHING_PERIOD=S2 2026"
 Environment=ATTENDANCE_VISION_PROVIDER=deepseek
 Environment=ATTENDANCE_VISION_MODEL=deepseek-flash
-Environment=ATTENDANCE_VISION_EFFORT=low
+Environment=ATTENDANCE_VISION_CONSENSUS=true
 Environment=ATTENDANCE_MAX_ASSETS_PER_RUN=25
 Environment=PYTHONDONTWRITEBYTECODE=1
 ExecStart=/opt/assisthub/intelligence-eval/venv/bin/python -m attendance run
