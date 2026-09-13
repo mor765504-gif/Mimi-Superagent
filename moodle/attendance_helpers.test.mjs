@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   courseCodeFromName, currentTeachingWeek, imageLocator, isAttendanceCandidate, linkedDocuments,
-  postContentHash, selectContentImages, shouldCaptureDiscussion, teachingPeriodFromName, weekFromText,
+  groupDiscussionLinks, postContentHash, selectContentImages, shouldCaptureDiscussion, teachingPeriodFromName, weekFromText,
 } from "./attendance_helpers.mjs";
 
 const TOKEN = "https://learning.monash.edu/tokenpluginfile.php/52be9b74/7244206/mod_forum/post/1694613";
@@ -82,4 +82,16 @@ test("I: recapture policy avoids re-opening old weeks every poll", () => {
   assert.equal(shouldCaptureDiscussion({ weekHint: 8, lastCapturedAt: now - 5 * hour, now, currentWeek: 8, recaptureMs: hour }), true);
   assert.equal(shouldCaptureDiscussion({ weekHint: 8, lastCapturedAt: now - 10_000, now, currentWeek: 8, recaptureMs: hour }), false);
   assert.equal(shouldCaptureDiscussion({ weekHint: null, lastCapturedAt: now - 2 * hour, now, currentWeek: 8, recaptureMs: hour }), true);
+});
+
+test("forum list: subject wins over longer last-post date link (BTW3201 week 8)", () => {
+  const href = "https://learning.monash.edu/mod/forum/discuss.php?d=797732";
+  const got = groupDiscussionLinks([
+    { href, text: "WEEK 8 - ATTENDANCE CODE" },
+    { href: `${href}&parent=1694613`, text: "Sat, 12 Sept 2026, 5:36 PM" },
+    { href: "https://learning.monash.edu/mod/forum/discuss.php?d=729283", text: "Mon, 27 July 2026, 5:40 AM" },
+    { href: "https://learning.monash.edu/mod/forum/discuss.php?d=729283#p1", text: "WEEK 1 - ATTENDANCE CODE" },
+  ]);
+  assert.deepEqual(got.map((d) => [d.id, d.title]), [["797732", "WEEK 8 - ATTENDANCE CODE"], ["729283", "WEEK 1 - ATTENDANCE CODE"]]);
+  assert.ok(got.every((d) => isAttendanceCandidate(d.title)));
 });

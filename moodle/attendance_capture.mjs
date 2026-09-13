@@ -5,7 +5,7 @@
 import fs from "node:fs/promises";
 import {
   courseCodeFromName, currentTeachingWeek, imageLocator, isAttendanceCandidate, linkedDocuments,
-  postContentHash, selectContentImages, sha256, shouldCaptureDiscussion, teachingPeriodFromName, weekFromText,
+  groupDiscussionLinks, postContentHash, selectContentImages, sha256, shouldCaptureDiscussion, teachingPeriodFromName, weekFromText,
 } from "./attendance_helpers.mjs";
 
 const week1Start = process.env.ATTENDANCE_WEEK1_START || "2026-07-27";
@@ -29,17 +29,10 @@ async function forumLinks(page) {
 }
 
 async function discussionLinks(page) {
-  return page.locator('a[href*="/mod/forum/discuss.php?d="]').evaluateAll((links) => {
-    const byId = new Map();
-    for (const a of links) {
-      const id = new URL(a.href).searchParams.get("d");
-      const text = (a.getAttribute("title") || a.textContent || "").replace(/\s+/g, " ").trim();
-      if (!id || !text) continue;
-      const prev = byId.get(id);
-      if (!prev || text.length > prev.title.length) byId.set(id, { id, title: text, href: `${new URL(a.href).origin}/mod/forum/discuss.php?d=${id}` });
-    }
-    return [...byId.values()];
-  });
+  const raw = await page.locator('a[href*="/mod/forum/discuss.php?d="]').evaluateAll((links) => links.map((a) => ({
+    href: a.href, text: (a.getAttribute("title") || a.textContent || "").replace(/\s+/g, " ").trim(),
+  })));
+  return groupDiscussionLinks(raw);
 }
 
 // Runs in the browser: snapshot every post on a discussion page.

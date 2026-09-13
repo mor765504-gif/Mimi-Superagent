@@ -112,3 +112,24 @@ export function shouldCaptureDiscussion({ weekHint, lastCapturedAt, now, current
   if (weekHint == null) return stale; // persistent threads (MKW1120) / linked-doc reminders
   return stale && weekHint >= currentWeek - 1;
 }
+
+const DATE_LIKE = /^(mon|tue|wed|thu|fri|sat|sun)[a-z]*,?\s+\d{1,2}\s+[a-z]{3,9}\.?\s+\d{4}|^\d{1,2}\s+[a-z]{3,9}\s+\d{4}|^(reply|replies|\d+ repl)/i;
+
+// A discussion appears in several links (title, last-post date, author...).
+// Keep the real subject: the first non-date text for each discussion id.
+export function groupDiscussionLinks(links) {
+  const byId = new Map();
+  for (const link of links) {
+    let id;
+    try { id = new URL(link.href).searchParams.get("d"); } catch { continue; }
+    const text = String(link.text || "").trim();
+    if (!id || !text) continue;
+    const entry = byId.get(id) || { id, href: `${new URL(link.href).origin}/mod/forum/discuss.php?d=${id}`, texts: [] };
+    entry.texts.push(text);
+    byId.set(id, entry);
+  }
+  return [...byId.values()].map((e) => {
+    const subjects = e.texts.filter((t) => !DATE_LIKE.test(t));
+    return { id: e.id, href: e.href, title: subjects[0] || e.texts[0] };
+  });
+}

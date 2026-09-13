@@ -115,6 +115,8 @@ def get_my_attendance_codes(conn, week: Optional[int] = None, teaching_period: s
                          (teaching_period, week)).fetchall()
     known = conn.execute('SELECT DISTINCT course_code FROM attendance_posts WHERE teaching_period=%s', (teaching_period,)).fetchall()
 
+    blocked = conn.execute('''SELECT 1 FROM attendance_assets WHERE teaching_period=%s AND extraction_status='pending'
+                              AND extraction_error='model_quota_exhausted' LIMIT 1''', (teaching_period,)).fetchone()
     course_codes = sorted({c['course_code'] for c in classes} | {k['course_code'] for k in known})
     by: Dict[str, dict] = {}
     courses = []
@@ -126,6 +128,8 @@ def get_my_attendance_codes(conn, week: Optional[int] = None, teaching_period: s
             [a for a in assets if a['course_code'] == code],
             sorted([d for d in docs if d['course_code'] == code], key=lambda d: d['checked_at'], reverse=True),
             [p for p in posts if p['course_code'] == code]))
+        if blocked and courses[-1]['state'] == 'candidate_found' and 'vision_model_quota_exhausted_action_required' not in courses[-1]['reasons']:
+            courses[-1]['reasons'].append('vision_model_quota_exhausted_action_required')
     return {'teaching_period': teaching_period, 'week': week, 'current_week': current,
             'week_dates': {'starts_on': tw['starts_on'].isoformat(), 'ends_on': tw['ends_on'].isoformat(), 'source': tw['source']} if tw else None,
             'generated_at': datetime.now(timezone.utc).isoformat(), 'model_calls': 0, 'courses': courses}
