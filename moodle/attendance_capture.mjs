@@ -221,7 +221,12 @@ export async function captureAttendance(context, pool, courses) {
         for (const forum of (chosen.length ? chosen : forums).slice(0, 3)) {
           await page.goto(forum.href, { waitUntil: "domcontentloaded", timeout: 60_000 });
           await settle(page);
-          const discussions = (await discussionLinks(page)).filter((d) => isAttendanceCandidate(d.title));
+          const allDiscussions = await discussionLinks(page);
+          if (debugDir) {
+            await fs.mkdir(debugDir, { recursive: true }).catch(() => {});
+            await fs.writeFile(`${debugDir}/forum-${courseCode}.json`, JSON.stringify({ forums, forum, allDiscussions, url: page.url() }, null, 1)).catch(() => {});
+          }
+          const discussions = allDiscussions.filter((d) => isAttendanceCandidate(d.title));
           for (const discussion of discussions) {
             const weekHint = weekFromText(discussion.title);
             if (!shouldCaptureDiscussion({ weekHint, lastCapturedAt: lastCaptured.get(discussion.id), now, currentWeek, recaptureMs })) continue;
