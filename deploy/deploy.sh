@@ -20,9 +20,9 @@ envrun() {
   local props=""; for f in $envs; do props="$props -p EnvironmentFile=$f"; done
   $S "systemd-run --quiet --wait --pipe --collect -p User=assisthub -p Group=assisthub $props -p WorkingDirectory=/opt/assisthub/attendance/current/extractor $*"
 }
-migrate() { envrun /etc/runcaihub/secrets/intelligence-eval-admin.env $PY -m attendance migrate; }
+migrate() { envrun /etc/runcaihub/secrets/neon-prod.env $PY -m attendance migrate; }
 db_test() {
-  envrun /etc/runcaihub/secrets/intelligence-eval-admin.env /bin/sh -c "'ATTENDANCE_TEST_DATABASE_URL=\$DATABASE_URL exec $PY -m unittest discover -s tests -v'"
+  envrun /etc/runcaihub/secrets/neon-prod.env /bin/sh -c "'ATTENDANCE_TEST_DATABASE_URL=\$DATABASE_URL exec $PY -m unittest discover -s tests -v'"
 }
 moodle() {
   $S "set -e; cd /opt/assisthub/moodle; B=backups/attendance-\$(date -u +%Y%m%dT%H%M%SZ); mkdir -p \$B; cp collector.mjs Dockerfile compose.yaml \$B/;
