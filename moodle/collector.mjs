@@ -5,18 +5,35 @@ import { chromium } from "playwright";
 import pg from "pg";
 import { assignmentLinks, assignmentPageTitle, resolveAssignmentTitle } from "./assignment_titles.mjs";
 import { captureAttendance } from "./attendance_capture.mjs";
-import { isMoodleHost, isStrayPage, withSessionRestore } from "./attendance_helpers.mjs";
+import { isMoodleHost, strayPagesToClose, withSessionRestore } from "./attendance_helpers.mjs";
+import { ensureMoodleSession, runAttendanceWatchLoop, watchConfig } from "./attendance_watch.mjs";
 
 const { Pool } = pg;
 const url = process.env.MOODLE_URL || "https://learning.monash.edu/my/courses.php";
 const intervalMs = Number(process.env.MOODLE_SYNC_MINUTES || 15) * 60_000;
 const healthPath = process.env.MOODLE_HEALTH_PATH || "/data/health.json";
-const pool = new Pool({ connectionString: process.env.DATABASE_URL, max: 2 });
+const captureEnabled = process.env.ATTENDANCE_CAPTURE_ENABLED !== "false";
+const watchEnabled = captureEnabled && process.env.ATTENDANCE_WATCH_ENABLED !== "false";
+const pool = new Pool({ connectionString: process.env.DATABASE_URL, max: 3 });
+
+// Top-level status/at belong to the full sync (the Docker healthcheck reads
+// `at`); the watcher only fills its own block. Writes are serialized.
+let fullSyncHealth = { status: "starting", at: new Date().toISOString() };
+let watchHealth = null;
+let healthWrite = Promise.resolve();
+
+function writeHealth() {
+  const body = { ...fullSyncHealth, ...(watchHealth ? { attendance_watch: watchHealth } : {}) };
+  healthWrite = healthWrite.then(async () => {
+    await fs.writeFile(`${healthPath}.tmp`, JSON.stringify(body), { mode: 0o600 });
+    await fs.rename(`${healthPath}.tmp`, healthPath);
+  }).catch((error) => console.error("health_write_failed", error.message));
+  return healthWrite;
+}
 
 async function health(status, detail = {}) {
-  const body = { status, at: new Date().toISOString(), ...detail };
-  await fs.writeFile(`${healthPath}.tmp`, JSON.stringify(body), { mode: 0o600 });
-  await fs.rename(`${healthPath}.tmp`, healthPath);
+  fullSyncHealth = { status, at: new Date().toISOString(), ...detail };
+  await writeHealth();
 }
 
 function hash(value) {
@@ -85,14 +102,28 @@ async function saveSnapshot(courses, assignments) {
   }
 }
 
-async function closeStrayPages(keep, loggedIn) {
-  let closed = 0;
-  for (const other of keep.context().pages()) {
-    if (other === keep || !isStrayPage(other.url(), { loggedIn })) continue;
-    await other.close().catch(() => {});
-    closed += 1;
-  }
-  if (closed) console.log("closed_stray_pages", closed);
+// Full-sync page + watcher page; never closed as stray (spec A1).
+const protectedPages = new Set();
+let latestCourses = null;
+// Last login state seen by the full sync. While logged out the watcher does
+// not navigate (a fresh Okta flow could disturb the user's login in noVNC).
+let sessionLoggedIn = null;
+
+async function closeStrayPages(context, loggedIn) {
+  const stray = strayPagesToClose(context.pages(), protectedPages, { loggedIn });
+  for (const other of stray) await other.close().catch(() => {});
+  if (stray.length) console.log("closed_stray_pages", stray.length);
+}
+
+// Watcher course list: the latest full-sync scrape, else what the previous
+// run stored (so the watcher does not wait for a full sync after restart).
+async function getCourses() {
+  if (latestCourses) return latestCourses;
+  const result = await pool.query(
+    `SELECT c.name, c.url, c.external_course_id AS "externalId"
+     FROM courses c JOIN sources s ON s.id=c.source_id WHERE s.kind='moodle'`,
+  );
+  return result.rows;
 }
 
 async function scrape(page) {
@@ -105,7 +136,8 @@ async function scrape(page) {
     await page.waitForLoadState("networkidle", { timeout: 15_000 }).catch(() => {});
   }
   const loggedIn = isMoodleHost(page.url());
-  await closeStrayPages(page, loggedIn);
+  sessionLoggedIn = loggedIn;
+  await closeStrayPages(page.context(), loggedIn);
   if (!loggedIn) {
     await health("login_required", { page: new URL(page.url()).hostname });
     return null;
@@ -163,7 +195,9 @@ async function scrape(page) {
     }
   }
   const counts = await saveSnapshot(courses, assignments);
-  if (process.env.ATTENDANCE_CAPTURE_ENABLED !== "false") {
+  latestCourses = courses;
+  // With the watcher on, it owns attendance capture (spec A7).
+  if (captureEnabled && !watchEnabled) {
     try {
       counts.attendance = await captureAttendance(page.context(), pool, courses);
     } catch (error) {
@@ -186,10 +220,12 @@ const context = await chromium.launchPersistentContext("/data/profile", {
   args: ["--disable-dev-shm-usage", "--no-first-run", "--no-default-browser-check", "--restore-last-session"],
 });
 let shuttingDown = false;
+const watchAbort = new AbortController();
 for (const signal of ["SIGTERM", "SIGINT"]) {
   process.on(signal, async () => {
     if (shuttingDown) return;
     shuttingDown = true;
+    watchAbort.abort();
     // Graceful close lets Chromium persist the session for restore on restart.
     await context.close().catch(() => {});
     await pool.end().catch(() => {});
@@ -198,6 +234,22 @@ for (const signal of ["SIGTERM", "SIGINT"]) {
 }
 const pages = context.pages();
 const page = pages[0] || await context.newPage();
+protectedPages.add(page);
+
+if (watchEnabled) {
+  const attendancePage = await context.newPage();
+  protectedPages.add(attendancePage);
+  runAttendanceWatchLoop({
+    context, pool, page: attendancePage, getCourses, signal: watchAbort.signal, config: watchConfig(),
+    onNewPage: (replacement) => protectedPages.add(replacement),
+    deps: { ensureSession: async (watcherPage) => sessionLoggedIn !== false && ensureMoodleSession(watcherPage, url) },
+    healthSink: (block) => {
+      watchHealth = block;
+      if (block.status !== "ok" || block.new_assets || block.errors?.length) console.log("attendance_watch", JSON.stringify(block));
+      writeHealth();
+    },
+  }).catch((error) => console.error("attendance_watch_stopped", error.message));
+}
 
 while (true) {
   let delay = intervalMs;

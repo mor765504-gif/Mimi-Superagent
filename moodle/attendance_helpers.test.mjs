@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   courseCodeFromName, currentTeachingWeek, imageLocator, isAttendanceCandidate, linkedDocuments,
-  groupDiscussionLinks, isMoodleHost, isStrayPage, postContentHash, withSessionRestore, selectContentImages, shouldCaptureDiscussion, shouldCaptureDiscussionRealtime, attendanceRecaptureDelayMs, teachingPeriodFromName, weekFromText,
+  groupDiscussionLinks, isMoodleHost, isStrayPage, strayPagesToClose, postContentHash, withSessionRestore, selectContentImages, shouldCaptureDiscussion, shouldCaptureDiscussionRealtime, attendanceRecaptureDelayMs, teachingPeriodFromName, weekFromText,
 } from "./attendance_helpers.mjs";
 
 const TOKEN = "https://learning.monash.edu/tokenpluginfile.php/52be9b74/7244206/mod_forum/post/1694613";
@@ -144,4 +144,17 @@ test("recapture delay per week class", () => {
   assert.equal(delay(7), PREVIOUS);
   assert.equal(delay(6), null);
   assert.equal(delay(9), null);
+});
+
+test("A1: protected pages (full sync + watcher) are never closed as stray", () => {
+  const page = (u) => ({ url: () => u });
+  const main = page("https://learning.monash.edu/my/courses.php");
+  const watcher = page("about:blank");
+  const watcherOnLogin = page("https://monash.okta.com/login");
+  const blank = page("about:blank");
+  const login = page("https://monash.okta.com/app");
+  const other = page("https://learning.monash.edu/mod/forum/view.php?id=1");
+  const all = [main, watcher, blank, login, other, watcherOnLogin];
+  assert.deepEqual(strayPagesToClose(all, new Set([main, watcher, watcherOnLogin]), { loggedIn: true }), [blank, login]);
+  assert.deepEqual(strayPagesToClose(all, new Set([main, watcher, watcherOnLogin]), { loggedIn: false }), [blank]);
 });

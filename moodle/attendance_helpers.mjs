@@ -160,6 +160,12 @@ export function isStrayPage(pageUrl, { loggedIn }) {
   try { return LOGIN_HOSTS.test(new URL(value).hostname); } catch { return false; }
 }
 
+// Pages in `protectedPages` (the full-sync page and the watcher page) are
+// never closed, even while blank or sitting on the login host.
+export function strayPagesToClose(pages, protectedPages, { loggedIn }) {
+  return pages.filter((p) => !protectedPages.has(p) && isStrayPage(p.url(), { loggedIn }));
+}
+
 export function isMoodleHost(pageUrl) {
   try { return ["learning.monash.edu", "lms.monash.edu"].includes(new URL(pageUrl).hostname); } catch { return false; }
 }
