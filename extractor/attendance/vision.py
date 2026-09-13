@@ -125,6 +125,10 @@ class VisionClient:
             with self._open(request, timeout=self.timeout) as response:
                 raw = response.read(2_000_001)
         except urllib.error.HTTPError as exc:
+            if exc.code == 429:
+                detail = exc.read(4096) if hasattr(exc, 'read') and exc.fp else b''
+                if b'insufficient_quota' in detail or b'credit_balance_exhausted' in detail:
+                    raise VisionFailure('model_quota_exhausted', True) from None
             raise VisionFailure(f'http_{exc.code}', exc.code == 429 or 500 <= exc.code <= 599) from None
         except (TimeoutError, socket.timeout):
             raise VisionFailure('timeout', True) from None

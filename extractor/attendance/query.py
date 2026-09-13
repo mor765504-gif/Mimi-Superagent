@@ -60,6 +60,8 @@ def compute_course_view(course_code: str, week: int, my_classes: List[dict], cod
     elif pending:
         view['state'] = 'candidate_found'
         view['reasons'].append(f'{len(pending)}_resource(s)_awaiting_extraction')
+        if any(a.get('extraction_error') == 'model_quota_exhausted' for a in pending):
+            view['reasons'].append('vision_model_quota_exhausted_action_required')
     elif uncertain:
         view['state'] = 'extraction_ambiguous'
         view['reasons'] += [f"{a['source_kind']}:{a.get('extraction_error') or a['extraction_status']}" for a in uncertain][:5]

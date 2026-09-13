@@ -162,6 +162,10 @@ def extract_asset(conn, asset, vision, calendar, period, force_retry=False) -> s
             try:
                 payload, meta = vision.extract(bytes(asset['bytes']), asset['mime'], _asset_context(asset))
             except VisionFailure as exc:
+                if str(exc) == 'model_quota_exhausted':
+                    # Billing problem, not an extraction attempt: stay pending, burn no retries.
+                    conn.execute('UPDATE attendance_assets SET extraction_error=%s WHERE id=%s', ('model_quota_exhausted', asset['id']))
+                    raise
                 _record_run(conn, asset['id'], attempt, f'vision_failure:{exc}')
                 conn.execute('UPDATE attendance_assets SET attempts=%s, extraction_error=%s WHERE id=%s', (attempt, str(exc)[:300], asset['id']))
                 if exc.retryable and attempt < MAX_VISION_ATTEMPTS:
@@ -202,8 +206,13 @@ def process_pending_assets(conn, vision, period, limit=25) -> dict:
                           AND a.source_kind IN ('moodle_text','moodle_image','docx_image')
                         ORDER BY a.week_hint DESC NULLS FIRST, a.id LIMIT %s''', (period, limit)).fetchall()
     for asset in rows:
-        with conn.transaction():
-            status = extract_asset(conn, asset, vision, calendar, period)
+        try:
+            with conn.transaction():
+                status = extract_asset(conn, asset, vision, calendar, period)
+        except VisionFailure as exc:
+            conn.execute('UPDATE attendance_assets SET extraction_error=%s WHERE id=%s', (str(exc), asset['id']))
+            stats['blocked'] = str(exc)
+            break
         stats[status] = stats.get(status, 0) + 1
     return stats
 
