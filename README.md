@@ -1,18 +1,24 @@
 # assisthub-attendance
 
 An attendance-code extraction sub-pipeline for AssistHub. It adds to the existing Moodle ingestion; it does not replace it.
-Moodle login, the 15-minute polling, Neon and the Secretary API are all reused.
+Moodle login, the 15-minute full sync, Neon and the Secretary API are all reused.
+Realtime design and plan: `docs/superpowers/specs/2026-09-14-attendance-realtime-design.md`, `docs/superpowers/plans/2026-09-14-attendance-realtime-implementation-plan.md` (Phase A is live in this code).
 
 ```
-assisthub-moodle (existing persistent Playwright session, every 15 min)
-  └─ attendance_capture.mjs     discover announcements → open the original Moodle post → text/tables/links + image bytes
+assisthub-moodle (one persistent Playwright session)
+  ├─ full sync page            courses + assignments, every 15 min
+  └─ attendance_watch.mjs      own page, every 90 s ± 15 s
+       forum targets cached (rediscovered every 30 min or when courses change)
+       current week / no-week threads reopened every 90 s, previous week every 15 min, older never
+       └─ attendance_capture.mjs  open the original Moodle post → text/tables/links + image bytes
          │   (Gmail is not a source of truth)
          ▼
-Neon: attendance_posts / attendance_assets (evidence, sha256, provenance)
+Neon: attendance_posts / attendance_assets (evidence, sha256, provenance; pending rows are the work queue)
+         │   pg_notify('assisthub_attendance_ready', asset_id) on commit (wake hint for Phase B daemon)
          ▼
-assisthub-attendance-extract.timer (host, every 5 min)
+assisthub-attendance-extract.timer (host, every 1 min)
   ├─ moodle_text   → text_parser (no model)
-  ├─ moodle_image  → vision (gpt-5.6-terra, same model on retry)
+  ├─ moodle_image  → DeepSeek deepseek-flash, two-read consensus + tiebreak
   └─ linked_document → Google Doc export DOCX → word/document.xml document order
                       "Week N" heading ↔ following image (never imageN.png) → vision
          ▼
@@ -26,7 +32,7 @@ get_my_attendance_codes(week)  ← GET /v1/attendance?week=N, /v1/secretary/brie
 
 | Path | Contents |
 |---|---|
-| `moodle/` | Production collector (baseline commit a70bdc7) + `attendance_helpers.mjs` / `attendance_capture.mjs` |
+| `moodle/` | Production collector (baseline commit a70bdc7) + `attendance_helpers.mjs` / `attendance_capture.mjs` / `attendance_watch.mjs` |
 | `migrations/012_attendance_codes.sql` | Idempotent migration; seeds the S2 2026 teaching weeks and the student's classes |
 | `extractor/attendance/` | `docx_map` `documents` `vision` `transport` `validate` `text_parser` `pipeline` `query` |
 | `api/attendance_api.py` | Wraps the pinned API release and adds `/v1/attendance` |
@@ -64,8 +70,9 @@ runuser -u assisthub -- /opt/assisthub/intelligence-eval/venv/bin/python \
 
 ## Rollback
 
-- Collector: copy `collector.mjs Dockerfile compose.yaml` back from `/opt/assisthub/moodle/backups/attendance-*/`, then `docker compose build && up -d`
-  (or set `ATTENDANCE_CAPTURE_ENABLED=false`).
+- Collector: copy the files back from `/opt/assisthub/moodle/backups/attendance-*/`, then `docker compose build && up -d`
+  (or set `ATTENDANCE_WATCH_ENABLED=false` to fall back to capture after each 15-minute full sync; `ATTENDANCE_CAPTURE_ENABLED=false` disables capture entirely).
+  `/data/health.json` → `attendance_watch` shows the watcher's last pass.
 - API: delete `/etc/systemd/system/assisthub-api.service.d/zz-attendance.conf` → `daemon-reload` → `restart assisthub-api`.
 - Extraction: `systemctl disable --now assisthub-attendance-extract.timer`.
 - The tables are additive only and do not change any existing table.
