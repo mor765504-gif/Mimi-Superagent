@@ -1,0 +1,40 @@
+services:
+  whatsapp-collector:
+    build: .
+    container_name: assisthub-whatsapp
+    restart: unless-stopped
+    init: true
+    user: "1000:1000"
+    env_file:
+      - /etc/runcaihub/secrets/neon-app.env
+      - /etc/runcaihub/secrets/whatsapp-collector.env
+    environment:
+      WA_HEALTH_PATH: /data/health.json
+    volumes:
+      - /var/lib/assisthub/whatsapp:/data
+    tmpfs:
+      - /tmp:size=128m,mode=1777
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    mem_limit: 256m
+    cpus: 0.5
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - >-
+          const fs=require('fs');const p='/data/health.json';const s=JSON.parse(fs.readFileSync(p));
+          if(!['starting','awaiting_qr','authenticated','ready','reconnecting'].includes(s.status))process.exit(1);
+          if(Date.now()-Date.parse(s.at)>900000)process.exit(1)
+      interval: 1m
+      timeout: 5s
+      retries: 3
+      start_period: 2m
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "3"

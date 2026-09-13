@@ -1,0 +1,11 @@
+{
+  "seed": {
+    "schema_version": "ra-handoff-seed-v1", "as_of": "2026-09-05",
+    "records": [
+      {"legacy_id": "HKRA-001", "legacy_source_row": 2, "action_bucket": "priority_now", "assessment_as_of": "2026-09-05", "legacy_original_fields": {"学校": "Example", "项目/岗位名字": "Synthetic expired role", "记录性质": "具体岗位", "申请截止": "2026-08-25", "岗位状态": "Open", "核验日期": "2026-08-20", "官方URL": "https://example.edu/roles", "old_score": 74}, "current_workbook_assessment": {"资料核验日": "2026-08-20T00:00:00", "原岗位可投性": "需确认"}, "followup_record": {"联系状态": "未记录"}},
+      {"legacy_id": "HKRA-002", "legacy_source_row": 3, "action_bucket": "verify_first", "assessment_as_of": "2026-09-05", "legacy_original_fields": {"学校": "Example", "项目/岗位名字": "Synthetic separate role sharing a URL", "记录性质": "具体岗位", "申请截止": "Rolling", "岗位状态": "Rolling", "核验日期": "2026-08-21", "官方URL": "https://example.edu/roles"}, "current_workbook_assessment": {}, "followup_record": {"联系状态": "未记录"}}
+    ],
+    "review_notes": [{"编号／范围": "HKRA-001", "核验结果": "Synthetic correction: old Open cannot establish present availability"}]
+  },
+  "registry": {"schema_version": "ra-source-seed-v1", "as_of": "2026-09-05", "sources": [{"source_seed_id": "RASRC-001", "url": "https://example.edu/roles", "school_official_domain": true, "universities": ["Example"], "source_kinds": ["具体岗位"], "references": ["HKRA-001:官方URL", "HKRA-002:官方URL"]}]}
+}

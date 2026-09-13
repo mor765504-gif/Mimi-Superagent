@@ -1,0 +1,24 @@
+[Unit]
+Description=AssistHub background understanding worker %i
+After=network-online.target
+[Service]
+User=assisthub
+Group=assisthub
+WorkingDirectory=/opt/assisthub/intelligence-production/releases/59b4a96bda207155
+EnvironmentFile=/etc/runcaihub/secrets/intelligence-production.env
+EnvironmentFile=/etc/runcaihub/secrets/intelligence-model.env
+EnvironmentFile=/etc/runcaihub/secrets/assisthub-ai-proxy.env
+EnvironmentFile=/etc/runcaihub/secrets/intelligence-runtime.env
+ExecStart=/opt/assisthub/intelligence-eval/venv/bin/python /opt/assisthub/intelligence-production/releases/59b4a96bda207155/shadow_daemon.py serve
+Restart=on-failure
+RestartSec=30
+TimeoutStopSec=240
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+MemoryMax=384M
+CPUQuota=80%
+Nice=5
+[Install]
+WantedBy=multi-user.target

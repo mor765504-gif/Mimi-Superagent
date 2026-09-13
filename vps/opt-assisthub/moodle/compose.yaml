@@ -1,0 +1,41 @@
+services:
+  moodle-collector:
+    build: .
+    container_name: assisthub-moodle
+    restart: unless-stopped
+    init: true
+    stop_grace_period: 30s
+    env_file:
+      - /etc/runcaihub/secrets/neon-app.env
+    environment:
+      MOODLE_URL: https://learning.monash.edu/my/courses.php
+      MOODLE_SYNC_MINUTES: "15"
+      MOODLE_HEALTH_PATH: /data/health.json
+      TZ: Australia/Melbourne
+      ATTENDANCE_CAPTURE_ENABLED: "true"
+      ATTENDANCE_TEACHING_PERIOD: "S2 2026"
+      ATTENDANCE_WEEK1_START: "2026-07-27"
+      ATTENDANCE_RECAPTURE_MINUTES: "60"
+      ATTENDANCE_DEBUG_DIR: /data/attendance-debug
+    volumes:
+      - /var/lib/assisthub/moodle:/data
+    ports:
+      - 127.0.0.1:6080:6080
+    shm_size: 512mb
+    mem_limit: 1g
+    cpus: 1.0
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    healthcheck:
+      test: ["CMD", "node", "-e", "const s=JSON.parse(require('fs').readFileSync('/data/health.json'));if(Date.now()-Date.parse(s.at)>1200000)process.exit(1)"]
+      interval: 1m
+      timeout: 5s
+      retries: 3
+      start_period: 3m
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "3"

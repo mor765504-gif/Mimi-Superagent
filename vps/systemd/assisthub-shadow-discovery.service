@@ -1,0 +1,17 @@
+[Unit]
+Description=AssistHub authorized incremental discovery (no model calls)
+After=network-online.target
+[Service]
+Type=oneshot
+User=assisthub
+Group=assisthub
+WorkingDirectory=/opt/assisthub/intelligence-production/releases/b32b23d53bd4af3c
+EnvironmentFile=/etc/runcaihub/secrets/intelligence-production.env
+Environment=INTELLIGENCE_SHADOW_ENABLED=false
+Environment=PYTHONDONTWRITEBYTECODE=1
+ExecStart=/opt/assisthub/intelligence-eval/venv/bin/python /opt/assisthub/intelligence-production/releases/b32b23d53bd4af3c/shadow_daemon.py discover
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+MemoryMax=256M

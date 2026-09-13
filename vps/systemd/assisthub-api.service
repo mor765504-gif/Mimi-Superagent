@@ -1,0 +1,28 @@
+[Unit]
+Description=AssistHub read-only secretary API
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=assisthub
+Group=assisthub
+EnvironmentFile=/etc/runcaihub/secrets/neon-app.env
+EnvironmentFile=/etc/runcaihub/secrets/assisthub-query.env
+EnvironmentFile=/etc/runcaihub/secrets/assisthub-api.env
+ExecStart=/opt/assisthub/venv/bin/python /opt/assisthub/app/assisthub_api.py
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_INET AF_INET6
+LockPersonality=true
+MemoryMax=512M
+
+[Install]
+WantedBy=multi-user.target

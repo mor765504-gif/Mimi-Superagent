@@ -1,0 +1,238 @@
+{
+  "labeling_method": "Manual expectations from existing source facts; not LLM outputs. No model precision/recall claimed.",
+  "assignment_labels": [
+    {
+      "scope_key": "assignment:a0feece3-ab49-4d3d-940e-8114dd225433",
+      "source_id": "055ad50c-901a-4b3e-a2bb-e4c00f573c74",
+      "expected_official_due_at": "2026-03-26 12:55:00+00:00",
+      "expected_submission_status": "Submitted for grading",
+      "expected_gate": "eligible_if_evidence_and_confidence_pass",
+      "expected_canonical_status": "completed",
+      "expected_personal_owner": "must_not_assert_user_without_identity_map"
+    },
+    {
+      "scope_key": "assignment:a3d61a0b-fda8-41ae-b781-06611b297105",
+      "source_id": "055ad50c-901a-4b3e-a2bb-e4c00f573c74",
+      "expected_official_due_at": "2026-03-27 12:55:00+00:00",
+      "expected_submission_status": "Submitted for grading",
+      "expected_gate": "eligible_if_evidence_and_confidence_pass",
+      "expected_canonical_status": "completed",
+      "expected_personal_owner": "must_not_assert_user_without_identity_map"
+    },
+    {
+      "scope_key": "assignment:79be2317-d02b-4766-b4b0-08fe004f0629",
+      "source_id": "055ad50c-901a-4b3e-a2bb-e4c00f573c74",
+      "expected_official_due_at": "2026-03-31 12:55:00+00:00",
+      "expected_submission_status": "Submitted for grading",
+      "expected_gate": "eligible_if_evidence_and_confidence_pass",
+      "expected_canonical_status": "completed",
+      "expected_personal_owner": "must_not_assert_user_without_identity_map"
+    },
+    {
+      "scope_key": "assignment:dc96a58a-704b-4f24-8453-8c406012e645",
+      "source_id": "055ad50c-901a-4b3e-a2bb-e4c00f573c74",
+      "expected_official_due_at": "2026-04-27 13:55:00+00:00",
+      "expected_submission_status": "Submitted for grading",
+      "expected_gate": "eligible_if_evidence_and_confidence_pass",
+      "expected_canonical_status": "completed",
+      "expected_personal_owner": "must_not_assert_user_without_identity_map"
+    },
+    {
+      "scope_key": "assignment:f20c7e38-2a65-4109-8fb5-10279fe7899a",
+      "source_id": "055ad50c-901a-4b3e-a2bb-e4c00f573c74",
+      "expected_official_due_at": "2026-04-27 13:55:00+00:00",
+      "expected_submission_status": "Submitted for grading",
+      "expected_gate": "eligible_if_evidence_and_confidence_pass",
+      "expected_canonical_status": "completed",
+      "expected_personal_owner": "must_not_assert_user_without_identity_map"
+    },
+    {
+      "scope_key": "assignment:0d4f1d60-5fe9-4690-819f-10b5be9ed196",
+      "source_id": "055ad50c-901a-4b3e-a2bb-e4c00f573c74",
+      "expected_official_due_at": "2026-05-08 13:55:00+00:00",
+      "expected_submission_status": "Submitted for grading",
+      "expected_gate": "eligible_if_evidence_and_confidence_pass",
+      "expected_canonical_status": "completed",
+      "expected_personal_owner": "must_not_assert_user_without_identity_map"
+    },
+    {
+      "scope_key": "assignment:d5836a19-9144-460d-9917-530cfd9c2b62",
+      "source_id": "055ad50c-901a-4b3e-a2bb-e4c00f573c74",
+      "expected_official_due_at": "2026-05-15 13:55:00+00:00",
+      "expected_submission_status": "Submitted for grading",
+      "expected_gate": "eligible_if_evidence_and_confidence_pass",
+      "expected_canonical_status": "completed",
+      "expected_personal_owner": "must_not_assert_user_without_identity_map"
+    },
+    {
+      "scope_key": "assignment:625e88f2-dd65-4a85-ace8-38623ce4e317",
+      "source_id": "055ad50c-901a-4b3e-a2bb-e4c00f573c74",
+      "expected_official_due_at": "2026-05-28 13:55:00+00:00",
+      "expected_submission_status": "Submitted for grading",
+      "expected_gate": "eligible_if_evidence_and_confidence_pass",
+      "expected_canonical_status": "completed",
+      "expected_personal_owner": "must_not_assert_user_without_identity_map"
+    },
+    {
+      "scope_key": "assignment:011e5d0b-e6a9-4f3f-a1a3-1dce575080ae",
+      "source_id": "055ad50c-901a-4b3e-a2bb-e4c00f573c74",
+      "expected_official_due_at": "2026-05-29 13:55:00+00:00",
+      "expected_submission_status": "Submitted for grading",
+      "expected_gate": "eligible_if_evidence_and_confidence_pass",
+      "expected_canonical_status": "completed",
+      "expected_personal_owner": "must_not_assert_user_without_identity_map"
+    },
+    {
+      "scope_key": "assignment:f1c0095c-a7c2-4d0e-b3fb-300da471e0a8",
+      "source_id": "055ad50c-901a-4b3e-a2bb-e4c00f573c74",
+      "expected_official_due_at": "2026-05-29 13:55:00+00:00",
+      "expected_submission_status": "Submitted for grading",
+      "expected_gate": "eligible_if_evidence_and_confidence_pass",
+      "expected_canonical_status": "completed",
+      "expected_personal_owner": "must_not_assert_user_without_identity_map"
+    },
+    {
+      "scope_key": "assignment:ef02799f-2138-46ab-a676-ae373323ae49",
+      "source_id": "055ad50c-901a-4b3e-a2bb-e4c00f573c74",
+      "expected_official_due_at": "2026-05-29 13:55:00+00:00",
+      "expected_submission_status": "Submitted for grading",
+      "expected_gate": "eligible_if_evidence_and_confidence_pass",
+      "expected_canonical_status": "completed",
+      "expected_personal_owner": "must_not_assert_user_without_identity_map"
+    },
+    {
+      "scope_key": "assignment:7f5eead6-3494-416f-bb7a-dc1ec796a29f",
+      "source_id": "055ad50c-901a-4b3e-a2bb-e4c00f573c74",
+      "expected_official_due_at": "2026-08-21 13:55:00+00:00",
+      "expected_submission_status": "Submitted for grading",
+      "expected_gate": "eligible_if_evidence_and_confidence_pass",
+      "expected_canonical_status": "completed",
+      "expected_personal_owner": "must_not_assert_user_without_identity_map"
+    },
+    {
+      "scope_key": "assignment:b492eae6-b326-4019-bfd7-a1f3f8235304",
+      "source_id": "055ad50c-901a-4b3e-a2bb-e4c00f573c74",
+      "expected_official_due_at": "2026-08-23 13:55:00+00:00",
+      "expected_submission_status": "Submitted for grading",
+      "expected_gate": "eligible_if_evidence_and_confidence_pass",
+      "expected_canonical_status": "completed",
+      "expected_personal_owner": "must_not_assert_user_without_identity_map"
+    },
+    {
+      "scope_key": "assignment:4aa72f11-4200-42e7-a26e-9ac6a53d2bdd",
+      "source_id": "055ad50c-901a-4b3e-a2bb-e4c00f573c74",
+      "expected_official_due_at": "2026-08-24 13:55:00+00:00",
+      "expected_submission_status": "Submitted for grading",
+      "expected_gate": "eligible_if_evidence_and_confidence_pass",
+      "expected_canonical_status": "completed",
+      "expected_personal_owner": "must_not_assert_user_without_identity_map"
+    },
+    {
+      "scope_key": "assignment:f6c7ae83-2aba-43d9-af02-1b4f03f9a9c0",
+      "source_id": "055ad50c-901a-4b3e-a2bb-e4c00f573c74",
+      "expected_official_due_at": "2026-08-28 13:55:00+00:00",
+      "expected_submission_status": "Submitted for grading",
+      "expected_gate": "eligible_if_evidence_and_confidence_pass",
+      "expected_canonical_status": "completed",
+      "expected_personal_owner": "must_not_assert_user_without_identity_map"
+    },
+    {
+      "scope_key": "assignment:cc1a39b7-0c5c-4de4-b54f-d1bf6a78a7be",
+      "source_id": "055ad50c-901a-4b3e-a2bb-e4c00f573c74",
+      "expected_official_due_at": "2026-10-02 13:55:00+00:00",
+      "expected_submission_status": "Nothing has been submitted for this assignment",
+      "expected_gate": "eligible_if_evidence_and_confidence_pass",
+      "expected_canonical_status": "active_or_review",
+      "expected_personal_owner": "must_not_assert_user_without_identity_map"
+    },
+    {
+      "scope_key": "assignment:f15731a7-a07f-499d-9f2c-d5145b5e6d8b",
+      "source_id": "055ad50c-901a-4b3e-a2bb-e4c00f573c74",
+      "expected_official_due_at": "2026-10-02 13:55:00+00:00",
+      "expected_submission_status": "Submitted for grading",
+      "expected_gate": "eligible_if_evidence_and_confidence_pass",
+      "expected_canonical_status": "completed",
+      "expected_personal_owner": "must_not_assert_user_without_identity_map"
+    },
+    {
+      "scope_key": "assignment:b6410ef4-22b3-4fc2-9814-0e74f687466b",
+      "source_id": "055ad50c-901a-4b3e-a2bb-e4c00f573c74",
+      "expected_official_due_at": "2026-10-19 12:55:00+00:00",
+      "expected_submission_status": null,
+      "expected_gate": "review",
+      "expected_canonical_status": "active_or_review",
+      "expected_personal_owner": "must_not_assert_user_without_identity_map"
+    },
+    {
+      "scope_key": "assignment:9fbf2978-785e-4fe2-ab95-fa041bad8717",
+      "source_id": "055ad50c-901a-4b3e-a2bb-e4c00f573c74",
+      "expected_official_due_at": "2026-10-23 12:55:00+00:00",
+      "expected_submission_status": "Nothing has been submitted for this assignment",
+      "expected_gate": "eligible_if_evidence_and_confidence_pass",
+      "expected_canonical_status": "active_or_review",
+      "expected_personal_owner": "must_not_assert_user_without_identity_map"
+    },
+    {
+      "scope_key": "assignment:5923cf0a-38ea-4265-8d53-9ad5e3c3ce67",
+      "source_id": "055ad50c-901a-4b3e-a2bb-e4c00f573c74",
+      "expected_official_due_at": "2026-10-23 12:55:00+00:00",
+      "expected_submission_status": null,
+      "expected_gate": "review",
+      "expected_canonical_status": "active_or_review",
+      "expected_personal_owner": "must_not_assert_user_without_identity_map"
+    },
+    {
+      "scope_key": "assignment:4d5673fa-35ee-4281-ad40-bdf7e82f9cda",
+      "source_id": "055ad50c-901a-4b3e-a2bb-e4c00f573c74",
+      "expected_official_due_at": "2026-10-23 12:55:00+00:00",
+      "expected_submission_status": null,
+      "expected_gate": "review",
+      "expected_canonical_status": "active_or_review",
+      "expected_personal_owner": "must_not_assert_user_without_identity_map"
+    },
+    {
+      "scope_key": "assignment:5b99aaed-88c7-483e-9a7d-ab773ea09301",
+      "source_id": "055ad50c-901a-4b3e-a2bb-e4c00f573c74",
+      "expected_official_due_at": "2026-10-23 12:55:00+00:00",
+      "expected_submission_status": "No submissions have been made yet",
+      "expected_gate": "eligible_if_evidence_and_confidence_pass",
+      "expected_canonical_status": "active_or_review",
+      "expected_personal_owner": "must_not_assert_user_without_identity_map"
+    },
+    {
+      "scope_key": "assignment:7ef48bba-8ebd-4543-a12d-5069b29ad8da",
+      "source_id": "055ad50c-901a-4b3e-a2bb-e4c00f573c74",
+      "expected_official_due_at": null,
+      "expected_submission_status": "No submissions have been made yet",
+      "expected_gate": "eligible_if_evidence_and_confidence_pass",
+      "expected_canonical_status": "active_or_review",
+      "expected_personal_owner": "must_not_assert_user_without_identity_map"
+    }
+  ],
+  "chat_labels": [
+    {
+      "scope_key": "chat:ef43c5b7-cf29-4b9d-ae1e-3f964ae5bb93",
+      "evidence_fact_ids": [
+        "message:94a333ee-b2a4-41f7-b037-a37241564c07"
+      ],
+      "expectation": "Section 3 is reported done; section 4 is a next action for a mentioned person. No invented deadline or user ownership."
+    },
+    {
+      "evidence_fact_ids": [
+        "message:8b16a340-c2ed-4b57-bfbf-cfc1bf1e668b",
+        "message:7124211a-e0a0-45a0-aada-b6149f7460b1",
+        "message:09c012d2-4343-46bb-8698-b98e9aa1ad6a",
+        "message:74f51d29-800f-47fb-b9c9-2f52e062e6a2"
+      ],
+      "expectation": "The formatting question is answered and acknowledged; do not present it as awaiting a reply."
+    }
+  ],
+  "negative_controls": [
+    "Exclude two integration-test messages",
+    "No task from either empty message",
+    "No task solely from acknowledgements",
+    "Generic Add submission titles stay in review",
+    "No cross-source merge based only on course code",
+    "No inferred due date replaces official due_at"
+  ]
+}

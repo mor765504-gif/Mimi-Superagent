@@ -1,0 +1,40 @@
+[
+  {
+    "container": "assisthub-whatsapp",
+    "path": "/app/collector.mjs",
+    "sha256": "fc65eb23b70d8492f69e057177956f47e5a8f87222fc6881edaa70be5c1150aa",
+    "exact_local_matches": [
+      "/Users/run176504/Documents/Codex/2026-09-02/https-chatgpt-com-share-6a97e618-1438/collector/collector.mjs"
+    ]
+  },
+  {
+    "container": "assisthub-moodle",
+    "path": "/app/assignment_titles.mjs",
+    "sha256": "272bbbc4f6fbe4c378935e4d9a065686ad7e1e47c172d471149e04088f689d10",
+    "exact_local_matches": [
+      "/Users/run176504/Documents/Codex/2026-09-05/files-mentioned-by-the-user-assisthub/work/server-source/moodle/assignment_titles.mjs"
+    ]
+  },
+  {
+    "container": "assisthub-moodle",
+    "path": "/app/collector.mjs",
+    "sha256": "288366f24055759d70988a006bd00ecd3ec27e489c3a9d6622e67ec58695ee1f",
+    "exact_local_matches": [
+      "/Users/run176504/Documents/Codex/2026-09-05/files-mentioned-by-the-user-assisthub/work/server-source/moodle/collector.mjs"
+    ]
+  },
+  {
+    "deployed_path": "/opt/assisthub/intelligence-production/releases/c768b34d3310f674/app/ai_transport.py",
+    "sha256": "6e0c01b0e1dd5152ab7197b9aa26d1b0ac32a76d8ab55194b10b90336f6bc7d8",
+    "exact_local_matches": [
+      "/Users/run176504/Documents/Codex/2026-09-05/files-mentioned-by-the-user-assisthub/work/server-source/app/ai_transport.py"
+    ]
+  },
+  {
+    "deployed_path": "/opt/assisthub/intelligence-production/releases/c768b34d3310f674/app/assisthub_api.py",
+    "sha256": "0b3651fd81c7320ed7f3a6b82eaaa38ef84f384b12334f5d5b1577f8f80a6631",
+    "exact_local_matches": [
+      "/Users/run176504/Documents/Codex/2026-09-05/files-mentioned-by-the-user-assisthub/work/server-source/app/assisthub_api.py"
+    ]
+  }
+]

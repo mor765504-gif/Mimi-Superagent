@@ -1,0 +1,30 @@
+[Unit]
+Description=AssistHub asynchronous intelligence worker
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=assisthub
+Group=assisthub
+WorkingDirectory=/opt/assisthub/intelligence
+# Dedicated file: DATABASE_URL, OPENAI_API_KEY, OPENAI_BASE_URL only.
+EnvironmentFile=/etc/runcaihub/secrets/intelligence.env
+Environment=INTELLIGENCE_PROMOTION_ENABLED=false
+ExecStart=/opt/assisthub/intelligence/venv/bin/python worker.py serve
+Restart=on-failure
+RestartSec=30
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_INET AF_INET6
+LockPersonality=true
+MemoryMax=256M
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

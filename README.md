@@ -1,0 +1,80 @@
+# AssistHub (RunCaiHub) — AI secretary system
+
+A full snapshot of the private AI secretary running on the VPS (`23.27.96.23`), exported on 2026-09-14.
+It contains application code, systemd units, the database schema, and design documents. **It contains no keys, sessions, or data.**
+
+## System architecture
+
+```
+                 ┌────────────── Sources ──────────────┐
+WhatsApp (Baileys) ─ docker assisthub-whatsapp ─┐
+Moodle (Playwright, 15 min) ─ docker assisthub-moodle ─┤──► Neon PostgreSQL (fact source)
+  └─ attendance capture (sign-in code evidence) ──────┘         │
+                                                               │
+systemd timers / workers (Python, /opt/assisthub/intelligence-production/releases/<hash>)
+  ├─ assisthub-shadow-discovery.timer     every minute: discover new sources (no model calls)
+  ├─ assisthub-shadow-worker@1/2          background understanding (model: gpt-5.6-luna/terra/sol)
+  ├─ assisthub-strategy-discovery.timer   daily strategy input
+  └─ assisthub-attendance-extract.timer   every 5 min: sign-in code image recognition (DeepSeek, two-read consensus)
+                                                               │
+assisthub-api.service (127.0.0.1:8787, fronted by Caddy)       ▼
+  /v1/secretary/brief · /v1/attendance · /v1/calendar/* · /v1/feedback · /openapi.json
+                                                               │
+                                                     GPT Action / Secretary
+```
+
+## Directory layout
+
+| Path | Contents |
+|---|---|
+| `vps/opt-assisthub/app/` | Original secretary API (`assisthub_api.py`: brief, OpenAPI, bearer auth) |
+| `vps/opt-assisthub/collector/` | WhatsApp collector (Node, Baileys, read-only) |
+| `vps/opt-assisthub/moodle/` | Moodle collector (Playwright persistent login + attendance capture) |
+| `vps/opt-assisthub/intelligence-eval/` | Intelligence development/evaluation tree (provider, compute_policy, migrations, tests) |
+| `vps/opt-assisthub/intelligence-production/releases/<hash>/` | Immutable production releases; each systemd unit pins its own release |
+| `vps/opt-assisthub/intelligence-v2/` | v2 release |
+| `vps/opt-assisthub/ra-registry-import/` | RA (research assistant opportunities) import code (raw data not exported) |
+| `vps/systemd/` | All `assisthub-*` units and API drop-ins |
+| `vps/database/schema.sql` | Production database structure (37 tables, 2 views; generated from the catalog, no data) |
+| `docs/baseline/` | Baseline, repository mapping, master construction blueprint v3.1, reconciliation ledger |
+| `docs/superpowers/` | Design specs / plans |
+| `attendance/` | Sign-in code sub-pipeline (git submodule → `assisthub-attendance`) |
+
+Units pinned to releases (as of the export):
+
+- API `c768b34d3310f674`, wrapped by `attendance/api/attendance_api.py`
+- discovery `b32b23d53bd4af3c`
+- worker / strategy `59b4a96bda207155`
+
+## Intentionally excluded (still only on the VPS)
+
+- `/etc/runcaihub/secrets/*.env`: database connection strings, OpenAI/DeepSeek keys, API tokens
+- Chromium profile (Moodle login state), WhatsApp auth, the tg-wecom Telegram session
+- Network/VPN layer: sing-box, WireGuard, Caddy, subscriptions, client configs (these hold credentials, so they are not exported)
+- tg-wecom forwarding service (a separate system)
+- Runtime data: `intelligence-eval/private/`, RA registry raw JSON, venv, node_modules, backups
+
+When restoring, you must recreate those env files yourself, referring to the `EnvironmentFile=` lines in each unit under `vps/systemd/`.
+
+## Model usage (cost)
+
+Current model call entry points:
+
+- `vps/opt-assisthub/intelligence-eval/provider.py`: OpenAI Responses API
+  - PRIMARY `gpt-5.6-terra`, FALLBACK `gpt-5.6-sol`
+  - screening `gpt-5.6-luna`
+  - complex synthesis `gpt-6-astra`
+- `vps/opt-assisthub/app/assisthub_api.py`: optional `llm=true` summary on brief
+- Sign-in code recognition has been switched to DeepSeek `deepseek-flash` (see `attendance/`)
+
+As of the export, the OpenAI organisation's balance was used up (`credit_balance_exhausted`), so the model-based background understanding was effectively not producing output.
+To move the secretary system to a cheaper model, the main change is the transport layer of `provider.py`: use Chat Completions + `json_object` and do schema validation locally.
+`attendance/extractor/attendance/vision.py` is a working reference for that approach.
+
+## Restoring / deploying
+
+- Moodle / WhatsApp: `docker compose build && docker compose up -d` in the corresponding directory under `/opt/assisthub/`
+- Python services: put a release under `/opt/assisthub/intelligence-production/releases/<hash>`, install the units, then `systemctl daemon-reload`
+- Migrations: `intelligence-eval/migrations/*.sql` + `attendance/migrations/012_attendance_codes.sql`
+  - Run them with the owner role
+  - The pooler host is rejected

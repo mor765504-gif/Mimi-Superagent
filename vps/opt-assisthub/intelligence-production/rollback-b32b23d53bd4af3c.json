@@ -1,0 +1,1 @@
+{"current": null, "units": {"/etc/systemd/system/assisthub-api.service.d/shadow.conf": null, "/etc/systemd/system/assisthub-shadow-discovery.service": null, "/etc/systemd/system/assisthub-shadow-discovery.timer": null}, "timer_enabled": "not-found", "timer_active": "inactive"}

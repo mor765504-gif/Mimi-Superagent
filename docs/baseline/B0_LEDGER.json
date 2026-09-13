@@ -1,0 +1,309 @@
+{
+  "schema_kind": "temporary_B0_evidence_ledger_not_R0_implementation",
+  "updated_at": "2026-09-07T00:00:00+08:00",
+  "goal_scope": "RuncaiHub v3.1 full blueprint; not reduced to B0",
+  "B0_gate_passed": false,
+  "design_approval": "approved",
+  "work_packages": [
+    {
+      "id": "B01",
+      "objective": "Locate canonical repo/runtime and produce exact REPO_MAP + SERVICE_MAP",
+      "owner_domain": "Program baseline",
+      "release_train": "B0",
+      "status": "BLOCKED",
+      "acceptance_met": false,
+      "model_lane": "A",
+      "dependencies": "none",
+      "acceptance": "All collectors, APIs, workers, deployments, migrations, tests and active branches are mapped to real paths/services.",
+      "interfaces": [],
+      "rollback": "This round writes local evidence only; no application/production changes.",
+      "risk_class": "read-only reconnaissance",
+      "evidence_refs": [
+        "REPO_MAP.md",
+        "runtime-metadata.json",
+        "runtime-source-mapping.json",
+        "runtime-local-comparison.json"
+      ],
+      "remaining": "Runtime/local paths mapped; canonical source-controlled application checkout remains unresolved.",
+      "last_updated": "2026-09-06T14:57:11.149556+00:00"
+    },
+    {
+      "id": "B02",
+      "objective": "Run baseline full test suite and service smoke tests",
+      "owner_domain": "Program baseline",
+      "release_train": "B0",
+      "status": "BLOCKED",
+      "acceptance_met": false,
+      "model_lane": "I",
+      "dependencies": "B01",
+      "acceptance": "Failures are recorded and classified as pre-existing vs newly introduced; no production mutation.",
+      "interfaces": [],
+      "rollback": "This round writes local evidence only; no application/production changes.",
+      "risk_class": "read-only reconnaissance",
+      "evidence_refs": [
+        "offline-test-summary.json",
+        "offline-tests.log",
+        "node-tests.log"
+      ],
+      "remaining": "275 Python and 11 Node tests passed locally; 58 DB tests skipped and deployed variants differ.",
+      "last_updated": "2026-09-06T14:57:11.149556+00:00"
+    },
+    {
+      "id": "B03",
+      "objective": "Snapshot Neon schema, indexes, views, functions, migrations and row counts",
+      "owner_domain": "Program baseline",
+      "release_train": "B0",
+      "status": "BLOCKED",
+      "acceptance_met": false,
+      "model_lane": "I",
+      "dependencies": "none",
+      "acceptance": "Versioned schema snapshot exists; verify whether production migrations still end at 011 and whether v2.0 row-count baseline still matches.",
+      "interfaces": [],
+      "rollback": "This round writes local evidence only; no application/production changes.",
+      "risk_class": "read-only reconnaissance",
+      "evidence_refs": [
+        "database-catalog.json",
+        "shadow-metrics.json"
+      ],
+      "remaining": "Catalog and registry through 011 captured; two requested internal counts denied with 42501.",
+      "last_updated": "2026-09-06T14:57:11.149556+00:00"
+    },
+    {
+      "id": "B04",
+      "objective": "Trace WhatsApp event → Neon row → shadow job/current path",
+      "owner_domain": "Program baseline",
+      "release_train": "B0",
+      "status": "IMPLEMENTED",
+      "acceptance_met": false,
+      "model_lane": "I",
+      "dependencies": "B01",
+      "acceptance": "Sequence diagram, exact files/functions and sample non-secret IDs documented.",
+      "interfaces": [],
+      "rollback": "This round writes local evidence only; no application/production changes.",
+      "risk_class": "read-only reconnaissance",
+      "evidence_refs": [
+        "REPO_MAP.md",
+        "runtime-source-mapping.json",
+        "shadow-metrics.json"
+      ],
+      "remaining": "Deployed WA code and sample IDs found; per-sample queue/result lineage incomplete.",
+      "last_updated": "2026-09-06T14:57:11.149556+00:00"
+    },
+    {
+      "id": "B05",
+      "objective": "Trace Moodle fetch → Neon row → shadow/current path",
+      "owner_domain": "Program baseline",
+      "release_train": "B0",
+      "status": "IMPLEMENTED",
+      "acceptance_met": false,
+      "model_lane": "I",
+      "dependencies": "B01",
+      "acceptance": "Equivalent trace for Moodle, including HTML/assets/attachments.",
+      "interfaces": [],
+      "rollback": "This round writes local evidence only; no application/production changes.",
+      "risk_class": "read-only reconnaissance",
+      "evidence_refs": [
+        "REPO_MAP.md",
+        "runtime-source-mapping.json",
+        "shadow-metrics.json"
+      ],
+      "remaining": "Deployed Moodle code and sample IDs found; asset lineage incomplete.",
+      "last_updated": "2026-09-06T14:57:11.149556+00:00"
+    },
+    {
+      "id": "B06",
+      "objective": "Profile shadow queue fan-out and duplicate context",
+      "owner_domain": "Program baseline",
+      "release_train": "B0",
+      "status": "IMPLEMENTED",
+      "acceptance_met": false,
+      "model_lane": "I",
+      "dependencies": "B03",
+      "acceptance": "Reproducible benchmark reports unique facts, copies and top amplification causes.",
+      "interfaces": [],
+      "rollback": "This round writes local evidence only; no application/production changes.",
+      "risk_class": "read-only reconnaissance",
+      "evidence_refs": [
+        "shadow-metrics.json",
+        "remote_shadow_metrics.py"
+      ],
+      "remaining": "Persistent queue amplification measured; causal/benchmark review pending.",
+      "last_updated": "2026-09-06T14:57:11.149556+00:00"
+    },
+    {
+      "id": "B07",
+      "objective": "Run secret/log/security scan",
+      "owner_domain": "Program baseline",
+      "release_train": "B0",
+      "status": "BLOCKED",
+      "acceptance_met": false,
+      "model_lane": "A",
+      "dependencies": "B01",
+      "acceptance": "No secrets are committed or logged; findings and access boundaries documented.",
+      "interfaces": [],
+      "rollback": "This round writes local evidence only; no application/production changes.",
+      "risk_class": "read-only reconnaissance",
+      "evidence_refs": [
+        "local-baseline-evidence.json"
+      ],
+      "remaining": "Bounded scan has no pattern hits; full history/log/host review missing.",
+      "last_updated": "2026-09-06T14:57:11.149556+00:00"
+    },
+    {
+      "id": "B08",
+      "objective": "Build sanitized regression fixture corpus",
+      "owner_domain": "Program baseline",
+      "release_train": "B0",
+      "status": "BLOCKED",
+      "acceptance_met": false,
+      "model_lane": "M",
+      "dependencies": "B01",
+      "acceptance": "Fixtures cover attendance image, DOCX table, WA dependency message, Moodle assignment, identity misbinding and failure cases.",
+      "interfaces": [],
+      "rollback": "This round writes local evidence only; no application/production changes.",
+      "risk_class": "read-only reconnaissance",
+      "evidence_refs": [
+        "BASELINE_DECISION_PACKET.md"
+      ],
+      "remaining": "Required original Week 6 image/DOCX and sanitized identity/dependency fixtures unverified.",
+      "last_updated": "2026-09-06T14:57:11.149556+00:00"
+    },
+    {
+      "id": "B09",
+      "objective": "Build latency/token/fact-amplification benchmark harness",
+      "owner_domain": "Program baseline",
+      "release_train": "B0",
+      "status": "BLOCKED",
+      "acceptance_met": false,
+      "model_lane": "M",
+      "dependencies": "B01",
+      "acceptance": "Harness measures ingest→state, query latency, model calls, tokens and fact amplification.",
+      "interfaces": [],
+      "rollback": "This round writes local evidence only; no application/production changes.",
+      "risk_class": "read-only reconnaissance",
+      "evidence_refs": [
+        "named-read-smoke.json",
+        "shadow-metrics.json"
+      ],
+      "remaining": "HTTP smoke and queue statistics exist; full latency/token/model-call benchmark missing.",
+      "last_updated": "2026-09-06T14:57:11.149556+00:00"
+    },
+    {
+      "id": "B10",
+      "objective": "Create rollback checkpoint and migration safety runbook",
+      "owner_domain": "Program baseline",
+      "release_train": "B0",
+      "status": "BLOCKED",
+      "acceptance_met": false,
+      "model_lane": "A",
+      "dependencies": "B01,B03",
+      "acceptance": "Restore/rollback instructions exist before schema changes.",
+      "interfaces": [],
+      "rollback": "This round writes local evidence only; no application/production changes.",
+      "risk_class": "read-only reconnaissance",
+      "evidence_refs": [
+        "runtime-metadata.json"
+      ],
+      "remaining": "Rollback manifest filenames observed; contents, backup and recovery drill unverified.",
+      "last_updated": "2026-09-06T14:57:11.149556+00:00"
+    },
+    {
+      "id": "B11",
+      "objective": "Verify Router + Superpowers capability snapshot",
+      "owner_domain": "Program baseline",
+      "release_train": "B0",
+      "status": "BLOCKED",
+      "acceptance_met": false,
+      "model_lane": "A",
+      "dependencies": "B01",
+      "acceptance": "Installed skills, current router behavior, model lanes, worktree support and scheduler ownership evidenced.",
+      "interfaces": [],
+      "rollback": "This round writes local evidence only; no application/production changes.",
+      "risk_class": "read-only reconnaissance",
+      "evidence_refs": [
+        "capability-files.json",
+        "agent-runs.json"
+      ],
+      "remaining": "Files/tools inventoried; all six delegated executions failed and are closed.",
+      "last_updated": "2026-09-06T14:57:11.149556+00:00"
+    },
+    {
+      "id": "B12",
+      "objective": "Verify existing ChatGPT Action / AssistHub named-query path",
+      "owner_domain": "Program baseline",
+      "release_train": "B0",
+      "status": "IMPLEMENTED",
+      "acceptance_met": false,
+      "model_lane": "I",
+      "dependencies": "B01",
+      "acceptance": "Known read path is tested; current auth and schema behavior recorded without changing production.",
+      "interfaces": [],
+      "rollback": "This round writes local evidence only; no application/production changes.",
+      "risk_class": "read-only reconnaissance",
+      "evidence_refs": [
+        "named-read-smoke.json",
+        "local-baseline-evidence.json"
+      ],
+      "remaining": "Authenticated HTTP read and 401 rejection verified; fresh ChatGPT Action test missing.",
+      "last_updated": "2026-09-06T14:57:11.149556+00:00"
+    },
+    {
+      "id": "B13",
+      "objective": "Inventory Hermes deployed version/config/interface",
+      "owner_domain": "Program baseline",
+      "release_train": "B0",
+      "status": "IMPLEMENTED",
+      "acceptance_met": false,
+      "model_lane": "I",
+      "dependencies": "B01",
+      "acceptance": "Hermes is classified as execution runtime only; current callable interface and permissions recorded.",
+      "interfaces": [],
+      "rollback": "This round writes local evidence only; no application/production changes.",
+      "risk_class": "read-only reconnaissance",
+      "evidence_refs": [
+        "capability-files.json",
+        "hermes-help.txt"
+      ],
+      "remaining": "Hermes commit/help verified; AssistHub adapter and permission envelope unverified.",
+      "last_updated": "2026-09-06T14:57:11.149556+00:00"
+    },
+    {
+      "id": "B14",
+      "objective": "Import legacy architecture docs, 92-WP plan and historical decisions into reconciliation index",
+      "owner_domain": "Program baseline",
+      "release_train": "B0",
+      "status": "IMPLEMENTED",
+      "acceptance_met": false,
+      "model_lane": "A",
+      "dependencies": "B01",
+      "acceptance": "Each artifact is classified current/superseded/historical/unknown; no old claim silently wins over fresh evidence.",
+      "interfaces": [],
+      "rollback": "This round writes local evidence only; no application/production changes.",
+      "risk_class": "read-only reconnaissance",
+      "evidence_refs": [
+        "RECONCILIATION_INDEX.json"
+      ],
+      "remaining": "Historical index prepared; exact old 92-WP artifact and independent review missing.",
+      "last_updated": "2026-09-06T14:57:11.149556+00:00"
+    },
+    {
+      "id": "B15",
+      "objective": "Publish Baseline Decision Packet and seed temporary Program Ledger",
+      "owner_domain": "Program baseline",
+      "release_train": "B0",
+      "status": "IMPLEMENTED",
+      "acceptance_met": false,
+      "model_lane": "A",
+      "dependencies": "B02,B03,B07,B10,B11,B12,B13,B14",
+      "acceptance": "One packet states verified assets, contradictions, blocked access, migration state, active critical path and first implementation gate.",
+      "interfaces": [],
+      "rollback": "This round writes local evidence only; no application/production changes.",
+      "risk_class": "read-only reconnaissance",
+      "evidence_refs": [
+        "BASELINE_DECISION_PACKET.md"
+      ],
+      "remaining": "Decision packet and temporary ledger written; dependencies and independent review pending.",
+      "last_updated": "2026-09-06T14:57:11.149556+00:00"
+    }
+  ]
+}

@@ -1,0 +1,63 @@
+{
+  "/opt/assisthub/app": {
+    "same": 1,
+    "different": [
+      "assisthub_api.py"
+    ],
+    "missing_local": []
+  },
+  "/opt/assisthub/collector": {
+    "same": 2,
+    "different": [
+      "collector.mjs"
+    ],
+    "missing_local": [
+      "compose.yaml",
+      "package-lock.json"
+    ]
+  },
+  "/opt/assisthub/intelligence-production/releases/59b4a96bda207155": {
+    "same": 52,
+    "different": [
+      "api_with_shadow.py"
+    ],
+    "missing_local": [
+      "app/ai_transport.py",
+      "app/assisthub_api.py"
+    ]
+  },
+  "/opt/assisthub/intelligence-production/releases/b32b23d53bd4af3c": {
+    "same": 42,
+    "different": [
+      "api_with_shadow.py",
+      "contracts_v2.py",
+      "prompt_bundle.py",
+      "shadow_daemon.py",
+      "shadow_queue.py",
+      "shadow_summary.py"
+    ],
+    "missing_local": [
+      "app/ai_transport.py",
+      "app/assisthub_api.py"
+    ]
+  },
+  "/opt/assisthub/intelligence-production/releases/c768b34d3310f674": {
+    "same": 66,
+    "different": [],
+    "missing_local": [
+      "app/ai_transport.py",
+      "app/assisthub_api.py"
+    ]
+  },
+  "/opt/assisthub/moodle": {
+    "same": 5,
+    "different": [],
+    "missing_local": [
+      "backups/titles-387f458cf0179310/collector.mjs",
+      "compose.yaml",
+      "title-release-387f458cf0179310/assignment_titles.mjs",
+      "title-release-387f458cf0179310/assignment_titles.test.mjs",
+      "title-release-387f458cf0179310/collector.mjs"
+    ]
+  }
+}

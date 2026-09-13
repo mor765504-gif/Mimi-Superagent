@@ -1,0 +1,70 @@
+[
+  {
+    "path": "/Users/run176504/.codex/attachments/e31915e6-bc3a-4521-bc14-44dae4d01f73/pasted-text-1.txt",
+    "status": "current",
+    "note": "Integrated v3.1 program authority; exact copy preserved.",
+    "exists": true,
+    "sha256": "7cafc15830e5cf115c70680ceda080511f1dc38d1e779cbae5c8da42ab44ace1"
+  },
+  {
+    "path": "/Users/run176504/Desktop/AssistHub_Core_Refactor_Master_Plan_v2.0.md",
+    "status": "current",
+    "note": "Child technical authority; program ordering yields to v3.1.",
+    "exists": true,
+    "sha256": "b0b1a7c62b11672d4fdd1bc55c6a027b29b283eda5ff1af709fb93c7fe226ae0"
+  },
+  {
+    "path": "/Users/run176504/Desktop/AssistHub_Final_Requirements_Architecture_v1.0.md",
+    "status": "historical",
+    "note": "Requirements input; reconcile conflicts against latest intent.",
+    "exists": true,
+    "sha256": "3f0bfd8c632df42958ece379ecf003f3e74c3df3ae9ef67dbf57937bcbaeccd4"
+  },
+  {
+    "path": "/Users/run176504/Desktop/RUNCAIHUB_MASTER_EXECUTION_PLAN.md",
+    "status": "superseded",
+    "note": "Earlier program ordering; do not append its backlog to v3.1.",
+    "exists": true,
+    "sha256": "b4d0bb4f9d35c216d7c77a0628c970bfd72fd74892af11f9c662b576e545274c"
+  },
+  {
+    "path": "/Users/run176504/Desktop/RUNCAIHUB_PROGRAM_REPLAN_2026-09-06.zip",
+    "status": "superseded",
+    "note": "140-WP package retained as reconciliation evidence.",
+    "exists": true,
+    "sha256": "ce4ca9f3858981296d0d83d7b702d238758e6257bf99326a1096baaf113a7014"
+  },
+  {
+    "path": "/Users/run176504/Documents/Codex/2026-09-02/https-chatgpt-com-share-6a97e618-1438/outputs/ASSISTHUB_PROGRESS_HANDOFF.md",
+    "status": "historical",
+    "note": "September 4 read path; newer runtime takes precedence.",
+    "exists": true,
+    "sha256": "f51a5a74a11e7d016fd7730fb0d2cbb60ff08c7d92a79b666b9b92bc777871d1"
+  },
+  {
+    "path": "/Users/run176504/Documents/Codex/2026-09-05/ji-xv/outputs/INTELLIGENCE_V1_REVIEW.md",
+    "status": "historical",
+    "note": "Isolated-v1 acceptance only; not current production release evidence.",
+    "exists": true,
+    "sha256": "2712e3566911c055c05ba2077da79d7ead66862453115a543f4483fd1ef8ac2b"
+  },
+  {
+    "path": "/Users/run176504/Documents/Codex/2026-09-04/goal-build-assisthub-intelligence-layer-v1/outputs/SYSTEM_STATE_AND_NEXT_STEPS.md",
+    "status": "historical",
+    "note": "Earlier no-worker statement contradicted by active workers.",
+    "exists": true,
+    "sha256": "21ad238097d1772d169210340dce5f9c13673fca9f8d1c2e615ab292d041be96"
+  },
+  {
+    "path": "/Users/run176504/.codex/skills/codex-auto-model-router/SKILL.md",
+    "status": "current",
+    "note": "Installed entrypoint reports 0.1.1; separate upgrade intent is not installation evidence.",
+    "exists": true,
+    "sha256": "3d3b4230f1a94fadf6acc99778789b96c394ca508798d8a54ceeee2091e9d56d"
+  },
+  {
+    "path": null,
+    "status": "unknown",
+    "note": "Exact legacy 92-WP artifact not identified; no fabricated reconciliation."
+  }
+]

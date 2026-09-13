@@ -1,0 +1,9 @@
+[Unit]
+Description=Scan authorized AssistHub sources every minute
+[Timer]
+OnBootSec=30
+OnUnitActiveSec=60
+AccuracySec=5
+Unit=assisthub-shadow-discovery.service
+[Install]
+WantedBy=timers.target

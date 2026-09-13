@@ -1,0 +1,1929 @@
+{
+  "captured_at": "2026-09-06T14:41:02.723243+00:00",
+  "services": {
+    "assisthub-api-healthcheck.service": {
+      "WorkingDirectory": "",
+      "User": "assisthub",
+      "LoadState": "loaded",
+      "ActiveState": "inactive",
+      "SubState": "dead",
+      "FragmentPath": "/etc/systemd/system/assisthub-api-healthcheck.service",
+      "entrypoint_paths": []
+    },
+    "assisthub-api-healthcheck.timer": {
+      "LoadState": "loaded",
+      "ActiveState": "active",
+      "SubState": "waiting",
+      "FragmentPath": "/etc/systemd/system/assisthub-api-healthcheck.timer",
+      "entrypoint_paths": []
+    },
+    "assisthub-api.service": {
+      "EnvironmentFiles": "/etc/runcaihub/secrets/assisthub-operations.env (ignore_errors=no)",
+      "WorkingDirectory": "",
+      "User": "assisthub",
+      "LoadState": "loaded",
+      "ActiveState": "active",
+      "SubState": "running",
+      "FragmentPath": "/etc/systemd/system/assisthub-api.service",
+      "entrypoint_paths": [
+        "/opt/assisthub/intelligence-production/releases/c768b34d3310f674/api_with_shadow.py"
+      ]
+    },
+    "assisthub-shadow-discovery.service": {
+      "EnvironmentFiles": "/etc/runcaihub/secrets/intelligence-production.env (ignore_errors=no)",
+      "WorkingDirectory": "/opt/assisthub/intelligence-production/releases/b32b23d53bd4af3c",
+      "User": "assisthub",
+      "LoadState": "loaded",
+      "ActiveState": "inactive",
+      "SubState": "dead",
+      "FragmentPath": "/etc/systemd/system/assisthub-shadow-discovery.service",
+      "entrypoint_paths": [
+        "/opt/assisthub/intelligence-production/releases/b32b23d53bd4af3c/shadow_daemon.py"
+      ]
+    },
+    "assisthub-shadow-discovery.timer": {
+      "LoadState": "loaded",
+      "ActiveState": "active",
+      "SubState": "waiting",
+      "FragmentPath": "/etc/systemd/system/assisthub-shadow-discovery.timer",
+      "entrypoint_paths": []
+    },
+    "assisthub-shadow-worker@.service": {
+      "entrypoint_paths": []
+    },
+    "assisthub-shadow-worker@1.service": {
+      "EnvironmentFiles": "/etc/runcaihub/secrets/intelligence-runtime.env (ignore_errors=no)",
+      "WorkingDirectory": "/opt/assisthub/intelligence-production/releases/59b4a96bda207155",
+      "User": "assisthub",
+      "LoadState": "loaded",
+      "ActiveState": "active",
+      "SubState": "running",
+      "FragmentPath": "/etc/systemd/system/assisthub-shadow-worker@.service",
+      "entrypoint_paths": [
+        "/opt/assisthub/intelligence-production/releases/59b4a96bda207155/shadow_daemon.py"
+      ]
+    },
+    "assisthub-shadow-worker@2.service": {
+      "EnvironmentFiles": "/etc/runcaihub/secrets/intelligence-runtime.env (ignore_errors=no)",
+      "WorkingDirectory": "/opt/assisthub/intelligence-production/releases/59b4a96bda207155",
+      "User": "assisthub",
+      "LoadState": "loaded",
+      "ActiveState": "active",
+      "SubState": "running",
+      "FragmentPath": "/etc/systemd/system/assisthub-shadow-worker@.service",
+      "entrypoint_paths": [
+        "/opt/assisthub/intelligence-production/releases/59b4a96bda207155/shadow_daemon.py"
+      ]
+    },
+    "assisthub-strategy-discovery.service": {
+      "EnvironmentFiles": "/etc/runcaihub/secrets/intelligence-production.env (ignore_errors=no)",
+      "WorkingDirectory": "/opt/assisthub/intelligence-production/releases/59b4a96bda207155",
+      "User": "assisthub",
+      "LoadState": "loaded",
+      "ActiveState": "inactive",
+      "SubState": "dead",
+      "FragmentPath": "/etc/systemd/system/assisthub-strategy-discovery.service",
+      "entrypoint_paths": [
+        "/opt/assisthub/intelligence-production/releases/59b4a96bda207155/strategy_discover.py"
+      ]
+    },
+    "assisthub-strategy-discovery.timer": {
+      "LoadState": "loaded",
+      "ActiveState": "active",
+      "SubState": "waiting",
+      "FragmentPath": "/etc/systemd/system/assisthub-strategy-discovery.timer",
+      "entrypoint_paths": []
+    }
+  },
+  "paths": {
+    "/opt/assisthub/intelligence-production": {
+      "exists": true,
+      "symlink": false,
+      "resolved": "/opt/assisthub/intelligence-production",
+      "top_level": [
+        "astra-rollback-59b4a96bda207155.json",
+        "current",
+        "first-production-result.json",
+        "releases",
+        "rollback-b32b23d53bd4af3c.json",
+        "worker-rollback-8fbf440260d9c378.json"
+      ]
+    },
+    "/opt/assisthub/intelligence-production/current": {
+      "exists": true,
+      "symlink": true,
+      "resolved": "/opt/assisthub/intelligence-production/releases/59b4a96bda207155",
+      "top_level": [
+        "003_compute_policy.sql",
+        "__pycache__",
+        "admin.py",
+        "ai_transport.py",
+        "api_intelligence.py",
+        "api_with_intelligence.py",
+        "api_with_shadow.py",
+        "app",
+        "budget_gateway.py",
+        "canonical_summary.py",
+        "compute_policy.proposed.json",
+        "compute_policy.py",
+        "contracts.py",
+        "contracts_v2.py",
+        "cost_estimator.py",
+        "db_summary.py",
+        "deploy",
+        "eval_status.py",
+        "evaluate.py",
+        "fixtures",
+        "inspect_invalid.py",
+        "latest_results.py",
+        "migrations",
+        "prompt_bundle.py",
+        "provider.py",
+        "provider_probe.py",
+        "ra_import.py",
+        "read_live_results.py",
+        "requirements.txt",
+        "response_transport.py",
+        "schema_adapter.py",
+        "shadow_cli.py",
+        "shadow_daemon.py",
+        "shadow_pipeline.py",
+        "shadow_queue.py",
+        "shadow_recovery.py",
+        "shadow_runner.py",
+        "shadow_store.py",
+        "shadow_summary.py",
+        "shared_ledger.py",
+        "source_batches.py",
+        "strategy_batches.py",
+        "strategy_discover.py",
+        "strategy_sources.py",
+        "verify_ai_route.py",
+        "worker.py"
+      ]
+    },
+    "/opt/assisthub/app": {
+      "exists": true,
+      "symlink": false,
+      "resolved": "/opt/assisthub/app",
+      "top_level": [
+        "__pycache__",
+        "ai_transport.py",
+        "assisthub_api.py",
+        "assisthub_api.py.bak-moodle",
+        "assisthub_api.py.before-ai-egress-20260905T021853Z"
+      ]
+    },
+    "/opt/assisthub/collector": {
+      "exists": true,
+      "symlink": false,
+      "resolved": "/opt/assisthub/collector",
+      "top_level": [
+        "Dockerfile",
+        "README.md",
+        "collector.mjs",
+        "compose.yaml",
+        "package-lock.json",
+        "package.json"
+      ]
+    },
+    "/opt/assisthub/moodle": {
+      "exists": true,
+      "symlink": false,
+      "resolved": "/opt/assisthub/moodle",
+      "top_level": [
+        "Dockerfile",
+        "assignment_titles.mjs",
+        "backups",
+        "collector.mjs",
+        "compose.yaml",
+        "entrypoint.sh",
+        "package-lock.json",
+        "package.json",
+        "title-release-387f458cf0179310"
+      ]
+    }
+  },
+  "source_manifest": [
+    {
+      "path": "/opt/assisthub/app/ai_transport.py",
+      "relative": "ai_transport.py",
+      "root": "/opt/assisthub/app",
+      "sha256": "6e0c01b0e1dd5152ab7197b9aa26d1b0ac32a76d8ab55194b10b90336f6bc7d8",
+      "bytes": 2496
+    },
+    {
+      "path": "/opt/assisthub/app/assisthub_api.py",
+      "relative": "assisthub_api.py",
+      "root": "/opt/assisthub/app",
+      "sha256": "b7df9998df3280b31ebc7793c487c6ac1437ebad9a21d1f2ce17a2211f1b1e9f",
+      "bytes": 13391
+    },
+    {
+      "path": "/opt/assisthub/collector/README.md",
+      "relative": "README.md",
+      "root": "/opt/assisthub/collector",
+      "sha256": "32984af00e58b1823b0035fdbb0f2b649aeeda75bb93cb9f9cedaeff1ad7e2b3",
+      "bytes": 578
+    },
+    {
+      "path": "/opt/assisthub/collector/collector.mjs",
+      "relative": "collector.mjs",
+      "root": "/opt/assisthub/collector",
+      "sha256": "fc65eb23b70d8492f69e057177956f47e5a8f87222fc6881edaa70be5c1150aa",
+      "bytes": 6622
+    },
+    {
+      "path": "/opt/assisthub/collector/compose.yaml",
+      "relative": "compose.yaml",
+      "root": "/opt/assisthub/collector",
+      "sha256": "8a22113adb80b7e4133c677fb1ea680fb98b1eb0fcd6475a56e54fbeb2807db3",
+      "bytes": 1064
+    },
+    {
+      "path": "/opt/assisthub/collector/package-lock.json",
+      "relative": "package-lock.json",
+      "root": "/opt/assisthub/collector",
+      "sha256": "fa75e2ea5040dbf5fd06ac303a8b182557e585c616971de30691f8c16930f351",
+      "bytes": 61542
+    },
+    {
+      "path": "/opt/assisthub/collector/package.json",
+      "relative": "package.json",
+      "root": "/opt/assisthub/collector",
+      "sha256": "54586612487ed9103c29ff879fe74ec054f93ca293c9284fdab0b592b60481dc",
+      "bytes": 245
+    },
+    {
+      "path": "/opt/assisthub/intelligence-production/current/003_compute_policy.sql",
+      "relative": "003_compute_policy.sql",
+      "root": "/opt/assisthub/intelligence-production/current",
+      "sha256": "534c335987e5a4756e7bbd57408ddf8fd21be919c5448adadf46e45941a35de0",
+      "bytes": 2672
+    },
+    {
+      "path": "/opt/assisthub/intelligence-production/current/admin.py",
+      "relative": "admin.py",
+      "root": "/opt/assisthub/intelligence-production/current",
+      "sha256": "e91f6125e284e24a04ee8fec32715a5b142863b8ca9f63cdd1ab89b9a54a17ee",
+      "bytes": 3808
+    },
+    {
+      "path": "/opt/assisthub/intelligence-production/current/ai_transport.py",
+      "relative": "ai_transport.py",
+      "root": "/opt/assisthub/intelligence-production/current",
+      "sha256": "6e0c01b0e1dd5152ab7197b9aa26d1b0ac32a76d8ab55194b10b90336f6bc7d8",
+      "bytes": 2496
+    },
+    {
+      "path": "/opt/assisthub/intelligence-production/current/api_intelligence.py",
+      "relative": "api_intelligence.py",
+      "root": "/opt/assisthub/intelligence-production/current",
+      "sha256": "f1bac63295050519e00372506c5d35409192544db5b71373908837629df9371e",
+      "bytes": 1467
+    },
+    {
+      "path": "/opt/assisthub/intelligence-production/current/api_with_intelligence.py",
+      "relative": "api_with_intelligence.py",
+      "root": "/opt/assisthub/intelligence-production/current",
+      "sha256": "1338675f10b52238c76a2992fa45a5ab2eee0315811aecb24149197aaa62fd8b",
+      "bytes": 946
+    },
+    {
+      "path": "/opt/assisthub/intelligence-production/current/api_with_shadow.py",
+      "relative": "api_with_shadow.py",
+      "root": "/opt/assisthub/intelligence-production/current",
+      "sha256": "cf2811125db3ec2213474cda6e0356009d28772ed0bed32aca9cd6c00917c1a4",
+      "bytes": 1619
+    },
+    {
+      "path": "/opt/assisthub/intelligence-production/current/app/ai_transport.py",
+      "relative": "app/ai_transport.py",
+      "root": "/opt/assisthub/intelligence-production/current",
+      "sha256": "6e0c01b0e1dd5152ab7197b9aa26d1b0ac32a76d8ab55194b10b90336f6bc7d8",
+      "bytes": 2496
+    },
+    {
+      "path": "/opt/assisthub/intelligence-production/current/app/assisthub_api.py",
+      "relative": "app/assisthub_api.py",
+      "root": "/opt/assisthub/intelligence-production/current",
+      "sha256": "dfb3164205fe0f0e3b32793793502a64f34a8e84bf7243fdc859626e7077c1fa",
+      "bytes": 13721
+    },
+    {
+      "path": "/opt/assisthub/intelligence-production/current/budget_gateway.py",
+      "relative": "budget_gateway.py",
+      "root": "/opt/assisthub/intelligence-production/current",
+      "sha256": "34d9dac3f22d3a59126d8a186c5d1cd448ca513f554e92ea603dfbf51c9b9f61",
+      "bytes": 6752
+    },
+    {
+      "path": "/opt/assisthub/intelligence-production/current/canonical_summary.py",
+      "relative": "canonical_summary.py",
+      "root": "/opt/assisthub/intelligence-production/current",
+      "sha256": "5a0f20f8160f3da8eb5234a58d440c3413f6dcfead6beaec3db33feea03391cd",
+      "bytes": 508
+    },
+    {
+      "path": "/opt/assisthub/intelligence-production/current/compute_policy.proposed.json",
+      "relative": "compute_policy.proposed.json",
+      "root": "/opt/assisthub/intelligence-production/current",
+      "sha256": "4d34f8ff6448048dab9492c4f6b5666a669e536f3efdc597136cdf91b766d4d3",
+      "bytes": 2511
+    },
+    {
+      "path": "/opt/assisthub/intelligence-production/current/compute_policy.py",
+      "relative": "compute_policy.py",
+      "root": "/opt/assisthub/intelligence-production/current",
+      "sha256": "2677e9cd2ad5f8246836924a377a3432eefc92f7937565789ad8472fe543e2f6",
+      "bytes": 6371
+    },
+    {
+      "path": "/opt/assisthub/intelligence-production/current/contracts.py",
+      "relative": "contracts.py",
+      "root": "/opt/assisthub/intelligence-production/current",
+      "sha256": "8b917e3b3b60697d60bcbef234f250b6cb7e3dd90ee5db98f45b4d62bc5a30fc",
+      "bytes": 10212
+    },
+    {
+      "path": "/opt/assisthub/intelligence-production/current/contracts_v2.py",
+      "relative": "contracts_v2.py",
+      "root": "/opt/assisthub/intelligence-production/current",
+      "sha256": "afe5332796bf30f63af544edbe622582141b869d49566ce1a55d8f5f9aaf74eb",
+      "bytes": 12809
+    },
+    {
+      "path": "/opt/assisthub/intelligence-production/current/cost_estimator.py",
+      "relative": "cost_estimator.py",
+      "root": "/opt/assisthub/intelligence-production/current",
+      "sha256": "cef921e02351c86ec66c61101eae7a3207221a5d165e60479477a61b9c3d0b8a",
+      "bytes": 2893
+    },
+    {
+      "path": "/opt/assisthub/intelligence-production/current/db_summary.py",
+      "relative": "db_summary.py",
+      "root": "/opt/assisthub/intelligence-production/current",
+      "sha256": "c01eb37cea3cc30b90e35b7e2f29c93326418f06afc41173b63d1ab151391a85",
+      "bytes": 536
+    },
+    {
+      "path": "/opt/assisthub/intelligence-production/current/deploy/admin.py",
+      "relative": "deploy/admin.py",
+      "root": "/opt/assisthub/intelligence-production/current",
+      "sha256": "e91f6125e284e24a04ee8fec32715a5b142863b8ca9f63cdd1ab89b9a54a17ee",
+      "bytes": 3808
+    },
+    {
+      "path": "/opt/assisthub/intelligence-production/current/deploy/run_with_env.py",
+      "relative": "deploy/run_with_env.py",
+      "root": "/opt/assisthub/intelligence-production/current",
+      "sha256": "f1ca2e580727fab176c6cb02b5327c7151252f88ea06d69e9b155b1b5a19ce7a",
+      "bytes": 415
+    },
+    {
+      "path": "/opt/assisthub/intelligence-production/current/eval_status.py",
+      "relative": "eval_status.py",
+      "root": "/opt/assisthub/intelligence-production/current",
+      "sha256": "1711bea610e1853ea36a15b0d54c70e5fa743d36e037cecf6d9acb26ed333a0f",
+      "bytes": 545
+    },
+    {
+      "path": "/opt/assisthub/intelligence-production/current/evaluate.py",
+      "relative": "evaluate.py",
+      "root": "/opt/assisthub/intelligence-production/current",
+      "sha256": "9f56f6858ae0d20bf97f8b64b2899699824b91a2f3e0f53f609546f7603c1ed7",
+      "bytes": 10341
+    },
+    {
+      "path": "/opt/assisthub/intelligence-production/current/fixtures/ra_import_minimal.json",
+      "relative": "fixtures/ra_import_minimal.json",
+      "root": "/opt/assisthub/intelligence-production/current",
+      "sha256": "1001ec376a58929022aa09207b961bc65b08231ce423c565c3bcf90c1f45ed41",
+      "bytes": 1604
+    },
+    {
+      "path": "/opt/assisthub/intelligence-production/current/fixtures/shadow_smoke_input.json",
+      "relative": "fixtures/shadow_smoke_input.json",
+      "root": "/opt/assisthub/intelligence-production/current",
+      "sha256": "1bef42571c77ede339a441fc18d05ffa95a594c0c55919dc0b61a32abeebc056",
+      "bytes": 218
+    },
+    {
+      "path": "/opt/assisthub/intelligence-production/current/fixtures/v2_contract_examples.json",
+      "relative": "fixtures/v2_contract_examples.json",
+      "root": "/opt/assisthub/intelligence-production/current",
+      "sha256": "7484d035f649173f77d07b43d2b6e4c25c174e55334fa4e202bcb927847cc21c",
+      "bytes": 3126
+    },
+    {
+      "path": "/opt/assisthub/intelligence-production/current/inspect_invalid.py",
+      "relative": "inspect_invalid.py",
+      "root": "/opt/assisthub/intelligence-production/current",
+      "sha256": "8c74929113494df3eb16d1d9945e69afb2b767113bed1e63b9f8d7d0056da6c2",
+      "bytes": 772
+    },
+    {
+      "path": "/opt/assisthub/intelligence-production/current/latest_results.py",
+      "relative": "latest_results.py",
+      "root": "/opt/assisthub/intelligence-production/current",
+      "sha256": "5881dd35d9b7cb90d885d16ba0d16dd0d5c9e73f6a46d34e516a968dc066fe28",
+      "bytes": 630
+    },
+    {
+      "path": "/opt/assisthub/intelligence-production/current/migrations/002_intelligence.sql",
+      "relative": "migrations/002_intelligence.sql",
+      "root": "/opt/assisthub/intelligence-production/current",
+      "sha256": "99944492fc5fbd0dda31637e822ddf80ab350fbc474caf241bba4fd69d6b1b5a",
+      "bytes": 5825
+    },
+    {
+      "path": "/opt/assisthub/intelligence-production/current/migrations/003_compute_policy.sql",
+      "relative": "migrations/003_compute_policy.sql",
+      "root": "/opt/assisthub/intelligence-production/current",
+      "sha256": "534c335987e5a4756e7bbd57408ddf8fd21be919c5448adadf46e45941a35de0",
+      "bytes": 2672
+    },
+    {
+      "path": "/opt/assisthub/intelligence-production/current/migrations/004_model_roles.sql",
+      "relative": "migrations/004_model_roles.sql",
+      "root": "/opt/assisthub/intelligence-production/current",
+      "sha256": "d9133e863519999ceaf079a0be0ded2ee62e0892381e7161b0a4c0b1028c10f7",
+      "bytes": 829
+    },
+    {
+      "path": "/opt/assisthub/intelligence-production/current/migrations/005_shadow_results.sql",
+      "relative": "migrations/005_shadow_results.sql",
+      "root": "/opt/assisthub/intelligence-production/current",
+      "sha256": "85f302005dd11a14b1c0163550995a6bcccee14d4091338c6312177d65c33112",
+      "bytes": 1406
+    },
+    {
+      "path": "/opt/assisthub/intelligence-production/current/migrations/006_shadow_queue.sql",
+      "relative": "migrations/006_shadow_queue.sql",
+      "root": "/opt/assisthub/intelligence-production/current",
+      "sha256": "a4a0d3f8931fd0d9314f15e966592df92ab87f8c891adfa464c09a7b437b1056",
+      "bytes": 1800
+    },
+    {
+      "path": "/opt/assisthub/intelligence-production/current/migrations/007_shadow_terminal.sql",
+      "relative": "migrations/007_shadow_terminal.sql",
+      "root": "/opt/assisthub/intelligence-production/current",
+      "sha256": "f3459fada0daf8795a152ff2805d7e430ef76b4b2b585299b76100b6a44f6fe0",
+      "bytes": 191
+    },
+    {
+      "path": "/opt/assisthub/intelligence-production/current/migrations/008_production_runtime_roles.sql",
+      "relative": "migrations/008_production_runtime_roles.sql",
+      "root": "/opt/assisthub/intelligence-production/current",
+      "sha256": "b213dd3e369f588ed5466c70bd8113e16aeabda31ff75c1931ac5b7bc8165d82",
+      "bytes": 2756
+    },
+    {
+      "path": "/opt/assisthub/intelligence-production/current/prompt_bundle.py",
+      "relative": "prompt_bundle.py",
+      "root": "/opt/assisthub/intelligence-production/current",
+      "sha256": "47f6cfb2783e36f5239346c1cd2a6711a8be57aac79c2bb4a901f9381cc87a6e",
+      "bytes": 8024
+    },
+    {
+      "path": "/opt/assisthub/intelligence-production/current/provider.py",
+      "relative": "provider.py",
+      "root": "/opt/assisthub/intelligence-production/current",
+      "sha256": "b493dfdcd41b16c2bdcf744e5862941ee33eebd735df9a8482dd5387d795057b",
+      "bytes": 6887
+    },
+    {
+      "path": "/opt/assisthub/intelligence-production/current/provider_probe.py",
+      "relative": "provider_probe.py",
+      "root": "/opt/assisthub/intelligence-production/current",
+      "sha256": "730c97304f6e9390f69d4b486edc69d29232cbc82615e6a0c4820e91b37d8f3c",
+      "bytes": 1074
+    },
+    {
+      "path": "/opt/assisthub/intelligence-production/current/ra_import.py",
+      "relative": "ra_import.py",
+      "root": "/opt/assisthub/intelligence-production/current",
+      "sha256": "1b634d42d09d49f132862dc72141538aac12b4b501cdefabeaf2002ed39fd954",
+      "bytes": 9194
+    },
+    {
+      "path": "/opt/assisthub/intelligence-production/current/read_live_results.py",
+      "relative": "read_live_results.py",
+      "root": "/opt/assisthub/intelligence-production/current",
+      "sha256": "1d4a23d3f7fc750f80d4e0c9f286e3a330499a81530a2002ec7a56d36760e5f0",
+      "bytes": 599
+    },
+    {
+      "path": "/opt/assisthub/intelligence-production/current/requirements.txt",
+      "relative": "requirements.txt",
+      "root": "/opt/assisthub/intelligence-production/current",
+      "sha256": "928bee04eb762ac96e2068d93cac4c1ec6c1e4435f85e42feaebdfab9f276157",
+      "bytes": 43
+    },
+    {
+      "path": "/opt/assisthub/intelligence-production/current/response_transport.py",
+      "relative": "response_transport.py",
+      "root": "/opt/assisthub/intelligence-production/current",
+      "sha256": "d7698aa715ccff742fbe47c996e135c26bae06419ccee2e30ca410cfa2db29c1",
+      "bytes": 10096
+    },
+    {
+      "path": "/opt/assisthub/intelligence-production/current/schema_adapter.py",
+      "relative": "schema_adapter.py",
+      "root": "/opt/assisthub/intelligence-production/current",
+      "sha256": "24c3e357240c6edff9a80eac02030d0c0f65bed2514ace05bfd7624ed22dc0e0",
+      "bytes": 1732
+    },
+    {
+      "path": "/opt/assisthub/intelligence-production/current/shadow_cli.py",
+      "relative": "shadow_cli.py",
+      "root": "/opt/assisthub/intelligence-production/current",
+      "sha256": "464cf17631e7145ba3608bd76d5ebd783ff38938c134a3db881d28d101599e5b",
+      "bytes": 3647
+    },
+    {
+      "path": "/opt/assisthub/intelligence-production/current/shadow_daemon.py",
+      "relative": "shadow_daemon.py",
+      "root": "/opt/assisthub/intelligence-production/current",
+      "sha256": "247729cf799394690628e40dac8a56c722e21537827ed7614c729d0050b05135",
+      "bytes": 8819
+    },
+    {
+      "path": "/opt/assisthub/intelligence-production/current/shadow_pipeline.py",
+      "relative": "shadow_pipeline.py",
+      "root": "/opt/assisthub/intelligence-production/current",
+      "sha256": "cdbfa97bcc862c502b90dc410d79158e08e12e852aebf72155c553e0fb926db7",
+      "bytes": 2816
+    },
+    {
+      "path": "/opt/assisthub/intelligence-production/current/shadow_queue.py",
+      "relative": "shadow_queue.py",
+      "root": "/opt/assisthub/intelligence-production/current",
+      "sha256": "e5a24cbe5b5e404b8141b97ad76200c4ca586fe68491d75af89b92105350ac19",
+      "bytes": 10685
+    },
+    {
+      "path": "/opt/assisthub/intelligence-production/current/shadow_recovery.py",
+      "relative": "shadow_recovery.py",
+      "root": "/opt/assisthub/intelligence-production/current",
+      "sha256": "eff24e364d9b7b8e21472d8ab8f557609b27f548ddd45f65ad0528bd982085bd",
+      "bytes": 6206
+    },
+    {
+      "path": "/opt/assisthub/intelligence-production/current/shadow_runner.py",
+      "relative": "shadow_runner.py",
+      "root": "/opt/assisthub/intelligence-production/current",
+      "sha256": "e1ead23243b55c5879f5b0dfcfaff6940a2d72538cb0179189386e28d8f1662c",
+      "bytes": 3726
+    },
+    {
+      "path": "/opt/assisthub/intelligence-production/current/shadow_store.py",
+      "relative": "shadow_store.py",
+      "root": "/opt/assisthub/intelligence-production/current",
+      "sha256": "3605c53fabdf96c58f140985d7a51440b41e27bf146e06f5d8683fb9ae806f2a",
+      "bytes": 2622
+    },
+    {
+      "path": "/opt/assisthub/intelligence-production/current/shadow_summary.py",
+      "relative": "shadow_summary.py",
+      "root": "/opt/assisthub/intelligence-production/current",
+      "sha256": "9392903b61bf02a26af117581a43b09167614629531427dfe829a5482e5e439b",
+      "bytes": 9265
+    },
+    {
+      "path": "/opt/assisthub/intelligence-production/current/shared_ledger.py",
+      "relative": "shared_ledger.py",
+      "root": "/opt/assisthub/intelligence-production/current",
+      "sha256": "ec9564fec07a24c8491c21041f60ab17b7b13db9fd0ae75ccdaeaf6277d57fe9",
+      "bytes": 6603
+    },
+    {
+      "path": "/opt/assisthub/intelligence-production/current/source_batches.py",
+      "relative": "source_batches.py",
+      "root": "/opt/assisthub/intelligence-production/current",
+      "sha256": "2ca18f8a59c1283de54bb619d2038ddb8b7277e99abc485d94f48bb8964232fb",
+      "bytes": 5436
+    },
+    {
+      "path": "/opt/assisthub/intelligence-production/current/strategy_batches.py",
+      "relative": "strategy_batches.py",
+      "root": "/opt/assisthub/intelligence-production/current",
+      "sha256": "40e4920cdf56728b2f26d8cbd64aab53a7d153e07074d8bd69e7ba0cdd6cf730",
+      "bytes": 6016
+    },
+    {
+      "path": "/opt/assisthub/intelligence-production/current/strategy_discover.py",
+      "relative": "strategy_discover.py",
+      "root": "/opt/assisthub/intelligence-production/current",
+      "sha256": "7cca11861e0c9f0ad4148d7a687215b44ff84f10976c85008ac5c9019f05c63b",
+      "bytes": 1648
+    },
+    {
+      "path": "/opt/assisthub/intelligence-production/current/strategy_sources.py",
+      "relative": "strategy_sources.py",
+      "root": "/opt/assisthub/intelligence-production/current",
+      "sha256": "0225fa2f5c50dbe2fd7ceeed9f5743d55854a34b3d8f49943631caef5d748fe9",
+      "bytes": 4787
+    },
+    {
+      "path": "/opt/assisthub/intelligence-production/current/verify_ai_route.py",
+      "relative": "verify_ai_route.py",
+      "root": "/opt/assisthub/intelligence-production/current",
+      "sha256": "6c8655cf1800ee28664ce8c8c4fe4196b3a7418013878d76f1683832612fa2eb",
+      "bytes": 1816
+    },
+    {
+      "path": "/opt/assisthub/intelligence-production/current/worker.py",
+      "relative": "worker.py",
+      "root": "/opt/assisthub/intelligence-production/current",
+      "sha256": "1fed33d024d621e878b9091aaed5dbc5e0eab5f5cc5a19dd7d75c26d85a81453",
+      "bytes": 26918
+    },
+    {
+      "path": "/opt/assisthub/intelligence-production/releases/59b4a96bda207155/003_compute_policy.sql",
+      "relative": "003_compute_policy.sql",
+      "root": "/opt/assisthub/intelligence-production/releases/59b4a96bda207155",
+      "sha256": "534c335987e5a4756e7bbd57408ddf8fd21be919c5448adadf46e45941a35de0",
+      "bytes": 2672
+    },
+    {
+      "path": "/opt/assisthub/intelligence-production/releases/59b4a96bda207155/admin.py",
+      "relative": "admin.py",
+      "root": "/opt/assisthub/intelligence-production/releases/59b4a96bda207155",
+      "sha256": "e91f6125e284e24a04ee8fec32715a5b142863b8ca9f63cdd1ab89b9a54a17ee",
+      "bytes": 3808
+    },
+    {
+      "path": "/opt/assisthub/intelligence-production/releases/59b4a96bda207155/ai_transport.py",
+      "relative": "ai_transport.py",
+      "root": "/opt/assisthub/intelligence-production/releases/59b4a96bda207155",
+      "sha256": "6e0c01b0e1dd5152ab7197b9aa26d1b0ac32a76d8ab55194b10b90336f6bc7d8",
+      "bytes": 2496
+    },
+    {
+      "path": "/opt/assisthub/intelligence-production/releases/59b4a96bda207155/api_intelligence.py",
+      "relative": "api_intelligence.py",
+      "root": "/opt/assisthub/intelligence-production/releases/59b4a96bda207155",
+      "sha256": "f1bac63295050519e00372506c5d35409192544db5b71373908837629df9371e",
+      "bytes": 1467
+    },
+    {
+      "path": "/opt/assisthub/intelligence-production/releases/59b4a96bda207155/api_with_intelligence.py",
+      "relative": "api_with_intelligence.py",
+      "root": "/opt/assisthub/intelligence-production/releases/59b4a96bda207155",
+      "sha256": "1338675f10b52238c76a2992fa45a5ab2eee0315811aecb24149197aaa62fd8b",
+      "bytes": 946
+    },
+    {
+      "path": "/opt/assisthub/intelligence-production/releases/59b4a96bda207155/api_with_shadow.py",
+      "relative": "api_with_shadow.py",
+      "root": "/opt/assisthub/intelligence-production/releases/59b4a96bda207155",
+      "sha256": "cf2811125db3ec2213474cda6e0356009d28772ed0bed32aca9cd6c00917c1a4",
+      "bytes": 1619
+    },
+    {
+      "path": "/opt/assisthub/intelligence-production/releases/59b4a96bda207155/app/ai_transport.py",
+      "relative": "app/ai_transport.py",
+      "root": "/opt/assisthub/intelligence-production/releases/59b4a96bda207155",
+      "sha256": "6e0c01b0e1dd5152ab7197b9aa26d1b0ac32a76d8ab55194b10b90336f6bc7d8",
+      "bytes": 2496
+    },
+    {
+      "path": "/opt/assisthub/intelligence-production/releases/59b4a96bda207155/app/assisthub_api.py",
+      "relative": "app/assisthub_api.py",
+      "root": "/opt/assisthub/intelligence-production/releases/59b4a96bda207155",
+      "sha256": "dfb3164205fe0f0e3b32793793502a64f34a8e84bf7243fdc859626e7077c1fa",
+      "bytes": 13721
+    },
+    {
+      "path": "/opt/assisthub/intelligence-production/releases/59b4a96bda207155/budget_gateway.py",
+      "relative": "budget_gateway.py",
+      "root": "/opt/assisthub/intelligence-production/releases/59b4a96bda207155",
+      "sha256": "34d9dac3f22d3a59126d8a186c5d1cd448ca513f554e92ea603dfbf51c9b9f61",
+      "bytes": 6752
+    },
+    {
+      "path": "/opt/assisthub/intelligence-production/releases/59b4a96bda207155/canonical_summary.py",
+      "relative": "canonical_summary.py",
+      "root": "/opt/assisthub/intelligence-production/releases/59b4a96bda207155",
+      "sha256": "5a0f20f8160f3da8eb5234a58d440c3413f6dcfead6beaec3db33feea03391cd",
+      "bytes": 508
+    },
+    {
+      "path": "/opt/assisthub/intelligence-production/releases/59b4a96bda207155/compute_policy.proposed.json",
+      "relative": "compute_policy.proposed.json",
+      "root": "/opt/assisthub/intelligence-production/releases/59b4a96bda207155",
+      "sha256": "4d34f8ff6448048dab9492c4f6b5666a669e536f3efdc597136cdf91b766d4d3",
+      "bytes": 2511
+    },
+    {
+      "path": "/opt/assisthub/intelligence-production/releases/59b4a96bda207155/compute_policy.py",
+      "relative": "compute_policy.py",
+      "root": "/opt/assisthub/intelligence-production/releases/59b4a96bda207155",
+      "sha256": "2677e9cd2ad5f8246836924a377a3432eefc92f7937565789ad8472fe543e2f6",
+      "bytes": 6371
+    },
+    {
+      "path": "/opt/assisthub/intelligence-production/releases/59b4a96bda207155/contracts.py",
+      "relative": "contracts.py",
+      "root": "/opt/assisthub/intelligence-production/releases/59b4a96bda207155",
+      "sha256": "8b917e3b3b60697d60bcbef234f250b6cb7e3dd90ee5db98f45b4d62bc5a30fc",
+      "bytes": 10212
+    },
+    {
+      "path": "/opt/assisthub/intelligence-production/releases/59b4a96bda207155/contracts_v2.py",
+      "relative": "contracts_v2.py",
+      "root": "/opt/assisthub/intelligence-production/releases/59b4a96bda207155",
+      "sha256": "afe5332796bf30f63af544edbe622582141b869d49566ce1a55d8f5f9aaf74eb",
+      "bytes": 12809
+    },
+    {
+      "path": "/opt/assisthub/intelligence-production/releases/59b4a96bda207155/cost_estimator.py",
+      "relative": "cost_estimator.py",
+      "root": "/opt/assisthub/intelligence-production/releases/59b4a96bda207155",
+      "sha256": "cef921e02351c86ec66c61101eae7a3207221a5d165e60479477a61b9c3d0b8a",
+      "bytes": 2893
+    },
+    {
+      "path": "/opt/assisthub/intelligence-production/releases/59b4a96bda207155/db_summary.py",
+      "relative": "db_summary.py",
+      "root": "/opt/assisthub/intelligence-production/releases/59b4a96bda207155",
+      "sha256": "c01eb37cea3cc30b90e35b7e2f29c93326418f06afc41173b63d1ab151391a85",
+      "bytes": 536
+    },
+    {
+      "path": "/opt/assisthub/intelligence-production/releases/59b4a96bda207155/deploy/admin.py",
+      "relative": "deploy/admin.py",
+      "root": "/opt/assisthub/intelligence-production/releases/59b4a96bda207155",
+      "sha256": "e91f6125e284e24a04ee8fec32715a5b142863b8ca9f63cdd1ab89b9a54a17ee",
+      "bytes": 3808
+    },
+    {
+      "path": "/opt/assisthub/intelligence-production/releases/59b4a96bda207155/deploy/run_with_env.py",
+      "relative": "deploy/run_with_env.py",
+      "root": "/opt/assisthub/intelligence-production/releases/59b4a96bda207155",
+      "sha256": "f1ca2e580727fab176c6cb02b5327c7151252f88ea06d69e9b155b1b5a19ce7a",
+      "bytes": 415
+    },
+    {
+      "path": "/opt/assisthub/intelligence-production/releases/59b4a96bda207155/eval_status.py",
+      "relative": "eval_status.py",
+      "root": "/opt/assisthub/intelligence-production/releases/59b4a96bda207155",
+      "sha256": "1711bea610e1853ea36a15b0d54c70e5fa743d36e037cecf6d9acb26ed333a0f",
+      "bytes": 545
+    },
+    {
+      "path": "/opt/assisthub/intelligence-production/releases/59b4a96bda207155/evaluate.py",
+      "relative": "evaluate.py",
+      "root": "/opt/assisthub/intelligence-production/releases/59b4a96bda207155",
+      "sha256": "9f56f6858ae0d20bf97f8b64b2899699824b91a2f3e0f53f609546f7603c1ed7",
+      "bytes": 10341
+    },
+    {
+      "path": "/opt/assisthub/intelligence-production/releases/59b4a96bda207155/fixtures/ra_import_minimal.json",
+      "relative": "fixtures/ra_import_minimal.json",
+      "root": "/opt/assisthub/intelligence-production/releases/59b4a96bda207155",
+      "sha256": "1001ec376a58929022aa09207b961bc65b08231ce423c565c3bcf90c1f45ed41",
+      "bytes": 1604
+    },
+    {
+      "path": "/opt/assisthub/intelligence-production/releases/59b4a96bda207155/fixtures/shadow_smoke_input.json",
+      "relative": "fixtures/shadow_smoke_input.json",
+      "root": "/opt/assisthub/intelligence-production/releases/59b4a96bda207155",
+      "sha256": "1bef42571c77ede339a441fc18d05ffa95a594c0c55919dc0b61a32abeebc056",
+      "bytes": 218
+    },
+    {
+      "path": "/opt/assisthub/intelligence-production/releases/59b4a96bda207155/fixtures/v2_contract_examples.json",
+      "relative": "fixtures/v2_contract_examples.json",
+      "root": "/opt/assisthub/intelligence-production/releases/59b4a96bda207155",
+      "sha256": "7484d035f649173f77d07b43d2b6e4c25c174e55334fa4e202bcb927847cc21c",
+      "bytes": 3126
+    },
+    {
+      "path": "/opt/assisthub/intelligence-production/releases/59b4a96bda207155/inspect_invalid.py",
+      "relative": "inspect_invalid.py",
+      "root": "/opt/assisthub/intelligence-production/releases/59b4a96bda207155",
+      "sha256": "8c74929113494df3eb16d1d9945e69afb2b767113bed1e63b9f8d7d0056da6c2",
+      "bytes": 772
+    },
+    {
+      "path": "/opt/assisthub/intelligence-production/releases/59b4a96bda207155/latest_results.py",
+      "relative": "latest_results.py",
+      "root": "/opt/assisthub/intelligence-production/releases/59b4a96bda207155",
+      "sha256": "5881dd35d9b7cb90d885d16ba0d16dd0d5c9e73f6a46d34e516a968dc066fe28",
+      "bytes": 630
+    },
+    {
+      "path": "/opt/assisthub/intelligence-production/releases/59b4a96bda207155/migrations/002_intelligence.sql",
+      "relative": "migrations/002_intelligence.sql",
+      "root": "/opt/assisthub/intelligence-production/releases/59b4a96bda207155",
+      "sha256": "99944492fc5fbd0dda31637e822ddf80ab350fbc474caf241bba4fd69d6b1b5a",
+      "bytes": 5825
+    },
+    {
+      "path": "/opt/assisthub/intelligence-production/releases/59b4a96bda207155/migrations/003_compute_policy.sql",
+      "relative": "migrations/003_compute_policy.sql",
+      "root": "/opt/assisthub/intelligence-production/releases/59b4a96bda207155",
+      "sha256": "534c335987e5a4756e7bbd57408ddf8fd21be919c5448adadf46e45941a35de0",
+      "bytes": 2672
+    },
+    {
+      "path": "/opt/assisthub/intelligence-production/releases/59b4a96bda207155/migrations/004_model_roles.sql",
+      "relative": "migrations/004_model_roles.sql",
+      "root": "/opt/assisthub/intelligence-production/releases/59b4a96bda207155",
+      "sha256": "d9133e863519999ceaf079a0be0ded2ee62e0892381e7161b0a4c0b1028c10f7",
+      "bytes": 829
+    },
+    {
+      "path": "/opt/assisthub/intelligence-production/releases/59b4a96bda207155/migrations/005_shadow_results.sql",
+      "relative": "migrations/005_shadow_results.sql",
+      "root": "/opt/assisthub/intelligence-production/releases/59b4a96bda207155",
+      "sha256": "85f302005dd11a14b1c0163550995a6bcccee14d4091338c6312177d65c33112",
+      "bytes": 1406
+    },
+    {
+      "path": "/opt/assisthub/intelligence-production/releases/59b4a96bda207155/migrations/006_shadow_queue.sql",
+      "relative": "migrations/006_shadow_queue.sql",
+      "root": "/opt/assisthub/intelligence-production/releases/59b4a96bda207155",
+      "sha256": "a4a0d3f8931fd0d9314f15e966592df92ab87f8c891adfa464c09a7b437b1056",
+      "bytes": 1800
+    },
+    {
+      "path": "/opt/assisthub/intelligence-production/releases/59b4a96bda207155/migrations/007_shadow_terminal.sql",
+      "relative": "migrations/007_shadow_terminal.sql",
+      "root": "/opt/assisthub/intelligence-production/releases/59b4a96bda207155",
+      "sha256": "f3459fada0daf8795a152ff2805d7e430ef76b4b2b585299b76100b6a44f6fe0",
+      "bytes": 191
+    },
+    {
+      "path": "/opt/assisthub/intelligence-production/releases/59b4a96bda207155/migrations/008_production_runtime_roles.sql",
+      "relative": "migrations/008_production_runtime_roles.sql",
+      "root": "/opt/assisthub/intelligence-production/releases/59b4a96bda207155",
+      "sha256": "b213dd3e369f588ed5466c70bd8113e16aeabda31ff75c1931ac5b7bc8165d82",
+      "bytes": 2756
+    },
+    {
+      "path": "/opt/assisthub/intelligence-production/releases/59b4a96bda207155/prompt_bundle.py",
+      "relative": "prompt_bundle.py",
+      "root": "/opt/assisthub/intelligence-production/releases/59b4a96bda207155",
+      "sha256": "47f6cfb2783e36f5239346c1cd2a6711a8be57aac79c2bb4a901f9381cc87a6e",
+      "bytes": 8024
+    },
+    {
+      "path": "/opt/assisthub/intelligence-production/releases/59b4a96bda207155/provider.py",
+      "relative": "provider.py",
+      "root": "/opt/assisthub/intelligence-production/releases/59b4a96bda207155",
+      "sha256": "b493dfdcd41b16c2bdcf744e5862941ee33eebd735df9a8482dd5387d795057b",
+      "bytes": 6887
+    },
+    {
+      "path": "/opt/assisthub/intelligence-production/releases/59b4a96bda207155/provider_probe.py",
+      "relative": "provider_probe.py",
+      "root": "/opt/assisthub/intelligence-production/releases/59b4a96bda207155",
+      "sha256": "730c97304f6e9390f69d4b486edc69d29232cbc82615e6a0c4820e91b37d8f3c",
+      "bytes": 1074
+    },
+    {
+      "path": "/opt/assisthub/intelligence-production/releases/59b4a96bda207155/ra_import.py",
+      "relative": "ra_import.py",
+      "root": "/opt/assisthub/intelligence-production/releases/59b4a96bda207155",
+      "sha256": "1b634d42d09d49f132862dc72141538aac12b4b501cdefabeaf2002ed39fd954",
+      "bytes": 9194
+    },
+    {
+      "path": "/opt/assisthub/intelligence-production/releases/59b4a96bda207155/read_live_results.py",
+      "relative": "read_live_results.py",
+      "root": "/opt/assisthub/intelligence-production/releases/59b4a96bda207155",
+      "sha256": "1d4a23d3f7fc750f80d4e0c9f286e3a330499a81530a2002ec7a56d36760e5f0",
+      "bytes": 599
+    },
+    {
+      "path": "/opt/assisthub/intelligence-production/releases/59b4a96bda207155/requirements.txt",
+      "relative": "requirements.txt",
+      "root": "/opt/assisthub/intelligence-production/releases/59b4a96bda207155",
+      "sha256": "928bee04eb762ac96e2068d93cac4c1ec6c1e4435f85e42feaebdfab9f276157",
+      "bytes": 43
+    },
+    {
+      "path": "/opt/assisthub/intelligence-production/releases/59b4a96bda207155/response_transport.py",
+      "relative": "response_transport.py",
+      "root": "/opt/assisthub/intelligence-production/releases/59b4a96bda207155",
+      "sha256": "d7698aa715ccff742fbe47c996e135c26bae06419ccee2e30ca410cfa2db29c1",
+      "bytes": 10096
+    },
+    {
+      "path": "/opt/assisthub/intelligence-production/releases/59b4a96bda207155/schema_adapter.py",
+      "relative": "schema_adapter.py",
+      "root": "/opt/assisthub/intelligence-production/releases/59b4a96bda207155",
+      "sha256": "24c3e357240c6edff9a80eac02030d0c0f65bed2514ace05bfd7624ed22dc0e0",
+      "bytes": 1732
+    },
+    {
+      "path": "/opt/assisthub/intelligence-production/releases/59b4a96bda207155/shadow_cli.py",
+      "relative": "shadow_cli.py",
+      "root": "/opt/assisthub/intelligence-production/releases/59b4a96bda207155",
+      "sha256": "464cf17631e7145ba3608bd76d5ebd783ff38938c134a3db881d28d101599e5b",
+      "bytes": 3647
+    },
+    {
+      "path": "/opt/assisthub/intelligence-production/releases/59b4a96bda207155/shadow_daemon.py",
+      "relative": "shadow_daemon.py",
+      "root": "/opt/assisthub/intelligence-production/releases/59b4a96bda207155",
+      "sha256": "247729cf799394690628e40dac8a56c722e21537827ed7614c729d0050b05135",
+      "bytes": 8819
+    },
+    {
+      "path": "/opt/assisthub/intelligence-production/releases/59b4a96bda207155/shadow_pipeline.py",
+      "relative": "shadow_pipeline.py",
+      "root": "/opt/assisthub/intelligence-production/releases/59b4a96bda207155",
+      "sha256": "cdbfa97bcc862c502b90dc410d79158e08e12e852aebf72155c553e0fb926db7",
+      "bytes": 2816
+    },
+    {
+      "path": "/opt/assisthub/intelligence-production/releases/59b4a96bda207155/shadow_queue.py",
+      "relative": "shadow_queue.py",
+      "root": "/opt/assisthub/intelligence-production/releases/59b4a96bda207155",
+      "sha256": "e5a24cbe5b5e404b8141b97ad76200c4ca586fe68491d75af89b92105350ac19",
+      "bytes": 10685
+    },
+    {
+      "path": "/opt/assisthub/intelligence-production/releases/59b4a96bda207155/shadow_recovery.py",
+      "relative": "shadow_recovery.py",
+      "root": "/opt/assisthub/intelligence-production/releases/59b4a96bda207155",
+      "sha256": "eff24e364d9b7b8e21472d8ab8f557609b27f548ddd45f65ad0528bd982085bd",
+      "bytes": 6206
+    },
+    {
+      "path": "/opt/assisthub/intelligence-production/releases/59b4a96bda207155/shadow_runner.py",
+      "relative": "shadow_runner.py",
+      "root": "/opt/assisthub/intelligence-production/releases/59b4a96bda207155",
+      "sha256": "e1ead23243b55c5879f5b0dfcfaff6940a2d72538cb0179189386e28d8f1662c",
+      "bytes": 3726
+    },
+    {
+      "path": "/opt/assisthub/intelligence-production/releases/59b4a96bda207155/shadow_store.py",
+      "relative": "shadow_store.py",
+      "root": "/opt/assisthub/intelligence-production/releases/59b4a96bda207155",
+      "sha256": "3605c53fabdf96c58f140985d7a51440b41e27bf146e06f5d8683fb9ae806f2a",
+      "bytes": 2622
+    },
+    {
+      "path": "/opt/assisthub/intelligence-production/releases/59b4a96bda207155/shadow_summary.py",
+      "relative": "shadow_summary.py",
+      "root": "/opt/assisthub/intelligence-production/releases/59b4a96bda207155",
+      "sha256": "9392903b61bf02a26af117581a43b09167614629531427dfe829a5482e5e439b",
+      "bytes": 9265
+    },
+    {
+      "path": "/opt/assisthub/intelligence-production/releases/59b4a96bda207155/shared_ledger.py",
+      "relative": "shared_ledger.py",
+      "root": "/opt/assisthub/intelligence-production/releases/59b4a96bda207155",
+      "sha256": "ec9564fec07a24c8491c21041f60ab17b7b13db9fd0ae75ccdaeaf6277d57fe9",
+      "bytes": 6603
+    },
+    {
+      "path": "/opt/assisthub/intelligence-production/releases/59b4a96bda207155/source_batches.py",
+      "relative": "source_batches.py",
+      "root": "/opt/assisthub/intelligence-production/releases/59b4a96bda207155",
+      "sha256": "2ca18f8a59c1283de54bb619d2038ddb8b7277e99abc485d94f48bb8964232fb",
+      "bytes": 5436
+    },
+    {
+      "path": "/opt/assisthub/intelligence-production/releases/59b4a96bda207155/strategy_batches.py",
+      "relative": "strategy_batches.py",
+      "root": "/opt/assisthub/intelligence-production/releases/59b4a96bda207155",
+      "sha256": "40e4920cdf56728b2f26d8cbd64aab53a7d153e07074d8bd69e7ba0cdd6cf730",
+      "bytes": 6016
+    },
+    {
+      "path": "/opt/assisthub/intelligence-production/releases/59b4a96bda207155/strategy_discover.py",
+      "relative": "strategy_discover.py",
+      "root": "/opt/assisthub/intelligence-production/releases/59b4a96bda207155",
+      "sha256": "7cca11861e0c9f0ad4148d7a687215b44ff84f10976c85008ac5c9019f05c63b",
+      "bytes": 1648
+    },
+    {
+      "path": "/opt/assisthub/intelligence-production/releases/59b4a96bda207155/strategy_sources.py",
+      "relative": "strategy_sources.py",
+      "root": "/opt/assisthub/intelligence-production/releases/59b4a96bda207155",
+      "sha256": "0225fa2f5c50dbe2fd7ceeed9f5743d55854a34b3d8f49943631caef5d748fe9",
+      "bytes": 4787
+    },
+    {
+      "path": "/opt/assisthub/intelligence-production/releases/59b4a96bda207155/verify_ai_route.py",
+      "relative": "verify_ai_route.py",
+      "root": "/opt/assisthub/intelligence-production/releases/59b4a96bda207155",
+      "sha256": "6c8655cf1800ee28664ce8c8c4fe4196b3a7418013878d76f1683832612fa2eb",
+      "bytes": 1816
+    },
+    {
+      "path": "/opt/assisthub/intelligence-production/releases/59b4a96bda207155/worker.py",
+      "relative": "worker.py",
+      "root": "/opt/assisthub/intelligence-production/releases/59b4a96bda207155",
+      "sha256": "1fed33d024d621e878b9091aaed5dbc5e0eab5f5cc5a19dd7d75c26d85a81453",
+      "bytes": 26918
+    },
+    {
+      "path": "/opt/assisthub/intelligence-production/releases/b32b23d53bd4af3c/003_compute_policy.sql",
+      "relative": "003_compute_policy.sql",
+      "root": "/opt/assisthub/intelligence-production/releases/b32b23d53bd4af3c",
+      "sha256": "534c335987e5a4756e7bbd57408ddf8fd21be919c5448adadf46e45941a35de0",
+      "bytes": 2672
+    },
+    {
+      "path": "/opt/assisthub/intelligence-production/releases/b32b23d53bd4af3c/admin.py",
+      "relative": "admin.py",
+      "root": "/opt/assisthub/intelligence-production/releases/b32b23d53bd4af3c",
+      "sha256": "e91f6125e284e24a04ee8fec32715a5b142863b8ca9f63cdd1ab89b9a54a17ee",
+      "bytes": 3808
+    },
+    {
+      "path": "/opt/assisthub/intelligence-production/releases/b32b23d53bd4af3c/ai_transport.py",
+      "relative": "ai_transport.py",
+      "root": "/opt/assisthub/intelligence-production/releases/b32b23d53bd4af3c",
+      "sha256": "6e0c01b0e1dd5152ab7197b9aa26d1b0ac32a76d8ab55194b10b90336f6bc7d8",
+      "bytes": 2496
+    },
+    {
+      "path": "/opt/assisthub/intelligence-production/releases/b32b23d53bd4af3c/api_intelligence.py",
+      "relative": "api_intelligence.py",
+      "root": "/opt/assisthub/intelligence-production/releases/b32b23d53bd4af3c",
+      "sha256": "f1bac63295050519e00372506c5d35409192544db5b71373908837629df9371e",
+      "bytes": 1467
+    },
+    {
+      "path": "/opt/assisthub/intelligence-production/releases/b32b23d53bd4af3c/api_with_intelligence.py",
+      "relative": "api_with_intelligence.py",
+      "root": "/opt/assisthub/intelligence-production/releases/b32b23d53bd4af3c",
+      "sha256": "1338675f10b52238c76a2992fa45a5ab2eee0315811aecb24149197aaa62fd8b",
+      "bytes": 946
+    },
+    {
+      "path": "/opt/assisthub/intelligence-production/releases/b32b23d53bd4af3c/api_with_shadow.py",
+      "relative": "api_with_shadow.py",
+      "root": "/opt/assisthub/intelligence-production/releases/b32b23d53bd4af3c",
+      "sha256": "a62b78f923c181c1338508fc871ba171526c256c79e82708dd98ee70e9bbb46e",
+      "bytes": 1586
+    },
+    {
+      "path": "/opt/assisthub/intelligence-production/releases/b32b23d53bd4af3c/app/ai_transport.py",
+      "relative": "app/ai_transport.py",
+      "root": "/opt/assisthub/intelligence-production/releases/b32b23d53bd4af3c",
+      "sha256": "6e0c01b0e1dd5152ab7197b9aa26d1b0ac32a76d8ab55194b10b90336f6bc7d8",
+      "bytes": 2496
+    },
+    {
+      "path": "/opt/assisthub/intelligence-production/releases/b32b23d53bd4af3c/app/assisthub_api.py",
+      "relative": "app/assisthub_api.py",
+      "root": "/opt/assisthub/intelligence-production/releases/b32b23d53bd4af3c",
+      "sha256": "dfb3164205fe0f0e3b32793793502a64f34a8e84bf7243fdc859626e7077c1fa",
+      "bytes": 13721
+    },
+    {
+      "path": "/opt/assisthub/intelligence-production/releases/b32b23d53bd4af3c/budget_gateway.py",
+      "relative": "budget_gateway.py",
+      "root": "/opt/assisthub/intelligence-production/releases/b32b23d53bd4af3c",
+      "sha256": "34d9dac3f22d3a59126d8a186c5d1cd448ca513f554e92ea603dfbf51c9b9f61",
+      "bytes": 6752
+    },
+    {
+      "path": "/opt/assisthub/intelligence-production/releases/b32b23d53bd4af3c/canonical_summary.py",
+      "relative": "canonical_summary.py",
+      "root": "/opt/assisthub/intelligence-production/releases/b32b23d53bd4af3c",
+      "sha256": "5a0f20f8160f3da8eb5234a58d440c3413f6dcfead6beaec3db33feea03391cd",
+      "bytes": 508
+    },
+    {
+      "path": "/opt/assisthub/intelligence-production/releases/b32b23d53bd4af3c/compute_policy.proposed.json",
+      "relative": "compute_policy.proposed.json",
+      "root": "/opt/assisthub/intelligence-production/releases/b32b23d53bd4af3c",
+      "sha256": "4d34f8ff6448048dab9492c4f6b5666a669e536f3efdc597136cdf91b766d4d3",
+      "bytes": 2511
+    },
+    {
+      "path": "/opt/assisthub/intelligence-production/releases/b32b23d53bd4af3c/compute_policy.py",
+      "relative": "compute_policy.py",
+      "root": "/opt/assisthub/intelligence-production/releases/b32b23d53bd4af3c",
+      "sha256": "2677e9cd2ad5f8246836924a377a3432eefc92f7937565789ad8472fe543e2f6",
+      "bytes": 6371
+    },
+    {
+      "path": "/opt/assisthub/intelligence-production/releases/b32b23d53bd4af3c/contracts.py",
+      "relative": "contracts.py",
+      "root": "/opt/assisthub/intelligence-production/releases/b32b23d53bd4af3c",
+      "sha256": "8b917e3b3b60697d60bcbef234f250b6cb7e3dd90ee5db98f45b4d62bc5a30fc",
+      "bytes": 10212
+    },
+    {
+      "path": "/opt/assisthub/intelligence-production/releases/b32b23d53bd4af3c/contracts_v2.py",
+      "relative": "contracts_v2.py",
+      "root": "/opt/assisthub/intelligence-production/releases/b32b23d53bd4af3c",
+      "sha256": "3873f10baea485b1bda1fced129d02261170e750d8852e68605b4e788a4acf35",
+      "bytes": 11343
+    },
+    {
+      "path": "/opt/assisthub/intelligence-production/releases/b32b23d53bd4af3c/cost_estimator.py",
+      "relative": "cost_estimator.py",
+      "root": "/opt/assisthub/intelligence-production/releases/b32b23d53bd4af3c",
+      "sha256": "cef921e02351c86ec66c61101eae7a3207221a5d165e60479477a61b9c3d0b8a",
+      "bytes": 2893
+    },
+    {
+      "path": "/opt/assisthub/intelligence-production/releases/b32b23d53bd4af3c/db_summary.py",
+      "relative": "db_summary.py",
+      "root": "/opt/assisthub/intelligence-production/releases/b32b23d53bd4af3c",
+      "sha256": "c01eb37cea3cc30b90e35b7e2f29c93326418f06afc41173b63d1ab151391a85",
+      "bytes": 536
+    },
+    {
+      "path": "/opt/assisthub/intelligence-production/releases/b32b23d53bd4af3c/deploy/admin.py",
+      "relative": "deploy/admin.py",
+      "root": "/opt/assisthub/intelligence-production/releases/b32b23d53bd4af3c",
+      "sha256": "e91f6125e284e24a04ee8fec32715a5b142863b8ca9f63cdd1ab89b9a54a17ee",
+      "bytes": 3808
+    },
+    {
+      "path": "/opt/assisthub/intelligence-production/releases/b32b23d53bd4af3c/deploy/run_with_env.py",
+      "relative": "deploy/run_with_env.py",
+      "root": "/opt/assisthub/intelligence-production/releases/b32b23d53bd4af3c",
+      "sha256": "f1ca2e580727fab176c6cb02b5327c7151252f88ea06d69e9b155b1b5a19ce7a",
+      "bytes": 415
+    },
+    {
+      "path": "/opt/assisthub/intelligence-production/releases/b32b23d53bd4af3c/eval_status.py",
+      "relative": "eval_status.py",
+      "root": "/opt/assisthub/intelligence-production/releases/b32b23d53bd4af3c",
+      "sha256": "1711bea610e1853ea36a15b0d54c70e5fa743d36e037cecf6d9acb26ed333a0f",
+      "bytes": 545
+    },
+    {
+      "path": "/opt/assisthub/intelligence-production/releases/b32b23d53bd4af3c/evaluate.py",
+      "relative": "evaluate.py",
+      "root": "/opt/assisthub/intelligence-production/releases/b32b23d53bd4af3c",
+      "sha256": "9f56f6858ae0d20bf97f8b64b2899699824b91a2f3e0f53f609546f7603c1ed7",
+      "bytes": 10341
+    },
+    {
+      "path": "/opt/assisthub/intelligence-production/releases/b32b23d53bd4af3c/fixtures/shadow_smoke_input.json",
+      "relative": "fixtures/shadow_smoke_input.json",
+      "root": "/opt/assisthub/intelligence-production/releases/b32b23d53bd4af3c",
+      "sha256": "1bef42571c77ede339a441fc18d05ffa95a594c0c55919dc0b61a32abeebc056",
+      "bytes": 218
+    },
+    {
+      "path": "/opt/assisthub/intelligence-production/releases/b32b23d53bd4af3c/fixtures/v2_contract_examples.json",
+      "relative": "fixtures/v2_contract_examples.json",
+      "root": "/opt/assisthub/intelligence-production/releases/b32b23d53bd4af3c",
+      "sha256": "7484d035f649173f77d07b43d2b6e4c25c174e55334fa4e202bcb927847cc21c",
+      "bytes": 3126
+    },
+    {
+      "path": "/opt/assisthub/intelligence-production/releases/b32b23d53bd4af3c/inspect_invalid.py",
+      "relative": "inspect_invalid.py",
+      "root": "/opt/assisthub/intelligence-production/releases/b32b23d53bd4af3c",
+      "sha256": "8c74929113494df3eb16d1d9945e69afb2b767113bed1e63b9f8d7d0056da6c2",
+      "bytes": 772
+    },
+    {
+      "path": "/opt/assisthub/intelligence-production/releases/b32b23d53bd4af3c/latest_results.py",
+      "relative": "latest_results.py",
+      "root": "/opt/assisthub/intelligence-production/releases/b32b23d53bd4af3c",
+      "sha256": "5881dd35d9b7cb90d885d16ba0d16dd0d5c9e73f6a46d34e516a968dc066fe28",
+      "bytes": 630
+    },
+    {
+      "path": "/opt/assisthub/intelligence-production/releases/b32b23d53bd4af3c/migrations/002_intelligence.sql",
+      "relative": "migrations/002_intelligence.sql",
+      "root": "/opt/assisthub/intelligence-production/releases/b32b23d53bd4af3c",
+      "sha256": "99944492fc5fbd0dda31637e822ddf80ab350fbc474caf241bba4fd69d6b1b5a",
+      "bytes": 5825
+    },
+    {
+      "path": "/opt/assisthub/intelligence-production/releases/b32b23d53bd4af3c/migrations/003_compute_policy.sql",
+      "relative": "migrations/003_compute_policy.sql",
+      "root": "/opt/assisthub/intelligence-production/releases/b32b23d53bd4af3c",
+      "sha256": "534c335987e5a4756e7bbd57408ddf8fd21be919c5448adadf46e45941a35de0",
+      "bytes": 2672
+    },
+    {
+      "path": "/opt/assisthub/intelligence-production/releases/b32b23d53bd4af3c/migrations/004_model_roles.sql",
+      "relative": "migrations/004_model_roles.sql",
+      "root": "/opt/assisthub/intelligence-production/releases/b32b23d53bd4af3c",
+      "sha256": "d9133e863519999ceaf079a0be0ded2ee62e0892381e7161b0a4c0b1028c10f7",
+      "bytes": 829
+    },
+    {
+      "path": "/opt/assisthub/intelligence-production/releases/b32b23d53bd4af3c/migrations/005_shadow_results.sql",
+      "relative": "migrations/005_shadow_results.sql",
+      "root": "/opt/assisthub/intelligence-production/releases/b32b23d53bd4af3c",
+      "sha256": "85f302005dd11a14b1c0163550995a6bcccee14d4091338c6312177d65c33112",
+      "bytes": 1406
+    },
+    {
+      "path": "/opt/assisthub/intelligence-production/releases/b32b23d53bd4af3c/migrations/006_shadow_queue.sql",
+      "relative": "migrations/006_shadow_queue.sql",
+      "root": "/opt/assisthub/intelligence-production/releases/b32b23d53bd4af3c",
+      "sha256": "a4a0d3f8931fd0d9314f15e966592df92ab87f8c891adfa464c09a7b437b1056",
+      "bytes": 1800
+    },
+    {
+      "path": "/opt/assisthub/intelligence-production/releases/b32b23d53bd4af3c/migrations/007_shadow_terminal.sql",
+      "relative": "migrations/007_shadow_terminal.sql",
+      "root": "/opt/assisthub/intelligence-production/releases/b32b23d53bd4af3c",
+      "sha256": "f3459fada0daf8795a152ff2805d7e430ef76b4b2b585299b76100b6a44f6fe0",
+      "bytes": 191
+    },
+    {
+      "path": "/opt/assisthub/intelligence-production/releases/b32b23d53bd4af3c/migrations/008_production_runtime_roles.sql",
+      "relative": "migrations/008_production_runtime_roles.sql",
+      "root": "/opt/assisthub/intelligence-production/releases/b32b23d53bd4af3c",
+      "sha256": "b213dd3e369f588ed5466c70bd8113e16aeabda31ff75c1931ac5b7bc8165d82",
+      "bytes": 2756
+    },
+    {
+      "path": "/opt/assisthub/intelligence-production/releases/b32b23d53bd4af3c/prompt_bundle.py",
+      "relative": "prompt_bundle.py",
+      "root": "/opt/assisthub/intelligence-production/releases/b32b23d53bd4af3c",
+      "sha256": "5696dbb38475401ed5b3810cdb83e1b11a38fc4017809e118f22057429bc0510",
+      "bytes": 7679
+    },
+    {
+      "path": "/opt/assisthub/intelligence-production/releases/b32b23d53bd4af3c/provider.py",
+      "relative": "provider.py",
+      "root": "/opt/assisthub/intelligence-production/releases/b32b23d53bd4af3c",
+      "sha256": "b493dfdcd41b16c2bdcf744e5862941ee33eebd735df9a8482dd5387d795057b",
+      "bytes": 6887
+    },
+    {
+      "path": "/opt/assisthub/intelligence-production/releases/b32b23d53bd4af3c/provider_probe.py",
+      "relative": "provider_probe.py",
+      "root": "/opt/assisthub/intelligence-production/releases/b32b23d53bd4af3c",
+      "sha256": "730c97304f6e9390f69d4b486edc69d29232cbc82615e6a0c4820e91b37d8f3c",
+      "bytes": 1074
+    },
+    {
+      "path": "/opt/assisthub/intelligence-production/releases/b32b23d53bd4af3c/read_live_results.py",
+      "relative": "read_live_results.py",
+      "root": "/opt/assisthub/intelligence-production/releases/b32b23d53bd4af3c",
+      "sha256": "1d4a23d3f7fc750f80d4e0c9f286e3a330499a81530a2002ec7a56d36760e5f0",
+      "bytes": 599
+    },
+    {
+      "path": "/opt/assisthub/intelligence-production/releases/b32b23d53bd4af3c/requirements.txt",
+      "relative": "requirements.txt",
+      "root": "/opt/assisthub/intelligence-production/releases/b32b23d53bd4af3c",
+      "sha256": "928bee04eb762ac96e2068d93cac4c1ec6c1e4435f85e42feaebdfab9f276157",
+      "bytes": 43
+    },
+    {
+      "path": "/opt/assisthub/intelligence-production/releases/b32b23d53bd4af3c/response_transport.py",
+      "relative": "response_transport.py",
+      "root": "/opt/assisthub/intelligence-production/releases/b32b23d53bd4af3c",
+      "sha256": "d7698aa715ccff742fbe47c996e135c26bae06419ccee2e30ca410cfa2db29c1",
+      "bytes": 10096
+    },
+    {
+      "path": "/opt/assisthub/intelligence-production/releases/b32b23d53bd4af3c/schema_adapter.py",
+      "relative": "schema_adapter.py",
+      "root": "/opt/assisthub/intelligence-production/releases/b32b23d53bd4af3c",
+      "sha256": "24c3e357240c6edff9a80eac02030d0c0f65bed2514ace05bfd7624ed22dc0e0",
+      "bytes": 1732
+    },
+    {
+      "path": "/opt/assisthub/intelligence-production/releases/b32b23d53bd4af3c/shadow_cli.py",
+      "relative": "shadow_cli.py",
+      "root": "/opt/assisthub/intelligence-production/releases/b32b23d53bd4af3c",
+      "sha256": "464cf17631e7145ba3608bd76d5ebd783ff38938c134a3db881d28d101599e5b",
+      "bytes": 3647
+    },
+    {
+      "path": "/opt/assisthub/intelligence-production/releases/b32b23d53bd4af3c/shadow_daemon.py",
+      "relative": "shadow_daemon.py",
+      "root": "/opt/assisthub/intelligence-production/releases/b32b23d53bd4af3c",
+      "sha256": "bee4af4073a6ab411d7280709130489c5770647ff1e8c2a990f2acc2c1e0ecd3",
+      "bytes": 8081
+    },
+    {
+      "path": "/opt/assisthub/intelligence-production/releases/b32b23d53bd4af3c/shadow_pipeline.py",
+      "relative": "shadow_pipeline.py",
+      "root": "/opt/assisthub/intelligence-production/releases/b32b23d53bd4af3c",
+      "sha256": "cdbfa97bcc862c502b90dc410d79158e08e12e852aebf72155c553e0fb926db7",
+      "bytes": 2816
+    },
+    {
+      "path": "/opt/assisthub/intelligence-production/releases/b32b23d53bd4af3c/shadow_queue.py",
+      "relative": "shadow_queue.py",
+      "root": "/opt/assisthub/intelligence-production/releases/b32b23d53bd4af3c",
+      "sha256": "1b196b860f10229497e7e3713f1401702f30ddc970e640ceb18c111c3a1cde62",
+      "bytes": 10042
+    },
+    {
+      "path": "/opt/assisthub/intelligence-production/releases/b32b23d53bd4af3c/shadow_recovery.py",
+      "relative": "shadow_recovery.py",
+      "root": "/opt/assisthub/intelligence-production/releases/b32b23d53bd4af3c",
+      "sha256": "eff24e364d9b7b8e21472d8ab8f557609b27f548ddd45f65ad0528bd982085bd",
+      "bytes": 6206
+    },
+    {
+      "path": "/opt/assisthub/intelligence-production/releases/b32b23d53bd4af3c/shadow_runner.py",
+      "relative": "shadow_runner.py",
+      "root": "/opt/assisthub/intelligence-production/releases/b32b23d53bd4af3c",
+      "sha256": "e1ead23243b55c5879f5b0dfcfaff6940a2d72538cb0179189386e28d8f1662c",
+      "bytes": 3726
+    },
+    {
+      "path": "/opt/assisthub/intelligence-production/releases/b32b23d53bd4af3c/shadow_store.py",
+      "relative": "shadow_store.py",
+      "root": "/opt/assisthub/intelligence-production/releases/b32b23d53bd4af3c",
+      "sha256": "3605c53fabdf96c58f140985d7a51440b41e27bf146e06f5d8683fb9ae806f2a",
+      "bytes": 2622
+    },
+    {
+      "path": "/opt/assisthub/intelligence-production/releases/b32b23d53bd4af3c/shadow_summary.py",
+      "relative": "shadow_summary.py",
+      "root": "/opt/assisthub/intelligence-production/releases/b32b23d53bd4af3c",
+      "sha256": "7c8a4a149872273ac3d7b3b5906553ee5ad615d1e653719317a61d39f744fa95",
+      "bytes": 8434
+    },
+    {
+      "path": "/opt/assisthub/intelligence-production/releases/b32b23d53bd4af3c/shared_ledger.py",
+      "relative": "shared_ledger.py",
+      "root": "/opt/assisthub/intelligence-production/releases/b32b23d53bd4af3c",
+      "sha256": "ec9564fec07a24c8491c21041f60ab17b7b13db9fd0ae75ccdaeaf6277d57fe9",
+      "bytes": 6603
+    },
+    {
+      "path": "/opt/assisthub/intelligence-production/releases/b32b23d53bd4af3c/source_batches.py",
+      "relative": "source_batches.py",
+      "root": "/opt/assisthub/intelligence-production/releases/b32b23d53bd4af3c",
+      "sha256": "2ca18f8a59c1283de54bb619d2038ddb8b7277e99abc485d94f48bb8964232fb",
+      "bytes": 5436
+    },
+    {
+      "path": "/opt/assisthub/intelligence-production/releases/b32b23d53bd4af3c/verify_ai_route.py",
+      "relative": "verify_ai_route.py",
+      "root": "/opt/assisthub/intelligence-production/releases/b32b23d53bd4af3c",
+      "sha256": "6c8655cf1800ee28664ce8c8c4fe4196b3a7418013878d76f1683832612fa2eb",
+      "bytes": 1816
+    },
+    {
+      "path": "/opt/assisthub/intelligence-production/releases/b32b23d53bd4af3c/worker.py",
+      "relative": "worker.py",
+      "root": "/opt/assisthub/intelligence-production/releases/b32b23d53bd4af3c",
+      "sha256": "1fed33d024d621e878b9091aaed5dbc5e0eab5f5cc5a19dd7d75c26d85a81453",
+      "bytes": 26918
+    },
+    {
+      "path": "/opt/assisthub/intelligence-production/releases/c768b34d3310f674/003_compute_policy.sql",
+      "relative": "003_compute_policy.sql",
+      "root": "/opt/assisthub/intelligence-production/releases/c768b34d3310f674",
+      "sha256": "534c335987e5a4756e7bbd57408ddf8fd21be919c5448adadf46e45941a35de0",
+      "bytes": 2672
+    },
+    {
+      "path": "/opt/assisthub/intelligence-production/releases/c768b34d3310f674/admin.py",
+      "relative": "admin.py",
+      "root": "/opt/assisthub/intelligence-production/releases/c768b34d3310f674",
+      "sha256": "e91f6125e284e24a04ee8fec32715a5b142863b8ca9f63cdd1ab89b9a54a17ee",
+      "bytes": 3808
+    },
+    {
+      "path": "/opt/assisthub/intelligence-production/releases/c768b34d3310f674/ai_transport.py",
+      "relative": "ai_transport.py",
+      "root": "/opt/assisthub/intelligence-production/releases/c768b34d3310f674",
+      "sha256": "6e0c01b0e1dd5152ab7197b9aa26d1b0ac32a76d8ab55194b10b90336f6bc7d8",
+      "bytes": 2496
+    },
+    {
+      "path": "/opt/assisthub/intelligence-production/releases/c768b34d3310f674/api_intelligence.py",
+      "relative": "api_intelligence.py",
+      "root": "/opt/assisthub/intelligence-production/releases/c768b34d3310f674",
+      "sha256": "f1bac63295050519e00372506c5d35409192544db5b71373908837629df9371e",
+      "bytes": 1467
+    },
+    {
+      "path": "/opt/assisthub/intelligence-production/releases/c768b34d3310f674/api_with_intelligence.py",
+      "relative": "api_with_intelligence.py",
+      "root": "/opt/assisthub/intelligence-production/releases/c768b34d3310f674",
+      "sha256": "1338675f10b52238c76a2992fa45a5ab2eee0315811aecb24149197aaa62fd8b",
+      "bytes": 946
+    },
+    {
+      "path": "/opt/assisthub/intelligence-production/releases/c768b34d3310f674/api_with_shadow.py",
+      "relative": "api_with_shadow.py",
+      "root": "/opt/assisthub/intelligence-production/releases/c768b34d3310f674",
+      "sha256": "a39b98eb5680a30d0c1d397adddd89adda321463d2ad8a2b546d4f0d7579b4f7",
+      "bytes": 2255
+    },
+    {
+      "path": "/opt/assisthub/intelligence-production/releases/c768b34d3310f674/app/ai_transport.py",
+      "relative": "app/ai_transport.py",
+      "root": "/opt/assisthub/intelligence-production/releases/c768b34d3310f674",
+      "sha256": "6e0c01b0e1dd5152ab7197b9aa26d1b0ac32a76d8ab55194b10b90336f6bc7d8",
+      "bytes": 2496
+    },
+    {
+      "path": "/opt/assisthub/intelligence-production/releases/c768b34d3310f674/app/assisthub_api.py",
+      "relative": "app/assisthub_api.py",
+      "root": "/opt/assisthub/intelligence-production/releases/c768b34d3310f674",
+      "sha256": "0b3651fd81c7320ed7f3a6b82eaaa38ef84f384b12334f5d5b1577f8f80a6631",
+      "bytes": 13778
+    },
+    {
+      "path": "/opt/assisthub/intelligence-production/releases/c768b34d3310f674/budget_gateway.py",
+      "relative": "budget_gateway.py",
+      "root": "/opt/assisthub/intelligence-production/releases/c768b34d3310f674",
+      "sha256": "34d9dac3f22d3a59126d8a186c5d1cd448ca513f554e92ea603dfbf51c9b9f61",
+      "bytes": 6752
+    },
+    {
+      "path": "/opt/assisthub/intelligence-production/releases/c768b34d3310f674/calendar_feed.py",
+      "relative": "calendar_feed.py",
+      "root": "/opt/assisthub/intelligence-production/releases/c768b34d3310f674",
+      "sha256": "9eaebfd8cceb0b390b5fa1a8d481e05406803b713d0b318e6268a4ed11ec79df",
+      "bytes": 5627
+    },
+    {
+      "path": "/opt/assisthub/intelligence-production/releases/c768b34d3310f674/canonical_summary.py",
+      "relative": "canonical_summary.py",
+      "root": "/opt/assisthub/intelligence-production/releases/c768b34d3310f674",
+      "sha256": "5a0f20f8160f3da8eb5234a58d440c3413f6dcfead6beaec3db33feea03391cd",
+      "bytes": 508
+    },
+    {
+      "path": "/opt/assisthub/intelligence-production/releases/c768b34d3310f674/compute_policy.proposed.json",
+      "relative": "compute_policy.proposed.json",
+      "root": "/opt/assisthub/intelligence-production/releases/c768b34d3310f674",
+      "sha256": "4d34f8ff6448048dab9492c4f6b5666a669e536f3efdc597136cdf91b766d4d3",
+      "bytes": 2511
+    },
+    {
+      "path": "/opt/assisthub/intelligence-production/releases/c768b34d3310f674/compute_policy.py",
+      "relative": "compute_policy.py",
+      "root": "/opt/assisthub/intelligence-production/releases/c768b34d3310f674",
+      "sha256": "2677e9cd2ad5f8246836924a377a3432eefc92f7937565789ad8472fe543e2f6",
+      "bytes": 6371
+    },
+    {
+      "path": "/opt/assisthub/intelligence-production/releases/c768b34d3310f674/contracts.py",
+      "relative": "contracts.py",
+      "root": "/opt/assisthub/intelligence-production/releases/c768b34d3310f674",
+      "sha256": "8b917e3b3b60697d60bcbef234f250b6cb7e3dd90ee5db98f45b4d62bc5a30fc",
+      "bytes": 10212
+    },
+    {
+      "path": "/opt/assisthub/intelligence-production/releases/c768b34d3310f674/contracts_v2.py",
+      "relative": "contracts_v2.py",
+      "root": "/opt/assisthub/intelligence-production/releases/c768b34d3310f674",
+      "sha256": "afe5332796bf30f63af544edbe622582141b869d49566ce1a55d8f5f9aaf74eb",
+      "bytes": 12809
+    },
+    {
+      "path": "/opt/assisthub/intelligence-production/releases/c768b34d3310f674/cost_estimator.py",
+      "relative": "cost_estimator.py",
+      "root": "/opt/assisthub/intelligence-production/releases/c768b34d3310f674",
+      "sha256": "cef921e02351c86ec66c61101eae7a3207221a5d165e60479477a61b9c3d0b8a",
+      "bytes": 2893
+    },
+    {
+      "path": "/opt/assisthub/intelligence-production/releases/c768b34d3310f674/db_summary.py",
+      "relative": "db_summary.py",
+      "root": "/opt/assisthub/intelligence-production/releases/c768b34d3310f674",
+      "sha256": "c01eb37cea3cc30b90e35b7e2f29c93326418f06afc41173b63d1ab151391a85",
+      "bytes": 536
+    },
+    {
+      "path": "/opt/assisthub/intelligence-production/releases/c768b34d3310f674/deploy/admin.py",
+      "relative": "deploy/admin.py",
+      "root": "/opt/assisthub/intelligence-production/releases/c768b34d3310f674",
+      "sha256": "e91f6125e284e24a04ee8fec32715a5b142863b8ca9f63cdd1ab89b9a54a17ee",
+      "bytes": 3808
+    },
+    {
+      "path": "/opt/assisthub/intelligence-production/releases/c768b34d3310f674/deploy/run_with_env.py",
+      "relative": "deploy/run_with_env.py",
+      "root": "/opt/assisthub/intelligence-production/releases/c768b34d3310f674",
+      "sha256": "f1ca2e580727fab176c6cb02b5327c7151252f88ea06d69e9b155b1b5a19ce7a",
+      "bytes": 415
+    },
+    {
+      "path": "/opt/assisthub/intelligence-production/releases/c768b34d3310f674/eval_status.py",
+      "relative": "eval_status.py",
+      "root": "/opt/assisthub/intelligence-production/releases/c768b34d3310f674",
+      "sha256": "1711bea610e1853ea36a15b0d54c70e5fa743d36e037cecf6d9acb26ed333a0f",
+      "bytes": 545
+    },
+    {
+      "path": "/opt/assisthub/intelligence-production/releases/c768b34d3310f674/evaluate.py",
+      "relative": "evaluate.py",
+      "root": "/opt/assisthub/intelligence-production/releases/c768b34d3310f674",
+      "sha256": "9f56f6858ae0d20bf97f8b64b2899699824b91a2f3e0f53f609546f7603c1ed7",
+      "bytes": 10341
+    },
+    {
+      "path": "/opt/assisthub/intelligence-production/releases/c768b34d3310f674/fixtures/ra_import_minimal.json",
+      "relative": "fixtures/ra_import_minimal.json",
+      "root": "/opt/assisthub/intelligence-production/releases/c768b34d3310f674",
+      "sha256": "1001ec376a58929022aa09207b961bc65b08231ce423c565c3bcf90c1f45ed41",
+      "bytes": 1604
+    },
+    {
+      "path": "/opt/assisthub/intelligence-production/releases/c768b34d3310f674/fixtures/shadow_smoke_input.json",
+      "relative": "fixtures/shadow_smoke_input.json",
+      "root": "/opt/assisthub/intelligence-production/releases/c768b34d3310f674",
+      "sha256": "1bef42571c77ede339a441fc18d05ffa95a594c0c55919dc0b61a32abeebc056",
+      "bytes": 218
+    },
+    {
+      "path": "/opt/assisthub/intelligence-production/releases/c768b34d3310f674/fixtures/v2_contract_examples.json",
+      "relative": "fixtures/v2_contract_examples.json",
+      "root": "/opt/assisthub/intelligence-production/releases/c768b34d3310f674",
+      "sha256": "7484d035f649173f77d07b43d2b6e4c25c174e55334fa4e202bcb927847cc21c",
+      "bytes": 3126
+    },
+    {
+      "path": "/opt/assisthub/intelligence-production/releases/c768b34d3310f674/inspect_invalid.py",
+      "relative": "inspect_invalid.py",
+      "root": "/opt/assisthub/intelligence-production/releases/c768b34d3310f674",
+      "sha256": "8c74929113494df3eb16d1d9945e69afb2b767113bed1e63b9f8d7d0056da6c2",
+      "bytes": 772
+    },
+    {
+      "path": "/opt/assisthub/intelligence-production/releases/c768b34d3310f674/latest_results.py",
+      "relative": "latest_results.py",
+      "root": "/opt/assisthub/intelligence-production/releases/c768b34d3310f674",
+      "sha256": "5881dd35d9b7cb90d885d16ba0d16dd0d5c9e73f6a46d34e516a968dc066fe28",
+      "bytes": 630
+    },
+    {
+      "path": "/opt/assisthub/intelligence-production/releases/c768b34d3310f674/migrations/002_intelligence.sql",
+      "relative": "migrations/002_intelligence.sql",
+      "root": "/opt/assisthub/intelligence-production/releases/c768b34d3310f674",
+      "sha256": "99944492fc5fbd0dda31637e822ddf80ab350fbc474caf241bba4fd69d6b1b5a",
+      "bytes": 5825
+    },
+    {
+      "path": "/opt/assisthub/intelligence-production/releases/c768b34d3310f674/migrations/003_compute_policy.sql",
+      "relative": "migrations/003_compute_policy.sql",
+      "root": "/opt/assisthub/intelligence-production/releases/c768b34d3310f674",
+      "sha256": "534c335987e5a4756e7bbd57408ddf8fd21be919c5448adadf46e45941a35de0",
+      "bytes": 2672
+    },
+    {
+      "path": "/opt/assisthub/intelligence-production/releases/c768b34d3310f674/migrations/004_model_roles.sql",
+      "relative": "migrations/004_model_roles.sql",
+      "root": "/opt/assisthub/intelligence-production/releases/c768b34d3310f674",
+      "sha256": "d9133e863519999ceaf079a0be0ded2ee62e0892381e7161b0a4c0b1028c10f7",
+      "bytes": 829
+    },
+    {
+      "path": "/opt/assisthub/intelligence-production/releases/c768b34d3310f674/migrations/005_shadow_results.sql",
+      "relative": "migrations/005_shadow_results.sql",
+      "root": "/opt/assisthub/intelligence-production/releases/c768b34d3310f674",
+      "sha256": "85f302005dd11a14b1c0163550995a6bcccee14d4091338c6312177d65c33112",
+      "bytes": 1406
+    },
+    {
+      "path": "/opt/assisthub/intelligence-production/releases/c768b34d3310f674/migrations/006_shadow_queue.sql",
+      "relative": "migrations/006_shadow_queue.sql",
+      "root": "/opt/assisthub/intelligence-production/releases/c768b34d3310f674",
+      "sha256": "a4a0d3f8931fd0d9314f15e966592df92ab87f8c891adfa464c09a7b437b1056",
+      "bytes": 1800
+    },
+    {
+      "path": "/opt/assisthub/intelligence-production/releases/c768b34d3310f674/migrations/007_shadow_terminal.sql",
+      "relative": "migrations/007_shadow_terminal.sql",
+      "root": "/opt/assisthub/intelligence-production/releases/c768b34d3310f674",
+      "sha256": "f3459fada0daf8795a152ff2805d7e430ef76b4b2b585299b76100b6a44f6fe0",
+      "bytes": 191
+    },
+    {
+      "path": "/opt/assisthub/intelligence-production/releases/c768b34d3310f674/migrations/008_production_runtime_roles.sql",
+      "relative": "migrations/008_production_runtime_roles.sql",
+      "root": "/opt/assisthub/intelligence-production/releases/c768b34d3310f674",
+      "sha256": "b213dd3e369f588ed5466c70bd8113e16aeabda31ff75c1931ac5b7bc8165d82",
+      "bytes": 2756
+    },
+    {
+      "path": "/opt/assisthub/intelligence-production/releases/c768b34d3310f674/migrations/009_ra_registry.sql",
+      "relative": "migrations/009_ra_registry.sql",
+      "root": "/opt/assisthub/intelligence-production/releases/c768b34d3310f674",
+      "sha256": "14808de473fe618bc2f9381c04254d46907edd7b58acfde2c56476ae05cb964f",
+      "bytes": 2351
+    },
+    {
+      "path": "/opt/assisthub/intelligence-production/releases/c768b34d3310f674/migrations/010_ra_documents.sql",
+      "relative": "migrations/010_ra_documents.sql",
+      "root": "/opt/assisthub/intelligence-production/releases/c768b34d3310f674",
+      "sha256": "53e96e7c8cd945fa26ed71af7c9dbe47db77fa566df60ed89d770bc20c6be35f",
+      "bytes": 1980
+    },
+    {
+      "path": "/opt/assisthub/intelligence-production/releases/c768b34d3310f674/migrations/011_personal_feedback.sql",
+      "relative": "migrations/011_personal_feedback.sql",
+      "root": "/opt/assisthub/intelligence-production/releases/c768b34d3310f674",
+      "sha256": "f3a3128fc16ae817fb532635a63b8907b7b8d510c2ec52f06248446b7a64e709",
+      "bytes": 2525
+    },
+    {
+      "path": "/opt/assisthub/intelligence-production/releases/c768b34d3310f674/operations_http.py",
+      "relative": "operations_http.py",
+      "root": "/opt/assisthub/intelligence-production/releases/c768b34d3310f674",
+      "sha256": "5c5c3f95af2df8447370ef9e044757d7a94542ed130e32acedb4649a8c8eb952",
+      "bytes": 7874
+    },
+    {
+      "path": "/opt/assisthub/intelligence-production/releases/c768b34d3310f674/operations_page.py",
+      "relative": "operations_page.py",
+      "root": "/opt/assisthub/intelligence-production/releases/c768b34d3310f674",
+      "sha256": "45625780b1a35e4ea9e2a95a586dd0bf822de865ad8cc497e429519be6b6b5ad",
+      "bytes": 11145
+    },
+    {
+      "path": "/opt/assisthub/intelligence-production/releases/c768b34d3310f674/personal_feedback.py",
+      "relative": "personal_feedback.py",
+      "root": "/opt/assisthub/intelligence-production/releases/c768b34d3310f674",
+      "sha256": "f84d16958a69aa9c3d12c7a385b0761c14904b9313091792de3bce4467247e85",
+      "bytes": 8354
+    },
+    {
+      "path": "/opt/assisthub/intelligence-production/releases/c768b34d3310f674/prompt_bundle.py",
+      "relative": "prompt_bundle.py",
+      "root": "/opt/assisthub/intelligence-production/releases/c768b34d3310f674",
+      "sha256": "47f6cfb2783e36f5239346c1cd2a6711a8be57aac79c2bb4a901f9381cc87a6e",
+      "bytes": 8024
+    },
+    {
+      "path": "/opt/assisthub/intelligence-production/releases/c768b34d3310f674/provider.py",
+      "relative": "provider.py",
+      "root": "/opt/assisthub/intelligence-production/releases/c768b34d3310f674",
+      "sha256": "b493dfdcd41b16c2bdcf744e5862941ee33eebd735df9a8482dd5387d795057b",
+      "bytes": 6887
+    },
+    {
+      "path": "/opt/assisthub/intelligence-production/releases/c768b34d3310f674/provider_probe.py",
+      "relative": "provider_probe.py",
+      "root": "/opt/assisthub/intelligence-production/releases/c768b34d3310f674",
+      "sha256": "730c97304f6e9390f69d4b486edc69d29232cbc82615e6a0c4820e91b37d8f3c",
+      "bytes": 1074
+    },
+    {
+      "path": "/opt/assisthub/intelligence-production/releases/c768b34d3310f674/ra_batches.py",
+      "relative": "ra_batches.py",
+      "root": "/opt/assisthub/intelligence-production/releases/c768b34d3310f674",
+      "sha256": "da3b31054e616d5a7e21219ee174bedb0c8721bb9c3aa0f1ab243b39047a1f01",
+      "bytes": 7718
+    },
+    {
+      "path": "/opt/assisthub/intelligence-production/releases/c768b34d3310f674/ra_capture.py",
+      "relative": "ra_capture.py",
+      "root": "/opt/assisthub/intelligence-production/releases/c768b34d3310f674",
+      "sha256": "3e6f7889c9c3276df9803aa939cad1f2e18e67c100e9a27eae252f981a4aeb26",
+      "bytes": 6647
+    },
+    {
+      "path": "/opt/assisthub/intelligence-production/releases/c768b34d3310f674/ra_contracts.py",
+      "relative": "ra_contracts.py",
+      "root": "/opt/assisthub/intelligence-production/releases/c768b34d3310f674",
+      "sha256": "505c67f504c97fb8cb1468b11496e33a81f331cdf4c3f41435ddb1d07b72f9c4",
+      "bytes": 13343
+    },
+    {
+      "path": "/opt/assisthub/intelligence-production/releases/c768b34d3310f674/ra_fetch.py",
+      "relative": "ra_fetch.py",
+      "root": "/opt/assisthub/intelligence-production/releases/c768b34d3310f674",
+      "sha256": "bc0ee040ad8c951b46d4e47fb8cdd835fb8706bf53834f9115a11cd86aa30fc7",
+      "bytes": 12582
+    },
+    {
+      "path": "/opt/assisthub/intelligence-production/releases/c768b34d3310f674/ra_import.py",
+      "relative": "ra_import.py",
+      "root": "/opt/assisthub/intelligence-production/releases/c768b34d3310f674",
+      "sha256": "1b634d42d09d49f132862dc72141538aac12b4b501cdefabeaf2002ed39fd954",
+      "bytes": 9194
+    },
+    {
+      "path": "/opt/assisthub/intelligence-production/releases/c768b34d3310f674/ra_store.py",
+      "relative": "ra_store.py",
+      "root": "/opt/assisthub/intelligence-production/releases/c768b34d3310f674",
+      "sha256": "3fa7df16e55562fee0b9875da0a603f20a7e29e4c7791715cc31780bfdb1bace",
+      "bytes": 5186
+    },
+    {
+      "path": "/opt/assisthub/intelligence-production/releases/c768b34d3310f674/ra_summary.py",
+      "relative": "ra_summary.py",
+      "root": "/opt/assisthub/intelligence-production/releases/c768b34d3310f674",
+      "sha256": "30ebf8ea60561b096bcac00444c3347952ea24e2b121af4127e72ac8f1332fdc",
+      "bytes": 6194
+    },
+    {
+      "path": "/opt/assisthub/intelligence-production/releases/c768b34d3310f674/read_live_results.py",
+      "relative": "read_live_results.py",
+      "root": "/opt/assisthub/intelligence-production/releases/c768b34d3310f674",
+      "sha256": "1d4a23d3f7fc750f80d4e0c9f286e3a330499a81530a2002ec7a56d36760e5f0",
+      "bytes": 599
+    },
+    {
+      "path": "/opt/assisthub/intelligence-production/releases/c768b34d3310f674/requirements.txt",
+      "relative": "requirements.txt",
+      "root": "/opt/assisthub/intelligence-production/releases/c768b34d3310f674",
+      "sha256": "928bee04eb762ac96e2068d93cac4c1ec6c1e4435f85e42feaebdfab9f276157",
+      "bytes": 43
+    },
+    {
+      "path": "/opt/assisthub/intelligence-production/releases/c768b34d3310f674/response_transport.py",
+      "relative": "response_transport.py",
+      "root": "/opt/assisthub/intelligence-production/releases/c768b34d3310f674",
+      "sha256": "d7698aa715ccff742fbe47c996e135c26bae06419ccee2e30ca410cfa2db29c1",
+      "bytes": 10096
+    },
+    {
+      "path": "/opt/assisthub/intelligence-production/releases/c768b34d3310f674/schema_adapter.py",
+      "relative": "schema_adapter.py",
+      "root": "/opt/assisthub/intelligence-production/releases/c768b34d3310f674",
+      "sha256": "24c3e357240c6edff9a80eac02030d0c0f65bed2514ace05bfd7624ed22dc0e0",
+      "bytes": 1732
+    },
+    {
+      "path": "/opt/assisthub/intelligence-production/releases/c768b34d3310f674/shadow_cli.py",
+      "relative": "shadow_cli.py",
+      "root": "/opt/assisthub/intelligence-production/releases/c768b34d3310f674",
+      "sha256": "464cf17631e7145ba3608bd76d5ebd783ff38938c134a3db881d28d101599e5b",
+      "bytes": 3647
+    },
+    {
+      "path": "/opt/assisthub/intelligence-production/releases/c768b34d3310f674/shadow_daemon.py",
+      "relative": "shadow_daemon.py",
+      "root": "/opt/assisthub/intelligence-production/releases/c768b34d3310f674",
+      "sha256": "247729cf799394690628e40dac8a56c722e21537827ed7614c729d0050b05135",
+      "bytes": 8819
+    },
+    {
+      "path": "/opt/assisthub/intelligence-production/releases/c768b34d3310f674/shadow_pipeline.py",
+      "relative": "shadow_pipeline.py",
+      "root": "/opt/assisthub/intelligence-production/releases/c768b34d3310f674",
+      "sha256": "cdbfa97bcc862c502b90dc410d79158e08e12e852aebf72155c553e0fb926db7",
+      "bytes": 2816
+    },
+    {
+      "path": "/opt/assisthub/intelligence-production/releases/c768b34d3310f674/shadow_queue.py",
+      "relative": "shadow_queue.py",
+      "root": "/opt/assisthub/intelligence-production/releases/c768b34d3310f674",
+      "sha256": "e5a24cbe5b5e404b8141b97ad76200c4ca586fe68491d75af89b92105350ac19",
+      "bytes": 10685
+    },
+    {
+      "path": "/opt/assisthub/intelligence-production/releases/c768b34d3310f674/shadow_recovery.py",
+      "relative": "shadow_recovery.py",
+      "root": "/opt/assisthub/intelligence-production/releases/c768b34d3310f674",
+      "sha256": "eff24e364d9b7b8e21472d8ab8f557609b27f548ddd45f65ad0528bd982085bd",
+      "bytes": 6206
+    },
+    {
+      "path": "/opt/assisthub/intelligence-production/releases/c768b34d3310f674/shadow_runner.py",
+      "relative": "shadow_runner.py",
+      "root": "/opt/assisthub/intelligence-production/releases/c768b34d3310f674",
+      "sha256": "e1ead23243b55c5879f5b0dfcfaff6940a2d72538cb0179189386e28d8f1662c",
+      "bytes": 3726
+    },
+    {
+      "path": "/opt/assisthub/intelligence-production/releases/c768b34d3310f674/shadow_store.py",
+      "relative": "shadow_store.py",
+      "root": "/opt/assisthub/intelligence-production/releases/c768b34d3310f674",
+      "sha256": "3605c53fabdf96c58f140985d7a51440b41e27bf146e06f5d8683fb9ae806f2a",
+      "bytes": 2622
+    },
+    {
+      "path": "/opt/assisthub/intelligence-production/releases/c768b34d3310f674/shadow_summary.py",
+      "relative": "shadow_summary.py",
+      "root": "/opt/assisthub/intelligence-production/releases/c768b34d3310f674",
+      "sha256": "9392903b61bf02a26af117581a43b09167614629531427dfe829a5482e5e439b",
+      "bytes": 9265
+    },
+    {
+      "path": "/opt/assisthub/intelligence-production/releases/c768b34d3310f674/shared_ledger.py",
+      "relative": "shared_ledger.py",
+      "root": "/opt/assisthub/intelligence-production/releases/c768b34d3310f674",
+      "sha256": "ec9564fec07a24c8491c21041f60ab17b7b13db9fd0ae75ccdaeaf6277d57fe9",
+      "bytes": 6603
+    },
+    {
+      "path": "/opt/assisthub/intelligence-production/releases/c768b34d3310f674/source_batches.py",
+      "relative": "source_batches.py",
+      "root": "/opt/assisthub/intelligence-production/releases/c768b34d3310f674",
+      "sha256": "2ca18f8a59c1283de54bb619d2038ddb8b7277e99abc485d94f48bb8964232fb",
+      "bytes": 5436
+    },
+    {
+      "path": "/opt/assisthub/intelligence-production/releases/c768b34d3310f674/strategy_batches.py",
+      "relative": "strategy_batches.py",
+      "root": "/opt/assisthub/intelligence-production/releases/c768b34d3310f674",
+      "sha256": "40e4920cdf56728b2f26d8cbd64aab53a7d153e07074d8bd69e7ba0cdd6cf730",
+      "bytes": 6016
+    },
+    {
+      "path": "/opt/assisthub/intelligence-production/releases/c768b34d3310f674/strategy_discover.py",
+      "relative": "strategy_discover.py",
+      "root": "/opt/assisthub/intelligence-production/releases/c768b34d3310f674",
+      "sha256": "7cca11861e0c9f0ad4148d7a687215b44ff84f10976c85008ac5c9019f05c63b",
+      "bytes": 1648
+    },
+    {
+      "path": "/opt/assisthub/intelligence-production/releases/c768b34d3310f674/strategy_sources.py",
+      "relative": "strategy_sources.py",
+      "root": "/opt/assisthub/intelligence-production/releases/c768b34d3310f674",
+      "sha256": "0225fa2f5c50dbe2fd7ceeed9f5743d55854a34b3d8f49943631caef5d748fe9",
+      "bytes": 4787
+    },
+    {
+      "path": "/opt/assisthub/intelligence-production/releases/c768b34d3310f674/verify_ai_route.py",
+      "relative": "verify_ai_route.py",
+      "root": "/opt/assisthub/intelligence-production/releases/c768b34d3310f674",
+      "sha256": "6c8655cf1800ee28664ce8c8c4fe4196b3a7418013878d76f1683832612fa2eb",
+      "bytes": 1816
+    },
+    {
+      "path": "/opt/assisthub/intelligence-production/releases/c768b34d3310f674/worker.py",
+      "relative": "worker.py",
+      "root": "/opt/assisthub/intelligence-production/releases/c768b34d3310f674",
+      "sha256": "1fed33d024d621e878b9091aaed5dbc5e0eab5f5cc5a19dd7d75c26d85a81453",
+      "bytes": 26918
+    },
+    {
+      "path": "/opt/assisthub/moodle/assignment_titles.mjs",
+      "relative": "assignment_titles.mjs",
+      "root": "/opt/assisthub/moodle",
+      "sha256": "272bbbc4f6fbe4c378935e4d9a065686ad7e1e47c172d471149e04088f689d10",
+      "bytes": 1993
+    },
+    {
+      "path": "/opt/assisthub/moodle/backups/titles-387f458cf0179310/collector.mjs",
+      "relative": "backups/titles-387f458cf0179310/collector.mjs",
+      "root": "/opt/assisthub/moodle",
+      "sha256": "6d23b24c19ac7e569899bbb55904fc8cedae1fb50745a54518b7f64182b57235",
+      "bytes": 7358
+    },
+    {
+      "path": "/opt/assisthub/moodle/collector.mjs",
+      "relative": "collector.mjs",
+      "root": "/opt/assisthub/moodle",
+      "sha256": "288366f24055759d70988a006bd00ecd3ec27e489c3a9d6622e67ec58695ee1f",
+      "bytes": 7396
+    },
+    {
+      "path": "/opt/assisthub/moodle/compose.yaml",
+      "relative": "compose.yaml",
+      "root": "/opt/assisthub/moodle",
+      "sha256": "88b63ab4b140b88ee5c3d785ff922766485795cce43915e39307c7539118a4a1",
+      "bytes": 934
+    },
+    {
+      "path": "/opt/assisthub/moodle/entrypoint.sh",
+      "relative": "entrypoint.sh",
+      "root": "/opt/assisthub/moodle",
+      "sha256": "4b0f1541d3289b506a5ee20b397625713ad88655d8807a5e4eb57ff96685acc5",
+      "bytes": 520
+    },
+    {
+      "path": "/opt/assisthub/moodle/package-lock.json",
+      "relative": "package-lock.json",
+      "root": "/opt/assisthub/moodle",
+      "sha256": "c98afd147a1cb131486f1faebaa2c140b17bf36c1e7a324fdcb8d4694046bae6",
+      "bytes": 6720
+    },
+    {
+      "path": "/opt/assisthub/moodle/package.json",
+      "relative": "package.json",
+      "root": "/opt/assisthub/moodle",
+      "sha256": "812486984ab0ee5663bc97582edbd00535fb22566eeda2474047fa0fa2555b95",
+      "bytes": 176
+    },
+    {
+      "path": "/opt/assisthub/moodle/title-release-387f458cf0179310/assignment_titles.mjs",
+      "relative": "title-release-387f458cf0179310/assignment_titles.mjs",
+      "root": "/opt/assisthub/moodle",
+      "sha256": "272bbbc4f6fbe4c378935e4d9a065686ad7e1e47c172d471149e04088f689d10",
+      "bytes": 1993
+    },
+    {
+      "path": "/opt/assisthub/moodle/title-release-387f458cf0179310/assignment_titles.test.mjs",
+      "relative": "title-release-387f458cf0179310/assignment_titles.test.mjs",
+      "root": "/opt/assisthub/moodle",
+      "sha256": "717a886ef71ccec25d5ff6e318470ef7da79ed50ddd92757e655ae8ea5f8241d",
+      "bytes": 2189
+    },
+    {
+      "path": "/opt/assisthub/moodle/title-release-387f458cf0179310/collector.mjs",
+      "relative": "title-release-387f458cf0179310/collector.mjs",
+      "root": "/opt/assisthub/moodle",
+      "sha256": "288366f24055759d70988a006bd00ecd3ec27e489c3a9d6622e67ec58695ee1f",
+      "bytes": 7396
+    }
+  ],
+  "collectors": [
+    "assisthub-moodle\tmoodle-moodle-collector\tUp 29 hours (healthy)",
+    "assisthub-whatsapp\tcollector-whatsapp-collector\tUp 2 days (healthy)"
+  ],
+  "docker_query_exit": 0
+}

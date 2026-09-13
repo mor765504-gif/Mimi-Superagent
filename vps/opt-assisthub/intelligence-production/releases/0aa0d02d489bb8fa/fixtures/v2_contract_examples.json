@@ -1,0 +1,128 @@
+{
+  "synthetic_only": true,
+  "payload": {
+    "focus_units": [
+      "assignment:a",
+      "chat:c",
+      "opportunity:r",
+      "project:p"
+    ],
+    "facts": [
+      {
+        "fact_id": "f1",
+        "scope_key": "assignment:a",
+        "text": "Official deadline 2026-09-10T18:00:00+08:00.",
+        "official_due_at": "2026-09-10T18:00:00+08:00"
+      },
+      {
+        "fact_id": "f2",
+        "scope_key": "assignment:a",
+        "text": "Internal draft due 2026-09-08T18:00:00+08:00."
+      },
+      {
+        "fact_id": "f3",
+        "scope_key": "chat:c",
+        "text": "Please prepare the draft."
+      },
+      {
+        "fact_id": "f4",
+        "scope_key": "opportunity:r",
+        "text": "RA opening: interview experience required."
+      },
+      {
+        "fact_id": "f5",
+        "scope_key": "project:p",
+        "text": "The project is waiting for draft feedback."
+      }
+    ],
+    "existing": [
+      {
+        "canonical_key": "task:a",
+        "scope_key": "assignment:a"
+      }
+    ]
+  },
+  "course": {
+    "schema_version": "assisthub-shadow-v2.0.0",
+    "role": "course",
+    "candidates": [
+      {
+        "scope_key": "assignment:a",
+        "title": "Prepare draft",
+        "basis": "Prepare draft",
+        "evidence": [
+          {
+            "fact_id": "f1",
+            "quote": "Official deadline 2026-09-10T18:00:00+08:00."
+          },
+          {
+            "fact_id": "f2",
+            "quote": "Internal draft due 2026-09-08T18:00:00+08:00."
+          }
+        ],
+        "kind": "task",
+        "owner_kind": "unknown",
+        "owner_id": null,
+        "canonical_key": "task:a",
+        "official_due_fact_id": "f1",
+        "internal_due_at": "2026-09-08T18:00:00+08:00",
+        "relationship": "none",
+        "related_fact_ids": []
+      }
+    ]
+  },
+  "ra": {
+    "schema_version": "assisthub-shadow-v2.0.0",
+    "role": "ra",
+    "assessments": [
+      {
+        "scope_key": "opportunity:r",
+        "title": "Check RA fit",
+        "basis": "Check RA fit",
+        "evidence": [
+          {
+            "fact_id": "f4",
+            "quote": "interview experience required"
+          }
+        ],
+        "opportunity_id": "r",
+        "assessment": "unknown"
+      }
+    ],
+    "personal_suggestions": [
+      {
+        "scope_key": "opportunity:r",
+        "title": "Check RA fit",
+        "basis": "Check RA fit",
+        "evidence": [
+          {
+            "fact_id": "f4",
+            "quote": "interview experience required"
+          }
+        ],
+        "opportunity_id": "r",
+        "next_step": "Ask whether user wants to follow up.",
+        "requires_user_selection": true
+      }
+    ]
+  },
+  "astra": {
+    "schema_version": "assisthub-shadow-v2.0.0",
+    "role": "astra",
+    "priorities": [
+      {
+        "scope_key": "project:p",
+        "title": "Unblock draft",
+        "basis": "Unblock draft",
+        "evidence": [
+          {
+            "fact_id": "f5",
+            "quote": "waiting for draft feedback"
+          }
+        ],
+        "project_id": "p",
+        "next_step": "Review whether follow-up is needed."
+      }
+    ]
+  }
+}

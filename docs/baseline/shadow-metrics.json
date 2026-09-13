@@ -1,0 +1,233 @@
+{
+  "captured_at": "2026-09-06T14:48:35.152641+00:00",
+  "same_database_as_api": true,
+  "source": "existing worker dedicated runtime role; no credentials exported",
+  "identity": {
+    "role": "assisthub_intelligence",
+    "transaction_read_only": "on"
+  },
+  "query_errors": {
+    "count:task_intelligence": "42501",
+    "count:intelligence_events": "42501"
+  },
+  "migrations": [
+    {
+      "version": "002_intelligence_v1",
+      "applied_at": "2026-09-05 09:35:02.935883+00:00"
+    },
+    {
+      "version": "003_compute_policy_ledger",
+      "applied_at": "2026-09-05 09:35:02.935883+00:00"
+    },
+    {
+      "version": "004_model_roles",
+      "applied_at": "2026-09-05 09:35:02.935883+00:00"
+    },
+    {
+      "version": "005_shadow_results",
+      "applied_at": "2026-09-05 09:35:02.935883+00:00"
+    },
+    {
+      "version": "006_shadow_queue",
+      "applied_at": "2026-09-05 09:35:02.935883+00:00"
+    },
+    {
+      "version": "007_shadow_terminal",
+      "applied_at": "2026-09-05 09:35:02.935883+00:00"
+    },
+    {
+      "version": "008_production_runtime_roles",
+      "applied_at": "2026-09-05 09:35:02.935883+00:00"
+    },
+    {
+      "version": "009_ra_registry",
+      "applied_at": "2026-09-05 10:36:44.687096+00:00"
+    },
+    {
+      "version": "010_ra_documents",
+      "applied_at": "2026-09-05 10:46:16.265838+00:00"
+    },
+    {
+      "version": "011_personal_feedback",
+      "applied_at": "2026-09-05 11:07:03.338894+00:00"
+    }
+  ],
+  "internal_counts": {
+    "ai_shadow_queue": 49,
+    "ai_shadow_results": 48,
+    "task_intelligence": null,
+    "intelligence_events": null
+  },
+  "queue_states": [
+    {
+      "role": "astra",
+      "status": "review",
+      "n": 1
+    },
+    {
+      "role": "course",
+      "status": "failed",
+      "n": 1
+    },
+    {
+      "role": "course",
+      "status": "review",
+      "n": 47
+    }
+  ],
+  "result_states": [
+    {
+      "role": "astra",
+      "status": "review",
+      "shadow_only": true,
+      "n": 1
+    },
+    {
+      "role": "course",
+      "status": "review",
+      "shadow_only": true,
+      "n": 47
+    }
+  ],
+  "all_retained_jobs": {
+    "fact_copies": 382,
+    "unique_fact_ids": 52,
+    "missing_fact_ids": 0,
+    "jobs_with_facts": 49,
+    "copy_amplification": 7.3462,
+    "by_role": [
+      {
+        "role": "astra",
+        "copies": 44,
+        "unique_fact_ids": 44
+      },
+      {
+        "role": "course",
+        "copies": 338,
+        "unique_fact_ids": 43
+      }
+    ],
+    "top_repeated_fact_hashes": [
+      {
+        "fact_ref_hash": "0b31d47bbdf7fa59b72414bb0606f02d",
+        "copies": 20
+      },
+      {
+        "fact_ref_hash": "1182e594f7e2f1ec3d006738575a8be8",
+        "copies": 20
+      },
+      {
+        "fact_ref_hash": "1de217a8b0fcff7fa39843421bd86ee1",
+        "copies": 20
+      },
+      {
+        "fact_ref_hash": "27a5a1e278e42645dc4ac9fa3bbfa4f5",
+        "copies": 20
+      },
+      {
+        "fact_ref_hash": "2dae98f75f78514eba8b359e021596f8",
+        "copies": 20
+      },
+      {
+        "fact_ref_hash": "5067b1397cf7081846e97be74b3f06ea",
+        "copies": 20
+      },
+      {
+        "fact_ref_hash": "585415b24911674d3603c054f7157a43",
+        "copies": 20
+      },
+      {
+        "fact_ref_hash": "585f02bf01f8013992ca108aa1bbea10",
+        "copies": 20
+      },
+      {
+        "fact_ref_hash": "5d1bc12991eca404ac262e2003dc3830",
+        "copies": 20
+      },
+      {
+        "fact_ref_hash": "5da6fbd1944bf33321bd0720d6d415a2",
+        "copies": 20
+      }
+    ]
+  },
+  "latest_per_role_scope": {
+    "fact_copies": 150,
+    "unique_fact_ids": 52,
+    "missing_fact_ids": 0,
+    "jobs_with_facts": 25,
+    "copy_amplification": 2.8846,
+    "by_role": [
+      {
+        "role": "astra",
+        "copies": 44,
+        "unique_fact_ids": 44
+      },
+      {
+        "role": "course",
+        "copies": 106,
+        "unique_fact_ids": 43
+      }
+    ],
+    "top_repeated_fact_hashes": [
+      {
+        "fact_ref_hash": "0b31d47bbdf7fa59b72414bb0606f02d",
+        "copies": 5
+      },
+      {
+        "fact_ref_hash": "1182e594f7e2f1ec3d006738575a8be8",
+        "copies": 5
+      },
+      {
+        "fact_ref_hash": "1de217a8b0fcff7fa39843421bd86ee1",
+        "copies": 5
+      },
+      {
+        "fact_ref_hash": "27a5a1e278e42645dc4ac9fa3bbfa4f5",
+        "copies": 5
+      },
+      {
+        "fact_ref_hash": "2dae98f75f78514eba8b359e021596f8",
+        "copies": 5
+      },
+      {
+        "fact_ref_hash": "5067b1397cf7081846e97be74b3f06ea",
+        "copies": 5
+      },
+      {
+        "fact_ref_hash": "585415b24911674d3603c054f7157a43",
+        "copies": 5
+      },
+      {
+        "fact_ref_hash": "585f02bf01f8013992ca108aa1bbea10",
+        "copies": 5
+      },
+      {
+        "fact_ref_hash": "5d1bc12991eca404ac262e2003dc3830",
+        "copies": 5
+      },
+      {
+        "fact_ref_hash": "5da6fbd1944bf33321bd0720d6d415a2",
+        "copies": 5
+      }
+    ]
+  },
+  "wa_sample": [
+    {
+      "id": "b9e8861c-d388-437a-b142-d18e86e45221",
+      "source_id": "319b4788-3509-4612-9ef4-f602d68571e6",
+      "chat_id": "ef43c5b7-cf29-4b9d-ae1e-3f964ae5bb93",
+      "sent_at": "2026-09-06 11:21:56+00:00",
+      "created_at": "2026-09-06 11:21:56.856957+00:00"
+    }
+  ],
+  "moodle_sample": [
+    {
+      "id": "011e5d0b-e6a9-4f3f-a1a3-1dce575080ae",
+      "source_id": "055ad50c-901a-4b3e-a2bb-e4c00f573c74",
+      "course_id": "93570a08-c328-4674-92c7-0c01b6b10822",
+      "external_assignment_id": "5463720",
+      "updated_at": "2026-09-06 14:32:23.407400+00:00"
+    }
+  ],
+  "sampling_limits": "Stored job payload references only; no live-model benchmark; cross-scope reuse is included; does not prove end-to-end latency or target SLO compliance."
+}

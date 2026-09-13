@@ -1,0 +1,3 @@
+[submodule "attendance"]
+	path = attendance
+	url = https://github.com/mor765504-gif/assisthub-attendance.git

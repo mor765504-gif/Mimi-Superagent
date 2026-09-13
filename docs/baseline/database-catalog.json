@@ -1,0 +1,5096 @@
+{
+  "captured_at": "2026-09-06T14:43:47.367671+00:00",
+  "configuration_source": "running assisthub-api.service process environment; values not exported",
+  "configuration_key": "QUERY_DATABASE_URL",
+  "database_target_sha256": "2e6625e3b588f9159794cfb889bf9183631793770542dc84744fe45e2ed0c195",
+  "table_counts": {
+    "announcements": 0,
+    "assignments": 23,
+    "change_events": 0,
+    "courses": 9,
+    "daily_snapshots": 0,
+    "feedback_events": 0,
+    "personal_item_states": 0,
+    "ra_documents": 4,
+    "ra_fetch_runs": 5,
+    "ra_import_batches": 2,
+    "ra_opportunities": 72,
+    "ra_sources": 116,
+    "sources": 3,
+    "sync_runs": 199,
+    "task_evidence": 0,
+    "tasks": 0,
+    "wa_chats": 12,
+    "wa_messages": 22
+  },
+  "count_errors": {
+    "ai_budget_reservations": "42501",
+    "ai_extractions": "42501",
+    "ai_model_usage": "42501",
+    "ai_processing_jobs": "42501",
+    "ai_shadow_queue": "42501",
+    "ai_shadow_queue_settings": "42501",
+    "ai_shadow_results": "42501",
+    "intelligence_events": "42501",
+    "intelligence_schema_migrations": "42501",
+    "task_candidates": "42501",
+    "task_intelligence": "42501"
+  },
+  "freshness": {
+    "wa_messages.created_at": "2026-09-06 11:21:56.856957+00:00",
+    "wa_messages.sent_at": "2026-09-06 11:21:56+00:00",
+    "assignments.updated_at": "2026-09-06 14:32:23.407400+00:00",
+    "courses.updated_at": "2026-09-06 14:32:23.407400+00:00",
+    "sync_runs.finished_at": "2026-09-06 14:32:23.407400+00:00"
+  },
+  "read_only": true,
+  "identity": {
+    "role": "assisthub_query",
+    "database": "neondb",
+    "transaction_read_only": "on",
+    "server_version": "18.6 (c5250a2)"
+  },
+  "relations": [
+    {
+      "relname": "ai_budget_reservations",
+      "relkind": "r",
+      "owner": "neondb_owner"
+    },
+    {
+      "relname": "ai_extractions",
+      "relkind": "r",
+      "owner": "neondb_owner"
+    },
+    {
+      "relname": "ai_model_usage",
+      "relkind": "r",
+      "owner": "neondb_owner"
+    },
+    {
+      "relname": "ai_processing_jobs",
+      "relkind": "r",
+      "owner": "neondb_owner"
+    },
+    {
+      "relname": "ai_shadow_queue",
+      "relkind": "r",
+      "owner": "neondb_owner"
+    },
+    {
+      "relname": "ai_shadow_queue_settings",
+      "relkind": "r",
+      "owner": "neondb_owner"
+    },
+    {
+      "relname": "ai_shadow_results",
+      "relkind": "r",
+      "owner": "neondb_owner"
+    },
+    {
+      "relname": "announcements",
+      "relkind": "r",
+      "owner": "neondb_owner"
+    },
+    {
+      "relname": "assignments",
+      "relkind": "r",
+      "owner": "neondb_owner"
+    },
+    {
+      "relname": "change_events",
+      "relkind": "r",
+      "owner": "neondb_owner"
+    },
+    {
+      "relname": "courses",
+      "relkind": "r",
+      "owner": "neondb_owner"
+    },
+    {
+      "relname": "daily_snapshots",
+      "relkind": "r",
+      "owner": "neondb_owner"
+    },
+    {
+      "relname": "feedback_events",
+      "relkind": "r",
+      "owner": "neondb_owner"
+    },
+    {
+      "relname": "intelligence_current_candidates",
+      "relkind": "v",
+      "owner": "neondb_owner"
+    },
+    {
+      "relname": "intelligence_events",
+      "relkind": "r",
+      "owner": "neondb_owner"
+    },
+    {
+      "relname": "intelligence_schema_migrations",
+      "relkind": "r",
+      "owner": "neondb_owner"
+    },
+    {
+      "relname": "intelligence_task_brief",
+      "relkind": "v",
+      "owner": "neondb_owner"
+    },
+    {
+      "relname": "personal_item_states",
+      "relkind": "r",
+      "owner": "neondb_owner"
+    },
+    {
+      "relname": "ra_documents",
+      "relkind": "r",
+      "owner": "neondb_owner"
+    },
+    {
+      "relname": "ra_fetch_runs",
+      "relkind": "r",
+      "owner": "neondb_owner"
+    },
+    {
+      "relname": "ra_import_batches",
+      "relkind": "r",
+      "owner": "neondb_owner"
+    },
+    {
+      "relname": "ra_opportunities",
+      "relkind": "r",
+      "owner": "neondb_owner"
+    },
+    {
+      "relname": "ra_sources",
+      "relkind": "r",
+      "owner": "neondb_owner"
+    },
+    {
+      "relname": "sources",
+      "relkind": "r",
+      "owner": "neondb_owner"
+    },
+    {
+      "relname": "sync_runs",
+      "relkind": "r",
+      "owner": "neondb_owner"
+    },
+    {
+      "relname": "task_candidates",
+      "relkind": "r",
+      "owner": "neondb_owner"
+    },
+    {
+      "relname": "task_evidence",
+      "relkind": "r",
+      "owner": "neondb_owner"
+    },
+    {
+      "relname": "task_intelligence",
+      "relkind": "r",
+      "owner": "neondb_owner"
+    },
+    {
+      "relname": "tasks",
+      "relkind": "r",
+      "owner": "neondb_owner"
+    },
+    {
+      "relname": "wa_chats",
+      "relkind": "r",
+      "owner": "neondb_owner"
+    },
+    {
+      "relname": "wa_messages",
+      "relkind": "r",
+      "owner": "neondb_owner"
+    }
+  ],
+  "columns": [
+    {
+      "relation": "ai_budget_reservations",
+      "column_name": "id",
+      "data_type": "uuid",
+      "not_null": true,
+      "default_value": "gen_random_uuid()"
+    },
+    {
+      "relation": "ai_budget_reservations",
+      "column_name": "request_key",
+      "data_type": "text",
+      "not_null": true,
+      "default_value": null
+    },
+    {
+      "relation": "ai_budget_reservations",
+      "column_name": "job_id",
+      "data_type": "uuid",
+      "not_null": false,
+      "default_value": null
+    },
+    {
+      "relation": "ai_budget_reservations",
+      "column_name": "route",
+      "data_type": "text",
+      "not_null": true,
+      "default_value": null
+    },
+    {
+      "relation": "ai_budget_reservations",
+      "column_name": "model",
+      "data_type": "text",
+      "not_null": true,
+      "default_value": null
+    },
+    {
+      "relation": "ai_budget_reservations",
+      "column_name": "period_day",
+      "data_type": "date",
+      "not_null": true,
+      "default_value": "CURRENT_DATE"
+    },
+    {
+      "relation": "ai_budget_reservations",
+      "column_name": "period_month",
+      "data_type": "date",
+      "not_null": true,
+      "default_value": "(date_trunc('month'::text, (CURRENT_DATE)::timestamp with time zone))::date"
+    },
+    {
+      "relation": "ai_budget_reservations",
+      "column_name": "estimated_input_tokens",
+      "data_type": "integer",
+      "not_null": true,
+      "default_value": null
+    },
+    {
+      "relation": "ai_budget_reservations",
+      "column_name": "estimated_output_tokens",
+      "data_type": "integer",
+      "not_null": true,
+      "default_value": null
+    },
+    {
+      "relation": "ai_budget_reservations",
+      "column_name": "estimated_usd",
+      "data_type": "numeric(12,6)",
+      "not_null": true,
+      "default_value": null
+    },
+    {
+      "relation": "ai_budget_reservations",
+      "column_name": "status",
+      "data_type": "text",
+      "not_null": true,
+      "default_value": "'reserved'::text"
+    },
+    {
+      "relation": "ai_budget_reservations",
+      "column_name": "actual_input_tokens",
+      "data_type": "integer",
+      "not_null": false,
+      "default_value": null
+    },
+    {
+      "relation": "ai_budget_reservations",
+      "column_name": "actual_output_tokens",
+      "data_type": "integer",
+      "not_null": false,
+      "default_value": null
+    },
+    {
+      "relation": "ai_budget_reservations",
+      "column_name": "actual_usd",
+      "data_type": "numeric(12,6)",
+      "not_null": false,
+      "default_value": null
+    },
+    {
+      "relation": "ai_budget_reservations",
+      "column_name": "usage",
+      "data_type": "jsonb",
+      "not_null": true,
+      "default_value": "'{}'::jsonb"
+    },
+    {
+      "relation": "ai_budget_reservations",
+      "column_name": "created_at",
+      "data_type": "timestamp with time zone",
+      "not_null": true,
+      "default_value": "now()"
+    },
+    {
+      "relation": "ai_budget_reservations",
+      "column_name": "settled_at",
+      "data_type": "timestamp with time zone",
+      "not_null": false,
+      "default_value": null
+    },
+    {
+      "relation": "ai_extractions",
+      "column_name": "id",
+      "data_type": "uuid",
+      "not_null": true,
+      "default_value": "gen_random_uuid()"
+    },
+    {
+      "relation": "ai_extractions",
+      "column_name": "job_id",
+      "data_type": "uuid",
+      "not_null": true,
+      "default_value": null
+    },
+    {
+      "relation": "ai_extractions",
+      "column_name": "evidence_source_ids",
+      "data_type": "uuid[]",
+      "not_null": true,
+      "default_value": null
+    },
+    {
+      "relation": "ai_extractions",
+      "column_name": "confidence",
+      "data_type": "numeric",
+      "not_null": true,
+      "default_value": null
+    },
+    {
+      "relation": "ai_extractions",
+      "column_name": "model",
+      "data_type": "text",
+      "not_null": true,
+      "default_value": null
+    },
+    {
+      "relation": "ai_extractions",
+      "column_name": "prompt_version",
+      "data_type": "text",
+      "not_null": true,
+      "default_value": null
+    },
+    {
+      "relation": "ai_extractions",
+      "column_name": "processed_at",
+      "data_type": "timestamp with time zone",
+      "not_null": true,
+      "default_value": "now()"
+    },
+    {
+      "relation": "ai_extractions",
+      "column_name": "input_hash",
+      "data_type": "text",
+      "not_null": true,
+      "default_value": null
+    },
+    {
+      "relation": "ai_extractions",
+      "column_name": "result",
+      "data_type": "jsonb",
+      "not_null": true,
+      "default_value": null
+    },
+    {
+      "relation": "ai_extractions",
+      "column_name": "provider_response_id",
+      "data_type": "text",
+      "not_null": false,
+      "default_value": null
+    },
+    {
+      "relation": "ai_extractions",
+      "column_name": "provider_model",
+      "data_type": "text",
+      "not_null": false,
+      "default_value": null
+    },
+    {
+      "relation": "ai_extractions",
+      "column_name": "model_attempts",
+      "data_type": "jsonb",
+      "not_null": true,
+      "default_value": null
+    },
+    {
+      "relation": "ai_extractions",
+      "column_name": "usage",
+      "data_type": "jsonb",
+      "not_null": true,
+      "default_value": "'{}'::jsonb"
+    },
+    {
+      "relation": "ai_model_usage",
+      "column_name": "id",
+      "data_type": "uuid",
+      "not_null": true,
+      "default_value": "gen_random_uuid()"
+    },
+    {
+      "relation": "ai_model_usage",
+      "column_name": "reservation_id",
+      "data_type": "uuid",
+      "not_null": false,
+      "default_value": null
+    },
+    {
+      "relation": "ai_model_usage",
+      "column_name": "job_id",
+      "data_type": "uuid",
+      "not_null": false,
+      "default_value": null
+    },
+    {
+      "relation": "ai_model_usage",
+      "column_name": "route",
+      "data_type": "text",
+      "not_null": true,
+      "default_value": null
+    },
+    {
+      "relation": "ai_model_usage",
+      "column_name": "model",
+      "data_type": "text",
+      "not_null": true,
+      "default_value": null
+    },
+    {
+      "relation": "ai_model_usage",
+      "column_name": "provider_model",
+      "data_type": "text",
+      "not_null": false,
+      "default_value": null
+    },
+    {
+      "relation": "ai_model_usage",
+      "column_name": "provider_response_id",
+      "data_type": "text",
+      "not_null": false,
+      "default_value": null
+    },
+    {
+      "relation": "ai_model_usage",
+      "column_name": "attempts",
+      "data_type": "jsonb",
+      "not_null": true,
+      "default_value": "'[]'::jsonb"
+    },
+    {
+      "relation": "ai_model_usage",
+      "column_name": "usage",
+      "data_type": "jsonb",
+      "not_null": true,
+      "default_value": "'{}'::jsonb"
+    },
+    {
+      "relation": "ai_model_usage",
+      "column_name": "estimated_usd",
+      "data_type": "numeric(12,6)",
+      "not_null": true,
+      "default_value": null
+    },
+    {
+      "relation": "ai_model_usage",
+      "column_name": "actual_usd",
+      "data_type": "numeric(12,6)",
+      "not_null": true,
+      "default_value": null
+    },
+    {
+      "relation": "ai_model_usage",
+      "column_name": "status",
+      "data_type": "text",
+      "not_null": true,
+      "default_value": null
+    },
+    {
+      "relation": "ai_model_usage",
+      "column_name": "created_at",
+      "data_type": "timestamp with time zone",
+      "not_null": true,
+      "default_value": "now()"
+    },
+    {
+      "relation": "ai_processing_jobs",
+      "column_name": "id",
+      "data_type": "uuid",
+      "not_null": true,
+      "default_value": "gen_random_uuid()"
+    },
+    {
+      "relation": "ai_processing_jobs",
+      "column_name": "scope_key",
+      "data_type": "text",
+      "not_null": true,
+      "default_value": null
+    },
+    {
+      "relation": "ai_processing_jobs",
+      "column_name": "input_hash",
+      "data_type": "text",
+      "not_null": true,
+      "default_value": null
+    },
+    {
+      "relation": "ai_processing_jobs",
+      "column_name": "prompt_version",
+      "data_type": "text",
+      "not_null": true,
+      "default_value": null
+    },
+    {
+      "relation": "ai_processing_jobs",
+      "column_name": "input_payload",
+      "data_type": "jsonb",
+      "not_null": true,
+      "default_value": null
+    },
+    {
+      "relation": "ai_processing_jobs",
+      "column_name": "status",
+      "data_type": "text",
+      "not_null": true,
+      "default_value": "'pending'::text"
+    },
+    {
+      "relation": "ai_processing_jobs",
+      "column_name": "attempts",
+      "data_type": "integer",
+      "not_null": true,
+      "default_value": "0"
+    },
+    {
+      "relation": "ai_processing_jobs",
+      "column_name": "available_at",
+      "data_type": "timestamp with time zone",
+      "not_null": true,
+      "default_value": "now()"
+    },
+    {
+      "relation": "ai_processing_jobs",
+      "column_name": "lease_until",
+      "data_type": "timestamp with time zone",
+      "not_null": false,
+      "default_value": null
+    },
+    {
+      "relation": "ai_processing_jobs",
+      "column_name": "lease_token",
+      "data_type": "uuid",
+      "not_null": false,
+      "default_value": null
+    },
+    {
+      "relation": "ai_processing_jobs",
+      "column_name": "last_error",
+      "data_type": "text",
+      "not_null": false,
+      "default_value": null
+    },
+    {
+      "relation": "ai_processing_jobs",
+      "column_name": "created_at",
+      "data_type": "timestamp with time zone",
+      "not_null": true,
+      "default_value": "now()"
+    },
+    {
+      "relation": "ai_processing_jobs",
+      "column_name": "finished_at",
+      "data_type": "timestamp with time zone",
+      "not_null": false,
+      "default_value": null
+    },
+    {
+      "relation": "ai_shadow_queue",
+      "column_name": "id",
+      "data_type": "uuid",
+      "not_null": true,
+      "default_value": "gen_random_uuid()"
+    },
+    {
+      "relation": "ai_shadow_queue",
+      "column_name": "scope_key",
+      "data_type": "text",
+      "not_null": true,
+      "default_value": null
+    },
+    {
+      "relation": "ai_shadow_queue",
+      "column_name": "revision",
+      "data_type": "bigint",
+      "not_null": true,
+      "default_value": null
+    },
+    {
+      "relation": "ai_shadow_queue",
+      "column_name": "request_key",
+      "data_type": "text",
+      "not_null": true,
+      "default_value": null
+    },
+    {
+      "relation": "ai_shadow_queue",
+      "column_name": "role",
+      "data_type": "text",
+      "not_null": true,
+      "default_value": null
+    },
+    {
+      "relation": "ai_shadow_queue",
+      "column_name": "periodic",
+      "data_type": "boolean",
+      "not_null": true,
+      "default_value": "false"
+    },
+    {
+      "relation": "ai_shadow_queue",
+      "column_name": "payload",
+      "data_type": "jsonb",
+      "not_null": true,
+      "default_value": null
+    },
+    {
+      "relation": "ai_shadow_queue",
+      "column_name": "request_hash",
+      "data_type": "text",
+      "not_null": true,
+      "default_value": null
+    },
+    {
+      "relation": "ai_shadow_queue",
+      "column_name": "source_revision",
+      "data_type": "text",
+      "not_null": true,
+      "default_value": null
+    },
+    {
+      "relation": "ai_shadow_queue",
+      "column_name": "status",
+      "data_type": "text",
+      "not_null": true,
+      "default_value": "'pending'::text"
+    },
+    {
+      "relation": "ai_shadow_queue",
+      "column_name": "lease_token",
+      "data_type": "uuid",
+      "not_null": false,
+      "default_value": null
+    },
+    {
+      "relation": "ai_shadow_queue",
+      "column_name": "lease_until",
+      "data_type": "timestamp with time zone",
+      "not_null": false,
+      "default_value": null
+    },
+    {
+      "relation": "ai_shadow_queue",
+      "column_name": "available_at",
+      "data_type": "timestamp with time zone",
+      "not_null": true,
+      "default_value": "now()"
+    },
+    {
+      "relation": "ai_shadow_queue",
+      "column_name": "created_at",
+      "data_type": "timestamp with time zone",
+      "not_null": true,
+      "default_value": "now()"
+    },
+    {
+      "relation": "ai_shadow_queue",
+      "column_name": "updated_at",
+      "data_type": "timestamp with time zone",
+      "not_null": true,
+      "default_value": "now()"
+    },
+    {
+      "relation": "ai_shadow_queue",
+      "column_name": "last_error",
+      "data_type": "text",
+      "not_null": false,
+      "default_value": null
+    },
+    {
+      "relation": "ai_shadow_queue_settings",
+      "column_name": "singleton",
+      "data_type": "boolean",
+      "not_null": true,
+      "default_value": "true"
+    },
+    {
+      "relation": "ai_shadow_queue_settings",
+      "column_name": "max_inflight",
+      "data_type": "integer",
+      "not_null": true,
+      "default_value": null
+    },
+    {
+      "relation": "ai_shadow_results",
+      "column_name": "request_key",
+      "data_type": "text",
+      "not_null": true,
+      "default_value": null
+    },
+    {
+      "relation": "ai_shadow_results",
+      "column_name": "reservation_id",
+      "data_type": "uuid",
+      "not_null": true,
+      "default_value": null
+    },
+    {
+      "relation": "ai_shadow_results",
+      "column_name": "role",
+      "data_type": "text",
+      "not_null": true,
+      "default_value": null
+    },
+    {
+      "relation": "ai_shadow_results",
+      "column_name": "route",
+      "data_type": "text",
+      "not_null": true,
+      "default_value": null
+    },
+    {
+      "relation": "ai_shadow_results",
+      "column_name": "request_hash",
+      "data_type": "text",
+      "not_null": true,
+      "default_value": null
+    },
+    {
+      "relation": "ai_shadow_results",
+      "column_name": "payload_hash",
+      "data_type": "text",
+      "not_null": true,
+      "default_value": null
+    },
+    {
+      "relation": "ai_shadow_results",
+      "column_name": "schema_version",
+      "data_type": "text",
+      "not_null": true,
+      "default_value": null
+    },
+    {
+      "relation": "ai_shadow_results",
+      "column_name": "prompt_hash",
+      "data_type": "text",
+      "not_null": true,
+      "default_value": null
+    },
+    {
+      "relation": "ai_shadow_results",
+      "column_name": "input_payload",
+      "data_type": "jsonb",
+      "not_null": true,
+      "default_value": null
+    },
+    {
+      "relation": "ai_shadow_results",
+      "column_name": "status",
+      "data_type": "text",
+      "not_null": true,
+      "default_value": null
+    },
+    {
+      "relation": "ai_shadow_results",
+      "column_name": "shadow_only",
+      "data_type": "boolean",
+      "not_null": true,
+      "default_value": "true"
+    },
+    {
+      "relation": "ai_shadow_results",
+      "column_name": "error_code",
+      "data_type": "text",
+      "not_null": false,
+      "default_value": null
+    },
+    {
+      "relation": "ai_shadow_results",
+      "column_name": "result",
+      "data_type": "jsonb",
+      "not_null": true,
+      "default_value": null
+    },
+    {
+      "relation": "ai_shadow_results",
+      "column_name": "validation",
+      "data_type": "jsonb",
+      "not_null": true,
+      "default_value": null
+    },
+    {
+      "relation": "ai_shadow_results",
+      "column_name": "created_at",
+      "data_type": "timestamp with time zone",
+      "not_null": true,
+      "default_value": "now()"
+    },
+    {
+      "relation": "ai_shadow_results",
+      "column_name": "generation_terminal",
+      "data_type": "boolean",
+      "not_null": true,
+      "default_value": "false"
+    },
+    {
+      "relation": "announcements",
+      "column_name": "id",
+      "data_type": "uuid",
+      "not_null": true,
+      "default_value": "gen_random_uuid()"
+    },
+    {
+      "relation": "announcements",
+      "column_name": "source_id",
+      "data_type": "uuid",
+      "not_null": true,
+      "default_value": null
+    },
+    {
+      "relation": "announcements",
+      "column_name": "course_id",
+      "data_type": "uuid",
+      "not_null": false,
+      "default_value": null
+    },
+    {
+      "relation": "announcements",
+      "column_name": "external_announcement_id",
+      "data_type": "text",
+      "not_null": true,
+      "default_value": null
+    },
+    {
+      "relation": "announcements",
+      "column_name": "title",
+      "data_type": "text",
+      "not_null": true,
+      "default_value": null
+    },
+    {
+      "relation": "announcements",
+      "column_name": "body",
+      "data_type": "text",
+      "not_null": false,
+      "default_value": null
+    },
+    {
+      "relation": "announcements",
+      "column_name": "published_at",
+      "data_type": "timestamp with time zone",
+      "not_null": false,
+      "default_value": null
+    },
+    {
+      "relation": "announcements",
+      "column_name": "url",
+      "data_type": "text",
+      "not_null": false,
+      "default_value": null
+    },
+    {
+      "relation": "announcements",
+      "column_name": "content_hash",
+      "data_type": "text",
+      "not_null": true,
+      "default_value": null
+    },
+    {
+      "relation": "announcements",
+      "column_name": "raw_json",
+      "data_type": "jsonb",
+      "not_null": false,
+      "default_value": null
+    },
+    {
+      "relation": "announcements",
+      "column_name": "created_at",
+      "data_type": "timestamp with time zone",
+      "not_null": true,
+      "default_value": "now()"
+    },
+    {
+      "relation": "assignments",
+      "column_name": "id",
+      "data_type": "uuid",
+      "not_null": true,
+      "default_value": "gen_random_uuid()"
+    },
+    {
+      "relation": "assignments",
+      "column_name": "source_id",
+      "data_type": "uuid",
+      "not_null": true,
+      "default_value": null
+    },
+    {
+      "relation": "assignments",
+      "column_name": "course_id",
+      "data_type": "uuid",
+      "not_null": true,
+      "default_value": null
+    },
+    {
+      "relation": "assignments",
+      "column_name": "external_assignment_id",
+      "data_type": "text",
+      "not_null": true,
+      "default_value": null
+    },
+    {
+      "relation": "assignments",
+      "column_name": "title",
+      "data_type": "text",
+      "not_null": true,
+      "default_value": null
+    },
+    {
+      "relation": "assignments",
+      "column_name": "due_at",
+      "data_type": "timestamp with time zone",
+      "not_null": false,
+      "default_value": null
+    },
+    {
+      "relation": "assignments",
+      "column_name": "weight",
+      "data_type": "numeric",
+      "not_null": false,
+      "default_value": null
+    },
+    {
+      "relation": "assignments",
+      "column_name": "submission_status",
+      "data_type": "text",
+      "not_null": false,
+      "default_value": null
+    },
+    {
+      "relation": "assignments",
+      "column_name": "instructions",
+      "data_type": "text",
+      "not_null": false,
+      "default_value": null
+    },
+    {
+      "relation": "assignments",
+      "column_name": "rubric_url",
+      "data_type": "text",
+      "not_null": false,
+      "default_value": null
+    },
+    {
+      "relation": "assignments",
+      "column_name": "source_updated_at",
+      "data_type": "timestamp with time zone",
+      "not_null": false,
+      "default_value": null
+    },
+    {
+      "relation": "assignments",
+      "column_name": "content_hash",
+      "data_type": "text",
+      "not_null": true,
+      "default_value": null
+    },
+    {
+      "relation": "assignments",
+      "column_name": "raw_json",
+      "data_type": "jsonb",
+      "not_null": false,
+      "default_value": null
+    },
+    {
+      "relation": "assignments",
+      "column_name": "created_at",
+      "data_type": "timestamp with time zone",
+      "not_null": true,
+      "default_value": "now()"
+    },
+    {
+      "relation": "assignments",
+      "column_name": "updated_at",
+      "data_type": "timestamp with time zone",
+      "not_null": true,
+      "default_value": "now()"
+    },
+    {
+      "relation": "change_events",
+      "column_name": "id",
+      "data_type": "uuid",
+      "not_null": true,
+      "default_value": "gen_random_uuid()"
+    },
+    {
+      "relation": "change_events",
+      "column_name": "source_id",
+      "data_type": "uuid",
+      "not_null": true,
+      "default_value": null
+    },
+    {
+      "relation": "change_events",
+      "column_name": "entity_type",
+      "data_type": "text",
+      "not_null": true,
+      "default_value": null
+    },
+    {
+      "relation": "change_events",
+      "column_name": "entity_id",
+      "data_type": "uuid",
+      "not_null": true,
+      "default_value": null
+    },
+    {
+      "relation": "change_events",
+      "column_name": "event_type",
+      "data_type": "text",
+      "not_null": true,
+      "default_value": null
+    },
+    {
+      "relation": "change_events",
+      "column_name": "old_value",
+      "data_type": "jsonb",
+      "not_null": false,
+      "default_value": null
+    },
+    {
+      "relation": "change_events",
+      "column_name": "new_value",
+      "data_type": "jsonb",
+      "not_null": false,
+      "default_value": null
+    },
+    {
+      "relation": "change_events",
+      "column_name": "detected_at",
+      "data_type": "timestamp with time zone",
+      "not_null": true,
+      "default_value": "now()"
+    },
+    {
+      "relation": "change_events",
+      "column_name": "content_hash",
+      "data_type": "text",
+      "not_null": true,
+      "default_value": null
+    },
+    {
+      "relation": "courses",
+      "column_name": "id",
+      "data_type": "uuid",
+      "not_null": true,
+      "default_value": "gen_random_uuid()"
+    },
+    {
+      "relation": "courses",
+      "column_name": "source_id",
+      "data_type": "uuid",
+      "not_null": true,
+      "default_value": null
+    },
+    {
+      "relation": "courses",
+      "column_name": "external_course_id",
+      "data_type": "text",
+      "not_null": true,
+      "default_value": null
+    },
+    {
+      "relation": "courses",
+      "column_name": "name",
+      "data_type": "text",
+      "not_null": true,
+      "default_value": null
+    },
+    {
+      "relation": "courses",
+      "column_name": "url",
+      "data_type": "text",
+      "not_null": false,
+      "default_value": null
+    },
+    {
+      "relation": "courses",
+      "column_name": "term",
+      "data_type": "text",
+      "not_null": false,
+      "default_value": null
+    },
+    {
+      "relation": "courses",
+      "column_name": "updated_at",
+      "data_type": "timestamp with time zone",
+      "not_null": true,
+      "default_value": "now()"
+    },
+    {
+      "relation": "daily_snapshots",
+      "column_name": "id",
+      "data_type": "uuid",
+      "not_null": true,
+      "default_value": "gen_random_uuid()"
+    },
+    {
+      "relation": "daily_snapshots",
+      "column_name": "snapshot_date",
+      "data_type": "date",
+      "not_null": true,
+      "default_value": null
+    },
+    {
+      "relation": "daily_snapshots",
+      "column_name": "timezone",
+      "data_type": "text",
+      "not_null": true,
+      "default_value": "'Asia/Kuala_Lumpur'::text"
+    },
+    {
+      "relation": "daily_snapshots",
+      "column_name": "generated_at",
+      "data_type": "timestamp with time zone",
+      "not_null": true,
+      "default_value": "now()"
+    },
+    {
+      "relation": "daily_snapshots",
+      "column_name": "payload",
+      "data_type": "jsonb",
+      "not_null": true,
+      "default_value": null
+    },
+    {
+      "relation": "feedback_events",
+      "column_name": "idempotency_key",
+      "data_type": "uuid",
+      "not_null": true,
+      "default_value": null
+    },
+    {
+      "relation": "feedback_events",
+      "column_name": "target_kind",
+      "data_type": "text",
+      "not_null": true,
+      "default_value": null
+    },
+    {
+      "relation": "feedback_events",
+      "column_name": "target_id",
+      "data_type": "uuid",
+      "not_null": true,
+      "default_value": null
+    },
+    {
+      "relation": "feedback_events",
+      "column_name": "request_hash",
+      "data_type": "text",
+      "not_null": true,
+      "default_value": null
+    },
+    {
+      "relation": "feedback_events",
+      "column_name": "action",
+      "data_type": "text",
+      "not_null": true,
+      "default_value": null
+    },
+    {
+      "relation": "feedback_events",
+      "column_name": "expected_revision",
+      "data_type": "bigint",
+      "not_null": true,
+      "default_value": null
+    },
+    {
+      "relation": "feedback_events",
+      "column_name": "actor",
+      "data_type": "text",
+      "not_null": true,
+      "default_value": null
+    },
+    {
+      "relation": "feedback_events",
+      "column_name": "result",
+      "data_type": "jsonb",
+      "not_null": true,
+      "default_value": null
+    },
+    {
+      "relation": "feedback_events",
+      "column_name": "created_at",
+      "data_type": "timestamp with time zone",
+      "not_null": true,
+      "default_value": "now()"
+    },
+    {
+      "relation": "intelligence_current_candidates",
+      "column_name": "id",
+      "data_type": "uuid",
+      "not_null": false,
+      "default_value": null
+    },
+    {
+      "relation": "intelligence_current_candidates",
+      "column_name": "extraction_id",
+      "data_type": "uuid",
+      "not_null": false,
+      "default_value": null
+    },
+    {
+      "relation": "intelligence_current_candidates",
+      "column_name": "item_index",
+      "data_type": "integer",
+      "not_null": false,
+      "default_value": null
+    },
+    {
+      "relation": "intelligence_current_candidates",
+      "column_name": "kind",
+      "data_type": "text",
+      "not_null": false,
+      "default_value": null
+    },
+    {
+      "relation": "intelligence_current_candidates",
+      "column_name": "payload",
+      "data_type": "jsonb",
+      "not_null": false,
+      "default_value": null
+    },
+    {
+      "relation": "intelligence_current_candidates",
+      "column_name": "validation_status",
+      "data_type": "text",
+      "not_null": false,
+      "default_value": null
+    },
+    {
+      "relation": "intelligence_current_candidates",
+      "column_name": "validation_reasons",
+      "data_type": "jsonb",
+      "not_null": false,
+      "default_value": null
+    },
+    {
+      "relation": "intelligence_current_candidates",
+      "column_name": "canonical_key",
+      "data_type": "text",
+      "not_null": false,
+      "default_value": null
+    },
+    {
+      "relation": "intelligence_current_candidates",
+      "column_name": "evidence_source_ids",
+      "data_type": "uuid[]",
+      "not_null": false,
+      "default_value": null
+    },
+    {
+      "relation": "intelligence_current_candidates",
+      "column_name": "evidence_fact_ids",
+      "data_type": "text[]",
+      "not_null": false,
+      "default_value": null
+    },
+    {
+      "relation": "intelligence_current_candidates",
+      "column_name": "confidence",
+      "data_type": "numeric",
+      "not_null": false,
+      "default_value": null
+    },
+    {
+      "relation": "intelligence_current_candidates",
+      "column_name": "model",
+      "data_type": "text",
+      "not_null": false,
+      "default_value": null
+    },
+    {
+      "relation": "intelligence_current_candidates",
+      "column_name": "prompt_version",
+      "data_type": "text",
+      "not_null": false,
+      "default_value": null
+    },
+    {
+      "relation": "intelligence_current_candidates",
+      "column_name": "processed_at",
+      "data_type": "timestamp with time zone",
+      "not_null": false,
+      "default_value": null
+    },
+    {
+      "relation": "intelligence_current_candidates",
+      "column_name": "input_hash",
+      "data_type": "text",
+      "not_null": false,
+      "default_value": null
+    },
+    {
+      "relation": "intelligence_events",
+      "column_name": "id",
+      "data_type": "uuid",
+      "not_null": true,
+      "default_value": "gen_random_uuid()"
+    },
+    {
+      "relation": "intelligence_events",
+      "column_name": "canonical_key",
+      "data_type": "text",
+      "not_null": true,
+      "default_value": null
+    },
+    {
+      "relation": "intelligence_events",
+      "column_name": "candidate_id",
+      "data_type": "uuid",
+      "not_null": true,
+      "default_value": null
+    },
+    {
+      "relation": "intelligence_events",
+      "column_name": "scope_key",
+      "data_type": "text",
+      "not_null": true,
+      "default_value": null
+    },
+    {
+      "relation": "intelligence_events",
+      "column_name": "title",
+      "data_type": "text",
+      "not_null": true,
+      "default_value": null
+    },
+    {
+      "relation": "intelligence_events",
+      "column_name": "starts_at",
+      "data_type": "timestamp with time zone",
+      "not_null": true,
+      "default_value": null
+    },
+    {
+      "relation": "intelligence_events",
+      "column_name": "ends_at",
+      "data_type": "timestamp with time zone",
+      "not_null": false,
+      "default_value": null
+    },
+    {
+      "relation": "intelligence_events",
+      "column_name": "payload",
+      "data_type": "jsonb",
+      "not_null": true,
+      "default_value": null
+    },
+    {
+      "relation": "intelligence_events",
+      "column_name": "evidence_source_ids",
+      "data_type": "uuid[]",
+      "not_null": true,
+      "default_value": null
+    },
+    {
+      "relation": "intelligence_events",
+      "column_name": "evidence_fact_ids",
+      "data_type": "text[]",
+      "not_null": true,
+      "default_value": null
+    },
+    {
+      "relation": "intelligence_events",
+      "column_name": "confidence",
+      "data_type": "numeric",
+      "not_null": true,
+      "default_value": null
+    },
+    {
+      "relation": "intelligence_events",
+      "column_name": "model",
+      "data_type": "text",
+      "not_null": true,
+      "default_value": null
+    },
+    {
+      "relation": "intelligence_events",
+      "column_name": "prompt_version",
+      "data_type": "text",
+      "not_null": true,
+      "default_value": null
+    },
+    {
+      "relation": "intelligence_events",
+      "column_name": "processed_at",
+      "data_type": "timestamp with time zone",
+      "not_null": true,
+      "default_value": "now()"
+    },
+    {
+      "relation": "intelligence_events",
+      "column_name": "input_hash",
+      "data_type": "text",
+      "not_null": true,
+      "default_value": null
+    },
+    {
+      "relation": "intelligence_schema_migrations",
+      "column_name": "version",
+      "data_type": "text",
+      "not_null": true,
+      "default_value": null
+    },
+    {
+      "relation": "intelligence_schema_migrations",
+      "column_name": "applied_at",
+      "data_type": "timestamp with time zone",
+      "not_null": true,
+      "default_value": "now()"
+    },
+    {
+      "relation": "intelligence_task_brief",
+      "column_name": "id",
+      "data_type": "uuid",
+      "not_null": false,
+      "default_value": null
+    },
+    {
+      "relation": "intelligence_task_brief",
+      "column_name": "title",
+      "data_type": "text",
+      "not_null": false,
+      "default_value": null
+    },
+    {
+      "relation": "intelligence_task_brief",
+      "column_name": "owner",
+      "data_type": "text",
+      "not_null": false,
+      "default_value": null
+    },
+    {
+      "relation": "intelligence_task_brief",
+      "column_name": "status",
+      "data_type": "text",
+      "not_null": false,
+      "default_value": null
+    },
+    {
+      "relation": "intelligence_task_brief",
+      "column_name": "due_at",
+      "data_type": "timestamp with time zone",
+      "not_null": false,
+      "default_value": null
+    },
+    {
+      "relation": "intelligence_task_brief",
+      "column_name": "official_due_at",
+      "data_type": "timestamp with time zone",
+      "not_null": false,
+      "default_value": null
+    },
+    {
+      "relation": "intelligence_task_brief",
+      "column_name": "submission_status",
+      "data_type": "text",
+      "not_null": false,
+      "default_value": null
+    },
+    {
+      "relation": "intelligence_task_brief",
+      "column_name": "inferred_due_at",
+      "data_type": "timestamp with time zone",
+      "not_null": false,
+      "default_value": null
+    },
+    {
+      "relation": "intelligence_task_brief",
+      "column_name": "source_kind",
+      "data_type": "text",
+      "not_null": false,
+      "default_value": null
+    },
+    {
+      "relation": "intelligence_task_brief",
+      "column_name": "canonical_key",
+      "data_type": "text",
+      "not_null": false,
+      "default_value": null
+    },
+    {
+      "relation": "intelligence_task_brief",
+      "column_name": "owner_kind",
+      "data_type": "text",
+      "not_null": false,
+      "default_value": null
+    },
+    {
+      "relation": "intelligence_task_brief",
+      "column_name": "urgency",
+      "data_type": "text",
+      "not_null": false,
+      "default_value": null
+    },
+    {
+      "relation": "intelligence_task_brief",
+      "column_name": "importance",
+      "data_type": "text",
+      "not_null": false,
+      "default_value": null
+    },
+    {
+      "relation": "intelligence_task_brief",
+      "column_name": "reply_needed",
+      "data_type": "boolean",
+      "not_null": false,
+      "default_value": null
+    },
+    {
+      "relation": "intelligence_task_brief",
+      "column_name": "waiting_on",
+      "data_type": "text",
+      "not_null": false,
+      "default_value": null
+    },
+    {
+      "relation": "intelligence_task_brief",
+      "column_name": "evidence_source_ids",
+      "data_type": "uuid[]",
+      "not_null": false,
+      "default_value": null
+    },
+    {
+      "relation": "intelligence_task_brief",
+      "column_name": "evidence_fact_ids",
+      "data_type": "text[]",
+      "not_null": false,
+      "default_value": null
+    },
+    {
+      "relation": "intelligence_task_brief",
+      "column_name": "confidence",
+      "data_type": "numeric",
+      "not_null": false,
+      "default_value": null
+    },
+    {
+      "relation": "intelligence_task_brief",
+      "column_name": "model",
+      "data_type": "text",
+      "not_null": false,
+      "default_value": null
+    },
+    {
+      "relation": "intelligence_task_brief",
+      "column_name": "prompt_version",
+      "data_type": "text",
+      "not_null": false,
+      "default_value": null
+    },
+    {
+      "relation": "intelligence_task_brief",
+      "column_name": "processed_at",
+      "data_type": "timestamp with time zone",
+      "not_null": false,
+      "default_value": null
+    },
+    {
+      "relation": "intelligence_task_brief",
+      "column_name": "input_hash",
+      "data_type": "text",
+      "not_null": false,
+      "default_value": null
+    },
+    {
+      "relation": "intelligence_task_brief",
+      "column_name": "candidate_id",
+      "data_type": "uuid",
+      "not_null": false,
+      "default_value": null
+    },
+    {
+      "relation": "intelligence_task_brief",
+      "column_name": "assignment_id",
+      "data_type": "uuid",
+      "not_null": false,
+      "default_value": null
+    },
+    {
+      "relation": "personal_item_states",
+      "column_name": "target_kind",
+      "data_type": "text",
+      "not_null": true,
+      "default_value": null
+    },
+    {
+      "relation": "personal_item_states",
+      "column_name": "target_id",
+      "data_type": "uuid",
+      "not_null": true,
+      "default_value": null
+    },
+    {
+      "relation": "personal_item_states",
+      "column_name": "personal_status",
+      "data_type": "text",
+      "not_null": true,
+      "default_value": null
+    },
+    {
+      "relation": "personal_item_states",
+      "column_name": "planned_at",
+      "data_type": "timestamp with time zone",
+      "not_null": false,
+      "default_value": null
+    },
+    {
+      "relation": "personal_item_states",
+      "column_name": "revision",
+      "data_type": "bigint",
+      "not_null": true,
+      "default_value": null
+    },
+    {
+      "relation": "personal_item_states",
+      "column_name": "actor",
+      "data_type": "text",
+      "not_null": true,
+      "default_value": null
+    },
+    {
+      "relation": "personal_item_states",
+      "column_name": "updated_at",
+      "data_type": "timestamp with time zone",
+      "not_null": true,
+      "default_value": "now()"
+    },
+    {
+      "relation": "ra_documents",
+      "column_name": "id",
+      "data_type": "uuid",
+      "not_null": true,
+      "default_value": null
+    },
+    {
+      "relation": "ra_documents",
+      "column_name": "source_id",
+      "data_type": "uuid",
+      "not_null": true,
+      "default_value": null
+    },
+    {
+      "relation": "ra_documents",
+      "column_name": "content_hash",
+      "data_type": "text",
+      "not_null": true,
+      "default_value": null
+    },
+    {
+      "relation": "ra_documents",
+      "column_name": "parser_version",
+      "data_type": "text",
+      "not_null": true,
+      "default_value": null
+    },
+    {
+      "relation": "ra_documents",
+      "column_name": "body",
+      "data_type": "bytea",
+      "not_null": true,
+      "default_value": null
+    },
+    {
+      "relation": "ra_documents",
+      "column_name": "text_content",
+      "data_type": "text",
+      "not_null": true,
+      "default_value": null
+    },
+    {
+      "relation": "ra_documents",
+      "column_name": "text_hash",
+      "data_type": "text",
+      "not_null": true,
+      "default_value": null
+    },
+    {
+      "relation": "ra_documents",
+      "column_name": "title",
+      "data_type": "text",
+      "not_null": false,
+      "default_value": null
+    },
+    {
+      "relation": "ra_documents",
+      "column_name": "final_url",
+      "data_type": "text",
+      "not_null": true,
+      "default_value": null
+    },
+    {
+      "relation": "ra_documents",
+      "column_name": "headers",
+      "data_type": "jsonb",
+      "not_null": true,
+      "default_value": null
+    },
+    {
+      "relation": "ra_documents",
+      "column_name": "fetched_at",
+      "data_type": "timestamp with time zone",
+      "not_null": true,
+      "default_value": null
+    },
+    {
+      "relation": "ra_documents",
+      "column_name": "created_at",
+      "data_type": "timestamp with time zone",
+      "not_null": true,
+      "default_value": "now()"
+    },
+    {
+      "relation": "ra_fetch_runs",
+      "column_name": "attempt_id",
+      "data_type": "uuid",
+      "not_null": true,
+      "default_value": null
+    },
+    {
+      "relation": "ra_fetch_runs",
+      "column_name": "source_id",
+      "data_type": "uuid",
+      "not_null": true,
+      "default_value": null
+    },
+    {
+      "relation": "ra_fetch_runs",
+      "column_name": "document_id",
+      "data_type": "uuid",
+      "not_null": false,
+      "default_value": null
+    },
+    {
+      "relation": "ra_fetch_runs",
+      "column_name": "requested_url",
+      "data_type": "text",
+      "not_null": true,
+      "default_value": null
+    },
+    {
+      "relation": "ra_fetch_runs",
+      "column_name": "final_url",
+      "data_type": "text",
+      "not_null": false,
+      "default_value": null
+    },
+    {
+      "relation": "ra_fetch_runs",
+      "column_name": "status",
+      "data_type": "text",
+      "not_null": true,
+      "default_value": null
+    },
+    {
+      "relation": "ra_fetch_runs",
+      "column_name": "error_code",
+      "data_type": "text",
+      "not_null": false,
+      "default_value": null
+    },
+    {
+      "relation": "ra_fetch_runs",
+      "column_name": "http_status",
+      "data_type": "integer",
+      "not_null": false,
+      "default_value": null
+    },
+    {
+      "relation": "ra_fetch_runs",
+      "column_name": "started_at",
+      "data_type": "timestamp with time zone",
+      "not_null": true,
+      "default_value": null
+    },
+    {
+      "relation": "ra_fetch_runs",
+      "column_name": "finished_at",
+      "data_type": "timestamp with time zone",
+      "not_null": true,
+      "default_value": null
+    },
+    {
+      "relation": "ra_fetch_runs",
+      "column_name": "result_hash",
+      "data_type": "text",
+      "not_null": true,
+      "default_value": null
+    },
+    {
+      "relation": "ra_fetch_runs",
+      "column_name": "metadata",
+      "data_type": "jsonb",
+      "not_null": true,
+      "default_value": null
+    },
+    {
+      "relation": "ra_fetch_runs",
+      "column_name": "created_at",
+      "data_type": "timestamp with time zone",
+      "not_null": true,
+      "default_value": "now()"
+    },
+    {
+      "relation": "ra_import_batches",
+      "column_name": "id",
+      "data_type": "uuid",
+      "not_null": true,
+      "default_value": null
+    },
+    {
+      "relation": "ra_import_batches",
+      "column_name": "source_content_hash",
+      "data_type": "text",
+      "not_null": true,
+      "default_value": null
+    },
+    {
+      "relation": "ra_import_batches",
+      "column_name": "baseline_as_of",
+      "data_type": "date",
+      "not_null": true,
+      "default_value": null
+    },
+    {
+      "relation": "ra_import_batches",
+      "column_name": "comparison_as_of",
+      "data_type": "date",
+      "not_null": true,
+      "default_value": null
+    },
+    {
+      "relation": "ra_import_batches",
+      "column_name": "imported_at",
+      "data_type": "timestamp with time zone",
+      "not_null": true,
+      "default_value": "now()"
+    },
+    {
+      "relation": "ra_import_batches",
+      "column_name": "statistics",
+      "data_type": "jsonb",
+      "not_null": true,
+      "default_value": "'{}'::jsonb"
+    },
+    {
+      "relation": "ra_opportunities",
+      "column_name": "id",
+      "data_type": "uuid",
+      "not_null": true,
+      "default_value": null
+    },
+    {
+      "relation": "ra_opportunities",
+      "column_name": "legacy_id",
+      "data_type": "text",
+      "not_null": true,
+      "default_value": null
+    },
+    {
+      "relation": "ra_opportunities",
+      "column_name": "normalized",
+      "data_type": "jsonb",
+      "not_null": true,
+      "default_value": null
+    },
+    {
+      "relation": "ra_opportunities",
+      "column_name": "imported_raw",
+      "data_type": "jsonb",
+      "not_null": true,
+      "default_value": null
+    },
+    {
+      "relation": "ra_opportunities",
+      "column_name": "content_hash",
+      "data_type": "text",
+      "not_null": true,
+      "default_value": null
+    },
+    {
+      "relation": "ra_opportunities",
+      "column_name": "import_batch_id",
+      "data_type": "uuid",
+      "not_null": true,
+      "default_value": null
+    },
+    {
+      "relation": "ra_opportunities",
+      "column_name": "selected",
+      "data_type": "boolean",
+      "not_null": true,
+      "default_value": "false"
+    },
+    {
+      "relation": "ra_opportunities",
+      "column_name": "contact_state",
+      "data_type": "text",
+      "not_null": true,
+      "default_value": "'unrecorded'::text"
+    },
+    {
+      "relation": "ra_opportunities",
+      "column_name": "first_contact_at",
+      "data_type": "timestamp with time zone",
+      "not_null": false,
+      "default_value": null
+    },
+    {
+      "relation": "ra_opportunities",
+      "column_name": "last_contact_at",
+      "data_type": "timestamp with time zone",
+      "not_null": false,
+      "default_value": null
+    },
+    {
+      "relation": "ra_opportunities",
+      "column_name": "suggested_followup_at",
+      "data_type": "timestamp with time zone",
+      "not_null": false,
+      "default_value": null
+    },
+    {
+      "relation": "ra_opportunities",
+      "column_name": "personal_notes",
+      "data_type": "text",
+      "not_null": false,
+      "default_value": null
+    },
+    {
+      "relation": "ra_opportunities",
+      "column_name": "personal_revision",
+      "data_type": "bigint",
+      "not_null": true,
+      "default_value": "0"
+    },
+    {
+      "relation": "ra_opportunities",
+      "column_name": "created_at",
+      "data_type": "timestamp with time zone",
+      "not_null": true,
+      "default_value": "now()"
+    },
+    {
+      "relation": "ra_opportunities",
+      "column_name": "updated_at",
+      "data_type": "timestamp with time zone",
+      "not_null": true,
+      "default_value": "now()"
+    },
+    {
+      "relation": "ra_sources",
+      "column_name": "id",
+      "data_type": "uuid",
+      "not_null": true,
+      "default_value": null
+    },
+    {
+      "relation": "ra_sources",
+      "column_name": "source_seed_id",
+      "data_type": "text",
+      "not_null": true,
+      "default_value": null
+    },
+    {
+      "relation": "ra_sources",
+      "column_name": "original_url",
+      "data_type": "text",
+      "not_null": true,
+      "default_value": null
+    },
+    {
+      "relation": "ra_sources",
+      "column_name": "canonical_url",
+      "data_type": "text",
+      "not_null": true,
+      "default_value": null
+    },
+    {
+      "relation": "ra_sources",
+      "column_name": "normalized",
+      "data_type": "jsonb",
+      "not_null": true,
+      "default_value": null
+    },
+    {
+      "relation": "ra_sources",
+      "column_name": "imported_raw",
+      "data_type": "jsonb",
+      "not_null": true,
+      "default_value": null
+    },
+    {
+      "relation": "ra_sources",
+      "column_name": "content_hash",
+      "data_type": "text",
+      "not_null": true,
+      "default_value": null
+    },
+    {
+      "relation": "ra_sources",
+      "column_name": "import_batch_id",
+      "data_type": "uuid",
+      "not_null": true,
+      "default_value": null
+    },
+    {
+      "relation": "ra_sources",
+      "column_name": "enabled",
+      "data_type": "boolean",
+      "not_null": true,
+      "default_value": "false"
+    },
+    {
+      "relation": "ra_sources",
+      "column_name": "access_status",
+      "data_type": "text",
+      "not_null": true,
+      "default_value": "'unverified_seed'::text"
+    },
+    {
+      "relation": "ra_sources",
+      "column_name": "last_success_at",
+      "data_type": "timestamp with time zone",
+      "not_null": false,
+      "default_value": null
+    },
+    {
+      "relation": "ra_sources",
+      "column_name": "last_attempt_at",
+      "data_type": "timestamp with time zone",
+      "not_null": false,
+      "default_value": null
+    },
+    {
+      "relation": "ra_sources",
+      "column_name": "http_status",
+      "data_type": "integer",
+      "not_null": false,
+      "default_value": null
+    },
+    {
+      "relation": "ra_sources",
+      "column_name": "final_url",
+      "data_type": "text",
+      "not_null": false,
+      "default_value": null
+    },
+    {
+      "relation": "ra_sources",
+      "column_name": "fetch_metadata",
+      "data_type": "jsonb",
+      "not_null": true,
+      "default_value": "'{}'::jsonb"
+    },
+    {
+      "relation": "ra_sources",
+      "column_name": "created_at",
+      "data_type": "timestamp with time zone",
+      "not_null": true,
+      "default_value": "now()"
+    },
+    {
+      "relation": "ra_sources",
+      "column_name": "updated_at",
+      "data_type": "timestamp with time zone",
+      "not_null": true,
+      "default_value": "now()"
+    },
+    {
+      "relation": "sources",
+      "column_name": "id",
+      "data_type": "uuid",
+      "not_null": true,
+      "default_value": "gen_random_uuid()"
+    },
+    {
+      "relation": "sources",
+      "column_name": "kind",
+      "data_type": "text",
+      "not_null": true,
+      "default_value": null
+    },
+    {
+      "relation": "sources",
+      "column_name": "account_label",
+      "data_type": "text",
+      "not_null": true,
+      "default_value": null
+    },
+    {
+      "relation": "sources",
+      "column_name": "external_account_id",
+      "data_type": "text",
+      "not_null": false,
+      "default_value": null
+    },
+    {
+      "relation": "sources",
+      "column_name": "enabled",
+      "data_type": "boolean",
+      "not_null": true,
+      "default_value": "true"
+    },
+    {
+      "relation": "sources",
+      "column_name": "created_at",
+      "data_type": "timestamp with time zone",
+      "not_null": true,
+      "default_value": "now()"
+    },
+    {
+      "relation": "sync_runs",
+      "column_name": "id",
+      "data_type": "uuid",
+      "not_null": true,
+      "default_value": "gen_random_uuid()"
+    },
+    {
+      "relation": "sync_runs",
+      "column_name": "source_id",
+      "data_type": "uuid",
+      "not_null": true,
+      "default_value": null
+    },
+    {
+      "relation": "sync_runs",
+      "column_name": "started_at",
+      "data_type": "timestamp with time zone",
+      "not_null": true,
+      "default_value": "now()"
+    },
+    {
+      "relation": "sync_runs",
+      "column_name": "finished_at",
+      "data_type": "timestamp with time zone",
+      "not_null": false,
+      "default_value": null
+    },
+    {
+      "relation": "sync_runs",
+      "column_name": "status",
+      "data_type": "text",
+      "not_null": true,
+      "default_value": null
+    },
+    {
+      "relation": "sync_runs",
+      "column_name": "cursor",
+      "data_type": "text",
+      "not_null": false,
+      "default_value": null
+    },
+    {
+      "relation": "sync_runs",
+      "column_name": "items_seen",
+      "data_type": "integer",
+      "not_null": true,
+      "default_value": "0"
+    },
+    {
+      "relation": "sync_runs",
+      "column_name": "error_text",
+      "data_type": "text",
+      "not_null": false,
+      "default_value": null
+    },
+    {
+      "relation": "task_candidates",
+      "column_name": "id",
+      "data_type": "uuid",
+      "not_null": true,
+      "default_value": "gen_random_uuid()"
+    },
+    {
+      "relation": "task_candidates",
+      "column_name": "extraction_id",
+      "data_type": "uuid",
+      "not_null": true,
+      "default_value": null
+    },
+    {
+      "relation": "task_candidates",
+      "column_name": "item_index",
+      "data_type": "integer",
+      "not_null": true,
+      "default_value": null
+    },
+    {
+      "relation": "task_candidates",
+      "column_name": "kind",
+      "data_type": "text",
+      "not_null": true,
+      "default_value": null
+    },
+    {
+      "relation": "task_candidates",
+      "column_name": "payload",
+      "data_type": "jsonb",
+      "not_null": true,
+      "default_value": null
+    },
+    {
+      "relation": "task_candidates",
+      "column_name": "validation_status",
+      "data_type": "text",
+      "not_null": true,
+      "default_value": null
+    },
+    {
+      "relation": "task_candidates",
+      "column_name": "validation_reasons",
+      "data_type": "jsonb",
+      "not_null": true,
+      "default_value": null
+    },
+    {
+      "relation": "task_candidates",
+      "column_name": "canonical_key",
+      "data_type": "text",
+      "not_null": false,
+      "default_value": null
+    },
+    {
+      "relation": "task_candidates",
+      "column_name": "evidence_source_ids",
+      "data_type": "uuid[]",
+      "not_null": true,
+      "default_value": null
+    },
+    {
+      "relation": "task_candidates",
+      "column_name": "evidence_fact_ids",
+      "data_type": "text[]",
+      "not_null": true,
+      "default_value": null
+    },
+    {
+      "relation": "task_candidates",
+      "column_name": "confidence",
+      "data_type": "numeric",
+      "not_null": true,
+      "default_value": null
+    },
+    {
+      "relation": "task_candidates",
+      "column_name": "model",
+      "data_type": "text",
+      "not_null": true,
+      "default_value": null
+    },
+    {
+      "relation": "task_candidates",
+      "column_name": "prompt_version",
+      "data_type": "text",
+      "not_null": true,
+      "default_value": null
+    },
+    {
+      "relation": "task_candidates",
+      "column_name": "processed_at",
+      "data_type": "timestamp with time zone",
+      "not_null": true,
+      "default_value": "now()"
+    },
+    {
+      "relation": "task_candidates",
+      "column_name": "input_hash",
+      "data_type": "text",
+      "not_null": true,
+      "default_value": null
+    },
+    {
+      "relation": "task_evidence",
+      "column_name": "id",
+      "data_type": "uuid",
+      "not_null": true,
+      "default_value": "gen_random_uuid()"
+    },
+    {
+      "relation": "task_evidence",
+      "column_name": "task_id",
+      "data_type": "uuid",
+      "not_null": true,
+      "default_value": null
+    },
+    {
+      "relation": "task_evidence",
+      "column_name": "source_id",
+      "data_type": "uuid",
+      "not_null": true,
+      "default_value": null
+    },
+    {
+      "relation": "task_evidence",
+      "column_name": "wa_message_id",
+      "data_type": "uuid",
+      "not_null": false,
+      "default_value": null
+    },
+    {
+      "relation": "task_evidence",
+      "column_name": "assignment_id",
+      "data_type": "uuid",
+      "not_null": false,
+      "default_value": null
+    },
+    {
+      "relation": "task_evidence",
+      "column_name": "announcement_id",
+      "data_type": "uuid",
+      "not_null": false,
+      "default_value": null
+    },
+    {
+      "relation": "task_evidence",
+      "column_name": "excerpt",
+      "data_type": "text",
+      "not_null": false,
+      "default_value": null
+    },
+    {
+      "relation": "task_evidence",
+      "column_name": "created_at",
+      "data_type": "timestamp with time zone",
+      "not_null": true,
+      "default_value": "now()"
+    },
+    {
+      "relation": "task_intelligence",
+      "column_name": "task_id",
+      "data_type": "uuid",
+      "not_null": true,
+      "default_value": null
+    },
+    {
+      "relation": "task_intelligence",
+      "column_name": "canonical_key",
+      "data_type": "text",
+      "not_null": true,
+      "default_value": null
+    },
+    {
+      "relation": "task_intelligence",
+      "column_name": "candidate_id",
+      "data_type": "uuid",
+      "not_null": true,
+      "default_value": null
+    },
+    {
+      "relation": "task_intelligence",
+      "column_name": "scope_key",
+      "data_type": "text",
+      "not_null": true,
+      "default_value": null
+    },
+    {
+      "relation": "task_intelligence",
+      "column_name": "assignment_id",
+      "data_type": "uuid",
+      "not_null": false,
+      "default_value": null
+    },
+    {
+      "relation": "task_intelligence",
+      "column_name": "inferred_due_at",
+      "data_type": "timestamp with time zone",
+      "not_null": false,
+      "default_value": null
+    },
+    {
+      "relation": "task_intelligence",
+      "column_name": "owner_kind",
+      "data_type": "text",
+      "not_null": true,
+      "default_value": null
+    },
+    {
+      "relation": "task_intelligence",
+      "column_name": "urgency",
+      "data_type": "text",
+      "not_null": true,
+      "default_value": null
+    },
+    {
+      "relation": "task_intelligence",
+      "column_name": "importance",
+      "data_type": "text",
+      "not_null": true,
+      "default_value": null
+    },
+    {
+      "relation": "task_intelligence",
+      "column_name": "reply_needed",
+      "data_type": "boolean",
+      "not_null": true,
+      "default_value": null
+    },
+    {
+      "relation": "task_intelligence",
+      "column_name": "waiting_on",
+      "data_type": "text",
+      "not_null": true,
+      "default_value": null
+    },
+    {
+      "relation": "task_intelligence",
+      "column_name": "evidence_source_ids",
+      "data_type": "uuid[]",
+      "not_null": true,
+      "default_value": null
+    },
+    {
+      "relation": "task_intelligence",
+      "column_name": "evidence_fact_ids",
+      "data_type": "text[]",
+      "not_null": true,
+      "default_value": null
+    },
+    {
+      "relation": "task_intelligence",
+      "column_name": "confidence",
+      "data_type": "numeric",
+      "not_null": true,
+      "default_value": null
+    },
+    {
+      "relation": "task_intelligence",
+      "column_name": "model",
+      "data_type": "text",
+      "not_null": true,
+      "default_value": null
+    },
+    {
+      "relation": "task_intelligence",
+      "column_name": "prompt_version",
+      "data_type": "text",
+      "not_null": true,
+      "default_value": null
+    },
+    {
+      "relation": "task_intelligence",
+      "column_name": "processed_at",
+      "data_type": "timestamp with time zone",
+      "not_null": true,
+      "default_value": "now()"
+    },
+    {
+      "relation": "task_intelligence",
+      "column_name": "input_hash",
+      "data_type": "text",
+      "not_null": true,
+      "default_value": null
+    },
+    {
+      "relation": "tasks",
+      "column_name": "id",
+      "data_type": "uuid",
+      "not_null": true,
+      "default_value": "gen_random_uuid()"
+    },
+    {
+      "relation": "tasks",
+      "column_name": "title",
+      "data_type": "text",
+      "not_null": true,
+      "default_value": null
+    },
+    {
+      "relation": "tasks",
+      "column_name": "owner",
+      "data_type": "text",
+      "not_null": false,
+      "default_value": null
+    },
+    {
+      "relation": "tasks",
+      "column_name": "status",
+      "data_type": "text",
+      "not_null": true,
+      "default_value": "'candidate'::text"
+    },
+    {
+      "relation": "tasks",
+      "column_name": "due_at",
+      "data_type": "timestamp with time zone",
+      "not_null": false,
+      "default_value": null
+    },
+    {
+      "relation": "tasks",
+      "column_name": "confidence",
+      "data_type": "numeric",
+      "not_null": false,
+      "default_value": null
+    },
+    {
+      "relation": "tasks",
+      "column_name": "source_kind",
+      "data_type": "text",
+      "not_null": true,
+      "default_value": null
+    },
+    {
+      "relation": "tasks",
+      "column_name": "created_at",
+      "data_type": "timestamp with time zone",
+      "not_null": true,
+      "default_value": "now()"
+    },
+    {
+      "relation": "tasks",
+      "column_name": "updated_at",
+      "data_type": "timestamp with time zone",
+      "not_null": true,
+      "default_value": "now()"
+    },
+    {
+      "relation": "wa_chats",
+      "column_name": "id",
+      "data_type": "uuid",
+      "not_null": true,
+      "default_value": "gen_random_uuid()"
+    },
+    {
+      "relation": "wa_chats",
+      "column_name": "source_id",
+      "data_type": "uuid",
+      "not_null": true,
+      "default_value": null
+    },
+    {
+      "relation": "wa_chats",
+      "column_name": "external_chat_id",
+      "data_type": "text",
+      "not_null": true,
+      "default_value": null
+    },
+    {
+      "relation": "wa_chats",
+      "column_name": "name",
+      "data_type": "text",
+      "not_null": true,
+      "default_value": null
+    },
+    {
+      "relation": "wa_chats",
+      "column_name": "chat_type",
+      "data_type": "text",
+      "not_null": false,
+      "default_value": null
+    },
+    {
+      "relation": "wa_chats",
+      "column_name": "allowlisted",
+      "data_type": "boolean",
+      "not_null": true,
+      "default_value": "false"
+    },
+    {
+      "relation": "wa_chats",
+      "column_name": "created_at",
+      "data_type": "timestamp with time zone",
+      "not_null": true,
+      "default_value": "now()"
+    },
+    {
+      "relation": "wa_messages",
+      "column_name": "id",
+      "data_type": "uuid",
+      "not_null": true,
+      "default_value": "gen_random_uuid()"
+    },
+    {
+      "relation": "wa_messages",
+      "column_name": "source_id",
+      "data_type": "uuid",
+      "not_null": true,
+      "default_value": null
+    },
+    {
+      "relation": "wa_messages",
+      "column_name": "chat_id",
+      "data_type": "uuid",
+      "not_null": true,
+      "default_value": null
+    },
+    {
+      "relation": "wa_messages",
+      "column_name": "external_message_id",
+      "data_type": "text",
+      "not_null": true,
+      "default_value": null
+    },
+    {
+      "relation": "wa_messages",
+      "column_name": "sender_external_id",
+      "data_type": "text",
+      "not_null": false,
+      "default_value": null
+    },
+    {
+      "relation": "wa_messages",
+      "column_name": "sender_name",
+      "data_type": "text",
+      "not_null": false,
+      "default_value": null
+    },
+    {
+      "relation": "wa_messages",
+      "column_name": "sent_at",
+      "data_type": "timestamp with time zone",
+      "not_null": true,
+      "default_value": null
+    },
+    {
+      "relation": "wa_messages",
+      "column_name": "text_body",
+      "data_type": "text",
+      "not_null": false,
+      "default_value": null
+    },
+    {
+      "relation": "wa_messages",
+      "column_name": "content_hash",
+      "data_type": "text",
+      "not_null": true,
+      "default_value": null
+    },
+    {
+      "relation": "wa_messages",
+      "column_name": "raw_json",
+      "data_type": "jsonb",
+      "not_null": false,
+      "default_value": null
+    },
+    {
+      "relation": "wa_messages",
+      "column_name": "created_at",
+      "data_type": "timestamp with time zone",
+      "not_null": true,
+      "default_value": "now()"
+    }
+  ],
+  "indexes": [
+    {
+      "tablename": "ai_budget_reservations",
+      "indexname": "ai_budget_day_idx",
+      "indexdef": "CREATE INDEX ai_budget_day_idx ON public.ai_budget_reservations USING btree (period_day, status)"
+    },
+    {
+      "tablename": "ai_budget_reservations",
+      "indexname": "ai_budget_month_idx",
+      "indexdef": "CREATE INDEX ai_budget_month_idx ON public.ai_budget_reservations USING btree (period_month, status)"
+    },
+    {
+      "tablename": "ai_budget_reservations",
+      "indexname": "ai_budget_reservations_pkey",
+      "indexdef": "CREATE UNIQUE INDEX ai_budget_reservations_pkey ON public.ai_budget_reservations USING btree (id)"
+    },
+    {
+      "tablename": "ai_budget_reservations",
+      "indexname": "ai_budget_reservations_request_key_key",
+      "indexdef": "CREATE UNIQUE INDEX ai_budget_reservations_request_key_key ON public.ai_budget_reservations USING btree (request_key)"
+    },
+    {
+      "tablename": "ai_extractions",
+      "indexname": "ai_extractions_job_id_key",
+      "indexdef": "CREATE UNIQUE INDEX ai_extractions_job_id_key ON public.ai_extractions USING btree (job_id)"
+    },
+    {
+      "tablename": "ai_extractions",
+      "indexname": "ai_extractions_pkey",
+      "indexdef": "CREATE UNIQUE INDEX ai_extractions_pkey ON public.ai_extractions USING btree (id)"
+    },
+    {
+      "tablename": "ai_model_usage",
+      "indexname": "ai_model_usage_job_idx",
+      "indexdef": "CREATE INDEX ai_model_usage_job_idx ON public.ai_model_usage USING btree (job_id, created_at)"
+    },
+    {
+      "tablename": "ai_model_usage",
+      "indexname": "ai_model_usage_pkey",
+      "indexdef": "CREATE UNIQUE INDEX ai_model_usage_pkey ON public.ai_model_usage USING btree (id)"
+    },
+    {
+      "tablename": "ai_processing_jobs",
+      "indexname": "ai_jobs_claim_idx",
+      "indexdef": "CREATE INDEX ai_jobs_claim_idx ON public.ai_processing_jobs USING btree (status, available_at, created_at)"
+    },
+    {
+      "tablename": "ai_processing_jobs",
+      "indexname": "ai_processing_jobs_pkey",
+      "indexdef": "CREATE UNIQUE INDEX ai_processing_jobs_pkey ON public.ai_processing_jobs USING btree (id)"
+    },
+    {
+      "tablename": "ai_processing_jobs",
+      "indexname": "ai_processing_jobs_scope_key_input_hash_prompt_version_key",
+      "indexdef": "CREATE UNIQUE INDEX ai_processing_jobs_scope_key_input_hash_prompt_version_key ON public.ai_processing_jobs USING btree (scope_key, input_hash, prompt_version)"
+    },
+    {
+      "tablename": "ai_shadow_queue",
+      "indexname": "ai_shadow_queue_pending",
+      "indexdef": "CREATE INDEX ai_shadow_queue_pending ON public.ai_shadow_queue USING btree (status, available_at, created_at)"
+    },
+    {
+      "tablename": "ai_shadow_queue",
+      "indexname": "ai_shadow_queue_pkey",
+      "indexdef": "CREATE UNIQUE INDEX ai_shadow_queue_pkey ON public.ai_shadow_queue USING btree (id)"
+    },
+    {
+      "tablename": "ai_shadow_queue",
+      "indexname": "ai_shadow_queue_request_key_key",
+      "indexdef": "CREATE UNIQUE INDEX ai_shadow_queue_request_key_key ON public.ai_shadow_queue USING btree (request_key)"
+    },
+    {
+      "tablename": "ai_shadow_queue",
+      "indexname": "ai_shadow_queue_scope_key_revision_key",
+      "indexdef": "CREATE UNIQUE INDEX ai_shadow_queue_scope_key_revision_key ON public.ai_shadow_queue USING btree (scope_key, revision)"
+    },
+    {
+      "tablename": "ai_shadow_queue",
+      "indexname": "ai_shadow_queue_scope_running",
+      "indexdef": "CREATE UNIQUE INDEX ai_shadow_queue_scope_running ON public.ai_shadow_queue USING btree (scope_key) WHERE (status = 'running'::text)"
+    },
+    {
+      "tablename": "ai_shadow_queue_settings",
+      "indexname": "ai_shadow_queue_settings_pkey",
+      "indexdef": "CREATE UNIQUE INDEX ai_shadow_queue_settings_pkey ON public.ai_shadow_queue_settings USING btree (singleton)"
+    },
+    {
+      "tablename": "ai_shadow_results",
+      "indexname": "ai_shadow_results_pkey",
+      "indexdef": "CREATE UNIQUE INDEX ai_shadow_results_pkey ON public.ai_shadow_results USING btree (request_key)"
+    },
+    {
+      "tablename": "ai_shadow_results",
+      "indexname": "ai_shadow_results_reservation_id_key",
+      "indexdef": "CREATE UNIQUE INDEX ai_shadow_results_reservation_id_key ON public.ai_shadow_results USING btree (reservation_id)"
+    },
+    {
+      "tablename": "announcements",
+      "indexname": "announcements_pkey",
+      "indexdef": "CREATE UNIQUE INDEX announcements_pkey ON public.announcements USING btree (id)"
+    },
+    {
+      "tablename": "announcements",
+      "indexname": "announcements_source_id_external_announcement_id_key",
+      "indexdef": "CREATE UNIQUE INDEX announcements_source_id_external_announcement_id_key ON public.announcements USING btree (source_id, external_announcement_id)"
+    },
+    {
+      "tablename": "assignments",
+      "indexname": "assignments_due_idx",
+      "indexdef": "CREATE INDEX assignments_due_idx ON public.assignments USING btree (due_at)"
+    },
+    {
+      "tablename": "assignments",
+      "indexname": "assignments_pkey",
+      "indexdef": "CREATE UNIQUE INDEX assignments_pkey ON public.assignments USING btree (id)"
+    },
+    {
+      "tablename": "assignments",
+      "indexname": "assignments_source_id_external_assignment_id_key",
+      "indexdef": "CREATE UNIQUE INDEX assignments_source_id_external_assignment_id_key ON public.assignments USING btree (source_id, external_assignment_id)"
+    },
+    {
+      "tablename": "change_events",
+      "indexname": "change_events_entity_idx",
+      "indexdef": "CREATE INDEX change_events_entity_idx ON public.change_events USING btree (entity_type, entity_id, detected_at DESC)"
+    },
+    {
+      "tablename": "change_events",
+      "indexname": "change_events_pkey",
+      "indexdef": "CREATE UNIQUE INDEX change_events_pkey ON public.change_events USING btree (id)"
+    },
+    {
+      "tablename": "courses",
+      "indexname": "courses_pkey",
+      "indexdef": "CREATE UNIQUE INDEX courses_pkey ON public.courses USING btree (id)"
+    },
+    {
+      "tablename": "courses",
+      "indexname": "courses_source_id_external_course_id_key",
+      "indexdef": "CREATE UNIQUE INDEX courses_source_id_external_course_id_key ON public.courses USING btree (source_id, external_course_id)"
+    },
+    {
+      "tablename": "daily_snapshots",
+      "indexname": "daily_snapshots_pkey",
+      "indexdef": "CREATE UNIQUE INDEX daily_snapshots_pkey ON public.daily_snapshots USING btree (id)"
+    },
+    {
+      "tablename": "daily_snapshots",
+      "indexname": "daily_snapshots_snapshot_date_timezone_key",
+      "indexdef": "CREATE UNIQUE INDEX daily_snapshots_snapshot_date_timezone_key ON public.daily_snapshots USING btree (snapshot_date, timezone)"
+    },
+    {
+      "tablename": "feedback_events",
+      "indexname": "feedback_events_pkey",
+      "indexdef": "CREATE UNIQUE INDEX feedback_events_pkey ON public.feedback_events USING btree (idempotency_key)"
+    },
+    {
+      "tablename": "intelligence_events",
+      "indexname": "intelligence_events_canonical_key_key",
+      "indexdef": "CREATE UNIQUE INDEX intelligence_events_canonical_key_key ON public.intelligence_events USING btree (canonical_key)"
+    },
+    {
+      "tablename": "intelligence_events",
+      "indexname": "intelligence_events_pkey",
+      "indexdef": "CREATE UNIQUE INDEX intelligence_events_pkey ON public.intelligence_events USING btree (id)"
+    },
+    {
+      "tablename": "intelligence_schema_migrations",
+      "indexname": "intelligence_schema_migrations_pkey",
+      "indexdef": "CREATE UNIQUE INDEX intelligence_schema_migrations_pkey ON public.intelligence_schema_migrations USING btree (version)"
+    },
+    {
+      "tablename": "personal_item_states",
+      "indexname": "personal_item_states_pkey",
+      "indexdef": "CREATE UNIQUE INDEX personal_item_states_pkey ON public.personal_item_states USING btree (target_kind, target_id)"
+    },
+    {
+      "tablename": "ra_documents",
+      "indexname": "ra_documents_pkey",
+      "indexdef": "CREATE UNIQUE INDEX ra_documents_pkey ON public.ra_documents USING btree (id)"
+    },
+    {
+      "tablename": "ra_documents",
+      "indexname": "ra_documents_source_id_content_hash_parser_version_key",
+      "indexdef": "CREATE UNIQUE INDEX ra_documents_source_id_content_hash_parser_version_key ON public.ra_documents USING btree (source_id, content_hash, parser_version)"
+    },
+    {
+      "tablename": "ra_fetch_runs",
+      "indexname": "ra_fetch_runs_pkey",
+      "indexdef": "CREATE UNIQUE INDEX ra_fetch_runs_pkey ON public.ra_fetch_runs USING btree (attempt_id)"
+    },
+    {
+      "tablename": "ra_fetch_runs",
+      "indexname": "ra_fetch_runs_source_started_idx",
+      "indexdef": "CREATE INDEX ra_fetch_runs_source_started_idx ON public.ra_fetch_runs USING btree (source_id, started_at DESC)"
+    },
+    {
+      "tablename": "ra_import_batches",
+      "indexname": "ra_import_batches_pkey",
+      "indexdef": "CREATE UNIQUE INDEX ra_import_batches_pkey ON public.ra_import_batches USING btree (id)"
+    },
+    {
+      "tablename": "ra_opportunities",
+      "indexname": "ra_opportunities_legacy_id_key",
+      "indexdef": "CREATE UNIQUE INDEX ra_opportunities_legacy_id_key ON public.ra_opportunities USING btree (legacy_id)"
+    },
+    {
+      "tablename": "ra_opportunities",
+      "indexname": "ra_opportunities_pkey",
+      "indexdef": "CREATE UNIQUE INDEX ra_opportunities_pkey ON public.ra_opportunities USING btree (id)"
+    },
+    {
+      "tablename": "ra_sources",
+      "indexname": "ra_sources_pkey",
+      "indexdef": "CREATE UNIQUE INDEX ra_sources_pkey ON public.ra_sources USING btree (id)"
+    },
+    {
+      "tablename": "ra_sources",
+      "indexname": "ra_sources_source_seed_id_key",
+      "indexdef": "CREATE UNIQUE INDEX ra_sources_source_seed_id_key ON public.ra_sources USING btree (source_seed_id)"
+    },
+    {
+      "tablename": "sources",
+      "indexname": "sources_kind_account_label_key",
+      "indexdef": "CREATE UNIQUE INDEX sources_kind_account_label_key ON public.sources USING btree (kind, account_label)"
+    },
+    {
+      "tablename": "sources",
+      "indexname": "sources_pkey",
+      "indexdef": "CREATE UNIQUE INDEX sources_pkey ON public.sources USING btree (id)"
+    },
+    {
+      "tablename": "sync_runs",
+      "indexname": "sync_runs_pkey",
+      "indexdef": "CREATE UNIQUE INDEX sync_runs_pkey ON public.sync_runs USING btree (id)"
+    },
+    {
+      "tablename": "task_candidates",
+      "indexname": "task_candidates_extraction_id_item_index_key",
+      "indexdef": "CREATE UNIQUE INDEX task_candidates_extraction_id_item_index_key ON public.task_candidates USING btree (extraction_id, item_index)"
+    },
+    {
+      "tablename": "task_candidates",
+      "indexname": "task_candidates_pkey",
+      "indexdef": "CREATE UNIQUE INDEX task_candidates_pkey ON public.task_candidates USING btree (id)"
+    },
+    {
+      "tablename": "task_evidence",
+      "indexname": "task_evidence_pkey",
+      "indexdef": "CREATE UNIQUE INDEX task_evidence_pkey ON public.task_evidence USING btree (id)"
+    },
+    {
+      "tablename": "task_intelligence",
+      "indexname": "task_intelligence_canonical_key_key",
+      "indexdef": "CREATE UNIQUE INDEX task_intelligence_canonical_key_key ON public.task_intelligence USING btree (canonical_key)"
+    },
+    {
+      "tablename": "task_intelligence",
+      "indexname": "task_intelligence_pkey",
+      "indexdef": "CREATE UNIQUE INDEX task_intelligence_pkey ON public.task_intelligence USING btree (task_id)"
+    },
+    {
+      "tablename": "tasks",
+      "indexname": "tasks_pkey",
+      "indexdef": "CREATE UNIQUE INDEX tasks_pkey ON public.tasks USING btree (id)"
+    },
+    {
+      "tablename": "wa_chats",
+      "indexname": "wa_chats_pkey",
+      "indexdef": "CREATE UNIQUE INDEX wa_chats_pkey ON public.wa_chats USING btree (id)"
+    },
+    {
+      "tablename": "wa_chats",
+      "indexname": "wa_chats_source_id_external_chat_id_key",
+      "indexdef": "CREATE UNIQUE INDEX wa_chats_source_id_external_chat_id_key ON public.wa_chats USING btree (source_id, external_chat_id)"
+    },
+    {
+      "tablename": "wa_messages",
+      "indexname": "wa_messages_chat_sent_idx",
+      "indexdef": "CREATE INDEX wa_messages_chat_sent_idx ON public.wa_messages USING btree (chat_id, sent_at DESC)"
+    },
+    {
+      "tablename": "wa_messages",
+      "indexname": "wa_messages_pkey",
+      "indexdef": "CREATE UNIQUE INDEX wa_messages_pkey ON public.wa_messages USING btree (id)"
+    },
+    {
+      "tablename": "wa_messages",
+      "indexname": "wa_messages_source_id_external_message_id_key",
+      "indexdef": "CREATE UNIQUE INDEX wa_messages_source_id_external_message_id_key ON public.wa_messages USING btree (source_id, external_message_id)"
+    }
+  ],
+  "constraints": [
+    {
+      "relation": "ai_budget_reservations",
+      "conname": "ai_budget_reservations_actual_input_tokens_check",
+      "definition": "CHECK (((actual_input_tokens IS NULL) OR (actual_input_tokens >= 0)))"
+    },
+    {
+      "relation": "ai_budget_reservations",
+      "conname": "ai_budget_reservations_actual_output_tokens_check",
+      "definition": "CHECK (((actual_output_tokens IS NULL) OR (actual_output_tokens >= 0)))"
+    },
+    {
+      "relation": "ai_budget_reservations",
+      "conname": "ai_budget_reservations_actual_usd_check",
+      "definition": "CHECK (((actual_usd IS NULL) OR (actual_usd >= (0)::numeric)))"
+    },
+    {
+      "relation": "ai_budget_reservations",
+      "conname": "ai_budget_reservations_check",
+      "definition": "CHECK (((status = 'reserved'::text) OR (settled_at IS NOT NULL)))"
+    },
+    {
+      "relation": "ai_budget_reservations",
+      "conname": "ai_budget_reservations_created_at_not_null",
+      "definition": "NOT NULL created_at"
+    },
+    {
+      "relation": "ai_budget_reservations",
+      "conname": "ai_budget_reservations_estimated_input_tokens_check",
+      "definition": "CHECK ((estimated_input_tokens >= 0))"
+    },
+    {
+      "relation": "ai_budget_reservations",
+      "conname": "ai_budget_reservations_estimated_input_tokens_not_null",
+      "definition": "NOT NULL estimated_input_tokens"
+    },
+    {
+      "relation": "ai_budget_reservations",
+      "conname": "ai_budget_reservations_estimated_output_tokens_check",
+      "definition": "CHECK ((estimated_output_tokens >= 0))"
+    },
+    {
+      "relation": "ai_budget_reservations",
+      "conname": "ai_budget_reservations_estimated_output_tokens_not_null",
+      "definition": "NOT NULL estimated_output_tokens"
+    },
+    {
+      "relation": "ai_budget_reservations",
+      "conname": "ai_budget_reservations_estimated_usd_check",
+      "definition": "CHECK ((estimated_usd >= (0)::numeric))"
+    },
+    {
+      "relation": "ai_budget_reservations",
+      "conname": "ai_budget_reservations_estimated_usd_not_null",
+      "definition": "NOT NULL estimated_usd"
+    },
+    {
+      "relation": "ai_budget_reservations",
+      "conname": "ai_budget_reservations_id_not_null",
+      "definition": "NOT NULL id"
+    },
+    {
+      "relation": "ai_budget_reservations",
+      "conname": "ai_budget_reservations_job_id_fkey",
+      "definition": "FOREIGN KEY (job_id) REFERENCES ai_processing_jobs(id)"
+    },
+    {
+      "relation": "ai_budget_reservations",
+      "conname": "ai_budget_reservations_model_check",
+      "definition": "CHECK ((model = ANY (ARRAY['gpt-5.6-luna'::text, 'gpt-5.6-terra'::text, 'gpt-5.6-sol'::text, 'gpt-6-astra'::text])))"
+    },
+    {
+      "relation": "ai_budget_reservations",
+      "conname": "ai_budget_reservations_model_not_null",
+      "definition": "NOT NULL model"
+    },
+    {
+      "relation": "ai_budget_reservations",
+      "conname": "ai_budget_reservations_period_day_not_null",
+      "definition": "NOT NULL period_day"
+    },
+    {
+      "relation": "ai_budget_reservations",
+      "conname": "ai_budget_reservations_period_month_not_null",
+      "definition": "NOT NULL period_month"
+    },
+    {
+      "relation": "ai_budget_reservations",
+      "conname": "ai_budget_reservations_pkey",
+      "definition": "PRIMARY KEY (id)"
+    },
+    {
+      "relation": "ai_budget_reservations",
+      "conname": "ai_budget_reservations_request_key_key",
+      "definition": "UNIQUE (request_key)"
+    },
+    {
+      "relation": "ai_budget_reservations",
+      "conname": "ai_budget_reservations_request_key_not_null",
+      "definition": "NOT NULL request_key"
+    },
+    {
+      "relation": "ai_budget_reservations",
+      "conname": "ai_budget_reservations_route_check",
+      "definition": "CHECK ((route = ANY (ARRAY['crawl_shadow_screen'::text, 'canonical_extraction'::text, 'complex_synthesis'::text, 'ra_assessment'::text, 'conflict_review'::text, 'daily_strategy'::text, 'periodic_strategy'::text])))"
+    },
+    {
+      "relation": "ai_budget_reservations",
+      "conname": "ai_budget_reservations_route_not_null",
+      "definition": "NOT NULL route"
+    },
+    {
+      "relation": "ai_budget_reservations",
+      "conname": "ai_budget_reservations_status_check",
+      "definition": "CHECK ((status = ANY (ARRAY['reserved'::text, 'settled'::text, 'released'::text, 'failed'::text])))"
+    },
+    {
+      "relation": "ai_budget_reservations",
+      "conname": "ai_budget_reservations_status_not_null",
+      "definition": "NOT NULL status"
+    },
+    {
+      "relation": "ai_budget_reservations",
+      "conname": "ai_budget_reservations_usage_not_null",
+      "definition": "NOT NULL usage"
+    },
+    {
+      "relation": "ai_extractions",
+      "conname": "ai_extractions_confidence_check",
+      "definition": "CHECK (((confidence >= (0)::numeric) AND (confidence <= (1)::numeric)))"
+    },
+    {
+      "relation": "ai_extractions",
+      "conname": "ai_extractions_confidence_not_null",
+      "definition": "NOT NULL confidence"
+    },
+    {
+      "relation": "ai_extractions",
+      "conname": "ai_extractions_evidence_source_ids_check",
+      "definition": "CHECK ((cardinality(evidence_source_ids) > 0))"
+    },
+    {
+      "relation": "ai_extractions",
+      "conname": "ai_extractions_evidence_source_ids_not_null",
+      "definition": "NOT NULL evidence_source_ids"
+    },
+    {
+      "relation": "ai_extractions",
+      "conname": "ai_extractions_id_not_null",
+      "definition": "NOT NULL id"
+    },
+    {
+      "relation": "ai_extractions",
+      "conname": "ai_extractions_input_hash_check",
+      "definition": "CHECK ((input_hash ~ '^[a-f0-9]{64}$'::text))"
+    },
+    {
+      "relation": "ai_extractions",
+      "conname": "ai_extractions_input_hash_not_null",
+      "definition": "NOT NULL input_hash"
+    },
+    {
+      "relation": "ai_extractions",
+      "conname": "ai_extractions_job_id_fkey",
+      "definition": "FOREIGN KEY (job_id) REFERENCES ai_processing_jobs(id)"
+    },
+    {
+      "relation": "ai_extractions",
+      "conname": "ai_extractions_job_id_key",
+      "definition": "UNIQUE (job_id)"
+    },
+    {
+      "relation": "ai_extractions",
+      "conname": "ai_extractions_job_id_not_null",
+      "definition": "NOT NULL job_id"
+    },
+    {
+      "relation": "ai_extractions",
+      "conname": "ai_extractions_model_attempts_not_null",
+      "definition": "NOT NULL model_attempts"
+    },
+    {
+      "relation": "ai_extractions",
+      "conname": "ai_extractions_model_check",
+      "definition": "CHECK ((model = ANY (ARRAY['gpt-5.6-terra'::text, 'gpt-5.6-sol'::text])))"
+    },
+    {
+      "relation": "ai_extractions",
+      "conname": "ai_extractions_model_not_null",
+      "definition": "NOT NULL model"
+    },
+    {
+      "relation": "ai_extractions",
+      "conname": "ai_extractions_pkey",
+      "definition": "PRIMARY KEY (id)"
+    },
+    {
+      "relation": "ai_extractions",
+      "conname": "ai_extractions_processed_at_not_null",
+      "definition": "NOT NULL processed_at"
+    },
+    {
+      "relation": "ai_extractions",
+      "conname": "ai_extractions_prompt_version_not_null",
+      "definition": "NOT NULL prompt_version"
+    },
+    {
+      "relation": "ai_extractions",
+      "conname": "ai_extractions_result_not_null",
+      "definition": "NOT NULL result"
+    },
+    {
+      "relation": "ai_extractions",
+      "conname": "ai_extractions_usage_not_null",
+      "definition": "NOT NULL usage"
+    },
+    {
+      "relation": "ai_model_usage",
+      "conname": "ai_model_usage_actual_usd_check",
+      "definition": "CHECK ((actual_usd >= (0)::numeric))"
+    },
+    {
+      "relation": "ai_model_usage",
+      "conname": "ai_model_usage_actual_usd_not_null",
+      "definition": "NOT NULL actual_usd"
+    },
+    {
+      "relation": "ai_model_usage",
+      "conname": "ai_model_usage_attempts_not_null",
+      "definition": "NOT NULL attempts"
+    },
+    {
+      "relation": "ai_model_usage",
+      "conname": "ai_model_usage_created_at_not_null",
+      "definition": "NOT NULL created_at"
+    },
+    {
+      "relation": "ai_model_usage",
+      "conname": "ai_model_usage_estimated_usd_check",
+      "definition": "CHECK ((estimated_usd >= (0)::numeric))"
+    },
+    {
+      "relation": "ai_model_usage",
+      "conname": "ai_model_usage_estimated_usd_not_null",
+      "definition": "NOT NULL estimated_usd"
+    },
+    {
+      "relation": "ai_model_usage",
+      "conname": "ai_model_usage_id_not_null",
+      "definition": "NOT NULL id"
+    },
+    {
+      "relation": "ai_model_usage",
+      "conname": "ai_model_usage_job_id_fkey",
+      "definition": "FOREIGN KEY (job_id) REFERENCES ai_processing_jobs(id)"
+    },
+    {
+      "relation": "ai_model_usage",
+      "conname": "ai_model_usage_model_check",
+      "definition": "CHECK ((model = ANY (ARRAY['gpt-5.6-luna'::text, 'gpt-5.6-terra'::text, 'gpt-5.6-sol'::text, 'gpt-6-astra'::text])))"
+    },
+    {
+      "relation": "ai_model_usage",
+      "conname": "ai_model_usage_model_not_null",
+      "definition": "NOT NULL model"
+    },
+    {
+      "relation": "ai_model_usage",
+      "conname": "ai_model_usage_pkey",
+      "definition": "PRIMARY KEY (id)"
+    },
+    {
+      "relation": "ai_model_usage",
+      "conname": "ai_model_usage_reservation_id_fkey",
+      "definition": "FOREIGN KEY (reservation_id) REFERENCES ai_budget_reservations(id)"
+    },
+    {
+      "relation": "ai_model_usage",
+      "conname": "ai_model_usage_route_check",
+      "definition": "CHECK ((route = ANY (ARRAY['crawl_shadow_screen'::text, 'canonical_extraction'::text, 'complex_synthesis'::text, 'ra_assessment'::text, 'conflict_review'::text, 'daily_strategy'::text, 'periodic_strategy'::text])))"
+    },
+    {
+      "relation": "ai_model_usage",
+      "conname": "ai_model_usage_route_not_null",
+      "definition": "NOT NULL route"
+    },
+    {
+      "relation": "ai_model_usage",
+      "conname": "ai_model_usage_status_check",
+      "definition": "CHECK ((status = ANY (ARRAY['succeeded'::text, 'failed'::text, 'skipped'::text])))"
+    },
+    {
+      "relation": "ai_model_usage",
+      "conname": "ai_model_usage_status_not_null",
+      "definition": "NOT NULL status"
+    },
+    {
+      "relation": "ai_model_usage",
+      "conname": "ai_model_usage_usage_not_null",
+      "definition": "NOT NULL usage"
+    },
+    {
+      "relation": "ai_processing_jobs",
+      "conname": "ai_processing_jobs_attempts_check",
+      "definition": "CHECK (((attempts >= 0) AND (attempts <= 4)))"
+    },
+    {
+      "relation": "ai_processing_jobs",
+      "conname": "ai_processing_jobs_attempts_not_null",
+      "definition": "NOT NULL attempts"
+    },
+    {
+      "relation": "ai_processing_jobs",
+      "conname": "ai_processing_jobs_available_at_not_null",
+      "definition": "NOT NULL available_at"
+    },
+    {
+      "relation": "ai_processing_jobs",
+      "conname": "ai_processing_jobs_check",
+      "definition": "CHECK (((status = 'running'::text) = ((lease_until IS NOT NULL) AND (lease_token IS NOT NULL))))"
+    },
+    {
+      "relation": "ai_processing_jobs",
+      "conname": "ai_processing_jobs_created_at_not_null",
+      "definition": "NOT NULL created_at"
+    },
+    {
+      "relation": "ai_processing_jobs",
+      "conname": "ai_processing_jobs_id_not_null",
+      "definition": "NOT NULL id"
+    },
+    {
+      "relation": "ai_processing_jobs",
+      "conname": "ai_processing_jobs_input_hash_check",
+      "definition": "CHECK ((input_hash ~ '^[a-f0-9]{64}$'::text))"
+    },
+    {
+      "relation": "ai_processing_jobs",
+      "conname": "ai_processing_jobs_input_hash_not_null",
+      "definition": "NOT NULL input_hash"
+    },
+    {
+      "relation": "ai_processing_jobs",
+      "conname": "ai_processing_jobs_input_payload_not_null",
+      "definition": "NOT NULL input_payload"
+    },
+    {
+      "relation": "ai_processing_jobs",
+      "conname": "ai_processing_jobs_pkey",
+      "definition": "PRIMARY KEY (id)"
+    },
+    {
+      "relation": "ai_processing_jobs",
+      "conname": "ai_processing_jobs_prompt_version_not_null",
+      "definition": "NOT NULL prompt_version"
+    },
+    {
+      "relation": "ai_processing_jobs",
+      "conname": "ai_processing_jobs_scope_key_input_hash_prompt_version_key",
+      "definition": "UNIQUE (scope_key, input_hash, prompt_version)"
+    },
+    {
+      "relation": "ai_processing_jobs",
+      "conname": "ai_processing_jobs_scope_key_not_null",
+      "definition": "NOT NULL scope_key"
+    },
+    {
+      "relation": "ai_processing_jobs",
+      "conname": "ai_processing_jobs_status_check",
+      "definition": "CHECK ((status = ANY (ARRAY['pending'::text, 'running'::text, 'succeeded'::text, 'failed'::text, 'obsolete'::text])))"
+    },
+    {
+      "relation": "ai_processing_jobs",
+      "conname": "ai_processing_jobs_status_not_null",
+      "definition": "NOT NULL status"
+    },
+    {
+      "relation": "ai_shadow_queue",
+      "conname": "ai_shadow_queue_available_at_not_null",
+      "definition": "NOT NULL available_at"
+    },
+    {
+      "relation": "ai_shadow_queue",
+      "conname": "ai_shadow_queue_check",
+      "definition": "CHECK (((NOT periodic) OR (role = 'astra'::text)))"
+    },
+    {
+      "relation": "ai_shadow_queue",
+      "conname": "ai_shadow_queue_check1",
+      "definition": "CHECK ((((status = 'running'::text) AND (lease_token IS NOT NULL) AND (lease_until IS NOT NULL)) OR ((status <> 'running'::text) AND (lease_token IS NULL) AND (lease_until IS NULL))))"
+    },
+    {
+      "relation": "ai_shadow_queue",
+      "conname": "ai_shadow_queue_created_at_not_null",
+      "definition": "NOT NULL created_at"
+    },
+    {
+      "relation": "ai_shadow_queue",
+      "conname": "ai_shadow_queue_id_not_null",
+      "definition": "NOT NULL id"
+    },
+    {
+      "relation": "ai_shadow_queue",
+      "conname": "ai_shadow_queue_payload_not_null",
+      "definition": "NOT NULL payload"
+    },
+    {
+      "relation": "ai_shadow_queue",
+      "conname": "ai_shadow_queue_periodic_not_null",
+      "definition": "NOT NULL periodic"
+    },
+    {
+      "relation": "ai_shadow_queue",
+      "conname": "ai_shadow_queue_pkey",
+      "definition": "PRIMARY KEY (id)"
+    },
+    {
+      "relation": "ai_shadow_queue",
+      "conname": "ai_shadow_queue_request_hash_check",
+      "definition": "CHECK ((request_hash ~ '^[0-9a-f]{64}$'::text))"
+    },
+    {
+      "relation": "ai_shadow_queue",
+      "conname": "ai_shadow_queue_request_hash_not_null",
+      "definition": "NOT NULL request_hash"
+    },
+    {
+      "relation": "ai_shadow_queue",
+      "conname": "ai_shadow_queue_request_key_key",
+      "definition": "UNIQUE (request_key)"
+    },
+    {
+      "relation": "ai_shadow_queue",
+      "conname": "ai_shadow_queue_request_key_not_null",
+      "definition": "NOT NULL request_key"
+    },
+    {
+      "relation": "ai_shadow_queue",
+      "conname": "ai_shadow_queue_revision_check",
+      "definition": "CHECK ((revision > 0))"
+    },
+    {
+      "relation": "ai_shadow_queue",
+      "conname": "ai_shadow_queue_revision_not_null",
+      "definition": "NOT NULL revision"
+    },
+    {
+      "relation": "ai_shadow_queue",
+      "conname": "ai_shadow_queue_role_check",
+      "definition": "CHECK ((role = ANY (ARRAY['course'::text, 'ra'::text, 'astra'::text])))"
+    },
+    {
+      "relation": "ai_shadow_queue",
+      "conname": "ai_shadow_queue_role_not_null",
+      "definition": "NOT NULL role"
+    },
+    {
+      "relation": "ai_shadow_queue",
+      "conname": "ai_shadow_queue_scope_key_not_null",
+      "definition": "NOT NULL scope_key"
+    },
+    {
+      "relation": "ai_shadow_queue",
+      "conname": "ai_shadow_queue_scope_key_revision_key",
+      "definition": "UNIQUE (scope_key, revision)"
+    },
+    {
+      "relation": "ai_shadow_queue",
+      "conname": "ai_shadow_queue_source_revision_check",
+      "definition": "CHECK ((source_revision ~ '^[0-9a-f]{64}$'::text))"
+    },
+    {
+      "relation": "ai_shadow_queue",
+      "conname": "ai_shadow_queue_source_revision_not_null",
+      "definition": "NOT NULL source_revision"
+    },
+    {
+      "relation": "ai_shadow_queue",
+      "conname": "ai_shadow_queue_status_check",
+      "definition": "CHECK ((status = ANY (ARRAY['pending'::text, 'running'::text, 'review'::text, 'rejected'::text, 'failed'::text, 'uncertain'::text, 'obsolete'::text])))"
+    },
+    {
+      "relation": "ai_shadow_queue",
+      "conname": "ai_shadow_queue_status_not_null",
+      "definition": "NOT NULL status"
+    },
+    {
+      "relation": "ai_shadow_queue",
+      "conname": "ai_shadow_queue_updated_at_not_null",
+      "definition": "NOT NULL updated_at"
+    },
+    {
+      "relation": "ai_shadow_queue_settings",
+      "conname": "ai_shadow_queue_settings_max_inflight_check",
+      "definition": "CHECK ((max_inflight > 0))"
+    },
+    {
+      "relation": "ai_shadow_queue_settings",
+      "conname": "ai_shadow_queue_settings_max_inflight_not_null",
+      "definition": "NOT NULL max_inflight"
+    },
+    {
+      "relation": "ai_shadow_queue_settings",
+      "conname": "ai_shadow_queue_settings_pkey",
+      "definition": "PRIMARY KEY (singleton)"
+    },
+    {
+      "relation": "ai_shadow_queue_settings",
+      "conname": "ai_shadow_queue_settings_singleton_check",
+      "definition": "CHECK (singleton)"
+    },
+    {
+      "relation": "ai_shadow_queue_settings",
+      "conname": "ai_shadow_queue_settings_singleton_not_null",
+      "definition": "NOT NULL singleton"
+    },
+    {
+      "relation": "ai_shadow_results",
+      "conname": "ai_shadow_results_check",
+      "definition": "CHECK (((status = 'failed'::text) = (error_code IS NOT NULL)))"
+    },
+    {
+      "relation": "ai_shadow_results",
+      "conname": "ai_shadow_results_check1",
+      "definition": "CHECK ((((role = 'course'::text) AND (route = 'canonical_extraction'::text)) OR ((role = 'ra'::text) AND (route = 'ra_assessment'::text)) OR ((role = 'astra'::text) AND (route = ANY (ARRAY['daily_strategy'::text, 'periodic_strategy'::text])))))"
+    },
+    {
+      "relation": "ai_shadow_results",
+      "conname": "ai_shadow_results_created_at_not_null",
+      "definition": "NOT NULL created_at"
+    },
+    {
+      "relation": "ai_shadow_results",
+      "conname": "ai_shadow_results_generation_terminal_not_null",
+      "definition": "NOT NULL generation_terminal"
+    },
+    {
+      "relation": "ai_shadow_results",
+      "conname": "ai_shadow_results_input_payload_not_null",
+      "definition": "NOT NULL input_payload"
+    },
+    {
+      "relation": "ai_shadow_results",
+      "conname": "ai_shadow_results_payload_hash_check",
+      "definition": "CHECK ((payload_hash ~ '^[0-9a-f]{64}$'::text))"
+    },
+    {
+      "relation": "ai_shadow_results",
+      "conname": "ai_shadow_results_payload_hash_not_null",
+      "definition": "NOT NULL payload_hash"
+    },
+    {
+      "relation": "ai_shadow_results",
+      "conname": "ai_shadow_results_pkey",
+      "definition": "PRIMARY KEY (request_key)"
+    },
+    {
+      "relation": "ai_shadow_results",
+      "conname": "ai_shadow_results_prompt_hash_check",
+      "definition": "CHECK ((prompt_hash ~ '^[0-9a-f]{64}$'::text))"
+    },
+    {
+      "relation": "ai_shadow_results",
+      "conname": "ai_shadow_results_prompt_hash_not_null",
+      "definition": "NOT NULL prompt_hash"
+    },
+    {
+      "relation": "ai_shadow_results",
+      "conname": "ai_shadow_results_request_hash_check",
+      "definition": "CHECK ((request_hash ~ '^[0-9a-f]{64}$'::text))"
+    },
+    {
+      "relation": "ai_shadow_results",
+      "conname": "ai_shadow_results_request_hash_not_null",
+      "definition": "NOT NULL request_hash"
+    },
+    {
+      "relation": "ai_shadow_results",
+      "conname": "ai_shadow_results_request_key_not_null",
+      "definition": "NOT NULL request_key"
+    },
+    {
+      "relation": "ai_shadow_results",
+      "conname": "ai_shadow_results_reservation_id_fkey",
+      "definition": "FOREIGN KEY (reservation_id) REFERENCES ai_budget_reservations(id)"
+    },
+    {
+      "relation": "ai_shadow_results",
+      "conname": "ai_shadow_results_reservation_id_key",
+      "definition": "UNIQUE (reservation_id)"
+    },
+    {
+      "relation": "ai_shadow_results",
+      "conname": "ai_shadow_results_reservation_id_not_null",
+      "definition": "NOT NULL reservation_id"
+    },
+    {
+      "relation": "ai_shadow_results",
+      "conname": "ai_shadow_results_result_not_null",
+      "definition": "NOT NULL result"
+    },
+    {
+      "relation": "ai_shadow_results",
+      "conname": "ai_shadow_results_role_check",
+      "definition": "CHECK ((role = ANY (ARRAY['course'::text, 'ra'::text, 'astra'::text])))"
+    },
+    {
+      "relation": "ai_shadow_results",
+      "conname": "ai_shadow_results_role_not_null",
+      "definition": "NOT NULL role"
+    },
+    {
+      "relation": "ai_shadow_results",
+      "conname": "ai_shadow_results_route_check",
+      "definition": "CHECK ((route = ANY (ARRAY['canonical_extraction'::text, 'ra_assessment'::text, 'daily_strategy'::text, 'periodic_strategy'::text])))"
+    },
+    {
+      "relation": "ai_shadow_results",
+      "conname": "ai_shadow_results_route_not_null",
+      "definition": "NOT NULL route"
+    },
+    {
+      "relation": "ai_shadow_results",
+      "conname": "ai_shadow_results_schema_version_not_null",
+      "definition": "NOT NULL schema_version"
+    },
+    {
+      "relation": "ai_shadow_results",
+      "conname": "ai_shadow_results_shadow_only_check",
+      "definition": "CHECK (shadow_only)"
+    },
+    {
+      "relation": "ai_shadow_results",
+      "conname": "ai_shadow_results_shadow_only_not_null",
+      "definition": "NOT NULL shadow_only"
+    },
+    {
+      "relation": "ai_shadow_results",
+      "conname": "ai_shadow_results_status_check",
+      "definition": "CHECK ((status = ANY (ARRAY['review'::text, 'rejected'::text, 'failed'::text])))"
+    },
+    {
+      "relation": "ai_shadow_results",
+      "conname": "ai_shadow_results_status_not_null",
+      "definition": "NOT NULL status"
+    },
+    {
+      "relation": "ai_shadow_results",
+      "conname": "ai_shadow_results_validation_not_null",
+      "definition": "NOT NULL validation"
+    },
+    {
+      "relation": "announcements",
+      "conname": "announcements_content_hash_not_null",
+      "definition": "NOT NULL content_hash"
+    },
+    {
+      "relation": "announcements",
+      "conname": "announcements_course_id_fkey",
+      "definition": "FOREIGN KEY (course_id) REFERENCES courses(id)"
+    },
+    {
+      "relation": "announcements",
+      "conname": "announcements_created_at_not_null",
+      "definition": "NOT NULL created_at"
+    },
+    {
+      "relation": "announcements",
+      "conname": "announcements_external_announcement_id_not_null",
+      "definition": "NOT NULL external_announcement_id"
+    },
+    {
+      "relation": "announcements",
+      "conname": "announcements_id_not_null",
+      "definition": "NOT NULL id"
+    },
+    {
+      "relation": "announcements",
+      "conname": "announcements_pkey",
+      "definition": "PRIMARY KEY (id)"
+    },
+    {
+      "relation": "announcements",
+      "conname": "announcements_source_id_external_announcement_id_key",
+      "definition": "UNIQUE (source_id, external_announcement_id)"
+    },
+    {
+      "relation": "announcements",
+      "conname": "announcements_source_id_fkey",
+      "definition": "FOREIGN KEY (source_id) REFERENCES sources(id)"
+    },
+    {
+      "relation": "announcements",
+      "conname": "announcements_source_id_not_null",
+      "definition": "NOT NULL source_id"
+    },
+    {
+      "relation": "announcements",
+      "conname": "announcements_title_not_null",
+      "definition": "NOT NULL title"
+    },
+    {
+      "relation": "assignments",
+      "conname": "assignments_content_hash_not_null",
+      "definition": "NOT NULL content_hash"
+    },
+    {
+      "relation": "assignments",
+      "conname": "assignments_course_id_fkey",
+      "definition": "FOREIGN KEY (course_id) REFERENCES courses(id)"
+    },
+    {
+      "relation": "assignments",
+      "conname": "assignments_course_id_not_null",
+      "definition": "NOT NULL course_id"
+    },
+    {
+      "relation": "assignments",
+      "conname": "assignments_created_at_not_null",
+      "definition": "NOT NULL created_at"
+    },
+    {
+      "relation": "assignments",
+      "conname": "assignments_external_assignment_id_not_null",
+      "definition": "NOT NULL external_assignment_id"
+    },
+    {
+      "relation": "assignments",
+      "conname": "assignments_id_not_null",
+      "definition": "NOT NULL id"
+    },
+    {
+      "relation": "assignments",
+      "conname": "assignments_pkey",
+      "definition": "PRIMARY KEY (id)"
+    },
+    {
+      "relation": "assignments",
+      "conname": "assignments_source_id_external_assignment_id_key",
+      "definition": "UNIQUE (source_id, external_assignment_id)"
+    },
+    {
+      "relation": "assignments",
+      "conname": "assignments_source_id_fkey",
+      "definition": "FOREIGN KEY (source_id) REFERENCES sources(id)"
+    },
+    {
+      "relation": "assignments",
+      "conname": "assignments_source_id_not_null",
+      "definition": "NOT NULL source_id"
+    },
+    {
+      "relation": "assignments",
+      "conname": "assignments_title_not_null",
+      "definition": "NOT NULL title"
+    },
+    {
+      "relation": "assignments",
+      "conname": "assignments_updated_at_not_null",
+      "definition": "NOT NULL updated_at"
+    },
+    {
+      "relation": "change_events",
+      "conname": "change_events_content_hash_not_null",
+      "definition": "NOT NULL content_hash"
+    },
+    {
+      "relation": "change_events",
+      "conname": "change_events_detected_at_not_null",
+      "definition": "NOT NULL detected_at"
+    },
+    {
+      "relation": "change_events",
+      "conname": "change_events_entity_id_not_null",
+      "definition": "NOT NULL entity_id"
+    },
+    {
+      "relation": "change_events",
+      "conname": "change_events_entity_type_not_null",
+      "definition": "NOT NULL entity_type"
+    },
+    {
+      "relation": "change_events",
+      "conname": "change_events_event_type_not_null",
+      "definition": "NOT NULL event_type"
+    },
+    {
+      "relation": "change_events",
+      "conname": "change_events_id_not_null",
+      "definition": "NOT NULL id"
+    },
+    {
+      "relation": "change_events",
+      "conname": "change_events_pkey",
+      "definition": "PRIMARY KEY (id)"
+    },
+    {
+      "relation": "change_events",
+      "conname": "change_events_source_id_fkey",
+      "definition": "FOREIGN KEY (source_id) REFERENCES sources(id)"
+    },
+    {
+      "relation": "change_events",
+      "conname": "change_events_source_id_not_null",
+      "definition": "NOT NULL source_id"
+    },
+    {
+      "relation": "courses",
+      "conname": "courses_external_course_id_not_null",
+      "definition": "NOT NULL external_course_id"
+    },
+    {
+      "relation": "courses",
+      "conname": "courses_id_not_null",
+      "definition": "NOT NULL id"
+    },
+    {
+      "relation": "courses",
+      "conname": "courses_name_not_null",
+      "definition": "NOT NULL name"
+    },
+    {
+      "relation": "courses",
+      "conname": "courses_pkey",
+      "definition": "PRIMARY KEY (id)"
+    },
+    {
+      "relation": "courses",
+      "conname": "courses_source_id_external_course_id_key",
+      "definition": "UNIQUE (source_id, external_course_id)"
+    },
+    {
+      "relation": "courses",
+      "conname": "courses_source_id_fkey",
+      "definition": "FOREIGN KEY (source_id) REFERENCES sources(id)"
+    },
+    {
+      "relation": "courses",
+      "conname": "courses_source_id_not_null",
+      "definition": "NOT NULL source_id"
+    },
+    {
+      "relation": "courses",
+      "conname": "courses_updated_at_not_null",
+      "definition": "NOT NULL updated_at"
+    },
+    {
+      "relation": "daily_snapshots",
+      "conname": "daily_snapshots_generated_at_not_null",
+      "definition": "NOT NULL generated_at"
+    },
+    {
+      "relation": "daily_snapshots",
+      "conname": "daily_snapshots_id_not_null",
+      "definition": "NOT NULL id"
+    },
+    {
+      "relation": "daily_snapshots",
+      "conname": "daily_snapshots_payload_not_null",
+      "definition": "NOT NULL payload"
+    },
+    {
+      "relation": "daily_snapshots",
+      "conname": "daily_snapshots_pkey",
+      "definition": "PRIMARY KEY (id)"
+    },
+    {
+      "relation": "daily_snapshots",
+      "conname": "daily_snapshots_snapshot_date_not_null",
+      "definition": "NOT NULL snapshot_date"
+    },
+    {
+      "relation": "daily_snapshots",
+      "conname": "daily_snapshots_snapshot_date_timezone_key",
+      "definition": "UNIQUE (snapshot_date, timezone)"
+    },
+    {
+      "relation": "daily_snapshots",
+      "conname": "daily_snapshots_timezone_not_null",
+      "definition": "NOT NULL timezone"
+    },
+    {
+      "relation": "feedback_events",
+      "conname": "feedback_events_action_check",
+      "definition": "CHECK ((action = ANY (ARRAY['complete'::text, 'pause'::text, 'not_mine'::text, 'restore'::text, 'plan'::text])))"
+    },
+    {
+      "relation": "feedback_events",
+      "conname": "feedback_events_action_not_null",
+      "definition": "NOT NULL action"
+    },
+    {
+      "relation": "feedback_events",
+      "conname": "feedback_events_actor_check",
+      "definition": "CHECK ((actor = 'owner_credential'::text))"
+    },
+    {
+      "relation": "feedback_events",
+      "conname": "feedback_events_actor_not_null",
+      "definition": "NOT NULL actor"
+    },
+    {
+      "relation": "feedback_events",
+      "conname": "feedback_events_created_at_not_null",
+      "definition": "NOT NULL created_at"
+    },
+    {
+      "relation": "feedback_events",
+      "conname": "feedback_events_expected_revision_check",
+      "definition": "CHECK ((expected_revision >= 0))"
+    },
+    {
+      "relation": "feedback_events",
+      "conname": "feedback_events_expected_revision_not_null",
+      "definition": "NOT NULL expected_revision"
+    },
+    {
+      "relation": "feedback_events",
+      "conname": "feedback_events_idempotency_key_not_null",
+      "definition": "NOT NULL idempotency_key"
+    },
+    {
+      "relation": "feedback_events",
+      "conname": "feedback_events_pkey",
+      "definition": "PRIMARY KEY (idempotency_key)"
+    },
+    {
+      "relation": "feedback_events",
+      "conname": "feedback_events_request_hash_not_null",
+      "definition": "NOT NULL request_hash"
+    },
+    {
+      "relation": "feedback_events",
+      "conname": "feedback_events_result_not_null",
+      "definition": "NOT NULL result"
+    },
+    {
+      "relation": "feedback_events",
+      "conname": "feedback_events_target_id_not_null",
+      "definition": "NOT NULL target_id"
+    },
+    {
+      "relation": "feedback_events",
+      "conname": "feedback_events_target_kind_check",
+      "definition": "CHECK ((target_kind = ANY (ARRAY['assignment'::text, 'task'::text])))"
+    },
+    {
+      "relation": "feedback_events",
+      "conname": "feedback_events_target_kind_not_null",
+      "definition": "NOT NULL target_kind"
+    },
+    {
+      "relation": "intelligence_events",
+      "conname": "intelligence_events_candidate_id_fkey",
+      "definition": "FOREIGN KEY (candidate_id) REFERENCES task_candidates(id)"
+    },
+    {
+      "relation": "intelligence_events",
+      "conname": "intelligence_events_candidate_id_not_null",
+      "definition": "NOT NULL candidate_id"
+    },
+    {
+      "relation": "intelligence_events",
+      "conname": "intelligence_events_canonical_key_key",
+      "definition": "UNIQUE (canonical_key)"
+    },
+    {
+      "relation": "intelligence_events",
+      "conname": "intelligence_events_canonical_key_not_null",
+      "definition": "NOT NULL canonical_key"
+    },
+    {
+      "relation": "intelligence_events",
+      "conname": "intelligence_events_check",
+      "definition": "CHECK (((ends_at IS NULL) OR (ends_at >= starts_at)))"
+    },
+    {
+      "relation": "intelligence_events",
+      "conname": "intelligence_events_confidence_check",
+      "definition": "CHECK (((confidence >= (0)::numeric) AND (confidence <= (1)::numeric)))"
+    },
+    {
+      "relation": "intelligence_events",
+      "conname": "intelligence_events_confidence_not_null",
+      "definition": "NOT NULL confidence"
+    },
+    {
+      "relation": "intelligence_events",
+      "conname": "intelligence_events_evidence_fact_ids_check",
+      "definition": "CHECK ((cardinality(evidence_fact_ids) > 0))"
+    },
+    {
+      "relation": "intelligence_events",
+      "conname": "intelligence_events_evidence_fact_ids_not_null",
+      "definition": "NOT NULL evidence_fact_ids"
+    },
+    {
+      "relation": "intelligence_events",
+      "conname": "intelligence_events_evidence_source_ids_check",
+      "definition": "CHECK ((cardinality(evidence_source_ids) > 0))"
+    },
+    {
+      "relation": "intelligence_events",
+      "conname": "intelligence_events_evidence_source_ids_not_null",
+      "definition": "NOT NULL evidence_source_ids"
+    },
+    {
+      "relation": "intelligence_events",
+      "conname": "intelligence_events_id_not_null",
+      "definition": "NOT NULL id"
+    },
+    {
+      "relation": "intelligence_events",
+      "conname": "intelligence_events_input_hash_check",
+      "definition": "CHECK ((input_hash ~ '^[a-f0-9]{64}$'::text))"
+    },
+    {
+      "relation": "intelligence_events",
+      "conname": "intelligence_events_input_hash_not_null",
+      "definition": "NOT NULL input_hash"
+    },
+    {
+      "relation": "intelligence_events",
+      "conname": "intelligence_events_model_check",
+      "definition": "CHECK ((model = ANY (ARRAY['gpt-5.6-terra'::text, 'gpt-5.6-sol'::text])))"
+    },
+    {
+      "relation": "intelligence_events",
+      "conname": "intelligence_events_model_not_null",
+      "definition": "NOT NULL model"
+    },
+    {
+      "relation": "intelligence_events",
+      "conname": "intelligence_events_payload_not_null",
+      "definition": "NOT NULL payload"
+    },
+    {
+      "relation": "intelligence_events",
+      "conname": "intelligence_events_pkey",
+      "definition": "PRIMARY KEY (id)"
+    },
+    {
+      "relation": "intelligence_events",
+      "conname": "intelligence_events_processed_at_not_null",
+      "definition": "NOT NULL processed_at"
+    },
+    {
+      "relation": "intelligence_events",
+      "conname": "intelligence_events_prompt_version_not_null",
+      "definition": "NOT NULL prompt_version"
+    },
+    {
+      "relation": "intelligence_events",
+      "conname": "intelligence_events_scope_key_not_null",
+      "definition": "NOT NULL scope_key"
+    },
+    {
+      "relation": "intelligence_events",
+      "conname": "intelligence_events_starts_at_not_null",
+      "definition": "NOT NULL starts_at"
+    },
+    {
+      "relation": "intelligence_events",
+      "conname": "intelligence_events_title_not_null",
+      "definition": "NOT NULL title"
+    },
+    {
+      "relation": "intelligence_schema_migrations",
+      "conname": "intelligence_schema_migrations_applied_at_not_null",
+      "definition": "NOT NULL applied_at"
+    },
+    {
+      "relation": "intelligence_schema_migrations",
+      "conname": "intelligence_schema_migrations_pkey",
+      "definition": "PRIMARY KEY (version)"
+    },
+    {
+      "relation": "intelligence_schema_migrations",
+      "conname": "intelligence_schema_migrations_version_not_null",
+      "definition": "NOT NULL version"
+    },
+    {
+      "relation": "personal_item_states",
+      "conname": "personal_item_states_actor_check",
+      "definition": "CHECK ((actor = 'owner_credential'::text))"
+    },
+    {
+      "relation": "personal_item_states",
+      "conname": "personal_item_states_actor_not_null",
+      "definition": "NOT NULL actor"
+    },
+    {
+      "relation": "personal_item_states",
+      "conname": "personal_item_states_personal_status_check",
+      "definition": "CHECK ((personal_status = ANY (ARRAY['active'::text, 'completed'::text, 'paused'::text, 'not_mine'::text])))"
+    },
+    {
+      "relation": "personal_item_states",
+      "conname": "personal_item_states_personal_status_not_null",
+      "definition": "NOT NULL personal_status"
+    },
+    {
+      "relation": "personal_item_states",
+      "conname": "personal_item_states_pkey",
+      "definition": "PRIMARY KEY (target_kind, target_id)"
+    },
+    {
+      "relation": "personal_item_states",
+      "conname": "personal_item_states_revision_check",
+      "definition": "CHECK ((revision > 0))"
+    },
+    {
+      "relation": "personal_item_states",
+      "conname": "personal_item_states_revision_not_null",
+      "definition": "NOT NULL revision"
+    },
+    {
+      "relation": "personal_item_states",
+      "conname": "personal_item_states_target_id_not_null",
+      "definition": "NOT NULL target_id"
+    },
+    {
+      "relation": "personal_item_states",
+      "conname": "personal_item_states_target_kind_check",
+      "definition": "CHECK ((target_kind = ANY (ARRAY['assignment'::text, 'task'::text])))"
+    },
+    {
+      "relation": "personal_item_states",
+      "conname": "personal_item_states_target_kind_not_null",
+      "definition": "NOT NULL target_kind"
+    },
+    {
+      "relation": "personal_item_states",
+      "conname": "personal_item_states_updated_at_not_null",
+      "definition": "NOT NULL updated_at"
+    },
+    {
+      "relation": "ra_documents",
+      "conname": "ra_documents_body_not_null",
+      "definition": "NOT NULL body"
+    },
+    {
+      "relation": "ra_documents",
+      "conname": "ra_documents_content_hash_not_null",
+      "definition": "NOT NULL content_hash"
+    },
+    {
+      "relation": "ra_documents",
+      "conname": "ra_documents_created_at_not_null",
+      "definition": "NOT NULL created_at"
+    },
+    {
+      "relation": "ra_documents",
+      "conname": "ra_documents_fetched_at_not_null",
+      "definition": "NOT NULL fetched_at"
+    },
+    {
+      "relation": "ra_documents",
+      "conname": "ra_documents_final_url_not_null",
+      "definition": "NOT NULL final_url"
+    },
+    {
+      "relation": "ra_documents",
+      "conname": "ra_documents_headers_not_null",
+      "definition": "NOT NULL headers"
+    },
+    {
+      "relation": "ra_documents",
+      "conname": "ra_documents_id_not_null",
+      "definition": "NOT NULL id"
+    },
+    {
+      "relation": "ra_documents",
+      "conname": "ra_documents_parser_version_not_null",
+      "definition": "NOT NULL parser_version"
+    },
+    {
+      "relation": "ra_documents",
+      "conname": "ra_documents_pkey",
+      "definition": "PRIMARY KEY (id)"
+    },
+    {
+      "relation": "ra_documents",
+      "conname": "ra_documents_source_id_content_hash_parser_version_key",
+      "definition": "UNIQUE (source_id, content_hash, parser_version)"
+    },
+    {
+      "relation": "ra_documents",
+      "conname": "ra_documents_source_id_fkey",
+      "definition": "FOREIGN KEY (source_id) REFERENCES ra_sources(id)"
+    },
+    {
+      "relation": "ra_documents",
+      "conname": "ra_documents_source_id_not_null",
+      "definition": "NOT NULL source_id"
+    },
+    {
+      "relation": "ra_documents",
+      "conname": "ra_documents_text_content_not_null",
+      "definition": "NOT NULL text_content"
+    },
+    {
+      "relation": "ra_documents",
+      "conname": "ra_documents_text_hash_not_null",
+      "definition": "NOT NULL text_hash"
+    },
+    {
+      "relation": "ra_fetch_runs",
+      "conname": "ra_fetch_runs_attempt_id_not_null",
+      "definition": "NOT NULL attempt_id"
+    },
+    {
+      "relation": "ra_fetch_runs",
+      "conname": "ra_fetch_runs_check",
+      "definition": "CHECK ((finished_at >= started_at))"
+    },
+    {
+      "relation": "ra_fetch_runs",
+      "conname": "ra_fetch_runs_created_at_not_null",
+      "definition": "NOT NULL created_at"
+    },
+    {
+      "relation": "ra_fetch_runs",
+      "conname": "ra_fetch_runs_document_id_fkey",
+      "definition": "FOREIGN KEY (document_id) REFERENCES ra_documents(id)"
+    },
+    {
+      "relation": "ra_fetch_runs",
+      "conname": "ra_fetch_runs_finished_at_not_null",
+      "definition": "NOT NULL finished_at"
+    },
+    {
+      "relation": "ra_fetch_runs",
+      "conname": "ra_fetch_runs_metadata_not_null",
+      "definition": "NOT NULL metadata"
+    },
+    {
+      "relation": "ra_fetch_runs",
+      "conname": "ra_fetch_runs_pkey",
+      "definition": "PRIMARY KEY (attempt_id)"
+    },
+    {
+      "relation": "ra_fetch_runs",
+      "conname": "ra_fetch_runs_requested_url_not_null",
+      "definition": "NOT NULL requested_url"
+    },
+    {
+      "relation": "ra_fetch_runs",
+      "conname": "ra_fetch_runs_result_hash_not_null",
+      "definition": "NOT NULL result_hash"
+    },
+    {
+      "relation": "ra_fetch_runs",
+      "conname": "ra_fetch_runs_source_id_fkey",
+      "definition": "FOREIGN KEY (source_id) REFERENCES ra_sources(id)"
+    },
+    {
+      "relation": "ra_fetch_runs",
+      "conname": "ra_fetch_runs_source_id_not_null",
+      "definition": "NOT NULL source_id"
+    },
+    {
+      "relation": "ra_fetch_runs",
+      "conname": "ra_fetch_runs_started_at_not_null",
+      "definition": "NOT NULL started_at"
+    },
+    {
+      "relation": "ra_fetch_runs",
+      "conname": "ra_fetch_runs_status_check",
+      "definition": "CHECK ((status = ANY (ARRAY['failed'::text, 'fetched_pending_review'::text])))"
+    },
+    {
+      "relation": "ra_fetch_runs",
+      "conname": "ra_fetch_runs_status_not_null",
+      "definition": "NOT NULL status"
+    },
+    {
+      "relation": "ra_import_batches",
+      "conname": "ra_import_batches_baseline_as_of_not_null",
+      "definition": "NOT NULL baseline_as_of"
+    },
+    {
+      "relation": "ra_import_batches",
+      "conname": "ra_import_batches_comparison_as_of_not_null",
+      "definition": "NOT NULL comparison_as_of"
+    },
+    {
+      "relation": "ra_import_batches",
+      "conname": "ra_import_batches_id_not_null",
+      "definition": "NOT NULL id"
+    },
+    {
+      "relation": "ra_import_batches",
+      "conname": "ra_import_batches_imported_at_not_null",
+      "definition": "NOT NULL imported_at"
+    },
+    {
+      "relation": "ra_import_batches",
+      "conname": "ra_import_batches_pkey",
+      "definition": "PRIMARY KEY (id)"
+    },
+    {
+      "relation": "ra_import_batches",
+      "conname": "ra_import_batches_source_content_hash_not_null",
+      "definition": "NOT NULL source_content_hash"
+    },
+    {
+      "relation": "ra_import_batches",
+      "conname": "ra_import_batches_statistics_not_null",
+      "definition": "NOT NULL statistics"
+    },
+    {
+      "relation": "ra_opportunities",
+      "conname": "ra_opportunities_contact_state_check",
+      "definition": "CHECK ((contact_state = ANY (ARRAY['unrecorded'::text, 'not_contacted'::text, 'contacted_waiting'::text, 'replied'::text, 'applied'::text, 'interviewing'::text, 'offered'::text, 'declined'::text, 'paused'::text])))"
+    },
+    {
+      "relation": "ra_opportunities",
+      "conname": "ra_opportunities_contact_state_not_null",
+      "definition": "NOT NULL contact_state"
+    },
+    {
+      "relation": "ra_opportunities",
+      "conname": "ra_opportunities_content_hash_not_null",
+      "definition": "NOT NULL content_hash"
+    },
+    {
+      "relation": "ra_opportunities",
+      "conname": "ra_opportunities_created_at_not_null",
+      "definition": "NOT NULL created_at"
+    },
+    {
+      "relation": "ra_opportunities",
+      "conname": "ra_opportunities_id_not_null",
+      "definition": "NOT NULL id"
+    },
+    {
+      "relation": "ra_opportunities",
+      "conname": "ra_opportunities_import_batch_id_fkey",
+      "definition": "FOREIGN KEY (import_batch_id) REFERENCES ra_import_batches(id)"
+    },
+    {
+      "relation": "ra_opportunities",
+      "conname": "ra_opportunities_import_batch_id_not_null",
+      "definition": "NOT NULL import_batch_id"
+    },
+    {
+      "relation": "ra_opportunities",
+      "conname": "ra_opportunities_imported_raw_not_null",
+      "definition": "NOT NULL imported_raw"
+    },
+    {
+      "relation": "ra_opportunities",
+      "conname": "ra_opportunities_legacy_id_key",
+      "definition": "UNIQUE (legacy_id)"
+    },
+    {
+      "relation": "ra_opportunities",
+      "conname": "ra_opportunities_legacy_id_not_null",
+      "definition": "NOT NULL legacy_id"
+    },
+    {
+      "relation": "ra_opportunities",
+      "conname": "ra_opportunities_normalized_not_null",
+      "definition": "NOT NULL normalized"
+    },
+    {
+      "relation": "ra_opportunities",
+      "conname": "ra_opportunities_personal_revision_not_null",
+      "definition": "NOT NULL personal_revision"
+    },
+    {
+      "relation": "ra_opportunities",
+      "conname": "ra_opportunities_pkey",
+      "definition": "PRIMARY KEY (id)"
+    },
+    {
+      "relation": "ra_opportunities",
+      "conname": "ra_opportunities_selected_not_null",
+      "definition": "NOT NULL selected"
+    },
+    {
+      "relation": "ra_opportunities",
+      "conname": "ra_opportunities_updated_at_not_null",
+      "definition": "NOT NULL updated_at"
+    },
+    {
+      "relation": "ra_sources",
+      "conname": "ra_sources_access_status_not_null",
+      "definition": "NOT NULL access_status"
+    },
+    {
+      "relation": "ra_sources",
+      "conname": "ra_sources_canonical_url_not_null",
+      "definition": "NOT NULL canonical_url"
+    },
+    {
+      "relation": "ra_sources",
+      "conname": "ra_sources_content_hash_not_null",
+      "definition": "NOT NULL content_hash"
+    },
+    {
+      "relation": "ra_sources",
+      "conname": "ra_sources_created_at_not_null",
+      "definition": "NOT NULL created_at"
+    },
+    {
+      "relation": "ra_sources",
+      "conname": "ra_sources_enabled_not_null",
+      "definition": "NOT NULL enabled"
+    },
+    {
+      "relation": "ra_sources",
+      "conname": "ra_sources_fetch_metadata_not_null",
+      "definition": "NOT NULL fetch_metadata"
+    },
+    {
+      "relation": "ra_sources",
+      "conname": "ra_sources_id_not_null",
+      "definition": "NOT NULL id"
+    },
+    {
+      "relation": "ra_sources",
+      "conname": "ra_sources_import_batch_id_fkey",
+      "definition": "FOREIGN KEY (import_batch_id) REFERENCES ra_import_batches(id)"
+    },
+    {
+      "relation": "ra_sources",
+      "conname": "ra_sources_import_batch_id_not_null",
+      "definition": "NOT NULL import_batch_id"
+    },
+    {
+      "relation": "ra_sources",
+      "conname": "ra_sources_imported_raw_not_null",
+      "definition": "NOT NULL imported_raw"
+    },
+    {
+      "relation": "ra_sources",
+      "conname": "ra_sources_normalized_not_null",
+      "definition": "NOT NULL normalized"
+    },
+    {
+      "relation": "ra_sources",
+      "conname": "ra_sources_original_url_not_null",
+      "definition": "NOT NULL original_url"
+    },
+    {
+      "relation": "ra_sources",
+      "conname": "ra_sources_pkey",
+      "definition": "PRIMARY KEY (id)"
+    },
+    {
+      "relation": "ra_sources",
+      "conname": "ra_sources_source_seed_id_key",
+      "definition": "UNIQUE (source_seed_id)"
+    },
+    {
+      "relation": "ra_sources",
+      "conname": "ra_sources_source_seed_id_not_null",
+      "definition": "NOT NULL source_seed_id"
+    },
+    {
+      "relation": "ra_sources",
+      "conname": "ra_sources_updated_at_not_null",
+      "definition": "NOT NULL updated_at"
+    },
+    {
+      "relation": "sources",
+      "conname": "sources_account_label_not_null",
+      "definition": "NOT NULL account_label"
+    },
+    {
+      "relation": "sources",
+      "conname": "sources_created_at_not_null",
+      "definition": "NOT NULL created_at"
+    },
+    {
+      "relation": "sources",
+      "conname": "sources_enabled_not_null",
+      "definition": "NOT NULL enabled"
+    },
+    {
+      "relation": "sources",
+      "conname": "sources_id_not_null",
+      "definition": "NOT NULL id"
+    },
+    {
+      "relation": "sources",
+      "conname": "sources_kind_account_label_key",
+      "definition": "UNIQUE (kind, account_label)"
+    },
+    {
+      "relation": "sources",
+      "conname": "sources_kind_check",
+      "definition": "CHECK ((kind = ANY (ARRAY['whatsapp'::text, 'moodle'::text, 'calendar'::text])))"
+    },
+    {
+      "relation": "sources",
+      "conname": "sources_kind_not_null",
+      "definition": "NOT NULL kind"
+    },
+    {
+      "relation": "sources",
+      "conname": "sources_pkey",
+      "definition": "PRIMARY KEY (id)"
+    },
+    {
+      "relation": "sync_runs",
+      "conname": "sync_runs_id_not_null",
+      "definition": "NOT NULL id"
+    },
+    {
+      "relation": "sync_runs",
+      "conname": "sync_runs_items_seen_not_null",
+      "definition": "NOT NULL items_seen"
+    },
+    {
+      "relation": "sync_runs",
+      "conname": "sync_runs_pkey",
+      "definition": "PRIMARY KEY (id)"
+    },
+    {
+      "relation": "sync_runs",
+      "conname": "sync_runs_source_id_fkey",
+      "definition": "FOREIGN KEY (source_id) REFERENCES sources(id)"
+    },
+    {
+      "relation": "sync_runs",
+      "conname": "sync_runs_source_id_not_null",
+      "definition": "NOT NULL source_id"
+    },
+    {
+      "relation": "sync_runs",
+      "conname": "sync_runs_started_at_not_null",
+      "definition": "NOT NULL started_at"
+    },
+    {
+      "relation": "sync_runs",
+      "conname": "sync_runs_status_check",
+      "definition": "CHECK ((status = ANY (ARRAY['running'::text, 'success'::text, 'partial'::text, 'failed'::text])))"
+    },
+    {
+      "relation": "sync_runs",
+      "conname": "sync_runs_status_not_null",
+      "definition": "NOT NULL status"
+    },
+    {
+      "relation": "task_candidates",
+      "conname": "task_candidates_confidence_check",
+      "definition": "CHECK (((confidence >= (0)::numeric) AND (confidence <= (1)::numeric)))"
+    },
+    {
+      "relation": "task_candidates",
+      "conname": "task_candidates_confidence_not_null",
+      "definition": "NOT NULL confidence"
+    },
+    {
+      "relation": "task_candidates",
+      "conname": "task_candidates_evidence_fact_ids_check",
+      "definition": "CHECK ((cardinality(evidence_fact_ids) > 0))"
+    },
+    {
+      "relation": "task_candidates",
+      "conname": "task_candidates_evidence_fact_ids_not_null",
+      "definition": "NOT NULL evidence_fact_ids"
+    },
+    {
+      "relation": "task_candidates",
+      "conname": "task_candidates_evidence_source_ids_check",
+      "definition": "CHECK ((cardinality(evidence_source_ids) > 0))"
+    },
+    {
+      "relation": "task_candidates",
+      "conname": "task_candidates_evidence_source_ids_not_null",
+      "definition": "NOT NULL evidence_source_ids"
+    },
+    {
+      "relation": "task_candidates",
+      "conname": "task_candidates_extraction_id_fkey",
+      "definition": "FOREIGN KEY (extraction_id) REFERENCES ai_extractions(id)"
+    },
+    {
+      "relation": "task_candidates",
+      "conname": "task_candidates_extraction_id_item_index_key",
+      "definition": "UNIQUE (extraction_id, item_index)"
+    },
+    {
+      "relation": "task_candidates",
+      "conname": "task_candidates_extraction_id_not_null",
+      "definition": "NOT NULL extraction_id"
+    },
+    {
+      "relation": "task_candidates",
+      "conname": "task_candidates_id_not_null",
+      "definition": "NOT NULL id"
+    },
+    {
+      "relation": "task_candidates",
+      "conname": "task_candidates_input_hash_check",
+      "definition": "CHECK ((input_hash ~ '^[a-f0-9]{64}$'::text))"
+    },
+    {
+      "relation": "task_candidates",
+      "conname": "task_candidates_input_hash_not_null",
+      "definition": "NOT NULL input_hash"
+    },
+    {
+      "relation": "task_candidates",
+      "conname": "task_candidates_item_index_not_null",
+      "definition": "NOT NULL item_index"
+    },
+    {
+      "relation": "task_candidates",
+      "conname": "task_candidates_kind_check",
+      "definition": "CHECK ((kind = ANY (ARRAY['task'::text, 'event'::text, 'announcement'::text, 'context'::text, 'relationship'::text])))"
+    },
+    {
+      "relation": "task_candidates",
+      "conname": "task_candidates_kind_not_null",
+      "definition": "NOT NULL kind"
+    },
+    {
+      "relation": "task_candidates",
+      "conname": "task_candidates_model_check",
+      "definition": "CHECK ((model = ANY (ARRAY['gpt-5.6-terra'::text, 'gpt-5.6-sol'::text])))"
+    },
+    {
+      "relation": "task_candidates",
+      "conname": "task_candidates_model_not_null",
+      "definition": "NOT NULL model"
+    },
+    {
+      "relation": "task_candidates",
+      "conname": "task_candidates_payload_not_null",
+      "definition": "NOT NULL payload"
+    },
+    {
+      "relation": "task_candidates",
+      "conname": "task_candidates_pkey",
+      "definition": "PRIMARY KEY (id)"
+    },
+    {
+      "relation": "task_candidates",
+      "conname": "task_candidates_processed_at_not_null",
+      "definition": "NOT NULL processed_at"
+    },
+    {
+      "relation": "task_candidates",
+      "conname": "task_candidates_prompt_version_not_null",
+      "definition": "NOT NULL prompt_version"
+    },
+    {
+      "relation": "task_candidates",
+      "conname": "task_candidates_validation_reasons_not_null",
+      "definition": "NOT NULL validation_reasons"
+    },
+    {
+      "relation": "task_candidates",
+      "conname": "task_candidates_validation_status_check",
+      "definition": "CHECK ((validation_status = ANY (ARRAY['accepted'::text, 'review'::text, 'rejected'::text])))"
+    },
+    {
+      "relation": "task_candidates",
+      "conname": "task_candidates_validation_status_not_null",
+      "definition": "NOT NULL validation_status"
+    },
+    {
+      "relation": "task_evidence",
+      "conname": "task_evidence_announcement_id_fkey",
+      "definition": "FOREIGN KEY (announcement_id) REFERENCES announcements(id)"
+    },
+    {
+      "relation": "task_evidence",
+      "conname": "task_evidence_assignment_id_fkey",
+      "definition": "FOREIGN KEY (assignment_id) REFERENCES assignments(id)"
+    },
+    {
+      "relation": "task_evidence",
+      "conname": "task_evidence_check",
+      "definition": "CHECK ((num_nonnulls(wa_message_id, assignment_id, announcement_id) = 1))"
+    },
+    {
+      "relation": "task_evidence",
+      "conname": "task_evidence_created_at_not_null",
+      "definition": "NOT NULL created_at"
+    },
+    {
+      "relation": "task_evidence",
+      "conname": "task_evidence_id_not_null",
+      "definition": "NOT NULL id"
+    },
+    {
+      "relation": "task_evidence",
+      "conname": "task_evidence_pkey",
+      "definition": "PRIMARY KEY (id)"
+    },
+    {
+      "relation": "task_evidence",
+      "conname": "task_evidence_source_id_fkey",
+      "definition": "FOREIGN KEY (source_id) REFERENCES sources(id)"
+    },
+    {
+      "relation": "task_evidence",
+      "conname": "task_evidence_source_id_not_null",
+      "definition": "NOT NULL source_id"
+    },
+    {
+      "relation": "task_evidence",
+      "conname": "task_evidence_task_id_fkey",
+      "definition": "FOREIGN KEY (task_id) REFERENCES tasks(id) ON DELETE CASCADE"
+    },
+    {
+      "relation": "task_evidence",
+      "conname": "task_evidence_task_id_not_null",
+      "definition": "NOT NULL task_id"
+    },
+    {
+      "relation": "task_evidence",
+      "conname": "task_evidence_wa_message_id_fkey",
+      "definition": "FOREIGN KEY (wa_message_id) REFERENCES wa_messages(id)"
+    },
+    {
+      "relation": "task_intelligence",
+      "conname": "task_intelligence_assignment_id_fkey",
+      "definition": "FOREIGN KEY (assignment_id) REFERENCES assignments(id)"
+    },
+    {
+      "relation": "task_intelligence",
+      "conname": "task_intelligence_candidate_id_fkey",
+      "definition": "FOREIGN KEY (candidate_id) REFERENCES task_candidates(id)"
+    },
+    {
+      "relation": "task_intelligence",
+      "conname": "task_intelligence_candidate_id_not_null",
+      "definition": "NOT NULL candidate_id"
+    },
+    {
+      "relation": "task_intelligence",
+      "conname": "task_intelligence_canonical_key_key",
+      "definition": "UNIQUE (canonical_key)"
+    },
+    {
+      "relation": "task_intelligence",
+      "conname": "task_intelligence_canonical_key_not_null",
+      "definition": "NOT NULL canonical_key"
+    },
+    {
+      "relation": "task_intelligence",
+      "conname": "task_intelligence_confidence_check",
+      "definition": "CHECK (((confidence >= (0)::numeric) AND (confidence <= (1)::numeric)))"
+    },
+    {
+      "relation": "task_intelligence",
+      "conname": "task_intelligence_confidence_not_null",
+      "definition": "NOT NULL confidence"
+    },
+    {
+      "relation": "task_intelligence",
+      "conname": "task_intelligence_evidence_fact_ids_check",
+      "definition": "CHECK ((cardinality(evidence_fact_ids) > 0))"
+    },
+    {
+      "relation": "task_intelligence",
+      "conname": "task_intelligence_evidence_fact_ids_not_null",
+      "definition": "NOT NULL evidence_fact_ids"
+    },
+    {
+      "relation": "task_intelligence",
+      "conname": "task_intelligence_evidence_source_ids_check",
+      "definition": "CHECK ((cardinality(evidence_source_ids) > 0))"
+    },
+    {
+      "relation": "task_intelligence",
+      "conname": "task_intelligence_evidence_source_ids_not_null",
+      "definition": "NOT NULL evidence_source_ids"
+    },
+    {
+      "relation": "task_intelligence",
+      "conname": "task_intelligence_importance_not_null",
+      "definition": "NOT NULL importance"
+    },
+    {
+      "relation": "task_intelligence",
+      "conname": "task_intelligence_input_hash_check",
+      "definition": "CHECK ((input_hash ~ '^[a-f0-9]{64}$'::text))"
+    },
+    {
+      "relation": "task_intelligence",
+      "conname": "task_intelligence_input_hash_not_null",
+      "definition": "NOT NULL input_hash"
+    },
+    {
+      "relation": "task_intelligence",
+      "conname": "task_intelligence_model_check",
+      "definition": "CHECK ((model = ANY (ARRAY['gpt-5.6-terra'::text, 'gpt-5.6-sol'::text])))"
+    },
+    {
+      "relation": "task_intelligence",
+      "conname": "task_intelligence_model_not_null",
+      "definition": "NOT NULL model"
+    },
+    {
+      "relation": "task_intelligence",
+      "conname": "task_intelligence_owner_kind_not_null",
+      "definition": "NOT NULL owner_kind"
+    },
+    {
+      "relation": "task_intelligence",
+      "conname": "task_intelligence_pkey",
+      "definition": "PRIMARY KEY (task_id)"
+    },
+    {
+      "relation": "task_intelligence",
+      "conname": "task_intelligence_processed_at_not_null",
+      "definition": "NOT NULL processed_at"
+    },
+    {
+      "relation": "task_intelligence",
+      "conname": "task_intelligence_prompt_version_not_null",
+      "definition": "NOT NULL prompt_version"
+    },
+    {
+      "relation": "task_intelligence",
+      "conname": "task_intelligence_reply_needed_not_null",
+      "definition": "NOT NULL reply_needed"
+    },
+    {
+      "relation": "task_intelligence",
+      "conname": "task_intelligence_scope_key_not_null",
+      "definition": "NOT NULL scope_key"
+    },
+    {
+      "relation": "task_intelligence",
+      "conname": "task_intelligence_task_id_fkey",
+      "definition": "FOREIGN KEY (task_id) REFERENCES tasks(id)"
+    },
+    {
+      "relation": "task_intelligence",
+      "conname": "task_intelligence_task_id_not_null",
+      "definition": "NOT NULL task_id"
+    },
+    {
+      "relation": "task_intelligence",
+      "conname": "task_intelligence_urgency_not_null",
+      "definition": "NOT NULL urgency"
+    },
+    {
+      "relation": "task_intelligence",
+      "conname": "task_intelligence_waiting_on_not_null",
+      "definition": "NOT NULL waiting_on"
+    },
+    {
+      "relation": "tasks",
+      "conname": "tasks_confidence_check",
+      "definition": "CHECK (((confidence >= (0)::numeric) AND (confidence <= (1)::numeric)))"
+    },
+    {
+      "relation": "tasks",
+      "conname": "tasks_created_at_not_null",
+      "definition": "NOT NULL created_at"
+    },
+    {
+      "relation": "tasks",
+      "conname": "tasks_id_not_null",
+      "definition": "NOT NULL id"
+    },
+    {
+      "relation": "tasks",
+      "conname": "tasks_pkey",
+      "definition": "PRIMARY KEY (id)"
+    },
+    {
+      "relation": "tasks",
+      "conname": "tasks_source_kind_not_null",
+      "definition": "NOT NULL source_kind"
+    },
+    {
+      "relation": "tasks",
+      "conname": "tasks_status_check",
+      "definition": "CHECK ((status = ANY (ARRAY['candidate'::text, 'confirmed'::text, 'active'::text, 'completed'::text, 'cancelled'::text, 'superseded'::text])))"
+    },
+    {
+      "relation": "tasks",
+      "conname": "tasks_status_not_null",
+      "definition": "NOT NULL status"
+    },
+    {
+      "relation": "tasks",
+      "conname": "tasks_title_not_null",
+      "definition": "NOT NULL title"
+    },
+    {
+      "relation": "tasks",
+      "conname": "tasks_updated_at_not_null",
+      "definition": "NOT NULL updated_at"
+    },
+    {
+      "relation": "wa_chats",
+      "conname": "wa_chats_allowlisted_not_null",
+      "definition": "NOT NULL allowlisted"
+    },
+    {
+      "relation": "wa_chats",
+      "conname": "wa_chats_created_at_not_null",
+      "definition": "NOT NULL created_at"
+    },
+    {
+      "relation": "wa_chats",
+      "conname": "wa_chats_external_chat_id_not_null",
+      "definition": "NOT NULL external_chat_id"
+    },
+    {
+      "relation": "wa_chats",
+      "conname": "wa_chats_id_not_null",
+      "definition": "NOT NULL id"
+    },
+    {
+      "relation": "wa_chats",
+      "conname": "wa_chats_name_not_null",
+      "definition": "NOT NULL name"
+    },
+    {
+      "relation": "wa_chats",
+      "conname": "wa_chats_pkey",
+      "definition": "PRIMARY KEY (id)"
+    },
+    {
+      "relation": "wa_chats",
+      "conname": "wa_chats_source_id_external_chat_id_key",
+      "definition": "UNIQUE (source_id, external_chat_id)"
+    },
+    {
+      "relation": "wa_chats",
+      "conname": "wa_chats_source_id_fkey",
+      "definition": "FOREIGN KEY (source_id) REFERENCES sources(id)"
+    },
+    {
+      "relation": "wa_chats",
+      "conname": "wa_chats_source_id_not_null",
+      "definition": "NOT NULL source_id"
+    },
+    {
+      "relation": "wa_messages",
+      "conname": "wa_messages_chat_id_fkey",
+      "definition": "FOREIGN KEY (chat_id) REFERENCES wa_chats(id)"
+    },
+    {
+      "relation": "wa_messages",
+      "conname": "wa_messages_chat_id_not_null",
+      "definition": "NOT NULL chat_id"
+    },
+    {
+      "relation": "wa_messages",
+      "conname": "wa_messages_content_hash_not_null",
+      "definition": "NOT NULL content_hash"
+    },
+    {
+      "relation": "wa_messages",
+      "conname": "wa_messages_created_at_not_null",
+      "definition": "NOT NULL created_at"
+    },
+    {
+      "relation": "wa_messages",
+      "conname": "wa_messages_external_message_id_not_null",
+      "definition": "NOT NULL external_message_id"
+    },
+    {
+      "relation": "wa_messages",
+      "conname": "wa_messages_id_not_null",
+      "definition": "NOT NULL id"
+    },
+    {
+      "relation": "wa_messages",
+      "conname": "wa_messages_pkey",
+      "definition": "PRIMARY KEY (id)"
+    },
+    {
+      "relation": "wa_messages",
+      "conname": "wa_messages_sent_at_not_null",
+      "definition": "NOT NULL sent_at"
+    },
+    {
+      "relation": "wa_messages",
+      "conname": "wa_messages_source_id_external_message_id_key",
+      "definition": "UNIQUE (source_id, external_message_id)"
+    },
+    {
+      "relation": "wa_messages",
+      "conname": "wa_messages_source_id_fkey",
+      "definition": "FOREIGN KEY (source_id) REFERENCES sources(id)"
+    },
+    {
+      "relation": "wa_messages",
+      "conname": "wa_messages_source_id_not_null",
+      "definition": "NOT NULL source_id"
+    }
+  ],
+  "views": [
+    {
+      "relname": "intelligence_current_candidates",
+      "definition": " WITH latest AS (\n         SELECT DISTINCT ON (j.scope_key) e.id\n           FROM ai_extractions e\n             JOIN ai_processing_jobs j ON j.id = e.job_id\n          ORDER BY j.scope_key, e.processed_at DESC, e.id\n        )\n SELECT c.id,\n    c.extraction_id,\n    c.item_index,\n    c.kind,\n    c.payload,\n    c.validation_status,\n    c.validation_reasons,\n    c.canonical_key,\n    c.evidence_source_ids,\n    c.evidence_fact_ids,\n    c.confidence,\n    c.model,\n    c.prompt_version,\n    c.processed_at,\n    c.input_hash\n   FROM task_candidates c\n     JOIN latest l ON l.id = c.extraction_id;"
+    },
+    {
+      "relname": "intelligence_task_brief",
+      "definition": " SELECT t.id,\n    COALESCE(a.title, t.title) AS title,\n    t.owner,\n        CASE\n            WHEN a.id IS NOT NULL THEN\n            CASE\n                WHEN a.submission_status = ANY (ARRAY['Submitted for grading'::text, 'Graded'::text]) THEN 'completed'::text\n                WHEN a.submission_status IS NULL THEN 'candidate'::text\n                ELSE 'active'::text\n            END\n            ELSE t.status\n        END AS status,\n        CASE\n            WHEN a.id IS NOT NULL THEN a.due_at\n            ELSE t.due_at\n        END AS due_at,\n    a.due_at AS official_due_at,\n    a.submission_status,\n    i.inferred_due_at,\n    t.source_kind,\n    i.canonical_key,\n    i.owner_kind,\n    i.urgency,\n    i.importance,\n    i.reply_needed,\n    i.waiting_on,\n    i.evidence_source_ids,\n    i.evidence_fact_ids,\n    i.confidence,\n    i.model,\n    i.prompt_version,\n    i.processed_at,\n    i.input_hash,\n    i.candidate_id,\n    i.assignment_id\n   FROM tasks t\n     JOIN task_intelligence i ON i.task_id = t.id\n     LEFT JOIN assignments a ON a.id = i.assignment_id;"
+    }
+  ],
+  "functions": [
+    {
+      "proname": "personal_feedback_reject_mutation",
+      "arguments": "",
+      "definition": "CREATE OR REPLACE FUNCTION public.personal_feedback_reject_mutation()\n RETURNS trigger\n LANGUAGE plpgsql\nAS $function$\nBEGIN\n RAISE EXCEPTION 'Feedback events are immutable';\nEND $function$\n"
+    },
+    {
+      "proname": "ra_reject_document_mutation",
+      "arguments": "",
+      "definition": "CREATE OR REPLACE FUNCTION public.ra_reject_document_mutation()\n RETURNS trigger\n LANGUAGE plpgsql\nAS $function$\nBEGIN\n RAISE EXCEPTION 'RA documents are immutable';\nEND $function$\n"
+    }
+  ],
+  "grants": [
+    {
+      "table_name": "announcements",
+      "grantee": "assisthub_query",
+      "privilege_type": "SELECT"
+    },
+    {
+      "table_name": "assignments",
+      "grantee": "assisthub_query",
+      "privilege_type": "SELECT"
+    },
+    {
+      "table_name": "change_events",
+      "grantee": "assisthub_query",
+      "privilege_type": "SELECT"
+    },
+    {
+      "table_name": "courses",
+      "grantee": "assisthub_query",
+      "privilege_type": "SELECT"
+    },
+    {
+      "table_name": "daily_snapshots",
+      "grantee": "assisthub_query",
+      "privilege_type": "SELECT"
+    },
+    {
+      "table_name": "feedback_events",
+      "grantee": "assisthub_query",
+      "privilege_type": "SELECT"
+    },
+    {
+      "table_name": "personal_item_states",
+      "grantee": "assisthub_query",
+      "privilege_type": "SELECT"
+    },
+    {
+      "table_name": "ra_documents",
+      "grantee": "assisthub_query",
+      "privilege_type": "SELECT"
+    },
+    {
+      "table_name": "ra_fetch_runs",
+      "grantee": "assisthub_query",
+      "privilege_type": "SELECT"
+    },
+    {
+      "table_name": "ra_import_batches",
+      "grantee": "assisthub_query",
+      "privilege_type": "SELECT"
+    },
+    {
+      "table_name": "ra_opportunities",
+      "grantee": "assisthub_query",
+      "privilege_type": "SELECT"
+    },
+    {
+      "table_name": "ra_sources",
+      "grantee": "assisthub_query",
+      "privilege_type": "SELECT"
+    },
+    {
+      "table_name": "sources",
+      "grantee": "assisthub_query",
+      "privilege_type": "SELECT"
+    },
+    {
+      "table_name": "sync_runs",
+      "grantee": "assisthub_query",
+      "privilege_type": "SELECT"
+    },
+    {
+      "table_name": "task_evidence",
+      "grantee": "assisthub_query",
+      "privilege_type": "SELECT"
+    },
+    {
+      "table_name": "tasks",
+      "grantee": "assisthub_query",
+      "privilege_type": "SELECT"
+    },
+    {
+      "table_name": "wa_chats",
+      "grantee": "assisthub_query",
+      "privilege_type": "SELECT"
+    },
+    {
+      "table_name": "wa_messages",
+      "grantee": "assisthub_query",
+      "privilege_type": "SELECT"
+    }
+  ],
+  "migration_tracking_relations": [
+    "intelligence_schema_migrations"
+  ]
+}
