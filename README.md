@@ -56,20 +56,38 @@ Units pinned to releases (as of the export):
 
 When restoring, you must recreate those env files yourself, referring to the `EnvironmentFile=` lines in each unit under `vps/systemd/`.
 
-## Model usage (cost)
+## Model usage: all switched to DeepSeek (2026-09-14)
 
-Current model call entry points:
+Every model call now runs on **DeepSeek `deepseek-flash`**. The mechanism is a translation layer in `bridge/`:
 
-- `vps/opt-assisthub/intelligence-eval/provider.py`: OpenAI Responses API
-  - PRIMARY `gpt-5.6-terra`, FALLBACK `gpt-5.6-sol`
-  - screening `gpt-5.6-luna`
-  - complex synthesis `gpt-6-astra`
-- `vps/opt-assisthub/app/assisthub_api.py`: optional `llm=true` summary on brief
-- Sign-in code recognition has been switched to DeepSeek `deepseek-flash` (see `attendance/`)
+- `bridge/ai_transport.py` replaces the file of the same name in each release. With `ASSISTHUB_AI_BACKEND=deepseek`, the OpenAI Responses requests that `ModelOpener` receives are handed to `deepseek_bridge.py`. Every caller stays exactly as it was:
+  - `provider.py`
+  - `response_transport.py`
+  - `budget_gateway.count_request`
+  - `app/assisthub_api.py`
+- `gpt-5.6-terra/sol/luna`, `gpt-6-astra` in the code have become **role names** that are all executed by `deepseek-flash`. For traceability, `response_id` in the ledger carries the `deepseek:` prefix.
+- Strict json_schema → `json_object` + the schema placed in the system prompt; callers still validate with jsonschema.
+- DeepSeek has no token-counting endpoint. The UTF-8 byte count of the request is used instead; that is never lower than the true token count, so budget reservations only over-reserve.
+- The budget still uses OpenAI's price table, so DeepSeek's real spend is overestimated (conservative).
+- When `max_output_tokens` < 4000, thinking is turned off; otherwise `reasoning_effort=low`.
 
-As of the export, the OpenAI organisation's balance was used up (`credit_balance_exhausted`), so the model-based background understanding was effectively not producing output.
-To move the secretary system to a cheaper model, the main change is the transport layer of `provider.py`: use Chat Completions + `json_object` and do schema validation locally.
-`attendance/extractor/attendance/vision.py` is a working reference for that approach.
+| Service | Original release | DeepSeek release | drop-in |
+|---|---|---|---|
+| `assisthub-shadow-worker@1/2` | `59b4a96bda207155` | `0a95405a1126209c` | `assisthub-shadow-worker@.service.d/zz-deepseek.conf` |
+| `assisthub-api` | `c768b34d3310f674` | `4f2c311262bf6151` | `assisthub-api.service.d/zz-deepseek.conf` |
+| attendance-extract | — | (attendance repo) | Uses DeepSeek directly, with two-read consensus |
+
+Services that make no model calls stay unchanged: shadow-discovery, strategy-discovery.
+
+**Rollback**: delete `zz-deepseek.conf` → `systemctl daemon-reload` → restart the corresponding services.
+
+**Tests**:
+
+```bash
+RELEASE_DIR=<release> venv/bin/python -m unittest test_bridge
+```
+
+These are 9 tests that run against the real caller code in production releases.
 
 ## Restoring / deploying
 
