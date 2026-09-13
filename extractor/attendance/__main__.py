@@ -41,10 +41,11 @@ def main(argv=None):
 
     with connect() as conn:
         if args.command == 'migrate':
-            conn.execute('SET search_path TO public')  # never inherit a pooled session's path
-            for migration in MIGRATIONS:  # every file is idempotent
-                conn.execute(migration.read_text())
-                print('migrated', migration.name)
+            with conn.transaction():  # all or nothing; SET LOCAL cannot leak through the pooler
+                conn.execute('SET LOCAL search_path TO public')
+                for migration in MIGRATIONS:  # every file is idempotent
+                    conn.execute(migration.read_text())
+                    print('migrated', migration.name)
         elif args.command == 'run':
             from .pipeline import run_once
             from .vision import make_vision_client
