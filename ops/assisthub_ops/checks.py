@@ -99,13 +99,28 @@ def check_attendance_watcher(health_json: Optional[dict], now: datetime) -> Heal
     if not block:
         return Health(cid, 'unknown', 'watcher_not_reporting', 'no attendance_watch block in Moodle health')
     status, last = block.get('status'), age_s(block.get('last_success'), now)
+    errors = [str(e)[:120] for e in (block.get('errors') or [])]
+    captured = block.get('discussions') or 0
     detail = {'status': status, 'last_success_age_s': last, 'targets': block.get('targets'),
-              'errors': [str(e)[:120] for e in (block.get('errors') or [])][:3]}
+              'discussions': captured, 'new_assets': block.get('new_assets'),
+              'error_sample': errors[:3], 'error_sample_truncated': len(errors) >= 5}
     if status == 'login_required':
         return Health(cid, 'failed', 'login_required', 'watcher paused: Moodle login expired', detail, user_action=True)
     if last is None or last > 8 * 60:
         return Health(cid, 'failed', 'watcher_stale', f'no successful watcher pass for {_mins(last)}', detail)
     if status == 'ok':
+        # The watcher reports 'ok' whenever a pass completes, including a pass in
+        # which every capture failed. attendance_capture.mjs increments
+        # stats.discussions only after a capture succeeds and pushes to
+        # stats.errors when one fails, so `discussions` is an exact success count.
+        # `errors` is truncated to five entries upstream, so its length means
+        # nothing -- but nothing succeeding is unambiguous.
+        if errors and not captured:
+            return Health(cid, 'failed', 'capture_failing',
+                          f'watcher running but no capture succeeded ({len(errors)}+ errors)', detail)
+        if errors:
+            return Health(cid, 'degraded', 'capture_errors',
+                          f'{captured} captured, {len(errors)}+ failed', detail)
         return Health(cid, 'healthy', 'scanning', f'last pass {_mins(last)} ago, {block.get("targets")} forums', detail)
     return Health(cid, 'degraded', str(status or 'unknown_status'), f'watcher status {status}', detail)
 
