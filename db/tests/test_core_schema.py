@@ -48,7 +48,7 @@ class CoreSchemaTests(unittest.TestCase):
 
     def setUp(self):
         self.conn.execute(f'SET search_path TO {self.schema}, public')
-        for t in ('task_evidence', 'wa_messages', 'wa_chats', 'announcements', 'assignments', 'courses', 'tasks', 'sources'):
+        for t in ('sync_runs', 'task_evidence', 'wa_messages', 'wa_chats', 'announcements', 'assignments', 'courses', 'tasks', 'sources'):
             self.conn.execute(f'TRUNCATE {t} CASCADE')
 
     # ---------------------------------------------------------------- helpers
@@ -348,6 +348,22 @@ class CoreSchemaTests(unittest.TestCase):
             self.conn.execute(
                 "INSERT INTO task_evidence(task_id,source_id,excerpt) VALUES(%s,%s,%s)",
                 (tid, sid, 'no fact reference'))
+
+    # ----------------------------------------------------------- sync_runs
+    def test_sync_run_lifecycle(self):
+        """moodle/collector.mjs:65 opens a run, :94 closes it. The Moodle full
+        sync refuses to write courses or assignments without this table."""
+        sid = self._source()
+        rid = self.conn.execute(
+            "INSERT INTO sync_runs(source_id,status) VALUES(%s,'running') RETURNING id",
+            (sid,)).fetchone()['id']
+        self.conn.execute(
+            "UPDATE sync_runs SET status='success',finished_at=now(),items_seen=%s WHERE id=%s",
+            (12, rid))
+        row = self.conn.execute('SELECT status, items_seen, finished_at FROM sync_runs WHERE id=%s',
+                                (rid,)).fetchone()
+        self.assertEqual((row['status'], row['items_seen']), ('success', 12))
+        self.assertIsNotNone(row['finished_at'])
 
     # ------------------------------------------------------------ referential integrity
     def test_orphan_rows_are_rejected(self):

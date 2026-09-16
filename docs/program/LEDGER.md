@@ -11,10 +11,10 @@
 
 | 项 | 值 |
 |---|---|
-| 生产系统 | **部分停机**，自 2026-09-16T07:52Z 起全部数据库读写失败 |
+| 生产系统 | **已恢复**，2026-09-16T10:56Z 起运行于 VPS 本地 PostgreSQL 16.15。停机 07:52Z–10:45Z |
 | 根因 | Neon 账号级计算配额耗尽（非 VPS 故障） |
-| 已执行的运维动作 | `assisthub-whatsapp` 容器于约 08:04Z 手动停止（用户批准），以防消息被 ack 后丢弃 |
-| 待用户操作 | Neon 计划决策已定（放弃）；Telegram token 轮换；Healthchecks ping 地址 |
+| 已执行的运维动作 | WhatsApp 容器停机保消息（08:04Z）→ 已恢复；B01-F01 权限修复；Neon 全面弃用 |
+| 待用户操作 | 轮换 Telegram bot token；**轮换 calendar/feedback token（本会话意外明文输出，见 OPS-F01）**；Healthchecks ping 地址 |
 
 ---
 
@@ -128,4 +128,19 @@ MIGRATION_RUNBOOK §1 禁令：「旧库不可读时用 LLM 重建」。
 - Healthchecks.io ping 地址未配置
 - Telegram bot token 建议经 @BotFather 轮换（token 曾出现于对话记录）
 - 旧 DeepSeek key 备份文件仍在 `/etc/runcaihub/secrets/attendance-deepseek.env.bak-20260914065026`
-- `assisthub-whatsapp` 容器处于手动停止状态
+- ~~`assisthub-whatsapp` 容器处于手动停止状态~~ 已恢复运行
+
+---
+
+## OPS-F01 — 本会话造成的凭据暴露（必须轮换）
+
+| 项 | 内容 |
+|---|---|
+| 时间 | 2026-09-16 约 10:40Z |
+| 原因 | env 切换脚本的展示环节只对 `postgresql://` 连接串做了脱敏，未覆盖其他变量 |
+| 暴露内容 | `ASSISTHUB_CALENDAR_TOKEN`、`ASSISTHUB_FEEDBACK_TOKEN` 明文进入对话记录 |
+| 暴露范围 | 对话记录；未进入 Git，未进入服务器日志 |
+| 影响 | 这两个 token 保护日历订阅与反馈端点 |
+| 处置 | **待轮换**。数据库口令未受影响（全部新生成且从未输出） |
+
+这是操作失误，不是设计缺陷；记录在此以免被遗忘。

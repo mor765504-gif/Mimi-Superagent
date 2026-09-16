@@ -1,10 +1,11 @@
 -- 000_core.sql — RECONSTRUCTED SCHEMA. NOT A RECOVERED SCHEMA.
 --
 -- ============================ READ THIS FIRST ============================
--- These eight tables were created by hand directly against Neon and never had
+-- These nine tables were created by hand directly against Neon and never had
 -- a migration file. Seven were found by inventorying consumer code; task_evidence
--- surfaced only when migration 008 failed with undefined_table, which is itself
--- evidence that code inventory alone is not a complete discovery method. On 2026-09-16 the Neon account exceeded its compute quota,
+-- surfaced only when migration 008 failed with undefined_table, and sync_runs only
+-- when the Moodle full sync failed at runtime after that. Code inventory alone is
+-- not a complete discovery method; running the system is. On 2026-09-16 the Neon account exceeded its compute quota,
 -- the source became unreadable, and a filesystem-wide search found no dump,
 -- export, or backup of any kind (see docs/architecture/DATA_BASELINE.json).
 --
@@ -237,6 +238,31 @@ CREATE TABLE IF NOT EXISTS task_evidence (
   + (announcement_id IS NOT NULL)::int = 1)   -- PROVEN by the constant map in worker.py:312
 );
 CREATE INDEX IF NOT EXISTS task_evidence_task_idx ON task_evidence (task_id);
+
+-- --------------------------------------------------------------- sync_runs
+-- Derived from:
+--   moodle/collector.mjs:65   INSERT INTO sync_runs(source_id,status)
+--                             VALUES($1,'running') RETURNING id
+--   moodle/collector.mjs:94   UPDATE sync_runs SET status='success',
+--                             finished_at=now(),items_seen=$2 WHERE id=$1
+--
+-- Found only by running the system: the Moodle full sync failed at runtime with
+-- relation "sync_runs" does not exist, after both the code inventory and the
+-- migration run had already completed. Recorded here because it is the second
+-- table (after task_evidence) that static inspection missed.
+--
+-- There is no failure branch: collector.mjs rolls the whole transaction back on
+-- error, so a failed run leaves no row at all. No 'failed' status value and no
+-- error column are invented here.
+CREATE TABLE IF NOT EXISTS sync_runs (
+  id           uuid PRIMARY KEY DEFAULT gen_random_uuid(),   -- INFERRED uuid
+  source_id    uuid NOT NULL REFERENCES sources(id) ON DELETE CASCADE,  -- PROVEN uuid
+  status       text NOT NULL,                                -- PROVEN values: 'running', 'success'
+  items_seen   integer,                                      -- PROVEN: set to courses.length + assignments.length
+  started_at   timestamptz NOT NULL DEFAULT now(),           -- INFERRED
+  finished_at  timestamptz                                   -- PROVEN: set to now() on success
+);
+CREATE INDEX IF NOT EXISTS sync_runs_source_started_idx ON sync_runs (source_id, started_at DESC);
 
 -- ------------------------------------------------------------------ indexes
 -- Supporting the ORDER BY clauses the consumers actually issue.
