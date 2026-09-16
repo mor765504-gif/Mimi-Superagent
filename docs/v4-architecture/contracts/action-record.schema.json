@@ -1,0 +1,199 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:assisthub:v4:action-record",
+  "title": "AssistHub v4 action-record",
+  "description": "目标接口形状；业务权限、跨记录引用与执行语义另由程序验证。",
+  "type": "object",
+  "properties": {
+    "schema_version": {
+      "const": "4.0"
+    },
+    "action_id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 180
+    },
+    "revision": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "actor_id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 180
+    },
+    "action_type": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 180
+    },
+    "target_ref": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 180
+    },
+    "risk_class": {
+      "enum": [
+        "P0",
+        "P1",
+        "P2",
+        "P3"
+      ]
+    },
+    "payload_digest": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+    },
+    "status": {
+      "enum": [
+        "draft",
+        "awaiting_approval",
+        "queued",
+        "claimed",
+        "applied_unverified",
+        "verified",
+        "retry_wait",
+        "auth_required",
+        "unknown_effect",
+        "conflict",
+        "failed",
+        "cancelled"
+      ]
+    },
+    "permission_refs": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 180
+      },
+      "uniqueItems": true,
+      "maxItems": 100
+    },
+    "approval_ref": {
+      "anyOf": [
+        {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 180
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "idempotency_key": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 180
+    },
+    "valid_until": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "lease_token": {
+      "anyOf": [
+        {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 180
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "lease_expires_at": {
+      "anyOf": [
+        {
+          "type": "string",
+          "format": "date-time"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "external_id": {
+      "anyOf": [
+        {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 180
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "receipt_refs": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 180
+      },
+      "uniqueItems": true,
+      "maxItems": 100
+    }
+  },
+  "required": [
+    "schema_version",
+    "action_id",
+    "revision",
+    "actor_id",
+    "action_type",
+    "target_ref",
+    "risk_class",
+    "payload_digest",
+    "status",
+    "permission_refs",
+    "approval_ref",
+    "idempotency_key",
+    "valid_until",
+    "lease_token",
+    "lease_expires_at",
+    "external_id",
+    "receipt_refs"
+  ],
+  "additionalProperties": false,
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "status": {
+            "const": "verified"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "receipt_refs": {
+            "minItems": 1
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "status": {
+            "const": "claimed"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "lease_token": {
+            "type": "string",
+            "minLength": 1
+          },
+          "lease_expires_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      }
+    }
+  ]
+}

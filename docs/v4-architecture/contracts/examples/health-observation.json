@@ -1,0 +1,19 @@
+{
+  "schema_version": "4.0",
+  "component_id": "example-only-collector",
+  "observed_at": "2026-09-16T08:00:00Z",
+  "valid_until": "2026-09-16T08:03:00Z",
+  "health": "unknown",
+  "reason_code": "sample_unobserved",
+  "summary": "契约样例，不代表真实运行状态",
+  "checks": [
+    {
+      "check_id": "socket_connected",
+      "result": "unknown",
+      "value": null,
+      "unit": null
+    }
+  ],
+  "evidence_refs": [],
+  "probe_version": "fixture-4.0"
+}

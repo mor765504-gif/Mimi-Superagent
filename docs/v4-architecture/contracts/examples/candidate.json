@@ -1,0 +1,22 @@
+{
+  "schema_version": "4.0",
+  "candidate_id": "candidate-example-1",
+  "source_event_id": "wa-example-message-1",
+  "source_version": "source-revision-1",
+  "target_type": "Deadline",
+  "proposed_fields": {
+    "kind": "internal",
+    "precision": "date",
+    "due_date": "2026-10-02",
+    "participation": "proposed"
+  },
+  "assertion_kind": "source_reported",
+  "evidence_refs": [
+    "evidence-example-1"
+  ],
+  "confidence": null,
+  "extraction_run_id": "run-example-1",
+  "status": "pending_validation",
+  "created_at": "2026-09-16T08:00:00Z",
+  "model_binding_ref": "binding-to-be-probed"
+}

@@ -1,0 +1,21 @@
+flowchart TB
+    REQ["原112条需求；AH-037退役"] --> PC["Product Capabilities"]
+    PC --> EC["Engineering Capabilities"]
+    EC --> RC["Runtime Components"]
+    RC --> OBS["探针：health / reason / valid_until / evidence"]
+    OBS --> CALC["Health Engine"]
+    EDGE["依赖边 CORE / IMPORTANT / OPTIONAL；all / any / quorum"] --> CALC
+    DESIRED["lifecycle / actual deployment / desired activation"] --> CALC
+    OV["有理由/主体/到期的维护或策略override"] --> CALC
+    CALC --> STATE["四灯 + 覆盖 + 检查时间 + 数据更新时间"]
+    STATE --> MAP["Hermes首页系统地图"]
+    PC --> MAP
+    EC --> MAP
+    STATE --> INC["Incident / 影响范围 / 去重"]
+    INC --> DIAG["程序先查；必要时有界Hermes复核"]
+    DIAG --> HYP["假设 / 证据 / 下一检查 / Runbook提案"]
+    HYP --> PERM["独立服务端授权"]
+    PERM --> EXEC["限定动作执行"]
+    EXEC --> OBS
+    DIAG -. "无权限直接改绿灯" .-> BLOCK["拒绝：模型不能自我批准或冒充探针"]
+    LEDGER["Program：工作包 / Release / 验收证据 / 下一就绪"] --> MAP

@@ -1,0 +1,160 @@
+{
+  "format_version": "1.0",
+  "kind": "data_baseline",
+  "work_package": "B03",
+  "acceptance_case_id": "AT-B03",
+  "status": "delivered_with_blocker",
+  "observed_at_utc": "2026-09-16T10:14:13Z",
+  "observation_method": "live SSH probe against production VPS; connection attempts executed as user 'assisthub' via systemd-run with EnvironmentFile, so no credential was read or printed",
+  "inherited_values_used": false,
+  "inherited_values_note": "No count, size, or version figure in this file is carried over from earlier sessions or documents. Every field is either measured in this pass or explicitly unknown.",
+
+  "headline": "SOURCE DATABASE UNREADABLE. Neon account-level compute quota exhausted; all three projects refuse connections. No dump, export, or backup of the source exists anywhere on the host. This is a full data recovery blocker under MIGRATION_RUNBOOK section 8.",
+
+  "source_database": {
+    "provider": "Neon",
+    "reachable": false,
+    "tcp_reachable": true,
+    "tcp_evidence": "ep-lively-river-b3hgemwe-pooler.c-4.ap-southeast-1.aws.neon.tech:5432 accepts TCP; the endpoint is alive but the compute is suspended, so failure occurs at the PostgreSQL protocol layer, not the network layer",
+    "failure_mode": "authentication/startup rejected with a quota error",
+    "error_text": "ERROR: Your account or project has exceeded the compute time quota. Upgrade your plan to increase limits.",
+    "scope": "account_level",
+    "scope_evidence": "All three distinct Neon projects return the identical error: ep-lively-river-b3hgemwe, ep-autumn-snow-b3a13b9g, ep-shy-union-b34upo4m",
+    "first_failure_utc": "2026-09-16T07:52:02Z",
+    "last_known_success_utc": "2026-09-16T07:45:33Z",
+    "first_failure_evidence": "journalctl -u assisthub-ops-probe.service; last successful cycle logged observed=11 at 07:45:33Z, first 'database unreachable' at 07:52:02Z",
+
+    "version": "unknown",
+    "extensions": "unknown",
+    "schemas": "unknown",
+    "roles_actual": "unknown",
+    "rls_policies": "unknown",
+    "functions": "unknown",
+    "views_actual": "unknown",
+    "sequences": "unknown",
+    "large_objects": "unknown",
+    "table_row_counts": "unknown",
+    "database_size_bytes": "unknown",
+    "growth_rate": "unknown",
+    "unknown_reason": "requires a readable source database; must not be filled from chat history or prior documents"
+  },
+
+  "connection_probe_results": [
+    {"env_file": "neon-app.env", "role": "runcaihub_app", "connected": false, "error_type": "OperationalError", "quota_error": true},
+    {"env_file": "neon-prod.env", "role": "neondb_owner", "connected": false, "error_type": "OperationalError", "quota_error": true},
+    {"env_file": "intelligence-production.env", "role": "assisthub_intelligence (from config)", "connected": false, "error_type": "OperationalError", "quota_error": true},
+    {"env_file": "intelligence-eval-admin.env", "role": "neondb_owner", "connected": false, "error_type": "OperationalError", "quota_error": true},
+    {"env_file": "neon.env", "role": "neondb_owner", "connected": false, "error_type": "OperationalError", "quota_error": true},
+    {"env_file": "assisthub-query.env", "role": "assisthub_query (from config)", "connected": false, "error_type": "not_tested", "quota_error": false, "note": "INCONCLUSIVE, NOT A SUCCESS: the probe reads DATABASE_URL but this file defines QUERY_DATABASE_URL, so no connection was attempted. Must be re-probed with the correct variable name."}
+  ],
+
+  "export_window": {
+    "available": false,
+    "reason": "Source cannot be read at all; pg_dump against it is impossible while the compute is suspended",
+    "reopen_conditions": [
+      "User upgrades the Neon plan (unblocks compute immediately; per Neon pricing the Launch tier is pay-as-you-go at USD 0.106 per CU-hour with no stated monthly minimum, but the checkout page must be verified by the user before purchase)",
+      "Neon billing period resets (exact date is visible only in the Neon console Billing page; not determinable from the VPS)"
+    ],
+    "user_decision_on_record": "User decided on 2026-09-16 to abandon the Neon data entirely, stating the historical data has little value and the prior architecture was disorganized. This constitutes an explicitly accepted total coverage gap under MIGRATION_RUNBOOK section 8, which permits an accepted and documented gap as an alternative to proving all source data exists.",
+    "decision_still_reversible_until": "the moment the new local database begins accepting business writes"
+  },
+
+  "local_backups": {
+    "database_dumps_found": 0,
+    "search_scope": "full single-filesystem search for *.dump, *.sql.gz, *pgdump*, and *.sql under any path containing 'backup', excluding release directories",
+    "backup_directory_exists": false,
+    "backup_directory_path_checked": "/var/backups/assisthub",
+    "restic_installed": false,
+    "backup_cron_or_timer": "none",
+    "last_backup_date": "never",
+    "assessment": "No database backup of any kind has ever existed. This is why the outage escalated from a service interruption to an unrecoverable data loss."
+  },
+
+  "schema_recoverability": {
+    "summary": "PARTIAL. Migration files on disk cover the later subsystems. The six oldest and most load-bearing tables have no DDL anywhere.",
+    "migration_files_present_on_disk": [
+      "001_ops_health.sql", "002_intelligence.sql", "003_compute_policy.sql", "004_model_roles.sql",
+      "005_shadow_results.sql", "006_shadow_queue.sql", "007_shadow_terminal.sql",
+      "008_production_runtime_roles.sql", "009_ra_registry.sql", "010_ra_documents.sql",
+      "011_personal_feedback.sql", "012_attendance_codes.sql", "013_my_attendance_codes.sql"
+    ],
+    "migration_files_note": "Spread across five repositories that share one database. 003_compute_policy.sql sits at a release root rather than inside a migrations directory. Files 009 and 010 exist in two repositories and must be diffed before consolidation.",
+    "tables_with_no_ddl_anywhere": ["sources", "courses", "tasks", "assignments", "wa_chats", "wa_messages"],
+    "tables_with_no_ddl_evidence": "Exhaustive grep for 'CREATE TABLE [IF NOT EXISTS] <name>' across every .sql file under /opt/assisthub returned zero matches for each of these six; no schema dump exists on disk",
+    "consumer_count": "These six tables are referenced by at least 15 distinct source files across four subsystems (secretary API, Moodle collector, WhatsApp collector, intelligence production)",
+    "seed_data_recoverable": {
+      "teaching_weeks": "yes, seeded by INSERT inside 012_attendance_codes.sql",
+      "student_class_map": "yes, seeded by INSERT inside 012_attendance_codes.sql",
+      "ra_sources": "yes, re-importable from /opt/assisthub/ra-registry-import/baseline-<hash>.json via ra_import.py; note AH-037 is retired per DECISIONS D16, so re-import may be unnecessary",
+      "moodle_courses_and_wa_chats": "self-healing; discovered and written by the collectors at runtime",
+      "api_tokens": "not in the database; stored in environment files"
+    },
+    "runbook_tension": {
+      "prohibition": "MIGRATION_RUNBOOK section 1 prohibits using an LLM to reconstruct when the old database is unreadable.",
+      "assessment": "Reconstructing these six tables' DDL from the SQL statements in the consuming source code is a distinct activity from reconstructing production facts from chat summaries, which CODEX_START separately prohibits. The source code is checked-in, versioned evidence. Nevertheless this remains a reconstruction and must not be presented as a recovered schema.",
+      "status": "UNRESOLVED - requires an explicit ADR and user ratification before any DDL is written. Not resolved by this work package."
+    }
+  },
+
+  "queue_watermarks": {
+    "ai_shadow_queue": "unknown",
+    "attendance_assets_backlog": "unknown",
+    "reason": "requires source database read",
+    "must_not_reuse": "Counts observed before 2026-09-16T07:52Z are stale and must not be carried into any migration verification."
+  },
+
+  "non_database_evidence_still_available": {
+    "moodle_health_json": {"path": "/var/lib/assisthub/moodle/health.json", "mtime_utc": "2026-09-16T10:13:25Z", "bytes": 944, "note": "watcher still running and reporting; every capture write is failing"},
+    "whatsapp_health_json": {"path": "/var/lib/assisthub/whatsapp/health.json", "mtime_utc": "2026-09-16T08:04:37Z", "bytes": 71, "note": "frozen at container stop time"},
+    "attendance_debug_captures": {"path": "/var/lib/assisthub/moodle/attendance-debug", "file_count": 8, "newest": "forum-MGM3782.json", "note": "on-disk capture artifacts; NOT verified to contain un-ingested attendance codes, and not treated as a data source"}
+  },
+
+  "data_loss_assessment": {
+    "whatsapp_messages": {
+      "risk": "permanent loss while the database is down",
+      "mechanism": "collector.mjs storeMessage catches the write failure, rolls back, marks health degraded, and discards the message; there is no local spool",
+      "mitigation_taken": "Container assisthub-whatsapp was stopped at approximately 2026-09-16T08:04Z with user approval, so WhatsApp servers retain undelivered messages for redelivery on reconnect instead of the collector acknowledging and dropping them",
+      "observed_losses": "none confirmed; no database_write_failed entries appeared in the container log between 07:52Z and the stop",
+      "permanent_fix": "WP D02 persistent ingest spool with ack-after-durable-write"
+    },
+    "moodle_attendance_codes": {
+      "risk": "low",
+      "mechanism": "the 90s watcher re-discovers targets every pass and re-attempts capture; forum posts persist on Moodle, so captures resume once writes succeed",
+      "observed": "watcher status reports ok with all five targets erroring on write since 07:52Z"
+    }
+  },
+
+  "monitoring_defect_found": {
+    "id": "B03-F01",
+    "location": "ops/assisthub_ops/checks.py:108",
+    "description": "check_attendance_watcher returns healthy whenever status == 'ok', without inspecting block['errors']. During this outage all five capture targets failed to write and the errors array was full, yet the component was reported healthy.",
+    "impact": "Even if the database check had not independently failed, the attendance watcher would not have alerted.",
+    "status": "found, not fixed; this work package is read-only"
+  },
+
+  "blockers": [
+    {
+      "id": "B03-BLOCK-01",
+      "severity": "critical",
+      "title": "Data recovery blocker: source unreadable, no verifiable backup",
+      "detail": "The source database cannot be read and no dump or backup exists. Under MIGRATION_RUNBOOK section 8 the migration cannot claim all committed source data is provably present.",
+      "resolution_path": "The user has explicitly accepted a total coverage gap (see export_window.user_decision_on_record). That satisfies the alternative branch of section 8, but the acceptance must be ratified in writing as an ADR before cutover, and the migration must never be reported as lossless.",
+      "owner": "user decision, already given verbally; needs ADR"
+    },
+    {
+      "id": "B03-BLOCK-02",
+      "severity": "high",
+      "title": "Six core tables have no recoverable DDL",
+      "detail": "sources, courses, tasks, assignments, wa_chats, wa_messages cannot be recreated from any checked-in artifact.",
+      "resolution_path": "Reconstruct from consumer source code, subject to the unresolved runbook tension recorded above; requires ADR.",
+      "owner": "unassigned"
+    }
+  ],
+
+  "evidence": {
+    "test_command_and_result": "bash /tmp/b03.sh executed on production VPS at 2026-09-16T10:14:13Z; six connection probes, one TCP probe, one filesystem-wide export search, migration file inventory, health artifact inspection",
+    "source_or_runtime_reference": "production VPS 23.27.96.23; journalctl unit assisthub-ops-probe.service; /opt/assisthub; /var/lib/assisthub; /etc/runcaihub/secrets (metadata only)",
+    "scope_and_limitations": "No database internals could be observed. No credential was read or printed. No write of any kind was performed. The assisthub-query.env probe was inconclusive due to a variable-name mismatch and is recorded as not_tested rather than as a failure or a success.",
+    "review_verdict": "not_independently_reviewed"
+  }
+}

@@ -1,0 +1,12 @@
+{
+  "schema_version": "4.0",
+  "request_id": "sample-command-001",
+  "idempotency_key": "sample-message-42-task-7",
+  "command": "task.complete",
+  "target_id": "task-example-7",
+  "expected_revision": 3,
+  "payload": {
+    "completion_note": "示例：用户声明已完成",
+    "evidence_refs": []
+  }
+}

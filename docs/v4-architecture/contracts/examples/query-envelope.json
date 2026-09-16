@@ -1,0 +1,36 @@
+{
+  "schema_version": "4.0",
+  "request_id": "sample-read-001",
+  "status": "partial",
+  "as_of": "2026-09-16T08:00:00Z",
+  "revision": "school:42",
+  "data": {
+    "tasks": []
+  },
+  "coverage": {
+    "complete": false,
+    "scope": "school",
+    "gaps": [
+      "pending_semantic_processing"
+    ]
+  },
+  "source_freshness": [
+    {
+      "source_id": "moodle-example",
+      "last_success_at": "2026-09-16T07:58:00Z",
+      "data_as_of": "2026-09-16T07:58:00Z",
+      "valid_until": "2026-09-16T08:33:00Z",
+      "state": "current"
+    }
+  ],
+  "pending_processing": 1,
+  "evidence_refs": [],
+  "next_cursor": null,
+  "errors": [
+    {
+      "code": "PROCESSING_PENDING",
+      "retryable": false,
+      "message": "示例：尚有候选未处理"
+    }
+  ]
+}

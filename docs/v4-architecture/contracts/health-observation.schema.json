@@ -1,0 +1,117 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:assisthub:v4:health-observation",
+  "title": "AssistHub v4 health-observation",
+  "description": "目标接口形状；业务权限、跨记录引用与执行语义另由程序验证。",
+  "type": "object",
+  "properties": {
+    "schema_version": {
+      "const": "4.0"
+    },
+    "component_id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 180
+    },
+    "observed_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "valid_until": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "health": {
+      "enum": [
+        "healthy",
+        "degraded",
+        "failed",
+        "unknown"
+      ]
+    },
+    "reason_code": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_]+$"
+    },
+    "summary": {
+      "type": "string",
+      "maxLength": 1000
+    },
+    "checks": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "check_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 180
+          },
+          "result": {
+            "enum": [
+              "pass",
+              "fail",
+              "unknown",
+              "not_applicable"
+            ]
+          },
+          "value": {
+            "type": [
+              "string",
+              "number",
+              "boolean",
+              "null"
+            ]
+          },
+          "unit": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 100
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "check_id",
+          "result",
+          "value",
+          "unit"
+        ],
+        "additionalProperties": false
+      },
+      "minItems": 1
+    },
+    "evidence_refs": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 180
+      },
+      "uniqueItems": true,
+      "maxItems": 100
+    },
+    "probe_version": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 180
+    }
+  },
+  "required": [
+    "schema_version",
+    "component_id",
+    "observed_at",
+    "valid_until",
+    "health",
+    "reason_code",
+    "summary",
+    "checks",
+    "evidence_refs",
+    "probe_version"
+  ],
+  "additionalProperties": false
+}

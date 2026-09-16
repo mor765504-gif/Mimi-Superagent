@@ -1,0 +1,46 @@
+flowchart TB
+    USER["用户"] --> CHAT["ChatGPT 主入口"]
+    USER --> DASH["Hermes 系统地图：功能 / 工程"]
+    CHAT --> GATE["AssistHub 命名工具与认证"]
+    GATE --> READ["只读 API：scope / revision / freshness"]
+    GATE --> CMD["命令：目标 / 版本 / 幂等 / 权限"]
+    subgraph CORE["模块化应用核心；不按框逐一部署"]
+        ID["Identity"]
+        EVID["Source / Evidence"]
+        CAND["Candidate / Validation"]
+        WORK["Fact / Case / Task / Waiting / Commitment"]
+        TIME["Event / Deadline / Schedule Planner"]
+        POLICY["P0-P3 / Approval / Standing Permission"]
+        VIEWS["Current State / Brief / Search"]
+        OUT["事务 Outbox / 持久 Jobs"]
+    end
+    SRC["已授权 WA / Moodle / Gmail / Drive / Zotero / 文件"] --> ING["Read Adapters + 持久断线缓冲"]
+    ING --> EVID --> CAND
+    ID --> CAND
+    DS["真实绑定的 DeepSeek；按需语义/复核"] --> CAND
+    CAND --> WORK --> TIME
+    CMD --> POLICY --> WORK
+    WORK --> VIEWS
+    TIME --> VIEWS --> READ
+    TIME --> OUT
+    POLICY --> OUT
+    CORE <--> PG[("自建 PostgreSQL：状态 / 修订 / 审计")]
+    EVID --> ASSET["受保护必要快照；大文件外置"]
+    OUT --> EXEC["受控 Action Worker；claim / lease / 回执"]
+    EXEC --> GC["Google 专用日历"]
+    GC --> BACK["稳定 ID / etag / 回读 / drift"] --> PG
+    GC --> APPLE["Apple 只读订阅；终端验收独立"]
+    EXEC --> EXTERNAL["经授权外部动作"]
+    EXTERNAL --> RECEIPT["Readback / unknown_effect"] --> PG
+    subgraph OPS["程序监控与工程账本"]
+        PROBE["独立健康探针"] --> HEALTH["Health Engine / 依赖聚合"]
+        HEALTH --> INCIDENT["持久 Incident + 通知"]
+        REG["原112需求 / 三级能力 / 发布验收"] --> HEALTH
+    end
+    PG <--> OPS
+    OPS --> DASH
+    INCIDENT --> RUNNER["有界 Hermes Ops Job"]
+    RUNNER --> TOOLS["限定 MCP / Runbook；无 root / SQL"]
+    TOOLS --> POLICY
+    SENTINEL["离机 Watchdog + 独立通知"] -. "探测主机/巡检失联" .-> PROBE
+    PG --> BACKUP["加密异地备份 / 实际恢复演练"]

@@ -1,0 +1,21 @@
+flowchart TB
+    SOURCE["用户 / 权威来源 / 消息版本"] --> CAPTURE["证据登记和去重"]
+    CAPTURE --> CHECK["身份 / 时间精度 / 证据 / 字段权威检查"]
+    CHECK --> UNC["歧义或未确认：保留 candidate"]
+    CHECK --> OBJ["Task / Deadline / Event / Tentative Hold"]
+    OBJ --> SNAP["输入快照 + 策略版本"]
+    SNAP --> PLAN["确定性排程；硬约束优先"]
+    PLAN --> PARTIAL["排不下：保留未排工作和差额"]
+    PLAN --> VALID["独立约束 Validator"]
+    VALID --> CAS["compare-and-swap：输入revision仍有效"]
+    CAS --> COMMIT["Plan 修订 + Outbox 同事务"]
+    COMMIT --> CLAIM["短事务claim；事务外调用"]
+    CLAIM --> AUTH["执行前再核授权 / 取消 / expiry"]
+    AUTH --> GOOGLE["专用Google日历；P1无外部attendees"]
+    GOOGLE --> VERIFY["ID + etag + readback"]
+    VERIFY --> SYNC["记录已验证revision"]
+    VERIFY --> DRIFT["外改/未知副作用：不盲重试"]
+    SYNC --> APPLE["Apple私有订阅；独立观察设备展示"]
+    SYNC --> READ["get_schedule / get_brief"]
+    FEEDBACK["用户完成/进度/改期/不可用反馈"] --> OBJ
+    EXPIRY["占位过期，未接受也未拒绝"] --> RELEASE["释放hold；保留待回复；不外发"] --> OBJ
