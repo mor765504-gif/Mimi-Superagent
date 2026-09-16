@@ -15,7 +15,8 @@ systemd timers / workers (Python, /opt/assisthub/intelligence-production/release
   ├─ assisthub-shadow-discovery.timer     every minute: discover new sources (no model calls)
   ├─ assisthub-shadow-worker@1/2          background understanding (model: gpt-5.6-luna/terra/sol)
   ├─ assisthub-strategy-discovery.timer   daily strategy input
-  └─ assisthub-attendance-extract.timer   every 5 min: sign-in code image recognition (DeepSeek, two-read consensus)
+  ├─ assisthub-attendance-extract.timer   every 1 min: sign-in code image recognition (DeepSeek, two-read consensus)
+  └─ assisthub-ops-probe.timer            every 1 min: health + incidents → Neon ops_*, Telegram alerts (no model calls)
                                                                │
 assisthub-api.service (127.0.0.1:8787, fronted by Caddy)       ▼
   /v1/secretary/brief · /v1/attendance · /v1/calendar/* · /v1/feedback · /openapi.json
@@ -39,6 +40,7 @@ assisthub-api.service (127.0.0.1:8787, fronted by Caddy)       ▼
 | `docs/baseline/` | Baseline, repository mapping, master construction blueprint v3.1, reconciliation ledger |
 | `docs/superpowers/` | Design specs / plans |
 | `attendance/` | Sign-in code sub-pipeline (git submodule → `assisthub-attendance`) |
+| `ops/` | Deterministic ops probe: health, incidents, Telegram alerts, Healthchecks heartbeat (no model calls) |
 
 Units pinned to releases (as of the export):
 
