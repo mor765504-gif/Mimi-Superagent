@@ -1,5 +1,18 @@
 # AssistHub 数据库迁至 VPS 本地 Postgres — 设计
 
+> **状态：已被 v4.0 基准包收编，部分内容已过时（2026-09-16 当日）。**
+>
+> 本 spec 写于用户提供 `AssistHub_RuncaiHub_Architecture_v4.0` 基准包**之前**。方向（自建 PostgreSQL）与基准包 D07 一致并已实施完成，但以下内容以新文件为准：
+>
+> | 本文档的内容 | 现行依据 |
+> |---|---|
+> | §5.3 由代码反推核心表 DDL | `docs/program/ADR-001-core-table-reconstruction.md`（裁定其与 MIGRATION_RUNBOOK §1 禁令的边界，并绑定六条强制约束） |
+> | §1 事故分析、§4 部署形态 | `docs/architecture/DATA_BASELINE.json`、`REPO_MAP.md`（实测数据，本文档的数字未复核） |
+> | §5「六张核心表」 | 实际为**九张**：`task_evidence` 由迁移 008 失败暴露，`sync_runs` 由运行时失败暴露 |
+> | §10 实施顺序 | 已按 v4 `MIGRATION_RUNBOOK` 执行完毕 |
+>
+> 实施成果见 [assisthub#2](https://github.com/mor765504-gif/assisthub/pull/2)。本文档保留作为设计讨论记录，ADR-001 引用其 commit `8a8430c`。
+
 日期：2026-09-16
 状态：已批准，待实施计划
 分支：`feat/local-postgres`（基于未合并的 `feat/ops-probe`）
