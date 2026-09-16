@@ -37,7 +37,7 @@
 
 | 编号 | 严重度 | 内容 |
 |---|---|---|
-| B01-F01 | 🔴 高 | `/var/lib/assisthub/whatsapp/auth` 权限 `drwxr-xr-x`，WhatsApp 会话凭据本机任意用户可读。上级目录 700 构成遮挡，但属巧合而非设计 |
+| B01-F01 | 🔴 高 | ~~`/var/lib/assisthub/whatsapp/auth` 权限 `drwxr-xr-x`，WhatsApp 会话凭据本机任意用户可读~~ **已于 2026-09-16T10:2xZ 修复**：目录 700，323 个文件 600，属主 uid 1000 不变。容器可访问性待重启时验证 |
 | B01-F02 | 低 | `neon.env`、`intelligence-eval-admin.env` 无任何消费方，清理候选 |
 | B01-F03 | 中 | 两个仓库的**生产代码均运行在未合并分支**（assisthub#1、assisthub-attendance#1） |
 | B01-F04 | 🔴 高 | 不存在任何数据库备份 |
@@ -75,7 +75,7 @@ MIGRATION_RUNBOOK §1 禁令：「旧库不可读时用 LLM 重建」。
 - 支持继续的理由：反推依据是**签入版本控制的源代码**，与「由聊天摘要重建生产事实」（CODEX_START 另行禁止）性质不同
 - 反对的理由：结果仍是重建产物，不得以「已恢复的 schema」名义呈现
 
-**状态：UNRESOLVED。在 ADR 落定前不得动手写 DDL。**
+**状态：已解决 —— 见 [ADR-001](../program/ADR-001-core-table-reconstruction.md)。** 用户批准由源代码反推，并书面接受 100% coverage gap。six-table DDL 可以开写，但受 ADR §4 六条强制约束。
 
 ### 发现
 
@@ -111,7 +111,8 @@ MIGRATION_RUNBOOK §1 禁令：「旧库不可读时用 LLM 重建」。
 
 依赖已满足且无阻塞的：
 
-- **ADR-001**：裁定 B03-BLOCK-01 与 B03-BLOCK-02（需用户确认，非工程裁量 —— 涉及数据丢失接受与不可逆生产影响）
+- ~~**ADR-001**~~ **已完成** — 用户批准，见 `docs/program/ADR-001-core-table-reconstruction.md`
+- **数据库切换工作包**：阻塞已解除，可开工
 - **B05** 既有测试与回归语料基线（依赖 B01，已满足）
 - **B06** 112 范围对账及 AH-037 退役登记（依赖 B01，已满足）
 - **O01** 离机 watchdog（依赖 B01，已满足；需用户提供外部账号配置）
