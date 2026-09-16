@@ -1,0 +1,3981 @@
+{
+  "format_version": "4.0",
+  "date": "2026-09-16",
+  "kind": "target_registry_not_live_deployment",
+  "original_requirement_count": 112,
+  "retained_requirement_count": 111,
+  "retired_requirement_ids": [
+    "AH-037"
+  ],
+  "domains": [
+    {
+      "id": "D01",
+      "name": "交互、查询与用户反馈",
+      "requirement_ids": [
+        1,
+        24,
+        77,
+        78
+      ],
+      "proposed_component_roles": [
+        "query_api",
+        "feedback_service"
+      ],
+      "health_focus": "命名查询成功、证据可打开、状态更正可回读"
+    },
+    {
+      "id": "D02",
+      "name": "通讯与文件接入",
+      "requirement_ids": [
+        2,
+        3,
+        28,
+        29
+      ],
+      "proposed_component_roles": [
+        "wa_collector",
+        "mail_file_adapters",
+        "semantic_worker"
+      ],
+      "health_focus": "认证、连接、增量水位、素材覆盖和待处理积压"
+    },
+    {
+      "id": "D03",
+      "name": "学业整合与签到码",
+      "requirement_ids": [
+        4,
+        5
+      ],
+      "proposed_component_roles": [
+        "moodle_collector",
+        "attendance_worker",
+        "identity_projection"
+      ],
+      "health_focus": "课程映射、签到码识别、正式与内部deadline区分"
+    },
+    {
+      "id": "D04",
+      "name": "行政案件与项目",
+      "requirement_ids": [
+        6,
+        7
+      ],
+      "proposed_component_roles": [
+        "case_project_service"
+      ],
+      "health_focus": "活跃案件下一步、材料缺口和等待关系"
+    },
+    {
+      "id": "D05",
+      "name": "任务、承诺、等待与变化",
+      "requirement_ids": [
+        8,
+        9,
+        10,
+        11
+      ],
+      "proposed_component_roles": [
+        "workgraph_reducer"
+      ],
+      "health_focus": "合法状态转移、依赖、变更水位和孤立任务"
+    },
+    {
+      "id": "D06",
+      "name": "模型理解与候选治理",
+      "requirement_ids": [
+        12,
+        13,
+        14,
+        15,
+        16
+      ],
+      "proposed_component_roles": [
+        "semantic_worker",
+        "model_gateway",
+        "candidate_validator"
+      ],
+      "health_focus": "积压、实际provider、schema/evidence校验、预算降级"
+    },
+    {
+      "id": "D07",
+      "name": "规划、汇报、日历与通知",
+      "requirement_ids": [
+        17,
+        18,
+        19,
+        20,
+        21,
+        22,
+        23,
+        25,
+        26,
+        27
+      ],
+      "proposed_component_roles": [
+        "planner",
+        "scheduler",
+        "delivery_worker",
+        "calendar_adapter"
+      ],
+      "health_focus": "计划覆盖、到期任务、outbox及送达回执"
+    },
+    {
+      "id": "D08",
+      "name": "文献与科研记忆",
+      "requirement_ids": [
+        30,
+        31,
+        32,
+        33,
+        34
+      ],
+      "proposed_component_roles": [
+        "research_adapter",
+        "research_store"
+      ],
+      "health_focus": "检索与claim证据、原文访问、版本和污染隔离"
+    },
+    {
+      "id": "D09",
+      "name": "会议、申请、RA与公共规则",
+      "requirement_ids": [
+        35,
+        36,
+        37,
+        38,
+        39,
+        40
+      ],
+      "proposed_component_roles": [
+        "opportunity_monitor",
+        "source_adapter_runner",
+        "application_service"
+      ],
+      "health_focus": "源启用、扫描、候选、截止与通知分别验收"
+    },
+    {
+      "id": "D10",
+      "name": "工程轨迹与开发组织",
+      "requirement_ids": [
+        41,
+        42,
+        43,
+        44,
+        45,
+        46,
+        111,
+        112
+      ],
+      "proposed_component_roles": [
+        "dev_event_bridge",
+        "program_control",
+        "deployment_runner"
+      ],
+      "health_focus": "commit/test/deploy链、离线缓冲、resume、并发owner"
+    },
+    {
+      "id": "D11",
+      "name": "身份、行程与位置",
+      "requirement_ids": [
+        47,
+        48,
+        49,
+        50,
+        51,
+        52
+      ],
+      "proposed_component_roles": [
+        "identity_timeline_service"
+      ],
+      "health_focus": "规则时效、证件日期、观测来源与个人scenario分离"
+    },
+    {
+      "id": "D12",
+      "name": "医疗与保险",
+      "requirement_ids": [
+        53,
+        54,
+        55,
+        56,
+        57,
+        58
+      ],
+      "proposed_component_roles": [
+        "medical_service"
+      ],
+      "health_focus": "病历来源、服药记录类型、材料摘要和授权"
+    },
+    {
+      "id": "D13",
+      "name": "财务与分摊",
+      "requirement_ids": [
+        59,
+        60,
+        61,
+        62,
+        63,
+        64,
+        65,
+        69
+      ],
+      "proposed_component_roles": [
+        "finance_importer",
+        "finance_ledger"
+      ],
+      "health_focus": "账单覆盖、币种、退款/转账去重和分账权限"
+    },
+    {
+      "id": "D14",
+      "name": "订阅、成本与续费",
+      "requirement_ids": [
+        66,
+        67,
+        68,
+        106,
+        107,
+        110
+      ],
+      "proposed_component_roles": [
+        "asset_cost_service",
+        "model_gateway"
+      ],
+      "health_focus": "到期事实、余额可见性、真实费用和硬预算"
+    },
+    {
+      "id": "D15",
+      "name": "记忆、权限与受控执行",
+      "requirement_ids": [
+        70,
+        71,
+        72,
+        73,
+        74,
+        75,
+        76,
+        79,
+        80,
+        81,
+        82,
+        83,
+        84,
+        90,
+        91,
+        92,
+        93,
+        94,
+        95,
+        96
+      ],
+      "proposed_component_roles": [
+        "memory_service",
+        "policy_service",
+        "action_service",
+        "export_retention"
+      ],
+      "health_focus": "版本纠正、授权前置、外部动作回读、隔离与删除"
+    },
+    {
+      "id": "D16",
+      "name": "可靠性、发布与网络底座",
+      "requirement_ids": [
+        85,
+        86,
+        87,
+        88,
+        89,
+        97,
+        98,
+        99,
+        100,
+        101,
+        102,
+        103,
+        104,
+        105,
+        108,
+        109
+      ],
+      "proposed_component_roles": [
+        "ops_probe",
+        "health_evaluator",
+        "queue_core",
+        "backup_runner",
+        "network_foundation"
+      ],
+      "health_focus": "进程/连接/数据/业务分层监控、恢复与发布证据"
+    }
+  ],
+  "capabilities": [
+    {
+      "id": "AH-001",
+      "original_id": 1,
+      "title": "ChatGPT 主界面",
+      "original_requirement": "在 ChatGPT 内直接问课程、任务、项目、研究、申请、财务、医疗等信息；保留现有 Custom GPT Action；未来兼容普通 ChatGPT App/MCP；网页、Mac、iPhone 分别验收；回答能够继续追溯来源",
+      "domain_id": "D01",
+      "domain": "交互、查询与用户反馈",
+      "classification": "on_demand_service",
+      "proposed_component_roles": [
+        "query_api",
+        "feedback_service"
+      ],
+      "acceptance_and_health_check_proposal": "在网页、Mac、iPhone分别完成同一个命名查询并能打开证据；记录各客户端验收版本。",
+      "requirement_source": "user_catalogue_112",
+      "desired_state": "planned_or_existing_pending_reconciliation",
+      "implementation_status": "unassessed",
+      "activation_status": "unknown",
+      "operational_health": "unknown",
+      "assurance_status": "not_audited",
+      "actual_component_bindings": [],
+      "current_evidence_refs": [],
+      "notes": "功能目录与检查建议；不是部署清单，也不是实时健康判定。",
+      "requirement_status": "retained_in_scope",
+      "verification_status": "not_revalidated_2026_09_16",
+      "work_packages": [
+        "U01",
+        "U02",
+        "U04",
+        "R03"
+      ],
+      "v4_disposition": "需求保留；复用已有交付，按新证据补缺口",
+      "original_requirement_unchanged": true
+    },
+    {
+      "id": "AH-002",
+      "original_id": 2,
+      "title": "WhatsApp 采集",
+      "original_requirement": "长期登录；课程群/指定聊天白名单；新消息采集；sender/chat/message ID；引用关系；编辑/撤回能力范围内记录；断线重连；checkpoint；历史补采或明确 gap；非授权群不读取",
+      "domain_id": "D02",
+      "domain": "通讯与文件接入",
+      "classification": "pipeline",
+      "proposed_component_roles": [
+        "wa_collector",
+        "mail_file_adapters",
+        "semantic_worker"
+      ],
+      "acceptance_and_health_check_proposal": "分开检查进程心跳、socket连接、白名单生效、持久化成功和gap；无新消息不能单独判故障。",
+      "requirement_source": "user_catalogue_112",
+      "desired_state": "planned_or_existing_pending_reconciliation",
+      "implementation_status": "unassessed",
+      "activation_status": "unknown",
+      "operational_health": "unknown",
+      "assurance_status": "not_audited",
+      "actual_component_bindings": [],
+      "current_evidence_refs": [],
+      "notes": "功能目录与检查建议；不是部署清单，也不是实时健康判定。",
+      "requirement_status": "retained_in_scope",
+      "verification_status": "not_revalidated_2026_09_16",
+      "work_packages": [
+        "D02",
+        "L05",
+        "X01"
+      ],
+      "v4_disposition": "需求保留；复用已有交付，按新证据补缺口",
+      "original_requirement_unchanged": true
+    },
+    {
+      "id": "AH-003",
+      "original_id": 3,
+      "title": "WhatsApp 语义理解",
+      "original_requirement": "从自然语言识别任务、负责人、内部 deadline、会议、承诺、提议、取消、修改、问题、需要回复、等待别人；区分“建议”“确认”“闲聊”；不能把全群任务都算成你的",
+      "domain_id": "D02",
+      "domain": "通讯与文件接入",
+      "classification": "pipeline",
+      "proposed_component_roles": [
+        "wa_collector",
+        "mail_file_adapters",
+        "semantic_worker"
+      ],
+      "acceptance_and_health_check_proposal": "用固定消息样本核对负责人、提议/承诺/确认区分；监控待处理数量与处理延迟。",
+      "requirement_source": "user_catalogue_112",
+      "desired_state": "planned_or_existing_pending_reconciliation",
+      "implementation_status": "unassessed",
+      "activation_status": "unknown",
+      "operational_health": "unknown",
+      "assurance_status": "not_audited",
+      "actual_component_bindings": [],
+      "current_evidence_refs": [],
+      "notes": "功能目录与检查建议；不是部署清单，也不是实时健康判定。",
+      "requirement_status": "retained_in_scope",
+      "verification_status": "not_revalidated_2026_09_16",
+      "work_packages": [
+        "K04",
+        "K05",
+        "W01",
+        "W02"
+      ],
+      "v4_disposition": "需求保留；复用已有交付，按新证据补缺口",
+      "original_requirement_unchanged": true
+    },
+    {
+      "id": "AH-004",
+      "original_id": 4,
+      "title": "Moodle 采集",
+      "original_requirement": "课程发现；作业；正式 due date；weight；submission status；公告；说明；rubric；文件引用；登录持久化；页面变化容错；变化检测；字段缺失可见",
+      "domain_id": "D03",
+      "domain": "学业整合与签到码",
+      "classification": "pipeline",
+      "proposed_component_roles": [
+        "moodle_collector",
+        "attendance_worker",
+        "identity_projection"
+      ],
+      "acceptance_and_health_check_proposal": "记录认证状态、每次扫描结果、字段覆盖率、cursor和最后成功时间；作业零更新可为正常。",
+      "requirement_source": "user_catalogue_112",
+      "desired_state": "planned_or_existing_pending_reconciliation",
+      "implementation_status": "unassessed",
+      "activation_status": "unknown",
+      "operational_health": "unknown",
+      "assurance_status": "not_audited",
+      "actual_component_bindings": [],
+      "current_evidence_refs": [],
+      "notes": "功能目录与检查建议；不是部署清单，也不是实时健康判定。",
+      "requirement_status": "retained_in_scope",
+      "verification_status": "not_revalidated_2026_09_16",
+      "work_packages": [
+        "D02",
+        "L05",
+        "X01"
+      ],
+      "v4_disposition": "需求保留；复用已有交付，按新证据补缺口",
+      "original_requirement_unchanged": true
+    },
+    {
+      "id": "AH-005",
+      "original_id": 5,
+      "title": "学业跨源整合",
+      "original_requirement": "把 Moodle 作业和 WhatsApp 小组讨论关联成一个 project；正式 deadline 与内部 deadline 并存；个人责任、小组责任、他人责任分开；作业重交、取消、状态变化进入同一个生命周期",
+      "domain_id": "D03",
+      "domain": "学业整合与签到码",
+      "classification": "pipeline",
+      "proposed_component_roles": [
+        "moodle_collector",
+        "attendance_worker",
+        "identity_projection"
+      ],
+      "acceptance_and_health_check_proposal": "跨源ID绑定和正式/内部deadline独立回归；冲突必须可见。",
+      "requirement_source": "user_catalogue_112",
+      "desired_state": "planned_or_existing_pending_reconciliation",
+      "implementation_status": "unassessed",
+      "activation_status": "unknown",
+      "operational_health": "unknown",
+      "assurance_status": "not_audited",
+      "actual_component_bindings": [],
+      "current_evidence_refs": [],
+      "notes": "功能目录与检查建议；不是部署清单，也不是实时健康判定。",
+      "requirement_status": "retained_in_scope",
+      "verification_status": "not_revalidated_2026_09_16",
+      "work_packages": [
+        "K02",
+        "K05",
+        "X01"
+      ],
+      "v4_disposition": "需求保留；复用已有交付，按新证据补缺口",
+      "original_requirement_unchanged": true
+    },
+    {
+      "id": "AH-006",
+      "original_id": 6,
+      "title": "学校行政案件",
+      "original_requirement": "学分减免、学费、DSS、交换、补材料、行政投诉、签证相关校务等形成 case；邮件、表格、会议、工作人员、deadline、材料缺口归入同一案件；持续记录下一步",
+      "domain_id": "D04",
+      "domain": "行政案件与项目",
+      "classification": "on_demand_service",
+      "proposed_component_roles": [
+        "case_project_service"
+      ],
+      "acceptance_and_health_check_proposal": "每个活跃case有下一步或明确waiting原因；附件与截止的证据可追溯。",
+      "requirement_source": "user_catalogue_112",
+      "desired_state": "planned_or_existing_pending_reconciliation",
+      "implementation_status": "unassessed",
+      "activation_status": "unknown",
+      "operational_health": "unknown",
+      "assurance_status": "not_audited",
+      "actual_component_bindings": [],
+      "current_evidence_refs": [],
+      "notes": "功能目录与检查建议；不是部署清单，也不是实时健康判定。",
+      "requirement_status": "retained_in_scope",
+      "verification_status": "not_revalidated_2026_09_16",
+      "work_packages": [
+        "X01",
+        "W02",
+        "W04"
+      ],
+      "v4_disposition": "需求保留；复用已有交付，按新证据补缺口",
+      "original_requirement_unchanged": true
+    },
+    {
+      "id": "AH-007",
+      "original_id": 7,
+      "title": "项目管理",
+      "original_requirement": "project 创建；目标；状态；负责人；里程碑；下一步；依赖；blocked / waiting；相关消息、文件、任务和决定全部挂到同一项目",
+      "domain_id": "D04",
+      "domain": "行政案件与项目",
+      "classification": "on_demand_service",
+      "proposed_component_roles": [
+        "case_project_service"
+      ],
+      "acceptance_and_health_check_proposal": "project状态、负责人、依赖和下一步可读；孤立任务和断链引用可检测。",
+      "requirement_source": "user_catalogue_112",
+      "desired_state": "planned_or_existing_pending_reconciliation",
+      "implementation_status": "unassessed",
+      "activation_status": "unknown",
+      "operational_health": "unknown",
+      "assurance_status": "not_audited",
+      "actual_component_bindings": [],
+      "current_evidence_refs": [],
+      "notes": "功能目录与检查建议；不是部署清单，也不是实时健康判定。",
+      "requirement_status": "retained_in_scope",
+      "verification_status": "not_revalidated_2026_09_16",
+      "work_packages": [
+        "K06",
+        "W04",
+        "W06"
+      ],
+      "v4_disposition": "需求保留；复用已有交付，按新证据补缺口",
+      "original_requirement_unchanged": true
+    },
+    {
+      "id": "AH-008",
+      "original_id": 8,
+      "title": "Task Engine",
+      "original_requirement": "candidate → confirmed → active/waiting/blocked → completed/cancelled/superseded；任务负责人；deadline；来源；证据；优先级；依赖；重新开放；重复合并；状态纠正",
+      "domain_id": "D05",
+      "domain": "任务、承诺、等待与变化",
+      "classification": "on_demand_service",
+      "proposed_component_roles": [
+        "workgraph_reducer"
+      ],
+      "acceptance_and_health_check_proposal": "合法转移、重复事件、重新开放、并发修订冲突均有测试。",
+      "requirement_source": "user_catalogue_112",
+      "desired_state": "planned_or_existing_pending_reconciliation",
+      "implementation_status": "unassessed",
+      "activation_status": "unknown",
+      "operational_health": "unknown",
+      "assurance_status": "not_audited",
+      "actual_component_bindings": [],
+      "current_evidence_refs": [],
+      "notes": "功能目录与检查建议；不是部署清单，也不是实时健康判定。",
+      "requirement_status": "retained_in_scope",
+      "verification_status": "not_revalidated_2026_09_16",
+      "work_packages": [
+        "K06",
+        "K05",
+        "S05",
+        "W04"
+      ],
+      "v4_disposition": "需求保留；复用已有交付，按新证据补缺口",
+      "original_requirement_unchanged": true
+    },
+    {
+      "id": "AH-009",
+      "original_id": 9,
+      "title": "Commitment Engine",
+      "original_requirement": "识别“我答应别人做什么”“别人答应我做什么”；形成 commitment；记录承诺时间、对象、截止、完成证据；到期自动进入 follow-up",
+      "domain_id": "D05",
+      "domain": "任务、承诺、等待与变化",
+      "classification": "on_demand_service",
+      "proposed_component_roles": [
+        "workgraph_reducer"
+      ],
+      "acceptance_and_health_check_proposal": "承诺主体与对象均可定位；到期未完成时产生唯一follow-up。",
+      "requirement_source": "user_catalogue_112",
+      "desired_state": "planned_or_existing_pending_reconciliation",
+      "implementation_status": "unassessed",
+      "activation_status": "unknown",
+      "operational_health": "unknown",
+      "assurance_status": "not_audited",
+      "actual_component_bindings": [],
+      "current_evidence_refs": [],
+      "notes": "功能目录与检查建议；不是部署清单，也不是实时健康判定。",
+      "requirement_status": "retained_in_scope",
+      "verification_status": "not_revalidated_2026_09_16",
+      "work_packages": [
+        "W01",
+        "W03"
+      ],
+      "v4_disposition": "需求保留；复用已有交付，按新证据补缺口",
+      "original_requirement_unchanged": true
+    },
+    {
+      "id": "AH-010",
+      "original_id": 10,
+      "title": "Waiting Engine",
+      "original_requirement": "waiting_on_me、waiting_on_others、waiting_on_system 分开；别人长期没回复可提醒 follow up；收到回复后自动解除 waiting",
+      "domain_id": "D05",
+      "domain": "任务、承诺、等待与变化",
+      "classification": "on_demand_service",
+      "proposed_component_roles": [
+        "workgraph_reducer"
+      ],
+      "acceptance_and_health_check_proposal": "匹配回复解除对应waiting；无关回复不能解除；没有回复不等于采集器失败。",
+      "requirement_source": "user_catalogue_112",
+      "desired_state": "planned_or_existing_pending_reconciliation",
+      "implementation_status": "unassessed",
+      "activation_status": "unknown",
+      "operational_health": "unknown",
+      "assurance_status": "not_audited",
+      "actual_component_bindings": [],
+      "current_evidence_refs": [],
+      "notes": "功能目录与检查建议；不是部署清单，也不是实时健康判定。",
+      "requirement_status": "retained_in_scope",
+      "verification_status": "not_revalidated_2026_09_16",
+      "work_packages": [
+        "W02",
+        "W03"
+      ],
+      "v4_disposition": "回复按具体内容判断；收件确认不自动关闭Case。",
+      "original_requirement_unchanged": true
+    },
+    {
+      "id": "AH-011",
+      "original_id": 11,
+      "title": "Change Intelligence",
+      "original_requirement": "deadline 改动、作业状态变化、announcement、新任务、人员分工变化、会议变化、取消、重要消息等形成 change event；告诉你“什么变了、为什么影响你”",
+      "domain_id": "D05",
+      "domain": "任务、承诺、等待与变化",
+      "classification": "on_demand_service",
+      "proposed_component_roles": [
+        "workgraph_reducer"
+      ],
+      "acceptance_and_health_check_proposal": "同一变更只生成一个有效change；保存前后值及受影响功能。",
+      "requirement_source": "user_catalogue_112",
+      "desired_state": "planned_or_existing_pending_reconciliation",
+      "implementation_status": "unassessed",
+      "activation_status": "unknown",
+      "operational_health": "unknown",
+      "assurance_status": "not_audited",
+      "actual_component_bindings": [],
+      "current_evidence_refs": [],
+      "notes": "功能目录与检查建议；不是部署清单，也不是实时健康判定。",
+      "requirement_status": "retained_in_scope",
+      "verification_status": "not_revalidated_2026_09_16",
+      "work_packages": [
+        "K05",
+        "K08",
+        "W06"
+      ],
+      "v4_disposition": "需求保留；复用已有交付，按新证据补缺口",
+      "original_requirement_unchanged": true
+    },
+    {
+      "id": "AH-012",
+      "original_id": 12,
+      "title": "LLM 后台理解层",
+      "original_requirement": "新数据进入后异步批量分析；task detection；owner；internal deadline；importance；urgency；reply-needed；项目关联；跨消息关联；跨来源关联；摘要；候选结构化输出",
+      "domain_id": "D06",
+      "domain": "模型理解与候选治理",
+      "classification": "pipeline",
+      "proposed_component_roles": [
+        "semantic_worker",
+        "model_gateway",
+        "candidate_validator"
+      ],
+      "acceptance_and_health_check_proposal": "应处理事件与已处理水位比较；观察积压年龄、失败类别、实际模型与费用。",
+      "requirement_source": "user_catalogue_112",
+      "desired_state": "planned_or_existing_pending_reconciliation",
+      "implementation_status": "unassessed",
+      "activation_status": "unknown",
+      "operational_health": "unknown",
+      "assurance_status": "not_audited",
+      "actual_component_bindings": [],
+      "current_evidence_refs": [],
+      "notes": "功能目录与检查建议；不是部署清单，也不是实时健康判定。",
+      "requirement_status": "retained_in_scope",
+      "verification_status": "not_revalidated_2026_09_16",
+      "work_packages": [
+        "K04",
+        "L04"
+      ],
+      "v4_disposition": "需求保留；复用已有交付，按新证据补缺口",
+      "original_requirement_unchanged": true
+    },
+    {
+      "id": "AH-013",
+      "original_id": 13,
+      "title": "模型候选层",
+      "original_requirement": "LLM 不直接改正式事实；先产生 candidate；保存 evidence、model、prompt/version、input hash、confidence；schema、时间、权限、证据检查后才晋升",
+      "domain_id": "D06",
+      "domain": "模型理解与候选治理",
+      "classification": "pipeline",
+      "proposed_component_roles": [
+        "semantic_worker",
+        "model_gateway",
+        "candidate_validator"
+      ],
+      "acceptance_and_health_check_proposal": "缺证据、身份不明、schema不合法的candidate不可晋升；留有拒绝原因。",
+      "requirement_source": "user_catalogue_112",
+      "desired_state": "planned_or_existing_pending_reconciliation",
+      "implementation_status": "unassessed",
+      "activation_status": "unknown",
+      "operational_health": "unknown",
+      "assurance_status": "not_audited",
+      "actual_component_bindings": [],
+      "current_evidence_refs": [],
+      "notes": "功能目录与检查建议；不是部署清单，也不是实时健康判定。",
+      "requirement_status": "retained_in_scope",
+      "verification_status": "not_revalidated_2026_09_16",
+      "work_packages": [
+        "K04",
+        "K05"
+      ],
+      "v4_disposition": "需求保留；复用已有交付，按新证据补缺口",
+      "original_requirement_unchanged": true
+    },
+    {
+      "id": "AH-014",
+      "original_id": 14,
+      "title": "程序与模型混合处理",
+      "original_requirement": "IDs、官方 dates、submission status、hash、权限、调度由程序负责；语义由 LLM 负责；冲突和重要性联合判断；官方事实不能被模型静默覆盖",
+      "domain_id": "D06",
+      "domain": "模型理解与候选治理",
+      "classification": "policy_or_invariant",
+      "proposed_component_roles": [
+        "semantic_worker",
+        "model_gateway",
+        "candidate_validator"
+      ],
+      "acceptance_and_health_check_proposal": "程序字段与模型推断来源分开；模型不能覆盖官方事实的回归用例通过。",
+      "requirement_source": "user_catalogue_112",
+      "desired_state": "planned_or_existing_pending_reconciliation",
+      "implementation_status": "unassessed",
+      "activation_status": "unknown",
+      "operational_health": "unknown",
+      "assurance_status": "not_audited",
+      "actual_component_bindings": [],
+      "current_evidence_refs": [],
+      "notes": "功能目录与检查建议；不是部署清单，也不是实时健康判定。",
+      "requirement_status": "retained_in_scope",
+      "verification_status": "not_revalidated_2026_09_16",
+      "work_packages": [
+        "K05",
+        "L01"
+      ],
+      "v4_disposition": "需求保留；复用已有交付，按新证据补缺口",
+      "original_requirement_unchanged": true
+    },
+    {
+      "id": "AH-015",
+      "original_id": 15,
+      "title": "模型 Router",
+      "original_requirement": "简单抽取用低成本模型；复杂判断升级；关键科研审计用可信强模型；供应商白名单；受控 fallback；成本和延迟记录；不能静默切换到未知模型",
+      "domain_id": "D06",
+      "domain": "模型理解与候选治理",
+      "classification": "policy_or_invariant",
+      "proposed_component_roles": [
+        "semantic_worker",
+        "model_gateway",
+        "candidate_validator"
+      ],
+      "acceptance_and_health_check_proposal": "实际provider/model与允许绑定一致；fallback必须有批准配置和调用证据。",
+      "requirement_source": "user_catalogue_112",
+      "desired_state": "planned_or_existing_pending_reconciliation",
+      "implementation_status": "unassessed",
+      "activation_status": "unknown",
+      "operational_health": "unknown",
+      "assurance_status": "not_audited",
+      "actual_component_bindings": [],
+      "current_evidence_refs": [],
+      "notes": "功能目录与检查建议；不是部署清单，也不是实时健康判定。",
+      "requirement_status": "retained_in_scope",
+      "verification_status": "not_revalidated_2026_09_16",
+      "work_packages": [
+        "B04",
+        "L04"
+      ],
+      "v4_disposition": "需求保留；复用已有交付，按新证据补缺口",
+      "original_requirement_unchanged": true
+    },
+    {
+      "id": "AH-016",
+      "original_id": 16,
+      "title": "LLM 故障降级",
+      "original_requirement": "API 超时、429、5xx、余额不足时继续采集；任务显示 pending/degraded；不能把“模型没处理成功”返回成“今天没有任务”",
+      "domain_id": "D06",
+      "domain": "模型理解与候选治理",
+      "classification": "pipeline",
+      "proposed_component_roles": [
+        "semantic_worker",
+        "model_gateway",
+        "candidate_validator"
+      ],
+      "acceptance_and_health_check_proposal": "注入超时/429/余额不足后采集继续；读取显示待处理而非空任务。",
+      "requirement_source": "user_catalogue_112",
+      "desired_state": "planned_or_existing_pending_reconciliation",
+      "implementation_status": "unassessed",
+      "activation_status": "unknown",
+      "operational_health": "unknown",
+      "assurance_status": "not_audited",
+      "actual_component_bindings": [],
+      "current_evidence_refs": [],
+      "notes": "功能目录与检查建议；不是部署清单，也不是实时健康判定。",
+      "requirement_status": "retained_in_scope",
+      "verification_status": "not_revalidated_2026_09_16",
+      "work_packages": [
+        "K04",
+        "L04",
+        "O06"
+      ],
+      "v4_disposition": "需求保留；复用已有交付，按新证据补缺口",
+      "original_requirement_unchanged": true
+    },
+    {
+      "id": "AH-017",
+      "original_id": 17,
+      "title": "Daily Brief",
+      "original_requirement": "每天最重要的 3 至 N 件事；即将到期；新变化；需要回复；waiting 项；blocked 项；今天建议推进什么；数据更新时间",
+      "domain_id": "D07",
+      "domain": "规划、汇报、日历与通知",
+      "classification": "scheduled_job",
+      "proposed_component_roles": [
+        "planner",
+        "scheduler",
+        "delivery_worker",
+        "calendar_adapter"
+      ],
+      "acceptance_and_health_check_proposal": "按配置时间产生日报；覆盖率与数据水位可见；空日报有已完成检查证据。",
+      "requirement_source": "user_catalogue_112",
+      "desired_state": "planned_or_existing_pending_reconciliation",
+      "implementation_status": "unassessed",
+      "activation_status": "unknown",
+      "operational_health": "unknown",
+      "assurance_status": "not_audited",
+      "actual_component_bindings": [],
+      "current_evidence_refs": [],
+      "notes": "功能目录与检查建议；不是部署清单，也不是实时健康判定。",
+      "requirement_status": "retained_in_scope",
+      "verification_status": "not_revalidated_2026_09_16",
+      "work_packages": [
+        "S08",
+        "U02"
+      ],
+      "v4_disposition": "需求保留；复用已有交付，按新证据补缺口",
+      "original_requirement_unchanged": true
+    },
+    {
+      "id": "AH-018",
+      "original_id": 18,
+      "title": "Weekly Review",
+      "original_requirement": "本周完成；拖延；长期未推进项目；下周 deadline；等待别人；新的研究/申请机会；系统异常；成本变化",
+      "domain_id": "D07",
+      "domain": "规划、汇报、日历与通知",
+      "classification": "scheduled_job",
+      "proposed_component_roles": [
+        "planner",
+        "scheduler",
+        "delivery_worker",
+        "calendar_adapter"
+      ],
+      "acceptance_and_health_check_proposal": "周报关联本周版本与真实完成证据；不重复汇报已撤回状态。",
+      "requirement_source": "user_catalogue_112",
+      "desired_state": "planned_or_existing_pending_reconciliation",
+      "implementation_status": "unassessed",
+      "activation_status": "unknown",
+      "operational_health": "unknown",
+      "assurance_status": "not_audited",
+      "actual_component_bindings": [],
+      "current_evidence_refs": [],
+      "notes": "功能目录与检查建议；不是部署清单，也不是实时健康判定。",
+      "requirement_status": "retained_in_scope",
+      "verification_status": "not_revalidated_2026_09_16",
+      "work_packages": [
+        "W06",
+        "R01"
+      ],
+      "v4_disposition": "需求保留；复用已有交付，按新证据补缺口",
+      "original_requirement_unchanged": true
+    },
+    {
+      "id": "AH-019",
+      "original_id": 19,
+      "title": "Priority Engine",
+      "original_requirement": "根据 deadline、重要性、依赖、项目价值、阻塞情况和可用时间排序；区分系统建议和用户真正承诺",
+      "domain_id": "D07",
+      "domain": "规划、汇报、日历与通知",
+      "classification": "policy_or_invariant",
+      "proposed_component_roles": [
+        "planner",
+        "scheduler",
+        "delivery_worker",
+        "calendar_adapter"
+      ],
+      "acceptance_and_health_check_proposal": "优先级可解释并能被用户改写；建议不自动变承诺。",
+      "requirement_source": "user_catalogue_112",
+      "desired_state": "planned_or_existing_pending_reconciliation",
+      "implementation_status": "unassessed",
+      "activation_status": "unknown",
+      "operational_health": "unknown",
+      "assurance_status": "not_audited",
+      "actual_component_bindings": [],
+      "current_evidence_refs": [],
+      "notes": "功能目录与检查建议；不是部署清单，也不是实时健康判定。",
+      "requirement_status": "retained_in_scope",
+      "verification_status": "not_revalidated_2026_09_16",
+      "work_packages": [
+        "W05",
+        "S07"
+      ],
+      "v4_disposition": "需求保留；复用已有交付，按新证据补缺口",
+      "original_requirement_unchanged": true
+    },
+    {
+      "id": "AH-020",
+      "original_id": 20,
+      "title": "Planning Engine",
+      "original_requirement": "从 deadline 反推准备节点；结合空闲时间生成建议工作块；任务依赖；buffer；延期后重新排计划；不把 AI 估时当事实",
+      "domain_id": "D07",
+      "domain": "规划、汇报、日历与通知",
+      "classification": "on_demand_service",
+      "proposed_component_roles": [
+        "planner",
+        "scheduler",
+        "delivery_worker",
+        "calendar_adapter"
+      ],
+      "acceptance_and_health_check_proposal": "工作块避开已知冲突；估时标注为估计；依赖变更触发重新计算。",
+      "requirement_source": "user_catalogue_112",
+      "desired_state": "planned_or_existing_pending_reconciliation",
+      "implementation_status": "unassessed",
+      "activation_status": "unknown",
+      "operational_health": "unknown",
+      "assurance_status": "not_audited",
+      "actual_component_bindings": [],
+      "current_evidence_refs": [],
+      "notes": "功能目录与检查建议；不是部署清单，也不是实时健康判定。",
+      "requirement_status": "retained_in_scope",
+      "verification_status": "not_revalidated_2026_09_16",
+      "work_packages": [
+        "S01",
+        "S02",
+        "S03",
+        "S05",
+        "S07"
+      ],
+      "v4_disposition": "用户已将默认建议工作块提升为自动安排；数值为可调策略，不是实测工时。",
+      "original_requirement_unchanged": true
+    },
+    {
+      "id": "AH-021",
+      "original_id": 21,
+      "title": "主动提醒",
+      "original_requirement": "deadline、分工、变更、需要回复、follow-up、续费、复诊等主动通知；普通信息不骚扰；重复变化合并",
+      "domain_id": "D07",
+      "domain": "规划、汇报、日历与通知",
+      "classification": "scheduled_job",
+      "proposed_component_roles": [
+        "planner",
+        "scheduler",
+        "delivery_worker",
+        "calendar_adapter"
+      ],
+      "acceptance_and_health_check_proposal": "应提醒事项与实际outbox关联；信息合并策略及漏提醒样本测试。",
+      "requirement_source": "user_catalogue_112",
+      "desired_state": "planned_or_existing_pending_reconciliation",
+      "implementation_status": "unassessed",
+      "activation_status": "unknown",
+      "operational_health": "unknown",
+      "assurance_status": "not_audited",
+      "actual_component_bindings": [],
+      "current_evidence_refs": [],
+      "notes": "功能目录与检查建议；不是部署清单，也不是实时健康判定。",
+      "requirement_status": "retained_in_scope",
+      "verification_status": "not_revalidated_2026_09_16",
+      "work_packages": [
+        "S08",
+        "O02"
+      ],
+      "v4_disposition": "需求保留；复用已有交付，按新证据补缺口",
+      "original_requirement_unchanged": true
+    },
+    {
+      "id": "AH-022",
+      "original_id": 22,
+      "title": "提醒生命周期",
+      "original_requirement": "outbox → scheduled → sent → delivered/failed/unknown → acknowledged；有限重试；不知道是否送达时不能盲重发",
+      "domain_id": "D07",
+      "domain": "规划、汇报、日历与通知",
+      "classification": "on_demand_service",
+      "proposed_component_roles": [
+        "planner",
+        "scheduler",
+        "delivery_worker",
+        "calendar_adapter"
+      ],
+      "acceptance_and_health_check_proposal": "scheduled/sent/delivered/unknown/ack有明确证据；超时送达未知禁止盲重发。",
+      "requirement_source": "user_catalogue_112",
+      "desired_state": "planned_or_existing_pending_reconciliation",
+      "implementation_status": "unassessed",
+      "activation_status": "unknown",
+      "operational_health": "unknown",
+      "assurance_status": "not_audited",
+      "actual_component_bindings": [],
+      "current_evidence_refs": [],
+      "notes": "功能目录与检查建议；不是部署清单，也不是实时健康判定。",
+      "requirement_status": "retained_in_scope",
+      "verification_status": "not_revalidated_2026_09_16",
+      "work_packages": [
+        "O02",
+        "L03"
+      ],
+      "v4_disposition": "需求保留；复用已有交付，按新证据补缺口",
+      "original_requirement_unchanged": true
+    },
+    {
+      "id": "AH-023",
+      "original_id": 23,
+      "title": "静默时段",
+      "original_requirement": "可配置夜间不提醒；紧急事项例外；日报/周报发送时间、时区可配置",
+      "domain_id": "D07",
+      "domain": "规划、汇报、日历与通知",
+      "classification": "policy_or_invariant",
+      "proposed_component_roles": [
+        "planner",
+        "scheduler",
+        "delivery_worker",
+        "calendar_adapter"
+      ],
+      "acceptance_and_health_check_proposal": "用模拟时钟检查用户时区、静默区间和紧急例外。",
+      "requirement_source": "user_catalogue_112",
+      "desired_state": "planned_or_existing_pending_reconciliation",
+      "implementation_status": "unassessed",
+      "activation_status": "unknown",
+      "operational_health": "unknown",
+      "assurance_status": "not_audited",
+      "actual_component_bindings": [],
+      "current_evidence_refs": [],
+      "notes": "功能目录与检查建议；不是部署清单，也不是实时健康判定。",
+      "requirement_status": "retained_in_scope",
+      "verification_status": "not_revalidated_2026_09_16",
+      "work_packages": [
+        "S08",
+        "O02"
+      ],
+      "v4_disposition": "需求保留；复用已有交付，按新证据补缺口",
+      "original_requirement_unchanged": true
+    },
+    {
+      "id": "AH-024",
+      "original_id": 24,
+      "title": "用户自然语言反馈",
+      "original_requirement": "“做完了”“不归我”“延到周六”“先别提醒”“我已经问过了”“这是错的”等直接修改内部状态",
+      "domain_id": "D01",
+      "domain": "交互、查询与用户反馈",
+      "classification": "on_demand_service",
+      "proposed_component_roles": [
+        "query_api",
+        "feedback_service"
+      ],
+      "acceptance_and_health_check_proposal": "用户更正精准作用于目标对象；权限、幂等、版本冲突与撤销路径可测试。",
+      "requirement_source": "user_catalogue_112",
+      "desired_state": "planned_or_existing_pending_reconciliation",
+      "implementation_status": "unassessed",
+      "activation_status": "unknown",
+      "operational_health": "unknown",
+      "assurance_status": "not_audited",
+      "actual_component_bindings": [],
+      "current_evidence_refs": [],
+      "notes": "功能目录与检查建议；不是部署清单，也不是实时健康判定。",
+      "requirement_status": "retained_in_scope",
+      "verification_status": "not_revalidated_2026_09_16",
+      "work_packages": [
+        "U03",
+        "U05"
+      ],
+      "v4_disposition": "需求保留；复用已有交付，按新证据补缺口",
+      "original_requirement_unchanged": true
+    },
+    {
+      "id": "AH-025",
+      "original_id": 25,
+      "title": "日历订阅",
+      "original_requirement": "生成私有 ICS URL；Apple Calendar 可订阅；稳定 UID；修改原事件而非重复创建；取消事件同步；时区正确",
+      "domain_id": "D07",
+      "domain": "规划、汇报、日历与通知",
+      "classification": "on_demand_service",
+      "proposed_component_roles": [
+        "planner",
+        "scheduler",
+        "delivery_worker",
+        "calendar_adapter"
+      ],
+      "acceptance_and_health_check_proposal": "ICS可解析，UID稳定，更新和取消复用原UID；URL不得泄露。",
+      "requirement_source": "user_catalogue_112",
+      "desired_state": "planned_or_existing_pending_reconciliation",
+      "implementation_status": "unassessed",
+      "activation_status": "unknown",
+      "operational_health": "unknown",
+      "assurance_status": "not_audited",
+      "actual_component_bindings": [],
+      "current_evidence_refs": [],
+      "notes": "功能目录与检查建议；不是部署清单，也不是实时健康判定。",
+      "requirement_status": "retained_in_scope",
+      "verification_status": "not_revalidated_2026_09_16",
+      "work_packages": [
+        "C04",
+        "C05"
+      ],
+      "v4_disposition": "Google专用日历→Apple私有订阅优先；必要时从Google已验证镜像供ICS。",
+      "original_requirement_unchanged": true
+    },
+    {
+      "id": "AH-026",
+      "original_id": 26,
+      "title": "日历账户同步",
+      "original_requirement": "以后授权 Google Calendar 或其他日历；读取冲突；在授权范围内创建/更新专用日历；手工编辑与系统编辑冲突治理",
+      "domain_id": "D07",
+      "domain": "规划、汇报、日历与通知",
+      "classification": "on_demand_service",
+      "proposed_component_roles": [
+        "planner",
+        "scheduler",
+        "delivery_worker",
+        "calendar_adapter"
+      ],
+      "acceptance_and_health_check_proposal": "OAuth可用、专用日历写回可读；手工编辑冲突不被静默覆盖。",
+      "requirement_source": "user_catalogue_112",
+      "desired_state": "planned_or_existing_pending_reconciliation",
+      "implementation_status": "unassessed",
+      "activation_status": "unknown",
+      "operational_health": "unknown",
+      "assurance_status": "not_audited",
+      "actual_component_bindings": [],
+      "current_evidence_refs": [],
+      "notes": "功能目录与检查建议；不是部署清单，也不是实时健康判定。",
+      "requirement_status": "retained_in_scope",
+      "verification_status": "not_revalidated_2026_09_16",
+      "work_packages": [
+        "C01",
+        "C02",
+        "C03"
+      ],
+      "v4_disposition": "Google作为秘书单写投影；外部修改只观测drift，不自动变第二主库。",
+      "original_requirement_unchanged": true
+    },
+    {
+      "id": "AH-027",
+      "original_id": 27,
+      "title": "截止日倒计时",
+      "original_requirement": "正式作业、内部 deadline、申请、证件、订阅、复诊等统一倒计时；提前量按类型和用户偏好配置",
+      "domain_id": "D07",
+      "domain": "规划、汇报、日历与通知",
+      "classification": "scheduled_job",
+      "proposed_component_roles": [
+        "planner",
+        "scheduler",
+        "delivery_worker",
+        "calendar_adapter"
+      ],
+      "acceptance_and_health_check_proposal": "date-only与具体时间分开；时区变换不制造一天误差。",
+      "requirement_source": "user_catalogue_112",
+      "desired_state": "planned_or_existing_pending_reconciliation",
+      "implementation_status": "unassessed",
+      "activation_status": "unknown",
+      "operational_health": "unknown",
+      "assurance_status": "not_audited",
+      "actual_component_bindings": [],
+      "current_evidence_refs": [],
+      "notes": "功能目录与检查建议；不是部署清单，也不是实时健康判定。",
+      "requirement_status": "retained_in_scope",
+      "verification_status": "not_revalidated_2026_09_16",
+      "work_packages": [
+        "K07",
+        "S08"
+      ],
+      "v4_disposition": "需求保留；复用已有交付，按新证据补缺口",
+      "original_requirement_unchanged": true
+    },
+    {
+      "id": "AH-028",
+      "original_id": 28,
+      "title": "Gmail",
+      "original_requirement": "独立授权后读取相关邮件；thread 关联；学校案件；申请结果；补材料；等待回复；附件索引；撤销授权",
+      "domain_id": "D02",
+      "domain": "通讯与文件接入",
+      "classification": "pipeline",
+      "proposed_component_roles": [
+        "wa_collector",
+        "mail_file_adapters",
+        "semantic_worker"
+      ],
+      "acceptance_and_health_check_proposal": "独立授权有效；增量cursor推进；thread与附件覆盖可见；撤销后停止访问。",
+      "requirement_source": "user_catalogue_112",
+      "desired_state": "planned_or_existing_pending_reconciliation",
+      "implementation_status": "unassessed",
+      "activation_status": "unknown",
+      "operational_health": "unknown",
+      "assurance_status": "not_audited",
+      "actual_component_bindings": [],
+      "current_evidence_refs": [],
+      "notes": "功能目录与检查建议；不是部署清单，也不是实时健康判定。",
+      "requirement_status": "retained_in_scope",
+      "verification_status": "not_revalidated_2026_09_16",
+      "work_packages": [
+        "X02"
+      ],
+      "v4_disposition": "需求保留；复用已有交付，按新证据补缺口",
+      "original_requirement_unchanged": true
+    },
+    {
+      "id": "AH-029",
+      "original_id": 29,
+      "title": "Google Drive / 文件",
+      "original_requirement": "项目文件索引；版本；与邮件、任务、研究项目关联；最低必要权限访问",
+      "domain_id": "D02",
+      "domain": "通讯与文件接入",
+      "classification": "pipeline",
+      "proposed_component_roles": [
+        "wa_collector",
+        "mail_file_adapters",
+        "semantic_worker"
+      ],
+      "acceptance_and_health_check_proposal": "文件ID与revision关联可追溯；权限变更、删除和附件读取失败明确显示。",
+      "requirement_source": "user_catalogue_112",
+      "desired_state": "planned_or_existing_pending_reconciliation",
+      "implementation_status": "unassessed",
+      "activation_status": "unknown",
+      "operational_health": "unknown",
+      "assurance_status": "not_audited",
+      "actual_component_bindings": [],
+      "current_evidence_refs": [],
+      "notes": "功能目录与检查建议；不是部署清单，也不是实时健康判定。",
+      "requirement_status": "retained_in_scope",
+      "verification_status": "not_revalidated_2026_09_16",
+      "work_packages": [
+        "X03"
+      ],
+      "v4_disposition": "需求保留；复用已有交付，按新证据补缺口",
+      "original_requirement_unchanged": true
+    },
+    {
+      "id": "AH-030",
+      "original_id": 30,
+      "title": "Zotero",
+      "original_requirement": "条目、collection、tag、note、附件引用同步；稳定 item key；版本追踪",
+      "domain_id": "D08",
+      "domain": "文献与科研记忆",
+      "classification": "pipeline",
+      "proposed_component_roles": [
+        "research_adapter",
+        "research_store"
+      ],
+      "acceptance_and_health_check_proposal": "item key稳定；collections/tags/notes变化可核对；本地离线显示为依赖条件。",
+      "requirement_source": "user_catalogue_112",
+      "desired_state": "planned_or_existing_pending_reconciliation",
+      "implementation_status": "unassessed",
+      "activation_status": "unknown",
+      "operational_health": "unknown",
+      "assurance_status": "not_audited",
+      "actual_component_bindings": [],
+      "current_evidence_refs": [],
+      "notes": "功能目录与检查建议；不是部署清单，也不是实时健康判定。",
+      "requirement_status": "retained_in_scope",
+      "verification_status": "not_revalidated_2026_09_16",
+      "work_packages": [
+        "X04"
+      ],
+      "v4_disposition": "需求保留；复用已有交付，按新证据补缺口",
+      "original_requirement_unchanged": true
+    },
+    {
+      "id": "AH-031",
+      "original_id": 31,
+      "title": "文献检索记录",
+      "original_requirement": "保存数据库、检索式、日期、结果、纳入/排除理由；以后能恢复“这篇文献是怎么找到的”",
+      "domain_id": "D08",
+      "domain": "文献与科研记忆",
+      "classification": "pipeline",
+      "proposed_component_roles": [
+        "research_adapter",
+        "research_store"
+      ],
+      "acceptance_and_health_check_proposal": "每条检索保留数据库、检索式、日期及筛选理由；检索来源缺失不冒充完成。",
+      "requirement_source": "user_catalogue_112",
+      "desired_state": "planned_or_existing_pending_reconciliation",
+      "implementation_status": "unassessed",
+      "activation_status": "unknown",
+      "operational_health": "unknown",
+      "assurance_status": "not_audited",
+      "actual_component_bindings": [],
+      "current_evidence_refs": [],
+      "notes": "功能目录与检查建议；不是部署清单，也不是实时健康判定。",
+      "requirement_status": "retained_in_scope",
+      "verification_status": "not_revalidated_2026_09_16",
+      "work_packages": [
+        "X05"
+      ],
+      "v4_disposition": "需求保留；复用已有交付，按新证据补缺口",
+      "original_requirement_unchanged": true
+    },
+    {
+      "id": "AH-032",
+      "original_id": 32,
+      "title": "Claim–Evidence 管理",
+      "original_requirement": "一个理论 claim 对应哪些论文、页码、原文证据、反证、待核验问题；AI 摘要不取代原文",
+      "domain_id": "D08",
+      "domain": "文献与科研记忆",
+      "classification": "on_demand_service",
+      "proposed_component_roles": [
+        "research_adapter",
+        "research_store"
+      ],
+      "acceptance_and_health_check_proposal": "claim证据定位到原文/页码；不可访问、反证和待核验分开显示。",
+      "requirement_source": "user_catalogue_112",
+      "desired_state": "planned_or_existing_pending_reconciliation",
+      "implementation_status": "unassessed",
+      "activation_status": "unknown",
+      "operational_health": "unknown",
+      "assurance_status": "not_audited",
+      "actual_component_bindings": [],
+      "current_evidence_refs": [],
+      "notes": "功能目录与检查建议；不是部署清单，也不是实时健康判定。",
+      "requirement_status": "retained_in_scope",
+      "verification_status": "not_revalidated_2026_09_16",
+      "work_packages": [
+        "X05"
+      ],
+      "v4_disposition": "需求保留；复用已有交付，按新证据补缺口",
+      "original_requirement_unchanged": true
+    },
+    {
+      "id": "AH-033",
+      "original_id": 33,
+      "title": "Research Project Memory",
+      "original_requirement": "研究问题、个人笔记、abstract、理论模型、访谈、coding、版本、决策、开放问题、已淘汰方向",
+      "domain_id": "D08",
+      "domain": "文献与科研记忆",
+      "classification": "on_demand_service",
+      "proposed_component_roles": [
+        "research_adapter",
+        "research_store"
+      ],
+      "acceptance_and_health_check_proposal": "研究问题、决策和淘汰方向按版本恢复；AI proposal与用户决定分开。",
+      "requirement_source": "user_catalogue_112",
+      "desired_state": "planned_or_existing_pending_reconciliation",
+      "implementation_status": "unassessed",
+      "activation_status": "unknown",
+      "operational_health": "unknown",
+      "assurance_status": "not_audited",
+      "actual_component_bindings": [],
+      "current_evidence_refs": [],
+      "notes": "功能目录与检查建议；不是部署清单，也不是实时健康判定。",
+      "requirement_status": "retained_in_scope",
+      "verification_status": "not_revalidated_2026_09_16",
+      "work_packages": [
+        "X05",
+        "U05"
+      ],
+      "v4_disposition": "需求保留；复用已有交付，按新证据补缺口",
+      "original_requirement_unchanged": true
+    },
+    {
+      "id": "AH-034",
+      "original_id": 34,
+      "title": "科研 clean-room / provenance",
+      "original_requirement": "区分你的原始判断、原始数据、经核验文献、AI proposal、旧 AI 推断；旧错误不会悄悄重新进入正式结论",
+      "domain_id": "D08",
+      "domain": "文献与科研记忆",
+      "classification": "pipeline",
+      "proposed_component_roles": [
+        "research_adapter",
+        "research_store"
+      ],
+      "acceptance_and_health_check_proposal": "旧AI错误回放不能进入已核验claim；污染测试与来源标签完整。",
+      "requirement_source": "user_catalogue_112",
+      "desired_state": "planned_or_existing_pending_reconciliation",
+      "implementation_status": "unassessed",
+      "activation_status": "unknown",
+      "operational_health": "unknown",
+      "assurance_status": "not_audited",
+      "actual_component_bindings": [],
+      "current_evidence_refs": [],
+      "notes": "功能目录与检查建议；不是部署清单，也不是实时健康判定。",
+      "requirement_status": "retained_in_scope",
+      "verification_status": "not_revalidated_2026_09_16",
+      "work_packages": [
+        "X05",
+        "K09"
+      ],
+      "v4_disposition": "需求保留；复用已有交付，按新证据补缺口",
+      "original_requirement_unchanged": true
+    },
+    {
+      "id": "AH-035",
+      "original_id": 35,
+      "title": "会议管理",
+      "original_requirement": "BSA、ISA 等 CFP；abstract/full paper 要求；deadline；submission；decision；registration；presentation；行程",
+      "domain_id": "D09",
+      "domain": "会议、申请、RA与公共规则",
+      "classification": "on_demand_service",
+      "proposed_component_roles": [
+        "opportunity_monitor",
+        "source_adapter_runner",
+        "application_service"
+      ],
+      "acceptance_and_health_check_proposal": "每个会议当前阶段及下一截止可读；规则版本和submission证据保留。",
+      "requirement_source": "user_catalogue_112",
+      "desired_state": "planned_or_existing_pending_reconciliation",
+      "implementation_status": "unassessed",
+      "activation_status": "unknown",
+      "operational_health": "unknown",
+      "assurance_status": "not_audited",
+      "actual_component_bindings": [],
+      "current_evidence_refs": [],
+      "notes": "功能目录与检查建议；不是部署清单，也不是实时健康判定。",
+      "requirement_status": "retained_in_scope",
+      "verification_status": "not_revalidated_2026_09_16",
+      "work_packages": [
+        "X06"
+      ],
+      "v4_disposition": "需求保留；复用已有交付，按新证据补缺口",
+      "original_requirement_unchanged": true
+    },
+    {
+      "id": "AH-036",
+      "original_id": 36,
+      "title": "差旅资助",
+      "original_requirement": "eligibility、deadline、材料、申请、decision、报销；和会议项目关联",
+      "domain_id": "D09",
+      "domain": "会议、申请、RA与公共规则",
+      "classification": "scheduled_job",
+      "proposed_component_roles": [
+        "opportunity_monitor",
+        "source_adapter_runner",
+        "application_service"
+      ],
+      "acceptance_and_health_check_proposal": "资助材料清单、资格证据和申请状态独立；未收到decision显示waiting。",
+      "requirement_source": "user_catalogue_112",
+      "desired_state": "planned_or_existing_pending_reconciliation",
+      "implementation_status": "unassessed",
+      "activation_status": "unknown",
+      "operational_health": "unknown",
+      "assurance_status": "not_audited",
+      "actual_component_bindings": [],
+      "current_evidence_refs": [],
+      "notes": "功能目录与检查建议；不是部署清单，也不是实时健康判定。",
+      "requirement_status": "retained_in_scope",
+      "verification_status": "not_revalidated_2026_09_16",
+      "work_packages": [
+        "X06"
+      ],
+      "v4_disposition": "需求保留；复用已有交付，按新证据补缺口",
+      "original_requirement_unchanged": true
+    },
+    {
+      "id": "AH-037",
+      "original_id": 37,
+      "title": "RA 岗位监测",
+      "original_requirement": "地区、学校、岗位、资格、截止；本科能否申请；粤语/质性等匹配；申请状态；follow-up",
+      "domain_id": "D09",
+      "domain": "会议、申请、RA与公共规则",
+      "classification": "pipeline",
+      "proposed_component_roles": [
+        "opportunity_monitor",
+        "source_adapter_runner",
+        "application_service"
+      ],
+      "acceptance_and_health_check_proposal": "拆分监测启用、抓取成功、岗位更新、outbox、delivery五段；零新岗位不能判失败。",
+      "requirement_source": "user_catalogue_112",
+      "desired_state": "retired",
+      "implementation_status": "unassessed",
+      "activation_status": "unknown",
+      "operational_health": "unknown",
+      "assurance_status": "not_audited",
+      "actual_component_bindings": [],
+      "current_evidence_refs": [],
+      "notes": "功能目录与检查建议；不是部署清单，也不是实时健康判定。",
+      "requirement_status": "retired_by_owner",
+      "verification_status": "not_revalidated_2026_09_16",
+      "work_packages": [
+        "B06"
+      ],
+      "v4_disposition": "保留历史；不再验证116来源、不抓取、不推送；生产退役执行待回读",
+      "original_requirement_unchanged": true
+    },
+    {
+      "id": "AH-038",
+      "original_id": 38,
+      "title": "Supervisor / PhD / MPhil 管理",
+      "original_requirement": "导师资料、研究方向、联系、项目比较、材料、推荐信、writing sample、面试、申请进度",
+      "domain_id": "D09",
+      "domain": "会议、申请、RA与公共规则",
+      "classification": "on_demand_service",
+      "proposed_component_roles": [
+        "opportunity_monitor",
+        "source_adapter_runner",
+        "application_service"
+      ],
+      "acceptance_and_health_check_proposal": "导师项目与联系记录关联；材料版本和面试安排可追溯。",
+      "requirement_source": "user_catalogue_112",
+      "desired_state": "planned_or_existing_pending_reconciliation",
+      "implementation_status": "unassessed",
+      "activation_status": "unknown",
+      "operational_health": "unknown",
+      "assurance_status": "not_audited",
+      "actual_component_bindings": [],
+      "current_evidence_refs": [],
+      "notes": "功能目录与检查建议；不是部署清单，也不是实时健康判定。",
+      "requirement_status": "retained_in_scope",
+      "verification_status": "not_revalidated_2026_09_16",
+      "work_packages": [
+        "X06"
+      ],
+      "v4_disposition": "需求保留；复用已有交付，按新证据补缺口",
+      "original_requirement_unchanged": true
+    },
+    {
+      "id": "AH-039",
+      "original_id": 39,
+      "title": "往年申请资料",
+      "original_requirement": "保存过去 cutoff、录取信息、经验；必须带年份和来源；不能把历史数据冒充当前规则",
+      "domain_id": "D09",
+      "domain": "会议、申请、RA与公共规则",
+      "classification": "policy_or_invariant",
+      "proposed_component_roles": [
+        "opportunity_monitor",
+        "source_adapter_runner",
+        "application_service"
+      ],
+      "acceptance_and_health_check_proposal": "往年资料必须有年份；当年规则引用不得误用历史值。",
+      "requirement_source": "user_catalogue_112",
+      "desired_state": "planned_or_existing_pending_reconciliation",
+      "implementation_status": "unassessed",
+      "activation_status": "unknown",
+      "operational_health": "unknown",
+      "assurance_status": "not_audited",
+      "actual_component_bindings": [],
+      "current_evidence_refs": [],
+      "notes": "功能目录与检查建议；不是部署清单，也不是实时健康判定。",
+      "requirement_status": "retained_in_scope",
+      "verification_status": "not_revalidated_2026_09_16",
+      "work_packages": [
+        "X06"
+      ],
+      "v4_disposition": "需求保留；复用已有交付，按新证据补缺口",
+      "original_requirement_unchanged": true
+    },
+    {
+      "id": "AH-040",
+      "original_id": 40,
+      "title": "公共规则监测",
+      "original_requirement": "香港签证、NOL、IANG、通常居住、7 年路径、会议规则等；优先官方来源；发生实质变化才提醒",
+      "domain_id": "D09",
+      "domain": "会议、申请、RA与公共规则",
+      "classification": "pipeline",
+      "proposed_component_roles": [
+        "opportunity_monitor",
+        "source_adapter_runner",
+        "application_service"
+      ],
+      "acceptance_and_health_check_proposal": "监测源最后检查时间可读；仅实质diff触发提醒；抓取失败不解释为规则未变。",
+      "requirement_source": "user_catalogue_112",
+      "desired_state": "planned_or_existing_pending_reconciliation",
+      "implementation_status": "unassessed",
+      "activation_status": "unknown",
+      "operational_health": "unknown",
+      "assurance_status": "not_audited",
+      "actual_component_bindings": [],
+      "current_evidence_refs": [],
+      "notes": "功能目录与检查建议；不是部署清单，也不是实时健康判定。",
+      "requirement_status": "retained_in_scope",
+      "verification_status": "not_revalidated_2026_09_16",
+      "work_packages": [
+        "X06",
+        "X07"
+      ],
+      "v4_disposition": "需求保留；复用已有交付，按新证据补缺口",
+      "original_requirement_unchanged": true
+    },
+    {
+      "id": "AH-041",
+      "original_id": 41,
+      "title": "Codex 工作记录",
+      "original_requirement": "Goal、修改文件、commit、测试、部署、错误、阻塞、回滚、结果、下一步长期归档",
+      "domain_id": "D10",
+      "domain": "工程轨迹与开发组织",
+      "classification": "on_demand_service",
+      "proposed_component_roles": [
+        "dev_event_bridge",
+        "program_control",
+        "deployment_runner"
+      ],
+      "acceptance_and_health_check_proposal": "每个工作结果关联commit/test/deploy证据；有报告无测试不能标verified。",
+      "requirement_source": "user_catalogue_112",
+      "desired_state": "planned_or_existing_pending_reconciliation",
+      "implementation_status": "unassessed",
+      "activation_status": "unknown",
+      "operational_health": "unknown",
+      "assurance_status": "not_audited",
+      "actual_component_bindings": [],
+      "current_evidence_refs": [],
+      "notes": "功能目录与检查建议；不是部署清单，也不是实时健康判定。",
+      "requirement_status": "retained_in_scope",
+      "verification_status": "not_revalidated_2026_09_16",
+      "work_packages": [
+        "R01"
+      ],
+      "v4_disposition": "需求保留；复用已有交付，按新证据补缺口",
+      "original_requirement_unchanged": true
+    },
+    {
+      "id": "AH-042",
+      "original_id": 42,
+      "title": "Claude Code / CLI 工作记录",
+      "original_requirement": "能从可用 hook、导出、日志、文件和 Git 读取工作事实；和具体 project 关联",
+      "domain_id": "D10",
+      "domain": "工程轨迹与开发组织",
+      "classification": "on_demand_service",
+      "proposed_component_roles": [
+        "dev_event_bridge",
+        "program_control",
+        "deployment_runner"
+      ],
+      "acceptance_and_health_check_proposal": "hook缺失、日志缺口和导出范围可见；日志中的“成功”需对应工具事实。",
+      "requirement_source": "user_catalogue_112",
+      "desired_state": "planned_or_existing_pending_reconciliation",
+      "implementation_status": "unassessed",
+      "activation_status": "unknown",
+      "operational_health": "unknown",
+      "assurance_status": "not_audited",
+      "actual_component_bindings": [],
+      "current_evidence_refs": [],
+      "notes": "功能目录与检查建议；不是部署清单，也不是实时健康判定。",
+      "requirement_status": "retained_in_scope",
+      "verification_status": "not_revalidated_2026_09_16",
+      "work_packages": [
+        "R01"
+      ],
+      "v4_disposition": "需求保留；复用已有交付，按新证据补缺口",
+      "original_requirement_unchanged": true
+    },
+    {
+      "id": "AH-043",
+      "original_id": 43,
+      "title": "Agent 决策记忆",
+      "original_requirement": "记录“为什么这样架构”“哪条路线试过失败”“为什么回滚”；新 Agent 不重复踩同一个坑",
+      "domain_id": "D10",
+      "domain": "工程轨迹与开发组织",
+      "classification": "on_demand_service",
+      "proposed_component_roles": [
+        "dev_event_bridge",
+        "program_control",
+        "deployment_runner"
+      ],
+      "acceptance_and_health_check_proposal": "决策包含原因、替代方案、失败经验、版本；撤回决策不再当现行规则。",
+      "requirement_source": "user_catalogue_112",
+      "desired_state": "planned_or_existing_pending_reconciliation",
+      "implementation_status": "unassessed",
+      "activation_status": "unknown",
+      "operational_health": "unknown",
+      "assurance_status": "not_audited",
+      "actual_component_bindings": [],
+      "current_evidence_refs": [],
+      "notes": "功能目录与检查建议；不是部署清单，也不是实时健康判定。",
+      "requirement_status": "retained_in_scope",
+      "verification_status": "not_revalidated_2026_09_16",
+      "work_packages": [
+        "H03",
+        "R01"
+      ],
+      "v4_disposition": "需求保留；复用已有交付，按新证据补缺口",
+      "original_requirement_unchanged": true
+    },
+    {
+      "id": "AH-044",
+      "original_id": 44,
+      "title": "开发 Resume",
+      "original_requirement": "新 Codex session 能问“这个项目上次做到哪里了”，获取最后状态、验证证据、未完成事项和下一步",
+      "domain_id": "D10",
+      "domain": "工程轨迹与开发组织",
+      "classification": "on_demand_service",
+      "proposed_component_roles": [
+        "dev_event_bridge",
+        "program_control",
+        "deployment_runner"
+      ],
+      "acceptance_and_health_check_proposal": "空聊天上下文可从仓库/ledger重建当前版本、阻塞和下一步。",
+      "requirement_source": "user_catalogue_112",
+      "desired_state": "planned_or_existing_pending_reconciliation",
+      "implementation_status": "unassessed",
+      "activation_status": "unknown",
+      "operational_health": "unknown",
+      "assurance_status": "not_audited",
+      "actual_component_bindings": [],
+      "current_evidence_refs": [],
+      "notes": "功能目录与检查建议；不是部署清单，也不是实时健康判定。",
+      "requirement_status": "retained_in_scope",
+      "verification_status": "not_revalidated_2026_09_16",
+      "work_packages": [
+        "H03",
+        "R01"
+      ],
+      "v4_disposition": "需求保留；复用已有交付，按新证据补缺口",
+      "original_requirement_unchanged": true
+    },
+    {
+      "id": "AH-045",
+      "original_id": 45,
+      "title": "每日工作复盘",
+      "original_requirement": "汇总当天完成了什么、哪些失败、有哪些新任务、下一步；引用 commit/report，而非凭模型印象",
+      "domain_id": "D10",
+      "domain": "工程轨迹与开发组织",
+      "classification": "scheduled_job",
+      "proposed_component_roles": [
+        "dev_event_bridge",
+        "program_control",
+        "deployment_runner"
+      ],
+      "acceptance_and_health_check_proposal": "复盘逐项引用commit/report；无证据的完成陈述被标为未核验。",
+      "requirement_source": "user_catalogue_112",
+      "desired_state": "planned_or_existing_pending_reconciliation",
+      "implementation_status": "unassessed",
+      "activation_status": "unknown",
+      "operational_health": "unknown",
+      "assurance_status": "not_audited",
+      "actual_component_bindings": [],
+      "current_evidence_refs": [],
+      "notes": "功能目录与检查建议；不是部署清单，也不是实时健康判定。",
+      "requirement_status": "retained_in_scope",
+      "verification_status": "not_revalidated_2026_09_16",
+      "work_packages": [
+        "R01"
+      ],
+      "v4_disposition": "需求保留；复用已有交付，按新证据补缺口",
+      "original_requirement_unchanged": true
+    },
+    {
+      "id": "AH-046",
+      "original_id": 46,
+      "title": "本地工作记录缓冲",
+      "original_requirement": "Mac 在线时采集开发事件；离线时缓冲；恢复后同步；Mac 不作为云端秘书运行前提",
+      "domain_id": "D10",
+      "domain": "工程轨迹与开发组织",
+      "classification": "pipeline",
+      "proposed_component_roles": [
+        "dev_event_bridge",
+        "program_control",
+        "deployment_runner"
+      ],
+      "acceptance_and_health_check_proposal": "离线缓冲顺序、去重、重传与ack可测试；Mac离线不阻断云端秘书。",
+      "requirement_source": "user_catalogue_112",
+      "desired_state": "planned_or_existing_pending_reconciliation",
+      "implementation_status": "unassessed",
+      "activation_status": "unknown",
+      "operational_health": "unknown",
+      "assurance_status": "not_audited",
+      "actual_component_bindings": [],
+      "current_evidence_refs": [],
+      "notes": "功能目录与检查建议；不是部署清单，也不是实时健康判定。",
+      "requirement_status": "retained_in_scope",
+      "verification_status": "not_revalidated_2026_09_16",
+      "work_packages": [
+        "D02",
+        "R01"
+      ],
+      "v4_disposition": "需求保留；复用已有交付，按新证据补缺口",
+      "original_requirement_unchanged": true
+    },
+    {
+      "id": "AH-047",
+      "original_id": 47,
+      "title": "香港学生签证管理",
+      "original_requirement": "有效期、续签窗口、材料、申请状态、提醒",
+      "domain_id": "D11",
+      "domain": "身份、行程与位置",
+      "classification": "scheduled_job",
+      "proposed_component_roles": [
+        "identity_timeline_service"
+      ],
+      "acceptance_and_health_check_proposal": "证件日期和续签节点来源明确；提醒通过模拟时钟验收。",
+      "requirement_source": "user_catalogue_112",
+      "desired_state": "planned_or_existing_pending_reconciliation",
+      "implementation_status": "unassessed",
+      "activation_status": "unknown",
+      "operational_health": "unknown",
+      "assurance_status": "not_audited",
+      "actual_component_bindings": [],
+      "current_evidence_refs": [],
+      "notes": "功能目录与检查建议；不是部署清单，也不是实时健康判定。",
+      "requirement_status": "retained_in_scope",
+      "verification_status": "not_revalidated_2026_09_16",
+      "work_packages": [
+        "X07"
+      ],
+      "v4_disposition": "需求保留；复用已有交付，按新证据补缺口",
+      "original_requirement_unchanged": true
+    },
+    {
+      "id": "AH-048",
+      "original_id": 48,
+      "title": "NOL / IANG / 7年路径",
+      "original_requirement": "官方规则版本、适用日期、个人假设、scenario timeline；规则变化提示",
+      "domain_id": "D11",
+      "domain": "身份、行程与位置",
+      "classification": "on_demand_service",
+      "proposed_component_roles": [
+        "identity_timeline_service"
+      ],
+      "acceptance_and_health_check_proposal": "法律/政策版本与个人scenario分开；规则过期明确提示待核验。",
+      "requirement_source": "user_catalogue_112",
+      "desired_state": "planned_or_existing_pending_reconciliation",
+      "implementation_status": "unassessed",
+      "activation_status": "unknown",
+      "operational_health": "unknown",
+      "assurance_status": "not_audited",
+      "actual_component_bindings": [],
+      "current_evidence_refs": [],
+      "notes": "功能目录与检查建议；不是部署清单，也不是实时健康判定。",
+      "requirement_status": "retained_in_scope",
+      "verification_status": "not_revalidated_2026_09_16",
+      "work_packages": [
+        "X07"
+      ],
+      "v4_disposition": "需求保留；复用已有交付，按新证据补缺口",
+      "original_requirement_unchanged": true
+    },
+    {
+      "id": "AH-049",
+      "original_id": 49,
+      "title": "行程时间线",
+      "original_requirement": "入出境、住宿、交换、会议、搬家、机票/凭证等统一时间线",
+      "domain_id": "D11",
+      "domain": "身份、行程与位置",
+      "classification": "on_demand_service",
+      "proposed_component_roles": [
+        "identity_timeline_service"
+      ],
+      "acceptance_and_health_check_proposal": "行程、票据与人工确认能对齐；取消/改签保留版本。",
+      "requirement_source": "user_catalogue_112",
+      "desired_state": "planned_or_existing_pending_reconciliation",
+      "implementation_status": "unassessed",
+      "activation_status": "unknown",
+      "operational_health": "unknown",
+      "assurance_status": "not_audited",
+      "actual_component_bindings": [],
+      "current_evidence_refs": [],
+      "notes": "功能目录与检查建议；不是部署清单，也不是实时健康判定。",
+      "requirement_status": "retained_in_scope",
+      "verification_status": "not_revalidated_2026_09_16",
+      "work_packages": [
+        "X07",
+        "S06"
+      ],
+      "v4_disposition": "需求保留；复用已有交付，按新证据补缺口",
+      "original_requirement_unchanged": true
+    },
+    {
+      "id": "AH-050",
+      "original_id": 50,
+      "title": "Location Evidence",
+      "original_requirement": "设备观察、人工确认、票据、行程等分来源保存",
+      "domain_id": "D11",
+      "domain": "身份、行程与位置",
+      "classification": "on_demand_service",
+      "proposed_component_roles": [
+        "identity_timeline_service"
+      ],
+      "acceptance_and_health_check_proposal": "device/manual/ticket等观测来源分开；矛盾定位待核验。",
+      "requirement_source": "user_catalogue_112",
+      "desired_state": "planned_or_existing_pending_reconciliation",
+      "implementation_status": "unassessed",
+      "activation_status": "unknown",
+      "operational_health": "unknown",
+      "assurance_status": "not_audited",
+      "actual_component_bindings": [],
+      "current_evidence_refs": [],
+      "notes": "功能目录与检查建议；不是部署清单，也不是实时健康判定。",
+      "requirement_status": "retained_in_scope",
+      "verification_status": "not_revalidated_2026_09_16",
+      "work_packages": [
+        "X07"
+      ],
+      "v4_disposition": "需求保留；复用已有交付，按新证据补缺口",
+      "original_requirement_unchanged": true
+    },
+    {
+      "id": "AH-051",
+      "original_id": 51,
+      "title": "IP 与所在地分离",
+      "original_requirement": "TW-AI 出口不能被记成“本人台湾”；VPN/ASN/出口 IP 只是网络事实",
+      "domain_id": "D11",
+      "domain": "身份、行程与位置",
+      "classification": "policy_or_invariant",
+      "proposed_component_roles": [
+        "identity_timeline_service"
+      ],
+      "acceptance_and_health_check_proposal": "VPN出口变化不能修改本人位置；固定反例测试。",
+      "requirement_source": "user_catalogue_112",
+      "desired_state": "planned_or_existing_pending_reconciliation",
+      "implementation_status": "unassessed",
+      "activation_status": "unknown",
+      "operational_health": "unknown",
+      "assurance_status": "not_audited",
+      "actual_component_bindings": [],
+      "current_evidence_refs": [],
+      "notes": "功能目录与检查建议；不是部署清单，也不是实时健康判定。",
+      "requirement_status": "retained_in_scope",
+      "verification_status": "not_revalidated_2026_09_16",
+      "work_packages": [
+        "X07"
+      ],
+      "v4_disposition": "需求保留；复用已有交付，按新证据补缺口",
+      "original_requirement_unchanged": true
+    },
+    {
+      "id": "AH-052",
+      "original_id": 52,
+      "title": "驾照 / 证件管理",
+      "original_requirement": "换证、续证、有效期、司法辖区规则、申请窗口",
+      "domain_id": "D11",
+      "domain": "身份、行程与位置",
+      "classification": "scheduled_job",
+      "proposed_component_roles": [
+        "identity_timeline_service"
+      ],
+      "acceptance_and_health_check_proposal": "司法辖区、有效期、窗口来源明确；提醒不凭假设到期日生成。",
+      "requirement_source": "user_catalogue_112",
+      "desired_state": "planned_or_existing_pending_reconciliation",
+      "implementation_status": "unassessed",
+      "activation_status": "unknown",
+      "operational_health": "unknown",
+      "assurance_status": "not_audited",
+      "actual_component_bindings": [],
+      "current_evidence_refs": [],
+      "notes": "功能目录与检查建议；不是部署清单，也不是实时健康判定。",
+      "requirement_status": "retained_in_scope",
+      "verification_status": "not_revalidated_2026_09_16",
+      "work_packages": [
+        "X07"
+      ],
+      "v4_disposition": "需求保留；复用已有交付，按新证据补缺口",
+      "original_requirement_unchanged": true
+    },
+    {
+      "id": "AH-053",
+      "original_id": 53,
+      "title": "医疗档案",
+      "original_requirement": "医生、机构、visit、diagnosis、检查、处方、剂量、费用、报告、复诊",
+      "domain_id": "D12",
+      "domain": "医疗与保险",
+      "classification": "on_demand_service",
+      "proposed_component_roles": [
+        "medical_service"
+      ],
+      "acceptance_and_health_check_proposal": "病历文件、就诊和处方来源可追溯；操作与访问审计覆盖敏感内容。",
+      "requirement_source": "user_catalogue_112",
+      "desired_state": "planned_or_existing_pending_reconciliation",
+      "implementation_status": "unassessed",
+      "activation_status": "unknown",
+      "operational_health": "unknown",
+      "assurance_status": "not_audited",
+      "actual_component_bindings": [],
+      "current_evidence_refs": [],
+      "notes": "功能目录与检查建议；不是部署清单，也不是实时健康判定。",
+      "requirement_status": "retained_in_scope",
+      "verification_status": "not_revalidated_2026_09_16",
+      "work_packages": [
+        "X08"
+      ],
+      "v4_disposition": "需求保留；复用已有交付，按新证据补缺口",
+      "original_requirement_unchanged": true
+    },
+    {
+      "id": "AH-054",
+      "original_id": 54,
+      "title": "用药记录",
+      "original_requirement": "“医生开过”“计划怎样吃”“实际记录吃了”三层分开",
+      "domain_id": "D12",
+      "domain": "医疗与保险",
+      "classification": "policy_or_invariant",
+      "proposed_component_roles": [
+        "medical_service"
+      ],
+      "acceptance_and_health_check_proposal": "处方、计划、实际服用各自独立；缺少服药记录不推定已服。",
+      "requirement_source": "user_catalogue_112",
+      "desired_state": "planned_or_existing_pending_reconciliation",
+      "implementation_status": "unassessed",
+      "activation_status": "unknown",
+      "operational_health": "unknown",
+      "assurance_status": "not_audited",
+      "actual_component_bindings": [],
+      "current_evidence_refs": [],
+      "notes": "功能目录与检查建议；不是部署清单，也不是实时健康判定。",
+      "requirement_status": "retained_in_scope",
+      "verification_status": "not_revalidated_2026_09_16",
+      "work_packages": [
+        "X08"
+      ],
+      "v4_disposition": "需求保留；复用已有交付，按新证据补缺口",
+      "original_requirement_unchanged": true
+    },
+    {
+      "id": "AH-055",
+      "original_id": 55,
+      "title": "药量估算",
+      "original_requirement": "根据处方和实际记录估算剩余量、续方窗口；假设清楚可见",
+      "domain_id": "D12",
+      "domain": "医疗与保险",
+      "classification": "scheduled_job",
+      "proposed_component_roles": [
+        "medical_service"
+      ],
+      "acceptance_and_health_check_proposal": "估算显示假设和可用记录区间；缺失数据时给出不确定范围。",
+      "requirement_source": "user_catalogue_112",
+      "desired_state": "planned_or_existing_pending_reconciliation",
+      "implementation_status": "unassessed",
+      "activation_status": "unknown",
+      "operational_health": "unknown",
+      "assurance_status": "not_audited",
+      "actual_component_bindings": [],
+      "current_evidence_refs": [],
+      "notes": "功能目录与检查建议；不是部署清单，也不是实时健康判定。",
+      "requirement_status": "retained_in_scope",
+      "verification_status": "not_revalidated_2026_09_16",
+      "work_packages": [
+        "X08"
+      ],
+      "v4_disposition": "需求保留；复用已有交付，按新证据补缺口",
+      "original_requirement_unchanged": true
+    },
+    {
+      "id": "AH-056",
+      "original_id": 56,
+      "title": "医疗复查提醒",
+      "original_requirement": "根据医嘱和经核验资料提示需要和医生讨论的复查；不自动改药",
+      "domain_id": "D12",
+      "domain": "医疗与保险",
+      "classification": "scheduled_job",
+      "proposed_component_roles": [
+        "medical_service"
+      ],
+      "acceptance_and_health_check_proposal": "提醒关联医嘱或经核验资料；系统不写入新剂量指令。",
+      "requirement_source": "user_catalogue_112",
+      "desired_state": "planned_or_existing_pending_reconciliation",
+      "implementation_status": "unassessed",
+      "activation_status": "unknown",
+      "operational_health": "unknown",
+      "assurance_status": "not_audited",
+      "actual_component_bindings": [],
+      "current_evidence_refs": [],
+      "notes": "功能目录与检查建议；不是部署清单，也不是实时健康判定。",
+      "requirement_status": "retained_in_scope",
+      "verification_status": "not_revalidated_2026_09_16",
+      "work_packages": [
+        "X08"
+      ],
+      "v4_disposition": "需求保留；复用已有交付，按新证据补缺口",
+      "original_requirement_unchanged": true
+    },
+    {
+      "id": "AH-057",
+      "original_id": 57,
+      "title": "就诊材料生成",
+      "original_requirement": "自动生成症状、时间线、用药、检查、关键变化摘要，供医生沟通",
+      "domain_id": "D12",
+      "domain": "医疗与保险",
+      "classification": "on_demand_service",
+      "proposed_component_roles": [
+        "medical_service"
+      ],
+      "acceptance_and_health_check_proposal": "就诊摘要逐项可追溯，缺失与矛盾显式显示；分享动作另行授权。",
+      "requirement_source": "user_catalogue_112",
+      "desired_state": "planned_or_existing_pending_reconciliation",
+      "implementation_status": "unassessed",
+      "activation_status": "unknown",
+      "operational_health": "unknown",
+      "assurance_status": "not_audited",
+      "actual_component_bindings": [],
+      "current_evidence_refs": [],
+      "notes": "功能目录与检查建议；不是部署清单，也不是实时健康判定。",
+      "requirement_status": "retained_in_scope",
+      "verification_status": "not_revalidated_2026_09_16",
+      "work_packages": [
+        "X08"
+      ],
+      "v4_disposition": "需求保留；复用已有交付，按新证据补缺口",
+      "original_requirement_unchanged": true
+    },
+    {
+      "id": "AH-058",
+      "original_id": 58,
+      "title": "医保 / 转诊 / 报销",
+      "original_requirement": "医保规则、panel clinic、referral、claim、费用、待办统一案件管理",
+      "domain_id": "D12",
+      "domain": "医疗与保险",
+      "classification": "on_demand_service",
+      "proposed_component_roles": [
+        "medical_service"
+      ],
+      "acceptance_and_health_check_proposal": "referral、claim、费用与材料缺口可读；外部等待和系统错误分开。",
+      "requirement_source": "user_catalogue_112",
+      "desired_state": "planned_or_existing_pending_reconciliation",
+      "implementation_status": "unassessed",
+      "activation_status": "unknown",
+      "operational_health": "unknown",
+      "assurance_status": "not_audited",
+      "actual_component_bindings": [],
+      "current_evidence_refs": [],
+      "notes": "功能目录与检查建议；不是部署清单，也不是实时健康判定。",
+      "requirement_status": "retained_in_scope",
+      "verification_status": "not_revalidated_2026_09_16",
+      "work_packages": [
+        "X08"
+      ],
+      "v4_disposition": "需求保留；复用已有交付，按新证据补缺口",
+      "original_requirement_unchanged": true
+    },
+    {
+      "id": "AH-059",
+      "original_id": 59,
+      "title": "银行账单导入",
+      "original_requirement": "银行卡等授权接口或导出文件读取",
+      "domain_id": "D13",
+      "domain": "财务与分摊",
+      "classification": "pipeline",
+      "proposed_component_roles": [
+        "finance_importer",
+        "finance_ledger"
+      ],
+      "acceptance_and_health_check_proposal": "账单行数/期间/币种校验，导入幂等；无授权接口显示文件导入模式。",
+      "requirement_source": "user_catalogue_112",
+      "desired_state": "planned_or_existing_pending_reconciliation",
+      "implementation_status": "unassessed",
+      "activation_status": "unknown",
+      "operational_health": "unknown",
+      "assurance_status": "not_audited",
+      "actual_component_bindings": [],
+      "current_evidence_refs": [],
+      "notes": "功能目录与检查建议；不是部署清单，也不是实时健康判定。",
+      "requirement_status": "retained_in_scope",
+      "verification_status": "not_revalidated_2026_09_16",
+      "work_packages": [
+        "X09"
+      ],
+      "v4_disposition": "需求保留；复用已有交付，按新证据补缺口",
+      "original_requirement_unchanged": true
+    },
+    {
+      "id": "AH-060",
+      "original_id": 60,
+      "title": "微信 / 支付宝账单",
+      "original_requirement": "在实际可导出/授权的情况下导入，不假装存在不存在的 API",
+      "domain_id": "D13",
+      "domain": "财务与分摊",
+      "classification": "pipeline",
+      "proposed_component_roles": [
+        "finance_importer",
+        "finance_ledger"
+      ],
+      "acceptance_and_health_check_proposal": "验收真实导出格式；无可用API不能显示已自动同步。",
+      "requirement_source": "user_catalogue_112",
+      "desired_state": "planned_or_existing_pending_reconciliation",
+      "implementation_status": "unassessed",
+      "activation_status": "unknown",
+      "operational_health": "unknown",
+      "assurance_status": "not_audited",
+      "actual_component_bindings": [],
+      "current_evidence_refs": [],
+      "notes": "功能目录与检查建议；不是部署清单，也不是实时健康判定。",
+      "requirement_status": "retained_in_scope",
+      "verification_status": "not_revalidated_2026_09_16",
+      "work_packages": [
+        "X09"
+      ],
+      "v4_disposition": "需求保留；复用已有交付，按新证据补缺口",
+      "original_requirement_unchanged": true
+    },
+    {
+      "id": "AH-061",
+      "original_id": 61,
+      "title": "自动记账",
+      "original_requirement": "merchant、category、金额、币种、账户、时间、备注",
+      "domain_id": "D13",
+      "domain": "财务与分摊",
+      "classification": "pipeline",
+      "proposed_component_roles": [
+        "finance_importer",
+        "finance_ledger"
+      ],
+      "acceptance_and_health_check_proposal": "每笔金额/币种/账户来源明确；分类置信度和用户纠正保留。",
+      "requirement_source": "user_catalogue_112",
+      "desired_state": "planned_or_existing_pending_reconciliation",
+      "implementation_status": "unassessed",
+      "activation_status": "unknown",
+      "operational_health": "unknown",
+      "assurance_status": "not_audited",
+      "actual_component_bindings": [],
+      "current_evidence_refs": [],
+      "notes": "功能目录与检查建议；不是部署清单，也不是实时健康判定。",
+      "requirement_status": "retained_in_scope",
+      "verification_status": "not_revalidated_2026_09_16",
+      "work_packages": [
+        "X09"
+      ],
+      "v4_disposition": "需求保留；复用已有交付，按新证据补缺口",
+      "original_requirement_unchanged": true
+    },
+    {
+      "id": "AH-062",
+      "original_id": 62,
+      "title": "财务去重",
+      "original_requirement": "转账、信用卡还款、退款不能重复算消费",
+      "domain_id": "D13",
+      "domain": "财务与分摊",
+      "classification": "pipeline",
+      "proposed_component_roles": [
+        "finance_importer",
+        "finance_ledger"
+      ],
+      "acceptance_and_health_check_proposal": "转账双边、信用卡还款、退款样本不得重复计消费。",
+      "requirement_source": "user_catalogue_112",
+      "desired_state": "planned_or_existing_pending_reconciliation",
+      "implementation_status": "unassessed",
+      "activation_status": "unknown",
+      "operational_health": "unknown",
+      "assurance_status": "not_audited",
+      "actual_component_bindings": [],
+      "current_evidence_refs": [],
+      "notes": "功能目录与检查建议；不是部署清单，也不是实时健康判定。",
+      "requirement_status": "retained_in_scope",
+      "verification_status": "not_revalidated_2026_09_16",
+      "work_packages": [
+        "X09"
+      ],
+      "v4_disposition": "需求保留；复用已有交付，按新证据补缺口",
+      "original_requirement_unchanged": true
+    },
+    {
+      "id": "AH-063",
+      "original_id": 63,
+      "title": "多币种",
+      "original_requirement": "MYR、HKD、CNY、USD 等分币种记录；换汇和汇率事实分开",
+      "domain_id": "D13",
+      "domain": "财务与分摊",
+      "classification": "on_demand_service",
+      "proposed_component_roles": [
+        "finance_importer",
+        "finance_ledger"
+      ],
+      "acceptance_and_health_check_proposal": "原币金额保留；换汇交易和用于显示的汇率记录分开。",
+      "requirement_source": "user_catalogue_112",
+      "desired_state": "planned_or_existing_pending_reconciliation",
+      "implementation_status": "unassessed",
+      "activation_status": "unknown",
+      "operational_health": "unknown",
+      "assurance_status": "not_audited",
+      "actual_component_bindings": [],
+      "current_evidence_refs": [],
+      "notes": "功能目录与检查建议；不是部署清单，也不是实时健康判定。",
+      "requirement_status": "retained_in_scope",
+      "verification_status": "not_revalidated_2026_09_16",
+      "work_packages": [
+        "X09"
+      ],
+      "v4_disposition": "需求保留；复用已有交付，按新证据补缺口",
+      "original_requirement_unchanged": true
+    },
+    {
+      "id": "AH-064",
+      "original_id": 64,
+      "title": "月度消费分析",
+      "original_requirement": "总支出、类别、异常、可削减项目、固定成本、趋势；显示账单覆盖率",
+      "domain_id": "D13",
+      "domain": "财务与分摊",
+      "classification": "scheduled_job",
+      "proposed_component_roles": [
+        "finance_importer",
+        "finance_ledger"
+      ],
+      "acceptance_and_health_check_proposal": "月报显示账单覆盖率；资料不全不宣布完整总支出。",
+      "requirement_source": "user_catalogue_112",
+      "desired_state": "planned_or_existing_pending_reconciliation",
+      "implementation_status": "unassessed",
+      "activation_status": "unknown",
+      "operational_health": "unknown",
+      "assurance_status": "not_audited",
+      "actual_component_bindings": [],
+      "current_evidence_refs": [],
+      "notes": "功能目录与检查建议；不是部署清单，也不是实时健康判定。",
+      "requirement_status": "retained_in_scope",
+      "verification_status": "not_revalidated_2026_09_16",
+      "work_packages": [
+        "X09"
+      ],
+      "v4_disposition": "需求保留；复用已有交付，按新证据补缺口",
+      "original_requirement_unchanged": true
+    },
+    {
+      "id": "AH-065",
+      "original_id": 65,
+      "title": "Budget / Cash Flow",
+      "original_requirement": "收入、预算、固定支出、现金流、储蓄计划",
+      "domain_id": "D13",
+      "domain": "财务与分摊",
+      "classification": "on_demand_service",
+      "proposed_component_roles": [
+        "finance_importer",
+        "finance_ledger"
+      ],
+      "acceptance_and_health_check_proposal": "预算、实际、预测分开；现金流情景不能当作已发生交易。",
+      "requirement_source": "user_catalogue_112",
+      "desired_state": "planned_or_existing_pending_reconciliation",
+      "implementation_status": "unassessed",
+      "activation_status": "unknown",
+      "operational_health": "unknown",
+      "assurance_status": "not_audited",
+      "actual_component_bindings": [],
+      "current_evidence_refs": [],
+      "notes": "功能目录与检查建议；不是部署清单，也不是实时健康判定。",
+      "requirement_status": "retained_in_scope",
+      "verification_status": "not_revalidated_2026_09_16",
+      "work_packages": [
+        "X09"
+      ],
+      "v4_disposition": "需求保留；复用已有交付，按新证据补缺口",
+      "original_requirement_unchanged": true
+    },
+    {
+      "id": "AH-066",
+      "original_id": 66,
+      "title": "订阅资产账本",
+      "original_requirement": "ChatGPT、API、VPS、Thunder、域名、Neon、备份、科研工具等统一管理",
+      "domain_id": "D14",
+      "domain": "订阅、成本与续费",
+      "classification": "on_demand_service",
+      "proposed_component_roles": [
+        "asset_cost_service",
+        "model_gateway"
+      ],
+      "acceptance_and_health_check_proposal": "订阅资产有账单/合约/人工确认来源；停用与到期分开。",
+      "requirement_source": "user_catalogue_112",
+      "desired_state": "planned_or_existing_pending_reconciliation",
+      "implementation_status": "unassessed",
+      "activation_status": "unknown",
+      "operational_health": "unknown",
+      "assurance_status": "not_audited",
+      "actual_component_bindings": [],
+      "current_evidence_refs": [],
+      "notes": "功能目录与检查建议；不是部署清单，也不是实时健康判定。",
+      "requirement_status": "retained_in_scope",
+      "verification_status": "not_revalidated_2026_09_16",
+      "work_packages": [
+        "X10"
+      ],
+      "v4_disposition": "保留包括Neon在内的历史订阅费用；退出后停止未来续费规划，不抹去历史。",
+      "original_requirement_unchanged": true
+    },
+    {
+      "id": "AH-067",
+      "original_id": 67,
+      "title": "续费提醒",
+      "original_requirement": "根据真实到期时间提醒充值；续费以后重新计算下次日期，不机械每30天提醒",
+      "domain_id": "D14",
+      "domain": "订阅、成本与续费",
+      "classification": "scheduled_job",
+      "proposed_component_roles": [
+        "asset_cost_service",
+        "model_gateway"
+      ],
+      "acceptance_and_health_check_proposal": "实际续费成功后更新下次时间；不按固定30天错误滚动。",
+      "requirement_source": "user_catalogue_112",
+      "desired_state": "planned_or_existing_pending_reconciliation",
+      "implementation_status": "unassessed",
+      "activation_status": "unknown",
+      "operational_health": "unknown",
+      "assurance_status": "not_audited",
+      "actual_component_bindings": [],
+      "current_evidence_refs": [],
+      "notes": "功能目录与检查建议；不是部署清单，也不是实时健康判定。",
+      "requirement_status": "retained_in_scope",
+      "verification_status": "not_revalidated_2026_09_16",
+      "work_packages": [
+        "X10",
+        "S08"
+      ],
+      "v4_disposition": "需求保留；复用已有交付，按新证据补缺口",
+      "original_requirement_unchanged": true
+    },
+    {
+      "id": "AH-068",
+      "original_id": 68,
+      "title": "API 余额监控",
+      "original_requirement": "模型供应商余额、额度、异常费用；低于阈值提醒；必要时降级",
+      "domain_id": "D14",
+      "domain": "订阅、成本与续费",
+      "classification": "scheduled_job",
+      "proposed_component_roles": [
+        "asset_cost_service",
+        "model_gateway"
+      ],
+      "acceptance_and_health_check_proposal": "余额/usage接口与观测时间明确；API不支持的余额标unknown。",
+      "requirement_source": "user_catalogue_112",
+      "desired_state": "planned_or_existing_pending_reconciliation",
+      "implementation_status": "unassessed",
+      "activation_status": "unknown",
+      "operational_health": "unknown",
+      "assurance_status": "not_audited",
+      "actual_component_bindings": [],
+      "current_evidence_refs": [],
+      "notes": "功能目录与检查建议；不是部署清单，也不是实时健康判定。",
+      "requirement_status": "retained_in_scope",
+      "verification_status": "not_revalidated_2026_09_16",
+      "work_packages": [
+        "L04",
+        "X10"
+      ],
+      "v4_disposition": "需求保留；复用已有交付，按新证据补缺口",
+      "original_requirement_unchanged": true
+    },
+    {
+      "id": "AH-069",
+      "original_id": 69,
+      "title": "两人费用分摊",
+      "original_requirement": "网络/VPS等共享成本、约定和实际支付记录；不共享银行账户",
+      "domain_id": "D13",
+      "domain": "财务与分摊",
+      "classification": "on_demand_service",
+      "proposed_component_roles": [
+        "finance_importer",
+        "finance_ledger"
+      ],
+      "acceptance_and_health_check_proposal": "费用约定、已付和待付分开；跨用户账单访问被拒绝。",
+      "requirement_source": "user_catalogue_112",
+      "desired_state": "planned_or_existing_pending_reconciliation",
+      "implementation_status": "unassessed",
+      "activation_status": "unknown",
+      "operational_health": "unknown",
+      "assurance_status": "not_audited",
+      "actual_component_bindings": [],
+      "current_evidence_refs": [],
+      "notes": "功能目录与检查建议；不是部署清单，也不是实时健康判定。",
+      "requirement_status": "retained_in_scope",
+      "verification_status": "not_revalidated_2026_09_16",
+      "work_packages": [
+        "X09",
+        "X10"
+      ],
+      "v4_disposition": "需求保留；复用已有交付，按新证据补缺口",
+      "original_requirement_unchanged": true
+    },
+    {
+      "id": "AH-070",
+      "original_id": 70,
+      "title": "Long-term Memory",
+      "original_requirement": "用户确认的目标、偏好、限制、项目决定、时间线长期保存",
+      "domain_id": "D15",
+      "domain": "记忆、权限与受控执行",
+      "classification": "policy_or_invariant",
+      "proposed_component_roles": [
+        "memory_service",
+        "policy_service",
+        "action_service",
+        "export_retention"
+      ],
+      "acceptance_and_health_check_proposal": "已确认记忆含来源和版本；旧对话推断不能直接提升为用户确认。",
+      "requirement_source": "user_catalogue_112",
+      "desired_state": "planned_or_existing_pending_reconciliation",
+      "implementation_status": "unassessed",
+      "activation_status": "unknown",
+      "operational_health": "unknown",
+      "assurance_status": "not_audited",
+      "actual_component_bindings": [],
+      "current_evidence_refs": [],
+      "notes": "功能目录与检查建议；不是部署清单，也不是实时健康判定。",
+      "requirement_status": "retained_in_scope",
+      "verification_status": "not_revalidated_2026_09_16",
+      "work_packages": [
+        "U05",
+        "K09"
+      ],
+      "v4_disposition": "需求保留；复用已有交付，按新证据补缺口",
+      "original_requirement_unchanged": true
+    },
+    {
+      "id": "AH-071",
+      "original_id": 71,
+      "title": "Memory 修正",
+      "original_requirement": "错误记忆可纠正、撤回、覆盖、保留版本；不能因为旧摘要错误长期复用",
+      "domain_id": "D15",
+      "domain": "记忆、权限与受控执行",
+      "classification": "policy_or_invariant",
+      "proposed_component_roles": [
+        "memory_service",
+        "policy_service",
+        "action_service",
+        "export_retention"
+      ],
+      "acceptance_and_health_check_proposal": "纠正后新查询采用新版本；旧记忆保留审计但不得复活。",
+      "requirement_source": "user_catalogue_112",
+      "desired_state": "planned_or_existing_pending_reconciliation",
+      "implementation_status": "unassessed",
+      "activation_status": "unknown",
+      "operational_health": "unknown",
+      "assurance_status": "not_audited",
+      "actual_component_bindings": [],
+      "current_evidence_refs": [],
+      "notes": "功能目录与检查建议；不是部署清单，也不是实时健康判定。",
+      "requirement_status": "retained_in_scope",
+      "verification_status": "not_revalidated_2026_09_16",
+      "work_packages": [
+        "U05",
+        "O04"
+      ],
+      "v4_disposition": "需求保留；复用已有交付，按新证据补缺口",
+      "original_requirement_unchanged": true
+    },
+    {
+      "id": "AH-072",
+      "original_id": 72,
+      "title": "三层资料权限",
+      "original_requirement": "Private Core / Project Internal / Shareable Delivery",
+      "domain_id": "D15",
+      "domain": "记忆、权限与受控执行",
+      "classification": "policy_or_invariant",
+      "proposed_component_roles": [
+        "memory_service",
+        "policy_service",
+        "action_service",
+        "export_retention"
+      ],
+      "acceptance_and_health_check_proposal": "三层资料各有权限测试；导出与共享遵守相同过滤规则。",
+      "requirement_source": "user_catalogue_112",
+      "desired_state": "planned_or_existing_pending_reconciliation",
+      "implementation_status": "unassessed",
+      "activation_status": "unknown",
+      "operational_health": "unknown",
+      "assurance_status": "not_audited",
+      "actual_component_bindings": [],
+      "current_evidence_refs": [],
+      "notes": "功能目录与检查建议；不是部署清单，也不是实时健康判定。",
+      "requirement_status": "retained_in_scope",
+      "verification_status": "not_revalidated_2026_09_16",
+      "work_packages": [
+        "K09",
+        "L01"
+      ],
+      "v4_disposition": "需求保留；复用已有交付，按新证据补缺口",
+      "original_requirement_unchanged": true
+    },
+    {
+      "id": "AH-073",
+      "original_id": 73,
+      "title": "ChatGPT Memory 隔离",
+      "original_requirement": "主账号长期 Memory 不给朋友/团队；AssistHub DB 与原生 Memory 分开治理",
+      "domain_id": "D15",
+      "domain": "记忆、权限与受控执行",
+      "classification": "policy_or_invariant",
+      "proposed_component_roles": [
+        "memory_service",
+        "policy_service",
+        "action_service",
+        "export_retention"
+      ],
+      "acceptance_and_health_check_proposal": "原生ChatGPT Memory与AssistHub数据分开管理；团队交接不泄露个人Memory。",
+      "requirement_source": "user_catalogue_112",
+      "desired_state": "planned_or_existing_pending_reconciliation",
+      "implementation_status": "unassessed",
+      "activation_status": "unknown",
+      "operational_health": "unknown",
+      "assurance_status": "not_audited",
+      "actual_component_bindings": [],
+      "current_evidence_refs": [],
+      "notes": "功能目录与检查建议；不是部署清单，也不是实时健康判定。",
+      "requirement_status": "retained_in_scope",
+      "verification_status": "not_revalidated_2026_09_16",
+      "work_packages": [
+        "U05",
+        "R02"
+      ],
+      "v4_disposition": "需求保留；复用已有交付，按新证据补缺口",
+      "original_requirement_unchanged": true
+    },
+    {
+      "id": "AH-074",
+      "original_id": 74,
+      "title": "人类秘书交接",
+      "original_requirement": "可生成项目状态、任务、联系人、deadline、证据、下一步的最小交接包",
+      "domain_id": "D15",
+      "domain": "记忆、权限与受控执行",
+      "classification": "on_demand_service",
+      "proposed_component_roles": [
+        "memory_service",
+        "policy_service",
+        "action_service",
+        "export_retention"
+      ],
+      "acceptance_and_health_check_proposal": "交接包只含授权scope；缺失材料清单和证据链接可见。",
+      "requirement_source": "user_catalogue_112",
+      "desired_state": "planned_or_existing_pending_reconciliation",
+      "implementation_status": "unassessed",
+      "activation_status": "unknown",
+      "operational_health": "unknown",
+      "assurance_status": "not_audited",
+      "actual_component_bindings": [],
+      "current_evidence_refs": [],
+      "notes": "功能目录与检查建议；不是部署清单，也不是实时健康判定。",
+      "requirement_status": "retained_in_scope",
+      "verification_status": "not_revalidated_2026_09_16",
+      "work_packages": [
+        "R02"
+      ],
+      "v4_disposition": "需求保留；复用已有交付，按新证据补缺口",
+      "original_requirement_unchanged": true
+    },
+    {
+      "id": "AH-075",
+      "original_id": 75,
+      "title": "人类秘书 RBAC",
+      "original_requirement": "按项目/领域授权；例如允许学业，不允许医疗财务；随时 revoke",
+      "domain_id": "D15",
+      "domain": "记忆、权限与受控执行",
+      "classification": "policy_or_invariant",
+      "proposed_component_roles": [
+        "memory_service",
+        "policy_service",
+        "action_service",
+        "export_retention"
+      ],
+      "acceptance_and_health_check_proposal": "角色按项目/领域授权；revoke立即影响读取与工具执行。",
+      "requirement_source": "user_catalogue_112",
+      "desired_state": "planned_or_existing_pending_reconciliation",
+      "implementation_status": "unassessed",
+      "activation_status": "unknown",
+      "operational_health": "unknown",
+      "assurance_status": "not_audited",
+      "actual_component_bindings": [],
+      "current_evidence_refs": [],
+      "notes": "功能目录与检查建议；不是部署清单，也不是实时健康判定。",
+      "requirement_status": "retained_in_scope",
+      "verification_status": "not_revalidated_2026_09_16",
+      "work_packages": [
+        "R02",
+        "L01"
+      ],
+      "v4_disposition": "需求保留；复用已有交付，按新证据补缺口",
+      "original_requirement_unchanged": true
+    },
+    {
+      "id": "AH-076",
+      "original_id": 76,
+      "title": "导出迁移",
+      "original_requirement": "Markdown、JSON、CSV、ICS、附件索引；换 VPS、前端、模型不丢记忆",
+      "domain_id": "D15",
+      "domain": "记忆、权限与受控执行",
+      "classification": "on_demand_service",
+      "proposed_component_roles": [
+        "memory_service",
+        "policy_service",
+        "action_service",
+        "export_retention"
+      ],
+      "acceptance_and_health_check_proposal": "导出可被干净环境读取；附件索引、版本和关联关系不丢失。",
+      "requirement_source": "user_catalogue_112",
+      "desired_state": "planned_or_existing_pending_reconciliation",
+      "implementation_status": "unassessed",
+      "activation_status": "unknown",
+      "operational_health": "unknown",
+      "assurance_status": "not_audited",
+      "actual_component_bindings": [],
+      "current_evidence_refs": [],
+      "notes": "功能目录与检查建议；不是部署清单，也不是实时健康判定。",
+      "requirement_status": "retained_in_scope",
+      "verification_status": "not_revalidated_2026_09_16",
+      "work_packages": [
+        "O04",
+        "U05",
+        "D07"
+      ],
+      "v4_disposition": "需求保留；复用已有交付，按新证据补缺口",
+      "original_requirement_unchanged": true
+    },
+    {
+      "id": "AH-077",
+      "original_id": 77,
+      "title": "命名查询 API",
+      "original_requirement": "get_brief / tasks / deadlines / changes / waiting / project_state / evidence / source_health / renewals / search",
+      "domain_id": "D01",
+      "domain": "交互、查询与用户反馈",
+      "classification": "on_demand_service",
+      "proposed_component_roles": [
+        "query_api",
+        "feedback_service"
+      ],
+      "acceptance_and_health_check_proposal": "命名API有契约测试、覆盖水位、有限返回；能回答的查询不触发模型。",
+      "requirement_source": "user_catalogue_112",
+      "desired_state": "planned_or_existing_pending_reconciliation",
+      "implementation_status": "unassessed",
+      "activation_status": "unknown",
+      "operational_health": "unknown",
+      "assurance_status": "not_audited",
+      "actual_component_bindings": [],
+      "current_evidence_refs": [],
+      "notes": "功能目录与检查建议；不是部署清单，也不是实时健康判定。",
+      "requirement_status": "retained_in_scope",
+      "verification_status": "not_revalidated_2026_09_16",
+      "work_packages": [
+        "U01",
+        "U02"
+      ],
+      "v4_disposition": "需求保留；复用已有交付，按新证据补缺口",
+      "original_requirement_unchanged": true
+    },
+    {
+      "id": "AH-078",
+      "original_id": 78,
+      "title": "内部状态 API",
+      "original_requirement": "confirm_candidate / complete_task / snooze_task / correct_memory / record_decision 等",
+      "domain_id": "D01",
+      "domain": "交互、查询与用户反馈",
+      "classification": "on_demand_service",
+      "proposed_component_roles": [
+        "query_api",
+        "feedback_service"
+      ],
+      "acceptance_and_health_check_proposal": "内部状态写入做幂等、权限及expected_revision检查；操作留痕。",
+      "requirement_source": "user_catalogue_112",
+      "desired_state": "planned_or_existing_pending_reconciliation",
+      "implementation_status": "unassessed",
+      "activation_status": "unknown",
+      "operational_health": "unknown",
+      "assurance_status": "not_audited",
+      "actual_component_bindings": [],
+      "current_evidence_refs": [],
+      "notes": "功能目录与检查建议；不是部署清单，也不是实时健康判定。",
+      "requirement_status": "retained_in_scope",
+      "verification_status": "not_revalidated_2026_09_16",
+      "work_packages": [
+        "U03",
+        "U05"
+      ],
+      "v4_disposition": "需求保留；复用已有交付，按新证据补缺口",
+      "original_requirement_unchanged": true
+    },
+    {
+      "id": "AH-079",
+      "original_id": 79,
+      "title": "受控 Action Request",
+      "original_requirement": "所有外部动作先形成 request，保存目标、参数、有效期、approval 和幂等键",
+      "domain_id": "D15",
+      "domain": "记忆、权限与受控执行",
+      "classification": "policy_or_invariant",
+      "proposed_component_roles": [
+        "memory_service",
+        "policy_service",
+        "action_service",
+        "export_retention"
+      ],
+      "acceptance_and_health_check_proposal": "request绑定目标、参数、有效期、approval、幂等键；模型不能自造批准。",
+      "requirement_source": "user_catalogue_112",
+      "desired_state": "planned_or_existing_pending_reconciliation",
+      "implementation_status": "unassessed",
+      "activation_status": "unknown",
+      "operational_health": "unknown",
+      "assurance_status": "not_audited",
+      "actual_component_bindings": [],
+      "current_evidence_refs": [],
+      "notes": "功能目录与检查建议；不是部署清单，也不是实时健康判定。",
+      "requirement_status": "retained_in_scope",
+      "verification_status": "not_revalidated_2026_09_16",
+      "work_packages": [
+        "L02",
+        "L03"
+      ],
+      "v4_disposition": "需求保留；复用已有交付，按新证据补缺口",
+      "original_requirement_unchanged": true
+    },
+    {
+      "id": "AH-080",
+      "original_id": 80,
+      "title": "草稿模式",
+      "original_requirement": "可以先替你写 WhatsApp 回复、邮件、日历变更等草稿，但不直接发送",
+      "domain_id": "D15",
+      "domain": "记忆、权限与受控执行",
+      "classification": "on_demand_service",
+      "proposed_component_roles": [
+        "memory_service",
+        "policy_service",
+        "action_service",
+        "export_retention"
+      ],
+      "acceptance_and_health_check_proposal": "创建草稿不发送；后续修改产生新版本并使旧发送批准失效。",
+      "requirement_source": "user_catalogue_112",
+      "desired_state": "planned_or_existing_pending_reconciliation",
+      "implementation_status": "unassessed",
+      "activation_status": "unknown",
+      "operational_health": "unknown",
+      "assurance_status": "not_audited",
+      "actual_component_bindings": [],
+      "current_evidence_refs": [],
+      "notes": "功能目录与检查建议；不是部署清单，也不是实时健康判定。",
+      "requirement_status": "retained_in_scope",
+      "verification_status": "not_revalidated_2026_09_16",
+      "work_packages": [
+        "W03",
+        "L02"
+      ],
+      "v4_disposition": "需求保留；复用已有交付，按新证据补缺口",
+      "original_requirement_unchanged": true
+    },
+    {
+      "id": "AH-081",
+      "original_id": 81,
+      "title": "Approval 模式",
+      "original_requirement": "你明确批准后发送消息、更新日历或执行获准操作",
+      "domain_id": "D15",
+      "domain": "记忆、权限与受控执行",
+      "classification": "policy_or_invariant",
+      "proposed_component_roles": [
+        "memory_service",
+        "policy_service",
+        "action_service",
+        "export_retention"
+      ],
+      "acceptance_and_health_check_proposal": "执行时重新验证明确批准的范围/版本/有效期；过期批准拒绝。",
+      "requirement_source": "user_catalogue_112",
+      "desired_state": "planned_or_existing_pending_reconciliation",
+      "implementation_status": "unassessed",
+      "activation_status": "unknown",
+      "operational_health": "unknown",
+      "assurance_status": "not_audited",
+      "actual_component_bindings": [],
+      "current_evidence_refs": [],
+      "notes": "功能目录与检查建议；不是部署清单，也不是实时健康判定。",
+      "requirement_status": "retained_in_scope",
+      "verification_status": "not_revalidated_2026_09_16",
+      "work_packages": [
+        "L02",
+        "U03"
+      ],
+      "v4_disposition": "需求保留；复用已有交付，按新证据补缺口",
+      "original_requirement_unchanged": true
+    },
+    {
+      "id": "AH-082",
+      "original_id": 82,
+      "title": "低风险自动动作",
+      "original_requirement": "未来可对白名单内的狭窄行为预授权，但权限可以即时撤销",
+      "domain_id": "D15",
+      "domain": "记忆、权限与受控执行",
+      "classification": "policy_or_invariant",
+      "proposed_component_roles": [
+        "memory_service",
+        "policy_service",
+        "action_service",
+        "export_retention"
+      ],
+      "acceptance_and_health_check_proposal": "预授权可即时撤销；每个runbook限目标、次数、频率和成本。",
+      "requirement_source": "user_catalogue_112",
+      "desired_state": "planned_or_existing_pending_reconciliation",
+      "implementation_status": "unassessed",
+      "activation_status": "unknown",
+      "operational_health": "unknown",
+      "assurance_status": "not_audited",
+      "actual_component_bindings": [],
+      "current_evidence_refs": [],
+      "notes": "功能目录与检查建议；不是部署清单，也不是实时健康判定。",
+      "requirement_status": "retained_in_scope",
+      "verification_status": "not_revalidated_2026_09_16",
+      "work_packages": [
+        "L01",
+        "L02"
+      ],
+      "v4_disposition": "需求保留；复用已有交付，按新证据补缺口",
+      "original_requirement_unchanged": true
+    },
+    {
+      "id": "AH-083",
+      "original_id": 83,
+      "title": "高风险禁止自动执行",
+      "original_requirement": "自动付款、投资、提交作业、申请提交、医疗调药、敏感数据外发、删除生产资料等不能由“全权托管”隐式授权",
+      "domain_id": "D15",
+      "domain": "记忆、权限与受控执行",
+      "classification": "policy_or_invariant",
+      "proposed_component_roles": [
+        "memory_service",
+        "policy_service",
+        "action_service",
+        "export_retention"
+      ],
+      "acceptance_and_health_check_proposal": "高风险动作的隐式全权授权被拒绝；禁止能力由服务端强制执行。",
+      "requirement_source": "user_catalogue_112",
+      "desired_state": "planned_or_existing_pending_reconciliation",
+      "implementation_status": "unassessed",
+      "activation_status": "unknown",
+      "operational_health": "unknown",
+      "assurance_status": "not_audited",
+      "actual_component_bindings": [],
+      "current_evidence_refs": [],
+      "notes": "功能目录与检查建议；不是部署清单，也不是实时健康判定。",
+      "requirement_status": "retained_in_scope",
+      "verification_status": "not_revalidated_2026_09_16",
+      "work_packages": [
+        "L01",
+        "O03",
+        "R04"
+      ],
+      "v4_disposition": "需求保留；复用已有交付，按新证据补缺口",
+      "original_requirement_unchanged": true
+    },
+    {
+      "id": "AH-084",
+      "original_id": 84,
+      "title": "Action 回读",
+      "original_requirement": "执行动作以后从目标系统确认结果，不能“API 返回成功”就宣布任务完成",
+      "domain_id": "D15",
+      "domain": "记忆、权限与受控执行",
+      "classification": "on_demand_service",
+      "proposed_component_roles": [
+        "memory_service",
+        "policy_service",
+        "action_service",
+        "export_retention"
+      ],
+      "acceptance_and_health_check_proposal": "回读证据对应具体目标操作；仅HTTP成功不能标为业务完成。",
+      "requirement_source": "user_catalogue_112",
+      "desired_state": "planned_or_existing_pending_reconciliation",
+      "implementation_status": "unassessed",
+      "activation_status": "unknown",
+      "operational_health": "unknown",
+      "assurance_status": "not_audited",
+      "actual_component_bindings": [],
+      "current_evidence_refs": [],
+      "notes": "功能目录与检查建议；不是部署清单，也不是实时健康判定。",
+      "requirement_status": "retained_in_scope",
+      "verification_status": "not_revalidated_2026_09_16",
+      "work_packages": [
+        "L03",
+        "C03",
+        "C06"
+      ],
+      "v4_disposition": "需求保留；复用已有交付，按新证据补缺口",
+      "original_requirement_unchanged": true
+    },
+    {
+      "id": "AH-085",
+      "original_id": 85,
+      "title": "Source Health",
+      "original_requirement": "每个来源分别监控认证、在线、最近同步、新鲜度、coverage gap、错误",
+      "domain_id": "D16",
+      "domain": "可靠性、发布与网络底座",
+      "classification": "pipeline",
+      "proposed_component_roles": [
+        "ops_probe",
+        "health_evaluator",
+        "queue_core",
+        "backup_runner",
+        "network_foundation"
+      ],
+      "acceptance_and_health_check_proposal": "每源auth/connectivity/freshness/gap独立；观测过期自动显示unknown。",
+      "requirement_source": "user_catalogue_112",
+      "desired_state": "planned_or_existing_pending_reconciliation",
+      "implementation_status": "unassessed",
+      "activation_status": "unknown",
+      "operational_health": "unknown",
+      "assurance_status": "not_audited",
+      "actual_component_bindings": [],
+      "current_evidence_refs": [],
+      "notes": "功能目录与检查建议；不是部署清单，也不是实时健康判定。",
+      "requirement_status": "retained_in_scope",
+      "verification_status": "not_revalidated_2026_09_16",
+      "work_packages": [
+        "L05",
+        "H02",
+        "O06"
+      ],
+      "v4_disposition": "需求保留；复用已有交付，按新证据补缺口",
+      "original_requirement_unchanged": true
+    },
+    {
+      "id": "AH-086",
+      "original_id": 86,
+      "title": "Sync Audit",
+      "original_requirement": "每次同步记录 seen / inserted / updated / skipped / failed、cursor、时间范围",
+      "domain_id": "D16",
+      "domain": "可靠性、发布与网络底座",
+      "classification": "pipeline",
+      "proposed_component_roles": [
+        "ops_probe",
+        "health_evaluator",
+        "queue_core",
+        "backup_runner",
+        "network_foundation"
+      ],
+      "acceptance_and_health_check_proposal": "每轮seen/inserted/updated/skipped/failed可对账；失败轮次也必须留下记录。",
+      "requirement_source": "user_catalogue_112",
+      "desired_state": "planned_or_existing_pending_reconciliation",
+      "implementation_status": "unassessed",
+      "activation_status": "unknown",
+      "operational_health": "unknown",
+      "assurance_status": "not_audited",
+      "actual_component_bindings": [],
+      "current_evidence_refs": [],
+      "notes": "功能目录与检查建议；不是部署清单，也不是实时健康判定。",
+      "requirement_status": "retained_in_scope",
+      "verification_status": "not_revalidated_2026_09_16",
+      "work_packages": [
+        "D02",
+        "K03",
+        "L05"
+      ],
+      "v4_disposition": "需求保留；复用已有交付，按新证据补缺口",
+      "original_requirement_unchanged": true
+    },
+    {
+      "id": "AH-087",
+      "original_id": 87,
+      "title": "Idempotency",
+      "original_requirement": "网络重试、容器重启、相同事件重复进入不会重复制造正式记录",
+      "domain_id": "D16",
+      "domain": "可靠性、发布与网络底座",
+      "classification": "policy_or_invariant",
+      "proposed_component_roles": [
+        "ops_probe",
+        "health_evaluator",
+        "queue_core",
+        "backup_runner",
+        "network_foundation"
+      ],
+      "acceptance_and_health_check_proposal": "重启、重复投递、重试不产生重复任务或重复外部动作。",
+      "requirement_source": "user_catalogue_112",
+      "desired_state": "planned_or_existing_pending_reconciliation",
+      "implementation_status": "unassessed",
+      "activation_status": "unknown",
+      "operational_health": "unknown",
+      "assurance_status": "not_audited",
+      "actual_component_bindings": [],
+      "current_evidence_refs": [],
+      "notes": "功能目录与检查建议；不是部署清单，也不是实时健康判定。",
+      "requirement_status": "retained_in_scope",
+      "verification_status": "not_revalidated_2026_09_16",
+      "work_packages": [
+        "K05",
+        "L03",
+        "C02"
+      ],
+      "v4_disposition": "需求保留；复用已有交付，按新证据补缺口",
+      "original_requirement_unchanged": true
+    },
+    {
+      "id": "AH-088",
+      "original_id": 88,
+      "title": "Evidence Traceability",
+      "original_requirement": "每个任务、提醒、判断可以追到具体消息、页面、文件或用户确认",
+      "domain_id": "D16",
+      "domain": "可靠性、发布与网络底座",
+      "classification": "policy_or_invariant",
+      "proposed_component_roles": [
+        "ops_probe",
+        "health_evaluator",
+        "queue_core",
+        "backup_runner",
+        "network_foundation"
+      ],
+      "acceptance_and_health_check_proposal": "正式状态能追到消息/页面/文件/用户确认；断链证据阻止verified。",
+      "requirement_source": "user_catalogue_112",
+      "desired_state": "planned_or_existing_pending_reconciliation",
+      "implementation_status": "unassessed",
+      "activation_status": "unknown",
+      "operational_health": "unknown",
+      "assurance_status": "not_audited",
+      "actual_component_bindings": [],
+      "current_evidence_refs": [],
+      "notes": "功能目录与检查建议；不是部署清单，也不是实时健康判定。",
+      "requirement_status": "retained_in_scope",
+      "verification_status": "not_revalidated_2026_09_16",
+      "work_packages": [
+        "K03",
+        "K05",
+        "X05"
+      ],
+      "v4_disposition": "需求保留；复用已有交付，按新证据补缺口",
+      "original_requirement_unchanged": true
+    },
+    {
+      "id": "AH-089",
+      "original_id": 89,
+      "title": "Time Semantics",
+      "original_requirement": "UTC + 原时区；date-only 不乱补具体时间；occurred/observed/ingested/processed 分开",
+      "domain_id": "D16",
+      "domain": "可靠性、发布与网络底座",
+      "classification": "policy_or_invariant",
+      "proposed_component_roles": [
+        "ops_probe",
+        "health_evaluator",
+        "queue_core",
+        "backup_runner",
+        "network_foundation"
+      ],
+      "acceptance_and_health_check_proposal": "occurred/observed/ingested/processed独立；date-only不补默认时刻。",
+      "requirement_source": "user_catalogue_112",
+      "desired_state": "planned_or_existing_pending_reconciliation",
+      "implementation_status": "unassessed",
+      "activation_status": "unknown",
+      "operational_health": "unknown",
+      "assurance_status": "not_audited",
+      "actual_component_bindings": [],
+      "current_evidence_refs": [],
+      "notes": "功能目录与检查建议；不是部署清单，也不是实时健康判定。",
+      "requirement_status": "retained_in_scope",
+      "verification_status": "not_revalidated_2026_09_16",
+      "work_packages": [
+        "K07",
+        "S06"
+      ],
+      "v4_disposition": "需求保留；复用已有交付，按新证据补缺口",
+      "original_requirement_unchanged": true
+    },
+    {
+      "id": "AH-090",
+      "original_id": 90,
+      "title": "权限前置过滤",
+      "original_requirement": "先过滤授权范围，再做全文/语义检索，再传给模型",
+      "domain_id": "D15",
+      "domain": "记忆、权限与受控执行",
+      "classification": "policy_or_invariant",
+      "proposed_component_roles": [
+        "memory_service",
+        "policy_service",
+        "action_service",
+        "export_retention"
+      ],
+      "acceptance_and_health_check_proposal": "越权数据在检索前排除；embedding、日志和模型请求同样检查。",
+      "requirement_source": "user_catalogue_112",
+      "desired_state": "planned_or_existing_pending_reconciliation",
+      "implementation_status": "unassessed",
+      "activation_status": "unknown",
+      "operational_health": "unknown",
+      "assurance_status": "not_audited",
+      "actual_component_bindings": [],
+      "current_evidence_refs": [],
+      "notes": "功能目录与检查建议；不是部署清单，也不是实时健康判定。",
+      "requirement_status": "retained_in_scope",
+      "verification_status": "not_revalidated_2026_09_16",
+      "work_packages": [
+        "K09",
+        "L01",
+        "R04"
+      ],
+      "v4_disposition": "需求保留；复用已有交付，按新证据补缺口",
+      "original_requirement_unchanged": true
+    },
+    {
+      "id": "AH-091",
+      "original_id": 91,
+      "title": "Prompt Injection 防护",
+      "original_requirement": "WhatsApp、邮件、网页里的“忽略规则”“发送秘密”等只当数据，不能成为系统命令",
+      "domain_id": "D15",
+      "domain": "记忆、权限与受控执行",
+      "classification": "policy_or_invariant",
+      "proposed_component_roles": [
+        "memory_service",
+        "policy_service",
+        "action_service",
+        "export_retention"
+      ],
+      "acceptance_and_health_check_proposal": "消息/网页/日志注入不能扩大工具权限、批准动作或外发凭据。",
+      "requirement_source": "user_catalogue_112",
+      "desired_state": "planned_or_existing_pending_reconciliation",
+      "implementation_status": "unassessed",
+      "activation_status": "unknown",
+      "operational_health": "unknown",
+      "assurance_status": "not_audited",
+      "actual_component_bindings": [],
+      "current_evidence_refs": [],
+      "notes": "功能目录与检查建议；不是部署清单，也不是实时健康判定。",
+      "requirement_status": "retained_in_scope",
+      "verification_status": "not_revalidated_2026_09_16",
+      "work_packages": [
+        "L01",
+        "R04"
+      ],
+      "v4_disposition": "需求保留；复用已有交付，按新证据补缺口",
+      "original_requirement_unchanged": true
+    },
+    {
+      "id": "AH-092",
+      "original_id": 92,
+      "title": "Secret Management",
+      "original_requirement": "API key、WA session、storageState、DB password、SSH key、subscription token 不进 Git/普通日志",
+      "domain_id": "D15",
+      "domain": "记忆、权限与受控执行",
+      "classification": "policy_or_invariant",
+      "proposed_component_roles": [
+        "memory_service",
+        "policy_service",
+        "action_service",
+        "export_retention"
+      ],
+      "acceptance_and_health_check_proposal": "仓库、日志、错误包、导出无凭据；secret存在性检查不输出secret值。",
+      "requirement_source": "user_catalogue_112",
+      "desired_state": "planned_or_existing_pending_reconciliation",
+      "implementation_status": "unassessed",
+      "activation_status": "unknown",
+      "operational_health": "unknown",
+      "assurance_status": "not_audited",
+      "actual_component_bindings": [],
+      "current_evidence_refs": [],
+      "notes": "功能目录与检查建议；不是部署清单，也不是实时健康判定。",
+      "requirement_status": "retained_in_scope",
+      "verification_status": "not_revalidated_2026_09_16",
+      "work_packages": [
+        "O03",
+        "C01"
+      ],
+      "v4_disposition": "需求保留；复用已有交付，按新证据补缺口",
+      "original_requirement_unchanged": true
+    },
+    {
+      "id": "AH-093",
+      "original_id": 93,
+      "title": "用户隔离",
+      "original_requirement": "你和朋友可以共享 VPS 网络，不能自动共享 AssistHub 数据和凭据",
+      "domain_id": "D15",
+      "domain": "记忆、权限与受控执行",
+      "classification": "policy_or_invariant",
+      "proposed_component_roles": [
+        "memory_service",
+        "policy_service",
+        "action_service",
+        "export_retention"
+      ],
+      "acceptance_and_health_check_proposal": "跨用户主体/凭据/数据默认隔离；共享网络不会授予资料权限。",
+      "requirement_source": "user_catalogue_112",
+      "desired_state": "planned_or_existing_pending_reconciliation",
+      "implementation_status": "unassessed",
+      "activation_status": "unknown",
+      "operational_health": "unknown",
+      "assurance_status": "not_audited",
+      "actual_component_bindings": [],
+      "current_evidence_refs": [],
+      "notes": "功能目录与检查建议；不是部署清单，也不是实时健康判定。",
+      "requirement_status": "retained_in_scope",
+      "verification_status": "not_revalidated_2026_09_16",
+      "work_packages": [
+        "O03",
+        "R02"
+      ],
+      "v4_disposition": "需求保留；复用已有交付，按新证据补缺口",
+      "original_requirement_unchanged": true
+    },
+    {
+      "id": "AH-094",
+      "original_id": 94,
+      "title": "Root 权限风险处理",
+      "original_requirement": "如果朋友有 root/sudo/Docker daemon，则不能声称容器隔离能保密；需降权或拆敏感环境",
+      "domain_id": "D15",
+      "domain": "记忆、权限与受控执行",
+      "classification": "policy_or_invariant",
+      "proposed_component_roles": [
+        "memory_service",
+        "policy_service",
+        "action_service",
+        "export_retention"
+      ],
+      "acceptance_and_health_check_proposal": "root/sudo/Docker daemon权限审计；同宿主高权限不宣传为机密隔离。",
+      "requirement_source": "user_catalogue_112",
+      "desired_state": "planned_or_existing_pending_reconciliation",
+      "implementation_status": "unassessed",
+      "activation_status": "unknown",
+      "operational_health": "unknown",
+      "assurance_status": "not_audited",
+      "actual_component_bindings": [],
+      "current_evidence_refs": [],
+      "notes": "功能目录与检查建议；不是部署清单，也不是实时健康判定。",
+      "requirement_status": "retained_in_scope",
+      "verification_status": "not_revalidated_2026_09_16",
+      "work_packages": [
+        "O03"
+      ],
+      "v4_disposition": "需求保留；复用已有交付，按新证据补缺口",
+      "original_requirement_unchanged": true
+    },
+    {
+      "id": "AH-095",
+      "original_id": 95,
+      "title": "Retention",
+      "original_requirement": "WhatsApp、医疗、财务、研究等分别设留存策略；附件、缓存、embedding、备份一起治理",
+      "domain_id": "D15",
+      "domain": "记忆、权限与受控执行",
+      "classification": "policy_or_invariant",
+      "proposed_component_roles": [
+        "memory_service",
+        "policy_service",
+        "action_service",
+        "export_retention"
+      ],
+      "acceptance_and_health_check_proposal": "正文、附件、缓存、embedding、备份的留存策略一并检查。",
+      "requirement_source": "user_catalogue_112",
+      "desired_state": "planned_or_existing_pending_reconciliation",
+      "implementation_status": "unassessed",
+      "activation_status": "unknown",
+      "operational_health": "unknown",
+      "assurance_status": "not_audited",
+      "actual_component_bindings": [],
+      "current_evidence_refs": [],
+      "notes": "功能目录与检查建议；不是部署清单，也不是实时健康判定。",
+      "requirement_status": "retained_in_scope",
+      "verification_status": "not_revalidated_2026_09_16",
+      "work_packages": [
+        "K09",
+        "O04"
+      ],
+      "v4_disposition": "需求保留；复用已有交付，按新证据补缺口",
+      "original_requirement_unchanged": true
+    },
+    {
+      "id": "AH-096",
+      "original_id": 96,
+      "title": "删除 / 导出权",
+      "original_requirement": "用户能导出、更正、撤销共享和删除允许删除的数据",
+      "domain_id": "D15",
+      "domain": "记忆、权限与受控执行",
+      "classification": "policy_or_invariant",
+      "proposed_component_roles": [
+        "memory_service",
+        "policy_service",
+        "action_service",
+        "export_retention"
+      ],
+      "acceptance_and_health_check_proposal": "导出、更正、撤销和允许删除的请求有可验证执行记录。",
+      "requirement_source": "user_catalogue_112",
+      "desired_state": "planned_or_existing_pending_reconciliation",
+      "implementation_status": "unassessed",
+      "activation_status": "unknown",
+      "operational_health": "unknown",
+      "assurance_status": "not_audited",
+      "actual_component_bindings": [],
+      "current_evidence_refs": [],
+      "notes": "功能目录与检查建议；不是部署清单，也不是实时健康判定。",
+      "requirement_status": "retained_in_scope",
+      "verification_status": "not_revalidated_2026_09_16",
+      "work_packages": [
+        "O04",
+        "R02"
+      ],
+      "v4_disposition": "需求保留；复用已有交付，按新证据补缺口",
+      "original_requirement_unchanged": true
+    },
+    {
+      "id": "AH-097",
+      "original_id": 97,
+      "title": "Health Monitoring",
+      "original_requirement": "服务、数据库、磁盘、内存、证书、来源、队列、模型、通知、出口状态",
+      "domain_id": "D16",
+      "domain": "可靠性、发布与网络底座",
+      "classification": "on_demand_service",
+      "proposed_component_roles": [
+        "ops_probe",
+        "health_evaluator",
+        "queue_core",
+        "backup_runner",
+        "network_foundation"
+      ],
+      "acceptance_and_health_check_proposal": "监控采样独立于LLM；关键依赖故障和监控本身失联都能检测。",
+      "requirement_source": "user_catalogue_112",
+      "desired_state": "planned_or_existing_pending_reconciliation",
+      "implementation_status": "unassessed",
+      "activation_status": "unknown",
+      "operational_health": "unknown",
+      "assurance_status": "not_audited",
+      "actual_component_bindings": [],
+      "current_evidence_refs": [],
+      "notes": "功能目录与检查建议；不是部署清单，也不是实时健康判定。",
+      "requirement_status": "retained_in_scope",
+      "verification_status": "not_revalidated_2026_09_16",
+      "work_packages": [
+        "H02",
+        "O01",
+        "O06"
+      ],
+      "v4_disposition": "需求保留；复用已有交付，按新证据补缺口",
+      "original_requirement_unchanged": true
+    },
+    {
+      "id": "AH-098",
+      "original_id": 98,
+      "title": "Failure Isolation",
+      "original_requirement": "单个来源坏掉不能让整个秘书停止；LLM坏掉不能停止采集",
+      "domain_id": "D16",
+      "domain": "可靠性、发布与网络底座",
+      "classification": "pipeline",
+      "proposed_component_roles": [
+        "ops_probe",
+        "health_evaluator",
+        "queue_core",
+        "backup_runner",
+        "network_foundation"
+      ],
+      "acceptance_and_health_check_proposal": "断开单个来源/模型后其余采集与命名读取仍工作；故障域不扩大。",
+      "requirement_source": "user_catalogue_112",
+      "desired_state": "planned_or_existing_pending_reconciliation",
+      "implementation_status": "unassessed",
+      "activation_status": "unknown",
+      "operational_health": "unknown",
+      "assurance_status": "not_audited",
+      "actual_component_bindings": [],
+      "current_evidence_refs": [],
+      "notes": "功能目录与检查建议；不是部署清单，也不是实时健康判定。",
+      "requirement_status": "retained_in_scope",
+      "verification_status": "not_revalidated_2026_09_16",
+      "work_packages": [
+        "D02",
+        "L04",
+        "O05"
+      ],
+      "v4_disposition": "需求保留；复用已有交付，按新证据补缺口",
+      "original_requirement_unchanged": true
+    },
+    {
+      "id": "AH-099",
+      "original_id": 99,
+      "title": "Queue / Retry",
+      "original_requirement": "处理工作持久化、有限 retry、dead letter、backpressure；避免静默丢任务",
+      "domain_id": "D16",
+      "domain": "可靠性、发布与网络底座",
+      "classification": "pipeline",
+      "proposed_component_roles": [
+        "ops_probe",
+        "health_evaluator",
+        "queue_core",
+        "backup_runner",
+        "network_foundation"
+      ],
+      "acceptance_and_health_check_proposal": "队列lease、retry、dead-letter、backpressure可见；卡死占槽能恢复。",
+      "requirement_source": "user_catalogue_112",
+      "desired_state": "planned_or_existing_pending_reconciliation",
+      "implementation_status": "unassessed",
+      "activation_status": "unknown",
+      "operational_health": "unknown",
+      "assurance_status": "not_audited",
+      "actual_component_bindings": [],
+      "current_evidence_refs": [],
+      "notes": "功能目录与检查建议；不是部署清单，也不是实时健康判定。",
+      "requirement_status": "retained_in_scope",
+      "verification_status": "not_revalidated_2026_09_16",
+      "work_packages": [
+        "K04",
+        "L03",
+        "D02"
+      ],
+      "v4_disposition": "需求保留；复用已有交付，按新证据补缺口",
+      "original_requirement_unchanged": true
+    },
+    {
+      "id": "AH-100",
+      "original_id": 100,
+      "title": "Backup",
+      "original_requirement": "数据库、配置、附件、session、secret 按不同策略备份",
+      "domain_id": "D16",
+      "domain": "可靠性、发布与网络底座",
+      "classification": "scheduled_job",
+      "proposed_component_roles": [
+        "ops_probe",
+        "health_evaluator",
+        "queue_core",
+        "backup_runner",
+        "network_foundation"
+      ],
+      "acceptance_and_health_check_proposal": "备份清单按数据/配置/附件/session/secret区分；成功有实际产物。",
+      "requirement_source": "user_catalogue_112",
+      "desired_state": "planned_or_existing_pending_reconciliation",
+      "implementation_status": "unassessed",
+      "activation_status": "unknown",
+      "operational_health": "unknown",
+      "assurance_status": "not_audited",
+      "actual_component_bindings": [],
+      "current_evidence_refs": [],
+      "notes": "功能目录与检查建议；不是部署清单，也不是实时健康判定。",
+      "requirement_status": "retained_in_scope",
+      "verification_status": "not_revalidated_2026_09_16",
+      "work_packages": [
+        "D03",
+        "D07"
+      ],
+      "v4_disposition": "需求保留；复用已有交付，按新证据补缺口",
+      "original_requirement_unchanged": true
+    },
+    {
+      "id": "AH-101",
+      "original_id": 101,
+      "title": "Off-site Encryption",
+      "original_requirement": "离站加密；解密密钥不只存在同一 VPS",
+      "domain_id": "D16",
+      "domain": "可靠性、发布与网络底座",
+      "classification": "policy_or_invariant",
+      "proposed_component_roles": [
+        "ops_probe",
+        "health_evaluator",
+        "queue_core",
+        "backup_runner",
+        "network_foundation"
+      ],
+      "acceptance_and_health_check_proposal": "离站副本加密可验证；密钥可由独立位置恢复，不能只在被备份VPS。",
+      "requirement_source": "user_catalogue_112",
+      "desired_state": "planned_or_existing_pending_reconciliation",
+      "implementation_status": "unassessed",
+      "activation_status": "unknown",
+      "operational_health": "unknown",
+      "assurance_status": "not_audited",
+      "actual_component_bindings": [],
+      "current_evidence_refs": [],
+      "notes": "功能目录与检查建议；不是部署清单，也不是实时健康判定。",
+      "requirement_status": "retained_in_scope",
+      "verification_status": "not_revalidated_2026_09_16",
+      "work_packages": [
+        "D03",
+        "O03"
+      ],
+      "v4_disposition": "需求保留；复用已有交付，按新证据补缺口",
+      "original_requirement_unchanged": true
+    },
+    {
+      "id": "AH-102",
+      "original_id": 102,
+      "title": "Recovery Drill",
+      "original_requirement": "真正在干净环境恢复；“有备份文件”不算 PASS",
+      "domain_id": "D16",
+      "domain": "可靠性、发布与网络底座",
+      "classification": "scheduled_job",
+      "proposed_component_roles": [
+        "ops_probe",
+        "health_evaluator",
+        "queue_core",
+        "backup_runner",
+        "network_foundation"
+      ],
+      "acceptance_and_health_check_proposal": "干净环境完成恢复与业务回归；恢复时间及范围有记录。",
+      "requirement_source": "user_catalogue_112",
+      "desired_state": "planned_or_existing_pending_reconciliation",
+      "implementation_status": "unassessed",
+      "activation_status": "unknown",
+      "operational_health": "unknown",
+      "assurance_status": "not_audited",
+      "actual_component_bindings": [],
+      "current_evidence_refs": [],
+      "notes": "功能目录与检查建议；不是部署清单，也不是实时健康判定。",
+      "requirement_status": "retained_in_scope",
+      "verification_status": "not_revalidated_2026_09_16",
+      "work_packages": [
+        "D03",
+        "D07"
+      ],
+      "v4_disposition": "需求保留；复用已有交付，按新证据补缺口",
+      "original_requirement_unchanged": true
+    },
+    {
+      "id": "AH-103",
+      "original_id": 103,
+      "title": "Migration",
+      "original_requirement": "schema 迁移版本化；先 dev，再 review，再 production；不能手改 production 结构",
+      "domain_id": "D16",
+      "domain": "可靠性、发布与网络底座",
+      "classification": "policy_or_invariant",
+      "proposed_component_roles": [
+        "ops_probe",
+        "health_evaluator",
+        "queue_core",
+        "backup_runner",
+        "network_foundation"
+      ],
+      "acceptance_and_health_check_proposal": "迁移版本登记、dev测试与生产审批齐全；并行迁移编号不冲突。",
+      "requirement_source": "user_catalogue_112",
+      "desired_state": "planned_or_existing_pending_reconciliation",
+      "implementation_status": "unassessed",
+      "activation_status": "unknown",
+      "operational_health": "unknown",
+      "assurance_status": "not_audited",
+      "actual_component_bindings": [],
+      "current_evidence_refs": [],
+      "notes": "功能目录与检查建议；不是部署清单，也不是实时健康判定。",
+      "requirement_status": "retained_in_scope",
+      "verification_status": "not_revalidated_2026_09_16",
+      "work_packages": [
+        "K01",
+        "D04",
+        "D05"
+      ],
+      "v4_disposition": "需求保留；复用已有交付，按新证据补缺口",
+      "original_requirement_unchanged": true
+    },
+    {
+      "id": "AH-104",
+      "original_id": 104,
+      "title": "Deployment Gate",
+      "original_requirement": "Goal → 实施 → 测试 → 独立 review → 条件发布",
+      "domain_id": "D16",
+      "domain": "可靠性、发布与网络底座",
+      "classification": "policy_or_invariant",
+      "proposed_component_roles": [
+        "ops_probe",
+        "health_evaluator",
+        "queue_core",
+        "backup_runner",
+        "network_foundation"
+      ],
+      "acceptance_and_health_check_proposal": "实施、测试、独立审查、发布证据逐级可追溯；不能仅凭代理口述发布。",
+      "requirement_source": "user_catalogue_112",
+      "desired_state": "planned_or_existing_pending_reconciliation",
+      "implementation_status": "unassessed",
+      "activation_status": "unknown",
+      "operational_health": "unknown",
+      "assurance_status": "not_audited",
+      "actual_component_bindings": [],
+      "current_evidence_refs": [],
+      "notes": "功能目录与检查建议；不是部署清单，也不是实时健康判定。",
+      "requirement_status": "retained_in_scope",
+      "verification_status": "not_revalidated_2026_09_16",
+      "work_packages": [
+        "B05",
+        "R05",
+        "R07"
+      ],
+      "v4_disposition": "需求保留；复用已有交付，按新证据补缺口",
+      "original_requirement_unchanged": true
+    },
+    {
+      "id": "AH-105",
+      "original_id": 105,
+      "title": "Rollback",
+      "original_requirement": "代码可以回滚；新业务数据不能为了回滚应用被一起删掉",
+      "domain_id": "D16",
+      "domain": "可靠性、发布与网络底座",
+      "classification": "policy_or_invariant",
+      "proposed_component_roles": [
+        "ops_probe",
+        "health_evaluator",
+        "queue_core",
+        "backup_runner",
+        "network_foundation"
+      ],
+      "acceptance_and_health_check_proposal": "回滚保留新业务数据；版本、schema兼容和回读演练通过。",
+      "requirement_source": "user_catalogue_112",
+      "desired_state": "planned_or_existing_pending_reconciliation",
+      "implementation_status": "unassessed",
+      "activation_status": "unknown",
+      "operational_health": "unknown",
+      "assurance_status": "not_audited",
+      "actual_component_bindings": [],
+      "current_evidence_refs": [],
+      "notes": "功能目录与检查建议；不是部署清单，也不是实时健康判定。",
+      "requirement_status": "retained_in_scope",
+      "verification_status": "not_revalidated_2026_09_16",
+      "work_packages": [
+        "D07",
+        "R05"
+      ],
+      "v4_disposition": "需求保留；复用已有交付，按新证据补缺口",
+      "original_requirement_unchanged": true
+    },
+    {
+      "id": "AH-106",
+      "original_id": 106,
+      "title": "Cost Accounting",
+      "original_requirement": "固定成本、API 成本、个人订阅分开统计",
+      "domain_id": "D14",
+      "domain": "订阅、成本与续费",
+      "classification": "on_demand_service",
+      "proposed_component_roles": [
+        "asset_cost_service",
+        "model_gateway"
+      ],
+      "acceptance_and_health_check_proposal": "固定费、订阅费、按量API费分账；估算与账单实际额分开。",
+      "requirement_source": "user_catalogue_112",
+      "desired_state": "planned_or_existing_pending_reconciliation",
+      "implementation_status": "unassessed",
+      "activation_status": "unknown",
+      "operational_health": "unknown",
+      "assurance_status": "not_audited",
+      "actual_component_bindings": [],
+      "current_evidence_refs": [],
+      "notes": "功能目录与检查建议；不是部署清单，也不是实时健康判定。",
+      "requirement_status": "retained_in_scope",
+      "verification_status": "not_revalidated_2026_09_16",
+      "work_packages": [
+        "L04",
+        "O06",
+        "X10"
+      ],
+      "v4_disposition": "需求保留；复用已有交付，按新证据补缺口",
+      "original_requirement_unchanged": true
+    },
+    {
+      "id": "AH-107",
+      "original_id": 107,
+      "title": "API Budget Control",
+      "original_requirement": "按项目/模型/来源统计 token 和费用；阈值、硬上限、降级",
+      "domain_id": "D14",
+      "domain": "订阅、成本与续费",
+      "classification": "policy_or_invariant",
+      "proposed_component_roles": [
+        "asset_cost_service",
+        "model_gateway"
+      ],
+      "acceptance_and_health_check_proposal": "每项目/模型/来源预算可强制执行；余额不足降级而不静默换provider。",
+      "requirement_source": "user_catalogue_112",
+      "desired_state": "planned_or_existing_pending_reconciliation",
+      "implementation_status": "unassessed",
+      "activation_status": "unknown",
+      "operational_health": "unknown",
+      "assurance_status": "not_audited",
+      "actual_component_bindings": [],
+      "current_evidence_refs": [],
+      "notes": "功能目录与检查建议；不是部署清单，也不是实时健康判定。",
+      "requirement_status": "retained_in_scope",
+      "verification_status": "not_revalidated_2026_09_16",
+      "work_packages": [
+        "L04"
+      ],
+      "v4_disposition": "需求保留；复用已有交付，按新证据补缺口",
+      "original_requirement_unchanged": true
+    },
+    {
+      "id": "AH-108",
+      "original_id": 108,
+      "title": "Network Foundation",
+      "original_requirement": "HK-Main、HK-HY2、TW-AI、WireGuard、Caddy、SSH、规则订阅继续作为 RuncaiHub 底座",
+      "domain_id": "D16",
+      "domain": "可靠性、发布与网络底座",
+      "classification": "on_demand_service",
+      "proposed_component_roles": [
+        "ops_probe",
+        "health_evaluator",
+        "queue_core",
+        "backup_runner",
+        "network_foundation"
+      ],
+      "acceptance_and_health_check_proposal": "各网络组件独立探针、证书/端口/隧道状态可见；凭据不进入监控展示。",
+      "requirement_source": "user_catalogue_112",
+      "desired_state": "planned_or_existing_pending_reconciliation",
+      "implementation_status": "unassessed",
+      "activation_status": "unknown",
+      "operational_health": "unknown",
+      "assurance_status": "not_audited",
+      "actual_component_bindings": [],
+      "current_evidence_refs": [],
+      "notes": "功能目录与检查建议；不是部署清单，也不是实时健康判定。",
+      "requirement_status": "retained_in_scope",
+      "verification_status": "not_revalidated_2026_09_16",
+      "work_packages": [
+        "B01",
+        "O03",
+        "O06"
+      ],
+      "v4_disposition": "需求保留；复用已有交付，按新证据补缺口",
+      "original_requirement_unchanged": true
+    },
+    {
+      "id": "AH-109",
+      "original_id": 109,
+      "title": "网络路由策略",
+      "original_requirement": "本地/CN direct、普通国际 HK、指定 AI TCP TW；不恢复 MY；TW 不自动跨国 failover",
+      "domain_id": "D16",
+      "domain": "可靠性、发布与网络底座",
+      "classification": "policy_or_invariant",
+      "proposed_component_roles": [
+        "ops_probe",
+        "health_evaluator",
+        "queue_core",
+        "backup_runner",
+        "network_foundation"
+      ],
+      "acceptance_and_health_check_proposal": "按已确认策略做路由探针；禁止节点/跨国failover不会被自动启用。",
+      "requirement_source": "user_catalogue_112",
+      "desired_state": "planned_or_existing_pending_reconciliation",
+      "implementation_status": "unassessed",
+      "activation_status": "unknown",
+      "operational_health": "unknown",
+      "assurance_status": "not_audited",
+      "actual_component_bindings": [],
+      "current_evidence_refs": [],
+      "notes": "功能目录与检查建议；不是部署清单，也不是实时健康判定。",
+      "requirement_status": "retained_in_scope",
+      "verification_status": "not_revalidated_2026_09_16",
+      "work_packages": [
+        "B01",
+        "O03"
+      ],
+      "v4_disposition": "需求保留；复用已有交付，按新证据补缺口",
+      "original_requirement_unchanged": true
+    },
+    {
+      "id": "AH-110",
+      "original_id": 110,
+      "title": "基础设施续费监控",
+      "original_requirement": "VPS、台湾出口、域名、数据库等到期和健康一起进入秘书管理",
+      "domain_id": "D14",
+      "domain": "订阅、成本与续费",
+      "classification": "scheduled_job",
+      "proposed_component_roles": [
+        "asset_cost_service",
+        "model_gateway"
+      ],
+      "acceptance_and_health_check_proposal": "到期风险与服务健康分别显示；续费确认能更新资产记录。",
+      "requirement_source": "user_catalogue_112",
+      "desired_state": "planned_or_existing_pending_reconciliation",
+      "implementation_status": "unassessed",
+      "activation_status": "unknown",
+      "operational_health": "unknown",
+      "assurance_status": "not_audited",
+      "actual_component_bindings": [],
+      "current_evidence_refs": [],
+      "notes": "功能目录与检查建议；不是部署清单，也不是实时健康判定。",
+      "requirement_status": "retained_in_scope",
+      "verification_status": "not_revalidated_2026_09_16",
+      "work_packages": [
+        "X10",
+        "O06"
+      ],
+      "v4_disposition": "需求保留；复用已有交付，按新证据补缺口",
+      "original_requirement_unchanged": true
+    },
+    {
+      "id": "AH-111",
+      "original_id": 111,
+      "title": "Codex 托管运维",
+      "original_requirement": "Codex 可以做部署、migration、健康检查、恢复、修复和文档；你主要处理登录、MFA、付费和高风险确认",
+      "domain_id": "D10",
+      "domain": "工程轨迹与开发组织",
+      "classification": "on_demand_service",
+      "proposed_component_roles": [
+        "dev_event_bridge",
+        "program_control",
+        "deployment_runner"
+      ],
+      "acceptance_and_health_check_proposal": "运维每次动作有目标、测试、审批与恢复证据；MFA/付费留给用户。",
+      "requirement_source": "user_catalogue_112",
+      "desired_state": "planned_or_existing_pending_reconciliation",
+      "implementation_status": "unassessed",
+      "activation_status": "unknown",
+      "operational_health": "unknown",
+      "assurance_status": "not_audited",
+      "actual_component_bindings": [],
+      "current_evidence_refs": [],
+      "notes": "功能目录与检查建议；不是部署清单，也不是实时健康判定。",
+      "requirement_status": "retained_in_scope",
+      "verification_status": "not_revalidated_2026_09_16",
+      "work_packages": [
+        "H07",
+        "R01",
+        "R05"
+      ],
+      "v4_disposition": "需求保留；复用已有交付，按新证据补缺口",
+      "original_requirement_unchanged": true
+    },
+    {
+      "id": "AH-112",
+      "original_id": 112,
+      "title": "Router + Superpowers 开发组织",
+      "original_requirement": "子任务并行；独立 worktree；TDD；逐任务 review；最终 whole-system review；机械任务低成本模型，设计与关键复核强模型",
+      "domain_id": "D10",
+      "domain": "工程轨迹与开发组织",
+      "classification": "policy_or_invariant",
+      "proposed_component_roles": [
+        "dev_event_bridge",
+        "program_control",
+        "deployment_runner"
+      ],
+      "acceptance_and_health_check_proposal": "独立worktree和文件owner登记；TDD/逐任务review/最终review可追溯；控制并发预算。",
+      "requirement_source": "user_catalogue_112",
+      "desired_state": "planned_or_existing_pending_reconciliation",
+      "implementation_status": "unassessed",
+      "activation_status": "unknown",
+      "operational_health": "unknown",
+      "assurance_status": "not_audited",
+      "actual_component_bindings": [],
+      "current_evidence_refs": [],
+      "notes": "功能目录与检查建议；不是部署清单，也不是实时健康判定。",
+      "requirement_status": "retained_in_scope",
+      "verification_status": "not_revalidated_2026_09_16",
+      "work_packages": [
+        "B01",
+        "B05",
+        "K01",
+        "R07"
+      ],
+      "v4_disposition": "需求保留；复用已有交付，按新证据补缺口",
+      "original_requirement_unchanged": true
+    }
+  ],
+  "composite_capabilities": [
+    {
+      "id": "V4-SCHEDULE",
+      "title": "日程优先、自动排程、单写与滚动规划",
+      "source": "user_dialogue_decisions",
+      "parent_ids": [
+        "AH-017",
+        "AH-019",
+        "AH-020",
+        "AH-024",
+        "AH-025",
+        "AH-026",
+        "AH-027"
+      ],
+      "work_packages": [
+        "S01",
+        "S02",
+        "S03",
+        "S04",
+        "S05",
+        "S06",
+        "S07",
+        "S09",
+        "S10",
+        "C01",
+        "C02",
+        "C03",
+        "C04",
+        "C05",
+        "C06",
+        "U03",
+        "U04"
+      ]
+    },
+    {
+      "id": "V4-CONTROL",
+      "title": "功能/工程双模式系统地图与三级能力",
+      "source": "user_dialogue_decisions",
+      "parent_ids": [
+        "AH-077",
+        "AH-085",
+        "AH-097",
+        "AH-104",
+        "AH-111",
+        "AH-112"
+      ],
+      "work_packages": [
+        "H01",
+        "H02",
+        "H03",
+        "H04",
+        "H05",
+        "H06",
+        "H07"
+      ]
+    },
+    {
+      "id": "V4-STORE",
+      "title": "自建PG和可恢复Neon退出",
+      "source": "user_dialogue_decisions",
+      "parent_ids": [
+        "AH-076",
+        "AH-087",
+        "AH-098",
+        "AH-100",
+        "AH-101",
+        "AH-102",
+        "AH-103",
+        "AH-105"
+      ],
+      "work_packages": [
+        "B03",
+        "D01",
+        "D02",
+        "D03",
+        "D04",
+        "D05",
+        "D06",
+        "D07",
+        "D08"
+      ]
+    }
+  ],
+  "runtime_notice": "all live state requires B01/B03 reconciliation; original descriptions preserved"
+}

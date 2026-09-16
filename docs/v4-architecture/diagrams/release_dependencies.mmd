@@ -1,0 +1,22 @@
+flowchart LR
+    B["B：真实基线 / 原需求对账"] --> W0["W0：Postgres 迁移和恢复"]
+    B --> W1["W1：薄核心 / 最小 Task Deadline / 权限"]
+    W1 --> U["W1开始：ChatGPT 命名查询"]
+    W1 --> S["W2：日程规划 + Google 回读 + Apple验收"]
+    W0 --> S
+    U --> S
+    W1 --> H["Registry + 现有Ops接入"]
+    H --> UI["Hermes 功能/工程地图"]
+    W1 --> W3["W3：等待/承诺/催办/结案"]
+    S --> W3
+    W3 --> X["W4：学校/科研/通讯/医疗/财务等独立领域发布"]
+    S --> U5["W5：跨客户端接口加固"]
+    W3 --> U5
+    UI --> H6["W6：受控 Hermes 诊断/Runbook"]
+    W1 --> H6
+    O["并行：Ops 告警 / 离机watchdog / 安全"] --> H6
+    B --> O
+    W0 --> R["核心联合发布；不等所有领域完成"]
+    U5 --> R
+    H6 --> R
+    X --> XR["各领域分别追加验收与发布"]

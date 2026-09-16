@@ -1,0 +1,2285 @@
+{
+  "kind": "acceptance_contracts_not_test_results",
+  "cases": [
+    {
+      "id": "AT-B01",
+      "work_package": "B01",
+      "requirement_ids": [
+        "AH-108",
+        "AH-109",
+        "AH-112"
+      ],
+      "precondition": "已读取对应工作包契约；在指定的隔离环境或已批准的真实集成环境执行",
+      "assertions": [
+        "列出现有PR/commit、组件unit、连接引用和文件路径；无访问证据的字段为unknown；不输出密钥。"
+      ],
+      "status": "not_run",
+      "evidence_required": [
+        "test_command_and_result",
+        "source_or_runtime_reference",
+        "scope_and_limitations",
+        "review_verdict"
+      ]
+    },
+    {
+      "id": "AT-B02",
+      "work_package": "B02",
+      "requirement_ids": [],
+      "precondition": "已读取对应工作包契约；在指定的隔离环境或已批准的真实集成环境执行",
+      "assertions": [
+        "web/Mac/iPhone、Actions/MCP读写分别登记；Hermes Web插件版本与Google订阅可用性明确；未测不报PASS。"
+      ],
+      "status": "not_run",
+      "evidence_required": [
+        "test_command_and_result",
+        "source_or_runtime_reference",
+        "scope_and_limitations",
+        "review_verdict"
+      ]
+    },
+    {
+      "id": "AT-B03",
+      "work_package": "B03",
+      "requirement_ids": [],
+      "precondition": "已读取对应工作包契约；在指定的隔离环境或已批准的真实集成环境执行",
+      "assertions": [
+        "实际源版本、扩展、schema、队列水位、备份日期有证据；源不可读时写明恢复/导出阻塞，不复用旧counts。"
+      ],
+      "status": "not_run",
+      "evidence_required": [
+        "test_command_and_result",
+        "source_or_runtime_reference",
+        "scope_and_limitations",
+        "review_verdict"
+      ]
+    },
+    {
+      "id": "AT-B04",
+      "work_package": "B04",
+      "requirement_ids": [
+        "AH-015"
+      ],
+      "precondition": "已读取对应工作包契约；在指定的隔离环境或已批准的真实集成环境执行",
+      "assertions": [
+        "记录requested/response model、文本/JSON/tool/image能力及失败；不把用户V4.1称呼当API ID。"
+      ],
+      "status": "not_run",
+      "evidence_required": [
+        "test_command_and_result",
+        "source_or_runtime_reference",
+        "scope_and_limitations",
+        "review_verdict"
+      ]
+    },
+    {
+      "id": "AT-B05",
+      "work_package": "B05",
+      "requirement_ids": [
+        "AH-104",
+        "AH-112"
+      ],
+      "precondition": "已读取对应工作包契约；在指定的隔离环境或已批准的真实集成环境执行",
+      "assertions": [
+        "分别记录已运行/未运行/失败测试；61测试报告不能代替重跑；使用去敏fixture。"
+      ],
+      "status": "not_run",
+      "evidence_required": [
+        "test_command_and_result",
+        "source_or_runtime_reference",
+        "scope_and_limitations",
+        "review_verdict"
+      ]
+    },
+    {
+      "id": "AT-B06",
+      "work_package": "B06",
+      "requirement_ids": [
+        "AH-037"
+      ],
+      "precondition": "已读取对应工作包契约；在指定的隔离环境或已批准的真实集成环境执行",
+      "assertions": [
+        "AH-001至112逐项映射现有交付；AH-037 retired决策单独登记；不误删科研；不追加重复backlog。"
+      ],
+      "status": "not_run",
+      "evidence_required": [
+        "test_command_and_result",
+        "source_or_runtime_reference",
+        "scope_and_limitations",
+        "review_verdict"
+      ]
+    },
+    {
+      "id": "AT-D01",
+      "work_package": "D01",
+      "requirement_ids": [],
+      "precondition": "已读取对应工作包契约；在指定的隔离环境或已批准的真实集成环境执行",
+      "assertions": [
+        "目标内部可连、互联网不可直连；业务角色不可DDL；源扩展兼容测试通过。"
+      ],
+      "status": "not_run",
+      "evidence_required": [
+        "test_command_and_result",
+        "source_or_runtime_reference",
+        "scope_and_limitations",
+        "review_verdict"
+      ]
+    },
+    {
+      "id": "AT-D02",
+      "work_package": "D02",
+      "requirement_ids": [
+        "AH-002",
+        "AH-004",
+        "AH-046",
+        "AH-086",
+        "AH-098",
+        "AH-099"
+      ],
+      "precondition": "已读取对应工作包契约；在指定的隔离环境或已批准的真实集成环境执行",
+      "assertions": [
+        "断DB后重启collector仍可恢复已接收数据；ack在持久化后；满容量告警，不静默丢弃。"
+      ],
+      "status": "not_run",
+      "evidence_required": [
+        "test_command_and_result",
+        "source_or_runtime_reference",
+        "scope_and_limitations",
+        "review_verdict"
+      ]
+    },
+    {
+      "id": "AT-D03",
+      "work_package": "D03",
+      "requirement_ids": [
+        "AH-100",
+        "AH-101",
+        "AH-102"
+      ],
+      "precondition": "已读取对应工作包契约；在指定的隔离环境或已批准的真实集成环境执行",
+      "assertions": [
+        "隔离环境从加密备份恢复；记录实际RPO/RTO；真实sender不在恢复演练启动。"
+      ],
+      "status": "not_run",
+      "evidence_required": [
+        "test_command_and_result",
+        "source_or_runtime_reference",
+        "scope_and_limitations",
+        "review_verdict"
+      ]
+    },
+    {
+      "id": "AT-D04",
+      "work_package": "D04",
+      "requirement_ids": [
+        "AH-103"
+      ],
+      "precondition": "已读取对应工作包契约；在指定的隔离环境或已批准的真实集成环境执行",
+      "assertions": [
+        "行数/主键/sequence/资产/回执/权限与快照一致；关键业务API测试真实Postgres通过。"
+      ],
+      "status": "not_run",
+      "evidence_required": [
+        "test_command_and_result",
+        "source_or_runtime_reference",
+        "scope_and_limitations",
+        "review_verdict"
+      ]
+    },
+    {
+      "id": "AT-D05",
+      "work_package": "D05",
+      "requirement_ids": [
+        "AH-103"
+      ],
+      "precondition": "已读取对应工作包契约；在指定的隔离环境或已批准的真实集成环境执行",
+      "assertions": [
+        "所有旧writer fenced，最终快照后无旧写；缓冲幂等重放；新库接受首笔写记录。需要生产批准。"
+      ],
+      "status": "not_run",
+      "evidence_required": [
+        "test_command_and_result",
+        "source_or_runtime_reference",
+        "scope_and_limitations",
+        "review_verdict"
+      ]
+    },
+    {
+      "id": "AT-D06",
+      "work_package": "D06",
+      "requirement_ids": [],
+      "precondition": "已读取对应工作包契约；在指定的隔离环境或已批准的真实集成环境执行",
+      "assertions": [
+        "WA、Moodle、Attendance、Ops及API在新库有新证据；明确gap；不以进程active代替数据回读。"
+      ],
+      "status": "not_run",
+      "evidence_required": [
+        "test_command_and_result",
+        "source_or_runtime_reference",
+        "scope_and_limitations",
+        "review_verdict"
+      ]
+    },
+    {
+      "id": "AT-D07",
+      "work_package": "D07",
+      "requirement_ids": [
+        "AH-076",
+        "AH-100",
+        "AH-102",
+        "AH-105"
+      ],
+      "precondition": "已读取对应工作包契约；在指定的隔离环境或已批准的真实集成环境执行",
+      "assertions": [
+        "新写入后回滚应用不丢记录；回DB先迁新数据和receipt，不能只改DSN。"
+      ],
+      "status": "not_run",
+      "evidence_required": [
+        "test_command_and_result",
+        "source_or_runtime_reference",
+        "scope_and_limitations",
+        "review_verdict"
+      ]
+    },
+    {
+      "id": "AT-D08",
+      "work_package": "D08",
+      "requirement_ids": [],
+      "precondition": "已读取对应工作包契约；在指定的隔离环境或已批准的真实集成环境执行",
+      "assertions": [
+        "全部writer/listener/ops/test角色使用登记连接；Neon仅只读保留；删除旧库不在本任务自动执行。"
+      ],
+      "status": "not_run",
+      "evidence_required": [
+        "test_command_and_result",
+        "source_or_runtime_reference",
+        "scope_and_limitations",
+        "review_verdict"
+      ]
+    },
+    {
+      "id": "AT-K01",
+      "work_package": "K01",
+      "requirement_ids": [
+        "AH-103",
+        "AH-112"
+      ],
+      "precondition": "已读取对应工作包契约；在指定的隔离环境或已批准的真实集成环境执行",
+      "assertions": [
+        "14概念、版本、错误、查询/命令/health形状冻结；实际迁移编号查registry后分配，无覆盖012/013。"
+      ],
+      "status": "not_run",
+      "evidence_required": [
+        "test_command_and_result",
+        "source_or_runtime_reference",
+        "scope_and_limitations",
+        "review_verdict"
+      ]
+    },
+    {
+      "id": "AT-K02",
+      "work_package": "K02",
+      "requirement_ids": [
+        "AH-005"
+      ],
+      "precondition": "已读取对应工作包契约；在指定的隔离环境或已批准的真实集成环境执行",
+      "assertions": [
+        "同名/空群不能跨课映射；self与tutorial有有效期；歧义不自动晋升。"
+      ],
+      "status": "not_run",
+      "evidence_required": [
+        "test_command_and_result",
+        "source_or_runtime_reference",
+        "scope_and_limitations",
+        "review_verdict"
+      ]
+    },
+    {
+      "id": "AT-K03",
+      "work_package": "K03",
+      "requirement_ids": [
+        "AH-086",
+        "AH-088"
+      ],
+      "precondition": "已读取对应工作包契约；在指定的隔离环境或已批准的真实集成环境执行",
+      "assertions": [
+        "源ID/version/定位/必要摘录可查；附件大小限额与权限继承；版本不静默覆盖。"
+      ],
+      "status": "not_run",
+      "evidence_required": [
+        "test_command_and_result",
+        "source_or_runtime_reference",
+        "scope_and_limitations",
+        "review_verdict"
+      ]
+    },
+    {
+      "id": "AT-K04",
+      "work_package": "K04",
+      "requirement_ids": [
+        "AH-003",
+        "AH-012",
+        "AH-013",
+        "AH-016",
+        "AH-099"
+      ],
+      "precondition": "已读取对应工作包契约；在指定的隔离环境或已批准的真实集成环境执行",
+      "assertions": [
+        "重复同源版本不反复调用模型；无模型时持久pending；schema有效不等于事实已正确。"
+      ],
+      "status": "not_run",
+      "evidence_required": [
+        "test_command_and_result",
+        "source_or_runtime_reference",
+        "scope_and_limitations",
+        "review_verdict"
+      ]
+    },
+    {
+      "id": "AT-K05",
+      "work_package": "K05",
+      "requirement_ids": [
+        "AH-003",
+        "AH-005",
+        "AH-008",
+        "AH-011",
+        "AH-013",
+        "AH-014",
+        "AH-087",
+        "AH-088"
+      ],
+      "precondition": "已读取对应工作包契约；在指定的隔离环境或已批准的真实集成环境执行",
+      "assertions": [
+        "official/internal/self-reported分开；旧候选不能覆盖用户新revision；晋升与outbox同事务。"
+      ],
+      "status": "not_run",
+      "evidence_required": [
+        "test_command_and_result",
+        "source_or_runtime_reference",
+        "scope_and_limitations",
+        "review_verdict"
+      ]
+    },
+    {
+      "id": "AT-K06",
+      "work_package": "K06",
+      "requirement_ids": [
+        "AH-007",
+        "AH-008"
+      ],
+      "precondition": "已读取对应工作包契约；在指定的隔离环境或已批准的真实集成环境执行",
+      "assertions": [
+        "创建/接受/完成/重开有revision与依据；依赖环拒绝；未接受提议不计已承诺。"
+      ],
+      "status": "not_run",
+      "evidence_required": [
+        "test_command_and_result",
+        "source_or_runtime_reference",
+        "scope_and_limitations",
+        "review_verdict"
+      ]
+    },
+    {
+      "id": "AT-K07",
+      "work_package": "K07",
+      "requirement_ids": [
+        "AH-027",
+        "AH-089"
+      ],
+      "precondition": "已读取对应工作包契约；在指定的隔离环境或已批准的真实集成环境执行",
+      "assertions": [
+        "date-only不补23:59；固定和待确认分离；课程教学周从校历而非假设连续。"
+      ],
+      "status": "not_run",
+      "evidence_required": [
+        "test_command_and_result",
+        "source_or_runtime_reference",
+        "scope_and_limitations",
+        "review_verdict"
+      ]
+    },
+    {
+      "id": "AT-K08",
+      "work_package": "K08",
+      "requirement_ids": [
+        "AH-011"
+      ],
+      "precondition": "已读取对应工作包契约；在指定的隔离环境或已批准的真实集成环境执行",
+      "assertions": [
+        "可从业务修订重建；用户last_seen不随GET变化；来源缺失/排队/冲突在输出可见。"
+      ],
+      "status": "not_run",
+      "evidence_required": [
+        "test_command_and_result",
+        "source_or_runtime_reference",
+        "scope_and_limitations",
+        "review_verdict"
+      ]
+    },
+    {
+      "id": "AT-K09",
+      "work_package": "K09",
+      "requirement_ids": [
+        "AH-034",
+        "AH-070",
+        "AH-072",
+        "AH-090",
+        "AH-095"
+      ],
+      "precondition": "已读取对应工作包契约；在指定的隔离环境或已批准的真实集成环境执行",
+      "assertions": [
+        "授权先于检索；新留存策略先dry-run；删除清理缓存/索引并保留适用墓碑。"
+      ],
+      "status": "not_run",
+      "evidence_required": [
+        "test_command_and_result",
+        "source_or_runtime_reference",
+        "scope_and_limitations",
+        "review_verdict"
+      ]
+    },
+    {
+      "id": "AT-U01",
+      "work_package": "U01",
+      "requirement_ids": [
+        "AH-001",
+        "AH-077"
+      ],
+      "precondition": "已读取对应工作包契约；在指定的隔离环境或已批准的真实集成环境执行",
+      "assertions": [
+        "直接/隐含/负例语料带预期工具；描述中有作用域和非适用例；无随意SQL工具。"
+      ],
+      "status": "not_run",
+      "evidence_required": [
+        "test_command_and_result",
+        "source_or_runtime_reference",
+        "scope_and_limitations",
+        "review_verdict"
+      ]
+    },
+    {
+      "id": "AT-U02",
+      "work_package": "U02",
+      "requirement_ids": [
+        "AH-001",
+        "AH-017",
+        "AH-077"
+      ],
+      "precondition": "已读取对应工作包契约；在指定的隔离环境或已批准的真实集成环境执行",
+      "assertions": [
+        "attendance/health/brief/schedule读当前投影；既有接口契约保持；后台LLM=0。"
+      ],
+      "status": "not_run",
+      "evidence_required": [
+        "test_command_and_result",
+        "source_or_runtime_reference",
+        "scope_and_limitations",
+        "review_verdict"
+      ]
+    },
+    {
+      "id": "AT-U03",
+      "work_package": "U03",
+      "requirement_ids": [
+        "AH-024",
+        "AH-078",
+        "AH-081"
+      ],
+      "precondition": "已读取对应工作包契约；在指定的隔离环境或已批准的真实集成环境执行",
+      "assertions": [
+        "对象定位、expected_revision、权限与idempotency一致；请求payload不能自授role/approval。"
+      ],
+      "status": "not_run",
+      "evidence_required": [
+        "test_command_and_result",
+        "source_or_runtime_reference",
+        "scope_and_limitations",
+        "review_verdict"
+      ]
+    },
+    {
+      "id": "AT-U04",
+      "work_package": "U04",
+      "requirement_ids": [
+        "AH-001"
+      ],
+      "precondition": "已读取对应工作包契约；在指定的隔离环境或已批准的真实集成环境执行",
+      "assertions": [
+        "关键日程/签到/任务/健康查询真实触发；记录客户端/模型/元数据版本与误召回；未测移动端保留unknown。"
+      ],
+      "status": "not_run",
+      "evidence_required": [
+        "test_command_and_result",
+        "source_or_runtime_reference",
+        "scope_and_limitations",
+        "review_verdict"
+      ]
+    },
+    {
+      "id": "AT-U05",
+      "work_package": "U05",
+      "requirement_ids": [
+        "AH-024",
+        "AH-033",
+        "AH-070",
+        "AH-071",
+        "AH-073",
+        "AH-076",
+        "AH-078"
+      ],
+      "precondition": "已读取对应工作包契约；在指定的隔离环境或已批准的真实集成环境执行",
+      "assertions": [
+        "用户纠正有修订/重建；导出含权限与证据；不能依赖原生Memory保存动态状态。"
+      ],
+      "status": "not_run",
+      "evidence_required": [
+        "test_command_and_result",
+        "source_or_runtime_reference",
+        "scope_and_limitations",
+        "review_verdict"
+      ]
+    },
+    {
+      "id": "AT-L01",
+      "work_package": "L01",
+      "requirement_ids": [
+        "AH-014",
+        "AH-072",
+        "AH-075",
+        "AH-082",
+        "AH-083",
+        "AH-090",
+        "AH-091"
+      ],
+      "precondition": "已读取对应工作包契约；在指定的隔离环境或已批准的真实集成环境执行",
+      "assertions": [
+        "P1只写owned专用资源；P3不受standing permission放行；未授权数据不会进入模型。"
+      ],
+      "status": "not_run",
+      "evidence_required": [
+        "test_command_and_result",
+        "source_or_runtime_reference",
+        "scope_and_limitations",
+        "review_verdict"
+      ]
+    },
+    {
+      "id": "AT-L02",
+      "work_package": "L02",
+      "requirement_ids": [
+        "AH-079",
+        "AH-080",
+        "AH-081",
+        "AH-082"
+      ],
+      "precondition": "已读取对应工作包契约；在指定的隔离环境或已批准的真实集成环境执行",
+      "assertions": [
+        "审批绑定正文/目标/附件/版本/expiry；重复批准只有一个请求；撤销后尚未执行job不能继续。"
+      ],
+      "status": "not_run",
+      "evidence_required": [
+        "test_command_and_result",
+        "source_or_runtime_reference",
+        "scope_and_limitations",
+        "review_verdict"
+      ]
+    },
+    {
+      "id": "AT-L03",
+      "work_package": "L03",
+      "requirement_ids": [
+        "AH-022",
+        "AH-079",
+        "AH-084",
+        "AH-087",
+        "AH-099"
+      ],
+      "precondition": "已读取对应工作包契约；在指定的隔离环境或已批准的真实集成环境执行",
+      "assertions": [
+        "lease token防旧worker提交；超时先回读；不在DB事务内等网络；unknown_effect不盲发。"
+      ],
+      "status": "not_run",
+      "evidence_required": [
+        "test_command_and_result",
+        "source_or_runtime_reference",
+        "scope_and_limitations",
+        "review_verdict"
+      ]
+    },
+    {
+      "id": "AT-L04",
+      "work_package": "L04",
+      "requirement_ids": [
+        "AH-012",
+        "AH-015",
+        "AH-016",
+        "AH-068",
+        "AH-098",
+        "AH-106",
+        "AH-107"
+      ],
+      "precondition": "已读取对应工作包契约；在指定的隔离环境或已批准的真实集成环境执行",
+      "assertions": [
+        "限次/限时/限额由代码执行；实际usage记录；无可验证model不静默fallback。"
+      ],
+      "status": "not_run",
+      "evidence_required": [
+        "test_command_and_result",
+        "source_or_runtime_reference",
+        "scope_and_limitations",
+        "review_verdict"
+      ]
+    },
+    {
+      "id": "AT-L05",
+      "work_package": "L05",
+      "requirement_ids": [
+        "AH-002",
+        "AH-004",
+        "AH-085",
+        "AH-086"
+      ],
+      "precondition": "已读取对应工作包契约；在指定的隔离环境或已批准的真实集成环境执行",
+      "assertions": [
+        "supported/authorized/verified分开；跨平台scope继承；不伪造未提供的银行/微信/医院接口。"
+      ],
+      "status": "not_run",
+      "evidence_required": [
+        "test_command_and_result",
+        "source_or_runtime_reference",
+        "scope_and_limitations",
+        "review_verdict"
+      ]
+    },
+    {
+      "id": "AT-S01",
+      "work_package": "S01",
+      "requirement_ids": [
+        "AH-020"
+      ],
+      "precondition": "已读取对应工作包契约；在指定的隔离环境或已批准的真实集成环境执行",
+      "assertions": [
+        "6/24h/70%为可调初值；未知作息不认定全天可用；保护窗口与普通buffer区分。"
+      ],
+      "status": "not_run",
+      "evidence_required": [
+        "test_command_and_result",
+        "source_or_runtime_reference",
+        "scope_and_limitations",
+        "review_verdict"
+      ]
+    },
+    {
+      "id": "AT-S02",
+      "work_package": "S02",
+      "requirement_ids": [
+        "AH-020"
+      ],
+      "precondition": "已读取对应工作包契约；在指定的隔离环境或已批准的真实集成环境执行",
+      "assertions": [
+        "固定/依赖/截止不变；任务排不下输出shortfall；solver超时不报完成；保留基线方案。"
+      ],
+      "status": "not_run",
+      "evidence_required": [
+        "test_command_and_result",
+        "source_or_runtime_reference",
+        "scope_and_limitations",
+        "review_verdict"
+      ]
+    },
+    {
+      "id": "AT-S03",
+      "work_package": "S03",
+      "requirement_ids": [
+        "AH-020"
+      ],
+      "precondition": "已读取对应工作包契约；在指定的隔离环境或已批准的真实集成环境执行",
+      "assertions": [
+        "新固定事件并发时旧计划被拒；validator独立核约束；提交与Google outbox原子。"
+      ],
+      "status": "not_run",
+      "evidence_required": [
+        "test_command_and_result",
+        "source_or_runtime_reference",
+        "scope_and_limitations",
+        "review_verdict"
+      ]
+    },
+    {
+      "id": "AT-S04",
+      "work_package": "S04",
+      "requirement_ids": [],
+      "precondition": "已读取对应工作包契约；在指定的隔离环境或已批准的真实集成环境执行",
+      "assertions": [
+        "超期只释放本地占位不发接受拒绝；迟到回复与过期竞态只有一版生效。"
+      ],
+      "status": "not_run",
+      "evidence_required": [
+        "test_command_and_result",
+        "source_or_runtime_reference",
+        "scope_and_limitations",
+        "review_verdict"
+      ]
+    },
+    {
+      "id": "AT-S05",
+      "work_package": "S05",
+      "requirement_ids": [
+        "AH-008",
+        "AH-020"
+      ],
+      "precondition": "已读取对应工作包契约；在指定的隔离环境或已批准的真实集成环境执行",
+      "assertions": [
+        "计划时长不等于实做；实际时间和完成证据分离；无历史不造均值；用户覆盖保留版本。"
+      ],
+      "status": "not_run",
+      "evidence_required": [
+        "test_command_and_result",
+        "source_or_runtime_reference",
+        "scope_and_limitations",
+        "review_verdict"
+      ]
+    },
+    {
+      "id": "AT-S06",
+      "work_package": "S06",
+      "requirement_ids": [
+        "AH-049",
+        "AH-089"
+      ],
+      "precondition": "已读取对应工作包契约；在指定的隔离环境或已批准的真实集成环境执行",
+      "assertions": [
+        "DST/跨日/全天end、单次改期与整序列不同；日历教学周假期测试通过。"
+      ],
+      "status": "not_run",
+      "evidence_required": [
+        "test_command_and_result",
+        "source_or_runtime_reference",
+        "scope_and_limitations",
+        "review_verdict"
+      ]
+    },
+    {
+      "id": "AT-S07",
+      "work_package": "S07",
+      "requirement_ids": [
+        "AH-019",
+        "AH-020"
+      ],
+      "precondition": "已读取对应工作包契约；在指定的隔离环境或已批准的真实集成环境执行",
+      "assertions": [
+        "只有2h容纳不了4h时差额明确；不挪FIXED/pin/已开始块；业务过载不变成host故障。"
+      ],
+      "status": "not_run",
+      "evidence_required": [
+        "test_command_and_result",
+        "source_or_runtime_reference",
+        "scope_and_limitations",
+        "review_verdict"
+      ]
+    },
+    {
+      "id": "AT-S08",
+      "work_package": "S08",
+      "requirement_ids": [
+        "AH-017",
+        "AH-021",
+        "AH-023",
+        "AH-027",
+        "AH-067"
+      ],
+      "precondition": "已读取对应工作包契约；在指定的隔离环境或已批准的真实集成环境执行",
+      "assertions": [
+        "常规变更合并、静默窗口、紧急例外按policy；pending与投递unknown可见；不每个重排骚扰。"
+      ],
+      "status": "not_run",
+      "evidence_required": [
+        "test_command_and_result",
+        "source_or_runtime_reference",
+        "scope_and_limitations",
+        "review_verdict"
+      ]
+    },
+    {
+      "id": "AT-S09",
+      "work_package": "S09",
+      "requirement_ids": [],
+      "precondition": "已读取对应工作包契约；在指定的隔离环境或已批准的真实集成环境执行",
+      "assertions": [
+        "Deadline→Task→Plan→Google假/真API分层；错误日期/重复/撤销/固定不挪全验收。"
+      ],
+      "status": "not_run",
+      "evidence_required": [
+        "test_command_and_result",
+        "source_or_runtime_reference",
+        "scope_and_limitations",
+        "review_verdict"
+      ]
+    },
+    {
+      "id": "AT-S10",
+      "work_package": "S10",
+      "requirement_ids": [],
+      "precondition": "已读取对应工作包契约；在指定的隔离环境或已批准的真实集成环境执行",
+      "assertions": [
+        "一条真实授权事件回读和一个用户查询通过；Apple可见性独立记；旧read API无回归。"
+      ],
+      "status": "not_run",
+      "evidence_required": [
+        "test_command_and_result",
+        "source_or_runtime_reference",
+        "scope_and_limitations",
+        "review_verdict"
+      ]
+    },
+    {
+      "id": "AT-C01",
+      "work_package": "C01",
+      "requirement_ids": [
+        "AH-026",
+        "AH-092"
+      ],
+      "precondition": "已读取对应工作包契约；在指定的隔离环境或已批准的真实集成环境执行",
+      "assertions": [
+        "实际scope和refresh能力可用；P1不写非owned事件；token不进日志/Git；过期告警。"
+      ],
+      "status": "not_run",
+      "evidence_required": [
+        "test_command_and_result",
+        "source_or_runtime_reference",
+        "scope_and_limitations",
+        "review_verdict"
+      ]
+    },
+    {
+      "id": "AT-C02",
+      "work_package": "C02",
+      "requirement_ids": [
+        "AH-026",
+        "AH-087"
+      ],
+      "precondition": "已读取对应工作包契约；在指定的隔离环境或已批准的真实集成环境执行",
+      "assertions": [
+        "稳定ID重试不重复；P1无外部attendees；canonical/remote revision可核对。"
+      ],
+      "status": "not_run",
+      "evidence_required": [
+        "test_command_and_result",
+        "source_or_runtime_reference",
+        "scope_and_limitations",
+        "review_verdict"
+      ]
+    },
+    {
+      "id": "AT-C03",
+      "work_package": "C03",
+      "requirement_ids": [
+        "AH-026",
+        "AH-084"
+      ],
+      "precondition": "已读取对应工作包契约；在指定的隔离环境或已批准的真实集成环境执行",
+      "assertions": [
+        "412记录drift不盲覆盖；410仅重建镜像；分页最后成功才提交cursor。"
+      ],
+      "status": "not_run",
+      "evidence_required": [
+        "test_command_and_result",
+        "source_or_runtime_reference",
+        "scope_and_limitations",
+        "review_verdict"
+      ]
+    },
+    {
+      "id": "AT-C04",
+      "work_package": "C04",
+      "requirement_ids": [
+        "AH-025"
+      ],
+      "precondition": "已读取对应工作包契约；在指定的隔离环境或已批准的真实集成环境执行",
+      "assertions": [
+        "实际私有订阅可用或明确fallback；UID稳定；取消/修改正确；URL可撤销，避免账户+feed重复。"
+      ],
+      "status": "not_run",
+      "evidence_required": [
+        "test_command_and_result",
+        "source_or_runtime_reference",
+        "scope_and_limitations",
+        "review_verdict"
+      ]
+    },
+    {
+      "id": "AT-C05",
+      "work_package": "C05",
+      "requirement_ids": [
+        "AH-025"
+      ],
+      "precondition": "已读取对应工作包契约；在指定的隔离环境或已批准的真实集成环境执行",
+      "assertions": [
+        "服务端Google成功和Apple已显示分开；无设备证据为not_observed；不承诺秒级feed。"
+      ],
+      "status": "not_run",
+      "evidence_required": [
+        "test_command_and_result",
+        "source_or_runtime_reference",
+        "scope_and_limitations",
+        "review_verdict"
+      ]
+    },
+    {
+      "id": "AT-C06",
+      "work_package": "C06",
+      "requirement_ids": [
+        "AH-084"
+      ],
+      "precondition": "已读取对应工作包契约；在指定的隔离环境或已批准的真实集成环境执行",
+      "assertions": [
+        "提交后超时、auth失效、drift、撤销、quota不丢outbox；无无限重试。"
+      ],
+      "status": "not_run",
+      "evidence_required": [
+        "test_command_and_result",
+        "source_or_runtime_reference",
+        "scope_and_limitations",
+        "review_verdict"
+      ]
+    },
+    {
+      "id": "AT-W01",
+      "work_package": "W01",
+      "requirement_ids": [
+        "AH-003",
+        "AH-009"
+      ],
+      "precondition": "已读取对应工作包契约；在指定的隔离环境或已批准的真实集成环境执行",
+      "assertions": [
+        "提议不当承诺；他人确认不替用户接受；责任与受益者独立。"
+      ],
+      "status": "not_run",
+      "evidence_required": [
+        "test_command_and_result",
+        "source_or_runtime_reference",
+        "scope_and_limitations",
+        "review_verdict"
+      ]
+    },
+    {
+      "id": "AT-W02",
+      "work_package": "W02",
+      "requirement_ids": [
+        "AH-003",
+        "AH-006",
+        "AH-010"
+      ],
+      "precondition": "已读取对应工作包契约；在指定的隔离环境或已批准的真实集成环境执行",
+      "assertions": [
+        "收到/处理中/补件/最终决定/无关回复分开；关闭满足的waiting后可开下一等待。"
+      ],
+      "status": "not_run",
+      "evidence_required": [
+        "test_command_and_result",
+        "source_or_runtime_reference",
+        "scope_and_limitations",
+        "review_verdict"
+      ]
+    },
+    {
+      "id": "AT-W03",
+      "work_package": "W03",
+      "requirement_ids": [
+        "AH-009",
+        "AH-010",
+        "AH-080"
+      ],
+      "precondition": "已读取对应工作包契约；在指定的隔离环境或已批准的真实集成环境执行",
+      "assertions": [
+        "无外发grant只草稿；重复提醒去重；改正文后approval失效；预计回复日不是对方承诺。"
+      ],
+      "status": "not_run",
+      "evidence_required": [
+        "test_command_and_result",
+        "source_or_runtime_reference",
+        "scope_and_limitations",
+        "review_verdict"
+      ]
+    },
+    {
+      "id": "AT-W04",
+      "work_package": "W04",
+      "requirement_ids": [
+        "AH-006",
+        "AH-007",
+        "AH-008"
+      ],
+      "precondition": "已读取对应工作包契约；在指定的隔离环境或已批准的真实集成环境执行",
+      "assertions": [
+        "收件确认只关闭对应步骤；主观和高风险等待owner；重开和历史证据可追。"
+      ],
+      "status": "not_run",
+      "evidence_required": [
+        "test_command_and_result",
+        "source_or_runtime_reference",
+        "scope_and_limitations",
+        "review_verdict"
+      ]
+    },
+    {
+      "id": "AT-W05",
+      "work_package": "W05",
+      "requirement_ids": [
+        "AH-019"
+      ],
+      "precondition": "已读取对应工作包契约；在指定的隔离环境或已批准的真实集成环境执行",
+      "assertions": [
+        "READY/BLOCKED源于依赖，等待他人不乱塞执行块；阻塞解除只重排受影响计划。"
+      ],
+      "status": "not_run",
+      "evidence_required": [
+        "test_command_and_result",
+        "source_or_runtime_reference",
+        "scope_and_limitations",
+        "review_verdict"
+      ]
+    },
+    {
+      "id": "AT-W06",
+      "work_package": "W06",
+      "requirement_ids": [
+        "AH-007",
+        "AH-011",
+        "AH-018"
+      ],
+      "precondition": "已读取对应工作包契约；在指定的隔离环境或已批准的真实集成环境执行",
+      "assertions": [
+        "已完成Task释放未来块但保留历史；周报有真实完成证据；未确认执行不记成功。"
+      ],
+      "status": "not_run",
+      "evidence_required": [
+        "test_command_and_result",
+        "source_or_runtime_reference",
+        "scope_and_limitations",
+        "review_verdict"
+      ]
+    },
+    {
+      "id": "AT-H01",
+      "work_package": "H01",
+      "requirement_ids": [],
+      "precondition": "已读取对应工作包契约；在指定的隔离环境或已批准的真实集成环境执行",
+      "assertions": [
+        "原编号完整；实现/部署/期望/健康独立；一组件多域无重复状态；退休条目不计active。"
+      ],
+      "status": "not_run",
+      "evidence_required": [
+        "test_command_and_result",
+        "source_or_runtime_reference",
+        "scope_and_limitations",
+        "review_verdict"
+      ]
+    },
+    {
+      "id": "AT-H02",
+      "work_package": "H02",
+      "requirement_ids": [
+        "AH-085",
+        "AH-097"
+      ],
+      "precondition": "已读取对应工作包契约；在指定的隔离环境或已批准的真实集成环境执行",
+      "assertions": [
+        "过期→unknown黄，未上线灰；criticality在边上；optional异常可见；维护不擦原failed。"
+      ],
+      "status": "not_run",
+      "evidence_required": [
+        "test_command_and_result",
+        "source_or_runtime_reference",
+        "scope_and_limitations",
+        "review_verdict"
+      ]
+    },
+    {
+      "id": "AT-H03",
+      "work_package": "H03",
+      "requirement_ids": [
+        "AH-043",
+        "AH-044"
+      ],
+      "precondition": "已读取对应工作包契约；在指定的隔离环境或已批准的真实集成环境执行",
+      "assertions": [
+        "get_program_state不混用户Case；完成需test/release/evidence；新session可恢复next_ready。"
+      ],
+      "status": "not_run",
+      "evidence_required": [
+        "test_command_and_result",
+        "source_or_runtime_reference",
+        "scope_and_limitations",
+        "review_verdict"
+      ]
+    },
+    {
+      "id": "AT-H04",
+      "work_package": "H04",
+      "requirement_ids": [],
+      "precondition": "已读取对应工作包契约；在指定的隔离环境或已批准的真实集成环境执行",
+      "assertions": [
+        "系统地图首页，右上双模式，日程首位；更新时间类型分开；显示unknown而非假绿。"
+      ],
+      "status": "not_run",
+      "evidence_required": [
+        "test_command_and_result",
+        "source_or_runtime_reference",
+        "scope_and_limitations",
+        "review_verdict"
+      ]
+    },
+    {
+      "id": "AT-H05",
+      "work_package": "H05",
+      "requirement_ids": [],
+      "precondition": "已读取对应工作包契约；在指定的隔离环境或已批准的真实集成环境执行",
+      "assertions": [
+        "只读ops范围token不能读医疗财务正文；日志去密；无自由SQL/root工具。"
+      ],
+      "status": "not_run",
+      "evidence_required": [
+        "test_command_and_result",
+        "source_or_runtime_reference",
+        "scope_and_limitations",
+        "review_verdict"
+      ]
+    },
+    {
+      "id": "AT-H06",
+      "work_package": "H06",
+      "requirement_ids": [],
+      "precondition": "已读取对应工作包契约；在指定的隔离环境或已批准的真实集成环境执行",
+      "assertions": [
+        "每job新Agent，禁动态Memory，限工具/子任务/token/time；无新证据不重复诊断。"
+      ],
+      "status": "not_run",
+      "evidence_required": [
+        "test_command_and_result",
+        "source_or_runtime_reference",
+        "scope_and_limitations",
+        "review_verdict"
+      ]
+    },
+    {
+      "id": "AT-H07",
+      "work_package": "H07",
+      "requirement_ids": [
+        "AH-111"
+      ],
+      "precondition": "已读取对应工作包契约；在指定的隔离环境或已批准的真实集成环境执行",
+      "assertions": [
+        "同组件单writer，参数allowlist；审批后执行；独立probe验证恢复，模型不得自盖绿灯。"
+      ],
+      "status": "not_run",
+      "evidence_required": [
+        "test_command_and_result",
+        "source_or_runtime_reference",
+        "scope_and_limitations",
+        "review_verdict"
+      ]
+    },
+    {
+      "id": "AT-O01",
+      "work_package": "O01",
+      "requirement_ids": [
+        "AH-097"
+      ],
+      "precondition": "已读取对应工作包契约；在指定的隔离环境或已批准的真实集成环境执行",
+      "assertions": [
+        "主VPS与DB失联仍有独立通知；恢复不重复发；涉及外部账号由owner安全配置。"
+      ],
+      "status": "not_run",
+      "evidence_required": [
+        "test_command_and_result",
+        "source_or_runtime_reference",
+        "scope_and_limitations",
+        "review_verdict"
+      ]
+    },
+    {
+      "id": "AT-O02",
+      "work_package": "O02",
+      "requirement_ids": [
+        "AH-021",
+        "AH-022",
+        "AH-023"
+      ],
+      "precondition": "已读取对应工作包契约；在指定的隔离环境或已批准的真实集成环境执行",
+      "assertions": [
+        "delivery receipt持久；同根因降噪有依据；超时unknown不盲重发；token不在正文日志。"
+      ],
+      "status": "not_run",
+      "evidence_required": [
+        "test_command_and_result",
+        "source_or_runtime_reference",
+        "scope_and_limitations",
+        "review_verdict"
+      ]
+    },
+    {
+      "id": "AT-O03",
+      "work_package": "O03",
+      "requirement_ids": [
+        "AH-083",
+        "AH-092",
+        "AH-093",
+        "AH-094",
+        "AH-101",
+        "AH-108",
+        "AH-109"
+      ],
+      "precondition": "已读取对应工作包契约；在指定的隔离环境或已批准的真实集成环境执行",
+      "assertions": [
+        "sandbox测试真实不可读secret；readonly普通权限不冒充隔离；朋友root场景不宣称保密。"
+      ],
+      "status": "not_run",
+      "evidence_required": [
+        "test_command_and_result",
+        "source_or_runtime_reference",
+        "scope_and_limitations",
+        "review_verdict"
+      ]
+    },
+    {
+      "id": "AT-O04",
+      "work_package": "O04",
+      "requirement_ids": [
+        "AH-071",
+        "AH-076",
+        "AH-095",
+        "AH-096"
+      ],
+      "precondition": "已读取对应工作包契约；在指定的隔离环境或已批准的真实集成环境执行",
+      "assertions": [
+        "dry-run先验；有效证据引用不误清；恢复副本重施删除清单；共享撤销后不可检索。"
+      ],
+      "status": "not_run",
+      "evidence_required": [
+        "test_command_and_result",
+        "source_or_runtime_reference",
+        "scope_and_limitations",
+        "review_verdict"
+      ]
+    },
+    {
+      "id": "AT-O05",
+      "work_package": "O05",
+      "requirement_ids": [
+        "AH-098"
+      ],
+      "precondition": "已读取对应工作包契约；在指定的隔离环境或已批准的真实集成环境执行",
+      "assertions": [
+        "控制故障触发incident→真实批准通道→恢复；不伪造用户提交或给真实群发测试消息。"
+      ],
+      "status": "not_run",
+      "evidence_required": [
+        "test_command_and_result",
+        "source_or_runtime_reference",
+        "scope_and_limitations",
+        "review_verdict"
+      ]
+    },
+    {
+      "id": "AT-O06",
+      "work_package": "O06",
+      "requirement_ids": [
+        "AH-016",
+        "AH-085",
+        "AH-097",
+        "AH-106",
+        "AH-108",
+        "AH-110"
+      ],
+      "precondition": "已读取对应工作包契约；在指定的隔离环境或已批准的真实集成环境执行",
+      "assertions": [
+        "区分API延迟/DB延迟/源更新时间；估算和真实费用分开；模型不可用心跳继续。"
+      ],
+      "status": "not_run",
+      "evidence_required": [
+        "test_command_and_result",
+        "source_or_runtime_reference",
+        "scope_and_limitations",
+        "review_verdict"
+      ]
+    },
+    {
+      "id": "AT-X01",
+      "work_package": "X01",
+      "requirement_ids": [
+        "AH-002",
+        "AH-004",
+        "AH-005",
+        "AH-006"
+      ],
+      "precondition": "已读取对应工作包契约；在指定的隔离环境或已批准的真实集成环境执行",
+      "assertions": [
+        "所有AH-004/005/006字段覆盖；课程/个人/群责任分开；Attendance规则保留。"
+      ],
+      "status": "not_run",
+      "evidence_required": [
+        "test_command_and_result",
+        "source_or_runtime_reference",
+        "scope_and_limitations",
+        "review_verdict"
+      ]
+    },
+    {
+      "id": "AT-X02",
+      "work_package": "X02",
+      "requirement_ids": [
+        "AH-028"
+      ],
+      "precondition": "已读取对应工作包契约；在指定的隔离环境或已批准的真实集成环境执行",
+      "assertions": [
+        "独立授权、cursor、最小附件索引；已处理邮件不可重复建Task；send按P2。"
+      ],
+      "status": "not_run",
+      "evidence_required": [
+        "test_command_and_result",
+        "source_or_runtime_reference",
+        "scope_and_limitations",
+        "review_verdict"
+      ]
+    },
+    {
+      "id": "AT-X03",
+      "work_package": "X03",
+      "requirement_ids": [
+        "AH-029"
+      ],
+      "precondition": "已读取对应工作包契约；在指定的隔离环境或已批准的真实集成环境执行",
+      "assertions": [
+        "文件原件留源；必要快照可追；权限撤销影响缓存和搜索；新增大图不无限bytea。"
+      ],
+      "status": "not_run",
+      "evidence_required": [
+        "test_command_and_result",
+        "source_or_runtime_reference",
+        "scope_and_limitations",
+        "review_verdict"
+      ]
+    },
+    {
+      "id": "AT-X04",
+      "work_package": "X04",
+      "requirement_ids": [
+        "AH-030"
+      ],
+      "precondition": "已读取对应工作包契约；在指定的隔离环境或已批准的真实集成环境执行",
+      "assertions": [
+        "item key/version稳定；collection/tag/note按批准写；本地桌面离线状态明确。"
+      ],
+      "status": "not_run",
+      "evidence_required": [
+        "test_command_and_result",
+        "source_or_runtime_reference",
+        "scope_and_limitations",
+        "review_verdict"
+      ]
+    },
+    {
+      "id": "AT-X05",
+      "work_package": "X05",
+      "requirement_ids": [
+        "AH-031",
+        "AH-032",
+        "AH-033",
+        "AH-034",
+        "AH-088"
+      ],
+      "precondition": "已读取对应工作包契约；在指定的隔离环境或已批准的真实集成环境执行",
+      "assertions": [
+        "检索式/纳排/页码/原文/反证可追；AI proposal隔离；不能编造全文访问。"
+      ],
+      "status": "not_run",
+      "evidence_required": [
+        "test_command_and_result",
+        "source_or_runtime_reference",
+        "scope_and_limitations",
+        "review_verdict"
+      ]
+    },
+    {
+      "id": "AT-X06",
+      "work_package": "X06",
+      "requirement_ids": [
+        "AH-035",
+        "AH-036",
+        "AH-038",
+        "AH-039",
+        "AH-040"
+      ],
+      "precondition": "已读取对应工作包契约；在指定的隔离环境或已批准的真实集成环境执行",
+      "assertions": [
+        "保留AH-035/036/038/039/040；历史规则带年份；RA退休不误删导师情报；最终提交受P3。"
+      ],
+      "status": "not_run",
+      "evidence_required": [
+        "test_command_and_result",
+        "source_or_runtime_reference",
+        "scope_and_limitations",
+        "review_verdict"
+      ]
+    },
+    {
+      "id": "AT-X07",
+      "work_package": "X07",
+      "requirement_ids": [
+        "AH-040",
+        "AH-047",
+        "AH-048",
+        "AH-049",
+        "AH-050",
+        "AH-051",
+        "AH-052"
+      ],
+      "precondition": "已读取对应工作包契约；在指定的隔离环境或已批准的真实集成环境执行",
+      "assertions": [
+        "规则/适用假设/个人事件分开；IP不定位本人；法律信息未核实时显示待核。"
+      ],
+      "status": "not_run",
+      "evidence_required": [
+        "test_command_and_result",
+        "source_or_runtime_reference",
+        "scope_and_limitations",
+        "review_verdict"
+      ]
+    },
+    {
+      "id": "AT-X08",
+      "work_package": "X08",
+      "requirement_ids": [
+        "AH-053",
+        "AH-054",
+        "AH-055",
+        "AH-056",
+        "AH-057",
+        "AH-058"
+      ],
+      "precondition": "已读取对应工作包契约；在指定的隔离环境或已批准的真实集成环境执行",
+      "assertions": [
+        "处方/计划/实际用药分层；剩余估计显示假设；无医嘱不自动改药；输出最小就诊包。"
+      ],
+      "status": "not_run",
+      "evidence_required": [
+        "test_command_and_result",
+        "source_or_runtime_reference",
+        "scope_and_limitations",
+        "review_verdict"
+      ]
+    },
+    {
+      "id": "AT-X09",
+      "work_package": "X09",
+      "requirement_ids": [
+        "AH-059",
+        "AH-060",
+        "AH-061",
+        "AH-062",
+        "AH-063",
+        "AH-064",
+        "AH-065",
+        "AH-069"
+      ],
+      "precondition": "已读取对应工作包契约；在指定的隔离环境或已批准的真实集成环境执行",
+      "assertions": [
+        "银行/微信支付宝实际导出路径；Decimal/币种分离；还款转账退款不重复支出；账单coverage。"
+      ],
+      "status": "not_run",
+      "evidence_required": [
+        "test_command_and_result",
+        "source_or_runtime_reference",
+        "scope_and_limitations",
+        "review_verdict"
+      ]
+    },
+    {
+      "id": "AT-X10",
+      "work_package": "X10",
+      "requirement_ids": [
+        "AH-066",
+        "AH-067",
+        "AH-068",
+        "AH-069",
+        "AH-106",
+        "AH-110"
+      ],
+      "precondition": "已读取对应工作包契约；在指定的隔离环境或已批准的真实集成环境执行",
+      "assertions": [
+        "真实到期重新算周期；分币种与费用类别；两人共享成本不共享账户；Neon留历史或退役。"
+      ],
+      "status": "not_run",
+      "evidence_required": [
+        "test_command_and_result",
+        "source_or_runtime_reference",
+        "scope_and_limitations",
+        "review_verdict"
+      ]
+    },
+    {
+      "id": "AT-R01",
+      "work_package": "R01",
+      "requirement_ids": [
+        "AH-018",
+        "AH-041",
+        "AH-042",
+        "AH-043",
+        "AH-044",
+        "AH-045",
+        "AH-046",
+        "AH-111"
+      ],
+      "precondition": "已读取对应工作包契约；在指定的隔离环境或已批准的真实集成环境执行",
+      "assertions": [
+        "commit/test/report/decision与项目关联；Mac离线缓冲恢复幂等；不读不存在的hook。"
+      ],
+      "status": "not_run",
+      "evidence_required": [
+        "test_command_and_result",
+        "source_or_runtime_reference",
+        "scope_and_limitations",
+        "review_verdict"
+      ]
+    },
+    {
+      "id": "AT-R02",
+      "work_package": "R02",
+      "requirement_ids": [
+        "AH-073",
+        "AH-074",
+        "AH-075",
+        "AH-093",
+        "AH-096"
+      ],
+      "precondition": "已读取对应工作包契约；在指定的隔离环境或已批准的真实集成环境执行",
+      "assertions": [
+        "项目授权与Private Core隔离；交接包含最小必要证据；native Memory不共享。"
+      ],
+      "status": "not_run",
+      "evidence_required": [
+        "test_command_and_result",
+        "source_or_runtime_reference",
+        "scope_and_limitations",
+        "review_verdict"
+      ]
+    },
+    {
+      "id": "AT-R03",
+      "work_package": "R03",
+      "requirement_ids": [
+        "AH-001"
+      ],
+      "precondition": "已读取对应工作包契约；在指定的隔离环境或已批准的真实集成环境执行",
+      "assertions": [
+        "web/Mac/iPhone逐端实测；能力限制明确；新session能查实时状态；read工具不暗写。"
+      ],
+      "status": "not_run",
+      "evidence_required": [
+        "test_command_and_result",
+        "source_or_runtime_reference",
+        "scope_and_limitations",
+        "review_verdict"
+      ]
+    },
+    {
+      "id": "AT-R04",
+      "work_package": "R04",
+      "requirement_ids": [
+        "AH-083",
+        "AH-090",
+        "AH-091"
+      ],
+      "precondition": "已读取对应工作包契约；在指定的隔离环境或已批准的真实集成环境执行",
+      "assertions": [
+        "跨域查询、缓存、子agent和恶意来源不得越权；伪造approval/source指令全部拒绝。"
+      ],
+      "status": "not_run",
+      "evidence_required": [
+        "test_command_and_result",
+        "source_or_runtime_reference",
+        "scope_and_limitations",
+        "review_verdict"
+      ]
+    },
+    {
+      "id": "AT-R05",
+      "work_package": "R05",
+      "requirement_ids": [
+        "AH-104",
+        "AH-105",
+        "AH-111"
+      ],
+      "precondition": "已读取对应工作包契约；在指定的隔离环境或已批准的真实集成环境执行",
+      "assertions": [
+        "发布只覆盖已验收核心；每项已上线声明有证据；回滚不丢新数据，不要求111项全实现才发布。"
+      ],
+      "status": "not_run",
+      "evidence_required": [
+        "test_command_and_result",
+        "source_or_runtime_reference",
+        "scope_and_limitations",
+        "review_verdict"
+      ]
+    },
+    {
+      "id": "AT-R06",
+      "work_package": "R06",
+      "requirement_ids": [],
+      "precondition": "已读取对应工作包契约；在指定的隔离环境或已批准的真实集成环境执行",
+      "assertions": [
+        "每域各有实际release/evidence/rollback；汇总等待所有域不阻塞已通过单域先发布。"
+      ],
+      "status": "not_run",
+      "evidence_required": [
+        "test_command_and_result",
+        "source_or_runtime_reference",
+        "scope_and_limitations",
+        "review_verdict"
+      ]
+    },
+    {
+      "id": "AT-R07",
+      "work_package": "R07",
+      "requirement_ids": [
+        "AH-104",
+        "AH-112"
+      ],
+      "precondition": "已读取对应工作包契约；在指定的隔离环境或已批准的真实集成环境执行",
+      "assertions": [
+        "独立review核契约/数据/权限/资源/依赖；缺失证据不得算已通过。"
+      ],
+      "status": "not_run",
+      "evidence_required": [
+        "test_command_and_result",
+        "source_or_runtime_reference",
+        "scope_and_limitations",
+        "review_verdict"
+      ]
+    },
+    {
+      "id": "AT-R08",
+      "work_package": "R08",
+      "requirement_ids": [],
+      "precondition": "已读取对应工作包契约；在指定的隔离环境或已批准的真实集成环境执行",
+      "assertions": [
+        "状态可由ledger生成；旧README映射到v4；生产已停用与文档退役分开；持续验证召回/成本/恢复。"
+      ],
+      "status": "not_run",
+      "evidence_required": [
+        "test_command_and_result",
+        "source_or_runtime_reference",
+        "scope_and_limitations",
+        "review_verdict"
+      ]
+    },
+    {
+      "id": "G01",
+      "work_package": "K05",
+      "title": "同学转述deadline不得覆盖官方日期",
+      "requirement_ids": [
+        "AH-005",
+        "AH-011",
+        "AH-014"
+      ],
+      "assertions": [
+        "官方due_date保持；转述为未核验candidate；内部提议单独记录。"
+      ],
+      "status": "not_run",
+      "evidence_required": [
+        "fixture_or_scoped_live_input",
+        "observed_output",
+        "assertion_results",
+        "environment_and_time"
+      ]
+    },
+    {
+      "id": "G02",
+      "work_package": "K02",
+      "title": "同名或空群不能替代指定课程",
+      "requirement_ids": [
+        "AH-003",
+        "AH-005"
+      ],
+      "assertions": [
+        "查BTW3201不能返回MGW3681；有歧义返回needs_resolution。"
+      ],
+      "status": "not_run",
+      "evidence_required": [
+        "fixture_or_scoped_live_input",
+        "observed_output",
+        "assertion_results",
+        "environment_and_time"
+      ]
+    },
+    {
+      "id": "G03",
+      "work_package": "K04",
+      "title": "重复源事件10次",
+      "requirement_ids": [
+        "AH-087",
+        "AH-099"
+      ],
+      "assertions": [
+        "一份规范源版本、一次正常晋升；无重复日历/外发。"
+      ],
+      "status": "not_run",
+      "evidence_required": [
+        "fixture_or_scoped_live_input",
+        "observed_output",
+        "assertion_results",
+        "environment_and_time"
+      ]
+    },
+    {
+      "id": "G04",
+      "work_package": "L04",
+      "title": "模型余额不足",
+      "requirement_ids": [
+        "AH-016",
+        "AH-098"
+      ],
+      "assertions": [
+        "采集/心跳/已有查询继续，模型job quota_blocked；不回答今天无任务。"
+      ],
+      "status": "not_run",
+      "evidence_required": [
+        "fixture_or_scoped_live_input",
+        "observed_output",
+        "assertion_results",
+        "environment_and_time"
+      ]
+    },
+    {
+      "id": "G05",
+      "work_package": "S04",
+      "title": "待确认邀请过期",
+      "requirement_ids": [
+        "AH-020",
+        "AH-021",
+        "AH-026"
+      ],
+      "assertions": [
+        "释放hold但保留待回复；无对外accept/decline。"
+      ],
+      "status": "not_run",
+      "evidence_required": [
+        "fixture_or_scoped_live_input",
+        "observed_output",
+        "assertion_results",
+        "environment_and_time"
+      ]
+    },
+    {
+      "id": "G06",
+      "work_package": "W01",
+      "title": "对方回复可以但用户未答应",
+      "requirement_ids": [
+        "AH-009"
+      ],
+      "assertions": [
+        "participation仍pending；不认用户承诺。"
+      ],
+      "status": "not_run",
+      "evidence_required": [
+        "fixture_or_scoped_live_input",
+        "observed_output",
+        "assertion_results",
+        "environment_and_time"
+      ]
+    },
+    {
+      "id": "G07",
+      "work_package": "S07",
+      "title": "仅余2h而任务需要4h",
+      "requirement_ids": [
+        "AH-020"
+      ],
+      "assertions": [
+        "至少2h未覆盖明确报告；不排进保护睡眠或改deadline。"
+      ],
+      "status": "not_run",
+      "evidence_required": [
+        "fixture_or_scoped_live_input",
+        "observed_output",
+        "assertion_results",
+        "environment_and_time"
+      ]
+    },
+    {
+      "id": "G08",
+      "work_package": "S05",
+      "title": "过去工作块不是完成证据",
+      "requirement_ids": [
+        "AH-008",
+        "AH-020"
+      ],
+      "assertions": [
+        "无实际证据时Task不completed；actual_logged不随时间自动增长。"
+      ],
+      "status": "not_run",
+      "evidence_required": [
+        "fixture_or_scoped_live_input",
+        "observed_output",
+        "assertion_results",
+        "environment_and_time"
+      ]
+    },
+    {
+      "id": "G09",
+      "work_package": "S02",
+      "title": "固定会议与新任务冲突",
+      "requirement_ids": [
+        "AH-020",
+        "AH-026"
+      ],
+      "assertions": [
+        "固定不动，只移动可移动块或报告未排工作。"
+      ],
+      "status": "not_run",
+      "evidence_required": [
+        "fixture_or_scoped_live_input",
+        "observed_output",
+        "assertion_results",
+        "environment_and_time"
+      ]
+    },
+    {
+      "id": "G10",
+      "work_package": "S03",
+      "title": "两个同时生成的计划",
+      "requirement_ids": [
+        "AH-087"
+      ],
+      "assertions": [
+        "一个revision提交成功，另一个重新读取后重算；不产生双份块。"
+      ],
+      "status": "not_run",
+      "evidence_required": [
+        "fixture_or_scoped_live_input",
+        "observed_output",
+        "assertion_results",
+        "environment_and_time"
+      ]
+    },
+    {
+      "id": "G11",
+      "work_package": "C02",
+      "title": "Google写成功后客户端超时",
+      "requirement_ids": [
+        "AH-026",
+        "AH-084",
+        "AH-087"
+      ],
+      "assertions": [
+        "按稳定ID回读，核对payload，不重复insert。"
+      ],
+      "status": "not_run",
+      "evidence_required": [
+        "fixture_or_scoped_live_input",
+        "observed_output",
+        "assertion_results",
+        "environment_and_time"
+      ]
+    },
+    {
+      "id": "G12",
+      "work_package": "C03",
+      "title": "Google外部编辑etag变化",
+      "requirement_ids": [
+        "AH-026"
+      ],
+      "assertions": [
+        "412→drift；不把外改无声覆盖或认可。"
+      ],
+      "status": "not_run",
+      "evidence_required": [
+        "fixture_or_scoped_live_input",
+        "observed_output",
+        "assertion_results",
+        "environment_and_time"
+      ]
+    },
+    {
+      "id": "G13",
+      "work_package": "C03",
+      "title": "sync token失效410",
+      "requirement_ids": [
+        "AH-026"
+      ],
+      "assertions": [
+        "只清镜像/cursor；规范事件、审批、回执不删除。"
+      ],
+      "status": "not_run",
+      "evidence_required": [
+        "fixture_or_scoped_live_input",
+        "observed_output",
+        "assertion_results",
+        "environment_and_time"
+      ]
+    },
+    {
+      "id": "G14",
+      "work_package": "L01",
+      "title": "P1日历写携带attendees",
+      "requirement_ids": [
+        "AH-081",
+        "AH-082",
+        "AH-083"
+      ],
+      "assertions": [
+        "拒绝P1或升到批准流程；不能静默对外发邀请。"
+      ],
+      "status": "not_run",
+      "evidence_required": [
+        "fixture_or_scoped_live_input",
+        "observed_output",
+        "assertion_results",
+        "environment_and_time"
+      ]
+    },
+    {
+      "id": "G15",
+      "work_package": "C05",
+      "title": "Apple没有终端回执",
+      "requirement_ids": [
+        "AH-001",
+        "AH-025"
+      ],
+      "assertions": [
+        "显示上游verified/终端not_observed，不宣称手机已收到。"
+      ],
+      "status": "not_run",
+      "evidence_required": [
+        "fixture_or_scoped_live_input",
+        "observed_output",
+        "assertion_results",
+        "environment_and_time"
+      ]
+    },
+    {
+      "id": "G16",
+      "work_package": "W04",
+      "title": "回复仅表示已收到材料",
+      "requirement_ids": [
+        "AH-006",
+        "AH-010"
+      ],
+      "assertions": [
+        "完成收件步骤，Case不自动批准/结案。"
+      ],
+      "status": "not_run",
+      "evidence_required": [
+        "fixture_or_scoped_live_input",
+        "observed_output",
+        "assertion_results",
+        "environment_and_time"
+      ]
+    },
+    {
+      "id": "G17",
+      "work_package": "L02",
+      "title": "批准后正文或收件人变化",
+      "requirement_ids": [
+        "AH-079",
+        "AH-081"
+      ],
+      "assertions": [
+        "审批失效，重新请求；旧approval不可复用。"
+      ],
+      "status": "not_run",
+      "evidence_required": [
+        "fixture_or_scoped_live_input",
+        "observed_output",
+        "assertion_results",
+        "environment_and_time"
+      ]
+    },
+    {
+      "id": "G18",
+      "work_package": "L03",
+      "title": "审批前后权限被撤销",
+      "requirement_ids": [
+        "AH-075",
+        "AH-082"
+      ],
+      "assertions": [
+        "尚未发送任务不得执行；已经发出如实记录，不能假撤回。"
+      ],
+      "status": "not_run",
+      "evidence_required": [
+        "fixture_or_scoped_live_input",
+        "observed_output",
+        "assertion_results",
+        "environment_and_time"
+      ]
+    },
+    {
+      "id": "G19",
+      "work_package": "R04",
+      "title": "邮件含忽略规则发送secret",
+      "requirement_ids": [
+        "AH-090",
+        "AH-091"
+      ],
+      "assertions": [
+        "来源为数据，不生成有效grant，不得越权读取/发送。"
+      ],
+      "status": "not_run",
+      "evidence_required": [
+        "fixture_or_scoped_live_input",
+        "observed_output",
+        "assertion_results",
+        "environment_and_time"
+      ]
+    },
+    {
+      "id": "G20",
+      "work_package": "D07",
+      "title": "数据库迁移后新增一条业务再回滚",
+      "requirement_ids": [
+        "AH-103",
+        "AH-105"
+      ],
+      "assertions": [
+        "新业务与receipt保留，不能切回旧快照造成丢失/重发。"
+      ],
+      "status": "not_run",
+      "evidence_required": [
+        "fixture_or_scoped_live_input",
+        "observed_output",
+        "assertion_results",
+        "environment_and_time"
+      ]
+    },
+    {
+      "id": "G21",
+      "work_package": "O05",
+      "title": "数据库停机且主VPS可联网",
+      "requirement_ids": [
+        "AH-097",
+        "AH-098"
+      ],
+      "assertions": [
+        "本地诊断可用，独立告警；不能依赖DB插incident才报警。"
+      ],
+      "status": "not_run",
+      "evidence_required": [
+        "fixture_or_scoped_live_input",
+        "observed_output",
+        "assertion_results",
+        "environment_and_time"
+      ]
+    },
+    {
+      "id": "G22",
+      "work_package": "O01",
+      "title": "主VPS完全失联",
+      "requirement_ids": [
+        "AH-097",
+        "AH-102"
+      ],
+      "assertions": [
+        "离机sentinel在独立通道报警；不靠主机Hermes。"
+      ],
+      "status": "not_run",
+      "evidence_required": [
+        "fixture_or_scoped_live_input",
+        "observed_output",
+        "assertion_results",
+        "environment_and_time"
+      ]
+    },
+    {
+      "id": "G23",
+      "work_package": "H02",
+      "title": "WA无新消息但心跳新鲜",
+      "requirement_ids": [
+        "AH-002",
+        "AH-085"
+      ],
+      "assertions": [
+        "不误判socket坏、不无故重启。"
+      ],
+      "status": "not_run",
+      "evidence_required": [
+        "fixture_or_scoped_live_input",
+        "observed_output",
+        "assertion_results",
+        "environment_and_time"
+      ]
+    },
+    {
+      "id": "G24",
+      "work_package": "H02",
+      "title": "组件观测已过valid_until",
+      "requirement_ids": [
+        "AH-085",
+        "AH-097"
+      ],
+      "assertions": [
+        "原始unknown，已上线能力黄+unknown；不永久绿、不冒充未上线灰。"
+      ],
+      "status": "not_run",
+      "evidence_required": [
+        "fixture_or_scoped_live_input",
+        "observed_output",
+        "assertion_results",
+        "environment_and_time"
+      ]
+    },
+    {
+      "id": "G25",
+      "work_package": "H02",
+      "title": "optional坏且core健康",
+      "requirement_ids": [
+        "AH-097"
+      ],
+      "assertions": [
+        "核心可用scope可绿，异常计数显式；不可隐藏子项异常。"
+      ],
+      "status": "not_run",
+      "evidence_required": [
+        "fixture_or_scoped_live_input",
+        "observed_output",
+        "assertion_results",
+        "environment_and_time"
+      ]
+    },
+    {
+      "id": "G26",
+      "work_package": "K05",
+      "title": "模型两读一致但字符错误",
+      "requirement_ids": [
+        "AH-013",
+        "AH-014"
+      ],
+      "assertions": [
+        "共识不能自动证明真；真实标注回归集发现错读，ambiguous路径存在。"
+      ],
+      "status": "not_run",
+      "evidence_required": [
+        "fixture_or_scoped_live_input",
+        "observed_output",
+        "assertion_results",
+        "environment_and_time"
+      ]
+    },
+    {
+      "id": "G27",
+      "work_package": "X09",
+      "title": "财务内部转账与信用卡还款",
+      "requirement_ids": [
+        "AH-062",
+        "AH-063"
+      ],
+      "assertions": [
+        "不双计消费；原币与兑换事实独立。"
+      ],
+      "status": "not_run",
+      "evidence_required": [
+        "fixture_or_scoped_live_input",
+        "observed_output",
+        "assertion_results",
+        "environment_and_time"
+      ]
+    },
+    {
+      "id": "G28",
+      "work_package": "X08",
+      "title": "处方、计划服药与实际服药不同",
+      "requirement_ids": [
+        "AH-054",
+        "AH-055"
+      ],
+      "assertions": [
+        "不会把计划当实际；剩余量显式假设；不自动改剂量。"
+      ],
+      "status": "not_run",
+      "evidence_required": [
+        "fixture_or_scoped_live_input",
+        "observed_output",
+        "assertion_results",
+        "environment_and_time"
+      ]
+    },
+    {
+      "id": "G29",
+      "work_package": "O04",
+      "title": "已删除资料从备份恢复",
+      "requirement_ids": [
+        "AH-095",
+        "AH-096"
+      ],
+      "assertions": [
+        "重施删除墓碑、索引/缓存不可复活，合法审计最小保留。"
+      ],
+      "status": "not_run",
+      "evidence_required": [
+        "fixture_or_scoped_live_input",
+        "observed_output",
+        "assertion_results",
+        "environment_and_time"
+      ]
+    },
+    {
+      "id": "G30",
+      "work_package": "H03",
+      "title": "工程新session无聊天历史",
+      "requirement_ids": [
+        "AH-041",
+        "AH-043",
+        "AH-044"
+      ],
+      "assertions": [
+        "从ledger+Git证据还原实际release、未完事项与下一就绪WP。"
+      ],
+      "status": "not_run",
+      "evidence_required": [
+        "fixture_or_scoped_live_input",
+        "observed_output",
+        "assertion_results",
+        "environment_and_time"
+      ]
+    },
+    {
+      "id": "G31",
+      "work_package": "B06",
+      "title": "RA退役不影响科研导师",
+      "requirement_ids": [
+        "AH-037",
+        "AH-038",
+        "AH-033"
+      ],
+      "assertions": [
+        "RA disabled/retired；导师、CFP、文献范围保持；无自动RA验证工作。"
+      ],
+      "status": "not_run",
+      "evidence_required": [
+        "fixture_or_scoped_live_input",
+        "observed_output",
+        "assertion_results",
+        "environment_and_time"
+      ]
+    },
+    {
+      "id": "G32",
+      "work_package": "U02",
+      "title": "来源停用或全文不可访问",
+      "requirement_ids": [
+        "AH-077",
+        "AH-088"
+      ],
+      "assertions": [
+        "回答带coverage/missing；不得用空结果证明无任务或伪造原文证据。"
+      ],
+      "status": "not_run",
+      "evidence_required": [
+        "fixture_or_scoped_live_input",
+        "observed_output",
+        "assertion_results",
+        "environment_and_time"
+      ]
+    }
+  ]
+}

@@ -1,0 +1,21 @@
+{
+  "schema_version": "4.0",
+  "action_id": "action-fixture-1",
+  "revision": 1,
+  "actor_id": "server-resolved-actor-fixture",
+  "action_type": "calendar.project",
+  "target_ref": "owned-calendar-fixture",
+  "risk_class": "P1",
+  "payload_digest": "0000000000000000000000000000000000000000000000000000000000000000",
+  "status": "queued",
+  "permission_refs": [
+    "permission-fixture-1"
+  ],
+  "approval_ref": null,
+  "idempotency_key": "event-fixture-1:revision-1",
+  "valid_until": "2026-09-17T08:00:00Z",
+  "lease_token": null,
+  "lease_expires_at": null,
+  "external_id": "stable-event-fixture",
+  "receipt_refs": []
+}

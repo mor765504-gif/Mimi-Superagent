@@ -1,0 +1,2655 @@
+{
+  "format_version": "4.0",
+  "kind": "design_work_breakdown_not_executed",
+  "work_packages": [
+    {
+      "id": "B01",
+      "phase": "B",
+      "lane": "baseline",
+      "title": "真实仓库、部署与组件定位",
+      "depends_on": [],
+      "status": "planned",
+      "logical_write_scope": "docs/architecture/REPO_MAP.md",
+      "path_status": "proposed_map_to_real_repo_in_B01",
+      "shared_resource_locks": [],
+      "acceptance": [
+        "列出现有PR/commit、组件unit、连接引用和文件路径；无访问证据的字段为unknown；不输出密钥。"
+      ],
+      "acceptance_case_id": "AT-B01",
+      "evidence_required": [
+        "test_command_and_result",
+        "source_or_runtime_reference",
+        "scope_and_limitations",
+        "review_verdict"
+      ],
+      "execution_boundary": "approval_required_for_production_or_external_effects",
+      "model_role": "implementation",
+      "requirement_ids": [
+        "AH-108",
+        "AH-109",
+        "AH-112"
+      ]
+    },
+    {
+      "id": "B02",
+      "phase": "B",
+      "lane": "client",
+      "title": "ChatGPT/Hermes/Google入口兼容探测",
+      "depends_on": [],
+      "status": "planned",
+      "logical_write_scope": "docs/architecture/CLIENT_MATRIX.json",
+      "path_status": "proposed_map_to_real_repo_in_B01",
+      "shared_resource_locks": [],
+      "acceptance": [
+        "web/Mac/iPhone、Actions/MCP读写分别登记；Hermes Web插件版本与Google订阅可用性明确；未测不报PASS。"
+      ],
+      "acceptance_case_id": "AT-B02",
+      "evidence_required": [
+        "test_command_and_result",
+        "source_or_runtime_reference",
+        "scope_and_limitations",
+        "review_verdict"
+      ],
+      "execution_boundary": "approval_required_for_production_or_external_effects",
+      "model_role": "implementation",
+      "requirement_ids": []
+    },
+    {
+      "id": "B03",
+      "phase": "B",
+      "lane": "data",
+      "title": "当前数据库可访问性和导出盘点",
+      "depends_on": [],
+      "status": "planned",
+      "logical_write_scope": "docs/architecture/DATA_BASELINE.json",
+      "path_status": "proposed_map_to_real_repo_in_B01",
+      "shared_resource_locks": [],
+      "acceptance": [
+        "实际源版本、扩展、schema、队列水位、备份日期有证据；源不可读时写明恢复/导出阻塞，不复用旧counts。"
+      ],
+      "acceptance_case_id": "AT-B03",
+      "evidence_required": [
+        "test_command_and_result",
+        "source_or_runtime_reference",
+        "scope_and_limitations",
+        "review_verdict"
+      ],
+      "execution_boundary": "approval_required_for_production_or_external_effects",
+      "model_role": "implementation",
+      "requirement_ids": []
+    },
+    {
+      "id": "B04",
+      "phase": "B",
+      "lane": "models",
+      "title": "真实DeepSeek绑定与小样本能力探测",
+      "depends_on": [],
+      "status": "planned",
+      "logical_write_scope": "docs/architecture/MODEL_BINDINGS.json",
+      "path_status": "proposed_map_to_real_repo_in_B01",
+      "shared_resource_locks": [],
+      "acceptance": [
+        "记录requested/response model、文本/JSON/tool/image能力及失败；不把用户V4.1称呼当API ID。"
+      ],
+      "acceptance_case_id": "AT-B04",
+      "evidence_required": [
+        "test_command_and_result",
+        "source_or_runtime_reference",
+        "scope_and_limitations",
+        "review_verdict"
+      ],
+      "execution_boundary": "approval_required_for_production_or_external_effects",
+      "model_role": "implementation",
+      "requirement_ids": [
+        "AH-015"
+      ]
+    },
+    {
+      "id": "B05",
+      "phase": "B",
+      "lane": "testing",
+      "title": "既有测试与回归语料基线",
+      "depends_on": [
+        "B01"
+      ],
+      "status": "planned",
+      "logical_write_scope": "tests/v4/baseline/",
+      "path_status": "proposed_map_to_real_repo_in_B01",
+      "shared_resource_locks": [],
+      "acceptance": [
+        "分别记录已运行/未运行/失败测试；61测试报告不能代替重跑；使用去敏fixture。"
+      ],
+      "acceptance_case_id": "AT-B05",
+      "evidence_required": [
+        "test_command_and_result",
+        "source_or_runtime_reference",
+        "scope_and_limitations",
+        "review_verdict"
+      ],
+      "execution_boundary": "approval_required_for_production_or_external_effects",
+      "model_role": "implementation",
+      "requirement_ids": [
+        "AH-104",
+        "AH-112"
+      ]
+    },
+    {
+      "id": "B06",
+      "phase": "B",
+      "lane": "registry",
+      "title": "112范围对账及RA退役登记",
+      "depends_on": [
+        "B01"
+      ],
+      "status": "planned",
+      "logical_write_scope": "docs/program/RECONCILIATION.json",
+      "path_status": "proposed_map_to_real_repo_in_B01",
+      "shared_resource_locks": [],
+      "acceptance": [
+        "AH-001至112逐项映射现有交付；AH-037 retired决策单独登记；不误删科研；不追加重复backlog。"
+      ],
+      "acceptance_case_id": "AT-B06",
+      "evidence_required": [
+        "test_command_and_result",
+        "source_or_runtime_reference",
+        "scope_and_limitations",
+        "review_verdict"
+      ],
+      "execution_boundary": "approval_required_for_production_or_external_effects",
+      "model_role": "implementation",
+      "requirement_ids": [
+        "AH-037"
+      ]
+    },
+    {
+      "id": "D01",
+      "phase": "W0",
+      "lane": "data",
+      "title": "隔离PostgreSQL与最小权限角色",
+      "depends_on": [
+        "B03"
+      ],
+      "status": "planned",
+      "logical_write_scope": "deploy/postgres/",
+      "path_status": "proposed_map_to_real_repo_in_B01",
+      "shared_resource_locks": [
+        "migration-owner"
+      ],
+      "acceptance": [
+        "目标内部可连、互联网不可直连；业务角色不可DDL；源扩展兼容测试通过。"
+      ],
+      "acceptance_case_id": "AT-D01",
+      "evidence_required": [
+        "test_command_and_result",
+        "source_or_runtime_reference",
+        "scope_and_limitations",
+        "review_verdict"
+      ],
+      "execution_boundary": "approval_required_for_production_or_external_effects",
+      "model_role": "implementation",
+      "requirement_ids": []
+    },
+    {
+      "id": "D02",
+      "phase": "W0",
+      "lane": "source",
+      "title": "采集与用户命令持久缓冲",
+      "depends_on": [
+        "B01",
+        "B03"
+      ],
+      "status": "planned",
+      "logical_write_scope": "modules/ingest/spool/",
+      "path_status": "proposed_map_to_real_repo_in_B01",
+      "shared_resource_locks": [],
+      "acceptance": [
+        "断DB后重启collector仍可恢复已接收数据；ack在持久化后；满容量告警，不静默丢弃。"
+      ],
+      "acceptance_case_id": "AT-D02",
+      "evidence_required": [
+        "test_command_and_result",
+        "source_or_runtime_reference",
+        "scope_and_limitations",
+        "review_verdict"
+      ],
+      "execution_boundary": "approval_required_for_production_or_external_effects",
+      "model_role": "implementation",
+      "requirement_ids": [
+        "AH-002",
+        "AH-004",
+        "AH-046",
+        "AH-086",
+        "AH-098",
+        "AH-099"
+      ]
+    },
+    {
+      "id": "D03",
+      "phase": "W0",
+      "lane": "backup",
+      "title": "异地备份和干净恢复演练",
+      "depends_on": [
+        "D01"
+      ],
+      "status": "planned",
+      "logical_write_scope": "deploy/backup/",
+      "path_status": "proposed_map_to_real_repo_in_B01",
+      "shared_resource_locks": [],
+      "acceptance": [
+        "隔离环境从加密备份恢复；记录实际RPO/RTO；真实sender不在恢复演练启动。"
+      ],
+      "acceptance_case_id": "AT-D03",
+      "evidence_required": [
+        "test_command_and_result",
+        "source_or_runtime_reference",
+        "scope_and_limitations",
+        "review_verdict"
+      ],
+      "execution_boundary": "approval_required_for_production_or_external_effects",
+      "model_role": "implementation",
+      "requirement_ids": [
+        "AH-100",
+        "AH-101",
+        "AH-102"
+      ]
+    },
+    {
+      "id": "D04",
+      "phase": "W0",
+      "lane": "data",
+      "title": "源库恢复预演和逐项对账",
+      "depends_on": [
+        "D01",
+        "B05"
+      ],
+      "status": "planned",
+      "logical_write_scope": "tools/migration/rehearsal/",
+      "path_status": "proposed_map_to_real_repo_in_B01",
+      "shared_resource_locks": [
+        "migration-owner"
+      ],
+      "acceptance": [
+        "行数/主键/sequence/资产/回执/权限与快照一致；关键业务API测试真实Postgres通过。"
+      ],
+      "acceptance_case_id": "AT-D04",
+      "evidence_required": [
+        "test_command_and_result",
+        "source_or_runtime_reference",
+        "scope_and_limitations",
+        "review_verdict"
+      ],
+      "execution_boundary": "approval_required_for_production_or_external_effects",
+      "model_role": "implementation",
+      "requirement_ids": [
+        "AH-103"
+      ]
+    },
+    {
+      "id": "D05",
+      "phase": "W0",
+      "lane": "release",
+      "title": "单写主正式切换",
+      "depends_on": [
+        "D02",
+        "D03",
+        "D04"
+      ],
+      "status": "planned",
+      "logical_write_scope": "tools/migration/cutover/",
+      "path_status": "proposed_map_to_real_repo_in_B01",
+      "shared_resource_locks": [
+        "migration-owner",
+        "production-cutover"
+      ],
+      "acceptance": [
+        "所有旧writer fenced，最终快照后无旧写；缓冲幂等重放；新库接受首笔写记录。需要生产批准。"
+      ],
+      "acceptance_case_id": "AT-D05",
+      "evidence_required": [
+        "test_command_and_result",
+        "source_or_runtime_reference",
+        "scope_and_limitations",
+        "review_verdict"
+      ],
+      "execution_boundary": "approval_required_for_production_or_external_effects",
+      "model_role": "review",
+      "requirement_ids": [
+        "AH-103"
+      ]
+    },
+    {
+      "id": "D06",
+      "phase": "W0",
+      "lane": "testing",
+      "title": "现有四条链切库回归",
+      "depends_on": [
+        "D05"
+      ],
+      "status": "planned",
+      "logical_write_scope": "tests/v4/migration_live/",
+      "path_status": "proposed_map_to_real_repo_in_B01",
+      "shared_resource_locks": [
+        "production-cutover"
+      ],
+      "acceptance": [
+        "WA、Moodle、Attendance、Ops及API在新库有新证据；明确gap；不以进程active代替数据回读。"
+      ],
+      "acceptance_case_id": "AT-D06",
+      "evidence_required": [
+        "test_command_and_result",
+        "source_or_runtime_reference",
+        "scope_and_limitations",
+        "review_verdict"
+      ],
+      "execution_boundary": "approval_required_for_production_or_external_effects",
+      "model_role": "implementation",
+      "requirement_ids": []
+    },
+    {
+      "id": "D07",
+      "phase": "W0",
+      "lane": "backup",
+      "title": "带新业务数据的回滚演练",
+      "depends_on": [
+        "D04"
+      ],
+      "status": "planned",
+      "logical_write_scope": "tools/migration/rollback/",
+      "path_status": "proposed_map_to_real_repo_in_B01",
+      "shared_resource_locks": [],
+      "acceptance": [
+        "新写入后回滚应用不丢记录；回DB先迁新数据和receipt，不能只改DSN。"
+      ],
+      "acceptance_case_id": "AT-D07",
+      "evidence_required": [
+        "test_command_and_result",
+        "source_or_runtime_reference",
+        "scope_and_limitations",
+        "review_verdict"
+      ],
+      "execution_boundary": "approval_required_for_production_or_external_effects",
+      "model_role": "implementation",
+      "requirement_ids": [
+        "AH-076",
+        "AH-100",
+        "AH-102",
+        "AH-105"
+      ]
+    },
+    {
+      "id": "D08",
+      "phase": "W0",
+      "lane": "data",
+      "title": "数据库连接与Neon退役清单",
+      "depends_on": [
+        "D06",
+        "D07"
+      ],
+      "status": "planned",
+      "logical_write_scope": "modules/storage/connections/",
+      "path_status": "proposed_map_to_real_repo_in_B01",
+      "shared_resource_locks": [
+        "production-cutover"
+      ],
+      "acceptance": [
+        "全部writer/listener/ops/test角色使用登记连接；Neon仅只读保留；删除旧库不在本任务自动执行。"
+      ],
+      "acceptance_case_id": "AT-D08",
+      "evidence_required": [
+        "test_command_and_result",
+        "source_or_runtime_reference",
+        "scope_and_limitations",
+        "review_verdict"
+      ],
+      "execution_boundary": "approval_required_for_production_or_external_effects",
+      "model_role": "implementation",
+      "requirement_ids": []
+    },
+    {
+      "id": "K01",
+      "phase": "W1",
+      "lane": "contracts",
+      "title": "核心契约与唯一迁移命名",
+      "depends_on": [
+        "B01",
+        "B05",
+        "B06"
+      ],
+      "status": "planned",
+      "logical_write_scope": "modules/contracts/",
+      "path_status": "proposed_map_to_real_repo_in_B01",
+      "shared_resource_locks": [
+        "migration-owner"
+      ],
+      "acceptance": [
+        "14概念、版本、错误、查询/命令/health形状冻结；实际迁移编号查registry后分配，无覆盖012/013。"
+      ],
+      "acceptance_case_id": "AT-K01",
+      "evidence_required": [
+        "test_command_and_result",
+        "source_or_runtime_reference",
+        "scope_and_limitations",
+        "review_verdict"
+      ],
+      "execution_boundary": "approval_required_for_production_or_external_effects",
+      "model_role": "review",
+      "requirement_ids": [
+        "AH-103",
+        "AH-112"
+      ]
+    },
+    {
+      "id": "K02",
+      "phase": "W1",
+      "lane": "identity",
+      "title": "主体、课程与渠道绑定",
+      "depends_on": [
+        "K01"
+      ],
+      "status": "planned",
+      "logical_write_scope": "modules/identity/",
+      "path_status": "proposed_map_to_real_repo_in_B01",
+      "shared_resource_locks": [],
+      "acceptance": [
+        "同名/空群不能跨课映射；self与tutorial有有效期；歧义不自动晋升。"
+      ],
+      "acceptance_case_id": "AT-K02",
+      "evidence_required": [
+        "test_command_and_result",
+        "source_or_runtime_reference",
+        "scope_and_limitations",
+        "review_verdict"
+      ],
+      "execution_boundary": "approval_required_for_production_or_external_effects",
+      "model_role": "implementation",
+      "requirement_ids": [
+        "AH-005"
+      ]
+    },
+    {
+      "id": "K03",
+      "phase": "W1",
+      "lane": "evidence",
+      "title": "来源索引和最小证据快照",
+      "depends_on": [
+        "K01"
+      ],
+      "status": "planned",
+      "logical_write_scope": "modules/evidence/",
+      "path_status": "proposed_map_to_real_repo_in_B01",
+      "shared_resource_locks": [],
+      "acceptance": [
+        "源ID/version/定位/必要摘录可查；附件大小限额与权限继承；版本不静默覆盖。"
+      ],
+      "acceptance_case_id": "AT-K03",
+      "evidence_required": [
+        "test_command_and_result",
+        "source_or_runtime_reference",
+        "scope_and_limitations",
+        "review_verdict"
+      ],
+      "execution_boundary": "approval_required_for_production_or_external_effects",
+      "model_role": "implementation",
+      "requirement_ids": [
+        "AH-086",
+        "AH-088"
+      ]
+    },
+    {
+      "id": "K04",
+      "phase": "W1",
+      "lane": "semantic",
+      "title": "候选暂存与delta任务",
+      "depends_on": [
+        "K01",
+        "K03",
+        "B04"
+      ],
+      "status": "planned",
+      "logical_write_scope": "modules/semantic/candidates/",
+      "path_status": "proposed_map_to_real_repo_in_B01",
+      "shared_resource_locks": [],
+      "acceptance": [
+        "重复同源版本不反复调用模型；无模型时持久pending；schema有效不等于事实已正确。"
+      ],
+      "acceptance_case_id": "AT-K04",
+      "evidence_required": [
+        "test_command_and_result",
+        "source_or_runtime_reference",
+        "scope_and_limitations",
+        "review_verdict"
+      ],
+      "execution_boundary": "approval_required_for_production_or_external_effects",
+      "model_role": "implementation",
+      "requirement_ids": [
+        "AH-003",
+        "AH-012",
+        "AH-013",
+        "AH-016",
+        "AH-099"
+      ]
+    },
+    {
+      "id": "K05",
+      "phase": "W1",
+      "lane": "promotion",
+      "title": "权威字段与晋升事务",
+      "depends_on": [
+        "K02",
+        "K04"
+      ],
+      "status": "planned",
+      "logical_write_scope": "modules/semantic/promotion/",
+      "path_status": "proposed_map_to_real_repo_in_B01",
+      "shared_resource_locks": [],
+      "acceptance": [
+        "official/internal/self-reported分开；旧候选不能覆盖用户新revision；晋升与outbox同事务。"
+      ],
+      "acceptance_case_id": "AT-K05",
+      "evidence_required": [
+        "test_command_and_result",
+        "source_or_runtime_reference",
+        "scope_and_limitations",
+        "review_verdict"
+      ],
+      "execution_boundary": "approval_required_for_production_or_external_effects",
+      "model_role": "review",
+      "requirement_ids": [
+        "AH-003",
+        "AH-005",
+        "AH-008",
+        "AH-011",
+        "AH-013",
+        "AH-014",
+        "AH-087",
+        "AH-088"
+      ]
+    },
+    {
+      "id": "K06",
+      "phase": "W1",
+      "lane": "work",
+      "title": "最小Case/Task与依赖",
+      "depends_on": [
+        "K01",
+        "K02"
+      ],
+      "status": "planned",
+      "logical_write_scope": "modules/work/core/",
+      "path_status": "proposed_map_to_real_repo_in_B01",
+      "shared_resource_locks": [],
+      "acceptance": [
+        "创建/接受/完成/重开有revision与依据；依赖环拒绝；未接受提议不计已承诺。"
+      ],
+      "acceptance_case_id": "AT-K06",
+      "evidence_required": [
+        "test_command_and_result",
+        "source_or_runtime_reference",
+        "scope_and_limitations",
+        "review_verdict"
+      ],
+      "execution_boundary": "approval_required_for_production_or_external_effects",
+      "model_role": "implementation",
+      "requirement_ids": [
+        "AH-007",
+        "AH-008"
+      ]
+    },
+    {
+      "id": "K07",
+      "phase": "W1",
+      "lane": "time",
+      "title": "Event/Deadline强类型时间模型",
+      "depends_on": [
+        "K01",
+        "K02"
+      ],
+      "status": "planned",
+      "logical_write_scope": "modules/schedule/temporal/",
+      "path_status": "proposed_map_to_real_repo_in_B01",
+      "shared_resource_locks": [],
+      "acceptance": [
+        "date-only不补23:59；固定和待确认分离；课程教学周从校历而非假设连续。"
+      ],
+      "acceptance_case_id": "AT-K07",
+      "evidence_required": [
+        "test_command_and_result",
+        "source_or_runtime_reference",
+        "scope_and_limitations",
+        "review_verdict"
+      ],
+      "execution_boundary": "approval_required_for_production_or_external_effects",
+      "model_role": "implementation",
+      "requirement_ids": [
+        "AH-027",
+        "AH-089"
+      ]
+    },
+    {
+      "id": "K08",
+      "phase": "W1",
+      "lane": "readmodel",
+      "title": "当前状态与增量投影",
+      "depends_on": [
+        "K05",
+        "K06",
+        "K07"
+      ],
+      "status": "planned",
+      "logical_write_scope": "modules/readmodel/",
+      "path_status": "proposed_map_to_real_repo_in_B01",
+      "shared_resource_locks": [],
+      "acceptance": [
+        "可从业务修订重建；用户last_seen不随GET变化；来源缺失/排队/冲突在输出可见。"
+      ],
+      "acceptance_case_id": "AT-K08",
+      "evidence_required": [
+        "test_command_and_result",
+        "source_or_runtime_reference",
+        "scope_and_limitations",
+        "review_verdict"
+      ],
+      "execution_boundary": "approval_required_for_production_or_external_effects",
+      "model_role": "implementation",
+      "requirement_ids": [
+        "AH-011"
+      ]
+    },
+    {
+      "id": "K09",
+      "phase": "W1",
+      "lane": "privacy",
+      "title": "资料分类、留存和删除契约",
+      "depends_on": [
+        "K01",
+        "K03"
+      ],
+      "status": "planned",
+      "logical_write_scope": "modules/privacy/",
+      "path_status": "proposed_map_to_real_repo_in_B01",
+      "shared_resource_locks": [],
+      "acceptance": [
+        "授权先于检索；新留存策略先dry-run；删除清理缓存/索引并保留适用墓碑。"
+      ],
+      "acceptance_case_id": "AT-K09",
+      "evidence_required": [
+        "test_command_and_result",
+        "source_or_runtime_reference",
+        "scope_and_limitations",
+        "review_verdict"
+      ],
+      "execution_boundary": "approval_required_for_production_or_external_effects",
+      "model_role": "implementation",
+      "requirement_ids": [
+        "AH-034",
+        "AH-070",
+        "AH-072",
+        "AH-090",
+        "AH-095"
+      ]
+    },
+    {
+      "id": "U01",
+      "phase": "W1",
+      "lane": "client",
+      "title": "命名工具描述与提示集",
+      "depends_on": [
+        "K01",
+        "B02"
+      ],
+      "status": "planned",
+      "logical_write_scope": "interfaces/chatgpt/metadata/",
+      "path_status": "proposed_map_to_real_repo_in_B01",
+      "shared_resource_locks": [],
+      "acceptance": [
+        "直接/隐含/负例语料带预期工具；描述中有作用域和非适用例；无随意SQL工具。"
+      ],
+      "acceptance_case_id": "AT-U01",
+      "evidence_required": [
+        "test_command_and_result",
+        "source_or_runtime_reference",
+        "scope_and_limitations",
+        "review_verdict"
+      ],
+      "execution_boundary": "approval_required_for_production_or_external_effects",
+      "model_role": "implementation",
+      "requirement_ids": [
+        "AH-001",
+        "AH-077"
+      ]
+    },
+    {
+      "id": "U02",
+      "phase": "W1",
+      "lane": "serving",
+      "title": "现有查询与日程API接入",
+      "depends_on": [
+        "U01",
+        "K08"
+      ],
+      "status": "planned",
+      "logical_write_scope": "interfaces/api/reads/",
+      "path_status": "proposed_map_to_real_repo_in_B01",
+      "shared_resource_locks": [],
+      "acceptance": [
+        "attendance/health/brief/schedule读当前投影；既有接口契约保持；后台LLM=0。"
+      ],
+      "acceptance_case_id": "AT-U02",
+      "evidence_required": [
+        "test_command_and_result",
+        "source_or_runtime_reference",
+        "scope_and_limitations",
+        "review_verdict"
+      ],
+      "execution_boundary": "approval_required_for_production_or_external_effects",
+      "model_role": "implementation",
+      "requirement_ids": [
+        "AH-001",
+        "AH-017",
+        "AH-077"
+      ]
+    },
+    {
+      "id": "U03",
+      "phase": "W2",
+      "lane": "serving",
+      "title": "受控自然语言命令入口",
+      "depends_on": [
+        "L01",
+        "L02",
+        "K06",
+        "K07"
+      ],
+      "status": "planned",
+      "logical_write_scope": "interfaces/api/commands/",
+      "path_status": "proposed_map_to_real_repo_in_B01",
+      "shared_resource_locks": [],
+      "acceptance": [
+        "对象定位、expected_revision、权限与idempotency一致；请求payload不能自授role/approval。"
+      ],
+      "acceptance_case_id": "AT-U03",
+      "evidence_required": [
+        "test_command_and_result",
+        "source_or_runtime_reference",
+        "scope_and_limitations",
+        "review_verdict"
+      ],
+      "execution_boundary": "approval_required_for_production_or_external_effects",
+      "model_role": "implementation",
+      "requirement_ids": [
+        "AH-024",
+        "AH-078",
+        "AH-081"
+      ]
+    },
+    {
+      "id": "U04",
+      "phase": "W2",
+      "lane": "client",
+      "title": "真实ChatGPT调用召回验证",
+      "depends_on": [
+        "U02",
+        "B02"
+      ],
+      "status": "planned",
+      "logical_write_scope": "tests/v4/chatgpt_routing/",
+      "path_status": "proposed_map_to_real_repo_in_B01",
+      "shared_resource_locks": [],
+      "acceptance": [
+        "关键日程/签到/任务/健康查询真实触发；记录客户端/模型/元数据版本与误召回；未测移动端保留unknown。"
+      ],
+      "acceptance_case_id": "AT-U04",
+      "evidence_required": [
+        "test_command_and_result",
+        "source_or_runtime_reference",
+        "scope_and_limitations",
+        "review_verdict"
+      ],
+      "execution_boundary": "approval_required_for_production_or_external_effects",
+      "model_role": "implementation",
+      "requirement_ids": [
+        "AH-001"
+      ]
+    },
+    {
+      "id": "U05",
+      "phase": "W3",
+      "lane": "serving",
+      "title": "反馈纠正与历史导出",
+      "depends_on": [
+        "U03",
+        "K09"
+      ],
+      "status": "planned",
+      "logical_write_scope": "interfaces/api/feedback/",
+      "path_status": "proposed_map_to_real_repo_in_B01",
+      "shared_resource_locks": [],
+      "acceptance": [
+        "用户纠正有修订/重建；导出含权限与证据；不能依赖原生Memory保存动态状态。"
+      ],
+      "acceptance_case_id": "AT-U05",
+      "evidence_required": [
+        "test_command_and_result",
+        "source_or_runtime_reference",
+        "scope_and_limitations",
+        "review_verdict"
+      ],
+      "execution_boundary": "approval_required_for_production_or_external_effects",
+      "model_role": "implementation",
+      "requirement_ids": [
+        "AH-024",
+        "AH-033",
+        "AH-070",
+        "AH-071",
+        "AH-073",
+        "AH-076",
+        "AH-078"
+      ]
+    },
+    {
+      "id": "L01",
+      "phase": "W1",
+      "lane": "policy",
+      "title": "P0至P3服务端策略",
+      "depends_on": [
+        "K01"
+      ],
+      "status": "planned",
+      "logical_write_scope": "modules/policy/",
+      "path_status": "proposed_map_to_real_repo_in_B01",
+      "shared_resource_locks": [],
+      "acceptance": [
+        "P1只写owned专用资源；P3不受standing permission放行；未授权数据不会进入模型。"
+      ],
+      "acceptance_case_id": "AT-L01",
+      "evidence_required": [
+        "test_command_and_result",
+        "source_or_runtime_reference",
+        "scope_and_limitations",
+        "review_verdict"
+      ],
+      "execution_boundary": "approval_required_for_production_or_external_effects",
+      "model_role": "review",
+      "requirement_ids": [
+        "AH-014",
+        "AH-072",
+        "AH-075",
+        "AH-082",
+        "AH-083",
+        "AH-090",
+        "AH-091"
+      ]
+    },
+    {
+      "id": "L02",
+      "phase": "W1",
+      "lane": "action",
+      "title": "审批与动作事务outbox",
+      "depends_on": [
+        "L01"
+      ],
+      "status": "planned",
+      "logical_write_scope": "modules/actions/requests/",
+      "path_status": "proposed_map_to_real_repo_in_B01",
+      "shared_resource_locks": [],
+      "acceptance": [
+        "审批绑定正文/目标/附件/版本/expiry；重复批准只有一个请求；撤销后尚未执行job不能继续。"
+      ],
+      "acceptance_case_id": "AT-L02",
+      "evidence_required": [
+        "test_command_and_result",
+        "source_or_runtime_reference",
+        "scope_and_limitations",
+        "review_verdict"
+      ],
+      "execution_boundary": "approval_required_for_production_or_external_effects",
+      "model_role": "implementation",
+      "requirement_ids": [
+        "AH-079",
+        "AH-080",
+        "AH-081",
+        "AH-082"
+      ]
+    },
+    {
+      "id": "L03",
+      "phase": "W2",
+      "lane": "action",
+      "title": "执行claim、回读及未知结果",
+      "depends_on": [
+        "L02"
+      ],
+      "status": "planned",
+      "logical_write_scope": "modules/actions/executor/",
+      "path_status": "proposed_map_to_real_repo_in_B01",
+      "shared_resource_locks": [],
+      "acceptance": [
+        "lease token防旧worker提交；超时先回读；不在DB事务内等网络；unknown_effect不盲发。"
+      ],
+      "acceptance_case_id": "AT-L03",
+      "evidence_required": [
+        "test_command_and_result",
+        "source_or_runtime_reference",
+        "scope_and_limitations",
+        "review_verdict"
+      ],
+      "execution_boundary": "approval_required_for_production_or_external_effects",
+      "model_role": "implementation",
+      "requirement_ids": [
+        "AH-022",
+        "AH-079",
+        "AH-084",
+        "AH-087",
+        "AH-099"
+      ]
+    },
+    {
+      "id": "L04",
+      "phase": "W1",
+      "lane": "models",
+      "title": "模型预算与provider记录",
+      "depends_on": [
+        "B04",
+        "K01"
+      ],
+      "status": "planned",
+      "logical_write_scope": "modules/models/",
+      "path_status": "proposed_map_to_real_repo_in_B01",
+      "shared_resource_locks": [],
+      "acceptance": [
+        "限次/限时/限额由代码执行；实际usage记录；无可验证model不静默fallback。"
+      ],
+      "acceptance_case_id": "AT-L04",
+      "evidence_required": [
+        "test_command_and_result",
+        "source_or_runtime_reference",
+        "scope_and_limitations",
+        "review_verdict"
+      ],
+      "execution_boundary": "approval_required_for_production_or_external_effects",
+      "model_role": "implementation",
+      "requirement_ids": [
+        "AH-012",
+        "AH-015",
+        "AH-016",
+        "AH-068",
+        "AH-098",
+        "AH-106",
+        "AH-107"
+      ]
+    },
+    {
+      "id": "L05",
+      "phase": "W1",
+      "lane": "source",
+      "title": "Read/Action能力注册",
+      "depends_on": [
+        "K01",
+        "B01"
+      ],
+      "status": "planned",
+      "logical_write_scope": "modules/sources/capabilities/",
+      "path_status": "proposed_map_to_real_repo_in_B01",
+      "shared_resource_locks": [],
+      "acceptance": [
+        "supported/authorized/verified分开；跨平台scope继承；不伪造未提供的银行/微信/医院接口。"
+      ],
+      "acceptance_case_id": "AT-L05",
+      "evidence_required": [
+        "test_command_and_result",
+        "source_or_runtime_reference",
+        "scope_and_limitations",
+        "review_verdict"
+      ],
+      "execution_boundary": "approval_required_for_production_or_external_effects",
+      "model_role": "implementation",
+      "requirement_ids": [
+        "AH-002",
+        "AH-004",
+        "AH-085",
+        "AH-086"
+      ]
+    },
+    {
+      "id": "S01",
+      "phase": "W2",
+      "lane": "planner",
+      "title": "容量、锁定与个人策略",
+      "depends_on": [
+        "K06",
+        "K07"
+      ],
+      "status": "planned",
+      "logical_write_scope": "modules/schedule/policy/",
+      "path_status": "proposed_map_to_real_repo_in_B01",
+      "shared_resource_locks": [],
+      "acceptance": [
+        "6/24h/70%为可调初值；未知作息不认定全天可用；保护窗口与普通buffer区分。"
+      ],
+      "acceptance_case_id": "AT-S01",
+      "evidence_required": [
+        "test_command_and_result",
+        "source_or_runtime_reference",
+        "scope_and_limitations",
+        "review_verdict"
+      ],
+      "execution_boundary": "approval_required_for_production_or_external_effects",
+      "model_role": "implementation",
+      "requirement_ids": [
+        "AH-020"
+      ]
+    },
+    {
+      "id": "S02",
+      "phase": "W2",
+      "lane": "planner",
+      "title": "可解释排程基线与solver接口",
+      "depends_on": [
+        "S01"
+      ],
+      "status": "planned",
+      "logical_write_scope": "modules/schedule/planner/",
+      "path_status": "proposed_map_to_real_repo_in_B01",
+      "shared_resource_locks": [],
+      "acceptance": [
+        "固定/依赖/截止不变；任务排不下输出shortfall；solver超时不报完成；保留基线方案。"
+      ],
+      "acceptance_case_id": "AT-S02",
+      "evidence_required": [
+        "test_command_and_result",
+        "source_or_runtime_reference",
+        "scope_and_limitations",
+        "review_verdict"
+      ],
+      "execution_boundary": "approval_required_for_production_or_external_effects",
+      "model_role": "implementation",
+      "requirement_ids": [
+        "AH-020"
+      ]
+    },
+    {
+      "id": "S03",
+      "phase": "W2",
+      "lane": "planner",
+      "title": "计划验收和revision提交",
+      "depends_on": [
+        "S02",
+        "L02"
+      ],
+      "status": "planned",
+      "logical_write_scope": "modules/schedule/plans/",
+      "path_status": "proposed_map_to_real_repo_in_B01",
+      "shared_resource_locks": [],
+      "acceptance": [
+        "新固定事件并发时旧计划被拒；validator独立核约束；提交与Google outbox原子。"
+      ],
+      "acceptance_case_id": "AT-S03",
+      "evidence_required": [
+        "test_command_and_result",
+        "source_or_runtime_reference",
+        "scope_and_limitations",
+        "review_verdict"
+      ],
+      "execution_boundary": "approval_required_for_production_or_external_effects",
+      "model_role": "implementation",
+      "requirement_ids": [
+        "AH-020"
+      ]
+    },
+    {
+      "id": "S04",
+      "phase": "W2",
+      "lane": "invitation",
+      "title": "待确认占位与过期",
+      "depends_on": [
+        "K07",
+        "L02"
+      ],
+      "status": "planned",
+      "logical_write_scope": "modules/schedule/holds/",
+      "path_status": "proposed_map_to_real_repo_in_B01",
+      "shared_resource_locks": [],
+      "acceptance": [
+        "超期只释放本地占位不发接受拒绝；迟到回复与过期竞态只有一版生效。"
+      ],
+      "acceptance_case_id": "AT-S04",
+      "evidence_required": [
+        "test_command_and_result",
+        "source_or_runtime_reference",
+        "scope_and_limitations",
+        "review_verdict"
+      ],
+      "execution_boundary": "approval_required_for_production_or_external_effects",
+      "model_role": "implementation",
+      "requirement_ids": []
+    },
+    {
+      "id": "S05",
+      "phase": "W2",
+      "lane": "progress",
+      "title": "估时来源与实际进度",
+      "depends_on": [
+        "K06",
+        "S01"
+      ],
+      "status": "planned",
+      "logical_write_scope": "modules/schedule/progress/",
+      "path_status": "proposed_map_to_real_repo_in_B01",
+      "shared_resource_locks": [],
+      "acceptance": [
+        "计划时长不等于实做；实际时间和完成证据分离；无历史不造均值；用户覆盖保留版本。"
+      ],
+      "acceptance_case_id": "AT-S05",
+      "evidence_required": [
+        "test_command_and_result",
+        "source_or_runtime_reference",
+        "scope_and_limitations",
+        "review_verdict"
+      ],
+      "execution_boundary": "approval_required_for_production_or_external_effects",
+      "model_role": "implementation",
+      "requirement_ids": [
+        "AH-008",
+        "AH-020"
+      ]
+    },
+    {
+      "id": "S06",
+      "phase": "W2",
+      "lane": "time",
+      "title": "周期、时区与特殊实例",
+      "depends_on": [
+        "K07"
+      ],
+      "status": "planned",
+      "logical_write_scope": "modules/schedule/recurrence/",
+      "path_status": "proposed_map_to_real_repo_in_B01",
+      "shared_resource_locks": [],
+      "acceptance": [
+        "DST/跨日/全天end、单次改期与整序列不同；日历教学周假期测试通过。"
+      ],
+      "acceptance_case_id": "AT-S06",
+      "evidence_required": [
+        "test_command_and_result",
+        "source_or_runtime_reference",
+        "scope_and_limitations",
+        "review_verdict"
+      ],
+      "execution_boundary": "approval_required_for_production_or_external_effects",
+      "model_role": "implementation",
+      "requirement_ids": [
+        "AH-049",
+        "AH-089"
+      ]
+    },
+    {
+      "id": "S07",
+      "phase": "W2",
+      "lane": "planner",
+      "title": "过载、受阻与最少扰动",
+      "depends_on": [
+        "S02",
+        "S05"
+      ],
+      "status": "planned",
+      "logical_write_scope": "modules/schedule/overload/",
+      "path_status": "proposed_map_to_real_repo_in_B01",
+      "shared_resource_locks": [],
+      "acceptance": [
+        "只有2h容纳不了4h时差额明确；不挪FIXED/pin/已开始块；业务过载不变成host故障。"
+      ],
+      "acceptance_case_id": "AT-S07",
+      "evidence_required": [
+        "test_command_and_result",
+        "source_or_runtime_reference",
+        "scope_and_limitations",
+        "review_verdict"
+      ],
+      "execution_boundary": "approval_required_for_production_or_external_effects",
+      "model_role": "implementation",
+      "requirement_ids": [
+        "AH-019",
+        "AH-020"
+      ]
+    },
+    {
+      "id": "S08",
+      "phase": "W2",
+      "lane": "notifications",
+      "title": "日程提醒与日报",
+      "depends_on": [
+        "L02",
+        "K08"
+      ],
+      "status": "planned",
+      "logical_write_scope": "modules/notifications/schedule/",
+      "path_status": "proposed_map_to_real_repo_in_B01",
+      "shared_resource_locks": [],
+      "acceptance": [
+        "常规变更合并、静默窗口、紧急例外按policy；pending与投递unknown可见；不每个重排骚扰。"
+      ],
+      "acceptance_case_id": "AT-S08",
+      "evidence_required": [
+        "test_command_and_result",
+        "source_or_runtime_reference",
+        "scope_and_limitations",
+        "review_verdict"
+      ],
+      "execution_boundary": "approval_required_for_production_or_external_effects",
+      "model_role": "implementation",
+      "requirement_ids": [
+        "AH-017",
+        "AH-021",
+        "AH-023",
+        "AH-027",
+        "AH-067"
+      ]
+    },
+    {
+      "id": "S09",
+      "phase": "W2",
+      "lane": "testing",
+      "title": "日程端到端场景测试",
+      "depends_on": [
+        "S03",
+        "S04",
+        "S06",
+        "S07",
+        "C03",
+        "U03"
+      ],
+      "status": "planned",
+      "logical_write_scope": "tests/v4/schedule_e2e/",
+      "path_status": "proposed_map_to_real_repo_in_B01",
+      "shared_resource_locks": [],
+      "acceptance": [
+        "Deadline→Task→Plan→Google假/真API分层；错误日期/重复/撤销/固定不挪全验收。"
+      ],
+      "acceptance_case_id": "AT-S09",
+      "evidence_required": [
+        "test_command_and_result",
+        "source_or_runtime_reference",
+        "scope_and_limitations",
+        "review_verdict"
+      ],
+      "execution_boundary": "approval_required_for_production_or_external_effects",
+      "model_role": "implementation",
+      "requirement_ids": []
+    },
+    {
+      "id": "S10",
+      "phase": "W2",
+      "lane": "release",
+      "title": "首个日程产品受控发布",
+      "depends_on": [
+        "S09",
+        "C05",
+        "C06",
+        "U04",
+        "D08",
+        "O03"
+      ],
+      "status": "planned",
+      "logical_write_scope": "deploy/releases/schedule/",
+      "path_status": "proposed_map_to_real_repo_in_B01",
+      "shared_resource_locks": [
+        "production-cutover"
+      ],
+      "acceptance": [
+        "一条真实授权事件回读和一个用户查询通过；Apple可见性独立记；旧read API无回归。"
+      ],
+      "acceptance_case_id": "AT-S10",
+      "evidence_required": [
+        "test_command_and_result",
+        "source_or_runtime_reference",
+        "scope_and_limitations",
+        "review_verdict"
+      ],
+      "execution_boundary": "approval_required_for_production_or_external_effects",
+      "model_role": "review",
+      "requirement_ids": []
+    },
+    {
+      "id": "C01",
+      "phase": "W2",
+      "lane": "calendar",
+      "title": "Google独立OAuth与专用日历",
+      "depends_on": [
+        "B02",
+        "L01"
+      ],
+      "status": "planned",
+      "logical_write_scope": "modules/calendar/auth/",
+      "path_status": "proposed_map_to_real_repo_in_B01",
+      "shared_resource_locks": [],
+      "acceptance": [
+        "实际scope和refresh能力可用；P1不写非owned事件；token不进日志/Git；过期告警。"
+      ],
+      "acceptance_case_id": "AT-C01",
+      "evidence_required": [
+        "test_command_and_result",
+        "source_or_runtime_reference",
+        "scope_and_limitations",
+        "review_verdict"
+      ],
+      "execution_boundary": "approval_required_for_production_or_external_effects",
+      "model_role": "implementation",
+      "requirement_ids": [
+        "AH-026",
+        "AH-092"
+      ]
+    },
+    {
+      "id": "C02",
+      "phase": "W2",
+      "lane": "calendar",
+      "title": "Google幂等事件投影",
+      "depends_on": [
+        "C01",
+        "L03",
+        "K07"
+      ],
+      "status": "planned",
+      "logical_write_scope": "modules/calendar/projection/",
+      "path_status": "proposed_map_to_real_repo_in_B01",
+      "shared_resource_locks": [],
+      "acceptance": [
+        "稳定ID重试不重复；P1无外部attendees；canonical/remote revision可核对。"
+      ],
+      "acceptance_case_id": "AT-C02",
+      "evidence_required": [
+        "test_command_and_result",
+        "source_or_runtime_reference",
+        "scope_and_limitations",
+        "review_verdict"
+      ],
+      "execution_boundary": "approval_required_for_production_or_external_effects",
+      "model_role": "implementation",
+      "requirement_ids": [
+        "AH-026",
+        "AH-087"
+      ]
+    },
+    {
+      "id": "C03",
+      "phase": "W2",
+      "lane": "calendar",
+      "title": "回读、etag冲突与sync cursor",
+      "depends_on": [
+        "C02"
+      ],
+      "status": "planned",
+      "logical_write_scope": "modules/calendar/reconcile/",
+      "path_status": "proposed_map_to_real_repo_in_B01",
+      "shared_resource_locks": [],
+      "acceptance": [
+        "412记录drift不盲覆盖；410仅重建镜像；分页最后成功才提交cursor。"
+      ],
+      "acceptance_case_id": "AT-C03",
+      "evidence_required": [
+        "test_command_and_result",
+        "source_or_runtime_reference",
+        "scope_and_limitations",
+        "review_verdict"
+      ],
+      "execution_boundary": "approval_required_for_production_or_external_effects",
+      "model_role": "implementation",
+      "requirement_ids": [
+        "AH-026",
+        "AH-084"
+      ]
+    },
+    {
+      "id": "C04",
+      "phase": "W2",
+      "lane": "delivery",
+      "title": "Google到Apple私有订阅",
+      "depends_on": [
+        "C03",
+        "S06"
+      ],
+      "status": "planned",
+      "logical_write_scope": "modules/calendar/feed/",
+      "path_status": "proposed_map_to_real_repo_in_B01",
+      "shared_resource_locks": [],
+      "acceptance": [
+        "实际私有订阅可用或明确fallback；UID稳定；取消/修改正确；URL可撤销，避免账户+feed重复。"
+      ],
+      "acceptance_case_id": "AT-C04",
+      "evidence_required": [
+        "test_command_and_result",
+        "source_or_runtime_reference",
+        "scope_and_limitations",
+        "review_verdict"
+      ],
+      "execution_boundary": "approval_required_for_production_or_external_effects",
+      "model_role": "implementation",
+      "requirement_ids": [
+        "AH-025"
+      ]
+    },
+    {
+      "id": "C05",
+      "phase": "W2",
+      "lane": "delivery",
+      "title": "Apple跨设备展示验收",
+      "depends_on": [
+        "C04"
+      ],
+      "status": "planned",
+      "logical_write_scope": "tests/v4/apple_delivery/",
+      "path_status": "proposed_map_to_real_repo_in_B01",
+      "shared_resource_locks": [],
+      "acceptance": [
+        "服务端Google成功和Apple已显示分开；无设备证据为not_observed；不承诺秒级feed。"
+      ],
+      "acceptance_case_id": "AT-C05",
+      "evidence_required": [
+        "test_command_and_result",
+        "source_or_runtime_reference",
+        "scope_and_limitations",
+        "review_verdict"
+      ],
+      "execution_boundary": "approval_required_for_production_or_external_effects",
+      "model_role": "implementation",
+      "requirement_ids": [
+        "AH-025"
+      ]
+    },
+    {
+      "id": "C06",
+      "phase": "W2",
+      "lane": "testing",
+      "title": "Calendar外部故障测试",
+      "depends_on": [
+        "C03"
+      ],
+      "status": "planned",
+      "logical_write_scope": "tests/v4/calendar_failures/",
+      "path_status": "proposed_map_to_real_repo_in_B01",
+      "shared_resource_locks": [],
+      "acceptance": [
+        "提交后超时、auth失效、drift、撤销、quota不丢outbox；无无限重试。"
+      ],
+      "acceptance_case_id": "AT-C06",
+      "evidence_required": [
+        "test_command_and_result",
+        "source_or_runtime_reference",
+        "scope_and_limitations",
+        "review_verdict"
+      ],
+      "execution_boundary": "approval_required_for_production_or_external_effects",
+      "model_role": "implementation",
+      "requirement_ids": [
+        "AH-084"
+      ]
+    },
+    {
+      "id": "W01",
+      "phase": "W3",
+      "lane": "work",
+      "title": "承诺与参与状态",
+      "depends_on": [
+        "K05",
+        "K06"
+      ],
+      "status": "planned",
+      "logical_write_scope": "modules/work/commitments/",
+      "path_status": "proposed_map_to_real_repo_in_B01",
+      "shared_resource_locks": [],
+      "acceptance": [
+        "提议不当承诺；他人确认不替用户接受；责任与受益者独立。"
+      ],
+      "acceptance_case_id": "AT-W01",
+      "evidence_required": [
+        "test_command_and_result",
+        "source_or_runtime_reference",
+        "scope_and_limitations",
+        "review_verdict"
+      ],
+      "execution_boundary": "approval_required_for_production_or_external_effects",
+      "model_role": "implementation",
+      "requirement_ids": [
+        "AH-003",
+        "AH-009"
+      ]
+    },
+    {
+      "id": "W02",
+      "phase": "W3",
+      "lane": "work",
+      "title": "等待结果与回复分类",
+      "depends_on": [
+        "K05",
+        "K06"
+      ],
+      "status": "planned",
+      "logical_write_scope": "modules/work/waiting/",
+      "path_status": "proposed_map_to_real_repo_in_B01",
+      "shared_resource_locks": [],
+      "acceptance": [
+        "收到/处理中/补件/最终决定/无关回复分开；关闭满足的waiting后可开下一等待。"
+      ],
+      "acceptance_case_id": "AT-W02",
+      "evidence_required": [
+        "test_command_and_result",
+        "source_or_runtime_reference",
+        "scope_and_limitations",
+        "review_verdict"
+      ],
+      "execution_boundary": "approval_required_for_production_or_external_effects",
+      "model_role": "implementation",
+      "requirement_ids": [
+        "AH-003",
+        "AH-006",
+        "AH-010"
+      ]
+    },
+    {
+      "id": "W03",
+      "phase": "W3",
+      "lane": "work",
+      "title": "催办草稿与批准循环",
+      "depends_on": [
+        "W01",
+        "W02",
+        "L02",
+        "S08"
+      ],
+      "status": "planned",
+      "logical_write_scope": "modules/work/followup/",
+      "path_status": "proposed_map_to_real_repo_in_B01",
+      "shared_resource_locks": [],
+      "acceptance": [
+        "无外发grant只草稿；重复提醒去重；改正文后approval失效；预计回复日不是对方承诺。"
+      ],
+      "acceptance_case_id": "AT-W03",
+      "evidence_required": [
+        "test_command_and_result",
+        "source_or_runtime_reference",
+        "scope_and_limitations",
+        "review_verdict"
+      ],
+      "execution_boundary": "approval_required_for_production_or_external_effects",
+      "model_role": "implementation",
+      "requirement_ids": [
+        "AH-009",
+        "AH-010",
+        "AH-080"
+      ]
+    },
+    {
+      "id": "W04",
+      "phase": "W3",
+      "lane": "work",
+      "title": "分级结案与Outcome",
+      "depends_on": [
+        "W02",
+        "K09"
+      ],
+      "status": "planned",
+      "logical_write_scope": "modules/work/closure/",
+      "path_status": "proposed_map_to_real_repo_in_B01",
+      "shared_resource_locks": [],
+      "acceptance": [
+        "收件确认只关闭对应步骤；主观和高风险等待owner；重开和历史证据可追。"
+      ],
+      "acceptance_case_id": "AT-W04",
+      "evidence_required": [
+        "test_command_and_result",
+        "source_or_runtime_reference",
+        "scope_and_limitations",
+        "review_verdict"
+      ],
+      "execution_boundary": "approval_required_for_production_or_external_effects",
+      "model_role": "implementation",
+      "requirement_ids": [
+        "AH-006",
+        "AH-007",
+        "AH-008"
+      ]
+    },
+    {
+      "id": "W05",
+      "phase": "W3",
+      "lane": "planner",
+      "title": "跨事务优先级与阻塞",
+      "depends_on": [
+        "W01",
+        "W02",
+        "S02"
+      ],
+      "status": "planned",
+      "logical_write_scope": "modules/work/priorities/",
+      "path_status": "proposed_map_to_real_repo_in_B01",
+      "shared_resource_locks": [],
+      "acceptance": [
+        "READY/BLOCKED源于依赖，等待他人不乱塞执行块；阻塞解除只重排受影响计划。"
+      ],
+      "acceptance_case_id": "AT-W05",
+      "evidence_required": [
+        "test_command_and_result",
+        "source_or_runtime_reference",
+        "scope_and_limitations",
+        "review_verdict"
+      ],
+      "execution_boundary": "approval_required_for_production_or_external_effects",
+      "model_role": "implementation",
+      "requirement_ids": [
+        "AH-019"
+      ]
+    },
+    {
+      "id": "W06",
+      "phase": "W3",
+      "lane": "readmodel",
+      "title": "周报、历史及计划联动",
+      "depends_on": [
+        "W03",
+        "W04",
+        "W05",
+        "U02"
+      ],
+      "status": "planned",
+      "logical_write_scope": "modules/readmodel/reviews/",
+      "path_status": "proposed_map_to_real_repo_in_B01",
+      "shared_resource_locks": [],
+      "acceptance": [
+        "已完成Task释放未来块但保留历史；周报有真实完成证据；未确认执行不记成功。"
+      ],
+      "acceptance_case_id": "AT-W06",
+      "evidence_required": [
+        "test_command_and_result",
+        "source_or_runtime_reference",
+        "scope_and_limitations",
+        "review_verdict"
+      ],
+      "execution_boundary": "approval_required_for_production_or_external_effects",
+      "model_role": "implementation",
+      "requirement_ids": [
+        "AH-007",
+        "AH-011",
+        "AH-018"
+      ]
+    },
+    {
+      "id": "H01",
+      "phase": "W1",
+      "lane": "registry",
+      "title": "三级能力注册与原112追踪",
+      "depends_on": [
+        "B06",
+        "K01"
+      ],
+      "status": "planned",
+      "logical_write_scope": "modules/program/capabilities/",
+      "path_status": "proposed_map_to_real_repo_in_B01",
+      "shared_resource_locks": [],
+      "acceptance": [
+        "原编号完整；实现/部署/期望/健康独立；一组件多域无重复状态；退休条目不计active。"
+      ],
+      "acceptance_case_id": "AT-H01",
+      "evidence_required": [
+        "test_command_and_result",
+        "source_or_runtime_reference",
+        "scope_and_limitations",
+        "review_verdict"
+      ],
+      "execution_boundary": "approval_required_for_production_or_external_effects",
+      "model_role": "implementation",
+      "requirement_ids": []
+    },
+    {
+      "id": "H02",
+      "phase": "W1",
+      "lane": "ops",
+      "title": "现有Ops接入与关键依赖聚合",
+      "depends_on": [
+        "H01",
+        "B01"
+      ],
+      "status": "planned",
+      "logical_write_scope": "modules/ops/health/",
+      "path_status": "proposed_map_to_real_repo_in_B01",
+      "shared_resource_locks": [],
+      "acceptance": [
+        "过期→unknown黄，未上线灰；criticality在边上；optional异常可见；维护不擦原failed。"
+      ],
+      "acceptance_case_id": "AT-H02",
+      "evidence_required": [
+        "test_command_and_result",
+        "source_or_runtime_reference",
+        "scope_and_limitations",
+        "review_verdict"
+      ],
+      "execution_boundary": "approval_required_for_production_or_external_effects",
+      "model_role": "implementation",
+      "requirement_ids": [
+        "AH-085",
+        "AH-097"
+      ]
+    },
+    {
+      "id": "H03",
+      "phase": "W1",
+      "lane": "program",
+      "title": "工程状态、发布与验收账本",
+      "depends_on": [
+        "H01"
+      ],
+      "status": "planned",
+      "logical_write_scope": "modules/program/ledger/",
+      "path_status": "proposed_map_to_real_repo_in_B01",
+      "shared_resource_locks": [],
+      "acceptance": [
+        "get_program_state不混用户Case；完成需test/release/evidence；新session可恢复next_ready。"
+      ],
+      "acceptance_case_id": "AT-H03",
+      "evidence_required": [
+        "test_command_and_result",
+        "source_or_runtime_reference",
+        "scope_and_limitations",
+        "review_verdict"
+      ],
+      "execution_boundary": "approval_required_for_production_or_external_effects",
+      "model_role": "implementation",
+      "requirement_ids": [
+        "AH-043",
+        "AH-044"
+      ]
+    },
+    {
+      "id": "H04",
+      "phase": "W6",
+      "lane": "dashboard",
+      "title": "Hermes功能/工程地图页签",
+      "depends_on": [
+        "H01",
+        "H02",
+        "B02"
+      ],
+      "status": "planned",
+      "logical_write_scope": "interfaces/hermes_control/dashboard/",
+      "path_status": "proposed_map_to_real_repo_in_B01",
+      "shared_resource_locks": [],
+      "acceptance": [
+        "系统地图首页，右上双模式，日程首位；更新时间类型分开；显示unknown而非假绿。"
+      ],
+      "acceptance_case_id": "AT-H04",
+      "evidence_required": [
+        "test_command_and_result",
+        "source_or_runtime_reference",
+        "scope_and_limitations",
+        "review_verdict"
+      ],
+      "execution_boundary": "approval_required_for_production_or_external_effects",
+      "model_role": "implementation",
+      "requirement_ids": []
+    },
+    {
+      "id": "H05",
+      "phase": "W6",
+      "lane": "hermes",
+      "title": "限定运维MCP和证据包",
+      "depends_on": [
+        "L01",
+        "H02",
+        "H03"
+      ],
+      "status": "planned",
+      "logical_write_scope": "interfaces/hermes_control/tools/",
+      "path_status": "proposed_map_to_real_repo_in_B01",
+      "shared_resource_locks": [],
+      "acceptance": [
+        "只读ops范围token不能读医疗财务正文；日志去密；无自由SQL/root工具。"
+      ],
+      "acceptance_case_id": "AT-H05",
+      "evidence_required": [
+        "test_command_and_result",
+        "source_or_runtime_reference",
+        "scope_and_limitations",
+        "review_verdict"
+      ],
+      "execution_boundary": "approval_required_for_production_or_external_effects",
+      "model_role": "implementation",
+      "requirement_ids": []
+    },
+    {
+      "id": "H06",
+      "phase": "W6",
+      "lane": "hermes",
+      "title": "有界Hermes诊断任务",
+      "depends_on": [
+        "H05",
+        "L04"
+      ],
+      "status": "planned",
+      "logical_write_scope": "modules/hermes/runner/",
+      "path_status": "proposed_map_to_real_repo_in_B01",
+      "shared_resource_locks": [],
+      "acceptance": [
+        "每job新Agent，禁动态Memory，限工具/子任务/token/time；无新证据不重复诊断。"
+      ],
+      "acceptance_case_id": "AT-H06",
+      "evidence_required": [
+        "test_command_and_result",
+        "source_or_runtime_reference",
+        "scope_and_limitations",
+        "review_verdict"
+      ],
+      "execution_boundary": "approval_required_for_production_or_external_effects",
+      "model_role": "implementation",
+      "requirement_ids": []
+    },
+    {
+      "id": "H07",
+      "phase": "W6",
+      "lane": "ops",
+      "title": "受控runbook与恢复验证",
+      "depends_on": [
+        "H06",
+        "L03",
+        "O05"
+      ],
+      "status": "planned",
+      "logical_write_scope": "modules/ops/runbooks/",
+      "path_status": "proposed_map_to_real_repo_in_B01",
+      "shared_resource_locks": [],
+      "acceptance": [
+        "同组件单writer，参数allowlist；审批后执行；独立probe验证恢复，模型不得自盖绿灯。"
+      ],
+      "acceptance_case_id": "AT-H07",
+      "evidence_required": [
+        "test_command_and_result",
+        "source_or_runtime_reference",
+        "scope_and_limitations",
+        "review_verdict"
+      ],
+      "execution_boundary": "approval_required_for_production_or_external_effects",
+      "model_role": "implementation",
+      "requirement_ids": [
+        "AH-111"
+      ]
+    },
+    {
+      "id": "O01",
+      "phase": "W0",
+      "lane": "ops",
+      "title": "离机watchdog与告警通道",
+      "depends_on": [
+        "B01"
+      ],
+      "status": "planned",
+      "logical_write_scope": "deploy/sentinel/",
+      "path_status": "proposed_map_to_real_repo_in_B01",
+      "shared_resource_locks": [],
+      "acceptance": [
+        "主VPS与DB失联仍有独立通知；恢复不重复发；涉及外部账号由owner安全配置。"
+      ],
+      "acceptance_case_id": "AT-O01",
+      "evidence_required": [
+        "test_command_and_result",
+        "source_or_runtime_reference",
+        "scope_and_limitations",
+        "review_verdict"
+      ],
+      "execution_boundary": "approval_required_for_production_or_external_effects",
+      "model_role": "implementation",
+      "requirement_ids": [
+        "AH-097"
+      ]
+    },
+    {
+      "id": "O02",
+      "phase": "W1",
+      "lane": "notifications",
+      "title": "持久通知与故障归并",
+      "depends_on": [
+        "B01",
+        "L02"
+      ],
+      "status": "planned",
+      "logical_write_scope": "modules/notifications/delivery/",
+      "path_status": "proposed_map_to_real_repo_in_B01",
+      "shared_resource_locks": [],
+      "acceptance": [
+        "delivery receipt持久；同根因降噪有依据；超时unknown不盲重发；token不在正文日志。"
+      ],
+      "acceptance_case_id": "AT-O02",
+      "evidence_required": [
+        "test_command_and_result",
+        "source_or_runtime_reference",
+        "scope_and_limitations",
+        "review_verdict"
+      ],
+      "execution_boundary": "approval_required_for_production_or_external_effects",
+      "model_role": "implementation",
+      "requirement_ids": [
+        "AH-021",
+        "AH-022",
+        "AH-023"
+      ]
+    },
+    {
+      "id": "O03",
+      "phase": "W1",
+      "lane": "security",
+      "title": "凭据隔离、sandbox与共享host边界",
+      "depends_on": [
+        "B01",
+        "K09",
+        "L01"
+      ],
+      "status": "planned",
+      "logical_write_scope": "deploy/security/",
+      "path_status": "proposed_map_to_real_repo_in_B01",
+      "shared_resource_locks": [],
+      "acceptance": [
+        "sandbox测试真实不可读secret；readonly普通权限不冒充隔离；朋友root场景不宣称保密。"
+      ],
+      "acceptance_case_id": "AT-O03",
+      "evidence_required": [
+        "test_command_and_result",
+        "source_or_runtime_reference",
+        "scope_and_limitations",
+        "review_verdict"
+      ],
+      "execution_boundary": "approval_required_for_production_or_external_effects",
+      "model_role": "review",
+      "requirement_ids": [
+        "AH-083",
+        "AH-092",
+        "AH-093",
+        "AH-094",
+        "AH-101",
+        "AH-108",
+        "AH-109"
+      ]
+    },
+    {
+      "id": "O04",
+      "phase": "W3",
+      "lane": "privacy",
+      "title": "保留、删除、导出与恢复墓碑",
+      "depends_on": [
+        "K09",
+        "D03"
+      ],
+      "status": "planned",
+      "logical_write_scope": "modules/privacy/lifecycle/",
+      "path_status": "proposed_map_to_real_repo_in_B01",
+      "shared_resource_locks": [],
+      "acceptance": [
+        "dry-run先验；有效证据引用不误清；恢复副本重施删除清单；共享撤销后不可检索。"
+      ],
+      "acceptance_case_id": "AT-O04",
+      "evidence_required": [
+        "test_command_and_result",
+        "source_or_runtime_reference",
+        "scope_and_limitations",
+        "review_verdict"
+      ],
+      "execution_boundary": "approval_required_for_production_or_external_effects",
+      "model_role": "implementation",
+      "requirement_ids": [
+        "AH-071",
+        "AH-076",
+        "AH-095",
+        "AH-096"
+      ]
+    },
+    {
+      "id": "O05",
+      "phase": "W1",
+      "lane": "testing",
+      "title": "安全故障演练",
+      "depends_on": [
+        "H02",
+        "O01",
+        "O02",
+        "O03"
+      ],
+      "status": "planned",
+      "logical_write_scope": "tests/v4/ops_drills/",
+      "path_status": "proposed_map_to_real_repo_in_B01",
+      "shared_resource_locks": [],
+      "acceptance": [
+        "控制故障触发incident→真实批准通道→恢复；不伪造用户提交或给真实群发测试消息。"
+      ],
+      "acceptance_case_id": "AT-O05",
+      "evidence_required": [
+        "test_command_and_result",
+        "source_or_runtime_reference",
+        "scope_and_limitations",
+        "review_verdict"
+      ],
+      "execution_boundary": "approval_required_for_production_or_external_effects",
+      "model_role": "implementation",
+      "requirement_ids": [
+        "AH-098"
+      ]
+    },
+    {
+      "id": "O06",
+      "phase": "W1",
+      "lane": "metrics",
+      "title": "资源、新鲜度与费用仪表",
+      "depends_on": [
+        "L04",
+        "H02"
+      ],
+      "status": "planned",
+      "logical_write_scope": "modules/ops/metrics/",
+      "path_status": "proposed_map_to_real_repo_in_B01",
+      "shared_resource_locks": [],
+      "acceptance": [
+        "区分API延迟/DB延迟/源更新时间；估算和真实费用分开；模型不可用心跳继续。"
+      ],
+      "acceptance_case_id": "AT-O06",
+      "evidence_required": [
+        "test_command_and_result",
+        "source_or_runtime_reference",
+        "scope_and_limitations",
+        "review_verdict"
+      ],
+      "execution_boundary": "approval_required_for_production_or_external_effects",
+      "model_role": "implementation",
+      "requirement_ids": [
+        "AH-016",
+        "AH-085",
+        "AH-097",
+        "AH-106",
+        "AH-108",
+        "AH-110"
+      ]
+    },
+    {
+      "id": "X01",
+      "phase": "W4",
+      "lane": "school",
+      "title": "学校/行政整合包",
+      "depends_on": [
+        "W06",
+        "L05",
+        "K05"
+      ],
+      "status": "planned",
+      "logical_write_scope": "domains/school/",
+      "path_status": "proposed_map_to_real_repo_in_B01",
+      "shared_resource_locks": [],
+      "acceptance": [
+        "所有AH-004/005/006字段覆盖；课程/个人/群责任分开；Attendance规则保留。"
+      ],
+      "acceptance_case_id": "AT-X01",
+      "evidence_required": [
+        "test_command_and_result",
+        "source_or_runtime_reference",
+        "scope_and_limitations",
+        "review_verdict"
+      ],
+      "execution_boundary": "approval_required_for_production_or_external_effects",
+      "model_role": "implementation",
+      "requirement_ids": [
+        "AH-002",
+        "AH-004",
+        "AH-005",
+        "AH-006"
+      ]
+    },
+    {
+      "id": "X02",
+      "phase": "W4",
+      "lane": "mail",
+      "title": "Gmail线程和邮件动作接入",
+      "depends_on": [
+        "L05",
+        "K03",
+        "W02"
+      ],
+      "status": "planned",
+      "logical_write_scope": "domains/mail/",
+      "path_status": "proposed_map_to_real_repo_in_B01",
+      "shared_resource_locks": [],
+      "acceptance": [
+        "独立授权、cursor、最小附件索引；已处理邮件不可重复建Task；send按P2。"
+      ],
+      "acceptance_case_id": "AT-X02",
+      "evidence_required": [
+        "test_command_and_result",
+        "source_or_runtime_reference",
+        "scope_and_limitations",
+        "review_verdict"
+      ],
+      "execution_boundary": "approval_required_for_production_or_external_effects",
+      "model_role": "implementation",
+      "requirement_ids": [
+        "AH-028"
+      ]
+    },
+    {
+      "id": "X03",
+      "phase": "W4",
+      "lane": "documents",
+      "title": "Drive文件和版本索引",
+      "depends_on": [
+        "L05",
+        "K03",
+        "K09"
+      ],
+      "status": "planned",
+      "logical_write_scope": "domains/documents/",
+      "path_status": "proposed_map_to_real_repo_in_B01",
+      "shared_resource_locks": [],
+      "acceptance": [
+        "文件原件留源；必要快照可追；权限撤销影响缓存和搜索；新增大图不无限bytea。"
+      ],
+      "acceptance_case_id": "AT-X03",
+      "evidence_required": [
+        "test_command_and_result",
+        "source_or_runtime_reference",
+        "scope_and_limitations",
+        "review_verdict"
+      ],
+      "execution_boundary": "approval_required_for_production_or_external_effects",
+      "model_role": "implementation",
+      "requirement_ids": [
+        "AH-029"
+      ]
+    },
+    {
+      "id": "X04",
+      "phase": "W4",
+      "lane": "research",
+      "title": "Zotero稳定条目与附件适配",
+      "depends_on": [
+        "L05",
+        "K03"
+      ],
+      "status": "planned",
+      "logical_write_scope": "domains/research/zotero/",
+      "path_status": "proposed_map_to_real_repo_in_B01",
+      "shared_resource_locks": [],
+      "acceptance": [
+        "item key/version稳定；collection/tag/note按批准写；本地桌面离线状态明确。"
+      ],
+      "acceptance_case_id": "AT-X04",
+      "evidence_required": [
+        "test_command_and_result",
+        "source_or_runtime_reference",
+        "scope_and_limitations",
+        "review_verdict"
+      ],
+      "execution_boundary": "approval_required_for_production_or_external_effects",
+      "model_role": "implementation",
+      "requirement_ids": [
+        "AH-030"
+      ]
+    },
+    {
+      "id": "X05",
+      "phase": "W4",
+      "lane": "research",
+      "title": "Research OS Claim/Evidence记忆",
+      "depends_on": [
+        "X04",
+        "K05",
+        "K09"
+      ],
+      "status": "planned",
+      "logical_write_scope": "domains/research/knowledge/",
+      "path_status": "proposed_map_to_real_repo_in_B01",
+      "shared_resource_locks": [],
+      "acceptance": [
+        "检索式/纳排/页码/原文/反证可追；AI proposal隔离；不能编造全文访问。"
+      ],
+      "acceptance_case_id": "AT-X05",
+      "evidence_required": [
+        "test_command_and_result",
+        "source_or_runtime_reference",
+        "scope_and_limitations",
+        "review_verdict"
+      ],
+      "execution_boundary": "approval_required_for_production_or_external_effects",
+      "model_role": "implementation",
+      "requirement_ids": [
+        "AH-031",
+        "AH-032",
+        "AH-033",
+        "AH-034",
+        "AH-088"
+      ]
+    },
+    {
+      "id": "X06",
+      "phase": "W4",
+      "lane": "applications",
+      "title": "CFP/资助/导师与申请",
+      "depends_on": [
+        "W06",
+        "X03"
+      ],
+      "status": "planned",
+      "logical_write_scope": "domains/applications/",
+      "path_status": "proposed_map_to_real_repo_in_B01",
+      "shared_resource_locks": [],
+      "acceptance": [
+        "保留AH-035/036/038/039/040；历史规则带年份；RA退休不误删导师情报；最终提交受P3。"
+      ],
+      "acceptance_case_id": "AT-X06",
+      "evidence_required": [
+        "test_command_and_result",
+        "source_or_runtime_reference",
+        "scope_and_limitations",
+        "review_verdict"
+      ],
+      "execution_boundary": "approval_required_for_production_or_external_effects",
+      "model_role": "implementation",
+      "requirement_ids": [
+        "AH-035",
+        "AH-036",
+        "AH-038",
+        "AH-039",
+        "AH-040"
+      ]
+    },
+    {
+      "id": "X07",
+      "phase": "W4",
+      "lane": "identity_travel",
+      "title": "签证证件、行程和位置",
+      "depends_on": [
+        "W06",
+        "K09",
+        "L05"
+      ],
+      "status": "planned",
+      "logical_write_scope": "domains/identity_travel/",
+      "path_status": "proposed_map_to_real_repo_in_B01",
+      "shared_resource_locks": [],
+      "acceptance": [
+        "规则/适用假设/个人事件分开；IP不定位本人；法律信息未核实时显示待核。"
+      ],
+      "acceptance_case_id": "AT-X07",
+      "evidence_required": [
+        "test_command_and_result",
+        "source_or_runtime_reference",
+        "scope_and_limitations",
+        "review_verdict"
+      ],
+      "execution_boundary": "approval_required_for_production_or_external_effects",
+      "model_role": "implementation",
+      "requirement_ids": [
+        "AH-040",
+        "AH-047",
+        "AH-048",
+        "AH-049",
+        "AH-050",
+        "AH-051",
+        "AH-052"
+      ]
+    },
+    {
+      "id": "X08",
+      "phase": "W4",
+      "lane": "medical",
+      "title": "医疗与医保领域包",
+      "depends_on": [
+        "W06",
+        "K09",
+        "O03"
+      ],
+      "status": "planned",
+      "logical_write_scope": "domains/medical/",
+      "path_status": "proposed_map_to_real_repo_in_B01",
+      "shared_resource_locks": [],
+      "acceptance": [
+        "处方/计划/实际用药分层；剩余估计显示假设；无医嘱不自动改药；输出最小就诊包。"
+      ],
+      "acceptance_case_id": "AT-X08",
+      "evidence_required": [
+        "test_command_and_result",
+        "source_or_runtime_reference",
+        "scope_and_limitations",
+        "review_verdict"
+      ],
+      "execution_boundary": "approval_required_for_production_or_external_effects",
+      "model_role": "implementation",
+      "requirement_ids": [
+        "AH-053",
+        "AH-054",
+        "AH-055",
+        "AH-056",
+        "AH-057",
+        "AH-058"
+      ]
+    },
+    {
+      "id": "X09",
+      "phase": "W4",
+      "lane": "finance",
+      "title": "账单、去重、多币种与预算",
+      "depends_on": [
+        "W06",
+        "K09",
+        "O03"
+      ],
+      "status": "planned",
+      "logical_write_scope": "domains/finance/",
+      "path_status": "proposed_map_to_real_repo_in_B01",
+      "shared_resource_locks": [],
+      "acceptance": [
+        "银行/微信支付宝实际导出路径；Decimal/币种分离；还款转账退款不重复支出；账单coverage。"
+      ],
+      "acceptance_case_id": "AT-X09",
+      "evidence_required": [
+        "test_command_and_result",
+        "source_or_runtime_reference",
+        "scope_and_limitations",
+        "review_verdict"
+      ],
+      "execution_boundary": "approval_required_for_production_or_external_effects",
+      "model_role": "implementation",
+      "requirement_ids": [
+        "AH-059",
+        "AH-060",
+        "AH-061",
+        "AH-062",
+        "AH-063",
+        "AH-064",
+        "AH-065",
+        "AH-069"
+      ]
+    },
+    {
+      "id": "X10",
+      "phase": "W4",
+      "lane": "subscriptions",
+      "title": "订阅、余额与共享费用",
+      "depends_on": [
+        "W06",
+        "L04"
+      ],
+      "status": "planned",
+      "logical_write_scope": "domains/subscriptions/",
+      "path_status": "proposed_map_to_real_repo_in_B01",
+      "shared_resource_locks": [],
+      "acceptance": [
+        "真实到期重新算周期；分币种与费用类别；两人共享成本不共享账户；Neon留历史或退役。"
+      ],
+      "acceptance_case_id": "AT-X10",
+      "evidence_required": [
+        "test_command_and_result",
+        "source_or_runtime_reference",
+        "scope_and_limitations",
+        "review_verdict"
+      ],
+      "execution_boundary": "approval_required_for_production_or_external_effects",
+      "model_role": "implementation",
+      "requirement_ids": [
+        "AH-066",
+        "AH-067",
+        "AH-068",
+        "AH-069",
+        "AH-106",
+        "AH-110"
+      ]
+    },
+    {
+      "id": "R01",
+      "phase": "W1",
+      "lane": "program",
+      "title": "开发轨迹、CLI和离线缓冲",
+      "depends_on": [
+        "H03",
+        "B01"
+      ],
+      "status": "planned",
+      "logical_write_scope": "modules/program/developer_events/",
+      "path_status": "proposed_map_to_real_repo_in_B01",
+      "shared_resource_locks": [],
+      "acceptance": [
+        "commit/test/report/decision与项目关联；Mac离线缓冲恢复幂等；不读不存在的hook。"
+      ],
+      "acceptance_case_id": "AT-R01",
+      "evidence_required": [
+        "test_command_and_result",
+        "source_or_runtime_reference",
+        "scope_and_limitations",
+        "review_verdict"
+      ],
+      "execution_boundary": "approval_required_for_production_or_external_effects",
+      "model_role": "implementation",
+      "requirement_ids": [
+        "AH-018",
+        "AH-041",
+        "AH-042",
+        "AH-043",
+        "AH-044",
+        "AH-045",
+        "AH-046",
+        "AH-111"
+      ]
+    },
+    {
+      "id": "R02",
+      "phase": "W3",
+      "lane": "privacy",
+      "title": "人类秘书交接与可撤销访问",
+      "depends_on": [
+        "U05",
+        "K09"
+      ],
+      "status": "planned",
+      "logical_write_scope": "modules/privacy/handoff/",
+      "path_status": "proposed_map_to_real_repo_in_B01",
+      "shared_resource_locks": [],
+      "acceptance": [
+        "项目授权与Private Core隔离；交接包含最小必要证据；native Memory不共享。"
+      ],
+      "acceptance_case_id": "AT-R02",
+      "evidence_required": [
+        "test_command_and_result",
+        "source_or_runtime_reference",
+        "scope_and_limitations",
+        "review_verdict"
+      ],
+      "execution_boundary": "approval_required_for_production_or_external_effects",
+      "model_role": "implementation",
+      "requirement_ids": [
+        "AH-073",
+        "AH-074",
+        "AH-075",
+        "AH-093",
+        "AH-096"
+      ]
+    },
+    {
+      "id": "R03",
+      "phase": "W5",
+      "lane": "client",
+      "title": "ChatGPT跨端读写加固",
+      "depends_on": [
+        "S10",
+        "W06",
+        "U05"
+      ],
+      "status": "planned",
+      "logical_write_scope": "tests/v4/clients/",
+      "path_status": "proposed_map_to_real_repo_in_B01",
+      "shared_resource_locks": [],
+      "acceptance": [
+        "web/Mac/iPhone逐端实测；能力限制明确；新session能查实时状态；read工具不暗写。"
+      ],
+      "acceptance_case_id": "AT-R03",
+      "evidence_required": [
+        "test_command_and_result",
+        "source_or_runtime_reference",
+        "scope_and_limitations",
+        "review_verdict"
+      ],
+      "execution_boundary": "approval_required_for_production_or_external_effects",
+      "model_role": "implementation",
+      "requirement_ids": [
+        "AH-001"
+      ]
+    },
+    {
+      "id": "R04",
+      "phase": "W6",
+      "lane": "security",
+      "title": "全系统权限与提示注入验收",
+      "depends_on": [
+        "O04",
+        "H07",
+        "R02"
+      ],
+      "status": "planned",
+      "logical_write_scope": "tests/v4/security/",
+      "path_status": "proposed_map_to_real_repo_in_B01",
+      "shared_resource_locks": [],
+      "acceptance": [
+        "跨域查询、缓存、子agent和恶意来源不得越权；伪造approval/source指令全部拒绝。"
+      ],
+      "acceptance_case_id": "AT-R04",
+      "evidence_required": [
+        "test_command_and_result",
+        "source_or_runtime_reference",
+        "scope_and_limitations",
+        "review_verdict"
+      ],
+      "execution_boundary": "approval_required_for_production_or_external_effects",
+      "model_role": "review",
+      "requirement_ids": [
+        "AH-083",
+        "AH-090",
+        "AH-091"
+      ]
+    },
+    {
+      "id": "R05",
+      "phase": "W6",
+      "lane": "release",
+      "title": "核心联合发布与回滚审查",
+      "depends_on": [
+        "S10",
+        "O05",
+        "D08",
+        "H04"
+      ],
+      "status": "planned",
+      "logical_write_scope": "docs/releases/v4_core/",
+      "path_status": "proposed_map_to_real_repo_in_B01",
+      "shared_resource_locks": [
+        "production-cutover"
+      ],
+      "acceptance": [
+        "发布只覆盖已验收核心；每项已上线声明有证据；回滚不丢新数据，不要求111项全实现才发布。"
+      ],
+      "acceptance_case_id": "AT-R05",
+      "evidence_required": [
+        "test_command_and_result",
+        "source_or_runtime_reference",
+        "scope_and_limitations",
+        "review_verdict"
+      ],
+      "execution_boundary": "approval_required_for_production_or_external_effects",
+      "model_role": "review",
+      "requirement_ids": [
+        "AH-104",
+        "AH-105",
+        "AH-111"
+      ]
+    },
+    {
+      "id": "R06",
+      "phase": "W4",
+      "lane": "release",
+      "title": "领域包独立发布清单汇总",
+      "depends_on": [
+        "X01",
+        "X02",
+        "X03",
+        "X05",
+        "X06",
+        "X07",
+        "X08",
+        "X09",
+        "X10"
+      ],
+      "status": "planned",
+      "logical_write_scope": "docs/releases/domain_manifests/",
+      "path_status": "proposed_map_to_real_repo_in_B01",
+      "shared_resource_locks": [],
+      "acceptance": [
+        "每域各有实际release/evidence/rollback；汇总等待所有域不阻塞已通过单域先发布。"
+      ],
+      "acceptance_case_id": "AT-R06",
+      "evidence_required": [
+        "test_command_and_result",
+        "source_or_runtime_reference",
+        "scope_and_limitations",
+        "review_verdict"
+      ],
+      "execution_boundary": "approval_required_for_production_or_external_effects",
+      "model_role": "review",
+      "requirement_ids": []
+    },
+    {
+      "id": "R07",
+      "phase": "W6",
+      "lane": "review",
+      "title": "独立跨模块审查",
+      "depends_on": [
+        "R03",
+        "R04",
+        "R05"
+      ],
+      "status": "planned",
+      "logical_write_scope": "docs/reviews/v4_whole_system/",
+      "path_status": "proposed_map_to_real_repo_in_B01",
+      "shared_resource_locks": [],
+      "acceptance": [
+        "独立review核契约/数据/权限/资源/依赖；缺失证据不得算已通过。"
+      ],
+      "acceptance_case_id": "AT-R07",
+      "evidence_required": [
+        "test_command_and_result",
+        "source_or_runtime_reference",
+        "scope_and_limitations",
+        "review_verdict"
+      ],
+      "execution_boundary": "approval_required_for_production_or_external_effects",
+      "model_role": "review",
+      "requirement_ids": [
+        "AH-104",
+        "AH-112"
+      ]
+    },
+    {
+      "id": "R08",
+      "phase": "W6",
+      "lane": "ops",
+      "title": "交付账本、周期复核与旧路径退役",
+      "depends_on": [
+        "R07"
+      ],
+      "status": "planned",
+      "logical_write_scope": "docs/program/PROGRAM_STATUS.md",
+      "path_status": "proposed_map_to_real_repo_in_B01",
+      "shared_resource_locks": [],
+      "acceptance": [
+        "状态可由ledger生成；旧README映射到v4；生产已停用与文档退役分开；持续验证召回/成本/恢复。"
+      ],
+      "acceptance_case_id": "AT-R08",
+      "evidence_required": [
+        "test_command_and_result",
+        "source_or_runtime_reference",
+        "scope_and_limitations",
+        "review_verdict"
+      ],
+      "execution_boundary": "approval_required_for_production_or_external_effects",
+      "model_role": "implementation",
+      "requirement_ids": []
+    }
+  ]
+}

@@ -1,0 +1,206 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:assisthub:v4:plan-snapshot",
+  "title": "AssistHub v4 plan-snapshot",
+  "description": "目标接口形状；业务权限、跨记录引用与执行语义另由程序验证。",
+  "type": "object",
+  "properties": {
+    "schema_version": {
+      "const": "4.0"
+    },
+    "plan_id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 180
+    },
+    "revision": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "input_revision": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 180
+    },
+    "policy_version": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 180
+    },
+    "window_start": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "window_end": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "blocks": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "event_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 180
+          },
+          "task_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 180
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "start_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "end_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "timezone": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "mobility": {
+            "enum": [
+              "FIXED",
+              "SEMI_FIXED",
+              "MOVABLE"
+            ]
+          },
+          "pin": {
+            "type": "boolean"
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "event_id",
+          "task_id",
+          "start_at",
+          "end_at",
+          "timezone",
+          "mobility",
+          "pin",
+          "revision"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "unmet_work": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "task_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 180
+          },
+          "unscheduled_minutes": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "reason_code": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 150
+          }
+        },
+        "required": [
+          "task_id",
+          "unscheduled_minutes",
+          "reason_code"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "assumptions": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "maxLength": 1000
+      }
+    },
+    "solver_status": {
+      "enum": [
+        "FEASIBLE",
+        "OPTIMAL",
+        "PARTIAL",
+        "INFEASIBLE",
+        "UNKNOWN",
+        "ERROR"
+      ]
+    },
+    "validation": {
+      "enum": [
+        "not_run",
+        "passed",
+        "failed"
+      ]
+    },
+    "accepted_at": {
+      "anyOf": [
+        {
+          "type": "string",
+          "format": "date-time"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  },
+  "required": [
+    "schema_version",
+    "plan_id",
+    "revision",
+    "input_revision",
+    "policy_version",
+    "window_start",
+    "window_end",
+    "blocks",
+    "unmet_work",
+    "assumptions",
+    "solver_status",
+    "validation",
+    "accepted_at"
+  ],
+  "additionalProperties": false,
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "accepted_at": {
+            "type": "string"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "validation": {
+            "const": "passed"
+          },
+          "solver_status": {
+            "enum": [
+              "FEASIBLE",
+              "OPTIMAL",
+              "PARTIAL"
+            ]
+          }
+        }
+      }
+    }
+  ]
+}

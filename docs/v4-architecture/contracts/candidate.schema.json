@@ -1,0 +1,121 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:assisthub:v4:candidate",
+  "title": "AssistHub v4 candidate",
+  "description": "目标接口形状；业务权限、跨记录引用与执行语义另由程序验证。",
+  "type": "object",
+  "properties": {
+    "schema_version": {
+      "const": "4.0"
+    },
+    "candidate_id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 180
+    },
+    "source_event_id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 180
+    },
+    "source_version": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 180
+    },
+    "target_type": {
+      "enum": [
+        "Fact",
+        "Task",
+        "Event",
+        "Deadline",
+        "Case",
+        "Commitment",
+        "Waiting",
+        "Outcome",
+        "ActionRequest"
+      ]
+    },
+    "proposed_fields": {
+      "type": "object",
+      "minProperties": 1
+    },
+    "assertion_kind": {
+      "enum": [
+        "source_reported",
+        "user_declared",
+        "model_inferred",
+        "deterministically_extracted"
+      ]
+    },
+    "evidence_refs": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 180
+      },
+      "minItems": 1,
+      "uniqueItems": true,
+      "maxItems": 100
+    },
+    "confidence": {
+      "anyOf": [
+        {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "extraction_run_id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 180
+    },
+    "status": {
+      "enum": [
+        "pending_validation",
+        "needs_resolution",
+        "rejected",
+        "promoted",
+        "superseded"
+      ]
+    },
+    "created_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "model_binding_ref": {
+      "anyOf": [
+        {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 180
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  },
+  "required": [
+    "schema_version",
+    "candidate_id",
+    "source_event_id",
+    "source_version",
+    "target_type",
+    "proposed_fields",
+    "assertion_kind",
+    "evidence_refs",
+    "confidence",
+    "extraction_run_id",
+    "status",
+    "created_at",
+    "model_binding_ref"
+  ],
+  "additionalProperties": false
+}
