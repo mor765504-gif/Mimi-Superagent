@@ -1,5 +1,9 @@
 #!/usr/bin/env python3
-"""Whitelist-style routing: AI -> Taiwan, blocked -> Hong Kong, everything else direct."""
+"""Whitelist routing: AI -> Taiwan, blocked -> Hong Kong, everything else direct.
+
+Subscription IDs and IPv6 entries are keyed by user NAME, so adding or removing
+a user in the credentials file is enough - no edits needed here.
+"""
 import base64
 import json
 import os
@@ -12,19 +16,15 @@ IP = "23.27.96.243"
 DOMAIN = "23-27-96-243.sslip.io"
 REALITY_SNI = "www.microsoft.com"
 
-TAGS = [
-    "bb608ee0f4867225d5c90ef41330107f44bc4cea",
-    "0557f37262fd8b8c3a0d0940e16c56a24a6cc6e0",
-    "83d1b7ddb3852206cba034b48fbf7757f4887b8a",
-]
-V6 = {"u1": "2400:8d60:6::a1", "u2": "2400:8d60:6::b2", "u3": "2400:8d60:6::c3"}
+# NOTE: 订阅 ID 和 IPv6 入口地址不在这里硬编码 —— 它们存在
+# /root/.runcaihub-cred.json 的每个用户记录里（sub_tag / v6 字段）。
+# 那是服务器本地文件，不进 git；否则订阅 URL（=钥匙）会进仓库。
 
 GFW_LIST = ("https://raw.githubusercontent.com/ACL4SSR/ACL4SSR/master/Clash/"
             "ProxyGFWlist.list")
 CN_LIST = ("https://raw.githubusercontent.com/blackmatrix7/ios_rule_script/master/"
            "rule/Shadowrocket/ChinaMax/ChinaMax.list")
 
-# AI services -> Taiwan (OpenAI blocks Hong Kong IPs, so these must exit elsewhere)
 AI_DOMAINS = [
     "openai.com", "chatgpt.com", "oaistatic.com", "oaiusercontent.com", "sora.com",
     "anthropic.com", "claude.ai", "claudeusercontent.com",
@@ -117,12 +117,12 @@ DNS_BLOCK = """dns:
 """
 
 
-def reality_node(name, server):
+def reality_node(name, server, uuid):
     return f"""  - name: {name}
     type: vless
     server: {server}
     port: 8445
-    uuid: {u['uuid']}
+    uuid: {uuid}
     network: tcp
     tls: true
     udp: true
@@ -135,20 +135,21 @@ def reality_node(name, server):
 """
 
 
-def uri(server, name):
+def uri(server, nm, uuid):
     host = f"[{server}]" if ":" in server else server
-    return (f"vless://{u['uuid']}@{host}:8445?encryption=none&security=reality"
+    return (f"vless://{uuid}@{host}:8445?encryption=none&security=reality"
             f"&sni={REALITY_SNI}&fp=chrome&pbk={r['public_key']}"
-            f"&sid={r['short_id']}&type=tcp&flow=xtls-rprx-vision#{name}")
+            f"&sid={r['short_id']}&type=tcp&flow=xtls-rprx-vision#{nm}")
 
 
-for u, tag in zip(users, TAGS):
-    v6 = V6[u["name"]]
+for u in users:
+    tag = u["sub_tag"]
+    v6 = u["v6"]
 
     yaml = (f"mixed-port: 7890\nmode: rule\nlog-level: info\nipv6: true\n"
             f"{DNS_BLOCK}proxies:\n"
-            + reality_node("HK-REALITY-V6", v6)
-            + reality_node("HK-REALITY-V4", IP)
+            + reality_node("HK-REALITY-V6", v6, u["uuid"])
+            + reality_node("HK-REALITY-V4", IP, u["uuid"])
             + f"""  - name: HK-HY2
     type: hysteria2
     server: {DOMAIN}
@@ -166,14 +167,14 @@ for u, tag in zip(users, TAGS):
 {yaml_rules()}""")
 
     uri_list = "\n".join([
-        uri(v6, "HK-REALITY-V6"),
-        uri(IP, "HK-REALITY-V4"),
+        uri(v6, "HK-REALITY-V6", u["uuid"]),
+        uri(IP, "HK-REALITY-V4", u["uuid"]),
         f"hysteria2://{u['hy2_password']}@{DOMAIN}:443/?sni={DOMAIN}#HK-HY2",
         f"ss://{b64('2022-blake3-aes-256-gcm:' + tw_pw)}@{IP}:8444#TW-AI",
     ])
 
     ai_conf = "\n".join(f"DOMAIN-SUFFIX,{d},AI" for d in AI_DOMAINS)
-    conf = f"""#!name=RuncaiHub {u['name']}
+    head = f"""#!name=RuncaiHub {u['name']}
 #!desc=AI via Taiwan; blocked sites via Hong Kong; everything else direct.
 
 [General]
@@ -183,13 +184,21 @@ ipv6 = true
 dns-server = https://1.1.1.1/dns-query, https://8.8.8.8/dns-query
 
 [Proxy]
-HK-REALITY-V6 = vless, {v6}, 8445, password={u['uuid']}, obfs=none, tls=true, peer={REALITY_SNI}, public-key={r['public_key']}, short-id={r['short_id']}, flow=xtls-rprx-vision, udp-relay=true
-HK-REALITY-V4 = vless, {IP}, 8445, password={u['uuid']}, obfs=none, tls=true, peer={REALITY_SNI}, public-key={r['public_key']}, short-id={r['short_id']}, flow=xtls-rprx-vision, udp-relay=true
-HK-HY2 = hysteria2, {DOMAIN}, 443, password={u['hy2_password']}, sni={DOMAIN}, skip-cert-verify=false
-TW-AI = ss, {IP}, 8444, encrypt-method=2022-blake3-aes-256-gcm, password={tw_pw}, udp-relay=false
-
+"""
+    reality_v6 = (f"HK-REALITY-V6 = vless, {v6}, 8445, password={u['uuid']}, obfs=none, "
+                  f"tls=true, peer={REALITY_SNI}, public-key={r['public_key']}, "
+                  f"short-id={r['short_id']}, flow=xtls-rprx-vision, udp-relay=true\n")
+    reality_v4 = (f"HK-REALITY-V4 = vless, {IP}, 8445, password={u['uuid']}, obfs=none, "
+                  f"tls=true, peer={REALITY_SNI}, public-key={r['public_key']}, "
+                  f"short-id={r['short_id']}, flow=xtls-rprx-vision, udp-relay=true\n")
+    hy2 = (f"HK-HY2 = hysteria2, {DOMAIN}, 443, password={u['hy2_password']}, "
+           f"sni={DOMAIN}, skip-cert-verify=false\n")
+    twai = (f"TW-AI = ss, {IP}, 8444, encrypt-method=2022-blake3-aes-256-gcm, "
+            f"password={tw_pw}, udp-relay=false\n")
+    def tail(hk_members):
+        return f"""
 [Proxy Group]
-HK = select, HK-REALITY-V6, HK-REALITY-V4, HK-HY2, DIRECT
+HK = select, {hk_members}
 AI = select, TW-AI
 
 [Rule]
@@ -205,19 +214,31 @@ RULE-SET,{CN_LIST},DIRECT
 GEOIP,CN,DIRECT
 FINAL,DIRECT
 """
+    # 常规版：HK 走 REALITY（语法未实测）
+    conf = (head + reality_v6 + reality_v4 + hy2 + twai
+            + tail("HK-REALITY-V6, HK-REALITY-V4, HK-HY2, DIRECT"))
+    # 保险版：去掉 REALITY 行，HK 只走 Hysteria2（语法取自原可用配置）
+    #         组的成员必须与 [Proxy] 里实际定义的节点一致，否则火箭会拒绝整个配置
+    conf_safe = head + hy2 + twai + tail("HK-HY2, DIRECT")
 
     for ext, body in (("yaml", yaml),
                       ("txt", base64.b64encode(uri_list.encode()).decode()),
-                      ("conf", conf)):
+                      ("conf", conf),
+                      ("conf-safe", conf_safe)):
         path = os.path.join(DIR, f"{tag}.{ext}")
         with open(path, "w") as f:
             f.write(body)
         os.chmod(path, 0o640)
         os.chown(path, CADDY.pw_uid, CADDY.pw_gid)
 
-print("routing rewritten: AI->TW, gfw->HK, rest->DIRECT")
-print(f"  AI 规则   {len(AI_DOMAINS)} 条（内联，无外部依赖）")
-print(f"  gfw 规则  {GFW_LIST.split('/')[-1]} (~7000 条)")
-print(f"  cn  规则  {CN_LIST.split('/')[-1]}")
-for u, tag in zip(users, TAGS):
-    print(f"  {u['name']:<4} https://{DOMAIN}/{tag}.yaml")
+# 清掉已删除用户的订阅文件
+keep = {u["sub_tag"] for u in users}
+for f in os.listdir(DIR):
+    base = f.rsplit(".", 1)[0]
+    if base not in keep and f.split(".")[0] not in keep:
+        os.remove(os.path.join(DIR, f))
+        print("  已删除孤儿订阅文件:", f)
+
+print("订阅已生成（含 conf-safe 保险版）:")
+for u in users:
+    print(f"  {u['name']}  {u['v6']}")
