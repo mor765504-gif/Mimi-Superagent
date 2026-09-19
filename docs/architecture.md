@@ -90,57 +90,24 @@ u2 → 2400:8d60:6::b2
 
 原因：**OpenAI 封香港 IP**，所以 ChatGPT / Claude 这类必须从别处出去。
 
-## 分流规则
+## 分流规则与 DNS
 
-白名单制。**只有真正被墙的才走香港。**
+第二阶段规则全部内联：8 条私网地址直连，23 条 AI 域名走 TW-AI，
+订阅域名精确匹配 HK，6,986 条固定 GFW 快照走 HK，最后 MATCH/FINAL 直连。
+AI 在 GFW 之前；不依赖远程 provider、GeoSite 或 GeoIP 数据库。
 
-```yaml
-rules:
-  # 1. AI → 台湾（23 条内联，无外部依赖）
-  - DOMAIN-SUFFIX,openai.com,AI
-  - DOMAIN-SUFFIX,claude.ai,AI
-  - ... (完整列表见 scripts/subs.py 的 AI_DOMAINS)
+HK 组保留原 fallback 类型，顺序改为 REALITY IPv4、REALITY IPv6、Hysteria2，移除 DIRECT。
+选择仍取决于客户端检测结果，不保证节点可用；组失败不再静默直连。
+AI 组仍为 select/TW-AI。Shadowrocket 常规 HK 组使用相同节点顺序，conf-safe 仅有 HK-HY2；
+仅 Rule 和组成员改变，不修改节点协议参数或 General，仍需实机验收。
 
-  # 2. 私有 → 直连
-  - RULE-SET,private_domain,DIRECT
-  - RULE-SET,private_ip,DIRECT,no-resolve
+Mihomo DNS 使用 fake-ip、`dns.ipv6: false`。DoH 经 HK，
+`default-nameserver` 与 `proxy-server-nameserver` 用独立字面 IP DNS 解析节点域名，
+避免节点解析依赖尚未建立的代理。顶层 IPv6 与节点定义保持不变。
 
-  # 3. 被墙 → 香港
-  - RULE-SET,gfw_domain,HK
-
-  # 4. 国内 → 直连
-  - RULE-SET,cn_domain,DIRECT
-  - RULE-SET,cn_ip,DIRECT,no-resolve
-
-  # 5. 其余 → 本地网络
-  - MATCH,DIRECT
-```
-
-**规则源（两个客户端共用同一份"被墙"列表，行为一致）：**
-
-| 用途 | URL | 格式 |
-|---|---|---|
-| 被墙域名 | `ACL4SSR/ACL4SSR/master/Clash/ProxyGFWlist.list` | `DOMAIN-SUFFIX,x` |
-| 国内域名 (Mihomo) | `MetaCubeX/meta-rules-dat/…/geosite/cn.mrs` | `.mrs` |
-| 国内域名 (火箭) | `blackmatrix7/…/Shadowrocket/ChinaMax/ChinaMax.list` | `DOMAIN-SUFFIX,x` |
-
-> ⚠️ **不要混用格式。** MetaCubeX 的 `geo/geosite/*.list` 是 v2fly 格式
-> （`+.domain`），**Shadowrocket 不能吃**。
-
-## 代理组
-
-```yaml
-- name: HK
-  type: fallback            # 自动测速切换，用户无需手动选
-  url: http://www.gstatic.com/generate_204
-  interval: 300
-  proxies: [HK-REALITY-V6, HK-REALITY-V4, HK-HY2, DIRECT]
-- name: AI
-  type: select
-  proxies: [TW-AI]
-```
-
-`fallback` 保证：V6 通就用 V6；V6 挂了自动跳 V4；再挂跳 HY2。
+快照由 `routing_policy.py` 校验 SHA-256、字节数和规则数后生成，
+安装路径为 `/usr/local/lib/runcaihub/data/rules/`。
+源码、许可、更新和验收边界见 [离线规则交接](routing-2026-09-19.md)。
 
 ## 辅助服务
 

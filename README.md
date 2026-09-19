@@ -55,16 +55,21 @@
 > **这个 URL 本身就是钥匙**，不要提交进仓库、不要公开发。
 > **两个人的 URL 不能混用**——密钥不同，混用会互相踢线。
 
-## 分流策略（白名单制）
+## 分流策略（离线规则）
 
 ```
-AI 域名    →  台湾（TW-AI）        23 条内联规则
-被墙的     →  香港（REALITY）      ACL4SSR ProxyGFWlist，约 7000 条
-私有/国内  →  直连
-其余一切   →  直连（MATCH,DIRECT）
+私网地址   →  直连                8 条显式规则
+AI 域名    →  台湾（TW-AI）        23 条，优先于 GFW
+订阅域名   →  香港（HK）           精确 DOMAIN 规则
+GFW 快照   →  香港（HK）           6,986 条内联规则
+其余一切   →  直连（MATCH/FINAL,DIRECT）
 ```
 
-比"非中国全走代理"的黑名单制**代理流量小得多**，对防封更有利。
+HK 顺序为 REALITY IPv4 → REALITY IPv6 → Hysteria2，不含 DIRECT，节点故障不会让该组回退直连。
+Mihomo 使用 fake-ip、`dns.ipv6: false`，加密 DNS 经 HK，节点解析有独立的 IP bootstrap DNS。
+配置不含远程 provider、GeoSite 或 GeoIP 规则依赖；首启无需下载规则数据库。
+Shadowrocket 仅调整 Rule 和分组，节点参数及 General 保留，仍待设备实机验收。
+来源、许可与更新方式见 [离线规则交接](docs/routing-2026-09-19.md)。
 
 ## 客户端
 
@@ -84,7 +89,7 @@ AI 域名    →  台湾（TW-AI）        23 条内联规则
 
 本仓库 `.txt` 只提供节点，规则随 `.conf` 提供；须在设备上确认导入、选中并启用了正确配置。
 历史交接记录的菜单操作尚未在当前 Shadowrocket 版本完成实机验收，不能据此断言客户端机制有问题。
-`.yaml` 包含规则，但仍须确认 provider 实际加载与请求命中，见 [五层验证流程](docs/runbook.md#五层验证流程)。
+新版 `.yaml` 内联规则，仍须确认已导入新版内容及请求实际命中，见 [五层验证流程](docs/runbook.md#五层验证流程)。
 
 ### 四种输出文件
 
@@ -126,7 +131,7 @@ AI 域名    →  台湾（TW-AI）        23 条内联规则
 | `scripts/v6src.sh` | 钉死 IPv6 默认出口源地址 |
 
 安装后的唯一维护入口是 `/usr/local/bin/runcaihub-{genkeys,buildconfig,subs,verify-conf,verify-v6,verify-reality}`；
-实现与公共模块在 `/usr/local/lib/runcaihub/`，由仓库 `scripts/install.sh` 安装。
+实现与公共模块在 `/usr/local/lib/runcaihub/`，规则快照及许可在其 `data/rules/`，由仓库 `scripts/install.sh` 安装。
 加固工具依赖 Python 3.9+ 与支持 X25519 DER 的 OpenSSL（1.1.1+/3.x）；安装前实际检查，
 缺依赖即失败且不自动安装。REALITY 私/公钥长度、配对和 short_id 均在发布前验证。
 

@@ -29,8 +29,13 @@ python3 "$SRC/scripts/infra_validation.py" --check-dependencies
 LIB=/usr/local/lib/runcaihub
 BIN=/usr/local/bin
 install -d -m 755 "$DESTDIR$LIB" "$DESTDIR$BIN"
-for file in infra_io.py infra_validation.py genkeys.py genkeys.sh buildconfig.py subs.py verify-conf.py verify-v6.py verify-reality.py; do
+for file in infra_io.py infra_validation.py routing_policy.py genkeys.py genkeys.sh buildconfig.py subs.py verify-conf.py verify-v6.py verify-reality.py; do
   install -m 755 "$SRC/scripts/$file" "$DESTDIR$LIB/$file"
+done
+# Keep the exact pinned snapshot, provenance and upstream license together.
+install -d -m 755 "$DESTDIR$LIB/data/rules"
+for file in gfw.list gfw.metadata.json LICENCE-ACL4SSR; do
+  install -m 644 "$SRC/data/$file" "$DESTDIR$LIB/data/rules/$file"
 done
 install -m 755 "$SRC/scripts/status.sh" "$DESTDIR$BIN/runcaihub-status"
 install -m 755 "$SRC/scripts/traffic.py" "$DESTDIR$BIN/runcaihub-traffic"

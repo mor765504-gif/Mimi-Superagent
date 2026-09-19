@@ -13,6 +13,7 @@ from pathlib import Path
 import shutil
 import sys
 import tempfile
+import routing_policy
 from urllib.parse import quote
 from infra_io import locked, staged_file, exchange_directories, regular_directory, sync_directory
 from infra_validation import credentials, require, token, validate_output, EXTENSIONS
@@ -28,10 +29,11 @@ REALITY_SNI = "www.microsoft.com"
 # /root/.runcaihub-cred.json 的每个用户记录里（sub_tag / v6 字段）。
 # 那是服务器本地文件，不进 git；否则订阅 URL（=钥匙）会进仓库。
 
-GFW_LIST = ("https://raw.githubusercontent.com/ACL4SSR/ACL4SSR/master/Clash/"
-            "ProxyGFWlist.list")
-CN_LIST = ("https://raw.githubusercontent.com/blackmatrix7/ios_rule_script/master/"
-           "rule/Shadowrocket/ChinaMax/ChinaMax.list")
+# Source layout: scripts/ beside data/. Installed layout: all modules and
+# data/rules/ under the same fixed library directory. Never fetch at runtime.
+POLICY_DIR = Path(routing_policy.__file__).resolve().parent
+GFW_SNAPSHOT = (routing_policy.GFW_PATH if POLICY_DIR.name == 'scripts'
+                else POLICY_DIR / 'data' / 'rules' / 'gfw.list')
 
 AI_DOMAINS = [
     "openai.com", "chatgpt.com", "oaistatic.com", "oaiusercontent.com", "sora.com",
@@ -48,43 +50,26 @@ def b64(s):
     return base64.b64encode(s.encode()).decode()
 
 
-def yaml_document(u, r, tw_pw):
+def yaml_document(u, r, tw_pw, rules):
     def reality(name, server):
         return {'name': name, 'type': 'vless', 'server': server, 'port': 8445,
                 'uuid': u['uuid'], 'network': 'tcp', 'tls': True, 'udp': True,
                 'flow': 'xtls-rprx-vision', 'servername': REALITY_SNI,
                 'client-fingerprint': 'chrome',
                 'reality-opts': {'public-key': r['public_key'], 'short-id': r['short_id']}}
-    providers = {}
-    for name, kind, dataset, address in (
-            ('private_domain', 'domain', 'geosite', 'private'),
-            ('private_ip', 'ipcidr', 'geoip', 'private'),
-            ('cn_domain', 'domain', 'geosite', 'cn'),
-            ('cn_ip', 'ipcidr', 'geoip', 'cn')):
-        providers[name] = {'type': 'http', 'behavior': kind, 'format': 'mrs',
-            'url': f'https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/geo/{dataset}/{address}.mrs',
-            'path': f'./rules/{name}.mrs', 'interval': 86400}
-    providers['gfw_domain'] = {'type': 'http', 'behavior': 'classical', 'format': 'text',
-                             'url': GFW_LIST, 'path': './rules/gfw_domain.list', 'interval': 86400}
     return {
         'mixed-port': 7890, 'mode': 'rule', 'log-level': 'info', 'ipv6': True,
-        'dns': {'enable': True, 'ipv6': True, 'enhanced-mode': 'fake-ip',
-                'nameserver': ['https://1.1.1.1/dns-query', 'https://8.8.8.8/dns-query'],
-                'nameserver-policy': {'geosite:cn': ['223.5.5.5', '114.114.114.114']}},
+        'dns': dict(routing_policy.mihomo_dns(), **{'enhanced-mode': 'fake-ip', 'ipv6': False}),
         'proxies': [reality('HK-REALITY-V6', u['v6']), reality('HK-REALITY-V4', IP),
                     {'name': 'HK-HY2', 'type': 'hysteria2', 'server': DOMAIN, 'port': 443,
                      'password': u['hy2_password'], 'sni': DOMAIN, 'skip-cert-verify': False},
                     {'name': 'TW-AI', 'type': 'ss', 'server': IP, 'port': 8444,
                      'cipher': '2022-blake3-aes-256-gcm', 'password': tw_pw, 'udp': False}],
         'proxy-groups': [{'name': 'HK', 'type': 'fallback',
-                          'url': 'http://www.gstatic.com/generate_204', 'interval': 300,
-                          'proxies': ['HK-REALITY-V6', 'HK-REALITY-V4', 'HK-HY2', 'DIRECT']},
+                          'url': 'https://www.gstatic.com/generate_204', 'interval': 300,
+                          'proxies': ['HK-REALITY-V4', 'HK-REALITY-V6', 'HK-HY2']},
                          {'name': 'AI', 'type': 'select', 'proxies': ['TW-AI']}],
-        'rules': [f'DOMAIN-SUFFIX,{d},AI' for d in AI_DOMAINS] + [
-            'RULE-SET,private_domain,DIRECT', 'RULE-SET,private_ip,DIRECT,no-resolve',
-            'RULE-SET,gfw_domain,HK', 'RULE-SET,cn_domain,DIRECT',
-            'RULE-SET,cn_ip,DIRECT,no-resolve', 'MATCH,DIRECT'],
-        'rule-providers': providers,
+        'rules': rules,
     }
 
 
@@ -102,18 +87,22 @@ def render(cred, cfg):
     require(len(relay) == 1 and relay[0].get('type') == 'shadowsocks', 'unsupported TW-AI inbound')
     tw_pw = relay[0]['password']
     require(token(tw_pw), 'invalid TW-AI password')
+    # Load and verify once before any user is rendered or published.
+    gfw = routing_policy.load_gfw_snapshot(GFW_SNAPSHOT)
+    mihomo_rules = routing_policy.build_mihomo_rules(gfw, AI_DOMAINS, subscription_host=DOMAIN)
+    shadowrocket_rules = '\n'.join(routing_policy.build_shadowrocket_rules(
+        gfw, AI_DOMAINS, subscription_host=DOMAIN))
     outputs = {}
     for u in users:
         tag = u['sub_tag']
         v6 = u['v6']
-        yaml = json.dumps(yaml_document(u, r, tw_pw), indent=2) + '\n'
+        yaml = json.dumps(yaml_document(u, r, tw_pw, mihomo_rules), indent=2) + '\n'
         uri_list = '\n'.join([
             uri(v6, 'HK-REALITY-V6', u['uuid'], r),
             uri(IP, 'HK-REALITY-V4', u['uuid'], r),
             f"hysteria2://{quote(u['hy2_password'], safe='')}@{DOMAIN}:443/?sni={DOMAIN}#HK-HY2",
             f"ss://{b64('2022-blake3-aes-256-gcm:' + tw_pw)}@{IP}:8444#TW-AI",
         ])
-        ai_conf = "\n".join(f"DOMAIN-SUFFIX,{d},AI" for d in AI_DOMAINS)
         head = f"""#!name=RuncaiHub {u['name']}
 #!desc=AI via Taiwan; blocked sites via Hong Kong; everything else direct.
 
@@ -142,24 +131,14 @@ HK = select, {hk_members}
 AI = select, TW-AI
 
 [Rule]
-{ai_conf}
-IP-CIDR,127.0.0.0/8,DIRECT,no-resolve
-IP-CIDR,10.0.0.0/8,DIRECT,no-resolve
-IP-CIDR,100.64.0.0/10,DIRECT,no-resolve
-IP-CIDR,169.254.0.0/16,DIRECT,no-resolve
-IP-CIDR,172.16.0.0/12,DIRECT,no-resolve
-IP-CIDR,192.168.0.0/16,DIRECT,no-resolve
-RULE-SET,{GFW_LIST},HK
-RULE-SET,{CN_LIST},DIRECT
-GEOIP,CN,DIRECT
-FINAL,DIRECT
+{shadowrocket_rules}
 """
         # 常规版：HK 走 REALITY（语法未实测）
         conf = (head + reality_v6 + reality_v4 + hy2 + twai
-                + tail("HK-REALITY-V6, HK-REALITY-V4, HK-HY2, DIRECT"))
+                + tail("HK-REALITY-V4, HK-REALITY-V6, HK-HY2"))
         # 保险版：去掉 REALITY 行，HK 只走 Hysteria2（语法取自原可用配置）
         #         组的成员必须与 [Proxy] 里实际定义的节点一致，否则火箭会拒绝整个配置
-        conf_safe = head + hy2 + twai + tail("HK-HY2, DIRECT")
+        conf_safe = head + hy2 + twai + tail("HK-HY2")
 
         for ext, body in (('yaml', yaml), ('txt', b64(uri_list)),
                           ('conf', conf), ('conf-safe', conf_safe)):

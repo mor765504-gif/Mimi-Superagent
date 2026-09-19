@@ -1,46 +1,98 @@
-"""Freeze the explicitly tested baseline's policy; never use real credentials.
+"""Stage-two routing expectations; preserve non-routing fields from stage one.
 
-Ruby/Psych is optional for the one YAML semantic comparison; all other tests
-need Python and an OpenSSL with X25519 DER support. A missing parser is reported as a skipped check.
+Full historical semantic equality belonged to 9ca7191. This suite now freezes
+only unaffected fields and asserts the explicitly requested offline policy.
 """
+import importlib.util
 import json
-import shutil
+from pathlib import Path
 import subprocess
 import sys
 from test_maintenance import OfflineCase, ROOT, dummy_cred, dummy_config
 from test_safety import module
 
-BASELINE = '90f359c86d5d24aa287a88447c8795cf3c5b4dc8'
+sys.path.insert(0, str(ROOT / 'scripts'))
+
+BASELINE = '9ca71915a16cfc9ba760c694c5d508919af4277f'
+
+
+def sections(text):
+    result = {}
+    name = None
+    for line in text.splitlines():
+        if line.startswith('[') and line.endswith(']'):
+            name = line[1:-1]
+            result[name] = []
+        elif name:
+            result[name].append(line)
+    return {key: '\n'.join(value).strip() for key, value in result.items()}
 
 
 class PolicyTests(OfflineCase):
     def original_outputs(self):
         source = subprocess.check_output(['git', 'show', BASELINE + ':scripts/subs.py'], cwd=ROOT, text=True)
-        for old, new in (('/root/.runcaihub-cred.json', str(self.cred)),
-                         ('/etc/sing-box/config.json', str(self.cfg)),
-                         ('/srv/runcaihub-subscriptions', str(self.subs))):
-            source = source.replace(old, new)
-        source = source.replace('pwd.getpwnam("caddy")', 'pwd.getpwuid(os.getuid())')
-        script = self.base / 'baseline-subs.py'
+        script = self.base / 'stage-one-subs.py'
         script.write_text(source)
-        subprocess.run([sys.executable, str(script)], env=self.env, capture_output=True, check=True)
-        return {p.name: p.read_text() for p in self.subs.iterdir()}
+        spec = importlib.util.spec_from_file_location('stage_one_subs', script)
+        baseline = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(baseline)
+        return baseline.render(dummy_cred(), dummy_config())
 
-    def test_shadowrocket_and_uri_output_unchanged(self):
+    def test_shadowrocket_nonrouting_sections_and_uris_unchanged(self):
+        old = self.original_outputs()
+        new = module('subs').render(dummy_cred(), dummy_config())
+        for name in new:
+            if name.endswith('.txt'):
+                self.assertEqual(new[name], old[name])
+            elif name.endswith(('.conf', '.conf-safe')):
+                old_parts, new_parts = sections(old[name]), sections(new[name])
+                for key in ('General', 'Proxy'):
+                    self.assertEqual(new_parts[key], old_parts[key], name + ':' + key)
+                self.assertNotIn('DIRECT', new_parts['Proxy Group'])
+                if name.endswith('.conf'):
+                    self.assertIn('HK = select, HK-REALITY-V4, HK-REALITY-V6, HK-HY2', new_parts['Proxy Group'])
+                else:
+                    self.assertIn('HK = select, HK-HY2', new_parts['Proxy Group'])
+
+    def test_yaml_nonrouting_fields_preserved_and_offline_dns_installed(self):
         old = self.original_outputs()
         new = module('subs').render(dummy_cred(), dummy_config())
         for name in new:
             if not name.endswith('.yaml'):
-                self.assertEqual(new[name], old[name], name)
+                continue
+            previous, current = json.loads(old[name]), json.loads(new[name])
+            for key in ('mixed-port', 'mode', 'log-level', 'ipv6', 'proxies'):
+                self.assertEqual(current[key], previous[key], key)
+            self.assertEqual(current['proxy-groups'][0]['proxies'],
+                             ['HK-REALITY-V4', 'HK-REALITY-V6', 'HK-HY2'])
+            self.assertEqual(current['proxy-groups'][0]['url'], 'https://www.gstatic.com/generate_204')
+            for key in ('name', 'type', 'interval'):
+                self.assertEqual(current['proxy-groups'][0][key], previous['proxy-groups'][0][key])
+            self.assertEqual(current['proxy-groups'][1], previous['proxy-groups'][1])
+            self.assertEqual(current['dns'], {
+                'enable': True, 'enhanced-mode': 'fake-ip', 'ipv6': False,
+                'nameserver': ['https://1.1.1.1/dns-query#HK', 'https://8.8.8.8/dns-query#HK'],
+                'default-nameserver': ['223.5.5.5', '119.29.29.29'],
+                'proxy-server-nameserver': ['223.5.5.5', '119.29.29.29'],
+            })
+            for unwanted in ('rule-providers', 'proxy-providers'):
+                self.assertNotIn(unwanted, current)
 
-    def test_yaml_policy_semantically_unchanged(self):
-        ruby = shutil.which('ruby')
-        if not ruby:
-            self.skipTest('Ruby/Psych absent; native YAML semantic check pending')
-        old = self.original_outputs()
-        new = module('subs').render(dummy_cred(), dummy_config())
-        for name in new:
-            if name.endswith('.yaml'):
-                parsed = subprocess.run([ruby, '-rjson', '-ryaml', '-e', 'puts JSON.generate(YAML.safe_load(STDIN.read))'],
-                                        input=old[name], text=True, capture_output=True, check=True)
-                self.assertEqual(json.loads(new[name]), json.loads(parsed.stdout), name)
+    def test_both_clients_have_complete_local_rules_in_order(self):
+        subs = module('subs')
+        outputs = subs.render(dummy_cred(), dummy_config())
+        for name, text in outputs.items():
+            if name.endswith('.txt'):
+                continue
+            rules = (json.loads(text)['rules'] if name.endswith('.yaml')
+                     else sections(text)['Rule'].splitlines())
+            self.assertEqual(len(rules), 7019)
+            self.assertTrue(all('DIRECT,no-resolve' in rule for rule in rules[:8]))
+            ai = ['DOMAIN-SUFFIX,' + domain + ',AI' for domain in subs.AI_DOMAINS]
+            self.assertEqual(rules[8:31], ai)
+            self.assertEqual(rules[31], 'DOMAIN,23-27-96-243.sslip.io,HK')
+            self.assertEqual(len(rules[32:-1]), 6986)
+            self.assertEqual(rules[-1], ('MATCH' if name.endswith('.yaml') else 'FINAL') + ',DIRECT')
+            self.assertTrue(all(not rule.startswith(('RULE-SET,', 'GEOIP,', 'GEOSITE,')) for rule in rules))
+            from infra_validation import rule_target
+            self.assertTrue(all(rule_target(rule) == 'HK' for rule in rules[32:-1]))
