@@ -1,0 +1,114 @@
+# RuncaiHub 落地机基础设施
+
+香港 VPS 上的**翻墙落地机 + AssistHub 生产服务**的配置、脚本与运维手册。
+
+服务对象：3 人共享（私家小规模，非商业机场）。
+
+> **本仓库不含任何密钥。** 所有凭据只存在于服务器本地的
+> `/root/.runcaihub-cred.json`。详见 [密钥管理](#密钥管理)。
+
+---
+
+## 快速参考
+
+| 项目 | 值 |
+|---|---|
+| 服务器 | `23.27.96.243`（Evoxt 香港，AS149440） |
+| 主机名 | `rundong-cai-xuez-01.evoxt.com` |
+| 系统 | Ubuntu 24.04 |
+| 域名 | `23-27-96-243.sslip.io`（sslip.io 自动把 IP 编码成域名） |
+| IPv4 | `23.27.96.243` |
+| IPv6 | `2400:8d60:6::/48`（整段路由到本机） |
+| SSH | `ssh root@23.27.96.243`（密钥认证） |
+
+## 端口与暴露面
+
+**只跑两种代理协议。**
+
+| 端口 | 服务 | 用途 |
+|---|---|---|
+| `443/tcp` | Caddy | AssistHub HTTPS + Let's Encrypt + 订阅文件 |
+| `80/tcp` | Caddy | ACME HTTP-01 挑战 |
+| **`8445/tcp`** | **sing-box / REALITY** | **主协议**（TCP，伪装 `www.microsoft.com`） |
+| `443/udp` | sing-box / Hysteria2 | 备用（QUIC，带 masquerade） |
+| `8444/tcp` | sing-box / SS2022 | TW-AI：AI 流量经台湾出口 |
+| `22`, `2222` | sshd | 管理 |
+
+## 三个用户与独立入口
+
+每人一个**独立的 IPv6 入口地址**——同一个 IPv4 上不再出现"多个客户端连同一目标"的形状，
+而且被封一个只影响一个人。
+
+| 用户 | IPv6 入口 | 订阅 ID（文件名） |
+|---|---|---|
+| u1 | `2400:8d60:6::a1` | `bb608ee0f4867225d5c90ef41330107f44bc4cea` |
+| u2 | `2400:8d60:6::b2` | `0557f37262fd8b8c3a0d0940e16c56a24a6cc6e0` |
+| u3 | `2400:8d60:6::c3` | `83d1b7ddb3852206cba034b48fbf7757f4887b8a` |
+
+> 订阅 URL = `https://23-27-96-243.sslip.io/<订阅ID>.{yaml,txt,conf}`
+> **这个 URL 本身就是钥匙**，不要提交进仓库、不要公开发。
+
+## 分流策略（白名单制）
+
+```
+AI 域名    →  台湾（TW-AI）        23 条内联规则
+被墙的     →  香港（REALITY）      ACL4SSR ProxyGFWlist，约 7000 条
+私有/国内  →  直连
+其余一切   →  直连（MATCH,DIRECT）
+```
+
+比"非中国全走代理"的黑名单制**代理流量小得多**，对防封更有利。
+
+## 客户端
+
+| 客户端 | 导入什么 | 要不要手动选 |
+|---|---|---|
+| Clash Verge Rev | `.yaml`（订阅） | 不用，`fallback` 组自动切换 |
+| Shadowrocket | `.conf`（**配置**，不是订阅） | 不用；V6 不通时手动切 `HK-REALITY-V4` |
+
+`.txt` 只是 `.conf` 导入失败时的备胎（纯节点，无规则）。
+
+---
+
+## 文档
+
+- [docs/architecture.md](docs/architecture.md) — 完整架构、数据流、组件职责
+- [docs/decisions.md](docs/decisions.md) — **为什么这么做**（含被否掉的方案）
+- [docs/runbook.md](docs/runbook.md) — 日常运维、排错、被封了怎么办
+
+## 脚本
+
+全部**幂等、只读优先**，且不包含密钥（从 `/root/.runcaihub-cred.json` 读）。
+
+| 脚本 | 作用 |
+|---|---|
+| `scripts/genkeys.sh` | 生成全部凭据 → `/root/.runcaihub-cred.json`（600 权限，不打印） |
+| `scripts/buildconfig.py` | 从凭据生成 `/etc/sing-box/config.json` |
+| `scripts/subs.py` | 生成三套用户订阅（Clash / 火箭 / URI 列表） |
+| `scripts/status.sh` | 一键巡检（服务 / 端口 / 伪装 / 证书 / 流量 / 例外日志） |
+| `scripts/traffic.py` | 每用户流量统计守护进程（按客户端 IP 归属） |
+| `scripts/addv6.sh` | 添加 IPv6 入口地址（netplan 持久化 + 立即生效） |
+| `scripts/v6src.sh` | 钉死 IPv6 默认出口源地址 |
+
+## 密钥管理
+
+**所有凭据只在服务器本地：**
+
+```
+/root/.runcaihub-cred.json          全部凭据总表（600 权限）
+/etc/sing-box/config.json           REALITY 私钥 + 各用户凭据
+/srv/runcaihub-subscriptions/*      面向用户的订阅文件
+/etc/wireguard/                     （已停用，待清理）
+```
+
+**这个仓库里一根密钥都不许有。** `.gitignore` 已挡住常见密钥文件后缀。
+提交前请自查：`git diff --cached | grep -iE "private_key|password|uuid|public_key"`
+
+## 在服务器上维护
+
+仓库在服务器上有克隆，**日常维护不必依赖你的电脑**：
+
+```bash
+ssh root@23.27.96.243
+cd /opt/runcaihub-infra && git pull
+```

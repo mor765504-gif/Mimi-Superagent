@@ -1,0 +1,22 @@
+{
+	servers {
+		protocols h1 h2
+	}
+}
+23-27-96-243.sslip.io {
+	header Cache-Control "no-store"
+
+	handle /assisthub/* {
+		uri strip_prefix /assisthub
+		reverse_proxy 127.0.0.1:8787
+	}
+
+	handle {
+		root * /srv/runcaihub-subscriptions
+		file_server
+	}
+}
+
+http://2400-8d60-6--7174-98aa.sslip.io {
+	respond "RuncaiHub IPv6 test OK | your address: {http.request.remote.host}" 200
+}

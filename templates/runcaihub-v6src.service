@@ -1,0 +1,12 @@
+[Unit]
+Description=Pin IPv6 default route source address
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/sbin/ip -6 route replace default via 2400:8d60:6::1 dev eth0 src 2400:8d60:6::7174:98aa
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target
