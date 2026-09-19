@@ -1,35 +1,54 @@
 #!/bin/bash
-# 把仓库里的脚本与单元文件安装到系统位置。
-#
-#   cd /opt/runcaihub-infra && git pull && sudo scripts/install.sh
-#
-# 只覆盖脚本和 systemd 单元；不碰任何配置或密钥。
+# Install versioned repository scripts only; never run generators or restart services.
 set -euo pipefail
-
 SRC="$(cd "$(dirname "$0")/.." && pwd)"
-[ "$(id -u)" -eq 0 ] || { echo "需要 root"; exit 1; }
-
-echo "从 $SRC 安装"
-
-install -m 755 "$SRC/scripts/status.sh"  /usr/local/bin/runcaihub-status
-install -m 755 "$SRC/scripts/traffic.py" /usr/local/bin/runcaihub-traffic
-echo "  ✓ /usr/local/bin/runcaihub-status"
-echo "  ✓ /usr/local/bin/runcaihub-traffic"
-
-for u in runcaihub-traffic.service runcaihub-v6src.service; do
-  if [ -f "/etc/systemd/system/$u" ]; then
-    install -m 644 "$SRC/templates/$u" "/etc/systemd/system/$u"
-    echo "  ✓ /etc/systemd/system/$u"
-  else
-    echo "  - $u 未安装（跳过；需要时手动 install）"
+DESTDIR=""
+if [ "$#" -gt 0 ]; then
+  [ "$#" -eq 2 ] && [ "$1" = "--destdir" ] && [[ "$2" = /* ]] && [ "$2" != / ] || {
+    echo "usage: install.sh [--destdir /absolute/staging-directory]" >&2; exit 2;
+  }
+  # Resolve //, .. and symlinks before any install/mkdir/redirection.
+  DESTDIR="$(python3 - "$2" <<'PY_PATH'
+from pathlib import Path
+import sys
+try:
+    destination = Path(sys.argv[1]).resolve()
+    if destination == Path('/'):
+        raise ValueError('root destination')
+except (OSError, RuntimeError, ValueError):
+    print('ERROR: --destdir must resolve to a non-root staging directory', file=sys.stderr)
+    sys.exit(2)
+print(destination)
+PY_PATH
+)" || exit 2
+else
+  [ "$(id -u)" -eq 0 ] || { echo "需要 root" >&2; exit 1; }
+fi
+# Fail before any write if the real crypto backend cannot derive X25519.
+python3 "$SRC/scripts/infra_validation.py" --check-dependencies
+LIB=/usr/local/lib/runcaihub
+BIN=/usr/local/bin
+install -d -m 755 "$DESTDIR$LIB" "$DESTDIR$BIN"
+for file in infra_io.py infra_validation.py genkeys.py genkeys.sh buildconfig.py subs.py verify-conf.py verify-v6.py verify-reality.py; do
+  install -m 755 "$SRC/scripts/$file" "$DESTDIR$LIB/$file"
+done
+install -m 755 "$SRC/scripts/status.sh" "$DESTDIR$BIN/runcaihub-status"
+install -m 755 "$SRC/scripts/traffic.py" "$DESTDIR$BIN/runcaihub-traffic"
+for name in genkeys buildconfig subs verify-conf verify-v6 verify-reality; do
+  wrapper="$DESTDIR$BIN/runcaihub-$name"
+  printf '#!/bin/sh\nexec python3 "%s/%s.py" "$@"\n' "$LIB" "$name" > "$wrapper"
+  chmod 755 "$wrapper"
+done
+for unit in runcaihub-traffic.service runcaihub-v6src.service; do
+  if [ -f "$DESTDIR/etc/systemd/system/$unit" ]; then
+    install -m 644 "$SRC/templates/$unit" "$DESTDIR/etc/systemd/system/$unit"
   fi
 done
-
-systemctl daemon-reload
-echo
-echo "完成。跑 /usr/local/bin/runcaihub-status 验证。"
-echo
-echo "注意：sing-box 的配置（/etc/sing-box/config.json）和 Caddyfile"
-echo "不在本脚本范围内——它们含密钥/服务定义，改动请用："
-echo "  scripts/buildconfig.py  重新生成 sing-box 配置"
-echo "  手动编辑 /etc/caddy/Caddyfile 后 systemctl reload caddy"
+if [ -z "$DESTDIR" ]; then
+  systemctl daemon-reload
+fi
+echo "Installed repository scripts: /usr/local/bin/runcaihub-* -> $LIB"
+echo "No generators, network probes or service restarts were executed."
+echo "Use runcaihub-buildconfig only to refresh credentials in a reviewed existing config."
+echo "Use runcaihub-subs to validate all formats and atomically exchange the subscription directory."
+echo "Stop using legacy /root script copies; no legacy files were removed."

@@ -2,7 +2,7 @@
 
 香港 VPS 上的**翻墙落地机 + AssistHub 生产服务**的配置、脚本与运维手册。
 
-服务对象：3 人共享（私家小规模，非商业机场）。
+服务对象：2 人共享（私家小规模，非商业机场）。
 
 > **本仓库不含任何密钥。** 所有凭据只存在于服务器本地的
 > `/root/.runcaihub-cred.json`。详见 [密钥管理](#密钥管理)。
@@ -71,7 +71,7 @@ AI 域名    →  台湾（TW-AI）        23 条内联规则
 | 客户端 | 导入什么 | 要不要手动选 |
 |---|---|---|
 | Clash Verge Rev | `.yaml`（**订阅**入口） | 不用，`fallback` 组自动切换 |
-| Shadowrocket | `.conf`（**配置**入口，不是订阅！） | 不用；V6 不通时手动切 `HK-REALITY-V4` |
+| Shadowrocket | `.conf`（包含规则的配置） | 核对当前配置与实际选中节点；待实机验收 |
 
 ### ⚠️ Shadowrocket 的坑：订阅 ≠ 配置
 
@@ -82,10 +82,9 @@ AI 域名    →  台湾（TW-AI）        23 条内联规则
 | 内容 | **只有节点** | 节点 + 分组 + **规则** |
 | 来源 | `.txt`（URI 列表） | `.conf` |
 
-**订阅一个 URL 永远不会带来规则**——这是 Shadowrocket 的设计，不是配置能绕过的。
-Clash 没这个问题，因为它的订阅体本身就是完整 YAML。
-
-所以火箭必须走：`首页「+」→ 类型选「配置 / Config」→ 粘 URL → 设置 → 全局路由 → 「配置」`。
+本仓库 `.txt` 只提供节点，规则随 `.conf` 提供；须在设备上确认导入、选中并启用了正确配置。
+历史交接记录的菜单操作尚未在当前 Shadowrocket 版本完成实机验收，不能据此断言客户端机制有问题。
+`.yaml` 包含规则，但仍须确认 provider 实际加载与请求命中，见 [五层验证流程](docs/runbook.md#五层验证流程)。
 
 ### 四种输出文件
 
@@ -93,11 +92,11 @@ Clash 没这个问题，因为它的订阅体本身就是完整 YAML。
 |---|---|
 | `.yaml` | Clash Verge / Mihomo |
 | `.conf` | Shadowrocket 配置（含 REALITY 节点） |
-| **`.conf-safe`** | Shadowrocket 配置（**去掉 REALITY**，HK 只走 Hysteria2）——REALITY 在 `.conf` 里的语法未经实测，此版本只用**确定可用**的语法 |
+| **`.conf-safe`** | Shadowrocket 配置（**去掉 REALITY**，HK 只走 Hysteria2）——用于受控对比；两种变体均待 Shadowrocket 实机验收，不保证可用 |
 | `.txt` | 纯节点 URI 列表（无规则），只作应急 |
 
-> `scripts/verify-conf.py` 会检查 `[Proxy Group]` 引用的节点是否都在 `[Proxy]` 里定义。
-> 组引用了不存在的节点会让 Shadowrocket **拒绝整个配置**——这个坑踩过一次。
+> `/usr/local/bin/runcaihub-verify-conf` 检查必要 section 非空、分组引用和 Rule 目标；缺文件或缺订阅标识返回失败。
+> 历史交接曾将导入失败关联到未定义节点引用；结构修复不等于客户端导入或分流验收。
 
 ---
 
@@ -105,24 +104,34 @@ Clash 没这个问题，因为它的订阅体本身就是完整 YAML。
 
 - [docs/architecture.md](docs/architecture.md) — 完整架构、数据流、组件职责
 - [docs/decisions.md](docs/decisions.md) — **为什么这么做**（含被否掉的方案）
-- [docs/runbook.md](docs/runbook.md) — 日常运维、排错、被封了怎么办
+- [docs/runbook.md](docs/runbook.md) — 日常运维、五层排错与证据边界
 
 ## 脚本
 
-全部**幂等、只读优先**，且不包含密钥（从 `/root/.runcaihub-cred.json` 读）。
+巡检与校验脚本只读；生成器会写本地生产文件，必须先审查并备份。
+仓库不保存密钥，运行时从 `/root/.runcaihub-cred.json` 读取。
+`genkeys` 仅用于新机器初始化：必须显式指定用户和 IPv6，已有凭据一律拒绝覆盖。
 
 | 脚本 | 作用 |
 |---|---|
 | `scripts/install.sh` | 把脚本与 systemd 单元安装到系统位置（`git pull` 后跑它即生效） |
-| `scripts/genkeys.sh` | 生成全部凭据 → `/root/.runcaihub-cred.json`（600 权限，不打印） |
-| `scripts/buildconfig.py` | 从凭据生成 `/etc/sing-box/config.json` |
+| `scripts/genkeys.sh` | 仅新建凭据（拒绝覆盖，显式 `--user NAME=IPv6`）→ `/root/.runcaihub-cred.json`（600 权限，不打印） |
+| `scripts/buildconfig.py` | 在现有支持的配置中刷新用户凭据；保留 DNS / experimental / 9090 / 路由，校验临时文件后原子替换 |
 | `scripts/subs.py` | 生成每用户订阅（`.yaml` / `.conf` / `.conf-safe` / `.txt`）。**订阅 ID 和 IPv6 入口地址从凭据表的 `sub_tag` / `v6` 字段读**（服务器本地，不进 git），增删用户即自动生效 |
 | `scripts/status.sh` | 一键巡检（服务 / 端口 / 伪装 / 证书 / 流量 / 例外日志） |
-| `scripts/verify-conf.py` | 校验 `.conf` 里 `[Proxy Group]` 引用的节点都已定义（防呆） |
+| `scripts/verify-conf.py` | 检查必要 section、分组引用（含循环）与 Rule 目标，缺文件/空文件失败 |
 | `scripts/verify-v6.py` | 逐个验证每个用户的 IPv6 入口能认证 |
 | `scripts/traffic.py` | 每用户流量统计守护进程（按客户端 IP 归属） |
 | `scripts/addv6.sh` | 添加 IPv6 入口地址（netplan 持久化 + 立即生效） |
 | `scripts/v6src.sh` | 钉死 IPv6 默认出口源地址 |
+
+安装后的唯一维护入口是 `/usr/local/bin/runcaihub-{genkeys,buildconfig,subs,verify-conf,verify-v6,verify-reality}`；
+实现与公共模块在 `/usr/local/lib/runcaihub/`，由仓库 `scripts/install.sh` 安装。
+加固工具依赖 Python 3.9+ 与支持 X25519 DER 的 OpenSSL（1.1.1+/3.x）；安装前实际检查，
+缺依赖即失败且不自动安装。REALITY 私/公钥长度、配对和 short_id 均在发布前验证。
+
+停止使用 `/root` 下的历史脚本副本。安装不执行生成器，不重启服务，不改配置和凭据。
+发布流程、原子性边界和本地测试见 [runbook](docs/runbook.md#安全生成与发布)。
 
 ## 密钥管理
 

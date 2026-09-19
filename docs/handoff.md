@@ -23,7 +23,7 @@
 
 ---
 
-## 二、当前状态（均已实测验证）
+## 二、历史交接状态（需按层复核）
 
 ### 服务与端口
 
@@ -36,7 +36,7 @@
 | `8444/tcp` | sing-box / SS2022 | `TW-AI`：AI 流量经台湾出口 |
 | `22`, `2222` | sshd | 管理 |
 
-**已验证**：WireGuard 已彻底停用（`disabled` + `inactive`）；SS2022 的 8443 端口已下线；
+**原交接记录报告**（不代表本阶段重新验收）：WireGuard 已彻底停用（`disabled` + `inactive`）；SS2022 的 8443 端口已下线；
 三名→两名用户的 REALITY 凭据逐个认证通过；REALITY 对无密钥探测者返回**微软真实有效证书**；
 sing-box 自启动以来真实异常 **0 行**。
 
@@ -80,24 +80,24 @@ AI 域名    →  台湾（TW-AI）        23 条内联规则，无外部依赖
 
 ### 问题：Shadowrocket（iOS）上规则分流不生效，导致 ChatGPT 打不开
 
-**症状**（由用户实测确认）：
+**历史症状**（原交接记录中的用户实测；当前设备状态需复核）：
 
 - 全局路由切「**代理**」+ 手选 `TW-AI` 节点 → **ChatGPT 能用**
 - 全局路由切「**配置**」→ **ChatGPT 打不开**（被墙网站也不行）
 
-**已经排除的**：
+**已有历史证据及边界**：
 
-1. **服务端台湾链路是好的**。在服务器上实测：经 `:8444` 出网，出口 IP
-   `156.0.93.168`（Taipei / TW），Cloudflare 看到 `loc=TW`。
-2. **规则内容是对的**。生成出来的 `.conf` 里 `[Rule]` 第一行就是
-   `DOMAIN-SUFFIX,openai.com,AI`，`AI` 组指向 `TW-AI`。
-3. **`[Proxy Group]` 引用一致性已校验**（`scripts/verify-conf.py`，两个变体都无问题）。
+1. 原记录在服务器经 `:8444` 测得台湾出口（`156.0.93.168`、`loc=TW`）；
+   只证明当时该探针路径，不证明手机配置模式的完整链路。
+2. 生成的 `.conf` 含 `DOMAIN-SUFFIX,openai.com,AI` 且 AI 组指向 TW-AI；
+   只证明静态内容，不证明导入、规则资源加载或实际命中。
+3. 原记录报告两个变体的组引用校验通过；不等于 Shadowrocket 实机接受或分流验收。
 
 **已经修掉的一个真 bug**：
 
 `conf-safe` 变体的 `[Proxy Group]` 引用了它自己**没有定义**的节点
-（`HK-REALITY-V6` / `HK-REALITY-V4`）。Shadowrocket 遇到组引用不存在的节点，
-**会拒绝整个配置**——表现为"导入后规则完全不生效"。现已修正，
+（`HK-REALITY-V6` / `HK-REALITY-V4`）。原交接将导入/规则失效关联到这处悬空引用。代码中的引用已修正，
+但仍需实机确认导入与规则行为，
 并加了 `scripts/verify-conf.py` 作为防呆。
 
 **尚未确认的关键事实（请先问用户）**：
@@ -115,9 +115,9 @@ AI 域名    →  台湾（TW-AI）        23 条内联规则，无外部依赖
 | 内容 | **只有节点** | 节点 + 分组 + **规则** |
 | 来源 | `.txt`（URI 列表） | `.conf` |
 
-**订阅一个 URL 永远不会带来规则**——这是 Shadowrocket 的设计，配置怎么写都绕不过。
-Clash 没这个问题，因为它订阅体本身就是完整 YAML。
-所以火箭必须走 `首页「+」→ 类型选「配置」→ 粘 URL → 设置 → 全局路由 →「配置」`。
+本仓库 `.txt` 只含节点，`.conf` 才包含规则。确认当前设备导入并选用了含规则的配置，
+菜单位置以当前客户端版本为准；历史操作说明未经当前版本实机验收。
+`.yaml` 含规则也不证明远程 provider 已加载。
 
 **正确的分流验证探针**：
 
@@ -127,20 +127,22 @@ https://chatgpt.com/cdn-cgi/trace
 
 | 结果 | 含义 |
 |---|---|
-| `loc=TW` | AI 走台湾，分流正确 |
-| `loc=HK` | 走了香港 → OpenAI 封香港 IP，GPT 必然打不开 |
-| `loc=CN` / 打不开 | 直连了，规则没生效 |
+| `loc=TW` | 该请求出口被识别为台湾；仍需关联命中规则、节点及实际应用请求 |
+| `loc=HK` | 该请求出口与预期台湾不同；原因须结合连接日志定位 |
+| `loc=CN` / 打不开 | 前者仅提供该请求出口信息；后者无出口证据，不能直接认定直连或规则失效 |
 
 > ⚠️ **不要用 `www.cloudflare.com` 做探针**。它在白名单里属于「直连」，
 > 显示 `loc=CN` 是**正确行为**，说明不了任何问题。（交接前的助手在这里绕过一次弯路。）
 
-**如果排查后确认问题在 Shadowrocket 的「配置」机制本身**，建议方案：
-让手机改用 **Clash 系客户端**（如 Stash，iOS，付费），直接吃 `.yaml`——
-与电脑端行为完全一致，绕开"订阅 vs 配置"这整类问题。
+继续按 [五层验证流程](runbook.md#五层验证流程) 检查下载、导入、规则资源、命中和实际链路。
+配置模式失败不足以认定客户端机制问题；更换客户端、IP 或协议不作为自动排错步骤。
 
 ---
 
 ## 四、关键决策与理由（**请勿推翻**）
+
+本节保留历史决策背景，其中封锁归因等表述不作为本次故障的诊断证据；
+当前排错须遵循上述五层流程，不据此自动更换 IP 或协议。
 
 ### 0. 核心认知：这不是加密问题
 
@@ -226,17 +228,45 @@ git -c user.name="润" -c user.email="mor765504-gif@users.noreply.github.com" pu
 
 ```bash
 # 每个用户的凭据是否还能认证
-python3 /root/runcaihub-v6verify.py
+/usr/local/bin/runcaihub-verify-v6
 
 # .conf 的组引用一致性（防 Shadowrocket 拒绝整个配置）
-python3 /root/verify-conf.py
+/usr/local/bin/runcaihub-verify-conf
 
-# 台湾 AI 链路是否还活着
-python3 /root/runcaihub-twtest.py
+# 台湾 AI 链路：仓库暂未收录专用探针，须独立验证；不依赖旧 /root 副本
 
 # 重新生成订阅（改了凭据表之后）
-python3 /root/runcaihub-subs.py
+/usr/local/bin/runcaihub-subs
 ```
+
+### 本地维护加固后的工具边界
+
+统一入口、初始凭据防覆盖、原子发布及回滚边界见 [runbook：安全生成与发布](runbook.md#安全生成与发布)。
+`install.sh` 将生成器/校验器和公共模块统一安装到 `/usr/local/lib/runcaihub/`，
+并提供 `/usr/local/bin/runcaihub-*` 入口；它不运行生成器、不修改生产配置、不重启服务。
+不得继续依赖 `/root` 的漂移副本。
+安装器在写入前解析 `--destdir` 的真实路径并拒绝根目录别名；同样先检查真实 OpenSSL
+X25519 DER 能力，依赖缺失时不写入、不自动安装。运行时校验 REALITY 的 32 字节 base64url
+私/公钥及配对、偶数长度十六进制 short_id（2–16 字符），失败保留已发布文件。
+本机默认 LibreSSL 不支持该派生操作；本轮离线回归使用 bundled OpenSSL 3.6.2 真实校验，
+测试密钥是运行时确定性合成的公开 TEST ONLY 数据，未使用真实用户凭据。
+
+
+`buildconfig` 仅刷新现有支持入站中的凭据，保留 DNS、experimental/9090 及全部其他配置，
+不用于重建或迁移协议；未来 `auth_user` 等身份模型必须另行适配。
+`subs` 先校验所有用户的四种文件，再原子交换整个目录。配置与订阅之间仍无跨文件事务，
+运行中服务也不会自动同步。部分步骤失败时先恢复/修正，不得盲目重启。
+`.yaml` 改用 JSON 语法（YAML 子集）；分流策略及 provider 内容不变，尚须原生客户端验收。
+本阶段离线测试不证明线上状态，也不解决远程 provider EOF 或 Shadowrocket 实机导入问题。
+
+**主协调者补充的独立证据（2026-09-19，供后续阶段使用）**：同一份下载的 u2 原始 YAML，
+在有缓存的 Mihomo 数据目录可解析；空数据目录执行 `-t` 时，DNS 的
+`nameserver-policy: geosite:cn` 触发从 GitHub 下载 `geosite.dat` 并因 EOF 失败。
+因此先前的原生解析 PASS 仅适用于该次缓存条件，不是冷启动通过；另有 GFW provider
+规则数量为零、更新时间为零及拉取 EOF 的独立记录。
+后续规则修复必须同时覆盖 GeoSite 与 GFW 的冷启动依赖；本阶段仅记录此限制，
+不修改 DNS、规则或 provider 生成语义。这些结果由主协调者提供，本执行阶段未重新实测。
+
 
 ### 关键文件位置
 
@@ -272,7 +302,7 @@ python3 /root/runcaihub-subs.py
 4. **不要 `netplan apply`。** IPv6 地址是"写进 netplan 持久化 + 用 `ip addr add` 立即生效"，
    故意不 apply 以避免断线风险。
 5. **不要在 .conf 里引用 [Proxy] 未定义的节点。** Shadowrocket 会拒绝整个配置。
-   改完跑 `scripts/verify-conf.py`。
+   改完跑 `/usr/local/bin/runcaihub-verify-conf`。
 6. **不要用 `www.cloudflare.com` 验证分流。** 它属于「直连」，`loc=CN` 是正常的。
 
 ---
@@ -281,7 +311,7 @@ python3 /root/runcaihub-subs.py
 
 1. **修好 Shadowrocket 手机端**（见第三节，最高优先级）
 2. **REALITY 在 Shadowrocket `.conf` 里的语法**未经实测——
-   如果确实不行，`.conf-safe` 是确定可用的降级方案（代价：HK 走 UDP）
+   `.conf-safe` 仅是去掉 REALITY 的对比变体（HK 依赖 UDP），两者均待 Shadowrocket 实机验收
 3. **流量管控**：目前只有统计（`runcaihub-traffic`，按客户端 IP 归属），**没有限速/月配额**
 4. **早期预警**：服务器看不出来"大陆连不上我了"。观测点只能在大陆侧。
    探针：`https://23-27-96-243.sslip.io/assisthub/health`

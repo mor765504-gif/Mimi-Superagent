@@ -35,34 +35,117 @@ ssh root@23.27.96.243
 ```
 
 **注意**：归属是按**客户端公网 IP** 做的（Clash API 不暴露代理用户身份）。
-三人各用自己的网络所以天然可分；但**动态 IP 会分裂成多个桶**，
+两人各用自己的网络所以天然可分；但**动态 IP 会分裂成多个桶**，
 CGNAT 可能把两人合并。
 
 清零：`/usr/local/bin/runcaihub-traffic reset`
 （`grand` 总数来自 sing-box 自己的计数器，有 `cache_file` 持久化，跨重启保留。）
 
+## 安全生成与发布
+
+本阶段是本地维护工具加固，须主协调者审查后才部署；以下是部署后的操作说明。
+安装入口：在审查过的仓库执行 `scripts/install.sh`，只安装脚本并 daemon-reload，
+不执行生成器、不启动/重启服务、不访问网络、不修改凭据或生产配置。
+本地检查可执行 `scripts/install.sh --destdir /absolute/staging-directory`，不会运行 systemctl。
+`--destdir` 在任何写入前解析真实路径，拒绝 `/`、`//`、`..` 归一化到根目录及指向根目录的符号链接。
+
+**加固工具依赖**：Python 3.9+ 与 PATH 上支持 X25519 DER 的 `openssl`（OpenSSL 1.1.1+/3.x）。
+Ubuntu 24.04 目标使用 OpenSSL 3；安装前以及运行时都会实际检查派生能力，缺失/不支持即失败，
+不自动安装依赖、不跳过校验。可单独运行以下只在内存中处理公开测试数据的能力检查：
+
+```bash
+python3 scripts/infra_validation.py --check-dependencies
+```
+
+本机 `/usr/bin/openssl`（LibreSSL 3.3.6）实测不支持该操作；本地离线回归通过 PATH 明确选用
+可用的 OpenSSL 3.6.2。测试环境不能以 mock 成功代替真实 X25519 配对校验。
+
+
+| 系统命令（统一 `/usr/local/bin/`） | 仓库实现（安装在 `/usr/local/lib/runcaihub/`） |
+|---|---|
+| `runcaihub-genkeys` | `genkeys.py`（`genkeys.sh` 是源码目录入口） |
+| `runcaihub-buildconfig` | `buildconfig.py` |
+| `runcaihub-subs` | `subs.py` |
+| `runcaihub-verify-conf` | `verify-conf.py` |
+| `runcaihub-verify-v6` | `verify-v6.py` |
+| `runcaihub-verify-reality` | `verify-reality.py` |
+
+`infra_io.py` / `infra_validation.py` 随上述脚本一同安装。
+不再调用 `/root` 下的旧生成器、校验器副本；安装器不删除旧文件。
+仓库没有台湾链路专用校验器，不能把历史 `/root` 脚本当成受版本控制的验证入口。
+`verify-v6` 仍是原有固定用户/地址映射的网络探针，新增身份要另行审查其映射。
+
+- 所有生成器共用 REALITY 校验：私钥和公钥须为规范 base64url 编码的 32 字节
+  （接受省略 padding 或单个 `=`）；short_id 须为 2–16 个偶数长度十六进制字符。
+  使用 `openssl pkey` 从私钥派生公钥并核对配对；私钥仅经 stdin 传递，输出/错误被捕获，
+  不写入日志或命令参数。无效凭据或后端故障在发布前失败，保留既有配置/订阅。
+- `genkeys` 仅用于**没有凭据文件的新机器**，显式 `--user NAME=IPv6`（可重复）。
+  不提供覆盖开关。存在文件、符号链接或并发初始化均拒绝；完整生成并验证后
+  以 0600 权限、同文件系统无覆盖 hard-link 创建。新增/删除用户不得重跑初始化。
+- `buildconfig` 不是安装器或协议迁移工具。必须已有唯一的 `hy2-in` / `reality-in`
+  且类型分别为 Hysteria2 / VLESS；仅刷新其 users、REALITY 私钥与 short_id。
+  保留所有其他字段（包括 DNS、experimental/9090、TW-AI、其他入站/出站和 route）。
+  临时文件须通过本机 `sing-box check`；解析、校验、写入失败保留原文件。
+  工具会按凭据表重建这两个入站的 users，不适用于未来额外 `auth_user` 身份或用户扩展字段；
+  这类架构变更必须先改工具、补回归并审查，不能直接刷新。
+- `subs` 先在服务目录外的私有临时目录生成并验证所有用户的四种文件，全部通过
+  后以一个目录交换操作发布；每文件权限 0640、默认归属 caddy。
+  `.yaml` 用 JSON 序列化（YAML 1.2 子集）以标准库完成语法与引用校验，原分流/DNS/provider
+  内容不变。还须独立原生客户端验证，结构校验不证明远程 provider 可下载或分流可用。
+  `.conf`/`.conf-safe` 检查必要 section、引用和本生成器使用的 Rule 语法；`.txt` 检查 base64/URI。
+  订阅目录必须预先存在、非符号链接；未知子目录/符号链接拒绝发布。
+  `yaml/txt/conf/conf-safe` 后缀保留给订阅；不再生成的订阅整体下线，其他常规文件保留。
+- Linux 使用 `renameat2(RENAME_EXCHANGE)`；文件系统不支持时**拒绝发布**，绝不逐文件降级。
+  macOS 用 `renamex_np(RENAME_SWAP)` 做本地离线测试。发布后清理/目录 fsync 失败会明确 warning；
+  已发布的状态不会被误报为未发布。中断可能遗留 `/srv/.runcaihub-sub-*` 私有目录，
+  审查其归属与当前生产目录后再清理，不要公开或加入 Git。
+- 三个生成器共享凭据文件旁的 `.lock` 文件。锁文件保留，不能运行中删除。
+  锁只约束这些工具，手动编辑或旧脚本不受保护。单次配置文件替换和单次订阅目录交换各自原子；
+  **配置、凭据表、运行中的 sing-box 与订阅不是一个事务**。暂停其他写入、保留备份，
+  审查后在维护窗口按下面顺序操作；第二步失败不重启，恢复/修正后重试。
+  跨发布时刻的多个 HTTP 请求可能分别读到旧/新版本；已经打开的文件描述符继续读旧版本。
+
 ## 加一个用户
 
-1. 编辑 `/root/.runcaihub-cred.json`：在 `users` 数组里加一项
-   （`name` / `uuid` / `hy2_password` / `ss2022_key`）。
-   生成值：`sing-box generate uuid`、`sing-box generate rand --base64 24`、
-   `sing-box generate rand --base64 32`
-2. 加一个 IPv6 入口：改 `scripts/addv6.sh` 里的 `ADDRS` 然后跑它
-3. 改 `scripts/subs.py` 的 `TAGS`（新增一个订阅 ID，用
-   `python3 -c "import secrets;print(secrets.token_hex(20))"` 生成）和 `V6` 映射
-4. 跑 `python3 /root/runcaihub-buildconfig2.py && python3 /root/runcaihub-subs.py`
-5. `sing-box check -c /etc/sing-box/config.json && systemctl restart sing-box`
+1. 在服务器私有位置备份凭据、sing-box 配置与订阅，避免进入仓库。
+2. 编辑 `/root/.runcaihub-cred.json`，新增 `name` / `uuid` / `hy2_password` / `ss2022_key`
+   / `sub_tag` / `v6`。名字、订阅标识、IPv6 必须唯一；订阅标识只允许字母、数字、下划线、短横线。
+   UUID/password/key 分别使用 sing-box 的 generate 命令生成；sub_tag 使用 `sing-box generate rand --hex 20`。
+3. 另行审查并配置 IPv6 入口（只允许既定的地址添加流程，不运行 netplan apply）。
+   不需要修改 subs.py 的 TAGS/V6 映射，订阅身份直接来自凭据表。
+4. 按顺序运行：
+
+```bash
+/usr/local/bin/runcaihub-buildconfig && /usr/local/bin/runcaihub-subs && /usr/local/bin/runcaihub-verify-conf
+```
+
+5. 三步都成功且独立审查配置/订阅后，再执行 `sing-box check -c /etc/sing-box/config.json && systemctl restart sing-box`。
+   需要在客户端验证真实认证和分流；本地结构测试不替代此验收。
 
 ## 停掉一个用户
 
-从 `/root/.runcaihub-cred.json` 的 `users` 里删掉那一项，重跑 buildconfig + subs，
-重启 sing-box。**他的订阅 URL 会立刻失效**（文件不再生成）。
+备份后从凭据表 users 删除该项，按上述相同顺序更新配置、订阅并审核重启。
+成功交换订阅目录后，其旧订阅不再对新的请求提供；旧连接/运行中配置的撤销依赖服务重启。
+
+## 本地离线回归
+
+```bash
+python3 -m unittest discover -s tests -v
+git diff --check
+```
+
+测试只使用临时目录中的 DUMMY 身份、`2001:db8::/32` 文档地址、假的 sing-box，
+REALITY 密钥由明确标注 TEST ONLY 的确定性 seed 在运行时通过真实 OpenSSL 合成，
+仓库不硬编码任何密钥；这类公开测试身份绝不能部署。
+不运行生产 install/generator，不访问 VPS。Ruby/Psych 可选用于与固定基线的 YAML 语义比较；
+缺失时该项明确 skip；OpenSSL 配对校验缺失则测试失败，不能 skip。
+发布前还需 secret scan，以及独立原生 sing-box/Mihomo 验证。
 
 ## 证书
 
 Caddy 自动续期，**不用管**。`23-27-96-243.sslip.io` 走 ACME HTTP-01（80 端口）。
 
-**换 IP 后必须同步改的东西**（sslip 域名把 IP 写死在域名里）：
+**仅在换 IP 已另行批准后核对的依赖**（本节不构成换 IP 建议或授权；sslip 域名把 IP 写死在域名里）：
 
 | 位置 | 改成 |
 |---|---|
@@ -75,67 +158,55 @@ Caddy 自动续期，**不用管**。`23-27-96-243.sslip.io` 走 ACME HTTP-01（
 
 ## 排错
 
-### 大陆连不上，境外正常
+### 五层验证流程
 
-**先判断是不是 IP 被封**（不是机器问题）：
+按以下顺序定位，记录时间、客户端版本、网络、用户和 IPv4/IPv6 路径；
+凭据和完整订阅 URL 留在私有记录中。每层只支持该次测试范围内的结论。
 
-```bash
-# 在大陆侧（手机浏览器即可）打开
-https://23-27-96-243.sslip.io/assisthub/health
-```
+| 层 | 验证内容 | 证据边界 |
+|---|---|---|
+| 1. 配置下载 | 对实际使用的文件分别检查 DNS、TCP、TLS、HTTP 状态与响应正文；必要时对比直连与已验证的代理路径 | HTTP 200 仍须核对正文；TLS 失败未到 HTTP 层，不证明文件不存在，也不能直接认定 IP 被封 |
+| 2. 导入与启用 | 运行 `runcaihub-verify-conf`；在设备上记录导入提示，确认当前选中的配置、全局路由模式和可见分组 | 本地结构校验不等于 Shadowrocket 实机接受；下载成功不证明已启用正确配置 |
+| 3. 规则资源加载 | 检查各 provider 的规则数量、更新时间、缓存与下载错误；确认远程 Rule Set 在当前客户端已加载 | 生成文件含规则 URL 不证明规则已加载；数量为零或 EOF 需继续定位下载/解析，不能据此判断协议故障 |
+| 4. 规则命中与选择 | 对具体目标查看命中规则、策略组和实际选中节点的连接日志；核对 fallback 是否落到 DIRECT | 手选节点成功不证明配置模式规则命中；某个 AI 域名成功不证明 GFW 规则或其他域名正确 |
+| 5. 实际链路与应用 | 沿日志确认的节点检查 IPv4/IPv6、认证、出口、目标 TLS/HTTP；慢请求分段比较解析、连接、握手与传输耗时 | 单个探针只证明该请求；延迟或失败也可能来自拥塞、丢包、DNS、TLS、出口或应用，不能直接归因于封锁 |
 
-- 能开 → IP 没被封，问题在客户端配置
-- 打不开，但 `https://test-ipv6.com` 能开 → 可能是 v6 路径问题
-- 都打不开 → **IP 大概率被封了**，走"换 IP"流程
+### 大陆连不上，境外正常 / 某个用户失败
 
-### 某个用户连不上，其他人正常
-
-1. 确认他的订阅 URL 还能打开
-2. 看他的客户端是不是选在了 `HK-REALITY-V4`（v4 共享入口，可能被封了而 v6 没事）
-3. 服务端验证他的凭据：`python3 /root/runcaihub-v6verify.py`
+先比较五层证据，区分订阅下载路径、代理入口和应用目标。
+`https://23-27-96-243.sslip.io/assisthub/health` 成功只证明该路径下该 HTTPS 请求可用，
+失败也不定位到代理端口；第三方 IPv6 测试只能辅助检查客户端 IPv6 能力。
+按用户核对已下载内容、启用配置和实际节点；`runcaihub-verify-v6` 仅覆盖其既有映射，
+服务端探针不能替代失败设备的入口测试。证据不足时保留未定位状态，**不自动进入换 IP 流程**。
 
 ### Shadowrocket：规则不生效 / 只有手选节点才通
 
-**症状**：全局路由切「代理」+ 手选节点能用；切「配置」就不行，被墙网站打不开。
+从第二层确认导入的是包含规则的配置，而不只是 `.txt` 节点列表；菜单路径以当前版本为准。
+继续检查第三至第五层，不能因配置模式失败就认定是 Shadowrocket 的机制问题。
 
-**原因**：Shadowrocket 的「订阅」**只带节点，不带规则**，规则只存在于「配置」。
-这是它的设计，配置内容怎么写都绕不过。
-
-**处置顺序**：
-
-1. 确认走的是 **「配置 / Config」入口**（不是「订阅」），且 **全局路由设为「配置」**
-2. 若 `.conf` 导入后仍不生效，改用 **`.conf-safe`**——它去掉了未经实测的
-   REALITY 语法，只用确定可用的 `hysteria2` / `ss`
-3. 仍不行 → 判断问题在火箭的「配置」机制本身，而不是配置内容。
-   建议换 Clash 系客户端（Stash 等）直接用 `.yaml`，与电脑端行为完全一致
-
-**已知坑**：`[Proxy Group]` 引用了 `[Proxy]` 里**不存在**的节点，
-会让 Shadowrocket **拒绝整个配置**（表现为导入无效、规则全不生效）。
+`.conf-safe` 去掉 REALITY，可用于与 `.conf` 做受控对比；它仍依赖 Hysteria2/UDP、TW-AI、
+规则加载及设备行为，**两种变体均未完成 Shadowrocket 实机验收**，名称不代表确定可用。
+历史上发现过组引用未定义节点的问题；修正该结构问题不证明完整配置已被客户端接受。
 
 ```bash
-python3 scripts/verify-conf.py    # 校验组 → 节点的引用一致性
+/usr/local/bin/runcaihub-verify-conf    # 必要 section、分组引用与 Rule 目标
 ```
 
-**验证分流是否生效**（在有问题的那台设备上打开）：
+验证 AI 请求时，在问题设备上访问 `https://chatgpt.com/cdn-cgi/trace` 并关联第四层日志：
 
-```
-https://chatgpt.com/cdn-cgi/trace
-```
-
-| 结果 | 含义 |
+| 结果 | 能支持的结论 |
 |---|---|
-| `loc=TW` | AI 走台湾，分流正确 |
-| `loc=HK` | 走了香港 → OpenAI 封香港，GPT 打不开 |
-| `loc=CN` / 打不开 | 直连了，规则没生效 |
+| `loc=TW` | 该请求的出口被识别为台湾；仍需核对规则命中与实际应用请求 |
+| `loc=HK` / `loc=CN` | 该请求的出口与预期台湾不同；结合节点/规则日志定位，不能仅凭位置确定原因 |
+| 打不开 | 没有获得出口证据；继续区分 DNS、连接、TLS、HTTP 或应用层失败 |
 
-> 注意别用 `www.cloudflare.com` 做探针——它在白名单里属于「直连」，
-> 显示 `loc=CN` 是**正确行为**，说明不了任何问题。
+`www.cloudflare.com` 按当前策略预期直连，不能代替 AI 分流探针。
 
 ### 网页能开但很慢
 
-- 大概率是**被限速**（封锁的前兆），不是断了
-- 看 `/usr/local/bin/runcaihub-status` 的流量：
-  如果某个客户端 IP 跑得特别猛，先让那个人降速
+按第五层分段测量，并对照同时间的服务负载、流量、丢包和目标站点表现。
+`runcaihub-status` 的流量统计只能提供关联线索；慢本身不是限速或封锁前兆的证据，
+不能据此要求某个用户降速或变更 IP/协议。
 
 ### HTTPS 报证书错误
 
