@@ -140,9 +140,38 @@ Clash 没这个问题，因为它的订阅体本身就是完整 YAML。
 
 ## 在服务器上维护
 
-仓库在服务器上有克隆，**日常维护不必依赖你的电脑**：
+仓库在服务器上有克隆（`/opt/runcaihub-infra`），配了写权限部署密钥，
+**日常维护完全不必依赖你的电脑**。
 
 ```bash
 ssh root@23.27.96.243
-cd /opt/runcaihub-infra && git pull
+cd /opt/runcaihub-infra
+git pull && scripts/install.sh
+```
+
+### ⚠️ 推送要从服务器做
+
+**本地电脑（大陆网络）到 github.com:443 是不通的**——`git push` 会报
+`HTTP2 framing error` 或连接超时（实测 75 秒后失败）。
+
+在服务器上提交推送：
+
+```bash
+cd /opt/runcaihub-infra
+git add -A
+git commit -m "..."
+git -c user.name="润" -c user.email="mor765504-gif@users.noreply.github.com" push origin main
+```
+
+> 本机 git 全局配置里**没有** user.name/user.email，所以每次提交都要用
+> `-c` 显式指定，别改全局配置。
+
+如果本地改了文件但推不上去，用 bundle 搬过来：
+
+```bash
+# 本地
+git bundle create /tmp/rc.bundle main
+cat /tmp/rc.bundle | ssh root@23.27.96.243 'cat > /tmp/rc.bundle'
+# 服务器
+cd /opt/runcaihub-infra && git fetch /tmp/rc.bundle main && git merge --ff-only FETCH_HEAD && git push origin main
 ```
