@@ -82,6 +82,7 @@ AI 域名    →  台湾（TW-AI）        23 条内联规则
 
 | 脚本 | 作用 |
 |---|---|
+| `scripts/install.sh` | 把脚本与 systemd 单元安装到系统位置（`git pull` 后跑它即生效） |
 | `scripts/genkeys.sh` | 生成全部凭据 → `/root/.runcaihub-cred.json`（600 权限，不打印） |
 | `scripts/buildconfig.py` | 从凭据生成 `/etc/sing-box/config.json` |
 | `scripts/subs.py` | 生成三套用户订阅（Clash / 火箭 / URI 列表） |
