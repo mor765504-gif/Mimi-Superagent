@@ -27,3 +27,28 @@
 ## 回滚
 
 如仅需恢复 u2 YAML，从上述备份的 `srv/runcaihub-subscriptions/` 读取同名文件，先写到同文件系统、服务目录外的私有 staging，再以原权限原子替换。不要回滚整个服务，不需要重启 sing-box 或 Caddy。后续发布各变体前继续独立备份并记录哈希。
+
+## 正式规则生成器与八份订阅发布
+
+已部署并固定测试代码基线 `8408436c2828ff0f3dee2353d227e305dce371df`，后续文档提交不改变此测试基线。Mac 与实际 Ubuntu VPS 均完成 48 项测试且全部通过；Gitleaks 8.30.1 扫描提交内容无发现，独立代码审查无阻断项。
+
+以服务器真实凭据在 root 私有目录生成全部候选，公私钥配对及四种格式验证通过。下载候选后，两用户 YAML 均在空 Mihomo 数据目录通过原生校验，包含 7019 条规则，无远程 rule-provider/GeoSite 依赖。两用户分别实测 X、GPT、订阅 HTTPS 服务均 200；GPT trace 均为 TW。
+
+在共享写锁内重渲染并逐字节确认候选未过期，再原子交换整个公开目录。全部八份文件经服务器 HTTPS 回读一致，u2 四份文件另经外部代理下载核对一致。交换后当前八份文件的 SHA-256 如下（没有订阅标识）：
+
+| 用户 | 格式 | SHA-256 |
+|---|---|---|
+| u1 | yaml | 0a4eebe9862e9de22f97951cf807fb93d61055ad7618c3adca95920f1a3717f8 |
+| u1 | conf | 3e89d9199b07dee49914cb016cb58ffbd056ba4a59607978e1add1d2797a59a8 |
+| u1 | conf-safe | 2d7ebee9c38072a728e08a94281181c9645c4004f1ef715a3e7b7bdb95a92747 |
+| u1 | txt | b2b9f96e91e8571890fb20e6569459c0b955dfe659ac894f7dbbb6b2130f67af |
+| u2 | yaml | f78463342f18acc3e87601db514551878dd60308f037519508ae4db5eaffcaa6 |
+| u2 | conf | b876cf0be07bf2dc0a8bd8a325c742ac6d4ee85ea6ba774a431c2167794ff171 |
+| u2 | conf-safe | 0d8bfbb76e394bd0d32ba152bdbedd9390f126d06f0668371c32fb47c4b26d0f |
+| u2 | txt | 249fb5cb85ba4de36aa9129e31489a6d20ea10ed016fabdeef5fbac0995c079f |
+
+紧邻发布前的整代订阅保留在服务器 `/root/runcaihub-candidate-8408436/`（目录交换后该路径持有旧代，包含临时恢复的 u2 YAML）。需要整代回滚时先核实上述语义和目录内容，再在相同写锁内反向交换，随后验证 HTTPS；不要把该路径误认为仍是新候选。
+
+发布后凭据表、sing-box 配置与 Caddyfile 的哈希均与最初备份相同。sing-box/Caddy PID 仍为 23623/895，AssistHub HTTPS 200，WireGuard 保持禁用。没有修改协议、端口或认证身份，没有重启代理或 AssistHub。
+
+尚未完成：朋友 Windows/Mac 对新版的实际加载与请求验收、Shadowrocket 实机导入与规则命中、未来 REALITY AI 身份迁移、服务器内网访问隔离和 9090 统计恢复。不得将本次规则发布表述为全部架构迁移或所有客户端已修复。
