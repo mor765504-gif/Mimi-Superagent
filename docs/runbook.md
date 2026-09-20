@@ -1,11 +1,13 @@
 # 运维手册
 
-## 日常体检
+## 日常体检（历史已安装脚本）
 
 ```bash
 ssh root@23.27.96.243
 /usr/local/bin/runcaihub-status
 ```
+
+> 2026-09-20 更正：下述旧巡检格式不能用于 V2 健康判定。HTTP 200、未认证 REALITY 探测与过滤后零异常都不足以证明服务端到端健康。V2 仓库实现见文末，尚未安装。
 
 输出涵盖：服务状态 / 监听端口 / REALITY 伪装检查 / 证书到期 / UFW / 磁盘 /
 每用户流量 / AssistHub 健康 / 异常日志（已排除正常伪装）。
@@ -37,11 +39,11 @@ ssh root@23.27.96.243
 ```
 
 **注意**：归属是按**客户端公网 IP** 做的（Clash API 不暴露代理用户身份）。
-两人各用自己的网络所以天然可分；但**动态 IP 会分裂成多个桶**，
+2026-09-20 更正：不同网络不等于可靠逐用户归属；**动态 IP 会分裂成多个桶**，
 CGNAT 可能把两人合并。
 
 清零：`/usr/local/bin/runcaihub-traffic reset`
-（`grand` 总数来自 sing-box 自己的计数器，有 `cache_file` 持久化，跨重启保留。）
+（历史记录曾称 `grand` 可跨重启保留；2026-09-20 更正：它来自 API 计数器，是否持久化须核对实际运行版本与配置，不能保证。reset 只清本工具本地状态，不清 API 计数器。）
 
 ## 安全生成与发布
 
@@ -244,3 +246,94 @@ Evoxt 面板 → VM → **VNC 控制台**（带外通道，不依赖网络可达
 /root/runcaihub-backup-20260919-170646/
     sing-box-config.json    Caddyfile    subscriptions-old/    wg0.conf
 ```
+
+
+## V2 施工状态（2026-09-20，未部署）
+
+本轮仅仓库施工与隔离验证，没有读取或修改 VPS，没有生产探测、发布、服务重启或 API enablement。
+生产运行基线须在未来获准维护时重新读取，不能从历史文档、合成测试或当前仓库推断安装版本、schema、出站和健康。
+最终提交、全量测试结果与独立审查见 [仓库阶段验收报告](v2-phase1-acceptance-2026-09-20.md)；历史测试基线保持原意。
+
+### 可信巡检与本地健康契约
+
+仓库 `status.sh` 用同一次直接 HTTPS 请求的 curl 观测分别展示 DNS、TCP connect、TLS verify、HTTP status、
+AssistHub application health；未达到的层为 UNKNOWN。curl 禁用用户 curlrc 和代理继承，使用正常 CA/主机名校验，
+`--connect-timeout 3` / `--max-time 8`；不跟随重定向、不降级为 `-k`。TLS 或请求失败不得给应用 HEALTHY。
+HTTP 500 或 200 下的业务失败、非 JSON、缺字段、错误字段类型均不通过。
+
+本地 `vendor/runtime/api/assisthub_api.py` 的 `/health` 成功响应为
+`{"status":"ok","database":"ok","query_database":"ok"}`，对应主库和查询库各一次 `SELECT 1`；
+失败路径为 503、`status=degraded/database=error`。本轮严格要求三个字段均为字符串 `ok`。
+**这是本地源码契约，部署的实际 schema/版本仍需运行时确认**；HTTP 200 不等于数据库/业务健康。
+
+`REALITY handshake-target check` 仅为未认证 TLS 目标检查，即使通过也始终显示用户代理 NOT TESTED。
+失败只能说明该未认证探测没有成功，不证明合法用户代理故障。用户认证需各身份、各客户端独立端到端验证。
+
+`processed invalid connection` 保留单独 recent_5m / previous_5m 计数、差值与趋势；
+其他 error/fatal 另计，日志原文不输出（源 IP、UUID、密码、令牌、URL 均不进入巡检日志展示）。
+突增只是调查信号，不能自动换端口/IP，也不能断言所有未知探测良性；journal 不可读报 UNKNOWN，不制造零异常。
+窗口比较受日志保留、重启与采集时刻影响，不能单靠趋势定性原因。
+
+### 流量状态优先级与来源限制
+
+report 仅读持久化状态，不访问 9090。状态按下列顺序判定：
+
+1. 从无成功采样：UNKNOWN；不把默认累计 0 冒充当前流量。
+2. 有历史成功样本但时间戳无效、时钟倒退/样本在未来：UNKNOWN，旧值仅作 historical / last known。
+3. 有效样本距今超过 60 秒：STALE，即便最新轮询失败也优先 STALE。
+4. 最近 60 秒内有成功样本但最新轮询失败，或旧版状态缺少最新轮询成功标记：UNKNOWN；保留历史累计。
+5. 最近 60 秒内成功，且最新轮询也成功：HEALTHY；恰好 60 秒仍在窗口内。
+
+失败轮询持久化 `last_poll_ok=false`，保留上次成功时间、采样次数及累计，不写入原始异常、API 正文或来源地址。
+完整合法样本才更新 `updated`、计数和 `last_poll_ok=true`；空列表与有效零计数可以成为成功样本。
+只有 HEALTHY 的新鲜 API counter 0 标为 current valid zero，表示该样本的计数器确为零，不是测得瞬时速率为零。
+其他状态中的旧累计一律标 historical / last known。
+
+归属始终是**按 source IP 估计**，不是精确逐用户计费：动态地址拆桶、CGNAT 合桶、两次轮询间短连接漏采，
+采样器重启时丢失内存连接去重信息也可能重复累计；API counter 的重置/持久化取决于真实源。
+不要用两位小数显示为 0.00 GB 推断真实字节为零，报告同时显示 API 原始累计字节。
+当前已记录生产 9090 不可用，本轮接受“UNKNOWN（数据源未配置/不可访问）”，不创建监听、不新增未认证管理 API，
+不把恢复它当作 V2 完成硬门槛。
+
+### 未来获准生产步骤：阶段日志与中断恢复
+
+以下是后续维护约束，**没有执行**。先重读实际生产基线；在私有 0700 备份目录保存凭据/config/订阅及
+mode、owner、hash manifest，暂停协作写入。在既有共享凭据锁内记录阶段、旧/新 hash 与私有备份引用，
+不记正文/秘密。凭据与配置是两次独立原子替换，不是多文件事务；模式字段本身也不是事务。
+
+| 阶段 | 已发生的变化 / 下一步失败时恢复规则 |
+|---|---|
+| PREPARED | 两个候选均完成校验，记录经审查 hash；线上尚未改变 |
+| CREDENTIALS_REPLACED | 先替换凭据，模式保持 legacy；配置发布/check 失败则恢复原凭据，禁止重启 |
+| CONFIG_REPLACED | 配置已替换后重查安装文件；验证或重启前检查失败则恢复凭据与配置，旧进程此时未切换 |
+| SERVER_RESTARTED | 仅按获准步骤重启 sing-box，会中断代理连接；分别验证旧路径和新候选路径。若失败，且尚无客户端依赖新身份，才可恢复两文件/check/按批准步骤重启 |
+| CLIENTS_DEPEND_ON_AI | 一旦有客户端依赖 AI 身份，回滚时必须保留新旧两套服务身份，直到确认这些客户端切回 |
+| SUBSCRIPTIONS_PUBLISHED | 所有前置门槛通过后按原 URL 发布；失败须在同一共享锁内恢复旧完整订阅代和 `subscription_policy.ai_mode=legacy`，仍保留已被依赖的服务 AI 身份 |
+
+每次替换前记录意图与候选 hash，完成后记录阶段；崩溃后以实际文件 hash 配合日志判定哪一步已经发生。
+hash 未知或状态歧义时停止后续变更，从私有备份进行本地恢复，不得无条件重启。
+订阅目录交换在单次命名空间操作上原子，多个 HTTP 请求仍可跨新旧两代；不能称所有读者的跨请求事务。
+同锁恢复 ai_mode 与订阅代也需逐阶段日志，任一替换中断后按实际 hash 修复两者一致性。
+
+### 回滚与激活边界
+
+| 问题 | 恢复范围 |
+|---|---|
+| 仅仓库变更 | 正常 branch revert，无生产操作 |
+| 服务扩展、尚无客户端迁移 | 恢复私有凭据+config，原生 check，获准 sing-box restart，重新验证原路径 |
+| 已有客户端使用 AI 身份 | 先恢复订阅 mode+整代内容；保留两套服务身份直至客户端切回确认 |
+| 仅订阅故障 | 同锁恢复前代完整目录与 legacy 模式，HTTPS hash 回读；无 Caddy/sing-box 重启 |
+| 单个性能变量 | 只恢复该变量及持久化设置，不回滚身份/订阅 |
+| status/traffic 工具故障 | 只恢复维护脚本，不改 VPN；守护进程代码激活另行安排 |
+
+用户现定生产顺序只允许重启 sing-box；静态订阅发布不需服务重启，Caddy、AssistHub、VPS、SSH/网络栈不在重启范围。
+**替换 traffic.py 不会使已运行的 runcaihub-traffic Python 进程自动加载新代码**；不得默默加入该守护进程重启。
+新长期采样实现的激活需要单独范围与批准的维护动作。新 report 可以独立读旧状态并显示 UNKNOWN/STALE，
+不需要启动 API；旧采样器没有失败标记，report 对近期旧状态保守给 UNKNOWN。
+
+### 设备验收分别记账
+
+Windows/Mihomo、Mac/Clash Verge、iPhone/Shadowrocket `.conf`、iPhone/Shadowrocket `.conf-safe` 分别记录
+客户端版本、网络、下载 hash、导入/启用、规则命中、各 HK/AI 身份认证、出口及实际请求。
+本轮四项均未做设备验收，两个 Shadowrocket 变体都不能标实机通过；conf-safe 依赖 UDP，不是保证可用版。
+本地原生解析与文本结构校验只证明各自范围；Mihomo fallback 不能推断 Shadowrocket 自动切换。

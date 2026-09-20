@@ -197,3 +197,25 @@ AI 原本内联，因此“GPT 能用、其他站点不通”与规则缺失证�
 涉及 sing-box 的未来变更需备份配置与凭据，经目标版本 check 后再按批准的维护/回滚步骤操作。
 继续遵守：不 netplan apply、不启用 WireGuard、不擅改 IPv4、不挪动 Caddy/AssistHub TCP 443、不提前关闭 8444。
 本交接及订阅 URL 上传授权，不表示架构提案已经执行，也不代替上述真实验收。
+
+
+## 10. V2 施工状态（2026-09-20 后续追加，未部署）
+
+保留第 1–9 节历史证据；前文“本次 SSH 登记”属于先前交接整理。
+**本轮 phase one 没有进入 VPS、生产读取/探测/写入、发布、服务重启或 API enablement。**
+历史实测基线 `8408436` 含义不变；后续文档提交不能替代测试基线。
+身份/订阅及 C 巡检统计已完成仓库实现和隔离验收；**提交、121 项回归与独立审查见 [仓库阶段验收报告](v2-phase1-acceptance-2026-09-20.md)**。生产及设备验收仍未完成。
+
+C 使用受信 CA/主机名验证、连接/总超时，分别展示 DNS/TCP/TLS/HTTP/应用健康。
+本地源码契约为 status/database/query_database 均 ok，失败/缺失/非 JSON 不 HEALTHY；部署 schema 仍待运行时确认。
+未认证 REALITY 仅标 handshake-target check，用户代理认证 NOT TESTED；invalid connection 单独计数/趋势，原文脱敏。
+流量无成功 UNKNOWN，历史超过 60 秒 STALE，近期但最新失败 UNKNOWN，近期且最新成功 HEALTHY；无效/未来时间不算新鲜。
+旧累计标 historical / last known，只有 HEALTHY 新鲜 API counter 0 可标 current valid zero；始终按 source IP 估计，非精确计费。
+9090 最近生产记录未配置；本轮不开放、不新增未认证管理 API、不以恢复统计为 V2 硬门槛。
+
+状态测试完全 stub 系统/网络命令，traffic 仅用受控样本，不证明实际 TLS/数据库/API/用户代理通过。
+Windows、Mac、Shadowrocket `.conf` 与 `.conf-safe` 分别待下载、导入、启用、规则命中、认证和出口验收；两个手机变体本轮均未实测。
+[运维阶段表](runbook.md#v2-施工状态2026-09-20未部署) 明确私有备份/manifest、逐次替换日志和 hash 恢复；歧义时阻止后续变更，不无条件重启。
+订阅失败同锁恢复 legacy mode+前代目录；客户端仍依赖 AI 身份时保留两套服务身份。目录交换不是跨请求事务。
+现定维护序列只重启 sing-box，静态订阅无需重启，Caddy/AssistHub/VPS/SSH/网络栈不在范围。
+替换 traffic.py 不激活已运行守护进程；其激活需单独范围/批准，新 report 可独立显示 UNKNOWN/STALE 而不启动 API。

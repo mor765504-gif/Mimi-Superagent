@@ -203,7 +203,9 @@ ssh root@23.27.96.243
 /usr/local/bin/runcaihub-status
 ```
 
-### 维护仓库（**从服务器做**）
+### 维护仓库（历史服务器操作记录）
+
+> 2026-09-20 更正：下述本地 push 失败属于当时网络证据，不是永久约束；当前是否可推送需实际核对。本轮不为此进入 VPS。
 
 ```bash
 ssh root@23.27.96.243
@@ -280,7 +282,9 @@ X25519 DER 能力，依赖缺失时不写入、不自动安装。运行时校验
 
 ---
 
-## 六、日志判读
+## 六、历史日志判读（保留原记录，已更正）
+
+> 2026-09-20 更正：以下把所有 invalid connection 视为良性的推断不成立。V2 单独保留数量与趋势，突增只作为调查线索；未认证目标探测不证明合法用户代理健康。下列“已排除”仅描述旧脚本行为。
 
 **`REALITY: processed invalid connection` 不是故障。**
 
@@ -329,3 +333,20 @@ X25519 DER 能力，依赖缺失时不写入、不自动安装。运行时校验
 - `docs/runbook.md` — 巡检、加/减用户、换 IP、排错
 - `scripts/` — 全部运维脚本
 - `templates/` — Caddyfile / systemd 单元 / netplan
+
+
+## V2 施工状态（2026-09-20，未部署）
+
+本轮仅仓库实现与隔离测试，未进入 VPS、开 API、发布订阅或重启服务。
+最终提交、121 项回归及独立审查结果见 [仓库阶段验收报告](v2-phase1-acceptance-2026-09-20.md)；历史部署证据不因此升级。
+Windows、Mac、Shadowrocket conf 与 conf-safe 分别待设备验收，两个 Shadowrocket 变体本轮均未测试。
+
+C 使用可信 TLS/超时和分层巡检；本地成功契约为 status/database/query_database 均为 ok，部署 schema 仍需运行时核对。
+REALITY 仅标未认证 handshake-target check；invalid connection 单独计数/趋势，日志原文脱敏。
+流量按 source IP 估计，非逐用户计费：无成功 UNKNOWN，超过 60 秒 STALE，近期但最新失败 UNKNOWN，近期且最新成功 HEALTHY；
+无效/未来时间戳不算新鲜，旧累计标 historical / last known。历史“已有统计”不代表当前有效，9090 最近记录未配置，本轮不开放。
+2026-09-20 更正：当前记录为 u1/u2，独立 IPv6 无法保证封锁只影响一人；旧三人和防封确定性描述只作历史。
+
+[运维 V2 阶段表](runbook.md#v2-施工状态2026-09-20未部署) 规定凭据/config 分开替换后的恢复，
+订阅回滚须同锁恢复 legacy 模式与前代目录，有客户端依赖 AI 身份时保留两套服务身份。
+现定序列只重启 sing-box；替换 traffic.py 不激活已运行进程，采样器激活需另行获准维护。
