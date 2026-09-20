@@ -10,7 +10,7 @@ import json
 import re
 import subprocess
 import sys
-from urllib.parse import urlsplit
+from urllib.parse import urlsplit, parse_qsl, unquote, quote
 
 BUILTIN = {'DIRECT', 'REJECT', 'PROXY'}
 EXTENSIONS = ('yaml', 'txt', 'conf', 'conf-safe')
@@ -184,7 +184,7 @@ def validate_conf(text):
 def validate_yaml(text):
     # JSON is a YAML 1.2 subset, accepted by Mihomo. Generated .yaml uses JSON
     # serialization so syntax validation requires no optional YAML dependency.
-    data = json.loads(text)
+    data = json.loads(text, object_pairs_hook=_unique_pairs)
     require(isinstance(data, dict), 'invalid YAML document')
     proxies = data['proxies']
     require(isinstance(proxies, list) and bool(proxies), 'empty YAML proxies')
@@ -204,16 +204,213 @@ def validate_yaml(text):
             require(rule.split(',')[1] in data['rule-providers'], 'undefined rule provider')
 
 
+def _unique_pairs(pairs):
+    result = {}
+    for key, value in pairs:
+        require(key not in result, 'duplicate configuration field')
+        result[key] = value
+    return result
+
+
+LEGACY_NODES = {'HK-REALITY-V4', 'HK-REALITY-V6', 'HK-HY2', 'TW-AI'}
+V2_NODES = LEGACY_NODES | {'AI-REALITY-V4', 'AI-REALITY-V6', 'AI-HY2'}
+
+
 def validate_uri_list(text):
-    lines = base64.b64decode(text, validate=True).decode().splitlines()
-    require(len(lines) == 4, 'incomplete URI list')
-    for line in lines:
+    """Compatibility hook: exact known sets, never a permissive node count."""
+    try:
+        lines = base64.b64decode(text, validate=True).decode().splitlines()
+        names = set()
+        for line in lines:
+            uri = urlsplit(line)
+            require(uri.scheme in {'vless', 'hysteria2', 'ss'} and uri.hostname and uri.port
+                    and uri.username and uri.fragment, 'invalid node URI')
+            require(uri.fragment not in names, 'duplicate URI node')
+            names.add(uri.fragment)
+        require(names in (LEGACY_NODES, V2_NODES), 'unexpected URI node set')
+    except (ValueError, UnicodeError, TypeError):
+        raise ValueError('invalid subscription URI list') from None
+
+
+def subscription_identities(cred):
+    """Require every V2 user's provisioned AI role, without creating secrets."""
+    if subscription_mode(cred) == 'legacy':
+        return {}
+    from identity_model import expand_identities
+    identities = {identity['name']: identity for identity in expand_identities(cred['users'])}
+    require(all(user['name'] + '-ai' in identities
+                and identities[user['name'] + '-ai']['purpose'] == 'ai'
+                for user in cred['users']), 'missing V2 AI identity')
+    return identities
+
+
+def tw_password(cfg):
+    relay = [i for i in cfg['inbounds'] if i.get('tag') == 'tw-test-in']
+    require(len(relay) == 1 and relay[0].get('type') == 'shadowsocks'
+            and type(relay[0].get('listen_port')) is int and relay[0]['listen_port'] == 8444
+            and relay[0].get('network', 'tcp') == 'tcp'
+            and relay[0].get('method', '2022-blake3-aes-256-gcm') == '2022-blake3-aes-256-gcm',
+            'unsupported TW-AI inbound')
+    password = relay[0]['password']
+    require(token(password), 'invalid TW-AI password')
+    return password
+
+
+def _expected_subscription(cred, cfg, user, safe):
+    # Independent client contract, deliberately not obtained by rerendering an
+    # output: corrupt renderer fields must fail at the publication boundary.
+    users = credentials(cred)
+    require(user in users, 'unknown subscription user')
+    mode = subscription_mode(cred)
+    identities = subscription_identities(cred)
+    reality = cred['reality']
+    require(reality['server_name'] == 'www.microsoft.com', 'unsupported subscription REALITY server name')
+    nodes = {}
+    roles = [('HK', user)]
+    if mode == 'v2':
+        roles.append(('AI', identities[user['name'] + '-ai']))
+    for role, identity in roles:
+        if not safe:
+            for family, endpoint in (('V4', '23.27.96.243'), ('V6', user['v6'])):
+                name = role + '-REALITY-' + family
+                nodes[name] = {'name': name, 'type': 'vless', 'server': endpoint, 'port': 8445,
+                               'uuid': identity['uuid'], 'network': 'tcp', 'tls': True, 'udp': True,
+                               'flow': 'xtls-rprx-vision', 'servername': reality['server_name'],
+                               'client-fingerprint': 'chrome',
+                               'reality-opts': {'public-key': reality['public_key'], 'short-id': reality['short_id']}}
+        name = role + '-HY2'
+        nodes[name] = {'name': name, 'type': 'hysteria2', 'server': '23-27-96-243.sslip.io',
+                       'port': 443, 'password': identity['hy2_password'],
+                       'sni': '23-27-96-243.sslip.io', 'skip-cert-verify': False}
+    nodes['TW-AI'] = {'name': 'TW-AI', 'type': 'ss', 'server': '23.27.96.243', 'port': 8444,
+                      'cipher': '2022-blake3-aes-256-gcm', 'password': tw_password(cfg), 'udp': False}
+    return mode, nodes
+
+
+def _same(actual, expected):
+    # JSON encodings distinguish bool from int (Python dict equality does not).
+    require(json.dumps(actual, sort_keys=True) == json.dumps(expected, sort_keys=True),
+            'subscription differs from expected role and format contract')
+
+
+def _expected_groups(mode, extension):
+    hk = ['HK-HY2'] if extension == 'conf-safe' else ['HK-REALITY-V4', 'HK-REALITY-V6', 'HK-HY2']
+    if extension == 'yaml':
+        groups = {'HK': {'name': 'HK', 'type': 'fallback', 'proxies': hk,
+                         'url': 'https://www.gstatic.com/generate_204', 'interval': 300},
+                  'AI': {'name': 'AI', 'type': 'select', 'proxies': ['TW-AI']}}
+        if mode == 'v2':
+            groups['AI']['proxies'] = ['AI-AUTO', 'TW-AI']
+            groups['AI-AUTO'] = {'name': 'AI-AUTO', 'type': 'fallback',
+                                 'proxies': ['AI-REALITY-V4', 'AI-REALITY-V6', 'AI-HY2'],
+                                 'url': 'https://www.gstatic.com/generate_204', 'interval': 60,
+                                 'timeout': 5000, 'max-failed-times': 2, 'lazy': True}
+        return groups
+    ai = []
+    if mode == 'v2':
+        ai = ['AI-HY2'] if extension == 'conf-safe' else ['AI-REALITY-V4', 'AI-REALITY-V6', 'AI-HY2']
+    return {'HK': ['select'] + hk, 'AI': ['select'] + ai + ['TW-AI']}
+
+
+def _validate_contextual_uri(text, nodes, mode):
+    actual = {}
+    for line in base64.b64decode(text, validate=True).decode().splitlines():
         uri = urlsplit(line)
-        require(uri.scheme in {'vless', 'hysteria2', 'ss'} and uri.hostname and uri.port
-                and uri.username and uri.fragment, 'invalid node URI')
+        require(uri.fragment in nodes and uri.fragment not in actual, 'unexpected or duplicate URI node')
+        node = nodes[uri.fragment]
+        params = _unique_pairs(parse_qsl(uri.query, keep_blank_values=True, strict_parsing=True)) if uri.query else {}
+        auth, sep, host = uri.netloc.rpartition('@')
+        require(bool(sep and host), 'invalid URI authority')
+        expected_params, path = {}, ''
+        if node['type'] == 'vless':
+            expected_auth = node['uuid']
+            if mode == 'v2':
+                require(auth == quote(expected_auth, safe=''), 'invalid V2 URI identity encoding')
+            expected_params = {'encryption': 'none', 'security': 'reality', 'sni': node['servername'],
+                               'fp': 'chrome', 'pbk': node['reality-opts']['public-key'],
+                               'sid': node['reality-opts']['short-id'], 'type': 'tcp', 'flow': 'xtls-rprx-vision'}
+        elif node['type'] == 'hysteria2':
+            expected_auth, path = node['password'], '/'
+            expected_params = {'sni': node['sni']}
+        else:
+            expected_auth = base64.b64encode((node['cipher'] + ':' + node['password']).encode()).decode()
+        endpoint = '[' + node['server'] + ']' if ':' in node['server'] else node['server']
+        # urlsplit.hostname alone ignores text after an IPv6 closing bracket.
+        # Bind the complete authority so parser differences cannot add behavior.
+        _same([uri.scheme, host, uri.port, unquote(auth), uri.path, params],
+              [node['type'], endpoint + ':' + str(node['port']), node['port'],
+               expected_auth, path, expected_params])
+        actual[uri.fragment] = True
+    require(set(actual) == set(nodes), 'incomplete URI node set')
+    # SIP002 has no portable TCP-only switch. Preserve the legacy TW URI;
+    # the supported server inbound is TCP-only and YAML/conf disable UDP.
 
 
-def validate_output(extension, text):
+def _conf_assignments(text, wanted):
+    result, current = {}, None
+    for raw in text.splitlines():
+        line = raw.strip()
+        if not line or line.startswith(('#', ';', '//')):
+            continue
+        if line.startswith('[') and line.endswith(']'):
+            current = line[1:-1]
+        elif current == wanted:
+            name, sep, value = line.partition('=')
+            require(bool(sep) and name.strip() not in result, 'invalid or duplicate assignment')
+            result[name.strip()] = [part.strip() for part in value.split(',')]
+    return result
+
+
+def _validate_contextual_conf(extension, text, nodes, mode):
+    expected = {}
+    for name, node in nodes.items():
+        params = {'password': node.get('uuid', node.get('password'))}
+        if node['type'] == 'vless':
+            params.update({'obfs': 'none', 'tls': 'true', 'peer': node['servername'],
+                           'public-key': node['reality-opts']['public-key'],
+                           'short-id': node['reality-opts']['short-id'],
+                           'flow': 'xtls-rprx-vision', 'udp-relay': 'true'})
+        elif node['type'] == 'hysteria2':
+            params.update({'sni': node['sni'], 'skip-cert-verify': 'false'})
+        else:
+            params.update({'encrypt-method': node['cipher'], 'udp-relay': 'false'})
+        expected[name] = [node['type'], node['server'], str(node['port']), params]
+    actual = {}
+    for name, parts in _conf_assignments(text, 'Proxy').items():
+        require(len(parts) >= 4, 'incomplete proxy definition')
+        pairs = []
+        for part in parts[3:]:
+            key, sep, value = part.partition('=')
+            require(bool(sep), 'invalid proxy option')
+            pairs.append((key.strip(), value.strip()))
+        actual[name] = parts[:3] + [_unique_pairs(pairs)]
+    _same(actual, expected)
+    _same(_conf_assignments(text, 'Proxy Group'), _expected_groups(mode, extension))
+    if extension == 'conf-safe':
+        require(all('REALITY' not in name.upper() for name in actual), 'REALITY forbidden in safe format')
+
+
+def validate_subscription(extension, text, *, cred, cfg, user):
+    """Exact source-bound checks; diagnostics never contain supplied values."""
+    try:
+        mode, nodes = _expected_subscription(cred, cfg, user, extension == 'conf-safe')
+        if extension == 'yaml':
+            data = json.loads(text, object_pairs_hook=_unique_pairs)
+            actual = _unique_pairs([(node['name'], node) for node in data['proxies']])
+            _same(actual, nodes)
+            groups = _unique_pairs([(group['name'], group) for group in data['proxy-groups']])
+            _same(groups, _expected_groups(mode, extension))
+        elif extension == 'txt':
+            _validate_contextual_uri(text, nodes, mode)
+        elif extension in ('conf', 'conf-safe'):
+            _validate_contextual_conf(extension, text, nodes, mode)
+        else:
+            raise ValueError('unknown subscription format')
+    except (ValueError, KeyError, TypeError, AttributeError, IndexError, RecursionError):
+        raise ValueError('subscription context validation failed') from None
+
+
+def validate_output(extension, text, *, cred=None, cfg=None, user=None):
     if extension in ('conf', 'conf-safe'):
         validate_conf(text)
     elif extension == 'yaml':
@@ -222,6 +419,9 @@ def validate_output(extension, text):
         validate_uri_list(text)
     else:
         raise ValueError('unknown subscription format')
+    if any(value is not None for value in (cred, cfg, user)):
+        require(all(value is not None for value in (cred, cfg, user)), 'incomplete subscription context')
+        validate_subscription(extension, text, cred=cred, cfg=cfg, user=user)
 
 
 if __name__ == '__main__':
