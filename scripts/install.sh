@@ -29,7 +29,7 @@ python3 "$SRC/scripts/infra_validation.py" --check-dependencies
 LIB=/usr/local/lib/runcaihub
 BIN=/usr/local/bin
 install -d -m 755 "$DESTDIR$LIB" "$DESTDIR$BIN"
-for file in infra_io.py infra_validation.py routing_policy.py genkeys.py genkeys.sh buildconfig.py subs.py verify-conf.py verify-v6.py verify-reality.py; do
+for file in infra_io.py identity_model.py infra_validation.py routing_policy.py genkeys.py genkeys.sh buildconfig.py subs.py verify-conf.py verify-v6.py verify-reality.py; do
   install -m 755 "$SRC/scripts/$file" "$DESTDIR$LIB/$file"
 done
 # Keep the exact pinned snapshot, provenance and upstream license together.

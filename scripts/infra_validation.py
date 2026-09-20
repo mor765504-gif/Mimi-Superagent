@@ -77,10 +77,25 @@ def validate_reality(reality):
     require(hmac.compare_digest(derive_x25519_public(private), public), 'REALITY private/public key mismatch')
 
 
+def subscription_mode(cred):
+    """Validate private release metadata; omission keeps legacy behavior."""
+    if 'subscription_policy' not in cred:
+        return 'legacy'
+    policy = cred['subscription_policy']
+    require(isinstance(policy, dict), 'subscription policy must be an object')
+    mode = policy.get('ai_mode', 'legacy')
+    require(isinstance(mode, str) and mode in ('legacy', 'v2'), 'invalid subscription mode')
+    return mode
+
+
 def credentials(cred):
+    subscription_mode(cred)
     users = subscription_users(cred)
     for user in users:
         require(all(token(user.get(k)) for k in ('uuid', 'hy2_password')), 'missing or unsafe user credential')
+    if any('roles' in user for user in users):
+        from identity_model import expand_identities
+        expand_identities(users)
     reality = cred['reality']
     require(all(token(reality.get(k)) for k in ('private_key', 'public_key', 'short_id', 'server_name')),
             'missing or unsafe REALITY credential')
