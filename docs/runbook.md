@@ -14,13 +14,15 @@ ssh root@23.27.96.243
 
 | 项 | 正常值 |
 |---|---|
-| 四个服务 | 全部 `active` |
+| 核心服务 | sing-box/Caddy active；WireGuard disabled/inactive；统计进程 active 不代表有效采样 |
 | REALITY 伪装 | 返回 `CN = www.microsoft.com`，`Verify return code: 0` |
 | 证书剩余 | > 30 天（Caddy 自动续期，少于 30 天说明续期有问题） |
 | 真实异常 | `0 行` |
 | AssistHub | `200` |
 
 ## 看谁用了多少流量
+
+**当前不能作为有效统计依据**：2026-09-19 实机核实 9090 Clash API 未配置，统计进程虽 active，但无法有效采样。以下是工具用法和示例，不是当前实测流量；持久化能力也须以实际配置核实。
 
 ```bash
 /usr/local/bin/runcaihub-traffic report
@@ -43,11 +45,11 @@ CGNAT 可能把两人合并。
 
 ## 安全生成与发布
 
-**当前过渡期注意**：主协调者已先通过原订阅 URL 修复 u2.yaml。
+**当前部署状态**：已安装 `8408436` 离线规则生成器并原子发布两人共八个文件，见 [部署记录](deployment-2026-09-19.md)。
 不得运行 `9ca7191` 或更早版本的 subs，否则会重新写回远程 provider/GeoSite 依赖。
-须先审查并安装本次离线规则生成器、routing 模块及快照，再进行受控生成与下载内容核对。
+后续发布须确认已安装相应离线规则生成器、routing 模块及快照，并核对下载内容。
 
-本阶段是本地维护工具加固，须主协调者审查后才部署；以下是部署后的操作说明。
+以下为已部署维护工具的操作说明；后续变更仍须按风险与验证要求执行。
 安装入口：在审查过的仓库执行 `scripts/install.sh`，只安装脚本并 daemon-reload，
 不执行生成器、不启动/重启服务、不访问网络、不修改凭据或生产配置。
 本地检查可执行 `scripts/install.sh --destdir /absolute/staging-directory`，不会运行 systemctl。
@@ -170,7 +172,7 @@ Caddy 自动续期，**不用管**。`23-27-96-243.sslip.io` 走 ACME HTTP-01（
 ### 五层验证流程
 
 按以下顺序定位，记录时间、客户端版本、网络、用户和 IPv4/IPv6 路径；
-凭据和完整订阅 URL 留在私有记录中。每层只支持该次测试范围内的结论。
+原始凭据仅留在服务器；完整订阅 URL 经所有者授权记录于 [私有订阅登记表](subscriptions-private.md)。每层只支持该次测试范围内的结论。
 
 | 层 | 验证内容 | 证据边界 |
 |---|---|---|
