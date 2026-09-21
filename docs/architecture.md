@@ -1,150 +1,66 @@
-# 架构
+# 当前架构
 
-## 历史全景（原三用户设计图）
+适用范围与最后验证时间见 [生产状态](production-state.md)。本页依据 2026-09-21 正式发布记录及 V2 源码，分别描述基础订阅、u1 客户端运行配置和服务器。历史版本见 [历史索引](history/README.md)。
 
-> 2026-09-20 更正：图中 u3 是历史设计，当前已记录用户为 u1/u2；9090 统计源最近实机记录未配置。下图不表示本轮部署状态。
+## 流量路径
 
-```
-                    ┌────────────────────── 中国大陆 ──────────────────────┐
-   用户 u1 ──────────┤ 客户端(Clash Verge / Shadowrocket)                    │
-   用户 u2 ──────────┤   规则分流:                                          │
-   用户 u3 ──────────┤     AI 域名      → TW-AI                            │
-                    │     被墙域名     → HK                               │
-                    │     其余          → 直连（不经过本机）               │
-                    └──────────────────────┬───────────────────────────────┘
-                                           │
-              ┌────────────────────────────┼──────────────────────────────┐
-              │                            │                              │
-         [2400:8d60:6::a1]          [2400:8d60:6::b2]            [23.27.96.243]
-         REALITY :8445              REALITY :8445                 (v4 降级备用)
-              │                            │
-              └────────────┬───────────────┘
-                           ▼
-        ┌──────────────────────────────────────────────┐
-        │  Evoxt 香港 VPS  23.27.96.243                │
-        │                                              │
-        │   sing-box                                   │
-        │     ├─ reality-in     :8445/tcp  ← 主协议     │
-        │     ├─ hy2-in         :443/udp   ← QUIC 备用  │
-        │     └─ tw-test-in     :8444/tcp  ← AI 中继    │
-        │                                              │
-        │   Caddy                                      │
-        │     ├─ :443  AssistHub + 订阅文件 + ACME      │
-        │     └─ :80   ACME HTTP-01                    │
-        │                                              │
-        │   AssistHub 生产服务                          │
-        │     ├─ assisthub-api        :8787            │
-        │     ├─ assisthub-shadow-worker@1/2           │
-        │     ├─ postgres             :5432 (仅本地)   │
-        │     └─ docker-proxy         :6080 (仅本地)   │
-        │                                              │
-        │   runcaihub-traffic  每用户流量统计           │
-        └──────────────────────────────────────────────┘
-                           │
-                           ├──► 直连出网（一般网站）
-                           └──► gw.thunderproxy.net:5959（AI 流量 → 台湾出口）
+```text
+u1 Mac：V2 订阅 + 持久客户端覆写 + 原有全局配置
+  ├─ 私网 / 大陆规则命中 → DIRECT → 设备当前网络
+  ├─ 学校既有规则 / 其他未匹配 → HK
+  │    └─ 香港 VPS 的 HK 身份 → 香港出站 → 目标服务
+  └─ AI 规则 → AI → AI-AUTO
+       └─ 香港 VPS 的 AI 身份 → 台湾上游 → AI 服务
+            旧 TW-AI 8444 仍可手动回退
+
+只有基础订阅、没有 u1 覆写的客户端：
+  私网 DIRECT；AI 走 AI 组；订阅域名 / GFW 命中 HK；未匹配 DIRECT
+  u2 与 Shadowrocket 的最终设备状态仍需单独确认
 ```
 
-## 为什么每个用户一个 IPv6 入口（历史设计推断）
+上述为路径概览，具体优先级取决于实际规则顺序。客户端 DIRECT 从设备网络发起；服务器的直连出站从 VPS 发起。两者在不同位置执行，不能把客户端 DIRECT 画成香港出口。
 
-> 2026-09-20 更正：以下“没有多客户端”和“封一个只死一人”不是实测保证；共享 IPv4、前缀封锁和动态客户端会破坏该假设。保留原设计背景，不用作自动换 IP 的依据。
+## 香港单机入口与出口
 
-**这是整套设计的核心。**
+| 入口 | 协议与身份 | 用途 |
+|---|---|---|
+| 8445/TCP | VLESS + Vision + REALITY，HK/AI 独立认证身份 | HK 身份用原出口；AI 身份经 auth_user 路由到台湾上游 |
+| 443/UDP | Hysteria2，HK/AI 独立认证身份 | 异构备用入口；外部路径失败仍待定位 |
+| 8444/TCP | 原 SS2022 TW-AI | 保留旧台湾路径，尚未关闭 |
+| 443/TCP、80/TCP | Caddy | AssistHub、订阅 HTTPS、证书签发路径 |
 
-GFW 封的是一个**目标 IP**。三个人都连 `23.27.96.243`，从外部观察到的形状是
-"一个境外 IP 同时服务多个大陆来源"——这正是代理服务的特征。
+u1/u2 的 IPv6 入口分别为 `2400:8d60:6::a1`、`2400:8d60:6::b2`，共享同一 VPS 与上游。独立地址不构成独立主机、前缀或供应商故障域，也没有“封一个必定只影响一人”的保证。
 
-`2400:8d60:6::/48` 整段路由到本机，可用的地址数量是天文数字。给每人分一个：
+REALITY 的已配置握手目标为 `www.microsoft.com`。未认证 TLS 目标响应与合法用户代理认证是不同检查；前者不能证明不可识别或端到端健康。HY2 备用的价值是提供不同传输路径，不能仅由 REALITY 外层使用 TCP 推断它不能转发用户 UDP；当前 AI 出站另有显式 UDP 拒绝策略。
 
+## 节点与分组
+
+V2 Mihomo 包含七个节点：HK-REALITY-V4、HK-REALITY-V6、HK-HY2；AI-REALITY-V4、AI-REALITY-V6、AI-HY2；旧 TW-AI。
+
+HK 是 fallback，顺序为 REALITY IPv4 → IPv6 → HY2。AI 是 select，可选 AI-AUTO 或 TW-AI；AI-AUTO 是 fallback，顺序为 AI REALITY IPv4 → IPv6 → HY2。不能把节点数量等同于服务器数量，也不能把 fallback 描述为已经完成测速择优。
+
+Shadowrocket `.conf` 使用 select 组；`.conf-safe` 仅保留 HY2 和旧 TW-AI 相关选择。生成和结构校验通过不等于设备已经导入、启用或自动切换。
+
+## 分流与 DNS 的边界
+
+`routing_policy.py` 统一生成基础订阅的 7,019 条内联规则，最后仍为 DIRECT。V2 身份迁移没有将通用订阅切换为“大陆直连、其余香港”。u1 的这一效果来自 [客户端覆写](../clients/README.md)。
+
+基础 Mihomo DNS 配置包括 fake-ip、DNS IPv6 关闭、经 HK 的 DoH，以及独立的节点域名 bootstrap DNS。u1 的原有全局 DNS/TUN 继续参与最终配置；本页不以生成器字段冒充实机全部配置。基础订阅无远程 GFW/GeoSite/GeoIP 启动依赖，u1 另有大陆 provider，运行依赖需要分别核对。
+
+## 配置生成与发布
+
+```text
+GitHub 版本化代码、测试、规则快照
+                 ↓ 审查后的工具安装（独立操作）
+服务器本地凭据 + 当前服务配置 + 规则快照
+                 ↓ 读取输入基线、共享锁、候选生成与校验
+  服务配置候选                 全用户、全格式订阅候选
+       ↓ 目标版本 check              ↓ 结构 / 身份校验
+  单文件原子替换               订阅目录整代原子交换
+       ↓ 服务加载另行控制            ↓ 客户端下载
+                               持久覆写 → 启用 → 路由验证
 ```
-u1 → 2400:8d60:6::a1
-u2 → 2400:8d60:6::b2
-```
 
-> `u3`（`::c3`）2026-09-19 已删除（多余凭据）；地址仍留在 netplan 里备用。
+代码与本地凭据共同作为生成输入；GitHub 不负责产生或承载真实私钥。单文件替换、订阅目录交换各有原子边界，凭据、配置、运行进程与所有客户端之间没有跨资源事务。GitHub 合并不表示服务自动加载，也不表示订阅或设备自动更新。
 
-于是**没有任何一个入口地址显示出"多个客户端"**。附带好处：**封一个地址只死一个人**。
-
-> 服务端无需为此改配置——REALITY 的 `listen` 是 `"::"`，本来就覆盖本机所有地址。
-
-## 协议选择（历史说明）
-
-> 2026-09-20 更正：未认证 REALITY TLS 返回目标证书不能证明与目标不可区分或用户代理健康；可用性与出口限制须按实际请求分别确认。
-
-### REALITY（主）
-
-`VLESS + XTLS Vision + REALITY`，端口 8445。
-
-- **REALITY** 借用 `www.microsoft.com` 的真实 TLS 证书。不带密钥的探测者连上来，
-  会被**转发到真微软**，看到一张有效的微软证书——没有任何东西能把它和真微软区分开。
-- **XTLS Vision 流控**（`flow: xtls-rprx-vision`）做流量填充，让包长不再有规律。
-- 未用 443 端口，因为 TCP 443 被 Caddy（AssistHub 生产服务）占着。
-  443 只是"噪音更大更好藏"，REALITY 在任何端口都能完成伪装——不值得为边际收益
-  去动一个正常跑着的生产服务。
-
-### Hysteria2（备用）
-
-`443/udp`，QUIC，用 Caddy 签发的 `23-27-96-243.sslip.io` 证书，并配了
-`masquerade` 指向 `www.microsoft.com`（非 Hysteria2 的请求会被转发过去）。
-
-保留它是因为 REALITY 是纯 TCP，**跑不了 UDP**（游戏、语音需要）。
-
-### TW-AI / SS2022（AI 中继）
-
-`8444/tcp`。**不要删。** 订阅里的 `TW-AI` 节点靠它：AI 流量经
-`gw.thunderproxy.net:5959` 走**台湾**出口。
-
-原因：**OpenAI 封香港 IP**，所以 ChatGPT / Claude 这类必须从别处出去。
-
-## 分流规则与 DNS
-
-第二阶段规则全部内联：8 条私网地址直连，23 条 AI 域名走 TW-AI，
-订阅域名精确匹配 HK，6,986 条固定 GFW 快照走 HK，最后 MATCH/FINAL 直连。
-AI 在 GFW 之前；不依赖远程 provider、GeoSite 或 GeoIP 数据库。
-
-HK 组保留原 fallback 类型，顺序改为 REALITY IPv4、REALITY IPv6、Hysteria2，移除 DIRECT。
-选择仍取决于客户端检测结果，不保证节点可用；组失败不再静默直连。
-AI 组仍为 select/TW-AI。Shadowrocket 常规 HK 组使用相同节点顺序，conf-safe 仅有 HK-HY2；
-仅 Rule 和组成员改变，不修改节点协议参数或 General，仍需实机验收。
-
-Mihomo DNS 使用 fake-ip、`dns.ipv6: false`。DoH 经 HK，
-`default-nameserver` 与 `proxy-server-nameserver` 用独立字面 IP DNS 解析节点域名，
-避免节点解析依赖尚未建立的代理。顶层 IPv6 与节点定义保持不变。
-
-快照由 `routing_policy.py` 校验 SHA-256、字节数和规则数后生成，
-安装路径为 `/usr/local/lib/runcaihub/data/rules/`。
-源码、许可、更新和验收边界见 [离线规则交接](routing-2026-09-19.md)。
-
-## 辅助服务
-
-| 服务 | 作用 |
-|---|---|
-| `runcaihub-traffic` | 每 5 秒轮询 Clash API（`127.0.0.1:9090`），按**客户端 IP** 归属流量。Clash API 不暴露代理用户身份，所以按源 IP 归属（三人各用自己的网络，天然可分） |
-| `runcaihub-v6src` | 开机钉死 IPv6 默认路由源地址（见下） |
-
-### 两个容易踩的 IPv6 坑
-
-1. **DAD 延迟**：新加的 IPv6 地址会经历重复地址检测（`tentative` 状态）约几秒，
-   期间不可用。测试要等 DAD 完成，否则会误判为失败。
-2. **出口源地址漂移**：给网卡加了新地址后，内核会把**最新的地址**选为默认出口源。
-   功能上无害（GFW 只看入口），但不确定的行为要修掉——`runcaihub-v6src.service`
-   负责钉回原地址。
-
-
-## V2 施工状态（2026-09-20，未部署）
-
-V2 HK/AI 角色身份、auth_user 路由与 legacy/v2 订阅是仓库实现，不代表线上启用。
-legacy 保留四节点，V2 完整格式七节点、safe 三节点；Shadowrocket 保持手选，不推断手机自动切换。
-生产证据仍以历史部署记录为准；最终提交、121 项回归及独立审查见 [仓库阶段验收报告](v2-phase1-acceptance-2026-09-20.md)。
-
-C 观测分为可信 HTTPS DNS/TCP/TLS/HTTP/应用 JSON、未认证 REALITY handshake-target check、脱敏日志计数、流量样本新鲜度。
-本地健康 schema 为 status/database/query_database 全部 ok，实际部署版本仍待确认；目标握手不代表用户认证。
-invalid connection 保留独立数量/趋势，不一概视为良性，不自动改端口/IP。
-流量状态按无成功 UNKNOWN → 时间无效 UNKNOWN → 超过 60 秒 STALE → 最新失败 UNKNOWN → 近期成功 HEALTHY 判定；
-非 HEALTHY 的旧累计标 historical / last known。按 source IP 估计与认证角色不是同一身份域；
-CGNAT、动态地址、漏采与采样器重启影响累计，不能精确逐用户计费。9090 最近记录未配置，本轮不开放。
-
-凭据/config/运行进程/mode/订阅无跨资源事务；[V2 运维阶段表](runbook.md#v2-施工状态2026-09-20未部署) 规定逐阶段日志和 hash 恢复。
-同锁回滚 legacy 模式+前代订阅；客户端依赖 AI 身份期间保留两套服务身份。
-只批准重启 sing-box；traffic 进程不会因脚本替换自动更新，激活另行获准。本轮没有服务操作或设备测试，
-Windows、Mac、Shadowrocket conf/conf-safe 各自待验收。
+当前仅四个 V2 模块已记录安装，status/traffic 尚未更新，9090 未恢复。具体维护边界见 [运维手册](runbook.md)。
