@@ -1,6 +1,8 @@
 # V2 生产部署检查点 — 2026-09-20
 
-**服务端已部署；u1 Mac 本地候选已试用；整体验收与正式订阅发布未完成。**
+**最新状态（2026-09-21）：V2 正式八文件已按原链接发布，u1 Clash Verge 已实际刷新并验证生效。第二用户/Shadowrocket 实机及 HY2 外部路径保留为未完成观察项，不再阻断本次明确授权的发布。**
+
+以下 2026-09-20 记录保留历史含义；最新发布见文末。
 
 代码基线固定为 `3804d3e4d22172c8d41a8ad9cf04c3003f21d6fa`，分支 `codex/v2-phase1-20260920`。部署记录提交不改变该测试基线。未 merge main、reset 或 force-push。
 
@@ -91,3 +93,30 @@ Mac 隔离 Mihomo 探针：两用户 AI REALITY IPv4 均 TW；u1 HK REALITY IPv4
 5. 服务端故障按本次私有备份恢复 credential + config，生产路径 check 后仅重启 sing-box；已有新身份客户端时先切回旧路径。订阅单独回滚不重启代理。
 
 9090/统计、旧 8444 退役、WireGuard 清理、性能调参、换 IP 或新增 VPS 均未执行。
+
+
+## 正式发布 — 2026-09-21
+
+用户在获知原链接仍为 legacy、本机只是缓存试用后明确授权“发布 更新没关系的”。此前两用户实机前置门槛由本次指令放宽；未把未测项目标记为通过。
+
+- 发布时间：2026-09-21 **02:02:59 UTC / 10:02:59 CST**。
+- 复核现有身份/路由与已安装构建器一致后，备份最新凭据、配置和订阅到服务器私有 `publication-20260921T020259Z/`（位于原 V2 私有目录内）。保存旧代 hash。
+- 将 subscription_policy.ai_mode 切为 v2，真实八文件逐格式/身份校验通过，再以仓库 `subs.publish_unlocked` 和共享锁执行原子整目录发布。
+- 两用户 × YAML/TXT/CONF/CONF-SAFE 共八文件名称和原 URL 完全不变。Mac 经现有代理、正常 TLS 校验下载全部八文件，SHA-256 均与生产正文一致。
+- sing-box config 未变，sing-box/Caddy/AssistHub PID 全部未变；本次无服务重启。旧 HK、HY2、8444 和已部署 AI 身份保留。
+- 源码仍是固定测试基线 `3804d3e4d22172c8d41a8ad9cf04c3003f21d6fa`；本次仅发布和记录，无仓库功能修改。
+
+### u1 原链接刷新与本地策略保留
+
+发布前发现 cn_domain/cn_ip 定义与 DIRECT 规则此前仅存在本地缓存，正式订阅不包含它们。已把原两个 provider 定义迁入该订阅持久 merge 覆写，并在其脚本中补回缺失的大陆 DIRECT 规则（位于最终规则之前），再调用原 HK 默认覆写。学校前置规则、全局 DNS/TUN 及其他订阅不变。私有备份在本任务 `work/private-client-publish-backup/`。
+
+实际点击该订阅的“刷新”；UI 更新时间变为当天刚刚更新。本地下载缓存 SHA-256 与原 URL 正式 V2 文件一致，不再是手工试用缓存。运行配置 Mihomo 原生解析通过；三个 AI 节点存在，大陆规则保留，最终 MATCH,HK。
+
+刷新后重新通过源端口关联连接日志与可信 TLS 请求：百度 200 / cn_domain DIRECT；Zotero 200 / MATCH HK；CUHK 200 / hk 后缀 HK；Monash Okta 302 / 原规则 HK；OpenAI API 401（未认证请求）/ 新 AI REALITY；ChatGPT trace 200 / TW，链路 AI → AI-AUTO → AI-REALITY-V4。
+
+### 剩余观察与使用方式
+
+- 两位用户继续使用各自原订阅地址，更新订阅即可获取 V2，不需换链接或重新导入。
+- 当前 Mac 已代为更新；另一用户与 Shadowrocket 尚未由本次操作更新或实测。
+- 历史 Mac HY2 外部失败仍未定位，本次未复测或宣称修复；REALITY 当前实际通过，旧 TW-AI 保留供手动回退。
+- 仅订阅问题可恢复本次备份旧代及 legacy mode，不重启服务；已有设备使用新 AI 身份，回退订阅时仍须保留服务端新身份。
