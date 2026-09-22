@@ -1,5 +1,7 @@
 # RuncaiHub 接手约定
 
+本目录继承仓库根 `AGENTS.md` 的通用工程纪律；以下网络/凭据/设备规则更严格，冲突时以本文件为准。
+
 先读 `docs/production-state.md`、`docs/architecture.md`、`clients/README.md` 和 `docs/runbook.md`。历史文档按其日期、组件和设备范围使用。
 
 - 默认分支 HEAD 不等于全部组件的实机版本。每次说明“当前”状态时列明来源和最后验证时间；没有现场读取就注明依据部署记录。
