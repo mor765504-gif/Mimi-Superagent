@@ -1,3 +1,5 @@
+> **Historical v4 reference.** This document records the 2026-09-16 architecture/work programme and is no longer the current construction authority. Use [../architecture/LEAN_CORE.md](../architecture/LEAN_CORE.md) and [../program/NEXT.md](../program/NEXT.md) for current work. The original AH-001…AH-112 requirement wording remains preserved in `CAPABILITY_COVERAGE.md`.
+>
 # AssistHub / RuncaiHub v4.0 工程设计包
 
 2026-09-16。以已经确认的用户原则收敛，停止逐项追问专业工程细节。
