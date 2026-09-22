@@ -1,7 +1,7 @@
 # AssistHub 仓库整合与工程减负：完整改动方案 v1.1
 
 日期：2026-09-22  
-状态：润已批准执行的 v1.1 施工方案。2026-09-22 已据此建立仓库 canonicalization 候选：整合 Lean monorepo、Hermes persona 与 Lark status-card 设计，并收拢现行入口/架构/工程纪律。状态卡功能施工、旧兼容层退役、远端旧分支删除和 VPS 生产部署不因本次仓库整合自动完成。  
+状态：润已批准并于 2026-09-22 完成仓库 canonicalization。PR #10 已合入 `main`（merge `17b2319`）：整合 Lean monorepo、Hermes persona 与 Lark status-card 设计，并收拢现行入口/架构/工程纪律；PR #11 随后带入遗漏的 DeepSeek route-metadata 代码/回归测试（merge `a3eb069`）。旧 v4/Lark 草稿 PR 已关闭。状态卡运行实现、旧兼容层退役和 VPS 生产部署未因本次仓库清洗自动完成。当前连接器不提供删除 branch/ref 的写接口，因此旧分支引用本轮未物理删除；其当前性已由 `main` 与历史标记取代。  
 范围：`mor765504-gif/assisthub`，包括已导入的 `attendance/` 和 `infra/` 的代码归属说明；不擅自修改、归档或删除原独立仓库。
 
 本版修正：明确整理与行为变更的边界；把最终批准绑定到具体候选版本；补充合并回退和安全删分支条件；补上 Docker 副本同步；在少数旧施工入口直接标明历史用途；细化卡片失效与并发处理，并取消卡片对成本/业务推进的前置限制。没有增加独立治理平台、通用卡片框架或逐步审批。
