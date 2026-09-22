@@ -18,7 +18,7 @@ SCHEMA_DIR = Path(st.__file__).resolve().parent
 
 def local(day, hhmm, day_offset=0):
     hour, minute = (int(x) for x in hhmm.split(":"))
-    return datetime(2026, 9, day + day_offset, hour, minute, tzinfo=LOCAL_TZ)
+    return datetime(2026, 9, day, hour, minute, tzinfo=LOCAL_TZ) + timedelta(days=day_offset)
 
 
 def task(title, minutes=None, due=None, due_kind=None, kind="MOVABLE", task_id=None):
@@ -71,6 +71,27 @@ class PlannerTest(unittest.TestCase):
         self.assertEqual(r["blocks"][0]["title"], "早的")
         self.assertTrue(r["blocks"][0]["estimate_assumed"])
         self.assertEqual(r["blocks"][0]["minutes"], scheduling.DEFAULT_POLICY["default_estimate_minutes"])
+
+
+    def test_work_due_far_out_waits_until_its_lead_time(self):
+        far = local(23, "12:00", day_offset=25).astimezone(timezone.utc).isoformat()
+        soon = local(24, "12:00").astimezone(timezone.utc).isoformat()
+        r = scheduling.plan(NOW, [task("远期大作业", 120, due=far, due_kind="datetime"),
+                                  task("明天要交", 60, due=soon, due_kind="datetime")], busy=[])
+        self.assertEqual([b["title"] for b in r["blocks"]], ["明天要交"])
+        self.assertEqual(r["unplaced"], [])  # not unplaced: simply not due to start yet
+
+    def test_work_is_pulled_forward_only_when_the_deadline_needs_it(self):
+        # due in 12 days, so the lead window opens in 2 days; more work than that window holds
+        due = local(23, "18:00", day_offset=12).astimezone(timezone.utc).isoformat()
+        window_open = datetime.fromisoformat(due) - timedelta(days=10)
+        r = scheduling.plan(NOW, [task("很大的活", 5000, due=due, due_kind="datetime")], busy=[],
+                            horizon_days=14)
+        pulled = [b for b in r["blocks"] if b["pulled_forward"]]
+        self.assertTrue(pulled)
+        self.assertTrue(all(datetime.fromisoformat(b["starts_at"]) < window_open for b in pulled))
+        self.assertTrue(all(not b["pulled_forward"] for b in r["blocks"]
+                            if datetime.fromisoformat(b["starts_at"]) >= window_open))
 
 
 class EventCommandsTest(unittest.TestCase):
