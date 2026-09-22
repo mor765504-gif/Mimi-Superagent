@@ -68,6 +68,24 @@ TOOL_SPECS = [
      "inputSchema": {"type": "object", "properties": {
          "task_id": {"type": "string"}, "due": {"type": ["string", "null"]}, "expected_version": {"type": ["integer", "null"]}},
          "required": ["task_id", "due"], "additionalProperties": False}},
+    {"name": "get_waiting", "description": "What the user is waiting for from someone else, grouped as overdue / "
+     "quiet (no movement for days, a follow-up may be worth drafting) / waiting / needs_more / received.",
+     "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False}},
+    {"name": "record_waiting", "description": "Record that the user is waiting for something from someone "
+     "(a reply, a document, a decision). expect_by: YYYY-MM-DD or ISO-8601 with offset. Check data.applied.",
+     "inputSchema": {"type": "object", "properties": {
+         "subject": {"type": "string"}, "counterparty": {"type": ["string", "null"]},
+         "channel": {"type": ["string", "null"]}, "expect_by": {"type": ["string", "null"]},
+         "since": {"type": ["string", "null"]}, "notes": {"type": ["string", "null"]},
+         "request_key": {"type": ["string", "null"]}}, "required": ["subject"], "additionalProperties": False}},
+    {"name": "update_waiting", "description": "Move a waiting item: received (a reply arrived), needs_more "
+     "(it arrived but something is missing), done, cancelled, or back to waiting. A reply arriving does NOT "
+     "close the item: use done only when the user says the matter is finished. Check data.applied.",
+     "inputSchema": {"type": "object", "properties": {
+         "waiting_id": {"type": "string"},
+         "status": {"type": "string", "enum": ["waiting", "received", "needs_more", "done", "cancelled"]},
+         "note": {"type": ["string", "null"]}, "expected_version": {"type": ["integer", "null"]}},
+         "required": ["waiting_id", "status"], "additionalProperties": False}},
     {"name": "get_source_health", "description": "Per-source green/yellow/grey/red health from the ops probe.",
      "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False}},
     {"name": "get_system_overview", "description": "Aggregate source health, tool availability, and pending counts.",

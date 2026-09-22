@@ -35,7 +35,8 @@ def _clock(ts):
     return value.astimezone(DISPLAY_TZ).strftime("%m-%d %H:%M") if value else "—"
 
 
-def _ago(ts, now):
+def ago(ts, now):
+    """Human relative time; shared with the brief card."""
     value = _dt(ts)
     if value is None:
         return "无记录"
@@ -53,9 +54,9 @@ def _row(item, now, with_data_time=True):
     head = "%s **%s**　%s" % (DOTS.get(item["color"], "⚪"), item["label"], item["state"])
     detail = []
     if item["lifecycle"] != "planned":
-        detail.append("检查 %s" % _ago(item.get("checked_at"), now))
+        detail.append("检查 %s" % ago(item.get("checked_at"), now))
         if with_data_time:
-            detail.append("新数据 %s" % _ago(item.get("data_updated_at"), now))
+            detail.append("新数据 %s" % ago(item.get("data_updated_at"), now))
     if item.get("reason"):
         detail.append(str(item["reason"]))
     return head + ("\n<font color='grey'>%s</font>" % " · ".join(detail) if detail else "")

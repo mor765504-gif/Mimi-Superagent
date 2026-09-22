@@ -6,7 +6,8 @@ from ..contracts import NAMED_TOOLS
 # NAMED_TOOLS registry, which also lists tools well beyond Lean Core's current scope
 # (record_task, stage_action, ...).
 EXPOSED_TOOLS = ("complete_task", "get_ai_cost", "get_attendance", "get_brief", "get_source_health",
-                 "get_system_overview", "get_tasks", "record_task", "reschedule_task", "snooze")
+                 "get_system_overview", "get_tasks", "get_waiting", "record_task", "record_waiting",
+                 "reschedule_task", "snooze", "update_waiting")
 
 assert set(EXPOSED_TOOLS) <= set(NAMED_TOOLS), "EXPOSED_TOOLS must be a subset of the frozen NAMED_TOOLS contract"
 # Reads and internal task commands only (P0, plus P1 reschedule of the user's own task);

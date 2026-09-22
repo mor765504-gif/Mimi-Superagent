@@ -73,7 +73,9 @@ Implement FIXED / SEMI_FIXED / MOVABLE rules, capacity, rolling replanning and s
 Stable mapping, idempotent create/update/cancel, write readback and drift handling. Apple remains display/consumption, not canonical state.
 
 ### 6. Waiting / commitment / closure
-Keep received/processing/supplement/completed distinct. Draft follow-ups automatically where useful; external sends remain within P2/standing-permission rules.
+Keep received/processing/supplement/completed distinct.
+
+Status: waiting items are live in Core schema v4 (`waiting`, `waiting_events`) with `record_waiting`, `update_waiting` and `get_waiting` exposed to Hermes. A reply never closes an item by itself: `received` and `needs_more` stay open until the user says it is finished. `get_waiting` marks items with no movement for five days as `quiet`, and the brief lists overdue, quiet and just-received items. Still open: drafting the follow-up message itself (P2, approval-controlled) and linking waiting items to tasks/evidence. Draft follow-ups automatically where useful; external sends remain within P2/standing-permission rules.
 
 ### 7. Compatibility retirement
 Retire old PostgreSQL/API/bridge paths only after remaining consumers, rollback needs and replacement health are explicit. No “cleanup” deletion of still-running dependencies.
