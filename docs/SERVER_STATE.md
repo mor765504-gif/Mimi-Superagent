@@ -1,6 +1,6 @@
 # Production server state
 
-Observed 2026-09-22T09:50Z (read-only snapshot); Lean release and Lark delivery rows updated 2026-09-22T15:20Z after the daily-brief deployment. Re-observe before acting on it; this file does not update itself.
+Observed 2026-09-22T09:50Z (read-only snapshot); Lean release, Lark delivery and usage-bridge rows updated 2026-09-22T15:30Z. Re-observe before acting on it; this file does not update itself.
 
 ## Host
 
@@ -16,9 +16,10 @@ Observed 2026-09-22T09:50Z (read-only snapshot); Lean release and Lark delivery 
 
 | Service | State | Release / notes |
 |---|---|---|
-| `assisthub-core` | active | `/opt/assisthub-lean/releases/0d66b9daa09a` (main after PR #14; previous `51690bfcaf25`, `f65ffbb6460b` kept for rollback); user `assisthub-core`; DB `/var/lib/assisthub-core/core.db`; socket `/run/assisthub-core/core.sock` (0660, group `assisthub-core`) |
+| `assisthub-core` | active | `/opt/assisthub-lean/releases/2a395dc5df1c` (main after PR #16; Core process last restarted on `0d66b9daa09a`, whose `core/` is identical; earlier releases kept for rollback); user `assisthub-core`; DB `/var/lib/assisthub-core/core.db`; socket `/run/assisthub-core/core.sock` (0660, group `assisthub-core`) |
 | `assisthub-drain` | active | same release; drains `/var/spool/assisthub/{moodle,attendance}` (setgid 2770, group `assisthub-core`) |
 | `assisthub-ops-bridge.timer` | active | every minute, legacy ops probe health (PostgreSQL) → Core `component_health` |
+| `assisthub-usage-pg.timer`, `assisthub-usage-hermes.timer` | active | every 10 min, legacy `ai_model_usage` (as `assisthub`) and Hermes `session_model_usage` growth (as `hermes`, counters in `/var/lib/assisthub-usage-hermes/`) → Core `usage_ledger`. Backfill 2026-09-22: 51 legacy rows (16–17 Sep) + 14 Hermes records; month total $0.0578, all "estimated" (DeepSeek prices unconfirmed; Hermes's own estimate for its share is $0.0196 vs Core's $0.0276) |
 | `assisthub-lark-brief.timer` | active | daily brief (`get_brief`) to the Lark private chat at 08:00 Asia/Shanghai, `Persistent=true`; first scheduled run 2026-09-23 08:00 +08. A 【测试】 brief was sent 2026-09-22 23:15 +08 and read back through the Lark API (interactive card, same chat, not deleted) |
 | `assisthub-lark-status.timer` | active | status card every 5 min: current card sent 23:15 +08 and updated in place by the next run; pushes only on degradation/recovery. Both units run as `assisthub` with `/etc/assisthub-core/lark.env` (root:assisthub 0640, Lark app credentials copied server-side from Hermes) and state in `/var/lib/assisthub-lark/state.json` |
 | `hermes-gateway-7944f2ae` | active | Hermes v0.21.4, user `hermes`, Lark (`FEISHU_DOMAIN=lark`, websocket), DM pairing (1 approved user), model `deepseek-flash`. Feishu toolsets: `todo, memory, clarify, session_search, search, mcp-assisthub-core` (no terminal/file/code/browser). Persona: `SOUL.md` from `deploy/hermes/`; Feishu reasoning block off. Maintained from the Mac Hermes Desktop app via an SSH connection as `hermes@…:2222` (Mac key in `/home/hermes/.ssh/authorized_keys`; dashboard pre-built, started on demand on 127.0.0.1 only) |
@@ -33,7 +34,7 @@ Observed 2026-09-22T09:50Z (read-only snapshot); Lean release and Lark delivery 
 
 ## Known gaps seen during the brief deployment
 
-- Core `usage_ledger` has no rows: legacy DeepSeek callers record only in PostgreSQL, so the brief reports AI spend as unknown.
+- Resolved the same evening: Core `usage_ledger` was empty (legacy DeepSeek callers recorded only in PostgreSQL); the usage bridge now feeds it.
 - Hermes gateway restarted 2026-09-22 23:16 +08 to load `get_brief` over MCP; tools listed: `get_ai_cost, get_attendance, get_brief, get_source_health, get_system_overview`.
 
 ## Core contents at snapshot
