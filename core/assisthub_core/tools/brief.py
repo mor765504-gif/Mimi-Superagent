@@ -21,6 +21,7 @@ from __future__ import annotations
 from datetime import datetime, timedelta, timezone
 
 from ..contracts import make_tool_response
+from ..projections import is_submitted
 
 LOCAL_TZ = timezone(timedelta(hours=8))
 WEEKDAYS = ("周一", "周二", "周三", "周四", "周五", "周六", "周日")
@@ -42,11 +43,6 @@ def _parse(ts):
     except ValueError:
         return None
     return value if value.tzinfo else value.replace(tzinfo=timezone.utc)
-
-
-def is_submitted(status_text):
-    # Moodle's own wording; "Draft (not submitted)" and "No submissions ..." stay pending
-    return bool(status_text) and status_text.strip().lower().startswith("submitted")
 
 
 def _section_from_error(error):
@@ -136,10 +132,13 @@ def cost_section(response, ledger_ever_used=True):
 
 
 def tasks_section(groups):
-    """Open tasks from tasks.open_tasks: overdue and today listed, the rest counted."""
+    """Open tasks from tasks.open_tasks: overdue and today listed, the rest counted.
+    Tasks projected from Moodle are left out here because the deadlines section already
+    lists that assignment; showing both would read as two separate things to do."""
     if groups is None:
         return _section_from_error("tasks unreadable")
     brief_fields = ("task_id", "title", "due_at", "due_kind")
+    groups = {k: [t for t in (v or []) if t.get("origin") != "moodle"] for k, v in groups.items()}
     listed = {k: [{f: t.get(f) for f in brief_fields} for t in groups.get(k) or []] for k in ("overdue", "today")}
     status = "ok" if (listed["overdue"] or listed["today"]) else "empty"
     return {"status": status, **listed, "upcoming_count": len(groups.get("upcoming") or []),

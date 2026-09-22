@@ -1,0 +1,58 @@
+"""The upkeep tick: order, summary shape, and honest failure."""
+import io
+import json
+import unittest
+from contextlib import redirect_stdout
+
+from adapters.secretary_tick import cli
+from assisthub_core import contracts as c
+
+NOW = "2026-09-23T01:00:00+00:00"
+
+
+class FakeCore:
+    def __init__(self, sync_status="ok", plan_status="ok"):
+        self.calls = []
+        self.sync_status, self.plan_status = sync_status, plan_status
+
+    def tool(self, name, args=None):
+        self.calls.append((name, args))
+        if name == "sync_source_tasks":
+            if self.sync_status == "unavailable":
+                return c.make_tool_response(name, "unavailable", NOW, error="core_busy")
+            return c.make_tool_response(name, "ok", NOW, data={"applied": True, "reason": None, "created": 2,
+                                                               "rescheduled": 1, "completed": 1, "unchanged": 7})
+        if self.plan_status == "unavailable":
+            return c.make_tool_response(name, "unavailable", NOW, error="planner_error")
+        return c.make_tool_response(name, "ok", NOW, data={
+            "applied": True, "reason": None, "plan_run_id": "p1", "blocks_made": 3, "superseded_blocks": 2,
+            "unplaced": [{"task_id": "t1", "title": "复习", "missing_minutes": 90, "reason": "no_capacity_before_due"}],
+            "horizon_end": NOW})
+
+
+class TickTest(unittest.TestCase):
+    def test_syncs_then_plans_and_summarises(self):
+        core = FakeCore()
+        summary = cli.run_tick(core)
+        self.assertEqual([name for name, _ in core.calls], ["sync_source_tasks", "plan_schedule"])
+        self.assertEqual(summary["sync"]["created"], 2)
+        self.assertEqual(summary["plan"]["blocks_made"], 3)
+        self.assertEqual(summary["plan"]["unplaced"], [{"title": "复习", "missing_minutes": 90}])
+
+    def test_a_failed_sync_does_not_plan(self):
+        core = FakeCore(sync_status="unavailable")
+        summary = cli.run_tick(core)
+        self.assertEqual([name for name, _ in core.calls], ["sync_source_tasks"])
+        self.assertEqual(summary["sync"], "unavailable")
+
+    def test_exit_codes(self):
+        with redirect_stdout(io.StringIO()) as out:
+            self.assertEqual(cli.main([], env={}, core=FakeCore()), 0)
+        self.assertIn("blocks_made", out.getvalue())
+        with redirect_stdout(io.StringIO()):
+            self.assertEqual(cli.main([], env={}, core=FakeCore(plan_status="unavailable")), 2)
+        self.assertEqual(cli.main([], env={}), 2)  # no socket configured
+
+
+if __name__ == "__main__":
+    unittest.main()
