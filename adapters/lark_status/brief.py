@@ -100,6 +100,31 @@ def _deadlines_md(section, now):
     return "\n".join(lines)
 
 
+def _tasks_md(section, now):
+    if section["status"] == "unavailable":
+        return _unavailable(section, "待办")
+    lines = []
+    for t in section.get("overdue") or []:
+        lines.append("<font color='red'>已逾期</font>　%s　<font color='grey'>%s</font>" % (
+            t.get("title"), _task_due_words(t, now)))
+    for t in section.get("today") or []:
+        lines.append("今天　%s　<font color='grey'>%s</font>" % (t.get("title"), _task_due_words(t, now)))
+    if not lines:
+        lines.append("今天没有到期的待办")
+    rest = [(section.get("upcoming_count"), "之后到期 %d 项"), (section.get("undated_count"), "没定时间 %d 项"),
+            (section.get("snoozed_count"), "推迟中 %d 项")]
+    rest = [fmt % n for n, fmt in rest if n]
+    if rest:
+        lines.append("<font color='grey'>%s</font>" % "，".join(rest))
+    return "\n".join(lines)
+
+
+def _task_due_words(task, now):
+    if task.get("due_kind") == "date":
+        return "截止 %s" % task.get("due_at")
+    return _due_words(task.get("due_at"), now)
+
+
 def _system_md(section):
     if section["status"] == "unavailable":
         return _unavailable(section, "系统状态")
@@ -138,10 +163,14 @@ def render_brief(response, now, test=False):
     else:
         d = response["data"]
         title += " %s" % d.get("weekday", "")
-        overdue = bool(d["deadlines"].get("overdue"))
+        overdue = bool(d["deadlines"].get("overdue")) or bool((d.get("tasks") or {}).get("overdue"))
         template = "orange" if overdue else "blue"
         body = [
             "**📅 日程**\n日历还没接入，今天的安排我看不到。",
+        ]
+        if d.get("tasks"):  # older Core builds have no tasks section
+            body.append("**📌 待办**\n" + _tasks_md(d["tasks"], now))
+        body += [
             "**✅ 签到码**\n" + _attendance_md(d["attendance"]),
             "**📝 作业**\n" + _deadlines_md(d["deadlines"], now),
             "**🖥 系统**\n" + _system_md(d["system"]),

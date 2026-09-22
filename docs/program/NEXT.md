@@ -58,6 +58,8 @@ Status: adapter implemented in `adapters/lark_status/` with dry-run/fixture prev
 ### 3. Minimum secretary state and named tools
 Expand from read-only status into Task / Event / Deadline / Waiting / evidence relations.
 
+Status: tasks are live in Core schema v3 (`tasks`, `task_events`). The commands `record_task`, `complete_task`, `snooze` and `reschedule_task`, plus the read `get_tasks`, are exposed to Hermes, and the brief lists overdue and due-today tasks. Still open: waiting/closure, evidence links, events and deadlines as separate objects.
+
 Deliver in usable increments:
 - brief, schedule, tasks, waiting;
 - record/correct/complete/snooze commands through Core;

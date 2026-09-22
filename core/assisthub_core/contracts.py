@@ -10,7 +10,7 @@ import json
 from datetime import datetime
 
 CONTRACT_VERSION = "1.0"
-SCHEMA_VERSION = 2  # SQLite canonical schema; schema_v1.sql then schema_v2.sql deltas, recorded in schema_meta
+SCHEMA_VERSION = 3  # SQLite canonical schema; schema_v1/v2/v3.sql deltas in order, recorded in schema_meta
 
 # ---- production config keys (values live outside Git) ----------------------
 CONFIG_KEYS = {

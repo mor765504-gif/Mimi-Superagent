@@ -15,7 +15,8 @@ def row(component_id, health, observed_at=NOW, reason_code="ok"):
 ALL_HEALTHY = [row("whatsapp-collector", "healthy"), row("moodle-full-sync", "healthy"),
               row("attendance-watcher", "healthy"), row("attendance-extractor", "healthy")]
 
-ALL_TOOLS = ("get_ai_cost", "get_attendance", "get_brief", "get_source_health", "get_system_overview")
+ALL_TOOLS = ("complete_task", "get_ai_cost", "get_attendance", "get_brief", "get_source_health",
+             "get_system_overview", "get_tasks", "record_task", "reschedule_task", "snooze")
 
 
 class GetSystemOverviewTest(unittest.TestCase):

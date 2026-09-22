@@ -17,6 +17,7 @@ from urllib.request import Request, urlopen
 from ..contracts import make_tool_response
 from ..usage.query import get_ai_cost as _get_ai_cost
 from .attendance import CoreAttendance, LegacyAttendanceAPI, get_attendance as _get_attendance
+from .. import tasks as _tasks
 from .brief import get_brief as _get_brief, local_day_bounds
 from .source_health import build_source_health
 from .system_overview import get_system_overview as _get_system_overview
@@ -25,14 +26,20 @@ from .system_overview import get_system_overview as _get_system_overview
 # contracts.NAMED_TOOLS which also lists tools well beyond current scope
 # (record_task, stage_action, ...). get_system_overview's "tools" field
 # reports this set, not a static Hermes-exposed subset.
-IMPLEMENTED_TOOLS = ("get_source_health", "get_system_overview", "get_ai_cost", "get_attendance", "get_brief")
+COMMAND_TOOLS = ("record_task", "complete_task", "snooze", "reschedule_task")
+IMPLEMENTED_TOOLS = ("get_source_health", "get_system_overview", "get_ai_cost", "get_attendance", "get_brief",
+                     "get_tasks") + COMMAND_TOOLS
 
 
 class ToolContext:
-    def __init__(self, reader, env, now=None):
+    """``command(name, args, now)`` runs a task command through the single writer; only
+    Core's server provides it, so read-only callers (tests, fixtures) cannot write."""
+
+    def __init__(self, reader, env, now=None, command=None):
         self.reader = reader
         self.env = env
         self.now = now or (lambda: datetime.now(timezone.utc))
+        self.command = command
 
 
 def _component_health_rows(conn):
@@ -115,6 +122,36 @@ def _dispatch_get_attendance(args, ctx):
     return _get_attendance(provider, now=ctx.now(), week=args.get("week"))
 
 
+def _open_tasks(ctx, now):
+    conn = ctx.reader()
+    try:
+        return _tasks.open_tasks(conn, now)
+    finally:
+        conn.close()
+
+
+def _dispatch_get_tasks(args, ctx):
+    now = ctx.now()
+    groups = _open_tasks(ctx, now)
+    visible = sum(len(groups[k]) for k in ("overdue", "today", "upcoming", "undated"))
+    return make_tool_response("get_tasks", "ok" if visible or groups["snoozed"] else "empty", now.isoformat(),
+                              data=groups, freshness_s=0,
+                              pending_count=len(groups["overdue"]) + len(groups["today"]))
+
+
+def _command_dispatcher(name):
+    def dispatch(args, ctx):
+        now = ctx.now()
+        if ctx.command is None:
+            return make_tool_response(name, "unavailable", now.isoformat(), error="no_writer_in_this_context")
+        try:
+            receipt = ctx.command(name, args or {}, now)
+        except _tasks.TaskInputError as exc:
+            return make_tool_response(name, "unavailable", now.isoformat(), error="bad_request: %s" % exc)
+        return make_tool_response(name, "ok", now.isoformat(), data=receipt, freshness_s=0)
+    return dispatch
+
+
 def _latest_moodle_assignments(conn):
     """Latest version of each Moodle assignment: (payload dict, occurred_at)."""
     cur = conn.execute(
@@ -161,7 +198,8 @@ def _dispatch_get_brief(args, ctx):
 
     return _get_brief(now, _safe(moodle_rows), _safe(lambda: _dispatch_get_attendance({}, ctx)),
                       _safe(lambda: _dispatch_get_system_overview({}, ctx)), _safe(cost),
-                      ledger_ever_used=_safe(ledger_ever_used) is not False)
+                      ledger_ever_used=_safe(ledger_ever_used) is not False,
+                      task_groups=_safe(lambda: _open_tasks(ctx, now)))
 
 
 _DISPATCH = {
@@ -170,7 +208,9 @@ _DISPATCH = {
     "get_ai_cost": _dispatch_get_ai_cost,
     "get_attendance": _dispatch_get_attendance,
     "get_brief": _dispatch_get_brief,
+    "get_tasks": _dispatch_get_tasks,
 }
+_DISPATCH.update({name: _command_dispatcher(name) for name in COMMAND_TOOLS})
 
 
 def call_tool(name, args, ctx):
