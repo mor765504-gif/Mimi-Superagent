@@ -196,3 +196,15 @@ class PipelineSpoolHookTests(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class SpoolFileModeTests(unittest.TestCase):
+    def test_spooled_file_is_group_readable(self):
+        import stat
+        old = os.umask(0o022)
+        try:
+            with tempfile.TemporaryDirectory() as root, mock.patch.dict(os.environ, {'ASSISTHUB_SPOOL_DIR': root}):
+                run_write()
+                self.assertEqual(stat.S_IMODE(spooled(root)[0].stat().st_mode), 0o640)
+        finally:
+            os.umask(old)

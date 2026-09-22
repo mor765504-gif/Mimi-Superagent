@@ -95,7 +95,7 @@ export async function appendEnvelope(spoolDir, source, envelope) {
   const tmpPath = path.join(dir, `${name}.tmp`);
   const finalPath = path.join(dir, `${name}.json`);
 
-  const fh = await fs.open(tmpPath, "wx", 0o600);
+  const fh = await fs.open(tmpPath, "wx", 0o640)  // group-readable: the drain runs as another user in the spool group;
   try {
     await fh.writeFile(data, "utf8");
     await fh.sync();

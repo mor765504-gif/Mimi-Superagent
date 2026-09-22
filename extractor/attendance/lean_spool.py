@@ -125,7 +125,7 @@ def append_envelope(spool_dir, source, envelope):
     name = "%020d-%06d" % (time.time_ns(), next(_counter) % 1_000_000)
     tmp_path = directory / (name + ".tmp")
     final_path = directory / (name + ".json")
-    fd = os.open(str(tmp_path), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    fd = os.open(str(tmp_path), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o640)  # group-readable: the drain runs as another user in the spool group
     try:
         with os.fdopen(fd, "wb") as f:
             f.write(data)
