@@ -20,7 +20,7 @@
 ## Historical snapshot — exported 2026-09-14
 
 
-A full snapshot of the private AI secretary running on the VPS (`23.27.96.23`), exported on 2026-09-14.
+A full snapshot of the private AI secretary running on the VPS (now `23.27.96.243`; `23.27.96.23` at export time), exported on 2026-09-14.
 It contains application code, systemd units, the database schema, and design documents. **It contains no keys, sessions, or data.**
 
 ## System architecture

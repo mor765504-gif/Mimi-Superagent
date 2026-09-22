@@ -27,7 +27,7 @@
 | commit | 见本次提交 |
 | 执行命令 | SSH 实测 `/tmp/b01b.sh`；本地 `git` / `gh` 查询 |
 | 执行时间 | 2026-09-16T10:13:11Z、10:13:40Z（UTC） |
-| 环境 | 生产 VPS 23.27.96.23；本地 macOS git 工作树 |
+| 环境 | 生产 VPS 23.27.96.243；本地 macOS git 工作树 |
 | 证据路径 | `docs/architecture/REPO_MAP.md` 各节内联 |
 | 覆盖需求 | AH-108、AH-109、AH-112 |
 | **尚未验证** | 数据库内部一切（schema、角色实际权限、RLS、sequence、行数、队列水位）；未做独立 reviewer 审查 |
