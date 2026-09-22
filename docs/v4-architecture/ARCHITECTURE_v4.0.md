@@ -1,3 +1,5 @@
+> **Historical v4 reference.** This document records the 2026-09-16 architecture/work programme and is no longer the current construction authority. Use [../architecture/LEAN_CORE.md](../architecture/LEAN_CORE.md) and [../program/NEXT.md](../program/NEXT.md) for current work. The original AH-001…AH-112 requirement wording remains preserved in `CAPABILITY_COVERAGE.md`.
+>
 # AssistHub / RuncaiHub 总体工程架构 v4.0
 
 日期：2026-09-16。交付性质：目标架构、接口契约、发布计划与覆盖登记；不是生产部署报告。
