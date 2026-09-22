@@ -5,7 +5,21 @@
 > Target design: [docs/architecture/LEAN_CORE.md](docs/architecture/LEAN_CORE.md)  
 > Current execution entry: [docs/program/NEXT.md](docs/program/NEXT.md)
 >
-> This is a target architecture, not a claim that SQLite, Feishu/Hermes, Google writeback, or the new secretary loop is already deployed. Existing PostgreSQL/runtime history remains below for recovery and provenance.
+> **Live since 2026-09-22:** Feishu (Lark) → Hermes → AssistHub named tools → SQLite Lean Core is running on the VPS for read-only tools (`get_attendance`, `get_source_health`, `get_system_overview`, `get_ai_cost`); Moodle and attendance collectors feed the Core through the spool. Google writeback and the full secretary loop are not deployed yet. Current production state: [docs/SERVER_STATE.md](docs/SERVER_STATE.md). PostgreSQL remains the primary store for the legacy services.
+
+## Repository layout (monorepo since 2026-09-22)
+
+| Path | Contents |
+|---|---|
+| `core/` | Lean Core: frozen contracts, SQLite single writer, socket server, named tools, usage ledger, MCP server for Hermes |
+| `adapters/` | Durable spool, collector mappings, drain daemon, ops-probe → Core health bridge |
+| `deploy/systemd/` | Units for Core, drain and ops bridge, as deployed |
+| `attendance/` | Sign-in code pipeline (Moodle collector, extractor, API); imported from `assisthub-attendance` with history |
+| `infra/` | Hong Kong exit node / VPN architecture and runbooks; imported from `runcaihub-infra` with history (live subscription links stay on the server, never in Git) |
+| `ops/` | Deterministic ops probe (legacy PostgreSQL) |
+| `bridge/`, `db/`, `vps/`, `docs/` | DeepSeek bridge, legacy PostgreSQL schema/migrations, 2026-09-14 VPS snapshot, design docs |
+
+Tests: `cd core && python3 -m unittest discover -s tests -t .` · `PYTHONPATH=core:. python3 -m unittest discover -s adapters -t .` · `cd attendance/extractor && python3 -m unittest discover -s tests` · `node --test attendance/moodle/*.test.mjs`
 
 ## Repository status
 
@@ -59,7 +73,7 @@ assisthub-api.service (127.0.0.1:8787, fronted by Caddy)       ▼
 | `vps/database/schema.sql` | Production database structure (37 tables, 2 views; generated from the catalog, no data) |
 | `docs/baseline/` | Baseline, repository mapping, master construction blueprint v3.1, reconciliation ledger |
 | `docs/superpowers/` | Design specs / plans |
-| `attendance/` | Sign-in code sub-pipeline (git submodule → `assisthub-attendance`) |
+| `attendance/` | Sign-in code pipeline: Moodle collector, extractor, attendance API (imported from `assisthub-attendance` with history) |
 | `ops/` | Deterministic ops probe: health, incidents, Telegram alerts, Healthchecks heartbeat (no model calls) |
 
 Units pinned to releases (as of the export):

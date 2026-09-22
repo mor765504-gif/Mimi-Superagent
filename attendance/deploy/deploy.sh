@@ -2,6 +2,8 @@
 # Usage: deploy/deploy.sh {release|migrate|db-test|moodle|extractor|api|all}
 # Deploys the committed HEAD (never the dirty tree) to the AssistHub VPS.
 set -euo pipefail
+cd "$(dirname "$0")/.."  # the attendance root, standalone or inside the monorepo
+TREE="HEAD:$(git rev-parse --show-prefix)"  # archive only this subtree
 HOST=${ASSISTHUB_HOST:-root@23.27.96.243}
 PORT=${ASSISTHUB_SSH_PORT:-2222}
 SHA=$(git rev-parse --short=16 HEAD)
@@ -11,7 +13,7 @@ S="ssh -p $PORT -o BatchMode=yes $HOST"
 
 release() {
   git diff --quiet HEAD || { echo "working tree dirty; commit first" >&2; exit 1; }
-  git archive HEAD | $S "set -e; mkdir -p $REL; tar -x -C $REL; chown -R assisthub:assisthub /opt/assisthub/attendance; chmod -R go-w $REL; ln -sfn $REL /opt/assisthub/attendance/current.new; mv -T /opt/assisthub/attendance/current.new /opt/assisthub/attendance/current; echo release $SHA"
+  git -C "$(git rev-parse --show-toplevel)" archive "$TREE" | $S "set -e; mkdir -p $REL; tar -x -C $REL; chown -R assisthub:assisthub /opt/assisthub/attendance; chmod -R go-w $REL; ln -sfn $REL /opt/assisthub/attendance/current.new; mv -T /opt/assisthub/attendance/current.new /opt/assisthub/attendance/current; echo release $SHA"
 }
 # Run as the assisthub user with secret env files loaded by systemd (as for the
 # production services); secrets are never read or printed by this script.
