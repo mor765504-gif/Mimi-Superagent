@@ -10,6 +10,7 @@ Sections:
                projection is still missing, which stays a declared gap
   tasks        open secretary tasks: overdue and due today listed, the rest counted
   waiting      what the user is waiting for: overdue, quiet and just-received items
+  actions      proposals waiting for the user's decision; nothing has happened yet
   attendance   this week's courses from get_attendance; today's = class_date today
   deadlines    Moodle assignments not submitted: overdue (last 7 days), due in 7 days
   system       parent colour and the yellow/red items from get_system_overview
@@ -172,14 +173,27 @@ def schedule_section(schedule):
             "gaps": ["not projected to Google Calendar yet"]}
 
 
+def actions_section(response):
+    """Proposals waiting for the user: a move of a SEMI_FIXED commitment, a follow-up
+    draft. Nothing here has happened yet."""
+    if response is None or response.get("status") == "unavailable":
+        return _section_from_error((response or {}).get("error"))
+    data = response.get("data") or {}
+    fields = ("id", "action_type", "level", "target", "summary", "subject_id")
+    staged = [{f: a.get(f) for f in fields} for a in data.get("waiting_for_you") or []]
+    return {"status": "ok" if staged else "empty", "waiting_for_you": staged,
+            "approved_count": len(data.get("approved") or [])}
+
+
 def get_brief(now, moodle_rows, attendance_response, overview_response, cost_response, ledger_ever_used=True,
-              task_groups=None, waiting_groups=None, schedule=None):
+              task_groups=None, waiting_groups=None, schedule=None, actions=None):
     today = now.astimezone(LOCAL_TZ).date()
     system = system_section(overview_response)
     sections = {
         "schedule": schedule_section(schedule),
         "tasks": tasks_section(task_groups),
         "waiting": waiting_section(waiting_groups),
+        "actions": actions_section(actions),
         "attendance": attendance_section(attendance_response, today),
         "deadlines": deadlines_section(moodle_rows, now, system.get("moodle_color")),
         "system": system,
