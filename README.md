@@ -13,7 +13,9 @@
 - Draft PR #5 preserves unfinished v4 contracts, identity/evidence and PostgreSQL persistence work; the PostgreSQL persistence direction is frozen pending Lean Core implementation.
 - Existing WhatsApp, Moodle, Attendance, DeepSeek and Ops logic should be reused where still valid.
 - Historical docs and evidence are references, not the next work queue.
-- AH-037 RA opportunity monitoring is retired; other research/application capabilities remain in product scope.
+- The original **AH-001…AH-112 capability set is the complete product-delivery baseline**, not a backlog that may be silently trimmed. Source of the original wording: `docs/v4-architecture/CAPABILITY_COVERAGE.md`.
+- User-approved revisions are recorded explicitly rather than rewriting history: AH-037 RA opportunity monitoring is retired; the daily runtime entry originally centered on ChatGPT is revised to Feishu → Hermes, with ChatGPT no longer a runtime dependency.
+- Every other confirmed capability remains in scope. A capability may be delivered in increments, but “not in the current slice” does not mean “optional” or “dropped”.
 
 ## Historical snapshot — exported 2026-09-14
 
