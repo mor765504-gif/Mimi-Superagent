@@ -15,6 +15,7 @@ import logging
 import os
 from contextlib import contextmanager
 from datetime import date, datetime, timezone
+from decimal import Decimal
 from typing import List, Optional
 
 from .docx_map import DocxError, map_docx
@@ -47,7 +48,8 @@ def _spool_code(params) -> None:
     """
     if not os.environ.get('ASSISTHUB_SPOOL_DIR'):
         return
-    row = {k: (v.isoformat() if isinstance(v, (date, datetime)) else v) for k, v in zip(_CODE_COLUMNS, params)}
+    row = {k: (v.isoformat() if isinstance(v, (date, datetime)) else float(v) if isinstance(v, Decimal) else v)
+           for k, v in zip(_CODE_COLUMNS, params)}
     pending = _PENDING_SPOOL.get()
     if pending is not None:
         pending.append(row)

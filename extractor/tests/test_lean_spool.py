@@ -110,6 +110,22 @@ class TxConn(FakeConn):
         return _Tx()
 
 
+class DecimalFromPostgresTests(unittest.TestCase):
+    def test_numeric_confidence_from_db_is_spooled_like_the_float_write(self):
+        from decimal import Decimal
+        with tempfile.TemporaryDirectory() as root, mock.patch.dict(os.environ, {'ASSISTHUB_SPOOL_DIR': root}), \
+                mock.patch.object(pipeline, 'log') as fake_log:
+            conn, _ = run_write()
+            params = list(conn.statements[-1][1])
+            params[pipeline._CODE_COLUMNS.index('confidence')] = Decimal(str(params[pipeline._CODE_COLUMNS.index('confidence')]))
+            for f in spooled(root):
+                f.unlink()
+            pipeline._spool_code(params)
+            fake_log.warning.assert_not_called()
+            env = json.loads(spooled(root)[0].read_text('utf-8'))
+            self.assertEqual(env['content_hash'], EXPECTED['content_hash'])
+
+
 class SpoolAfterCommitTests(unittest.TestCase):
     def _write_in_tx(self, conn):
         cand = Candidate('MGW3681', 7, 'Tutorial', '05', '5', date(2026, 9, 8), '12:00PM', 'GK7ZT', 0.97, 'verified', [], {})
