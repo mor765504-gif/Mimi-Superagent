@@ -14,6 +14,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from . import contracts as c
+from .usage import ledger as _ledger
 
 SCHEMA_PATH = Path(__file__).resolve().parent / "schema_v1.sql"
 
@@ -162,6 +163,15 @@ class Store:
                 self.conn.execute("ROLLBACK")
                 raise
         return ref
+
+    # ---- usage ledger -----------------------------------------------------
+    def record_usage(self, usage):
+        """Durable, idempotent (by attempt_id) usage-ledger write, serialized
+        through the same writer lock as ingest()/put_blob() so a server never
+        needs a second connection to record usage. Returns True for a new
+        row, False for a repeat attempt_id (see usage.ledger.record)."""
+        with self._lock:
+            return _ledger.record(self.conn, usage)
 
     def _blob_missing(self, blob_refs):
         for ref in blob_refs:

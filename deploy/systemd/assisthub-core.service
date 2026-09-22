@@ -1,0 +1,29 @@
+[Unit]
+Description=AssistHub Lean Core socket server (single-writer SQLite; ping/ingest/record_usage)
+After=network.target
+
+[Service]
+Type=simple
+User=assisthub
+Group=assisthub
+EnvironmentFile=/etc/runcaihub/secrets/assisthub-core.env
+WorkingDirectory=/opt/assisthub/core/current/core
+ExecStart=/opt/assisthub/core/venv/bin/python -m assisthub_core.server
+Restart=on-failure
+RestartSec=2
+TimeoutStopSec=15
+KillSignal=SIGTERM
+MemoryMax=256M
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+# Writable paths come from ASSISTHUB_DB_PATH / ASSISTHUB_BLOB_DIR / ASSISTHUB_CORE_SOCKET
+# in the EnvironmentFile above; add a matching ReadWritePaths= once those are fixed.
+
+[Install]
+WantedBy=multi-user.target

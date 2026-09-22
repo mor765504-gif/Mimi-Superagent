@@ -73,3 +73,8 @@ custom tools register via `mcp_servers:` (stdio or remote URL) in `~/.hermes/con
 Feishu/Lark is a native gateway platform (websocket or webhook), with its own
 `FEISHU_ALLOWED_USERS` / `FEISHU_GROUP_POLICY` allowlist in `~/.hermes/.env` that this
 package's `is_allowed` duplicates defensively rather than relies on.
+## `server.py` (Lane A): `CoreServer`/`serve`
+`CoreServer(db_path, blob_dir, socket_path)` opens exactly one `Store` and a threaded
+`AF_UNIX` server speaking `core_protocol.py` (ping/ingest/record_usage via a new
+`Store.record_usage`, same writer lock). `serve(...)` / `python -m assisthub_core.server`
+is the `SIGTERM`/`SIGINT`-aware entry point reading `ASSISTHUB_DB_PATH`/`_BLOB_DIR`/`_CORE_SOCKET`.
