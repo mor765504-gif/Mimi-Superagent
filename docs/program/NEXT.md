@@ -49,6 +49,9 @@ Deliver:
 
 Status: adapter implemented in `adapters/lark_status/` with dry-run/fixture preview; Core overview now reports `data_updated_at` per source. Not deployed: enabling `--send` on the VPS and checking receipt on the phone need approval.
 
+### 2a. Daily brief
+08:00 UTC+8 push to the private Lark chat via Core `get_brief` and `adapters/lark_status --brief`. The calendar section stays an explicit gap until stream 5.
+
 ### 3. Minimum secretary state and named tools
 Expand from read-only status into Task / Event / Deadline / Waiting / evidence relations.
 

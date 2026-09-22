@@ -212,7 +212,7 @@ class GetAttendanceTest(unittest.TestCase):
 class UnimplementedToolsTest(unittest.TestCase):
     def test_every_other_named_tool_is_not_implemented(self):
         conn = _db()
-        implemented = {"get_source_health", "get_system_overview", "get_ai_cost", "get_attendance"}
+        implemented = {"get_source_health", "get_system_overview", "get_ai_cost", "get_attendance", "get_brief"}
         for name in c.NAMED_TOOLS:
             if name in implemented:
                 continue

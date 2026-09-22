@@ -1,0 +1,148 @@
+"""get_brief: the day's summary, assembled from other Core reads.
+
+Pure assembly: every section is built from an already-fetched tool response or row
+list, so a failing input only marks its own section, never the whole brief. A
+section is ok / empty / unknown / unavailable with the same meaning as the tool
+contract: empty only when the data is known and there is nothing to report.
+
+Sections:
+  schedule     calendar is not integrated yet: always unavailable, stated plainly
+  attendance   this week's courses from get_attendance; today's = class_date today
+  deadlines    Moodle assignments not submitted: overdue (last 7 days), due in 7 days
+  system       parent colour and the yellow/red items from get_system_overview
+  ai_cost      yesterday's known + estimated spend; unknown-cost calls counted, not zeroed
+"""
+from __future__ import annotations
+
+from datetime import datetime, timedelta, timezone
+
+from ..contracts import make_tool_response
+
+LOCAL_TZ = timezone(timedelta(hours=8))
+WEEKDAYS = ("周一", "周二", "周三", "周四", "周五", "周六", "周日")
+SOON = timedelta(days=7)
+OVERDUE_WINDOW = timedelta(days=7)
+
+
+def local_day_bounds(now):
+    """[start, end) of today in LOCAL_TZ, as aware datetimes."""
+    start = now.astimezone(LOCAL_TZ).replace(hour=0, minute=0, second=0, microsecond=0)
+    return start, start + timedelta(days=1)
+
+
+def _parse(ts):
+    if not ts:
+        return None
+    try:
+        value = datetime.fromisoformat(str(ts).replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return value if value.tzinfo else value.replace(tzinfo=timezone.utc)
+
+
+def is_submitted(status_text):
+    # Moodle's own wording; "Draft (not submitted)" and "No submissions ..." stay pending
+    return bool(status_text) and status_text.strip().lower().startswith("submitted")
+
+
+def _section_from_error(error):
+    return {"status": "unavailable", "error": error or "unavailable", "items": []}
+
+
+def attendance_section(response, today):
+    if response is None or response["status"] == "unavailable":
+        return _section_from_error((response or {}).get("error"))
+    data = response.get("data") or {}
+    courses = data.get("courses") or []
+    today_iso = today.isoformat()
+    items = [dict(c, is_today=(c.get("class_date") == today_iso)) for c in courses]
+    items.sort(key=lambda c: (not c["is_today"], c.get("course_code") or ""))
+    return {"status": response["status"], "week": data.get("week"), "items": items,
+            "gaps": list(response.get("coverage_gaps") or [])}
+
+
+def deadlines_section(rows, now, moodle_color=None):
+    """rows: [(payload dict, occurred_at iso)] -- latest version per assignment."""
+    if rows is None:
+        return _section_from_error("moodle rows unreadable")
+    overdue, soon, later, undated = [], [], 0, 0
+    for payload, occurred_at in rows:
+        if is_submitted(payload.get("submission_status")):
+            continue
+        due = _parse(occurred_at)
+        if due is None:
+            undated += 1
+            continue
+        entry = {"title": payload.get("title"), "course_id": payload.get("course_external_id"),
+                 "due_at": due.isoformat(), "submission_status": payload.get("submission_status"),
+                 "url": payload.get("url")}
+        if now - OVERDUE_WINDOW <= due < now:
+            overdue.append(entry)
+        elif now <= due < now + SOON:
+            soon.append(entry)
+        elif due >= now + SOON:
+            later += 1
+    overdue.sort(key=lambda e: e["due_at"])
+    soon.sort(key=lambda e: e["due_at"])
+    gaps = []
+    if not rows:
+        gaps.append("moodle: no assignments in Core")
+    if moodle_color not in (None, "green"):
+        gaps.append("moodle source is %s: assignments may be out of date" % moodle_color)
+    if gaps:
+        status = "unknown"
+    else:
+        status = "ok" if (overdue or soon) else "empty"
+    return {"status": status, "overdue": overdue, "due_soon": soon, "later_count": later,
+            "undated_count": undated, "gaps": gaps}
+
+
+def system_section(response):
+    if response is None or response["status"] == "unavailable":
+        return _section_from_error((response or {}).get("error"))
+    data = response["data"]
+    problems = []
+    for name, entry in sorted((data.get("sources") or {}).items()):
+        if entry.get("color") in ("yellow", "red"):
+            problems.append({"name": name, "color": entry["color"], "reason": entry.get("reason_code")})
+    for cid, entry in sorted((data.get("engineering") or {}).items()):
+        if entry.get("color") in ("yellow", "red"):
+            problems.append({"name": cid, "color": entry["color"],
+                             "reason": entry.get("summary") or entry.get("reason_code")})
+    return {"status": "ok", "parent_color": data.get("parent_color"), "problems": problems,
+            "moodle_color": ((data.get("sources") or {}).get("moodle") or {}).get("color")}
+
+
+def cost_section(response):
+    if response is None or response["status"] == "unavailable":
+        return _section_from_error((response or {}).get("error"))
+    data = response.get("data") or {}
+    return {"status": response["status"], "since": data.get("since"), "until": data.get("until"),
+            "call_count": data.get("call_count", 0),
+            "cost_usd": round((data.get("known_cost_usd") or 0) + (data.get("estimated_cost_usd") or 0), 6),
+            "estimated_part_usd": data.get("estimated_cost_usd") or 0,
+            "unknown_cost_calls": data.get("unknown_cost_calls", 0)}
+
+
+def get_brief(now, moodle_rows, attendance_response, overview_response, cost_response):
+    today = now.astimezone(LOCAL_TZ).date()
+    system = system_section(overview_response)
+    sections = {
+        "schedule": {"status": "unavailable", "error": "calendar_not_integrated", "items": []},
+        "attendance": attendance_section(attendance_response, today),
+        "deadlines": deadlines_section(moodle_rows, now, system.get("moodle_color")),
+        "system": system,
+        "ai_cost": cost_section(cost_response),
+    }
+    gaps = ["schedule: calendar not integrated yet"]
+    for name, section in sections.items():
+        if name == "schedule":
+            continue
+        if section["status"] == "unavailable":
+            gaps.append("%s: unavailable (%s)" % (name, section.get("error")))
+        gaps += ["%s: %s" % (name, g) for g in section.get("gaps") or []]
+    data = {"date": today.isoformat(), "weekday": WEEKDAYS[today.weekday()], "timezone": "+08:00",
+            **sections}
+    pending = len(sections["deadlines"].get("overdue") or []) + len(sections["deadlines"].get("due_soon") or [])
+    return make_tool_response("get_brief", "unknown" if gaps else "ok", now.isoformat(), data=data,
+                              coverage_gaps=gaps, pending_count=pending)

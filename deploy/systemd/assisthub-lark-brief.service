@@ -1,0 +1,21 @@
+[Unit]
+Description=AssistHub daily brief to Lark (08:00 UTC+8)
+After=assisthub-core.service
+
+[Service]
+Type=oneshot
+User=assisthub
+SupplementaryGroups=assisthub-core
+EnvironmentFile=/etc/assisthub-core/core.env
+EnvironmentFile=/etc/assisthub-core/lark.env
+Environment=PYTHONPATH=/opt/assisthub-lean/current/core:/opt/assisthub-lean/current PYTHONDONTWRITEBYTECODE=1
+WorkingDirectory=/opt/assisthub-lean/current
+StateDirectory=assisthub-lark
+StateDirectoryMode=0750
+UMask=0027
+ExecStart=/usr/bin/python3 -m adapters.lark_status --brief --send
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+MemoryMax=128M

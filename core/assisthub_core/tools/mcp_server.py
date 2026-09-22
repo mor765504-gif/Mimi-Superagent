@@ -39,6 +39,9 @@ TOOL_SPECS = [
     {"name": "get_attendance", "description": "Per-course attendance state and code for a teaching week.",
      "inputSchema": {"type": "object", "properties": {"week": {"type": ["integer", "null"]}},
                      "additionalProperties": False}},
+    {"name": "get_brief", "description": "Today's summary (UTC+8): attendance codes, Moodle deadlines, "
+     "system problems and yesterday's AI cost. Calendar is not integrated yet and says so.",
+     "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False}},
     {"name": "get_source_health", "description": "Per-source green/yellow/grey/red health from the ops probe.",
      "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False}},
     {"name": "get_system_overview", "description": "Aggregate source health, tool availability, and pending counts.",

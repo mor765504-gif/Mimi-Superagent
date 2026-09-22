@@ -1,0 +1,114 @@
+{
+ "tool": "get_brief",
+ "contract_version": "1.0",
+ "status": "unknown",
+ "as_of": "2026-09-23T00:00:05+00:00",
+ "freshness_s": null,
+ "coverage_gaps": [
+  "schedule: calendar not integrated yet"
+ ],
+ "pending_count": 2,
+ "data": {
+  "date": "2026-09-23",
+  "weekday": "周三",
+  "timezone": "+08:00",
+  "schedule": {
+   "status": "unavailable",
+   "error": "calendar_not_integrated",
+   "items": []
+  },
+  "attendance": {
+   "status": "ok",
+   "week": 9,
+   "items": [
+    {
+     "course_code": "MGW3681",
+     "state": "code_verified",
+     "attendance_code": "RQLZ2",
+     "my_class": {
+      "activity_type": "Tutorial",
+      "tutorial_group": "3"
+     },
+     "needs_group_mapping": false,
+     "class_date": "2026-09-23",
+     "class_time": "10:00AM",
+     "is_today": true
+    },
+    {
+     "course_code": "BTW3201",
+     "state": "code_verified",
+     "attendance_code": "VCTLC",
+     "my_class": {
+      "activity_type": "Tutorial",
+      "tutorial_group": "5"
+     },
+     "needs_group_mapping": false,
+     "class_date": "2026-09-22",
+     "class_time": "6:00PM",
+     "is_today": false
+    },
+    {
+     "course_code": "MKW1120",
+     "state": "not_published",
+     "attendance_code": null,
+     "my_class": {
+      "activity_type": "Tutorial",
+      "tutorial_group": "10"
+     },
+     "needs_group_mapping": false,
+     "class_date": null,
+     "class_time": null,
+     "is_today": false
+    }
+   ],
+   "gaps": []
+  },
+  "deadlines": {
+   "status": "ok",
+   "overdue": [
+    {
+     "title": "Weekly quiz 8",
+     "course_id": "44477",
+     "due_at": "2026-09-22T04:00:05+00:00",
+     "submission_status": "No submissions have been made yet",
+     "url": "https://moodle.invalid"
+    }
+   ],
+   "due_soon": [
+    {
+     "title": "Assessment 2 : Presentation (Individual Score: 30%)",
+     "course_id": "44477",
+     "due_at": "2026-09-25T12:00:05+00:00",
+     "submission_status": "No submissions have been made yet",
+     "url": "https://moodle.invalid"
+    }
+   ],
+   "later_count": 1,
+   "undated_count": 0,
+   "gaps": []
+  },
+  "system": {
+   "status": "ok",
+   "parent_color": "yellow",
+   "problems": [
+    {
+     "name": "drain",
+     "color": "yellow",
+     "reason": "spool 积压 37 条"
+    }
+   ],
+   "moodle_color": "green"
+  },
+  "ai_cost": {
+   "status": "ok",
+   "since": "x",
+   "until": "y",
+   "call_count": 14,
+   "cost_usd": 0.0253,
+   "estimated_part_usd": 0.004,
+   "unknown_cost_calls": 2
+  }
+ },
+ "evidence": [],
+ "error": null
+}
