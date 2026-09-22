@@ -1,0 +1,11 @@
+[Unit]
+Description=sing-box proxy service
+After=network-online.target caddy.service
+Wants=network-online.target
+[Service]
+ExecStart=/usr/local/bin/sing-box run -c /etc/sing-box/config.json
+EnvironmentFile=/etc/runcaihub/secrets/tw-proxy.env
+Restart=on-failure
+LimitNOFILE=1048576
+[Install]
+WantedBy=multi-user.target
