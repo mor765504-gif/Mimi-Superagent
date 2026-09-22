@@ -109,7 +109,9 @@ class BriefThroughRegistryTest(unittest.TestCase):
         self.assertEqual([e["title"] for e in r["data"]["deadlines"]["due_soon"]], ["A2"])
         # no legacy API configured: attendance is 'unknown' (not migrated), never an empty week
         self.assertEqual(r["data"]["attendance"]["status"], "unknown")
-        self.assertEqual(r["data"]["ai_cost"]["status"], "empty")
+        # an empty day on a ledger that has never recorded anything says nothing about spend
+        self.assertEqual(r["data"]["ai_cost"]["status"], "unknown")
+        self.assertIn("never recorded", " ".join(r["coverage_gaps"]))
 
 
 if __name__ == "__main__":

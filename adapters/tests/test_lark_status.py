@@ -263,6 +263,13 @@ class BriefTest(unittest.TestCase):
         self.assertIn("费用未知", text)
         self.assertEqual(c["header"]["template"], "orange")  # something overdue
 
+    def test_unwired_cost_ledger_is_not_reported_as_zero_spend(self):
+        response = fixture("brief_sample")
+        response["data"]["ai_cost"].update(call_count=0, cost_usd=0, ledger_ever_used=False)
+        text = self.text(brief.render_brief(response, self.MORNING))
+        self.assertIn("不代表没花钱", text)
+        self.assertNotIn("没有记录到模型调用", text)
+
     def test_failed_brief_never_reads_as_a_quiet_day(self):
         c = brief.render_brief(None, self.MORNING)
         self.assertEqual(c["header"]["template"], "red")

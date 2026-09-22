@@ -115,7 +115,9 @@ def _cost_md(section):
     if section["status"] == "unavailable":
         return _unavailable(section, "成本")
     if not section.get("call_count"):
-        return "昨天没有模型调用"
+        if section.get("ledger_ever_used") is False:
+            return "不知道。成本账本还没有接入任何调用记录，旧系统的 DeepSeek 调用不在里面，所以这不代表没花钱。"
+        return "昨天没有记录到模型调用"
     text = "$%.4f（%d 次调用）" % (section.get("cost_usd") or 0, section["call_count"])
     if section.get("unknown_cost_calls"):
         text += "，其中 %d 次费用未知，没算进去" % section["unknown_cost_calls"]

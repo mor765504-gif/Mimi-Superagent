@@ -152,8 +152,16 @@ def _dispatch_get_brief(args, ctx):
         finally:
             conn.close()
 
+    def ledger_ever_used():
+        conn = ctx.reader()
+        try:
+            return conn.execute("SELECT EXISTS (SELECT 1 FROM usage_ledger)").fetchone()[0] == 1
+        finally:
+            conn.close()
+
     return _get_brief(now, _safe(moodle_rows), _safe(lambda: _dispatch_get_attendance({}, ctx)),
-                      _safe(lambda: _dispatch_get_system_overview({}, ctx)), _safe(cost))
+                      _safe(lambda: _dispatch_get_system_overview({}, ctx)), _safe(cost),
+                      ledger_ever_used=_safe(ledger_ever_used) is not False)
 
 
 _DISPATCH = {
