@@ -66,6 +66,9 @@ Deliver in usable increments:
 - unavailable vs empty vs unknown remain distinct;
 - no arbitrary SQL from Hermes.
 
+### 3a. Source deadlines as work
+`sync_source_tasks` projects unsubmitted Moodle assignments into tasks (idempotent, `request_key` per assignment), follows their due dates, completes them when Moodle shows them submitted, and never re-opens what the user closed. `adapters/secretary_tick` runs it every 30 minutes and re-plans afterwards, so planning works on real work. The brief lists Moodle work under 作业 only, to avoid showing one assignment twice.
+
 ### 4. Scheduling
 Implement FIXED / SEMI_FIXED / MOVABLE rules, capacity, rolling replanning and stale-attempt fencing. Report overload when work cannot fit; do not invent availability from blank calendar space.
 

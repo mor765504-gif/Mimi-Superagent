@@ -143,6 +143,11 @@ TOOL_SPECS = [
      "inputSchema": {"type": "object", "properties": {
          "id": {"type": "string"}, "reason": {"type": ["string", "null"]}},
          "required": ["id"], "additionalProperties": False}},
+    {"name": "sync_source_tasks", "description": "Project Moodle assignments that are not submitted into tasks "
+     "(idempotent), reschedule them when their due date moves, and complete them once Moodle shows them "
+     "submitted. It never re-opens something the user closed. A background timer runs this; call it when the "
+     "user asks for a refresh.",
+     "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False}},
     {"name": "get_source_health", "description": "Per-source green/yellow/grey/red health from the ops probe.",
      "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False}},
     {"name": "get_system_overview", "description": "Aggregate source health, tool availability, and pending counts.",

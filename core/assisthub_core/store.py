@@ -16,6 +16,7 @@ from pathlib import Path
 from . import contracts as c
 from . import actions as _actions
 from . import events as _events
+from . import projections as _projections
 from . import tasks as _tasks
 from . import waiting as _waiting
 from .usage import ledger as _ledger
@@ -258,7 +259,8 @@ class Store:
         single writer transaction and return its receipt. TaskInputError
         propagates after rollback; a business refusal (not found, conflict)
         commits nothing but is a normal receipt with applied=False."""
-        command = {**_tasks.COMMANDS, **_waiting.COMMANDS, **_events.COMMANDS, **_actions.COMMANDS}[name]
+        command = {**_tasks.COMMANDS, **_waiting.COMMANDS, **_events.COMMANDS, **_actions.COMMANDS,
+                   **_projections.COMMANDS}[name]
         now = now or datetime.now(timezone.utc)
         with self._lock:
             self.conn.execute("BEGIN IMMEDIATE")
