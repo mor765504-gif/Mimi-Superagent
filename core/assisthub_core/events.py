@@ -172,7 +172,7 @@ def plan_schedule(conn, args, now):
          json.dumps(result["unplaced"], ensure_ascii=False), json.dumps(result["policy"], ensure_ascii=False)))
     return {"applied": True, "reason": None, "plan_run_id": plan_run_id, "blocks_made": len(result["blocks"]),
             "superseded_blocks": superseded, "unplaced": result["unplaced"],
-            "horizon_end": result["horizon_end"]}
+            "deferred": result.get("deferred", []), "horizon_end": result["horizon_end"]}
 
 
 COMMANDS = {"record_event": record_event, "confirm_event": confirm_event, "cancel_event": cancel_event,
