@@ -35,7 +35,7 @@ test("step: first logged-in observation after a restart resolves stale open aler
 test("message tells the user how to log in, in MYT", () => {
   const m = loginAlertMessage(T0);
   assert.match(m, /2026-09-14 09:00 MYT/);
-  assert.match(m, /ssh -N -L 6080:127\.0\.0\.1:6080 -p 2222 root@23\.27\.96\.23/);
+  assert.match(m, /ssh -N -L 6080:127\.0\.0\.1:6080 -p 2222 root@23\.27\.96\.243/);
   assert.match(m, /http:\/\/127\.0\.0\.1:6080\/vnc\.html/);
 });
 
