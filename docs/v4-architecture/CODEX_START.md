@@ -1,3 +1,5 @@
+> **Historical v4 reference.** This document records the 2026-09-16 architecture/work programme and is no longer the current construction authority. Use [../architecture/LEAN_CORE.md](../architecture/LEAN_CORE.md) and [../program/NEXT.md](../program/NEXT.md) for current work. The original AH-001…AH-112 requirement wording remains preserved in `CAPABILITY_COVERAGE.md`.
+>
 # Codex Controller 启动指令
 
 你负责把已确认的AssistHub v4.0目标落实为可验收代码。先读本包，不再逐项询问已确定的产品偏好。当前请求是设计交付的执行入口；实际生产/外部影响按既有权限规则处理，不能把设计批准当成所有生产操作的批准。
