@@ -36,7 +36,7 @@ class OpenMigrateTest(TempDirCase):
         ).fetchone()
         self.assertEqual(ver_row[0], sqlite3.sqlite_version)
         journal = conn.execute("PRAGMA journal_mode").fetchone()[0]
-        self.assertEqual(journal.lower(), "wal")
+        self.assertEqual(journal.lower(), s.journal_mode_for().lower())
         fk = conn.execute("PRAGMA foreign_keys").fetchone()[0]
         self.assertEqual(fk, 1)
         # v2 delta table exists too, applied atomically with v1.
@@ -302,3 +302,11 @@ class SplitSqlTest(unittest.TestCase):
         parts = _split_sql_statements(sql)
         self.assertEqual(len(parts), 2)
         self.assertTrue(parts[1].endswith("END;"))
+
+
+class WalSafetyTest(unittest.TestCase):
+    def test_vulnerable_versions_fall_back_to_delete(self):
+        for v in ("3.43.2", "3.45.1", "3.50.6", "3.51.2", "3.44.5"):
+            self.assertEqual(s.journal_mode_for(v), "DELETE", v)
+        for v in ("3.51.3", "3.52.0", "3.50.7", "3.44.6"):
+            self.assertEqual(s.journal_mode_for(v), "WAL", v)

@@ -1,7 +1,7 @@
 """Frozen Core socket protocol v1 + minimal client (controller-owned).
 
 Transport: AF_UNIX stream socket at ASSISTHUB_CORE_SOCKET, socket file mode
-0600 (same OS user only). One UTF-8 JSON object per line, both directions;
+0660: the Core user plus its service group (Hermes MCP, drain), nobody else. One UTF-8 JSON object per line, both directions;
 one response per request, in order; a connection may carry many requests.
 
 Request : {"v": "1", "id": str, "op": str, "args": object}

@@ -37,6 +37,18 @@ def _now_iso():
     return datetime.now(timezone.utc).isoformat()
 
 
+def wal_is_safe(version=None):
+    """SQLite's WAL-reset bug (https://sqlite.org/wal.html#walresetbug) can
+    corrupt a WAL database; it is fixed in 3.51.3 and backported to 3.50.7 and
+    3.44.6. On any other version Core uses journal_mode=DELETE instead."""
+    v = tuple(int(x) for x in (version or sqlite3.sqlite_version).split("."))
+    return v >= (3, 51, 3) or (3, 50, 7) <= v < (3, 51, 0) or (3, 44, 6) <= v < (3, 45, 0)
+
+
+def journal_mode_for(version=None):
+    return "WAL" if wal_is_safe(version) else "DELETE"
+
+
 def _connect(path, readonly=False):
     if readonly:
         uri = "file:%s?mode=ro" % str(path)
@@ -46,7 +58,7 @@ def _connect(path, readonly=False):
     conn.isolation_level = None  # autocommit; we manage transactions explicitly
     conn.execute("PRAGMA busy_timeout=5000")
     if not readonly:
-        conn.execute("PRAGMA journal_mode=WAL")
+        conn.execute("PRAGMA journal_mode=%s" % journal_mode_for())
         conn.execute("PRAGMA foreign_keys=ON")
     conn.row_factory = sqlite3.Row
     return conn

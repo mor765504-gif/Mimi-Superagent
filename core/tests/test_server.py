@@ -54,6 +54,10 @@ class PingTest(ServerTestCase):
         self.assertEqual(result["contract_version"], c.CONTRACT_VERSION)
         self.assertTrue(result["sqlite_version"])
 
+    def test_socket_is_owner_and_group_only(self):
+        import stat
+        self.assertEqual(stat.S_IMODE(os.stat(self.socket_path).st_mode), 0o660)
+
 
 class IngestTest(ServerTestCase):
     def test_ingest_accepted_then_duplicate(self):

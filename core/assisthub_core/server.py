@@ -42,8 +42,8 @@ def _log(message):
 def _prepare_socket_dir(socket_path):
     parent = os.path.dirname(os.path.abspath(str(socket_path))) or "."
     if not os.path.isdir(parent):
-        os.makedirs(parent, mode=0o700, exist_ok=True)
-        os.chmod(parent, 0o700)
+        os.makedirs(parent, mode=0o750, exist_ok=True)
+        os.chmod(parent, 0o750)
 
 
 def _reap_stale_socket(socket_path):
@@ -202,7 +202,7 @@ class _UnixStreamServer(socketserver.ThreadingUnixStreamServer):
 
     def server_bind(self):
         super().server_bind()
-        os.chmod(self.server_address, 0o600)
+        os.chmod(self.server_address, 0o660)  # owner + service group (e.g. hermes, drain)
 
 
 class CoreServer:
