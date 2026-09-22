@@ -14,7 +14,7 @@ from datetime import datetime, timezone
 
 from ..contracts import make_tool_response
 from . import EXPOSED_TOOLS
-from .source_health import build_source_health
+from .source_health import _row_color_and_age, build_source_health, resolve_source
 
 CORE = frozenset({"moodle", "attendance"})
 IMPORTANT = frozenset({"whatsapp"})
@@ -39,6 +39,26 @@ def _parent_color(sources):
     return _COLOR_BY_SEVERITY[worst]
 
 
+def _engineering_components(reader, now):
+    """Infra components (source is NULL and not a known legacy ops component, e.g.
+    "core", "drain", "host") are not a per-source signal; they surface here instead,
+    keyed by component_id, so an infra failure is never silently dropped."""
+    try:
+        rows = list(reader())
+    except Exception:  # noqa: BLE001 - build_source_health already turns this into "unavailable"
+        return {}
+    engineering = {}
+    for entry_row in rows:
+        if resolve_source(entry_row) is not None:
+            continue  # per-source component, already covered by sources
+        color, age_s, observed_at = _row_color_and_age(entry_row, now)
+        engineering[entry_row.get("component_id")] = {
+            "color": color, "reason_code": entry_row.get("reason_code"),
+            "summary": entry_row.get("summary"), "freshness_s": age_s,
+        }
+    return engineering
+
+
 def get_system_overview(reader, available_tools, pending_counts=None, now=None):
     now = now or datetime.now(timezone.utc)
     as_of = now.isoformat()
@@ -49,6 +69,7 @@ def get_system_overview(reader, available_tools, pending_counts=None, now=None):
         return make_tool_response("get_system_overview", "unavailable", as_of, error=health["error"])
 
     sources = health["data"]["sources"]
+    engineering = _engineering_components(reader, now)
     available = set(available_tools)
     missing = sorted(set(EXPOSED_TOOLS) - available)
 
@@ -60,10 +81,14 @@ def get_system_overview(reader, available_tools, pending_counts=None, now=None):
     total_pending = sum(pending_counts.values())
     status = "ok" if not gaps else "unknown"
 
+    # tools shown: the fixed Hermes-exposed P0 set plus whatever the registry
+    # actually implements (which may be a larger set, e.g. get_ai_cost).
+    tool_names = sorted(set(EXPOSED_TOOLS) | available)
     data = {
         "parent_color": parent_color,
         "sources": sources,
-        "tools": {name: (name in available) for name in EXPOSED_TOOLS},
+        "engineering": engineering,
+        "tools": {name: (name in available) for name in tool_names},
         "pending_counts": pending_counts,
     }
     return make_tool_response("get_system_overview", status, as_of, data=data,

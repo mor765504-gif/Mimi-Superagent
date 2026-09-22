@@ -64,6 +64,16 @@ def _row_color_and_age(row, now):
     return color, age_s, observed_at
 
 
+def resolve_source(row):
+    """A row's source: explicit `source` column when set (schema v2, component_health);
+    otherwise COMPONENT_TO_SOURCE for a known legacy ops component_id; otherwise None
+    (an infra component -- host, core, drain -- not a per-source signal)."""
+    source = row.get("source")
+    if source is not None:
+        return source
+    return COMPONENT_TO_SOURCE.get(row.get("component_id"))
+
+
 def build_source_health(reader, now=None):
     now = now or datetime.now(timezone.utc)
     as_of = now.isoformat()
@@ -77,9 +87,12 @@ def build_source_health(reader, now=None):
               for name in KNOWN_SOURCES}
 
     for entry_row in rows:
-        name = COMPONENT_TO_SOURCE.get(entry_row.get("component_id"))
+        name = resolve_source(entry_row)
         if name is None:
             continue  # infra component, not a per-source signal
+        if name not in sources:
+            sources[name] = {"color": "grey", "freshness_s": None, "last_verified": None,
+                             "reason_code": "no_probe_component", "components": []}
         color, age_s, observed_at = _row_color_and_age(entry_row, now)
         entry = sources[name]
         entry["components"].append({

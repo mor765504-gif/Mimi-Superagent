@@ -1,5 +1,9 @@
 # Sample snippet for ~/.hermes/config.yaml -- placeholders only, no secrets.
-# Registers AssistHub Lean Core's 3 read-only tools as an MCP stdio server.
+# Registers AssistHub Lean Core's read-only tools as an MCP stdio server. This process is a
+# thin proxy: every tools/call goes over ASSISTHUB_CORE_SOCKET to the single Core process,
+# which hosts the named-tool registry (tools/registry.py) and is the only reader/writer of
+# Core state. The legacy attendance API vars (ASSISTHUB_LEGACY_API_BASE/_TOKEN) are Core's
+# concern now -- set them in Core's own env file, not here.
 # Merge into the existing mcp_servers: block; do not overwrite it.
 
 mcp_servers:
@@ -8,10 +12,7 @@ mcp_servers:
     args: ["-m", "assisthub_core.tools.mcp_server"]
     env:
       PYTHONPATH: /absolute/path/to/assisthub-lean-hermes-tools/core
-      # Transition attendance source (omit both to fall back to the CoreAttendance stub,
-      # which always reports status=unknown until Core attendance tables are migrated):
-      ASSISTHUB_LEGACY_API_BASE: "https://example.invalid/assisthub-api"
-      ASSISTHUB_LEGACY_API_TOKEN: "${ASSISTHUB_LEGACY_API_TOKEN}"
+      ASSISTHUB_CORE_SOCKET: "/absolute/path/to/core.sock"
 
 # Feishu / Lark gateway (native Hermes platform adapter -- see
 # ~/.hermes/hermes-agent/website/docs/user-guide/messaging/feishu.md).

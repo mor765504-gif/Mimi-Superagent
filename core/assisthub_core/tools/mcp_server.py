@@ -1,34 +1,41 @@
-"""MCP stdio server exposing AssistHub Lean Core's three read-only P0 tools to Hermes.
+"""MCP stdio server exposing AssistHub Lean Core's named tools to Hermes.
 
 Thinnest adapter matching Hermes's MCP client (a ``mcp_servers:`` stdio entry in
 ``~/.hermes/config.yaml`` -- see core/hermes_config.sample.yaml). Newline-delimited JSON-RPC
 2.0, per the standard MCP stdio transport (each message is one line of JSON). stdlib only.
 
+Thin proxy: every ``tools/call`` goes over the Core socket (``ASSISTHUB_CORE_SOCKET``) via
+``core_protocol.CoreClient.tool`` -- the tool op that Core's registry (tools/registry.py)
+answers. This module never opens the Core DB, calls the legacy attendance API, or reads ops
+data itself; that logic lives in Core, behind the socket, so there is exactly one writer/reader
+of Core state.
+
 Test/offline seam: set ASSISTHUB_MCP_FIXTURES to a JSON file of {tool_name: tool_response}
 (each value must already be a valid NAMED_TOOLS envelope) and every tools/call returns that
-canned response instead of touching a real backend. This exercises transport/protocol wiring
-only -- the business-logic branches of each tool are covered by their own unit tests
-(test_tool_attendance.py, test_tool_source_health.py, test_tool_system_overview.py).
+canned response instead of touching a real Core socket. This exercises transport/protocol
+wiring only -- the business-logic branches of each tool are covered by their own unit tests
+(core/tests/test_registry.py) against Core's registry directly.
 """
 from __future__ import annotations
 
 import json
 import os
 import sys
-from urllib.error import HTTPError, URLError
-from urllib.request import Request, urlopen
+from datetime import datetime, timezone
 
-from ..contracts import validate_tool_response
+from ..contracts import make_tool_response, validate_tool_response
+from ..core_protocol import CoreClient, CoreError, CoreUnavailable
 from . import EXPOSED_TOOLS
-from .attendance import CoreAttendance, LegacyAttendanceAPI, get_attendance
-from .source_health import build_source_health
-from .system_overview import get_system_overview
 
 PROTOCOL_VERSION = "2025-03-26"
 SERVER_NAME = "assisthub-core"
 SERVER_VERSION = "0.1"
 
 TOOL_SPECS = [
+    {"name": "get_ai_cost", "description": "AI usage cost totals (known/estimated/unknown) over a time range.",
+     "inputSchema": {"type": "object", "properties": {
+         "since": {"type": ["string", "null"]}, "until": {"type": ["string", "null"]},
+         "group_by": {"type": ["string", "null"]}}, "additionalProperties": False}},
     {"name": "get_attendance", "description": "Per-course attendance state and code for a teaching week.",
      "inputSchema": {"type": "object", "properties": {"week": {"type": ["integer", "null"]}},
                      "additionalProperties": False}},
@@ -37,62 +44,43 @@ TOOL_SPECS = [
     {"name": "get_system_overview", "description": "Aggregate source health, tool availability, and pending counts.",
      "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False}},
 ]
-assert tuple(spec["name"] for spec in TOOL_SPECS) == EXPOSED_TOOLS
+assert set(spec["name"] for spec in TOOL_SPECS) == set(EXPOSED_TOOLS)
 
 
-def _urllib_http_get(url, headers, timeout_s):
-    """Real transport for LegacyAttendanceAPI. A connection failure raises (network_error);
-    an HTTP error status is returned as data, matching the provider contract."""
-    try:
-        with urlopen(Request(url, headers=headers), timeout=timeout_s) as resp:
-            return resp.status, resp.read()
-    except HTTPError as exc:
-        return exc.code, exc.read()
-    except URLError as exc:
-        raise ConnectionError(str(exc.reason)) from exc
+class ToolCallFailed(Exception):
+    """Raised by a dispatcher when the tool call itself failed (not the tool's business
+    logic) -- carries an already-built, valid `unavailable` tool response so the caller
+    still returns a proper NAMED_TOOLS envelope, just marked isError."""
+
+    def __init__(self, response):
+        super().__init__(response.get("error") or "tool call failed")
+        self.response = response
 
 
-def default_attendance_provider():
-    """LegacyAttendanceAPI when ASSISTHUB_LEGACY_API_BASE is configured, else the CoreAttendance
-    stub -- never silently calls a network endpoint that was not explicitly configured."""
-    base_url = os.environ.get("ASSISTHUB_LEGACY_API_BASE")
-    if not base_url:
-        return CoreAttendance()
-    return LegacyAttendanceAPI(base_url, os.environ.get("ASSISTHUB_LEGACY_API_TOKEN", ""), _urllib_http_get)
+class CoreDispatcher:
+    """Thin proxy: every tools/call is forwarded to Core's `tool` socket op. Core being
+    unreachable or erroring is never silently swallowed -- it comes back as a proper
+    `unavailable` tool response with isError set, never treated as a healthy empty result."""
 
-
-def _empty_reader():
-    """Default ops-health reader: no snapshot wired yet -> every source reports grey/unknown,
-    never a fabricated green. See source_health.py for the reader contract."""
-    return []
-
-
-class Dispatcher:
-    """Routes tools/call to the real tool functions."""
-
-    def __init__(self, attendance_provider=None, health_reader=None, available_tools=EXPOSED_TOOLS,
-                pending_counts=None):
-        self.attendance_provider = attendance_provider or default_attendance_provider()
-        self.health_reader = health_reader or _empty_reader
-        self.available_tools = available_tools
-        self.pending_counts = pending_counts or {}
+    def __init__(self, socket_path, timeout=10.0):
+        self.client = CoreClient(socket_path, timeout=timeout)
 
     def call(self, name, arguments):
-        arguments = arguments or {}
-        if name == "get_attendance":
-            return get_attendance(self.attendance_provider, week=arguments.get("week"))
-        if name == "get_source_health":
-            return build_source_health(self.health_reader)
-        if name == "get_system_overview":
-            return get_system_overview(self.health_reader, self.available_tools, pending_counts=self.pending_counts)
-        raise KeyError(name)
+        try:
+            return self.client.tool(name, arguments or {})
+        except CoreUnavailable:
+            raise ToolCallFailed(make_tool_response(name, "unavailable", _now_iso(), error="core_unreachable"))
+        except CoreError as exc:
+            raise ToolCallFailed(
+                make_tool_response(name, "unavailable", _now_iso(), error="core_error: %s" % exc.code))
 
 
 FIXTURE_GAP = "fixture data (ASSISTHUB_MCP_FIXTURES), not live"
 
 
 class FixtureDispatcher:
-    """Test/offline seam: returns a pre-canned, already-validated tool_response per tool name."""
+    """Test/offline seam: returns a pre-canned, already-validated tool_response per tool name.
+    Not used in production -- see build_dispatcher()."""
 
     def __init__(self, fixtures):
         self.fixtures = fixtures
@@ -108,12 +96,20 @@ class FixtureDispatcher:
         return validate_tool_response(resp)
 
 
+def _now_iso():
+    return datetime.now(timezone.utc).isoformat()
+
+
 def build_dispatcher():
     fixtures_path = os.environ.get("ASSISTHUB_MCP_FIXTURES")
     if fixtures_path:
         with open(fixtures_path, "r", encoding="utf-8") as fh:
             return FixtureDispatcher(json.load(fh))
-    return Dispatcher()
+    socket_path = os.environ.get("ASSISTHUB_CORE_SOCKET")
+    if not socket_path:
+        raise RuntimeError(
+            "ASSISTHUB_CORE_SOCKET must be set (or ASSISTHUB_MCP_FIXTURES for tests/offline)")
+    return CoreDispatcher(socket_path)
 
 
 # ---- JSON-RPC 2.0 / MCP stdio framing --------------------------------------
@@ -145,6 +141,9 @@ def handle_message(msg, dispatcher):
             return _error(msg_id, -32602, "unknown tool %r" % (name,))
         try:
             response = dispatcher.call(name, params.get("arguments"))
+        except ToolCallFailed as exc:
+            return _result(msg_id, {"content": [{"type": "text", "text": json.dumps(exc.response)}],
+                                    "isError": True})
         except Exception as exc:  # noqa: BLE001 - a tool failure is a tool error, not a dead server
             return _result(msg_id, {"content": [{"type": "text", "text": str(exc)}], "isError": True})
         return _result(msg_id, {"content": [{"type": "text", "text": json.dumps(response)}], "isError": False})

@@ -45,28 +45,25 @@
   envelope with known/estimated cost totals summed separately and unknown-cost calls reported as a
   count (never folded into a total as 0), plus a coverage-gap note when any exist.
 
-## Hermes-exposed tools (`assisthub_core/tools/`)
+## Named tool registry (`assisthub_core/tools/`) -- hosted by Core
 
-Three read-only P0 tools, each returning a `contracts.make_tool_response` envelope:
+`registry.call_tool(name, args, ctx)` answers Core's `tool` socket op (`ctx.reader()` ->
+read-only `component_health` connection, `ctx.env` -> registered config keys, never raw
+`os.environ`). Implemented (`registry.IMPLEMENTED_TOOLS`): `get_source_health` /
+`get_system_overview` (`component_health.source` used directly, falling back to
+`source_health.COMPONENT_TO_SOURCE` only when NULL; infra rows with no resolvable source,
+e.g. `core`/`drain`, are not per-source and surface under `get_system_overview`'s
+`data["engineering"]` instead; stale/missing is yellow/grey, never green/`empty`),
+`get_ai_cost` (wraps `usage.query.get_ai_cost`, default range = today UTC through `ctx.now()`),
+`get_attendance` (`attendance.py`, provider chosen from `ctx.env["ASSISTHUB_LEGACY_API_BASE"]`).
+Every other `contracts.NAMED_TOOLS` name is `unavailable`/`not_implemented`.
+`feishu.py` — `is_allowed(...)`: allowlist guard in front of Hermes's own Feishu gateway.
 
-- `attendance.py` — `get_attendance`. `LegacyAttendanceAPI` is an HTTP GET to the existing
-  assisthub-api `/v1/attendance` (transition source; base URL/token from env, HTTP call
-  injected so tests use fakes). `CoreAttendance` is a stub for the not-yet-migrated Core
-  tables and always reports `unknown` with a coverage gap.
-- `source_health.py` — `get_source_health`. Maps `assisthub_ops` probe observations (an
-  injected `reader()`, shaped like `store.PgStore.health_view()`) to a green/yellow/grey/red
-  colour per AssistHub source. A stale or missing observation is yellow/grey, never green.
-- `system_overview.py` — `get_system_overview`. Aggregates source health, the 3 tools'
-  own availability, and pending counts; parent colour comes from CORE/IMPORTANT/OPTIONAL
-  source tiers (a Lane B placeholder pending a controller-owned dependency registry).
-- `feishu.py` — `is_allowed(open_id, allowlist_env, chat_type)`: pure allowlist guard,
-  defense in depth in front of Hermes's own Feishu gateway allowlist. Denies on an empty
-  env and denies every group chat; only a `p2p` (DM) chat_type can ever pass.
-- `mcp_server.py` — `python -m assisthub_core.tools.mcp_server`: a stdlib-only MCP stdio
-  server (newline-delimited JSON-RPC 2.0) exposing the 3 tools above to Hermes. See
-  `hermes_config.sample.yaml` for the `mcp_servers:` snippet. Set `ASSISTHUB_MCP_FIXTURES`
-  to a JSON file of `{tool_name: tool_response}` to run the server against canned
-  responses instead of real backends (used by the subprocess round-trip tests).
+`mcp_server.py` (`python -m assisthub_core.tools.mcp_server`) is a thin MCP stdio proxy: it
+never touches the Core DB or legacy API itself, only forwards `tools/call` over
+`ASSISTHUB_CORE_SOCKET` via `core_protocol.CoreClient.tool`. `CoreUnavailable`/`CoreError`
+come back as a valid `unavailable` tool-response envelope with `isError: true`, never a bare
+string. `ASSISTHUB_MCP_FIXTURES` (test/offline only) swaps in `FixtureDispatcher`.
 
 Hermes mechanism notes (Hermes Agent v0.21.0, installed at `~/.hermes/hermes-agent`):
 custom tools register via `mcp_servers:` (stdio or remote URL) in `~/.hermes/config.yaml`;

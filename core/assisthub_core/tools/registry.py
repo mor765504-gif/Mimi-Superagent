@@ -10,8 +10,20 @@ ctx attributes:
   ctx.env       -> mapping of registered config keys (contracts.CONFIG_KEYS)
 """
 from datetime import datetime, timezone
+from urllib.error import HTTPError, URLError
+from urllib.request import Request, urlopen
 
 from ..contracts import make_tool_response
+from ..usage.query import get_ai_cost as _get_ai_cost
+from .attendance import CoreAttendance, LegacyAttendanceAPI, get_attendance as _get_attendance
+from .source_health import build_source_health
+from .system_overview import get_system_overview as _get_system_overview
+
+# Tools this build of Core can actually answer, as opposed to
+# contracts.NAMED_TOOLS which also lists tools well beyond current scope
+# (record_task, stage_action, ...). get_system_overview's "tools" field
+# reports this set, not a static Hermes-exposed subset.
+IMPLEMENTED_TOOLS = ("get_source_health", "get_system_overview", "get_ai_cost", "get_attendance")
 
 
 class ToolContext:
@@ -21,5 +33,88 @@ class ToolContext:
         self.now = now or (lambda: datetime.now(timezone.utc))
 
 
+def _component_health_rows(conn):
+    """component_health (schema v2): component_id, source, health, reason_code,
+    summary, observed_at, reported_at -- source is NULL for infra components."""
+    cur = conn.execute(
+        "SELECT component_id, source, health, reason_code, summary, observed_at "
+        "FROM component_health"
+    )
+    return [dict(row) for row in cur.fetchall()]
+
+
+def _urllib_http_get(url, headers, timeout_s):
+    """Real transport for LegacyAttendanceAPI. A connection failure raises (network_error);
+    an HTTP error status is returned as data, matching the provider contract."""
+    try:
+        with urlopen(Request(url, headers=headers), timeout=timeout_s) as resp:
+            return resp.status, resp.read()
+    except HTTPError as exc:
+        return exc.code, exc.read()
+    except URLError as exc:
+        raise ConnectionError(str(exc.reason)) from exc
+
+
+def _attendance_provider(env):
+    """LegacyAttendanceAPI when ASSISTHUB_LEGACY_API_BASE is configured (via ctx.env, never
+    os.environ directly), else the CoreAttendance stub -- never silently calls a network
+    endpoint that was not explicitly configured."""
+    base_url = (env or {}).get("ASSISTHUB_LEGACY_API_BASE")
+    if not base_url:
+        return CoreAttendance()
+    return LegacyAttendanceAPI(base_url, (env or {}).get("ASSISTHUB_LEGACY_API_TOKEN", ""), _urllib_http_get)
+
+
+def _start_of_today_utc(now):
+    return now.astimezone(timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0)
+
+
+def _dispatch_get_source_health(args, ctx):
+    conn = ctx.reader()
+    try:
+        rows = _component_health_rows(conn)
+    finally:
+        conn.close()
+    return build_source_health(lambda: rows, now=ctx.now())
+
+
+def _dispatch_get_system_overview(args, ctx):
+    conn = ctx.reader()
+    try:
+        rows = _component_health_rows(conn)
+    finally:
+        conn.close()
+    return _get_system_overview(lambda: rows, IMPLEMENTED_TOOLS, now=ctx.now())
+
+
+def _dispatch_get_ai_cost(args, ctx):
+    args = args or {}
+    now = ctx.now()
+    since = args.get("since") or _start_of_today_utc(now).isoformat()
+    until = args.get("until") or now.isoformat()
+    conn = ctx.reader()
+    try:
+        return _get_ai_cost(conn, since, until, group_by=args.get("group_by"))
+    finally:
+        conn.close()
+
+
+def _dispatch_get_attendance(args, ctx):
+    args = args or {}
+    provider = _attendance_provider(ctx.env)
+    return _get_attendance(provider, now=ctx.now(), week=args.get("week"))
+
+
+_DISPATCH = {
+    "get_source_health": _dispatch_get_source_health,
+    "get_system_overview": _dispatch_get_system_overview,
+    "get_ai_cost": _dispatch_get_ai_cost,
+    "get_attendance": _dispatch_get_attendance,
+}
+
+
 def call_tool(name, args, ctx):
-    return make_tool_response(name, "unavailable", ctx.now().isoformat(), error="not_implemented")
+    handler = _DISPATCH.get(name)
+    if handler is None:
+        return make_tool_response(name, "unavailable", ctx.now().isoformat(), error="not_implemented")
+    return handler(args, ctx)

@@ -1,13 +1,15 @@
 import json
 import os
+import socket
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
-from datetime import datetime, timezone
 from pathlib import Path
 
 from assisthub_core import contracts as c
+from assisthub_core import core_protocol as p
 from assisthub_core.tools import mcp_server as srv
 
 CORE_DIR = Path(__file__).resolve().parents[1]
@@ -37,10 +39,10 @@ class HandleMessageTest(unittest.TestCase):
         resp = srv.handle_message({"jsonrpc": "2.0", "method": "notifications/initialized"}, FakeDispatcher({}))
         self.assertIsNone(resp)
 
-    def test_tools_list_exposes_exactly_three_tools(self):
+    def test_tools_list_exposes_only_implemented_tools(self):
         resp = srv.handle_message({"jsonrpc": "2.0", "id": 2, "method": "tools/list"}, FakeDispatcher({}))
         names = {t["name"] for t in resp["result"]["tools"]}
-        self.assertEqual(names, {"get_attendance", "get_source_health", "get_system_overview"})
+        self.assertEqual(names, {"get_ai_cost", "get_attendance", "get_source_health", "get_system_overview"})
 
     def test_tools_call_round_trip(self):
         envelope = c.make_tool_response("get_source_health", "ok", NOW, data={"sources": {}})
@@ -69,6 +71,17 @@ class HandleMessageTest(unittest.TestCase):
         resp = srv.handle_message({"jsonrpc": "2.0", "id": 6, "method": "nope"}, FakeDispatcher({}))
         self.assertEqual(resp["error"]["code"], -32601)
 
+    def test_tool_call_failed_becomes_error_result_with_tool_response_payload(self):
+        """ToolCallFailed (Core unreachable/erroring) must come back as isError=true, but the
+        text payload is still a valid, parseable NAMED_TOOLS envelope -- never a bare string."""
+        response = c.make_tool_response("get_attendance", "unavailable", NOW, error="core_unreachable")
+        dispatcher = FakeDispatcher({"get_attendance": srv.ToolCallFailed(response)})
+        resp = srv.handle_message({"jsonrpc": "2.0", "id": 7, "method": "tools/call",
+                                  "params": {"name": "get_attendance", "arguments": {}}}, dispatcher)
+        self.assertTrue(resp["result"]["isError"])
+        payload = json.loads(resp["result"]["content"][0]["text"])
+        self.assertEqual(payload, response)
+
 
 class FixtureDispatcherTest(unittest.TestCase):
     def test_returns_validated_fixture(self):
@@ -82,29 +95,140 @@ class FixtureDispatcherTest(unittest.TestCase):
         d = srv.FixtureDispatcher({})
         self.assertRaises(KeyError, d.call, "get_attendance", {})
 
+    def test_fixture_marked_and_empty_downgraded(self):
+        fx = {"get_attendance": c.make_tool_response("get_attendance", "empty", NOW, data=[])}
+        r = srv.FixtureDispatcher(fx).call("get_attendance", {})
+        self.assertEqual(r["status"], "unknown")
+        self.assertIn(srv.FIXTURE_GAP, r["coverage_gaps"])
 
-class SubprocessRoundTripTest(unittest.TestCase):
-    """tools/list and tools/call against the real stdio server, fixtures standing in for backends."""
+
+class BuildDispatcherTest(unittest.TestCase):
+    def test_no_socket_no_fixtures_raises(self):
+        env = {k: v for k, v in os.environ.items() if k not in ("ASSISTHUB_MCP_FIXTURES", "ASSISTHUB_CORE_SOCKET")}
+        old = dict(os.environ)
+        os.environ.clear()
+        os.environ.update(env)
+        try:
+            self.assertRaises(RuntimeError, srv.build_dispatcher)
+        finally:
+            os.environ.clear()
+            os.environ.update(old)
+
+    def test_socket_set_builds_core_dispatcher(self):
+        old = os.environ.get("ASSISTHUB_MCP_FIXTURES")
+        os.environ.pop("ASSISTHUB_MCP_FIXTURES", None)
+        os.environ["ASSISTHUB_CORE_SOCKET"] = "/tmp/does-not-exist.sock"
+        try:
+            d = srv.build_dispatcher()
+            self.assertIsInstance(d, srv.CoreDispatcher)
+        finally:
+            os.environ.pop("ASSISTHUB_CORE_SOCKET", None)
+            if old is not None:
+                os.environ["ASSISTHUB_MCP_FIXTURES"] = old
+
+
+class _FakeCoreServer:
+    """A fake Core process: answers `tool` op requests over an AF_UNIX socket using
+    core_protocol.encode/make_response, exactly like the real Core server would."""
+
+    def __init__(self, path, handler):
+        self.handler = handler
+        self.srv = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        self.srv.bind(path)
+        self.srv.listen(5)
+        self.srv.settimeout(0.5)
+        self._stop = False
+        self.thread = threading.Thread(target=self._run, daemon=True)
+        self.thread.start()
+
+    def _run(self):
+        while not self._stop:
+            try:
+                conn, _ = self.srv.accept()
+            except socket.timeout:
+                continue
+            except OSError:
+                break
+            with conn:
+                try:
+                    line = conn.makefile("rb").readline()
+                    if not line:
+                        continue
+                    req = json.loads(line)
+                    conn.sendall(p.encode(self.handler(req)))
+                except Exception:
+                    pass
+
+    def close(self):
+        self._stop = True
+        self.thread.join(timeout=2)
+        self.srv.close()
+
+
+class CoreDispatcherTest(unittest.TestCase):
+    def setUp(self):
+        self.tmpdir = tempfile.mkdtemp(dir="/tmp")
+        self.sock_path = os.path.join(self.tmpdir, "core.sock")
+
+    def tearDown(self):
+        import shutil
+        shutil.rmtree(self.tmpdir, ignore_errors=True)
+
+    def test_passthrough_on_success(self):
+        envelope = c.make_tool_response("get_source_health", "ok", NOW, data={"sources": {}})
+        server = _FakeCoreServer(self.sock_path, lambda req: p.make_response(req["id"], envelope))
+        try:
+            d = srv.CoreDispatcher(self.sock_path, timeout=2)
+            got = d.call("get_source_health", {})
+            self.assertEqual(got, envelope)
+        finally:
+            server.close()
+
+    def test_no_core_raises_tool_call_failed_core_unreachable(self):
+        d = srv.CoreDispatcher(self.sock_path, timeout=0.5)  # nothing listening
+        with self.assertRaises(srv.ToolCallFailed) as cm:
+            d.call("get_source_health", {})
+        self.assertEqual(cm.exception.response["status"], "unavailable")
+        self.assertEqual(cm.exception.response["error"], "core_unreachable")
+
+    def test_core_error_raises_tool_call_failed_core_error(self):
+        server = _FakeCoreServer(self.sock_path,
+                                 lambda req: p.make_response(req["id"], error_code="INTERNAL", message="boom"))
+        try:
+            d = srv.CoreDispatcher(self.sock_path, timeout=2)
+            with self.assertRaises(srv.ToolCallFailed) as cm:
+                d.call("get_source_health", {})
+            self.assertEqual(cm.exception.response["status"], "unavailable")
+            self.assertIn("core_error: INTERNAL", cm.exception.response["error"])
+        finally:
+            server.close()
+
+
+class SubprocessRoundTripFixtureTest(unittest.TestCase):
+    """tools/list and tools/call against the real stdio server, fixtures standing in for Core."""
 
     def setUp(self):
-        self.tmpdir = tempfile.TemporaryDirectory()
+        self.tmpdir = tempfile.mkdtemp(dir="/tmp")
         fixtures = {
             "get_attendance": c.make_tool_response("get_attendance", "ok", NOW,
                                                     data={"week": 4, "courses": [{"course_code": "FIT2004"}]}),
             "get_source_health": c.make_tool_response("get_source_health", "ok", NOW, data={"sources": {}}),
             "get_system_overview": c.make_tool_response("get_system_overview", "ok", NOW,
                                                          data={"parent_color": "green"}),
+            "get_ai_cost": c.make_tool_response("get_ai_cost", "empty", NOW, data={"call_count": 0}),
         }
-        self.fixtures_path = os.path.join(self.tmpdir.name, "fixtures.json")
+        self.fixtures_path = os.path.join(self.tmpdir, "fixtures.json")
         with open(self.fixtures_path, "w", encoding="utf-8") as fh:
             json.dump(fixtures, fh)
         self.fixtures = fixtures
 
     def tearDown(self):
-        self.tmpdir.cleanup()
+        import shutil
+        shutil.rmtree(self.tmpdir, ignore_errors=True)
 
     def _run(self, requests):
         env = dict(os.environ, ASSISTHUB_MCP_FIXTURES=self.fixtures_path, PYTHONDONTWRITEBYTECODE="1")
+        env.pop("ASSISTHUB_CORE_SOCKET", None)
         stdin_data = "".join(json.dumps(r) + "\n" for r in requests)
         proc = subprocess.run([sys.executable, "-m", "assisthub_core.tools.mcp_server"],
                               input=stdin_data, capture_output=True, text=True, cwd=str(CORE_DIR), env=env, timeout=15)
@@ -116,7 +240,7 @@ class SubprocessRoundTripTest(unittest.TestCase):
         responses = self._run([{"jsonrpc": "2.0", "id": 1, "method": "tools/list"}])
         self.assertEqual(len(responses), 1)
         names = {t["name"] for t in responses[0]["result"]["tools"]}
-        self.assertEqual(names, {"get_attendance", "get_source_health", "get_system_overview"})
+        self.assertEqual(names, {"get_ai_cost", "get_attendance", "get_source_health", "get_system_overview"})
 
     def test_tools_call_over_subprocess_with_fixture_backend(self):
         responses = self._run([
@@ -134,15 +258,57 @@ class SubprocessRoundTripTest(unittest.TestCase):
         self.assertFalse(call_response["result"]["isError"])
 
 
+class SubprocessRoundTripCoreTest(unittest.TestCase):
+    """tools/call against the real stdio server, talking to a real (fake) Core socket --
+    the production path, not the fixture seam."""
+
+    def setUp(self):
+        self.tmpdir = tempfile.mkdtemp(dir="/tmp")
+        self.sock_path = os.path.join(self.tmpdir, "core.sock")
+
+    def tearDown(self):
+        import shutil
+        shutil.rmtree(self.tmpdir, ignore_errors=True)
+
+    def _run(self, requests, env_extra=None):
+        env = dict(os.environ, ASSISTHUB_CORE_SOCKET=self.sock_path, PYTHONDONTWRITEBYTECODE="1")
+        env.pop("ASSISTHUB_MCP_FIXTURES", None)
+        env.update(env_extra or {})
+        stdin_data = "".join(json.dumps(r) + "\n" for r in requests)
+        proc = subprocess.run([sys.executable, "-m", "assisthub_core.tools.mcp_server"],
+                              input=stdin_data, capture_output=True, text=True, cwd=str(CORE_DIR), env=env, timeout=15)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        return [json.loads(line) for line in proc.stdout.splitlines() if line.strip()]
+
+    def test_tools_call_over_subprocess_against_fake_core_socket(self):
+        envelope = c.make_tool_response("get_source_health", "ok", NOW, data={"sources": {}})
+        server = _FakeCoreServer(self.sock_path, lambda req: p.make_response(req["id"], envelope))
+        try:
+            responses = self._run([
+                {"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                 "params": {"name": "get_source_health", "arguments": {}}},
+            ])
+        finally:
+            server.close()
+        self.assertEqual(len(responses), 1)
+        payload = json.loads(responses[0]["result"]["content"][0]["text"])
+        self.assertEqual(payload, envelope)
+        self.assertFalse(responses[0]["result"]["isError"])
+
+    def test_tools_call_over_subprocess_with_no_core_is_unavailable(self):
+        # no server bound to self.sock_path at all
+        responses = self._run([
+            {"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+             "params": {"name": "get_source_health", "arguments": {}}},
+        ])
+        self.assertEqual(len(responses), 1)
+        result = responses[0]["result"]
+        self.assertTrue(result["isError"])
+        payload = json.loads(result["content"][0]["text"])
+        c.validate_tool_response(payload)
+        self.assertEqual(payload["status"], "unavailable")
+        self.assertEqual(payload["error"], "core_unreachable")
+
+
 if __name__ == "__main__":
     unittest.main()
-
-
-class FixtureNeverLooksLiveTest(unittest.TestCase):
-    def test_fixture_marked_and_empty_downgraded(self):
-        from assisthub_core.contracts import make_tool_response
-        from assisthub_core.tools.mcp_server import FIXTURE_GAP, FixtureDispatcher
-        fx = {"get_attendance": make_tool_response("get_attendance", "empty", "2026-09-22T08:00:00+00:00", data=[])}
-        r = FixtureDispatcher(fx).call("get_attendance", {})
-        self.assertEqual(r["status"], "unknown")
-        self.assertIn(FIXTURE_GAP, r["coverage_gaps"])
