@@ -1,6 +1,6 @@
 # Production server state
 
-Observed 2026-09-22T09:50Z (read-only snapshot); Lean release, Lark delivery, usage-bridge and task rows updated 2026-09-22T15:40Z. Re-observe before acting on it; this file does not update itself.
+Observed 2026-09-22T09:50Z (read-only snapshot); Lean release, Lark delivery, usage-bridge, task and waiting rows updated 2026-09-22T21:45Z. Re-observe before acting on it; this file does not update itself.
 
 ## Host
 
@@ -16,7 +16,7 @@ Observed 2026-09-22T09:50Z (read-only snapshot); Lean release, Lark delivery, us
 
 | Service | State | Release / notes |
 |---|---|---|
-| `assisthub-core` | active | `/opt/assisthub-lean/releases/fc3a72acd010` (main after PR #18; schema v3 with `tasks`/`task_events`, migrated 2026-09-22 23:36 +08 with row counts unchanged and integrity ok; pre-migration snapshot `/var/lib/assisthub-core/backups/pre-v3-20260922T1535Z`; earlier releases kept); user `assisthub-core`; DB `/var/lib/assisthub-core/core.db`; socket `/run/assisthub-core/core.sock` (0660, group `assisthub-core`) |
+| `assisthub-core` | active | `/opt/assisthub-lean/releases/3ad2e75c16a2` (main after PR #20; schema v4 with `tasks`/`waiting`, migrated 2026-09-23 05:41 +08 with row counts unchanged and integrity ok; snapshots `/var/lib/assisthub-core/backups/pre-v3-20260922T1535Z` and `pre-v4-20260922T2140Z`; earlier releases kept); user `assisthub-core`; DB `/var/lib/assisthub-core/core.db`; socket `/run/assisthub-core/core.sock` (0660, group `assisthub-core`) |
 | `assisthub-drain` | active | same release; drains `/var/spool/assisthub/{moodle,attendance}` (setgid 2770, group `assisthub-core`) |
 | `assisthub-ops-bridge.timer` | active | every minute, legacy ops probe health (PostgreSQL) → Core `component_health` |
 | `assisthub-usage-pg.timer`, `assisthub-usage-hermes.timer` | active | every 10 min, legacy `ai_model_usage` (as `assisthub`) and Hermes `session_model_usage` growth (as `hermes`, counters in `/var/lib/assisthub-usage-hermes/`) → Core `usage_ledger`. Backfill 2026-09-22: 51 legacy rows (16–17 Sep) + 14 Hermes records; month total $0.0578, all "estimated" (DeepSeek prices unconfirmed; Hermes's own estimate for its share is $0.0196 vs Core's $0.0276) |
@@ -35,7 +35,7 @@ Observed 2026-09-22T09:50Z (read-only snapshot); Lean release, Lark delivery, us
 ## Known gaps seen during the brief deployment
 
 - Resolved the same evening: Core `usage_ledger` was empty (legacy DeepSeek callers recorded only in PostgreSQL); the usage bridge now feeds it.
-- Hermes gateway restarted 2026-09-22 23:35 +08 for the task tools; MCP lists `complete_task, get_ai_cost, get_attendance, get_brief, get_source_health, get_system_overview, get_tasks, record_task, reschedule_task, snooze`. A 【部署自检】 task was recorded through MCP and completed (task_events keeps both commands).
+- Hermes gateway restarted 2026-09-22 23:35 +08 for the task tools; MCP lists `complete_task, get_ai_cost, get_attendance, get_brief, get_source_health, get_system_overview, get_tasks, record_task, reschedule_task, snooze`. A 【部署自检】 task was recorded through MCP and completed. After the v4 deploy the Hermes gateway was restarted again (2026-09-23 05:42 +08) for `get_waiting`, `record_waiting` and `update_waiting`; a self-check waiting item confirmed that `received` keeps an item open and only `done` closes it.
 
 ## Core contents at snapshot
 
