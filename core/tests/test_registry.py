@@ -115,6 +115,22 @@ class GetSystemOverviewTest(unittest.TestCase):
         self.assertEqual(r["data"]["engineering"]["core"]["color"], "green")
         self.assertEqual(r["data"]["engineering"]["drain"]["color"], "yellow")
 
+    def test_overview_reports_latest_ingest_per_source(self):
+        conn = _db()
+        for i, (source, ingested) in enumerate([("moodle", "2026-09-21T01:00:00+00:00"),
+                                                ("moodle", "2026-09-22T02:00:00+00:00"),
+                                                ("attendance", "2026-09-20T03:00:00+00:00")]):
+            conn.execute(
+                "INSERT INTO source_events (idempotency_key, version, source, source_event_id, kind, "
+                "content_hash, observed_at, ingested_at, payload_json) VALUES (?, 1, ?, ?, 'x', ?, ?, ?, '{}')",
+                ("%s:%d" % (source, i), source, str(i), "h%d" % i, ingested, ingested))
+        conn.commit()
+        r = registry.call_tool("get_system_overview", {}, _ctx(conn))
+        sources = r["data"]["sources"]
+        self.assertEqual(sources["moodle"]["data_updated_at"], "2026-09-22T02:00:00+00:00")
+        self.assertEqual(sources["attendance"]["data_updated_at"], "2026-09-20T03:00:00+00:00")
+        self.assertIsNone(sources["whatsapp"]["data_updated_at"])
+
     def test_tools_reflect_registry_implementations(self):
         conn = _db()
         r = registry.call_tool("get_system_overview", {}, _ctx(conn))

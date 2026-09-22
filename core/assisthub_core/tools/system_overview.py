@@ -59,7 +59,10 @@ def _engineering_components(reader, now):
     return engineering
 
 
-def get_system_overview(reader, available_tools, pending_counts=None, now=None):
+def get_system_overview(reader, available_tools, pending_counts=None, now=None, data_times=None):
+    """``data_times``: source -> ISO time Core last stored new/changed data for it
+    (latest source_events.ingested_at). Reported as ``data_updated_at`` beside
+    ``last_verified`` (the probe's check time): a fresh check is not fresh data."""
     now = now or datetime.now(timezone.utc)
     as_of = now.isoformat()
     pending_counts = dict(pending_counts or {})
@@ -69,6 +72,9 @@ def get_system_overview(reader, available_tools, pending_counts=None, now=None):
         return make_tool_response("get_system_overview", "unavailable", as_of, error=health["error"])
 
     sources = health["data"]["sources"]
+    data_times = data_times or {}
+    for name, entry in sources.items():
+        entry["data_updated_at"] = data_times.get(name)
     engineering = _engineering_components(reader, now)
     available = set(available_tools)
     missing = sorted(set(EXPOSED_TOOLS) - available)
