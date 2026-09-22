@@ -13,6 +13,14 @@ Ops:
                                           envelope is ok=true with receipt.status "rejected":
                                           a business result, not a transport error.
   record_usage  args {"usage": usage}  -> {"inserted": bool} (false = attempt_id already recorded)
+  report_health args {"observations": [contracts health observation, ...]}
+                                       -> {"updated": int}; upsert by component_id, an observation
+                                          older than the stored one is ignored (not an error)
+  tool          args {"name": str, "args": object}
+                                       -> contracts tool response from tools.registry.call_tool.
+                                          name not in contracts.NAMED_TOOLS -> BAD_REQUEST;
+                                          registered but unimplemented -> ok=true, status
+                                          "unavailable", error "not_implemented".
 
 ok=false only for: BAD_REQUEST (unparseable/oversized/malformed request), UNKNOWN_OP,
 INTERNAL (the op raised; nothing is claimed committed). Clients treat ok=false,
@@ -28,7 +36,7 @@ from assisthub_core import contracts
 
 PROTOCOL_VERSION = "1"
 MAX_LINE_BYTES = 8 * 1024 * 1024
-OPS = ("ping", "ingest", "record_usage")
+OPS = ("ping", "ingest", "record_usage", "report_health", "tool")
 ERROR_CODES = ("BAD_REQUEST", "UNKNOWN_OP", "INTERNAL")
 
 
@@ -93,6 +101,13 @@ class CoreClient:
     def ingest(self, envelope):
         """Usable directly as a spool drain `submit` callable."""
         return contracts.validate_receipt(self.call("ingest", {"envelope": envelope}))
+
+    def report_health(self, observations):
+        obs = [contracts.validate_health_observation(o) for o in observations]
+        return self.call("report_health", {"observations": obs})["updated"]
+
+    def tool(self, name, args=None):
+        return contracts.validate_tool_response(self.call("tool", {"name": name, "args": args or {}}))
 
     def record_usage(self, usage):
         return self.call("record_usage", {"usage": contracts.validate_usage(usage)})["inserted"]
