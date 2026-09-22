@@ -1,0 +1,26 @@
+[Unit]
+Description=AssistHub spool drain daemon (adapters -> Core ingest)
+After=network.target assisthub-core.service
+Wants=assisthub-core.service
+
+[Service]
+# Template only -- placeholders below; not installed by this lane.
+Type=simple
+User=assisthub
+Group=assisthub
+Environment=ASSISTHUB_SPOOL_DIR=/var/lib/assisthub/spool
+Environment=ASSISTHUB_CORE_SOCKET=/run/assisthub/core.sock
+Environment=PYTHONDONTWRITEBYTECODE=1
+WorkingDirectory=/opt/assisthub/<RELEASE>
+ExecStart=/opt/assisthub/<RELEASE>/venv/bin/python -m adapters.drain --poll-interval 5 --batch 50 --backoff-cap 60
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=30
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ReadWritePaths=/var/lib/assisthub/spool
+
+[Install]
+WantedBy=multi-user.target

@@ -40,6 +40,13 @@ Postgres commit. Unset (the default), behaviour is unchanged. The Moodle/attenda
 collectors are read-only reference code in a separate repo and were not modified;
 their spool integration is future work for whoever owns that repo.
 
+- `drain/` — `python -m adapters.drain` daemon: discovers `ASSISTHUB_SPOOL_DIR`
+  subdirectories in `contracts.SOURCES`, drains each via `CoreClient(
+  ASSISTHUB_CORE_SOCKET).ingest`, jittered/capped backoff on Core failure (reset on a
+  clean cycle), one flock'd drainer per root, atomic `<root>/drain_status.json` for
+  the future `get_source_health`. `--once` for cron (exit 2 = Core problem); SIGTERM/
+  SIGINT drain cleanly. Template unit: `deploy/systemd/assisthub-drain.service`.
+
 ## Running the tests
 ```
 cd core && PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tests -t .
