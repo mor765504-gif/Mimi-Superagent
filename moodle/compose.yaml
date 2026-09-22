@@ -24,11 +24,14 @@ services:
       ATTENDANCE_ACTIVE_RECAPTURE_SECONDS: "90"
       ATTENDANCE_PREVIOUS_WEEK_RECAPTURE_MINUTES: "15"
       ATTENDANCE_DEBUG_DIR: /data/attendance-debug
-      # Lean Core spool (disabled): host-mounted dir shared with the drain; also add the volume below.
-      # ASSISTHUB_SPOOL_DIR: /spool
+      # Lean Core spool: host dir shared with assisthub-drain (see group_add).
+      ASSISTHUB_SPOOL_DIR: /spool
     volumes:
       - /var/lib/assisthub/moodle:/data
-      # - /var/lib/assisthub/spool:/spool   # Lean Core spool (disabled), see ASSISTHUB_SPOOL_DIR above
+      - /var/spool/assisthub:/spool
+    # gid of the host group assisthub-core, so the container user can write the setgid spool dir
+    group_add:
+      - "984"
     ports:
       - 127.0.0.1:6080:6080
     shm_size: 512mb

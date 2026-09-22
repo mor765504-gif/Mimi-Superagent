@@ -7,16 +7,18 @@ User=assisthub
 Group=assisthub
 WorkingDirectory=/opt/assisthub/attendance/current/extractor
 EnvironmentFile=/etc/runcaihub/secrets/attendance-deepseek.env
-EnvironmentFile=/etc/runcaihub/secrets/neon-app.env
+EnvironmentFile=/etc/runcaihub/secrets/db-app.env
 Environment="ATTENDANCE_TEACHING_PERIOD=S2 2026"
 Environment=ATTENDANCE_VISION_PROVIDER=deepseek
 Environment=ATTENDANCE_VISION_MODEL=deepseek-flash
 Environment=ATTENDANCE_VISION_CONSENSUS=true
 Environment=ATTENDANCE_MAX_ASSETS_PER_RUN=25
 Environment=PYTHONDONTWRITEBYTECODE=1
-# Lean Core spool (disabled): host dir shared with the drain. ProtectSystem=strict needs the ReadWritePaths line too.
-#Environment=ASSISTHUB_SPOOL_DIR=/var/lib/assisthub/spool
-#ReadWritePaths=/var/lib/assisthub/spool
+# Lean Core spool: host dir shared with assisthub-drain (group assisthub-core, setgid 2770).
+Environment=ASSISTHUB_SPOOL_DIR=/var/spool/assisthub
+SupplementaryGroups=assisthub-core
+ReadWritePaths=/var/spool/assisthub
+UMask=0007
 ExecStart=/opt/assisthub/intelligence-eval/venv/bin/python -m attendance run
 TimeoutStartSec=1200
 NoNewPrivileges=true
