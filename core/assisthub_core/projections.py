@@ -185,15 +185,35 @@ def weekly_patterns(codes, min_weeks=PATTERN_MIN_WEEKS, majority=PATTERN_MAJORIT
     return patterns
 
 
+def _mine(my_classes):
+    """The user's own (course, activity, group) triples. Attendance codes cover every
+    group in every course, so without this the timetable would be the whole cohort's."""
+    mine = set()
+    for entry in my_classes or []:
+        course = entry.get("course_code")
+        detail = entry.get("my_class") or entry
+        activity, group = detail.get("activity_type"), detail.get("tutorial_group")
+        if course and activity and group:
+            mine.add((str(course), str(activity), str(group)))
+    return mine
+
+
 def sync_timetable(conn, args, now):
-    """Project the next weeks of classes from the weekly pattern in past attendance codes.
+    """Project the next weeks of the user's own classes from the weekly pattern in past
+    attendance codes.
 
     These are inferences, not facts from a timetable: they are recorded as SEMI_FIXED (so
     they can be moved or dropped without ceremony) and every one says what it was inferred
-    from. A week that already has a real code-based class is left alone.
+    from. A week that already has a real code-based class is left alone. Without the
+    user's own class list nothing is projected: the codes cover every group, and guessing
+    which ones are the user's would fill the calendar with other people's classes.
     """
     weeks = int(args.get("weeks_ahead") or TIMETABLE_WEEKS_AHEAD)
-    patterns = weekly_patterns(_latest_attendance_codes(conn))
+    mine = _mine(args.get("my_classes"))
+    if not mine:
+        return {"applied": False, "reason": "my_classes_unknown", "created": 0, "unchanged": 0, "patterns": 0}
+    patterns = {key: value for key, value in weekly_patterns(_latest_attendance_codes(conn)).items()
+                if tuple(str(part) for part in key) in mine}
     created = skipped = 0
     local_now = now.astimezone(_tasks.LOCAL_TZ)
     for (course, activity, group), (weekday, when, hits, total) in sorted(patterns.items()):

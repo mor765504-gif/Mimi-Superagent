@@ -4,6 +4,7 @@ Three named commands, in order, all idempotent:
   sync_source_tasks   Moodle assignments that are not submitted become tasks
   sync_source_events  verified attendance codes become class commitments
   sync_timetable      the weekly pattern in past codes becomes the coming weeks' classes
+                      (only the user's own groups, read from get_attendance)
   plan_schedule       re-plan movable work inside the declared windows
 
 It writes nothing itself and decides nothing: Core owns both. A Core that cannot be
@@ -26,7 +27,11 @@ def run_tick(core, horizon_days=None):
     classes = core.tool("sync_source_events")
     if classes["status"] == "unavailable":
         return {"sync": synced["data"], "classes": "unavailable", "error": classes["error"]}
-    timetable = core.tool("sync_timetable")
+    # the user's own groups live in the legacy attendance view; without them Core
+    # refuses to project a timetable rather than projecting the whole cohort's
+    attendance = core.tool("get_attendance")
+    my_classes = [c for c in ((attendance.get("data") or {}).get("courses") or []) if c.get("my_class")]
+    timetable = core.tool("sync_timetable", {"my_classes": my_classes})
     if timetable["status"] == "unavailable":
         return {"sync": synced["data"], "classes": classes["data"], "timetable": "unavailable",
                 "error": timetable["error"]}

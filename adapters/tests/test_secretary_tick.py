@@ -23,6 +23,10 @@ class FakeCore:
                 return c.make_tool_response(name, "unavailable", NOW, error="core_busy")
             return c.make_tool_response(name, "ok", NOW, data={"applied": True, "reason": None, "created": 2,
                                                                "rescheduled": 1, "completed": 1, "unchanged": 7})
+        if name == "get_attendance":
+            return c.make_tool_response(name, "ok", NOW, data={"week": 9, "courses": [
+                {"course_code": "MGW3681", "my_class": {"activity_type": "Tutorial", "tutorial_group": "3"}},
+                {"course_code": "MKW1120", "my_class": None}]})
         if name == "sync_timetable":
             if self.timetable_status == "unavailable":
                 return c.make_tool_response(name, "unavailable", NOW, error="core_busy")
@@ -46,7 +50,10 @@ class TickTest(unittest.TestCase):
         core = FakeCore()
         summary = cli.run_tick(core)
         self.assertEqual([name for name, _ in core.calls],
-                         ["sync_source_tasks", "sync_source_events", "sync_timetable", "plan_schedule"])
+                         ["sync_source_tasks", "sync_source_events", "get_attendance", "sync_timetable",
+                          "plan_schedule"])
+        timetable_args = dict(core.calls)["sync_timetable"]
+        self.assertEqual([c["course_code"] for c in timetable_args["my_classes"]], ["MGW3681"])
         self.assertEqual((summary["sync"]["created"], summary["classes"]["created"],
                           summary["timetable"]["created"]), (2, 3, 4))
         self.assertEqual(summary["plan"]["blocks_made"], 3)
