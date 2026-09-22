@@ -93,6 +93,16 @@ class TranslationTests(unittest.TestCase):
         self.assertEqual(r['usage']['total_tokens'], 8)
         self.assertEqual((r['model'], r['id'], r['status']), ('gpt-5.6-luna', 'deepseek:ab', 'completed'))
 
+    def test_default_flash_alias_reports_v41_family_without_changing_route(self):
+        r = deepseek_bridge.to_responses_result(
+            {'id': 'chatcmpl-1', 'model': 'deepseek-flash',
+             'choices': [{'finish_reason': 'stop', 'message': {'content': '{}'}}],
+             'usage': {'prompt_tokens': 1, 'completion_tokens': 1}},
+            'gpt-5.6-terra', 'deepseek-flash')
+        self.assertEqual(r['provider_backend'], 'deepseek/deepseek-flash')
+        self.assertEqual(r['provider_model_alias'], 'deepseek-flash')
+        self.assertEqual(r['provider_model_family'], 'DeepSeek V4.1 Flash')
+
 
 @unittest.skipUnless(RELEASE, 'RELEASE_DIR not set (production caller code needed)')
 class ProductionCallerTests(unittest.TestCase):

@@ -8,7 +8,8 @@ Semantics preserved for the callers' strict checks:
 - the returned response object reports the ORIGINAL request URL (geturl);
 - `model` echoes the requested logical role name (gpt-5.6-terra/sol/luna,
   gpt-6-astra are roles here); the real backend is recorded in `id`
-  ("deepseek:<id>") and `provider_backend`;
+  ("deepseek:<id>"), `provider_backend`, `provider_model_alias`, and
+  `provider_model_family`;
 - strict json_schema -> response_format json_object + schema in the system
   message; callers still validate against the schema;
 - /v1/responses/input_tokens has no DeepSeek equivalent: we return the UTF-8
@@ -27,6 +28,9 @@ import urllib.request
 
 DEFAULT_BASE = 'https://api.deepseek.com'
 DEFAULT_MODEL = 'deepseek-flash'
+MODEL_FAMILIES = {
+    'deepseek-flash': 'DeepSeek V4.1 Flash',
+}
 
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -135,6 +139,8 @@ def to_responses_result(chat: dict, requested_model: str, backend_model: str) ->
         'error': None,
         'model': requested_model,
         'provider_backend': f'deepseek/{backend_model}',
+        'provider_model_alias': backend_model,
+        'provider_model_family': MODEL_FAMILIES.get(backend_model),
         'output': [{
             'type': 'message', 'id': _safe_id(chat.get('id')) + ':msg', 'role': 'assistant',
             'status': 'completed' if completed else 'incomplete',
