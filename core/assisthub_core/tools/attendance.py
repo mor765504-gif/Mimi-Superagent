@@ -69,7 +69,13 @@ class CoreAttendance:
 
 def _course_summary(courses):
     keys = ("course_code", "state", "attendance_code", "my_class", "needs_group_mapping")
-    return [{k: course.get(k) for k in keys} for course in (courses or [])]
+    summary = []
+    for course in courses or []:
+        entry = {k: course.get(k) for k in keys}
+        detail = course.get("detail") or {}  # present when the code is verified
+        entry["class_date"], entry["class_time"] = detail.get("class_date"), detail.get("class_time")
+        summary.append(entry)
+    return summary
 
 
 def _parse_iso(value):

@@ -9,13 +9,15 @@ ctx attributes:
   ctx.now()     -> tz-aware UTC datetime
   ctx.env       -> mapping of registered config keys (contracts.CONFIG_KEYS)
 """
-from datetime import datetime, timezone
+import json
+from datetime import datetime, timedelta, timezone
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
 from ..contracts import make_tool_response
 from ..usage.query import get_ai_cost as _get_ai_cost
 from .attendance import CoreAttendance, LegacyAttendanceAPI, get_attendance as _get_attendance
+from .brief import get_brief as _get_brief, local_day_bounds
 from .source_health import build_source_health
 from .system_overview import get_system_overview as _get_system_overview
 
@@ -23,7 +25,7 @@ from .system_overview import get_system_overview as _get_system_overview
 # contracts.NAMED_TOOLS which also lists tools well beyond current scope
 # (record_task, stage_action, ...). get_system_overview's "tools" field
 # reports this set, not a static Hermes-exposed subset.
-IMPLEMENTED_TOOLS = ("get_source_health", "get_system_overview", "get_ai_cost", "get_attendance")
+IMPLEMENTED_TOOLS = ("get_source_health", "get_system_overview", "get_ai_cost", "get_attendance", "get_brief")
 
 
 class ToolContext:
@@ -113,11 +115,53 @@ def _dispatch_get_attendance(args, ctx):
     return _get_attendance(provider, now=ctx.now(), week=args.get("week"))
 
 
+def _latest_moodle_assignments(conn):
+    """Latest version of each Moodle assignment: (payload dict, occurred_at)."""
+    cur = conn.execute(
+        "SELECT e.payload_json, e.occurred_at FROM source_events e "
+        "JOIN (SELECT idempotency_key, MAX(version) AS v FROM source_events "
+        "      WHERE source = 'moodle' AND kind = 'assignment' GROUP BY idempotency_key) m "
+        "  ON e.idempotency_key = m.idempotency_key AND e.version = m.v")
+    return [(json.loads(payload), occurred_at) for payload, occurred_at in cur.fetchall()]
+
+
+def _safe(fn):
+    """A brief input that fails becomes None -> its section is 'unavailable'."""
+    try:
+        return fn()
+    except Exception:  # noqa: BLE001 - one broken input must not sink the whole brief
+        return None
+
+
+def _dispatch_get_brief(args, ctx):
+    now = ctx.now()
+    start_today, _ = local_day_bounds(now)
+    yesterday = start_today - timedelta(days=1)
+
+    def moodle_rows():
+        conn = ctx.reader()
+        try:
+            return _latest_moodle_assignments(conn)
+        finally:
+            conn.close()
+
+    def cost():
+        conn = ctx.reader()
+        try:
+            return _get_ai_cost(conn, yesterday.isoformat(), start_today.isoformat())
+        finally:
+            conn.close()
+
+    return _get_brief(now, _safe(moodle_rows), _safe(lambda: _dispatch_get_attendance({}, ctx)),
+                      _safe(lambda: _dispatch_get_system_overview({}, ctx)), _safe(cost))
+
+
 _DISPATCH = {
     "get_source_health": _dispatch_get_source_health,
     "get_system_overview": _dispatch_get_system_overview,
     "get_ai_cost": _dispatch_get_ai_cost,
     "get_attendance": _dispatch_get_attendance,
+    "get_brief": _dispatch_get_brief,
 }
 
 
