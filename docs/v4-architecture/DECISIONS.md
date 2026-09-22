@@ -1,3 +1,5 @@
+> **Historical v4 reference.** This document records the 2026-09-16 architecture/work programme and is no longer the current construction authority. Use [../architecture/LEAN_CORE.md](../architecture/LEAN_CORE.md) and [../program/NEXT.md](../program/NEXT.md) for current work. The original AH-001…AH-112 requirement wording remains preserved in `CAPABILITY_COVERAGE.md`.
+>
 # 决策登记与旧稿差异
 
 状态只表示设计决定，不表示实际配置已经变更。除用户明确决策外，工程实现细节由Controller按本包执行并留ADR，不再逐项追问用户。
