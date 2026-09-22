@@ -10,7 +10,7 @@ import json
 from datetime import datetime
 
 CONTRACT_VERSION = "1.0"
-SCHEMA_VERSION = 1  # SQLite canonical schema; recorded in schema_meta
+SCHEMA_VERSION = 2  # SQLite canonical schema; schema_v1.sql then schema_v2.sql deltas, recorded in schema_meta
 
 # ---- production config keys (values live outside Git) ----------------------
 CONFIG_KEYS = {
@@ -207,3 +207,19 @@ def validate_usage(u):
         _require(isinstance(u["cost_usd"], (int, float)) and u["pricing_version"],
                  "known/estimated cost needs cost_usd and pricing_version")
     return u
+
+
+# ---- component health observations (schema v2, reuses ops probe vocabulary) --
+# One row per component (e.g. "whatsapp-collector", "spool:moodle"). source is a
+# contracts.SOURCES name or None for infra components (host, core, drain).
+HEALTH_VALUES = ("healthy", "degraded", "failed", "unknown", "not_applicable")
+HEALTH_FIELDS = ("component_id", "source", "health", "reason_code", "summary", "observed_at")
+
+
+def validate_health_observation(o):
+    _require(isinstance(o, dict) and set(o) == set(HEALTH_FIELDS), "health observation fields mismatch")
+    _require(isinstance(o["component_id"], str) and o["component_id"], "component_id required")
+    _require(o["source"] is None or o["source"] in SOURCES, "unknown source %r" % o["source"])
+    _require(o["health"] in HEALTH_VALUES, "bad health %r" % o["health"])
+    _require(_is_aware_iso(o["observed_at"]), "observed_at must be tz-aware ISO-8601")
+    return o
