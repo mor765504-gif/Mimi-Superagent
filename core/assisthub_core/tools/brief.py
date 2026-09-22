@@ -8,6 +8,7 @@ contract: empty only when the data is known and there is nothing to report.
 Sections:
   schedule     calendar is not integrated yet: always unavailable, stated plainly
   tasks        open secretary tasks: overdue and due today listed, the rest counted
+  waiting      what the user is waiting for: overdue, quiet and just-received items
   attendance   this week's courses from get_attendance; today's = class_date today
   deadlines    Moodle assignments not submitted: overdue (last 7 days), due in 7 days
   system       parent colour and the yellow/red items from get_system_overview
@@ -143,13 +144,28 @@ def tasks_section(groups):
             "undated_count": len(groups.get("undated") or []), "snoozed_count": len(groups.get("snoozed") or [])}
 
 
+def waiting_section(groups):
+    """Open waiting items: overdue and quiet ones listed (a follow-up may be worth
+    drafting), the rest counted. 'received' is listed separately: a reply arrived and
+    the user has not said whether it settles the matter."""
+    if groups is None:
+        return _section_from_error("waiting unreadable")
+    fields = ("waiting_id", "subject", "counterparty", "expect_by", "last_event_at")
+    listed = {k: [{f: i.get(f) for f in fields} for i in groups.get(k) or []]
+              for k in ("overdue", "quiet", "received")}
+    status = "ok" if any(listed.values()) else "empty"
+    return {"status": status, **listed, "waiting_count": len(groups.get("waiting") or []),
+            "needs_more_count": len(groups.get("needs_more") or [])}
+
+
 def get_brief(now, moodle_rows, attendance_response, overview_response, cost_response, ledger_ever_used=True,
-              task_groups=None):
+              task_groups=None, waiting_groups=None):
     today = now.astimezone(LOCAL_TZ).date()
     system = system_section(overview_response)
     sections = {
         "schedule": {"status": "unavailable", "error": "calendar_not_integrated", "items": []},
         "tasks": tasks_section(task_groups),
+        "waiting": waiting_section(waiting_groups),
         "attendance": attendance_section(attendance_response, today),
         "deadlines": deadlines_section(moodle_rows, now, system.get("moodle_color")),
         "system": system,

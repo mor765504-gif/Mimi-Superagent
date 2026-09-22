@@ -25,7 +25,7 @@ class TasksTest(unittest.TestCase):
         shutil.rmtree(self.tmp)
 
     def cmd(self, name, minutes=0, **args):
-        return self.store.task_command(name, args, NOW + timedelta(minutes=minutes))
+        return self.store.command(name, args, NOW + timedelta(minutes=minutes))
 
     def groups(self, minutes=0):
         return tasks.open_tasks(self.store.conn, NOW + timedelta(minutes=minutes))
@@ -102,7 +102,7 @@ class MigrationTest(unittest.TestCase):
                 version = s.conn.execute("SELECT value FROM schema_meta WHERE key='schema_version'").fetchone()[0]
                 self.assertEqual(version, str(c.SCHEMA_VERSION))
                 self.assertEqual(s.conn.execute("SELECT COUNT(*) FROM component_health").fetchone()[0], 1)
-                self.assertTrue(s.task_command("record_task", {"title": "after migration"}, NOW)["applied"])
+                self.assertTrue(s.command("record_task", {"title": "after migration"}, NOW)["applied"])
             finally:
                 s.close()
         finally:

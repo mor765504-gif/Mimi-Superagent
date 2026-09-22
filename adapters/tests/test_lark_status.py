@@ -286,6 +286,24 @@ class BriefTest(unittest.TestCase):
         self.assertEqual(c["header"]["template"], "orange")
         self.assertLess(text.index("待办"), text.index("签到码"))
 
+    def test_waiting_section(self):
+        response = fixture("brief_sample")
+        response["data"]["deadlines"]["overdue"] = []
+        response["data"]["waiting"] = {
+            "status": "ok",
+            "overdue": [{"waiting_id": "w1", "subject": "导师确认选题", "counterparty": "导师",
+                         "expect_by": "2026-09-22", "last_event_at": "2026-09-18T02:00:00+00:00"}],
+            "quiet": [{"waiting_id": "w2", "subject": "退款", "counterparty": None, "expect_by": None,
+                       "last_event_at": "2026-09-15T02:00:00+00:00"}],
+            "received": [{"waiting_id": "w3", "subject": "成绩复核", "counterparty": "教务",
+                          "expect_by": None, "last_event_at": "2026-09-22T02:00:00+00:00"}],
+            "waiting_count": 2, "needs_more_count": 1}
+        text = self.text(brief.render_brief(response, self.MORNING))
+        self.assertIn("过了期望时间", text)
+        self.assertIn("可以催一下", text)
+        self.assertIn("要不要算办完", text)
+        self.assertIn("还缺材料 1 项", text)
+
     def test_failed_brief_never_reads_as_a_quiet_day(self):
         c = brief.render_brief(None, self.MORNING)
         self.assertEqual(c["header"]["template"], "red")

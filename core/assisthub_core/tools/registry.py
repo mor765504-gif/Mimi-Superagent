@@ -18,6 +18,7 @@ from ..contracts import make_tool_response
 from ..usage.query import get_ai_cost as _get_ai_cost
 from .attendance import CoreAttendance, LegacyAttendanceAPI, get_attendance as _get_attendance
 from .. import tasks as _tasks
+from .. import waiting as _waiting
 from .brief import get_brief as _get_brief, local_day_bounds
 from .source_health import build_source_health
 from .system_overview import get_system_overview as _get_system_overview
@@ -26,9 +27,10 @@ from .system_overview import get_system_overview as _get_system_overview
 # contracts.NAMED_TOOLS which also lists tools well beyond current scope
 # (record_task, stage_action, ...). get_system_overview's "tools" field
 # reports this set, not a static Hermes-exposed subset.
-COMMAND_TOOLS = ("record_task", "complete_task", "snooze", "reschedule_task")
+COMMAND_TOOLS = ("record_task", "complete_task", "snooze", "reschedule_task",
+                 "record_waiting", "update_waiting")
 IMPLEMENTED_TOOLS = ("get_source_health", "get_system_overview", "get_ai_cost", "get_attendance", "get_brief",
-                     "get_tasks") + COMMAND_TOOLS
+                     "get_tasks", "get_waiting") + COMMAND_TOOLS
 
 
 class ToolContext:
@@ -139,6 +141,22 @@ def _dispatch_get_tasks(args, ctx):
                               pending_count=len(groups["overdue"]) + len(groups["today"]))
 
 
+def _open_waiting(ctx, now):
+    conn = ctx.reader()
+    try:
+        return _waiting.open_waiting(conn, now)
+    finally:
+        conn.close()
+
+
+def _dispatch_get_waiting(args, ctx):
+    now = ctx.now()
+    groups = _open_waiting(ctx, now)
+    total = sum(len(v) for v in groups.values())
+    return make_tool_response("get_waiting", "ok" if total else "empty", now.isoformat(), data=groups,
+                              freshness_s=0, pending_count=len(groups["overdue"]) + len(groups["needs_more"]))
+
+
 def _command_dispatcher(name):
     def dispatch(args, ctx):
         now = ctx.now()
@@ -199,7 +217,8 @@ def _dispatch_get_brief(args, ctx):
     return _get_brief(now, _safe(moodle_rows), _safe(lambda: _dispatch_get_attendance({}, ctx)),
                       _safe(lambda: _dispatch_get_system_overview({}, ctx)), _safe(cost),
                       ledger_ever_used=_safe(ledger_ever_used) is not False,
-                      task_groups=_safe(lambda: _open_tasks(ctx, now)))
+                      task_groups=_safe(lambda: _open_tasks(ctx, now)),
+                      waiting_groups=_safe(lambda: _open_waiting(ctx, now)))
 
 
 _DISPATCH = {
@@ -209,6 +228,7 @@ _DISPATCH = {
     "get_attendance": _dispatch_get_attendance,
     "get_brief": _dispatch_get_brief,
     "get_tasks": _dispatch_get_tasks,
+    "get_waiting": _dispatch_get_waiting,
 }
 _DISPATCH.update({name: _command_dispatcher(name) for name in COMMAND_TOOLS})
 

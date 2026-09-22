@@ -8,6 +8,8 @@ from __future__ import annotations
 
 from datetime import datetime, time, timedelta, timezone
 
+from .card import ago
+
 LOCAL_TZ = timezone(timedelta(hours=8))
 SEND_FROM, SEND_UNTIL = time(7, 55), time(12, 0)  # a catch-up run after noon is too late to help
 
@@ -125,6 +127,31 @@ def _task_due_words(task, now):
     return _due_words(task.get("due_at"), now)
 
 
+def _who(item):
+    return "　<font color='grey'>对方：%s</font>" % item["counterparty"] if item.get("counterparty") else ""
+
+
+def _waiting_md(section, now):
+    if section["status"] == "unavailable":
+        return _unavailable(section, "在等的事")
+    lines = []
+    for i in section.get("overdue") or []:
+        lines.append("<font color='red'>过了期望时间</font>　%s%s\n<font color='grey'>期望 %s</font>" % (
+            i.get("subject"), _who(i), _due_words(i.get("expect_by"), now)))
+    for i in section.get("quiet") or []:
+        lines.append("没动静　%s%s\n<font color='grey'>最后进展 %s，可以催一下</font>" % (
+            i.get("subject"), _who(i), ago(i.get("last_event_at"), now)))
+    for i in section.get("received") or []:
+        lines.append("已回复　%s%s\n<font color='grey'>要不要算办完？</font>" % (i.get("subject"), _who(i)))
+    if not lines:
+        lines.append("没有需要盯的")
+    rest = [(section.get("waiting_count"), "在等 %d 项"), (section.get("needs_more_count"), "还缺材料 %d 项")]
+    rest = [fmt % n for n, fmt in rest if n]
+    if rest:
+        lines.append("<font color='grey'>%s</font>" % "，".join(rest))
+    return "\n".join(lines)
+
+
 def _system_md(section):
     if section["status"] == "unavailable":
         return _unavailable(section, "系统状态")
@@ -163,13 +190,15 @@ def render_brief(response, now, test=False):
     else:
         d = response["data"]
         title += " %s" % d.get("weekday", "")
-        overdue = bool(d["deadlines"].get("overdue")) or bool((d.get("tasks") or {}).get("overdue"))
+        overdue = any(bool((d.get(k) or {}).get("overdue")) for k in ("deadlines", "tasks", "waiting"))
         template = "orange" if overdue else "blue"
         body = [
             "**📅 日程**\n日历还没接入，今天的安排我看不到。",
         ]
         if d.get("tasks"):  # older Core builds have no tasks section
             body.append("**📌 待办**\n" + _tasks_md(d["tasks"], now))
+        if d.get("waiting"):
+            body.append("**⏳ 在等**\n" + _waiting_md(d["waiting"], now))
         body += [
             "**✅ 签到码**\n" + _attendance_md(d["attendance"]),
             "**📝 作业**\n" + _deadlines_md(d["deadlines"], now),
