@@ -1,3 +1,5 @@
+> **Historical v4 reference.** This document records the 2026-09-16 architecture/work programme and is no longer the current construction authority. Use [../architecture/LEAN_CORE.md](../architecture/LEAN_CORE.md) and [../program/NEXT.md](../program/NEXT.md) for current work. The original AH-001…AH-112 requirement wording remains preserved in `CAPABILITY_COVERAGE.md`.
+>
 # v4.0 施工工作包与并行依赖
 
 > For agentic workers: 执行时使用已安装的 Superpowers 工作流；每lane独立worktree，TDD、独立review、whole-system review。
