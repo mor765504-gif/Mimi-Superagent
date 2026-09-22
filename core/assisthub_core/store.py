@@ -16,7 +16,13 @@ from pathlib import Path
 from . import contracts as c
 from .usage import ledger as _ledger
 
-SCHEMA_PATH = Path(__file__).resolve().parent / "schema_v1.sql"
+SCHEMA_DIR = Path(__file__).resolve().parent
+# Ordered migrations applied to reach contracts.SCHEMA_VERSION. Each entry is
+# (version, path-to-sql-file); files are applied in order, lowest first.
+MIGRATIONS = [
+    (1, SCHEMA_DIR / "schema_v1.sql"),
+    (2, SCHEMA_DIR / "schema_v2.sql"),
+]
 
 
 class SchemaError(Exception):
@@ -53,16 +59,66 @@ def _table_exists(conn, name):
     return row is not None
 
 
+def _split_sql_statements(sql_text):
+    """Split a .sql file into individual statements, so each can be run with
+    conn.execute() inside an explicit transaction (conn.executescript()
+    implicitly commits any pending transaction first, so it cannot be used
+    between BEGIN and COMMIT/ROLLBACK). Statement boundaries come from
+    SQLite's own tokenizer (sqlite3.complete_statement), so comments, quoted
+    strings and trigger bodies (BEGIN ... END) are handled correctly."""
+    statements = []
+    buf = ""
+    for line in sql_text.splitlines(keepends=True):
+        buf += line
+        if sqlite3.complete_statement(buf):
+            stmt = buf.strip()
+            if stmt and not all(l.strip().startswith("--") or not l.strip() for l in stmt.splitlines()):
+                statements.append(stmt)
+            buf = ""
+    if buf.strip() and not all(l.strip().startswith("--") or not l.strip() for l in buf.splitlines()):
+        raise ValueError("incomplete SQL statement at end of schema file")
+    return statements
+
 def _apply_schema(conn):
-    conn.executescript(SCHEMA_PATH.read_text())
-    conn.execute(
-        "INSERT INTO schema_meta (key, value) VALUES ('schema_version', ?)",
-        (str(c.SCHEMA_VERSION),),
-    )
-    conn.execute(
-        "INSERT INTO schema_meta (key, value) VALUES ('sqlite_version', ?)",
-        (sqlite3.sqlite_version,),
-    )
+    """From-zero: apply every migration up to contracts.SCHEMA_VERSION in one
+    atomic transaction and record schema_version=SCHEMA_VERSION."""
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        for _version, path in MIGRATIONS:
+            for stmt in _split_sql_statements(path.read_text()):
+                conn.execute(stmt)
+        conn.execute(
+            "INSERT INTO schema_meta (key, value) VALUES ('schema_version', ?)",
+            (str(c.SCHEMA_VERSION),),
+        )
+        conn.execute(
+            "INSERT INTO schema_meta (key, value) VALUES ('sqlite_version', ?)",
+            (sqlite3.sqlite_version,),
+        )
+        conn.execute("COMMIT")
+    except BaseException:
+        conn.execute("ROLLBACK")
+        raise
+
+
+def _apply_migrations(conn, pending):
+    """Apply pending (version, path) migrations (already known to be a
+    non-empty, ordered suffix of MIGRATIONS) to an existing database in one
+    atomic transaction; a failure leaves the database at its prior
+    schema_version."""
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        for _version, path in pending:
+            for stmt in _split_sql_statements(path.read_text()):
+                conn.execute(stmt)
+        conn.execute(
+            "UPDATE schema_meta SET value=? WHERE key='schema_version'",
+            (str(pending[-1][0]),),
+        )
+        conn.execute("COMMIT")
+    except BaseException:
+        conn.execute("ROLLBACK")
+        raise
 
 
 def _check_schema_version(conn, readonly):
@@ -82,6 +138,9 @@ def _check_schema_version(conn, readonly):
             "database schema_version %d is newer than supported %d"
             % (version, c.SCHEMA_VERSION)
         )
+    if version < c.SCHEMA_VERSION and not readonly:
+        pending = [(v, path) for v, path in MIGRATIONS if v > version]
+        _apply_migrations(conn, pending)
 
 
 def open_reader(path):
@@ -172,6 +231,51 @@ class Store:
         row, False for a repeat attempt_id (see usage.ledger.record)."""
         with self._lock:
             return _ledger.record(self.conn, usage)
+
+    # ---- component health ---------------------------------------------
+    def report_health(self, observations):
+        """Validate every observation first (contracts.ContractError on any
+        bad one -> nothing written for the whole batch), then upsert each by
+        component_id, keeping the newest observed_at (ties update). Returns
+        the number of rows actually inserted/updated."""
+        normalised = []
+        for obs in observations:
+            c.validate_health_observation(obs)
+            row = dict(obs)
+            row["observed_at"] = _ledger.utc_iso(obs["observed_at"])
+            normalised.append(row)
+
+        reported_at = _now_iso()
+        updated = 0
+        with self._lock:
+            self.conn.execute("BEGIN IMMEDIATE")
+            try:
+                for obs in normalised:
+                    existing = self.conn.execute(
+                        "SELECT observed_at FROM component_health WHERE component_id=?",
+                        (obs["component_id"],),
+                    ).fetchone()
+                    if existing is not None and obs["observed_at"] < existing["observed_at"]:
+                        continue
+                    self.conn.execute(
+                        "INSERT INTO component_health (component_id, source, health, "
+                        "reason_code, summary, observed_at, reported_at) VALUES (?,?,?,?,?,?,?) "
+                        "ON CONFLICT(component_id) DO UPDATE SET "
+                        "source=excluded.source, health=excluded.health, "
+                        "reason_code=excluded.reason_code, summary=excluded.summary, "
+                        "observed_at=excluded.observed_at, reported_at=excluded.reported_at",
+                        (
+                            obs["component_id"], obs["source"], obs["health"],
+                            obs["reason_code"], obs["summary"], obs["observed_at"],
+                            reported_at,
+                        ),
+                    )
+                    updated += 1
+                self.conn.execute("COMMIT")
+            except BaseException:
+                self.conn.execute("ROLLBACK")
+                raise
+        return updated
 
     def _blob_missing(self, blob_refs):
         for ref in blob_refs:

@@ -81,6 +81,8 @@ class FakeCoreServer:
 def always_accept(req):
     if req["op"] == "ping":
         return p.make_response(req["id"], {"schema_version": 1})
+    if req["op"] == "report_health":
+        return p.make_response(req["id"], {"updated": len(req["args"]["observations"])})
     env = req["args"]["envelope"]
     return p.make_response(req["id"], _receipt(env))
 
@@ -88,6 +90,8 @@ def always_accept(req):
 def always_reject(req):
     if req["op"] == "ping":
         return p.make_response(req["id"], {"schema_version": 1})
+    if req["op"] == "report_health":
+        return p.make_response(req["id"], {"updated": len(req["args"]["observations"])})
     env = req["args"]["envelope"]
     return p.make_response(req["id"], _receipt(env, status="rejected"))
 
@@ -99,6 +103,8 @@ def fail_after(n):
     def handler(req):
         if req["op"] == "ping":
             return p.make_response(req["id"], {"schema_version": 1})
+        if req["op"] == "report_health":
+            return p.make_response(req["id"], {"updated": len(req["args"]["observations"])})
         count["i"] += 1
         if count["i"] > n:
             return p.make_response(req["id"], error_code="INTERNAL", message="boom")
@@ -234,6 +240,122 @@ class SigtermTest(unittest.TestCase):
         status = json.loads(status_path.read_text("utf-8"))
         self.assertIn("core_reachable", status)
         self.assertIn("last_cycle_at", status)
+
+
+class HealthRuleTest(unittest.TestCase):
+    def test_dead_letter_wins(self):
+        status = {"queued": 0, "dead_letter": 1, "oldest_age_s": None, "last_error": None}
+        self.assertEqual(daemon.compute_source_health(status), ("degraded", "dead_letter"))
+
+    def test_backlog(self):
+        status = {"queued": 3, "dead_letter": 0, "oldest_age_s": 601.0, "last_error": None}
+        self.assertEqual(daemon.compute_source_health(status), ("degraded", "backlog"))
+
+    def test_backlog_boundary_not_degraded(self):
+        status = {"queued": 3, "dead_letter": 0, "oldest_age_s": 600.0, "last_error": None}
+        self.assertEqual(daemon.compute_source_health(status), ("healthy", "ok"))
+
+    def test_drain_error_requires_queued(self):
+        status = {"queued": 1, "dead_letter": 0, "oldest_age_s": None, "last_error": "boom"}
+        self.assertEqual(daemon.compute_source_health(status), ("degraded", "drain_error"))
+
+    def test_drain_error_ignored_when_nothing_queued(self):
+        status = {"queued": 0, "dead_letter": 0, "oldest_age_s": None, "last_error": "boom"}
+        self.assertEqual(daemon.compute_source_health(status), ("healthy", "ok"))
+
+    def test_healthy(self):
+        status = {"queued": 0, "dead_letter": 0, "oldest_age_s": None, "last_error": None}
+        self.assertEqual(daemon.compute_source_health(status), ("healthy", "ok"))
+
+    def test_precedence_dead_letter_over_backlog(self):
+        status = {"queued": 5, "dead_letter": 2, "oldest_age_s": 9999.0, "last_error": "boom"}
+        self.assertEqual(daemon.compute_source_health(status), ("degraded", "dead_letter"))
+
+
+class BuildHealthObservationsTest(unittest.TestCase):
+    def test_one_per_source_plus_drain_totals(self):
+        per_source = {
+            "moodle": {"queued": 0, "dead_letter": 1, "oldest_age_s": None, "last_error": None,
+                       "last_success_at": None},
+            "whatsapp": {"queued": 0, "dead_letter": 0, "oldest_age_s": None, "last_error": None,
+                         "last_success_at": NOW},
+        }
+        observations = daemon.build_health_observations(per_source, NOW)
+        by_id = {o["component_id"]: o for o in observations}
+        self.assertEqual(set(by_id), {"spool:moodle", "spool:whatsapp", "drain"})
+        self.assertEqual(by_id["spool:moodle"]["health"], "degraded")
+        self.assertEqual(by_id["spool:moodle"]["source"], "moodle")
+        self.assertEqual(by_id["spool:whatsapp"]["health"], "healthy")
+        self.assertEqual(by_id["drain"]["source"], None)
+        self.assertEqual(by_id["drain"]["health"], "healthy")
+        for o in observations:
+            contracts.validate_health_observation(o)
+
+
+class DrainReportsHealthTest(unittest.TestCase):
+    def test_reports_after_cycle_to_fake_core(self):
+        root = tempfile.mkdtemp()
+        reported = []
+
+        def handler(req):
+            if req["op"] == "ping":
+                return p.make_response(req["id"], {"schema_version": 1})
+            if req["op"] == "report_health":
+                reported.append(req["args"]["observations"])
+                return p.make_response(req["id"], {"updated": len(req["args"]["observations"])})
+            env = req["args"]["envelope"]
+            return p.make_response(req["id"], _receipt(env))
+
+        srv = FakeCoreServer(handler)
+        try:
+            m = daemon.FileSpool(root, "moodle")
+            m.append(make_env("moodle", 0))
+
+            code = daemon.run_daemon(root, srv.path, once=True)
+
+            self.assertEqual(code, 0)
+            self.assertEqual(len(reported), 1)
+            component_ids = {o["component_id"] for o in reported[0]}
+            self.assertIn("spool:moodle", component_ids)
+            self.assertIn("drain", component_ids)
+        finally:
+            srv.close()
+
+    def test_still_drains_when_report_health_errors(self):
+        root = tempfile.mkdtemp()
+
+        def handler(req):
+            if req["op"] == "ping":
+                return p.make_response(req["id"], {"schema_version": 1})
+            if req["op"] == "report_health":
+                return p.make_response(req["id"], error_code="INTERNAL", message="boom")
+            env = req["args"]["envelope"]
+            return p.make_response(req["id"], _receipt(env))
+
+        srv = FakeCoreServer(handler)
+        try:
+            m = daemon.FileSpool(root, "moodle")
+            m.append(make_env("moodle", 0))
+
+            code = daemon.run_daemon(root, srv.path, once=True)
+
+            self.assertEqual(code, 0)
+            self.assertEqual(daemon.FileSpool(root, "moodle").status()["queued"], 0)
+            status = json.loads((Path(root) / "drain_status.json").read_text("utf-8"))
+            self.assertTrue(status["core_reachable"])
+        finally:
+            srv.close()
+
+    def test_not_reported_when_core_unreachable(self):
+        root = tempfile.mkdtemp()
+        dead_socket = os.path.join(tempfile.mkdtemp(dir="/tmp"), "core.sock")
+        spool = daemon.FileSpool(root, "moodle")
+        spool.append(make_env("moodle", 1))
+
+        code = daemon.run_daemon(root, dead_socket, once=True)
+
+        self.assertEqual(code, 2)
+        self.assertEqual(daemon.FileSpool(root, "moodle").status()["queued"], 1)
 
 
 class UnknownSourceDirTest(unittest.TestCase):

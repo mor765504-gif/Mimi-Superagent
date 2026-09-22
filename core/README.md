@@ -72,6 +72,9 @@ Feishu/Lark is a native gateway platform (websocket or webhook), with its own
 package's `is_allowed` duplicates defensively rather than relies on.
 ## `server.py` (Lane A): `CoreServer`/`serve`
 `CoreServer(db_path, blob_dir, socket_path)` opens exactly one `Store` and a threaded
-`AF_UNIX` server speaking `core_protocol.py` (ping/ingest/record_usage via a new
-`Store.record_usage`, same writer lock). `serve(...)` / `python -m assisthub_core.server`
-is the `SIGTERM`/`SIGINT`-aware entry point reading `ASSISTHUB_DB_PATH`/`_BLOB_DIR`/`_CORE_SOCKET`.
+`AF_UNIX` server speaking `core_protocol.py` (ping/ingest/record_usage/report_health/tool,
+the last two backed by `Store.report_health` and `tools.registry.call_tool` on a read-only
+reader, same writer lock for everything else). `store.Store` now migrates `schema_v1.sql`
+then `schema_v2.sql` atomically, from zero or from an existing v1 database. `serve(...)` /
+`python -m assisthub_core.server` is the `SIGTERM`/`SIGINT`-aware entry point reading
+`ASSISTHUB_DB_PATH`/`_BLOB_DIR`/`_CORE_SOCKET`.

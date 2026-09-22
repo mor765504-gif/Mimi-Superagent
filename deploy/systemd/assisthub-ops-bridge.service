@@ -1,0 +1,24 @@
+[Unit]
+Description=AssistHub ops bridge (legacy Postgres ops probe -> Core report_health), one shot
+After=network.target assisthub-core.service
+Wants=assisthub-core.service
+
+[Service]
+# Template only -- placeholders below; not installed by this lane. Triggered
+# by assisthub-ops-bridge.timer every minute; --once runs one pass and exits.
+Type=oneshot
+User=assisthub
+Group=assisthub
+EnvironmentFile=/etc/runcaihub/secrets/<DSN_ENV_FILE>
+Environment=ASSISTHUB_CORE_SOCKET=/run/assisthub/core.sock
+Environment=PYTHONDONTWRITEBYTECODE=1
+WorkingDirectory=/opt/assisthub/<RELEASE>
+ExecStart=/opt/assisthub/<RELEASE>/venv/bin/python -m adapters.ops_bridge --once --dsn-env DATABASE_URL
+TimeoutStartSec=30
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

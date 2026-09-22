@@ -10,6 +10,7 @@ import tempfile
 import threading
 import time
 import unittest
+from unittest import mock
 
 from assisthub_core import contracts as c
 from assisthub_core import core_protocol as p
@@ -47,9 +48,9 @@ class ServerTestCase(unittest.TestCase):
 
 
 class PingTest(ServerTestCase):
-    def test_ping_returns_schema_version_1(self):
+    def test_ping_returns_current_schema_version(self):
         result = self.client.ping()
-        self.assertEqual(result["schema_version"], 1)
+        self.assertEqual(result["schema_version"], c.SCHEMA_VERSION)
         self.assertEqual(result["contract_version"], c.CONTRACT_VERSION)
         self.assertTrue(result["sqlite_version"])
 
@@ -76,6 +77,80 @@ class RecordUsageTest(ServerTestCase):
         second = self.client.record_usage(usage)
         self.assertTrue(first)
         self.assertFalse(second)
+
+
+class ReportHealthTest(ServerTestCase):
+    def _obs(self, component_id="spool:moodle", health="healthy", observed_at=NOW):
+        return dict(component_id=component_id, source="moodle", health=health,
+                    reason_code=None, summary=None, observed_at=observed_at)
+
+    def test_roundtrip_then_older_observation_ignored(self):
+        updated = self.client.report_health([self._obs()])
+        self.assertEqual(updated, 1)
+
+        later = "2026-09-22T09:00:00+00:00"
+        updated2 = self.client.report_health([self._obs(health="degraded", observed_at=later)])
+        self.assertEqual(updated2, 1)
+
+        earlier = "2026-09-22T07:00:00+00:00"
+        updated3 = self.client.report_health([self._obs(health="failed", observed_at=earlier)])
+        self.assertEqual(updated3, 0)
+
+        conn = s.open_reader(self.db_path)
+        row = conn.execute(
+            "SELECT health FROM component_health WHERE component_id='spool:moodle'"
+        ).fetchone()
+        conn.close()
+        self.assertEqual(row["health"], "degraded")
+
+    def test_invalid_observation_is_bad_request(self):
+        bad = self._obs(health="green")  # not a HEALTH_VALUES member
+        with self.assertRaises(p.CoreError) as cm:
+            self.client.call("report_health", {"observations": [bad]})
+        self.assertEqual(cm.exception.code, "BAD_REQUEST")
+
+    def test_observations_not_a_list_is_bad_request(self):
+        with self.assertRaises(p.CoreError) as cm:
+            self.client.call("report_health", {"observations": "nope"})
+        self.assertEqual(cm.exception.code, "BAD_REQUEST")
+
+
+class ToolTest(ServerTestCase):
+    def test_unknown_name_is_bad_request(self):
+        with self.assertRaises(p.CoreError) as cm:
+            self.client.call("tool", {"name": "not_a_real_tool", "args": {}})
+        self.assertEqual(cm.exception.code, "BAD_REQUEST")
+
+    def test_registry_stub_is_unavailable_not_implemented(self):
+        result = self.client.tool("get_tasks")
+        self.assertEqual(result["status"], "unavailable")
+        self.assertEqual(result["error"], "not_implemented")
+
+    def test_tool_that_raises_is_unavailable_tool_error_not_internal(self):
+        def _boom(name, args, ctx):
+            raise RuntimeError("boom")
+
+        with mock.patch.object(srv.registry, "call_tool", _boom):
+            result = self.client.tool("get_tasks")
+        self.assertEqual(result["status"], "unavailable")
+        self.assertEqual(result["error"], "tool_error: RuntimeError")
+
+    def test_tool_reader_sees_data_committed_via_ingest(self):
+        def _count_events(name, args, ctx):
+            conn = ctx.reader()
+            try:
+                n = conn.execute("SELECT COUNT(*) FROM source_events").fetchone()[0]
+            finally:
+                conn.close()
+            return c.make_tool_response(name, "ok", ctx.now().isoformat(), data={"count": n})
+
+        env = c.make_envelope("manual", "tool-probe-1", "note", {"t": "x"}, NOW)
+        self.client.ingest(env)
+
+        with mock.patch.object(srv.registry, "call_tool", _count_events):
+            result = self.client.tool("get_tasks")
+        self.assertEqual(result["status"], "ok")
+        self.assertEqual(result["data"]["count"], 1)
 
 
 class ErrorTest(ServerTestCase):
@@ -199,7 +274,7 @@ class StaleSocketTest(unittest.TestCase):
         server.start()
         try:
             client = p.CoreClient(socket_path, timeout=5.0)
-            self.assertEqual(client.ping()["schema_version"], 1)
+            self.assertEqual(client.ping()["schema_version"], c.SCHEMA_VERSION)
         finally:
             server.stop()
 
@@ -239,7 +314,7 @@ class SigtermTest(unittest.TestCase):
                 time.sleep(0.05)
             self.assertTrue(os.path.exists(socket_path), "server never created its socket")
             client = p.CoreClient(socket_path, timeout=5.0)
-            self.assertEqual(client.ping()["schema_version"], 1)
+            self.assertEqual(client.ping()["schema_version"], c.SCHEMA_VERSION)
 
             proc.send_signal(signal.SIGTERM)
             proc.wait(timeout=10)
