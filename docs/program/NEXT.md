@@ -52,6 +52,9 @@ Status: adapter implemented in `adapters/lark_status/` with dry-run/fixture prev
 ### 2a. Daily brief
 08:00 UTC+8 push to the private Lark chat via Core `get_brief` and `adapters/lark_status --brief`. The calendar section stays an explicit gap until stream 5.
 
+### 2b. Usage ledger producers
+`adapters/usage_bridge` feeds Core's ledger from legacy PostgreSQL `ai_model_usage` and Hermes `session_model_usage` (systemd `assisthub-usage-{pg,hermes}`). DeepSeek prices stay "estimated" until confirmed. Direct reporting from each producer can replace the bridge later.
+
 ### 3. Minimum secretary state and named tools
 Expand from read-only status into Task / Event / Deadline / Waiting / evidence relations.
 
