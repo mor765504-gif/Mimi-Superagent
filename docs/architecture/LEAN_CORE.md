@@ -1,192 +1,193 @@
-# AssistHub Lean Core：飞书 + Hermes 秘书方案
+# AssistHub Lean Core — current architecture
 
-日期：2026-09-22  
-状态：已批准为下一阶段目标架构；本文档本身不代表代码、数据库或生产服务已经切换。
+Date: 2026-09-22  
+Status: current architecture authority. Deployment truth is tracked separately in [../SERVER_STATE.md](../SERVER_STATE.md); this document must not be used to claim that a planned capability is already live.
 
-## 目标
+## Product direction
 
-- 飞书私聊成为日常主入口。
-- Hermes 成为秘书主体与业务编排核心。
-- AssistHub 收缩为薄业务后端：规范状态、命名查询、权限、排程约束、幂等与外部动作回读。
-- 结构化业务状态改用单机 SQLite；必要图片和文件证据放私有 blob 目录。
-- ChatGPT 不再是运行依赖，仅保留为可选工程讨论、方案维护与人工研究工具。
-- 原 AH-001…AH-112 是完整产品交付基线，原文以 `docs/v4-architecture/CAPABILITY_COVERAGE.md` 为唯一历史来源；未经用户明确决定不得删除、降级为“待证明需求”或因当前架构变化而消失。
-- 已批准修订单独记录：AH-037 RA 岗位监测退役；日常运行入口由原 ChatGPT 主入口调整为飞书 → Hermes，ChatGPT 不再是运行依赖。其余已确认需求继续有效。
+- Feishu/Lark private chat is the daily user surface.
+- Hermes is the conversational secretary: identity, dialogue, intent understanding, tool orchestration and bounded complex-task delegation.
+- AssistHub is the thin canonical business backend: state, named queries/commands, permissions, scheduling constraints, idempotency, receipts, health and external-action readback.
+- Canonical structured state moves toward a single-writer SQLite Core plus private blobs for necessary evidence.
+- ChatGPT is not a runtime dependency. It remains optional for engineering, research and manual assistance.
+- The original AH-001…AH-112 requirement wording remains the complete product baseline in `docs/v4-architecture/CAPABILITY_COVERAGE.md`. Only explicit user decisions can revise or retire an item.
 
-## 目标架构
+## System shape
 
 ```text
-用户飞书私聊
-    -> Hermes Feishu Gateway
-    -> Hermes 秘书：理解 / 查询 / 规划 / 跟进 / 起草 / 委派
-    -> AssistHub 命名业务工具
-         -> SQLite：任务、事件、等待、权限、队列、回执、成本
-         -> blobs：必要证据文件
-         -> Google Calendar 等外部动作适配器
-              -> Apple Calendar 展示
+User
+  └─ Feishu/Lark
+      └─ Hermes secretary
+          └─ named AssistHub tools
+              ├─ Lean Core: SQLite + blobs + jobs + receipts
+              ├─ schedule / permissions / waiting / closure
+              ├─ health + usage/cost read models
+              └─ external adapters
+                  └─ Google Calendar projection
+                      └─ Apple Calendar display
 
-WA / Moodle / Gmail / 文件
-    -> 来源适配器
-    -> 本地持久缓冲
-    -> AssistHub Core
+Sources
+  ├─ Moodle / Attendance
+  ├─ WhatsApp
+  ├─ Gmail / Drive / files
+  └─ later domain adapters
+      └─ durable spool
+          └─ Core ingest
 
-程序巡检
-    -> 健康 / 事故
-    -> 飞书提醒 / Hermes 诊断
+Deterministic probes
+  └─ health/incidents
+      ├─ Lark status cards / alerts
+      └─ bounded Hermes diagnosis when multi-step reasoning is useful
 
-独立 watchdog + 异地备份
-    -> 主机级失联与恢复保障
+Off-host watchdog + encrypted backup
+  └─ host-level loss/recovery coverage
 ```
 
-## 责任边界
+Logical modules are not automatically separate services. Reuse working Node and Python code instead of rewriting for language uniformity.
 
-| 部件 | 负责 | 不负责 |
+## Responsibility boundaries
+
+| Component | Owns | Does not own |
 |---|---|---|
-| 飞书 | 私聊入口、提醒、审批 | 第二套业务数据库 |
-| Hermes | 会话、技能、工具编排、复杂任务委派、总控 UI | 任意 SQL、自批动作、直接改生产资料 |
-| AssistHub Core | 规范对象、查询、短事务、权限、排程约束、幂等、外部回读 | 重做 Hermes 的聊天与通用 Agent 框架 |
-| SQLite + blobs | 结构化状态与必要证据 | 完整复制外部平台 |
-| Collectors / Workers | 获取、解析、模型处理、提交结果 | 绕过 Core 直接改业务状态 |
-| Ops | 确定性巡检、事故与告警 | 正常心跳调用模型 |
+| Feishu/Lark | chat surface, cards, reminders, approval entry | canonical business state |
+| Hermes | persona, dialogue, intent, tool choice, explanation, bounded delegation | arbitrary SQL, health truth, Card JSON truth, self-approval |
+| AssistHub Core | canonical objects, named tools, permissions, scheduling constraints, idempotency, receipts | a second generic agent/chat framework |
+| SQLite + blobs | structured state and necessary evidence | full copies of external platforms |
+| Collectors/workers | acquisition, parsing, model processing, submissions | direct bypass writes to canonical state |
+| Ops | deterministic observations, incidents, alerts | model calls on normal heartbeats |
+| Lark status adapter | rendering, current-card reference, delivery/update records | deciding whether the underlying system is healthy |
 
-逻辑模块不等于独立服务。沿用合适的 Node 采集与 Python 业务代码，不因 Lean Core 再做一轮语言统一。
+## Hermes persona and context
 
-## SQLite 单写原则
+`deploy/hermes/SOUL.md` defines the secretary identity and interaction style. It must stay small enough to be stable and auditable.
 
-- 只有 AssistHub Core 打开并写入主 SQLite 文件；部署时只允许一个活动业务写入实例。
-- Worker、Hermes、飞书入口和 Collector 通过命名工具或内部 ingest 接口提交。
-- 使用 WAL、foreign_keys、有限 busy timeout、短写事务；网络与模型调用全部放在事务外。
-- 同一来源事件必须有稳定幂等键。重试同键同内容返回已有结果；同键不同内容进入版本变化/冲突处理。
-- 队列保留 attempt_id、租约、输入版本、重试和不确定结果核查；SQLite 单写不替代这些业务并发规则。
-- 数据库文件只放本地主机持久磁盘，不放网络共享盘。
-- 实现时核验应用实际加载的 SQLite 版本与 WAL 相关修复状态，而不是只看命令行工具版本。
+Persona/context rules:
+- Stable identity/style belong in the persona layer.
+- User preferences/background use Hermes-supported memory/context mechanisms.
+- Tasks, deadlines, costs, health and execution results come from current tools/Core, not from persona text.
+- “remembered”, “scheduled”, “sent” and “completed” require a real successful write/receipt.
+- Small talk is not automatically converted into work.
+- Persona changes cannot change permissions or fabricate state.
 
-## 来源接收与恢复
+## Core persistence
 
-来源事件先进入适配器的持久缓冲，再提交 Core。Core 提交成功后返回持久接收回执，适配器才清理缓冲。缓冲满、磁盘异常或鉴权失效必须显示降级，不能假装接收成功。
+Only the Core process writes the canonical SQLite database. Collectors, workers, Hermes and adapters submit through named/internal interfaces.
 
-WhatsApp 的应用层缓冲只保证进入缓冲后的恢复。既有工程记录指出部分 Baileys 接收路径的上游回执早于应用持久化；第一版不把维护协议补丁作为秘书主线前置条件，也不对上游绝对无损作虚假承诺。
+Required properties:
+- one active writer;
+- short transactions with network/model calls outside transactions;
+- stable idempotency keys;
+- attempt IDs and leases for retried jobs;
+- stale results cannot overwrite newer attempts;
+- persistent action/delivery receipts;
+- large evidence files live outside SQLite with references in Core.
 
-## 业务对象
+Journal mode is version-sensitive. The code selects WAL only for SQLite versions known safe from the WAL-reset bug; otherwise it uses DELETE. The dated runtime choice belongs in `SERVER_STATE.md`, not in an unconditional architecture promise.
 
-沿用这些语义边界：Identity、Source、Evidence、Fact、Case、Task、Commitment、Waiting、Event、Deadline、Decision、ActionRequest、Permission、Outcome。
+## Durable source ingest
 
-这些是领域概念，不等于必须一口气建立十四套框架或十四张表。
+A source event enters a local persistent spool before Core ingest when loss across Core downtime matters. Core returns a durable receipt before the spool releases the item. Full/failed spools are degraded states, never silent success.
 
-- Candidate：待验证中间态。
-- Brief / Current State / Search：可重建投影。
-- 批准、外部动作回执、通知投递、成本记录：持久记录。
-- 原文主要留在 Gmail、Drive、Moodle、WA、Zotero 等来源；必要摘录、版本定位和少量快照进入 Core。
-- 图片与文件证据放 blobs，SQLite 保存摘要、类型、长度和引用。
+The WhatsApp collector has a separately documented upstream acknowledgement limitation. Do not claim end-to-end losslessness until that receive path is actually fixed and tested.
 
-首条秘书闭环决定最先实现哪些共享对象，但不限定完整产品范围。其他已确认能力只要实现路径、输入/样本、依赖与验收方式足够明确，就可以进入就绪队列并与主线并行；缺少条件时只暂停具体增量，不暂停整个领域。
+## Business semantics
 
-## 飞书与 Hermes
+Shared concepts include Identity, Source, Evidence, Fact, Case, Task, Commitment, Waiting, Event, Deadline, Decision, ActionRequest, Permission and Outcome. They are semantic boundaries, not a mandate for fourteen services or fourteen tables.
 
-第一版采用个人机器人私聊、显式用户白名单和独立密钥存储。优先复用 Hermes 官方飞书长连接能力，不自建另一套聊天 Gateway；群聊不默认开放。
+- Candidate is an unpromoted intermediate state.
+- Brief/current-state/search are rebuildable projections.
+- Approvals, external-action receipts, notifications and usage records are persistent.
+- Original content normally stays in Gmail/Drive/Moodle/WA/Zotero; store only necessary excerpts/version locators/snapshots locally.
 
-起步工具面保持精简：
+## Scheduling and transaction loop
 
-### 读取
-- get_brief
-- get_schedule
-- get_tasks
-- get_waiting
-- get_attendance
-- get_source_health
-- get_system_overview
-- get_ai_cost
-- get_evidence
+- Schedule is a first-class product domain.
+- FIXED events are not moved automatically; SEMI_FIXED items require a proposal; MOVABLE work can be replanned within policy.
+- A tentative invitation can reserve time without becoming a commitment.
+- Blank calendar space is not automatically available work capacity.
+- A work block ending does not imply task completion.
+- Google Calendar is an external projection with stable mapping, idempotency and readback; external drift is not silently promoted to canonical truth.
+- Waiting/follow-up tracks “received”, “processing”, “needs more information” and “completed” separately.
+- External follow-up is approval-controlled unless a narrow standing permission exists.
 
-### 内部命令
-- record_task
-- reschedule_task
-- confirm_event
-- complete_task
-- snooze
-- correct_fact
+## Permissions
 
-### 受控外部动作
-- stage_action
-- approve_action
-- execute_approved_action
-
-工具返回 as_of、freshness、coverage gap、pending count 与必要证据。不可用、未知和空结果必须分开。
-
-## 日程与事务
-
-- 日程助手是一级产品域。
-- 秘书统一修改规范日程；Google Calendar 是投影，Apple Calendar 是展示。
-- FIXED 不自动移动；SEMI_FIXED 提议调整；MOVABLE 可按策略重排。
-- 待确认邀请占位但不等于承诺；超时先提醒，最后释放占位，不替用户接受或拒绝。
-- Planner 采用滚动规划、动态锁定与容量约束；排不下时明确报告缺口。
-- 空白日历不等于可工作时间；睡眠、用餐、交通和用户限制进入约束。
-- 工作块结束不等于 Task 完成。
-- Google 写入必须稳定映射、幂等、回读；外部漂移不能自动成为规范事实。
-
-Waiting 自动管理预期回复、催办草稿和状态变化；外发默认走审批。客观低风险结果可自动结案，主观或高风险结果仍需确认。
-
-## 权限
-
-| 级别 | 默认规则 |
+| Level | Default |
 |---|---|
-| P0 内部状态 | 身份、来源、范围与版本校验后自动处理 |
-| P1 个人投影 | 对已授权个人资源自动更新并回读 |
-| P2 对外表达/提交 | 默认具体审批，可授予狭窄、可撤销、带有效期的 standing permission |
-| P3 高风险 | 不被一般全权授权放行，必须走对应人工确认 |
+| P0 internal state | deterministic processing after identity/scope/version checks |
+| P1 personal projection | update authorized personal resources and read back |
+| P2 external expression/submission | explicit approval by default; narrow revocable standing permission allowed |
+| P3 high-risk | dedicated human confirmation; generic “full control” does not bypass it |
 
-批准绑定动作类型、目标、正文、附件、范围、版本和有效期。飞书按钮只是批准入口，不是执行成功证据。
+Approval binds action type, target, content/attachments, scope, version and expiry. A button click records authorization intent; execution success still requires an action receipt/readback.
 
-## 模型与费用
+## Usage and cost
 
-- Hermes 的日常理解优先使用已配置的低成本模型。
-- 确定性查询、约束校验和写入不再额外调用模型。
-- Claude Code 可作为复杂 reasoning / engineering 的可选委派通道，但不阻塞基本秘书上线。
-- 每次真实调用记录 subsystem、provider、requested/response model、billing/auth mode、缓存、输入输出、request_id、attempt_id、pricing version、raw usage。
-- 未知计费不能记作 0；固定订阅费、运行 API 成本和工程建设消耗分开。
+Deterministic reads/writes do not add model calls. Record actual provider/model/usage metadata for real model calls. Unknown billing must remain unknown, never zero. Subscription fixed cost, runtime API cost and engineering effort are separate categories.
 
-## 总控与健康
+## System map and Lark status cards
 
-系统地图以 Lark（飞书）消息卡片推送到手机（不做 Web 前端）：系统地图优先，日程靠前，默认“功能模式”，“工程模式”可展开或按需请求；常规原地更新同一张卡，状态变差或恢复时才推送新卡。
+The system map is delivered as Lark message cards, not a Hermes Web Dashboard/Desktop plugin.
 
-- 绿：当前声明范围可用。
-- 黄：降级、覆盖不足或观测过期。
-- 灰：未上线、维护、停用或退役，并显示原因。
-- 红：核心能力基本不可用。
+There are two projections over the same state snapshot:
+- **Functional view**: user-facing domains, with schedule first.
+- **Engineering view**: capabilities, components, queues, releases and probes.
 
-Lifecycle 与 Runtime Health 分开。父级按 CORE / IMPORTANT / OPTIONAL 依赖聚合。绿灯必须带 freshness / last verified；Hermes 诊断不能自己把推测写成绿灯。
+“秘秘，系统怎么样” is only one trigger. Scheduled refresh, state transitions and supported card interactions use the same status data path; Hermes does not implement a second health algorithm.
 
-## 备份与切换
+Current-card rules:
+- normal refresh updates the logical current card without generating a new notification;
+- meaningful degradation/recovery may create a notification card;
+- the same incident transition is deduplicated;
+- if a remote message can no longer be updated, create a replacement only according to the approved delivery rule and update the stored current-message reference;
+- concurrent refreshes are serialized so an older snapshot cannot overwrite a newer one;
+- delivery success, delivery unknown and user-device receipt are distinct facts.
 
-- 使用 SQLite 一致快照并连同该快照引用的 blobs 清单做异地加密备份。
-- 不能复制正在写入的 .db 就宣称备份完成。
-- 旧 PostgreSQL 和历史分支在切换前保留为受保护参考；SQLite 新核心不要求把旧表逐表照搬。
-- 显式选择要带入的未完成事项、用户设置、外部事件 ID、发送/同步回执和去重边界。
-- 密钥、浏览器登录、WhatsApp auth、VPN/网络配置和 Git 历史不属于“清洗旧业务数据”的范围。
-- 新库已产生写入后，回滚不能通过丢弃新库实现；先保留新任务与已执行动作回执。
+### State semantics
 
-## 需求基线、增量与就绪队列
+Lifecycle, desired state, observation and display colour are separate:
 
-完整需求、当前交付增量和运行健康是三个不同维度：
+| Situation | Display |
+|---|---|
+| enabled + fresh + usable | green |
+| enabled but stale/missing/partially degraded | yellow with reason |
+| planned/not integrated | grey, not an active outage |
+| intentionally disabled/retired/maintenance | grey with reason; retain raw observations |
+| confirmed core failure | red |
+| optional enhancement failure while core promise remains available | keep core result, surface the scoped degradation |
 
-1. **需求基线**：AH-001…AH-112 记录最终要交付什么；只有用户明确修订/退役才能改变。
-2. **交付增量**：每项能力可以拆成可独立使用和验证的小步。部分交付必须同时记录“当前已支持范围”和“完整要求还缺什么”。
-3. **运行健康**：只评价已启用范围当前是否正常；局部绿灯不能冒充整个 AH 条目已经完整交付。
+Every green state has freshness/last-verified evidence. Rendering time is not data-update time. Missing fields remain null/unknown rather than defaulting healthy.
 
-增量进入施工队列的条件：预期结果明确、输入或样本已知、实现路径足够清楚、必要依赖有着落、验收方式可执行。缺少真实账号/凭据时，可以继续完成不依赖该凭据的纯逻辑与隔离测试；关键技术不确定时做有明确问题和结束条件的验证。验证失败保留需求并记录失败路线和替代路径，而不是删除功能。
+Functional and engineering views consume the same snapshot. Parent status is derived from declared scope and CORE/IMPORTANT/OPTIONAL dependencies, not from a naive “worst colour wins” rule.
 
-医疗、财务、科研、签证、工程记录等不得按领域整体标成“以后再说”。例如医疗报告索引已具备实现条件即可推进，而药量估算若缺可靠规则只暂停该子功能；账单文件导入可先支持真实格式，而其他银行授权仍可等待。
+## Backup, migration and rollback
 
-## 施工原则
+- Use SQLite’s consistent backup mechanism and include referenced blobs in backup manifests; do not copy a live database file and call it a backup.
+- Old PostgreSQL and legacy APIs remain while active consumers or rollback needs exist.
+- Do not mechanically migrate every historical PostgreSQL table. Bring across required unfinished work, settings, external IDs, receipts and deduplication boundaries.
+- A Git rollback cannot discard newly written tasks, sends or calendar receipts.
+- Secrets, browser sessions, WhatsApp auth, VPN configuration and Git history are outside normal business-data cleanup.
 
-施工入口见 [NEXT.md](../program/NEXT.md)。十个交付包只是首批主线组织，不是完整产品边界，也不是其他已就绪能力的施工白名单。
+## Scope, delivery and health
 
-- 不再以旧 86/89 工作包总路线作为默认施工节奏。
-- 每个可交付边界一个主要实现者；针对性测试；一次合并的规格/代码审查。
-- 数据迁移、权限、外部动作按风险增加必要检查。
-- 未变化的代码和环境不重复跑同一全套验收。
-- 完整程序输出落文件，Agent 默认只读摘要、失败项和变更。
-- 文档小改由 Chat 端精确写入；需要运行、构建、调试的代码交给工程执行环境。
-- 不以 Agent 并发槽数决定任务拆分。
+Track three separate dimensions:
+1. requirement scope: what AH-001…AH-112 ultimately promises;
+2. delivery scope: what subset is currently implemented;
+3. runtime health: whether that implemented subset is currently working.
 
-本次 Lean Core 文档不授权数据库清洗、生产切换、PR 合并、服务重启、凭据安装或对外发送。
+A green runtime slice is not evidence that the full AH requirement is complete.
+
+Capabilities can enter the ready queue when expected result, inputs, dependencies, implementation path and acceptance are sufficiently clear. A blocked sub-feature does not freeze its whole domain.
+
+## Engineering discipline
+
+This is a personal system:
+- one main implementer/branch by default;
+- targeted tests and one meaningful review;
+- no repeated whole-suite checks for unchanged code;
+- no duplicate evidence packages for routine changes;
+- stronger checks remain for persistence, permissions, migrations and external effects;
+- no Kubernetes/Kafka/Redis/Temporal merely for architectural neatness;
+- Git history is the default code record; hashes are retained only where they are part of real integrity/idempotency protocols.
+
+Current work is tracked in [../program/NEXT.md](../program/NEXT.md).
