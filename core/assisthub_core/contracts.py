@@ -1,0 +1,206 @@
+"""Frozen Lean Core shared contracts (controller-owned).
+
+Lanes import these; they do not define a second public interface. Changing a
+field here is a controller decision and bumps CONTRACT_VERSION.
+
+stdlib only, Python >= 3.9.
+"""
+import hashlib
+import json
+from datetime import datetime
+
+CONTRACT_VERSION = "1.0"
+SCHEMA_VERSION = 1  # SQLite canonical schema; recorded in schema_meta
+
+# ---- production config keys (values live outside Git) ----------------------
+CONFIG_KEYS = {
+    "ASSISTHUB_DB_PATH": "Local-disk path of the single SQLite file (never a network share).",
+    "ASSISTHUB_BLOB_DIR": "Private blob directory; files addressed by sha256.",
+    "ASSISTHUB_SPOOL_DIR": "Adapter durable spool root; one subdirectory per source.",
+    "ASSISTHUB_CORE_SOCKET": "Unix socket of the single-writer Core process.",
+    "ASSISTHUB_FEISHU_ALLOWLIST": "Comma-separated Feishu open_ids allowed to DM the bot.",
+}
+
+# ---- sources ---------------------------------------------------------------
+SOURCES = ("whatsapp", "moodle", "attendance", "gmail", "drive", "zotero",
+           "calendar", "manual", "ops", "hermes")
+
+
+class ContractError(ValueError):
+    pass
+
+
+def _require(cond, msg):
+    if not cond:
+        raise ContractError(msg)
+
+
+def _is_aware_iso(value):
+    if not isinstance(value, str):
+        return False
+    try:
+        return datetime.fromisoformat(value.replace("Z", "+00:00")).tzinfo is not None
+    except ValueError:
+        return False
+
+
+def canonical_json(obj):
+    return json.dumps(obj, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+
+
+def content_hash(payload):
+    return "sha256:" + hashlib.sha256(canonical_json(payload).encode("utf-8")).hexdigest()
+
+
+# ---- ingest envelope -------------------------------------------------------
+ENVELOPE_FIELDS = ("contract_version", "source", "source_event_id", "idempotency_key",
+                   "kind", "content_hash", "occurred_at", "observed_at", "payload",
+                   "blob_refs")
+
+
+def idempotency_key(source, source_event_id):
+    return "%s:%s" % (source, source_event_id)
+
+
+def make_envelope(source, source_event_id, kind, payload, observed_at,
+                  occurred_at=None, blob_refs=()):
+    env = {
+        "contract_version": CONTRACT_VERSION,
+        "source": source,
+        "source_event_id": str(source_event_id),
+        "idempotency_key": idempotency_key(source, source_event_id),
+        "kind": kind,
+        "content_hash": content_hash(payload),
+        "occurred_at": occurred_at,  # null when unknown; never substitute observed_at
+        "observed_at": observed_at,
+        "payload": payload,
+        "blob_refs": list(blob_refs),
+    }
+    validate_envelope(env)
+    return env
+
+
+def validate_envelope(env):
+    _require(isinstance(env, dict), "envelope must be an object")
+    _require(set(env) == set(ENVELOPE_FIELDS),
+             "envelope fields mismatch: %s" % sorted(set(env) ^ set(ENVELOPE_FIELDS)))
+    _require(env["contract_version"] == CONTRACT_VERSION, "unsupported contract_version")
+    _require(env["source"] in SOURCES, "unknown source %r" % env["source"])
+    _require(isinstance(env["source_event_id"], str) and env["source_event_id"], "source_event_id required")
+    _require(env["idempotency_key"] == idempotency_key(env["source"], env["source_event_id"]),
+             "idempotency_key must be source:source_event_id")
+    _require(isinstance(env["kind"], str) and env["kind"], "kind required")
+    _require(isinstance(env["payload"], dict), "payload must be an object")
+    _require(env["content_hash"] == content_hash(env["payload"]), "content_hash mismatch")
+    _require(_is_aware_iso(env["observed_at"]), "observed_at must be tz-aware ISO-8601")
+    _require(env["occurred_at"] is None or _is_aware_iso(env["occurred_at"]),
+             "occurred_at must be null or tz-aware ISO-8601")
+    for ref in env["blob_refs"]:
+        _require(isinstance(ref, dict) and set(ref) == {"sha256", "media_type", "bytes"},
+                 "blob_ref must be {sha256, media_type, bytes}")
+    return env
+
+
+# ---- ingest receipt --------------------------------------------------------
+RECEIPT_STATUSES = ("accepted", "duplicate", "conflict", "rejected")
+RECEIPT_FIELDS = ("receipt_id", "idempotency_key", "status", "content_hash", "recorded_at", "detail")
+# accepted  : new event durably committed          -> adapter may drop spool entry
+# duplicate : same key, same hash already committed -> adapter may drop spool entry
+# conflict  : same key, different hash; stored as a new version for review -> may drop
+# rejected  : failed validation; nothing stored     -> adapter keeps entry in dead-letter
+SPOOL_RELEASABLE = ("accepted", "duplicate", "conflict")
+
+
+def validate_receipt(r):
+    _require(set(r) == set(RECEIPT_FIELDS), "receipt fields mismatch")
+    _require(r["status"] in RECEIPT_STATUSES, "bad receipt status")
+    _require(r["status"] == "rejected" or bool(r["receipt_id"]), "receipt_id required unless rejected")
+    return r
+
+
+# ---- named tool response envelope ------------------------------------------
+# empty       : source healthy and covered, genuinely nothing
+# unknown     : cannot tell (stale probe, processing pending, coverage gap)
+# unavailable : tool/backing store failed; must never be rendered as "nothing"
+TOOL_STATUSES = ("ok", "empty", "unknown", "unavailable")
+TOOL_FIELDS = ("tool", "contract_version", "status", "as_of", "freshness_s",
+               "coverage_gaps", "pending_count", "data", "evidence", "error")
+
+NAMED_TOOLS = {
+    # read
+    "get_brief": "P0", "get_schedule": "P0", "get_tasks": "P0", "get_waiting": "P0",
+    "get_attendance": "P0", "get_source_health": "P0", "get_system_overview": "P0",
+    "get_ai_cost": "P0", "get_evidence": "P0",
+    # internal commands
+    "record_task": "P0", "reschedule_task": "P1", "confirm_event": "P0",
+    "complete_task": "P0", "snooze": "P0", "correct_fact": "P0",
+    # controlled external actions (level comes from the staged action itself)
+    "stage_action": "P0", "approve_action": "P2", "execute_approved_action": "P2",
+}
+
+
+def make_tool_response(tool, status, as_of, data=None, freshness_s=None,
+                       coverage_gaps=(), pending_count=0, evidence=(), error=None):
+    resp = {
+        "tool": tool, "contract_version": CONTRACT_VERSION, "status": status,
+        "as_of": as_of, "freshness_s": freshness_s, "coverage_gaps": list(coverage_gaps),
+        "pending_count": pending_count, "data": data, "evidence": list(evidence), "error": error,
+    }
+    validate_tool_response(resp)
+    return resp
+
+
+def validate_tool_response(r):
+    _require(set(r) == set(TOOL_FIELDS), "tool response fields mismatch")
+    _require(r["tool"] in NAMED_TOOLS, "unregistered tool %r" % r["tool"])
+    _require(r["status"] in TOOL_STATUSES, "bad tool status")
+    _require(_is_aware_iso(r["as_of"]), "as_of must be tz-aware ISO-8601")
+    _require(isinstance(r["pending_count"], int) and r["pending_count"] >= 0, "pending_count >= 0")
+    if r["status"] == "unavailable":
+        _require(r["data"] is None and r["error"], "unavailable carries error and no data")
+    if r["status"] == "empty":
+        _require(not r["coverage_gaps"], "empty is not allowed with coverage gaps; use unknown")
+    return r
+
+
+# ---- permissions -----------------------------------------------------------
+PERMISSION_LEVELS = {
+    "P0": "internal state; auto after identity/source/scope/version checks",
+    "P1": "personal projection; auto-update authorised own resources with readback",
+    "P2": "external expression/submission; explicit approval or narrow standing permission",
+    "P3": "high risk; per-action human confirmation, never covered by standing permission",
+}
+
+
+def approval_satisfies(level, approval):
+    """approval: None or {"kind": "explicit"|"standing", "binding_hash": str}."""
+    if level in ("P0", "P1"):
+        return True
+    if not approval:
+        return False
+    if level == "P3":
+        return approval.get("kind") == "explicit"
+    return approval.get("kind") in ("explicit", "standing")
+
+
+# ---- usage / cost ledger ---------------------------------------------------
+COST_STATUSES = ("known", "estimated", "unknown")
+USAGE_FIELDS = ("attempt_id", "subsystem", "provider", "requested_model", "response_model",
+                "billing_mode", "request_id", "started_at", "input_tokens",
+                "cached_input_tokens", "output_tokens", "cost_usd", "cost_status",
+                "pricing_version", "raw_usage")
+BILLING_MODES = ("api", "subscription", "free", "unknown")
+
+
+def validate_usage(u):
+    _require(set(u) == set(USAGE_FIELDS), "usage fields mismatch")
+    _require(bool(u["attempt_id"]) and bool(u["subsystem"]) and bool(u["provider"]), "attempt/subsystem/provider required")
+    _require(u["billing_mode"] in BILLING_MODES, "bad billing_mode")
+    _require(u["cost_status"] in COST_STATUSES, "bad cost_status")
+    _require(_is_aware_iso(u["started_at"]), "started_at must be tz-aware ISO-8601")
+    if u["cost_status"] == "unknown":
+        _require(u["cost_usd"] is None, "unknown cost must be NULL, never 0")
+    else:
+        _require(isinstance(u["cost_usd"], (int, float)) and u["pricing_version"],
+                 "known/estimated cost needs cost_usd and pricing_version")
+    return u
