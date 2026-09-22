@@ -42,10 +42,10 @@ class HandleMessageTest(unittest.TestCase):
     def test_tools_list_exposes_only_implemented_tools(self):
         resp = srv.handle_message({"jsonrpc": "2.0", "id": 2, "method": "tools/list"}, FakeDispatcher({}))
         names = {t["name"] for t in resp["result"]["tools"]}
-        self.assertEqual(names, {"cancel_event", "complete_task", "confirm_event", "get_ai_cost", "get_attendance", "get_brief",
-             "get_schedule", "get_source_health", "get_system_overview", "get_tasks", "get_waiting",
-             "plan_schedule", "record_event", "record_task", "record_waiting", "reschedule_task", "snooze",
-             "update_waiting"})
+        self.assertEqual(names, {"approve_action", "cancel_event", "complete_task", "confirm_event", "execute_approved_action",
+             "get_actions", "get_ai_cost", "get_attendance", "get_brief", "get_schedule", "get_source_health",
+             "get_system_overview", "get_tasks", "get_waiting", "plan_schedule", "record_event", "record_task",
+             "record_waiting", "reschedule_task", "snooze", "stage_action", "update_waiting"})
 
     def test_tools_call_round_trip(self):
         envelope = c.make_tool_response("get_source_health", "ok", NOW, data={"sources": {}})
@@ -243,10 +243,10 @@ class SubprocessRoundTripFixtureTest(unittest.TestCase):
         responses = self._run([{"jsonrpc": "2.0", "id": 1, "method": "tools/list"}])
         self.assertEqual(len(responses), 1)
         names = {t["name"] for t in responses[0]["result"]["tools"]}
-        self.assertEqual(names, {"cancel_event", "complete_task", "confirm_event", "get_ai_cost", "get_attendance", "get_brief",
-             "get_schedule", "get_source_health", "get_system_overview", "get_tasks", "get_waiting",
-             "plan_schedule", "record_event", "record_task", "record_waiting", "reschedule_task", "snooze",
-             "update_waiting"})
+        self.assertEqual(names, {"approve_action", "cancel_event", "complete_task", "confirm_event", "execute_approved_action",
+             "get_actions", "get_ai_cost", "get_attendance", "get_brief", "get_schedule", "get_source_health",
+             "get_system_overview", "get_tasks", "get_waiting", "plan_schedule", "record_event", "record_task",
+             "record_waiting", "reschedule_task", "snooze", "stage_action", "update_waiting"})
 
     def test_tools_call_over_subprocess_with_fixture_backend(self):
         responses = self._run([

@@ -113,6 +113,31 @@ TOOL_SPECS = [
     {"name": "cancel_event", "description": "Cancel a commitment or a work block. Check data.applied.",
      "inputSchema": {"type": "object", "properties": {"event_id": {"type": "string"}},
                      "required": ["event_id"], "additionalProperties": False}},
+    {"name": "get_actions", "description": "Proposals and approvals: waiting_for_you (staged, nothing has "
+     "happened), approved (agreed but not executed yet) and other.",
+     "inputSchema": {"type": "object", "properties": {"include_closed": {"type": ["boolean", "null"]}},
+                     "additionalProperties": False}},
+    {"name": "stage_action", "description": "Propose something for the user to decide: move_event (move a "
+     "SEMI_FIXED commitment or a work block; FIXED is never moved) or followup_draft (a chaser you wrote for a "
+     "waiting item). Staging only records the proposal; it never acts, and it never sends.",
+     "inputSchema": {"type": "object", "properties": {
+         "action_type": {"type": "string", "enum": ["move_event", "followup_draft"]},
+         "target": {"type": "string"}, "payload": {"type": "object"},
+         "subject_id": {"type": ["string", "null"]}, "summary": {"type": ["string", "null"]}},
+         "required": ["action_type", "target", "payload"], "additionalProperties": False}},
+    {"name": "approve_action", "description": "Record the user's approval of a staged action. The approval is "
+     "bound to that exact payload: an edited proposal needs a new approval. Only call this when the user has "
+     "actually agreed in this conversation.",
+     "inputSchema": {"type": "object", "properties": {
+         "id": {"type": "string"},
+         "approval": {"type": ["object", "null"], "properties": {
+             "kind": {"type": "string", "enum": ["explicit", "standing"]}}, "additionalProperties": True}},
+         "required": ["id"], "additionalProperties": False}},
+    {"name": "execute_approved_action", "description": "Carry out an approved action. move_event applies the new "
+     "times. followup_draft has no send path yet and comes back applied=false with reason "
+     "execution_not_implemented: say the draft is ready and not sent, never that it was sent.",
+     "inputSchema": {"type": "object", "properties": {"id": {"type": "string"}},
+                     "required": ["id"], "additionalProperties": False}},
     {"name": "get_source_health", "description": "Per-source green/yellow/grey/red health from the ops probe.",
      "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False}},
     {"name": "get_system_overview", "description": "Aggregate source health, tool availability, and pending counts.",

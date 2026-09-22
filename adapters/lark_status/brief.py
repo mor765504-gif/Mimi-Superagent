@@ -128,6 +128,24 @@ def _schedule_md(section):
     return "\n".join(lines)
 
 
+ACTION_WORDS = {"move_event": "改时间", "followup_draft": "催办草稿"}
+
+
+def _actions_md(section):
+    if section["status"] == "unavailable":
+        return _unavailable(section, "待你决定的事")
+    lines = []
+    for a in section.get("waiting_for_you") or []:
+        lines.append("%s　%s\n<font color='grey'>%s · 还没执行，等你一句话</font>" % (
+            ACTION_WORDS.get(a.get("action_type"), a.get("action_type")),
+            a.get("summary") or a.get("target"), a.get("target")))
+    if not lines:
+        return ""
+    if section.get("approved_count"):
+        lines.append("<font color='grey'>已同意待执行 %d 项</font>" % section["approved_count"])
+    return "\n".join(lines)
+
+
 def _tasks_md(section, now):
     if section["status"] == "unavailable":
         return _unavailable(section, "待办")
@@ -226,6 +244,9 @@ def render_brief(response, now, test=False):
             body.append("**📌 待办**\n" + _tasks_md(d["tasks"], now))
         if d.get("waiting"):
             body.append("**⏳ 在等**\n" + _waiting_md(d["waiting"], now))
+        actions_md = _actions_md(d["actions"]) if d.get("actions") else ""
+        if actions_md:
+            body.insert(0, "**🔔 等你决定**\n" + actions_md)
         body += [
             "**✅ 签到码**\n" + _attendance_md(d["attendance"]),
             "**📝 作业**\n" + _deadlines_md(d["deadlines"], now),

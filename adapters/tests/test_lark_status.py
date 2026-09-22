@@ -308,6 +308,24 @@ class BriefTest(unittest.TestCase):
         self.assertIn("还没同步到 Google 日历", text)
         self.assertEqual(c["header"]["template"], "orange")
 
+    def test_pending_decisions_go_first(self):
+        response = fixture("brief_sample")
+        response["data"]["actions"] = {"status": "ok", "approved_count": 1, "waiting_for_you": [
+            {"id": "a1", "action_type": "move_event", "level": "P1", "target": "calendar",
+             "summary": "和导师碰头挪到周四 16:00", "subject_id": "e9"},
+            {"id": "a2", "action_type": "followup_draft", "level": "P2", "target": "导师",
+             "summary": "催一下选题", "subject_id": "w1"}]}
+        c = brief.render_brief(response, self.MORNING)
+        text = self.text(c)
+        self.assertIn("等你决定", c["body"]["elements"][0]["content"])
+        self.assertIn("改时间", text)
+        self.assertIn("催办草稿", text)
+        self.assertIn("还没执行", text)
+        self.assertIn("已同意待执行 1 项", text)
+        # nothing to decide: the section is absent rather than an empty heading
+        response["data"]["actions"] = {"status": "empty", "waiting_for_you": [], "approved_count": 0}
+        self.assertNotIn("等你决定", self.text(brief.render_brief(response, self.MORNING)))
+
     def test_waiting_section(self):
         response = fixture("brief_sample")
         response["data"]["deadlines"]["overdue"] = []

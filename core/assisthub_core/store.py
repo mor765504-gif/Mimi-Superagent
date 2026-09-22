@@ -14,6 +14,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from . import contracts as c
+from . import actions as _actions
 from . import events as _events
 from . import tasks as _tasks
 from . import waiting as _waiting
@@ -28,6 +29,7 @@ MIGRATIONS = [
     (3, SCHEMA_DIR / "schema_v3.sql"),
     (4, SCHEMA_DIR / "schema_v4.sql"),
     (5, SCHEMA_DIR / "schema_v5.sql"),
+    (6, SCHEMA_DIR / "schema_v6.sql"),
 ]
 
 
@@ -252,11 +254,11 @@ class Store:
 
     # ---- task and waiting commands ---------------------------------------
     def command(self, name, args, now=None):
-        """Run one named state command (tasks/waiting/events COMMANDS) in a
+        """Run one named state command (tasks/waiting/events/actions COMMANDS) in a
         single writer transaction and return its receipt. TaskInputError
         propagates after rollback; a business refusal (not found, conflict)
         commits nothing but is a normal receipt with applied=False."""
-        command = {**_tasks.COMMANDS, **_waiting.COMMANDS, **_events.COMMANDS}[name]
+        command = {**_tasks.COMMANDS, **_waiting.COMMANDS, **_events.COMMANDS, **_actions.COMMANDS}[name]
         now = now or datetime.now(timezone.utc)
         with self._lock:
             self.conn.execute("BEGIN IMMEDIATE")

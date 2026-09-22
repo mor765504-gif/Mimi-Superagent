@@ -18,6 +18,7 @@ from ..contracts import make_tool_response
 from ..usage.query import get_ai_cost as _get_ai_cost
 from .attendance import CoreAttendance, LegacyAttendanceAPI, get_attendance as _get_attendance
 from .. import tasks as _tasks
+from .. import actions as _actions
 from .. import events as _events
 from .. import waiting as _waiting
 from .brief import get_brief as _get_brief, local_day_bounds
@@ -30,9 +31,10 @@ from .system_overview import get_system_overview as _get_system_overview
 # reports this set, not a static Hermes-exposed subset.
 COMMAND_TOOLS = ("record_task", "complete_task", "snooze", "reschedule_task",
                  "record_waiting", "update_waiting",
-                 "record_event", "confirm_event", "cancel_event", "plan_schedule")
+                 "record_event", "confirm_event", "cancel_event", "plan_schedule",
+                 "stage_action", "approve_action", "execute_approved_action")
 IMPLEMENTED_TOOLS = ("get_source_health", "get_system_overview", "get_ai_cost", "get_attendance", "get_brief",
-                     "get_tasks", "get_waiting", "get_schedule") + COMMAND_TOOLS
+                     "get_tasks", "get_waiting", "get_schedule", "get_actions") + COMMAND_TOOLS
 
 
 class ToolContext:
@@ -176,6 +178,18 @@ def _dispatch_get_schedule(args, ctx):
                               data=data, freshness_s=0, pending_count=len(data["unplaced"]))
 
 
+def _dispatch_get_actions(args, ctx):
+    now = ctx.now()
+    conn = ctx.reader()
+    try:
+        data = _actions.get_actions(conn, now, bool((args or {}).get("include_closed")))
+    finally:
+        conn.close()
+    total = sum(len(v) for v in data.values())
+    return make_tool_response("get_actions", "ok" if total else "empty", now.isoformat(), data=data,
+                              freshness_s=0, pending_count=len(data["waiting_for_you"]))
+
+
 def _command_dispatcher(name):
     def dispatch(args, ctx):
         now = ctx.now()
@@ -238,7 +252,8 @@ def _dispatch_get_brief(args, ctx):
                       ledger_ever_used=_safe(ledger_ever_used) is not False,
                       task_groups=_safe(lambda: _open_tasks(ctx, now)),
                       waiting_groups=_safe(lambda: _open_waiting(ctx, now)),
-                      schedule=_safe(lambda: _schedule(ctx, now, 1)))
+                      schedule=_safe(lambda: _schedule(ctx, now, 1)),
+                      actions=_safe(lambda: _dispatch_get_actions({}, ctx)))
 
 
 _DISPATCH = {
@@ -250,6 +265,7 @@ _DISPATCH = {
     "get_tasks": _dispatch_get_tasks,
     "get_waiting": _dispatch_get_waiting,
     "get_schedule": _dispatch_get_schedule,
+    "get_actions": _dispatch_get_actions,
 }
 _DISPATCH.update({name: _command_dispatcher(name) for name in COMMAND_TOOLS})
 

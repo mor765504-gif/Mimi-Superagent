@@ -10,7 +10,7 @@ import json
 from datetime import datetime
 
 CONTRACT_VERSION = "1.0"
-SCHEMA_VERSION = 5  # SQLite canonical schema; schema_v1..v5.sql deltas in order, recorded in schema_meta
+SCHEMA_VERSION = 6  # SQLite canonical schema; schema_v1..v6.sql deltas in order, recorded in schema_meta
 
 # ---- production config keys (values live outside Git) ----------------------
 CONFIG_KEYS = {
@@ -135,7 +135,7 @@ NAMED_TOOLS = {
     # read
     "get_brief": "P0", "get_schedule": "P0", "get_tasks": "P0", "get_waiting": "P0",
     "get_attendance": "P0", "get_source_health": "P0", "get_system_overview": "P0",
-    "get_ai_cost": "P0", "get_evidence": "P0",
+    "get_ai_cost": "P0", "get_evidence": "P0", "get_actions": "P0",
     # internal commands
     "record_task": "P0", "reschedule_task": "P1", "confirm_event": "P0",
     "record_waiting": "P0", "update_waiting": "P0",
