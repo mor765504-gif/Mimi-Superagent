@@ -8,7 +8,6 @@ import inspect
 import json
 import os
 from pathlib import Path
-import subprocess
 import types
 import unittest
 from unittest import mock
@@ -43,7 +42,8 @@ def pack(lines):
 
 class RenderTests(unittest.TestCase):
     def test_legacy_exact_bytes_against_frozen_baseline(self):
-        source = subprocess.check_output(['git', 'show', '561ccbf:scripts/subs.py'], cwd=ROOT, text=True)
+        # frozen copy of scripts/subs.py at 561ccbf; a file, not a hash, so history rewrites cannot break it
+        source = (Path(__file__).parent / 'fixtures' / 'legacy_subs_baseline.py').read_text()
         baseline = types.ModuleType('legacy_subscription_baseline')
         exec(compile(source, 'frozen-legacy-subs.py', 'exec'), baseline.__dict__)
         cred, cfg = dummy_cred(), dummy_config()

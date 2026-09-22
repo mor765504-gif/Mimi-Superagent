@@ -6,14 +6,14 @@ only unaffected fields and asserts the explicitly requested offline policy.
 import importlib.util
 import json
 from pathlib import Path
-import subprocess
 import sys
 from test_maintenance import OfflineCase, ROOT, dummy_cred, dummy_config
 from test_safety import module
 
 sys.path.insert(0, str(ROOT / 'scripts'))
 
-BASELINE = '9ca71915a16cfc9ba760c694c5d508919af4277f'
+# frozen copy of scripts/subs.py at 9ca7191; a file, not a hash, so history rewrites cannot break it
+BASELINE = Path(__file__).parent / 'fixtures' / 'stage_one_subs_baseline.py'
 
 
 def sections(text):
@@ -30,7 +30,7 @@ def sections(text):
 
 class PolicyTests(OfflineCase):
     def original_outputs(self):
-        source = subprocess.check_output(['git', 'show', BASELINE + ':scripts/subs.py'], cwd=ROOT, text=True)
+        source = BASELINE.read_text()
         script = self.base / 'stage-one-subs.py'
         script.write_text(source)
         spec = importlib.util.spec_from_file_location('stage_one_subs', script)
