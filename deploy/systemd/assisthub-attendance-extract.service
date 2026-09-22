@@ -14,6 +14,9 @@ Environment=ATTENDANCE_VISION_MODEL=deepseek-flash
 Environment=ATTENDANCE_VISION_CONSENSUS=true
 Environment=ATTENDANCE_MAX_ASSETS_PER_RUN=25
 Environment=PYTHONDONTWRITEBYTECODE=1
+# Lean Core spool (disabled): host dir shared with the drain. ProtectSystem=strict needs the ReadWritePaths line too.
+#Environment=ASSISTHUB_SPOOL_DIR=/var/lib/assisthub/spool
+#ReadWritePaths=/var/lib/assisthub/spool
 ExecStart=/opt/assisthub/intelligence-eval/venv/bin/python -m attendance run
 TimeoutStartSec=1200
 NoNewPrivileges=true

@@ -8,6 +8,7 @@ import { captureAttendance } from "./attendance_capture.mjs";
 import { isMoodleHost, strayPagesToClose, withSessionRestore } from "./attendance_helpers.mjs";
 import { ensureMoodleSession, runAttendanceWatchLoop, watchConfig } from "./attendance_watch.mjs";
 import { createLoginMonitor } from "./login_monitor.mjs";
+import { createAssignmentSpooler } from "./lean_mapping.mjs";
 
 const { Pool } = pg;
 const url = process.env.MOODLE_URL || "https://learning.monash.edu/my/courses.php";
@@ -17,6 +18,13 @@ const captureEnabled = process.env.ATTENDANCE_CAPTURE_ENABLED !== "false";
 const watchEnabled = captureEnabled && process.env.ATTENDANCE_WATCH_ENABLED !== "false";
 const pool = new Pool({ connectionString: process.env.DATABASE_URL, max: 3 });
 const loginMonitor = createLoginMonitor({ pool });
+// Lean Core spool append, flag-guarded: lean_spool.mjs is loaded (dynamic
+// import, load failure caught) only when ASSISTHUB_SPOOL_DIR is set. Postgres
+// stays the primary write; spool errors are logged and never fail a sync.
+const assignmentSpooler = createAssignmentSpooler({
+  spoolDir: process.env.ASSISTHUB_SPOOL_DIR,
+  importSpool: () => import("./lean_spool.mjs"),
+});
 
 // Top-level status/at belong to the full sync (the Docker healthcheck reads
 // `at`); the watcher only fills its own block. Writes are serialized.
@@ -199,6 +207,12 @@ async function scrape(page) {
     }
   }
   const counts = await saveSnapshot(courses, assignments);
+  if (assignmentSpooler.enabled) {
+    // Only rows saveSnapshot() actually wrote (it skips unknown courses).
+    const savedCourses = new Set(courses.map((course) => course.externalId));
+    await assignmentSpooler.append(assignments.filter((item) => savedCourses.has(item.courseExternalId)))
+      .catch((error) => console.error("moodle_spool_append_failed", error.message));
+  }
   latestCourses = courses;
   // With the watcher on, it owns attendance capture (spec A7).
   if (captureEnabled && !watchEnabled) {

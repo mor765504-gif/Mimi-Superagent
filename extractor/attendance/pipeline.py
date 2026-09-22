@@ -7,10 +7,14 @@
 """
 from __future__ import annotations
 
+import contextvars
 import hashlib
+import importlib
 import json
+import logging
 import os
-from datetime import datetime, timezone
+from contextlib import contextmanager
+from datetime import date, datetime, timezone
 from typing import List, Optional
 
 from .docx_map import DocxError, map_docx
@@ -21,6 +25,57 @@ from .validate import TeachingWeek, Validation, decide_code_write, merge_consens
 from .vision import VisionFailure
 
 MAX_VISION_ATTEMPTS = 3  # lifetime per asset version (initial + retries across runs)
+
+log = logging.getLogger(__name__)
+
+# Column order of the attendance_codes INSERT in write_candidates().
+_CODE_COLUMNS = ('teaching_period', 'course_code', 'week', 'activity_type', 'tutorial_group', 'tutorial_group_raw',
+                 'class_date', 'class_time', 'attendance_code', 'confidence', 'status', 'source_kind', 'source_post_url',
+                 'source_asset_url', 'source_asset_id', 'source_asset_sha256', 'source_modified_at')
+
+
+# Rows written inside a not-yet-committed transaction wait here and are spooled
+# only after the commit, so a rolled-back write never reaches the Core.
+_PENDING_SPOOL = contextvars.ContextVar('attendance_pending_spool', default=None)
+
+
+def _spool_code(params) -> None:
+    """Optional Lean Core spool copy of one attendance_codes write.
+
+    Off unless ASSISTHUB_SPOOL_DIR is set (writer imported lazily). Postgres
+    stays the primary write; any spool error is logged and swallowed.
+    """
+    if not os.environ.get('ASSISTHUB_SPOOL_DIR'):
+        return
+    row = {k: (v.isoformat() if isinstance(v, (date, datetime)) else v) for k, v in zip(_CODE_COLUMNS, params)}
+    pending = _PENDING_SPOOL.get()
+    if pending is not None:
+        pending.append(row)
+    else:
+        _append_spool(row)
+
+
+def _append_spool(row) -> None:
+    try:
+        lean_spool = importlib.import_module('.lean_spool', __package__)
+        envelope = lean_spool.map_attendance_code(row, datetime.now(timezone.utc).isoformat())
+        lean_spool.append_envelope(os.environ['ASSISTHUB_SPOOL_DIR'], 'attendance', envelope)
+    except Exception as exc:  # noqa: BLE001 - the spool must never break extraction
+        log.warning('attendance_spool_append_failed %s: %s', type(exc).__name__, exc)
+
+
+@contextmanager
+def _spooling_transaction(conn):
+    """conn.transaction() whose attendance_codes spool copies are written only after COMMIT."""
+    pending = []
+    token = _PENDING_SPOOL.set(pending)
+    try:
+        with conn.transaction():
+            yield
+    finally:
+        _PENDING_SPOOL.reset(token)
+    for row in pending:
+        _append_spool(row)
 
 
 def _sha(data: bytes) -> str:
@@ -140,6 +195,7 @@ def write_candidates(conn, asset, validation: Validation, payload) -> dict:
                  source_asset_sha256=EXCLUDED.source_asset_sha256,source_modified_at=EXCLUDED.source_modified_at,extracted_at=now(),
                  raw_extraction_json=EXCLUDED.raw_extraction_json,validation_notes=EXCLUDED.validation_notes,previous_code=EXCLUDED.previous_code,
                  updated_at=now()''', params)
+        _spool_code(params)
         counts[cand.status] += 1
         if previous and existing and previous == existing['attendance_code'] and previous != cand.attendance_code:
             counts['changed'] += 1
@@ -259,7 +315,7 @@ def process_pending_assets(conn, vision, period, limit=25) -> dict:
                         ORDER BY a.week_hint DESC NULLS FIRST, a.id LIMIT %s''', (period, limit)).fetchall()
     for asset in rows:
         try:
-            with conn.transaction():
+            with _spooling_transaction(conn):
                 status = extract_asset(conn, asset, vision, calendar, period)
         except VisionFailure as exc:
             conn.execute('UPDATE attendance_assets SET extraction_error=%s WHERE id=%s', (str(exc), asset['id']))
@@ -286,7 +342,7 @@ def retry_missing_expected_rows(conn, vision, period) -> dict:
                                 AND a.source_kind IN ('moodle_image','docx_image') AND a.extraction_status IN ('extracted','not_attendance')
                                 AND a.attempts < 2''', (period, item['course_code'], item['week'])).fetchall()
         for asset in assets:
-            with conn.transaction():
+            with _spooling_transaction(conn):
                 extract_asset(conn, asset, vision, calendar, period, force_retry=True)
             stats['retried'] += 1
     return stats
