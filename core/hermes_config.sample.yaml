@@ -1,0 +1,30 @@
+# Sample snippet for ~/.hermes/config.yaml -- placeholders only, no secrets.
+# Registers AssistHub Lean Core's 3 read-only tools as an MCP stdio server.
+# Merge into the existing mcp_servers: block; do not overwrite it.
+
+mcp_servers:
+  assisthub-core:
+    command: /absolute/path/to/work/test-runtime/bin/python  # or any Python >= 3.9
+    args: ["-m", "assisthub_core.tools.mcp_server"]
+    env:
+      PYTHONPATH: /absolute/path/to/assisthub-lean-hermes-tools/core
+      # Transition attendance source (omit both to fall back to the CoreAttendance stub,
+      # which always reports status=unknown until Core attendance tables are migrated):
+      ASSISTHUB_LEGACY_API_BASE: "https://example.invalid/assisthub-api"
+      ASSISTHUB_LEGACY_API_TOKEN: "${ASSISTHUB_LEGACY_API_TOKEN}"
+
+# Feishu / Lark gateway (native Hermes platform adapter -- see
+# ~/.hermes/hermes-agent/website/docs/user-guide/messaging/feishu.md).
+# Credentials go in ~/.hermes/.env, never here:
+#   FEISHU_APP_ID=cli_xxx
+#   FEISHU_APP_SECRET=secret_xxx
+#   FEISHU_CONNECTION_MODE=websocket
+#   FEISHU_ALLOWED_USERS=ou_xxx,ou_yyy        # Hermes's own gateway allowlist
+#   FEISHU_GROUP_POLICY=allowlist             # default; AssistHub tools also deny groups
+#                                              # outright via tools/feishu.py:is_allowed
+#
+# A configured MCP server contributes a runtime toolset named mcp-<server> (Hermes docs,
+# "MCP > Toolsets") -- here mcp-assisthub-core. Restrict Feishu to just that plus skills/todo,
+# nothing that can write externally (no messaging/browser/terminal toolsets):
+platform_toolsets:
+  feishu: [mcp-assisthub-core, skills, todo]
