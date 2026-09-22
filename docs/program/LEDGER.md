@@ -1,4 +1,21 @@
-# AssistHub v4.0 持久工作账本
+# AssistHub engineering ledger
+
+> Current architecture: [../architecture/LEAN_CORE.md](../architecture/LEAN_CORE.md)  
+> Current queue: [NEXT.md](NEXT.md)
+>
+> The material below the “Historical v4 ledger” heading records the 2026-09-16 v4/PostgreSQL era. It is retained for provenance and incident evidence, but its work-package queue is no longer the construction authority.
+
+## Current decisions — 2026-09-22
+
+- Runtime direction: Feishu/Lark → Hermes → thin AssistHub Lean Core.
+- Canonical new structured state: single-writer SQLite + referenced blobs; legacy PostgreSQL remains only while compatibility consumers exist.
+- ChatGPT is not a runtime dependency.
+- System map surface: Lark status cards, not Hermes Web/Desktop dashboard plugins.
+- Persona defines interaction style; Core/tools define task, cost, health and execution truth.
+- AH-037 RA opportunity monitoring remains retired; other AH requirements remain in scope.
+- Engineering discipline is risk-based and single-user: targeted validation, one meaningful review, no repeated whole-repository hash/test ceremony for unchanged material.
+
+## Historical v4 ledger — preserved below
 
 基准包：`docs/v4-architecture/`（AssistHub_RuncaiHub_Architecture_v4.0，SHA256SUMS 34/34 校验通过，2026-09-16）
 分支：`feat/v4-baseline`
