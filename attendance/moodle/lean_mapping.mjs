@@ -1,0 +1,67 @@
+// JS port of assisthub-lean-integration adapters/mapping/moodle.py
+// (map_moodle_assignment), plus the flag-guarded spool hook used by
+// collector.mjs. Expected outputs in lean_mapping.test.mjs were produced by
+// the Python mapping; change both together.
+//
+// This module deliberately does NOT import lean_spool.mjs: the spool writer is
+// loaded (dynamic import) only when ASSISTHUB_SPOOL_DIR is set.
+
+// Returns the makeEnvelope() argument object (lean_spool.mjs) for one
+// assignment item as built by collector.mjs scrape(). Extra keys are ignored.
+export function moodleAssignmentEnvelopeArgs(item, observedAt, occurredAt = null) {
+  const payload = {
+    course_external_id: item.courseExternalId ?? null,
+    title: item.title ?? null,
+    url: item.url ?? null,
+    due_text: item.dueText ?? null,
+    submission_status: item.submissionStatus ?? null,
+  };
+  return {
+    source: "moodle",
+    sourceEventId: String(item.externalId),
+    kind: "assignment",
+    payload,
+    observedAt,
+    // null when unparsed; never substitute observedAt
+    occurredAt: occurredAt ?? item.dueAt ?? null,
+  };
+}
+
+// spoolDir falsy -> disabled; importSpool is never called.
+// spoolDir set   -> importSpool() is called once, immediately, with a .catch
+// attached so a load failure cannot crash the process; it is logged at append.
+// append() never throws and returns the number of envelopes written.
+export function createAssignmentSpooler({ spoolDir, importSpool, log = console.error }) {
+  if (!spoolDir) {
+    return { enabled: false, async append() { return 0; } };
+  }
+  let spoolModule;
+  try {
+    spoolModule = Promise.resolve(importSpool());
+  } catch (error) {
+    spoolModule = Promise.reject(error);
+  }
+  spoolModule.catch(() => {});
+  return {
+    enabled: true,
+    async append(items, observedAt = new Date().toISOString()) {
+      let mod;
+      try {
+        mod = await spoolModule;
+      } catch (error) {
+        log("moodle_spool_load_failed", error?.message ?? String(error));
+        return 0;
+      }
+      let written = 0;
+      for (const item of items) {
+        try {
+          await mod.appendEnvelope(spoolDir, "moodle", mod.makeEnvelope(moodleAssignmentEnvelopeArgs(item, observedAt)));
+          written += 1;
+        } catch (error) {
+          log("moodle_spool_append_failed", item?.externalId, error?.message ?? String(error));
+        }
+      }
+      return written;
+    },
+  };
+}

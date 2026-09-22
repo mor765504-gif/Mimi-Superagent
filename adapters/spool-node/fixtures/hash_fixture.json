@@ -1,0 +1,78 @@
+[
+  {
+    "payload": {},
+    "expected_hash": "sha256:44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a"
+  },
+  {
+    "payload": {
+      "a": 1,
+      "b": 2
+    },
+    "expected_hash": "sha256:43258cff783fe7036d8a43033f830adfc60ec037382473548ac742b888292777"
+  },
+  {
+    "payload": {
+      "b": 2,
+      "a": 1
+    },
+    "expected_hash": "sha256:43258cff783fe7036d8a43033f830adfc60ec037382473548ac742b888292777"
+  },
+  {
+    "payload": {
+      "z": "hello world",
+      "a": [
+        1,
+        2,
+        3
+      ],
+      "nested": {
+        "x": true,
+        "y": null
+      }
+    },
+    "expected_hash": "sha256:8b68efe24e1cac11e40fbde1717bb0320c66f4be9fe354e0da26ab4875d6c68a"
+  },
+  {
+    "payload": {
+      "unicode": "h\u00e9llo \u03b8 \u4e2d\u6587",
+      "emoji": "\ud83d\ude80"
+    },
+    "expected_hash": "sha256:2654bf5a4fdbaa01e0a326597377d68353b862f7a645677551888585d495ed47"
+  },
+  {
+    "payload": {
+      "num": 3.14159,
+      "neg": -1,
+      "flag": false
+    },
+    "expected_hash": "sha256:c1be2f0ac1c10543e2a80a923e611ced07cd87213c6560d4e41c7b582bb9ddb5"
+  },
+  {
+    "payload": {
+      "deep": {
+        "list": [
+          {
+            "k": "v"
+          },
+          {
+            "k2": [
+              1,
+              2,
+              {
+                "k3": null
+              }
+            ]
+          }
+        ]
+      }
+    },
+    "expected_hash": "sha256:0c208a8e9296c00fa5e42dc87ac731edc1f6cd3c1481887da1fbb694b822c439"
+  },
+  {
+    "payload": {
+      "empty_list": [],
+      "empty_obj": {}
+    },
+    "expected_hash": "sha256:273bc55eda9af5c7ecbbb2d0ebc67ba0a722a495afc03f3d171e7b305de5642e"
+  }
+]

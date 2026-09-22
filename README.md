@@ -1,6 +1,40 @@
 # AssistHub (RunCaiHub) — AI secretary system
 
-A full snapshot of the private AI secretary running on the VPS (`23.27.96.23`), exported on 2026-09-14.
+> **Current direction (approved 2026-09-22):** daily entry moves to **Feishu → Hermes**. AssistHub becomes a thin business backend with a **single-writer SQLite Lean Core**, named tools, deterministic scheduling/permissions, necessary file-backed evidence, and external projections such as Google Calendar. ChatGPT is not a runtime dependency.
+>
+> Target design: [docs/architecture/LEAN_CORE.md](docs/architecture/LEAN_CORE.md)  
+> Current execution entry: [docs/program/NEXT.md](docs/program/NEXT.md)
+>
+> **Live since 2026-09-22:** Feishu (Lark) → Hermes → AssistHub named tools → SQLite Lean Core is running on the VPS for read-only tools (`get_attendance`, `get_source_health`, `get_system_overview`, `get_ai_cost`); Moodle and attendance collectors feed the Core through the spool. Google writeback and the full secretary loop are not deployed yet. Current production state: [docs/SERVER_STATE.md](docs/SERVER_STATE.md). PostgreSQL remains the primary store for the legacy services.
+
+## Repository layout (monorepo since 2026-09-22)
+
+| Path | Contents |
+|---|---|
+| `core/` | Lean Core: frozen contracts, SQLite single writer, socket server, named tools, usage ledger, MCP server for Hermes |
+| `adapters/` | Durable spool, collector mappings, drain daemon, ops-probe → Core health bridge |
+| `deploy/systemd/` | Units for Core, drain and ops bridge, as deployed |
+| `attendance/` | Sign-in code pipeline (Moodle collector, extractor, API); imported from `assisthub-attendance` with history |
+| `infra/` | Hong Kong exit node / VPN architecture and runbooks; imported from `runcaihub-infra` with history (live subscription links stay on the server, never in Git) |
+| `ops/` | Deterministic ops probe (legacy PostgreSQL) |
+| `bridge/`, `db/`, `vps/`, `docs/` | DeepSeek bridge, legacy PostgreSQL schema/migrations, 2026-09-14 VPS snapshot, design docs |
+
+Tests: `cd core && python3 -m unittest discover -s tests -t .` · `PYTHONPATH=core:. python3 -m unittest discover -s adapters -t .` · `cd attendance/extractor && python3 -m unittest discover -s tests` · `node --test attendance/moodle/*.test.mjs`
+
+## Repository status
+
+- `main` preserves the known production/history baseline.
+- Draft PR #5 preserves unfinished v4 contracts, identity/evidence and PostgreSQL persistence work; the PostgreSQL persistence direction is frozen pending Lean Core implementation.
+- Existing WhatsApp, Moodle, Attendance, DeepSeek and Ops logic should be reused where still valid.
+- Historical docs and evidence are references, not the next work queue.
+- The original **AH-001…AH-112 capability set is the complete product-delivery baseline**, not a backlog that may be silently trimmed. Source of the original wording: `docs/v4-architecture/CAPABILITY_COVERAGE.md`.
+- User-approved revisions are recorded explicitly rather than rewriting history: AH-037 RA opportunity monitoring is retired; the daily runtime entry originally centered on ChatGPT is revised to Feishu → Hermes, with ChatGPT no longer a runtime dependency.
+- Every other confirmed capability remains in scope. A capability may be delivered in increments, but “not in the current slice” does not mean “optional” or “dropped”.
+
+## Historical snapshot — exported 2026-09-14
+
+
+A full snapshot of the private AI secretary running on the VPS (now `23.27.96.243`; `23.27.96.23` at export time), exported on 2026-09-14.
 It contains application code, systemd units, the database schema, and design documents. **It contains no keys, sessions, or data.**
 
 ## System architecture
@@ -39,7 +73,7 @@ assisthub-api.service (127.0.0.1:8787, fronted by Caddy)       ▼
 | `vps/database/schema.sql` | Production database structure (37 tables, 2 views; generated from the catalog, no data) |
 | `docs/baseline/` | Baseline, repository mapping, master construction blueprint v3.1, reconciliation ledger |
 | `docs/superpowers/` | Design specs / plans |
-| `attendance/` | Sign-in code sub-pipeline (git submodule → `assisthub-attendance`) |
+| `attendance/` | Sign-in code pipeline: Moodle collector, extractor, attendance API (imported from `assisthub-attendance` with history) |
 | `ops/` | Deterministic ops probe: health, incidents, Telegram alerts, Healthchecks heartbeat (no model calls) |
 
 Units pinned to releases (as of the export):

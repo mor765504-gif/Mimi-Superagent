@@ -1,0 +1,293 @@
+"""Core socket server: listens on ASSISTHUB_CORE_SOCKET, speaks the frozen
+core_protocol.py wire protocol (ping/ingest/record_usage/report_health/tool),
+and serializes every write through a single assisthub_core.store.Store.
+
+`serve(db_path, blob_dir, socket_path)` is the blocking entry point used by
+`python -m assisthub_core.server` (reads ASSISTHUB_DB_PATH, ASSISTHUB_BLOB_DIR,
+ASSISTHUB_CORE_SOCKET). `CoreServer` is the lower-level start/stop object,
+useful for driving the server in-process (e.g. from tests) without touching
+the `signal` module, which only works in a process's main thread.
+
+stdlib only, Python >= 3.9.
+"""
+import json
+import os
+import signal
+import socket
+import socketserver
+import sqlite3
+import sys
+import threading
+
+from . import contracts
+from . import core_protocol
+from . import store
+from .tools import registry
+
+__all__ = ["CoreServer", "SocketInUseError", "serve", "main"]
+
+
+_REQUIRED_ARGS = {"ingest": "envelope", "record_usage": "usage"}
+
+
+class SocketInUseError(Exception):
+    """Raised when a live server already answers on the target socket path."""
+
+
+def _log(message):
+    sys.stderr.write("assisthub-core: %s\n" % message)
+    sys.stderr.flush()
+
+
+def _prepare_socket_dir(socket_path):
+    parent = os.path.dirname(os.path.abspath(str(socket_path))) or "."
+    if not os.path.isdir(parent):
+        os.makedirs(parent, mode=0o750, exist_ok=True)
+        os.chmod(parent, 0o750)
+
+
+def _reap_stale_socket(socket_path):
+    """If a socket file exists and nothing answers a connect, remove it
+    (stale, left behind by a crashed process). If something does answer,
+    refuse to start -- a live server is already listening there."""
+    if not os.path.exists(socket_path):
+        return
+    probe = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    try:
+        probe.settimeout(0.5)
+        probe.connect(socket_path)
+        live = True
+    except OSError:
+        live = False
+    finally:
+        probe.close()
+    if live:
+        raise SocketInUseError("a server is already listening on %s" % socket_path)
+    os.unlink(socket_path)
+
+
+class _RequestHandler(socketserver.StreamRequestHandler):
+    """One connection may carry many requests; per-request errors (BAD_REQUEST,
+    UNKNOWN_OP, INTERNAL) leave the connection usable. An oversize line is the
+    only case that closes the connection (after replying BAD_REQUEST)."""
+
+    def handle(self):
+        while True:
+            try:
+                line = self.rfile.readline(core_protocol.MAX_LINE_BYTES + 1)
+            except OSError:
+                return
+            if not line:
+                return  # client closed the connection
+            if not line.endswith(b"\n"):
+                if len(line) > core_protocol.MAX_LINE_BYTES:
+                    self._respond(core_protocol.make_response(
+                        None, error_code="BAD_REQUEST", message="line exceeds MAX_LINE_BYTES"))
+                    _log("error BAD_REQUEST: oversize line")
+                return
+            self._dispatch(line)
+
+    def _dispatch(self, line):
+        try:
+            req = json.loads(line.decode("utf-8"))
+        except (ValueError, UnicodeDecodeError):
+            self._respond(core_protocol.make_response(
+                None, error_code="BAD_REQUEST", message="invalid JSON"))
+            _log("error BAD_REQUEST: invalid JSON")
+            return
+
+        req_id = req.get("id") if isinstance(req, dict) else None
+        if not isinstance(req, dict) or req.get("v") != core_protocol.PROTOCOL_VERSION \
+                or not isinstance(req_id, str) or not req_id or not isinstance(req.get("op"), str):
+            self._respond(core_protocol.make_response(
+                req_id if isinstance(req_id, str) else None,
+                error_code="BAD_REQUEST", message="malformed request"))
+            _log("error BAD_REQUEST: malformed request")
+            return
+
+        op = req["op"]
+        args = req.get("args") or {}
+
+        if op not in core_protocol.OPS:
+            self._respond(core_protocol.make_response(
+                req_id, error_code="UNKNOWN_OP", message="unknown op %r" % (op,)))
+            _log("error UNKNOWN_OP: %r" % (op,))
+            return
+
+        required = _REQUIRED_ARGS.get(op)
+        if not isinstance(args, dict) or (required and not isinstance(args.get(required), dict)):
+            self._respond(core_protocol.make_response(
+                req_id, error_code="BAD_REQUEST", message="op %s needs object arg %r" % (op, required)))
+            _log("error BAD_REQUEST: missing args for op=%s" % (op,))
+            return
+
+        try:
+            result = self._call_op(op, args)
+        except contracts.ContractError as exc:
+            # invalid usage record: the client's data is malformed, nothing was written
+            self._respond(core_protocol.make_response(req_id, error_code="BAD_REQUEST", message=str(exc)))
+            _log("error BAD_REQUEST: op=%s contract" % (op,))
+            return
+        except Exception as exc:  # noqa: BLE001 - op failure is a client-visible error, not a dead server
+            self._respond(core_protocol.make_response(
+                req_id, error_code="INTERNAL", message=str(exc)))
+            _log("error INTERNAL: op=%s %s" % (op, exc.__class__.__name__))
+            return
+
+        self._respond(core_protocol.make_response(req_id, result=result))
+
+    def _call_op(self, op, args):
+        st = self.server.store
+        if op == "ping":
+            return {
+                "schema_version": contracts.SCHEMA_VERSION,
+                "sqlite_version": sqlite3.sqlite_version,
+                "contract_version": contracts.CONTRACT_VERSION,
+            }
+        if op == "ingest":
+            return st.ingest(args["envelope"])
+        if op == "record_usage":
+            return {"inserted": st.record_usage(args["usage"])}
+        if op == "report_health":
+            observations = args.get("observations")
+            if not isinstance(observations, list) or not all(
+                isinstance(o, dict) for o in observations
+            ):
+                raise contracts.ContractError(
+                    "report_health needs args.observations as a list of objects")
+            return {"updated": st.report_health(observations)}
+        if op == "tool":
+            return self._call_tool(st, args)
+        raise AssertionError("unreachable: op %r not in OPS" % (op,))  # pragma: no cover
+
+    def _call_tool(self, st, args):
+        name = args.get("name")
+        if not isinstance(name, str) or name not in contracts.NAMED_TOOLS:
+            raise contracts.ContractError("tool needs args.name in contracts.NAMED_TOOLS")
+        tool_args = args.get("args", {})
+        if not isinstance(tool_args, dict):
+            raise contracts.ContractError("tool needs args.args as an object")
+
+        # Read-only: tools never take the writer lock.
+        ctx = registry.ToolContext(
+            reader=lambda: store.open_reader(st.db_path),
+            env={k: os.environ[k] for k in contracts.CONFIG_KEYS if k in os.environ},
+        )
+        try:
+            result = registry.call_tool(name, tool_args, ctx)
+            contracts.validate_tool_response(result)
+        except Exception as exc:  # noqa: BLE001 - a broken tool must read as unavailable
+            result = contracts.make_tool_response(
+                name, "unavailable", ctx.now().isoformat(),
+                error="tool_error: %s" % exc.__class__.__name__,
+            )
+        return result
+
+    def _respond(self, resp):
+        try:
+            self.wfile.write(core_protocol.encode(resp))
+            self.wfile.flush()
+        except OSError:
+            pass  # client already gone; nothing more to do
+
+
+class _UnixStreamServer(socketserver.ThreadingUnixStreamServer):
+    daemon_threads = True
+    allow_reuse_address = False
+    request_queue_size = 128
+
+    def __init__(self, socket_path, st):
+        self.store = st
+        super().__init__(socket_path, _RequestHandler)
+
+    def server_bind(self):
+        super().server_bind()
+        os.chmod(self.server_address, 0o660)  # owner + service group (e.g. hermes, drain)
+
+
+class CoreServer:
+    """Owns exactly one Store and the Unix socket server built on top of it.
+
+    A second CoreServer against the same db_path fails fast with
+    store.WriterLockError (nothing about the socket is touched in that case).
+    """
+
+    def __init__(self, db_path, blob_dir, socket_path):
+        self.socket_path = str(socket_path)
+        self.store = store.Store(db_path, blob_dir)
+        try:
+            _prepare_socket_dir(self.socket_path)
+            _reap_stale_socket(self.socket_path)
+            self._sock_server = _UnixStreamServer(self.socket_path, self.store)
+        except BaseException:
+            self.store.close()
+            raise
+        self._thread = None
+        _log("start: listening on %s" % self.socket_path)
+
+    def start(self):
+        self._thread = threading.Thread(target=self._sock_server.serve_forever, daemon=True)
+        self._thread.start()
+
+    def stop(self):
+        self._sock_server.shutdown()
+        self._sock_server.server_close()
+        self.store.close()
+        try:
+            os.unlink(self.socket_path)
+        except FileNotFoundError:
+            pass
+        if self._thread is not None:
+            self._thread.join(timeout=5)
+        _log("stop: closed %s" % self.socket_path)
+
+    def __enter__(self):
+        self.start()
+        return self
+
+    def __exit__(self, exc_type, exc, tb):
+        self.stop()
+
+
+def serve(db_path, blob_dir, socket_path):
+    """Blocking: run a CoreServer until SIGTERM/SIGINT, then shut down
+    cleanly (socket unlinked, Store closed, writer lock released). Only
+    installs signal handlers, so it must run on a process's main thread."""
+    server = CoreServer(db_path, blob_dir, socket_path)
+    server.start()
+
+    stop_event = threading.Event()
+
+    def _handle_signal(signum, frame):
+        stop_event.set()
+
+    old_handlers = {}
+    for sig in (signal.SIGTERM, signal.SIGINT):
+        old_handlers[sig] = signal.signal(sig, _handle_signal)
+    try:
+        while not stop_event.is_set():
+            stop_event.wait(0.2)
+    finally:
+        server.stop()
+        for sig, handler in old_handlers.items():
+            signal.signal(sig, handler)
+
+
+def main():
+    try:
+        db_path = os.environ["ASSISTHUB_DB_PATH"]
+        blob_dir = os.environ["ASSISTHUB_BLOB_DIR"]
+        socket_path = os.environ["ASSISTHUB_CORE_SOCKET"]
+    except KeyError as exc:
+        _log("error: missing required env var %s" % exc)
+        sys.exit(2)
+
+    try:
+        serve(db_path, blob_dir, socket_path)
+    except (store.WriterLockError, SocketInUseError) as exc:
+        _log("error: %s" % exc)
+        sys.exit(1)
+
+
+if __name__ == "__main__":
+    main()

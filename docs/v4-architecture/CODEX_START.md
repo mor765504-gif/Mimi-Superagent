@@ -8,7 +8,7 @@
 
 ## 目标保持不变
 
-ChatGPT主对话；Hermes功能/工程系统地图；原112编号保留，只退役AH-037；自建PostgreSQL目标；保留WA/Moodle/Attendance/Ops既有工作能力；Google专用日历为秘书单写投影，Apple订阅显示；任务默认自动安排；内部规则与P1按预授权，P2外发审批，P3强保护。没有实际API/型号/客户端证据时不宣称可用。
+ChatGPT主对话；功能/工程系统地图（Lark状态卡推送，不做Web前端）；原112编号保留，只退役AH-037；自建PostgreSQL目标；保留WA/Moodle/Attendance/Ops既有工作能力；Google专用日历为秘书单写投影，Apple订阅显示；任务默认自动安排；内部规则与P1按预授权，P2外发审批，P3强保护。没有实际API/型号/客户端证据时不宣称可用。
 
 ## 立即开始的四条只读lane
 

@@ -25,7 +25,7 @@
 |S01|[OpenAI Optimize Metadata](https://developers.openai.com/plugins/guides/optimize-metadata)|工具元数据影响调用选择；直接/间接/负例提示集、precision/recall评估|
 |S02|[OpenAI Developer mode and MCP apps](https://help-lb.openai.com/en/articles/12584461-developer-mode-and-mcp-apps-in-chatgpt)|自定义MCP的计划、客户端、读写范围有限制；本轮页面列web及不同计划差异，不能泛化到全部插件入口|
 |S03|[OpenAI GPT Actions](https://developers.openai.com/api/docs/actions/introduction)|Custom GPT Actions可作为与外部API交互的独立通路|
-|S04|[Hermes Extending the Dashboard](https://hermes-agent.nousresearch.com/docs/user-guide/features/extending-the-dashboard)|Web Dashboard插件有manifest/JS/backend扩展；与Desktop SDK不同|
+|S04|[Hermes Extending the Dashboard](https://hermes-agent.nousresearch.com/docs/user-guide/features/extending-the-dashboard)|Web Dashboard插件有manifest/JS/backend扩展；与Desktop SDK不同。已不采用（D19），仅作历史参考|
 |S05|[PostgreSQL NOTIFY](https://www.postgresql.org/docs/current/sql-notify.html)|通知在commit后交付；payload与表中持久状态分开；长事务会延迟交付|
 |S06|[PostgreSQL SELECT](https://www.postgresql.org/docs/current/sql-select.html)|FOR UPDATE SKIP LOCKED及其队列用途；不视为通用一致性读取|
 |S07|[Google OR-Tools Scheduling](https://developers.google.com/optimization/scheduling)|有资源/任务调度示例；不会替用户定义个人偏好|
@@ -41,6 +41,9 @@
 |S17|[O*NET Executive Secretaries and Executive Administrative Assistants](https://www.onetonline.org/link/summary/43-6011.00)|日程、信息处理、记录检索等职业任务；不用于规定自动化阈值|
 |S18|[BSBOPS303 Organise schedules, Release 1](https://training.gov.au/TrainingComponentFiles/BSB/BSBOPS303_R1.pdf)|任务与优先级澄清、预约安排与协调；已读取PDF文本及可用页面截图|
 |S19|[Neon pricing](https://neon.com/pricing)|所读页面Free为每项目100 CU-hours/月、0.5GB；不是用户账号已超限的证据|
+|S20|[Lark Card JSON 2.0 structure](https://open.larksuite.com/document/uAjLw4CM/ukzMukzMukzM/feishu-cards/card-json-v2-structure)|卡片body组件按数组顺序流式排列；2.0组件有element_id，用于定位组件做更新|
+|S21|[Lark card chart component](https://open.larksuite.com/document/uAjLw4CM/ukzMukzMukzM/feishu-cards/card-json-v2-components/content-components/chart)|基于VChart的折线/面积/柱状/饼图/词云|
+|S22|[Lark card table component](https://open.larksuite.com/document/uAjLw4CM/ukzMukzMukzM/feishu-cards/card-components/content-components/table)|表格组件，page_size分页，最多50列|
 
 OpenAI文档各页面涉及的产品入口可能不同，不能把MCP开发模式限制推广成所有已安装app限制。执行阶段必须对用户实际订阅与客户端probe。工具自动选择是可测的可靠性目标，不是后端可强制保证的行为。
 

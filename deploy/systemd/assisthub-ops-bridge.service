@@ -1,0 +1,18 @@
+[Unit]
+Description=AssistHub ops probe health -> Core
+After=assisthub-core.service
+
+[Service]
+Type=oneshot
+User=assisthub
+SupplementaryGroups=assisthub-core
+EnvironmentFile=/etc/runcaihub/secrets/db-app.env
+EnvironmentFile=/etc/assisthub-core/core.env
+Environment=PYTHONPATH=/opt/assisthub-lean/current/core:/opt/assisthub-lean/current:/opt/assisthub-lean/current/ops PYTHONDONTWRITEBYTECODE=1
+WorkingDirectory=/opt/assisthub-lean/current
+ExecStart=/opt/assisthub/intelligence-eval/venv/bin/python -m adapters.ops_bridge --once
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+MemoryMax=128M

@@ -1,0 +1,27 @@
+[Unit]
+Description=AssistHub Lean Core (single SQLite writer)
+After=network.target
+
+[Service]
+User=assisthub-core
+Group=assisthub-core
+EnvironmentFile=/etc/assisthub-core/core.env
+Environment=PYTHONPATH=/opt/assisthub-lean/current/core:/opt/assisthub-lean/current PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
+WorkingDirectory=/opt/assisthub-lean/current
+ExecStart=/usr/bin/python3 -m assisthub_core.server
+RuntimeDirectory=assisthub-core
+RuntimeDirectoryMode=0750
+StateDirectory=assisthub-core
+StateDirectoryMode=0750
+UMask=0007
+Restart=on-failure
+RestartSec=3
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ReadWritePaths=/var/lib/assisthub-core
+MemoryMax=256M
+
+[Install]
+WantedBy=multi-user.target

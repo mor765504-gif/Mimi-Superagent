@@ -1,0 +1,38 @@
+# ============================================================
+# 这个仓库里绝对不许出现密钥。
+# 提交前请自查：
+#   git diff --cached | grep -iE "private_key|password|uuid|public_key|secret"
+# ============================================================
+
+# 凭据总表
+.runcaihub-cred.json
+*cred*.json
+*credential*
+
+# 证书 / 密钥
+*.key
+*.pem
+*.crt
+*.p12
+
+# 环境变量文件
+*.env
+.env*
+
+# 服务商凭据目录
+secrets/
+runcaihub/secrets/
+
+# 生成的订阅文件（URL 本身就是钥匙）
+subscriptions/
+*.sslip.io
+
+# 备份
+*.bak
+*.old
+*backup*/
+
+# 系统
+.DS_Store
+__pycache__/
+*.pyc
