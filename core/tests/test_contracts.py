@@ -74,5 +74,27 @@ class SchemaTest(unittest.TestCase):
                        "started_at, cost_usd, cost_status) VALUES ('a','s','p','api',?,0,'unknown')", (NOW,))
 
 
+
+class HealthAndSchemaV2Test(unittest.TestCase):
+    def test_health_observation(self):
+        o = dict(component_id="spool:moodle", source="moodle", health="healthy",
+                 reason_code=None, summary=None, observed_at=NOW)
+        c.validate_health_observation(o)
+        self.assertRaises(c.ContractError, c.validate_health_observation, dict(o, health="green"))
+        self.assertRaises(c.ContractError, c.validate_health_observation, dict(o, source="chatgpt"))
+
+    def test_v2_applies_on_v1(self):
+        db = sqlite3.connect(":memory:")
+        db.executescript(SCHEMA.read_text())
+        db.executescript((SCHEMA.parent / "schema_v2.sql").read_text())
+        with self.assertRaises(sqlite3.IntegrityError):
+            db.execute("INSERT INTO component_health VALUES ('x',NULL,'green',NULL,NULL,?,?)", (NOW, NOW))
+
+    def test_registry_stub_is_unavailable_not_empty(self):
+        from assisthub_core.tools.registry import ToolContext, call_tool
+        r = call_tool("get_tasks", {}, ToolContext(reader=None, env={}))
+        self.assertEqual((r["status"], r["error"]), ("unavailable", "not_implemented"))
+
+
 if __name__ == "__main__":
     unittest.main()
