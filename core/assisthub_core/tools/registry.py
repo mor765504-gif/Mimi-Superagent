@@ -32,7 +32,7 @@ from .system_overview import get_system_overview as _get_system_overview
 COMMAND_TOOLS = ("record_task", "complete_task", "snooze", "reschedule_task",
                  "record_waiting", "update_waiting",
                  "record_event", "confirm_event", "cancel_event", "plan_schedule",
-                 "stage_action", "approve_action", "execute_approved_action")
+                 "stage_action", "approve_action", "execute_approved_action", "cancel_action")
 IMPLEMENTED_TOOLS = ("get_source_health", "get_system_overview", "get_ai_cost", "get_attendance", "get_brief",
                      "get_tasks", "get_waiting", "get_schedule", "get_actions") + COMMAND_TOOLS
 
