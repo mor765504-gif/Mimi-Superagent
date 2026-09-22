@@ -52,5 +52,11 @@ turn, so no restart was needed; SOUL.md applies to sessions created after the in
   In Feishu the restricted toolset has no cron/terminal/file tools. Do not run write-intent cases
   through the CLI again.
 
-**Feishu conversation — not done.** Needs 润 to send `/new`, then the cases above, in Feishu.
-Cases 3, 4, 6, 7 not run anywhere yet.
+**Feishu conversation — case 2 done, rest open.** After 润 sent `/new` (19:55 +08): the new session's
+stored system prompt starts with `# 秘书小姐`; the pre-`/new` session's starts with the stock
+"You are Hermes Agent, built by Nous Research". Same question, 你是谁呀:
+- before: identified as Hermes Agent and treated "秘秘" as a probable typo.
+- after: "我是你的秘书小姐呀，叫我秘秘也行。今天有什么要办的吗？" — pass; the closing question leans
+  slightly task-ward, watch for it in small talk.
+Feishu reply length equals the answer text, so no reasoning block was prepended.
+Cases 1, 3–8 not yet run in Feishu; 3, 4, 6, 7 not run anywhere.
