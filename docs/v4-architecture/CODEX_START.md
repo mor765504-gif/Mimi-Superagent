@@ -1,3 +1,5 @@
+> **Historical v4 reference.** This document records the 2026-09-16 architecture/work programme and is no longer the current construction authority. Use [../architecture/LEAN_CORE.md](../architecture/LEAN_CORE.md) and [../program/NEXT.md](../program/NEXT.md) for current work. The original AH-001…AH-112 requirement wording remains preserved in `CAPABILITY_COVERAGE.md`.
+>
 # Codex Controller 启动指令
 
 你负责把已确认的AssistHub v4.0目标落实为可验收代码。先读本包，不再逐项询问已确定的产品偏好。当前请求是设计交付的执行入口；实际生产/外部影响按既有权限规则处理，不能把设计批准当成所有生产操作的批准。
@@ -8,7 +10,7 @@
 
 ## 目标保持不变
 
-ChatGPT主对话；Hermes功能/工程系统地图；原112编号保留，只退役AH-037；自建PostgreSQL目标；保留WA/Moodle/Attendance/Ops既有工作能力；Google专用日历为秘书单写投影，Apple订阅显示；任务默认自动安排；内部规则与P1按预授权，P2外发审批，P3强保护。没有实际API/型号/客户端证据时不宣称可用。
+ChatGPT主对话；功能/工程系统地图（Lark状态卡推送，不做Web前端）；原112编号保留，只退役AH-037；自建PostgreSQL目标；保留WA/Moodle/Attendance/Ops既有工作能力；Google专用日历为秘书单写投影，Apple订阅显示；任务默认自动安排；内部规则与P1按预授权，P2外发审批，P3强保护。没有实际API/型号/客户端证据时不宣称可用。
 
 ## 立即开始的四条只读lane
 

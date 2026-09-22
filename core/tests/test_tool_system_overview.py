@@ -1,0 +1,62 @@
+import unittest
+from datetime import datetime, timezone
+
+from assisthub_core import contracts as c
+from assisthub_core.tools.system_overview import get_system_overview
+
+NOW = datetime(2026, 9, 22, 8, 0, 0, tzinfo=timezone.utc)
+
+
+def row(component_id, health, observed_at=NOW, reason_code="ok"):
+    return {"component_id": component_id, "health": health, "reason_code": reason_code,
+            "summary": "fine", "observed_at": observed_at}
+
+
+ALL_HEALTHY = [row("whatsapp-collector", "healthy"), row("moodle-full-sync", "healthy"),
+              row("attendance-watcher", "healthy"), row("attendance-extractor", "healthy")]
+
+ALL_TOOLS = ("get_ai_cost", "get_attendance", "get_source_health", "get_system_overview")
+
+
+class GetSystemOverviewTest(unittest.TestCase):
+    def test_all_green_parent_is_green_and_ok(self):
+        r = get_system_overview(lambda: ALL_HEALTHY, ALL_TOOLS, now=NOW)
+        c.validate_tool_response(r)
+        self.assertEqual(r["status"], "ok")
+        self.assertEqual(r["data"]["parent_color"], "green")
+        for name in ("whatsapp", "moodle", "attendance"):
+            self.assertIn("last_verified", r["data"]["sources"][name])
+            self.assertIsNotNone(r["data"]["sources"][name]["last_verified"])
+
+    def test_core_source_red_makes_parent_red(self):
+        rows = [row("whatsapp-collector", "healthy"), row("moodle-full-sync", "failed"),
+                row("attendance-watcher", "healthy"), row("attendance-extractor", "healthy")]
+        r = get_system_overview(lambda: rows, ALL_TOOLS, now=NOW)
+        self.assertEqual(r["data"]["parent_color"], "red")
+
+    def test_important_source_red_caps_parent_at_yellow(self):
+        rows = [row("whatsapp-collector", "failed"), row("moodle-full-sync", "healthy"),
+                row("attendance-watcher", "healthy"), row("attendance-extractor", "healthy")]
+        r = get_system_overview(lambda: rows, ALL_TOOLS, now=NOW)
+        self.assertEqual(r["data"]["parent_color"], "yellow")
+
+    def test_missing_p0_tool_forces_unknown_status(self):
+        r = get_system_overview(lambda: ALL_HEALTHY, ("get_attendance", "get_source_health"), now=NOW)
+        self.assertEqual(r["status"], "unknown")
+        self.assertIn("get_system_overview", " ".join(r["coverage_gaps"]))
+
+    def test_pending_counts_are_summed(self):
+        r = get_system_overview(lambda: ALL_HEALTHY, ALL_TOOLS, pending_counts={"attendance": 2, "moodle": 1}, now=NOW)
+        self.assertEqual(r["pending_count"], 3)
+
+    def test_reader_failure_is_unavailable(self):
+        def boom():
+            raise RuntimeError("db down")
+        r = get_system_overview(boom, ALL_TOOLS, now=NOW)
+        c.validate_tool_response(r)
+        self.assertEqual(r["status"], "unavailable")
+        self.assertIsNone(r["data"])
+
+
+if __name__ == "__main__":
+    unittest.main()

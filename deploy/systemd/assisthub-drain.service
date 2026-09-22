@@ -1,0 +1,24 @@
+[Unit]
+Description=AssistHub spool drain -> Core
+After=assisthub-core.service
+Wants=assisthub-core.service
+
+[Service]
+User=assisthub-core
+Group=assisthub-core
+EnvironmentFile=/etc/assisthub-core/core.env
+Environment=PYTHONPATH=/opt/assisthub-lean/current/core:/opt/assisthub-lean/current PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
+WorkingDirectory=/opt/assisthub-lean/current
+ExecStart=/usr/bin/python3 -m adapters.drain
+UMask=0007
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ReadWritePaths=/var/spool/assisthub
+MemoryMax=128M
+
+[Install]
+WantedBy=multi-user.target

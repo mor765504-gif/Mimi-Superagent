@@ -1,0 +1,179 @@
+"""MCP stdio server exposing AssistHub Lean Core's named tools to Hermes.
+
+Thinnest adapter matching Hermes's MCP client (a ``mcp_servers:`` stdio entry in
+``~/.hermes/config.yaml`` -- see core/hermes_config.sample.yaml). Newline-delimited JSON-RPC
+2.0, per the standard MCP stdio transport (each message is one line of JSON). stdlib only.
+
+Thin proxy: every ``tools/call`` goes over the Core socket (``ASSISTHUB_CORE_SOCKET``) via
+``core_protocol.CoreClient.tool`` -- the tool op that Core's registry (tools/registry.py)
+answers. This module never opens the Core DB, calls the legacy attendance API, or reads ops
+data itself; that logic lives in Core, behind the socket, so there is exactly one writer/reader
+of Core state.
+
+Test/offline seam: set ASSISTHUB_MCP_FIXTURES to a JSON file of {tool_name: tool_response}
+(each value must already be a valid NAMED_TOOLS envelope) and every tools/call returns that
+canned response instead of touching a real Core socket. This exercises transport/protocol
+wiring only -- the business-logic branches of each tool are covered by their own unit tests
+(core/tests/test_registry.py) against Core's registry directly.
+"""
+from __future__ import annotations
+
+import json
+import os
+import sys
+from datetime import datetime, timezone
+
+from ..contracts import make_tool_response, validate_tool_response
+from ..core_protocol import CoreClient, CoreError, CoreUnavailable
+from . import EXPOSED_TOOLS
+
+PROTOCOL_VERSION = "2025-03-26"
+SERVER_NAME = "assisthub-core"
+SERVER_VERSION = "0.1"
+
+TOOL_SPECS = [
+    {"name": "get_ai_cost", "description": "AI usage cost totals (known/estimated/unknown) over a time range.",
+     "inputSchema": {"type": "object", "properties": {
+         "since": {"type": ["string", "null"]}, "until": {"type": ["string", "null"]},
+         "group_by": {"type": ["string", "null"]}}, "additionalProperties": False}},
+    {"name": "get_attendance", "description": "Per-course attendance state and code for a teaching week.",
+     "inputSchema": {"type": "object", "properties": {"week": {"type": ["integer", "null"]}},
+                     "additionalProperties": False}},
+    {"name": "get_source_health", "description": "Per-source green/yellow/grey/red health from the ops probe.",
+     "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False}},
+    {"name": "get_system_overview", "description": "Aggregate source health, tool availability, and pending counts.",
+     "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False}},
+]
+assert set(spec["name"] for spec in TOOL_SPECS) == set(EXPOSED_TOOLS)
+
+
+class ToolCallFailed(Exception):
+    """Raised by a dispatcher when the tool call itself failed (not the tool's business
+    logic) -- carries an already-built, valid `unavailable` tool response so the caller
+    still returns a proper NAMED_TOOLS envelope, just marked isError."""
+
+    def __init__(self, response):
+        super().__init__(response.get("error") or "tool call failed")
+        self.response = response
+
+
+class CoreDispatcher:
+    """Thin proxy: every tools/call is forwarded to Core's `tool` socket op. Core being
+    unreachable or erroring is never silently swallowed -- it comes back as a proper
+    `unavailable` tool response with isError set, never treated as a healthy empty result."""
+
+    def __init__(self, socket_path, timeout=10.0):
+        self.client = CoreClient(socket_path, timeout=timeout)
+
+    def call(self, name, arguments):
+        try:
+            return self.client.tool(name, arguments or {})
+        except CoreUnavailable:
+            raise ToolCallFailed(make_tool_response(name, "unavailable", _now_iso(), error="core_unreachable"))
+        except CoreError as exc:
+            raise ToolCallFailed(
+                make_tool_response(name, "unavailable", _now_iso(), error="core_error: %s" % exc.code))
+
+
+FIXTURE_GAP = "fixture data (ASSISTHUB_MCP_FIXTURES), not live"
+
+
+class FixtureDispatcher:
+    """Test/offline seam: returns a pre-canned, already-validated tool_response per tool name.
+    Not used in production -- see build_dispatcher()."""
+
+    def __init__(self, fixtures):
+        self.fixtures = fixtures
+
+    def call(self, name, arguments):
+        if name not in self.fixtures:
+            raise KeyError(name)
+        # Never let canned data pass as live: mark it, and an "empty" with a gap is "unknown".
+        resp = dict(self.fixtures[name])
+        resp["coverage_gaps"] = list(resp.get("coverage_gaps") or []) + [FIXTURE_GAP]
+        if resp.get("status") == "empty":
+            resp["status"] = "unknown"
+        return validate_tool_response(resp)
+
+
+def _now_iso():
+    return datetime.now(timezone.utc).isoformat()
+
+
+def build_dispatcher():
+    fixtures_path = os.environ.get("ASSISTHUB_MCP_FIXTURES")
+    if fixtures_path:
+        with open(fixtures_path, "r", encoding="utf-8") as fh:
+            return FixtureDispatcher(json.load(fh))
+    socket_path = os.environ.get("ASSISTHUB_CORE_SOCKET")
+    if not socket_path:
+        raise RuntimeError(
+            "ASSISTHUB_CORE_SOCKET must be set (or ASSISTHUB_MCP_FIXTURES for tests/offline)")
+    return CoreDispatcher(socket_path)
+
+
+# ---- JSON-RPC 2.0 / MCP stdio framing --------------------------------------
+
+def _result(msg_id, result):
+    return {"jsonrpc": "2.0", "id": msg_id, "result": result}
+
+
+def _error(msg_id, code, message):
+    return {"jsonrpc": "2.0", "id": msg_id, "error": {"code": code, "message": message}}
+
+
+def handle_message(msg, dispatcher):
+    """One JSON-RPC request -> a response dict, or None for a notification (no ``id``)."""
+    msg_id = msg.get("id")
+    method = msg.get("method")
+    params = msg.get("params") or {}
+
+    if method == "initialize":
+        return _result(msg_id, {"protocolVersion": PROTOCOL_VERSION, "capabilities": {"tools": {}},
+                                "serverInfo": {"name": SERVER_NAME, "version": SERVER_VERSION}})
+    if method == "notifications/initialized":
+        return None
+    if method == "tools/list":
+        return _result(msg_id, {"tools": TOOL_SPECS})
+    if method == "tools/call":
+        name = params.get("name")
+        if name not in EXPOSED_TOOLS:
+            return _error(msg_id, -32602, "unknown tool %r" % (name,))
+        try:
+            response = dispatcher.call(name, params.get("arguments"))
+        except ToolCallFailed as exc:
+            return _result(msg_id, {"content": [{"type": "text", "text": json.dumps(exc.response)}],
+                                    "isError": True})
+        except Exception as exc:  # noqa: BLE001 - a tool failure is a tool error, not a dead server
+            return _result(msg_id, {"content": [{"type": "text", "text": str(exc)}], "isError": True})
+        return _result(msg_id, {"content": [{"type": "text", "text": json.dumps(response)}], "isError": False})
+    if msg_id is None:
+        return None  # unrecognised notification: ignore, do not answer
+    return _error(msg_id, -32601, "method not found: %s" % method)
+
+
+def serve(dispatcher, in_stream=None, out_stream=None):
+    in_stream = in_stream if in_stream is not None else sys.stdin
+    out_stream = out_stream if out_stream is not None else sys.stdout
+    for line in in_stream:
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            msg = json.loads(line)
+        except ValueError:
+            out_stream.write(json.dumps(_error(None, -32700, "parse error")) + "\n")
+            out_stream.flush()
+            continue
+        response = handle_message(msg, dispatcher)
+        if response is not None:
+            out_stream.write(json.dumps(response) + "\n")
+            out_stream.flush()
+
+
+def main():
+    serve(build_dispatcher())
+
+
+if __name__ == "__main__":
+    main()

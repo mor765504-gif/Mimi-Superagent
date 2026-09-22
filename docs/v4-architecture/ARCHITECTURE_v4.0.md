@@ -1,10 +1,12 @@
+> **Historical v4 reference.** This document records the 2026-09-16 architecture/work programme and is no longer the current construction authority. Use [../architecture/LEAN_CORE.md](../architecture/LEAN_CORE.md) and [../program/NEXT.md](../program/NEXT.md) for current work. The original AH-001…AH-112 requirement wording remains preserved in `CAPABILITY_COVERAGE.md`.
+>
 # AssistHub / RuncaiHub 总体工程架构 v4.0
 
 日期：2026-09-16。交付性质：目标架构、接口契约、发布计划与覆盖登记；不是生产部署报告。
 
 ## 0. 结论与适用范围
 
-建设一个以日程助手为首个完整产品闭环、以 ChatGPT 为主要对话入口、以 Hermes 为双模式系统地图及受控运维执行器的私人秘书系统。核心应用采用**模块化单体 + 少量独立工作进程**。自建 PostgreSQL 承载结构化业务与审计状态，原始内容尽量留在来源系统；必要的版本证据快照保存在授权的文件存储，数据库只存索引和小型结构化数据。
+建设一个以日程助手为首个完整产品闭环、以 ChatGPT 为主要对话入口、以 Hermes 为受控运维执行器、以 Lark（飞书）消息卡片推送双模式系统地图的私人秘书系统。核心应用采用**模块化单体 + 少量独立工作进程**。自建 PostgreSQL 承载结构化业务与审计状态，原始内容尽量留在来源系统；必要的版本证据快照保存在授权的文件存储，数据库只存索引和小型结构化数据。
 
 保留用户原始 AH-001 至 AH-112 编号。AH-037「RA 岗位监测」依据用户决定退役，保留历史索引，不继续抓取、匹配、推送。其余111条保持需求范围；这不表示111条都已实现。科研、导师申请、会议、差旅资助、公共规则监测仍在范围内。具体映射见 CAPABILITY_COVERAGE.md 与 CAPABILITY_REGISTRY.json。
 
@@ -25,7 +27,7 @@
 ### 2.1 保留的用户决定
 
 - 通用原语复用，领域保留专用校验、数据结构和展示；不要为112项功能创建112个服务。
-- ChatGPT主要对话；Hermes首页系统地图优先，右上角切换「功能模式 / 工程模式」。
+- ChatGPT主要对话；系统地图以 Lark（飞书）消息卡片推送到手机，卡片系统地图优先，默认功能视图，工程视图可展开或按需请求（D19）。
 - Product Capability → Engineering Capability → Runtime Component多对多绑定，工程生命周期与运行健康分开。
 - 绿为定义范围内可用，黄为降级/观测不足，灰为未上线/停用/退役，红为所示范围基本不可用；按关键依赖聚合，不直接取子项最差值。
 - 程序探针与确定性判定常驻；DeepSeek做语义处理和抽样复核；Hermes处理复杂诊断/受控执行。
@@ -116,9 +118,9 @@
 
 保留当前WA与Moodle浏览器容器、Attendance专用进程、现有API和Ops探针，先以adapter接入；不为了目录整齐搬动已工作登录会话。
 
-新增或整合的最小运行单元：PostgreSQL；AssistHub API；共享work worker；calendar/action worker；scheduler；受限Hermes runner；Hermes Dashboard。可以让scheduler与轻量work worker共用进程，但逻辑任务有独立checkpoint、预算和health。
+新增或整合的最小运行单元：PostgreSQL；AssistHub API；共享work worker；calendar/action worker；scheduler；受限Hermes runner；Lark状态卡发送器（复用现有Lark机器人，不新增Web前端）。可以让scheduler与轻量work worker共用进程，但逻辑任务有独立checkpoint、预算和health。
 
-数据库仅监听本机Unix socket/内部网络，不向互联网暴露5432。API只经现有Caddy等认证HTTPS入口。Hermes Dashboard走已有VPN/受保护入口；普通网页浏览器不持有DB口令。分配独立OS账号和DB角色。无需Kubernetes、Kafka、Redis或新向量库；有证据显示资源/功能不足时才再增加。
+数据库仅监听本机Unix socket/内部网络，不向互联网暴露5432。API只经现有Caddy等认证HTTPS入口。状态呈现只走Lark机器人消息，不开放Web入口；发送器只读Core，Lark应用凭据只存于服务器。分配独立OS账号和DB角色。无需Kubernetes、Kafka、Redis或新向量库；有证据显示资源/功能不足时才再增加。
 
 资源配额来自B01实时测量，不沿用旧“内存65%空闲”的截图。迁移同一阶段不升级PostgreSQL主版本、Python主版本、Baileys主版本及浏览器镜像。确有版本不支持时单独验证和ADR。
 
@@ -274,13 +276,16 @@ Standing Permission严格限定动作、对象/收件人集合、字段、数据
 
 ## 13. Hermes总控与受控Ops Agent
 
-复用已部署Hermes，但先探测具体版本。当前官方Web Dashboard支持manifest、JS bundle及可选backend插件，Web和Desktop SDK并不相同。[S04] 目标扩展 `assisthub-control`，不fork整个Hermes、不另建一套权威业务库。
+复用已部署Hermes，但先探测具体版本。系统地图不做成Hermes Web Dashboard或Desktop插件（Web需单独设计UI，且都推送不到手机，见D19；S04仅作历史参考），改为Lark（飞书）消息卡片（Card JSON 2.0）。[S20–S22] 不fork整个Hermes、不另建一套权威业务库。
 
-### 13.1 界面
+### 13.1 界面：Lark 状态卡
 
-首页固定系统地图优先，日程助手放首位；右上角功能/工程切换。卡片显示生命周期、四灯、检查时间、数据更新时间、启用/验收覆盖与异常数，避免“页面刚刷新”冒充来源刚更新。
+呈现面是 Lark（飞书）与秘书机器人的私聊，由Lark应用在服务器上直接发送Card JSON 2.0卡片，手机端正常收到推送。不做Web前端；卡片版式可在Lark卡片搭建工具中设计后以JSON模板替换，数据契约不变。
 
-功能模式按生活领域查看；工程模式按能力原语、组件、队列、发布、探针查看。共享模块只登记一次，通过多对多映射展示。展开可看到影响关系、最近变更、证据和允许runbook。
+- **当前状态卡**：一张卡原地更新（不重复推送），系统地图优先、日程助手放首位；标题颜色取最差关键状态。每项显示生命周期、四灯、检查时间、数据更新时间、启用/验收覆盖与异常数，避免“卡片刚刷新”冒充来源刚更新；无数据显示unknown（灰），不显示假绿。
+- **变化推送**：只在状态变差（如绿→黄/红）或恢复时发送新卡片，触发手机通知；同一故障未变化不重复推送。
+- **两种视图**：默认功能视图，按生活领域查看；工程视图按能力原语、组件、队列、发布、探针查看，以卡片内折叠面板展开或在聊天中按需请求。共享模块只登记一次，通过多对多映射展示；展开可看到影响关系、最近变更、证据和允许runbook。
+- **按需查询**：在聊天中询问状态时，Hermes通过命名工具返回同一张卡片的数据，不另写一套判断逻辑。
 
 ### 13.2 代理
 

@@ -1,0 +1,92 @@
+# AssistHub — current execution queue
+
+Date: 2026-09-22  
+Architecture: [../architecture/LEAN_CORE.md](../architecture/LEAN_CORE.md)
+
+This is the only default construction queue. The old v4 work-package ordering is historical. AH-001…AH-112 remains the full product scope in `docs/v4-architecture/CAPABILITY_COVERAGE.md`; absence from this file never means a requirement was dropped.
+
+## Current known state
+
+Based on the dated observation in [../SERVER_STATE.md](../SERVER_STATE.md), not a live probe:
+
+- Feishu/Lark → Hermes is configured for the approved personal user.
+- Lean Core is deployed for a read-only tool slice.
+- `get_attendance`, `get_source_health`, `get_system_overview` and `get_ai_cost` exist in the Core tool surface.
+- Moodle and attendance feed the Core through the spool/drain path.
+- Legacy PostgreSQL/API/ops paths still serve active compatibility roles.
+- WhatsApp is intentionally disabled pending its receive/reconnect problem.
+- Google Calendar writeback and the full secretary transaction loop are not yet delivered.
+
+Re-observe before changing production.
+
+## Current work streams
+
+These are value/dependency streams, not mandatory microservices or separate review ceremonies.
+
+### 1. Repository canonicalization
+Goal: one current architecture, one current queue, historical v4/baseline clearly demoted, monorepo/persona/Lark-card work consolidated.
+
+Acceptance:
+- current entry path is README → AGENTS → LEAN_CORE → NEXT;
+- persona and D19 card decisions are present;
+- historical documents cannot be mistaken for current construction authority;
+- product scope remains intact;
+- no production action is implied by repository cleanup.
+
+### 2. Lark status card
+Use existing Core/Ops health and capability data. Do not create a second health engine.
+
+Deliver:
+- functional view and engineering view over the same snapshot;
+- schedule first in functional view;
+- lifecycle/desired state/observation/display state separated;
+- check time distinct from source data time;
+- current-card update without notification spam;
+- degradation/recovery event notifications with deduplication;
+- explicit unknown/unavailable handling;
+- stored current message/delivery state and stale-update protection;
+- phone receipt checked separately from server-side send success.
+
+### 3. Minimum secretary state and named tools
+Expand from read-only status into Task / Event / Deadline / Waiting / evidence relations.
+
+Deliver in usable increments:
+- brief, schedule, tasks, waiting;
+- record/correct/complete/snooze commands through Core;
+- unavailable vs empty vs unknown remain distinct;
+- no arbitrary SQL from Hermes.
+
+### 4. Scheduling
+Implement FIXED / SEMI_FIXED / MOVABLE rules, capacity, rolling replanning and stale-attempt fencing. Report overload when work cannot fit; do not invent availability from blank calendar space.
+
+### 5. Google Calendar projection
+Stable mapping, idempotent create/update/cancel, write readback and drift handling. Apple remains display/consumption, not canonical state.
+
+### 6. Waiting / commitment / closure
+Keep received/processing/supplement/completed distinct. Draft follow-ups automatically where useful; external sends remain within P2/standing-permission rules.
+
+### 7. Compatibility retirement
+Retire old PostgreSQL/API/bridge paths only after remaining consumers, rollback needs and replacement health are explicit. No “cleanup” deletion of still-running dependencies.
+
+## Ready queue outside the main streams
+
+A capability may proceed in parallel when its expected result, inputs/sample data, dependencies and acceptance are sufficiently clear. Examples include research evidence records, school/admin deadlines, medical report indexing, real bill import, subscription renewal records, document/travel reminders and engineering resume/history.
+
+Do not freeze an entire domain because one sub-feature is blocked.
+
+## Verification policy
+
+Use [../../AGENTS.md](../../AGENTS.md). In short:
+- docs: diff/link/scope check;
+- local behavior: affected regression/module tests;
+- contracts: both sides + one cross-boundary smoke;
+- persistence/permissions/external effects: keep negative/idempotency/recovery checks;
+- unchanged areas are not repeatedly re-tested.
+
+## Git and release
+
+- `main` is the current repository development authority after canonicalization.
+- Production components may remain pinned to older release commits; GitHub HEAD is not deployment truth.
+- PR #5 is a frozen v4 implementation/evidence record, not the persistence direction.
+- Do not merge old branches by name alone. Preserve unique assets first, then retire references when safe.
+- Repository publication and VPS deployment are separate approvals/actions.

@@ -1761,19 +1761,19 @@
     {
       "id": "H04",
       "phase": "W6",
-      "lane": "dashboard",
-      "title": "Hermes功能/工程地图页签",
+      "lane": "status-card",
+      "title": "Lark状态卡：功能/工程系统地图",
       "depends_on": [
         "H01",
         "H02",
         "B02"
       ],
       "status": "planned",
-      "logical_write_scope": "interfaces/hermes_control/dashboard/",
+      "logical_write_scope": "adapters/lark_status/",
       "path_status": "proposed_map_to_real_repo_in_B01",
       "shared_resource_locks": [],
       "acceptance": [
-        "系统地图首页，右上双模式，日程首位；更新时间类型分开；显示unknown而非假绿。"
+        "状态卡系统地图优先、日程首位；默认功能视图，工程视图可展开或按需请求；检查时间与数据更新时间分开；显示unknown（灰）而非假绿；常规原地更新同一张卡，状态变差或恢复才推送新卡；手机端实收验证。"
       ],
       "acceptance_case_id": "AT-H04",
       "evidence_required": [

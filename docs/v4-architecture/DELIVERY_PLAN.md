@@ -1,8 +1,10 @@
+> **Historical v4 reference.** This document records the 2026-09-16 architecture/work programme and is no longer the current construction authority. Use [../architecture/LEAN_CORE.md](../architecture/LEAN_CORE.md) and [../program/NEXT.md](../program/NEXT.md) for current work. The original AH-001…AH-112 requirement wording remains preserved in `CAPABILITY_COVERAGE.md`.
+>
 # v4.0 施工工作包与并行依赖
 
 > For agentic workers: 执行时使用已安装的 Superpowers 工作流；每lane独立worktree，TDD、独立review、whole-system review。
 
-**Goal:** 以最薄可维护核心交付日程首个闭环、全量能力登记与Hermes系统地图。
+**Goal:** 以最薄可维护核心交付日程首个闭环、全量能力登记与系统地图（Lark状态卡）。
 **Architecture:** 业务模块化单体，保留现有采集与Attendance专用进程；PG单写规范状态；read/command/action隔离。
 **Tech Stack:** 现有Node/Python/PostgreSQL优先，模型绑定实际DeepSeek配置；公开组件版本先probe。
 **Spec:** ARCHITECTURE_v4.0.md、SCHEDULE_SPEC.md、CONTRACTS.md、MIGRATION_RUNBOOK.md。
@@ -76,7 +78,7 @@
 |H01|W1 / registry|三级能力注册与原112追踪|B06, K01|
 |H02|W1 / ops|现有Ops接入与关键依赖聚合|H01, B01|
 |H03|W1 / program|工程状态、发布与验收账本|H01|
-|H04|W6 / dashboard|Hermes功能/工程地图页签|H01, H02, B02|
+|H04|W6 / status-card|Lark状态卡：功能/工程系统地图|H01, H02, B02|
 |H05|W6 / hermes|限定运维MCP和证据包|L01, H02, H03|
 |H06|W6 / hermes|有界Hermes诊断任务|H05, L04|
 |H07|W6 / ops|受控runbook与恢复验证|H06, L03, O05|
@@ -803,12 +805,12 @@
 - [ ] 独立review与证据完整。
 - [ ] 状态更新为实际实现/验证/部署阶段，不一键全部完成。
 
-### H04 Hermes功能/工程地图页签
-阶段：W6；Lane：dashboard；依赖：H01, H02, B02。
-拟写入边界：`interfaces/hermes_control/dashboard/`；实际路径由B01的REPO_MAP冻结。
+### H04 Lark状态卡：功能/工程系统地图
+阶段：W6；Lane：status-card；依赖：H01, H02, B02。
+拟写入边界：`adapters/lark_status/`（卡片渲染与发送）；实际路径由B01的REPO_MAP冻结。不做Hermes Web Dashboard/Desktop插件（D19）。
 输入：直接依赖包的已审阅契约/证据；输出：该边界的实现、`AT-H04`证据、commit与review。
 原要求：v4组合能力/跨域发布要求，见CAPABILITY_REGISTRY.composite_capabilities。
-验收：系统地图首页，右上双模式，日程首位；更新时间类型分开；显示unknown而非假绿。
+验收：状态卡系统地图优先、日程首位；默认功能视图，工程视图可展开或按需请求；检查时间与数据更新时间分开；显示unknown（灰）而非假绿；常规原地更新同一张卡，状态变差或恢复才推送新卡；手机端实收验证。
 共享锁：该lane写范围；共享文件变更经Controller仲裁。
 - [ ] 对应失败测试或只读盘点证据已保存。
 - [ ] 实现及受影响回归实际运行。

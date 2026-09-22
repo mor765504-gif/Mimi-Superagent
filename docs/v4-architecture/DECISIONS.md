@@ -1,3 +1,5 @@
+> **Historical v4 reference.** This document records the 2026-09-16 architecture/work programme and is no longer the current construction authority. Use [../architecture/LEAN_CORE.md](../architecture/LEAN_CORE.md) and [../program/NEXT.md](../program/NEXT.md) for current work. The original AH-001…AH-112 requirement wording remains preserved in `CAPABILITY_COVERAGE.md`.
+>
 # 决策登记与旧稿差异
 
 状态只表示设计决定，不表示实际配置已经变更。除用户明确决策外，工程实现细节由Controller按本包执行并留ADR，不再逐项追问用户。
@@ -22,6 +24,7 @@
 |D16|RA岗位监测退役|用户明确决定|只退役AH-037；不删科研、导师申请等|
 |D17|DeepSeek优先、不静默换供应商|用户明确决定|真实model ID、能力/费用本轮未核实|
 |D18|混合release train，日程先成闭环|用户已批准总体设计方向|具体上线必须通过验收与批准|
+|D19|系统地图改用Lark（飞书）消息卡片推送，不做Hermes Web Dashboard/Desktop插件|用户明确决定（2026-09-22）|D02的双视图与系统地图优先不变，只换呈现面；Web需单独设计UI且推送不到手机；卡片版式由用户在Lark卡片搭建工具中设计，数据契约先行；真正发送消息仍需批准|
 |E01|ChatGPT工具接入W1/W2，W5仅加固|本次工程修订|修正原先入口过晚风险|
 |E02|最小Task/Deadline在W1先落地|本次工程修订|消除W2排程依赖W3未建模型|
 |E03|模块化单体优先；只隔离需单独运行的进程|本次工程选择|不创造112个常驻agent|

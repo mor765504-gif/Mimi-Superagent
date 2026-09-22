@@ -3,7 +3,7 @@
 # Deploys the committed ops/ tree (never the dirty tree). Secrets are never read or printed.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-HOST=${ASSISTHUB_HOST:-root@23.27.96.23}
+HOST=${ASSISTHUB_HOST:-root@23.27.96.243}
 PORT=${ASSISTHUB_SSH_PORT:-2222}
 SHA=$(git rev-parse --short=16 HEAD)
 REL=/opt/assisthub/ops/releases/$SHA

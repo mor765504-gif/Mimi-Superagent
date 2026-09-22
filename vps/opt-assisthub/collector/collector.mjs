@@ -12,6 +12,16 @@ import makeWASocket, {
 
 const { Pool } = pkg;
 const pool = new Pool({ connectionString: process.env.DATABASE_URL, max: 3 });
+// Lean Core spool append, flag-guarded: loaded only when ASSISTHUB_SPOOL_DIR is
+// set, so the default (Postgres-only) image never needs adapters/ on disk.
+// See adapters/spool-node/spool.mjs and adapters/spool/spool.py.
+const spoolDir = process.env.ASSISTHUB_SPOOL_DIR || null;
+const spoolModule = spoolDir
+  ? import(new URL("../../../adapters/spool-node/spool.mjs", import.meta.url).href)
+  : null;
+// Keep a load failure from crashing the process; it surfaces (and is logged)
+// at the first append instead.
+spoolModule?.catch(() => {});
 const allowedChats = new Set(
   (process.env.WA_ALLOWLIST_IDS || "")
     .split(",")
@@ -127,6 +137,30 @@ async function storeMessage(message) {
       ],
     );
     await db.query("COMMIT");
+    if (spoolDir) {
+      try {
+        const { appendEnvelope, makeEnvelope } = await spoolModule;
+        const envelope = makeEnvelope({
+          source: "whatsapp",
+          sourceEventId: `${jid}:${message.key.id}`,
+          kind: "message",
+          payload: {
+            chat_jid: jid,
+            external_message_id: message.key.id,
+            sender_external_id: message.key.participant || jid,
+            sender_name: message.pushName || null,
+            text_body: text,
+            message_type: Object.keys(message.message || {})[0] || "unknown",
+            has_media: !text,
+          },
+          observedAt: new Date().toISOString(),
+          occurredAt: timestamp ? new Date(timestamp * 1000).toISOString() : null,
+        });
+        await appendEnvelope(spoolDir, "whatsapp", envelope);
+      } catch (spoolError) {
+        logger.error({ err: spoolError }, "spool_append_failed");
+      }
+    }
     await health("ready", { lastMessageAt: new Date().toISOString() });
   } catch (error) {
     await db.query("ROLLBACK");

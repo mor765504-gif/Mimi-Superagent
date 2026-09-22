@@ -1,3 +1,5 @@
+> **Historical baseline.** This 2026-era construction blueprint is retained for provenance and selective reuse. It is not the current execution authority. Use [../architecture/LEAN_CORE.md](../architecture/LEAN_CORE.md) and [../program/NEXT.md](../program/NEXT.md).
+>
 RuncaiHub Integrated Master Construction Blueprint v3.1
 
 Date: 2026-09-06
