@@ -9,7 +9,7 @@ const KEY_PREFIX = "moodle_login_required:";
 export function loginAlertMessage(downSinceMs) {
   const myt = new Date(downSinceMs + 8 * 3600_000).toISOString().slice(0, 16).replace("T", " ");
   return `Moodle 登录已失效（${myt} MYT 起），签到码和作业同步已暂停。`
-    + "请在电脑上运行 ssh -N -L 6080:127.0.0.1:6080 -p 2222 root@23.27.96.23 ，"
+    + "请在电脑上运行 ssh -N -L 6080:127.0.0.1:6080 -p 2222 root@23.27.96.243 ，"
     + "然后打开 http://127.0.0.1:6080/vnc.html 在浏览器里重新登录 Monash。登录恢复后此提醒会自动标记为已解决。";
 }
 

@@ -2,7 +2,7 @@
 # Usage: deploy/deploy.sh {release|migrate|db-test|moodle|extractor|api|all}
 # Deploys the committed HEAD (never the dirty tree) to the AssistHub VPS.
 set -euo pipefail
-HOST=${ASSISTHUB_HOST:-root@23.27.96.23}
+HOST=${ASSISTHUB_HOST:-root@23.27.96.243}
 PORT=${ASSISTHUB_SSH_PORT:-2222}
 SHA=$(git rev-parse --short=16 HEAD)
 REL=/opt/assisthub/attendance/releases/$SHA
