@@ -9,7 +9,7 @@ EXPOSED_TOOLS = ("approve_action", "cancel_action", "cancel_event", "complete_ta
                  "get_actions", "get_ai_cost", "get_attendance", "get_brief", "get_schedule", "get_source_health",
                  "get_system_overview", "get_tasks", "get_waiting", "plan_schedule", "record_event", "record_task",
                  "record_waiting", "reschedule_task", "snooze", "stage_action", "sync_source_events", "sync_source_tasks",
-                 "update_task", "update_waiting")
+                 "sync_timetable", "update_task", "update_waiting")
 
 assert set(EXPOSED_TOOLS) <= set(NAMED_TOOLS), "EXPOSED_TOOLS must be a subset of the frozen NAMED_TOOLS contract"
 # Reads, internal state commands, and the approval machinery. approve_action and

@@ -72,6 +72,9 @@ Deliver in usable increments:
 ### 3b. Estimates and classes
 `update_task` sets what planning needs on an open task (estimate_minutes, kind, earliest_start); without an estimate the planner assumes an hour and flags it. `sync_source_events` projects verified attendance codes for the next two weeks into FIXED class commitments, with the class length stated as assumed. The upkeep tick runs both before re-planning.
 
+### 3c. Inferred timetable
+`sync_timetable` reads the weekly pattern out of past verified attendance codes (at least three weeks, and the dominant slot for that class) and projects the coming two weeks. Those classes are SEMI_FIXED and each one states what it was inferred from, so they can be corrected without ceremony; a real code for the same slot always wins. This is what puts classes on the day's schedule before the week's codes are published.
+
 ### 4. Scheduling
 Implement FIXED / SEMI_FIXED / MOVABLE rules, capacity, rolling replanning and stale-attempt fencing. Report overload when work cannot fit; do not invent availability from blank calendar space.
 
