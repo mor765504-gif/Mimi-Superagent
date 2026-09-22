@@ -1,5 +1,23 @@
 # AssistHub (RunCaiHub) — AI secretary system
 
+> **Current direction (approved 2026-09-22):** daily entry moves to **Feishu → Hermes**. AssistHub becomes a thin business backend with a **single-writer SQLite Lean Core**, named tools, deterministic scheduling/permissions, necessary file-backed evidence, and external projections such as Google Calendar. ChatGPT is not a runtime dependency.
+>
+> Target design: [docs/architecture/LEAN_CORE.md](docs/architecture/LEAN_CORE.md)  
+> Current execution entry: [docs/program/NEXT.md](docs/program/NEXT.md)
+>
+> This is a target architecture, not a claim that SQLite, Feishu/Hermes, Google writeback, or the new secretary loop is already deployed. Existing PostgreSQL/runtime history remains below for recovery and provenance.
+
+## Repository status
+
+- `main` preserves the known production/history baseline.
+- Draft PR #5 preserves unfinished v4 contracts, identity/evidence and PostgreSQL persistence work; the PostgreSQL persistence direction is frozen pending Lean Core implementation.
+- Existing WhatsApp, Moodle, Attendance, DeepSeek and Ops logic should be reused where still valid.
+- Historical docs and evidence are references, not the next work queue.
+- AH-037 RA opportunity monitoring is retired; other research/application capabilities remain in product scope.
+
+## Historical snapshot — exported 2026-09-14
+
+
 A full snapshot of the private AI secretary running on the VPS (`23.27.96.23`), exported on 2026-09-14.
 It contains application code, systemd units, the database schema, and design documents. **It contains no keys, sessions, or data.**
 
