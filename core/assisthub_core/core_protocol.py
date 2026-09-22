@@ -1,0 +1,98 @@
+"""Frozen Core socket protocol v1 + minimal client (controller-owned).
+
+Transport: AF_UNIX stream socket at ASSISTHUB_CORE_SOCKET, socket file mode
+0600 (same OS user only). One UTF-8 JSON object per line, both directions;
+one response per request, in order; a connection may carry many requests.
+
+Request : {"v": "1", "id": str, "op": str, "args": object}
+Response: {"v": "1", "id": same id, "ok": bool, "result": any, "error": null | {"code", "message"}}
+
+Ops:
+  ping          args {}                -> {"schema_version", "sqlite_version", "contract_version"}
+  ingest        args {"envelope": env} -> receipt (contracts.validate_receipt). A rejected
+                                          envelope is ok=true with receipt.status "rejected":
+                                          a business result, not a transport error.
+  record_usage  args {"usage": usage}  -> {"inserted": bool} (false = attempt_id already recorded)
+
+ok=false only for: BAD_REQUEST (unparseable/oversized/malformed request), UNKNOWN_OP,
+INTERNAL (the op raised; nothing is claimed committed). Clients treat ok=false,
+timeouts and connection errors as "not accepted" and keep their data.
+
+stdlib only, Python >= 3.9.
+"""
+import json
+import socket
+import uuid
+
+from assisthub_core import contracts
+
+PROTOCOL_VERSION = "1"
+MAX_LINE_BYTES = 8 * 1024 * 1024
+OPS = ("ping", "ingest", "record_usage")
+ERROR_CODES = ("BAD_REQUEST", "UNKNOWN_OP", "INTERNAL")
+
+
+class CoreUnavailable(Exception):
+    """Core could not be reached or did not answer; caller must keep its data."""
+
+
+class CoreError(Exception):
+    def __init__(self, code, message):
+        super().__init__("%s: %s" % (code, message))
+        self.code = code
+
+
+def encode(obj):
+    line = (json.dumps(obj, ensure_ascii=False, separators=(",", ":")) + "\n").encode("utf-8")
+    if len(line) > MAX_LINE_BYTES:
+        raise ValueError("message exceeds MAX_LINE_BYTES")
+    return line
+
+
+def make_response(req_id, result=None, error_code=None, message=""):
+    if error_code is not None:
+        assert error_code in ERROR_CODES
+        return {"v": PROTOCOL_VERSION, "id": req_id, "ok": False, "result": None,
+                "error": {"code": error_code, "message": message}}
+    return {"v": PROTOCOL_VERSION, "id": req_id, "ok": True, "result": result, "error": None}
+
+
+class CoreClient:
+    def __init__(self, socket_path, timeout=10.0):
+        self.socket_path = str(socket_path)
+        self.timeout = timeout
+
+    def call(self, op, args=None):
+        req_id = uuid.uuid4().hex
+        payload = encode({"v": PROTOCOL_VERSION, "id": req_id, "op": op, "args": args or {}})
+        try:
+            with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
+                s.settimeout(self.timeout)
+                s.connect(self.socket_path)
+                s.sendall(payload)
+                buf = b""
+                while not buf.endswith(b"\n"):
+                    chunk = s.recv(65536)
+                    if not chunk:
+                        raise CoreUnavailable("connection closed before response")
+                    buf += chunk
+                    if len(buf) > MAX_LINE_BYTES:
+                        raise CoreUnavailable("oversized response")
+        except (OSError, socket.timeout) as exc:
+            raise CoreUnavailable(str(exc)) from exc
+        resp = json.loads(buf)
+        if resp.get("id") != req_id:
+            raise CoreUnavailable("response id mismatch")
+        if not resp["ok"]:
+            raise CoreError(resp["error"]["code"], resp["error"]["message"])
+        return resp["result"]
+
+    def ping(self):
+        return self.call("ping")
+
+    def ingest(self, envelope):
+        """Usable directly as a spool drain `submit` callable."""
+        return contracts.validate_receipt(self.call("ingest", {"envelope": envelope}))
+
+    def record_usage(self, usage):
+        return self.call("record_usage", {"usage": contracts.validate_usage(usage)})["inserted"]
