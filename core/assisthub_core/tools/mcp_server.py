@@ -148,6 +148,20 @@ TOOL_SPECS = [
      "submitted. It never re-opens something the user closed. A background timer runs this; call it when the "
      "user asks for a refresh.",
      "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False}},
+    {"name": "update_task", "description": "Set what planning needs on an open task: estimate_minutes (how long "
+     "it takes), kind (MOVABLE plans freely, SEMI_FIXED needs the user's agreement to move, FIXED is never "
+     "moved), earliest_start, title or notes. Ask the user for an estimate rather than inventing one; without "
+     "it planning assumes an hour and says so.",
+     "inputSchema": {"type": "object", "properties": {
+         "task_id": {"type": "string"}, "estimate_minutes": {"type": ["integer", "null"]},
+         "kind": {"type": ["string", "null"], "enum": ["FIXED", "SEMI_FIXED", "MOVABLE", None]},
+         "earliest_start": {"type": ["string", "null"]}, "title": {"type": ["string", "null"]},
+         "notes": {"type": ["string", "null"]}, "expected_version": {"type": ["integer", "null"]}},
+         "required": ["task_id"], "additionalProperties": False}},
+    {"name": "sync_source_events", "description": "Project verified attendance codes for the next two weeks "
+     "into FIXED class commitments so the schedule shows them. The class length is not in the data: two hours "
+     "is assumed and every projected class says so.",
+     "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False}},
     {"name": "get_source_health", "description": "Per-source green/yellow/grey/red health from the ops probe.",
      "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False}},
     {"name": "get_system_overview", "description": "Aggregate source health, tool availability, and pending counts.",

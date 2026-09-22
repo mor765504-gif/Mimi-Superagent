@@ -1,8 +1,9 @@
 """`python -m adapters.secretary_tick`: one upkeep pass over the Core socket.
 
-Two named commands, in order, both idempotent:
-  sync_source_tasks  Moodle assignments that are not submitted become tasks
-  plan_schedule      re-plan movable work inside the declared windows
+Three named commands, in order, all idempotent:
+  sync_source_tasks   Moodle assignments that are not submitted become tasks
+  sync_source_events  verified attendance codes become class commitments
+  plan_schedule       re-plan movable work inside the declared windows
 
 It writes nothing itself and decides nothing: Core owns both. A Core that cannot be
 reached is exit 2, and the next tick simply tries again.
@@ -21,12 +22,16 @@ def run_tick(core, horizon_days=None):
     synced = core.tool("sync_source_tasks")
     if synced["status"] == "unavailable":
         return {"sync": "unavailable", "error": synced["error"]}
+    classes = core.tool("sync_source_events")
+    if classes["status"] == "unavailable":
+        return {"sync": synced["data"], "classes": "unavailable", "error": classes["error"]}
     args = {"horizon_days": horizon_days} if horizon_days else {}
     planned = core.tool("plan_schedule", args)
     if planned["status"] == "unavailable":
         return {"sync": synced["data"], "plan": "unavailable", "error": planned["error"]}
     plan = planned["data"]
     return {"sync": {k: synced["data"][k] for k in ("created", "rescheduled", "completed", "unchanged")},
+            "classes": {k: classes["data"][k] for k in ("created", "unchanged")},
             "plan": {"blocks_made": plan["blocks_made"], "superseded": plan["superseded_blocks"],
                      "unplaced": [{"title": u["title"], "missing_minutes": u["missing_minutes"]}
                                   for u in plan["unplaced"]]}}

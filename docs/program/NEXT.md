@@ -69,6 +69,9 @@ Deliver in usable increments:
 ### 3a. Source deadlines as work
 `sync_source_tasks` projects unsubmitted Moodle assignments into tasks (idempotent, `request_key` per assignment), follows their due dates, completes them when Moodle shows them submitted, and never re-opens what the user closed. `adapters/secretary_tick` runs it every 30 minutes and re-plans afterwards, so planning works on real work. The brief lists Moodle work under 作业 only, to avoid showing one assignment twice.
 
+### 3b. Estimates and classes
+`update_task` sets what planning needs on an open task (estimate_minutes, kind, earliest_start); without an estimate the planner assumes an hour and flags it. `sync_source_events` projects verified attendance codes for the next two weeks into FIXED class commitments, with the class length stated as assumed. The upkeep tick runs both before re-planning.
+
 ### 4. Scheduling
 Implement FIXED / SEMI_FIXED / MOVABLE rules, capacity, rolling replanning and stale-attempt fencing. Report overload when work cannot fit; do not invent availability from blank calendar space.
 

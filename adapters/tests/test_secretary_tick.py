@@ -11,9 +11,9 @@ NOW = "2026-09-23T01:00:00+00:00"
 
 
 class FakeCore:
-    def __init__(self, sync_status="ok", plan_status="ok"):
+    def __init__(self, sync_status="ok", plan_status="ok", classes_status="ok"):
         self.calls = []
-        self.sync_status, self.plan_status = sync_status, plan_status
+        self.sync_status, self.plan_status, self.classes_status = sync_status, plan_status, classes_status
 
     def tool(self, name, args=None):
         self.calls.append((name, args))
@@ -22,6 +22,11 @@ class FakeCore:
                 return c.make_tool_response(name, "unavailable", NOW, error="core_busy")
             return c.make_tool_response(name, "ok", NOW, data={"applied": True, "reason": None, "created": 2,
                                                                "rescheduled": 1, "completed": 1, "unchanged": 7})
+        if name == "sync_source_events":
+            if self.classes_status == "unavailable":
+                return c.make_tool_response(name, "unavailable", NOW, error="core_busy")
+            return c.make_tool_response(name, "ok", NOW, data={"applied": True, "reason": None,
+                                                               "created": 3, "unchanged": 11})
         if self.plan_status == "unavailable":
             return c.make_tool_response(name, "unavailable", NOW, error="planner_error")
         return c.make_tool_response(name, "ok", NOW, data={
@@ -34,8 +39,9 @@ class TickTest(unittest.TestCase):
     def test_syncs_then_plans_and_summarises(self):
         core = FakeCore()
         summary = cli.run_tick(core)
-        self.assertEqual([name for name, _ in core.calls], ["sync_source_tasks", "plan_schedule"])
-        self.assertEqual(summary["sync"]["created"], 2)
+        self.assertEqual([name for name, _ in core.calls],
+                         ["sync_source_tasks", "sync_source_events", "plan_schedule"])
+        self.assertEqual((summary["sync"]["created"], summary["classes"]["created"]), (2, 3))
         self.assertEqual(summary["plan"]["blocks_made"], 3)
         self.assertEqual(summary["plan"]["unplaced"], [{"title": "复习", "missing_minutes": 90}])
 
@@ -44,6 +50,12 @@ class TickTest(unittest.TestCase):
         summary = cli.run_tick(core)
         self.assertEqual([name for name, _ in core.calls], ["sync_source_tasks"])
         self.assertEqual(summary["sync"], "unavailable")
+
+    def test_a_failed_class_sync_does_not_plan(self):
+        core = FakeCore(classes_status="unavailable")
+        summary = cli.run_tick(core)
+        self.assertEqual([name for name, _ in core.calls], ["sync_source_tasks", "sync_source_events"])
+        self.assertEqual(summary["classes"], "unavailable")
 
     def test_exit_codes(self):
         with redirect_stdout(io.StringIO()) as out:

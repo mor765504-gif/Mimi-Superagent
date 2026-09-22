@@ -19,7 +19,8 @@ from datetime import date, datetime, timedelta, timezone
 LOCAL_TZ = timezone(timedelta(hours=8))
 DEDUPE_WINDOW = timedelta(minutes=10)
 TASK_FIELDS = ("task_id", "title", "notes", "due_at", "due_kind", "status", "snoozed_until", "origin",
-               "version", "created_at", "updated_at", "completed_at")
+               "version", "created_at", "updated_at", "completed_at", "kind", "estimate_minutes",
+               "earliest_start")
 
 
 class TaskInputError(ValueError):
@@ -166,8 +167,42 @@ def reschedule_task(conn, args, now):
     return _update(conn, task, "reschedule_task", args, now, due_at=due_at, due_kind=due_kind)
 
 
+UPDATABLE = ("title", "notes", "estimate_minutes", "kind", "earliest_start")
+TASK_KINDS = ("FIXED", "SEMI_FIXED", "MOVABLE")
+
+
+def update_task(conn, args, now):
+    """Set what planning needs: how long it takes, how movable it is, and the earliest
+    it can start. Only the fields present in args change."""
+    fields = {}
+    if "title" in args:
+        fields["title"] = _title(args)
+    if "notes" in args:
+        fields["notes"] = args["notes"] or None
+    if "estimate_minutes" in args:
+        value = args["estimate_minutes"]
+        if value is not None and (not isinstance(value, int) or value <= 0):
+            raise TaskInputError("estimate_minutes must be a positive whole number of minutes")
+        fields["estimate_minutes"] = value
+    if "kind" in args:
+        if args["kind"] not in TASK_KINDS:
+            raise TaskInputError("kind must be one of %s" % (TASK_KINDS,))
+        fields["kind"] = args["kind"]
+    if "earliest_start" in args:
+        value = args["earliest_start"]
+        fields["earliest_start"] = parse_until(value) if value else None
+    if not fields:
+        raise TaskInputError("nothing to update; pass at least one of %s" % (UPDATABLE,))
+    task, refusal = _load_for_change(conn, args)
+    if refusal:
+        return refusal
+    if task["status"] != "open":
+        return {"applied": False, "reason": "not_open", "task": task}
+    return _update(conn, task, "update_task", args, now, **fields)
+
+
 COMMANDS = {"record_task": record_task, "complete_task": complete_task, "snooze": snooze,
-            "reschedule_task": reschedule_task}
+            "reschedule_task": reschedule_task, "update_task": update_task}
 
 
 def open_tasks(conn, now, include_snoozed=False):
