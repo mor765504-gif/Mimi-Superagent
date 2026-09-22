@@ -22,6 +22,8 @@ CONFIG_KEYS = {
     "ASSISTHUB_LEGACY_API_BASE": "Transition only: existing assisthub-api base URL for read-through tools.",
     "ASSISTHUB_LEGACY_API_TOKEN": "Transition only: bearer token for the legacy API (secret; never in Git).",
     "ASSISTHUB_MCP_FIXTURES": "Tests/offline only: canned tool responses; must never be set in production.",
+    "ASSISTHUB_LARK_STATUS_CHAT_ID": "Lark chat_id of the private chat that receives status cards.",
+    "ASSISTHUB_LARK_STATUS_STATE": "Lark status adapter state file (current-card reference, delivery log; no secrets).",
 }
 
 # ---- sources ---------------------------------------------------------------

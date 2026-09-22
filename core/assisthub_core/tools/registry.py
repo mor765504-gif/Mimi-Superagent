@@ -78,13 +78,21 @@ def _dispatch_get_source_health(args, ctx):
     return build_source_health(lambda: rows, now=ctx.now())
 
 
+def _source_data_times(conn):
+    """Latest ingest per source. Duplicates are never stored, so this is when Core last
+    received new or changed data from that source -- not when a probe last looked."""
+    cur = conn.execute("SELECT source, MAX(ingested_at) FROM source_events GROUP BY source")
+    return {source: latest for source, latest in cur.fetchall()}
+
+
 def _dispatch_get_system_overview(args, ctx):
     conn = ctx.reader()
     try:
         rows = _component_health_rows(conn)
+        data_times = _source_data_times(conn)
     finally:
         conn.close()
-    return _get_system_overview(lambda: rows, IMPLEMENTED_TOOLS, now=ctx.now())
+    return _get_system_overview(lambda: rows, IMPLEMENTED_TOOLS, now=ctx.now(), data_times=data_times)
 
 
 def _dispatch_get_ai_cost(args, ctx):

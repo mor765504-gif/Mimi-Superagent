@@ -49,6 +49,15 @@ class GetSystemOverviewTest(unittest.TestCase):
         r = get_system_overview(lambda: ALL_HEALTHY, ALL_TOOLS, pending_counts={"attendance": 2, "moodle": 1}, now=NOW)
         self.assertEqual(r["pending_count"], 3)
 
+    def test_data_updated_at_is_separate_from_check_time(self):
+        data_times = {"moodle": "2026-09-21T10:00:00+00:00"}
+        r = get_system_overview(lambda: ALL_HEALTHY, ALL_TOOLS, now=NOW, data_times=data_times)
+        moodle = r["data"]["sources"]["moodle"]
+        self.assertEqual(moodle["data_updated_at"], "2026-09-21T10:00:00+00:00")
+        self.assertNotEqual(moodle["data_updated_at"], moodle["last_verified"])
+        # a source with no stored events has no data time: null, never the check time
+        self.assertIsNone(r["data"]["sources"]["attendance"]["data_updated_at"])
+
     def test_reader_failure_is_unavailable(self):
         def boom():
             raise RuntimeError("db down")
