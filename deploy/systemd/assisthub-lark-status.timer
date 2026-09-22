@@ -1,0 +1,10 @@
+[Unit]
+Description=Refresh the AssistHub Lark status card every 5 minutes
+
+[Timer]
+OnBootSec=120
+OnUnitActiveSec=300
+AccuracySec=10s
+
+[Install]
+WantedBy=timers.target

@@ -9,7 +9,7 @@ from contextlib import redirect_stdout
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from adapters.lark_status import card, cli, views
+from adapters.lark_status import brief, card, cli, views
 from adapters.lark_status.lark import LarkClient, LarkRejected, LarkUnknown
 from adapters.lark_status.state import StateStore, detect_transitions
 from assisthub_core.core_protocol import CoreUnavailable
@@ -237,6 +237,75 @@ class MainTest(unittest.TestCase):
             code = cli.main(["--send"], env={"ASSISTHUB_CORE_SOCKET": "x"}, core=FakeCore(fixture("all_ok")),
                             lark=FakeLark())
         self.assertEqual(code, 2)
+
+
+class BriefTest(unittest.TestCase):
+    MORNING = datetime(2026, 9, 23, 0, 0, tzinfo=timezone.utc)  # 08:00 UTC+8
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.store = StateStore(self.tmp / "state.json")
+        self.lark = FakeLark()
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp)
+
+    def text(self, card_):
+        return json.dumps(card_, ensure_ascii=False)
+
+    def test_card_states_gaps_and_puts_today_first(self):
+        c = brief.render_brief(fixture("brief_sample"), self.MORNING)
+        text = self.text(c)
+        self.assertIn("日历还没接入", text)
+        self.assertIn("👉 今天 **MGW3681**", text)
+        self.assertIn("已过截止", text)
+        self.assertIn("未提交", text)
+        self.assertIn("费用未知", text)
+        self.assertEqual(c["header"]["template"], "orange")  # something overdue
+
+    def test_failed_brief_never_reads_as_a_quiet_day(self):
+        c = brief.render_brief(None, self.MORNING)
+        self.assertEqual(c["header"]["template"], "red")
+        self.assertIn("不代表今天没事", self.text(c))
+
+    def send(self, minutes=0, test=False, response="brief_sample"):
+        core = FakeCore(fixture(response) if response else CoreUnavailable("down"))
+        return cli.run_brief(core, self.lark, self.store, "oc_chat", self.MORNING + timedelta(minutes=minutes), test=test)
+
+    def test_once_per_day(self):
+        self.assertEqual(self.send()["brief"], "ok")
+        self.assertEqual(self.send(5)["brief"], "already_sent")
+        self.assertEqual(len(self.lark.calls), 1)
+
+    def test_unknown_is_retried_with_the_same_uuid(self):
+        self.lark.send_errors = [LarkUnknown("timeout")]
+        self.assertEqual(self.send()["brief"], "unknown")
+        self.assertEqual(self.send(10)["brief"], "ok")
+        self.assertEqual(self.lark.calls[0][3], self.lark.calls[1][3])
+
+    def test_late_catch_up_is_skipped_and_recorded(self):
+        self.assertEqual(self.send(minutes=5 * 60)["brief"], "outside_window")  # 13:00
+        self.assertEqual(self.lark.calls, [])
+        self.assertEqual(self.store.load()["briefs"]["2026-09-23"]["outcome"], "missed_window")
+
+    def test_test_send_is_marked_and_does_not_use_up_the_day(self):
+        self.assertEqual(self.send(minutes=-10 * 60, test=True)["brief"], "ok")  # 22:00 the evening before
+        self.assertIn("【测试】", self.text(self.lark.calls[0][2]))
+        self.assertEqual(self.send()["brief"], "ok")
+        self.assertEqual(len(self.lark.calls), 2)
+
+    def test_core_down_still_sends_an_honest_card(self):
+        summary = self.send(response=None)
+        self.assertEqual((summary["brief"], summary["core"]), ("ok", "unavailable"))
+        self.assertIn("生成失败", self.text(self.lark.calls[0][2]))
+
+    def test_dry_run_sends_nothing(self):
+        with redirect_stdout(io.StringIO()) as out:
+            code = cli.main(["--brief"], env={"ASSISTHUB_CORE_SOCKET": "x"},
+                            core=FakeCore(fixture("brief_sample")), lark=self.lark)
+        self.assertEqual(code, 0)
+        self.assertEqual(self.lark.calls, [])
+        self.assertIn("早安", out.getvalue())
 
 
 class LarkClientTest(unittest.TestCase):

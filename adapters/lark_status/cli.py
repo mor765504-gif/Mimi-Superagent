@@ -1,4 +1,4 @@
-"""`python -m adapters.lark_status`: one status-card refresh.
+"""`python -m adapters.lark_status`: one status-card refresh, or with --brief the daily brief.
 
 Default is a dry run: fetch the snapshot (or read --fixture), print the cards and the
 transitions that would be pushed, touch neither Lark nor the state file. Only --send
@@ -26,7 +26,7 @@ from datetime import datetime, timezone
 
 from assisthub_core.core_protocol import CoreClient, CoreError, CoreUnavailable
 
-from . import card, views
+from . import brief, card, views
 from .lark import LarkClient, LarkRejected, LarkUnknown
 from .state import StateStore, detect_transitions, is_older
 
@@ -132,6 +132,54 @@ def run_once(core, lark, store, chat_id, now=None):
         return summary
 
 
+MAX_BRIEF_RECORDS = 14
+
+
+def fetch_brief(core):
+    try:
+        return core.tool("get_brief")
+    except (CoreUnavailable, CoreError):
+        return None
+
+
+def run_brief(core, lark, store, chat_id, now=None, test=False):
+    """Send the day's brief once per local date. A delivery-unknown send is retried with
+    the same uuid (Lark delivers it at most once); a --test send never counts as the day's."""
+    now = now or datetime.now(timezone.utc)
+    date = now.astimezone(brief.LOCAL_TZ).date().isoformat()
+    with store.locked():
+        state = store.load()
+        briefs = state.setdefault("briefs", {})
+        record = briefs.get(date)
+        if not test:
+            if record and record["outcome"] == "ok":
+                return {"brief": "already_sent", "date": date}
+            if not brief.in_send_window(now):
+                if not record:
+                    briefs[date] = {"outcome": "missed_window", "at": now.isoformat(), "uuid": None}
+                    store.save(state)
+                return {"brief": "outside_window", "date": date}
+        uuid = (record or {}).get("uuid") if record and record["outcome"] == "unknown" else None
+        uuid = uuid or _uuid("brief-test" if test else "brief", chat_id, now.isoformat() if test else date)
+        response = fetch_brief(core)
+        card_ = brief.render_brief(response, now, test=test)
+        kind = "brief_test" if test else "brief"
+        try:
+            message_id, outcome, detail = lark.send_card(chat_id, card_, uuid), "ok", None
+        except LarkUnknown as exc:
+            message_id, outcome, detail = None, "unknown", str(exc)
+        except LarkRejected as exc:
+            message_id, outcome, detail = None, "rejected", str(exc)
+        _record(state, now, kind, outcome, message_id, detail, (response or {}).get("as_of"))
+        if not test:
+            briefs[date] = {"outcome": outcome, "at": now.isoformat(), "uuid": uuid, "message_id": message_id}
+            for old in sorted(briefs)[:-MAX_BRIEF_RECORDS]:
+                del briefs[old]
+        store.save(state)
+        return {"brief": outcome, "date": date, "test": test,
+                "core": "ok" if response and response.get("status") != "unavailable" else "unavailable"}
+
+
 def _dry_run(snapshot, now, notified=None):
     current_card, notification, transitions, _ = plan(snapshot, notified, now)
     return {"current_card": current_card, "notification_card": notification,
@@ -142,9 +190,22 @@ def main(argv=None, env=None, core=None, lark=None):
     env = os.environ if env is None else env
     parser = argparse.ArgumentParser(prog="python -m adapters.lark_status")
     parser.add_argument("--send", action="store_true", help="deliver to Lark and update the state file")
-    parser.add_argument("--fixture", help="render from a saved get_system_overview response (dry run only)")
+    parser.add_argument("--fixture", help="render from a saved tool response (dry run only)")
+    parser.add_argument("--brief", action="store_true", help="the daily brief instead of the status card")
+    parser.add_argument("--test", action="store_true", help="with --brief --send: a marked test brief, "
+                        "sent now and not counted as the day's brief")
     args = parser.parse_args(argv)
     now = datetime.now(timezone.utc)
+    if args.test and not (args.brief and args.send):
+        print("--test only applies to --brief --send", file=sys.stderr)
+        return 2
+
+    if args.brief and args.fixture:
+        with open(args.fixture, encoding="utf-8") as f:
+            response = json.load(f)
+        at = card._dt(response.get("as_of")) or now
+        print(json.dumps(brief.render_brief(response, at), ensure_ascii=False, indent=1))
+        return 0
 
     if args.fixture:
         if args.send:
@@ -163,6 +224,9 @@ def main(argv=None, env=None, core=None, lark=None):
         print("ASSISTHUB_CORE_SOCKET is not set", file=sys.stderr)
         return 2
     core = core or CoreClient(socket_path)
+    if args.brief and not args.send:
+        print(json.dumps(brief.render_brief(fetch_brief(core), now), ensure_ascii=False, indent=1))
+        return 0
     if not args.send:
         print(json.dumps(_dry_run(fetch_snapshot(core, now), now), ensure_ascii=False, indent=1))
         return 0
@@ -173,7 +237,11 @@ def main(argv=None, env=None, core=None, lark=None):
         print("missing settings: %s" % ", ".join(missing), file=sys.stderr)
         return 2
     lark = lark or LarkClient(env["FEISHU_APP_ID"], env["FEISHU_APP_SECRET"], env.get("FEISHU_DOMAIN") or "lark")
-    summary = run_once(core, lark, StateStore(env["ASSISTHUB_LARK_STATUS_STATE"]),
-                       env["ASSISTHUB_LARK_STATUS_CHAT_ID"], now)
+    store = StateStore(env["ASSISTHUB_LARK_STATUS_STATE"])
+    if args.brief:
+        summary = run_brief(core, lark, store, env["ASSISTHUB_LARK_STATUS_CHAT_ID"], now, test=args.test)
+        print(json.dumps(summary, ensure_ascii=False))
+        return 1 if summary.get("brief") == "rejected" else 0
+    summary = run_once(core, lark, store, env["ASSISTHUB_LARK_STATUS_CHAT_ID"], now)
     print(json.dumps(summary, ensure_ascii=False))
     return 1 if "rejected" in (summary.get("current"), summary.get("notification")) else 0

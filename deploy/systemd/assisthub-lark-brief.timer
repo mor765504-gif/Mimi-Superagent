@@ -1,0 +1,10 @@
+[Unit]
+Description=Send the AssistHub daily brief at 08:00 UTC+8
+
+[Timer]
+OnCalendar=*-*-* 08:00:00 Asia/Shanghai
+Persistent=true
+AccuracySec=30s
+
+[Install]
+WantedBy=timers.target
