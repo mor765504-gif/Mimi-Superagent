@@ -160,6 +160,17 @@ class ProjectionTest(unittest.TestCase):
                           for r in rows}, {2})
         self.assertEqual(self.sync_timetable()["created"], 0)  # idempotent
 
+    def test_a_cancelled_class_stays_gone_unless_rebuilt(self):
+        self.weekly_history(["2026-08-26", "2026-09-02", "2026-09-09", "2026-09-16"])
+        self.sync_timetable()
+        ids = [r[0] for r in self.store.conn.execute("SELECT event_id FROM events")]
+        for event_id in ids:
+            self.store.command("cancel_event", {"event_id": event_id}, NOW)
+        self.assertEqual(self.sync_timetable()["created"], 0)  # the user dropped them
+        self.assertEqual(self.sync_timetable(rebuild=True)["created"], len(ids))
+        self.assertEqual(self.store.conn.execute(
+            "SELECT COUNT(*) FROM events WHERE status = 'confirmed'").fetchone()[0], len(ids))
+
     def test_a_scattered_history_is_not_turned_into_a_timetable(self):
         self.weekly_history(["2026-08-25", "2026-09-02", "2026-09-10", "2026-09-17"])  # Tue/Wed/Thu/Thu
         summary = self.sync_timetable()
