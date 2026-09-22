@@ -1,29 +1,27 @@
 [Unit]
-Description=AssistHub Lean Core socket server (single-writer SQLite; ping/ingest/record_usage)
+Description=AssistHub Lean Core (single SQLite writer)
 After=network.target
 
 [Service]
-Type=simple
-User=assisthub
-Group=assisthub
-EnvironmentFile=/etc/runcaihub/secrets/assisthub-core.env
-WorkingDirectory=/opt/assisthub/core/current/core
-ExecStart=/opt/assisthub/core/venv/bin/python -m assisthub_core.server
+User=assisthub-core
+Group=assisthub-core
+EnvironmentFile=/etc/assisthub-core/core.env
+Environment=PYTHONPATH=/opt/assisthub-lean/current/core:/opt/assisthub-lean/current PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
+WorkingDirectory=/opt/assisthub-lean/current
+ExecStart=/usr/bin/python3 -m assisthub_core.server
+RuntimeDirectory=assisthub-core
+RuntimeDirectoryMode=0750
+StateDirectory=assisthub-core
+StateDirectoryMode=0750
+UMask=0007
 Restart=on-failure
-RestartSec=2
-TimeoutStopSec=15
-KillSignal=SIGTERM
-MemoryMax=256M
+RestartSec=3
 NoNewPrivileges=true
 ProtectSystem=strict
 ProtectHome=true
 PrivateTmp=true
-PrivateDevices=true
-ProtectKernelTunables=true
-ProtectControlGroups=true
-RestrictSUIDSGID=true
-# Writable paths come from ASSISTHUB_DB_PATH / ASSISTHUB_BLOB_DIR / ASSISTHUB_CORE_SOCKET
-# in the EnvironmentFile above; add a matching ReadWritePaths= once those are fixed.
+ReadWritePaths=/var/lib/assisthub-core
+MemoryMax=256M
 
 [Install]
 WantedBy=multi-user.target
