@@ -37,9 +37,9 @@ class ActionsTest(unittest.TestCase):
         return self.cmd("record_event", title="和导师碰头", kind="SEMI_FIXED",
                         starts_at=at(24, "14:00"), ends_at=at(24, "15:00"))["event"]
 
-    def move_payload(self, event, hhmm="16:00"):
+    def move_payload(self, event, hhmm="16:00", ends="17:00"):
         return {"event_id": event["event_id"], "new_starts_at": at(24, hhmm),
-                "new_ends_at": at(24, "17:00"), "reason": "和课冲突"}
+                "new_ends_at": at(24, ends), "reason": "和课冲突"}
 
     def test_move_needs_approval_of_that_exact_payload(self):
         event = self.semi_fixed_event()
@@ -72,6 +72,15 @@ class ActionsTest(unittest.TestCase):
         self.assertNotEqual(second["id"], first["id"])
         self.assertEqual(second["state"], "staged")
         self.assertEqual(self.cmd("execute_approved_action", id=second["id"])["reason"], "not_approved")
+
+    def test_a_proposal_with_impossible_times_is_refused_not_crashed(self):
+        event = self.semi_fixed_event()
+        action = self.cmd("stage_action", action_type="move_event", target="calendar",
+                          payload=self.move_payload(event, "17:00", "17:00"))["action"]
+        self.cmd("approve_action", id=action["id"])
+        refused = self.cmd("execute_approved_action", id=action["id"])
+        self.assertEqual((refused["applied"], refused["reason"]), (False, "invalid_new_times"))
+        self.assertEqual(refused["action"]["state"], "failed")
 
     def test_fixed_commitments_are_never_moved(self):
         fixed = self.cmd("record_event", title="上课", kind="FIXED",
@@ -117,6 +126,22 @@ class ActionsTest(unittest.TestCase):
         later = actions.get_actions(self.store.conn, NOW + actions.DEFAULT_TTL + timedelta(hours=1))
         self.assertEqual(later["waiting_for_you"], [])
         self.assertEqual(len(later["other"]), 2)
+
+
+    def test_cancel_withdraws_before_it_runs_but_not_after(self):
+        event = self.semi_fixed_event()
+        action = self.cmd("stage_action", action_type="move_event", target="calendar",
+                          payload=self.move_payload(event))["action"]
+        cancelled = self.cmd("cancel_action", id=action["id"], reason="想想再说")
+        self.assertEqual((cancelled["applied"], cancelled["action"]["state"]), (True, "expired"))
+        self.assertEqual(self.cmd("approve_action", id=action["id"])["reason"], "not_staged")
+        self.assertEqual(actions.get_actions(self.store.conn, NOW)["waiting_for_you"], [])
+
+        second = self.cmd("stage_action", action_type="move_event", target="calendar",
+                          payload=self.move_payload(event, "17:00", "18:00"))["action"]
+        self.cmd("approve_action", id=second["id"])
+        self.cmd("execute_approved_action", id=second["id"])
+        self.assertEqual(self.cmd("cancel_action", id=second["id"])["reason"], "already_done")
 
 
 class MigrationTest(unittest.TestCase):

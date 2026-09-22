@@ -143,6 +143,7 @@ NAMED_TOOLS = {
     "complete_task": "P0", "snooze": "P0", "correct_fact": "P0",
     # controlled external actions (level comes from the staged action itself)
     "stage_action": "P0", "approve_action": "P2", "execute_approved_action": "P2",
+    "cancel_action": "P0",
 }
 
 

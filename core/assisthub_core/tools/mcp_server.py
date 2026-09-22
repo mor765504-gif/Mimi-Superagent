@@ -138,6 +138,11 @@ TOOL_SPECS = [
      "execution_not_implemented: say the draft is ready and not sent, never that it was sent.",
      "inputSchema": {"type": "object", "properties": {"id": {"type": "string"}},
                      "required": ["id"], "additionalProperties": False}},
+    {"name": "cancel_action", "description": "Withdraw a staged or approved action before it runs. It cannot "
+     "undo one that already executed.",
+     "inputSchema": {"type": "object", "properties": {
+         "id": {"type": "string"}, "reason": {"type": ["string", "null"]}},
+         "required": ["id"], "additionalProperties": False}},
     {"name": "get_source_health", "description": "Per-source green/yellow/grey/red health from the ops probe.",
      "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False}},
     {"name": "get_system_overview", "description": "Aggregate source health, tool availability, and pending counts.",

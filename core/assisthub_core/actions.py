@@ -102,6 +102,9 @@ def _execute_move_event(conn, action, now):
     if row is None:
         return False, {"reason": "event_not_found"}
     event = dict(zip(EVENT_FIELDS, row))
+    new_start, new_end = payload.get("new_starts_at"), payload.get("new_ends_at")
+    if not new_start or not new_end or new_end <= new_start:
+        return False, {"reason": "invalid_new_times"}
     if event["kind"] == "FIXED":
         return False, {"reason": "fixed_events_are_not_moved"}
     if event["status"] == "cancelled":
@@ -142,8 +145,22 @@ def execute_approved_action(conn, args, now):
     return {"applied": ok, "reason": None if ok else receipt.get("reason"), "action": _row(conn, action["id"])}
 
 
+def cancel_action(conn, args, now):
+    """Withdraw a proposal or an approval before it runs. A finished action stays as it
+    is: cancelling cannot undo something that already happened."""
+    action = _row(conn, str(args.get("id") or ""))
+    if action is None:
+        return {"applied": False, "reason": "not_found", "action": None}
+    if action["state"] in ("done", "failed", "expired"):
+        return {"applied": False, "reason": "already_%s" % action["state"], "action": action}
+    receipt = {"reason": args.get("reason") or "cancelled by user", "cancelled_at": _utc(now)}
+    conn.execute("UPDATE action_requests SET state = 'expired', receipt_json = ?, updated_at = ? WHERE id = ?",
+                 (json.dumps(receipt, ensure_ascii=False, sort_keys=True), _utc(now), action["id"]))
+    return {"applied": True, "reason": None, "action": _row(conn, action["id"])}
+
+
 COMMANDS = {"stage_action": stage_action, "approve_action": approve_action,
-            "execute_approved_action": execute_approved_action}
+            "execute_approved_action": execute_approved_action, "cancel_action": cancel_action}
 
 
 def get_actions(conn, now, include_closed=False):
