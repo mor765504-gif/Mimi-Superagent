@@ -1,6 +1,6 @@
 """Core socket server: listens on ASSISTHUB_CORE_SOCKET, speaks the frozen
-core_protocol.py wire protocol (ping/ingest/record_usage), and serializes
-every write through a single assisthub_core.store.Store.
+core_protocol.py wire protocol (ping/ingest/record_usage/report_health/tool),
+and serializes every write through a single assisthub_core.store.Store.
 
 `serve(db_path, blob_dir, socket_path)` is the blocking entry point used by
 `python -m assisthub_core.server` (reads ASSISTHUB_DB_PATH, ASSISTHUB_BLOB_DIR,
@@ -22,6 +22,7 @@ import threading
 from . import contracts
 from . import core_protocol
 from . import store
+from .tools import registry
 
 __all__ = ["CoreServer", "SocketInUseError", "serve", "main"]
 
@@ -147,7 +148,40 @@ class _RequestHandler(socketserver.StreamRequestHandler):
             return st.ingest(args["envelope"])
         if op == "record_usage":
             return {"inserted": st.record_usage(args["usage"])}
+        if op == "report_health":
+            observations = args.get("observations")
+            if not isinstance(observations, list) or not all(
+                isinstance(o, dict) for o in observations
+            ):
+                raise contracts.ContractError(
+                    "report_health needs args.observations as a list of objects")
+            return {"updated": st.report_health(observations)}
+        if op == "tool":
+            return self._call_tool(st, args)
         raise AssertionError("unreachable: op %r not in OPS" % (op,))  # pragma: no cover
+
+    def _call_tool(self, st, args):
+        name = args.get("name")
+        if not isinstance(name, str) or name not in contracts.NAMED_TOOLS:
+            raise contracts.ContractError("tool needs args.name in contracts.NAMED_TOOLS")
+        tool_args = args.get("args", {})
+        if not isinstance(tool_args, dict):
+            raise contracts.ContractError("tool needs args.args as an object")
+
+        # Read-only: tools never take the writer lock.
+        ctx = registry.ToolContext(
+            reader=lambda: store.open_reader(st.db_path),
+            env={k: os.environ[k] for k in contracts.CONFIG_KEYS if k in os.environ},
+        )
+        try:
+            result = registry.call_tool(name, tool_args, ctx)
+            contracts.validate_tool_response(result)
+        except Exception as exc:  # noqa: BLE001 - a broken tool must read as unavailable
+            result = contracts.make_tool_response(
+                name, "unavailable", ctx.now().isoformat(),
+                error="tool_error: %s" % exc.__class__.__name__,
+            )
+        return result
 
     def _respond(self, resp):
         try:
