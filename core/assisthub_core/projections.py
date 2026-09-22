@@ -29,6 +29,12 @@ HORIZON = timedelta(days=120)
 # usual tutorial length here; every projected class says the duration was assumed.
 ASSUMED_CLASS_MINUTES = 120
 CLASS_WINDOW = timedelta(days=14)
+# A weekly pattern is only believed when it shows up repeatedly and dominates that
+# class's history; the projected classes say they were inferred.
+TIMETABLE_PREFIX = "timetable:"
+PATTERN_MIN_WEEKS = 3
+PATTERN_MAJORITY = 0.6
+TIMETABLE_WEEKS_AHEAD = 2
 
 
 def _utc(dt):
@@ -155,4 +161,67 @@ def sync_source_events(conn, args, now):
     return {"applied": True, "reason": None, "created": created, "unchanged": skipped}
 
 
-COMMANDS = {"sync_source_tasks": sync_source_tasks, "sync_source_events": sync_source_events}
+def weekly_patterns(codes, min_weeks=PATTERN_MIN_WEEKS, majority=PATTERN_MAJORITY):
+    """(course, activity, group) -> (weekday, time, seen, total) for classes that really
+    do repeat. A class whose history is scattered across weekdays yields nothing rather
+    than a guess."""
+    seen = {}
+    for source_event_id, payload in codes:
+        start = _parse_class_start(payload.get("class_date"), payload.get("class_time"))
+        if start is None or payload.get("status") != "verified":
+            continue
+        parts = str(source_event_id).split(":")
+        key = tuple(parts[1:2] + parts[3:5])  # course, activity, group
+        seen.setdefault(key, []).append(start)
+    patterns = {}
+    for key, starts in seen.items():
+        slots = {}
+        for start in starts:
+            slots.setdefault((start.weekday(), start.time()), set()).add(start.date())
+        (weekday, when), days = max(slots.items(), key=lambda item: len(item[1]))
+        total = len({s.date() for s in starts})
+        if len(days) >= min_weeks and len(days) >= majority * total:
+            patterns[key] = (weekday, when, len(days), total)
+    return patterns
+
+
+def sync_timetable(conn, args, now):
+    """Project the next weeks of classes from the weekly pattern in past attendance codes.
+
+    These are inferences, not facts from a timetable: they are recorded as SEMI_FIXED (so
+    they can be moved or dropped without ceremony) and every one says what it was inferred
+    from. A week that already has a real code-based class is left alone.
+    """
+    weeks = int(args.get("weeks_ahead") or TIMETABLE_WEEKS_AHEAD)
+    patterns = weekly_patterns(_latest_attendance_codes(conn))
+    created = skipped = 0
+    local_now = now.astimezone(_tasks.LOCAL_TZ)
+    for (course, activity, group), (weekday, when, hits, total) in sorted(patterns.items()):
+        for offset in range(weeks * 7):
+            day = (local_now + timedelta(days=offset)).date()
+            if day.weekday() != weekday:
+                continue
+            start = datetime.combine(day, when, _tasks.LOCAL_TZ)
+            if start <= local_now:
+                continue
+            request_key = "%s%s:%s:%s:%s" % (TIMETABLE_PREFIX, course, activity, group, day.isoformat())
+            clash = conn.execute(
+                "SELECT 1 FROM events WHERE status != 'cancelled' AND request_key LIKE ? AND starts_at = ?",
+                ("%" + course + "%", start.astimezone(timezone.utc).isoformat())).fetchone()
+            if clash or conn.execute("SELECT 1 FROM events WHERE request_key = ?", (request_key,)).fetchone():
+                skipped += 1
+                continue
+            _events.record_event(conn, {
+                "title": "%s %s" % (course, activity), "kind": "SEMI_FIXED", "source": "timetable",
+                "starts_at": start.isoformat(),
+                "ends_at": (start + timedelta(minutes=ASSUMED_CLASS_MINUTES)).isoformat(),
+                "notes": "按过去 %d/%d 周的规律推断（每周%s %s）；时长按 %d 分钟估"
+                         % (hits, total, "一二三四五六日"[weekday], when.strftime("%H:%M"), ASSUMED_CLASS_MINUTES),
+                "request_key": request_key}, now)
+            created += 1
+    return {"applied": True, "reason": None, "created": created, "unchanged": skipped,
+            "patterns": len(patterns)}
+
+
+COMMANDS = {"sync_source_tasks": sync_source_tasks, "sync_source_events": sync_source_events,
+            "sync_timetable": sync_timetable}
