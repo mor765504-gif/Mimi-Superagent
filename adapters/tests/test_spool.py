@@ -137,3 +137,19 @@ class SpoolTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class SpoolFileModeTest(unittest.TestCase):
+    def test_spool_files_are_group_readable_for_the_drain(self):
+        import stat, tempfile
+        from adapters.spool.spool import FileSpool
+        from assisthub_core.contracts import make_envelope
+        old = os.umask(0o022)
+        try:
+            with tempfile.TemporaryDirectory() as root:
+                sp = FileSpool(root, "manual")
+                sp.append(make_envelope("manual", "m1", "note", {"t": 1}, "2026-09-22T08:00:00+00:00"))
+                f = next(p for p in sp.dir.iterdir() if p.is_file())
+                self.assertEqual(stat.S_IMODE(f.stat().st_mode), 0o640)
+        finally:
+            os.umask(old)

@@ -109,7 +109,7 @@ class FileSpool:
         name = self._next_name()
         tmp_path = self.dir / (name + _TMP_SUFFIX)
         final_path = self.dir / (name + _ENVELOPE_SUFFIX)
-        fd = os.open(str(tmp_path), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        fd = os.open(str(tmp_path), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o640)  # group-readable: the drain runs as another user in the spool group
         try:
             with os.fdopen(fd, "wb") as f:
                 f.write(data)
