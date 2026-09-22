@@ -1,0 +1,10 @@
+[Unit]
+Description=Run the AssistHub hermes usage bridge every 10 minutes
+
+[Timer]
+OnBootSec=180
+OnUnitActiveSec=600
+AccuracySec=30s
+
+[Install]
+WantedBy=timers.target

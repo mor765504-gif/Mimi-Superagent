@@ -1,0 +1,21 @@
+[Unit]
+Description=AssistHub usage bridge: Hermes session usage -> Core ledger
+After=assisthub-core.service
+
+[Service]
+Type=oneshot
+User=hermes
+SupplementaryGroups=assisthub-core
+EnvironmentFile=/etc/assisthub-core/core.env
+Environment=PYTHONPATH=/opt/assisthub-lean/current/core:/opt/assisthub-lean/current PYTHONDONTWRITEBYTECODE=1
+WorkingDirectory=/opt/assisthub-lean/current
+StateDirectory=assisthub-usage-hermes
+StateDirectoryMode=0700
+ExecStart=/usr/bin/python3 -m adapters.usage_bridge --source hermes --write --state /var/lib/assisthub-usage-hermes/counters.json
+NoNewPrivileges=true
+ProtectSystem=strict
+# state.db is opened read-only, but SQLite still needs its -shm file in WAL mode;
+# the process runs as the owner of this directory, so this grants nothing new.
+ReadWritePaths=/home/hermes/.hermes
+PrivateTmp=true
+MemoryMax=128M
