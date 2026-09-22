@@ -45,7 +45,12 @@ their spool integration is future work for whoever owns that repo.
   ASSISTHUB_CORE_SOCKET).ingest`, jittered/capped backoff on Core failure (reset on a
   clean cycle), one flock'd drainer per root, atomic `<root>/drain_status.json` for
   the future `get_source_health`. `--once` for cron (exit 2 = Core problem); SIGTERM/
-  SIGINT drain cleanly. Template unit: `deploy/systemd/assisthub-drain.service`.
+  SIGINT drain cleanly. Template unit: `deploy/systemd/assisthub-drain.service`. Each
+  reachable cycle also `report_health`s per-source + `drain` totals (rule in
+  `daemon.py`'s docstring; failures there are logged, never block draining).
+- `ops_bridge/` — `python -m adapters.ops_bridge --once` maps legacy Postgres
+  `ops_health` rows to `report_health` observations (`--dsn-env`, DSN never logged).
+  Template units: `deploy/systemd/assisthub-ops-bridge.{service,timer}`.
 
 ## Running the tests
 ```

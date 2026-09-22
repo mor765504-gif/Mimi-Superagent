@@ -43,6 +43,28 @@ reads this file directly, per the round-2 brief):
       }
     }
 
+Health reporting -- after every cycle in which ``ping`` succeeded (so Core is
+known reachable), the daemon calls ``client.report_health(observations)``
+with one observation per source drained this cycle (``build_health_observations``,
+using the same ``per_source`` dict just written to ``drain_status.json``) plus
+one infra observation for the ``"drain"`` component itself (``source`` None,
+always healthy, summary = totals across sources). Per-source health is a pure
+function of that source's status dict (``compute_source_health``, order
+matters, first match wins):
+
+    dead_letter > 0                 -> ("degraded", "dead_letter")
+    oldest_age_s > 600              -> ("degraded", "backlog")
+    last_error and queued > 0       -> ("degraded", "drain_error")
+    otherwise                       -> ("healthy", "ok")
+
+If ``report_health`` itself raises (``CoreUnavailable``/``CoreError``/
+anything else), that is logged to stderr and swallowed -- draining already
+happened and ``drain_status.json`` is already written; a health-reporting
+hiccup must never be treated as a drain failure. When Core is unreachable
+this cycle, nothing is reported at all (there is nothing to phone home to);
+that absence is visible downstream because the last report goes stale, not
+because this module raises.
+
 Retry/backoff: one attempt counter for the whole daemon (not per source).
 Any cycle that stops early increments it and sleeps
 ``backoff.compute_backoff(attempt, cap=backoff_cap)`` (full jitter, 1s ->
@@ -220,6 +242,63 @@ def _interruptible_sleep(seconds, stop_event, step=_SLEEP_STEP):
         time.sleep(min(step, remaining))
 
 
+def compute_source_health(status):
+    """Pure per-source health rule; see module docstring. ``status`` is a
+    ``FileSpool.status()``-shaped dict (or the equivalent ``per_source[name]``
+    entry). Returns ``(health, reason_code)``."""
+    if status.get("dead_letter", 0) > 0:
+        return "degraded", "dead_letter"
+    oldest_age_s = status.get("oldest_age_s")
+    if oldest_age_s is not None and oldest_age_s > 600:
+        return "degraded", "backlog"
+    if status.get("last_error") and status.get("queued", 0) > 0:
+        return "degraded", "drain_error"
+    return "healthy", "ok"
+
+
+def build_health_observations(per_source, observed_at):
+    """One ``contracts`` health observation per source in ``per_source`` plus
+    a summary ``"drain"`` infra observation (source None, always healthy).
+    ``per_source`` is the dict ``run_cycle`` returns/``write_status`` writes."""
+    observations = []
+    total_queued = 0
+    total_dead_letter = 0
+    for source in sorted(per_source):
+        st = per_source[source]
+        health, reason_code = compute_source_health(st)
+        total_queued += st.get("queued", 0)
+        total_dead_letter += st.get("dead_letter", 0)
+        observations.append({
+            "component_id": "spool:%s" % source,
+            "source": source,
+            "health": health,
+            "reason_code": reason_code,
+            "summary": "queued=%s dead_letter=%s oldest_age_s=%s last_error=%s" % (
+                st.get("queued"), st.get("dead_letter"), st.get("oldest_age_s"), st.get("last_error")),
+            "observed_at": observed_at,
+        })
+    observations.append({
+        "component_id": "drain",
+        "source": None,
+        "health": "healthy",
+        "reason_code": "ok",
+        "summary": "sources=%d queued=%d dead_letter=%d" % (
+            len(per_source), total_queued, total_dead_letter),
+        "observed_at": observed_at,
+    })
+    return [contracts.validate_health_observation(o) for o in observations]
+
+
+def report_health(client, per_source, observed_at):
+    """Best-effort: build observations and report them; log and swallow any
+    failure so a health-reporting problem never breaks draining."""
+    try:
+        observations = build_health_observations(per_source, observed_at)
+        client.report_health(observations)
+    except Exception as exc:  # noqa: BLE001 - deliberately broad, see module docstring
+        print("drain: report_health failed (%s); continuing" % exc, file=sys.stderr)
+
+
 def run_daemon(spool_root, core_socket, poll_interval=DEFAULT_POLL_INTERVAL,
                batch_limit=DEFAULT_BATCH_LIMIT, backoff_base=DEFAULT_BACKOFF_BASE,
                backoff_cap=DEFAULT_BACKOFF_CAP, once=False, stop_event=None, rng=None,
@@ -238,7 +317,9 @@ def run_daemon(spool_root, core_socket, poll_interval=DEFAULT_POLL_INTERVAL,
         sources = discover_sources(spool_root)
         core_reachable, stopped, per_source = run_cycle(spool_root, client, sources, batch_limit,
                                                           stop_event=stop_event)
-        write_status(spool_root, core_reachable, per_source)
+        status_payload = write_status(spool_root, core_reachable, per_source)
+        if core_reachable:
+            report_health(client, per_source, status_payload["last_cycle_at"])
         exit_code = 2 if stopped else 0
 
         if once:
