@@ -113,18 +113,25 @@ def system_section(response):
             "moodle_color": ((data.get("sources") or {}).get("moodle") or {}).get("color")}
 
 
-def cost_section(response):
+def cost_section(response, ledger_ever_used=True):
+    """``ledger_ever_used`` False means Core's usage ledger has never recorded a call:
+    an empty day then says nothing about real spend, so the section is unknown, not empty."""
     if response is None or response["status"] == "unavailable":
         return _section_from_error((response or {}).get("error"))
     data = response.get("data") or {}
-    return {"status": response["status"], "since": data.get("since"), "until": data.get("until"),
+    status, gaps = response["status"], []
+    if status == "empty" and not ledger_ever_used:
+        status = "unknown"
+        gaps.append("usage ledger has never recorded a call: model spend is not reported to Core yet")
+    return {"status": status, "gaps": gaps, "ledger_ever_used": ledger_ever_used,
+            "since": data.get("since"), "until": data.get("until"),
             "call_count": data.get("call_count", 0),
             "cost_usd": round((data.get("known_cost_usd") or 0) + (data.get("estimated_cost_usd") or 0), 6),
             "estimated_part_usd": data.get("estimated_cost_usd") or 0,
             "unknown_cost_calls": data.get("unknown_cost_calls", 0)}
 
 
-def get_brief(now, moodle_rows, attendance_response, overview_response, cost_response):
+def get_brief(now, moodle_rows, attendance_response, overview_response, cost_response, ledger_ever_used=True):
     today = now.astimezone(LOCAL_TZ).date()
     system = system_section(overview_response)
     sections = {
@@ -132,7 +139,7 @@ def get_brief(now, moodle_rows, attendance_response, overview_response, cost_res
         "attendance": attendance_section(attendance_response, today),
         "deadlines": deadlines_section(moodle_rows, now, system.get("moodle_color")),
         "system": system,
-        "ai_cost": cost_section(cost_response),
+        "ai_cost": cost_section(cost_response, ledger_ever_used),
     }
     gaps = ["schedule: calendar not integrated yet"]
     for name, section in sections.items():
