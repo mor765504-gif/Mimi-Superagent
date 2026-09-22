@@ -135,10 +135,22 @@ class ProjectionTest(unittest.TestCase):
                  json.dumps({"class_date": day, "class_time": hhmm, "attendance_code": "X", "status": status})))
         self.store.conn.commit()
 
+    MINE = [{"course_code": "MGW3681", "my_class": {"activity_type": "Tutorial", "tutorial_group": "3"}}]
+
+    def sync_timetable(self, **args):
+        return self.store.command("sync_timetable", dict({"my_classes": self.MINE}, **args), NOW)
+
+    def test_other_peoples_groups_are_not_projected(self):
+        self.weekly_history(["2026-08-26", "2026-09-02", "2026-09-09", "2026-09-16"])            # mine
+        self.weekly_history(["2026-08-26", "2026-09-02", "2026-09-09", "2026-09-16"], group="7")  # not mine
+        summary = self.sync_timetable()
+        self.assertEqual(summary["patterns"], 1)
+        self.assertEqual(self.store.command("sync_timetable", {}, NOW)["reason"], "my_classes_unknown")
+
     def test_a_repeating_class_becomes_the_coming_weeks(self):
         # four Wednesdays 10:00 in a row (2026-09-23 is a Wednesday)
         self.weekly_history(["2026-08-26", "2026-09-02", "2026-09-09", "2026-09-16"])
-        summary = self.store.command("sync_timetable", {}, NOW)
+        summary = self.sync_timetable()
         self.assertEqual((summary["patterns"], summary["created"]), (1, 2))  # two weeks ahead
         rows = self.store.conn.execute("SELECT title, kind, starts_at, notes FROM events ORDER BY starts_at").fetchall()
         self.assertEqual([r[0] for r in rows], ["MGW3681 Tutorial"] * 2)
@@ -146,21 +158,21 @@ class ProjectionTest(unittest.TestCase):
         self.assertIn("推断", rows[0][3])
         self.assertEqual({datetime.fromisoformat(r[2]).astimezone(projections._tasks.LOCAL_TZ).weekday()
                           for r in rows}, {2})
-        self.assertEqual(self.store.command("sync_timetable", {}, NOW)["created"], 0)  # idempotent
+        self.assertEqual(self.sync_timetable()["created"], 0)  # idempotent
 
     def test_a_scattered_history_is_not_turned_into_a_timetable(self):
         self.weekly_history(["2026-08-25", "2026-09-02", "2026-09-10", "2026-09-17"])  # Tue/Wed/Thu/Thu
-        summary = self.store.command("sync_timetable", {}, NOW)
+        summary = self.sync_timetable()
         self.assertEqual((summary["patterns"], summary["created"]), (0, 0))
         self.weekly_history(["2026-08-26", "2026-09-02"], course="BBB2222")  # only twice: not enough
-        self.assertEqual(self.store.command("sync_timetable", {}, NOW)["patterns"], 0)
+        self.assertEqual(self.sync_timetable()["patterns"], 0)
 
     def test_a_real_code_for_that_slot_wins(self):
         self.weekly_history(["2026-08-26", "2026-09-02", "2026-09-09", "2026-09-16"])
         self.code(days=7, hhmm="10:00AM")  # the real code for next week arrived
         self.store.command("sync_source_events", {}, NOW)
         before = self.store.conn.execute("SELECT COUNT(*) FROM events").fetchone()[0]
-        self.store.command("sync_timetable", {}, NOW)
+        self.sync_timetable()
         kinds = dict(self.store.conn.execute("SELECT kind, COUNT(*) FROM events GROUP BY kind").fetchall())
         self.assertEqual(kinds.get("FIXED"), 1)          # the real class stayed
         self.assertEqual(kinds.get("SEMI_FIXED"), 1)     # only the other week was inferred

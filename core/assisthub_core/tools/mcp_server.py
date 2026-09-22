@@ -162,11 +162,14 @@ TOOL_SPECS = [
      "into FIXED class commitments so the schedule shows them. The class length is not in the data: two hours "
      "is assumed and every projected class says so.",
      "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False}},
-    {"name": "sync_timetable", "description": "Project the coming weeks of classes from the weekly pattern in "
-     "past attendance codes. These are inferences: they are recorded as SEMI_FIXED and each says what it was "
-     "inferred from. Say they are inferred when you mention them.",
-     "inputSchema": {"type": "object", "properties": {"weeks_ahead": {"type": ["integer", "null"]}},
-                     "additionalProperties": False}},
+    {"name": "sync_timetable", "description": "Project the coming weeks of the user's own classes from the "
+     "weekly pattern in past attendance codes. my_classes comes from get_attendance (course_code plus "
+     "my_class); without it nothing is projected, because the codes cover every group. These are inferences: "
+     "they are SEMI_FIXED and each says what it was inferred from, so say so when you mention them.",
+     "inputSchema": {"type": "object", "properties": {
+         "weeks_ahead": {"type": ["integer", "null"]},
+         "my_classes": {"type": ["array", "null"], "items": {"type": "object"}}},
+         "additionalProperties": False}},
     {"name": "get_source_health", "description": "Per-source green/yellow/grey/red health from the ops probe.",
      "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False}},
     {"name": "get_system_overview", "description": "Aggregate source health, tool availability, and pending counts.",
