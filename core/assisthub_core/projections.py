@@ -209,6 +209,7 @@ def sync_timetable(conn, args, now):
     which ones are the user's would fill the calendar with other people's classes.
     """
     weeks = int(args.get("weeks_ahead") or TIMETABLE_WEEKS_AHEAD)
+    rebuild = bool(args.get("rebuild"))
     mine = _mine(args.get("my_classes"))
     if not mine:
         return {"applied": False, "reason": "my_classes_unknown", "created": 0, "unchanged": 0, "patterns": 0}
@@ -228,9 +229,15 @@ def sync_timetable(conn, args, now):
             clash = conn.execute(
                 "SELECT 1 FROM events WHERE status != 'cancelled' AND request_key LIKE ? AND starts_at = ?",
                 ("%" + course + "%", start.astimezone(timezone.utc).isoformat())).fetchone()
-            if clash or conn.execute("SELECT 1 FROM events WHERE request_key = ?", (request_key,)).fetchone():
+            # a cancelled projection stays cancelled: the user dropped that class on
+            # purpose. `rebuild` is the explicit way to undo a bad projection run.
+            seen = conn.execute(
+                "SELECT status FROM events WHERE request_key = ?", (request_key,)).fetchone()
+            if clash or (seen and not (rebuild and seen[0] == "cancelled")):
                 skipped += 1
                 continue
+            if seen:
+                conn.execute("DELETE FROM events WHERE request_key = ?", (request_key,))
             _events.record_event(conn, {
                 "title": "%s %s" % (course, activity), "kind": "SEMI_FIXED", "source": "timetable",
                 "starts_at": start.isoformat(),

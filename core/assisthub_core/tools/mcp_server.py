@@ -168,7 +168,8 @@ TOOL_SPECS = [
      "they are SEMI_FIXED and each says what it was inferred from, so say so when you mention them.",
      "inputSchema": {"type": "object", "properties": {
          "weeks_ahead": {"type": ["integer", "null"]},
-         "my_classes": {"type": ["array", "null"], "items": {"type": "object"}}},
+         "my_classes": {"type": ["array", "null"], "items": {"type": "object"}},
+         "rebuild": {"type": ["boolean", "null"]}},
          "additionalProperties": False}},
     {"name": "get_source_health", "description": "Per-source green/yellow/grey/red health from the ops probe.",
      "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False}},
