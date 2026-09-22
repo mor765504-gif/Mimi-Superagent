@@ -7,6 +7,7 @@ contract: empty only when the data is known and there is nothing to report.
 
 Sections:
   schedule     calendar is not integrated yet: always unavailable, stated plainly
+  tasks        open secretary tasks: overdue and due today listed, the rest counted
   attendance   this week's courses from get_attendance; today's = class_date today
   deadlines    Moodle assignments not submitted: overdue (last 7 days), due in 7 days
   system       parent colour and the yellow/red items from get_system_overview
@@ -131,11 +132,24 @@ def cost_section(response, ledger_ever_used=True):
             "unknown_cost_calls": data.get("unknown_cost_calls", 0)}
 
 
-def get_brief(now, moodle_rows, attendance_response, overview_response, cost_response, ledger_ever_used=True):
+def tasks_section(groups):
+    """Open tasks from tasks.open_tasks: overdue and today listed, the rest counted."""
+    if groups is None:
+        return _section_from_error("tasks unreadable")
+    brief_fields = ("task_id", "title", "due_at", "due_kind")
+    listed = {k: [{f: t.get(f) for f in brief_fields} for t in groups.get(k) or []] for k in ("overdue", "today")}
+    status = "ok" if (listed["overdue"] or listed["today"]) else "empty"
+    return {"status": status, **listed, "upcoming_count": len(groups.get("upcoming") or []),
+            "undated_count": len(groups.get("undated") or []), "snoozed_count": len(groups.get("snoozed") or [])}
+
+
+def get_brief(now, moodle_rows, attendance_response, overview_response, cost_response, ledger_ever_used=True,
+              task_groups=None):
     today = now.astimezone(LOCAL_TZ).date()
     system = system_section(overview_response)
     sections = {
         "schedule": {"status": "unavailable", "error": "calendar_not_integrated", "items": []},
+        "tasks": tasks_section(task_groups),
         "attendance": attendance_section(attendance_response, today),
         "deadlines": deadlines_section(moodle_rows, now, system.get("moodle_color")),
         "system": system,
@@ -150,6 +164,7 @@ def get_brief(now, moodle_rows, attendance_response, overview_response, cost_res
         gaps += ["%s: %s" % (name, g) for g in section.get("gaps") or []]
     data = {"date": today.isoformat(), "weekday": WEEKDAYS[today.weekday()], "timezone": "+08:00",
             **sections}
-    pending = len(sections["deadlines"].get("overdue") or []) + len(sections["deadlines"].get("due_soon") or [])
+    pending = (len(sections["deadlines"].get("overdue") or []) + len(sections["deadlines"].get("due_soon") or [])
+               + len(sections["tasks"].get("overdue") or []) + len(sections["tasks"].get("today") or []))
     return make_tool_response("get_brief", "unknown" if gaps else "ok", now.isoformat(), data=data,
                               coverage_gaps=gaps, pending_count=pending)

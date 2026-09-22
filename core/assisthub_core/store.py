@@ -14,6 +14,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from . import contracts as c
+from . import tasks as _tasks
 from .usage import ledger as _ledger
 
 SCHEMA_DIR = Path(__file__).resolve().parent
@@ -22,6 +23,7 @@ SCHEMA_DIR = Path(__file__).resolve().parent
 MIGRATIONS = [
     (1, SCHEMA_DIR / "schema_v1.sql"),
     (2, SCHEMA_DIR / "schema_v2.sql"),
+    (3, SCHEMA_DIR / "schema_v3.sql"),
 ]
 
 
@@ -243,6 +245,24 @@ class Store:
         row, False for a repeat attempt_id (see usage.ledger.record)."""
         with self._lock:
             return _ledger.record(self.conn, usage)
+
+    # ---- tasks ----------------------------------------------------------
+    def task_command(self, name, args, now=None):
+        """Run one named task command (tasks.COMMANDS) in a single writer
+        transaction and return its receipt. tasks.TaskInputError propagates
+        after rollback; a business refusal (not found, conflict) commits
+        nothing but is a normal receipt with applied=False."""
+        command = _tasks.COMMANDS[name]
+        now = now or datetime.now(timezone.utc)
+        with self._lock:
+            self.conn.execute("BEGIN IMMEDIATE")
+            try:
+                receipt = command(self.conn, dict(args or {}), now)
+                self.conn.execute("COMMIT")
+            except BaseException:
+                self.conn.execute("ROLLBACK")
+                raise
+        return receipt
 
     # ---- component health ---------------------------------------------
     def report_health(self, observations):

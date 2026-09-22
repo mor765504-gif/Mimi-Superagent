@@ -168,10 +168,12 @@ class _RequestHandler(socketserver.StreamRequestHandler):
         if not isinstance(tool_args, dict):
             raise contracts.ContractError("tool needs args.args as an object")
 
-        # Read-only: tools never take the writer lock.
+        # Read tools only open readers. Task commands write through the Store, the one
+        # writer, inside its lock (registry.COMMAND_TOOLS); nothing else gets `command`.
         ctx = registry.ToolContext(
             reader=lambda: store.open_reader(st.db_path),
             env={k: os.environ[k] for k in contracts.CONFIG_KEYS if k in os.environ},
+            command=st.task_command,
         )
         try:
             result = registry.call_tool(name, tool_args, ctx)

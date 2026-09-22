@@ -42,6 +42,32 @@ TOOL_SPECS = [
     {"name": "get_brief", "description": "Today's summary (UTC+8): attendance codes, Moodle deadlines, "
      "system problems and yesterday's AI cost. Calendar is not integrated yet and says so.",
      "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False}},
+    {"name": "get_tasks", "description": "Open secretary tasks grouped as overdue / today (UTC+8) / upcoming / "
+     "undated, plus snoozed ones. Use task_id from here for complete_task, snooze and reschedule_task.",
+     "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False}},
+    {"name": "record_task", "description": "Record one of the user's own to-dos or deadlines in Core (e.g. "
+     "'记一下周五交报告', '提醒我要…'). This is the durable task list; Hermes's own todo tool is only your working "
+     "plan and does not persist for the user. Only say it is recorded when data.applied is "
+     "true (or reason already_recorded/duplicate_within_window, which means it already exists). due: YYYY-MM-DD "
+     "or ISO-8601 with offset, e.g. 2026-09-25T17:00:00+08:00.",
+     "inputSchema": {"type": "object", "properties": {
+         "title": {"type": "string"}, "due": {"type": ["string", "null"]}, "notes": {"type": ["string", "null"]},
+         "request_key": {"type": ["string", "null"]}}, "required": ["title"], "additionalProperties": False}},
+    {"name": "complete_task", "description": "Mark a task done. data.applied=false means nothing changed "
+     "(reason: not_found, already_done, version_conflict).",
+     "inputSchema": {"type": "object", "properties": {
+         "task_id": {"type": "string"}, "expected_version": {"type": ["integer", "null"]}},
+         "required": ["task_id"], "additionalProperties": False}},
+    {"name": "snooze", "description": "Hide an open task until a time (ISO-8601 with offset) or a date "
+     "(YYYY-MM-DD = that day's 00:00 UTC+8). Check data.applied.",
+     "inputSchema": {"type": "object", "properties": {
+         "task_id": {"type": "string"}, "until": {"type": "string"}, "expected_version": {"type": ["integer", "null"]}},
+         "required": ["task_id", "until"], "additionalProperties": False}},
+    {"name": "reschedule_task", "description": "Change an open task's due (YYYY-MM-DD, ISO-8601 with offset, or "
+     "null to clear). Check data.applied.",
+     "inputSchema": {"type": "object", "properties": {
+         "task_id": {"type": "string"}, "due": {"type": ["string", "null"]}, "expected_version": {"type": ["integer", "null"]}},
+         "required": ["task_id", "due"], "additionalProperties": False}},
     {"name": "get_source_health", "description": "Per-source green/yellow/grey/red health from the ops probe.",
      "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False}},
     {"name": "get_system_overview", "description": "Aggregate source health, tool availability, and pending counts.",

@@ -270,6 +270,22 @@ class BriefTest(unittest.TestCase):
         self.assertIn("不代表没花钱", text)
         self.assertNotIn("没有记录到模型调用", text)
 
+    def test_tasks_section(self):
+        response = fixture("brief_sample")
+        response["data"]["deadlines"]["overdue"] = []
+        response["data"]["tasks"] = {"status": "ok", "overdue": [{"task_id": "t1", "title": "回复导师邮件",
+                                     "due_at": "2026-09-22T10:00:00+00:00", "due_kind": "datetime"}],
+                                     "today": [{"task_id": "t2", "title": "交报告", "due_at": "2026-09-23",
+                                                "due_kind": "date"}],
+                                     "upcoming_count": 2, "undated_count": 1, "snoozed_count": 0}
+        c = brief.render_brief(response, self.MORNING)
+        text = self.text(c)
+        self.assertIn("已逾期", text)
+        self.assertIn("交报告", text)
+        self.assertIn("之后到期 2 项", text)
+        self.assertEqual(c["header"]["template"], "orange")
+        self.assertLess(text.index("待办"), text.index("签到码"))
+
     def test_failed_brief_never_reads_as_a_quiet_day(self):
         c = brief.render_brief(None, self.MORNING)
         self.assertEqual(c["header"]["template"], "red")
