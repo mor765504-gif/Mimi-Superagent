@@ -76,6 +76,53 @@ class ProjectionTest(unittest.TestCase):
         self.assertEqual((summary["created"], summary["unchanged"]), (0, 1))
         self.assertEqual([r["title"] for r in self.rows()], ["我自己记的"])
 
+    def code(self, course="MGW3681", group="3", days=1, hhmm="10:00AM", status="verified", key=None):
+        key = key or "S2 2026:%s:9:Tutorial:%s" % (course, group)
+        day = (NOW + timedelta(days=days)).astimezone(projections._tasks.LOCAL_TZ).date().isoformat()
+        version = self.version.get(key, 0) + 1
+        self.version[key] = version
+        self.store.conn.execute(
+            "INSERT INTO source_events (idempotency_key, version, source, source_event_id, kind, content_hash, "
+            "occurred_at, observed_at, ingested_at, payload_json) "
+            "VALUES (?, ?, 'attendance', ?, 'attendance_code', ?, NULL, ?, ?, ?)",
+            (key, version, key, "%s-%d" % (key, version), NOW.isoformat(), NOW.isoformat(),
+             json.dumps({"class_date": day, "class_time": hhmm, "attendance_code": "RQLZ2", "status": status})))
+        self.store.conn.commit()
+        return key
+
+    def test_verified_classes_become_commitments_once(self):
+        self.code()
+        summary = self.store.command("sync_source_events", {}, NOW)
+        self.assertEqual(summary["created"], 1)
+        row = self.store.conn.execute(
+            "SELECT title, kind, status, notes, starts_at, ends_at FROM events").fetchone()
+        self.assertEqual((row[0], row[1], row[2]), ("MGW3681 Tutorial", "FIXED", "confirmed"))
+        self.assertIn("时长按", row[3])  # the assumed duration is stated on the event
+        self.assertEqual(
+            (datetime.fromisoformat(row[5]) - datetime.fromisoformat(row[4])).total_seconds() / 60,
+            projections.ASSUMED_CLASS_MINUTES)
+        self.code()  # the collector re-published the same code
+        self.assertEqual(self.store.command("sync_source_events", {}, NOW)["created"], 0)
+
+    def test_unverified_past_and_far_classes_are_skipped(self):
+        self.code(course="AAA1111", status="candidate")
+        self.code(course="BBB2222", days=-3)
+        self.code(course="CCC3333", days=30)
+        self.code(course="DDD4444", hhmm="morning")
+        summary = self.store.command("sync_source_events", {}, NOW)
+        self.assertEqual((summary["created"], summary["unchanged"]), (0, 4))
+
+    def test_classes_block_planning_time(self):
+        self.code(days=0, hhmm="09:00")  # a class this morning
+        self.store.command("sync_source_events", {}, NOW)
+        self.store.command("record_task", {"title": "复习"}, NOW)
+        self.store.conn.execute("UPDATE tasks SET estimate_minutes = 60")
+        self.store.conn.commit()
+        self.store.command("plan_schedule", {}, NOW)
+        start = self.store.conn.execute("SELECT starts_at FROM events WHERE kind='WORK_BLOCK'").fetchone()[0]
+        self.assertGreaterEqual(datetime.fromisoformat(start),
+                                datetime.fromisoformat(NOW.isoformat()) + timedelta(hours=2))
+
     def test_planning_uses_projected_tasks(self):
         self.assignment(title="写报告", days=3)
         self.sync()

@@ -75,6 +75,23 @@ class TasksTest(unittest.TestCase):
         moved = self.cmd("reschedule_task", task_id=overdue["task_id"], due=None)
         self.assertEqual((moved["task"]["due_at"], moved["task"]["due_kind"]), (None, None))
 
+    def test_update_task_sets_what_planning_needs(self):
+        t = self.cmd("record_task", title="写论文")["task"]
+        updated = self.cmd("update_task", task_id=t["task_id"], estimate_minutes=180, kind="SEMI_FIXED",
+                           earliest_start="2026-09-24")
+        self.assertTrue(updated["applied"])
+        self.assertEqual((updated["task"]["estimate_minutes"], updated["task"]["kind"], updated["task"]["version"]),
+                         (180, "SEMI_FIXED", 2))
+        self.assertTrue(updated["task"]["earliest_start"].startswith("2026-09-23T16:00"))  # 00:00 +08
+        # only the named fields change
+        again = self.cmd("update_task", task_id=t["task_id"], notes="先写方法部分")
+        self.assertEqual((again["task"]["estimate_minutes"], again["task"]["notes"]), (180, "先写方法部分"))
+        for bad in ({"estimate_minutes": 0}, {"kind": "WHENEVER"}, {}):
+            with self.assertRaises(tasks.TaskInputError):
+                self.cmd("update_task", task_id=t["task_id"], **bad)
+        self.cmd("complete_task", task_id=t["task_id"])
+        self.assertEqual(self.cmd("update_task", task_id=t["task_id"], estimate_minutes=30)["reason"], "not_open")
+
     def test_bad_input_rolls_back_whole_command(self):
         with self.assertRaises(tasks.TaskInputError):
             self.cmd("record_task", title="x", due="next friday")
