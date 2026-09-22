@@ -10,7 +10,7 @@ import json
 from datetime import datetime
 
 CONTRACT_VERSION = "1.0"
-SCHEMA_VERSION = 4  # SQLite canonical schema; schema_v1..v4.sql deltas in order, recorded in schema_meta
+SCHEMA_VERSION = 5  # SQLite canonical schema; schema_v1..v5.sql deltas in order, recorded in schema_meta
 
 # ---- production config keys (values live outside Git) ----------------------
 CONFIG_KEYS = {
@@ -139,6 +139,7 @@ NAMED_TOOLS = {
     # internal commands
     "record_task": "P0", "reschedule_task": "P1", "confirm_event": "P0",
     "record_waiting": "P0", "update_waiting": "P0",
+    "record_event": "P0", "cancel_event": "P0", "plan_schedule": "P0",
     "complete_task": "P0", "snooze": "P0", "correct_fact": "P0",
     # controlled external actions (level comes from the staged action itself)
     "stage_action": "P0", "approve_action": "P2", "execute_approved_action": "P2",

@@ -126,7 +126,7 @@ class ToolTest(ServerTestCase):
         self.assertEqual(cm.exception.code, "BAD_REQUEST")
 
     def test_registry_stub_is_unavailable_not_implemented(self):
-        result = self.client.tool("get_schedule")
+        result = self.client.tool("get_evidence")
         self.assertEqual(result["status"], "unavailable")
         self.assertEqual(result["error"], "not_implemented")
 

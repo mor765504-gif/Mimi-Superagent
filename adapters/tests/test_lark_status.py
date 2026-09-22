@@ -256,7 +256,7 @@ class BriefTest(unittest.TestCase):
     def test_card_states_gaps_and_puts_today_first(self):
         c = brief.render_brief(fixture("brief_sample"), self.MORNING)
         text = self.text(c)
-        self.assertIn("日历还没接入", text)
+        self.assertIn("还没同步到 Google 日历", text)
         self.assertIn("👉 今天 **MGW3681**", text)
         self.assertIn("已过截止", text)
         self.assertIn("未提交", text)
@@ -285,6 +285,28 @@ class BriefTest(unittest.TestCase):
         self.assertIn("之后到期 2 项", text)
         self.assertEqual(c["header"]["template"], "orange")
         self.assertLess(text.index("待办"), text.index("签到码"))
+
+    def test_schedule_section_lists_today_and_overload(self):
+        response = fixture("brief_sample")
+        response["data"]["deadlines"]["overdue"] = []
+        response["data"]["schedule"] = {"status": "ok", "gaps": ["not projected to Google Calendar yet"],
+            "items": [{"event_id": "e1", "title": "MGW3681 Tutorial", "starts_at": "2026-09-23T02:00:00+00:00",
+                       "ends_at": "2026-09-23T04:00:00+00:00", "kind": "FIXED", "status": "confirmed",
+                       "task_id": None},
+                      {"event_id": "e2", "title": "写论文", "starts_at": "2026-09-23T06:00:00+00:00",
+                       "ends_at": "2026-09-23T08:00:00+00:00", "kind": "WORK_BLOCK", "status": "planned",
+                       "task_id": "t1"}],
+            "unplaced": [{"task_id": "t2", "title": "复习", "missing_minutes": 90,
+                          "due_at": "2026-09-24T12:00:00+00:00", "reason": "no_capacity_before_due"}]}
+        c = brief.render_brief(response, self.MORNING)
+        text = self.text(c)
+        self.assertIn("10:00–12:00　MGW3681 Tutorial", text)
+        self.assertIn("安排的工作块", text)
+        self.assertIn("待确认", text)
+        self.assertIn("排不下", text)
+        self.assertIn("还差 90 分钟", text)
+        self.assertIn("还没同步到 Google 日历", text)
+        self.assertEqual(c["header"]["template"], "orange")
 
     def test_waiting_section(self):
         response = fixture("brief_sample")

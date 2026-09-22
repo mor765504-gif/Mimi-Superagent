@@ -86,6 +86,33 @@ TOOL_SPECS = [
          "status": {"type": "string", "enum": ["waiting", "received", "needs_more", "done", "cancelled"]},
          "note": {"type": ["string", "null"]}, "expected_version": {"type": ["integer", "null"]}},
          "required": ["waiting_id", "status"], "additionalProperties": False}},
+    {"name": "get_schedule", "description": "Commitments and planned work blocks from now through the next "
+     "`days` local days, plus what the last planning run could not fit. Core's own plan; it is not on the "
+     "user's phone calendar yet.",
+     "inputSchema": {"type": "object", "properties": {"days": {"type": ["integer", "null"]}},
+                     "additionalProperties": False}},
+    {"name": "record_event", "description": "Record a real commitment (class, meeting, appointment). FIXED is "
+     "never moved by planning; SEMI_FIXED may be moved only with the user's agreement. Times need an offset. "
+     "An overlap with an existing commitment is reported in data.conflicts, not silently resolved.",
+     "inputSchema": {"type": "object", "properties": {
+         "title": {"type": "string"}, "starts_at": {"type": "string"}, "ends_at": {"type": "string"},
+         "kind": {"type": ["string", "null"], "enum": ["FIXED", "SEMI_FIXED", None]},
+         "notes": {"type": ["string", "null"]}, "request_key": {"type": ["string", "null"]}},
+         "required": ["title", "starts_at", "ends_at"], "additionalProperties": False}},
+    {"name": "plan_schedule", "description": "Re-plan movable work into blocks inside the declared working "
+     "windows. It replaces the previous run's unconfirmed future blocks and never moves confirmed ones. Work "
+     "that does not fit comes back in data.unplaced with the missing minutes: report that as an overload, "
+     "never as a done plan.",
+     "inputSchema": {"type": "object", "properties": {"horizon_days": {"type": ["integer", "null"]}},
+                     "additionalProperties": False}},
+    {"name": "confirm_event", "description": "The user accepts a proposed work block; confirmed blocks are "
+     "never moved by later planning. Check data.applied.",
+     "inputSchema": {"type": "object", "properties": {
+         "event_id": {"type": "string"}, "expected_version": {"type": ["integer", "null"]}},
+         "required": ["event_id"], "additionalProperties": False}},
+    {"name": "cancel_event", "description": "Cancel a commitment or a work block. Check data.applied.",
+     "inputSchema": {"type": "object", "properties": {"event_id": {"type": "string"}},
+                     "required": ["event_id"], "additionalProperties": False}},
     {"name": "get_source_health", "description": "Per-source green/yellow/grey/red health from the ops probe.",
      "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False}},
     {"name": "get_system_overview", "description": "Aggregate source health, tool availability, and pending counts.",

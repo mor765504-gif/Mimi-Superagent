@@ -102,6 +102,32 @@ def _deadlines_md(section, now):
     return "\n".join(lines)
 
 
+KIND_WORDS = {"FIXED": "", "SEMI_FIXED": "（可商量）", "WORK_BLOCK": "（安排的工作块）"}
+
+
+def _clock(ts):
+    dt = _dt(ts)
+    return dt.astimezone(LOCAL_TZ).strftime("%H:%M") if dt else "??:??"
+
+
+def _schedule_md(section):
+    if section["status"] == "unavailable":
+        return _unavailable(section, "日程")
+    lines = []
+    for e in section.get("items") or []:
+        mark = "" if e.get("status") == "confirmed" else "（待确认）"
+        lines.append("%s–%s　%s%s%s" % (_clock(e.get("starts_at")), _clock(e.get("ends_at")), e.get("title"),
+                                       KIND_WORDS.get(e.get("kind"), ""), mark))
+    if not lines:
+        lines.append("今天没有安排")
+    for u in section.get("unplaced") or []:
+        lines.append("<font color='red'>排不下</font>　%s　<font color='grey'>还差 %d 分钟%s</font>" % (
+            u.get("title"), u.get("missing_minutes") or 0,
+            "，截止 %s" % u["due_at"][:10] if u.get("due_at") else ""))
+    lines.append("<font color='grey'>还没同步到 Google 日历，手机日历上看不到</font>")
+    return "\n".join(lines)
+
+
 def _tasks_md(section, now):
     if section["status"] == "unavailable":
         return _unavailable(section, "待办")
@@ -190,10 +216,11 @@ def render_brief(response, now, test=False):
     else:
         d = response["data"]
         title += " %s" % d.get("weekday", "")
-        overdue = any(bool((d.get(k) or {}).get("overdue")) for k in ("deadlines", "tasks", "waiting"))
+        overdue = any(bool((d.get(k) or {}).get("overdue")) for k in ("deadlines", "tasks", "waiting")) \
+            or bool((d.get("schedule") or {}).get("unplaced"))
         template = "orange" if overdue else "blue"
         body = [
-            "**📅 日程**\n日历还没接入，今天的安排我看不到。",
+            "**📅 日程**\n" + _schedule_md(d["schedule"]),
         ]
         if d.get("tasks"):  # older Core builds have no tasks section
             body.append("**📌 待办**\n" + _tasks_md(d["tasks"], now))

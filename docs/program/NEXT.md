@@ -69,6 +69,8 @@ Deliver in usable increments:
 ### 4. Scheduling
 Implement FIXED / SEMI_FIXED / MOVABLE rules, capacity, rolling replanning and stale-attempt fencing. Report overload when work cannot fit; do not invent availability from blank calendar space.
 
+Status: live in Core schema v5 (`events`, `plan_runs`, task `kind`/`estimate_minutes`/`earliest_start`). `plan_schedule` places movable work only inside declared working windows under a daily cap, splits it into blocks with buffers, and returns what does not fit with the missing minutes. Re-planning replaces the previous run's unconfirmed future blocks and never moves a confirmed one; confirmed blocks also count as already booked. `record_event`, `confirm_event`, `cancel_event` and `get_schedule` are exposed to Hermes, and the brief's schedule section is now Core's own plan. Still open: SEMI_FIXED move proposals as an explicit flow, and the Google projection (stream 5).
+
 ### 5. Google Calendar projection
 Stable mapping, idempotent create/update/cancel, write readback and drift handling. Apple remains display/consumption, not canonical state.
 

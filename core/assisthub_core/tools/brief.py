@@ -6,7 +6,8 @@ section is ok / empty / unknown / unavailable with the same meaning as the tool
 contract: empty only when the data is known and there is nothing to report.
 
 Sections:
-  schedule     calendar is not integrated yet: always unavailable, stated plainly
+  schedule     today's commitments and planned work blocks from Core; Google Calendar
+               projection is still missing, which stays a declared gap
   tasks        open secretary tasks: overdue and due today listed, the rest counted
   waiting      what the user is waiting for: overdue, quiet and just-received items
   attendance   this week's courses from get_attendance; today's = class_date today
@@ -158,12 +159,25 @@ def waiting_section(groups):
             "needs_more_count": len(groups.get("needs_more") or [])}
 
 
+def schedule_section(schedule):
+    """Today's commitments and planned work blocks from Core. Google Calendar is not
+    connected yet, so this is Core's own plan: it will not appear on the phone calendar."""
+    if schedule is None:
+        return {"status": "unavailable", "error": "schedule unreadable", "items": []}
+    fields = ("event_id", "title", "starts_at", "ends_at", "kind", "status", "task_id")
+    items = [{f: e.get(f) for f in fields} for e in schedule["commitments"] + schedule["work_blocks"]]
+    items.sort(key=lambda e: e["starts_at"])
+    return {"status": "ok" if items else "empty", "items": items,
+            "unplaced": schedule.get("unplaced") or [],
+            "gaps": ["not projected to Google Calendar yet"]}
+
+
 def get_brief(now, moodle_rows, attendance_response, overview_response, cost_response, ledger_ever_used=True,
-              task_groups=None, waiting_groups=None):
+              task_groups=None, waiting_groups=None, schedule=None):
     today = now.astimezone(LOCAL_TZ).date()
     system = system_section(overview_response)
     sections = {
-        "schedule": {"status": "unavailable", "error": "calendar_not_integrated", "items": []},
+        "schedule": schedule_section(schedule),
         "tasks": tasks_section(task_groups),
         "waiting": waiting_section(waiting_groups),
         "attendance": attendance_section(attendance_response, today),
@@ -171,10 +185,8 @@ def get_brief(now, moodle_rows, attendance_response, overview_response, cost_res
         "system": system,
         "ai_cost": cost_section(cost_response, ledger_ever_used),
     }
-    gaps = ["schedule: calendar not integrated yet"]
+    gaps = []
     for name, section in sections.items():
-        if name == "schedule":
-            continue
         if section["status"] == "unavailable":
             gaps.append("%s: unavailable (%s)" % (name, section.get("error")))
         gaps += ["%s: %s" % (name, g) for g in section.get("gaps") or []]

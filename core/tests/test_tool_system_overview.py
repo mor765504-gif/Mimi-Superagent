@@ -15,9 +15,10 @@ def row(component_id, health, observed_at=NOW, reason_code="ok"):
 ALL_HEALTHY = [row("whatsapp-collector", "healthy"), row("moodle-full-sync", "healthy"),
               row("attendance-watcher", "healthy"), row("attendance-extractor", "healthy")]
 
-ALL_TOOLS = ("complete_task", "get_ai_cost", "get_attendance", "get_brief", "get_source_health",
-             "get_system_overview", "get_tasks", "get_waiting", "record_task", "record_waiting",
-             "reschedule_task", "snooze", "update_waiting")
+ALL_TOOLS = tuple(sorted({"cancel_event", "complete_task", "confirm_event", "get_ai_cost", "get_attendance", "get_brief",
+             "get_schedule", "get_source_health", "get_system_overview", "get_tasks", "get_waiting",
+             "plan_schedule", "record_event", "record_task", "record_waiting", "reschedule_task", "snooze",
+             "update_waiting"}))
 
 
 class GetSystemOverviewTest(unittest.TestCase):
