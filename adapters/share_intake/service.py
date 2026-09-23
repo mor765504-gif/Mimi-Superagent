@@ -11,6 +11,11 @@ apply(snapshot_id, proposal_set_hash, proposal_ids)
   request_key share-intake:<snapshot>:<proposal>, so a second confirmation creates nothing.
   Every line of the answer comes from a Core receipt.
 
+Channels: the same service answers more than one Lark window. "secretary" is 秘秘's chat
+(her app); "link" is the dedicated 「转链接」 bot (its own app). A snapshot remembers the
+channel it came from, so its cards, and the result that replaces them, go back to the
+window where the link was sent, and the buttons are answered by that window's bot.
+
 What Hermes gets back is metadata, the link, proposal summaries and receipts -- never the
 Markdown itself.
 """
@@ -33,6 +38,9 @@ FAIL_WORDS = {
     "unsupported_page": "这个分享链接没能读取：页面里找不到能识别的对话内容。",
 }
 HEALTH_COMPONENT = "share-intake"
+DEFAULT_CHANNEL = "secretary"
+# said by 秘秘 when a link reaches her although the dedicated window exists
+LINK_WINDOW_HINT = "下次可以直接把分享链接发给「转链接」，那边专门处理这类链接。"
 
 
 def _now():
@@ -44,26 +52,32 @@ def url_hash(url):
 
 
 class ShareIntake:
-    def __init__(self, store, secret, public_base, core, chat=None, lark=None, chat_id=None,
+    """channels: {name: (lark client, chat_id)}; a missing or unconfigured channel just
+    means no cards are delivered there (Hermes then writes the answer itself)."""
+
+    def __init__(self, store, secret, public_base, core, chat=None, channels=None,
                  fetch=extractor.fetch_share, proxy=None, now=_now):
         self.store, self.secret, self.public_base = store, secret, public_base
-        self.core, self.chat, self.lark, self.chat_id = core, chat, lark, chat_id
+        self.core, self.chat = core, chat
+        self.channels = {k: v for k, v in (channels or {}).items() if v and v[0] and v[1]}
         self._fetch, self._proxy, self._now = fetch, proxy, now
 
     # ---- delivery ---------------------------------------------------------------
-    def _send(self, card, uuid):
-        if not (self.lark and self.chat_id):
+    def _send(self, channel, card, uuid):
+        lark, chat_id = self.channels.get(channel, (None, None))
+        if not lark:
             return None
         try:
-            return self.lark.send_card(self.chat_id, card, uuid)
+            return lark.send_card(chat_id, card, uuid)
         except Exception:  # noqa: BLE001 - a card that did not go out is reported, not fatal
             return None
 
-    def _replace(self, message_id, card):
-        if not (self.lark and message_id):
+    def _replace(self, channel, message_id, card):
+        lark, _ = self.channels.get(channel, (None, None))
+        if not (lark and message_id):
             return False
         try:
-            self.lark.update_card(message_id, card)
+            lark.update_card(message_id, card)
             return True
         except Exception:  # noqa: BLE001
             return False
@@ -90,8 +104,9 @@ class ShareIntake:
                 return meta
         return None
 
-    def create(self, url):
+    def create(self, url, channel=DEFAULT_CHANNEL):
         now = self._now()
+        channel = channel or DEFAULT_CHANNEL
         try:
             url = extractor.check_share_url(url)
             html = self._fetch(url, self._proxy)
@@ -103,16 +118,16 @@ class ShareIntake:
         source_hash = url_hash(url)
         existing = self._live_duplicate(source_hash, hashlib.sha256(markdown).hexdigest(), now)
         if existing is not None:
-            return self._result(existing, self.store.read_json(existing["snapshot_id"], "proposals.json"),
-                                now, reused=True)
+            return self._result(dict(existing, channel=channel),
+                                self.store.read_json(existing["snapshot_id"], "proposals.json"), now, reused=True)
 
         meta = self.store.create(markdown, {
             "source_type": "chatgpt_share", "source_url": url, "source_url_hash": source_hash,
             "title": conversation["title"], "display_filename": extractor.filename_for(conversation["title"]),
-            "turns": len(conversation["turns"]), "analysis_status": "pending"}, now)
+            "turns": len(conversation["turns"]), "analysis_status": "pending", "channel": channel}, now)
         snapshot_id = meta["snapshot_id"]
         link, exp = signer.download_url(self.public_base, self.secret, snapshot_id, now)
-        download_msg = self._send(cards.download_card(meta, link, exp), "si-dl-" + snapshot_id)
+        download_msg = self._send(channel, cards.download_card(meta, link, exp), "si-dl-" + snapshot_id)
 
         pset, error = None, None
         if self.chat is None:
@@ -129,26 +144,30 @@ class ShareIntake:
             card = cards.proposals_card(pset)
         else:
             card = cards.analysis_failed_card()
-        proposals_msg = self._send(card, "si-pr-" + snapshot_id)
+        proposals_msg = self._send(channel, card, "si-pr-" + snapshot_id)
         meta = self.store.update_meta(snapshot_id, analysis_status="ready" if pset else "failed",
                                       analysis_error=error, download_message_id=download_msg,
                                       proposals_message_id=proposals_msg)
         return self._result(meta, pset, now, link=link, exp=exp)
 
     def _result(self, meta, pset, now, link=None, exp=None, reused=False):
-        if link is None:  # a reused snapshot gets a fresh link and its cards again
+        channel = meta.get("channel") or DEFAULT_CHANNEL
+        if link is None:  # a reused snapshot gets a fresh link and its cards again, in this window
             link, exp = signer.download_url(self.public_base, self.secret, meta["snapshot_id"], now)
-            self._send(cards.download_card(meta, link, exp), "si-dl-%s-%d" % (meta["snapshot_id"], exp))
+            self._send(channel, cards.download_card(meta, link, exp), "si-dl-%s-%d" % (meta["snapshot_id"], exp))
             if pset is not None:
-                message_id = self._send(cards.proposals_card(pset), "si-pr-%s-%d" % (meta["snapshot_id"], exp))
+                message_id = self._send(channel, cards.proposals_card(pset),
+                                        "si-pr-%s-%d" % (meta["snapshot_id"], exp))
                 if message_id:
-                    self.store.update_meta(meta["snapshot_id"], proposals_message_id=message_id)
+                    self.store.update_meta(meta["snapshot_id"], proposals_message_id=message_id, channel=channel)
         out = {"status": "ok", "reused_earlier_snapshot": reused,
                "snapshot": {"snapshot_id": meta["snapshot_id"], "title": meta["title"],
                             "filename": meta["display_filename"], "size_bytes": meta["size_bytes"],
                             "content_sha256": meta["content_sha256"], "download_url": link,
                             "download_expires_at": datetime.fromtimestamp(exp, timezone.utc).isoformat()},
-               "cards_delivered": bool(self.lark and self.chat_id)}
+               "cards_delivered": channel in self.channels}
+        if channel == DEFAULT_CHANNEL and "link" in self.channels:
+            out["hint"] = LINK_WINDOW_HINT
         if pset is None:
             out["analysis"] = {"status": "failed",
                                "message": "内容判断这一步失败了，所以没有生成任何待办或近况建议。"}
@@ -212,7 +231,8 @@ class ShareIntake:
         for r in results:
             applied[r["proposal_id"]] = {"outcome": r["outcome"], "at": now.isoformat(), "core_id": r.get("core_id")}
         self.store.write_json(snapshot_id, "applied.json", applied)
-        self._replace(meta.get("proposals_message_id"), cards.result_card(results))
+        self._replace(meta.get("channel") or DEFAULT_CHANNEL, meta.get("proposals_message_id"),
+                      cards.result_card(results))
 
         ok = [r for r in results if r["outcome"] != "failed"]
         status = "ok" if len(ok) == len(results) else ("partial" if ok else "failed")
@@ -244,7 +264,8 @@ class ShareIntake:
         if refusal:
             return {"status": "refused", "reason": refusal, "message": self.REFUSALS[refusal]}
         self.store.update_meta(snapshot_id, dismissed_at=now.isoformat())
-        self._replace(meta.get("proposals_message_id"), cards.dismissed_card())
+        self._replace(meta.get("channel") or DEFAULT_CHANNEL, meta.get("proposals_message_id"),
+                      cards.dismissed_card())
         return {"status": "ok", "message": "已忽略，这次什么都没有记录。"}
 
     # ---- upkeep -----------------------------------------------------------------
@@ -265,7 +286,7 @@ class ShareIntake:
         return {"deleted": deleted, "failed": failed}
 
 
-def build(env, core, lark=None):
+def build(env, core, channels=None):
     store = SnapshotStore(env["SHARE_INTAKE_ROOT"])
     secret = bytes.fromhex(env["SHARE_INTAKE_SIGNING_SECRET"])
     if len(secret) < 32:
@@ -273,6 +294,5 @@ def build(env, core, lark=None):
     chat = None
     if env.get("DEEPSEEK_API_KEY") and env.get("SHARE_INTAKE_MODEL"):
         chat = analyzer.DeepSeekChat(env["DEEPSEEK_API_KEY"], env["SHARE_INTAKE_MODEL"], env.get("DEEPSEEK_BASE_URL"))
-    chat_id = env.get("SHARE_INTAKE_LARK_CHAT_ID") or env.get("ASSISTHUB_LARK_STATUS_CHAT_ID")
-    return ShareIntake(store, secret, env["SHARE_INTAKE_PUBLIC_BASE"], core, chat=chat, lark=lark, chat_id=chat_id,
+    return ShareIntake(store, secret, env["SHARE_INTAKE_PUBLIC_BASE"], core, chat=chat, channels=channels,
                        proxy=env.get("SHARE_INTAKE_HTTPS_PROXY") or None)

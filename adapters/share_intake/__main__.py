@@ -10,11 +10,18 @@ from assisthub_core.core_protocol import CoreClient
 from . import extractor, service
 
 
-def _lark():
-    if not (os.environ.get("FEISHU_APP_ID") and os.environ.get("FEISHU_APP_SECRET")):
-        return None
+def _channels():
+    """secretary: 秘秘's app and private chat (lark.env); link: the 「转链接」 app, when configured."""
     from adapters.lark_status.lark import LarkClient
-    return LarkClient(os.environ["FEISHU_APP_ID"], os.environ["FEISHU_APP_SECRET"], os.environ.get("FEISHU_DOMAIN") or "lark")
+    env, domain = os.environ, os.environ.get("FEISHU_DOMAIN") or "lark"
+    out = {}
+    if env.get("FEISHU_APP_ID") and env.get("FEISHU_APP_SECRET"):
+        out["secretary"] = (LarkClient(env["FEISHU_APP_ID"], env["FEISHU_APP_SECRET"], domain),
+                            env.get("SHARE_INTAKE_LARK_CHAT_ID") or env.get("ASSISTHUB_LARK_STATUS_CHAT_ID"))
+    if env.get("SHARE_INTAKE_LINK_APP_ID") and env.get("SHARE_INTAKE_LINK_APP_SECRET"):
+        out["link"] = (LarkClient(env["SHARE_INTAKE_LINK_APP_ID"], env["SHARE_INTAKE_LINK_APP_SECRET"], domain),
+                       env.get("SHARE_INTAKE_LINK_CHAT_ID"))
+    return out
 
 
 def main(argv=None):
@@ -29,7 +36,7 @@ def main(argv=None):
             return 1
         return 0
     if command in ("serve", "gc"):
-        svc = service.build(os.environ, CoreClient(os.environ["ASSISTHUB_CORE_SOCKET"]), lark=_lark())
+        svc = service.build(os.environ, CoreClient(os.environ["ASSISTHUB_CORE_SOCKET"]), channels=_channels())
         if command == "gc":
             print(svc.gc())
             return 0
