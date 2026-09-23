@@ -32,7 +32,7 @@ AI 新身份路由包含 UDP reject、TCP 到既定台湾出站及其余 AI reje
 
 ## 基础订阅
 
-当前 V2 基础订阅的分流仍为：8 条私网 DIRECT → 23 条 AI 规则 → 订阅域名 HK → 6,986 条 GFW 快照 HK → `MATCH,DIRECT` / `FINAL,DIRECT`。含规则格式共 7,019 条；TXT 只有节点，没有分流规则。
+当前 V2 基础订阅的分流为：8 条私网 DIRECT → 23 条 AI 规则 → 订阅域名 HK → 强制 HK（`DOMAIN-KEYWORD,larksuite`）→ 6,986 条 GFW 快照 HK → `MATCH,DIRECT` / `FINAL,DIRECT`。含规则格式共 7,020 条（2026-09-23 发布，此前 7,019 条）；TXT 只有节点，没有分流规则。
 
 V2 增加 AI REALITY IPv4/IPv6 与 AI-HY2，保留旧 TW-AI。Mihomo 的 AI select 可选 AI-AUTO 或旧 TW-AI；AI-AUTO 顺序回退到 AI-REALITY-V4、AI-REALITY-V6、AI-HY2。HK 仍按 REALITY IPv4、IPv6、HY2 回退，无 DIRECT 成员。它们不提供已验证的最低延迟自动择优。
 
@@ -47,6 +47,10 @@ V2 增加 AI REALITY IPv4/IPv6 与 AI-HY2，保留旧 TW-AI。Mihomo 的 AI sele
 9 月 21 日实际刷新原链接，缓存 hash 与正式 V2 文件一致。刷新后记录：百度 200 / cn_domain DIRECT；Zotero 200 / MATCH HK；CUHK 200 / hk 后缀 HK；Monash Okta 302 / 原规则 HK；未认证 OpenAI API 401 / 新 AI REALITY；ChatGPT trace 200 / TW，链路 AI → AI-AUTO → AI-REALITY-V4。
 
 这些证据覆盖当次请求、选择与出口。Okta 302 不证明已登录学校业务成功，API 401 不证明完成 AI 对话；浏览器完整业务与长期稳定性没有据此完成验收。
+
+## 2026-09-23 Lark 分流修正
+
+Lark 国际版因 ICP 备案被 geosite:cn 收录，u1 命中 `cn_domain` 直连境外，基础订阅也落到末尾 DIRECT。生成器新增强制 HK 层，源码 `feea348`；VPS 只替换 `routing_policy.py`、`subs.py` 两个模块后发布，八份文件与备份相比仅多一条规则。u1 刷新后 `DomainKeyword larksuite → HK`，百度仍 `cn_domain` DIRECT。详见 [Lark 分流记录](lark-routing-2026-09-23.md)。已安装模块中这两项现为 `feea348`，其余四项仍为此前版本（内容与该提交相同）。
 
 ## 尚未完成
 
