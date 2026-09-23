@@ -13,6 +13,7 @@ Architecture authority: [../docs/architecture/LEAN_CORE.md](../docs/architecture
 - `ops_bridge/`: compatibility bridge from legacy PostgreSQL ops observations into Core health. Keep it until the legacy health producer is replaced.
 - `usage_bridge/`: copies existing model-usage records into Core's usage ledger: legacy PostgreSQL `ai_model_usage` rows (one per call) and Hermes `session_model_usage` growth (crash-safe deltas). Deterministic attempt_ids make re-runs no-ops. Keep until the producers report to Core directly.
 - `secretary_tick/`: periodic upkeep over the Core socket — project Moodle deadlines into tasks (`sync_source_tasks`), then re-plan (`plan_schedule`). Both are idempotent and decided by Core.
+- `gcal_projection/`: projects Core's schedule onto a dedicated Google Calendar (minimal `calendar.app.created` scope, idempotent ids, readback, phone edits reported as drift and never overwritten). See its README for the one-time authorization.
 - `lark_status/`: renders Core's system overview as Lark status cards (current card updated in place, deduplicated degradation/recovery pushes). See its README.
 
 ## Monorepo collector integration

@@ -1,0 +1,10 @@
+[Unit]
+Description=Project the AssistHub schedule to Google Calendar every 15 minutes
+
+[Timer]
+OnBootSec=240
+OnUnitActiveSec=900
+AccuracySec=60s
+
+[Install]
+WantedBy=timers.target

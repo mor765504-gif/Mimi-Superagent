@@ -22,6 +22,9 @@ CONFIG_KEYS = {
     "ASSISTHUB_LEGACY_API_BASE": "Transition only: existing assisthub-api base URL for read-through tools.",
     "ASSISTHUB_LEGACY_API_TOKEN": "Transition only: bearer token for the legacy API (secret; never in Git).",
     "ASSISTHUB_MCP_FIXTURES": "Tests/offline only: canned tool responses; must never be set in production.",
+    "ASSISTHUB_GCAL_CALENDAR_ID": "Google Calendar id of the dedicated secretary calendar (projection target).",
+    "ASSISTHUB_GCAL_CREDENTIALS": "Path to the Google authorized-user JSON for the projection (secret file; never in Git).",
+    "ASSISTHUB_GCAL_STATE": "Google Calendar projection state file (mapping, etags, drift; no secrets).",
     "ASSISTHUB_LARK_STATUS_CHAT_ID": "Lark chat_id of the private chat that receives status cards.",
     "ASSISTHUB_LARK_STATUS_STATE": "Lark status adapter state file (current-card reference, delivery log; no secrets).",
 }
