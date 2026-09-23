@@ -70,9 +70,9 @@ def _strip_html(text):
     return html.unescape(re.sub(r"<[^>]+>", " ", text))
 
 
-def message_text(message):
+def message_text(message, limit=BODY_CHARS):
     """Plain text of a Gmail message in format=full: text/plain if there is one, else the
-    HTML with tags removed. Whitespace squeezed, cut to BODY_CHARS."""
+    HTML with tags removed. Whitespace squeezed, cut to ``limit``."""
     plain, rich = [], []
 
     def walk(part):
@@ -87,7 +87,7 @@ def message_text(message):
     walk(message.get("payload") or {})
     text = "\n".join(plain) if plain else "\n".join(rich)
     text = re.sub(r"[ \t\r\f\v\u00a0\u200b]+", " ", text)
-    return re.sub(r"\n\s*\n+", "\n\n", text).strip()[:BODY_CHARS]
+    return re.sub(r"\n\s*\n+", "\n\n", text).strip()[:limit]
 
 
 def _aware(value):
