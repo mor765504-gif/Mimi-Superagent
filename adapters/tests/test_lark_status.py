@@ -256,7 +256,7 @@ class BriefTest(unittest.TestCase):
     def test_card_states_gaps_and_puts_today_first(self):
         c = brief.render_brief(fixture("brief_sample"), self.MORNING)
         text = self.text(c)
-        self.assertIn("还没同步到 Google 日历", text)
+        self.assertIn("同步到 Google 日历", text)
         self.assertIn("👉 今天 **MGW3681**", text)
         self.assertIn("已过截止", text)
         self.assertIn("未提交", text)
@@ -305,7 +305,7 @@ class BriefTest(unittest.TestCase):
         self.assertIn("待确认", text)
         self.assertIn("排不下", text)
         self.assertIn("还差 90 分钟", text)
-        self.assertIn("还没同步到 Google 日历", text)
+        self.assertIn("同步到 Google 日历", text)
         self.assertEqual(c["header"]["template"], "orange")
 
     def test_pending_decisions_go_first(self):

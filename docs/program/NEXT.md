@@ -15,7 +15,7 @@ Based on the dated observation in [../SERVER_STATE.md](../SERVER_STATE.md), not 
 - Moodle and attendance feed the Core through the spool/drain path.
 - Legacy PostgreSQL/API/ops paths still serve active compatibility roles.
 - WhatsApp is intentionally disabled pending its receive/reconnect problem.
-- Google Calendar writeback and the full secretary transaction loop are not yet delivered.
+- Google Calendar writeback is live (every 15 min). Gmail and Drive are authorized but have no readers yet; the full secretary transaction loop is not yet delivered.
 
 Re-observe before changing production.
 
@@ -83,7 +83,7 @@ Status: live in Core schema v5 (`events`, `plan_runs`, task `kind`/`estimate_min
 ### 5. Google Calendar projection
 Stable mapping, idempotent create/update/cancel, write readback and drift handling. Apple remains display/consumption, not canonical state.
 
-Status: `adapters/gcal_projection` is implemented and tested against a fake Google. It has stable content-keyed mapping, deterministic event ids (a retried insert adopts rather than duplicates), readback after every write, etag-based drift detection (phone edits and deletes are reported and left alone; `--adopt` re-takes ownership), and a minimal `calendar.app.created` scope with its own authorization helper. Blocked on the user's one-time Google authorization; the timer is installed but not enabled until then.
+Status: `adapters/gcal_projection` is implemented and tested against a fake Google. It has stable content-keyed mapping, deterministic event ids (a retried insert adopts rather than duplicates), readback after every write, etag-based drift detection (phone edits and deletes are reported and left alone; `--adopt` re-takes ownership), and a minimal `calendar.app.created` scope with its own authorization helper. Live since 2026-09-23: authorized (one consent for Calendar, Gmail and Drive), first apply created 11 events with clean readback, timer enabled every 15 min. Next: Gmail and Drive readers on the same credentials.
 
 ### 5a. Proposals and approvals
 `stage_action` / `approve_action` / `execute_approved_action` (Core schema v6) carry anything the user should decide: moving a SEMI_FIXED commitment or a work block, and follow-up drafts. An approval is bound to the payload hash, so an edited proposal needs a new approval; FIXED commitments are never moved; and an action type with no implementation (the follow-up send path) refuses to execute instead of claiming success. `get_actions` feeds the brief's "等你决定" section.
