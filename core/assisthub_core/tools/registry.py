@@ -21,7 +21,7 @@ from .. import tasks as _tasks
 from .. import actions as _actions
 from .. import events as _events
 from .. import waiting as _waiting
-from .brief import get_brief as _get_brief, local_day_bounds
+from .brief import drive_section, get_brief as _get_brief, local_day_bounds, mail_section
 from .source_health import build_source_health
 from .system_overview import get_system_overview as _get_system_overview
 
@@ -36,7 +36,7 @@ COMMAND_TOOLS = ("record_task", "complete_task", "snooze", "reschedule_task",
                  "sync_source_tasks", "sync_source_events", "update_task",
                  "sync_timetable")
 IMPLEMENTED_TOOLS = ("get_source_health", "get_system_overview", "get_ai_cost", "get_attendance", "get_brief",
-                     "get_tasks", "get_waiting", "get_schedule", "get_actions") + COMMAND_TOOLS
+                     "get_tasks", "get_waiting", "get_schedule", "get_actions", "get_inbox") + COMMAND_TOOLS
 
 
 class ToolContext:
@@ -215,6 +215,41 @@ def _latest_moodle_assignments(conn):
     return [(json.loads(payload), occurred_at) for payload, occurred_at in cur.fetchall()]
 
 
+GOOGLE_KINDS = (("gmail", "email"), ("gmail", "sent_thread"), ("drive", "file"))
+
+
+def _latest_google_rows(ctx):
+    """{kind: [(payload, occurred_at)]}, latest version per key, for the Gmail and Drive readers."""
+    conn = ctx.reader()
+    try:
+        rows = {}
+        for source, kind in GOOGLE_KINDS:
+            cur = conn.execute(
+                "SELECT e.payload_json, e.occurred_at FROM source_events e "
+                "JOIN (SELECT idempotency_key, MAX(version) AS v FROM source_events "
+                "      WHERE source = ? AND kind = ? GROUP BY idempotency_key) m "
+                "  ON e.idempotency_key = m.idempotency_key AND e.version = m.v", (source, kind))
+            rows[kind] = [(json.loads(payload), occurred_at) for payload, occurred_at in cur.fetchall()]
+        return rows
+    finally:
+        conn.close()
+
+
+def _dispatch_get_inbox(args, ctx):
+    """Unread mail, threads waiting for a reply, and Drive files others changed. Read-only:
+    it reports what the Gmail/Drive readers stored; it never opens or answers mail."""
+    now = ctx.now()
+    hours = int((args or {}).get("hours") or 48)
+    rows = _latest_google_rows(ctx)
+    data = {"mail": mail_section(rows["email"], rows["sent_thread"], now, window=timedelta(hours=hours)),
+            "drive": drive_section(rows["file"], now, window=timedelta(hours=hours))}
+    gaps = ["%s: %s" % (k, g) for k, v in data.items() for g in v.get("gaps") or []]
+    has = any(v["status"] == "ok" for v in data.values())
+    status = "unknown" if gaps else ("ok" if has else "empty")
+    return make_tool_response("get_inbox", status, now.isoformat(), data=data, coverage_gaps=gaps,
+                              pending_count=len(data["mail"].get("unread") or []))
+
+
 def _safe(fn):
     """A brief input that fails becomes None -> its section is 'unavailable'."""
     try:
@@ -255,7 +290,9 @@ def _dispatch_get_brief(args, ctx):
                       task_groups=_safe(lambda: _open_tasks(ctx, now)),
                       waiting_groups=_safe(lambda: _open_waiting(ctx, now)),
                       schedule=_safe(lambda: _schedule(ctx, now, 1)),
-                      actions=_safe(lambda: _dispatch_get_actions({}, ctx)))
+                      actions=_safe(lambda: _dispatch_get_actions({}, ctx)),
+                      google_rows=_safe(lambda: _latest_google_rows(ctx)) or {"email": None, "sent_thread": None,
+                                                                              "file": None})
 
 
 _DISPATCH = {
@@ -268,6 +305,7 @@ _DISPATCH = {
     "get_waiting": _dispatch_get_waiting,
     "get_schedule": _dispatch_get_schedule,
     "get_actions": _dispatch_get_actions,
+    "get_inbox": _dispatch_get_inbox,
 }
 _DISPATCH.update({name: _command_dispatcher(name) for name in COMMAND_TOOLS})
 

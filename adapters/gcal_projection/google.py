@@ -82,8 +82,9 @@ class CalendarClient:
         self._expires = self._clock() + max(60, int(data.get("expires_in", 3600)) - 120)
         return self._token
 
-    def _call(self, method, path, payload=None, query=None):
-        url = API + path + ("?" + urlencode(query) if query else "")
+    def _call(self, method, path, payload=None, query=None, base=API):
+        # query may be a dict or a list of pairs (a repeated parameter such as metadataHeaders)
+        url = base + path + ("?" + urlencode(query) if query else "")
         headers = {"Authorization": "Bearer " + self._access_token(),
                    "Content-Type": "application/json; charset=utf-8"}
         body = json.dumps(payload, ensure_ascii=False).encode() if payload is not None else None
@@ -116,3 +117,14 @@ class CalendarClient:
 
     def delete(self, event_id):
         self._call("DELETE", "%s/%s" % (self._events(), event_id))
+
+
+class GoogleApi(CalendarClient):
+    """The same credentials, token handling and outcome classes, for any Google REST API
+    addressed by absolute URL (Gmail, Drive). Read-only callers use ``fetch``."""
+
+    def __init__(self, credentials, http=urllib_http, timeout_s=15.0, clock=time.monotonic):
+        super().__init__(credentials, None, http=http, timeout_s=timeout_s, clock=clock)
+
+    def fetch(self, url, query=None):
+        return self._call("GET", "", query=query, base=url)

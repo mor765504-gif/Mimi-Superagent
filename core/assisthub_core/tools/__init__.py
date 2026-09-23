@@ -6,7 +6,7 @@ from ..contracts import NAMED_TOOLS
 # NAMED_TOOLS registry, which also lists tools well beyond Lean Core's current scope
 # (record_task, stage_action, ...).
 EXPOSED_TOOLS = ("approve_action", "cancel_action", "cancel_event", "complete_task", "confirm_event", "execute_approved_action",
-                 "get_actions", "get_ai_cost", "get_attendance", "get_brief", "get_schedule", "get_source_health",
+                 "get_actions", "get_ai_cost", "get_attendance", "get_brief", "get_inbox", "get_schedule", "get_source_health",
                  "get_system_overview", "get_tasks", "get_waiting", "plan_schedule", "record_event", "record_task",
                  "record_waiting", "reschedule_task", "snooze", "stage_action", "sync_source_events", "sync_source_tasks",
                  "sync_timetable", "update_task", "update_waiting")

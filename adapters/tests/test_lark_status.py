@@ -308,6 +308,27 @@ class BriefTest(unittest.TestCase):
         self.assertIn("同步到 Google 日历", text)
         self.assertEqual(c["header"]["template"], "orange")
 
+    def test_mail_and_drive_sections(self):
+        response = fixture("brief_sample")
+        self.assertNotIn("📧", self.text(brief.render_brief(response, self.MORNING)))  # older Core: no section
+        response["data"]["mail"] = {"status": "ok", "gaps": [], "unread_more": 0, "bulk_unread": 4,
+            "unread": [{"from": "Tutor", "subject": "Quiz moved", "snippet": "the quiz", "important": True,
+                        "at": "2026-09-22T23:30:00+00:00"}],
+            "no_reply": [{"to": "Prof", "subject": "Extension?", "last_at": "2026-09-19T00:00:00+00:00"}],
+            "no_reply_more": 0}
+        response["data"]["drive"] = {"status": "ok", "gaps": [], "more": 0, "items": [
+            {"name": "Group report", "link": "https://docs/f1", "by": "Alex", "at": "2026-09-22T20:00:00+00:00",
+             "newly_shared": False}]}
+        text = self.text(brief.render_brief(response, self.MORNING))
+        self.assertIn("⭐ **Tutor**　Quiz moved", text)
+        self.assertIn("推广/通知类未读 4 封", text)
+        self.assertIn("没回音　Extension?", text)
+        self.assertIn("[Group report](https://docs/f1)", text)
+        self.assertIn("Alex 改了", text)
+        response["data"]["mail"] = {"status": "unknown", "gaps": ["gmail: nothing in Core yet"], "unread": [],
+                                    "no_reply": []}
+        self.assertIn("还没读到邮件", self.text(brief.render_brief(response, self.MORNING)))
+
     def test_pending_decisions_go_first(self):
         response = fixture("brief_sample")
         response["data"]["actions"] = {"status": "ok", "approved_count": 1, "waiting_for_you": [

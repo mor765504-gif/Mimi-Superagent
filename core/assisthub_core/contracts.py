@@ -24,6 +24,7 @@ CONFIG_KEYS = {
     "ASSISTHUB_MCP_FIXTURES": "Tests/offline only: canned tool responses; must never be set in production.",
     "ASSISTHUB_GCAL_CALENDAR_ID": "Google Calendar id of the dedicated secretary calendar (projection target).",
     "ASSISTHUB_GCAL_CREDENTIALS": "Path to the Google authorized-user JSON for the projection (secret file; never in Git).",
+    "ASSISTHUB_GOOGLE_CREDENTIALS": "Path to the Google authorized-user JSON for the Gmail/Drive readers; defaults to ASSISTHUB_GCAL_CREDENTIALS (secret file; never in Git).",
     "ASSISTHUB_GCAL_STATE": "Google Calendar projection state file (mapping, etags, drift; no secrets).",
     "ASSISTHUB_LARK_STATUS_CHAT_ID": "Lark chat_id of the private chat that receives status cards.",
     "ASSISTHUB_LARK_STATUS_STATE": "Lark status adapter state file (current-card reference, delivery log; no secrets).",
@@ -138,7 +139,7 @@ NAMED_TOOLS = {
     # read
     "get_brief": "P0", "get_schedule": "P0", "get_tasks": "P0", "get_waiting": "P0",
     "get_attendance": "P0", "get_source_health": "P0", "get_system_overview": "P0",
-    "get_ai_cost": "P0", "get_evidence": "P0", "get_actions": "P0",
+    "get_ai_cost": "P0", "get_evidence": "P0", "get_actions": "P0", "get_inbox": "P0",
     # internal commands
     "record_task": "P0", "reschedule_task": "P1", "confirm_event": "P0",
     "record_waiting": "P0", "update_waiting": "P0",

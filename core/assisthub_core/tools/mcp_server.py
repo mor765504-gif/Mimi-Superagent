@@ -39,9 +39,15 @@ TOOL_SPECS = [
     {"name": "get_attendance", "description": "Per-course attendance state and code for a teaching week.",
      "inputSchema": {"type": "object", "properties": {"week": {"type": ["integer", "null"]}},
                      "additionalProperties": False}},
-    {"name": "get_brief", "description": "Today's summary (UTC+8): attendance codes, Moodle deadlines, "
-     "system problems and yesterday's AI cost. Calendar is not integrated yet and says so.",
+    {"name": "get_brief", "description": "Today's summary (UTC+8): schedule, tasks, waiting items, attendance "
+     "codes, Moodle deadlines, unread mail, Drive changes, system problems and yesterday's AI cost.",
      "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False}},
+    {"name": "get_inbox", "description": "Gmail and Drive as read by Core (refreshed every 15 minutes): unread "
+     "inbox mail in the last `hours` (default 48; promotions/notifications only counted), threads where the user "
+     "wrote last and has had no reply for 2+ days, and Drive files others changed or shared with the user. "
+     "Read-only: nothing here opens, labels or answers mail.",
+     "inputSchema": {"type": "object", "properties": {"hours": {"type": ["integer", "null"]}},
+                     "additionalProperties": False}},
     {"name": "get_tasks", "description": "Open secretary tasks grouped as overdue / today (UTC+8) / upcoming / "
      "undated, plus snoozed ones. Use task_id from here for complete_task, snooze and reschedule_task.",
      "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False}},
@@ -87,8 +93,8 @@ TOOL_SPECS = [
          "note": {"type": ["string", "null"]}, "expected_version": {"type": ["integer", "null"]}},
          "required": ["waiting_id", "status"], "additionalProperties": False}},
     {"name": "get_schedule", "description": "Commitments and planned work blocks from now through the next "
-     "`days` local days, plus what the last planning run could not fit. Core's own plan; it is not on the "
-     "user's phone calendar yet.",
+     "`days` local days, plus what the last planning run could not fit. The same plan is synced to the "
+     "user's Google Calendar 「秘书（AssistHub）」 every 15 minutes.",
      "inputSchema": {"type": "object", "properties": {"days": {"type": ["integer", "null"]}},
                      "additionalProperties": False}},
     {"name": "record_event", "description": "Record a real commitment (class, meeting, appointment). FIXED is "
