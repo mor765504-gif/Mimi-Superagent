@@ -124,7 +124,7 @@ def _schedule_md(section):
         lines.append("<font color='red'>排不下</font>　%s　<font color='grey'>还差 %d 分钟%s</font>" % (
             u.get("title"), u.get("missing_minutes") or 0,
             "，截止 %s" % u["due_at"][:10] if u.get("due_at") else ""))
-    lines.append("<font color='grey'>还没同步到 Google 日历，手机日历上看不到</font>")
+    lines.append("<font color='grey'>每 15 分钟同步到 Google 日历「秘书（AssistHub）」</font>")
     return "\n".join(lines)
 
 
