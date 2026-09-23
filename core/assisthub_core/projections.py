@@ -16,7 +16,10 @@ assumed on every event.
 """
 from __future__ import annotations
 
+import difflib
+import hashlib
 import json
+import re
 from datetime import date, datetime, timedelta, timezone
 
 from . import events as _events
@@ -250,5 +253,138 @@ def sync_timetable(conn, args, now):
             "patterns": len(patterns)}
 
 
+EMAIL_DEADLINE_PREFIX = "email-deadline:"
+EMAIL_EVENT_PREFIX = "email-event:"
+EMAIL_MIN_CONFIDENCE = 0.6
+EMAIL_TASK_HORIZON = timedelta(days=120)
+EMAIL_EVENT_HORIZON = timedelta(days=60)
+ASSUMED_EVENT_MINUTES = 60
+MOODLE_SAME_DUE = timedelta(hours=36)
+
+
+def _norm(text):
+    return re.sub(r"[^0-9a-z\u4e00-\u9fff]+", " ", str(text or "").lower()).strip()
+
+
+def _similar(a, b):
+    a, b = _norm(a), _norm(b)
+    if not a or not b:
+        return False
+    if len(a) >= 6 and len(b) >= 6 and (a in b or b in a):
+        return True
+    return difflib.SequenceMatcher(None, a, b).ratio() >= 0.6
+
+
+def _instant(value):
+    try:
+        dt = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+    except (TypeError, ValueError):
+        return None
+    return dt if dt.tzinfo else None
+
+
+def _key(*parts):
+    return hashlib.sha1("|".join(str(p or "") for p in parts).encode("utf-8")).hexdigest()[:16]
+
+
+def _latest_extracts(conn):
+    rows = conn.execute(
+        "SELECT e.source_event_id, e.payload_json FROM source_events e "
+        "JOIN (SELECT idempotency_key, MAX(version) AS v FROM source_events "
+        "      WHERE source = 'gmail' AND kind = 'email_extract' GROUP BY idempotency_key) m "
+        "  ON e.idempotency_key = m.idempotency_key AND e.version = m.v").fetchall()
+    extracts = [(sid, json.loads(payload)) for sid, payload in rows]
+    extracts.sort(key=lambda row: row[1].get("received_at") or "")
+    return extracts
+
+
+def _moodle_covers(conn, title, due):
+    """Moodle's own date is exact: an email about the same assignment adds nothing."""
+    for _, payload, due_iso in _latest_assignments(conn):
+        moodle_due = _instant(due_iso)
+        if moodle_due and abs(moodle_due - due) <= MOODLE_SAME_DUE and _similar(payload.get("title"), title):
+            return True
+    return False
+
+
+def _mail_note(meta, item, extra=""):
+    sender = (meta.get("from") or "").split("<")[0].strip().strip('"') or meta.get("from")
+    return "来自邮件「%s」（%s）：%s%s" % (meta.get("subject"), sender, item.get("evidence"), extra)
+
+
+def _titled(item):
+    title, course = item["title"], item.get("course")
+    return "%s %s" % (course, title) if course and course.lower() not in title.lower() else title
+
+
+def sync_email_items(conn, args, now):
+    """Dated items read from university mail -> tasks (deadlines) and SEMI_FIXED
+    commitments (events). The latest mail about the same deadline wins, so an extension
+    moves the task. Moodle stays authoritative for its assignments; an event already in
+    the schedule under a similar title is not added twice. Changes and cancellations are
+    never applied here: they are counted and shown to the user."""
+    deadlines, events = {}, {}
+    low = notices = 0
+    for message_id, meta in _latest_extracts(conn):
+        for item in meta.get("items") or []:
+            if item.get("for_user") == "no" or (item.get("confidence") or 0) < EMAIL_MIN_CONFIDENCE:
+                low += 1
+            elif item.get("kind") == "deadline":
+                deadlines[_key(item.get("course"), _norm(item["title"]))] = (item, meta)
+            elif item.get("kind") == "event":
+                start = item.get("starts_at") or item.get("due_at")
+                events[_key(item.get("course"), _norm(item["title"]), (start or "")[:16])] = (item, meta)
+            else:
+                notices += 1
+    counts = {"created": 0, "rescheduled": 0, "events_created": 0, "covered": 0, "out_of_range": 0,
+              "unchanged": 0}
+    for key, (item, meta) in deadlines.items():
+        due = _instant(item.get("due_at"))
+        if due is None or not (now < due <= now + EMAIL_TASK_HORIZON):
+            counts["out_of_range"] += 1
+            continue
+        if _moodle_covers(conn, item["title"], due):
+            counts["covered"] += 1
+            continue
+        request_key = EMAIL_DEADLINE_PREFIX + key
+        existing = _projected_task(conn, request_key)
+        if existing is None:
+            _tasks.record_task(conn, {"title": _titled(item), "due": _utc(due), "origin": "email",
+                                      "request_key": request_key, "notes": _mail_note(meta, item)}, now)
+            counts["created"] += 1
+        elif existing["status"] == "open" and existing["due_at"] != _utc(due):
+            _tasks.reschedule_task(conn, {"task_id": existing["task_id"], "due": _utc(due)}, now)
+            counts["rescheduled"] += 1
+        else:
+            counts["unchanged"] += 1
+    for key, (item, meta) in events.items():
+        start = _instant(item.get("starts_at") or item.get("due_at"))
+        if start is None or not (now < start <= now + EMAIL_EVENT_HORIZON):
+            counts["out_of_range"] += 1
+            continue
+        request_key = EMAIL_EVENT_PREFIX + key
+        if conn.execute("SELECT 1 FROM events WHERE request_key = ?", (request_key,)).fetchone():
+            counts["unchanged"] += 1
+            continue
+        end = _instant(item.get("ends_at"))
+        assumed = end is None or end <= start
+        if assumed:
+            end = start + timedelta(minutes=ASSUMED_EVENT_MINUTES)
+        nearby = conn.execute(
+            "SELECT title FROM events WHERE status != 'cancelled' AND starts_at < ? AND ends_at > ?",
+            (_utc(end), _utc(start))).fetchall()
+        if any(_similar(row[0], item["title"]) or (item.get("course") and item["course"] in row[0])
+               for row in nearby):
+            counts["covered"] += 1
+            continue
+        extra = ("；地点 %s" % item["location"] if item.get("location") else "") + \
+                ("；时长按 %d 分钟估" % ASSUMED_EVENT_MINUTES if assumed else "")
+        _events.record_event(conn, {"title": _titled(item), "kind": "SEMI_FIXED", "source": "email",
+                                    "starts_at": start.isoformat(), "ends_at": end.isoformat(),
+                                    "notes": _mail_note(meta, item, extra), "request_key": request_key}, now)
+        counts["events_created"] += 1
+    return dict(counts, applied=True, reason=None, low_confidence=low, notices=notices)
+
+
 COMMANDS = {"sync_source_tasks": sync_source_tasks, "sync_source_events": sync_source_events,
-            "sync_timetable": sync_timetable}
+            "sync_timetable": sync_timetable, "sync_email_items": sync_email_items}

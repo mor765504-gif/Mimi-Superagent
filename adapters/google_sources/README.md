@@ -23,3 +23,27 @@ Credentials: the same one-time consent as the calendar projection
 
 Deploy: `deploy/systemd/assisthub-google-sources.{service,timer}`, every 15 minutes.
 `--dry-run` reads Google and prints counts without sending anything to Core.
+
+## Near-real-time mail and university mail -> schedule
+
+`python -m adapters.google_sources.watch` (unit `assisthub-mail-watch.service`, always
+running) asks Gmail every 30 seconds what changed since the last history id and stores
+changed mail at once. Google's push notifications would need Pub/Sub and a Google-owned
+service account allowed into the Monash organisation; polling the history is one cheap
+call per 30 seconds and needs neither.
+
+New mail from university senders (`uni_mail.UNI_SENDER_SUFFIXES`: Monash addresses and
+the teaching platforms) is read in full by DeepSeek, which lists dated items: deadlines,
+events, changes and cancellations. Items without an offset, without a day, or without a
+quoted sentence are dropped. They are stored as `gmail` / `email_extract`, the call's
+usage goes into Core's ledger, and Core's `sync_email_items` then:
+
+- turns deadlines into tasks (`origin=email`); a later mail about the same deadline moves
+  it; an assignment Moodle already has is left to Moodle, whose date is exact;
+- turns events into SEMI_FIXED commitments (they reach the Google Calendar projection);
+  one already in the schedule under a similar title is not added again;
+- never applies changes or cancellations: the brief lists them for the user to confirm.
+
+On start the watcher backfills the last 90 days of university mail, skipping mail it
+has already read (the ids are in `ASSISTHUB_MAIL_STATE`). Mail from other senders is
+stored as metadata only and never sent to the model.

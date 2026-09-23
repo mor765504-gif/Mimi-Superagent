@@ -34,7 +34,7 @@ COMMAND_TOOLS = ("record_task", "complete_task", "snooze", "reschedule_task",
                  "record_event", "confirm_event", "cancel_event", "plan_schedule",
                  "stage_action", "approve_action", "execute_approved_action", "cancel_action",
                  "sync_source_tasks", "sync_source_events", "update_task",
-                 "sync_timetable")
+                 "sync_timetable", "sync_email_items")
 IMPLEMENTED_TOOLS = ("get_source_health", "get_system_overview", "get_ai_cost", "get_attendance", "get_brief",
                      "get_tasks", "get_waiting", "get_schedule", "get_actions", "get_inbox") + COMMAND_TOOLS
 
@@ -215,7 +215,7 @@ def _latest_moodle_assignments(conn):
     return [(json.loads(payload), occurred_at) for payload, occurred_at in cur.fetchall()]
 
 
-GOOGLE_KINDS = (("gmail", "email"), ("gmail", "sent_thread"), ("drive", "file"))
+GOOGLE_KINDS = (("gmail", "email"), ("gmail", "sent_thread"), ("gmail", "email_extract"), ("drive", "file"))
 
 
 def _latest_google_rows(ctx):
@@ -241,7 +241,8 @@ def _dispatch_get_inbox(args, ctx):
     now = ctx.now()
     hours = int((args or {}).get("hours") or 48)
     rows = _latest_google_rows(ctx)
-    data = {"mail": mail_section(rows["email"], rows["sent_thread"], now, window=timedelta(hours=hours)),
+    data = {"mail": mail_section(rows["email"], rows["sent_thread"], now, window=timedelta(hours=hours),
+                                 extract_rows=rows["email_extract"]),
             "drive": drive_section(rows["file"], now, window=timedelta(hours=hours))}
     gaps = ["%s: %s" % (k, g) for k, v in data.items() for g in v.get("gaps") or []]
     has = any(v["status"] == "ok" for v in data.values())
@@ -292,7 +293,7 @@ def _dispatch_get_brief(args, ctx):
                       schedule=_safe(lambda: _schedule(ctx, now, 1)),
                       actions=_safe(lambda: _dispatch_get_actions({}, ctx)),
                       google_rows=_safe(lambda: _latest_google_rows(ctx)) or {"email": None, "sent_thread": None,
-                                                                              "file": None})
+                                                                              "email_extract": [], "file": None})
 
 
 _DISPATCH = {
