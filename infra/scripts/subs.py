@@ -48,6 +48,14 @@ AI_DOMAINS = [
     "character.ai", "huggingface.co", "openrouter.ai", "midjourney.com",
 ]
 
+# Overseas services that mainland lists misclassify as domestic. Lark
+# (international) is ICP-registered, so geosite:cn carries larksuite.com and
+# mainland-aware clients sent it DIRECT, although it is served from SG/JP.
+# Mainland Feishu (feishu.cn, larkoffice.com) is deliberately left alone.
+HK_RULES = [
+    "DOMAIN-KEYWORD,larksuite",
+]
+
 
 def b64(s):
     return base64.b64encode(s.encode()).decode()
@@ -106,9 +114,10 @@ def render(cred, cfg):
     tw_pw = tw_password(cfg)
     # Load and verify once before any user is rendered or published.
     gfw = routing_policy.load_gfw_snapshot(GFW_SNAPSHOT)
-    mihomo_rules = routing_policy.build_mihomo_rules(gfw, AI_DOMAINS, subscription_host=DOMAIN)
+    mihomo_rules = routing_policy.build_mihomo_rules(
+        gfw, AI_DOMAINS, subscription_host=DOMAIN, hk_rules=HK_RULES)
     shadowrocket_rules = '\n'.join(routing_policy.build_shadowrocket_rules(
-        gfw, AI_DOMAINS, subscription_host=DOMAIN))
+        gfw, AI_DOMAINS, subscription_host=DOMAIN, hk_rules=HK_RULES))
     outputs = {}
     for u in users:
         tag = u['sub_tag']
