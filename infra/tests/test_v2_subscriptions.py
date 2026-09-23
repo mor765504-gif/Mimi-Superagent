@@ -46,6 +46,17 @@ class RenderTests(unittest.TestCase):
         source = (Path(__file__).parent / 'fixtures' / 'legacy_subs_baseline.py').read_text()
         baseline = types.ModuleType('legacy_subscription_baseline')
         exec(compile(source, 'frozen-legacy-subs.py', 'exec'), baseline.__dict__)
+        # The only intended legacy delta since the freeze is the forced-HK
+        # routing layer; feed it to the frozen renderer and keep every other
+        # byte pinned.
+        policy = baseline.routing_policy
+        baseline.routing_policy = types.SimpleNamespace(
+            load_gfw_snapshot=policy.load_gfw_snapshot,
+            build_mihomo_rules=lambda *a, **k: policy.build_mihomo_rules(
+                *a, hk_rules=subs.HK_RULES, **k),
+            build_shadowrocket_rules=lambda *a, **k: policy.build_shadowrocket_rules(
+                *a, hk_rules=subs.HK_RULES, **k),
+            mihomo_dns=policy.mihomo_dns)
         cred, cfg = dummy_cred(), dummy_config()
         expected = baseline.render(cred, cfg)
         self.assertEqual(subs.render(cred, cfg), expected)

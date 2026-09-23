@@ -67,7 +67,7 @@ def main():
                     for role in ('V4','V6'):
                         assert proxies['AI-REALITY-'+role]['uuid']==u['roles']['ai']['uuid']
                     assert proxies['AI-HY2']['password']==u['roles']['ai']['hy2_password']
-                assert len(doc['rules'])==7019
+                assert len(doc['rules'])==7020
                 assert 'rule-providers' not in doc and 'proxy-providers' not in doc
                 assert not any(x in body.lower() for x in ['geosite','geoip'])
                 cache=folder/f'{mode}-cache-{i}'; cache.mkdir(); assert not list(cache.iterdir())
