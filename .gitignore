@@ -7,3 +7,17 @@ venv/
 .DS_Store
 __pycache__/
 *.pyc
+
+# Local construction worktrees
+.worktrees/
+
+# Secrets and session state never enter Git (templates use *.example)
+!*.env.example
+*.pem
+*.key
+*.p12
+secrets/
+auth/
+*credentials*.json
+*token*.json
+!**/tests/**/fixtures/**

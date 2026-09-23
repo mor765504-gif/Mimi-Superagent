@@ -7,11 +7,13 @@ Personal AI secretary system. The current runtime direction is **Feishu/Lark →
 Read in this order:
 
 1. [AGENTS.md](AGENTS.md) — repository authority, engineering discipline and release boundaries.
-2. [docs/architecture/LEAN_CORE.md](docs/architecture/LEAN_CORE.md) — the single current architecture.
-3. [docs/program/NEXT.md](docs/program/NEXT.md) — current execution queue and concrete blockers.
-4. [docs/SERVER_STATE.md](docs/SERVER_STATE.md) — dated production observation. It is not a live status endpoint.
+2. [docs/architecture/REPOSITORY.md](docs/architecture/REPOSITORY.md) — 仓库总控模型：main 是总控，worktree 是施工现场，板块划分，文档分层，最低权限默认值。
+3. [docs/architecture/LEAN_CORE.md](docs/architecture/LEAN_CORE.md) — the single current architecture.
+4. [docs/program/NEXT.md](docs/program/NEXT.md) — current execution queue and concrete blockers.
+5. [docs/plans/README.md](docs/plans/README.md) — 尚未落地的规划与待决事项。
+6. [docs/SERVER_STATE.md](docs/SERVER_STATE.md) — dated production observation. It is not a live status endpoint.
 
-The original AH-001…AH-112 product requirements remain the complete scope baseline. Their original wording stays in [docs/v4-architecture/CAPABILITY_COVERAGE.md](docs/v4-architecture/CAPABILITY_COVERAGE.md). AH-037 RA opportunity monitoring is retired by user decision; the former ChatGPT-first runtime entry is superseded by Feishu → Hermes. Historical architecture documents do not override the current Lean Core.
+The original AH-001…AH-112 product requirements remain the complete scope baseline. Their original wording stays in [docs/architecture/CAPABILITY_COVERAGE.md](docs/architecture/CAPABILITY_COVERAGE.md). AH-037 RA opportunity monitoring is retired by user decision; the former ChatGPT-first runtime entry is superseded by Feishu → Hermes. Historical architecture documents do not override the current Lean Core.
 
 ## Current repository layout
 
@@ -20,11 +22,13 @@ The original AH-001…AH-112 product requirements remain the complete scope base
 | `core/` | Single-writer SQLite Lean Core, named tools, jobs, usage ledger, backup/restore and MCP bridge |
 | `adapters/` | Durable source spool, mapping, drain daemon and legacy health bridge |
 | `deploy/` | Current deployment templates and Hermes persona source |
-| `attendance/` | Attendance/Moodle pipeline imported into the monorepo with history |
-| `infra/` | Network/VPN project imported into the monorepo; it keeps stricter local operating rules |
+| `attendance/` | Attendance/Moodle pipeline (formerly `assisthub-attendance`, now archived read-only) |
+| `infra/` | Network/VPN project (formerly `runcaihub-infra`, now archived read-only); it keeps stricter local operating rules |
 | `ops/` | Deterministic legacy ops probe |
 | `bridge/`, `db/`, `vps/` | Compatibility code and dated historical/runtime material |
-| `docs/` | Current architecture/program docs plus historical baselines |
+| `docs/architecture/`, `docs/program/` | Current architecture, repository model, product scope, execution queue |
+| `docs/plans/` | Plans not yet landed, pending decisions |
+| `docs/history/` | Superseded architecture, baselines and dated observations (read-only) |
 
 As observed in [docs/SERVER_STATE.md](docs/SERVER_STATE.md) on 2026-09-22, the read-only Feishu → Hermes → Core chain was running for attendance, source health, system overview and AI-cost queries, while legacy services still depended on PostgreSQL. Re-observe production before making operational claims or changes.
 
@@ -32,4 +36,4 @@ As observed in [docs/SERVER_STATE.md](docs/SERVER_STATE.md) on 2026-09-22, the r
 
 This is a single-user system. Prefer one clear implementation path, one relevant validation pass and one concise delivery record. Preserve rollback, data integrity, permissions, receipts and secret handling; do not reproduce enterprise ceremony that adds no safety.
 
-Historical material from 2026-09-14/16 is indexed under `docs/baseline/` and `docs/v4-architecture/`. It remains useful for provenance, evidence and reusable implementation ideas, but it is not the default construction plan.
+Historical material from 2026-09-14/16 is indexed in [docs/history/](docs/history/README.md). It remains useful for provenance, evidence and reusable implementation ideas, but it is not the default construction plan.

@@ -17,7 +17,7 @@
 
 ## Historical v4 ledger — preserved below
 
-基准包：`docs/v4-architecture/`（AssistHub_RuncaiHub_Architecture_v4.0，SHA256SUMS 34/34 校验通过，2026-09-16）
+基准包：`docs/history/v4-architecture/`（AssistHub_RuncaiHub_Architecture_v4.0，SHA256SUMS 34/34 校验通过，2026-09-16）
 分支：`feat/v4-baseline`
 
 记录格式依 CODEX_START「持久进度格式」。本账本只记结论与证据路径，不搬运全量历史。
@@ -40,12 +40,12 @@
 | 项 | 内容 |
 |---|---|
 | 状态 | **delivered** |
-| 变更文件 | `docs/architecture/REPO_MAP.md` |
+| 变更文件 | `docs/history/REPO_MAP-2026-09-16.md` |
 | commit | 见本次提交 |
 | 执行命令 | SSH 实测 `/tmp/b01b.sh`；本地 `git` / `gh` 查询 |
 | 执行时间 | 2026-09-16T10:13:11Z、10:13:40Z（UTC） |
 | 环境 | 生产 VPS 23.27.96.243；本地 macOS git 工作树 |
-| 证据路径 | `docs/architecture/REPO_MAP.md` 各节内联 |
+| 证据路径 | `docs/history/REPO_MAP-2026-09-16.md` 各节内联 |
 | 覆盖需求 | AH-108、AH-109、AH-112 |
 | **尚未验证** | 数据库内部一切（schema、角色实际权限、RLS、sequence、行数、队列水位）；未做独立 reviewer 审查 |
 | review 结果 | `not_independently_reviewed` |
@@ -66,12 +66,12 @@
 | 项 | 内容 |
 |---|---|
 | 状态 | **delivered_with_blocker** |
-| 变更文件 | `docs/architecture/DATA_BASELINE.json` |
+| 变更文件 | `docs/history/DATA_BASELINE-2026-09-16.json` |
 | commit | 见本次提交 |
 | 执行命令 | SSH 实测 `/tmp/b03.sh`（6 次连接探测 + TCP 探测 + 全盘导出搜索 + 迁移文件清点） |
 | 执行时间 | 2026-09-16T10:14:13Z（UTC） |
 | 环境 | 生产 VPS；连接以 `assisthub` 用户经 `systemd-run` + `EnvironmentFile` 执行，未读取亦未输出任何口令 |
-| 证据路径 | `docs/architecture/DATA_BASELINE.json` |
+| 证据路径 | `docs/history/DATA_BASELINE-2026-09-16.json` |
 | 覆盖需求 | — |
 | **尚未验证** | 源库版本、扩展、schema、RLS、函数、sequence、行数、队列水位、库大小、增长率 —— 全部 `unknown`，因源库不可读；**明确不得由历史对话填充** |
 | review 结果 | `not_independently_reviewed` |

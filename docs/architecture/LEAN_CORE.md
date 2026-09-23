@@ -10,7 +10,7 @@ Status: current architecture authority. Deployment truth is tracked separately i
 - AssistHub is the thin canonical business backend: state, named queries/commands, permissions, scheduling constraints, idempotency, receipts, health and external-action readback.
 - Canonical structured state moves toward a single-writer SQLite Core plus private blobs for necessary evidence.
 - ChatGPT is not a runtime dependency. It remains optional for engineering, research and manual assistance.
-- The original AH-001…AH-112 requirement wording remains the complete product baseline in `docs/v4-architecture/CAPABILITY_COVERAGE.md`. Only explicit user decisions can revise or retire an item.
+- The original AH-001…AH-112 requirement wording remains the complete product baseline in `docs/architecture/CAPABILITY_COVERAGE.md`. Only explicit user decisions can revise or retire an item.
 
 ## System shape
 

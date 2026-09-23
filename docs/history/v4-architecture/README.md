@@ -1,4 +1,4 @@
-> **Historical v4 reference.** This document records the 2026-09-16 architecture/work programme and is no longer the current construction authority. Use [../architecture/LEAN_CORE.md](../architecture/LEAN_CORE.md) and [../program/NEXT.md](../program/NEXT.md) for current work. The original AH-001…AH-112 requirement wording remains preserved in `CAPABILITY_COVERAGE.md`.
+> **Historical v4 reference.** This document records the 2026-09-16 architecture/work programme and is no longer the current construction authority. Use [../architecture/LEAN_CORE.md](../../architecture/LEAN_CORE.md) and [../program/NEXT.md](../../program/NEXT.md) for current work. The original AH-001…AH-112 requirement wording remains preserved in [`docs/architecture/CAPABILITY_COVERAGE.md`](../../architecture/CAPABILITY_COVERAGE.md).
 >
 # AssistHub / RuncaiHub v4.0 工程设计包
 
@@ -17,7 +17,7 @@
 
 ## 全范围与可追踪施工
 
-[CAPABILITY_COVERAGE.md](CAPABILITY_COVERAGE.md)逐字保留原112条要求与编号；111条仍在需求范围，AH-037 RA岗位监测退役。111是保留需求数，不是当前可用功能数。科研、导师申请、会议资助和其他领域均保留。
+[CAPABILITY_COVERAGE.md](../../architecture/CAPABILITY_COVERAGE.md)逐字保留原112条要求与编号；111条仍在需求范围，AH-037 RA岗位监测退役。111是保留需求数，不是当前可用功能数。科研、导师申请、会议资助和其他领域均保留。
 
 [CAPABILITY_REGISTRY.json](CAPABILITY_REGISTRY.json)供导入需求总账；[WORK_PACKAGES.json](WORK_PACKAGES.json)供Controller调度；[ACCEPTANCE_TESTS.json](ACCEPTANCE_TESTS.json)包含86条工作包验收与32条跨链黄金场景，共118条。全部是验收合同，状态not_run，不是118个通过测试。
 

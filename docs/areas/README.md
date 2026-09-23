@@ -4,7 +4,7 @@
 
 **规则**：
 - 每个板块对应一个分支 `area/<板块>`、一个 worktree、一个主要写入者。
-- 板块分支**不自动进 main**，main 保持冻结基线。何时合并、合并哪些由润决定，走正常 PR。
+- main 是总控中心；板块分支不自动进 main，一个变更组完成后走 PR 合入。阶段快照和板块记录留在板块 worktree。完整规则见 [../architecture/REPOSITORY.md](../architecture/REPOSITORY.md)。
 - 共享目录（`deploy/systemd/`、`adapters/tests/`）按文件归属，见各板块记录。
 - 生产状态以 `docs/SERVER_STATE.md` 的日期记录为准。本次整理没有访问 VPS，也没有改动生产。
 
@@ -14,7 +14,7 @@
 
 | 板块 | 分支 | 负责路径 | 记录 |
 |---|---|---|---|
-| program 总控 | `area/program` | `README.md` `AGENTS.md` `docs/`（架构、NEXT、SERVER_STATE、历史基线、v4 档案） | 本文件 |
+| program 总控 | `area/program` | `README.md` `AGENTS.md` `.github/` `docs/`（architecture、program、plans、history、SERVER_STATE） | 本文件 |
 | core | `area/core` | `core/` | [core.md](https://github.com/mor765504-gif/assisthub/blob/area/core/docs/areas/core.md) |
 | 秘书界面（秘秘·转链接·AI日报·Lark 卡片） | `area/secretary` | `deploy/hermes/` `adapters/{lark_status,share_intake,ai_daily}/` `deploy/caddy/` | [secretary.md](https://github.com/mor765504-gif/assisthub/blob/area/secretary/docs/areas/secretary.md) |
 | Google | `area/google` | `adapters/{gcal_projection,google_sources}/`、Hermes google 补丁 | [google.md](https://github.com/mor765504-gif/assisthub/blob/area/google/docs/areas/google.md) |
@@ -31,7 +31,7 @@
 - **Core 状态**：任务、等待（收到不算完成）、日程（FIXED/SEMI_FIXED/MOVABLE、容量、滚动重排）、需批准的动作、上下文登记、用量和成本（未知不记 0）、健康状况，schema v7。
 - **自动化**：08:00 早报；每 5 分钟状态卡，降级或恢复时才推送；每 30 分钟 upkeep（Moodle 作业 → 任务、课程、推断课表、邮件条目、重新排程）；每 15 分钟做 Google 日历投影和 Gmail/Drive 读取；每 10 分钟同步用量；签到码识别。
 - **没上线或停用**：WhatsApp（停用）、邮件常驻监视（撤回）、跟进消息发送（设计上拒绝执行）、转链接的真实按钮确认（线上未走通）。
-- **需求覆盖**：AH-001…AH-112 原文见 `docs/v4-architecture/CAPABILITY_COVERAGE.md`。“已实现的部分”不等于“需求已完成”，需求范围、交付范围、运行健康三件事分开看。
+- **需求覆盖**：AH-001…AH-112 原文见 `docs/architecture/CAPABILITY_COVERAGE.md`。“已实现的部分”不等于“需求已完成”，需求范围、交付范围、运行健康三件事分开看。
 
 ## GitHub 与本地记录对照（2026-09-23）
 
@@ -48,14 +48,10 @@
 | 本地未提交改动 | 所有 checkout 都干净，没有只在本地的产物；09-22/23 的施工记录都已通过 PR 和 SERVER_STATE 上传 | 无 |
 | 自动部署触发 | 仓库没有 Actions、webhook，也没有按分支名拉取的部署脚本 | 推送 `area/*` 不影响生产 |
 
-## 待批准（未执行）
+## 待批准
 
-1. 删除 GitHub 上已合并的旧分支（`feat/* fix/* docs/* lean/* chore/* cleanup/*`，全部可从 main 找回；按 v1.1 方案，删除前还要再核对一次 head）。
-2. 关闭 `assisthub-attendance` 的 PR #1，并注明代码已在 monorepo。
-3. 把本地 `runcaihub` B0 仓库归档到 GitHub（例如作为 archive 标签）；推送前要先做一次密钥扫描。
-4. infra 的唯一事实源：继续在独立仓库改，然后同步进 monorepo；还是改为只在 monorepo 改、把独立仓库设为只读。
-5. 旧独立仓库的本地 checkout（`assisthub-attendance{,-rt,-spool}`）都已推送、干净，可以删除。
+已移到 [../plans/pending-decisions.md](../plans/pending-decisions.md)。2026-09-23 仓库整合已处理第 2、4 项（attendance PR #1 关闭；infra 唯一事实源定为 monorepo，两个独立仓库只读归档）。
 
 ## 下一轮开工顺序
 
-`README.md` → `AGENTS.md` → `docs/architecture/LEAN_CORE.md` → `docs/program/NEXT.md` → 本索引 → 对应板块的记录 → 该板块的代码。
+`README.md` → `AGENTS.md` → `docs/architecture/REPOSITORY.md` → `docs/architecture/LEAN_CORE.md` → `docs/program/NEXT.md` → `docs/plans/README.md` → 本索引 → 对应板块的记录 → 该板块的代码。
