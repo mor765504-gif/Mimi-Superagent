@@ -177,6 +177,25 @@ TOOL_SPECS = [
          "my_classes": {"type": ["array", "null"], "items": {"type": "object"}},
          "rebuild": {"type": ["boolean", "null"]}},
          "additionalProperties": False}},
+    {"name": "get_context", "description": "Where the user currently stands, one line per subject (e.g. an "
+     "application's status, a stable decision), most important first. Confirmed summaries only.",
+     "inputSchema": {"type": "object", "properties": {"include_historical": {"type": ["boolean", "null"]}},
+                     "additionalProperties": False}},
+    {"name": "upsert_context", "description": "Record or replace the current state of one subject, after the user "
+     "confirmed it. subject_key is a stable slug (cuhk_exchange); summary is one line. lifecycle: stable (a lasting "
+     "decision), active (in progress), temporary (short-lived), historical. Not for tasks, waits or appointments. "
+     "Check data.applied (already_recorded / unchanged mean nothing new was written).",
+     "inputSchema": {"type": "object", "properties": {
+         "subject_key": {"type": "string"}, "summary": {"type": "string"}, "domain": {"type": ["string", "null"]},
+         "lifecycle": {"type": ["string", "null"], "enum": ["stable", "active", "temporary", "historical", None]},
+         "importance": {"type": ["string", "null"], "enum": ["high", "medium", "low", None]},
+         "valid_until": {"type": ["string", "null"]}, "request_key": {"type": ["string", "null"]},
+         "expected_version": {"type": ["integer", "null"]}},
+         "required": ["subject_key", "summary"], "additionalProperties": False}},
+    {"name": "close_context", "description": "A subject is no longer current: kept as historical, not deleted.",
+     "inputSchema": {"type": "object", "properties": {
+         "subject_key": {"type": "string"}, "request_key": {"type": ["string", "null"]}},
+         "required": ["subject_key"], "additionalProperties": False}},
     {"name": "get_source_health", "description": "Per-source green/yellow/grey/red health from the ops probe.",
      "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False}},
     {"name": "get_system_overview", "description": "Aggregate source health, tool availability, and pending counts.",

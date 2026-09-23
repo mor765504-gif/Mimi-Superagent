@@ -19,6 +19,7 @@ from . import events as _events
 from . import projections as _projections
 from . import tasks as _tasks
 from . import waiting as _waiting
+from . import context as _context
 from .usage import ledger as _ledger
 
 SCHEMA_DIR = Path(__file__).resolve().parent
@@ -31,6 +32,7 @@ MIGRATIONS = [
     (4, SCHEMA_DIR / "schema_v4.sql"),
     (5, SCHEMA_DIR / "schema_v5.sql"),
     (6, SCHEMA_DIR / "schema_v6.sql"),
+    (7, SCHEMA_DIR / "schema_v7.sql"),
 ]
 
 
@@ -255,12 +257,12 @@ class Store:
 
     # ---- task and waiting commands ---------------------------------------
     def command(self, name, args, now=None):
-        """Run one named state command (tasks/waiting/events/actions COMMANDS) in a
+        """Run one named state command (tasks/waiting/events/actions/context COMMANDS) in a
         single writer transaction and return its receipt. TaskInputError
         propagates after rollback; a business refusal (not found, conflict)
         commits nothing but is a normal receipt with applied=False."""
         command = {**_tasks.COMMANDS, **_waiting.COMMANDS, **_events.COMMANDS, **_actions.COMMANDS,
-                   **_projections.COMMANDS}[name]
+                   **_projections.COMMANDS, **_context.COMMANDS}[name]
         now = now or datetime.now(timezone.utc)
         with self._lock:
             self.conn.execute("BEGIN IMMEDIATE")

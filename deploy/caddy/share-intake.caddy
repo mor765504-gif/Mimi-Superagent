@@ -1,0 +1,5 @@
+# Add inside the existing 23-27-96-243.sslip.io { ... } block, before the catch-all `handle`.
+# Only the signed download path is exposed; the daemon's socket (create/apply) is never public.
+	handle /share-intake/download/* {
+		reverse_proxy 127.0.0.1:8791
+	}

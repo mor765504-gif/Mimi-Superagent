@@ -1,0 +1,273 @@
+"""create -> confirm -> Core, against a real temporary Core (store + registry), plus one
+smoke across the real sockets: Core server, the Share Intake daemon socket, its HTTP
+download endpoint and the MCP proxy."""
+import io
+import json
+import shutil
+import tempfile
+import threading
+import unittest
+from datetime import datetime, timedelta, timezone
+from http.client import HTTPConnection
+from pathlib import Path
+from urllib.parse import urlsplit
+
+from assisthub_core import store as st
+from assisthub_core.core_protocol import CoreClient, CoreUnavailable
+from assisthub_core.server import CoreServer
+from assisthub_core.tools import registry
+
+from adapters.share_intake import cards, download_server, extractor, mcp_server, service
+from adapters.share_intake.cache import SNAPSHOT_TTL, SnapshotStore
+from adapters.tests import share_intake_fixtures as f
+from adapters.tests.test_share_intake_analyzer import FIXTURE_REPLY, FakeChat
+
+NOW = datetime(2026, 9, 23, 4, 0, tzinfo=timezone.utc)
+SECRET = bytes(range(32))
+URL = "https://chatgpt.com/share/68d1c492-1540-8006-aa29-ee2e0a831385"
+PAGE = f.share_html(f.MIXED)
+
+
+class LocalCore:
+    """The Core client surface Share Intake uses, served by a real Store and registry."""
+
+    def __init__(self, tmp):
+        self.store = st.Store(tmp / "core.db", tmp / "blobs")
+        self.db, self.down, self.usage, self.health = tmp / "core.db", False, [], []
+
+    def tool(self, name, args):
+        if self.down:
+            raise CoreUnavailable("down")
+        ctx = registry.ToolContext(reader=lambda: st.open_reader(self.db), env={}, now=lambda: NOW,
+                                   command=self.store.command)
+        return registry.call_tool(name, args, ctx)
+
+    def record_usage(self, usage):
+        self.usage.append(usage)
+
+    def report_health(self, obs):
+        self.health += obs
+
+    def count(self, table):
+        return self.store.conn.execute("SELECT COUNT(*) FROM %s" % table).fetchone()[0]
+
+
+class FakeLark:
+    def __init__(self):
+        self.sent, self.updated = [], []
+
+    def send_card(self, chat_id, card, uuid):
+        self.sent.append(card)
+        return "om_%d" % len(self.sent)
+
+    def update_card(self, message_id, card):
+        self.updated.append((message_id, card))
+
+
+class ApplyTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.core, self.lark, self.clock = LocalCore(self.tmp), FakeLark(), [NOW]
+        self.chat = FakeChat(FIXTURE_REPLY)
+        self.svc = service.ShareIntake(SnapshotStore(self.tmp / "si"), SECRET, "https://h.example", self.core,
+                                       chat=self.chat, lark=self.lark, chat_id="oc_x",
+                                       fetch=lambda url, proxy: PAGE, now=lambda: self.clock[0])
+
+    def tearDown(self):
+        self.core.store.close()
+        shutil.rmtree(self.tmp)
+
+    def create(self):
+        out = self.svc.create(URL)
+        self.assertEqual(out["status"], "ok")
+        return out
+
+    def test_create_gives_link_first_then_proposals_and_writes_nothing(self):
+        out = self.create()
+        self.assertEqual([c["header"]["title"]["content"] for c in self.lark.sent], ["📄 已转换为 Markdown", "🧠 我看完了"])
+        self.assertIn(out["snapshot"]["download_url"], json.dumps(self.lark.sent[0], ensure_ascii=False))
+        self.assertEqual(out["analysis"]["recommended_ids"], ["p1", "p2", "p3", "p4"])
+        for table in ("tasks", "waiting", "events", "context_items"):
+            self.assertEqual(self.core.count(table), 0, table)  # nothing before confirmation
+        self.assertEqual(len(self.core.usage), 1)
+        # Hermes gets metadata, never the Markdown
+        self.assertNotIn("材料清单", json.dumps(out, ensure_ascii=False))
+        # the analyzer read exactly the bytes the link serves
+        path = urlsplit(out["snapshot"]["download_url"])
+        status, _, body = download_server.download_response(self.svc.store, SECRET, path.path + "?" + path.query, NOW)
+        self.assertEqual(status, 200)
+        self.assertIn(body.decode("utf-8"), self.chat.calls[0][1]["content"])
+
+    def test_confirm_once_writes_each_item_twice_creates_nothing(self):
+        out = self.create()
+        sid, h = out["snapshot"]["snapshot_id"], out["analysis"]["proposal_set_hash"]
+        first = self.svc.apply(sid, h)
+        self.assertEqual((first["status"], [r["outcome"] for r in first["results"]]), ("ok", ["created"] * 4))
+        self.assertEqual([self.core.count(t) for t in ("tasks", "events", "waiting", "context_items")], [1, 1, 1, 1])
+        self.assertEqual(self.lark.updated[-1][0], "om_2")  # the proposals card is replaced by the result
+        again = self.svc.apply(sid, h)
+        self.assertEqual([r["outcome"] for r in again["results"]], ["duplicate"] * 4)
+        self.assertEqual([self.core.count(t) for t in ("tasks", "events", "waiting", "context_items")], [1, 1, 1, 1])
+        self.assertIn("没有重复创建", json.dumps(self.lark.updated[-1][1], ensure_ascii=False))
+
+    def test_partial_selection(self):
+        out = self.create()
+        by_title = {p["title"]: p["proposal_id"] for p in out["analysis"]["proposals"]}
+        pick = [by_title["CUHK 网申已提交"], by_title["考虑 10 月去香港买手机"]]  # the user may pick a tentative one
+        got = self.svc.apply(out["snapshot"]["snapshot_id"], out["analysis"]["proposal_set_hash"], pick)
+        self.assertEqual([r["outcome"] for r in got["results"]], ["created", "created"])
+        self.assertEqual((self.core.count("context_items"), self.core.count("tasks"), self.core.count("events")), (1, 1, 0))
+
+    def test_refusals_write_nothing(self):
+        out = self.create()
+        sid, h = out["snapshot"]["snapshot_id"], out["analysis"]["proposal_set_hash"]
+        self.assertEqual(self.svc.apply(sid, "sha256:" + "0" * 64)["reason"], "hash_mismatch")
+        self.assertEqual(self.svc.apply(sid, h, ["p99"])["reason"], "unknown_ids")
+        no_time = next(p["proposal_id"] for p in out["analysis"]["proposals"] if p["title"] == "也许下周去旅行")
+        self.assertEqual(self.svc.apply(sid, h, [no_time])["reason"], "not_applicable")
+        # proposals edited on disk after they were shown
+        pset = self.svc.store.read_json(sid, "proposals.json")
+        pset["proposals"][0]["title"] = "篡改"
+        self.svc.store.write_json(sid, "proposals.json", pset)
+        self.assertEqual(self.svc.apply(sid, h)["reason"], "modified")
+        self.assertEqual(sum(self.core.count(t) for t in ("tasks", "events", "waiting", "context_items")), 0)
+
+    def test_expired_set_is_refused_and_gc_removes_it(self):
+        out = self.create()
+        sid, h = out["snapshot"]["snapshot_id"], out["analysis"]["proposal_set_hash"]
+        self.clock[0] = NOW + SNAPSHOT_TTL
+        self.assertEqual(self.svc.apply(sid, h)["reason"], "expired")
+        self.assertEqual(self.svc.gc()["deleted"], 1)
+        self.assertEqual(self.svc.apply(sid, h)["reason"], "expired")
+        self.assertEqual(self.core.health[-1]["health"], "healthy")
+
+    def test_core_failure_is_reported_per_item(self):
+        out = self.create()
+        self.core.down = True
+        got = self.svc.apply(out["snapshot"]["snapshot_id"], out["analysis"]["proposal_set_hash"])
+        self.assertEqual((got["status"], {r["outcome"] for r in got["results"]}), ("failed", {"failed"}))
+        self.assertIn("Core 暂时不可用", json.dumps(self.lark.updated[-1][1], ensure_ascii=False))
+        self.core.down = False
+        retry = self.svc.apply(out["snapshot"]["snapshot_id"], out["analysis"]["proposal_set_hash"])
+        self.assertEqual({r["outcome"] for r in retry["results"]}, {"created"})
+
+    def test_dismiss(self):
+        out = self.create()
+        got = self.svc.dismiss(out["snapshot"]["snapshot_id"], out["analysis"]["proposal_set_hash"])
+        self.assertEqual(got["status"], "ok")
+        self.assertEqual(self.lark.updated[-1][1]["header"]["title"]["content"], "已忽略")
+
+    def test_analysis_failure_still_delivers_the_markdown(self):
+        self.svc.chat = FakeChat("nope", "still nope")
+        out = self.svc.create(URL)
+        self.assertEqual((out["status"], out["analysis"]["status"]), ("ok", "failed"))
+        self.assertIn("download_url", out["snapshot"])
+        self.assertEqual(self.lark.sent[-1]["header"]["title"]["content"], "🧠 内容判断失败")
+        self.assertEqual(len(self.core.usage), 2)  # both attempts are in the ledger
+
+    def test_same_share_again_reuses_the_snapshot(self):
+        first = self.create()
+        second = self.svc.create(URL)
+        self.assertTrue(second["reused_earlier_snapshot"])
+        self.assertEqual(second["snapshot"]["snapshot_id"], first["snapshot"]["snapshot_id"])
+        self.assertEqual(len(self.chat.calls), 1)  # not analysed (or paid for) twice
+
+    def test_fetch_failure_says_why_and_stores_nothing(self):
+        def gone(url, proxy):
+            raise extractor.ShareError("deleted")
+        self.svc._fetch = gone
+        out = self.svc.create(URL)
+        self.assertEqual((out["status"], out["reason"]), ("failed", "deleted"))
+        self.assertIn("没能读取", out["message"])
+        self.assertEqual(self.svc.create("https://example.com/x")["reason"], "invalid_url")
+        self.assertFalse((self.tmp / "si" / "snapshots").exists() and any((self.tmp / "si" / "snapshots").iterdir()))
+
+    def test_zero_proposals(self):
+        self.svc.chat = FakeChat({"proposals": []})
+        out = self.svc.create(URL)
+        self.assertEqual(out["analysis"]["status"], "empty")
+        self.assertIn("我没发现", json.dumps(self.lark.sent[-1], ensure_ascii=False))
+
+    def test_card_shape(self):
+        out = self.create()
+        card = self.lark.sent[1]
+        buttons = card["elements"][1]["actions"]
+        self.assertEqual([b["text"]["content"] for b in buttons], ["确认加入 4 项", "调整", "忽略"])
+        self.assertEqual(buttons[0]["value"], {"share_intake": "apply", "snapshot_id": out["snapshot"]["snapshot_id"],
+                                               "proposal_set_hash": out["analysis"]["proposal_set_hash"],
+                                               "proposal_ids": ["p1", "p2", "p3", "p4"]})
+        text = card["elements"][0]["content"]
+        self.assertIn("另有 2 项低优先级候选", text)  # 7 proposals, 5 shown
+        # the number shown for an item is its proposal id: "只加 1 和 3" means p1 and p3
+        for p in out["analysis"]["proposals"][:5]:
+            shown = ("%s. **%s**" if p["recommended"] else "%s. %s") % (p["proposal_id"][1:], p["title"])
+            self.assertIn(shown, text)
+
+
+class CrossBoundarySmoke(unittest.TestCase):
+    """Real Core server socket <- daemon <- unix socket <- MCP proxy; download over HTTP."""
+
+    def test_share_link_to_core_through_every_socket(self):
+        tmp = Path(tempfile.mkdtemp(dir="/tmp"))  # AF_UNIX paths must stay short
+        try:
+            core_sock, si_sock = str(tmp / "core.sock"), str(tmp / "si.sock")
+            with CoreServer(tmp / "core.db", tmp / "blobs", core_sock):
+                svc = service.ShareIntake(SnapshotStore(tmp / "si"), SECRET, "http://127.0.0.1", CoreClient(core_sock),
+                                          chat=FakeChat(FIXTURE_REPLY), fetch=lambda url, proxy: PAGE)
+                stop = threading.Event()
+                port = _free_port()
+                runner = threading.Thread(target=download_server.serve, args=(svc, si_sock, port, stop), daemon=True)
+                runner.start()
+                _wait_for(si_sock)
+
+                def mcp(name, args):
+                    out = io.StringIO()
+                    mcp_server.serve(CoreClient(si_sock, timeout=30), io.StringIO(json.dumps(
+                        {"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                         "params": {"name": name, "arguments": args}}) + "\n"), out)
+                    return json.loads(json.loads(out.getvalue())["result"]["content"][0]["text"])
+
+                created = mcp("share_intake_create", {"url": URL})
+                link = urlsplit(created["snapshot"]["download_url"])
+                conn = HTTPConnection("127.0.0.1", port, timeout=5)
+                conn.request("GET", link.path + "?" + link.query)
+                resp = conn.getresponse()
+                self.assertEqual((resp.status, resp.getheader("Content-Type")), (200, "text/markdown; charset=utf-8"))
+                self.assertTrue(resp.read().startswith("# 测试对话".encode()))
+                args = {"snapshot_id": created["snapshot"]["snapshot_id"],
+                        "proposal_set_hash": created["analysis"]["proposal_set_hash"]}
+                applied = mcp("share_intake_apply", args)
+                self.assertEqual([r["outcome"] for r in applied["results"]], ["created"] * 4)
+                again = mcp("share_intake_apply", args)
+                self.assertEqual([r["outcome"] for r in again["results"]], ["duplicate"] * 4)
+                ctx = CoreClient(core_sock).tool("get_context", {})
+                self.assertEqual([i["subject_key"] for i in ctx["data"]["items"]], ["cuhk_exchange"])
+                self.assertEqual(ctx["data"]["items"][0]["source"], "share_intake")
+                tasks = CoreClient(core_sock).tool("get_tasks", {})["data"]
+                titles = [t["title"] for group in tasks.values() for t in group]
+                self.assertEqual(titles, ["10 月 2 日前提交成绩单"])
+                stop.set()
+                runner.join(timeout=10)
+        finally:
+            shutil.rmtree(tmp)
+
+
+def _free_port():
+    import socket
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+def _wait_for(path, timeout=5.0):
+    import os
+    import time
+    end = time.time() + timeout
+    while not os.path.exists(path):
+        if time.time() > end:
+            raise AssertionError("socket did not appear")
+        time.sleep(0.05)
+
+
+if __name__ == "__main__":
+    unittest.main()

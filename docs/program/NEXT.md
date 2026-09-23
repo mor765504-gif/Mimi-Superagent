@@ -98,6 +98,8 @@ Retire old PostgreSQL/API/bridge paths only after remaining consumers, rollback 
 
 ## Ready queue outside the main streams
 
+- Share Intake V1 (`adapters/share_intake/`, Core schema v7 context registry): a ChatGPT share link → Markdown + download link → DeepSeek proposals → confirm → Core. Code and tests are on its branch. Not deployed: it needs a chatgpt.com-capable egress from the VPS (HK is refused with 403), the signing secret, the Caddy path, the Hermes MCP entry and skills, and `card.action.trigger` on the secretary app.
+
 - AI日报 bot (`adapters/ai_daily/`): 橘鸦AI早报 pushed daily to a separate Lark bot, with its own Hermes profile for questions. Code and units are ready. Not deployed yet: it needs the user's new Lark app and approval.
 
 A capability may proceed in parallel when its expected result, inputs/sample data, dependencies and acceptance are sufficiently clear. Examples include research evidence records, school/admin deadlines, medical report indexing, real bill import, subscription renewal records, document/travel reminders and engineering resume/history.

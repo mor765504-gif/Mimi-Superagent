@@ -1,0 +1,149 @@
+"""The Share Intake daemon: one process, three narrow surfaces.
+
+  HTTP on 127.0.0.1 (Caddy forwards only /share-intake/download/*)
+      GET /share-intake/download/<snapshot_id>?exp=<unix>&sig=<hex>
+      200 text/markdown attachment | 403 bad signature | 410 expired | 404 no such snapshot
+      Anything else -- another path, another method, a directory -- is 404/405.
+  Unix socket (SHARE_INTAKE_SOCKET, 0660, group shared with Hermes)
+      the Core line protocol framing with ops ping / create / apply / dismiss
+  An hourly GC of snapshots older than 24 h.
+"""
+from __future__ import annotations
+
+import json
+import os
+import re
+import socketserver
+import threading
+from datetime import datetime, timezone
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import parse_qs, quote, urlsplit
+
+from assisthub_core import core_protocol
+
+from . import signer
+from .cache import ID_RE, SnapshotMissing
+
+DOWNLOAD_PATH = re.compile(r"^%s(si_[0-9a-f]{16})$" % re.escape(signer.PATH_PREFIX))
+OPS = ("ping", "create", "apply", "dismiss")
+GC_INTERVAL_S = 3600
+
+
+def download_response(store, secret, path_and_query, now):
+    """-> (status, headers, body). Pure: the HTTP handler only writes what this returns."""
+    parts = urlsplit(path_and_query)
+    match = DOWNLOAD_PATH.match(parts.path)
+    if not match:
+        return 404, {}, b"not found\n"
+    snapshot_id = match.group(1)
+    query = parse_qs(parts.query)
+    verdict = signer.verify(secret, snapshot_id, (query.get("exp") or [None])[0], (query.get("sig") or [None])[0], now)
+    if verdict == "forbidden":
+        return 403, {}, b"forbidden\n"
+    if verdict == "expired":
+        return 410, {}, "这个下载链接已过期。\n".encode("utf-8")
+    try:
+        data, meta = store.markdown(snapshot_id)
+    except SnapshotMissing:
+        return 404, {}, b"not found\n"
+    name = meta.get("display_filename") or "conversation.md"
+    return 200, {
+        "Content-Type": "text/markdown; charset=utf-8",
+        "Content-Disposition": "attachment; filename=\"conversation.md\"; filename*=UTF-8''%s" % quote(name),
+        "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff",
+        "Content-Length": str(len(data))}, data
+
+
+def make_http_handler(store, secret, now=lambda: datetime.now(timezone.utc)):
+    class Handler(BaseHTTPRequestHandler):
+        server_version = "share-intake"
+        sys_version = ""
+
+        def do_GET(self):
+            status, headers, body = download_response(store, secret, self.path, now())
+            self.send_response(status)
+            for k, v in headers.items():
+                self.send_header(k, v)
+            if "Content-Length" not in headers:
+                self.send_header("Content-Type", "text/plain; charset=utf-8")
+                self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def _refuse(self):
+            self.send_response(405)
+            self.send_header("Allow", "GET")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+
+        do_POST = do_PUT = do_DELETE = do_PATCH = do_HEAD = do_OPTIONS = _refuse
+
+        def log_message(self, fmt, *args):  # no query strings (signatures) in the journal
+            pass
+    return Handler
+
+
+def handle_op(service, op, args):
+    if op == "ping":
+        return {"ok": True}
+    if op == "create":
+        return service.create(str(args.get("url") or ""))
+    if op == "apply":
+        return service.apply(str(args.get("snapshot_id") or ""), str(args.get("proposal_set_hash") or ""),
+                             args.get("proposal_ids") or None)
+    if op == "dismiss":
+        return service.dismiss(str(args.get("snapshot_id") or ""), str(args.get("proposal_set_hash") or ""))
+    raise AssertionError(op)
+
+
+def make_socket_handler(service):
+    class Handler(socketserver.StreamRequestHandler):
+        def handle(self):
+            line = self.rfile.readline(core_protocol.MAX_LINE_BYTES + 1)
+            if not line:
+                return
+            try:
+                req = json.loads(line)
+                req_id, op, args = req["id"], req["op"], req.get("args") or {}
+                assert isinstance(args, dict)
+            except (ValueError, KeyError, TypeError, AssertionError):
+                resp = core_protocol.make_response(None, error_code="BAD_REQUEST", message="malformed request")
+            else:
+                if op not in OPS:
+                    resp = core_protocol.make_response(req_id, error_code="UNKNOWN_OP", message=str(op))
+                else:
+                    try:
+                        resp = core_protocol.make_response(req_id, result=handle_op(service, op, args))
+                    except Exception as exc:  # noqa: BLE001 - one failed request must not kill the daemon
+                        resp = core_protocol.make_response(req_id, error_code="INTERNAL", message=type(exc).__name__)
+            self.wfile.write(core_protocol.encode(resp))
+    return Handler
+
+
+class _UnixServer(socketserver.ThreadingUnixStreamServer):
+    daemon_threads = True
+
+
+def serve(service, socket_path, http_port, stop=None):
+    stop = stop or threading.Event()
+    if os.path.exists(socket_path):
+        os.unlink(socket_path)
+    unix = _UnixServer(socket_path, make_socket_handler(service))
+    os.chmod(socket_path, 0o660)
+    http = ThreadingHTTPServer(("127.0.0.1", http_port), make_http_handler(service.store, service.secret))
+    http.daemon_threads = True
+    threads = [threading.Thread(target=s.serve_forever, daemon=True) for s in (unix, http)]
+    for t in threads:
+        t.start()
+    try:
+        while not stop.is_set():
+            service.gc()
+            stop.wait(GC_INTERVAL_S)
+    finally:
+        unix.shutdown()
+        http.shutdown()
+        unix.server_close()
+        http.server_close()
+
+
+__all__ = ["download_response", "handle_op", "serve", "ID_RE"]
