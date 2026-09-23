@@ -128,3 +128,19 @@ class GoogleApi(CalendarClient):
 
     def fetch(self, url, query=None):
         return self._call("GET", "", query=query, base=url)
+
+    def post(self, url, payload, query=None):
+        return self._call("POST", "", payload=payload, query=query, base=url)
+
+    def fetch_raw(self, url, query=None, limit=20 * 1024 * 1024):
+        """Bytes of a download or export (Drive file contents). Same outcome classes."""
+        full = url + ("?" + urlencode(query) if query else "")
+        status, raw = self._http("GET", full, {"Authorization": "Bearer " + self._access_token()}, None,
+                                 self._timeout_s)
+        if status in (429,) or status >= 500:
+            raise GoogleUnknown("http %d" % status)
+        if status in (404, 410):
+            raise GoogleNotFound(status, "not found")
+        if status >= 400:
+            raise GoogleRejected(status, "download refused")
+        return raw[:limit]

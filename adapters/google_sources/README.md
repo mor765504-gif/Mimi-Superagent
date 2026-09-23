@@ -24,7 +24,14 @@ Credentials: the same one-time consent as the calendar projection
 Deploy: `deploy/systemd/assisthub-google-sources.{service,timer}`, every 15 minutes.
 `--dry-run` reads Google and prints counts without sending anything to Core.
 
-## Near-real-time mail and university mail -> schedule
+## Near-real-time mail and university mail -> schedule (disabled)
+
+Superseded 2026-09-23: Hermes now reads Gmail, Drive and Calendar on demand through
+`adapters/google_workspace` (search, full text, threads, attachments), the way ChatGPT's
+Google connectors work. The batch watcher below is kept as code but not deployed; the
+289 mails it read before it was stopped stay in Core as `email_extract` and are applied
+by `sync_email_items` in the secretary tick.
+
 
 `python -m adapters.google_sources.watch` (unit `assisthub-mail-watch.service`, always
 running) asks Gmail every 30 seconds what changed since the last history id and stores
