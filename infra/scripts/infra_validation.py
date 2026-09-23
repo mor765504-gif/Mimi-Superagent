@@ -212,7 +212,7 @@ def _unique_pairs(pairs):
     return result
 
 
-LEGACY_NODES = {'HK-REALITY-V4', 'HK-REALITY-V6', 'HK-HY2', 'TW-AI'}
+LEGACY_NODES = {'HK-REALITY-V4', 'HK-REALITY-V6', 'HK-HY2', 'KR-AI'}
 V2_NODES = LEGACY_NODES | {'AI-REALITY-V4', 'AI-REALITY-V6', 'AI-HY2'}
 
 
@@ -244,15 +244,15 @@ def subscription_identities(cred):
     return identities
 
 
-def tw_password(cfg):
-    relay = [i for i in cfg['inbounds'] if i.get('tag') == 'tw-test-in']
+def kr_password(cfg):
+    relay = [i for i in cfg['inbounds'] if i.get('tag') == 'kr-test-in']
     require(len(relay) == 1 and relay[0].get('type') == 'shadowsocks'
             and type(relay[0].get('listen_port')) is int and relay[0]['listen_port'] == 8444
             and relay[0].get('network', 'tcp') == 'tcp'
             and relay[0].get('method', '2022-blake3-aes-256-gcm') == '2022-blake3-aes-256-gcm',
-            'unsupported TW-AI inbound')
+            'unsupported KR-AI inbound')
     password = relay[0]['password']
-    require(token(password), 'invalid TW-AI password')
+    require(token(password), 'invalid KR-AI password')
     return password
 
 
@@ -282,8 +282,8 @@ def _expected_subscription(cred, cfg, user, safe):
         nodes[name] = {'name': name, 'type': 'hysteria2', 'server': '23-27-96-243.sslip.io',
                        'port': 443, 'password': identity['hy2_password'],
                        'sni': '23-27-96-243.sslip.io', 'skip-cert-verify': False}
-    nodes['TW-AI'] = {'name': 'TW-AI', 'type': 'ss', 'server': '23.27.96.243', 'port': 8444,
-                      'cipher': '2022-blake3-aes-256-gcm', 'password': tw_password(cfg), 'udp': False}
+    nodes['KR-AI'] = {'name': 'KR-AI', 'type': 'ss', 'server': '23.27.96.243', 'port': 8444,
+                      'cipher': '2022-blake3-aes-256-gcm', 'password': kr_password(cfg), 'udp': False}
     return mode, nodes
 
 
@@ -298,9 +298,9 @@ def _expected_groups(mode, extension):
     if extension == 'yaml':
         groups = {'HK': {'name': 'HK', 'type': 'fallback', 'proxies': hk,
                          'url': 'https://www.gstatic.com/generate_204', 'interval': 300},
-                  'AI': {'name': 'AI', 'type': 'select', 'proxies': ['TW-AI']}}
+                  'AI': {'name': 'AI', 'type': 'select', 'proxies': ['KR-AI']}}
         if mode == 'v2':
-            groups['AI']['proxies'] = ['AI-AUTO', 'TW-AI']
+            groups['AI']['proxies'] = ['AI-AUTO', 'KR-AI']
             groups['AI-AUTO'] = {'name': 'AI-AUTO', 'type': 'fallback',
                                  'proxies': ['AI-REALITY-V4', 'AI-REALITY-V6', 'AI-HY2'],
                                  'url': 'https://www.gstatic.com/generate_204', 'interval': 60,
@@ -309,7 +309,7 @@ def _expected_groups(mode, extension):
     ai = []
     if mode == 'v2':
         ai = ['AI-HY2'] if extension == 'conf-safe' else ['AI-REALITY-V4', 'AI-REALITY-V6', 'AI-HY2']
-    return {'HK': ['select'] + hk, 'AI': ['select'] + ai + ['TW-AI']}
+    return {'HK': ['select'] + hk, 'AI': ['select'] + ai + ['KR-AI']}
 
 
 def _validate_contextual_uri(text, nodes, mode):

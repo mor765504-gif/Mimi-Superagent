@@ -13,7 +13,7 @@ function fixture() {
   return {
     'proxy-groups': [
       {name: 'HK', type: 'fallback', proxies: ['HK-V6', 'HK-V4', 'HK-HY2', 'DIRECT']},
-      {name: 'AI', type: 'select', proxies: ['TW-AI']},
+      {name: 'AI', type: 'select', proxies: ['KR-AI']},
     ],
     'rule-providers': {
       cn_domain: {type: 'inline', behavior: 'domain', payload: ['+.example.cn']},
