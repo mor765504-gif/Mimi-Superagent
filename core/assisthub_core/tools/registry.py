@@ -21,6 +21,7 @@ from .. import tasks as _tasks
 from .. import actions as _actions
 from .. import events as _events
 from .. import waiting as _waiting
+from .. import context as _context
 from .brief import drive_section, get_brief as _get_brief, local_day_bounds, mail_section
 from .source_health import build_source_health
 from .system_overview import get_system_overview as _get_system_overview
@@ -34,9 +35,9 @@ COMMAND_TOOLS = ("record_task", "complete_task", "snooze", "reschedule_task",
                  "record_event", "confirm_event", "cancel_event", "plan_schedule",
                  "stage_action", "approve_action", "execute_approved_action", "cancel_action",
                  "sync_source_tasks", "sync_source_events", "update_task",
-                 "sync_timetable", "sync_email_items")
+                 "sync_timetable", "sync_email_items", "upsert_context", "close_context")
 IMPLEMENTED_TOOLS = ("get_source_health", "get_system_overview", "get_ai_cost", "get_attendance", "get_brief",
-                     "get_tasks", "get_waiting", "get_schedule", "get_actions", "get_inbox") + COMMAND_TOOLS
+                     "get_tasks", "get_waiting", "get_schedule", "get_actions", "get_inbox", "get_context") + COMMAND_TOOLS
 
 
 class ToolContext:
@@ -192,6 +193,17 @@ def _dispatch_get_actions(args, ctx):
                               freshness_s=0, pending_count=len(data["waiting_for_you"]))
 
 
+def _dispatch_get_context(args, ctx):
+    now = ctx.now()
+    conn = ctx.reader()
+    try:
+        rows = _context.get_context(conn, bool((args or {}).get("include_historical")))
+    finally:
+        conn.close()
+    return make_tool_response("get_context", "ok" if rows else "empty", now.isoformat(),
+                              data={"items": rows}, freshness_s=0)
+
+
 def _command_dispatcher(name):
     def dispatch(args, ctx):
         now = ctx.now()
@@ -307,6 +319,7 @@ _DISPATCH = {
     "get_schedule": _dispatch_get_schedule,
     "get_actions": _dispatch_get_actions,
     "get_inbox": _dispatch_get_inbox,
+    "get_context": _dispatch_get_context,
 }
 _DISPATCH.update({name: _command_dispatcher(name) for name in COMMAND_TOOLS})
 
