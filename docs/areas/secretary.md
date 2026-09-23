@@ -1,0 +1,49 @@
+# 板块：秘书界面（秘秘 · 转链接 · AI日报 · Lark 卡片）
+
+冻结基线 `freeze/2026-09-23` = `febb55b`。本板块分支 `area/secretary`，本地 worktree `.worktrees/secretary`。
+负责路径：`deploy/hermes/`（`patch_google_workspace_skill.py` 除外，归 google 板块）、`adapters/lark_status/`、`adapters/share_intake/`、`adapters/ai_daily/`、`deploy/caddy/`，以及 `deploy/systemd/` 中 lark-status、lark-brief、share-intake、ai-daily 的 unit 与 env 示例。测试在 `adapters/tests/test_{lark_status,share_intake_*,ai_daily}.py`。
+
+「飞书」在本项目指 Lark 国际版（`FEISHU_DOMAIN=lark`）。三个 Lark 应用共用一个 Hermes 多路网关，各自是独立 profile 和窗口。
+
+## 已实现功能
+
+**秘秘（主秘书，default profile）**
+- Hermes v0.21.4，Lark 长连接，私聊配对（1 个已批准用户），模型 `deepseek-flash`。
+- Lark 工具集：`todo memory clarify session_search web mcp-assisthub-core mcp-share-intake`，没有 terminal/file/code/browser。
+- 人设 `deploy/hermes/SOUL.md`，验收记录在 `PERSONA_EVAL.md`。任务、成本、健康、执行结果以 Core 工具为准，人设文本不能当事实来源。
+- 网页搜索（#53）：Hermes 原生 `web_search` + `web_extract`，后端用 Parallel 免密钥档，搜索规则五行写在 `agent.system_prompt` 里，SOUL 未改。手机实测记录见 #54。
+- 收到分享链接时仍会处理，并提示用户改去「转链接」（#55）。
+
+**Lark 卡片（`adapters/lark_status`）**
+- 状态卡每 5 分钟生成，功能视图和工程视图用同一份快照。卡片原地更新，只在降级或恢复时推送，同一事件去重。状态存在 `/var/lib/assisthub-lark/state.json`。
+- 早报每天 08:00（Asia/Shanghai）推送，数据来自 Core `get_brief`（#13、#14、#41）。
+
+**转链接（`link-intake` profile + `adapters/share_intake`，#49 #52 #55）**
+- 流程：ChatGPT 分享链接 → Markdown 快照 + 签名下载链接 → 一次 DeepSeek 分析 → 生成提案 → 用户确认 → 写入 Core（现有命令 + v7 上下文登记）。
+- 守护进程 `assisthub-share-intake`：socket + `127.0.0.1:8791` 下载服务 + Caddy 路径 `/share-intake/download/*`。chatgpt.com 拒绝香港出口，所以抓取走台湾 HTTP 代理。
+- 独立 Lark 应用和窗口。工具集 `mcp-share-intake mcp-assisthub-core(仅 get_context) clarify`，技能 `assisthub/share-intake` 与 `assisthub/card`。
+
+**AI日报（`ai-daily` profile + `adapters/ai_daily`，#43）**
+- 橘鸦AI早报 RSS 每天发一张卡到独立 Bot，在 09:50–13:50 之间每逢 :20、:50 检查一次。
+- 独立 Hermes profile，只有 `mcp-ai-daily clarify`，不接 Core。代码从 `/opt/assisthub-ai-daily/releases/<commit>` 运行。
+
+## 运行状态（来源：`docs/SERVER_STATE.md`，2026-09-23 记录，本次未重新观测）
+
+以下均为 active/running：`hermes-gateway-7944f2ae`、`assisthub-lark-status.timer`、`assisthub-lark-brief.timer`、`assisthub-share-intake`、`assisthub-ai-daily.timer`，以及 `link-intake`、`ai-daily` 两个 profile。
+
+已知坑：网关运行中新增的 profile 能连上 Lark，但要等网关重启后才会加载它的 MCP。
+
+## 工作记录
+
+#6 Lean 方案 · #9/#10 D19 决定：状态卡在 Lark，不做 Web 看板 · lean/hermes-persona（并入 #10）· #12 状态卡 · #13 早报 · #14 · #15 · #43 AI日报 · #49 Share Intake V1 · #51 · #52 「转链接」窗口 · #53 原生网页搜索 · #54 手机实测 · #55 转链接上线 + 人设提示。
+
+## 未完成 / 下一轮入口
+
+- 转链接还没在线上走通两步：通过 Hermes `card` 技能真实点击按钮，以及确认后写入 Core。
+- 台湾代理 5 次探测超时 1 次，首次线上创建也超时。
+- 手机端是否收到，要和服务端发送成功分开核对。
+- 用户提出“飞书出口偏少”，多入口/多人格怎么划分，留到下一轮架构改造决定。
+
+## 验证
+
+`PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=core:. python3 -m unittest adapters.tests.test_lark_status`（share_intake、ai_daily 同理）。本次整理只改文档，未跑测试。
