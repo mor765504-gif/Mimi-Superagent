@@ -3,28 +3,36 @@
 counts and a price exist AND the tokens were measured (not estimated) AND the
 price table entry is controller-confirmed; otherwise the result is "estimated".
 
-DeepSeek prices below are a TODO-CONFIRM PLACEHOLDER: sourced from public
-DeepSeek pricing pages at table-authoring time (2026-09-22), NOT verified by
-the controller against a live invoice. README "Model usage" section already
-flags that prior budgeting used OpenAI's price table for DeepSeek calls and
-overestimated spend as a result -- this table is the intended fix, but it is
-itself unconfirmed, so every DeepSeek-priced record is capped at "estimated"
-(see _UNCONFIRMED_PROVIDERS) until the controller confirms the numbers and
-removes the cap here.
+DeepSeek prices below are copied from the official pricing page
+(api-docs.deepseek.com/quick_start/pricing, read 2026-09-23): peak rates apply
+01:00-04:00 and 06:00-10:00 UTC Monday-Friday, off-peak rates (half) at all
+other times. Chinese public holidays are also off-peak; this table does not
+know them and bills those weekdays at peak, so it can only overestimate. They
+are still NOT reconciled against a live invoice, so every DeepSeek-priced
+record stays capped at "estimated" (see _UNCONFIRMED_PROVIDERS) until the
+controller confirms the numbers against a bill and removes the cap here.
 """
+from datetime import datetime, timezone
 
-PRICING_VERSION = "usage-pricing-2026-09-22"
+PRICING_VERSION = "usage-pricing-2026-09-23"
 
 # USD per 1,000,000 tokens: {"input": ..., "cached_input": ... or None, "output": ...}.
 # cached_input=None means "no separate cached-input rate; bill cached tokens at
-# the input rate".
+# the input rate". An optional "peak" entry holds the rates used inside the
+# provider's _PEAK_HOURS_UTC windows; the top-level rates are off-peak.
+_DEEPSEEK_FLASH = {"input": 0.15, "cached_input": 0.003, "output": 0.60,
+                   "peak": {"input": 0.30, "cached_input": 0.006, "output": 1.20}}
 _TABLE = {
     "deepseek": {
-        # TODO-CONFIRM: unverified placeholder, see module docstring.
-        "deepseek-flash": {"input": 0.07, "cached_input": 0.014, "output": 1.10},
-        "deepseek-chat": {"input": 0.28, "cached_input": 0.028, "output": 0.42},
+        "deepseek-flash": _DEEPSEEK_FLASH,
+        # Retired names the API still accepts and bills as deepseek-flash.
+        "deepseek-v4-flash": _DEEPSEEK_FLASH,
+        "deepseek-v4-flash-vision-exp": _DEEPSEEK_FLASH,
     },
 }
+
+# Weekday (Mon-Fri) UTC hour windows [start, end) billed at the "peak" rates.
+_PEAK_HOURS_UTC = {"deepseek": ((1, 4), (6, 10))}
 
 # Providers whose price table entries are not controller-confirmed: cost_status
 # is capped at "estimated" even when token counts are exact measurements.
@@ -41,6 +49,18 @@ def _lookup(table, provider, model_names):
         if name and name in provider_table:
             return provider_table[name]
     return None
+
+
+def _is_peak(provider, started_at):
+    """A missing or unreadable call time is billed at peak: overestimate, never under."""
+    windows = _PEAK_HOURS_UTC.get(provider)
+    if not windows:
+        return False
+    try:
+        at = datetime.fromisoformat(started_at).astimezone(timezone.utc)
+    except (TypeError, ValueError):
+        return True
+    return at.weekday() < 5 and any(start <= at.hour < end for start, end in windows)
 
 
 def price(record, table=None, unconfirmed=None):
@@ -67,6 +87,8 @@ def price(record, table=None, unconfirmed=None):
         out["pricing_version"] = None
         return out
 
+    if "peak" in rates and _is_peak(record.get("provider"), record.get("started_at")):
+        rates = rates["peak"]
     cached_tokens = record.get("cached_input_tokens") or 0
     billed_input = max(0, input_tokens - cached_tokens)
     cached_rate = rates["input"] if rates.get("cached_input") is None else rates["cached_input"]

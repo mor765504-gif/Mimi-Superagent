@@ -52,6 +52,37 @@ class DeepSeekUnconfirmedPricingTest(unittest.TestCase):
         self.assertLess(full_price, no_cache_price)
 
 
+class DeepSeekPeakPricingTest(unittest.TestCase):
+    """Official DeepSeek table (2026-09-23): peak is 01-04 and 06-10 UTC on weekdays,
+    off-peak is half. 800 billed + 200 cached input, 500 output."""
+
+    def cost_at(self, started_at):
+        return pricing.price(_priced_deepseek(started_at=started_at))["cost_usd"]
+
+    def test_weekday_peak_window_uses_peak_rates(self):
+        self.assertAlmostEqual(self.cost_at("2026-09-22T02:30:00+00:00"), 0.0008412)
+        self.assertAlmostEqual(self.cost_at("2026-09-22T09:59:00+00:00"), 0.0008412)
+
+    def test_outside_window_and_weekend_use_off_peak_rates(self):
+        self.assertAlmostEqual(self.cost_at("2026-09-22T04:00:00+00:00"), 0.0004206)
+        self.assertAlmostEqual(self.cost_at("2026-09-22T12:00:00+00:00"), 0.0004206)
+        self.assertAlmostEqual(self.cost_at("2026-09-26T02:30:00+00:00"), 0.0004206)  # Saturday
+
+    def test_window_is_read_in_utc(self):
+        # 10:30 +08 is 02:30 UTC on a Tuesday: peak.
+        self.assertAlmostEqual(self.cost_at("2026-09-22T10:30:00+08:00"), 0.0008412)
+
+    def test_unknown_time_is_billed_at_peak(self):
+        self.assertAlmostEqual(self.cost_at(None), 0.0008412)
+
+    def test_retired_model_names_and_unlisted_models(self):
+        rec = _priced_deepseek(requested_model="deepseek-v4-flash", response_model="deepseek-v4-flash",
+                               started_at="2026-09-22T02:30:00+00:00")
+        self.assertAlmostEqual(pricing.price(rec)["cost_usd"], 0.0008412)
+        rec = _priced_deepseek(requested_model="deepseek-chat", response_model="deepseek-chat")
+        self.assertEqual(pricing.price(rec)["cost_status"], "unknown")
+
+
 class ConfirmedProviderKnownStatusTest(unittest.TestCase):
     """A hypothetical controller-confirmed table proves 'known' is reachable
     (production only ships the unconfirmed DeepSeek placeholder table)."""
