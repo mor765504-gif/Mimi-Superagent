@@ -3,6 +3,8 @@
 Hermes never fetches the page, never sees the Markdown and never writes Core for this
 flow; it passes the link, shows what comes back, and relays the user's decision.
 Framing is the same newline-delimited JSON-RPC 2.0 as core's mcp_server.
+SHARE_INTAKE_CHANNEL names the window this Hermes profile answers in (secretary | link);
+the model never chooses it.
 """
 from __future__ import annotations
 
@@ -41,7 +43,7 @@ def _result(msg_id, result):
     return {"jsonrpc": "2.0", "id": msg_id, "result": result}
 
 
-def handle_message(msg, client):
+def handle_message(msg, client, channel="secretary"):
     msg_id, method, params = msg.get("id"), msg.get("method"), msg.get("params") or {}
     if method == "initialize":
         return _result(msg_id, {"protocolVersion": PROTOCOL_VERSION, "capabilities": {"tools": {}},
@@ -52,8 +54,11 @@ def handle_message(msg, client):
         name = params.get("name")
         if name not in OPS:
             return {"jsonrpc": "2.0", "id": msg_id, "error": {"code": -32602, "message": "unknown tool %r" % (name,)}}
+        args = dict(params.get("arguments") or {})
+        if name == "share_intake_create":
+            args["channel"] = channel  # which window's bot sends the cards: fixed per Hermes profile
         try:
-            out, is_error = client.call(OPS[name], params.get("arguments") or {}), False
+            out, is_error = client.call(OPS[name], args), False
         except (CoreUnavailable, CoreError) as exc:
             out, is_error = {"status": "unavailable", "error": "share intake service unreachable: %s"
                              % type(exc).__name__}, True
@@ -64,14 +69,14 @@ def handle_message(msg, client):
     return {"jsonrpc": "2.0", "id": msg_id, "error": {"code": -32601, "message": "method not found"}}
 
 
-def serve(client, in_stream=None, out_stream=None):
+def serve(client, in_stream=None, out_stream=None, channel="secretary"):
     in_stream = in_stream if in_stream is not None else sys.stdin
     out_stream = out_stream if out_stream is not None else sys.stdout
     for line in in_stream:
         if not line.strip():
             continue
         try:
-            response = handle_message(json.loads(line), client)
+            response = handle_message(json.loads(line), client, channel)
         except ValueError:
             response = {"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "parse error"}}
         if response is not None:
@@ -80,7 +85,8 @@ def serve(client, in_stream=None, out_stream=None):
 
 
 def main():
-    serve(CoreClient(os.environ["SHARE_INTAKE_SOCKET"], timeout=CREATE_TIMEOUT_S))
+    serve(CoreClient(os.environ["SHARE_INTAKE_SOCKET"], timeout=CREATE_TIMEOUT_S),
+          channel=os.environ.get("SHARE_INTAKE_CHANNEL") or "secretary")
 
 
 if __name__ == "__main__":

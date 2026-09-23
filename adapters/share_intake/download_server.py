@@ -5,7 +5,7 @@
       200 text/markdown attachment | 403 bad signature | 410 expired | 404 no such snapshot
       Anything else -- another path, another method, a directory -- is 404/405.
   Unix socket (SHARE_INTAKE_SOCKET, 0660, group shared with Hermes)
-      the Core line protocol framing with ops ping / create / apply / dismiss
+      the Core line protocol framing with ops ping / create (url, channel) / apply / dismiss
   An hourly GC of snapshots older than 24 h.
 """
 from __future__ import annotations
@@ -26,6 +26,7 @@ from .cache import ID_RE, SnapshotMissing
 
 DOWNLOAD_PATH = re.compile(r"^%s(si_[0-9a-f]{16})$" % re.escape(signer.PATH_PREFIX))
 OPS = ("ping", "create", "apply", "dismiss")
+CHANNELS = ("secretary", "link")
 GC_INTERVAL_S = 3600
 
 
@@ -87,7 +88,10 @@ def handle_op(service, op, args):
     if op == "ping":
         return {"ok": True}
     if op == "create":
-        return service.create(str(args.get("url") or ""))
+        channel = args.get("channel") or "secretary"
+        if channel not in CHANNELS:
+            raise ValueError("unknown channel")
+        return service.create(str(args.get("url") or ""), channel)
     if op == "apply":
         return service.apply(str(args.get("snapshot_id") or ""), str(args.get("proposal_set_hash") or ""),
                              args.get("proposal_ids") or None)

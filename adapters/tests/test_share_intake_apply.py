@@ -70,7 +70,7 @@ class ApplyTest(unittest.TestCase):
         self.core, self.lark, self.clock = LocalCore(self.tmp), FakeLark(), [NOW]
         self.chat = FakeChat(FIXTURE_REPLY)
         self.svc = service.ShareIntake(SnapshotStore(self.tmp / "si"), SECRET, "https://h.example", self.core,
-                                       chat=self.chat, lark=self.lark, chat_id="oc_x",
+                                       chat=self.chat, channels={"secretary": (self.lark, "oc_x")},
                                        fetch=lambda url, proxy: PAGE, now=lambda: self.clock[0])
 
     def tearDown(self):
@@ -202,6 +202,53 @@ class ApplyTest(unittest.TestCase):
         for p in out["analysis"]["proposals"][:5]:
             shown = ("%s. **%s**" if p["recommended"] else "%s. %s") % (p["proposal_id"][1:], p["title"])
             self.assertIn(shown, text)
+
+
+class ChannelTest(unittest.TestCase):
+    """The dedicated 「转链接」 window and 秘秘's window share one service and one Core."""
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.core, self.secretary, self.link = LocalCore(self.tmp), FakeLark(), FakeLark()
+        self.svc = service.ShareIntake(SnapshotStore(self.tmp / "si"), SECRET, "https://h.example", self.core,
+                                       chat=FakeChat(FIXTURE_REPLY, FIXTURE_REPLY),
+                                       channels={"secretary": (self.secretary, "oc_sec"), "link": (self.link, "oc_link")},
+                                       fetch=lambda url, proxy: PAGE, now=lambda: NOW)
+
+    def tearDown(self):
+        self.core.store.close()
+        shutil.rmtree(self.tmp)
+
+    def test_cards_and_result_stay_in_the_window_the_link_came_from(self):
+        out = self.svc.create(URL, "link")
+        self.assertEqual((len(self.link.sent), len(self.secretary.sent)), (2, 0))
+        self.assertNotIn("hint", out)  # the dedicated window needs no pointer to itself
+        self.svc.apply(out["snapshot"]["snapshot_id"], out["analysis"]["proposal_set_hash"])
+        self.assertEqual((len(self.link.updated), len(self.secretary.updated)), (1, 0))
+        self.assertEqual(self.core.count("tasks"), 1)  # the same Core as 秘秘's
+
+    def test_secretary_still_handles_a_link_and_points_to_the_dedicated_window(self):
+        out = self.svc.create(URL)
+        self.assertEqual((len(self.secretary.sent), len(self.link.sent)), (2, 0))
+        self.assertEqual(out["hint"], service.LINK_WINDOW_HINT)
+        self.svc.channels.pop("link")
+        self.assertNotIn("hint", self.svc.create(URL))  # no dedicated window configured: no pointer
+
+    def test_unknown_channel_is_refused_at_the_socket(self):
+        with self.assertRaises(ValueError):
+            download_server.handle_op(self.svc, "create", {"url": URL, "channel": "someone-else"})
+
+    def test_the_mcp_proxy_fixes_the_channel_per_profile(self):
+        seen = []
+
+        class Client:
+            def call(self, op, args):
+                seen.append((op, args))
+                return {"status": "ok"}
+        for model_args in ({"url": URL}, {"url": URL, "channel": "secretary"}):
+            mcp_server.handle_message({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {
+                "name": "share_intake_create", "arguments": model_args}}, Client(), channel="link")
+        self.assertEqual([a["channel"] for _, a in seen], ["link", "link"])  # the model cannot choose
 
 
 class CrossBoundarySmoke(unittest.TestCase):

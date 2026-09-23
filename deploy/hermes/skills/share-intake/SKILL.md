@@ -28,6 +28,9 @@ about links, is ordinary chat.
 
 Keep `snapshot_id` and `proposal_set_hash` from the result: every later call needs both.
 
+If the result has `hint`, end your reply with that sentence as it is (the user has a dedicated
+「转链接」 window for these links). Say it once per link, never instead of handling the link.
+
 ## When the user decides
 
 - 「确认」/「好」/「加吧」 → `share_intake_apply` with `snapshot_id` and `proposal_set_hash`, no

@@ -1,0 +1,26 @@
+# Merge into ~/.hermes/profiles/link-intake/config.yaml (from `hermes profile create link-intake --clone`).
+# The profile's .env holds the 「转链接」 app (FEISHU_APP_ID/SECRET), FEISHU_DOMAIN=lark,
+# FEISHU_CONNECTION_MODE=websocket. Same underlying services as 秘秘; only the window differs.
+mcp_servers:
+  share-intake:
+    command: /usr/bin/python3
+    args: ["-m", "adapters.share_intake.mcp_server"]
+    timeout: 300
+    env:
+      PYTHONPATH: /opt/assisthub-lean/current/core:/opt/assisthub-lean/current
+      PYTHONDONTWRITEBYTECODE: "1"
+      SHARE_INTAKE_SOCKET: /run/assisthub-share-intake/intake.sock
+      SHARE_INTAKE_CHANNEL: link        # cards go to, and clicks come back in, this window
+  assisthub-core:
+    command: /usr/bin/python3
+    args: ["-m", "assisthub_core.tools.mcp_server"]
+    tools:
+      include: [get_context]            # read-only look at current context; nothing else of Core
+    env:
+      PYTHONPATH: /opt/assisthub-lean/current/core
+      ASSISTHUB_CORE_SOCKET: /run/assisthub-core/core.sock
+      PYTHONDONTWRITEBYTECODE: "1"
+
+platform_toolsets:
+  feishu: [mcp-share-intake, mcp-assisthub-core, clarify]
+# Skills: share-intake and card (deploy/hermes/skills/) into the profile's skills/.
