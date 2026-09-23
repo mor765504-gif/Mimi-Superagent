@@ -6,8 +6,8 @@ section is ok / empty / unknown / unavailable with the same meaning as the tool
 contract: empty only when the data is known and there is nothing to report.
 
 Sections:
-  schedule     today's commitments and planned work blocks from Core; Google Calendar
-               projection is still missing, which stays a declared gap
+  schedule     today's commitments and planned work blocks from Core (also projected to
+               the dedicated Google Calendar)
   tasks        open secretary tasks: overdue and due today listed, the rest counted
   waiting      what the user is waiting for: overdue, quiet and just-received items
   actions      proposals waiting for the user's decision; nothing has happened yet
@@ -15,6 +15,10 @@ Sections:
   deadlines    Moodle assignments not submitted: overdue (last 7 days), due in 7 days
   system       parent colour and the yellow/red items from get_system_overview
   ai_cost      yesterday's known + estimated spend; unknown-cost calls counted, not zeroed
+  mail         unread inbox mail from the last two days (promotions and notifications
+               counted, not listed) and threads where the user wrote last and has had
+               no reply for two days
+  drive        files other people changed or shared with the user in the last day
 """
 from __future__ import annotations
 
@@ -160,16 +164,15 @@ def waiting_section(groups):
 
 
 def schedule_section(schedule):
-    """Today's commitments and planned work blocks from Core. Google Calendar is not
-    connected yet, so this is Core's own plan: it will not appear on the phone calendar."""
+    """Today's commitments and planned work blocks from Core. The same plan is projected
+    to the user's dedicated Google Calendar by adapters/gcal_projection."""
     if schedule is None:
         return {"status": "unavailable", "error": "schedule unreadable", "items": []}
     fields = ("event_id", "title", "starts_at", "ends_at", "kind", "status", "task_id")
     items = [{f: e.get(f) for f in fields} for e in schedule["commitments"] + schedule["work_blocks"]]
     items.sort(key=lambda e: e["starts_at"])
     return {"status": "ok" if items else "empty", "items": items,
-            "unplaced": schedule.get("unplaced") or [],
-            "gaps": ["not projected to Google Calendar yet"]}
+            "unplaced": schedule.get("unplaced") or [], "gaps": []}
 
 
 def actions_section(response):
@@ -184,8 +187,74 @@ def actions_section(response):
             "approved_count": len(data.get("approved") or [])}
 
 
+MAIL_WINDOW = timedelta(hours=48)
+NO_REPLY_AFTER = timedelta(days=2)
+NO_REPLY_WINDOW = timedelta(days=14)
+DRIVE_WINDOW = timedelta(hours=24)
+BULK_LABELS = ("CATEGORY_PROMOTIONS", "CATEGORY_SOCIAL", "CATEGORY_UPDATES", "CATEGORY_FORUMS")
+MAIL_LISTED, NO_REPLY_LISTED, DRIVE_LISTED = 8, 5, 6
+
+
+def mail_section(email_rows, thread_rows, now, window=MAIL_WINDOW):
+    """rows: [(payload, occurred_at)], latest version per message / thread. Labels are as
+    of the reader's last pass (every 15 minutes), so a mail read a moment ago may still
+    show as unread."""
+    if email_rows is None or thread_rows is None:
+        return _section_from_error("gmail rows unreadable")
+    if not email_rows and not thread_rows:
+        return {"status": "unknown", "unread": [], "no_reply": [], "gaps": ["gmail: nothing in Core yet"]}
+    unread, bulk = [], 0
+    for payload, occurred_at in email_rows:
+        at, labels = _parse(occurred_at), set(payload.get("labels") or [])
+        if at is None or at < now - window or not {"INBOX", "UNREAD"} <= labels:
+            continue
+        if labels & set(BULK_LABELS):
+            bulk += 1
+            continue
+        sender = payload.get("from") or {}
+        unread.append({"from": sender.get("name") or sender.get("address"), "subject": payload.get("subject"),
+                       "snippet": (payload.get("snippet") or "")[:80], "at": at.isoformat(),
+                       "important": "IMPORTANT" in labels or "STARRED" in labels})
+    unread.sort(key=lambda m: m["at"], reverse=True)
+    unread.sort(key=lambda m: m["important"], reverse=True)  # stable: newest first within each
+    no_reply = []
+    for payload, occurred_at in thread_rows:
+        at = _parse(payload.get("last_at") or occurred_at)
+        if not payload.get("last_from_me") or at is None or not (now - NO_REPLY_WINDOW <= at <= now - NO_REPLY_AFTER):
+            continue
+        to = payload.get("to") or {}
+        no_reply.append({"to": to.get("name") or to.get("address"), "subject": payload.get("subject"),
+                         "last_at": at.isoformat()})
+    no_reply.sort(key=lambda t: t["last_at"])
+    return {"status": "ok" if (unread or no_reply) else "empty",
+            "unread": unread[:MAIL_LISTED], "unread_more": max(0, len(unread) - MAIL_LISTED),
+            "bulk_unread": bulk, "no_reply": no_reply[:NO_REPLY_LISTED],
+            "no_reply_more": max(0, len(no_reply) - NO_REPLY_LISTED), "gaps": []}
+
+
+def drive_section(file_rows, now, window=DRIVE_WINDOW):
+    if file_rows is None:
+        return _section_from_error("drive rows unreadable")
+    if not file_rows:
+        return {"status": "unknown", "items": [], "gaps": ["drive: nothing in Core yet"]}
+    items = []
+    for payload, occurred_at in file_rows:
+        changed = _parse(payload.get("modified_at") or occurred_at)
+        shared = _parse(payload.get("shared_with_me_at"))
+        by_other = changed is not None and changed >= now - window and not payload.get("modified_by_me")
+        newly_shared = shared is not None and shared >= now - window
+        if not (by_other or newly_shared):
+            continue
+        items.append({"name": payload.get("name"), "link": payload.get("link"),
+                      "by": payload.get("modified_by"), "at": (changed or shared).isoformat(),
+                      "newly_shared": newly_shared})
+    items.sort(key=lambda f: f["at"], reverse=True)
+    return {"status": "ok" if items else "empty", "items": items[:DRIVE_LISTED],
+            "more": max(0, len(items) - DRIVE_LISTED), "gaps": []}
+
+
 def get_brief(now, moodle_rows, attendance_response, overview_response, cost_response, ledger_ever_used=True,
-              task_groups=None, waiting_groups=None, schedule=None, actions=None):
+              task_groups=None, waiting_groups=None, schedule=None, actions=None, google_rows=None):
     today = now.astimezone(LOCAL_TZ).date()
     system = system_section(overview_response)
     sections = {
@@ -198,6 +267,9 @@ def get_brief(now, moodle_rows, attendance_response, overview_response, cost_res
         "system": system,
         "ai_cost": cost_section(cost_response, ledger_ever_used),
     }
+    if google_rows is not None:  # older callers pass nothing: no mail/drive sections at all
+        sections["mail"] = mail_section(google_rows.get("email"), google_rows.get("sent_thread"), now)
+        sections["drive"] = drive_section(google_rows.get("file"), now)
     gaps = []
     for name, section in sections.items():
         if section["status"] == "unavailable":

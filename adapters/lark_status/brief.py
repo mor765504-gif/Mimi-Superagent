@@ -196,6 +196,57 @@ def _waiting_md(section, now):
     return "\n".join(lines)
 
 
+def _clock_or_day(ts, now):
+    dt = _dt(ts)
+    if dt is None:
+        return ""
+    local = dt.astimezone(LOCAL_TZ)
+    return local.strftime("%H:%M") if local.date() == now.astimezone(LOCAL_TZ).date() else local.strftime("%m-%d %H:%M")
+
+
+def _mail_md(section, now):
+    if section["status"] == "unavailable":
+        return _unavailable(section, "邮件")
+    if section["status"] == "unknown" and not section.get("unread") and not section.get("no_reply"):
+        return "还没读到邮件（Gmail 读取还没跑过）"
+    lines = []
+    for m in section.get("unread") or []:
+        flag = "⭐ " if m.get("important") else ""
+        lines.append("%s**%s**　%s\n<font color='grey'>%s · %s</font>" % (
+            flag, m.get("from") or "未知发件人", m.get("subject") or "（无主题）",
+            _clock_or_day(m.get("at"), now), m.get("snippet") or ""))
+    if not lines:
+        lines.append("两天内没有未读的重要邮件")
+    rest = [(section.get("unread_more"), "还有 %d 封未读"), (section.get("bulk_unread"), "推广/通知类未读 %d 封")]
+    rest = [fmt % n for n, fmt in rest if n]
+    if rest:
+        lines.append("<font color='grey'>%s</font>" % "，".join(rest))
+    for t in section.get("no_reply") or []:
+        lines.append("没回音　%s　<font color='grey'>发给 %s，%s</font>" % (
+            t.get("subject") or "（无主题）", t.get("to") or "对方", ago(t.get("last_at"), now)))
+    if section.get("no_reply_more"):
+        lines.append("<font color='grey'>另有 %d 个线程在等回复</font>" % section["no_reply_more"])
+    return "\n".join(lines)
+
+
+def _drive_md(section, now):
+    if section["status"] == "unavailable":
+        return _unavailable(section, "Drive")
+    if section["status"] == "unknown" and not section.get("items"):
+        return "还没读到 Drive（读取还没跑过）"
+    lines = []
+    for f in section.get("items") or []:
+        name = "[%s](%s)" % (f.get("name"), f["link"]) if f.get("link") else f.get("name")
+        what = "分享给你" if f.get("newly_shared") else "改了"
+        lines.append("%s　<font color='grey'>%s %s · %s</font>" % (
+            name, f.get("by") or "有人", what, _clock_or_day(f.get("at"), now)))
+    if not lines:
+        return "一天内没有别人改动或分享给你的文件"
+    if section.get("more"):
+        lines.append("<font color='grey'>还有 %d 个</font>" % section["more"])
+    return "\n".join(lines)
+
+
 def _system_md(section):
     if section["status"] == "unavailable":
         return _unavailable(section, "系统状态")
@@ -247,6 +298,10 @@ def render_brief(response, now, test=False):
         actions_md = _actions_md(d["actions"]) if d.get("actions") else ""
         if actions_md:
             body.insert(0, "**🔔 等你决定**\n" + actions_md)
+        if d.get("mail"):  # older Core builds have no mail/drive sections
+            body.append("**📧 邮件**\n" + _mail_md(d["mail"], now))
+        if d.get("drive"):
+            body.append("**📁 Drive**\n" + _drive_md(d["drive"], now))
         body += [
             "**✅ 签到码**\n" + _attendance_md(d["attendance"]),
             "**📝 作业**\n" + _deadlines_md(d["deadlines"], now),
