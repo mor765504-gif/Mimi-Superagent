@@ -51,13 +51,16 @@ class CardTest(unittest.TestCase):
         c = card.render_issue(feed.parse_feed(SAMPLE)[0])
         self.assertEqual(c["header"]["title"]["content"], "AI 早报 · 2026-09-23")
         body = json.dumps(c, ensure_ascii=False)
-        self.assertIn("[示例公司发布 Model-X ［预览版］](https://example.com/x)", body)
+        self.assertIn("[**示例公司发布 Model-X ［预览版］**](https://example.com/x)", body)
+        self.assertIn("示例公司 发布 Model-X，编程能力提升。", body)  # the publisher's summary is shown
+        self.assertEqual(c["header"]["subtitle"]["content"], "3 条 · 要闻、开发生态")
         self.assertIn("https://daily.juya.uk/issues/2026-09-23/", body)
         self.assertIn("3 条", body)
 
     def test_unparsed_issue_says_so_instead_of_looking_empty(self):
         c = card.render_issue({"date": "2026-09-23", "link": "u", "sections": []})
         self.assertEqual(c["header"]["template"], "orange")
+        self.assertNotIn("subtitle", c["header"])
         self.assertIn("没能解析", json.dumps(c, ensure_ascii=False))
 
 

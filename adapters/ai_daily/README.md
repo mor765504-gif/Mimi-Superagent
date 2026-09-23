@@ -2,7 +2,7 @@
 
 A separate Lark bot, 「AI日报」, next to the secretary. It has two parts:
 
-- **Push**: `python -m adapters.ai_daily --send` reads https://daily.juya.uk/rss.xml and sends today's issue (UTC+8 date) as one card: the publisher's headlines, grouped by section, each linked to its source, plus a link to the full issue. Nothing is rewritten, ranked or summarised by a model.
+- **Push**: `python -m adapters.ai_daily --send` reads https://daily.juya.uk/rss.xml and sends today's issue (UTC+8 date) as one card: every story, grouped by section: its title linked to the source and the publisher's own summary underneath, plus a link to the full issue. Nothing is rewritten, ranked or summarised by a model.
 - **Q&A**: a Hermes profile `ai-daily` on the same host, with this bot's own Lark app and one MCP server (`adapters.ai_daily.mcp_server`). It exposes `get_ai_daily(date?)` and `search_ai_daily(query)` over the last ~10 issues, each story with the publisher's summary. Persona: [deploy/hermes/ai-daily/SOUL.md](../../deploy/hermes/ai-daily/SOUL.md).
 
 The bot is not part of Core. It reads one public URL, holds no business data and cannot reach the secretary's tools.
