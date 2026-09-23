@@ -1,0 +1,33 @@
+[Unit]
+Description=AssistHub Share Intake (ChatGPT share link -> Markdown -> proposals; download endpoint + GC)
+After=assisthub-core.service network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=assisthub
+# primary group: the socket (0660) is then reachable by Hermes, which is in assisthub-core
+Group=assisthub-core
+# Core socket, the DeepSeek key (existing file), Lark app credentials and this service's own settings
+EnvironmentFile=/etc/assisthub-core/core.env
+EnvironmentFile=/etc/runcaihub/secrets/attendance-deepseek.env
+EnvironmentFile=/etc/assisthub-core/lark.env
+EnvironmentFile=/etc/assisthub-core/share-intake.env
+Environment=PYTHONPATH=/opt/assisthub-lean/current/core:/opt/assisthub-lean/current PYTHONDONTWRITEBYTECODE=1
+WorkingDirectory=/opt/assisthub-lean/current
+StateDirectory=assisthub-share-intake
+StateDirectoryMode=0700
+RuntimeDirectory=assisthub-share-intake
+RuntimeDirectoryMode=0750
+UMask=0077
+ExecStart=/usr/bin/python3 -m adapters.share_intake serve
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+MemoryMax=256M
+
+[Install]
+WantedBy=multi-user.target

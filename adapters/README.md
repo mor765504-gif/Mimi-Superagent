@@ -17,6 +17,7 @@ Architecture authority: [../docs/architecture/LEAN_CORE.md](../docs/architecture
 - `gcal_projection/`: projects Core's schedule onto a dedicated Google Calendar (writes only to its own calendar, idempotent ids, readback, phone edits reported as drift and never overwritten). See its README for the one-time authorization.
 - `lark_status/`: renders Core's system overview as Lark status cards (current card updated in place, deduplicated degradation/recovery pushes). See its README.
 - `ai_daily/`: the separate 「AI日报」 Lark bot: pushes 橘鸦AI早报's headlines once a day and serves its issues to that bot's own Hermes profile over MCP. Outside Core. See its README.
+- `share_intake/`: a ChatGPT share link the user sends → Markdown snapshot with a signed download link → one DeepSeek pass → proposals the user confirms → existing Core commands (plus the new context registry). See its README.
 
 ## Monorepo collector integration
 

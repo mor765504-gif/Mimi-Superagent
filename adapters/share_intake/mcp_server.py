@@ -1,0 +1,87 @@
+"""MCP stdio server for Hermes: the three Share Intake tools, proxied to the daemon.
+
+Hermes never fetches the page, never sees the Markdown and never writes Core for this
+flow; it passes the link, shows what comes back, and relays the user's decision.
+Framing is the same newline-delimited JSON-RPC 2.0 as core's mcp_server.
+"""
+from __future__ import annotations
+
+import json
+import os
+import sys
+
+from assisthub_core.core_protocol import CoreClient, CoreError, CoreUnavailable
+
+PROTOCOL_VERSION = "2025-03-26"
+CREATE_TIMEOUT_S = 240.0  # fetch 2x20s + 3s, model 2x90s: under this bound
+
+TOOL_SPECS = [
+    {"name": "share_intake_create", "description":
+     "The user sent a ChatGPT share link (https://chatgpt.com/share/...). Converts it to Markdown, sends the "
+     "download card and the suggestions card to the user's Lark chat, and returns the link, the proposals and "
+     "proposal_set_hash. Use it only for such links, never for other URLs. Takes up to a few minutes.",
+     "inputSchema": {"type": "object", "properties": {"url": {"type": "string"}}, "required": ["url"],
+                     "additionalProperties": False}},
+    {"name": "share_intake_apply", "description":
+     "Write confirmed proposals into Core. Only after the user confirmed (button or words). proposal_ids: the "
+     "ones the user chose; omit for the recommended ones. Returns one receipt per item: report exactly those.",
+     "inputSchema": {"type": "object", "properties": {
+         "snapshot_id": {"type": "string"}, "proposal_set_hash": {"type": "string"},
+         "proposal_ids": {"type": ["array", "null"], "items": {"type": "string"}}},
+         "required": ["snapshot_id", "proposal_set_hash"], "additionalProperties": False}},
+    {"name": "share_intake_dismiss", "description": "The user chose to ignore these suggestions. Nothing is written.",
+     "inputSchema": {"type": "object", "properties": {
+         "snapshot_id": {"type": "string"}, "proposal_set_hash": {"type": "string"}},
+         "required": ["snapshot_id", "proposal_set_hash"], "additionalProperties": False}},
+]
+OPS = {"share_intake_create": "create", "share_intake_apply": "apply", "share_intake_dismiss": "dismiss"}
+
+
+def _result(msg_id, result):
+    return {"jsonrpc": "2.0", "id": msg_id, "result": result}
+
+
+def handle_message(msg, client):
+    msg_id, method, params = msg.get("id"), msg.get("method"), msg.get("params") or {}
+    if method == "initialize":
+        return _result(msg_id, {"protocolVersion": PROTOCOL_VERSION, "capabilities": {"tools": {}},
+                                "serverInfo": {"name": "share-intake", "version": "1"}})
+    if method == "tools/list":
+        return _result(msg_id, {"tools": TOOL_SPECS})
+    if method == "tools/call":
+        name = params.get("name")
+        if name not in OPS:
+            return {"jsonrpc": "2.0", "id": msg_id, "error": {"code": -32602, "message": "unknown tool %r" % (name,)}}
+        try:
+            out, is_error = client.call(OPS[name], params.get("arguments") or {}), False
+        except (CoreUnavailable, CoreError) as exc:
+            out, is_error = {"status": "unavailable", "error": "share intake service unreachable: %s"
+                             % type(exc).__name__}, True
+        return _result(msg_id, {"content": [{"type": "text", "text": json.dumps(out, ensure_ascii=False)}],
+                                "isError": is_error})
+    if msg_id is None:
+        return None
+    return {"jsonrpc": "2.0", "id": msg_id, "error": {"code": -32601, "message": "method not found"}}
+
+
+def serve(client, in_stream=None, out_stream=None):
+    in_stream = in_stream if in_stream is not None else sys.stdin
+    out_stream = out_stream if out_stream is not None else sys.stdout
+    for line in in_stream:
+        if not line.strip():
+            continue
+        try:
+            response = handle_message(json.loads(line), client)
+        except ValueError:
+            response = {"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "parse error"}}
+        if response is not None:
+            out_stream.write(json.dumps(response, ensure_ascii=False) + "\n")
+            out_stream.flush()
+
+
+def main():
+    serve(CoreClient(os.environ["SHARE_INTAKE_SOCKET"], timeout=CREATE_TIMEOUT_S))
+
+
+if __name__ == "__main__":
+    main()

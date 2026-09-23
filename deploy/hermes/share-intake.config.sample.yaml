@@ -1,0 +1,16 @@
+# Merge into the secretary profile's ~/.hermes/config.yaml (placeholders only).
+mcp_servers:
+  share-intake:
+    command: /usr/bin/python3
+    args: ["-m", "adapters.share_intake.mcp_server"]
+    timeout: 300          # create = fetch + one model call (+ one repair at most)
+    env:
+      PYTHONPATH: /opt/assisthub-lean/current/core:/opt/assisthub-lean/current
+      PYTHONDONTWRITEBYTECODE: "1"
+      SHARE_INTAKE_SOCKET: /run/assisthub-share-intake/intake.sock
+
+# Add mcp-share-intake to the existing feishu toolsets, e.g.
+# platform_toolsets:
+#   feishu: [todo, memory, clarify, session_search, search, mcp-assisthub-core, mcp-share-intake]
+# Skills: copy deploy/hermes/skills/share-intake and deploy/hermes/skills/card to ~/.hermes/skills/.
+# Card clicks need card.action.trigger subscribed on the secretary's Lark app.
