@@ -8,7 +8,7 @@ mcp_servers:
     command: /usr/bin/python3
     args: ["-m", "adapters.ai_daily.mcp_server"]
     env:
-      PYTHONPATH: /opt/assisthub-lean/current
+      PYTHONPATH: /opt/assisthub-ai-daily/current
       PYTHONDONTWRITEBYTECODE: "1"
 
 # Only the news tools: no Core, no terminal/file/browser/messaging.

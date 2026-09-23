@@ -32,6 +32,6 @@ PYTHONPATH=core:. python3 -m adapters.ai_daily --feed-file saved.xml
 1. Lark developer console (open.larksuite.com): create a custom app 「AI日报」, enable the bot, grant `im:message` and `im:message:send_as_bot`, subscribe to message events over the long connection (websocket), and publish it. Only the user handles its App ID and Secret.
 2. VPS, as `hermes`: `hermes profile create ai-daily --clone`. Then in `~/.hermes/profiles/ai-daily/`, replace the Lark values in `.env` with the new app's, merge [config.sample.yaml](../../deploy/hermes/ai-daily/config.sample.yaml), and copy the SOUL. Run `ai-daily gateway install && ai-daily gateway start`, then pair from the phone.
 3. Find the private chat id with the new bot (the gateway log after the first DM, or `GET /open-apis/im/v1/chats` with the new app). Write `/etc/assisthub-core/ai-daily.env` (root:assisthub 0640).
-4. Install `deploy/systemd/assisthub-ai-daily.{service,timer}`. Run `--send --test` once, check the card on the phone, then enable the timer.
+4. Install `deploy/systemd/assisthub-ai-daily.{service,timer}`. The code runs from its own release path, `/opt/assisthub-ai-daily/releases/<commit>` with a `current` symlink, so it deploys without moving Core's release. Run `--send --test` once, check the card on the phone, then enable the timer.
 
 Rollback: `systemctl disable --now assisthub-ai-daily.timer`; `ai-daily gateway stop` and uninstall. Neither touches Core or the secretary.

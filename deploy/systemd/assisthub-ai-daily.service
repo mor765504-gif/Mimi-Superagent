@@ -7,8 +7,8 @@ Wants=network-online.target
 Type=oneshot
 User=assisthub
 EnvironmentFile=/etc/assisthub-core/ai-daily.env
-Environment=PYTHONPATH=/opt/assisthub-lean/current/core:/opt/assisthub-lean/current PYTHONDONTWRITEBYTECODE=1
-WorkingDirectory=/opt/assisthub-lean/current
+Environment=PYTHONPATH=/opt/assisthub-ai-daily/current PYTHONDONTWRITEBYTECODE=1
+WorkingDirectory=/opt/assisthub-ai-daily/current
 StateDirectory=assisthub-ai-daily
 StateDirectoryMode=0750
 UMask=0027
