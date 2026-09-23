@@ -94,6 +94,13 @@ class PlannerTest(unittest.TestCase):
                             if datetime.fromisoformat(b["starts_at"]) >= window_open))
 
 
+    def test_start_times_are_on_five_minute_marks(self):
+        odd_now = NOW + timedelta(minutes=3, seconds=17)
+        r = scheduling.plan(odd_now, [task("整理", 60)], busy=[])
+        start = datetime.fromisoformat(r["blocks"][0]["starts_at"]).astimezone(LOCAL_TZ)
+        self.assertEqual(start.strftime("%H:%M:%S"), "09:05:00")
+
+
 class EventCommandsTest(unittest.TestCase):
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp())
@@ -143,6 +150,17 @@ class EventCommandsTest(unittest.TestCase):
         self.assertEqual(self.store.conn.execute(
             "SELECT COUNT(DISTINCT plan_run_id) FROM events WHERE kind='WORK_BLOCK' AND status='planned'"
         ).fetchone()[0], 1)
+
+    def test_replanning_during_an_unconfirmed_block_does_not_duplicate_it(self):
+        self.cmd("record_task", title="同行评审")
+        self.cmd("plan_schedule")  # a 09:00-10:00 block
+        # five minutes into that block, the next tick re-plans
+        self.cmd("plan_schedule", 5)
+        blocks = self.store.conn.execute(
+            "SELECT starts_at FROM events WHERE kind='WORK_BLOCK' AND status='planned'").fetchall()
+        self.assertEqual(len(blocks), 1)
+        start = datetime.fromisoformat(blocks[0][0]).astimezone(LOCAL_TZ)
+        self.assertEqual((start.second, start.minute % 5), (0, 0))
 
     def test_confirmed_time_is_busy_for_the_next_run(self):
         self.cmd("record_event", title="课", starts_at=local(23, "09:00").isoformat(),

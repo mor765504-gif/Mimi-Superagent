@@ -46,6 +46,15 @@ def _overlaps(a_start, a_end, b_start, b_end):
     return a_start < b_end and b_start < a_end
 
 
+def _round_up(dt, minutes=5):
+    """Blocks start on a 5-minute mark, never at 09:05:04."""
+    base = dt.replace(second=0, microsecond=0)
+    extra = (-base.minute) % minutes
+    if extra == 0 and base == dt:
+        return base
+    return base + timedelta(minutes=extra or minutes)
+
+
 def free_slots(now, policy, busy, horizon_days):
     """Windows in the horizon that are not already committed, oldest first.
     ``busy`` is a list of (start, end) aware datetimes."""
@@ -55,7 +64,7 @@ def free_slots(now, policy, busy, horizon_days):
         day = start_day + timedelta(days=offset)
         for window_start, window_end in policy["windows"].get(str(day.weekday()), []):
             begin, end = _at(day, window_start), _at(day, window_end)
-            begin = max(begin, _local(now))
+            begin = max(begin, _round_up(_local(now)))
             if end <= begin:
                 continue
             pieces = [(begin, end)]
