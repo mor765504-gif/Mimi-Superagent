@@ -5,7 +5,7 @@ from datetime import datetime, timezone
 from urllib.parse import parse_qs
 
 from assisthub_core import contracts as c
-from assisthub_core.tools.email_thread import READ_SCOPE, ReadOnlyGmail, get_email_thread, search_query
+from assisthub_core.tools.email_thread import TOKEN_SCOPE, ReadOnlyGmail, get_email_thread, search_query
 
 NOW = datetime(2026, 9, 23, 13, 0, tzinfo=timezone.utc)
 CREDS = {"client_id": "id", "client_secret": "s", "refresh_token": "r"}
@@ -59,12 +59,12 @@ class EmailThreadTest(unittest.TestCase):
         self.assertEqual(m["sent_at"], "2026-09-23T10:15:00+10:00")
         self.assertEqual(m["attachments"], ["visa.pdf"])
 
-    def test_only_gets_and_token_is_narrowed_to_readonly(self):
+    def test_only_gets_and_token_is_narrowed_to_gmail(self):
         _, http = self.run_tool({"counterpart": "Frances", "keyword": "Two-Term Exchange", "after": "2026-09-01"})
         methods = [(m, u) for m, u, _ in http.calls]
         self.assertTrue(all(m == "GET" for m, u in methods if not u.startswith("https://oauth2")))
         token_body = parse_qs(http.calls[0][2].decode())
-        self.assertEqual(token_body["scope"], [READ_SCOPE])
+        self.assertEqual(token_body["scope"], [TOKEN_SCOPE])
 
     def test_search_query(self):
         self.assertEqual(search_query({"counterpart": "Frances", "keyword": "Two-Term Exchange", "after": "2026-09-01"}),

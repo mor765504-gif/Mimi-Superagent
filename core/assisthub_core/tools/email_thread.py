@@ -1,9 +1,11 @@
 """get_email_thread: read whole Gmail threads on demand. Read-only.
 
 Gmail bodies are not stored in Core (the readers keep only Google's snippet), so this
-tool asks Gmail directly. It only ever sends GET requests, and the access token it asks
-for is narrowed to ``gmail.readonly`` even though the stored consent is wider: nothing
-here can send, delete, label or mark mail read.
+tool asks Gmail directly. It only ever sends GET requests (the transport refuses any
+other method except the token POST). The access token is narrowed to the Gmail scope
+alone: Google only narrows to a scope that was granted, and the stored consent has
+gmail.modify, not gmail.readonly, so API-level read-only needs a re-consent that adds
+gmail.readonly (then set TOKEN_SCOPE to it).
 
 Credentials: ``ASSISTHUB_GMAIL_READ_CREDENTIALS``, an authorized-user JSON readable only
 by Core's service user.
@@ -25,7 +27,7 @@ from ..contracts import make_tool_response
 
 API = "https://gmail.googleapis.com/gmail/v1/users/me"
 TOKEN_URL = "https://oauth2.googleapis.com/token"
-READ_SCOPE = "https://www.googleapis.com/auth/gmail.readonly"
+TOKEN_SCOPE = "https://www.googleapis.com/auth/gmail.modify"
 BODY_CHARS = 6000
 TOTAL_CHARS = 40000
 MAX_THREADS = 5
@@ -56,7 +58,7 @@ class ReadOnlyGmail:
             return self._token
         body = urlencode({"client_id": self._creds["client_id"], "client_secret": self._creds["client_secret"],
                           "refresh_token": self._creds["refresh_token"], "grant_type": "refresh_token",
-                          "scope": READ_SCOPE}).encode()
+                          "scope": TOKEN_SCOPE}).encode()
         status, raw = self._http("POST", self._creds.get("token_uri") or TOKEN_URL,
                                  {"Content-Type": "application/x-www-form-urlencoded"}, body, self._timeout_s)
         data = json.loads(raw or b"{}")
