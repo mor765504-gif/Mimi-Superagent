@@ -16,7 +16,7 @@ from urllib.parse import urlsplit, unquote
 import subs
 from infra_io import locked
 from infra_validation import EXTENSIONS, validate_output
-from test_maintenance import OfflineCase, ROOT, dummy_config, dummy_cred
+from test_maintenance import OfflineCase, ROOT, dummy_config, dummy_cred, frozen_taiwan_render
 from test_policy_compatibility import sections
 from test_v2_transport import role_cred
 
@@ -28,8 +28,8 @@ def v2_cred():
 
 
 FULL = ['HK-REALITY-V4', 'HK-REALITY-V6', 'HK-HY2',
-        'AI-REALITY-V4', 'AI-REALITY-V6', 'AI-HY2', 'TW-AI']
-SAFE = ['HK-HY2', 'AI-HY2', 'TW-AI']
+        'AI-REALITY-V4', 'AI-REALITY-V6', 'AI-HY2', 'KR-AI']
+SAFE = ['HK-HY2', 'AI-HY2', 'KR-AI']
 
 
 def unpack(text):
@@ -46,9 +46,9 @@ class RenderTests(unittest.TestCase):
         source = (Path(__file__).parent / 'fixtures' / 'legacy_subs_baseline.py').read_text()
         baseline = types.ModuleType('legacy_subscription_baseline')
         exec(compile(source, 'frozen-legacy-subs.py', 'exec'), baseline.__dict__)
-        # The only intended legacy delta since the freeze is the forced-HK
-        # routing layer; feed it to the frozen renderer and keep every other
-        # byte pinned.
+        # The intended legacy deltas since the freeze are the forced-HK
+        # routing layer and the Taiwan -> Korea relay rename; feed both to the
+        # frozen renderer and keep every other byte pinned.
         policy = baseline.routing_policy
         baseline.routing_policy = types.SimpleNamespace(
             load_gfw_snapshot=policy.load_gfw_snapshot,
@@ -58,7 +58,7 @@ class RenderTests(unittest.TestCase):
                 *a, hk_rules=subs.HK_RULES, **k),
             mihomo_dns=policy.mihomo_dns)
         cred, cfg = dummy_cred(), dummy_config()
-        expected = baseline.render(cred, cfg)
+        expected = frozen_taiwan_render(baseline.render, cred, cfg)
         self.assertEqual(subs.render(cred, cfg), expected)
         cred['subscription_policy'] = {'ai_mode': 'legacy'}
         self.assertEqual(subs.render(cred, cfg), expected)
@@ -79,7 +79,7 @@ class RenderTests(unittest.TestCase):
             for key in set(old) - {'proxies', 'proxy-groups'}:
                 self.assertEqual(doc[key], old[key])
             for node in doc['proxies']:
-                if node['name'] == 'TW-AI':
+                if node['name'] == 'KR-AI':
                     self.assertEqual(node, old['proxies'][-1])
                 elif node['name'].startswith('AI-'):
                     role = user['roles']['ai']
@@ -89,7 +89,7 @@ class RenderTests(unittest.TestCase):
                     self.assertIn(node, old['proxies'])
             groups = {g['name']: g for g in doc['proxy-groups']}
             self.assertEqual(groups['HK'], old['proxy-groups'][0])
-            self.assertEqual(groups['AI'], {'name': 'AI', 'type': 'select', 'proxies': ['AI-AUTO', 'TW-AI']})
+            self.assertEqual(groups['AI'], {'name': 'AI', 'type': 'select', 'proxies': ['AI-AUTO', 'KR-AI']})
             self.assertEqual(groups['AI-AUTO'], {'name': 'AI-AUTO', 'type': 'fallback',
                              'url': 'https://www.gstatic.com/generate_204', 'interval': 60,
                              'timeout': 5000, 'max-failed-times': 2, 'lazy': True,
@@ -102,7 +102,7 @@ class RenderTests(unittest.TestCase):
                 self.assertEqual(parts['Rule'], prior['Rule'])
                 self.assertEqual([line.split(' = ')[0] for line in parts['Proxy'].splitlines()],
                                  FULL if ext == 'conf' else SAFE)
-                self.assertIn('AI = select, ' + (', '.join(FULL[3:]) if ext == 'conf' else 'AI-HY2, TW-AI'),
+                self.assertIn('AI = select, ' + (', '.join(FULL[3:]) if ext == 'conf' else 'AI-HY2, KR-AI'),
                               parts['Proxy Group'])
                 if ext == 'conf-safe':
                     self.assertNotIn('REALITY', generated[prefix + ext])
@@ -140,7 +140,26 @@ class RenderTests(unittest.TestCase):
                 self.assertEqual(unquote(uri.username), expected)
         validate_output('txt', body, cred=cred, cfg=dummy_config(), user=user)
 
-    def test_wrong_tw_port_protocol_or_transport_cannot_render(self):
+    def test_hk_rules_force_lark_international_and_leave_feishu_mainland(self):
+        def forced(host):
+            for rule in subs.HK_RULES:
+                kind, value = rule.split(',')
+                if kind == 'DOMAIN-KEYWORD' and value in host:
+                    return True
+                if kind == 'DOMAIN-SUFFIX' and (host == value or host.endswith('.' + value)):
+                    return True
+            return False
+        for host in ('open.larksuite.com', 'msg16-frontier-jp.larksuite.com',
+                     'sf16-sg.larksuitecdn.com', 'p16-sg.larksuiteimg.com',
+                     'larksuite.com.ttdns2.com', 'p16-sign-sg.ibyteimg.com',
+                     'mon.byteoversea.net'):
+            self.assertTrue(forced(host), host)
+        for host in ('www.feishu.cn', 'lf3-static.feishucdn.com', 'open.larkoffice.com',
+                     'lark.cn', 'lf26-cdn-tos.bytegecko.com', 'mssdk.bytedance.com',
+                     'www.baidu.com'):
+            self.assertFalse(forced(host), host)
+
+    def test_wrong_kr_port_protocol_or_transport_cannot_render(self):
         for patch in ({'listen_port': 9444}, {'type': 'socks'}, {'network': 'udp'},
                       {'method': 'aes-128-gcm'}):
             cfg = dummy_config()

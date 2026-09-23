@@ -44,7 +44,7 @@ class RoutingIntegrationTests(OfflineCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(len(list(self.subs.iterdir())), 8)
         config = json.loads((self.subs / 'DUMMY_SUB_TAG_1.yaml').read_text())
-        self.assertEqual(len(config['rules']), 7020)
+        self.assertEqual(len(config['rules']), 7022)
         self.assertNotIn('rule-providers', config)
 
     def test_corrupt_or_missing_installed_snapshot_keeps_all_old_files(self):
