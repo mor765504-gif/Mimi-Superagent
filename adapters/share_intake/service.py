@@ -61,6 +61,7 @@ class ShareIntake:
         self.core, self.chat = core, chat
         self.channels = {k: v for k, v in (channels or {}).items() if v and v[0] and v[1]}
         self._fetch, self._proxy, self._now = fetch, proxy, now
+        self._health = ("healthy", "no_gc_yet", "running, first gc pending")
 
     # ---- delivery ---------------------------------------------------------------
     def _send(self, channel, card, uuid):
@@ -274,17 +275,24 @@ class ShareIntake:
         (an optional component), it never turns Core red."""
         now = self._now()
         deleted, failed = self.store.gc(now)
+        self._health = (("degraded", "gc_failed", "could not delete %d expired snapshot(s)" % len(failed)) if failed
+                        else ("healthy", "ok", "gc ok, %d deleted" % deleted))
+        self._report_health(now)
+        return {"deleted": deleted, "failed": failed}
+
+    def heartbeat(self):
+        """Re-report the last GC outcome with a fresh timestamp: Core reads an observation older
+        than 180 s as stale, and GC only runs hourly."""
+        self._report_health(self._now())
+
+    def _report_health(self, now):
+        health, reason_code, summary = self._health
         observation = {"component_id": HEALTH_COMPONENT, "source": None, "observed_at": now.isoformat(),
-                       "health": "degraded" if failed else "healthy",
-                       "reason_code": "gc_failed" if failed else "ok",
-                       "summary": ("could not delete %d expired snapshot(s)" % len(failed)) if failed
-                       else "gc ok, %d deleted" % deleted}
+                       "health": health, "reason_code": reason_code, "summary": summary}
         try:
             self.core.report_health([observation])
         except Exception:  # noqa: BLE001 - health reporting is best effort
             pass
-        return {"deleted": deleted, "failed": failed}
-
 
 def build(env, core, channels=None):
     store = SnapshotStore(env["SHARE_INTAKE_ROOT"])
