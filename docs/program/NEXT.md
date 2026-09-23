@@ -15,7 +15,7 @@ Based on the dated observation in [../SERVER_STATE.md](../SERVER_STATE.md), not 
 - Moodle and attendance feed the Core through the spool/drain path.
 - Legacy PostgreSQL/API/ops paths still serve active compatibility roles.
 - WhatsApp is intentionally disabled pending its receive/reconnect problem.
-- Google Calendar writeback is live (every 15 min). Gmail and Drive are read every 15 min (read-only) into the brief and `get_inbox`; the full secretary transaction loop is not yet delivered.
+- Google Calendar writeback is live (every 15 min). Gmail and Drive metadata are read every 15 min into the brief and `get_inbox`; Hermes reads Gmail/Drive/Calendar/Docs/Sheets in full on demand through its patched google-workspace skill; the full secretary transaction loop is not yet delivered.
 
 Re-observe before changing production.
 
