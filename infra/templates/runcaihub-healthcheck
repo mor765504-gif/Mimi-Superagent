@@ -1,0 +1,35 @@
+#!/usr/bin/env bash
+# RuncaiHub network health check (runcaihub-healthcheck.timer, every 5 min).
+# Checks the current layout: Caddy 80/443 TCP, REALITY 8445/TCP, SS2022 8444/TCP,
+# Hysteria2 443/UDP, and the TW HTTP proxy that share-intake uses for chatgpt.com.
+# WireGuard is disabled by design and is not checked.
+# /etc/runcaihub/health/healthcheck.env (root 0600, not in Git) sets
+#   DOMAIN          subscription/AssistHub host, e.g. 23-27-96-243.sslip.io
+#   SUB_PROBE_FILE  one published subscription file name under /srv/runcaihub-subscriptions
+set -uo pipefail
+. /etc/runcaihub/health/healthcheck.env
+
+failed=0
+fail() { echo "FAIL: $*"; failed=1; }
+
+for unit in caddy sing-box; do
+  systemctl is-active --quiet "$unit" || fail "$unit not active"
+done
+curl -fsS -o /dev/null --max-time 10 "https://$DOMAIN/$SUB_PROBE_FILE" || fail "subscription over HTTPS on $DOMAIN"
+for port in 443 8444 8445; do
+  ss -H -lnt "sport = :$port" | grep -q . || fail "no TCP listener on $port"
+done
+ss -H -lnu "sport = :443" | grep -q . || fail "no UDP listener on 443 (Hysteria2)"
+
+. /etc/runcaihub/secrets/tw-proxy.env
+if identity=$(curl -4 -fsS --max-time 15 --proxy "http://${TW_PROXY_HOST}:${TW_PROXY_PORT}" \
+    --proxy-user "$TW_PROXY_USERNAME:$TW_PROXY_PASSWORD" https://ipinfo.io/json); then
+  [ "$(jq -r .ip <<<"$identity")" = "156.0.93.168" ] || fail "TW proxy exit IP changed"
+  [ "$(jq -r .country <<<"$identity")" = "TW" ] || fail "TW proxy exit not in TW"
+  [ "$(jq -r .org <<<"$identity")" = "AS134823 Sky Digital Co., Ltd." ] || fail "TW proxy exit org changed"
+else
+  fail "TW proxy unreachable"
+fi
+
+[ "$failed" = 0 ] && echo "ok"
+exit "$failed"

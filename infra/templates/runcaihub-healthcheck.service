@@ -1,0 +1,6 @@
+[Unit]
+Description=RuncaiHub network health check
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/runcaihub-healthcheck
