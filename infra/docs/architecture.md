@@ -43,7 +43,7 @@ Shadowrocket `.conf` 使用 select 组；`.conf-safe` 仅保留 HY2 和旧 TW-AI
 
 ## 分流与 DNS 的边界
 
-`routing_policy.py` 统一生成基础订阅的 7,019 条内联规则，最后仍为 DIRECT。V2 身份迁移没有将通用订阅切换为“大陆直连、其余香港”。u1 的这一效果来自 [客户端覆写](../clients/README.md)。
+`routing_policy.py` 统一生成基础订阅的 7,020 条内联规则（2026-09-23 起含强制 HK 层，放在 GFW 快照和客户端大陆 provider 之前，用于被大陆列表误判的境外服务，目前只有 Lark 国际版），最后仍为 DIRECT。V2 身份迁移没有将通用订阅切换为“大陆直连、其余香港”。u1 的这一效果来自 [客户端覆写](../clients/README.md)。
 
 基础 Mihomo DNS 配置包括 fake-ip、DNS IPv6 关闭、经 HK 的 DoH，以及独立的节点域名 bootstrap DNS。u1 的原有全局 DNS/TUN 继续参与最终配置；本页不以生成器字段冒充实机全部配置。基础订阅无远程 GFW/GeoSite/GeoIP 启动依赖，u1 另有大陆 provider，运行依赖需要分别核对。
 
