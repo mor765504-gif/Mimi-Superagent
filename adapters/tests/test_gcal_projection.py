@@ -270,7 +270,7 @@ class AuthTest(unittest.TestCase):
         from adapters.gcal_projection import auth
         url = auth.start(self.tmp / "client.json", self.tmp / "pending.json")
         q = parse_qs(urlparse(url).query)
-        self.assertEqual(q["scope"], [auth.SCOPE])  # the minimal scope only
+        self.assertEqual(q["scope"][0].split(), list(auth.SCOPES))  # calendar, gmail, drive
         self.assertEqual(q["code_challenge_method"], ["S256"])
         self.assertEqual(oct((self.tmp / "pending.json").stat().st_mode & 0o777), "0o600")
         requests = []
@@ -279,7 +279,7 @@ class AuthTest(unittest.TestCase):
             requests.append((method, url_, body))
             if "oauth2" in url_ and b"authorization_code" in body:
                 return 200, json.dumps({"refresh_token": "r3fresh", "access_token": "a",
-                                        "scope": auth.SCOPE}).encode()
+                                        "scope": " ".join(auth.SCOPES)}).encode()
             if "oauth2" in url_:
                 return 200, json.dumps({"access_token": "a", "expires_in": 3600}).encode()
             return 200, json.dumps({"id": "abc@group.calendar.google.com"}).encode()
@@ -288,6 +288,7 @@ class AuthTest(unittest.TestCase):
         self.assertEqual(cal, "abc@group.calendar.google.com")
         creds = json.loads((self.tmp / "creds.json").read_text())
         self.assertEqual(creds["refresh_token"], "r3fresh")
+        self.assertEqual(creds["scopes"], sorted(auth.SCOPES))
         self.assertEqual(oct((self.tmp / "creds.json").stat().st_mode & 0o777), "0o600")
         self.assertFalse((self.tmp / "pending.json").exists())
         self.assertIn(b"code_verifier", requests[0][2])
