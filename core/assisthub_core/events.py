@@ -156,8 +156,10 @@ def plan_schedule(conn, args, now):
     plan_run_id = uuid.uuid4().hex
     stamp = _utc(now)
     # replacement, not append: this run owns the unconfirmed future blocks
+    # an unconfirmed block that is already under way is not evidence of work done, so it
+    # is replaced too; leaving it would get the same task planned a second time
     superseded = conn.execute(
-        "DELETE FROM events WHERE kind = 'WORK_BLOCK' AND status = 'planned' AND starts_at > ?", (stamp,)).rowcount
+        "DELETE FROM events WHERE kind = 'WORK_BLOCK' AND status = 'planned' AND ends_at > ?", (stamp,)).rowcount
     for block in result["blocks"]:
         conn.execute(
             "INSERT INTO events (event_id, title, starts_at, ends_at, kind, status, task_id, plan_run_id, source, "
