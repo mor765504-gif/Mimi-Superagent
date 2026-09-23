@@ -1,0 +1,313 @@
+"""Google Calendar projection against a fake Google: idempotent create, content-keyed
+blocks, drift protection, readback, history, and the client's outcome classes."""
+import io
+import json
+import shutil
+import tempfile
+import unittest
+from contextlib import redirect_stdout
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+from adapters.gcal_projection import cli, projection
+from adapters.gcal_projection.google import (CalendarClient, GoogleConflict, GoogleNotFound, GoogleRejected,
+                                             GoogleUnknown)
+from assisthub_core import contracts as c
+
+NOW = datetime(2026, 9, 23, 1, 0, tzinfo=timezone.utc)
+
+
+def iso(hours):
+    return (NOW + timedelta(hours=hours)).isoformat()
+
+
+def schedule(commitments=(), blocks=()):
+    return {"commitments": list(commitments), "work_blocks": list(blocks), "unplaced": []}
+
+
+def commitment(event_id="e1", title="MGW3681 Tutorial", start=1, hours=2, source="timetable"):
+    return {"event_id": event_id, "title": title, "starts_at": iso(start), "ends_at": iso(start + hours),
+            "kind": "SEMI_FIXED", "status": "confirmed", "source": source, "notes": "按过去 8/9 周推断"}
+
+
+def block(task_id="t1", title="写论文", start=5, hours=1, status="planned"):
+    return {"event_id": "b-%s-%s" % (task_id, start), "title": title, "starts_at": iso(start),
+            "ends_at": iso(start + hours), "kind": "WORK_BLOCK", "status": status, "task_id": task_id,
+            "notes": None}
+
+
+class FakeGoogle:
+    def __init__(self):
+        self.events, self.calls, self.n = {}, [], 0
+        self.fail = {}  # op -> exception to raise once
+
+    def _maybe_fail(self, op):
+        if op in self.fail:
+            raise self.fail.pop(op)
+
+    def _etag(self):
+        self.n += 1
+        return '"%d"' % self.n
+
+    def insert(self, body):
+        self.calls.append(("insert", body["id"]))
+        self._maybe_fail("insert")
+        if body["id"] in self.events:
+            raise GoogleConflict(409, "exists")
+        self.events[body["id"]] = dict(body, etag=self._etag())
+        return dict(self.events[body["id"]])
+
+    def get(self, event_id):
+        self.calls.append(("get", event_id))
+        if event_id not in self.events:
+            raise GoogleNotFound(404, "gone")
+        return dict(self.events[event_id])
+
+    def update(self, event_id, body):
+        self.calls.append(("update", event_id))
+        self._maybe_fail("update")
+        self.events[event_id] = dict(body, etag=self._etag())
+        return dict(self.events[event_id])
+
+    def delete(self, event_id):
+        self.calls.append(("delete", event_id))
+        self.events.pop(event_id)
+
+    def user_edits(self, event_id, **changes):
+        self.events[event_id].update(changes, etag=self._etag())
+
+
+class ReconcileTest(unittest.TestCase):
+    def setUp(self):
+        self.google = FakeGoogle()
+        self.state = {}
+
+    def run_pass(self, sched, hours=0):
+        return projection.reconcile(self.state, projection.desired_events(sched), self.google,
+                                    NOW + timedelta(hours=hours))
+
+    def test_create_then_nothing_to_do(self):
+        s = schedule([commitment()], [block()])
+        self.assertEqual(self.run_pass(s)["created"], 2)
+        again = self.run_pass(s)
+        self.assertEqual((again["created"], again["updated"], again["unchanged"]), (0, 0, 2))
+        titles = sorted(e["summary"] for e in self.google.events.values())
+        self.assertEqual(titles, ["MGW3681 Tutorial（推断）", "▶ 写论文（待确认）"])
+        for event in self.google.events.values():
+            self.assertTrue(event["extendedProperties"]["private"]["assisthub_key"])
+            self.assertIn("不会覆盖你的改动", event["description"])
+
+    def test_a_retried_insert_adopts_its_own_event(self):
+        s = schedule([commitment()])
+        self.google.fail["insert"] = GoogleUnknown("timeout after apply")
+        # simulate: Google applied it but the answer was lost
+        body = projection.desired_events(s)["event:e1"]
+        self.google.events[body["id"]] = dict(body, etag='"x"')
+        first = self.run_pass(s)
+        self.assertEqual(len(first["unknown"]), 1)
+        second = self.run_pass(s)
+        self.assertEqual(second["created"], 1)
+        self.assertEqual(len(self.google.events), 1)  # no duplicate
+
+    def test_replanning_with_the_same_blocks_causes_no_churn(self):
+        self.run_pass(schedule(blocks=[block()]))
+        replanned = block()
+        replanned["event_id"] = "a-new-id-from-the-next-planning-run"
+        summary = self.run_pass(schedule(blocks=[replanned]))
+        self.assertEqual((summary["created"], summary["deleted"], summary["updated"]), (0, 0, 0))
+
+    def test_moved_block_is_replaced_and_confirmation_updates_the_title(self):
+        self.run_pass(schedule(blocks=[block()]))
+        moved = self.run_pass(schedule(blocks=[block(start=7)]))
+        self.assertEqual((moved["created"], moved["deleted"]), (1, 1))
+        confirmed = self.run_pass(schedule(blocks=[block(start=7, status="confirmed")]))
+        self.assertEqual(confirmed["updated"], 1)
+        self.assertEqual([e["summary"] for e in self.google.events.values()], ["▶ 写论文"])
+
+    def test_phone_edits_are_never_overwritten(self):
+        self.run_pass(schedule([commitment()]))
+        gid = projection.google_id("event:e1")
+        self.google.user_edits(gid, summary="改成线上课")
+        changed = commitment(title="MGW3681 Tutorial 改地点")
+        summary = self.run_pass(schedule([changed]))
+        self.assertEqual(summary["drift"], [{"key": "event:e1", "kind": "edited_on_google"}])
+        self.assertEqual(self.google.events[gid]["summary"], "改成线上课")
+        # later passes leave it alone too, and so does a delete
+        self.assertEqual(self.run_pass(schedule([]))["deleted"], 0)
+        self.assertIn(gid, self.google.events)
+
+    def test_a_phone_delete_is_reported_not_recreated(self):
+        self.run_pass(schedule([commitment()]))
+        gid = projection.google_id("event:e1")
+        self.google.user_edits(gid, status="cancelled")
+        summary = self.run_pass(schedule([commitment(title="新标题")]))
+        self.assertEqual(summary["drift"][0]["kind"], "deleted_on_google")
+        self.assertEqual(self.google.events[gid]["status"], "cancelled")
+
+    def test_past_events_are_history(self):
+        self.run_pass(schedule([commitment(start=1)]))
+        summary = self.run_pass(schedule([]), hours=5)  # the class is over and out of Core's window
+        self.assertEqual(summary["deleted"], 0)
+        self.assertEqual(len(self.google.events), 1)
+
+    def test_readback_mismatch_is_not_success(self):
+        class Lossy(FakeGoogle):
+            def insert(self, body):
+                got = super().insert(body)
+                got["summary"] = "something else"
+                return got
+        self.google = Lossy()
+        summary = self.run_pass(schedule([commitment()]))
+        self.assertEqual(summary["readback_mismatch"], ["event:e1"])
+
+
+class CliTest(unittest.TestCase):
+    class Core:
+        def __init__(self, data):
+            self.data = data
+
+        def tool(self, name, args=None):
+            return c.make_tool_response(name, "ok", NOW.isoformat(), data=self.data)
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.env = {"ASSISTHUB_CORE_SOCKET": "x", "ASSISTHUB_GCAL_CALENDAR_ID": "cal@group.calendar.google.com",
+                    "ASSISTHUB_GCAL_CREDENTIALS": str(self.tmp / "creds.json"),
+                    "ASSISTHUB_GCAL_STATE": str(self.tmp / "state.json")}
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp)
+
+    def test_dry_run_touches_nothing(self):
+        google = FakeGoogle()
+        with redirect_stdout(io.StringIO()) as out:
+            code = cli.main([], env=self.env, core=self.Core(schedule([commitment()])), client=google, now=NOW)
+        self.assertEqual(code, 0)
+        self.assertEqual(google.calls, [])
+        self.assertFalse((self.tmp / "state.json").exists())
+        self.assertEqual(json.loads(out.getvalue())["ops"][0]["op"], "create")
+
+    def test_apply_persists_state_and_adopt_takes_ownership_back(self):
+        google = FakeGoogle()
+        core = self.Core(schedule([commitment()]))
+        with redirect_stdout(io.StringIO()):
+            cli.main(["--apply"], env=self.env, core=core, client=google, now=NOW)
+        gid = projection.google_id("event:e1")
+        google.user_edits(gid, summary="手机上改的")
+        core.data = schedule([commitment(title="秘书的新版本")])
+        with redirect_stdout(io.StringIO()):
+            cli.main(["--apply"], env=self.env, core=core, client=google, now=NOW)
+        self.assertEqual(google.events[gid]["summary"], "手机上改的")
+        with redirect_stdout(io.StringIO()):
+            cli.main(["--apply", "--adopt", "event:e1"], env=self.env, core=core, client=google, now=NOW)
+        self.assertEqual(google.events[gid]["summary"], "秘书的新版本（推断）")
+        state = json.loads((self.tmp / "state.json").read_text())
+        self.assertEqual(state["drift"], {})
+
+    def test_apply_needs_settings(self):
+        env = {"ASSISTHUB_CORE_SOCKET": "x"}
+        with redirect_stdout(io.StringIO()):
+            self.assertEqual(cli.main(["--apply"], env=env, core=self.Core(schedule()), now=NOW), 2)
+
+
+class ClientTest(unittest.TestCase):
+    CREDS = {"client_id": "cid", "client_secret": "s3cret", "refresh_token": "r3fresh"}
+
+    def client(self, replies):
+        self.requests = []
+
+        def http(method, url, headers, body, timeout_s):
+            self.requests.append((method, url, headers, body))
+            reply = replies.pop(0)
+            return reply[0], json.dumps(reply[1]).encode()
+        return CalendarClient(self.CREDS, "cal@group.calendar.google.com", http=http, clock=lambda: 0.0)
+
+    TOKEN = (200, {"access_token": "at", "expires_in": 3600})
+
+    def test_refresh_once_and_calendar_path(self):
+        cl = self.client([self.TOKEN, (200, {"id": "ah1", "etag": '"1"'}), (200, {"id": "ah1"})])
+        cl.insert({"id": "ah1"})
+        cl.get("ah1")
+        self.assertEqual(len(self.requests), 3)
+        self.assertIn("calendars/cal%40group.calendar.google.com/events", self.requests[1][1])
+        self.assertEqual(self.requests[1][2]["Authorization"], "Bearer at")
+
+    def test_outcome_classes(self):
+        for status, exc in ((404, GoogleNotFound), (410, GoogleNotFound), (409, GoogleConflict),
+                            (400, GoogleRejected), (403, GoogleRejected), (429, GoogleUnknown),
+                            (503, GoogleUnknown)):
+            cl = self.client([self.TOKEN, (status, {"error": {"message": "x"}})])
+            with self.assertRaises(exc):
+                cl.get("ah1")
+
+    def test_failed_refresh_never_echoes_secrets(self):
+        cl = self.client([(400, {"error": "invalid_grant", "error_description": "r3fresh expired"})])
+        with self.assertRaises(GoogleRejected) as cm:
+            cl.get("ah1")
+        for secret in ("s3cret", "r3fresh"):
+            self.assertNotIn(secret, str(cm.exception))
+
+    def test_missing_credentials_are_refused(self):
+        with self.assertRaises(ValueError):
+            CalendarClient({"client_id": "x"}, "cal")
+
+
+if __name__ == "__main__":
+    unittest.main()
+
+
+class AuthTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        (self.tmp / "client.json").write_text(json.dumps({"installed": {
+            "client_id": "cid.apps.googleusercontent.com", "client_secret": "s3cret"}}))
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp)
+
+    def test_start_then_finish(self):
+        from urllib.parse import parse_qs, urlparse
+        from adapters.gcal_projection import auth
+        url = auth.start(self.tmp / "client.json", self.tmp / "pending.json")
+        q = parse_qs(urlparse(url).query)
+        self.assertEqual(q["scope"], [auth.SCOPE])  # the minimal scope only
+        self.assertEqual(q["code_challenge_method"], ["S256"])
+        self.assertEqual(oct((self.tmp / "pending.json").stat().st_mode & 0o777), "0o600")
+        requests = []
+
+        def http(method, url_, headers, body, timeout_s):
+            requests.append((method, url_, body))
+            if "oauth2" in url_ and b"authorization_code" in body:
+                return 200, json.dumps({"refresh_token": "r3fresh", "access_token": "a",
+                                        "scope": auth.SCOPE}).encode()
+            if "oauth2" in url_:
+                return 200, json.dumps({"access_token": "a", "expires_in": 3600}).encode()
+            return 200, json.dumps({"id": "abc@group.calendar.google.com"}).encode()
+        pasted = "http://localhost:1/?state=%s&code=4/xyz&scope=%s" % (q["state"][0], auth.SCOPE)
+        cal = auth.finish(self.tmp / "pending.json", self.tmp / "creds.json", pasted, http=http)
+        self.assertEqual(cal, "abc@group.calendar.google.com")
+        creds = json.loads((self.tmp / "creds.json").read_text())
+        self.assertEqual(creds["refresh_token"], "r3fresh")
+        self.assertEqual(oct((self.tmp / "creds.json").stat().st_mode & 0o777), "0o600")
+        self.assertFalse((self.tmp / "pending.json").exists())
+        self.assertIn(b"code_verifier", requests[0][2])
+
+    def test_a_url_from_another_consent_is_refused(self):
+        from adapters.gcal_projection import auth
+        auth.start(self.tmp / "client.json", self.tmp / "pending.json")
+        with self.assertRaises(ValueError):
+            auth.finish(self.tmp / "pending.json", self.tmp / "creds.json",
+                        "http://localhost:1/?state=forged&code=x", http=None)
+        self.assertFalse((self.tmp / "creds.json").exists())
+
+    def test_a_consent_without_the_calendar_permission_is_refused(self):
+        from urllib.parse import parse_qs, urlparse
+        from adapters.gcal_projection import auth
+        q = parse_qs(urlparse(auth.start(self.tmp / "client.json", self.tmp / "pending.json")).query)
+
+        def http(method, url_, headers, body, timeout_s):
+            return 200, json.dumps({"refresh_token": "r", "scope": "openid"}).encode()
+        with self.assertRaises(GoogleRejected):
+            auth.finish(self.tmp / "pending.json", self.tmp / "creds.json",
+                        "http://localhost:1/?state=%s&code=x" % q["state"][0], http=http)
+        self.assertFalse((self.tmp / "creds.json").exists())
