@@ -26,9 +26,9 @@ Deploy: `deploy/systemd/assisthub-google-sources.{service,timer}`, every 15 minu
 
 ## Near-real-time mail and university mail -> schedule (disabled)
 
-Superseded 2026-09-23: Hermes now reads Gmail, Drive and Calendar on demand through
-`adapters/google_workspace` (search, full text, threads, attachments), the way ChatGPT's
-Google connectors work. The batch watcher below is kept as code but not deployed; the
+Superseded 2026-09-23: Hermes reads Gmail, Drive, Calendar, Docs, Sheets and Contacts
+on demand through its own bundled `google-workspace` skill (the model searches and opens
+what it needs, the way ChatGPT's Google connectors work). The batch watcher below is kept as code but not deployed; the
 289 mails it read before it was stopped stay in Core as `email_extract` and are applied
 by `sync_email_items` in the secretary tick.
 
