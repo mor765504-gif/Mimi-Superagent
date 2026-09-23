@@ -1,0 +1,20 @@
+[Unit]
+Description=Push 橘鸦AI早报 to the AI日报 Lark bot (once a day)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=assisthub
+EnvironmentFile=/etc/assisthub-core/ai-daily.env
+Environment=PYTHONPATH=/opt/assisthub-lean/current/core:/opt/assisthub-lean/current PYTHONDONTWRITEBYTECODE=1
+WorkingDirectory=/opt/assisthub-lean/current
+StateDirectory=assisthub-ai-daily
+StateDirectoryMode=0750
+UMask=0027
+ExecStart=/usr/bin/python3 -m adapters.ai_daily --send
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+MemoryMax=128M

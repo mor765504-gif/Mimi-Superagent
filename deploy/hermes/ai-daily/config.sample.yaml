@@ -1,0 +1,16 @@
+# Merge into ~/.hermes/profiles/ai-daily/config.yaml (created by `hermes profile create ai-daily --clone`).
+# Placeholders only. The profile's .env holds this bot's OWN Lark app (FEISHU_APP_ID/SECRET),
+# FEISHU_DOMAIN=lark, FEISHU_CONNECTION_MODE=websocket and FEISHU_ALLOWED_USERS=<the user's open_id
+# under this app: open_ids differ per app, so the secretary's value does not carry over>.
+
+mcp_servers:
+  ai-daily:
+    command: /usr/bin/python3
+    args: ["-m", "adapters.ai_daily.mcp_server"]
+    env:
+      PYTHONPATH: /opt/assisthub-lean/current
+      PYTHONDONTWRITEBYTECODE: "1"
+
+# Only the news tools: no Core, no terminal/file/browser/messaging.
+platform_toolsets:
+  feishu: [mcp-ai-daily, clarify]

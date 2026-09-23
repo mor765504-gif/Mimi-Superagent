@@ -15,6 +15,7 @@ Architecture authority: [../docs/architecture/LEAN_CORE.md](../docs/architecture
 - `secretary_tick/`: periodic upkeep over the Core socket — project Moodle deadlines into tasks (`sync_source_tasks`), then re-plan (`plan_schedule`). Both are idempotent and decided by Core.
 - `gcal_projection/`: projects Core's schedule onto a dedicated Google Calendar (minimal `calendar.app.created` scope, idempotent ids, readback, phone edits reported as drift and never overwritten). See its README for the one-time authorization.
 - `lark_status/`: renders Core's system overview as Lark status cards (current card updated in place, deduplicated degradation/recovery pushes). See its README.
+- `ai_daily/`: the separate 「AI日报」 Lark bot: pushes 橘鸦AI早报's headlines once a day and serves its issues to that bot's own Hermes profile over MCP. Outside Core. See its README.
 
 ## Monorepo collector integration
 
