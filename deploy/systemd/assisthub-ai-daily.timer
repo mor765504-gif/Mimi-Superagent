@@ -1,0 +1,12 @@
+[Unit]
+Description=Check for today's 橘鸦AI早报 every half hour, 09:50-13:50 UTC+8
+
+[Timer]
+# The issue usually lands about 09:45; each tick before it appears is a no-op, and a sent
+# issue is never sent twice. The adapter itself refuses to send after 14:00.
+OnCalendar=*-*-* 09..13:20,50:00 Asia/Shanghai
+Persistent=true
+AccuracySec=30s
+
+[Install]
+WantedBy=timers.target

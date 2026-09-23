@@ -98,6 +98,8 @@ Retire old PostgreSQL/API/bridge paths only after remaining consumers, rollback 
 
 ## Ready queue outside the main streams
 
+- AI日报 bot (`adapters/ai_daily/`): 橘鸦AI早报 pushed daily to a separate Lark bot, with its own Hermes profile for questions. Code and units are ready. Not deployed yet: it needs the user's new Lark app and approval.
+
 A capability may proceed in parallel when its expected result, inputs/sample data, dependencies and acceptance are sufficiently clear. Examples include research evidence records, school/admin deadlines, medical report indexing, real bill import, subscription renewal records, document/travel reminders and engineering resume/history.
 
 Do not freeze an entire domain because one sub-feature is blocked.

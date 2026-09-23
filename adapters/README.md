@@ -16,6 +16,7 @@ Architecture authority: [../docs/architecture/LEAN_CORE.md](../docs/architecture
 - `google_sources/`: read-only Gmail and Drive readers (recent inbox, threads awaiting a reply, files others changed) into Core source events every 15 minutes. See its README.
 - `gcal_projection/`: projects Core's schedule onto a dedicated Google Calendar (writes only to its own calendar, idempotent ids, readback, phone edits reported as drift and never overwritten). See its README for the one-time authorization.
 - `lark_status/`: renders Core's system overview as Lark status cards (current card updated in place, deduplicated degradation/recovery pushes). See its README.
+- `ai_daily/`: the separate 「AI日报」 Lark bot: pushes 橘鸦AI早报's headlines once a day and serves its issues to that bot's own Hermes profile over MCP. Outside Core. See its README.
 
 ## Monorepo collector integration
 
