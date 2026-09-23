@@ -114,5 +114,6 @@ Use [../../AGENTS.md](../../AGENTS.md). In short:
 - `main` is the current repository development authority after canonicalization.
 - Production components may remain pinned to older release commits; GitHub HEAD is not deployment truth.
 - PR #5 is a frozen v4 implementation/evidence record, not the persistence direction.
+- The seven unmerged `codex/v4-*` branches are archived (2026-09-23) as annotated tags `archive/codex/v4-*` on the same commits. The branches still exist; do not resume them as a construction path.
 - Do not merge old branches by name alone. Preserve unique assets first, then retire references when safe.
 - Repository publication and VPS deployment are separate approvals/actions.
