@@ -1,0 +1,36 @@
+# 板块：Google（日历投影 · Gmail/Drive）
+
+冻结基线 `freeze/2026-09-23` = `febb55b`。本板块分支 `area/google`，本地 worktree `.worktrees/google`。
+负责路径：`adapters/gcal_projection/`、`adapters/google_sources/`、`deploy/hermes/patch_google_workspace_skill.py`，以及 `deploy/systemd/` 中 gcal-projection、google-sources 的 unit 和 `gcal.env.example`。测试在 `adapters/tests/test_{gcal_projection,google_sources,mail_watch}.py`。
+
+## 已实现功能
+
+| 能力 | 说明 |
+|---|---|
+| 日历投影 `gcal_projection` | 把 Core 日程写到专用日历「秘书（AssistHub）」。按内容建立稳定映射，事件 id 由内容决定（插入重试时认领已有事件，不会重复建），每次写后回读。用 etag 检测漂移：手机上改过或删掉的事件只报告、不覆盖，`--adopt` 可重新接管。只写自己的日历 |
+| 授权 | 一次授权覆盖 Calendar、Gmail、Drive（#40），走内部 OAuth 客户端，服务器上有独立授权脚本 |
+| 读取器 `google_sources` | 每 15 分钟只读抓取：Gmail 近期来信、等待回复的线程，以及 Drive 上别人改过的文件，写入 Core source events。结果供 `get_inbox` 和早报的 📧/📁 两节使用 |
+| 大学邮件 → 日程 `uni_mail/watch/llm` | 准实时读邮件，由 DeepSeek 抽取成 `email_extract`，再由 tick 里的 `sync_email_items` 写入日程（#46）。**常驻服务已撤回**，改为按需读取；已抽取的数据保留 |
+| Hermes 按需全文 | 用 Hermes 自带的 google-workspace 技能（#47、#48），并打了本地补丁：处理嵌套 MIME 正文、列出附件、PDF 附件经 `pdftotext` 读取。可读 Gmail、Calendar、Drive、Docs、Sheets、Contacts |
+
+## 运行状态（来源：`docs/SERVER_STATE.md`，2026-09-23 记录，本次未重新观测）
+
+- `assisthub-gcal-projection.timer` 已启用，每 15 分钟一次。首次 apply 建了 11 个事件，回读无误；第二轮 11 个不变。
+- `assisthub-google-sources.timer` 已启用，每 15 分钟一次。首轮 Gmail 13 条、Drive 2 条。
+- `assisthub-mail-watch.service` 已停用并禁用。停用前读了 289 封，约 $0.06。
+- Hermes google-workspace 已授权并打补丁，未打补丁的原版备份在服务器上。
+
+## 工作记录
+
+#37 日历投影 · #39 · #40 一次授权三项 · #41 早报标注已同步 · #42 · #44 Gmail/Drive 读取器 · #45 · #46 邮件监视 + 大学邮件排程 · #47 Hermes 按需读 Google · #48 改用 Hermes 自带技能 · #50 冻结点。
+
+## 未完成 / 下一轮入口
+
+- 把没回复的已发线程转成等待项，需要先征得用户同意。
+- 给 followup_draft 做 Gmail 草稿路径，仍然不做发送。
+- 邮件监视代码（`watch.py`、`uni_mail.py`）已不在运行，下一轮决定保留还是删除。
+- Apple 日历只用于显示，不作为事实来源。
+
+## 验证
+
+`PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=core:. python3 -m unittest adapters.tests.test_gcal_projection adapters.tests.test_google_sources`，测试跑在假 Google 上，不连真实服务。本次整理只改文档，未跑测试。
