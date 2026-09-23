@@ -37,6 +37,9 @@ class FakeCore:
                 return c.make_tool_response(name, "unavailable", NOW, error="core_busy")
             return c.make_tool_response(name, "ok", NOW, data={"applied": True, "reason": None,
                                                                "created": 3, "unchanged": 11})
+        if name == "sync_email_items":
+            return c.make_tool_response(name, "ok", NOW, data={"applied": True, "reason": None, "created": 1,
+                                                               "events_created": 2, "covered": 1})
         if self.plan_status == "unavailable":
             return c.make_tool_response(name, "unavailable", NOW, error="planner_error")
         return c.make_tool_response(name, "ok", NOW, data={
@@ -51,12 +54,13 @@ class TickTest(unittest.TestCase):
         summary = cli.run_tick(core)
         self.assertEqual([name for name, _ in core.calls],
                          ["sync_source_tasks", "sync_source_events", "get_attendance", "sync_timetable",
-                          "plan_schedule"])
+                          "sync_email_items", "plan_schedule"])
         timetable_args = dict(core.calls)["sync_timetable"]
         self.assertEqual([c["course_code"] for c in timetable_args["my_classes"]], ["MGW3681"])
         self.assertEqual((summary["sync"]["created"], summary["classes"]["created"],
                           summary["timetable"]["created"]), (2, 3, 4))
         self.assertEqual(summary["plan"]["blocks_made"], 3)
+        self.assertEqual(summary["mail"], {"created": 1, "events_created": 2, "covered": 1})
         self.assertEqual(summary["plan"]["unplaced"], [{"title": "复习", "missing_minutes": 90}])
 
     def test_a_failed_sync_does_not_plan(self):

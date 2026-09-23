@@ -1,0 +1,31 @@
+[Unit]
+Description=AssistHub Gmail watcher: near-real-time mail, university mail read into the schedule
+After=assisthub-core.service network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=assisthub
+SupplementaryGroups=assisthub-core
+EnvironmentFile=/etc/assisthub-core/core.env
+EnvironmentFile=/etc/assisthub-core/gcal.env
+# DEEPSEEK_API_KEY / DEEPSEEK_BASE_URL: the key the other AssistHub model callers already use
+EnvironmentFile=/etc/runcaihub/secrets/attendance-deepseek.env
+Environment=PYTHONPATH=/opt/assisthub-lean/current/core:/opt/assisthub-lean/current PYTHONDONTWRITEBYTECODE=1
+Environment=ASSISTHUB_MAIL_STATE=/var/lib/assisthub-mail/state.json
+WorkingDirectory=/opt/assisthub-lean/current
+StateDirectory=assisthub-mail
+StateDirectoryMode=0750
+UMask=0027
+# the backfill on start only lists mail and skips what was already read, so a restart is cheap
+ExecStart=/usr/bin/python3 -m adapters.google_sources.watch --backfill-days 90
+Restart=always
+RestartSec=30
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+MemoryMax=192M
+
+[Install]
+WantedBy=multi-user.target

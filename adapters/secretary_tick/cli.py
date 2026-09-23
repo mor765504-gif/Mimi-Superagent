@@ -5,6 +5,8 @@ Three named commands, in order, all idempotent:
   sync_source_events  verified attendance codes become class commitments
   sync_timetable      the weekly pattern in past codes becomes the coming weeks' classes
                       (only the user's own groups, read from get_attendance)
+  sync_email_items    deadlines and events read from university mail (the mail watcher
+                      also runs it right after reading; this is the periodic catch-up)
   plan_schedule       re-plan movable work inside the declared windows
 
 It writes nothing itself and decides nothing: Core owns both. A Core that cannot be
@@ -35,6 +37,7 @@ def run_tick(core, horizon_days=None):
     if timetable["status"] == "unavailable":
         return {"sync": synced["data"], "classes": classes["data"], "timetable": "unavailable",
                 "error": timetable["error"]}
+    mail = core.tool("sync_email_items")  # a failure here must not stop planning
     args = {"horizon_days": horizon_days} if horizon_days else {}
     planned = core.tool("plan_schedule", args)
     if planned["status"] == "unavailable":
@@ -43,6 +46,8 @@ def run_tick(core, horizon_days=None):
     return {"sync": {k: synced["data"][k] for k in ("created", "rescheduled", "completed", "unchanged")},
             "classes": {k: classes["data"][k] for k in ("created", "unchanged")},
             "timetable": {k: timetable["data"][k] for k in ("created", "unchanged", "patterns")},
+            "mail": ({k: v for k, v in mail["data"].items() if isinstance(v, int) and not isinstance(v, bool)}
+                     if mail["status"] != "unavailable" else "unavailable"),
             "plan": {"blocks_made": plan["blocks_made"], "superseded": plan["superseded_blocks"],
                      "unplaced": [{"title": u["title"], "missing_minutes": u["missing_minutes"]}
                                   for u in plan["unplaced"]]}}

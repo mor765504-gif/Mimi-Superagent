@@ -195,7 +195,27 @@ BULK_LABELS = ("CATEGORY_PROMOTIONS", "CATEGORY_SOCIAL", "CATEGORY_UPDATES", "CA
 MAIL_LISTED, NO_REPLY_LISTED, DRIVE_LISTED = 8, 5, 6
 
 
-def mail_section(email_rows, thread_rows, now, window=MAIL_WINDOW):
+NOTICES_LISTED = 5
+NOTICE_WORDS = ("change", "cancellation")
+
+
+def mail_notices(extract_rows, now):
+    """Changes and cancellations read from university mail that are still ahead. They
+    are never applied automatically; the user decides."""
+    notices = []
+    for payload, _ in extract_rows or []:
+        for item in payload.get("items") or []:
+            when = _parse(item.get("starts_at") or item.get("due_at"))
+            if item.get("kind") not in NOTICE_WORDS or item.get("for_user") == "no" or when is None or when < now:
+                continue
+            notices.append({"kind": item["kind"], "title": item.get("title"), "course": item.get("course"),
+                            "when": when.isoformat(), "evidence": item.get("evidence"),
+                            "subject": payload.get("subject")})
+    notices.sort(key=lambda n: n["when"])
+    return notices
+
+
+def mail_section(email_rows, thread_rows, now, window=MAIL_WINDOW, extract_rows=None):
     """rows: [(payload, occurred_at)], latest version per message / thread. Labels are as
     of the reader's last pass (every 15 minutes), so a mail read a moment ago may still
     show as unread."""
@@ -226,7 +246,9 @@ def mail_section(email_rows, thread_rows, now, window=MAIL_WINDOW):
         no_reply.append({"to": to.get("name") or to.get("address"), "subject": payload.get("subject"),
                          "last_at": at.isoformat()})
     no_reply.sort(key=lambda t: t["last_at"])
-    return {"status": "ok" if (unread or no_reply) else "empty",
+    notices = mail_notices(extract_rows, now)
+    return {"status": "ok" if (unread or no_reply or notices) else "empty",
+            "notices": notices[:NOTICES_LISTED],
             "unread": unread[:MAIL_LISTED], "unread_more": max(0, len(unread) - MAIL_LISTED),
             "bulk_unread": bulk, "no_reply": no_reply[:NO_REPLY_LISTED],
             "no_reply_more": max(0, len(no_reply) - NO_REPLY_LISTED), "gaps": []}
@@ -268,7 +290,8 @@ def get_brief(now, moodle_rows, attendance_response, overview_response, cost_res
         "ai_cost": cost_section(cost_response, ledger_ever_used),
     }
     if google_rows is not None:  # older callers pass nothing: no mail/drive sections at all
-        sections["mail"] = mail_section(google_rows.get("email"), google_rows.get("sent_thread"), now)
+        sections["mail"] = mail_section(google_rows.get("email"), google_rows.get("sent_thread"), now,
+                                        extract_rows=google_rows.get("email_extract"))
         sections["drive"] = drive_section(google_rows.get("file"), now)
     gaps = []
     for name, section in sections.items():

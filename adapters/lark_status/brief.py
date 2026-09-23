@@ -204,6 +204,11 @@ def _clock_or_day(ts, now):
     return local.strftime("%H:%M") if local.date() == now.astimezone(LOCAL_TZ).date() else local.strftime("%m-%d %H:%M")
 
 
+def _course_title(item):
+    title, course = item.get("title") or "", item.get("course")
+    return "%s %s" % (course, title) if course and course not in title else title
+
+
 def _mail_md(section, now):
     if section["status"] == "unavailable":
         return _unavailable(section, "邮件")
@@ -226,6 +231,10 @@ def _mail_md(section, now):
             t.get("subject") or "（无主题）", t.get("to") or "对方", ago(t.get("last_at"), now)))
     if section.get("no_reply_more"):
         lines.append("<font color='grey'>另有 %d 个线程在等回复</font>" % section["no_reply_more"])
+    for n in section.get("notices") or []:
+        word = "取消" if n.get("kind") == "cancellation" else "变动"
+        lines.append("<font color='orange'>邮件说有%s</font>　%s　%s\n<font color='grey'>“%s” · 没有自动改，确认后跟我说</font>" % (
+            word, _course_title(n), _clock_or_day(n.get("when"), now), n.get("evidence") or ""))
     return "\n".join(lines)
 
 

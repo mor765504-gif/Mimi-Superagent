@@ -24,6 +24,7 @@ CONFIG_KEYS = {
     "ASSISTHUB_MCP_FIXTURES": "Tests/offline only: canned tool responses; must never be set in production.",
     "ASSISTHUB_GCAL_CALENDAR_ID": "Google Calendar id of the dedicated secretary calendar (projection target).",
     "ASSISTHUB_GCAL_CREDENTIALS": "Path to the Google authorized-user JSON for the projection (secret file; never in Git).",
+    "ASSISTHUB_MAIL_STATE": "Gmail watcher state file: last history id and mail already read by the model (no secrets).",
     "ASSISTHUB_GOOGLE_CREDENTIALS": "Path to the Google authorized-user JSON for the Gmail/Drive readers; defaults to ASSISTHUB_GCAL_CREDENTIALS (secret file; never in Git).",
     "ASSISTHUB_GCAL_STATE": "Google Calendar projection state file (mapping, etags, drift; no secrets).",
     "ASSISTHUB_LARK_STATUS_CHAT_ID": "Lark chat_id of the private chat that receives status cards.",
@@ -148,6 +149,7 @@ NAMED_TOOLS = {
     # controlled external actions (level comes from the staged action itself)
     "stage_action": "P0", "approve_action": "P2", "execute_approved_action": "P2",
     "cancel_action": "P0", "sync_source_tasks": "P0", "sync_source_events": "P0", "sync_timetable": "P0",
+    "sync_email_items": "P0",
     "update_task": "P0",
 }
 
