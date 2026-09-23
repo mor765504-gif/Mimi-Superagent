@@ -1,4 +1,4 @@
-> **Historical v4 reference.** This document records the 2026-09-16 architecture/work programme and is no longer the current construction authority. Use [../architecture/LEAN_CORE.md](../architecture/LEAN_CORE.md) and [../program/NEXT.md](../program/NEXT.md) for current work. The original AH-001…AH-112 requirement wording remains preserved in `CAPABILITY_COVERAGE.md`.
+> **Historical v4 reference.** This document records the 2026-09-16 architecture/work programme and is no longer the current construction authority. Use [../architecture/LEAN_CORE.md](../../architecture/LEAN_CORE.md) and [../program/NEXT.md](../../program/NEXT.md) for current work. The original AH-001…AH-112 requirement wording remains preserved in [`docs/architecture/CAPABILITY_COVERAGE.md`](../../architecture/CAPABILITY_COVERAGE.md).
 >
 # 决策登记与旧稿差异
 

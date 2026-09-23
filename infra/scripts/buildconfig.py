@@ -110,13 +110,13 @@ def _ai_routes(config, cred, identities):
     # Supported migration shape: leading safety rejects, one unconditional
     # legacy TW inbound route, then ordinary routes. Anything requiring policy
     # interpretation (logical rules, sniffing, late rejections) needs review.
-    require(boundary < len(rules), 'missing legacy Taiwan route')
+    require(boundary < len(rules), 'missing legacy Korea route')
     legacy = rules[boundary]
     allowed = {'inbound', 'outbound', 'action', 'network'}
-    require(set(legacy) <= allowed and legacy.get('inbound') in (['tw-test-in'], 'tw-test-in')
+    require(set(legacy) <= allowed and legacy.get('inbound') in (['kr-test-in'], 'kr-test-in')
             and legacy.get('outbound') == target and legacy.get('action', 'route') == 'route'
             and legacy.get('network', 'tcp') in ('tcp', ['tcp']),
-            'ambiguous or mismatched legacy Taiwan route')
+            'ambiguous or mismatched legacy Korea route')
     for rule in rules[boundary + 1:]:
         require('auth_user' not in rule and rule.get('type', 'default') == 'default'
                 and rule.get('action', 'route') == 'route'
@@ -124,8 +124,8 @@ def _ai_routes(config, cred, identities):
                 and 'rules' not in rule,
                 'ambiguous existing route layout')
         inbound = rule.get('inbound', [])
-        require(isinstance(inbound, (list, str)) and 'tw-test-in' not in inbound,
-                'ambiguous legacy Taiwan route')
+        require(isinstance(inbound, (list, str)) and 'kr-test-in' not in inbound,
+                'ambiguous legacy Korea route')
     rules[boundary:boundary] = block
 
 
@@ -137,8 +137,8 @@ def _update_roles(current, cred, identities):
     require(all(isinstance(tag, str) and tag for tag in tags) and len(set(tags)) == len(tags),
             'missing or duplicate inbound tag')
     by_tag = {i['tag']: i for i in result['inbounds']}
-    require('tw-test-in' in by_tag and by_tag['tw-test-in'].get('type') == 'shadowsocks',
-            'missing supported legacy Taiwan inbound')
+    require('kr-test-in' in by_tag and by_tag['kr-test-in'].get('type') == 'shadowsocks',
+            'missing supported legacy Korea inbound')
     for tag, kind in (('hy2-in', 'hysteria2'), ('reality-in', 'vless')):
         inbound = by_tag.get(tag)
         require(isinstance(inbound, dict) and inbound.get('type') == kind,

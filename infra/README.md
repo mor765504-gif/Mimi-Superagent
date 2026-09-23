@@ -4,7 +4,7 @@
 
 ## 当前已记录状态
 
-最近生产发布记录：**2026-09-21 10:02:59 HKT（UTC+08:00）**。V2 八份订阅按原 URL 发布，u1 Mac Clash Verge 已实际刷新。服务端保留原 HK 身份、新增 AI 身份及旧 8444 回退入口。依据见 [V2 部署记录](docs/deployment-v2-2026-09-20.md) 的“正式发布”章节。
+最近生产发布记录：**2026-09-23 21:32:20 HKT（UTC+08:00）**：AI 上游由台湾换为韩国（节点 `TW-AI` 更名 `KR-AI`），强制 HK 层补充字节海外 CDN，八份订阅按原 URL 重新发布，u1 Mac 已刷新，见 [韩国上游与 Lark CDN 记录](docs/kr-upstream-lark-cdn-2026-09-23.md)。同日 12:13:53 新增 Lark 国际版强制 HK，见 [Lark 分流记录](docs/lark-routing-2026-09-23.md)。更早为 2026-09-21 10:02:59 的 V2 发布。服务端保留原 HK 身份、新增 AI 身份及旧 8444 回退入口。依据见 [V2 部署记录](docs/deployment-v2-2026-09-20.md) 的“正式发布”章节。
 
 本次仓库整理没有访问 VPS 或 Mac，也没有重新验收线上服务。`main` 收录 V2 代码与当前说明，但**仓库代码、已安装工具、正式订阅、客户端最终运行配置必须分别核对**。
 
@@ -12,8 +12,8 @@
 
 | 范围 | 分流与默认出口 |
 |---|---|
-| 服务器生成的基础订阅，包括 V2 | 私网 DIRECT；AI 走 AI 组；订阅域名和 GFW 快照走 HK；末尾仍为 `MATCH,DIRECT` / `FINAL,DIRECT` |
-| u1 Mac Clash Verge 最后验证的运行配置 | 基础订阅叠加持久 merge/script 覆写；保留学校规则走 HK、大陆规则走 DIRECT、AI 走台湾；末尾为 `MATCH,HK` |
+| 服务器生成的基础订阅，包括 V2 | 私网 DIRECT；AI 走 AI 组；订阅域名、强制 HK 规则（Lark 国际版）和 GFW 快照走 HK；末尾仍为 `MATCH,DIRECT` / `FINAL,DIRECT` |
+| u1 Mac Clash Verge 最后验证的运行配置 | 基础订阅叠加持久 merge/script 覆写；保留学校规则走 HK、大陆规则走 DIRECT、AI 走韩国；末尾为 `MATCH,HK` |
 | u2 实际设备、Shadowrocket | V2 文件已发布；设备是否刷新、启用什么覆写、实际路由仍待分别验证 |
 
 这里的客户端 DIRECT 使用设备当前网络。在大陆网络上通常是大陆运营商出口。u1 的 `MATCH,HK` 来自客户端覆写，**没有被本次整理写入通用订阅生成器**。基础订阅继续使用离线 GFW 快照；u1 运行配置另外含 `cn_domain` / `cn_ip` provider，不能把基础订阅的无远程规则依赖扩展为所有客户端都无该依赖。
@@ -22,9 +22,9 @@
 
 | 端口 | 已记录角色 |
 |---|---|
-| 8445/TCP | sing-box VLESS/REALITY；HK 与 AI 使用不同认证身份，AI 路由到既有台湾上游 |
+| 8445/TCP | sing-box VLESS/REALITY；HK 与 AI 使用不同认证身份，AI 路由到韩国上游（2026-09-23 起，原台湾上游失效） |
 | 443/UDP | Hysteria2；有 HK/AI 身份，外部设备路径曾失败，尚未确认修复 |
-| 8444/TCP | 旧 SS2022 TW-AI；保留手动回退，没有退役 |
+| 8444/TCP | 旧 SS2022 KR-AI（原 TW-AI，同端口同凭据，出站改为韩国）；保留手动回退，没有退役 |
 | 443/TCP、80/TCP | Caddy 的 AssistHub、订阅 HTTPS 和证书路径 |
 
 V2 中 HK 与 AI-AUTO 使用按顺序回退的组；不能把它们描述成已经实现最低延迟择优。旧 SS2022 仍在，因此当前公网代理入口包含三类协议。

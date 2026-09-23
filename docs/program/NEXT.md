@@ -3,7 +3,7 @@
 Date: 2026-09-22  
 Architecture: [../architecture/LEAN_CORE.md](../architecture/LEAN_CORE.md)
 
-This is the only default construction queue. The old v4 work-package ordering is historical. AH-001…AH-112 remains the full product scope in `docs/v4-architecture/CAPABILITY_COVERAGE.md`; absence from this file never means a requirement was dropped.
+This is the only default construction queue. The old v4 work-package ordering is historical. AH-001…AH-112 remains the full product scope in `docs/architecture/CAPABILITY_COVERAGE.md`; absence from this file never means a requirement was dropped.
 
 ## Current known state
 
@@ -24,6 +24,8 @@ Re-observe before changing production.
 These are value/dependency streams, not mandatory microservices or separate review ceremonies.
 
 ### 1. Repository canonicalization
+Status: done 2026-09-23. `assisthub` is the single control repository; `assisthub-attendance` and `runcaihub-infra` are archived read-only; docs are split into architecture / program / plans / history. See [../architecture/REPOSITORY.md](../architecture/REPOSITORY.md). Remaining cleanup is in [../plans/pending-decisions.md](../plans/pending-decisions.md).
+
 Goal: one current architecture, one current queue, historical v4/baseline clearly demoted, monorepo/persona/Lark-card work consolidated.
 
 Acceptance:
@@ -97,6 +99,8 @@ Status: waiting items are live in Core schema v4 (`waiting`, `waiting_events`) w
 Retire old PostgreSQL/API/bridge paths only after remaining consumers, rollback needs and replacement health are explicit. No “cleanup” deletion of still-running dependencies.
 
 ## Ready queue outside the main streams
+
+Share Intake (「转链接」) and the AI日报 bot below went live on 2026-09-23 (see `docs/SERVER_STATE.md`); the entries are kept for their design notes.
 
 - Share Intake V1 (`adapters/share_intake/`, Core schema v7 context registry): a ChatGPT share link → Markdown + download link → DeepSeek proposals → confirm → Core. Code and tests are on its branch. Not deployed: it needs a chatgpt.com-capable egress from the VPS (HK is refused with 403), the signing secret, the Caddy path, the Hermes MCP entry and skills, and `card.action.trigger` on the secretary app.
 
