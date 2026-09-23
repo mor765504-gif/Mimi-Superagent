@@ -46,16 +46,48 @@ class FeedTest(unittest.TestCase):
             feed.parse_feed(b"<html>not rss")
 
 
+def story(n, title, summary="", url=None):
+    return {"n": n, "title": title, "url": url or "https://example.com/%d" % n, "summary": summary}
+
+
+ISSUE = {"date": "2026-09-23", "link": "https://daily.juya.uk/issues/2026-09-23/", "sections": [
+    {"name": "要闻", "items": [story(1, "Anthropic 发布 Claude Opus 5.5 [预览]", "价格下调。"),
+                              story(2, "示例公司发布 Model-X")]},
+    {"name": "开发生态", "items": [story(3, "Tibo：发放手动重置次数", "OpenAI Codex 负责人宣布重置。其余略。"),
+                                story(4, "某 OCR 模型开源", "识别更准。效果优于 DeepSeek-OCR。")]},
+]}
+
+
 class CardTest(unittest.TestCase):
-    def test_card_lists_headlines_with_links_and_escapes_brackets(self):
-        c = card.render_issue(feed.parse_feed(SAMPLE)[0])
-        self.assertEqual(c["header"]["title"]["content"], "AI 早报 · 2026-09-23")
-        body = json.dumps(c, ensure_ascii=False)
-        self.assertIn("[**示例公司发布 Model-X ［预览版］**](https://example.com/x)", body)
-        self.assertIn("示例公司 发布 Model-X，编程能力提升。", body)  # the publisher's summary is shown
-        self.assertEqual(c["header"]["subtitle"]["content"], "3 条 · 要闻、开发生态")
-        self.assertIn("https://daily.juya.uk/issues/2026-09-23/", body)
-        self.assertIn("3 条", body)
+    def test_families_by_title_then_first_sentence_only(self):
+        self.assertEqual(card.families(story(1, "Google 或将发布 Gemini 4 Pro", "比 GPT-6 更快。")), ["Gemini"])
+        self.assertEqual(card.families(ISSUE["sections"][1]["items"][0]), ["GPT"])
+        self.assertEqual(card.families(ISSUE["sections"][1]["items"][1]), [])  # a comparison is not the subject
+        self.assertEqual(card.families(story(5, "SpaceXAI 推出 Grok 4.7")), ["Grok"])
+        self.assertEqual(card.families(story(6, "Gopt 工具")), [])
+
+    def test_followed_stories_first_with_summaries_rest_collapsed(self):
+        c = card.render_issue(ISSUE)
+        self.assertEqual(c["header"]["subtitle"]["content"], "关注 2 条 · 其他 2 条")
+        self.assertEqual(c["config"]["summary"]["content"], "Anthropic 发布 Claude Opus 5.5 [预览]")
+        body = c["body"]["elements"]
+        text = json.dumps(body[:3], ensure_ascii=False)
+        self.assertIn("[**Anthropic 发布 Claude Opus 5.5 ［预览］**](https://example.com/1)", text)
+        self.assertIn("价格下调。", text)
+        self.assertIn("Claude · 要闻", text)
+        panel = next(e for e in body if e["tag"] == "collapsible_panel")
+        self.assertFalse(panel["expanded"])
+        self.assertIn("**其他 2 条**", json.dumps(panel["header"], ensure_ascii=False))
+        rest = panel["elements"][0]["content"]
+        self.assertIn("- [示例公司发布 Model-X](https://example.com/2)", rest)
+        self.assertNotIn("识别更准", rest)  # other stories: titles only
+        self.assertIn(ISSUE["link"], json.dumps(body[-1], ensure_ascii=False))
+
+    def test_a_day_without_followed_news_says_so(self):
+        issue = feed.parse_feed(SAMPLE)[0]  # invented companies only
+        c = card.render_issue(issue)
+        self.assertIn("今天没有 Grok、Claude、GPT、DeepSeek、Gemini 的消息", json.dumps(c, ensure_ascii=False))
+        self.assertEqual(c["header"]["template"], "grey")
 
     def test_unparsed_issue_says_so_instead_of_looking_empty(self):
         c = card.render_issue({"date": "2026-09-23", "link": "u", "sections": []})
