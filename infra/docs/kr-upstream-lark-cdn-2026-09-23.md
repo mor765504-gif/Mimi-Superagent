@@ -80,7 +80,7 @@ u1 实时连接采样（改动前约 45 秒）中 Lark 业务域名全部是 `*.
 - assisthub 本地残留的 `infra-standalone/*` 远端引用（7 个）；
 - VPS `/opt/runcaihub-infra`（没有 systemd、cron、脚本或 Caddy 引用），先打包备份到 `/root/runcaihub-backups/opt-runcaihub-infra-20260924-164003.tar.gz` 再删除。sing-box、caddy 保持 active。
 
-GitHub 上的归档仓库保留（只读、私有）。
+GitHub 上的归档仓库当时保留；2026-09-24 用户确认后自行删除了 `runcaihub-infra` 与 `assisthub-attendance` 两个归档仓库。删除前逐分支逐文件比对：attendance 三个分支 119 个文件全部在本仓库（仅 README 多出归档说明）；infra 除私有订阅登记表（按设计不进 Git）外，代码、测试与最终文档都在，两份冻结测试基线与原 `561ccbf`、`9ca7191` 的 `subs.py` 逐字节一致。
 
 ## 未完成
 
