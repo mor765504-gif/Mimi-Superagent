@@ -8,9 +8,10 @@ HOME_DIR=/var/lib/sre-state
 KEY=/root/.ssh/sre_state_ed25519
 REMOTE=git@github.com:mor765504-gif/assisthub.git
 
-install -d -m 0755 "$LIB/state"
+install -d -m 0755 "$LIB/state" "$LIB/agent"
 install -m 0644 "$SRC"/state/*.py "$LIB/state/"
-install -m 0644 "$SRC/systemd/sre-state.service" "$SRC/systemd/sre-state.timer" /etc/systemd/system/
+install -m 0644 "$SRC"/agent/*.py "$LIB/agent/"
+install -m 0644 "$SRC/systemd/sre-state.service" "$SRC/systemd/sre-state.timer" "$SRC/systemd/sre-agent.service" /etc/systemd/system/
 install -d -m 0700 "$HOME_DIR"
 
 [ -f "$KEY" ] || { echo "missing $KEY (deploy key registered on GitHub)"; exit 1; }
@@ -27,7 +28,8 @@ done
 HOOK
 chmod 0755 "$HOME_DIR/repo/.git/hooks/pre-push"
 
-for f in "$LIB"/state/*.py; do cmp -s "$f" "$SRC/state/$(basename "$f")" || { echo "install mismatch: $f"; exit 1; }; done
+for f in "$LIB"/state/*.py "$LIB"/agent/*.py; do cmp -s "$f" "$SRC/$(basename "$(dirname "$f")")/$(basename "$f")" || { echo "install mismatch: $f"; exit 1; }; done
 systemctl daemon-reload
-systemctl enable --now sre-state.timer
-echo "installed; timer: $(systemctl is-active sre-state.timer)"
+systemctl enable --now sre-state.timer sre-agent.service
+systemctl restart sre-agent.service
+echo "installed; timer: $(systemctl is-active sre-state.timer); agent: $(systemctl is-active sre-agent.service)"
