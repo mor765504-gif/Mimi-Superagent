@@ -59,11 +59,13 @@ class RenderTests(unittest.TestCase):
             mihomo_dns=policy.mihomo_dns)
         cred, cfg = dummy_cred(), dummy_config()
         expected = frozen_taiwan_render(baseline.render, cred, cfg)
-        self.assertEqual(subs.render(cred, cfg), expected)
+        # The frozen renderer predates the rules-only Shadowrocket file.
+        legacy = lambda out: {k: v for k, v in out.items() if not k.endswith('.rules.conf')}
+        self.assertEqual(legacy(subs.render(cred, cfg)), expected)
         cred['subscription_policy'] = {'ai_mode': 'legacy'}
-        self.assertEqual(subs.render(cred, cfg), expected)
+        self.assertEqual(legacy(subs.render(cred, cfg)), expected)
         provisioned = role_cred()
-        self.assertEqual(subs.render(provisioned, cfg), expected)
+        self.assertEqual(legacy(subs.render(provisioned, cfg)), expected)
 
     def test_v2_exact_nodes_roles_groups_and_unchanged_policy(self):
         cred, cfg = v2_cred(), dummy_config()
@@ -346,6 +348,8 @@ class PublicationTests(OfflineCase):
                 key = cred['users'][0]['sub_tag'] + '.' + ext
                 if ext == 'txt':
                     outputs[key] = pack([line.replace('8445', '9445') for line in unpack(outputs[key])])
+                elif ext == 'rules.conf':  # carries no ports; make a group select nothing
+                    outputs[key] = outputs[key].replace('policy-regex-filter=^HK-', 'policy-regex-filter=^XX-')
                 else:
                     outputs[key] = outputs[key].replace('8444', '9444')
                 return outputs
@@ -373,7 +377,7 @@ class PublicationTests(OfflineCase):
                 self.assertNotEqual(self.generate_subs().returncode, 0)
                 self.assertEqual(self.snapshot(), before)
             self.assertEqual(lock.stat().st_ino, inode)
-        self.assertEqual(len(before), 9)
+        self.assertEqual(len(before), 2 * len(EXTENSIONS) + 1)
         self.assertNotIn('old.txt', before)
         self.assertEqual(before['health.html'], hashlib.sha256(b'DUMMY_HEALTH').hexdigest())
 
@@ -406,7 +410,7 @@ class PublicationTests(OfflineCase):
         self.assertIn('subscriptions published', stderr.getvalue())
         self.assertIn('cleanup', stderr.getvalue())
         self.assertNotIn('DUMMY', stderr.getvalue())
-        self.assertEqual(len(self.snapshot()), 9)
+        self.assertEqual(len(self.snapshot()), 2 * len(EXTENSIONS) + 1)
         stages = list(self.base.glob('.runcaihub-sub-*'))
         self.assertEqual(len(stages), 1)
         self.assertEqual(stages[0].stat().st_mode & 0o777, 0o700)
@@ -457,7 +461,7 @@ class VerifierTests(OfflineCase):
             result = self.invoke()
             self.assertNotEqual(result.returncode, 0)
             self.assertIn(f'dummy1/{ext} FAIL', result.stdout)
-            self.assertEqual(len(result.stdout.splitlines()), 8)
+            self.assertEqual(len(result.stdout.splitlines()), 2 * len(EXTENSIONS))
             self.assertNotIn('DUMMY', result.stdout + result.stderr)
 
     def test_malformed_yaml_structure_reports_fail_without_traceback(self):
@@ -469,7 +473,7 @@ class VerifierTests(OfflineCase):
         result = self.invoke()
         self.assertNotEqual(result.returncode, 0)
         self.assertIn('dummy1/yaml FAIL', result.stdout)
-        self.assertEqual(len(result.stdout.splitlines()), 8)
+        self.assertEqual(len(result.stdout.splitlines()), 2 * len(EXTENSIONS))
         self.assertEqual(result.stderr, '')
 
     def test_invalid_private_input_is_redacted(self):

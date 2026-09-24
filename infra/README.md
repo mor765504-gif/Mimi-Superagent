@@ -14,7 +14,8 @@
 |---|---|
 | 服务器生成的基础订阅，包括 V2 | 私网 DIRECT；AI 走 AI 组；订阅域名、强制 HK 规则（Lark 国际版）和 GFW 快照走 HK；末尾仍为 `MATCH,DIRECT` / `FINAL,DIRECT` |
 | u1 Mac Clash Verge 最后验证的运行配置 | 基础订阅叠加持久 merge/script 覆写；保留学校规则走 HK、大陆规则走 DIRECT、AI 走韩国；末尾为 `MATCH,HK` |
-| u2 实际设备、Shadowrocket | V2 文件已发布；设备是否刷新、启用什么覆写、实际路由仍待分别验证 |
+| Shadowrocket（2026-09-24 起） | 节点来自 `<tag>.txt` 订阅，规则来自 `<tag>.rules.conf`（不含节点和密钥，末尾 `GEOIP,CN,DIRECT` / `FINAL,HK`）；u1 手机已验证。旧 `.conf` 的内嵌 REALITY 写法火箭不认，只作回滚保留 |
+| u2 实际设备 | V2 文件已发布；设备是否刷新、启用什么覆写、实际路由仍待分别验证 |
 
 这里的客户端 DIRECT 使用设备当前网络。在大陆网络上通常是大陆运营商出口。u1 的 `MATCH,HK` 来自客户端覆写，**没有被本次整理写入通用订阅生成器**。基础订阅继续使用离线 GFW 快照；u1 运行配置另外含 `cn_domain` / `cn_ip` provider，不能把基础订阅的无远程规则依赖扩展为所有客户端都无该依赖。
 
