@@ -88,6 +88,13 @@ class ExtractorTests(unittest.TestCase):
         quota = {'age_s': 5 * 60, 'count': 1, 'quota_blocked': True}
         self.assertEqual(checks.check_attendance_extractor(unit(), unit(), quota, NOW).reason_code, 'model_quota_exhausted')
 
+    def test_unreadable_document_is_not_green(self):
+        blocked = {'age_s': None, 'count': 0, 'quota_blocked': False, 'unreadable_documents': 1}
+        h = checks.check_attendance_extractor(unit(), unit(), blocked, NOW)
+        self.assertEqual((h.health, h.reason_code, h.user_action), ('degraded', 'document_unreadable', True))
+        fine = dict(blocked, unreadable_documents=0)
+        self.assertEqual(checks.check_attendance_extractor(unit(), unit(), fine, NOW).health, 'healthy')
+
 
 class ApiHostTimerTests(unittest.TestCase):
     def test_api(self):

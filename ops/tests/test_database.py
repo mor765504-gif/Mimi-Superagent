@@ -100,6 +100,7 @@ class PgStoreTests(unittest.TestCase):
     def test_database_queries_run_against_production_tables(self):
         backlog = collect.attendance_backlog(self.conn)
         self.assertIn('count', backlog)
+        self.assertIn('unreadable_documents', backlog)
         queue = collect.shadow_queue(self.conn)
         self.assertIn('uncertain', queue)
         ra = collect.ra_stats(self.conn)
