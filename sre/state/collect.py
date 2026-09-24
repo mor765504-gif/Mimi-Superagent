@@ -160,6 +160,9 @@ def collect_state(salt):
         home = os.path.dirname(conf)
         s['apps/hermes/%s/files.txt' % name] = ''.join(
             '%s %s\n' % (sha(os.path.join(home, f)), f) for f in ('SOUL.md', 'config.yaml') if os.path.exists(os.path.join(home, f)))
+        soul = read(os.path.join(home, 'SOUL.md'))
+        if soul is not None:  # persona text, so GitHub shows what each window actually runs
+            s['apps/hermes/%s/SOUL.md' % name] = soul
         env = read(os.path.join(home, '.env'))
         if env is not None:
             s['apps/hermes/%s/env-names.txt' % name] = redact.env_names(env)

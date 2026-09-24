@@ -74,40 +74,59 @@ def stamp(name, t):
     (HOME / 'stamps.json').write_text(json.dumps(stamps))
 
 
-# Installed file -> path in assisthub main. Only files that come from the repo.
+# Profiles whose SOUL.md is 秘秘's shared SOUL plus a role layer (see their deploy scripts).
+ROLE_LAYERS = {'maint': 'sre/persona/ROLE.md', 'link-intake': 'deploy/hermes/link-intake/ROLE.md'}
+
+
+def soul_pairs(profiles):
+    pairs = [('/home/hermes/.hermes/SOUL.md', ('deploy/hermes/SOUL.md',))]
+    for name in profiles:
+        parts = (('deploy/hermes/SOUL.md', ROLE_LAYERS[name]) if name in ROLE_LAYERS
+                 else ('deploy/hermes/%s/SOUL.md' % name,))
+        pairs.append(('/home/hermes/.hermes/profiles/%s/SOUL.md' % name, parts))
+    return pairs
+
+
+def verdict(live, parts, main_file):
+    """main_file(path) -> bytes or None. A composed file is the concatenation of its parts."""
+    blobs = [main_file(p) for p in parts]
+    if any(b is None for b in blobs):
+        return 'not in main'
+    return 'same' if b''.join(blobs) == live else 'DIFFERENT'
+
+
+def main_file(path):
+    r = subprocess.run(['git', '-C', str(REPO), 'show', 'origin/main:' + path], capture_output=True)
+    return r.stdout if r.returncode == 0 else None
+
+
+# Installed file -> path(s) in assisthub main. Only files that come from the repo.
 def drift_pairs():
-    pairs = [(f, 'infra/scripts/' + os.path.basename(f)) for f in sorted(glob.glob('/usr/local/lib/runcaihub/*.py'))]
+    pairs = [(f, ('infra/scripts/' + os.path.basename(f),)) for f in sorted(glob.glob('/usr/local/lib/runcaihub/*.py'))]
     for unit in sorted(glob.glob('/etc/systemd/system/assisthub-*')):
         if os.path.isfile(unit):
-            pairs.append((unit, 'deploy/systemd/' + os.path.basename(unit)))
+            pairs.append((unit, ('deploy/systemd/' + os.path.basename(unit),)))
     for unit in sorted(glob.glob('/etc/systemd/system/runcaihub-*') + glob.glob('/etc/systemd/system/sing-box.service')):
         if os.path.isfile(unit):
-            pairs.append((unit, 'infra/templates/' + os.path.basename(unit)))
-    pairs.append(('/etc/caddy/Caddyfile', 'infra/templates/Caddyfile'))
-    pairs.append(('/home/hermes/.hermes/SOUL.md', 'deploy/hermes/SOUL.md'))
-    for soul in sorted(glob.glob('/home/hermes/.hermes/profiles/*/SOUL.md')):
-        pairs.append((soul, 'deploy/hermes/%s/SOUL.md' % soul.split('/profiles/')[1].split('/')[0]))
+            pairs.append((unit, ('infra/templates/' + os.path.basename(unit),)))
+    pairs.append(('/etc/caddy/Caddyfile', ('infra/templates/Caddyfile',)))
+    pairs += soul_pairs(sorted(os.path.basename(os.path.dirname(p))
+                               for p in glob.glob('/home/hermes/.hermes/profiles/*/SOUL.md')))
     for sre_file in sorted(glob.glob('/usr/local/lib/sre/state/*.py')):
-        pairs.append((sre_file, 'sre/state/' + os.path.basename(sre_file)))
+        pairs.append((sre_file, ('sre/state/' + os.path.basename(sre_file),)))
     return pairs
 
 
 def drift_report():
     rows, differs = [], 0
-    for installed, repo_path in drift_pairs():
+    for installed, parts in drift_pairs():
         try:
             live = Path(installed).read_bytes()
         except OSError:
             continue
-        r = subprocess.run(['git', '-C', str(REPO), 'show', 'origin/main:' + repo_path], capture_output=True)
-        if r.returncode != 0:
-            verdict = 'not in main'
-        elif r.stdout == live:
-            verdict = 'same'
-        else:
-            verdict = 'DIFFERENT'
-            differs += 1
-        rows.append('| `%s` | `%s` | %s |' % (installed, repo_path, verdict))
+        v = verdict(live, parts, main_file)
+        differs += v == 'DIFFERENT'
+        rows.append('| `%s` | %s | %s |' % (installed, ' + '.join('`%s`' % p for p in parts), v))
     head = ('# 部署与 GitHub main 的差异\n\n对比时间见 STATUS.md。DIFFERENT = 服务器上的文件和 main 不一样'
             '（可能是未合并分支部署、或绕过仓库直接改了服务器）；not in main = 仓库里没有对应文件。\n\n'
             '| 服务器文件 | main 中的路径 | 结果 |\n|---|---|---|\n')
