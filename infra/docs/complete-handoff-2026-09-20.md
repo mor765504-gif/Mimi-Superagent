@@ -32,7 +32,7 @@
 
 ## 2. 仓库、部署及测试基线
 
-私有仓库：[mor765504-gif/runcaihub-infra](https://github.com/mor765504-gif/runcaihub-infra)。
+私有仓库：`mor765504-gif/runcaihub-infra`（2026-09-24 已删除；代码与历史在 `mor765504-gif/assisthub` 的 `infra/`）。
 服务器 checkout：`/opt/runcaihub-infra`。
 本地交接 checkout：`/Users/run176504/Documents/Codex/2026-09-19/ni-h-3/work/infra-maintenance`。
 

@@ -16,7 +16,7 @@ Do not revive an old architecture merely because its document is detailed.
 
 ## Repository control model
 
-- This repository is the single source of truth. `assisthub-attendance` and `runcaihub-infra` are archived read-only; change `attendance/` and `infra/` here.
+- This repository is the single source of truth. `assisthub-attendance` and `runcaihub-infra` were deleted on 2026-09-24 after verifying their content is here; change `attendance/` and `infra/` here.
 - GitHub `main` is the control center. Construction happens on `area/<area>` branches in `.worktrees/<area>`; one primary writer per area. Merge a finished change group to `main` through a PR.
 - Unlanded plans go to `docs/plans/`. Stage snapshots, drafts and freeze records stay in the area worktree, not on `main`. Superseded material goes to `docs/history/`.
 - Agents never fill in secrets. When a step needs a credential, stop and name the variable and its location for the user. Request the narrowest permission/scope that works.
