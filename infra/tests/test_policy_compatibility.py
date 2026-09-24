@@ -42,6 +42,8 @@ class PolicyTests(OfflineCase):
         old = self.original_outputs()
         new = module('subs').render(dummy_cred(), dummy_config())
         for name in new:
+            if name.endswith('.rules.conf'):  # new file; see test_shadowrocket_rules
+                continue
             if name.endswith('.txt'):
                 self.assertEqual(new[name], old[name])
             elif name.endswith(('.conf', '.conf-safe')):
@@ -82,7 +84,7 @@ class PolicyTests(OfflineCase):
         subs = module('subs')
         outputs = subs.render(dummy_cred(), dummy_config())
         for name, text in outputs.items():
-            if name.endswith('.txt'):
+            if name.endswith(('.txt', '.rules.conf')):  # rules.conf: see test_shadowrocket_rules
                 continue
             rules = (json.loads(text)['rules'] if name.endswith('.yaml')
                      else sections(text)['Rule'].splitlines())
