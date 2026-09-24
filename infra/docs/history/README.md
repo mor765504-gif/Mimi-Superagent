@@ -15,12 +15,12 @@
 
 ## 整理前固定版本
 
-以下链接固定到 `3cad58fdbe9b975b431ec18268277613b26a3cc1`，不受 main 后续修改影响。保留原文用于审计，不把其中过时描述当作当前说明。
+以下链接固定到原仓库提交 `3cad58fdbe9b975b431ec18268277613b26a3cc1`。原仓库 `runcaihub-infra` 已于 2026-09-24 删除，该提交在本仓库历史中对应 `5ab57b4`（导入时哈希改写，文件仍在仓库根路径），链接已改指向它，不受 main 后续修改影响。保留原文用于审计，不把其中过时描述当作当前说明。
 
-- [原 README.md](https://github.com/mor765504-gif/runcaihub-infra/blob/3cad58fdbe9b975b431ec18268277613b26a3cc1/README.md)
-- [原 docs/architecture.md](https://github.com/mor765504-gif/runcaihub-infra/blob/3cad58fdbe9b975b431ec18268277613b26a3cc1/docs/architecture.md)
-- [原 docs/runbook.md](https://github.com/mor765504-gif/runcaihub-infra/blob/3cad58fdbe9b975b431ec18268277613b26a3cc1/docs/runbook.md)
-- [原 docs/handoff.md](https://github.com/mor765504-gif/runcaihub-infra/blob/3cad58fdbe9b975b431ec18268277613b26a3cc1/docs/handoff.md)
-- [原 docs/decisions.md](https://github.com/mor765504-gif/runcaihub-infra/blob/3cad58fdbe9b975b431ec18268277613b26a3cc1/docs/decisions.md)
+- [原 README.md](https://github.com/mor765504-gif/assisthub/blob/5ab57b453ce5e6a828952acb5fd1366e0e8abd6e/README.md)
+- [原 docs/architecture.md](https://github.com/mor765504-gif/assisthub/blob/5ab57b453ce5e6a828952acb5fd1366e0e8abd6e/docs/architecture.md)
+- [原 docs/runbook.md](https://github.com/mor765504-gif/assisthub/blob/5ab57b453ce5e6a828952acb5fd1366e0e8abd6e/docs/runbook.md)
+- [原 docs/handoff.md](https://github.com/mor765504-gif/assisthub/blob/5ab57b453ce5e6a828952acb5fd1366e0e8abd6e/docs/handoff.md)
+- [原 docs/decisions.md](https://github.com/mor765504-gif/assisthub/blob/5ab57b453ce5e6a828952acb5fd1366e0e8abd6e/docs/decisions.md)
 
-旧 main 检查点为 `561ccbf63e6b7e0350b477ac75d84fd10be60cdb`；V2 源码检查点为 `3804d3e4d22172c8d41a8ad9cf04c3003f21d6fa`。保留提交历史，无需重写旧提交或复制生产秘密来建立追溯。
+旧 main 检查点为 `561ccbf63e6b7e0350b477ac75d84fd10be60cdb`（本仓库 `8b02869`）；V2 源码检查点为 `3804d3e4d22172c8d41a8ad9cf04c3003f21d6fa`。保留提交历史，无需重写旧提交或复制生产秘密来建立追溯。
