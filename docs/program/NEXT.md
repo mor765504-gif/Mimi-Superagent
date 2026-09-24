@@ -24,7 +24,7 @@ Re-observe before changing production.
 These are value/dependency streams, not mandatory microservices or separate review ceremonies.
 
 ### 1. Repository canonicalization
-Status: done 2026-09-23. `assisthub` is the single control repository; `assisthub-attendance` and `runcaihub-infra` are archived read-only; docs are split into architecture / program / plans / history. See [../architecture/REPOSITORY.md](../architecture/REPOSITORY.md). Remaining cleanup is in [../plans/pending-decisions.md](../plans/pending-decisions.md).
+Status: done 2026-09-23. `assisthub` is the single control repository; `assisthub-attendance` and `runcaihub-infra` were archived, then deleted on 2026-09-24; docs are split into architecture / program / plans / history. See [../architecture/REPOSITORY.md](../architecture/REPOSITORY.md). Remaining cleanup is in [../plans/pending-decisions.md](../plans/pending-decisions.md).
 
 Goal: one current architecture, one current queue, historical v4/baseline clearly demoted, monorepo/persona/Lark-card work consolidated.
 

@@ -22,8 +22,8 @@ The original AH-001…AH-112 product requirements remain the complete scope base
 | `core/` | Single-writer SQLite Lean Core, named tools, jobs, usage ledger, backup/restore and MCP bridge |
 | `adapters/` | Durable source spool, mapping, drain daemon and legacy health bridge |
 | `deploy/` | Current deployment templates and Hermes persona source |
-| `attendance/` | Attendance/Moodle pipeline (formerly `assisthub-attendance`, now archived read-only) |
-| `infra/` | Network/VPN project (formerly `runcaihub-infra`, now archived read-only); it keeps stricter local operating rules |
+| `attendance/` | Attendance/Moodle pipeline (formerly `assisthub-attendance`, deleted 2026-09-24) |
+| `infra/` | Network/VPN project (formerly `runcaihub-infra`, deleted 2026-09-24); it keeps stricter local operating rules |
 | `ops/` | Deterministic legacy ops probe |
 | `bridge/`, `db/`, `vps/` | Compatibility code and dated historical/runtime material |
 | `docs/architecture/`, `docs/program/` | Current architecture, repository model, product scope, execution queue |

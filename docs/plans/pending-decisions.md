@@ -6,8 +6,8 @@
 
 | 事项 | 处理 |
 |---|---|
-| infra 的唯一事实源 | 定为 `assisthub/infra/`。`runcaihub-infra` 设为只读归档；它 main 上的最后内容（`198ffee`）已同步进 `infra/` |
-| `assisthub-attendance` PR #1 | 关闭并注明代码已在 monorepo 的 `attendance/`；仓库设为只读归档 |
+| infra 的唯一事实源 | 定为 `assisthub/infra/`。`runcaihub-infra` 设为只读归档；它 main 上的最后内容（`198ffee`）已同步进 `infra/`。2026-09-24 用户确认后删除该仓库 |
+| `assisthub-attendance` PR #1 | 关闭并注明代码已在 monorepo 的 `attendance/`；仓库设为只读归档；2026-09-24 用户确认后删除该仓库 |
 | 独立仓库说明 | 两个独立仓库的 README 顶部加了“已并入 assisthub”的说明 |
 
 ## 仍待决（按需处理，不阻塞施工）
