@@ -62,6 +62,16 @@ u1 实时连接采样（改动前约 45 秒）中 Lark 业务域名全部是 `*.
 
 用户在 iPhone 上手动更新了订阅。之后来自 `113.84.33.109` 的 AI 流量改走 `u1-ai`（AI-REALITY）身份：ab.chatgpt.com、ios.chat.openai.com、ws.chatgpt.com、oaiusercontent.com 共 7 条，全部经 `KR_TEST` 出站；同一时段没有 8444 入口连接。能用 AI-REALITY 说明加载的是 `.conf`（`.conf-safe` 没有 REALITY）。当天各设备都有零散的 REALITY `processed invalid connection`（Mac 77 次、iPhone 49 次，约 35 s 超时），更新前后分布相同，未视为本次问题。iPhone 的 Lark 流量本时段未出现，其分流没有实测。
 
+## 凭据 ai_outbound 修正（2026-09-24 16:33）
+
+9 月 23 日切换韩国时，sing-box 出站已改名 `KR_TEST`，但 `/root/.runcaihub-cred.json` 的 `transport.ai_outbound` 仍为 `TW_TEST`。订阅生成不读取该字段，所以订阅不受影响；但 `runcaihub-buildconfig`（加用户等场景）干跑会失败：`AI outbound must be an existing HTTP CONNECT outbound`。
+
+在凭据锁内备份到 `/root/runcaihub-backups/cred-kr-20260924-163322/`，只把该字段改为 `KR_TEST`（权限 600 root:root 不变，其余字段与原文件一致）。复核：`update_config` 干跑结果与现行 sing-box 配置完全相同，未写配置、未重启；用新凭据渲染的 8 份订阅与线上逐字节一致。
+
+## IPv6 入口现状（2026-09-24 观测）
+
+9 月 23 日全天成功认证的连接全部来自 IPv4。IPv6 只有 4 次来自 `240e:47e…`（电信移动网络）的尝试，都以 REALITY `processed invalid connection` 约 35 s 超时告终。服务器侧已排除：v6 的 8445/443/8444 放行，ICMPv6 packet-too-big 放行，MTU 1500，服务器 IPv6 出站正常。原因在大陆到该前缀的 v6 路径，服务器侧无法修复。因此各用户独立 IPv6 的入口隔离目前没有实际作用，所有用户共用 `23.27.96.243`。
+
 ## 未完成
 
 - u2 设备本机尚未手动更新订阅；若其 AI 组记住了对 `TW-AI` 的手动选择，需改选 `KR-AI` 或 AI-AUTO。
