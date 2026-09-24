@@ -51,6 +51,7 @@ area/<板块> 分支 ──── 本地 worktree：~/Documents/Codex/assisthub/
 | 签到 / Moodle | `area/attendance` | `attendance/` |
 | 网络基础设施 | `area/infra` | `infra/`（另守 `infra/AGENTS.md` 的更严格规则） |
 | 旧兼容层 | `area/legacy` | `ops/` `bridge/` `db/` `vps/` |
+| 运维（维修利亚的秘秘） | `area/sre` | `sre/`；VPS 状态镜像写在分支 `state/vps`（只由 VPS 写） |
 
 规则：一个板块同时只有一个主要写入者；跨板块共享的文件按上表归属，改别人的文件要在 PR 里写明。新建 worktree：
 
