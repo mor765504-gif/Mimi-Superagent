@@ -36,7 +36,7 @@ AI 新身份路由包含 UDP reject、TCP 到韩国出站及其余 AI reject。�
 
 V2 增加 AI REALITY IPv4/IPv6 与 AI-HY2，保留旧 KR-AI（原 TW-AI）。Mihomo 的 AI select 可选 AI-AUTO 或旧 KR-AI；AI-AUTO 顺序回退到 AI-REALITY-V4、AI-REALITY-V6、AI-HY2。HK 仍按 REALITY IPv4、IPv6、HY2 回退，无 DIRECT 成员。它们不提供已验证的最低延迟自动择优。
 
-`.conf` 的组是 select，不能照搬 Mihomo 的自动回退结论；`.conf-safe` 去掉 REALITY，HK 依赖 HY2，名称不保证可用。Shadowrocket 实机仍待验证。
+`.conf` 的组是 select，不能照搬 Mihomo 的自动回退结论；`.conf-safe` 去掉 REALITY，HK 依赖 HY2，名称不保证可用。2026-09-24 u1 iPad 用 `.conf` 实机验证：原 `dns-server` 为 1.1.1.1/8.8.8.8 DoH，大陆网络下全部网站打不开；20:07 改为 `system, 223.5.5.5, 119.29.29.29` 并按原 URL 重新发布（仅替换 `subs.py`），关闭连接后更新配置，用户确认恢复上网。分流出口未逐项实测；u2 设备未验证。
 
 ## u1 Mac 最后验证的最终配置
 
