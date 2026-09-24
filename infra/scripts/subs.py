@@ -18,7 +18,8 @@ import routing_policy
 from urllib.parse import quote
 from infra_io import locked, staged_file, exchange_directories, regular_directory, sync_directory
 from infra_validation import (credentials, require, validate_output, validate_subscription,
-                              subscription_mode, subscription_identities, kr_password, EXTENSIONS)
+                              subscription_mode, subscription_identities, kr_password, EXTENSIONS,
+                              RULES_GROUP_OPTIONS, RULES_FILTERS)
 from buildconfig import baseline_hashes
 
 CRED = "/root/.runcaihub-cred.json"
@@ -137,17 +138,33 @@ def render(cred, cfg):
             f"hysteria2://{quote(u['hy2_password'], safe='')}@{DOMAIN}:443/?sni={DOMAIN}#HK-HY2",
             f"ss://{b64('2022-blake3-aes-256-gcm:' + kr_pw)}@{IP}:8444#KR-AI",
         ])
-        head = f"""#!name=RuncaiHub {u['name']}
-#!desc=AI via Korea; blocked sites via Hong Kong; everything else direct.
-
-[General]
+        general = f"""[General]
 bypass-system = true
 skip-proxy = 127.0.0.1, localhost, *.local, 169.254.0.0/16, 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16
 ipv6 = true
-dns-server = https://1.1.1.1/dns-query, https://8.8.8.8/dns-query
+dns-server = system, 223.5.5.5, 119.29.29.29
+"""
+        head = f"""#!name=RuncaiHub {u['name']}
+#!desc=AI via Korea; blocked sites via Hong Kong; everything else direct.
 
+{general}
 [Proxy]
 """
+        # Rules only: Shadowrocket takes the nodes from the .txt subscription
+        # (standard share links) and these groups pick them by name. Mainland
+        # IPs go direct and everything else through HK, as on the u1 Mac.
+        filters = {name: (f if isinstance(f, str) else f[mode]) for name, f in RULES_FILTERS.items()}
+        rules = shadowrocket_rules.splitlines()
+        require(rules[-1] == 'FINAL,DIRECT', 'unexpected Shadowrocket terminal rule')
+        rules_conf = (f"""#!name=RuncaiHub {u['name']} rules
+#!desc=Rules only. Nodes come from the RuncaiHub subscription; AI via Korea, mainland direct, rest via Hong Kong.
+
+{general}
+[Proxy Group]
+"""
+            + ''.join(f"{name} = url-test, {RULES_GROUP_OPTIONS}, policy-regex-filter={f}\n"
+                      for name, f in filters.items())
+            + '\n[Rule]\n' + '\n'.join(rules[:-1] + ['GEOIP,CN,DIRECT', 'FINAL,HK']) + '\n')
         def conf_reality(name, server, identity):
             return (f"{name} = vless, {server}, 8445, password={identity['uuid']}, obfs=none, "
                     f"tls=true, peer={REALITY_SNI}, public-key={r['public_key']}, "
@@ -190,7 +207,7 @@ AI = select, {ai_members}
                 legacy_lines[3]])
 
         for ext, body in (('yaml', yaml), ('txt', b64(uri_list)),
-                          ('conf', conf), ('conf-safe', conf_safe)):
+                          ('conf', conf), ('conf-safe', conf_safe), ('rules.conf', rules_conf)):
             outputs[f'{tag}.{ext}'] = body
     return outputs
 
@@ -230,7 +247,7 @@ def publish_unlocked(cred_path, config_path, directory, owner, *, expected_basel
             dest = candidate / name
             with staged_file(dest, body, mode=0o640, owner=owner) as temp_file:
                 # Validate what was actually written, not only the in-memory string.
-                tag, ext = name.rsplit('.', 1)
+                tag, ext = name.split('.', 1)  # tags have no dot; 'rules.conf' does
                 text = temp_file.read_text()
                 # Preserve the original two-argument failure-injection hook.
                 validate_output(ext, text)

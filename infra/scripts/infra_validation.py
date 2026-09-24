@@ -13,7 +13,11 @@ import sys
 from urllib.parse import urlsplit, parse_qsl, unquote, quote
 
 BUILTIN = {'DIRECT', 'REJECT', 'PROXY'}
-EXTENSIONS = ('yaml', 'txt', 'conf', 'conf-safe')
+EXTENSIONS = ('yaml', 'txt', 'conf', 'conf-safe', 'rules.conf')
+# Shadowrocket rules-only config: nodes come from the .txt subscription and are
+# picked by name, so the file holds no node and no credential.
+RULES_GROUP_OPTIONS = 'url=http://www.gstatic.com/generate_204, interval=600, tolerance=100, timeout=5'
+RULES_FILTERS = {'HK': '^HK-', 'AI': {'legacy': '^KR-AI$', 'v2': '^(AI-|KR-AI$)'}}
 
 
 def require(condition, message):
@@ -180,6 +184,40 @@ def validate_conf(text):
     for line in sections['Rule']:
         require(rule_target(line) in defined, 'undefined Rule target')
 
+
+def validate_rules_conf(text):
+    """Syntax subset for the rules-only Shadowrocket config (no [Proxy])."""
+    sections, current = {}, None
+    for raw in text.splitlines():
+        line = raw.strip()
+        if not line or line.startswith(('#', ';', '//')):
+            continue
+        if line.startswith('[') and line.endswith(']'):
+            current = line[1:-1]
+            require(current not in sections, 'duplicate section')
+            sections[current] = []
+        else:
+            require(current is not None, 'content outside section')
+            sections[current].append(line)
+    require(set(sections) == {'General', 'Proxy Group', 'Rule'}, 'rules config must hold only General, Proxy Group and Rule')
+    for name in sections:
+        require(bool(sections[name]), 'required section missing or empty: ' + name)
+    groups = {}
+    for line in sections['Proxy Group']:
+        name, sep, value = line.partition('=')
+        name = name.strip()
+        require(bool(sep and name) and name not in groups, 'invalid or duplicate assignment')
+        parts = [p.strip() for p in value.split(',')]
+        require(parts[0] in {'select', 'url-test', 'fallback'}, 'unsupported group type')
+        options = dict(p.split('=', 1) for p in parts[1:] if '=' in p)
+        require(set(options) <= {'url', 'interval', 'timeout', 'tolerance', 'policy-regex-filter'}, 'invalid group option')
+        require(all('=' in p for p in parts[1:]) and 'policy-regex-filter' in options, 'group must pick nodes by name only')
+        re.compile(options['policy-regex-filter'])
+        groups[name] = parts
+    defined = set(groups) | BUILTIN
+    for line in sections['Rule']:
+        require(rule_target(line) in defined, 'undefined Rule target')
+    return groups
 
 def validate_yaml(text):
     # JSON is a YAML 1.2 subset, accepted by Mihomo. Generated .yaml uses JSON
@@ -390,6 +428,25 @@ def _validate_contextual_conf(extension, text, nodes, mode):
         require(all('REALITY' not in name.upper() for name in actual), 'REALITY forbidden in safe format')
 
 
+def _validate_contextual_rules(text, nodes, mode, cred, cfg, user):
+    groups = validate_rules_conf(text)
+    expected = {name: ['url-test'] + RULES_GROUP_OPTIONS.split(', ')
+                + ['policy-regex-filter=' + (f if isinstance(f, str) else f[mode])]
+                for name, f in RULES_FILTERS.items()}
+    _same(groups, expected)
+    wanted = {'HK': {n for n in nodes if n.startswith('HK-')}, 'AI': {n for n in nodes if not n.startswith('HK-')}}
+    for name, parts in groups.items():
+        pattern = re.compile(parts[-1].split('=', 1)[1])
+        require({n for n in nodes if pattern.search(n)} == wanted[name], 'group filter does not select its nodes')
+    secrets = {cred['reality'][k] for k in ('private_key', 'public_key', 'short_id')}
+    for u in cred['users']:
+        secrets |= {u['uuid'], u['hy2_password'], u['sub_tag']}
+        for role in (u.get('roles') or {}).values():
+            secrets |= {v for k, v in role.items() if k in ('uuid', 'hy2_password')}
+    secrets.add(kr_password(cfg))
+    require(not any(v and v in text for v in secrets), 'rules config contains a credential')
+
+
 def validate_subscription(extension, text, *, cred, cfg, user):
     """Exact source-bound checks; diagnostics never contain supplied values."""
     try:
@@ -404,6 +461,8 @@ def validate_subscription(extension, text, *, cred, cfg, user):
             _validate_contextual_uri(text, nodes, mode)
         elif extension in ('conf', 'conf-safe'):
             _validate_contextual_conf(extension, text, nodes, mode)
+        elif extension == 'rules.conf':
+            _validate_contextual_rules(text, nodes, mode, cred, cfg, user)
         else:
             raise ValueError('unknown subscription format')
     except (ValueError, KeyError, TypeError, AttributeError, IndexError, RecursionError):
@@ -411,7 +470,9 @@ def validate_subscription(extension, text, *, cred, cfg, user):
 
 
 def validate_output(extension, text, *, cred=None, cfg=None, user=None):
-    if extension in ('conf', 'conf-safe'):
+    if extension == 'rules.conf':
+        validate_rules_conf(text)
+    elif extension in ('conf', 'conf-safe'):
         validate_conf(text)
     elif extension == 'yaml':
         validate_yaml(text)
