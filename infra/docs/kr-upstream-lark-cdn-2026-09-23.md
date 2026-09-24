@@ -72,6 +72,16 @@ u1 实时连接采样（改动前约 45 秒）中 Lark 业务域名全部是 `*.
 
 9 月 23 日全天成功认证的连接全部来自 IPv4。IPv6 只有 4 次来自 `240e:47e…`（电信移动网络）的尝试，都以 REALITY `processed invalid connection` 约 35 s 超时告终。服务器侧已排除：v6 的 8445/443/8444 放行，ICMPv6 packet-too-big 放行，MTU 1500，服务器 IPv6 出站正常。原因在大陆到该前缀的 v6 路径，服务器侧无法修复。因此各用户独立 IPv6 的入口隔离目前没有实际作用，所有用户共用 `23.27.96.243`。
 
+## 旧仓库副本清理（2026-09-24 16:40）
+
+`runcaihub-infra` 已归档并入本仓库 `infra/`。核对结果：旧仓库 main 的文件树与 `infra/` 只有预期差异（README/AGENTS 措辞、本文件新增章节、测试改用固定副本；私有订阅登记表按设计不进 Git，链接可由服务器凭据中的 `sub_tag` 还原）。之后清理了：
+
+- Mac 上 5 个旧 clone（均无未推送提交、stash 或未跟踪/忽略文件）移入废纸篓；
+- assisthub 本地残留的 `infra-standalone/*` 远端引用（7 个）；
+- VPS `/opt/runcaihub-infra`（没有 systemd、cron、脚本或 Caddy 引用），先打包备份到 `/root/runcaihub-backups/opt-runcaihub-infra-20260924-164003.tar.gz` 再删除。sing-box、caddy 保持 active。
+
+GitHub 上的归档仓库保留（只读、私有）。
+
 ## 未完成
 
 - u2 设备本机尚未手动更新订阅；若其 AI 组记住了对 `TW-AI` 的手动选择，需改选 `KR-AI` 或 AI-AUTO。
