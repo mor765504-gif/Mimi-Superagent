@@ -36,7 +36,7 @@ Observed 2026-09-22T09:50Z (read-only snapshot); Lean release, Lark delivery, us
 | `assisthub-attendance-extract.timer` | active | `/opt/assisthub/attendance/releases/c3e2c6b249112274`; spool on; writes local PostgreSQL (`db-app.env`) |
 | `assisthub-api` | active | legacy API on 127.0.0.1:8787 (attendance API wrapper); Core reads `get_attendance` (and the brief's attendance section) through it |
 | `assisthub-shadow-worker@1/2` | active | DeepSeek release `0a95405a1126209c` |
-| `assisthub-ops-probe.timer` | active | `/opt/assisthub/ops/releases/da6c76734783d8eb` |
+| `assisthub-ops-probe.timer` | active | `/opt/assisthub/ops/releases/e0b206c67ea54be1` since 2026-09-24 23:26 +08 (attendance-extractor degraded/`document_unreadable` when a linked document is unreadable for 2 h; previous `da6c76734783d8eb` kept) |
 | `assisthub-pg-backup.timer` | active | |
 | `assisthub-whatsapp` (docker) | **stopped** | stopped on purpose 2026-09-22 (restart policy `no`; ops `desired_state=disabled`, so no alerts). Container, image and auth data kept. |
 | `runcaihub-healthcheck` | active (passing) | Fixed 2026-09-23 22:2x +08: the server-only script still probed `23-27-96-23.sslip.io` (old IP), 8443, WireGuard and the TW upstream. Now tracked in `runcaihub-infra` (PR #5) and `infra/templates/`; checks Caddy, sing-box, 443/8444/8445 TCP, 443 UDP and the KR upstream exit; config `/etc/runcaihub/health/healthcheck.env`, credentials `/etc/runcaihub/secrets/kr-proxy.env` (root 0600). Old script `/root/runcaihub-healthcheck.bak-202609232216`. |
