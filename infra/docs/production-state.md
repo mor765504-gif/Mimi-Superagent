@@ -56,8 +56,18 @@ Lark 国际版因 ICP 备案被 geosite:cn 收录，u1 命中 `cn_domain` 直连
 
 原台湾上游失效，VPS 于 21:08–21:11 改为韩国 HTTP 上游 `KR_TEST`，并把 `tw-test-in`/`TW-AI` 更名为 `kr-test-in`/`KR-AI`；该改动当时只存在于 VPS 已安装模块，本次收回仓库。同时强制 HK 层补充 `ibyteimg.com`、`byteoversea.net`。21:32 发布，u1 刷新后 AI 出口实测 `loc=KR`。详见 [记录](kr-upstream-lark-cdn-2026-09-23.md)。已安装的 `subs.py`、`buildconfig.py`、`infra_validation.py`、`routing_policy.py`、`identity_model.py` 与仓库 main 一致。
 
+## 2026-09-24 火箭：节点与规则分层
+
+u1 手机、iPad 用 `.conf`（节点写在 `[Proxy]`）时，走代理的流量全部失败：sing-box 3 小时内 1516 次 `REALITY: processed invalid connection`，都来自家里 IP，成批出现在使用设备的时段；用服务器私钥解密握手，Mac（mihomo）全部认证通过，旧配置下的火箭握手解密失败。排除项：sing-box 1.14 对不带 X25519MLKEM768 的握手照常放行。
+
+修法（源码 `infra/shadowrocket-split`，PR #64）：节点只来自 `<tag>.txt` 订阅（标准分享链接）；新增 `<tag>.rules.conf`，只含 General / Proxy Group / Rule，不含节点和密钥，HK/AI 两组 url-test 按名字从订阅挑节点，末尾 `GEOIP,CN,DIRECT` + `FINAL,HK`。21:15 HKT 仅替换 `subs.py`、`infra_validation.py` 两个模块后按原 URL 原子发布：原 8 个文件逐字节不变，新增 2 个 rules.conf。备份 `/root/runcaihub-backups/modules-20260924-211500/`。
+
+实测：东莞移动直连（绕过 Clash）按订阅解析，HK-REALITY-V4 / HK-HY2 / AI 三条 / KR-AI 各 10/10，出口 HK/KR 正确；IPv6 节点 0/10（该宽带无 IPv6）。u1 手机导入订阅后火箭（握手版本 26.7.11）31/31 认证通过、访问正常；切到 rules.conf 后 u1-ai 身份有流量（AI 走韩国）。未验证：u1 iPad 仍在用旧 `.conf`（家里 IP 仍有少量握手被拒）；u2 设备。
+
+VPS 状态（含本页各项）此后每分钟同步到 assisthub 分支 `state/vps`，见 `docs/areas/sre.md`。
+
 ## 尚未完成
 
-u2 实际设备及 Shadowrocket 的刷新/启用/业务验收；HY2 外部失败定位；9090 与新版巡检统计部署；旧 8444 退役；WireGuard 残留及其他系统清理。VPS checkout `/opt/runcaihub-infra` 已于 2026-09-24 删除：旧仓库归档后它不再更新，也没有服务依赖它；压缩备份在 `/root/runcaihub-backups/opt-runcaihub-infra-20260924-164003.tar.gz`。部署以本仓库 `infra/` 为源，已安装模块在 `/usr/local/lib/runcaihub`。均不因本次 GitHub 整理而变为已完成。
+u2 实际设备的刷新/启用/业务验收；u1 iPad 换用订阅 + rules.conf；HY2 外部失败定位；9090 与新版巡检统计部署；旧 8444 退役；WireGuard 残留及其他系统清理。VPS checkout `/opt/runcaihub-infra` 已于 2026-09-24 删除：旧仓库归档后它不再更新，也没有服务依赖它；压缩备份在 `/root/runcaihub-backups/opt-runcaihub-infra-20260924-164003.tar.gz`。部署以本仓库 `infra/` 为源，已安装模块在 `/usr/local/lib/runcaihub`。均不因本次 GitHub 整理而变为已完成。
 
 当前 Mac 的学校与大陆覆写未完整导出为可复现仓库资产；仓库内 HK-default 脚本只是其中一环。以后有明确授权再读取私有覆写、脱敏核对与收敛，不能以测试 fixture 代替真实配置。
