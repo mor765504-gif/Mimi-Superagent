@@ -111,7 +111,7 @@ def process_linked_documents(conn, period: str, fetcher=fetch_docx, recheck_minu
         doc = dict(doc, source_url=canonical_document_url(doc['source_url']))
         stats['documents'] += 1
         recent = conn.execute(
-            '''SELECT 1 FROM attendance_document_checks WHERE document_url=%s AND status='fetched'
+            '''SELECT 1 FROM attendance_document_checks WHERE document_url=%s  -- fetched or unreadable: same cadence
                AND checked_at > now() - make_interval(mins => %s) LIMIT 1''', (doc['source_url'], recheck_minutes)).fetchone()
         if recent:
             stats['skipped_recent'] = stats.get('skipped_recent', 0) + 1

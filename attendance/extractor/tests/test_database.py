@@ -145,6 +145,22 @@ class PipelineDatabaseTests(unittest.TestCase):
         run_once(self.conn, vision, fetcher=lambda url: docx, limit=50, now=week7)
         self.assertEqual(len(vision.calls), calls)
 
+    def test_unreadable_document_is_rechecked_on_the_same_cadence(self):
+        from attendance.documents import DocumentUnreadable
+        from attendance.pipeline import process_linked_documents
+        pid = self.post('MGW3681', '701', 'Reminder on MGW3681 Attendance Codes', None)
+        self.conn.execute('''INSERT INTO attendance_assets(post_id,teaching_period,course_code,source_kind,source_url,locator,fetch_status)
+                             VALUES(%s,'S2 2026','MGW3681','linked_document','https://docs.google.com/document/d/1F__x/edit','google_document:1F__x','fetched')''',
+                          (pid,))
+        calls = []
+
+        def blocked(url):
+            calls.append(url)
+            raise DocumentUnreadable('http_401;http_404')
+        first = process_linked_documents(self.conn, 'S2 2026', blocked)
+        second = process_linked_documents(self.conn, 'S2 2026', blocked)
+        self.assertEqual((len(calls), first['unreadable'], second.get('skipped_recent')), (1, 1, 1))
+
     def test_H_unreadable_image_state(self):
         from attendance.pipeline import run_once
         from attendance.query import get_my_attendance_codes
