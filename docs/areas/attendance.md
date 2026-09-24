@@ -14,8 +14,8 @@
 ## 运行状态（来源：`docs/SERVER_STATE.md`，2026-09-22/23 记录，本次未重新观测）
 
 - `assisthub-moodle`（docker）healthy，spool 开启，内存上限 1 GiB，2026-09-22 被 OOM 杀过一次。
-- `assisthub-attendance-extract.timer` active，2026-09-24 23:04 +08 起 release 为 `/opt/assisthub/attendance/releases/bcc1ad20425412e7`（读图闸门；回滚用 `f9e7f5c4934198a6`），同时写本地 PostgreSQL。
-- 课程链接的 Google Doc 自 2026-09-23 起每分钟都读取失败（http_401/403），与读图闸门无关，尚未处理。
+- `assisthub-attendance-extract.timer` active，2026-09-24 23:21 +08 起 release 为 `/opt/assisthub/attendance/releases/db89dac66751b0a1`（读图闸门 + 读不到的文档改为 30 分钟重试；回滚用 `bcc1ad20425412e7` / `f9e7f5c4934198a6`），同时写本地 PostgreSQL。
+- MGW3681 的签到码 Google Doc 自 2026-09-23 11:50 起被 Google 以违反服务条款封禁（登录后显示违反条款，匿名访问要求登录），属于文档层面，与账号无关；第九周起 MGW3681 显示 resource_unreadable，需老师换发布方式。
 
 ## 与独立仓库的关系（本次核对）
 
