@@ -116,7 +116,7 @@ class Ops:
         return out or '(no configuration change in that window)'
 
     def op_subscription_check(self, args):
-        _, out = self.run(['python3', '/usr/local/lib/runcaihub/verify-conf.py'], timeout=120)
+        _, out = self.run(['python3', '/usr/local/lib/runcaihub/verify-conf.py', '--all-formats'], timeout=120)
         return out
 
     def op_pending(self, args):
