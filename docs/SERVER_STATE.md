@@ -40,6 +40,9 @@ Observed 2026-09-22T09:50Z (read-only snapshot); Lean release, Lark delivery, us
 | `assisthub-pg-backup.timer` | active | |
 | `assisthub-whatsapp` (docker) | **stopped** | stopped on purpose 2026-09-22 (restart policy `no`; ops `desired_state=disabled`, so no alerts). Container, image and auth data kept. |
 | `runcaihub-healthcheck` | active (passing) | Fixed 2026-09-23 22:2x +08: the server-only script still probed `23-27-96-23.sslip.io` (old IP), 8443, WireGuard and the TW upstream. Now tracked in `runcaihub-infra` (PR #5) and `infra/templates/`; checks Caddy, sing-box, 443/8444/8445 TCP, 443 UDP and the KR upstream exit; config `/etc/runcaihub/health/healthcheck.env`, credentials `/etc/runcaihub/secrets/kr-proxy.env` (root 0600). Old script `/root/runcaihub-healthcheck.bak-202609232216`. |
+| `sre-state.timer` (added 2026-09-24 21:24 +08) | active | Every minute: `/usr/local/lib/sre/state/publish.py` mirrors host, services, deployments, masked configs and live health to branch `state/vps` (VPS-only deploy key, pre-push hook limits it to that branch; secret guard refuses any snapshot holding a server secret). See `docs/areas/sre.md`. |
+| `sre-agent.service` (added 2026-09-24 21:38 +08) | active | Root daemon on `/run/sre-agent/agent.sock` (group hermes): whitelisted read operations and approval-coded writes for 「维修利亚的秘秘」. Receipts in `/var/lib/sre-agent/actions.jsonl`. |
+| Hermes profile `maint` 「维修利亚的秘秘」 (2026-09-24 22:02 +08) | running | Lark **Agent** app `cli_aa3f913129219e15` (scan-to-create PersonalAgent), websocket, DM pairing (1 approved user), DeepSeek; SOUL = 秘秘 SOUL.md + `sre/persona/ROLE.md`; toolsets memory, clarify, session_search, web, mcp-sre-agent, mcp-assisthub-core, mcp-github (read-only). Gateway restarted 22:01 +08; all four profiles reconnected. |
 
 ## Known gaps seen during the brief deployment
 
