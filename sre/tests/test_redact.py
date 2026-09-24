@@ -1,0 +1,86 @@
+import json
+import sys
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'state'))
+import redact  # noqa: E402
+
+SALT = b'test-salt'
+
+
+class RedactTests(unittest.TestCase):
+    def test_json_masks_secret_keys_and_keeps_structure(self):
+        cfg = {'inbounds': [{'type': 'vless', 'listen_port': 8445,
+                             'users': [{'name': 'u1', 'uuid': 'DUMMY-UUID-1234567890'}],
+                             'tls': {'reality': {'private_key': 'PRIVKEYPRIVKEYPRIVKEY', 'short_id': ['abcd']}}},
+                            {'type': 'hysteria2', 'users': [{'name': 'u1', 'password': 'HY2PASSWORDHY2'}]}],
+               'outbounds': [{'type': 'http', 'server': '1.2.3.4', 'username': 'up', 'password': 'UPSTREAMPW123'}]}
+        out = redact.redact_json(cfg, SALT)
+        text = json.dumps(out)
+        for secret in ('DUMMY-UUID-1234567890', 'PRIVKEYPRIVKEYPRIVKEY', 'abcd', 'HY2PASSWORDHY2', 'UPSTREAMPW123'):
+            self.assertNotIn(secret, text)
+        self.assertEqual(out['inbounds'][0]['users'][0]['name'], 'u1')
+        self.assertEqual(out['inbounds'][0]['listen_port'], 8445)
+        self.assertEqual(out['outbounds'][0]['server'], '1.2.3.4')
+        # Same value, same mask: a change is visible without revealing the value.
+        self.assertEqual(redact.mask('x' * 20, SALT), redact.mask('x' * 20, SALT))
+        self.assertNotEqual(redact.mask('x' * 20, SALT), redact.mask('y' * 20, SALT))
+
+    def test_env_keeps_names_only(self):
+        text = 'FEISHU_APP_ID=cli_123\nFEISHU_APP_SECRET=s3cr3tvalue\n# comment\nexport MODEL=deepseek\n'
+        self.assertEqual(redact.env_names(text), 'FEISHU_APP_ID\nFEISHU_APP_SECRET\nMODEL\n')
+
+    def test_yaml_like_lines_mask_secret_keys_and_url_credentials(self):
+        text = ('model:\n  default: deepseek-flash\n  api_key: sk-abcdefghijklmnop\n'
+                'mcp_servers:\n  github:\n    env:\n      GITHUB_PERSONAL_ACCESS_TOKEN: github_pat_XYZXYZXYZXYZ\n'
+                '    url: https://user:hunter2hunter2@example.com/x\n')
+        out = redact.redact_lines(text, SALT)
+        self.assertIn('default: deepseek-flash', out)
+        for secret in ('sk-abcdefghijklmnop', 'github_pat_XYZXYZXYZXYZ', 'hunter2hunter2'):
+            self.assertNotIn(secret, out)
+
+    def test_unit_environment_values_are_masked_when_secret_like(self):
+        text = '[Service]\nEnvironment=MODE=live\nEnvironment="API_TOKEN=abcdef123456789"\nExecStart=/usr/bin/x\n'
+        out = redact.redact_lines(text, SALT)
+        self.assertIn('MODE=live', out)
+        self.assertNotIn('abcdef123456789', out)
+
+
+class GuardTests(unittest.TestCase):
+    def test_guard_collects_secret_values_and_finds_them(self):
+        guard = redact.SecretGuard()
+        guard.add_env_text('A_TOKEN=tok_1234567890abcdef\nMODEL=deepseek-flash\nFEISHU_DOMAIN=lark\n')
+        guard.add_raw('rawpassword-0123456789')
+        guard.add_json({'installed': {'client_secret': 'GOCSPX-abcdefghijkl', 'client_id': 'short'}})
+        self.assertEqual(guard.find('model deepseek-flash domain lark'), [])
+        self.assertTrue(guard.find('... tok_1234567890abcdef ...'))
+        self.assertTrue(guard.find('x rawpassword-0123456789'))
+        self.assertTrue(guard.find('GOCSPX-abcdefghijkl'))
+        # Findings never echo the secret itself.
+        self.assertNotIn('tok_1234567890abcdef', repr(guard.find('tok_1234567890abcdef')))
+
+    def test_guard_ignores_addresses_paths_and_names_but_keeps_url_tokens(self):
+        guard = redact.SecretGuard()
+        guard.add_json({'password': '/etc/assisthub-core/core.env', 'v6': '2400:8d60:6::a1',
+                        'server_name': 'www.microsoft.com', 'method': '2022-blake3-aes-256-gcm',
+                        'env_key': 'DEEPSEEK_API_KEY', 'api_base': 'http://127.0.0.1:8787/x',
+                        'webhook': 'https://open.larksuite.com/open-apis/bot/v2/hook/9f8e7d6c5b4a39281706'}, secret=True)
+        text = ('/etc/assisthub-core/core.env 2400:8d60:6::a1 www.microsoft.com 2022-blake3-aes-256-gcm '
+                'DEEPSEEK_API_KEY http://127.0.0.1:8787/x https://open.larksuite.com/open-apis/bot/v2/hook/')
+        self.assertEqual(guard.find(text), [])
+        self.assertTrue(guard.find('hook/9f8e7d6c5b4a39281706'))
+        # Hex secrets (subscription tags, short ids) must never count as addresses.
+        guard.add_raw('0557f37262fd8b8c3a0d0940e16c56a24a6cc6e0')
+        guard.add_json({'dsn': 'postgres://app:Pg-pass-2026@127.0.0.1:5432/db'})
+        self.assertTrue(guard.find('Pg-pass-2026'))
+        self.assertTrue(guard.find('/0557f37262fd8b8c3a0d0940e16c56a24a6cc6e0.txt'))
+
+    def test_guard_regex_catches_key_material_it_was_not_told_about(self):
+        guard = redact.SecretGuard()
+        self.assertTrue(guard.find('-----BEGIN OPENSSH PRIVATE KEY-----\nabc'))
+        self.assertTrue(guard.find('token ghp_' + 'a' * 36))
+
+
+if __name__ == '__main__':
+    unittest.main()

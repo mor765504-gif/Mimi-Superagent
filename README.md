@@ -25,6 +25,7 @@ The original AH-001…AH-112 product requirements remain the complete scope base
 | `attendance/` | Attendance/Moodle pipeline (formerly `assisthub-attendance`, deleted 2026-09-24) |
 | `infra/` | Network/VPN project (formerly `runcaihub-infra`, deleted 2026-09-24); it keeps stricter local operating rules |
 | `ops/` | Deterministic legacy ops probe |
+| `sre/` | VPS operations: state mirror to branch `state/vps` (every minute), node self-test, drift against main; the 「维修利亚的秘秘」 ops agent |
 | `bridge/`, `db/`, `vps/` | Compatibility code and dated historical/runtime material |
 | `docs/architecture/`, `docs/program/` | Current architecture, repository model, product scope, execution queue |
 | `docs/plans/` | Plans not yet landed, pending decisions |

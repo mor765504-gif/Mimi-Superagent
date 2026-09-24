@@ -22,6 +22,7 @@
 | 签到 / Moodle | `area/attendance` | `attendance/` | [attendance.md](https://github.com/mor765504-gif/assisthub/blob/area/attendance/docs/areas/attendance.md) |
 | 网络基础设施 | `area/infra` | `infra/` | [infra.md](https://github.com/mor765504-gif/assisthub/blob/area/infra/docs/areas/infra.md) |
 | 旧兼容层 | `area/legacy` | `ops/` `bridge/` `db/` `vps/`、WhatsApp | [legacy.md](https://github.com/mor765504-gif/assisthub/blob/area/legacy/docs/areas/legacy.md) |
+| 运维（维修利亚的秘秘） | `area/sre` | `sre/`，VPS 状态镜像分支 `state/vps` | [sre.md](sre.md) |
 
 除 `area/infra` 外，各板块分支相对基线**只加了记录文件**；`area/core` 另外修正了 `core/README.md` 里过时的工具说明。`area/infra` 带有从独立仓库移植过来的两个代码和文档提交。
 
