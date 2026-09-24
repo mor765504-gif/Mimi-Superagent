@@ -10,7 +10,8 @@
 **秘秘（主秘书，default profile）**
 - Hermes v0.21.4，Lark 长连接，私聊配对（1 个已批准用户），模型 `deepseek-flash`。
 - Lark 工具集：`todo memory clarify session_search web mcp-assisthub-core mcp-share-intake`，没有 terminal/file/code/browser。
-- 人设 `deploy/hermes/SOUL.md`，验收记录在 `PERSONA_EVAL.md`。任务、成本、健康、执行结果以 Core 工具为准，人设文本不能当事实来源。
+- 人设 `deploy/hermes/SOUL.md`，验收记录在 `PERSONA_EVAL.md`。
+- 人设 v2（2026-09-25 00:15 +08 已部署）：三个窗口共用秘秘 `SOUL.md`，各窗口只叠一层角色——维修 `sre/persona/ROLE.md`（area/sre）、转链接 `deploy/hermes/link-intake/ROLE.md`（`deploy.sh` 安装）。写法取自 SillyTavern Character Card V2 + Ali:Chat：示范对话为主、规则压成末尾底线；方向来自与润的苏格拉底式访谈（大姐姐气质、只是秘书且不映照现实关系、反爹味、先有语气再有内容、"润先生"只在收尾、维修=同一人换工装的工科女）。服务器旧版备份 `*.bak-v1-20260925-001539`。以后改任何窗口的人设，默认先改共用 SOUL，再动角色层。任务、成本、健康、执行结果以 Core 工具为准，人设文本不能当事实来源。
 - 网页搜索（#53）：Hermes 原生 `web_search` + `web_extract`，后端用 Parallel 免密钥档，搜索规则五行写在 `agent.system_prompt` 里，SOUL 未改。手机实测记录见 #54。
 - 收到分享链接时仍会处理，并提示用户改去「转链接」（#55）。
 

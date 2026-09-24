@@ -25,7 +25,7 @@ This is not history sync, bulk import, RAG or a knowledge graph. Only a link the
 | `download_server.py` | the daemon: loopback HTTP download endpoint, unix socket for Hermes, hourly GC |
 | `mcp_server.py` | Hermes's MCP tools `share_intake_create`, `share_intake_apply`, `share_intake_dismiss` |
 
-Two windows, one service: 秘秘 (channel `secretary`) and the dedicated 「转链接」 bot (channel `link`, Hermes profile `link-intake`, persona [deploy/hermes/link-intake/SOUL.md](../../deploy/hermes/link-intake/SOUL.md)). The channel is fixed per profile by `SHARE_INTAKE_CHANNEL`; the model never chooses it. A snapshot's cards and its result go back to the window the link came from. When a link reaches 秘秘 while the dedicated window exists, she handles it anyway and adds one line pointing to 「转链接」.
+Two windows, one service: 秘秘 (channel `secretary`) and the dedicated 「转链接」 bot (channel `link`, Hermes profile `link-intake`, persona = 秘秘 `deploy/hermes/SOUL.md` + [deploy/hermes/link-intake/ROLE.md](../../deploy/hermes/link-intake/ROLE.md), installed by `deploy/hermes/link-intake/deploy.sh`). The channel is fixed per profile by `SHARE_INTAKE_CHANNEL`; the model never chooses it. A snapshot's cards and its result go back to the window the link came from. When a link reaches 秘秘 while the dedicated window exists, she handles it anyway and adds one line pointing to 「转链接」.
 
 Hermes skills: [deploy/hermes/skills/share-intake](../../deploy/hermes/skills/share-intake/SKILL.md) and [card](../../deploy/hermes/skills/card/SKILL.md). Card button clicks reach Hermes as `/card button {value}`, and the `card` skill is what picks them up. Every card also accepts a plain reply (「确认」「只加 1 和 3」「忽略」).
 

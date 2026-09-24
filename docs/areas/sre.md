@@ -15,7 +15,7 @@
 ## 已上线：维修利亚的秘秘（2026-09-24 22:02）
 
 - Lark 里的 **Agent**（紫色 Agent 标签，和秘书小姐同一形态）：Hermes profile `maint`，应用 `cli_aa3f913129219e15`，用 Hermes 的扫码创建流程（PersonalAgent）生成，凭据由 Lark 直接写入 VPS 上 profile 的 `.env`（0600），没有经过人或代理。长连接，DM 配对 1 人。模型沿用秘秘的 DeepSeek。
-- 人格：秘秘的 `deploy/hermes/SOUL.md` 原文 + `sre/persona/ROLE.md`（工程角色卡、场景、手册、权限、SOP、回复前自检）。借鉴：CrewAI role/goal/backstory、Character Card V2 的 scenario / character_book / post_history_instructions、HolmesGPT 的只读工具集与 runbook、MetaGPT 的 SOP、Letta 的记忆块。手册是 4 个 Hermes skill（`sre/persona/skills/sre/`）。评测集 `sre/persona/EVAL.md`。
+- 人格：秘秘的 `deploy/hermes/SOUL.md` 原文 + `sre/persona/ROLE.md`（v2：同一个秘秘换工装的工科女语气、职责、排查方式、手册、权限、工程底线、示范对话；SOP 细节在手册里）。借鉴：CrewAI role/goal/backstory、Character Card V2 的 scenario / character_book / post_history_instructions、HolmesGPT 的只读工具集与 runbook、MetaGPT 的 SOP、Letta 的记忆块。手册是 4 个 Hermes skill（`sre/persona/skills/sre/`）。评测集 `sre/persona/EVAL.md`。 v2 于 2026-09-25 00:15 +08 部署到 maint profile（旧版 `SOUL.md.bak-v1-20260925-001539`）。 同日起 `state/vps` 也镜像每个 Hermes profile 的 `SOUL.md` 原文（`state/apps/hermes/<profile>/SOUL.md`）；`drift.md` 按"共用 SOUL + 角色层"拼接后再和 main 比（maint、link-intake）。
 - 工具：只有 `sre-agent` MCP（`ops_*`）+ Core（读）+ GitHub（只读）+ web/memory/clarify/session_search，没有终端、文件、代码工具。`sre-agent.service`（root）只执行白名单操作；写操作的 6 位审批码由守护进程直接发到润与它的私聊，它自己拿不到；一次有效、10 分钟、错 3 次作废；执行记录在 `/var/lib/sre-agent/actions.jsonl`。每条返回都按服务器上的密钥值过滤。健康或 drift 变化时它会主动发飞书消息。
 - 部署：`sh sre/install.sh`（代码与单元）+ `sh sre/persona/deploy_maint.sh <deploy/hermes/SOUL.md>`（人格、技能、工具配置），之后重启 `hermes-gateway-7944f2ae.service` 让 MCP 生效。
 
