@@ -6,7 +6,7 @@
 ## 已实现功能
 
 - **采集**：`assisthub-moodle` 容器里维持一个 Playwright 会话。每 15 分钟全量同步课程和作业；签到帖每 90±15 秒检查一次；抓取帖子原文、表格、链接和图片，Gmail 不作为事实来源。
-- **识别**：`assisthub-attendance-extract` 每分钟跑一次。文本走解析器，不调模型；图片用 DeepSeek 做两次独立识别，对上才采用，对不上再加一次裁决；链接里的 Google Doc 导出为 DOCX，按文档顺序把「Week N」标题和后面的图片对上。`validate.py` 做字符不确定性检查和周次与日期交叉校验，通过的才写入 `attendance_codes`。
+- **识别**：`assisthub-attendance-extract` 每分钟跑一次。文本走解析器，不调模型；图片先过「读图闸门」，同图已读、上周及更早、本帖正文已给出我的签到码这三种情况直接跳过，不调模型（规则见 `attendance/README.md`）；图片用 DeepSeek 做两次独立识别，对上才采用，对不上再加一次裁决；链接里的 Google Doc 导出为 DOCX，按文档顺序把「Week N」标题和后面的图片对上。`validate.py` 做字符不确定性检查和周次与日期交叉校验，通过的才写入 `attendance_codes`。
 - **状态语义**：`not_published` / `candidate_found` / `resource_unreadable` / `extraction_ambiguous` / `group_unknown` / `code_verified`。读不到的资源不等于没有签到码；识别有歧义时不会当作你的签到码显示；分组对不上时列出全部候选，不去猜。
 - **查询**：`get_my_attendance_codes(week)` 是确定性查询，0 次模型调用。它经旧 API `/v1/attendance` 对外提供；Core 的 `get_attendance` 和早报里的签到也走这条路径。
 - **进 Core**：`moodle/lean_spool.mjs` 写入 spool，再由 drain 送进 Core（见 ingest 板块）。Core 用已验证的签到码生成课程并推断课表（见 core 板块）。

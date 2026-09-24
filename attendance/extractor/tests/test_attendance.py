@@ -321,5 +321,25 @@ class VisionAndDocumentTransportTests(unittest.TestCase):
                          'https://docs.google.com/document/d/1F__t9gNxBo_HLkO_ljfGnXxThXfZIYnS/export?format=docx')
 
 
+class VisionGateTests(unittest.TestCase):
+    def reason(self, kind='moodle_image', week=8, current=8, same=False, covered=False):
+        from attendance.pipeline import vision_skip_reason
+        return vision_skip_reason({'source_kind': kind, 'week_hint': week}, current_week=current,
+                                  same_image_read=same, post_text_has_my_code=covered)
+
+    def test_current_week_image_with_no_rule_goes_to_the_model(self):
+        self.assertIsNone(self.reason())
+        self.assertIsNone(self.reason(week=None))
+        self.assertIsNone(self.reason(current=None, week=3))
+
+    def test_each_rule_skips_the_model(self):
+        self.assertEqual(self.reason(same=True), 'same_image_already_read')
+        self.assertEqual(self.reason(week=7), 'past_week')
+        self.assertEqual(self.reason(kind='docx_image', covered=True), 'post_text_has_my_code')
+
+    def test_text_assets_are_never_gated(self):
+        self.assertIsNone(self.reason(kind='moodle_text', week=1, same=True, covered=True))
+
+
 if __name__ == '__main__':
     unittest.main()

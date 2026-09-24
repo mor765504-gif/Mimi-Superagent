@@ -4,6 +4,7 @@ Skipped unless ATTENDANCE_TEST_DATABASE_URL is set. Creates schema
 attendance_it_<random>, runs the migration there, and drops it afterwards.
 """
 import hashlib
+import json
 import os
 import secrets
 import sys
@@ -128,7 +129,8 @@ class PipelineDatabaseTests(unittest.TestCase):
         responses[week7_sha] = vision_payload(MGW_WEEK7_ROWS)
         responses[image7_sha] = vision_payload([('Tutorial', 'Tuesday, 4 Aug', '03', '10:00AM', 'WRONG')])
         vision = FakeVision(responses)
-        run_once(self.conn, vision, fetcher=lambda url: docx, limit=50)
+        week7 = datetime(2026, 9, 8, tzinfo=timezone.utc)
+        run_once(self.conn, vision, fetcher=lambda url: docx, limit=50, now=week7)
         asset = self.conn.execute("SELECT * FROM attendance_assets WHERE source_kind='docx_image' AND week_hint=7").fetchone()
         self.assertEqual((asset['sha256'], asset['doc_position'], asset['locator']), (week7_sha, 6, 'week:7:n:0'))
         result = get_my_attendance_codes(self.conn, 7, now=datetime(2026, 9, 8, tzinfo=timezone.utc))
@@ -140,7 +142,7 @@ class PipelineDatabaseTests(unittest.TestCase):
         self.assertEqual(w8['state'], 'not_published')
         # the docx is fetched again unchanged -> no new assets, no new vision calls
         calls = len(vision.calls)
-        run_once(self.conn, vision, fetcher=lambda url: docx, limit=50)
+        run_once(self.conn, vision, fetcher=lambda url: docx, limit=50, now=week7)
         self.assertEqual(len(vision.calls), calls)
 
     def test_H_unreadable_image_state(self):
@@ -152,6 +154,35 @@ class PipelineDatabaseTests(unittest.TestCase):
         btw = next(c for c in get_my_attendance_codes(self.conn, 8)['courses'] if c['course_code'] == 'BTW3201')
         self.assertEqual(btw['state'], 'resource_unreadable')
         self.assertIsNone(btw['attendance_code'])
+
+    def test_vision_gate_skips_reads_that_a_program_rule_settles(self):
+        from attendance.pipeline import run_once
+        now = datetime(2026, 9, 14, 3, tzinfo=timezone.utc)  # week 8
+        png = tiny_png(91)
+        vision = FakeVision({hashlib.sha256(png).hexdigest(): vision_payload([('Tutorial', 'Tuesday, 15 Sep', '03', '2:00PM', 'MGM3A')])})
+        # past week: never read
+        old = self.post('MGM3782', '910', 'Week 7 Attendance Codes', 7)
+        past_id = self.image(old, 'MGM3782', tiny_png(92), 7)
+        # same bytes in two posts of the same week: read once
+        a = self.post('MGM3782', '911', 'Week 8 Attendance Codes', 8)
+        self.image(a, 'MGM3782', png, 8, locator='post:911/a.png')
+        b = self.post('MGM3782', '912', 'Week 8 Attendance Codes (repost)', 8)
+        dup_id = self.image(b, 'MGM3782', png, 8, locator='post:912/a.png')
+        # post text already gives my group's code: its image is not read
+        c = self.post('MGW3681', '913', 'Week 8 Attendance Codes', 8)
+        text = json.dumps({'text': 'Tutorial 3 code: MGW8A', 'tables': []}).encode()
+        self.conn.execute(
+            """INSERT INTO attendance_assets(post_id,teaching_period,course_code,source_kind,source_url,locator,week_hint,mime,bytes,sha256,fetch_status)
+               VALUES(%s,'S2 2026','MGW3681','moodle_text',%s,'body',8,'application/json',%s,%s,'fetched')""",
+            (c, 'https://learning.monash.edu/mod/forum/discuss.php?d=d913#p913', text, hashlib.sha256(text).hexdigest()))
+        covered_id = self.image(c, 'MGW3681', tiny_png(93), 8, locator='post:913/a.png')
+        summary = run_once(self.conn, vision, fetcher=lambda url: None, now=now)
+        self.assertEqual(vision.calls, [hashlib.sha256(png).hexdigest()])
+        self.assertEqual(summary['assets'].get('skipped:past_week'), 1)
+        status = {r['id']: r['extraction_error'] for r in self.conn.execute(
+            "SELECT id, extraction_error FROM attendance_assets WHERE extraction_status='superseded'").fetchall()}
+        self.assertEqual(status, {past_id: 'skipped:past_week', dup_id: 'skipped:same_image_already_read',
+                                  covered_id: 'skipped:post_text_has_my_code'})
 
     def test_open_moodle_login_alert_is_surfaced_until_resolved(self):
         from attendance.query import get_my_attendance_codes, render_table

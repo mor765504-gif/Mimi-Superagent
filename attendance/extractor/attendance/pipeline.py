@@ -1,7 +1,7 @@
 """Host-side attendance extraction run (oneshot, systemd timer).
 
 1. linked documents -> DOCX -> Week heading <-> image assets
-2. pending assets -> text parser / vision -> validation -> attendance_codes
+2. pending assets -> text parser / vision gate / vision -> validation -> attendance_codes
 3. retry assets whose batch misses the student's expected row
 4. notification outbox (current week only, deduplicated)
 """
@@ -20,9 +20,9 @@ from typing import List, Optional
 
 from .docx_map import DocxError, map_docx
 from .documents import DocumentUnreadable, canonical_document_url, fetch_docx, google_file_id
-from .query import get_my_attendance_codes
+from .query import get_my_attendance_codes, today_local
 from .text_parser import parse_post_text
-from .validate import TeachingWeek, Validation, decide_code_write, merge_consensus, validate_extraction
+from .validate import TeachingWeek, Validation, decide_code_write, merge_consensus, validate_extraction, week_of_date
 from .vision import VisionFailure
 
 MAX_VISION_ATTEMPTS = 3  # lifetime per asset version (initial + retries across runs)
@@ -306,16 +306,65 @@ def _consensus_read(conn, asset, vision, kwargs):
     return {'reads': payloads, 'notes': 'consensus'}, merged, attempt
 
 
+# ------------------------------------------------------------ vision gate
+# An image reaches the vision model only when no program rule settles it.
+# Everything before this (post filter, text/table parser, docx mapping) is
+# deterministic and costs no tokens. A skipped image is marked superseded with
+# extraction_error 'skipped:<rule>' and an audit row in attendance_extraction_runs.
+#   same_image_already_read  same course, week and bytes already read to a final result
+#   past_week                week_hint is before the current teaching week
+#   post_text_has_my_code    this post's own text already gave each of my classes a verified code
+def vision_skip_reason(asset, *, current_week: Optional[int], same_image_read: bool, post_text_has_my_code: bool) -> Optional[str]:
+    """Pure decision: the rule that makes a model read unnecessary, else None."""
+    if asset['source_kind'] == 'moodle_text':
+        return None  # parser path, never a model call
+    if same_image_read:
+        return 'same_image_already_read'
+    if current_week is not None and asset['week_hint'] is not None and asset['week_hint'] < current_week:
+        return 'past_week'
+    if post_text_has_my_code:
+        return 'post_text_has_my_code'
+    return None
+
+
+def _skip_facts(conn, asset, period) -> dict:
+    same = conn.execute(
+        '''SELECT 1 FROM attendance_assets WHERE teaching_period=%s AND course_code=%s AND sha256=%s AND sha256<>'' AND id<>%s
+             AND week_hint IS NOT DISTINCT FROM %s AND extraction_status IN ('extracted','not_attendance') LIMIT 1''',
+        (period, asset['course_code'], asset['sha256'], asset['id'], asset['week_hint'])).fetchone()
+    covered = False
+    if asset.get('post_url') and asset['week_hint'] is not None:
+        mine = conn.execute('SELECT activity_type, tutorial_group FROM student_class_map WHERE teaching_period=%s AND course_code=%s',
+                            (period, asset['course_code'])).fetchall()
+        from_text = {(r['activity_type'], r['tutorial_group']) for r in conn.execute(
+            '''SELECT activity_type, tutorial_group FROM attendance_codes WHERE teaching_period=%s AND course_code=%s AND week=%s
+                 AND status='verified' AND source_kind='moodle_text' AND source_post_url=%s''',
+            (period, asset['course_code'], asset['week_hint'], asset['post_url'])).fetchall()}
+        covered = bool(mine) and all((m['activity_type'], m['tutorial_group']) in from_text for m in mine)
+    return {'same_image_read': bool(same), 'post_text_has_my_code': covered}
+
+
 ASSET_SELECT = '''SELECT a.*, p.post_url, p.title AS post_title FROM attendance_assets a LEFT JOIN attendance_posts p ON p.id=a.post_id'''
 
 
-def process_pending_assets(conn, vision, period, limit=25) -> dict:
+def process_pending_assets(conn, vision, period, limit=25, now: Optional[datetime] = None) -> dict:
     calendar = load_calendar(conn, period)
+    current = week_of_date(today_local(now), calendar)
+    current_week = current.week if current else None
     stats = {}
     rows = conn.execute(ASSET_SELECT + ''' WHERE a.teaching_period=%s AND a.extraction_status='pending' AND a.fetch_status='fetched'
                           AND a.source_kind IN ('moodle_text','moodle_image','docx_image')
                         ORDER BY a.week_hint DESC NULLS FIRST, a.id LIMIT %s''', (period, limit)).fetchall()
     for asset in rows:
+        reason = None if asset['source_kind'] == 'moodle_text' else \
+            vision_skip_reason(asset, current_week=current_week, **_skip_facts(conn, asset, period))
+        if reason:
+            with conn.transaction():
+                _record_run(conn, asset['id'], asset['attempts'], f'skipped:{reason}')
+                conn.execute("UPDATE attendance_assets SET extraction_status='superseded', extraction_error=%s WHERE id=%s",
+                             (f'skipped:{reason}', asset['id']))
+            stats[f'skipped:{reason}'] = stats.get(f'skipped:{reason}', 0) + 1
+            continue
         try:
             with _spooling_transaction(conn):
                 status = extract_asset(conn, asset, vision, calendar, period)
@@ -388,7 +437,7 @@ def emit_notifications(conn, period, now: Optional[datetime] = None) -> List[dic
 def run_once(conn, vision, period='S2 2026', fetcher=fetch_docx, limit=25, now: Optional[datetime] = None) -> dict:
     summary = {'at': datetime.now(timezone.utc).isoformat(), 'period': period}
     summary['documents'] = process_linked_documents(conn, period, fetcher)
-    summary['assets'] = process_pending_assets(conn, vision, period, limit)
+    summary['assets'] = process_pending_assets(conn, vision, period, limit, now)
     summary['missing_row_retries'] = retry_missing_expected_rows(conn, vision, period)
     with conn.transaction():
         summary['notifications'] = emit_notifications(conn, period, now)
