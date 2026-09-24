@@ -144,7 +144,7 @@ def render(cred, cfg):
 bypass-system = true
 skip-proxy = 127.0.0.1, localhost, *.local, 169.254.0.0/16, 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16
 ipv6 = true
-dns-server = https://1.1.1.1/dns-query, https://8.8.8.8/dns-query
+dns-server = system, 223.5.5.5, 119.29.29.29
 
 [Proxy]
 """
