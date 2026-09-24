@@ -14,7 +14,8 @@
 ## 运行状态（来源：`docs/SERVER_STATE.md`，2026-09-22/23 记录，本次未重新观测）
 
 - `assisthub-moodle`（docker）healthy，spool 开启，内存上限 1 GiB，2026-09-22 被 OOM 杀过一次。
-- `assisthub-attendance-extract.timer` active，release 为 `/opt/assisthub/attendance/releases/c3e2c6b249112274`，同时写本地 PostgreSQL。
+- `assisthub-attendance-extract.timer` active，2026-09-24 23:04 +08 起 release 为 `/opt/assisthub/attendance/releases/bcc1ad20425412e7`（读图闸门；回滚用 `f9e7f5c4934198a6`），同时写本地 PostgreSQL。
+- 课程链接的 Google Doc 自 2026-09-23 起每分钟都读取失败（http_401/403），与读图闸门无关，尚未处理。
 
 ## 与独立仓库的关系（本次核对）
 
