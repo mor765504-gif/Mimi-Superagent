@@ -1,0 +1,34 @@
+# 未落地规划
+
+这里只放**还没有落地**的东西：已经提出或批准、但代码还没写完、还没部署或还在等决定的规划。已经生效的内容写在 `docs/architecture/`、`docs/program/NEXT.md` 和各组件 README；被取代或已执行完的方案移到 `docs/history/`。施工中的快照和草稿留在对应板块的 worktree，不放这里。
+
+## 状态
+
+| 状态 | 含义 |
+|---|---|
+| 待决 | 需要润做选择，做完选择才能动手 |
+| 已批准未施工 | 方向已定，还没开始写代码 |
+| 已实现未部署 | 代码在 main 上，生产未启用或未在手机上验收 |
+| 部分落地 | 主体已上线，列出的剩余部分未做 |
+
+## 索引（2026-09-23）
+
+| 规划 | 状态 | 板块 | 详情 |
+|---|---|---|---|
+| 仓库遗留清理与待决事项 | 待决 | program | [pending-decisions.md](pending-decisions.md) |
+| Lark 状态卡正式发送与手机回执 | 已实现未部署 | secretary | NEXT §2；`adapters/lark_status/` |
+| 秘书状态对象补全（等待与任务/证据关联、事件与截止日期独立对象） | 部分落地 | core | NEXT §3、§6 |
+| SEMI_FIXED 移动提案作为显式流程 | 部分落地 | core | NEXT §4 |
+| 已发邮件未回复 → 等待事项；followup_draft 的 Gmail 草稿路径（仍不发送） | 已批准未施工 | google | NEXT §5 |
+| 跟进消息草稿（P2，需批准） | 已批准未施工 | core / secretary | NEXT §6 |
+| 旧 PostgreSQL / API / bridge 退役 | 待决（等消费方清零） | legacy | NEXT §7 |
+| usage_bridge 改为各生产方直接上报；DeepSeek 价格确认 | 已批准未施工 | ingest | NEXT §2b |
+| WhatsApp 接收/重连修复后重新启用 | 待决 | legacy | `docs/SERVER_STATE.md` |
+| 领域能力：科研证据、校务截止、医疗报告索引、账单导入、订阅续费、证件/出行提醒、工程履历 | 已批准未施工 | 视领域 | NEXT “Ready queue”；原始条款见 [`CAPABILITY_COVERAGE.md`](../architecture/CAPABILITY_COVERAGE.md) |
+| infra：VPS 部署源从独立仓库切到 `assisthub/infra/`；u2 / Hysteria2 设备验收 | 已批准未施工 | infra | `infra/docs/production-state.md` |
+
+## 维护方式
+
+- 新规划：一个主题一个文件放在本目录，或者篇幅小就只在上表加一行、指向 NEXT 的章节。
+- 落地后：结论写入现行文档，文件移到 `docs/history/`，删掉上表这一行。
+- 本表只记状态，不复制细节；细节以 NEXT 和代码为准。

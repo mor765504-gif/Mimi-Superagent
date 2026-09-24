@@ -10,8 +10,8 @@ u1 Mac：V2 订阅 + 持久客户端覆写 + 原有全局配置
   ├─ 学校既有规则 / 其他未匹配 → HK
   │    └─ 香港 VPS 的 HK 身份 → 香港出站 → 目标服务
   └─ AI 规则 → AI → AI-AUTO
-       └─ 香港 VPS 的 AI 身份 → 台湾上游 → AI 服务
-            旧 TW-AI 8444 仍可手动回退
+       └─ 香港 VPS 的 AI 身份 → 韩国上游 → AI 服务
+            旧 KR-AI 8444 仍可手动回退
 
 只有基础订阅、没有 u1 覆写的客户端：
   私网 DIRECT；AI 走 AI 组；订阅域名 / GFW 命中 HK；未匹配 DIRECT
@@ -24,9 +24,9 @@ u1 Mac：V2 订阅 + 持久客户端覆写 + 原有全局配置
 
 | 入口 | 协议与身份 | 用途 |
 |---|---|---|
-| 8445/TCP | VLESS + Vision + REALITY，HK/AI 独立认证身份 | HK 身份用原出口；AI 身份经 auth_user 路由到台湾上游 |
+| 8445/TCP | VLESS + Vision + REALITY，HK/AI 独立认证身份 | HK 身份用原出口；AI 身份经 auth_user 路由到韩国上游 |
 | 443/UDP | Hysteria2，HK/AI 独立认证身份 | 异构备用入口；外部路径失败仍待定位 |
-| 8444/TCP | 原 SS2022 TW-AI | 保留旧台湾路径，尚未关闭 |
+| 8444/TCP | 原 SS2022 KR-AI（原 TW-AI） | 同一韩国上游的旧入口，尚未关闭 |
 | 443/TCP、80/TCP | Caddy | AssistHub、订阅 HTTPS、证书签发路径 |
 
 u1/u2 的 IPv6 入口分别为 `2400:8d60:6::a1`、`2400:8d60:6::b2`，共享同一 VPS 与上游。独立地址不构成独立主机、前缀或供应商故障域，也没有“封一个必定只影响一人”的保证。
@@ -35,15 +35,15 @@ REALITY 的已配置握手目标为 `www.microsoft.com`。未认证 TLS 目标�
 
 ## 节点与分组
 
-V2 Mihomo 包含七个节点：HK-REALITY-V4、HK-REALITY-V6、HK-HY2；AI-REALITY-V4、AI-REALITY-V6、AI-HY2；旧 TW-AI。
+V2 Mihomo 包含七个节点：HK-REALITY-V4、HK-REALITY-V6、HK-HY2；AI-REALITY-V4、AI-REALITY-V6、AI-HY2；旧 KR-AI。
 
-HK 是 fallback，顺序为 REALITY IPv4 → IPv6 → HY2。AI 是 select，可选 AI-AUTO 或 TW-AI；AI-AUTO 是 fallback，顺序为 AI REALITY IPv4 → IPv6 → HY2。不能把节点数量等同于服务器数量，也不能把 fallback 描述为已经完成测速择优。
+HK 是 fallback，顺序为 REALITY IPv4 → IPv6 → HY2。AI 是 select，可选 AI-AUTO 或 KR-AI；AI-AUTO 是 fallback，顺序为 AI REALITY IPv4 → IPv6 → HY2。不能把节点数量等同于服务器数量，也不能把 fallback 描述为已经完成测速择优。
 
-Shadowrocket `.conf` 使用 select 组；`.conf-safe` 仅保留 HY2 和旧 TW-AI 相关选择。生成和结构校验通过不等于设备已经导入、启用或自动切换。
+Shadowrocket `.conf` 使用 select 组；`.conf-safe` 仅保留 HY2 和旧 KR-AI 相关选择。生成和结构校验通过不等于设备已经导入、启用或自动切换。
 
 ## 分流与 DNS 的边界
 
-`routing_policy.py` 统一生成基础订阅的 7,019 条内联规则，最后仍为 DIRECT。V2 身份迁移没有将通用订阅切换为“大陆直连、其余香港”。u1 的这一效果来自 [客户端覆写](../clients/README.md)。
+`routing_policy.py` 统一生成基础订阅的 7,022 条内联规则（2026-09-23 起含强制 HK 层，放在 GFW 快照和客户端大陆 provider 之前，用于被大陆列表误判的境外服务，目前只有 Lark 国际版），最后仍为 DIRECT。V2 身份迁移没有将通用订阅切换为“大陆直连、其余香港”。u1 的这一效果来自 [客户端覆写](../clients/README.md)。
 
 基础 Mihomo DNS 配置包括 fake-ip、DNS IPv6 关闭、经 HK 的 DoH，以及独立的节点域名 bootstrap DNS。u1 的原有全局 DNS/TUN 继续参与最终配置；本页不以生成器字段冒充实机全部配置。基础订阅无远程 GFW/GeoSite/GeoIP 启动依赖，u1 另有大陆 provider，运行依赖需要分别核对。
 

@@ -25,7 +25,7 @@ Unknown pricing remains `cost_status="unknown"` with no fake zero. Estimated pri
 
 ### Named tools
 
-`assisthub_core/tools/` hosts the Core tool registry. The implemented read slice includes source health, system overview, AI cost and attendance. Other registered names remain unavailable/not-implemented until real support exists.
+`assisthub_core/tools/` hosts the Core tool registry. At the 2026-09-23 freeze the MCP bridge exposes 31 named tools: reads (source health, system overview, AI cost, attendance, brief, tasks, waiting, schedule, actions, inbox, context) and commands for tasks, waiting items, events/planning, staged actions/approvals, source projection and the context registry. The per-tool list and schema history are in [../docs/areas/core.md](../docs/areas/core.md). Names without an implementation answer `unavailable` / `not_implemented`.
 
 `mcp_server.py` is a thin stdio bridge for Hermes. It forwards named calls to the Core socket; it is not a direct database client.
 

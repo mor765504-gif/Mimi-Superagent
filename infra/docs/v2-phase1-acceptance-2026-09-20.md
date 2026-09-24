@@ -14,8 +14,8 @@
 
 本报告与 C 代码一同提交；A/B 的固定基线如上，C 的最终完整 SHA 由协调者交付消息及 GitHub 提交记录给出。全量 121 项已在本提交代码版本实际通过；提交后复验结果与远端 SHA 由最终交付消息核对。
 
-- [完整实际 diff](https://github.com/mor765504-gif/runcaihub-infra/compare/561ccbf63e6b7e0350b477ac75d84fd10be60cdb...codex/v2-phase1-20260920)
-- [施工分支](https://github.com/mor765504-gif/runcaihub-infra/tree/codex/v2-phase1-20260920)
+- [完整实际 diff](https://github.com/mor765504-gif/assisthub/compare/8b02869939cf27f2293114cf8e8eb7383e2d70e7...5ab57b453ce5e6a828952acb5fd1366e0e8abd6e)（原仓库 `561ccbf...codex/v2-phase1-20260920`；原仓库 2026-09-24 删除，此为本仓库中对应的改写提交）
+- [施工分支最终版本](https://github.com/mor765504-gif/assisthub/tree/5ab57b453ce5e6a828952acb5fd1366e0e8abd6e)（原 `codex/v2-phase1-20260920` 分支 HEAD `3cad58f`）
 
 实现、测试与运维文档 diff（不含本验收报告）：
 
