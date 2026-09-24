@@ -218,14 +218,42 @@ class LarkNotifier:
                 env[k.strip()] = v.strip()
         return env
 
-    def _users(self):
+    def _targets(self):
+        """(receive_id_type, id) pairs. The private chat id (oc_) works without
+        extra scopes; it appears in the profile's session store after the first
+        exchange and is cached. Hermes pairs users by tenant user_id, which the
+        send API only accepts with a contact scope, so that is not used."""
+        cache = DATA / 'chat_id'
+        try:
+            cached = cache.read_text().strip()
+            if cached.startswith('oc_'):
+                return [('chat_id', cached)]
+        except OSError:
+            pass
         ids = set()
-        for f in (self.profile / 'pairing').glob('*.json') if (self.profile / 'pairing').is_dir() else []:
+        try:
+            import sqlite3
+            con = sqlite3.connect('file:%s?mode=ro' % (self.profile / 'state.db'), uri=True, timeout=5)
+            for (name,) in con.execute("select name from sqlite_master where type='table'"):
+                try:
+                    for row in con.execute('select * from "%s" limit 500' % name):
+                        for v in row:
+                            if isinstance(v, str):
+                                ids |= set(re.findall(r'oc_[0-9a-f]{20,}', v))
+                except sqlite3.Error:
+                    continue
+            con.close()
+        except Exception:  # noqa: BLE001
+            pass
+        if len(ids) == 1:
+            chat = ids.pop()
             try:
-                ids |= set(re.findall(r'"(ou_[0-9a-f]{20,})"', f.read_text()))
+                DATA.mkdir(mode=0o700, parents=True, exist_ok=True)
+                cache.write_text(chat)
             except OSError:
                 pass
-        return sorted(ids)
+            return [('chat_id', chat)]
+        return []
 
     def _post(self, url, body, token=None):
         headers = {'Content-Type': 'application/json; charset=utf-8'}
@@ -237,16 +265,16 @@ class LarkNotifier:
 
     def send(self, text):
         try:
-            env, users = self._env(), self._users()
-            if not users or not env.get('FEISHU_APP_ID'):
+            env, targets = self._env(), self._targets()
+            if not targets or not env.get('FEISHU_APP_ID'):
                 return False
             base = 'https://open.larksuite.com/open-apis'
             tok = self._post(base + '/auth/v3/tenant_access_token/internal',
                              {'app_id': env['FEISHU_APP_ID'], 'app_secret': env['FEISHU_APP_SECRET']})['tenant_access_token']
             ok = False
-            for user in users:
-                r = self._post(base + '/im/v1/messages?receive_id_type=open_id',
-                               {'receive_id': user, 'msg_type': 'text', 'content': json.dumps({'text': text}, ensure_ascii=False)}, tok)
+            for kind, rid in targets:
+                r = self._post(base + '/im/v1/messages?receive_id_type=' + kind,
+                               {'receive_id': rid, 'msg_type': 'text', 'content': json.dumps({'text': text}, ensure_ascii=False)}, tok)
                 ok = ok or r.get('code') == 0
             return ok
         except Exception:  # noqa: BLE001 - a failed notification must never crash the daemon
