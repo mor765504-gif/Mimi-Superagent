@@ -58,6 +58,6 @@ Lark 国际版因 ICP 备案被 geosite:cn 收录，u1 命中 `cn_domain` 直连
 
 ## 尚未完成
 
-u2 实际设备及 Shadowrocket 的刷新/启用/业务验收；HY2 外部失败定位；9090 与新版巡检统计部署；旧 8444 退役；WireGuard 残留及其他系统清理。VPS checkout `/opt/runcaihub-infra` 已在 2026-09-23 快进到 `3a893bf`，与已安装模块一致。均不因本次 GitHub 整理而变为已完成。
+u2 实际设备及 Shadowrocket 的刷新/启用/业务验收；HY2 外部失败定位；9090 与新版巡检统计部署；旧 8444 退役；WireGuard 残留及其他系统清理。VPS checkout `/opt/runcaihub-infra` 已于 2026-09-24 删除：旧仓库归档后它不再更新，也没有服务依赖它；压缩备份在 `/root/runcaihub-backups/opt-runcaihub-infra-20260924-164003.tar.gz`。部署以本仓库 `infra/` 为源，已安装模块在 `/usr/local/lib/runcaihub`。均不因本次 GitHub 整理而变为已完成。
 
 当前 Mac 的学校与大陆覆写未完整导出为可复现仓库资产；仓库内 HK-default 脚本只是其中一环。以后有明确授权再读取私有覆写、脱敏核对与收敛，不能以测试 fixture 代替真实配置。
