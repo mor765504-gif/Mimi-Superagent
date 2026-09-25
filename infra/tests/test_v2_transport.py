@@ -21,7 +21,7 @@ def role_cred():
     for index, user in enumerate(cred['users']):
         user['roles'] = {'ai': {'uuid': f'DUMMY_AI_UUID_{index}',
                                 'hy2_password': f'DUMMY_AI_PASSWORD_{index}'}}
-    cred['transport'] = {'ai_outbound': 'synthetic-taiwan'}
+    cred['transport'] = {'ai_outbound': 'synthetic-korea'}
     return cred
 
 
@@ -30,12 +30,12 @@ def role_config():
     cred = dummy_cred()
     config = buildconfig.update_config(dummy_config(), cred)
     config['inbounds'][0]['users'][0]['dummy_extension'] = 'preserve'
-    config['outbounds'][1] = {'tag': 'synthetic-taiwan', 'type': 'http',
+    config['outbounds'][1] = {'tag': 'synthetic-korea', 'type': 'http',
                                'server': 'upstream.example.invalid', 'server_port': 3128,
                                'username': 'DUMMY_UPSTREAM', 'password': 'DUMMY_UPSTREAM_PASSWORD'}
     config['route']['rules'] = [
         {'ip_is_private': True, 'action': 'reject'},
-        {'inbound': ['tw-test-in'], 'outbound': 'synthetic-taiwan'},
+        {'inbound': ['kr-test-in'], 'outbound': 'synthetic-korea'},
         {'inbound': ['reality-in', 'hy2-in'], 'outbound': 'direct'}]
     return config
 
@@ -243,7 +243,7 @@ class TransportTests(unittest.TestCase):
         self.assertEqual(rules[0], config['route']['rules'][0])
         base = {'inbound': ['reality-in', 'hy2-in'], 'auth_user': ['dummy1-ai', 'dummy2-ai']}
         self.assertEqual(rules[1:4], [dict(base, network='udp', action='reject'),
-                                      dict(base, network='tcp', action='route', outbound='synthetic-taiwan'),
+                                      dict(base, network='tcp', action='route', outbound='synthetic-korea'),
                                       dict(base, action='reject')])
         self.assertEqual(rules[4:], config['route']['rules'][1:])
         self.assertEqual(buildconfig.update_config(result, cred), result)
