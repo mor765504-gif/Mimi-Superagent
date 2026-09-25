@@ -28,6 +28,9 @@
 - 橘鸦AI早报 RSS 每天发一张卡到独立 Bot，在 09:50–13:50 之间每逢 :20、:50 检查一次。
 - 独立 Hermes profile，只有 `mcp-ai-daily clarify`，不接 Core。代码从 `/opt/assisthub-ai-daily/releases/<commit>` 运行。
 
+**Google OAuth 公开页（2026-09-25，已部署）**
+- `deploy/caddy/mimi-oauth.caddy` + `deploy/caddy/mimi-oauth/`：`https://23-27-96-243.sslip.io/mimi/` 首页和 `/mimi/privacy.html` 隐私政策，供私人 Gmail 的 OAuth 应用（GCP `mimi-gmail-509702`）发布为正式版。服务器 `/srv/mimi-oauth/`，Caddyfile 备份 `Caddyfile.before-mimi-oauth-20260925`。邮件接入本身记录在 google 板块。
+
 ## 运行状态（来源：`docs/SERVER_STATE.md`，2026-09-23 记录，本次未重新观测）
 
 以下均为 active/running：`hermes-gateway-7944f2ae`、`assisthub-lark-status.timer`、`assisthub-lark-brief.timer`、`assisthub-share-intake`、`assisthub-ai-daily.timer`，以及 `link-intake`、`ai-daily` 两个 profile。
