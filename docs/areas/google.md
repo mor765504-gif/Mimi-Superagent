@@ -23,11 +23,12 @@
 
 **2026-09-25 私人 Gmail 接入 Lark 秘秘（已部署）**
 - 账号：Hermes 技能令牌 `~/.hermes/google_token.json` 换成私人 Gmail mor765504@gmail.com。OAuth 客户端在该账号自己的 GCP 项目 `mimi-gmail-509702`（外部、正式版、未送审，桌面应用客户端），授权 8 项：gmail.readonly/send/modify、calendar、drive、contacts.readonly、spreadsheets、documents。`setup.py --check-live` 通过。
-- Monash 令牌保留为 `google_token.json.monash-inactive` 和 `.bak-monash-20260925`，旧客户端 `google_client_secret.json.bak-monash-20260925`。后台 `google_sources`/`gcal_projection` 用 `/etc/assisthub-core` 下的另一份凭据，不受影响。
+- Monash 令牌原件保留为 `google_token.json.monash-inactive` 和 `.bak-monash-20260925`，现由第二个 MCP 使用（见下），旧客户端 `google_client_secret.json.bak-monash-20260925`。后台 `google_sources`/`gcal_projection` 用 `/etc/assisthub-core` 下的另一份凭据，不受影响。
 - MCP：`/opt/assisthub-google-mcp/releases/<commit>` + `current`，Hermes `mcp_servers.google-workspace`（venv python，`GWS_SKILL_DIR`、`HERMES_HOME`），`platform_toolsets.feishu` 加 `mcp-google-workspace`。配置备份 `config.yaml.bak-google-mcp-20260925`。网关 10:30 重启，四个 profile 均重新连接，注册 16 个工具。
 - 正式版需要首页和隐私政策：Caddy 新增 `handle_path /mimi/*` → `/srv/mimi-oauth`（`https://23-27-96-243.sslip.io/mimi/`、`/mimi/privacy.html`），授权域名 `sslip.io`。备份 `Caddyfile.before-mimi-oauth-20260925`。仓库里的 `deploy/caddy/` 属 secretary 板块，尚未同步这条路由。
 - 授权坑：技能的回调固定为 `http://localhost:1`，Chrome 把 1 号端口列为不安全端口，跳转页打不开，手动复制网址又容易出错。可行的做法是用技能自己的 `get_auth_url()` 并临时把 `REDIRECT_URI` 设为 `http://localhost:8765`（pending 文件会记下这个地址，`--auth-code` 按它换取），本机在 8765 上接住回调，把整段网址通过 ssh stdin 交给 `setup.py --auth-code`。
-- 未验收：在 Lark 里实际让秘秘操作邮件。
+- **两个邮箱并存（同日追加）**：一个进程对应一个账号，由 `HERMES_HOME` 决定。第二个 MCP `google-workspace-monash` 指向 `/home/hermes/.hermes-monash-gws/`（Monash 令牌 + Monash 内部客户端，0600），`GWS_ACCOUNT` 把邮箱名写进每个工具说明；Lark 工具集含 `mcp-google-workspace` 和 `mcp-google-workspace-monash`。配置备份 `config.yaml.bak-monash-mcp-20260925`。
+- **Lark 实测（2026-09-25 10:37–10:41）**：秘秘分别调用两个账号，回答私人 Gmail 14 封未读、Monash 1 封，并列出最近未读；按要求只把一封标成已读；批量标已读只预览（12 封），没有执行。服务器独立核对：私人 13 封、Monash 1 封，与她的回答一致。
 
 ## 工作记录
 
