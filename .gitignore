@@ -21,3 +21,6 @@ auth/
 *credentials*.json
 *token*.json
 !**/tests/**/fixtures/**
+
+# Persona build artifacts and eval runs (local only)
+.build/

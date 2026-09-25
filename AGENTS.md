@@ -50,3 +50,8 @@ Do not refresh whole-repository or historical-package checksum lists after ordin
 - Production claims require fresh observation or an explicit dated source.
 - Keep old PostgreSQL/API/ops compatibility paths until their remaining consumers and rollback needs are gone.
 - For `infra/`, also follow `infra/AGENTS.md`; its network-specific restrictions remain stricter.
+
+## Persona (秘秘) work
+
+人物卡、世界书和秘秘交互调优任务，先读 `.claude/skills/persona-coach/SKILL.md`。
+唯一人物编辑源为 `deploy/hermes/persona/card.json`；修改人物不等于授权部署，不改变 Core/SRE 的工具权限。

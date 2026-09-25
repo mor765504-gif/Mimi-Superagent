@@ -59,7 +59,7 @@ Logical modules are not automatically separate services. Reuse working Node and 
 
 ## Hermes persona and context
 
-`deploy/hermes/SOUL.md` defines the secretary identity and interaction style. It must stay small enough to be stable and auditable.
+`deploy/hermes/SOUL.md` is the small static identity (generated from the single persona source `deploy/hermes/persona/card.json`, a Character Card V3). The rest of the persona — temperament, style, window facets and conditional examples — is assembled per request by the `mimi_tavern` Hermes context engine (`deploy/hermes/plugins/mimi_tavern/`); see `docs/plans/2026-09-25-persona-runtime.md`. The engine only adds request-only context: it owns no tools, approvals or business state, and Core responsibilities are unchanged.
 
 Persona/context rules:
 - Stable identity/style belong in the persona layer.

@@ -1,11 +1,11 @@
 #!/bin/sh
-# Compose and install the 「转链接」 Hermes profile persona (link-intake). Run as root.
-#   sh deploy.sh <path to deploy/hermes/SOUL.md>
-# SOUL = 秘秘's persona file unchanged + ROLE.md (link-intake role layer), like sre/persona/deploy_maint.sh.
+# Install the 「转链接」 Hermes profile persona (link-intake). Run as root.
+#   python3 deploy/hermes/persona/build.py build --output <dir>
+#   sh deploy.sh <dir>
+# SOUL = generated shared SOUL + ROLE.md (this window's workflow), installed together with the
+# mimi_tavern bundle by the single persona entry point. Tools, MCP and cron are not touched.
 set -eu
 HERE=$(cd "$(dirname "$0")" && pwd)
-P=/home/hermes/.hermes/profiles/link-intake
-[ -d "$P" ] || { echo "profile link-intake missing"; exit 1; }
-cat "$1" "$HERE/ROLE.md" > "$P/SOUL.md.new"
-install -o hermes -g hermes -m 0640 "$P/SOUL.md.new" "$P/SOUL.md" && rm -f "$P/SOUL.md.new"
-echo "SOUL: $(wc -c < "$P/SOUL.md") bytes"
+[ $# -ge 1 ] && [ -d "$1/link-intake" ] || { echo "usage: sh deploy.sh <build.py output dir>" >&2; exit 2; }
+exec sh "$HERE/../persona/deploy_persona.sh" --artifact "$1" --profiles link-intake \
+  --backup-dir "${PERSONA_BACKUP_DIR:-/root/persona-backups/link-intake-$(date +%Y%m%d-%H%M%S)}" --activate
