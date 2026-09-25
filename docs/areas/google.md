@@ -11,6 +11,7 @@
 | 授权 | 一次授权覆盖 Calendar、Gmail、Drive（#40），走内部 OAuth 客户端，服务器上有独立授权脚本 |
 | 读取器 `google_sources` | 每 15 分钟只读抓取：Gmail 近期来信、等待回复的线程，以及 Drive 上别人改过的文件，写入 Core source events。结果供 `get_inbox` 和早报的 📧/📁 两节使用 |
 | 大学邮件 → 日程 `uni_mail/watch/llm` | 准实时读邮件，由 DeepSeek 抽取成 `email_extract`，再由 tick 里的 `sync_email_items` 写入日程（#46）。**常驻服务已撤回**，改为按需读取；已抽取的数据保留 |
+| Lark 里操作 Google `google_workspace_mcp` | 薄 MCP：直接调用 Hermes google-workspace 技能自己的函数（授权、输出沿用技能），让没有 terminal 的 Lark 窗口也能用。Gmail 搜索/读/附件/标签/单封改标签/发信/回复，`gmail_bulk_modify` 按查询批量改（先预览再 apply；改标签每次 ≤5000，移到垃圾桶 ≤500），日历读写，Drive/Docs/Sheets/联系人只读。不开放 drive upload/download/share/delete（会碰服务器文件或扩大分享）。账号跟随 `HERMES_HOME/google_token.json` |
 | Hermes 按需全文 | 用 Hermes 自带的 google-workspace 技能（#47、#48），并打了本地补丁：处理嵌套 MIME 正文、列出附件、PDF 附件经 `pdftotext` 读取。可读 Gmail、Calendar、Drive、Docs、Sheets、Contacts |
 
 ## 运行状态（来源：`docs/SERVER_STATE.md`，2026-09-23 记录，本次未重新观测）
