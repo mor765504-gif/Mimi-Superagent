@@ -15,6 +15,7 @@
 
 | 规划 | 状态 | 板块 | 详情 |
 |---|---|---|---|
+| 秘秘酒馆式角色运行架构（mimi_tavern ContextEngine + CCv3 卡）与三窗口迁移 | 已实现未部署 | secretary | [2026-09-25-persona-runtime.md](2026-09-25-persona-runtime.md) |
 | 仓库遗留清理与待决事项 | 待决 | program | [pending-decisions.md](pending-decisions.md) |
 | Lark 状态卡正式发送与手机回执 | 已实现未部署 | secretary | NEXT §2；`adapters/lark_status/` |
 | 秘书状态对象补全（等待与任务/证据关联、事件与截止日期独立对象） | 部分落地 | core | NEXT §3、§6 |

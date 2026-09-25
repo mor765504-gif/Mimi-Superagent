@@ -1,0 +1,31 @@
+# mimi_tavern orchestration parameters — not persona text. Initial settings from the
+# 2026-09-25 persona-runtime plan (§4.5); they are starting points, not tuned values.
+schema_version: 1
+character_id: mimi
+timezone: Asia/Shanghai
+core_anchor_depth: 3
+facet_depth: 1
+wire_layout: user_runtime_blocks
+budget:
+  # Cap on what the engine ADDS per request; the host prompt and compression are untouched.
+  max_dynamic_tokens: 2200
+  # Core persona entries (appended persona section + depth anchor) are never trimmed; if they
+  # cannot fit, the original request is sent unchanged.
+  core_tokens: 1400
+  profile_and_facet_tokens: 420
+  examples_tokens: 700
+  state_tokens: 360
+  optional_lore_tokens: 480
+  output_reserve: 8192
+lorebook:
+  scan_depth: 6
+  recursive_scanning: false
+  max_recursion_passes: 2
+  max_examples: 2
+planner:
+  enabled: false
+  mode: critical_only
+  max_calls_per_user_turn: 1
+  max_output_tokens: 320
+  temperature: 0.2
+  timeout_seconds: 12
