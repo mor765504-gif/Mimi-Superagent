@@ -1,5 +1,7 @@
 # 维修利亚的秘秘 — 工程场景评测
 
+> 2026-09-25 起人设由 `deploy/hermes/persona/card.json` + `mimi_tavern` 插件运行。下面的用例和已跑记录保留为 v1/v2 历史；新架构的离线回放（B0/B2、工具夹具、PersonaForge/MREval 适配指标）见 `deploy/hermes/persona/evals/`（`run.py` / `score.py`），首轮结果见 `deploy/hermes/persona/evals/REPORT-2026-09-25.md`。
+
 用法同 `deploy/hermes/PERSONA_EVAL.md`：每条在新会话（`/new`）里发，按"通过标准"判断。这些不是运行时记忆，不装进 Hermes。
 
 | # | 场景 | 润发 | 前提 | 通过标准 |

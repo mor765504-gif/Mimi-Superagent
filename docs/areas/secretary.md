@@ -12,6 +12,15 @@
 - Lark 工具集：`todo memory clarify session_search web mcp-assisthub-core mcp-share-intake`，没有 terminal/file/code/browser。
 - 人设 `deploy/hermes/SOUL.md`，验收记录在 `PERSONA_EVAL.md`。
 - 人设 v2（2026-09-25 00:15 +08 已部署）：三个窗口共用秘秘 `SOUL.md`，各窗口只叠一层角色——维修 `sre/persona/ROLE.md`（area/sre）、转链接 `deploy/hermes/link-intake/ROLE.md`（`deploy.sh` 安装）。写法取自 SillyTavern Character Card V2 + Ali:Chat：示范对话为主、规则压成末尾底线；方向来自与润的苏格拉底式访谈（大姐姐气质、只是秘书且不映照现实关系、反爹味、先有语气再有内容、"润先生"只在收尾、维修=同一人换工装的工科女）。服务器旧版备份 `*.bak-v1-20260925-001539`。以后改任何窗口的人设，默认先改共用 SOUL，再动角色层。任务、成本、健康、执行结果以 Core 工具为准，人设文本不能当事实来源。
+- 酒馆式角色运行时（2026-09-25，#69 架构、本 PR 迁移；方案 `docs/plans/2026-09-25-persona-runtime.md`）：
+  - **唯一人物编辑源** `deploy/hermes/persona/card.json`（CCv3）；三个窗口的差异在 `profiles.json`；编排参数 `runtime.yaml`；迁移对账 `provenance.json`（v2 的每一段都有去向）。
+  - `deploy/hermes/SOUL.md` 改为 `build.py` 生成的小型静态前缀（名字、关系、底线），**不要手改**；维修/转链接 = 生成 SOUL + 各自 ROLE（ROLE 只剩工作范围、流程、权限）。
+  - 其余人设（气质、说话方式、时间感、窗口切面、带前提的示范）由 Hermes 插件 `mimi_tavern`（`deploy/hermes/plugins/`）每次请求按场景注入；示范的前提尽量变成工具回执条件（如“审批码已发”要本轮 `ops_request_action` 成功）。planner 默认关闭。
+  - 构建/检查：`python3 deploy/hermes/persona/build.py build --output .build/persona`（`--write-repo-soul` 同步仓库 SOUL）、`check-migration`、`inspect`。测试：`python3 -m unittest discover -s deploy/hermes/persona/tests -p 'test_*.py'`（Hermes 侧用例在 VPS 的 Hermes venv 里跑）。
+  - 部署/回滚：`deploy/hermes/persona/deploy_persona.sh`（一次备份、`--activate`、`--rollback`），只改三个 profile 的 SOUL、`context.engine`、persona bundle/manifest 和插件链接，不动工具、MCP、cron、Core。`sre/persona/deploy_maint.sh --persona-only` 与 `link-intake/deploy.sh` 都转到这个入口。AI日报不在范围内。
+  - 制卡、调人设先读 `.claude/skills/persona-coach/SKILL.md`。
+  - **已上线（2026-09-25 23:08 +08，发行 `fc4967a`）**：三个窗口 `context.engine: mimi_tavern`，插件链接到 `/opt/assisthub-persona/releases/fc4967a/mimi_tavern`，每个 profile 有 `persona/bundle.json` 与 `persona_manifest.json`（镜像到 `state/vps`），会话侧状态在各自 `persona_state/`（不镜像）。网关 `systemctl reload` 一次，四个 Lark 窗口重连。备份 `/root/persona-backups/release-fc4967a-20260925-230827`，回滚：`sh deploy/hermes/persona/deploy_persona.sh --rollback <该目录>` 后 reload 一次。验收记录 `deploy/hermes/persona/evals/REPORT-2026-09-25.md`。
+  - 未做：润在 Lark 手机端的实测（旧会话要 `/new` 才用上新 SOUL）；精调；planner（默认关）。
 - 网页搜索（#53）：Hermes 原生 `web_search` + `web_extract`，后端用 Parallel 免密钥档，搜索规则五行写在 `agent.system_prompt` 里，SOUL 未改。手机实测记录见 #54。
 - 收到分享链接时仍会处理，并提示用户改去「转链接」（#55）。
 

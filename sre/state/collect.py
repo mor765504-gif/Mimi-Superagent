@@ -163,6 +163,10 @@ def collect_state(salt):
         soul = read(os.path.join(home, 'SOUL.md'))
         if soul is not None:  # persona text, so GitHub shows what each window actually runs
             s['apps/hermes/%s/SOUL.md' % name] = soul
+        # Installed persona version only (mimi_tavern); per-session persona_state is never mirrored.
+        manifest = read(os.path.join(home, 'persona_manifest.json'))
+        if manifest is not None:
+            s['apps/hermes/%s/persona_manifest.json' % name] = manifest
         env = read(os.path.join(home, '.env'))
         if env is not None:
             s['apps/hermes/%s/env-names.txt' % name] = redact.env_names(env)
