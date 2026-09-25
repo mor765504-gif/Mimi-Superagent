@@ -196,7 +196,8 @@ def apply_budget(cands: List[Candidate], state_lines: List[StateLine], limits: T
 def compile_request(request_messages: List[Message], candidates: List[Candidate],
                     state_lines: List[StateLine], limits: TokenLimits, *,
                     core_anchor_depth: int = 3, facet_depth: int = 1,
-                    examples_header: str = "", est: Callable[[str], int] = estimate_tokens,
+                    examples_header: str = "", window_examples_header: str = "",
+                    est: Callable[[str], int] = estimate_tokens,
                     request_tokens: Optional[int] = None) -> Optional[CompiledRequest]:
     """Build the request-only copy. Returns None when nothing can be added safely."""
     if not request_messages:
@@ -225,8 +226,15 @@ def compile_request(request_messages: List[Message], candidates: List[Candidate]
     # indices stay valid. Ties keep slot order: anchor, facet, state.
     inserts: List[Tuple[int, int, Message]] = []
     if by_slot.get("examples"):
-        parts = ([examples_header] if examples_header else []) + [c.content for c in by_slot["examples"]]
-        inserts.append((prefix, 0, _block("examples", ["\n\n---\n\n".join(parts)])))
+        # Card-level examples under the card header, then window examples under the window's own.
+        shared = [c.content for c in by_slot["examples"] if c.kind == "example"]
+        window = [c.content for c in by_slot["examples"] if c.kind != "example"]
+        sections = []
+        if shared:
+            sections.append("\n\n---\n\n".join(([examples_header] if examples_header else []) + shared))
+        if window:
+            sections.append("\n\n---\n\n".join(([window_examples_header] if window_examples_header else []) + window))
+        inserts.append((prefix, 0, _block("examples", sections)))
     anchor = by_slot.get("core_anchor", [])
     if anchor:
         inserts.append((depth_index(msgs, core_anchor_depth, prefix), 1,

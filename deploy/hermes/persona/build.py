@@ -46,6 +46,8 @@ def _scalar(v: str) -> Any:
         return int(v)
     if re.fullmatch(r"-?\d+\.\d*", v):
         return float(v)
+    if v.startswith("[") and v.endswith("]"):
+        return [_scalar(x) for x in v[1:-1].split(",") if x.strip()]
     if len(v) >= 2 and v[0] == v[-1] and v[0] in "\"'":
         return v[1:-1]
     return v
@@ -244,7 +246,7 @@ def _git_show(ref: str, path: str) -> str:
                           capture_output=True, text=True).stdout
 
 
-def _target_text(target: Dict[str, Any], card: Dict[str, Any]) -> str:
+def _target_text(target: Dict[str, Any], card: Dict[str, Any], profiles: Dict[str, Any]) -> str:
     kind = target["in"]
     d = card["data"]
     if kind == "card_field":
@@ -262,6 +264,8 @@ def _target_text(target: Dict[str, Any], card: Dict[str, Any]) -> str:
         raise KeyError(f"no example {target['id']}")
     if kind == "card_extension":
         return str(d["extensions"]["assisthub"].get(target["key"], ""))
+    if kind == "profile_field":
+        return str(profiles["profiles"][target["profile"]].get(target["field"], ""))
     if kind == "file":
         return (REPO / target["path"]).read_text(encoding="utf-8")
     raise ValueError(f"unknown target kind {kind}")
@@ -283,13 +287,13 @@ def check_migration(source_ref: str, mapping_path: Path, src: Path, out: Path) -
         blob = "\n".join(original)
         if _norm(text) not in _norm(blob):
             problems.append(f"{item['id']}: source_text not found in {f}@{source_ref[:8]}")
-        targets = "\n".join(_target_text(t, card) for t in item.get("targets", []))
+        targets = "\n".join(_target_text(t, card, profiles) for t in item.get("targets", []))
         if disposition != "structural":
             missing = [ln for ln in text.splitlines() if ln.strip() and _norm(ln) not in _norm(targets)]
             if missing:
                 problems.append(f"{item['id']}: {len(missing)} line(s) not found in targets, e.g. {missing[0][:40]!r}")
         rows.append(f"| {item['id']} | `{f}` | {disposition} | "
-                    f"{', '.join(t.get('field') or t.get('id') or t.get('path') or t.get('key') for t in item.get('targets', [])) or '—'} | "
+                    f"{', '.join((t.get('profile', '') + ':' if t.get('profile') else '') + (t.get('field') or t.get('id') or t.get('path') or t.get('key')) for t in item.get('targets', [])) or '—'} | "
                     f"{item.get('note', '')} |")
     # Coverage: every non-empty source line belongs to some segment.
     for f, lines in covered.items():

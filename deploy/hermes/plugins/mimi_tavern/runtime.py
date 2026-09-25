@@ -18,7 +18,7 @@ from typing import Any, Callable, Dict, List, Optional
 from .card import CharacterCard, parse_card
 from .compiler import (CompiledRequest, StateLine, TokenLimits, compile_request, estimate_tokens,
                        natural_texts)
-from .lorebook import Selection, TurnFrame, select_entries
+from .lorebook import Candidate, Selection, TurnFrame, select_entries
 from .planner import Planner, should_plan
 from .state import (SessionPersonaState, TurnObservation, load_state, reduce_completed_turn,
                     save_state, state_path)
@@ -78,7 +78,8 @@ def _tool_status(content: Any) -> str:
         obj = json.loads(text)
     except (TypeError, ValueError):
         obj = None
-    is_error = (isinstance(obj, dict) and bool(obj.get("error"))) or low.startswith("error")
+    is_error = (isinstance(obj, dict) and (bool(obj.get("error")) or obj.get("ok") is False
+                                           or obj.get("success") is False)) or low.startswith("error")
     if not is_error:
         return "success"
     if any(k in low for k in ("auth", "授权", "401", "403", "invalid_grant", "unauthorized")):
@@ -86,41 +87,55 @@ def _tool_status(content: Any) -> str:
     return "error"
 
 
+def _call_names(tc: Dict[str, Any]) -> List[str]:
+    """Tool names in one tool call; Hermes' lazy ``tool_call`` wrapper batches inner calls."""
+    fn = tc.get("function") or {}
+    name = fn.get("name", "")
+    if name != "tool_call":
+        return [name]
+    try:
+        args = json.loads(fn.get("arguments") or "{}")
+        inner = [c.get("name", "") for c in args.get("calls") or [] if isinstance(c, dict)]
+        return inner or [name]
+    except (TypeError, ValueError, AttributeError):
+        return [name]
+
+
 def tool_evidence(messages: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
-    """Tool results after the last real user message: [{name, status, cards_delivered?}]."""
-    last_user = max((i for i, m in enumerate(messages) if m.get("role") == "user"
-                     and "<mimi_runtime_context" not in str(m.get("content"))), default=-1)
-    names: Dict[str, str] = {}
+    """Tool results after the last user message: [{name, status, cards_delivered?}]."""
+    last_user = max((i for i, m in enumerate(messages) if m.get("role") == "user"), default=-1)
+    names: Dict[str, List[str]] = {}
     out = []
     for m in messages[last_user + 1:]:
         for tc in m.get("tool_calls") or []:
-            names[tc.get("id")] = (tc.get("function") or {}).get("name", "")
+            names[tc.get("id")] = _call_names(tc)
         if m.get("role") == "tool":
-            rec = {"name": names.get(m.get("tool_call_id"), m.get("name", "")),
-                   "status": _tool_status(m.get("content"))}
+            status = _tool_status(m.get("content"))
+            delivered = None
             try:
                 obj = json.loads(m.get("content") or "")
                 if isinstance(obj, dict) and "cards_delivered" in obj:
-                    rec["cards_delivered"] = bool(obj["cards_delivered"])
+                    delivered = bool(obj["cards_delivered"])
             except (TypeError, ValueError):
                 pass
-            out.append(rec)
+            for name in names.get(m.get("tool_call_id"), [m.get("name", "")]):
+                rec = {"name": name, "status": status}
+                if delivered is not None:
+                    rec["cards_delivered"] = delivered
+                out.append(rec)
     return out
 
 
-def facts_from(evidence: List[Dict[str, Any]], period: str) -> Dict[str, Any]:
+def facts_from(evidence: List[Dict[str, Any]], period: str,
+               evidence_fields: Dict[str, List[str]]) -> Dict[str, Any]:
+    """Map tool receipts to condition fields via runtime.yaml ``evidence_fields``
+    (field → tool-name fragments, matched on the name after any ``mcp__server__`` prefix)."""
     facts: Dict[str, Any] = {"local_period": period}
     for rec in evidence:
-        name = rec["name"].lower()
-        field_name = None
-        if "calendar" in name:
-            field_name = "calendar_read_status"
-        elif "gmail" in name or "mail" in name:
-            field_name = "email_read_status"
-        elif name.startswith("ops_") or "ops_" in name:
-            field_name = "ops_read_status"
-        if field_name:
-            facts[field_name] = rec["status"]  # latest result wins
+        short = rec["name"].split("__")[-1].lower()
+        for field_name, fragments in evidence_fields.items():
+            if any(f.lower() in short for f in fragments):
+                facts[field_name] = rec["status"]  # latest result wins
         if "cards_delivered" in rec:
             facts["cards_delivered"] = rec["cards_delivered"]
     return facts
@@ -187,7 +202,7 @@ class PersonaSession:
         now = self.clock()
         period = local_period(now)
         evidence = tool_evidence(request_messages)
-        facts = facts_from(evidence, period)
+        facts = facts_from(evidence, period, rt.get("evidence_fields") or {})
         texts = natural_texts(request_messages)
         frame = TurnFrame(profile_id=self.bundle.profile_id, mode_id=self.bundle.mode_id,
                           turn_number=ws.turn_number, scan_texts=texts, facts=facts)
@@ -197,6 +212,13 @@ class PersonaSession:
             recursive=bool(lore.get("recursive_scanning", False)),
             max_recursion_passes=int(lore.get("max_recursion_passes", 2)),
             max_examples=int(lore.get("max_examples", 2)))
+        # Card fields that the static SOUL does not carry (e.g. personality, scenario) are core.
+        for i, (fname, slot) in enumerate((rt.get("card_field_slots") or {}).items()):
+            text = str(self.bundle.card.data.get(fname) or "").strip()
+            if text:
+                sel.candidates.append(Candidate(id=f"card.{fname}", kind="field", slot=slot, content=text,
+                                                priority=1000, insertion_order=i, reason="card field",
+                                                optional=False))
         if self.planner and not ws.planner_done:
             facets = [c.id for c in sel.candidates if c.slot == "scene_facet"]
             if should_plan(texts[-1] if texts else "", facets, conflicting=False):
@@ -216,11 +238,12 @@ class PersonaSession:
                            f"{_PERIOD_ZH.get(period, period)}）。", required=True)]
         if evidence:
             lines.append(StateLine("本轮已返回的工具结果：" + "、".join(
-                f"{e['name']}（{e['status']}）" for e in evidence) + "。"))
+                f"{e['name'].split('__')[-1]}（{e['status']}）" for e in evidence) + "。"))
         compiled = compile_request(
             request_messages, sel.candidates, lines, self.limits(budget_tokens),
             core_anchor_depth=int(rt.get("core_anchor_depth", 3)), facet_depth=int(rt.get("facet_depth", 1)),
-            examples_header=self.bundle.examples_header, est=self.est)
+            examples_header=self.bundle.examples_header,
+            window_examples_header=self.bundle.overlay.get("examples_header", ""), est=self.est)
         if compiled is not None:
             compiled.report.update({"turn_number": ws.turn_number, "compile_calls": ws.compile_calls,
                                     "skipped": sel.skipped, "facts": facts})

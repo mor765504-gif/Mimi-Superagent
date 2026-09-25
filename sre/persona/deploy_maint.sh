@@ -1,16 +1,23 @@
 #!/bin/sh
-# Compose and install the 「维修利亚的秘秘」 Hermes profile (maint). Run as root.
-#   sh deploy_maint.sh <path to deploy/hermes/SOUL.md>
-# SOUL = 秘秘's persona file unchanged + ROLE.md (engineering role layer).
+# Install the 「维修利亚的秘秘」 Hermes profile (maint). Run as root.
+#   python3 deploy/hermes/persona/build.py build --output <dir>
+#   sh deploy_maint.sh --persona-only <dir>   # persona only: generated SOUL + mimi_tavern bundle
+#   sh deploy_maint.sh <dir>                  # new install: persona + SRE skills + config below
+# Persona goes through the single entry point deploy/hermes/persona/deploy_persona.sh, so a
+# persona update never re-runs the config edit below (which rewrites MCP/toolsets/cron).
 # Config: feishu toolsets limited to memory/clarify/session_search/web + sre-agent,
 # Core (read) and GitHub (read-only) MCP. No terminal, file or code tools.
 set -eu
 HERE=$(cd "$(dirname "$0")" && pwd)
-SOUL_SRC=$1
+PERSONA_ONLY=0
+if [ "${1:-}" = --persona-only ]; then PERSONA_ONLY=1; shift; fi
+[ $# -ge 1 ] && [ -d "$1/maint" ] || { echo "usage: sh deploy_maint.sh [--persona-only] <build.py output dir>" >&2; exit 2; }
+ART=$1
 P=/home/hermes/.hermes/profiles/maint
 [ -d "$P" ] || { echo "profile maint missing"; exit 1; }
-cat "$SOUL_SRC" "$HERE/ROLE.md" > "$P/SOUL.md.new"
-install -o hermes -g hermes -m 0640 "$P/SOUL.md.new" "$P/SOUL.md" && rm -f "$P/SOUL.md.new"
+sh "$HERE/../../deploy/hermes/persona/deploy_persona.sh" --artifact "$ART" --profiles maint \
+  --backup-dir "${PERSONA_BACKUP_DIR:-/root/persona-backups/maint-$(date +%Y%m%d-%H%M%S)}" --activate
+[ "$PERSONA_ONLY" = 1 ] && exit 0
 install -d -o hermes -g hermes -m 0750 "$P/skills/sre"
 for d in "$HERE"/skills/sre/*/; do
   n=$(basename "$d"); install -d -o hermes -g hermes -m 0750 "$P/skills/sre/$n"
