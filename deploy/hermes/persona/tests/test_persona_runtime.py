@@ -450,8 +450,11 @@ class E11E12DeployRollback(unittest.TestCase):
             self.assertEqual(core_db.read_bytes(), b"core-data")
             # Re-running with the same backup dir is refused (one backup per release).
             self.assertNotEqual(run("--artifact", str(art), "--backup-dir", str(t / "bk"), "--activate").returncode, 0)
+            # Rollback targets the root recorded in the backup, even if the env points elsewhere.
+            env["HERMES_ROOT"] = str(t / "somewhere-else")
             r = run("--rollback", str(t / "bk"))
             self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertIn(str(root), r.stdout)
             self.assertEqual(snap(), before)
 
 
