@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Whitelist routing: AI -> Taiwan, blocked -> Hong Kong, everything else direct.
+"""Whitelist routing: AI -> Korea, blocked -> Hong Kong, everything else direct.
 
 Subscription IDs and IPv6 entries are keyed by user NAME, so adding or removing
 a user in the credentials file is enough - no edits needed here.
@@ -18,7 +18,8 @@ import routing_policy
 from urllib.parse import quote
 from infra_io import locked, staged_file, exchange_directories, regular_directory, sync_directory
 from infra_validation import (credentials, require, validate_output, validate_subscription,
-                              subscription_mode, subscription_identities, tw_password, EXTENSIONS)
+                              subscription_mode, subscription_identities, kr_password, EXTENSIONS,
+                              RULES_GROUP_OPTIONS, RULES_FILTERS)
 from buildconfig import baseline_hashes
 
 CRED = "/root/.runcaihub-cred.json"
@@ -48,12 +49,27 @@ AI_DOMAINS = [
     "character.ai", "huggingface.co", "openrouter.ai", "midjourney.com",
 ]
 
+# Overseas services that mainland lists misclassify as domestic. Lark
+# (international) is ICP-registered, so geosite:cn carries larksuite.com and
+# mainland-aware clients sent it DIRECT, although it is served from SG/JP.
+# The keyword covers larksuite.com, larksuitecdn.com, larksuiteimg.com and the
+# ttdns aliases. ibyteimg.com and byteoversea.net are ByteDance's overseas-only
+# CDNs (v2fly marks them @!cn) that the GFW snapshot does not carry, so without
+# them the base subscription's MATCH,DIRECT sent them direct; byteoversea.com
+# and ibytedtos.com are already in the snapshot. Mainland Feishu (feishu.cn,
+# feishucdn.com, larkoffice.com) is deliberately left alone.
+HK_RULES = [
+    "DOMAIN-KEYWORD,larksuite",
+    "DOMAIN-SUFFIX,ibyteimg.com",
+    "DOMAIN-SUFFIX,byteoversea.net",
+]
+
 
 def b64(s):
     return base64.b64encode(s.encode()).decode()
 
 
-def yaml_document(u, r, tw_pw, rules, mode='legacy', ai=None):
+def yaml_document(u, r, kr_pw, rules, mode='legacy', ai=None):
     def reality(name, server, identity=u):
         return {'name': name, 'type': 'vless', 'server': server, 'port': 8445,
                 'uuid': identity['uuid'], 'network': 'tcp', 'tls': True, 'udp': True,
@@ -66,22 +82,22 @@ def yaml_document(u, r, tw_pw, rules, mode='legacy', ai=None):
         'proxies': [reality('HK-REALITY-V6', u['v6']), reality('HK-REALITY-V4', IP),
                     {'name': 'HK-HY2', 'type': 'hysteria2', 'server': DOMAIN, 'port': 443,
                      'password': u['hy2_password'], 'sni': DOMAIN, 'skip-cert-verify': False},
-                    {'name': 'TW-AI', 'type': 'ss', 'server': IP, 'port': 8444,
-                     'cipher': '2022-blake3-aes-256-gcm', 'password': tw_pw, 'udp': False}],
+                    {'name': 'KR-AI', 'type': 'ss', 'server': IP, 'port': 8444,
+                     'cipher': '2022-blake3-aes-256-gcm', 'password': kr_pw, 'udp': False}],
         'proxy-groups': [{'name': 'HK', 'type': 'fallback',
                           'url': 'https://www.gstatic.com/generate_204', 'interval': 300,
                           'proxies': ['HK-REALITY-V4', 'HK-REALITY-V6', 'HK-HY2']},
-                         {'name': 'AI', 'type': 'select', 'proxies': ['TW-AI']}],
+                         {'name': 'AI', 'type': 'select', 'proxies': ['KR-AI']}],
         'rules': rules,
     }
 
     if mode == 'v2':
-        hk6, hk4, hkhy, tw = document['proxies']
+        hk6, hk4, hkhy, kr = document['proxies']
         document['proxies'] = [hk4, hk6, hkhy,
             reality('AI-REALITY-V4', IP, ai), reality('AI-REALITY-V6', u['v6'], ai),
             {'name': 'AI-HY2', 'type': 'hysteria2', 'server': DOMAIN, 'port': 443,
-             'password': ai['hy2_password'], 'sni': DOMAIN, 'skip-cert-verify': False}, tw]
-        document['proxy-groups'][1]['proxies'] = ['AI-AUTO', 'TW-AI']
+             'password': ai['hy2_password'], 'sni': DOMAIN, 'skip-cert-verify': False}, kr]
+        document['proxy-groups'][1]['proxies'] = ['AI-AUTO', 'KR-AI']
         document['proxy-groups'].append({
             'name': 'AI-AUTO', 'type': 'fallback', 'proxies': ['AI-REALITY-V4', 'AI-REALITY-V6', 'AI-HY2'],
             'url': 'https://www.gstatic.com/generate_204', 'interval': 60,
@@ -103,35 +119,52 @@ def render(cred, cfg):
     identities = subscription_identities(cred)
     r = cred['reality']
     require(r['server_name'] == REALITY_SNI, 'unsupported subscription REALITY server name')
-    tw_pw = tw_password(cfg)
+    kr_pw = kr_password(cfg)
     # Load and verify once before any user is rendered or published.
     gfw = routing_policy.load_gfw_snapshot(GFW_SNAPSHOT)
-    mihomo_rules = routing_policy.build_mihomo_rules(gfw, AI_DOMAINS, subscription_host=DOMAIN)
+    mihomo_rules = routing_policy.build_mihomo_rules(
+        gfw, AI_DOMAINS, subscription_host=DOMAIN, hk_rules=HK_RULES)
     shadowrocket_rules = '\n'.join(routing_policy.build_shadowrocket_rules(
-        gfw, AI_DOMAINS, subscription_host=DOMAIN))
+        gfw, AI_DOMAINS, subscription_host=DOMAIN, hk_rules=HK_RULES))
     outputs = {}
     for u in users:
         tag = u['sub_tag']
         v6 = u['v6']
         ai = identities.get(u['name'] + '-ai') if mode == 'v2' else None
-        yaml = json.dumps(yaml_document(u, r, tw_pw, mihomo_rules, mode, ai), indent=2) + '\n'
+        yaml = json.dumps(yaml_document(u, r, kr_pw, mihomo_rules, mode, ai), indent=2) + '\n'
         uri_list = '\n'.join([
             uri(v6, 'HK-REALITY-V6', u['uuid'], r, encode_identity=mode == 'v2'),
             uri(IP, 'HK-REALITY-V4', u['uuid'], r, encode_identity=mode == 'v2'),
             f"hysteria2://{quote(u['hy2_password'], safe='')}@{DOMAIN}:443/?sni={DOMAIN}#HK-HY2",
-            f"ss://{b64('2022-blake3-aes-256-gcm:' + tw_pw)}@{IP}:8444#TW-AI",
+            f"ss://{b64('2022-blake3-aes-256-gcm:' + kr_pw)}@{IP}:8444#KR-AI",
         ])
-        head = f"""#!name=RuncaiHub {u['name']}
-#!desc=AI via Taiwan; blocked sites via Hong Kong; everything else direct.
-
-[General]
+        general = f"""[General]
 bypass-system = true
 skip-proxy = 127.0.0.1, localhost, *.local, 169.254.0.0/16, 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16
 ipv6 = true
-dns-server = https://1.1.1.1/dns-query, https://8.8.8.8/dns-query
+dns-server = system, 223.5.5.5, 119.29.29.29
+"""
+        head = f"""#!name=RuncaiHub {u['name']}
+#!desc=AI via Korea; blocked sites via Hong Kong; everything else direct.
 
+{general}
 [Proxy]
 """
+        # Rules only: Shadowrocket takes the nodes from the .txt subscription
+        # (standard share links) and these groups pick them by name. Mainland
+        # IPs go direct and everything else through HK, as on the u1 Mac.
+        filters = {name: (f if isinstance(f, str) else f[mode]) for name, f in RULES_FILTERS.items()}
+        rules = shadowrocket_rules.splitlines()
+        require(rules[-1] == 'FINAL,DIRECT', 'unexpected Shadowrocket terminal rule')
+        rules_conf = (f"""#!name=RuncaiHub {u['name']} rules
+#!desc=Rules only. Nodes come from the RuncaiHub subscription; AI via Korea, mainland direct, rest via Hong Kong.
+
+{general}
+[Proxy Group]
+"""
+            + ''.join(f"{name} = url-test, {RULES_GROUP_OPTIONS}, policy-regex-filter={f}\n"
+                      for name, f in filters.items())
+            + '\n[Rule]\n' + '\n'.join(rules[:-1] + ['GEOIP,CN,DIRECT', 'FINAL,HK']) + '\n')
         def conf_reality(name, server, identity):
             return (f"{name} = vless, {server}, 8445, password={identity['uuid']}, obfs=none, "
                     f"tls=true, peer={REALITY_SNI}, public-key={r['public_key']}, "
@@ -140,9 +173,9 @@ dns-server = https://1.1.1.1/dns-query, https://8.8.8.8/dns-query
         reality_v4 = conf_reality('HK-REALITY-V4', IP, u)
         hy2 = (f"HK-HY2 = hysteria2, {DOMAIN}, 443, password={u['hy2_password']}, "
                f"sni={DOMAIN}, skip-cert-verify=false\n")
-        twai = (f"TW-AI = ss, {IP}, 8444, encrypt-method=2022-blake3-aes-256-gcm, "
-                f"password={tw_pw}, udp-relay=false\n")
-        def tail(hk_members, ai_members='TW-AI'):
+        krai = (f"KR-AI = ss, {IP}, 8444, encrypt-method=2022-blake3-aes-256-gcm, "
+                f"password={kr_pw}, udp-relay=false\n")
+        def tail(hk_members, ai_members='KR-AI'):
             return f"""
 [Proxy Group]
 HK = select, {hk_members}
@@ -152,20 +185,20 @@ AI = select, {ai_members}
 {shadowrocket_rules}
 """
         # 常规版：HK 走 REALITY（语法未实测）
-        conf = (head + reality_v6 + reality_v4 + hy2 + twai
+        conf = (head + reality_v6 + reality_v4 + hy2 + krai
                 + tail("HK-REALITY-V4, HK-REALITY-V6, HK-HY2"))
         # 保险版：去掉 REALITY 行，HK 只走 Hysteria2（语法取自原可用配置）
         #         组的成员必须与 [Proxy] 里实际定义的节点一致，否则火箭会拒绝整个配置
-        conf_safe = head + hy2 + twai + tail("HK-HY2")
+        conf_safe = head + hy2 + krai + tail("HK-HY2")
         if mode == 'v2':
             ai_v4 = conf_reality('AI-REALITY-V4', IP, ai)
             ai_v6 = conf_reality('AI-REALITY-V6', v6, ai)
             ai_hy = (f"AI-HY2 = hysteria2, {DOMAIN}, 443, password={ai['hy2_password']}, "
                      f"sni={DOMAIN}, skip-cert-verify=false\n")
-            conf = (head + reality_v4 + reality_v6 + hy2 + ai_v4 + ai_v6 + ai_hy + twai
+            conf = (head + reality_v4 + reality_v6 + hy2 + ai_v4 + ai_v6 + ai_hy + krai
                     + tail('HK-REALITY-V4, HK-REALITY-V6, HK-HY2',
-                           'AI-REALITY-V4, AI-REALITY-V6, AI-HY2, TW-AI'))
-            conf_safe = head + hy2 + ai_hy + twai + tail('HK-HY2', 'AI-HY2, TW-AI')
+                           'AI-REALITY-V4, AI-REALITY-V6, AI-HY2, KR-AI'))
+            conf_safe = head + hy2 + ai_hy + krai + tail('HK-HY2', 'AI-HY2, KR-AI')
             legacy_lines = uri_list.splitlines()
             uri_list = '\n'.join([legacy_lines[1], legacy_lines[0], legacy_lines[2],
                 uri(IP, 'AI-REALITY-V4', ai['uuid'], r, encode_identity=True),
@@ -174,7 +207,7 @@ AI = select, {ai_members}
                 legacy_lines[3]])
 
         for ext, body in (('yaml', yaml), ('txt', b64(uri_list)),
-                          ('conf', conf), ('conf-safe', conf_safe)):
+                          ('conf', conf), ('conf-safe', conf_safe), ('rules.conf', rules_conf)):
             outputs[f'{tag}.{ext}'] = body
     return outputs
 
@@ -214,7 +247,7 @@ def publish_unlocked(cred_path, config_path, directory, owner, *, expected_basel
             dest = candidate / name
             with staged_file(dest, body, mode=0o640, owner=owner) as temp_file:
                 # Validate what was actually written, not only the in-memory string.
-                tag, ext = name.rsplit('.', 1)
+                tag, ext = name.split('.', 1)  # tags have no dot; 'rules.conf' does
                 text = temp_file.read_text()
                 # Preserve the original two-argument failure-injection hook.
                 validate_output(ext, text)

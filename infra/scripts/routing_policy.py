@@ -2,7 +2,8 @@
 
 load_gfw_snapshot is the file-reading boundary; all other public functions are
 pure. The source pin, not adjacent provenance metadata, authorizes the bundled
-snapshot. Callers supply AI domains and retain ownership of proxy groups.
+snapshot. Callers supply AI domains and forced-HK rules and retain ownership of
+proxy groups.
 """
 import hashlib
 import ipaddress
@@ -114,11 +115,13 @@ def load_gfw_snapshot(path=None):
                               expected_count=GFW_COUNT, expected_bytes=GFW_BYTES)
 
 
-def _build_rules(gfw_rules, ai_domains, subscription_host, terminal):
+def _build_rules(gfw_rules, ai_domains, subscription_host, hk_rules, terminal):
     _require(isinstance(gfw_rules, (list, tuple)) and gfw_rules,
              'GFW rules must be a nonempty list or tuple')
     _require(isinstance(ai_domains, (list, tuple)), 'AI domains must be a list or tuple')
+    _require(isinstance(hk_rules, (list, tuple)), 'HK rules must be a list or tuple')
     parsed = [_rule(line) for line in gfw_rules]
+    forced = [_rule(line) for line in hk_rules]
     for domain in ai_domains:
         _domain(domain)
     if subscription_host is not None:
@@ -127,19 +130,23 @@ def _build_rules(gfw_rules, ai_domains, subscription_host, terminal):
     result.extend('DOMAIN-SUFFIX,' + domain + ',AI' for domain in ai_domains)
     if subscription_host is not None:
         result.append('DOMAIN,' + subscription_host + ',HK')
-    result.extend(','.join(fields[:2] + ('HK',) + fields[2:]) for fields in parsed)
+    # Forced HK precedes the GFW snapshot and any client-side mainland
+    # provider appended later, for overseas services that mainland lists
+    # misclassify as domestic.
+    result.extend(','.join(fields[:2] + ('HK',) + fields[2:])
+                  for fields in forced + parsed)
     result.append(terminal + ',DIRECT')
     return result
 
 
-def build_mihomo_rules(gfw_rules, ai_domains, subscription_host=None):
-    """Private DIRECT, AI, optional subscription HK, GFW HK, MATCH DIRECT."""
-    return _build_rules(gfw_rules, ai_domains, subscription_host, 'MATCH')
+def build_mihomo_rules(gfw_rules, ai_domains, subscription_host=None, hk_rules=()):
+    """Private DIRECT, AI, optional subscription HK, forced HK, GFW HK, MATCH DIRECT."""
+    return _build_rules(gfw_rules, ai_domains, subscription_host, hk_rules, 'MATCH')
 
 
-def build_shadowrocket_rules(gfw_rules, ai_domains, subscription_host=None):
+def build_shadowrocket_rules(gfw_rules, ai_domains, subscription_host=None, hk_rules=()):
     """Same ordering, IP-CIDR6 spelling, and FINAL DIRECT for Shadowrocket."""
-    return _build_rules(gfw_rules, ai_domains, subscription_host, 'FINAL')
+    return _build_rules(gfw_rules, ai_domains, subscription_host, hk_rules, 'FINAL')
 
 
 def mihomo_dns():

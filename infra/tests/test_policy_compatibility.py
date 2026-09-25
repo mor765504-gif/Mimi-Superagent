@@ -7,7 +7,7 @@ import importlib.util
 import json
 from pathlib import Path
 import sys
-from test_maintenance import OfflineCase, ROOT, dummy_cred, dummy_config
+from test_maintenance import OfflineCase, ROOT, dummy_cred, dummy_config, frozen_taiwan_render
 from test_safety import module
 
 sys.path.insert(0, str(ROOT / 'scripts'))
@@ -36,12 +36,14 @@ class PolicyTests(OfflineCase):
         spec = importlib.util.spec_from_file_location('stage_one_subs', script)
         baseline = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(baseline)
-        return baseline.render(dummy_cred(), dummy_config())
+        return frozen_taiwan_render(baseline.render, dummy_cred(), dummy_config())
 
     def test_shadowrocket_nonrouting_sections_and_uris_unchanged(self):
         old = self.original_outputs()
         new = module('subs').render(dummy_cred(), dummy_config())
         for name in new:
+            if name.endswith('.rules.conf'):  # new file; see test_shadowrocket_rules
+                continue
             if name.endswith('.txt'):
                 self.assertEqual(new[name], old[name])
             elif name.endswith(('.conf', '.conf-safe')):
@@ -82,16 +84,18 @@ class PolicyTests(OfflineCase):
         subs = module('subs')
         outputs = subs.render(dummy_cred(), dummy_config())
         for name, text in outputs.items():
-            if name.endswith('.txt'):
+            if name.endswith(('.txt', '.rules.conf')):  # rules.conf: see test_shadowrocket_rules
                 continue
             rules = (json.loads(text)['rules'] if name.endswith('.yaml')
                      else sections(text)['Rule'].splitlines())
-            self.assertEqual(len(rules), 7019)
+            self.assertEqual(len(rules), 7022)
             self.assertTrue(all('DIRECT,no-resolve' in rule for rule in rules[:8]))
             ai = ['DOMAIN-SUFFIX,' + domain + ',AI' for domain in subs.AI_DOMAINS]
             self.assertEqual(rules[8:31], ai)
             self.assertEqual(rules[31], 'DOMAIN,23-27-96-243.sslip.io,HK')
-            self.assertEqual(len(rules[32:-1]), 6986)
+            self.assertEqual(rules[32:35], [value + ',HK' for value in subs.HK_RULES])
+            self.assertEqual(rules[32], 'DOMAIN-KEYWORD,larksuite,HK')
+            self.assertEqual(len(rules[35:-1]), 6986)
             self.assertEqual(rules[-1], ('MATCH' if name.endswith('.yaml') else 'FINAL') + ',DIRECT')
             self.assertTrue(all(not rule.startswith(('RULE-SET,', 'GEOIP,', 'GEOSITE,')) for rule in rules))
             from infra_validation import rule_target

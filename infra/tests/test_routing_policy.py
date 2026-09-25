@@ -108,6 +108,27 @@ class RoutingPolicyTests(unittest.TestCase):
             self.assertEqual(without, builder(self.parse(), ['ai.example.invalid', 'other.example.invalid'],
                                              subscription_host=None))
 
+    def test_hk_rules_sit_after_subscription_host_and_before_gfw(self):
+        for builder, final in self.builders():
+            base = builder(self.parse(), ['ai.example.invalid'],
+                           subscription_host='subscription.example.invalid')
+            forced = builder(self.parse(), ['ai.example.invalid'],
+                             subscription_host='subscription.example.invalid',
+                             hk_rules=['DOMAIN-KEYWORD,forced', 'DOMAIN-SUFFIX,forced.invalid'])
+            self.assertEqual(forced, base[:10] + ['DOMAIN-KEYWORD,forced,HK',
+                                                  'DOMAIN-SUFFIX,forced.invalid,HK'] + base[10:])
+            self.assertEqual(base, builder(self.parse(), ['ai.example.invalid'],
+                                           subscription_host='subscription.example.invalid',
+                                           hk_rules=()))
+
+    def test_hk_rules_reject_targets_and_unsupported_lines(self):
+        for builder, _ in self.builders():
+            for bad in (['DOMAIN-KEYWORD,forced,HK'], ['GEOSITE,cn'], ['MATCH,DIRECT'],
+                        ['DOMAIN-KEYWORD,'], 'DOMAIN-KEYWORD,forced'):
+                with self.subTest(bad=bad, builder=builder.__name__):
+                    with self.assertRaises(policy.RoutingPolicyError):
+                        builder(self.parse(), [], hk_rules=bad)
+
     def test_subscription_host_rejects_non_domain_and_injection(self):
         for bad in ('', 'https://example.invalid', 'example.invalid/path',
                     'example.invalid?q=token', 'example.invalid:443',

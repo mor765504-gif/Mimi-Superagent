@@ -22,6 +22,8 @@ from .. import actions as _actions
 from .. import events as _events
 from .. import waiting as _waiting
 from .. import context as _context
+from .email_thread import ReadOnlyGmail, get_email_thread as _get_email_thread
+from .moodle_assignments import get_moodle_assignments as _get_moodle_assignments
 from .brief import drive_section, get_brief as _get_brief, local_day_bounds, mail_section
 from .source_health import build_source_health
 from .system_overview import get_system_overview as _get_system_overview
@@ -37,7 +39,8 @@ COMMAND_TOOLS = ("record_task", "complete_task", "snooze", "reschedule_task",
                  "sync_source_tasks", "sync_source_events", "update_task",
                  "sync_timetable", "sync_email_items", "upsert_context", "close_context")
 IMPLEMENTED_TOOLS = ("get_source_health", "get_system_overview", "get_ai_cost", "get_attendance", "get_brief",
-                     "get_tasks", "get_waiting", "get_schedule", "get_actions", "get_inbox", "get_context") + COMMAND_TOOLS
+                     "get_tasks", "get_waiting", "get_schedule", "get_actions", "get_inbox", "get_context",
+                     "get_email_thread", "get_moodle_assignments") + COMMAND_TOOLS
 
 
 class ToolContext:
@@ -308,6 +311,21 @@ def _dispatch_get_brief(args, ctx):
                                                                               "email_extract": [], "file": None})
 
 
+def _dispatch_get_email_thread(args, ctx):
+    path = (ctx.env or {}).get("ASSISTHUB_GMAIL_READ_CREDENTIALS")
+    if not path:
+        return make_tool_response("get_email_thread", "unavailable", ctx.now().isoformat(), error="not_configured")
+    with open(path) as fh:
+        gmail = ReadOnlyGmail(json.load(fh))
+    return _get_email_thread(args, gmail, ctx.now())
+
+
+def _dispatch_get_moodle_assignments(args, ctx):
+    env = ctx.env or {}
+    return _get_moodle_assignments(args, env.get("ASSISTHUB_LEGACY_API_BASE"), env.get("ASSISTHUB_LEGACY_API_TOKEN", ""),
+                                   _urllib_http_get, ctx.now())
+
+
 _DISPATCH = {
     "get_source_health": _dispatch_get_source_health,
     "get_system_overview": _dispatch_get_system_overview,
@@ -320,6 +338,8 @@ _DISPATCH = {
     "get_actions": _dispatch_get_actions,
     "get_inbox": _dispatch_get_inbox,
     "get_context": _dispatch_get_context,
+    "get_email_thread": _dispatch_get_email_thread,
+    "get_moodle_assignments": _dispatch_get_moodle_assignments,
 }
 _DISPATCH.update({name: _command_dispatcher(name) for name in COMMAND_TOOLS})
 

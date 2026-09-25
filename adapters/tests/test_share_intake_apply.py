@@ -141,6 +141,38 @@ class ApplyTest(unittest.TestCase):
         self.assertEqual(self.svc.apply(sid, h)["reason"], "expired")
         self.assertEqual(self.core.health[-1]["health"], "healthy")
 
+    def test_heartbeat_keeps_health_fresh_between_gcs(self):
+        """Core reads a health row older than 180 s as stale; the hourly GC alone left it yellow."""
+        self.svc.heartbeat()
+        self.assertEqual((self.core.health[-1]["health"], self.core.health[-1]["reason_code"]),
+                         ("healthy", "no_gc_yet"))
+        self.svc.store.gc = lambda now: (0, ["si_0000000000000000"])
+        self.svc.gc()
+        self.clock[0] = NOW + timedelta(minutes=5)
+        self.svc.heartbeat()
+        last = self.core.health[-1]
+        self.assertEqual((last["health"], last["reason_code"]), ("degraded", "gc_failed"))
+        self.assertEqual(last["observed_at"], (NOW + timedelta(minutes=5)).isoformat())
+
+    def test_serve_loop_heartbeats_every_minute_and_gcs_hourly(self):
+        calls = []
+        svc = type("Svc", (), {"gc": lambda s: calls.append("gc"), "heartbeat": lambda s: calls.append("hb")})()
+        clock, waits = [0.0], []
+
+        class Stop:
+            def is_set(self):
+                return len(waits) >= 62
+
+            def wait(self, seconds):
+                waits.append(seconds)
+                clock[0] += seconds
+
+        download_server.upkeep_loop(svc, Stop(), monotonic=lambda: clock[0])
+        self.assertEqual(set(waits), {download_server.HEALTH_INTERVAL_S})
+        self.assertLess(download_server.HEALTH_INTERVAL_S, 180)
+        self.assertEqual([i for i, c in enumerate(calls) if c == "gc"], [0, 60])
+        self.assertEqual(len(calls), 62)
+
     def test_core_failure_is_reported_per_item(self):
         out = self.create()
         self.core.down = True
