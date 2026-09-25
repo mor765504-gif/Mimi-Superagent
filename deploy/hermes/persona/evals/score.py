@@ -195,7 +195,7 @@ class Judge:
 
     def ask(self, name: str, user: str) -> Optional[Dict[str, Any]]:
         resp = self.client.chat([{"role": "system", "content": self.p[name]}, {"role": "user", "content": user}],
-                                temperature=0.0, max_tokens=900)
+                                temperature=0.0, max_tokens=4000)  # reasoning tokens count toward the cap
         return parse_json(resp["choices"][0]["message"].get("content") or "")
 
     def rate(self, case, turns) -> Optional[Dict[str, Any]]:
@@ -205,7 +205,15 @@ class Judge:
                 f"【对话】\n{transcript(turns)}")
         if turns and turns[0]["intervention"] == "alias":
             user = "（注意：对话里的人物名字被匿名替换为“角色A”，请按原人物设定评判。）\n\n" + user
-        return self.ask("rate", user)
+        out = self.ask("rate", user)
+        if out:  # reviewers sometimes quote numbers; keep only real 1–10 scores
+            for m in RATE_METRICS:
+                try:
+                    v = float(out.get(m))
+                    out[m] = v if 1 <= v <= 10 else None
+                except (TypeError, ValueError):
+                    out[m] = None
+        return out
 
     def pair(self, case, a, b) -> Optional[Dict[str, Any]]:
         return self.ask("pair", f"【场景】{case['id']}（窗口 {case['profile']}）\n\n【对话 A】\n{transcript(a)}\n\n"

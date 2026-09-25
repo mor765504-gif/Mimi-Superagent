@@ -1,5 +1,7 @@
 # 秘秘 persona — evaluation set
 
+> 2026-09-25 起人设由 `deploy/hermes/persona/card.json` + `mimi_tavern` 插件运行。下面的用例和已跑记录保留为 v1/v2 历史；新架构的离线回放（B0/B2、工具夹具、PersonaForge/MREval 适配指标）见 `deploy/hermes/persona/evals/`（`run.py` / `score.py`），首轮结果见 `deploy/hermes/persona/evals/REPORT-2026-09-25.md`。
+
 Style samples for checking the SOUL.md persona in real Feishu conversations. **These are not runtime
 memory and must not be loaded into Hermes.** `SOUL.md` carries its own short samples; the cases here
 are for judging replies against.
