@@ -9,6 +9,8 @@ import subprocess
 import sys
 import tempfile
 import unittest
+
+from infra_validation import EXTENSIONS
 from synthetic_reality import synthetic_reality
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -223,7 +225,7 @@ class SubscriptionTests(OfflineCase):
         (self.subs / 'DUMMY_REMOVED.conf').write_text('DUMMY_OLD')
         result = self.generate_subs()
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(len(list(self.subs.iterdir())), 9)
+        self.assertEqual(len(list(self.subs.iterdir())), 2 * len(EXTENSIONS) + 1)
         self.assertEqual((self.subs / 'health.html').read_text(), 'DUMMY_HEALTH')
         self.assertFalse((self.subs / 'DUMMY_REMOVED.conf').exists())
         for p in self.subs.iterdir():

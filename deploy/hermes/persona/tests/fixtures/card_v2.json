@@ -1,0 +1,46 @@
+{
+ "spec": "chara_card_v2",
+ "spec_version": "2.0",
+ "data": {
+  "name": "旧卡",
+  "description": "v2 角色",
+  "personality": "开朗",
+  "scenario": "",
+  "first_mes": "你好",
+  "mes_example": "<START>\n{{user}}: hi\n{{char}}: hello",
+  "creator_notes": "",
+  "system_prompt": "",
+  "post_history_instructions": "",
+  "alternate_greetings": [],
+  "tags": [],
+  "creator": "",
+  "character_version": "",
+  "extensions": {
+   "regex_scripts": [
+    {
+     "find": "a",
+     "replace": "b"
+    }
+   ]
+  },
+  "character_book": {
+   "entries": [
+    {
+     "keys": [
+      "猫"
+     ],
+     "content": "猫。",
+     "extensions": {
+      "sticky": 1,
+      "selectiveLogic": 3,
+      "probability": 50,
+      "useProbability": true
+     },
+     "enabled": true,
+     "insertion_order": 1,
+     "id": 0
+    }
+   ]
+  }
+ }
+}

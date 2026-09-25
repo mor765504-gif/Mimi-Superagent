@@ -1,0 +1,10 @@
+[Unit]
+Description=Mirror VPS state to GitHub (assisthub branch state/vps)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 /usr/local/lib/sre/state/publish.py
+TimeoutStartSec=240
+Nice=10

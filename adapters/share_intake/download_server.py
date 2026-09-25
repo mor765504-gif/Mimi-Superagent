@@ -6,7 +6,7 @@
       Anything else -- another path, another method, a directory -- is 404/405.
   Unix socket (SHARE_INTAKE_SOCKET, 0660, group shared with Hermes)
       the Core line protocol framing with ops ping / create (url, channel) / apply / dismiss
-  An hourly GC of snapshots older than 24 h.
+  An hourly GC of snapshots older than 24 h, and a health heartbeat every minute.
 """
 from __future__ import annotations
 
@@ -15,6 +15,7 @@ import os
 import re
 import socketserver
 import threading
+import time
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, quote, urlsplit
@@ -28,6 +29,7 @@ DOWNLOAD_PATH = re.compile(r"^%s(si_[0-9a-f]{16})$" % re.escape(signer.PATH_PREF
 OPS = ("ping", "create", "apply", "dismiss")
 CHANNELS = ("secretary", "link")
 GC_INTERVAL_S = 3600
+HEALTH_INTERVAL_S = 60  # well inside Core's 180 s staleness window
 
 
 def download_response(store, secret, path_and_query, now):
@@ -128,6 +130,18 @@ class _UnixServer(socketserver.ThreadingUnixStreamServer):
     daemon_threads = True
 
 
+def upkeep_loop(service, stop, monotonic=time.monotonic):
+    """GC on start and hourly after; in between, a heartbeat keeps the health row fresh."""
+    last_gc = None
+    while not stop.is_set():
+        if last_gc is None or monotonic() - last_gc >= GC_INTERVAL_S:
+            service.gc()
+            last_gc = monotonic()
+        else:
+            service.heartbeat()
+        stop.wait(HEALTH_INTERVAL_S)
+
+
 def serve(service, socket_path, http_port, stop=None):
     stop = stop or threading.Event()
     if os.path.exists(socket_path):
@@ -140,9 +154,7 @@ def serve(service, socket_path, http_port, stop=None):
     for t in threads:
         t.start()
     try:
-        while not stop.is_set():
-            service.gc()
-            stop.wait(GC_INTERVAL_S)
+        upkeep_loop(service, stop)
     finally:
         unix.shutdown()
         http.shutdown()
@@ -150,4 +162,4 @@ def serve(service, socket_path, http_port, stop=None):
         http.server_close()
 
 
-__all__ = ["download_response", "handle_op", "serve", "ID_RE"]
+__all__ = ["download_response", "handle_op", "serve", "upkeep_loop", "ID_RE"]
