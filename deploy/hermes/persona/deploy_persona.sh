@@ -38,7 +38,10 @@ own() { [ -n "$OWNER" ] && chown -h "$OWNER" "$@" || true; }
 
 # ---- rollback ---------------------------------------------------------------------------
 if [ -n "$ROLLBACK" ]; then
-  [ -f "$ROLLBACK/PROFILES" ] || { echo "not a persona backup: $ROLLBACK" >&2; exit 1; }
+  [ -f "$ROLLBACK/PROFILES" ] && [ -f "$ROLLBACK/ROOT" ] || { echo "not a persona backup: $ROLLBACK" >&2; exit 1; }
+  # Roll back exactly the Hermes root the backup was taken from, never an env/default guess.
+  ROOT=$(cat "$ROLLBACK/ROOT")
+  echo "rolling back under $ROOT"
   for p in $(cat "$ROLLBACK/PROFILES"); do
     H=$(home_of "$p"); B="$ROLLBACK/$p"
     for f in SOUL.md config.yaml persona_manifest.json; do
@@ -71,6 +74,7 @@ done
 # One backup, before anything changes.
 mkdir -p "$BACKUP"; chmod 700 "$BACKUP"
 echo "$PROFILES" > "$BACKUP/PROFILES"
+echo "$ROOT" > "$BACKUP/ROOT"
 for p in $PROFILES; do
   H=$(home_of "$p"); B="$BACKUP/$p"; mkdir -p "$B"
   for f in SOUL.md config.yaml persona_manifest.json; do [ -f "$H/$f" ] && cp -p "$H/$f" "$B/$f"; done
