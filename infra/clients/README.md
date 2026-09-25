@@ -22,6 +22,12 @@
 
 不得用猜测的 provider URL 或测试规则重建私有配置。本次仅记录差异，不调整分流、不重新导入或刷新客户端。
 
+## 被大陆列表误判的境外服务
+
+u1 的 `cn_domain` 来自 geosite:cn，会把有 ICP 备案的境外服务（如 Lark 国际版 larksuite.com）判为大陆。这类修正放进订阅生成器的 `HK_RULES`，而不是各设备的覆写：基础规则位于客户端追加的大陆 provider 之前，所有设备刷新订阅即可同步。见 [Lark 分流记录](../docs/lark-routing-2026-09-23.md)；2026-09-23 晚补充字节海外 CDN，见 [韩国上游与 Lark CDN 记录](../docs/kr-upstream-lark-cdn-2026-09-23.md)。
+
+旧 `TW-AI` 节点已更名 `KR-AI`。客户端里若有按节点名写的覆写或手动选择，需要改成新名称。
+
 ## 其他设备
 
 u2、Shadowrocket 继续使用各自已有链接，但是否更新、实际启用配置及覆写仍待设备验证。V2 文件可下载不表示已具备 u1 的 HK-default 逻辑。Shadowrocket 的 select 组与 Mihomo fallback 分开验收；HY2 外部失败未确认修复。

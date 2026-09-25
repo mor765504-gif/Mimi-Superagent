@@ -11,6 +11,10 @@
 		reverse_proxy 127.0.0.1:8787
 	}
 
+	handle /share-intake/download/* {
+		reverse_proxy 127.0.0.1:8791
+	}
+
 	handle {
 		root * /srv/runcaihub-subscriptions
 		file_server

@@ -1,4 +1,5 @@
 """Offline regression tests. All credentials are DUMMY or labelled, synthetic TEST-ONLY X25519 data."""
+import base64
 import copy
 import importlib.util
 import json
@@ -8,6 +9,8 @@ import subprocess
 import sys
 import tempfile
 import unittest
+
+from infra_validation import EXTENSIONS
 from synthetic_reality import synthetic_reality
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -48,14 +51,29 @@ def dummy_config():
                           'reality': {'enabled': True, 'private_key': synthetic_reality('old')['private_key'],
                                       'short_id': [synthetic_reality('old')['short_id']],
                                       'handshake': {'server': 'www.microsoft.com', 'server_port': 443}}}},
-                         {'tag': 'tw-test-in', 'type': 'shadowsocks', 'listen_port': 8444,
-                          'password': 'DUMMY_TW_PASSWORD'},
+                         {'tag': 'kr-test-in', 'type': 'shadowsocks', 'listen_port': 8444,
+                          'password': 'DUMMY_KR_PASSWORD'},
                          {'tag': 'dummy-extra', 'type': 'socks', 'listen_port': 10999}],
             'outbounds': [{'type': 'direct', 'tag': 'direct'},
-                          {'type': 'socks', 'tag': 'TW_TEST', 'server': 'example.invalid'},
+                          {'type': 'socks', 'tag': 'KR_TEST', 'server': 'example.invalid'},
                           {'type': 'block', 'tag': 'dummy-block'}],
-            'route': {'final': 'direct', 'rules': [{'inbound': ['tw-test-in'], 'outbound': 'TW_TEST'}]},
+            'route': {'final': 'direct', 'rules': [{'inbound': ['kr-test-in'], 'outbound': 'KR_TEST'}]},
             'dummy_extension': {'keep': True}}
+
+
+def frozen_taiwan_render(render, cred, cfg):
+    """Render with a pre-Korea frozen subs.py and map its names forward.
+
+    The legacy relay moved from a Taiwan to a Korea upstream on 2026-09-23 and
+    was renamed (tw-test-in/TW-AI -> kr-test-in/KR-AI); nothing else changed,
+    so every other byte of the frozen output stays pinned.
+    """
+    def forward(text):
+        return text.replace('TW-AI', 'KR-AI').replace('AI via Taiwan', 'AI via Korea')
+    cfg = json.loads(json.dumps(cfg).replace('kr-test-in', 'tw-test-in'))
+    return {name: (base64.b64encode(forward(base64.b64decode(text).decode()).encode()).decode()
+                   if name.endswith('.txt') else forward(text))
+            for name, text in render(cred, cfg).items()}
 
 
 class OfflineCase(unittest.TestCase):
@@ -207,7 +225,7 @@ class SubscriptionTests(OfflineCase):
         (self.subs / 'DUMMY_REMOVED.conf').write_text('DUMMY_OLD')
         result = self.generate_subs()
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(len(list(self.subs.iterdir())), 9)
+        self.assertEqual(len(list(self.subs.iterdir())), 2 * len(EXTENSIONS) + 1)
         self.assertEqual((self.subs / 'health.html').read_text(), 'DUMMY_HEALTH')
         self.assertFalse((self.subs / 'DUMMY_REMOVED.conf').exists())
         for p in self.subs.iterdir():

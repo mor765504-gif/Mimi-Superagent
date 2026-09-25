@@ -7,6 +7,8 @@ import subprocess
 import sys
 import time
 import unittest
+
+from infra_validation import EXTENSIONS
 from unittest import mock
 from test_maintenance import OfflineCase, SCRIPTS, dummy_cred, VALID_CONF
 
@@ -104,7 +106,7 @@ class FailureTests(OfflineCase):
             return original(path, *args, **kwargs)
         with mock.patch.object(subs.shutil, 'rmtree', side_effect=fail_retired):
             self.assertTrue(subs.publish(self.cred, self.cfg, self.subs, (os.getuid(), os.getgid())))
-        self.assertEqual(len(list(self.subs.iterdir())), 8)
+        self.assertEqual(len(list(self.subs.iterdir())), 2 * len(EXTENSIONS))
 
     def test_concurrent_writer_lock_blocks_build_and_subs(self):
         io = module('infra_io')

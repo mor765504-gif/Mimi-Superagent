@@ -10,7 +10,7 @@ ops_health_current (+ transitions)  →  incidents.py (open / escalate / resolve
 ops_health view (expired → unknown)        Telegram @assisthub_monitor_bot   +   Healthchecks.io ping
 ```
 
-Design: `docs/superpowers/specs/2026-09-14-ops-probe-phase0-design.md`.
+Design: `docs/history/superpowers-specs/2026-09-14-ops-probe-phase0-design.md`.
 
 ## Components
 

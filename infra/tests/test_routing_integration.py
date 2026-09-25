@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+from infra_validation import EXTENSIONS
 from test_maintenance import OfflineCase, SCRIPTS, ROOT
 
 
@@ -42,9 +43,9 @@ class RoutingIntegrationTests(OfflineCase):
         self.assertEqual(loaded.stdout.strip(), '6986')
         result = self.installed_publish(lib)
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(len(list(self.subs.iterdir())), 8)
+        self.assertEqual(len(list(self.subs.iterdir())), 2 * len(EXTENSIONS))
         config = json.loads((self.subs / 'DUMMY_SUB_TAG_1.yaml').read_text())
-        self.assertEqual(len(config['rules']), 7019)
+        self.assertEqual(len(config['rules']), 7022)
         self.assertNotIn('rule-providers', config)
 
     def test_corrupt_or_missing_installed_snapshot_keeps_all_old_files(self):

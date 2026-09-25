@@ -16,7 +16,7 @@ from urllib.parse import urlsplit, unquote
 import subs
 from infra_io import locked
 from infra_validation import EXTENSIONS, validate_output
-from test_maintenance import OfflineCase, ROOT, dummy_config, dummy_cred
+from test_maintenance import OfflineCase, ROOT, dummy_config, dummy_cred, frozen_taiwan_render
 from test_policy_compatibility import sections
 from test_v2_transport import role_cred
 
@@ -28,8 +28,8 @@ def v2_cred():
 
 
 FULL = ['HK-REALITY-V4', 'HK-REALITY-V6', 'HK-HY2',
-        'AI-REALITY-V4', 'AI-REALITY-V6', 'AI-HY2', 'TW-AI']
-SAFE = ['HK-HY2', 'AI-HY2', 'TW-AI']
+        'AI-REALITY-V4', 'AI-REALITY-V6', 'AI-HY2', 'KR-AI']
+SAFE = ['HK-HY2', 'AI-HY2', 'KR-AI']
 
 
 def unpack(text):
@@ -46,13 +46,26 @@ class RenderTests(unittest.TestCase):
         source = (Path(__file__).parent / 'fixtures' / 'legacy_subs_baseline.py').read_text()
         baseline = types.ModuleType('legacy_subscription_baseline')
         exec(compile(source, 'frozen-legacy-subs.py', 'exec'), baseline.__dict__)
+        # The intended legacy deltas since the freeze are the forced-HK
+        # routing layer and the Taiwan -> Korea relay rename; feed both to the
+        # frozen renderer and keep every other byte pinned.
+        policy = baseline.routing_policy
+        baseline.routing_policy = types.SimpleNamespace(
+            load_gfw_snapshot=policy.load_gfw_snapshot,
+            build_mihomo_rules=lambda *a, **k: policy.build_mihomo_rules(
+                *a, hk_rules=subs.HK_RULES, **k),
+            build_shadowrocket_rules=lambda *a, **k: policy.build_shadowrocket_rules(
+                *a, hk_rules=subs.HK_RULES, **k),
+            mihomo_dns=policy.mihomo_dns)
         cred, cfg = dummy_cred(), dummy_config()
-        expected = baseline.render(cred, cfg)
-        self.assertEqual(subs.render(cred, cfg), expected)
+        expected = frozen_taiwan_render(baseline.render, cred, cfg)
+        # The frozen renderer predates the rules-only Shadowrocket file.
+        legacy = lambda out: {k: v for k, v in out.items() if not k.endswith('.rules.conf')}
+        self.assertEqual(legacy(subs.render(cred, cfg)), expected)
         cred['subscription_policy'] = {'ai_mode': 'legacy'}
-        self.assertEqual(subs.render(cred, cfg), expected)
+        self.assertEqual(legacy(subs.render(cred, cfg)), expected)
         provisioned = role_cred()
-        self.assertEqual(subs.render(provisioned, cfg), expected)
+        self.assertEqual(legacy(subs.render(provisioned, cfg)), expected)
 
     def test_v2_exact_nodes_roles_groups_and_unchanged_policy(self):
         cred, cfg = v2_cred(), dummy_config()
@@ -68,7 +81,7 @@ class RenderTests(unittest.TestCase):
             for key in set(old) - {'proxies', 'proxy-groups'}:
                 self.assertEqual(doc[key], old[key])
             for node in doc['proxies']:
-                if node['name'] == 'TW-AI':
+                if node['name'] == 'KR-AI':
                     self.assertEqual(node, old['proxies'][-1])
                 elif node['name'].startswith('AI-'):
                     role = user['roles']['ai']
@@ -78,7 +91,7 @@ class RenderTests(unittest.TestCase):
                     self.assertIn(node, old['proxies'])
             groups = {g['name']: g for g in doc['proxy-groups']}
             self.assertEqual(groups['HK'], old['proxy-groups'][0])
-            self.assertEqual(groups['AI'], {'name': 'AI', 'type': 'select', 'proxies': ['AI-AUTO', 'TW-AI']})
+            self.assertEqual(groups['AI'], {'name': 'AI', 'type': 'select', 'proxies': ['AI-AUTO', 'KR-AI']})
             self.assertEqual(groups['AI-AUTO'], {'name': 'AI-AUTO', 'type': 'fallback',
                              'url': 'https://www.gstatic.com/generate_204', 'interval': 60,
                              'timeout': 5000, 'max-failed-times': 2, 'lazy': True,
@@ -91,7 +104,7 @@ class RenderTests(unittest.TestCase):
                 self.assertEqual(parts['Rule'], prior['Rule'])
                 self.assertEqual([line.split(' = ')[0] for line in parts['Proxy'].splitlines()],
                                  FULL if ext == 'conf' else SAFE)
-                self.assertIn('AI = select, ' + (', '.join(FULL[3:]) if ext == 'conf' else 'AI-HY2, TW-AI'),
+                self.assertIn('AI = select, ' + (', '.join(FULL[3:]) if ext == 'conf' else 'AI-HY2, KR-AI'),
                               parts['Proxy Group'])
                 if ext == 'conf-safe':
                     self.assertNotIn('REALITY', generated[prefix + ext])
@@ -129,7 +142,26 @@ class RenderTests(unittest.TestCase):
                 self.assertEqual(unquote(uri.username), expected)
         validate_output('txt', body, cred=cred, cfg=dummy_config(), user=user)
 
-    def test_wrong_tw_port_protocol_or_transport_cannot_render(self):
+    def test_hk_rules_force_lark_international_and_leave_feishu_mainland(self):
+        def forced(host):
+            for rule in subs.HK_RULES:
+                kind, value = rule.split(',')
+                if kind == 'DOMAIN-KEYWORD' and value in host:
+                    return True
+                if kind == 'DOMAIN-SUFFIX' and (host == value or host.endswith('.' + value)):
+                    return True
+            return False
+        for host in ('open.larksuite.com', 'msg16-frontier-jp.larksuite.com',
+                     'sf16-sg.larksuitecdn.com', 'p16-sg.larksuiteimg.com',
+                     'larksuite.com.ttdns2.com', 'p16-sign-sg.ibyteimg.com',
+                     'mon.byteoversea.net'):
+            self.assertTrue(forced(host), host)
+        for host in ('www.feishu.cn', 'lf3-static.feishucdn.com', 'open.larkoffice.com',
+                     'lark.cn', 'lf26-cdn-tos.bytegecko.com', 'mssdk.bytedance.com',
+                     'www.baidu.com'):
+            self.assertFalse(forced(host), host)
+
+    def test_wrong_kr_port_protocol_or_transport_cannot_render(self):
         for patch in ({'listen_port': 9444}, {'type': 'socks'}, {'network': 'udp'},
                       {'method': 'aes-128-gcm'}):
             cfg = dummy_config()
@@ -316,6 +348,8 @@ class PublicationTests(OfflineCase):
                 key = cred['users'][0]['sub_tag'] + '.' + ext
                 if ext == 'txt':
                     outputs[key] = pack([line.replace('8445', '9445') for line in unpack(outputs[key])])
+                elif ext == 'rules.conf':  # carries no ports; make a group select nothing
+                    outputs[key] = outputs[key].replace('policy-regex-filter=^HK-', 'policy-regex-filter=^XX-')
                 else:
                     outputs[key] = outputs[key].replace('8444', '9444')
                 return outputs
@@ -343,7 +377,7 @@ class PublicationTests(OfflineCase):
                 self.assertNotEqual(self.generate_subs().returncode, 0)
                 self.assertEqual(self.snapshot(), before)
             self.assertEqual(lock.stat().st_ino, inode)
-        self.assertEqual(len(before), 9)
+        self.assertEqual(len(before), 2 * len(EXTENSIONS) + 1)
         self.assertNotIn('old.txt', before)
         self.assertEqual(before['health.html'], hashlib.sha256(b'DUMMY_HEALTH').hexdigest())
 
@@ -376,7 +410,7 @@ class PublicationTests(OfflineCase):
         self.assertIn('subscriptions published', stderr.getvalue())
         self.assertIn('cleanup', stderr.getvalue())
         self.assertNotIn('DUMMY', stderr.getvalue())
-        self.assertEqual(len(self.snapshot()), 9)
+        self.assertEqual(len(self.snapshot()), 2 * len(EXTENSIONS) + 1)
         stages = list(self.base.glob('.runcaihub-sub-*'))
         self.assertEqual(len(stages), 1)
         self.assertEqual(stages[0].stat().st_mode & 0o777, 0o700)
@@ -427,7 +461,7 @@ class VerifierTests(OfflineCase):
             result = self.invoke()
             self.assertNotEqual(result.returncode, 0)
             self.assertIn(f'dummy1/{ext} FAIL', result.stdout)
-            self.assertEqual(len(result.stdout.splitlines()), 8)
+            self.assertEqual(len(result.stdout.splitlines()), 2 * len(EXTENSIONS))
             self.assertNotIn('DUMMY', result.stdout + result.stderr)
 
     def test_malformed_yaml_structure_reports_fail_without_traceback(self):
@@ -439,7 +473,7 @@ class VerifierTests(OfflineCase):
         result = self.invoke()
         self.assertNotEqual(result.returncode, 0)
         self.assertIn('dummy1/yaml FAIL', result.stdout)
-        self.assertEqual(len(result.stdout.splitlines()), 8)
+        self.assertEqual(len(result.stdout.splitlines()), 2 * len(EXTENSIONS))
         self.assertEqual(result.stderr, '')
 
     def test_invalid_private_input_is_redacted(self):

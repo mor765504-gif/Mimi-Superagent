@@ -28,6 +28,7 @@ CONFIG_KEYS = {
     "ASSISTHUB_AI_DAILY_STATE": "AI日报 state file (what was already sent; no secrets).",
     "ASSISTHUB_AI_DAILY_FEED_FILE": "Optional local feed file for the AI日报 run instead of fetching.",
     "ASSISTHUB_MAIL_STATE": "Gmail watcher state file: last history id and mail already read by the model (no secrets).",
+    "ASSISTHUB_GMAIL_READ_CREDENTIALS": "Path to the Google authorized-user JSON Core uses for get_email_thread; tokens are narrowed to gmail.readonly (secret file, Core user only; never in Git).",
     "ASSISTHUB_GOOGLE_CREDENTIALS": "Path to the Google authorized-user JSON for the Gmail/Drive readers; defaults to ASSISTHUB_GCAL_CREDENTIALS (secret file; never in Git).",
     "ASSISTHUB_GCAL_STATE": "Google Calendar projection state file (mapping, etags, drift; no secrets).",
     "ASSISTHUB_LARK_STATUS_CHAT_ID": "Lark chat_id of the private chat that receives status cards.",
@@ -144,6 +145,7 @@ NAMED_TOOLS = {
     "get_brief": "P0", "get_schedule": "P0", "get_tasks": "P0", "get_waiting": "P0",
     "get_attendance": "P0", "get_source_health": "P0", "get_system_overview": "P0",
     "get_ai_cost": "P0", "get_evidence": "P0", "get_actions": "P0", "get_inbox": "P0", "get_context": "P0",
+    "get_email_thread": "P0", "get_moodle_assignments": "P0",
     # internal commands
     "record_task": "P0", "reschedule_task": "P1", "confirm_event": "P0",
     "record_waiting": "P0", "update_waiting": "P0",

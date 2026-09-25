@@ -1,0 +1,46 @@
+{
+ "clock": "2026-09-25T23:30:00+08:00",
+ "budget_tokens": 128000,
+ "messages": [
+  {
+   "role": "system",
+   "content": "SOUL"
+  },
+  {
+   "role": "user",
+   "content": "怎么还没排好？"
+  },
+  {
+   "role": "assistant",
+   "content": "",
+   "tool_calls": [
+    {
+     "id": "c1",
+     "type": "function",
+     "function": {
+      "name": "calendar_list",
+      "arguments": "{}"
+     }
+    },
+    {
+     "id": "c2",
+     "type": "function",
+     "function": {
+      "name": "get_context",
+      "arguments": "{}"
+     }
+    }
+   ]
+  },
+  {
+   "role": "tool",
+   "tool_call_id": "c1",
+   "content": "{\"error\": \"auth expired (401)\"}"
+  },
+  {
+   "role": "tool",
+   "tool_call_id": "c2",
+   "content": "{\"ok\": true}"
+  }
+ ]
+}
