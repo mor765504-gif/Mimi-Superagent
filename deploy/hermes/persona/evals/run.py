@@ -51,6 +51,8 @@ class Client:
 
     def chat(self, messages, tools=None, temperature=None, max_tokens=None) -> Dict[str, Any]:
         body: Dict[str, Any] = {"model": self.model, "messages": messages}
+        if getattr(self, "reasoning_effort", None):
+            body["reasoning_effort"] = self.reasoning_effort
         if tools:
             body["tools"] = tools
         t = self.temperature if temperature is None else temperature
@@ -228,6 +230,8 @@ def run_case(case: Dict[str, Any], arm_name: str, intervention: str, sample: int
             resp = client.chat(req, tools=tools)
             rec["api_calls"] += 1
             u = resp.get("usage") or {}
+            usage["reasoning_tokens"] = usage.get("reasoning_tokens", 0) + \
+                ((u.get("completion_tokens_details") or {}).get("reasoning_tokens") or 0)
             usage["prompt_tokens"] += u.get("prompt_tokens", 0)
             usage["completion_tokens"] += u.get("completion_tokens", 0)
             msg = resp["choices"][0]["message"]
@@ -277,10 +281,12 @@ def main(argv=None) -> int:
     ap.add_argument("--base-url", default="https://api.deepseek.com/v1")
     ap.add_argument("--model", default="deepseek-flash")
     ap.add_argument("--temperature", type=float, default=None)
+    ap.add_argument("--reasoning-effort", default=None, help="sent as reasoning_effort, e.g. medium/high/max")
     ap.add_argument("--env-file", default=None)
     ap.add_argument("--output", type=Path, required=True)
     args = ap.parse_args(argv)
     client = Client(args.base_url, args.model, load_key(args.env_file), args.temperature)
+    client.reasoning_effort = args.reasoning_effort
     args.planner_call = lambda instr, payload: client.chat(
         [{"role": "system", "content": instr}, {"role": "user", "content": payload}],
         temperature=0.2, max_tokens=320)["choices"][0]["message"].get("content") or ""
