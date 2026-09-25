@@ -5,6 +5,8 @@ import os
 from pathlib import Path
 import subprocess
 import unittest
+
+from infra_validation import EXTENSIONS
 from test_maintenance import OfflineCase, SCRIPTS, dummy_cred
 from test_safety import module
 from synthetic_reality import synthetic_pair
@@ -73,7 +75,7 @@ class RealityValidationTests(OfflineCase):
     def test_invalid_pair_preserves_entire_published_directory(self):
         self.assertEqual(self.generate_subs().returncode, 0)
         before = {p.name: p.read_bytes() for p in self.subs.iterdir()}
-        self.assertEqual(len(before), 8)
+        self.assertEqual(len(before), 2 * len(EXTENSIONS))
         cred = dummy_cred()
         cred['reality']['public_key'] = synthetic_pair('different identity')[1]
         self.cred.write_text(json.dumps(cred))

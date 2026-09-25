@@ -4,14 +4,22 @@
 
 For current work, read:
 1. `README.md`
-2. `docs/architecture/LEAN_CORE.md`
-3. `docs/program/NEXT.md`
-4. the relevant component README/code
-5. `docs/SERVER_STATE.md` only when dated deployment evidence matters
+2. `docs/architecture/REPOSITORY.md` (repository control model)
+3. `docs/architecture/LEAN_CORE.md`
+4. `docs/program/NEXT.md` and `docs/plans/README.md`
+5. the relevant component README/code
+6. `docs/SERVER_STATE.md` only when dated deployment evidence matters
 
-`docs/v4-architecture/`, `docs/baseline/`, old work packages, old PRs and `vps/` snapshots are historical or compatibility material unless the current Lean docs explicitly reuse them. The exception is `docs/v4-architecture/CAPABILITY_COVERAGE.md`, which preserves the original AH-001…AH-112 product wording.
+`docs/history/v4-architecture/`, `docs/history/baseline/`, old work packages, old PRs and `vps/` snapshots are historical or compatibility material unless the current Lean docs explicitly reuse them. The exception is `docs/architecture/CAPABILITY_COVERAGE.md`, which preserves the original AH-001…AH-112 product wording.
 
 Do not revive an old architecture merely because its document is detailed.
+
+## Repository control model
+
+- This repository is the single source of truth. `assisthub-attendance` and `runcaihub-infra` were deleted on 2026-09-24 after verifying their content is here; change `attendance/` and `infra/` here.
+- GitHub `main` is the control center. Construction happens on `area/<area>` branches in `.worktrees/<area>`; one primary writer per area. Merge a finished change group to `main` through a PR.
+- Unlanded plans go to `docs/plans/`. Stage snapshots, drafts and freeze records stay in the area worktree, not on `main`. Superseded material goes to `docs/history/`.
+- Agents never fill in secrets. When a step needs a credential, stop and name the variable and its location for the user. Request the narrowest permission/scope that works.
 
 ## Personal-project engineering discipline
 
@@ -28,7 +36,7 @@ Do not revive an old architecture merely because its document is detailed.
 
 Use hashes where they are part of the actual protocol: Git object identity, content-addressed evidence, source-event idempotency, the shared Node/Python spool format, migration integrity, backup/package integrity and approval payload binding.
 
-Do not refresh whole-repository or historical-package checksum lists after ordinary documentation edits. `docs/v4-architecture/SHA256SUMS` and `docs/baseline/source-sha256.json` describe historical source versions, not the current working tree.
+Do not refresh whole-repository or historical-package checksum lists after ordinary documentation edits. `docs/history/v4-architecture/SHA256SUMS` and `docs/history/baseline/source-sha256.json` describe historical source versions, not the current working tree.
 
 ## Source copies
 
@@ -42,3 +50,8 @@ Do not refresh whole-repository or historical-package checksum lists after ordin
 - Production claims require fresh observation or an explicit dated source.
 - Keep old PostgreSQL/API/ops compatibility paths until their remaining consumers and rollback needs are gone.
 - For `infra/`, also follow `infra/AGENTS.md`; its network-specific restrictions remain stricter.
+
+## Persona (秘秘) work
+
+人物卡、世界书和秘秘交互调优任务，先读 `.claude/skills/persona-coach/SKILL.md`。
+唯一人物编辑源为 `deploy/hermes/persona/card.json`；修改人物不等于授权部署，不改变 Core/SRE 的工具权限。

@@ -48,6 +48,22 @@ TOOL_SPECS = [
      "Read-only: nothing here opens, labels or answers mail.",
      "inputSchema": {"type": "object", "properties": {"hours": {"type": ["integer", "null"]}},
                      "additionalProperties": False}},
+    {"name": "get_email_thread", "description": "Read whole Gmail threads live (full plain-text bodies, "
+     "from/to/cc, sent time with the sender's timezone, attachment names, message_id). Give thread_id, or "
+     "counterpart (a name or address) and/or keyword, optionally after/before as YYYY-MM-DD. Read-only: it never "
+     "sends, deletes, labels or marks mail read.",
+     "inputSchema": {"type": "object", "properties": {
+         "thread_id": {"type": ["string", "null"]}, "counterpart": {"type": ["string", "null"]},
+         "keyword": {"type": ["string", "null"]}, "after": {"type": ["string", "null"]},
+         "before": {"type": ["string", "null"]}, "max_threads": {"type": ["integer", "null"]}},
+         "additionalProperties": False}},
+    {"name": "get_moodle_assignments", "description": "Moodle assignments from the collector: course code and "
+     "name, title, due time, Moodle's submission status text and submitted (yes/no/draft/unknown), link. Filter by "
+     "assignment_ids (the id in view.php?id=...) or course (code or name fragment). description is null until the "
+     "collector captures it. Read-only.",
+     "inputSchema": {"type": "object", "properties": {
+         "assignment_ids": {"type": ["array", "null"], "items": {"type": "string"}},
+         "course": {"type": ["string", "null"]}}, "additionalProperties": False}},
     {"name": "get_tasks", "description": "Open secretary tasks grouped as overdue / today (UTC+8) / upcoming / "
      "undated, plus snoozed ones. Use task_id from here for complete_task, snooze and reschedule_task.",
      "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False}},

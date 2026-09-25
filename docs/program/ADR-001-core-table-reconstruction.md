@@ -15,7 +15,7 @@
 
 2026-09-16T07:52Z，Neon 账号级计算配额耗尽，三个项目全部拒绝连接。B03 实测确认：
 
-- 源库**完全不可读**（见 `docs/architecture/DATA_BASELINE.json`）
+- 源库**完全不可读**（见 `docs/history/DATA_BASELINE-2026-09-16.json`）
 - 全盘搜索 dump / 导出 / 备份，**结果为 0**
 - 从未存在任何形式的数据库备份
 
