@@ -90,6 +90,13 @@ class ToolListTest(unittest.TestCase):
         for forbidden in ("drive_upload", "drive_download", "drive_share", "drive_delete"):
             self.assertNotIn(forbidden, names)
 
+    def test_account_label_names_the_mailbox_in_every_tool(self):
+        response = m.handle_message({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}, fake_skill(),
+                                    account="Monash uni mail a@monash.edu")
+        tools = response["result"]["tools"]
+        self.assertTrue(all(t["description"].startswith("[Monash uni mail a@monash.edu] ") for t in tools))
+        self.assertFalse(m.TOOL_SPECS[0]["description"].startswith("["))  # shared specs untouched
+
     def test_initialize(self):
         response = m.handle_message({"jsonrpc": "2.0", "id": 1, "method": "initialize"}, fake_skill())
         self.assertEqual(response["result"]["serverInfo"]["name"], "google-workspace")

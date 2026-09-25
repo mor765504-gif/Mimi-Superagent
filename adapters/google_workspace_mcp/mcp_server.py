@@ -7,7 +7,10 @@ refresh and output shapes stay Hermes's. The one addition is gmail_bulk_modify
 build_service. Commands that read or write the server's own files (drive upload,
 download) or widen sharing are not exposed.
 Framing is the same newline-delimited JSON-RPC 2.0 as core's mcp_server.
-GWS_SKILL_DIR points at the skill; HERMES_HOME at the profile holding google_token.json.
+GWS_SKILL_DIR points at the skill; HERMES_HOME at the directory holding google_token.json
+and google_client_secret.json, so one server process is one Google account. Run one
+process per account; GWS_ACCOUNT names the mailbox in every tool description so the
+agent can tell the accounts apart.
 """
 from __future__ import annotations
 
@@ -165,13 +168,15 @@ def _result(msg_id, result):
     return {"jsonrpc": "2.0", "id": msg_id, "result": result}
 
 
-def handle_message(msg, skill):
+def handle_message(msg, skill, account=""):
     msg_id, method, params = msg.get("id"), msg.get("method"), msg.get("params") or {}
     if method == "initialize":
         return _result(msg_id, {"protocolVersion": PROTOCOL_VERSION, "capabilities": {"tools": {}},
                                 "serverInfo": {"name": "google-workspace", "version": "1"}})
     if method == "tools/list":
-        return _result(msg_id, {"tools": TOOL_SPECS})
+        tools = TOOL_SPECS if not account else [
+            dict(spec, description="[%s] %s" % (account, spec["description"])) for spec in TOOL_SPECS]
+        return _result(msg_id, {"tools": tools})
     if method == "tools/call":
         name, arguments = params.get("name"), dict(params.get("arguments") or {})
         if name not in SKILL_TOOLS and name != BULK_SPEC["name"]:
@@ -188,14 +193,14 @@ def handle_message(msg, skill):
     return {"jsonrpc": "2.0", "id": msg_id, "error": {"code": -32601, "message": "method not found"}}
 
 
-def serve(skill, in_stream=None, out_stream=None):
+def serve(skill, in_stream=None, out_stream=None, account=""):
     in_stream = in_stream if in_stream is not None else sys.stdin
     out_stream = out_stream if out_stream is not None else sys.stdout
     for line in in_stream:
         if not line.strip():
             continue
         try:
-            response = handle_message(json.loads(line), skill)
+            response = handle_message(json.loads(line), skill, account)
         except ValueError:
             response = {"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "parse error"}}
         if response is not None:
@@ -215,7 +220,7 @@ def load_skill(skill_dir):
 def main():
     protocol_out = sys.stdout
     sys.stdout = sys.stderr  # anything the skill prints outside a tool call must not reach the protocol stream
-    serve(load_skill(os.environ["GWS_SKILL_DIR"]), sys.stdin, protocol_out)
+    serve(load_skill(os.environ["GWS_SKILL_DIR"]), sys.stdin, protocol_out, os.environ.get("GWS_ACCOUNT", ""))
 
 
 if __name__ == "__main__":
