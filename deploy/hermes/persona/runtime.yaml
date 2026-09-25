@@ -6,6 +6,19 @@ timezone: Asia/Shanghai
 core_anchor_depth: 3
 facet_depth: 1
 wire_layout: user_runtime_blocks
+# Card fields injected per request (the generated static SOUL carries name, description and
+# system_prompt). Order here is their order within the slot, ahead of lorebook entries.
+card_field_slots:
+  scenario: after_char
+  personality: core_anchor
+# Condition fields derived from this turn's tool receipts: field → tool-name fragments,
+# matched on the name after any mcp__server__ prefix. Absent receipt = field unset.
+evidence_fields:
+  calendar_read_status: [calendar_list, get_schedule]
+  calendar_write_status: [calendar_create, record_event]
+  email_read_status: [gmail_search, get_inbox, get_email_thread]
+  ops_read_status: [ops_overview, ops_vpn_check, ops_logs, ops_service_status, ops_drift, ops_changes, ops_subscription_check, ops_pending]
+  approval_request_status: [ops_request_action]
 budget:
   # Cap on what the engine ADDS per request; the host prompt and compression are untouched.
   max_dynamic_tokens: 2200
