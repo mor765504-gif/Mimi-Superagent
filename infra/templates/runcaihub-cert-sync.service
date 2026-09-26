@@ -1,0 +1,5 @@
+[Unit]
+Description=Reload sing-box after Caddy certificate changes
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/runcaihub-cert-sync

@@ -11,6 +11,11 @@
 		reverse_proxy 127.0.0.1:8787
 	}
 
+	handle_path /mimi/* {
+		root * /srv/mimi-oauth
+		file_server
+	}
+
 	handle /share-intake/download/* {
 		reverse_proxy 127.0.0.1:8791
 	}

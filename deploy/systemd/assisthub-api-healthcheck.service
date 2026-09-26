@@ -1,0 +1,14 @@
+[Unit]
+Description=AssistHub API and Neon health check
+After=assisthub-api.service
+
+[Service]
+Type=oneshot
+User=assisthub
+Group=assisthub
+ExecStart=/usr/bin/curl --fail --silent --show-error --max-time 15 http://127.0.0.1:8787/health
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+RestrictAddressFamilies=AF_INET AF_INET6

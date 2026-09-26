@@ -1,0 +1,9 @@
+[Unit]
+Description=AssistHub nightly PostgreSQL dump (03:20 MYT)
+
+[Timer]
+OnCalendar=*-*-* 19:20:00 UTC
+Persistent=true
+
+[Install]
+WantedBy=timers.target

@@ -1,0 +1,8 @@
+[Unit]
+Description=Check Caddy certificate changes daily
+[Timer]
+OnBootSec=3min
+OnCalendar=daily
+Persistent=true
+[Install]
+WantedBy=timers.target

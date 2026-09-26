@@ -1,0 +1,14 @@
+[Unit]
+Description=AssistHub nightly PostgreSQL dump
+After=postgresql.service
+Requires=postgresql.service
+
+[Service]
+Type=oneshot
+User=postgres
+ExecStart=/usr/local/bin/assisthub-pg-backup
+PrivateTmp=true
+ProtectSystem=strict
+ReadWritePaths=/var/backups/assisthub
+ProtectHome=true
+NoNewPrivileges=true
