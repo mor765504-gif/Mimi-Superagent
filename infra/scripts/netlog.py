@@ -1,0 +1,194 @@
+#!/usr/bin/env python3
+"""RuncaiHub network performance log: one sample every 5 minutes, kept for 7 days.
+
+  runcaihub-netlog sample            # take one sample, append it, drop files older than 7 days
+  runcaihub-netlog report [HOURS]    # hourly table for the last HOURS (default 24)
+
+Each sample records the Korea AI upstream (ping and an HTTPS request through it), the same
+request direct from Hong Kong, and a 5-minute summary of sing-box connections and error
+classes. Upstream credentials are read from the sing-box config and never written out.
+"""
+import collections
+import datetime
+import json
+import math
+from pathlib import Path
+import re
+import statistics
+import subprocess
+import sys
+
+LOG_DIR = Path('/var/log/runcaihub/netlog')
+SINGBOX_CONFIG = Path('/etc/sing-box/config.json')
+UPSTREAM_TAG = 'KR_TEST'
+PROBE_URL = 'https://www.cloudflare.com/cdn-cgi/trace'
+KEEP_DAYS = 7
+WINDOW = '-5min'
+CURL_FORMAT = '%{time_connect} %{time_appconnect} %{time_starttransfer} %{time_total} %{http_code}'
+
+ANSI = re.compile(r'\x1b\[[0-9;]*m')
+LINE = re.compile(r'^\S+ \S+ \S+ (\w+) \[\d+ [^\]]*\] (.*)$')
+CONN = re.compile(r'^inbound/\w+\[([\w-]+)\]: \[([\w-]+)\] inbound connection')
+ERROR_CLASSES = (
+    ('mux_eof', 'mux connection closed'),
+    ('reality_invalid', 'REALITY: processed invalid connection'),
+    ('flow_mismatch', 'flow mismatch'),
+    ('ss_replay', 'salt not unique'),
+    ('ss_probe', 'bad header'),
+    ('ss_probe', 'message authentication failed'),
+    ('kr_upstream', f'outbound/http[{UPSTREAM_TAG}]'),
+    ('direct_timeout', 'outbound/direct[direct]: dial tcp'),
+    ('dns_fail', 'lookup '),
+)
+
+
+def parse_curl(out):
+    parts = out.split()
+    if len(parts) != 5:
+        return {'ok': False}
+    connect, tls, ttfb, total = (round(float(v) * 1000) for v in parts[:4])
+    code = int(parts[4])
+    return {'connect_ms': connect, 'tls_ms': tls, 'ttfb_ms': ttfb, 'total_ms': total,
+            'http': code, 'ok': 200 <= code < 400}
+
+
+def parse_ping(out):
+    loss = re.search(r'([\d.]+)% packet loss', out)
+    rtt = re.search(r'= [\d.]+/([\d.]+)/([\d.]+)/', out)
+    return {'loss_pct': float(loss.group(1)) if loss else 100.0,
+            'avg_ms': round(float(rtt.group(1)), 1) if rtt else None,
+            'max_ms': round(float(rtt.group(2)), 1) if rtt else None}
+
+
+def classify(message):
+    for name, needle in ERROR_CLASSES:
+        if needle in message:
+            return name
+    return 'other'
+
+
+def summarize_journal(lines):
+    conns, errors = collections.Counter(), collections.Counter()
+    for raw in lines:
+        m = LINE.match(ANSI.sub('', raw))
+        if not m:
+            continue
+        level, message = m.groups()
+        if level in ('ERROR', 'WARN'):
+            errors[classify(message)] += 1
+            continue
+        c = CONN.match(message)
+        if c:
+            conns[f'{c.group(1)}/{c.group(2)}'] += 1
+    return {'conns': dict(conns), 'errors': dict(errors)}
+
+
+def run(cmd, stdin=None, timeout=30):
+    try:
+        return subprocess.run(cmd, input=stdin, capture_output=True, text=True, timeout=timeout).stdout
+    except (OSError, subprocess.TimeoutExpired):
+        return ''
+
+
+def upstream():
+    """Return (host, proxy URL) of the Korea upstream; the URL carries credentials."""
+    for o in json.loads(SINGBOX_CONFIG.read_text()).get('outbounds', []):
+        if o.get('tag') == UPSTREAM_TAG:
+            auth = f"{o['username']}:{o['password']}@" if o.get('username') else ''
+            return o['server'], f"http://{auth}{o['server']}:{o['server_port']}"
+    raise SystemExit(f'outbound {UPSTREAM_TAG} not found in {SINGBOX_CONFIG}')
+
+
+def curl(proxy=None):
+    cmd = ['curl', '-s', '-o', '/dev/null', '--max-time', '15', '-w', CURL_FORMAT]
+    if proxy:
+        # Pass the proxy through a stdin config so the credentials never appear in argv.
+        return parse_curl(run(cmd + ['-K', '-', PROBE_URL], stdin=f'proxy = "{proxy}"\n'))
+    return parse_curl(run(cmd + [PROBE_URL]))
+
+
+def sample(now):
+    host, proxy = upstream()
+    journal = run(['journalctl', '-u', 'sing-box', '--since', WINDOW, '--no-pager', '-o', 'cat'])
+    return {'ts': now.isoformat(timespec='seconds'),
+            'kr_ping': parse_ping(run(['ping', '-c', '5', '-q', '-W', '2', host])),
+            'kr_http': curl(proxy),
+            'hk_http': curl(),
+            'singbox': summarize_journal(journal.splitlines()),
+            'load1': float(Path('/proc/loadavg').read_text().split()[0])}
+
+
+def append(log_dir, record, now):
+    log_dir.mkdir(parents=True, exist_ok=True)
+    with open(log_dir / f'{now.date().isoformat()}.jsonl', 'a') as f:
+        f.write(json.dumps(record, sort_keys=True) + '\n')
+    oldest = now.date() - datetime.timedelta(days=KEEP_DAYS)
+    for path in log_dir.glob('*.jsonl'):
+        try:
+            day = datetime.date.fromisoformat(path.stem)
+        except ValueError:
+            continue
+        if day < oldest:
+            path.unlink()
+
+
+def p95(values):
+    ordered = sorted(values)
+    return ordered[math.ceil(0.95 * len(ordered)) - 1]
+
+
+def records(log_dir, since):
+    for path in sorted(log_dir.glob('*.jsonl')):
+        for line in path.read_text().splitlines():
+            try:
+                rec = json.loads(line)
+                if datetime.datetime.fromisoformat(rec['ts']) >= since:
+                    yield rec
+            except (ValueError, KeyError, TypeError):
+                continue
+
+
+def report(log_dir, since):
+    hours = collections.defaultdict(list)
+    for rec in records(log_dir, since):
+        hours[rec['ts'][:13].replace('T', ' ')].append(rec)
+    out = ['hour          n  kr_fail kr_p50 kr_p95 ping_ms loss% hk_p50 ai_conns errors',
+           '(ms; kr = HTTPS through the Korea upstream, hk = same request direct from HK)']
+    for hour in sorted(hours):
+        recs = hours[hour]
+        kr = [r['kr_http']['total_ms'] for r in recs if r.get('kr_http', {}).get('ok')]
+        hk = [r['hk_http']['total_ms'] for r in recs if r.get('hk_http', {}).get('ok')]
+        ping = [r['kr_ping']['avg_ms'] for r in recs if r.get('kr_ping', {}).get('avg_ms') is not None]
+        loss = [r['kr_ping']['loss_pct'] for r in recs if 'kr_ping' in r]
+        ai = sum(v for r in recs for k, v in r.get('singbox', {}).get('conns', {}).items()
+                 if k.startswith('kr-test-in/') or k.endswith('-ai'))
+        errors = collections.Counter()
+        for r in recs:
+            errors.update(r.get('singbox', {}).get('errors', {}))
+
+        def fmt(v):
+            return '-' if v is None else str(round(v))
+        out.append(' '.join([
+            hour, str(len(recs)), str(len(recs) - len(kr)),
+            fmt(statistics.median(kr) if kr else None), fmt(p95(kr) if kr else None),
+            fmt(statistics.mean(ping) if ping else None), fmt(statistics.mean(loss) if loss else None),
+            fmt(statistics.median(hk) if hk else None), str(ai),
+            ','.join(f'{k}={v}' for k, v in errors.most_common()) or '-']))
+    return '\n'.join(out)
+
+
+def main(argv):
+    now = datetime.datetime.now().astimezone()
+    if argv[:1] == ['sample']:
+        append(LOG_DIR, sample(now), now)
+    elif argv[:1] == ['report'] and len(argv) <= 2:
+        hours = int(argv[1]) if len(argv) == 2 else 24
+        print(report(LOG_DIR, now - datetime.timedelta(hours=hours)))
+    else:
+        print(__doc__.strip(), file=sys.stderr)
+        return 2
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main(sys.argv[1:]))
