@@ -1,0 +1,16 @@
+[Unit]
+Description=AssistHub daily highest-level strategy discovery
+After=network-online.target
+[Service]
+Type=oneshot
+User=assisthub
+Group=assisthub
+WorkingDirectory=/opt/assisthub/intelligence-production/releases/59b4a96bda207155
+EnvironmentFile=/etc/runcaihub/secrets/intelligence-production.env
+Environment=PYTHONDONTWRITEBYTECODE=1
+ExecStart=/opt/assisthub/intelligence-eval/venv/bin/python /opt/assisthub/intelligence-production/releases/59b4a96bda207155/strategy_discover.py
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+MemoryMax=256M

@@ -1,0 +1,8 @@
+[Unit]
+Description=AssistHub daily strategy input schedule
+[Timer]
+OnCalendar=*-*-* 08:00:00 Asia/Kuala_Lumpur
+Persistent=true
+Unit=assisthub-strategy-discovery.service
+[Install]
+WantedBy=timers.target
