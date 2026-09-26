@@ -1,0 +1,20 @@
+[
+  {
+    "file": "/usr/local/lib/runcaihub/subs.py",
+    "old_installed_sha256": "ba96e6ef97cfa88a744e08d883e7beeb377c6275fc1fe4736b00e4dec04d7fc8",
+    "new_installed_sha256": "167e4fe27b9e3a90c0bfdcbc52c2a095f7aa3bdfae9352ea262e95e9bbad9bd1",
+    "baseline": "old-host installed file copied to new host; only host literal adaptation; repo commit mapping not independently asserted"
+  },
+  {
+    "file": "/usr/local/lib/runcaihub/infra_validation.py",
+    "old_installed_sha256": "b87e5836ef3c695d7e6db1cd9518d5ab57913792457a52320bb46a7cda8088e3",
+    "new_installed_sha256": "8e76e132270420b799ea31fbabe10419d9faf5332c995ef34875662ed0577d37",
+    "baseline": "old-host installed file copied to new host; only host literal adaptation; repo commit mapping not independently asserted"
+  },
+  {
+    "file": "/usr/local/sbin/runcaihub-cert-sync",
+    "old_installed_sha256": "ceb61a209a6f43eef7db321a9e2725f0c3f8777363af5b416da02384e23d9bc1",
+    "new_installed_sha256": "6bac27ec0a68cc008c9bda0b45d0392ec4b20e4fb3b0ce15c9230854f62b1377",
+    "baseline": "old-host installed file copied to new host; only host literal adaptation; repo commit mapping not independently asserted"
+  }
+]

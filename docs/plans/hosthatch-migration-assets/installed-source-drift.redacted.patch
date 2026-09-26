@@ -1,0 +1,43 @@
+# Review-only redacted diff; placeholders make this non-applicable. Actual private sources remain outside Git.
+--- old-installed/subs.py
++++ new-installed/subs.py
+@@ -26,6 +26,6 @@
+ CFG = "/etc/sing-box/config.json"
+ DIR = "/srv/runcaihub-subscriptions"
+-IP = "<OLD_HOST_IPV4>"
+-DOMAIN = "<OLD_HOST_SSLIP_DOMAIN>"
++IP = '<NEW_HOST_IPV4>'
++DOMAIN = '<NEW_HOST_SSLIP_DOMAIN>'
+ REALITY_SNI = "www.microsoft.com"
+ 
+--- old-installed/infra_validation.py
++++ new-installed/infra_validation.py
+@@ -317,5 +317,5 @@
+     for role, identity in roles:
+         if not safe:
+-            families = [('V4', '<OLD_HOST_IPV4>')] + ([('V6', user['v6'])] if mode == 'legacy' else [])
++            families = [('V4', '<NEW_HOST_IPV4>')] + ([('V6', user['v6'])] if mode == 'legacy' else [])
+             for family, endpoint in families:
+                 name = role + '-REALITY-' + family
+@@ -326,9 +326,9 @@
+                                'reality-opts': {'public-key': reality['public_key'], 'short-id': reality['short_id']}}
+         name = role + '-HY2'
+-        nodes[name] = {'name': name, 'type': 'hysteria2', 'server': '<OLD_HOST_SSLIP_DOMAIN>',
++        nodes[name] = {'name': name, 'type': 'hysteria2', 'server': '<NEW_HOST_SSLIP_DOMAIN>',
+                        'port': 443, 'password': identity['hy2_password'],
+-                       'sni': '<OLD_HOST_SSLIP_DOMAIN>', 'skip-cert-verify': False}
++                       'sni': '<NEW_HOST_SSLIP_DOMAIN>', 'skip-cert-verify': False}
+     if mode == 'legacy':
+-        nodes['KR-AI'] = {'name': 'KR-AI', 'type': 'ss', 'server': '<OLD_HOST_IPV4>', 'port': 8444,
++        nodes['KR-AI'] = {'name': 'KR-AI', 'type': 'ss', 'server': '<NEW_HOST_IPV4>', 'port': 8444,
+                           'cipher': '2022-blake3-aes-256-gcm', 'password': kr_password(cfg), 'udp': False}
+     return mode, nodes
+--- old-installed/runcaihub-cert-sync
++++ new-installed/runcaihub-cert-sync
+@@ -1,5 +1,5 @@
+ #!/usr/bin/env bash
+ set -euo pipefail
+-cert=$(find /var/lib/caddy/.local/share/caddy/certificates -type f -name '<OLD_HOST_SSLIP_DOMAIN>.crt' | head -1)
++cert=$(find /var/lib/caddy/.local/share/caddy/certificates -type f -name '<NEW_HOST_SSLIP_DOMAIN>.crt' | head -1)
+ state=/var/lib/runcaihub-cert.sha256
+ new=$(sha256sum "$cert" | awk '{print $1}')
