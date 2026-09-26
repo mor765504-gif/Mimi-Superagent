@@ -296,6 +296,22 @@ class TransportTests(unittest.TestCase):
             with self.subTest(transport=transport), self.assertRaises(ValueError):
                 buildconfig.update_config(role_config(), cred)
 
+    def test_closed_8444_inbound_is_supported_and_its_route_stays_mandatory(self):
+        closed = role_config()
+        closed['inbounds'] = [i for i in closed['inbounds'] if i['tag'] != 'kr-test-in']
+        closed['route']['rules'] = [r for r in closed['route']['rules'] if r.get('inbound') != ['kr-test-in']]
+        result = buildconfig.update_config(closed, role_cred())
+        self.assertEqual(buildconfig.update_config(result, role_cred()), result)
+        self.assertTrue(any(r.get('outbound') == 'synthetic-korea' and 'auth_user' in r
+                            for r in result['route']['rules']))
+        stray = copy.deepcopy(closed)
+        stray['route']['rules'].append({'inbound': ['kr-test-in'], 'outbound': 'direct'})
+        orphan = role_config()
+        orphan['route']['rules'] = [r for r in orphan['route']['rules'] if r.get('inbound') != ['kr-test-in']]
+        for config in (stray, orphan):
+            with self.assertRaises(ValueError):
+                buildconfig.update_config(config, role_cred())
+
     def test_near_generated_blocks_are_not_silently_replaced(self):
         original = buildconfig.update_config(role_config(), role_cred())
         self.assertEqual(len(original['route']['rules']), 6)

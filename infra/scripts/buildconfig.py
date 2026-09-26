@@ -65,7 +65,7 @@ def _merge_users(inbound, identities):
         existing.append(entry)
 
 
-def _ai_routes(config, cred, identities):
+def _ai_routes(config, cred, identities, legacy_inbound=True):
     transport = cred.get('transport')
     require(isinstance(transport, dict) and isinstance(transport.get('ai_outbound'), str)
             and bool(transport['ai_outbound']), 'missing AI outbound selection')
@@ -108,16 +108,20 @@ def _ai_routes(config, cred, identities):
         del rules[boundary:boundary + 3]
 
     # Supported migration shape: leading safety rejects, one unconditional
-    # legacy TW inbound route, then ordinary routes. Anything requiring policy
-    # interpretation (logical rules, sniffing, late rejections) needs review.
-    require(boundary < len(rules), 'missing legacy Korea route')
-    legacy = rules[boundary]
-    allowed = {'inbound', 'outbound', 'action', 'network'}
-    require(set(legacy) <= allowed and legacy.get('inbound') in (['kr-test-in'], 'kr-test-in')
-            and legacy.get('outbound') == target and legacy.get('action', 'route') == 'route'
-            and legacy.get('network', 'tcp') in ('tcp', ['tcp']),
-            'ambiguous or mismatched legacy Korea route')
-    for rule in rules[boundary + 1:]:
+    # legacy Korea inbound route (only while the 8444 inbound exists; without
+    # it that traffic would leave through the default outbound), then ordinary
+    # routes. Anything requiring policy interpretation needs review.
+    ordinary = boundary
+    if legacy_inbound:
+        require(boundary < len(rules), 'missing legacy Korea route')
+        legacy = rules[boundary]
+        allowed = {'inbound', 'outbound', 'action', 'network'}
+        require(set(legacy) <= allowed and legacy.get('inbound') in (['kr-test-in'], 'kr-test-in')
+                and legacy.get('outbound') == target and legacy.get('action', 'route') == 'route'
+                and legacy.get('network', 'tcp') in ('tcp', ['tcp']),
+                'ambiguous or mismatched legacy Korea route')
+        ordinary = boundary + 1
+    for rule in rules[ordinary:]:
         require('auth_user' not in rule and rule.get('type', 'default') == 'default'
                 and rule.get('action', 'route') == 'route'
                 and isinstance(rule.get('outbound'), str) and rule['outbound'] in tags
@@ -137,8 +141,10 @@ def _update_roles(current, cred, identities):
     require(all(isinstance(tag, str) and tag for tag in tags) and len(set(tags)) == len(tags),
             'missing or duplicate inbound tag')
     by_tag = {i['tag']: i for i in result['inbounds']}
-    require('kr-test-in' in by_tag and by_tag['kr-test-in'].get('type') == 'shadowsocks',
-            'missing supported legacy Korea inbound')
+    # The SS2022 8444 inbound was closed on V2 servers (2026-09-26); when present it must be the known shape.
+    legacy_inbound = 'kr-test-in' in by_tag
+    require(not legacy_inbound or by_tag['kr-test-in'].get('type') == 'shadowsocks',
+            'unsupported legacy Korea inbound')
     for tag, kind in (('hy2-in', 'hysteria2'), ('reality-in', 'vless')):
         inbound = by_tag.get(tag)
         require(isinstance(inbound, dict) and inbound.get('type') == kind,
@@ -155,7 +161,7 @@ def _update_roles(current, cred, identities):
                     and reality.get('short_id') == [cred['reality']['short_id']],
                     'REALITY settings differ; migration requires separate review')
         _merge_users(inbound, identities)
-    _ai_routes(result, cred, identities)
+    _ai_routes(result, cred, identities, legacy_inbound)
     return result
 
 
