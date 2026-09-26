@@ -75,6 +75,26 @@ runcaihub-netlog report 168    # 最近 7 天
 
 `kr_p50/kr_p95` 明显高于平时，或 `ping_ms` 与 `loss%` 同步上升时，问题在香港到韩国上游这一段；`hk_p50` 同时变高，问题在 VPS 本身或香港出口。安装后需手动 `systemctl enable --now runcaihub-netlog.timer` 才开始采样。
 
+## WARP 中转（香港 → 韩国上游）
+
+VPS 到韩国上游（KT 线路）默认经 HE 绕美国，RTT 约 190ms。2026-09-26 起，这一段经 Cloudflare WARP 走：
+
+- 容器 `runcaihub-warp`：官方客户端，代理模式（只支持 MASQUE，不能改用 WireGuard），构建文件在 `infra/warp/`。登记数据在持久卷 `/var/lib/runcaihub-warp`，端口只开放在 `127.0.0.1:40001`，内存上限 300MB，`--restart unless-stopped`。
+- sing-box：`KR_TEST` 的 `detour` 指向 urltest 组 `KR_DIAL = [WARP, direct]`。测速地址就是上游代理本身（`http://<上游IP>:<端口>/`），所以组里选的是到上游最快的那条路；WARP 不通时自动退回直连。生成器 `update_config` 干跑与该配置一致。
+- 效果：AI 节点回环自测从约 1.0 秒降到约 0.55 秒。`runcaihub-netlog report` 的 `warp_p50` 与 `kr_p50` 分别是经 WARP 和直连的耗时，`warp_fail` 升高说明 WARP 掉线。
+
+重建容器：
+
+```bash
+docker build -t runcaihub-warp infra/warp
+docker rm -f runcaihub-warp
+docker run -d --name runcaihub-warp --restart unless-stopped --memory 300m \
+  --cap-add NET_ADMIN --device /dev/net/tun \
+  -v /var/lib/runcaihub-warp:/var/lib/cloudflare-warp -p 127.0.0.1:40001:40001 runcaihub-warp
+```
+
+**上游代理换 IP 时**，旧 IP 同时出现在 sing-box 的 `KR_TEST.server`、`KR_DIAL.url`，以及 `/etc/assisthub-core/share-intake.env`、`/etc/runcaihub/secrets/kr-proxy.env` 中。先备份，再用 `grep -rl <旧IP> /etc` 找出全部位置并一并替换，然后 `sing-box check`，最后重启 `sing-box` 和 `assisthub-share-intake`。
+
 ## 应急：SSH 都进不去
 
 如另行获准维护且 SSH 不可达，使用 Evoxt VNC 继续只读诊断。不自动重装、恢复快照、改防火墙、路由、netplan 或重启 VPS。

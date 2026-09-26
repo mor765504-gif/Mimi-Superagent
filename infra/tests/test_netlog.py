@@ -72,7 +72,8 @@ class FileTests(unittest.TestCase):
                 kr = {'ok': False} if total is None else {'ok': True, 'total_ms': total}
                 recs.append({'ts': f'2026-09-26T12:{minute:02d}:00+08:00',
                              'kr_ping': {'loss_pct': 10.0, 'avg_ms': 190.0, 'max_ms': 200.0},
-                             'kr_http': kr, 'hk_http': {'ok': True, 'total_ms': 25},
+                             'kr_http': kr, 'kr_warp': {'ok': True, 'total_ms': 500},
+                             'hk_http': {'ok': True, 'total_ms': 25},
                              'singbox': {'conns': {'reality-in/u1-ai': 3},
                                          'errors': {'mux_eof': 2}}})
             (d / '2026-09-26.jsonl').write_text(
@@ -81,8 +82,9 @@ class FileTests(unittest.TestCase):
             text = netlog.report(d, since)
             self.assertIn('2026-09-26 12', text)
             row = [l for l in text.splitlines() if l.startswith('2026-09-26 12')][0]
-            # samples, KR fails, KR p50/p95, ping avg/loss, HK p50, AI conns, errors
-            self.assertEqual(row.split()[2:9], ['3', '1', '1100', '1200', '190', '10', '25'])
+            # samples, KR fails, KR p50/p95, WARP fails/p50, ping avg/loss, HK p50
+            self.assertEqual(row.split()[2:12],
+                             ['3', '1', '1100', '1200', '0', '500', '190', '10', '25', '9'])
             self.assertIn('mux_eof=6', row)
 
 
