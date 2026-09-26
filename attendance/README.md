@@ -18,7 +18,7 @@ Neon: attendance_posts / attendance_assets (evidence, sha256, provenance; pendin
          ▼
 assisthub-attendance-extract.timer (host, every 1 min)
   ├─ moodle_text   → text_parser (no model)
-  ├─ moodle_image  → DeepSeek deepseek-flash, two-read consensus + tiebreak
+  ├─ moodle_image  → vision gate (see below) → DeepSeek deepseek-flash, two-read consensus + tiebreak
   └─ linked_document → Google Doc export DOCX → word/document.xml document order
                       "Week N" heading ↔ following image (never imageN.png) → vision
          ▼
@@ -45,6 +45,16 @@ get_my_attendance_codes(week)  ← GET /v1/attendance?week=N, /v1/secretary/brie
 - An image that can't be downloaded or a DOCX without access → `resource_unreadable`, never "no code".
 - Vision output containing `?`, confidence below 0.99, or dates in the image that contradict the heading week → `ambiguous`; the code is not shown as your code.
 - No class mapping → returns every candidate group with `needs_group_mapping=true`; it never guesses.
+
+## When an image is read by the model (vision gate)
+
+Everything up to the model call is program logic and costs no tokens: the collector keeps only attendance-looking posts and content images, post text and tables go through `text_parser`, and DOCX images are mapped to weeks by headings. A pending image then goes to the model **unless** one of these rules applies (`pipeline.vision_skip_reason`):
+
+1. `same_image_already_read`: identical bytes for the same course and week were already read to a final result.
+2. `past_week`: `week_hint` is before the current teaching week.
+3. `post_text_has_my_code`: the text of the same post already gave every one of my classes (`student_class_map`) a verified code for that week.
+
+A skipped image is set to `superseded` with `extraction_error='skipped:<rule>'` and an audit row in `attendance_extraction_runs`. Images with no week hint, and replaced images from the same post (test J), are still read.
 
 ## Student classes (student_class_map)
 
