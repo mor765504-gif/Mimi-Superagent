@@ -17,7 +17,7 @@ EXTENSIONS = ('yaml', 'txt', 'conf', 'conf-safe', 'rules.conf')
 # Shadowrocket rules-only config: nodes come from the .txt subscription and are
 # picked by name, so the file holds no node and no credential.
 RULES_GROUP_OPTIONS = 'url=http://www.gstatic.com/generate_204, interval=600, tolerance=100, timeout=5'
-RULES_FILTERS = {'HK': '^HK-', 'AI': {'legacy': '^KR-AI$', 'v2': '^(AI-|KR-AI$)'}}
+RULES_FILTERS = {'HK': '^HK-', 'AI': {'legacy': '^KR-AI$', 'v2': '^AI-'}}
 
 
 def require(condition, message):
@@ -338,9 +338,9 @@ def _expected_groups(mode, extension):
                          'url': 'https://www.gstatic.com/generate_204', 'interval': 300},
                   'AI': {'name': 'AI', 'type': 'select', 'proxies': ['KR-AI']}}
         if mode == 'v2':
-            groups['AI']['proxies'] = ['AI-AUTO', 'KR-AI']
+            groups['AI']['proxies'] = ['AI-AUTO']
             groups['AI-AUTO'] = {'name': 'AI-AUTO', 'type': 'fallback',
-                                 'proxies': ['AI-REALITY-V4', 'AI-REALITY-V6', 'AI-HY2'],
+                                 'proxies': ['AI-REALITY-V4', 'AI-REALITY-V6', 'AI-HY2', 'KR-AI'],
                                  'url': 'https://www.gstatic.com/generate_204', 'interval': 60,
                                  'timeout': 5000, 'max-failed-times': 2, 'lazy': True}
         return groups
@@ -434,7 +434,9 @@ def _validate_contextual_rules(text, nodes, mode, cred, cfg, user):
                 + ['policy-regex-filter=' + (f if isinstance(f, str) else f[mode])]
                 for name, f in RULES_FILTERS.items()}
     _same(groups, expected)
-    wanted = {'HK': {n for n in nodes if n.startswith('HK-')}, 'AI': {n for n in nodes if not n.startswith('HK-')}}
+    # v2 keeps the SS2022 KR-AI node out of the Shadowrocket AI group, as AI-AUTO does on Mihomo.
+    ai = {n for n in nodes if n.startswith('AI-')} if mode == 'v2' else {'KR-AI'}
+    wanted = {'HK': {n for n in nodes if n.startswith('HK-')}, 'AI': ai}
     for name, parts in groups.items():
         pattern = re.compile(parts[-1].split('=', 1)[1])
         require({n for n in nodes if pattern.search(n)} == wanted[name], 'group filter does not select its nodes')

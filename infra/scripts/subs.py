@@ -97,9 +97,11 @@ def yaml_document(u, r, kr_pw, rules, mode='legacy', ai=None):
             reality('AI-REALITY-V4', IP, ai), reality('AI-REALITY-V6', u['v6'], ai),
             {'name': 'AI-HY2', 'type': 'hysteria2', 'server': DOMAIN, 'port': 443,
              'password': ai['hy2_password'], 'sni': DOMAIN, 'skip-cert-verify': False}, kr]
-        document['proxy-groups'][1]['proxies'] = ['AI-AUTO', 'KR-AI']
+        # Pin AI to AI-AUTO; the SS2022 KR-AI node is only its last fallback.
+        document['proxy-groups'][1]['proxies'] = ['AI-AUTO']
         document['proxy-groups'].append({
-            'name': 'AI-AUTO', 'type': 'fallback', 'proxies': ['AI-REALITY-V4', 'AI-REALITY-V6', 'AI-HY2'],
+            'name': 'AI-AUTO', 'type': 'fallback',
+            'proxies': ['AI-REALITY-V4', 'AI-REALITY-V6', 'AI-HY2', 'KR-AI'],
             'url': 'https://www.gstatic.com/generate_204', 'interval': 60,
             'timeout': 5000, 'max-failed-times': 2, 'lazy': True})
     return document

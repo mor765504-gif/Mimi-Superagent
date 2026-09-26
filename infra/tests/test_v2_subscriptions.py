@@ -91,11 +91,12 @@ class RenderTests(unittest.TestCase):
                     self.assertIn(node, old['proxies'])
             groups = {g['name']: g for g in doc['proxy-groups']}
             self.assertEqual(groups['HK'], old['proxy-groups'][0])
-            self.assertEqual(groups['AI'], {'name': 'AI', 'type': 'select', 'proxies': ['AI-AUTO', 'KR-AI']})
+            # AI is pinned to AI-AUTO; KR-AI is only its last fallback (it shares the same upstream).
+            self.assertEqual(groups['AI'], {'name': 'AI', 'type': 'select', 'proxies': ['AI-AUTO']})
             self.assertEqual(groups['AI-AUTO'], {'name': 'AI-AUTO', 'type': 'fallback',
                              'url': 'https://www.gstatic.com/generate_204', 'interval': 60,
                              'timeout': 5000, 'max-failed-times': 2, 'lazy': True,
-                             'proxies': FULL[3:6]})
+                             'proxies': FULL[3:7]})
             self.assertEqual([line.split('#')[-1] for line in unpack(generated[prefix + 'txt'])], FULL)
             for ext in ('conf', 'conf-safe'):
                 parts = sections(generated[prefix + ext])

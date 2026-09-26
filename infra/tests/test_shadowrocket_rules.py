@@ -51,7 +51,7 @@ class RulesConfTests(unittest.TestCase):
 
     def test_groups_select_exactly_the_subscription_nodes_by_name(self):
         for cred, ai_nodes in ((dummy_cred(), {'KR-AI'}),
-                               (v2_cred(), {'AI-REALITY-V4', 'AI-REALITY-V6', 'AI-HY2', 'KR-AI'})):
+                               (v2_cred(), {'AI-REALITY-V4', 'AI-REALITY-V6', 'AI-HY2'})):
             out = self.render(cred)
             user = cred['users'][0]
             names = {line.rsplit('#', 1)[1] for line in unpack(out[user['sub_tag'] + '.txt'])}
