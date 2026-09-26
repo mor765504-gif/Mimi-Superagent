@@ -29,7 +29,7 @@ python3 "$SRC/scripts/infra_validation.py" --check-dependencies
 LIB=/usr/local/lib/runcaihub
 BIN=/usr/local/bin
 install -d -m 755 "$DESTDIR$LIB" "$DESTDIR$BIN"
-for file in infra_io.py identity_model.py infra_validation.py routing_policy.py genkeys.py genkeys.sh buildconfig.py subs.py verify-conf.py verify-v6.py verify-reality.py; do
+for file in infra_io.py identity_model.py infra_validation.py routing_policy.py genkeys.py genkeys.sh buildconfig.py subs.py verify-conf.py verify-reality.py; do
   install -m 755 "$SRC/scripts/$file" "$DESTDIR$LIB/$file"
 done
 # Keep the exact pinned snapshot, provenance and upstream license together.
@@ -40,12 +40,12 @@ done
 install -m 755 "$SRC/scripts/status.sh" "$DESTDIR$BIN/runcaihub-status"
 install -m 755 "$SRC/scripts/traffic.py" "$DESTDIR$BIN/runcaihub-traffic"
 install -m 755 "$SRC/scripts/netlog.py" "$DESTDIR$BIN/runcaihub-netlog"
-for name in genkeys buildconfig subs verify-conf verify-v6 verify-reality; do
+for name in genkeys buildconfig subs verify-conf verify-reality; do
   wrapper="$DESTDIR$BIN/runcaihub-$name"
   printf '#!/bin/sh\nexec python3 "%s/%s.py" "$@"\n' "$LIB" "$name" > "$wrapper"
   chmod 755 "$wrapper"
 done
-for unit in runcaihub-traffic.service runcaihub-v6src.service; do
+for unit in runcaihub-traffic.service; do
   if [ -f "$DESTDIR/etc/systemd/system/$unit" ]; then
     install -m 644 "$SRC/templates/$unit" "$DESTDIR/etc/systemd/system/$unit"
   fi

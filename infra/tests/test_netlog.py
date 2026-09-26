@@ -49,6 +49,26 @@ class ParseTests(unittest.TestCase):
                                        'ss_replay': 1, 'ss_probe': 1, 'kr_upstream': 1, 'other': 1})
 
 
+SS = """Recv-Q Send-Q Local Address:Port Peer Address:Port Process
+0      0      [::ffff:23.27.96.243]:8445   [::ffff:116.4.1.2]:3321
+	 bbr wscale:8,7 rto:290 rtt:89.159/1.336 mss:1300 bytes_sent:10000 bytes_retrans:200 bytes_acked:9800 segs_out:161
+0      0      [::ffff:23.27.96.243]:8445   [::ffff:116.4.7.7]:3322
+	 bbr rtt:101.2/3.1 bytes_sent:30000 bytes_retrans:0 segs_out:61
+0      0      [::ffff:23.27.96.243]:8444 [::ffff:120.229.3.4]:25978
+	 bbr rtt:77.575/38.787 mss:1400 segs_out:3 segs_in:4
+"""
+
+
+class ClientTests(unittest.TestCase):
+    def test_client_side_retransmission_by_port_and_masked_client(self):
+        c = netlog.summarize_clients(SS)
+        self.assertEqual(c['ports'], {'8445': {'conns': 2, 'sent_kb': 40, 'retrans_pct': 0.5, 'rtt_ms': 95},
+                                      '8444': {'conns': 1, 'sent_kb': 0, 'retrans_pct': 0.0, 'rtt_ms': 78}})
+        self.assertEqual(c['clients'], {'116.4': {'conns': 2, 'retrans_pct': 0.5, 'rtt_ms': 95},
+                                        '120.229': {'conns': 1, 'retrans_pct': 0.0, 'rtt_ms': 78}})
+        self.assertEqual(netlog.summarize_clients(''), {'ports': {}, 'clients': {}})
+
+
 class FileTests(unittest.TestCase):
     def test_append_writes_daily_jsonl_and_prunes_after_seven_days(self):
         with tempfile.TemporaryDirectory() as d:
@@ -74,6 +94,8 @@ class FileTests(unittest.TestCase):
                              'kr_ping': {'loss_pct': 10.0, 'avg_ms': 190.0, 'max_ms': 200.0},
                              'kr_http': kr, 'kr_warp': {'ok': True, 'total_ms': 500},
                              'hk_http': {'ok': True, 'total_ms': 25},
+                             'clients': {'ports': {'8445': {'conns': 2, 'sent_kb': 100, 'retrans_pct': 1.5,
+                                                            'rtt_ms': 90}}, 'clients': {}},
                              'singbox': {'conns': {'reality-in/u1-ai': 3},
                                          'errors': {'mux_eof': 2}}})
             (d / '2026-09-26.jsonl').write_text(
@@ -86,6 +108,8 @@ class FileTests(unittest.TestCase):
             self.assertEqual(row.split()[2:12],
                              ['3', '1', '1100', '1200', '0', '500', '190', '10', '25', '9'])
             self.assertIn('mux_eof=6', row)
+            # client leg (REALITY 8445): retransmission %, RTT
+            self.assertEqual(row.split()[12:14], ['1.5', '90'])
 
 
 if __name__ == '__main__':

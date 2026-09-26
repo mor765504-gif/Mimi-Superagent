@@ -27,8 +27,7 @@ def v2_cred():
     return cred
 
 
-FULL = ['HK-REALITY-V4', 'HK-REALITY-V6', 'HK-HY2',
-        'AI-REALITY-V4', 'AI-REALITY-V6', 'AI-HY2', 'KR-AI']
+FULL = ['HK-REALITY-V4', 'HK-HY2', 'AI-REALITY-V4', 'AI-HY2', 'KR-AI']   # V2 has no IPv6 entries
 SAFE = ['HK-HY2', 'AI-HY2', 'KR-AI']
 
 
@@ -90,13 +89,13 @@ class RenderTests(unittest.TestCase):
                 else:
                     self.assertIn(node, old['proxies'])
             groups = {g['name']: g for g in doc['proxy-groups']}
-            self.assertEqual(groups['HK'], old['proxy-groups'][0])
+            self.assertEqual(groups['HK'], dict(old['proxy-groups'][0], proxies=['HK-REALITY-V4', 'HK-HY2']))
             # AI is pinned to AI-AUTO; KR-AI is only its last fallback (it shares the same upstream).
             self.assertEqual(groups['AI'], {'name': 'AI', 'type': 'select', 'proxies': ['AI-AUTO']})
             self.assertEqual(groups['AI-AUTO'], {'name': 'AI-AUTO', 'type': 'fallback',
                              'url': 'https://www.gstatic.com/generate_204', 'interval': 60,
                              'timeout': 5000, 'max-failed-times': 2, 'lazy': True,
-                             'proxies': FULL[3:7]})
+                             'proxies': FULL[2:5]})
             self.assertEqual([line.split('#')[-1] for line in unpack(generated[prefix + 'txt'])], FULL)
             for ext in ('conf', 'conf-safe'):
                 parts = sections(generated[prefix + ext])
@@ -105,7 +104,7 @@ class RenderTests(unittest.TestCase):
                 self.assertEqual(parts['Rule'], prior['Rule'])
                 self.assertEqual([line.split(' = ')[0] for line in parts['Proxy'].splitlines()],
                                  FULL if ext == 'conf' else SAFE)
-                self.assertIn('AI = select, ' + (', '.join(FULL[3:]) if ext == 'conf' else 'AI-HY2, KR-AI'),
+                self.assertIn('AI = select, ' + (', '.join(FULL[2:]) if ext == 'conf' else 'AI-HY2, KR-AI'),
                               parts['Proxy Group'])
                 if ext == 'conf-safe':
                     self.assertNotIn('REALITY', generated[prefix + ext])
@@ -201,7 +200,7 @@ class ContextValidationTests(unittest.TestCase):
 
     def test_yaml_rejects_every_wrong_node_field_and_extra_overrides(self):
         original = json.loads(self.body('yaml'))
-        self.assertEqual(len(original['proxies']), 7)
+        self.assertEqual(len(original['proxies']), 5)
         for index, proxy in enumerate(original['proxies']):
             for field in proxy:
                 if field == 'name':
@@ -270,7 +269,12 @@ class ContextValidationTests(unittest.TestCase):
                 self.rejected('txt', pack(changed))
 
     def test_uri_rejects_ipv6_authority_suffix(self):
+        # Only the legacy rollback format still carries IPv6 entries.
+        self.cred = dummy_cred()
+        self.user = self.cred['users'][0]
+        self.outputs = subs.render(self.cred, self.cfg)
         lines = unpack(self.body('txt'))
+        self.assertTrue(any(']:8445' in line for line in lines))
         for suffix in ('DUMMY_UNEXPECTED', '.invalid'):
             changed = [line.replace(']:8445', ']' + suffix + ':8445') for line in lines]
             self.rejected('txt', pack(changed))
