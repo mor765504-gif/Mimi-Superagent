@@ -1,0 +1,6 @@
+[Unit]
+Description=RuncaiHub network performance sample (Korea upstream, HK direct, sing-box errors)
+After=sing-box.service
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/runcaihub-netlog sample

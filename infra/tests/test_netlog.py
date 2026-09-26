@@ -1,0 +1,90 @@
+"""Offline tests for the network performance log. No network, journal or real config is touched."""
+import datetime
+import importlib.util
+import json
+from pathlib import Path
+import tempfile
+import unittest
+
+ROOT = Path(__file__).resolve().parents[1]
+spec = importlib.util.spec_from_file_location('netlog', ROOT / 'scripts' / 'netlog.py')
+netlog = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(netlog)
+
+JOURNAL = '''+0800 2026-09-26 12:50:30 INFO [111 0ms] inbound/vless[reality-in]: [u1-ai] inbound connection to claude.ai:443
++0800 2026-09-26 12:50:30 INFO [111 0ms] outbound/http[KR_TEST]: outbound connection to claude.ai:443
++0800 2026-09-26 12:50:31 INFO [112 0ms] inbound/vless[reality-in]: [u1] inbound connection to www.google.com:443
++0800 2026-09-26 12:50:31 INFO [113 0ms] inbound/shadowsocks[kr-test-in]: [u2] inbound connection to chatgpt.com:443
++0800 2026-09-26 12:50:32 \x1b[31mERROR\x1b[0m [114 1m0s] inbound/vless[reality-in]: process connection from 1.2.3.4:5: mux connection closed: read frame header: EOF
++0800 2026-09-26 12:50:33 ERROR [115 5.9s] connection: open connection to 5.6.7.8:443 using outbound/direct[direct]: dial tcp 5.6.7.8:443: i/o timeout
++0800 2026-09-26 12:50:34 ERROR [116 4.8s] inbound/vless[reality-in]: process connection from 1.2.3.4:6: TLS handshake: REALITY: processed invalid connection
++0800 2026-09-26 12:50:35 ERROR [117 0ms] inbound/shadowsocks[kr-test-in]: process connection from 9.9.9.9:1: shadowsocks: serve TCP from 9.9.9.9:1 salt not unique
++0800 2026-09-26 12:50:36 ERROR [118 0ms] inbound/shadowsocks[kr-test-in]: process connection from 9.9.9.9:2: shadowsocks: serve TCP from 9.9.9.9:2 bad header
++0800 2026-09-26 12:50:37 ERROR [119 2s] connection: open connection to claude.ai:443 using outbound/http[KR_TEST]: EOF
++0800 2026-09-26 12:50:38 WARN [120 0ms] router: something unusual
+'''
+
+
+class ParseTests(unittest.TestCase):
+    def test_curl_timings_in_milliseconds(self):
+        self.assertEqual(netlog.parse_curl('0.193990 1.331143 1.596202 1.596345 200'),
+                         {'connect_ms': 194, 'tls_ms': 1331, 'ttfb_ms': 1596,
+                          'total_ms': 1596, 'http': 200, 'ok': True})
+
+    def test_curl_failure_is_recorded_not_raised(self):
+        self.assertEqual(netlog.parse_curl('0.000000 0.000000 0.000000 15.001 000')['ok'], False)
+        self.assertEqual(netlog.parse_curl(''), {'ok': False})
+
+    def test_ping_summary(self):
+        out = ('5 packets transmitted, 4 received, 20% packet loss, time 4005ms\n'
+               'rtt min/avg/max/mdev = 188.597/190.072/192.662/1.491 ms\n')
+        self.assertEqual(netlog.parse_ping(out), {'loss_pct': 20.0, 'avg_ms': 190.1, 'max_ms': 192.7})
+        self.assertEqual(netlog.parse_ping('5 packets transmitted, 0 received, 100% packet loss'),
+                         {'loss_pct': 100.0, 'avg_ms': None, 'max_ms': None})
+
+    def test_journal_summary_counts_connections_and_error_classes(self):
+        s = netlog.summarize_journal(JOURNAL.splitlines())
+        self.assertEqual(s['conns'], {'reality-in/u1-ai': 1, 'reality-in/u1': 1, 'kr-test-in/u2': 1})
+        self.assertEqual(s['errors'], {'mux_eof': 1, 'direct_timeout': 1, 'reality_invalid': 1,
+                                       'ss_replay': 1, 'ss_probe': 1, 'kr_upstream': 1, 'other': 1})
+
+
+class FileTests(unittest.TestCase):
+    def test_append_writes_daily_jsonl_and_prunes_after_seven_days(self):
+        with tempfile.TemporaryDirectory() as d:
+            d = Path(d)
+            (d / '2026-09-18.jsonl').write_text('{}\n')   # 8 days old: removed
+            (d / '2026-09-19.jsonl').write_text('{}\n')   # 7 days old: kept
+            (d / 'notes.txt').write_text('keep')           # not ours: never touched
+            now = datetime.datetime(2026, 9, 26, 12, 55, tzinfo=datetime.timezone.utc)
+            netlog.append(d, {'ts': now.isoformat(), 'x': 1}, now)
+            netlog.append(d, {'ts': now.isoformat(), 'x': 2}, now)
+            self.assertEqual(sorted(p.name for p in d.iterdir()),
+                             ['2026-09-19.jsonl', '2026-09-26.jsonl', 'notes.txt'])
+            lines = (d / '2026-09-26.jsonl').read_text().splitlines()
+            self.assertEqual([json.loads(l)['x'] for l in lines], [1, 2])
+
+    def test_report_groups_by_hour_and_skips_bad_lines(self):
+        with tempfile.TemporaryDirectory() as d:
+            d = Path(d)
+            recs = []
+            for minute, total in ((0, 1000), (5, 1200), (10, None)):
+                kr = {'ok': False} if total is None else {'ok': True, 'total_ms': total}
+                recs.append({'ts': f'2026-09-26T12:{minute:02d}:00+08:00',
+                             'kr_ping': {'loss_pct': 10.0, 'avg_ms': 190.0, 'max_ms': 200.0},
+                             'kr_http': kr, 'hk_http': {'ok': True, 'total_ms': 25},
+                             'singbox': {'conns': {'reality-in/u1-ai': 3},
+                                         'errors': {'mux_eof': 2}}})
+            (d / '2026-09-26.jsonl').write_text(
+                ''.join(json.dumps(r) + '\n' for r in recs) + 'not json\n')
+            since = datetime.datetime(2026, 9, 26, 0, 0, tzinfo=datetime.timezone.utc)
+            text = netlog.report(d, since)
+            self.assertIn('2026-09-26 12', text)
+            row = [l for l in text.splitlines() if l.startswith('2026-09-26 12')][0]
+            # samples, KR fails, KR p50/p95, ping avg/loss, HK p50, AI conns, errors
+            self.assertEqual(row.split()[2:9], ['3', '1', '1100', '1200', '190', '10', '25'])
+            self.assertIn('mux_eof=6', row)
+
+
+if __name__ == '__main__':
+    unittest.main()

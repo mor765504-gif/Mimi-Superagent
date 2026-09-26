@@ -58,6 +58,23 @@ Shadowrocket 要核对包含规则的配置、实际选择和出口；TXT 只有
 
 Caddy 承担现有 HTTPS 与证书路径。检查实际证书有效期、续期日志与可信 TLS 请求；保持验证开启，不用 `-k` 掩盖证书问题。本次不改变 TCP 443、80、域名、IP 或签发方式。
 
+## 网络表现日志
+
+`runcaihub-netlog.timer` 每 5 分钟采样一次，写入 `/var/log/runcaihub/netlog/<日期>.jsonl`，每次写入时删除 7 天前的文件。每条记录包含：
+
+- 韩国 AI 上游（sing-box 出站 `KR_TEST`）的 ping 延迟与丢包，以及经它访问 Cloudflare trace 的连接、TLS、首字节、总耗时；
+- 同一请求从香港直连的耗时，作为对照；
+- 最近 5 分钟 sing-box 按入站/身份统计的连接数，以及按类别统计的错误数（`mux_eof`、`reality_invalid`、`ss_replay`、`ss_probe`、`kr_upstream`、`direct_timeout` 等）。
+
+上游凭据只在采样时从 `/etc/sing-box/config.json` 读取，经 stdin 交给 curl，不写入日志也不出现在进程参数里。
+
+```bash
+runcaihub-netlog report        # 最近 24 小时，按小时汇总
+runcaihub-netlog report 168    # 最近 7 天
+```
+
+`kr_p50/kr_p95` 明显高于平时，或 `ping_ms` 与 `loss%` 同步上升时，问题在香港到韩国上游这一段；`hk_p50` 同时变高，问题在 VPS 本身或香港出口。安装后需手动 `systemctl enable --now runcaihub-netlog.timer` 才开始采样。
+
 ## 应急：SSH 都进不去
 
 如另行获准维护且 SSH 不可达，使用 Evoxt VNC 继续只读诊断。不自动重装、恢复快照、改防火墙、路由、netplan 或重启 VPS。

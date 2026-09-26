@@ -39,6 +39,7 @@ for file in gfw.list gfw.metadata.json LICENCE-ACL4SSR; do
 done
 install -m 755 "$SRC/scripts/status.sh" "$DESTDIR$BIN/runcaihub-status"
 install -m 755 "$SRC/scripts/traffic.py" "$DESTDIR$BIN/runcaihub-traffic"
+install -m 755 "$SRC/scripts/netlog.py" "$DESTDIR$BIN/runcaihub-netlog"
 for name in genkeys buildconfig subs verify-conf verify-v6 verify-reality; do
   wrapper="$DESTDIR$BIN/runcaihub-$name"
   printf '#!/bin/sh\nexec python3 "%s/%s.py" "$@"\n' "$LIB" "$name" > "$wrapper"
@@ -48,6 +49,11 @@ for unit in runcaihub-traffic.service runcaihub-v6src.service; do
   if [ -f "$DESTDIR/etc/systemd/system/$unit" ]; then
     install -m 644 "$SRC/templates/$unit" "$DESTDIR/etc/systemd/system/$unit"
   fi
+done
+# The netlog units are installed but only run once the timer is enabled by hand.
+install -d -m 755 "$DESTDIR/etc/systemd/system"
+for unit in runcaihub-netlog.service runcaihub-netlog.timer; do
+  install -m 644 "$SRC/templates/$unit" "$DESTDIR/etc/systemd/system/$unit"
 done
 if [ -z "$DESTDIR" ]; then
   systemctl daemon-reload
