@@ -22,6 +22,7 @@ LOG_DIR = Path('/var/log/runcaihub/netlog')
 SINGBOX_CONFIG = Path('/etc/sing-box/config.json')
 UPSTREAM_TAG = 'KR_TEST'
 PROBE_URL = 'https://www.cloudflare.com/cdn-cgi/trace'
+WARP_SOCKS = 'socks5h://127.0.0.1:40001'   # runcaihub-warp container, see infra/warp
 KEEP_DAYS = 7
 WINDOW = '-5min'
 CURL_FORMAT = '%{time_connect} %{time_appconnect} %{time_starttransfer} %{time_total} %{http_code}'
@@ -99,11 +100,12 @@ def upstream():
     raise SystemExit(f'outbound {UPSTREAM_TAG} not found in {SINGBOX_CONFIG}')
 
 
-def curl(proxy=None):
+def curl(proxy=None, preproxy=None):
     cmd = ['curl', '-s', '-o', '/dev/null', '--max-time', '15', '-w', CURL_FORMAT]
     if proxy:
         # Pass the proxy through a stdin config so the credentials never appear in argv.
-        return parse_curl(run(cmd + ['-K', '-', PROBE_URL], stdin=f'proxy = "{proxy}"\n'))
+        config = f'proxy = "{proxy}"\n' + (f'preproxy = "{preproxy}"\n' if preproxy else '')
+        return parse_curl(run(cmd + ['-K', '-', PROBE_URL], stdin=config))
     return parse_curl(run(cmd + [PROBE_URL]))
 
 
@@ -113,6 +115,7 @@ def sample(now):
     return {'ts': now.isoformat(timespec='seconds'),
             'kr_ping': parse_ping(run(['ping', '-c', '5', '-q', '-W', '2', host])),
             'kr_http': curl(proxy),
+            'kr_warp': curl(proxy, WARP_SOCKS),
             'hk_http': curl(),
             'singbox': summarize_journal(journal.splitlines()),
             'load1': float(Path('/proc/loadavg').read_text().split()[0])}
@@ -152,11 +155,13 @@ def report(log_dir, since):
     hours = collections.defaultdict(list)
     for rec in records(log_dir, since):
         hours[rec['ts'][:13].replace('T', ' ')].append(rec)
-    out = ['hour          n  kr_fail kr_p50 kr_p95 ping_ms loss% hk_p50 ai_conns errors',
-           '(ms; kr = HTTPS through the Korea upstream, hk = same request direct from HK)']
+    out = ['hour          n  kr_fail kr_p50 kr_p95 warp_fail warp_p50 ping_ms loss% hk_p50 ai_conns errors',
+           '(ms; kr = HTTPS through the Korea upstream dialled directly, warp = the same dialled via WARP,',
+           ' hk = same request direct from HK; ping is the direct path to the upstream)']
     for hour in sorted(hours):
         recs = hours[hour]
         kr = [r['kr_http']['total_ms'] for r in recs if r.get('kr_http', {}).get('ok')]
+        warp = [r['kr_warp']['total_ms'] for r in recs if r.get('kr_warp', {}).get('ok')]
         hk = [r['hk_http']['total_ms'] for r in recs if r.get('hk_http', {}).get('ok')]
         ping = [r['kr_ping']['avg_ms'] for r in recs if r.get('kr_ping', {}).get('avg_ms') is not None]
         loss = [r['kr_ping']['loss_pct'] for r in recs if 'kr_ping' in r]
@@ -171,6 +176,8 @@ def report(log_dir, since):
         out.append(' '.join([
             hour, str(len(recs)), str(len(recs) - len(kr)),
             fmt(statistics.median(kr) if kr else None), fmt(p95(kr) if kr else None),
+            str(sum(1 for r in recs if 'kr_warp' in r) - len(warp)),
+            fmt(statistics.median(warp) if warp else None),
             fmt(statistics.mean(ping) if ping else None), fmt(statistics.mean(loss) if loss else None),
             fmt(statistics.median(hk) if hk else None), str(ai),
             ','.join(f'{k}={v}' for k, v in errors.most_common()) or '-']))
