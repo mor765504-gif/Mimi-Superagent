@@ -161,6 +161,10 @@ def check_attendance_extractor(timer: UnitState, service: UnitState, backlog: Op
         if (backlog.get('age_s') or 0) > 20 * 60:
             return replace(base, health='degraded', reason_code='backlog_not_draining',
                            summary=f'{backlog["count"]} assets pending for {_mins(backlog["age_s"])}')
+    if backlog and backlog.get('unreadable_documents'):
+        base.detail['unreadable_documents'] = backlog['unreadable_documents']
+        return replace(base, health='degraded', reason_code='document_unreadable', user_action=True,
+                       summary=f'{backlog["unreadable_documents"]} attendance document(s) unreadable for over 2 h')
     return base
 
 
