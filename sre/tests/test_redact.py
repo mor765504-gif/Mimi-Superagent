@@ -101,6 +101,15 @@ class GuardTests(unittest.TestCase):
         self.assertTrue(guard.find('-----BEGIN OPENSSH PRIVATE KEY-----\nabc'))
         self.assertTrue(guard.find('token ghp_' + 'a' * 36))
 
+    def test_scrub_masks_known_values_and_key_material_so_the_guard_passes(self):
+        guard = redact.SecretGuard()
+        guard.add_raw('rawpassword-0123456789')
+        text = 'pw rawpassword-0123456789 and ghp_' + 'b' * 36 + ' ok'
+        out = guard.scrub(text)
+        self.assertEqual(guard.find(out), [])
+        self.assertIn('<secret>', out)
+        self.assertTrue(out.startswith('pw ') and out.endswith(' ok'))
+
 
 if __name__ == '__main__':
     unittest.main()

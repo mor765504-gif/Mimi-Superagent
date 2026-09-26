@@ -30,7 +30,8 @@ BRANCH = 'state/vps'
 PROBE_MINUTES = 5
 FETCH_MINUTES = 10
 KEY = '/root/.ssh/sre_state_ed25519'
-MANAGED = ('state', 'live', 'STATUS.md', 'drift.md')
+MANAGED = ('state', 'live', 'chats', 'STATUS.md', 'drift.md')
+STATE_PREFIXES = ('state/', 'chats/', 'drift.md')
 TZ = datetime.timezone(datetime.timedelta(hours=8))
 
 
@@ -76,6 +77,11 @@ def stamp(name, t):
 
 # Profiles whose SOUL.md is 秘秘's shared SOUL plus a role layer (see their deploy scripts).
 ROLE_LAYERS = {'maint': 'sre/persona/ROLE.md', 'link-intake': 'deploy/hermes/link-intake/ROLE.md'}
+
+
+def is_state_change(path):
+    """Configuration and chats commit as soon as they change; live/ waits for its cadence."""
+    return path.startswith(STATE_PREFIXES)
 
 
 def soul_pairs(profiles):
@@ -150,6 +156,7 @@ def status_md(t, problems, live_time, differs, nodes):
         lines += ['| %s | %s |' % (n, r) for n, r in nodes]
     lines += ['', '## 目录', '',
               '- `state/`：配置与部署（主机、防火墙、端口、systemd 单元、各组件版本、Hermes/sing-box/Caddy 配置，密钥已打码）',
+              '- `chats/`：每个 Hermes 窗口的全部会话（一会话一个 Markdown）、memories 与 persona_state；服务器上的密钥值替换为 `<secret>`',
               '- `live/`：运行状态（服务状态、Core 健康、VPN 连接数与失败数、证书、负载）',
               '- `drift.md`：服务器文件与 GitHub main 的差异（%d 项不同）' % differs,
               '- 提交历史就是变更记录：`git log -- state/` 看配置何时变了什么。', '']
@@ -160,6 +167,7 @@ def build(t, force_live=False):
     s = salt()
     guard = collect.load_guard()
     files = {'state/' + k: v for k, v in collect.collect_state(s).items()}
+    files.update(collect.collect_chats(collect.hermes_homes(), guard))
     last = load_json(HOME / 'last.json', {})
     nodes = last.get('nodes')
     if due('probe', PROBE_MINUTES, t) or force_live:
@@ -224,7 +232,7 @@ def main():
     write_tree(REPO, files, live_due)
     git('add', '-A', '--', *MANAGED)
     changed = [l for l in git('diff', '--cached', '--name-only').splitlines()]
-    state_changed = [c for c in changed if c.startswith(('state/', 'drift.md'))]
+    state_changed = [c for c in changed if is_state_change(c)]
     if state_changed or live_due:
         kind = 'state' if state_changed else 'live'
         summary = ', '.join(state_changed[:6]) + (' …' if len(state_changed) > 6 else '') if state_changed else 'metrics'

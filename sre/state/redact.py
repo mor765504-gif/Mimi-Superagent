@@ -162,6 +162,16 @@ class SecretGuard:
         elif isinstance(node, str) and (secret or _high_entropy(node, 12)):
             self.add_raw(node)
 
+    def scrub(self, text):
+        """Replace every known secret value and key-material match with ``<secret>``.
+        For free text such as chat transcripts, where refusing the whole mirror
+        over one pasted token would hide everything else."""
+        for value in sorted(self._values, key=len, reverse=True):
+            text = text.replace(value, '<secret>')
+        for pattern in KEY_MATERIAL:
+            text = pattern.sub('<secret>', text)
+        return text
+
     def find(self, text):
         hits = []
         for value in self._values:

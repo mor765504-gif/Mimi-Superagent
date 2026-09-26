@@ -39,5 +39,13 @@ class DriftPairTests(unittest.TestCase):
         self.assertFalse([i for i in installed if '.bak' in i])
 
 
+class CommitScopeTests(unittest.TestCase):
+    def test_chat_changes_are_committed_like_state_changes(self):
+        self.assertIn('chats', publish.MANAGED)
+        self.assertTrue(publish.is_state_change('chats/default/sessions/x.md'))
+        self.assertTrue(publish.is_state_change('state/host/os.txt'))
+        self.assertFalse(publish.is_state_change('live/host.txt'))
+
+
 if __name__ == '__main__':
     unittest.main()
