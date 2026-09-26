@@ -1,21 +1,23 @@
 # AssistHub — current execution queue
 
-Date: 2026-09-22  
+Date: 2026-09-26
+
 Architecture: [../architecture/LEAN_CORE.md](../architecture/LEAN_CORE.md)
 
 This is the only default construction queue. The old v4 work-package ordering is historical. AH-001…AH-112 remains the full product scope in `docs/architecture/CAPABILITY_COVERAGE.md`; absence from this file never means a requirement was dropped.
 
 ## Current known state
 
-Based on the dated observation in [../SERVER_STATE.md](../SERVER_STATE.md), not a live probe:
+Reconciled on 2026-09-26 from dated records in [../SERVER_STATE.md](../SERVER_STATE.md) and the area docs linked below; this is not a fresh live probe:
 
 - Feishu/Lark → Hermes is configured for the approved personal user.
-- Lean Core is deployed for a read-only tool slice.
-- `get_attendance`, `get_source_health`, `get_system_overview` and `get_ai_cost` exist in the Core tool surface.
+- Core deployment recorded 2026-09-23 22:24 +08: release `7326c7269b6b`, schema v7, 33 exposed tools covering tasks, waiting, events/scheduling, actions, context and reads (including `get_email_thread` and `get_moodle_assignments`).
 - Moodle and attendance feed the Core through the spool/drain path.
 - Legacy PostgreSQL/API/ops paths still serve active compatibility roles.
 - WhatsApp is intentionally disabled pending its receive/reconnect problem.
 - Google Calendar writeback is live (every 15 min). Gmail and Drive metadata are read every 15 min into the brief and `get_inbox`; Hermes reads Gmail/Drive/Calendar/Docs/Sheets in full on demand through its patched google-workspace skill; the full secretary transaction loop is not yet delivered.
+
+Persona runtime deployment (2026-09-25), context configuration (2026-09-26) and remaining phone acceptance are tracked in [secretary](../areas/secretary.md); the maintenance assistant and its dated desktop acceptance (2026-09-24) are tracked in [SRE](../areas/sre.md). Google account/MCP access and Lark checks (2026-09-25) are tracked in [Google](../areas/google.md).
 
 Re-observe before changing production.
 
@@ -49,18 +51,18 @@ Deliver:
 - stored current message/delivery state and stale-update protection;
 - phone receipt checked separately from server-side send success.
 
-Status: adapter implemented in `adapters/lark_status/` with dry-run/fixture preview; Core overview now reports `data_updated_at` per source. Not deployed: enabling `--send` on the VPS and checking receipt on the phone need approval.
+Status: deployed according to the 2026-09-23 record: the status timer runs every 5 minutes, with a card sent and updated in place; notifications are limited to degradation/recovery. Core overview reports `data_updated_at` per source. Phone receipt acceptance remains separate and pending; server-side delivery does not close it.
 
 ### 2a. Daily brief
-08:00 UTC+8 push to the private Lark chat via Core `get_brief` and `adapters/lark_status --brief`. The calendar section stays an explicit gap until stream 5.
+08:00 UTC+8 push to the private Lark chat via Core `get_brief` and `adapters/lark_status --brief`. The 2026-09-23 record includes the Core schedule in the brief and live Google Calendar projection (stream 5).
 
 ### 2b. Usage ledger producers
 `adapters/usage_bridge` feeds Core's ledger from legacy PostgreSQL `ai_model_usage` and Hermes `session_model_usage` (systemd `assisthub-usage-{pg,hermes}`). DeepSeek prices stay "estimated" until confirmed. Direct reporting from each producer can replace the bridge later.
 
 ### 3. Minimum secretary state and named tools
-Expand from read-only status into Task / Event / Deadline / Waiting / evidence relations.
+Complete the remaining Deadline and evidence relationships around the existing Task / Event / Waiting state.
 
-Status: tasks are live in Core schema v3 (`tasks`, `task_events`). The commands `record_task`, `complete_task`, `snooze` and `reschedule_task`, plus the read `get_tasks`, are exposed to Hermes, and the brief lists overdue and due-today tasks. Still open: waiting/closure, evidence links, events and deadlines as separate objects.
+Status: the 2026-09-23 schema v7 deployment includes tasks (introduced in v3), waiting (v4), events/scheduling (v5), action payloads/receipts (v6) and context (v7). Task commands and reads are exposed to Hermes, and the brief lists overdue and due-today tasks. Waiting state and user-confirmed closure exist (stream 6). Still open: a separate Deadline object, evidence relationships (including events), waiting-to-task/evidence links, and the remaining follow-up/closure loop; existing event records do not complete all domain semantics.
 
 Deliver in usable increments:
 - brief, schedule, tasks, waiting;
@@ -80,7 +82,7 @@ Deliver in usable increments:
 ### 4. Scheduling
 Implement FIXED / SEMI_FIXED / MOVABLE rules, capacity, rolling replanning and stale-attempt fencing. Report overload when work cannot fit; do not invent availability from blank calendar space.
 
-Status: live in Core schema v5 (`events`, `plan_runs`, task `kind`/`estimate_minutes`/`earliest_start`). `plan_schedule` places movable work only inside declared working windows under a daily cap, splits it into blocks with buffers, and returns what does not fit with the missing minutes. Re-planning replaces the previous run's unconfirmed future blocks and never moves a confirmed one; confirmed blocks also count as already booked. `record_event`, `confirm_event`, `cancel_event` and `get_schedule` are exposed to Hermes, and the brief's schedule section is now Core's own plan. Still open: SEMI_FIXED move proposals as an explicit flow, and the Google projection (stream 5).
+Status: live in Core schema v5 (`events`, `plan_runs`, task `kind`/`estimate_minutes`/`earliest_start`). `plan_schedule` places movable work only inside declared working windows under a daily cap, splits it into blocks with buffers, and returns what does not fit with the missing minutes. Re-planning replaces the previous run's unconfirmed future blocks and never moves a confirmed one; confirmed blocks also count as already booked. `record_event`, `confirm_event`, `cancel_event` and `get_schedule` are exposed to Hermes, and the brief's schedule section is now Core's own plan. Still open: SEMI_FIXED move proposals as an explicit flow. Google projection is recorded live since 2026-09-23 (stream 5).
 
 ### 5. Google Calendar projection
 Stable mapping, idempotent create/update/cancel, write readback and drift handling. Apple remains display/consumption, not canonical state.
@@ -102,9 +104,9 @@ Retire old PostgreSQL/API/bridge paths only after remaining consumers, rollback 
 
 Share Intake (「转链接」) and the AI日报 bot below went live on 2026-09-23 (see `docs/SERVER_STATE.md`); the entries are kept for their design notes.
 
-- Share Intake V1 (`adapters/share_intake/`, Core schema v7 context registry): a ChatGPT share link → Markdown + download link → DeepSeek proposals → confirm → Core. Code and tests are on its branch. Not deployed: it needs a chatgpt.com-capable egress from the VPS (HK is refused with 403), the signing secret, the Caddy path, the Hermes MCP entry and skills, and `card.action.trigger` on the secretary app.
+- Share Intake V1 (`adapters/share_intake/`, Core schema v7 context registry): a ChatGPT share link → Markdown + download link → DeepSeek proposals → confirm → Core. Deployed 2026-09-23, including the separate link-intake profile; dated checks cover snapshot/download and card delivery. Still open: a real button click through Hermes’s `card` skill and confirmation that writes Core. Deployment does not establish that end-to-end acceptance.
 
-- AI日报 bot (`adapters/ai_daily/`): 橘鸦AI早报 pushed daily to a separate Lark bot, with its own Hermes profile for questions. Code and units are ready. Not deployed yet: it needs the user's new Lark app and approval.
+- AI日报 bot (`adapters/ai_daily/`): 橘鸦AI早报 pushed daily to a separate Lark bot, with its own Hermes profile for questions. Enabled 2026-09-23 after two test cards were confirmed on the phone; this is dated acceptance, not a new delivery check.
 
 A capability may proceed in parallel when its expected result, inputs/sample data, dependencies and acceptance are sufficiently clear. Examples include research evidence records, school/admin deadlines, medical report indexing, real bill import, subscription renewal records, document/travel reminders and engineering resume/history.
 
