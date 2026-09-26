@@ -21,6 +21,7 @@
   - 制卡、调人设先读 `.claude/skills/persona-coach/SKILL.md`。
   - **已上线（2026-09-25 23:08 +08，发行 `fc4967a`）**：三个窗口 `context.engine: mimi_tavern`，插件链接到 `/opt/assisthub-persona/releases/fc4967a/mimi_tavern`，每个 profile 有 `persona/bundle.json` 与 `persona_manifest.json`（镜像到 `state/vps`），会话侧状态在各自 `persona_state/`（不镜像）。网关 `systemctl reload` 一次，四个 Lark 窗口重连。备份 `/root/persona-backups/release-fc4967a-20260925-230827`，回滚：`sh deploy/hermes/persona/deploy_persona.sh --rollback <该目录>` 后 reload 一次。验收记录 `deploy/hermes/persona/evals/REPORT-2026-09-25.md`。
   - 未做：润在 Lark 手机端的实测（旧会话要 `/new` 才用上新 SOUL）；精调；planner（默认关）。
+- 上下文配置（2026-09-26 01:22 +08 已上线，default 与 maint；link-intake、ai-daily 未动）：`agent.reasoning_effort: high`、`compression.threshold_tokens: 160000`、`memory.memory_char_limit: 10000`、`user_char_limit: 6000`；不开 `proactive_prune_tokens`。两份记忆里指润的“她”（61 处）已改为“他”。数据与依据见 `deploy/hermes/persona/evals/REPORT-2026-09-26-context.md`。备份 `/root/persona-backups/context-20260926-012029`（含两份 config 与 memories），回滚＝拷回后 reload 一次。记忆是会话快照，各窗口 `/new` 后才用上新上限和新代词。
 - 网页搜索（#53）：Hermes 原生 `web_search` + `web_extract`，后端用 Parallel 免密钥档，搜索规则五行写在 `agent.system_prompt` 里，SOUL 未改。手机实测记录见 #54。
 - 收到分享链接时仍会处理，并提示用户改去「转链接」（#55）。
 
