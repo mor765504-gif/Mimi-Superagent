@@ -81,9 +81,10 @@ def yaml_document(u, r, kr_pw, rules, mode='legacy', ai=None):
         'dns': dict(routing_policy.mihomo_dns(), **{'enhanced-mode': 'fake-ip', 'ipv6': False}),
         'proxies': [reality('HK-REALITY-V6', u['v6']), reality('HK-REALITY-V4', IP),
                     {'name': 'HK-HY2', 'type': 'hysteria2', 'server': DOMAIN, 'port': 443,
-                     'password': u['hy2_password'], 'sni': DOMAIN, 'skip-cert-verify': False},
-                    {'name': 'KR-AI', 'type': 'ss', 'server': IP, 'port': 8444,
-                     'cipher': '2022-blake3-aes-256-gcm', 'password': kr_pw, 'udp': False}],
+                     'password': u['hy2_password'], 'sni': DOMAIN, 'skip-cert-verify': False}]
+                   + ([{'name': 'KR-AI', 'type': 'ss', 'server': IP, 'port': 8444,
+                        'cipher': '2022-blake3-aes-256-gcm', 'password': kr_pw, 'udp': False}]
+                      if kr_pw else []),
         'proxy-groups': [{'name': 'HK', 'type': 'fallback',
                           'url': 'https://www.gstatic.com/generate_204', 'interval': 300,
                           'proxies': ['HK-REALITY-V4', 'HK-REALITY-V6', 'HK-HY2']},
@@ -93,17 +94,17 @@ def yaml_document(u, r, kr_pw, rules, mode='legacy', ai=None):
 
     if mode == 'v2':
         # V2 has no per-user IPv6 entries: no mainland client ever reached them (2026-09-26).
-        _hk6, hk4, hkhy, kr = document['proxies']
+        # V2 has no SS2022 KR-AI node either: port 8444 drew replay probes and was closed (2026-09-26).
+        _hk6, hk4, hkhy = document['proxies']
         document['proxies'] = [hk4, hkhy,
             reality('AI-REALITY-V4', IP, ai),
             {'name': 'AI-HY2', 'type': 'hysteria2', 'server': DOMAIN, 'port': 443,
-             'password': ai['hy2_password'], 'sni': DOMAIN, 'skip-cert-verify': False}, kr]
+             'password': ai['hy2_password'], 'sni': DOMAIN, 'skip-cert-verify': False}]
         document['proxy-groups'][0]['proxies'] = ['HK-REALITY-V4', 'HK-HY2']
-        # Pin AI to AI-AUTO; the SS2022 KR-AI node is only its last fallback.
         document['proxy-groups'][1]['proxies'] = ['AI-AUTO']
         document['proxy-groups'].append({
             'name': 'AI-AUTO', 'type': 'fallback',
-            'proxies': ['AI-REALITY-V4', 'AI-HY2', 'KR-AI'],
+            'proxies': ['AI-REALITY-V4', 'AI-HY2'],
             'url': 'https://www.gstatic.com/generate_204', 'interval': 60,
             'timeout': 5000, 'max-failed-times': 2, 'lazy': True})
     return document
@@ -123,7 +124,8 @@ def render(cred, cfg):
     identities = subscription_identities(cred)
     r = cred['reality']
     require(r['server_name'] == REALITY_SNI, 'unsupported subscription REALITY server name')
-    kr_pw = kr_password(cfg)
+    # Only the legacy rollback format still carries the SS2022 KR-AI node on 8444.
+    kr_pw = kr_password(cfg) if mode == 'legacy' else None
     # Load and verify once before any user is rendered or published.
     gfw = routing_policy.load_gfw_snapshot(GFW_SNAPSHOT)
     mihomo_rules = routing_policy.build_mihomo_rules(
@@ -140,8 +142,7 @@ def render(cred, cfg):
             uri(v6, 'HK-REALITY-V6', u['uuid'], r, encode_identity=mode == 'v2'),
             uri(IP, 'HK-REALITY-V4', u['uuid'], r, encode_identity=mode == 'v2'),
             f"hysteria2://{quote(u['hy2_password'], safe='')}@{DOMAIN}:443/?sni={DOMAIN}#HK-HY2",
-            f"ss://{b64('2022-blake3-aes-256-gcm:' + kr_pw)}@{IP}:8444#KR-AI",
-        ])
+        ] + ([f"ss://{b64('2022-blake3-aes-256-gcm:' + kr_pw)}@{IP}:8444#KR-AI"] if kr_pw else []))
         general = f"""[General]
 bypass-system = true
 skip-proxy = 127.0.0.1, localhost, *.local, 169.254.0.0/16, 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16
@@ -178,7 +179,7 @@ dns-server = system, 223.5.5.5, 119.29.29.29
         hy2 = (f"HK-HY2 = hysteria2, {DOMAIN}, 443, password={u['hy2_password']}, "
                f"sni={DOMAIN}, skip-cert-verify=false\n")
         krai = (f"KR-AI = ss, {IP}, 8444, encrypt-method=2022-blake3-aes-256-gcm, "
-                f"password={kr_pw}, udp-relay=false\n")
+                f"password={kr_pw}, udp-relay=false\n") if kr_pw else ''
         def tail(hk_members, ai_members='KR-AI'):
             return f"""
 [Proxy Group]
@@ -198,14 +199,13 @@ AI = select, {ai_members}
             ai_v4 = conf_reality('AI-REALITY-V4', IP, ai)
             ai_hy = (f"AI-HY2 = hysteria2, {DOMAIN}, 443, password={ai['hy2_password']}, "
                      f"sni={DOMAIN}, skip-cert-verify=false\n")
-            conf = (head + reality_v4 + hy2 + ai_v4 + ai_hy + krai
-                    + tail('HK-REALITY-V4, HK-HY2', 'AI-REALITY-V4, AI-HY2, KR-AI'))
-            conf_safe = head + hy2 + ai_hy + krai + tail('HK-HY2', 'AI-HY2, KR-AI')
+            conf = (head + reality_v4 + hy2 + ai_v4 + ai_hy
+                    + tail('HK-REALITY-V4, HK-HY2', 'AI-REALITY-V4, AI-HY2'))
+            conf_safe = head + hy2 + ai_hy + tail('HK-HY2', 'AI-HY2')
             legacy_lines = uri_list.splitlines()
             uri_list = '\n'.join([legacy_lines[1], legacy_lines[2],
                 uri(IP, 'AI-REALITY-V4', ai['uuid'], r, encode_identity=True),
-                f"hysteria2://{quote(ai['hy2_password'], safe='')}@{DOMAIN}:443/?sni={DOMAIN}#AI-HY2",
-                legacy_lines[3]])
+                f"hysteria2://{quote(ai['hy2_password'], safe='')}@{DOMAIN}:443/?sni={DOMAIN}#AI-HY2"])
 
         for ext, body in (('yaml', yaml), ('txt', b64(uri_list)),
                           ('conf', conf), ('conf-safe', conf_safe), ('rules.conf', rules_conf)):

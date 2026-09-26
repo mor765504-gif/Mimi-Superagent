@@ -27,8 +27,8 @@ def v2_cred():
     return cred
 
 
-FULL = ['HK-REALITY-V4', 'HK-HY2', 'AI-REALITY-V4', 'AI-HY2', 'KR-AI']   # V2 has no IPv6 entries
-SAFE = ['HK-HY2', 'AI-HY2', 'KR-AI']
+FULL = ['HK-REALITY-V4', 'HK-HY2', 'AI-REALITY-V4', 'AI-HY2']   # V2: no IPv6 entries, no SS2022 8444
+SAFE = ['HK-HY2', 'AI-HY2']
 
 
 def unpack(text):
@@ -80,9 +80,7 @@ class RenderTests(unittest.TestCase):
             for key in set(old) - {'proxies', 'proxy-groups'}:
                 self.assertEqual(doc[key], old[key])
             for node in doc['proxies']:
-                if node['name'] == 'KR-AI':
-                    self.assertEqual(node, old['proxies'][-1])
-                elif node['name'].startswith('AI-'):
+                if node['name'].startswith('AI-'):
                     role = user['roles']['ai']
                     self.assertEqual(node.get('uuid', node.get('password')),
                                      role['uuid'] if node['type'] == 'vless' else role['hy2_password'])
@@ -90,12 +88,11 @@ class RenderTests(unittest.TestCase):
                     self.assertIn(node, old['proxies'])
             groups = {g['name']: g for g in doc['proxy-groups']}
             self.assertEqual(groups['HK'], dict(old['proxy-groups'][0], proxies=['HK-REALITY-V4', 'HK-HY2']))
-            # AI is pinned to AI-AUTO; KR-AI is only its last fallback (it shares the same upstream).
             self.assertEqual(groups['AI'], {'name': 'AI', 'type': 'select', 'proxies': ['AI-AUTO']})
             self.assertEqual(groups['AI-AUTO'], {'name': 'AI-AUTO', 'type': 'fallback',
                              'url': 'https://www.gstatic.com/generate_204', 'interval': 60,
                              'timeout': 5000, 'max-failed-times': 2, 'lazy': True,
-                             'proxies': FULL[2:5]})
+                             'proxies': FULL[2:4]})
             self.assertEqual([line.split('#')[-1] for line in unpack(generated[prefix + 'txt'])], FULL)
             for ext in ('conf', 'conf-safe'):
                 parts = sections(generated[prefix + ext])
@@ -104,11 +101,24 @@ class RenderTests(unittest.TestCase):
                 self.assertEqual(parts['Rule'], prior['Rule'])
                 self.assertEqual([line.split(' = ')[0] for line in parts['Proxy'].splitlines()],
                                  FULL if ext == 'conf' else SAFE)
-                self.assertIn('AI = select, ' + (', '.join(FULL[2:]) if ext == 'conf' else 'AI-HY2, KR-AI'),
-                              parts['Proxy Group'])
+                self.assertIn('AI = select, ' + (', '.join(FULL[2:]) if ext == 'conf' else 'AI-HY2'),
+                              parts['Proxy Group'].splitlines())
                 if ext == 'conf-safe':
                     self.assertNotIn('REALITY', generated[prefix + ext])
         self.assertEqual((cred, cfg), before)
+
+    def test_v2_needs_no_8444_inbound_but_legacy_does(self):
+        cfg = dummy_config()
+        cfg['inbounds'] = [i for i in cfg['inbounds'] if i.get('tag') != 'kr-test-in']
+        cred = v2_cred()
+        out = subs.render(cred, cfg)
+        for user in cred['users']:
+            for ext in EXTENSIONS:
+                body = out[user['sub_tag'] + '.' + ext]
+                self.assertNotIn('8444', body)
+                validate_output(ext, body, cred=cred, cfg=cfg, user=user)
+        with self.assertRaises(ValueError):
+            subs.render(dummy_cred(), cfg)
 
     def test_unknown_mode_or_missing_ai_identity_cannot_render(self):
         for mutate in (lambda c: c['subscription_policy'].update(ai_mode='DUMMY_UNKNOWN'),
@@ -166,8 +176,9 @@ class RenderTests(unittest.TestCase):
                       {'method': 'aes-128-gcm'}):
             cfg = dummy_config()
             cfg['inbounds'][2].update(patch)
+            # Only the legacy rollback format still reads the 8444 inbound.
             with self.subTest(field=next(iter(patch))), self.assertRaises(ValueError):
-                subs.render(v2_cred(), cfg)
+                subs.render(dummy_cred(), cfg)
 
 
 class ContextValidationTests(unittest.TestCase):
@@ -200,7 +211,7 @@ class ContextValidationTests(unittest.TestCase):
 
     def test_yaml_rejects_every_wrong_node_field_and_extra_overrides(self):
         original = json.loads(self.body('yaml'))
-        self.assertEqual(len(original['proxies']), 5)
+        self.assertEqual(len(original['proxies']), 4)
         for index, proxy in enumerate(original['proxies']):
             for field in proxy:
                 if field == 'name':
@@ -355,8 +366,8 @@ class PublicationTests(OfflineCase):
                     outputs[key] = pack([line.replace('8445', '9445') for line in unpack(outputs[key])])
                 elif ext == 'rules.conf':  # carries no ports; make a group select nothing
                     outputs[key] = outputs[key].replace('policy-regex-filter=^HK-', 'policy-regex-filter=^XX-')
-                else:
-                    outputs[key] = outputs[key].replace('8444', '9444')
+                else:  # V2 has no 8444 node any more; corrupt the Hysteria2 port instead
+                    outputs[key] = outputs[key].replace('443', '444')
                 return outputs
             with self.subTest(ext=ext), mock.patch.object(subs, 'render', side_effect=corrupt):
                 with self.assertRaises(ValueError):

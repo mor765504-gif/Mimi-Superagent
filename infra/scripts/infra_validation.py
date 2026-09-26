@@ -251,7 +251,7 @@ def _unique_pairs(pairs):
 
 
 LEGACY_NODES = {'HK-REALITY-V4', 'HK-REALITY-V6', 'HK-HY2', 'KR-AI'}
-V2_NODES = {'HK-REALITY-V4', 'HK-HY2', 'AI-REALITY-V4', 'AI-HY2', 'KR-AI'}   # no per-user IPv6 entries
+V2_NODES = {'HK-REALITY-V4', 'HK-HY2', 'AI-REALITY-V4', 'AI-HY2'}   # no IPv6 entries, no SS2022 8444
 
 
 def validate_uri_list(text):
@@ -294,6 +294,13 @@ def kr_password(cfg):
     return password
 
 
+def optional_kr_password(cfg):
+    """The legacy 8444 password when that inbound still exists (V2 servers may have closed it)."""
+    if not any(i.get('tag') == 'kr-test-in' for i in cfg['inbounds']):
+        return None
+    return kr_password(cfg)
+
+
 def _expected_subscription(cred, cfg, user, safe):
     # Independent client contract, deliberately not obtained by rerendering an
     # output: corrupt renderer fields must fail at the publication boundary.
@@ -321,8 +328,9 @@ def _expected_subscription(cred, cfg, user, safe):
         nodes[name] = {'name': name, 'type': 'hysteria2', 'server': '23-27-96-243.sslip.io',
                        'port': 443, 'password': identity['hy2_password'],
                        'sni': '23-27-96-243.sslip.io', 'skip-cert-verify': False}
-    nodes['KR-AI'] = {'name': 'KR-AI', 'type': 'ss', 'server': '23.27.96.243', 'port': 8444,
-                      'cipher': '2022-blake3-aes-256-gcm', 'password': kr_password(cfg), 'udp': False}
+    if mode == 'legacy':
+        nodes['KR-AI'] = {'name': 'KR-AI', 'type': 'ss', 'server': '23.27.96.243', 'port': 8444,
+                          'cipher': '2022-blake3-aes-256-gcm', 'password': kr_password(cfg), 'udp': False}
     return mode, nodes
 
 
@@ -346,14 +354,14 @@ def _expected_groups(mode, extension):
         if mode == 'v2':
             groups['AI']['proxies'] = ['AI-AUTO']
             groups['AI-AUTO'] = {'name': 'AI-AUTO', 'type': 'fallback',
-                                 'proxies': ['AI-REALITY-V4', 'AI-HY2', 'KR-AI'],
+                                 'proxies': ['AI-REALITY-V4', 'AI-HY2'],
                                  'url': 'https://www.gstatic.com/generate_204', 'interval': 60,
                                  'timeout': 5000, 'max-failed-times': 2, 'lazy': True}
         return groups
     ai = []
     if mode == 'v2':
         ai = ['AI-HY2'] if extension == 'conf-safe' else ['AI-REALITY-V4', 'AI-HY2']
-    return {'HK': ['select'] + hk, 'AI': ['select'] + ai + ['KR-AI']}
+    return {'HK': ['select'] + hk, 'AI': ['select'] + (ai if mode == 'v2' else ['KR-AI'])}
 
 
 def _validate_contextual_uri(text, nodes, mode):
@@ -451,7 +459,7 @@ def _validate_contextual_rules(text, nodes, mode, cred, cfg, user):
         secrets |= {u['uuid'], u['hy2_password'], u['sub_tag']}
         for role in (u.get('roles') or {}).values():
             secrets |= {v for k, v in role.items() if k in ('uuid', 'hy2_password')}
-    secrets.add(kr_password(cfg))
+    secrets.add(optional_kr_password(cfg))
     require(not any(v and v in text for v in secrets), 'rules config contains a credential')
 
 
