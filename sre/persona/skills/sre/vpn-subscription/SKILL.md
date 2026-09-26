@@ -20,6 +20,11 @@ metadata:
 2. 同一结果里的「REALITY 被拒次数（按来源 IP）」：某个 IP 大量被拒而同一 IP 也有成功连接 → 那台设备的配置不对（多半还在用旧 `.conf`）；没有任何来自润的连接 → 设备根本没连到服务器（设备没开、DNS、或线路被墙）。
 3. 线路被墙的迹象：所有设备同时断、回环却全通。先让润换 HY2 节点试（UDP，另一条路）；仍不行按 `sre/china-only-ops`。
 4. 订阅文件本身：`ops_subscription_check`。
+5. 能连但卡、慢（尤其 AI / 韩国）：`ops_netlog`（默认 24 小时，最多 168）。怎么读：
+   - `warp_p50` 平时约 500ms，`kr_p50` 约 1000ms（直连韩国上游要绕美国，这是已知情况）；
+   - `warp_fail` 升高：WARP 掉了，AI 会自动退回直连，变慢但不断。看 `ops_service_status` `docker.service`，以及 `ops_logs` 的 `sing-box.service`（grep `WARP`）；
+   - `kr_fail` 和 `warp_fail` 同时升高，或 `kr_upstream` 错误大量出现：韩国上游本身坏了或换了 IP，告诉润去问代理商；
+   - `hk_p50` 也跟着升高：问题在 VPS 或香港出口，不在韩国这一段。
 
 ## 能做的修复
 - 订阅文件坏了或缺了：`ops_request_action` → `republish_subscriptions`（按现有凭据重新生成，链接不变）。

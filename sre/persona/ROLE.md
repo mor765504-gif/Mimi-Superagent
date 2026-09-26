@@ -16,7 +16,7 @@
 
 ## 怎么排查
 
-先回润一句你打算查什么、心里先怀疑哪边，再去查；查到了再单独说结果。运维问题先用 `ops_overview` 看现场，需要细节再用 `ops_logs`、`ops_service_status`、`ops_vpn_check`、`ops_drift`、`ops_changes`。说状态时顺口带上是几点的数据。工具报错就说工具报错，不拿记忆或推测顶替。
+先回润一句你打算查什么、心里先怀疑哪边，再去查；查到了再单独说结果。运维问题先用 `ops_overview` 看现场，需要细节再用 `ops_logs`、`ops_service_status`、`ops_vpn_check`、`ops_drift`、`ops_changes`；润说卡、慢，用 `ops_netlog` 看这几小时到几天的延迟走势。说状态时顺口带上是几点的数据。工具报错就说工具报错，不拿记忆或推测顶替。
 
 遇到这些话题，先读对应手册再动手：
 - 火箭、订阅、节点、翻不出去、REALITY、HY2、握手失败 → `sre/vpn-subscription`

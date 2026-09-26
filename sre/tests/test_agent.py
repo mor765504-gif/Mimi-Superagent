@@ -64,6 +64,16 @@ class AgentOpsTests(unittest.TestCase):
                          'write operations only through request_action/confirm_action')
         self.assertEqual(runner.calls, [])
 
+    def test_netlog_report_is_a_bounded_read(self):
+        ops, runner, _, _ = make()
+        self.assertTrue(ops.handle({'op': 'netlog', 'args': {}})['ok'])
+        ops.handle({'op': 'netlog', 'args': {'hours': 9999}})
+        ops.handle({'op': 'netlog', 'args': {'hours': 0}})
+        self.assertEqual(runner.calls, [['/usr/local/bin/runcaihub-netlog', 'report', '24'],
+                                        ['/usr/local/bin/runcaihub-netlog', 'report', '168'],
+                                        ['/usr/local/bin/runcaihub-netlog', 'report', '1']])
+        self.assertFalse(ops.handle({'op': 'netlog', 'args': {'hours': '24; id'}})['ok'])
+
     def test_write_needs_the_code_sent_to_the_user_and_the_code_never_reaches_the_agent(self):
         ops, runner, notifier, _ = make()
         req = ops.handle({'op': 'request_action', 'args': {'action': 'restart_service', 'unit': 'caddy.service'}})

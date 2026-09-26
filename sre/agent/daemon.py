@@ -119,6 +119,11 @@ class Ops:
         _, out = self.run(['python3', '/usr/local/lib/runcaihub/verify-conf.py', '--all-formats'], timeout=120)
         return out
 
+    def op_netlog(self, args):
+        hours = max(1, min(int(args.get('hours', 24)), 168))
+        _, out = self.run(['/usr/local/bin/runcaihub-netlog', 'report', str(hours)])
+        return out or '(no network log samples in that window)'
+
     def op_pending(self, args):
         now = self.clock()
         return [{'pending_id': k, 'action': v['summary'], 'expires_in_s': int(v['expires'] - now)}
@@ -188,7 +193,8 @@ class Ops:
             pass
 
     # ---- dispatch
-    READ = {'overview', 'service_status', 'logs', 'vpn_check', 'drift', 'changes', 'subscription_check', 'pending'}
+    READ = {'overview', 'service_status', 'logs', 'vpn_check', 'drift', 'changes', 'subscription_check', 'pending',
+            'netlog'}
 
     def handle(self, req):
         op, args = req.get('op'), req.get('args') or {}
