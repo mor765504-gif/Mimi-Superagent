@@ -77,8 +77,10 @@ class RenderTests(unittest.TestCase):
             doc = json.loads(generated[prefix + 'yaml'])
             old = json.loads(legacy[prefix + 'yaml'])
             self.assertEqual([p['name'] for p in doc['proxies']], FULL)
-            for key in set(old) - {'proxies', 'proxy-groups'}:
+            for key in set(old) - {'proxies', 'proxy-groups', 'rules'}:
                 self.assertEqual(doc[key], old[key])
+            direct = doc['rules'].index('IP-CIDR,23.27.96.243/32,DIRECT,no-resolve')
+            self.assertEqual(doc['rules'][:direct] + doc['rules'][direct + 1:], old['rules'])
             for node in doc['proxies']:
                 if node['name'].startswith('AI-'):
                     role = user['roles']['ai']
@@ -98,7 +100,11 @@ class RenderTests(unittest.TestCase):
                 parts = sections(generated[prefix + ext])
                 prior = sections(legacy[prefix + ext])
                 self.assertEqual(parts['General'], prior['General'])
-                self.assertEqual(parts['Rule'], prior['Rule'])
+                # V2 adds exactly one rule: the server's own IP DIRECT, right after the private ranges.
+                lines, old_lines = parts['Rule'].splitlines(), prior['Rule'].splitlines()
+                at = lines.index('IP-CIDR,23.27.96.243/32,DIRECT,no-resolve')
+                self.assertTrue(old_lines[at - 1].endswith(',DIRECT,no-resolve'))
+                self.assertEqual(lines[:at] + lines[at + 1:], old_lines)
                 self.assertEqual([line.split(' = ')[0] for line in parts['Proxy'].splitlines()],
                                  FULL if ext == 'conf' else SAFE)
                 self.assertIn('AI = select, ' + (', '.join(FULL[2:]) if ext == 'conf' else 'AI-HY2'),

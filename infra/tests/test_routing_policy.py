@@ -46,6 +46,18 @@ class RoutingPolicyTests(unittest.TestCase):
         return ((policy.build_mihomo_rules, 'MATCH,DIRECT'),
                 (policy.build_shadowrocket_rules, 'FINAL,DIRECT'))
 
+    def test_server_ip_goes_direct_right_after_private_ranges(self):
+        gfw = self.parse()
+        for build, _ in self.builders():
+            plain = build(gfw, ['ai.example.invalid'])
+            rules = build(gfw, ['ai.example.invalid'], direct_ips=['198.51.100.7'])
+            at = rules.index('IP-CIDR,198.51.100.7/32,DIRECT,no-resolve')
+            self.assertTrue(all(r.endswith(',DIRECT,no-resolve') for r in rules[:at]))
+            self.assertEqual(rules[:at] + rules[at + 1:], plain)
+            for bad in (['2001:db8::1'], ['not-an-ip'], '198.51.100.7'):
+                with self.subTest(bad=bad), self.assertRaises(ValueError):
+                    build(gfw, [], direct_ips=bad)
+
     def test_snapshot_preserves_rule_order_and_host_bits(self):
         self.assertEqual(self.parse(), (
             'DOMAIN,exact.example.invalid', 'DOMAIN-SUFFIX,example.invalid',

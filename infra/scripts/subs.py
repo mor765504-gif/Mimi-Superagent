@@ -128,10 +128,12 @@ def render(cred, cfg):
     kr_pw = kr_password(cfg) if mode == 'legacy' else None
     # Load and verify once before any user is rendered or published.
     gfw = routing_policy.load_gfw_snapshot(GFW_SNAPSHOT)
+    # V2 sends the server's own IP DIRECT (legacy output stays byte-identical).
+    direct = [IP] if mode == 'v2' else []
     mihomo_rules = routing_policy.build_mihomo_rules(
-        gfw, AI_DOMAINS, subscription_host=DOMAIN, hk_rules=HK_RULES)
+        gfw, AI_DOMAINS, subscription_host=DOMAIN, hk_rules=HK_RULES, direct_ips=direct)
     shadowrocket_rules = '\n'.join(routing_policy.build_shadowrocket_rules(
-        gfw, AI_DOMAINS, subscription_host=DOMAIN, hk_rules=HK_RULES))
+        gfw, AI_DOMAINS, subscription_host=DOMAIN, hk_rules=HK_RULES, direct_ips=direct))
     outputs = {}
     for u in users:
         tag = u['sub_tag']
