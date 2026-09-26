@@ -12,7 +12,7 @@ GitHub 分支/文档整理、VPS checkout 同步、工具安装、服务配置�
 
 获准访问 VPS 后，可先读取 systemd 状态、监听、日志、配置元数据及工具版本，避免输出密钥、完整订阅 URL 或原始业务数据。已有 `runcaihub-status` 的输出必须结合安装版本解释：旧脚本的进程 active、HTTP 200、未认证 REALITY 目标检查或过滤后零异常都不足以证明端到端健康。
 
-9090 未恢复；`runcaihub-traffic` active 不证明采样有效。不能用无数据或过期统计决定用户限速、流量配额或线路故障。新版巡检/统计的代码契约见 [V2 仓库验收记录](v2-phase1-acceptance-2026-09-20.md)，部署须单独处理。
+`runcaihub-traffic` 已于 2026-09-26 停用（`systemctl disable --now`）：它依赖的 sing-box 9090 统计接口从未开启，服务每 5 秒报一次“连接被拒绝”刷日志，统计一直是旧数据。网络表现和按网段统计的客户端数据改看 `runcaihub-netlog report`。旧统计不能用来决定用户限速、流量配额或判断线路故障。新版巡检/统计的代码契约见 [V2 仓库验收记录](v2-phase1-acceptance-2026-09-20.md)，部署须单独处理。
 
 ## 安全生成与发布
 
