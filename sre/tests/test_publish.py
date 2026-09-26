@@ -1,5 +1,6 @@
 import sys
 import unittest
+from unittest import mock
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'state'))
@@ -22,6 +23,20 @@ class SoulDriftTests(unittest.TestCase):
         self.assertEqual(publish.verdict(b'soul\nrole\n', ('deploy/hermes/SOUL.md', 'sre/persona/ROLE.md'), main.get), 'same')
         self.assertEqual(publish.verdict(b'soul\n', ('deploy/hermes/SOUL.md', 'sre/persona/ROLE.md'), main.get), 'DIFFERENT')
         self.assertEqual(publish.verdict(b'x', ('deploy/hermes/nope.md',), main.get), 'not in main')
+
+
+class DriftPairTests(unittest.TestCase):
+    def test_server_side_backups_are_not_compared_with_main(self):
+        units = ['/etc/systemd/system/assisthub-api.service',
+                 '/etc/systemd/system/assisthub-api.service.bak-20260916T104034Z',
+                 '/etc/systemd/system/runcaihub-cert-sync.timer',
+                 '/etc/systemd/system/runcaihub-cert-sync.timer.bak-x']
+        fake = lambda pattern: [u for u in units if u.startswith(pattern.rstrip('*'))]
+        with mock.patch.object(publish.glob, 'glob', fake), mock.patch.object(publish.os.path, 'isfile', lambda p: True):
+            installed = [i for i, _ in publish.drift_pairs()]
+        self.assertIn('/etc/systemd/system/assisthub-api.service', installed)
+        self.assertIn('/etc/systemd/system/runcaihub-cert-sync.timer', installed)
+        self.assertFalse([i for i in installed if '.bak' in i])
 
 
 if __name__ == '__main__':

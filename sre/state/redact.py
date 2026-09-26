@@ -14,6 +14,10 @@ import re
 
 SECRET_KEY = re.compile(r'(?i)(key|secret|token|passw|pwd|uuid|short_id|private|credential|auth|cookie|session|dsn|salt)')
 URL_CREDENTIAL = re.compile(r'(?P<scheme>[a-z][a-z0-9+.-]*://)(?P<cred>[^/@\s:]+:[^/@\s]+)@')
+# Settings whose names only look secret: a switch under any such name, or a count
+# under a ``*_tokens`` name (``threshold_tokens``, ``PrivateTmp=true``).
+SWITCH = re.compile(r'(?i)^(true|false|yes|no|on|off)$')
+TOKEN_COUNT_KEY = re.compile(r'(?i)tokens$')
 KEY_MATERIAL = [
     re.compile(r'-----BEGIN [A-Z ]*PRIVATE KEY-----'),
     re.compile(r'\bgh[pousr]_[A-Za-z0-9]{30,}'),
@@ -24,6 +28,16 @@ KEY_MATERIAL = [
 ]
 
 
+def plain_setting(key, value):
+    """True when ``value`` under a secret-looking ``key`` is a switch or a token count."""
+    if isinstance(value, bool):
+        return True
+    if isinstance(value, int):
+        return bool(TOKEN_COUNT_KEY.search(str(key)))
+    value = str(value).strip()
+    return bool(SWITCH.match(value)) or (value.isdigit() and bool(TOKEN_COUNT_KEY.search(str(key))))
+
+
 def mask(value, salt):
     digest = hmac.new(salt, str(value).encode(), hashlib.sha256).hexdigest()[:8]
     return '<redacted:' + digest + '>'
@@ -32,7 +46,8 @@ def mask(value, salt):
 def redact_json(node, salt, secret=False):
     """Mask every scalar under a secret-looking key, at any depth."""
     if isinstance(node, dict):
-        return {k: redact_json(v, salt, secret or bool(SECRET_KEY.search(str(k)))) for k, v in node.items()}
+        return {k: v if plain_setting(k, v) else redact_json(v, salt, secret or bool(SECRET_KEY.search(str(k))))
+                for k, v in node.items()}
     if isinstance(node, list):
         return [redact_json(v, salt, secret) for v in node]
     if secret and isinstance(node, (str, int, float)) and not isinstance(node, bool):
@@ -64,13 +79,14 @@ def redact_lines(text, salt):
     for line in text.splitlines():
         line = URL_CREDENTIAL.sub(lambda m: m.group('scheme') + mask(m.group('cred'), salt) + '@', line)
         m = _ASSIGN.match(line)
-        if m and SECRET_KEY.search(m.group('key')) and m.group('value').strip() not in ('', '|', '>', '{}', '[]', 'null', '~'):
+        if (m and SECRET_KEY.search(m.group('key')) and m.group('value').strip() not in ('', '|', '>', '{}', '[]', 'null', '~')
+                and not plain_setting(m.group('key'), m.group('value'))):
             line = m.group('lead') + m.group('key') + m.group('sep') + mask(m.group('value').strip(), salt) + m.group('tail')
         elif line.lstrip().startswith('Environment='):
             # systemd: Environment=A=1 "B=secret"
             def one(item):
                 k, _, v = item.partition('=')
-                return k + '=' + (mask(v, salt) if SECRET_KEY.search(k) else v)
+                return k + '=' + (mask(v, salt) if SECRET_KEY.search(k) and not plain_setting(k, v) else v)
             prefix, _, rest = line.partition('Environment=')
             quoted = rest.startswith('"') and rest.endswith('"')
             body = rest.strip('"')

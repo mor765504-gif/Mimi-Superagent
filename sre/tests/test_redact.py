@@ -46,6 +46,26 @@ class RedactTests(unittest.TestCase):
         self.assertIn('MODE=live', out)
         self.assertNotIn('abcdef123456789', out)
 
+    def test_counts_and_switches_under_secret_looking_keys_stay_readable(self):
+        # Hermes compression settings and systemd sandboxing directives only look
+        # like secrets by name (token/session/private); their values are counts and
+        # switches. Real values under the same words are still masked.
+        text = ('compression:\n  threshold_tokens: 120000\n  proactive_prune_tokens: 80000\n'
+                '  write_sessions_json: true\ngroup_sessions_per_user: false\n'
+                'refresh_tokens: rt-abcdef123456\napi_key: 12345678\n'
+                '[Service]\nPrivateTmp=true\nPrivateDevices=yes\nEnvironment=MAX_TOKENS=4096\nEnvironment="API_TOKEN=987654321"\n')
+        out = redact.redact_lines(text, SALT)
+        for kept in ('threshold_tokens: 120000', 'proactive_prune_tokens: 80000', 'write_sessions_json: true',
+                     'group_sessions_per_user: false', 'PrivateTmp=true', 'PrivateDevices=yes', 'MAX_TOKENS=4096'):
+            self.assertIn(kept, out)
+        for secret in ('rt-abcdef123456', '12345678', '987654321'):
+            self.assertNotIn(secret, out)
+        cfg = redact.redact_json({'max_tokens': 4096, 'use_session': True, 'session_ttl': 3600,
+                                  'refresh_tokens': ['rt-abcdef123456'], 'pin_token': 424242}, SALT)
+        self.assertEqual((cfg['max_tokens'], cfg['use_session']), (4096, True))
+        for key in ('session_ttl', 'refresh_tokens', 'pin_token'):
+            self.assertNotIn(str(cfg[key]).strip("[]'"), ('3600', 'rt-abcdef123456', '424242'))
+
 
 class GuardTests(unittest.TestCase):
     def test_guard_collects_secret_values_and_finds_them(self):

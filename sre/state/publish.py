@@ -100,14 +100,19 @@ def main_file(path):
     return r.stdout if r.returncode == 0 else None
 
 
+def _backup(path):
+    """Server-side copies such as ``x.service.bak-<time>`` stay out of main."""
+    return '.bak' in os.path.basename(path)
+
+
 # Installed file -> path(s) in assisthub main. Only files that come from the repo.
 def drift_pairs():
     pairs = [(f, ('infra/scripts/' + os.path.basename(f),)) for f in sorted(glob.glob('/usr/local/lib/runcaihub/*.py'))]
     for unit in sorted(glob.glob('/etc/systemd/system/assisthub-*')):
-        if os.path.isfile(unit):
+        if os.path.isfile(unit) and not _backup(unit):
             pairs.append((unit, ('deploy/systemd/' + os.path.basename(unit),)))
     for unit in sorted(glob.glob('/etc/systemd/system/runcaihub-*') + glob.glob('/etc/systemd/system/sing-box.service')):
-        if os.path.isfile(unit):
+        if os.path.isfile(unit) and not _backup(unit):
             pairs.append((unit, ('infra/templates/' + os.path.basename(unit),)))
     pairs.append(('/etc/caddy/Caddyfile', ('infra/templates/Caddyfile',)))
     pairs += soul_pairs(sorted(os.path.basename(os.path.dirname(p))
