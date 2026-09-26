@@ -81,7 +81,7 @@ runcaihub-netlog report 168    # 最近 7 天
 VPS 到韩国上游（KT 线路）默认经 HE 绕美国，RTT 约 190ms。2026-09-26 起，这一段经 Cloudflare WARP 走：
 
 - 容器 `runcaihub-warp`：官方客户端，代理模式（只支持 MASQUE，不能改用 WireGuard），构建文件在 `infra/warp/`。登记数据在持久卷 `/var/lib/runcaihub-warp`，端口只开放在 `127.0.0.1:40001`，内存上限 300MB，`--restart unless-stopped`。
-- sing-box：`KR_TEST` 的 `detour` 指向 urltest 组 `KR_DIAL = [WARP, direct]`。测速地址就是上游代理本身（`http://<上游IP>:<端口>/`），所以组里选的是到上游最快的那条路；WARP 不通时自动退回直连。生成器 `update_config` 干跑与该配置一致。
+- sing-box：`KR_TEST` 的 `detour` 指向 urltest 组 `KR_DIAL = [direct, WARP]`，`tolerance: 150`。测速地址就是上游代理本身（`http://<上游IP>:<端口>/`）。sing-box 按顺序优先直连，只有直连不通或比 WARP 慢 150ms 以上才切 WARP，所以 WARP 是纯备用。迁到 HostHatch（2026-09-27）后，香港到上游直连 91ms，不再绕美国。生成器 `update_config` 干跑与该配置一致。
 - 效果：AI 节点回环自测从约 1.0 秒降到约 0.55 秒。`runcaihub-netlog report` 的 `warp_p50` 与 `kr_p50` 分别是经 WARP 和直连的耗时，`warp_fail` 升高说明 WARP 掉线。
 
 重建容器：
