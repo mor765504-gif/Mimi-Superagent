@@ -1,0 +1,17 @@
+# HY2 UDP port hopping: clients pick any port in 20000-40000 (subs.HY2_HOP_PORTS) and the
+# kernel redirects it to sing-box on UDP 443 (rules in /etc/runcaihub/hy2-hop.nft). Own nft table, so ufw rules stay untouched;
+# ufw sees the redirected packet on 443, which is already allowed.
+[Unit]
+Description=RuncaiHub HY2 UDP port hopping (20000-40000 -> 443)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStartPre=-/usr/sbin/nft delete table inet runcaihub_hop
+ExecStart=/usr/sbin/nft -f /etc/runcaihub/hy2-hop.nft
+ExecStop=/usr/sbin/nft delete table inet runcaihub_hop
+
+[Install]
+WantedBy=multi-user.target

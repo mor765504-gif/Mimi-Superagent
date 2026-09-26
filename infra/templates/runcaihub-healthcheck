@@ -5,7 +5,7 @@
 # it for chatgpt.com). The TW upstream was retired 2026-09-23.
 # WireGuard is disabled by design and is not checked.
 # /etc/runcaihub/health/healthcheck.env (root 0600, not in Git) sets
-#   DOMAIN          subscription/AssistHub host, e.g. 23-27-96-243.sslip.io
+#   DOMAIN          subscription/AssistHub host, e.g. 103-69-128-18.sslip.io
 #   SUB_PROBE_FILE  one published subscription file name under /srv/runcaihub-subscriptions
 set -uo pipefail
 . /etc/runcaihub/health/healthcheck.env

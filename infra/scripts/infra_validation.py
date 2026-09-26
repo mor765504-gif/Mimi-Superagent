@@ -18,6 +18,11 @@ EXTENSIONS = ('yaml', 'txt', 'conf', 'conf-safe', 'rules.conf')
 # picked by name, so the file holds no node and no credential.
 RULES_GROUP_OPTIONS = 'url=http://www.gstatic.com/generate_204, interval=600, tolerance=100, timeout=5'
 RULES_FILTERS = {'HK': '^HK-', 'AI': {'legacy': '^KR-AI$', 'v2': '^AI-'}}
+# Server facts for the independent subscription contract (deliberately not imported from subs.py).
+SERVER_IP = '103.69.128.18'
+SERVER_DOMAIN = '103-69-128-18.sslip.io'
+REALITY_SNI = 'www.cathaypacific.com'
+HY2_HOP_PORTS = '20000-40000'
 
 
 def require(condition, message):
@@ -294,6 +299,15 @@ def kr_password(cfg):
     return password
 
 
+def hy2_obfs_password(cred):
+    """V2 HY2 Salamander password from the private credentials file."""
+    obfs = cred.get('hy2_obfs')
+    require(isinstance(obfs, dict) and set(obfs) == {'type', 'password'}
+            and obfs['type'] == 'salamander' and token(obfs['password'])
+            and len(obfs['password']) >= 16, 'missing or unsafe HY2 obfuscation credential')
+    return obfs['password']
+
+
 def optional_kr_password(cfg):
     """The legacy 8444 password when that inbound still exists (V2 servers may have closed it)."""
     if not any(i.get('tag') == 'kr-test-in' for i in cfg['inbounds']):
@@ -309,14 +323,14 @@ def _expected_subscription(cred, cfg, user, safe):
     mode = subscription_mode(cred)
     identities = subscription_identities(cred)
     reality = cred['reality']
-    require(reality['server_name'] == 'www.microsoft.com', 'unsupported subscription REALITY server name')
+    require(reality['server_name'] == REALITY_SNI, 'unsupported subscription REALITY server name')
     nodes = {}
     roles = [('HK', user)]
     if mode == 'v2':
         roles.append(('AI', identities[user['name'] + '-ai']))
     for role, identity in roles:
         if not safe:
-            families = [('V4', '23.27.96.243')] + ([('V6', user['v6'])] if mode == 'legacy' else [])
+            families = [('V4', SERVER_IP)] + ([('V6', user['v6'])] if mode == 'legacy' else [])
             for family, endpoint in families:
                 name = role + '-REALITY-' + family
                 nodes[name] = {'name': name, 'type': 'vless', 'server': endpoint, 'port': 8445,
@@ -325,11 +339,17 @@ def _expected_subscription(cred, cfg, user, safe):
                                'client-fingerprint': 'chrome',
                                'reality-opts': {'public-key': reality['public_key'], 'short-id': reality['short_id']}}
         name = role + '-HY2'
-        nodes[name] = {'name': name, 'type': 'hysteria2', 'server': '23-27-96-243.sslip.io',
+        nodes[name] = {'name': name, 'type': 'hysteria2', 'server': SERVER_DOMAIN,
                        'port': 443, 'password': identity['hy2_password'],
-                       'sni': '23-27-96-243.sslip.io', 'skip-cert-verify': False}
+                       'sni': SERVER_DOMAIN, 'skip-cert-verify': False}
+        if mode == 'v2':
+            # Mihomo field order; the share-link and conf formats carry no port range.
+            nodes[name] = {'name': name, 'type': 'hysteria2', 'server': SERVER_DOMAIN, 'port': 443,
+                           'ports': HY2_HOP_PORTS, 'password': identity['hy2_password'],
+                           'obfs': 'salamander', 'obfs-password': hy2_obfs_password(cred),
+                           'sni': SERVER_DOMAIN, 'skip-cert-verify': False}
     if mode == 'legacy':
-        nodes['KR-AI'] = {'name': 'KR-AI', 'type': 'ss', 'server': '23.27.96.243', 'port': 8444,
+        nodes['KR-AI'] = {'name': 'KR-AI', 'type': 'ss', 'server': SERVER_IP, 'port': 8444,
                           'cipher': '2022-blake3-aes-256-gcm', 'password': kr_password(cfg), 'udp': False}
     return mode, nodes
 
@@ -384,6 +404,8 @@ def _validate_contextual_uri(text, nodes, mode):
         elif node['type'] == 'hysteria2':
             expected_auth, path = node['password'], '/'
             expected_params = {'sni': node['sni']}
+            if 'obfs' in node:
+                expected_params.update({'obfs': node['obfs'], 'obfs-password': node['obfs-password']})
         else:
             expected_auth = base64.b64encode((node['cipher'] + ':' + node['password']).encode()).decode()
         endpoint = '[' + node['server'] + ']' if ':' in node['server'] else node['server']
@@ -424,6 +446,8 @@ def _validate_contextual_conf(extension, text, nodes, mode):
                            'flow': 'xtls-rprx-vision', 'udp-relay': 'true'})
         elif node['type'] == 'hysteria2':
             params.update({'sni': node['sni'], 'skip-cert-verify': 'false'})
+            if 'obfs' in node:
+                params.update({'obfs': node['obfs'], 'obfs-password': node['obfs-password']})
         else:
             params.update({'encrypt-method': node['cipher'], 'udp-relay': 'false'})
         expected[name] = [node['type'], node['server'], str(node['port']), params]
@@ -460,6 +484,7 @@ def _validate_contextual_rules(text, nodes, mode, cred, cfg, user):
         for role in (u.get('roles') or {}).values():
             secrets |= {v for k, v in role.items() if k in ('uuid', 'hy2_password')}
     secrets.add(optional_kr_password(cfg))
+    secrets.add((cred.get('hy2_obfs') or {}).get('password'))
     require(not any(v and v in text for v in secrets), 'rules config contains a credential')
 
 

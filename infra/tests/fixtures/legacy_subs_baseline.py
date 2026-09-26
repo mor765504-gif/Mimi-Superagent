@@ -21,9 +21,9 @@ from infra_validation import credentials, require, token, validate_output, EXTEN
 CRED = "/root/.runcaihub-cred.json"
 CFG = "/etc/sing-box/config.json"
 DIR = "/srv/runcaihub-subscriptions"
-IP = "23.27.96.243"
-DOMAIN = "23-27-96-243.sslip.io"
-REALITY_SNI = "www.microsoft.com"
+IP = "103.69.128.18"
+DOMAIN = "103-69-128-18.sslip.io"
+REALITY_SNI = "www.cathaypacific.com"
 
 # NOTE: 订阅 ID 和 IPv6 入口地址不在这里硬编码 —— 它们存在
 # /root/.runcaihub-cred.json 的每个用户记录里（sub_tag / v6 字段）。

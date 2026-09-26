@@ -24,6 +24,7 @@ from test_v2_transport import role_cred
 def v2_cred():
     cred = role_cred()
     cred['subscription_policy'] = {'ai_mode': 'v2'}
+    cred['hy2_obfs'] = {'type': 'salamander', 'password': 'DUMMY_OBFS_PASSWORD_0123'}
     return cred
 
 
@@ -66,6 +67,18 @@ class RenderTests(unittest.TestCase):
         provisioned = role_cred()
         self.assertEqual(legacy(subs.render(provisioned, cfg)), expected)
 
+    def test_v2_requires_a_strong_hy2_obfuscation_credential(self):
+        for bad in (None, {'type': 'salamander', 'password': 'short'},
+                    {'type': 'none', 'password': 'DUMMY_OBFS_PASSWORD_0123'},
+                    {'type': 'salamander', 'password': 'DUMMY OBFS PASSWORD 0123'}):
+            cred = v2_cred()
+            if bad is None:
+                del cred['hy2_obfs']
+            else:
+                cred['hy2_obfs'] = bad
+            with self.assertRaises(ValueError):
+                subs.render(cred, dummy_config())
+
     def test_v2_exact_nodes_roles_groups_and_unchanged_policy(self):
         cred, cfg = v2_cred(), dummy_config()
         before = copy.deepcopy((cred, cfg))
@@ -79,15 +92,23 @@ class RenderTests(unittest.TestCase):
             self.assertEqual([p['name'] for p in doc['proxies']], FULL)
             for key in set(old) - {'proxies', 'proxy-groups', 'rules'}:
                 self.assertEqual(doc[key], old[key])
-            direct = doc['rules'].index('IP-CIDR,23.27.96.243/32,DIRECT,no-resolve')
+            direct = doc['rules'].index('IP-CIDR,103.69.128.18/32,DIRECT,no-resolve')
             self.assertEqual(doc['rules'][:direct] + doc['rules'][direct + 1:], old['rules'])
             for node in doc['proxies']:
                 if node['name'].startswith('AI-'):
                     role = user['roles']['ai']
                     self.assertEqual(node.get('uuid', node.get('password')),
                                      role['uuid'] if node['type'] == 'vless' else role['hy2_password'])
+                elif node['type'] == 'hysteria2':
+                    # V2 HY2 = the legacy node plus Salamander obfuscation and UDP port hopping.
+                    plain = {k: v for k, v in node.items() if k not in ('ports', 'obfs', 'obfs-password')}
+                    self.assertIn(plain, old['proxies'])
+                    self.assertEqual((node['ports'], node['obfs'], node['obfs-password']),
+                                     ('20000-40000', 'salamander', cred['hy2_obfs']['password']))
                 else:
                     self.assertIn(node, old['proxies'])
+                if node['type'] == 'hysteria2' and node['name'].startswith('AI-'):
+                    self.assertEqual(node['obfs-password'], cred['hy2_obfs']['password'])
             groups = {g['name']: g for g in doc['proxy-groups']}
             self.assertEqual(groups['HK'], dict(old['proxy-groups'][0], proxies=['HK-REALITY-V4', 'HK-HY2']))
             self.assertEqual(groups['AI'], {'name': 'AI', 'type': 'select', 'proxies': ['AI-AUTO']})
@@ -102,7 +123,7 @@ class RenderTests(unittest.TestCase):
                 self.assertEqual(parts['General'], prior['General'])
                 # V2 adds exactly one rule: the server's own IP DIRECT, right after the private ranges.
                 lines, old_lines = parts['Rule'].splitlines(), prior['Rule'].splitlines()
-                at = lines.index('IP-CIDR,23.27.96.243/32,DIRECT,no-resolve')
+                at = lines.index('IP-CIDR,103.69.128.18/32,DIRECT,no-resolve')
                 self.assertTrue(old_lines[at - 1].endswith(',DIRECT,no-resolve'))
                 self.assertEqual(lines[:at] + lines[at + 1:], old_lines)
                 self.assertEqual([line.split(' = ')[0] for line in parts['Proxy'].splitlines()],
@@ -266,13 +287,14 @@ class ContextValidationTests(unittest.TestCase):
             self.rejected('txt', pack(changed))
         for index, line in enumerate(lines):
             for old, new in (('8445', '9445'), ('8444', '9444'), (':443/', ':444/'),
-                             ('23.27.96.243', '192.0.2.9'), ('2001:db8::1', '2001:db8::9'),
-                             ('www.microsoft.com', 'wrong.example.invalid'),
+                             ('103.69.128.18', '192.0.2.9'), ('2001:db8::1', '2001:db8::9'),
+                             ('www.cathaypacific.com', 'wrong.example.invalid'),
                              (self.cred['reality']['public_key'], 'DUMMY_WRONG'),
                              (self.cred['reality']['short_id'], 'ab'),
                              (self.user['roles']['ai']['uuid'], self.user['uuid']),
                              (self.user['roles']['ai']['hy2_password'], self.user['hy2_password']),
                              ('security=reality', 'security=none'), ('flow=xtls-rprx-vision', 'flow=none'),
+                             ('obfs=salamander', 'obfs=none'), ('DUMMY_OBFS_PASSWORD_0123', 'DUMMY_OTHER_PASSWORD_99'),
                              ('hysteria2://', 'vless://')):
                 if old in line:
                     changed = lines.copy()

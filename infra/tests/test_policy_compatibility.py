@@ -92,7 +92,7 @@ class PolicyTests(OfflineCase):
             self.assertTrue(all('DIRECT,no-resolve' in rule for rule in rules[:8]))
             ai = ['DOMAIN-SUFFIX,' + domain + ',AI' for domain in subs.AI_DOMAINS]
             self.assertEqual(rules[8:31], ai)
-            self.assertEqual(rules[31], 'DOMAIN,23-27-96-243.sslip.io,HK')
+            self.assertEqual(rules[31], 'DOMAIN,103-69-128-18.sslip.io,HK')
             self.assertEqual(rules[32:35], [value + ',HK' for value in subs.HK_RULES])
             self.assertEqual(rules[32], 'DOMAIN-KEYWORD,larksuite,HK')
             self.assertEqual(len(rules[35:-1]), 6986)

@@ -146,7 +146,7 @@ def drift_report():
 
 def status_md(t, problems, live_time, differs, nodes):
     lines = ['# VPS 状态总览', '',
-             '- 主机：Evoxt 香港 `23.27.96.243`；本分支由 VPS 上的 `sre-state.timer` 每分钟写入，只有 VPS 写。',
+             '- 主机：HostHatch 香港 `103.69.128.18`；本分支由 VPS 上的 `sre-state.timer` 每分钟写入，只有 VPS 写。',
              '- 配置状态更新：%s（有变化就在 1 分钟内提交）' % t.strftime('%Y-%m-%d %H:%M %z'),
              '- 运行指标更新：%s（每 %d 分钟，或健康状况变化时立即）' % (live_time, PROBE_MINUTES), '',
              '## 健康', '']

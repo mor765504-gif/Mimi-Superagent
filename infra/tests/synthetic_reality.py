@@ -27,4 +27,4 @@ def synthetic_pair(label='primary'):
 def synthetic_reality(label='primary'):
     private, public = synthetic_pair(label)
     return {'private_key': private, 'public_key': public,
-            'short_id': bytes(range(1, 9)).hex(), 'server_name': 'www.microsoft.com'}
+            'short_id': bytes(range(1, 9)).hex(), 'server_name': 'www.cathaypacific.com'}

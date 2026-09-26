@@ -23,8 +23,9 @@
 
 | 端口 | 已记录角色 |
 |---|---|
-| 8445/TCP | sing-box VLESS/REALITY；HK 与 AI 使用不同认证身份，AI 路由到韩国上游（2026-09-23 起，原台湾上游失效） |
-| 443/UDP | Hysteria2；有 HK/AI 身份，外部设备路径曾失败，尚未确认修复 |
+| 8445/TCP | sing-box VLESS/REALITY；HK 与 AI 使用不同认证身份，AI 路由到韩国上游（2026-09-23 起，原台湾上游失效）。伪装目标 2026-09-27 起为 `www.cathaypacific.com`（原 `www.microsoft.com`） |
+| 443/UDP | Hysteria2；有 HK/AI 身份。2026-09-27 起 v2 启用 Salamander 混淆（密码只在服务器凭据文件 `hy2_obfs`） |
+| 20000–40000/UDP | HY2 端口跳跃，`runcaihub-hy2-hop` 用 nftables 转发到 443；只有 Mihomo 订阅使用，分享链接和火箭格式仍用单端口 443 |
 | 8444/TCP | **已关闭（2026-09-26）**。原 SS2022 KR-AI 入口持续收到重放/畸形探测，v2 订阅不再含 KR-AI；legacy 回滚格式仍需要它，回滚前要先恢复该入站、路由和防火墙放行 |
 | 443/TCP、80/TCP | Caddy 的 AssistHub、订阅 HTTPS 和证书路径 |
 

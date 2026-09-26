@@ -13,7 +13,7 @@ import subprocess
 import sys
 from identity_model import expand_identities
 from infra_io import locked, staged_file, sync_directory
-from infra_validation import credentials, require
+from infra_validation import credentials, hy2_obfs_password, require
 
 
 def update_config(current, cred):
@@ -160,6 +160,10 @@ def _update_roles(current, cred, identities):
                     and reality.get('private_key') == cred['reality']['private_key']
                     and reality.get('short_id') == [cred['reality']['short_id']],
                     'REALITY settings differ; migration requires separate review')
+        elif 'hy2_obfs' in cred:
+            # Clients take the obfuscation password from the credentials file; keep both sides equal.
+            require(inbound.get('obfs') == {'type': 'salamander', 'password': hy2_obfs_password(cred)},
+                    'HY2 obfuscation differs; migration requires separate review')
         _merge_users(inbound, identities)
     _ai_routes(result, cred, identities, legacy_inbound)
     return result

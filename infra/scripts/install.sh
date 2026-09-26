@@ -52,7 +52,10 @@ for unit in runcaihub-traffic.service; do
 done
 # The netlog units are installed but only run once the timer is enabled by hand.
 install -d -m 755 "$DESTDIR/etc/systemd/system"
-for unit in runcaihub-netlog.service runcaihub-netlog.timer; do
+# runcaihub-hy2-hop is installed here and enabled by hand (systemctl enable --now).
+install -d -m 755 "$DESTDIR/etc/runcaihub"
+install -m 644 "$SRC/templates/runcaihub-hy2-hop.nft" "$DESTDIR/etc/runcaihub/hy2-hop.nft"
+for unit in runcaihub-netlog.service runcaihub-netlog.timer runcaihub-hy2-hop.service; do
   install -m 644 "$SRC/templates/$unit" "$DESTDIR/etc/systemd/system/$unit"
 done
 if [ -z "$DESTDIR" ]; then

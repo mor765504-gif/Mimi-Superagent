@@ -18,16 +18,23 @@ import routing_policy
 from urllib.parse import quote
 from infra_io import locked, staged_file, exchange_directories, regular_directory, sync_directory
 from infra_validation import (credentials, require, validate_output, validate_subscription,
-                              subscription_mode, subscription_identities, kr_password, EXTENSIONS,
+                              subscription_mode, subscription_identities, kr_password, hy2_obfs_password,
+                              EXTENSIONS,
                               RULES_GROUP_OPTIONS, RULES_FILTERS)
 from buildconfig import baseline_hashes
 
 CRED = "/root/.runcaihub-cred.json"
 CFG = "/etc/sing-box/config.json"
 DIR = "/srv/runcaihub-subscriptions"
-IP = "23.27.96.243"
-DOMAIN = "23-27-96-243.sslip.io"
-REALITY_SNI = "www.microsoft.com"
+IP = "103.69.128.18"
+DOMAIN = "103-69-128-18.sslip.io"
+# A Hong Kong site that mainland users reach (TLS 1.3 + h2, <1 ms from the VPS) and that is not
+# a common REALITY target. www.microsoft.com was dropped on 2026-09-27 as the most-used target.
+REALITY_SNI = "www.cathaypacific.com"
+# V2 HY2: Salamander obfuscation (password in the private credentials file) and UDP port
+# hopping; the server redirects this range to 443 (runcaihub-hy2-hop). Mihomo only: the
+# share-link and Shadowrocket formats keep the single port until hopping is verified there.
+HY2_HOP_PORTS = "20000-40000"
 
 # NOTE: 订阅 ID 和 IPv6 入口地址不在这里硬编码 —— 它们存在
 # /root/.runcaihub-cred.json 的每个用户记录里（sub_tag / v6 字段）。
@@ -69,7 +76,25 @@ def b64(s):
     return base64.b64encode(s.encode()).decode()
 
 
-def yaml_document(u, r, kr_pw, rules, mode='legacy', ai=None):
+def hy2_node(name, identity, obfs):
+    return {'name': name, 'type': 'hysteria2', 'server': DOMAIN, 'port': 443,
+            'ports': HY2_HOP_PORTS, 'password': identity['hy2_password'],
+            'obfs': 'salamander', 'obfs-password': obfs,
+            'sni': DOMAIN, 'skip-cert-verify': False}
+
+
+def hy2_uri(name, identity, obfs=None):
+    extra = f"&obfs=salamander&obfs-password={quote(obfs, safe='')}" if obfs else ''
+    return f"hysteria2://{quote(identity['hy2_password'], safe='')}@{DOMAIN}:443/?sni={DOMAIN}{extra}#{name}"
+
+
+def hy2_conf(name, identity, obfs=None):
+    extra = f", obfs=salamander, obfs-password={obfs}" if obfs else ''
+    return (f"{name} = hysteria2, {DOMAIN}, 443, password={identity['hy2_password']}, "
+            f"sni={DOMAIN}, skip-cert-verify=false{extra}\n")
+
+
+def yaml_document(u, r, kr_pw, rules, mode='legacy', ai=None, obfs=None):
     def reality(name, server, identity=u):
         return {'name': name, 'type': 'vless', 'server': server, 'port': 8445,
                 'uuid': identity['uuid'], 'network': 'tcp', 'tls': True, 'udp': True,
@@ -95,11 +120,9 @@ def yaml_document(u, r, kr_pw, rules, mode='legacy', ai=None):
     if mode == 'v2':
         # V2 has no per-user IPv6 entries: no mainland client ever reached them (2026-09-26).
         # V2 has no SS2022 KR-AI node either: port 8444 drew replay probes and was closed (2026-09-26).
-        _hk6, hk4, hkhy = document['proxies']
-        document['proxies'] = [hk4, hkhy,
-            reality('AI-REALITY-V4', IP, ai),
-            {'name': 'AI-HY2', 'type': 'hysteria2', 'server': DOMAIN, 'port': 443,
-             'password': ai['hy2_password'], 'sni': DOMAIN, 'skip-cert-verify': False}]
+        _hk6, hk4, _hkhy = document['proxies']
+        document['proxies'] = [hk4, hy2_node('HK-HY2', u, obfs),
+            reality('AI-REALITY-V4', IP, ai), hy2_node('AI-HY2', ai, obfs)]
         document['proxy-groups'][0]['proxies'] = ['HK-REALITY-V4', 'HK-HY2']
         document['proxy-groups'][1]['proxies'] = ['AI-AUTO']
         document['proxy-groups'].append({
@@ -126,6 +149,7 @@ def render(cred, cfg):
     require(r['server_name'] == REALITY_SNI, 'unsupported subscription REALITY server name')
     # Only the legacy rollback format still carries the SS2022 KR-AI node on 8444.
     kr_pw = kr_password(cfg) if mode == 'legacy' else None
+    obfs = hy2_obfs_password(cred) if mode == 'v2' else None
     # Load and verify once before any user is rendered or published.
     gfw = routing_policy.load_gfw_snapshot(GFW_SNAPSHOT)
     # V2 sends the server's own IP DIRECT (legacy output stays byte-identical).
@@ -139,11 +163,11 @@ def render(cred, cfg):
         tag = u['sub_tag']
         v6 = u['v6']
         ai = identities.get(u['name'] + '-ai') if mode == 'v2' else None
-        yaml = json.dumps(yaml_document(u, r, kr_pw, mihomo_rules, mode, ai), indent=2) + '\n'
+        yaml = json.dumps(yaml_document(u, r, kr_pw, mihomo_rules, mode, ai, obfs), indent=2) + '\n'
         uri_list = '\n'.join([
             uri(v6, 'HK-REALITY-V6', u['uuid'], r, encode_identity=mode == 'v2'),
             uri(IP, 'HK-REALITY-V4', u['uuid'], r, encode_identity=mode == 'v2'),
-            f"hysteria2://{quote(u['hy2_password'], safe='')}@{DOMAIN}:443/?sni={DOMAIN}#HK-HY2",
+            hy2_uri('HK-HY2', u),
         ] + ([f"ss://{b64('2022-blake3-aes-256-gcm:' + kr_pw)}@{IP}:8444#KR-AI"] if kr_pw else []))
         general = f"""[General]
 bypass-system = true
@@ -178,8 +202,7 @@ dns-server = system, 223.5.5.5, 119.29.29.29
                     f"short-id={r['short_id']}, flow=xtls-rprx-vision, udp-relay=true\n")
         reality_v6 = conf_reality('HK-REALITY-V6', v6, u)
         reality_v4 = conf_reality('HK-REALITY-V4', IP, u)
-        hy2 = (f"HK-HY2 = hysteria2, {DOMAIN}, 443, password={u['hy2_password']}, "
-               f"sni={DOMAIN}, skip-cert-verify=false\n")
+        hy2 = hy2_conf('HK-HY2', u, obfs)
         krai = (f"KR-AI = ss, {IP}, 8444, encrypt-method=2022-blake3-aes-256-gcm, "
                 f"password={kr_pw}, udp-relay=false\n") if kr_pw else ''
         def tail(hk_members, ai_members='KR-AI'):
@@ -199,15 +222,14 @@ AI = select, {ai_members}
         conf_safe = head + hy2 + krai + tail("HK-HY2")
         if mode == 'v2':
             ai_v4 = conf_reality('AI-REALITY-V4', IP, ai)
-            ai_hy = (f"AI-HY2 = hysteria2, {DOMAIN}, 443, password={ai['hy2_password']}, "
-                     f"sni={DOMAIN}, skip-cert-verify=false\n")
+            ai_hy = hy2_conf('AI-HY2', ai, obfs)
             conf = (head + reality_v4 + hy2 + ai_v4 + ai_hy
                     + tail('HK-REALITY-V4, HK-HY2', 'AI-REALITY-V4, AI-HY2'))
             conf_safe = head + hy2 + ai_hy + tail('HK-HY2', 'AI-HY2')
             legacy_lines = uri_list.splitlines()
-            uri_list = '\n'.join([legacy_lines[1], legacy_lines[2],
+            uri_list = '\n'.join([legacy_lines[1], hy2_uri('HK-HY2', u, obfs),
                 uri(IP, 'AI-REALITY-V4', ai['uuid'], r, encode_identity=True),
-                f"hysteria2://{quote(ai['hy2_password'], safe='')}@{DOMAIN}:443/?sni={DOMAIN}#AI-HY2"])
+                hy2_uri('AI-HY2', ai, obfs)])
 
         for ext, body in (('yaml', yaml), ('txt', b64(uri_list)),
                           ('conf', conf), ('conf-safe', conf_safe), ('rules.conf', rules_conf)):

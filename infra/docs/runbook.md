@@ -96,9 +96,17 @@ docker run -d --name runcaihub-warp --restart unless-stopped --memory 300m \
 
 **上游代理换 IP 时**，旧 IP 同时出现在 sing-box 的 `KR_TEST.server`、`KR_DIAL.url`，以及 `/etc/assisthub-core/share-intake.env`、`/etc/runcaihub/secrets/kr-proxy.env` 中。先备份，再用 `grep -rl <旧IP> /etc` 找出全部位置并一并替换，然后 `sing-box check`，最后重启 `sing-box` 和 `assisthub-share-intake`。
 
+## 防封与主机加固（2026-09-27）
+
+- **REALITY 伪装目标**：`www.cathaypacific.com`。选择依据：大陆能直连（从广东移动实测握手成功）、TLS 1.3 + h2、离 VPS 不到 1ms、不是常见 REALITY 目标。`www.hkjc.com`、`telegram.org` 在大陆被阻断，不能用。更换目标要同时改凭据文件 `reality.server_name`、sing-box 的 `tls.server_name` 与 `handshake.server`，以及 `subs.py` / `infra_validation.py` 的 `REALITY_SNI`，所有客户端都要刷新订阅。
+- **HY2 混淆**：v2 的 HY2 使用 Salamander，密码存在凭据文件 `hy2_obfs`（不进 Git）。`buildconfig` 要求 `hy2-in.obfs` 与凭据一致。开启或更换密码后，未刷新订阅的客户端 HY2 会全部断开。legacy 回滚格式不带混淆，回滚前要先去掉 `hy2-in.obfs`。
+- **端口跳跃**：`runcaihub-hy2-hop.service` 加载 `/etc/runcaihub/hy2-hop.nft`，把 UDP 20000–40000 重定向到 443。ufw 看到的是重定向后的 443，无需另开端口。
+- **主机**：SSH 只允许密钥（`/etc/ssh/sshd_config.d/01-hosthatch.conf`，root 为 `prohibit-password`）；ufw 开启，只放行 22、80、443/tcp、443/udp、8445；`/etc/sysctl.d/60-runcaihub-net.conf` 把 `rmem_max`/`wmem_max` 调到 16MB 供 QUIC 使用；sing-box 日志级别为 `warn`，不再逐条记录客户端 IP（netlog 只统计 ERROR 行，不受影响）。
+- **尚未完成**：自有域名（`runcaihub.com` 在 Cloudflare）接订阅，使订阅不依赖代理 IP；备用节点；“客户端连接归零”告警。见 `docs/plans/2026-09-26-anti-block-hardening.md`。
+
 ## 应急：SSH 都进不去
 
-如另行获准维护且 SSH 不可达，使用 Evoxt VNC 继续只读诊断。不自动重装、恢复快照、改防火墙、路由、netplan 或重启 VPS。
+如另行获准维护且 SSH 不可达，使用 HostHatch 控制面板的 VNC 继续只读诊断（SSH 只接受密钥，VNC 控制台可用 root 密码）。不自动重装、恢复快照、改防火墙、路由、netplan 或重启 VPS。
 
 ## 回滚
 

@@ -236,6 +236,18 @@ class TransportTests(unittest.TestCase):
         self.assertEqual(config, original)
         self.assertEqual(cred, original_cred)
 
+    def test_hy2_obfuscation_must_match_credentials(self):
+        config, cred = role_config(), role_cred()
+        cred['hy2_obfs'] = {'type': 'salamander', 'password': 'DUMMY_OBFS_PASSWORD_0123'}
+        with self.assertRaises(ValueError):
+            buildconfig.update_config(config, cred)          # server inbound lacks obfuscation
+        config['inbounds'][0]['obfs'] = {'type': 'salamander', 'password': 'DUMMY_OTHER_PASSWORD_99'}
+        with self.assertRaises(ValueError):
+            buildconfig.update_config(config, cred)          # server and clients would disagree
+        config['inbounds'][0]['obfs']['password'] = 'DUMMY_OBFS_PASSWORD_0123'
+        self.assertEqual(buildconfig.update_config(config, cred)['inbounds'][0]['obfs'],
+                         config['inbounds'][0]['obfs'])
+
     def test_ai_block_is_exact_ordered_after_safety_and_idempotent(self):
         config, cred = role_config(), role_cred()
         result = buildconfig.update_config(config, cred)

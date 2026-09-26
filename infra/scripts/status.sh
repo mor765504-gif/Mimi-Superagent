@@ -5,7 +5,7 @@ umask 077
 scratch=$(mktemp -d) || exit 1
 trap 'rm -rf "$scratch"' EXIT
 
-DOMAIN=23-27-96-243.sslip.io
+DOMAIN=103-69-128-18.sslip.io
 CERTDIR=/var/lib/caddy/.local/share/caddy/certificates/acme-v02.api.letsencrypt.org-directory/$DOMAIN
 
 echo "=== 服务 ==="
