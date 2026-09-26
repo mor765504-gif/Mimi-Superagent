@@ -5,6 +5,7 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'state'))
 import collect  # noqa: E402
+import redact  # noqa: E402
 import nodeprobe  # noqa: E402
 
 
@@ -36,6 +37,54 @@ class ProbeConfigTests(unittest.TestCase):
         self.assertEqual(hy2['password'], 'pw/x')
         self.assertEqual((ss['method'], ss['password']), ('2022-blake3-aes-256-gcm', 'KEY'))
         self.assertEqual([r['outbound'] for r in cfg['route']['rules']], names)
+
+
+class ChatMirrorTests(unittest.TestCase):
+    def _home(self, tmp):
+        import json, sqlite3
+        home = Path(tmp)
+        con = sqlite3.connect(str(home / 'state.db'))
+        con.execute('create table sessions (id text, source text, started_at real, title text, model text)')
+        con.execute('create table messages (id integer primary key, session_id text, role text, content text, '
+                    'tool_calls text, tool_name text, timestamp real, active integer, compacted integer, display_kind text)')
+        con.execute("insert into sessions values ('20260925_230953_428afc', 'feishu', 1790349000, '早安', 'deepseek')")
+        calls = json.dumps([{'id': 'c1', 'type': 'function', 'function': {'name': 'calendar', 'arguments': '{"day": "today"}'}}])
+        rows = [('user', '早上好', None, None, 1, 0, None),
+                ('assistant', '', calls, None, 1, 0, None),
+                ('tool', '今天没有安排 pw rawpassword-0123456789', None, 'calendar', 1, 0, None),
+                ('assistant', '今天是空的哦', None, None, 1, 0, None),
+                ('user', '旧的一句', None, None, 0, 1, None)]
+        for i, (role, content, tc, tn, active, compacted, kind) in enumerate(rows):
+            con.execute('insert into messages (session_id, role, content, tool_calls, tool_name, timestamp, active, compacted, display_kind) '
+                        'values (?,?,?,?,?,?,?,?,?)', ('20260925_230953_428afc', role, content, tc, tn, 1790349000 + i, active, compacted, kind))
+        con.commit(); con.close()
+        (home / 'memories').mkdir()
+        (home / 'memories' / 'USER.md').write_text('润喜欢短回复\n')
+        (home / 'memories' / 'USER.md.lock').write_text('')
+        (home / 'persona_state').mkdir()
+        (home / 'persona_state' / 'abc.json').write_text('{"mood": "calm"}')
+        return home
+
+    def test_each_session_becomes_one_readable_file_with_tools_and_secrets_scrubbed(self):
+        import tempfile
+        guard = redact.SecretGuard()
+        guard.add_raw('rawpassword-0123456789')
+        with tempfile.TemporaryDirectory() as tmp:
+            files = collect.collect_chats({'default': self._home(tmp)}, guard)
+        self.assertEqual(sorted(files), ['chats/default/memories/USER.md',
+                                         'chats/default/persona_state/abc.json',
+                                         'chats/default/sessions/20260925_230953_428afc.md'])
+        md = files['chats/default/sessions/20260925_230953_428afc.md']
+        for want in ('feishu', '早安', '早上好', 'calendar', '{"day": "today"}', '今天没有安排', '今天是空的哦', '旧的一句', '已压缩'):
+            self.assertIn(want, md)
+        self.assertLess(md.index('早上好'), md.index('今天是空的哦'))
+        self.assertNotIn('rawpassword-0123456789', md)
+        self.assertEqual(files['chats/default/memories/USER.md'], '润喜欢短回复\n')
+
+    def test_missing_or_unreadable_database_is_skipped(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            self.assertEqual(collect.collect_chats({'x': Path(tmp)}, redact.SecretGuard()), {})
 
 
 if __name__ == '__main__':

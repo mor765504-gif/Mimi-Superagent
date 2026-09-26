@@ -163,7 +163,7 @@ def collect_state(salt):
         soul = read(os.path.join(home, 'SOUL.md'))
         if soul is not None:  # persona text, so GitHub shows what each window actually runs
             s['apps/hermes/%s/SOUL.md' % name] = soul
-        # Installed persona version only (mimi_tavern); per-session persona_state is never mirrored.
+        # Installed persona version (mimi_tavern); per-session persona_state is under chats/.
         manifest = read(os.path.join(home, 'persona_manifest.json'))
         if manifest is not None:
             s['apps/hermes/%s/persona_manifest.json' % name] = manifest
@@ -180,6 +180,73 @@ def collect_state(salt):
     s['vpn/subscriptions.txt'] = subscriptions_meta()
     s['web/Caddyfile'] = redact.redact_lines(read('/etc/caddy/Caddyfile') or '(missing)\n', salt)
     return s
+
+
+HERMES_ROOT = '/home/hermes/.hermes'
+ROLE_NAMES = {'user': '润', 'assistant': '秘秘', 'tool': '工具结果', 'session_meta': '会话信息'}
+
+
+def hermes_homes():
+    homes = {'default': Path(HERMES_ROOT)}
+    for p in sorted(glob.glob(HERMES_ROOT + '/profiles/*/')):
+        homes[os.path.basename(p.rstrip('/'))] = Path(p)
+    return homes
+
+
+def _stamp(ts):
+    return time.strftime('%Y-%m-%d %H:%M:%S', time.localtime(ts)) if isinstance(ts, (int, float)) else str(ts or '-')
+
+
+def _tool_calls(raw):
+    calls = redact.load_json_text(raw or '') or []
+    out = []
+    for c in calls if isinstance(calls, list) else []:
+        fn = (c or {}).get('function') or {}
+        out.append('调用 `%s`：\n\n```json\n%s\n```\n' % (fn.get('name', '?'), fn.get('arguments', '')))
+    return ''.join(out)
+
+
+def session_markdown(meta, rows):
+    sid, source, started, title, model = meta
+    lines = ['# %s' % (title or sid), '',
+             '- 会话：`%s`  来源：%s  开始：%s  模型：%s' % (sid, source, _stamp(started), model or '-'), '']
+    for role, content, tool_calls, tool_name, ts, active, compacted, kind in rows:
+        tags = [t for t, on in (('已压缩', compacted), ('不在当前上下文', not active and not compacted), ('界面隐藏', kind == 'hidden')) if on]
+        head = '## %s · %s' % (ROLE_NAMES.get(role, role) + (' `%s`' % tool_name if tool_name else ''), _stamp(ts))
+        lines.append(head + ('（%s）' % '、'.join(tags) if tags else ''))
+        lines.append('')
+        if content:
+            lines.append(content.rstrip())
+            lines.append('')
+        if tool_calls:
+            lines.append(_tool_calls(tool_calls))
+    return '\n'.join(lines).rstrip() + '\n'
+
+
+def collect_chats(homes, guard):
+    """Every Hermes session as one Markdown file, plus memories and persona state.
+    Secret values the server holds are replaced, not refused: a transcript that
+    quotes one token must not stop the whole mirror."""
+    files = {}
+    for name, home in homes.items():
+        home = Path(home)
+        try:
+            con = sqlite3.connect('file:%s?mode=ro' % (home / 'state.db'), uri=True, timeout=5)
+            sessions = con.execute('select id, source, started_at, title, model from sessions order by started_at').fetchall()
+            for meta in sessions:
+                rows = con.execute('select role, content, tool_calls, tool_name, timestamp, active, compacted, display_kind '
+                                   'from messages where session_id=? order by timestamp, id', (meta[0],)).fetchall()
+                files['chats/%s/sessions/%s.md' % (name, meta[0])] = guard.scrub(session_markdown(meta, rows))
+            con.close()
+        except sqlite3.Error:
+            pass
+        for sub in ('memories', 'persona_state'):
+            for f in sorted((home / sub).glob('*')) if (home / sub).is_dir() else []:
+                if f.is_file() and not f.name.endswith('.lock'):
+                    text = read(f)
+                    if text is not None:
+                        files['chats/%s/%s/%s' % (name, sub, f.name)] = guard.scrub(text)
+    return files
 
 
 def subscriptions_meta():
