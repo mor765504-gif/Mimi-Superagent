@@ -251,7 +251,7 @@ def _unique_pairs(pairs):
 
 
 LEGACY_NODES = {'HK-REALITY-V4', 'HK-REALITY-V6', 'HK-HY2', 'KR-AI'}
-V2_NODES = LEGACY_NODES | {'AI-REALITY-V4', 'AI-REALITY-V6', 'AI-HY2'}
+V2_NODES = {'HK-REALITY-V4', 'HK-HY2', 'AI-REALITY-V4', 'AI-HY2', 'KR-AI'}   # no per-user IPv6 entries
 
 
 def validate_uri_list(text):
@@ -309,7 +309,8 @@ def _expected_subscription(cred, cfg, user, safe):
         roles.append(('AI', identities[user['name'] + '-ai']))
     for role, identity in roles:
         if not safe:
-            for family, endpoint in (('V4', '23.27.96.243'), ('V6', user['v6'])):
+            families = [('V4', '23.27.96.243')] + ([('V6', user['v6'])] if mode == 'legacy' else [])
+            for family, endpoint in families:
                 name = role + '-REALITY-' + family
                 nodes[name] = {'name': name, 'type': 'vless', 'server': endpoint, 'port': 8445,
                                'uuid': identity['uuid'], 'network': 'tcp', 'tls': True, 'udp': True,
@@ -332,7 +333,12 @@ def _same(actual, expected):
 
 
 def _expected_groups(mode, extension):
-    hk = ['HK-HY2'] if extension == 'conf-safe' else ['HK-REALITY-V4', 'HK-REALITY-V6', 'HK-HY2']
+    if extension == 'conf-safe':
+        hk = ['HK-HY2']
+    elif mode == 'v2':
+        hk = ['HK-REALITY-V4', 'HK-HY2']
+    else:
+        hk = ['HK-REALITY-V4', 'HK-REALITY-V6', 'HK-HY2']
     if extension == 'yaml':
         groups = {'HK': {'name': 'HK', 'type': 'fallback', 'proxies': hk,
                          'url': 'https://www.gstatic.com/generate_204', 'interval': 300},
@@ -340,13 +346,13 @@ def _expected_groups(mode, extension):
         if mode == 'v2':
             groups['AI']['proxies'] = ['AI-AUTO']
             groups['AI-AUTO'] = {'name': 'AI-AUTO', 'type': 'fallback',
-                                 'proxies': ['AI-REALITY-V4', 'AI-REALITY-V6', 'AI-HY2', 'KR-AI'],
+                                 'proxies': ['AI-REALITY-V4', 'AI-HY2', 'KR-AI'],
                                  'url': 'https://www.gstatic.com/generate_204', 'interval': 60,
                                  'timeout': 5000, 'max-failed-times': 2, 'lazy': True}
         return groups
     ai = []
     if mode == 'v2':
-        ai = ['AI-HY2'] if extension == 'conf-safe' else ['AI-REALITY-V4', 'AI-REALITY-V6', 'AI-HY2']
+        ai = ['AI-HY2'] if extension == 'conf-safe' else ['AI-REALITY-V4', 'AI-HY2']
     return {'HK': ['select'] + hk, 'AI': ['select'] + ai + ['KR-AI']}
 
 

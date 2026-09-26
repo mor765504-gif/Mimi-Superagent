@@ -92,16 +92,18 @@ def yaml_document(u, r, kr_pw, rules, mode='legacy', ai=None):
     }
 
     if mode == 'v2':
-        hk6, hk4, hkhy, kr = document['proxies']
-        document['proxies'] = [hk4, hk6, hkhy,
-            reality('AI-REALITY-V4', IP, ai), reality('AI-REALITY-V6', u['v6'], ai),
+        # V2 has no per-user IPv6 entries: no mainland client ever reached them (2026-09-26).
+        _hk6, hk4, hkhy, kr = document['proxies']
+        document['proxies'] = [hk4, hkhy,
+            reality('AI-REALITY-V4', IP, ai),
             {'name': 'AI-HY2', 'type': 'hysteria2', 'server': DOMAIN, 'port': 443,
              'password': ai['hy2_password'], 'sni': DOMAIN, 'skip-cert-verify': False}, kr]
+        document['proxy-groups'][0]['proxies'] = ['HK-REALITY-V4', 'HK-HY2']
         # Pin AI to AI-AUTO; the SS2022 KR-AI node is only its last fallback.
         document['proxy-groups'][1]['proxies'] = ['AI-AUTO']
         document['proxy-groups'].append({
             'name': 'AI-AUTO', 'type': 'fallback',
-            'proxies': ['AI-REALITY-V4', 'AI-REALITY-V6', 'AI-HY2', 'KR-AI'],
+            'proxies': ['AI-REALITY-V4', 'AI-HY2', 'KR-AI'],
             'url': 'https://www.gstatic.com/generate_204', 'interval': 60,
             'timeout': 5000, 'max-failed-times': 2, 'lazy': True})
     return document
@@ -194,17 +196,14 @@ AI = select, {ai_members}
         conf_safe = head + hy2 + krai + tail("HK-HY2")
         if mode == 'v2':
             ai_v4 = conf_reality('AI-REALITY-V4', IP, ai)
-            ai_v6 = conf_reality('AI-REALITY-V6', v6, ai)
             ai_hy = (f"AI-HY2 = hysteria2, {DOMAIN}, 443, password={ai['hy2_password']}, "
                      f"sni={DOMAIN}, skip-cert-verify=false\n")
-            conf = (head + reality_v4 + reality_v6 + hy2 + ai_v4 + ai_v6 + ai_hy + krai
-                    + tail('HK-REALITY-V4, HK-REALITY-V6, HK-HY2',
-                           'AI-REALITY-V4, AI-REALITY-V6, AI-HY2, KR-AI'))
+            conf = (head + reality_v4 + hy2 + ai_v4 + ai_hy + krai
+                    + tail('HK-REALITY-V4, HK-HY2', 'AI-REALITY-V4, AI-HY2, KR-AI'))
             conf_safe = head + hy2 + ai_hy + krai + tail('HK-HY2', 'AI-HY2, KR-AI')
             legacy_lines = uri_list.splitlines()
-            uri_list = '\n'.join([legacy_lines[1], legacy_lines[0], legacy_lines[2],
+            uri_list = '\n'.join([legacy_lines[1], legacy_lines[2],
                 uri(IP, 'AI-REALITY-V4', ai['uuid'], r, encode_identity=True),
-                uri(v6, 'AI-REALITY-V6', ai['uuid'], r, encode_identity=True),
                 f"hysteria2://{quote(ai['hy2_password'], safe='')}@{DOMAIN}:443/?sni={DOMAIN}#AI-HY2",
                 legacy_lines[3]])
 

@@ -84,6 +84,43 @@ def summarize_journal(lines):
     return {'conns': dict(conns), 'errors': dict(errors)}
 
 
+PEER = re.compile(r'^\s*\d+\s+\d+\s+\S+:(\d+)\s+\[?(?:::ffff:)?([\d.]+)\]?:\d+')
+
+
+def summarize_clients(ss_output):
+    """Client -> HK leg: TCP retransmission and RTT of live proxy connections, per port and per
+    client /16 (masked). Counters cover each connection's lifetime so far; HY2 (UDP) is not visible."""
+    ports, clients = {}, {}
+    port = prefix = None
+    for line in ss_output.splitlines():
+        m = PEER.match(line)
+        if m:
+            port, prefix = m.group(1), '.'.join(m.group(2).split('.')[:2])
+            continue
+        if port is None or 'rtt:' not in line:
+            continue
+        sent = int((re.search(r'bytes_sent:(\d+)', line) or [0, 0])[1])
+        retrans = int((re.search(r'bytes_retrans:(\d+)', line) or [0, 0])[1])
+        rtt = float(re.search(r'\brtt:([\d.]+)', line).group(1))
+        for table, key in ((ports, port), (clients, prefix)):
+            t = table.setdefault(key, {'conns': 0, 'sent': 0, 'retrans': 0, 'rtts': []})
+            t['conns'] += 1
+            t['sent'] += sent
+            t['retrans'] += retrans
+            t['rtts'].append(rtt)
+        port = None
+
+    def finish(t, with_volume):
+        out = {'conns': t['conns']}
+        if with_volume:
+            out['sent_kb'] = t['sent'] // 1000
+        out['retrans_pct'] = round(100 * t['retrans'] / t['sent'], 2) if t['sent'] else 0.0
+        out['rtt_ms'] = round(statistics.median(t['rtts']))
+        return out
+    return {'ports': {k: finish(v, True) for k, v in ports.items()},
+            'clients': {k: finish(v, False) for k, v in clients.items()}}
+
+
 def run(cmd, stdin=None, timeout=30):
     try:
         return subprocess.run(cmd, input=stdin, capture_output=True, text=True, timeout=timeout).stdout
@@ -118,6 +155,8 @@ def sample(now):
             'kr_warp': curl(proxy, WARP_SOCKS),
             'hk_http': curl(),
             'singbox': summarize_journal(journal.splitlines()),
+            'clients': summarize_clients(run(['ss', '-tin', 'state', 'established',
+                                              '( sport = :8445 or sport = :8444 )'])),
             'load1': float(Path('/proc/loadavg').read_text().split()[0])}
 
 
@@ -155,9 +194,10 @@ def report(log_dir, since):
     hours = collections.defaultdict(list)
     for rec in records(log_dir, since):
         hours[rec['ts'][:13].replace('T', ' ')].append(rec)
-    out = ['hour          n  kr_fail kr_p50 kr_p95 warp_fail warp_p50 ping_ms loss% hk_p50 ai_conns errors',
+    out = ['hour          n  kr_fail kr_p50 kr_p95 warp_fail warp_p50 ping_ms loss% hk_p50 ai_conns cl_retr% cl_rtt errors',
            '(ms; kr = HTTPS through the Korea upstream dialled directly, warp = the same dialled via WARP,',
-           ' hk = same request direct from HK; ping is the direct path to the upstream)']
+           ' hk = same request direct from HK; ping is the direct path to the upstream;',
+           ' cl_* = client -> HK REALITY connections (TCP 8445): retransmitted bytes %, median RTT)']
     for hour in sorted(hours):
         recs = hours[hour]
         kr = [r['kr_http']['total_ms'] for r in recs if r.get('kr_http', {}).get('ok')]
@@ -167,6 +207,12 @@ def report(log_dir, since):
         loss = [r['kr_ping']['loss_pct'] for r in recs if 'kr_ping' in r]
         ai = sum(v for r in recs for k, v in r.get('singbox', {}).get('conns', {}).items()
                  if k.startswith('kr-test-in/') or k.endswith('-ai'))
+        reality = [r['clients']['ports']['8445'] for r in recs
+                   if '8445' in r.get('clients', {}).get('ports', {})]
+        sent = sum(c['sent_kb'] for c in reality)
+        cl_retr = (sum(c['retrans_pct'] * c['sent_kb'] for c in reality) / sent if sent
+                   else (statistics.mean(c['retrans_pct'] for c in reality) if reality else None))
+        cl_rtt = statistics.median(c['rtt_ms'] for c in reality) if reality else None
         errors = collections.Counter()
         for r in recs:
             errors.update(r.get('singbox', {}).get('errors', {}))
@@ -180,6 +226,7 @@ def report(log_dir, since):
             fmt(statistics.median(warp) if warp else None),
             fmt(statistics.mean(ping) if ping else None), fmt(statistics.mean(loss) if loss else None),
             fmt(statistics.median(hk) if hk else None), str(ai),
+            '-' if cl_retr is None else f'{cl_retr:.1f}', fmt(cl_rtt),
             ','.join(f'{k}={v}' for k, v in errors.most_common()) or '-']))
     return '\n'.join(out)
 

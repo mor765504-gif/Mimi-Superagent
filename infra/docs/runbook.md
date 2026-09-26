@@ -65,6 +65,7 @@ Caddy 承担现有 HTTPS 与证书路径。检查实际证书有效期、续期�
 - 韩国 AI 上游（sing-box 出站 `KR_TEST`）的 ping 延迟与丢包，以及经它访问 Cloudflare trace 的连接、TLS、首字节、总耗时；
 - 同一请求从香港直连的耗时，作为对照；
 - 最近 5 分钟 sing-box 按入站/身份统计的连接数，以及按类别统计的错误数（`mux_eof`、`reality_invalid`、`ss_replay`、`ss_probe`、`kr_upstream`、`direct_timeout` 等）。
+- 客户端 → 香港这一段：当前 REALITY（8445）与 SS（8444）连接的 TCP 重传字节比例和 RTT，按端口统计，也按客户端 /16 网段（打码）统计。计数覆盖每条连接存活至今的全部时间；HY2 走 UDP，这里看不到。报表中的 `cl_retr%`、`cl_rtt` 两列就是 8445 的这两项。
 
 上游凭据只在采样时从 `/etc/sing-box/config.json` 读取，经 stdin 交给 curl，不写入日志也不出现在进程参数里。
 

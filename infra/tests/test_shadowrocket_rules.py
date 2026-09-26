@@ -50,8 +50,9 @@ class RulesConfTests(unittest.TestCase):
                     self.assertNotIn(value, body)
 
     def test_groups_select_exactly_the_subscription_nodes_by_name(self):
-        for cred, ai_nodes in ((dummy_cred(), {'KR-AI'}),
-                               (v2_cred(), {'AI-REALITY-V4', 'AI-REALITY-V6', 'AI-HY2'})):
+        for cred, hk_nodes, ai_nodes in (
+                (dummy_cred(), {'HK-REALITY-V4', 'HK-REALITY-V6', 'HK-HY2'}, {'KR-AI'}),
+                (v2_cred(), {'HK-REALITY-V4', 'HK-HY2'}, {'AI-REALITY-V4', 'AI-HY2'})):
             out = self.render(cred)
             user = cred['users'][0]
             names = {line.rsplit('#', 1)[1] for line in unpack(out[user['sub_tag'] + '.txt'])}
@@ -60,7 +61,7 @@ class RulesConfTests(unittest.TestCase):
                 name, _, value = line.partition('=')
                 groups[name.strip()] = group_options(value)
             self.assertEqual(set(groups), {'HK', 'AI'})
-            for name, expected in (('HK', {'HK-REALITY-V4', 'HK-REALITY-V6', 'HK-HY2'}), ('AI', ai_nodes)):
+            for name, expected in (('HK', hk_nodes), ('AI', ai_nodes)):
                 kind, options, members = groups[name]
                 self.assertEqual(kind, 'url-test')   # automatic failover, e.g. no IPv6 on the network
                 self.assertEqual(members, [])

@@ -142,9 +142,9 @@ class InstallTests(OfflineCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         lib = root / 'usr/local/lib/runcaihub'
         for name in ('infra_io.py', 'infra_validation.py', 'genkeys.py', 'genkeys.sh',
-                     'buildconfig.py', 'subs.py', 'verify-conf.py', 'verify-v6.py', 'verify-reality.py'):
+                     'buildconfig.py', 'subs.py', 'verify-conf.py', 'verify-reality.py'):
             self.assertTrue((lib / name).is_file(), name)
-        for name in ('status', 'traffic', 'genkeys', 'buildconfig', 'subs', 'verify-conf', 'verify-v6', 'verify-reality'):
+        for name in ('status', 'traffic', 'genkeys', 'buildconfig', 'subs', 'verify-conf', 'verify-reality'):
             self.assertTrue(os.access(root / ('usr/local/bin/runcaihub-' + name), os.X_OK), name)
         self.assertFalse((root / 'root').exists())
         self.assertFalse((root / 'etc/sing-box').exists())
