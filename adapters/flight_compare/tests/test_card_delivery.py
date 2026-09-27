@@ -18,6 +18,13 @@ class Lark:
     def update_card(self,mid,card):self.calls.append(('update',mid))
 
 class Cards(unittest.TestCase):
+    def test_market_channel_and_fare_rules_visible_including_unknown(self):
+        for market,rules,expected in [('CN',{'change':'fee applies'},'fee applies'),('unknown',{},'待确认')]:
+            o=offer();o.update(market=market,fare_rules=rules,channel='web')
+            s={'comparison_id':'x','revision':1,'status':'partial','updated_at':NOW.isoformat(),'parsed_query':query(),'offers':[o],'coverage':{'planned':1,'success':1,'no_inventory':0,'failed':0,'budget_exhausted':0,'sources':[]}}
+            card=str(render_comparison(s,{}))
+            self.assertIn('销售市场：'+('待确认' if market=='unknown' else market),card)
+            self.assertIn('渠道：web',card);self.assertIn('退改：',card);self.assertIn(expected,card)
     def test_actions_versions_unknown_send(self):
         with tempfile.TemporaryDirectory(dir='/tmp') as td:
             p=Path(td)

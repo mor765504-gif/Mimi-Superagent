@@ -11,6 +11,35 @@ class FakeQuote(FlightProvider):
     async def quote(self,off,ctx):return {'status':'login_required','required_user_action':'normal_login_needed'}
 
 class Verification(unittest.TestCase):
+    def test_supplier_enriches_unknown_terms_and_keeps_search_history(self):
+        import asyncio,copy
+        from adapters.flight_compare.tests.test_agoda import AgodaQuote
+        from adapters.flight_compare.providers.agoda import normalize_quote
+        from adapters.flight_compare.tests.test_agoda import query as agoda_query
+        raw,old=AgodaQuote().sample()
+        quote=normalize_quote(raw,old,NOW.isoformat(),'Agoda International (Hong Kong) Limited')
+        class Provider(FlightProvider):
+            async def quote(self,off,ctx):return copy.deepcopy(quote)
+        with tempfile.TemporaryDirectory(dir='/tmp') as td:
+            p=Path(td)
+            with CoreServer(p/'db',p/'blobs',p/'sock') as s:
+                s.travel_service=TravelService(s.store,'u','chat',clock=lambda:NOW,allow_synthetic=True);c=CoreClient(p/'sock')
+                q=agoda_query();q['provider_scope']=['agoda']
+                snap=c.travel('start_comparison',{'query':q,'request_key':'agoda'});lease=c.travel('lease_job',snap)
+                r=c.travel('record_provider_result',dict(lease,provider_id='agoda',status='success',offers=[old]))
+                c.travel('finish_job',dict(lease,expected_revision=r['revision']))
+                stored=c.travel('read_comparison',snap)['offers'][0]
+                args=dict(comparison_id=snap['comparison_id'],offer_id=stored['offer_id'],expected_offer_version=1,request_key='quote')
+                result=asyncio.run(FlightTools(c,{'agoda':Provider({'access_mode':'public_browser'})}).verify(args))
+                self.assertEqual(result['status'],'success');self.assertEqual(result['new_offer_version'],2)
+                latest=c.travel('read_comparison',snap)['offers'][0]
+                self.assertEqual(latest['fare_brand'],'Economy Light');self.assertEqual(latest['observation_stage'],'supplier_quote')
+                self.assertEqual(latest['display_price'],367609);self.assertIsNone(latest['cash_due_now_estimate'])
+                self.assertEqual(s.store.conn.execute('SELECT count(*) FROM travel_offers').fetchone()[0],2)
+                # A known product change is still forbidden, even after enrichment is supported.
+                quote['offer']['fare_brand']='Economy Flex'
+                args.update(expected_offer_version=2,request_key='wrong-product')
+                with self.assertRaises(CoreError):asyncio.run(FlightTools(c,{'agoda':Provider({'access_mode':'public_browser'})}).verify(args))
     def test_V01_V02_V04_no_search_promotion_old_version_login(self):
         with tempfile.TemporaryDirectory(dir='/tmp') as td:
             p=Path(td)

@@ -17,8 +17,8 @@ def main():
             from .google_flights import search
             result=search(data) if action=='search' else {'status':'unsupported','required_user_action':'google_booking_options_unavailable'}
         elif provider=='agoda':
-            from .agoda import search
-            result=asyncio.run(search(data)) if action=='search' else {'status':'unsupported','required_user_action':'agoda_seller_quote_not_implemented'}
+            from .agoda import search,quote
+            result=asyncio.run(search(data) if action=='search' else quote(data))
         elif provider=='tongcheng':
             from .tongcheng import search,quote
             result=asyncio.run(search(data) if action=='search' else quote(data))

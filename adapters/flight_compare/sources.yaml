@@ -326,23 +326,26 @@
       "dependency": null,
       "access_requirements": [],
       "lifecycle": "live_validated",
-      "last_live_probe_at": "2026-09-27T14:38:29.799577+00:00",
-      "last_success_at": "2026-09-27T14:38:29.799577+00:00",
+      "last_live_probe_at": "2026-09-27T14:56:26.848323+00:00",
+      "last_success_at": "2026-09-27T14:56:26.848323+00:00",
       "known_limitations": [
-        "single_adult_one_way_economy_web_only",
+        "search_single_adult_one_way_economy_web_only",
+        "supplier_quote_single_adult_direct_economy_requires_bound_fare_basis",
         "observed_currency_preserved_market_unverified",
-        "display_may_include_unverified_payment_method_discount",
+        "display_discount_and_mandatory_payment_fees_unconfirmed",
         "first_response_page_only_more_inventory_unqueried",
         "exact_airport_filter_required",
-        "seller_tax_breakdown_baggage_and_fare_rules_unverified"
+        "search_terms_partial_supplier_details_read_only",
+        "passenger_details_required_before_payment_no_checkout_or_order",
+        "session_booking_url_not_exported_search_fallback_only"
       ],
       "supports_search": true,
       "supports_flexible_dates": false,
       "supports_round_trip": false,
       "supports_children": false,
-      "supports_baggage": false,
-      "supports_fare_rules": false,
-      "supports_seller_quote": false,
+      "supports_baggage": true,
+      "supports_fare_rules": true,
+      "supports_seller_quote": true,
       "supports_checkout_observation": false,
       "supports_account_promotions": false,
       "supports_booking_deeplink": false,
@@ -375,6 +378,30 @@
         "partial_amounts_only": true,
         "first_response_page_only": true,
         "seller_quote_validated": false
+      },
+      "validated_quote_scope": {
+        "stage": "supplier_quote",
+        "observed_at": "2026-09-27T14:56:26.848323+00:00",
+        "route": [
+          "HKG",
+          "ICN"
+        ],
+        "date": "2026-10-16",
+        "flight": "CX426",
+        "fare_basis": [
+          "LR21WKAO"
+        ],
+        "fare_brand": "Economy Light",
+        "adults": 1,
+        "currency": "HKD",
+        "market": "unknown",
+        "eligibility": "unknown",
+        "core_versions": [
+          1,
+          2
+        ],
+        "checkout_validated": false,
+        "order_created": false
       }
     },
     {
@@ -672,10 +699,14 @@
       "access_requirements": [
         "per_airline_host_template_parser_registration"
       ],
-      "lifecycle": "planned",
+      "lifecycle": "access_check",
       "last_live_probe_at": null,
       "last_success_at": null,
-      "known_limitations": [],
+      "known_limitations": [
+        "CX_TG_entry_access_failed_no_dated_search",
+        "no_usable_direct_parser_or_search_template_observed",
+        "other_airlines_not_investigated_not_claimed_blocked"
+      ],
       "supports_search": false,
       "supports_flexible_dates": false,
       "supports_round_trip": false,
@@ -686,7 +717,50 @@
       "supports_checkout_observation": false,
       "supports_account_promotions": false,
       "supports_booking_deeplink": false,
-      "implementation_status": "not_implemented"
+      "implementation_status": "not_implemented",
+      "registered_airlines": [
+        {
+          "airline": "CX",
+          "host": "www.cathaypacific.com",
+          "entry_url": "https://www.cathaypacific.com/cx/en_HK.html",
+          "search_template": null,
+          "parser": null,
+          "implementation_status": "not_implemented",
+          "candidate_source": "agoda_HKG_ICN_2026-10-16_actual_results",
+          "public_probe": {
+            "observed_at": "2026-09-27T14:47:52.177547+00:00",
+            "stage": "entry_access",
+            "status": "access_unavailable",
+            "reason": "ERR_HTTP2_PROTOCOL_ERROR",
+            "http_status": null,
+            "dated_search_submitted": false
+          },
+          "candidate_flights": [
+            "CX426"
+          ]
+        },
+        {
+          "airline": "TG",
+          "host": "www.thaiairways.com",
+          "entry_url": "https://www.thaiairways.com/",
+          "search_template": null,
+          "parser": null,
+          "implementation_status": "not_implemented",
+          "candidate_source": "agoda_HKG_ICN_2026-10-16_actual_results",
+          "public_probe": {
+            "observed_at": "2026-09-27T14:48:23.075136+00:00",
+            "stage": "entry_access",
+            "status": "access_unavailable",
+            "reason": "HTTP_403_under_maintenance",
+            "http_status": 403,
+            "dated_search_submitted": false
+          },
+          "candidate_flights": [
+            "TG639",
+            "TG658"
+          ]
+        }
+      ]
     },
     {
       "provider_id": "duffel",

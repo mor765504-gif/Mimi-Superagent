@@ -383,8 +383,11 @@ class TravelService:
         if obs.get('status')=='success':
             require(isinstance(obs.get('offer'),dict),'verification_offer_required');new=validate_offer(obs['offer'])
             require(new['observation_stage'] in ('supplier_quote','checkout'),'search_cannot_verify')
-            for k in ('segments','passengers','market','currency','seller','baggage','fare_brand','trip_type'):
+            for k in ('provider_id','segments','passengers','market','channel','currency','trip_type','cabin','fare_basis'):
                 require(new.get(k)==old_offer.get(k),'verification_product_mismatch')
+            for k in ('seller','fare_brand'):
+                require(old_offer.get(k) in (None,'unknown','') or new.get(k)==old_offer[k],'verification_product_mismatch')
+            require(all(new.get('baggage',{}).get(k)==v for k,v in old_offer.get('baggage',{}).items()),'verification_product_mismatch')
             require(instant(new['observed_at'])>=instant(old_offer['observed_at']),'older_verification')
             newversion+=1;new.update(offer_id=a['offer_id'],version=newversion);stage=new['observation_stage']
             self.conn.execute('INSERT INTO travel_offers VALUES (?,?,?,?,?)',(c['id'],a['offer_id'],newversion,dumps(new),new['observed_at']))

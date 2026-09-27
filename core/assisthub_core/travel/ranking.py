@@ -10,6 +10,8 @@ def itinerary_key(o):
 def constraint_failures(o,q):
     failed=[];unknown=[];segments=o['segments'];out=[s for s in segments if s.get('leg','outbound')=='outbound'];ret=[s for s in segments if s.get('leg')=='return']
     trip='round_trip' if q.get('return_dates') else 'one_way'
+    if not o.get('market') or o['market']=='unknown': unknown.append('sales_market')
+    elif o['market']!=q.get('market'): failed.append('sales_market')
     if o.get('channel') not in ('web','app'): unknown.append('sales_channel')
     elif o['channel']!=q.get('sales_channel','web'): failed.append('sales_channel')
     if o.get('trip_type')!=trip: failed.append('trip_type')
