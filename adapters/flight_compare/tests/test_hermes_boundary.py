@@ -53,3 +53,40 @@ class HermesBoundary(unittest.TestCase):
                     self.assertEqual(hook['action'],'modify')
                     self.assertTrue(client.travel('authorize_tool',{'tool':'verify_flight_offer','arguments':hook['args']})['authorized'])
                 finally:clear_session_vars(tokens)
+
+    def test_native_forwarded_import_preserves_material_kind(self):
+        from hermes_cli.plugins import PluginManager
+        from adapters.flight_compare.mcp_server import FlightTools
+        manager=PluginManager()
+        spec=importlib.util.spec_from_file_location('frugal_forwarded_plugin',ROOT/'deploy/hermes/plugins/frugal_ingress/__init__.py')
+        plugin=importlib.util.module_from_spec(spec);spec.loader.exec_module(plugin)
+        with tempfile.TemporaryDirectory(dir='/tmp') as td:
+            p=Path(td)
+            with CoreServer(p/'db',p/'blobs',p/'sock') as server:
+                server.travel_service=TravelService(server.store,'u','chat',clock=lambda:NOW)
+                client=CoreClient(p/'sock');plugin.client=lambda:client
+                manager._hooks={'pre_llm_call':[plugin.pre_llm_call],'pre_tool_call':[plugin.pre_tool_call]}
+                tokens=set_session_vars(platform='feishu',chat_id='chat',user_id='u',message_id='forwarded-event',profile='frugal')
+                try:
+                    body='转发优惠：满1000减80，有效期至2026-12-31，名额需确认'
+                    manager.invoke_hook('pre_llm_call',user_message=body)
+                    who={'sender_id':'u','chat_id':'chat','message_id':'forwarded-event'}
+                    original=client.travel('read_turn',who)['material_ref']
+                    args={'material_type':'forwarded_message','material_ref':'untrusted-model-handle','request_key':'untrusted-model-key'}
+                    hook=manager.invoke_hook('pre_tool_call',tool_name='mcp_flight_compare_import_travel_offer',args=args)[0]
+                    self.assertEqual(hook['action'],'modify')
+                    tools=FlightTools(client,providers={},run_workers=False)
+                    result=tools.call('import_travel_offer',hook['args'])
+                    self.assertEqual(result['status'],'ok',result)
+                    self.assertTrue(result['data']['stored']);self.assertFalse(result['data']['applied'])
+                    self.assertNotEqual(original,hook['args']['material_ref'])
+                    self.assertEqual(client.travel('resolve_material',{'material_ref':original})['kind'],'text')
+                    typed=client.travel('resolve_material',{'material_ref':hook['args']['material_ref']})
+                    self.assertEqual(typed['kind'],'forwarded_message');self.assertEqual(typed['content'],body)
+                    retry=manager.invoke_hook('pre_tool_call',tool_name='mcp_flight_compare_import_travel_offer',args=args)[0]
+                    self.assertEqual(retry['args'],hook['args'])
+                    self.assertEqual(tools.call('import_travel_offer',retry['args'])['data'],result['data'])
+                    rows=server.store.conn.execute('SELECT kind,blob_sha FROM travel_materials ORDER BY kind').fetchall()
+                    self.assertEqual([r['kind'] for r in rows],['forwarded_message','text'])
+                    self.assertEqual(rows[0]['blob_sha'],rows[1]['blob_sha'])
+                finally:clear_session_vars(tokens)

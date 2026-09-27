@@ -48,3 +48,16 @@ class MCP(unittest.TestCase):
         self.assertEqual(items['ctrip']['current_query']['reason'],'outside_query_scope')
         self.assertEqual(items['ctrip']['capabilities'],registry()['ctrip'].capabilities())
         self.assertNotIn('searched_at',items['ctrip']['current_query'])
+    def test_material_identity_includes_kind_and_reuses_blob(self):
+        with tempfile.TemporaryDirectory(dir='/tmp') as td:
+            p=Path(td)
+            with CoreServer(p/'db',p/'blobs',p/'sock') as server:
+                server.travel_service=TravelService(server.store,'u','chat',clock=lambda:NOW)
+                client=CoreClient(p/'sock');args={'sender_id':'u','chat_id':'chat','message_id':'same-event','content':'满1000减80'}
+                text=client.travel('register_material',dict(args,kind='text'))
+                forwarded=client.travel('register_material',dict(args,kind='forwarded_message'))
+                self.assertNotEqual(text,forwarded)
+                for kind,handle in [('text',text),('forwarded_message',forwarded)]:
+                    self.assertEqual(client.travel('register_material',dict(args,kind=kind)),handle)
+                    self.assertEqual(client.travel('resolve_material',handle)['kind'],kind)
+                self.assertEqual(server.store.conn.execute('SELECT count(DISTINCT blob_sha) FROM travel_materials').fetchone()[0],1)

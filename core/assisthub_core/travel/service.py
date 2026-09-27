@@ -337,7 +337,7 @@ class TravelService:
     def op_register_material(self,a):
         # Blob bytes were registered outside this transaction by call().
         self.identity(a);kind=a.get('kind');require(kind in ('text','url','image','forwarded_message'),'invalid_material_type')
-        mid='material:'+hashlib.sha256(dumps([self.owner,a['message_id'],a['_blob']['sha256']]).encode()).hexdigest()
+        mid='material:'+hashlib.sha256(dumps([self.owner,a['message_id'],kind,a['_blob']['sha256']]).encode()).hexdigest()
         self.conn.execute('INSERT OR IGNORE INTO travel_materials VALUES (?,?,?,?,?)',(mid,self.owner,kind,a['_blob']['sha256'],self.ts))
         return {'material_ref':mid}
     def op_resolve_material(self,a):
