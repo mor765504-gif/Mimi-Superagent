@@ -100,11 +100,11 @@ Status: waiting items are live in Core schema v4 (`waiting`, `waiting_events`) w
 ### 7. Compatibility retirement
 Retire old PostgreSQL/API/bridge paths only after remaining consumers, rollback needs and replacement health are explicit. No “cleanup” deletion of still-running dependencies.
 
-## Frugal 机票比价（本地实现，未部署）
+## Frugal 机票比价（用户已授权上线，部署准备中）
 
 `area/frugal` 新增 Core travel v8、五工具 adapter、Google/同程/Agoda公开搜索、公开活动/优惠核算、盯价与独立 frugal 同源人物。一次集中评审后的修复、最终检查、实际来源证据和回滚统一记录于[本地交付记录](../evidence/2026-09-27-frugal-local-delivery.md)。
 
-真实飞书应用绑定、手机收件和线上盯价尚未验收；卖方核价需要登录，其他搜索 adapter 与本人券包整合仍有明确未实现范围。不能把目录、fixture、配置或本地提交称为线上闭环或全部渠道完成。当前请求不授权 push/merge/deploy。
+真实飞书应用绑定、手机收件和线上盯价尚未验收；Agoda 直飞一成人经济舱已实测 supplier_quote，同程详情需登录；其他搜索 adapter 与本人券包整合仍有明确未实现范围。不能把目录、fixture、配置或本地提交称为线上闭环或全部渠道完成。用户后续已授权 VPS 和独立秘秘窗口上线，正在准备；GitHub push/merge 仍未授权。
 
 ## Ready queue outside the main streams
 

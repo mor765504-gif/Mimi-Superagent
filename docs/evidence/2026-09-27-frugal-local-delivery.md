@@ -1,6 +1,6 @@
 # 勤俭持家的秘秘：本地施工记录（2026-09-27）
 
-状态：本轮本地施工交付，T9 公开来源已执行并逐项记录；完整规格的真实验收仍未完成。未推送、合并或部署，未写真实密钥、未发送真实消息，未创建订单/支付。独立飞书会话、手机收到消息及完整渠道覆盖尚未完成真实验收。
+状态：本地施工已有交付，后续用户明确要求上线 VPS 与独立秘秘窗口，现进入部署准备。尚未切换生产 Core/gateway、尚未填新密钥、未发送真实消息；未推送或合并，未创建订单/支付。独立飞书应用和机器人已在登录的 Lark 开放平台创建，API 消息权限待确认，仍未发布。完整渠道覆盖和真实窗口验收未完成。
 
 ## 实现与改动
 
@@ -23,6 +23,10 @@ Trip.com 固定官方页产品读取在 13:38:14Z 成功，10.17s；提取 TRIPF
 
 Agoda 增量：HKG→ICN 2026-10-16、一成人、经济舱、最多两次中转。实际产品 subprocess 搜索 3.14s，11 条 ICN 候选；仅首屏，过滤邻近 GMP，并有 1 条解析失败。2026-09-27 14:42 UTC 又实际经过 Core socket → worker → provider → 持久化 → 卡片，9.73s、11 条、16 个卡片元素，公开活动读取成功、无自动 watch、零真实消息。所有价格保留 HKD 展示币种、市场 unknown，完整付款总价为 null；页面可能包含未经确认的付款方式最大优惠，不进入确定低价。本次新增/受影响检查 19 项通过（1.648s）：`PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=core:. /tmp/frugal-source-probes/venv/bin/python -m unittest adapters.flight_compare.tests.test_agoda adapters.flight_compare.tests.test_provider_contract adapters.flight_compare.tests.test_card_delivery adapters.flight_compare.tests.test_promotions adapters.flight_compare.tests.test_compare_promotions -q`。共享 browser 改动仅新增可选 desktop 上下文，原移动端默认保持不变。新增 fixture 是删去会话/标识的公开响应形状，仅用于离线解析测试，绝不由生产 adapter 返回。
 
+核价与市场修复提交 `9829c09efe90d3c66f9ee65a3f37c0ead032b140`：2026-09-27 14:56 UTC 实际 Core socket → verify_flight_offer → Agoda CX426 核价成功，25.98s，浏览器残留 0；保留版本 1 并新增版本 2。取得 Economy Light、手提 7kg、托运 23kg 及结构化退改费用；展示 HKD 3676.09，裸票价加税费 HKD 3847.75。折扣资格、付款费用和销售市场仍未知，`supplier_quote`、当前付款 null、确定推荐 0，不冒充 checkout。最终抽取函数与拒绝错误人数的补充仅做针对性测试，未重刷网站。65 项受影响检查通过（2.213s），随后人数约束补测 10 项通过；协调者最终复核 Agoda/verify/card/market 17 项通过（2.150s）。
+
+发现并修复：CN 查询曾把 HK/unknown 市场当确定推荐；现在已知不符进入替代项、未知仅待确认，watch 候选/通知领取/发送前复查同步拒绝。卡片补上市场、渠道和退改。核价只允许补全未知卖方、票价品牌和行李；已知航段、人数、币种、渠道、fare basis 等必须一致，新报价写新版本。
+
 ## 来源及真实验收缺口
 
 | 范围 | 已观察/剩余状态 |
@@ -30,14 +34,14 @@ Agoda 增量：HKG→ICN 2026-10-16、一成人、经济舱、最多两次中转
 | Google Flights | 国内、国际和两成人往返搜索实测；卖方、税费、行李/退改及结算未核实，儿童/婴儿不伪装为成人价格。 |
 | 同程 | 国内经济舱一成人单程实测；报价详情要求本人登录，其他人数/往返未实现。 |
 | 携程/飞猪/去哪儿/途牛 | 公开查询分别遇 HTTP432、登录、ret=false/-1/1999、HTTP500；产品搜索 adapter 尚未实现。 |
-| Agoda | 已接通上述一成人单程 web 搜索；仅首屏，部分解析失败。市场、卖方、付款优惠资格、税费、行李/退改未知；核价未实现。 |
+| Agoda | 已接通上述一成人单程 web 搜索；仅首屏，部分解析失败。搜索仍为部分金额；直飞一成人经济舱 CX426 已实测 supplier_quote，取得卖方、税费、行李/退改。付款资格、完整费用和市场未知，无可复用免会话购买深链。 |
 | Trip.com/Booking/KAYAK | 本次带日期实际查询分别 HTTP432 whaleguard、搜索 API 403、明确 bot 拒绝；搜索 adapter 未实现。Trip 公开活动成功不代表机票搜索成功。 |
 | eDreams/Opodo | 正常表单提交带日期查询后进入 /travel/，限时内结果页空白、无结构化报价；parser_unknown，搜索 adapter 未实现。不能声称无票，也不能归咎缺账号。 |
 | Expedia/Traveloka/Kiwi/Skyscanner | 分别遇人机挑战/429、403、导航失败、人机验证；产品搜索 adapter 未实现。Skyscanner 商业 API 另需资格和 key。 |
-| 航司直连/Duffel | planned；未接入商用凭证，未获付费授权。 |
-| 飞书/本人权益 | 缺新应用绑定及上线授权；真实窗口、手机、真实盯价触发未验收。本人券包/付款会话整合未实现；图像 reader 不可用时明确返回未解析，不猜截图。 |
+| 航司直连/Duffel | 实际 Agoda 候选 CX426、TG639/TG658 对应官网入口分别 HTTP/2 协议错误、403/维护页；尚未提交日期查询、无直销 adapter。Duffel 缺生产凭证与费用授权。 |
+| 飞书/本人权益 | 上线已获用户授权，新应用已创建；消息权限、绑定、发布及真实窗口/盯价触发尚待完成。本人券包/付款会话整合未实现；图像 reader 不可用时明确返回未解析，不猜截图。 |
 
-其余来源的运行目录已逐项暴露当前未查询/未实现/限制；没有用空 adapter 的 success 填满渠道。上述来源受访问或未取得可解析响应限制；本人券包、图像读取、航司具体适配仍是未实现范围，不统称为缺凭证。更细能力、日期与查询范围见 `adapters/flight_compare/sources.yaml` 及 sources 工具视图。没有宣称 T9 全覆盖、供应商核价或结算闭环已完成。
+其余来源的运行目录已逐项暴露当前未查询/未实现/限制；没有用空 adapter 的 success 填满渠道。上述来源受访问或未取得可解析响应限制；本人券包、图像读取、航司具体适配仍是未实现范围，不统称为缺凭证。更细能力、日期与查询范围见 `adapters/flight_compare/sources.yaml` 及 sources 工具视图。没有宣称 T9 全覆盖或结算闭环已完成；供应商核价仅上述 Agoda 实测范围。
 
 ## 运行成本与回滚
 
