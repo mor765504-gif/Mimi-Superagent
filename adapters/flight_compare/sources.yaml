@@ -194,11 +194,12 @@
       "access_mode": "public_browser",
       "dependency": null,
       "access_requirements": [],
-      "lifecycle": "access_check",
-      "last_live_probe_at": "2026-09-27T13:01:37.557802+00:00",
+      "lifecycle": "blocked",
+      "last_live_probe_at": "2026-09-27T14:15:42.591522+00:00",
       "last_success_at": null,
       "known_limitations": [
-        "entry_access_only; search_adapter_pending"
+        "dated_search_http_432_whaleguard",
+        "search_adapter_not_implemented"
       ],
       "supports_search": false,
       "supports_flexible_dates": false,
@@ -211,9 +212,19 @@
       "supports_account_promotions": false,
       "supports_booking_deeplink": false,
       "public_probe": {
-        "observed_at": "2026-09-27T13:01:37.557802+00:00",
-        "http_status": 200,
-        "title": "Flights from Shenzhen (SZX) to Beijing Capital International Airport (PEK) - 2026 Cheap Flights | Trip.com"
+        "observed_at": "2026-09-27T14:15:42.591522+00:00",
+        "stage": "dated_search",
+        "route": [
+          "HKG",
+          "ICN"
+        ],
+        "departure_date": "2026-10-16",
+        "adults": 1,
+        "cabin": "economy",
+        "status": "challenge_required",
+        "reason": "dated_search_http_432_whaleguard",
+        "result_path": "/flights/showfarefirst",
+        "http_status": 432
       },
       "implementation_status": "not_implemented"
     },
@@ -261,11 +272,12 @@
       "access_mode": "public_browser",
       "dependency": null,
       "access_requirements": [],
-      "lifecycle": "access_check",
-      "last_live_probe_at": "2026-09-27T13:03:54.125703+00:00",
+      "lifecycle": "blocked",
+      "last_live_probe_at": "2026-09-27T14:16:19.422834+00:00",
       "last_success_at": null,
       "known_limitations": [
-        "entry_access_only; search_adapter_pending"
+        "dated_search_api_http_403_not_no_inventory",
+        "search_adapter_not_implemented"
       ],
       "supports_search": false,
       "supports_flexible_dates": false,
@@ -278,8 +290,28 @@
       "supports_account_promotions": false,
       "supports_booking_deeplink": false,
       "public_probe": {
-        "observed_at": "2026-09-27T13:03:54.125703+00:00",
-        "http_status": 202
+        "observed_at": "2026-09-27T14:16:19.422834+00:00",
+        "stage": "dated_search",
+        "route": [
+          "HKG",
+          "ICN"
+        ],
+        "departure_date": "2026-10-16",
+        "adults": 1,
+        "cabin": "economy",
+        "status": "access_unavailable",
+        "reason": "dated_search_api_http_403_not_no_inventory",
+        "result_path": "/flights/HKG.AIRPORT-ICN.AIRPORT/",
+        "search_endpoint_statuses": [
+          {
+            "path": "/api/flights/",
+            "status": 403
+          },
+          {
+            "path": "/api/search/min-price/",
+            "status": 403
+          }
+        ]
       },
       "implementation_status": "not_implemented"
     },
@@ -288,18 +320,23 @@
       "source_group": "agoda",
       "kind": "ota",
       "markets": [
-        "CN"
+        "unknown"
       ],
       "access_mode": "public_browser",
       "dependency": null,
       "access_requirements": [],
-      "lifecycle": "access_check",
-      "last_live_probe_at": "2026-09-27T13:02:02.054882+00:00",
-      "last_success_at": null,
+      "lifecycle": "live_validated",
+      "last_live_probe_at": "2026-09-27T14:38:29.799577+00:00",
+      "last_success_at": "2026-09-27T14:38:29.799577+00:00",
       "known_limitations": [
-        "entry_access_only; search_adapter_pending"
+        "single_adult_one_way_economy_web_only",
+        "observed_currency_preserved_market_unverified",
+        "display_may_include_unverified_payment_method_discount",
+        "first_response_page_only_more_inventory_unqueried",
+        "exact_airport_filter_required",
+        "seller_tax_breakdown_baggage_and_fare_rules_unverified"
       ],
-      "supports_search": false,
+      "supports_search": true,
       "supports_flexible_dates": false,
       "supports_round_trip": false,
       "supports_children": false,
@@ -310,11 +347,35 @@
       "supports_account_promotions": false,
       "supports_booking_deeplink": false,
       "public_probe": {
-        "observed_at": "2026-09-27T13:02:02.054882+00:00",
+        "observed_at": "2026-09-27T14:20:47.619542+00:00",
+        "stage": "dated_search",
         "http_status": 200,
-        "title": "上 Agoda 预订特价机票 >> 航司机票轻松比价"
+        "route": "HKG-ICN",
+        "departure_date": "2026-10-16",
+        "adults": 1,
+        "cabin": "economy",
+        "raw_first_page_rows": 20,
+        "product_adapter_live_validation": "passed"
       },
-      "implementation_status": "not_implemented"
+      "implementation_status": "implemented",
+      "validated_scope": {
+        "stage": "search",
+        "route": [
+          "HKG",
+          "ICN"
+        ],
+        "date": "2026-10-16",
+        "adults": 1,
+        "cabin": "economy",
+        "channel": "web",
+        "market": "unknown",
+        "currency": "HKD",
+        "max_stops": 2,
+        "offers": 11,
+        "partial_amounts_only": true,
+        "first_response_page_only": true,
+        "seller_quote_validated": false
+      }
     },
     {
       "provider_id": "traveloka",
@@ -394,10 +455,11 @@
       "dependency": null,
       "access_requirements": [],
       "lifecycle": "access_check",
-      "last_live_probe_at": "2026-09-27T13:02:16.696191+00:00",
+      "last_live_probe_at": "2026-09-27T14:31:51.724529+00:00",
       "last_success_at": null,
       "known_limitations": [
-        "entry_access_only; search_adapter_pending"
+        "dated_search_submitted_result_page_blank_no_structured_quotes",
+        "search_adapter_not_implemented"
       ],
       "supports_search": false,
       "supports_flexible_dates": false,
@@ -410,9 +472,18 @@
       "supports_account_promotions": false,
       "supports_booking_deeplink": false,
       "public_probe": {
-        "observed_at": "2026-09-27T13:02:16.696191+00:00",
-        "http_status": 200,
-        "title": "Book Flights, Hotels, Vacation Packages & Car Rentals | eDreams"
+        "observed_at": "2026-09-27T14:31:51.724529+00:00",
+        "stage": "dated_search",
+        "route": [
+          "HKG",
+          "ICN"
+        ],
+        "departure_date": "2026-10-16",
+        "adults": 1,
+        "cabin": "economy",
+        "status": "parser_unknown",
+        "reason": "dated_search_submitted_result_page_blank_no_structured_quotes",
+        "result_path": "/travel/"
       },
       "implementation_status": "not_implemented"
     },
@@ -427,10 +498,11 @@
       "dependency": null,
       "access_requirements": [],
       "lifecycle": "access_check",
-      "last_live_probe_at": "2026-09-27T13:02:28.996038+00:00",
+      "last_live_probe_at": "2026-09-27T14:37:37.198526+00:00",
       "last_success_at": null,
       "known_limitations": [
-        "entry_access_only; search_adapter_pending"
+        "dated_search_submitted_result_page_blank_no_structured_quotes",
+        "search_adapter_not_implemented"
       ],
       "supports_search": false,
       "supports_flexible_dates": false,
@@ -443,9 +515,18 @@
       "supports_account_promotions": false,
       "supports_booking_deeplink": false,
       "public_probe": {
-        "observed_at": "2026-09-27T13:02:28.996038+00:00",
-        "http_status": 200,
-        "title": "Book cheap flights, hotels and package holidays on Opodo"
+        "observed_at": "2026-09-27T14:37:37.198526+00:00",
+        "stage": "dated_search",
+        "route": [
+          "HKG",
+          "ICN"
+        ],
+        "departure_date": "2026-10-16",
+        "adults": 1,
+        "cabin": "economy",
+        "status": "parser_unknown",
+        "reason": "dated_search_submitted_result_page_blank_no_structured_quotes",
+        "result_path": "/travel/"
       },
       "implementation_status": "not_implemented"
     },
@@ -546,11 +627,12 @@
       "access_mode": "public_browser",
       "dependency": null,
       "access_requirements": [],
-      "lifecycle": "access_check",
-      "last_live_probe_at": "2026-09-27T13:02:48.571944+00:00",
+      "lifecycle": "blocked",
+      "last_live_probe_at": "2026-09-27T14:38:01.737839+00:00",
       "last_success_at": null,
       "known_limitations": [
-        "entry_access_only; search_adapter_pending"
+        "dated_search_redirected_to_explicit_bot_rejection",
+        "search_adapter_not_implemented"
       ],
       "supports_search": false,
       "supports_flexible_dates": false,
@@ -563,9 +645,18 @@
       "supports_account_promotions": false,
       "supports_booking_deeplink": false,
       "public_probe": {
-        "observed_at": "2026-09-27T13:02:48.571944+00:00",
-        "http_status": 200,
-        "title": "Cheap Flights, Airline Tickets & Airfare Deals | KAYAK"
+        "observed_at": "2026-09-27T14:38:01.737839+00:00",
+        "stage": "dated_search",
+        "route": [
+          "HKG",
+          "ICN"
+        ],
+        "departure_date": "2026-10-16",
+        "adults": 1,
+        "cabin": "economy",
+        "status": "challenge_required",
+        "reason": "dated_search_redirected_to_explicit_bot_rejection",
+        "result_path": "/help/bots.html"
       },
       "implementation_status": "not_implemented"
     },

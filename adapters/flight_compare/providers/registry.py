@@ -4,7 +4,7 @@ from .base import FlightProvider,ProcessProvider
 
 def registry():
     entries=json.loads((Path(__file__).resolve().parents[1]/'sources.yaml').read_text())['providers']
-    return {e['provider_id']:(ProcessProvider(e) if e['provider_id'] in ('google_flights','tongcheng') else FlightProvider(e)) for e in entries}
+    return {e['provider_id']:(ProcessProvider(e) if e['provider_id'] in ('google_flights','tongcheng','agoda') else FlightProvider(e)) for e in entries}
 
 def catalog_view(snapshot):
     """Read-only catalog facts stay separate from this comparison's observations."""

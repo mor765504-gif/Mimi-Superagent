@@ -7,7 +7,7 @@ from assisthub_core.travel.contracts import instant,CURRENCY_DIGITS
 def money(value,currency):
     return '待确认' if value is None else f'{currency} {Decimal(value)/(10**CURRENCY_DIGITS[currency]):f}'
 def safe_link(url):
-    try:p=urlsplit(url or '');return url if p.scheme=='https' and p.hostname in ('www.google.com','m.ly.com','www.trip.com') and not p.username and not p.password and p.port in (None,443) else None
+    try:p=urlsplit(url or '');return url if p.scheme=='https' and p.hostname in ('www.google.com','m.ly.com','www.trip.com','www.agoda.com') and not p.username and not p.password and p.port in (None,443) else None
     except ValueError:return None
 
 def assumption_text(assumptions):

@@ -11,13 +11,13 @@ def classify_page(status,url,text,body=None):
     if isinstance(body,dict) and (body.get('ret') is False or body.get('code')==-1):return 'access_unavailable'
     return 'parse_error'
 
-async def browser_capture(url,needle=None,click_text=None,fixed_public_source=False):
+async def browser_capture(url,needle=None,click_text=None,fixed_public_source=False,desktop=False):
     from playwright.async_api import async_playwright
     async with async_playwright() as p:
         executable=os.environ.get('FRUGAL_BROWSER_EXECUTABLE')
         browser=await p.chromium.launch(headless=True,**({'executable_path':executable} if executable else {}))
         try:
-            context=await browser.new_context(locale='zh-CN',viewport={'width':390,'height':844},is_mobile=True,has_touch=True)
+            context=await browser.new_context(**({'locale':'en-US','viewport':{'width':1366,'height':900}} if desktop else {'locale':'zh-CN','viewport':{'width':390,'height':844},'is_mobile':True,'has_touch':True}))
             try:
                 page=await context.new_page();captures=[];tasks=[];ready=asyncio.Event()
                 if fixed_public_source:
