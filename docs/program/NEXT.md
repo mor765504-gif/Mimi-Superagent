@@ -102,7 +102,7 @@ Retire old PostgreSQL/API/bridge paths only after remaining consumers, rollback 
 
 ## Frugal 机票比价（本地实现，未部署）
 
-`area/frugal` 新增 Core travel v8、五工具 adapter、Google/同程公开搜索、公开活动/优惠核算、盯价与独立 frugal 同源人物。一次集中评审后的修复、最终检查、实际来源证据和回滚统一记录于[本地交付记录](../evidence/2026-09-27-frugal-local-delivery.md)。
+`area/frugal` 新增 Core travel v8、五工具 adapter、Google/同程/Agoda公开搜索、公开活动/优惠核算、盯价与独立 frugal 同源人物。一次集中评审后的修复、最终检查、实际来源证据和回滚统一记录于[本地交付记录](../evidence/2026-09-27-frugal-local-delivery.md)。
 
 真实飞书应用绑定、手机收件和线上盯价尚未验收；卖方核价需要登录，其他搜索 adapter 与本人券包整合仍有明确未实现范围。不能把目录、fixture、配置或本地提交称为线上闭环或全部渠道完成。当前请求不授权 push/merge/deploy。
 
