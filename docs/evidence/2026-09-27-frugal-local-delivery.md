@@ -1,12 +1,12 @@
-# 勤俭持家的秘秘：本地施工记录（2026-09-27）
+# 勤俭持家的秘秘：施工与上线记录（2026-09-27）
 
-状态：本地施工已有交付，后续用户明确要求上线 VPS 与独立秘秘窗口，现进入部署准备。尚未切换生产 Core/gateway、尚未填新密钥、未发送真实消息；未推送或合并，未创建订单/支付。独立飞书应用和机器人已在登录的 Lark 开放平台创建，API 消息权限待确认，仍未发布。完整渠道覆盖和真实窗口验收未完成。
+状态：用户后续明确授权 VPS 上线，并要求官方智能体应用。已创建并发布官方 Agent 1.0.1，桌面会话列表与标题均已实测显示 Agent；权限收敛、本人真实单聊绑定通过，VPS 已激活，但真实工具验收失败；用户要求额度复盘后已停止扩展施工并保留现场。普通应用草稿未发布。未推送或合并，未创建订单/支付。完整渠道覆盖未完成。
 
 ## 实现与改动
 
 - `core/assisthub_core/travel/` 与 v8 增量迁移：规范查询、完整票品、整数金额、条件优惠、分层排序、盯价及回执；现有 Core/Store 仍为唯一 SQLite writer，复用 jobs、leases、blobs。
 - `adapters/flight_compare/`：五工具 MCP、真实 Google Flights/同程/Agoda 搜索、Trip.com 公开活动读取、可信材料、卡片、核价入口和 due worker。所有未实现来源均明确报告，不能返回 success。
-- `deploy/hermes/frugal/`、`frugal_ingress`、业务 skill 及同源人物增量：原生 Hermes hook 绑定每条消息的 owner/chat/ID；旧三个 profile 人物构建结果不变。独立应用凭证和真实 gateway 尚未安装。
+- `deploy/hermes/frugal/`、`frugal_ingress`、业务 skill 及同源人物增量：原生 Hermes hook 绑定每条消息的 owner/chat/ID；旧三个 profile 人物构建结果不变。独立应用已发布，凭证按用户授权私有转移到 VPS，gateway 激活待下文运行证据。
 - 同一次查询不建盯价；明确请求后持久化，可暂停/恢复/取消。未知税费不当零，返现不扣当前付款，条件机会与确定低价分开。
 
 施工基线：最新 `origin/main` 的 `fec9ddf1b6a53ca6cf792c28f905cc15eec14c4b`；分支 `area/frugal`，worktree `.worktrees/frugal`。分组实现提交：`96c71b6`（Core）、`8b0a26a`（adapter/profile）、`5e41515`（材料类型句柄修复）。本次真实五工具验收固定代码基线：`5e4151562da947dc5367852d8c00e76be7160320`。后续来源实现提交 `94853beb975788c884811f67c2082627093227b7` 新增 Agoda，单独完成 provider 与 Core 链路检查，不将早先五工具验收改标为新提交。文档提交不改变测试基线。
@@ -27,6 +27,14 @@ Agoda 增量：HKG→ICN 2026-10-16、一成人、经济舱、最多两次中转
 
 发现并修复：CN 查询曾把 HK/unknown 市场当确定推荐；现在已知不符进入替代项、未知仅待确认，watch 候选/通知领取/发送前复查同步拒绝。卡片补上市场、渠道和退改。核价只允许补全未知卖方、票价品牌和行李；已知航段、人数、币种、渠道、fare basis 等必须一致，新报价写新版本。
 
+## 飞书入口与部署准备
+
+用户分别确认了单聊收发权限、凭证仅持久保存到其 VPS，以及官方智能体入口默认权限先创建后收敛。2026-09-27 15:34 UTC 发布 Agent 1.0.1；最终仅保留 `im:message.p2p_msg:readonly`、`im:message:send_as_bot`、`im:message:update`。事件仅 `im.message.receive_v1`，回调仅 `card.action.trigger`，均使用长连接；通讯录、群聊、文档、会议和用户持续访问权限已关闭。可用范围仅本人，旧窗口配置未改。客户端实际显示 Agent，并成功向 VPS 限时只收件器发送精确绑定短语；新应用、用户、单聊与发送时间匹配。绑定器不处理业务、不自动回复，匹配后退出。
+
+VPS 暂存代码基线 `9829c09efe90d3c66f9ee65a3f37c0ead032b140`，复用现行 Core release，仅覆盖 13 个有关 Core 文件、保留另外 220 个已有文件。实际 VPS 公开查询得到 Google Flights 22 条、同程 66 条、Agoda 2 条；Trip 公开活动成功。该次 Agoda 核价返回 `supplier_quote_binding_or_terms_unverified`，不将本地成功挪作 VPS 核价成功。暂存阶段 current、旧四 profile 和生产 schema7 未切换。随后完成备份与激活，生产 Core schema8、frugal 与原四窗口全部 connected、watch timer 首次空任务成功；旧表行数和旧 profile 配置一致。
+
+实际绑定发现 Hermes 文字使用 user_id、卡片使用 open_id：提交 `a30be9d` 仅在 frugal profile 私有作用域内，将同一已核验事件的用户别名归一到 owner，严格限定聊天；3 项真实 Hermes dispatcher＋Core socket 回归通过（1.679s），陌生用户/聊天/缺失绑定均拒绝。2026-09-27 15:46 UTC 从客户端发出国内查询，智能体收到并回复，但 compare_flights 两次未获得可信入口凭证，比较单未创建；该首次完整 gateway 实测失败，不能以之前 hook/fixture 成功替代。随后确认 frugal_ingress 被发现但未启用（not enabled in config）；尚未修复。复盘收尾时 Core/gateway 正常、五条连接在线、无活跃盯价或遗留浏览器/provider/绑定进程。额度与执行失误详见同目录 2026-09-27-frugal-cost-retrospective.md。
+
 ## 来源及真实验收缺口
 
 | 范围 | 已观察/剩余状态 |
@@ -39,7 +47,7 @@ Agoda 增量：HKG→ICN 2026-10-16、一成人、经济舱、最多两次中转
 | eDreams/Opodo | 正常表单提交带日期查询后进入 /travel/，限时内结果页空白、无结构化报价；parser_unknown，搜索 adapter 未实现。不能声称无票，也不能归咎缺账号。 |
 | Expedia/Traveloka/Kiwi/Skyscanner | 分别遇人机挑战/429、403、导航失败、人机验证；产品搜索 adapter 未实现。Skyscanner 商业 API 另需资格和 key。 |
 | 航司直连/Duffel | 实际 Agoda 候选 CX426、TG639/TG658 对应官网入口分别 HTTP/2 协议错误、403/维护页；尚未提交日期查询、无直销 adapter。Duffel 缺生产凭证与费用授权。 |
-| 飞书/本人权益 | 上线已获用户授权，新应用已创建；消息权限、绑定、发布及真实窗口/盯价触发尚待完成。本人券包/付款会话整合未实现；图像 reader 不可用时明确返回未解析，不猜截图。 |
+| 飞书/本人权益 | 上线与最小权限已获用户授权；官方 Agent 已发布并完成本人单聊绑定，真实工具回复和盯价验收待完成。本人券包/付款会话整合未实现；图像 reader 不可用时明确返回未解析，不猜截图。 |
 
 其余来源的运行目录已逐项暴露当前未查询/未实现/限制；没有用空 adapter 的 success 填满渠道。上述来源受访问或未取得可解析响应限制；本人券包、图像读取、航司具体适配仍是未实现范围，不统称为缺凭证。更细能力、日期与查询范围见 `adapters/flight_compare/sources.yaml` 及 sources 工具视图。没有宣称 T9 全覆盖或结算闭环已完成；供应商核价仅上述 Agoda 实测范围。
 
@@ -47,4 +55,4 @@ Agoda 增量：HKG→ICN 2026-10-16、一成人、经济舱、最多两次中转
 
 本机临时 provider venv 复用现有 Chromium；Fli 固定 commit `881aee5ff4321e81ea2157cb44be94ce6a21dc1b`，机场时区数据带 MIT 版权。一次 Fli 子进程组观测峰值约 84.7 MiB，只代表该组进程，不是浏览器/整服务峰值；生产资源与商用计费未知。最终五工具进程树每 100ms 采样的 RSS 求和峰值为 1577517056 bytes（约 1.47 GiB，包含 Hermes/Core/provider/Chromium，共享页可能重复计数，非物理内存精确峰值）；结束时追踪到的 provider 子进程剩余 0。原始 payload、会话和私有 evidence 未提交。
 
-本次未部署，生产无须回滚。将来上线回退时先停 frugal 入口和 watch 调度，禁止旧租约晚到写入，再恢复旧代码/profile；保留 v8 新表、报价、watch 和回执，不清库、不覆盖上线后状态。当前本地更改可通过所列功能提交逐组撤销，旧 main 未修改。
+本次已执行生产部署。回退时先停 frugal 入口和 watch 调度，禁止旧租约晚到写入，再恢复旧代码/profile；保留 v8 新表、报价、watch 和回执，不清库、不覆盖上线后状态。当前本地更改可通过所列功能提交逐组撤销，旧 main 未修改。
