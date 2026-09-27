@@ -1,0 +1,42 @@
+{
+  "synthetic": true,
+  "fixture_kind": "normalized_query",
+  "note": "固定测试时钟为2026-09-27，不随运行当天自动滚动。机场/日期仅用于模拟，未请求真实报价。",
+  "clock": "2026-09-27T20:21:00+08:00",
+  "query": {
+    "origin_airports": [
+      "SZX"
+    ],
+    "destination_airports": [
+      "ICN"
+    ],
+    "outbound_dates": [
+      "2026-10-16"
+    ],
+    "return_dates": [],
+    "adults": 1,
+    "children_ages": [],
+    "infants": 0,
+    "cabin": "economy",
+    "max_stops": 0,
+    "baggage_required": {
+      "checked_weight_kg_per_adult": 20,
+      "applies_to": "all_segments"
+    },
+    "departure_windows": [],
+    "arrival_windows": [],
+    "allow_self_transfer": false,
+    "preferred_currency": "CNY",
+    "market": "CN",
+    "language": "zh-CN",
+    "sales_channel": "web",
+    "budget": null,
+    "sort_mode": "cash_now",
+    "user_timezone": "Asia/Shanghai",
+    "provider_scope": [
+      "synthetic_ota_a",
+      "synthetic_ota_b"
+    ],
+    "depth": "standard"
+  }
+}
