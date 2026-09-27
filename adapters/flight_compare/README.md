@@ -12,6 +12,8 @@ Core's existing entry point is `python -m assisthub_core.server`; its environmen
 
 Bind the new app from a verified one-time phrase in a real private-message event. Use that event's `open_id` for `FRUGAL_OWNER_ID` and `chat_id` for `FRUGAL_CHAT_ID`. If the same event also supplies `user_id`, put it in `FRUGAL_GATEWAY_USER_ID` in this frugal profile's private secret scope, and include both verified IDs in `FEISHU_ALLOWED_USERS`; keep `FEISHU_ALLOW_ALL_USERS=false` and gateway `allow_all_users=false`. Hermes prefers `user_id` for text but uses `open_id` for card callbacks. The frugal ingress maps only this exact scoped alias in the bound chat to the canonical owner. Missing scope never borrows an alias from process environment. Do not reuse another app's IDs or infer aliases from model/user text; no contact permission is needed for this binding.
 
+The frugal config must explicitly include `plugins.enabled: [frugal_ingress]`; a plugin directory alone is discovered but disabled. Verify the served profile's actual PluginManager activation after reload/startup, including both registered hooks. Keep `onboarding.profile_build: "off"` in frugal and set `FEISHU_HOME_CHANNEL` to its verified private chat to avoid generic profile-building and home-channel setup prompts. These settings belong only to frugal; preserve the existing profiles and shared persona source.
+
 Build the shared persona with:
 
 ```sh

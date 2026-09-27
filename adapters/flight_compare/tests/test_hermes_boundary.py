@@ -151,3 +151,37 @@ class HermesBoundary(unittest.TestCase):
                     finally:reset_secret_scope(inner)
                 finally:
                     clear_session_vars(tokens);reset_secret_scope(scope)
+
+    def test_sample_discovers_ingress_and_native_consumers_apply_modified_args(self):
+        import yaml
+        from hermes_constants import set_hermes_home_override,reset_hermes_home_override
+        from agent.secret_scope import set_secret_scope,reset_secret_scope
+        from hermes_cli.plugins import get_plugin_manager
+        from agent.turn_context import _collect_pre_llm_call_context
+        from agent.tool_executor import _dispatch_authorized_once,_ToolCallRef,_ManagedToolResult
+        with tempfile.TemporaryDirectory(dir='/tmp') as td:
+            p=Path(td);home=p/'profile';(home/'plugins').mkdir(parents=True)
+            cfg=yaml.safe_load((ROOT/'deploy/hermes/frugal/config.sample.yaml').read_text())
+            (home/'config.yaml').write_text(yaml.safe_dump(cfg));(home/'plugins/frugal_ingress').symlink_to(ROOT/'deploy/hermes/plugins/frugal_ingress')
+            htoken=set_hermes_home_override(home);scope=set_secret_scope({'FRUGAL_OWNER_ID':'ou_owner','FRUGAL_GATEWAY_USER_ID':'tenant','FRUGAL_CHAT_ID':'chat'})
+            try:
+                manager=get_plugin_manager();manager.discover_and_load()
+                loaded=manager._plugins['frugal_ingress'];self.assertTrue(loaded.enabled,loaded.error)
+                self.assertEqual(cfg['onboarding']['profile_build'],'off')
+                with CoreServer(p/'db',p/'blobs',p/'sock') as server,patch.dict(os.environ,{'ASSISTHUB_CORE_SOCKET':str(p/'sock')}):
+                    server.travel_service=TravelService(server.store,'ou_owner','chat',clock=lambda:NOW)
+                    client=CoreClient(p/'sock');tokens=set_session_vars(platform='feishu',chat_id='chat',user_id='tenant',message_id='actual-consumer',profile='frugal')
+                    agent=SimpleNamespace(session_id='consumer',model='unused',platform='feishu',_tool_guardrails=SimpleNamespace(before_call=lambda *a:SimpleNamespace(allows_execution=True)))
+                    try:
+                        _collect_pre_llm_call_context(agent,effective_task_id='task',turn_id='turn',original_user_message='查询机票',messages=[],conversation_history=[])
+                        args={'query':query(),'request_key':'untrusted-model-key'}
+                        ref=_ToolCallRef('mcp__flight_compare__compare_flights',args,'task','call',[])
+                        state=_ManagedToolResult(None,args,[],False,False)
+                        def execute(modified):
+                            self.assertNotEqual(modified['request_key'],'untrusted-model-key')
+                            return client.travel('authorize_tool',{'tool':'compare_flights','arguments':modified})
+                        with patch('agent.tool_executor._begin_tool_execution'):
+                            result=_dispatch_authorized_once(agent,state,ref,execute=execute,scope_block=None,display_index=None,begin_execution=None,authorization_gate=None)
+                        self.assertTrue(result['authorized']);self.assertEqual(state.args,ref.args)
+                    finally:clear_session_vars(tokens)
+            finally:reset_secret_scope(scope);reset_hermes_home_override(htoken)

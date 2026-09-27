@@ -2,6 +2,10 @@
 # Clone the default model/context setup; install both plugins in THIS profile.
 context:
   engine: mimi_tavern
+plugins:
+  enabled: [frugal_ingress]
+onboarding:
+  profile_build: "off"
 mcp_servers:
   flight-compare:
     command: /opt/assisthub-lean/flight-venv/bin/python
