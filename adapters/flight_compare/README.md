@@ -10,6 +10,8 @@ Copy the values you need from `deploy/hermes/frugal/.env.example` into a private
 
 Core's existing entry point is `python -m assisthub_core.server`; its environment uses `ASSISTHUB_DB_PATH`, `ASSISTHUB_BLOB_DIR`, and `ASSISTHUB_CORE_SOCKET`. Do not start a second writer against the same database. The MCP entry point is `python -m adapters.flight_compare.mcp_server` (stdio); the sample profile fixes its interpreter and module path. Local tests start an isolated CoreServer automatically.
 
+Bind the new app from a verified one-time phrase in a real private-message event. Use that event's `open_id` for `FRUGAL_OWNER_ID` and `chat_id` for `FRUGAL_CHAT_ID`. If the same event also supplies `user_id`, put it in `FRUGAL_GATEWAY_USER_ID` in this frugal profile's private secret scope, and include both verified IDs in `FEISHU_ALLOWED_USERS`; keep `FEISHU_ALLOW_ALL_USERS=false` and gateway `allow_all_users=false`. Hermes prefers `user_id` for text but uses `open_id` for card callbacks. The frugal ingress maps only this exact scoped alias in the bound chat to the canonical owner. Missing scope never borrows an alias from process environment. Do not reuse another app's IDs or infer aliases from model/user text; no contact permission is needed for this binding.
+
 Build the shared persona with:
 
 ```sh

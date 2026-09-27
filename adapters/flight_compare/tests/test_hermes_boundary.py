@@ -90,3 +90,64 @@ class HermesBoundary(unittest.TestCase):
                     self.assertEqual([r['kind'] for r in rows],['forwarded_message','text'])
                     self.assertEqual(rows[0]['blob_sha'],rows[1]['blob_sha'])
                 finally:clear_session_vars(tokens)
+
+    def test_bound_user_id_and_card_open_id_share_owner_across_dispatcher(self):
+        from agent.secret_scope import set_secret_scope,reset_secret_scope
+        from hermes_cli.plugins import PluginManager
+        from plugins.platforms.feishu.adapter import FeishuAdapter
+        spec=importlib.util.spec_from_file_location('frugal_bound_alias_plugin',ROOT/'deploy/hermes/plugins/frugal_ingress/__init__.py')
+        plugin=importlib.util.module_from_spec(spec);spec.loader.exec_module(plugin)
+        manager=PluginManager();manager._hooks={'pre_llm_call':[plugin.pre_llm_call],'pre_tool_call':[plugin.pre_tool_call]}
+        with tempfile.TemporaryDirectory(dir='/tmp') as td:
+            p=Path(td)
+            with CoreServer(p/'db',p/'blobs',p/'sock') as server:
+                server.travel_service=TravelService(server.store,'ou_bound','chat',clock=lambda:NOW,allow_synthetic=True)
+                client=CoreClient(p/'sock');plugin.client=lambda:client
+                scope=set_secret_scope({'FRUGAL_GATEWAY_USER_ID':'tenant-bound','FRUGAL_OWNER_ID':'ou_bound','FRUGAL_CHAT_ID':'chat'})
+                adapter=object.__new__(FeishuAdapter);adapter._resolve_sender_name_from_api=AsyncMock(return_value=None)
+                sender=asyncio.run(adapter._resolve_sender_profile(SimpleNamespace(user_id='tenant-bound',open_id='ou_bound',union_id=None)))
+                self.assertEqual(sender['user_id'],'tenant-bound')
+                try:
+                    tokens=set_session_vars(platform='feishu',chat_id='chat',user_id=sender['user_id'],message_id='typed',profile='frugal')
+                    manager.invoke_hook('pre_llm_call',user_message='查询机票')
+                    args={'query':query()}
+                    hook=manager.invoke_hook('pre_tool_call',tool_name='compare_flights',args=args)[0]
+                    self.assertEqual(hook['action'],'modify',hook)
+                    comparison=client.travel('start_comparison',hook['args'])
+                    self.assertTrue(client.travel('authorize_tool',{'tool':'compare_flights','arguments':hook['args']})['authorized'])
+                    lease=client.travel('lease_job',comparison)
+                    receipt=client.travel('record_provider_result',dict(lease,provider_id='synthetic_ota_a',status='success',offers=[offer()]))
+                    client.travel('finish_job',dict(lease,expected_revision=receipt['revision']))
+                    comparison=client.travel('read_comparison',comparison)
+                    actions=client.travel('create_actions',comparison)
+                    ref=next(iter(actions.values()))[0]['action_ref']
+                    clear_session_vars(tokens)
+                    adapter._is_card_action_duplicate=lambda token:False;adapter._dispatch_synthetic_event=AsyncMock()
+                    event=SimpleNamespace(event=SimpleNamespace(token='card-event',context=SimpleNamespace(open_chat_id='chat'),operator=SimpleNamespace(open_id='ou_bound'),action=SimpleNamespace(tag='button',value={'frugal_action_ref':ref})))
+                    asyncio.run(adapter._handle_card_action_event(event));actual=adapter._dispatch_synthetic_event.call_args.kwargs
+                    tokens=set_session_vars(platform='feishu',chat_id='chat',user_id=actual['sender_id'].open_id,message_id=actual['message_id'],profile='frugal')
+                    result=manager.invoke_hook('pre_llm_call',user_message=actual['text'])[0]
+                    self.assertNotIn('不可用',result['context']);self.assertNotIn('校验失败',result['context'])
+                    self.assertTrue(client.travel('read_turn',{'sender_id':'ou_bound','chat_id':'chat','message_id':'card-event'}))
+                    action=json.loads(result['context'].split('：',1)[1])
+                    card_hook=manager.invoke_hook('pre_tool_call',tool_name=action['tool'],args=action['arguments'])[0]
+                    self.assertEqual(card_hook['action'],'modify',card_hook)
+                    self.assertTrue(client.travel('authorize_tool',{'tool':action['tool'],'arguments':card_hook['args']})['authorized'])
+                    clear_session_vars(tokens)
+                    # A different sender or chat must not borrow the configured alias.
+                    for sender_id,chat in [('tenant-stranger','chat'),('tenant-bound','other-chat')]:
+                        tokens=set_session_vars(platform='feishu',chat_id=chat,user_id=sender_id,message_id='rejected-'+chat,profile='frugal')
+                        manager.invoke_hook('pre_llm_call',user_message='查询机票')
+                        self.assertEqual(manager.invoke_hook('pre_tool_call',tool_name='compare_flights',args=args)[0]['action'],'block')
+                        clear_session_vars(tokens)
+                    # Missing scoped binding cannot fall back to another profile's process env.
+                    inner=set_secret_scope({})
+                    try:
+                        with patch.dict(os.environ,{'FRUGAL_GATEWAY_USER_ID':'tenant-bound','FRUGAL_OWNER_ID':'ou_bound','FRUGAL_CHAT_ID':'chat'}):
+                            tokens=set_session_vars(platform='feishu',chat_id='chat',user_id='tenant-bound',message_id='unbound',profile='frugal')
+                            manager.invoke_hook('pre_llm_call',user_message='查询机票')
+                            self.assertEqual(manager.invoke_hook('pre_tool_call',tool_name='compare_flights',args=args)[0]['action'],'block')
+                            clear_session_vars(tokens)
+                    finally:reset_secret_scope(inner)
+                finally:
+                    clear_session_vars(tokens);reset_secret_scope(scope)

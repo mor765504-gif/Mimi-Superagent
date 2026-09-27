@@ -18,6 +18,15 @@ def identity():
     if session_value('HERMES_SESSION_PLATFORM') not in ('feishu','lark'):raise ValueError('frugal_requires_gateway')
     a={'sender_id':session_value('HERMES_SESSION_USER_ID'),'chat_id':session_value('HERMES_SESSION_CHAT_ID'),'message_id':session_value('HERMES_SESSION_MESSAGE_ID')}
     if not all(a.values()):raise ValueError('trusted_gateway_context_missing')
+    # The same verified Feishu sender can arrive as user_id in text and open_id
+    # in a card callback. Only the operator-bound, profile-scoped pair may alias.
+    from agent.secret_scope import current_secret_scope
+    binding=current_secret_scope() or {}
+    alias=binding.get('FRUGAL_GATEWAY_USER_ID','')
+    owner=binding.get('FRUGAL_OWNER_ID','')
+    chat=binding.get('FRUGAL_CHAT_ID','')
+    if alias and owner.startswith('ou_') and a['sender_id']==alias and a['chat_id']==chat:
+        a['sender_id']=owner
     return a
 
 def pre_llm_call(user_message=None,**kwargs):
