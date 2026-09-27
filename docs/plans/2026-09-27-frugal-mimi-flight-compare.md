@@ -1,8 +1,8 @@
 # 勤俭持家的秘秘：机票比价入口完整施工方案
 
-日期：2026-09-27  
-目标仓库：`mor765504-gif/assisthub`  
-本次只读核对的 main：`fec9ddf1b6a53ca6cf792c28f905cc15eec14c4b`  
+日期：2026-09-27\
+目标仓库：`mor765504-gif/assisthub`\
+本次只读核对的 main：`fec9ddf1b6a53ca6cf792c28f905cc15eec14c4b`\
 交付状态：设计、接口约定、施工任务、配置示例和验收案例。**不是已实现的服务，也没有完成票源实测。未向 GitHub 写入，未部署 VPS。**
 
 > 执行者从本文件实施；[START_HERE.md](../../START_HERE.md) 是交接入口。本文件是本功能唯一施工规格，不再复制一套 PRD、架构说明、测试计划和证据台账。实现时以仓库当前主线及用户最新指示为准，差异只记录一次。
@@ -198,9 +198,9 @@ effective_cost_estimate       付款减去估算的事后收益，再加必要�
 
 ### 7.2 四个独立证据维度
 
-`observation_stage`：`search` / `supplier_quote` / `checkout` / `booking_receipt`。  
-`amount_completeness`：`complete` / `partial` / `unknown`。  
-`eligibility`：`confirmed` / `conditional` / `ineligible` / `unknown`。  
+`observation_stage`：`search` / `supplier_quote` / `checkout` / `booking_receipt`。\
+`amount_completeness`：`complete` / `partial` / `unknown`。\
+`eligibility`：`confirmed` / `conditional` / `ineligible` / `unknown`。\
 `freshness`：按观测时间及有效期计算，不由 LLM 指定。
 
 每个 offer 附 `source_url`、`observed_at`、上游 `expires_at`（有则保留）、`evidence_ref`、`provider_version`、`seller`、`account_scope_ref`、`channel`、付款条件与旅客组合。无登录报价可匿名，但不能证明登录优惠。
@@ -325,39 +325,39 @@ def price_offer(
 
 ### 11.1 `compare_flights`
 
-输入：`query: FlightQuery`、`request_key: str`。  
-执行：建立/复用 comparison 与 search job，按预算查已启用渠道、归一、核算。  
+输入：`query: FlightQuery`、`request_key: str`。\
+执行：建立/复用 comparison 与 search job，按预算查已启用渠道、归一、核算。\
 返回：`comparison_id`、`revision`、`status`、`parsed_query`、`offers`、`coverage`、`missing_inputs`、`warnings`、`expires_at`。
 
 同一次消息重试使用同一 request_key，返回同一 comparison；用户明确刷新产生新 attempt/version，不生成重复盯价。
 
 ### 11.2 `verify_flight_offer`
 
-输入：`comparison_id`、`offer_id`、`expected_offer_version`、`payment_profile_ref`（可空）、`request_key`。  
-执行：对选定 offer 重新报价及可行的结算观察，不创建订单。  
+输入：`comparison_id`、`offer_id`、`expected_offer_version`、`payment_profile_ref`（可空）、`request_key`。\
+执行：对选定 offer 重新报价及可行的结算观察，不创建订单。\
 返回：`new_offer_version`、`observation_stage`、`checkout_observed_total`、`eligibility`、`price_change`、`required_user_action`、`evidence_ref`。
 
 登录、券包、付款条件缺失时说明具体缺口，保留已完成报价。点击旧版卡片需重新确认新版金额，不沿用旧版核实标记。
 
 ### 11.3 `import_travel_offer`
 
-输入：`material_ref`、`material_type: text|url|image|forwarded_message`、`comparison_id`（可空）、`request_key`。  
-执行：解析活动/券或用户提供的票价，存私有证据与候选规则。  
+输入：`material_ref`、`material_type: text|url|image|forwarded_message`、`comparison_id`（可空）、`request_key`。\
+执行：解析活动/券或用户提供的票价，存私有证据与候选规则。\
 返回：`import_id`、`kind`、`extracted_rules`、`missing_conditions`、`linked_comparison_id`、`applied`。
 
 用户主动导入可授权保存该材料，但不能等同于同意购买会员、开启订阅或验证所有资格。无法完整解析的项仍可保存原材料并标未完成。
 
 ### 11.4 `manage_flight_watch`
 
-输入：`operation: create|update|pause|resume|cancel|list`、`comparison_id` 或 `watch_id`、`condition`、`schedule`、`expires_at`、`expected_version`、`request_key`。按 operation 分支严格验证必填项。  
-执行：通过 Core 保存用户明确要求的盯价范围与通知许可。  
+输入：`operation: create|update|pause|resume|cancel|list`、`comparison_id` 或 `watch_id`、`condition`、`schedule`、`expires_at`、`expected_version`、`request_key`。按 operation 分支严格验证必填项。\
+执行：通过 Core 保存用户明确要求的盯价范围与通知许可。\
 返回：`watch_id`、`applied`、`status`、`next_check_at`、`condition`、`receipt_id`。
 
 只有确有成功回执才说“已经盯上”。查询一次、讨论是否划算都不能自动建 watch。
 
 ### 11.5 `get_flight_comparison`
 
-输入：`comparison_id`（可空）、`view: summary|offers|coverage|promotions|history|sources`。  
+输入：`comparison_id`（可空）、`view: summary|offers|coverage|promotions|history|sources`。\
 返回：请求视图、版本、更新时间和缺失状态；未指定 comparison 时显示此用户本入口最近记录，不跨用户查询。
 
 所有金额字段均以所属 `currency` 的整数最小单位表示，不能在同名字段里混用元和分。`request_key` 由可信入口的 message/action ID 与操作命名空间派生，前端重试沿用；LLM 不能靠随机生成 request_key 绕过重复保护。工具不得让用户输入 owner。
@@ -539,10 +539,10 @@ docs/program/NEXT.md                         增加范围与真实交付状态
 
 ## 17. 施工任务与依赖
 
-**Goal：** 完成独立入口、可信比价/优惠计算、逐步扩展渠道与可回滚的盯价闭环。  
-**Architecture：** 同一个秘秘人物、独立 frugal profile；薄 adapter 做 I/O，Core 做状态和确定性业务；复用 jobs/receipts。  
-**Tech Stack：** 仓库当前 Python/Core、stdlib unittest、既有 MCP/Unix socket/Lark；Fli 通过隔离层引入；Playwright 仅浏览器来源需要时添加。  
-**Spec：** 本文件第 1 至 16 节。  
+**Goal：** 完成独立入口、可信比价/优惠计算、逐步扩展渠道与可回滚的盯价闭环。\
+**Architecture：** 同一个秘秘人物、独立 frugal profile；薄 adapter 做 I/O，Core 做状态和确定性业务；复用 jobs/receipts。\
+**Tech Stack：** 仓库当前 Python/Core、stdlib unittest、既有 MCP/Unix socket/Lark；Fli 通过隔离层引入；Playwright 仅浏览器来源需要时添加。\
+**Spec：** 本文件第 1 至 16 节。\
 **执行方式：** 一位主施工者按任务顺序实施，一条 focused worktree，一次最终评审；无需多代理接力和全仓反复扫描。
 
 重点检查：跨时区日期、完整订单与人数口径、未知强制费用、私有优惠与互斥证据、崩溃/重复点击/通知未知状态。它们分别归 T1、T4/T5、T2/T6/T8 的测试负责，不能以 happy-path 演示替代。

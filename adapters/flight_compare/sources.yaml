@@ -1,0 +1,630 @@
+{
+  "providers": [
+    {
+      "provider_id": "ctrip",
+      "source_group": "ctrip",
+      "kind": "ota",
+      "markets": [
+        "CN"
+      ],
+      "access_mode": "public_browser",
+      "dependency": null,
+      "access_requirements": [],
+      "lifecycle": "blocked",
+      "last_live_probe_at": "2026-09-27T12:58:45.920440+00:00",
+      "last_success_at": null,
+      "known_limitations": [
+        "HTTP432 whaleguard",
+        "search_adapter_not_implemented"
+      ],
+      "supports_search": false,
+      "supports_flexible_dates": false,
+      "supports_round_trip": false,
+      "supports_children": false,
+      "supports_baggage": false,
+      "supports_fare_rules": false,
+      "supports_seller_quote": false,
+      "supports_checkout_observation": false,
+      "supports_account_promotions": false,
+      "supports_booking_deeplink": false,
+      "public_probe": {
+        "observed_at": "2026-09-27T12:58:45.920440+00:00",
+        "http_status": 432,
+        "title": ""
+      },
+      "implementation_status": "not_implemented"
+    },
+    {
+      "provider_id": "fliggy",
+      "source_group": "fliggy",
+      "kind": "ota",
+      "markets": [
+        "CN"
+      ],
+      "access_mode": "public_browser",
+      "dependency": null,
+      "access_requirements": [],
+      "lifecycle": "blocked",
+      "last_live_probe_at": "2026-09-27T12:59:21.052683+00:00",
+      "last_success_at": null,
+      "known_limitations": [
+        "normal search redirected to login",
+        "search_adapter_not_implemented"
+      ],
+      "supports_search": false,
+      "supports_flexible_dates": false,
+      "supports_round_trip": false,
+      "supports_children": false,
+      "supports_baggage": false,
+      "supports_fare_rules": false,
+      "supports_seller_quote": false,
+      "supports_checkout_observation": false,
+      "supports_account_promotions": false,
+      "supports_booking_deeplink": false,
+      "public_probe": {
+        "observed_at": "2026-09-27T12:59:21.052683+00:00",
+        "http_status": 200,
+        "title": "登录"
+      },
+      "implementation_status": "not_implemented"
+    },
+    {
+      "provider_id": "qunar",
+      "source_group": "qunar",
+      "kind": "ota",
+      "markets": [
+        "CN"
+      ],
+      "access_mode": "public_browser",
+      "dependency": null,
+      "access_requirements": [],
+      "lifecycle": "blocked",
+      "last_live_probe_at": "2026-09-27T12:59:06.934241+00:00",
+      "last_success_at": null,
+      "known_limitations": [
+        "ret=false code=-1 bstatus=1999, not no_inventory",
+        "search_adapter_not_implemented"
+      ],
+      "supports_search": false,
+      "supports_flexible_dates": false,
+      "supports_round_trip": false,
+      "supports_children": false,
+      "supports_baggage": false,
+      "supports_fare_rules": false,
+      "supports_seller_quote": false,
+      "supports_checkout_observation": false,
+      "supports_account_promotions": false,
+      "supports_booking_deeplink": false,
+      "public_probe": {
+        "observed_at": "2026-09-27T12:59:06.934241+00:00",
+        "http_status": 200,
+        "title": "去哪儿网机票服务"
+      },
+      "implementation_status": "not_implemented"
+    },
+    {
+      "provider_id": "tongcheng",
+      "source_group": "tongcheng",
+      "kind": "ota",
+      "markets": [
+        "CN"
+      ],
+      "access_mode": "public_browser",
+      "dependency": null,
+      "access_requirements": [],
+      "lifecycle": "live_validated",
+      "last_live_probe_at": "2026-09-27T13:29:01.032037+00:00",
+      "last_success_at": "2026-09-27T13:29:01.032037+00:00",
+      "known_limitations": [
+        "search_only_seller_taxes_baggage_unknown",
+        "single_adult_domestic_one_way_only",
+        "fare_details_require_login"
+      ],
+      "supports_search": true,
+      "supports_flexible_dates": false,
+      "supports_round_trip": false,
+      "supports_children": false,
+      "supports_baggage": false,
+      "supports_fare_rules": false,
+      "supports_seller_quote": false,
+      "supports_checkout_observation": false,
+      "supports_account_promotions": false,
+      "supports_booking_deeplink": false,
+      "public_probe": {
+        "observed_at": "2026-09-27T12:58:55.680611+00:00",
+        "http_status": 200,
+        "title": "深圳 - 北京"
+      },
+      "validated_scope": {
+        "stage": "search",
+        "route": [
+          "SZX",
+          "PEK"
+        ],
+        "date": "2026-10-16",
+        "adults": 1,
+        "market": "CN",
+        "currency": "CNY",
+        "socket_probe_at": "2026-09-27T13:29:01.032037+00:00",
+        "taxes_seller_unknown": true
+      },
+      "implementation_status": "implemented"
+    },
+    {
+      "provider_id": "tuniu",
+      "source_group": "tuniu",
+      "kind": "ota",
+      "markets": [
+        "CN"
+      ],
+      "access_mode": "public_browser",
+      "dependency": null,
+      "access_requirements": [],
+      "lifecycle": "blocked",
+      "last_live_probe_at": "2026-09-27T13:01:32.949857+00:00",
+      "last_success_at": null,
+      "known_limitations": [
+        "dated route search HTTP500",
+        "search_adapter_not_implemented"
+      ],
+      "supports_search": false,
+      "supports_flexible_dates": false,
+      "supports_round_trip": false,
+      "supports_children": false,
+      "supports_baggage": false,
+      "supports_fare_rules": false,
+      "supports_seller_quote": false,
+      "supports_checkout_observation": false,
+      "supports_account_promotions": false,
+      "supports_booking_deeplink": false,
+      "public_probe": {
+        "observed_at": "2026-09-27T13:01:32.949857+00:00",
+        "http_status": 500,
+        "title": ""
+      },
+      "implementation_status": "not_implemented"
+    },
+    {
+      "provider_id": "trip_com",
+      "source_group": "trip_com",
+      "kind": "ota",
+      "markets": [
+        "CN"
+      ],
+      "access_mode": "public_browser",
+      "dependency": null,
+      "access_requirements": [],
+      "lifecycle": "access_check",
+      "last_live_probe_at": "2026-09-27T13:01:37.557802+00:00",
+      "last_success_at": null,
+      "known_limitations": [
+        "entry_access_only; search_adapter_pending"
+      ],
+      "supports_search": false,
+      "supports_flexible_dates": false,
+      "supports_round_trip": false,
+      "supports_children": false,
+      "supports_baggage": false,
+      "supports_fare_rules": false,
+      "supports_seller_quote": false,
+      "supports_checkout_observation": false,
+      "supports_account_promotions": false,
+      "supports_booking_deeplink": false,
+      "public_probe": {
+        "observed_at": "2026-09-27T13:01:37.557802+00:00",
+        "http_status": 200,
+        "title": "Flights from Shenzhen (SZX) to Beijing Capital International Airport (PEK) - 2026 Cheap Flights | Trip.com"
+      },
+      "implementation_status": "not_implemented"
+    },
+    {
+      "provider_id": "expedia",
+      "source_group": "expedia",
+      "kind": "ota",
+      "markets": [
+        "CN"
+      ],
+      "access_mode": "public_browser",
+      "dependency": null,
+      "access_requirements": [],
+      "lifecycle": "blocked",
+      "last_live_probe_at": "2026-09-27T13:01:47.767620+00:00",
+      "last_success_at": null,
+      "known_limitations": [
+        "HTTP429 Bot or Not challenge",
+        "search_adapter_not_implemented"
+      ],
+      "supports_search": false,
+      "supports_flexible_dates": false,
+      "supports_round_trip": false,
+      "supports_children": false,
+      "supports_baggage": false,
+      "supports_fare_rules": false,
+      "supports_seller_quote": false,
+      "supports_checkout_observation": false,
+      "supports_account_promotions": false,
+      "supports_booking_deeplink": false,
+      "public_probe": {
+        "observed_at": "2026-09-27T13:01:47.767620+00:00",
+        "http_status": 429,
+        "title": "Bot or Not?"
+      },
+      "implementation_status": "not_implemented"
+    },
+    {
+      "provider_id": "booking",
+      "source_group": "booking",
+      "kind": "ota",
+      "markets": [
+        "CN"
+      ],
+      "access_mode": "public_browser",
+      "dependency": null,
+      "access_requirements": [],
+      "lifecycle": "access_check",
+      "last_live_probe_at": "2026-09-27T13:03:54.125703+00:00",
+      "last_success_at": null,
+      "known_limitations": [
+        "entry_access_only; search_adapter_pending"
+      ],
+      "supports_search": false,
+      "supports_flexible_dates": false,
+      "supports_round_trip": false,
+      "supports_children": false,
+      "supports_baggage": false,
+      "supports_fare_rules": false,
+      "supports_seller_quote": false,
+      "supports_checkout_observation": false,
+      "supports_account_promotions": false,
+      "supports_booking_deeplink": false,
+      "public_probe": {
+        "observed_at": "2026-09-27T13:03:54.125703+00:00",
+        "http_status": 202
+      },
+      "implementation_status": "not_implemented"
+    },
+    {
+      "provider_id": "agoda",
+      "source_group": "agoda",
+      "kind": "ota",
+      "markets": [
+        "CN"
+      ],
+      "access_mode": "public_browser",
+      "dependency": null,
+      "access_requirements": [],
+      "lifecycle": "access_check",
+      "last_live_probe_at": "2026-09-27T13:02:02.054882+00:00",
+      "last_success_at": null,
+      "known_limitations": [
+        "entry_access_only; search_adapter_pending"
+      ],
+      "supports_search": false,
+      "supports_flexible_dates": false,
+      "supports_round_trip": false,
+      "supports_children": false,
+      "supports_baggage": false,
+      "supports_fare_rules": false,
+      "supports_seller_quote": false,
+      "supports_checkout_observation": false,
+      "supports_account_promotions": false,
+      "supports_booking_deeplink": false,
+      "public_probe": {
+        "observed_at": "2026-09-27T13:02:02.054882+00:00",
+        "http_status": 200,
+        "title": "上 Agoda 预订特价机票 >> 航司机票轻松比价"
+      },
+      "implementation_status": "not_implemented"
+    },
+    {
+      "provider_id": "traveloka",
+      "source_group": "traveloka",
+      "kind": "ota",
+      "markets": [
+        "CN"
+      ],
+      "access_mode": "public_browser",
+      "dependency": null,
+      "access_requirements": [],
+      "lifecycle": "blocked",
+      "last_live_probe_at": "2026-09-27T13:02:09.362792+00:00",
+      "last_success_at": null,
+      "known_limitations": [
+        "HTTP403",
+        "search_adapter_not_implemented"
+      ],
+      "supports_search": false,
+      "supports_flexible_dates": false,
+      "supports_round_trip": false,
+      "supports_children": false,
+      "supports_baggage": false,
+      "supports_fare_rules": false,
+      "supports_seller_quote": false,
+      "supports_checkout_observation": false,
+      "supports_account_promotions": false,
+      "supports_booking_deeplink": false,
+      "public_probe": {
+        "observed_at": "2026-09-27T13:02:09.362792+00:00",
+        "http_status": 403,
+        "title": "traveloka.com"
+      },
+      "implementation_status": "not_implemented"
+    },
+    {
+      "provider_id": "kiwi",
+      "source_group": "kiwi",
+      "kind": "ota",
+      "markets": [
+        "CN"
+      ],
+      "access_mode": "public_browser",
+      "dependency": null,
+      "access_requirements": [],
+      "lifecycle": "blocked",
+      "last_live_probe_at": "2026-09-27T13:02:15.022920+00:00",
+      "last_success_at": null,
+      "known_limitations": [
+        "navigation Error",
+        "search_adapter_not_implemented"
+      ],
+      "supports_search": false,
+      "supports_flexible_dates": false,
+      "supports_round_trip": false,
+      "supports_children": false,
+      "supports_baggage": false,
+      "supports_fare_rules": false,
+      "supports_seller_quote": false,
+      "supports_checkout_observation": false,
+      "supports_account_promotions": false,
+      "supports_booking_deeplink": false,
+      "public_probe": {
+        "observed_at": "2026-09-27T13:02:15.022920+00:00",
+        "error_type": "Error"
+      },
+      "implementation_status": "not_implemented"
+    },
+    {
+      "provider_id": "edreams",
+      "source_group": "edreams",
+      "kind": "ota",
+      "markets": [
+        "CN"
+      ],
+      "access_mode": "public_browser",
+      "dependency": null,
+      "access_requirements": [],
+      "lifecycle": "access_check",
+      "last_live_probe_at": "2026-09-27T13:02:16.696191+00:00",
+      "last_success_at": null,
+      "known_limitations": [
+        "entry_access_only; search_adapter_pending"
+      ],
+      "supports_search": false,
+      "supports_flexible_dates": false,
+      "supports_round_trip": false,
+      "supports_children": false,
+      "supports_baggage": false,
+      "supports_fare_rules": false,
+      "supports_seller_quote": false,
+      "supports_checkout_observation": false,
+      "supports_account_promotions": false,
+      "supports_booking_deeplink": false,
+      "public_probe": {
+        "observed_at": "2026-09-27T13:02:16.696191+00:00",
+        "http_status": 200,
+        "title": "Book Flights, Hotels, Vacation Packages & Car Rentals | eDreams"
+      },
+      "implementation_status": "not_implemented"
+    },
+    {
+      "provider_id": "opodo",
+      "source_group": "opodo",
+      "kind": "ota",
+      "markets": [
+        "CN"
+      ],
+      "access_mode": "public_browser",
+      "dependency": null,
+      "access_requirements": [],
+      "lifecycle": "access_check",
+      "last_live_probe_at": "2026-09-27T13:02:28.996038+00:00",
+      "last_success_at": null,
+      "known_limitations": [
+        "entry_access_only; search_adapter_pending"
+      ],
+      "supports_search": false,
+      "supports_flexible_dates": false,
+      "supports_round_trip": false,
+      "supports_children": false,
+      "supports_baggage": false,
+      "supports_fare_rules": false,
+      "supports_seller_quote": false,
+      "supports_checkout_observation": false,
+      "supports_account_promotions": false,
+      "supports_booking_deeplink": false,
+      "public_probe": {
+        "observed_at": "2026-09-27T13:02:28.996038+00:00",
+        "http_status": 200,
+        "title": "Book cheap flights, hotels and package holidays on Opodo"
+      },
+      "implementation_status": "not_implemented"
+    },
+    {
+      "provider_id": "google_flights",
+      "source_group": "google_flights",
+      "kind": "aggregator",
+      "markets": [
+        "CN",
+        "US"
+      ],
+      "access_mode": "public_http",
+      "dependency": "flights @ git+https://github.com/punitarani/fli.git@881aee5ff4321e81ea2157cb44be94ce6a21dc1b",
+      "access_requirements": [],
+      "lifecycle": "live_validated",
+      "last_live_probe_at": "2026-09-27T13:28:54.550493+00:00",
+      "last_success_at": "2026-09-27T13:28:54.550493+00:00",
+      "known_limitations": [
+        "search_only_seller_taxes_baggage_unknown",
+        "inconsistent_bundle_total_conditional",
+        "children_may_be_omitted",
+        "booking_options_unavailable"
+      ],
+      "supports_search": true,
+      "supports_flexible_dates": false,
+      "supports_round_trip": true,
+      "supports_children": false,
+      "supports_baggage": false,
+      "supports_fare_rules": false,
+      "supports_seller_quote": false,
+      "supports_checkout_observation": false,
+      "supports_account_promotions": false,
+      "supports_booking_deeplink": false,
+      "public_probe": {
+        "observed_at": "2026-09-27T12:58:42.082696+00:00",
+        "status": "search_returned"
+      },
+      "validated_scope": {
+        "stage": "search",
+        "route": [
+          "SZX",
+          "PEK"
+        ],
+        "date": "2026-10-16",
+        "adults": 1,
+        "market": "CN",
+        "currency": "CNY",
+        "socket_probe_at": "2026-09-27T13:28:54.550493+00:00",
+        "taxes_seller_unknown": true,
+        "additional_adapter_queries": [
+          "HKG-ICN roundtrip 2026-10-16/23 2 adults",
+          "JFK-LHR 2026-10-16 1 adult"
+        ]
+      },
+      "implementation_status": "implemented"
+    },
+    {
+      "provider_id": "skyscanner",
+      "source_group": "skyscanner",
+      "kind": "aggregator",
+      "markets": [
+        "CN"
+      ],
+      "access_mode": "public_browser",
+      "dependency": null,
+      "access_requirements": [],
+      "lifecycle": "blocked",
+      "last_live_probe_at": "2026-09-27T13:02:41.591887+00:00",
+      "last_success_at": null,
+      "known_limitations": [
+        "Are you a person or a robot challenge",
+        "search_adapter_not_implemented"
+      ],
+      "supports_search": false,
+      "supports_flexible_dates": false,
+      "supports_round_trip": false,
+      "supports_children": false,
+      "supports_baggage": false,
+      "supports_fare_rules": false,
+      "supports_seller_quote": false,
+      "supports_checkout_observation": false,
+      "supports_account_promotions": false,
+      "supports_booking_deeplink": false,
+      "public_probe": {
+        "observed_at": "2026-09-27T13:02:41.591887+00:00",
+        "http_status": 200,
+        "title": "Skyscanner"
+      },
+      "implementation_status": "not_implemented"
+    },
+    {
+      "provider_id": "kayak",
+      "source_group": "kayak",
+      "kind": "aggregator",
+      "markets": [
+        "CN"
+      ],
+      "access_mode": "public_browser",
+      "dependency": null,
+      "access_requirements": [],
+      "lifecycle": "access_check",
+      "last_live_probe_at": "2026-09-27T13:02:48.571944+00:00",
+      "last_success_at": null,
+      "known_limitations": [
+        "entry_access_only; search_adapter_pending"
+      ],
+      "supports_search": false,
+      "supports_flexible_dates": false,
+      "supports_round_trip": false,
+      "supports_children": false,
+      "supports_baggage": false,
+      "supports_fare_rules": false,
+      "supports_seller_quote": false,
+      "supports_checkout_observation": false,
+      "supports_account_promotions": false,
+      "supports_booking_deeplink": false,
+      "public_probe": {
+        "observed_at": "2026-09-27T13:02:48.571944+00:00",
+        "http_status": 200,
+        "title": "Cheap Flights, Airline Tickets & Airfare Deals | KAYAK"
+      },
+      "implementation_status": "not_implemented"
+    },
+    {
+      "provider_id": "airline_direct",
+      "source_group": "airline_direct",
+      "kind": "airline",
+      "markets": [
+        "CN"
+      ],
+      "access_mode": "public_browser",
+      "dependency": null,
+      "access_requirements": [
+        "per_airline_host_template_parser_registration"
+      ],
+      "lifecycle": "planned",
+      "last_live_probe_at": null,
+      "last_success_at": null,
+      "known_limitations": [],
+      "supports_search": false,
+      "supports_flexible_dates": false,
+      "supports_round_trip": false,
+      "supports_children": false,
+      "supports_baggage": false,
+      "supports_fare_rules": false,
+      "supports_seller_quote": false,
+      "supports_checkout_observation": false,
+      "supports_account_promotions": false,
+      "supports_booking_deeplink": false,
+      "implementation_status": "not_implemented"
+    },
+    {
+      "provider_id": "duffel",
+      "source_group": "duffel",
+      "kind": "supplier",
+      "markets": [
+        "CN"
+      ],
+      "access_mode": "commercial_api",
+      "dependency": null,
+      "access_requirements": [
+        "production_credentials",
+        "fee_authorization"
+      ],
+      "lifecycle": "planned",
+      "last_live_probe_at": null,
+      "last_success_at": null,
+      "known_limitations": [],
+      "supports_search": false,
+      "supports_flexible_dates": false,
+      "supports_round_trip": false,
+      "supports_children": false,
+      "supports_baggage": false,
+      "supports_fare_rules": false,
+      "supports_seller_quote": false,
+      "supports_checkout_observation": false,
+      "supports_account_promotions": false,
+      "supports_booking_deeplink": false,
+      "implementation_status": "not_implemented"
+    }
+  ]
+}
