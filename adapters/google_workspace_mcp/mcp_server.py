@@ -87,8 +87,15 @@ BULK_SPEC = {
                    % (BULK_LIMIT, TRASH_LIMIT),
     "inputSchema": _schema(["query"], query=S, add_labels=LABELS, remove_labels=LABELS, apply=B),
 }
+# Tools that only read. Hermes runs this server with ``trust: untrusted``: every tool
+# without readOnlyHint=true (send, reply, labels, calendar writes, bulk modify) waits for
+# the user's approval card in Lark; these run without asking.
+READ_ONLY = {"gmail_search", "gmail_get", "gmail_attachment", "gmail_labels", "calendar_list", "drive_search",
+             "drive_get", "docs_get", "sheets_get", "contacts_list"}
 TOOL_SPECS = [{"name": n, "description": d, "inputSchema": s} for n, (_, d, s, _) in SKILL_TOOLS.items()]
 TOOL_SPECS.append(BULK_SPEC)
+for _spec in TOOL_SPECS:
+    _spec["annotations"] = {"readOnlyHint": _spec["name"] in READ_ONLY}
 
 
 class ToolError(Exception):
