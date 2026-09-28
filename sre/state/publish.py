@@ -167,6 +167,10 @@ def build(t, force_live=False):
     s = salt()
     guard = collect.load_guard()
     files = {'state/' + k: v for k, v in collect.collect_state(s).items()}
+    # Hermes config.yaml inlines platform ids from the profile .env under plain keys
+    # (FEISHU_APP_ID, *_CHAT_ID, allowed users); key-based masking misses them.
+    for name in [n for n in files if n.startswith('state/apps/hermes/') and n.endswith('/config.yaml')]:
+        files[name] = guard.scrub(files[name])
     files.update(collect.collect_chats(collect.hermes_homes(), guard))
     last = load_json(HOME / 'last.json', {})
     nodes = last.get('nodes')

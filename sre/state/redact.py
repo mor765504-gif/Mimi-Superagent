@@ -102,6 +102,7 @@ _BENIGN = [
     re.compile(r'^\[?[0-9a-fA-F]{0,4}(:[0-9a-fA-F]{0,4}){2,7}\]?(/\d+)?$'),  # IPv6 address
     re.compile(r'^[A-Z][A-Z0-9_]*$'),                              # a variable name, not a value
     re.compile(r'^(2022-blake3-)?(aes|chacha20)[\w-]*$'),          # cipher name
+    re.compile(r'^salamander$'),                                   # Hysteria2 obfs type
 ]
 
 
