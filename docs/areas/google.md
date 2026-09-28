@@ -44,3 +44,4 @@
 ## 验证
 
 `PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=core:. python3 -m unittest adapters.tests.test_gcal_projection adapters.tests.test_google_sources`，测试跑在假 Google 上，不连真实服务。本次整理只改文档，未跑测试。
+- **写操作要润点卡（2026-09-28，PR #97）**：两个 Google MCP 在 VPS `config.yaml` 里都是 `trust: untrusted`；只读工具带 `readOnlyHint=true` 直接跑，gmail_send/reply/modify/bulk_modify、calendar_create/delete 先弹飞书审批卡，点 Once 才执行（别点 Always）。飞书后台「Jeon的秘书小姐」已用长连接订阅 `card.action.trigger` 并发布，长连接模式不需要 Card Request URL。配置备份 `config.yaml.bak-trust-*`。
