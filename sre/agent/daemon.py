@@ -2,13 +2,16 @@
 """sre-agent: the only way 「维修利亚的秘秘」 touches the VPS.
 
 Runs as root and listens on a unix socket that only the hermes group can open.
-It never executes free-form commands: every operation is a fixed function over
-a whitelisted unit or path. Reads (L0) answer directly. Writes (L1) go through
-request_action -> a six-digit code sent to the user's Lark DM (never returned
-to the caller) -> confirm_action with that code, once, within ten minutes.
-Every response is scrubbed: a line holding any secret value from the server is
-withheld. Also pushes a Lark message when the state mirror's health changes.
+Reads (L0) answer directly and cover the whole machine: any unit, any file or
+directory, and a fixed set of read-only commands (argv, no shell). Anything that
+changes the machine (L1) -- restarting any unit, writing any file, running any
+shell command as root -- goes through request_action -> a six-digit code sent to
+the user's Lark DM together with the exact command or diff (never returned to
+the caller) -> confirm_action with that code, once, within ten minutes.
+Every response is scrubbed: each secret value from the server becomes <secret>.
+Also pushes a Lark message when the state mirror's health changes.
 """
+import difflib
 import json
 import os
 import re
@@ -32,14 +35,52 @@ STATE_REPO = Path('/var/lib/sre-state/repo')
 PROFILE = Path('/home/hermes/.hermes/profiles/maint')
 APPROVAL_SECONDS = 600
 MAX_TRIES = 3
-UNIT = re.compile(r'^(assisthub-[\w@.-]+|hermes-gateway-[\w-]+|runcaihub-[\w-]+|sing-box|caddy|sre-state|docker|tg-wecom)'
-                  r'\.(service|timer)$')
+UNIT = re.compile(r'^[\w@:.-]+\.(service|timer|socket|path|mount|target|scope|slice)$')
 WRITE_ACTIONS = {
     'restart_service': '重启服务 {unit}',
     'republish_subscriptions': '按现有凭据重新生成并发布全部订阅文件',
     'run_healthcheck': '立即跑一次 VPN 健康检查',
     'sync_state_now': '立即同步一次 VPS 状态到 GitHub',
+    'run_command': '以 root 执行命令（超时 {timeout}s）：\n{command}',
+    'write_file': '写文件 {path}（原文件先备份）\n{diff}',
 }
+BACKUPS = DATA / 'backups'
+READ_BYTES = 400000
+# Read-only commands for `inspect`: argv only, never a shell. Each entry is
+# (allowed first subcommand or None for any, forbidden argument prefixes).
+_NO_FOLLOW = ('-f', '--follow', '-F')
+INSPECT = {
+    'ls': (None, ()), 'stat': (None, ()), 'file': (None, ()), 'wc': (None, ()), 'head': (None, ()),
+    'tail': (None, _NO_FOLLOW), 'cat': (None, ()), 'grep': (None, ()), 'du': (None, ()), 'df': (None, ()),
+    'free': (None, ()), 'uptime': (None, ()), 'ps': (None, ()), 'pgrep': (None, ()), 'ss': (None, ()),
+    'lsof': (None, ()), 'dig': (None, ()), 'nslookup': (None, ()), 'id': (None, ()), 'whoami': (None, ()),
+    'md5sum': (None, ()), 'sha256sum': (None, ()), 'diff': (None, ()), 'readlink': (None, ()),
+    'realpath': (None, ()), 'getent': (None, ()), 'last': (None, ()), 'w': (None, ()),
+    'date': (None, ('-s', '--set')),
+    'find': (None, ('-delete', '-exec', '-execdir', '-ok', '-okdir', '-fprint', '-fls')),
+    'journalctl': (None, _NO_FOLLOW + ('--vacuum', '--rotate', '--flush', '--sync', '--relinquish',
+                                       '--setup-keys', '--update-catalog')),
+    'systemctl': ({'status', 'show', 'cat', 'list-units', 'list-timers', 'list-unit-files', 'list-sockets',
+                   'list-dependencies', 'is-active', 'is-enabled', 'is-failed'}, ()),
+    'timedatectl': ({'status', 'show', 'show-timesync', 'timesync-status', 'list-timezones'}, ()),
+    'resolvectl': ({'status', 'query', 'dns', 'domain', 'statistics'}, ()),
+    'hostname': (None, ('',)),  # flags only (-f, -I ...): a bare word would set it
+    'ip': (None, ('add', 'del', 'delete', 'set', 'flush', 'change', 'replace', 'append', 'prepend', 'exec',
+                  '-batch', '-b', 'save', 'restore')),
+    'nft': ({'list', '-a', '-n', '-s'}, ('add', 'delete', 'flush', 'insert', 'replace', 'create', 'reset',
+                                         'destroy', '-f', '--file', '-i')),
+    'ufw': ({'status', 'show'}, ()),
+    'iptables': (None, ('-A', '-D', '-I', '-R', '-F', '-X', '-N', '-P', '-Z', '-E', '--append', '--delete',
+                        '--insert', '--replace', '--flush', '--new', '--policy', '--zero', '--rename')),
+    'docker': ({'ps', 'inspect', 'logs', 'images', 'version', 'info', 'top', 'port', 'diff', 'stats'},
+               ('-f', '--follow')),
+    'git': ({'log', 'show', 'diff', 'status', 'rev-parse', 'ls-files', 'describe', 'blame', '-C'},
+            ('-c', '--output', '--ext-diff', '--exec')),
+    'sing-box': ({'version', 'check', '-c', '-C', '-D'}, ('-w', 'run', 'format', 'generate', 'merge')),
+    'caddy': ({'version', 'validate', 'list-modules', 'adapt'}, ()),
+    'crontab': ({'-l', '-u'}, ('-e', '-r', '-i')),
+}
+INSPECT['ip6tables'] = INSPECT['iptables']
 
 
 def default_runner(cmd, timeout=60):
@@ -59,17 +100,20 @@ class Ops:
 
     # ---- helpers
     def scrub(self, text):
-        g = self.guard()
-        out = []
-        for line in str(text).splitlines():
-            out.append('[此行含密钥，已隐去 / withheld]' if g.find(line) else line)
-        return '\n'.join(out)
+        return self.guard().scrub(str(text))
 
     def unit(self, args):
         unit = str(args.get('unit', ''))
         if not UNIT.match(unit):
-            raise ValueError('unit not in the allowed list (assisthub-*, hermes-gateway-*, runcaihub-*, sing-box, caddy, sre-state, docker, tg-wecom)')
+            raise ValueError('not a systemd unit name (e.g. caddy.service, sre-state.timer)')
         return unit
+
+    @staticmethod
+    def path(args):
+        path = str(args.get('path', ''))
+        if not path.startswith('/') or '\x00' in path:
+            raise ValueError('path must be absolute')
+        return path
 
     def read_repo(self, name, limit=20000):
         try:
@@ -124,6 +168,51 @@ class Ops:
         _, out = self.run(['/usr/local/bin/runcaihub-netlog', 'report', str(hours)])
         return out or '(no network log samples in that window)'
 
+    def op_read_file(self, args):
+        path = self.path(args)
+        if os.path.isdir(path):
+            raise ValueError('%s is a directory; use list_dir' % path)
+        start = max(1, int(args.get('start_line', 1)))
+        count = max(1, min(int(args.get('lines', 400)), 3000))
+        try:
+            with open(path, 'rb') as f:
+                data = f.read(READ_BYTES + 1)
+        except OSError as exc:
+            raise ValueError('cannot read %s: %s' % (path, exc.strerror or type(exc).__name__))
+        if b'\x00' in data[:8192]:
+            return '(%s is binary, %d+ bytes; use inspect with file/stat/md5sum)' % (path, len(data))
+        rows = data[:READ_BYTES].decode('utf-8', 'replace').splitlines()
+        body = '\n'.join('%6d  %s' % (i, rows[i - 1]) for i in range(start, min(len(rows), start + count - 1) + 1))
+        more = [] if start + count - 1 >= len(rows) else ['(showing %d-%d of %d lines)' % (start, start + count - 1, len(rows))]
+        if len(data) > READ_BYTES:
+            more.append('(file larger than %d bytes; only the start was read)' % READ_BYTES)
+        return '\n'.join([body] + more) or '(empty file)'
+
+    def op_list_dir(self, args):
+        _, out = self.run(['ls', '-la', '--time-style=+%Y-%m-%d %H:%M', self.path(args)])
+        return out
+
+    def op_inspect(self, args):
+        argv = args.get('argv')
+        if not isinstance(argv, list) or not argv or not all(isinstance(a, str) for a in argv):
+            raise ValueError('argv must be a non-empty list of strings, e.g. ["ss", "-lntup"]')
+        rule = INSPECT.get(argv[0])
+        if rule is None:
+            raise ValueError('%s is not a read-only command here; allowed: %s. Anything else goes through '
+                             'request_action run_command.' % (argv[0], ', '.join(sorted(INSPECT))))
+        subs, forbidden = rule
+        rest = argv[1:]
+        if subs is not None and (not rest or rest[0] not in subs):
+            raise ValueError('%s: first argument must be one of %s' % (argv[0], ', '.join(sorted(subs))))
+        for a in rest:
+            if argv[0] == 'hostname' and not a.startswith('-'):
+                raise ValueError('hostname: flags only')
+            if any(f and (a == f or a.startswith(f + '=') or (f.startswith('--') and a.startswith(f)))
+                   for f in forbidden):
+                raise ValueError('%s %s would change something; use request_action run_command' % (argv[0], a))
+        rc, out = self.run(argv, timeout=60)
+        return ('exit %d\n' % rc) + out if rc else out
+
     def op_pending(self, args):
         now = self.clock()
         return [{'pending_id': k, 'action': v['summary'], 'expires_in_s': int(v['expires'] - now)}
@@ -134,8 +223,28 @@ class Ops:
         action = args.get('action')
         if action not in WRITE_ACTIONS:
             raise ValueError('action must be one of %s' % ', '.join(sorted(WRITE_ACTIONS)))
-        params = {'unit': self.unit(args)} if action == 'restart_service' else {}
-        summary = WRITE_ACTIONS[action].format(**params)
+        shown = {}
+        if action == 'restart_service':
+            params = {'unit': self.unit(args)}
+        elif action == 'run_command':
+            command = str(args.get('command', '')).strip()
+            if not command:
+                raise ValueError('run_command needs command')
+            params = {'command': command, 'timeout': max(5, min(int(args.get('timeout', 120)), 900))}
+        elif action == 'write_file':
+            path, content = self.path(args), args.get('content')
+            if not isinstance(content, str):
+                raise ValueError('write_file needs content (the whole new file)')
+            try:
+                old = Path(path).read_text()
+            except OSError:
+                old = ''
+            diff = ''.join(difflib.unified_diff(old.splitlines(True), content.splitlines(True), path, path, n=1))
+            params = {'path': path, 'content': content}
+            shown = {'diff': (diff[:3000] + ('\n…(diff truncated)' if len(diff) > 3000 else '')) or '(no change)'}
+        else:
+            params = {}
+        summary = WRITE_ACTIONS[action].format(**dict(params, **shown))
         code = '%06d' % secrets.randbelow(1000000)
         pid = secrets.token_hex(3)
         text = ('【维修利亚的秘秘 · 待批准】%s\n审批码 %s （10 分钟内有效，只能用一次）\n'
@@ -181,6 +290,25 @@ class Ops:
         if action == 'sync_state_now':
             rc, out = self.run(['systemctl', 'start', 'sre-state.service'], timeout=240)
             return {'action': action, 'exit': rc, 'output': out[-2000:]}
+        if action == 'run_command':
+            rc, out = self.run(['bash', '-lc', params['command']], timeout=params['timeout'])
+            return {'action': action, 'exit': rc, 'output': out}
+        if action == 'write_file':
+            path = Path(params['path'])
+            backup, st = None, None
+            if path.exists():
+                st = path.stat()
+                BACKUPS.mkdir(mode=0o700, parents=True, exist_ok=True)
+                backup = BACKUPS / ('%s%s' % (time.strftime('%Y%m%d-%H%M%S'), str(path).replace('/', '_')))
+                backup.write_bytes(path.read_bytes())
+            path.parent.mkdir(parents=True, exist_ok=True)
+            tmp = path.with_name('.%s.sre-tmp' % path.name)
+            tmp.write_text(params['content'])
+            if st:  # keep the original owner and mode
+                os.chmod(tmp, st.st_mode & 0o7777)
+                os.chown(tmp, st.st_uid, st.st_gid)
+            os.replace(tmp, path)
+            return {'action': action, 'exit': 0, 'path': str(path), 'backup': str(backup) if backup else None}
         raise ValueError('unknown action')
 
     def receipt(self, pending, result):
@@ -194,7 +322,7 @@ class Ops:
 
     # ---- dispatch
     READ = {'overview', 'service_status', 'logs', 'vpn_check', 'drift', 'changes', 'subscription_check', 'pending',
-            'netlog'}
+            'netlog', 'read_file', 'list_dir', 'inspect'}
 
     def handle(self, req):
         op, args = req.get('op'), req.get('args') or {}
@@ -202,7 +330,7 @@ class Ops:
             return {'ok': False, 'error': 'unknown or not directly callable operation: %s' % op}
         try:
             result = getattr(self, 'op_' + op)(args)
-        except (ValueError, TypeError, KeyError) as exc:
+        except (ValueError, TypeError, KeyError, OSError) as exc:
             return {'ok': False, 'error': self.scrub(str(exc))}
         if op == 'request_action':
             return {'ok': True, 'result': result}  # carries no code by construction

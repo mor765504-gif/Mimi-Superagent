@@ -110,6 +110,12 @@ class GuardTests(unittest.TestCase):
         self.assertIn('<secret>', out)
         self.assertTrue(out.startswith('pw ') and out.endswith(' ok'))
 
+    def test_protocol_words_in_credential_files_are_not_secrets(self):
+        guard = redact.SecretGuard()
+        guard.add_json({'obfs': {'type': 'salamander', 'password': 'obfs-pass-0123456789'}}, secret=True)
+        self.assertEqual(guard.find('"type": "salamander"'), [])
+        self.assertTrue(guard.find('obfs-pass-0123456789'))
+
 
 if __name__ == '__main__':
     unittest.main()

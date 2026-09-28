@@ -47,13 +47,13 @@ def make():
 
 
 class AgentOpsTests(unittest.TestCase):
-    def test_logs_are_limited_to_allowed_units_and_secret_lines_withheld(self):
+    def test_logs_cover_any_unit_and_secrets_are_masked_inline(self):
         ops, runner, _, _ = make()
-        out = ops.handle({'op': 'logs', 'args': {'unit': 'sing-box.service', 'minutes': 30}})
+        out = ops.handle({'op': 'logs', 'args': {'unit': 'ssh.service', 'minutes': 30}})
         self.assertTrue(out['ok'])
         self.assertNotIn('TOKENVALUE-123456789', json.dumps(out))
-        self.assertIn('withheld', out['result'])
-        for unit in ('ssh.service', 'networking.service', 'sing-box.service; rm -rf /', '../x'):
+        self.assertIn('leak <secret> here', out['result'])
+        for unit in ('sing-box.service; rm -rf /', '../x', 'caddy'):
             refused = ops.handle({'op': 'logs', 'args': {'unit': unit}})
             self.assertFalse(refused['ok'], unit)
 
@@ -107,12 +107,64 @@ class AgentOpsTests(unittest.TestCase):
 
     def test_request_refuses_unlisted_actions_and_units_and_needs_a_channel(self):
         ops, _, notifier, _ = make()
-        for args in ({'action': 'restart_service', 'unit': 'ssh.service'},
-                     {'action': 'reboot'}, {'action': 'restart_service'}):
+        for args in ({'action': 'restart_service', 'unit': 'ssh; reboot'}, {'action': 'reboot'},
+                     {'action': 'restart_service'}, {'action': 'run_command', 'command': ' '},
+                     {'action': 'write_file', 'path': 'rel/x', 'content': 'a'}):
             self.assertFalse(ops.handle({'op': 'request_action', 'args': args})['ok'], args)
         self.assertEqual(notifier.sent, [])
         notifier.send = lambda text: False
         self.assertFalse(ops.handle({'op': 'request_action', 'args': {'action': 'run_healthcheck'}})['ok'])
+
+    def _approve(self, ops, notifier, args):
+        req = ops.handle({'op': 'request_action', 'args': args})
+        self.assertTrue(req['ok'], req)
+        code = [w for w in notifier.sent[-1].split() if w.isdigit() and len(w) == 6][-1]
+        return ops.handle({'op': 'confirm_action', 'args': {'pending_id': req['result']['pending_id'], 'code': code}})
+
+    def test_read_file_reads_anything_and_masks_secrets(self):
+        import tempfile
+        ops, _, _, _ = make()
+        with tempfile.NamedTemporaryFile('w', suffix='.conf', delete=False) as f:
+            f.write('a=1\nkey=TOKENVALUE-123456789\nc=3\n')
+        out = ops.handle({'op': 'read_file', 'args': {'path': f.name, 'start_line': 2, 'lines': 1}})
+        self.assertTrue(out['ok'])
+        self.assertIn('key=<secret>', out['result'])
+        self.assertNotIn('a=1', out['result'])
+        self.assertFalse(ops.handle({'op': 'read_file', 'args': {'path': 'relative'}})['ok'])
+        self.assertFalse(ops.handle({'op': 'read_file', 'args': {'path': '/nonexistent/x'}})['ok'])
+
+    def test_inspect_runs_read_only_argv_and_refuses_changes(self):
+        ops, runner, _, _ = make()
+        for argv in (['ss', '-lntup'], ['systemctl', 'cat', 'ssh.service'], ['ip', 'route'],
+                     ['git', '-C', '/srv/x', 'log'], ['find', '/etc', '-name', '*.conf'], ['hostname', '-f']):
+            self.assertTrue(ops.handle({'op': 'inspect', 'args': {'argv': argv}})['ok'], argv)
+        for argv in (['rm', '-rf', '/'], ['bash', '-c', 'id'], ['systemctl', 'restart', 'caddy.service'],
+                     ['ip', 'route', 'del', 'default'], ['find', '/', '-delete'], ['iptables', '-F'],
+                     ['journalctl', '--vacuum-size=1M'], ['tail', '-f', '/var/log/syslog'], ['hostname', 'evil'],
+                     ['nft', 'flush', 'ruleset'], ['git', '-c', 'core.pager=sh', 'log'], ['crontab', '-r'], 'ls', []):
+            self.assertFalse(ops.handle({'op': 'inspect', 'args': {'argv': argv}})['ok'], argv)
+        self.assertEqual(len(runner.calls), 6)
+
+    def test_run_command_shows_the_command_with_the_code_and_runs_as_bash(self):
+        ops, runner, notifier, _ = make()
+        out = self._approve(ops, notifier, {'action': 'run_command', 'command': 'systemctl daemon-reload', 'timeout': 5000})
+        self.assertTrue(out['ok'])
+        self.assertIn('systemctl daemon-reload', notifier.sent[-1])
+        self.assertEqual(runner.calls, [['bash', '-lc', 'systemctl daemon-reload']])
+
+    def test_write_file_sends_a_diff_and_keeps_a_backup(self):
+        import tempfile
+        ops, _, notifier, _ = make()
+        d = Path(tempfile.mkdtemp())
+        target = d / 'unit.conf'
+        target.write_text('A=1\n')
+        daemon.BACKUPS = d / 'backups'
+        out = self._approve(ops, notifier, {'action': 'write_file', 'path': str(target), 'content': 'A=2\n'})
+        self.assertTrue(out['ok'], out)
+        self.assertIn('-A=1', notifier.sent[-1])
+        self.assertIn('+A=2', notifier.sent[-1])
+        self.assertEqual(target.read_text(), 'A=2\n')
+        self.assertEqual([p.read_text() for p in (d / 'backups').iterdir()], ['A=1\n'])
 
 
 class McpTests(unittest.TestCase):

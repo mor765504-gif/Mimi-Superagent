@@ -24,8 +24,8 @@ TOOLS = [
     ('ops_overview', 'overview', 'Current VPS status: health summary, node self-test, services, Core health, '
      'VPN connection and rejection counts, certificates (from the state mirror, refreshed every 1-5 min). '
      'Call this first for any operations question.', _schema()),
-    ('ops_service_status', 'service_status', 'systemctl status of one allowed unit.', _schema({'unit': UNIT}, ['unit'])),
-    ('ops_logs', 'logs', 'Recent journal lines of one allowed unit; lines containing a secret are withheld.',
+    ('ops_service_status', 'service_status', 'systemctl status of any unit.', _schema({'unit': UNIT}, ['unit'])),
+    ('ops_logs', 'logs', 'Recent journal lines of any unit; secret values appear as <secret>.',
      _schema({'unit': UNIT, 'minutes': {'type': 'integer', 'description': '1-720, default 30'},
               'grep': {'type': 'string', 'description': 'case-insensitive substring filter'},
               'lines': {'type': 'integer', 'description': '10-300, default 80'}}, ['unit'])),
@@ -41,13 +41,30 @@ TOOLS = [
      'and to compare with earlier hours or days.',
      _schema({'hours': {'type': 'integer', 'description': '1-168, default 24'}})),
     ('ops_subscription_check', 'subscription_check', 'Validate every published subscription file.', _schema()),
+    ('ops_read_file', 'read_file', 'Read any file on the VPS as root (configs, units, drop-ins, scripts, '
+     'backups, logs). Numbered lines; secret values appear as <secret>.',
+     _schema({'path': {'type': 'string', 'description': 'absolute path'},
+              'start_line': {'type': 'integer', 'description': 'default 1'},
+              'lines': {'type': 'integer', 'description': '1-3000, default 400'}}, ['path'])),
+    ('ops_list_dir', 'list_dir', 'ls -la of any directory on the VPS.',
+     _schema({'path': {'type': 'string', 'description': 'absolute path'}}, ['path'])),
+    ('ops_inspect', 'inspect', 'Run a read-only command as root, argv form (no shell, no pipes): ls stat cat head '
+     'tail grep find du df free ps ss lsof ip dig getent md5sum sha256sum diff readlink date id, systemctl '
+     'status|show|cat|list-*, journalctl, nft list, ufw status, iptables -S/-L, docker ps|inspect|logs|images, '
+     'git log|show|diff|status (use -C <dir>), sing-box check|version, caddy validate|adapt, crontab -l, '
+     'timedatectl, resolvectl. Anything that changes the machine goes through request_action run_command.',
+     _schema({'argv': {'type': 'array', 'items': {'type': 'string'},
+                       'description': 'e.g. ["grep", "-rn", "hy2", "/etc/sing-box/config.json"]'}}, ['argv'])),
     ('ops_pending', 'pending', 'Write actions waiting for the user\'s approval code.', _schema()),
-    ('ops_request_action', 'request_action', 'Ask the user to approve a write action. Sends a 6-digit code '
-     'to the user\'s Lark DM (you never see it). Actions: restart_service (needs unit), '
+    ('ops_request_action', 'request_action', 'Ask the user to approve anything that changes the VPS. Sends '
+     'the exact command or diff plus a 6-digit code to the user\'s Lark DM (you never see the code). Actions: '
+     'restart_service (unit: any unit), run_command (command: any bash command run as root; timeout 5-900 s), '
+     'write_file (path + the whole new content; the old file is backed up under /var/lib/sre-agent/backups), '
      'republish_subscriptions, run_healthcheck, sync_state_now.',
-     _schema({'action': {'type': 'string', 'enum': ['restart_service', 'republish_subscriptions',
-                                                     'run_healthcheck', 'sync_state_now']},
-              'unit': UNIT}, ['action'])),
+     _schema({'action': {'type': 'string', 'enum': ['restart_service', 'run_command', 'write_file',
+                                                     'republish_subscriptions', 'run_healthcheck', 'sync_state_now']},
+              'unit': UNIT, 'command': {'type': 'string'}, 'timeout': {'type': 'integer'},
+              'path': {'type': 'string'}, 'content': {'type': 'string'}}, ['action'])),
     ('ops_confirm_action', 'confirm_action', 'Execute an approved action with the code the user sent back. '
      'Only call it with a code the user actually typed.',
      _schema({'pending_id': {'type': 'string'}, 'code': {'type': 'string'}}, ['pending_id', 'code'])),
