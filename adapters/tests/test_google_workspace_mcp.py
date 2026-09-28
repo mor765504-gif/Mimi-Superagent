@@ -197,5 +197,13 @@ class ServeTest(unittest.TestCase):
         self.assertEqual(json.loads(lines[0])["id"], 9)
 
 
+class ReadOnlyHintTests(unittest.TestCase):
+    def test_only_reading_tools_are_marked_read_only(self):
+        tools = {t["name"]: t for t in m.handle_message({"id": 1, "method": "tools/list"}, None)["result"]["tools"]}
+        writes = {"gmail_send", "gmail_reply", "gmail_modify", "gmail_bulk_modify", "calendar_create", "calendar_delete"}
+        self.assertEqual({n for n, t in tools.items() if not t["annotations"]["readOnlyHint"]}, writes)
+        self.assertTrue(tools["gmail_search"]["annotations"]["readOnlyHint"])
+
+
 if __name__ == "__main__":
     unittest.main()
