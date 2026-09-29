@@ -69,6 +69,10 @@ def pre_tool_call(tool_name='',args=None,**kwargs):
             arguments['material_ref']=material['material_ref']
         if name=='get_flight_comparison' or name=='manage_flight_watch' and arguments.get('operation')=='list':return None
         receipt=client().travel('register_ingress',dict(who,tool=name,arguments=arguments))
+        if receipt.get('error'):
+            if name=='compare_flights' and receipt['error'].get('code')=='message_operation_payload_conflict':
+                return {'action':'block','message':'本条消息已按原条件发起过一次比价，不会用改动后的条件再查；如需改条件，请让用户发一条新消息。可用 get_flight_comparison 读取已有结果。'}
+            raise ValueError('ingress_rejected')
         return {'action':'modify','args':dict(arguments,request_key=receipt['request_key'])}
     except Exception:return {'action':'block','message':'可信frugal入口验证失败；未执行写入。请在专门窗口重新发起。'}
 

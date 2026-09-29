@@ -325,8 +325,11 @@ class TravelService:
         namespace=tool+(':'+arguments.get('operation','') if tool=='manage_flight_watch' else '')
         key=hashlib.sha256(dumps([self.owner,self.chat,a['message_id'],namespace]).encode()).hexdigest()
         old=self.conn.execute('SELECT * FROM travel_ingress WHERE id=?',(key,)).fetchone()
-        if old:require(loads(old['payload_json'])==arguments,'message_operation_payload_conflict')
-        else:self.conn.execute('INSERT INTO travel_ingress VALUES (?,?,?,?,?,?)',(key,self.owner,namespace,a['message_id'],dumps(arguments),self.ts))
+        # Domain refusal travels in the result: the frozen socket envelope maps
+        # TravelError to BAD_REQUEST and does not preserve its domain code.
+        if old and loads(old['payload_json'])!=arguments:
+            return {'error':{'code':'message_operation_payload_conflict'}}
+        if not old:self.conn.execute('INSERT INTO travel_ingress VALUES (?,?,?,?,?,?)',(key,self.owner,namespace,a['message_id'],dumps(arguments),self.ts))
         return {'request_key':key}
     def op_authorize_tool(self,a):
         arguments=dict(a['arguments']);key=arguments.pop('request_key',None)
