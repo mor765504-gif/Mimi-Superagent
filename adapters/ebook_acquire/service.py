@@ -1,4 +1,4 @@
-"""Four local tool handlers; integration owns MCP/socket/ingress registration."""
+"""Tool orchestration through a Core port; external transports are host supplied."""
 from pathlib import Path
 import hashlib
 import os
@@ -48,7 +48,8 @@ class EbookService:
             return current['status']=='cancelled' or current['version']!=expected_candidate_version
         try:
             result=download(candidate['download_url'],transport=self.transport,resolver=self.resolver,
-                temp_dir=self.temp_dir,filename=candidate.get('filename'),cancelled=cancelled)
+                temp_dir=self.temp_dir,filename=candidate.get('filename'),cancelled=cancelled,
+                max_bytes=getattr(self.core, 'max_adoption_bytes', 100*1024*1024))
         except DownloadError as error:
             return {'status':error.status,'reason':error.code}
         try:

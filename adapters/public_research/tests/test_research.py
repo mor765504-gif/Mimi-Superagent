@@ -17,9 +17,6 @@ from adapters.public_research.github import GitHubAdapter
 from adapters.public_research.service import PublicResearchService
 from adapters.public_research.mcp_server import ResearchMCPServer
 
-ROOT = Path(__file__).resolve().parents[3]
-
-
 class FakeHTTP:
     def __init__(self, *bodies):
         self.bodies, self.calls = list(bodies), []
@@ -169,7 +166,6 @@ class MCPIntegrationTests(unittest.IsolatedAsyncioTestCase):
         self.network.start()
         self.tmp = tempfile.TemporaryDirectory()
         self.store = Store(Path(self.tmp.name) / 'core.db', Path(self.tmp.name) / 'blobs')
-        self.store.conn.executescript((ROOT / 'core/assisthub_core/migrations_pending/public_research.sql').read_text())
         self.core = ResearchService(self.store, 'hidden-owner', 'hidden-profile')
         def respond(r):
             self.assertFalse(self.store.conn.in_transaction)
