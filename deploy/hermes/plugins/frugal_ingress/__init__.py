@@ -99,6 +99,19 @@ def pre_gateway_dispatch(event=None, **kwargs):
             and not getattr(event, 'internal', False)
             and str(getattr(event, 'text', '')).startswith('/card button ')
             and isinstance(getattr(event, 'message_id', None), str) and event.message_id):
+        try:
+            from agent.secret_scope import current_secret_scope
+            binding = current_secret_scope() or {}
+            owner = binding.get('FRUGAL_OWNER_ID', '')
+            chat = binding.get('FRUGAL_CHAT_ID', '')
+            sender = getattr(source, 'user_id', None)
+            alias = binding.get('FRUGAL_GATEWAY_USER_ID', '')
+            if not owner or not chat or getattr(source, 'chat_id', None) != chat:
+                return None
+            if sender != owner and not (alias and owner.startswith('ou_') and sender == alias):
+                return None
+        except Exception:
+            return None
         if not getattr(source, 'message_id', None):
             source.message_id = event.message_id
         if not event.message_id.startswith('om_'):
