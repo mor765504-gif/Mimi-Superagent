@@ -265,7 +265,10 @@ class Service:
                'checks': verdict['checks'], 'errors': errors}
         params = {'symbol': symbol, 'side': side, 'type': 'MARKET', 'quoteOrderQty': num(amount)}
         ok = verdict['ok'] and not errors
-        if ok:
+        # test-order does not check funds, so a preview that fails only on balance still validates the
+        # parameters and the trading permission; the order itself stays rejected.
+        failed = {c['check'] for c in verdict['checks'] if not c['ok']}
+        if not errors and failed <= {'balance'}:
             try:
                 test = self.executor.signed('POST', '/api/v3/order/test', dict(params, computeCommissionRates='true'))
                 out['test_order'] = {'ok': True, 'commission': test.get('standardCommissionForOrder') or test}

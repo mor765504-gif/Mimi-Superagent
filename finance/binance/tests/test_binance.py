@@ -48,6 +48,7 @@ class FakeBinance:
         self.order_mode = 'fill'  # fill | timeout | reject
         self.placed = {}
         self.equity = {'symbols': [{'symbol': 'QQQ', 'tradability': 'TRADABLE'}]}
+        self.usdc = '500.00000000'
 
     def __call__(self, method, url, headers, timeout):
         parsed = urllib.parse.urlparse(url)
@@ -62,7 +63,7 @@ class FakeBinance:
             return 200, json.dumps(self.restrictions)
         if path == '/api/v3/account':
             return 200, json.dumps({'canTrade': True, 'updateTime': 1, 'balances': [
-                {'asset': 'USDC', 'free': '500.00000000', 'locked': '0.00000000'},
+                {'asset': 'USDC', 'free': self.usdc, 'locked': '0.00000000'},
                 {'asset': 'BTC', 'free': '0.00100000', 'locked': '0.00000000'}]})
         if path == '/api/v3/openOrders':
             return 200, '[]'
@@ -263,6 +264,16 @@ class OrderTest(unittest.TestCase):
         self.assertIn('/api/v3/order/test', fake.paths('POST'))
         self.assertNotIn('/api/v3/order', fake.paths('POST'))
         self.assertEqual(svc.ledger.get(out['request_id'])['status'], 'PREVIEW')
+
+    def test_short_balance_still_runs_test_order_but_rejects(self):
+        svc, fake, _, _ = make(live=True)
+        fake.usdc = '5.00000000'
+        out = svc.spot_order(dict(ORDER, execute=True))
+        self.assertEqual({c['check'] for c in out['checks'] if not c['ok']}, {'balance'})
+        self.assertEqual(out['result'], 'REJECTED')
+        self.assertTrue(out['test_order']['ok'])
+        self.assertIn('/api/v3/order/test', fake.paths('POST'))
+        self.assertNotIn('/api/v3/order', fake.paths('POST'))
 
     def test_execute_with_live_off_is_rejected(self):
         svc, fake, _, _ = make(live=False)
