@@ -4,7 +4,7 @@ import os
 import re
 
 # P7 extraction reuses import_travel_offer's acquired material and trusted ingress.
-# Discovery is deliberately not registered until the P3 host bridge exists.
+# Discovery is opt-in and requires trusted current-turn ingress.
 TOOLS=('compare_flights','verify_flight_offer','import_travel_offer','manage_flight_watch','get_flight_comparison')
 
 def session_value(name):
@@ -49,9 +49,10 @@ def pre_llm_call(user_message=None,**kwargs):
 
 def pre_tool_call(tool_name='',args=None,**kwargs):
     if session_value('HERMES_SESSION_PROFILE')!='frugal':return None
-    if tool_name=='find_travel_promotions' or tool_name.endswith('_find_travel_promotions'):
+    discovery=tool_name=='find_travel_promotions' or tool_name.endswith('_find_travel_promotions')
+    if discovery and os.environ.get('FRUGAL_PROMOTION_FIND_ENABLED')!='true':
         return {'action':'block','message':'公开活动发现尚不可用；宿主来源桥接未接通。'}
-    name=next((n for n in TOOLS if tool_name==n or tool_name.endswith('_'+n)),None)
+    name=next((n for n in TOOLS + (('find_travel_promotions',) if discovery else ()) if tool_name==n or tool_name.endswith('_'+n)),None)
     if name is None:return None
     try:
         who=identity();arguments=dict(args or {});arguments.pop('request_key',None);turn=client().travel('read_turn',who)
@@ -72,12 +73,21 @@ def pre_tool_call(tool_name='',args=None,**kwargs):
             material=client().travel('register_material',dict(who,kind=kind,content=content))
             arguments['material_ref']=material['material_ref']
         if name=='get_flight_comparison' or name=='manage_flight_watch' and arguments.get('operation')=='list':return None
+        if name=='find_travel_promotions':
+            from adapters.flight_compare.mcp_server import validate_arguments, FIND_PROMOTIONS_SPEC
+            validate_arguments(name,dict(arguments,request_key='gateway'),[FIND_PROMOTIONS_SPEC])
+            snapshot=client().travel('read_comparison',{'comparison_id':arguments['comparison_id']})
+            arguments['expected_revision']=snapshot['revision']
         receipt=client().travel('register_ingress',dict(who,tool=name,arguments=arguments))
         if receipt.get('error'):
             if name=='compare_flights' and receipt['error'].get('code')=='message_operation_payload_conflict':
                 return {'action':'block','message':'本条消息已按原条件发起过一次比价，不会用改动后的条件再查；如需改条件，请让用户发一条新消息。可用 get_flight_comparison 读取已有结果。'}
             raise ValueError('ingress_rejected')
-        return {'action':'modify','args':dict(arguments,request_key=receipt['request_key'])}
+        key=receipt['request_key']
+        if name=='find_travel_promotions':
+            from adapters.flight_compare.intelligence import ingress_key
+            key=ingress_key(key,arguments.pop('expected_revision'))
+        return {'action':'modify','args':dict(arguments,request_key=key)}
     except Exception:return {'action':'block','message':'可信frugal入口验证失败；未执行写入。请在专门窗口重新发起。'}
 
 def pre_gateway_dispatch(event=None, **kwargs):

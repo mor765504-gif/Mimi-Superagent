@@ -1,7 +1,7 @@
 import copy
 import unittest
 from dataclasses import replace
-from pathlib import Path
+from assisthub_core import contracts
 
 from adapters.flight_compare.intelligence import (
     ExecutionResult, Flags, IntegrationReadiness, PromotionRepository,
@@ -166,10 +166,8 @@ class Persistence(unittest.TestCase):
 
     def setUp(self):
         self.setUp_base()
-        sql = Path('core/assisthub_core/migrations_pending/p7.sql').read_text()
-        self.assertTrue(all(s.strip().startswith('CREATE ') for s in sql.split(';') if s.strip()))
+        self.assertEqual(int(self.store.conn.execute("SELECT value FROM schema_meta WHERE key='schema_version'").fetchone()[0]), contracts.SCHEMA_VERSION)
         self.schema_before = self.store.conn.execute('SELECT key,value FROM schema_meta ORDER BY key').fetchall()
-        self.store.conn.executescript(sql)
         self.comparison = self.start()
         self.args = {'comparison_id': self.comparison['comparison_id'], 'request_key': 'trusted'}
         self.trusted = TrustedRequest('owner', self.args['comparison_id'], 'trusted', self.comparison['revision'])
@@ -348,12 +346,8 @@ class Persistence(unittest.TestCase):
             svc.readiness = replace(IntegrationReadiness(True, True, True, True), **{field: False})
             self.assertEqual(len(tools.tool_specs()), 5)
         svc.readiness = IntegrationReadiness(True, True, True, True)
-        self.assertEqual(len(tools.tool_specs()), 5)  # Core envelope registration still absent
-        from unittest.mock import patch
-        from assisthub_core.contracts import NAMED_TOOLS
-        with patch.dict(NAMED_TOOLS, {'find_travel_promotions': 'P0'}):
-            self.assertEqual(len(tools.tool_specs()), 6)
-            result = tools.call('find_travel_promotions', self.args)
+        self.assertEqual(len(tools.tool_specs()), 6)
+        result = tools.call('find_travel_promotions', self.args)
         self.assertEqual(result['status'], 'unknown')
         self.assertNotIn('trusted', str(result))
         svc.flags = Flags()

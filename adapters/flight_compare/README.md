@@ -44,3 +44,45 @@ PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=core:. python -m unittest \
 ```
 
 The sole specification is `docs/plans/2026-09-27-frugal-mimi-flight-compare.md`; the single delivery record is `docs/evidence/2026-09-27-frugal-local-delivery.md`, with remaining scope also linked from `docs/program/NEXT.md`. Source expansion, authenticated seller quotes and deployment acceptance remain separate from these offline checks.
+
+## INT-3a Core IPC integration
+
+The default five tools and their public schemas are unchanged. Opting in with
+`FRUGAL_PROMOTION_FIND_ENABLED=true` in **both** the gateway and MCP process adds
+`find_travel_promotions(comparison_id, request_key, query?)`. The stdio entrypoint
+constructs `RemotePromotionFinder` using `CoreClient(ASSISTHUB_CORE_SOCKET)`.
+It uses the worker `promotions/prepare` and `promotions/finish` operations; a
+cached or in-progress prepare never repeats external execution. The MCP process
+never opens a Store. No host-only operation is exposed or routed by this package,
+and no host socket or host identity fallback is configured.
+
+`frugal_ingress` replaces the model request_key using authenticated current-turn
+identity, reads the comparison revision from Core, and registers the exact
+comparison/revision/query binding. An opaque JSON string in the existing
+request_key field carries the Core key and revision to the remote facade. It is
+not authority by itself: Core authenticates every prepare/finish against the
+registered ingress. Caller-supplied owner, scope, or expected_revision is rejected
+by the public schema. Revision changes refuse the request; there is no automatic
+rebinding or paid retry. An uncertain finish response is recovered through a
+subsequent prepare, not by re-running research.
+
+The P2 flight port currently supports only source extraction. A production P3
+bridge that supplies acquired `Material` and validated `PublicSource` objects is
+still missing. The stdio composition therefore has no discovery executor and
+persists `unknown` with `promotion_discovery_bridge_unavailable`; enabling the
+flag does **not** enable live discovery. Trusted embedding hosts may inject an
+executor into the remote facade; model JSON is never promoted into source objects.
+Keep the flag off until that external bridge is supplied and accepted.
+
+Offline suite (fake external transports, no live gate):
+
+```sh
+PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=core:. python3 -m unittest discover -s adapters/flight_compare/tests -t . -v
+```
+
+`test_core_boundary.CoreBoundary` uses real AF_UNIX CoreServer plus MCP dispatch
+for all six tools. `LocalBusinessBoundary` is a separate direct-service check,
+not socket acceptance. Native Hermes tests require its installed interpreter and
+PYTHONPATH. Sandbox bind EPERM must be reported for outside-sandbox rerun, never
+converted to a passing socket test. Rollback: revert the INT-3a commit and leave
+`FRUGAL_PROMOTION_FIND_ENABLED` unset; no schema or deployment rollback is needed.

@@ -173,7 +173,7 @@ def public_sources(payload):
 
 
 class PromotionFinder(Protocol):
-    """MCP uses a future Core remote facade implementing this port, never a DB.
+    """MCP uses a Core remote facade implementing this port, never a DB.
 
     Facade.find must perform authenticated Core dispatch. Only Core instantiates
     PromotionService; adapters must not supply their own authorization callbacks.
@@ -279,47 +279,7 @@ class PromotionService:
             public_query, cached = PromotionRepository(conn).prepare(trusted)
         if cached is not None:
             return public_result(cached)
-        # Free-form query is bound for idempotency but never forwarded to a model:
-        # it cannot override confirmed trip constraints or leak private text.
-        result = execute(self.executor, ExecutionRequest('public_research', {'trip': public_query},
-                                                        {'model_calls': 1, 'tool_calls': 4, 'output_tokens': 4096}))
-        candidates, gaps = [], []
-        materials = result.payload.get('materials', []) if result.status in ('ok', 'partial') else []
-        if not isinstance(materials, (list, tuple)):
-            materials = []
-            gaps.append('invalid_materials')
-        if len(materials) > 5:
-            gaps.append('material_budget_exhausted')
-        for material in materials[:5]:
-            try:
-                require(isinstance(material, Material), 'untrusted_material')
-                candidates.append(extract(material, self.context, self.executor, self.flags))
-            except (ValueError, TypeError, AttributeError):
-                gaps.append('material_unavailable')
-        if not candidates:
-            gaps.append('coverage_unknown')
-        if any(c['execution_status'] in ('unknown', 'failed', 'partial') for c in candidates):
-            gaps.append('extraction_incomplete')
-        if any(c['kind'] == 'unparsed_material' for c in candidates):
-            gaps.append('terms_unknown')
-        sources = public_sources(result.payload)
-        channels = sorted({source['channel'] for source in sources})
-        if not sources:
-            gaps.append('public_source_coverage_unknown')
-        if any(source['status'] != 'success' for source in sources):
-            gaps.append('source_coverage_incomplete')
-        status = result.status
-        if status == 'ok' and gaps:
-            status = 'partial' if candidates else 'unknown'
-        public = {'checked_channels': channels, 'sources': sources, 'status': status,
-                  'candidate_count': len(candidates), 'checked_materials': min(len(materials), 5),
-                  'gaps': gaps, 'applied': False, 'eligibility': 'unknown'}
-        stored = dict(public,
-            execution_diagnostics=list(result.diagnostics) + [d for c in candidates for d in c['execution_diagnostics']],
-            usage_refs=list(dict.fromkeys(list(result.usage_refs) +
-                [ref for candidate in candidates for ref in candidate['usage_refs']])),
-            evidence=list(dict.fromkeys(list(result.evidence) +
-                [ref for candidate in candidates for ref in candidate['execution_evidence']])))
+        candidates, stored = discover_candidates(public_query, self.executor, self.context, self.flags)
         with self.transaction() as conn:
             saved = PromotionRepository(conn).finish(trusted, candidates, stored)
         return public_result(saved)
@@ -327,3 +287,90 @@ class PromotionService:
 
 def public_result(result):
     return {key: result[key] for key in ('status', 'candidate_count', 'checked_materials', 'checked_channels', 'sources', 'gaps', 'applied', 'eligibility') if key in result}
+
+
+def discover_candidates(public_query, executor, context, flags):
+    # Free-form query is bound for idempotency but never forwarded to a model:
+    # it cannot override confirmed trip constraints or leak private text.
+    result = execute(executor, ExecutionRequest('public_research', {'trip': public_query},
+                                                    {'model_calls': 1, 'tool_calls': 4, 'output_tokens': 4096}))
+    candidates, gaps = [], []
+    if executor is None:
+        gaps.append('promotion_discovery_bridge_unavailable')
+    materials = result.payload.get('materials', []) if result.status in ('ok', 'partial') else []
+    if not isinstance(materials, (list, tuple)):
+        materials = []
+        gaps.append('invalid_materials')
+    if len(materials) > 5:
+        gaps.append('material_budget_exhausted')
+    for material in materials[:5]:
+        try:
+            require(isinstance(material, Material), 'untrusted_material')
+            candidates.append(extract(material, context, executor, flags))
+        except (ValueError, TypeError, AttributeError):
+            gaps.append('material_unavailable')
+    if not candidates:
+        gaps.append('coverage_unknown')
+    if any(c['execution_status'] in ('unknown', 'failed', 'partial') for c in candidates):
+        gaps.append('extraction_incomplete')
+    if any(c['kind'] == 'unparsed_material' for c in candidates):
+        gaps.append('terms_unknown')
+    sources = public_sources(result.payload)
+    channels = sorted({source['channel'] for source in sources})
+    if not sources:
+        gaps.append('public_source_coverage_unknown')
+    if any(source['status'] != 'success' for source in sources):
+        gaps.append('source_coverage_incomplete')
+    status = result.status
+    if status == 'ok' and gaps:
+        status = 'partial' if candidates else 'unknown'
+    public = {'checked_channels': channels, 'sources': sources, 'status': status,
+              'candidate_count': len(candidates), 'checked_materials': min(len(materials), 5),
+              'gaps': gaps, 'applied': False, 'eligibility': 'unknown'}
+    stored = dict(public,
+        execution_diagnostics=list(result.diagnostics) + [d for c in candidates for d in c['execution_diagnostics']],
+        usage_refs=list(dict.fromkeys(list(result.usage_refs) +
+            [ref for candidate in candidates for ref in candidate['usage_refs']])),
+        evidence=list(dict.fromkeys(list(result.evidence) +
+            [ref for candidate in candidates for ref in candidate['execution_evidence']])))
+    return candidates, stored
+
+
+def ingress_key(request_key, revision):
+    """Opaque gateway envelope; Core authenticates both fields against ingress."""
+    require(isinstance(request_key, str) and bool(request_key) and type(revision) is int and revision > 0,
+            'trusted_ingress_required')
+    return canonical({'key': request_key, 'revision': revision})
+
+
+class RemotePromotionFinder:
+    """Worker CoreClient facade, with no Store or caller-selected identity.
+
+    The revision envelope is not authority: Core validates its exact binding
+    against authenticated ingress before any external execution.
+    """
+    def __init__(self, client, executor=None, *, flags=Flags(), context=None):
+        self.client, self.executor, self.flags = client, executor, flags
+        self.context = context
+        self.readiness = IntegrationReadiness(True, True, True, True)
+
+    def find(self, args):
+        require(self.flags.find, 'promotion_discovery_disabled')
+        require(isinstance(args, dict) and set(args) <= {'comparison_id', 'query', 'request_key'},
+                'invalid_arguments')
+        try:
+            envelope = json.loads(args['request_key'])
+            require(isinstance(envelope, dict) and set(envelope) == {'key', 'revision'}, 'trusted_ingress_required')
+            ingress_key(envelope['key'], envelope['revision'])
+        except (ValueError, TypeError, KeyError) as exc:
+            raise ValueError('trusted_ingress_required') from exc
+        common = dict(args, request_key=envelope['key'], expected_revision=envelope['revision'])
+        prepared = self.client.promotions('prepare', common)
+        if not prepared['prepared']:
+            return public_result(prepared['result'])
+        from datetime import datetime, timezone
+        context = self.context or ImportContext(datetime.now(timezone.utc))
+        candidates, result = discover_candidates(prepared['trip'], self.executor, context, self.flags)
+        # Never retry an unknown finish effect. A repeated prepare returns the
+        # receipt or request_in_progress and does not execute a second time.
+        return public_result(self.client.promotions('finish', dict(common, candidates=candidates, result=result)))
