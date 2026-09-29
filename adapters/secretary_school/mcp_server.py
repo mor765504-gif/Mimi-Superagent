@@ -1,12 +1,17 @@
-"""Injectable MCP stdio bridge. CLI fails closed until canonical transport exists.
+"""Worker MCP stdio and embeddable trusted-gateway bridge.
 
-No SQLite fallback. The existing Core server/core_protocol have no learning op;
-integration must inject CorePort, ExecutionPort and request-local enrollment_key.
-The key resolver must use the authenticated CURRENT gateway event, not model args.
+The CLI never reads a host socket or an enrollment key from configuration.
+Authenticated request-local grants and a configured P2 runner are injected by
+an integration host; absent dependencies fail closed before claiming work.
 """
 import asyncio
 import json
+import os
 import sys
+
+from assisthub_core.core_protocol import CoreError
+from .core_port import LearningCorePort
+from .service import SchoolService
 
 from assisthub_core.learning.contracts import LearningError, require
 
@@ -76,6 +81,9 @@ class Bridge:
             else:
                 data=public_progress(self.service.core.call('manage',args))
             return {'status':'ok','data':data}
+        except CoreError as exc:
+            status = 'failed' if exc.code in ('BAD_REQUEST', 'SERVICE_REJECTED') else 'unknown'
+            return {'status':status, 'data':None, 'error':exc.code}
         except LearningError:
             return {'status':'failed','data':None,'error':'学习请求未通过授权、范围或参数校验。'}
         except Exception:
@@ -106,9 +114,18 @@ async def serve(bridge, incoming, outgoing):
             outgoing.write(json.dumps(response,ensure_ascii=False)+'\n');outgoing.flush()
 
 
+def build_bridge(socket_path, *, runner=None, enrollment_key=None):
+    """Host composition seam; no ambient owner, grant, provider or host socket."""
+    return Bridge(SchoolService(LearningCorePort(socket_path), runner), enrollment_key)
+
+
 def main():
-    sys.stderr.write('secretary-school: canonical Core learning transport and P2 runner must be injected; CLI is not integrated.\n')
-    return 78
+    socket_path = os.environ.get('ASSISTHUB_CORE_SOCKET')
+    if not socket_path:
+        sys.stderr.write('secretary-school: ASSISTHUB_CORE_SOCKET is required.\n')
+        return 78
+    asyncio.run(serve(build_bridge(socket_path), sys.stdin, sys.stdout))
+    return 0
 
 
 if __name__=='__main__': raise SystemExit(main())

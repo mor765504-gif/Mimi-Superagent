@@ -4,6 +4,7 @@ from adapters.secretary_school.tests.test_reader import epub_bytes
 from pathlib import Path
 import tempfile
 from assisthub_core.store import Store
+from assisthub_core import contracts
 from assisthub_core.learning.service import LearningService
 from adapters.secretary_school.reader import read_book
 from adapters.secretary_school.service import SchoolService, ExecutionResult
@@ -30,8 +31,8 @@ class ServiceTests(unittest.TestCase):
         self.tmp=tempfile.TemporaryDirectory();self.addCleanup(self.tmp.cleanup)
         root=Path(self.tmp.name)
         self.store=Store(root/'core.db',root/'blobs');self.addCleanup(lambda: self.store.close())
-        sql=Path(__file__).resolve().parents[3]/'core/assisthub_core/migrations_pending/secretary_school.sql'
-        self.store.conn.executescript(sql.read_text())
+        version = self.store.conn.execute("SELECT value FROM schema_meta WHERE key='schema_version'").fetchone()[0]
+        self.assertEqual(int(version), contracts.SCHEMA_VERSION)
         self.core=LearningService(self.store,'owner')
         path=root/'book.epub';path.write_bytes(epub_bytes())
         doc=read_book(path)
@@ -91,6 +92,32 @@ class ServiceTests(unittest.TestCase):
         self.assertEqual(result['data']['last_errors'],['learning_execution_incomplete'])
         self.assertNotIn('source-secret',str(result))
         self.assertNotIn('private-user',str(result))
+
+    def test_p2_runner_fake_transport_roundtrip_and_usage(self):
+        import json
+        from adapters.intelligence import ExecutionContext
+        from adapters.intelligence.openrouter_client import HTTPResponse
+        from adapters.secretary_school import make_execution_port
+        from adapters.secretary_school.notes import BOOK_NOTE_SCHEMA
+        calls = []
+        async def transport(url, headers, body, timeout):
+            self.assertFalse(self.store.conn.in_transaction)
+            calls.append(body)
+            source = json.loads(body['messages'][1]['content'])['input']
+            note = {key: None for key in BOOK_NOTE_SCHEMA['properties']}
+            note.update(source_ref=source['source_ref'], locator=source['locator'],
+                        supporting_excerpt=source['text'], disagreements=[], unknowns=[])
+            return HTTPResponse(200, {'choices':[{'finish_reason':'stop', 'message':{'content':json.dumps(note)}}]})
+        self.service.runner = make_execution_port(
+            context=ExecutionContext('owner', 'secretary-school', 'learning', frozenset()),
+            env={'LUNA_MODEL':'fixture/semantic','OPENROUTER_API_KEY':'synthetic-key'}, transport=transport,
+            submit_usage=self.store.record_usage, spool_dir=Path(self.tmp.name)/'usage')
+        eid = self.call('enroll_learning_book', {})['data']['enrollment_id']
+        result = self.call('study_book', {'enrollment_id':eid, 'batch_limit':1})
+        self.assertEqual(result['status'], 'ok', result)
+        self.assertEqual(result['data']['committed_units'], 1)
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(self.store.conn.execute('SELECT COUNT(*) FROM usage_ledger').fetchone()[0], 1)
 
     def test_model_cannot_supply_identity_path_grant_or_raise_batch(self):
         for args in ({'request_key':self.key},{'owner':'owner'},{'artifact_ref':'book'},{'approved':True}):
