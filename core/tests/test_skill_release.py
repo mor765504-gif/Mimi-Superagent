@@ -74,6 +74,65 @@ class ReleaseTests(unittest.TestCase):
     def current(self, profile='mimi-secretary'):
         return self.discovery.reload_view(profile, 'meeting-brief')
 
+    def test_other_profile_withdrawal_preserves_approved_restore(self):
+        self.publish(profiles=['mimi-secretary', 'second'])
+        self.publish('v2 only for A')
+        revoke_a = self.stage(2, operation='revoke'); self.approve(revoke_a)
+        revoke_b = self.stage(1, profiles=['second'], operation='revoke'); self.approve(revoke_b)
+        self.assertEqual(self.service.execute(revoke_b['id'], NOW)['status'], 'ok')
+        self.assertEqual(self.service.execute(revoke_a['id'], NOW)['status'], 'ok')
+        self.assertEqual(self.current(), {'version': 1, 'content_hash': revoke_b['payload']['content_hash']})
+        self.assertIsNone(self.current('second'))
+
+    def test_unknown_prior_state_cannot_be_restored(self):
+        self.publish(); self.publish('v2')
+        revoke = self.stage(2, operation='revoke'); self.approve(revoke)
+        self.store.conn.execute("UPDATE secretary_skill_candidates SET state='unknown' WHERE version=1")
+        with patch.object(self.publisher, 'apply') as apply:
+            with self.assertRaisesRegex(PermissionError, 'restore target changed'):
+                self.service.execute(revoke['id'], NOW)
+            apply.assert_not_called()
+
+    def test_restore_target_change_requires_new_approval(self):
+        self.publish()
+        self.records.records['record-2'] = {'source_id': 'source-2', 'revision': 'r1', 'active': True, 'verified': True}
+        doc = document(); doc['provenance'] = ['record-2']
+        self.service.save(doc); v2 = self.stage(2); self.approve(v2)
+        self.assertEqual(self.service.execute(v2['id'], NOW)['status'], 'ok')
+        revoke = self.stage(2, operation='revoke'); self.approve(revoke)
+        self.service.revoke_source('source-1', NOW)
+        with patch.object(self.publisher, 'apply') as apply:
+            with self.assertRaisesRegex(PermissionError, 'restore target changed'):
+                self.service.execute(revoke['id'], NOW)
+            apply.assert_not_called()
+        self.assertEqual(self.current()['version'], 2)
+
+    def test_legacy_unbound_restore_approval_is_rejected(self):
+        self.publish(); self.publish('v2')
+        revoke = self.stage(2, operation='revoke')
+        payload = dict(revoke['payload']); payload.pop('restore_targets')
+        binding = contracts.content_hash(payload)
+        self.store.conn.execute('UPDATE action_requests SET payload_json=?,body_hash=? WHERE id=?',
+                                (json.dumps(payload), binding, revoke['id']))
+        self.store.conn.execute('UPDATE secretary_skill_proposals SET binding_hash=? WHERE action_id=?',
+                                (binding, revoke['id']))
+        revoke = actions._row(self.store.conn, revoke['id']); self.approve(revoke)
+        with patch.object(self.publisher, 'apply') as apply:
+            with self.assertRaisesRegex(PermissionError, 'restore target changed'):
+                self.service.execute(revoke['id'], NOW)
+            apply.assert_not_called()
+
+    def test_restore_artifact_change_requires_new_approval(self):
+        self.publish(); self.publish('v2')
+        revoke = self.stage(2, operation='revoke'); self.approve(revoke)
+        row = self.store.conn.execute('SELECT candidate_json FROM secretary_skill_candidates WHERE version=1').fetchone()
+        draft = json.loads(row[0]); draft['validation']['scenarios']['positive']['evidence'] = ['changed']
+        self.store.conn.execute('UPDATE secretary_skill_candidates SET candidate_json=? WHERE version=1', (json.dumps(draft),))
+        with patch.object(self.publisher, 'apply') as apply:
+            with self.assertRaisesRegex(PermissionError, 'restore target changed'):
+                self.service.execute(revoke['id'], NOW)
+            apply.assert_not_called()
+
     def test_generic_cancel_cannot_change_active_publish_or_receipts(self):
         import threading
         from types import SimpleNamespace
