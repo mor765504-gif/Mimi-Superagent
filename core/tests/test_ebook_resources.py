@@ -131,6 +131,71 @@ class Resources(unittest.TestCase):
         self.assertEqual(sent['status'],'sent')
         self.assertEqual(sent['device_opened'],'unknown')
 
+    def reacquire(self, request, key='reacquire'):
+        acquisition=self.core.call('prepare_acquisition',{'request_id':request['request_id'],
+            'candidate_id':'one','expected_candidate_version':request['version'],'request_key':key})
+        return self.core.call('adopt_artifact',{'acquisition_id':acquisition['acquisition_id'],
+            'content':b'%PDF-local-fixture','media_type':'application/pdf','verification':verification()})
+
+    def test_reacquisition_preserves_unknown_and_sent_delivery_fence(self):
+        request,_,first=self.adopt()
+        original=self.core.call('claim_delivery',{'artifact_id':first['artifact_id'],'request_key':'send'})
+        second=self.reacquire(request)
+        self.assertEqual(first['sha256'],second['sha256'])
+        self.assertNotEqual(first['artifact_id'],second['artifact_id'])
+        self.store.close()
+        self.store=Store(self.root/'core.db',self.root/'blobs')
+        self.core=ResourceService(self.store,'owner','frugal','chat')
+        for status in ('unknown','sent'):
+            with self.subTest(status=status):
+                if status=='sent':
+                    self.core.call('record_delivery',{'delivery_id':original['delivery_id'],
+                        'status':'sent','message_id':'message','evidence':{
+                            'delivery_id':original['delivery_id'],'chat_id':'chat',
+                            'message_id':'message','evidence_ref':'fixture:readback'}})
+                repeat=self.core.call('claim_delivery',{'artifact_id':second['artifact_id'],
+                    'request_key':'send:'+status})
+                self.assertFalse(repeat['claimed'])
+                self.assertEqual(repeat['delivery_id'],original['delivery_id'])
+                self.assertEqual(repeat['status'],status)
+        self.assertEqual(self.store.conn.execute('SELECT count(*) FROM resource_deliveries').fetchone()[0],1)
+
+    def test_reacquisition_retry_requires_negative_readback(self):
+        request,_,first=self.adopt()
+        original=self.core.call('claim_delivery',{'artifact_id':first['artifact_id'],'request_key':'send'})
+        second=self.reacquire(request)
+        repeat=self.core.call('claim_delivery',{'artifact_id':second['artifact_id'],'request_key':'retry'})
+        self.assertFalse(repeat['claimed'])
+        with self.assertRaisesRegex(ResourceError,'delivery_evidence_required'):
+            self.core.call('record_delivery',{'delivery_id':original['delivery_id'],'status':'failed'})
+        self.core.call('record_delivery',{'delivery_id':original['delivery_id'],'status':'failed',
+            'evidence':{'delivery_id':original['delivery_id'],'chat_id':'chat',
+                        'evidence_ref':'fixture:negative','outcome':'not_delivered'}})
+        retry=self.core.call('claim_delivery',{'artifact_id':second['artifact_id'],'request_key':'retry'})
+        self.assertTrue(retry['claimed'])
+        self.assertNotEqual(retry['delivery_id'],original['delivery_id'])
+
+    def test_hash_delivery_fence_is_scoped_and_preserves_key_conflicts(self):
+        _,_,first=self.adopt()
+        original=self.core.call('claim_delivery',{'artifact_id':first['artifact_id'],'request_key':'send'})
+        _,_,same_scope=self.adopt('new-request')
+        repeat=self.core.call('claim_delivery',{'artifact_id':same_scope['artifact_id'],'request_key':'send'})
+        self.assertFalse(repeat['claimed'])
+        self.assertEqual(repeat['delivery_id'],original['delivery_id'])
+        for owner,profile in (('other','frugal'),('owner','school')):
+            other=ResourceService(self.store,owner,profile,'chat')
+            _,_,artifact=self.adopt(core=other)
+            self.assertEqual(artifact['sha256'],first['sha256'])
+            self.assertTrue(other.call('claim_delivery',{'artifact_id':artifact['artifact_id'],
+                                                       'request_key':'send'})['claimed'])
+            with self.assertRaises(ResourceError):
+                other.call('read_delivery',{'delivery_id':original['delivery_id']})
+        other_chat=ResourceService(self.store,'owner','frugal','other-chat')
+        with self.assertRaisesRegex(ResourceError,'idempotency_conflict'):
+            other_chat.call('claim_delivery',{'artifact_id':first['artifact_id'],'request_key':'send'})
+        self.assertTrue(other_chat.call('claim_delivery',{'artifact_id':first['artifact_id'],
+                                                        'request_key':'other-send'})['claimed'])
+
     def test_send_port_cancel_and_unknown_no_retry(self):
         r,_,artifact=self.adopt()
         test=self

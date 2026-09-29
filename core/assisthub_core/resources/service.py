@@ -218,6 +218,18 @@ class ResourceService:
         if old:
             require(old['target_chat']==self.chat, 'idempotency_conflict')
             return dict(self._delivery_view(old),claimed=False)
+        # A new acquisition/request can create another artifact for the same
+        # bytes. Its unresolved or successful send still fences this scope.
+        # Keep the artifact/key check above first, including cross-chat conflicts.
+        old = self.conn.execute('''SELECT d.* FROM resource_deliveries d
+            JOIN resource_artifacts a ON a.id=d.artifact_id
+            JOIN resource_requests r ON r.id=a.request_id
+            WHERE a.blob_sha=? AND r.owner=? AND r.profile=? AND d.target_chat=?
+              AND d.status IN ('unknown','sent')
+            ORDER BY d.created_at LIMIT 1''',
+            (artifact['blob_sha'],self.owner,self.profile,self.chat)).fetchone()
+        if old:
+            return dict(self._delivery_view(old),claimed=False)
         did, now = uid(), self.now()
         self.conn.execute("INSERT INTO resource_deliveries VALUES (?,?,?,?,'unknown',NULL,NULL,?,?)", (did,a['artifact_id'],key,self.chat,now,now))
         return dict(self._delivery_view(self._delivery(did)),claimed=True)

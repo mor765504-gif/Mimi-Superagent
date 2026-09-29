@@ -57,7 +57,10 @@ class EbookService:
             if fmt not in ('pdf','epub'):
                 return {'status':'unknown','reason':'unsupported_format'}
             verify=verify_pdf if fmt=='pdf' else verify_epub
-            expected={k:candidate[k] for k in ('title','publisher','year','translator','language') if candidate.get(k)}
+            # Unsupported edition discriminators must remain missing/uncertain,
+            # rather than confirming an edition from title and author alone.
+            expected={k:candidate[k] for k in ('title','publisher','year','translator','language',
+                                              'edition_statement','script') if candidate.get(k)}
             authors=candidate.get('authors',[])
             if len(authors)==1:
                 expected['author']=authors[0]

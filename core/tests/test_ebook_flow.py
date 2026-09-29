@@ -23,14 +23,14 @@ class Flow(unittest.TestCase):
         self.addCleanup(self.store.close)
         self.core=ResourceService(self.store,'owner','frugal','chat')
 
-    def service(self,fmt='pdf',data=None):
+    def service(self,fmt='pdf',data=None,candidate_fields=None):
         title,author=('Synthetic Book','Fixture Author') if fmt=='pdf' else ('合成测试书','测试作者')
         class Source:
             source_id='fixture'
             def search(self,*a):
                 return Page([{'candidate_id':'selected','source_record_id':'fixture:'+fmt,'source_id':'fixture',
                     'title':title,'authors':[author], 'format':fmt,'filename':'selected.'+fmt,
-                    'access_kind':'direct_download','download_url':'https://example.org/selected.'+fmt,'source_refs':['fixture:metadata']},
+                    'access_kind':'direct_download','download_url':'https://example.org/selected.'+fmt,'source_refs':['fixture:metadata'],**(candidate_fields or {})},
                     {'candidate_id':'unselected','source_id':'fixture','title':'Another book','authors':['Another'],
                     'format':fmt,'filename':'unselected.'+fmt,'access_kind':'direct_download',
                     'download_url':'https://example.org/unselected.'+fmt,'source_refs':['fixture:other']}])
@@ -74,6 +74,41 @@ class Flow(unittest.TestCase):
                 self.assertEqual(service.deliver_ebook(artifact['artifact_id'],'new-key')['status'],'sent')
                 self.assertEqual(doc.sends,1)
                 self.assertEqual(self.core.call('read_delivery',{'delivery_id':sent['delivery_id']})['status'],'sent')
+
+    def test_unverified_edition_fields_cannot_bind_edition(self):
+        for fmt in ('pdf','epub'):
+            for field,value in (('edition_statement','Second edition'),('script','Hans')):
+                with self.subTest(format=fmt,field=field):
+                    service,_,_=self.service(fmt,candidate_fields={field:value})
+                    request=service.find_ebooks({'title':'book'},fmt+field)
+                    artifact=service.acquire_ebook(request['request_id'],'selected',request['version'],'acquire')
+                    self.assertEqual(artifact['verification']['format_integrity'],'valid')
+                    self.assertEqual(artifact['verification']['identity_status'],'uncertain')
+                    self.assertIsNone(artifact['edition_id'])
+                    comparison=next(e for e in artifact['verification']['evidence']
+                                    if e.get('check')=='metadata_comparison')
+                    self.assertIn(field,comparison['missing_fields'])
+                    self.assertEqual(artifact['verification']['completeness_status'],'unknown')
+                    self.assertEqual(list(self.downloads.iterdir()),[])
+
+    def test_first_edition_file_does_not_confirm_second_edition_candidate(self):
+        import io
+        from pypdf import PdfWriter
+        writer=PdfWriter()
+        writer.add_blank_page(width=72,height=72)
+        writer.add_metadata({'/Title':'Synthetic Book','/Author':'Fixture Author',
+                             '/Edition':'First edition'})
+        output=io.BytesIO()
+        writer.write(output)
+        epub=epub_fixture(chapter='<html xmlns="http://www.w3.org/1999/xhtml"><head>'
+            '<title>First edition</title></head><body><p>First edition</p></body></html>')
+        for fmt,data in (('pdf',output.getvalue()),('epub',epub)):
+            with self.subTest(format=fmt):
+                service,_,_=self.service(fmt,data=data,candidate_fields={'edition_statement':'Second edition'})
+                request=service.find_ebooks({'title':'book'},'edition-conflict:'+fmt)
+                artifact=service.acquire_ebook(request['request_id'],'selected',request['version'],'acquire')
+                self.assertEqual(artifact['verification']['identity_status'],'uncertain')
+                self.assertIsNone(artifact['edition_id'])
 
     def test_spoof_not_adopted_and_temp_removed(self):
         service,_,_=self.service(data=b'<html>login</html>')
