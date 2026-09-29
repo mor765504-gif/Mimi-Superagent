@@ -208,6 +208,19 @@ class ReleaseTests(unittest.TestCase):
         self.store.close(); self.store = Store(self.root / 'core.db', self.root / 'blobs')
         self.assertEqual(actions._row(self.store.conn, act['id'])['receipt']['status'], 'ok')
 
+    def test_generic_approval_cannot_block_trusted_skill_approval(self):
+        self.service.save(document()); act = self.stage()
+        before = actions._row(self.store.conn, act['id'])
+        for extra in ({}, {'approval': {'kind': 'explicit'}, 'skill_release': True}):
+            result = self.store.command('approve_action', dict(extra, id=act['id']), NOW)
+            self.assertFalse(result['applied'])
+            self.assertEqual(result['reason'], 'skill_approval_requires_host')
+            self.assertEqual(actions._row(self.store.conn, act['id']), before)
+        self.assertEqual(self.store.conn.execute('SELECT COUNT(*) FROM secretary_skill_approvals').fetchone()[0], 0)
+        self.assertTrue(self.approve(act)['applied'])
+        self.assertEqual(self.store.conn.execute('SELECT COUNT(*) FROM secretary_skill_approvals').fetchone()[0], 1)
+        self.assertEqual(self.service.execute(act['id'], NOW)['status'], 'ok')
+
     def test_no_approval_model_text_generic_approval_bypass(self):
         self.service.save(document()); act = self.stage()
         with self.assertRaises(PermissionError): self.service.execute(act['id'], NOW)

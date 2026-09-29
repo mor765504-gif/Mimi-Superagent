@@ -127,7 +127,7 @@ class SkillReleaseService:
             current = actions._row(conn, action_id)
             if current['body_hash'] != action['body_hash'] or contracts.content_hash(current['payload']) != action['body_hash']:
                 raise ValueError('payload changed')
-            result = actions.approve_action(conn, {'id': action_id, 'approval': {'kind': 'explicit'}}, now)
+            result = actions._approve_staged_action(conn, current, {'kind': 'explicit'}, now)
             if result['applied']:
                 conn.execute('INSERT INTO secretary_skill_approvals VALUES (?,?,?)',
                              (action_id, action['body_hash'], now.isoformat()))
