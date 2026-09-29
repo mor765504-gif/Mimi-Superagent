@@ -3,7 +3,7 @@ import importlib.util
 from pathlib import Path
 import sys
 import unittest
-import test_service
+from adapters.secretary_school.tests import test_service
 from adapters.secretary_school.mcp_server import Bridge
 
 PLUGIN=Path(__file__).resolve().parents[3]/'deploy/hermes/plugins/school_ingress/__init__.py'

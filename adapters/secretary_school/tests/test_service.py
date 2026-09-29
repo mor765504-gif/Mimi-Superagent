@@ -1,6 +1,6 @@
 import asyncio
 import unittest
-from test_reader import epub_bytes
+from adapters.secretary_school.tests.test_reader import epub_bytes
 from pathlib import Path
 import tempfile
 from assisthub_core.store import Store
