@@ -7,11 +7,14 @@
 set -eu
 ENV=/etc/runcaihub/secrets/binance.env
 [ "$(id -u)" = 0 ] || { echo "run as root"; exit 1; }
-ask() { printf '%s: ' "$1" >&2; stty -echo; IFS= read -r v; stty echo; printf '\n' >&2; printf '%s' "$v"; }
+# Hidden input, surrounding whitespace dropped (a stray space must not become a key).
+ask() { printf '%s: ' "$1" >&2; stty -echo; IFS= read -r v; stty echo; printf '\n' >&2; printf '%s' "$v" | tr -d '[:space:]'; }
+valid() { [ ${#1} -ge 32 ] && printf '%s' "$1" | grep -Eq '^[A-Za-z0-9]+$'; }
 RK=$(ask "reader API key"); RS=$(ask "reader API secret")
+valid "$RK" && valid "$RS" || { echo "reader key/secret missing or malformed; nothing written"; exit 1; }
 TK=$(ask "executor API key (Enter = same as reader)"); TS=""
 if [ -n "$TK" ]; then TS=$(ask "executor API secret"); else TK=$RK; TS=$RS; fi
-[ -n "$RK" ] && [ -n "$RS" ] || { echo "reader key/secret empty; nothing written"; exit 1; }
+valid "$TK" && valid "$TS" || { echo "executor key/secret missing or malformed; nothing written"; exit 1; }
 LIVE=0
 [ -f "$ENV" ] && LIVE=$(sed -n 's/^BINANCE_LIVE_TRADING=//p' "$ENV" | tail -1)
 umask 077
