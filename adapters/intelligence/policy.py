@@ -34,6 +34,11 @@ def check_schema(schema):
     if set(schema) - allowed:
         raise ValueError('unsupported schema keyword')
     kind = schema.get('type')
+    if isinstance(kind, list):
+        if (len(kind) != 2 or kind[1] != 'null'
+                or kind[0] not in ('object', 'array', 'string', 'integer', 'number', 'boolean')):
+            raise ValueError('unsupported nullable schema type')
+        kind = kind[0]
     if kind not in ('object', 'array', 'string', 'integer', 'number', 'boolean', 'null'):
         raise ValueError('unsupported schema type')
     if kind != 'object' and set(schema) & {'properties', 'required', 'additionalProperties'}:
@@ -58,6 +63,8 @@ def check_schema(schema):
 def validate(value, schema):
     check_schema(schema)
     kind = schema['type']
+    if isinstance(kind, list):
+        kind = 'null' if value is None else kind[0]
     matches = {'object': isinstance(value, dict), 'array': isinstance(value, list),
                'string': isinstance(value, str), 'integer': type(value) is int,
                'number': type(value) in (int, float) and math.isfinite(value),

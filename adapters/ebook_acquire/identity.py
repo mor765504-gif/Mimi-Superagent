@@ -7,6 +7,17 @@ import uuid
 from .contracts import ExecutionRequest
 
 
+IDENTITY_SCHEMA = {
+    'type': 'object', 'additionalProperties': False,
+    'required': ['suggestions', 'isbn'],
+    'properties': {
+        'isbn': {'type': ['string', 'null']},
+        'suggestions': {'type': 'array', 'items': {
+            'type': 'object', 'additionalProperties': False, 'required': ['merge', 'isbn'],
+            'properties': {'merge': {'type': ['boolean', 'null']},
+                           'isbn': {'type': ['string', 'null']}}}}}}
+
+
 def normalized(value):
     return ' '.join(unicodedata.normalize('NFKC', str(value or '')).casefold().split())
 
@@ -60,7 +71,7 @@ async def resolve(records, *, executor=None, context=None, workflow_id='ebook'):
     request = ExecutionRequest(uuid.uuid4().hex,workflow_id,'entity_resolve',
         {'candidates':result['editions']}, {'max_requests':2,'max_output_tokens':4096},
         tuple(sorted({ref for r in records for ref in r.get('source_refs',[])})),
-        output_schema={'type':'object','properties':{'suggestions':{'type':'array'}}})
+        output_schema=IDENTITY_SCHEMA)
     response = await executor.execute(request,context)
     if response.execution_id!=request.execution_id:
         result['ambiguities']=[{'status':'unknown','reason':'execution_id_mismatch'}]
