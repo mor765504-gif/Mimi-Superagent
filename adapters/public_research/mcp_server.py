@@ -1,10 +1,6 @@
-"""Dependency-free MCP JSON-RPC handler for embedding in a trusted host.
-
-The host supplies service (Core scope bound) and request_key from authenticated
-message ingress. This module intentionally neither opens SQLite nor configures
-profiles, credentials, sockets or a network transport.
-"""
+"""MCP handler with a worker-socket factory and trusted host ingress context."""
 import json
+from assisthub_core.core_protocol import CoreError, CoreUnavailable
 
 
 def schema(properties, required=()):
@@ -29,6 +25,12 @@ class ResearchMCPServer:
     def __init__(self, service):
         self.service = service
 
+    @classmethod
+    def from_core(cls, socket_path, *, web, github, scope='secretary'):
+        from .core_port import CoreResearchPort
+        from .service import PublicResearchService
+        return cls(PublicResearchService(CoreResearchPort(socket_path, scope=scope), web, github))
+
     async def handle(self, message, *, request_key=None):
         mid = message.get("id")
         if "id" not in message:
@@ -50,7 +52,7 @@ class ResearchMCPServer:
                         raise ValueError("invalid_result_lookup")
                     data = self.service.get_research_result(args["execution_id"])
                 elif name in ("research_public", "inspect_github"):
-                    if not request_key:
+                    if not isinstance(request_key, str) or not request_key.strip():
                         raise ValueError("trusted_ingress_required")
                     data = await self.service.run(name, args, request_key)
                 else:
@@ -59,5 +61,9 @@ class ResearchMCPServer:
             else:
                 return {"jsonrpc": "2.0", "id": mid, "error": {"code": -32601, "message": "Method not found"}}
             return {"jsonrpc": "2.0", "id": mid, "result": result}
+        except (CoreError, CoreUnavailable) as error:
+            return {"jsonrpc": "2.0", "id": mid, "error": {
+                "code": -32000, "message": "Core request unavailable or rejected",
+                "data": {"code": error.code if isinstance(error, CoreError) else "CORE_UNAVAILABLE"}}}
         except (ValueError, LookupError, TypeError):
             return {"jsonrpc": "2.0", "id": mid, "error": {"code": -32602, "message": "Invalid or unavailable research request"}}
