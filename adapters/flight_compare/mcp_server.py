@@ -4,7 +4,7 @@ import json
 import os
 import sys
 from datetime import datetime,timezone
-from assisthub_core.contracts import make_tool_response
+from assisthub_core.contracts import make_tool_response, NAMED_TOOLS
 from assisthub_core.core_protocol import CoreClient,CoreError,CoreUnavailable
 from .orchestrator import run_comparison,WorkerDeps
 from .providers.registry import registry
@@ -62,17 +62,37 @@ def _matches(value,schema):
     try:_validate(value,schema);return True
     except ValueError:return False
 
-def validate_arguments(name,args):
-    spec=next((t for t in TOOL_SPECS if t['name']==name),None)
+FIND_PROMOTIONS_SPEC = {'name': 'find_travel_promotions',
+    'description': 'Find candidate promotions for an existing comparison. Eligibility remains unknown.',
+    'inputSchema': obj({'comparison_id': STR, 'query': {'type': 'string'}, 'request_key': STR}, ('comparison_id', 'request_key'))}
+
+def validate_arguments(name,args,specs=None):
+    spec=next((t for t in (TOOL_SPECS if specs is None else specs) if t['name']==name),None)
     if spec is None:raise ValueError('unknown_tool')
     _validate(args,spec['inputSchema'])
 
 class FlightTools:
-    def __init__(self,client,providers=None,run_workers=True,lark=None):self.client=client;self.providers=providers if providers is not None else registry();self.run_workers=run_workers;self.lark=lark
+    def __init__(self,client,providers=None,run_workers=True,lark=None,promotion_service=None,extraction_executor=None,promotion_flags=None):
+        self.client=client;self.providers=providers if providers is not None else registry();self.run_workers=run_workers;self.lark=lark
+        # promotion_service is a remote PromotionFinder facade, never a local DB service.
+        self.promotion_service=promotion_service
+        from .intelligence import Flags
+        self.extraction_executor=extraction_executor
+        self.promotion_flags=promotion_flags or Flags()
+    def tool_specs(self):
+        service=self.promotion_service
+        enabled=service is not None and service.flags.find and service.readiness.ready and 'find_travel_promotions' in NAMED_TOOLS
+        return TOOL_SPECS + ([FIND_PROMOTIONS_SPEC] if enabled else [])
     def call(self,name,args):
+        if name=='find_travel_promotions' and not any(s['name']==name for s in self.tool_specs()):
+            raise ValueError('unknown_tool')
         now=datetime.now(timezone.utc).isoformat()
         try:
-            validate_arguments(name,args)
+            validate_arguments(name,args,self.tool_specs())
+            if name=='find_travel_promotions':
+                from .intelligence import public_result
+                data=public_result(self.promotion_service.find(args))
+                return make_tool_response(name,'ok' if data.get('status')=='ok' else 'unknown',now,data=data)
             if name!='get_flight_comparison' and not(name=='manage_flight_watch' and args.get('operation')=='list'):
                 self.client.travel('authorize_tool',{'tool':name,'arguments':args})
             if name=='compare_flights':
@@ -88,14 +108,23 @@ class FlightTools:
             elif name=='import_travel_offer':
                 material=self.client.travel('resolve_material',{'material_ref':args['material_ref']})
                 if material['kind']!=args['material_type']:raise ValueError('material_type_mismatch')
-                candidate=validate_candidate(extract_promotion(Material(material['material_ref'],material['kind'],material['content']),ImportContext(datetime.now(timezone.utc))))
+                acquired=Material(material['material_ref'],material['kind'],material['content'])
+                context=ImportContext(datetime.now(timezone.utc))
+                if self.promotion_flags.extract and acquired.kind in ('text','forwarded_message') and len(acquired.content)<=12000:
+                    from .intelligence import extract
+                    candidate=extract(acquired,context,self.extraction_executor,self.promotion_flags)
+                else:
+                    candidate=extract_promotion(acquired,context)
+                candidate=validate_candidate(candidate)
                 data=self.client.travel('import_promotion',dict(args,candidate=candidate))
+                from .intelligence import public_import_result
+                data=public_import_result(data)
             else:data=asyncio.run(self.verify(args))
             if self.lark and name in ('compare_flights','verify_flight_offer'):
                 from .delivery import deliver
                 snapshot=data if name=='compare_flights' else self.client.travel('read_comparison',{'comparison_id':args['comparison_id']})
                 data['card_delivery']=deliver(self.client,self.lark,snapshot)
-            state='ok'
+            state='unknown' if data.get('execution_status') in ('unknown','failed','partial') else 'ok'
             if data.get('status') in ('queued','running','partial','missing','login_required','challenge_required','unsupported','parse_error','access_unavailable') or data.get('kind')=='unparsed_material':state='unknown'
             if name in ('compare_flights','get_flight_comparison'):
                 from .presentation import compact_comparison
@@ -127,8 +156,10 @@ class FlightTools:
 def dispatch(request,tools):
     method=request.get('method');params=request.get('params',{});rid=request.get('id')
     if method=='initialize':result={'protocolVersion':'2025-03-26','capabilities':{'tools':{}},'serverInfo':{'name':'flight-compare','version':'1.0.0'}}
-    elif method=='tools/list':result={'tools':TOOL_SPECS}
+    elif method=='tools/list':result={'tools':tools.tool_specs()}
     elif method=='tools/call':
+        if params.get('name') not in {spec['name'] for spec in tools.tool_specs()}:
+            return {'jsonrpc':'2.0','id':rid,'error':{'code':-32602,'message':'Unknown tool'}}
         response=tools.call(params.get('name'),params.get('arguments',{}));result={'content':[{'type':'text','text':json.dumps(response,ensure_ascii=False)}],'isError':response['status']=='unavailable'}
     elif method=='ping':result={}
     elif rid is None:return None
