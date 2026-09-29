@@ -1,0 +1,63 @@
+"""Dependency-free MCP JSON-RPC handler for embedding in a trusted host.
+
+The host supplies service (Core scope bound) and request_key from authenticated
+message ingress. This module intentionally neither opens SQLite nor configures
+profiles, credentials, sockets or a network transport.
+"""
+import json
+
+
+def schema(properties, required=()):
+    return {"type": "object", "properties": properties, "required": list(required), "additionalProperties": False}
+
+
+STRING = {"type": "string", "minLength": 1}
+TOOLS = [
+    {"name": "research_public", "description": "Public research with source links and coverage gaps.",
+     "inputSchema": schema({"question": STRING, "mode": {"enum": ["lookup", "research"]},
+                            "language_policy": STRING, "allowed_domains": {"type": "array", "items": STRING}}, ["question"])},
+    {"name": "inspect_github", "description": "Read repository metadata or an exact file/ref; owned repositories require host allowlist.",
+     "inputSchema": schema({"query": STRING, "repo": STRING, "ref": STRING, "path": STRING,
+                            "scope": {"enum": ["public", "owned"]}, "page": {"type": "integer", "minimum": 1, "maximum": 50},
+                            "per_page": {"type": "integer", "minimum": 1, "maximum": 100}})},
+    {"name": "get_research_result", "description": "Read the saved result without new provider usage.",
+     "inputSchema": schema({"execution_id": STRING}, ["execution_id"])},
+]
+
+
+class ResearchMCPServer:
+    def __init__(self, service):
+        self.service = service
+
+    async def handle(self, message, *, request_key=None):
+        mid = message.get("id")
+        if "id" not in message:
+            return None
+        try:
+            method = message["method"]
+            if method == "initialize":
+                result = {"protocolVersion": "2024-11-05", "capabilities": {"tools": {}},
+                          "serverInfo": {"name": "assisthub-public-research", "version": "0.1.0"}}
+            elif method == "ping":
+                result = {}
+            elif method == "tools/list":
+                result = {"tools": TOOLS}
+            elif method == "tools/call":
+                params = message["params"]
+                name, args = params["name"], params.get("arguments", {})
+                if name == "get_research_result":
+                    if set(args) != {"execution_id"} or not isinstance(args["execution_id"], str):
+                        raise ValueError("invalid_result_lookup")
+                    data = self.service.get_research_result(args["execution_id"])
+                elif name in ("research_public", "inspect_github"):
+                    if not request_key:
+                        raise ValueError("trusted_ingress_required")
+                    data = await self.service.run(name, args, request_key)
+                else:
+                    raise ValueError("unknown_tool")
+                result = {"content": [{"type": "text", "text": json.dumps(data, ensure_ascii=False)}], "isError": False}
+            else:
+                return {"jsonrpc": "2.0", "id": mid, "error": {"code": -32601, "message": "Method not found"}}
+            return {"jsonrpc": "2.0", "id": mid, "result": result}
+        except (ValueError, LookupError, TypeError):
+            return {"jsonrpc": "2.0", "id": mid, "error": {"code": -32602, "message": "Invalid or unavailable research request"}}
