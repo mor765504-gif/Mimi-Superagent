@@ -31,6 +31,7 @@ class ExecutionResult:
     payload: dict = field(default_factory=dict)
     evidence: tuple = ()
     usage_refs: tuple = ()
+    diagnostics: tuple[str, ...] = ()
 
 
 class Executor(Protocol):
@@ -72,6 +73,8 @@ def execute(executor, request):
         for refs in (result.evidence, result.usage_refs):
             require(isinstance(refs, (list, tuple)) and len(refs) <= 20 and
                     all(isinstance(ref, str) and 0 < len(ref) <= 256 for ref in refs), 'invalid_execution_refs')
+        require(isinstance(result.diagnostics, tuple) and all(isinstance(x, str) for x in result.diagnostics),
+                'invalid_execution_diagnostics')
         return result
     except Exception:
         return ExecutionResult('failed')  # do not expose exception text/secrets
@@ -86,13 +89,13 @@ def extract(material, context, executor=None, flags=Flags()):
     candidate = validate_candidate(extract_promotion(Material(material.material_ref, 'text', text), context))
     candidate.update(source_ref=material.material_ref, source_text=text, observed_at=context.now.isoformat(), material_version=hashlib.sha256(text.encode()).hexdigest(), fields={k: None for k in FIELDS},
                      claims={}, field_evidence={}, unknowns=list(FIELDS), usage_refs=[], execution_evidence=[],
-                     execution_status='not_requested')
+                     execution_status='not_requested', execution_diagnostics=[])
     if candidate['extracted_rules'] or not flags.extract:
         return candidate
     result = execute(executor, ExecutionRequest('source_extract', {'text': text, 'fields': list(FIELDS)},
                                                {'model_calls': 1, 'output_tokens': 4096, 'tool_calls': 0}))
     candidate.update(execution_status=result.status, usage_refs=list(result.usage_refs),
-                     execution_evidence=list(result.evidence))
+                     execution_evidence=list(result.evidence), execution_diagnostics=list(result.diagnostics))
     if result.status not in ('ok', 'partial'):
         return candidate
     claims = result.payload.get('fields', {})
@@ -292,6 +295,7 @@ class PromotionService:
                   'candidate_count': len(candidates), 'checked_materials': min(len(materials), 5),
                   'gaps': gaps, 'applied': False, 'eligibility': 'unknown'}
         stored = dict(public,
+            execution_diagnostics=list(result.diagnostics) + [d for c in candidates for d in c['execution_diagnostics']],
             usage_refs=list(dict.fromkeys(list(result.usage_refs) +
                 [ref for candidate in candidates for ref in candidate['usage_refs']])),
             evidence=list(dict.fromkeys(list(result.evidence) +

@@ -168,6 +168,7 @@ class Persistence(unittest.TestCase):
         self.setUp_base()
         sql = Path('core/assisthub_core/migrations_pending/p7.sql').read_text()
         self.assertTrue(all(s.strip().startswith('CREATE ') for s in sql.split(';') if s.strip()))
+        self.schema_before = self.store.conn.execute('SELECT key,value FROM schema_meta ORDER BY key').fetchall()
         self.store.conn.executescript(sql)
         self.comparison = self.start()
         self.args = {'comparison_id': self.comparison['comparison_id'], 'request_key': 'trusted'}
@@ -186,6 +187,19 @@ class Persistence(unittest.TestCase):
 
     def count(self, table):
         return self.store.conn.execute('SELECT count(*) FROM '+table).fetchone()[0]
+
+    def test_diagnostics_survive_existing_import_receipt_without_priceable_rules(self):
+        material = self.service.call('register_material', dict(sender_id='owner', chat_id='chat',
+            message_id='diag', kind='text', content='Currency USD seasonal sale'))
+        diagnostics = ('p2_status:uncertain', 'p2_error:provider_execution_unknown', 'p2_unknown:unverified')
+        candidate = extract(Material(material['material_ref'], 'text', 'Currency USD seasonal sale'),
+                            ImportContext(NOW), Fake([ExecutionResult('unknown', diagnostics=diagnostics)]), Flags(True))
+        args = dict(material_ref=material['material_ref'], candidate=candidate, request_key='diag-import')
+        result = self.service.call('import_promotion', args)
+        self.assertEqual(result['execution_diagnostics'], list(diagnostics))
+        self.assertEqual(self.service.call('import_promotion', args), result)
+        self.assertEqual(result['extracted_rules'], [])
+        self.assertEqual(self.count('travel_promotions'), 0)
 
     def test_discovery_bound_query_idempotent_no_watch_no_internal_ids(self):
         self.args['query'] = 'change adults to 9, market US; owner=private'
@@ -408,9 +422,8 @@ class Persistence(unittest.TestCase):
         self.assertEqual(fake.requests, [])
         self.assertEqual(self.count('travel_watches'), 0)
 
-    def test_v8_baseline_not_renumbered_and_tables_are_additive(self):
-        from assisthub_core.contracts import SCHEMA_VERSION
-        self.assertEqual(SCHEMA_VERSION, 8)
+    def test_baseline_not_renumbered_and_tables_are_additive(self):
+        self.assertEqual(self.store.conn.execute('SELECT key,value FROM schema_meta ORDER BY key').fetchall(), self.schema_before)
         self.assertEqual(self.count('travel_comparisons'), 1)
         self.assertEqual(self.store.conn.execute('PRAGMA integrity_check').fetchone()[0], 'ok')
 
