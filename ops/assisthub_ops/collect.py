@@ -140,13 +140,25 @@ def attendance_backlog(conn) -> dict:
            FROM attendance_assets WHERE fetch_status = 'fetched' AND extraction_status = 'pending'""").fetchone()
     # Linked documents still being checked (last day) whose latest check failed and that
     # have not been fetched for 2 h -- e.g. a Google Doc blocked by its owner or by Google.
+    # A doc is superseded, not unreadable, when the same course fetched another doc in the
+    # last 2 h covering every week the dead one last had (MGW3681 swapped docs on 09-23).
     docs = conn.execute(
         """SELECT count(*) AS n FROM (
-             SELECT DISTINCT ON (document_url) document_url, status FROM attendance_document_checks
+             SELECT DISTINCT ON (document_url) document_url, course_code, teaching_period, status
+             FROM attendance_document_checks
              WHERE checked_at > now() - interval '1 day' ORDER BY document_url, checked_at DESC) d
            WHERE d.status = 'unreadable' AND NOT EXISTS (
              SELECT 1 FROM attendance_document_checks f WHERE f.document_url = d.document_url
-               AND f.status = 'fetched' AND f.checked_at > now() - interval '2 hours')""").fetchone()
+               AND f.status = 'fetched' AND f.checked_at > now() - interval '2 hours')
+           AND NOT EXISTS (
+             SELECT 1 FROM attendance_document_checks r
+             WHERE r.course_code = d.course_code AND r.teaching_period = d.teaching_period
+               AND r.document_url <> d.document_url AND r.status = 'fetched'
+               AND r.checked_at > now() - interval '2 hours'
+               AND r.weeks_found @> coalesce((
+                 SELECT o.weeks_found FROM attendance_document_checks o
+                 WHERE o.document_url = d.document_url AND o.status = 'fetched'
+                 ORDER BY o.checked_at DESC LIMIT 1), ARRAY[]::int[]))""").fetchone()
     return {'count': row['count'], 'age_s': float(row['age_s']) if row['age_s'] is not None else None,
             'quota_blocked': bool(row['quota_blocked']), 'unreadable_documents': docs['n']}
 
