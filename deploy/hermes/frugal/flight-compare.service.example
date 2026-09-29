@@ -1,0 +1,12 @@
+[Unit]
+Description=Frugal flight watch oneshot (enable only after deployment approval)
+After=assisthub-core.service
+
+[Service]
+Type=oneshot
+EnvironmentFile=/etc/assisthub/frugal.env
+Environment=PYTHONDONTWRITEBYTECODE=1
+WorkingDirectory=/opt/assisthub-lean/current
+ExecStart=/opt/assisthub-lean/flight-venv/bin/python -m adapters.flight_compare.worker --due --max-jobs 1
+TimeoutStartSec=210
+KillMode=control-group

@@ -36,7 +36,7 @@ from assisthub_core import contracts
 
 PROTOCOL_VERSION = "1"
 MAX_LINE_BYTES = 8 * 1024 * 1024
-OPS = ("ping", "ingest", "record_usage", "report_health", "tool")
+OPS = ("ping", "ingest", "record_usage", "report_health", "tool", "travel")
 ERROR_CODES = ("BAD_REQUEST", "UNKNOWN_OP", "INTERNAL")
 
 
@@ -94,6 +94,9 @@ class CoreClient:
         if not resp["ok"]:
             raise CoreError(resp["error"]["code"], resp["error"]["message"])
         return resp["result"]
+
+    def travel(self, operation, args=None):
+        return self.call("travel", {"operation": operation, "args": args or {}})
 
     def ping(self):
         return self.call("ping")

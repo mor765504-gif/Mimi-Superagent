@@ -109,6 +109,14 @@ Construction starts with P0 baseline reconciliation because current main and are
 
 Acceptance, model/tool paths and rollback rules are defined in the programme's WORKPACKAGES.md and per-feature specs. A package can be LOCAL_VERIFIED without being LIVE_VERIFIED; keep those states separate.
 
+## Frugal 机票比价（2026-09-27 历史进度）
+
+`area/frugal` 新增 Core travel v8、五工具 adapter、Google/同程/Agoda公开搜索、公开活动/优惠核算、盯价与独立 frugal 同源人物。一次集中评审后的修复、最终检查、实际来源证据和回滚统一记录于[本地交付记录](../evidence/2026-09-27-frugal-local-delivery.md)。
+
+真实飞书应用绑定、手机收件和线上盯价尚未验收；Agoda 直飞一成人经济舱已实测 supplier_quote，同程详情需登录；其他搜索 adapter 与本人券包整合仍有明确未实现范围。不能把目录、fixture、配置或本地提交称为线上闭环或全部渠道完成。当日用户后续已授权 VPS 和独立秘秘窗口上线，当时正在准备；当时 GitHub push/merge 仍未授权。
+
+2026-09-29 P1 仅进行本地集成与回归，LIVE_PENDING；本包不部署、不真实发送、不创建 watch。当前事实以 P0 基线及本包验证为准。
+
 ## Ready queue outside the main streams
 
 Share Intake (「转链接」) and the AI日报 bot below went live on 2026-09-23 (see `docs/SERVER_STATE.md`); the entries are kept for their design notes.

@@ -1,0 +1,8 @@
+[Unit]
+Description=Frugal watch due check (template only; not enabled)
+
+[Timer]
+OnCalendar=hourly
+Persistent=true
+Unit=flight-compare.service
+# Deliberately no Install section. Approval and profile binding precede enablement.

@@ -1,0 +1,177 @@
+{
+  "type": "com.agoda.flights.bff.infrastructure.response.SearchFlightsApiResponse",
+  "data": {
+    "pagination": {
+      "page": 1,
+      "lastPage": false
+    },
+    "polling": {
+      "completed": true,
+      "count": 0
+    },
+    "response": {
+      "content": {
+        "hasResults": true,
+        "items": [
+          {
+            "slice": {
+              "segments": [
+                {
+                  "departure": {
+                    "rawDate": "2026-10-16T19:45",
+                    "airport": {
+                      "code": "HKG"
+                    }
+                  },
+                  "arrival": {
+                    "rawDate": "2026-10-17T00:25",
+                    "airport": {
+                      "code": "ICN"
+                    }
+                  },
+                  "cabinClass": "Economy",
+                  "flightNumber": "426",
+                  "airline": {
+                    "code": "CX"
+                  }
+                }
+              ]
+            },
+            "totalPrice": {
+              "priceAfterDiscount": {
+                "amount": "3,593",
+                "currencySymbol": "HKD",
+                "symbolLocation": "start",
+                "screenReading": ""
+              }
+            }
+          },
+          {
+            "slice": {
+              "segments": [
+                {
+                  "departure": {
+                    "rawDate": "2026-10-16T19:05",
+                    "airport": {
+                      "code": "HKG"
+                    }
+                  },
+                  "arrival": {
+                    "rawDate": "2026-10-16T20:45",
+                    "airport": {
+                      "code": "BKK"
+                    }
+                  },
+                  "cabinClass": "Economy",
+                  "flightNumber": "639",
+                  "airline": {
+                    "code": "TG"
+                  }
+                },
+                {
+                  "departure": {
+                    "rawDate": "2026-10-16T23:10",
+                    "airport": {
+                      "code": "BKK"
+                    }
+                  },
+                  "arrival": {
+                    "rawDate": "2026-10-17T06:35",
+                    "airport": {
+                      "code": "ICN"
+                    }
+                  },
+                  "cabinClass": "Economy",
+                  "flightNumber": "658",
+                  "airline": {
+                    "code": "TG"
+                  }
+                }
+              ]
+            },
+            "totalPrice": {
+              "priceAfterDiscount": {
+                "amount": "18,362",
+                "currencySymbol": "HKD",
+                "symbolLocation": "start",
+                "screenReading": ""
+              }
+            }
+          },
+          {
+            "slice": {
+              "segments": [
+                {
+                  "departure": {
+                    "rawDate": "2026-10-16T23:40",
+                    "airport": {
+                      "code": "HKG"
+                    }
+                  },
+                  "arrival": {
+                    "rawDate": "2026-10-17T01:25",
+                    "airport": {
+                      "code": "TPE"
+                    }
+                  },
+                  "cabinClass": "Economy",
+                  "flightNumber": "710",
+                  "airline": {
+                    "code": "HB"
+                  }
+                },
+                {
+                  "departure": {
+                    "rawDate": "2026-10-17T14:25",
+                    "airport": {
+                      "code": "TPE"
+                    }
+                  },
+                  "arrival": {
+                    "rawDate": "2026-10-17T17:30",
+                    "airport": {
+                      "code": "CJU"
+                    }
+                  },
+                  "cabinClass": "Economy",
+                  "flightNumber": "688",
+                  "airline": {
+                    "code": "TW"
+                  }
+                },
+                {
+                  "departure": {
+                    "rawDate": "2026-10-18T07:20",
+                    "airport": {
+                      "code": "CJU"
+                    }
+                  },
+                  "arrival": {
+                    "rawDate": "2026-10-18T08:35",
+                    "airport": {
+                      "code": "GMP"
+                    }
+                  },
+                  "cabinClass": "Economy",
+                  "flightNumber": "502",
+                  "airline": {
+                    "code": "LJ"
+                  }
+                }
+              ]
+            },
+            "totalPrice": {
+              "priceAfterDiscount": {
+                "amount": "3,351",
+                "currencySymbol": "HKD",
+                "symbolLocation": "start",
+                "screenReading": ""
+              }
+            }
+          }
+        ]
+      }
+    }
+  },
+  "error": null
+}

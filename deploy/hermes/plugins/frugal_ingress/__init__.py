@@ -1,0 +1,77 @@
+"""Request-local Hermes ingress. No tools, no second gateway, no cached identity."""
+import json
+import os
+import re
+
+TOOLS=('compare_flights','verify_flight_offer','import_travel_offer','manage_flight_watch','get_flight_comparison')
+
+def session_value(name):
+    from gateway.session_context import get_session_env
+    return get_session_env(name)
+
+def client():
+    from assisthub_core.core_protocol import CoreClient
+    return CoreClient(os.environ['ASSISTHUB_CORE_SOCKET'])
+
+def identity():
+    if session_value('HERMES_SESSION_PROFILE')!='frugal':return None
+    if session_value('HERMES_SESSION_PLATFORM') not in ('feishu','lark'):raise ValueError('frugal_requires_gateway')
+    a={'sender_id':session_value('HERMES_SESSION_USER_ID'),'chat_id':session_value('HERMES_SESSION_CHAT_ID'),'message_id':session_value('HERMES_SESSION_MESSAGE_ID')}
+    if not all(a.values()):raise ValueError('trusted_gateway_context_missing')
+    # The same verified Feishu sender can arrive as user_id in text and open_id
+    # in a card callback. Only the operator-bound, profile-scoped pair may alias.
+    from agent.secret_scope import current_secret_scope
+    binding=current_secret_scope() or {}
+    alias=binding.get('FRUGAL_GATEWAY_USER_ID','')
+    owner=binding.get('FRUGAL_OWNER_ID','')
+    chat=binding.get('FRUGAL_CHAT_ID','')
+    if alias and owner.startswith('ou_') and a['sender_id']==alias and a['chat_id']==chat:
+        a['sender_id']=owner
+    return a
+
+def pre_llm_call(user_message=None,**kwargs):
+    try:
+        who=identity()
+        if who is None:return None
+        text=user_message if isinstance(user_message,str) else ''
+        material=client().travel('register_material',dict(who,kind='text',content=text))
+        turn=client().travel('register_turn',dict(who,material_ref=material['material_ref']))
+        if turn.get('blocked'):return {'context':'frugal卡片身份/版本校验失败，不执行按钮动作。'}
+        action=turn.get('action')
+        if action:
+            if action['action']=='watch_prompt':return {'context':'用户点了盯价条件入口。先询问阈值、截止时间与检查周期；尚未创建盯价。'}
+            return {'context':'此按钮已由Core核对身份/版本/有效期。只执行以下工具及参数：'+json.dumps(action,ensure_ascii=False)}
+        return None
+    except Exception:
+        return {'context':'frugal入口不可用；未登记可信当前消息，不执行写入。'}
+
+def pre_tool_call(tool_name='',args=None,**kwargs):
+    if session_value('HERMES_SESSION_PROFILE')!='frugal':return None
+    name=next((n for n in TOOLS if tool_name==n or tool_name.endswith('_'+n)),None)
+    if name is None:return None
+    try:
+        who=identity();arguments=dict(args or {});arguments.pop('request_key',None);turn=client().travel('read_turn',who)
+        if not turn or turn.get('message_id')!=who['message_id']:raise ValueError('current_turn_unregistered')
+        if turn.get('blocked'):raise ValueError('invalid_card_context')
+        if turn and turn.get('message_id')==who['message_id'] and turn.get('action'):
+            action=turn['action']
+            if action['action']!='watch_prompt':
+                if name!=action['tool'] or arguments!=action['arguments']:raise ValueError('card_action_mismatch')
+        if name=='import_travel_offer':
+            if not turn.get('material_ref'):raise ValueError('material_unavailable')
+            source=client().travel('resolve_material',{'material_ref':turn['material_ref']})
+            kind=arguments['material_type'];content=source['content']
+            if kind=='url':
+                urls=re.findall(r'https://[^\s<>]+',content)
+                if len(urls)!=1:raise ValueError('one_material_url_required')
+                content=urls[0]
+            material=client().travel('register_material',dict(who,kind=kind,content=content))
+            arguments['material_ref']=material['material_ref']
+        if name=='get_flight_comparison' or name=='manage_flight_watch' and arguments.get('operation')=='list':return None
+        receipt=client().travel('register_ingress',dict(who,tool=name,arguments=arguments))
+        return {'action':'modify','args':dict(arguments,request_key=receipt['request_key'])}
+    except Exception:return {'action':'block','message':'可信frugal入口验证失败；未执行写入。请在专门窗口重新发起。'}
+
+def register(ctx):
+    ctx.register_hook('pre_llm_call',pre_llm_call)
+    ctx.register_hook('pre_tool_call',pre_tool_call)
