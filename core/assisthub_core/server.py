@@ -163,6 +163,15 @@ class _RequestHandler(socketserver.StreamRequestHandler):
             return {"updated": st.report_health(observations)}
         if op in SERVICE_OPS:
             return self.server.owner_server.services.call(op, args, privileged=self.server.privileged)
+        if op == "subscription_provider_balance":
+            if not self.server.privileged:
+                raise ServiceRejected("host_only")
+            from .subscriptions.host import ObservationService
+            from .tasks import TaskInputError
+            try:
+                return ObservationService(st).record_provider_balance(args, privileged=self.server.privileged)
+            except TaskInputError as exc:
+                raise contracts.ContractError(str(exc)) from exc
         if op == "subscriptions":
             return self.server.owner_server.subscription_service.call(args.get("operation"), args.get("args", {}))
         if op == "travel":
