@@ -1,6 +1,6 @@
 # 勤俭持家的秘秘：施工与上线记录（2026-09-27）
 
-状态：用户后续明确授权 VPS 上线，并要求官方智能体应用。已创建并发布官方 Agent 1.0.1，桌面会话列表与标题均已实测显示 Agent；权限收敛、本人真实单聊绑定通过，VPS 已激活，但真实工具验收失败；用户要求额度复盘后已停止扩展施工并保留现场。普通应用草稿未发布。未推送或合并，未创建订单/支付。完整渠道覆盖未完成。
+状态：用户后续明确授权 VPS 上线，并要求官方智能体应用。已创建并发布官方 Agent 1.0.1，桌面会话列表与标题均已实测显示 Agent；权限收敛、本人真实单聊绑定通过，VPS 已激活；首次真实工具验收失败后完成额度复盘，随后按用户要求继续收尾并同步 GitHub。入口启用修复后已返回真实报价卡，分页与卡片路由仍在验收。普通应用草稿未发布。已推送 `area/frugal` 至 GitHub，未合并 main，未创建订单/支付。完整渠道覆盖未完成。
 
 ## 实现与改动
 
@@ -34,6 +34,8 @@ Agoda 增量：HKG→ICN 2026-10-16、一成人、经济舱、最多两次中转
 VPS 暂存代码基线 `9829c09efe90d3c66f9ee65a3f37c0ead032b140`，复用现行 Core release，仅覆盖 13 个有关 Core 文件、保留另外 220 个已有文件。实际 VPS 公开查询得到 Google Flights 22 条、同程 66 条、Agoda 2 条；Trip 公开活动成功。该次 Agoda 核价返回 `supplier_quote_binding_or_terms_unverified`，不将本地成功挪作 VPS 核价成功。暂存阶段 current、旧四 profile 和生产 schema7 未切换。随后完成备份与激活，生产 Core schema8、frugal 与原四窗口全部 connected、watch timer 首次空任务成功；旧表行数和旧 profile 配置一致。
 
 实际绑定发现 Hermes 文字使用 user_id、卡片使用 open_id：提交 `a30be9d` 仅在 frugal profile 私有作用域内，将同一已核验事件的用户别名归一到 owner，严格限定聊天；3 项真实 Hermes dispatcher＋Core socket 回归通过（1.679s），陌生用户/聊天/缺失绑定均拒绝。2026-09-27 15:46 UTC 从客户端发出国内查询，智能体收到并回复，但 compare_flights 两次未获得可信入口凭证，比较单未创建；该首次完整 gateway 实测失败，不能以之前 hook/fixture 成功替代。随后确认 frugal_ingress 被发现但未启用（not enabled in config）；尚未修复。复盘收尾时 Core/gateway 正常、五条连接在线、无活跃盯价或遗留浏览器/provider/绑定进程。额度与执行失误详见同目录 2026-09-27-frugal-cost-retrospective.md。
+
+2026-09-28 00:00 北京时间继续验收：提交 `5849b1b` 显式启用 frugal_ingress、仅 frugal 关闭人物档案 onboarding 并绑定 home chat；真实 PluginManager 发现与工具执行 consumer 回归通过。同窗口真实重试得到 92 条候选：Google 22、同程 66、Agoda 4，均为 PEK，比较单 complete/revision7，Trip 公开活动 success，真实消息卡已送达，未自动创建 watch。92 条都保留未确认完整付款费用的边界。随后发现两项真实集成问题：整份工具结果过大被 Hermes 溢出至当前 profile 无法读取的文件，文字总结因此错误；卡片回调已到，但 `/card` 被 gateway 命令路由拒绝。正在最小修复分页和插件命令路由；已有卡片成功不代替这两项验收。
 
 ## 来源及真实验收缺口
 

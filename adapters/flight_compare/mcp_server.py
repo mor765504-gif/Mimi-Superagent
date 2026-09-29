@@ -35,7 +35,7 @@ TOOL_SPECS=[{'name':name,'description':description,'inputSchema':schema} for nam
  ('verify_flight_offer','Requote a selected offer without ordering. Login/checkout gaps remain explicit.',obj({'comparison_id':STR,'offer_id':STR,'expected_offer_version':INT,'payment_profile_ref':{'type':['string','null']},'request_key':STR},('comparison_id','offer_id','expected_offer_version','request_key'))),
  ('import_travel_offer','Import user-authorized material handle; saves candidates, does not confirm personal eligibility.',obj({'material_ref':STR,'material_type':enum('text','url','image','forwarded_message'),'comparison_id':{'type':['string','null']},'request_key':STR},('material_ref','material_type','request_key'))),
  ('manage_flight_watch','Only create a watch when explicitly requested. Durable applied receipt required before claiming success.',WATCH),
- ('get_flight_comparison','Read this profile owner comparison, all offers, coverage, promotions, history or sources.',obj({'comparison_id':{'type':['string','null']},'view':enum('summary','offers','coverage','promotions','history','sources')},()))]]
+ ('get_flight_comparison','Read compact summary or paginated offers/history/promotions. offset starts at 0, limit 1..10 (default 5). Follow next_page to read ALL saved offers; no file tools needed. sources separates historical catalog from current query statuses.',obj({'comparison_id':{'type':['string','null']},'view':enum('summary','offers','coverage','promotions','history','sources'),'offset':{'type':'integer','minimum':0},'limit':{'type':'integer','minimum':1,'maximum':10},'expected_revision':INT},()))]]
 
 def _validate(value,schema):
     if 'anyOf' in schema:
@@ -97,6 +97,9 @@ class FlightTools:
                 data['card_delivery']=deliver(self.client,self.lark,snapshot)
             state='ok'
             if data.get('status') in ('queued','running','partial','missing','login_required','challenge_required','unsupported','parse_error','access_unavailable') or data.get('kind')=='unparsed_material':state='unknown'
+            if name in ('compare_flights','get_flight_comparison'):
+                from .presentation import compact_comparison
+                data=compact_comparison(data,args if name=='get_flight_comparison' else {'view':'summary'})
             return make_tool_response(name,state,now,data=data)
         except (ValueError,KeyError,CoreError,CoreUnavailable) as exc:
             # Only structured codes, never remote response text, paths or tokens.

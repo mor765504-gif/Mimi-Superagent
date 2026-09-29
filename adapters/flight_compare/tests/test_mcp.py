@@ -37,11 +37,21 @@ class MCP(unittest.TestCase):
             snapshot={'status':'missing','offers':[]}
             def travel(self,op,args):return dict(self.snapshot)
         client=Client();tools=FlightTools(client,run_workers=False)
-        result=tools.call('get_flight_comparison',{'view':'sources'})['data']
+        def read_sources():
+            import json
+            args={'view':'sources'};sources=[]
+            while args is not None:
+                validate_arguments('get_flight_comparison',args)
+                response=tools.call('get_flight_comparison',args)
+                self.assertNotEqual(response['status'],'unavailable',response)
+                self.assertLess(len(json.dumps(response,ensure_ascii=False)),16000)
+                sources.extend(response['data']['sources']);args=response['data']['next_page']
+            return {'sources':sources}
+        result=read_sources()
         self.assertEqual(len(result['sources']),18)
         self.assertTrue(all(s['current_query']['status']=='not_requested' and s['current_query']['reason']=='no_comparison' for s in result['sources']))
         client.snapshot={'status':'complete','comparison_id':'c','coverage':{'sources':[{'provider_id':pid,'status':'success','searched_at':NOW.isoformat()} for pid in ('google_flights','tongcheng')]}}
-        result=tools.call('get_flight_comparison',{'view':'sources'})['data'];items={s['provider_id']:s for s in result['sources']}
+        result=read_sources();items={s['provider_id']:s for s in result['sources']}
         self.assertEqual(len(items),18)
         for pid in ('google_flights','tongcheng'):self.assertEqual(items[pid]['current_query']['status'],'success')
         self.assertEqual(items['ctrip']['current_query']['status'],'not_requested')
