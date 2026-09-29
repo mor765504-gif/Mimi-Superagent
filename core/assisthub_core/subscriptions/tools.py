@@ -1,5 +1,5 @@
 """Exactly four subscription tools; no payment or infrastructure operation."""
-from .contracts import STATUSES, KINDS, VERIFICATIONS, SOURCE_TYPES
+from .contracts import STATUSES, KINDS
 
 NAMES = ('get_subscriptions', 'record_subscription', 'record_subscription_observation', 'manage_subscription_reminder')
 TEXT = {'type': 'string', 'minLength': 1}
@@ -24,14 +24,14 @@ TOOL_SPECS = [
              'renewal_at': TIME, 'auto_renew': {'type': ['boolean', 'null']}, 'provider_account_ref': NULL_TEXT,
              'cancelled_at': TIME, 'access_until': TIME, 'source_ref': TEXT, 'request_key': TEXT,
          }, ('source_ref', 'request_key')),
-    spec('record_subscription_observation', 'Record an actual invoice/balance/usage/quota/renewal_notice/plan_change observation. '
+    spec('record_subscription_observation', 'Record an unverified invoice/balance/usage/quota/renewal_notice/plan_change candidate. '
          'Never infer balance from usage. Monetary values are decimal strings in original currency. '
          'Unavailable/unknown value must be null. Invoice identity needs source_ref+external_id, or billing_period+content_hash. '
-         'Observations do not automatically replace asset facts.', {
+         'Trusted provider evidence requires the separate host interface. Observations do not replace asset facts.', {
              'asset_id': TEXT, 'kind': {'enum': list(KINDS)}, 'original_value': NULL_TEXT, 'original_currency': NULL_TEXT,
              'observed_at': TEXT, 'source_ref': TEXT, 'raw_locator': TEXT, 'request_key': TEXT,
              'external_id': NULL_TEXT, 'billing_period': NULL_TEXT, 'content_hash': NULL_TEXT,
-             'verification': {'enum': list(VERIFICATIONS)}, 'source_type': {'enum': list(SOURCE_TYPES)},
+             'verification': {'enum': ['unverified', 'unknown', 'unavailable']}, 'source_type': {'enum': ['manual', 'document']},
              'confidence': {'type': ['number', 'null'], 'minimum': 0, 'maximum': 1},
              'normalized': {'type': 'object', 'properties': {
                  'renewal_at': TIME, 'product_plan': NULL_TEXT, 'amount_minor': {'type': ['integer', 'null'], 'minimum': 0},

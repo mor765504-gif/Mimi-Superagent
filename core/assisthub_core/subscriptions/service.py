@@ -62,10 +62,24 @@ def record_subscription(conn, args, now):
 
 
 def record_subscription_observation(conn, args, now):
-    replay = r.replay(conn, 'record_subscription_observation', args)
-    if replay is not None:
-        return replay
+    # Validate authority before replaying even historical public receipts.
     obs = c.observation(args, now)
+    _require_public_candidate(obs)
+    return _record_observation(conn, args, obs, now, 'record_subscription_observation')
+
+
+def _require_public_candidate(obs):
+    c.require(obs.get('source_type') in ('manual', 'document'), 'trusted source requires host evidence')
+    c.require(obs.get('verification') in ('unverified', 'unknown', 'unavailable'),
+              'verified observation requires host evidence')
+
+
+def _record_observation(conn, args, obs, now, operation):
+    replay = r.replay(conn, operation, args)
+    if replay is not None:
+        if operation == 'record_subscription_observation' and replay.get('observation') is not None:
+            _require_public_candidate(replay['observation'])
+        return replay
     asset = r.asset(conn, obs['asset_id'])
     if asset is None:
         return r.receipt(False, 'not_found', observation=None)
@@ -78,15 +92,17 @@ def record_subscription_observation(conn, args, now):
                     obs['original_currency'], obs['content_hash'])
     else:
         identity = (obs['asset_id'], obs['kind'], obs['source_ref'], obs['raw_locator'], obs['observed_at'])
-    identity_key = content_hash(identity)
+    identity_key = ('host:' if operation == 'record_provider_balance' else '') + content_hash(identity)
     facts = {k: obs[k] for k in ('asset_id', 'kind', 'original_currency', 'original_value', 'normalized', 'billing_period')}
     if facts['original_value'] is not None:
         facts['original_value'] = _decimal_key(facts['original_value'])
     fact_hash = content_hash(facts)
     existing = conn.execute('SELECT * FROM subscription_observations WHERE identity_key=?', (identity_key,)).fetchone()
     if existing:
+        if operation == 'record_subscription_observation':
+            _require_public_candidate(r.observation(existing))
         reason = 'duplicate' if existing['fact_hash'] == fact_hash else 'source_conflict'
-        return r.remember(conn, 'record_subscription_observation', args,
+        return r.remember(conn, operation, args,
                           r.receipt(False, reason, observation=r.observation(existing)))
     obs.update(observation_id=uuid.uuid4().hex, recorded_at=now.isoformat())
     row = dict(obs, normalized_json=canonical_json(obs['normalized']), identity_key=identity_key, fact_hash=fact_hash)
@@ -95,7 +111,7 @@ def record_subscription_observation(conn, args, now):
     if obs['kind'] == 'balance':
         from .reminders import refresh_balance
         refresh_balance(conn, asset, obs['observation_id'], now)
-    return r.remember(conn, 'record_subscription_observation', args, r.receipt(True, None, observation=obs))
+    return r.remember(conn, operation, args, r.receipt(True, None, observation=obs))
 
 
 def get_subscriptions(conn, args, now):
