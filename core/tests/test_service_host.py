@@ -3,6 +3,7 @@
 The loopback exercises JSON boundaries without claiming AF_UNIX bind acceptance.
 A separate test runs the actual socket where the execution environment permits it.
 """
+from core.tests.travel_fixture import ingress, travel_write
 import base64
 import io
 import json
@@ -145,9 +146,9 @@ class ServiceHostTests(unittest.TestCase):
         self.rejected(lambda:self.client.learning('enroll',{'request_key':'forged'}),message='trusted_grant_required')
 
     def promotion_args(self):
-        comparison = self.travel.call('start_comparison',{'query':query(),'request_key':'trip'})
+        comparison = travel_write(self.travel.call, 'start_comparison', {'query':query(),'request_key':'trip'}, owner='owner')
         args = {'comparison_id':comparison['comparison_id'],'expected_revision':comparison['revision'],'query':'offers'}
-        key = self.travel.call('register_ingress', {'sender_id':'owner','chat_id':'chat','message_id':'msg',
+        key = ingress(self.travel.call, {'sender_id':'owner','chat_id':'chat','message_id':'msg',
             'tool':'find_travel_promotions','arguments':args})['request_key']
         return dict(args,request_key=key)
 

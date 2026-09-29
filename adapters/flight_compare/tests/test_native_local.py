@@ -1,4 +1,5 @@
 """Real Hermes hooks with in-process Core; deliberately not a socket acceptance."""
+from core.tests.travel_fixture import travel_write
 import importlib.util
 import tempfile
 import unittest
@@ -63,7 +64,7 @@ class NativeLocal(unittest.TestCase):
         event = SimpleNamespace(source=source, message_id='card-event', text='/card button {}', internal=False)
         self.manager.invoke_hook('pre_gateway_dispatch', event=event)
         self.assertEqual(source.message_id,'card-event')
-        snap=self.client.travel('start_comparison',{'query':query(),'request_key':'seed'})
+        snap=travel_write(self.client.travel, 'start_comparison', {'query':query(),'request_key':'seed'}, owner='ou_owner')
         lease=self.client.travel('lease_job',snap)
         receipt=self.client.travel('record_provider_result',dict(lease,provider_id='synthetic_ota_a',status='success',offers=[offer()]))
         self.client.travel('finish_job',dict(lease,expected_revision=receipt['revision']))
@@ -186,7 +187,7 @@ class NativeLocal(unittest.TestCase):
     def test_promotions_card_dispatches_read_tool_and_watch_prompt_never_creates_watch(self):
         import json
         from core.tests.test_travel_contracts import offer
-        snap=self.client.travel('start_comparison',{'query':query(),'request_key':'card-read'})
+        snap=travel_write(self.client.travel, 'start_comparison', {'query':query(),'request_key':'card-read'}, owner='ou_owner')
         lease=self.client.travel('lease_job',snap)
         receipt=self.client.travel('record_provider_result',dict(lease,provider_id='synthetic_ota_a',status='success',offers=[offer()]))
         self.client.travel('finish_job',dict(lease,expected_revision=receipt['revision']))
@@ -224,7 +225,7 @@ class NativeLocal(unittest.TestCase):
 
         ctx = PluginContext(PluginManifest(name='frugal_ingress'), self.manager)
         self.plugin.register(ctx)
-        snap = self.client.travel('start_comparison', {'query':query(), 'request_key':'reply-test'})
+        snap = travel_write(self.client.travel, 'start_comparison', {'query':query(), 'request_key':'reply-test'}, owner='ou_owner')
         lease = self.client.travel('lease_job', snap)
         receipt = self.client.travel('record_provider_result', dict(lease, provider_id='synthetic_ota_a', status='success', offers=[offer()]))
         self.client.travel('finish_job', dict(lease, expected_revision=receipt['revision']))

@@ -1,4 +1,5 @@
 """Focused reproductions from the single concentrated review."""
+from core.tests.travel_fixture import authorized_args, travel_write
 import asyncio
 import unittest
 from datetime import timedelta
@@ -56,10 +57,10 @@ class StateReview(unittest.TestCase):
     def add_rule(self,c,r):
         self.store.conn.execute('INSERT INTO travel_promotions VALUES (?,?,?,?,?,?)',('owner',r['rule_id'],r['version'],c['comparison_id'],None,dumps(r)))
     def watch(self,c):
-        return self.service.call('manage_watch',dict(operation='create',comparison_id=c['comparison_id'],condition={'currency':'CNY','below_minor':130000},schedule={'interval_hours':6},expires_at='2026-10-15T00:00:00+08:00',request_key='w'))
+        return travel_write(self.service.call, 'manage_watch', dict(operation='create',comparison_id=c['comparison_id'],condition={'currency':'CNY','below_minor':130000},schedule={'interval_hours':6},expires_at='2026-10-15T00:00:00+08:00',request_key='w'), owner='owner')
     def test_watch_uses_current_promotions_and_version(self):
         c=self.store_offer();w=self.watch(c);r=rule('coupon');self.add_rule(c,r)
-        w=self.service.call('manage_watch',dict(operation='update',watch_id=w['watch_id'],expected_version=w['version'],condition={'currency':'CNY','below_minor':125000},request_key='u'))
+        w=travel_write(self.service.call, 'manage_watch', dict(operation='update',watch_id=w['watch_id'],expected_version=w['version'],condition={'currency':'CNY','below_minor':125000},request_key='u'), owner='owner')
         args=dict(w,comparison_id=c['comparison_id'],offer=c['offers'][0])
         candidate=self.service.call('watch_candidate',args)
         self.assertTrue(candidate['notify']);self.assertEqual(candidate['price'],121000)
@@ -87,7 +88,7 @@ class StateReview(unittest.TestCase):
         class Client:
             def travel(self,op,a):return service.call(op,a)
         c=self.store_offer();o=c['offers'][0];a=dict(comparison_id=c['comparison_id'],offer_id=o['offer_id'],expected_offer_version=1,request_key='verify')
-        self.service.call('prepare_verify',a);self.service.call('lease_job',c);self.now+=timedelta(seconds=240)
+        a=authorized_args(self.service.call, 'prepare_verify', a);self.service.call('prepare_verify',a);self.service.call('lease_job',c);self.now+=timedelta(seconds=240)
         asyncio.run(run_due(client=Client(),providers={}))
         result=asyncio.run(FlightTools(Client(),{}).verify(a))
         self.assertEqual(result['status'],'unsupported');self.assertEqual(result['new_offer_version'],1)
@@ -96,7 +97,7 @@ class StateReview(unittest.TestCase):
         from adapters.flight_compare.promotions import extract_promotion,Material,ImportContext
         c=self.start();m=self.service.call('register_material',{'sender_id':'owner','chat_id':'chat','message_id':'material','kind':'text','content':'满1000减80'})
         candidate=extract_promotion(Material(m['material_ref'],'text','满1000减80'),ImportContext(NOW))
-        self.service.call('import_promotion',dict(m,candidate=candidate,comparison_id=c['comparison_id'],request_key='import'))
+        travel_write(self.service.call, 'import_promotion', dict(m,candidate=candidate,comparison_id=c['comparison_id'],request_key='import'), owner='owner')
         lease=self.service.call('lease_job',c)
         self.service.call('record_provider_result',dict(lease,provider_id='synthetic_ota_a',status='success',offers=[offer()]))
         read=self.service.call('read_comparison',c)

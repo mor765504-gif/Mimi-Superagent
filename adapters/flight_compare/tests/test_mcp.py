@@ -1,3 +1,4 @@
+from core.tests.travel_fixture import ingress
 import tempfile
 import unittest
 from pathlib import Path
@@ -22,11 +23,11 @@ class MCP(unittest.TestCase):
                 client=CoreClient(p/'sock');tools=FlightTools(client,run_workers=False)
                 args={'query':query(),'request_key':'invented'}
                 r=tools.call('compare_flights',args);self.assertEqual(r['status'],'unavailable')
-                trusted=client.travel('register_ingress',{'sender_id':'u','chat_id':'chat','message_id':'m1','tool':'compare_flights','arguments':{'query':query()}})
+                trusted=ingress(client.travel, {'sender_id':'u','chat_id':'chat','message_id':'m1','tool':'compare_flights','arguments':{'query':query()}})
                 args['request_key']=trusted['request_key'];r=tools.call('compare_flights',args);validate_tool_response(r)
                 self.assertEqual(r['data']['comparison_id'],tools.call('compare_flights',args)['data']['comparison_id'])
                 args['query']['adults']=2;self.assertEqual(tools.call('compare_flights',args)['status'],'unavailable')
-                with self.assertRaises(CoreError):client.travel('register_ingress',{'sender_id':'other','chat_id':'chat','message_id':'m2','tool':'compare_flights','arguments':{}})
+                with self.assertRaises(CoreError):ingress(client.travel, {'sender_id':'other','chat_id':'chat','message_id':'m2','tool':'compare_flights','arguments':{}})
                 for material in ('/etc/passwd','file:///tmp/a','unknown'):
                     with self.assertRaises(CoreError):client.travel('resolve_material',{'material_ref':material})
                 material=client.travel('register_material',{'sender_id':'u','chat_id':'chat','message_id':'m3','kind':'text','content':'满1000减80'})

@@ -1,4 +1,5 @@
 """Runs only under the installed Hermes interpreter; no credentials or sends."""
+from core.tests.travel_fixture import travel_write
 import asyncio
 import importlib.util
 import json
@@ -31,7 +32,7 @@ class HermesBoundary(unittest.TestCase):
             p=Path(td)
             with CoreServer(p/'db',p/'blobs',p/'sock') as server:
                 server.travel_service=TravelService(server.store,'u','chat',clock=lambda:NOW,allow_synthetic=True);client=CoreClient(p/'sock');plugin.client=lambda:client
-                snapshot=client.travel('start_comparison',{'query':query(),'request_key':'native'})
+                snapshot=travel_write(client.travel, 'start_comparison', {'query':query(),'request_key':'native'}, owner='u')
                 lease=client.travel('lease_job',snapshot);receipt=client.travel('record_provider_result',dict(lease,provider_id='synthetic_ota_a',status='success',offers=[offer()]))
                 client.travel('finish_job',dict(lease,expected_revision=receipt['revision']));snapshot=client.travel('read_comparison',snapshot)
                 actions=client.travel('create_actions',snapshot);ref=next(iter(actions.values()))[0]['action_ref']

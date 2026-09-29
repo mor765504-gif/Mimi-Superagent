@@ -90,3 +90,48 @@ class WireIngress(unittest.TestCase):
     def test_remote_error_text_is_not_classified_as_conflict(self):
         with patch.object(self.client, 'travel', side_effect=CoreError('BAD_REQUEST', 'message_operation_payload_conflict')):
             self.assertEqual(self.gate({'query':query()}), {'action':'block','message':GENERIC})
+
+    def test_plugin_turn_ingress_mcp_compare_core_replay(self):
+        from adapters.flight_compare.mcp_server import FlightTools, dispatch
+        gate = self.gate({'query': query()})
+        tools = FlightTools(self.client, run_workers=False)
+        request = {'id':1,'method':'tools/call','params':{'name':'compare_flights','arguments':gate['args']}}
+        first = json.loads(dispatch(request,tools)['result']['content'][0]['text'])
+        second = json.loads(dispatch(request,tools)['result']['content'][0]['text'])
+        self.assertEqual(first['data']['comparison_id'], second['data']['comparison_id'])
+        self.assertEqual(self.store.conn.execute('SELECT count(*) FROM jobs').fetchone()[0],1)
+        self.assertEqual(self.store.conn.execute("SELECT count(*) FROM travel_ingress WHERE operation='turn'").fetchone()[0],1)
+
+    def test_plugin_derived_url_import_is_bound_to_turn(self):
+        self.who['message_id'] = 'url-event'
+        self.plugin.pre_llm_call(user_message='请查看 https://example.invalid/promotion')
+        gate=self.plugin.pre_tool_call(tool_name='import_travel_offer', args={'material_type':'url','material_ref':'model-forgery'})
+        self.assertEqual(gate['action'],'modify')
+        # Authorization/material persistence only; never fetch the URL.
+        self.assertTrue(self.client.travel('authorize_tool',dict(tool='import_travel_offer',arguments=gate['args']))['authorized'])
+        material=self.client.travel('resolve_material',{'material_ref':gate['args']['material_ref']})
+        self.assertEqual(material['content'],'https://example.invalid/promotion')
+        result=self.client.travel('import_promotion',dict(gate['args'],candidate={'extracted_rules':[]}))
+        self.assertTrue(result['stored'])
+
+    def test_changed_card_payload_cannot_reuse_previous_turn(self):
+        from core.tests.travel_fixture import travel_write
+        from core.tests.test_travel_contracts import offer
+        import sys
+        snapshot=travel_write(self.client.travel,'start_comparison',{'query':query(),'request_key':'card-seed'})
+        lease=self.client.travel('lease_job',snapshot)
+        receipt=self.client.travel('record_provider_result',dict(lease,provider_id='synthetic_ota_a',status='success',offers=[dict(offer(),synthetic=False,evidence_ref='fixture:evidence')]))
+        self.client.travel('finish_job',dict(lease,expected_revision=receipt['revision']))
+        snapshot=self.client.travel('read_comparison',snapshot)
+        actions=self.client.travel('create_actions',snapshot)
+        aid=next(iter(actions.values()))[0]['action_ref']
+        self.who['message_id']='card-turn'
+        self.plugin.pre_llm_call(user_message='/card button '+json.dumps({'frugal_action_ref':aid}))
+        calls=[]
+        ctx=SimpleNamespace(dispatch_tool=lambda name,args:calls.append((name,args)) or 'dispatched')
+        # Only the Hermes tool-name formatter is stubbed; plugin and Core are real.
+        schema=SimpleNamespace(mcp_prefixed_tool_name=lambda server,tool:server+'_'+tool)
+        with patch.dict(sys.modules,{'tools.mcp_tool_schema':schema}):
+            result=self.plugin.card_command('button '+json.dumps({'frugal_action_ref':'invented'}),ctx)
+        self.assertEqual(calls,[])
+        self.assertIn('失败',result)

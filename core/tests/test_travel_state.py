@@ -1,3 +1,4 @@
+from core.tests.travel_fixture import travel_write
 import json
 import tempfile
 import unittest
@@ -18,7 +19,7 @@ class State(unittest.TestCase):
         self.service=TravelService(self.store,'owner','chat',clock=lambda:self.now,allow_synthetic=True)
     def tearDown(self): self.store.close(); self.tmp.cleanup()
     def start(self,key='event:compare'):
-        return self.service.call('start_comparison',{'query':query(),'request_key':key})
+        return travel_write(self.service.call, 'start_comparison', {'query':query(),'request_key':key}, owner='owner')
     def lease(self,c): return self.service.call('lease_job',{'comparison_id':c['comparison_id']})
     def test_request_key_is_idempotent(self):
         a=self.start(); b=self.start(); self.assertEqual(a['comparison_id'],b['comparison_id'])
@@ -52,7 +53,7 @@ class State(unittest.TestCase):
             with CoreServer(Path(td)/'db',Path(td)/'blobs',Path(td)/'sock') as server:
                 server.travel_service=TravelService(server.store,'owner','chat',clock=lambda:NOW,allow_synthetic=True)
                 client=CoreClient(Path(td)/'sock')
-                c=client.travel('start_comparison',{'query':query(),'request_key':'socket-1'})
+                c=travel_write(client.travel, 'start_comparison', {'query':query(),'request_key':'socket-1'}, owner='owner')
                 lease=client.travel('lease_job',{'comparison_id':c['comparison_id']})
                 r=client.travel('record_provider_result',dict(lease,provider_id='synthetic_ota_a',status='success',offers=[offer()]))
                 client.travel('finish_job',dict(lease,expected_revision=r['revision']))

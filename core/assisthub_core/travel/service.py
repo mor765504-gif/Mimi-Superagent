@@ -34,8 +34,35 @@ class TravelService:
                 material_binding=dict(row)
             content=(Path(self.store.blob_dir)/material_binding['blob_sha']).read_text()
             args['_material']={'material_ref':material_binding['id'],'kind':material_binding['kind'],'content':content}
+        # Import authorization binds content to the original turn, including the
+        # plugin's single-URL derivation. Blob I/O stays outside the writer lock.
+        turn_binding=None; source_binding=None; turn_content=None
+        import_request=(operation=='import_promotion' or operation in ('register_ingress','authorize_tool') and args.get('tool')=='import_travel_offer')
+        if import_request:
+            with transaction(self.store) as conn:
+                message=args.get('message_id') if operation=='register_ingress' else None
+                if message is None:
+                    public=args.get('arguments',args)
+                    ingress=conn.execute('SELECT message_id FROM travel_ingress WHERE id=? AND owner=? AND operation=?',(public.get('request_key'),self.owner,'import_travel_offer')).fetchone()
+                    message=ingress[0] if ingress else None
+                turn=conn.execute("SELECT * FROM travel_ingress WHERE owner=? AND operation='turn' AND message_id=?",(self.owner,message)).fetchone()
+                if turn:
+                    turn_binding=dict(turn)
+                    source=conn.execute('SELECT * FROM travel_materials WHERE id=? AND owner=?',(loads(turn['payload_json'])['material_ref'],self.owner)).fetchone()
+                    require(source is not None,'material_unavailable');source_binding=dict(source)
+            if source_binding:
+                if material_binding and source_binding['blob_sha']==material_binding['blob_sha']:
+                    turn_content=args['_material']['content']
+                else:
+                    from pathlib import Path
+                    turn_content=(Path(self.store.blob_dir)/source_binding['blob_sha']).read_text()
         with transaction(self.store) as conn:
             self.conn=conn; self.now=self.clock(); self.ts=self.now.isoformat()
+            self.turn_content=turn_content
+            if turn_binding:
+                turn=conn.execute('SELECT * FROM travel_ingress WHERE id=?',(turn_binding['id'],)).fetchone()
+                source=conn.execute('SELECT * FROM travel_materials WHERE id=?',(source_binding['id'],)).fetchone()
+                require(turn is not None and dict(turn)==turn_binding and source is not None and dict(source)==source_binding,'material_binding_changed')
             if material_binding is not None:
                 row=conn.execute('SELECT * FROM travel_materials WHERE id=? AND owner=?',(args.get('material_ref'),self.owner)).fetchone()
                 require(row is not None and dict(row)==material_binding,'material_binding_changed')
@@ -53,6 +80,11 @@ class TravelService:
         cur=self.conn.execute("INSERT INTO jobs(kind,dedupe_key,input_version,payload_json,state,attempts,max_attempts,run_after,updated_at) VALUES (?,?, '1',?,'queued',0,5,?,?)",('travel', 'travel:'+cid,dumps(payload),self.ts,self.ts))
         return cur.lastrowid
     def op_start_comparison(self,a):
+        self.authorize_write('compare_flights',a)
+        require(set(a)<={'query','request_key'},'invalid_arguments')
+        return self.create_comparison(a)
+    def create_comparison(self,a):
+        # Internal only: callers authorize either ingress or the current due watch.
         old=self.cached('compare',a)
         if old: return self.op_read_comparison({'comparison_id':old['comparison_id']})
         raw=dict(a['query'])
@@ -215,6 +247,7 @@ class TravelService:
     def op_manage_watch(self,a):
         operation=a.get('operation');require(operation in ('create','update','pause','resume','cancel','list'),'invalid_watch_operation')
         if operation=='list': return {'watches':[self.watch_result(w) for w in self.conn.execute('SELECT * FROM travel_watches WHERE owner=? ORDER BY created_at',(self.owner,))]}
+        self.authorize_write('manage_flight_watch',a)
         old=self.cached('watch:'+operation,a)
         if old: return old
         if operation=='create':
@@ -250,7 +283,9 @@ class TravelService:
             pending=self.conn.execute("SELECT 1 FROM travel_comparisons c JOIN jobs j ON j.id=c.job_id WHERE c.watch_id=? AND j.state IN ('queued','leased')",(w['id'],)).fetchone()
             if pending: continue
             data=loads(w['snapshot_json']);key='watch:%s:%s:%s'%(w['id'],w['version'],w['next_check_at'])
-            c=self.op_start_comparison({'query':data['query'],'request_key':key,'watch_id':w['id'],'watch_version':w['version']})
+            current=self.watch(w['id'])
+            require(current['status']=='active' and current['version']==w['version'] and instant(current['expires_at'])>self.now and instant(current['next_check_at'])<=self.now,'stale_watch')
+            c=self.create_comparison({'query':data['query'],'request_key':key,'watch_id':w['id'],'watch_version':w['version']})
             results.append(c)
             self.conn.execute('UPDATE travel_watches SET next_check_at=?,updated_at=? WHERE id=?',((self.now+timedelta(hours=data['schedule']['interval_hours'])).isoformat(),self.ts,w['id']))
         return results
@@ -357,15 +392,46 @@ class TravelService:
         old=self.conn.execute('SELECT * FROM travel_ingress WHERE id=?',(key,)).fetchone()
         # Domain refusal travels in the result: the frozen socket envelope maps
         # TravelError to BAD_REQUEST and does not preserve its domain code.
-        if old and loads(old['payload_json'])!=arguments:
+        if old and dumps(loads(old['payload_json']))!=dumps(arguments):
             return {'error':{'code':'message_operation_payload_conflict'}}
+        self.validate_turn(a,tool,arguments,recheck_action=not self.consumed(tool,arguments,key))
         if not old:self.conn.execute('INSERT INTO travel_ingress VALUES (?,?,?,?,?,?)',(key,self.owner,namespace,a['message_id'],dumps(arguments),self.ts))
         return {'request_key':key}
-    def op_authorize_tool(self,a):
-        arguments=dict(a['arguments']);key=arguments.pop('request_key',None)
-        namespace=a['tool']+(':'+arguments.get('operation','') if a['tool']=='manage_flight_watch' else '')
+    def consumed(self,tool,arguments,key):
+        operation={'compare_flights':'compare','verify_flight_offer':'verify','import_travel_offer':'import'}.get(tool)
+        if tool=='manage_flight_watch':operation='watch:'+arguments.get('operation','')
+        return operation is not None and self.conn.execute('SELECT 1 FROM travel_requests WHERE owner=? AND operation=? AND request_key=?',(self.owner,operation,key)).fetchone() is not None
+    def validate_turn(self,a,tool,arguments,recheck_action=True):
+        turn=self.op_read_turn(a)
+        require(turn is not None and not turn.get('blocked'),'trusted_turn_required')
+        action=turn.get('action')
+        if action and action['action']!='watch_prompt':
+            require(tool==action['tool'] and dumps(arguments)==dumps(action['arguments']),'card_action_mismatch')
+            # Before first execution, recheck the resolved card version and expiry.
+            # Consumed exact requests replay their receipt despite later changes.
+            if recheck_action:self.op_resolve_action(dict(a,action_ref=action['action_ref']))
+        if tool=='import_travel_offer':
+            row=self.conn.execute('SELECT * FROM travel_materials WHERE id=? AND owner=?',(arguments.get('material_ref'),self.owner)).fetchone()
+            require(row is not None and row['kind']==arguments.get('material_type'),'material_unavailable')
+            expected='material:'+hashlib.sha256(dumps([self.owner,a['message_id'],row['kind'],row['blob_sha']]).encode()).hexdigest()
+            require(row['id']==expected and self.turn_content is not None,'material_turn_mismatch')
+            content=self.turn_content
+            if row['kind']=='url':
+                import re
+                urls=re.findall(r'https://[^\s<>]+',content)
+                require(len(urls)==1,'one_material_url_required');content=urls[0]
+            require(row['blob_sha']==hashlib.sha256(content.encode()).hexdigest(),'material_turn_mismatch')
+    def authorize_write(self,tool,a,derived=()):
+        arguments={k:v for k,v in a.items() if k not in derived}
+        key=arguments.pop('request_key',None)
+        namespace=tool+(':'+arguments.get('operation','') if tool=='manage_flight_watch' else '')
         row=self.conn.execute('SELECT * FROM travel_ingress WHERE id=? AND owner=? AND operation=?',(key,self.owner,namespace)).fetchone()
-        require(row is not None and loads(row['payload_json'])==arguments,'trusted_ingress_required')
+        require(row is not None and dumps(loads(row['payload_json']))==dumps(arguments),'trusted_ingress_required')
+        # Ingress has no TTL/consumed flag: exact requests remain replayable.
+        # Card-backed requests retain their existing expiry/revision checks.
+        self.validate_turn({'sender_id':self.owner,'chat_id':self.chat,'message_id':row['message_id']},tool,arguments,recheck_action=not self.consumed(tool,arguments,key))
+    def op_authorize_tool(self,a):
+        self.authorize_write(a['tool'],a['arguments'])
         return {'authorized':True}
     def op_register_material(self,a):
         # Blob bytes were registered outside this transaction by call().
@@ -376,6 +442,7 @@ class TravelService:
     def op_resolve_material(self,a):
         return a['_material']
     def op_import_promotion(self,a):
+        self.authorize_write('import_travel_offer',a,derived=('candidate','_material'))
         old=self.cached('import',a)
         if old:return old
         material=self.op_resolve_material(a)
@@ -387,6 +454,7 @@ class TravelService:
         result=dict(candidate,import_id=uid(),linked_comparison_id=a.get('comparison_id'),applied=False,stored=True)
         return self.cache('import',a,result)
     def op_prepare_verify(self,a):
+        self.authorize_write('verify_flight_offer',a)
         old=self.cached('verify',a)
         if old:
             done=self.cached('verify_result',a)
@@ -479,6 +547,12 @@ class TravelService:
         return {'revision':c['revision']+1,'status':data['status']}
     def op_register_turn(self,a):
         self.identity(a);material=self.op_resolve_material(a)
+        expected='material:'+hashlib.sha256(dumps([self.owner,a['message_id'],material['kind'],hashlib.sha256(material['content'].encode()).hexdigest()]).encode()).hexdigest()
+        require(material['material_ref']==expected,'material_turn_mismatch')
+        old=self.op_read_turn(a)
+        if old:
+            require(old['material_ref']==a['material_ref'],'turn_payload_conflict')
+            return old
         key=hashlib.sha256(dumps([self.owner,self.chat,a['message_id'],'turn']).encode()).hexdigest()
         turn={'message_id':a['message_id'],'material_ref':a['material_ref'],'action':None,'blocked':False}
         text=material['content']
@@ -489,7 +563,7 @@ class TravelService:
                 require(set(payload)=={'frugal_action_ref'},'invalid_frugal_action')
                 turn['action']=self.op_resolve_action(dict(a,action_ref=payload['frugal_action_ref']))
             except (ValueError,TravelError,TypeError):turn['blocked']=True
-        self.conn.execute('INSERT OR REPLACE INTO travel_ingress VALUES (?,?,?,?,?,?)',(key,self.owner,'turn',a['message_id'],dumps(turn),self.ts))
+        self.conn.execute('INSERT OR IGNORE INTO travel_ingress VALUES (?,?,?,?,?,?)',(key,self.owner,'turn',a['message_id'],dumps(turn),self.ts))
         return turn
     def op_read_turn(self,a):
         self.identity(a)

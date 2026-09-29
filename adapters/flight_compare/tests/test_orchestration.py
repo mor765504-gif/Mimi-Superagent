@@ -1,3 +1,4 @@
+from core.tests.travel_fixture import travel_write
 import asyncio
 import tempfile
 import unittest
@@ -30,7 +31,7 @@ class Orchestration(unittest.TestCase):
                 server.travel_service=TravelService(server.store,'u','chat',clock=lambda:NOW,allow_synthetic=True)
                 client=CoreClient(p/'sock');providers={n:Fake(n,s,'google' if n in ('a','b') else n) for n,s in [('a','success'),('b','success'),('c','timeout'),('d','parse_error'),('e','no_inventory')]}
                 q=query();q['provider_scope']=list(providers)
-                c=client.travel('start_comparison',{'query':q,'request_key':'test'})
+                c=travel_write(client.travel, 'start_comparison', {'query':q,'request_key':'test'}, owner='u')
                 r=asyncio.run(run_comparison(c,WorkerDeps(client,providers,provider_timeout=.02,promotion_fetcher=unavailable_promotions)))
                 states={s['provider_id']:s['status'] for s in r['coverage']['sources']}
                 self.assertEqual(states,dict(a='success',b='success',c='timeout',d='parse_error',e='no_inventory'))

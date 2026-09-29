@@ -1,3 +1,4 @@
+from core.tests.travel_fixture import authorized_args, ingress, travel_write
 import tempfile,unittest
 from pathlib import Path
 from assisthub_core.server import CoreServer
@@ -25,11 +26,12 @@ class Verification(unittest.TestCase):
             with CoreServer(p/'db',p/'blobs',p/'sock') as s:
                 s.travel_service=TravelService(s.store,'u','chat',clock=lambda:NOW,allow_synthetic=True);c=CoreClient(p/'sock')
                 q=agoda_query();q['provider_scope']=['agoda']
-                snap=c.travel('start_comparison',{'query':q,'request_key':'agoda'});lease=c.travel('lease_job',snap)
+                snap=travel_write(c.travel, 'start_comparison', {'query':q,'request_key':'agoda'}, owner='u');lease=c.travel('lease_job',snap)
                 r=c.travel('record_provider_result',dict(lease,provider_id='agoda',status='success',offers=[old]))
                 c.travel('finish_job',dict(lease,expected_revision=r['revision']))
                 stored=c.travel('read_comparison',snap)['offers'][0]
                 args=dict(comparison_id=snap['comparison_id'],offer_id=stored['offer_id'],expected_offer_version=1,request_key='quote')
+                args=authorized_args(c.travel,'prepare_verify',args,owner='u')
                 result=asyncio.run(FlightTools(c,{'agoda':Provider({'access_mode':'public_browser'})}).verify(args))
                 self.assertEqual(result['status'],'success');self.assertEqual(result['new_offer_version'],2)
                 latest=c.travel('read_comparison',snap)['offers'][0]
@@ -39,21 +41,22 @@ class Verification(unittest.TestCase):
                 # A known product change is still forbidden, even after enrichment is supported.
                 quote['offer']['fare_brand']='Economy Flex'
                 args.update(expected_offer_version=2,request_key='wrong-product')
+                args=authorized_args(c.travel,'prepare_verify',args,owner='u')
                 with self.assertRaises(CoreError):asyncio.run(FlightTools(c,{'agoda':Provider({'access_mode':'public_browser'})}).verify(args))
     def test_V01_V02_V04_no_search_promotion_old_version_login(self):
         with tempfile.TemporaryDirectory(dir='/tmp') as td:
             p=Path(td)
             with CoreServer(p/'db',p/'blobs',p/'sock') as s:
                 s.travel_service=TravelService(s.store,'u','chat',clock=lambda:NOW,allow_synthetic=True);c=CoreClient(p/'sock')
-                snap=c.travel('start_comparison',{'query':query(),'request_key':'c'});lease=c.travel('lease_job',snap)
+                snap=travel_write(c.travel, 'start_comparison', {'query':query(),'request_key':'c'}, owner='u');lease=c.travel('lease_job',snap)
                 r=c.travel('record_provider_result',dict(lease,provider_id='synthetic_ota_a',status='success',offers=[offer()]))
                 c.travel('finish_job',dict(lease,expected_revision=r['revision']))
                 snap=c.travel('read_comparison',snap);o=snap['offers'][0]
                 args={'comparison_id':snap['comparison_id'],'offer_id':o['offer_id'],'expected_offer_version':2,'request_key':'v'}
-                with self.assertRaises(CoreError):c.travel('prepare_verify',args)
+                with self.assertRaises(CoreError):travel_write(c.travel, 'prepare_verify', args, owner='u')
                 args['expected_offer_version']=1
                 identity=dict(sender_id='u',chat_id='chat',message_id='verify1',tool='verify_flight_offer',arguments={k:v for k,v in args.items() if k!='request_key'})
-                args.update(c.travel('register_ingress',identity))
+                args.update(ingress(c.travel, identity))
                 tools=FlightTools(c,{'synthetic_ota_a':FakeQuote({'access_mode':'public_http'})})
                 result=tools.call('verify_flight_offer',args)
                 self.assertEqual(result['data']['status'],'login_required');self.assertEqual(result['data']['observation_stage'],'supplier_quote')
@@ -69,13 +72,13 @@ class Verification(unittest.TestCase):
             p=Path(td);now=[NOW]
             with CoreServer(p/'db',p/'blobs',p/'sock') as server:
                 server.travel_service=TravelService(server.store,'u','chat',clock=lambda:now[0],allow_synthetic=True);client=CoreClient(p/'sock')
-                snapshot=client.travel('start_comparison',{'query':query(),'request_key':'recover'});lease=client.travel('lease_job',snapshot)
+                snapshot=travel_write(client.travel, 'start_comparison', {'query':query(),'request_key':'recover'}, owner='u');lease=client.travel('lease_job',snapshot)
                 receipt=client.travel('record_provider_result',dict(lease,provider_id='synthetic_ota_a',status='success',offers=[offer()]))
                 client.travel('finish_job',dict(lease,expected_revision=receipt['revision']));o=client.travel('read_comparison',snapshot)['offers'][0]
                 providers={'synthetic_ota_a':FakeQuote({'access_mode':'public_http'})}
                 for mode in ('due','comparison'):
                     args=dict(comparison_id=snapshot['comparison_id'],offer_id=o['offer_id'],expected_offer_version=1,request_key=mode)
-                    client.travel('prepare_verify',args);client.travel('lease_job',snapshot);now[0]+=timedelta(seconds=240)
+                    args=authorized_args(client.travel, 'prepare_verify', args, owner='u');client.travel('prepare_verify',args);client.travel('lease_job',snapshot);now[0]+=timedelta(seconds=240)
                     if mode=='due':asyncio.run(run_due(client=client,providers=providers))
                     else:asyncio.run(run_comparison(snapshot,WorkerDeps(client,providers)))
                     result=asyncio.run(FlightTools(client,providers).verify(args))

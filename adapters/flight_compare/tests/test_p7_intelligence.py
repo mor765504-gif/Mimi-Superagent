@@ -1,3 +1,4 @@
+from core.tests.travel_fixture import ingress, travel_write
 import copy
 import unittest
 from dataclasses import replace
@@ -193,9 +194,9 @@ class Persistence(unittest.TestCase):
         candidate = extract(Material(material['material_ref'], 'text', 'Currency USD seasonal sale'),
                             ImportContext(NOW), Fake([ExecutionResult('unknown', diagnostics=diagnostics)]), Flags(True))
         args = dict(material_ref=material['material_ref'], candidate=candidate, request_key='diag-import')
-        result = self.service.call('import_promotion', args)
+        result = travel_write(self.service.call, 'import_promotion', args, owner='owner')
         self.assertEqual(result['execution_diagnostics'], list(diagnostics))
-        self.assertEqual(self.service.call('import_promotion', args), result)
+        self.assertEqual(travel_write(self.service.call, 'import_promotion', args, owner='owner'), result)
         self.assertEqual(result['extracted_rules'], [])
         self.assertEqual(self.count('travel_promotions'), 0)
 
@@ -211,9 +212,9 @@ class Persistence(unittest.TestCase):
         port = make_execution_port(context=ExecutionContext('owner', 'frugal', 'import'), env=ENV,
             transport=transport, submit_usage=lambda r: usage.append(r) or True, spool_dir=self.root/'usage')
         handle = self.service.call('register_material', dict(sender_id='owner', chat_id='chat',
-            message_id='runner-material', kind='text', content=text))
+            message_id='runner-import', kind='text', content=text))
         args = dict(handle, material_type='text', comparison_id=self.args['comparison_id'])
-        args.update(self.service.call('register_ingress', dict(sender_id='owner', chat_id='chat',
+        args.update(ingress(self.service.call, dict(sender_id='owner', chat_id='chat',
             message_id='runner-import', tool='import_travel_offer', arguments=args)))
         service = self.service
         class Client:
@@ -384,9 +385,9 @@ class Persistence(unittest.TestCase):
     def test_import_semantic_fallback_uses_existing_core_and_sanitizes(self):
         text = 'USD save USD 10.05'
         handle = self.service.call('register_material', dict(sender_id='owner', chat_id='chat',
-            message_id='material-event', kind='text', content=text))
+            message_id='import-event', kind='text', content=text))
         args = dict(handle, material_type='text', comparison_id=self.args['comparison_id'])
-        trusted = self.service.call('register_ingress', dict(sender_id='owner', chat_id='chat',
+        trusted = ingress(self.service.call, dict(sender_id='owner', chat_id='chat',
             message_id='import-event', tool='import_travel_offer', arguments=args))
         args.update(trusted)
         service = self.service
@@ -460,9 +461,9 @@ class Persistence(unittest.TestCase):
     def test_import_unavailable_records_unknown_without_changing_quotes(self):
         service = self.service
         handle = service.call('register_material', dict(sender_id='owner', chat_id='chat',
-            message_id='unavailable-material', kind='text', content='会员专享未知折扣'))
+            message_id='unavailable-import', kind='text', content='会员专享未知折扣'))
         args = dict(handle, material_type='text', comparison_id=self.args['comparison_id'])
-        args.update(service.call('register_ingress', dict(sender_id='owner', chat_id='chat',
+        args.update(ingress(service.call, dict(sender_id='owner', chat_id='chat',
             message_id='unavailable-import', tool='import_travel_offer', arguments=args)))
         class Client:
             def travel(self, operation, args): return service.call(operation, args)

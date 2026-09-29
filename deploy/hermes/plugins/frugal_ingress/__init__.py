@@ -132,6 +132,9 @@ def card_command(raw_args, ctx):
         turn = client().travel('read_turn', who)
         if not turn or turn.get('blocked') or not turn.get('action'):
             raise ValueError('invalid_card_context')
+        material = client().travel('resolve_material', {'material_ref':turn['material_ref']})
+        if material['content'] != '/card ' + raw_args:
+            raise ValueError('card_turn_payload_mismatch')
         action = turn['action']
         if action['action'] == 'watch_prompt':
             return '请补充盯价阈值、截止时间与检查周期；尚未创建盯价。'

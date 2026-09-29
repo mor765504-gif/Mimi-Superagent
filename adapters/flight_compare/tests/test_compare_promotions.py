@@ -1,3 +1,4 @@
+from core.tests.travel_fixture import travel_write
 import asyncio,tempfile,unittest
 from pathlib import Path
 from assisthub_core.server import CoreServer
@@ -20,7 +21,7 @@ class ComparePromotions(unittest.TestCase):
             with CoreServer(p/'db',p/'blobs',p/'sock') as s:
                 s.travel_service=TravelService(s.store,'u','chat',clock=lambda:NOW,allow_synthetic=True);c=CoreClient(p/'sock')
                 q=query();q['provider_scope']=['synthetic_ota_a']
-                snapshot=c.travel('start_comparison',{'query':q,'request_key':'auto'})
+                snapshot=travel_write(c.travel, 'start_comparison', {'query':q,'request_key':'auto'}, owner='u')
                 result=asyncio.run(run_comparison(snapshot,WorkerDeps(c,{'synthetic_ota_a':Provider()},promotion_fetcher=public_source)))
                 self.assertEqual(result['promotion_coverage']['status'],'success')
                 self.assertEqual(result['promotions'][0]['campaign_id'],'TRIPFLIGHT26')
@@ -38,14 +39,14 @@ class ComparePromotions(unittest.TestCase):
             p=Path(td)
             with CoreServer(p/'db',p/'blobs',p/'sock') as server:
                 server.travel_service=TravelService(server.store,'u','chat',clock=lambda:NOW,allow_synthetic=True);c=CoreClient(p/'sock')
-                snap=c.travel('start_comparison',{'query':query(),'request_key':'conditional'})
+                snap=travel_write(c.travel, 'start_comparison', {'query':query(),'request_key':'conditional'}, owner='u')
                 material=c.travel('register_material',{'sender_id':'u','chat_id':'chat','message_id':'terms','kind':'text','content':'测试活动规则：金额与期限明确，本人名额未知'})
                 coupon=rule('conditional-coupon',quota_status='unknown',eligibility_status='conditional',evidence_ref=material['material_ref'])
-                c.travel('import_promotion',dict(material,comparison_id=snap['comparison_id'],request_key='import',candidate={'extracted_rules':[coupon]}))
+                travel_write(c.travel, 'import_promotion', dict(material,comparison_id=snap['comparison_id'],request_key='import',candidate={'extracted_rules':[coupon]}), owner='u')
                 lease=c.travel('lease_job',snap);receipt=c.travel('record_provider_result',dict(lease,provider_id='synthetic_ota_a',status='success',offers=[offer()]))
                 c.travel('finish_job',dict(lease,expected_revision=receipt['revision']));snap=c.travel('read_comparison',snap)
                 self.assertEqual(snap['offers'][0]['pricing']['cash_best']['cash_due_now_estimate'],129000)
-                watch=c.travel('manage_watch',dict(operation='create',comparison_id=snap['comparison_id'],condition={'currency':'CNY','below_minor':125000,'allow_conditional':True},schedule={'interval_hours':6},expires_at='2026-10-15T00:00:00+08:00',request_key='watch'))
+                watch=travel_write(c.travel, 'manage_watch', dict(operation='create',comparison_id=snap['comparison_id'],condition={'currency':'CNY','below_minor':125000,'allow_conditional':True},schedule={'interval_hours':6},expires_at='2026-10-15T00:00:00+08:00',request_key='watch'), owner='u')
                 args=dict(watch,comparison_id=snap['comparison_id'],offer=snap['offers'][0]);candidate=c.travel('watch_candidate',args)
                 class Lark:
                     cards=[]

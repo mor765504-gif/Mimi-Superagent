@@ -1,3 +1,4 @@
+from core.tests.travel_fixture import travel_write
 import json
 import unittest
 from datetime import timedelta
@@ -46,7 +47,7 @@ class ConditionalWatch(unittest.TestCase):
         self.snapshot=self.service.call('read_comparison',c);self.o=self.snapshot['offers'][0]
         condition={'currency':'CNY','below_minor':125000}
         if optin is not None:condition['allow_conditional']=optin
-        self.w=self.service.call('manage_watch',dict(operation='create',comparison_id=self.cid,condition=condition,schedule={'interval_hours':6},expires_at='2026-10-15T00:00:00+08:00',request_key='w'))
+        self.w=travel_write(self.service.call, 'manage_watch', dict(operation='create',comparison_id=self.cid,condition=condition,schedule={'interval_hours':6},expires_at='2026-10-15T00:00:00+08:00',request_key='w'), owner='owner')
     def candidate(self):return self.service.call('watch_candidate',dict(self.w,comparison_id=self.cid,offer=self.o))
     def test_default_rejects_conditional(self):
         self.setup_watch();self.assertFalse(self.candidate()['notify'])
@@ -71,7 +72,7 @@ class ConditionalWatch(unittest.TestCase):
         self.setup_watch(True,partial=True);self.assertFalse(self.candidate()['notify'])
     def test_stale_complete_base_rejected_and_boolean_optin_required(self):
         self.setup_watch(True);self.now+=timedelta(hours=1);self.assertFalse(self.candidate()['notify'])
-        with self.assertRaises(TravelError):self.service.call('manage_watch',dict(operation='update',watch_id=self.w['watch_id'],expected_version=self.w['version'],condition={'currency':'CNY','below_minor':125000,'allow_conditional':'true'},request_key='invalid-optin'))
+        with self.assertRaises(TravelError):travel_write(self.service.call, 'manage_watch', dict(operation='update',watch_id=self.w['watch_id'],expected_version=self.w['version'],condition={'currency':'CNY','below_minor':125000,'allow_conditional':'true'},request_key='invalid-optin'), owner='owner')
     def test_assumptions_cannot_be_relabelled_or_sent_after_change(self):
         self.setup_watch(True);candidate=self.candidate()
         with self.assertRaises(TravelError):self.service.call('claim_delivery',dict(candidate,notification_kind='confirmed_price',assumptions=[]))
@@ -80,5 +81,5 @@ class ConditionalWatch(unittest.TestCase):
         with self.assertRaises(TravelError):self.service.call('check_delivery',{'delivery_id':claim['delivery_id']})
     def test_cancel_preserves_no_send(self):
         self.setup_watch(True);candidate=self.candidate()
-        self.service.call('manage_watch',dict(operation='cancel',watch_id=self.w['watch_id'],expected_version=self.w['version'],request_key='cancel'))
+        travel_write(self.service.call, 'manage_watch', dict(operation='cancel',watch_id=self.w['watch_id'],expected_version=self.w['version'],request_key='cancel'), owner='owner')
         with self.assertRaises(TravelError):self.service.call('claim_delivery',candidate)

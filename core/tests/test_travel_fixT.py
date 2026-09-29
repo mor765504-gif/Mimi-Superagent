@@ -1,3 +1,4 @@
+from core.tests.travel_fixture import travel_write
 from datetime import timedelta
 from .test_travel_watch import Watch
 from .test_travel_contracts import offer
@@ -14,7 +15,7 @@ class WatchFences(Watch):
                 else:
                     args=dict(operation=operation,watch_id=w['watch_id'],expected_version=w['version'],request_key=operation)
                     if operation=='update':args['condition']={'currency':'CNY','below_minor':120000}
-                    self.service.call('manage_watch',args)
+                    travel_write(self.service.call, 'manage_watch', args, owner='owner')
                 with self.assertRaises(TravelError):self.service.call('acquire_resource',dict(lease,resource='browser'))
                 with self.assertRaises(TravelError):self.service.call('record_provider_result',dict(lease,provider_id='synthetic_ota_a',status='success',offers=[offer()]))
                 self.assertIsNone(self.service.call('lease_job',c))
@@ -34,7 +35,7 @@ class WatchFences(Watch):
                 else:
                     args=dict(operation=operation,watch_id=w['watch_id'],expected_version=w['version'],request_key=operation)
                     if operation=='update':args['condition']={'currency':'CNY','below_minor':120000}
-                    self.service.call('manage_watch',args)
+                    travel_write(self.service.call, 'manage_watch', args, owner='owner')
                 receipt=self.service.call('record_delivery',dict(delivery_id=claim['delivery_id'],status='sent',message_id='actual-send'))
                 self.assertTrue(receipt['applied'])
                 self.assertIsNone(self.store.conn.execute('SELECT baseline_json FROM travel_watches WHERE id=?',(w['watch_id'],)).fetchone()[0])
@@ -49,6 +50,9 @@ class MaterialIO(Watch):
         who={'sender_id':'owner','chat_id':'chat','message_id':'m'}
         material=self.service.call('register_material',dict(who,kind='text',content='hello'))
         for operation,args in [('resolve_material',material),('register_turn',dict(who,**material)),('import_promotion',dict(material,request_key='import',candidate={'extracted_rules':[]}))]:
+            if operation=='import_promotion':
+                args['material_type']='text'
+                args.update(self.service.call('register_ingress',dict(who,tool='import_travel_offer',arguments={k:v for k,v in args.items() if k not in ('candidate','request_key')})))
             entered=Event();release=Event();written=Event();errors=[]
             original=Path.read_text
             observed=[]

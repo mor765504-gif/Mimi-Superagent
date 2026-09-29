@@ -1,3 +1,4 @@
+from core.tests.travel_fixture import travel_write
 import tempfile
 import unittest
 from pathlib import Path
@@ -30,7 +31,7 @@ class Cards(unittest.TestCase):
             p=Path(td)
             with CoreServer(p/'db',p/'blobs',p/'sock') as s:
                 s.travel_service=TravelService(s.store,'u','chat',clock=lambda:NOW,allow_synthetic=True);c=CoreClient(p/'sock')
-                snapshot=c.travel('start_comparison',{'query':query(),'request_key':'x'});lease=c.travel('lease_job',snapshot)
+                snapshot=travel_write(c.travel, 'start_comparison', {'query':query(),'request_key':'x'}, owner='u');lease=c.travel('lease_job',snapshot)
                 r=c.travel('record_provider_result',dict(lease,provider_id='synthetic_ota_a',status='success',offers=[offer()]))
                 snapshot=c.travel('read_comparison',{'comparison_id':snapshot['comparison_id']})
                 actions=c.travel('create_actions',snapshot);ref=next(iter(actions.values()))[0]['action_ref']
