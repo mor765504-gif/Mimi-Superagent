@@ -9,7 +9,11 @@ import inspect
 import json
 import math
 import re
+import sys
 from typing import Callable
+
+# Preserve the existing finite-number envelope without converting model ints to floats.
+MAX_FINITE_INTEGER = int(sys.float_info.max)
 
 AUTHORITY_KEYS = frozenset(('owner', 'owner_id', 'chat', 'chat_id', 'profile',
                             'task_scope', 'file_path', 'path', 'local_path', 'cancel_token',
@@ -65,11 +69,15 @@ def validate(value, schema):
     kind = schema['type']
     if isinstance(kind, list):
         kind = 'null' if value is None else kind[0]
-    matches = {'object': isinstance(value, dict), 'array': isinstance(value, list),
-               'string': isinstance(value, str), 'integer': type(value) is int,
-               'number': type(value) in (int, float) and math.isfinite(value),
-               'boolean': type(value) is bool, 'null': value is None}
-    if not matches[kind] or ('enum' in schema and value not in schema['enum']):
+    if kind in ('integer', 'number'):
+        matches = type(value) is int and -MAX_FINITE_INTEGER <= value <= MAX_FINITE_INTEGER
+        if kind == 'number' and type(value) is float:
+            matches = math.isfinite(value)
+    else:
+        matches = {'object': isinstance(value, dict), 'array': isinstance(value, list),
+                   'string': isinstance(value, str), 'boolean': type(value) is bool,
+                   'null': value is None}[kind]
+    if not matches or ('enum' in schema and value not in schema['enum']):
         raise ValueError('schema value mismatch')
     if kind == 'object':
         props = schema.get('properties', {})
