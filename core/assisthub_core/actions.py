@@ -177,3 +177,7 @@ def get_actions(conn, now, include_closed=False):
     return {"waiting_for_you": [i for i in items if i["state"] == "staged"],
             "approved": [i for i in items if i["state"] == "approved"],
             "other": [i for i in items if i["state"] not in ("staged", "approved")]}
+
+# P6 uses a separate Core-owned two-phase executor: filesystem I/O must not run
+# inside Store.command's SQLite transaction. No existing executor behavior changes.
+ACTION_LEVELS['secretary_skill_publish'] = 'P2'
