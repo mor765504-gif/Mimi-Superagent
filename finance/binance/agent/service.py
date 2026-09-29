@@ -188,9 +188,14 @@ class Service:
         for t in fills:
             fees[t['commissionAsset']] = fees.get(t['commissionAsset'], Decimal(0)) + Decimal(t['commission'])
         failed = [self._order(o) for o in orders if o.get('status') in FAILED_BINANCE]
+        # Only orders that reached Binance: an order Binance refused, or one whose outcome is UNKNOWN.
+        # Requests stopped by the risk engine or the live switch never left this server; listing them
+        # here made the model believe the user had placed orders.
         local = [{'request_id': r['request_id'], 'symbol': r['symbol'], 'side': r['side'], 'amount': r['amount'],
-                  'status': r['status'], 'source': r['source'], 'time': iso(r['created_at'])}
-                 for r in self.ledger.since(since, ('REJECTED', 'UNKNOWN')) if r['source'] == 'live']
+                  'status': r['status'], 'time': iso(r['created_at']),
+                  'binance_error': json.loads(r['detail'] or '{}').get('binance_msg')}
+                 for r in self.ledger.since(since, ('REJECTED', 'UNKNOWN'))
+                 if r['status'] == 'UNKNOWN' or 'binance_code' in json.loads(r['detail'] or '{}')]
         orders.sort(key=lambda o: o.get('time') or 0, reverse=True)
         fills.sort(key=lambda t: t.get('time') or 0, reverse=True)
         return {'days': days, 'symbols': symbols,

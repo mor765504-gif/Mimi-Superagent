@@ -37,9 +37,11 @@ TOOLS = [
                          'assets'}})),
     ('binance_spot_order', 'spot_order', False,
      'Preview (default) or place a small market Spot order on BTCUSDC / BTCUSDT, sized in the quote stablecoin. '
-     'Every call runs the fixed risk checks and Binance\'s test-order; a preview never trades. execute=true places '
-     'a real order only if live trading is enabled on the server and every check passes -- set it only when the '
-     'user has explicitly asked to buy/sell now. You cannot override a rejection; report it.',
+     'Call it ONLY when the user explicitly asks to buy, sell, or preview/test an order with an amount -- never '
+     'for "看看币安", balances or history, and never on your own initiative. Every call runs the fixed risk '
+     'checks and Binance\'s test-order; a preview never trades. execute=true places a real order only if live '
+     'trading is enabled on the server and every check passes -- set it only when the user has explicitly asked '
+     'to buy/sell now. You cannot override a rejection; report it.',
      _schema({'symbol': {'type': 'string', 'enum': ['BTCUSDC', 'BTCUSDT']},
               'side': {'type': 'string', 'enum': ['BUY', 'SELL']},
               'quote_amount': {'type': 'number', 'description': 'amount in USDC/USDT, e.g. 20'},

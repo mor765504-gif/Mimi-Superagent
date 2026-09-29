@@ -320,6 +320,18 @@ class OrderTest(unittest.TestCase):
         self.assertEqual(svc.ledger.get(out['request_id'])['status'], 'REJECTED')
         self.assertEqual(again['result'], 'FILLED', again)
 
+    def test_activity_lists_only_orders_that_reached_binance(self):
+        svc, fake, clock, _ = make(live=False)
+        svc.spot_order(dict(ORDER, execute=True))  # stopped by the live switch: never sent
+        svc.live = True
+        fake.order_mode = 'reject'
+        clock.t += 700
+        svc.spot_order(dict(ORDER, execute=True))  # Binance refused it
+        failed = svc.activity(days=1)['failed_orders']
+        local = [f for f in failed if 'request_id' in f]
+        self.assertEqual(len(local), 1)
+        self.assertEqual(local[0]['binance_error'], 'Account has insufficient balance.')
+
     def test_timeout_that_actually_filled_is_recovered(self):
         svc, fake, clock, _ = make(live=True)
         fake.order_mode = 'timeout'
