@@ -1,6 +1,6 @@
 # AssistHub — current execution queue
 
-Date: 2026-09-26
+Date: 2026-09-29
 
 Architecture: [../architecture/LEAN_CORE.md](../architecture/LEAN_CORE.md)
 
@@ -99,6 +99,15 @@ Status: waiting items are live in Core schema v4 (`waiting`, `waiting_events`) w
 
 ### 7. Compatibility retirement
 Retire old PostgreSQL/API/bridge paths only after remaining consumers, rollback needs and replacement health are explicit. No “cleanup” deletion of still-running dependencies.
+
+### 8. Mimi 2026-09-29 upgrade programme
+Status: approved for construction; product implementation and deployment are not implied by the planning commit.
+
+Entry: [../plans/2026-09-29-mimi-upgrade/CONTROL.md](../plans/2026-09-29-mimi-upgrade/CONTROL.md). The programme covers Frugal ingress recovery, a bounded Luna execution layer, public/GitHub research, ebook acquisition, the user-fed secretary-school profile with controlled Skill publishing, and subscription-asset basics. It preserves the existing Lean Core, Hermes persona/runtime, VPN/SRE/Google/Moodle boundaries and the separate research-agent-v2 project.
+
+Construction starts with P0 baseline reconciliation because current main and area/frugal have diverged and the Frugal branch already carries an additive schema v8 and the later ingress-enable fix. Do not re-implement that historical bug blindly; establish current code/schema/profile truth first. Work packages that do not depend on a blocked live gate may proceed locally, but only one primary code writer is active at a time.
+
+Acceptance, model/tool paths and rollback rules are defined in the programme's WORKPACKAGES.md and per-feature specs. A package can be LOCAL_VERIFIED without being LIVE_VERIFIED; keep those states separate.
 
 ## Ready queue outside the main streams
 
