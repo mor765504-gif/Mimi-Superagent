@@ -6,10 +6,11 @@ import re
 import socket
 import ssl
 from dataclasses import dataclass
-from datetime import datetime,timedelta
+from datetime import date,datetime,timedelta
+from decimal import Decimal, InvalidOperation
 from html import unescape
 from urllib.parse import urlsplit,urljoin
-from assisthub_core.travel.contracts import TravelError,require
+from assisthub_core.travel.contracts import TravelError,require,CURRENCY_DIGITS,minor_units
 
 HOSTS={'www.trip.com','trip.com','m.ly.com','wx.17u.cn','www.google.com'}
 @dataclass
@@ -88,7 +89,113 @@ def extract_promotion(material,context):
     else:missing.append('rule_structure_incomplete')
     return dict(status='candidate',kind='promotion' if rules else 'unparsed_material',extracted_rules=rules,missing_conditions=missing,applied=False)
 
+TERM_FIELDS = ('market', 'sales_channel', 'currency', 'valid_from', 'valid_to',
+               'minimum_spend', 'fixed_discount', 'percent_discount', 'cap',
+               'payment_method', 'membership', 'card_eligibility', 'quota',
+               'claim_required', 'stacking', 'timezone')
+MONEY_FIELDS = ('minimum_spend', 'fixed_discount', 'percent_discount', 'cap')
+MARKETS = set('CN HK MO TW US GB SG MY TH JP KR AU NZ CA DE FR ID IN VN PH AE'.split())
+TIMEZONES = {'UTC', 'Asia/Shanghai', 'Asia/Hong_Kong', 'Asia/Taipei', 'Asia/Singapore',
+             'Asia/Kuala_Lumpur', 'Asia/Tokyo', 'Asia/Seoul', 'Asia/Bangkok',
+             'Europe/London', 'America/New_York', 'America/Los_Angeles', 'Australia/Sydney'}
+
+
+def located_terms(text, claims):
+    """Recomputable term candidates. Money uses labeled spans and Decimal only.
+
+    Values are advertised terms, not realized savings or eligibility. Unsupported
+    syntax stays unknown. Locators address the redacted text supplied to the model.
+    """
+    fields = {k: None for k in TERM_FIELDS}
+    evidence = {}
+    if not isinstance(claims, dict):
+        return fields, evidence
+    valid = {}
+    for name in TERM_FIELDS:
+        c = claims.get(name)
+        if not isinstance(c, dict):
+            continue
+        value, start, end, excerpt = (c.get(k) for k in ('value', 'start', 'end', 'excerpt'))
+        if (isinstance(value, str) and 0 < len(value) <= 240 and type(start) is int
+                and type(end) is int and 0 <= start < end <= len(text)
+                and isinstance(excerpt, str) and len(excerpt) <= 500 and text[start:end] == excerpt):
+            valid[name] = dict(value=value, start=start, end=end, excerpt=excerpt)
+    for name, c in valid.items():
+        value = c['value']
+        if name in MONEY_FIELDS or value != c['excerpt']:
+            continue
+        if name in ('market', 'currency', 'sales_channel', 'timezone', 'valid_from', 'valid_to', 'payment_method'):
+            # A code inside a larger word/code is not an evidenced token.
+            if ((c['start'] and text[c['start']-1].isalnum()) or
+                    (c['end'] < len(text) and text[c['end']].isalnum())):
+                continue
+        if name == 'currency': ok = value in CURRENCY_DIGITS
+        elif name == 'market': ok = value in MARKETS
+        elif name == 'sales_channel': ok = value in ('web', 'app')
+        elif name == 'timezone': ok = value in TIMEZONES
+        elif name in ('valid_from', 'valid_to'):
+            try:
+                ok = date.fromisoformat(value).isoformat() == value
+            except ValueError:
+                ok = False
+        elif name == 'payment_method': ok = value in ('Visa', 'Mastercard', 'UnionPay', 'Alipay', 'WeChat Pay', 'PayPal')
+        else:
+            # Free text must sit after a field-specific label, not just exist.
+            labels = {'membership': r'(?:membership|会员)', 'card_eligibility': r'(?:card eligibility|持卡资格)',
+                      'quota': r'(?:quota|名额)', 'claim_required': r'(?:claim required|需要领取)',
+                      'stacking': r'(?:stacking|叠加)'}
+            prefix = text[max(0, c['start']-40):c['start']]
+            ok = bool(re.search(labels[name] + r'\s*[:：]\s*$', prefix, re.I))
+        if ok:
+            fields[name], evidence[name] = value, c
+    number = r'([0-9]+(?:\.[0-9]+)?)'
+    currency = fields['currency']
+    unit = re.escape(currency) + r'\s*\$?\s*' if currency else r'(?!)'
+    patterns = {
+        'minimum_spend': r'(?:minimum spend|spend at least|满)\s*' + unit + number,
+        'fixed_discount': r'(?:save|discount|减)\s*' + unit + number,
+        'cap': r'(?:up to|max(?:imum)?|cap|最高(?:减)?)\s*' + unit + number,
+        'percent_discount': r'(?:discount|save|折扣)\s*' + number + r'\s*%',
+    }
+    for name in MONEY_FIELDS:
+        c = valid.get(name)
+        if not c or not currency:
+            continue
+        # A maximum anywhere in the material makes fixed-discount interpretation
+        # ambiguous. Demote to a cap only when the located span supports that cap.
+        maximum = bool(re.search(r'up to|max(?:imum)?|cap|最高', text, re.I))
+        target = 'cap' if name == 'fixed_discount' and maximum else name
+        match = re.fullmatch(patterns[target], c['excerpt'], re.I)
+        if not match or match.group(1) != c['value']:
+            continue
+        try:
+            if target == 'percent_discount':
+                amount = Decimal(c['value'])
+                if not 0 <= amount <= 100:
+                    continue
+                value = format(amount, 'f')
+            else:
+                value = minor_units(c['value'], currency)
+        except (ValueError, InvalidOperation):
+            continue
+        if fields[target] is not None and fields[target] != value:
+            fields[target] = None
+            evidence.pop(target, None)
+            continue
+        fields[target], evidence[target] = value, c
+    return fields, evidence
+
+
 def validate_candidate(candidate):
+    if 'source_text' in candidate:
+        text = candidate['source_text']
+        require(isinstance(text, str) and candidate.get('source_ref'), 'promotion_evidence_required')
+        require(candidate.get('material_version') == hashlib.sha256(text.encode()).hexdigest(), 'material_version_mismatch')
+        fields, evidence = located_terms(text, candidate.get('claims', {}))
+        require(candidate.get('fields') == fields and candidate.get('field_evidence') == evidence, 'field_evidence_mismatch')
+        expected = extract_promotion(Material(candidate['source_ref'], 'text', text),
+                                     ImportContext(datetime.fromisoformat(candidate['observed_at'])))
+        require(candidate.get('extracted_rules') == expected['extracted_rules'], 'untrusted_promotion_rules')
     for rule in candidate.get('extracted_rules',[]):
         require(rule.get('evidence_ref') and rule.get('evidence_excerpt'),'promotion_evidence_required')
         require(rule.get('eligibility_status')!='confirmed','material_cannot_confirm_eligibility')
