@@ -326,9 +326,10 @@ class TravelService:
         elif d['status']!='pending': return {'applied':False,'status':d['status']}
         if a['status']=='sent': require(bool(a.get('message_id')),'message_id_required')
         self.conn.execute('UPDATE travel_deliveries SET status=?,message_id=?,updated_at=? WHERE id=?',(a['status'],a.get('message_id'),self.ts,d['id']))
-        if d['watch_id'] and a['status']=='sent':
+        w=self.watch(d['watch_id']) if d['watch_id'] else None
+        if w is not None and a['status']=='sent' and w['version']==d['watch_version'] and w['status']=='active' and instant(w['expires_at'])>self.now:
             snapshot=loads(d['snapshot_json'])
-            self.conn.execute('UPDATE travel_watches SET baseline_json=? WHERE id=?',(dumps({'price':snapshot['price'],'currency':snapshot['currency'],'event_key':d['event_key'],'notification_kind':snapshot.get('notification_kind','confirmed_price'),'assumptions':snapshot.get('assumptions',[]),'selected_rule_versions':snapshot.get('selected_rule_versions',[])}),d['watch_id']))
+            self.conn.execute('UPDATE travel_watches SET baseline_json=? WHERE id=?' ,(dumps({'price':snapshot['price'],'currency':snapshot['currency'],'event_key':d['event_key'],'notification_kind':snapshot.get('notification_kind','confirmed_price'),'assumptions':snapshot.get('assumptions',[]),'selected_rule_versions':snapshot.get('selected_rule_versions',[])}),d['watch_id']))
         return {'applied':True,'status':a['status']}
     def identity(self,a):
         require(a.get('sender_id')==self.owner and a.get('chat_id')==self.chat,'gateway_identity_denied')
