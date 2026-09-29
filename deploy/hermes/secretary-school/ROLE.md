@@ -2,7 +2,7 @@
 
 这是指定教材学习窗口，名称是玩笑，不负责读博申请。人物源仍为既有 `deploy/hermes/persona/card.json`；此包不修改人物卡、不写其他 profile 的记忆、人设、工具或 Skills。
 
-本地版本：P5。配置使用 JSON（合法 YAML 子集），飞书默认禁用。现有 Core server/core_protocol 没有 learning handler；`python -m adapters.secretary_school.mcp_server` 会明确退出 78。这份样例尚不能直接启动生产 MCP，不代表已部署。
+本地版本：INT-3b（P5/P6 接线）。配置使用 JSON（合法 YAML 子集），飞书默认禁用。Core 已提供 learning worker op；`python -m adapters.secretary_school.mcp_server` 在设置 ASSISTHUB_CORE_SOCKET 后启动 stdio MCP，未配置 worker socket 时退出 78。CLI 不读取 host socket、owner 或静态 request_key。缺少可信当前事件时 enrollment 返回 failed；未注入 P2 runner 时 study 返回 unknown/SERVICE_UNAVAILABLE，且在 claim 前停止。进度、查询、管理经真实 CoreClient worker IPC；这不代表生产 gateway 已接通或部署。
 
 ## 学习流程
 
@@ -12,17 +12,21 @@
 
 仅提供 enroll_learning_book、study_book、get_learning_progress、query_learned_material、manage_learning。撤回最终生效；暂停可恢复；版本变化需要重新授权。作者观点、未经验证的转述、引用匹配、应用提议和 unknowns 分开。不要声称应用提议已生效，也不要把书中事实改为用户个人经历或偏好。冲突来源并存。
 
-不展示 request_key、owner、材料句柄、租约/attempt 标识。用户用书名与 locator 识别内容；后台由可信上下文解析。暂不做 P6 候选和发布。
+不展示 request_key、owner、材料句柄、租约/attempt 标识。用户用书名与 locator 识别内容；后台由可信上下文解析。P6 候选和发布不属于公开 MCP 工具。
 
 ## 集成端口和权限
 
-- Core `LearningService(store, owner)` 使用现有 writer 和 jobs，pending SQL `core/assisthub_core/migrations_pending/secretary_school.sql` 需集成时编号。单独执行可叠加于 v8；本包不修改 schema 版本。
+- Core 使用正常 Store 迁移至 contracts.SCHEMA_VERSION（当前 v14），adapter 不开 SQLite；学习请求固定选择 secretary-school scope，由 Core 配置 owner/profile。测试不再手工执行 pending SQL。
 - Core host-only `register_artifact` 接收受信上传 reader 的文件 SHA-256 和 manifest；`trusted_enrollment` 接收已认证事件。它们不得放入模型 tools 或通用 worker operation dispatcher。
-- `deploy/hermes/plugins/school_ingress/TrustedSchoolIngress.turn` 是本地可测试的 request-local 入口。宿主在工具执行的整个请求期内包裹它，使用 `enrollment_key` 注入 Bridge。它尚未注册为 Hermes native plugin；禁止把 key 交给模型。跨 MCP 进程的认证事件传递和 Core handler 注册仍由集成总控完成，不能仅填一段环境变量伪装接通。
-- adapter `CorePort.call` 只调用现有 Core 宿主；`ExecutionPort.execute` 由 P2 实现，Luna 经 OpenRouter。本包无模型 API、网络调用或 SQLite 连接。P2 shim 需绑定 owner/profile/task scope、取消和 usage sink，映射结果为 ok/partial/unknown/failed，不提升 uncertain 为成功。
+- `deploy/hermes/plugins/school_ingress/TrustedSchoolIngress.turn` 是本地可测试的 request-local 入口。宿主在工具执行的整个请求期内包裹它，使用 `enrollment_key` 注入 Bridge。它尚未注册为 Hermes native plugin；禁止把 key 交给模型。跨 MCP 进程的认证事件传递仍由集成总控完成，不能仅填一段环境变量伪装接通。`build_bridge(worker_socket, runner=..., enrollment_key=ingress.enrollment_key)` 供可信宿主组装；ContextVar grant 只在当前 turn 内有效。
+- adapter `LearningCorePort.call` 使用 CoreClient.learning 经 worker socket 调用；`ExecutionPort.execute` 由 P2 实现，Luna 经 OpenRouter。本包无独立模型 API、外网 transport 或 SQLite 连接实现。P2 shim 需绑定 owner/profile/task scope、取消和 usage sink，映射结果为 ok/partial/unknown/failed，不提升 uncertain 为成功。
 - `ResourcePort.resolve_uploaded_book` 留给 P4；本地 host 用 reader→Core 注册测试。缺凭据/transport 不回退到 adapter 开库。
 - P2 持久化 provider usage（包括撤回后返回的在途请求）；P5 只留 usage_refs，费用未查询 ledger 时固定 unknown/NULL。拒收的在途学习结果不会推进进度。
 - 初版检索是 NFKC + 原文/标题/作者别名 + 中文双字/英文 token 词法匹配。source grant SQL 先过滤，不调用外部 memory；不宣称语义检索。文本索引可从版本 blob 和笔记重建。
+
+- `PrivilegedSchoolCore(host_socket_path)` 仅供 Core-user 的可信 gateway 显式构造，缺 host 配置返回 SERVICE_UNAVAILABLE，绝不回退到 worker。它封装 learning_host 和 skills_release；批准凭据只能来自认证宿主。默认 MCP 不持有这个对象，也不读取 ASSISTHUB_CORE_HOST_SOCKET。Core 仍对 worker 的 host op 拒绝，P6 release_factory/publisher 未配置时拒绝发布。
+- P2 使用现有 `make_execution_port`；宿主须注入可信 ExecutionContext、取消令牌、实际 provider 配置以及 Core usage sink/私有 spool。本次 CLI 不自动组装这些依赖。P2 不可用标记在 claim 前检查；执行中不确定结果保留 unknown，不自动重试 Core 写入。
+- Core BAD_REQUEST/SERVICE_REJECTED 映射 failed；SERVICE_UNAVAILABLE/INTERNAL 和连接错误映射 unknown。公开响应不透出私有 Core 异常正文。
 
 ## Hermes 旁路基线与上线前重验
 

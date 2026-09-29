@@ -8,6 +8,7 @@ the P2 integration shim must map its native statuses without promoting unknown.
 from dataclasses import dataclass
 from typing import Any, Protocol
 
+from assisthub_core.core_protocol import CoreError
 from assisthub_core.learning.contracts import LearningError, require
 from .notes import BOOK_NOTE_SCHEMA, check_note
 
@@ -55,6 +56,8 @@ class SchoolService:
     async def study(self, enrollment_id, batch_limit=3, unit_ref=None, resume=True):
         require(type(batch_limit) is int and 1<=batch_limit<=3, 'invalid_batch_limit')
         require(resume is True, 'restart_requires_new_authorization')
+        if self.runner is None or getattr(self.runner, 'unavailable', None):
+            raise CoreError('SERVICE_UNAVAILABLE', 'school_execution_unconfigured')
         count=0; status='ok'; unknowns=[]
         for _ in range(1 if unit_ref else batch_limit):
             args={'enrollment_id':enrollment_id}

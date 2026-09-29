@@ -26,11 +26,13 @@ class ProfileTests(unittest.TestCase):
             for command in ('help','whoami','new','stop'):
                 self.assertTrue(policy.can_run('real-school-owner',command),command)
 
-    def test_cli_fails_closed_without_injected_transports(self):
+    def test_cli_fails_closed_without_worker_socket(self):
         import subprocess
-        result=subprocess.run([sys.executable,'-m','adapters.secretary_school.mcp_server'],capture_output=True,text=True)
+        env = dict(os.environ)
+        env.pop('ASSISTHUB_CORE_SOCKET', None)
+        result=subprocess.run([sys.executable,'-m','adapters.secretary_school.mcp_server'],capture_output=True,text=True,env=env)
         self.assertEqual(result.returncode,78)
         self.assertEqual(result.stdout,'')
-        self.assertIn('not integrated',result.stderr)
+        self.assertIn('ASSISTHUB_CORE_SOCKET is required',result.stderr)
 
 if __name__=='__main__': unittest.main()

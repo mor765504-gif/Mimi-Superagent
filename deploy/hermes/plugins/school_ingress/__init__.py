@@ -48,3 +48,27 @@ class TrustedSchoolIngress:
     def enrollment_key(self):
         cell=self._turn.get()
         return cell['key'] if cell and cell['active'] else None
+
+
+class PrivilegedSchoolCore:
+    """Construct only inside the authenticated, Core-user gateway host.
+
+    Explicit host path only: no environment discovery and no worker fallback.
+    Never pass this object or socket access to the MCP process.
+    """
+    def __init__(self, host_socket_path=None):
+        from assisthub_core.core_protocol import CoreClient, CoreError
+        if not host_socket_path:
+            raise CoreError('SERVICE_UNAVAILABLE', 'school_host_socket_unconfigured')
+        self._client = CoreClient(host_socket_path)
+
+    def register_artifact(self, **args):
+        return self._client.learning_host('register_artifact', args)
+
+    def trusted_enrollment(self, **args):
+        return self._client.learning_host('trusted_enrollment', args)
+
+    def skills_release(self, operation, args):
+        # Confirmation and release dependencies belong to this privileged host.
+        # This method is deliberately absent from the public MCP dispatch table.
+        return self._client.skills_release(operation, args)
