@@ -1,0 +1,370 @@
+import copy
+import json
+import os
+from pathlib import Path
+import sqlite3
+import tempfile
+import unittest
+from datetime import datetime, timedelta, timezone
+from unittest.mock import patch
+
+from assisthub_core import actions, contracts
+from assisthub_core.store import Store
+from assisthub_core.skills_release import SkillReleaseService
+from adapters.secretary_school.publisher import LocalPublisher
+from adapters.secretary_school.tests.test_skill_candidates import document, records, Scenarios
+
+NOW = datetime(2026, 9, 30, tzinfo=timezone.utc)
+
+
+class Confirmations:
+    def __init__(self): self.grants = {}
+    def verify(self, token, binding_hash):
+        return isinstance(token, str) and self.grants.get(token) == binding_hash
+
+
+class Discovery:
+    def __init__(self, root, store):
+        self.root, self.store, self.shadow, self.fail = root, store, False, False
+    def shadowed(self, profile, skill):
+        assert not self.store.conn.in_transaction
+        return self.shadow
+    def reload_view(self, profile, skill):
+        assert not self.store.conn.in_transaction
+        if self.fail: raise TimeoutError()
+        pointer = self.root / profile / skill / 'current'
+        if not pointer.is_symlink(): return None
+        manifest = json.loads((pointer / 'manifest.json').read_text())
+        return {k: manifest[k] for k in ('version', 'content_hash')}
+
+
+class ReleaseTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        # Resolve macOS /var -> /private/var, never permit symlinked release ancestry.
+        self.root = Path(self.temp.name).resolve()
+        self.store = Store(self.root / 'core.db', self.root / 'blobs')
+        sql = Path(__file__).parents[1] / 'assisthub_core/migrations_pending/secretary_skills.sql'
+        self.store.conn.executescript(sql.read_text())
+        self.release = self.root / 'released-skills'; self.release.mkdir(mode=0o755)
+        self.confirm = Confirmations()
+        self.discovery = Discovery(self.release, self.store)
+        self.publisher = LocalPublisher(self.release, ['mimi-secretary', 'second'], self.discovery, school_uid=os.geteuid() + 10000)
+        self.records = records()
+        self.service = SkillReleaseService(self.store, self.records, ['read_calendar'], Scenarios(), self.confirm, self.publisher,
+                                           ['mimi-secretary', 'second'])
+    def tearDown(self):
+        self.store.close()
+        # Immutable artifact directory modes need write permission for fixture cleanup.
+        for base, dirs, files in os.walk(self.root):
+            os.chmod(base, 0o755)
+        self.temp.cleanup()
+    def stage(self, version=1, profiles=None, operation='publish'):
+        return self.service.stage('meeting-brief', version, profiles or ['mimi-secretary'], NOW, operation=operation)
+    def approve(self, action):
+        self.confirm.grants['user-event'] = action['body_hash']
+        return self.service.approve(action['id'], 'user-event', NOW)
+    def publish(self, text=None, profiles=None):
+        doc = document()
+        if text: doc['procedure'] = text
+        draft = self.service.save(doc)
+        act = self.stage(draft['version'], profiles)
+        self.approve(act)
+        self.assertEqual(self.service.execute(act['id'], NOW)['status'], 'ok')
+        return act
+    def current(self, profile='mimi-secretary'):
+        return self.discovery.reload_view(profile, 'meeting-brief')
+
+    def test_v8_pending_migration_and_full_boundary_receipt(self):
+        self.assertEqual(self.store.conn.execute("SELECT value FROM schema_meta WHERE key='schema_version'").fetchone()[0], '8')
+        act = self.publish()
+        self.assertEqual(self.current()['version'], 1)
+        self.assertEqual(actions._row(self.store.conn, act['id'])['state'], 'done')
+        with patch.object(self.publisher, 'apply', side_effect=AssertionError('must not repeat')):
+            self.assertEqual(self.service.execute(act['id'], NOW)['status'], 'ok')
+        self.assertEqual(self.store.conn.execute('SELECT COUNT(*) FROM secretary_skill_releases').fetchone()[0], 1)
+        # Persistent, not just an in-memory result.
+        self.store.close(); self.store = Store(self.root / 'core.db', self.root / 'blobs')
+        self.assertEqual(actions._row(self.store.conn, act['id'])['receipt']['status'], 'ok')
+
+    def test_no_approval_model_text_generic_approval_bypass(self):
+        self.service.save(document()); act = self.stage()
+        with self.assertRaises(PermissionError): self.service.execute(act['id'], NOW)
+        with self.assertRaises(PermissionError): self.service.approve(act['id'], 'user says approved', NOW)
+        self.store.command('approve_action', {'id': act['id']}, NOW)
+        with self.assertRaises(PermissionError): self.service.execute(act['id'], NOW)
+        self.assertIsNone(self.current())
+
+    def test_revised_candidate_invalidates_old_approval(self):
+        self.service.save(document()); act = self.stage(); self.approve(act)
+        changed = document(); changed['procedure'] += '追加来源'
+        self.service.save(changed)
+        with self.assertRaises(PermissionError): self.service.execute(act['id'], NOW)
+        new = self.stage(2)
+        with self.assertRaises(PermissionError): self.service.execute(new['id'], NOW)
+        self.approve(new)
+        self.assertEqual(self.service.execute(new['id'], NOW)['status'], 'ok')
+
+    def test_payload_target_tampering_expiry_and_cancel(self):
+        self.service.save(document()); act = self.stage(); self.approve(act)
+        changed = copy.deepcopy(act['payload']); changed['profiles'] = ['second']
+        self.store.conn.execute('UPDATE action_requests SET payload_json=? WHERE id=?', (json.dumps(changed), act['id']))
+        with self.assertRaises(PermissionError): self.service.execute(act['id'], NOW)
+        self.store.conn.execute('UPDATE action_requests SET payload_json=? WHERE id=?', (json.dumps(act['payload']), act['id']))
+        with self.assertRaises(PermissionError): self.service.execute(act['id'], NOW + timedelta(days=8))
+        self.store.command('cancel_action', {'id': act['id']}, NOW)
+        with self.assertRaises(PermissionError): self.service.execute(act['id'], NOW)
+
+    def test_rollback_to_prior_then_remove_preserves_history(self):
+        a1 = self.publish(); a2 = self.publish('新版步骤')
+        revoke = self.stage(2, operation='revoke'); self.approve(revoke)
+        self.assertEqual(self.service.execute(revoke['id'], NOW)['status'], 'ok')
+        self.assertEqual(self.current()['version'], 1)
+        revoke1 = self.stage(1, operation='revoke'); self.approve(revoke1)
+        self.assertEqual(self.service.execute(revoke1['id'], NOW)['status'], 'ok')
+        self.assertIsNone(self.current())
+        for v in (1, 2):
+            self.assertTrue((self.release / 'mimi-secretary/meeting-brief/versions' / str(v) / 'SKILL.md').is_file())
+        self.assertEqual(self.store.conn.execute('SELECT COUNT(*) FROM secretary_skill_releases').fetchone()[0], 4)
+        self.assertEqual(actions._row(self.store.conn, a1['id'])['receipt']['status'], 'ok')
+
+    def test_readback_unknown_recovery_and_no_transaction_io(self):
+        self.service.save(document()); act = self.stage(); self.approve(act)
+        self.discovery.fail = True
+        result = self.service.execute(act['id'], NOW)
+        self.assertEqual(result['status'], 'unknown')
+        self.assertEqual(actions._row(self.store.conn, act['id'])['state'], 'unknown_effect')
+        self.assertNotEqual(self.store.conn.execute('SELECT state FROM secretary_skill_candidates').fetchone()[0], 'published')
+        self.discovery.fail = False
+        with patch.object(self.publisher, 'apply', side_effect=AssertionError('no retry write')):
+            self.assertEqual(self.service.recover(act['id'], NOW)['status'], 'ok')
+
+    def test_partial_write_and_shadow_never_current(self):
+        self.service.save(document()); act = self.stage(); self.approve(act)
+        with patch.object(self.publisher, '_write', side_effect=OSError('disk full')):
+            self.assertEqual(self.service.execute(act['id'], NOW)['status'], 'failed')
+        self.assertIsNone(self.current())
+        self.service.save(document()); act = self.stage(2); self.approve(act)
+        self.discovery.shadow = True
+        self.assertEqual(self.service.execute(act['id'], NOW)['reason'], 'profile_local_shadow')
+        self.assertIsNone(self.current())
+
+    def test_no_other_profile_memory_persona_or_tools_changed(self):
+        other = self.root / 'other-profile'; other.mkdir()
+        for filename in ('MEMORY.md', 'SOUL.md', 'tools.yaml'):
+            (other / filename).write_text('keep exactly')
+        self.publish()
+        self.assertFalse((self.release / 'second').exists())
+        self.assertEqual([p.read_text() for p in other.iterdir()], ['keep exactly'] * 3)
+        with self.assertRaises(ValueError): self.stage(profiles=['other-profile'])
+
+    def test_source_revoke_blocks_candidates_and_marks_review(self):
+        self.publish()
+        result = self.service.revoke_source('source-1', NOW)
+        self.assertEqual(result['affected'], [{'skill_id': 'meeting-brief', 'version': 1}])
+        self.assertEqual(self.store.conn.execute('SELECT state FROM secretary_skill_candidates').fetchone()[0], 'needs_review')
+        with self.assertRaises(ValueError): self.stage()
+        act = self.stage(operation='revoke'); self.approve(act)
+        self.assertEqual(self.service.execute(act['id'], NOW)['status'], 'ok')
+        self.assertIsNone(self.current())
+
+    def test_permission_and_symlink_escape(self):
+        with self.assertRaises(PermissionError):
+            LocalPublisher(self.release, ['mimi-secretary'], self.discovery, school_uid=os.geteuid())
+        self.release.chmod(0o777)
+        with self.assertRaises(PermissionError):
+            LocalPublisher(self.release, ['mimi-secretary'], self.discovery, school_uid=os.geteuid() + 10000)
+        self.release.chmod(0o755)
+        (self.release / 'mimi-secretary').symlink_to(self.root)
+        self.service.save(document()); act = self.stage(); self.approve(act)
+        self.assertEqual(self.service.execute(act['id'], NOW)['status'], 'failed')
+        self.assertFalse((self.root / 'meeting-brief').exists())
+
+    def test_crash_after_pointer_switch_can_recover(self):
+        self.service.save(document()); act = self.stage(); self.approve(act)
+        original = self.publisher.apply
+        def crash(plan):
+            original(plan)
+            raise KeyboardInterrupt()
+        with patch.object(self.publisher, 'apply', side_effect=crash):
+            with self.assertRaises(KeyboardInterrupt): self.service.execute(act['id'], NOW)
+        self.assertEqual(actions._row(self.store.conn, act['id'])['state'], 'executing')
+        self.assertEqual(self.service.recover(act['id'], NOW)['status'], 'ok')
+
+    def test_unknown_locks_block_conflicting_release(self):
+        self.service.save(document()); a = self.stage(); self.approve(a)
+        self.discovery.fail = True
+        self.assertEqual(self.service.execute(a['id'], NOW)['status'], 'unknown')
+        self.service.save(document()); b = self.stage(2); self.approve(b)
+        with self.assertRaises(sqlite3.IntegrityError): self.service.execute(b['id'], NOW)
+        self.assertEqual(actions._row(self.store.conn, b['id'])['state'], 'approved')
+
+    def test_source_revision_and_grant_rechecked_before_file_io(self):
+        self.service.save(document()); act = self.stage(); self.approve(act)
+        self.records.records['record-1']['revision'] = 'r2'
+        with self.assertRaises(PermissionError): self.service.execute(act['id'], NOW)
+        self.assertIsNone(self.current())
+
+    def test_readback_mismatch_and_missing_evidence_never_success(self):
+        self.service.save(document()); act = self.stage(); self.approve(act)
+        with patch.object(self.discovery, 'reload_view', return_value={'version': 99, 'content_hash': 'wrong'}):
+            self.assertEqual(self.service.execute(act['id'], NOW)['status'], 'unknown')
+        with patch.object(self.publisher, 'readback', return_value={'status': 'ok'}):
+            self.assertEqual(self.service.recover(act['id'], NOW)['status'], 'unknown')
+        self.assertEqual(self.service.recover(act['id'], NOW)['status'], 'ok')
+        rows = self.store.conn.execute('SELECT receipt_json FROM secretary_skill_receipts WHERE action_id=? ORDER BY receipt_id', (act['id'],)).fetchall()
+        self.assertEqual([json.loads(r[0])['status'] for r in rows], ['unknown', 'unknown', 'unknown', 'ok'])
+
+    def test_multi_profile_partial_switch_remains_unknown(self):
+        self.service.save(document()); act = self.stage(profiles=['mimi-secretary', 'second']); self.approve(act)
+        original = self.publisher._switch
+        def fail_second(base, version):
+            if base.parent.name == 'second': raise OSError('second target unavailable')
+            original(base, version)
+        with patch.object(self.publisher, '_switch', side_effect=fail_second):
+            self.assertEqual(self.service.execute(act['id'], NOW)['status'], 'unknown')
+        self.assertEqual(self.current()['version'], 1)
+        self.assertIsNone(self.current('second'))
+        self.assertEqual(self.service.recover(act['id'], NOW)['status'], 'unknown')
+        self.assertEqual(self.store.conn.execute('SELECT COUNT(*) FROM secretary_skill_heads').fetchone()[0], 0)
+
+    def test_explicit_multi_profile_release_and_scoped_withdrawal(self):
+        self.publish(profiles=['mimi-secretary', 'second'])
+        self.publish('second version', profiles=['mimi-secretary', 'second'])
+        revoke = self.stage(2, operation='revoke'); self.approve(revoke)
+        self.assertEqual(self.service.execute(revoke['id'], NOW)['status'], 'ok')
+        self.assertEqual(self.current()['version'], 1)
+        self.assertEqual(self.current('second')['version'], 2)
+        self.assertEqual(self.store.conn.execute('SELECT state FROM secretary_skill_candidates WHERE version=2').fetchone()[0], 'published')
+
+    def test_retry_closed_action_requires_new_generation_and_approval(self):
+        self.service.save(document()); act = self.stage(); self.approve(act)
+        self.store.command('cancel_action', {'id': act['id']}, NOW)
+        new = self.service.stage('meeting-brief', 1, ['mimi-secretary'], NOW, request_generation=1)
+        self.assertNotEqual(new['id'], act['id'])
+        with self.assertRaises(PermissionError): self.service.execute(new['id'], NOW)
+        self.approve(new)
+        self.assertEqual(self.service.execute(new['id'], NOW)['status'], 'ok')
+
+    def test_failed_immutable_write_cannot_replace_old_version(self):
+        self.publish()
+        base = self.release / 'mimi-secretary/meeting-brief'
+        manifest = base / 'versions/1/manifest.json'
+        manifest.chmod(0o644); manifest.write_text('{}'); manifest.chmod(0o444)
+        self.publish('new version')
+        revoke = self.stage(2, operation='revoke'); self.approve(revoke)
+        self.assertEqual(self.service.execute(revoke['id'], NOW)['status'], 'failed')
+        self.assertEqual(self.current()['version'], 2)
+
+    def test_draft_never_discovered_and_generic_executor_does_not_write(self):
+        doc = document(); doc['required_tools'] = ['nonexistent_tool']
+        self.service.save(doc)
+        with self.assertRaises(ValueError): self.stage()
+        self.assertEqual(list(self.release.iterdir()), [])
+        self.service.save(document()); act = self.stage(2); self.approve(act)
+        result = self.store.command('execute_approved_action', {'id': act['id']}, NOW)
+        self.assertEqual(result['reason'], 'execution_not_implemented')
+        self.assertIsNone(self.current())
+
+    def test_unknown_receipt_survives_legacy_cancellation(self):
+        self.service.save(document()); act = self.stage(); self.approve(act)
+        self.discovery.fail = True
+        self.service.execute(act['id'], NOW)
+        self.store.command('cancel_action', {'id': act['id']}, NOW)
+        # Legacy action cancellation cannot erase P6's durable side-effect receipt.
+        self.assertEqual(self.service.execute(act['id'], NOW)['status'], 'unknown')
+        self.discovery.fail = False
+        self.assertEqual(self.service.recover(act['id'], NOW)['status'], 'ok')
+
+    def test_source_review_marks_release_without_erasing_execution_receipt(self):
+        act = self.publish()
+        self.assertEqual(self.service.discovery_status('mimi-secretary', 'meeting-brief')['status'], 'ok')
+        result = self.service.revoke_source('source-1', NOW)
+        self.assertEqual(result['releases'], [act['id']])
+        self.assertEqual(self.service.discovery_status('mimi-secretary', 'meeting-brief')['status'], 'needs_review')
+        self.assertEqual(self.store.conn.execute('SELECT state FROM secretary_skill_reviews').fetchone()[0], 'needs_review')
+        self.assertEqual(self.service.execute(act['id'], NOW)['status'], 'ok')  # historical receipt
+
+    def test_stage_replay_does_not_downgrade_published_candidate(self):
+        act = self.publish()
+        # Same already-approved content for an additional explicit target is a new action.
+        staged = self.stage(profiles=['second'])
+        self.assertNotEqual(staged['id'], act['id'])
+        self.approve(staged)
+        self.assertEqual(self.service.execute(staged['id'], NOW)['status'], 'ok')
+        self.assertEqual(self.current('second')['version'], 1)
+
+    def test_generic_staging_cannot_bypass_scenario_validation(self):
+        class BadScenarios:
+            def run(self, draft, scenario):
+                return {'status': 'ok', 'observed': 'looks good', 'evidence': ['model assertion']}
+        self.service.scenarios = BadScenarios()
+        draft = self.service.save(document())
+        forged = self.store.command('stage_action', {
+            'action_type': 'secretary_skill_publish', 'target': 'meeting-brief',
+            'payload': {'skill_id': 'meeting-brief', 'version': 1, 'content_hash': draft['content_hash'],
+                        'profiles': ['mimi-secretary'], 'operation': 'publish',
+                        'expected_heads': {'mimi-secretary': None}, 'request_generation': 0}}, NOW)['action']
+        self.confirm.grants['user-event'] = forged['body_hash']
+        with self.assertRaises(PermissionError): self.service.approve(forged['id'], 'user-event', NOW)
+        self.assertIsNone(self.current())
+
+    def test_restore_rechecks_prior_source_grant(self):
+        self.publish()
+        self.records.records['record-2'] = {'source_id': 'source-2', 'revision': 'r1', 'active': True, 'verified': True}
+        doc = document(); doc['provenance'] = ['record-2']; doc['procedure'] = 'v2 from another source'
+        self.service.save(doc); v2 = self.stage(2); self.approve(v2)
+        self.assertEqual(self.service.execute(v2['id'], NOW)['status'], 'ok')
+        revoke = self.stage(2, operation='revoke'); self.approve(revoke)
+        self.records.records['record-1']['active'] = False
+        with self.assertRaises(PermissionError): self.service.execute(revoke['id'], NOW)
+        self.assertEqual(self.current()['version'], 2)
+
+    def test_validation_and_provenance_artifacts_are_approval_bound(self):
+        self.service.save(document()); act = self.stage(); self.approve(act)
+        row = self.store.conn.execute('SELECT candidate_json FROM secretary_skill_candidates').fetchone()
+        draft = json.loads(row[0]); draft['validation']['scenarios']['positive']['evidence'] = ['replacement']
+        self.store.conn.execute('UPDATE secretary_skill_candidates SET candidate_json=?', (json.dumps(draft),))
+        with self.assertRaises(PermissionError): self.service.execute(act['id'], NOW)
+        self.assertIsNone(self.current())
+
+    def test_repeated_same_version_release_revoke_removes_every_same_version(self):
+        self.publish()
+        repeat = self.stage(); self.approve(repeat)
+        self.assertEqual(self.service.execute(repeat['id'], NOW)['status'], 'ok')
+        revoke = self.stage(operation='revoke'); self.approve(revoke)
+        self.assertEqual(self.service.execute(revoke['id'], NOW)['status'], 'ok')
+        self.assertIsNone(self.current())
+        self.assertEqual(self.service.discovery_status('mimi-secretary', 'meeting-brief')['status'], 'absent')
+
+    def test_recover_cannot_unlock_a_live_executor_or_allow_stale_write(self):
+        import threading
+        self.publish()
+        repeat = self.stage(); self.approve(repeat)
+        entered, resume = threading.Event(), threading.Event()
+        original = self.publisher.apply
+        outcomes = []
+        def paused(plan):
+            entered.set()
+            if not resume.wait(5): raise RuntimeError('test barrier timeout')
+            return original(plan)
+        def execute():
+            outcomes.append(self.service.execute(repeat['id'], NOW))
+        with patch.object(self.publisher, 'apply', side_effect=paused):
+            thread = threading.Thread(target=execute)
+            thread.start()
+            try:
+                self.assertTrue(entered.wait(5))
+                # A second service object in the same Core shares execution ownership.
+                second = SkillReleaseService(self.store, self.records, ['read_calendar'], Scenarios(), self.confirm,
+                                             self.publisher, ['mimi-secretary', 'second'])
+                result = second.recover(repeat['id'], NOW)
+                self.assertEqual(result['reason'], 'executor_active')
+                self.assertEqual(self.store.conn.execute('SELECT COUNT(*) FROM secretary_skill_locks').fetchone()[0], 1)
+            finally:
+                resume.set(); thread.join(5)
+            self.assertFalse(thread.is_alive())
+        self.assertEqual(outcomes[0]['status'], 'ok')
+        self.publish('newest version')
+        self.assertEqual(self.current()['version'], 2)
+        self.assertEqual(self.service.discovery_status('mimi-secretary', 'meeting-brief')['version'], 2)
