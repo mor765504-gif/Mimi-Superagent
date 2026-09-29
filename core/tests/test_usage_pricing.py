@@ -52,6 +52,18 @@ class DeepSeekUnconfirmedPricingTest(unittest.TestCase):
         self.assertLess(full_price, no_cache_price)
 
 
+class OpenRouterDeepSeekPricingTest(unittest.TestCase):
+    def test_openrouter_deepseek_is_estimated_with_no_peak_schedule(self):
+        rec = _priced_deepseek(provider="openrouter", requested_model="deepseek/deepseek-v4-flash",
+                               response_model="deepseek/deepseek-v4-flash", started_at="2026-09-22T02:00:00+00:00")
+        priced = pricing.price(rec)
+        # 800 uncached input, 200 cached, 500 output at the pinned GMICloud rates.
+        expected = round(800 * 0.091 / 1e6 + 200 * 0.0182 / 1e6 + 500 * 0.182 / 1e6, 8)
+        self.assertEqual(priced["cost_usd"], expected)
+        self.assertEqual(priced["cost_status"], "estimated")
+        validate_usage(priced)
+
+
 class DeepSeekPeakPricingTest(unittest.TestCase):
     """Official DeepSeek table (2026-09-23): peak is 01-04 and 06-10 UTC on weekdays,
     off-peak is half. 800 billed + 200 cached input, 500 output."""

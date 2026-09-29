@@ -14,7 +14,7 @@ controller confirms the numbers against a bill and removes the cap here.
 """
 from datetime import datetime, timezone
 
-PRICING_VERSION = "usage-pricing-2026-09-23"
+PRICING_VERSION = "usage-pricing-2026-09-30"
 
 # USD per 1,000,000 tokens: {"input": ..., "cached_input": ... or None, "output": ...}.
 # cached_input=None means "no separate cached-input rate; bill cached tokens at
@@ -29,6 +29,13 @@ _TABLE = {
         "deepseek-v4-flash": _DEEPSEEK_FLASH,
         "deepseek-v4-flash-vision-exp": _DEEPSEEK_FLASH,
     },
+    # Hermes profiles moved to OpenRouter 2026-09-30 with provider routing pinned to
+    # gmicloud -> deepinfra -> streamlake (openrouter.ai model endpoints page, read
+    # 2026-09-30). Priced at the most expensive allowed upstream (GMICloud) so an
+    # unobserved fallback can only overestimate. No peak schedule on OpenRouter.
+    "openrouter": {
+        "deepseek/deepseek-v4-flash": {"input": 0.091, "cached_input": 0.0182, "output": 0.182},
+    },
 }
 
 # Weekday (Mon-Fri) UTC hour windows [start, end) billed at the "peak" rates.
@@ -36,7 +43,7 @@ _PEAK_HOURS_UTC = {"deepseek": ((1, 4), (6, 10))}
 
 # Providers whose price table entries are not controller-confirmed: cost_status
 # is capped at "estimated" even when token counts are exact measurements.
-_UNCONFIRMED_PROVIDERS = frozenset({"deepseek"})
+_UNCONFIRMED_PROVIDERS = frozenset({"deepseek", "openrouter"})
 
 __all__ = ["PRICING_VERSION", "price"]
 
