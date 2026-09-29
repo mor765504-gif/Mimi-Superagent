@@ -102,6 +102,8 @@ docker run -d --name runcaihub-warp --restart unless-stopped --memory 300m \
 - **HY2 混淆**：v2 的 HY2 使用 Salamander，密码存在凭据文件 `hy2_obfs`（不进 Git）。`buildconfig` 要求 `hy2-in.obfs` 与凭据一致。开启或更换密码后，未刷新订阅的客户端 HY2 会全部断开。legacy 回滚格式不带混淆，回滚前要先去掉 `hy2-in.obfs`。
 - **端口跳跃**：`runcaihub-hy2-hop.service` 加载 `/etc/runcaihub/hy2-hop.nft`，把 UDP 20000–40000 重定向到 443。ufw 看到的是重定向后的 443，无需另开端口。
 - **主机**：SSH 只允许密钥（`/etc/ssh/sshd_config.d/01-hosthatch.conf`，root 为 `prohibit-password`）；ufw 开启，只放行 22、80、443/tcp、443/udp、8445；`/etc/sysctl.d/60-runcaihub-net.conf` 把 `rmem_max`/`wmem_max` 调到 16MB 供 QUIC 使用；sing-box 日志级别为 `warn`，不再逐条记录客户端 IP（netlog 只统计 ERROR 行，不受影响）。
+- **ufw 与 Docker → 宿主 Postgres**：`moodle-collector` 容器（网络 `moodle_default` 172.18.0.0/16）要连宿主机 `172.18.0.1:5432`。ufw 默认拒绝入站，会把这条流量也拦住（日志 `[UFW BLOCK] IN=br-… DPT=5432`）。2026-09-27 到 09-29 考勤 watcher 和 Moodle 全量同步都因此失败。放行规则是 `ufw allow in on <moodle_default 的网桥名> from 172.18.0.0/16 to 172.18.0.1 port 5432 proto tcp`，网桥名用 `docker network inspect moodle_default -f '{{.Id}}'` 的前 12 位拼成 `br-<id>`。重建这个 Docker 网络后，要按新的网桥名重新加这条规则。
+- **数据库备份目录**：`assisthub-pg-backup.service` 要求 `/var/backups/assisthub` 事先存在，否则以 226/NAMESPACE 失败。新主机上安装 `deploy/tmpfiles.d/assisthub-pg-backup.conf` 到 `/etc/tmpfiles.d/`，然后运行 `systemd-tmpfiles --create assisthub-pg-backup.conf`。
 - **尚未完成**：自有域名（`runcaihub.com` 在 Cloudflare）接订阅，使订阅不依赖代理 IP；备用节点；“客户端连接归零”告警。见 `docs/plans/2026-09-26-anti-block-hardening.md`。
 
 ## 应急：SSH 都进不去
