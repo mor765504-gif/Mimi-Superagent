@@ -10,7 +10,7 @@ import json
 from datetime import datetime
 
 CONTRACT_VERSION = "1.0"
-SCHEMA_VERSION = 8  # SQLite canonical schema; schema_v1..v8.sql deltas in order, recorded in schema_meta
+SCHEMA_VERSION = 9  # SQLite canonical schema; schema_v1..v9.sql deltas in order, recorded in schema_meta
 
 # ---- production config keys (values live outside Git) ----------------------
 CONFIG_KEYS = {
@@ -141,6 +141,8 @@ TOOL_FIELDS = ("tool", "contract_version", "status", "as_of", "freshness_s",
                "coverage_gaps", "pending_count", "data", "evidence", "error")
 
 NAMED_TOOLS = {
+    "get_subscriptions": "P0", "record_subscription": "P0",
+    "record_subscription_observation": "P0", "manage_subscription_reminder": "P1",
     # Envelope validation only: flight adapter exposes these; Core default tools do not.
     "compare_flights":"P0", "verify_flight_offer":"P0", "import_travel_offer":"P0",
     "manage_flight_watch":"P0", "get_flight_comparison":"P0",

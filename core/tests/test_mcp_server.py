@@ -45,7 +45,7 @@ class HandleMessageTest(unittest.TestCase):
         self.assertEqual(names, {"approve_action", "cancel_action", "cancel_event", "complete_task", "confirm_event", "execute_approved_action",
              "get_actions", "get_ai_cost", "get_attendance", "get_brief", "get_inbox", "get_schedule", "get_source_health",
              "get_system_overview", "get_tasks", "get_waiting", "plan_schedule", "record_event", "record_task",
-             "record_waiting", "reschedule_task", "snooze", "stage_action", "sync_source_events", "sync_source_tasks", "sync_timetable", "update_task", "update_waiting", "get_context", "upsert_context", "close_context", "get_email_thread", "get_moodle_assignments"})
+             "record_waiting", "reschedule_task", "snooze", "stage_action", "sync_source_events", "sync_source_tasks", "sync_timetable", "update_task", "update_waiting", "get_context", "upsert_context", "close_context", "get_email_thread", "get_moodle_assignments", "get_subscriptions", "record_subscription", "record_subscription_observation", "manage_subscription_reminder"})
 
     def test_tools_call_round_trip(self):
         envelope = c.make_tool_response("get_source_health", "ok", NOW, data={"sources": {}})
@@ -246,7 +246,7 @@ class SubprocessRoundTripFixtureTest(unittest.TestCase):
         self.assertEqual(names, {"approve_action", "cancel_action", "cancel_event", "complete_task", "confirm_event", "execute_approved_action",
              "get_actions", "get_ai_cost", "get_attendance", "get_brief", "get_inbox", "get_schedule", "get_source_health",
              "get_system_overview", "get_tasks", "get_waiting", "plan_schedule", "record_event", "record_task",
-             "record_waiting", "reschedule_task", "snooze", "stage_action", "sync_source_events", "sync_source_tasks", "sync_timetable", "update_task", "update_waiting", "get_context", "upsert_context", "close_context", "get_email_thread", "get_moodle_assignments"})
+             "record_waiting", "reschedule_task", "snooze", "stage_action", "sync_source_events", "sync_source_tasks", "sync_timetable", "update_task", "update_waiting", "get_context", "upsert_context", "close_context", "get_email_thread", "get_moodle_assignments", "get_subscriptions", "record_subscription", "record_subscription_observation", "manage_subscription_reminder"})
 
     def test_tools_call_over_subprocess_with_fixture_backend(self):
         responses = self._run([

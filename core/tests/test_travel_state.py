@@ -4,6 +4,7 @@ import unittest
 from pathlib import Path
 from datetime import timedelta
 from assisthub_core.store import Store, _apply_migrations
+from assisthub_core import contracts
 from assisthub_core.server import CoreServer
 from assisthub_core.core_protocol import CoreClient, CoreError
 from assisthub_core.travel.service import TravelService
@@ -36,7 +37,7 @@ class State(unittest.TestCase):
         with self.assertRaises(TravelError): other.call('read_comparison',{'comparison_id':c['comparison_id']})
     def test_failed_migration_preserves_existing_data(self):
         c=self.start(); p=self.root/'bad.sql'; p.write_text('CREATE TABLE sentinel (x);\nTHIS FAILS;\n')
-        with self.assertRaises(Exception): _apply_migrations(self.store.conn,[(9,p)])
+        with self.assertRaises(Exception): _apply_migrations(self.store.conn,[(contracts.SCHEMA_VERSION+1,p)])
         self.assertEqual(self.service.call('read_comparison',{'comparison_id':c['comparison_id']})['comparison_id'],c['comparison_id'])
         self.assertIsNone(self.store.conn.execute("SELECT name FROM sqlite_master WHERE name='sentinel'").fetchone())
     def test_resource_lease_global_and_expired(self):
@@ -57,4 +58,4 @@ class State(unittest.TestCase):
                 client.travel('finish_job',dict(lease,expected_revision=r['revision']))
                 read=client.travel('read_comparison',{'comparison_id':c['comparison_id']})
                 self.assertEqual(len(read['offers']),1); self.assertEqual(read['status'],'partial')
-                self.assertEqual(client.ping()['schema_version'],8)
+                self.assertEqual(client.ping()['schema_version'],contracts.SCHEMA_VERSION)

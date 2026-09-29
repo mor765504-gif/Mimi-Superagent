@@ -36,7 +36,7 @@ from assisthub_core import contracts
 
 PROTOCOL_VERSION = "1"
 MAX_LINE_BYTES = 8 * 1024 * 1024
-OPS = ("ping", "ingest", "record_usage", "report_health", "tool", "travel")
+OPS = ("ping", "ingest", "record_usage", "report_health", "tool", "travel", "subscriptions")
 ERROR_CODES = ("BAD_REQUEST", "UNKNOWN_OP", "INTERNAL")
 
 
@@ -94,6 +94,10 @@ class CoreClient:
         if not resp["ok"]:
             raise CoreError(resp["error"]["code"], resp["error"]["message"])
         return resp["result"]
+
+    def subscriptions(self, operation, args=None):
+        """Internal reminder worker operations on the trusted local Core socket."""
+        return self.call("subscriptions", {"operation": operation, "args": args or {}})
 
     def travel(self, operation, args=None):
         return self.call("travel", {"operation": operation, "args": args or {}})
