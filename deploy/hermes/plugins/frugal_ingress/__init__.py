@@ -84,9 +84,14 @@ def pre_gateway_dispatch(event=None, **kwargs):
     if (getattr(source, 'profile', None) == 'frugal' and platform in ('feishu', 'lark')
             and not getattr(event, 'internal', False)
             and str(getattr(event, 'text', '')).startswith('/card button ')
-            and not getattr(source, 'message_id', None)
             and isinstance(getattr(event, 'message_id', None), str) and event.message_id):
-        source.message_id = event.message_id
+        if not getattr(source, 'message_id', None):
+            source.message_id = event.message_id
+        if not event.message_id.startswith('om_'):
+            # Hermes replies from event.message_id, independently of source.
+            # Empty override means a new chat message in Feishu; preserve the
+            # synthetic event/source id for Core turn identity and deduplication.
+            event.reply_anchor_override = ''
     # No authorization here: native gateway admission and Core identity checks
     # still run; never derive an identity or message id from button JSON.
     return None

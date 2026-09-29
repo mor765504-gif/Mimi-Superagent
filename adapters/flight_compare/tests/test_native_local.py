@@ -207,3 +207,86 @@ class NativeLocal(unittest.TestCase):
             self.assertEqual(len(called),1)
         finally:clear_session_vars(tokens)
         self.assertEqual(self.store.conn.execute('SELECT count(*) FROM travel_watches').fetchone()[0],0)
+
+    def test_synthetic_card_reply_uses_chat_in_native_inline_and_normal_send_paths(self):
+        import asyncio
+        import json
+        from unittest.mock import AsyncMock, Mock, patch
+        from hermes_cli.plugins import PluginContext, PluginManifest
+        from gateway.run_inbound import GatewayInboundMixin
+        from gateway.run import GatewayRunner
+        from gateway.session import SessionSource
+        from gateway.config import Platform, GatewayConfig
+        from gateway.platforms.event import MessageEvent
+        from gateway.platforms.base import BasePlatformAdapter, _reply_anchor_for_event
+        from plugins.platforms.feishu.adapter import FeishuAdapter
+        from core.tests.test_travel_contracts import offer
+
+        ctx = PluginContext(PluginManifest(name='frugal_ingress'), self.manager)
+        self.plugin.register(ctx)
+        snap = self.client.travel('start_comparison', {'query':query(), 'request_key':'reply-test'})
+        lease = self.client.travel('lease_job', snap)
+        receipt = self.client.travel('record_provider_result', dict(lease, provider_id='synthetic_ota_a', status='success', offers=[offer()]))
+        self.client.travel('finish_job', dict(lease, expected_revision=receipt['revision']))
+        snap = self.client.travel('read_comparison', snap)
+        buttons = next(iter(self.client.travel('create_actions', snap).values()))
+        ref = next(b['action_ref'] for b in buttons if b['action']=='watch_prompt')
+        runner = SimpleNamespace(_draining=False, config=GatewayConfig(), adapters={}, _hm_quick_commands=lambda:{}, _session_key_for_source=lambda source:'session')
+        for name in ('_set_session_env', '_clear_session_env', '_session_env_scope'):
+            setattr(runner, name, getattr(GatewayRunner, name).__get__(runner))
+        runner._run_in_executor_with_context = asyncio.to_thread
+
+        # Real Feishu raw send branching/builders, with only the SDK execution replaced.
+        raw = object.__new__(FeishuAdapter)
+        create, reply = Mock(name='create'), Mock(name='reply')
+        raw._client = SimpleNamespace(im=SimpleNamespace(v1=SimpleNamespace(message=SimpleNamespace(create=create, reply=reply))))
+        raw._run_blocking = AsyncMock(return_value=SimpleNamespace(success=True, message_id='om_fake'))
+        calls = []
+        async def send(**kwargs):
+            calls.append(kwargs)
+            return await raw._send_raw_message(chat_id=kwargs['chat_id'], msg_type='text', payload=json.dumps({'text':kwargs['content']}), reply_to=kwargs['reply_to'], metadata=kwargs['metadata'])
+        async def handler(event):
+            self.manager.invoke_hook('pre_gateway_dispatch', event=event)
+            handled, result, command = await GatewayInboundMixin._hm_dispatch_quick_and_plugin_commands(runner, event, event.source, 'card')
+            self.assertTrue(handled); self.assertEqual(command, 'card')
+            return result
+        fake = SimpleNamespace(name='fake-feishu', send=send, _message_handler=handler)
+        for name in ('_send_with_retry', '_unwrap_ephemeral', 'send_final_ledgered'):
+            setattr(fake, name, getattr(BasePlatformAdapter, name).__get__(fake))
+        fake._final_delivery_adapter = lambda source: fake
+        fake._record_delivery_obligation = AsyncMock(return_value=None)
+        with patch('hermes_cli.plugins.get_plugin_command_handler', side_effect=lambda name:self.manager._plugin_commands.get(name,{}).get('handler')):
+            for action_ref in (ref, 'invented'):
+                source = SessionSource(platform=Platform.FEISHU, chat_id='chat', user_id='ou_owner', profile='frugal')
+                event = MessageEvent(source=source, message_id='c-'+action_ref, text='/card button '+json.dumps({'frugal_action_ref':action_ref}))
+                self.assertIsNone(source.message_id)
+                # Leaving source empty cannot fix the event-based reply anchor.
+                self.assertEqual(_reply_anchor_for_event(event), event.message_id)
+                asyncio.run(BasePlatformAdapter._dispatch_inline_reply(fake, event))
+                self.assertEqual(source.message_id, event.message_id)
+                turn = self.client.travel('read_turn', {'sender_id':'ou_owner','chat_id':'chat','message_id':event.message_id})
+                self.assertEqual(turn['message_id'], event.message_id)
+                self.assertEqual(bool(turn.get('blocked')), action_ref=='invented')
+                self.assertEqual(_reply_anchor_for_event(event), '')
+                asyncio.run(BasePlatformAdapter._send_final_text(fake, event, 'session', calls[-1]['content'], {}, False, 0, lambda result:None))
+        self.assertEqual(len(calls), 4)
+        self.assertIn('尚未创建盯价', calls[0]['content'])
+        self.assertIn('失败', calls[2]['content'])
+        for call in calls:
+            self.assertEqual(call['chat_id'], 'chat')
+            self.assertEqual(call['reply_to'], '')
+            self.assertFalse(str(call['reply_to']).startswith('c-'))
+        for call in raw._run_blocking.call_args_list:
+            self.assertIs(call.args[0], create)
+            self.assertEqual(call.args[1].request_body.receive_id, 'chat')
+        self.assertEqual(self.store.conn.execute('SELECT count(*) FROM travel_watches').fetchone()[0], 0)
+
+    def test_card_reply_override_is_scoped_and_preserves_normal_message_replies(self):
+        from gateway.session import SessionSource
+        from gateway.config import Platform
+        from gateway.platforms.event import MessageEvent
+        for profile,text,mid,internal in [('frugal','hello','om_text',False), ('default','/card button {}','c-other',False), ('frugal','/card button {}','c-internal',True), ('frugal','/card button {}','om_real',False)]:
+            source = SessionSource(platform=Platform.FEISHU, chat_id='chat', user_id='ou_owner', profile=profile)
+            event = MessageEvent(source=source, message_id=mid, text=text, internal=internal)
+            self.plugin.pre_gateway_dispatch(event=event)
+            self.assertIsNone(event.reply_anchor_override)
