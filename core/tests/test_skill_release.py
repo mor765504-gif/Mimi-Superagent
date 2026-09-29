@@ -74,6 +74,65 @@ class ReleaseTests(unittest.TestCase):
     def current(self, profile='mimi-secretary'):
         return self.discovery.reload_view(profile, 'meeting-brief')
 
+    def test_other_profile_withdrawal_preserves_approved_restore(self):
+        self.publish(profiles=['mimi-secretary', 'second'])
+        self.publish('v2 only for A')
+        revoke_a = self.stage(2, operation='revoke'); self.approve(revoke_a)
+        revoke_b = self.stage(1, profiles=['second'], operation='revoke'); self.approve(revoke_b)
+        self.assertEqual(self.service.execute(revoke_b['id'], NOW)['status'], 'ok')
+        self.assertEqual(self.service.execute(revoke_a['id'], NOW)['status'], 'ok')
+        self.assertEqual(self.current(), {'version': 1, 'content_hash': revoke_b['payload']['content_hash']})
+        self.assertIsNone(self.current('second'))
+
+    def test_unknown_prior_state_cannot_be_restored(self):
+        self.publish(); self.publish('v2')
+        revoke = self.stage(2, operation='revoke'); self.approve(revoke)
+        self.store.conn.execute("UPDATE secretary_skill_candidates SET state='unknown' WHERE version=1")
+        with patch.object(self.publisher, 'apply') as apply:
+            with self.assertRaisesRegex(PermissionError, 'restore target changed'):
+                self.service.execute(revoke['id'], NOW)
+            apply.assert_not_called()
+
+    def test_restore_target_change_requires_new_approval(self):
+        self.publish()
+        self.records.records['record-2'] = {'source_id': 'source-2', 'revision': 'r1', 'active': True, 'verified': True}
+        doc = document(); doc['provenance'] = ['record-2']
+        self.service.save(doc); v2 = self.stage(2); self.approve(v2)
+        self.assertEqual(self.service.execute(v2['id'], NOW)['status'], 'ok')
+        revoke = self.stage(2, operation='revoke'); self.approve(revoke)
+        self.service.revoke_source('source-1', NOW)
+        with patch.object(self.publisher, 'apply') as apply:
+            with self.assertRaisesRegex(PermissionError, 'restore target changed'):
+                self.service.execute(revoke['id'], NOW)
+            apply.assert_not_called()
+        self.assertEqual(self.current()['version'], 2)
+
+    def test_legacy_unbound_restore_approval_is_rejected(self):
+        self.publish(); self.publish('v2')
+        revoke = self.stage(2, operation='revoke')
+        payload = dict(revoke['payload']); payload.pop('restore_targets')
+        binding = contracts.content_hash(payload)
+        self.store.conn.execute('UPDATE action_requests SET payload_json=?,body_hash=? WHERE id=?',
+                                (json.dumps(payload), binding, revoke['id']))
+        self.store.conn.execute('UPDATE secretary_skill_proposals SET binding_hash=? WHERE action_id=?',
+                                (binding, revoke['id']))
+        revoke = actions._row(self.store.conn, revoke['id']); self.approve(revoke)
+        with patch.object(self.publisher, 'apply') as apply:
+            with self.assertRaisesRegex(PermissionError, 'restore target changed'):
+                self.service.execute(revoke['id'], NOW)
+            apply.assert_not_called()
+
+    def test_restore_artifact_change_requires_new_approval(self):
+        self.publish(); self.publish('v2')
+        revoke = self.stage(2, operation='revoke'); self.approve(revoke)
+        row = self.store.conn.execute('SELECT candidate_json FROM secretary_skill_candidates WHERE version=1').fetchone()
+        draft = json.loads(row[0]); draft['validation']['scenarios']['positive']['evidence'] = ['changed']
+        self.store.conn.execute('UPDATE secretary_skill_candidates SET candidate_json=? WHERE version=1', (json.dumps(draft),))
+        with patch.object(self.publisher, 'apply') as apply:
+            with self.assertRaisesRegex(PermissionError, 'restore target changed'):
+                self.service.execute(revoke['id'], NOW)
+            apply.assert_not_called()
+
     def test_generic_cancel_cannot_change_active_publish_or_receipts(self):
         import threading
         from types import SimpleNamespace
@@ -149,6 +208,28 @@ class ReleaseTests(unittest.TestCase):
         self.store.close(); self.store = Store(self.root / 'core.db', self.root / 'blobs')
         self.assertEqual(actions._row(self.store.conn, act['id'])['receipt']['status'], 'ok')
 
+    def test_independently_approved_profiles_publish_same_version(self):
+        self.service.save(document())
+        a = self.stage(); b = self.stage(profiles=['second'])
+        self.approve(a); self.approve(b)
+        self.assertEqual(self.service.execute(a['id'], NOW)['status'], 'ok')
+        self.assertEqual(self.service.execute(b['id'], NOW)['status'], 'ok')
+        self.assertEqual(self.current(), self.current('second'))
+        self.assertEqual(self.service.execute(a['id'], NOW)['status'], 'ok')
+
+    def test_generic_approval_cannot_block_trusted_skill_approval(self):
+        self.service.save(document()); act = self.stage()
+        before = actions._row(self.store.conn, act['id'])
+        for extra in ({}, {'approval': {'kind': 'explicit'}, 'skill_release': True}):
+            result = self.store.command('approve_action', dict(extra, id=act['id']), NOW)
+            self.assertFalse(result['applied'])
+            self.assertEqual(result['reason'], 'skill_approval_requires_host')
+            self.assertEqual(actions._row(self.store.conn, act['id']), before)
+        self.assertEqual(self.store.conn.execute('SELECT COUNT(*) FROM secretary_skill_approvals').fetchone()[0], 0)
+        self.assertTrue(self.approve(act)['applied'])
+        self.assertEqual(self.store.conn.execute('SELECT COUNT(*) FROM secretary_skill_approvals').fetchone()[0], 1)
+        self.assertEqual(self.service.execute(act['id'], NOW)['status'], 'ok')
+
     def test_no_approval_model_text_generic_approval_bypass(self):
         self.service.save(document()); act = self.stage()
         with self.assertRaises(PermissionError): self.service.execute(act['id'], NOW)
@@ -166,6 +247,88 @@ class ReleaseTests(unittest.TestCase):
         with self.assertRaises(PermissionError): self.service.execute(new['id'], NOW)
         self.approve(new)
         self.assertEqual(self.service.execute(new['id'], NOW)['status'], 'ok')
+
+    def test_expiry_during_source_check_uses_elapsed_time(self):
+        self.service.save(document()); act = self.stage(); self.approve(act)
+        elapsed = [0.0]
+        self.service._clock = lambda: elapsed[0]
+        self.store.conn.execute('UPDATE action_requests SET expires_at=? WHERE id=?',
+                                (actions._utc(NOW + timedelta(seconds=1)), act['id']))
+        read = self.records.read
+        def slow_read(refs):
+            elapsed[0] = 2.0
+            return read(refs)
+        with patch.object(self.records, 'read', side_effect=slow_read), patch.object(self.publisher, 'apply') as apply:
+            with self.assertRaisesRegex(PermissionError, 'expired'):
+                self.service.execute(act['id'], NOW)
+            apply.assert_not_called()
+        self.assertEqual(self.store.conn.execute('SELECT COUNT(*) FROM secretary_skill_releases').fetchone()[0], 0)
+        self.assertEqual(self.store.conn.execute('SELECT COUNT(*) FROM secretary_skill_locks').fetchone()[0], 0)
+
+    def test_expiry_while_waiting_for_executor_lock(self):
+        self.service.save(document()); act = self.stage(); self.approve(act)
+        elapsed = [0.0]
+        self.service._clock = lambda: elapsed[0]
+        self.store.conn.execute('UPDATE action_requests SET expires_at=? WHERE id=?',
+                                (actions._utc(NOW + timedelta(seconds=1)), act['id']))
+        class DelayedLock:
+            def __enter__(self): elapsed[0] = 2.0
+            def __exit__(self, *args): pass
+        with patch.object(self.service, '_executor_lock', DelayedLock()), patch.object(self.publisher, 'apply') as apply:
+            with self.assertRaisesRegex(PermissionError, 'expired'):
+                self.service.execute(act['id'], NOW)
+            apply.assert_not_called()
+
+    def test_expiry_before_persisting_execution_intent(self):
+        self.service.save(document()); act = self.stage(); self.approve(act)
+        elapsed = [0.0]
+        self.service._clock = lambda: elapsed[0]
+        self.store.conn.execute('UPDATE action_requests SET expires_at=? WHERE id=?',
+                                (actions._utc(NOW + timedelta(seconds=1)), act['id']))
+        plan = self.service._plan
+        calls = []
+        def delayed_plan(*args):
+            result = plan(*args)
+            calls.append(result)
+            if len(calls) == 2: elapsed[0] = 2.0
+            return result
+        with patch.object(self.service, '_plan', side_effect=delayed_plan), patch.object(self.publisher, 'apply') as apply:
+            with self.assertRaisesRegex(PermissionError, 'expired'):
+                self.service.execute(act['id'], NOW)
+            apply.assert_not_called()
+        self.assertEqual(self.store.conn.execute('SELECT COUNT(*) FROM secretary_skill_releases').fetchone()[0], 0)
+        self.assertEqual(self.store.conn.execute('SELECT COUNT(*) FROM secretary_skill_locks').fetchone()[0], 0)
+
+    def test_default_clock_expires_with_existing_now_argument(self):
+        import time
+        self.service.save(document()); act = self.stage(); self.approve(act)
+        self.store.conn.execute('UPDATE action_requests SET expires_at=? WHERE id=?',
+                                (actions._utc(NOW + timedelta(milliseconds=20)), act['id']))
+        read = self.records.read
+        def slow_read(refs):
+            time.sleep(0.05)
+            return read(refs)
+        with patch.object(self.records, 'read', side_effect=slow_read), patch.object(self.publisher, 'apply') as apply:
+            with self.assertRaisesRegex(PermissionError, 'expired'):
+                self.service.execute(act['id'], NOW)
+            apply.assert_not_called()
+
+    def test_host_injected_now_still_accounts_for_source_check_delay(self):
+        import time
+        from assisthub_core.service_host import CoreServiceHost, ServiceRejected
+        host = CoreServiceHost(self.store, {}, release_factory=lambda store: self.service, clock=lambda: NOW)
+        self.service.save(document()); act = self.stage(); self.approve(act)
+        self.store.conn.execute('UPDATE action_requests SET expires_at=? WHERE id=?',
+                                (actions._utc(NOW + timedelta(milliseconds=20)), act['id']))
+        read = self.records.read
+        def slow_read(refs):
+            time.sleep(0.05)
+            return read(refs)
+        with patch.object(self.records, 'read', side_effect=slow_read), patch.object(self.publisher, 'apply') as apply:
+            with self.assertRaisesRegex(ServiceRejected, 'expired'):
+                host.call('skills_release', {'operation': 'execute', 'args': {'action_id': act['id']}}, privileged=True)
+            apply.assert_not_called()
+        self.assertEqual(actions._row(self.store.conn, act['id'])['state'], 'approved')
 
     def test_payload_target_tampering_expiry_and_cancel(self):
         self.service.save(document()); act = self.stage(); self.approve(act)
