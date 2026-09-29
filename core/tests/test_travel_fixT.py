@@ -40,3 +40,45 @@ class WatchFences(Watch):
                 self.assertIsNone(self.store.conn.execute('SELECT baseline_json FROM travel_watches WHERE id=?',(w['watch_id'],)).fetchone()[0])
                 self.assertEqual(self.store.conn.execute('SELECT status FROM travel_deliveries WHERE id=?',(claim['delivery_id'],)).fetchone()[0],'sent')
             self.tearDown();self.setUp()
+
+class MaterialIO(Watch):
+    def test_material_read_does_not_block_other_core_writes(self):
+        from pathlib import Path
+        from threading import Event, Thread
+        from unittest.mock import patch
+        who={'sender_id':'owner','chat_id':'chat','message_id':'m'}
+        material=self.service.call('register_material',dict(who,kind='text',content='hello'))
+        for operation,args in [('resolve_material',material),('register_turn',dict(who,**material)),('import_promotion',dict(material,request_key='import',candidate={'extracted_rules':[]}))]:
+            entered=Event();release=Event();written=Event();errors=[]
+            original=Path.read_text
+            observed=[]
+            def read(path,*a,**kw):
+                observed.append(self.store.conn.in_transaction);entered.set();release.wait(3)
+                return original(path,*a,**kw)
+            def run():
+                try:self.service.call(operation,args)
+                except Exception as exc:errors.append(exc)
+            def write():
+                self.service.call('register_material',dict(who,message_id='other',kind='text',content='other'));written.set()
+            with patch.object(Path,'read_text',read):
+                worker=Thread(target=run);worker.start();self.assertTrue(entered.wait(2))
+                writer=Thread(target=write);writer.start();progress=written.wait(1)
+                release.set();worker.join(3);writer.join(3)
+            self.assertEqual(errors,[])
+            self.assertEqual(observed,[False])
+            self.assertTrue(progress,'other Core write blocked by blob I/O')
+
+    def test_material_binding_rechecked_after_io(self):
+        from pathlib import Path
+        from unittest.mock import patch
+        from assisthub_core.travel.repository import transaction
+        who={'sender_id':'owner','chat_id':'chat','message_id':'m'}
+        material=self.service.call('register_material',dict(who,kind='text',content='hello'))
+        original=Path.read_text
+        def read(path,*a,**kw):
+            content=original(path,*a,**kw)
+            with transaction(self.store) as conn:conn.execute('DELETE FROM travel_materials WHERE id=?',(material['material_ref'],))
+            return content
+        with patch.object(Path,'read_text',read),self.assertRaisesRegex(TravelError,'material_binding_changed'):
+            self.service.call('register_turn',dict(who,**material))
+        self.assertEqual(self.store.conn.execute("SELECT count(*) FROM travel_ingress WHERE operation='turn'").fetchone()[0],0)

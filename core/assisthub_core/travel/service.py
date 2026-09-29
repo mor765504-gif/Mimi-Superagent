@@ -18,13 +18,27 @@ class TravelService:
     def call(self,operation,args):
         require(bool(self.owner) and bool(self.chat),'frugal_identity_unconfigured')
         require(isinstance(args,dict) and 'owner' not in args,'untrusted_owner')
+        require(not any(k.startswith('_') for k in args),'internal_argument_denied')
+        args=dict(args)
         method=getattr(self,'op_'+operation,None); require(method is not None,'unknown_travel_operation')
         if operation in ('register_material','record_public_promotions'):
             if operation=='register_material':self.identity(args)
             require(isinstance(args.get('content'),str) and len(args['content'].encode())<=2000000,'invalid_material_content')
             args=dict(args,_blob=self.store.put_blob(args['content'].encode(),'text/plain'))
+        material_binding=None
+        if operation in ('resolve_material','register_turn','import_promotion'):
+            from pathlib import Path
+            with transaction(self.store) as conn:
+                row=conn.execute('SELECT * FROM travel_materials WHERE id=? AND owner=?',(args.get('material_ref'),self.owner)).fetchone()
+                require(row is not None,'material_unavailable')
+                material_binding=dict(row)
+            content=(Path(self.store.blob_dir)/material_binding['blob_sha']).read_text()
+            args['_material']={'material_ref':material_binding['id'],'kind':material_binding['kind'],'content':content}
         with transaction(self.store) as conn:
             self.conn=conn; self.now=self.clock(); self.ts=self.now.isoformat()
+            if material_binding is not None:
+                row=conn.execute('SELECT * FROM travel_materials WHERE id=? AND owner=?',(args.get('material_ref'),self.owner)).fetchone()
+                require(row is not None and dict(row)==material_binding,'material_binding_changed')
             return method(args)
     def comparison(self,cid):
         row=self.conn.execute('SELECT * FROM travel_comparisons WHERE id=? AND owner=?',(cid,self.owner)).fetchone()
@@ -360,12 +374,7 @@ class TravelService:
         self.conn.execute('INSERT OR IGNORE INTO travel_materials VALUES (?,?,?,?,?)',(mid,self.owner,kind,a['_blob']['sha256'],self.ts))
         return {'material_ref':mid}
     def op_resolve_material(self,a):
-        from pathlib import Path
-        row=self.conn.execute('SELECT * FROM travel_materials WHERE id=? AND owner=?',(a.get('material_ref'),self.owner)).fetchone()
-        require(row is not None,'material_unavailable')
-        # Content-addressed private blob, never a caller-supplied filesystem path.
-        content=(Path(self.store.blob_dir)/row['blob_sha']).read_text()
-        return {'material_ref':row['id'],'kind':row['kind'],'content':content}
+        return a['_material']
     def op_import_promotion(self,a):
         old=self.cached('import',a)
         if old:return old
