@@ -245,6 +245,26 @@ class SyncPorts(Base, unittest.TestCase):
         self.assertIn('p2_error:http_403', result.unknowns)
         self.assertIn('p2_status:unavailable', result.unknowns)
 
+    def test_p7_discovery_disabled_missing_config_and_error_diagnostics(self):
+        from adapters.flight_compare.intelligence import make_execution_port, ExecutionRequest, extract, Flags
+        from adapters.flight_compare.promotions import Material, ImportContext
+        from core.tests.test_travel_contracts import NOW
+        transport = Transport(HTTPResponse(403, {}))
+        port = make_execution_port(**self.options(transport))
+        result = port.execute(ExecutionRequest('public_research', {'trip': {}}, {'tool_calls': 4}))
+        self.assertEqual(result.status, 'unknown')
+        self.assertIn('p2_error:promotion_discovery_bridge_unavailable', result.diagnostics)
+        self.assertEqual(result.payload, {})
+        self.assertEqual(transport.calls, [])
+        candidate = extract(Material('material:one', 'text', 'Seasonal sale'), ImportContext(NOW), port, Flags(True))
+        self.assertIn('p2_status:unavailable', candidate['execution_diagnostics'])
+        self.assertIn('p2_error:http_403', candidate['execution_diagnostics'])
+        self.assertEqual(candidate['extracted_rules'], [])
+        self.assertEqual(candidate['execution_status'], 'unknown')
+        missing = make_execution_port(context=self.context, env={})
+        candidate = extract(Material('m', 'text', 'Seasonal sale'), ImportContext(NOW), missing, Flags(True))
+        self.assertIn('p2_error:model_configuration_unavailable', candidate['execution_diagnostics'])
+
     def test_budget_web_replaces_legacy_allowance_never_adds(self):
         for web, local in [(4, 4), (12, 16), (16, 16)]:
             result = map_budget(dict(model_requests=3, web_calls=web, local_calls=local), 'public_research')

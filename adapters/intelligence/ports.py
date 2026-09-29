@@ -17,7 +17,7 @@ from .policy import ReadToolRegistry, check_schema
 from .runner import execute
 from .usage import UsageSink
 
-DOMAINS = ('public_research', 'ebook_acquire', 'book_note', 'skill_draft')
+DOMAINS = ('public_research', 'ebook_acquire', 'book_note', 'skill_draft', 'flight_compare')
 STATUS = {Status.COMPLETED: 'ok', Status.PARTIAL: 'partial',
           Status.UNCERTAIN: 'unknown', Status.BUDGET_EXHAUSTED: 'unknown',
           Status.UNAVAILABLE: 'unknown', Status.CANCELLED: 'unknown'}
@@ -93,6 +93,9 @@ class RunnerPort:
                 return failure('host_context_mismatch')
             if getattr(context, 'cancel_token', None) is not None:
                 ctx = replace(ctx, cancel_token=context.cancel_token)
+        # No JSON output from P2 is ever converted to Material/PublicSource.
+        if self.domain == 'flight_compare' and request.task_kind != 'source_extract':
+            return failure('promotion_discovery_bridge_unavailable')
         if self.unavailable:
             return failure(self.unavailable)
         if self.client is None or self.usage_sink is None:
@@ -100,21 +103,33 @@ class RunnerPort:
         try:
             budget = map_budget(request.budget, self.domain)
             allowed_kind = {'ebook_acquire': 'entity_resolve', 'book_note': 'book_note',
-                            'skill_draft': 'skill_draft', 'public_research': 'public_research'}
+                            'skill_draft': 'skill_draft', 'public_research': 'public_research',
+                            'flight_compare': 'source_extract'}
             if request.task_kind != allowed_kind[self.domain]:
                 return failure('task_not_allowed_for_port')
-            payload, schema = copy.deepcopy(dict(request.input_payload)), dict(request.output_schema)
-            descriptors = tuple(copy.deepcopy(request.source_refs))
-            if self.domain == 'book_note':
-                # Preserve descriptors, never str(dict); restore them as evidence.
-                if any(not isinstance(r, dict) or not isinstance(r.get('source_ref'), str) for r in descriptors):
-                    raise ValueError('invalid_host_source_descriptor')
-                refs = tuple(r['source_ref'] for r in descriptors)
-                payload['source_descriptors'] = copy.deepcopy(list(descriptors))
-                from adapters.secretary_school.notes import strict_locator
-                payload['locator'] = strict_locator(payload['locator'])
+            if self.domain == 'flight_compare':
+                from adapters.flight_compare.intelligence import EXTRACTION_SCHEMA
+                payload, schema = copy.deepcopy(request.input), EXTRACTION_SCHEMA
+                refs = ()  # P7 private material handles remain in the host candidate/receipt.
+                if budget.local_calls or ctx.allowed_tools:
+                    # Extraction never exposes any read tools, regardless of the
+                    # host's broader context used by other adapters.
+                    ctx = replace(ctx, allowed_tools=frozenset())
+                if budget.local_calls:
+                    return failure('extraction_tools_not_allowed')
             else:
-                refs = descriptors
+                payload, schema = copy.deepcopy(dict(request.input_payload)), dict(request.output_schema)
+                descriptors = tuple(copy.deepcopy(request.source_refs))
+                if self.domain == 'book_note':
+                    # Preserve descriptors, never str(dict); restore them as evidence.
+                    if any(not isinstance(r, dict) or not isinstance(r.get('source_ref'), str) for r in descriptors):
+                        raise ValueError('invalid_host_source_descriptor')
+                    refs = tuple(r['source_ref'] for r in descriptors)
+                    payload['source_descriptors'] = copy.deepcopy(list(descriptors))
+                    from adapters.secretary_school.notes import strict_locator
+                    payload['locator'] = strict_locator(payload['locator'])
+                else:
+                    refs = descriptors
             check_schema(schema)
             if schema['type'] != 'object':
                 return failure('structured_result_object_required')
@@ -150,6 +165,9 @@ class RunnerPort:
         status = STATUS[result.status]
         unknowns = result.unknowns + (() if result.status == Status.COMPLETED else ('p2_status:' + result.status.value,))
         payload = result.payload if result.payload is not None else {}
+        if self.domain == 'flight_compare':
+            from adapters.flight_compare.intelligence import ExecutionResult as Output
+            return Output(status, payload, result.sources, result.usage_refs, diagnostics(result))
         if self.domain == 'skill_draft':
             from adapters.secretary_school.skills import ExecutionResult as Output
             return Output(result.execution_id, status, result.payload, result.sources, result.usage_refs,

@@ -57,6 +57,26 @@ class IntegrationReadiness:
 
 
 FIELDS = TERM_FIELDS
+# Every advertised term is nullable. Model output supplies only located claims;
+# the existing extractor verifies spans and never promotes these into rules.
+EXTRACTION_SCHEMA = {
+    'type': 'object', 'additionalProperties': False, 'required': ['fields'],
+    'properties': {'fields': {
+        'type': 'object', 'additionalProperties': False, 'required': list(FIELDS),
+        'properties': {name: {
+            'type': ['object', 'null'], 'additionalProperties': False,
+            'required': ['value', 'start', 'end', 'excerpt'],
+            'properties': {'value': {'type': 'string'}, 'start': {'type': 'integer'},
+                           'end': {'type': 'integer'}, 'excerpt': {'type': 'string'}}}
+            for name in FIELDS}}}}
+
+
+def make_execution_port(**kwargs):
+    """Host-acquired text extraction only; discovery has no trusted P3 bridge."""
+    from adapters.intelligence.ports import make_port
+    return make_port('flight_compare', **kwargs)
+
+
 PUBLIC_FIELDS = ('origin_airports', 'destination_airports', 'outbound_dates',
                  'return_dates', 'adults', 'children_ages', 'infants', 'cabin',
                  'market', 'preferred_currency', 'sales_channel')
