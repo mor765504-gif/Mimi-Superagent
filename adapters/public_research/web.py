@@ -2,6 +2,19 @@ from .contracts import ExecutionRequest
 from .evidence import normalize, public_url, source
 
 
+RESEARCH_SCHEMA = {
+    'type': 'object', 'additionalProperties': False,
+    'properties': {
+        'claims': {'type': 'array', 'items': {
+            'type': 'object', 'additionalProperties': False,
+            'properties': {'claim': {'type': 'string'},
+                           'source_ids': {'type': 'array', 'items': {'type': 'string'}},
+                           'qualification': {'type': 'string', 'enum': ['observed', 'reported', 'inferred', 'unresolved']}},
+            'required': ['claim', 'source_ids', 'qualification']}},
+        'conflicts': {'type': 'array', 'items': {'type': 'string'}}},
+    'required': ['claims', 'conflicts']}
+
+
 def public_arguments(arguments):
     if not isinstance(arguments, dict) or set(arguments) - {"question", "mode", "language_policy", "allowed_domains"}:
         raise ValueError("invalid_public_arguments")
@@ -31,7 +44,7 @@ class WebAdapter:
         args = public_arguments(arguments)
         deep = args["mode"] == "research"
         request = ExecutionRequest(execution_id, execution_id, "public_research", "public_research", args,
-                                   output_schema={"required": ["claims", "conflicts"]},
+                                   output_schema=RESEARCH_SCHEMA,
                                    budget={"model_requests": 8 if deep else 3, "web_calls": 12 if deep else 4,
                                            "local_calls": 16 if deep else 4, "output_tokens": 8192 if deep else 4096})
         result = await self.execution.execute(request)

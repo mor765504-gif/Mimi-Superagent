@@ -2,6 +2,8 @@ import importlib.util
 import json
 import subprocess
 import unittest
+from unittest.mock import patch
+from types import SimpleNamespace
 from pathlib import Path
 ROOT=Path(__file__).resolve().parents[3]
 BASE="fec9ddf1b6a53ca6cf792c28f905cc15eec14c4b"
@@ -29,10 +31,25 @@ class Profile(unittest.TestCase):
         class Client:
             def travel(self,op,a):return {'request_key':a['message_id'],'message_id':a['message_id']}
         module.client=lambda:Client()
-        a=module.pre_tool_call(tool_name='mcp_flight_compare_compare_flights',args={'query':{},'request_key':'fake'})
+        # Runtime alias lookup is imported lazily; this offline fixture supplies
+        # an empty binding instead of depending on an installed Hermes package.
+        scope = SimpleNamespace(current_secret_scope=lambda: {})
+        with patch.dict('sys.modules', {'agent.secret_scope': scope}):
+            a=module.pre_tool_call(tool_name='mcp_flight_compare_compare_flights',args={'query':{},'request_key':'fake'})
         self.assertEqual(a['args']['request_key'],'m1');current['HERMES_SESSION_MESSAGE_ID']='m2'
-        self.assertEqual(module.pre_tool_call(tool_name='mcp_flight_compare_compare_flights',args={'query':{}})['args']['request_key'],'m2')
+        with patch.dict('sys.modules', {'agent.secret_scope': scope}):
+            self.assertEqual(module.pre_tool_call(tool_name='mcp_flight_compare_compare_flights',args={'query':{}})['args']['request_key'],'m2')
         current['HERMES_SESSION_PROFILE']='default';self.assertIsNone(module.pre_tool_call(tool_name='mcp_flight_compare_compare_flights',args={}))
+
+    def test_discovery_stays_unregistered_and_blocked(self):
+        spec=importlib.util.spec_from_file_location('frugal_disabled',ROOT/'deploy/hermes/plugins/frugal_ingress/__init__.py')
+        module=importlib.util.module_from_spec(spec);spec.loader.exec_module(module)
+        module.session_value=lambda k:'frugal'
+        self.assertNotIn('find_travel_promotions', module.TOOLS)
+        self.assertIn('import_travel_offer', module.TOOLS)
+        for name in ('find_travel_promotions', 'mcp_flight_compare_find_travel_promotions'):
+            self.assertEqual(module.pre_tool_call(tool_name=name,args={})['action'], 'block')
+
 
 class PersonaBuild(unittest.TestCase):
     def test_actual_four_profile_build_and_legacy_behavior(self):

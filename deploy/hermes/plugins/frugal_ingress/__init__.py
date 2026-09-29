@@ -3,6 +3,8 @@ import json
 import os
 import re
 
+# P7 extraction reuses import_travel_offer's acquired material and trusted ingress.
+# Discovery is deliberately not registered until the P3 host bridge exists.
 TOOLS=('compare_flights','verify_flight_offer','import_travel_offer','manage_flight_watch','get_flight_comparison')
 
 def session_value(name):
@@ -47,6 +49,8 @@ def pre_llm_call(user_message=None,**kwargs):
 
 def pre_tool_call(tool_name='',args=None,**kwargs):
     if session_value('HERMES_SESSION_PROFILE')!='frugal':return None
+    if tool_name=='find_travel_promotions' or tool_name.endswith('_find_travel_promotions'):
+        return {'action':'block','message':'公开活动发现尚不可用；宿主来源桥接未接通。'}
     name=next((n for n in TOOLS if tool_name==n or tool_name.endswith('_'+n)),None)
     if name is None:return None
     try:

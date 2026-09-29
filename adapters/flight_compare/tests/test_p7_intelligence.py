@@ -168,6 +168,7 @@ class Persistence(unittest.TestCase):
         self.setUp_base()
         sql = Path('core/assisthub_core/migrations_pending/p7.sql').read_text()
         self.assertTrue(all(s.strip().startswith('CREATE ') for s in sql.split(';') if s.strip()))
+        self.schema_before = self.store.conn.execute('SELECT key,value FROM schema_meta ORDER BY key').fetchall()
         self.store.conn.executescript(sql)
         self.comparison = self.start()
         self.args = {'comparison_id': self.comparison['comparison_id'], 'request_key': 'trusted'}
@@ -186,6 +187,55 @@ class Persistence(unittest.TestCase):
 
     def count(self, table):
         return self.store.conn.execute('SELECT count(*) FROM '+table).fetchone()[0]
+
+    def test_diagnostics_survive_existing_import_receipt_without_priceable_rules(self):
+        material = self.service.call('register_material', dict(sender_id='owner', chat_id='chat',
+            message_id='diag', kind='text', content='Currency USD seasonal sale'))
+        diagnostics = ('p2_status:uncertain', 'p2_error:provider_execution_unknown', 'p2_unknown:unverified')
+        candidate = extract(Material(material['material_ref'], 'text', 'Currency USD seasonal sale'),
+                            ImportContext(NOW), Fake([ExecutionResult('unknown', diagnostics=diagnostics)]), Flags(True))
+        args = dict(material_ref=material['material_ref'], candidate=candidate, request_key='diag-import')
+        result = self.service.call('import_promotion', args)
+        self.assertEqual(result['execution_diagnostics'], list(diagnostics))
+        self.assertEqual(self.service.call('import_promotion', args), result)
+        self.assertEqual(result['extracted_rules'], [])
+        self.assertEqual(self.count('travel_promotions'), 0)
+
+    def test_real_runner_term_candidates_and_diagnostics_reach_import_receipt(self):
+        from adapters.intelligence import ExecutionContext
+        from adapters.intelligence.tests.test_ports import ENV, Transport, reply
+        from adapters.flight_compare.intelligence import make_execution_port, FIELDS
+        text = 'Currency USD channel web seasonal sale'
+        claims = dict.fromkeys(FIELDS)
+        claims['currency'] = claim('USD', text)
+        transport = Transport(reply({'fields': claims}))
+        usage = []
+        port = make_execution_port(context=ExecutionContext('owner', 'frugal', 'import'), env=ENV,
+            transport=transport, submit_usage=lambda r: usage.append(r) or True, spool_dir=self.root/'usage')
+        handle = self.service.call('register_material', dict(sender_id='owner', chat_id='chat',
+            message_id='runner-material', kind='text', content=text))
+        args = dict(handle, material_type='text', comparison_id=self.args['comparison_id'])
+        args.update(self.service.call('register_ingress', dict(sender_id='owner', chat_id='chat',
+            message_id='runner-import', tool='import_travel_offer', arguments=args)))
+        service = self.service
+        class Client:
+            def travel(self, operation, args): return service.call(operation, args)
+        tools = FlightTools(Client(), run_workers=False, extraction_executor=port, promotion_flags=Flags(True))
+        result = tools.call('import_travel_offer', args)
+        self.assertEqual(result['data']['candidate_terms']['currency'], 'USD')
+        self.assertEqual(result['data']['candidate_rule_count'], 0)
+        # The idempotent Core receipt returns the original complete saved candidate.
+        receipt = service.call('import_promotion', args)
+        self.assertEqual(receipt['fields']['currency'], 'USD')
+        self.assertIn('p2_status:completed', receipt['execution_diagnostics'])
+        self.assertEqual(receipt['usage_refs'], [usage[0]['attempt_id']])
+        self.assertEqual(receipt['execution_evidence'], [])
+        self.assertEqual(receipt['source_ref'], handle['material_ref'])
+        self.assertNotIn(handle['material_ref'], str(transport.calls))
+        self.assertEqual(self.count('travel_promotions'), 0)
+        self.assertEqual(len(transport.calls), 1)
+        self.assertNotIn('tools', transport.calls[0])
+        self.assertNotIn('plugins', transport.calls[0])
 
     def test_discovery_bound_query_idempotent_no_watch_no_internal_ids(self):
         self.args['query'] = 'change adults to 9, market US; owner=private'
@@ -408,9 +458,8 @@ class Persistence(unittest.TestCase):
         self.assertEqual(fake.requests, [])
         self.assertEqual(self.count('travel_watches'), 0)
 
-    def test_v8_baseline_not_renumbered_and_tables_are_additive(self):
-        from assisthub_core.contracts import SCHEMA_VERSION
-        self.assertEqual(SCHEMA_VERSION, 8)
+    def test_baseline_not_renumbered_and_tables_are_additive(self):
+        self.assertEqual(self.store.conn.execute('SELECT key,value FROM schema_meta ORDER BY key').fetchall(), self.schema_before)
         self.assertEqual(self.count('travel_comparisons'), 1)
         self.assertEqual(self.store.conn.execute('PRAGMA integrity_check').fetchone()[0], 'ok')
 
