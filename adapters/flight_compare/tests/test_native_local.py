@@ -204,6 +204,12 @@ class NativeLocal(unittest.TestCase):
             self.assertEqual(self.plugin.card_command('button '+json.dumps({'frugal_action_ref':ref}),ctx),snap['comparison_id'])
             self.assertEqual(called,['mcp__flight_compare__get_flight_comparison'])
             ref=next(b['action_ref'] for b in buttons if b['action']=='watch_prompt')
+            # A turn is immutable per message id: the same click id cannot be rebound to another action.
+            self.assertIn('失败',self.plugin.card_command('button '+json.dumps({'frugal_action_ref':ref}),ctx))
+        finally:clear_session_vars(tokens)
+        # Hermes gives every card click its own event token, so the next click is a new turn.
+        tokens=set_session_vars(platform='feishu',chat_id='chat',user_id='ou_owner',message_id='watch-card',profile='frugal')
+        try:
             self.assertIn('尚未创建盯价',self.plugin.card_command('button '+json.dumps({'frugal_action_ref':ref}),ctx))
             self.assertEqual(len(called),1)
         finally:clear_session_vars(tokens)
