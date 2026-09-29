@@ -248,6 +248,88 @@ class ReleaseTests(unittest.TestCase):
         self.approve(new)
         self.assertEqual(self.service.execute(new['id'], NOW)['status'], 'ok')
 
+    def test_expiry_during_source_check_uses_elapsed_time(self):
+        self.service.save(document()); act = self.stage(); self.approve(act)
+        elapsed = [0.0]
+        self.service._clock = lambda: elapsed[0]
+        self.store.conn.execute('UPDATE action_requests SET expires_at=? WHERE id=?',
+                                (actions._utc(NOW + timedelta(seconds=1)), act['id']))
+        read = self.records.read
+        def slow_read(refs):
+            elapsed[0] = 2.0
+            return read(refs)
+        with patch.object(self.records, 'read', side_effect=slow_read), patch.object(self.publisher, 'apply') as apply:
+            with self.assertRaisesRegex(PermissionError, 'expired'):
+                self.service.execute(act['id'], NOW)
+            apply.assert_not_called()
+        self.assertEqual(self.store.conn.execute('SELECT COUNT(*) FROM secretary_skill_releases').fetchone()[0], 0)
+        self.assertEqual(self.store.conn.execute('SELECT COUNT(*) FROM secretary_skill_locks').fetchone()[0], 0)
+
+    def test_expiry_while_waiting_for_executor_lock(self):
+        self.service.save(document()); act = self.stage(); self.approve(act)
+        elapsed = [0.0]
+        self.service._clock = lambda: elapsed[0]
+        self.store.conn.execute('UPDATE action_requests SET expires_at=? WHERE id=?',
+                                (actions._utc(NOW + timedelta(seconds=1)), act['id']))
+        class DelayedLock:
+            def __enter__(self): elapsed[0] = 2.0
+            def __exit__(self, *args): pass
+        with patch.object(self.service, '_executor_lock', DelayedLock()), patch.object(self.publisher, 'apply') as apply:
+            with self.assertRaisesRegex(PermissionError, 'expired'):
+                self.service.execute(act['id'], NOW)
+            apply.assert_not_called()
+
+    def test_expiry_before_persisting_execution_intent(self):
+        self.service.save(document()); act = self.stage(); self.approve(act)
+        elapsed = [0.0]
+        self.service._clock = lambda: elapsed[0]
+        self.store.conn.execute('UPDATE action_requests SET expires_at=? WHERE id=?',
+                                (actions._utc(NOW + timedelta(seconds=1)), act['id']))
+        plan = self.service._plan
+        calls = []
+        def delayed_plan(*args):
+            result = plan(*args)
+            calls.append(result)
+            if len(calls) == 2: elapsed[0] = 2.0
+            return result
+        with patch.object(self.service, '_plan', side_effect=delayed_plan), patch.object(self.publisher, 'apply') as apply:
+            with self.assertRaisesRegex(PermissionError, 'expired'):
+                self.service.execute(act['id'], NOW)
+            apply.assert_not_called()
+        self.assertEqual(self.store.conn.execute('SELECT COUNT(*) FROM secretary_skill_releases').fetchone()[0], 0)
+        self.assertEqual(self.store.conn.execute('SELECT COUNT(*) FROM secretary_skill_locks').fetchone()[0], 0)
+
+    def test_default_clock_expires_with_existing_now_argument(self):
+        import time
+        self.service.save(document()); act = self.stage(); self.approve(act)
+        self.store.conn.execute('UPDATE action_requests SET expires_at=? WHERE id=?',
+                                (actions._utc(NOW + timedelta(milliseconds=20)), act['id']))
+        read = self.records.read
+        def slow_read(refs):
+            time.sleep(0.05)
+            return read(refs)
+        with patch.object(self.records, 'read', side_effect=slow_read), patch.object(self.publisher, 'apply') as apply:
+            with self.assertRaisesRegex(PermissionError, 'expired'):
+                self.service.execute(act['id'], NOW)
+            apply.assert_not_called()
+
+    def test_host_injected_now_still_accounts_for_source_check_delay(self):
+        import time
+        from assisthub_core.service_host import CoreServiceHost, ServiceRejected
+        host = CoreServiceHost(self.store, {}, release_factory=lambda store: self.service, clock=lambda: NOW)
+        self.service.save(document()); act = self.stage(); self.approve(act)
+        self.store.conn.execute('UPDATE action_requests SET expires_at=? WHERE id=?',
+                                (actions._utc(NOW + timedelta(milliseconds=20)), act['id']))
+        read = self.records.read
+        def slow_read(refs):
+            time.sleep(0.05)
+            return read(refs)
+        with patch.object(self.records, 'read', side_effect=slow_read), patch.object(self.publisher, 'apply') as apply:
+            with self.assertRaisesRegex(ServiceRejected, 'expired'):
+                host.call('skills_release', {'operation': 'execute', 'args': {'action_id': act['id']}}, privileged=True)
+            apply.assert_not_called()
+        self.assertEqual(actions._row(self.store.conn, act['id'])['state'], 'approved')
+
     def test_payload_target_tampering_expiry_and_cancel(self):
         self.service.save(document()); act = self.stage(); self.approve(act)
         changed = copy.deepcopy(act['payload']); changed['profiles'] = ['second']

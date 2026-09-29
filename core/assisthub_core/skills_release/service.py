@@ -5,8 +5,10 @@ entrypoint is installed here. The coordinator wires trusted ingress and P5/P2 la
 Only DB work takes Store._lock; reader, harness and publisher calls run outside it.
 """
 from contextlib import contextmanager
+from datetime import timedelta
 import json
 import threading
+import time
 from typing import Protocol
 
 from .. import actions, contracts
@@ -23,10 +25,12 @@ class ConfirmationPort(Protocol):
 
 
 class SkillReleaseService:
-    def __init__(self, store, records, tools, scenarios, confirmations, publisher, profiles):
+    def __init__(self, store, records, tools, scenarios, confirmations, publisher, profiles, *, clock=None):
         self.store, self.records, self.tools = store, records, frozenset(tools)
         self.scenarios, self.confirmations, self.publisher = scenarios, confirmations, publisher
         self.profiles = frozenset(identifier(p) for p in profiles)
+        # Optional clock returns monotonic seconds, not a replacement host datetime.
+        self._clock = clock if clock is not None else time.monotonic
         # Shared by all service instances in the one Core writer process. A live
         # apply must finish before recovery can release its persistent target locks.
         with store._lock:
@@ -196,10 +200,15 @@ class SkillReleaseService:
         return dict(p, targets=targets)
 
     def execute(self, action_id, now):
+        # Preserve the host's supplied time base, adding real elapsed time even
+        # when it was captured before waiting for the executor/SQLite locks.
+        started = self._clock()
+        def current_time():
+            return now + timedelta(seconds=self._clock() - started)
         with self._executor_lock:
-            return self._execute(action_id, now)
+            return self._execute(action_id, current_time)
 
-    def _execute(self, action_id, now):
+    def _execute(self, action_id, current_time):
         # Recheck current P5 grants outside the transaction before claiming any side effect.
         with self._tx() as conn:
             saved = conn.execute('SELECT receipt_json FROM secretary_skill_releases WHERE action_id=?', (action_id,)).fetchone()
@@ -208,7 +217,7 @@ class SkillReleaseService:
             action = actions._row(conn, action_id)
             if not action or action['action_type'] != 'secretary_skill_publish':
                 raise ValueError('not a skill action')
-            checked_plan = self._plan(conn, action, now)
+            checked_plan = self._plan(conn, action, current_time())
         for target in checked_plan['targets']:
             draft = target['candidate']
             if draft is not None:
@@ -222,12 +231,15 @@ class SkillReleaseService:
             action = actions._row(conn, action_id)
             if not action or action['action_type'] != 'secretary_skill_publish':
                 raise ValueError('not a skill action')
-            plan = self._plan(conn, action, now)
+            plan = self._plan(conn, action, current_time())
             if plan != checked_plan:
                 raise PermissionError('release plan changed during source verification')
             for target in plan['targets']:
                 conn.execute('INSERT INTO secretary_skill_locks VALUES (?,?,?)',
                              (target['profile'], plan['skill_id'], action_id))
+            now = current_time()
+            if not action['expires_at'] or action['expires_at'] <= actions._utc(now):
+                raise PermissionError('expired')
             pending = {'status': 'unknown', 'reason': 'execution_in_progress', 'release_id': action_id}
             conn.execute('INSERT INTO secretary_skill_releases VALUES (?,?,?,?,?)',
                          (action_id, json.dumps(plan), 'unknown', json.dumps(pending), now.isoformat()))
@@ -238,7 +250,7 @@ class SkillReleaseService:
             result = self.publisher.apply(plan)
         except Exception:
             result = {'status': 'unknown', 'reason': 'publisher_unavailable'}
-        return self._finish(action_id, plan, result, now)
+        return self._finish(action_id, plan, result, current_time())
 
     def recover(self, action_id, now):
         if not self._executor_lock.acquire(blocking=False):
