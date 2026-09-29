@@ -3,6 +3,8 @@
 # Reader key: Enable Reading only. Executor key: Reading + Spot trading.
 # Neither may have Withdrawals, Margin, Futures or transfers; restrict both to the VPS IP.
 # One key for both roles also works (press Enter at the executor prompts); status then warns.
+# --stdin: no terminal needed; reads "key\nsecret\n" from stdin and uses that one key for both roles:
+#   read -rs "K?API Key: "; echo; read -rs "S?Secret Key: "; echo; printf '%s\n%s\n' "$K" "$S" | ssh root@HOST sh set_keys.sh --stdin; unset K S
 # Keeps BINANCE_LIVE_TRADING (default 0). Restarts binance-agent if it is installed.
 set -eu
 ENV=/etc/runcaihub/secrets/binance.env
@@ -10,11 +12,18 @@ ENV=/etc/runcaihub/secrets/binance.env
 # Hidden input, surrounding whitespace dropped (a stray space must not become a key).
 ask() { printf '%s: ' "$1" >&2; stty -echo; IFS= read -r v; stty echo; printf '\n' >&2; printf '%s' "$v" | tr -d '[:space:]'; }
 valid() { [ ${#1} -ge 32 ] && printf '%s' "$1" | grep -Eq '^[A-Za-z0-9]+$'; }
+if [ "${1:-}" = "--stdin" ]; then
+  IFS= read -r RK || true; IFS= read -r RS || true
+  RK=$(printf '%s' "$RK" | tr -d '[:space:]'); RS=$(printf '%s' "$RS" | tr -d '[:space:]')
+  valid "$RK" && valid "$RS" || { echo "key/secret missing or malformed; nothing written"; exit 1; }
+  TK=$RK; TS=$RS
+else
 RK=$(ask "reader API key"); RS=$(ask "reader API secret")
 valid "$RK" && valid "$RS" || { echo "reader key/secret missing or malformed; nothing written"; exit 1; }
 TK=$(ask "executor API key (Enter = same as reader)"); TS=""
 if [ -n "$TK" ]; then TS=$(ask "executor API secret"); else TK=$RK; TS=$RS; fi
 valid "$TK" && valid "$TS" || { echo "executor key/secret missing or malformed; nothing written"; exit 1; }
+fi
 LIVE=0
 [ -f "$ENV" ] && LIVE=$(sed -n 's/^BINANCE_LIVE_TRADING=//p' "$ENV" | tail -1)
 umask 077
