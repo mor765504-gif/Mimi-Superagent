@@ -2,6 +2,7 @@ import asyncio
 import tempfile
 import unittest
 from pathlib import Path
+from assisthub_core import contracts
 from assisthub_core.server import CoreServer
 from assisthub_core.core_protocol import CoreClient
 from assisthub_core.travel.service import TravelService
@@ -34,7 +35,7 @@ class Orchestration(unittest.TestCase):
                 states={s['provider_id']:s['status'] for s in r['coverage']['sources']}
                 self.assertEqual(states,dict(a='success',b='success',c='timeout',d='parse_error',e='no_inventory'))
                 self.assertEqual(r['coverage']['independent_source_groups_succeeded'],1);self.assertEqual(r['status'],'partial')
-                self.assertEqual(client.ping()['schema_version'],8)
+                self.assertEqual(client.ping()['schema_version'],contracts.SCHEMA_VERSION)
     def test_expansion_not_silently_complete(self):
         from assisthub_core.travel.contracts import normalize_query,QueryContext
         q=query();q['outbound_dates']={'start':'2026-10-01','end':'2026-10-30'}

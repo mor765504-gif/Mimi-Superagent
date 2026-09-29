@@ -72,7 +72,8 @@ def validate_arguments(name,args,specs=None):
     _validate(args,spec['inputSchema'])
 
 class FlightTools:
-    def __init__(self,client,providers=None,run_workers=True,lark=None,promotion_service=None,extraction_executor=None,promotion_flags=None):
+    def __init__(self,client,providers=None,run_workers=True,lark=None,promotion_service=None,extraction_executor=None,promotion_flags=None,promotion_fetcher=None):
+        self.promotion_fetcher=promotion_fetcher
         self.client=client;self.providers=providers if providers is not None else registry();self.run_workers=run_workers;self.lark=lark
         # promotion_service is a remote PromotionFinder facade, never a local DB service.
         self.promotion_service=promotion_service
@@ -97,7 +98,7 @@ class FlightTools:
                 self.client.travel('authorize_tool',{'tool':name,'arguments':args})
             if name=='compare_flights':
                 data=self.client.travel('start_comparison',args)
-                if self.run_workers:data=asyncio.run(run_comparison(data,WorkerDeps(self.client,self.providers)))
+                if self.run_workers:data=asyncio.run(run_comparison(data,WorkerDeps(self.client,self.providers,promotion_fetcher=self.promotion_fetcher)))
             elif name=='get_flight_comparison':
                 data=self.client.travel('read_comparison',args)
                 if args.get('view')=='sources':
@@ -170,7 +171,11 @@ def main():
     path=os.environ.get('ASSISTHUB_CORE_SOCKET')
     if not path:raise SystemExit('ASSISTHUB_CORE_SOCKET is required')
     from .worker import lark_from_env
-    tools=FlightTools(CoreClient(path),lark=lark_from_env())
+    from .intelligence import Flags, RemotePromotionFinder
+    client=CoreClient(path)
+    flags=Flags(find=os.environ.get('FRUGAL_PROMOTION_FIND_ENABLED')=='true')
+    tools=FlightTools(client,lark=lark_from_env(),
+                      promotion_service=RemotePromotionFinder(client,flags=flags))
     for line in sys.stdin:
         try:result=dispatch(json.loads(line),tools)
         except Exception:result={'jsonrpc':'2.0','id':None,'error':{'code':-32600,'message':'Invalid request'}}
