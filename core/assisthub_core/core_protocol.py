@@ -22,7 +22,13 @@ Ops:
                                           registered but unimplemented -> ok=true, status
                                           "unavailable", error "not_implemented".
 
-ok=false only for: BAD_REQUEST (unparseable/oversized/malformed request), UNKNOWN_OP,
+Package worker ops research/resources/learning/promotions use
+  {scope: host-configured name, operation: allowlisted name, args: object}.
+learning_host and skills_release require the separate 0600 host socket;
+no generic MCP tool forwards them. Binary resources use bounded base64 chunks.
+
+ok=false only for: SERVICE_REJECTED (domain refusal), SERVICE_UNAVAILABLE
+(host scope/dependencies missing), BAD_REQUEST (unparseable/oversized/malformed request), UNKNOWN_OP,
 INTERNAL (the op raised; nothing is claimed committed). Clients treat ok=false,
 timeouts and connection errors as "not accepted" and keep their data.
 
@@ -36,8 +42,8 @@ from assisthub_core import contracts
 
 PROTOCOL_VERSION = "1"
 MAX_LINE_BYTES = 8 * 1024 * 1024
-OPS = ("ping", "ingest", "record_usage", "report_health", "tool", "travel", "subscriptions")
-ERROR_CODES = ("BAD_REQUEST", "UNKNOWN_OP", "INTERNAL")
+OPS = ("ping", "ingest", "record_usage", "report_health", "tool", "travel", "subscriptions", "research", "resources", "learning", "skills_release", "promotions", "learning_host")
+ERROR_CODES = ("BAD_REQUEST", "UNKNOWN_OP", "INTERNAL", "SERVICE_REJECTED", "SERVICE_UNAVAILABLE")
 
 
 class CoreUnavailable(Exception):
@@ -72,7 +78,7 @@ class CoreClient:
 
     def call(self, op, args=None):
         req_id = uuid.uuid4().hex
-        payload = encode({"v": PROTOCOL_VERSION, "id": req_id, "op": op, "args": args or {}})
+        payload = encode({"v": PROTOCOL_VERSION, "id": req_id, "op": op, "args": {} if args is None else args})
         try:
             with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
                 s.settimeout(self.timeout)
@@ -94,6 +100,32 @@ class CoreClient:
         if not resp["ok"]:
             raise CoreError(resp["error"]["code"], resp["error"]["message"])
         return resp["result"]
+
+    def service(self, domain, operation, args=None, *, scope=None):
+        """Trusted worker IPC. Scope selects an identity configured by Core."""
+        request = {"operation": operation, "args": {} if args is None else args}
+        if scope is not None:
+            request["scope"] = scope
+        return self.call(domain, request)
+
+    def research(self, operation, args=None, *, scope="secretary"):
+        return self.service("research", operation, args, scope=scope)
+
+    def resources(self, operation, args=None, *, scope="frugal"):
+        return self.service("resources", operation, args, scope=scope)
+
+    def learning(self, operation, args=None, *, scope="secretary-school"):
+        return self.service("learning", operation, args, scope=scope)
+
+    def learning_host(self, operation, args=None, *, scope="secretary-school"):
+        """Only connect this client to the owner-only host socket."""
+        return self.service("learning_host", operation, args, scope=scope)
+
+    def skills_release(self, operation, args=None):
+        return self.service("skills_release", operation, args)
+
+    def promotions(self, operation, args=None, *, scope="frugal"):
+        return self.service("promotions", operation, args, scope=scope)
 
     def subscriptions(self, operation, args=None):
         """Internal reminder worker operations on the trusted local Core socket."""

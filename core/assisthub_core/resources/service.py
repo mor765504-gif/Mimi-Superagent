@@ -2,7 +2,7 @@
 
 No network/model/file I/O in SQL transactions. Adoption uses Store.put_blob outside
 our transaction then fences again: cancellation can leave unreferenced bytes, never
-an authorized artifact. Socket registration is a coordinator-owned integration step.
+an authorized artifact. CoreServiceHost provides bounded base64 transport on the Core socket.
 """
 import uuid
 from datetime import datetime, timezone

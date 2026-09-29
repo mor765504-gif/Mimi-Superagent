@@ -14,6 +14,10 @@ SCHEMA_VERSION = 14  # SQLite canonical schema; schema_v1..v14.sql deltas in ord
 
 # ---- production config keys (values live outside Git) ----------------------
 CONFIG_KEYS = {
+    "ASSISTHUB_CORE_HOST_SOCKET": "Optional owner-only socket for trusted learning ingestion and skill releases.",
+    **{prefix + suffix: description for prefix in ("FRUGAL", "SECRETARY", "SCHOOL")
+       for suffix, description in (("_OWNER_ID", "Core-bound identity; never model arguments."),
+                                   ("_CHAT_ID", "Core-bound resource delivery chat; never model arguments."))},
     "ASSISTHUB_DB_PATH": "Local-disk path of the single SQLite file (never a network share).",
     "ASSISTHUB_BLOB_DIR": "Private blob directory; files addressed by sha256.",
     "ASSISTHUB_SPOOL_DIR": "Adapter durable spool root; one subdirectory per source.",
@@ -143,6 +147,13 @@ TOOL_FIELDS = ("tool", "contract_version", "status", "as_of", "freshness_s",
 NAMED_TOOLS = {
     "get_subscriptions": "P0", "record_subscription": "P0",
     "record_subscription_observation": "P0", "manage_subscription_reminder": "P1",
+    # Profile adapters own orchestration/ingress; envelope registration does not
+    # expose host persistence, approval, publisher or raw content on default MCP.
+    "research_public": "P0", "inspect_github": "P0", "get_research_result": "P0",
+    "find_ebooks": "P0", "get_ebook_request": "P0", "acquire_ebook": "P0", "deliver_ebook": "P1",
+    "enroll_learning_book": "P0", "study_book": "P0", "get_learning_progress": "P0",
+    "query_learned_material": "P0", "manage_learning": "P0",
+    "find_travel_promotions": "P0",
     # Envelope validation only: flight adapter exposes these; Core default tools do not.
     "compare_flights":"P0", "verify_flight_offer":"P0", "import_travel_offer":"P0",
     "manage_flight_watch":"P0", "get_flight_comparison":"P0",

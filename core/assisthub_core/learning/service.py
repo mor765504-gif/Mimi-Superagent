@@ -1,9 +1,10 @@
-"""Learning handler for injection into the canonical Core server.
+"""Learning handler hosted by the canonical Core server.
 
 Only call() operations belong on the worker transport. register_artifact() and
 trusted_enrollment() are HOST-ONLY ports: bind authenticated gateway identity and
 current attachment outside the model tool surface. Never route these by name.
-The host must serialize registration through Core; adapters never open a DB.
+CoreServiceHost keeps these methods on the separate owner-only host channel;
+worker learning operations cannot invoke them. Adapters never open a DB.
 """
 import json
 from pathlib import Path

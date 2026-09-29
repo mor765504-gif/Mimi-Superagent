@@ -1,9 +1,12 @@
 # P6 local release boundary
 
 `SkillReleaseService` runs **inside the existing Core writer process**, using its
-Store connection and lock. Apply `migrations_pending/secretary_skills.sql` on a v8
-fixture; the integration coordinator must assign its migration number. No schema
-version, existing migration, Core routing or Hermes profile is changed here.
+Store connection and lock. Store now applies `schema_v13.sql` in the normal
+v1–v14 migration chain. The `skills_release` operation runs only on the optional
+owner-only `ASSISTHUB_CORE_HOST_SOCKET`; the worker socket rejects it.
+`CoreServer(release_factory=...)` supplies the verified record/scenario/confirmation/
+publisher dependencies. Without this factory the route fails closed with
+`SERVICE_UNAVAILABLE`; no runtime publisher or fixture is silently installed.
 
 Host sequence: `save` (P5 records + three trusted scenario observations), `stage`,
 `approve` (authenticated user confirmation bound to payload, provenance and validation digests),
@@ -14,8 +17,8 @@ Use a new `request_generation` to request approval again after failure/expiry/ca
 Versions, approval records and append-only execution receipts are retained.
 
 The default action executor intentionally refuses this new type: its interface
-runs inside a transaction. Call the new service through a future **host-only**
-route. Generic `approve_action` alone cannot authorize this executor. Never expose
+runs inside a transaction. Call the service through the **host-only**
+`CoreClient(host_socket).skills_release(...)` route. Generic `approve_action` alone cannot authorize this executor. Never expose
 `ConfirmationPort.verify`, scenario observation submission, or publisher methods
 as model-callable tools. The host supplies authenticated confirmation events; the
 model supplies neither identity nor confirmation credentials. Show readable skill,

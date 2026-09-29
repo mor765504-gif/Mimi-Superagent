@@ -23,6 +23,7 @@ from . import contracts
 from . import core_protocol
 from . import store
 from .tools import registry
+from .service_host import CoreServiceHost, SERVICE_OPS, ServiceRejected, ServiceUnavailable
 
 __all__ = ["CoreServer", "SocketInUseError", "serve", "main"]
 
@@ -106,7 +107,7 @@ class _RequestHandler(socketserver.StreamRequestHandler):
             return
 
         op = req["op"]
-        args = req.get("args") or {}
+        args = req.get("args", {})
 
         if op not in core_protocol.OPS:
             self._respond(core_protocol.make_response(
@@ -123,6 +124,10 @@ class _RequestHandler(socketserver.StreamRequestHandler):
 
         try:
             result = self._call_op(op, args)
+        except (ServiceRejected, ServiceUnavailable) as exc:
+            code = "SERVICE_REJECTED" if isinstance(exc, ServiceRejected) else "SERVICE_UNAVAILABLE"
+            self._respond(core_protocol.make_response(req_id, error_code=code, message=str(exc)))
+            return
         except contracts.ContractError as exc:
             # invalid usage record: the client's data is malformed, nothing was written
             self._respond(core_protocol.make_response(req_id, error_code="BAD_REQUEST", message=str(exc)))
@@ -156,6 +161,8 @@ class _RequestHandler(socketserver.StreamRequestHandler):
                 raise contracts.ContractError(
                     "report_health needs args.observations as a list of objects")
             return {"updated": st.report_health(observations)}
+        if op in SERVICE_OPS:
+            return self.server.owner_server.services.call(op, args, privileged=self.server.privileged)
         if op == "subscriptions":
             return self.server.owner_server.subscription_service.call(args.get("operation"), args.get("args", {}))
         if op == "travel":
@@ -205,13 +212,14 @@ class _UnixStreamServer(socketserver.ThreadingUnixStreamServer):
     allow_reuse_address = False
     request_queue_size = 128
 
-    def __init__(self, socket_path, st):
+    def __init__(self, socket_path, st, *, privileged=False):
+        self.privileged = privileged
         self.store = st
         super().__init__(socket_path, _RequestHandler)
 
     def server_bind(self):
         super().server_bind()
-        os.chmod(self.server_address, 0o660)  # owner + service group (e.g. hermes, drain)
+        os.chmod(self.server_address, 0o600 if self.privileged else 0o660)  # owner + service group (e.g. hermes, drain)
 
 
 class CoreServer:
@@ -221,14 +229,29 @@ class CoreServer:
     store.WriterLockError (nothing about the socket is touched in that case).
     """
 
-    def __init__(self, db_path, blob_dir, socket_path):
+    def __init__(self, db_path, blob_dir, socket_path, *, service_scopes=None, release_factory=None, host_socket_path=None):
         self.socket_path = str(socket_path)
+        if host_socket_path is not None and os.path.realpath(host_socket_path) == os.path.realpath(socket_path):
+            raise ValueError("host_socket_must_be_separate")
         self.store = store.Store(db_path, blob_dir)
+        self._host_sock_server = None
+        self._host_thread = None
+        self._sock_server = None
         try:
+            self.services = CoreServiceHost(self.store, service_scopes, release_factory)
             _prepare_socket_dir(self.socket_path)
             _reap_stale_socket(self.socket_path)
             self._sock_server = _UnixStreamServer(self.socket_path, self.store)
+            if host_socket_path is not None:
+                host_socket_path = str(host_socket_path)
+                _prepare_socket_dir(host_socket_path)
+                _reap_stale_socket(host_socket_path)
+                self._host_sock_server = _UnixStreamServer(host_socket_path, self.store, privileged=True)
+                self._host_sock_server.owner_server = self
         except BaseException:
+            if self._sock_server is not None:
+                self._sock_server.server_close()
+                os.unlink(self.socket_path)
             self.store.close()
             raise
         from .subscriptions.worker import ReminderService
@@ -240,10 +263,21 @@ class CoreServer:
         _log("start: listening on %s" % self.socket_path)
 
     def start(self):
+        if self._host_sock_server is not None:
+            self._host_thread = threading.Thread(target=self._host_sock_server.serve_forever, daemon=True)
+            self._host_thread.start()
         self._thread = threading.Thread(target=self._sock_server.serve_forever, daemon=True)
         self._thread.start()
 
     def stop(self):
+        if self._host_sock_server is not None:
+            self._host_sock_server.shutdown()
+            self._host_sock_server.server_close()
+            try:
+                os.unlink(self._host_sock_server.server_address)
+            except FileNotFoundError:
+                pass
+            self._host_thread.join(timeout=5)
         self._sock_server.shutdown()
         self._sock_server.server_close()
         self.store.close()
@@ -263,11 +297,11 @@ class CoreServer:
         self.stop()
 
 
-def serve(db_path, blob_dir, socket_path):
+def serve(db_path, blob_dir, socket_path, *, host_socket_path=None):
     """Blocking: run a CoreServer until SIGTERM/SIGINT, then shut down
     cleanly (socket unlinked, Store closed, writer lock released). Only
     installs signal handlers, so it must run on a process's main thread."""
-    server = CoreServer(db_path, blob_dir, socket_path)
+    server = CoreServer(db_path, blob_dir, socket_path, host_socket_path=host_socket_path)
     server.start()
 
     stop_event = threading.Event()
@@ -297,7 +331,7 @@ def main():
         sys.exit(2)
 
     try:
-        serve(db_path, blob_dir, socket_path)
+        serve(db_path, blob_dir, socket_path, host_socket_path=os.environ.get("ASSISTHUB_CORE_HOST_SOCKET"))
     except (store.WriterLockError, SocketInUseError) as exc:
         _log("error: %s" % exc)
         sys.exit(1)

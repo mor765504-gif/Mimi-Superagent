@@ -320,7 +320,7 @@ class TravelService:
         require(isinstance(a.get('message_id'),str) and a['message_id'],'message_id_required')
     def op_register_ingress(self,a):
         self.identity(a)
-        tool=a['tool'];require(tool in ('compare_flights','verify_flight_offer','import_travel_offer','manage_flight_watch','get_flight_comparison'),'invalid_travel_tool')
+        tool=a['tool'];require(tool in ('compare_flights','verify_flight_offer','import_travel_offer','manage_flight_watch','get_flight_comparison','find_travel_promotions'),'invalid_travel_tool')
         arguments=dict(a['arguments']);arguments.pop('request_key',None)
         namespace=tool+(':'+arguments.get('operation','') if tool=='manage_flight_watch' else '')
         key=hashlib.sha256(dumps([self.owner,self.chat,a['message_id'],namespace]).encode()).hexdigest()
