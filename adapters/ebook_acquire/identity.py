@@ -78,5 +78,6 @@ async def resolve(records, *, executor=None, context=None, workflow_id='ebook'):
         return result
     # No response field overwrites source metadata, ISBN or confirmed identities.
     result['ambiguities']=[{'status':response.status,'suggestions':response.payload.get('suggestions',[]),
-                           'evidence':list(response.evidence),'usage_refs':list(response.usage_refs)}]
+                           'evidence':list(response.evidence),'usage_refs':list(response.usage_refs),
+                           'unknowns':list(response.unknowns),'errors':list(response.errors)}]
     return result
