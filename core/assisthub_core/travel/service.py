@@ -52,7 +52,19 @@ class TravelService:
             (cid,self.owner,'frugal',a['request_key'],dumps(q),'queued',1,None,job,dumps(coverage),self.ts,self.ts,a.get('watch_id'),a.get('watch_version')))
         self.cache('compare',a,{'comparison_id':cid})
         return self.op_read_comparison({'comparison_id':cid})
+    def watch_current(self,c):
+        if not c['watch_id']: return True
+        w=self.watch(c['watch_id'])
+        return w['status']=='active' and w['version']==c['watch_version'] and instant(w['expires_at'])>self.now
+    def invalidate_watch_jobs(self):
+        rows=self.conn.execute("SELECT c.* FROM travel_comparisons c JOIN jobs j ON j.id=c.job_id WHERE c.owner=? AND c.watch_id IS NOT NULL AND j.state IN ('queued','leased')",(self.owner,)).fetchall()
+        for c in rows:
+            if not self.watch_current(c):
+                self.conn.execute("UPDATE jobs SET state='failed',last_error='stale_watch',lease_until=NULL,updated_at=? WHERE id=?",(self.ts,c['job_id']))
+                self.conn.execute("UPDATE travel_comparisons SET status='cancelled',revision=revision+1,updated_at=? WHERE id=?",(self.ts,c['id']))
+                self.conn.execute('DELETE FROM travel_resources WHERE comparison_id=?',(c['id'],))
     def op_lease_job(self,a):
+        self.invalidate_watch_jobs()
         # Global comparison slot includes interactive and due work across all processes.
         active=self.conn.execute("SELECT 1 FROM jobs WHERE kind='travel' AND state='leased' AND lease_until>?",(self.ts,)).fetchone()
         if active: return None
@@ -69,6 +81,7 @@ class TravelService:
         return {'job_operation':payload.get('operation','search'),'job_arguments':payload.get('arguments'),'comparison_id':c['id'],'job_id':j['id'],'attempt_id':attempt,'lease_until':until,'expected_revision':c['revision']+1,'query':loads(c['query_json'])}
     def fence(self,a,check_revision=True):
         c=self.comparison(a['comparison_id'])
+        require(self.watch_current(c),'stale_watch')
         j=self.conn.execute('SELECT * FROM jobs WHERE id=?',(c['job_id'],)).fetchone()
         require(j['state']=='leased' and j['attempt_id']==a.get('attempt_id')==c['latest_attempt_id'] and instant(j['lease_until'])>self.now,'stale_attempt')
         if check_revision: require(a.get('expected_revision')==c['revision'],'version_conflict')
@@ -210,10 +223,12 @@ class TravelService:
             data['receipt_id']=uid()
             self.conn.execute('UPDATE travel_watches SET version=version+1,status=?,snapshot_json=?,next_check_at=?,expires_at=?,updated_at=? WHERE id=?',
                 (status,dumps(data),self.ts if status=='active' else None,data['expires_at'],self.ts,wid))
+        self.invalidate_watch_jobs()
         result=self.watch_result(self.watch(wid));return self.cache('watch:'+operation,a,result)
     def op_due_watches(self,a):
         count=a.get('max_jobs',1);integer(count,'max_jobs',1);require(count<=10,'too_many_jobs')
         self.conn.execute("UPDATE travel_watches SET status='expired',version=version+1,next_check_at=NULL WHERE owner=? AND status IN ('active','paused') AND expires_at<=?",(self.owner,self.ts))
+        self.invalidate_watch_jobs()
         watches=self.conn.execute("SELECT * FROM travel_watches WHERE owner=? AND status='active' AND next_check_at<=? ORDER BY next_check_at LIMIT ?",(self.owner,self.ts,count)).fetchall()
         results=[]
         for w in watches:
@@ -423,6 +438,7 @@ class TravelService:
         self.conn.execute('UPDATE travel_actions SET response_json=? WHERE id=?',(dumps(receipt),row['id']))
         return receipt
     def op_pending_comparisons(self,a):
+        self.invalidate_watch_jobs()
         count=a.get('max_jobs',1);integer(count,'max_jobs',1);require(count<=10,'too_many_jobs')
         rows=self.conn.execute("SELECT c.id FROM travel_comparisons c JOIN jobs j ON j.id=c.job_id WHERE c.owner=? AND j.kind='travel' AND (j.state='queued' OR (j.state='leased' AND j.lease_until<=?)) AND j.attempts<j.max_attempts ORDER BY j.id LIMIT ?",(self.owner,self.ts,count)).fetchall()
         results=[]
