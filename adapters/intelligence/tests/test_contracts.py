@@ -17,6 +17,14 @@ def req(**changes):
 
 
 class ContractsTests(unittest.TestCase):
+    def test_tool_choice_contract(self):
+        for choice in (None, 'auto', 'required', {'type': 'function', 'function': {'name': 'lookup'}}):
+            self.assertEqual(req(tool_choice=choice).tool_choice, choice)
+        for choice in ('none', 'lookup', [], 1, {}, {'type': 'function', 'function': {'name': ''}},
+                       {'type': 'function', 'function': {'name': 'lookup', 'extra': True}}):
+            with self.subTest(choice=choice), self.assertRaises(ValueError):
+                req(tool_choice=choice)
+
     def test_closed_task_and_status(self):
         with self.assertRaises(ValueError):
             req(task_kind='invented')

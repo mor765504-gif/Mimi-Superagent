@@ -72,8 +72,102 @@ class RunnerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(body['response_format']['type'], 'json_schema')
         self.assertEqual(body['provider'], {'allow_fallbacks': False})
         self.assertNotIn('models', body)
+        self.assertNotIn('tool_choice', body)
         self.assertEqual(body['model'], 'fake/model')
         self.assertFalse(self.called)
+
+    async def test_required_tool_then_structured_answer(self):
+        for choice in ('required', {'type': 'function', 'function': {'name': 'lookup'}}):
+            with self.subTest(choice=choice):
+                result = await self.run_case(
+                    [reply(calls=[tool_call()], finish='tool_calls'), reply()],
+                    request=req(tool_choice=choice, budget=Budget(local_calls=1)))
+                self.assertEqual(result.status, Status.COMPLETED)
+                first, second = [r[1] for r in self.transport.requests]
+                self.assertEqual(first['tool_choice'], choice)
+                self.assertNotIn('response_format', first)
+                self.assertIn('tools', first)
+                self.assertNotIn('tool_choice', second)
+                self.assertEqual(second['response_format']['type'], 'json_schema')
+                self.assertEqual(second['messages'][-1]['role'], 'tool')
+                self.assertEqual(len(self.called), 1)
+
+    async def test_explicit_auto_preserves_default_wire(self):
+        result = await self.run_case([reply()], request=req(tool_choice='auto'))
+        self.assertEqual(result.status, Status.COMPLETED)
+        body = self.transport.requests[0][1]
+        self.assertNotIn('tool_choice', body)
+        self.assertIn('response_format', body)
+
+    async def test_ignored_required_tool_is_not_success_or_schema_repair(self):
+        for content in ('{"answer":"invented"}', '{'):
+            result = await self.run_case([reply(content)], request=req(
+                tool_choice='required', budget=Budget(local_calls=1)))
+            self.assertEqual(result.status, Status.UNAVAILABLE)
+            self.assertEqual(result.errors, ('required_tool_not_called',))
+            self.assertIsNone(result.payload)
+            self.assertEqual(len(self.transport.requests), 1)
+            self.assertFalse(self.called)
+            self.assertEqual(len(result.usage_refs), 1)
+
+    async def test_required_tool_preflight_permissions_and_budget(self):
+        for changes, context, expected in (
+            ({}, ExecutionContext('o', 'p', 's'), 'required_tool_unavailable'),
+            ({'tool_choice': {'type': 'function', 'function': {'name': 'missing'}}},
+             None, 'required_tool_unavailable'),
+            ({'budget': Budget(local_calls=0)}, None, 'required_tool_budget'),
+            ({'budget': Budget(model_calls=1, local_calls=1)}, None, 'required_tool_budget'),
+        ):
+            values = dict(tool_choice='required', budget=Budget(local_calls=1))
+            values.update(changes)
+            result = await self.run_case([], request=req(**values), context=context)
+            self.assertEqual(result.errors, (expected,))
+            self.assertFalse(self.transport.requests)
+
+    async def test_named_choice_rejects_different_authorized_tool(self):
+        sink = MemorySink()
+        transport = FakeTransport([reply(calls=[tool_call(name='other')], finish='tool_calls')])
+        called = []
+        registry = ReadToolRegistry([ReadTool(name, name, ARGS, lambda a, c: called.append(a))
+                                     for name in ('lookup', 'other')])
+        result = await execute(req(tool_choice={'type': 'function', 'function': {'name': 'lookup'}},
+                                   budget=Budget(local_calls=1)),
+                               ExecutionContext('o', 'p', 's', frozenset({'lookup', 'other'})),
+                               registry, sink,
+                               client=OpenRouterClient(ClientConfig('fake/model', 'fake-key'), transport))
+        self.assertEqual(result.errors, ('required_tool_not_called',))
+        self.assertFalse(called)
+
+    async def test_required_retry_then_auto_schema_repair(self):
+        result = await self.run_case([
+            HTTPResponse(503, {}), reply(calls=[tool_call()], finish='tool_calls'),
+            reply('{'), reply()], request=req(tool_choice='required',
+                                            budget=Budget(model_calls=4, local_calls=1)))
+        self.assertEqual(result.status, Status.COMPLETED)
+        bodies = [r[1] for r in self.transport.requests]
+        for body in bodies[:2]:
+            self.assertEqual(body['tool_choice'], 'required')
+            self.assertNotIn('response_format', body)
+        for body in bodies[2:]:
+            self.assertNotIn('tool_choice', body)
+            self.assertIn('response_format', body)
+        self.assertEqual([(r['raw_usage']['outcome'], r['raw_usage']['http_status'])
+                          for r in self.sink.records],
+                         [('http_error', 503), ('success', 200), ('success', 200), ('success', 200)])
+        self.assertEqual(len(set(result.usage_refs)), 4)
+
+    async def test_every_attempt_records_outcome_and_status(self):
+        for response, outcome, status in (
+            (reply(), 'success', 200), (HTTPResponse(403, {}), 'http_error', 403),
+            (HTTPResponse(429, {}), 'http_error', 429),
+            (TimeoutError(), 'uncertain', None), (OSError(), 'uncertain', None),
+        ):
+            with self.subTest(outcome=outcome, status=status):
+                await self.run_case([response], budget=Budget(model_calls=1))
+                self.assertEqual(len(self.sink.records), 1)
+                raw = self.sink.records[0]['raw_usage']
+                self.assertEqual(raw['outcome'], outcome)
+                self.assertEqual(raw['http_status'], status)
 
     async def test_one_and_multiple_calls(self):
         for count in (1, 3):
@@ -240,4 +334,7 @@ class RunnerTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(sink.replay(), 1)
             row = db.execute('SELECT attempt_id,provider,response_model,cost_usd FROM usage_ledger').fetchone()
             self.assertEqual(row, (result.usage_refs[0], 'actual-provider', 'actual/model', 0.002))
+            import json
+            raw = json.loads(db.execute('SELECT raw_usage_json FROM usage_ledger').fetchone()[0])
+            self.assertEqual((raw['outcome'], raw['http_status']), ('success', 200))
         db.close()

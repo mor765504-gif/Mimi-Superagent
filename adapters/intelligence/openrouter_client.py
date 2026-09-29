@@ -88,13 +88,16 @@ class OpenRouterClient:
     def __init__(self, config, transport=stdlib_transport):
         self.config, self.transport = config, transport
 
-    async def call(self, messages, schema, definitions, budget, usage_sink):
+    async def call(self, messages, schema, definitions, budget, usage_sink, *, tool_choice=None):
         body = {'model': self.config.model, 'messages': messages,
                 'max_tokens': budget.output_tokens,
                 'reasoning': {'effort': self.config.reasoning_effort},
-                'usage': {'include': True}, 'provider': {'allow_fallbacks': False},
-                'response_format': {'type': 'json_schema', 'json_schema': {
-                    'name': 'execution_result', 'strict': True, 'schema': schema}}}
+                'usage': {'include': True}, 'provider': {'allow_fallbacks': False}}
+        if tool_choice is not None:
+            body['tool_choice'] = tool_choice
+        if tool_choice is None or tool_choice == 'auto':
+            body['response_format'] = {'type': 'json_schema', 'json_schema': {
+                'name': 'execution_result', 'strict': True, 'schema': schema}}
         if definitions:
             body['tools'] = definitions
         attempt_id, started_at = new_attempt()
@@ -113,7 +116,8 @@ class OpenRouterClient:
             uncertain = True
         record = map_usage(response.body if response else None, attempt_id=attempt_id,
                            started_at=started_at, requested_model=self.config.model,
-                           outcome='uncertain' if uncertain else 'response',
+                           outcome=('uncertain' if uncertain else
+                                    'success' if response.status == 200 else 'http_error'),
                            http_status=response.status if response else None)
         try:
             usage_sink.record(record)

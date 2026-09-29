@@ -41,11 +41,24 @@ async def execute(request, context, tools, usage_sink, *, client, sleep=asyncio.
     refs = []
     calls, local_calls, retries, repairs = 0, 0, 0, 0
     seen_call_ids = set()
+    tool_choice = request.tool_choice
+    require_tool = tool_choice is not None and tool_choice != 'auto'
+    required_name = tool_choice['function']['name'] if isinstance(tool_choice, dict) else None
 
     def result(status, error=None, payload=None):
         return ExecutionResult(request.execution_id, status, payload, source_refs(request),
                                ('source verification not performed by P2',) if request.source_refs else (),
                                (error,) if error else (), tuple(refs))
+
+    if context.cancel_token.is_set():
+        return result(Status.CANCELLED)
+    if require_tool:
+        definitions = tools.definitions(context)
+        if not definitions or (required_name is not None and required_name not in
+                               {d['function']['name'] for d in definitions}):
+            return result(Status.UNAVAILABLE, 'required_tool_unavailable')
+        if request.budget.local_calls < 1 or request.budget.model_calls < 2:
+            return result(Status.BUDGET_EXHAUSTED, 'required_tool_budget')
 
     while True:
         if context.cancel_token.is_set():
@@ -53,7 +66,9 @@ async def execute(request, context, tools, usage_sink, *, client, sleep=asyncio.
         if calls >= request.budget.model_calls:
             return result(Status.BUDGET_EXHAUSTED, 'model_call_budget')
         calls += 1
-        attempt = await client.call(messages, request.output_schema, tools.definitions(context), request.budget, usage_sink)
+        options = {'tool_choice': tool_choice} if require_tool else {}
+        attempt = await client.call(messages, request.output_schema, tools.definitions(context),
+                                    request.budget, usage_sink, **options)
         refs.append(attempt.usage_ref)
         if attempt.accounting_failed:
             return result(Status.UNCERTAIN, 'usage_not_durable')
@@ -106,6 +121,8 @@ async def execute(request, context, tools, usage_sink, *, client, sleep=asyncio.
                         raise ValueError('invalid call id/type')
                     seen_call_ids.add(call_id)
                     fn = call['function']
+                    if require_tool and required_name is not None and fn['name'] != required_name:
+                        return result(Status.UNAVAILABLE, 'required_tool_not_called')
                     tool, args = tools.prepare(fn['name'], fn['arguments'], context)
                     prepared.append((call_id, tool, args))
                     continuation.append({'id': call_id, 'type': 'function',
@@ -122,7 +139,10 @@ async def execute(request, context, tools, usage_sink, *, client, sleep=asyncio.
                 except Exception:
                     return result(Status.UNAVAILABLE, 'local_tool_failed')
                 messages.append({'role': 'tool', 'tool_call_id': call_id, 'content': output})
+            require_tool = False
             continue
+        if require_tool:
+            return result(Status.UNAVAILABLE, 'required_tool_not_called')
         if finish != 'stop':
             return result(Status.UNAVAILABLE, 'unexpected_finish_reason')
         try:

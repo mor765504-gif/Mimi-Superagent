@@ -1,4 +1,6 @@
 """Host-owned contracts. Model content is data, never execution authority."""
+from __future__ import annotations
+
 from dataclasses import dataclass, field
 from enum import Enum
 from threading import Event
@@ -53,6 +55,8 @@ class ExecutionRequest:
     source_refs: tuple[str, ...]
     output_schema: dict[str, Any]
     budget: Budget = field(default_factory=Budget)
+    # Host-selected first tool round only; None/auto preserve existing behavior.
+    tool_choice: str | dict[str, Any] | None = None
 
     def __post_init__(self):
         object.__setattr__(self, 'task_kind', TaskKind(self.task_kind))
@@ -64,6 +68,13 @@ class ExecutionRequest:
             raise ValueError('input_payload must be an object')
         if not isinstance(self.source_refs, tuple) or not all(isinstance(x, str) for x in self.source_refs):
             raise ValueError('source_refs must be a tuple of host source identifiers')
+        choice = self.tool_choice
+        if choice is not None and choice not in ('auto', 'required'):
+            if (not isinstance(choice, dict) or set(choice) != {'type', 'function'}
+                    or choice['type'] != 'function' or not isinstance(choice['function'], dict)
+                    or set(choice['function']) != {'name'}
+                    or not isinstance(choice['function']['name'], str) or not choice['function']['name']):
+                raise ValueError('tool_choice must be auto, required, or a named function')
 
 
 @dataclass(frozen=True)
