@@ -67,12 +67,10 @@ Recovery to success requires
 all actual target versions/hashes to match. Mixed results require trusted operator
 reconciliation; there is no automatic retry/rollback of an uncertain side effect.
 
-Legacy `cancel_action` does not understand in-flight P6 execution. Host routing
-must allow cancellation only before execution claim, and direct subsequent users
-to receipt/recovery or a new approved revoke. P6 receipts survive such legacy
-cancellation, but existing generic UI can temporarily show a misleading expired
-state. Fixing that route requires files outside this package and remains an
-integration gate, not a claimed runtime acceptance.
+Generic `cancel_action` now refuses `executing` / `unknown_effect` skill actions
+without changing state, locks or receipts. Use recovery for an uncertain result,
+or a separately approved revoke after successful publication. Staged/approved
+proposals can still be cancelled before the execution claim.
 
 Code rollback: revert the P6 commit and disable its future host route. Do not drop
 its tables, remove versions or delete receipts. Artifact rollback uses an approved

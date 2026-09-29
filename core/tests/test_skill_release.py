@@ -74,6 +74,69 @@ class ReleaseTests(unittest.TestCase):
     def current(self, profile='mimi-secretary'):
         return self.discovery.reload_view(profile, 'meeting-brief')
 
+    def test_generic_cancel_cannot_change_active_publish_or_receipts(self):
+        import threading
+        from types import SimpleNamespace
+        from assisthub_core.server import _RequestHandler
+        self.service.save(document())
+        action = self.stage()
+        self.approve(action)
+        entered, resume = threading.Event(), threading.Event()
+        outcomes, errors = [], []
+        apply = self.publisher.apply
+        def held(plan):
+            self.assertFalse(self.store.conn.in_transaction)
+            entered.set()
+            if not resume.wait(5):
+                raise RuntimeError('fixture publisher timed out')
+            return apply(plan)
+        def execute():
+            try: outcomes.append(self.service.execute(action['id'],NOW))
+            except BaseException as exc: errors.append(exc)
+        def snapshot():
+            tables = ('action_requests','secretary_skill_releases','secretary_skill_receipts',
+                      'secretary_skill_locks','secretary_skill_approvals')
+            with self.store._lock:
+                return {t:[tuple(r) for r in self.store.conn.execute('SELECT * FROM '+t)] for t in tables}
+        with patch.object(self.publisher,'apply',side_effect=held):
+            worker = threading.Thread(target=execute)
+            worker.start()
+            try:
+                self.assertTrue(entered.wait(5),'publisher was not reached')
+                before = snapshot()
+                handler = object.__new__(_RequestHandler)
+                handler.server = SimpleNamespace(store=self.store)
+                result = handler._call_tool(self.store,{'name':'cancel_action','args':{'id':action['id']}})
+                self.assertEqual(result['status'],'ok')
+                self.assertFalse(result['data']['applied'])
+                self.assertEqual(result['data']['reason'],'execution_in_progress')
+                self.assertEqual(result['data']['action']['state'],'executing')
+                self.assertEqual(snapshot(),before)
+            finally:
+                resume.set()
+                worker.join(5)
+        self.assertFalse(worker.is_alive())
+        self.assertEqual(errors,[])
+        self.assertEqual(outcomes[0]['status'],'ok')
+        self.assertEqual(actions._row(self.store.conn,action['id'])['state'],'done')
+
+    def test_generic_cancel_preserves_unknown_effect_and_allows_preclaim_cancel(self):
+        self.service.save(document())
+        action = self.stage()
+        self.approve(action)
+        with patch.object(self.publisher,'apply',return_value={'status':'unknown','reason':'fixture_timeout'}):
+            self.assertEqual(self.service.execute(action['id'],NOW)['status'],'unknown')
+        before = actions._row(self.store.conn,action['id'])
+        result = self.store.command('cancel_action',{'id':action['id']},NOW)
+        self.assertFalse(result['applied'])
+        self.assertEqual(result['reason'],'effect_unknown_use_recovery')
+        self.assertEqual(actions._row(self.store.conn,action['id']),before)
+        self.assertEqual(self.store.conn.execute('SELECT count(*) FROM secretary_skill_locks').fetchone()[0],1)
+        # A separately staged request may still be withdrawn before any claim.
+        fresh = self.service.stage('meeting-brief',1,['second'],NOW)
+        self.assertTrue(self.store.command('cancel_action',{'id':fresh['id']},NOW)['applied'])
+        with self.assertRaises(PermissionError): self.service.execute(fresh['id'],NOW)
+
     def test_migrated_store_and_full_boundary_receipt(self):
         self.assertEqual(self.store.conn.execute("SELECT value FROM schema_meta WHERE key='schema_version'").fetchone()[0], str(contracts.SCHEMA_VERSION))
         act = self.publish()

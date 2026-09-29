@@ -153,6 +153,12 @@ def cancel_action(conn, args, now):
         return {"applied": False, "reason": "not_found", "action": None}
     if action["state"] in ("done", "failed", "expired"):
         return {"applied": False, "reason": "already_%s" % action["state"], "action": action}
+    if action["action_type"] == "secretary_skill_publish" and action["state"] in ("executing", "unknown_effect"):
+        # P6 claimed an external effect in a prior short transaction. The
+        # publisher/readback must resolve it; cancellation cannot erase intent,
+        # receipts or locks, nor imply that a running publish was prevented.
+        reason = "execution_in_progress" if action["state"] == "executing" else "effect_unknown_use_recovery"
+        return {"applied": False, "reason": reason, "action": action}
     receipt = {"reason": args.get("reason") or "cancelled by user", "cancelled_at": _utc(now)}
     conn.execute("UPDATE action_requests SET state = 'expired', receipt_json = ?, updated_at = ? WHERE id = ?",
                  (json.dumps(receipt, ensure_ascii=False, sort_keys=True), _utc(now), action["id"]))
