@@ -156,6 +156,8 @@ class _RequestHandler(socketserver.StreamRequestHandler):
                 raise contracts.ContractError(
                     "report_health needs args.observations as a list of objects")
             return {"updated": st.report_health(observations)}
+        if op == "subscriptions":
+            return self.server.owner_server.subscription_service.call(args.get("operation"), args.get("args", {}))
         if op == "travel":
             service = self.server.owner_server.travel_service
             if service is None:
@@ -229,6 +231,8 @@ class CoreServer:
         except BaseException:
             self.store.close()
             raise
+        from .subscriptions.worker import ReminderService
+        self.subscription_service = ReminderService(self.store)
         from .travel.service import TravelService
         self.travel_service = TravelService(self.store, os.environ.get("FRUGAL_OWNER_ID"), os.environ.get("FRUGAL_CHAT_ID"))
         self._sock_server.owner_server = self

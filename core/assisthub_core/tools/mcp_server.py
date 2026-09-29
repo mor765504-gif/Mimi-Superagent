@@ -26,6 +26,7 @@ from datetime import datetime, timezone
 from ..contracts import make_tool_response, validate_tool_response
 from ..core_protocol import CoreClient, CoreError, CoreUnavailable
 from . import EXPOSED_TOOLS
+from ..subscriptions.tools import TOOL_SPECS as SUBSCRIPTION_SPECS
 
 PROTOCOL_VERSION = "2025-03-26"
 SERVER_NAME = "assisthub-core"
@@ -217,6 +218,7 @@ TOOL_SPECS = [
     {"name": "get_system_overview", "description": "Aggregate source health, tool availability, and pending counts.",
      "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False}},
 ]
+TOOL_SPECS += SUBSCRIPTION_SPECS
 assert set(spec["name"] for spec in TOOL_SPECS) == set(EXPOSED_TOOLS)
 
 

@@ -22,6 +22,7 @@ from .. import actions as _actions
 from .. import events as _events
 from .. import waiting as _waiting
 from .. import context as _context
+from ..subscriptions import service as _subscriptions
 from .email_thread import ReadOnlyGmail, get_email_thread as _get_email_thread
 from .moodle_assignments import get_moodle_assignments as _get_moodle_assignments
 from .brief import drive_section, get_brief as _get_brief, local_day_bounds, mail_section
@@ -32,13 +33,13 @@ from .system_overview import get_system_overview as _get_system_overview
 # contracts.NAMED_TOOLS which also lists tools well beyond current scope
 # (record_task, stage_action, ...). get_system_overview's "tools" field
 # reports this set, not a static Hermes-exposed subset.
-COMMAND_TOOLS = ("record_task", "complete_task", "snooze", "reschedule_task",
+COMMAND_TOOLS = ("manage_subscription_reminder", "record_subscription", "record_subscription_observation", "record_task", "complete_task", "snooze", "reschedule_task",
                  "record_waiting", "update_waiting",
                  "record_event", "confirm_event", "cancel_event", "plan_schedule",
                  "stage_action", "approve_action", "execute_approved_action", "cancel_action",
                  "sync_source_tasks", "sync_source_events", "update_task",
                  "sync_timetable", "sync_email_items", "upsert_context", "close_context")
-IMPLEMENTED_TOOLS = ("get_source_health", "get_system_overview", "get_ai_cost", "get_attendance", "get_brief",
+IMPLEMENTED_TOOLS = ("get_subscriptions", "get_source_health", "get_system_overview", "get_ai_cost", "get_attendance", "get_brief",
                      "get_tasks", "get_waiting", "get_schedule", "get_actions", "get_inbox", "get_context",
                      "get_email_thread", "get_moodle_assignments") + COMMAND_TOOLS
 
@@ -326,7 +327,20 @@ def _dispatch_get_moodle_assignments(args, ctx):
                                    _urllib_http_get, ctx.now())
 
 
+def _dispatch_get_subscriptions(args, ctx):
+    now = ctx.now()
+    conn = ctx.reader()
+    try:
+        data = _subscriptions.get_subscriptions(conn, args or {}, now)
+    finally:
+        conn.close()
+    gaps = data.pop("coverage_gaps")
+    return make_tool_response("get_subscriptions", "unknown" if gaps else ("ok" if data["assets"] else "empty"),
+                              now.isoformat(), data=data, coverage_gaps=gaps, freshness_s=0)
+
+
 _DISPATCH = {
+    "get_subscriptions": _dispatch_get_subscriptions,
     "get_source_health": _dispatch_get_source_health,
     "get_system_overview": _dispatch_get_system_overview,
     "get_ai_cost": _dispatch_get_ai_cost,

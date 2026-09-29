@@ -21,6 +21,7 @@ from . import tasks as _tasks
 from . import waiting as _waiting
 from . import context as _context
 from .usage import ledger as _ledger
+from .subscriptions import service as _subscriptions
 
 SCHEMA_DIR = Path(__file__).resolve().parent
 # Ordered migrations applied to reach contracts.SCHEMA_VERSION. Each entry is
@@ -34,6 +35,7 @@ MIGRATIONS = [
     (6, SCHEMA_DIR / "schema_v6.sql"),
     (7, SCHEMA_DIR / "schema_v7.sql"),
     (8, SCHEMA_DIR / "schema_v8.sql"),
+    (9, SCHEMA_DIR / "schema_v9.sql"),
 ]
 
 
@@ -263,7 +265,7 @@ class Store:
         propagates after rollback; a business refusal (not found, conflict)
         commits nothing but is a normal receipt with applied=False."""
         command = {**_tasks.COMMANDS, **_waiting.COMMANDS, **_events.COMMANDS, **_actions.COMMANDS,
-                   **_projections.COMMANDS, **_context.COMMANDS}[name]
+                   **_projections.COMMANDS, **_context.COMMANDS, **_subscriptions.COMMANDS}[name]
         now = now or datetime.now(timezone.utc)
         with self._lock:
             self.conn.execute("BEGIN IMMEDIATE")
