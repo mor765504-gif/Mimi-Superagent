@@ -179,7 +179,7 @@ class SkillReleaseService:
         if draft['content_hash'] != p['content_hash'] or self._artifact_hash(draft) != p['artifact_hash']:
             raise PermissionError('candidate changed')
         if p['operation'] == 'publish' and (self._get(conn, p['skill_id'])['version'] != p['version'] or
-                                              draft['state'] != 'approved' or not self._sources_active(conn, draft)):
+                                              draft['state'] not in ('approved', 'published') or not self._sources_active(conn, draft)):
             raise PermissionError('candidate requires new review')
         targets = []
         for profile in p['profiles']:

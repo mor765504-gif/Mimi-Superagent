@@ -208,6 +208,15 @@ class ReleaseTests(unittest.TestCase):
         self.store.close(); self.store = Store(self.root / 'core.db', self.root / 'blobs')
         self.assertEqual(actions._row(self.store.conn, act['id'])['receipt']['status'], 'ok')
 
+    def test_independently_approved_profiles_publish_same_version(self):
+        self.service.save(document())
+        a = self.stage(); b = self.stage(profiles=['second'])
+        self.approve(a); self.approve(b)
+        self.assertEqual(self.service.execute(a['id'], NOW)['status'], 'ok')
+        self.assertEqual(self.service.execute(b['id'], NOW)['status'], 'ok')
+        self.assertEqual(self.current(), self.current('second'))
+        self.assertEqual(self.service.execute(a['id'], NOW)['status'], 'ok')
+
     def test_generic_approval_cannot_block_trusted_skill_approval(self):
         self.service.save(document()); act = self.stage()
         before = actions._row(self.store.conn, act['id'])
