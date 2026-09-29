@@ -72,6 +72,48 @@ def pre_tool_call(tool_name='',args=None,**kwargs):
         return {'action':'modify','args':dict(arguments,request_key=receipt['request_key'])}
     except Exception:return {'action':'block','message':'可信frugal入口验证失败；未执行写入。请在专门窗口重新发起。'}
 
+def pre_gateway_dispatch(event=None, **kwargs):
+    # Hermes 0.21.4 synthetic card events carry the verified event id on the
+    # envelope, while command session binding reads source.message_id.
+    source = getattr(event, 'source', None)
+    platform = getattr(getattr(source, 'platform', None), 'value', None)
+    if (getattr(source, 'profile', None) == 'frugal' and platform in ('feishu', 'lark')
+            and not getattr(event, 'internal', False)
+            and str(getattr(event, 'text', '')).startswith('/card button ')
+            and not getattr(source, 'message_id', None)
+            and isinstance(getattr(event, 'message_id', None), str) and event.message_id):
+        source.message_id = event.message_id
+    # No authorization here: native gateway admission and Core identity checks
+    # still run; never derive an identity or message id from button JSON.
+    return None
+
+def card_command(raw_args, ctx):
+    try:
+        who = identity()
+        if who is None or not raw_args.startswith('button '):
+            raise ValueError('invalid_card_context')
+        pre_llm_call(user_message='/card ' + raw_args)
+        turn = client().travel('read_turn', who)
+        if not turn or turn.get('blocked') or not turn.get('action'):
+            raise ValueError('invalid_card_context')
+        action = turn['action']
+        if action['action'] == 'watch_prompt':
+            return '请补充盯价阈值、截止时间与检查周期；尚未创建盯价。'
+        gate = pre_tool_call(tool_name=action['tool'], args=action['arguments'])
+        if gate is None and action['tool'] == 'get_flight_comparison':
+            arguments = action['arguments']  # Core-resolved read action; no write credential
+        elif gate and gate.get('action') == 'modify':
+            arguments = gate['args']
+        else:
+            raise ValueError('invalid_card_context')
+        from tools.mcp_tool_schema import mcp_prefixed_tool_name
+        return ctx.dispatch_tool(mcp_prefixed_tool_name('flight-compare', action['tool']), arguments)
+    except Exception:
+        return 'frugal卡片身份/版本校验或执行失败；未确认操作成功。'
+
 def register(ctx):
     ctx.register_hook('pre_llm_call',pre_llm_call)
     ctx.register_hook('pre_tool_call',pre_tool_call)
+    ctx.register_hook('pre_gateway_dispatch',pre_gateway_dispatch)
+    ctx.register_command('card', lambda raw_args: card_command(raw_args, ctx),
+                         description='执行已绑定的 frugal 卡片动作', args_hint='button <payload>')

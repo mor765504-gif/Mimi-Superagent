@@ -4,3 +4,4 @@ description: "Bind frugal tools and card actions to the current trusted gateway 
 provides_hooks:
   - pre_llm_call
   - pre_tool_call
+  - pre_gateway_dispatch
