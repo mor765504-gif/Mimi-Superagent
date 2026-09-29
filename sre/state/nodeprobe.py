@@ -38,8 +38,12 @@ def outbound(line):
                         'utls': {'enabled': True, 'fingerprint': q.get('fp', 'chrome')},
                         'reality': {'enabled': True, 'public_key': q['pbk'], 'short_id': q.get('sid', '')}}}
     if u.scheme in ('hysteria2', 'hy2'):
-        return {'type': 'hysteria2', 'tag': name, 'server': host, 'server_port': port,
-                'password': unquote(u.username), 'tls': {'enabled': True, 'server_name': q.get('sni', host)}}
+        out = {'type': 'hysteria2', 'tag': name, 'server': host, 'server_port': port,
+               'password': unquote(u.username), 'tls': {'enabled': True, 'server_name': q.get('sni', host)}}
+        # Since 2026-09-27 the v2 server requires Salamander; without it every probe fails.
+        if q.get('obfs', 'none') != 'none':
+            out['obfs'] = {'type': q['obfs'], 'password': q['obfs-password']}
+        return out
     if u.scheme == 'ss':
         method, password = _b64d(unquote(u.username)).split(':', 1)
         return {'type': 'shadowsocks', 'tag': name, 'server': host, 'server_port': port,

@@ -37,6 +37,13 @@ class ProbeConfigTests(unittest.TestCase):
         self.assertEqual(hy2['password'], 'pw/x')
         self.assertEqual((ss['method'], ss['password']), ('2022-blake3-aes-256-gcm', 'KEY'))
         self.assertEqual([r['outbound'] for r in cfg['route']['rules']], names)
+        self.assertNotIn('obfs', hy2)
+
+    def test_hy2_salamander_obfs_is_passed_to_client(self):
+        import base64
+        link = 'hysteria2://pw@h.example:443/?sni=h.example&obfs=salamander&obfs-password=OB%2FFS#HK-HY2'
+        cfg, _ = nodeprobe.client_config(base64.b64encode(link.encode()).decode())
+        self.assertEqual(cfg['outbounds'][0]['obfs'], {'type': 'salamander', 'password': 'OB/FS'})
 
 
 class ChatMirrorTests(unittest.TestCase):
