@@ -20,7 +20,10 @@ field grants authority. A read-only ToolContext cannot run commands.
   Cancellation preserves invoice history and separates cancelled_at from access_until.
 - `record_subscription_observation`: requires asset_id, kind, observed_at,
   source_ref, raw_locator and request_key. Monetary original_value is a decimal
-  string. Source + invoice external_id takes precedence for dedupe; fallback uses
+  string. Public sources are manual/document candidates only; verification may be
+  unverified/unknown/unavailable. Claims of official API/usage-ledger provenance or
+  verified/user-confirmed state are rejected before replay, including old receipts.
+  Source + invoice external_id takes precedence for dedupe; fallback uses
   service/account/period/amount/currency/content hash. Reusing a request key for a
   different payload or changing invoice facts yields a conflict, not another cost.
   Observations never silently replace asset facts; actual renewal changes use the
@@ -69,3 +72,22 @@ preserve v9 tables, observations, history and delivery receipts. Do not decremen
 schema_meta, drop tables, or restore an old database over new facts. A v8 Core rejects
 a v9 database, so code rollback must retain v9 support (or use a forward compatibility
 patch). No production deployment or live acceptance is included in this package.
+
+## Host provider evidence (FIX-Q; transport registration pending)
+
+`assisthub_core.subscriptions.host.ObservationService(store).record_provider_balance(args,
+privileged=True)` is a separate host-only seam, **not** a Store command, MCP tool or
+ReminderService operation. It defaults to refusal. A future host socket handler must
+pass its own authenticated privileged flag, never a flag supplied in model arguments.
+Arguments: asset_id, source_ref, raw_locator, observed_at (ISO timestamp), request_key,
+response (`status: ok|unknown|unavailable|failed`; successful responses also require
+`kind: balance`, `value` as decimal string, and `currency`). The host must bind the
+asset/source/locator/time to its actual authorized provider response outside the model.
+No provider fetcher or socket registration is included here.
+
+Core derives verification/value from the response, binds its digest in content_hash,
+and namespaces host identities and receipts separately from public candidates. A
+candidate cannot poison the host dedupe key. Unknown/unavailable/failed reads retain
+null values and cannot arm a reminder. Legacy rows without host provenance cannot
+arm balance reminders; re-read the provider through the host seam before enabling one.
+No schema change, data deletion or historical receipt rewriting is required.

@@ -35,7 +35,7 @@ class Interfaces(unittest.TestCase):
                          status='active', renewal_at='2026-10-03T08:00:00Z'))['data']['asset']
                 self.assertEqual(tool('record_subscription_observation', dict(asset_id=a['asset_id'], kind='balance',
                                  observed_at=(datetime.now(timezone.utc)-timedelta(seconds=1)).isoformat(), original_value=None, source_ref='api:balance', raw_locator='response:1',
-                                 verification='unavailable', source_type='official_api', request_key='obs'))['data']['observation']['original_value'], None)
+                                 verification='unavailable', source_type='manual', request_key='obs'))['data']['observation']['original_value'], None)
                 rem = tool('manage_subscription_reminder', dict(action='create', asset_id=a['asset_id'], reminder_type='renewal', lead_days=3, request_key='r'))
                 self.assertTrue(rem['data']['applied'])
                 self.assertEqual(len(tool('get_subscriptions', {'service': 'Example'})['data']['assets']), 1)
@@ -73,7 +73,7 @@ class Interfaces(unittest.TestCase):
                 asset = tool('record_subscription', {'service_name': 'Local', 'status': 'active', 'renewal_at': '2026-10-03T08:00:00Z',
                              'source_ref': 'manual:confirmed', 'request_key': 'a'})['data']['asset']
                 aid = asset['asset_id']
-                obs = tool('record_subscription_observation', {'asset_id': aid, 'kind': 'balance', 'source_type': 'official_api',
+                obs = tool('record_subscription_observation', {'asset_id': aid, 'kind': 'balance', 'source_type': 'manual',
                            'original_value': None, 'verification': 'unavailable', 'source_ref': 'api:response', 'raw_locator': 'request:1',
                            'observed_at': '2026-09-01T00:00:00Z', 'request_key': 'obs'})
                 self.assertTrue(obs['data']['applied'])

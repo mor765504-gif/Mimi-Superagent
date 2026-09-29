@@ -15,7 +15,7 @@ JOB_KIND = 'subscription_reminder'
 def latest_balance(conn, aid, now, currency):
     row = conn.execute("SELECT * FROM subscription_observations WHERE asset_id=? AND kind='balance' "
                        'ORDER BY observed_at DESC,rowid DESC LIMIT 1', (aid,)).fetchone()
-    if row is None or row['source_type'] != 'official_api' or row['verification'] != 'verified':
+    if row is None or not row['identity_key'].startswith('host:') or row['source_type'] != 'official_api' or row['verification'] != 'verified':
         return None
     if row['original_value'] is None or row['original_currency'] != currency:
         return None

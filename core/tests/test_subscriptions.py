@@ -38,11 +38,22 @@ class SubscriptionFixture:
     def observation(self, asset_id, **kwargs):
         args = dict(asset_id=asset_id, kind='invoice', original_value='20.00', original_currency='USD',
                     source_ref='bill:example', raw_locator='invoice:001/page:1', external_id='001',
-                    observed_at=NOW.isoformat(), verification='verified', source_type='document',
+                    observed_at=NOW.isoformat(), verification='unverified', source_type='document',
                     request_key='obs-1')
         args.update(kwargs)
         return self.command('record_subscription_observation', **args)
 
+
+    def provider_observation(self, asset_id, **kwargs):
+        """Fixture for a separately authorized host read, never the public command."""
+        from assisthub_core.subscriptions.host import ObservationService
+        observed = kwargs.get('observed_at', NOW.isoformat())
+        status = 'unavailable' if kwargs.get('verification') == 'unavailable' else 'ok'
+        return ObservationService(self.store, clock=lambda: NOW).record_provider_balance(dict(
+            asset_id=asset_id, source_ref='api:fixture', raw_locator=kwargs.get('external_id', '001'),
+            observed_at=observed, request_key=kwargs.get('request_key', 'obs-1'),
+            response=dict(status=status, kind='balance', value=kwargs.get('original_value', '20.00'),
+                          currency=kwargs.get('original_currency', 'USD'))), privileged=True)
 
 
 class SubscriptionState(SubscriptionFixture, unittest.TestCase):
@@ -106,7 +117,7 @@ class SubscriptionState(SubscriptionFixture, unittest.TestCase):
         self.observation(aid, kind='usage', original_value='12.4', external_id='usage1',
                          observed_at=(NOW-timedelta(days=10)).isoformat())
         self.observation(aid, kind='balance', original_value=None, original_currency=None,
-                         external_id='balance1', request_key='balance', verification='unavailable', source_type='official_api')
+                         external_id='balance1', request_key='balance', verification='unavailable', source_type='manual')
         ctx = ToolContext(lambda: _connect(self.root/'db', readonly=True), {}, now=lambda: NOW)
         result = call_tool('get_subscriptions', {}, ctx)
         item = result['data']['assets'][0]

@@ -113,20 +113,20 @@ class Reminders(SubscriptionFixture, unittest.TestCase):
         a = self.asset()
         args = dict(reminder_type='balance', threshold_value='10.00', currency='USD', lead_days=None)
         self.assertEqual(self.reminder(a['asset_id'], **args)['reason'], 'balance_unavailable')
-        self.observation(a['asset_id'], kind='usage', source_type='usage_ledger', external_id='u')
+        self.observation(a['asset_id'], kind='usage', source_type='document', external_id='u')
         self.assertEqual(self.reminder(a['asset_id'], **args)['reason'], 'balance_unavailable')
-        self.observation(a['asset_id'], kind='balance', original_value=None, original_currency=None,
+        self.provider_observation(a['asset_id'], kind='balance', original_value=None, original_currency=None,
                          verification='unavailable', source_type='official_api', request_key='b0', external_id='b0')
         self.assertEqual(self.reminder(a['asset_id'], **args)['reason'], 'balance_unavailable')
-        self.observation(a['asset_id'], kind='balance', original_value='5.00', source_type='official_api',
+        self.provider_observation(a['asset_id'], kind='balance', original_value='5.00', source_type='official_api',
                          observed_at=(NOW-timedelta(days=8)).isoformat(), request_key='old', external_id='old')
         self.assertEqual(self.reminder(a['asset_id'], **args)['reason'], 'balance_unavailable')
         # Later live read is a balance; usage was never subtracted to manufacture it.
-        self.observation(a['asset_id'], kind='balance', original_value='5.00', source_type='official_api',
+        self.provider_observation(a['asset_id'], kind='balance', original_value='5.00', source_type='official_api',
                          request_key='fresh', external_id='fresh')
         rem = self.reminder(a['asset_id'], **args)
         self.assertTrue(rem['applied'])
-        self.observation(a['asset_id'], kind='balance', original_value=None, original_currency=None,
+        self.provider_observation(a['asset_id'], kind='balance', original_value=None, original_currency=None,
                          source_type='official_api', verification='unavailable', request_key='outage', external_id='outage')
         self.worker(lambda payload: self.fail('provider now unavailable'))
 
@@ -134,15 +134,15 @@ class Reminders(SubscriptionFixture, unittest.TestCase):
         from assisthub_core.tools.registry import ToolContext, call_tool
         from assisthub_core.store import open_reader
         a = self.asset()
-        self.observation(a['asset_id'], kind='balance', original_value='20.00', source_type='official_api')
+        self.provider_observation(a['asset_id'], kind='balance', original_value='20.00', source_type='official_api')
         rem = self.reminder(a['asset_id'], reminder_type='balance', threshold_value='10', currency='USD', lead_days=None)['reminder']
         self.assertEqual(rem['status'], 'blocked')
         self.assertEqual(self.store.conn.execute('SELECT count(*) FROM jobs').fetchone()[0], 0)
-        self.observation(a['asset_id'], kind='balance', original_value='5.00', source_type='official_api', request_key='low', external_id='low')
+        self.provider_observation(a['asset_id'], kind='balance', original_value='5.00', source_type='official_api', request_key='low', external_id='low')
         rem = self.command('manage_subscription_reminder', action='list')['reminders'][0]
         self.assertEqual(rem['status'], 'active')
         self.assertEqual(self.store.conn.execute('SELECT count(*) FROM jobs').fetchone()[0], 1)
-        self.observation(a['asset_id'], kind='balance', original_value=None, original_currency=None,
+        self.provider_observation(a['asset_id'], kind='balance', original_value=None, original_currency=None,
                          verification='unavailable', source_type='official_api', request_key='down', external_id='down')
         self.worker(lambda p: self.fail('latest unavailable must hide previous low balance'))
         ctx = ToolContext(lambda: open_reader(self.root/'db'), {}, now=lambda: NOW)
@@ -152,7 +152,7 @@ class Reminders(SubscriptionFixture, unittest.TestCase):
         rem = self.command('manage_subscription_reminder', action='list')['reminders'][0]
         self.assertEqual(rem['status'], 'blocked')
         # An older observation arriving late must not restore the stale balance.
-        self.observation(a['asset_id'], kind='balance', original_value='1.00', source_type='official_api',
+        self.provider_observation(a['asset_id'], kind='balance', original_value='1.00', source_type='official_api',
                          observed_at=(NOW-timedelta(seconds=10)).isoformat(), request_key='late', external_id='late')
         self.assertEqual(self.command('manage_subscription_reminder', action='list')['reminders'][0]['status'], 'blocked')
 
@@ -160,16 +160,18 @@ class Reminders(SubscriptionFixture, unittest.TestCase):
         from assisthub_core.subscriptions.worker import ReminderService
         from adapters.subscriptions.reminder import run_once
         a = self.asset()
-        self.observation(a['asset_id'], kind='balance', original_value='5.00', source_type='official_api')
+        self.provider_observation(a['asset_id'], kind='balance', original_value='5.00', source_type='official_api')
         self.reminder(a['asset_id'], reminder_type='balance', threshold_value='10', currency='USD', lead_days=None)
         later = NOW+timedelta(days=8)
         service = ReminderService(self.store, clock=lambda: later)
         with patch('assisthub_core.jobs._now', return_value=later):
             run_once(service.call, lambda p: self.fail('stale balance cannot send'))
         self.assertEqual(self.command('manage_subscription_reminder', action='list')['reminders'][0]['status'], 'blocked')
-        self.store.command('record_subscription_observation', dict(asset_id=a['asset_id'], kind='balance', original_value='4.00',
-                           original_currency='USD', source_type='official_api', verification='verified',
-                           source_ref='api:fresh', raw_locator='response:later', observed_at=later.isoformat(), request_key='fresh-later'), later)
+        from assisthub_core.subscriptions.host import ObservationService
+        ObservationService(self.store, clock=lambda: later).record_provider_balance(dict(
+            asset_id=a['asset_id'], source_ref='api:fresh', raw_locator='response:later',
+            observed_at=later.isoformat(), request_key='fresh-later',
+            response={'status': 'ok', 'kind': 'balance', 'value': '4.00', 'currency': 'USD'}), privileged=True)
         with patch('assisthub_core.jobs._now', return_value=later):
             self.assertEqual(run_once(service.call, lambda p: {'status': 'sent', 'message_id': 'new-read'})['status'], 'sent')
 
@@ -214,9 +216,9 @@ class Reminders(SubscriptionFixture, unittest.TestCase):
     def test_sent_unknown_low_balance_episode_does_not_repeat(self):
         for status in ('sent', 'unknown'):
             a = self.asset(request_key='asset-'+status)
-            self.observation(a['asset_id'], kind='balance', original_value='5.00', source_type='official_api', request_key='obs-'+status)
+            self.provider_observation(a['asset_id'], kind='balance', original_value='5.00', source_type='official_api', request_key='obs-'+status)
             self.reminder(a['asset_id'], reminder_type='balance', threshold_value='10', currency='USD', lead_days=None, request_key='rem-'+status)
             self.worker(lambda p: {'status': status, 'message_id': 'transport-receipt' if status == 'sent' else None})
-            self.observation(a['asset_id'], kind='balance', original_value='4.00', source_type='official_api',
+            self.provider_observation(a['asset_id'], kind='balance', original_value='4.00', source_type='official_api',
                              request_key='lower-'+status, external_id='lower-'+status)
             self.worker(lambda p: self.fail('same low-balance episode cannot repeat after '+status))
