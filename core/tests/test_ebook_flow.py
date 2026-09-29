@@ -1,3 +1,4 @@
+from assisthub_core import contracts
 """Real Core + generated file + real verifiers + fake boundary transports."""
 import tempfile
 import unittest
@@ -9,7 +10,6 @@ from adapters.ebook_acquire.service import EbookService
 from adapters.ebook_acquire.mcp_server import dispatch
 from adapters.ebook_acquire.sources.base import Page
 from adapters.resources.tests.test_resources import FakeTransport, FakeResponse, pdf_fixture, epub_fixture, PUBLIC_IP
-from core.tests.test_ebook_resources import SQL
 
 
 class Flow(unittest.TestCase):
@@ -21,7 +21,6 @@ class Flow(unittest.TestCase):
         self.downloads.mkdir(mode=0o700)
         self.store=Store(self.root/'core.db',self.root/'blobs')
         self.addCleanup(self.store.close)
-        self.store.conn.executescript(SQL.read_text())
         self.core=ResourceService(self.store,'owner','frugal','chat')
 
     def service(self,fmt='pdf',data=None):

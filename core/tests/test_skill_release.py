@@ -1,3 +1,4 @@
+from assisthub_core import contracts
 import copy
 import json
 import os
@@ -44,8 +45,6 @@ class ReleaseTests(unittest.TestCase):
         # Resolve macOS /var -> /private/var, never permit symlinked release ancestry.
         self.root = Path(self.temp.name).resolve()
         self.store = Store(self.root / 'core.db', self.root / 'blobs')
-        sql = Path(__file__).parents[1] / 'assisthub_core/migrations_pending/secretary_skills.sql'
-        self.store.conn.executescript(sql.read_text())
         self.release = self.root / 'released-skills'; self.release.mkdir(mode=0o755)
         self.confirm = Confirmations()
         self.discovery = Discovery(self.release, self.store)
@@ -75,8 +74,8 @@ class ReleaseTests(unittest.TestCase):
     def current(self, profile='mimi-secretary'):
         return self.discovery.reload_view(profile, 'meeting-brief')
 
-    def test_v8_pending_migration_and_full_boundary_receipt(self):
-        self.assertEqual(self.store.conn.execute("SELECT value FROM schema_meta WHERE key='schema_version'").fetchone()[0], '8')
+    def test_migrated_store_and_full_boundary_receipt(self):
+        self.assertEqual(self.store.conn.execute("SELECT value FROM schema_meta WHERE key='schema_version'").fetchone()[0], str(contracts.SCHEMA_VERSION))
         act = self.publish()
         self.assertEqual(self.current()['version'], 1)
         self.assertEqual(actions._row(self.store.conn, act['id'])['state'], 'done')

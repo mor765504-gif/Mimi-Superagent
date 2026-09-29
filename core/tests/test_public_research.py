@@ -1,3 +1,4 @@
+from assisthub_core import contracts
 import json
 import tempfile
 import unittest
@@ -5,7 +6,6 @@ from pathlib import Path
 from assisthub_core.store import Store, WriterLockError
 from assisthub_core.research.service import ResearchService
 
-SQL = Path(__file__).resolve().parents[1] / 'assisthub_core/migrations_pending/public_research.sql'
 
 
 class PersistenceTests(unittest.TestCase):
@@ -14,7 +14,6 @@ class PersistenceTests(unittest.TestCase):
         self.db = Path(self.tmp.name) / 'core.db'
         self.blobs = Path(self.tmp.name) / 'blobs'
         self.store = Store(self.db, self.blobs)
-        self.store.conn.executescript(SQL.read_text())
         self.core = ResearchService(self.store, 'owner', 'profile')
 
     def tearDown(self):
@@ -25,7 +24,7 @@ class PersistenceTests(unittest.TestCase):
         return self.core.create_research_request('research_public', 'message', {'question': '测试'})['execution_id']
 
     def test_v8_preserved_and_single_writer(self):
-        self.assertEqual('8', self.store.conn.execute("SELECT value FROM schema_meta WHERE key='schema_version'").fetchone()[0])
+        self.assertEqual(str(contracts.SCHEMA_VERSION), self.store.conn.execute("SELECT value FROM schema_meta WHERE key='schema_version'").fetchone()[0])
         with self.assertRaises(WriterLockError):
             Store(self.db, self.blobs)
 

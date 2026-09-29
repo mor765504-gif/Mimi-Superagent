@@ -1,3 +1,4 @@
+from assisthub_core import contracts
 import json
 from pathlib import Path
 import tempfile
@@ -16,7 +17,6 @@ class LearningTests(unittest.TestCase):
         self.blobs = Path(self.tmp.name) / 'blobs'
         self.store = Store(self.db, self.blobs)
         self.addCleanup(lambda: self.store.close())
-        self.store.conn.executescript((Path(__file__).parents[1] / 'assisthub_core/migrations_pending/secretary_school.sql').read_text())
         self.now = datetime(2026, 9, 30, tzinfo=timezone.utc)
         self.core = LearningService(self.store, 'owner', clock=lambda: self.now)
         self.units = [dict(unit_ref='p0', locator={'format':'pdf','page_index':0}, text='Meeting agenda. 会议议程需要提前准备。'),
@@ -206,7 +206,7 @@ class LearningTests(unittest.TestCase):
                 text='把这本书给你学：别的目标', artifact_ref='book')
 
     def test_v8_unchanged_and_fts_probe(self):
-        self.assertEqual(self.store.conn.execute("select value from schema_meta where key='schema_version'").fetchone()[0], '8')
+        self.assertEqual(self.store.conn.execute("select value from schema_meta where key='schema_version'").fetchone()[0], str(contracts.SCHEMA_VERSION))
         self.store.conn.execute('CREATE VIRTUAL TABLE temp.fts_probe USING fts5(text)')
         self.store.conn.execute('DROP TABLE temp.fts_probe')
 

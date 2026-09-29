@@ -1,3 +1,4 @@
+from assisthub_core import contracts
 import tempfile
 import unittest
 from pathlib import Path
@@ -5,7 +6,6 @@ from assisthub_core.store import Store
 from assisthub_core.resources import ResourceService, ResourceError
 from adapters.ebook_acquire.delivery import Delivery
 
-SQL=Path(__file__).parents[1]/'assisthub_core/migrations_pending/ebook_resources.sql'
 
 
 def candidate(cid='one'):
@@ -23,8 +23,7 @@ class Resources(unittest.TestCase):
         self.tmp=tempfile.TemporaryDirectory()
         self.root=Path(self.tmp.name)
         self.store=Store(self.root/'core.db',self.root/'blobs')
-        self.assertEqual(self.store.conn.execute("SELECT value FROM schema_meta WHERE key='schema_version'").fetchone()[0],'8')
-        self.store.conn.executescript(SQL.read_text())
+        self.assertEqual(self.store.conn.execute("SELECT value FROM schema_meta WHERE key='schema_version'").fetchone()[0],str(contracts.SCHEMA_VERSION))
         self.core=ResourceService(self.store,'owner','frugal','chat')
 
     def tearDown(self):

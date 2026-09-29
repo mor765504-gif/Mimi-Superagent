@@ -1,3 +1,4 @@
+from assisthub_core import contracts
 """Local subscription persistence, evidence, tools and reminder acceptance."""
 import json
 import sqlite3
@@ -150,11 +151,11 @@ class SubscriptionState(SubscriptionFixture, unittest.TestCase):
 
 
 class SubscriptionMigrations(unittest.TestCase):
-    def test_zero_to_v9_and_newer_refused(self):
+    def test_zero_to_current_and_newer_refused(self):
         with tempfile.TemporaryDirectory() as td:
             with Store(Path(td)/'db', Path(td)/'blobs') as st:
-                self.assertEqual(st.conn.execute("SELECT value FROM schema_meta WHERE key='schema_version'").fetchone()[0], '9')
-                st.conn.execute("UPDATE schema_meta SET value='10' WHERE key='schema_version'")
+                self.assertEqual(st.conn.execute("SELECT value FROM schema_meta WHERE key='schema_version'").fetchone()[0], str(contracts.SCHEMA_VERSION))
+                st.conn.execute("UPDATE schema_meta SET value=? WHERE key='schema_version'", (str(contracts.SCHEMA_VERSION + 1),))
                 with self.assertRaises(SchemaError):
                     _check_schema_version(st.conn, readonly=False)
                 with self.assertRaises(SchemaError):
