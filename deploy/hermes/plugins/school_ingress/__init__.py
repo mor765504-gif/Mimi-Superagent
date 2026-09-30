@@ -73,7 +73,7 @@ class PrivilegedSchoolCore:
         # This method is deliberately absent from the public MCP dispatch table.
         return self._client.skills_release(operation, args)
 
-# Native hooks. Admission still runs in Hermes; this hook runs before admission.
+# Native hooks consume ingress identity; authorization still runs in Hermes.
 import base64
 import json
 import os
@@ -119,12 +119,19 @@ def _event_key(identity):
     return tuple(identity[k] for k in ('sender','chat','profile','event_id'))
 
 
+def _native_profile(source):
+    from gateway.session_identity import identity_of
+    native=identity_of(source)
+    if native is None:raise ValueError('canonical_identity_required')
+    return native.runtime_profile
+
+
 def pre_gateway_dispatch(event=None, **kwargs):
     source=getattr(event,'source',None)
     # Dedicated gateway, not a multiplexed window: reject everything else.
     try:
         config=binding()
-        if source.profile!='school': raise ValueError('dedicated_school_profile_required')
+        if _native_profile(source)!='school': raise ValueError('dedicated_school_profile_required')
         who=dict(sender=source.user_id,chat=source.chat_id,profile='secretary-school',event_id=event.message_id)
         if (getattr(source.platform,'value',None) not in ('feishu','lark') or
                 who['sender']!=config['SCHOOL_OWNER_ID'] or who['chat']!=config['SCHOOL_CHAT_ID'] or
@@ -152,7 +159,7 @@ def pre_gateway_dispatch(event=None, **kwargs):
             if old is not None and old[1]!=record:
                 raise ValueError('native_event_conflict')
             _events[key]=(now+300,record)
-        # Admission has not run yet. Never execute a broker command here.
+        # Identity is bound; authorization has not run. Defer broker commands.
         return None
     except Exception:
         return {'action':'skip','reason':'school_binding_or_upload_invalid'}
@@ -206,7 +213,7 @@ async def pre_command(surface='', command='', native_stop_event=None, native_sto
     try:
         school_event=native_stop_event
         source=school_event.source; config=binding()
-        if (source.profile!='school' or getattr(source.platform,'value',None) not in ('feishu','lark') or
+        if (_native_profile(source)!='school' or getattr(source.platform,'value',None) not in ('feishu','lark') or
                 source.user_id!=config['SCHOOL_OWNER_ID'] or source.chat_id!=config['SCHOOL_CHAT_ID'] or
                 not school_event.message_id or getattr(school_event,'internal',False) or
                 not school_event.allow_gateway_control or (school_event.text or '').strip()!='/stop'):

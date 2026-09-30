@@ -11,7 +11,8 @@ import os
 from pathlib import Path
 import tempfile
 
-MARKER = 'assisthub-native-stop-v2'
+MARKER = 'assisthub-native-stop-v3'
+V2_MARKER = 'assisthub-native-stop-v2'
 LEGACY_MARKER = 'assisthub-school-stop-v1'
 ANCHOR = '''        _admitted = await self._hm_admit_event(event)
         if _admitted is None:
@@ -37,7 +38,7 @@ LEGACY_BLOCK = '''        # assisthub-school-stop-v1: observer only; native stop
             except Exception:
                 logger.warning("school stop observer unavailable; native stop continues")
 '''
-BLOCK = '''        # assisthub-native-stop-v2: fixed profiles; observer cannot consume native stop.
+V2_BLOCK = '''        # assisthub-native-stop-v2: fixed profiles; observer cannot consume native stop.
         if (
             not is_internal
             and getattr(source, "profile", None) in ("school", "default")
@@ -67,18 +68,33 @@ BLOCK = '''        # assisthub-native-stop-v2: fixed profiles; observer cannot c
 '''
 
 
+BLOCK = V2_BLOCK.replace(V2_MARKER, MARKER).replace(
+    '        if (\n',
+    '        from gateway.session_identity import identity_of as _stop_identity_of\n'
+    '        _stop_identity = _stop_identity_of(source)\n'
+    '        _stop_profile = _stop_identity.runtime_profile if _stop_identity is not None else None\n'
+    '        if (\n', 1,
+).replace('getattr(source, "profile", None) in ("school", "default")',
+          '_stop_profile in ("school", "default")').replace(
+    'if source.profile == "default"', 'if _stop_profile == "default"')
+
+
 def patched_source(source):
     if MARKER in source:
         if source.count(MARKER) != 1 or source.count(ANCHOR + BLOCK) != 1:
             raise ValueError('school_stop_partial_or_changed_patch')
         original = source.replace(ANCHOR + BLOCK, ANCHOR, 1)
+    elif V2_MARKER in source:
+        if source.count(V2_MARKER) != 1 or source.count(ANCHOR + V2_BLOCK) != 1:
+            raise ValueError('school_stop_partial_or_changed_v2_patch')
+        original = source.replace(ANCHOR + V2_BLOCK, ANCHOR, 1)
     elif LEGACY_MARKER in source:
         if source.count(LEGACY_MARKER) != 1 or source.count(ANCHOR + LEGACY_BLOCK) != 1:
             raise ValueError('school_stop_partial_or_changed_legacy_patch')
         original = source.replace(ANCHOR + LEGACY_BLOCK, ANCHOR, 1)
     else:
         original = source
-    if MARKER in original or LEGACY_MARKER in original:
+    if MARKER in original or V2_MARKER in original or LEGACY_MARKER in original:
         raise ValueError('native_stop_mixed_patch_markers')
     tree = ast.parse(original)
     classes = [n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == 'GatewayInboundMixin']
