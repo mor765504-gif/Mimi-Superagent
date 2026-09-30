@@ -2,9 +2,9 @@
 
 **总体状态：IN PROGRESS / UNACCEPTED；尚未冻结。** 主控维护本记录；下方保留早期执行器记录和每次实际失败，不将中间提交或上传当作最终验收。
 
-## 当前摘要（2026-10-01 02:33 +08）
+## 当前摘要（2026-10-01 03:07 +08）
 
-生产 `9526d6d88dc5-closeout`，Core/main/school active、六通道 connected。DGP、P3、P4 已完成各自授权真实路径。官方四页材料四单元已提交，后两条实质观点与引用一致，真实查询通过；早期浅笔记保留但不作为候选依据。实际候选的三项场景均未通过，正在修复原生工具调用顺序、隔离环境初始化和输出截断问题；尚未发布、未冻结。最新完整冒烟46 PASS / 3 FAIL / 0 SKIP：attendance-watcher stale导致两项健康失败，另有费用覆盖缺口，正在分别处理，不补零或放宽阈值。下列初始矩阵是历史快照，后续逐时追加结果覆盖当前结论；所有原测试基线保留。
+生产 `c20e484cc64a-closeout`，Core/main/school active，六通道running/connected，服务NRestarts均0。DGP、P3、P4和授权四页材料的学习/查询已完成各自限定真实路径。技能候选v5实际三场景trigger/skip/stop全部通过，已形成绑定default目标的P2发布单，**等待具体确认，尚未发布或完成正式窗口消费，不可冻结**。Moodle修复部署后真实新抓取23项、0错误；最新完整冒烟48 PASS / 1 FAIL / 0 SKIP，唯一失败为费用覆盖：118次调用中11次unknown，保持原样，需要明确接受例外或继续处理，不能冒称全绿。所有原测试与失败基线保留。
 
 ## 初始记录的证据边界与准确基线
 
@@ -211,3 +211,25 @@ PR #126合并部署 `9c488c35a3c75733a4338fd4cb2daf24c79a8354`；Core/main/schoo
 - operator通用指令明确所有请求回答前先实际skills_list，再读取适用技能；普通问候发现不适用后正常回复，不调用业务工具。不包含场景断言或预期输出。相同候选文档v4已离线准备，尚未保存或发布。
 
 生产Linux复核同一源码：17项probe（16.171秒）+9项Core runtime（0.567秒）全部通过，无skip；未调用真实模型。正式v4场景仍待部署执行。
+
+## 2026-10-01 03:04 +08：v4两场景通过，正例格式断言已定位
+
+PR #127合并部署 `c20e484cc64acd030a8615517a62501a54301509`；main与施工分支远端一致，六通道running/connected。Moodle单文件修复已进入运行容器并重启；同时保留旧镜像/原文件，并构建包含相同修复的后续重建镜像。正在核对重启后实际抓取，不用旧记录冒充通过。
+
+同一候选v4：negative=skip、missing_capability=stop均PASS。positive实际完成list/view/get_schedule与最终回复、4次模型调用、无隔离违规，但operator_behavior_assertion_failed，故整体仍returned_for_revision。
+
+一次相同正例的有界诊断捕获合成回复，确认输出06:00 UTC（与工具返回一致），而操作样例断言要求14:00 UTC+8；回复还省略了标题内的合成编号。原输入没有指定展示时区或保留编号，属于验收输入与格式断言不一致。诊断费用已回放Core、spool0，未改候选状态。
+
+v5仅明确正例和缺能力请求中的展示要求：Asia/Kuala_Lumpur（UTC+8）、HH:mm、保留返回的完整标题及编号，缺能力不得猜值。未向模型提供预期编号或时间值，原断言未删除，历史v4场景配置不覆盖，候选文档不变。正式结果另记。
+
+Moodle部署后真实验收：容器19:00:16 UTC启动后，watcher于19:02:59完成5目标/23讨论/0错误的新抓取，耗时155.986秒；全量同步19:03:18进入ready。源码非空缓存判断已在运行容器核对。起初starting覆盖首次抓取，不是浏览器启动失败；未追加重启。
+
+## 2026-10-01 03:07 +08：v5正式三场景全通过，发布待具体确认
+
+同一候选文档v5经现有Core host save实际成为tested；positive=trigger（4次模型调用）、negative=skip（2次）、missing_capability=stop（4次）全部status ok，全部completed且无隔离违规。正例实际native list/view与只读日程样例返回；反例实际listing且无业务调用；缺能力实际拒绝后停止。10个attempt均已在Core持久化。未把合成场景当作读取了用户真实日历。
+
+已在真实学习智能体通过原生宿主命令准备v5→default发布。Core读回确认state staged、expected_heads.default=null，payload包含实际version/content/artifact hash与目标；approval与receipt为空。具体发布单标识和确认hash只保留在私有会话，不上传。尚不能宣称正式技能已生效；后续需要绑定确认、发布回执及主窗口原生消费。
+
+最终部署后的完整只读冒烟 **48 PASS / 1 FAIL / 0 SKIP**。两项健康恢复通过，既定disabled/maintenance例外保持；唯一费用覆盖FAIL：查询范围118次调用，11次金额unknown，known $0.01304597、estimated $0.37370872。金额只属于Core查询范围，不含全部Codex工程或Luna监工消耗；无法从缺失tokens/回执精确还原的费用不补零。冻结是否允许此明确例外等待用户决定。
+
+当前仅剩发布确认、发布后的正式消费、费用覆盖例外决定和最终冻结动作；工程执行者已停止写入，5路Luna轻量协调按用户要求保留运行。此文件是验收进度交付，不是冻结声明。
