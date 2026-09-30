@@ -17,6 +17,14 @@ from adapters.resources.download import _target, _public_ip
 from .private import directory, read_secure, locked, load_json, write_json
 
 
+# Repeated telemetry/cache headers (e.g. Lark's Server-Timing) do not affect
+# decoding. Reject ambiguity only for framing, representation and redirect fields.
+SECURITY_RESPONSE_HEADERS=frozenset({
+    'content-length','transfer-encoding','content-encoding','content-type',
+    'content-range','location','connection','trailer',
+})
+
+
 class LarkHTTP:
     """Fixed TLS origin and API paths. No proxy, redirects or automatic retries."""
     def __init__(self):self.host='open.larksuite.com'
@@ -55,7 +63,9 @@ class LarkHTTP:
             h={}
             for key,value in response.getheaders():
                 key=key.lower()
-                if key in h:raise ValueError('lark_duplicate_headers')
+                if key in h:
+                    if key in SECURITY_RESPONSE_HEADERS:raise ValueError('lark_duplicate_headers')
+                    continue  # Retain the first unrelated header; never concatenate.
                 h[key]=value
             if response.status!=200 or h.get('content-encoding','identity')!='identity':raise ValueError('lark_http_unavailable')
             if 'transfer-encoding' in h and 'content-length' in h:raise ValueError('lark_ambiguous_framing')
