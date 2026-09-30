@@ -38,7 +38,7 @@ COMMAND_TOOLS = ("manage_subscription_reminder", "record_subscription", "record_
                  "record_event", "confirm_event", "cancel_event", "plan_schedule", "move_day_plan",
                  "stage_action", "approve_action", "execute_approved_action", "cancel_action",
                  "sync_source_tasks", "sync_source_events", "update_task",
-                 "sync_timetable", "sync_email_items", "upsert_context", "close_context")
+                 "sync_timetable", "sync_email_items", "upsert_context", "close_context", "reconcile_mail")
 IMPLEMENTED_TOOLS = ("get_subscriptions", "get_source_health", "get_system_overview", "get_ai_cost", "get_attendance", "get_brief",
                      "get_tasks", "get_waiting", "get_schedule", "get_actions", "get_inbox", "get_context",
                      "get_email_thread", "get_moodle_assignments") + COMMAND_TOOLS
@@ -243,11 +243,12 @@ def _latest_google_rows(ctx):
         rows = {}
         for source, kind in GOOGLE_KINDS:
             cur = conn.execute(
-                "SELECT e.payload_json, e.occurred_at FROM source_events e "
+                "SELECT e.payload_json, e.occurred_at, e.idempotency_key FROM source_events e "
                 "JOIN (SELECT idempotency_key, MAX(version) AS v FROM source_events "
                 "      WHERE source = ? AND kind = ? GROUP BY idempotency_key) m "
                 "  ON e.idempotency_key = m.idempotency_key AND e.version = m.v", (source, kind))
-            rows[kind] = [(json.loads(payload), occurred_at) for payload, occurred_at in cur.fetchall()]
+            rows[kind] = [(dict(json.loads(payload), _mail_id=key), occurred_at)
+                          for payload, occurred_at, key in cur.fetchall()]
         return rows
     finally:
         conn.close()

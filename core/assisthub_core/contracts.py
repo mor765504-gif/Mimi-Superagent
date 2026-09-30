@@ -170,7 +170,7 @@ NAMED_TOOLS = {
     # controlled external actions (level comes from the staged action itself)
     "stage_action": "P0", "approve_action": "P2", "execute_approved_action": "P2",
     "cancel_action": "P0", "sync_source_tasks": "P0", "sync_source_events": "P0", "sync_timetable": "P0",
-    "sync_email_items": "P0",
+    "sync_email_items": "P0", "reconcile_mail": "P0",
     "update_task": "P0",
     "upsert_context": "P0", "close_context": "P0",
 }

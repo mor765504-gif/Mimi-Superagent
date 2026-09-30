@@ -37,6 +37,10 @@ class FakeCore:
                 return c.make_tool_response(name, "unavailable", NOW, error="core_busy")
             return c.make_tool_response(name, "ok", NOW, data={"applied": True, "reason": None,
                                                                "created": 3, "unchanged": 11})
+        if name == "reconcile_mail":
+            return c.make_tool_response(name, "ok", NOW, data={"applied": True, "reason": None,
+                                                               "completed": [{"task_id": "t1", "evidence": "x"}],
+                                                               "received": [], "skipped": [], "maybe": []})
         if name == "sync_email_items":
             return c.make_tool_response(name, "ok", NOW, data={"applied": True, "reason": None, "created": 1,
                                                                "events_created": 2, "covered": 1})
@@ -54,7 +58,7 @@ class TickTest(unittest.TestCase):
         summary = cli.run_tick(core)
         self.assertEqual([name for name, _ in core.calls],
                          ["sync_source_tasks", "sync_source_events", "get_attendance", "sync_timetable",
-                          "sync_email_items", "plan_schedule"])
+                          "sync_email_items", "reconcile_mail", "plan_schedule"])
         timetable_args = dict(core.calls)["sync_timetable"]
         self.assertEqual([c["course_code"] for c in timetable_args["my_classes"]], ["MGW3681"])
         self.assertEqual((summary["sync"]["created"], summary["classes"]["created"],
@@ -83,6 +87,16 @@ class TickTest(unittest.TestCase):
         with redirect_stdout(io.StringIO()):
             self.assertEqual(cli.main([], env={}, core=FakeCore(plan_status="unavailable")), 2)
         self.assertEqual(cli.main([], env={}), 2)  # no socket configured
+
+
+class ReconcileOrderTest(unittest.TestCase):
+    def test_reconcile_runs_before_planning_and_is_summarised(self):
+        core = FakeCore()
+        summary = cli.run_tick(core)
+        names = [n for n, _ in core.calls]
+        self.assertLess(names.index("reconcile_mail"), names.index("plan_schedule"))
+        self.assertEqual(summary["reconcile"], {"completed": 1, "received": 0, "skipped": 0, "maybe": 0})
+        self.assertIn("subscriptions", summary)  # best effort; a fake without the port reports, never raises
 
 
 if __name__ == "__main__":

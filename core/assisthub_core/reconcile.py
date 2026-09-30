@@ -265,3 +265,53 @@ def reconcile(now, tasks, waiting, sent_threads, inbox) -> dict:
         'waiting_received': [{'waiting_id': item_id, 'evidence': received[item_id]} for item_id in sorted(received)],
         'maybe': maybe,
     }
+
+
+# ---- Core command: load rows, reconcile, write back through the normal commands ----
+
+def _rows(conn, sql, params=()):
+    cur = conn.execute(sql, params)
+    names = [d[0] for d in cur.description]
+    return [dict(zip(names, row)) for row in cur.fetchall()]
+
+
+def reconcile_mail(conn, args, now):
+    """Close tasks the user already delivered by mail and mark answered waiting items
+    received, with the mail as evidence. ``dry_run`` returns the proposal only.
+    Writes go through tasks.complete_task / waiting.update_waiting with the version
+    read here, so a concurrent user change wins (version_conflict, nothing written)."""
+    from . import tasks as _tasks, waiting as _waiting
+    tasks = _rows(conn, "SELECT * FROM tasks WHERE status = 'open'")
+    waiting = _rows(conn, "SELECT * FROM waiting WHERE status = 'waiting'")
+    # every stored version of a sent thread: a later user reply must not hide an
+    # earlier answer from the other side
+    sent = _rows(conn, "SELECT payload_json, occurred_at FROM source_events "
+                       "WHERE source = 'gmail' AND kind = 'sent_thread'")
+    inbox = _rows(conn, "SELECT e.payload_json, e.occurred_at FROM source_events e "
+                        "JOIN (SELECT idempotency_key, MAX(version) AS v FROM source_events "
+                        "      WHERE source = 'gmail' AND kind = 'email' GROUP BY idempotency_key) m "
+                        "  ON e.idempotency_key = m.idempotency_key AND e.version = m.v")
+    proposal = reconcile(now, tasks, waiting, sent, inbox)
+    versions = {t['task_id']: t['version'] for t in tasks}
+    waiting_versions = {w['waiting_id']: w['version'] for w in waiting}
+    result = {'applied': not args.get('dry_run'), 'reason': None, 'completed': [], 'received': [],
+              'skipped': [], 'maybe': proposal['maybe']}
+    if args.get('dry_run'):
+        result.update(completed=proposal['complete_tasks'], received=proposal['waiting_received'])
+        return result
+    for item in proposal['complete_tasks']:
+        receipt = _tasks.complete_task(conn, {'task_id': item['task_id'], 'evidence': item['evidence'],
+                                              'expected_version': versions.get(item['task_id']),
+                                              'by': 'reconcile_mail'}, now)
+        (result['completed'] if receipt.get('applied') else result['skipped']).append(
+            dict(item, reason=receipt.get('reason')))
+    for item in proposal['waiting_received']:
+        receipt = _waiting.update_waiting(conn, {'waiting_id': item['waiting_id'], 'status': 'received',
+                                                 'note': '已收到回信：' + item['evidence'],
+                                                 'expected_version': waiting_versions.get(item['waiting_id'])}, now)
+        (result['received'] if receipt.get('applied') else result['skipped']).append(
+            dict(item, reason=receipt.get('reason')))
+    return result
+
+
+COMMANDS = {'reconcile_mail': reconcile_mail}

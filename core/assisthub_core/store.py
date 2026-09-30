@@ -20,6 +20,7 @@ from . import projections as _projections
 from . import tasks as _tasks
 from . import waiting as _waiting
 from . import context as _context
+from . import reconcile as _reconcile
 from .usage import ledger as _ledger
 from .subscriptions import service as _subscriptions
 
@@ -271,7 +272,8 @@ class Store:
         propagates after rollback; a business refusal (not found, conflict)
         commits nothing but is a normal receipt with applied=False."""
         command = {**_tasks.COMMANDS, **_waiting.COMMANDS, **_events.COMMANDS, **_actions.COMMANDS,
-                   **_projections.COMMANDS, **_context.COMMANDS, **_subscriptions.COMMANDS}[name]
+                   **_projections.COMMANDS, **_context.COMMANDS, **_subscriptions.COMMANDS,
+                   **_reconcile.COMMANDS}[name]
         now = now or datetime.now(timezone.utc)
         with self._lock:
             self.conn.execute("BEGIN IMMEDIATE")
