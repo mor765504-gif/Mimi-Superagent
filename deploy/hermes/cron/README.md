@@ -35,7 +35,7 @@ platform_toolsets:
 
 1. 把 `adapters/google_workspace_mcp` 更新到 `/opt/assisthub-google-mcp/current`。
 2. 按上面的写法改 `config.yaml`，先备份成 `config.yaml.bak-brief-*`。
-3. 把 job `5d277fdeeba3` 的 prompt 换成 `morning-brief.md` 的全文，先备份 `~/.hermes/cron/jobs.json`。
+3. 先备份 `~/.hermes/cron/jobs.json`，再以 `hermes` 用户执行 `hermes cron edit 5d277fdeeba3 --prompt "$(cat morning-brief.md)"`。不要手改 jobs.json：它有跨进程锁，属主也不能变。
 4. 重启 gateway，这样新的 MCP server 才会加载。
 5. 手动跑一次这个 job，检查三件事：
    - 已发出或已回信的事项不再出现在第 2 段；
