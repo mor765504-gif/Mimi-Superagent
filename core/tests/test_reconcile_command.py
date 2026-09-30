@@ -71,10 +71,13 @@ class BriefConfirmTest(unittest.TestCase):
                       "starts_at": "2026-09-01T10:00:00+10:00", "evidence": "x"})
         items.append({"kind": "event", "title": "Mine", "for_user": "yes",
                       "starts_at": "2026-10-08T15:15:00+08:00", "evidence": "y"})
-        rows = [({"subject": "Pre-departure", "items": items, "_mail_id": "gm-1"}, "2026-09-25T10:00:00+08:00")]
+        rows = [({"subject": "Pre-departure", "items": items, "_mail_id": "gm-1", "pipeline": 2},
+                 "2026-09-25T10:00:00+08:00"),
+                ({"subject": "Legacy", "items": items, "_mail_id": "gm-old"}, "2026-09-01T10:00:00+08:00")]
         section = mail_section([], [], now, extract_rows=rows)
         self.assertEqual(len(section["confirm"]), 12)  # every future unsure item, none truncated
         self.assertTrue(all(n["mail_id"] == "gm-1" and n["kind"] == "confirm" for n in section["confirm"]))
+        # legacy extractions (no pipeline marker) never raise confirm questions
         self.assertNotIn("Mine", [n["title"] for n in section["confirm"]])
 
 

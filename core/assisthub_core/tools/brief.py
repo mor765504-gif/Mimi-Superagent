@@ -223,6 +223,8 @@ def mail_confirms(extract_rows, now):
     calendar; the brief lists every one, with its evidence sentence, for the user to decide."""
     confirms = []
     for payload, _ in extract_rows or []:
+        if payload.get("pipeline") != 2:  # pre-2026-09-23 extractions were reviewed once, by hand
+            continue
         for item in payload.get("items") or []:
             if item.get("kind") in NOTICE_WORDS or item.get("for_user") in ("yes", "no"):
                 continue

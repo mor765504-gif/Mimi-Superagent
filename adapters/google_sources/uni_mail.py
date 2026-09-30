@@ -232,7 +232,9 @@ def crosscheck_items(items, raw, text=None, received_at=None):
 
 
 def extract_envelope(message, meta, items, model, observed_at):
+    # pipeline 2 = student context, campus/time-zone rules and the second-pass check;
+    # only these extractions may raise "confirm" questions in the brief
     payload = {"subject": meta["subject"], "from": meta["from"], "received_at": meta["received_at"],
-               "model": model, "items": items}
+               "model": model, "items": items, "pipeline": 2}
     return contracts.make_envelope("gmail", message["id"], "email_extract", payload, observed_at,
                                    occurred_at=meta["received_at"])
