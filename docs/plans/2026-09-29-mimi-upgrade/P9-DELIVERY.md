@@ -25,7 +25,10 @@ P9 三个只读评审（R1 迁移/单写者/取消，R2 可信入口/隔离，R3
 
 验证（2026-09-30 03:3x +08，集成分支，本机沙箱外）：core 502、legacy adapters 222、flight 112、school 30、intelligence 57、public_research 20、resources 61、ebook 18 + run_local 全部通过。
 
-## 3. 部署顺序（尚未执行）
+## 3. 部署顺序
+
+**第 1 步已执行（2026-09-30 13:28 +08，经 GitHub Actions `vps-run`，run 36673582359）**：release `513d8b4f4861-mimi`（`area/mimi-upgrade` + 合入 `main` 至 #106）；Core 停机约 1 秒；快照 `/var/lib/assisthub-core/backups/pre-v14-20260930T0528Z`（用旧代码生成）；离线迁移后 schema 14、integrity ok、既有 27 表行数不变、新增 33 表；ping 返回 schema 14；drain 与 Hermes 网关已重启并 active。事前在生产数据一致副本上演练同样结果。服务器 python 缺 `pypdf`（P4 部署前需安装）。回滚：见 §4，上一 release `7326c7269b6b-frugal-19b1b816ece2-pricing0930`。第 2–6 步未执行。
+
 
 前置：Core 一致备份（`backup.snapshot`）→ 确认生产 schema 仍为 8。
 
