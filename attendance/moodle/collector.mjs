@@ -129,7 +129,7 @@ async function closeStrayPages(context, loggedIn) {
 // Watcher course list: the latest full-sync scrape, else what the previous
 // run stored (so the watcher does not wait for a full sync after restart).
 async function getCourses() {
-  if (latestCourses) return latestCourses;
+  if (latestCourses?.length) return latestCourses;
   const result = await pool.query(
     `SELECT c.name, c.url, c.external_course_id AS "externalId"
      FROM courses c JOIN sources s ON s.id=c.source_id WHERE s.kind='moodle'`,
