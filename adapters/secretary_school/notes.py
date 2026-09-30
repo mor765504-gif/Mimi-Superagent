@@ -58,7 +58,7 @@ def book_note_schema(text):
         excerpts = [line[start:start+240] for line in text.splitlines()
                     if not line.startswith('## PDF page ')
                     for start in range(0, len(line), 240)
-                    if line[start:start+240].strip() and len(line[start:start+240].strip()) >= 20]
+                    if sum(ch.isalnum() for ch in line[start:start+240]) >= 20]
         if not excerpts:
             excerpts = [line[start:start+240] for line in text.splitlines()
                         if not line.startswith('## PDF page ')

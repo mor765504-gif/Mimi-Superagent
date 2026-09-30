@@ -70,13 +70,14 @@ class NoteBoundaryTests(unittest.TestCase):
 
     def test_unit_schema_offers_only_bounded_exact_source_choices(self):
         from adapters.intelligence.policy import check_schema, validate
-        text = '## PDF page 1 (page_index=0), part 0\n\n' + '\n\n'.join(('段落 %d —  original  spacing。' % i) * 15 for i in range(12))
+        text = '## PDF page 1 (page_index=0), part 0\n\n| 程度 |        領域        |         内容         |\n\n' + '\n\n'.join(('段落 %d —  original  spacing。' % i) * 15 for i in range(12))
         schema = notes.book_note_schema(text)
         check_schema(schema)
         choices = schema['properties']['supporting_excerpt']['enum']
         self.assertEqual(len(choices), 6)
         self.assertTrue(all(c.strip() and len(c) <= 240 and c in text for c in choices))
         self.assertTrue(all('## PDF page' not in c for c in choices))
+        self.assertTrue(all('程度' not in c for c in choices))
         self.assertNotIn('enum', notes.BOOK_NOTE_SCHEMA['properties']['supporting_excerpt'])
         for invalid in (None, '', 'invented', choices[0] + ' changed'):
             with self.subTest(invalid=invalid), self.assertRaises(ValueError):
