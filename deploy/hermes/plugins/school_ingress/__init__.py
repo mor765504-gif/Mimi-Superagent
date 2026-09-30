@@ -72,3 +72,189 @@ class PrivilegedSchoolCore:
         # Confirmation and release dependencies belong to this privileged host.
         # This method is deliberately absent from the public MCP dispatch table.
         return self._client.skills_release(operation, args)
+
+# Native hooks. Admission still runs in Hermes; this hook runs before admission.
+import base64
+import json
+import os
+from pathlib import Path
+import threading
+import time
+
+_events={}
+_results={}
+_events_lock=threading.Lock()
+
+
+def binding():
+    from agent.secret_scope import get_secret, is_multiplex_active
+    if is_multiplex_active() or os.environ.get('HERMES_GATEWAY_PROFILES') or os.environ.get('HERMES_PROFILES'):
+        raise ValueError('multiplex_school_forbidden')
+    return {key:get_secret(key) for key in ('SCHOOL_OWNER_ID','SCHOOL_CHAT_ID','SCHOOL_TURN_KEY_FILE','SCHOOL_BROKER_SOCKET')}
+
+
+def session_identity():
+    # get_session_env has ambient fallback: require an engaged session first.
+    from gateway import session_context
+    if not session_context.session_context_engaged():
+        raise ValueError('actual_session_required')
+    # Read only ContextVars: get_session_env itself falls back to os.environ.
+    def get(name):
+        value=session_context._VAR_MAP[name].get()
+        if value is session_context._UNSET: raise ValueError('task_session_required')
+        return value
+    if get('HERMES_SESSION_PLATFORM') not in ('feishu','lark') or get('HERMES_SESSION_PROFILE')!='school':
+        raise ValueError('school_gateway_required')
+    return dict(sender=get('HERMES_SESSION_USER_ID'),chat=get('HERMES_SESSION_CHAT_ID'),
+                profile='secretary-school',event_id=get('HERMES_SESSION_MESSAGE_ID'))
+
+
+def signer():
+    from adapters.secretary_school.turn_auth import TurnSigner, load_key
+    config=binding()
+    return TurnSigner(load_key(config['SCHOOL_TURN_KEY_FILE']), owner=config['SCHOOL_OWNER_ID'],chat=config['SCHOOL_CHAT_ID'])
+
+
+def _event_key(identity):
+    return tuple(identity[k] for k in ('sender','chat','profile','event_id'))
+
+
+def pre_gateway_dispatch(event=None, **kwargs):
+    source=getattr(event,'source',None)
+    # Dedicated gateway, not a multiplexed window: reject everything else.
+    try:
+        config=binding()
+        if source.profile!='school': raise ValueError('dedicated_school_profile_required')
+        who=dict(sender=source.user_id,chat=source.chat_id,profile='secretary-school',event_id=event.message_id)
+        if (getattr(source.platform,'value',None) not in ('feishu','lark') or
+                who['sender']!=config['SCHOOL_OWNER_ID'] or who['chat']!=config['SCHOOL_CHAT_ID'] or
+                who['profile']!='secretary-school' or not who['event_id'] or getattr(event,'internal',False)):
+            raise ValueError('untrusted_gateway')
+        record=dict(who,text=event.text or '')
+        paths=getattr(event,'media_urls',[]) or []
+        if len(paths)==1:
+            # Only this native event's downloaded file, never a model-chosen path.
+            from adapters.secretary_school.turn_auth import MAX_UPLOAD
+            path=Path(paths[0])
+            if path.suffix.lower() in ('.pdf','.epub') and path.is_file() and not path.is_symlink():
+                if path.stat().st_size>MAX_UPLOAD: raise ValueError('upload_too_large')
+                raw=path.read_bytes()
+                if len(raw)>MAX_UPLOAD: raise ValueError('upload_too_large')
+                record['upload']={'suffix':path.suffix.lower(),'content_b64':base64.b64encode(raw).decode()}
+        with _events_lock:
+            now=time.time()
+            for key, (expiry, _) in list(_events.items()):
+                if expiry<=now:
+                    _events.pop(key,None);_results.pop(key,None)
+            if len(_events)>=128: raise ValueError('turn_registry_full')
+            key=_event_key(who)
+            old=_events.get(key)
+            if old is not None and old[1]!=record:
+                raise ValueError('native_event_conflict')
+            _events[key]=(now+300,record)
+        # Admission has not run yet. Never execute a broker command here.
+        return None
+    except Exception:
+        return {'action':'skip','reason':'school_binding_or_upload_invalid'}
+
+
+def _current_event():
+    who=session_identity(); config=binding()
+    if who['sender']!=config['SCHOOL_OWNER_ID'] or who['chat']!=config['SCHOOL_CHAT_ID']:
+        raise ValueError('school_session_binding_mismatch')
+    with _events_lock:
+        expiry,event=_events.get(_event_key(who),(0,None))
+        if expiry<=time.time() or event is None: raise ValueError('current_native_event_required')
+        return dict(event)
+
+
+def pre_llm_call(**kwargs):
+    try:
+        event=_current_event()
+        from adapters.secretary_school.school_commands import parse_command
+        command=parse_command(event['text'])
+        key=_event_key(event)
+        with _events_lock:
+            result=_results.get(key)
+            claimed=command is not None and key not in _results
+            if claimed:
+                # Claim before releasing the lock: duplicate hooks cannot send.
+                result={'status':'unknown','data':None,'error':'school_command_outcome_unconfirmed'}
+                _results[key]=result
+        if claimed:
+            try:
+                from adapters.secretary_school.broker import BrokerClient
+                name,args=command
+                credential=signer().issue(event,name,args)
+                result=BrokerClient(binding()['SCHOOL_BROKER_SOCKET']).call_sync(name,args,credential)
+            except Exception:
+                # A lost response may follow a successful write. Preserve unknown,
+                # never retry automatically or expose the transport diagnostic.
+                pass
+            with _events_lock:_results[key]=result
+        if result is not None:return {'context':'学习窗口可信宿主结果：'+json.dumps(result,ensure_ascii=False)}
+        return None
+    except Exception:
+        return {'context':'学习窗口入口未绑定当前认证消息；不得执行学习工具。'}
+
+
+async def pre_command(surface='', command='', native_stop_event=None, native_stop_admitted=False, **kwargs):
+    # Only the narrow post-admission native patch supplies this event. The normal
+    # idle observer supplies no event and must not cancel again or use ambient identity.
+    if surface!='gateway' or command!='stop' or native_stop_admitted is not True:
+        return None
+    try:
+        school_event=native_stop_event
+        source=school_event.source; config=binding()
+        if (source.profile!='school' or getattr(source.platform,'value',None) not in ('feishu','lark') or
+                source.user_id!=config['SCHOOL_OWNER_ID'] or source.chat_id!=config['SCHOOL_CHAT_ID'] or
+                not school_event.message_id or getattr(school_event,'internal',False) or
+                not school_event.allow_gateway_control or (school_event.text or '').strip()!='/stop'):
+            raise ValueError('untrusted_school_stop')
+        who=dict(sender=source.user_id,chat=source.chat_id,profile='secretary-school',event_id=school_event.message_id)
+        key=_event_key(who)
+        with _events_lock:
+            expiry,event=_events.get(key,(0,None))
+            if expiry<=time.time() or event is None or event['text']!=(school_event.text or ''):
+                raise ValueError('current_native_stop_required')
+            if key in _results:return None
+            event=dict(event)
+            result={'status':'unknown','data':None,'error':'school_command_outcome_unconfirmed'}
+            _results[key]=result
+        # Claim before awaiting; timeout/lost response never automatically retries.
+        from adapters.secretary_school.broker import BrokerClient
+        credential=signer().issue(event,'cancel_school_turn',{})
+        client=BrokerClient(config['SCHOOL_BROKER_SOCKET'],timeout=2)
+        result=await client.call('cancel_school_turn',{},credential)
+        with _events_lock:_results[key]=result
+    except Exception:
+        pass  # Native /stop must still run; no private diagnostics enter its reply.
+    return None
+
+
+def pre_tool_call(tool_name='', args=None, **kwargs):
+    from adapters.secretary_school.mcp_server import TOOLS
+    name=tool_name if tool_name in TOOLS else None
+    if name is None:
+        try:
+            from tools.mcp_tool_schema import mcp_prefixed_tool_name
+            name=next((n for n in TOOLS if tool_name==mcp_prefixed_tool_name('secretary-school',n)),None)
+        except ImportError:
+            name=None
+    if name is None:
+        return {'action':'block','message':'学习窗口仅允许五项学习工具。'}
+    try:
+        from adapters.secretary_school.mcp_server import _validate
+        clean=dict(args or {}); clean.pop('_school_turn',None)
+        _validate(TOOLS[name],clean)
+        credential=signer().issue(_current_event(),name,clean)
+        return {'action':'modify','args':dict(clean,_school_turn=credential)}
+    except Exception:
+        return {'action':'block','message':'当前学习消息认证失败；未执行。'}
+
+
+def register(ctx):
+    ctx.register_hook('pre_gateway_dispatch',pre_gateway_dispatch)
+    ctx.register_hook('pre_command',pre_command)
+    ctx.register_hook('pre_llm_call',pre_llm_call)
+    ctx.register_hook('pre_tool_call',pre_tool_call)

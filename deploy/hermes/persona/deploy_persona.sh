@@ -63,7 +63,7 @@ fi
 [ -n "$BACKUP" ] || { echo "--backup-dir is required" >&2; exit 2; }
 [ -e "$BACKUP" ] && { echo "backup dir exists, refusing to overwrite: $BACKUP" >&2; exit 1; }
 for p in $PROFILES; do
-  case "$p" in default|maint|link-intake) ;; *) echo "not a 秘秘 profile: $p" >&2; exit 2 ;; esac
+  case "$p" in default|maint|link-intake|school) ;; *) echo "not a 秘秘 profile: $p" >&2; exit 2 ;; esac
   [ -d "$(home_of "$p")" ] || { echo "profile home missing: $(home_of "$p")" >&2; exit 1; }
   [ -f "$ART/$p/bundle.json" ] || { echo "artifact lacks $p" >&2; exit 1; }
   if grep -q '^context:' "$(home_of "$p")/config.yaml" && ! grep -q 'engine: mimi_tavern' "$(home_of "$p")/config.yaml"; then

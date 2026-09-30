@@ -9,10 +9,11 @@ from .delivery import Delivery
 
 
 class EbookService:
-    def __init__(self, core, sources, *, transport=None, resolver=None, temp_dir=None, documents=None):
+    def __init__(self, core, sources, *, transport=None, resolver=None, temp_dir=None, documents=None, cancelled=None):
         self.core, self.sources=core,sources
         self.transport,self.resolver,self.temp_dir=transport,resolver,temp_dir
         self.documents=documents
+        self.host_cancelled=cancelled or (lambda: False)
 
     def find_ebooks(self, query, request_key):
         request=self.core.call('start_ebook_request',{'query':query,'request_key':request_key})
@@ -44,6 +45,7 @@ class EbookService:
         from adapters.resources.epub_verify import verify_epub
         candidate=prepared['candidate']
         def cancelled():
+            if self.host_cancelled():return True
             current=self.core.call('read_ebook_request',{'request_id':request_id})
             return current['status']=='cancelled' or current['version']!=expected_candidate_version
         try:
@@ -51,6 +53,8 @@ class EbookService:
                 temp_dir=self.temp_dir,filename=candidate.get('filename'),cancelled=cancelled,
                 max_bytes=getattr(self.core, 'max_adoption_bytes', 100*1024*1024))
         except DownloadError as error:
+            if error.code=='cancelled':
+                self.core.call('cancel_request',{'request_id':request_id})
             return {'status':error.status,'reason':error.code}
         try:
             fmt=candidate.get('format')

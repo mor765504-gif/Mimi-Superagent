@@ -39,7 +39,8 @@ class LearningService:
             require(isinstance(u['unit_ref'], str) and u['unit_ref'] and isinstance(u['locator'], dict), 'invalid_unit')
             require(isinstance(u['text'], str) and 0 < len(u['text']) <= 24000, 'invalid_unit_text')
             # Disk I/O is before the learning transaction.
-            blob = self.store.put_blob(u['text'].encode(), 'text/plain')
+            blob = self.store.put_blob(u['text'].encode(),
+                'text/markdown' if u['locator'].get('content_format')=='markdown' else 'text/plain')
             prepared.append((self.owner, artifact_ref, revision, u['unit_ref'], ordinal, dumps(u['locator']), blob['sha256']))
         with transaction(self.store) as conn:
             previous = conn.execute('SELECT * FROM school_units WHERE owner=? AND artifact_ref=? AND revision=? ORDER BY ordinal', (self.owner, artifact_ref, revision)).fetchall()
@@ -95,7 +96,17 @@ class LearningService:
         require(ref in json.loads(e['selection_json']), 'unit_outside_grant')
         row = conn.execute('SELECT * FROM school_units WHERE owner=? AND artifact_ref=? AND revision=? AND unit_ref=?', (self.owner, e['artifact_ref'], e['revision'], ref)).fetchone()
         require(row is not None, 'unit_unavailable')
+        self._pdf_cache(row)
         return row
+
+    @staticmethod
+    def _pdf_cache(unit):
+        locator=json.loads(unit['locator_json'])
+        if locator.get('format')=='pdf':
+            # Legacy plain PDF caches retain progress/query visibility but cannot
+            # enter a new model request. Re-upload under explicit authorization.
+            require(locator.get('content_format')=='markdown' and bool(locator.get('converter'))
+                    and locator.get('text_hash')==unit['blob_hash'], 'pdf_markdown_reenrollment_required')
 
     def _text(self, blob_hash):
         data = (Path(self.store.blob_dir) / blob_hash).read_text(encoding='utf-8')
@@ -103,10 +114,28 @@ class LearningService:
         return data
 
     def call(self, operation, args):
+        # Serialize visibility withdrawal/restoration with release apply/recovery.
+        # The factory supplies Core's existing release executor lock; no DB I/O
+        # occurs under an adapter-owned second writer or new connection.
+        lock = getattr(self.store, '_school_learning_visibility_lock', None)
+        if lock is not None and operation == 'manage':
+            with lock:
+                return self._call(operation, args)
+        return self._call(operation, args)
+
+    def _call(self, operation, args):
         require(operation in self.OPERATIONS and isinstance(args, dict), 'unknown_learning_operation')
         require(not ({'owner','profile','sender','artifact_ref','path','approved'} & set(args)), 'untrusted_scope')
         if operation == 'query_records':
             return self._query_records(args)
+        if operation == 'manage' and args.get('operation') in ('pause','revoke'):
+            # Withdrawal hides native discovery BEFORE durable revocation. A crash
+            # can leave a hidden skill, never a revoked source still loadable.
+            with self.store._lock:
+                self._enrollment(self.store.conn, args['enrollment_id'])
+            quarantine = getattr(self.store, '_school_release_before_revoke', None)
+            if quarantine is not None:
+                quarantine(args['enrollment_id'])
         # Read file outside transaction; recheck grant and lease after I/O.
         text = None
         if operation in ('read_unit', 'commit_unit'):
@@ -118,7 +147,16 @@ class LearningService:
             text = self._text(blob_hash)
         with transaction(self.store) as conn:
             now = self.clock()
-            return getattr(self, '_op_' + operation)(conn, args, now, text)
+            result = getattr(self, '_op_' + operation)(conn, args, now, text)
+        if operation == 'manage' and args.get('operation') == 'revoke':
+            notify = getattr(self.store, '_school_release_revoke', None)
+            if notify is not None:
+                notify(args['enrollment_id'], now)
+        if operation == 'manage' and args.get('operation') == 'resume':
+            notify = getattr(self.store, '_school_release_visibility', None)
+            if notify is not None:
+                notify()
+        return result
 
     def _op_enroll(self, conn, a, now, text):
         require(set(a) == {'request_key'}, 'invalid_enroll_arguments')

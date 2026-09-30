@@ -7,10 +7,11 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 from assisthub_core import contracts
 from assisthub_core.core_protocol import CoreClient, CoreError, CoreUnavailable
+from assisthub_core.learning.contracts import digest
 from assisthub_core.server import CoreServer
 from adapters.intelligence import ExecutionContext
 from adapters.intelligence.openrouter_client import HTTPResponse
@@ -78,7 +79,9 @@ class SocketBoundaryTests(unittest.TestCase):
         self.server.start(); self.addCleanup(self.server.stop)
         self.privileged = ingress_module.PrivilegedSchoolCore(self.host)
         self.privileged.register_artifact(artifact_ref='book', revision='r1', title='Guide', author='Alice',
-            units=[{'unit_ref':'u0', 'locator':{'format':'pdf', 'page_index':0}, 'text':'Meeting decisions need records.'}])
+            units=[{'unit_ref':'u0', 'locator':{'format':'pdf', 'page_index':0,'content_format':'markdown',
+                'converter':'fixture-converter','text_hash':digest('Meeting decisions need records.')},
+                'text':'Meeting decisions need records.'}])
         self.ingress = ingress_module.TrustedSchoolIngress(self.privileged, owner='owner', chat='chat')
         self.external_calls = []
         async def transport(url, headers, body, timeout):
@@ -123,6 +126,28 @@ class SocketBoundaryTests(unittest.TestCase):
         self.assertEqual(len(self.external_calls), 1)
         usage = self.server.store.conn.execute('SELECT COUNT(*) FROM usage_ledger').fetchone()[0]
         self.assertEqual(usage, 1)
+
+    def test_converted_pdf_cache_crosses_real_unix_boundary_text_only(self):
+        from adapters.secretary_school.reader import read_book
+        from adapters.secretary_school.tests.test_reader import pdf_bytes
+        path=Path(self.tmp.name)/'book.pdf';path.write_bytes(pdf_bytes())
+        doc=read_book(path)
+        self.privileged.register_artifact(artifact_ref='converted-pdf',revision=doc.revision,
+            title='Converted PDF',author='',units=doc.units)
+        event=ingress_module.GatewayEvent('owner','chat','secretary-school','pdf-event',
+            '/school enroll meeting','converted-pdf')
+        with self.ingress.turn(event):
+            eid=self.call('enroll_learning_book',{})['data']['enrollment_id']
+        with patch('markitdown.converters.PdfConverter.convert',side_effect=AssertionError('read cache only')):
+            result=self.call('study_book',{'enrollment_id':eid,'unit_ref':doc.units[1]['unit_ref'],'batch_limit':1})
+        self.assertEqual(result['status'],'ok',result)
+        self.assertEqual(result['data']['committed_units'],1)
+        source=json.loads(self.external_calls[0]['messages'][1]['content'])['input']
+        self.assertEqual(source['text'],doc.units[1]['text'])
+        self.assertEqual(source['locator']['content_format'],'markdown')
+        self.assertEqual(source['locator']['page_index'],1)
+        self.assertNotIn('Meeting agenda.',source['text'])
+        self.assertTrue(all(isinstance(m['content'],str) for m in self.external_calls[0]['messages']))
 
     def test_get_learning_progress(self):
         eid = self.enroll()

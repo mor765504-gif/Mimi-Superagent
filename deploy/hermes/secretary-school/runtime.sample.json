@@ -1,0 +1,33 @@
+{
+  "source_root": "/opt/assisthub-lean/current",
+  "owner": "__BIND_AUTHENTICATED_OWNER__",
+  "chat": "__BIND_AUTHENTICATED_CHAT__",
+  "school_user": "assisthub-school",
+  "core_turn_key_file": "/etc/assisthub-school/turn.key",
+  "broker_socket": "/run/assisthub-school-broker/school-broker.sock",
+  "provider_env_file": "/etc/assisthub-core/luna.env",
+  "usage_spool": "/var/lib/assisthub-core/school-usage",
+  "core": {
+    "db": "/var/lib/assisthub-core/core.db",
+    "blobs": "/var/lib/assisthub-core/blobs",
+    "socket": "/run/assisthub-core/core.sock",
+    "host_socket": "/run/assisthub-core/host.sock"
+  },
+  "release": {
+    "root": "/opt/assisthub-school-skills",
+    "targets": {
+      "default": "__ACTUAL_EXISTING_TARGET_HERMES_HOME__"
+    },
+    "hermes_python": "/opt/hermes-agent/venv/bin/python",
+    "hermes_source": "/opt/hermes-agent",
+    "scenario_command": [
+      "/opt/assisthub-school-probes/secretary-scenario"
+    ],
+    "tools": [
+      "get_schedule",
+      "get_inbox"
+    ]
+  },
+  "school_unit": "/etc/systemd/system/assisthub-school.service",
+  "core_unit": "/etc/systemd/system/assisthub-core.service.d/school.conf"
+}

@@ -34,6 +34,9 @@ class SchemaCompatibility(unittest.TestCase):
 
     def test_pdf_epub_locators_round_trip_and_mismatch(self):
         for locator in ({'format': 'pdf', 'page_index': 0, 'part': 0, 'text_hash': 'h'},
+                        {'format': 'pdf', 'page_index': 2, 'part': 1, 'text_hash': 'cached',
+                         'content_format':'markdown', 'converter':'markitdown-0.1.8-pdf-v1',
+                         'source_text_hash':'original-page', 'page_markdown_hash':'converted-page'},
                         {'format': 'epub', 'spine_index': 1, 'href': 'text/ch1.xhtml',
                          'heading_path': ['Chapter'], 'section': 0, 'part': 0, 'text_hash': 'h'}):
             source = dict(text='Actual quotation', source_ref='fixture:book', locator=locator)

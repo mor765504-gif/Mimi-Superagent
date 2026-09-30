@@ -1,6 +1,7 @@
 """Reuse the canonical Store connection and its writer lock."""
 import json
 from contextlib import contextmanager
+from ..research.repository import check_commit_fence
 
 
 def dumps(value):
@@ -16,7 +17,9 @@ def transaction(store):
     with store._lock:
         store.conn.execute('BEGIN IMMEDIATE')
         try:
+            check_commit_fence(store)
             yield store.conn
+            check_commit_fence(store)
             store.conn.execute('COMMIT')
         except BaseException:
             store.conn.execute('ROLLBACK')

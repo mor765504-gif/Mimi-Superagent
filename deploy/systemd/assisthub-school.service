@@ -1,0 +1,32 @@
+[Unit]
+Description=AssistHub isolated school Hermes gateway
+After=network-online.target assisthub-core.service
+Requires=assisthub-core.service
+
+[Service]
+Type=simple
+User=assisthub-school
+Group=assisthub-school
+UMask=0077
+Environment=HOME=/var/lib/assisthub-school
+Environment=HERMES_HOME=/var/lib/assisthub-school/.hermes/profiles/school
+Environment=PYTHONDONTWRITEBYTECODE=1
+Environment=PYTHONPATH=/opt/assisthub-lean/current:/opt/assisthub-lean/current/core
+Environment=SCHOOL_BROKER_SOCKET=/run/assisthub-school-broker/school-broker.sock
+EnvironmentFile=/var/lib/assisthub-school/.hermes/profiles/school/.env
+# systemd manager reads this existing Core-owned file; school gains no file ACL.
+EnvironmentFile=/etc/assisthub-core/school-lark.env
+WorkingDirectory=/var/lib/assisthub-school
+ExecStart=/opt/hermes-agent/venv/bin/hermes --profile school gateway run
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+ReadWritePaths=/var/lib/assisthub-school
+InaccessiblePaths=-/var/lib/assisthub-core -/run/assisthub-core -/etc/assisthub-school -/etc/assisthub-core -/home/hermes
+# Add every existing profile/data root to InaccessiblePaths before installing.
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target

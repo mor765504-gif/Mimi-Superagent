@@ -1,0 +1,54 @@
+"""Public metadata; IA direct files require explicit rights or reviewed item IDs."""
+from urllib.parse import quote
+from adapters.ebook_acquire.sources.base import Page
+from adapters.ebook_acquire.sources.internet_archive import InternetArchive
+from adapters.ebook_acquire.sources.open_library import OpenLibrary
+
+LICENSES=frozenset({'https://creativecommons.org/publicdomain/mark/1.0/',
+    'https://creativecommons.org/publicdomain/zero/1.0/'} | {
+    'https://creativecommons.org/licenses/'+name+'/'+version+'/'
+    for name in ('by','by-sa') for version in ('2.0','2.5','3.0','4.0')})
+
+
+class LegalArchive:
+    source_id='internet_archive'
+    def __init__(self,transport,allowlist=()):
+        self.transport=transport; self.allowlist=frozenset(allowlist)
+    def search(self,query,cursor=None):
+        page=int(cursor or 1)
+        if not 1<=page<=20:raise ValueError('source_page_limit')
+        title=str(query.get('title') or query.get('isbn') or '').replace('\\','\\\\').replace('"','\\"')
+        data=self.transport.get('https://archive.org/advancedsearch.php',
+            {'q':'title:"'+title+'"','page':page,'rows':5,'output':'json','fl[]':'identifier'})['response']
+        docs=data['docs']
+        if len(docs)>5:raise ValueError('source_item_limit')
+        candidates=[]
+        for item in docs:
+            ident=item['identifier']; url='https://archive.org/metadata/'+quote(ident,safe='')
+            metadata=self.transport.get(url,{})
+            licence=metadata.get('metadata',{}).get('licenseurl')
+            legal=ident in self.allowlist or isinstance(licence,str) and licence in LICENSES
+            # Reuse deterministic IA normalization on the *same* metadata snapshot.
+            class Snapshot:
+                def get(self,endpoint,params):
+                    if endpoint!=url:raise ValueError('metadata_snapshot_mismatch')
+                    return metadata
+            rows=InternetArchive(Snapshot()).files(ident)
+            if len(rows)>20:raise ValueError('source_file_limit')
+            if not rows:
+                from adapters.ebook_acquire.identity import identity_id
+                rows=[{'candidate_id':identity_id('ia',[ident]),'source_id':self.source_id,
+                       'title':item.get('title',query.get('title')),'authors':[],
+                       'source_refs':[url],'access_kind':'metadata_only','download_url':None}]
+            for row in rows:
+                if row['access_kind']=='direct_download' and not legal:
+                    row['access_kind']='metadata_only'; row['download_url']=None
+                if legal:row['rights_evidence']={'metadata_url':url,'license_url':licence if isinstance(licence,str) and licence in LICENSES else None,
+                                               'host_item_allowlisted':ident in self.allowlist}
+                candidates.append(row)
+        total=data.get('numFound'); more=page*5<total if type(total) is int else len(docs)==5
+        return Page(candidates,str(page+1) if more else None)
+
+
+def sources(metadata,*,archive_allowlist=()):
+    return [OpenLibrary(metadata),LegalArchive(metadata,archive_allowlist)]

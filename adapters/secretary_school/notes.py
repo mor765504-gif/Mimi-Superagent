@@ -5,7 +5,8 @@ from assisthub_core.learning.contracts import NOTE_FIELDS, validate_note
 # travel as null for strict output; check_note restores the exact host locator.
 LOCATOR_TYPES = {'format': 'string', 'page_index': 'integer', 'spine_index': 'integer',
                  'href': 'string', 'heading_path': 'array', 'section': 'integer',
-                 'part': 'integer', 'text_hash': 'string'}
+                 'part': 'integer', 'text_hash': 'string', 'content_format': 'string',
+                 'converter': 'string', 'source_text_hash': 'string', 'page_markdown_hash': 'string'}
 LOCATOR_SCHEMA = {
     'type': 'object', 'additionalProperties': False, 'required': list(LOCATOR_TYPES),
     'properties': {key: dict(type=[kind, 'null'], **(

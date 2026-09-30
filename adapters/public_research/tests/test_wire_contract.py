@@ -13,6 +13,11 @@ from adapters.public_research.web import WebAdapter
 
 
 class WireContractTests(unittest.IsolatedAsyncioTestCase):
+    def test_obsolete_profile_fragments_are_absent(self):
+        root = Path(__file__).resolve().parents[3] / 'deploy/hermes/p34wire'
+        self.assertFalse((root / 'secretary-p3.fragment.yaml').exists())
+        self.assertFalse((root / 'frugal-p34.fragment.yaml').exists())
+
     async def test_missing_generic_search_is_an_explicit_unavailable_result(self):
         class Execution:
             async def execute(self, request):
@@ -66,8 +71,7 @@ class WireContractTests(unittest.IsolatedAsyncioTestCase):
     def test_profile_fragments_use_the_narrow_tool_allowlists(self):
         root = Path(__file__).resolve().parents[3]
         for profile, filename, server_names in (
-            ('secretary', 'secretary-p3.fragment.yaml', {'public-research'}),
-            ('frugal', 'frugal-p34.fragment.yaml', {'public-research', 'ebook-acquire'}),
+            ('default', 'default-p34.fragment.yaml', {'public-research', 'ebook-acquire'}),
         ):
             config = json.loads((root / 'deploy/hermes/p34wire' / filename).read_text())
             self.assertEqual(server_names, set(config['mcp_servers']))
@@ -79,9 +83,9 @@ class WireContractTests(unittest.IsolatedAsyncioTestCase):
                             else {'find_ebooks', 'get_ebook_request', 'acquire_ebook', 'deliver_ebook'})
                 self.assertEqual(expected, set(server['tools']['include']))
                 self.assertEqual({'include'}, set(server['tools']))
-                self.assertEqual(['-m', 'adapters.intelligence.stdio_env', 'launch'], server['args'][:3])
+                self.assertEqual(['-m', 'adapters.p34_host.launcher'], server['args'][:2])
                 self.assertEqual(profile, server['args'][server['args'].index('--scope') + 1])
-                self.assertIn('--bootstrap', server['args'])
+                self.assertEqual('assisthub_p34_host:' + ('default_research' if name == 'public-research' else 'default_ebooks'), server['args'][server['args'].index('--bootstrap') + 1])
                 self.assertEqual({'PYTHONPATH', 'PYTHONDONTWRITEBYTECODE'}, set(server['env']))
 
 

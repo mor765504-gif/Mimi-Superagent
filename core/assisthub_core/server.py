@@ -143,6 +143,10 @@ class _RequestHandler(socketserver.StreamRequestHandler):
 
     def _call_op(self, op, args):
         st = self.server.store
+        if op == "p34":
+            service=self.server.owner_server.services.p34
+            if service is None:raise ServiceUnavailable("p34_dependencies_unconfigured")
+            return service.call(args)
         if op == "ping":
             return {
                 "schema_version": contracts.SCHEMA_VERSION,
@@ -238,7 +242,7 @@ class CoreServer:
     store.WriterLockError (nothing about the socket is touched in that case).
     """
 
-    def __init__(self, db_path, blob_dir, socket_path, *, service_scopes=None, release_factory=None, host_socket_path=None):
+    def __init__(self, db_path, blob_dir, socket_path, *, service_scopes=None, release_factory=None, host_socket_path=None, p34_key=None):
         self.socket_path = str(socket_path)
         if host_socket_path is not None and os.path.realpath(host_socket_path) == os.path.realpath(socket_path):
             raise ValueError("host_socket_must_be_separate")
@@ -247,7 +251,7 @@ class CoreServer:
         self._host_thread = None
         self._sock_server = None
         try:
-            self.services = CoreServiceHost(self.store, service_scopes, release_factory)
+            self.services = CoreServiceHost(self.store, service_scopes, release_factory, p34_key=p34_key)
             _prepare_socket_dir(self.socket_path)
             _reap_stale_socket(self.socket_path)
             self._sock_server = _UnixStreamServer(self.socket_path, self.store)

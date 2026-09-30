@@ -1,0 +1,150 @@
+"""Current-chat Lark files. Private durable send claim; strict GET readback.
+
+Credentials are read exclusively from a dedicated env file, never inherited env.
+Any ambiguous send remains unknown and is never resent, including after restart.
+"""
+import hashlib
+import http.client
+import json
+import secrets
+import socket
+import ssl
+import threading
+import time
+from urllib.parse import quote
+from .http import remaining, resolve
+from adapters.resources.download import _target, _public_ip
+from .private import directory, read_secure, locked, load_json, write_json
+
+
+class LarkHTTP:
+    """Fixed TLS origin and API paths. No proxy, redirects or automatic retries."""
+    def __init__(self):self.host='open.larksuite.com'
+    def request(self,method,path,*,token=None,json_body=None,file=None):
+        if (method,path.split('?')[0]) not in (('POST','/auth/v3/tenant_access_token/internal'),('POST','/im/v1/files'),('POST','/im/v1/messages')) and not (method=='GET' and path.startswith('/im/v1/messages/') and '?' not in path):
+            raise ValueError('lark_endpoint_rejected')
+        deadline=time.monotonic()+30
+        pins=_target('https://'+self.host,resolve,deadline); ip=pins[0]
+        conn=http.client.HTTPConnection(self.host,443,timeout=remaining(deadline))
+        raw=socket.socket(socket.AF_INET6 if ':' in ip else socket.AF_INET,socket.SOCK_STREAM)
+        raw.settimeout(remaining(deadline)); holder=[raw]
+        def abort():
+            try:holder[0].shutdown(socket.SHUT_RDWR)
+            except OSError:pass
+        timer=threading.Timer(remaining(deadline),abort); timer.daemon=True; timer.start()
+        try:
+            raw.connect((ip,443))
+            if _public_ip(raw.getpeername()[0]) not in pins:raise ValueError('lark_peer_mismatch')
+            holder[0]=ssl.create_default_context().wrap_socket(raw,server_hostname=self.host); conn.sock=holder[0]
+            headers={'Connection':'close','Accept-Encoding':'identity'}
+            if token:headers['Authorization']='Bearer '+token
+            if file is not None:
+                content,media_type,name=file
+                boundary='p34-'+secrets.token_hex(24)
+                fields=(('file_type','pdf' if media_type=='application/pdf' else 'stream'),('file_name',name))
+                body=b''
+                for key,value in fields:
+                    body+=('--'+boundary+'\r\nContent-Disposition: form-data; name="'+key+'"\r\n\r\n'+value+'\r\n').encode()
+                body+=('--'+boundary+'\r\nContent-Disposition: form-data; name="file"; filename="'+name+'"\r\nContent-Type: '+media_type+'\r\n\r\n').encode()+content+('\r\n--'+boundary+'--\r\n').encode()
+                headers['Content-Type']='multipart/form-data; boundary='+boundary
+            else:
+                body=json.dumps(json_body).encode() if json_body is not None else None
+                headers['Content-Type']='application/json; charset=utf-8'
+            conn.request(method,'/open-apis'+path,body=body,headers=headers)
+            response=conn.getresponse(); remaining(deadline)
+            h={}
+            for key,value in response.getheaders():
+                key=key.lower()
+                if key in h:raise ValueError('lark_duplicate_headers')
+                h[key]=value
+            if response.status!=200 or h.get('content-encoding','identity')!='identity':raise ValueError('lark_http_unavailable')
+            if 'transfer-encoding' in h and 'content-length' in h:raise ValueError('lark_ambiguous_framing')
+            if not response.chunked and response.length is None:raise ValueError('lark_unframed_response')
+            if h.get('content-length') and int(h['content-length'])>1000000:raise ValueError('lark_response_limit')
+            initial=response.length
+            data=response.read(1000001); remaining(deadline)
+            if len(data)>1000000 or initial is not None and len(data)!=initial:raise ValueError('lark_response_limit_or_truncation')
+            value=json.loads(data)
+            if not isinstance(value,dict):raise ValueError('lark_invalid_response')
+            return value
+        finally:timer.cancel(); conn.close(); holder[0].close()
+
+
+class LarkDocuments:
+    def __init__(self,*,chat,credential_file,state_dir,transport=None,cancelled=lambda:False):
+        if not isinstance(chat,str) or not chat:raise ValueError('current_chat_required')
+        values={}
+        for line in read_secure(credential_file).decode().splitlines():
+            if not line.strip() or line.lstrip().startswith('#'):continue
+            key,sep,value=line.partition('=')
+            if not sep or key in values or key not in ('P34_LARK_APP_ID','P34_LARK_APP_SECRET'):raise ValueError('dedicated_lark_env_invalid')
+            values[key]=value.strip()
+        if set(values)!={'P34_LARK_APP_ID','P34_LARK_APP_SECRET'} or not all(values.values()):raise ValueError('dedicated_lark_credentials_required')
+        self.credentials=values; self.chat=chat; self.root=directory(state_dir)
+        self.transport=transport or LarkHTTP(); self.cancelled=cancelled
+    def _path(self,did):
+        if not isinstance(did,str) or not 0<len(did)<=256:raise ValueError('delivery_identity_required')
+        return self.root/(hashlib.sha256(did.encode()).hexdigest()+'.json')
+    def _check(self):
+        if self.cancelled():raise ValueError('turn_cancelled')
+    def _request(self,method,path,**kwargs):
+        auth=self.transport.request('POST','/auth/v3/tenant_access_token/internal',json_body={
+            'app_id':self.credentials['P34_LARK_APP_ID'],'app_secret':self.credentials['P34_LARK_APP_SECRET']})
+        token=auth.get('tenant_access_token')
+        if auth.get('code')!=0 or not isinstance(token,str) or not token:raise ValueError('lark_auth_unavailable')
+        # Cancellation can race with token retrieval. GET readback remains allowed.
+        if method!='GET':self._check()
+        r=self.transport.request(method,path,token=token,**kwargs)
+        if r.get('code')!=0 or not isinstance(r.get('data'),dict):raise ValueError('lark_operation_unconfirmed')
+        return r['data']
+    def upload_document(self,content,media_type,delivery_id):
+        self._check()
+        if not isinstance(content,bytes) or not 0<len(content)<=5*1024*1024 or media_type not in ('application/pdf','application/epub+zip'):raise ValueError('document_limit_or_type')
+        path=self._path(delivery_id); sha=hashlib.sha256(content).hexdigest()
+        with locked(self.root):
+            if path.exists():
+                old=load_json(path)
+                if old['sha']!=sha or old['chat']!=self.chat:raise ValueError('upload_payload_conflict')
+                return old['file_key']
+            data=self._request('POST','/im/v1/files',file=(content,media_type,'ebook.pdf' if media_type=='application/pdf' else 'ebook.epub'))
+            key=data.get('file_key')
+            if not isinstance(key,str) or not key:raise ValueError('file_upload_unconfirmed')
+            write_json(path,{'chat':self.chat,'sha':sha,'file_key':key,'status':'uploaded','message_id':None})
+            return key
+    def send_document(self,file_id,chat,delivery_id):
+        if chat!=self.chat:raise ValueError('current_chat_only')
+        self._check(); path=self._path(delivery_id)
+        with locked(self.root):
+            state=load_json(path)
+            if state['chat']!=chat or state['file_key']!=file_id:raise ValueError('delivery_payload_conflict')
+            if state['status'] in ('sent','unknown'):return {'status':state['status'],'message_id':state['message_id']}
+            state['status']='unknown'; write_json(path,state)
+            self._check()
+            data=self._request('POST','/im/v1/messages?receive_id_type=chat_id',json_body={
+                'receive_id':chat,'msg_type':'file','content':json.dumps({'file_key':file_id}),
+                'uuid':hashlib.sha256(delivery_id.encode()).hexdigest()[:32]})
+            mid=data.get('message_id')
+            if not isinstance(mid,str) or not mid:raise ValueError('send_unconfirmed')
+            state['message_id']=mid; write_json(path,state)
+        return self.readback(delivery_id,chat)
+    def readback(self,delivery_id,chat):
+        if chat!=self.chat:raise ValueError('current_chat_only')
+        path=self._path(delivery_id)
+        with locked(self.root):
+            state=load_json(path)
+            if state['chat']!=chat:raise ValueError('readback_chat_mismatch')
+            mid=state['message_id']
+            if not mid:return {'status':'unknown','message_id':None}
+            data=self._request('GET','/im/v1/messages/'+quote(mid,safe=''))
+            items=data.get('items',[])
+            match=False
+            for item in items:
+                try:
+                    match=(item['message_id']==mid and item['chat_id']==chat and item['msg_type']=='file'
+                           and json.loads(item['body']['content'])['file_key']==state['file_key'])
+                except (ValueError,KeyError,TypeError):match=False
+                if match:break
+            if not match:return {'status':'unknown','message_id':mid}
+            state['status']='sent'; write_json(path,state)
+            return {'status':'sent','message_id':mid,'evidence':{'readback':'message_chat_file_matched','delivery_id':delivery_id,
+                    'chat_id':chat,'message_id':mid,'evidence_ref':'lark:message:'+mid}}

@@ -10,12 +10,13 @@ import json
 from datetime import datetime
 
 CONTRACT_VERSION = "1.0"
-SCHEMA_VERSION = 15  # SQLite canonical schema; schema_v1..v15.sql deltas in order, recorded in schema_meta
+SCHEMA_VERSION = 16  # SQLite canonical schema; schema_v1..v16.sql deltas in order, recorded in schema_meta
 
 # ---- production config keys (values live outside Git) ----------------------
 CONFIG_KEYS = {
+    "DEFAULT_P34_KEY_FILE": "Private default host service-key file; not model input.",
     "ASSISTHUB_CORE_HOST_SOCKET": "Optional owner-only socket for trusted learning ingestion and skill releases.",
-    **{prefix + suffix: description for prefix in ("FRUGAL", "SECRETARY", "SCHOOL")
+    **{prefix + suffix: description for prefix in ("FRUGAL", "SECRETARY", "SCHOOL", "DEFAULT")
        for suffix, description in (("_OWNER_ID", "Core-bound identity; never model arguments."),
                                    ("_CHAT_ID", "Core-bound resource delivery chat; never model arguments."))},
     "ASSISTHUB_DB_PATH": "Local-disk path of the single SQLite file (never a network share).",

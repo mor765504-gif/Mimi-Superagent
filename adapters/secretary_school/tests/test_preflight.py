@@ -84,6 +84,7 @@ class PreflightTests(unittest.TestCase):
         self.config['platforms']['feishu']['extra']['default_group_policy'] = 'disabled'
         self.config['mcp_servers']['secretary-school'].update({
             'command': str(self.interpreter),
+            'args': ['-m','adapters.secretary_school.mcp_server'],
             'env': {'PYTHONPATH': str(self.release) + ':' + str(self.release / 'core'),
                     'ASSISTHUB_CORE_SOCKET': self.env['ASSISTHUB_CORE_SOCKET'],
                     'PYTHONDONTWRITEBYTECODE': '1'},
@@ -99,6 +100,18 @@ class PreflightTests(unittest.TestCase):
 
     def checks(self, **kwargs):
         return dict(self.checker.inspect_profile(self.profile, protected_roots=[self.protected], **kwargs))
+
+    def test_separate_systemd_lark_file_without_school_file_acl(self):
+        del self.env['FEISHU_APP_ID'];del self.env['FEISHU_APP_SECRET'];self.save()
+        path=self.base/'systemd-lark.env'
+        path.write_text('FEISHU_APP_ID=synthetic-app\nFEISHU_APP_SECRET=synthetic-secret\n');path.chmod(0o600)
+        checks=self.checks(lark_env_file=path)
+        self.assertTrue(checks['env.lark_service_file'])
+        self.assertTrue(checks['env.FEISHU_APP_ID']);self.assertTrue(checks['env.FEISHU_APP_SECRET'])
+        path.write_text('FEISHU_APP_ID=x\nFEISHU_APP_SECRET=y\nSCHOOL_OWNER_ID=forged\n')
+        self.assertFalse(self.checks(lark_env_file=path)['env.lark_service_file'])
+        path.chmod(0o644)
+        self.assertFalse(self.checks(lark_env_file=path)['env.lark_service_file'])
 
     def cli(self, *args):
         return subprocess.run([sys.executable, '-B', str(SCRIPT), str(self.profile),

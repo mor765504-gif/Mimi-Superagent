@@ -41,9 +41,9 @@ def environment_scopes():
     """No implicit cross-profile identity fallback."""
     scopes = {}
     for scope, prefix in (('frugal', 'FRUGAL'), ('secretary', 'SECRETARY'),
-                          ('secretary-school', 'SCHOOL')):
+                          ('secretary-school', 'SCHOOL'), ('default','DEFAULT')):
         owner, chat = os.environ.get(prefix+'_OWNER_ID'), os.environ.get(prefix+'_CHAT_ID')
-        if owner:
+        if owner and (scope!='default' or chat):
             scopes[scope] = {'owner': owner, 'profile': scope, 'chat': chat}
     return scopes
 
@@ -58,7 +58,7 @@ def _invoke(service, operation, args):
 
 
 class CoreServiceHost:
-    def __init__(self, store, scopes=None, release_factory=None, clock=None):
+    def __init__(self, store, scopes=None, release_factory=None, clock=None, p34_key=None):
         self.store = store
         self.clock = clock or (lambda: datetime.now(timezone.utc))
         self.scopes = environment_scopes() if scopes is None else scopes
@@ -73,6 +73,13 @@ class CoreServiceHost:
             if profile == 'frugal' and chat:
                 from .travel.promotion_service import PromotionCandidateService
                 self.promotions[key] = PromotionCandidateService(store, owner, chat)
+        self.p34=None
+        if p34_key is None and os.environ.get('DEFAULT_P34_KEY_FILE'):
+            from .p34 import load_service_key
+            p34_key=load_service_key(os.environ['DEFAULT_P34_KEY_FILE'])
+        if p34_key is not None:
+            from .p34 import P34Service
+            self.p34=P34Service(self,p34_key)
         self.release = release_factory(store) if release_factory else None
         if self.release is not None and self.release.store is not store:
             raise ValueError('release_must_use_core_store')
@@ -90,7 +97,7 @@ class CoreServiceHost:
         """Host-only: authenticated gateway event, never model-provided identity."""
         return self._scoped(self.learning, scope).trusted_enrollment(**args)
 
-    def call(self, domain, request, *, privileged=False):
+    def call(self, domain, request, *, privileged=False, p34_authenticated=False):
         if domain in HOST_ONLY_OPS and not privileged:
             raise ServiceRejected("host_channel_required")
         if not isinstance(request, dict) or set(request) - {'scope', 'operation', 'args'}:
@@ -98,6 +105,8 @@ class CoreServiceHost:
         operation, args = request.get('operation'), request.get('args', {})
         if not isinstance(operation, str) or not isinstance(args, dict):
             raise ContractError('operation_and_args_required')
+        if request.get('scope')=='default' and not p34_authenticated:
+            raise ServiceRejected('trusted_ingress_required')
         try:
             if domain == 'learning_host':
                 service = self._scoped(self.learning, request.get('scope'))

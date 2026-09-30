@@ -49,6 +49,10 @@ def tool_response(name, status='ok'):
         data = {'sources': {key: {'color': 'green'} for key in ('attendance', 'moodle', 'whatsapp')}}
     if name == 'get_system_overview':
         data.update(parent_color='green', engineering={}, tools={key: True for key in TOOLS})
+    if name == 'get_schedule':
+        data = {'from': '2026-09-30T00:00:00+00:00', 'to': '2026-10-01T15:59:59+00:00',
+                'commitments': [], 'day_plans': {}, 'unfinished_yesterday': [],
+                'changed_locked_days': [], 'unplaced': [], 'last_plan_run': None}
     if name == 'get_subscriptions':
         data = {'assets': [], 'upcoming_renewals': []}
     return dict(tool=name, contract_version='1.0', status=status,
@@ -73,6 +77,7 @@ class SmokeTest(SmokeBase, unittest.TestCase):
     def test_all_writes_network_and_unknown_calls_rejected_before_socket_creation(self):
         client = self.smoke.ReadOnlyClient('/unused')
         denied = [('ingest', {}), ('record_usage', {}), ('report_health', {}),
+                  ('reconcile_mail', {}), ('move_day_plan', {}),
                   ('subscriptions', {'operation': 'lease'}),
                   ('research', {'operation': 'read_research_result', 'args': {}}),
                   ('resources', {'operation': 'read_ebook_request', 'args': {}}),
@@ -83,7 +88,8 @@ class SmokeTest(SmokeBase, unittest.TestCase):
                   ('learning', {'operation': 'claim_unit', 'args': {}}), ('get_made_up', {})]
         denied += [('tool', {'name': name, 'args': {}}) for name in
                    ('record_subscription', 'manage_subscription_reminder', 'record_task',
-                    'approve_action', 'execute_approved_action', 'get_attendance', 'get_brief',
+                    'approve_action', 'execute_approved_action', 'reconcile_mail', 'move_day_plan',
+                    'get_attendance', 'get_brief',
                     'get_email_thread', 'get_moodle_assignments', 'get_made_up')]
         denied += [('tool', {'name': 'get_tasks', 'args': {}, 'operation': 'write'}),
                    ('tool', {'name': 'get_tasks', 'args': {'unexpected': 'value'}}),
@@ -271,6 +277,204 @@ class FakeSocketTest(SmokeBase, unittest.TestCase):
             with self.fake_core(broken) as (path, _), self.subTest(changed=changed):
                 with self.assertRaises(self.smoke.SmokeError):
                     self.smoke.ReadOnlyClient(path).call('ping')
+
+    def test_unconfigured_school_is_skip_but_other_rejections_fail(self):
+        for message, skip in (('service_scope_unconfigured', True), ('private unknown reason', False)):
+            def response(request):
+                if request['op'] == 'learning':
+                    return dict(v='1', id=request['id'], ok=False, result=None,
+                                error={'code': 'SERVICE_UNAVAILABLE', 'message': message})
+                return self.healthy(request)
+            with self.fake_core(response) as (path, _):
+                checks = list(self.smoke.socket_checks(self.smoke.ReadOnlyClient(path)))
+            self.assertEqual(checks[-1].skipped, skip)
+            self.assertFalse(checks[-1].passed)
+
+    def test_v15_v16_ping_and_schedule_over_real_socket(self):
+        with sqlite3.connect(self.db) as conn:
+            conn.executescript((ROOT / 'core/assisthub_core/schema_v15.sql').read_text())
+        for version in (15, 16):
+            with sqlite3.connect(self.db) as conn:
+                conn.execute("UPDATE schema_meta SET value=?", (str(version),))
+            before = self.db.read_bytes()
+            def response(request):
+                result = self.healthy(request)
+                if request['op'] == 'ping':
+                    result['result']['schema_version'] = version
+                return result
+            output = io.StringIO()
+            with self.fake_core(response) as (path, requests), contextlib.redirect_stdout(output):
+                code = self.smoke.main(['--socket', path, '--db', str(self.db)])
+            self.assertEqual(code, 0, output.getvalue())
+            self.assertIn(f'PASS socket/ping: schema_version={version}', output.getvalue())
+            self.assertIn(f'PASS sqlite/schema_meta: schema_version={version}', output.getvalue())
+            self.assertIn('PASS sqlite/v15/day_plans', output.getvalue())
+            self.assertEqual(len(requests), 12)
+            self.assertEqual(sum(line.startswith('PASS ') for line in output.getvalue().splitlines()), 49)
+            self.assertEqual(before, self.db.read_bytes())
+
+    def test_skip_cli_and_fixed_rejection_classifications(self):
+        cases = [({'code': 'SERVICE_UNAVAILABLE', 'message': 'service_scope_unconfigured'},
+                  None, True, 'school_scope_unconfigured'),
+                 ({'code': 'SERVICE_REJECTED', 'message': 'service_scope_unconfigured'},
+                  None, False, 'core_service_rejected'),
+                 ({'code': 'SERVICE_UNAVAILABLE', 'message': 'private fixture content'},
+                  None, False, 'core_service_unavailable'),
+                 ({'code': 'INTERNAL', 'message': 'private fixture content'},
+                  None, False, 'core_internal_error'),
+                 ({'code': 'private fixture content', 'message': 'service_scope_unconfigured'},
+                  None, False, 'core_rejected_request'),
+                 ({'code': 'SERVICE_UNAVAILABLE', 'message': 'service_scope_unconfigured'},
+                  {}, False, 'invalid_socket_envelope')]
+        for error, result, skip, reason in cases:
+            def response(request):
+                if request['op'] == 'learning':
+                    return dict(v='1', id=request['id'], ok=False, result=result, error=error)
+                return self.healthy(request)
+            output = io.StringIO()
+            with self.subTest(error=error, result=result), self.fake_core(response) as (path, _), \
+                    contextlib.redirect_stdout(output):
+                code = self.smoke.main(['--socket', path, '--db', str(self.db)])
+            self.assertEqual(code, 0 if skip else 1, output.getvalue())
+            self.assertIn(('SKIP' if skip else 'FAIL') +
+                          ' socket/learning/query_records: ' + reason, output.getvalue())
+            self.assertNotIn('private fixture content', output.getvalue())
+
+
+class UpgradeTest(SmokeBase, unittest.TestCase):
+    def test_v15_and_v16_read_checks_and_missing_day_plans(self):
+        with sqlite3.connect(self.db) as conn:
+            conn.executescript((ROOT / 'core/assisthub_core/schema_v15.sql').read_text())
+            conn.execute("UPDATE schema_meta SET value='15'")
+        checks = self.smoke.database_checks(self.db)
+        self.assertTrue(all(c.passed for c in checks), checks)
+        self.assertIn('sqlite/v15/day_plans', [c.name for c in checks])
+        with sqlite3.connect(self.db) as conn:
+            conn.execute("UPDATE schema_meta SET value='16'")
+        self.assertTrue(all(c.passed for c in self.smoke.database_checks(self.db)))
+        result = tool_response('get_schedule')
+        self.assertTrue(self.smoke.check_tool('get_schedule', result, 15).passed)
+        del result['data']['day_plans']
+        self.assertFalse(self.smoke.check_tool('get_schedule', result, 15).passed)
+        with sqlite3.connect(self.db) as conn:
+            conn.execute('DROP TABLE day_plans')
+        checks = {c.name: c for c in self.smoke.database_checks(self.db)}
+        self.assertFalse(checks['sqlite/v15/day_plans'].passed)
+
+    def test_desired_disabled_is_only_allowed_health_gap(self):
+        for name in ('get_source_health', 'get_system_overview'):
+            result = tool_response(name, 'unknown')
+            result['data']['sources']['whatsapp'] = {
+                'color': 'grey', 'reason_code': 'desired_disabled',
+                'components': [{'color': 'grey', 'reason_code': 'desired_disabled'}]}
+            result['coverage_gaps'] = ['whatsapp: grey (desired_disabled)']
+            if name == 'get_system_overview':
+                result['data']['parent_color'] = 'yellow'
+            self.assertTrue(self.smoke.check_tool(name, result).passed, result)
+            result['coverage_gaps'].append('unrelated gap')
+            self.assertFalse(self.smoke.check_tool(name, result).passed)
+            result['coverage_gaps'].pop()
+            result['data']['sources']['whatsapp']['components'].append(
+                {'color': 'yellow', 'reason_code': 'stale'})
+            self.assertFalse(self.smoke.check_tool(name, result).passed)
+
+    def test_source_aggregate_cannot_hide_unexplained_components(self):
+        for name in ('get_source_health', 'get_system_overview'):
+            for color, reason in (('red', 'failed'), ('yellow', 'stale'),
+                                  ('grey', 'no_probe_component')):
+                result = tool_response(name)
+                result['data']['sources']['attendance']['components'] = [
+                    {'color': color, 'reason_code': reason}]
+                with self.subTest(name=name, color=color):
+                    self.assertFalse(self.smoke.check_tool(name, result).passed)
+            result = tool_response(name, 'unknown')
+            result['data']['sources']['whatsapp'] = {
+                'color': 'grey', 'reason_code': 'desired_disabled',
+                'components': [{'color': 'green', 'reason_code': 'healthy'}]}
+            result['coverage_gaps'] = ['whatsapp: grey (desired_disabled)']
+            if name == 'get_system_overview':
+                result['data']['parent_color'] = 'yellow'
+            self.assertFalse(self.smoke.check_tool(name, result).passed)
+
+    def test_malformed_health_gaps_fail_without_internal_error(self):
+        result = tool_response('get_source_health', 'unknown')
+        result['coverage_gaps'] = ['private fixture content', {'private': 'fixture content'}]
+        check = self.smoke.check_tool('get_source_health', result)
+        self.assertFalse(check.passed)
+        self.assertNotIn('private', check.reason)
+
+    def test_v15_schedule_requires_related_read_fields(self):
+        fields = ('from', 'to', 'commitments', 'day_plans', 'unfinished_yesterday',
+                  'changed_locked_days', 'unplaced', 'last_plan_run')
+        for field in fields:
+            result = tool_response('get_schedule')
+            del result['data'][field]
+            with self.subTest(field=field):
+                self.assertFalse(self.smoke.check_tool('get_schedule', result, 15).passed)
+        result = tool_response('get_schedule')
+        result['data']['day_plans'] = {'2026-09-30': None}
+        self.assertFalse(self.smoke.check_tool('get_schedule', result, 16).passed)
+
+    def test_disabled_health_requires_complete_evidence_and_correct_parent(self):
+        for components in (None, [], [{'color': 'grey'}],
+                           [{'color': 'red', 'reason_code': 'desired_disabled'}]):
+            result = tool_response('get_system_overview', 'unknown')
+            result['data']['sources']['whatsapp'] = {
+                'color': 'grey', 'reason_code': 'desired_disabled', 'components': components}
+            result['data']['parent_color'] = 'yellow'
+            result['coverage_gaps'] = ['whatsapp: grey (desired_disabled)']
+            with self.subTest(components=components):
+                self.assertFalse(self.smoke.check_tool('get_system_overview', result).passed)
+        result = tool_response('get_system_overview', 'unknown')
+        result['data']['sources']['attendance'] = {
+            'color': 'grey', 'reason_code': 'desired_disabled',
+            'components': [{'color': 'grey', 'reason_code': 'desired_disabled'}, {'color': 'green'}]}
+        result['coverage_gaps'] = ['attendance: grey (desired_disabled)']
+        result['data']['parent_color'] = 'grey'
+        self.assertTrue(self.smoke.check_tool('get_system_overview', result).passed)
+        for parent in ('green', 'yellow', 'red', None):
+            result['data']['parent_color'] = parent
+            self.assertFalse(self.smoke.check_tool('get_system_overview', result).passed)
+        result = tool_response('get_system_overview')
+        result['data']['engineering']['optional'] = {'color': 'grey', 'reason_code': 'desired_disabled'}
+        self.assertTrue(self.smoke.check_tool('get_system_overview', result).passed)
+        result['data']['engineering']['optional']['reason_code'] = 'unknown'
+        self.assertFalse(self.smoke.check_tool('get_system_overview', result).passed)
+        for missing in ('attendance', 'moodle', 'whatsapp'):
+            result = tool_response('get_source_health')
+            del result['data']['sources'][missing]
+            self.assertFalse(self.smoke.check_tool('get_source_health', result).passed)
+
+    def test_real_health_builders_and_schedule_read_envelopes(self):
+        from datetime import datetime, timezone
+        with patch.object(sys, 'path', [str(ROOT / 'core'), str(ROOT)] + sys.path):
+            from assisthub_core.tools.source_health import build_source_health
+            from assisthub_core.tools.system_overview import get_system_overview
+            from assisthub_core.tools import EXPOSED_TOOLS
+            from assisthub_core.tools import registry
+        now = datetime(2026, 9, 30, tzinfo=timezone.utc)
+        rows = [dict(component_id=key, source=key, health='healthy', reason_code='ok',
+                     observed_at=now.isoformat()) for key in ('attendance', 'moodle')]
+        rows.append(dict(component_id='whatsapp-collector', source='whatsapp',
+                         health='not_applicable', reason_code='desired_disabled',
+                         observed_at=now.isoformat()))
+        for result in (build_source_health(lambda: rows, now),
+                       get_system_overview(lambda: rows, set(EXPOSED_TOOLS) | set(TOOLS), now=now)):
+            self.assertTrue(self.smoke.check_tool(result['tool'], result).passed, result)
+        rows[-1]['reason_code'] = 'private unknown reason'
+        self.assertFalse(self.smoke.check_tool('get_source_health',
+                         build_source_health(lambda: rows, now)).passed)
+        with sqlite3.connect(self.db) as conn:
+            conn.executescript((ROOT / 'core/assisthub_core/schema_v15.sql').read_text())
+            conn.execute("UPDATE schema_meta SET value='15'")
+        before = self.db.read_bytes()
+        def reader():
+            conn = self.smoke.open_readonly(self.db)
+            conn.row_factory = sqlite3.Row
+            return conn
+        result = registry.call_tool('get_schedule', {}, registry.ToolContext(reader, {}))
+        self.assertTrue(self.smoke.check_tool('get_schedule', result, 15).passed, result)
+        self.assertEqual(before, self.db.read_bytes())
 
 
 class MemoryPeer:

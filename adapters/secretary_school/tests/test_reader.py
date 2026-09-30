@@ -1,9 +1,11 @@
 import io
+import hashlib
 import tempfile
 import unittest
 import zipfile
 from pathlib import Path
-from adapters.secretary_school.reader import read_book, ReaderError
+from unittest.mock import patch
+from adapters.secretary_school.reader import read_book, ReaderError, PDF_CONVERTER
 
 
 def epub_bytes(text='会议准备', second=True):
@@ -17,11 +19,11 @@ def epub_bytes(text='会议准备', second=True):
     return out.getvalue()
 
 
-def pdf_bytes():
+def pdf_bytes(texts=None):
     from pypdf import PdfWriter
     from pypdf.generic import DictionaryObject, NameObject, DecodedStreamObject
     writer=PdfWriter()
-    for text in ('Meeting agenda.', 'Record decisions.'):
+    for text in (texts if texts is not None else ('Meeting agenda.', 'Record decisions.')):
         page=writer.add_blank_page(width=200,height=200)
         font=DictionaryObject({NameObject('/Type'):NameObject('/Font'),NameObject('/Subtype'):NameObject('/Type1'),NameObject('/BaseFont'):NameObject('/Helvetica')})
         page[NameObject('/Resources')]=DictionaryObject({NameObject('/Font'):DictionaryObject({NameObject('/F1'):writer._add_object(font)})})
@@ -37,11 +39,47 @@ class ReaderTests(unittest.TestCase):
             return read_book(path, **kwargs)
 
     def test_pdf_actual_text_physical_indexes(self):
-        doc=self.read(pdf_bytes(),'pdf')
+        raw=pdf_bytes();doc=self.read(raw,'pdf')
         self.assertEqual([u['locator']['page_index'] for u in doc.units],[0,1])
         self.assertIn('Meeting agenda.',doc.units[0]['text'])
         self.assertNotIn('printed_page',doc.units[0]['locator'])
         self.assertEqual(doc.units,self.read(pdf_bytes(),'pdf').units)
+        self.assertEqual(doc.revision,hashlib.sha256(raw).hexdigest())
+        self.assertEqual(doc.cache_variant,PDF_CONVERTER)
+        self.assertTrue(doc.units[0]['text'].startswith('## PDF page 1 (page_index=0), part 0\n\n'))
+        for unit in doc.units:
+            self.assertEqual(unit['locator']['content_format'],'markdown')
+            self.assertEqual(unit['locator']['converter'],PDF_CONVERTER)
+            self.assertEqual(unit['locator']['text_hash'],hashlib.sha256(unit['text'].encode()).hexdigest())
+
+    def test_pdf_chunks_reconstruct_exact_library_markdown_and_hashes(self):
+        from pypdf import PdfReader, PdfWriter
+        from markitdown import StreamInfo
+        from markitdown.converters import PdfConverter
+        raw=pdf_bytes(('Meeting agenda. '*8,'Record decisions. '*8));doc=self.read(raw,'pdf',max_chars=64)
+        self.assertTrue(len(doc.units)>2)
+        self.assertTrue(all(len(u['text'])<=64 for u in doc.units))
+        for index,page in enumerate(PdfReader(io.BytesIO(raw)).pages):
+            writer=PdfWriter();writer.add_page(page);stream=io.BytesIO();writer.write(stream);stream.seek(0)
+            md=PdfConverter().convert(stream,StreamInfo(extension='.pdf',mimetype='application/pdf')).markdown
+            units=[u for u in doc.units if u['locator']['page_index']==index]
+            self.assertEqual([u['locator']['part'] for u in units],list(range(len(units))))
+            self.assertEqual(''.join(u['text'].split('\n\n',1)[1] for u in units),md)
+            self.assertTrue(all(u['locator']['page_markdown_hash']==hashlib.sha256(md.encode()).hexdigest() for u in units))
+            self.assertTrue(all(u['locator']['source_text_hash']==hashlib.sha256(page.extract_text().encode()).hexdigest() for u in units))
+
+    def test_pdf_encrypted_converter_failure_empty_and_version_fail_closed(self):
+        from pypdf import PdfReader, PdfWriter
+        writer=PdfWriter();writer.append(PdfReader(io.BytesIO(pdf_bytes())));writer.encrypt('synthetic')
+        out=io.BytesIO();writer.write(out)
+        with self.assertRaisesRegex(ReaderError,'encrypted_pdf_unsupported'):self.read(out.getvalue(),'pdf')
+        with patch('markitdown.converters.PdfConverter.convert',side_effect=RuntimeError('fixture')):
+            with self.assertRaisesRegex(ReaderError,'book_parse_unavailable'):self.read(pdf_bytes(),'pdf')
+        from types import SimpleNamespace
+        with patch('markitdown.converters.PdfConverter.convert',return_value=SimpleNamespace(markdown=' \n')):
+            with self.assertRaisesRegex(ReaderError,'unit_has_no_extractable_text'):self.read(pdf_bytes(),'pdf')
+        with patch('adapters.secretary_school.reader.version',return_value='other'):
+            with self.assertRaisesRegex(ReaderError,'pdf_converter_version_mismatch'):self.read(pdf_bytes(),'pdf')
 
     def test_epub_spine_heading_anchor_and_bounded_chunks(self):
         data=epub_bytes('会议准备。'*80)

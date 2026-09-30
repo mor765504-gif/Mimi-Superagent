@@ -72,4 +72,4 @@ class ResearchMCPServer:
 if __name__ == '__main__':
     from adapters.resources.mcp_bootstrap import main
     from adapters.public_research.mcp_server import ResearchMCPServer as Handler
-    raise SystemExit(main(Handler, scopes=('secretary', 'frugal')))
+    raise SystemExit(main(Handler, scopes=('default', 'secretary', 'frugal')))

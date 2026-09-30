@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Offline-only v14 checks over the service-group socket and read-only SQLite.
+"""Offline-only schema >=14 checks over the service-group socket and read-only SQLite.
 
 No Core imports: importing/starting Store or server could migrate a database.
 Every IPC send passes the explicit policy below, including nested tool names.
@@ -17,7 +17,7 @@ import time
 import uuid
 
 
-EXPECTED_SCHEMA = 14
+MIN_SCHEMA = 14
 CONTRACT_VERSION = '1.0'
 MAX_LINE_BYTES = 8 * 1024 * 1024
 # Audited at e949810. A read/get prefix is NOT an authorization rule.
@@ -41,6 +41,7 @@ NEW_TABLES = {
          'secretary_skill_receipts', 'secretary_skill_withdrawals', 'secretary_skill_reviews',
          'secretary_skill_proposals'),
     14: ('p7_requests', 'p7_candidates'),
+    15: ('day_plans',),
 }
 TOOL_FIELDS = frozenset(('tool', 'contract_version', 'status', 'as_of', 'freshness_s',
                          'coverage_gaps', 'pending_count', 'data', 'evidence', 'error'))
@@ -51,6 +52,7 @@ class Check:
     name: str
     passed: bool
     reason: str
+    skipped: bool = False
 
 
 class SmokeError(Exception):
@@ -126,65 +128,132 @@ class ReadOnlyClient:
         if response['v'] != '1' or response['id'] != request_id or type(response['ok']) is not bool:
             raise SmokeError('invalid_socket_envelope')
         if not response['ok']:
-            # Ignore even error.code: peer-provided text may contain private values.
-            raise SmokeError('core_rejected_request')
+            error = response['error']
+            if (response['result'] is not None or not isinstance(error, dict)
+                    or set(error) != {'code', 'message'}
+                    or not isinstance(error['code'], str) or not isinstance(error['message'], str)):
+                raise SmokeError('invalid_socket_envelope')
+            # Match fixed protocol values only; never forward peer error text.
+            if (op == 'learning' and error == {'code': 'SERVICE_UNAVAILABLE',
+                                               'message': 'service_scope_unconfigured'}):
+                raise SmokeError('school_scope_unconfigured')
+            classifications = {
+                'SERVICE_UNAVAILABLE': 'core_service_unavailable',
+                'SERVICE_REJECTED': 'core_service_rejected',
+                'BAD_REQUEST': 'core_bad_request',
+                'UNKNOWN_OP': 'core_unknown_operation',
+                'INTERNAL': 'core_internal_error',
+            }
+            raise SmokeError(classifications.get(error['code'], 'core_rejected_request'))
         if response['error'] is not None:
             raise SmokeError('invalid_socket_envelope')
         return response['result']
 
 
-def check_tool(name, result):
+def _healthy_or_disabled(row):
+    return (isinstance(row, dict) and
+            (row.get('color') == 'green' or
+             (row.get('color') == 'grey' and row.get('reason_code') == 'desired_disabled')))
+
+
+def _source_healthy_or_disabled(row):
+    if not _healthy_or_disabled(row):
+        return False
+    components = row.get('components')
+    # A disabled aggregate requires explicit component evidence. Validate any
+    # returned components even when the aggregate claims green.
+    if components is None:
+        return row['color'] == 'green' and 'components' not in row
+    if (not isinstance(components, list) or not components
+            or not all(_healthy_or_disabled(component) for component in components)):
+        return False
+    aggregate = 'grey' if any(c['color'] == 'grey' for c in components) else 'green'
+    return row['color'] == aggregate
+
+
+def check_tool(name, result, schema_version=None):
     label = 'socket/tool/' + name
     if (not isinstance(result, dict) or set(result) != TOOL_FIELDS
             or result.get('tool') != name or result.get('contract_version') != CONTRACT_VERSION
             or not isinstance(result.get('coverage_gaps'), list)
+            or any(not isinstance(gap, str) for gap in result['coverage_gaps'])
             or not isinstance(result.get('evidence'), list)):
         return Check(label, False, 'invalid_tool_envelope')
     status = result.get('status')
-    if status not in ('ok', 'empty'):
+    health = name in ('get_source_health', 'get_system_overview')
+    if status not in ('ok', 'empty') and not (health and status == 'unknown'):
         return Check(label, False, 'status_not_ok_or_empty')
-    if result['error'] is not None or result['coverage_gaps']:
+    if result['error'] is not None or (result['coverage_gaps'] and not health):
         return Check(label, False, 'tool_error_or_coverage_gaps')
     data = result.get('data')
     if not isinstance(data, dict):
         return Check(label, False, 'invalid_tool_data')
     if name == 'get_subscriptions':
-        # Registry moves coverage_gaps to the envelope; it is not in actual data.
-        # Still reject nonempty/malformed nested gaps if an unexpected peer includes them.
+        # Registry moves coverage_gaps to the envelope, outside actual data.
         if 'coverage_gaps' in data and data['coverage_gaps'] != []:
             return Check(label, False, 'subscription_coverage_gaps')
         if not isinstance(data.get('assets'), list) or not isinstance(data.get('upcoming_renewals'), list):
             return Check(label, False, 'invalid_subscription_data')
-    if name in ('get_source_health', 'get_system_overview'):
+    disabled = False
+    if health:
         sources = data.get('sources')
-        if (status != 'ok' or not isinstance(sources, dict)
-                or not {'attendance', 'moodle', 'whatsapp'} <= sources.keys()
-                or any(not isinstance(row, dict) or row.get('color') != 'green' for row in sources.values())):
-            return Check(label, False, 'sources_not_all_green')
+        if (not isinstance(sources, dict)
+                or not {'attendance', 'moodle', 'whatsapp'} <= sources.keys()):
+            return Check(label, False, 'invalid_health_sources')
+        if not all(_source_healthy_or_disabled(row) for row in sources.values()):
+            return Check(label, False, 'sources_not_healthy_or_desired_disabled')
+        expected_gaps = [f"{source}: grey (desired_disabled)"
+                         for source, row in sources.items() if row['color'] == 'grey']
+        if (sorted(result['coverage_gaps']) != sorted(expected_gaps)
+                or status != ('unknown' if expected_gaps else 'ok')):
+            return Check(label, False, 'unexplained_health_gaps')
+        disabled = bool(expected_gaps)
     if name == 'get_system_overview':
         engineering, tools = data.get('engineering'), data.get('tools')
-        if (data.get('parent_color') != 'green' or not isinstance(engineering, dict)
-                or any(not isinstance(row, dict) or row.get('color') != 'green' for row in engineering.values())):
-            return Check(label, False, 'parent_or_engineering_not_green')
+        if (not isinstance(engineering, dict)
+                or not all(_healthy_or_disabled(row) for row in engineering.values())):
+            return Check(label, False, 'engineering_not_healthy_or_desired_disabled')
+        # Match the real overview tiers: CORE sources retain their severity;
+        # IMPORTANT/OPTIONAL sources can only raise the parent to yellow.
+        parent = ('grey' if any(sources[key]['color'] == 'grey'
+                               for key in ('attendance', 'moodle'))
+                  else ('yellow' if disabled else 'green'))
+        if data.get('parent_color') != parent:
+            return Check(label, False, 'unexplained_parent_color')
         if not isinstance(tools, dict) or any(tools.get(tool) is not True for tool in READ_ONLY_TOOLS):
             return Check(label, False, 'read_tool_registry_incomplete')
-    return Check(label, True, 'healthy' if name in ('get_source_health', 'get_system_overview')
-                 else ('empty_read_ok' if status == 'empty' else 'read_ok'))
+        disabled = disabled or any(row['color'] == 'grey' for row in engineering.values())
+    if name == 'get_schedule' and schema_version is not None and schema_version >= 15:
+        if (not isinstance(data.get('day_plans'), dict)
+                or any(not isinstance(rows, list) or any(not isinstance(row, dict) for row in rows)
+                       for rows in data['day_plans'].values())
+                or any(not isinstance(data.get(key), list) for key in
+                       ('commitments', 'unfinished_yesterday', 'changed_locked_days', 'unplaced'))
+                or any(not isinstance(data.get(key), str) or not data[key] for key in ('from', 'to'))
+                or 'last_plan_run' not in data
+                or (data['last_plan_run'] is not None and not isinstance(data['last_plan_run'], dict))):
+            return Check(label, False, 'invalid_v15_schedule_data')
+    if disabled:
+        return Check(label, True, 'healthy_except_desired_disabled')
+    return Check(label, True, 'healthy' if health else ('empty_read_ok' if status == 'empty' else 'read_ok'))
 
 
 def socket_checks(client):
+    schema_version = None
     try:
         result = client.call('ping')
         good = (isinstance(result, dict) and type(result.get('schema_version')) is int
-                and result['schema_version'] == EXPECTED_SCHEMA
+                and result['schema_version'] >= MIN_SCHEMA
                 and result.get('contract_version') == CONTRACT_VERSION
                 and isinstance(result.get('sqlite_version'), str) and bool(result['sqlite_version']))
-        yield Check('socket/ping', good, 'schema_version=14' if good else 'schema_or_contract_mismatch')
+        if good:
+            schema_version = result['schema_version']
+        yield Check('socket/ping', good, f'schema_version={schema_version}' if good else 'schema_or_contract_mismatch')
     except SmokeError as exc:
         yield Check('socket/ping', False, str(exc))
     for name in READ_ONLY_TOOLS:
         try:
-            yield check_tool(name, client.call('tool', {'name': name, 'args': {}}))
+            yield check_tool(name, client.call('tool', {'name': name, 'args': {}}), schema_version)
         except SmokeError as exc:
             yield Check('socket/tool/' + name, False, str(exc))
     try:
@@ -194,7 +263,8 @@ def socket_checks(client):
                 and len(result['records']) <= 1 and result.get('retrieval') == 'lexical')
         yield Check('socket/learning/query_records', good, 'read_query_ok' if good else 'invalid_learning_result')
     except SmokeError as exc:
-        yield Check('socket/learning/query_records', False, str(exc))
+        skip = str(exc) == 'school_scope_unconfigured'
+        yield Check('socket/learning/query_records', False, str(exc), skipped=skip)
 
 
 def _sql_authorizer(action, first, second, database, source):
@@ -221,12 +291,14 @@ def open_readonly(path):
 
 def database_checks(path):
     names = ['sqlite/open_readonly', 'sqlite/schema_meta', 'sqlite/integrity_check']
-    names += [f'sqlite/v{version}/{table}' for version, tables in NEW_TABLES.items() for table in tables]
+    names += [f'sqlite/v{version}/{table}' for version, tables in NEW_TABLES.items()
+              if version <= MIN_SCHEMA for table in tables]
     try:
         conn = open_readonly(path)
     except (sqlite3.Error, OSError, ValueError):
         return [Check(name, False, 'read_only_db_unavailable') for name in names]
     checks = []
+    schema_version = None
     with contextlib.closing(conn):
         try:
             conn.execute('BEGIN')  # One WAL-aware read snapshot for the SQL checks.
@@ -234,8 +306,16 @@ def database_checks(path):
             checks.append(Check(names[0], good, 'mode=ro; query_only; authorizer'))
             try:
                 rows = conn.execute("SELECT value FROM schema_meta WHERE key='schema_version'").fetchall()
-                good = rows == [('14',)]
-                checks.append(Check(names[1], good, 'schema_version=14' if good else 'schema_version_not_14'))
+                if (len(rows) == 1 and isinstance(rows[0][0], str)
+                        and rows[0][0].isascii() and rows[0][0].isdigit()):
+                    try:
+                        schema_version = int(rows[0][0])
+                    except ValueError:
+                        pass
+                good = schema_version is not None and schema_version >= MIN_SCHEMA
+                reason = ('schema_version_invalid' if schema_version is None
+                          else f'schema_version={schema_version}' + ('' if good else '; below_minimum'))
+                checks.append(Check(names[1], good, reason))
             except sqlite3.Error:
                 checks.append(Check(names[1], False, 'schema_meta_query_failed'))
             try:
@@ -243,7 +323,12 @@ def database_checks(path):
                 checks.append(Check(names[2], good, 'ok' if good else 'integrity_not_ok'))
             except sqlite3.Error:
                 checks.append(Check(names[2], False, 'integrity_check_failed'))
-            for version, tables in NEW_TABLES.items():
+            tables_by_version = {version: tables for version, tables in NEW_TABLES.items()
+                                 if version <= MIN_SCHEMA or
+                                 (schema_version is not None and version <= schema_version)}
+            names += [f'sqlite/v{version}/{table}' for version, tables in tables_by_version.items()
+                      if version > MIN_SCHEMA for table in tables]
+            for version, tables in tables_by_version.items():
                 for table in tables:
                     name = f'sqlite/v{version}/{table}'
                     try:
@@ -277,8 +362,9 @@ def main(argv=None):
     failed = 0
     for checks in (socket_checks(ReadOnlyClient(args.socket, args.timeout)), database_checks(args.db)):
         for check in checks:
-            print(f'{"PASS" if check.passed else "FAIL"} {check.name}: {check.reason}', flush=True)
-            failed += not check.passed
+            label = 'SKIP' if check.skipped else ('PASS' if check.passed else 'FAIL')
+            print(f'{label} {check.name}: {check.reason}', flush=True)
+            failed += not check.passed and not check.skipped
     print('NOTE v10/v11/v13/v14: SQL-only coverage; no pure-reader list on ordinary socket')
     print('NOTE learning query: SQL retrieval only; no enrollment, model, publication or delivery tested')
     return 1 if failed else 0

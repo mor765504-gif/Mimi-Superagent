@@ -7,6 +7,7 @@ from datetime import datetime, timezone, timedelta
 
 from assisthub_core.store import Store
 from assisthub_core.learning.service import LearningService, LearningError
+from assisthub_core.learning.contracts import digest
 
 
 class LearningTests(unittest.TestCase):
@@ -21,7 +22,42 @@ class LearningTests(unittest.TestCase):
         self.core = LearningService(self.store, 'owner', clock=lambda: self.now)
         self.units = [dict(unit_ref='p0', locator={'format':'pdf','page_index':0}, text='Meeting agenda. 会议议程需要提前准备。'),
                       dict(unit_ref='p1', locator={'format':'pdf','page_index':1}, text='Keep decisions and exceptions. 保留决定和例外。')]
+        for unit in self.units:
+            unit['locator'].update(content_format='markdown',converter='fixture-converter',text_hash=digest(unit['text']))
         self.core.register_artifact('book', 'rev1', '会议手册', 'Alice', self.units, aliases=['Meeting Handbook'])
+
+    def test_legacy_plain_pdf_requires_reenrollment_before_claim(self):
+        import copy
+        units=copy.deepcopy(self.units)
+        for unit in units:
+            for key in ('content_format','converter','text_hash'):unit['locator'].pop(key)
+        self.core.register_artifact('legacy','rev1','Old PDF','',units)
+        key=self.core.trusted_enrollment(sender='owner',profile='secretary-school',event_id='old',
+            text='/school enroll old',artifact_ref='legacy')
+        eid=self.core.call('enroll',{'request_key':key})['enrollment_id']
+        with self.assertRaisesRegex(LearningError,'pdf_markdown_reenrollment_required'):self.claim(eid)
+        self.assertEqual(self.core.call('read_enrollment',{'enrollment_id':eid})['read_units'],[])
+        self.assertEqual(self.store.conn.execute('SELECT sum(attempts) FROM jobs').fetchone()[0],0)
+        self.assertEqual(self.store.conn.execute('SELECT count(*) FROM school_units WHERE artifact_ref=?',('legacy',)).fetchone()[0],2)
+
+    def test_pdf_markdown_hash_mismatch_refused_before_claim(self):
+        eid=self.enroll()
+        unit=self.store.conn.execute('SELECT locator_json FROM school_units WHERE unit_ref=?',('p0',)).fetchone()
+        locator=json.loads(unit[0]);locator['text_hash']='changed'
+        self.store.conn.execute('UPDATE school_units SET locator_json=? WHERE unit_ref=?',(json.dumps(locator),'p0'))
+        with self.assertRaisesRegex(LearningError,'pdf_markdown_reenrollment_required'):self.claim(eid)
+        self.assertEqual(self.store.conn.execute('SELECT sum(attempts) FROM jobs').fetchone()[0],0)
+
+    def test_same_revision_changed_markdown_manifest_cannot_overwrite_progress(self):
+        import copy
+        eid=self.enroll();self.commit(self.claim(eid))
+        changed=copy.deepcopy(self.units);changed[0]['text']='Different conversion'
+        changed[0]['locator']['text_hash']=digest(changed[0]['text'])
+        with self.assertRaisesRegex(LearningError,'revision_manifest_changed'):
+            self.core.register_artifact('book','rev1','会议手册','Alice',changed)
+        self.assertEqual(self.core.call('read_enrollment',{'enrollment_id':eid})['read_units'],['p0'])
+        row=self.store.conn.execute('SELECT blob_hash FROM school_units WHERE unit_ref=?',('p0',)).fetchone()
+        self.assertEqual(row[0],digest(self.units[0]['text']))
 
     def enroll(self, event='event1', selection=None):
         key = self.core.trusted_enrollment(sender='owner', profile='secretary-school', event_id=event,
