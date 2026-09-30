@@ -14,7 +14,7 @@ sec layout
 echo "current: $OLD"; ls "$OLD" | tr '\n' ' '; echo
 echo "new:     $REL"; ls "$REL" | tr '\n' ' '; echo
 /usr/bin/python3 --version
-/usr/bin/python3 -c 'import pypdf; print("pypdf", pypdf.__version__)' 2>&1 | tail -1
+/usr/bin/python3 -c 'import pypdf; print("pypdf", pypdf.__version__)' 2>&1 | tail -1 || true
 du -sh "$ASSISTHUB_BLOB_DIR" 2>/dev/null || true
 
 sec snapshot with current release code
@@ -48,6 +48,9 @@ sys.exit(1 if changed else 0)
 PY
 
 sec new code tests on server python
-cd "$REL/core" && PYTHONPATH="$REL/core:$REL" PYTHONDONTWRITEBYTECODE=1 /usr/bin/python3 -m unittest discover -s tests -t . 2>&1 | tail -3
-cd "$REL" && PYTHONPATH="$REL/core:$REL" PYTHONDONTWRITEBYTECODE=1 /usr/bin/python3 -m unittest discover -s adapters/tests -t . 2>&1 | tail -3
+set +e
+cd "$REL/core" && PYTHONPATH="$REL/core:$REL" PYTHONDONTWRITEBYTECODE=1 /usr/bin/python3 -m unittest discover -s tests -t . > "$WORK/core-tests.log" 2>&1
+tail -3 "$WORK/core-tests.log"; grep -hE '^(ModuleNotFoundError|ImportError)' "$WORK/core-tests.log" | sort | uniq -c
+cd "$REL" && PYTHONPATH="$REL/core:$REL" PYTHONDONTWRITEBYTECODE=1 /usr/bin/python3 -m unittest discover -s adapters/tests -t . > "$WORK/adapter-tests.log" 2>&1
+tail -3 "$WORK/adapter-tests.log"; grep -hE '^(ModuleNotFoundError|ImportError)' "$WORK/adapter-tests.log" | sort | uniq -c
 echo DRYRUN_DONE
