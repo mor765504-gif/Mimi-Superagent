@@ -342,6 +342,61 @@ class FakeSocketTest(SmokeBase, unittest.TestCase):
 
 
 class UpgradeTest(SmokeBase, unittest.TestCase):
+    def maintenance_overview(self, disk_used_pct=84):
+        from datetime import datetime, timezone
+        with patch.object(sys, 'path', [str(ROOT / 'core'), str(ROOT)] + sys.path):
+            from assisthub_core.tools.system_overview import get_system_overview
+            from assisthub_core.tools import EXPOSED_TOOLS
+            from ops.assisthub_ops.checks import check_ra, check_host
+        now = datetime(2026, 9, 30, tzinfo=timezone.utc)
+        rows = [dict(component_id=key, source=key, health='healthy', reason_code='ok',
+                     observed_at=now.isoformat()) for key in ('attendance', 'moodle')]
+        rows.append(dict(component_id='whatsapp-collector', source='whatsapp',
+                         health='not_applicable', reason_code='desired_disabled', observed_at=now.isoformat()))
+        for observation in (check_ra('maintenance', {'total': 0, 'enabled': 0}, now),
+                            check_host(disk_used_pct, 50)):
+            rows.append(dict(component_id=observation.component_id, health=observation.health,
+                             reason_code=observation.reason_code, observed_at=now.isoformat()))
+        return get_system_overview(lambda: rows, set(EXPOSED_TOOLS) | set(TOOLS), now=now)
+
+    def test_declared_ra_maintenance_passes_without_changing_actual_unknown_overview(self):
+        result = self.maintenance_overview()
+        before = json.dumps(result, sort_keys=True)
+        check = self.smoke.check_tool('get_system_overview', result)
+        self.assertTrue(check.passed, check)
+        self.assertIn('desired_maintenance', check.reason)
+        self.assertIn('overview_status=unknown', check.reason)
+        self.assertEqual(result['status'], 'unknown')
+        self.assertEqual(result['coverage_gaps'], ['whatsapp: grey (desired_disabled)'])
+        self.assertEqual(result['data']['parent_color'], 'yellow')
+        self.assertEqual(result['data']['engineering']['ra-monitor']['color'], 'grey')
+        self.assertEqual(json.dumps(result, sort_keys=True), before)
+
+    def test_ra_maintenance_allowance_does_not_hide_faults_or_accept_other_components(self):
+        for component, color, reason in (('ra-monitor', 'grey', 'unknown'),
+                                         ('ra-monitor', 'grey', 'no_probe_component'),
+                                         ('ra-monitor', 'yellow', 'desired_maintenance'),
+                                         ('ra-monitor', 'red', 'desired_maintenance'),
+                                         ('core', 'grey', 'desired_maintenance')):
+            result = self.maintenance_overview()
+            result['data']['engineering'][component] = {'color': color, 'reason_code': reason}
+            with self.subTest(component=component, color=color, reason=reason):
+                self.assertFalse(self.smoke.check_tool('get_system_overview', result).passed)
+        for change in ('unexpected_gap', 'missing_tool', 'false_ok', 'wrong_parent'):
+            result = self.maintenance_overview()
+            if change == 'unexpected_gap': result['coverage_gaps'].append('unexplained gap')
+            elif change == 'missing_tool': result['data']['tools']['get_tasks'] = False
+            elif change == 'false_ok': result['status'] = 'ok'
+            else: result['data']['parent_color'] = 'green'
+            with self.subTest(change=change):
+                self.assertFalse(self.smoke.check_tool('get_system_overview', result).passed)
+
+    def test_ra_maintenance_does_not_relax_host_disk_health(self):
+        for percent, passed in ((84, True), (85, False), (95, False)):
+            result = self.maintenance_overview(percent)
+            with self.subTest(disk_used_pct=percent):
+                self.assertEqual(self.smoke.check_tool('get_system_overview', result).passed, passed)
+
     def test_v15_and_v16_read_checks_and_missing_day_plans(self):
         with sqlite3.connect(self.db) as conn:
             conn.executescript((ROOT / 'core/assisthub_core/schema_v15.sql').read_text())
