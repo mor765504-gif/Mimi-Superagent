@@ -16,6 +16,9 @@ from .policy import check_schema, parse_json, validate
 
 
 BOOK_NOTE_INSTRUCTION = (
+    'First choose one supporting_excerpt from input.excerpt_choices, copying it verbatim. '
+    'Base author_claim only on that selected excerpt; '
+    'the full source provides context, not additional evidence for author_claim. '
     'You are producing a useful secretary-study note from the supplied source text. '
     'Read and analyze the substantive content, not its file layout. '
     'For a competency standard, explain one concrete competency required by the standard; '
@@ -28,10 +31,7 @@ BOOK_NOTE_INSTRUCTION = (
     'Fill other fields only when supported, using null and an explicit unknown reason when information is absent. '
     'Do not leave every analytical field empty merely to satisfy the schema. '
     'Copy source_ref and locator unchanged, keep the excerpt exact, '
-    'and never invent evidence or perform external actions. '
-    'First choose the supporting excerpt from the enum supplied in the requested schema, copying it verbatim. '
-    'Base author_claim only on that selected excerpt; '
-    'the full source provides context, not additional evidence for author_claim.'
+    'and never invent evidence or perform external actions.'
 )
 
 

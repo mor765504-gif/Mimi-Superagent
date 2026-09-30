@@ -70,9 +70,11 @@ class SchoolService:
             binding={k:claim[k] for k in ('enrollment_id','unit_ref','attempt_id','operation_id')}
             unit=self.core.call('read_unit',binding)
             source=dict(text=unit['text'],source_ref=claim['source_ref'],locator=claim['locator'])
-            request=ExecutionRequest(claim['attempt_id'],enrollment_id,'book_note','cheap_semantic',source,
+            schema=book_note_schema(unit['text'])
+            input_payload=dict(source,excerpt_choices=schema['properties']['supporting_excerpt'].get('enum', []))
+            request=ExecutionRequest(claim['attempt_id'],enrollment_id,'book_note','cheap_semantic',input_payload,
                 [dict(source_ref=claim['source_ref'],revision=claim['revision'],locator=claim['locator'])],
-                book_note_schema(unit['text']),dict(max_model_calls=3,max_web_calls=0,max_local_calls=6,max_output_tokens=8192,timeout_seconds=60))
+                schema,dict(max_model_calls=3,max_web_calls=0,max_local_calls=6,max_output_tokens=8192,timeout_seconds=60))
             # The injected runner owns provider usage/attempt recording even if revoked
             # while in flight. Core refuses a late learning commit after revocation.
             try:
