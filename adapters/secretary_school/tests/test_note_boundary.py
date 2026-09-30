@@ -1,0 +1,56 @@
+"""Offline diagnostics and exact-source checks; no provider calls."""
+import copy
+import unittest
+
+from assisthub_core.learning.contracts import LearningError
+from adapters.secretary_school import notes
+
+
+class NoteBoundaryTests(unittest.TestCase):
+    def setUp(self):
+        self.source = dict(text='Alpha\n  beta — exact text.', source_ref='fixture:book',
+                           locator={'format': 'pdf', 'page_index': 0, 'part': 0, 'text_hash': 'fixture'})
+        self.note = dict.fromkeys(notes.BOOK_NOTE_SCHEMA['properties'])
+        self.note.update(source_ref=self.source['source_ref'], locator=notes.strict_locator(self.source['locator']),
+                         supporting_excerpt='Alpha\n  beta', disagreements=[], unknowns=[])
+
+    def failure(self, note):
+        with self.assertRaises(LearningError) as error:
+            notes.check_note(note, self.source)
+        return notes.note_failure_codes(error.exception, note, self.source)
+
+    def test_exact_substring_stays_required_without_whitespace_or_unicode_repair(self):
+        self.assertEqual(notes.check_note(self.note, self.source)['supporting_excerpt'], 'Alpha\n  beta')
+        for quote in ('Alpha beta', 'Alpha\n beta', 'Ａlpha\n  beta', 'exact text...', '', None):
+            with self.subTest(quote=quote):
+                bad = dict(self.note, supporting_excerpt=quote)
+                self.assertEqual(self.failure(bad),
+                                 ['note_evidence_invalid', 'note_validation:excerpt_not_in_unit',
+                                  'note_field:supporting_excerpt'])
+        self.assertEqual(self.note['locator'], notes.strict_locator(self.source['locator']))
+
+    def test_source_and_locator_failures_are_distinguished_without_rebinding(self):
+        for field in ('source_ref', 'locator'):
+            with self.subTest(field=field):
+                bad = copy.deepcopy(self.note)
+                if field == 'source_ref':
+                    bad[field] = 'PRIVATE-FOREIGN-SOURCE'
+                else:
+                    bad[field]['text_hash'] = 'PRIVATE-WRONG-HASH'
+                codes = self.failure(bad)
+                self.assertEqual(codes, ['note_evidence_invalid', 'note_validation:source_locator_mismatch',
+                                         'note_field:' + field])
+                self.assertNotIn('PRIVATE', str(codes))
+
+    def test_unknown_exception_text_is_not_exposed(self):
+        codes = notes.note_failure_codes(LearningError('private path or provider response'), self.note, self.source)
+        self.assertEqual(codes, ['note_evidence_invalid'])
+
+    def test_provider_schema_explains_exact_quote_and_host_metadata_copy(self):
+        from adapters.intelligence.policy import check_schema
+        check_schema(notes.BOOK_NOTE_SCHEMA)
+        props = notes.BOOK_NOTE_SCHEMA['properties']
+        self.assertIn('exact contiguous substring', props['supporting_excerpt']['description'])
+        self.assertIn('Do not translate', props['supporting_excerpt']['description'])
+        self.assertIn('unchanged', props['source_ref']['description'])
+        self.assertIn('unchanged', props['locator']['description'])

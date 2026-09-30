@@ -10,7 +10,7 @@ from typing import Any, Protocol
 
 from assisthub_core.core_protocol import CoreError
 from assisthub_core.learning.contracts import LearningError, require
-from .notes import BOOK_NOTE_SCHEMA, check_note
+from .notes import BOOK_NOTE_SCHEMA, check_note, note_failure_codes
 
 
 class CorePort(Protocol):
@@ -82,13 +82,16 @@ class SchoolService:
             require(isinstance(result,ExecutionResult) and result.execution_id==request.execution_id, 'execution_binding_mismatch')
             require(result.status in ('ok','partial','unknown','failed'), 'invalid_execution_status')
             note=None; result_status=result.status; errors=list(result.errors)
+            attempt_unknowns=list(result.unknowns)
             unknowns.extend(result.unknowns)
             if result_status=='ok':
                 try: note=check_note(result.payload,source)
-                except LearningError:
-                    result_status='unknown';errors.append('note_evidence_invalid');unknowns.append('note_evidence_invalid')
+                except LearningError as exc:
+                    result_status='unknown'
+                    codes=note_failure_codes(exc,result.payload,source)
+                    errors.extend(codes);unknowns.extend(codes);attempt_unknowns.extend(codes)
             commit=self.core.call('commit_unit',dict(binding,note=note,status=result_status,
-                evidence=result.sources,usage_refs=result.usage_refs,errors=errors,unknowns=result.unknowns))
+                evidence=result.sources,usage_refs=result.usage_refs,errors=errors,unknowns=attempt_unknowns))
             if not commit['committed']:
                 status=result_status;break
             count+=1

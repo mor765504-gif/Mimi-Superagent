@@ -1,13 +1,35 @@
 """Public metadata; IA direct files require explicit rights or reviewed item IDs."""
+import re
 from urllib.parse import quote
 from adapters.ebook_acquire.sources.base import Page
 from adapters.ebook_acquire.sources.internet_archive import InternetArchive
 from adapters.ebook_acquire.sources.open_library import OpenLibrary
+from adapters.resources.safe_paths import validate_filename
 
 LICENSES=frozenset({'https://creativecommons.org/publicdomain/mark/1.0/',
     'https://creativecommons.org/publicdomain/zero/1.0/'} | {
     'https://creativecommons.org/licenses/'+name+'/'+version+'/'
     for name in ('by','by-sa') for version in ('2.0','2.5','3.0','4.0')})
+
+
+def archive_mirror_url(metadata, item_id, filename):
+    """Normalize only the observed IA storage layout, never arbitrary metadata URLs.
+
+    Missing/unrecognized routing keeps the original archive.org URL; the existing
+    transport still rejects redirects. This helper grants no rights or access.
+    """
+    validate_filename(filename)
+    if (not isinstance(item_id,str) or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_.-]{0,99}',item_id)
+            or metadata.get('metadata',{}).get('identifier')!=item_id):
+        return None
+    directory=metadata.get('dir')
+    if not isinstance(directory,str) or not re.fullmatch(r'/[0-9]{1,3}/items/'+re.escape(item_id),directory):
+        return None
+    for key in ('d1','d2'):
+        host=metadata.get(key)
+        if isinstance(host,str) and re.fullmatch(r'ia[0-9]{6}\.us\.archive\.org',host):
+            return 'https://'+host+directory+'/'+quote(filename,safe='')
+    return None
 
 
 class LegalArchive:
@@ -43,6 +65,9 @@ class LegalArchive:
             for row in rows:
                 if row['access_kind']=='direct_download' and not legal:
                     row['access_kind']='metadata_only'; row['download_url']=None
+                elif row['access_kind']=='direct_download':
+                    mirror=archive_mirror_url(metadata,ident,row['filename'])
+                    if mirror:row['download_url']=mirror
                 if legal:row['rights_evidence']={'metadata_url':url,'license_url':licence if isinstance(licence,str) and licence in LICENSES else None,
                                                'host_item_allowlisted':ident in self.allowlist}
                 candidates.append(row)

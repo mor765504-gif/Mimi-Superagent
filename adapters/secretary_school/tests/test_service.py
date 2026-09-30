@@ -93,6 +93,24 @@ class ServiceTests(unittest.TestCase):
         self.assertNotIn('source-secret',str(result))
         self.assertNotIn('private-user',str(result))
 
+    def test_note_validation_codes_persist_without_record_or_rejected_payload(self):
+        import json
+        eid=self.call('enroll_learning_book',{})['data']['enrollment_id']
+        self.runner.mode='bad_quote'
+        result=self.call('study_book',{'enrollment_id':eid,'batch_limit':1})
+        codes=['note_evidence_invalid','note_validation:excerpt_not_in_unit','note_field:supporting_excerpt']
+        self.assertEqual(result['status'],'unknown')
+        self.assertEqual(result['data']['committed_units'],0)
+        self.assertEqual(len(self.runner.requests),1)
+        for code in codes:
+            self.assertIn(code,result['data']['unknowns'])
+        row=self.store.conn.execute('SELECT status,errors_json,unknowns_json FROM school_attempts').fetchone()
+        self.assertEqual(row['status'],'unknown')
+        self.assertEqual(json.loads(row['errors_json']),codes)
+        self.assertEqual(json.loads(row['unknowns_json']),['Not tested']+codes)
+        self.assertNotIn('NOT IN ANY INPUT',str(dict(row)))
+        self.assertEqual(self.store.conn.execute('SELECT count(*) FROM school_records').fetchone()[0],0)
+
     def test_p2_runner_fake_transport_roundtrip_and_usage(self):
         import json
         from adapters.intelligence import ExecutionContext
@@ -117,6 +135,10 @@ class ServiceTests(unittest.TestCase):
         self.assertEqual(result['status'], 'ok', result)
         self.assertEqual(result['data']['committed_units'], 1)
         self.assertEqual(len(calls), 1)
+        wire_schema=calls[0]['response_format']['json_schema']['schema']
+        self.assertEqual(wire_schema,BOOK_NOTE_SCHEMA)
+        self.assertIn('exact contiguous substring',wire_schema['properties']['supporting_excerpt']['description'])
+        self.assertIn('unchanged',wire_schema['properties']['locator']['description'])
         self.assertEqual(self.store.conn.execute('SELECT COUNT(*) FROM usage_ledger').fetchone()[0], 1)
 
     def test_model_cannot_supply_identity_path_grant_or_raise_batch(self):

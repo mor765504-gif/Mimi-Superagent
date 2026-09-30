@@ -35,6 +35,11 @@ def canonical(value):
 def digest(value):return hashlib.sha256(canonical(value)).hexdigest()
 
 
+def operation_key(event,tool,arguments_hash):
+    # Only GitHub inspection admits multiple parameter-bound reads per turn.
+    return digest([event,tool,arguments_hash] if tool=='inspect_github' else [event,tool])
+
+
 def mac(key,value):return hmac.new(key,b'AssistHub-P34-service-v1\0'+canonical(value),hashlib.sha256).hexdigest()
 
 
@@ -123,10 +128,20 @@ class P34Service:
                         raise ValueError('invalid_p34_arguments')
                     row=self._turn(conn,a['event_key'])
                     if row['cancelled']:raise ValueError('turn_cancelled')
-                    key=digest([a['event_key'],a['tool']])
+                    key=operation_key(a['event_key'],a['tool'],a['arguments_hash'])
+                    stored_tool=a['tool']
+                    if a['tool']=='inspect_github':
+                        # Preserve pre-upgrade grants/results and their original
+                        # single-payload contract; never mint a replacement key.
+                        legacy=digest([a['event_key'],a['tool']])
+                        if conn.execute('SELECT 1 FROM p34_operations WHERE operation_key=?',(legacy,)).fetchone():key=legacy
+                        else:
+                            # v16 already has UNIQUE(event_key,tool). Qualify only
+                            # this read's internal slot without a schema change.
+                            stored_tool='inspect_github:'+a['arguments_hash']
                     old=conn.execute('SELECT * FROM p34_operations WHERE operation_key=?',(key,)).fetchone()
                     if old is not None and old['arguments_hash']!=a['arguments_hash']:raise ValueError('message_operation_payload_conflict')
-                    if old is None:conn.execute('INSERT INTO p34_operations VALUES(?,?,?,?)',(key,a['event_key'],a['tool'],a['arguments_hash']))
+                    if old is None:conn.execute('INSERT INTO p34_operations VALUES(?,?,?,?)',(key,a['event_key'],stored_tool,a['arguments_hash']))
                     return {'request_key':key,'created':old is None}
                 raise ValueError('unknown_p34_operation')
         except (ValueError,TypeError,KeyError,OverflowError) as exc:
@@ -139,6 +154,11 @@ class P34Service:
             row=self.store.conn.execute('SELECT * FROM p34_operations WHERE operation_key=?',(a['request_key'],)).fetchone()
             if row is None:raise ValueError('trusted_ingress_required')
             turn=self._turn(self.store.conn,row['event_key']);tool=row['tool']
+            if tool.startswith('inspect_github:'):
+                if (not _hash(row['arguments_hash']) or tool!='inspect_github:'+row['arguments_hash']
+                    or row['operation_key']!=operation_key(row['event_key'],'inspect_github',row['arguments_hash'])):
+                    raise ValueError('p34_operation_binding_mismatch')
+                tool='inspect_github'
             if turn['cancelled'] and op not in RECOVERY:raise ValueError('turn_cancelled')
         if domain=='research':
             if tool=='get_research_result':

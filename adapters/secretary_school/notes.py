@@ -29,6 +29,47 @@ BOOK_NOTE_SCHEMA = {
                {'type':['string','null']}) for name in NOTE_FIELDS
     },
 }
+BOOK_NOTE_SCHEMA['properties']['source_ref']['description'] = (
+    'Copy input.source_ref unchanged. Do not replace, abbreviate, translate or invent this host reference.')
+BOOK_NOTE_SCHEMA['properties']['locator'] = dict(LOCATOR_SCHEMA, description=(
+    'Copy input.locator unchanged, including null fields. Do not guess or recalculate page indices or hashes.'))
+BOOK_NOTE_SCHEMA['properties']['supporting_excerpt']['description'] = (
+    'Required nonempty exact contiguous substring of input.text, at most 8000 characters. '
+    'Do not translate, paraphrase, normalize whitespace or punctuation, remove Markdown, '
+    'join separate passages, or add ellipses. Preserve line breaks and spaces using JSON escaping. '
+    'Keep interpretation and proposed applications in their separate fields.')
+
+
+def note_failure_codes(error, payload, source):
+    """Persist only fixed validation reasons/field names, never rejected text or exception details."""
+    codes = ['note_evidence_invalid']
+    reason = str(error)
+    if reason not in {'invalid_note_shape', 'source_locator_mismatch', 'invalid_note_field',
+                      'note_too_large', 'invalid_note_list', 'excerpt_not_in_unit'}:
+        return codes
+    codes.append('note_validation:' + reason)
+    fields = []
+    if isinstance(payload, dict):
+        if reason == 'source_locator_mismatch':
+            if payload.get('source_ref') != source['source_ref']:
+                fields.append('source_ref')
+            if payload.get('locator') not in (source['locator'], strict_locator(source['locator'])):
+                fields.append('locator')
+        elif reason == 'excerpt_not_in_unit':
+            fields.append('supporting_excerpt')
+        elif reason in ('invalid_note_field', 'note_too_large'):
+            for field in sorted(NOTE_FIELDS - {'locator', 'disagreements', 'unknowns'}):
+                value = payload.get(field)
+                if ((reason == 'invalid_note_field' and value is not None and not isinstance(value, str)) or
+                        (reason == 'note_too_large' and isinstance(value, str) and len(value) > 8000)):
+                    fields.append(field)
+        elif reason == 'invalid_note_list':
+            for field in ('disagreements', 'unknowns'):
+                value = payload.get(field)
+                if (not isinstance(value, list) or len(value) > 50 or
+                        any(not isinstance(item, str) or len(item) > 2000 for item in value)):
+                    fields.append(field)
+    return codes + ['note_field:' + field for field in fields]
 
 
 def check_note(payload, source):
