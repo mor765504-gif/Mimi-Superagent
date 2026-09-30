@@ -39,15 +39,27 @@ class LegalArchive:
     def search(self,query,cursor=None):
         page=int(cursor or 1)
         if not 1<=page<=20:raise ValueError('source_page_limit')
-        title=str(query.get('title') or query.get('isbn') or '').replace('\\','\\\\').replace('"','\\"')
-        data=self.transport.get('https://archive.org/advancedsearch.php',
-            {'q':'title:"'+title+'"','page':page,'rows':5,'output':'json','fl[]':'identifier'})['response']
-        docs=data['docs']
-        if len(docs)>5:raise ValueError('source_item_limit')
+        exact='archive_item' in query
+        if exact:
+            ident=query['archive_item']
+            if not isinstance(ident,str) or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_.-]{0,99}',ident):
+                raise ValueError('invalid_archive_item')
+            if page!=1:raise ValueError('archive_item_has_no_next_page')
+            # A requested locator, not a candidate: authoritative metadata below
+            # must match it before the shared file/access/rights normalization.
+            docs=[{'identifier':ident}]; total=1
+        else:
+            title=str(query.get('title') or query.get('isbn') or '').replace('\\','\\\\').replace('"','\\"')
+            data=self.transport.get('https://archive.org/advancedsearch.php',
+                {'q':'title:"'+title+'"','page':page,'rows':5,'output':'json','fl[]':'identifier'})['response']
+            docs=data['docs']; total=data.get('numFound')
+            if len(docs)>5:raise ValueError('source_item_limit')
         candidates=[]
         for item in docs:
             ident=item['identifier']; url='https://archive.org/metadata/'+quote(ident,safe='')
             metadata=self.transport.get(url,{})
+            if exact and metadata.get('metadata',{}).get('identifier')!=ident:
+                raise ValueError('archive_item_mismatch')
             licence=metadata.get('metadata',{}).get('licenseurl')
             legal=ident in self.allowlist or isinstance(licence,str) and licence in LICENSES
             # Reuse deterministic IA normalization on the *same* metadata snapshot.
@@ -60,7 +72,7 @@ class LegalArchive:
             if not rows:
                 from adapters.ebook_acquire.identity import identity_id
                 rows=[{'candidate_id':identity_id('ia',[ident]),'source_id':self.source_id,
-                       'title':item.get('title',query.get('title')),'authors':[],
+                       'title':metadata['metadata'].get('title') if exact else item.get('title',query.get('title')),'authors':[],
                        'source_refs':[url],'access_kind':'metadata_only','download_url':None}]
             for row in rows:
                 if row['access_kind']=='direct_download' and not legal:
@@ -71,7 +83,7 @@ class LegalArchive:
                 if legal:row['rights_evidence']={'metadata_url':url,'license_url':licence if isinstance(licence,str) and licence in LICENSES else None,
                                                'host_item_allowlisted':ident in self.allowlist}
                 candidates.append(row)
-        total=data.get('numFound'); more=page*5<total if type(total) is int else len(docs)==5
+        more=page*5<total if type(total) is int else len(docs)==5
         return Page(candidates,str(page+1) if more else None)
 
 

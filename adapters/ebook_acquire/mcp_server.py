@@ -36,8 +36,13 @@ def dispatch(service, name, arguments, *, trusted_request_key):
 
 STRING = {'type': 'string', 'minLength': 1}
 TOOL_SPECS = [
-    {'name': 'find_ebooks', 'description': 'Find edition candidates and source coverage.',
-     'inputSchema': {'type': 'object', 'properties': {'query': {'type': 'object'}},
+    {'name': 'find_ebooks', 'description': 'Find edition candidates and source coverage. Include title or isbn. Users may specify an Internet Archive item ID in query.archive_item to select that item; metadata identity, rights and access checks still apply.',
+     'inputSchema': {'type': 'object', 'properties': {'query': {
+         'type': 'object', 'additionalProperties': True,
+         'description': 'Existing title, author, isbn and other query fields remain supported. Include title or isbn even with archive_item.',
+         'properties': {'archive_item': {'type': 'string', 'minLength': 1, 'maxLength': 100,
+             'pattern': '^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$',
+             'description': 'Optional exact Internet Archive item identifier, not a URL or candidate ID. Does not authorize download.'}}}},
                      'required': ['query'], 'additionalProperties': False}},
     {'name': 'get_ebook_request', 'description': 'Read a saved ebook request.',
      'inputSchema': {'type': 'object', 'properties': {'request_id': STRING,
