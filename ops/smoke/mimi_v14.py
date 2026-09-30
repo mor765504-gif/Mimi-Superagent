@@ -156,6 +156,13 @@ def _healthy_or_disabled(row):
              (row.get('color') == 'grey' and row.get('reason_code') == 'desired_disabled')))
 
 
+def _ra_maintenance(component_id, row):
+    # ops.check_ra explicitly reports this retired monitor as not_applicable.
+    # Core maps that to grey; this does not authorize other maintenance gaps.
+    return (component_id == 'ra-monitor' and isinstance(row, dict)
+            and row.get('color') == 'grey' and row.get('reason_code') == 'desired_maintenance')
+
+
 def _source_healthy_or_disabled(row):
     if not _healthy_or_disabled(row):
         return False
@@ -195,6 +202,7 @@ def check_tool(name, result, schema_version=None):
         if not isinstance(data.get('assets'), list) or not isinstance(data.get('upcoming_renewals'), list):
             return Check(label, False, 'invalid_subscription_data')
     disabled = False
+    maintenance = False
     if health:
         sources = data.get('sources')
         if (not isinstance(sources, dict)
@@ -211,8 +219,9 @@ def check_tool(name, result, schema_version=None):
     if name == 'get_system_overview':
         engineering, tools = data.get('engineering'), data.get('tools')
         if (not isinstance(engineering, dict)
-                or not all(_healthy_or_disabled(row) for row in engineering.values())):
-            return Check(label, False, 'engineering_not_healthy_or_desired_disabled')
+                or not all(_healthy_or_disabled(row) or _ra_maintenance(component_id, row)
+                           for component_id, row in engineering.items())):
+            return Check(label, False, 'engineering_not_healthy_or_declared_inactive')
         # Match the real overview tiers: CORE sources retain their severity;
         # IMPORTANT/OPTIONAL sources can only raise the parent to yellow.
         parent = ('grey' if any(sources[key]['color'] == 'grey'
@@ -222,6 +231,7 @@ def check_tool(name, result, schema_version=None):
             return Check(label, False, 'unexplained_parent_color')
         if not isinstance(tools, dict) or any(tools.get(tool) is not True for tool in READ_ONLY_TOOLS):
             return Check(label, False, 'read_tool_registry_incomplete')
+        maintenance = any(_ra_maintenance(component_id, row) for component_id, row in engineering.items())
         disabled = disabled or any(row['color'] == 'grey' for row in engineering.values())
     if name == 'get_schedule' and schema_version is not None and schema_version >= 15:
         if (not isinstance(data.get('day_plans'), dict)
@@ -233,6 +243,8 @@ def check_tool(name, result, schema_version=None):
                 or 'last_plan_run' not in data
                 or (data['last_plan_run'] is not None and not isinstance(data['last_plan_run'], dict))):
             return Check(label, False, 'invalid_v15_schedule_data')
+    if maintenance:
+        return Check(label, True, 'healthy_except_desired_disabled_or_desired_maintenance; overview_status=' + status)
     if disabled:
         return Check(label, True, 'healthy_except_desired_disabled')
     return Check(label, True, 'healthy' if health else ('empty_read_ok' if status == 'empty' else 'read_ok'))
