@@ -54,3 +54,16 @@ class NoteBoundaryTests(unittest.TestCase):
         self.assertIn('Do not translate', props['supporting_excerpt']['description'])
         self.assertIn('unchanged', props['source_ref']['description'])
         self.assertIn('unchanged', props['locator']['description'])
+
+    def test_wire_schema_rejects_missing_excerpt_before_core_commit(self):
+        from adapters.intelligence.policy import validate
+        validate(self.note, notes.BOOK_NOTE_SCHEMA)
+        # The live provider returned null despite the prose instruction. The
+        # actual wire schema must enforce the existing Core requirement too.
+        with self.assertRaises(ValueError):
+            validate(dict(self.note, supporting_excerpt=None), notes.BOOK_NOTE_SCHEMA)
+        # Length, nonblank and exact-source matching remain at the canonical
+        # check; do not extend the shared schema subset for this repair.
+        for quote in ('', ' ', 'x' * 8001):
+            with self.subTest(quote_length=len(quote)), self.assertRaises(LearningError):
+                notes.check_note(dict(self.note, supporting_excerpt=quote), self.source)

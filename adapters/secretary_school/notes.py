@@ -38,6 +38,7 @@ BOOK_NOTE_SCHEMA['properties']['supporting_excerpt']['description'] = (
     'Do not translate, paraphrase, normalize whitespace or punctuation, remove Markdown, '
     'join separate passages, or add ellipses. Preserve line breaks and spaces using JSON escaping. '
     'Keep interpretation and proposed applications in their separate fields.')
+BOOK_NOTE_SCHEMA['properties']['supporting_excerpt']['type'] = 'string'
 
 
 def note_failure_codes(error, payload, source):
