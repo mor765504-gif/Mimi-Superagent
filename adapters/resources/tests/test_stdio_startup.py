@@ -36,17 +36,15 @@ class StdioStartupTests(unittest.TestCase):
             envfile.write_text('LUNA_PROVIDER=openrouter\nLUNA_MODEL=fixture/model\nOPENROUTER_API_KEY=synthetic-key\n')
             envfile.chmod(0o640)
             for server, factory, scope, operation, arguments, expected in (
-                ('public-research', 'research', 'secretary', 'research_public', {'question': 'q'},
+                ('public-research', 'research', 'default', 'research_public', {'question': 'q'},
                  {'research_public', 'inspect_github', 'get_research_result'}),
-                ('public-research', 'research', 'frugal', 'research_public', {'question': 'q'},
-                 {'research_public', 'inspect_github', 'get_research_result'}),
-                ('ebook-acquire', 'ebooks', 'frugal', 'find_ebooks', {'query': {'title': 'q'}},
+                ('ebook-acquire', 'ebooks', 'default', 'find_ebooks', {'query': {'title': 'q'}},
                  {'find_ebooks', 'get_ebook_request', 'acquire_ebook', 'deliver_ebook'}),
             ):
                 with self.subTest(server=server, scope=scope):
                     forged = {'id': 'not-authentication', 'method': 'tools/call', 'request_key': 'forged',
                         'params': {'name': operation, 'arguments': arguments}}
-                    filename = 'secretary-p3.fragment.yaml' if scope == 'secretary' else 'frugal-p34.fragment.yaml'
+                    filename = 'default-p34.fragment.yaml'
                     config = json.loads((ROOT / 'deploy/hermes/p34wire' / filename).read_text())
                     startup = config['mcp_servers'][server]
                     args = list(startup['args'])

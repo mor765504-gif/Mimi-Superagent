@@ -1,0 +1,6 @@
+name: default_ingress
+version: "1.0.0"
+description: "Bind default P34 MCP calls to authenticated Hermes events."
+provides_hooks:
+  - pre_llm_call
+  - pre_tool_call

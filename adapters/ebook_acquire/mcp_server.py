@@ -106,4 +106,4 @@ class EbookMCPServer:
 if __name__ == '__main__':
     from adapters.resources.mcp_bootstrap import main
     from adapters.ebook_acquire.mcp_server import EbookMCPServer as Handler
-    raise SystemExit(main(Handler, scopes=('frugal',), dependency_check=require_pdf_dependency))
+    raise SystemExit(main(Handler, scopes=('default', 'frugal'), dependency_check=require_pdf_dependency))
