@@ -179,7 +179,7 @@ def _protected(paths, school, groups, profile, publish_root):
     return other_root
 
 
-def inspect_profile(profile, *, env_file=None, protected_roots=()):
+def inspect_profile(profile, *, env_file=None, protected_roots=(), lark_env_file=None):
     """Return ordered (fixed check name, bool) pairs; never return input values."""
     result = []
 
@@ -216,6 +216,18 @@ def inspect_profile(profile, *, env_file=None, protected_roots=()):
         env, env_valid, env_read = {}, False, False
     check('env.file', lambda: env_read)
     check('env.syntax', lambda: env_valid)
+    if lark_env_file is not None:
+        def merge_lark():
+            path=Path(lark_env_file).absolute()
+            info=path.lstat()
+            if (not stat.S_ISREG(info.st_mode) or info.st_uid not in (0,os.geteuid()) or
+                    stat.S_IMODE(info.st_mode)!=0o600 or not _chain(path.parent)):
+                return False
+            values,valid=_env(_read_file(path))
+            if not valid or set(values)!={'FEISHU_APP_ID','FEISHU_APP_SECRET'}:return False
+            env.update(values)
+            return all(_present(v) for v in values.values())
+        check('env.lark_service_file',merge_lark)
     for key in REQUIRED_ENV:
         check('env.' + key, lambda key=key: _present(env.get(key)))
     try:
@@ -445,7 +457,8 @@ def runtime_checks(profile, env, config):
                     'User=assisthub-school' in gateway and 'NoNewPrivileges=true' in gateway and 'UMask=0077' in gateway and
                     'HERMES_HOME='+str(profile) in gateway and '--profile school gateway run' in gateway and
                     'SCHOOL_BROKER_SOCKET='+runtime['broker_socket'] in gateway and
-                    'InaccessiblePaths=' in gateway and '-/run/assisthub-core' in gateway and
+                    'EnvironmentFile=/etc/assisthub-core/school-lark.env' in gateway and
+                    'InaccessiblePaths=' in gateway and '-/etc/assisthub-core' in gateway and '-/run/assisthub-core' in gateway and
                     'SupplementaryGroups=assisthub-core' not in gateway and
                     'User=assisthub-core' in core and 'adapters.secretary_school.core_runtime --config '+str(runtime_path) in core and
                     'ExecStartPost=' in core and 'assisthub-school-acl.sh' in core and
@@ -466,6 +479,7 @@ def main(argv=None):
     parser = _Parser(description='Static checks of explicit school runtime assembly; no live acceptance.')
     parser.add_argument('profile', metavar='PROFILE_DIR')
     parser.add_argument('--env-file', metavar='PATH')
+    parser.add_argument('--lark-env-file',metavar='PATH',help='Operator-only static check of systemd Lark EnvironmentFile.')
     parser.add_argument('--protected-root', metavar='PATH', action='append', default=[])
     try:
         args = parser.parse_args(argv)
@@ -473,7 +487,7 @@ def main(argv=None):
         print('MISSING input.arguments')
         return 1
     try:
-        checks = inspect_profile(args.profile, env_file=args.env_file, protected_roots=args.protected_root)
+        checks = inspect_profile(args.profile, env_file=args.env_file, protected_roots=args.protected_root,lark_env_file=args.lark_env_file)
     except Exception:
         print('MISSING preflight.internal_check')
         return 1

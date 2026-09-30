@@ -3,7 +3,7 @@
 A capsule is a host capability, never an identity supplied by a model. Identity
 comes only from gateway session APIs at issuance, checked against operator mapping.
 Stable event/operation keys come from that authenticated event (not RPC ids/UUIDs).
-Core v14 has no P3/P4 turn API: this host gate does not claim it adds one to Core.
+Core authenticates the default service key and persists turn/operation bindings.
 """
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -33,6 +33,7 @@ class TrustedTurn:
     scope: str
     event_key: str
     request_key: str
+    tool: str = ""
 
 
 class IngressBridge:
@@ -42,7 +43,9 @@ class IngressBridge:
         if identity['profile']!='default' or identity['scope']!='default':raise ValueError('default_mapping_required')
         if not isinstance(key,bytes) or len(key)<32 or not 0<ttl<=900:raise ValueError('host_key_or_ttl_invalid')
         self.core,self.identity,self.key=core,dict(identity),key
-        self.scope_verifier=scope_verifier
+        from assisthub_core.p34 import SignedP34Client
+        self.turn_port=SignedP34Client(core,key)
+        self.scope_verifier=scope_verifier if scope_verifier is not None else self.turn_port.identity
         self.root=directory(state_dir); self.ttl,self.clock,self.max_events=ttl,clock,max_events
 
     def verify_mapping(self):
@@ -66,9 +69,12 @@ class IngressBridge:
         return r['receipt_id']
 
     def register_turn(self,who,text):
+        self.verify_mapping()
         event=self.event(who); path=self.root/(event+'.json')
         # Store only authenticated identity and input hash, not conversation bodies.
         payload=dict(self.identity,message_id=who['message_id'],input_hash=digest(text if isinstance(text,str) else ''))
+        registered=self.turn_port.call('register_turn',{'identity':self.identity,'message_id':who['message_id'],'input_hash':payload['input_hash']})
+        if registered.get('event_key')!=event:raise ValueError('core_turn_registration_rejected')
         with locked(self.root):
             if path.exists():
                 old=load_json(path)
@@ -92,6 +98,8 @@ class IngressBridge:
             self._receipt(state['envelope'])
             operation=digest([event,tool]); payload_hash=digest(args)
             if tool in state['operations'] and state['operations'][tool]!=payload_hash:raise ValueError('message_operation_payload_conflict')
+            authorized=self.turn_port.call('authorize',{'event_key':event,'tool':tool,'arguments_hash':payload_hash})
+            if authorized.get('request_key')!=operation:raise ValueError('core_operation_registration_rejected')
             state['operations'][tool]=payload_hash; write_json(path,state)
             # Register exact operation evidence; Core ingest is not an authorization API.
             op_payload=dict(self.identity,event=event,tool=tool,arguments_hash=payload_hash)
@@ -115,16 +123,22 @@ class IngressBridge:
             with locked(self.root):
                 state=load_json(self.root/(event+'.json'))
                 if state['cancelled'] or state['envelope']!=claims['envelope'] or state['operations'].get(tool)!=claims['arguments_hash']:raise ValueError()
+            authorized=self.turn_port.call('authorize',{'event_key':event,'tool':tool,'arguments_hash':claims['arguments_hash']})
+            if authorized.get('request_key')!=claims['operation']:raise ValueError()
             self._receipt(claims['envelope']); self._receipt(claims['operation_envelope'])
-            return TrustedTurn(**self.identity,event_key=event,request_key=claims['operation'])
-        except (KeyError,TypeError,OSError,ValueError,OverflowError):
+            return TrustedTurn(**self.identity,event_key=event,request_key=claims['operation'],tool=tool)
+        except Exception:
             raise ValueError('trusted_ingress_rejected') from None
 
     def cancelled(self,event):
-        try:return bool(load_json(self.root/(event+'.json'))['cancelled'])
-        except (OSError,ValueError,KeyError):return True
+        try:
+            remote=self.turn_port.call('read_turn',{'event_key':event})
+            return bool(remote['cancelled']) or bool(load_json(self.root/(event+'.json'))['cancelled'])
+        except Exception:return True
 
     def cancel(self,who):
+        self.verify_mapping()
         event=self.event(who)
+        self.turn_port.call('cancel_turn',{'event_key':event})
         with locked(self.root):
             path=self.root/(event+'.json'); state=load_json(path); state['cancelled']=True; write_json(path,state)

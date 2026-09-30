@@ -1,9 +1,7 @@
 """Audited default P34 factories. No import-time config/credential/network reads.
 
-Core v14 cannot expose its configured service identity over the worker socket.
-Therefore configured factories serve discovery, but fail closed on all tools
-unless a trusted LIVE Core scope verifier is provided by an integration host.
-Static config, successful ingest and --scope are never a substitute for it.
+Factories use Core's service-key authenticated live identity and durable turns.
+Missing identity/key/Core mapping always fails closed, including saved reads.
 """
 import asyncio
 import copy
@@ -39,14 +37,14 @@ def config():
     return value
 
 
-def configured_bridge(*,socket_path=None,scope_verifier=None):
+def configured_bridge(*,socket_path=None,scope_verifier=None,timeout=10.0):
     cfg=config()
     # Core socket is an installation path, not current-turn authority. The plugin
     # reads the same configured socket from its trusted host config/environment.
     if socket_path is None:
         import os
         socket_path=os.environ['ASSISTHUB_CORE_SOCKET']
-    return IngressBridge(CoreClient(socket_path),identity=cfg['identity'],key=read_secure(cfg['key_file']),
+    return IngressBridge(CoreClient(socket_path,timeout=timeout),identity=cfg['identity'],key=read_secure(cfg['key_file']),
                          state_dir=Path(cfg['state_dir'])/'ingress',scope_verifier=scope_verifier)
 
 
@@ -65,9 +63,21 @@ class DurableCancel(Event):
         return super().is_set()
 
 
+class BoundClient:
+    """No generic default-scope worker calls: every payload is service-key signed."""
+    def __init__(self,bridge,turn):self.bridge,self.turn=bridge,turn
+    def research(self,operation,args,*,scope):
+        if scope!=self.turn.scope:raise ValueError('host_scope_mismatch')
+        return self.bridge.turn_port.business('research',operation,args,self.turn.request_key)
+    def resources(self,operation,args,*,scope):
+        if scope!=self.turn.scope:raise ValueError('host_scope_mismatch')
+        return self.bridge.turn_port.business('resources',operation,args,self.turn.request_key)
+
+
 class BoundResearchPort(CoreResearchPort):
     def __init__(self,socket_path,bridge,turn):
         super().__init__(socket_path,scope=turn.scope); self.bridge,self.turn=bridge,turn
+        self.client=BoundClient(bridge,turn)
     def attempt_active(self,execution_id,attempt_id,generation):
         if self.bridge.cancelled(self.turn.event_key):
             self.cancel_research_request(execution_id)
@@ -120,6 +130,7 @@ class SignedResearch(ResearchMCPServer):
 class BoundResourcePort(CoreResourcePort):
     def __init__(self,socket_path,bridge,turn):
         super().__init__(socket_path,scope=turn.scope); self.bridge,self.turn=bridge,turn
+        self.client=BoundClient(bridge,turn)
     def call(self,operation,args):
         self.bridge.verify_mapping()
         if operation not in ('read_ebook_request','read_artifact','read_delivery','record_delivery','delivery_readback_target','cancel_request') and self.bridge.cancelled(self.turn.event_key):

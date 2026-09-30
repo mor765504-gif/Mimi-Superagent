@@ -3,5 +3,6 @@ version: "1.0.0"
 description: "Bind school tools to the current native owner/chat event."
 provides_hooks:
   - pre_gateway_dispatch
+  - pre_command
   - pre_llm_call
   - pre_tool_call

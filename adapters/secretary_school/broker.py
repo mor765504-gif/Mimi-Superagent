@@ -31,8 +31,9 @@ def peer_uid(connection):
 
 
 class BrokerClient:
-    def __init__(self, path):
+    def __init__(self, path, *, timeout=300):
         self.path=str(path)
+        self.timeout=timeout
 
     async def call(self, name, args, credential):
         return await asyncio.to_thread(self.call_sync,name,args,credential)
@@ -41,7 +42,7 @@ class BrokerClient:
         request=json.dumps(dict(tool=name,arguments=args,credential=credential),ensure_ascii=False).encode()+b'\n'
         if len(request)>MAX_LINE_BYTES: raise ValueError('school_request_too_large')
         with socket.socket(socket.AF_UNIX,socket.SOCK_STREAM) as connection:
-            connection.settimeout(300)
+            connection.settimeout(self.timeout)
             connection.connect(self.path); connection.sendall(request)
             with connection.makefile('rb') as incoming:
                 raw=incoming.readline(MAX_LINE_BYTES+1)

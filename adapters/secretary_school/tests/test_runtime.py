@@ -122,7 +122,7 @@ class LayoutTests(unittest.TestCase):
         self.assertTrue(hasattr(plugin,'register'), 'native register missing')
         hooks={}
         plugin.register(SimpleNamespace(register_hook=lambda n,h:hooks.update({n:h})))
-        self.assertEqual(set(hooks),{'pre_gateway_dispatch','pre_llm_call','pre_tool_call'})
+        self.assertEqual(set(hooks),{'pre_gateway_dispatch','pre_command','pre_llm_call','pre_tool_call'})
         binding={'SCHOOL_OWNER_ID':'owner','SCHOOL_CHAT_ID':'chat'}
         source=SimpleNamespace(user_id='other',chat_id='chat',profile='school',platform=SimpleNamespace(value='feishu'))
         event=SimpleNamespace(source=source,message_id='m',text='hello',media_urls=[],internal=False)
@@ -161,6 +161,8 @@ class LayoutTests(unittest.TestCase):
         for line in ('User=assisthub-school','NoNewPrivileges=true','UMask=0077','InaccessiblePaths=', 'school-broker.sock'):
             self.assertIn(line,text)
         self.assertNotIn('SupplementaryGroups=assisthub-core',text)
+        self.assertIn('EnvironmentFile=/etc/assisthub-core/school-lark.env',text)
+        self.assertIn('-/etc/assisthub-core',text)
 
 if __name__=='__main__': unittest.main()
 
@@ -237,3 +239,26 @@ class AdmissionOrderingTests(unittest.TestCase):
                 self.assertEqual(client.return_value.call_sync.call_count,1)
                 plugin.pre_llm_call()
                 self.assertEqual(client.return_value.call_sync.call_count,1)
+
+    def test_duplicate_dispatch_and_lost_response_never_retry(self):
+        import importlib.util,sys
+        spec=importlib.util.spec_from_file_location('school_admission_retry',REPO/'deploy/hermes/plugins/school_ingress/__init__.py')
+        plugin=importlib.util.module_from_spec(spec);sys.modules[spec.name]=plugin;spec.loader.exec_module(plugin)
+        event=SimpleNamespace(source=SimpleNamespace(user_id='owner',chat_id='chat',profile='school',platform=SimpleNamespace(value='feishu')),
+            message_id='m',text='准备发布技能：meeting-brief 1 mimi-secretary',media_urls=[],internal=False)
+        config={'SCHOOL_OWNER_ID':'owner','SCHOOL_CHAT_ID':'chat','SCHOOL_BROKER_SOCKET':'synthetic'}
+        identity=dict(sender='owner',chat='chat',profile='secretary-school',event_id='m')
+        from adapters.secretary_school.turn_auth import TurnSigner
+        with patch.object(plugin,'binding',return_value=config),patch.object(plugin,'signer',return_value=TurnSigner(b'a'*32,owner='owner',chat='chat')), \
+             patch('adapters.secretary_school.broker.BrokerClient') as client:
+            client.return_value.call_sync.side_effect=OSError('private-diagnostic')
+            plugin.pre_gateway_dispatch(event=event)
+            with patch.object(plugin,'session_identity',side_effect=ValueError('not admitted')):
+                plugin.pre_llm_call();client.return_value.call_sync.assert_not_called()
+            with patch.object(plugin,'session_identity',return_value=identity):
+                self.assertIn('unknown',plugin.pre_llm_call()['context'])
+                plugin.pre_gateway_dispatch(event=event)
+                self.assertNotIn('private-diagnostic',plugin.pre_llm_call()['context'])
+                self.assertEqual(client.return_value.call_sync.call_count,1)
+                event.text='确认发布：different sha256:'+'f'*64
+                self.assertEqual(plugin.pre_gateway_dispatch(event=event)['action'],'skip')

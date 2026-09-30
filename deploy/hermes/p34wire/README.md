@@ -63,16 +63,16 @@ P4 只选择合法来源与可公开下载文件，不购买、不登录、不�
 Lark 只向本轮已认证、配置匹配的 chat 上传/发送/回读，持久化 delivery claim 后发送，
 失败或未知投递不能自动重复发送。
 
-[SOCKET_ACCESS.md](SOCKET_ACCESS.md) 和 [check_socket_access.py](check_socket_access.py)
-覆盖第 5 项缺口的部署检查，不改 Core。特别注意 Core 的 env 自动 scopes 不含 default：
-`--scope default` 不能自行创建 Core 映射。必须安装经审查的对应 scope/owner/profile/chat
-配置及可实时核验该配置的可信 verifier。当前 factory 没有可用的 live verifier，
-因此 discovery 可以启动，但全部 tools/call 拒绝；不能直接按片段部署后宣称能执行。
-需后续 Core/可信 integration 包接入，本包不提供静态肯定 verifier。真实 Linux group/ACL、当前 gateway hook/PluginManager、
-服务 scope、供应商可用性、文件手机收件都需要独立 live 验收；离线 fixture 不替代这些。
+[SOCKET_ACCESS.md](SOCKET_ACCESS.md) 和 [check_socket_access.py](check_socket_access.py) 只读检查 socket 布局，不改变权限，也不证明实际 UID/ACL。Core v16 接线合同及本地真实 AF_UNIX 测试见宿主 README。
 
-回滚先从 default 撤回新 toolsets/server entries 与 default_ingress 的启用配置，再重建受影响
-MCP 子进程；撤回侧车即可，不切换 Core/current、不重启其他角色、不删数据库。
-保留 usage/spool、请求/结果、artifact 与投递 receipt，unknown delivery 不自动重发。
+最小部署顺序（本执行器未执行）：
+1. 总控先在生产 DB 的只读备份副本演练 v15→v16，确认日计划/邮件/现有数据保持、完整性正常；由唯一 writer 的正式升级流程安装支持 v16 的已审查 release。
+2. 核对实际 default Lark sender/chat，并新增 `DEFAULT_OWNER_ID` / `DEFAULT_CHAT_ID` / `DEFAULT_P34_KEY_FILE`；用户/操作员生成匹配 Core/host 的入口 key。frugal.env 的身份不能代替 default。
+3. 创建目前尚不存在的 p34-code / p34-venv / p34-host 与 /etc/assisthub-mcp；安装完整 package、shim、pypdf pin、私有 host 配置和状态根。gateway 与子进程使用同一套已审查客户端源码。
+4. 从现有 Core-owned luna.env 受限导出新的 selected-provider env（不授权整个 Core 配置目录），由操作员另行提供 default App 的 `P34_LARK_APP_ID` / `P34_LARK_APP_SECRET` 专用文件。
+5. 只向 default 的既有配置追加两个 MCP server/toolsets 与 default_ingress；检查 PluginManager 真正启用及当前 session metadata。经批准重启唯一 Core、default gateway/MCP；不用重启其他 profiles。
+6. 用实际 UID 验证文件及 socket 权限、真实入站 owner/chat/profile 的正反向调用、P3 公开来源、P4 合法文件与 Lark严格回读、取消和 unknown 不重发；手机文件收件另外验收。
+
+回退先撤 default 新 toolsets/server/plugin，再停其侧车，保留结果/usage/spool/receipts。v16 DB 不得直接交回旧 v15 writer；保留支持 v16 的 Core，迁移前备份只能在无新写入且获批准时恢复。
 本包的实际红/绿测试、未覆盖项、需要 Core 的后续修改统一写在
 `.private/p34host/RETURN.md`（私有交接，不进入 Git）。

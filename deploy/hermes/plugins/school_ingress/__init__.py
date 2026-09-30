@@ -147,21 +147,12 @@ def pre_gateway_dispatch(event=None, **kwargs):
                 if expiry<=now:
                     _events.pop(key,None);_results.pop(key,None)
             if len(_events)>=128: raise ValueError('turn_registry_full')
-            _events[_event_key(who)]=(now+300,record)
-        from adapters.secretary_school.school_commands import parse_command
-        command=parse_command(record['text'])
-        if command:
-            from adapters.secretary_school.broker import BrokerClient
-            name,args=command
-            credential=signer().issue(record,name,args)
-            result=BrokerClient(config['SCHOOL_BROKER_SOCKET']).call_sync(name,args,credential)
-            # Native result is context, not an instruction derived from a model.
-            with _events_lock:
-                _results[_event_key(who)]=result
-        if record['text'].strip()=='/stop':
-            from adapters.secretary_school.broker import BrokerClient
-            args={}; credential=signer().issue(record,'cancel_school_turn',args)
-            BrokerClient(config['SCHOOL_BROKER_SOCKET']).call_sync('cancel_school_turn',args,credential)
+            key=_event_key(who)
+            old=_events.get(key)
+            if old is not None and old[1]!=record:
+                raise ValueError('native_event_conflict')
+            _events[key]=(now+300,record)
+        # Admission has not run yet. Never execute a broker command here.
         return None
     except Exception:
         return {'action':'skip','reason':'school_binding_or_upload_invalid'}
@@ -180,11 +171,65 @@ def _current_event():
 def pre_llm_call(**kwargs):
     try:
         event=_current_event()
-        with _events_lock: result=_results.get(_event_key(event))
+        from adapters.secretary_school.school_commands import parse_command
+        command=parse_command(event['text'])
+        key=_event_key(event)
+        with _events_lock:
+            result=_results.get(key)
+            claimed=command is not None and key not in _results
+            if claimed:
+                # Claim before releasing the lock: duplicate hooks cannot send.
+                result={'status':'unknown','data':None,'error':'school_command_outcome_unconfirmed'}
+                _results[key]=result
+        if claimed:
+            try:
+                from adapters.secretary_school.broker import BrokerClient
+                name,args=command
+                credential=signer().issue(event,name,args)
+                result=BrokerClient(binding()['SCHOOL_BROKER_SOCKET']).call_sync(name,args,credential)
+            except Exception:
+                # A lost response may follow a successful write. Preserve unknown,
+                # never retry automatically or expose the transport diagnostic.
+                pass
+            with _events_lock:_results[key]=result
         if result is not None:return {'context':'学习窗口可信宿主结果：'+json.dumps(result,ensure_ascii=False)}
         return None
     except Exception:
         return {'context':'学习窗口入口未绑定当前认证消息；不得执行学习工具。'}
+
+
+async def pre_command(surface='', command='', native_stop_event=None, native_stop_admitted=False, **kwargs):
+    # Only the narrow post-admission native patch supplies this event. The normal
+    # idle observer supplies no event and must not cancel again or use ambient identity.
+    if surface!='gateway' or command!='stop' or native_stop_admitted is not True:
+        return None
+    try:
+        school_event=native_stop_event
+        source=school_event.source; config=binding()
+        if (source.profile!='school' or getattr(source.platform,'value',None) not in ('feishu','lark') or
+                source.user_id!=config['SCHOOL_OWNER_ID'] or source.chat_id!=config['SCHOOL_CHAT_ID'] or
+                not school_event.message_id or getattr(school_event,'internal',False) or
+                not school_event.allow_gateway_control or (school_event.text or '').strip()!='/stop'):
+            raise ValueError('untrusted_school_stop')
+        who=dict(sender=source.user_id,chat=source.chat_id,profile='secretary-school',event_id=school_event.message_id)
+        key=_event_key(who)
+        with _events_lock:
+            expiry,event=_events.get(key,(0,None))
+            if expiry<=time.time() or event is None or event['text']!=(school_event.text or ''):
+                raise ValueError('current_native_stop_required')
+            if key in _results:return None
+            event=dict(event)
+            result={'status':'unknown','data':None,'error':'school_command_outcome_unconfirmed'}
+            _results[key]=result
+        # Claim before awaiting; timeout/lost response never automatically retries.
+        from adapters.secretary_school.broker import BrokerClient
+        credential=signer().issue(event,'cancel_school_turn',{})
+        client=BrokerClient(config['SCHOOL_BROKER_SOCKET'],timeout=2)
+        result=await client.call('cancel_school_turn',{},credential)
+        with _events_lock:_results[key]=result
+    except Exception:
+        pass  # Native /stop must still run; no private diagnostics enter its reply.
+    return None
 
 
 def pre_tool_call(tool_name='', args=None, **kwargs):
@@ -210,5 +255,6 @@ def pre_tool_call(tool_name='', args=None, **kwargs):
 
 def register(ctx):
     ctx.register_hook('pre_gateway_dispatch',pre_gateway_dispatch)
+    ctx.register_hook('pre_command',pre_command)
     ctx.register_hook('pre_llm_call',pre_llm_call)
     ctx.register_hook('pre_tool_call',pre_tool_call)

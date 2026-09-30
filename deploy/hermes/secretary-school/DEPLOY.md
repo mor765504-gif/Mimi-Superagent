@@ -1,6 +1,8 @@
 # P5/P6 学习窗口部署与验收
 
-P56-WIRE 提供显式运行时装配；模板不表示已部署或手机端验收。本包不连接生产、不调用真实模型/Lark/邮箱 API。用户只填写秘密，部署/重启仍需总控另行授权。
+P56-WIRE 提供显式运行时装配；模板不表示已部署或手机端验收。
+
+总控已确认 `/etc/assisthub-core/school-lark.env` 的两个 Lark 变量齐全，并负责安装独立 school UID、运行目录及共享 Hermes 副本。部署清单仍需核对 OS 用户/profile、owner/chat、turn key、runtime.json、P2/spool、正式 P6 target/scenario consumer、unit/ACL 与 persona 安装，不能称仅差凭据或重启。本包不连接生产、不调用真实模型/Lark/邮箱 API。现有 Lark 凭据不复制、不重写；其余新秘密由用户提供，部署/重启仍需总控另行授权。
 
 ## 路径与身份
 
@@ -15,8 +17,8 @@ P56-WIRE 提供显式运行时装配；模板不表示已部署或手机端验�
 1. 核对真实 Core DB/blob/socket、所有现有 profile、当前 scopes 和回滚依赖；保留一致备份。下述样例路径必须替换成实际路径，不能据历史快照猜测。
 2. 创建 school 独立非 root 用户，HOME/profile 0700，`.env/config.yaml/ROLE.md` 0600。保护其它窗口/Core 数据，不覆盖已有私有文件。
 3. 从 [`.env.example`](.env.example)、[config.sample.yaml](config.sample.yaml)、[runtime.sample.json](runtime.sample.json)准备配置。runtime.json 属 Core UID、无 group/other 位；school 只能声明其路径供**操作员**预检，不可读该文件。
-4. 用户在私有位置填写新 Bot 的 App ID/secret 和独立聊天 OpenRouter key。用户生成 **32 原始字节** turn key；总控安装两份相同字节：school UID 的 profile/turn.key、Core UID 的 `/etc/assisthub-school/turn.key`，均严格 0600。不把真实值写入仓库/日志/命令行参数。
-5. 用户单独填写 [luna.env.example](luna.env.example)对应的 Core-owned 0600 provider env；学校 MCP 不继承该文件。显式 `LUNA_MODEL` 和 OpenRouter key 缺失时 P2 不 claim，不用聊天模型替代。
+4. school unit 由 systemd manager 从现成 `/etc/assisthub-core/school-lark.env` 注入 App ID/secret，该行位于 profile `.env` 行之后。school UID 不读取该文件，也不给 `/etc/assisthub-core` ACL；profile `.env` 不再放同名占位符。独立聊天 OpenRouter key 仍由用户配置。用户生成 **32 原始字节** turn key；总控安装两份相同字节：school UID 的 profile/turn.key、Core UID 的 `/etc/assisthub-school/turn.key`，均严格 0600。不把真实值写入仓库/日志/命令行参数。
+5. 优先显式引用已存在的 `/etc/assisthub-core/luna.env`（[luna.env.example](luna.env.example)只说明所需变量），核对 Core UID 所有、0600；学校 MCP 不继承该文件。显式 `LUNA_MODEL` 和 OpenRouter key 缺失时 P2 不 claim，不用聊天模型替代。
 6. owner/chat 由认证事件核验后，把同一值填入 gateway `.env`、MCP `env` 和 runtime.json。FEISHU_ALLOWED_USERS 必须仅 owner、HOME_CHANNEL 必须同 chat，group disabled、bots none。本包没有未绑定的宽开放身份采集入口。
 7. 同一已审查 release root 必须出现在两 unit 与 MCP 的 PYTHONPATH（root 和 root/core），runtime `source_root` 指向它；wrapper 校验实际导入目录一致。不得检查一套源码却启动另一套。
 8. school native plugin 安装/挂载到 profile/plugins/school_ingress，必须含 register 和 plugin.yaml，并实际检查 PluginManager 加载。现有 `mimi_tavern` 使用安装版支持的 ContextEngine 发现方式；本包不修改其它插件或假造其 native manifest。
@@ -28,6 +30,7 @@ P56-WIRE 提供显式运行时装配；模板不表示已部署或手机端验�
 ```sh
 python3 -B -m adapters.secretary_school.preflight \
   /var/lib/assisthub-school/.hermes/profiles/school \
+  --lark-env-file /etc/assisthub-core/school-lark.env \
   --protected-root /var/lib/assisthub-core
 # 每个既有 Hermes profile 根另加一个 --protected-root。
 ```
@@ -40,13 +43,32 @@ python3 -B -m adapters.secretary_school.preflight \
 
 [school_ingress](../plugins/school_ingress/__init__.py)的 pre_gateway hook 在 Hermes native auth **之前**执行，是额外固定 owner/chat/profile 检查；之后仍必须通过 native admission。拒绝 internal、错误用户/chat/profile、无当前 message id。配置仅允许五项学习 MCP 工具，slash 只放行 help/whoami/new/stop，不能以放宽 slash 来授权 `/school`。
 
+P6 命令只在已绑定 session 的 pre_llm_call 执行，单事件先 claim 再调用 broker；重复/并发 hook 不重发，未知响应不自动重试，冲突事件拒绝。该进程内 claim 不等于跨 gateway 重启 exactly-once。
+
 入口只从**当前 native event.media_urls**取唯一 PDF/EPUB 上传，最多 4 MiB，签名原始字节；不接受模型路径/URL/旧会话附件。只上传和普通聊天不 enroll；显式 `把这本书给你学：目标` 才能登记授权。超过 4 MiB 的书暂不经此 inline 桥，需要总控未来接资源分块公开接口，不能放宽 Core 的 8 MiB line cap。
 
 pre_tool 从真实 `gateway.session_context` 已绑定 ContextVars 读取身份，不用 get_session_env 的 ambient fallback；绑定配置使用 Hermes get_secret，单 profile 可读取独立 unit 环境，multiplex 拒绝。只接受裸学习工具名或实际 `mcp_prefixed_tool_name('secretary-school', name)`，其它服务器同名后缀拒绝。
 
 签名凭据包含当前 owner/chat/internal profile/message/text/upload、具体工具及参数 hash、nonce、签发和 300 秒到期。`_school_turn` 由 hook 注入，不在模型 schema 中。新 stdio module 是 `adapters.secretary_school.mcp_runtime`，先校验再发 broker，broker 再校验并单次消费 nonce、核对 peer UID。broker 无通用 Core operation/scope/SQL/host path 接口。旧 mcp_server CLI 仍保持无 runner/无 grant 的 fail-closed 兼容行为。
 
-`/stop` 由 native 入口向 broker 请求 cooperative cancel；pause/revoke 取消该 enrollment 的运行，Core lease/grant fencing 拒绝晚到提交。已提交的 provider 请求仍计费；P2 UsageSink 先写私有 spool、Core.record_usage 去重，启动时 replay。两个共享执行 slots、每次 study 最多三单元；技能候选最多三个已读记录、64 KiB 序列化输入，超限不发模型。broker 非 daemon handler 在 Core Store.close 之前全部结束；systemd 禁止超时后强杀 writer。
+native `/stop` 使用 [patch_hermes_school_stop.py](../patch_hermes_school_stop.py) 的单点补丁：在 `_handle_message` 取得 native admission 返回值后、busy/idle 命令消费前，对 school 的原文 `/stop` 再核对 `allow_gateway_control` 和原有 slash access，调用现有 `pre_command`。插件只接受该可信调用提供的当前 event + literal admission 标志；核对固定身份、已登记消息及原文，先 claim，再签名调用 broker cancel。普通 idle observer 无可信 event 不再取消。重复/并发事件及丢响应不重发；broker timeout 2 秒、整段 observer 最多等待 2.5 秒，失败保持 unknown，Hermes native stop 继续。未认证、错身份/internal/无 control/禁止 slash 的事件不取消。补丁脚本拒绝源锚点漂移/半补丁，支持幂等安装；不新增通用 hook 框架。
+
+已用总控提供的**精确生产 `run_inbound.py` 只读副本**，编译其九个真实 pipeline 方法执行 busy/idle/admission 路径，再经插件→真实本机 AF_UNIX broker 验证取消。周边 gateway 服务/native stop handler 是隔离 fixture；没有运行生产 gateway 或真实 Lark。安装后仍需实机验证 busy/idle 各一次，不能将离线结果当生产验收。
+
+操作员安装（对实际 school 使用的受保护共享源码副本执行；生产原路径 `/home/hermes/.hermes/hermes-agent` 不被本包自动修改）：
+
+```sh
+# /opt/hermes-agent 是总控准备的共享运行副本；先备份该副本的 run_inbound.py。
+/usr/bin/python3 -B /opt/assisthub-lean/current/deploy/hermes/patch_hermes_school_stop.py /opt/hermes-agent --check
+/usr/bin/python3 -B /opt/assisthub-lean/current/deploy/hermes/patch_hermes_school_stop.py /opt/hermes-agent
+/usr/bin/python3 -B /opt/assisthub-lean/current/deploy/hermes/patch_hermes_school_stop.py /opt/hermes-agent --check
+```
+
+补丁当前 marker 为 `assisthub-native-stop-v2`，同时覆盖固定 school/default，支持从完整 school v1 幂等升级。default 的单一活动事件取消接线见 [default_ingress README](../plugins/default_ingress/README.md)。主窗口实际运行源码也必须安装 v2；仅更新 school 共享副本不接通主窗口。
+
+同时安装本包 school_ingress 的 `__init__.py` **和含 pre_command 的 plugin.yaml**，school unit/解释器/runtime Hermes discovery 必须指向同一审查过的共享副本。源码目录对 school UID 只读；确认 PluginManager 实际注册四个 hooks。源码锚点拒绝时不得继续启用该取消路径，保留失败输出交主控核对版本。回滚使用该共享副本的原始源码备份并恢复旧插件，停止 school；不触碰其它窗口源代码。
+
+pause/revoke 仍取消该 enrollment 的运行，Core lease/grant fencing 拒绝晚到提交。已提交的 provider 请求仍计费；P2 UsageSink 先写私有 spool、Core.record_usage 去重，启动时 replay。两个共享执行 slots、每次 study 最多三单元；技能候选最多三个已读记录、64 KiB 序列化输入，超限不发模型。broker 非 daemon handler 在 Core Store.close 之前全部结束；systemd 禁止超时后强杀 writer。
 
 **残余风险**：同 UID 任意代码能读 school key/伪造 session/替换其可写插件配置，因此签名不构成同 UID 对抗边界。最小加固是独立 UID、隔离其它数据/host sockets、只授 broker ACL、固定 scope/操作、参数绑定、短 TTL/nonce/peer UID、无 shell/MCP 写 skill 权限。nonce 为内存状态，broker 重启后仍在有效期内的旧凭据可能再验通过；Core enrollment/发布操作已有持久 idempotency，manage 的重复版本更新不能视为 exactly-once。无权声称解决任意同 UID RCE。
 
@@ -78,4 +100,4 @@ pause/revoke 在持久状态变更前先隔离 view，与 release apply/recovery
 
 尚未在本机 Linux/systemd 验证安装/实际两 UID：总控上线前必须用实际 school UID 证明能连接 broker，不能读 Core DB/host/worker socket/其它窗口，不能写正式 skills；使用错误 UID连接 broker必须拒绝。systemd-analyze verify、ACL重建/失败退出、启动恢复、真实 PluginManager、手机号 owner/chat admission、模型/usage 和每个目标热进程发现，均属另行获准的部署门槛。
 
-回滚停止/禁用 school.service，恢复独立 profile备份/移除新增 Core drop-in，在批准窗口重启**原唯一 Core**。保留 schema v14、学习授权/原书/notes/jobs/usage、候选/批准/发布历史。P6 用 release revoke/recover + native readback，不删版本/数据库，不降级至v8。未知/部分切换不能称成功。旧发布版本因新增 canonical frontmatter格式而重试出现immutable conflict时，保留旧文件，通过新候选版本重新批准发布，不覆写历史版本。
+回滚停止/禁用 school.service，恢复独立 profile备份/移除新增 Core drop-in，在批准窗口重启**原唯一 Core**。保留已升级的 schema v16、学习授权/原书/notes/jobs/usage、候选/批准/发布历史。P6 用 release revoke/recover + native readback，不删版本/数据库，不降级至v8。未知/部分切换不能称成功。旧发布版本因新增 canonical frontmatter格式而重试出现immutable conflict时，保留旧文件，通过新候选版本重新批准发布，不覆写历史版本。

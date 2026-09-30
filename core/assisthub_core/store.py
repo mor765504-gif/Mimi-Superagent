@@ -43,6 +43,7 @@ MIGRATIONS = [
     (13, SCHEMA_DIR / "schema_v13.sql"),
     (14, SCHEMA_DIR / "schema_v14.sql"),
     (15, SCHEMA_DIR / "schema_v15.sql"),
+    (16, SCHEMA_DIR / "schema_v16.sql"),
 ]
 
 

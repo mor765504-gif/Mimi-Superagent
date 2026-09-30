@@ -22,7 +22,7 @@ class HostTests(unittest.IsolatedAsyncioTestCase):
         self.temp = tempfile.TemporaryDirectory(); self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name).resolve()
         self.store = Store(self.root/'core.db', self.root/'blobs'); self.addCleanup(self.store.close)
-        self.services = CoreServiceHost(self.store, scopes={'default': {'owner': 'owner', 'profile': 'default', 'chat': 'chat'}})
+        self.services = CoreServiceHost(self.store, scopes={'default': {'owner': 'owner', 'profile': 'default', 'chat': 'chat'}},p34_key=b'x'*32)
         def framed(client, op, args=None):
             h = object.__new__(_RequestHandler)
             h.server = SimpleNamespace(store=self.store, privileged=False,
@@ -244,6 +244,9 @@ from adapters.p34_host.ingress import IngressBridge
 socket.socket.connect=lambda *a: (_ for _ in ()).throw(AssertionError('network forbidden'))
 socket.getaddrinfo=lambda *a: (_ for _ in ()).throw(AssertionError('DNS forbidden'))
 class Core:
+ def call(self,op,a):
+  if a['operation']=='authorize':return {'request_key':a['args']['event_key'] and __import__('hashlib').sha256(__import__('assisthub_core.p34',fromlist=['canonical']).canonical([a['args']['event_key'],a['args']['tool']])).hexdigest()}
+  raise AssertionError('unexpected operation')
  def ingest(self,e): return {'status':'duplicate','content_hash':e['content_hash'],'idempotency_key':e['idempotency_key'],'receipt_id':'fixture'}
 b=IngressBridge(Core(),identity={'owner':'owner','chat':'chat','profile':'default','scope':'default'},key=b'x'*32,state_dir=Path(sys.argv[1]),scope_verifier=lambda scope:{'owner':'owner','profile':'default','chat':'chat'})
 t=b.verify(json.loads(sys.stdin.read()),'inspect_github',{'repo':'org/project'})
