@@ -91,6 +91,40 @@ class EmailItemsTest(unittest.TestCase):
                                        item("cancellation", "Old lecture", starts_at=local(-1, 10, 0))]}]], NOW)
         self.assertEqual([n["title"] for n in notices], ["Tutorial moved"])  # past ones drop out
 
+    def test_unsure_returns_confirm_notice_without_projection(self):
+        uncertain = item("event", "Online exchange briefing", starts_at=local(2, 15, 0),
+                         ends_at=local(2, 16, 0), for_user="unsure")
+        self.mail("mail-42", 3, uncertain)
+        result = self.sync()
+        self.assertEqual(result["events_created"], 0)
+        self.assertEqual(result["notices"], 1)
+        self.assertEqual(result["confirm"], [{"kind": "confirm", "title": uncertain["title"],
+                                               "when": uncertain["starts_at"],
+                                               "evidence": uncertain["evidence"],
+                                               "subject": "Unit news", "mail_id": "mail-42"}])
+        self.assertEqual(self.store.conn.execute("SELECT count(*) FROM events WHERE source='email'").fetchone()[0], 0)
+        self.assertEqual(self.sync()["confirm"], result["confirm"])
+
+    def test_unsure_deadline_change_and_past_never_project(self):
+        self.mail("mail-43", 2,
+                  item("deadline", "Uncertain due", for_user="unsure", confidence=0.2, due_at=local(2)),
+                  item("change", "Uncertain move", for_user="unsure", starts_at=local(3, 10, 0)),
+                  item("event", "Uncertain past", for_user="unsure", starts_at=local(-1, 10, 0)),
+                  item("deadline", "Not mine", for_user="no", due_at=local(2)),
+                  item("change", "Known move", starts_at=local(4, 10, 0)))
+        result = self.sync()
+        self.assertEqual((result["created"], result["events_created"], result["notices"]), (0, 0, 3))
+        self.assertEqual([n["title"] for n in result["confirm"]], ["Uncertain due", "Uncertain move"])
+        self.assertEqual(self.tasks(), [])
+
+    def test_missing_audience_cannot_be_projected(self):
+        unknown = item("event", "Missing audience", starts_at=local(2, 10, 0))
+        del unknown["for_user"]
+        self.mail("missing-audience", 2, unknown)
+        result = self.sync()
+        self.assertEqual(result["events_created"], 0)
+        self.assertEqual(result["confirm"][0]["mail_id"], "missing-audience")
+
 
 if __name__ == "__main__":
     unittest.main()

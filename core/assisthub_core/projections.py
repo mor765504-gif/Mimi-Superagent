@@ -322,12 +322,24 @@ def sync_email_items(conn, args, now):
     commitments (events). The latest mail about the same deadline wins, so an extension
     moves the task. Moodle stays authoritative for its assignments; an event already in
     the schedule under a similar title is not added twice. Changes and cancellations are
-    never applied here: they are counted and shown to the user."""
+    never applied here: they are counted and shown to the user. Uncertain items are
+    returned as confirm notices, never projected into tasks or commitments."""
     deadlines, events = {}, {}
     low = notices = 0
+    confirm = []
     for message_id, meta in _latest_extracts(conn):
         for item in meta.get("items") or []:
-            if item.get("for_user") == "no" or (item.get("confidence") or 0) < EMAIL_MIN_CONFIDENCE:
+            if item.get("for_user") == "no":
+                low += 1
+            elif item.get("for_user") != "yes":
+                when = item.get("starts_at") or item.get("due_at")
+                instant = _instant(when)
+                if instant is not None and instant >= now:
+                    confirm.append({"kind": "confirm", "title": item.get("title"), "when": when,
+                                    "evidence": item.get("evidence"), "subject": meta.get("subject"),
+                                    "mail_id": message_id})
+                    notices += 1
+            elif (item.get("confidence") or 0) < EMAIL_MIN_CONFIDENCE:
                 low += 1
             elif item.get("kind") == "deadline":
                 deadlines[_key(item.get("course"), _norm(item["title"]))] = (item, meta)
@@ -383,7 +395,8 @@ def sync_email_items(conn, args, now):
                                     "starts_at": start.isoformat(), "ends_at": end.isoformat(),
                                     "notes": _mail_note(meta, item, extra), "request_key": request_key}, now)
         counts["events_created"] += 1
-    return dict(counts, applied=True, reason=None, low_confidence=low, notices=notices)
+    confirm.sort(key=lambda notice: _instant(notice["when"]))
+    return dict(counts, applied=True, reason=None, low_confidence=low, notices=notices, confirm=confirm)
 
 
 COMMANDS = {"sync_source_tasks": sync_source_tasks, "sync_source_events": sync_source_events,
