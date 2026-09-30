@@ -2,7 +2,8 @@
 # Order: stop Core -> snapshot with current code -> migrate offline with new code -> verify
 # -> switch Lean current -> start Core -> ping -> restart drain and Hermes gateway.
 # Any failure after the snapshot restores it and returns to the previous release.
-set -euo pipefail
+set -eEuo pipefail
+cd /
 sec() { printf '\n===== %s =====\n' "$*"; }
 TS=$(date -u +%Y%m%dT%H%MZ)
 LEAN=/opt/assisthub-lean
@@ -27,21 +28,8 @@ sec unpack release
 mkdir "$NEW.tmp" && tar -xzf "$SRC_TGZ" --no-same-owner -C "$NEW.tmp" adapters core deploy ops && mv "$NEW.tmp" "$NEW"
 chmod -R go-w "$NEW"
 
-sec stop core
-systemctl stop assisthub-core
-STOPPED_AT=$(date -Is); echo "stopped $STOPPED_AT"
-
-sec snapshot with current code
-install -d -o assisthub-core -g assisthub-core -m 0750 "$(dirname "$SNAP")"
-$AS_CORE env PYTHONPATH="$OLD/core:$OLD" /usr/bin/python3 - "$DB" "$BLOBS" "$SNAP" <<'PY'
-import sys
-from assisthub_core import backup
-m = backup.snapshot(sys.argv[1], sys.argv[2], sys.argv[3])
-print("snapshot tables", len(m["row_counts"]), "blobs", len(m["blobs"]))
-PY
-echo "snapshot: $SNAP"
-
 rollback() {
+  trap - ERR
   set +e
   sec "ROLLBACK: $1"
   systemctl stop assisthub-core
@@ -60,6 +48,21 @@ PY
   exit 1
 }
 trap 'rollback "command failed at line $LINENO"' ERR
+
+sec stop core
+systemctl stop assisthub-core
+STOPPED_AT=$(date -Is); echo "stopped $STOPPED_AT"
+
+sec snapshot with current code
+install -d -o assisthub-core -g assisthub-core -m 0750 "$(dirname "$SNAP")"
+$AS_CORE env PYTHONPATH="$OLD/core:$OLD" /usr/bin/python3 - "$DB" "$BLOBS" "$SNAP" <<'PY'
+import sys
+from assisthub_core import backup
+m = backup.snapshot(sys.argv[1], sys.argv[2], sys.argv[3])
+print("snapshot tables", len(m["row_counts"]), "blobs", len(m["blobs"]))
+PY
+echo "snapshot: $SNAP"
+
 
 sec migrate offline with new code
 $AS_CORE env PYTHONPATH="$NEW/core:$NEW" /usr/bin/python3 - "$DB" "$BLOBS" "$SNAP" <<'PY'
