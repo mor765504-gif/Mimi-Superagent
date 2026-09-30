@@ -39,6 +39,11 @@ web:
   search_backend: parallel
   extract_backend: parallel
 
+# Cron output (the morning brief) is delivered as written, without Hermes's English
+# "Cronjob Response" header and "To stop or manage this job" footer.
+cron:
+  wrap_response: false
+
 # Short search and brief-correction rules, injected as the main profile's ephemeral system
 # prompt (not in SOUL.md).
 agent:
