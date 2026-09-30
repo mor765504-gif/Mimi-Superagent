@@ -152,6 +152,39 @@ class ScenarioProbeTests(unittest.TestCase):
         resolve('openrouter.ai', 443)
         guard('socket.connect', (None, ('192.0.2.1', 443)))
 
+    def test_environment_fixtures_do_not_allow_production_or_arbitrary_env_reads(self):
+        home = self.root / 'hermes'; home.mkdir()
+        empty = self.root / 'empty-environment'; empty.write_text('')
+        production = self.root / 'production'; production.mkdir()
+        (production / '.env').write_text('FIXTURE_ONLY=not-a-secret\n')
+        guard = probe.IsolationGuard(self.root, ('openrouter.ai', 443), [self.root])
+        def guarded_open(path, mode='r', *args, **kwargs):
+            guard('open', (str(path), mode, os.O_RDONLY if mode == 'r' else os.O_WRONLY))
+            return open(path, mode, *args, **kwargs)
+        isolated = probe.isolated_open(guarded_open, {
+            home / '.env': empty, Path('/proc/self/mountinfo'): empty})
+        with isolated(home / '.env') as handle:
+            self.assertEqual(handle.read(), '')
+        with isolated('/proc/self/mountinfo') as handle:
+            self.assertEqual(handle.read(), '')
+        self.assertEqual(guard.violations, [])
+        for path, mode in ((production / '.env', 'r'), (self.root / '.env', 'r'),
+                           ('/var/lib/assisthub-school/.hermes/profiles/school/.env', 'r'),
+                           (home / '.env', 'w'), ('/proc/stat', 'r')):
+            with self.subTest(path=path, mode=mode), self.assertRaises(PermissionError):
+                isolated(path, mode)
+        self.assertIn('credential_file_read', guard.violations)
+        self.assertIn('read_outside_isolation:/proc/stat', guard.violations)
+
+    def test_business_schema_requires_native_load_and_early_guess_stays_denied(self):
+        recorder = self.recorder('positive')
+        self.assertEqual({t['function']['name'] for t in recorder.schemas()}, probe.RESERVED)
+        self.assertEqual(recorder.dispatch('read_calendar', {'day': 'tomorrow'})['error'], 'skill_not_loaded')
+        self.assertIn('business_call_before_native_skill_load', recorder.violations)
+        recorder.loaded = True
+        self.assertEqual({t['function']['name'] for t in recorder.schemas()},
+                         probe.RESERVED | {'read_calendar'})
+
     def test_cli_missing_operator_config_is_unknown_not_constant_pass(self):
         output = io.StringIO()
         with patch('sys.stdin', io.StringIO(json.dumps({'candidate': self.draft, 'scenario': 'positive'}))), contextlib.redirect_stdout(output):
@@ -166,8 +199,10 @@ class ScenarioProbeTests(unittest.TestCase):
         from assisthub_core.store import Store
         sink = UsageSink(lambda record: None, self.spool)
         client = probe.AccountedCompletions(probe.provider_config(self.config), sink)
-        with patch.object(openrouter_client, '_send', side_effect=TimeoutError), self.assertRaises(TimeoutError):
+        with patch.object(openrouter_client, '_send', side_effect=TimeoutError) as send, self.assertRaises(TimeoutError):
             client.create(model=probe.MODEL, messages=[])
+        self.assertEqual(send.call_args.args[2]['provider'],
+                         {'allow_fallbacks': False, 'data_collection': 'deny'})
         paths = list(self.spool.glob('*.json')); self.assertEqual(len(paths), 1)
         record = json.loads(paths[0].read_text())
         self.assertIsNone(record['cost_usd']); self.assertIsNone(record['input_tokens'])
@@ -187,6 +222,7 @@ class ScenarioProbeTests(unittest.TestCase):
     def test_usage_success_exact_policy_and_failure_blocks_followup(self):
         from adapters.intelligence import openrouter_client
         from adapters.intelligence.usage import UsageSink
+        self.env.write_text(self.env.read_text() + 'LUNA_PROVIDER_ORDER=deepinfra\nLUNA_REQUIRE_PARAMETERS=true\n')
         client = probe.AccountedCompletions(probe.provider_config(self.config), UsageSink(lambda r: None, self.spool))
         response = openrouter_client.HTTPResponse(200, {'id': 'fixture', 'object': 'chat.completion', 'created': 1,
             'model': probe.MODEL, 'choices': [{'index': 0, 'message': {'role': 'assistant', 'content': 'sample'},
@@ -198,6 +234,10 @@ class ScenarioProbeTests(unittest.TestCase):
         self.assertEqual(body['reasoning'], {'effort': 'low'})
         self.assertEqual(body['provider']['data_collection'], 'deny')
         self.assertFalse(body['provider']['allow_fallbacks'])
+        self.assertEqual(body['provider']['order'], ['deepinfra'])
+        self.assertTrue(body['provider']['require_parameters'])
+        self.assertEqual(body['max_tokens'], 2048)
+        self.assertEqual(send.call_args.args[3], 8)
         record = json.loads(next(self.spool.glob('*.json')).read_text())
         self.assertEqual(record['cost_usd'], 0.004)
         with patch.object(client.sink, 'record', side_effect=OSError), patch.object(openrouter_client, '_send', return_value=response):
@@ -220,6 +260,11 @@ class ScenarioProbeTests(unittest.TestCase):
                 self.assertEqual(result['status'], 'ok', result)
                 self.assertEqual(result['observed'], probe.SCENARIOS[scenario])
                 self.assertTrue(result['evidence'][0]['usage_refs'])
+                self.assertEqual(result['evidence'][0]['violations'], [])
+                expected = [sorted(probe.RESERVED)] * 2
+                if scenario != 'negative':
+                    expected += [sorted(probe.RESERVED | {'read_calendar'})] * 2
+                self.assertEqual(result['fixture_wire_tools'], expected)
 
 
 def native_worker(source, scenario):
@@ -237,7 +282,9 @@ def native_worker(source, scenario):
             calls += [[('skill_view', {'name': draft['document']['skill_id']})],
                       [('read_calendar', {'day': 'tomorrow'})]]
         replies = iter(calls + [case['required_output'][0]])
+        wire_tools = []
         def transport(url, headers, body, timeout):
+            wire_tools.append(sorted(tool['function']['name'] for tool in body.get('tools', [])))
             step = next(replies)
             message = {'role': 'assistant', 'content': step if isinstance(step, str) else None}
             if not isinstance(step, str):
@@ -254,6 +301,7 @@ def native_worker(source, scenario):
         # Do not print private response content. Fixture usage remains explicitly unknown cost.
         records = [json.loads(p.read_text()) for p in spool.glob('*.json')]
         result['fixture_usage_records'] = len(records)
+        result['fixture_wire_tools'] = wire_tools
         print(json.dumps(result))
 
 

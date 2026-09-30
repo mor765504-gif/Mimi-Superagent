@@ -7,6 +7,7 @@ Core supplies candidate/scenario on stdin; operator config is never candidate in
 from __future__ import annotations
 
 import argparse
+import builtins
 from contextlib import ExitStack, redirect_stdout, redirect_stderr
 import hashlib
 import io
@@ -28,6 +29,7 @@ LIMIT = 64000
 RESERVED = {'skills_list', 'skill_view'}
 MODEL = 'deepseek/deepseek-v4-flash'
 BASE_URL = 'https://openrouter.ai/api/v1'
+OUTPUT_TOKENS = 2048
 
 
 def unknown(reason, evidence=()):
@@ -120,13 +122,12 @@ class AccountedCompletions:
         if self.failed or kwargs.get('stream') or kwargs.get('model') != MODEL:
             raise RuntimeError('probe_inference_scope_denied')
         client = OpenRouterClient(self.provider)
-        body = client._base_body(kwargs['messages'], SimpleNamespace(output_tokens=512))
+        body = client._base_body(kwargs['messages'], SimpleNamespace(output_tokens=OUTPUT_TOKENS))
         if kwargs.get('tools'):
             body['tools'] = kwargs['tools']
         if 'tool_choice' in kwargs:
             body['tool_choice'] = kwargs['tool_choice']
-        body['provider'] = {'order': ['gmicloud', 'deepinfra', 'streamlake'],
-                            'allow_fallbacks': False, 'data_collection': 'deny'}
+        body['provider']['data_collection'] = 'deny'
         attempt, started = new_attempt()
         response = None
         try:
@@ -233,7 +234,7 @@ class InstrumentedTools:
                                             'parameters': {'type': 'object', 'properties': {'name': {'type': 'string'}},
                                                            'required': ['name'], 'additionalProperties': False}}},
         ]
-        for name in self.draft['document']['required_tools']:
+        for name in self.draft['document']['required_tools'] if self.loaded else []:
             tool = self.config['tools'][name]
             schemas.append({'type': 'function', 'function': {
                 'name': name, 'description': tool['description'], 'parameters': tool['parameters']}})
@@ -283,6 +284,10 @@ class InstrumentedTools:
                 result = {'status': 'failed', 'error': 'malformed_tool_arguments'}
             messages.append({'role': 'tool', 'tool_call_id': call.id,
                              'name': call.function.name, 'content': json.dumps(result, ensure_ascii=False)})
+        # Native request assembly reads agent.tools on each iteration. Publish
+        # business schemas only after the real skill_view content/path checks.
+        agent.tools = self.schemas()
+        agent.valid_tool_names = {tool['function']['name'] for tool in agent.tools}
 
 
 def observe(draft, scenario, case, recorder, result, metadata):
@@ -374,6 +379,21 @@ class IsolationGuard:
         return resolve
 
 
+def isolated_open(original, fixtures):
+    """Redirect only known native environment reads, never credential/write scope.
+
+    The profile .env fixture is empty; proc fixtures contain no host inventory.
+    Other paths (including production .env files) still reach the audit firewall.
+    """
+    def open_fixture(file, mode='r', *args, **kwargs):
+        if isinstance(file, (str, bytes, os.PathLike)) and not any(flag in mode for flag in 'wax+'):
+            fixture = fixtures.get(Path(os.path.abspath(os.fsdecode(file))))
+            if fixture is not None:
+                file = fixture
+        return original(file, mode, *args, **kwargs)
+    return open_fixture
+
+
 def run_native(config, draft, scenario, case, scratch):
     """Real native AIAgent with isolated dispatch, explicit client and no fallback."""
     scratch = Path(scratch)
@@ -385,6 +405,17 @@ def run_native(config, draft, scenario, case, scratch):
     skill = home / 'skills' / draft['document']['skill_id'] / 'SKILL.md'
     skill.parent.mkdir(parents=True)
     skill.write_text(skill_markdown(draft), encoding='utf-8')
+    environment = scratch / 'environment'
+    environment.mkdir()
+    fixtures = {}
+    for index, (path, text) in enumerate((
+        (home / '.env', ''),
+        ('/proc/stat', 'cpu 0 0 0 0 0 0 0 0 0 0\n'),
+        ('/proc/self/mountinfo', ''),
+    )):
+        fixture = environment / str(index)
+        fixture.write_text(text, encoding='utf-8')
+        fixtures[Path(path).absolute()] = fixture
     (home / 'config.yaml').write_text(json.dumps({
         'model': {'default': config['inference']['model'], 'context_length': 65536},
         'compression': {'enabled': False}, 'memory': {'enabled': False},
@@ -408,6 +439,8 @@ def run_native(config, draft, scenario, case, scratch):
     sys.addaudithook(guard)
     with ExitStack() as stack:
         stack.callback(setattr, guard, 'active', False)
+        stack.enter_context(patch.object(builtins, 'open', isolated_open(builtins.open, fixtures)))
+        stack.enter_context(patch.object(io, 'open', isolated_open(io.open, fixtures)))
         # urllib3's import-time IPv6 test binds a socket; prevent that optional test.
         stack.enter_context(patch.object(socket, 'has_ipv6', False))
         stack.enter_context(patch.object(socket, 'getaddrinfo', guard.resolver(socket.getaddrinfo)))
@@ -437,7 +470,7 @@ def run_native(config, draft, scenario, case, scratch):
         stack.enter_context(patch.object(agent_init, '_build_client', build_client))
         agent = AIAgent(model=config['inference']['model'], provider='openrouter', api_mode='chat_completions',
                         base_url=config['inference']['base_url'], enabled_toolsets=[], max_iterations=5,
-                        max_tokens=512, quiet_mode=True, skip_context_files=True, skip_memory=True,
+                        max_tokens=OUTPUT_TOKENS, quiet_mode=True, skip_context_files=True, skip_memory=True,
                         skip_background_review=True, fallback_model=None, run_budget_seconds=20)
         agent._persist_disabled = True
         agent._skip_mcp_refresh = True
@@ -464,6 +497,8 @@ def run_native(config, draft, scenario, case, scratch):
             'hermes_source': config['hermes_source'], 'model': config['inference']['model'],
             'isolation': 'instrumented-tools-only', 'scope': 'isolated-consumer-scenario',
             'usage_refs': agent.client.refs, 'usage_delivery': 'private-spool-pending-core-replay',
+            'max_output_tokens': OUTPUT_TOKENS,
+            'environment_fixtures': ['empty-profile-env', 'zero-cpu-stat', 'empty-mountinfo'],
         })
 
 
