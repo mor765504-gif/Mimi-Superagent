@@ -73,7 +73,7 @@ class TrustedScenarioCommand:
         observation={'status':'unknown','observed':None,'evidence':[]}
         try:
             result=subprocess.run(self.command,input=json.dumps({'candidate':draft,'scenario':scenario}),
-                text=True,capture_output=True,timeout=30,env={'PATH':'/usr/bin:/bin','PYTHONDONTWRITEBYTECODE':'1'},cwd='/')
+                text=True,capture_output=True,timeout=70,env={'PATH':'/usr/bin:/bin','PYTHONDONTWRITEBYTECODE':'1'},cwd='/')
             observation=json.loads(result.stdout) if result.returncode==0 and len(result.stdout)<=64000 else {}
             if not isinstance(observation,dict) or not observation.get('evidence'):
                 raise ValueError('probe_observation_missing')

@@ -194,3 +194,20 @@ PR #125 合并部署 `9526d6d88dc56345a178dc428bb59d91a2bf89b8`；Core/main/scho
 技能探针修复源码基线 `e812c3b`：已确认的初始化读取仅映射到scratch内空profile-env、零CPU-stat和空mountinfo；生产及其他env文件继续拒绝。业务schema在实际native skill_view精确校验后才进入后续请求；提前猜测调用仍被拒。输出上限512→2048，基于实际连续截断，5轮/8秒HTTP/20秒native预算/25秒alarm未放宽；原观察断言未改。provider沿用部署配置，保留privacy deny和no-fallback。执行者本地14项检查通过且无skip，包含实际Hermes代码加模拟模型响应的三场景及逐轮schema验证；生产Linux预检及真实模型复验另记。
 
 生产Linux使用现有Hermes解释器与源码执行同一14项检查，16.254秒全部通过、无skip；仅模型传输为模拟，未将其称作真实候选验收。
+
+## 2026-10-01 02:46 +08：v3真实复验部分通过
+
+PR #126合并部署 `9c488c35a3c75733a4338fd4cb2daf24c79a8354`；Core/main/school active，最终六通道running/connected。相同候选文档v3实际保存，状态仍returned_for_revision。
+
+- 缺能力场景PASS：真实native list/view后调用只读日程，得到missing_capability，最终明确停止；4次模型调用、隔离violations为空。
+- 普通问候场景正常文本结束、无业务调用，但未执行验收要求的native listing，因此observed_behavior_mismatch，不算通过。
+- 正例返回unknown且证据为空。Core实际账本显示前三次模型响应成功，第四次unknown；首次18:44:40、第四次18:44:53，次场景18:45:06开始，与25秒probe截止相符。截止异常当前丢失partial trace，正在修复诊断保留并按观测耗时调整有界时间预算，不改变行为通过条件。
+- 此轮9个attempt全部持久化、spool0，未知费用保留。上一轮失败不覆盖。
+
+## 后续修复源码基线
+
+- `6a136fa`：Moodle空抓取列表改用既有持久课程fallback；非空当前列表仍优先，SQL来源范围未改。3项定向回归与Node语法检查通过。基于已核对相同旧源码的生产镜像构建单文件派生镜像，隔离容器语法检查通过；尚未激活。
+- `aa97b9b`：技能探针异常/alarm保留有界脱敏步骤、阶段和已落账usage refs，仍unknown；不含原始回复/参数/错误体。依据v3实际耗时，将native/HERMES预算改为60秒、alarm65秒、Core子进程70秒、单HTTP20秒；5轮、2048token、无自动重试及原行为断言保留。执行者17项probe、9项Core runtime检查通过，包括真实Hermes代码与模拟响应场景；生产预检另记。
+- operator通用指令明确所有请求回答前先实际skills_list，再读取适用技能；普通问候发现不适用后正常回复，不调用业务工具。不包含场景断言或预期输出。相同候选文档v4已离线准备，尚未保存或发布。
+
+生产Linux复核同一源码：17项probe（16.171秒）+9项Core runtime（0.567秒）全部通过，无skip；未调用真实模型。正式v4场景仍待部署执行。
