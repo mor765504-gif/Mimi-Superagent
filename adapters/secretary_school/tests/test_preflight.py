@@ -240,6 +240,7 @@ class PreflightTests(unittest.TestCase):
         self.config['platforms']['feishu']['allow_all_users'] = True
         self.save()
         self.assertFalse(self.checks()['gateway.private_chat_only'])
+
         self.config['platforms']['feishu'].pop('allow_all_users')
         self.config['platforms']['feishu']['extra']['group_rules'] = {
             'oc_group_fixture': {'policy': 'open'}}
@@ -249,6 +250,28 @@ class PreflightTests(unittest.TestCase):
         self.env['FEISHU_ALLOW_BOTS'] = 'all'
         self.save()
         self.assertFalse(self.checks()['gateway.private_chat_only'])
+
+    def test_exact_builtin_symlink_allowed_wrong_or_extra_skill_rejected(self):
+        target=self.release/'deploy/hermes/secretary-school/skills/pdf-to-markdown'
+        target.mkdir(parents=True);(target/'SKILL.md').write_text('Trusted release fixture.')
+        root=self.profile/'skills';root.mkdir()
+        mount=root/'pdf-to-markdown';mount.symlink_to(target,target_is_directory=True)
+        original=Path.lstat
+        def root_owned_link(node):
+            info=original(node)
+            if node==mount:
+                fields=list(info);fields[4]=0
+                return os.stat_result(fields)
+            return info
+        with patch.object(self.checker,'BUILTIN_PDF_SKILL',target), \
+             patch.object(Path,'lstat',root_owned_link), \
+             patch.object(Path,'rglob',side_effect=AssertionError('inspect links explicitly')):
+            self.assertTrue(self.checks()['skills.mount_policy'])
+            mount.unlink();mount.symlink_to(self.release,target_is_directory=True)
+            self.assertFalse(self.checks()['skills.mount_policy'])
+            mount.unlink();mount.symlink_to(target,target_is_directory=True)
+            (root/'meeting-brief').symlink_to(target,target_is_directory=True)
+            self.assertFalse(self.checks()['skills.mount_policy'])
 
     def test_mcp_host_socket_and_static_key_are_forbidden(self):
         self.config['mcp_servers']['secretary-school']['env'].update({
