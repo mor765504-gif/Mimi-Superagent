@@ -38,6 +38,8 @@ RUNTIME_BLOCKERS = (
     'runtime.persona_school_mapping', 'runtime.service_identity_and_socket_acl',
 )
 MCP_ENV = {'PYTHONPATH', 'ASSISTHUB_CORE_SOCKET', 'PYTHONDONTWRITEBYTECODE'}
+BUILTIN_PDF_SKILL = (Path(__file__).resolve().parents[2] /
+                     'deploy/hermes/secretary-school/skills/pdf-to-markdown')
 
 
 def _present(value):
@@ -145,6 +147,32 @@ def _plugin_mount(path):
     tree = ast.parse((path / '__init__.py').read_text(encoding='utf-8'))
     return any(isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and
                node.name == 'register' for node in tree.body)
+
+
+def _skills_mount(profile):
+    """Only the root-installed link to this release's one built-in skill.
+
+    Enumerate direct entries with lstat; never rely on rglob skipping symlinks.
+    Empty/missing skills retain the previous preparation-only behavior.
+    """
+    root = profile / 'skills'
+    try:
+        info = root.lstat()
+    except FileNotFoundError:
+        return True
+    if not stat.S_ISDIR(info.st_mode) or not _chain(root):
+        return False
+    entries = list(root.iterdir())
+    if not entries:
+        return True
+    if len(entries) != 1 or entries[0].name != 'pdf-to-markdown':
+        return False
+    mount = entries[0]
+    info = mount.lstat()
+    if not stat.S_ISLNK(info.st_mode) or info.st_uid != 0:
+        return False
+    target = Path(os.readlink(mount))
+    return target == BUILTIN_PDF_SKILL and _chain(target) and (target / 'SKILL.md').is_file()
 
 
 def _publisher_root(path, publisher, school_uid):
@@ -287,7 +315,7 @@ def inspect_profile(profile, *, env_file=None, protected_roots=(), lark_env_file
           {'mimi_tavern', 'school_ingress'})
     check('skills.mount_policy', lambda: _get(config, 'skills', 'external_dirs') == [] and
           not _get(config, 'skills', 'create_dir') and
-          not any((profile / 'skills').rglob('SKILL.md')))
+          _skills_mount(profile))
     check('isolation.home', lambda: _absolute(env.get('HOME')) and
           _absolute(env.get('HERMES_HOME')) and Path(env['HERMES_HOME']) == profile and
           Path(env['HOME']) in profile.parents and _chain(Path(env['HOME'])) and
