@@ -1,5 +1,7 @@
 现在是早上，给润发今天的早报（中文，简洁，手机上一屏能看完）。
 
+第零步之前：先调 get_context。domain 为 brief 的每一条，都是润在对话里定下的早报规则，和下面的写法冲突时照规则来。其他条目是润现在的处境（比如人在哪、某件事办到哪一步），写早报时以它们为准。
+
 第零步：先对账，再写早报。Core 里的任务、等待和日程块不会自己知道润已经办完了什么，只列不查就会一直催已经做完的事。
 1. 调 get_brief、get_tasks、get_waiting、get_schedule、get_inbox、get_moodle_assignments，拿到逾期、今天、7 天内的任务，还有等待项和今天的日程块。
 2. 两个邮箱各搜一次已发送：gmail_search 用 `in:sent newer_than:10d`，max 30。有等待项的，再按对方地址搜 `from:<对方地址> newer_than:10d`。
