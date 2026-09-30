@@ -35,6 +35,14 @@ TOOLS = [
      _schema({'days': {'type': 'integer', 'description': '1-90, default 7'},
               'symbol': {'type': 'string', 'description': 'optional, e.g. BTCUSDC; default: BTC pairs and held '
                          'assets'}})),
+    ('dca_plan', 'dca_plan', True,
+     'This period\'s DCA (定投) advice for the fixed plan: 7000 RMB total, QQQ 85% / BTC 15%, Day 0 = '
+     '2026-09-30 with 3500 / 1750 / 1750 on Day 0 / 14 / 28. Reads real holdings (BTC spot, QQQ from Stocks '
+     'trades), converts at the live USD/CNY rate (Yahoo, Bank of China fallback) and splits this period\'s '
+     'money to fill the gaps to 85/15 without selling. Advice only (DRY RUN): it places nothing. Use it for '
+     '"看看这期该怎么买" / "这期定投买多少". Report the amounts, the rate used and every warning.',
+     _schema({'invest_amount': {'type': 'number', 'description': 'RMB for this period; omit to use the '
+                                'scheduled amount of the current period'}})),
     ('binance_spot_order', 'spot_order', False,
      'Preview (default) or place a small market Spot order on BTCUSDC / BTCUSDT, sized in the quote stablecoin. '
      'Call it ONLY when the user explicitly asks to buy, sell, or preview/test an order with an amount -- never '

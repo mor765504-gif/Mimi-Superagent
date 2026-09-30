@@ -20,13 +20,14 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from client import Client  # noqa: E402
 from ledger import Ledger  # noqa: E402
+from fx import FxRate  # noqa: E402
 from service import Service  # noqa: E402
 
 SOCKET = os.environ.get('BINANCE_AGENT_SOCKET', '/run/binance-agent/agent.sock')
 DATA = Path(os.environ.get('BINANCE_AGENT_DATA', '/var/lib/binance-agent'))
 DAILY = 86400
 _SIGNATURE = re.compile(r'signature=[0-9a-fA-F]+')
-OPS = ('status', 'balance', 'activity', 'spot_order')
+OPS = ('status', 'balance', 'activity', 'spot_order', 'dca_plan')
 
 
 def load_clients(env):
@@ -81,6 +82,8 @@ class Agent:
                 result = self.service.balance()
             elif op == 'activity':
                 result = self.service.activity(args.get('days', 7), args.get('symbol'))
+            elif op == 'dca_plan':
+                result = self.service.dca_plan(args.get('invest_amount'))
             else:
                 caller = dict(req.get('caller') or {}, peer_uid=peer_uid)
                 with self._order_lock:
@@ -151,7 +154,8 @@ def main():
     reader, executor = load_clients(os.environ)
     live = os.environ.get('BINANCE_LIVE_TRADING', '0').strip() == '1'
     DATA.mkdir(parents=True, exist_ok=True)
-    service = Service(reader, executor, Ledger(str(DATA / 'orders.sqlite')), str(DATA / 'audit.jsonl'), live=live)
+    service = Service(reader, executor, Ledger(str(DATA / 'orders.sqlite')), str(DATA / 'audit.jsonl'), live=live,
+                      fx=FxRate(str(DATA / 'fx_cache.json')))
     agent = Agent(service, Scrubber([reader, executor]))
     agent.log(op='start', reader=reader.key_masked, executor=executor.key_masked if executor else None, live=live)
     threading.Thread(target=daily_check, args=(agent,), daemon=True).start()

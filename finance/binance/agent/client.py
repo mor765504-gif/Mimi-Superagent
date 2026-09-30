@@ -22,6 +22,7 @@ PUBLIC = {'/api/v3/ping', '/api/v3/time', '/api/v3/exchangeInfo', '/api/v3/ticke
 READER = {
     ('GET', '/api/v3/account'), ('GET', '/sapi/v1/account/apiRestrictions'), ('GET', '/api/v3/openOrders'),
     ('GET', '/api/v3/allOrders'), ('GET', '/api/v3/myTrades'), ('GET', '/sapi/v1/equity/market/exchangeInfo'),
+    ('GET', '/sapi/v1/equity/market/quote'), ('GET', '/sapi/v1/equity/trade/history'),
 }
 EXECUTOR = {
     ('GET', '/sapi/v1/account/apiRestrictions'), ('POST', '/api/v3/order/test'), ('POST', '/api/v3/order'),

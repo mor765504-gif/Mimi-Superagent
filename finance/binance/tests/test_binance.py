@@ -8,6 +8,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'agent'))
 import client  # noqa: E402
+import dca  # noqa: E402
+import fx  # noqa: E402
 import daemon  # noqa: E402
 import mcp_server  # noqa: E402
 import risk  # noqa: E402
@@ -49,6 +51,7 @@ class FakeBinance:
         self.placed = {}
         self.equity = {'symbols': [{'symbol': 'QQQ', 'tradability': 'TRADABLE'}]}
         self.usdc = '500.00000000'
+        self.equity_trades = []
 
     def __call__(self, method, url, headers, timeout):
         parsed = urllib.parse.urlparse(url)
@@ -73,6 +76,14 @@ class FakeBinance:
             return 200, json.dumps({'symbol': q['symbol'], 'price': '100000.00'})
         if path == '/sapi/v1/equity/market/exchangeInfo':
             return 200, json.dumps(self.equity)
+        if path == '/sapi/v1/equity/trade/history':
+            assert 'startTime' in q and 'endTime' in q
+            rows = self.equity_trades or []
+            page, size = int(q['current']), int(q['size'])
+            return 200, json.dumps({'total': len(rows), 'page': page, 'size': size,
+                                    'rows': rows[(page - 1) * size: page * size]})
+        if path == '/sapi/v1/equity/market/quote':
+            return 200, json.dumps({'symbol': 'QQQ', 'bidPrice': '499.90', 'askPrice': '500.10'})
         if path == '/api/v3/order/test':
             return 200, json.dumps({'standardCommissionForOrder': {'maker': '0.001', 'taker': '0.001'}})
         if path == '/api/v3/order' and method == 'POST':
@@ -392,11 +403,11 @@ class DaemonTest(unittest.TestCase):
 
 
 class McpTest(unittest.TestCase):
-    def test_four_tools_with_read_only_hints(self):
+    def test_tools_with_read_only_hints(self):
         tools = mcp_server.handle_message({'id': 1, 'method': 'tools/list'})['result']['tools']
         self.assertEqual({t['name']: t['annotations']['readOnlyHint'] for t in tools},
                          {'binance_status': True, 'binance_balance': True, 'binance_activity': True,
-                          'binance_spot_order': False})
+                          'dca_plan': True, 'binance_spot_order': False})
         order = [t for t in tools if t['name'] == 'binance_spot_order'][0]['inputSchema']
         self.assertFalse(order['additionalProperties'])
 
@@ -411,3 +422,131 @@ class McpTest(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class FakeFx:
+    def __init__(self, rate=7.0):
+        self.rate = rate
+
+    def usd_cny(self):
+        return {'rate': self.rate, 'source': 'test', 'as_of': 'now', 'stale': False}
+
+
+def D(x):
+    return Decimal(str(x))
+
+
+class DcaRuleTest(unittest.TestCase):
+    def test_first_period_splits_by_weight(self):
+        buy = dca.allocate(D(3500), {'QQQ': D(0), 'BTC': D(0)})
+        self.assertEqual((buy['QQQ'], buy['BTC']), (D('2975.00'), D('525.00')))
+
+    def test_new_money_fills_the_underweight_side_first_and_never_sells(self):
+        # BTC ran up: holdings 2800 QQQ / 1200 BTC (30% BTC). Target after 1750: 4972.5 / 877.5.
+        buy = dca.allocate(D(1750), {'QQQ': D(2800), 'BTC': D(1200)})
+        self.assertEqual(buy['BTC'], 0)
+        self.assertEqual(buy['QQQ'], D(1750))
+
+    def test_partial_gaps_are_split_proportionally(self):
+        buy = dca.allocate(D(1000), {'QQQ': D(2000), 'BTC': D(600)})
+        self.assertEqual(sum(buy.values()), D(1000))
+        self.assertTrue(all(v >= 0 for v in buy.values()))
+        self.assertEqual(buy['BTC'], 0)  # BTC 600 is already above its 540 target: no BTC, no selling
+        self.assertEqual(buy['QQQ'], D(1000))
+        buy = dca.allocate(D(1000), {'QQQ': D(1000), 'BTC': D(100)})
+        total = D(2100)
+        for a, w in dca.WEIGHTS.items():  # a bought asset is never pushed past its target
+            self.assertLessEqual({'QQQ': D(1000), 'BTC': D(100)}[a] + buy[a], w * total + D('0.0001'))
+
+    def test_periods(self):
+        from datetime import date
+        self.assertEqual(dca.current_period(date(2026, 9, 30))[1], D(3500))
+        self.assertEqual(dca.current_period(date(2026, 10, 13))[1], D(3500))
+        self.assertEqual(dca.current_period(date(2026, 10, 14))[1], D(1750))
+        self.assertEqual(dca.current_period(date(2026, 10, 28))[1], D(1750))
+        self.assertIsNone(dca.current_period(date(2026, 11, 11))[1])
+        self.assertIsNone(dca.current_period(date(2026, 9, 29))[1])
+
+
+class FxTest(unittest.TestCase):
+    YAHOO = json.dumps({'chart': {'result': [{'meta': {'regularMarketPrice': 6.6987,
+                                                        'regularMarketTime': 1790702440}}]}})
+    BOC = ('<table><tr><td>货币名称</td></tr><tr><td>美元</td><td>669.87</td><td>669.87</td>'
+           '<td>672.69</td><td>672.69</td><td>673.51</td><td>2026/09/30 09:18:08</td><td>09:18:08</td></tr></table>')
+
+    def make(self, answers):
+        tmp = tempfile.mkdtemp()
+
+        def get(url, timeout=10):
+            a = answers.get('yahoo' if 'yahoo' in url else 'boc')
+            if isinstance(a, Exception):
+                raise a
+            return a
+        return fx.FxRate(tmp + '/fx.json', get=get)
+
+    def test_yahoo_first(self):
+        r = self.make({'yahoo': self.YAHOO, 'boc': self.BOC}).usd_cny()
+        self.assertEqual((r['rate'], r['source']), (6.6987, 'Yahoo USDCNY=X'))
+
+    def test_boc_fallback_uses_selling_rate(self):
+        r = self.make({'yahoo': OSError('down'), 'boc': self.BOC}).usd_cny()
+        self.assertEqual((r['rate'], r['source'], r['stale']), (6.7269, '中行牌价 现汇卖出价', False))
+
+    def test_cache_then_refuse(self):
+        f = self.make({'yahoo': self.YAHOO})
+        f.usd_cny()
+        f._get = lambda url, timeout=10: (_ for _ in ()).throw(OSError('offline'))
+        r = f.usd_cny()
+        self.assertTrue(r['stale'])
+        self.assertEqual(r['rate'], 6.6987)
+        with self.assertRaises(fx.FxUnavailable):
+            self.make({'yahoo': OSError('x'), 'boc': OSError('y')}).usd_cny()
+
+    def test_absurd_rate_rejected(self):
+        bad = json.dumps({'chart': {'result': [{'meta': {'regularMarketPrice': 0.14, 'regularMarketTime': 1}}]}})
+        r = self.make({'yahoo': bad, 'boc': self.BOC}).usd_cny()
+        self.assertEqual(r['source'], '中行牌价 现汇卖出价')
+
+
+class DcaPlanTest(unittest.TestCase):
+    def test_day0_plan_from_real_holdings(self):
+        svc, fake, clock, _ = make()
+        clock.t = 1790700000.0  # 2026-09-30 +08
+        svc.fx = FakeFx(7.0)
+        svc.refresh()
+        # 150 buys of 0.01 and 50 sells of 0.01 across two pages -> 1 share = 500 USD = 3500 RMB
+        fake.equity_trades = [{'symbol': 'QQQ', 'side': 'BUY', 'qty': '0.01'}] * 150 + \
+            [{'symbol': 'QQQ', 'side': 'SELL', 'qty': '0.01'}] * 50
+        plan = svc.dca_plan()
+        self.assertEqual(plan['mode'], 'DRY RUN')
+        self.assertEqual(plan['invest_rmb'], '3500')
+        # holdings: BTC 0.001 * 100000 = 100 USD = 700 RMB; QQQ 3500 RMB; total after = 7700
+        # targets: QQQ 6545 (gap 3045), BTC 1155 (gap 455) -> exactly 3500
+        self.assertEqual(plan['suggestion']['QQQ']['rmb'], '3045')
+        self.assertEqual(plan['suggestion']['BTC']['rmb'], '455')
+        self.assertEqual(plan['holdings']['QQQ']['qty'], '1')
+        self.assertEqual(fake.paths('GET').count('/sapi/v1/equity/trade/history'), 2)
+        self.assertEqual(plan['holdings']['QQQ']['price_usd'], '500')
+        self.assertNotIn('/api/v3/order', fake.paths('POST'))
+        self.assertNotIn('/api/v3/order/test', fake.paths('POST'))
+
+    def test_explicit_amount_and_cash_warning(self):
+        svc, fake, clock, _ = make()
+        svc.fx = FakeFx(7.0)
+        fake.usdc = '10.00000000'
+        plan = svc.dca_plan(invest_amount=1750)
+        self.assertEqual(plan['invest_rmb'], '1750')
+        self.assertTrue(any('transfer from Funding' in w for w in plan['warnings']))
+
+    def test_qqq_trades_unreadable_is_flagged(self):
+        svc, fake, clock, _ = make()
+        svc.fx = FakeFx(7.0)
+        fake.equity_trades = None
+
+        def broken(method, url, headers, timeout, _orig=fake):
+            if 'trade/history' in url:
+                return 400, '{"code": -1002, "msg": "not authorized"}'
+            return _orig(method, url, headers, timeout)
+        svc.reader._transport = broken
+        plan = svc.dca_plan(invest_amount=3500)
+        self.assertTrue(any('QQQ holdings unreadable' in w for w in plan['warnings']))

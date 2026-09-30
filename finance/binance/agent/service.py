@@ -12,6 +12,7 @@ import uuid
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 
+import dca
 import risk
 from client import RECV_WINDOW, BinanceError, Unknown
 from ledger import Duplicate, audit
@@ -70,8 +71,8 @@ def qqq_buyable(entry):
 
 
 class Service:
-    def __init__(self, reader, executor, ledger, audit_path, live=False, clock=time.time):
-        self.reader, self.executor, self.ledger = reader, executor, ledger
+    def __init__(self, reader, executor, ledger, audit_path, live=False, clock=time.time, fx=None):
+        self.reader, self.executor, self.ledger, self.fx = reader, executor, ledger, fx
         self.audit_path, self.live, self._clock = audit_path, live, clock
         self.cap = {'mode': 'UNAVAILABLE', 'checked_at': None, 'error': 'not checked yet'}
 
@@ -206,6 +207,100 @@ class Service:
                            'order_id': t.get('orderId'), 'time': iso(t.get('time'))} for t in fills],
                 'fees': {a: num(v) for a, v in fees.items()},
                 'failed_orders': failed + local, 'errors': errors}
+
+    # ---------- DCA plan (advice only) ----------
+    def _qqq_position(self):
+        """QQQ shares from Stocks trade history (Binance has no Stocks holdings endpoint): filled buys minus
+        filled sells since 30 days before Day 0, paged 100 at a time. Returns (quantity, error or None)."""
+        start = int(datetime(dca.DAY0.year, dca.DAY0.month, dca.DAY0.day, tzinfo=TZ).timestamp() * 1000) - 30 * 86400000
+        end, qty, page = int(self._clock() * 1000), Decimal(0), 1
+        while True:
+            try:
+                data = self.reader.signed('GET', '/sapi/v1/equity/trade/history',
+                                          {'symbol': 'QQQ', 'startTime': start, 'endTime': end,
+                                           'current': page, 'size': 100})
+            except (BinanceError, Unknown) as exc:
+                return Decimal(0), str(exc)
+            rows = (data or {}).get('rows') or []
+            for t in rows:
+                q = risk.to_decimal(t.get('qty'))
+                if str(t.get('symbol', 'QQQ')).upper() == 'QQQ' and q is not None:
+                    qty += q if str(t.get('side')).upper() == 'BUY' else -q
+            if len(rows) < 100 or page * 100 >= int((data or {}).get('total') or 0) or page >= 50:
+                return qty, None
+            page += 1
+
+    def _qqq_price(self):
+        try:
+            data = self.reader.keyed('/sapi/v1/equity/market/quote', {'symbol': 'QQQ'})
+        except (BinanceError, Unknown) as exc:
+            return None, str(exc)
+        q = _find_symbol(data, 'QQQ') or (data if isinstance(data, dict) else {})
+        for k in ('price', 'lastPrice', 'last', 'close'):
+            if risk.to_decimal(q.get(k)):
+                return risk.to_decimal(q[k]), None
+        bid, ask = risk.to_decimal(q.get('bidPrice', q.get('bid'))), risk.to_decimal(q.get('askPrice', q.get('ask')))
+        if bid and ask:
+            return (bid + ask) / 2, None
+        return None, 'no price field in quote'
+
+    def dca_plan(self, invest_amount=None):
+        today = datetime.fromtimestamp(self._clock(), TZ).date()
+        period, scheduled, next_date = dca.current_period(today)
+        invest = risk.to_decimal(invest_amount) if invest_amount not in (None, '') else scheduled
+        if invest is None or invest <= 0:
+            return {'mode': 'DRY RUN', 'period': period, 'error': 'no amount for this period; give invest_amount'}
+        fx = self.fx.usd_cny()
+        rate = Decimal(str(fx['rate']))
+        warnings = []
+
+        account = self.reader.signed('GET', '/api/v3/account', {'omitZeroBalances': 'true'})
+        free = {b['asset']: (risk.to_decimal(b['free']) or Decimal(0)) + (risk.to_decimal(b['locked']) or Decimal(0))
+                for b in account.get('balances', [])}
+        btc_price = risk.to_decimal(self.reader.public('/api/v3/ticker/price', {'symbol': 'BTCUSDT'})['price'])
+        btc_qty = free.get('BTC', Decimal(0))
+        qqq_qty, qqq_err = self._qqq_position()
+        if qqq_err:
+            warnings.append('QQQ holdings unreadable (%s); counted as 0' % qqq_err)
+        qqq_price, price_err = self._qqq_price()
+        if qqq_qty and qqq_price is None:
+            warnings.append('QQQ price unavailable (%s); holding counted as 0' % price_err)
+        usd = {'BTC': btc_qty * btc_price, 'QQQ': qqq_qty * qqq_price if qqq_price else Decimal(0)}
+        rmb = {a: v * rate for a, v in usd.items()}
+        buy = dca.allocate(invest, rmb)
+
+        cash_usd = free.get('USDT', Decimal(0)) + free.get('USDC', Decimal(0))
+        invest_usd = invest / rate
+        if cash_usd < invest_usd:
+            warnings.append('spot USDT+USDC %s < %s needed; transfer from Funding before buying'
+                            % (dca.money(cash_usd, '0.01'), dca.money(invest_usd, '0.01')))
+        btc_min = Decimal(5)
+        if 0 < buy['BTC'] / rate < btc_min:
+            warnings.append('BTC portion below Binance minimum order (%s USDT)' % btc_min)
+        if not self.cap.get('qqq'):
+            warnings.append('QQQ not confirmed tradable in the last capability check')
+        holdings_total = sum(rmb.values(), Decimal(0))
+        return {
+            'mode': 'DRY RUN',
+            'period': period, 'scheduled_rmb': str(scheduled) if scheduled else None,
+            'next_date': str(next_date) if next_date else None,
+            'invest_rmb': str(dca.money(invest)), 'invest_usdt': str(dca.money(invest_usd, '0.01')),
+            'fx': {'usd_cny': fx['rate'], 'source': fx['source'], 'as_of': fx['as_of'], 'stale': fx.get('stale', False)},
+            'holdings': {
+                'BTC': {'qty': num(btc_qty), 'price_usdt': num(btc_price), 'value_rmb': str(dca.money(rmb['BTC']))},
+                'QQQ': {'qty': num(qqq_qty), 'price_usd': num(qqq_price) if qqq_price else None,
+                        'value_rmb': str(dca.money(rmb['QQQ'])), 'source': 'Stocks trade history'},
+                'total_rmb': str(dca.money(holdings_total)),
+                'weights_now': {a: str(dca.money(v / holdings_total * 100, '0.1')) + '%' for a, v in rmb.items()}
+                if holdings_total else None,
+                'spot_cash_usdt': num(cash_usd)},
+            'target_weights': {a: str(w * 100) + '%' for a, w in dca.WEIGHTS.items()},
+            'suggestion': {a: {'rmb': str(dca.money(v)), 'usdt': str(dca.money(v / rate, '0.01'))} for a, v in buy.items()},
+            'rule': 'new money fills the gaps to 85/15; nothing is sold',
+            'plan': {'total_rmb': str(dca.TOTAL_RMB), 'day0': str(dca.DAY0),
+                     'schedule': ['Day %d: %s' % (d, a) for d, a in dca.SCHEDULE]},
+            'warnings': warnings,
+        }
 
     # ---------- orders ----------
     def _day_start_ms(self):
