@@ -36,6 +36,12 @@ field grants authority. A read-only ToolContext cannot run commands.
   Stale/unavailable balance is never zero. Paused/cancelled policies stay disabled.
   List includes last_delivery separately from last_notification.
 
+## Main Hermes profile reachability
+
+The four subscription tools are part of Core MCP. Main-profile registry/config
+reachability evidence and the conditional server-local tool filter patch are maintained
+in [the default profile deployment notes](../../deploy/hermes/default/README.md).
+
 ## Local reminder worker seam
 
 `run_once(client.subscriptions, authorized_notifier)` leases the **existing Core jobs**
@@ -45,13 +51,82 @@ to the notifier as its idempotency key. The notifier must return
 `{status: sent|failed|unknown, message_id?: string}`; sent without a message id,
 transport exceptions and malformed results are unknown. No default notifier is wired.
 
+## Secretary tick projection
+
+`project_due_reminders(core_port)` invokes at most one `run_once` iteration through
+`core_port.subscriptions`. Its notifier uses `core_port.tool('record_task', ...)` to
+persist a Core task, with `request_key=event_key`, `origin='subscription_reminder'`,
+and `due=reminder.due_at` (the reminder time, not the future renewal date). It then
+confirms `update_task(kind='FIXED', expected_version=...)` on its own open task before
+finishing the receipt. FIXED reminders stay visible in `get_tasks` and `get_brief`
+without becoming assumed 60-minute planner work or producing overloads. Replayed
+request keys use the existing task; a different origin is never modified or accepted.
+These are trusted internal Core socket calls; the public MCP `record_task` schema
+need not expose `origin` for this entry to work.
+
+Core's existing `subscription_notifications` stores `status='sent'` and
+`message_id='core-task:<task_id>'` for a confirmed internal projection. This follows
+its nonempty durable-ID contract; **it is not an external send or phone-delivery
+receipt**. The tick entry returns `status='projected'` to make that distinction.
+The task's renewal/balance facts are rendered into notes; subscription facts stay
+unchanged. The existing brief/tasks read path consumes the task. No Lark client,
+private-chat binding, credentials, model, new cron or database is required, and this
+entry does not itself push notifications to Lark or Google Calendar.
+
+Secretary tick wiring after BD's separately owned change is merged (inside `run_tick`,
+before planning, and included in the returned summary without short-circuiting):
+
+```python
+from adapters.subscriptions.reminder import project_due_reminders
+subscription_result = project_due_reminders(core)
+# Add to the existing returned summary: "subscriptions": subscription_result
+```
+
+Core's clock owns due checks; no caller-supplied clock is sent over IPC. A missing task
+port returns `unavailable` without leasing jobs. Worker/Core exceptions return bounded
+`error` results with only the exception class. Lost/unavailable/malformed task or
+update receipts finish as `unknown`, never as confirmed projection. The caller should
+continue its other steps on these results. The generic `run_once(call, notify)` seam
+remains available for separately authorized external notifiers; no default external
+notifier is wired.
+
+Limits and recovery:
+
+- One due job per tick includes fenced/skipped jobs. With the existing 30-minute timer,
+  simultaneous jobs queue up: the Nth job can wait roughly another `(N-1)*30` minutes,
+  in addition to initial timer alignment (and skipped jobs/service downtime).
+- `record_task`, `update_task` and receipt finish are separate Core transactions. A
+  crash, response loss or update failure between them can leave a MOVABLE task despite
+  an `unknown` receipt. A concurrent planner can also observe the brief intermediate
+  MOVABLE state. Successful projection confirms FIXED before subsequent tick planning;
+  on an unknown result, continuing the tick may still plan a leftover MOVABLE task.
+  Before resuming a policy, inspect the event-key task/receipt, and use existing
+  `update_task` with its current version to set an owned open reminder to FIXED;
+  resolve uncertain outcomes before scheduling another attempt. Do not silently retry
+  unknowns, delete tasks or rewrite historical receipts. Atomic creation with kind
+  would require a separate Core interface change outside this package.
+- Pause/cancel/version changes before prepare fence queued jobs. Once prepared, a task
+  projection already in progress may complete; later policy changes do not retract
+  an existing task. Close an obsolete reminder through the existing task commands.
+- This package does not edit secretary tick or prove scheduled production execution
+  or phone delivery. Deploy and connect the caller separately.
+
+Tests (from repository root, local temporary SQLite fixtures only):
+
+```bash
+PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=core:. python3 -m unittest discover -s adapters/subscriptions/tests -v
+PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=core:. python3 -m unittest adapters.tests.test_secretary_tick -v
+PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=core:. python3 -m unittest core.tests.test_subscriptions core.tests.test_subscription_reminders core.tests.test_subscription_interfaces core.tests.test_subscription_trust core.tests.test_subscription_host core.tests.test_jobs core.tests.test_tasks core.tests.test_scheduling core.tests.test_registry core.tests.test_tool_brief core.tests.test_mcp_server core.tests.test_core_protocol -v
+```
+
 Persistence is outside the external send: no network call holds a SQLite transaction.
 Old queued/leased versions cannot prepare after pause/cancel/reschedule. A send already
 prepared and in flight cannot be revoked; its result is retained and cannot update a
 newer reminder. A sending intent left by a crash becomes unknown on recovery and is
 not automatically resent. Failed/unknown attempts are retained for review; explicit
 policy update/resume can schedule another attempt after checking the prior outcome.
-Sent is transport confirmation, not user-device receipt or actual renewal completion.
+For an external notifier, sent is transport confirmation, not user-device receipt or
+actual renewal completion; the internal task projection uses the distinct meaning above.
 
 ## P8.3 extraction seam
 
