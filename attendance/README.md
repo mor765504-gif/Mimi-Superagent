@@ -34,6 +34,7 @@ get_my_attendance_codes(week)  ← GET /v1/attendance?week=N, /v1/secretary/brie
 |---|---|
 | `moodle/` | Production collector (baseline commit a70bdc7) + `attendance_helpers.mjs` / `attendance_capture.mjs` / `attendance_watch.mjs` |
 | `migrations/012_attendance_codes.sql` | Idempotent migration; seeds the S2 2026 teaching weeks and the student's classes |
+| `migrations/014_s2_2026_sem_break.sql` | Moves S2 2026 weeks 9-12 past the 21-27 Sep mid-semester break |
 | `extractor/attendance/` | `docx_map` `documents` `vision` `transport` `validate` `text_parser` `pipeline` `query` |
 | `api/attendance_api.py` | Wraps the pinned API release and adds `/v1/attendance` |
 | `deploy/` | `deploy.sh`, systemd units |

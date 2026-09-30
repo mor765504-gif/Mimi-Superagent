@@ -43,7 +43,7 @@
 
 ## 运行状态（来源：`docs/SERVER_STATE.md`，2026-09-23 记录，本次未重新观测）
 
-以下均为 active/running：`hermes-gateway-7944f2ae`、`assisthub-lark-status.timer`、`assisthub-lark-brief.timer`、`assisthub-share-intake`、`assisthub-ai-daily.timer`，以及 `link-intake`、`ai-daily` 两个 profile。
+以下均为 active/running：`hermes-gateway-7944f2ae`、`assisthub-lark-status.timer`、`assisthub-lark-brief.timer`（2026-09-30 起停用，只留 07:45 秘秘早报）、`assisthub-share-intake`、`assisthub-ai-daily.timer`，以及 `link-intake`、`ai-daily` 两个 profile。
 
 已知坑：网关运行中新增的 profile 能连上 Lark，但要等网关重启后才会加载它的 MCP。
 

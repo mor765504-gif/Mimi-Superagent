@@ -205,5 +205,29 @@ class ReadOnlyHintTests(unittest.TestCase):
         self.assertTrue(tools["gmail_search"]["annotations"]["readOnlyHint"])
 
 
+class ReadOnlyModeTests(unittest.TestCase):
+    """GWS_READ_ONLY=1 (the unattended cron brief): only reading tools exist."""
+
+    def test_lists_only_reading_tools(self):
+        tools = m.handle_message({"id": 1, "method": "tools/list"}, None, read_only=True)["result"]["tools"]
+        self.assertEqual({t["name"] for t in tools}, m.READ_ONLY)
+
+    def test_refuses_writes_without_reaching_the_skill(self):
+        skill = fake_skill()
+        for name, args in (("gmail_send", {"to": "a@b.c", "subject": "S", "body": "B"}),
+                           ("gmail_bulk_modify", {"query": "x", "remove_labels": ["UNREAD"]})):
+            response = m.handle_message({"jsonrpc": "2.0", "id": 4, "method": "tools/call",
+                                         "params": {"name": name, "arguments": args}}, skill, read_only=True)
+            self.assertEqual(response["error"]["code"], -32602)
+        self.assertEqual(skill.calls, [])
+
+    def test_reads_still_work(self):
+        skill = fake_skill()
+        response = m.handle_message({"jsonrpc": "2.0", "id": 5, "method": "tools/call",
+                                     "params": {"name": "gmail_search", "arguments": {"query": "in:sent"}}},
+                                    skill, read_only=True)
+        self.assertFalse(response["result"]["isError"])
+
+
 if __name__ == "__main__":
     unittest.main()
