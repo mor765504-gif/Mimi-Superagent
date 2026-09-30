@@ -42,6 +42,14 @@ class WebAdapter:
 
     async def research(self, execution_id, arguments):
         args = public_arguments(arguments)
+        capabilities = {'web_search': {'availability': 'unavailable', 'reason': 'web_search_unavailable'}}
+        if self.execution is None:
+            return {'execution_id': execution_id, 'status': 'unknown',
+                    'availability': 'unavailable', 'reason': 'web_search_unavailable',
+                    'capabilities': capabilities,
+                    'claims': [], 'sources': [], 'conflicts': [],
+                    'coverage': {'gaps': ['web_search_unavailable'], 'exhaustive': False},
+                    'unknowns': ['web_search_unavailable'], 'errors': [], 'usage_refs': []}
         deep = args["mode"] == "research"
         request = ExecutionRequest(execution_id, execution_id, "public_research", "public_research", args,
                                    output_schema=RESEARCH_SCHEMA,
@@ -51,10 +59,15 @@ class WebAdapter:
         if result.execution_id != execution_id:
             raise ValueError("execution_mismatch")
         try:
-            return normalize(result, args["allowed_domains"])
+            normalized = normalize(result, args["allowed_domains"])
+            normalized['capabilities'] = capabilities
+            if 'web_search_unavailable' in normalized['coverage']['gaps'] + normalized['errors']:
+                normalized.update(availability='unavailable', reason='web_search_unavailable')
+            return normalized
         except (ValueError, TypeError, KeyError):
             # Preserve usage for a malformed semantic response without promoting it.
             return {"execution_id": execution_id, "status": "unknown", "claims": [], "sources": [],
+                    'capabilities': capabilities,
                     "coverage": {"gaps": ["invalid_evidence_shape"], "exhaustive": False},
                     "unknowns": ["invalid_evidence_shape"], "usage_refs": list(result.usage_refs)}
 
