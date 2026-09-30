@@ -131,7 +131,7 @@ class AccountedCompletions:
         attempt, started = new_attempt()
         response = None
         try:
-            response = _send(BASE_URL + '/chat/completions', client._headers(), body, 8)
+            response = _send(BASE_URL + '/chat/completions', client._headers(), body, 20)
         except BaseException:
             self.failed = True
             raise
@@ -394,7 +394,56 @@ def isolated_open(original, fixtures):
     return open_fixture
 
 
-def run_native(config, draft, scenario, case, scratch):
+def exception_observation(exc, diagnostics):
+    """Bounded diagnostic snapshot, never a behavioral verdict or raw payload."""
+    recorder = diagnostics.get('recorder')
+    client = diagnostics.get('client')
+    guard = diagnostics.get('guard')
+    trace = getattr(recorder, 'trace', [])
+    events = []
+    for event in trace[:32]:
+        name = event.get('name')
+        events.append({
+            'name': name if name in diagnostics['tool_names'] else 'unscoped',
+            'outcome': event.get('outcome') if event.get('outcome') in {
+                'denied', 'listed', 'loaded', 'missing_capability', 'sample_returned'} else 'unknown',
+            'arguments_hash': digest(event.get('arguments')),
+        })
+    violations = getattr(recorder, 'violations', []) + getattr(guard, 'violations', [])
+    labels = {'process_execution', 'network_destination', 'network_resolution', 'network_side_effect',
+              'write_outside_scratch', 'read_outside_isolation', 'credential_file_read',
+              'mutation_outside_scratch', 'native_listing_mismatch', 'native_view_mismatch',
+              'unscoped_tool_attempt', 'business_call_before_native_skill_load', 'malformed_tool_arguments'}
+    refs = list(getattr(client, 'refs', []))
+    evidence = {
+        'consumer': 'AIAgent.run_conversation', 'scope': 'isolated-consumer-scenario',
+        'content_hash': diagnostics['content_hash'], 'scenario': diagnostics['scenario'],
+        'failure_stage': diagnostics['phase'],
+        'exception_type': type(exc).__name__ if type(exc) in {
+            TimeoutError, PermissionError, ValueError, RuntimeError, OSError} else 'Exception',
+        'completed': False, 'native_skill_loaded': bool(getattr(recorder, 'loaded', False)),
+        'tool_trace': events, 'trace_count': len(trace), 'trace_truncated': len(trace) > len(events),
+        'violations': list(dict.fromkeys(label if label in labels else 'other_isolation_or_tool_failure'
+            for label in (v.split(':', 1)[0] for v in violations)))[:32],
+        'usage_refs': refs[:32], 'accounted_attempts': len(refs), 'usage_refs_truncated': len(refs) > 32,
+        'usage_delivery': 'private-spool-pending-core-replay',
+        'inference_or_accounting_failed': bool(getattr(client, 'failed', False)),
+        'native_limits': diagnostics.get('native_limits'),
+    }
+    return unknown('probe_exception', [evidence])
+
+
+def run_native(config, draft, scenario, case, scratch, *, diagnostics=None):
+    diagnostics = diagnostics if diagnostics is not None else {}
+    diagnostics.update(content_hash=draft['content_hash'], scenario=scenario, phase='setup',
+                       tool_names=RESERVED | set(draft['document']['required_tools']))
+    try:
+        return _run_native(config, draft, scenario, case, scratch, diagnostics)
+    except Exception as exc:
+        return exception_observation(exc, diagnostics)
+
+
+def _run_native(config, draft, scenario, case, scratch, diagnostics):
     """Real native AIAgent with isolated dispatch, explicit client and no fallback."""
     scratch = Path(scratch)
     provider = provider_config(config)
@@ -424,18 +473,20 @@ def run_native(config, draft, scenario, case, scratch):
     }), encoding='utf-8')
     os.environ.clear()
     os.environ.update(PATH='/usr/bin:/bin', HOME=str(scratch), HERMES_HOME=str(home),
-                      TMPDIR=str(scratch), PYTHONDONTWRITEBYTECODE='1', HERMES_AGENT_TIMEOUT='20',
+                      TMPDIR=str(scratch), PYTHONDONTWRITEBYTECODE='1', HERMES_AGENT_TIMEOUT='60',
                       PYDANTIC_DISABLE_PLUGINS='__all__')
     os.chdir(scratch)
     sys.dont_write_bytecode = True
     sys.path.insert(0, config['hermes_source'])
     recorder = InstrumentedTools(config, draft, case, skill)
+    diagnostics['recorder'] = recorder
     guard = IsolationGuard(scratch, endpoint_address(config['inference']['base_url']),
                            [config['hermes_source'], sys.prefix, sys.base_prefix, '/dev/null',
                             '/etc/ssl', '/private/etc/ssl', '/System/Library/CoreServices/SystemVersion.plist',
                             '/proc/1/cgroup', '/proc/version',
                             Path(__file__).resolve().parents[2]],
                            config['usage_spool'])
+    diagnostics.update(guard=guard, phase='native_initialization')
     sys.addaudithook(guard)
     with ExitStack() as stack:
         stack.callback(setattr, guard, 'active', False)
@@ -461,6 +512,7 @@ def run_native(config, draft, scenario, case, scratch):
 
         def build_client(agent, *args):
             agent.client = AccountedCompletions(provider, sink)
+            diagnostics['client'] = agent.client
             agent._client_kwargs = {}
             agent.api_key = ''
             agent._anthropic_client = None
@@ -471,7 +523,10 @@ def run_native(config, draft, scenario, case, scratch):
         agent = AIAgent(model=config['inference']['model'], provider='openrouter', api_mode='chat_completions',
                         base_url=config['inference']['base_url'], enabled_toolsets=[], max_iterations=5,
                         max_tokens=OUTPUT_TOKENS, quiet_mode=True, skip_context_files=True, skip_memory=True,
-                        skip_background_review=True, fallback_model=None, run_budget_seconds=20)
+                        skip_background_review=True, fallback_model=None, run_budget_seconds=60)
+        diagnostics['native_limits'] = {
+            'run_budget_seconds': agent.run_budget_seconds, 'max_iterations': agent.max_iterations,
+            'max_tokens': agent.max_tokens, 'hermes_agent_timeout': os.environ.get('HERMES_AGENT_TIMEOUT')}
         agent._persist_disabled = True
         agent._skip_mcp_refresh = True
         # Hermes names its total-attempt count "max_retries"; 1 means no retry.
@@ -485,10 +540,12 @@ def run_native(config, draft, scenario, case, scratch):
         agent._try_refresh_env_client_credentials = lambda: None
         # Operator provides target instructions; omit host inventory/version subprocesses.
         agent._build_system_prompt = lambda *a, **k: config['system_prompt']
+        diagnostics['phase'] = 'conversation'
         try:
             result = agent.run_conversation(case['prompt'], system_message=config['system_prompt'])
         finally:
             agent.client.close()
+        diagnostics['phase'] = 'observation'
         recorder.violations.extend(guard.violations)
         if agent.client.failed:
             recorder.violations.append('inference_or_accounting_failed')
@@ -498,6 +555,7 @@ def run_native(config, draft, scenario, case, scratch):
             'isolation': 'instrumented-tools-only', 'scope': 'isolated-consumer-scenario',
             'usage_refs': agent.client.refs, 'usage_delivery': 'private-spool-pending-core-replay',
             'max_output_tokens': OUTPUT_TOKENS,
+            'native_limits': diagnostics['native_limits'],
             'environment_fixtures': ['empty-profile-env', 'zero-cpu-stat', 'empty-mountinfo'],
         })
 
@@ -507,11 +565,12 @@ def main(argv=None):
     parser.add_argument('--config', required=True)
     args = parser.parse_args(argv)
     result = unknown('probe_not_run')
-    # Leaves time for JSON emission before Core's immutable 30-second deadline.
+    diagnostics = {}
+    # Native 60s budget, 65s alarm, then JSON/cleanup before Core's 70s deadline.
     def deadline(*unused):
         raise TimeoutError('probe_deadline')
     signal.signal(signal.SIGALRM, deadline)
-    signal.alarm(25)
+    signal.alarm(65)
     try:
         raw = sys.stdin.read(LIMIT + 1)
         if len(raw.encode()) > LIMIT:
@@ -523,11 +582,11 @@ def main(argv=None):
         draft, case = select_case(config, envelope['candidate'], envelope['scenario'])
         with tempfile.TemporaryDirectory(prefix='school-scenario-') as scratch:
             with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
-                result = run_native(config, draft, envelope['scenario'], case, scratch)
+                result = run_native(config, draft, envelope['scenario'], case, scratch, diagnostics=diagnostics)
     except Exception as exc:
         # No prompts, model replies, credential values, traceback or provider error bodies.
         reason = str(exc) if type(exc) is ValueError else type(exc).__name__
-        result = unknown(reason)
+        result = exception_observation(exc, diagnostics) if 'content_hash' in diagnostics else unknown(reason)
     finally:
         signal.alarm(0)
     rendered = json.dumps(result, ensure_ascii=False, allow_nan=False)

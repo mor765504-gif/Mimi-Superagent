@@ -5,10 +5,39 @@ import os
 from pathlib import Path
 import tempfile
 import unittest
+from types import SimpleNamespace
+from unittest.mock import patch
 from datetime import datetime, timezone
 
 from adapters.secretary_school.tests import test_runtime as runtime_tests
 from adapters.secretary_school.tests.test_skill_candidates import document, Scenarios
+
+
+class TrustedScenarioBoundsTests(unittest.TestCase):
+    def test_outer_deadline_preserves_probe_diagnostics_and_replays_once(self):
+        from assisthub_core.skills_release import runtime
+        with tempfile.TemporaryDirectory(dir=Path(__file__).resolve().parents[2]) as directory:
+            command = Path(directory) / 'probe'
+            command.write_text('#!/bin/sh\nexit 1\n'); command.chmod(0o700)
+            replayed = []
+            runner = runtime.TrustedScenarioCommand([str(command)], replay=lambda: replayed.append(True))
+            observation = {'status': 'unknown', 'observed': None, 'reason': 'probe_exception',
+                'evidence': [{'failure_stage': 'conversation', 'exception_type': 'TimeoutError',
+                    'usage_refs': ['durable-fixture-ref'], 'tool_trace': [{'name': 'skills_list', 'outcome': 'listed'}]}]}
+            with patch.object(runtime.subprocess, 'run', return_value=SimpleNamespace(
+                    returncode=0, stdout=json.dumps(observation))) as run:
+                self.assertEqual(runner.run({'content_hash': 'fixture'}, 'positive'), observation)
+            self.assertEqual(run.call_args.kwargs['timeout'], 70)
+            self.assertEqual(run.call_args.kwargs['env'], {'PATH': '/usr/bin:/bin', 'PYTHONDONTWRITEBYTECODE': '1'})
+            self.assertEqual(json.loads(run.call_args.kwargs['input'])['scenario'], 'positive')
+            self.assertEqual(replayed, [True])
+            replayed.clear()
+            with patch.object(runtime.subprocess, 'run', side_effect=runtime.subprocess.TimeoutExpired(
+                    [str(command)], 70, output='private-provider-output')):
+                failed = runner.run({}, 'positive')
+            self.assertEqual(failed, {'status': 'unknown', 'observed': None, 'evidence': []})
+            self.assertEqual(replayed, [True])
+            self.assertNotIn('private-provider-output', str(failed))
 
 
 class ReleaseRuntimeTests(unittest.TestCase):

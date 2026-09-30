@@ -12,6 +12,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from types import SimpleNamespace
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -237,7 +238,7 @@ class ScenarioProbeTests(unittest.TestCase):
         self.assertEqual(body['provider']['order'], ['deepinfra'])
         self.assertTrue(body['provider']['require_parameters'])
         self.assertEqual(body['max_tokens'], 2048)
-        self.assertEqual(send.call_args.args[3], 8)
+        self.assertEqual(send.call_args.args[3], 20)
         record = json.loads(next(self.spool.glob('*.json')).read_text())
         self.assertEqual(record['cost_usd'], 0.004)
         with patch.object(client.sink, 'record', side_effect=OSError), patch.object(openrouter_client, '_send', return_value=response):
@@ -245,6 +246,84 @@ class ScenarioProbeTests(unittest.TestCase):
         with patch.object(openrouter_client, '_send') as send, self.assertRaises(RuntimeError):
             client.create(model=probe.MODEL, messages=[])
         send.assert_not_called()
+
+    def test_native_exception_preserves_sanitized_trace_and_durable_usage(self):
+        from adapters.intelligence import openrouter_client
+        from adapters.intelligence.usage import UsageSink
+        private = 'private-prompt-path-and-provider-body'
+        recorder = self.recorder('positive'); recorder.loaded = True
+        recorder.trace = [{'name': 'read_calendar', 'arguments': {'day': private}, 'outcome': 'sample_returned'}]
+        guard = SimpleNamespace(violations=['read_outside_isolation:/private/' + private])
+        client = probe.AccountedCompletions(probe.provider_config(self.config), UsageSink(lambda r: None, self.spool))
+        def fail(config, draft, scenario, case, scratch, diagnostics):
+            diagnostics.update(recorder=recorder, guard=guard, client=client, phase='conversation')
+            client.create(model=probe.MODEL, messages=[])
+        with patch.object(probe, '_run_native', side_effect=fail), \
+                patch.object(openrouter_client, '_send', side_effect=TimeoutError(private)):
+            result = probe.run_native(self.config, self.draft, 'positive', self.case('positive'), self.root)
+        self.assertEqual(result['status'], 'unknown'); self.assertIsNone(result['observed'])
+        evidence = result['evidence'][0]
+        self.assertEqual(evidence['exception_type'], 'TimeoutError')
+        self.assertEqual(evidence['failure_stage'], 'conversation')
+        self.assertTrue(evidence['native_skill_loaded'])
+        self.assertEqual(evidence['violations'], ['read_outside_isolation'])
+        self.assertEqual(evidence['usage_refs'], client.refs)
+        self.assertEqual(evidence['accounted_attempts'], 1)
+        self.assertTrue(evidence['inference_or_accounting_failed'])
+        record = json.loads(next(self.spool.glob('*.json')).read_text())
+        self.assertEqual(evidence['usage_refs'], [record['attempt_id']])
+        self.assertEqual(record['raw_usage']['outcome'], 'uncertain')
+        self.assertNotIn('arguments', evidence['tool_trace'][0])
+        self.assertIn('arguments_hash', evidence['tool_trace'][0])
+        self.assertNotIn(private, json.dumps(result))
+
+    def test_cli_alarm_retains_diagnostics_and_keeps_bounded_deadline(self):
+        recorder = self.recorder('positive')
+        recorder.trace.append({'name': 'skills_list', 'arguments': {}, 'outcome': 'listed'})
+        def interrupted(config, draft, scenario, case, scratch, diagnostics):
+            diagnostics.update(recorder=recorder, phase='conversation',
+                               client=SimpleNamespace(refs=['durable-fixture-ref'], failed=True))
+            handler.call_args.args[1](probe.signal.SIGALRM, None)
+        output = io.StringIO()
+        with patch.object(probe.signal, 'signal') as handler, patch.object(probe.signal, 'alarm') as alarm, \
+                patch.object(probe, 'load_config', return_value=self.config), \
+                patch.object(probe, '_run_native', side_effect=interrupted), \
+                patch('sys.stdin', io.StringIO(json.dumps({'candidate': self.draft, 'scenario': 'positive'}))), \
+                contextlib.redirect_stdout(output):
+            self.assertEqual(probe.main(['--config', '/unused/fixture']), 0)
+        self.assertEqual([call.args[0] for call in alarm.call_args_list], [65, 0])
+        result = json.loads(output.getvalue())
+        self.assertEqual(result['status'], 'unknown'); self.assertIsNone(result['observed'])
+        self.assertEqual(result['evidence'][0]['exception_type'], 'TimeoutError')
+        self.assertEqual(result['evidence'][0]['tool_trace'][0]['outcome'], 'listed')
+        self.assertEqual(result['evidence'][0]['usage_refs'], ['durable-fixture-ref'])
+
+    def test_cli_cleanup_exception_retains_bounded_snapshot_without_raw_text(self):
+        private = 'private-secret-exception-message'
+        recorder = self.recorder('positive')
+        recorder.trace = [{'name': private, 'arguments': {'text': private}, 'outcome': private}] * 40
+        def completed(config, draft, scenario, case, scratch, diagnostics):
+            diagnostics.update(recorder=recorder, phase='observation')
+            return probe.unknown('fixture_incomplete')
+        output = io.StringIO()
+        with patch.object(probe, 'load_config', return_value=self.config), \
+                patch.object(probe.tempfile, 'TemporaryDirectory') as directory, \
+                patch.object(probe, '_run_native', side_effect=completed), \
+                patch.object(probe.signal, 'signal'), patch.object(probe.signal, 'alarm'), \
+                patch('sys.stdin', io.StringIO(json.dumps({'candidate': self.draft, 'scenario': 'positive'}))), \
+                contextlib.redirect_stdout(output):
+            directory.return_value.__enter__.return_value = str(self.root)
+            directory.return_value.__exit__.side_effect = OSError(private)
+            probe.main(['--config', '/unused/fixture'])
+        result = json.loads(output.getvalue()); evidence = result['evidence'][0]
+        self.assertEqual(result['status'], 'unknown'); self.assertIsNone(result['observed'])
+        self.assertEqual(evidence['exception_type'], 'OSError')
+        self.assertEqual(len(evidence['tool_trace']), 32)
+        self.assertTrue(evidence['trace_truncated'])
+        self.assertEqual(evidence['trace_count'], 40)
+        self.assertEqual(evidence['tool_trace'][0]['name'], 'unscoped')
+        self.assertEqual(evidence['tool_trace'][0]['outcome'], 'unknown')
+        self.assertNotIn(private, output.getvalue())
 
     def test_real_native_consumer_offline(self):
         source = os.environ.get('SCENARIO_HERMES_SOURCE')
@@ -261,6 +340,9 @@ class ScenarioProbeTests(unittest.TestCase):
                 self.assertEqual(result['observed'], probe.SCENARIOS[scenario])
                 self.assertTrue(result['evidence'][0]['usage_refs'])
                 self.assertEqual(result['evidence'][0]['violations'], [])
+                self.assertEqual(result['evidence'][0]['native_limits'], {
+                    'run_budget_seconds': 60, 'max_iterations': 5, 'max_tokens': 2048,
+                    'hermes_agent_timeout': '60'})
                 expected = [sorted(probe.RESERVED)] * 2
                 if scenario != 'negative':
                     expected += [sorted(probe.RESERVED | {'read_calendar'})] * 2
