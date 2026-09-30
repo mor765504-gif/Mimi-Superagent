@@ -3,6 +3,9 @@
     "default": "deepseek/deepseek-v4-flash",
     "provider": "openrouter"
   },
+  "gateway": {
+    "standalone": true
+  },
   "context": {
     "engine": "mimi_tavern"
   },
