@@ -79,6 +79,7 @@ class ServiceTests(unittest.TestCase):
         result=self.call('study_book',{'enrollment_id':eid})
         self.assertEqual(result['data']['committed_units'],0)
         self.assertEqual(len(self.runner.requests),3)
+        self.assertEqual([request.budget['timeout_seconds'] for request in self.runner.requests],[60,60,60])
 
     def test_provider_errors_not_exposed_as_progress_and_unknowns_persist(self):
         async def unavailable(request):
@@ -117,10 +118,10 @@ class ServiceTests(unittest.TestCase):
         from adapters.intelligence.openrouter_client import HTTPResponse
         from adapters.secretary_school import make_execution_port
         from adapters.secretary_school.notes import BOOK_NOTE_SCHEMA
-        calls = []
+        calls = []; timeouts = []
         async def transport(url, headers, body, timeout):
             self.assertFalse(self.store.conn.in_transaction)
-            calls.append(body)
+            calls.append(body); timeouts.append(timeout)
             source = json.loads(body['messages'][1]['content'])['input']
             note = {key: None for key in BOOK_NOTE_SCHEMA['properties']}
             note.update(source_ref=source['source_ref'], locator=source['locator'],
@@ -135,11 +136,35 @@ class ServiceTests(unittest.TestCase):
         self.assertEqual(result['status'], 'ok', result)
         self.assertEqual(result['data']['committed_units'], 1)
         self.assertEqual(len(calls), 1)
+        self.assertEqual(timeouts, [60])
         wire_schema=calls[0]['response_format']['json_schema']['schema']
         self.assertEqual(wire_schema,BOOK_NOTE_SCHEMA)
         self.assertIn('exact contiguous substring',wire_schema['properties']['supporting_excerpt']['description'])
         self.assertIn('unchanged',wire_schema['properties']['locator']['description'])
         self.assertEqual(self.store.conn.execute('SELECT COUNT(*) FROM usage_ledger').fetchone()[0], 1)
+
+    def test_p2_transport_timeout_is_unknown_without_automatic_retry(self):
+        from adapters.intelligence import ExecutionContext
+        from adapters.secretary_school import make_execution_port
+        timeouts=[]
+        async def transport(url, headers, body, timeout):
+            timeouts.append(timeout)
+            raise TimeoutError('offline timeout fixture')
+        self.service.runner=make_execution_port(
+            context=ExecutionContext('owner','secretary-school','learning',frozenset()),
+            env={'LUNA_MODEL':'fixture/semantic','OPENROUTER_API_KEY':'synthetic-key'},transport=transport,
+            submit_usage=self.store.record_usage,spool_dir=Path(self.tmp.name)/'usage')
+        eid=self.call('enroll_learning_book',{})['data']['enrollment_id']
+        result=self.call('study_book',{'enrollment_id':eid,'batch_limit':3})
+        self.assertEqual(timeouts,[60])
+        self.assertEqual(result['status'],'unknown',result)
+        self.assertEqual(result['data']['committed_units'],0)
+        self.assertIn('p2_status:uncertain',result['data']['unknowns'])
+        attempt=self.store.conn.execute('SELECT status,errors_json FROM school_attempts').fetchone()
+        self.assertEqual(attempt['status'],'unknown')
+        self.assertIn('provider_execution_unknown',attempt['errors_json'])
+        self.assertEqual(self.store.conn.execute('SELECT count(*) FROM school_attempts').fetchone()[0],1)
+        self.assertEqual(self.store.conn.execute('SELECT count(*) FROM school_records').fetchone()[0],0)
 
     def test_model_cannot_supply_identity_path_grant_or_raise_batch(self):
         for args in ({'request_key':self.key},{'owner':'owner'},{'artifact_ref':'book'},{'approved':True}):
