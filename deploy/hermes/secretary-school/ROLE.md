@@ -10,7 +10,9 @@ P56-PREP 上线准备入口：[DEPLOY.md](DEPLOY.md)。样例已补齐新应用�
 
 先上传一本 PDF/EPUB，再明确说「把这本书给你学：学习目标」。可信 gateway 必须把当前事件、用户、窗口、当前上传及选定单元绑定到授权。仅上传、下载、普通聊天或模型提议都不授权。内部 `/school enroll 目标` 是本地 host 测试入口，不应绕过生产 slash gate。
 
-学习按物理 PDF page_index（从 0 起）或 EPUB spine/href/heading/text_hash 定位，默认最多三个单元。长页拆分带 part，不猜印刷页码或 EPUB 页数。扫描空页、加密或无法提取的材料停止并标明不支持，不能说读完。显式范围完成不等于全书完成。当前 reader 没有 OCR。
+PDF 入学必须先由内置 reader 使用 MarkItDown 0.1.8 的离线 PdfConverter 逐物理页转换为 Markdown，再存入 Core blobs/units 缓存；这是运行时强制步骤，不需要额外 terminal 或 skill_manage 权限。流程见 [pdf-to-markdown](skills/pdf-to-markdown/SKILL.md)。学习请求只读选定缓存 Markdown 分块，后续 study 不重新转换、不发送整本 PDF 或页面图片。EPUB 保留现有文本读取路径。
+
+学习按物理 PDF page_index（从 0 起）或 EPUB spine/href/heading/text_hash 定位，默认最多三个单元。PDF Markdown 标题的 page 从 1 起，仅表示物理页；长页拆分带 part，不猜印刷页码或 EPUB 页数。源 PDF SHA-256、converter 版本和文本/cache hash 保留；旧纯文本 PDF 缓存及进度不覆盖，继续学习需重新上传并明确授权。扫描空页、加密或转换失败的材料停止并标明不支持，不能说读完。显式范围完成不等于全书完成。没有 OCR；转换输出不等于人工逐字校对，不能声称固定 token 倍数。
 
 仅提供 enroll_learning_book、study_book、get_learning_progress、query_learned_material、manage_learning。撤回最终生效；暂停可恢复；版本变化需要重新授权。作者观点、未经验证的转述、引用匹配、应用提议和 unknowns 分开。不要声称应用提议已生效，也不要把书中事实改为用户个人经历或偏好。冲突来源并存。
 

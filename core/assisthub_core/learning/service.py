@@ -39,7 +39,8 @@ class LearningService:
             require(isinstance(u['unit_ref'], str) and u['unit_ref'] and isinstance(u['locator'], dict), 'invalid_unit')
             require(isinstance(u['text'], str) and 0 < len(u['text']) <= 24000, 'invalid_unit_text')
             # Disk I/O is before the learning transaction.
-            blob = self.store.put_blob(u['text'].encode(), 'text/plain')
+            blob = self.store.put_blob(u['text'].encode(),
+                'text/markdown' if u['locator'].get('content_format')=='markdown' else 'text/plain')
             prepared.append((self.owner, artifact_ref, revision, u['unit_ref'], ordinal, dumps(u['locator']), blob['sha256']))
         with transaction(self.store) as conn:
             previous = conn.execute('SELECT * FROM school_units WHERE owner=? AND artifact_ref=? AND revision=? ORDER BY ordinal', (self.owner, artifact_ref, revision)).fetchall()
@@ -95,7 +96,17 @@ class LearningService:
         require(ref in json.loads(e['selection_json']), 'unit_outside_grant')
         row = conn.execute('SELECT * FROM school_units WHERE owner=? AND artifact_ref=? AND revision=? AND unit_ref=?', (self.owner, e['artifact_ref'], e['revision'], ref)).fetchone()
         require(row is not None, 'unit_unavailable')
+        self._pdf_cache(row)
         return row
+
+    @staticmethod
+    def _pdf_cache(unit):
+        locator=json.loads(unit['locator_json'])
+        if locator.get('format')=='pdf':
+            # Legacy plain PDF caches retain progress/query visibility but cannot
+            # enter a new model request. Re-upload under explicit authorization.
+            require(locator.get('content_format')=='markdown' and bool(locator.get('converter'))
+                    and locator.get('text_hash')==unit['blob_hash'], 'pdf_markdown_reenrollment_required')
 
     def _text(self, blob_hash):
         data = (Path(self.store.blob_dir) / blob_hash).read_text(encoding='utf-8')

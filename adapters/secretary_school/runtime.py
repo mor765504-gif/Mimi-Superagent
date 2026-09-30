@@ -15,7 +15,7 @@ from adapters.intelligence import ExecutionContext
 from adapters.intelligence.ports import make_port
 from assisthub_core.learning.service import LearningService
 from .mcp_server import Bridge, TOOLS, _validate
-from .reader import read_book
+from .reader import read_book, ReaderError
 from .service import SchoolService
 from .turn_auth import MAX_UPLOAD
 
@@ -54,6 +54,9 @@ class SchoolBroker:
             path=Path(directory)/('book'+upload['suffix']); path.write_bytes(raw); path.chmod(0o600)
             book=read_book(path)
         artifact='upload:'+hashlib.sha256(raw).hexdigest()
+        # A converter change gets a distinct host cache identity and needs this
+        # explicit upload grant; old manifests/progress remain immutable.
+        if book.cache_variant: artifact+=':'+book.cache_variant
         self.learning.register_artifact(artifact,book.revision,'用户上传训练材料','',book.units)
         return self.learning.trusted_enrollment(sender=event['sender'],profile=event['profile'],
             event_id=event['event_id'],text=text,artifact_ref=artifact)
@@ -157,6 +160,14 @@ class SchoolBroker:
             finally:
                 with self._lock: self._tokens.pop(token,None)
                 if acquired: self._slots.release()
+        except ReaderError as exc:
+            errors={
+                'unit_has_no_extractable_text':'材料含无法提取文本的扫描或空页；当前不支持 OCR，未入学。',
+                'encrypted_pdf_unsupported':'当前不支持加密 PDF，未入学。',
+                'encrypted_epub_unsupported':'当前不支持加密 EPUB，未入学。',
+                'pdf_converter_version_mismatch':'内置 PDF 转换依赖版本不匹配，未入学。',
+            }
+            return {'status':'failed','data':None,'error':errors.get(str(exc),'材料未能完成内置文本转换，未入学；请检查文件及转换依赖。')}
         except Exception:
             if executing_host:
                 return {'status':'unknown','data':None,'error':'skill_release_outcome_unconfirmed'}

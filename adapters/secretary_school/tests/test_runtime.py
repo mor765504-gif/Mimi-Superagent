@@ -1,6 +1,7 @@
 import asyncio
 import base64
 import copy
+import hashlib
 import importlib
 import json
 import os
@@ -12,7 +13,7 @@ from unittest.mock import patch
 
 from assisthub_core.store import Store
 from assisthub_core.learning.service import LearningService
-from adapters.secretary_school.tests.test_reader import epub_bytes
+from adapters.secretary_school.tests.test_reader import epub_bytes, pdf_bytes
 from adapters.intelligence.openrouter_client import HTTPResponse
 from adapters.secretary_school.notes import BOOK_NOTE_SCHEMA
 
@@ -61,6 +62,82 @@ class RuntimeTests(unittest.TestCase):
         credential = self.signer.issue(self.event, 'get_learning_progress', {'enrollment_id':eid})
         self.assertEqual(asyncio.run(self.broker.call('get_learning_progress', {'enrollment_id':eid}, credential))['status'],'ok')
         self.assertEqual(asyncio.run(self.broker.call('get_learning_progress', {'enrollment_id':eid}, credential))['status'],'failed')
+
+    def pdf_cache_acceptance(self, raw, pages, target):
+        from adapters.secretary_school.reader import PDF_CONVERTER
+        source_hash=hashlib.sha256(raw).hexdigest()
+        legacy='upload:'+source_hash
+        self.broker.learning.register_artifact(legacy,source_hash,'Legacy cache','',[
+            dict(unit_ref='legacy',locator=dict(format='pdf',page_index=0),text='Existing plain PDF text.')])
+        event=dict(self.event,event_id='pdf-enroll',upload={'suffix':'.pdf',
+            'content_b64':base64.b64encode(raw).decode()})
+        result=self.call('enroll_learning_book',{},event)
+        self.assertEqual(result['status'],'ok',result)
+        eid=result['data']['enrollment_id']
+        self.assertEqual(self.call('enroll_learning_book',{},event)['data']['enrollment_id'],eid)
+        enrollment=self.store.conn.execute('SELECT * FROM school_enrollments WHERE id=?',(eid,)).fetchone()
+        self.assertEqual(enrollment['revision'],source_hash)
+        self.assertEqual(enrollment['artifact_ref'],legacy+':'+PDF_CONVERTER)
+        units=self.store.conn.execute('SELECT * FROM school_units WHERE artifact_ref=? ORDER BY ordinal',
+            (enrollment['artifact_ref'],)).fetchall()
+        self.assertEqual(len(units),pages)
+        self.assertEqual([json.loads(u['locator_json'])['page_index'] for u in units],list(range(pages)))
+        cached=[]
+        for unit in units:
+            text=(self.root/'blobs'/unit['blob_hash']).read_text()
+            locator=json.loads(unit['locator_json'])
+            self.assertEqual(hashlib.sha256(text.encode()).hexdigest(),locator['text_hash'])
+            self.assertEqual(locator['content_format'],'markdown')
+            self.assertEqual(locator['converter'],PDF_CONVERTER)
+            cached.append(text)
+        self.assertEqual(self.store.conn.execute('SELECT count(*) FROM school_units WHERE artifact_ref=?',(legacy,)).fetchone()[0],1)
+        self.assertEqual(self.store.conn.execute('SELECT count(*) FROM school_units').fetchone()[0],pages+1)
+        study_event=dict(event,event_id='pdf-study',text='继续学习选定单元');study_event.pop('upload')
+        args={'enrollment_id':eid,'unit_ref':units[target]['unit_ref'],'batch_limit':1}
+        with patch.object(self.runtime,'read_book',side_effect=AssertionError('study cannot parse again')), \
+             patch('markitdown.converters.PdfConverter.convert',side_effect=AssertionError('study cannot convert again')):
+            result=self.call('study_book',args,study_event)
+            self.assertEqual(result['data']['committed_units'],1,result)
+            self.assertEqual(self.call('study_book',args,study_event)['data']['committed_units'],0)
+        self.assertEqual(len(self.calls),1)
+        self.assertTrue(all(isinstance(m['content'],str) for m in self.calls[0]['messages']))
+        source=json.loads(self.calls[0]['messages'][1]['content'])['input']
+        self.assertEqual(source['text'],cached[target])
+        self.assertEqual(source['locator']['page_index'],target)
+        self.assertEqual(source['locator']['part'],0)
+        self.assertEqual(set(source),{'text','source_ref','locator','source_descriptors'})
+        self.assertEqual(len(source['source_descriptors']),1)
+        self.assertEqual(source['source_descriptors'][0]['revision'],source_hash)
+        serialized=json.dumps(self.calls[0])
+        for field in ('content_b64','image_url','data:application/pdf'):self.assertNotIn(field,serialized)
+        self.assertEqual(self.store.conn.execute('SELECT count(*) FROM usage_ledger').fetchone()[0],1)
+        self.assertEqual(result['data']['progress']['read_units'],[units[target]['unit_ref']])
+
+    def test_pdf_conversion_cached_idempotent_text_only_selected_unit(self):
+        self.pdf_cache_acceptance(pdf_bytes(),2,1)
+
+    @unittest.skipUnless(os.environ.get('SCHOOL_ACCEPTANCE_PDF'), 'private official material supplied only for explicit acceptance')
+    def test_official_four_page_pdf_cache_text_only_acceptance(self):
+        raw=Path(os.environ['SCHOOL_ACCEPTANCE_PDF']).read_bytes()
+        self.pdf_cache_acceptance(raw,4,2)
+
+    def test_failed_pdf_conversion_registers_no_artifact_or_grant(self):
+        event=dict(self.event,upload={'suffix':'.pdf','content_b64':base64.b64encode(pdf_bytes()).decode()})
+        with patch('markitdown.converters.PdfConverter.convert',side_effect=RuntimeError('fixture')):
+            self.assertEqual(self.call('enroll_learning_book',{},event)['status'],'failed')
+        for table in ('school_artifacts','school_units','school_authorizations','school_enrollments'):
+            self.assertEqual(self.store.conn.execute('SELECT count(*) FROM '+table).fetchone()[0],0)
+
+    def test_blank_pdf_explicitly_reports_no_ocr_and_no_enrollment(self):
+        import io
+        from pypdf import PdfWriter
+        writer=PdfWriter();writer.add_blank_page(width=100,height=100)
+        out=io.BytesIO();writer.write(out)
+        event=dict(self.event,upload={'suffix':'.pdf','content_b64':base64.b64encode(out.getvalue()).decode()})
+        result=self.call('enroll_learning_book',{},event)
+        self.assertEqual(result['status'],'failed')
+        self.assertIn('不支持 OCR',result['error'])
+        self.assertEqual(self.store.conn.execute('SELECT count(*) FROM school_enrollments').fetchone()[0],0)
 
     def test_auth_binding_tamper_expiry_and_scope(self):
         args={'enrollment_id':'e'}

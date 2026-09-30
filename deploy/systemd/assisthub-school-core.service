@@ -16,6 +16,8 @@ ExecStart=
 ExecStart=/opt/assisthub-lean/venv/bin/python -B -m adapters.secretary_school.core_runtime --config /etc/assisthub-school/runtime.json
 ExecStartPost=+/opt/assisthub-lean/current/deploy/systemd/assisthub-school-acl.sh /run/assisthub-school-broker school-broker.sock assisthub-school
 NoNewPrivileges=true
+# Includes the bounded native scenario child in this service's cgroup.
+MemoryMax=512M
 TimeoutStopSec=360
 # If a provider cannot finish within bounded transport timeout, fail stop and retain
 # the writer; never launch a second Core against the same data during recovery.

@@ -1,12 +1,14 @@
 """Trusted local-upload reader. Never accepts paths from an MCP tool argument.
 
-PDF physical page indices are zero based. EPUB locators use the actual spine,
+PDF enrollment converts physical pages with the pinned offline MarkItDown
+PdfConverter. Physical page indices are zero based. EPUB locators use the actual spine,
 heading path and a hash of extracted text, never invented page numbers.
 """
 from dataclasses import dataclass
 import hashlib
 from html.parser import HTMLParser
 import io
+from importlib.metadata import version
 from pathlib import Path, PurePosixPath
 import posixpath
 from urllib.parse import unquote
@@ -22,6 +24,10 @@ class ReaderError(ValueError):
 class BookDocument:
     revision: str
     units: list
+    cache_variant: str = ''
+
+
+PDF_CONVERTER = 'markitdown-0.1.8-pdf-v1'
 
 
 def _hash(data):
@@ -37,6 +43,22 @@ def _split(text, limit):
             if boundary>limit//2: end=boundary
         yield text[:end]
         text=text[end:].lstrip()
+
+
+def _markdown_parts(text, page_index, limit):
+    """Frame bounded converter output; do not parse/rewrite its text or tables."""
+    header = '## PDF page %d (page_index=%d), part %%d\n\n' % (page_index+1, page_index)
+    body_limit = limit - len(header % 9999)
+    if body_limit < 1: raise ReaderError('invalid_chunk_limit')
+    part = 0
+    while text:
+        end = min(body_limit, len(text))
+        if end < len(text):
+            boundary = text.rfind('\n', 0, end)
+            if boundary > body_limit//2: end = boundary+1
+        yield part, (header % part) + text[:end]
+        text = text[end:]
+        part += 1
 
 
 class _HTML(HTMLParser):
@@ -97,12 +119,28 @@ def read_book(path, *, max_chars=24000, max_bytes=50*1024*1024):
             if len(units)>10000: raise ReaderError('too_many_units')
     try:
         if path.suffix.lower()=='.pdf':
-            from pypdf import PdfReader
+            from pypdf import PdfReader, PdfWriter
+            from markitdown import StreamInfo
+            from markitdown.converters import PdfConverter
+            if version('markitdown') != '0.1.8': raise ReaderError('pdf_converter_version_mismatch')
             reader=PdfReader(io.BytesIO(data),strict=True)
             if reader.is_encrypted: raise ReaderError('encrypted_pdf_unsupported')
             if len(reader.pages)>10000: raise ReaderError('too_many_pages')
+            converter=PdfConverter()
             for index,page in enumerate(reader.pages):
-                append(page.extract_text() or '',dict(format='pdf',page_index=index))
+                original=page.extract_text() or ''
+                if not original.strip(): raise ReaderError('unit_has_no_extractable_text')
+                writer=PdfWriter();writer.add_page(page)
+                stream=io.BytesIO();writer.write(stream);stream.seek(0)
+                markdown=converter.convert(stream,StreamInfo(extension='.pdf',mimetype='application/pdf')).markdown
+                if not isinstance(markdown,str) or not markdown.strip():
+                    raise ReaderError('unit_has_no_extractable_text')
+                for part,chunk in _markdown_parts(markdown,index,max_chars):
+                    loc=dict(format='pdf',page_index=index,part=part,content_format='markdown',
+                             converter=PDF_CONVERTER,source_text_hash=_hash(original.encode()),
+                             page_markdown_hash=_hash(markdown.encode()),text_hash=_hash(chunk.encode()))
+                    units.append(dict(unit_ref='u%06d'%len(units),locator=loc,text=chunk))
+                    if len(units)>10000: raise ReaderError('too_many_units')
         elif path.suffix.lower()=='.epub':
             with zipfile.ZipFile(io.BytesIO(data)) as archive:
                 infos=archive.infolist()
@@ -131,4 +169,4 @@ def read_book(path, *, max_chars=24000, max_bytes=50*1024*1024):
         # bounded failure contract; never treat malformed sources as empty.
         raise ReaderError('book_parse_unavailable') from exc
     if not units: raise ReaderError('empty_book')
-    return BookDocument(revision,units)
+    return BookDocument(revision,units,PDF_CONVERTER if path.suffix.lower()=='.pdf' else '')

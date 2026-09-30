@@ -15,6 +15,7 @@ from .runtime import SchoolBroker
 from .broker import BrokerServer
 from .discovery import HermesDiscovery
 from .preflight import _env
+from adapters.intelligence.usage import UsageSink
 from assisthub_core.skills_release.runtime import BoundConfirmations, TrustedScenarioCommand, release_factory
 
 
@@ -41,11 +42,18 @@ def build_runtime(config, *, provider_env):
     if school.pw_uid in (0,os.geteuid()):raise ValueError('distinct_school_user_required')
     auth=TurnVerifier(load_key(config['core_turn_key_file']),owner=config['owner'],chat=config['chat'])
     release=config['release']
+    def replay_scenario_usage():
+        sink=UsageSink(core.store.record_usage,config['usage_spool'])
+        sink.replay()
+        if any(sink.directory.glob('*.json')):
+            raise RuntimeError('scenario_usage_replay_pending')
     discovery=HermesDiscovery(release['root'],release['targets'],python=release['hermes_python'],
                               hermes_source=release['hermes_source'])
     factory=release_factory(owner=config['owner'],root=release['root'],profiles=list(release['targets']),
         school_uid=school.pw_uid,discovery=discovery,tools=release['tools'],
-        scenarios=TrustedScenarioCommand(release['scenario_command']),confirmations=BoundConfirmations(auth))
+        scenarios=TrustedScenarioCommand(release['scenario_command'],
+            replay=replay_scenario_usage),
+        confirmations=BoundConfirmations(auth))
     # All current scopes survive; no existing owners are reconstructed from snapshots.
     from assisthub_core.service_host import environment_scopes
     scopes=environment_scopes()

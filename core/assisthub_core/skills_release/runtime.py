@@ -57,7 +57,7 @@ class TrustedScenarioCommand:
     credentials. The installed probe must exercise its real trigger/skip/stop
     consumer and return observation plus evidence. No probe => no publication.
     """
-    def __init__(self, command):
+    def __init__(self, command, *, replay=None):
         if not isinstance(command,list) or len(command)!=1 or not Path(command[0]).is_absolute():
             raise ValueError('trusted_scenario_executable_required')
         path=Path(command[0])
@@ -67,17 +67,27 @@ class TrustedScenarioCommand:
                 raise ValueError('untrusted_scenario_executable')
         if not path.is_file() or not os.access(path,os.X_OK): raise ValueError('scenario_executable_unavailable')
         self.command=command
+        self.replay=replay
 
     def run(self, draft, scenario):
+        observation={'status':'unknown','observed':None,'evidence':[]}
         try:
             result=subprocess.run(self.command,input=json.dumps({'candidate':draft,'scenario':scenario}),
                 text=True,capture_output=True,timeout=30,env={'PATH':'/usr/bin:/bin','PYTHONDONTWRITEBYTECODE':'1'},cwd='/')
             observation=json.loads(result.stdout) if result.returncode==0 and len(result.stdout)<=64000 else {}
             if not isinstance(observation,dict) or not observation.get('evidence'):
                 raise ValueError('probe_observation_missing')
-            return observation
         except Exception:
-            return {'status':'unknown','observed':None,'evidence':[]}
+            observation={'status':'unknown','observed':None,'evidence':[]}
+        finally:
+            # SkillReleaseService runs scenarios outside its Store transaction.
+            # Replay uncertain/failed attempts too, without rerunning the probe.
+            if self.replay is not None:
+                try:
+                    self.replay()
+                except Exception:
+                    observation={'status':'unknown','observed':None,'evidence':[]}
+        return observation
 
 
 def refresh_visibility(store, service, owner):

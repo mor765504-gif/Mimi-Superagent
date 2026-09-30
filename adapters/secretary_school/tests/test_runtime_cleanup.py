@@ -30,9 +30,17 @@ class CleanupTests(unittest.TestCase):
           'core':{'db':'db','blobs':'blobs','socket':'worker','host_socket':'host'},'broker_socket':'broker','usage_spool':'usage'}
         with patch.object(core_runtime.pwd,'getpwnam',return_value=SimpleNamespace(pw_uid=os.geteuid()+10000)), \
              patch.object(core_runtime,'load_key',return_value=b'a'*32), \
-             patch.object(core_runtime,'TrustedScenarioCommand'), patch.object(core_runtime,'release_factory'), \
+             patch.object(core_runtime,'TrustedScenarioCommand') as scenario, patch.object(core_runtime,'release_factory'), \
+             patch.object(core_runtime,'UsageSink') as sink, \
              patch('assisthub_core.server.CoreServer',return_value=core), \
              patch.object(core_runtime,'BrokerServer',side_effect=PermissionError('setup refused')):
             with self.assertRaises(PermissionError):core_runtime.build_runtime(config,provider_env={})
+            sink.return_value.directory.glob.return_value=[]
+            scenario.call_args.kwargs['replay']()
+            sink.assert_called_once_with(store.record_usage, config['usage_spool'])
+            sink.return_value.replay.assert_called_once_with()
+            sink.return_value.directory.glob.return_value=['pending.json']
+            with self.assertRaisesRegex(RuntimeError,'scenario_usage_replay_pending'):
+                scenario.call_args.kwargs['replay']()
         core.start.assert_not_called();core.stop.assert_not_called()
         store.close.assert_called_once();worker.server_close.assert_called_once();host.server_close.assert_called_once()
