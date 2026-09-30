@@ -138,7 +138,8 @@ class ServiceTests(unittest.TestCase):
         self.assertEqual(len(calls), 1)
         self.assertEqual(timeouts, [60])
         wire_schema=calls[0]['response_format']['json_schema']['schema']
-        self.assertEqual(wire_schema,BOOK_NOTE_SCHEMA)
+        from adapters.secretary_school.notes import book_note_schema
+        self.assertEqual(wire_schema,book_note_schema(json.loads(calls[0]['messages'][1]['content'])['input']['text']))
         self.assertIn('exact contiguous substring',wire_schema['properties']['supporting_excerpt']['description'])
         self.assertIn('unchanged',wire_schema['properties']['locator']['description'])
         self.assertEqual(self.store.conn.execute('SELECT COUNT(*) FROM usage_ledger').fetchone()[0], 1)
