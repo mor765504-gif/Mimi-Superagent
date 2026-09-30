@@ -62,7 +62,10 @@ Rules:
   This does not make an Australian in-person session in the same mail eligible.
 - evidence: the exact sentence from the email that states the time, at most 200 characters.
 - Leave out newsletters, marketing, optional elections/contact-sharing, generic reminders
-  without a specific time, and items before the received date. A topic-exclusion notice
+  without a specific time, and items before the received date.
+- The student does not record optional things. Leave out guest talks, info sessions,
+  career/employer/networking events, workshops, socials, study tours and webinars unless
+  the mail says attendance is required, assessed or recorded for the student's unit. A topic-exclusion notice
   mentioning an existing exam's date range is not a new schedule item.
 - {"items": []} is a correct answer for most emails."""
 

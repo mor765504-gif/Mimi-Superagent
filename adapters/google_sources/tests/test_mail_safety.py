@@ -367,5 +367,15 @@ class MailSafetyTest(unittest.TestCase):
         self.assertEqual(uni_mail.clean_items([]), [])
 
 
+
+
+class OptionalEventRuleTest(unittest.TestCase):
+    def test_prompt_tells_both_passes_to_leave_out_optional_events(self):
+        from adapters.google_sources import uni_mail
+        for text in (uni_mail.SYSTEM, uni_mail.CHECK_SYSTEM):
+            self.assertIn("guest talks", text)
+            self.assertIn("required, assessed or recorded", text)
+
+
 if __name__ == "__main__":
     unittest.main()
