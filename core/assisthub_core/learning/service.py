@@ -103,10 +103,28 @@ class LearningService:
         return data
 
     def call(self, operation, args):
+        # Serialize visibility withdrawal/restoration with release apply/recovery.
+        # The factory supplies Core's existing release executor lock; no DB I/O
+        # occurs under an adapter-owned second writer or new connection.
+        lock = getattr(self.store, '_school_learning_visibility_lock', None)
+        if lock is not None and operation == 'manage':
+            with lock:
+                return self._call(operation, args)
+        return self._call(operation, args)
+
+    def _call(self, operation, args):
         require(operation in self.OPERATIONS and isinstance(args, dict), 'unknown_learning_operation')
         require(not ({'owner','profile','sender','artifact_ref','path','approved'} & set(args)), 'untrusted_scope')
         if operation == 'query_records':
             return self._query_records(args)
+        if operation == 'manage' and args.get('operation') in ('pause','revoke'):
+            # Withdrawal hides native discovery BEFORE durable revocation. A crash
+            # can leave a hidden skill, never a revoked source still loadable.
+            with self.store._lock:
+                self._enrollment(self.store.conn, args['enrollment_id'])
+            quarantine = getattr(self.store, '_school_release_before_revoke', None)
+            if quarantine is not None:
+                quarantine(args['enrollment_id'])
         # Read file outside transaction; recheck grant and lease after I/O.
         text = None
         if operation in ('read_unit', 'commit_unit'):
@@ -118,7 +136,16 @@ class LearningService:
             text = self._text(blob_hash)
         with transaction(self.store) as conn:
             now = self.clock()
-            return getattr(self, '_op_' + operation)(conn, args, now, text)
+            result = getattr(self, '_op_' + operation)(conn, args, now, text)
+        if operation == 'manage' and args.get('operation') == 'revoke':
+            notify = getattr(self.store, '_school_release_revoke', None)
+            if notify is not None:
+                notify(args['enrollment_id'], now)
+        if operation == 'manage' and args.get('operation') == 'resume':
+            notify = getattr(self.store, '_school_release_visibility', None)
+            if notify is not None:
+                notify()
+        return result
 
     def _op_enroll(self, conn, a, now, text):
         require(set(a) == {'request_key'}, 'invalid_enroll_arguments')

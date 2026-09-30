@@ -7,8 +7,8 @@ Inputs are config.yaml and a literal .env (no interpolation or shell grammar).
 JSON config needs only the standard library; YAML needs installed PyYAML.
 PASS means only the named static check passed. Layout checks do not import
 packages, start MCP, authenticate Lark, inspect Core state or prove ACLs.
-This baseline always exits 1: the six runtime blockers cannot be waived by
-configuration. SCHOOL_PUBLISH_* are checklist declarations, not runtime wiring.
+Runtime checks inspect the explicitly selected source/config/credential/unit
+assembly; PASS remains static preparation evidence, not live acceptance.
 Run as an operator who can read private files; no credentials are printed.
 """
 import argparse
@@ -299,7 +299,7 @@ def inspect_profile(profile, *, env_file=None, protected_roots=()):
     command = _get(mcp, 'command')
     check('mcp.launch', lambda: _absolute(command) and Path(command).is_file() and
           os.access(command, os.X_OK) and
-          _get(mcp, 'args') == ['-m', 'adapters.secretary_school.mcp_server'] and
+          _get(mcp, 'args') in (['-m', 'adapters.secretary_school.mcp_server'], ['-m', 'adapters.secretary_school.mcp_runtime']) and
           type(_get(mcp, 'timeout')) is int and 0 < _get(mcp, 'timeout') <= 300)
     check('mcp.tool_allowlist', lambda: isinstance(servers, dict) and set(servers) == {'secretary-school'} and
           set(_get(mcp, 'tools', 'include', default=[])) == TOOLS and
@@ -307,10 +307,12 @@ def inspect_profile(profile, *, env_file=None, protected_roots=()):
           _get(config, 'platform_toolsets', 'feishu') == ['mcp-secretary-school'] and
           _get(config, 'platform_toolsets', 'cli') == ['mcp-secretary-school'])
     mcp_env = _get(mcp, 'env', default={})
-    check('mcp.environment', lambda: isinstance(mcp_env, dict) and set(mcp_env) == MCP_ENV and
+    allowed_mcp_env = (MCP_ENV if _get(mcp, 'args') == ['-m', 'adapters.secretary_school.mcp_server'] else
+                       {'PYTHONPATH','PYTHONDONTWRITEBYTECODE','SCHOOL_OWNER_ID','SCHOOL_CHAT_ID','SCHOOL_BROKER_SOCKET','SCHOOL_TURN_KEY_FILE'})
+    check('mcp.environment', lambda: isinstance(mcp_env, dict) and set(mcp_env) == allowed_mcp_env and
           mcp_env.get('PYTHONDONTWRITEBYTECODE') == env.get('PYTHONDONTWRITEBYTECODE') == '1' and
           _absolute(env.get('ASSISTHUB_CORE_SOCKET')) and
-          mcp_env.get('ASSISTHUB_CORE_SOCKET') == env.get('ASSISTHUB_CORE_SOCKET') and
+          ('ASSISTHUB_CORE_SOCKET' not in mcp_env or mcp_env.get('ASSISTHUB_CORE_SOCKET') == env.get('ASSISTHUB_CORE_SOCKET')) and
           _present(mcp_env.get('PYTHONPATH')) and
           not any(k in env for k in ('ASSISTHUB_CORE_HOST_SOCKET', 'SCHOOL_REQUEST_KEY',
                                     'HERMES_SESSION_PROFILE', 'HERMES_SESSION_MESSAGE_ID')))
@@ -335,8 +337,105 @@ def inspect_profile(profile, *, env_file=None, protected_roots=()):
         dependency_scan_ok = False
     check('dependency.pypdf_layout', lambda: dependency_scan_ok and
           any((p / 'pypdf/__init__.py').is_file() for p in dependency_paths))
-    for name in RUNTIME_BLOCKERS:
-        result.append((name, False))
+    result.extend(runtime_checks(profile, env, config).items())
+    return result
+
+
+def runtime_checks(profile, env, config):
+    """Pure static, per-dependency fail-closed checks. No imports/execution/network.
+
+    Runtime config is the exact Core wrapper input, not a ready flag. Operator
+    needs permission to read both copies of the credential to compare them.
+    ACL effectiveness and peer uid remain deployment tests, never inferred here.
+    """
+    result={name:False for name in RUNTIME_BLOCKERS}
+    try:
+        raw=env['SCHOOL_RUNTIME_CONFIG']; runtime_path=Path(raw)
+        if not _absolute(raw) or runtime_path.is_symlink() or runtime_path.stat().st_mode & 0o077:
+            return result
+        runtime=json.loads(_read_file(runtime_path))
+        root=Path(runtime['source_root'])
+        if not _absolute(str(root)) or not _chain(root):return result
+        mcp=_get(config,'mcp_servers','secretary-school',default={})
+        mcp_env=mcp.get('env',{})
+        common=(runtime['owner']==env.get('SCHOOL_OWNER_ID') and runtime['chat']==env.get('SCHOOL_CHAT_ID') and
+                mcp_env.get('SCHOOL_OWNER_ID')==runtime['owner'] and mcp_env.get('SCHOOL_CHAT_ID')==runtime['chat'] and
+                mcp.get('args')==['-m','adapters.secretary_school.mcp_runtime'] and
+                root in [Path(p) for p in mcp_env.get('PYTHONPATH','').split(os.pathsep)] and
+                (root/'core') in [Path(p) for p in mcp_env.get('PYTHONPATH','').split(os.pathsep)] and
+                mcp_env.get('PYTHONDONTWRITEBYTECODE')=='1' and
+                'ASSISTHUB_CORE_SOCKET' not in mcp_env and 'ASSISTHUB_CORE_HOST_SOCKET' not in mcp_env)
+        def source(relative, names):
+            tree=ast.parse(_read_file(root/relative))
+            return set(names)<={n.name for n in tree.body if isinstance(n,(ast.ClassDef,ast.FunctionDef,ast.AsyncFunctionDef))}
+        def private(path):
+            p=Path(path)
+            return _absolute(str(p)) and not p.is_symlink() and p.is_file() and not p.stat().st_mode & 0o077 and _chain(p.parent)
+        def assign(name, predicate):
+            try: result[name]=bool(predicate())
+            except Exception: result[name]=False
+        plugin=Path(profile)/'plugins/school_ingress'
+        assign('runtime.school_ingress_native',lambda:common and 'school_ingress' in _get(config,'plugins','enabled',default=[]) and
+               _plugin_mount(plugin) and (plugin/'__init__.py').resolve()==(root/'deploy/hermes/plugins/school_ingress/__init__.py').resolve() and
+               source('deploy/hermes/plugins/school_ingress/__init__.py',('register','session_identity','pre_gateway_dispatch','pre_tool_call')))
+        assign('runtime.authenticated_turn_bridge',lambda:common and
+               runtime['broker_socket']==env.get('SCHOOL_BROKER_SOCKET')==mcp_env.get('SCHOOL_BROKER_SOCKET') and
+               _absolute(runtime['broker_socket']) and runtime['broker_socket'] not in (runtime['core']['socket'],runtime['core']['host_socket']) and
+               private(env['SCHOOL_TURN_KEY_FILE']) and private(runtime['core_turn_key_file']) and
+               env['SCHOOL_TURN_KEY_FILE']==mcp_env.get('SCHOOL_TURN_KEY_FILE') and
+               len(Path(env['SCHOOL_TURN_KEY_FILE']).read_bytes())==32 and
+               Path(env['SCHOOL_TURN_KEY_FILE']).read_bytes()==Path(runtime['core_turn_key_file']).read_bytes() and
+               source('adapters/secretary_school/turn_auth.py',('TurnVerifier','TurnSigner')) and
+               source('adapters/secretary_school/runtime.py',('SchoolBroker','AuthenticatedBridge')) and
+               source('adapters/secretary_school/broker.py',('BrokerServer','BrokerClient')) and
+               source('adapters/secretary_school/mcp_runtime.py',('main',)))
+        def p2():
+            if not common or not private(runtime['provider_env_file']):return False
+            provider,valid=_env(_read_file(Path(runtime['provider_env_file'])))
+            spool=Path(runtime['usage_spool'])
+            return (valid and _present(provider.get('LUNA_MODEL')) and _present(provider.get('OPENROUTER_API_KEY')) and
+                    provider.get('LUNA_PROVIDER','openrouter')=='openrouter' and _chain(spool) and not spool.stat().st_mode & 0o077 and
+                    source('adapters/intelligence/ports.py',('make_port',)) and
+                    source('adapters/secretary_school/core_runtime.py',('build_runtime','main')))
+        assign('runtime.p2_runner',p2)
+        def p6():
+            release=runtime['release'];cmd=release['scenario_command']
+            if not common or not isinstance(cmd,list) or len(cmd)!=1 or not _absolute(cmd[0]):return False
+            probe=Path(cmd[0])
+            if not probe.is_file() or probe.is_symlink() or probe.stat().st_mode & 0o022 or not os.access(probe,os.X_OK):return False
+            if not release['targets'] or not _chain(Path(release['root'])):return False
+            if not Path(release['hermes_python']).is_file() or not os.access(release['hermes_python'],os.X_OK):return False
+            if not (Path(release['hermes_source'])/'tools/skills_tool.py').is_file():return False
+            for profile_id, home in release['targets'].items():
+                target,parsed,_=_config(_read_file(Path(home)/'config.yaml'))
+                if not parsed or _get(target,'skills','external_dirs')!=[str(Path(release['root'])/profile_id/'view')]:return False
+            return (source('core/assisthub_core/skills_release/runtime.py',('release_factory','LearningRecords','BoundConfirmations','TrustedScenarioCommand')) and
+                    source('adapters/secretary_school/discovery.py',('HermesDiscovery',)))
+        assign('runtime.p6_publisher_discovery',p6)
+        def persona():
+            profiles=json.loads(_read_file(root/'deploy/hermes/persona/profiles.json'))
+            overlay=profiles['profiles']['school']
+            return (common and Path(env['HERMES_HOME'])==Path(profile) and Path(profile).name=='school' and
+                    Path(profile).parent.name=='profiles' and Path(profile).parent.parent.name=='.hermes' and
+                    overlay['character_id']=='mimi' and overlay['mode_id']=='school' and
+                    overlay['role_source']=='deploy/hermes/secretary-school/ROLE.md' and
+                    'school' in _read_file(root/'deploy/hermes/persona/build.py'))
+        assign('runtime.persona_school_mapping',persona)
+        def units():
+            gateway=_read_file(Path(runtime['school_unit']));core=_read_file(Path(runtime['core_unit']))
+            acl=_read_file(root/'deploy/systemd/assisthub-school-acl.sh')
+            return (common and runtime['school_user']=='assisthub-school' and
+                    'User=assisthub-school' in gateway and 'NoNewPrivileges=true' in gateway and 'UMask=0077' in gateway and
+                    'HERMES_HOME='+str(profile) in gateway and '--profile school gateway run' in gateway and
+                    'SCHOOL_BROKER_SOCKET='+runtime['broker_socket'] in gateway and
+                    'InaccessiblePaths=' in gateway and '-/run/assisthub-core' in gateway and
+                    'SupplementaryGroups=assisthub-core' not in gateway and
+                    'User=assisthub-core' in core and 'adapters.secretary_school.core_runtime --config '+str(runtime_path) in core and
+                    'ExecStartPost=' in core and 'assisthub-school-acl.sh' in core and
+                    'u:$3:rw-' in acl and 'school-broker.sock' in acl)
+        assign('runtime.service_identity_and_socket_acl',units)
+    except Exception:
+        pass
     return result
 
 
@@ -347,7 +446,7 @@ class _Parser(argparse.ArgumentParser):
 
 
 def main(argv=None):
-    parser = _Parser(description='Static checks only; baseline runtime wiring remains MISSING.')
+    parser = _Parser(description='Static checks of explicit school runtime assembly; no live acceptance.')
     parser.add_argument('profile', metavar='PROFILE_DIR')
     parser.add_argument('--env-file', metavar='PATH')
     parser.add_argument('--protected-root', metavar='PATH', action='append', default=[])

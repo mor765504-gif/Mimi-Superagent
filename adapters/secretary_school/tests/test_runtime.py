@@ -1,0 +1,181 @@
+import asyncio
+import base64
+import copy
+import importlib
+import json
+import os
+from pathlib import Path
+import tempfile
+from types import SimpleNamespace
+import unittest
+from unittest.mock import patch
+
+from assisthub_core.store import Store
+from assisthub_core.learning.service import LearningService
+from adapters.secretary_school.tests.test_reader import epub_bytes
+from adapters.intelligence.openrouter_client import HTTPResponse
+from adapters.secretary_school.notes import BOOK_NOTE_SCHEMA
+
+REPO = Path(__file__).resolve().parents[3]
+
+
+class RuntimeTests(unittest.TestCase):
+    def setUp(self):
+        self.assertTrue((REPO/'adapters/secretary_school/runtime.py').is_file(), 'runtime composition missing')
+        self.runtime = importlib.import_module('adapters.secretary_school.runtime')
+        self.auth = importlib.import_module('adapters.secretary_school.turn_auth')
+        self.tmp = tempfile.TemporaryDirectory(dir='/tmp'); self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name).resolve()
+        self.store = Store(self.root/'core.db', self.root/'blobs'); self.addCleanup(self.store.close)
+        self.key = b'a' * 32
+        self.signer = self.auth.TurnSigner(self.key, owner='owner', chat='chat')
+        self.verifier = self.auth.TurnVerifier(self.key, owner='owner', chat='chat')
+        self.calls = []
+        async def transport(url, headers, body, timeout):
+            self.calls.append(body)
+            source = json.loads(body['messages'][1]['content'])['input']
+            note = {key:None for key in BOOK_NOTE_SCHEMA['properties']}
+            note.update(source_ref=source['source_ref'], locator=source['locator'], supporting_excerpt=source['text'],
+                        disagreements=[], unknowns=[])
+            return HTTPResponse(200, {'choices':[{'finish_reason':'stop','message':{'content':json.dumps(note)}}],
+                                      'usage':{'prompt_tokens':4,'completion_tokens':8,'cost':0.001}})
+        self.broker = self.runtime.SchoolBroker(self.store, self.verifier,
+            provider_env={'LUNA_MODEL':'fixture/semantic','OPENROUTER_API_KEY':'synthetic'},
+            spool_dir=self.root/'usage', transport=transport)
+        self.event = dict(sender='owner',chat='chat',profile='secretary-school',event_id='m1',
+                          text='把这本书给你学：秘书工作', upload={'suffix':'.epub','content_b64':base64.b64encode(epub_bytes()).decode()})
+
+    def call(self, name, args, event=None):
+        cred = self.signer.issue(event or self.event, name, args)
+        return asyncio.run(self.broker.call(name, args, cred))
+
+    def test_signed_turn_enroll_study_real_p2_usage_and_replay(self):
+        result = self.call('enroll_learning_book', {})
+        self.assertEqual(result['status'],'ok', result)
+        eid = result['data']['enrollment_id']
+        self.assertEqual(self.call('enroll_learning_book', {})['data']['enrollment_id'], eid)
+        result = self.call('study_book', {'enrollment_id':eid,'batch_limit':1})
+        self.assertEqual(result['data']['committed_units'],1, result)
+        self.assertEqual(len(self.calls),1)
+        self.assertEqual(self.store.conn.execute('SELECT count(*) FROM usage_ledger').fetchone()[0],1)
+        credential = self.signer.issue(self.event, 'get_learning_progress', {'enrollment_id':eid})
+        self.assertEqual(asyncio.run(self.broker.call('get_learning_progress', {'enrollment_id':eid}, credential))['status'],'ok')
+        self.assertEqual(asyncio.run(self.broker.call('get_learning_progress', {'enrollment_id':eid}, credential))['status'],'failed')
+
+    def test_auth_binding_tamper_expiry_and_scope(self):
+        args={'enrollment_id':'e'}
+        credential=self.signer.issue(self.event,'get_learning_progress',args)
+        for name, values in [('get_learning_progress',{'enrollment_id':'other'}), ('skills_release',args),
+                             ('get_learning_progress',dict(args,scope='frugal'))]:
+            self.assertEqual(asyncio.run(self.broker.call(name, values, credential))['status'],'failed')
+        for field in ('sender','chat','profile'):
+            bad=dict(self.event); bad[field]='other'
+            with self.assertRaises(ValueError): self.signer.issue(bad,'get_learning_progress',args)
+        clock=[100]
+        signer=self.auth.TurnSigner(self.key,owner='owner',chat='chat',clock=lambda:clock[0])
+        verifier=self.auth.TurnVerifier(self.key,owner='owner',chat='chat',clock=lambda:clock[0])
+        cred=signer.issue(self.event,'get_learning_progress',args)
+        clock[0]=401
+        with self.assertRaises(ValueError): verifier.verify(cred,'get_learning_progress',args)
+        changed=copy.deepcopy(credential); changed['claims']['event']['text']='other'
+        with self.assertRaises(ValueError): self.verifier.verify(changed,'get_learning_progress',args)
+
+    def test_plain_upload_and_missing_runner_do_not_enroll_or_claim(self):
+        event=dict(self.event,text='hello')
+        self.assertEqual(self.call('enroll_learning_book',{},event)['status'],'failed')
+        self.assertEqual(self.store.conn.execute('SELECT count(*) FROM school_enrollments').fetchone()[0],0)
+        eid=self.call('enroll_learning_book',{})['data']['enrollment_id']
+        self.broker.provider_env={}
+        result=self.call('study_book',{'enrollment_id':eid})
+        self.assertEqual(result['status'],'unknown')
+        self.assertEqual(self.store.conn.execute('SELECT sum(attempts) FROM jobs').fetchone()[0],0)
+
+    def test_cancel_inflight_usage_remains_and_no_record(self):
+        eid=self.call('enroll_learning_book',{})['data']['enrollment_id']
+        async def transport(*args):
+            self.broker.cancel()
+            return HTTPResponse(200, {'choices':[{'finish_reason':'stop','message':{'content':'{}'}}]})
+        self.broker.transport=transport
+        result=self.call('study_book',{'enrollment_id':eid,'batch_limit':1})
+        self.assertEqual(result['status'],'unknown',result)
+        self.assertEqual(self.store.conn.execute('SELECT count(*) FROM usage_ledger').fetchone()[0],1)
+        self.assertEqual(self.store.conn.execute('SELECT count(*) FROM school_records').fetchone()[0],0)
+
+    def test_mcp_validates_before_forwarding_and_never_exposes_auth_schema(self):
+        from adapters.secretary_school.mcp_server import TOOLS
+        bridge=self.runtime.AuthenticatedBridge(self.verifier, self.broker)
+        args={'query':'meeting'}
+        self.assertEqual(asyncio.run(bridge.call_tool('query_learned_material',args))['status'],'failed')
+        signed=dict(args,_school_turn=self.signer.issue(self.event,'query_learned_material',args))
+        self.assertEqual(asyncio.run(bridge.call_tool('query_learned_material',signed))['status'],'ok')
+        self.assertNotIn('_school_turn',str(TOOLS))
+
+
+class LayoutTests(unittest.TestCase):
+    def test_native_register_owner_chat_and_current_message_upload(self):
+        import importlib.util
+        path=REPO/'deploy/hermes/plugins/school_ingress/__init__.py'
+        spec=importlib.util.spec_from_file_location('school_native_test',path)
+        plugin=importlib.util.module_from_spec(spec)
+        import sys
+        sys.modules[spec.name]=plugin;spec.loader.exec_module(plugin)
+        self.assertTrue(hasattr(plugin,'register'), 'native register missing')
+        hooks={}
+        plugin.register(SimpleNamespace(register_hook=lambda n,h:hooks.update({n:h})))
+        self.assertEqual(set(hooks),{'pre_gateway_dispatch','pre_llm_call','pre_tool_call'})
+        binding={'SCHOOL_OWNER_ID':'owner','SCHOOL_CHAT_ID':'chat'}
+        source=SimpleNamespace(user_id='other',chat_id='chat',profile='school',platform=SimpleNamespace(value='feishu'))
+        event=SimpleNamespace(source=source,message_id='m',text='hello',media_urls=[],internal=False)
+        with patch.object(plugin,'binding',return_value=binding):
+            self.assertEqual(hooks['pre_gateway_dispatch'](event=event)['action'],'skip')
+            source.user_id='owner'
+            self.assertIsNone(hooks['pre_gateway_dispatch'](event=event))
+            identity=dict(sender='owner',chat='chat',profile='secretary-school',event_id='m')
+            auth=importlib.import_module('adapters.secretary_school.turn_auth')
+            with patch.object(plugin,'session_identity',return_value=identity), patch.object(plugin,'signer',return_value=auth.TurnSigner(b'a'*32,owner='owner',chat='chat')):
+                gate=hooks['pre_tool_call'](tool_name='query_learned_material',args={'query':'x'})
+                self.assertEqual(gate['action'],'modify')
+                self.assertIn('_school_turn',gate['args'])
+                identity['event_id']='unregistered'
+                self.assertEqual(hooks['pre_tool_call'](tool_name='query_learned_material',args={'query':'x'})['action'],'block')
+
+    def test_school_persona_build_without_changing_other_profiles(self):
+        import importlib.util
+        path=REPO/'deploy/hermes/persona/build.py'
+        spec=importlib.util.spec_from_file_location('school_persona_build',path)
+        module=importlib.util.module_from_spec(spec);spec.loader.exec_module(module)
+        profiles=json.loads((path.parent/'profiles.json').read_text())
+        self.assertIn('school',profiles['profiles'])
+        with tempfile.TemporaryDirectory() as temp:
+            module.build(path.parent,['school'],Path(temp))
+            bundle=json.loads((Path(temp)/'school/bundle.json').read_text())
+            self.assertEqual(bundle['overlay']['mode_id'],'school')
+            self.assertEqual(bundle['card']['data']['name'],json.loads((path.parent/'card.json').read_text())['data']['name'])
+
+    def test_service_templates_broker_only_acl(self):
+        gateway=REPO/'deploy/systemd/assisthub-school.service'
+        core=REPO/'deploy/systemd/assisthub-school-core.service'
+        self.assertTrue(gateway.is_file(),'school identity unit missing')
+        self.assertTrue(core.is_file(),'single Core wrapper unit missing')
+        text=gateway.read_text()
+        for line in ('User=assisthub-school','NoNewPrivileges=true','UMask=0077','InaccessiblePaths=', 'school-broker.sock'):
+            self.assertIn(line,text)
+        self.assertNotIn('SupplementaryGroups=assisthub-core',text)
+
+if __name__=='__main__': unittest.main()
+
+class NativeSessionTests(unittest.TestCase):
+    def test_real_hermes_session_uses_school_profile_and_rejects_ambient(self):
+        import importlib.util, sys
+        hermes=Path(os.environ['HERMES_SOURCE_ROOT'])
+        sys.path.insert(0,str(hermes)); self.addCleanup(lambda:sys.path.remove(str(hermes)))
+        from gateway import session_context
+        spec=importlib.util.spec_from_file_location('school_native_actual',REPO/'deploy/hermes/plugins/school_ingress/__init__.py')
+        plugin=importlib.util.module_from_spec(spec);sys.modules[spec.name]=plugin;spec.loader.exec_module(plugin)
+        tokens=session_context.set_session_vars(platform='feishu',chat_id='chat',user_id='owner',message_id='m',profile='school')
+        try:
+            self.assertEqual(plugin.session_identity(),dict(sender='owner',chat='chat',profile='secretary-school',event_id='m'))
+        finally: session_context.clear_session_vars(tokens)
+        session_context.reset_session_vars()
+        with patch.dict(os.environ,HERMES_SESSION_PROFILE='school',HERMES_SESSION_PLATFORM='feishu',HERMES_SESSION_USER_ID='owner'):
+            with self.assertRaises(ValueError): plugin.session_identity()

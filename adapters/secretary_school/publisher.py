@@ -86,7 +86,7 @@ class LocalPublisher:
         if digest({'document': candidate['document'], 'version': v}) != entry['content_hash']:
             raise ValueError('content hash mismatch')
         doc = candidate['document']
-        markdown = '# ' + doc['skill_id'] + '\n\n' + '\n\n'.join(
+        markdown = '---\nname: ' + doc['skill_id'] + '\ndescription: Secretary skill approved by the owner.\n---\n\n# ' + doc['skill_id'] + '\n\n' + '\n\n'.join(
             '## ' + k + '\n' + (json.dumps(doc[k], ensure_ascii=False) if isinstance(doc[k], list) else doc[k])
             for k in ('trigger', 'inputs', 'procedure', 'required_tools', 'outputs', 'stop_rules',
                       'applicability', 'counterexample')) + '\n'
@@ -128,6 +128,20 @@ class LocalPublisher:
                 os.replace(temp / 'current', pointer)
             finally:
                 temp.rmdir()
+        # Hermes scans only this flat current-version view, never versions/.
+        view = self.root / base.parent.name / 'view'
+        if not view.exists():
+            view.mkdir(mode=0o755)
+        self._secure(view)
+        link = view / base.name
+        if link.is_symlink():
+            if os.readlink(link) != '../' + base.name + '/current':
+                raise PermissionError('unmanaged discovery view')
+        elif link.exists():
+            raise PermissionError('discovery view conflict')
+        else:
+            link.symlink_to('../' + base.name + '/current', target_is_directory=True)
+        self._sync(view)
         self._sync(base)
 
     def readback(self, plan):
@@ -163,3 +177,36 @@ class LocalPublisher:
             return self.readback(plan)
         except Exception:
             return {'status': 'unknown' if switched else 'failed', 'reason': 'filesystem_error'}
+
+    def quarantine(self, profile, skill):
+        """Remove discovery only after durable source invalidation; keep versions/head.
+
+        This is a permission withdrawal, not an approved version switch. Recovery
+        and replacement still require the existing release service/approval path.
+        """
+        identifier(profile); identifier(skill)
+        if profile not in self.profiles: raise PermissionError('profile outside allowlist')
+        view = self.root / profile / 'view'
+        if not view.exists(): return
+        self._secure(view)
+        link = view / skill
+        if link.is_symlink():
+            if os.readlink(link) != '../' + skill + '/current':
+                raise PermissionError('unmanaged discovery view')
+            link.unlink(); self._sync(view)
+        elif link.exists():
+            raise PermissionError('discovery view conflict')
+        if self.discovery.reload_view(profile, skill) is not None:
+            raise RuntimeError('quarantine readback unconfirmed')
+
+    def restore_visibility(self, profile, skill, expected):
+        """Re-enable the existing approved head after pause; never switch version."""
+        base=self._base(profile,skill)
+        pointer=base/'current'
+        if not pointer.is_symlink(): raise RuntimeError('approved_head_absent')
+        manifest=json.loads((pointer/'manifest.json').read_text())
+        if {key:manifest[key] for key in ('version','content_hash')} != expected:
+            raise RuntimeError('approved_head_mismatch')
+        self._switch(base,expected['version'])
+        if self.discovery.reload_view(profile,skill)!=expected:
+            raise RuntimeError('visibility_readback_unknown')

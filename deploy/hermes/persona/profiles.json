@@ -126,6 +126,14 @@
    "role_source": "deploy/hermes/frugal/ROLE.md",
    "capability_contract_ref": "deploy/hermes/frugal/ROLE.md",
    "planner_enabled": false
+  },
+  "school": {
+   "character_id": "mimi",
+   "mode_id": "school",
+   "include_entry_ids": [],
+   "role_source": "deploy/hermes/secretary-school/ROLE.md",
+   "capability_contract_ref": "deploy/hermes/secretary-school/config.sample.yaml",
+   "planner_enabled": false
   }
  }
 }

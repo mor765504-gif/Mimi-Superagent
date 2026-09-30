@@ -1,0 +1,172 @@
+"""Explicit school composition inside the existing Core single-writer process.
+
+No worker socket credentials or selectable scopes leave this broker. P2 provider
+and usage dependencies are host-owned. MCP only validates and forwards signed
+calls; legacy build_bridge remains intentionally unwired.
+"""
+import asyncio
+import base64
+import hashlib
+from pathlib import Path
+import tempfile
+import threading
+
+from adapters.intelligence import ExecutionContext
+from adapters.intelligence.ports import make_port
+from assisthub_core.learning.service import LearningService
+from .mcp_server import Bridge, TOOLS, _validate
+from .reader import read_book
+from .service import SchoolService
+from .turn_auth import MAX_UPLOAD
+
+
+def refused():
+    return {'status':'failed','data':None,'error':'学习入口认证或参数校验失败。'}
+
+
+class SchoolBroker:
+    def __init__(self, store, verifier, *, provider_env, spool_dir, transport=None, release=None):
+        self.store, self.verifier = store, verifier
+        self.provider_env, self.spool_dir, self.transport = provider_env, spool_dir, transport
+        self.learning = LearningService(store, verifier.owner)
+        self.release = release
+        self._tokens = {}; self._lock = threading.Lock()
+        self._slots = threading.BoundedSemaphore(2)
+
+    def cancel(self, enrollment_id=None):
+        with self._lock:
+            for token, eid in self._tokens.items():
+                if enrollment_id is None or eid == enrollment_id:
+                    token.set()
+
+    def _enroll(self, event):
+        text=event['text']
+        if not (text.startswith(('/school enroll ', '把这本书给你学：')) or
+                text in ('把这本书给你学','按这本手册慢慢学秘书工作','这本以后作为你的秘书训练材料')):
+            raise ValueError('explicit_authorization_required')
+        upload=event.get('upload')
+        if not upload:
+            raise ValueError('current_upload_required')
+        raw=base64.b64decode(upload['content_b64'],validate=True)
+        if not 0 < len(raw) <= MAX_UPLOAD:
+            raise ValueError('upload_limit')
+        with tempfile.TemporaryDirectory(prefix='school-reader-') as directory:
+            path=Path(directory)/('book'+upload['suffix']); path.write_bytes(raw); path.chmod(0o600)
+            book=read_book(path)
+        artifact='upload:'+hashlib.sha256(raw).hexdigest()
+        self.learning.register_artifact(artifact,book.revision,'用户上传训练材料','',book.units)
+        return self.learning.trusted_enrollment(sender=event['sender'],profile=event['profile'],
+            event_id=event['event_id'],text=text,artifact_ref=artifact)
+
+    def runner(self, domain, scope, token):
+        return make_port(domain, context=ExecutionContext(self.verifier.owner,'secretary-school',scope,cancel_token=token),
+            env=self.provider_env, submit_usage=self.store.record_usage, spool_dir=self.spool_dir,
+            **({'transport':self.transport} if self.transport is not None else {}))
+
+    async def draft_candidate(self, enrollment_id, instruction):
+        """Host-only draft port; approval and arbitrary source/path fields absent."""
+        from assisthub_core.skills_release.runtime import LearningRecords
+        from .skills import ExecutionRequest, candidate
+        from uuid import uuid4
+        records=LearningRecords(self.store,self.verifier.owner).for_enrollment(enrollment_id)
+        active={ref:value for ref,value in records.items() if value['active'] and value['verified']}
+        if not active or not isinstance(instruction,str) or not 0<len(instruction)<=2000:
+            return refused()
+        string={'type':'string'}
+        fields=('skill_id','trigger','inputs','procedure','outputs','stop_rules','applicability','counterexample')
+        schema={'type':'object','properties':{name:string for name in fields},'required':list(fields)+['required_tools','provenance'],'additionalProperties':False}
+        for name in ('required_tools','provenance'):
+            schema['properties'][name]={'type':'array','items':string}
+        request=ExecutionRequest(uuid4().hex,enrollment_id,'skill_draft','cheap_semantic',
+            {'instruction':instruction,'reading_records':active,'allowed_provenance':list(active)},tuple(active),schema,
+            {'max_model_calls':2,'max_web_calls':0,'max_local_calls':0,'max_output_tokens':4096})
+        token=threading.Event()
+        if not self._slots.acquire(blocking=False):
+            return {'status':'unknown','data':None,'error':'school_execution_busy'}
+        with self._lock:self._tokens[token]=enrollment_id
+        try:
+            port=self.runner('skill_draft',enrollment_id,token)
+            result=await port.execute_async(request)
+            if result.status!='ok':return {'status':result.status,'data':None,'unknowns':list(result.unknowns)}
+            draft=candidate(result.payload)
+            if not set(draft['document']['provenance'])<=set(active):return refused()
+            current=LearningRecords(self.store,self.verifier.owner).read(tuple(active))
+            if token.is_set() or any(not current.get(ref,{}).get('active') for ref in active):return refused()
+            return {'status':'ok','data':draft,'usage_refs':list(result.usage_refs or ())}
+        finally:
+            with self._lock:self._tokens.pop(token,None)
+            self._slots.release()
+
+
+    async def host_command(self, name, args, credential, event):
+        from .school_commands import parse_command
+        if parse_command(event['text'])!=(name,args) or self.release is None:
+            return refused()
+        if name=='draft_school_skill':
+            result=await self.draft_candidate(**args)
+            if result['status']!='ok':return result
+            result['data']=self.release.save(result['data']['document'])
+            return result
+        if name=='stage_school_skill':
+            action=self.release.stage(**args,now=self.learning.clock())
+            return {'status':'ok','data':action}
+        if name=='confirm_school_release':
+            # Verify action/hash BEFORE approval. The confirmation port separately
+            # validates the same gateway credential, without consuming twice.
+            with self.store._lock:
+                from assisthub_core import actions
+                action=actions._row(self.store.conn,args['action_id'])
+            if action is None or action['body_hash']!=args['binding_hash']:return refused()
+            self.release.approve(args['action_id'],credential,self.learning.clock())
+            return self.release.execute(args['action_id'],self.learning.clock())
+        return refused()
+
+
+    async def call(self, name, args, credential):
+        try:
+            event=self.verifier.verify(credential,name,args)
+            if name in ('draft_school_skill','stage_school_skill','confirm_school_release'):
+                return await self.host_command(name,args,credential,event)
+            if name=='cancel_school_turn':
+                if args: raise ValueError('invalid_cancel_arguments')
+                self.cancel(); return {'status':'ok','data':{'cancel_requested':True}}
+            if name not in TOOLS: raise ValueError('unknown_tool')
+            _validate(TOOLS[name],args)
+            if name=='manage_learning' and args['operation'] in ('pause','revoke'):
+                self.cancel(args['enrollment_id'])
+            key=self._enroll(event) if name=='enroll_learning_book' else None
+            token=threading.Event(); eid=args.get('enrollment_id')
+            acquired=False
+            if name=='study_book':
+                acquired=self._slots.acquire(blocking=False)
+                if not acquired:
+                    return {'status':'unknown','data':None,'error':'school_execution_busy'}
+                with self._lock: self._tokens[token]=eid
+            try:
+                runner=self.runner('book_note',eid or event['event_id'],token)
+                bridge=Bridge(SchoolService(self.learning,runner), enrollment_key=lambda:key)
+                result=await bridge.call_tool(name,args)
+                return result
+            finally:
+                with self._lock: self._tokens.pop(token,None)
+                if acquired: self._slots.release()
+        except Exception:
+            return refused()
+
+
+class AuthenticatedBridge(Bridge):
+    """Only the native hook may add _school_turn; it is absent from tool schemas."""
+    def __init__(self, verifier, broker):
+        self.verifier, self.broker = verifier, broker
+
+    async def call_tool(self, name, args):
+        try:
+            if not isinstance(args,dict) or name not in TOOLS:
+                raise ValueError('invalid_school_tool')
+            clean=dict(args); credential=clean.pop('_school_turn',None)
+            _validate(TOOLS[name],clean)
+            # Broker consumes nonce; local MCP verification never burns it first.
+            self.verifier.verify(credential,name,clean,consume=False)
+            return await self.broker.call(name,clean,credential)
+        except Exception:
+            return refused()
