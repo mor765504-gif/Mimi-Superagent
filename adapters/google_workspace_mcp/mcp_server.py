@@ -10,7 +10,8 @@ Framing is the same newline-delimited JSON-RPC 2.0 as core's mcp_server.
 GWS_SKILL_DIR points at the skill; HERMES_HOME at the directory holding google_token.json
 and google_client_secret.json, so one server process is one Google account. Run one
 process per account; GWS_ACCOUNT names the mailbox in every tool description so the
-agent can tell the accounts apart.
+agent can tell the accounts apart. GWS_READ_ONLY=1 lists and serves only the reading
+tools, for unattended runs (the cron morning brief) that must never send or relabel.
 """
 from __future__ import annotations
 
@@ -175,18 +176,19 @@ def _result(msg_id, result):
     return {"jsonrpc": "2.0", "id": msg_id, "result": result}
 
 
-def handle_message(msg, skill, account=""):
+def handle_message(msg, skill, account="", read_only=False):
     msg_id, method, params = msg.get("id"), msg.get("method"), msg.get("params") or {}
+    specs = [spec for spec in TOOL_SPECS if spec["name"] in READ_ONLY] if read_only else TOOL_SPECS
     if method == "initialize":
         return _result(msg_id, {"protocolVersion": PROTOCOL_VERSION, "capabilities": {"tools": {}},
                                 "serverInfo": {"name": "google-workspace", "version": "1"}})
     if method == "tools/list":
-        tools = TOOL_SPECS if not account else [
-            dict(spec, description="[%s] %s" % (account, spec["description"])) for spec in TOOL_SPECS]
+        tools = specs if not account else [
+            dict(spec, description="[%s] %s" % (account, spec["description"])) for spec in specs]
         return _result(msg_id, {"tools": tools})
     if method == "tools/call":
         name, arguments = params.get("name"), dict(params.get("arguments") or {})
-        if name not in SKILL_TOOLS and name != BULK_SPEC["name"]:
+        if (name not in SKILL_TOOLS and name != BULK_SPEC["name"]) or (read_only and name not in READ_ONLY):
             return {"jsonrpc": "2.0", "id": msg_id, "error": {"code": -32602, "message": "unknown tool %r" % (name,)}}
         try:
             out = bulk_modify(skill, arguments) if name == BULK_SPEC["name"] else run_skill_tool(skill, name, arguments)
@@ -200,14 +202,14 @@ def handle_message(msg, skill, account=""):
     return {"jsonrpc": "2.0", "id": msg_id, "error": {"code": -32601, "message": "method not found"}}
 
 
-def serve(skill, in_stream=None, out_stream=None, account=""):
+def serve(skill, in_stream=None, out_stream=None, account="", read_only=False):
     in_stream = in_stream if in_stream is not None else sys.stdin
     out_stream = out_stream if out_stream is not None else sys.stdout
     for line in in_stream:
         if not line.strip():
             continue
         try:
-            response = handle_message(json.loads(line), skill, account)
+            response = handle_message(json.loads(line), skill, account, read_only)
         except ValueError:
             response = {"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "parse error"}}
         if response is not None:
@@ -227,7 +229,8 @@ def load_skill(skill_dir):
 def main():
     protocol_out = sys.stdout
     sys.stdout = sys.stderr  # anything the skill prints outside a tool call must not reach the protocol stream
-    serve(load_skill(os.environ["GWS_SKILL_DIR"]), sys.stdin, protocol_out, os.environ.get("GWS_ACCOUNT", ""))
+    serve(load_skill(os.environ["GWS_SKILL_DIR"]), sys.stdin, protocol_out, os.environ.get("GWS_ACCOUNT", ""),
+          os.environ.get("GWS_READ_ONLY") == "1")
 
 
 if __name__ == "__main__":
