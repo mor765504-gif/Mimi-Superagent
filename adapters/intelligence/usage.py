@@ -1,4 +1,4 @@
-"""Sanitized OpenRouter usage -> existing Core ledger, with durable usage spool.
+"""Sanitized provider usage -> existing Core ledger, with durable usage spool.
 
 The generic ingest spool deliberately is not used: usage has a different contract.
 A record is persisted before submit; replay after an ambiguous Core acknowledgement
@@ -15,6 +15,7 @@ import tempfile
 from uuid import uuid4
 
 from assisthub_core.contracts import USAGE_FIELDS, validate_usage
+from assisthub_core.usage import pricing
 
 
 def new_attempt():
@@ -29,7 +30,10 @@ def _text(value):
     return value if isinstance(value, str) and 0 < len(value) <= 256 else None
 
 
-def map_usage(response, *, attempt_id, started_at, requested_model, outcome, http_status=None):
+def map_usage(response, *, attempt_id, started_at, requested_model, outcome, http_status=None,
+              gateway='openrouter'):
+    if gateway not in ('openrouter', 'azure'):
+        raise ValueError('unsupported usage gateway')
     response = response if isinstance(response, dict) else {}
     usage = response.get('usage')
     usage = usage if isinstance(usage, dict) else {}
@@ -37,11 +41,11 @@ def map_usage(response, *, attempt_id, started_at, requested_model, outcome, htt
     completion_details = usage.get('completion_tokens_details')
     prompt_details = prompt_details if isinstance(prompt_details, dict) else {}
     completion_details = completion_details if isinstance(completion_details, dict) else {}
-    cost = usage.get('cost')
+    cost = usage.get('cost') if gateway == 'openrouter' else None
     cost = cost if type(cost) in (int, float) and math.isfinite(cost) and cost >= 0 else None
     record = dict.fromkeys(USAGE_FIELDS)
     record.update(attempt_id=attempt_id, subsystem='intelligence',
-                  provider=_text(response.get('provider')) or 'unknown',
+                  provider='azure' if gateway == 'azure' else _text(response.get('provider')) or 'unknown',
                   requested_model=requested_model, response_model=_text(response.get('model')),
                   billing_mode='api', request_id=_text(response.get('id')), started_at=started_at,
                   input_tokens=_count(usage.get('prompt_tokens')),
@@ -49,8 +53,10 @@ def map_usage(response, *, attempt_id, started_at, requested_model, outcome, htt
                   output_tokens=_count(usage.get('completion_tokens')),
                   cost_usd=cost, cost_status='known' if cost is not None else 'unknown',
                   pricing_version='openrouter:response.usage.cost:USD' if cost is not None else None,
-                  raw_usage={'gateway': 'openrouter', 'outcome': outcome, 'http_status': http_status,
+                  raw_usage={'gateway': gateway, 'outcome': outcome, 'http_status': http_status,
                              'reasoning_tokens': _count(completion_details.get('reasoning_tokens'))})
+    if gateway == 'azure':
+        record = pricing.price(record)
     validate_usage(record)
     return record
 

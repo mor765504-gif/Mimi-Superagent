@@ -12,7 +12,7 @@ from dataclasses import replace
 from uuid import uuid4
 
 from .contracts import Budget, ExecutionContext, ExecutionRequest, ExecutionResult, Status
-from .openrouter_client import ClientConfig, OpenRouterClient
+from .client import client_from_env
 from .policy import ReadToolRegistry, check_schema
 from .runner import execute
 from .usage import UsageSink
@@ -188,17 +188,16 @@ def make_port(domain, *, context, env=None, transport=None, usage_sink=None,
               submit_usage=None, spool_dir=None, tools=None, public_tools=None):
     """Explicit host construction; absent config/accounting returns unavailable.
 
-    env=None reads only ClientConfig's process variables. Tests pass a synthetic
+    env=None reads only provider configuration from process variables. Tests pass a synthetic
     mapping and transport. No fake success, model default, or routing fallback.
     """
     options = dict(tools=tools, public_tools=public_tools)
     try:
-        config = ClientConfig.from_env(env)
+        client = client_from_env(env, **({'transport': transport} if transport is not None else {}))
     except ValueError:
         return RunnerPort(domain, context, unavailable='model_configuration_unavailable', **options)
     if usage_sink is None:
         if submit_usage is None or spool_dir is None:
             return RunnerPort(domain, context, unavailable='usage_sink_unavailable', **options)
         usage_sink = UsageSink(submit_usage, spool_dir)
-    client = OpenRouterClient(config, **({'transport': transport} if transport is not None else {}))
     return RunnerPort(domain, context, client=client, usage_sink=usage_sink, **options)
