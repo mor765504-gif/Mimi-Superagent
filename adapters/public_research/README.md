@@ -18,3 +18,10 @@ Core errors are reported without raw exception text; uncertain effects are not r
 This package supplies socket and MCP composition, not live provider credentials,
 gateway authentication or deployment. Run the package tests with
 `PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=core:. python3 -m unittest discover -s adapters/public_research/tests -v`.
+
+P34 stdio launch uses an explicit host factory; bare `-m adapters.public_research.mcp_server`
+now fails clearly if it is absent. See [launch fragments and factory contract](../../deploy/hermes/p34wire/README.md).
+No generic web search transport exists. `WebAdapter(None)` returns `status=unknown`
+with `availability=unavailable` and `web_search_unavailable` reason/gap, which Core
+can persist/read. Bound GitHub/known-URL execution preserves its existing status
+and separately reports `capabilities.web_search` as unavailable.

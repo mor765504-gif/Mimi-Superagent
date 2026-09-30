@@ -67,3 +67,9 @@ class ResearchMCPServer:
                 "data": {"code": error.code if isinstance(error, CoreError) else "CORE_UNAVAILABLE"}}}
         except (ValueError, LookupError, TypeError):
             return {"jsonrpc": "2.0", "id": mid, "error": {"code": -32602, "message": "Invalid or unavailable research request"}}
+
+
+if __name__ == '__main__':
+    from adapters.resources.mcp_bootstrap import main
+    from adapters.public_research.mcp_server import ResearchMCPServer as Handler
+    raise SystemExit(main(Handler, scopes=('secretary', 'frugal')))

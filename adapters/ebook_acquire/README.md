@@ -38,7 +38,11 @@ live ingress, P2/P3 host bindings and Lark document transport. No credentials, n
 DRM/login/purchase automation, deployment or Apple Books/device claim is included.
 
 PDF verification uses the locally tested `pypdf==6.14.2`; missing parsers fail closed
-with unknown format integrity. EPUB verification uses the standard library.
+with unknown format integrity in standalone verification. MCP startup now requires
+that exact pinned parser and raises an explicit install error if absent/different.
+EPUB verification uses the standard library. See the
+[P34 launch fragments and host factory contract](../../deploy/hermes/p34wire/README.md);
+bare `-m adapters.ebook_acquire.mcp_server` fails clearly without a configured host.
 
 Run local checks from the repository root with
 `PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=core:. python3 -m adapters.ebook_acquire.tests.run_local`.

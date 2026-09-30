@@ -14,6 +14,19 @@ MAX_FILE_BYTES = 100 * 1024 * 1024
 MAX_PAGES = 10000
 MAX_CONTENT_BYTES = 4 * 1024 * 1024
 MAX_TOTAL_CONTENT_BYTES = 64 * 1024 * 1024
+PDF_DEPENDENCY = 'pypdf==6.14.2'
+
+
+def require_pdf_dependency():
+    """P4 startup gate; ad-hoc verify_pdf continues to fail closed without it."""
+    install = 'install adapters/ebook_acquire/requirements.txt in the MCP Python environment'
+    try:
+        parser = importlib.import_module('pypdf')
+    except ImportError:
+        raise RuntimeError('missing ' + PDF_DEPENDENCY + '; ' + install) from None
+    if getattr(parser, '__version__', None) != PDF_DEPENDENCY.split('==')[1]:
+        raise RuntimeError('requires ' + PDF_DEPENDENCY + '; ' + install)
+    return parser
 
 
 class _UnverifiedContent(Exception):

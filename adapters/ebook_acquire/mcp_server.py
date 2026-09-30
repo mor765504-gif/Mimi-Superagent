@@ -4,6 +4,8 @@ The host supplies trusted request keys; they are absent from model tool schemas.
 Only the public projection crosses this boundary. Internal handles are tool state,
 not instructions asking the user to supply owner IDs or filesystem paths.
 """
+from adapters.resources.pdf_verify import require_pdf_dependency
+
 TOOLS = {
     'find_ebooks': ('query',),
     'get_ebook_request': ('request_id','view'),
@@ -55,11 +57,13 @@ TOOL_SPECS = [
 
 class EbookMCPServer:
     def __init__(self, service):
+        require_pdf_dependency()
         self.service = service
 
     @classmethod
     def from_core(cls, socket_path, *, sources, scope='frugal', transport=None,
                   resolver=None, temp_dir=None, documents=None):
+        require_pdf_dependency()
         from .core_port import CoreResourcePort
         from .service import EbookService
         return cls(EbookService(CoreResourcePort(socket_path, scope=scope), sources,
@@ -97,3 +101,9 @@ class EbookMCPServer:
         except (ValueError, LookupError, TypeError):
             return {'jsonrpc': '2.0', 'id': mid, 'error': {
                 'code': -32602, 'message': 'Invalid or unavailable ebook request'}}
+
+
+if __name__ == '__main__':
+    from adapters.resources.mcp_bootstrap import main
+    from adapters.ebook_acquire.mcp_server import EbookMCPServer as Handler
+    raise SystemExit(main(Handler, scopes=('frugal',), dependency_check=require_pdf_dependency))
