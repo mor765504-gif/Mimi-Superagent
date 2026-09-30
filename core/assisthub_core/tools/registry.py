@@ -14,7 +14,7 @@ from datetime import datetime, timedelta, timezone
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
-from ..contracts import make_tool_response
+from ..contracts import ContractError, NAMED_TOOLS, make_tool_response
 from ..usage.query import get_ai_cost as _get_ai_cost
 from .attendance import CoreAttendance, LegacyAttendanceAPI, get_attendance as _get_attendance
 from .. import tasks as _tasks
@@ -35,7 +35,7 @@ from .system_overview import get_system_overview as _get_system_overview
 # reports this set, not a static Hermes-exposed subset.
 COMMAND_TOOLS = ("manage_subscription_reminder", "record_subscription", "record_subscription_observation", "record_task", "complete_task", "snooze", "reschedule_task",
                  "record_waiting", "update_waiting",
-                 "record_event", "confirm_event", "cancel_event", "plan_schedule",
+                 "record_event", "confirm_event", "cancel_event", "plan_schedule", "move_day_plan",
                  "stage_action", "approve_action", "execute_approved_action", "cancel_action",
                  "sync_source_tasks", "sync_source_events", "update_task",
                  "sync_timetable", "sync_email_items", "upsert_context", "close_context")
@@ -180,7 +180,7 @@ def _dispatch_get_schedule(args, ctx):
     now = ctx.now()
     days = int((args or {}).get("days") or 2)
     data = _schedule(ctx, now, days)
-    has = bool(data["commitments"] or data["work_blocks"])
+    has = bool(data["commitments"] or data["day_plans"] or data["unfinished_yesterday"])
     return make_tool_response("get_schedule", "ok" if has or data["unplaced"] else "empty", now.isoformat(),
                               data=data, freshness_s=0, pending_count=len(data["unplaced"]))
 
@@ -210,6 +210,8 @@ def _dispatch_get_context(args, ctx):
 
 def _command_dispatcher(name):
     def dispatch(args, ctx):
+        if name not in NAMED_TOOLS:
+            raise ContractError("unregistered tool %r" % name)
         now = ctx.now()
         if ctx.command is None:
             return make_tool_response(name, "unavailable", now.isoformat(), error="no_writer_in_this_context")

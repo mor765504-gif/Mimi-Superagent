@@ -1,13 +1,13 @@
 # Google Calendar projection
 
-Writes Core's schedule (commitments and work blocks, the next 14 days) onto a dedicated secondary Google Calendar, so it shows up on the phone. Google is a projection: Core stays the source of truth.
+Writes Core's schedule (timed commitments and all-day work, the next 14 days) onto a dedicated secondary Google Calendar, so it shows up on the phone. Google is a projection: Core stays the source of truth.
 
 ## Rules
 - **Own calendar, own events only.** Scope is `calendar.app.created`: the app can create its own secondary calendar and manage events there. It cannot see or change any other calendar. Every event also carries a private `assisthub_key`.
-- **Idempotent.** A Google event id is derived from its key, so a retried insert finds the event instead of duplicating it. Work blocks are keyed by content (task, start, end), because re-planning replaces block ids every run; an unchanged plan causes no churn.
+- **Idempotent.** A Google event id is derived from its key, so a retried insert finds the event instead of duplicating it. Day plans are keyed by task and local date; pieces on the same date are combined. An unchanged plan causes no churn. WORK_BLOCKs are not projected; owned future legacy projections are removed by the existing cleanup.
 - **Readback.** After every write, the title, start and end are compared with what was sent. A mismatch is reported, not counted as success.
 - **Phone edits win.** Before any update or delete, the event's etag is compared with the one recorded at the last write. An event edited or deleted on the phone is reported as drift and left alone. It is never overwritten and never copied into Core. `--adopt KEY` takes ownership back when the user says so.
-- **History stays.** Past events are not deleted when they leave the window.
+- **History stays.** Past events are not deleted when they leave the window. An all-day plan on today or a future date is removed when moved or completed; dates use UTC+8 and Google's exclusive next-day end.
 
 ## One-time authorization (the user runs it)
 

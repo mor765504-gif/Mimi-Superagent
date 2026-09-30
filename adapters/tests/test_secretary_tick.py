@@ -43,7 +43,7 @@ class FakeCore:
         if self.plan_status == "unavailable":
             return c.make_tool_response(name, "unavailable", NOW, error="planner_error")
         return c.make_tool_response(name, "ok", NOW, data={
-            "applied": True, "reason": None, "plan_run_id": "p1", "blocks_made": 3, "superseded_blocks": 2,
+            "applied": True, "reason": None, "plan_run_id": "p1", "day_plans_made": 3, "superseded_blocks": 2, "superseded_day_plans": 4, "changed_locked_days": ["2026-09-24"],
             "unplaced": [{"task_id": "t1", "title": "复习", "missing_minutes": 90, "reason": "no_capacity_before_due"}],
             "horizon_end": NOW})
 
@@ -59,7 +59,8 @@ class TickTest(unittest.TestCase):
         self.assertEqual([c["course_code"] for c in timetable_args["my_classes"]], ["MGW3681"])
         self.assertEqual((summary["sync"]["created"], summary["classes"]["created"],
                           summary["timetable"]["created"]), (2, 3, 4))
-        self.assertEqual(summary["plan"]["blocks_made"], 3)
+        self.assertEqual(summary["plan"]["day_plans_made"], 3)
+        self.assertEqual(summary["plan"]["changed_locked_days"], ["2026-09-24"])
         self.assertEqual(summary["mail"], {"created": 1, "events_created": 2, "covered": 1})
         self.assertEqual(summary["plan"]["unplaced"], [{"title": "复习", "missing_minutes": 90}])
 
@@ -78,7 +79,7 @@ class TickTest(unittest.TestCase):
     def test_exit_codes(self):
         with redirect_stdout(io.StringIO()) as out:
             self.assertEqual(cli.main([], env={}, core=FakeCore()), 0)
-        self.assertIn("blocks_made", out.getvalue())
+        self.assertIn("day_plans_made", out.getvalue())
         with redirect_stdout(io.StringIO()):
             self.assertEqual(cli.main([], env={}, core=FakeCore(plan_status="unavailable")), 2)
         self.assertEqual(cli.main([], env={}), 2)  # no socket configured

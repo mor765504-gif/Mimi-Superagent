@@ -141,8 +141,11 @@ def complete_task(conn, args, now):
         return refusal
     if task["status"] == "done":
         return {"applied": False, "reason": "already_done", "task": task}
-    return _update(conn, task, "complete_task", args, now, status="done", completed_at=_utc(now),
-                   snoozed_until=None)
+    receipt = _update(conn, task, "complete_task", args, now, status="done", completed_at=_utc(now),
+                      snoozed_until=None)
+    from .day_plans import finish_task
+    finish_task(conn, task["task_id"], now)
+    return receipt
 
 
 def snooze(conn, args, now):

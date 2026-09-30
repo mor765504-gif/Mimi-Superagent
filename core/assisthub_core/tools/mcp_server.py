@@ -109,7 +109,7 @@ TOOL_SPECS = [
          "status": {"type": "string", "enum": ["waiting", "received", "needs_more", "done", "cancelled"]},
          "note": {"type": ["string", "null"]}, "expected_version": {"type": ["integer", "null"]}},
          "required": ["waiting_id", "status"], "additionalProperties": False}},
-    {"name": "get_schedule", "description": "Commitments and planned work blocks from now through the next "
+    {"name": "get_schedule", "description": "Timed commitments and day-assigned work from now through the next "
      "`days` local days, plus what the last planning run could not fit. The same plan is synced to the "
      "user's Google Calendar 「秘书（AssistHub）」 every 15 minutes.",
      "inputSchema": {"type": "object", "properties": {"days": {"type": ["integer", "null"]}},
@@ -122,8 +122,9 @@ TOOL_SPECS = [
          "kind": {"type": ["string", "null"], "enum": ["FIXED", "SEMI_FIXED", None]},
          "notes": {"type": ["string", "null"]}, "request_key": {"type": ["string", "null"]}},
          "required": ["title", "starts_at", "ends_at"], "additionalProperties": False}},
-    {"name": "plan_schedule", "description": "Re-plan movable work into blocks inside the declared working "
-     "windows. It replaces the previous run's unconfirmed future blocks and never moves confirmed ones. Work "
+    {"name": "plan_schedule", "description": "Assign movable work to local dates with minutes. Today and tomorrow stay locked unless new "
+     "commitments overload their capacity by more than 30 minutes (changed_locked_days). Later planned dates "
+     "are replaced; unfinished past work needs a manual move. Work "
      "that does not fit comes back in data.unplaced with the missing minutes: report that as an overload, "
      "never as a done plan.",
      "inputSchema": {"type": "object", "properties": {"horizon_days": {"type": ["integer", "null"]}},
@@ -218,6 +219,19 @@ TOOL_SPECS = [
     {"name": "get_system_overview", "description": "Aggregate source health, tool availability, and pending counts.",
      "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False}},
 ]
+# The coordinator must add this P0 tool to contracts.NAMED_TOOLS and
+# tools.EXPOSED_TOOLS at integration; both files are outside this worker's scope.
+DAY_PLAN_TOOL_SPEC = {
+    'name': 'move_day_plan',
+    'description': "Move a task's active day plans from one local date to another at the user's request. "
+                   "Old pieces become moved; target pieces are locked. Check data.applied. "
+                   "Does not change the task deadline or automatically roll unfinished work forward.",
+    'inputSchema': {'type': 'object', 'properties': {
+        'task_id': {'type': 'string'}, 'from_date': {'type': 'string', 'format': 'date'},
+        'to_date': {'type': 'string', 'format': 'date'}},
+        'required': ['task_id', 'from_date', 'to_date'], 'additionalProperties': False}}
+if DAY_PLAN_TOOL_SPEC['name'] in EXPOSED_TOOLS:
+    TOOL_SPECS.append(DAY_PLAN_TOOL_SPEC)
 TOOL_SPECS += SUBSCRIPTION_SPECS
 assert set(spec["name"] for spec in TOOL_SPECS) == set(EXPOSED_TOOLS)
 
