@@ -11,6 +11,14 @@
 
 旧提示词只让早报读 Core。cron 的 toolset 里也没有 Gmail，所以它看不到已发送的信，也看不到对方的回信。Core 本身也不会从这两类信里推出「办完了」。现在早报先用两个邮箱的已发送和回信跟任务、等待项对一遍账，再写正文。它只能做两个写操作：`complete_task`，以及把等待项改成 `received`。每一条都会在早报最后一行列出依据。
 
+## 润的纠正怎么进早报
+
+早报每次都是全新的会话，读不到对话端的聊天记录和记忆。润在对话里纠正早报时，秘秘会用 `upsert_context` 把纠正写进 Core 的上下文登记，`domain=brief`，写法见 `core/hermes_config.sample.yaml` 里的 `agent.system_prompt`。早报每天第一步就读 `get_context`，照这些规则写。
+
+## 只留一份早报
+
+2026-09-30 起停用 `assisthub-lark-brief.timer`，也就是 08:00 那张把 `get_brief` 原样渲染出来的代码卡片。它和 07:45 的早报内容重复，也不对账。单元文件还在，要恢复就执行 `systemctl enable --now assisthub-lark-brief.timer`。
+
 ## cron 能用的 Gmail 是只读的
 
 早报没人在旁边看，所以不能给它发信和改标签的工具。`adapters/google_workspace_mcp` 在设置 `GWS_READ_ONLY=1` 时，只列出并执行读取类工具。`~/.hermes/config.yaml` 里给 cron 单独加两个 server，toolset 只给 cron 用：

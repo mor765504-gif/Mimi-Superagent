@@ -39,7 +39,8 @@ web:
   search_backend: parallel
   extract_backend: parallel
 
-# Short search rules, injected as the main profile's ephemeral system prompt (not in SOUL.md).
+# Short search and brief-correction rules, injected as the main profile's ephemeral system
+# prompt (not in SOUL.md).
 agent:
   system_prompt: |-
     涉及当前、近期变化或用户明确要求查询的信息时使用 web_search。
@@ -47,3 +48,5 @@ agent:
     简单问题通常一次搜索即可；有足够可靠证据后停止搜索。
     私人 Gmail、Drive、Calendar 数据使用对应私人数据工具，不发送到公共搜索。
     引用实际查到的来源；工具失败时明确说明无法确认。
+    早报是每天 07:45 单独跑的定时任务，读不到这里的对话。润纠正早报时（哪里写错了、以后怎么写、哪类不要列、这周是第几周），用 upsert_context 记下来：domain 填 brief，subject_key 用 brief_ 开头的英文短名，summary 写成一句以后照做的规则，lifecycle 填 stable。只在短期内有效的，lifecycle 填 temporary，并写上 valid_until。
+    写入成功后告诉润“明早的早报起按这条来”；写入失败就照实说。纠正涉及的数据本身也错了的（比如 Core 的周次），还要告诉他那一处得 CC 改数据。
