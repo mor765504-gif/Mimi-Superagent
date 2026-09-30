@@ -252,6 +252,10 @@ print(json.dumps({'event':t.event_key,'owner':t.owner,'chat':t.chat}))
         p=subprocess.run([sys.executable,'-c',script,str(self.root/'ingress')],input=json.dumps(seal),text=True,capture_output=True,
                          env={'PYTHONPATH':os.pathsep.join((str(Path.cwd()/'core'),str(Path.cwd()))),'PYTHONDONTWRITEBYTECODE':'1'},timeout=10)
         self.assertEqual(p.returncode,0,p.stderr); self.assertEqual(json.loads(p.stdout)['chat'],'chat')
+        self.bridge.cancel(self.who)
+        denied=subprocess.run([sys.executable,'-c',script,str(self.root/'ingress')],input=json.dumps(seal),text=True,capture_output=True,
+                         env={'PYTHONPATH':os.pathsep.join((str(Path.cwd()/'core'),str(Path.cwd()))),'PYTHONDONTWRITEBYTECODE':'1'},timeout=10)
+        self.assertNotEqual(denied.returncode,0); self.assertIn('trusted_ingress_rejected',denied.stderr)
 
 
 if __name__=='__main__': unittest.main()
