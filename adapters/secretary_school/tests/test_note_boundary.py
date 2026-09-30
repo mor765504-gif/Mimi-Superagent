@@ -67,3 +67,17 @@ class NoteBoundaryTests(unittest.TestCase):
         for quote in ('', ' ', 'x' * 8001):
             with self.subTest(quote_length=len(quote)), self.assertRaises(LearningError):
                 notes.check_note(dict(self.note, supporting_excerpt=quote), self.source)
+
+    def test_unit_schema_offers_only_bounded_exact_source_choices(self):
+        from adapters.intelligence.policy import check_schema, validate
+        text = '\n\n'.join(('段落 %d —  original  spacing。' % i) * 15 for i in range(12))
+        schema = notes.book_note_schema(text)
+        check_schema(schema)
+        choices = schema['properties']['supporting_excerpt']['enum']
+        self.assertEqual(len(choices), 6)
+        self.assertTrue(all(c.strip() and len(c) <= 240 and c in text for c in choices))
+        self.assertNotIn('enum', notes.BOOK_NOTE_SCHEMA['properties']['supporting_excerpt'])
+        for invalid in (None, '', 'invented', choices[0] + ' changed'):
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                validate(dict(self.note, supporting_excerpt=invalid), schema)
+        self.assertEqual(notes.book_note_schema(self.source['text'])['properties']['supporting_excerpt']['enum'], [self.source['text']])
