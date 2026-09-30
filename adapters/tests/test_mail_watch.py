@@ -66,12 +66,18 @@ class FakeModel:
     model = "fake-model"
 
     def __init__(self, fail=False):
-        self.prompts, self.fail = [], fail
+        self.prompts, self.checks, self.fail = [], [], fail
 
     def json_chat(self, system, user, subsystem):
-        self.prompts.append(user)
         if self.fail:
+            self.prompts.append(user)
             raise ModelError("deepseek http 503")
+        if subsystem.endswith(":check"):
+            # second pass: the one item that survives validation is kept as-is
+            self.checks.append(user)
+            return {"checks": [{"index": 0, "action": "keep", "for_user": "yes",
+                                "reason": "matches the mail"}]}, {"attempt_id": "a1-check"}
+        self.prompts.append(user)
         return {"items": [{"kind": "deadline", "title": "Quiz 3", "course": "mgw3681",
                            "due_at": "2026-09-26T23:59:00+08:00", "for_user": "yes", "confidence": 0.9,
                            "evidence": "Quiz 3 closes Friday 26 Sept 11:59pm."},
@@ -124,7 +130,8 @@ class WatcherTest(unittest.TestCase):
         extract = [e for e in core.envelopes if e["kind"] == "email_extract"][0]
         self.assertEqual([i["title"] for i in extract["payload"]["items"]], ["Quiz 3"])  # naive time dropped
         self.assertEqual(extract["payload"]["items"][0]["course"], "MGW3681")
-        self.assertEqual(core.usage, [{"attempt_id": "a1"}])
+        self.assertEqual(len(model.checks), 1)  # items found, so exactly one cross-check
+        self.assertEqual(core.usage, [{"attempt_id": "a1"}, {"attempt_id": "a1-check"}])
         self.assertEqual(core.tools[-2:], ["sync_email_items", "plan_schedule"])
         self.assertEqual(State(self.tmp / "state.json").history_id, "101")
         # the same history again: already read, the model is not called twice
