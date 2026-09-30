@@ -71,6 +71,29 @@ class RuntimeTests(unittest.TestCase):
         self.assertEqual(asyncio.run(self.broker.call('get_learning_progress', {'enrollment_id':eid}, credential))['status'],'ok')
         self.assertEqual(asyncio.run(self.broker.call('get_learning_progress', {'enrollment_id':eid}, credential))['status'],'failed')
 
+    def test_skill_draft_transport_timeout_and_unknown_no_retry(self):
+        eid=self.call('enroll_learning_book',{})['data']['enrollment_id']
+        self.assertEqual(self.call('study_book',{'enrollment_id':eid,'batch_limit':1})['status'],'ok')
+        for outcome in ('ok','timeout'):
+            with self.subTest(outcome=outcome):
+                timeouts=[]
+                async def transport(url,headers,body,timeout):
+                    timeouts.append(timeout)
+                    if outcome=='timeout':raise TimeoutError('offline timeout fixture')
+                    payload=json.loads(body['messages'][1]['content'])['input']
+                    draft={field:'fixture' for field in ('trigger','inputs','procedure','outputs',
+                        'stop_rules','applicability','counterexample')}
+                    draft.update(skill_id='fixture-skill',required_tools=[],provenance=payload['allowed_provenance'])
+                    return HTTPResponse(200,{'choices':[{'finish_reason':'stop',
+                        'message':{'content':json.dumps(draft)}}]})
+                self.broker.transport=transport
+                result=asyncio.run(self.broker.draft_candidate(eid,'Draft from the verified reading record.'))
+                self.assertEqual(timeouts,[60])
+                self.assertEqual(result['status'],'unknown' if outcome=='timeout' else 'ok',result)
+                if outcome=='timeout':
+                    self.assertIsNone(result['data'])
+                    self.assertIn('p2_error:provider_execution_unknown',result['unknowns'])
+
     def pdf_cache_acceptance(self, raw, pages, target):
         from adapters.secretary_school.reader import PDF_CONVERTER
         source_hash=hashlib.sha256(raw).hexdigest()

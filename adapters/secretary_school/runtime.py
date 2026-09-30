@@ -85,7 +85,7 @@ class SchoolBroker:
         if len(canonical(payload))>64*1024:return refused()
         request=ExecutionRequest(uuid4().hex,enrollment_id,'skill_draft','cheap_semantic',
             payload,tuple(active),schema,
-            {'max_model_calls':2,'max_web_calls':0,'max_local_calls':0,'max_output_tokens':4096})
+            {'max_model_calls':2,'max_web_calls':0,'max_local_calls':0,'max_output_tokens':4096,'timeout_seconds':60})
         token=threading.Event()
         if not self._slots.acquire(blocking=False):
             return {'status':'unknown','data':None,'error':'school_execution_busy'}
