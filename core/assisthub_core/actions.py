@@ -80,13 +80,20 @@ def approve_action(conn, args, now):
     action = _row(conn, str(args.get("id") or ""))
     if action is None:
         return {"applied": False, "reason": "not_found", "action": None}
+    if action["action_type"] == "secretary_skill_publish":
+        return {"applied": False, "reason": "skill_approval_requires_host", "action": action}
+    return _approve_staged_action(conn, action, args.get("approval"), now)
+
+
+def _approve_staged_action(conn, action, approval, now):
+    """Internal transition; skill host writes its proof in the same transaction."""
     if action["state"] != "staged":
         return {"applied": False, "reason": "not_staged", "action": action}
     if action["expires_at"] and action["expires_at"] <= _utc(now):
         conn.execute("UPDATE action_requests SET state = 'expired', updated_at = ? WHERE id = ?",
                      (_utc(now), action["id"]))
         return {"applied": False, "reason": "expired", "action": _row(conn, action["id"])}
-    approval = args.get("approval") or {"kind": "explicit"}
+    approval = approval or {"kind": "explicit"}
     if not c.approval_satisfies(action["level"], approval):
         return {"applied": False, "reason": "approval_insufficient", "action": action}
     approval = dict(approval, binding_hash=action["body_hash"], at=_utc(now))
@@ -153,6 +160,12 @@ def cancel_action(conn, args, now):
         return {"applied": False, "reason": "not_found", "action": None}
     if action["state"] in ("done", "failed", "expired"):
         return {"applied": False, "reason": "already_%s" % action["state"], "action": action}
+    if action["action_type"] == "secretary_skill_publish" and action["state"] in ("executing", "unknown_effect"):
+        # P6 claimed an external effect in a prior short transaction. The
+        # publisher/readback must resolve it; cancellation cannot erase intent,
+        # receipts or locks, nor imply that a running publish was prevented.
+        reason = "execution_in_progress" if action["state"] == "executing" else "effect_unknown_use_recovery"
+        return {"applied": False, "reason": reason, "action": action}
     receipt = {"reason": args.get("reason") or "cancelled by user", "cancelled_at": _utc(now)}
     conn.execute("UPDATE action_requests SET state = 'expired', receipt_json = ?, updated_at = ? WHERE id = ?",
                  (json.dumps(receipt, ensure_ascii=False, sort_keys=True), _utc(now), action["id"]))
@@ -177,3 +190,7 @@ def get_actions(conn, now, include_closed=False):
     return {"waiting_for_you": [i for i in items if i["state"] == "staged"],
             "approved": [i for i in items if i["state"] == "approved"],
             "other": [i for i in items if i["state"] not in ("staged", "approved")]}
+
+# P6 uses a separate Core-owned two-phase executor: filesystem I/O must not run
+# inside Store.command's SQLite transaction. No existing executor behavior changes.
+ACTION_LEVELS['secretary_skill_publish'] = 'P2'

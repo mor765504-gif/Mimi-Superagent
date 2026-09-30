@@ -7,7 +7,7 @@ Three named commands, in order, all idempotent:
                       (only the user's own groups, read from get_attendance)
   sync_email_items    deadlines and events read from university mail (the mail watcher
                       also runs it right after reading; this is the periodic catch-up)
-  plan_schedule       re-plan movable work inside the declared windows
+  plan_schedule       assign movable work to dates using declared daily capacity
 
 It writes nothing itself and decides nothing: Core owns both. A Core that cannot be
 reached is exit 2, and the next tick simply tries again.
@@ -38,6 +38,11 @@ def run_tick(core, horizon_days=None):
         return {"sync": synced["data"], "classes": classes["data"], "timetable": "unavailable",
                 "error": timetable["error"]}
     mail = core.tool("sync_email_items")  # a failure here must not stop planning
+    # internal subscription reminders become FIXED tasks before planning; best effort
+    from adapters.subscriptions.reminder import project_due_reminders
+    subscriptions = project_due_reminders(core)
+    # close what the user already delivered by mail before planning around it; best effort
+    reconciled = core.tool("reconcile_mail")
     args = {"horizon_days": horizon_days} if horizon_days else {}
     planned = core.tool("plan_schedule", args)
     if planned["status"] == "unavailable":
@@ -48,7 +53,13 @@ def run_tick(core, horizon_days=None):
             "timetable": {k: timetable["data"][k] for k in ("created", "unchanged", "patterns")},
             "mail": ({k: v for k, v in mail["data"].items() if isinstance(v, int) and not isinstance(v, bool)}
                      if mail["status"] != "unavailable" else "unavailable"),
-            "plan": {"blocks_made": plan["blocks_made"], "superseded": plan["superseded_blocks"],
+            "subscriptions": subscriptions,
+            "reconcile": ({k: len((reconciled.get("data") or {}).get(k) or [])
+                           for k in ("completed", "received", "skipped", "maybe")}
+                          if reconciled.get("status") == "ok" else "unavailable"),
+            "plan": {"day_plans_made": plan["day_plans_made"], "superseded_blocks": plan["superseded_blocks"],
+                     "superseded_day_plans": plan["superseded_day_plans"],
+                     "changed_locked_days": plan["changed_locked_days"],
                      "unplaced": [{"title": u["title"], "missing_minutes": u["missing_minutes"]}
                                   for u in plan["unplaced"]]}}
 

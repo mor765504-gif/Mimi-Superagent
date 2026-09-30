@@ -1,0 +1,79 @@
+{
+  "mcp_servers": {
+    "public-research": {
+      "command": "/opt/assisthub-lean/p34-venv/bin/python",
+      "args": [
+        "-m",
+        "adapters.intelligence.stdio_env",
+        "launch",
+        "--env-file",
+        "/etc/assisthub-mcp/luna.env",
+        "--server",
+        "public-research",
+        "--bootstrap",
+        "assisthub_p34_host:frugal_research",
+        "--host-path",
+        "/opt/assisthub-lean/p34-host",
+        "--socket",
+        "/run/assisthub-core/core.sock",
+        "--scope",
+        "frugal"
+      ],
+      "timeout": 210,
+      "tools": {
+        "include": [
+          "research_public",
+          "inspect_github",
+          "get_research_result"
+        ]
+      },
+      "env": {
+        "PYTHONPATH": "/opt/assisthub-lean/current/core:/opt/assisthub-lean/current",
+        "PYTHONDONTWRITEBYTECODE": "1"
+      }
+    },
+    "ebook-acquire": {
+      "command": "/opt/assisthub-lean/p34-venv/bin/python",
+      "args": [
+        "-m",
+        "adapters.intelligence.stdio_env",
+        "launch",
+        "--env-file",
+        "/etc/assisthub-mcp/luna.env",
+        "--server",
+        "ebook-acquire",
+        "--bootstrap",
+        "assisthub_p34_host:frugal_ebooks",
+        "--host-path",
+        "/opt/assisthub-lean/p34-host",
+        "--socket",
+        "/run/assisthub-core/core.sock",
+        "--scope",
+        "frugal"
+      ],
+      "timeout": 300,
+      "tools": {
+        "include": [
+          "find_ebooks",
+          "get_ebook_request",
+          "acquire_ebook",
+          "deliver_ebook"
+        ]
+      },
+      "env": {
+        "PYTHONPATH": "/opt/assisthub-lean/current/core:/opt/assisthub-lean/current",
+        "PYTHONDONTWRITEBYTECODE": "1"
+      }
+    }
+  },
+  "platform_toolsets": {
+    "feishu": [
+      "mcp-public-research",
+      "mcp-ebook-acquire"
+    ],
+    "cli": [
+      "mcp-public-research",
+      "mcp-ebook-acquire"
+    ]
+  }
+}

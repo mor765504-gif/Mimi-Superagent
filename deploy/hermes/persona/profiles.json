@@ -95,6 +95,37 @@
    "capability_contract_ref": "deploy/hermes/link-intake/ROLE.md",
    "examples_header": "## 说话方式示范\n\n同样只示范语气，不是真实记录。括号里的\"前提\"必须真的成立。",
    "planner_enabled": false
+  },
+  "frugal": {
+   "character_id": "mimi",
+   "mode_id": "frugal",
+   "include_entry_ids": [
+    "style-00",
+    "style-01",
+    "style-02",
+    "style-03",
+    "style-04",
+    "style-05",
+    "style-06",
+    "style-07",
+    "style-08",
+    "style-09",
+    "ctx-time",
+    "soul-v2-ex01",
+    "soul-v2-ex02",
+    "soul-v2-ex03",
+    "soul-v2-ex04",
+    "soul-v2-ex05",
+    "soul-v2-ex06",
+    "soul-v2-ex07",
+    "soul-v2-ex08",
+    "frugal-mode",
+    "frugal-price-example",
+    "frugal-choice-example"
+   ],
+   "role_source": "deploy/hermes/frugal/ROLE.md",
+   "capability_contract_ref": "deploy/hermes/frugal/ROLE.md",
+   "planner_enabled": false
   }
  }
 }

@@ -6,7 +6,7 @@ section is ok / empty / unknown / unavailable with the same meaning as the tool
 contract: empty only when the data is known and there is nothing to report.
 
 Sections:
-  schedule     today's commitments and planned work blocks from Core (also projected to
+  schedule     today's commitments, day work and unfinished past work from Core (also projected to
                the dedicated Google Calendar)
   tasks        open secretary tasks: overdue and due today listed, the rest counted
   waiting      what the user is waiting for: overdue, quiet and just-received items
@@ -164,15 +164,18 @@ def waiting_section(groups):
 
 
 def schedule_section(schedule):
-    """Today's commitments and planned work blocks from Core. The same plan is projected
-    to the user's dedicated Google Calendar by adapters/gcal_projection."""
+    """Today's timed commitments, day-assigned work and unresolved past work."""
     if schedule is None:
-        return {"status": "unavailable", "error": "schedule unreadable", "items": []}
-    fields = ("event_id", "title", "starts_at", "ends_at", "kind", "status", "task_id")
-    items = [{f: e.get(f) for f in fields} for e in schedule["commitments"] + schedule["work_blocks"]]
-    items.sort(key=lambda e: e["starts_at"])
-    return {"status": "ok" if items else "empty", "items": items,
-            "unplaced": schedule.get("unplaced") or [], "gaps": []}
+        return {"status": "unavailable", "error": "schedule unreadable", "today_commitments": [],
+                "today_work": [], "unfinished_yesterday": [], "unplaced": []}
+    today = datetime.fromisoformat(schedule['from']).astimezone(LOCAL_TZ).date().isoformat()
+    commitments = schedule.get('commitments') or []
+    work = schedule.get('day_plans', {}).get(today, [])
+    unfinished = schedule.get('unfinished_yesterday') or []
+    unplaced = schedule.get('unplaced') or []
+    return {'status': 'ok' if commitments or work or unfinished or unplaced else 'empty',
+            'today_commitments': commitments, 'today_work': work, 'unfinished_yesterday': unfinished,
+            'unplaced': unplaced, 'changed_locked_days': schedule.get('changed_locked_days') or [], 'gaps': []}
 
 
 def actions_section(response):
@@ -215,6 +218,26 @@ def mail_notices(extract_rows, now):
     return notices
 
 
+def mail_confirms(extract_rows, now):
+    """Dated items the mail reader was unsure apply to the user. They never reach the
+    calendar; the brief lists every one, with its evidence sentence, for the user to decide."""
+    confirms = []
+    for payload, _ in extract_rows or []:
+        if payload.get("pipeline") != 2:  # pre-2026-09-23 extractions were reviewed once, by hand
+            continue
+        for item in payload.get("items") or []:
+            if item.get("kind") in NOTICE_WORDS or item.get("for_user") in ("yes", "no"):
+                continue
+            when = _parse(item.get("starts_at") or item.get("due_at"))
+            if when is not None and when < now:
+                continue
+            confirms.append({"kind": "confirm", "title": item.get("title"), "course": item.get("course"),
+                             "when": when.isoformat() if when else None, "evidence": item.get("evidence"),
+                             "subject": payload.get("subject"), "mail_id": payload.get("_mail_id")})
+    confirms.sort(key=lambda n: (n["when"] is None, n["when"] or ""))
+    return confirms
+
+
 def mail_section(email_rows, thread_rows, now, window=MAIL_WINDOW, extract_rows=None):
     """rows: [(payload, occurred_at)], latest version per message / thread. Labels are as
     of the reader's last pass (every 15 minutes), so a mail read a moment ago may still
@@ -222,7 +245,8 @@ def mail_section(email_rows, thread_rows, now, window=MAIL_WINDOW, extract_rows=
     if email_rows is None or thread_rows is None:
         return _section_from_error("gmail rows unreadable")
     if not email_rows and not thread_rows:
-        return {"status": "unknown", "unread": [], "no_reply": [], "gaps": ["gmail: nothing in Core yet"]}
+        return {"status": "unknown", "unread": [], "no_reply": [], "gaps": ["gmail: nothing in Core yet"],
+                "confirm": mail_confirms(extract_rows, now)}
     unread, bulk = [], 0
     for payload, occurred_at in email_rows:
         at, labels = _parse(occurred_at), set(payload.get("labels") or [])
@@ -247,8 +271,9 @@ def mail_section(email_rows, thread_rows, now, window=MAIL_WINDOW, extract_rows=
                          "last_at": at.isoformat()})
     no_reply.sort(key=lambda t: t["last_at"])
     notices = mail_notices(extract_rows, now)
-    return {"status": "ok" if (unread or no_reply or notices) else "empty",
-            "notices": notices[:NOTICES_LISTED],
+    confirms = mail_confirms(extract_rows, now)  # never truncated: each one needs the user
+    return {"status": "ok" if (unread or no_reply or notices or confirms) else "empty",
+            "notices": notices[:NOTICES_LISTED], "confirm": confirms,
             "unread": unread[:MAIL_LISTED], "unread_more": max(0, len(unread) - MAIL_LISTED),
             "bulk_unread": bulk, "no_reply": no_reply[:NO_REPLY_LISTED],
             "no_reply_more": max(0, len(no_reply) - NO_REPLY_LISTED), "gaps": []}

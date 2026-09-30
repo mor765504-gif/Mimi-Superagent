@@ -27,84 +27,87 @@ def task(title, minutes=None, due=None, due_kind=None, kind="MOVABLE", task_id=N
 
 
 class PlannerTest(unittest.TestCase):
-    def test_places_work_inside_windows_and_splits_long_work(self):
-        r = scheduling.plan(NOW, [task("论文", 200)], busy=[])
-        self.assertEqual([b["minutes"] for b in r["blocks"]], [120, 80])
-        first, second = (datetime.fromisoformat(b["starts_at"]).astimezone(LOCAL_TZ) for b in r["blocks"])
-        self.assertEqual(first.strftime("%H:%M"), "09:00")
-        self.assertEqual(second.strftime("%H:%M"), "11:10")  # after a 10-minute buffer
-        self.assertEqual(r["unplaced"], [])
+    def test_assigns_days_and_rounds_splits_to_thirty_minutes(self):
+        r = scheduling.plan(NOW, [task('Synthetic long', 400)], [])
+        self.assertEqual([(p['plan_date'],p['minutes']) for p in r['day_plans']],
+                         [('2026-09-23',360),('2026-09-24',60)])
+        self.assertFalse(any('starts_at' in p or 'ends_at' in p for p in r['day_plans']))
 
-    def test_committed_time_is_not_available(self):
-        busy = [(local(23, "09:00"), local(23, "12:30"))]
-        r = scheduling.plan(NOW, [task("复习", 60)], busy=busy)
-        start = datetime.fromisoformat(r["blocks"][0]["starts_at"]).astimezone(LOCAL_TZ)
-        self.assertEqual(start.strftime("%H:%M"), "14:00")
+    def test_caps_class_detection_and_window_intersection(self):
+        # weekday windows hold 600 minutes; the day cap limits work, commitments only use window time
+        event = {'title': 'Synthetic Tutorial', 'kind': 'FIXED', 'starts_at': local(23,'08:00').isoformat(),
+                 'ends_at': local(23,'10:00').isoformat(), 'source': 'hermes'}
+        self.assertEqual(scheduling.day_capacity(local(23,'00:00').date(),[event]),240)  # min(240, 600-60)
+        event['title'] = 'Synthetic Lecture'
+        self.assertEqual(scheduling.day_capacity(local(23,'00:00').date(),[event]),240)
+        event['title'] = 'Synthetic other'
+        self.assertEqual(scheduling.day_capacity(local(23,'00:00').date(),[event]),360)  # no class: min(360, 540)
+        event['source'] = 'timetable'
+        self.assertEqual(scheduling.day_capacity(local(23,'00:00').date(),[event]),240)
+        event['kind'] = 'WORK_BLOCK'
+        self.assertEqual(scheduling.day_capacity(local(23,'00:00').date(),[event]),360)
+        self.assertEqual(scheduling.day_capacity(local(26,'00:00').date(),[]),240)
+        self.assertEqual(scheduling.day_capacity(local(27,'00:00').date(),[]),240)
 
-    def test_blank_time_outside_windows_is_never_used(self):
-        policy = {"windows": {str(d): [] for d in range(7)}}
-        r = scheduling.plan(NOW, [task("随便", 60)], busy=[], policy=policy)
-        self.assertEqual(r["blocks"], [])
-        self.assertEqual(r["unplaced"][0]["reason"], "no_capacity_in_horizon")
+    def test_busy_day_is_bounded_by_window_time_left(self):
+        # four hours of class inside the windows still leave room under the 4 h cap
+        busy = [{'title': 'A Tutorial', 'kind': 'SEMI_FIXED', 'starts_at': local(23,'10:00').isoformat(),
+                 'ends_at': local(23,'12:00').isoformat()},
+                {'title': 'B Tutorial', 'kind': 'SEMI_FIXED', 'starts_at': local(23,'14:00').isoformat(),
+                 'ends_at': local(23,'16:00').isoformat()}]
+        self.assertEqual(scheduling.day_capacity(local(23,'00:00').date(),busy),240)
+        # today, time already gone is not capacity: from 16:30 only 16:30-18:00 and 19:30-22:00 remain
+        self.assertEqual(scheduling.day_capacity(local(23,'00:00').date(),busy,now=local(23,'16:30')),240)
+        self.assertEqual(scheduling.day_capacity(local(23,'00:00').date(),busy,now=local(23,'20:00')),120)
 
-    def test_daily_cap_pushes_work_to_later_days(self):
-        r = scheduling.plan(NOW, [task("大项目", 400)], busy=[])
-        days = {datetime.fromisoformat(b["starts_at"]).astimezone(LOCAL_TZ).date() for b in r["blocks"]}
-        self.assertEqual(len(days), 2)
-        self.assertLessEqual(sum(b["minutes"] for b in r["blocks"]
-                                 if datetime.fromisoformat(b["starts_at"]).astimezone(LOCAL_TZ).date()
-                                 == NOW.astimezone(LOCAL_TZ).date()), 300)
+    def test_overlapping_and_multiday_commitments_count_once(self):
+        busy = [(local(23,'11:00'),local(24,'15:00')),(local(23,'14:00'),local(23,'18:00'))]
+        self.assertEqual(scheduling.day_capacity(local(23,'00:00').date(),busy),120)  # 600-480
+        self.assertEqual(scheduling.day_capacity(local(24,'00:00').date(),busy),330)  # 600-270
 
-    def test_overload_before_a_deadline_is_reported_not_compressed(self):
-        due = local(23, "18:00").astimezone(timezone.utc).isoformat()
-        r = scheduling.plan(NOW, [task("赶死线", 600, due=due, due_kind="datetime")], busy=[])
-        self.assertTrue(all(datetime.fromisoformat(b["ends_at"]) <= datetime.fromisoformat(due)
-                            for b in r["blocks"]))
-        self.assertEqual(r["unplaced"][0]["reason"], "no_capacity_before_due")
-        self.assertGreater(r["unplaced"][0]["missing_minutes"], 0)
+    def test_outside_windows_does_not_consume_capacity_and_empty_windows_have_none(self):
+        r = scheduling.plan(NOW,[task('Synthetic',60)],[(local(23,'00:00'),local(23,'08:00'))])
+        self.assertEqual(r['day_plans'][0]['plan_date'],'2026-09-23')
+        r = scheduling.plan(NOW,[task('Synthetic',60)],[], {'windows': {str(d): [] for d in range(7)}})
+        self.assertEqual(r['day_plans'],[])
+        self.assertEqual(r['unplaced'][0]['missing_minutes'],60)
 
-    def test_earlier_deadline_goes_first_and_missing_estimates_are_flagged(self):
-        soon = local(24, "12:00").astimezone(timezone.utc).isoformat()
-        later = local(27, "12:00").astimezone(timezone.utc).isoformat()
-        r = scheduling.plan(NOW, [task("晚的", 60, due=later, due_kind="datetime"),
-                                  task("早的", None, due=soon, due_kind="datetime")], busy=[])
-        self.assertEqual(r["blocks"][0]["title"], "早的")
-        self.assertTrue(r["blocks"][0]["estimate_assumed"])
-        self.assertEqual(r["blocks"][0]["minutes"], scheduling.DEFAULT_POLICY["default_estimate_minutes"])
+    def test_due_priority_assumed_estimate_and_spares_day_before_due(self):
+        r = scheduling.plan(NOW,[task('Synthetic later',600,'2026-09-27','date'),
+                                  task('Synthetic soon',None,'2026-09-24','date')],[])
+        soon = [p for p in r['day_plans'] if p['task_id']=='Synthetic soon']
+        self.assertEqual(soon[0]['minutes'],60)
+        self.assertTrue(soon[0]['estimate_assumed'])
+        self.assertNotIn('2026-09-26',[p['plan_date'] for p in r['day_plans']])
 
+    def test_due_before_working_time_is_unplaced(self):
+        r = scheduling.plan(NOW,[task('Synthetic due',60,local(23,'08:00').isoformat(),'datetime')],[])
+        self.assertEqual(r['day_plans'],[])
+        self.assertEqual(r['unplaced'][0]['reason'],'no_capacity_before_due')
 
-    def test_work_due_far_out_waits_until_its_lead_time(self):
-        far = local(23, "12:00", day_offset=25).astimezone(timezone.utc).isoformat()
-        soon = local(24, "12:00").astimezone(timezone.utc).isoformat()
-        r = scheduling.plan(NOW, [task("远期大作业", 120, due=far, due_kind="datetime"),
-                                  task("明天要交", 60, due=soon, due_kind="datetime")], busy=[])
-        self.assertEqual([b["title"] for b in r["blocks"]], ["明天要交"])
-        self.assertEqual(r["unplaced"], [])  # not unplaced: simply not due to start yet
+    def test_far_work_waits_for_lead_time(self):
+        r = scheduling.plan(NOW,[task('Synthetic far',120,local(23,'12:00',25).isoformat(),'datetime')],[])
+        self.assertEqual(r['day_plans'],[])
+        self.assertEqual(r['unplaced'],[])
+        self.assertEqual(r['deferred'][0]['reason'],'before_lead_time')
 
-    def test_work_is_pulled_forward_only_when_the_deadline_needs_it(self):
-        # due in 12 days, so the lead window opens in 2 days; more work than that window holds
-        due = local(23, "18:00", day_offset=12).astimezone(timezone.utc).isoformat()
-        window_open = datetime.fromisoformat(due) - timedelta(days=10)
-        r = scheduling.plan(NOW, [task("很大的活", 5000, due=due, due_kind="datetime")], busy=[],
-                            horizon_days=14)
-        pulled = [b for b in r["blocks"] if b["pulled_forward"]]
+    def test_pull_forward_preserves_explicit_earliest_start(self):
+        due = local(23,'18:00',12)
+        t = task('Synthetic big',5000,due.isoformat(),'datetime')
+        t['earliest_start'] = local(24,'00:00').isoformat()
+        r = scheduling.plan(NOW,[t],[],horizon_days=14)
+        pulled = [p for p in r['day_plans'] if p['pulled_forward']]
         self.assertTrue(pulled)
-        self.assertTrue(all(datetime.fromisoformat(b["starts_at"]) < window_open for b in pulled))
-        self.assertTrue(all(not b["pulled_forward"] for b in r["blocks"]
-                            if datetime.fromisoformat(b["starts_at"]) >= window_open))
-
-
-    def test_start_times_are_on_five_minute_marks(self):
-        odd_now = NOW + timedelta(minutes=3, seconds=17)
-        r = scheduling.plan(odd_now, [task("整理", 60)], busy=[])
-        start = datetime.fromisoformat(r["blocks"][0]["starts_at"]).astimezone(LOCAL_TZ)
-        self.assertEqual(start.strftime("%H:%M:%S"), "09:05:00")
+        self.assertTrue(all('2026-09-24'<=p['plan_date']<'2026-09-25' for p in pulled))
+        self.assertGreater(r['unplaced'][0]['missing_minutes'],0)
 
 
 class EventCommandsTest(unittest.TestCase):
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp())
         self.store = st.Store(self.tmp / "core.db", self.tmp / "blobs")
+        from .test_day_plans import apply_pending
+        apply_pending(self.store.conn)
 
     def tearDown(self):
         self.store.close()
@@ -128,50 +131,15 @@ class EventCommandsTest(unittest.TestCase):
             self.cmd("record_event", title="x", starts_at=local(23, "16:00").isoformat(),
                      ends_at=local(23, "15:00").isoformat())
 
-    def test_planning_replaces_unconfirmed_blocks_and_keeps_confirmed_ones(self):
-        self.cmd("record_task", title="写论文", estimate=None)  # kind/estimate default
-        self.store.conn.execute("UPDATE tasks SET estimate_minutes = 120")
-        self.store.conn.commit()
-        first = self.cmd("plan_schedule")
-        self.assertEqual(first["blocks_made"], 1)
-        block = self.store.conn.execute("SELECT event_id FROM events WHERE kind='WORK_BLOCK'").fetchone()[0]
-        self.assertTrue(self.cmd("confirm_event", event_id=block)["applied"])
-
-        self.cmd("record_task", 1, title="准备汇报")
-        self.store.conn.execute("UPDATE tasks SET estimate_minutes = 60 WHERE title = '准备汇报'")
-        self.store.conn.commit()
-        second = self.cmd("plan_schedule", 1)
-        rows = self.store.conn.execute(
-            "SELECT status, COUNT(*) FROM events WHERE kind='WORK_BLOCK' GROUP BY status").fetchall()
-        self.assertEqual(dict(rows), {"confirmed": 1, "planned": 1})  # confirmed kept, planned replaced
-        self.assertEqual(second["superseded_blocks"], 0)  # the only planned block was confirmed
-        third = self.cmd("plan_schedule", 2)
-        self.assertEqual(third["superseded_blocks"], 1)
-        self.assertEqual(self.store.conn.execute(
-            "SELECT COUNT(DISTINCT plan_run_id) FROM events WHERE kind='WORK_BLOCK' AND status='planned'"
-        ).fetchone()[0], 1)
-
-    def test_replanning_during_an_unconfirmed_block_does_not_duplicate_it(self):
-        self.cmd("record_task", title="同行评审")
-        self.cmd("plan_schedule")  # a 09:00-10:00 block
-        # five minutes into that block, the next tick re-plans
-        self.cmd("plan_schedule", 5)
-        blocks = self.store.conn.execute(
-            "SELECT starts_at FROM events WHERE kind='WORK_BLOCK' AND status='planned'").fetchall()
-        self.assertEqual(len(blocks), 1)
-        start = datetime.fromisoformat(blocks[0][0]).astimezone(LOCAL_TZ)
-        self.assertEqual((start.second, start.minute % 5), (0, 0))
-
-    def test_confirmed_time_is_busy_for_the_next_run(self):
-        self.cmd("record_event", title="课", starts_at=local(23, "09:00").isoformat(),
-                 ends_at=local(23, "12:30").isoformat())
-        self.cmd("record_task", title="复习")
-        self.store.conn.execute("UPDATE tasks SET estimate_minutes = 60")
-        self.store.conn.commit()
-        self.cmd("plan_schedule")
-        start = self.store.conn.execute(
-            "SELECT starts_at FROM events WHERE kind='WORK_BLOCK'").fetchone()[0]
-        self.assertEqual(datetime.fromisoformat(start).astimezone(LOCAL_TZ).strftime("%H:%M"), "14:00")
+    def test_replanning_keeps_locked_days_and_never_creates_blocks(self):
+        self.cmd('record_task', title='Synthetic task')
+        first = self.cmd('plan_schedule')
+        self.assertEqual(first['blocks_made'],0)
+        self.assertEqual(first['day_plans_made'],1)
+        before = self.store.conn.execute('SELECT * FROM day_plans').fetchall()
+        self.cmd('plan_schedule',5)
+        self.assertEqual(before,self.store.conn.execute('SELECT * FROM day_plans').fetchall())
+        self.assertEqual(self.store.conn.execute('SELECT COUNT(*) FROM events').fetchone()[0],0)
 
     def test_get_schedule_reports_unplaced_from_the_last_run(self):
         self.cmd("record_task", title="太多了", due="2026-09-23")
@@ -179,7 +147,7 @@ class EventCommandsTest(unittest.TestCase):
         self.store.conn.commit()
         self.cmd("plan_schedule")
         schedule = events.get_schedule(self.store.conn, NOW, days=1)
-        self.assertTrue(schedule["work_blocks"])
+        self.assertTrue(schedule["day_plans"])
         self.assertEqual(schedule["unplaced"][0]["title"], "太多了")
         self.assertIsNotNone(schedule["last_plan_run"])
 
@@ -211,6 +179,8 @@ class MigrationTest(unittest.TestCase):
                                  .fetchone()[0], str(c.SCHEMA_VERSION))
                 row = s.conn.execute("SELECT title, kind, estimate_minutes FROM tasks").fetchone()
                 self.assertEqual(tuple(row), ("kept", "MOVABLE", None))  # existing task keeps its data
+                from .test_day_plans import apply_pending
+                apply_pending(s.conn)
                 self.assertTrue(s.command("plan_schedule", {}, NOW)["applied"])
             finally:
                 s.close()

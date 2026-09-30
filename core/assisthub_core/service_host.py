@@ -1,0 +1,164 @@
+"""Core-owned package services; never wrap a service call in Store.command.
+
+The socket is trusted service-group IPC, not a model/gateway authentication API.
+Scope names select host-configured identities; they never carry an owner ID.
+Learning registration/authorization remain in-process host-only methods.
+Release dependencies must be injected by the privileged host, never from JSON.
+"""
+import base64
+import binascii
+import inspect
+import os
+from datetime import datetime, timezone
+
+from .contracts import ContractError
+from .research.service import ResearchService
+from .resources.service import ResourceService
+from .learning.service import LearningService
+from .travel.contracts import TravelError
+
+SERVICE_OPS = ('research', 'resources', 'learning', 'skills_release', 'promotions', 'learning_host')
+HOST_ONLY_OPS = ('learning_host', 'skills_release')
+RESEARCH_OPERATIONS = frozenset(('create_research_request', 'begin_attempt',
+    'cancel_research_request', 'attempt_active', 'record_research_result',
+    'record_usage_refs', 'read_research_result'))
+RELEASE_OPERATIONS = frozenset(('save', 'stage', 'approve', 'execute', 'recover',
+                              'revoke_source', 'discovery_status'))
+# Leave room for JSON/base64 and the protocol's 8 MiB line cap. Larger artifacts
+# use chunked artifact_content reads; adoption above this limit is host-local only.
+MAX_INLINE_BYTES = 5 * 1024 * 1024
+
+
+class ServiceUnavailable(Exception):
+    pass
+
+
+class ServiceRejected(Exception):
+    pass
+
+
+def environment_scopes():
+    """No implicit cross-profile identity fallback."""
+    scopes = {}
+    for scope, prefix in (('frugal', 'FRUGAL'), ('secretary', 'SECRETARY'),
+                          ('secretary-school', 'SCHOOL')):
+        owner, chat = os.environ.get(prefix+'_OWNER_ID'), os.environ.get(prefix+'_CHAT_ID')
+        if owner:
+            scopes[scope] = {'owner': owner, 'profile': scope, 'chat': chat}
+    return scopes
+
+
+def _invoke(service, operation, args):
+    method = getattr(service, operation)
+    try:
+        inspect.signature(method).bind(**args)
+    except TypeError as exc:
+        raise ContractError('invalid_operation_arguments') from exc
+    return method(**args)
+
+
+class CoreServiceHost:
+    def __init__(self, store, scopes=None, release_factory=None, clock=None):
+        self.store = store
+        self.clock = clock or (lambda: datetime.now(timezone.utc))
+        self.scopes = environment_scopes() if scopes is None else scopes
+        self.research, self.resources, self.learning, self.promotions = {}, {}, {}, {}
+        for key, identity in self.scopes.items():
+            owner, profile, chat = identity['owner'], identity['profile'], identity.get('chat')
+            self.research[key] = ResearchService(store, owner, profile)
+            if chat:
+                self.resources[key] = ResourceService(store, owner, profile, chat, self.clock)
+            if profile == 'secretary-school':
+                self.learning[key] = LearningService(store, owner, profile, self.clock)
+            if profile == 'frugal' and chat:
+                from .travel.promotion_service import PromotionCandidateService
+                self.promotions[key] = PromotionCandidateService(store, owner, chat)
+        self.release = release_factory(store) if release_factory else None
+        if self.release is not None and self.release.store is not store:
+            raise ValueError('release_must_use_core_store')
+
+    def _scoped(self, services, scope):
+        if not isinstance(scope, str) or scope not in services:
+            raise ServiceUnavailable('service_scope_unconfigured')
+        return services[scope]
+
+    def register_learning_artifact(self, scope, **args):
+        """Host-only: verified P4/upload reader, not a wire operation."""
+        return self._scoped(self.learning, scope).register_artifact(**args)
+
+    def authorize_learning(self, scope, **args):
+        """Host-only: authenticated gateway event, never model-provided identity."""
+        return self._scoped(self.learning, scope).trusted_enrollment(**args)
+
+    def call(self, domain, request, *, privileged=False):
+        if domain in HOST_ONLY_OPS and not privileged:
+            raise ServiceRejected("host_channel_required")
+        if not isinstance(request, dict) or set(request) - {'scope', 'operation', 'args'}:
+            raise ContractError('invalid_service_request')
+        operation, args = request.get('operation'), request.get('args', {})
+        if not isinstance(operation, str) or not isinstance(args, dict):
+            raise ContractError('operation_and_args_required')
+        try:
+            if domain == 'learning_host':
+                service = self._scoped(self.learning, request.get('scope'))
+                if operation not in ('register_artifact','trusted_enrollment'):
+                    raise ContractError('unknown_learning_host_operation')
+                return _invoke(service, operation, args)
+            if domain == 'skills_release':
+                if request.get('scope') is not None:
+                    raise ContractError('release_scope_is_host_configured')
+                if operation not in RELEASE_OPERATIONS:
+                    raise ContractError('unknown_release_operation')
+                if self.release is None:
+                    raise ServiceUnavailable('skill_release_dependencies_unconfigured')
+                if 'now' in args:
+                    raise ContractError('untrusted_clock')
+                values = dict(args)
+                if operation in ('stage','approve','execute','recover','revoke_source'):
+                    values['now'] = self.clock()
+                return _invoke(self.release, operation, values)
+            if domain not in SERVICE_OPS:
+                raise ContractError('unknown_service')
+            service = self._scoped(getattr(self, domain), request.get('scope'))
+            if domain == 'research':
+                if operation not in RESEARCH_OPERATIONS:
+                    raise ContractError('unknown_research_operation')
+                return _invoke(service, operation, args)
+            if domain == 'resources':
+                return self._resource(service, operation, args)
+            return service.call(operation, args)
+        except TravelError as exc:
+            raise ServiceRejected(str(exc)) from exc
+        except ContractError:
+            raise
+        except (ValueError, LookupError, PermissionError, TypeError) as exc:
+            # Validation/authorization/stale-attempt refusals are not INTERNAL.
+            # Preserve the package's domain reason; clients must not assume retry.
+            raise ServiceRejected(str(exc)) from exc
+
+    def _resource(self, service, operation, args):
+        if operation == 'artifact_content':
+            if set(args) - {'artifact_id','offset','length'} or 'artifact_id' not in args:
+                raise ContractError('invalid_content_arguments')
+            offset, length = args.get('offset', 0), args.get('length', MAX_INLINE_BYTES)
+            if type(offset) is not int or offset < 0 or type(length) is not int or not 1 <= length <= MAX_INLINE_BYTES:
+                raise ContractError('invalid_content_range')
+            content = service.artifact_content(args['artifact_id'])
+            return {'content_b64':base64.b64encode(content[offset:offset+length]).decode('ascii'),
+                    'offset':offset, 'total_bytes':len(content), 'eof':offset+length >= len(content)}
+        if operation == 'adopt_artifact':
+            if 'content' in args or not isinstance(args.get('content_b64'), str):
+                raise ContractError('content_b64_required')
+            a = dict(args)
+            encoded = a.pop('content_b64')
+            if len(encoded) > 4*((MAX_INLINE_BYTES+2)//3):
+                raise ContractError('inline_resource_limit')
+            try:
+                content = base64.b64decode(encoded, validate=True)
+            except (ValueError, binascii.Error) as exc:
+                raise ContractError('invalid_content_base64') from exc
+            if not 0 < len(content) <= MAX_INLINE_BYTES:
+                raise ContractError('inline_resource_limit')
+            a['content'] = content
+            return service.call(operation, a)
+        return service.call(operation, args)

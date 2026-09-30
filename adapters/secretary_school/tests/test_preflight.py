@@ -1,0 +1,282 @@
+"""Exercise the offline checker, including its fail-closed release boundary."""
+import importlib.util
+import contextlib
+import io
+import json
+import os
+from pathlib import Path
+import pwd
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+SCRIPT = Path(__file__).resolve().parents[1] / 'preflight.py'
+REPO = SCRIPT.parents[2]
+TOOLS = ['enroll_learning_book', 'study_book', 'get_learning_progress',
+         'query_learned_material', 'manage_learning']
+RUNTIME = ['runtime.school_ingress_native', 'runtime.authenticated_turn_bridge',
+           'runtime.p2_runner', 'runtime.p6_publisher_discovery',
+           'runtime.persona_school_mapping', 'runtime.service_identity_and_socket_acl']
+
+
+class PreflightTests(unittest.TestCase):
+    def setUp(self):
+        self.assertTrue(SCRIPT.is_file(), 'read-only preflight implementation is missing')
+        spec = importlib.util.spec_from_file_location('school_preflight_test', SCRIPT)
+        self.checker = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(self.checker)
+        self.temp = tempfile.TemporaryDirectory(dir='/private/tmp')
+        self.addCleanup(self.temp.cleanup)
+        self.base = Path(self.temp.name)
+        self.home = self.base / 'account'
+        self.profile = self.home / 'hermes'
+        self.profile.mkdir(parents=True, mode=0o700)
+        self.home.chmod(0o700)
+        self.release = self.base / 'release'
+        # Distinct configured interpreter: package checks must not be satisfied
+        # accidentally by this test runner's globally installed pypdf.
+        self.interpreter = self.base / 'venv/bin/python'
+        self.interpreter.parent.mkdir(parents=True)
+        self.interpreter.write_text('#!/bin/sh\nexit 99\n')
+        self.interpreter.chmod(0o755)
+        for name in ('adapters/secretary_school/mcp_server.py',
+                     'core/assisthub_core/core_protocol.py', 'pypdf/__init__.py'):
+            target = self.release / name
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text('# Never imported or executed.\n')
+        self.source = self.base / 'hermes-source'
+        for name in ('gateway/config.py', 'gateway/slash_access.py',
+                     'hermes_cli/plugins.py', 'tools/mcp_tool.py'):
+            target = self.source / name
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text('# Source layout fixture only.\n')
+        plugin = self.profile / 'plugins/school_ingress'
+        plugin.mkdir(parents=True)
+        (plugin / '__init__.py').write_text('def register(ctx):\n    raise RuntimeError("never execute plugins")\n')
+        (plugin / 'plugin.yaml').write_text('{"name":"school_ingress"}')
+        persona = self.profile / 'plugins/mimi_tavern'
+        persona.mkdir()
+        (persona / '__init__.py').write_text('def register(ctx):\n    raise RuntimeError("not imported")\n')
+        (persona / 'plugin.yaml').write_text('{"name":"mimi_tavern"}')
+        self.protected = Path('/usr')
+        self.publish_root = Path('/usr/share')
+        publisher = pwd.getpwuid(self.publish_root.stat().st_uid)
+        self.env = {
+            'FEISHU_APP_ID': 'secret-app-marker', 'FEISHU_APP_SECRET': 'secret-token-marker',
+            'FEISHU_DOMAIN': 'lark', 'FEISHU_CONNECTION_MODE': 'websocket',
+            'FEISHU_GROUP_POLICY': 'disabled', 'FEISHU_REACTIONS': 'false',
+            'FEISHU_ALLOW_BOTS': 'none',
+            'OPENROUTER_API_KEY': 'secret-openrouter-marker',
+            'FEISHU_ALLOWED_USERS': 'ou_fixture', 'FEISHU_HOME_CHANNEL': 'oc_fixture',
+            'SCHOOL_OWNER_ID': 'ou_fixture', 'SCHOOL_CHAT_ID': 'oc_fixture',
+            'HOME': str(self.home), 'HERMES_HOME': str(self.profile),
+            'ASSISTHUB_CORE_SOCKET': '/run/assisthub-core/core.sock',
+            'PYTHONDONTWRITEBYTECODE': '1', 'SCHOOL_PUBLISH_ROOT': str(self.publish_root),
+            'SCHOOL_PUBLISHER_USER': publisher.pw_name,
+            'HERMES_SOURCE_ROOT': str(self.source),
+        }
+        self.config = json.loads((REPO / 'deploy/hermes/secretary-school/config.sample.yaml').read_text())
+        self.config['plugins'] = {'enabled': ['mimi_tavern', 'school_ingress']}
+        self.config['context'] = {'engine': 'mimi_tavern'}
+        self.config['model'] = {'default': 'deepseek/deepseek-v4-flash', 'provider': 'openrouter'}
+        self.config['platforms']['feishu']['extra']['default_group_policy'] = 'disabled'
+        self.config['mcp_servers']['secretary-school'].update({
+            'command': str(self.interpreter),
+            'env': {'PYTHONPATH': str(self.release) + ':' + str(self.release / 'core'),
+                    'ASSISTHUB_CORE_SOCKET': self.env['ASSISTHUB_CORE_SOCKET'],
+                    'PYTHONDONTWRITEBYTECODE': '1'},
+        })
+        (self.profile / 'ROLE.md').write_text('# Isolated school role.\n')
+        self.save()
+
+    def save(self):
+        (self.profile / 'config.yaml').write_text(json.dumps(self.config))
+        (self.profile / 'config.yaml').chmod(0o600)
+        (self.profile / '.env').write_text(''.join(k + '=' + v + '\n' for k, v in self.env.items()))
+        (self.profile / '.env').chmod(0o600)
+
+    def checks(self, **kwargs):
+        return dict(self.checker.inspect_profile(self.profile, protected_roots=[self.protected], **kwargs))
+
+    def cli(self, *args):
+        return subprocess.run([sys.executable, '-B', str(SCRIPT), str(self.profile),
+                               '--protected-root', str(self.protected), *args],
+                              capture_output=True, text=True)
+
+    def test_complete_local_layout_passes_but_runtime_stays_missing(self):
+        checks = self.checks()
+        self.assertEqual([k for k, v in checks.items() if not v], RUNTIME)
+        result = self.cli()
+        self.assertEqual(result.returncode, 1)
+        self.assertIn('PASS env.FEISHU_APP_SECRET', result.stdout)
+        self.assertIn('MISSING runtime.p2_runner', result.stdout)
+        self.assertEqual(result.stderr, '')
+
+    def test_missing_env_not_rescued_by_ambient_credentials(self):
+        del self.env['FEISHU_APP_SECRET']
+        self.save()
+        with patch.dict(os.environ, {'FEISHU_APP_SECRET': 'ambient-secret-marker'}):
+            self.assertFalse(self.checks()['env.FEISHU_APP_SECRET'])
+
+    def test_empty_placeholder_and_expansion_are_missing(self):
+        for value in ('', '__FILL_ME__', '${FEISHU_APP_SECRET}', '$(touch marker)', '<app-secret>'):
+            with self.subTest(value=value):
+                self.env['FEISHU_APP_SECRET'] = value
+                self.save()
+                self.assertFalse(self.checks()['env.FEISHU_APP_SECRET'])
+
+    def test_env_shell_syntax_is_never_executed(self):
+        marker = self.base / 'injected'
+        with (self.profile / '.env').open('a') as stream:
+            stream.write('EVIL=$(touch ' + str(marker) + ')\nsource /private/secret-token-marker\n')
+        self.assertFalse(self.checks()['env.syntax'])
+        self.assertFalse(marker.exists())
+
+    def test_secret_and_exception_paths_never_appear_in_output(self):
+        self.config['mcp_servers']['secretary-school']['command'] = '/secret-path-marker/missing'
+        self.save()
+        result = self.cli('--env-file', '/secret-exception-marker/missing')
+        for marker in ('secret-app-marker', 'secret-token-marker', 'secret-path-marker',
+                       'secret-exception-marker', 'Traceback'):
+            self.assertNotIn(marker, result.stdout + result.stderr)
+        self.assertEqual(result.returncode, 1)
+
+    def test_invalid_config_is_redacted_without_traceback(self):
+        (self.profile / 'ROLE.md').unlink()
+        self.assertFalse(self.checks().get('layout.role', True))
+        (self.profile / 'config.yaml').write_text('{"secret-token-marker":')
+        result = self.cli()
+        self.assertEqual(result.returncode, 1)
+        self.assertIn('MISSING config.parse', result.stdout)
+        self.assertNotIn('secret-token-marker', result.stdout + result.stderr)
+        self.assertNotIn('Traceback', result.stdout + result.stderr)
+
+    def test_yaml_dependency_absent_is_explicit_missing(self):
+        (self.profile / 'config.yaml').write_text('plugins:\n  enabled: [school_ingress]\n')
+        with patch.dict(sys.modules, {'yaml': None}):
+            self.assertFalse(self.checks()['dependency.yaml'])
+
+    def test_checker_is_read_only_and_does_not_import_runtime(self):
+        def snapshot():
+            return {str(p): (p.read_bytes(), p.stat().st_mtime_ns, p.stat().st_mode)
+                    for p in self.base.rglob('*') if p.is_file()}
+        before = snapshot()
+        with patch('socket.socket', side_effect=AssertionError('network forbidden')), \
+             patch('subprocess.Popen', side_effect=AssertionError('execution forbidden')):
+            self.checks()
+        self.assertEqual(snapshot(), before)
+
+    def test_env_mode_and_symlink_fail_closed(self):
+        original = Path.lstat
+        def root_owned(node):
+            info = original(node)
+            if node in (self.profile / '.env', self.profile / 'config.yaml'):
+                fields = list(info)
+                fields[4] = 0
+                return os.stat_result(fields)
+            return info
+        with patch.object(Path, 'lstat', root_owned):
+            self.assertFalse(self.checks()['permissions.env'])
+            self.assertFalse(self.checks()['permissions.config'])
+        (self.profile / '.env').chmod(0o644)
+        self.assertFalse(self.checks()['permissions.env'])
+        alternate = self.base / 'private-env'
+        (self.profile / '.env').rename(alternate)
+        (self.profile / '.env').symlink_to(alternate)
+        self.assertFalse(self.checks()['permissions.env'])
+
+    def test_unsafe_profile_permissions_are_missing(self):
+        self.profile.chmod(0o777)
+        self.assertFalse(self.checks()['permissions.profile'])
+
+    def test_owner_chat_and_profile_home_mismatch(self):
+        self.env['FEISHU_ALLOWED_USERS'] = 'ou_someone_else,ou_fixture'
+        self.env['FEISHU_HOME_CHANNEL'] = 'oc_elsewhere'
+        self.env['HERMES_HOME'] = str(self.base)
+        self.save()
+        checks = self.checks()
+        self.assertFalse(checks['binding.gateway_owner_chat'])
+        self.assertFalse(checks['isolation.home'])
+
+    def test_publisher_same_account_or_school_owned_root_rejected(self):
+        self.env['SCHOOL_PUBLISHER_USER'] = pwd.getpwuid(os.getuid()).pw_name
+        self.env['SCHOOL_PUBLISH_ROOT'] = str(self.base)
+        self.save()
+        self.assertFalse(self.checks()['isolation.publisher'])
+        self.assertFalse(self.checks()['permissions.publish_root'])
+
+    def test_missing_protected_roots_and_writable_protected_root(self):
+        self.assertFalse(dict(self.checker.inspect_profile(self.profile))['isolation.protected_roots'])
+        self.assertFalse(dict(self.checker.inspect_profile(
+            self.profile, protected_roots=[self.base]))['isolation.protected_roots'])
+        self.assertFalse(dict(self.checker.inspect_profile(
+            self.profile, protected_roots=[self.publish_root]))['isolation.protected_roots'])
+
+    def test_tool_and_skill_bypasses_are_rejected(self):
+        self.config['skills']['external_dirs'] = [str(self.base)]
+        self.config['skills']['create_dir'] = str(self.base)
+        self.config['platform_toolsets']['feishu'].append('terminal')
+        self.config['platforms']['feishu']['extra']['allow_admin_from'] = ['ou_fixture']
+        self.save()
+        checks = self.checks()
+        self.assertFalse(checks['skills.mount_policy'])
+        self.assertFalse(checks['mcp.tool_allowlist'])
+        self.assertFalse(checks['gateway.slash_policy'])
+        self.config['platforms']['feishu']['allow_all_users'] = True
+        self.save()
+        self.assertFalse(self.checks()['gateway.private_chat_only'])
+        self.config['platforms']['feishu'].pop('allow_all_users')
+        self.config['platforms']['feishu']['extra']['group_rules'] = {
+            'oc_group_fixture': {'policy': 'open'}}
+        self.save()
+        self.assertFalse(self.checks()['gateway.private_chat_only'])
+        self.config['platforms']['feishu']['extra'].pop('group_rules')
+        self.env['FEISHU_ALLOW_BOTS'] = 'all'
+        self.save()
+        self.assertFalse(self.checks()['gateway.private_chat_only'])
+
+    def test_mcp_host_socket_and_static_key_are_forbidden(self):
+        self.config['mcp_servers']['secretary-school']['env'].update({
+            'ASSISTHUB_CORE_HOST_SOCKET': '/private/host-marker', 'SCHOOL_REQUEST_KEY': 'key-marker'})
+        self.save()
+        self.assertFalse(self.checks()['mcp.environment'])
+
+    def test_missing_mcp_layout_is_missing_without_import_error(self):
+        (self.release / 'core/assisthub_core/core_protocol.py').unlink()
+        self.assertFalse(self.checks()['mcp.module_paths'])
+        (self.release / 'pypdf/__init__.py').unlink()
+        self.assertFalse(self.checks()['dependency.pypdf_layout'])
+        self.config['mcp_servers']['secretary-school']['command'] = sys.executable
+        self.save()
+        output = io.StringIO()
+        with patch('os.path.samefile', side_effect=FileNotFoundError('secret-race-marker')), \
+             contextlib.redirect_stdout(output):
+            code = self.checker.main([str(self.profile), '--protected-root', str(self.protected)])
+        self.assertEqual(code, 1)
+        self.assertIn('MISSING dependency.pypdf_layout', output.getvalue())
+        self.assertIn('MISSING runtime.school_ingress_native', output.getvalue())
+        self.assertNotIn('secret-race-marker', output.getvalue())
+
+    def test_plugins_disabled_or_unmounted_are_missing(self):
+        self.config['plugins']['disabled'] = ['school_ingress']
+        self.save()
+        self.assertFalse(self.checks()['plugins.school_ingress_enabled'])
+        (self.profile / 'plugins/school_ingress/plugin.yaml').unlink()
+        self.assertFalse(self.checks()['plugins.school_ingress_mount'])
+        (self.profile / 'plugins/school_ingress/plugin.yaml').write_text('{"name":"school_ingress"}')
+        (self.profile / 'plugins/school_ingress/__init__.py').write_text('# No native register hook.\n')
+        self.assertFalse(self.checks()['plugins.school_ingress_mount'])
+
+    def test_runtime_flags_never_override_missing_and_gateway_stays_disabled(self):
+        self.env.update({k.upper().replace('.', '_'): 'true' for k in RUNTIME})
+        self.config['platforms']['feishu']['enabled'] = True
+        self.save()
+        checks = self.checks()
+        self.assertTrue(all(not checks[k] for k in RUNTIME))
+        self.assertFalse(checks['gateway.disabled_until_wired'])
+
+
+if __name__ == '__main__':
+    unittest.main()

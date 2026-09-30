@@ -14,7 +14,7 @@ from datetime import datetime, timedelta, timezone
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
-from ..contracts import make_tool_response
+from ..contracts import ContractError, NAMED_TOOLS, make_tool_response
 from ..usage.query import get_ai_cost as _get_ai_cost
 from .attendance import CoreAttendance, LegacyAttendanceAPI, get_attendance as _get_attendance
 from .. import tasks as _tasks
@@ -22,6 +22,7 @@ from .. import actions as _actions
 from .. import events as _events
 from .. import waiting as _waiting
 from .. import context as _context
+from ..subscriptions import service as _subscriptions
 from .email_thread import ReadOnlyGmail, get_email_thread as _get_email_thread
 from .moodle_assignments import get_moodle_assignments as _get_moodle_assignments
 from .brief import drive_section, get_brief as _get_brief, local_day_bounds, mail_section
@@ -32,13 +33,13 @@ from .system_overview import get_system_overview as _get_system_overview
 # contracts.NAMED_TOOLS which also lists tools well beyond current scope
 # (record_task, stage_action, ...). get_system_overview's "tools" field
 # reports this set, not a static Hermes-exposed subset.
-COMMAND_TOOLS = ("record_task", "complete_task", "snooze", "reschedule_task",
+COMMAND_TOOLS = ("manage_subscription_reminder", "record_subscription", "record_subscription_observation", "record_task", "complete_task", "snooze", "reschedule_task",
                  "record_waiting", "update_waiting",
-                 "record_event", "confirm_event", "cancel_event", "plan_schedule",
+                 "record_event", "confirm_event", "cancel_event", "plan_schedule", "move_day_plan",
                  "stage_action", "approve_action", "execute_approved_action", "cancel_action",
                  "sync_source_tasks", "sync_source_events", "update_task",
-                 "sync_timetable", "sync_email_items", "upsert_context", "close_context")
-IMPLEMENTED_TOOLS = ("get_source_health", "get_system_overview", "get_ai_cost", "get_attendance", "get_brief",
+                 "sync_timetable", "sync_email_items", "upsert_context", "close_context", "reconcile_mail")
+IMPLEMENTED_TOOLS = ("get_subscriptions", "get_source_health", "get_system_overview", "get_ai_cost", "get_attendance", "get_brief",
                      "get_tasks", "get_waiting", "get_schedule", "get_actions", "get_inbox", "get_context",
                      "get_email_thread", "get_moodle_assignments") + COMMAND_TOOLS
 
@@ -179,7 +180,7 @@ def _dispatch_get_schedule(args, ctx):
     now = ctx.now()
     days = int((args or {}).get("days") or 2)
     data = _schedule(ctx, now, days)
-    has = bool(data["commitments"] or data["work_blocks"])
+    has = bool(data["commitments"] or data["day_plans"] or data["unfinished_yesterday"])
     return make_tool_response("get_schedule", "ok" if has or data["unplaced"] else "empty", now.isoformat(),
                               data=data, freshness_s=0, pending_count=len(data["unplaced"]))
 
@@ -209,6 +210,8 @@ def _dispatch_get_context(args, ctx):
 
 def _command_dispatcher(name):
     def dispatch(args, ctx):
+        if name not in NAMED_TOOLS:
+            raise ContractError("unregistered tool %r" % name)
         now = ctx.now()
         if ctx.command is None:
             return make_tool_response(name, "unavailable", now.isoformat(), error="no_writer_in_this_context")
@@ -240,11 +243,12 @@ def _latest_google_rows(ctx):
         rows = {}
         for source, kind in GOOGLE_KINDS:
             cur = conn.execute(
-                "SELECT e.payload_json, e.occurred_at FROM source_events e "
+                "SELECT e.payload_json, e.occurred_at, e.idempotency_key FROM source_events e "
                 "JOIN (SELECT idempotency_key, MAX(version) AS v FROM source_events "
                 "      WHERE source = ? AND kind = ? GROUP BY idempotency_key) m "
                 "  ON e.idempotency_key = m.idempotency_key AND e.version = m.v", (source, kind))
-            rows[kind] = [(json.loads(payload), occurred_at) for payload, occurred_at in cur.fetchall()]
+            rows[kind] = [(dict(json.loads(payload), _mail_id=key), occurred_at)
+                          for payload, occurred_at, key in cur.fetchall()]
         return rows
     finally:
         conn.close()
@@ -326,7 +330,20 @@ def _dispatch_get_moodle_assignments(args, ctx):
                                    _urllib_http_get, ctx.now())
 
 
+def _dispatch_get_subscriptions(args, ctx):
+    now = ctx.now()
+    conn = ctx.reader()
+    try:
+        data = _subscriptions.get_subscriptions(conn, args or {}, now)
+    finally:
+        conn.close()
+    gaps = data.pop("coverage_gaps")
+    return make_tool_response("get_subscriptions", "unknown" if gaps else ("ok" if data["assets"] else "empty"),
+                              now.isoformat(), data=data, coverage_gaps=gaps, freshness_s=0)
+
+
 _DISPATCH = {
+    "get_subscriptions": _dispatch_get_subscriptions,
     "get_source_health": _dispatch_get_source_health,
     "get_system_overview": _dispatch_get_system_overview,
     "get_ai_cost": _dispatch_get_ai_cost,

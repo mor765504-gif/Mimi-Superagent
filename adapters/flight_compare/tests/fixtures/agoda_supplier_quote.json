@@ -1,0 +1,247 @@
+{
+  "serverStatus": {
+    "status": 1,
+    "category": 1,
+    "allotmentStatus": 2
+  },
+  "products": {
+    "flights": [
+      {
+        "isComplete": true,
+        "statusCode": 1,
+        "passengers": [
+          {
+            "number": 1,
+            "passengerType": 1
+          }
+        ],
+        "itinerary": {
+          "pricing": {
+            "baseFare": {
+              "value": 3004.18,
+              "currency": {
+                "id": 3,
+                "code": "hkd"
+              }
+            },
+            "totalTaxes": {
+              "value": 843.57,
+              "currency": {
+                "id": 3,
+                "code": "hkd"
+              }
+            },
+            "totalFare": {
+              "value": 3676.09,
+              "currency": {
+                "id": 3,
+                "code": "hkd"
+              }
+            },
+            "totalFarePerPassenger": {
+              "value": 3847.75,
+              "currency": {
+                "id": 3,
+                "code": "hkd"
+              }
+            },
+            "totalDiscount": {
+              "id": 0,
+              "type": 99,
+              "percentage": 4.46,
+              "amount": {
+                "value": 171.66,
+                "currency": {
+                  "id": 3,
+                  "code": "hkd"
+                }
+              },
+              "averagePerPax": {
+                "value": 171.66,
+                "currency": {
+                  "id": 3,
+                  "code": "hkd"
+                }
+              }
+            }
+          },
+          "slices": [
+            {
+              "originAirportCode": "HKG",
+              "destinationAirportCode": "ICN",
+              "departureTime": "2026-10-16T19:45:00",
+              "arrivalTime": "2026-10-17T00:25:00",
+              "aggregatedFreeBags": [
+                {
+                  "quantity": 1,
+                  "type": 1,
+                  "restrictions": [
+                    {
+                      "type": 1,
+                      "unit": 1,
+                      "value": "7"
+                    },
+                    {
+                      "type": 2,
+                      "unit": 2,
+                      "value": "115"
+                    }
+                  ],
+                  "passengerType": 1,
+                  "cmsMappingValue": "QUANTITY_WEIGHT_SIZE"
+                },
+                {
+                  "quantity": 1,
+                  "type": 2,
+                  "restrictions": [
+                    {
+                      "type": 1,
+                      "unit": 1,
+                      "value": "23"
+                    },
+                    {
+                      "type": 2,
+                      "unit": 2,
+                      "value": "158"
+                    }
+                  ],
+                  "passengerType": 1,
+                  "cmsMappingValue": "QUANTITY_WEIGHT_SIZE"
+                }
+              ],
+              "cancellationPolicies": [
+                {
+                  "allowed": true,
+                  "penalty": {
+                    "value": 179.0,
+                    "currency": {
+                      "id": 7,
+                      "code": "usd"
+                    }
+                  },
+                  "validFromHoursBeforeBoarding": 0,
+                  "validUntilHoursBeforeBoarding": 0,
+                  "passengerType": 1,
+                  "cmsMappingValue": "ESTIMATED_REFUND_FOR_A_FEE",
+                  "estimatedRefund": {
+                    "value": 291.15,
+                    "currency": {
+                      "id": 7,
+                      "code": "usd"
+                    }
+                  }
+                }
+              ],
+              "exchangePolicies": [
+                {
+                  "allowed": true,
+                  "penalty": {
+                    "value": 153.0,
+                    "currency": {
+                      "id": 7,
+                      "code": "usd"
+                    }
+                  },
+                  "validFromHoursBeforeBoarding": 0,
+                  "validUntilHoursBeforeBoarding": 0,
+                  "passengerType": 1,
+                  "cmsMappingValue": "EXCHANGE_FOR_A_FEE"
+                }
+              ],
+              "segments": [
+                {
+                  "flightNumber": "426",
+                  "departureTime": "2026-10-16T19:45:00",
+                  "arrivalTime": "2026-10-17T00:25:00",
+                  "cabinName": "Economy Class",
+                  "bkgClass": "L",
+                  "airline": {
+                    "code": "CX"
+                  },
+                  "origin": {
+                    "code": "HKG"
+                  },
+                  "destination": {
+                    "code": "ICN"
+                  }
+                }
+              ]
+            }
+          ],
+          "brandedFares": [
+            {
+              "options": [
+                {
+                  "isSelected": true,
+                  "brandedNames": [
+                    "Economy Light"
+                  ],
+                  "total": {
+                    "amount": 3676.09,
+                    "currency": "HKD"
+                  },
+                  "attributes": [
+                    {
+                      "attributeName": "Cabin baggage",
+                      "attributeType": "CARRYON_BAGGAGE",
+                      "inclusionType": "INCLUDED",
+                      "description": "7 kg"
+                    },
+                    {
+                      "attributeName": "Checked baggage",
+                      "attributeType": "CHECKED_BAGGAGE",
+                      "inclusionType": "INCLUDED",
+                      "description": "23 kg"
+                    },
+                    {
+                      "attributeName": "Refunds",
+                      "attributeType": "REFUNDS",
+                      "inclusionType": "CHARGEABLE"
+                    },
+                    {
+                      "attributeName": "Voluntary changes",
+                      "attributeType": "CHANGES",
+                      "inclusionType": "CHARGEABLE"
+                    },
+                    {
+                      "attributeName": "Seat selection",
+                      "attributeType": "SEAT_SELECTION",
+                      "inclusionType": "CHARGEABLE"
+                    },
+                    {
+                      "attributeName": "Meal",
+                      "attributeType": "MEAL_BEVERAGE",
+                      "inclusionType": "INCLUDED"
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      }
+    ]
+  },
+  "pricing": {
+    "totalPriceDisplay": {
+      "value": {
+        "type": 1,
+        "amount": {
+          "value": 3676.09,
+          "currency": {
+            "id": 3,
+            "code": "hkd"
+          }
+        },
+        "originalAmount": {
+          "value": 3847.75,
+          "currency": {
+            "id": 3,
+            "code": "hkd"
+          }
+        },
+        "productType": 0
+      }
+    }
+  }
+}

@@ -1,0 +1,38 @@
+{
+  "model": {"default": "deepseek/deepseek-v4-flash", "provider": "openrouter"},
+  "context": {"engine": "mimi_tavern"},
+  "onboarding": {"profile_build": "off"},
+  "auxiliary": {"background_review": {"enabled": false}},
+  "curator": {"enabled": false},
+  "memory": {"provider": "", "memory_enabled": false, "user_profile_enabled": false},
+  "skills": {"external_dirs": []},
+  "plugins": {"enabled": ["mimi_tavern", "school_ingress"]},
+  "platforms": {
+    "feishu": {
+      "enabled": false,
+      "extra": {
+        "default_group_policy": "disabled",
+        "allow_admin_from": ["__SCHOOL_DENY_ALL_REAL_ADMINS__"],
+        "group_allow_admin_from": ["__SCHOOL_DENY_ALL_REAL_ADMINS__"],
+        "user_allowed_commands": ["help", "whoami", "new", "stop"],
+        "group_user_allowed_commands": ["help", "whoami", "new", "stop"]
+      }
+    }
+  },
+  "platform_toolsets": {"feishu": ["mcp-secretary-school"], "cli": ["mcp-secretary-school"]},
+  "mcp_servers": {
+    "secretary-school": {
+      "command": "/opt/assisthub-school/venv/bin/python",
+      "args": ["-m", "adapters.secretary_school.mcp_server"],
+      "timeout": 300,
+      "env": {
+        "PYTHONPATH": "/opt/assisthub-lean/current/core:/opt/assisthub-lean/current",
+        "PYTHONDONTWRITEBYTECODE": "1",
+        "ASSISTHUB_CORE_SOCKET": "/run/assisthub-core/core.sock"
+      },
+      "tools": {
+        "include": ["enroll_learning_book", "study_book", "get_learning_progress", "query_learned_material", "manage_learning"]
+      }
+    }
+  }
+}

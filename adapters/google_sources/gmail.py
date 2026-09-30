@@ -78,6 +78,11 @@ def _metadata(headers):
     return [("format", "metadata")] + [("metadataHeaders", h) for h in headers]
 
 
+def newest_message(thread):
+    """Select by Gmail receipt time, independent of thread response ordering."""
+    return max(thread.get("messages") or [], key=lambda m: int(m.get("internalDate") or 0), default=None)
+
+
 def read(api, observed_at):
     """-> envelopes for recent inbox mail and recent threads the user wrote in."""
     envelopes = []

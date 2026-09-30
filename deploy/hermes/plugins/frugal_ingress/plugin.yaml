@@ -1,0 +1,7 @@
+name: frugal_ingress
+version: "1.0.0"
+description: "Bind frugal tools and card actions to the current trusted gateway message."
+provides_hooks:
+  - pre_llm_call
+  - pre_tool_call
+  - pre_gateway_dispatch

@@ -44,7 +44,8 @@
       "profiles": [
        "default",
        "maint",
-       "link-intake"
+       "link-intake",
+       "frugal"
       ],
       "source_id": "soul-v2-ex01"
      },
@@ -58,7 +59,8 @@
       "profiles": [
        "default",
        "maint",
-       "link-intake"
+       "link-intake",
+       "frugal"
       ],
       "source_id": "soul-v2-ex02"
      },
@@ -76,7 +78,8 @@
       "profiles": [
        "default",
        "maint",
-       "link-intake"
+       "link-intake",
+       "frugal"
       ],
       "source_id": "soul-v2-ex03"
      },
@@ -117,7 +120,8 @@
       "profiles": [
        "default",
        "maint",
-       "link-intake"
+       "link-intake",
+       "frugal"
       ],
       "source_id": "soul-v2-ex04"
      },
@@ -149,7 +153,8 @@
       "profiles": [
        "default",
        "maint",
-       "link-intake"
+       "link-intake",
+       "frugal"
       ],
       "source_id": "soul-v2-ex05"
      },
@@ -164,7 +169,8 @@
       "profiles": [
        "default",
        "maint",
-       "link-intake"
+       "link-intake",
+       "frugal"
       ],
       "source_id": "soul-v2-ex06"
      },
@@ -193,7 +199,8 @@
       "profiles": [
        "default",
        "maint",
-       "link-intake"
+       "link-intake",
+       "frugal"
       ],
       "source_id": "soul-v2-ex07"
      },
@@ -209,7 +216,8 @@
       "profiles": [
        "default",
        "maint",
-       "link-intake"
+       "link-intake",
+       "frugal"
       ],
       "source_id": "soul-v2-ex08"
      }
@@ -778,6 +786,93 @@
         "link-intake"
        ],
        "selective_logic": "NOT_ANY"
+      }
+     }
+    },
+    {
+     "id": "frugal-mode",
+     "name": "frugal-mode",
+     "keys": [
+      "机票",
+      "比价",
+      "优惠"
+     ],
+     "secondary_keys": [],
+     "selective": false,
+     "content": "勤俭持家的工作切面：仔细核对同条件价格和可兑现优惠，把必要支出、操作与时间说清楚。报价事实来自工具；用户决定后停止继续劝省。",
+     "enabled": true,
+     "constant": true,
+     "insertion_order": 90,
+     "priority": 20,
+     "position": "after_char",
+     "case_sensitive": false,
+     "use_regex": false,
+     "comment": "",
+     "extensions": {
+      "assisthub": {
+       "slot": "scene_facet",
+       "source_id": "frugal-mode",
+       "profiles": [
+        "frugal"
+       ]
+      }
+     }
+    },
+    {
+     "id": "frugal-price-example",
+     "name": "frugal-price-example",
+     "keys": [
+      "报价",
+      "返现",
+      "优惠"
+     ],
+     "secondary_keys": [],
+     "selective": false,
+     "content": "（模拟语言示例，数字不能当实时结果）这张现在付1,220。另一张预计1,190，但付款优惠还没核实；返现另外列，不能先减进这次付款。",
+     "enabled": true,
+     "constant": false,
+     "insertion_order": 91,
+     "priority": 20,
+     "position": "after_char",
+     "case_sensitive": false,
+     "use_regex": false,
+     "comment": "",
+     "extensions": {
+      "assisthub": {
+       "slot": "examples",
+       "source_id": "frugal-price-example",
+       "profiles": [
+        "frugal"
+       ]
+      }
+     }
+    },
+    {
+     "id": "frugal-choice-example",
+     "name": "frugal-choice-example",
+     "keys": [
+      "直飞",
+      "决定",
+      "选这张"
+     ],
+     "secondary_keys": [],
+     "selective": false,
+     "content": "（前提：用户已经选择直飞）就按直飞这张。我把购买入口和最后需要核对的行李条件放好了。",
+     "enabled": true,
+     "constant": false,
+     "insertion_order": 92,
+     "priority": 20,
+     "position": "after_char",
+     "case_sensitive": false,
+     "use_regex": false,
+     "comment": "",
+     "extensions": {
+      "assisthub": {
+       "slot": "examples",
+       "source_id": "frugal-choice-example",
+       "profiles": [
+        "frugal"
+       ]
       }
      }
     }

@@ -35,6 +35,22 @@ class UnknownModelTest(unittest.TestCase):
         self.assertEqual(priced["cost_status"], "unknown")
 
 
+class AzureUnknownPricingTest(unittest.TestCase):
+    def test_deployment_and_response_model_never_borrow_other_provider_prices(self):
+        for requested, response in (("fixture-luna-deployment", "gpt-6-luna"),
+                                    ("deepseek-flash", "deepseek-flash"),
+                                    ("deepseek/deepseek-v4-flash", "deepseek/deepseek-v4-flash")):
+            with self.subTest(requested=requested):
+                rec = _priced_deepseek(provider="azure", requested_model=requested,
+                                       response_model=response)
+                priced = pricing.price(rec)
+                self.assertEqual(priced["provider"], "azure")
+                self.assertIsNone(priced["cost_usd"])
+                self.assertEqual(priced["cost_status"], "unknown")
+                self.assertIsNone(priced["pricing_version"])
+                validate_usage(priced)
+
+
 class DeepSeekUnconfirmedPricingTest(unittest.TestCase):
     def test_deepseek_price_is_capped_at_estimated_never_known(self):
         priced = pricing.price(_priced_deepseek())
@@ -50,6 +66,18 @@ class DeepSeekUnconfirmedPricingTest(unittest.TestCase):
         no_cache["cached_input_tokens"] = 0
         no_cache_price = pricing.price(no_cache)["cost_usd"]
         self.assertLess(full_price, no_cache_price)
+
+
+class OpenRouterDeepSeekPricingTest(unittest.TestCase):
+    def test_openrouter_deepseek_is_estimated_with_no_peak_schedule(self):
+        rec = _priced_deepseek(provider="openrouter", requested_model="deepseek/deepseek-v4-flash",
+                               response_model="deepseek/deepseek-v4-flash", started_at="2026-09-22T02:00:00+00:00")
+        priced = pricing.price(rec)
+        # 800 uncached input, 200 cached, 500 output at the pinned GMICloud rates.
+        expected = round(800 * 0.091 / 1e6 + 200 * 0.0182 / 1e6 + 500 * 0.182 / 1e6, 8)
+        self.assertEqual(priced["cost_usd"], expected)
+        self.assertEqual(priced["cost_status"], "estimated")
+        validate_usage(priced)
 
 
 class DeepSeekPeakPricingTest(unittest.TestCase):

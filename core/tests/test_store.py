@@ -49,7 +49,7 @@ class OpenMigrateTest(TempDirCase):
     def test_refuses_newer_schema_version(self):
         st = self.new_store()
         st.conn.execute(
-            "UPDATE schema_meta SET value='99' WHERE key='schema_version'"
+            "UPDATE schema_meta SET value=? WHERE key='schema_version'", (str(c.SCHEMA_VERSION + 1),)
         )
         st.conn.commit()
         st.close()
