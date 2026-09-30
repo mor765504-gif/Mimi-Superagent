@@ -88,7 +88,7 @@ scenario_command 必须是**单一绝对路径、受信 UID 所有、非软链/�
 
 正式布局：`<root>/<profile>/<skill>/versions/N` 与 `current -> versions/N`；**target 仅挂 `<root>/<profile>/view`**，其 `<skill> -> ../<skill>/current` 是扁平只读发现入口。不挂整个 profile/versions，否则旧版本可能被递归发现。SKILL.md 带 canonical name frontmatter。目标 config skills.external_dirs 声明这个 view，禁止 school 挂正式 skill 或获得 skill_manage。
 
-HermesDiscovery 在可信 Core UID 子进程用目标真实 HERMES_HOME 的 `skills_list` + `skill_view(preprocess=False)`，核对列表、原文和 `_source_path.resolve()` 均来自当前版本，拒绝同内容异路径 shadow/歧义/disabled/unavailable/组织 header 不一致。该 trusted probe 会读取目标 config 和 readiness `.env`，并可能进行 Hermes 自己的读标记/插件发现；不返回这些秘密、不执行 skill preprocess/shell、不调用真实模型。它证明新 consumer process 的实际 discovery；不等同某个长期运行的网关已清除内存缓存。上线须再在每个实际目标进程 reload/readback，暂停/撤回时也须确认热缓存不可用。
+HermesDiscovery 在可信 Core UID 子进程用目标真实 HERMES_HOME 的 `skills_list` + `skill_view(preprocess=False)`，核对列表、原文和 `_source_path.resolve()` 均来自当前版本，拒绝同内容异路径 shadow/歧义/disabled/unavailable/组织 header 不一致。只授目标 config、skills、plugins 的窄只读访问，保持 Core 的 `ProtectHome=true`，不授目标 `.env` 或其它私有状态读取权。探针保留原生插件发现和技能选择，禁止 dotenv 自动加载；本发布器生成的 frontmatter 不声明环境秘密，因此仅在没有任何环境/credential-file 要求时提供空 readiness snapshot，仍执行其余原生检查。声明这些要求的技能直接拒绝，不能凭空标为可用；view 的 `setup_needed` 和 `readiness_status` 也必须明确通过。它证明无独立凭据要求的已发布技能在新 consumer process 中实际被发现，不证明业务 MCP 工具在线或长期网关缓存已刷新。上线仍须在实际目标进程验工具调用、reload/readback，暂停/撤回时确认热缓存不可用。
 
 pause/revoke 在持久状态变更前先隔离 view，与 release apply/recovery 共用执行锁；崩溃可能留下隐藏技能，不会留下本轮撤回后仍可发现的 view。revoke_source 持久标 needs_review，保留 versions/current/head/批准历史。启动恢复只将真实 revoked enrollment 永久 revoke，paused 仅隐藏；resume 对仍有效的既有批准 head 恢复同一 view并读回，不制造新版本批准。恢复检查不通过保持不可见/unknown。
 
@@ -99,5 +99,7 @@ pause/revoke 在持久状态变更前先隔离 view，与 release apply/recovery
 [ACL helper](../../systemd/assisthub-school-acl.sh)由原 Core unit 的 root ExecStartPost 在每次 socket 重建后，只授 broker 目录 traversal 和 socket rw，不触碰 host/worker socket/DB ACL。运行目录 Core-only 0700、socket 初始 0600，命名 ACL 生效后 mode group-mask 可能显示 0660；POSIX mode不证明 ACL 正确。安装时核对 helper受保护且可执行，合并 Core 既有 sandbox/ReadWritePaths/EnvironmentFile，不重建历史生产配置。
 
 尚未在本机 Linux/systemd 验证安装/实际两 UID：总控上线前必须用实际 school UID 证明能连接 broker，不能读 Core DB/host/worker socket/其它窗口，不能写正式 skills；使用错误 UID连接 broker必须拒绝。systemd-analyze verify、ACL重建/失败退出、启动恢复、真实 PluginManager、手机号 owner/chat admission、模型/usage 和每个目标热进程发现，均属另行获准的部署门槛。
+
+Core drop-in 的 `RuntimeDirectoryMode` 也影响既有 `/run/assisthub-core`，必须保留原 `0750` 以供既有 service-group 客户端 traversal；只用 `ExecStartPre` 将新增 broker 目录收紧到 `0700`，随后 ACL helper 仅授权 school。不得把两个 runtime 目录一起改为 `0700` 导致原窗口失联。
 
 回滚停止/禁用 school.service，恢复独立 profile备份/移除新增 Core drop-in，在批准窗口重启**原唯一 Core**。保留已升级的 schema v16、学习授权/原书/notes/jobs/usage、候选/批准/发布历史。P6 用 release revoke/recover + native readback，不删版本/数据库，不降级至v8。未知/部分切换不能称成功。旧发布版本因新增 canonical frontmatter格式而重试出现immutable conflict时，保留旧文件，通过新候选版本重新批准发布，不覆写历史版本。

@@ -8,7 +8,10 @@ Environment=PYTHONDONTWRITEBYTECODE=1
 Environment=PYTHONPATH=/opt/assisthub-lean/current:/opt/assisthub-lean/current/core
 Environment=SCHOOL_RUNTIME_CONFIG=/etc/assisthub-school/runtime.json
 RuntimeDirectory=assisthub-school-broker
-RuntimeDirectoryMode=0700
+# This setting also affects the existing assisthub-core runtime directory.
+# Preserve its service-group traversal; restrict only the new broker below.
+RuntimeDirectoryMode=0750
+ExecStartPre=/usr/bin/chmod 0700 /run/assisthub-school-broker
 ExecStart=
 ExecStart=/opt/assisthub-lean/venv/bin/python -B -m adapters.secretary_school.core_runtime --config /etc/assisthub-school/runtime.json
 ExecStartPost=+/opt/assisthub-lean/current/deploy/systemd/assisthub-school-acl.sh /run/assisthub-school-broker school-broker.sock assisthub-school

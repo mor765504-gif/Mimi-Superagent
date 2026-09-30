@@ -44,6 +44,9 @@ class HermesDiscovery(FilesystemDiscovery):
         if result.returncode!=0 or len(result.stdout)>512000: raise ValueError('native_discovery_unavailable')
         probe=json.loads(result.stdout)
         if not probe.get('success'): raise ValueError('native_discovery_unavailable')
+        if probe.get('listed') and 'content' in probe and (probe.get('setup_needed') is not False or
+                                    probe.get('readiness_status') != 'available'):
+            raise ValueError('native_skill_setup_unavailable')
         return probe
 
     def shadowed(self, profile, skill_id):
@@ -71,14 +74,34 @@ def main():
     try:
         if len(sys.argv)!=3 or sys.argv[1]!='--probe':raise ValueError()
         name=identifier(sys.argv[2])
-        from tools.skills_tool import skills_list, skill_view
-        listing=json.loads(skills_list())
+        # This child discovers canonical school publications, whose frontmatter
+        # declares no secrets. Never load another profile's credentials into Core.
+        # Keep native plugin discovery, disabled/shadow checks and source selection.
+        import dotenv
+        import dotenv.main
+        dotenv.load_dotenv=lambda *a,**k:False
+        dotenv.main.load_dotenv=dotenv.load_dotenv
+        from tools import skills_tool
+        original_readiness=skills_tool._skill_readiness
+        def secret_free_readiness(frontmatter, skill_name):
+            if (skills_tool._get_required_environment_variables(frontmatter) or
+                    frontmatter.get('required_credential_files')):
+                raise ValueError('secret_bearing_skill_requires_target_side_validation')
+            # No requirements => an empty snapshot is complete, not a fabricated
+            # readiness credential. All other native readiness logic still runs.
+            from unittest.mock import patch
+            with patch.object(skills_tool,'load_env',return_value={}):
+                return original_readiness(frontmatter,skill_name)
+        skills_tool._skill_readiness=secret_free_readiness
+        listing=json.loads(skills_tool.skills_list())
         if listing.get('success') is not True:raise ValueError()
         matches=[s for s in listing['skills'] if s['name']==name]
         if len(matches)>1:raise ValueError()
         data={'success':True,'listed':bool(matches),'names':[s['name'] for s in listing['skills']]}
         if matches:
-            view=json.loads(skill_view(name,preprocess=False))
+            view=json.loads(skills_tool.skill_view(name,preprocess=False))
+            data['readiness_status']=view.get('readiness_status')
+            data['setup_needed']=view.get('setup_needed')
             if view.get('success') is True and isinstance(view.get('content'),str):
                 data['content']=view['content']
                 data['source_path']=view.get('_source_path')
