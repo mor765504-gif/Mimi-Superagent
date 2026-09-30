@@ -1,5 +1,78 @@
 # DGP：Hermes 子代理配置白名单补丁
 
+## 2026-09-30 真实 DGP lazy scope blocker 修复（v2，待总控安装）
+
+本节覆盖下文 v1 历史记录中的工具表判断和部署步骤；其他配置及保护保持原样。
+本轮只读取得 `/opt/hermes-agent` 的 Python 源码，保存在本机
+`.private/dgp/vps-hermes/`，没有读取会话、邮件正文或输出凭据，没有生产修改、模型调用、Git 操作。
+
+**根因：** 原生 `agent/agent_init.py::_load_tools` 把模型可见 schema 存入
+`valid_tool_names`。`tools/tool_search.py::assemble_tool_defs` 在 lazy 模式下把 MCP
+schema 换成 `tool_search`、`tool_describe`、`tool_call` 三个桥接 schema。
+v1 将此展示表误当完整执行权限表，因此合法的两个只读 toolset 与父表交集为空，
+复现了 Lark 第二次调用的完整 `empty intersection with parent's available tool table` 错误。
+另一个同源失败是：即使父预检通过，lazy 子表也因包含三个桥接名而被 v1 拒绝。
+第一次 `tasks` JSON 格式错误独立于本问题；继续用原生支持的任务数组，不放宽任务校验。
+
+**最小改动：** 仅改变 `tools/delegate_tool_toolsets.py` 的权限表解释。
+新增 marker `assisthub-delegation-lazy-scope-v2`；原三个 v1 marker 保留。
+直接表仍以 `valid_tool_names` 为准；有完整原生桥接表时，调用原生执行器正在使用的
+`agent.tool_executor._tool_search_scoped_names(agent)`，得到同一会话实际可调用的 deferred 名称。
+该函数通过父/子自身的 `enabled_toolsets`、`disabled_toolsets` 和原生 schema 可用性过滤，
+调用 `get_tool_definitions(..., skip_tool_search_assembly=True)`；不调用全局 get_all_tools，
+不使用其他会话的工具表，不从任意注册工具反推父权限。
+lazy 路径要求显式、非空 enabled 范围；`None`（原生全工具语义）、空范围、空 deferred
+结果、缺失桥接项或 schema/name 不一致均拒绝。查询前后恢复原生进程级 last-resolved 表。
+
+子代理 `enabled_toolsets` 仍仅限两个 `-ro` 集；直接业务工具及桥接后能到达的业务工具，
+都必须同时属于解析后的只读白名单与父有效权限表。三个桥接工具是原生调用机制，
+不获得额外业务权限；其背后出现 Gmail 写工具、Binance、Core、Feishu、递归 delegation
+等越界工具仍拒绝。`GWS_READ_ONLY=1` 的 server-side tools/list、tools/call 校验维持原样，
+不把名称含 `-ro` 本身当作只读证明。子构造拒绝仍 close 并不进入模型运行。
+
+**验证：** 生产 v1 源码副本上先运行新增回归得到红灯，复现父空交集及子桥接误拒绝；
+修复后 Python 3.11 下 **18 项 DGP unittest 全通过**，包含 3 项原生 composite unittest
+和 2 个原生 scope 测试方法（在既有适配用例内执行）。新增检查包括：
+
+- 从生产源码 AST 原样执行原生 assembly、classification、bridge schema 和 scoped-names 函数，
+  验证 lazy/full 父子四种组合；registry/schema 输入为确定性离线 fixture。
+- 正常模型 registry handler → delegate_task → 子构造路径在 lazy/full 均成功到达离线 batch 边界。
+- 父空表、空 enabled、lazy enabled=None、disabled 排除两组只读集、查询异常均拒绝；
+  full 父表缺失的工具不会被全局注册表补回；越界直接/隐藏工具均拒绝。
+- 精确 v1 升级与干净源码首次安装得到相同 v2 字节；重复安装幂等；部分 marker 或缺锚点零修改。
+
+以上没有真实 AIAgent 模型循环或邮箱访问。上游全套 pytest 未运行（环境未安装 pytest）；
+parent 自行查询的成功不能计作子验收。
+
+### 最小安装 contract（总控操作，本轮未执行）
+
+已部署 v1 的三个模块须完整匹配脚本内旧 payload；否则脚本非零退出且不写入任何模块。
+合法 v1 升级只写 `tools/delegate_tool_toolsets.py`，其余两个文件仅检查；不修改 profile、
+MCP cache、provider、密钥或模型，不重装包。`/opt/hermes-agent` 为 root-owned，由总控
+以已有部署权限安装，保持 root 所有权；不转给 gateway 用户写权限。
+
+```sh
+src=/opt/hermes-agent
+repo=/path/to/assisthub-release
+PYTHONDONTWRITEBYTECODE=1 "$src/venv/bin/python" \
+  "$repo/deploy/hermes/test_patch_hermes_delegation.py" --source-root "$src" -v
+# 在既有维护窗口中，先备份三个 delegate_tool{,_config,_toolsets}.py 到本轮私有回滚目录。
+PYTHONDONTWRITEBYTECODE=1 "$src/venv/bin/python" \
+  "$repo/deploy/hermes/patch_hermes_delegation.py" "$src"
+# 同命令再次运行应全部 already patched。
+```
+
+安装前确认 **gateway 的实际 ExecStart 指向此 src**。如果主 gateway 仍用
+`/home/hermes/.hermes/hermes-agent`，只改 `/opt` 不会修复其委派；由总控在既定切换中
+统一 runtime，或对实际加载的同版本源码执行同一补丁。不要仅凭 school 使用 `/opt` 推定主 gateway 已切换。
+安装后只清三个受影响模块的既有 `.pyc`（沿用下文精确范围），按既定服务窗口重启一次，
+新会话重试那一封普通邮件的 DGP。无需修改或清空 MCP schema cache；它不是本次根因。
+失败回滚只恢复备份源码并重启，配置/凭据/数据库/会话均不改。
+
+验收证据须包含真实 child 创建、两个 `-ro` 子 toolsets、有效业务 schema 只读交集、
+子模型自身工具调用与 usage；可见表若为三个桥接名，另核对桥接底层工具名。
+必须由 child 返回结果，parent fallback 不算通过。本包不宣称线上 DGP 已恢复。
+
 ## 2026-09-30 收尾复核
 
 本补丁已在 default 生产 profile 启用，旧 WIP 提交标题及下文原始施工记录中的“未部署”

@@ -9,10 +9,14 @@ from ~/.hermes. No agent loop, model, MCP process or mailbox is started.
 """
 import argparse
 import ast
+import contextlib
+import dataclasses
 from contextlib import ExitStack, nullcontext
 import importlib
 import importlib.util
 import json
+import logging
+import math
 import os
 from pathlib import Path
 import shutil
@@ -44,6 +48,7 @@ def copy_snapshot(source, destination):
              source / 'hermes_cli/config_defaults.py']
     paths += sorted((source / 'tools').glob('delegate_tool*.py'))
     paths += sorted((source / 'tests/tools').glob('test_delegate*.py'))
+    paths += [source / 'agent/tool_executor.py', source / 'tools/tool_search.py']
     for path in paths:
         target = destination / path.relative_to(source)
         target.parent.mkdir(parents=True, exist_ok=True)
@@ -124,6 +129,61 @@ class OfflineHermes:
             'hermes-feishu', 'delegation'], disabled_toolsets=[], _delegate_depth=0, _session_db=None)
         self.parent.valid_tool_names = {t for ts in self.parent.enabled_toolsets for t in self.toolsets.resolve_toolset(ts)}
 
+    def native_lazy_surface(self):
+        """Execute production assembly/scope function bodies, with inert schema inputs.
+
+        AST extraction avoids importing the executor's agent/network dependencies.
+        No rewritten assembly, classification, or scope-cache algorithm in this fixture.
+        """
+        def extract(target, path, names):
+            tree = ast.parse((self.root / path).read_text())
+            nodes = [n for n in tree.body if isinstance(n, (ast.FunctionDef, ast.ClassDef)) and n.name in names]
+            assert {n.name for n in nodes} == set(names)
+            future = ast.ImportFrom(module='__future__', names=[ast.alias(name='annotations')], level=0)
+            exec(compile(ast.fix_missing_locations(ast.Module(body=[future, *nodes], type_ignores=[])),
+                         str(self.root / path), 'exec'), target.__dict__)
+        bridge = frozenset(('tool_search', 'tool_describe', 'tool_call'))
+        ts = module('tools.tool_search', BRIDGE_TOOL_NAMES=bridge, CHARS_PER_TOKEN=4,
+                    TOOL_SEARCH_NAME='tool_search', TOOL_DESCRIBE_NAME='tool_describe', TOOL_CALL_NAME='tool_call',
+                    dataclass=dataclasses.dataclass, json=json, math=math, logger=logging.getLogger('offline'),
+                    _fn=lambda td: td['function'], _core_tool_names=lambda: frozenset(('delegate_task',)),
+                    _DIRECT_SURFACE_TOOLSETS=frozenset(), _registry_toolset=lambda name: next(
+                        (t for t in self.toolsets.TOOLSETS if name in self.toolsets.resolve_toolset(t)), None),
+                    connections_in_scope=lambda defs: False)
+        config = types.SimpleNamespace(enabled='on', effective_defer_tools=frozenset(), listing='off',
+                                       threshold_pct=5, listing_max_tokens=4000)
+        ts.load_config_readonly = lambda: config
+        extract(ts, 'tools/tool_search.py', (
+            'AssemblyResult', 'assemble_tool_defs', 'classify_tools', 'is_deferrable_tool_name',
+            '_tool_def_names', 'estimate_tokens_from_schemas', 'should_activate', 'listing_token_budget',
+            '_bridge_schema', '_search_description', 'bridge_tool_schemas', 'scoped_deferrable_names'))
+        executor = module('agent.tool_executor', contextlib=contextlib)
+        extract(executor, 'agent/tool_executor.py', ('_tool_search_scoped_names',))
+        mt = sys.modules['model_tools']
+        mt._last_resolved_tool_names = ['parent-sentinel']
+        def definitions(**kw):
+            # Explicit schema fixture, not global authority: respect BOTH session selectors.
+            self.assert_scope_args(kw)
+            names = {n for t in kw['enabled_toolsets'] for n in self.toolsets.resolve_toolset(t)}
+            names -= {n for t in (kw['disabled_toolsets'] or []) for n in self.toolsets.resolve_toolset(t)}
+            mt._last_resolved_tool_names = sorted(names)
+            return [{'function': {'name': n, 'parameters': {'type': 'object'}}} for n in sorted(names)]
+        mt.get_tool_definitions = Mock(side_effect=definitions)
+        def surface(agent, lazy=True):
+            full = definitions(enabled_toolsets=agent.enabled_toolsets, disabled_toolsets=agent.disabled_toolsets,
+                               quiet_mode=True, skip_tool_search_assembly=True)
+            config.enabled = 'on' if lazy else 'off'
+            agent.tools = ts.assemble_tool_defs(full, config=config).tool_defs
+            agent.valid_tool_names = {t['function']['name'] for t in agent.tools}
+            return agent
+        return surface
+
+    @staticmethod
+    def assert_scope_args(kw):
+        assert kw['enabled_toolsets'] is not None, 'global all-tools lookup forbidden'
+        assert kw['skip_tool_search_assembly'] is True
+        assert kw['quiet_mode'] is True
+
     def close(self):
         sys.path.remove(str(self.root))
         self.stack.close()
@@ -158,6 +218,28 @@ class PatchTests(unittest.TestCase):
         self.assertIn('already patched', result.stdout)
         self.assertEqual(before, self.snapshots())
 
+    def test_fresh_install_and_exact_v1_upgrade_converge(self):
+        spec = importlib.util.spec_from_file_location('dgp_patcher', PATCHER)
+        patcher = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(patcher)
+        self.assertEqual(self.run_patch().returncode, 0)
+        v2 = self.snapshots()
+        # Reconstruct the exact deployed v1, then a pristine upstream snapshot.
+        scope = self.root / 'tools/delegate_tool_toolsets.py'
+        scope.write_text(scope.read_text().replace(patcher.POLICY_HELPERS, patcher.POLICY_HELPERS_V1))
+        v1 = self.snapshots()
+        self.assertEqual(self.run_patch().returncode, 0)
+        self.assertEqual(v2, self.snapshots())
+        for rel, edits in patcher.EDITS.items():
+            source = v1[Path(rel)].decode()
+            for old, new in reversed(edits):
+                new = new.replace(patcher.POLICY_HELPERS, patcher.POLICY_HELPERS_V1)
+                self.assertEqual(source.count(new), 1)
+                source = source.replace(new, old, 1)
+            (self.root / rel).write_text(source)
+        self.assertEqual(self.run_patch().returncode, 0)
+        self.assertEqual(v2, self.snapshots())
+
     def test_missing_late_anchor_changes_nothing(self):
         path = self.root / 'tools/delegate_tool.py'
         path.write_text(path.read_text().replace('    children = []\n', '    children = list()\n'))
@@ -183,6 +265,68 @@ class PatchTests(unittest.TestCase):
             self.assertEqual(enabled, ALLOWLIST)
         r.parent.enabled_toolsets.remove(ALLOWLIST[1])
         self.assertEqual(r.scope._resolve_child_toolsets(r.parent, None, 'leaf')[0], ALLOWLIST[:1])
+
+    def test_native_lazy_and_full_parent_child_tables(self):
+        r = self.patched_runtime()
+        surface = r.native_lazy_surface()
+        r.cfg.update(child_toolsets=ALLOWLIST)
+        for parent_lazy in (False, True):
+            surface(r.parent, parent_lazy)
+            with self.subTest(parent_lazy=parent_lazy):
+                self.assertEqual(r.scope._resolve_child_toolsets(r.parent, None, 'leaf')[0], ALLOWLIST)
+                for child_lazy in (False, True):
+                    child = surface(types.SimpleNamespace(enabled_toolsets=ALLOWLIST, disabled_toolsets=[]), child_lazy)
+                    r.scope._assert_child_tool_scope(child, r.parent, ALLOWLIST)
+
+    def test_lazy_scope_never_uses_global_authority_and_preserves_parent_table(self):
+        r = self.patched_runtime()
+        surface = r.native_lazy_surface()
+        r.cfg.update(child_toolsets=ALLOWLIST)
+        surface(r.parent)
+        mt = sys.modules['model_tools']
+        mt._last_resolved_tool_names = ['parent-sentinel']
+        r.scope._resolve_child_toolsets(r.parent, None, 'leaf')
+        self.assertEqual(mt._last_resolved_tool_names, ['parent-sentinel'])
+        self.assertEqual(mt.get_tool_definitions.call_args.kwargs['enabled_toolsets'], r.parent.enabled_toolsets)
+        # Global registry still has both -ro sets, but parent explicitly lost authority.
+        for enabled, disabled, valid in (([], [], {'tool_call', 'tool_search', 'tool_describe'}),
+                                         (None, [], {'tool_call', 'tool_search', 'tool_describe'}),
+                                         (ALLOWLIST, ALLOWLIST, {'tool_call', 'tool_search', 'tool_describe'}),
+                                         (ALLOWLIST, [], set())):
+            r.parent.enabled_toolsets, r.parent.disabled_toolsets, r.parent.valid_tool_names = enabled, disabled, valid
+            with self.subTest(enabled=enabled, disabled=disabled, valid=valid), self.assertRaises(ValueError):
+                r.scope._resolve_child_toolsets(r.parent, None, 'leaf')
+
+    def test_lazy_child_rejects_forbidden_deferred_and_disabled_tools(self):
+        r = self.patched_runtime()
+        surface = r.native_lazy_surface()
+        surface(r.parent)
+        for forbidden in ('gmail_send', 'binance_order', 'core_write', 'delegate_task'):
+            child = surface(types.SimpleNamespace(enabled_toolsets=ALLOWLIST, disabled_toolsets=[]))
+            # Same bridge surface but native runtime reports an extra reachable tool.
+            with patch('agent.tool_executor._tool_search_scoped_names', return_value=frozenset({'gmail_get_ro', forbidden})):
+                with self.assertRaisesRegex(ValueError, 'exceeds allowlist'):
+                    r.scope._assert_child_tool_scope(child, r.parent, ALLOWLIST)
+        r.parent.disabled_toolsets = [ALLOWLIST[1]]
+        child = surface(types.SimpleNamespace(enabled_toolsets=ALLOWLIST, disabled_toolsets=[]))
+        with self.assertRaisesRegex(ValueError, "parent's available tools"):
+            r.scope._assert_child_tool_scope(child, r.parent, ALLOWLIST)
+
+    def test_lazy_scope_errors_fail_closed_and_do_not_broaden_full_table(self):
+        r = self.patched_runtime()
+        surface = r.native_lazy_surface()
+        r.cfg.update(child_toolsets=ALLOWLIST)
+        surface(r.parent)
+        mt = sys.modules['model_tools']
+        mt.get_tool_definitions.side_effect = RuntimeError('offline schema lookup failure')
+        with self.assertRaisesRegex(ValueError, 'empty native deferred session scope'):
+            r.scope._resolve_child_toolsets(r.parent, None, 'leaf')
+        # Direct tables remain authoritative; the registry cannot restore a missing name.
+        r.parent.valid_tool_names = {'gmail_search_ro'}
+        child = types.SimpleNamespace(enabled_toolsets=ALLOWLIST, valid_tool_names={'gmail_get_ro'},
+                                      tools=[{'function': {'name': 'gmail_get_ro'}}])
+        with self.assertRaisesRegex(ValueError, "parent's available tools"):
+            r.scope._assert_child_tool_scope(child, r.parent, ALLOWLIST)
 
     def test_unconfigured_matches_original(self):
         r = self.patched_runtime()
@@ -296,6 +440,7 @@ class PatchTests(unittest.TestCase):
 
     def test_model_handler_constructs_only_allowlisted_tools(self):
         r = self.patched_runtime()
+        surface = r.native_lazy_surface()
         r.cfg.update(child_toolsets=ALLOWLIST, inherit_mcp_toolsets=True, max_iterations=6)
         factory = sys.modules['run_agent'].AIAgent
         factory.side_effect = lambda **kw: types.SimpleNamespace(
@@ -317,13 +462,18 @@ class PatchTests(unittest.TestCase):
                 stack.enter_context(patch.object(r.dt, name, return_value=value))
             # Actual registry handler is the normal model-facing fallback path.
             handler = sys.modules['tools.registry'].registry.register.call_args.kwargs['handler']
-            self.assertEqual(json.loads(handler({'tasks': [{'goal': 'Search the mailbox'}]}, parent_agent=r.parent)),
-                             {'offline': True})
-            self.assertTrue(r.dt._run_batch.call_args.args[1])
+            for lazy in (False, True):
+                surface(r.parent, lazy)
+                factory.side_effect = lambda **kw: surface(types.SimpleNamespace(
+                    enabled_toolsets=kw['enabled_toolsets'], disabled_toolsets=kw['disabled_toolsets'],
+                    close=Mock(), run=Mock()), lazy)
+                self.assertEqual(json.loads(handler({'tasks': [{'goal': 'Search the mailbox'}]}, parent_agent=r.parent)),
+                                 {'offline': True})
+                self.assertTrue(r.dt._run_batch.call_args.args[1])
         self.assertEqual(factory.call_args.kwargs['enabled_toolsets'], ALLOWLIST)
         self.assertEqual(factory.call_args.kwargs['max_iterations'], 6)
         child = r.dt._Batch.call_args.args[1][0][2]
-        self.assertEqual(child.valid_tool_names, {
+        self.assertEqual(r.scope._effective_session_tool_names(child), {
             'gmail_search_ro', 'gmail_get_ro', 'monash_gmail_search_ro', 'monash_gmail_get_ro'})
         child.run.assert_not_called()
         print('Offline fixture child toolsets:', child.enabled_toolsets)

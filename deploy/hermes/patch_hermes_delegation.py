@@ -61,7 +61,8 @@ RESOLVER_NEW_SIG = '''def _resolve_child_toolsets_legacy(
     parent_agent, toolsets: Optional[List[str]], effective_role: str, *, inherit_mcp: bool = True
 ) -> tuple[List[str], List[str]]:
 '''
-POLICY_HELPERS = '''
+# Keep the exact deployed v1 payload so upgrades verify its full contents.
+POLICY_HELPERS_V1 = '''
 
 # assisthub-delegation-allowlist-v1
 
@@ -139,6 +140,54 @@ def _assert_child_tool_scope(child, parent_agent, enabled: List[str]) -> None:
         ) from exc
 '''
 
+LAZY_SCOPE_HELPER = '''
+
+# assisthub-delegation-lazy-scope-v2
+def _effective_session_tool_names(agent) -> set:
+    """Direct names plus the SAME scoped deferred names native tool_call may invoke.
+
+    A model-visible lazy table is not the permission table. Never infer authority
+    from all registered tools or query the all-tools (enabled=None) scope here.
+    """
+    names = set(agent.valid_tool_names)
+    bridge = {"tool_search", "tool_describe", "tool_call"}
+    if not names.intersection(bridge):
+        return names
+    if not bridge.issubset(names):
+        raise ValueError("incomplete native tool-search bridge")
+    schema_names = {tool["function"]["name"] for tool in agent.tools}
+    if schema_names != names:
+        raise ValueError("inconsistent native tool-search table")
+    enabled = getattr(agent, "enabled_toolsets", None)
+    if not isinstance(enabled, (list, tuple, set)) or not enabled or any(
+        not isinstance(name, str) or not name.strip() for name in enabled
+    ):
+        raise ValueError("explicit session tool scope is unavailable for lazy tools")
+    from agent.tool_executor import _tool_search_scoped_names
+    import model_tools
+    # Native scope lookup can update the process-wide last-resolved display table.
+    # Preserve it just as Hermes' child-construction wrapper does.
+    saved = list(model_tools._last_resolved_tool_names)
+    try:
+        deferred = set(_tool_search_scoped_names(agent))
+    finally:
+        model_tools._last_resolved_tool_names = saved
+    if not deferred:
+        raise ValueError("empty native deferred session scope")
+    return (names - bridge) | deferred
+'''
+
+POLICY_HELPERS = POLICY_HELPERS_V1.replace(
+    "resolved_names.intersection(parent_agent.valid_tool_names)",
+    "resolved_names.intersection(_effective_session_tool_names(parent_agent))",
+).replace(
+    '        if not actual_names.issubset(allowed_names):\n',
+    '        actual_names = _effective_session_tool_names(child)\n'
+    '        if not actual_names or not actual_names.issubset(allowed_names):\n',
+).replace(
+    'set(parent_agent.valid_tool_names)', '_effective_session_tool_names(parent_agent)',
+) + LAZY_SCOPE_HELPER
+
 IMPORT_OLD = '    DELEGATE_BLOCKED_TOOLS, _expand_parent_toolsets, _resolve_child_toolsets, _strip_blocked_tools,\n'
 IMPORT_NEW = '    DELEGATE_BLOCKED_TOOLS, _assert_child_tool_scope, _configured_child_toolsets, _expand_parent_toolsets, _resolve_child_toolsets, _strip_blocked_tools,\n'
 BUILD_CFG_OLD = '    delegation_cfg = _load_config()\n    child_toolsets, child_disabled_toolsets = _resolve_child_toolsets(parent_agent, toolsets, effective_role)\n'
@@ -210,12 +259,19 @@ def main(root: Path) -> None:
         path = root / rel
         source = path.read_text(encoding="utf-8")
         if MARK in source:
+            upgraded = False
+            if rel == "tools/delegate_tool_toolsets.py" and source.count(POLICY_HELPERS_V1) == 1:
+                source = source.replace(POLICY_HELPERS_V1, POLICY_HELPERS, 1)
+                upgraded = True
             # A partial patch or upstream edit must not silently pass as idempotent.
             for _, new in edits:
                 if source.count(new) != 1:
                     raise ValueError(f"incomplete or changed patch in {rel}; no files changed")
             compile(source, str(path), "exec")
-            print("already patched:", rel)
+            if upgraded:
+                planned[path] = source
+            else:
+                print("already patched:", rel)
             continue
         for old, new in edits:
             if source.count(old) != 1:
