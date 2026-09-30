@@ -43,7 +43,7 @@ class P34SocketTests(unittest.TestCase):
         for field in ('scope','owner','chat','profile'):
             with self.subTest(field=field),self.assertRaises(CoreError):
                 self.port.call('register_turn',{'identity':dict(IDENTITY,**{field:'other'}),'message_id':'other','input_hash':digest('x')})
-        args={'event_key':event,'tool':'inspect_github','arguments_hash':digest({'repo':'a/b'})}
+        args={'event_key':event,'tool':'research_public','arguments_hash':digest({'question':'first'})}
         first=self.port.call('authorize',args);self.assertTrue(first['created'])
         self.assertFalse(self.port.call('authorize',args)['created'])
         with self.assertRaises(CoreError):self.port.call('authorize',dict(args,arguments_hash=digest({'repo':'c/d'})))
@@ -62,6 +62,79 @@ class P34SocketTests(unittest.TestCase):
         for domain,op,args in (('research','create_research_request',{'operation':'research_public','request_key':key,'payload':{}}),
                 ('resources','start_ebook_request',{'query':{},'request_key':key}),('learning','query_records',{})):
             with self.subTest(domain=domain),self.assertRaises(CoreError):self.port.business(domain,op,args,key)
+
+    def test_inspect_github_arguments_have_independent_durable_grants(self):
+        schema=list(self.server.store.conn.execute("SELECT name,sql FROM sqlite_master WHERE type IN ('table','index') ORDER BY name"))
+        event=self.register()
+        payloads=[{'repo':'microsoft/markitdown','scope':'public'}]
+        payloads += [dict(payloads[0],path=path,ref='a'*40) for path in ('README.md','LICENSE')]
+        keys=[]
+        for payload in payloads:
+            args={'event_key':event,'tool':'inspect_github','arguments_hash':digest(payload)}
+            grant=self.port.call('authorize',args)
+            self.assertTrue(grant['created'])
+            self.assertEqual(grant['request_key'],digest([event,'inspect_github',digest(payload)]))
+            self.assertFalse(self.port.call('authorize',args)['created'])
+            keys.append(grant['request_key'])
+            row=self.server.store.conn.execute('SELECT tool,arguments_hash FROM p34_operations WHERE operation_key=?',(grant['request_key'],)).fetchone()
+            self.assertEqual(tuple(row),('inspect_github:'+digest(payload),digest(payload)))
+        self.assertEqual(len(set(keys)),3)
+        self.server.stop()
+        self.server=CoreServer(self.root/'db',self.root/'blobs',self.root/'sock',
+            service_scopes={'default':{k:v for k,v in IDENTITY.items() if k!='scope'}},p34_key=KEY)
+        self.server.start()
+        for payload,key in zip(payloads,keys):
+            grant=self.port.call('authorize',{'event_key':event,'tool':'inspect_github','arguments_hash':digest(payload)})
+            self.assertEqual(grant,{'request_key':key,'created':False})
+        self.port.call('cancel_turn',{'event_key':event})
+        with self.assertRaises(CoreError):
+            self.port.call('authorize',{'event_key':event,'tool':'inspect_github','arguments_hash':digest(payloads[0])})
+        self.assertEqual(self.server.store.conn.execute('SELECT count(*) FROM p34_operations').fetchone()[0],3)
+        self.assertEqual([tuple(r) for r in schema],
+            [tuple(r) for r in self.server.store.conn.execute("SELECT name,sql FROM sqlite_master WHERE type IN ('table','index') ORDER BY name")])
+
+    def test_legacy_inspect_grant_is_reused_without_new_operation(self):
+        event=self.register();payload={'repo':'microsoft/markitdown','scope':'public'}
+        legacy=digest([event,'inspect_github'])
+        with self.server.store.conn:
+            self.server.store.conn.execute('INSERT INTO p34_operations VALUES(?,?,?,?)',
+                (legacy,event,'inspect_github',digest(payload)))
+        self.assertEqual(self.port.call('authorize',{'event_key':event,'tool':'inspect_github','arguments_hash':digest(payload)}),
+            {'request_key':legacy,'created':False})
+        with self.assertRaises(CoreError):
+            self.port.call('authorize',{'event_key':event,'tool':'inspect_github',
+                'arguments_hash':digest(dict(payload,path='README.md',ref='a'*40))})
+        self.assertEqual(self.server.store.conn.execute('SELECT count(*) FROM p34_operations').fetchone()[0],1)
+
+    def test_other_tools_keep_one_payload_per_event(self):
+        event=self.register()
+        for tool in ('research_public','get_research_result','find_ebooks','get_ebook_request','acquire_ebook','deliver_ebook'):
+            args={'event_key':event,'tool':tool,'arguments_hash':digest({'value':'first'})}
+            grant=self.port.call('authorize',args)
+            self.assertEqual(grant['request_key'],digest([event,tool]))
+            self.assertFalse(self.port.call('authorize',args)['created'])
+            with self.assertRaises(CoreError):
+                self.port.call('authorize',dict(args,arguments_hash=digest({'value':'changed'})))
+        self.assertEqual(self.server.store.conn.execute('SELECT count(*) FROM p34_operations').fetchone()[0],6)
+
+    def test_qualified_inspect_slot_requires_matching_hash_and_key(self):
+        event=self.register();payload={'repo':'org/project','scope':'public'};payload_hash=digest(payload)
+        key=self.port.call('authorize',{'event_key':event,'tool':'inspect_github','arguments_hash':payload_hash})['request_key']
+        args={'operation':'inspect_github','request_key':key,'payload':payload}
+        self.assertTrue(self.port.business('research','create_research_request',args,key)['created'])
+        with self.server.store.conn:
+            self.server.store.conn.execute('UPDATE p34_operations SET tool=? WHERE operation_key=?',
+                ('inspect_github:'+digest({'repo':'other/project'}),key))
+        with self.assertRaises(CoreError) as rejected:
+            self.port.business('research','create_research_request',args,key)
+        self.assertIn('p34_operation_binding_mismatch',str(rejected.exception))
+        with self.server.store.conn:
+            self.server.store.conn.execute('UPDATE p34_operations SET tool=?,operation_key=? WHERE operation_key=?',
+                ('inspect_github:'+payload_hash,'0'*64,key))
+        with self.assertRaises(CoreError) as rejected:
+            self.port.business('research','create_research_request',dict(args,request_key='0'*64),'0'*64)
+        self.assertIn('p34_operation_binding_mismatch',str(rejected.exception))
+        self.assertEqual(self.server.store.conn.execute('SELECT count(*) FROM research_requests').fetchone()[0],1)
 
     def test_missing_or_changed_default_identity_fails_closed(self):
         self.server.services.scopes.clear()

@@ -12,6 +12,7 @@ import hmac
 import json
 import time
 from assisthub_core.contracts import make_envelope
+from assisthub_core.p34 import operation_key
 from .private import directory, locked, load_json, write_json
 
 TOOLS=frozenset(('research_public','inspect_github','get_research_result','find_ebooks','get_ebook_request','acquire_ebook','deliver_ebook'))
@@ -23,6 +24,16 @@ def digest(value):
 
 def encoded(value):
     return json.dumps(value,sort_keys=True,separators=(',',':'),ensure_ascii=False,allow_nan=False).encode()
+
+
+def operation_binding(event,tool,payload_hash,operations):
+    operation=operation_key(event,tool,payload_hash)
+    # Old inspect registrations retain their original grant and saved result.
+    legacy=tool=='inspect_github' and tool in operations
+    if legacy:operation=digest([event,tool])
+    slot=operation if tool=='inspect_github' and not legacy else tool
+    if slot in operations and operations[slot]!=payload_hash:raise ValueError('message_operation_payload_conflict')
+    return operation,slot
 
 
 @dataclass(frozen=True)
@@ -96,11 +107,11 @@ class IngressBridge:
             except OSError:raise ValueError('current_turn_unregistered') from None
             if state['cancelled']:raise ValueError('turn_cancelled')
             self._receipt(state['envelope'])
-            operation=digest([event,tool]); payload_hash=digest(args)
-            if tool in state['operations'] and state['operations'][tool]!=payload_hash:raise ValueError('message_operation_payload_conflict')
+            payload_hash=digest(args)
+            operation,slot=operation_binding(event,tool,payload_hash,state['operations'])
             authorized=self.turn_port.call('authorize',{'event_key':event,'tool':tool,'arguments_hash':payload_hash})
             if authorized.get('request_key')!=operation:raise ValueError('core_operation_registration_rejected')
-            state['operations'][tool]=payload_hash; write_json(path,state)
+            state['operations'][slot]=payload_hash; write_json(path,state)
             # Register exact operation evidence; Core ingest is not an authorization API.
             op_payload=dict(self.identity,event=event,tool=tool,arguments_hash=payload_hash)
             op_env=make_envelope('hermes','p34:ingress:'+operation,'p34_authenticated_ingress',op_payload,state['envelope']['observed_at'])
@@ -119,10 +130,12 @@ class IngressBridge:
             if (claims['tool']!=tool or tool not in TOOLS or claims['arguments_hash']!=digest(args)
                 or not self.clock()<claims['expires']<=self.clock()+self.ttl+1):raise ValueError()
             event=claims['event']
-            if event!=digest([self.identity,claims['envelope']['payload']['message_id']]) or claims['operation']!=digest([event,tool]):raise ValueError()
+            if event!=digest([self.identity,claims['envelope']['payload']['message_id']]):raise ValueError()
             with locked(self.root):
                 state=load_json(self.root/(event+'.json'))
-                if state['cancelled'] or state['envelope']!=claims['envelope'] or state['operations'].get(tool)!=claims['arguments_hash']:raise ValueError()
+                operation,slot=operation_binding(event,tool,claims['arguments_hash'],state['operations'])
+                if (claims['operation']!=operation or state['cancelled'] or state['envelope']!=claims['envelope']
+                    or state['operations'].get(slot)!=claims['arguments_hash']):raise ValueError()
             authorized=self.turn_port.call('authorize',{'event_key':event,'tool':tool,'arguments_hash':claims['arguments_hash']})
             if authorized.get('request_key')!=claims['operation']:raise ValueError()
             self._receipt(claims['envelope']); self._receipt(claims['operation_envelope'])

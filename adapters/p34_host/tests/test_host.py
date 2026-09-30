@@ -58,7 +58,9 @@ class HostTests(unittest.IsolatedAsyncioTestCase):
             with self.assertRaises(ValueError): self.bridge.verify(value,'inspect_github',{'repo':'org/project'})
         with self.assertRaises(ValueError): self.bridge.verify(seal,'inspect_github',{'repo':'org/other'})
         with self.assertRaises(ValueError): self.bridge.issue(dict(self.who,chat_id='other'),'inspect_github',{})
-        with self.assertRaises(ValueError): self.bridge.issue(self.who,'inspect_github',{'repo':'different'})
+        another=self.bridge.issue(self.who,'inspect_github',{'repo':'different'})
+        self.assertNotEqual(another['operation'],seal['operation'])
+        with self.assertRaises(ValueError): self.bridge.verify(seal,'inspect_github',{'repo':'different'})
         with self.assertRaises(ValueError): self.bridge.issue(dict(self.who,message_id='unregistered'),'inspect_github',{})
 
     async def test_stdio_signed_ingress_core_saved_result_and_untrusted_reads(self):
@@ -99,6 +101,88 @@ class HostTests(unittest.IsolatedAsyncioTestCase):
         who=dict(self.who,message_id='event-cancel'); self.bridge.register_turn(who,'cancel')
         cancelled=self.bridge.issue(who,'research_public',args); self.bridge.cancel(who)
         with self.assertRaises(ValueError): self.bridge.verify(cancelled,'research_public',args)
+
+    async def test_same_event_metadata_readme_license_and_replays(self):
+        from assisthub_core.p34 import digest
+        from adapters.p34_host.assisthub_p34_host import build_research
+        from adapters.public_research.tests.test_research import FakeHTTP, repo, file_data
+        http=FakeHTTP(repo(),repo(),file_data(path='README.md'),repo(),file_data(path='LICENSE'))
+        handler=build_research('/unused',self.bridge,env={},state_dir=self.root,github_transport=http).handler
+        metadata={'repo':'org/project','scope':'public'}
+        payloads=[metadata]+[dict(metadata,path=path,ref='a'*40) for path in ('README.md','LICENSE')]
+        seals=[];results=[]
+        self.bridge.register_turn(self.who,'P3复验1919')
+        for args in payloads:
+            seal=self.bridge.issue(self.who,'inspect_github',args);seals.append(seal)
+            self.assertEqual(seal['operation'],digest(
+                [seal['event'],'inspect_github',seal['arguments_hash']]))
+            reply=await handler.handle({'id':1,'method':'tools/call','params':{'name':'inspect_github',
+                'arguments':dict(args,_host_ingress=seal)}})
+            self.assertNotIn('error',reply)
+            result=json.loads(reply['result']['content'][0]['text'])
+            self.assertEqual(result['status'],'partial' if 'path' in args else 'ok')
+            self.assertEqual(result['coverage']['gaps'],['only_requested_file_read'] if 'path' in args else [])
+            self.assertEqual(result['usage_refs'],[])
+            if 'path' in args:
+                self.assertEqual(result['files'][0]['path'],args['path'])
+                self.assertEqual(result['files'][0]['ref'],args['ref'])
+            results.append(result)
+        self.assertEqual(len({r['execution_id'] for r in results}),3)
+        for args,seal,result in zip(payloads,seals,results):
+            fresh=self.bridge.issue(self.who,'inspect_github',args)
+            self.assertEqual(fresh['operation'],seal['operation'])
+            self.bridge.verify(seal,'inspect_github',args)
+            reply=await handler.handle({'id':1,'method':'tools/call','params':{'name':'inspect_github',
+                'arguments':dict(args,_host_ingress=fresh)}})
+            self.assertEqual(json.loads(reply['result']['content'][0]['text']),result)
+            with self.assertRaises(ValueError):self.bridge.verify(seal,'inspect_github',dict(args,repo='org/other'))
+            with self.assertRaises(ValueError):self.bridge.verify(dict(seal,operation='0'*64),'inspect_github',args)
+        self.assertEqual(len(http.calls),5)
+        for table in ('p34_operations','research_requests','research_results','research_attempt_usage'):
+            self.assertEqual(self.store.conn.execute('SELECT count(*) FROM '+table).fetchone()[0],3)
+        self.assertEqual(self.store.conn.execute('SELECT count(*) FROM usage_ledger').fetchone()[0],0)
+        from adapters.public_research.service import github_arguments
+        with self.assertRaisesRegex(ValueError,'exact_ref_required'):github_arguments(dict(metadata,path='README.md'))
+        self.bridge.cancel(self.who)
+        for args,seal in zip(payloads,seals):
+            with self.assertRaises(ValueError):self.bridge.verify(seal,'inspect_github',args)
+
+    async def test_legacy_metadata_result_reused_without_provider_or_new_write(self):
+        from assisthub_core.p34 import digest
+        from adapters.p34_host.private import load_json, write_json
+        from adapters.p34_host.assisthub_p34_host import build_research
+        from adapters.public_research.tests.test_research import FakeHTTP
+        args={'repo':'org/project','scope':'public'}
+        event=self.bridge.register_turn(self.who,'legacy message');legacy=digest([event,'inspect_github'])
+        with self.store.conn:
+            self.store.conn.execute('INSERT INTO p34_operations VALUES(?,?,?,?)',(legacy,event,'inspect_github',digest(args)))
+        path=self.root/'ingress'/(event+'.json');state=load_json(path)
+        state['operations']['inspect_github']=digest(args);write_json(path,state)
+        service=self.services.research['default']
+        eid=service.create_research_request('inspect_github',legacy,args)['execution_id']
+        attempt=service.begin_attempt(eid);saved={'execution_id':eid,'status':'ok','usage_refs':[]}
+        service.record_research_result(eid,**attempt,result=saved)
+        seal=self.bridge.issue(self.who,'inspect_github',args)
+        self.assertEqual(seal['operation'],legacy);self.bridge.verify(seal,'inspect_github',args)
+        http=FakeHTTP()
+        handler=build_research('/unused',self.bridge,env={},state_dir=self.root,github_transport=http).handler
+        reply=await handler.handle({'id':1,'method':'tools/call','params':{'name':'inspect_github',
+            'arguments':dict(args,_host_ingress=seal)}})
+        self.assertEqual(json.loads(reply['result']['content'][0]['text']),saved)
+        with self.assertRaisesRegex(ValueError,'message_operation_payload_conflict'):
+            self.bridge.issue(self.who,'inspect_github',dict(args,path='README.md',ref='a'*40))
+        self.assertEqual(http.calls,[])
+        self.assertEqual(self.store.conn.execute('SELECT count(*) FROM p34_operations').fetchone()[0],1)
+        self.assertEqual(self.store.conn.execute('SELECT count(*) FROM research_requests').fetchone()[0],1)
+
+    async def test_other_tools_still_reject_changed_parameters(self):
+        self.bridge.register_turn(self.who,'authenticated message')
+        for tool in ('research_public','get_research_result','find_ebooks','get_ebook_request','acquire_ebook','deliver_ebook'):
+            args={'value':'first'};seal=self.bridge.issue(self.who,tool,args)
+            self.assertEqual(self.bridge.issue(self.who,tool,args)['operation'],seal['operation'])
+            with self.assertRaisesRegex(ValueError,'message_operation_payload_conflict'):
+                self.bridge.issue(self.who,tool,{'value':'changed'})
+            with self.assertRaises(ValueError):self.bridge.verify(seal,tool,{'value':'changed'})
 
     async def test_host_ebook_find_acquire_deliver_core_receipt_and_no_resend(self):
         from adapters.p34_host.assisthub_p34_host import build_ebooks
@@ -245,7 +329,7 @@ socket.socket.connect=lambda *a: (_ for _ in ()).throw(AssertionError('network f
 socket.getaddrinfo=lambda *a: (_ for _ in ()).throw(AssertionError('DNS forbidden'))
 class Core:
  def call(self,op,a):
-  if a['operation']=='authorize':return {'request_key':a['args']['event_key'] and __import__('hashlib').sha256(__import__('assisthub_core.p34',fromlist=['canonical']).canonical([a['args']['event_key'],a['args']['tool']])).hexdigest()}
+  if a['operation']=='authorize':return {'request_key':__import__('assisthub_core.p34',fromlist=['operation_key']).operation_key(a['args']['event_key'],a['args']['tool'],a['args']['arguments_hash'])}
   raise AssertionError('unexpected operation')
  def ingest(self,e): return {'status':'duplicate','content_hash':e['content_hash'],'idempotency_key':e['idempotency_key'],'receipt_id':'fixture'}
 b=IngressBridge(Core(),identity={'owner':'owner','chat':'chat','profile':'default','scope':'default'},key=b'x'*32,state_dir=Path(sys.argv[1]),scope_verifier=lambda scope:{'owner':'owner','profile':'default','chat':'chat'})
