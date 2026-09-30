@@ -186,3 +186,11 @@ PR #125 合并部署 `9526d6d88dc56345a178dc428bb59d91a2bf89b8`；Core/main/scho
 在已部署 `9526d6d88dc5` 上，以实际Core UID执行现有 `ops/smoke/mimi_v14.py`：**46 PASS / 3 FAIL / 0 SKIP**。schema16、数据库integrity及相关表读取通过；get_source_health/get_system_overview新增失败为attendance-watcher红色 `watcher_stale`（25分钟无成功pass）。extractor与spool正常，八项engineering仍green，ra-monitor仍既定maintenance。正在单独诊断，未改阈值或伪造心跳。
 
 费用工具正常返回并准确披露当日范围85次调用中的10次费用unknown，已知金额$0.00970641、估算$0.37370872；完整费用覆盖门槛仍失败。这些金额属于Core该查询范围，不能冒充全部Codex施工或Luna监工成本。
+
+## 2026-10-01 02:42 +08：watcher自行恢复；技能探针修复基线
+
+独立只读诊断确认attendance watcher为moodle-collector内部循环，进程一直存活，先前连续等待课程列表；02:39:13完整同步恢复9门课程，02:40:49随后完成真实抓取（6项、0错误）。未重启、未改阈值、未伪造心跳。空课程缓存会挡住已有持久课程fallback，正在限定范围处理复发原因；造成空抓取的上游原因仍未确定。
+
+技能探针修复源码基线 `e812c3b`：已确认的初始化读取仅映射到scratch内空profile-env、零CPU-stat和空mountinfo；生产及其他env文件继续拒绝。业务schema在实际native skill_view精确校验后才进入后续请求；提前猜测调用仍被拒。输出上限512→2048，基于实际连续截断，5轮/8秒HTTP/20秒native预算/25秒alarm未放宽；原观察断言未改。provider沿用部署配置，保留privacy deny和no-fallback。执行者本地14项检查通过且无skip，包含实际Hermes代码加模拟模型响应的三场景及逐轮schema验证；生产Linux预检及真实模型复验另记。
+
+生产Linux使用现有Hermes解释器与源码执行同一14项检查，16.254秒全部通过、无skip；仅模型传输为模拟，未将其称作真实候选验收。
