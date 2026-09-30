@@ -6,12 +6,13 @@ Any ambiguous send remains unknown and is never resent, including after restart.
 import hashlib
 import http.client
 import json
+import re
 import secrets
 import socket
 import ssl
 import threading
 import time
-from urllib.parse import quote
+from urllib.parse import quote, unquote
 from .http import remaining, resolve
 from adapters.resources.download import _target, _public_ip
 from .private import directory, read_secure, locked, load_json, write_json
@@ -24,13 +25,30 @@ SECURITY_RESPONSE_HEADERS=frozenset({
     'content-range','location','connection','trailer',
 })
 
+DOCUMENT_LIMIT=5*1024*1024
+_SEGMENT=r'(?:[A-Za-z0-9_.~-]|%[0-9A-F]{2})+'
+
+
+def _message_route(path,*,resource=False):
+    pattern='/im/v1/messages/('+_SEGMENT+')'
+    if resource:pattern+='/resources/('+_SEGMENT+')\\?type=file'
+    match=re.fullmatch(pattern,path)
+    if not match:return False
+    for segment in match.groups():
+        decoded=unquote(segment)
+        if (decoded in ('.','..') or any(c in '/\\' or ord(c)<32 or ord(c)==127 for c in decoded)
+                or quote(decoded,safe='')!=segment):return False
+    return True
+
 
 class LarkHTTP:
     """Fixed TLS origin and API paths. No proxy, redirects or automatic retries."""
     def __init__(self):self.host='open.larksuite.com'
     def request(self,method,path,*,token=None,json_body=None,file=None):
-        if (method,path.split('?')[0]) not in (('POST','/auth/v3/tenant_access_token/internal'),('POST','/im/v1/files'),('POST','/im/v1/messages')) and not (method=='GET' and path.startswith('/im/v1/messages/') and '?' not in path):
+        binary=method=='GET' and _message_route(path,resource=True)
+        if (method,path) not in (('POST','/auth/v3/tenant_access_token/internal'),('POST','/im/v1/files'),('POST','/im/v1/messages?receive_id_type=chat_id'),('POST','/im/v1/messages')) and not (method=='GET' and (_message_route(path) or binary)):
             raise ValueError('lark_endpoint_rejected')
+        limit=DOCUMENT_LIMIT if binary else 1000000
         deadline=time.monotonic()+30
         pins=_target('https://'+self.host,resolve,deadline); ip=pins[0]
         conn=http.client.HTTPConnection(self.host,443,timeout=remaining(deadline))
@@ -69,11 +87,15 @@ class LarkHTTP:
                 h[key]=value
             if response.status!=200 or h.get('content-encoding','identity')!='identity':raise ValueError('lark_http_unavailable')
             if 'transfer-encoding' in h and 'content-length' in h:raise ValueError('lark_ambiguous_framing')
+            if h.get('transfer-encoding','chunked').lower()!='chunked':raise ValueError('lark_ambiguous_framing')
+            length=h.get('content-length')
+            if length is not None and (not length.isdecimal() or len(length)>20):raise ValueError('lark_invalid_length')
             if not response.chunked and response.length is None:raise ValueError('lark_unframed_response')
-            if h.get('content-length') and int(h['content-length'])>1000000:raise ValueError('lark_response_limit')
+            if length is not None and int(length)>limit:raise ValueError('lark_response_limit')
             initial=response.length
-            data=response.read(1000001); remaining(deadline)
-            if len(data)>1000000 or initial is not None and len(data)!=initial:raise ValueError('lark_response_limit_or_truncation')
+            data=response.read(limit+1); remaining(deadline)
+            if len(data)>limit or initial is not None and len(data)!=initial:raise ValueError('lark_response_limit_or_truncation')
+            if binary:return data
             value=json.loads(data)
             if not isinstance(value,dict):raise ValueError('lark_invalid_response')
             return value
@@ -105,6 +127,9 @@ class LarkDocuments:
         # Cancellation can race with token retrieval. GET readback remains allowed.
         if method!='GET':self._check()
         r=self.transport.request(method,path,token=token,**kwargs)
+        if method=='GET' and _message_route(path,resource=True):
+            if not isinstance(r,bytes) or len(r)>DOCUMENT_LIMIT:raise ValueError('lark_resource_unconfirmed')
+            return r
         if r.get('code')!=0 or not isinstance(r.get('data'),dict):raise ValueError('lark_operation_unconfirmed')
         return r['data']
     def upload_document(self,content,media_type,delivery_id):
@@ -145,16 +170,27 @@ class LarkDocuments:
             if state['chat']!=chat:raise ValueError('readback_chat_mismatch')
             mid=state['message_id']
             if not mid:return {'status':'unknown','message_id':None}
-            data=self._request('GET','/im/v1/messages/'+quote(mid,safe=''))
+            try:data=self._request('GET','/im/v1/messages/'+quote(mid,safe=''))
+            except (ValueError,OSError,http.client.HTTPException):return {'status':'unknown','message_id':mid}
             items=data.get('items',[])
-            match=False
+            match=None
             for item in items:
                 try:
-                    match=(item['message_id']==mid and item['chat_id']==chat and item['msg_type']=='file'
-                           and json.loads(item['body']['content'])['file_key']==state['file_key'])
-                except (ValueError,KeyError,TypeError):match=False
+                    if item['message_id']!=mid or item['chat_id']!=chat or item['msg_type']!='file':continue
+                    key=json.loads(item['body']['content'])['file_key']
+                    if not isinstance(key,str) or not key:continue
+                    if key==state['file_key']:match='file_key'
+                    else:
+                        resource='/im/v1/messages/'+quote(mid,safe='')+'/resources/'+quote(key,safe='')+'?type=file'
+                        if not _message_route(resource,resource=True):continue
+                        content=self._request('GET',resource)
+                        if hashlib.sha256(content).hexdigest()!=state['sha']:return {'status':'unknown','message_id':mid}
+                        match='content_sha256'
+                except (ValueError,KeyError,TypeError,OSError,http.client.HTTPException):
+                    return {'status':'unknown','message_id':mid}
                 if match:break
             if not match:return {'status':'unknown','message_id':mid}
             state['status']='sent'; write_json(path,state)
-            return {'status':'sent','message_id':mid,'evidence':{'readback':'message_chat_file_matched','delivery_id':delivery_id,
+            evidence='message_chat_file_matched' if match=='file_key' else 'message_chat_file_content_sha256_matched'
+            return {'status':'sent','message_id':mid,'evidence':{'readback':evidence,'match':match,'delivery_id':delivery_id,
                     'chat_id':chat,'message_id':mid,'evidence_ref':'lark:message:'+mid}}
