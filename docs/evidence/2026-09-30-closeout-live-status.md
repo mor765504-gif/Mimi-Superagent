@@ -84,3 +84,15 @@
 - P4 对已通过版权/访问准入的 IA 文件严格核对存储镜像域、item与目录；不开放通用跳转。34项相关检查通过，独立静态review无blocker。真实受限HTTP下载已通过，已核对公版Alice旧Gutenberg PDF转换版，92页、格式valid；identity仍uncertain、completeness仍unknown。发现/获取/当前聊天发送的完整链路尚未通过。
 - 学习输出schema增加来源原样复制、精确连续摘录要求，并持久化固定校验原因码/字段名，不记录被拒正文。26项定向检查通过，最后改动影响的5项再通过；独立静态review无blocker。旧失败payload未保留，不能断言其具体根因；提示约束与诊断增强仍待真实study验证，不冒充已修好。
 - 本节是源码测试基线；实际部署版本和验收结果由主控在执行后追加。
+
+## 19:39 后部署与真实复验追加
+
+PR #115 已合并（`521cedea690a4af2df22cdae8a129c161f76f0ca`）；部署基线 **`e212480e5af60e446cd132a1e20257261c77847b`**，current 为 `e212480e5af6-closeout`。19:39 主五通道及独立school全部 running/connected。未改变既有功能测试基线 `a6bf7f0`。
+
+- **P3 连续文件读取真实路径通过**：标记 `P3连续读取复验1941` 的一条 Lark 消息触发 README.md、LICENSE 两次读取。两次Core request均complete且结果已保存；同事件2个独立operation，实际参数hash、event/tool/hash操作键、宿主登记一致。内容分别为非空文本18,293/1,141字符；均为 `partial / only_requested_file_read / excerpt_matched`，usage_refs为空。该partial明确限定只读取指定文件，不代表入口失败或已遍历全仓库。客户端回传已观察，后端由独立只读执行者核对。
+- **学校1940复验未通过**：同一已入学记录，resume=true、batch_limit=2；0 committed units，`unknown / p2_status:uncertain / source verification not performed by P2`。保留原失败与这次新失败，不能由前述schema提示增强推断学习修好。对应worker继续定位执行状态与来源验证边界。
+- **冒烟代码基线 `86dd968`**：依据既有 ops.check_ra 的退役契约，只承认 `ra-monitor + grey + desired_maintenance`，不接受其他维护/未知故障。28项定向检查通过；不改原overview unknown、parent yellow、WhatsApp disabled gap。总控将该脚本经stdin以实际Core UID执行全量只读检查：**48 PASS / 1 FAIL / 0 SKIP**；overview通过，新的失败为`get_ai_cost: tool_error_or_coverage_gaps`，独立执行者正在查明费用覆盖缺口。尚不可声称冒烟全部通过。
+
+## 精确书目发现源码补充
+
+测试基线 `baa95de`：可选 query.archive_item 仅作为来源定位符；严格校验格式，真实获取 IA metadata 并核对identifier，仍走原版权/访问/文件规范化。原题名查询兼容。52项相关检查通过；真实只读来源核验返回已审核PDF候选，未以测试数据注入Core。实际Lark find/acquire/deliver链路待部署后验证。已审核条目限 `alicesadventures00011gut`；公版来源与旧Gutenberg转换版证据在私有验收材料中保留，不将原文/文件上传Git。
