@@ -1,5 +1,17 @@
 # DGP：Hermes 子代理配置白名单补丁
 
+## 2026-09-30 收尾复核
+
+本补丁已在 default 生产 profile 启用，旧 WIP 提交标题及下文原始施工记录中的“未部署”
+只描述当时的交付状态。16:21 +08 复核三个源码 marker、配置白名单、两个 server 的
+`GWS_READ_ONLY=1` 及五个既有 profile connected。源码来源 `area/deleg-patch@0a7f90d`。
+本轮对本地提供副本与生产源码的**临时副本**分别重跑下文 13 项离线用例，均通过；
+另复核 Google Workspace MCP 的三项只读模式用例，覆盖 tools/list、读取和写调用拒绝。
+这些结果不等于真实子代理模型/邮箱查询或 Lark 端验收；实际子工具表和首次查询仍待核验。
+
+生产配置及三个源码文件的同组回滚位置见
+[本轮交接](../../../docs/program/HANDOVER-2026-09-30.md)。下文保留部署方法与原始测试边界。
+
 基线：AssistHub `e949810f29540418340bc1ab44ad817c98da9287`，输入为提供的生产
 Hermes 0.21.4 源码副本 `.private/dgp/vps-hermes/`。本包仅交付四个指定文件，
 改动留给总控提交；没有提交、push、合并、SSH、生产修改或模型/邮箱 API 调用。
