@@ -1,8 +1,8 @@
 """One OpenRouter Chat Completions attempt; retries belong solely to runner.
 
 Production settings are read only when from_env is explicitly called. Injectable
-transport takes (url, headers, body, timeout) and returns HTTPResponse. Stdlib
-transport disables redirects to avoid forwarding credentials to another origin.
+transport takes (url, headers, body, timeout) and returns HTTPResponse. The default
+async HTTP transport disables redirects and closes streams on cancellation.
 """
 from __future__ import annotations
 
@@ -22,6 +22,8 @@ class ClientConfig:
     api_key: str = field(repr=False)
     base_url: str = 'https://openrouter.ai/api/v1'
     reasoning_effort: str = 'low'
+    provider_order: tuple[str, ...] = ()
+    require_parameters: bool = False
 
     def __post_init__(self):
         if (not isinstance(self.model, str) or not self.model.strip()
@@ -35,13 +37,26 @@ class ClientConfig:
             raise ValueError('OPENROUTER_API_KEY required')
         if self.reasoning_effort not in ('low', 'medium', 'high'):
             raise ValueError('invalid reasoning effort')
+        if (not isinstance(self.provider_order, (tuple, list))
+                or any(not isinstance(p, str) or not p or any(c.isspace() or c == ',' for c in p)
+                       for p in self.provider_order)):
+            raise ValueError('invalid provider order')
+        object.__setattr__(self, 'provider_order', tuple(self.provider_order))
+        if type(self.require_parameters) is not bool:
+            raise ValueError('invalid require_parameters')
 
     @classmethod
     def from_env(cls, env=None):
         env = os.environ if env is None else env
+        order = env.get('LUNA_PROVIDER_ORDER', '')
+        require = env.get('LUNA_REQUIRE_PARAMETERS', 'false').strip().lower()
+        if require not in ('true', 'false'):
+            raise ValueError('invalid LUNA_REQUIRE_PARAMETERS')
         return cls(model=env.get('LUNA_MODEL', ''), api_key=env.get('OPENROUTER_API_KEY', ''),
                    base_url=env.get('OPENROUTER_BASE_URL', 'https://openrouter.ai/api/v1'),
-                   reasoning_effort=env.get('LUNA_REASONING_EFFORT', 'low'))
+                   reasoning_effort=env.get('LUNA_REASONING_EFFORT', 'low'),
+                   provider_order=tuple(p.strip() for p in order.split(',')) if order else (),
+                   require_parameters=require == 'true')
 
 
 @dataclass(frozen=True)
@@ -73,7 +88,29 @@ def _send(url, headers, body, timeout):
 
 
 async def stdlib_transport(url, headers, body, timeout):
-    return await asyncio.to_thread(_send, url, headers, body, timeout)
+    """Compatibility name for the cancellable shared HTTP transport (httpx)."""
+    import httpx
+    raw = bytearray()
+    try:
+        async with asyncio.timeout(timeout):
+            async with httpx.AsyncClient(follow_redirects=False, timeout=timeout) as client:
+                async with client.stream('POST', url, headers={'Accept-Encoding': 'identity', **headers},
+                        content=json.dumps(body, allow_nan=False).encode()) as response:
+                    if response.headers.get('Content-Encoding', 'identity') != 'identity':
+                        raise ValueError('provider_content_encoding')
+                    async for chunk in response.aiter_raw():
+                        if len(raw) + len(chunk) > 4 * 1024 * 1024:
+                            raise ValueError('provider_response_limit')
+                        raw.extend(chunk)
+                    try:
+                        parsed = json.loads(raw)
+                    except (ValueError, UnicodeError):
+                        parsed = {}
+                    return HTTPResponse(response.status_code,
+                        parsed if isinstance(parsed, dict) else {}, dict(response.headers))
+    except httpx.RequestError:
+        # Preserve existing unknown/accounting handling without exposing URLs or keys.
+        raise OSError('provider_transport_unavailable') from None
 
 
 @dataclass(frozen=True)
@@ -91,10 +128,15 @@ class OpenRouterClient:
         self.config, self.transport = config, transport
 
     def _base_body(self, messages, budget):
+        provider = {'allow_fallbacks': False}
+        if self.config.provider_order:
+            provider['order'] = list(self.config.provider_order)
+        if self.config.require_parameters:
+            provider['require_parameters'] = True
         return {'model': self.config.model, 'messages': messages,
                 'max_tokens': budget.output_tokens,
                 'reasoning': {'effort': self.config.reasoning_effort},
-                'usage': {'include': True}, 'provider': {'allow_fallbacks': False}}
+                'usage': {'include': True}, 'provider': provider}
 
     def _headers(self):
         return {'Authorization': 'Bearer ' + self.config.api_key, 'Content-Type': 'application/json'}
