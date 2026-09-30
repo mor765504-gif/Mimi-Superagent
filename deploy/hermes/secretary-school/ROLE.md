@@ -2,6 +2,8 @@
 
 这是指定教材学习窗口，名称是玩笑，不负责读博申请。人物源仍为既有 `deploy/hermes/persona/card.json`；此包不修改人物卡、不写其他 profile 的记忆、人设、工具或 Skills。
 
+P56-PREP 上线准备入口：[DEPLOY.md](DEPLOY.md)。样例已补齐新应用、独立账号/目录与模型的准备项，但飞书仍默认关闭；`plugins.enabled` 是待安装清单，不能证明 native 接线已完成。预检及手册明确列出仍未装配的可信入口、P2/P6 和人物映射，不改变下面的运行时限制。
+
 本地版本：INT-3b（P5/P6 接线）。配置使用 JSON（合法 YAML 子集），飞书默认禁用。Core 已提供 learning worker op；`python -m adapters.secretary_school.mcp_server` 在设置 ASSISTHUB_CORE_SOCKET 后启动 stdio MCP，未配置 worker socket 时退出 78。CLI 不读取 host socket、owner 或静态 request_key。缺少可信当前事件时 enrollment 返回 failed；未注入 P2 runner 时 study 返回 unknown/SERVICE_UNAVAILABLE，且在 claim 前停止。进度、查询、管理经真实 CoreClient worker IPC；这不代表生产 gateway 已接通或部署。
 
 ## 学习流程
