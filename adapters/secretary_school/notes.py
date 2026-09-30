@@ -40,6 +40,12 @@ BOOK_NOTE_SCHEMA['properties']['supporting_excerpt']['description'] = (
     'join separate passages, or add ellipses. Preserve line breaks and spaces using JSON escaping. '
     'Keep interpretation and proposed applications in their separate fields.')
 BOOK_NOTE_SCHEMA['properties']['supporting_excerpt']['type'] = 'string'
+BOOK_NOTE_SCHEMA['properties']['author_claim']['description'] = (
+    'State one substantive idea taught by the source, grounded in the selected excerpt. '
+    'Do not merely describe the file, page, layout, or topic list. Use null if the source teaches no such idea.')
+BOOK_NOTE_SCHEMA['properties']['secretary_application_proposal']['description'] = (
+    'Propose a concrete secretary-work application of that idea, clearly as your proposal, '
+    'not a quotation or verified author instruction. Use null when no supported application is possible.')
 
 
 def book_note_schema(text):
@@ -50,11 +56,14 @@ def book_note_schema(text):
         # Keep original spacing/punctuation inside each candidate. Long lines
         # are sliced, not joined to other passages or normalized.
         excerpts = [line[start:start+240] for line in text.splitlines()
+                    if not line.startswith('## PDF page ')
                     for start in range(0, len(line), 240)
                     if line[start:start+240].strip() and len(line[start:start+240].strip()) >= 20]
         if not excerpts:
-            excerpts = [text[start:start+240] for start in range(0, len(text), 240)
-                        if text[start:start+240].strip()]
+            excerpts = [line[start:start+240] for line in text.splitlines()
+                        if not line.startswith('## PDF page ')
+                        for start in range(0, len(line), 240)
+                        if line[start:start+240].strip()]
         excerpts = list(dict.fromkeys(excerpts))
         if len(excerpts) > 6:
             excerpts = [excerpts[i*(len(excerpts)-1)//5] for i in range(6)]
@@ -62,7 +71,7 @@ def book_note_schema(text):
     if excerpts:
         prop = schema['properties']['supporting_excerpt']
         prop['enum'] = excerpts
-        prop['description'] += ' Select one supplied verbatim excerpt to ground a substantive learning point; analyze the full input.text.'
+        prop['description'] += ' Select one supplied verbatim excerpt of substantive book content to ground a concrete learning point; analyze the full input.text. Page/converter labels are not learning evidence.'
     return schema
 
 
