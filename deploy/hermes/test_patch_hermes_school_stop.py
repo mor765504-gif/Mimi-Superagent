@@ -32,7 +32,8 @@ class SchoolStopTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.source_path = Path(os.environ['HERMES_STOP_SOURCE_FILE'])
-        cls.source = cls.source_path.read_text(encoding='utf-8')
+        cls.deployed_source = cls.source_path.read_text(encoding='utf-8')
+        cls.source = cls.deployed_source.replace(patcher.ANCHOR + patcher.V2_BLOCK, patcher.ANCHOR, 1)
         sys.path.insert(0, os.environ['HERMES_SOURCE_ROOT'])
         from gateway.config import Platform
         from gateway.platforms.base import MessageType
@@ -112,6 +113,8 @@ class SchoolStopTests(unittest.TestCase):
         for key, value in changes.items():
             if hasattr(source,key):setattr(source,key,value)
             else:setattr(event,key,value)
+        from gateway.session_identity import RoutingIdentity
+        source._identity=RoutingIdentity(source.profile,source.profile,self.root,self.root,multiplexed=False)
         return event
 
     def runner(self, *, busy, authorized=True, denied=None):
@@ -142,6 +145,7 @@ class SchoolStopTests(unittest.TestCase):
 
     def test_patch_compiles_and_is_idempotent(self):
         patched = patcher.patched_source(self.source)
+        self.assertEqual(patcher.patched_source(self.deployed_source),patched)
         self.assertEqual(patcher.patched_source(patched),patched)
         self.assertEqual(patched.count(patcher.MARKER),1)
         self.assertNotEqual(patched,self.source)

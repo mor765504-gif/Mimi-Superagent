@@ -20,6 +20,14 @@ from adapters.secretary_school.notes import BOOK_NOTE_SCHEMA
 REPO = Path(__file__).resolve().parents[3]
 
 
+def bound_source(**values):
+    # Canonical identity fixture; native resolution is covered by the production-source tests.
+    from gateway.session_identity import RoutingIdentity
+    source=SimpleNamespace(**values)
+    source._identity=RoutingIdentity(source.profile,source.profile,Path('/tmp'),Path('/tmp'),multiplexed=False)
+    return source
+
+
 class RuntimeTests(unittest.TestCase):
     def setUp(self):
         self.assertTrue((REPO/'adapters/secretary_school/runtime.py').is_file(), 'runtime composition missing')
@@ -201,7 +209,7 @@ class LayoutTests(unittest.TestCase):
         plugin.register(SimpleNamespace(register_hook=lambda n,h:hooks.update({n:h})))
         self.assertEqual(set(hooks),{'pre_gateway_dispatch','pre_command','pre_llm_call','pre_tool_call'})
         binding={'SCHOOL_OWNER_ID':'owner','SCHOOL_CHAT_ID':'chat'}
-        source=SimpleNamespace(user_id='other',chat_id='chat',profile='school',platform=SimpleNamespace(value='feishu'))
+        source=bound_source(user_id='other',chat_id='chat',profile='school',platform=SimpleNamespace(value='feishu'))
         event=SimpleNamespace(source=source,message_id='m',text='hello',media_urls=[],internal=False)
         with patch.object(plugin,'binding',return_value=binding):
             self.assertEqual(hooks['pre_gateway_dispatch'](event=event)['action'],'skip')
@@ -270,7 +278,7 @@ class NativeSessionTests(unittest.TestCase):
         with patch.dict(os.environ,{'SCHOOL_OWNER_ID':'owner','SCHOOL_CHAT_ID':'chat'}):
             self.assertEqual(plugin.binding()['SCHOOL_OWNER_ID'],'owner')
         config={'SCHOOL_OWNER_ID':'owner','SCHOOL_CHAT_ID':'chat'}
-        event=SimpleNamespace(source=SimpleNamespace(user_id='owner',chat_id='chat',profile='school',platform=SimpleNamespace(value='feishu')),
+        event=SimpleNamespace(source=bound_source(user_id='owner',chat_id='chat',profile='school',platform=SimpleNamespace(value='feishu')),
             message_id='m',text='hello',media_urls=[],internal=False)
         tokens=session_context.set_session_vars(platform='feishu',chat_id='chat',user_id='owner',message_id='m',profile='school')
         try:
@@ -300,7 +308,7 @@ class AdmissionOrderingTests(unittest.TestCase):
         import importlib.util,sys
         spec=importlib.util.spec_from_file_location('school_native_admission',REPO/'deploy/hermes/plugins/school_ingress/__init__.py')
         plugin=importlib.util.module_from_spec(spec);sys.modules[spec.name]=plugin;spec.loader.exec_module(plugin)
-        event=SimpleNamespace(source=SimpleNamespace(user_id='owner',chat_id='chat',profile='school',platform=SimpleNamespace(value='feishu')),
+        event=SimpleNamespace(source=bound_source(user_id='owner',chat_id='chat',profile='school',platform=SimpleNamespace(value='feishu')),
             message_id='m',text='准备发布技能：meeting-brief 1 mimi-secretary',media_urls=[],internal=False)
         config={'SCHOOL_OWNER_ID':'owner','SCHOOL_CHAT_ID':'chat','SCHOOL_BROKER_SOCKET':'synthetic'}
         from adapters.secretary_school.turn_auth import TurnSigner
@@ -321,7 +329,7 @@ class AdmissionOrderingTests(unittest.TestCase):
         import importlib.util,sys
         spec=importlib.util.spec_from_file_location('school_admission_retry',REPO/'deploy/hermes/plugins/school_ingress/__init__.py')
         plugin=importlib.util.module_from_spec(spec);sys.modules[spec.name]=plugin;spec.loader.exec_module(plugin)
-        event=SimpleNamespace(source=SimpleNamespace(user_id='owner',chat_id='chat',profile='school',platform=SimpleNamespace(value='feishu')),
+        event=SimpleNamespace(source=bound_source(user_id='owner',chat_id='chat',profile='school',platform=SimpleNamespace(value='feishu')),
             message_id='m',text='准备发布技能：meeting-brief 1 mimi-secretary',media_urls=[],internal=False)
         config={'SCHOOL_OWNER_ID':'owner','SCHOOL_CHAT_ID':'chat','SCHOOL_BROKER_SOCKET':'synthetic'}
         identity=dict(sender='owner',chat='chat',profile='secretary-school',event_id='m')

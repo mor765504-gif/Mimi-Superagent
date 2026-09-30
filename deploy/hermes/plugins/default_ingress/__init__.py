@@ -56,9 +56,12 @@ def pre_tool_call(tool_name='',args=None,**kwargs):
 
 
 def _native_identity(event):
+    from gateway.session_identity import identity_of
     source=event.source
     if getattr(event,'internal',False):raise ValueError('internal_stop_forbidden')
-    return dict(profile=source.profile,platform=source.platform.value,sender_id=source.user_id,
+    native=identity_of(source)
+    if native is None:raise ValueError('canonical_identity_required')
+    return dict(profile=native.runtime_profile,platform=source.platform.value,sender_id=source.user_id,
                 chat_id=source.chat_id,message_id=event.message_id)
 
 
