@@ -210,24 +210,25 @@ class Service:
 
     # ---------- DCA plan (advice only) ----------
     def _qqq_position(self):
-        """QQQ shares from the Stocks trade history (Binance has no Stocks holdings endpoint):
-        filled buys minus filled sells. Returns (quantity, error or None)."""
-        try:
-            data = self.reader.signed('GET', '/sapi/v1/equity/order/trades', {'symbol': 'QQQ', 'limit': 1000})
-        except (BinanceError, Unknown) as exc:
-            return Decimal(0), str(exc)
-        rows = data
-        if isinstance(data, dict):
-            rows = next((v for k, v in data.items() if isinstance(v, list)), [])
-        qty = Decimal(0)
-        for t in rows or []:
-            if str(t.get('symbol', 'QQQ')).upper() != 'QQQ':
-                continue
-            q = next((risk.to_decimal(t[k]) for k in ('qty', 'quantity', 'executedQty', 'filledQty') if k in t), None)
-            side = str(t.get('side') or ('BUY' if t.get('isBuyer') else 'SELL')).upper()
-            if q is not None:
-                qty += q if side == 'BUY' else -q
-        return qty, None
+        """QQQ shares from Stocks trade history (Binance has no Stocks holdings endpoint): filled buys minus
+        filled sells since 30 days before Day 0, paged 100 at a time. Returns (quantity, error or None)."""
+        start = int(datetime(dca.DAY0.year, dca.DAY0.month, dca.DAY0.day, tzinfo=TZ).timestamp() * 1000) - 30 * 86400000
+        end, qty, page = int(self._clock() * 1000), Decimal(0), 1
+        while True:
+            try:
+                data = self.reader.signed('GET', '/sapi/v1/equity/trade/history',
+                                          {'symbol': 'QQQ', 'startTime': start, 'endTime': end,
+                                           'current': page, 'size': 100})
+            except (BinanceError, Unknown) as exc:
+                return Decimal(0), str(exc)
+            rows = (data or {}).get('rows') or []
+            for t in rows:
+                q = risk.to_decimal(t.get('qty'))
+                if str(t.get('symbol', 'QQQ')).upper() == 'QQQ' and q is not None:
+                    qty += q if str(t.get('side')).upper() == 'BUY' else -q
+            if len(rows) < 100 or page * 100 >= int((data or {}).get('total') or 0) or page >= 50:
+                return qty, None
+            page += 1
 
     def _qqq_price(self):
         try:
@@ -261,7 +262,7 @@ class Service:
         qqq_qty, qqq_err = self._qqq_position()
         if qqq_err:
             warnings.append('QQQ holdings unreadable (%s); counted as 0' % qqq_err)
-        qqq_price, price_err = self._qqq_price() if (qqq_qty or not qqq_err) else (None, None)
+        qqq_price, price_err = self._qqq_price()
         if qqq_qty and qqq_price is None:
             warnings.append('QQQ price unavailable (%s); holding counted as 0' % price_err)
         usd = {'BTC': btc_qty * btc_price, 'QQQ': qqq_qty * qqq_price if qqq_price else Decimal(0)}

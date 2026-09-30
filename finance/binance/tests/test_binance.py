@@ -76,10 +76,14 @@ class FakeBinance:
             return 200, json.dumps({'symbol': q['symbol'], 'price': '100000.00'})
         if path == '/sapi/v1/equity/market/exchangeInfo':
             return 200, json.dumps(self.equity)
-        if path == '/sapi/v1/equity/order/trades':
-            return 200, json.dumps(self.equity_trades)
+        if path == '/sapi/v1/equity/trade/history':
+            assert 'startTime' in q and 'endTime' in q
+            rows = self.equity_trades or []
+            page, size = int(q['current']), int(q['size'])
+            return 200, json.dumps({'total': len(rows), 'page': page, 'size': size,
+                                    'rows': rows[(page - 1) * size: page * size]})
         if path == '/sapi/v1/equity/market/quote':
-            return 200, json.dumps({'symbol': 'QQQ', 'price': '500.00'})
+            return 200, json.dumps({'symbol': 'QQQ', 'bidPrice': '499.90', 'askPrice': '500.10'})
         if path == '/api/v3/order/test':
             return 200, json.dumps({'standardCommissionForOrder': {'maker': '0.001', 'taker': '0.001'}})
         if path == '/api/v3/order' and method == 'POST':
@@ -510,7 +514,9 @@ class DcaPlanTest(unittest.TestCase):
         clock.t = 1790700000.0  # 2026-09-30 +08
         svc.fx = FakeFx(7.0)
         svc.refresh()
-        fake.equity_trades = [{'symbol': 'QQQ', 'side': 'BUY', 'qty': '1'}]  # 500 USD = 3500 RMB
+        # 150 buys of 0.01 and 50 sells of 0.01 across two pages -> 1 share = 500 USD = 3500 RMB
+        fake.equity_trades = [{'symbol': 'QQQ', 'side': 'BUY', 'qty': '0.01'}] * 150 + \
+            [{'symbol': 'QQQ', 'side': 'SELL', 'qty': '0.01'}] * 50
         plan = svc.dca_plan()
         self.assertEqual(plan['mode'], 'DRY RUN')
         self.assertEqual(plan['invest_rmb'], '3500')
@@ -519,7 +525,8 @@ class DcaPlanTest(unittest.TestCase):
         self.assertEqual(plan['suggestion']['QQQ']['rmb'], '3045')
         self.assertEqual(plan['suggestion']['BTC']['rmb'], '455')
         self.assertEqual(plan['holdings']['QQQ']['qty'], '1')
-        self.assertIn('/sapi/v1/equity/order/trades', fake.paths('GET'))
+        self.assertEqual(fake.paths('GET').count('/sapi/v1/equity/trade/history'), 2)
+        self.assertEqual(plan['holdings']['QQQ']['price_usd'], '500')
         self.assertNotIn('/api/v3/order', fake.paths('POST'))
         self.assertNotIn('/api/v3/order/test', fake.paths('POST'))
 
@@ -537,7 +544,7 @@ class DcaPlanTest(unittest.TestCase):
         fake.equity_trades = None
 
         def broken(method, url, headers, timeout, _orig=fake):
-            if 'order/trades' in url:
+            if 'trade/history' in url:
                 return 400, '{"code": -1002, "msg": "not authorized"}'
             return _orig(method, url, headers, timeout)
         svc.reader._transport = broken
