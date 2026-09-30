@@ -24,7 +24,7 @@ class CleanupTests(unittest.TestCase):
         store.conn.execute.return_value.fetchall.return_value=[]
         core=SimpleNamespace(_sock_server=worker,_host_sock_server=host,store=store,
           services=SimpleNamespace(release=Mock(),clock=Mock()),start=Mock(),stop=Mock())
-        config={'school_user':'school','core_turn_key_file':'synthetic','owner':'owner','chat':'chat',
+        config={'source_root':str(__import__('pathlib').Path(core_runtime.__file__).resolve().parents[2]),'school_user':'school','core_turn_key_file':'synthetic','owner':'owner','chat':'chat',
           'release':{'root':'/tmp/release','targets':{'mimi-secretary':'/tmp/target'},'hermes_python':'/tmp/python',
                      'hermes_source':'/tmp/source','tools':[],'scenario_command':['/tmp/probe']},
           'core':{'db':'db','blobs':'blobs','socket':'worker','host_socket':'host'},'broker_socket':'broker','usage_spool':'usage'}

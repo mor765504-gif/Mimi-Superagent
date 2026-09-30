@@ -4,6 +4,9 @@ from pathlib import Path
 import tempfile
 import unittest
 import sys
+import os
+from unittest.mock import patch
+from types import SimpleNamespace
 from adapters.secretary_school import preflight
 
 REPO=Path(__file__).resolve().parents[3]
@@ -37,7 +40,7 @@ class RuntimePreflightTests(unittest.TestCase):
         self.path=self.root/'runtime.json'
         for field in ('school_unit','core_unit'):
             source=Path(self.runtime[field]);dest=self.root/source.name
-            text=source.read_text().replace('/etc/assisthub-school/runtime.json',str(self.path)).replace('/var/lib/assisthub-school/.hermes/profiles/school',str(self.home))
+            text=source.read_text().replace('/opt/assisthub-lean/current',str(REPO)).replace('/etc/assisthub-school/runtime.json',str(self.path)).replace('/var/lib/assisthub-school/.hermes/profiles/school',str(self.home))
             dest.write_text(text);self.runtime[field]=str(dest)
         mount=self.home/'plugins/school_ingress';mount.parent.mkdir();mount.symlink_to(REPO/'deploy/hermes/plugins/school_ingress',target_is_directory=True)
         self.env={'SCHOOL_RUNTIME_CONFIG':str(self.path),'SCHOOL_OWNER_ID':'owner','SCHOOL_CHAT_ID':'chat',
@@ -45,7 +48,17 @@ class RuntimePreflightTests(unittest.TestCase):
         self.config={'plugins':{'enabled':['school_ingress']},'mcp_servers':{'secretary-school':{'args':['-m','adapters.secretary_school.mcp_runtime'],
           'env':{'PYTHONPATH':str(REPO)+':'+str(REPO/'core'),'SCHOOL_OWNER_ID':'owner','SCHOOL_CHAT_ID':'chat',
             'SCHOOL_BROKER_SOCKET':self.runtime['broker_socket'],'SCHOOL_TURN_KEY_FILE':str(self.key),'PYTHONDONTWRITEBYTECODE':'1'}}}}
+        self.env['SCHOOL_PUBLISHER_USER']='assisthub-core'
         self.save()
+        self.assertTrue(hasattr(preflight,'_owned_by'),'runtime actor ownership checks missing')
+        def account(name):
+            return SimpleNamespace(pw_uid=os.geteuid()+(10000 if name=='assisthub-school' else 0),pw_name=name)
+        accounts=patch.object(preflight.pwd,'getpwnam',side_effect=account);accounts.start();self.addCleanup(accounts.stop)
+        # Synthetic two-account metadata: sandbox cannot create/chown OS identities.
+        def owns(path,uid):
+            is_school=Path(path) in (self.home,self.key)
+            return uid==os.geteuid()+(10000 if is_school else 0)
+        owners=patch.object(preflight,'_owned_by',side_effect=owns);owners.start();self.addCleanup(owners.stop)
 
     def save(self):self.path.write_text(json.dumps(self.runtime));self.path.chmod(0o600)
     def checks(self):return preflight.runtime_checks(self.home,self.env,self.config)
@@ -84,3 +97,11 @@ class RuntimePreflightTests(unittest.TestCase):
         self.env['HERMES_HOME']=original
         target=self.target/'config.yaml';target.write_text('{}')
         self.assertFalse(self.checks()['runtime.p6_publisher_discovery'])
+
+    def test_wrong_actor_ownership_and_key_mode_are_missing(self):
+        with patch.object(preflight,'_owned_by',return_value=False):
+            self.assertFalse(self.checks()['runtime.p2_runner'])
+            self.assertFalse(self.checks()['runtime.authenticated_turn_bridge'])
+            self.assertFalse(self.checks()['runtime.service_identity_and_socket_acl'])
+        self.key.chmod(0o400)
+        self.assertFalse(self.checks()['runtime.authenticated_turn_bridge'])

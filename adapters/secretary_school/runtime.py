@@ -68,7 +68,7 @@ class SchoolBroker:
         from assisthub_core.skills_release.runtime import LearningRecords
         from .skills import ExecutionRequest, candidate
         from uuid import uuid4
-        records=LearningRecords(self.store,self.verifier.owner).for_enrollment(enrollment_id)
+        records=LearningRecords(self.store,self.verifier.owner).for_enrollment(enrollment_id,limit=3)
         active={ref:value for ref,value in records.items() if value['active'] and value['verified']}
         if not active or not isinstance(instruction,str) or not 0<len(instruction)<=2000:
             return refused()
@@ -77,8 +77,11 @@ class SchoolBroker:
         schema={'type':'object','properties':{name:string for name in fields},'required':list(fields)+['required_tools','provenance'],'additionalProperties':False}
         for name in ('required_tools','provenance'):
             schema['properties'][name]={'type':'array','items':string}
+        payload={'instruction':instruction,'reading_records':active,'allowed_provenance':list(active)}
+        from .turn_auth import canonical
+        if len(canonical(payload))>64*1024:return refused()
         request=ExecutionRequest(uuid4().hex,enrollment_id,'skill_draft','cheap_semantic',
-            {'instruction':instruction,'reading_records':active,'allowed_provenance':list(active)},tuple(active),schema,
+            payload,tuple(active),schema,
             {'max_model_calls':2,'max_web_calls':0,'max_local_calls':0,'max_output_tokens':4096})
         token=threading.Event()
         if not self._slots.acquire(blocking=False):
@@ -123,12 +126,16 @@ class SchoolBroker:
 
 
     async def call(self, name, args, credential):
+        executing_host=False
         try:
             event=self.verifier.verify(credential,name,args)
             if name in ('draft_school_skill','stage_school_skill','confirm_school_release'):
+                from .school_commands import parse_command
+                if parse_command(event['text'])!=(name,args):return refused()
+                executing_host=True
                 return await self.host_command(name,args,credential,event)
             if name=='cancel_school_turn':
-                if args: raise ValueError('invalid_cancel_arguments')
+                if args or event['text'].strip()!='/stop': raise ValueError('invalid_cancel_arguments')
                 self.cancel(); return {'status':'ok','data':{'cancel_requested':True}}
             if name not in TOOLS: raise ValueError('unknown_tool')
             _validate(TOOLS[name],args)
@@ -151,6 +158,8 @@ class SchoolBroker:
                 with self._lock: self._tokens.pop(token,None)
                 if acquired: self._slots.release()
         except Exception:
+            if executing_host:
+                return {'status':'unknown','data':None,'error':'skill_release_outcome_unconfirmed'}
             return refused()
 
 
@@ -160,6 +169,7 @@ class AuthenticatedBridge(Bridge):
         self.verifier, self.broker = verifier, broker
 
     async def call_tool(self, name, args):
+        verified=False
         try:
             if not isinstance(args,dict) or name not in TOOLS:
                 raise ValueError('invalid_school_tool')
@@ -167,6 +177,8 @@ class AuthenticatedBridge(Bridge):
             _validate(TOOLS[name],clean)
             # Broker consumes nonce; local MCP verification never burns it first.
             self.verifier.verify(credential,name,clean,consume=False)
+            verified=True
             return await self.broker.call(name,clean,credential)
         except Exception:
+            if verified:return {'status':'unknown','data':None,'error':'school_call_outcome_unconfirmed'}
             return refused()

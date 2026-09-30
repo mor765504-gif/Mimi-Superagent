@@ -13,13 +13,16 @@ class LearningRecords:
     def __init__(self, store, owner):
         self.store,self.owner=store,owner
 
-    def for_enrollment(self, enrollment_id):
+    def for_enrollment(self, enrollment_id, limit=None):
+        if limit is not None and (type(limit) is not int or not 1<=limit<=3):
+            raise ValueError('invalid_host_record_limit')
+        sql=("SELECT r.*,e.revision,e.state,e.id,s.revision AS current_revision FROM school_records r "
+             "JOIN school_enrollments e ON e.id=r.enrollment_id JOIN school_artifacts s "
+             "ON s.owner=e.owner AND s.artifact_ref=e.artifact_ref WHERE e.owner=? AND e.profile='secretary-school' AND e.id=? ORDER BY r.unit_ref")
+        params=(self.owner,enrollment_id)
+        if limit is not None:sql+=' LIMIT ?';params+=(limit,)
         with self.store._lock:
-            rows=self.store.conn.execute(
-                "SELECT r.*,e.revision,e.state,e.id,s.revision AS current_revision FROM school_records r "
-                "JOIN school_enrollments e ON e.id=r.enrollment_id JOIN school_artifacts s "
-                "ON s.owner=e.owner AND s.artifact_ref=e.artifact_ref WHERE e.owner=? AND e.profile='secretary-school' AND e.id=?",
-                (self.owner,enrollment_id)).fetchall()
+            rows=self.store.conn.execute(sql,params).fetchall()
         return {row['enrollment_id']+':'+row['unit_ref']:dict(source_id=row['enrollment_id'],revision=row['revision'],
                     active=row['state']=='active' and row['revision']==row['current_revision'],verified=True,
                     note=json.loads(row['note_json'])) for row in rows}

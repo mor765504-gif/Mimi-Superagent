@@ -84,6 +84,7 @@ class PreflightTests(unittest.TestCase):
         self.config['platforms']['feishu']['extra']['default_group_policy'] = 'disabled'
         self.config['mcp_servers']['secretary-school'].update({
             'command': str(self.interpreter),
+            'args': ['-m','adapters.secretary_school.mcp_server'],
             'env': {'PYTHONPATH': str(self.release) + ':' + str(self.release / 'core'),
                     'ASSISTHUB_CORE_SOCKET': self.env['ASSISTHUB_CORE_SOCKET'],
                     'PYTHONDONTWRITEBYTECODE': '1'},

@@ -140,3 +140,40 @@ class ReleaseRuntimeTests(unittest.TestCase):
         result=asyncio.run(self.broker.draft_candidate(eid,'draft bounded input'))
         self.assertEqual(result['status'],'failed')
         self.assertEqual(len(self.calls),before)
+
+    def test_large_record_collection_sends_only_three_host_selected_records(self):
+        eid=self.call('enroll_learning_book',{})['data']['enrollment_id'];self.call('study_book',{'enrollment_id':eid,'batch_limit':1})
+        row=self.store.conn.execute('SELECT * FROM school_records WHERE enrollment_id=?',(eid,)).fetchone()
+        for number in range(20):
+            values=list(row);values[1]='extra%03d'%number;values[2]='operation%03d'%number
+            self.store.conn.execute('INSERT INTO school_records VALUES (?,?,?,?,?,?,?)',values)
+        from adapters.intelligence.openrouter_client import HTTPResponse
+        async def transport(url, headers, body, timeout):
+            payload=json.loads(body['messages'][1]['content'])['input']
+            self.assertEqual(len(payload['reading_records']),3)
+            self.assertLessEqual(len(json.dumps(payload).encode()),64*1024)
+            doc=document();doc['provenance']=list(payload['reading_records'])
+            return HTTPResponse(200,{'choices':[{'finish_reason':'stop','message':{'content':json.dumps(doc)}}]})
+        self.broker.transport=transport
+        result=asyncio.run(self.broker.draft_candidate(eid,'only bounded records'))
+        self.assertEqual(result['status'],'ok',result)
+        self.assertEqual(len(result['data']['document']['provenance']),3)
+
+    def test_publish_apply_then_finish_error_is_unknown_and_redacted(self):
+        from unittest.mock import Mock
+        release=Mock()
+        applied=[]
+        def execute(action_id, now):
+            applied.append(action_id)
+            raise OSError('private-path-and-secret-diagnostic')
+        release.execute.side_effect=execute
+        self.broker.release=release
+        action={'id':'abc','body_hash':'sha256:'+'f'*64}
+        from unittest.mock import patch
+        args={'action_id':'abc','binding_hash':action['body_hash']}
+        event=dict(self.event,text='确认发布：abc '+action['body_hash']);event.pop('upload')
+        with patch('assisthub_core.actions._row',return_value=action):
+            result=self.call('confirm_school_release',args,event)
+        self.assertEqual(applied,['abc'])
+        self.assertEqual(result['status'],'unknown')
+        self.assertNotIn('private-path',str(result));self.assertNotIn('secret-diagnostic',str(result))

@@ -179,3 +179,61 @@ class NativeSessionTests(unittest.TestCase):
         session_context.reset_session_vars()
         with patch.dict(os.environ,HERMES_SESSION_PROFILE='school',HERMES_SESSION_PLATFORM='feishu',HERMES_SESSION_USER_ID='owner'):
             with self.assertRaises(ValueError): plugin.session_identity()
+
+    def test_actual_secret_scope_and_mcp_helper_prefix(self):
+        import importlib.util, sys
+        source=Path(os.environ['HERMES_SOURCE_ROOT']);sys.path.insert(0,str(source));self.addCleanup(lambda:sys.path.remove(str(source)))
+        from gateway import session_context
+        from agent import secret_scope
+        from tools.mcp_tool_schema import mcp_prefixed_tool_name
+        spec=importlib.util.spec_from_file_location('school_native_prefix',REPO/'deploy/hermes/plugins/school_ingress/__init__.py')
+        plugin=importlib.util.module_from_spec(spec);sys.modules[spec.name]=plugin;spec.loader.exec_module(plugin)
+        with patch.dict(os.environ,{'SCHOOL_OWNER_ID':'owner','SCHOOL_CHAT_ID':'chat'}):
+            self.assertEqual(plugin.binding()['SCHOOL_OWNER_ID'],'owner')
+        config={'SCHOOL_OWNER_ID':'owner','SCHOOL_CHAT_ID':'chat'}
+        event=SimpleNamespace(source=SimpleNamespace(user_id='owner',chat_id='chat',profile='school',platform=SimpleNamespace(value='feishu')),
+            message_id='m',text='hello',media_urls=[],internal=False)
+        tokens=session_context.set_session_vars(platform='feishu',chat_id='chat',user_id='owner',message_id='m',profile='school')
+        try:
+            from adapters.secretary_school.turn_auth import TurnSigner
+            with patch.object(plugin,'binding',return_value=config),patch.object(plugin,'signer',return_value=TurnSigner(b'a'*32,owner='owner',chat='chat')):
+                self.assertIsNone(plugin.pre_gateway_dispatch(event=event))
+                name=mcp_prefixed_tool_name('secretary-school','query_learned_material')
+                self.assertEqual(plugin.pre_tool_call(tool_name=name,args={'query':'x'})['action'],'modify')
+                wrong=mcp_prefixed_tool_name('other-server','query_learned_material')
+                self.assertEqual(plugin.pre_tool_call(tool_name=wrong,args={'query':'x'})['action'],'block')
+        finally:session_context.clear_session_vars(tokens)
+
+class AuthenticatedTransportTests(unittest.TestCase):
+    setUp=RuntimeTests.setUp
+    def test_transport_failure_after_authentication_is_unknown(self):
+        class Unavailable:
+            async def call(self, *args):raise OSError('private-socket-location')
+        bridge=self.runtime.AuthenticatedBridge(self.verifier,Unavailable())
+        args={'query':'meeting'}
+        result=asyncio.run(bridge.call_tool('query_learned_material',dict(args,
+            _school_turn=self.signer.issue(self.event,'query_learned_material',args))))
+        self.assertEqual(result['status'],'unknown')
+        self.assertNotIn('private-socket',str(result))
+
+class AdmissionOrderingTests(unittest.TestCase):
+    def test_release_command_is_deferred_until_authenticated_llm_hook(self):
+        import importlib.util,sys
+        spec=importlib.util.spec_from_file_location('school_native_admission',REPO/'deploy/hermes/plugins/school_ingress/__init__.py')
+        plugin=importlib.util.module_from_spec(spec);sys.modules[spec.name]=plugin;spec.loader.exec_module(plugin)
+        event=SimpleNamespace(source=SimpleNamespace(user_id='owner',chat_id='chat',profile='school',platform=SimpleNamespace(value='feishu')),
+            message_id='m',text='准备发布技能：meeting-brief 1 mimi-secretary',media_urls=[],internal=False)
+        config={'SCHOOL_OWNER_ID':'owner','SCHOOL_CHAT_ID':'chat','SCHOOL_BROKER_SOCKET':'synthetic'}
+        from adapters.secretary_school.turn_auth import TurnSigner
+        with patch.object(plugin,'binding',return_value=config),patch.object(plugin,'signer',return_value=TurnSigner(b'a'*32,owner='owner',chat='chat')), \
+             patch('adapters.secretary_school.broker.BrokerClient') as client:
+            client.return_value.call_sync.return_value={'status':'ok','data':{'body_hash':'fixture'}}
+            self.assertIsNone(plugin.pre_gateway_dispatch(event=event))
+            client.return_value.call_sync.assert_not_called()
+            identity=dict(sender='owner',chat='chat',profile='secretary-school',event_id='m')
+            with patch.object(plugin,'session_identity',return_value=identity):
+                result=plugin.pre_llm_call()
+                self.assertIn('fixture',result['context'])
+                self.assertEqual(client.return_value.call_sync.call_count,1)
+                plugin.pre_llm_call()
+                self.assertEqual(client.return_value.call_sync.call_count,1)

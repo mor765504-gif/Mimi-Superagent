@@ -35,6 +35,8 @@ def close_unstarted_core(core):
 
 def build_runtime(config, *, provider_env):
     from assisthub_core.server import CoreServer
+    if Path(config['source_root']).resolve()!=Path(__file__).resolve().parents[2]:
+        raise ValueError('selected_release_source_mismatch')
     school=pwd.getpwnam(config['school_user'])
     if school.pw_uid in (0,os.geteuid()):raise ValueError('distinct_school_user_required')
     auth=TurnVerifier(load_key(config['core_turn_key_file']),owner=config['owner'],chat=config['chat'])

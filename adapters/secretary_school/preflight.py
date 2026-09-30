@@ -341,6 +341,10 @@ def inspect_profile(profile, *, env_file=None, protected_roots=()):
     return result
 
 
+def _owned_by(path, uid):
+    return Path(path).stat().st_uid == uid
+
+
 def runtime_checks(profile, env, config):
     """Pure static, per-dependency fail-closed checks. No imports/execution/network.
 
@@ -354,15 +358,20 @@ def runtime_checks(profile, env, config):
         if not _absolute(raw) or runtime_path.is_symlink() or runtime_path.stat().st_mode & 0o077:
             return result
         runtime=json.loads(_read_file(runtime_path))
+        publisher=pwd.getpwnam(env['SCHOOL_PUBLISHER_USER'])
+        school_account=pwd.getpwnam(runtime['school_user'])
+        core_owned=_owned_by(runtime_path,publisher.pw_uid)
         root=Path(runtime['source_root'])
-        if not _absolute(str(root)) or not _chain(root):return result
+        if not _absolute(str(root)):return result
+        root=root.resolve()
+        if not _chain(root):return result
         mcp=_get(config,'mcp_servers','secretary-school',default={})
         mcp_env=mcp.get('env',{})
-        common=(runtime['owner']==env.get('SCHOOL_OWNER_ID') and runtime['chat']==env.get('SCHOOL_CHAT_ID') and
+        common=(core_owned and runtime['owner']==env.get('SCHOOL_OWNER_ID') and runtime['chat']==env.get('SCHOOL_CHAT_ID') and
                 mcp_env.get('SCHOOL_OWNER_ID')==runtime['owner'] and mcp_env.get('SCHOOL_CHAT_ID')==runtime['chat'] and
                 mcp.get('args')==['-m','adapters.secretary_school.mcp_runtime'] and
-                root in [Path(p) for p in mcp_env.get('PYTHONPATH','').split(os.pathsep)] and
-                (root/'core') in [Path(p) for p in mcp_env.get('PYTHONPATH','').split(os.pathsep)] and
+                root in [Path(p).resolve() for p in mcp_env.get('PYTHONPATH','').split(os.pathsep)] and
+                (root/'core') in [Path(p).resolve() for p in mcp_env.get('PYTHONPATH','').split(os.pathsep)] and
                 mcp_env.get('PYTHONDONTWRITEBYTECODE')=='1' and
                 'ASSISTHUB_CORE_SOCKET' not in mcp_env and 'ASSISTHUB_CORE_HOST_SOCKET' not in mcp_env)
         def source(relative, names):
@@ -382,6 +391,10 @@ def runtime_checks(profile, env, config):
                runtime['broker_socket']==env.get('SCHOOL_BROKER_SOCKET')==mcp_env.get('SCHOOL_BROKER_SOCKET') and
                _absolute(runtime['broker_socket']) and runtime['broker_socket'] not in (runtime['core']['socket'],runtime['core']['host_socket']) and
                private(env['SCHOOL_TURN_KEY_FILE']) and private(runtime['core_turn_key_file']) and
+               _owned_by(env['SCHOOL_TURN_KEY_FILE'],school_account.pw_uid) and
+               _owned_by(runtime['core_turn_key_file'],publisher.pw_uid) and
+               stat.S_IMODE(Path(env['SCHOOL_TURN_KEY_FILE']).stat().st_mode)==0o600 and
+               stat.S_IMODE(Path(runtime['core_turn_key_file']).stat().st_mode)==0o600 and
                env['SCHOOL_TURN_KEY_FILE']==mcp_env.get('SCHOOL_TURN_KEY_FILE') and
                len(Path(env['SCHOOL_TURN_KEY_FILE']).read_bytes())==32 and
                Path(env['SCHOOL_TURN_KEY_FILE']).read_bytes()==Path(runtime['core_turn_key_file']).read_bytes() and
@@ -390,11 +403,11 @@ def runtime_checks(profile, env, config):
                source('adapters/secretary_school/broker.py',('BrokerServer','BrokerClient')) and
                source('adapters/secretary_school/mcp_runtime.py',('main',)))
         def p2():
-            if not common or not private(runtime['provider_env_file']):return False
+            if not common or not private(runtime['provider_env_file']) or not _owned_by(runtime['provider_env_file'],publisher.pw_uid):return False
             provider,valid=_env(_read_file(Path(runtime['provider_env_file'])))
             spool=Path(runtime['usage_spool'])
             return (valid and _present(provider.get('LUNA_MODEL')) and _present(provider.get('OPENROUTER_API_KEY')) and
-                    provider.get('LUNA_PROVIDER','openrouter')=='openrouter' and _chain(spool) and not spool.stat().st_mode & 0o077 and
+                    provider.get('LUNA_PROVIDER','openrouter')=='openrouter' and _owned_by(spool,publisher.pw_uid) and _chain(spool) and not spool.stat().st_mode & 0o077 and
                     source('adapters/intelligence/ports.py',('make_port',)) and
                     source('adapters/secretary_school/core_runtime.py',('build_runtime','main')))
         assign('runtime.p2_runner',p2)
@@ -424,7 +437,11 @@ def runtime_checks(profile, env, config):
         def units():
             gateway=_read_file(Path(runtime['school_unit']));core=_read_file(Path(runtime['core_unit']))
             acl=_read_file(root/'deploy/systemd/assisthub-school-acl.sh')
-            return (common and runtime['school_user']=='assisthub-school' and
+            def same_source(text):
+                values=re.findall(r'^Environment=PYTHONPATH=(.*)$',text,re.M)
+                return len(values)==1 and set(Path(p).resolve() for p in values[0].split(os.pathsep))=={root,root/'core'}
+            return (same_source(gateway) and same_source(core) and common and publisher.pw_name=='assisthub-core' and
+                    school_account.pw_uid not in (0,publisher.pw_uid) and _owned_by(profile,school_account.pw_uid) and runtime['school_user']=='assisthub-school' and
                     'User=assisthub-school' in gateway and 'NoNewPrivileges=true' in gateway and 'UMask=0077' in gateway and
                     'HERMES_HOME='+str(profile) in gateway and '--profile school gateway run' in gateway and
                     'SCHOOL_BROKER_SOCKET='+runtime['broker_socket'] in gateway and
