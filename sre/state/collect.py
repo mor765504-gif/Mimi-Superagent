@@ -25,6 +25,10 @@ SECRET_FILES = ['/root/.runcaihub-cred.json', '/home/hermes/.hermes/.env', '/hom
                 '/home/hermes/.hermes/google_token.json', '/home/hermes/.hermes/google_client_secret.json']
 SUBS_DIR = '/srv/runcaihub-subscriptions'
 CRED = '/root/.runcaihub-cred.json'
+CORE_DB_PATH = '/var/lib/assisthub-core/core.db'
+CORE_CONTRACTS_PATH = '/opt/assisthub-lean/current/core/assisthub_core/contracts.py'
+QUICK_CHECK_STATE_PATH = Path(os.environ.get('SRE_STATE_HOME', '/var/lib/sre-state')) / 'quick_check.json'
+QUICK_CHECK_INTERVAL = 60 * 60
 
 
 def run(cmd, timeout=20):
@@ -270,6 +274,142 @@ def unit_states():
     return rows
 
 
+def unit_problems(states):
+    """Report failed units and required units whose active state is not active."""
+    failed = sorted(unit for unit, (active, _) in states.items() if active == 'failed')
+    problems = ['unit failed: ' + unit for unit in failed]
+
+    required = {'assisthub-core.service', 'assisthub-drain.service'}
+    gateways = {unit for unit in states
+                if unit.startswith('hermes-gateway-') and unit.endswith('.service')}
+    required.update(gateways or {'hermes-gateway-*.service'})
+    for unit in sorted(required):
+        state = states.get(unit, ('not found', ''))[0]
+        if state != 'active' and state != 'failed':
+            problems.append('unit not active: %s (%s)' % (unit, state))
+    return problems
+
+
+def _error_reason(exc):
+    return (str(exc).strip().splitlines() or [type(exc).__name__])[0][:200]
+
+
+def schema_problem(db_version, version_text, db_error=None):
+    """Compare a stored Core version with SCHEMA_VERSION parsed from source text."""
+    if db_error is not None:
+        return 'core schema unknown (%s)' % _error_reason(db_error)
+    if db_version is None:
+        return 'core schema unknown (database schema unreadable)'
+    if version_text is None:
+        return 'core schema unknown (code version unreadable)'
+    match = re.search(r'^[ \t]*SCHEMA_VERSION[ \t]*=[ \t]*(\d+)[ \t]*(?:#.*)?$',
+                      version_text, re.MULTILINE)
+    if match is None:
+        return 'core schema unknown (SCHEMA_VERSION not found)'
+    try:
+        database_version = int(db_version)
+    except (TypeError, ValueError):
+        return 'core schema unknown (database schema version invalid)'
+    declared_version = int(match.group(1))
+    if database_version != declared_version:
+        return 'core schema %s != code %s' % (database_version, declared_version)
+    return None
+
+
+def core_schema_problem(db_path=CORE_DB_PATH, contracts_path=CORE_CONTRACTS_PATH):
+    """Read the database version and deployed declaration without importing Core."""
+    version_text = read(contracts_path)
+    con = None
+    try:
+        uri = Path(db_path).resolve().as_uri() + '?mode=ro'
+        con = sqlite3.connect(uri, uri=True, timeout=5)
+        row = con.execute("select value from schema_meta where key='schema_version'").fetchone()
+        return schema_problem(row[0] if row else None, version_text)
+    except (OSError, sqlite3.Error) as exc:
+        return schema_problem(None, version_text, db_error=exc)
+    finally:
+        if con is not None:
+            con.close()
+
+
+def run_quick_check(db_path=CORE_DB_PATH):
+    """Return PRAGMA quick_check output using a read-only database connection."""
+    uri = Path(db_path).resolve().as_uri() + '?mode=ro'
+    con = sqlite3.connect(uri, uri=True, timeout=5)
+    try:
+        rows = con.execute('PRAGMA quick_check').fetchall()
+        if not rows:
+            raise RuntimeError('PRAGMA quick_check returned no rows')
+        return '\n'.join(str(row[0]) for row in rows)
+    finally:
+        con.close()
+
+
+def _save_quick_check_state(path, state):
+    path = Path(path)
+    temporary = path.with_name(path.name + '.tmp')
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        temporary.write_text(json.dumps(state, sort_keys=True) + '\n')
+        os.replace(str(temporary), str(path))
+    except OSError:
+        # A state-write failure must not prevent the rest of the health snapshot.
+        try:
+            temporary.unlink()
+        except OSError:
+            pass
+
+
+def quick_check_problems(db_path=CORE_DB_PATH, state_path=QUICK_CHECK_STATE_PATH,
+                         now=None, check_fn=None):
+    """Cache quick_check results hourly; retry errors each minute and alert on the third."""
+    if now is None:
+        now = time.time()
+    now = float(now)
+    if check_fn is None:
+        check_fn = run_quick_check
+    try:
+        state = json.loads(Path(state_path).read_text())
+        if not isinstance(state, dict):
+            state = {}
+    except (OSError, ValueError):
+        state = {}
+
+    try:
+        last_run = float(state['last_run'])
+    except (KeyError, TypeError, ValueError):
+        last_run = None
+    try:
+        consecutive_errors = max(0, int(state.get('consecutive_errors', 0)))
+    except (TypeError, ValueError):
+        consecutive_errors = 0
+
+    due = (last_run is None or now - last_run >= QUICK_CHECK_INTERVAL
+           or consecutive_errors > 0)
+    if due:
+        try:
+            result = str(check_fn(db_path)).strip()
+            if not result:
+                raise RuntimeError('PRAGMA quick_check returned no rows')
+            state = {'last_run': now, 'result': result, 'consecutive_errors': 0}
+            consecutive_errors = 0
+        except Exception as exc:
+            reason = _error_reason(exc)
+            consecutive_errors += 1
+            state.update({'last_run': now, 'consecutive_errors': consecutive_errors,
+                          'last_error': reason})
+        _save_quick_check_state(state_path, state)
+
+    problems = []
+    result = state.get('result')
+    if isinstance(result, str) and result.strip() != 'ok':
+        problems.append('core quick_check: ' + (result.strip().splitlines() or [''])[0])
+    if consecutive_errors >= 3:
+        reason = str(state.get('last_error') or 'unknown error').splitlines()[0]
+        problems.append('core quick_check failed: ' + reason[:200])
+    return problems
+
+
 def core_health():
     try:
         con = sqlite3.connect('file:/var/lib/assisthub-core/core.db?mode=ro', uri=True, timeout=5)
@@ -310,10 +450,9 @@ def collect_live(probe_results=None):
     if pct and int(pct.group(1)) >= 90:
         problems.append('disk %s%%' % pct.group(1))
     states = unit_states()
-    failed = sorted(u for u, (active, sub) in states.items() if active == 'failed')
     live['live/units.txt'] = ''.join('%-55s %s/%s\n' % (u, a, s) for u, (a, s) in sorted(states.items())
                                      if u.startswith(('assisthub', 'hermes', 'runcaihub', 'sing-box', 'caddy', 'sre-', 'docker', 'ssh', 'tg-')))
-    problems += ['unit failed: ' + u for u in failed]
+    problems += unit_problems(states)
     live['live/docker.txt'] = run("docker ps -a --format '{{.Names}} {{.Image}} {{.Status}}'")
     rows = core_health()
     if rows is None:
@@ -322,6 +461,10 @@ def collect_live(probe_results=None):
     else:
         live['live/core-health.txt'] = ''.join('%-24s %-14s %-16s %s\n' % (c, h, r or '', (s or '')[:80]) for c, h, r, s, _ in rows)
         problems += ['core %s %s' % (c, h) for c, h, *_ in rows if h in ('degraded', 'failed')]
+    schema_issue = core_schema_problem()
+    if schema_issue:
+        problems.append(schema_issue)
+    problems += quick_check_problems()
     hc = run(['systemctl', 'show', 'runcaihub-healthcheck.service', '-p', 'Result', '-p', 'ExecMainExitTimestamp'])
     live['live/vpn-healthcheck.txt'] = hc
     if 'Result=success' not in hc:
