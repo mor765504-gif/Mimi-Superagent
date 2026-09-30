@@ -2,6 +2,7 @@
 from pathlib import Path
 import hashlib
 import os
+import re
 import stat
 from .sources.base import discover
 from .identity import merge_editions
@@ -16,10 +17,17 @@ class EbookService:
         self.host_cancelled=cancelled or (lambda: False)
 
     def find_ebooks(self, query, request_key):
+        sources=self.sources
+        if isinstance(query,dict) and 'archive_item' in query:
+            item=query['archive_item']
+            if not isinstance(item,str) or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_.-]{0,99}',item):
+                raise ValueError('invalid_archive_item')
+            # An exact source selection must not trigger unrelated broad searches.
+            sources=[source for source in sources if source.source_id=='internet_archive']
         request=self.core.call('start_ebook_request',{'query':query,'request_key':request_key})
         if request['version']!=1 or request['status']=='cancelled':
             return request
-        found=discover(self.sources,query)
+        found=discover(sources,query)
         mapping={c['candidate_id']:merge_editions([c])['editions'][0] for c in found['candidates']}
         candidates=[dict(c,work_id=mapping[c['candidate_id']]['work_id'],edition_id=mapping[c['candidate_id']]['edition_id'])
                     for c in found['candidates']]
