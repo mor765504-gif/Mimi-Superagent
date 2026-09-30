@@ -6,7 +6,7 @@ section is ok / empty / unknown / unavailable with the same meaning as the tool
 contract: empty only when the data is known and there is nothing to report.
 
 Sections:
-  schedule     today's commitments and planned work blocks from Core (also projected to
+  schedule     today's commitments, day work and unfinished past work from Core (also projected to
                the dedicated Google Calendar)
   tasks        open secretary tasks: overdue and due today listed, the rest counted
   waiting      what the user is waiting for: overdue, quiet and just-received items
@@ -164,15 +164,18 @@ def waiting_section(groups):
 
 
 def schedule_section(schedule):
-    """Today's commitments and planned work blocks from Core. The same plan is projected
-    to the user's dedicated Google Calendar by adapters/gcal_projection."""
+    """Today's timed commitments, day-assigned work and unresolved past work."""
     if schedule is None:
-        return {"status": "unavailable", "error": "schedule unreadable", "items": []}
-    fields = ("event_id", "title", "starts_at", "ends_at", "kind", "status", "task_id")
-    items = [{f: e.get(f) for f in fields} for e in schedule["commitments"] + schedule["work_blocks"]]
-    items.sort(key=lambda e: e["starts_at"])
-    return {"status": "ok" if items else "empty", "items": items,
-            "unplaced": schedule.get("unplaced") or [], "gaps": []}
+        return {"status": "unavailable", "error": "schedule unreadable", "today_commitments": [],
+                "today_work": [], "unfinished_yesterday": [], "unplaced": []}
+    today = datetime.fromisoformat(schedule['from']).astimezone(LOCAL_TZ).date().isoformat()
+    commitments = schedule.get('commitments') or []
+    work = schedule.get('day_plans', {}).get(today, [])
+    unfinished = schedule.get('unfinished_yesterday') or []
+    unplaced = schedule.get('unplaced') or []
+    return {'status': 'ok' if commitments or work or unfinished or unplaced else 'empty',
+            'today_commitments': commitments, 'today_work': work, 'unfinished_yesterday': unfinished,
+            'unplaced': unplaced, 'changed_locked_days': schedule.get('changed_locked_days') or [], 'gaps': []}
 
 
 def actions_section(response):

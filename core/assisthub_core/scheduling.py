@@ -1,15 +1,8 @@
-"""The planner: turn open movable work into concrete work blocks, or report the gap.
+"""Pure day-level planner. Windows define working time, never task clock times.
 
-Pure. It takes the current time, the open tasks, the times already committed, and a
-policy, and returns blocks to create plus what did not fit and why. It never writes,
-never moves a confirmed block, and never treats blank calendar space as available:
-capacity comes only from the declared working windows and the daily cap.
-
-Policy (all times local, minutes):
-  windows            per-weekday list of (start "HH:MM", end "HH:MM"); 0 = Monday
-  daily_cap_minutes  most planned work per local day
-  min_block/max_block, buffer_minutes between blocks
-  default_estimate_minutes  used when a task has no estimate, and flagged as assumed
+Capacity is the working-window time left after FIXED/SEMI_FIXED commitments, capped
+by the day's cap (class day 4 h, other weekday 6 h, weekend 4 h). For today, windows
+start at `now`. Work uses 30-minute units; earlier dates fill first.
 """
 from __future__ import annotations
 
@@ -17,173 +10,159 @@ from datetime import datetime, time, timedelta, timezone
 
 from .tasks import LOCAL_TZ, due_instant
 
-WEEKDAY_WINDOWS = [("09:00", "12:30"), ("14:00", "18:00"), ("19:30", "22:00")]
-WEEKEND_WINDOWS = [("10:00", "12:30"), ("14:00", "18:00")]
+WEEKDAY_WINDOWS = [('09:00', '12:30'), ('14:00', '18:00'), ('19:30', '22:00')]
+WEEKEND_WINDOWS = [('10:00', '12:30'), ('14:00', '18:00')]
 DEFAULT_POLICY = {
-    "windows": {str(d): (WEEKDAY_WINDOWS if d < 5 else WEEKEND_WINDOWS) for d in range(7)},
-    "daily_cap_minutes": 300,
-    "min_block": 30,
-    "max_block": 120,
-    "buffer_minutes": 10,
-    "default_estimate_minutes": 60,
-    "horizon_days": 7,
-    # work due much later is not started today just because today is free; it is pulled
-    # forward only when the time near its deadline is not enough
-    "lead_time_days": 10,
+    'windows': {str(d): WEEKDAY_WINDOWS if d < 5 else WEEKEND_WINDOWS for d in range(7)},
+    'class_day_cap_minutes': 240,
+    'weekday_cap_minutes': 360,
+    'weekend_cap_minutes': 240,
+    'default_estimate_minutes': 60,
+    'horizon_days': 7,
+    'lead_time_days': 10,
 }
 
 
-def _local(dt):
-    return dt.astimezone(LOCAL_TZ)
-
-
 def _at(day, hhmm):
-    hour, minute = (int(x) for x in hhmm.split(":"))
+    hour, minute = (int(x) for x in hhmm.split(':'))
     return datetime.combine(day, time(hour, minute), LOCAL_TZ)
 
 
-def _overlaps(a_start, a_end, b_start, b_end):
-    return a_start < b_end and b_start < a_end
+def _union_minutes(intervals):
+    """Count occupied time once even when two commitments overlap."""
+    merged = []
+    for start, end in sorted(intervals):
+        if end <= start:
+            continue
+        if merged and start <= merged[-1][1]:
+            merged[-1] = (merged[-1][0], max(end, merged[-1][1]))
+        else:
+            merged.append((start, end))
+    return sum((end-start).total_seconds()/60 for start, end in merged)
 
 
-def _round_up(dt, minutes=5):
-    """Blocks start on a 5-minute mark, never at 09:05:04."""
-    base = dt.replace(second=0, microsecond=0)
-    extra = (-base.minute) % minutes
-    if extra == 0 and base == dt:
-        return base
-    return base + timedelta(minutes=extra or minutes)
-
-
-def free_slots(now, policy, busy, horizon_days):
-    """Windows in the horizon that are not already committed, oldest first.
-    ``busy`` is a list of (start, end) aware datetimes."""
-    slots = []
-    start_day = _local(now).date()
-    for offset in range(horizon_days):
-        day = start_day + timedelta(days=offset)
-        for window_start, window_end in policy["windows"].get(str(day.weekday()), []):
-            begin, end = _at(day, window_start), _at(day, window_end)
-            begin = max(begin, _round_up(_local(now)))
-            if end <= begin:
+def _commitments(busy):
+    for item in busy:
+        if isinstance(item, dict):
+            if item.get('kind') not in ('FIXED', 'SEMI_FIXED') or item.get('status', 'confirmed') != 'confirmed':
                 continue
-            pieces = [(begin, end)]
-            for busy_start, busy_end in busy:
-                next_pieces = []
-                for piece_start, piece_end in pieces:
-                    if not _overlaps(piece_start, piece_end, busy_start, busy_end):
-                        next_pieces.append((piece_start, piece_end))
-                        continue
-                    if piece_start < busy_start:
-                        next_pieces.append((piece_start, busy_start))
-                    if busy_end < piece_end:
-                        next_pieces.append((busy_end, piece_end))
-                pieces = next_pieces
-            slots.extend(pieces)
-    slots.sort()
-    return slots
+            start = datetime.fromisoformat(item['starts_at'].replace('Z', '+00:00'))
+            end = datetime.fromisoformat(item['ends_at'].replace('Z', '+00:00'))
+            is_class = item.get('source') == 'timetable' or item.get('title', '').endswith(('Tutorial', 'Lecture'))
+        else:  # compatibility for pure callers with anonymous busy intervals
+            start, end = item
+            is_class = False
+        yield start.astimezone(LOCAL_TZ), end.astimezone(LOCAL_TZ), is_class
 
 
-def _minutes(start, end):
-    return int((end - start).total_seconds() // 60)
+def day_capacity(day, busy, policy=None, now=None):
+    policy = dict(DEFAULT_POLICY, **(policy or {}))
+    windows = [(_at(day, start), _at(day, end)) for start, end in policy['windows'].get(str(day.weekday()), [])]
+    if now is not None:
+        # time already gone today is not capacity
+        local_now = now.astimezone(LOCAL_TZ)
+        windows = [(max(start, local_now), end) for start, end in windows if end > local_now]
+    commitments = list(_commitments(busy))
+    midnight, next_midnight = _at(day, '00:00'), _at(day + timedelta(days=1), '00:00')
+    has_class = any(is_class and start < next_midnight and end > midnight for start, end, is_class in commitments)
+    cap = (policy['weekend_cap_minutes'] if day.weekday() >= 5 else
+           policy['class_day_cap_minutes'] if has_class else policy['weekday_cap_minutes'])
+    occupied = [(max(start, win_start), min(end, win_end)) for start, end, _ in commitments
+                for win_start, win_end in windows if start < win_end and end > win_start]
+    # The cap limits planned work; commitments only consume window time. Never
+    # invent work outside the declared working part of a day.
+    available = min(cap, _union_minutes(windows) - _union_minutes(occupied))
+    return max(0, int(available // 30) * 30)
 
 
-def plan(now, tasks, busy, policy=None, horizon_days=None):
-    """tasks: open task rows (task_id, title, due_at, due_kind, kind, estimate_minutes,
-    earliest_start). busy: (start, end) pairs already committed, including confirmed
-    work blocks. Returns {"blocks": [...], "unplaced": [...], "policy": policy}.
+def plan(now, tasks, busy, policy=None, horizon_days=None, used_per_day=None):
+    """Return day_plans, unplaced/deferred minutes and the policy, without writes.
 
-    Two passes. The first respects the lead time: work due much later is not started
-    today merely because today is free. Work whose deadline falls inside this horizon and
-    still does not fit is then pulled forward, and those blocks say so. Work due beyond
-    the horizon is reported as deferred, not as an overload.
+    Lead time and explicit earliest_start are respected in pass one. Tasks due
+    inside the horizon may pull forward in pass two, retaining earliest_start.
+    No split is below 30 minutes; a non-divisible estimate is rounded up once.
     """
     policy = dict(DEFAULT_POLICY, **(policy or {}))
-    horizon_days = horizon_days or policy["horizon_days"]
-    horizon_end = _at(_local(now).date() + timedelta(days=horizon_days), "00:00")
-    slots = free_slots(now, policy, list(busy), horizon_days)
-    used_per_day = {}
-
-    candidates = [t for t in tasks if t.get("kind", "MOVABLE") in ("MOVABLE", "SEMI_FIXED")]
-    candidates.sort(key=lambda t: (due_instant(t.get("due_at"), t.get("due_kind")) or horizon_end,
-                                   -(t.get("estimate_minutes") or policy["default_estimate_minutes"])))
-
-    blocks = []
-    left = {}
+    horizon_days = horizon_days or policy['horizon_days']
+    start_day = now.astimezone(LOCAL_TZ).date()
+    horizon_end = _at(start_day + timedelta(days=horizon_days), '00:00')
+    days = [start_day + timedelta(days=i) for i in range(horizon_days)]
+    commitments = list(busy)
+    remaining_capacity = {d.isoformat(): max(0, day_capacity(d, commitments, policy, now) -
+                                             (used_per_day or {}).get(d.isoformat(), 0)) for d in days}
+    candidates = [t for t in tasks if t.get('kind', 'MOVABLE') in ('MOVABLE', 'SEMI_FIXED')]
+    candidates.sort(key=lambda t: (due_instant(t.get('due_at'), t.get('due_kind')) or horizon_end,
+                                   -(t.get('estimate_minutes') or policy['default_estimate_minutes']), t['task_id']))
+    plans, left = [], {}
     for task in candidates:
-        left[task["task_id"]] = _place(task, slots, used_per_day, policy, blocks, lead_time=True)
-    def deadline_inside_horizon(task):
-        due = due_instant(task.get("due_at"), task.get("due_kind"))
-        return due is not None and due <= horizon_end
-
-    # only work whose deadline falls inside this horizon may be pulled forward; work due
-    # later is simply not due to start yet
+        estimate = task.get('estimate_minutes') or policy['default_estimate_minutes']
+        # Retained pieces have already consumed multiples of 30. Round the total
+        # estimate, then subtract booked effort, preserving totals across runs.
+        remainder = task.get('remaining_minutes', estimate)
+        remainder += (-estimate) % 30
+        left[task['task_id']] = _place(task, remainder, days, remaining_capacity, policy, plans, now, True)
     for task in candidates:
-        remaining, placed = left[task["task_id"]]
-        if remaining > 0 and deadline_inside_horizon(task):
-            more_remaining, more_placed = _place(task, slots, used_per_day, policy, blocks,
-                                                 lead_time=False, remaining=remaining)
-            left[task["task_id"]] = (more_remaining, placed + more_placed)
-
+        remaining, placed = left[task['task_id']]
+        due = due_instant(task.get('due_at'), task.get('due_kind'))
+        if remaining > 0 and due is not None and due <= horizon_end:
+            more, extra = _place(task, remaining, days, remaining_capacity, policy, plans, now, False)
+            left[task['task_id']] = more, placed + extra
     unplaced, deferred = [], []
     for task in candidates:
-        remaining, placed = left[task["task_id"]]
+        remaining, placed = left[task['task_id']]
         if remaining <= 0:
             continue
-        entry = {"task_id": task["task_id"], "title": task["title"], "missing_minutes": remaining,
-                 "placed_minutes": placed, "due_at": task.get("due_at"),
-                 "estimate_assumed": task.get("estimate_minutes") is None}
-        if deadline_inside_horizon(task):
-            unplaced.append(dict(entry, reason="no_capacity_before_due"))
-        elif task.get("due_at"):
-            deferred.append(dict(entry, reason="before_lead_time"))
+        due = due_instant(task.get('due_at'), task.get('due_kind'))
+        entry = {'task_id': task['task_id'], 'title': task['title'], 'missing_minutes': remaining,
+                 'placed_minutes': placed, 'due_at': task.get('due_at'),
+                 'estimate_assumed': task.get('estimate_assumed', task.get('estimate_minutes') is None)}
+        if due is not None and due <= horizon_end:
+            unplaced.append(dict(entry, reason='no_capacity_before_due'))
+        elif due is not None:
+            deferred.append(dict(entry, reason='before_lead_time'))
         else:
-            unplaced.append(dict(entry, reason="no_capacity_in_horizon"))
-    blocks.sort(key=lambda b: b["starts_at"])
-    return {"blocks": blocks, "unplaced": unplaced, "deferred": deferred, "policy": policy,
-            "horizon_end": horizon_end.astimezone(timezone.utc).isoformat()}
+            unplaced.append(dict(entry, reason='no_capacity_in_horizon'))
+    # Both passes may place the same task on one day; present one piece per day.
+    grouped = {}
+    for entry in plans:
+        key = entry['plan_date'], entry['task_id']
+        if key in grouped:
+            grouped[key]['minutes'] += entry['minutes']
+            grouped[key]['pulled_forward'] |= entry['pulled_forward']
+        else:
+            grouped[key] = entry
+    return {'day_plans': sorted(grouped.values(), key=lambda p: (p['plan_date'], p['task_id'])),
+            'unplaced': unplaced, 'deferred': deferred, 'policy': policy,
+            'horizon_end': horizon_end.astimezone(timezone.utc).isoformat()}
 
 
-def _place(task, slots, used_per_day, policy, blocks, lead_time, remaining=None):
-    """Place what fits of ``task`` into ``slots`` (mutated), appending to ``blocks``.
-    With ``lead_time`` the task may not start earlier than policy["lead_time_days"]
-    before its due date. Returns (remaining minutes, minutes placed)."""
-    assumed = task.get("estimate_minutes") is None
-    if remaining is None:
-        remaining = task.get("estimate_minutes") or policy["default_estimate_minutes"]
-    due = due_instant(task.get("due_at"), task.get("due_kind"))
-    earliest = datetime.fromisoformat(task["earliest_start"]) if task.get("earliest_start") else None
+def _place(task, remaining, days, capacity, policy, plans, now, lead_time):
+    due = due_instant(task.get('due_at'), task.get('due_kind'))
+    earliest = datetime.fromisoformat(task['earliest_start']) if task.get('earliest_start') else None
     if lead_time and due is not None:
-        window_open = due - timedelta(days=policy["lead_time_days"])
+        window_open = due - timedelta(days=policy['lead_time_days'])
         earliest = max(earliest, window_open) if earliest else window_open
-
     placed = 0
-    index = 0
-    while index < len(slots) and remaining > 0:
-        slot_start, slot_end = slots[index]
-        start = max(slot_start, earliest) if earliest else slot_start
-        end_limit = min(slot_end, due) if due is not None else slot_end
-        available = _minutes(start, end_limit)
-        day = _local(start).date().isoformat()
-        day_left = policy["daily_cap_minutes"] - used_per_day.get(day, 0)
-        if available < policy["min_block"] or day_left < policy["min_block"] \
-                or (due is not None and start >= due):
-            index += 1
+    for day in days:
+        end = _at(day + timedelta(days=1), '00:00')
+        # A day assignment is eligible if the user still has working time after
+        # now/earliest and before due; it never specifies a task's clock times.
+        begin = max(now, earliest) if earliest else now
+        deadline = min(end, due) if due is not None else end
+        eligible = any(max(_at(day, a), begin) < min(_at(day, b), deadline)
+                       for a, b in policy['windows'].get(str(day.weekday()), []))
+        if not eligible:
             continue
-        length = min(remaining, policy["max_block"], available, day_left)
-        block_end = start + timedelta(minutes=length)
-        blocks.append({"task_id": task["task_id"], "title": task["title"],
-                       "starts_at": start.astimezone(timezone.utc).isoformat(),
-                       "ends_at": block_end.astimezone(timezone.utc).isoformat(),
-                       "minutes": length, "estimate_assumed": assumed,
-                       "pulled_forward": not lead_time})
-        used_per_day[day] = used_per_day.get(day, 0) + length
-        remaining -= length
-        placed += length
-        # the rest of this slot stays available for this task and for later ones
-        rest_start = block_end + timedelta(minutes=policy["buffer_minutes"])
-        if _minutes(rest_start, slot_end) >= policy["min_block"]:
-            slots[index] = (rest_start, slot_end)
-        else:
-            slots.pop(index)
+        day_key = day.isoformat()
+        minutes = min(remaining, capacity[day_key]) // 30 * 30
+        if minutes < 30:
+            continue
+        plans.append({'task_id': task['task_id'], 'title': task['title'], 'plan_date': day_key,
+                      'minutes': minutes, 'estimate_assumed': task.get('estimate_assumed', task.get('estimate_minutes') is None),
+                      'pulled_forward': not lead_time})
+        remaining -= minutes
+        placed += minutes
+        capacity[day_key] -= minutes
+        if remaining <= 0:
+            break
     return remaining, placed

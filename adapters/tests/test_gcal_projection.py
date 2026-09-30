@@ -22,7 +22,11 @@ def iso(hours):
 
 
 def schedule(commitments=(), blocks=()):
-    return {"commitments": list(commitments), "work_blocks": list(blocks), "unplaced": []}
+    groups = {}
+    for b in blocks:
+        day = b['plan_date']
+        groups.setdefault(day, []).append(b)
+    return {"commitments": list(commitments), "day_plans": groups, "unplaced": []}
 
 
 def commitment(event_id="e1", title="MGW3681 Tutorial", start=1, hours=2, source="timetable"):
@@ -31,9 +35,9 @@ def commitment(event_id="e1", title="MGW3681 Tutorial", start=1, hours=2, source
 
 
 def block(task_id="t1", title="写论文", start=5, hours=1, status="planned"):
-    return {"event_id": "b-%s-%s" % (task_id, start), "title": title, "starts_at": iso(start),
-            "ends_at": iso(start + hours), "kind": "WORK_BLOCK", "status": status, "task_id": task_id,
-            "notes": None}
+    return {'plan_id': 'p1', 'task_id': task_id, 'title': title,
+            'plan_date': (NOW + timedelta(days=start-5)).date().isoformat(),
+            'minutes': int(hours*60), 'status': status}
 
 
 class FakeGoogle:
@@ -92,7 +96,7 @@ class ReconcileTest(unittest.TestCase):
         again = self.run_pass(s)
         self.assertEqual((again["created"], again["updated"], again["unchanged"]), (0, 0, 2))
         titles = sorted(e["summary"] for e in self.google.events.values())
-        self.assertEqual(titles, ["MGW3681 Tutorial（推断）", "▶ 写论文（待确认）"])
+        self.assertEqual(titles, ["MGW3681 Tutorial（推断）", "□ 写论文（约 1.0 小时）"])
         for event in self.google.events.values():
             self.assertTrue(event["extendedProperties"]["private"]["assisthub_key"])
             self.assertIn("不会覆盖你的改动", event["description"])
@@ -112,17 +116,80 @@ class ReconcileTest(unittest.TestCase):
     def test_replanning_with_the_same_blocks_causes_no_churn(self):
         self.run_pass(schedule(blocks=[block()]))
         replanned = block()
-        replanned["event_id"] = "a-new-id-from-the-next-planning-run"
+        replanned["plan_id"] = "a-new-id-from-the-next-planning-run"
         summary = self.run_pass(schedule(blocks=[replanned]))
         self.assertEqual((summary["created"], summary["deleted"], summary["updated"]), (0, 0, 0))
 
-    def test_moved_block_is_replaced_and_confirmation_updates_the_title(self):
+    def test_moved_day_is_replaced_and_locking_causes_no_churn(self):
         self.run_pass(schedule(blocks=[block()]))
         moved = self.run_pass(schedule(blocks=[block(start=7)]))
         self.assertEqual((moved["created"], moved["deleted"]), (1, 1))
-        confirmed = self.run_pass(schedule(blocks=[block(start=7, status="confirmed")]))
-        self.assertEqual(confirmed["updated"], 1)
-        self.assertEqual([e["summary"] for e in self.google.events.values()], ["▶ 写论文"])
+        confirmed = self.run_pass(schedule(blocks=[block(start=7, status="locked")]))
+        self.assertEqual(confirmed["updated"], 0)
+        self.assertEqual([e["summary"] for e in self.google.events.values()], ["□ 写论文（约 1.0 小时）"])
+
+    def test_all_day_readback_and_removed_today_cleanup(self):
+        s = schedule(blocks=[block(hours=0.5)])
+        wanted = projection.desired_events(s)
+        body = next(iter(wanted.values()))
+        self.assertEqual(body['summary'], '□ 写论文（约 30 分钟）')
+        self.assertEqual(body['start'], {'date': '2026-09-23'})
+        self.assertEqual(body['end'], {'date': '2026-09-24'})
+        self.assertTrue(projection.readback_ok(body, body))
+        self.assertFalse(projection.readback_ok(body, dict(body, end={'date': '2026-09-25'})))
+        self.run_pass(s)
+        self.assertEqual(self.run_pass(schedule(), hours=3)['deleted'], 1)
+
+    def test_work_blocks_are_ignored_and_legacy_future_blocks_cleaned(self):
+        key = 'block:t1:' + iso(5) + ':' + iso(6)
+        body = projection._body(key, 'old block', iso(5), iso(6), projection.MANAGED_NOTE)
+        projection.reconcile(self.state, {key: body}, self.google, NOW)
+        wanted = projection.desired_events({'work_blocks': [{'title': 'old block'}]})
+        self.assertEqual(wanted, {})
+        self.assertEqual(projection.reconcile(self.state, wanted, self.google, NOW)['deleted'], 1)
+
+    def test_multiple_pieces_aggregate_and_closed_pieces_are_ignored(self):
+        data = schedule(blocks=[block(hours=1), block(hours=0.5), block(hours=2,status='moved'),
+                                block(hours=1,status='done')])
+        wanted = projection.desired_events(data)
+        self.assertEqual(len(wanted),1)
+        body = next(iter(wanted.values()))
+        self.assertEqual(body['summary'],'□ 写论文（约 1.5 小时）')
+        self.assertNotIn('minutes',body)
+
+    def test_all_day_past_history_is_not_removed(self):
+        self.run_pass(schedule(blocks=[block()]))
+        self.assertEqual(self.run_pass(schedule(),hours=30)['deleted'],0)
+        self.assertEqual(len(self.google.events),1)
+
+    def test_core_day_plan_move_and_completion_reconcile_across_boundary(self):
+        from assisthub_core import store
+        from assisthub_core.tools import registry
+        from unittest.mock import patch
+        with tempfile.TemporaryDirectory() as tmp:
+            core = store.Store(Path(tmp)/'core.db',Path(tmp)/'blobs')
+            try:
+                task_id = core.command('record_task',{'title':'Synthetic day work'},NOW)['task']['task_id']
+                core.command('plan_schedule',{},NOW)
+                ctx = registry.ToolContext(lambda:store.open_reader(core.db_path),{},now=lambda:NOW,command=core.command)
+                def read_schedule():
+                    response = registry.call_tool('get_schedule',{'days':14},ctx)
+                    c.validate_tool_response(response)
+                    return response['data']
+                self.assertEqual(self.run_pass(read_schedule())['created'],1)
+                with patch.dict(c.NAMED_TOOLS,{'move_day_plan':'P0'}):
+                    moved = registry.call_tool('move_day_plan',{'task_id':task_id,'from_date':'2026-09-23',
+                                                             'to_date':'2026-09-25'},ctx)
+                    c.validate_tool_response(moved)
+                    self.assertTrue(moved['data']['applied'])
+                result = self.run_pass(read_schedule())
+                self.assertEqual((result['created'],result['deleted']),(1,1))
+                core.command('plan_schedule',{},NOW+timedelta(minutes=30))
+                self.assertEqual(self.run_pass(read_schedule())['unchanged'],1)
+                core.command('complete_task',{'task_id':task_id},NOW)
+                self.assertEqual(self.run_pass(read_schedule())['deleted'],1)
+            finally:
+                core.close()
 
     def test_phone_edits_are_never_overwritten(self):
         self.run_pass(schedule([commitment()]))

@@ -119,9 +119,9 @@ class ProjectionTest(unittest.TestCase):
         self.store.conn.execute("UPDATE tasks SET estimate_minutes = 60")
         self.store.conn.commit()
         self.store.command("plan_schedule", {}, NOW)
-        start = self.store.conn.execute("SELECT starts_at FROM events WHERE kind='WORK_BLOCK'").fetchone()[0]
-        self.assertGreaterEqual(datetime.fromisoformat(start),
-                                datetime.fromisoformat(NOW.isoformat()) + timedelta(hours=2))
+        # day-level planning: the class counts against the day, the work gets a date, not a clock slot
+        self.assertEqual(self.store.conn.execute("SELECT COUNT(*) FROM events WHERE kind='WORK_BLOCK'").fetchone()[0], 0)
+        self.assertEqual(self.store.conn.execute("SELECT SUM(minutes) FROM day_plans").fetchone()[0], 60)
 
     def weekly_history(self, weekday_dates, hhmm="10:00AM", course="MGW3681", group="3", status="verified"):
         for i, day in enumerate(weekday_dates):
@@ -195,9 +195,10 @@ class ProjectionTest(unittest.TestCase):
         self.store.conn.execute("UPDATE tasks SET estimate_minutes = 90 WHERE origin = 'moodle'")
         self.store.conn.commit()
         plan = self.store.command("plan_schedule", {"horizon_days": 3}, NOW)
-        self.assertEqual(plan["blocks_made"], 1)
-        title = self.store.conn.execute("SELECT title FROM events WHERE kind='WORK_BLOCK'").fetchone()[0]
+        self.assertEqual(plan["blocks_made"], 0)
+        title = self.store.conn.execute("SELECT t.title FROM day_plans d JOIN tasks t USING (task_id)").fetchone()[0]
         self.assertEqual(title, "写报告")
+        self.assertEqual(self.store.conn.execute("SELECT SUM(minutes) FROM day_plans").fetchone()[0], 90)
 
 
 if __name__ == "__main__":

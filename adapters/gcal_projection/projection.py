@@ -14,18 +14,19 @@ edits by hand. So:
     recorded as such, not as success.
   * Past events are history: they are not deleted when they drop out of the window.
 
-Keys: a commitment is "event:<event_id>". A work block is keyed by its content
-("block:<task_id>:<start>:<end>") because re-planning replaces block ids every run;
-keying by content means an unchanged plan causes no calendar churn.
+Keys: a commitment is "event:<event_id>"; day work is "day:<task_id>:<date>".
+Unchanged day assignments survive new planning run ids without calendar churn.
+Legacy work blocks are no longer projected; their future projections are cleaned up.
 """
 from __future__ import annotations
 
 import hashlib
 import json
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, time, timedelta, timezone
 
 from .google import GoogleConflict, GoogleNotFound, GoogleRejected, GoogleUnknown
 
+LOCAL_TZ = timezone(timedelta(hours=8))
 WINDOW_DAYS = 14
 HISTORY_KEEP = timedelta(days=30)
 MANAGED_NOTE = "由秘书（AssistHub）写入。在这里改动不会同步回秘书，秘书也不会覆盖你的改动。"
@@ -62,21 +63,57 @@ def desired_events(schedule):
         summary = e["title"] + ("（推断）" if e.get("source") == "timetable" else "")
         notes = "\n".join(x for x in (e.get("notes"), MANAGED_NOTE) if x)
         wanted[key] = _body(key, summary, e["starts_at"], e["ends_at"], notes)
-    for b in schedule.get("work_blocks") or []:
-        key = "block:%s:%s:%s" % (b["task_id"], b["starts_at"], b["ends_at"])
-        summary = "▶ %s%s" % (b["title"], "" if b.get("status") == "confirmed" else "（待确认）")
-        notes = "\n".join(x for x in ("秘书安排的工作时间块", b.get("notes"), MANAGED_NOTE) if x)
-        wanted[key] = _body(key, summary, b["starts_at"], b["ends_at"], notes)
+    for day, plans in (schedule.get('day_plans') or {}).items():
+        for plan in plans:
+            if plan.get('status') not in ('planned', 'locked'):
+                continue
+            # Content identity survives replacement runs; minutes/title update in place.
+            key = 'day:%s:%s' % (plan['task_id'], day)
+            minutes = plan['minutes']
+            duration = '%.1f 小时' % (minutes / 60) if minutes >= 60 else '%d 分钟' % minutes
+            summary = '□ %s（约 %s）' % (plan['title'], duration)
+            body = {'id': google_id(key), 'summary': summary, 'status': 'confirmed',
+                    'start': {'date': day}, 'end': {'date': (date.fromisoformat(day) + timedelta(days=1)).isoformat()},
+                    'description': MANAGED_NOTE,
+                    'extendedProperties': {'private': {'assisthub_key': key}},
+                    'reminders': {'useDefault': False, 'overrides': []}}
+            if key in wanted:
+                # Manual moves can leave multiple pieces of a task on the same date.
+                total = wanted[key]['minutes'] + minutes
+                duration = '%.1f 小时' % (total / 60) if total >= 60 else '%d 分钟' % total
+                body['summary'] = '□ %s（约 %s）' % (plan['title'], duration)
+                minutes = total
+            wanted[key] = dict(body, minutes=minutes)
+    for body in wanted.values():
+        body.pop('minutes', None)
     return wanted
 
 
 def readback_ok(sent, got):
     try:
-        return (got.get("summary") == sent["summary"] and got.get("status", "confirmed") != "cancelled"
-                and _dt(got["start"]["dateTime"]) == _dt(sent["start"]["dateTime"])
-                and _dt(got["end"]["dateTime"]) == _dt(sent["end"]["dateTime"]))
+        if got.get('summary') != sent['summary'] or got.get('status') == 'cancelled':
+            return False
+        for boundary in ('start', 'end'):
+            if 'date' in sent[boundary]:
+                if got[boundary].get('date') != sent[boundary]['date'] or 'dateTime' in got[boundary]:
+                    return False
+            elif _dt(got[boundary]['dateTime']) != _dt(sent[boundary]['dateTime']):
+                return False
+        return True
     except (KeyError, TypeError, ValueError):
         return False
+
+
+def _state_start(record):
+    if len(record['start']) == 10:
+        return datetime.combine(date.fromisoformat(record['start']), time(), LOCAL_TZ)
+    return _dt(record['start'])
+
+
+def _removable(record, now):
+    if len(record['start']) == 10:
+        return record['start'] >= now.astimezone(LOCAL_TZ).date().isoformat()
+    return _state_start(record) > now
 
 
 def plan_ops(state, wanted, now):
@@ -92,7 +129,7 @@ def plan_ops(state, wanted, now):
         elif known[key]["hash"] != content_hash(body):
             ops.append(("update", key))
     for key, record in known.items():
-        if key not in wanted and key not in drift and _dt(record["start"]) > now:
+        if key not in wanted and key not in drift and _removable(record, now):
             ops.append(("delete", key))
     return ops
 
@@ -108,7 +145,7 @@ def reconcile(state, wanted, client, now):
 
     def remember(key, body, got):
         state["events"][key] = {"google_id": body["id"], "etag": got.get("etag"), "hash": content_hash(body),
-                                "start": body["start"]["dateTime"]}
+                                "start": body["start"].get("dateTime", body["start"].get("date"))}
 
     def drifted(key, kind):
         state["drift"][key] = {"kind": kind, "at": now.isoformat()}
@@ -171,6 +208,6 @@ def reconcile(state, wanted, client, now):
             summary["rejected"].append({"key": key, "op": op, "detail": str(exc)})
 
     cutoff = now - HISTORY_KEEP
-    for key in [k for k, r in state["events"].items() if _dt(r["start"]) < cutoff]:
+    for key in [k for k, r in state["events"].items() if _state_start(r) < cutoff]:
         state["events"].pop(key)
     return summary
