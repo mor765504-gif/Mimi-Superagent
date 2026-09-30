@@ -85,14 +85,22 @@ class Attempt:
 
 
 class OpenRouterClient:
+    gateway = 'openrouter'
+
     def __init__(self, config, transport=stdlib_transport):
         self.config, self.transport = config, transport
 
-    async def call(self, messages, schema, definitions, budget, usage_sink, *, tool_choice=None):
-        body = {'model': self.config.model, 'messages': messages,
+    def _base_body(self, messages, budget):
+        return {'model': self.config.model, 'messages': messages,
                 'max_tokens': budget.output_tokens,
                 'reasoning': {'effort': self.config.reasoning_effort},
                 'usage': {'include': True}, 'provider': {'allow_fallbacks': False}}
+
+    def _headers(self):
+        return {'Authorization': 'Bearer ' + self.config.api_key, 'Content-Type': 'application/json'}
+
+    async def call(self, messages, schema, definitions, budget, usage_sink, *, tool_choice=None):
+        body = self._base_body(messages, budget)
         if tool_choice is not None:
             body['tool_choice'] = tool_choice
         if tool_choice is None or tool_choice == 'auto':
@@ -106,7 +114,7 @@ class OpenRouterClient:
             # Timeout cannot prove provider non-execution; never replay this attempt.
             response = await asyncio.wait_for(self.transport(
                 self.config.base_url.rstrip('/') + '/chat/completions',
-                {'Authorization': 'Bearer ' + self.config.api_key, 'Content-Type': 'application/json'},
+                self._headers(),
                 body, budget.timeout_seconds), timeout=budget.timeout_seconds)
             if not isinstance(response, HTTPResponse):
                 raise ValueError('invalid transport response')
@@ -118,7 +126,7 @@ class OpenRouterClient:
                            started_at=started_at, requested_model=self.config.model,
                            outcome=('uncertain' if uncertain else
                                     'success' if response.status == 200 else 'http_error'),
-                           http_status=response.status if response else None)
+                           http_status=response.status if response else None, gateway=self.gateway)
         try:
             usage_sink.record(record)
         except Exception:

@@ -23,6 +23,8 @@ PRICING_VERSION = "usage-pricing-2026-09-30"
 _DEEPSEEK_FLASH = {"input": 0.15, "cached_input": 0.003, "output": 0.60,
                    "peak": {"input": 0.30, "cached_input": 0.006, "output": 1.20}}
 _TABLE = {
+    # Azure deployment/model prices are not confirmed. No cross-provider lookup.
+    "azure": {},
     "deepseek": {
         "deepseek-flash": _DEEPSEEK_FLASH,
         # Retired names the API still accepts and bills as deepseek-flash.
