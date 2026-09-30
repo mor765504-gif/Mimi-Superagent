@@ -117,29 +117,49 @@ class ServiceTests(unittest.TestCase):
         from adapters.intelligence import ExecutionContext
         from adapters.intelligence.openrouter_client import HTTPResponse
         from adapters.secretary_school import make_execution_port
-        from adapters.secretary_school.notes import BOOK_NOTE_SCHEMA
+        from adapters.secretary_school.notes import BOOK_NOTE_SCHEMA, strict_locator
+        text = ''.join(f'Passage {i}: Keep  exact spacing; record the selected decision. ' for i in range(35))
+        path = Path(self.tmp.name)/'choices.epub'
+        path.write_bytes(epub_bytes(text, second=False))
+        doc = read_book(path)
+        unit = max(doc.units, key=lambda item: len(item['text']))
+        self.core.register_artifact('choice-book', doc.revision, 'Choice Guide', 'Alice', doc.units)
+        self.key = self.core.trusted_enrollment(sender='owner', profile='secretary-school',
+            event_id='choice-event', text='/school enroll 秘书工作', artifact_ref='choice-book')
         calls = []; timeouts = []
         async def transport(url, headers, body, timeout):
             self.assertFalse(self.store.conn.in_transaction)
             calls.append(body); timeouts.append(timeout)
             source = json.loads(body['messages'][1]['content'])['input']
+            self.assertEqual(source['excerpt_choices'],
+                body['response_format']['json_schema']['schema']['properties']['supporting_excerpt']['enum'])
             note = {key: None for key in BOOK_NOTE_SCHEMA['properties']}
             note.update(source_ref=source['source_ref'], locator=source['locator'],
-                        supporting_excerpt=source['text'], disagreements=[], unknowns=[])
+                        supporting_excerpt=source['excerpt_choices'][1],
+                        author_claim='Selected quote interpretation', disagreements=[], unknowns=[])
             return HTTPResponse(200, {'choices':[{'finish_reason':'stop', 'message':{'content':json.dumps(note)}}]})
         self.service.runner = make_execution_port(
             context=ExecutionContext('owner', 'secretary-school', 'learning', frozenset()),
             env={'LUNA_MODEL':'fixture/semantic','OPENROUTER_API_KEY':'synthetic-key'}, transport=transport,
             submit_usage=self.store.record_usage, spool_dir=Path(self.tmp.name)/'usage')
         eid = self.call('enroll_learning_book', {})['data']['enrollment_id']
-        result = self.call('study_book', {'enrollment_id':eid, 'batch_limit':1})
+        result = self.call('study_book', {'enrollment_id':eid, 'batch_limit':1, 'unit_ref':unit['unit_ref']})
         self.assertEqual(result['status'], 'ok', result)
         self.assertEqual(result['data']['committed_units'], 1)
         self.assertEqual(len(calls), 1)
         self.assertEqual(timeouts, [60])
         wire_schema=calls[0]['response_format']['json_schema']['schema']
         from adapters.secretary_school.notes import book_note_schema
-        self.assertEqual(wire_schema,book_note_schema(json.loads(calls[0]['messages'][1]['content'])['input']['text']))
+        source=json.loads(calls[0]['messages'][1]['content'])['input']
+        self.assertEqual(wire_schema,book_note_schema(source['text']))
+        self.assertEqual(len(source['excerpt_choices']),6)
+        self.assertEqual(source['text'],unit['text'])
+        self.assertEqual(source['locator'],strict_locator(unit['locator']))
+        self.assertEqual([source['source_ref']],json.loads(calls[0]['messages'][1]['content'])['source_refs'])
+        learned=self.call('query_learned_material',{'query':'Selected quote interpretation'})['data']['records']
+        self.assertEqual(len(learned),1)
+        self.assertEqual(learned[0]['note']['supporting_excerpt'],source['excerpt_choices'][1])
+        self.assertIn('Keep  exact spacing;',learned[0]['note']['supporting_excerpt'])
         self.assertIn('exact contiguous substring',wire_schema['properties']['supporting_excerpt']['description'])
         self.assertIn('unchanged',wire_schema['properties']['locator']['description'])
         self.assertEqual(self.store.conn.execute('SELECT COUNT(*) FROM usage_ledger').fetchone()[0], 1)

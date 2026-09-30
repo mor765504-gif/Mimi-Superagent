@@ -91,7 +91,7 @@ class RunnerTests(unittest.IsolatedAsyncioTestCase):
             'In secretary_application_proposal give one concrete application clearly labeled as your proposal, never as a quoted author instruction.',
             'Fill other fields only when supported, using null and an explicit unknown reason when information is absent.',
             'Copy source_ref and locator unchanged, keep the excerpt exact, and never invent evidence or perform external actions.',
-            'First choose the supporting excerpt from the enum supplied in the requested schema, copying it verbatim.',
+            'First choose one supporting_excerpt from input.excerpt_choices, copying it verbatim.',
             'Base author_claim only on that selected excerpt; the full source provides context, not additional evidence for author_claim.',
         ):
             self.assertIn(instruction, system['content'])
@@ -128,6 +128,29 @@ class RunnerTests(unittest.IsolatedAsyncioTestCase):
         for _, body, _ in self.transport.requests:
             self.assertEqual(body['response_format']['json_schema']['schema'], schema)
             self.assertIn('Base author_claim only on that selected excerpt', body['messages'][0]['content'])
+
+    async def test_book_note_explicit_choices_preserve_quote_and_reject_rewriting(self):
+        quote = 'Record  decisions exactly.\nKeep the original punctuation!'
+        choices = [quote, 'Review the approved meeting agenda.']
+        schema = {'type': 'object', 'properties': {
+            'supporting_excerpt': {'type': 'string', 'enum': choices}},
+            'required': ['supporting_excerpt'], 'additionalProperties': False}
+        request = req(task_kind=TaskKind.BOOK_NOTE,
+                      input_payload={'text': '\n'.join(choices), 'excerpt_choices': choices},
+                      output_schema=schema)
+        payload = {'supporting_excerpt': quote}
+        result = await self.run_case([reply(json.dumps(payload))], request=request)
+        self.assertEqual(result.status, Status.COMPLETED)
+        self.assertEqual(result.payload, payload)
+        body = self.transport.requests[0][1]
+        self.assertEqual(json.loads(body['messages'][1]['content'])['input']['excerpt_choices'],
+                         body['response_format']['json_schema']['schema']['properties']['supporting_excerpt']['enum'])
+        rewritten = {'supporting_excerpt': quote.replace('  ', ' ')}
+        result = await self.run_case([reply(json.dumps(rewritten))] * 2, request=request)
+        self.assertEqual(result.status, Status.PARTIAL)
+        self.assertEqual(result.errors, ('invalid_structured_output',))
+        self.assertIsNone(result.payload)
+        self.assertEqual(len(self.transport.requests), 2)
 
     async def test_required_tool_then_structured_answer(self):
         for choice in ('required', {'type': 'function', 'function': {'name': 'lookup'}}):
