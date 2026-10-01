@@ -119,6 +119,8 @@ class Attempt:
     usage_ref: str
     uncertain: bool = False
     accounting_failed: bool = False
+    unavailable: bool = False
+    continuation: tuple = field(default=(), repr=False)
 
 
 class OpenRouterClient:
@@ -133,7 +135,9 @@ class OpenRouterClient:
             provider['order'] = list(self.config.provider_order)
         if self.config.require_parameters:
             provider['require_parameters'] = True
-        return {'model': self.config.model, 'messages': messages,
+        # Provider-specific stateless continuation never crosses into DS.
+        wire_messages = [{k: v for k, v in m.items() if k != '_codex_output'} for m in messages]
+        return {'model': self.config.model, 'messages': wire_messages,
                 'max_tokens': budget.output_tokens,
                 'reasoning': {'effort': self.config.reasoning_effort},
                 'usage': {'include': True}, 'provider': provider}

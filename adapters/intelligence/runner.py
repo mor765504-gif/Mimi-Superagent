@@ -60,7 +60,7 @@ async def execute(request, context, tools, usage_sink, *, client, sleep=asyncio.
                     'input': request.input_payload, 'source_refs': request.source_refs}, allow_nan=False)}]
     if request.task_kind == TaskKind.BOOK_NOTE:
         messages[0]['content'] += '\n\n' + BOOK_NOTE_INSTRUCTION
-    refs = []
+    refs, fallback_errors = [], []
     calls, local_calls, retries, repairs = 0, 0, 0, 0
     seen_call_ids = set()
     tool_choice = request.tool_choice
@@ -70,7 +70,7 @@ async def execute(request, context, tools, usage_sink, *, client, sleep=asyncio.
     def result(status, error=None, payload=None):
         return ExecutionResult(request.execution_id, status, payload, source_refs(request),
                                ('source verification not performed by P2',) if request.source_refs else (),
-                               (error,) if error else (), tuple(refs))
+                               tuple(fallback_errors) + (error,) if error else (), tuple(refs))
 
     if context.cancel_token.is_set():
         return result(Status.CANCELLED)
@@ -98,7 +98,28 @@ async def execute(request, context, tools, usage_sink, *, client, sleep=asyncio.
             return result(Status.CANCELLED)
         if attempt.uncertain:
             return result(Status.UNCERTAIN, 'provider_execution_unknown')
+        # Switching this local variable lasts only for this execute() call.
+        # The shared factory/client remains Luna-first for the next request.
         response = attempt.response
+        exhausted = retries >= 2 or (response is not None and response.status in (502, 503)
+                                   and retry_delay(response.headers) > 60)
+        fallback_reason = getattr(client, 'fallback_reason', lambda *a, **k: None)(
+            attempt, retries_exhausted=exhausted)
+        if fallback_reason:
+            fallback_errors.append(fallback_reason)
+            # Some DS routes ignore response_format; keep host validation strict
+            # and also make the exact output contract visible in the prompt.
+            messages[0] = dict(messages[0], content=messages[0]['content'] +
+                '\nOutput contract definition (not the answer):\n<schema>\n' +
+                json.dumps(request.output_schema, allow_nan=False) +
+                '\n</schema>\nAfter any required tools, return ONE JSON object with these root keys: ' +
+                ', '.join(request.output_schema['properties']) +
+                '. Fill them with answer data from the input/tool results. Do NOT repeat the schema, '
+                'add explanations, or use markdown.')
+            client, retries = client.fallback, 0
+            continue
+        if getattr(attempt, 'unavailable', False):
+            return result(Status.UNAVAILABLE, 'provider_auth_unavailable')
         if response.status != 200:
             if response.status in (429, 502, 503):
                 if calls >= request.budget.model_calls:
@@ -151,7 +172,10 @@ async def execute(request, context, tools, usage_sink, *, client, sleep=asyncio.
                                          'function': {'name': fn['name'], 'arguments': fn['arguments']}})
             except (KeyError, TypeError, ValueError):
                 return result(Status.UNAVAILABLE, 'tool_permission_or_arguments_rejected')
-            messages.append({'role': 'assistant', 'content': None, 'tool_calls': continuation})
+            assistant = {'role': 'assistant', 'content': None, 'tool_calls': continuation}
+            if getattr(attempt, 'continuation', ()):
+                assistant['_codex_output'] = attempt.continuation
+            messages.append(assistant)
             for call_id, tool, args in prepared:
                 if context.cancel_token.is_set():
                     return result(Status.CANCELLED)
