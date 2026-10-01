@@ -1,10 +1,34 @@
-# 2026-09-30 closeout：真实验收进行中
+# 2026-09-30 closeout：部署、真实验收与冻结记录
 
-**总体状态：IN PROGRESS / UNACCEPTED；尚未冻结。** 主控维护本记录；下方保留早期执行器记录和每次实际失败，不将中间提交或上传当作最终验收。
+**总体状态：FROZEN，含用户明确批准的费用覆盖例外。** 以顶部最终记录为准；下方保留早期状态、失败与测试基线，不以成功覆盖历史事实。
 
-## 当前摘要（2026-10-01 03:07 +08）
+## 当前摘要（2026-10-01 11:05 +08，已冻结；保留批准例外）
 
-生产 `c20e484cc64a-closeout`，Core/main/school active，六通道running/connected，服务NRestarts均0。DGP、P3、P4和授权四页材料的学习/查询已完成各自限定真实路径。技能候选v5实际三场景trigger/skip/stop全部通过，已形成绑定default目标的P2发布单，**等待具体确认，尚未发布或完成正式窗口消费，不可冻结**。Moodle修复部署后真实新抓取23项、0错误；最新完整冒烟48 PASS / 1 FAIL / 0 SKIP，唯一失败为费用覆盖：118次调用中11次unknown，保持原样，需要明确接受例外或继续处理，不能冒称全绿。所有原测试与失败基线保留。
+本轮限定功能已部署并完成下列真实路径验收。最终生产源码为 **8600c41e4bec8c7e29a72efadd67d1482bb13812**，PR #129 已合并，集成提交 **9858fd974569982b16826bb6994f313f1e018143**；文档后续上传不改变tested/deployed基线。Core/main/school均active/running，主五通道及独立school一通道全部connected。
+
+学习所得 `hisho-meeting-materials` v5已通过真实Lark绑定确认发布，canonical action done、candidate published、default head v5。重启后实际主窗口工具轨迹确认 `skills_list success=true`、`skill_view success=true / readiness_status=available / setup_needed=false`，读取来源为受管发布view。旧会话上下文压缩曾延迟约3分钟；随后Lark最终回复也已送达，界面明确显示“复验通过”、同一来源路径及触发/停止边界，与已持久化工具回执一致。
+
+DGP、P3、P4、四页材料学习/查询、v5三场景及Moodle修复的既有通过边界保持。03:07完整冒烟 **48 PASS / 1 FAIL / 0 SKIP** 的唯一FAIL为11次unknown费用；用户已明确同意作为冻结例外，未补零、未改成全绿。11:02新只读overview显示工程8green、ra-monitor既定maintenance，attendance/Moodle green，WhatsApp既定disabled；这次窄检查不冒充重新跑完整冒烟。
+
+11:05已关闭本轮三位native工程执行器，并停止五路Luna监督协调（两个父进程及其当时存活的两个后代，共四进程），实查残留0；旧工程launcher/监督脚本匹配也为0。生产服务和业务调度继续运行。此为实现、部署、真实验收后的冻结，费用例外保留，文字回复延迟已结束。
+
+## 最终修复与重启验收
+
+- 修复基线8600c41：默认窗口只接两个原生技能reader；发布新目录显式0755且已有目录不放宽；原生home/skills只保留既有独占Core ACL；Core采用空的只读home挂载及三个精确只读bind。
+- 服务器既有依赖环境 **26项受影响测试PASS**；原生Linux **8项ACL测试PASS**；worker另报告发布/技能相关45项PASS。先前错误本地解释器缺依赖的失败保留，未修改测试去绕过。
+- 激活时旧mask已归零，Core启动检查实际失败并自动重试3次；首次恢复既有x/rx mask后成功。补丁应用后网关初始化和新原生消费进程均保持mask。最终Core NRestarts=3（如实保留），main/school=0，三服务均active/running。
+- 重启后Core实际mount namespace以Core UID成功读回同一v5/hash；config/skills/plugins只读，`.env`与sessions不可读。实际Hermes UID和实际Lark主窗口均读到同一技能；只读验收未查询日程或执行业务。
+- usage bridge恰在Core重启间隙报CoreUnavailable；恢复Core后重跑既有幂等bridge，Result=success / ExecMainStatus=0。11:05 systemctl failed列表为空，Lark维修窗口已回报恢复。
+- 回滚：保留前一immutable release `c20e484cc64a-closeout`；本次切换前native constants/config/probe备份位于既有私有stage的 `blocker-activation-backup-8600c41e4bec`。恢复须按文件差异和原链接协调，技能P2审批/head不因源码回滚而被擅自改写；撤回技能仍走既有审批服务。不得整库回滚或覆盖新增业务数据。
+
+## 2026-10-01 具体审批后的发布修复
+
+- 用户同意后发送真实 Lark 绑定确认；generation 0、1均failed/filesystem_error，无head切换。通过现有host stage API增加request_generation，内容、artifact、v5、default目标及expected head均保持不变；未修改数据库绕过审批。
+- 宿主原生发现先暴露 `.hermes` 与 `skills` 的既有Core ACL被chmod(0700)清空effective mask；只恢复原有授权，未新授身份。Core实际namespace进一步复现 `/home` mode000，因 `ProtectHome=true` 阻断窄bind的父目录遍历。改为只读空home的 `ProtectHome=tmpfs`，仅保留config/skills/plugins三个既有只读bind。
+- Core namespace内以Core UID执行原生发现通过；三个输入可读不可写，`.env`与sessions不可读不可写。generation2真实Lark发布返回ok；canonical head v5与原内容hash一致。
+- Core UMask0077导致新建发布目录实际0700。对本次四个已校验、Core拥有的发布目录恢复预期0755后，真实Hermes UID原生发现listed=true、readiness=available、setup_needed=false，source_path指向发布view。版本/内容/审批/head未改变。
+- 第一次正式主窗口验收如实返回没有skills_list/skill_view。修复接线只加入`assisthub-skills-read`（两个原生reader），不开放skill_manage；消费者实测后续通过，见顶部最终记录。
+- 目录ACL保持补丁服务器8项定向测试通过，覆盖Linux实际ACL mask；本地7通过/1 Linux专用跳过。既有P34扩展测试曾因错误本地解释器缺pypdf/httpx等依赖失败，不能当作产品通过；最终使用已配置的服务器解释器26项重验PASS，见顶部记录。
 
 ## 初始记录的证据边界与准确基线
 
