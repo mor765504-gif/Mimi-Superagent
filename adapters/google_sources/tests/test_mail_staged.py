@@ -1,0 +1,380 @@
+"""Staged mail reading: checkpoint recovery and explicit, bounded reanalysis.
+
+Offline only: fake Gmail, a fake model that counts calls and a fake (or real, local)
+Core. No network, credentials or private mail."""
+import json
+import os
+import stat
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from adapters.google_sources import mail_processing, reanalyze, uni_mail, watch
+from adapters.google_sources.llm import ModelError
+from adapters.google_sources.tests.test_mail_safety import NOW, Api, Core, Model, item, keep, message
+from adapters.gcal_projection.google import GoogleNotFound
+from assisthub_core.core_protocol import CoreUnavailable
+from assisthub_core.store import Store
+
+TEXT = "Time: 3.15 pm - 5 pm"
+
+
+class FlakyCore(Core):
+    """Core that is down for ingest and/or usage until switched back on."""
+
+    def __init__(self, store=None, ingest_down=False, usage_down=False):
+        super().__init__(store)
+        self.ingest_down, self.usage_down, self.ingest_calls = ingest_down, usage_down, 0
+
+    def ingest(self, envelope):
+        self.ingest_calls += 1
+        if self.ingest_down:
+            raise CoreUnavailable("offline fixture")
+        return super().ingest(envelope)
+
+    def record_usage(self, usage):
+        if self.usage_down:
+            raise CoreUnavailable("offline fixture")
+        super().record_usage(usage)
+
+
+class StagedBase(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.path = Path(self.tmp.name)
+
+    def watcher(self, api, model, core=None, account="student@example.edu"):
+        return watch.Watcher(api, core or Core(), watch.State(self.path / "state.json"), model,
+                             now=lambda: NOW, account=account)
+
+    def extract_calls(self, model):
+        return sum(1 for _, _, subsystem in model.calls if subsystem == watch.SUBSYSTEM)
+
+    def check_calls(self, model):
+        return sum(1 for _, _, subsystem in model.calls if subsystem.endswith(":check"))
+
+    def stage_files(self):
+        root = self.path / mail_processing.DIR_NAME
+        return sorted(p.name.split(".")[1] for p in root.glob("*.json")) if root.is_dir() else []
+
+
+class StageRecoveryTest(StagedBase):
+    def test_verification_failure_retries_only_verification(self):
+        api, core = Api(message("m", TEXT)), Core()
+        first = Model({"items": [item()]}, ModelError("offline failure"))
+        self.assertEqual(self.watcher(api, first, core).read_university(["m"])["read_failed"], 1)
+        self.assertEqual(self.stage_files(), ["extracted", "failed"])
+        second = Model(keep([item()]))
+        self.assertEqual(self.watcher(api, second, core).read_university(["m"])["read"], 1)
+        self.assertEqual((self.extract_calls(second), self.check_calls(second)), (0, 1))
+        self.assertEqual([u["subsystem"] for u in core.usage], ["mail-reader", "mail-reader:check"])
+        self.assertEqual(self.stage_files(), ["core_written"])  # temporary stages and failure cleared
+
+    def test_core_down_resends_only_the_write(self):
+        api, model = Api(message("m", TEXT)), Model({"items": [item()]}, keep([item()]))
+        core = FlakyCore(ingest_down=True)
+        w = self.watcher(api, model, core)
+        w.state.history_id = "1"
+        self.assertEqual(w.read_university(["m"])["read"], 0)
+        self.assertNotIn("m", w.state.read_ids)
+        self.assertIn("m", watch.State(self.path / "state.json").pending_ids)
+        self.assertEqual(len(model.calls), 2)
+        core.ingest_down = False
+        idle = Model()  # any model call would fail: no answers queued
+        self.assertEqual(self.watcher(api, idle, core).read_university(["m"])["read"], 1)
+        self.assertEqual(idle.calls, [])
+        self.assertEqual(core.ingest_calls, 2)
+        self.assertEqual(len(core.usage), 2)  # usage stays recorded once
+        self.assertIn("m", watch.State(self.path / "state.json").read_ids)
+
+    def test_usage_ledger_down_keeps_extraction_and_resends_usage(self):
+        api, core = Api(message("m", TEXT)), FlakyCore(usage_down=True)
+        first = Model({"items": [item()]})
+        self.assertEqual(self.watcher(api, first, core).read_university(["m"])["read"], 0)
+        self.assertEqual(self.extract_calls(first), 1)
+        core.usage_down = False
+        second = Model(keep([item()]))
+        self.assertEqual(self.watcher(api, second, core).read_university(["m"])["read"], 1)
+        self.assertEqual(self.extract_calls(second), 0)
+        self.assertEqual([u["attempt_id"] for u in core.usage], ["fake-1", "fake-1"])  # extraction, then check
+
+    def test_same_message_id_under_two_accounts_is_not_shared(self):
+        api, core = Api(message("m", TEXT)), Core()
+        a = Model({"items": [item()]}, ModelError("offline failure"))
+        self.watcher(api, a, core, account="a@example.edu").read_university(["m"])
+        b = Model({"items": [item()]}, keep([item()]))
+        self.assertEqual(self.watcher(api, b, core, account="b@example.edu").read_university(["m"])["read"], 1)
+        self.assertEqual(self.extract_calls(b), 1)  # a's saved extraction is not reused
+        self.assertEqual(mail_processing.slot_of("A@example.edu", "t-m", "m"),
+                         mail_processing.slot_of("a@example.edu", "t-m", "m"))
+        self.assertNotEqual(mail_processing.slot_of("a@example.edu", "t-m", "m"),
+                            mail_processing.slot_of("b@example.edu", "t-m", "m"))
+
+    def test_restart_after_write_before_receipt_does_not_duplicate_core_event(self):
+        store = Store(self.path / "core.db", self.path / "blobs")
+        self.addCleanup(store.close)
+        api, core = Api(message("m", TEXT)), Core(store)
+        real_save = mail_processing.Checkpoints.save_stage
+
+        def crash_on_receipt(self, key, stage, payload):
+            if stage == "core_written":
+                raise KeyboardInterrupt("simulated crash")
+            return real_save(self, key, stage, payload)
+
+        with patch.object(mail_processing.Checkpoints, "save_stage", crash_on_receipt):
+            with self.assertRaises(KeyboardInterrupt):
+                self.watcher(api, Model({"items": [item()]}, keep([item()])), core).read_university(["m"])
+        idle = Model()
+        self.assertEqual(self.watcher(api, idle, core).read_university(["m"])["read"], 1)
+        self.assertEqual(idle.calls, [])
+        rows = store.conn.execute("SELECT count(*) FROM source_events WHERE kind='email_extract'").fetchone()[0]
+        self.assertEqual(rows, 1)
+        statuses = [r[0] for r in store.conn.execute("SELECT status FROM receipts ORDER BY rowid")]
+        self.assertEqual(statuses, ["accepted", "duplicate"])
+
+    def test_receipt_without_read_mark_is_marked_without_model(self):
+        api, core = Api(message("m", TEXT)), Core()
+        self.watcher(api, Model({"items": [item()]}, keep([item()])), core).read_university(["m"])
+        state = json.loads((self.path / "state.json").read_text())
+        state["read_ids"], state["read_threads"] = [], {}
+        (self.path / "state.json").write_text(json.dumps(state))
+        idle = Model()
+        self.assertEqual(self.watcher(api, idle, core).read_university(["m"])["read"], 1)
+        self.assertEqual(idle.calls, [])
+        self.assertEqual(len([e for e in core.envelopes if e["kind"] == "email_extract"]), 1)
+
+    def test_context_change_does_not_reread_but_stale_extraction_is_redone(self):
+        api, core = Api(message("done", TEXT), message("m", TEXT)), Core()
+        w = self.watcher(api, Model({"items": [item()]}, keep([item()])), core)
+        w.read_university(["done"])
+        first = Model({"items": [item()]}, ModelError("offline failure"))
+        self.watcher(api, first, core).read_university(["m"])
+        changed = core.tool
+
+        def new_context(name, args=None):
+            if name == "get_context":
+                return {"data": {"items": [{"summary": "Different situation now"}]}}
+            return changed(name, args)
+
+        core.tool = new_context
+        second = Model({"items": [item()]}, keep([item()]))
+        result = self.watcher(api, second, core).read_university(["done", "m"])
+        self.assertEqual((result["read"], result["stale"]), (1, 1))
+        self.assertEqual(self.extract_calls(second), 1)  # only m; "done" is not re-read
+        self.assertIn("Different situation now", second.calls[0][1])
+        self.assertIn("Different situation now", second.calls[1][1])
+
+    def test_core_down_with_saved_stage_defers_instead_of_reextracting(self):
+        api, core = Api(message("m", TEXT)), FlakyCore(ingest_down=True)
+        self.watcher(api, Model({"items": [item()]}, keep([item()])), core).read_university(["m"])
+        tool = core.tool
+
+        def down(name, args=None):
+            if name in ("get_context", "get_attendance"):
+                raise CoreUnavailable("offline fixture")
+            return tool(name, args)
+
+        core.tool = down
+        idle = Model()
+        self.assertEqual(self.watcher(api, idle, core).read_university(["m"])["deferred"], 1)
+        self.assertEqual(idle.calls, [])
+        self.assertIn("verified", self.stage_files())
+
+    def test_withdrawn_source_refuses_write(self):
+        api, core = Api(message("m", TEXT)), Core()
+        model = Model({"items": [item()]}, keep([item()]))
+        original = api.fetch
+        checks = []
+
+        def trashed_after_model(url, query=None):
+            result = original(url, query)
+            if "/messages/m" in url and len(model.calls) == 2:
+                checks.append(url)
+                return dict(result, labelIds=["TRASH"])
+            return result
+
+        api.fetch = trashed_after_model
+        w = self.watcher(api, model, core)
+        result = w.read_university(["m"])
+        self.assertEqual((result["read"], result["withdrawn"]), (0, 1))
+        self.assertTrue(checks)
+        self.assertFalse([e for e in core.envelopes if e["kind"] == "email_extract"])
+        self.assertNotIn("m", w.state.pending_ids)
+        self.assertNotIn("m", w.state.read_ids)
+        self.assertEqual([f["reason"] for f in w.checkpoints.failed()], ["withdrawn"])
+        self.assertEqual(self.stage_files(), ["failed"])
+
+    def test_cancelled_run_refuses_write(self):
+        api, core = Api(message("m", TEXT)), Core()
+        w = self.watcher(api, None, core)
+
+        class CancelAfterCheck(Model):
+            def json_chat(inner, system, user, subsystem):
+                answer = Model.json_chat(inner, system, user, subsystem)
+                if subsystem.endswith(":check"):
+                    w.cancelled.set()
+                return answer
+
+        w.model = CancelAfterCheck({"items": [item()]}, keep([item()]))
+        result = w.read_university(["m"])
+        self.assertEqual((result["read"], result["cancelled"]), (0, 1))
+        self.assertFalse([e for e in core.envelopes if e["kind"] == "email_extract"])
+        self.assertIn("m", w.state.pending_ids)  # an interrupted pass is resumed, not dropped
+        resumed = Model()
+        self.assertEqual(self.watcher(api, resumed, core).read_university(["m"])["read"], 1)
+        self.assertEqual(resumed.calls, [])
+
+    def test_repeated_model_failure_is_parked_and_listed(self):
+        api = Api(message("m", TEXT))
+        w = self.watcher(api, Model(*[ModelError("offline failure")] * watch.MAX_ATTEMPTS))
+        for attempt in range(watch.MAX_ATTEMPTS):
+            result = w.read_university(["m"])
+        self.assertEqual(result["parked"], 1)
+        self.assertNotIn("m", w.state.pending_ids)
+        self.assertNotIn("m", w.state.read_ids)
+        failed = w.checkpoints.failed()
+        self.assertEqual([(f["message_id"], f["attempts"], f["parked"]) for f in failed],
+                         [("m", watch.MAX_ATTEMPTS, True)])
+        self.assertEqual(w.read_university(["m"])["read_failed"], 0)  # not retried forever via pending
+
+    def test_stage_files_are_private_and_atomic_api(self):
+        root = self.path / "private"
+        cp = mail_processing.Checkpoints(root)
+        key = mail_processing.stage_key(mail_processing.slot_of("a", "t", "m"), "extracted", rule_version="x")
+        self.assertIsNone(cp.load_stage(key))
+        cp.save_stage(key, "extracted", {"items": []})
+        self.assertEqual(cp.load_stage(key)["payload"], {"items": []})
+        self.assertEqual(stat.S_IMODE(os.stat(root).st_mode), 0o700)
+        self.assertEqual(stat.S_IMODE(os.stat(root / (key + ".json")).st_mode), 0o600)
+        self.assertEqual([p.name for p in root.iterdir() if p.name.endswith(".tmp")], [])
+        for bad in ("../x", "a.extracted.b", key.replace("extracted", "verified") + "/"):
+            with self.assertRaises(ValueError):
+                cp.load_stage(bad)
+        with self.assertRaises(ValueError):
+            cp.save_stage(key, "verified", {})
+        with patch.dict(os.environ, {"ASSISTHUB_MAIL_STATE": str(self.path / "env" / "state.json")}):
+            mail_processing.save_stage(key, "extracted", {"n": 1})
+            self.assertEqual(mail_processing.load_stage(key)["payload"], {"n": 1})
+            self.assertTrue((self.path / "env" / "mail-stages" / (key + ".json")).exists())
+
+    def test_saved_stages_hold_no_mail_body_or_headers(self):
+        body = "SECRET-BODY-LINE\n" + TEXT
+        api = Api(message("m", body, subject="SECRET-SUBJECT", sender="Secret Sender <s@monash.edu>"))
+        evidence = item()
+        self.watcher(api, Model({"items": [evidence]}, ModelError("offline failure"))).read_university(["m"])
+        saved = "".join(p.read_text() for p in (self.path / mail_processing.DIR_NAME).glob("*.json"))
+        for secret in ("SECRET-BODY-LINE", "SECRET-SUBJECT", "Secret Sender", "student@example.edu"):
+            self.assertNotIn(secret, saved)
+
+    def test_backfill_still_skips_read_mail(self):
+        api, model = Api(message("m", TEXT)), Model({"items": [item()]}, keep([item()]))
+        w = self.watcher(api, model)
+        self.assertEqual(w.backfill(since="2026-09-23")["read"], 1)
+        self.assertEqual(w.backfill(since="2026-09-23")["read"], 0)
+        self.assertEqual(len(model.calls), 2)
+
+
+class ReanalyzeTest(StagedBase):
+    def setUp(self):
+        super().setUp()
+        self.api = Api(message("a", TEXT, received="2026-09-25T08:00:00+08:00"),
+                       message("b", TEXT, received="2026-09-26T08:00:00+08:00"),
+                       message("shop", TEXT, sender="Shop <deals@shop.example>"))
+        self.core = Core()
+        fetch = self.api.fetch
+
+        def fetch_or_404(url, query=None):
+            if "/messages/" in url and url.rsplit("/", 1)[1] not in self.api.messages:
+                raise GoogleNotFound(404, "not found")
+            return fetch(url, query)
+
+        self.api.fetch = fetch_or_404
+        w = self.watcher(self.api, Model({"items": [item()]}, keep([item()]), {"items": [item()]}, keep([item()])),
+                         self.core)
+        self.assertEqual(w.read_university(["a", "b", "shop"])["read"], 2)
+
+    def run_cli(self, *argv, model=None):
+        args = reanalyze.parse_args(list(argv))
+        return reanalyze.run(args, self.api, self.core, model, self.path / "state.json",
+                             account="student@example.edu", now=lambda: NOW)
+
+    def snapshot(self):
+        root = self.path / mail_processing.DIR_NAME
+        return ((self.path / "state.json").read_bytes(),
+                sorted((p.name, p.read_bytes()) for p in root.iterdir()))
+
+    def test_preview_makes_no_model_call_and_no_write(self):
+        before, envelopes = self.snapshot(), len(self.core.envelopes)
+        with patch.object(uni_mail, "RULE_VERSION", "pipeline-next"):
+            out = self.run_cli("--since", "2026-09-23", "--rule-version", "pipeline-next",
+                               "--reason", "rule change", "--limit", "5")
+        self.assertEqual((out["mode"], out["candidates"], out["selected"]), ("preview", 2, ["a", "b"]))
+        self.assertEqual(self.snapshot(), before)
+        self.assertEqual(len(self.core.envelopes), envelopes)
+        self.assertNotIn("result", out)
+
+    def test_current_rule_version_has_nothing_to_redo(self):
+        out = self.run_cli("--since", "2026-09-23", "--rule-version", uni_mail.RULE_VERSION,
+                           "--reason", "check", "--limit", "5")
+        self.assertEqual((out["candidates"], out["already_current"]), (0, 2))
+
+    def test_apply_reanalyses_exactly_the_selected_ids_under_the_new_rule(self):
+        state_before = (self.path / "state.json").read_bytes()
+        model = Model({"items": [item("Corrected")]}, keep([item("Corrected")]))
+        with patch.object(uni_mail, "RULE_VERSION", "pipeline-next"):
+            out = self.run_cli("--message-id", "b", "--rule-version", "pipeline-next",
+                               "--reason", "audience rule fix", "--limit", "1", "--apply", model=model)
+            self.assertEqual(out["selected"], ["b"])
+            self.assertEqual(out["result"]["read"], 1)
+            again = self.run_cli("--since", "2026-09-23", "--rule-version", "pipeline-next",
+                                 "--reason", "audience rule fix", "--limit", "5")
+        self.assertEqual(len(model.calls), 2)
+        latest = [e for e in self.core.envelopes if e["kind"] == "email_extract"][-1]
+        self.assertEqual((latest["source_event_id"], latest["payload"]["items"][0]["title"]), ("b", "Corrected"))
+        self.assertEqual((again["selected"], again["already_current"]), (["a"], 1))  # "a" untouched
+        self.assertEqual((self.path / "state.json").read_bytes(), state_before)  # read state never rewritten
+        self.assertEqual(self.core.tools[-2:], ["sync_email_items", "plan_schedule"])
+
+    def test_limit_bounds_the_apply_set(self):
+        model = Model({"items": []})
+        with patch.object(uni_mail, "RULE_VERSION", "pipeline-next"):
+            out = self.run_cli("--since", "2026-09-23", "--rule-version", "pipeline-next",
+                               "--reason", "rule change", "--limit", "1", "--apply", model=model)
+        self.assertEqual((out["candidates"], out["selected"], out["result"]["read"]), (2, ["a"], 1))
+        self.assertEqual(len(model.calls), 1)
+
+    def test_non_university_or_unknown_ids_are_not_selected(self):
+        with patch.object(uni_mail, "RULE_VERSION", "pipeline-next"):
+            out = self.run_cli("--message-id", "shop", "--message-id", "missing", "--rule-version",
+                               "pipeline-next", "--reason", "x", "--limit", "5")
+        self.assertEqual((out["selected"], out["excluded"], out["not_found"]), ([], 1, ["missing"]))
+
+    def test_apply_refuses_a_rule_version_this_code_does_not_implement(self):
+        model = Model()
+        out = self.run_cli("--message-id", "a", "--rule-version", "pipeline-future", "--reason", "x",
+                           "--limit", "1", "--apply", model=model)
+        self.assertEqual(out["error"], "rule_version_not_current")
+        self.assertEqual(model.calls, [])
+
+    def test_arguments_are_required_and_bounded(self):
+        base = ["--rule-version", "v", "--reason", "r"]
+        for argv in (base + ["--limit", "1"],  # no scope
+                     ["--since", "2026-09-23", "--reason", "r", "--limit", "1"],
+                     ["--since", "2026-09-23", "--rule-version", "v", "--limit", "1"],
+                     ["--since", "2026-09-23"] + base,
+                     ["--since", "2026-09-23", "--limit", "0"] + base,
+                     ["--since", "2026-9-23", "--limit", "1"] + base,
+                     ["--since", "2026-09-23", "--rule-version", "v", "--reason", " ", "--limit", "1"]):
+            with self.subTest(argv=argv), patch("sys.stderr"), self.assertRaises(SystemExit):
+                reanalyze.parse_args(argv)
+
+    def test_backfill_after_reanalysis_still_skips(self):
+        model = Model()
+        self.assertEqual(self.watcher(self.api, model, self.core).backfill(since="2026-09-23")["read"], 0)
+        self.assertEqual(model.calls, [])
+
+
+if __name__ == "__main__":
+    unittest.main()
