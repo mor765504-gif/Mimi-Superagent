@@ -39,7 +39,7 @@
 - pending_decision：敏感 provider 白名单与未知端点（mail watcher `DEEPSEEK_BASE_URL`、default delegation 子代理 Hermes 内置 deepseek 端点、school provider env、shadow worker）；是否挂起三个订阅写工具；影子链停用/删除；第二邮箱自动对账。
 - live_pending：C2 collector、C3 bridge、C4 邮件阶段、C5 对账（另需接线并满足 C5 切换门槛）均待部署后观测；mail watcher 部署后待处理邮件会各做一次完整提取。
 - unknown：`/etc/assisthub-mcp/luna.env` 与 school runtime 内容（mirror 不覆盖，C2 collector 部署后可见变量名）；Hermes 补丁是否实际安装；`/v1/secretary/brief` 调用方；影子 worker 生效代码 `0a95405a`。
-- 已知未处理：school 人设比对仍指向不存在的 SOUL.md（与已修的 frugal 同类）；`deploy/hermes` 配置模板落后生产（记录于 CONTROL C2）；主机磁盘 86%（Core `host` degraded）。
+- 已知未处理：school 窗口位于独立 HOME（`/var/lib/assisthub-school`），sre drift 根本不比对其人设与配置（观测缺口，非映射错误）；`deploy/hermes` 配置模板落后生产（记录于 CONTROL C2）；主机磁盘 86%（Core `host` degraded）。
 
 ## 回滚
 
