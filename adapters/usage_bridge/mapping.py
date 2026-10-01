@@ -8,6 +8,12 @@ Every record gets a deterministic attempt_id, so Core's insert-once ledger makes
 re-run a no-op. Hermes totals only grow, so each run records the growth since the
 counts last recorded for that key; the attempt_id names the call count it reached.
 
+Hermes attempt ids are namespaced by source and epoch (see hermes.py). The legacy
+``default`` source at epoch 0 keeps the original ``hermes:<key>:calls<N>`` ids so the
+records already in Core stay the same facts; every other source/epoch uses
+``hermes:<source_id>:e<epoch>:<key>:calls<N>``. Token growth without new calls is a
+token-only record ``...:calls<N>:tokens<T>`` (raw_usage.delta.api_call_count == 0).
+
 Token semantics differ and are converted here, never guessed:
   Hermes input_tokens excludes cache reads/writes; Core input_tokens includes cached
   input and prices cached_input_tokens separately.
@@ -54,25 +60,43 @@ def hermes_key(row):
     return "%s:%s:%s:%s" % (row["session_id"], row.get("task") or "chat", row["model"], base)
 
 
-def map_hermes_delta(row, previous):
+DEFAULT_SOURCE = "default"
+TOKEN_COUNTERS = HERMES_COUNTERS[1:]
+
+
+def attempt_prefix(source_id=DEFAULT_SOURCE, epoch=0):
+    if source_id == DEFAULT_SOURCE and epoch == 0:
+        return "hermes"  # legacy ids, already in Core
+    return "hermes:%s:e%d" % (source_id, epoch)
+
+
+def map_hermes_delta(row, previous, source_id=DEFAULT_SOURCE, epoch=0):
     """Usage record for what a Hermes session_model_usage row gained since ``previous``
-    (a dict of HERMES_COUNTERS, zeros for a never-seen key). None when nothing new."""
+    (a dict of HERMES_COUNTERS, zeros for a never-seen key). None when nothing new.
+    One record may cover several calls (raw_usage.delta.api_call_count); token growth
+    with an unchanged call count is a token-only record, never dropped or given a call."""
     previous = previous or {}
     delta = {k: int(row.get(k) or 0) - int(previous.get(k) or 0) for k in HERMES_COUNTERS}
     if any(v < 0 for v in delta.values()):
         raise ValueError("counters went backwards for %s" % hermes_key(row))
-    if delta["api_call_count"] == 0:
+    if not any(delta.values()):
         return None
+    calls = int(row.get("api_call_count") or 0)
+    attempt_id = "%s:%s:calls%d" % (attempt_prefix(source_id, epoch), hermes_key(row), calls)
+    token_only = delta["api_call_count"] == 0
+    if token_only:
+        attempt_id += ":tokens%d" % sum(int(row.get(k) or 0) for k in TOKEN_COUNTERS)
     task = row.get("task") or "chat"
     record = normalize.from_generic_usage(
         {"input_tokens": delta["input_tokens"] + delta["cache_read_tokens"] + delta["cache_write_tokens"],
          "output_tokens": delta["output_tokens"], "cached_input_tokens": delta["cache_read_tokens"]},
-        attempt_id="hermes:%s:calls%d" % (hermes_key(row), row["api_call_count"]),
+        attempt_id=attempt_id,
         subsystem="hermes" if task == "chat" else "hermes:%s" % task,
         provider=row.get("billing_provider") or "unknown", requested_model=row["model"],
         response_model=row["model"], started_at=_iso(row.get("last_seen")))
     record["raw_usage"] = {"source": "hermes session_model_usage", "delta": delta,
                            "calls_from": int(previous.get("api_call_count") or 0),
+                           "token_only": token_only, "hermes_source": source_id, "epoch": epoch,
                            "hermes_estimated_cost_usd_total": row.get("estimated_cost_usd")}
     return pricing.price(record)
 

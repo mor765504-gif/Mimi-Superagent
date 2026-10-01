@@ -1,5 +1,10 @@
 # Default profile: P8 subscription tools
 
+> **2026-10-01 (user decision, convergence):** the three write tools `record_subscription`,
+> `record_subscription_observation` and `manage_subscription_reminder` are suspended from the
+> Core MCP surface (`ALLOWED_TOOLS`); only `get_subscriptions` is exposed. The text below is the
+> original P8 wiring note and no longer describes the exposed set.
+
 At baseline `e949810`, the main secretary profile already receives these tools
 through the existing Core MCP server:
 

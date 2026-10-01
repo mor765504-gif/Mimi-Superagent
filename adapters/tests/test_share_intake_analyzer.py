@@ -113,6 +113,16 @@ class AnalyzerTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             analyzer.DeepSeekChat("key", "")  # no guessed model id
 
+    def test_deepseek_missing_response_id_gets_a_fresh_local_attempt_id(self):
+        def post(url, headers, body, timeout):
+            return 200, json.dumps({"id": "", "model": "deepseek-flash", "usage": {
+                "prompt_tokens": 10, "completion_tokens": 1},
+                "choices": [{"message": {"content": "{\"proposals\": []}"}}]}).encode()
+        chat = analyzer.DeepSeekChat("key", "deepseek-flash", post=post)
+        ids = [chat.complete([])[1]["attempt_id"] for _ in range(2)]
+        self.assertTrue(all(i.startswith("deepseek:local:") for i in ids), ids)
+        self.assertNotEqual(ids[0], ids[1])
+
 
 if __name__ == "__main__":
     unittest.main()

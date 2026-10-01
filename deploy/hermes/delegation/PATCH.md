@@ -83,7 +83,7 @@ PYTHONDONTWRITEBYTECODE=1 "$src/venv/bin/python" \
 这些结果不等于真实子代理模型/邮箱查询或 Lark 端验收；实际子工具表和首次查询仍待核验。
 
 生产配置及三个源码文件的同组回滚位置见
-[本轮交接](../../../docs/program/HANDOVER-2026-09-30.md)。下文保留部署方法与原始测试边界。
+[本轮交接](../../../docs/history/2026-09-29-mimi-upgrade/HANDOVER-2026-09-30.md)。下文保留部署方法与原始测试边界。
 
 基线：AssistHub `e949810f29540418340bc1ab44ad817c98da9287`，输入为提供的生产
 Hermes 0.21.4 源码副本 `.private/dgp/vps-hermes/`。本包仅交付四个指定文件，

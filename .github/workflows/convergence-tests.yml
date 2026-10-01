@@ -1,0 +1,32 @@
+name: convergence-tests
+
+# Required unit suites (C1). Fails on install failure, any test failure/error, a suite that
+# collects 0 tests, or a skip outside the OPTIONAL list in .github/scripts/run_required_tests.py.
+# OPTIONAL tests need a real Hermes install or private material and are not run here.
+
+on:
+  pull_request:
+  push:
+    branches: [main, 'area/**', 'claude/**']
+
+permissions:
+  contents: read
+
+jobs:
+  required:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0  # flight_compare persona tests read a base commit with git show
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install pinned test dependencies
+        run: |
+          python -m pip install --disable-pip-version-check \
+            -r adapters/secretary_school/requirements.txt \
+            -r adapters/ebook_acquire/requirements.txt
+      - name: Required suites
+        run: python .github/scripts/run_required_tests.py

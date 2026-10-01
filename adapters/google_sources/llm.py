@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import os
+import uuid
 from datetime import datetime, timezone
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
@@ -14,6 +15,14 @@ from assisthub_core.usage import pricing as _pricing
 
 DEFAULT_BASE = "https://api.deepseek.com"
 DEFAULT_MODEL = "deepseek-flash"
+
+
+def _attempt_id(response_id):
+    """Core dedupes usage by attempt_id, so a response without a usable id gets a fresh
+    local one rather than a shared "deepseek:None" that would swallow later calls."""
+    if isinstance(response_id, str) and response_id.strip():
+        return "deepseek:%s" % response_id
+    return "deepseek:local:%s" % uuid.uuid4()
 
 
 class ModelError(Exception):
@@ -53,8 +62,8 @@ class DeepSeek:
             raise ModelError("deepseek http %d" % status)  # the body is not echoed
         data = json.loads(raw)
         usage = _pricing.price(_normalize.from_deepseek_usage(
-            data.get("usage"), attempt_id="deepseek:%s" % data.get("id"), subsystem=subsystem,
-            requested_model=self.model, response_model=data.get("model"), request_id=data.get("id"),
+            data.get("usage"), attempt_id=_attempt_id(data.get("id")), subsystem=subsystem,
+            requested_model=self.model, response_model=data.get("model"), request_id=data.get("id") or None,
             started_at=started_at))
         try:
             content = json.loads(data["choices"][0]["message"]["content"])

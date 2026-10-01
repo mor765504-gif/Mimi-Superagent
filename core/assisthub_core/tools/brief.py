@@ -19,6 +19,8 @@ Sections:
                counted, not listed) and threads where the user wrote last and has had
                no reply for two days
   drive        files other people changed or shared with the user in the last day
+  reconcile    optional, only when the caller supplies mail assessments: per-item
+               judgements and per-mailbox coverage; "closed" only from write receipts
 """
 from __future__ import annotations
 
@@ -300,8 +302,44 @@ def drive_section(file_rows, now, window=DRIVE_WINDOW):
             "more": max(0, len(items) - DRIVE_LISTED), "gaps": []}
 
 
+RECONCILE_FIELDS = ("item_kind", "item_id", "assessment", "reason", "evidence_refs")
+
+
+def reconcile_section(assessments, coverage, receipts=None):
+    """Projection of reconcile_assess.assess_mail output. matched is only a proposal;
+    the user is told something was closed for them only from reconcile_mail receipts."""
+    if assessments is None:
+        return _section_from_error("reconcile assessments unavailable")
+    coverage = coverage or {}
+    gaps = []
+    if not coverage:
+        gaps.append("no mailbox coverage supplied")
+    rows = []
+    for account in sorted(coverage, key=str):
+        entry = coverage[account] or {}
+        rows.append({"account": account, "watermark": entry.get("watermark"),
+                     "observed_at": entry.get("observed_at"), "complete": entry.get("complete") is True,
+                     "error": entry.get("error"), "last_success": entry.get("last_success")})
+        if entry.get("error"):
+            gaps.append("%s: mailbox read failed (%s)" % (account, entry["error"]))
+        elif entry.get("complete") is not True:
+            gaps.append("%s: mailbox coverage incomplete" % account)
+    listed = {name: [{f: a.get(f) for f in RECONCILE_FIELDS} for a in assessments if a.get("assessment") == name]
+              for name in ("matched", "suspected", "unresolved")}
+    counts = {name: sum(1 for a in assessments if a.get("assessment") == name)
+              for name in ("matched", "suspected", "checked_no_evidence", "unresolved")}
+    receipts = receipts or {}
+    closed = {"completed": list(receipts.get("completed") or []), "received": list(receipts.get("received") or [])}
+    status = "unknown" if gaps else ("ok" if listed["suspected"] or listed["unresolved"] or listed["matched"]
+                                     or closed["completed"] or closed["received"] else "empty")
+    return {"status": status, "counts": counts, "matched_proposed": listed["matched"],
+            "suspected": listed["suspected"], "unresolved": listed["unresolved"],
+            "closed_by_receipt": closed, "coverage": rows, "gaps": gaps}
+
+
 def get_brief(now, moodle_rows, attendance_response, overview_response, cost_response, ledger_ever_used=True,
-              task_groups=None, waiting_groups=None, schedule=None, actions=None, google_rows=None):
+              task_groups=None, waiting_groups=None, schedule=None, actions=None, google_rows=None,
+              reconcile=None):
     today = now.astimezone(LOCAL_TZ).date()
     system = system_section(overview_response)
     sections = {
@@ -318,6 +356,9 @@ def get_brief(now, moodle_rows, attendance_response, overview_response, cost_res
         sections["mail"] = mail_section(google_rows.get("email"), google_rows.get("sent_thread"), now,
                                         extract_rows=google_rows.get("email_extract"))
         sections["drive"] = drive_section(google_rows.get("file"), now)
+    if reconcile is not None:  # optional projection; absent unless the caller supplies assessments
+        sections["reconcile"] = reconcile_section(reconcile.get("assessments"), reconcile.get("coverage"),
+                                                  reconcile.get("receipts"))
     gaps = []
     for name, section in sections.items():
         if section["status"] == "unavailable":

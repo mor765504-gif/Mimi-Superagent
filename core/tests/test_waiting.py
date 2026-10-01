@@ -4,6 +4,7 @@ import shutil
 import sqlite3
 import tempfile
 import unittest
+from unittest import mock
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -106,31 +107,64 @@ class MigrationTest(unittest.TestCase):
 
 
 class CoreSocketWaitingTest(unittest.TestCase):
-    def test_record_list_update_over_socket(self):
+    """The loop over a real Core socket, under a controlled clock. On the tool path Core reads
+    time only through ToolContext.now, which the server builds per call; the test injects its
+    clock there instead of comparing a fixed date literal against the wall clock."""
+
+    def setUp(self):
         from assisthub_core import server as srv
         from assisthub_core.core_protocol import CoreClient
+        from assisthub_core.tools import registry
 
-        tmp = Path(tempfile.mkdtemp(dir="/tmp"))
-        server = srv.CoreServer(tmp / "core.db", tmp / "blobs", tmp / "core.sock")
-        server.start()
-        try:
-            client = CoreClient(tmp / "core.sock")
-            self.assertEqual(client.tool("get_waiting")["status"], "empty")
-            r = client.tool("record_waiting", {"subject": "等系里回邮件", "counterparty": "系办",
-                                               "expect_by": "2026-09-30"})
-            self.assertTrue(r["data"]["applied"])
-            wid = r["data"]["waiting"]["waiting_id"]
-            listed = client.tool("get_waiting")
-            self.assertEqual([i["subject"] for i in listed["data"]["waiting"]], ["等系里回邮件"])
-            bad = client.tool("update_waiting", {"waiting_id": wid, "status": "nope"})
-            self.assertEqual(bad["status"], "unavailable")
-            self.assertTrue(bad["error"].startswith("bad_request"))
-            done = client.tool("update_waiting", {"waiting_id": wid, "status": "done", "note": "收到了"})
-            self.assertTrue(done["data"]["applied"])
-            self.assertEqual(client.tool("get_waiting")["status"], "empty")
-        finally:
-            server.stop()
-            shutil.rmtree(tmp, ignore_errors=True)
+        self.clock = [NOW]
+        real_context = registry.ToolContext
+        patcher = mock.patch.object(registry, "ToolContext", lambda *a, **kw: real_context(
+            *a, **{**kw, "now": lambda: self.clock[0]}))
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.tmp = Path(tempfile.mkdtemp(dir="/tmp"))
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+        self.server = srv.CoreServer(self.tmp / "core.db", self.tmp / "blobs", self.tmp / "core.sock")
+        self.server.start()
+        self.addCleanup(self.server.stop)
+        self.client = CoreClient(self.tmp / "core.sock")
+
+    def at(self, when):
+        self.clock[0] = when
+
+    def test_record_list_update_over_socket(self):
+        client = self.client
+        self.assertEqual(client.tool("get_waiting")["status"], "empty")
+        r = client.tool("record_waiting", {"subject": "等系里回邮件", "counterparty": "系办",
+                                           "expect_by": (NOW + timedelta(days=2)).date().isoformat()})
+        self.assertTrue(r["data"]["applied"])
+        wid = r["data"]["waiting"]["waiting_id"]
+        listed = client.tool("get_waiting")
+        self.assertEqual([i["subject"] for i in listed["data"]["waiting"]], ["等系里回邮件"])
+        bad = client.tool("update_waiting", {"waiting_id": wid, "status": "nope"})
+        self.assertEqual(bad["status"], "unavailable")
+        self.assertTrue(bad["error"].startswith("bad_request"))
+        done = client.tool("update_waiting", {"waiting_id": wid, "status": "done", "note": "收到了"})
+        self.assertTrue(done["data"]["applied"])
+        self.assertEqual(client.tool("get_waiting")["status"], "empty")
+
+    def test_socket_waiting_uses_controlled_clock(self):
+        # A date-only expect_by is due at the end of that day in UTC+8, i.e. 15:59:59Z.
+        deadline_end = datetime(2026, 9, 30, 15, 59, 59, tzinfo=timezone.utc)
+        self.at(deadline_end - timedelta(days=1))
+        r = self.client.tool("record_waiting", {"subject": "等系里回邮件", "counterparty": "系办",
+                                                "expect_by": "2026-09-30"})
+        self.assertEqual(r["as_of"], (deadline_end - timedelta(days=1)).isoformat())  # server used our clock
+
+        def groups():
+            data = self.client.tool("get_waiting")["data"]
+            return {name: [i["subject"] for i in items] for name, items in data.items() if items}
+
+        self.at(deadline_end)  # 23:59:59 local on the due day: still waiting, though UTC is earlier
+        self.assertEqual(groups(), {"waiting": ["等系里回邮件"]})
+        self.at(deadline_end + timedelta(seconds=1))  # 00:00:00 local on 10-01: overdue
+        self.assertEqual(groups(), {"overdue": ["等系里回邮件"]})
+        self.assertEqual(self.client.tool("get_waiting")["pending_count"], 1)
 
 
 if __name__ == "__main__":

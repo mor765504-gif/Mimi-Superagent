@@ -233,6 +233,7 @@ DAY_PLAN_TOOL_SPEC = {
 if DAY_PLAN_TOOL_SPEC['name'] in EXPOSED_TOOLS:
     TOOL_SPECS.append(DAY_PLAN_TOOL_SPEC)
 TOOL_SPECS += SUBSCRIPTION_SPECS
+TOOL_SPECS = [spec for spec in TOOL_SPECS if spec["name"] in EXPOSED_TOOLS]  # ALLOWED_TOOLS gate
 assert set(spec["name"] for spec in TOOL_SPECS) == set(EXPOSED_TOOLS)
 
 

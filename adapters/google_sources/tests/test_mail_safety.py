@@ -80,6 +80,7 @@ class Core:
         self.envelopes.append(envelope)
         if self.store:
             return self.store.ingest(envelope)
+        return {"status": "accepted"}
 
     def record_usage(self, usage):
         self.usage.append(usage)
@@ -261,7 +262,8 @@ class MailSafetyTest(unittest.TestCase):
         self.assertEqual(w.tick()["read_failed"], 1)
         self.assertFalse(core.envelopes and any(e["kind"] == "email_extract" for e in core.envelopes))
         self.assertNotIn("m", w.state.read_ids)
-        restored = self.watcher(api, Model({"items": [item()]}, keep([item()])), core)
+        # the saved extraction is resumed: only the check is asked again
+        restored = self.watcher(api, Model(keep([item()])), core)
         api.messages = {"m": api.messages["m"]}
         original = api.fetch
         api.fetch = lambda url, query=None: ({"historyId": "3"} if url.endswith("/history") else original(url, query))

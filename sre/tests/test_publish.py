@@ -47,5 +47,38 @@ class CommitScopeTests(unittest.TestCase):
         self.assertFalse(publish.is_state_change('live/host.txt'))
 
 
+class RoleLayerSourceTests(unittest.TestCase):
+    def test_frugal_compares_against_its_role_source_not_a_missing_soul(self):
+        pairs = dict(publish.soul_pairs(['frugal']))
+        self.assertEqual(pairs['/home/hermes/.hermes/profiles/frugal/SOUL.md'],
+                         ('deploy/hermes/SOUL.md', 'deploy/hermes/frugal/ROLE.md'))
+
+    def test_role_layers_match_profiles_json_role_source(self):
+        import json
+        repo = Path(__file__).resolve().parents[2]
+        profiles = json.loads((repo / 'deploy/hermes/persona/profiles.json').read_text())['profiles']
+        for name, role in publish.ROLE_LAYERS.items():
+            self.assertEqual(profiles[name]['role_source'], role, name)
+            self.assertTrue((repo / role).is_file(), role)
+
+
+class DriftReportTests(unittest.TestCase):
+    def test_unmanaged_and_unreadable_files_are_visible_not_same(self):
+        pairs = [('/srv/x/unmanaged.service', ('deploy/systemd/unmanaged.service',)),
+                 ('/srv/x/gone.service', ('deploy/systemd/gone.service',))]
+        reads = {'/srv/x/unmanaged.service': b'x'}
+
+        def read_bytes(self):
+            if str(self) not in reads:
+                raise OSError('missing')
+            return reads[str(self)]
+        with mock.patch.object(publish, 'drift_pairs', return_value=pairs), \
+                mock.patch.object(publish, 'main_file', lambda p: None), \
+                mock.patch.object(publish.Path, 'read_bytes', read_bytes):
+            report, differs = publish.drift_report()
+        self.assertIn('| `/srv/x/unmanaged.service` | `deploy/systemd/unmanaged.service` | not in main |', report)
+        self.assertIn('| `/srv/x/gone.service` | `deploy/systemd/gone.service` | unknown (unreadable on server) |', report)
+
+
 if __name__ == '__main__':
     unittest.main()

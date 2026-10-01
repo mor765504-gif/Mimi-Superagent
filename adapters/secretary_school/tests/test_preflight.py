@@ -27,7 +27,7 @@ class PreflightTests(unittest.TestCase):
         spec = importlib.util.spec_from_file_location('school_preflight_test', SCRIPT)
         self.checker = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(self.checker)
-        self.temp = tempfile.TemporaryDirectory(dir='/private/tmp')
+        self.temp = tempfile.TemporaryDirectory(dir=os.path.realpath('/tmp'))  # /private/tmp on macOS
         self.addCleanup(self.temp.cleanup)
         self.base = Path(self.temp.name)
         self.home = self.base / 'account'
@@ -61,7 +61,10 @@ class PreflightTests(unittest.TestCase):
         (persona / '__init__.py').write_text('def register(ctx):\n    raise RuntimeError("not imported")\n')
         (persona / 'plugin.yaml').write_text('{"name":"mimi_tavern"}')
         self.protected = Path('/usr')
-        self.publish_root = Path('/usr/share')
+        # A root-owned system directory with no group/world write bit stands in for the
+        # publisher root; /usr/share is group-writable on some CI runners.
+        self.publish_root = next(p for p in map(Path, ('/usr/share', '/usr/lib', '/usr', '/'))
+                                 if p.stat().st_uid == 0 and not p.stat().st_mode & 0o022)
         publisher = pwd.getpwuid(self.publish_root.stat().st_uid)
         self.env = {
             'FEISHU_APP_ID': 'secret-app-marker', 'FEISHU_APP_SECRET': 'secret-token-marker',

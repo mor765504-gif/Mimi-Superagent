@@ -78,6 +78,47 @@ class GetAiCostTest(unittest.TestCase):
         validate_tool_response(resp)  # raises if as_of isn't tz-aware ISO-8601
 
 
+class RealCallCountTest(unittest.TestCase):
+    """call_count counts real calls: a hermes usage_bridge delta row carries how many
+    calls it covers (raw_usage.delta.api_call_count, 0 for token-only); others are 1."""
+
+    def _hermes(self, db, attempt_id, calls, subsystem="hermes"):
+        rec = normalize.from_generic_usage(
+            {"input_tokens": 100, "output_tokens": 5}, attempt_id=attempt_id, subsystem=subsystem,
+            provider="deepseek", requested_model="deepseek-flash", started_at="2026-01-01T01:00:00+00:00")
+        rec["raw_usage"] = {"source": "hermes session_model_usage", "token_only": calls == 0,
+                            "delta": {"api_call_count": calls, "input_tokens": 100, "output_tokens": 5}}
+        ledger.record(db, pricing.price(rec))
+
+    def test_hermes_delta_counts_its_calls_token_only_counts_zero_others_one(self):
+        db = _conn()
+        self._hermes(db, "hermes:k:calls5", 5)
+        self._hermes(db, "hermes:k:calls5:tokens900", 0)
+        _seed(db, "deepseek:r1", "2026-01-01T02:00:00+00:00", subsystem="mail-reader")
+        resp = query.get_ai_cost(db, "2026-01-01T00:00:00+00:00", "2026-01-02T00:00:00+00:00",
+                                 group_by="subsystem")
+        self.assertEqual(resp["data"]["call_count"], 6)
+        groups = {g["key"]: g["call_count"] for g in resp["data"]["groups"]}
+        self.assertEqual(groups, {"hermes": 5, "mail-reader": 1})
+
+    def test_only_token_only_rows_is_zero_calls_but_not_empty(self):
+        db = _conn()
+        self._hermes(db, "hermes:k:calls2:tokens50", 0)
+        resp = query.get_ai_cost(db, "2026-01-01T00:00:00+00:00", "2026-01-02T00:00:00+00:00")
+        self.assertEqual((resp["data"]["call_count"], resp["status"]), (0, "ok"))
+        self.assertGreater(resp["data"]["estimated_cost_usd"], 0)
+
+    def test_a_delta_shaped_raw_usage_from_another_producer_counts_one(self):
+        db = _conn()
+        rec = normalize.from_generic_usage(
+            {"input_tokens": 1, "output_tokens": 1}, attempt_id="x1", subsystem="intelligence",
+            provider="deepseek", requested_model="deepseek-flash", started_at="2026-01-01T01:00:00+00:00")
+        rec["raw_usage"] = {"delta": {"api_call_count": 9}}
+        ledger.record(db, pricing.price(rec))
+        resp = query.get_ai_cost(db, "2026-01-01T00:00:00+00:00", "2026-01-02T00:00:00+00:00")
+        self.assertEqual(resp["data"]["call_count"], 1)
+
+
 if __name__ == "__main__":
     unittest.main()
 

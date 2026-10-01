@@ -1,0 +1,85 @@
+"""Run the required unittest suites; fail on any failure/error, a suite collecting 0 tests,
+or a skip that is not an allow-listed OPTIONAL test. Stdlib only.
+
+    python .github/scripts/run_required_tests.py            # all required suites
+    python .github/scripts/run_required_tests.py core/tests # selected suites
+
+Each suite runs in its own interpreter (as `python -m unittest discover -s <suite>` would),
+with PYTHONPATH=.:core from the repository root.
+"""
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+
+ROOT = Path(__file__).resolve().parents[2]
+REQUIRED = ['core/tests', 'adapters/tests', 'adapters/intelligence/tests', 'adapters/public_research/tests',
+            'adapters/p34_host/tests', 'adapters/google_sources/tests', 'adapters/ebook_acquire/tests',
+            'adapters/resources/tests', 'adapters/subscriptions/tests', 'adapters/web_search/tests',
+            'adapters/flight_compare/tests', 'adapters/secretary_school/tests', 'sre/tests']
+
+# OPTIONAL (live / private / real Hermes install): may skip in CI, but only with this reason.
+# (test id prefix, reason substring)
+_HERMES = 'HERMES_SOURCE_ROOT not provided'
+OPTIONAL = [
+    ('adapters.secretary_school.tests.test_runtime.NativeSessionTests.', _HERMES),
+    ('adapters.secretary_school.tests.test_runtime.LayoutTests.test_native_register_owner_chat_and_current_message_upload', _HERMES),
+    ('adapters.secretary_school.tests.test_runtime.AdmissionOrderingTests.test_release_command_is_deferred_until_authenticated_llm_hook', _HERMES),
+    ('adapters.secretary_school.tests.test_runtime.AdmissionOrderingTests.test_duplicate_dispatch_and_lost_response_never_retry', _HERMES),
+    ('adapters.secretary_school.tests.test_profile.ProfileTests.test_native_slash_policy_from_final_sample', _HERMES),
+    ('adapters.secretary_school.tests.test_native_discovery.NativeDiscoveryTests.', 'P56_NATIVE_PYTHON/HERMES_SOURCE_ROOT not provided'),
+    ('adapters.secretary_school.tests.test_runtime.RuntimeTests.test_official_four_page_pdf_cache_text_only_acceptance', 'private official material'),
+    ('test_actual_socket.ActualHostSocketTests.test_configured_factory_and_actual_hermes_session_to_core', _HERMES),
+    ('adapters.flight_compare.tests.test_native_local.NativeLocal.', 'requires installed Hermes interpreter'),
+    ('adapters.flight_compare.tests.test_hermes_boundary.HermesBoundary.', 'installed Hermes PYTHONPATH'),
+]
+
+
+def _run_one(suite, out):
+    """Child mode: discover and run one suite, write counts and skips as JSON."""
+    path = ROOT / suite
+    top = str(ROOT) if (path / '__init__.py').exists() else None
+    tests = unittest.TestLoader().discover(str(path), top_level_dir=top)
+    result = unittest.TextTestRunner(stream=sys.stderr, verbosity=1).run(tests)
+    Path(out).write_text(json.dumps({
+        'collected': tests.countTestCases(), 'run': result.testsRun,
+        'failed': len(result.failures) + len(result.errors) + len(result.unexpectedSuccesses),
+        'skipped': [[t.id(), str(reason)] for t, reason in result.skipped]}))
+
+
+def _allowed(test_id, reason):
+    return any(test_id.startswith(prefix) and text in reason for prefix, text in OPTIONAL)
+
+
+def main(suites):
+    env = dict(os.environ, PYTHONPATH=os.pathsep.join([str(ROOT), str(ROOT / 'core')]), PYTHONDONTWRITEBYTECODE='1')
+    rows, bad = [], []
+    for suite in suites:
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / 'result.json'
+            proc = subprocess.run([sys.executable, __file__, '--child', suite, str(out)], cwd=ROOT, env=env)
+            data = json.loads(out.read_text()) if out.exists() else None
+        if data is None:
+            rows.append((suite, '-', '-', '-', '-')); bad.append('%s: runner crashed (exit %s)' % (suite, proc.returncode)); continue
+        skipped = data['skipped']
+        passed = data['run'] - data['failed'] - len(skipped)
+        rows.append((suite, data['collected'], passed, len(skipped), data['failed']))
+        if data['collected'] == 0: bad.append('%s: collected 0 tests' % suite)
+        if data['failed'] or proc.returncode: bad.append('%s: %d failed/errored' % (suite, data['failed']))
+        for test_id, reason in skipped:
+            if not _allowed(test_id, reason): bad.append('%s: unexpected skip %s (%s)' % (suite, test_id, reason))
+            else: print('optional skip: %s (%s)' % (test_id, reason))
+    print('\n%-34s %9s %7s %8s %7s' % ('suite', 'collected', 'passed', 'skipped', 'failed'))
+    for row in rows: print('%-34s %9s %7s %8s %7s' % row)
+    for line in bad: print('REQUIRED FAILURE: ' + line)
+    return 1 if bad else 0
+
+
+if __name__ == '__main__':
+    if sys.argv[1:2] == ['--child']:
+        _run_one(sys.argv[2], sys.argv[3])
+    else:
+        sys.exit(main(sys.argv[1:] or REQUIRED))

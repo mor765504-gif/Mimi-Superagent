@@ -8,6 +8,7 @@ the guard in ``publish`` refuses a snapshot that contains any secret value.
 
 Runs as root on the VPS with the system Python. Standard library only.
 """
+import ast
 import glob
 import hashlib
 import json
@@ -15,14 +16,31 @@ import os
 import re
 import sqlite3
 import subprocess
+import tempfile
 import time
 from pathlib import Path
 
 import redact
 
-SECRET_DIRS = ['/etc/runcaihub/secrets', '/etc/assisthub-core', '/root/.ssh', '/home/hermes/.ssh']
+MCP_ENV_DIR = '/etc/assisthub-mcp'
+MCP_ENV_GLOB = MCP_ENV_DIR + '/*.env'
+SCHOOL_RUNTIME = '/etc/assisthub-school/runtime.json'
+SECRET_DIRS = ['/etc/runcaihub/secrets', '/etc/assisthub-core', MCP_ENV_DIR, '/root/.ssh', '/home/hermes/.ssh']
 SECRET_FILES = ['/root/.runcaihub-cred.json', '/home/hermes/.hermes/.env', '/home/hermes/.hermes/auth.json',
-                '/home/hermes/.hermes/google_token.json', '/home/hermes/.hermes/google_client_secret.json']
+                '/home/hermes/.hermes/google_token.json', '/home/hermes/.hermes/google_client_secret.json',
+                SCHOOL_RUNTIME]
+P34_CODE = '/opt/assisthub-lean/p34-code'
+CORE_CODE_ROOT = '/opt/assisthub-lean/current/core'
+# The gateway runs from this tree; the patch scripts live in deploy/hermes/patch_hermes_*.py.
+HERMES_AGENT_ROOT = '/opt/hermes-agent'
+HERMES_PATCH_MARKERS = (
+    ('assisthub-delegation-allowlist-v1',
+     ('tools/delegate_tool_config.py', 'tools/delegate_tool_toolsets.py', 'tools/delegate_tool.py')),
+    ('assisthub-delegation-lazy-scope-v2', ('tools/delegate_tool_toolsets.py',)),
+    ('assisthub-native-stop-v3', ('gateway/run_inbound.py',)),
+    ('assisthub-canonical-session-profile-v1', ('gateway/run.py',)),
+    ('assisthub-core-readonly-acl-v1', ('hermes_constants.py',)),
+)
 SUBS_DIR = '/srv/runcaihub-subscriptions'
 CRED = '/root/.runcaihub-cred.json'
 CORE_DB_PATH = '/var/lib/assisthub-core/core.db'
@@ -153,7 +171,13 @@ def collect_state(salt):
     rel = []
     for cur in sorted(glob.glob('/opt/*/current') + glob.glob('/opt/*/*/current')):
         rel.append('%s -> %s' % (cur, os.readlink(cur) if os.path.islink(cur) else '(not a link)'))
+    rel.append(link_target(P34_CODE))
     s['deploy/releases.txt'] = '\n'.join(rel) + '\n'
+    s['deploy/hermes-patches.txt'] = hermes_patch_markers(HERMES_AGENT_ROOT)
+    declared, declared_why = declared_core_tools(read(os.path.join(CORE_CODE_ROOT, 'assisthub_core/tools/__init__.py')))
+    actual, actual_why = core_tools_list(CORE_CODE_ROOT)
+    s['deploy/core-tools.txt'] = ('# Core MCP surface of %s: declared ALLOWED_TOOLS vs actual tools/list.\n' % CORE_CODE_ROOT
+                                  + tool_surface_report(declared, declared_why, actual, actual_why))
     s['deploy/runcaihub-modules.txt'] = ''.join('%s %s\n' % (sha(f), os.path.basename(f))
                                               for f in sorted(glob.glob('/usr/local/lib/runcaihub/*.py')))
     s['deploy/hermes.txt'] = (run("sudo -u hermes bash -lc 'hermes --version' 2>/dev/null | head -1")
@@ -178,12 +202,128 @@ def collect_state(salt):
     s['secrets/inventory.txt'] = ''.join('%s\n' % p for p in secret_paths())
     for env in sorted(glob.glob('/etc/runcaihub/secrets/*.env') + glob.glob('/etc/assisthub-core/*.env')):
         s['secrets/env-names/%s.txt' % env.strip('/').replace('/', '_')] = redact.env_names(read(env) or '')
+    s.update(env_name_files(MCP_ENV_GLOB))
+    s['apps/school/runtime-keys.txt'] = key_structure(read(SCHOOL_RUNTIME))
     # Network services.
     cfg = redact.load_json_text(read('/etc/sing-box/config.json') or '')
     s['vpn/sing-box.json'] = json.dumps(redact.redact_json(cfg, salt), indent=2, sort_keys=True) + '\n' if cfg else '(missing)\n'
     s['vpn/subscriptions.txt'] = subscriptions_meta()
     s['web/Caddyfile'] = redact.redact_lines(read('/etc/caddy/Caddyfile') or '(missing)\n', salt)
     return s
+
+
+def env_name_files(pattern):
+    """Variable names (never values) of each env file matching pattern, one state file per env
+    file so an unmanaged file is visible; no match or an unreadable file is said explicitly."""
+    files = {}
+    for env in sorted(glob.glob(pattern)):
+        text = read(env)
+        files['secrets/env-names/%s.txt' % env.strip('/').replace('/', '_')] = (
+            '(unknown: unreadable)\n' if text is None else redact.env_names(text))
+    if not files:
+        key = os.path.dirname(pattern).strip('/').replace('/', '_')
+        files['secrets/env-names/%s.txt' % key] = '(missing: no file matches %s)\n' % pattern
+    return files
+
+
+def key_structure(text):
+    """Key paths of a JSON document, one per line; values, including leaf types, are not shown."""
+    if text is None:
+        return '(missing)\n'
+    data = redact.load_json_text(text)
+    if data is None:
+        return '(unknown: not valid JSON)\n'
+    paths = set()
+
+    def walk(node, prefix):
+        if isinstance(node, dict):
+            for key, value in node.items():
+                path = '%s.%s' % (prefix, key) if prefix else str(key)
+                paths.add(path)
+                walk(value, path)
+        elif isinstance(node, list):
+            if prefix:
+                paths.add(prefix + '[]')
+            for item in node:
+                walk(item, prefix + '[]')
+    walk(data, '')
+    return ''.join(p + '\n' for p in sorted(paths))
+
+
+def link_target(path):
+    if os.path.islink(path):
+        return '%s -> %s' % (path, os.readlink(path))
+    return '%s (%s)' % (path, 'not a link' if os.path.exists(path) else 'missing')
+
+
+def hermes_patch_markers(root, markers=HERMES_PATCH_MARKERS):
+    """Whether each AssistHub patch marker is in the deployed Hermes file. Marker text only:
+    marker_only never means the patch works; a missing or unreadable file is unknown."""
+    rows = ['# marker_only = marker text found; it does not prove the patch behaves (anchors not checked).',
+            '# absent = file read, marker not found. unknown = file missing or unreadable.',
+            '# root: %s' % root]
+    for marker, rels in markers:
+        for rel in rels:
+            text = read(os.path.join(root, rel))
+            status = 'unknown' if text is None else 'marker_only' if marker in text else 'absent'
+            rows.append('%s %s %s' % (marker, rel, status))
+    return '\n'.join(rows) + '\n'
+
+
+def declared_core_tools(init_text):
+    """ALLOWED_TOOLS literal from the deployed tools/__init__.py, without importing Core."""
+    if init_text is None:
+        return None, 'tools/__init__.py unreadable'
+    try:
+        tree = ast.parse(init_text)
+    except SyntaxError:
+        return None, 'tools/__init__.py does not parse'
+    for node in tree.body:
+        if (isinstance(node, ast.Assign) and len(node.targets) == 1
+                and getattr(node.targets[0], 'id', None) == 'ALLOWED_TOOLS'):
+            value = node.value
+            if isinstance(value, ast.Call) and getattr(value.func, 'id', None) == 'frozenset' and len(value.args) == 1:
+                value = value.args[0]
+            try:
+                names = ast.literal_eval(value)
+            except ValueError:
+                return None, 'ALLOWED_TOOLS is not a literal'
+            return set(names), None
+    return None, 'no ALLOWED_TOOLS in deployed code'
+
+
+def core_tools_list(core_root, python='/usr/bin/python3'):
+    """Names from the deployed Core MCP server's own tools/list. An empty fixture file stands in
+    for the dispatcher, so this never opens the Core socket or calls a tool."""
+    with tempfile.TemporaryDirectory() as tmp:
+        fixtures = os.path.join(tmp, 'fixtures.json')
+        Path(fixtures).write_text('{}')
+        env = {'PATH': '/usr/bin:/bin', 'PYTHONPATH': os.path.abspath(core_root), 'PYTHONDONTWRITEBYTECODE': '1',
+               'ASSISTHUB_MCP_FIXTURES': fixtures}
+        try:
+            r = subprocess.run([python, '-m', 'assisthub_core.tools.mcp_server'], input=json.dumps(
+                {'jsonrpc': '2.0', 'id': 1, 'method': 'tools/list'}) + '\n', capture_output=True, text=True,
+                env=env, cwd=tmp, timeout=20)
+        except (OSError, subprocess.SubprocessError) as exc:
+            return None, 'tools/list failed: %s' % type(exc).__name__
+    try:
+        tools = json.loads(r.stdout.splitlines()[0])['result']['tools']
+        return [t['name'] for t in tools], None
+    except (IndexError, KeyError, TypeError, ValueError):
+        return None, 'tools/list failed (exit %d)' % r.returncode
+
+
+def tool_surface_report(declared, declared_why, actual, actual_why):
+    lines = ['declared: ' + (' '.join(sorted(declared)) if declared is not None else 'unknown (%s)' % declared_why),
+             'actual: ' + (' '.join(sorted(actual)) if actual is not None else 'unknown (%s)' % actual_why)]
+    if declared is None or actual is None:
+        lines.append('verdict: unknown')
+    else:
+        only_declared, only_actual = sorted(set(declared) - set(actual)), sorted(set(actual) - set(declared))
+        lines.append('verdict: ' + ('DIFFERENT' if only_declared or only_actual else 'same'))
+        lines.append('only declared: ' + ' '.join(only_declared))
+        lines.append('only actual: ' + ' '.join(only_actual))
+    return '\n'.join(lines) + '\n'
 
 
 HERMES_ROOT = '/home/hermes/.hermes'

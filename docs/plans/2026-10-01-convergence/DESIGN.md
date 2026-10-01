@@ -78,6 +78,12 @@ NEXT 链接表示该计划是当前选用的施工依据，不等于授予所有
 
 三个订阅写工具挂起、具体敏感上游白名单、旧链停用/删除、第二邮箱接入，仍按用户稿第5节保留待决状态。不能写成“用户已经同意”或因缺决定冻结所有独立工作。
 
+### 3.9 e4d03749 之后的现行 intelligence 事实（C0 吸收）
+
+public-research 已在生产使用 Luna High subscription，明确 quota / 401 / 403 / 404 / 推理前凭据不可用及有界 502/503 之后，同一 execution 内回退一次到 OpenRouter DeepSeek；下一次 execution 重新从 Luna 开始。它属于公开材料路径，不自动归入 sensitive_text，也不证明私人邮件路径的 provider 政策已解决。五个 Hermes 主模型仍为 OpenRouter DeepSeek；school / flight / ebook 未切换。除非有新的明确决定，不删除 fallback、不把主模型切成 Luna、不自动迁移其他 consumer、不让 runtime Luna 成为 builder。
+
+成本口径：每次真实 provider attempt 一条 usage；Luna attempt 为 `provider=openai-codex`、`billing_mode=subscription`、`cost_status=unknown`，可统计调用数、input/cached/output、reasoning、quota 事件与业务归因，但不按公开 API 单价补算美元；fallback 的 DS attempt 单独一条；同一 execution 可有多个 usage refs，最终成功不吞掉前面的失败/quota attempt。intelligence UsageSink 已直接写 Core，usage_bridge 不得再计一次。
+
 ## 4. 需要保留的行为边界
 
 文档归档先提取有效决定和未完成承诺；不把冻结当作全部验收完成。SERVER_STATE 保留带日期来源、实际部署、例外及观测局限，不手抄整份机器状态。

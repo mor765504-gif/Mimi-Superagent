@@ -6,11 +6,12 @@ import socket
 import tempfile
 import asyncio
 import threading
+import unittest
 from unittest.mock import patch
 from assisthub_core.server import CoreServer
 from assisthub_core.core_protocol import CoreClient
 from adapters.p34_host.ingress import IngressBridge
-from . import test_host as fixture_module
+from adapters.p34_host.tests import test_host as fixture_module  # absolute: discover -s runs this dir as top level
 
 
 class ActualHostSocketTests(fixture_module.HostTests):
@@ -70,6 +71,7 @@ class ActualHostSocketTests(fixture_module.HostTests):
         port.record_usage_refs(eid,attempt['attempt_id'],attempt['generation'],['usage-after-cancel'])
         self.assertEqual(port.read_research_result(eid)['status'],'unknown')
 
+    @unittest.skipUnless(os.environ.get('HERMES_SOURCE_ROOT'), 'HERMES_SOURCE_ROOT not provided; needs the real Hermes gateway source')
     async def test_configured_factory_and_actual_hermes_session_to_core(self):
         import importlib,sys,json
         source=Path(os.environ['HERMES_SOURCE_ROOT'])

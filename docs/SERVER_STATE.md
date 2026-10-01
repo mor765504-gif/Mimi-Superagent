@@ -1,6 +1,26 @@
-Observed 2026-09-30T14:40+08:00 from state/vps `a810b96`.
+Observed 2026-09-30T14:40+08:00 from state/vps `a810b96`; partially refreshed 2026-10-01 (see next section).
 
 # Production server state
+
+## 2026-10-01 refresh (C0 reconciliation)
+
+Sources: state/vps mirror commit `aa066b1` (config and metrics 2026-10-01 18:45 +08), the [closeout record](evidence/2026-09-30-closeout-live-status.md) (frozen 2026-10-01 11:05 +08) and the [Luna activation record](evidence/2026-10-01-luna-codex-execution.md) (2026-10-01 17:18 +08). No server was contacted for this edit. Where this section conflicts with the 2026-09-30 tables below, this section wins.
+
+| Item | 2026-10-01 fact | Source |
+|---|---|---|
+| Lean Core release | `/opt/assisthub-lean/current` → `8600c41e4bec-closeout`, Core schema 16 | mirror `releases.txt`; closeout record |
+| `assisthub-school` | enabled, active/running (separate school Lark channel) | mirror `units.txt`; closeout record |
+| `public-research` / `ebook-acquire` MCP | Default profile launches both via `/opt/assisthub-lean/p34-venv` with code from `/opt/assisthub-lean/p34-code` and env file `/etc/assisthub-mcp/luna.env`. Feishu toolsets add `assisthub-skills-read` | mirror default `config.yaml` |
+| public-research intelligence route | `p34-code` → release `8600c41e4bec-luna-8997614`; `luna.env` = `codex / gpt-6-luna / high` with DeepSeek fallback `deepseek/deepseek-v4-flash` (low) via OpenRouter, dedicated OAuth file | Luna record. **Not covered by the mirror**: it lists neither `/etc/assisthub-mcp/` nor the `p34-code` pointer |
+| ebook / school / flight intelligence | Not switched to Luna. ebook builds no intelligence port; school reads `/etc/assisthub-core/luna-closeout.env` (OpenRouter variables, by name only) | Luna record; mirror env-name listing |
+| Five Hermes main profiles | Still OpenRouter `deepseek/deepseek-v4-flash` | Luna record; mirror default `config.yaml` (`provider: openrouter`) |
+| Default-profile delegation child | `delegation.provider: deepseek`, `model: deepseek-flash`, child toolset `mcp-google-workspace-ro` — a private-mail path on a **different provider route** from the main profiles; endpoint and data policy unverified (C2) | mirror default `config.yaml` |
+| `assisthub-mail-watch.service` | **enabled, active/running** since the 2026-09-30 brief2 deploy (`--backfill-since 2026-09-23`), reading `/etc/runcaihub/secrets/attendance-deepseek.env` (`DEEPSEEK_API_KEY`, `DEEPSEEK_BASE_URL`; value unknown). The 2026-09-30 "disabled" row below is stale | mirror `units.txt`/`unit-files.txt`; [brief2 deploy](evidence/2026-09-30-brief2-deploy.md) |
+| Host disk | 86% used, 4.6 GiB free; Core `host` component **degraded / disk_high (85%)** | mirror `host.txt`, `core-health.txt` |
+| Other health | 12 healthy; `ra-monitor` desired_maintenance; WhatsApp desired_disabled | mirror `core-health.txt` |
+| Drift | 0 DIFFERENT, 64 same, 4 `not in main` (Frugal worker service/timer, Frugal `SOUL.md`, migration firewall) | mirror `drift.md` |
+
+Not yet accepted: a real user Lark → DS → research → reply end-to-end on the Luna route; real subscription quota exhaustion (only injected); mail-watch provider endpoint and data policy.
 
 Read-only Git mirror snapshot: configuration updated 14:40 +08; live metrics updated 14:38 +08, per `STATUS.md`. This file is a dated observation, not a live status endpoint. The 2026-09-30 coordinator observations supplement the mirror for the Core migration, morning-brief job and teaching-week correction; no server was contacted for this rewrite.
 
@@ -25,7 +45,7 @@ Timer states below are from `live/units.txt`, enablement from `state/services/un
 
 | Service | State | Release / notes |
 |---|---|---|
-| `assisthub-core` | active/running; enabled | `/opt/assisthub-lean/current` → release **`513d8b4f4861-mimi`, schema v14 since 2026-09-30 13:28 +08** (coordinator / [deploy note](plans/2026-09-29-mimi-upgrade/P9-DELIVERY.md)). Single SQLite writer as `assisthub-core`; DB `/var/lib/assisthub-core/core.db`, blobs alongside it, socket `/run/assisthub-core/core.sock` |
+| `assisthub-core` | active/running; enabled | `/opt/assisthub-lean/current` → release `513d8b4f4861-mimi`, schema v14 since 2026-09-30 13:28 +08 (coordinator / [deploy note](history/2026-09-29-mimi-upgrade/P9-DELIVERY.md)); **superseded 2026-10-01 by `8600c41e4bec-closeout`, schema 16 (see refresh above)**. Single SQLite writer as `assisthub-core`; DB `/var/lib/assisthub-core/core.db`, blobs alongside it, socket `/run/assisthub-core/core.sock` |
 | `assisthub-drain` | active/running; enabled | Same Lean release; Moodle and attendance spools → Core. Mirror health: 2 sources, queued=0, dead_letter=0 |
 | `assisthub-ops-bridge.timer` | active/waiting; enabled | Every minute, legacy PostgreSQL ops health → Core; same Lean release |
 | `assisthub-secretary-tick.timer` | active/waiting; enabled | Every 30 min, source/task/timetable upkeep and schedule planning; same Lean release |
@@ -34,14 +54,14 @@ Timer states below are from `live/units.txt`, enablement from `state/services/un
 | Gmail / Google Workspace MCP | configured in default profile | `/opt/assisthub-google-mcp/current` → **`61286ef`**, including `GWS_READ_ONLY`. Interactive Lark toolset has `google-workspace` and `google-workspace-monash`; **cron alone uses `google-workspace-ro` and `google-workspace-monash-ro`, both with `GWS_READ_ONLY=1`**. All four servers have `trust: untrusted` |
 | Hermes morning-brief cron | scheduled at 07:45 +08 (coordinator verified) | Default profile, job **`5d277fdeeba3`**; canonical prompt [deploy/hermes/cron/morning-brief.md](../deploy/hermes/cron/morning-brief.md). Reads Core brief context and reconciles tasks/waiting against both mailboxes before composing the brief; **`cron.wrap_response: false`** |
 | `assisthub-lark-brief.timer` | disabled since 2026-09-30 | Superseded 08:00 code-rendered brief; unit files retained. Disabled state is mirrored; no live unit entry is present |
-| `assisthub-mail-watch.service` | disabled | Bulk model-based mail watcher remains off; no live unit entry is present. The read-only source timer and on-demand MCP remain separate paths |
+| `assisthub-mail-watch.service` | disabled at 14:40 (stale; **enabled and running per 2026-10-01 refresh**) | Bulk model-based mail watcher was recorded off at this snapshot. The read-only source timer and on-demand MCP remain separate paths |
 | `assisthub-usage-pg.timer`, `assisthub-usage-hermes.timer` | active/waiting; enabled | Every 10 min, legacy PostgreSQL / Hermes usage → Core ledger; same Lean release. OpenRouter DeepSeek pricing is included per the deploy note; invoice reconciliation remains unverified |
 | `assisthub-lark-status.timer` | active/waiting; enabled | Every 5 min, current Lark status card refresh; same Lean release; state `/var/lib/assisthub-lark/` |
 | `assisthub-share-intake` | active/running; enabled | Same Lean release; socket `/run/assisthub-share-intake/intake.sock`, downloads on `127.0.0.1:8791`; mirror health `healthy/ok` |
 | `hermes-gateway-7944f2ae` | active/running; enabled | Runs as `hermes`; default + `ai-daily`, `frugal`, `link-intake`, `maint`. All five configs use OpenRouter **`deepseek/deepseek-v4-flash`**, ordered upstreams gmicloud → deepinfra → streamlake, `data_collection: deny` |
 | Hermes profile `default` (秘秘) | configured in active gateway | Core, share-intake, read-only GitHub, interactive Google Workspace and Binance MCP, plus todo/memory/clarify/session_search/web. Web search/extract backend `parallel`; context engine `mimi_tavern`; no terminal/file/code/browser toolset in Lark |
 | Hermes profile `link-intake` (转链接) | configured in active gateway | `mcp-share-intake`, Core limited to `get_context`, `clarify`; `SHARE_INTAKE_CHANNEL=link`; context engine `mimi_tavern` |
-| Hermes profile `frugal` (勤俭持家的秘秘) | configured in active gateway | `frugal_ingress` enabled; `mcp-flight-compare`, `clarify`; 5 named flight tools, providers google_flights/tongcheng/agoda, separate flight venv/browser. MCP now resolves the Lean current release; [P9 note](plans/2026-09-29-mimi-upgrade/P9-DELIVERY.md) still marks real Lark query + card verification pending |
+| Hermes profile `frugal` (勤俭持家的秘秘) | configured in active gateway | `frugal_ingress` enabled; `mcp-flight-compare`, `clarify`; 5 named flight tools, providers google_flights/tongcheng/agoda, separate flight venv/browser. MCP now resolves the Lean current release; [P9 note](history/2026-09-29-mimi-upgrade/P9-DELIVERY.md) still marks real Lark query + card verification pending |
 | `assisthub-frugal-worker.timer` | active/waiting; enabled | Every 5 min, persisted watches/jobs (`--due --max-jobs 1`), as `hermes`; same Lean release |
 | Hermes profile `maint` (维修利亚的秘秘) | configured in active gateway | SRE agent, Core, read-only GitHub, web/memory/clarify/session_search; context engine `mimi_tavern`. Cron config repeats `mcp-sre-agent` three times |
 | GitHub MCP | configured in default / maint | Local stdio `github-mcp-server`, `--read-only`, `GITHUB_READ_ONLY=1`, `repos` toolset only; listed for Lark and cron |
@@ -68,9 +88,9 @@ Timer states below are from `live/units.txt`, enablement from `state/services/un
 - **Drift:** 0 `DIFFERENT` entries, but **4 `not in main`** entries: Frugal worker service/timer, Frugal `SOUL.md`, and the migration firewall service. The comparison covers selected scripts/units/Caddy/persona files; it does not certify all application releases or runtime configs match main.
 - **Certificate:** `103-69-128-18.sslip.io.crt` expires **2026-12-25 14:33:12 UTC** (22:33:12 +08), about 86 days after this snapshot; no imminent expiry. Renewal success is not established by an expiry listing.
 - **Runtime coverage / configuration concerns:** Binance is enabled but omitted by the live unit prefix filter; its daemon health is unknown. sing-box is running while its unit is disabled at boot, so restart persistence needs checking. maint's cron list has duplicate SRE entries. Legacy discovery/worker units pin releases independently of the intelligence-production current symlink; do not infer their version from that symlink alone.
-- **Core deployment boundary:** the [2026-09-30 deploy note](plans/2026-09-29-mimi-upgrade/P9-DELIVERY.md) records schema 14, integrity ok, unchanged counts in 27 existing tables, 33 new tables, and drain/gateway active after restart. It records deployment steps 2–6 as unexecuted; the mirror does not establish completion of those integrations or user flows. Server Python lacks `pypdf` per that note; ebook deployment still needs it. gpt-6-luna remains unavailable under the recorded OpenRouter restriction / Azure quota, with DeepSeek configured instead.
+- **Core deployment boundary:** the [2026-09-30 deploy note](history/2026-09-29-mimi-upgrade/P9-DELIVERY.md) records schema 14, integrity ok, unchanged counts in 27 existing tables, 33 new tables, and drain/gateway active after restart. It records deployment steps 2–6 as unexecuted; the mirror does not establish completion of those integrations or user flows. Server Python lacks `pypdf` per that note; ebook deployment still needs it. At this snapshot gpt-6-luna was unavailable under the recorded OpenRouter restriction / Azure quota; since 2026-10-01 17:18 +08 the public-research consumer uses gpt-6-luna through the dedicated subscription route (see refresh above), while other intelligence consumers stay on DeepSeek.
 - **Teaching weeks:** coordinator verified manual application of legacy PostgreSQL migration [014](../db/migrations/014_s2_2026_sem_break.sql): S2 2026 weeks 9–12 now follow the 21–27 Sep break; week 9 starts 28 Sep, week 12 starts 19 Oct. This migration number is separate from Lean Core schema v14.
-- **SQLite:** the [2026-09-29 baseline](plans/2026-09-29-mimi-upgrade/P0-BASELINE.md) observed Core `journal_mode=delete`; current Core code retains DELETE for the mirrored system SQLite version. The mirror does not read back the DB PRAGMA. Hermes profiles separately configure their own session database as `wal`.
+- **SQLite:** the [2026-09-29 baseline](history/2026-09-29-mimi-upgrade/P0-BASELINE.md) observed Core `journal_mode=delete`; current Core code retains DELETE for the mirrored system SQLite version. The mirror does not read back the DB PRAGMA. Hermes profiles separately configure their own session database as `wal`.
 
 ## Secrets (locations only)
 

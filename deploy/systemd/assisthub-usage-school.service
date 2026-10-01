@@ -1,0 +1,22 @@
+[Unit]
+Description=AssistHub usage bridge: school Hermes session usage -> Core ledger
+After=assisthub-core.service
+
+[Service]
+Type=oneshot
+# The school profile's state.db belongs to assisthub-school; it is read as its owner.
+User=assisthub-school
+SupplementaryGroups=assisthub-core
+EnvironmentFile=/etc/assisthub-core/core.env
+Environment=PYTHONPATH=/opt/assisthub-lean/current/core:/opt/assisthub-lean/current PYTHONDONTWRITEBYTECODE=1
+WorkingDirectory=/opt/assisthub-lean/current
+StateDirectory=assisthub-usage-school
+StateDirectoryMode=0700
+# First connected 2026-10-01 with baseline (counted from then on, by user decision).
+ExecStart=/usr/bin/python3 -m adapters.usage_bridge --source hermes --write --state /var/lib/assisthub-usage-school/counters.json \
+  --hermes-db school=/var/lib/assisthub-school/.hermes/profiles/school/state.db --first-run school=baseline
+NoNewPrivileges=true
+ProtectSystem=strict
+ReadWritePaths=/var/lib/assisthub-school/.hermes/profiles/school
+PrivateTmp=true
+MemoryMax=128M

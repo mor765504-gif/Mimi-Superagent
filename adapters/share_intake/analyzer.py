@@ -11,6 +11,7 @@ The model id comes from SHARE_INTAKE_MODEL; nothing here guesses a name.
 from __future__ import annotations
 
 import json
+import uuid
 from datetime import datetime, timezone
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
@@ -69,6 +70,14 @@ REPAIR_PROMPT = ("你上一次的输出不符合要求的 JSON 格式：%s\n只�
                  "只输出一个 JSON 对象。\n\n你上一次的输出：\n%s")
 
 
+def _attempt_id(response_id):
+    """Core dedupes usage by attempt_id, so a response without a usable id gets a fresh
+    local one rather than a shared "deepseek:None" that would swallow later calls."""
+    if isinstance(response_id, str) and response_id.strip():
+        return "deepseek:%s" % response_id
+    return "deepseek:local:%s" % uuid.uuid4()
+
+
 class AnalyzerError(Exception):
     pass
 
@@ -111,8 +120,8 @@ class DeepSeekChat:
         except (ValueError, KeyError, IndexError, TypeError):
             raise AnalyzerError("deepseek returned an unreadable response") from None
         usage = _pricing.price(_normalize.from_deepseek_usage(
-            data.get("usage"), attempt_id="deepseek:%s" % data.get("id"), subsystem=SUBSYSTEM,
-            requested_model=self.model, response_model=data.get("model"), request_id=data.get("id"),
+            data.get("usage"), attempt_id=_attempt_id(data.get("id")), subsystem=SUBSYSTEM,
+            requested_model=self.model, response_model=data.get("model"), request_id=data.get("id") or None,
             started_at=started_at))
         return content, usage
 

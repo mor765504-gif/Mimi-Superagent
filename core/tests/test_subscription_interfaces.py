@@ -13,6 +13,9 @@ from assisthub_core.tasks import TaskInputError
 from .test_subscriptions import NOW
 
 
+WRITES = {'record_subscription', 'record_subscription_observation', 'manage_subscription_reminder'}
+
+
 class Interfaces(unittest.TestCase):
     def test_mcp_socket_roundtrip_permissions_and_worker(self):
         from adapters.subscriptions import mcp_server as subscription_mcp
@@ -24,10 +27,16 @@ class Interfaces(unittest.TestCase):
                 dispatcher = mcp_server.CoreDispatcher(p/'sock')
                 listed = subscription_mcp.handle_message({'id': 1, 'method': 'tools/list'}, dispatcher)['result']['tools']
                 names = {item['name'] for item in listed}
-                self.assertEqual(names, {'get_subscriptions', 'record_subscription', 'record_subscription_observation', 'manage_subscription_reminder'})
+                self.assertEqual(names, {'get_subscriptions'})  # write tools suspended from MCP (2026-10-01)
+                for name in WRITES:
+                    self.assertEqual(subscription_mcp.handle_message({'id': 9, 'method': 'tools/call', 'params': {'name': name, 'arguments': {}}}, dispatcher)['error']['code'], -32602)
                 self.assertEqual((p/'sock').stat().st_mode & 0o777, 0o660)
                 self.assertEqual(subscription_mcp.handle_message({'id': 2, 'method': 'tools/call', 'params': {'name': 'record_task'}}, dispatcher)['error']['code'], -32602)
                 def tool(name, args):
+                    if name in WRITES:  # suspended from MCP; the Core implementation is still exercised
+                        result = client.tool(name, args)
+                        self.assertNotEqual(result['status'], 'unavailable')
+                        return result
                     wire = subscription_mcp.handle_message({'id': 3, 'method': 'tools/call', 'params': {'name': name, 'arguments': args}}, dispatcher)
                     self.assertFalse(wire['result']['isError'])
                     return json.loads(wire['result']['content'][0]['text'])
@@ -68,6 +77,8 @@ class Interfaces(unittest.TestCase):
                     def call(self, name, args):
                         return handler._call_op('tool', {'name': name, 'args': args})
                 def tool(name, args):
+                    if name in WRITES:  # suspended from MCP; call the Core tool op directly
+                        return Dispatcher().call(name, args)
                     wire = sub_mcp.handle_message({'id': 1, 'method': 'tools/call', 'params': {'name': name, 'arguments': args}}, Dispatcher())
                     return json.loads(wire['result']['content'][0]['text'])
                 asset = tool('record_subscription', {'service_name': 'Local', 'status': 'active', 'renewal_at': '2026-10-03T08:00:00Z',
@@ -86,11 +97,15 @@ class Interfaces(unittest.TestCase):
                     self.assertEqual(run_once(call, lambda p: {'status': 'sent', 'message_id': 'fake-local'})['status'], 'sent')
                 bad = sub_mcp.handle_message({'id': 1, 'method': 'tools/call', 'params': {'name': 'record_subscription',
                           'arguments': {'service_name': 'forged', 'owner': 'other', 'source_ref': 'x', 'request_key': 'x'}}}, Dispatcher())
-                self.assertTrue(bad['result']['isError'])
+                self.assertEqual(bad['error']['code'], -32602)
+                forged = Dispatcher().call('record_subscription', {'service_name': 'forged', 'owner': 'other', 'source_ref': 'x', 'request_key': 'x'})
+                self.assertEqual(forged['status'], 'unavailable')
 
     def test_four_tool_schemas_match_implemented_inputs(self):
-        specs = {s['name']: s for s in mcp_server.TOOL_SPECS}
+        from assisthub_core.subscriptions.tools import TOOL_SPECS as SUBSCRIPTION_SPECS
+        specs = {s['name']: s for s in SUBSCRIPTION_SPECS}
         self.assertIn('record_subscription', specs)
+        self.assertEqual({s['name'] for s in mcp_server.TOOL_SPECS} & WRITES, set())
         for name in ('get_subscriptions', 'record_subscription', 'record_subscription_observation', 'manage_subscription_reminder'):
             self.assertFalse(specs[name]['inputSchema']['additionalProperties'])
             self.assertNotIn('owner', specs[name]['inputSchema']['properties'])

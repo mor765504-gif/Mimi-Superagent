@@ -49,7 +49,7 @@ v16 新增 `p34_turns` / `p34_operations`，保存身份、message/input hash、
 
 ## P2 / P3 / P4 实际行为
 
-P2 公开依据是 `adapters/intelligence/{__init__,ports,contracts,usage}.py` 和 programme `EXECUTION.md`/`WORKPACKAGES.md` P2；基线没有 intelligence/README.md。本包使用 `ExecutionContext`、`make_port`、`UsageSink(CoreClient.record_usage, private usage)`，每个 event/execution 创建 context，只授予公开读取。模型配置仅来自显式 env。usage 先 fsync 私有 spool 再 Core submit，失败记录保留，按 attempt_id replay；不会重复调用模型来补账。
+P2 公开依据是 `adapters/intelligence/{__init__,ports,contracts,usage}.py` 和 programme `EXECUTION.md`/`WORKPACKAGES.md` P2（已归档至 `docs/history/2026-09-29-mimi-upgrade/`）；当时基线没有 intelligence/README.md，现行说明见 `adapters/intelligence/README.md`。本包使用 `ExecutionContext`、`make_port`、`UsageSink(CoreClient.record_usage, private usage)`，每个 event/execution 创建 context，只授予公开读取。模型配置仅来自显式 env。usage 先 fsync 私有 spool 再 Core submit，失败记录保留，按 attempt_id replay；不会重复调用模型来补账。
 
 `DurableCancel` 在每次 P2 边界读持久取消状态和 Core request 状态；事件取消由已认证 native `/stop` 的 `pre_command` consumer 调用 `IngressBridge.cancel` 写入，目标仅取同一 native session 已登记 running turn 的 event 快照（不扫描历史，不新增 MCP cancel 工具）。已提交的模型响应仍落 usage，后续模型/公开工具不调用，Core 保存取消状态并拒绝结果。P34 业务调用通过请求局部 commit fence，在研究/资源事务取得 writer lock 后及提交前复核持久 turn 状态；cancel 已返回后，先前通过入口检查的业务写入也不能提交。服务外部 IO 不持有 writer lock；usage 与既有发送结果恢复保留原许可。P4 downloader 每次 chunk 前后通过 optional host cancelled callback 检查事件状态，取消时 Core request 也转 cancelled并清理临时文件；Core 调用、文件上传、发送，以及 token 获取后的写动作重新检查取消；GET readback可保留给后续受信恢复。取消为边界间合作式，不能撤回已进入供应商网络的请求。
 

@@ -75,8 +75,10 @@ def stamp(name, t):
     (HOME / 'stamps.json').write_text(json.dumps(stamps))
 
 
-# Profiles whose SOUL.md is 秘秘's shared SOUL plus a role layer (see their deploy scripts).
-ROLE_LAYERS = {'maint': 'sre/persona/ROLE.md', 'link-intake': 'deploy/hermes/link-intake/ROLE.md'}
+# Profiles whose SOUL.md is 秘秘's shared SOUL plus a role layer: the role_source of
+# deploy/hermes/persona/profiles.json (persona/build.py concatenates them).
+ROLE_LAYERS = {'maint': 'sre/persona/ROLE.md', 'link-intake': 'deploy/hermes/link-intake/ROLE.md',
+               'frugal': 'deploy/hermes/frugal/ROLE.md'}
 
 
 def is_state_change(path):
@@ -134,12 +136,12 @@ def drift_report():
         try:
             live = Path(installed).read_bytes()
         except OSError:
-            continue
-        v = verdict(live, parts, main_file)
+            live = None
+        v = 'unknown (unreadable on server)' if live is None else verdict(live, parts, main_file)
         differs += v == 'DIFFERENT'
         rows.append('| `%s` | %s | %s |' % (installed, ' + '.join('`%s`' % p for p in parts), v))
     head = ('# 部署与 GitHub main 的差异\n\n对比时间见 STATUS.md。DIFFERENT = 服务器上的文件和 main 不一样'
-            '（可能是未合并分支部署、或绕过仓库直接改了服务器）；not in main = 仓库里没有对应文件。\n\n'
+            '（可能是未合并分支部署、或绕过仓库直接改了服务器）；not in main = 仓库里没有对应文件；unknown = 服务器文件读不到，不算一致。\n\n'
             '| 服务器文件 | main 中的路径 | 结果 |\n|---|---|---|\n')
     return head + '\n'.join(rows) + '\n', differs
 

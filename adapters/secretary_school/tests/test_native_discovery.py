@@ -10,6 +10,8 @@ from adapters.secretary_school.skills import candidate
 from adapters.secretary_school.tests.test_skill_candidates import document
 
 
+@unittest.skipUnless(os.environ.get('P56_NATIVE_PYTHON') and os.environ.get('HERMES_SOURCE_ROOT'),
+                     'P56_NATIVE_PYTHON/HERMES_SOURCE_ROOT not provided; needs a real Hermes install')
 class NativeDiscoveryTests(unittest.TestCase):
     def test_actual_hermes_list_view_current_only_same_content_shadow_revoke(self):
         with tempfile.TemporaryDirectory(dir='/tmp') as temp:
