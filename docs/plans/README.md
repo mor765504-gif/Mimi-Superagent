@@ -11,11 +11,11 @@
 | 已实现未部署 | 代码在 main 上，生产未启用（已部署但未完成验收记为部分落地） |
 | 部分落地 | 主体已上线，列出的剩余部分未做 |
 
-## 索引（2026-09-29；已有运行状态仍以各自日期记录为准）
+## 索引（2026-10-01；已有运行状态仍以各自日期记录为准）
 
 | 规划 | 状态 | 板块 | 详情 |
 |---|---|---|---|
-| 秘秘 2026-09-29 升级：Frugal 恢复、共享 Luna 执行、公网/GitHub、电子书、秘书学习/Skill、订阅资产 | 已批准未施工（施工前置指导已定稿；未因此部署产品） | program / secretary / core / frugal | [总控入口](2026-09-29-mimi-upgrade/CONTROL.md) |
+| AssistHub / 秘秘 2026-10-01 收敛工程：成本、闭环、指引和按证据瘦身 | 已批准设计；当前施工依据，产品代码尚未因此修改 | program / core / secretary / ingest | [总控入口](2026-10-01-convergence/CONTROL.md) |
 | 秘秘酒馆式角色运行架构（mimi_tavern ContextEngine + CCv3 卡）与三窗口迁移 | 部分落地（架构与迁移已上线；Lark 手机端实测、精调、planner 实验未做） | secretary | [2026-09-25-persona-runtime.md](2026-09-25-persona-runtime.md) |
 | VPN 防封加固：REALITY 偷自己、HY2 混淆+端口跳跃、订阅地址与备用入口（8444 已关闭） | 已批准未施工（随换机迁移落地） | infra | [2026-09-26-anti-block-hardening.md](2026-09-26-anti-block-hardening.md) |
 | 仓库遗留清理与待决事项 | 待决 | program | [pending-decisions.md](pending-decisions.md) |
