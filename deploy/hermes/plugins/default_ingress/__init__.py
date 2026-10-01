@@ -104,6 +104,11 @@ async def pre_command(surface='',command='',native_stop_event=None,native_stop_a
 
 
 def register(ctx):
+    # Native readers only: approved school publications are consumed by default.
+    # Do not enable the skills bundle, which also grants skill_manage mutations.
+    from toolsets import create_custom_toolset
+    create_custom_toolset('assisthub-skills-read', 'Read published skill documents',
+                          tools=['skills_list', 'skill_view'])
     ctx.register_hook('pre_llm_call',pre_llm_call)
     ctx.register_hook('pre_tool_call',pre_tool_call)
     ctx.register_hook('pre_command',pre_command)
