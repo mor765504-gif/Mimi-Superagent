@@ -37,12 +37,12 @@
 | 包 | 下一项交付 | 起始状态 |
 |---|---|---|
 | C0 | 权威入口与有效决定、欠账对账 | LOCAL_VERIFIED（文档；无生产变更） |
-| C1 | 时间稳定测试与最小CI | NOT_STARTED |
-| C2 | 工具/补丁/部署漂移、敏感请求路径 | NOT_STARTED |
-| C3 | 用量覆盖与恢复正确性、测量基线 | NOT_STARTED |
+| C1 | 时间稳定测试与最小CI | LOCAL_VERIFIED；GitHub CI run #2 通过 |
+| C2 | 工具/补丁/部署漂移、敏感请求路径 | LOCAL_VERIFIED；NOT_DEPLOYED |
+| C3 | 用量覆盖与恢复正确性、测量基线 | 正确性 LOCAL_VERIFIED；NOT_DEPLOYED；测量基线未开始（需部署后观测） |
 | C4 | 邮件分步恢复和有限重分析 | NOT_STARTED |
-| C5 | 早报对账投影与配对只读比较 | NOT_STARTED |
-| C6 | 消费方普查、获准后的分阶段退役 | NOT_STARTED |
+| C5 | 早报对账投影与配对只读比较 | LOCAL_VERIFIED（未接线）；NOT_DEPLOYED |
+| C6 | 消费方普查、获准后的分阶段退役 | 普查完成；停用/删除 pending_decision |
 | C7 | 已交付范围的集中验收 | NOT_STARTED |
 
 实现状态用NOT_STARTED/IN_PROGRESS/LOCAL_VERIFIED/BLOCKED；生产状态另记NOT_DEPLOYED/LIVE_PENDING/LIVE_VERIFIED。决策待定是pending_decision，不是假装失败或完成。C2/C3观察与C4/C5本地工作可交错；7天不能变成全局暂停。
@@ -114,6 +114,22 @@ worker完成或阻塞后回报提交、实际测试、部署/窗口状态、缺�
 - Core `record_usage` 按 `attempt_id` 插入一次。来源：intelligence UsageSink（uuid4 每 attempt，WAL spool）；mail watcher 与 share_intake 直写（`deepseek:<response id>`，无 spool）；usage_bridge pg（`pg-ai-model-usage:<row>`，近 3 天窗口）与 hermes（`hermes:<session>:<task>:<model>:<sha8>:calls<N>`）。
 - 生产 `assisthub-usage-hermes` 只读 default `/home/hermes/.hermes/state.db`；其他 profile 与 school 各有 state.db，**未计量**；delegation 子代理用量是否进入 session 聚合 unknown。
 - 已识别缺陷（C3 代码修复）：接受后 checkpoint 前崩溃再增长→重复计；计数回退后 id 复用→少计；调用数不变的 token 增长被丢弃；hermes key 无来源身份；首次接入按“Core 有任何 hermes 用量”一律建基线；响应无 id 时 `deepseek:None` 互相去重→少计；checkpoint 无 fsync。
+
+### C6 消费方普查（只读，2026-10-01；源：state/vps `aa066b1` 与仓库）
+
+只分类，不停用、不删除；停用与删除仍为 pending_decision。
+
+| 目标 | 运行事实 | 消费方 / 副作用 | 分类 | 未观测 |
+|---|---|---|---|---|
+| `assisthub-shadow-worker@1/2` | running；drop-in `zz-deepseek.conf` 把 release 钉到 `0a95405a`（DeepSeek `deepseek-flash`），基础 unit 为 `59b4a96b` | 写 PG `ai_shadow_results/queue`、`ai_budget_reservations`、`ai_model_usage`（经 usage-pg 进 Core `legacy:*`）；结果被 `assisthub-api` 的 `/v1/secretary/brief` 读取；Core 健康行 `shadow-workers` | RUNTIME BOUNDARY | 生效代码 `0a95405a` 不在仓库；`/v1/secretary/brief` 实际调用方；预算 env 值 |
+| `assisthub-shadow-discovery.timer` | 每分钟，`b32b23d5`，`INTELLIGENCE_SHADOW_ENABLED=false`，无模型调用 | 只给 worker 入队；健康行 `shadow-discovery` | COMPAT | 队列量 |
+| `assisthub-strategy-discovery.timer` | 每日 08:00，`59b4a96b` | 读 worker 结果、写 `astra:daily` 队列；健康行 | COMPAT | — |
+| intelligence-production release 树 | `c768b34d`/`4f2c3112` 是现行 `assisthub-api` 入口 | 不能随影子链一起退役 | RUNTIME BOUNDARY | 主机上 release 目录是否齐全 |
+| intelligence-v2 `72ee25fc` | 无 unit/cron/代码引用 | — | DEAD（运行层面，未经进程级观测证实） | 进程级使用 |
+| 旧 08:00 早报 `assisthub-lark-brief` | timer disabled，unit 保留 | `deploy/hermes/cron/README.md` 明写为 07:45 Hermes cron 的回滚路径；与现行状态卡共用模块与 state 文件 | COMPAT（回滚） | 9/30 后是否手动发送 |
+| `vps/` 快照（4.2 MB） | 无运行/恢复依赖 | 唯一保存 `b32b23d5`/`59b4a96b`/`c768b34d` 源码的仓库副本；`0a95405a`/`4f2c3112` 缺失 | COMPAT（来源证据） | — |
+
+退役前置：停用影子链须同时处理三条 Core 健康行（否则转红）并确认 `/v1/secretary/brief` 无调用方；intelligence-production 树因 API 仍在用而不在范围内；`vps/` 若移出 main 须先有可达 archive tag。
 
 每包只追加：`包ID / commit / 真实检查与结果 / 实现状态 / 生产状态 / 未覆盖或待决 / 回滚`。原始邮件、密钥、会话、私有配置及完整实验输入不进Git。不另生成重复证据JSON、全仓hash清单或第二套总控文档。
 
