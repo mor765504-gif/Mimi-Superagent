@@ -40,10 +40,10 @@
 | C1 | 时间稳定测试与最小CI | LOCAL_VERIFIED；GitHub CI run #2 通过 |
 | C2 | 工具/补丁/部署漂移、敏感请求路径 | LOCAL_VERIFIED；NOT_DEPLOYED |
 | C3 | 用量覆盖与恢复正确性、测量基线 | 正确性 LOCAL_VERIFIED；NOT_DEPLOYED；测量基线未开始（需部署后观测） |
-| C4 | 邮件分步恢复和有限重分析 | NOT_STARTED |
+| C4 | 邮件分步恢复和有限重分析 | LOCAL_VERIFIED；NOT_DEPLOYED |
 | C5 | 早报对账投影与配对只读比较 | LOCAL_VERIFIED（未接线）；NOT_DEPLOYED |
 | C6 | 消费方普查、获准后的分阶段退役 | 普查完成；停用/删除 pending_decision |
-| C7 | 已交付范围的集中验收 | NOT_STARTED |
+| C7 | 已交付范围的集中验收 | 完成：[交付记录](../../evidence/2026-10-01-convergence-delivery.md)（分支未合并、未部署） |
 
 实现状态用NOT_STARTED/IN_PROGRESS/LOCAL_VERIFIED/BLOCKED；生产状态另记NOT_DEPLOYED/LIVE_PENDING/LIVE_VERIFIED。决策待定是pending_decision，不是假装失败或完成。C2/C3观察与C4/C5本地工作可交错；7天不能变成全局暂停。
 
