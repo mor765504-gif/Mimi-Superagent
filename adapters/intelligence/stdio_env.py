@@ -16,9 +16,13 @@ COMMON = ('LUNA_PROVIDER', 'LUNA_MODEL', 'LUNA_REASONING_EFFORT')
 PROVIDERS = {
     'openrouter': ('OPENROUTER_API_KEY', 'OPENROUTER_BASE_URL'),
     'azure': ('AZURE_OPENAI_API_KEY', 'AZURE_OPENAI_ENDPOINT'),
+    'codex': ('LUNA_CODEX_AUTH_FILE', 'LUNA_CODEX_PROXY', 'LUNA_FALLBACK_MODEL',
+              'LUNA_FALLBACK_REASONING_EFFORT', 'OPENROUTER_API_KEY', 'OPENROUTER_BASE_URL',
+              'LUNA_PROVIDER_ORDER', 'LUNA_REQUIRE_PARAMETERS'),
 }
 REQUIRED = {'openrouter': ('OPENROUTER_API_KEY',),
-            'azure': ('AZURE_OPENAI_API_KEY', 'AZURE_OPENAI_ENDPOINT')}
+            'azure': ('AZURE_OPENAI_API_KEY', 'AZURE_OPENAI_ENDPOINT'),
+            'codex': ('LUNA_CODEX_AUTH_FILE',)}
 SERVERS = {'public-research': 'adapters.public_research.mcp_server',
            'ebook-acquire': 'adapters.ebook_acquire.mcp_server'}
 MAX_ENV_BYTES = 64 * 1024
@@ -68,7 +72,7 @@ def selected_luna_env(values, *, strict=False):
     """Validate only the chosen provider; never build/call a model transport."""
     provider = values.get('LUNA_PROVIDER', '' if strict else 'openrouter')
     if provider not in PROVIDERS:
-        raise RuntimeError('LUNA_PROVIDER must be openrouter or azure')
+        raise RuntimeError('LUNA_PROVIDER must be openrouter, azure or codex')
     allowed = set(COMMON + PROVIDERS[provider])
     if strict and set(values) - allowed:
         raise RuntimeError('unsupported variable in dedicated env file')
