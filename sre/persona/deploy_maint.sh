@@ -35,7 +35,7 @@ mcp['sre-agent'] = {'command': '/usr/bin/python3', 'args': ['/usr/local/lib/sre/
 pt = cfg.setdefault('platform_toolsets', {})
 pt['feishu'] = ['memory', 'clarify', 'session_search', 'web', 'mcp-sre-agent', 'mcp-assisthub-core', 'mcp-github']
 if 'cron' in pt:
-    pt['cron'] = [t for t in pt['cron'] if t != 'mcp-share-intake'] + ['mcp-sre-agent']
+    pt['cron'] = [t for t in pt['cron'] if t not in ('mcp-share-intake', 'mcp-sre-agent')] + ['mcp-sre-agent']  # idempotent
 yaml.safe_dump(cfg, open(path, 'w'), allow_unicode=True, sort_keys=False)
 print('config updated: feishu toolsets =', pt['feishu'])
 PY

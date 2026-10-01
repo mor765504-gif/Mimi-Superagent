@@ -369,5 +369,120 @@ class ChatMirrorTests(unittest.TestCase):
             self.assertEqual(collect.collect_chats({'x': Path(tmp)}, redact.SecretGuard()), {})
 
 
+class ObservationGapTests(unittest.TestCase):
+    """C2: unmanaged files are visible, missing observations never read as ok, no secret values."""
+
+    def test_mcp_env_files_contribute_names_only_and_each_file_is_visible(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            Path(tmp, 'core.env').write_text('# c\nASSISTHUB_CORE_SOCKET=/run/x.sock\nexport API_TOKEN=s3cr3t-value-xyz\n')
+            Path(tmp, 'unmanaged.env').write_text('OTHER_KEY=hunter2-long-value\n')
+            files = collect.env_name_files(tmp + '/*.env')
+        self.assertEqual(files['secrets/env-names/%s_core.env.txt' % tmp.strip('/').replace('/', '_')],
+                         'ASSISTHUB_CORE_SOCKET\nAPI_TOKEN\n')
+        self.assertIn('secrets/env-names/%s_unmanaged.env.txt' % tmp.strip('/').replace('/', '_'), files)
+        text = ''.join(files.values())
+        for value in ('/run/x.sock', 's3cr3t-value-xyz', 'hunter2-long-value'):
+            self.assertNotIn(value, text)
+
+    def test_missing_mcp_env_dir_is_reported_missing(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            files = collect.env_name_files(tmp + '/nope/*.env')
+        self.assertEqual(list(files.values()), ['(missing: no file matches %s/nope/*.env)\n' % tmp])
+
+    def test_runtime_json_keys_only(self):
+        text = json.dumps({'gateway': {'token': 'tok-abcdef-123456', 'port': 8080},
+                           'courses': [{'code': 'FIT1045', 'enabled': True}], 'mode': 'live'})
+        out = collect.key_structure(text)
+        self.assertEqual(out, 'courses\ncourses[]\ncourses[].code\ncourses[].enabled\ngateway\ngateway.port\n'
+                              'gateway.token\nmode\n')
+        for value in ('tok-abcdef-123456', '8080', 'FIT1045', 'live'):
+            self.assertNotIn(value, out)
+        self.assertEqual(collect.key_structure(None), '(missing)\n')
+        self.assertEqual(collect.key_structure('not json'), '(unknown: not valid JSON)\n')
+
+    def test_p34_pointer_target_or_missing(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            target = Path(tmp, 'releases', 'abc')
+            target.mkdir(parents=True)
+            link = Path(tmp, 'p34-code')
+            link.symlink_to(target)
+            self.assertEqual(collect.link_target(str(link)), '%s -> %s' % (link, target))
+            self.assertEqual(collect.link_target(str(target)), '%s (not a link)' % target)
+            self.assertEqual(collect.link_target(tmp + '/gone'), '%s/gone (missing)' % tmp)
+
+    def test_hermes_patch_markers_are_marker_only_never_ok(self):
+        markers = (('assisthub-native-stop-v3', ('gateway/run_inbound.py',)),
+                   ('assisthub-canonical-session-profile-v1', ('gateway/run.py',)),
+                   ('assisthub-core-readonly-acl-v1', ('hermes_constants.py',)))
+        with tempfile.TemporaryDirectory() as tmp:
+            Path(tmp, 'gateway').mkdir()
+            # Marker present but the patched code around it is gone: still only marker_only.
+            Path(tmp, 'gateway', 'run_inbound.py').write_text('# assisthub-native-stop-v3\n')
+            Path(tmp, 'gateway', 'run.py').write_text('def handle():\n    pass\n')
+            out = collect.hermes_patch_markers(tmp, markers)
+        rows = {tuple(line.split()[:2]): line.split()[2] for line in out.splitlines() if not line.startswith('#')}
+        self.assertEqual(rows, {('assisthub-native-stop-v3', 'gateway/run_inbound.py'): 'marker_only',
+                                ('assisthub-canonical-session-profile-v1', 'gateway/run.py'): 'absent',
+                                ('assisthub-core-readonly-acl-v1', 'hermes_constants.py'): 'unknown'})
+        self.assertIn('does not prove', out)
+        self.assertNotIn(' ok', out)
+
+    def test_known_markers_cover_every_patch_script(self):
+        markers = {m for m, _ in collect.HERMES_PATCH_MARKERS}
+        self.assertEqual(markers, {'assisthub-delegation-allowlist-v1', 'assisthub-delegation-lazy-scope-v2',
+                                   'assisthub-native-stop-v3', 'assisthub-canonical-session-profile-v1',
+                                   'assisthub-core-readonly-acl-v1'})
+        repo = Path(__file__).resolve().parents[2] / 'deploy' / 'hermes'
+        for marker, _ in collect.HERMES_PATCH_MARKERS:
+            self.assertTrue(any(marker in p.read_text() for p in repo.glob('patch_hermes_*.py')), marker)
+
+    def test_declared_and_actual_core_tools_difference_is_detected(self):
+        init = ('ALLOWED_TOOLS = frozenset({"get_brief", "get_tasks"})\n'
+                'EXPOSED_TOOLS = ("get_brief",)\n')
+        declared, why = collect.declared_core_tools(init)
+        self.assertEqual((declared, why), ({'get_brief', 'get_tasks'}, None))
+        out = collect.tool_surface_report(declared, why, ['get_brief', 'find_ebooks'], None)
+        self.assertIn('verdict: DIFFERENT', out)
+        self.assertIn('only declared: get_tasks', out)
+        self.assertIn('only actual: find_ebooks', out)
+        same = collect.tool_surface_report({'get_brief'}, None, ['get_brief'], None)
+        self.assertIn('verdict: same', same)
+
+    def test_unobservable_tool_surface_is_unknown(self):
+        declared, why = collect.declared_core_tools(None)
+        self.assertIsNone(declared)
+        declared2, why2 = collect.declared_core_tools('EXPOSED_TOOLS = ("get_brief",)\n')
+        self.assertIsNone(declared2)
+        out = collect.tool_surface_report(declared2, why2, None, 'tools/list failed')
+        self.assertIn('verdict: unknown', out)
+        self.assertIn('tools/list failed', out)
+        self.assertNotIn('same', out)
+
+    def test_tools_list_reads_the_deployed_server_without_core(self):
+        core = Path(__file__).resolve().parents[2] / 'core'
+        names, why = collect.core_tools_list(str(core), sys.executable)
+        self.assertIsNone(why)
+        self.assertIn('get_brief', names)
+        names, why = collect.core_tools_list('/nonexistent/core', sys.executable)
+        self.assertIsNone(names)
+        self.assertTrue(why)
+
+    def test_collect_state_renders_absent_observations_as_missing(self):
+        with mock.patch.object(collect, 'run', return_value=''), \
+                mock.patch.object(collect, 'MCP_ENV_GLOB', '/nonexistent/assisthub-mcp/*.env'), \
+                mock.patch.object(collect, 'SCHOOL_RUNTIME', '/nonexistent/runtime.json'), \
+                mock.patch.object(collect, 'P34_CODE', '/nonexistent/p34-code'), \
+                mock.patch.object(collect, 'HERMES_AGENT_ROOT', '/nonexistent/hermes-agent'), \
+                mock.patch.object(collect, 'CORE_CODE_ROOT', '/nonexistent/core'):
+            s = collect.collect_state(b'salt')
+        self.assertIn('/nonexistent/p34-code (missing)', s['deploy/releases.txt'])
+        self.assertEqual(s['apps/school/runtime-keys.txt'], '(missing)\n')
+        self.assertIn('(missing: no file matches', s['secrets/env-names/nonexistent_assisthub-mcp.txt'])
+        self.assertIn('verdict: unknown', s['deploy/core-tools.txt'])
+        statuses = {line.split()[2] for line in s['deploy/hermes-patches.txt'].splitlines()
+                    if not line.startswith('#')}
+        self.assertEqual(statuses, {'unknown'})
+
+
 if __name__ == '__main__':
     unittest.main()
