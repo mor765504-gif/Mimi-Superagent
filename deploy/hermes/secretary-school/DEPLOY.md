@@ -112,3 +112,5 @@ Core drop-in 的 `RuntimeDirectoryMode` 也影响既有 `/run/assisthub-core`，
 主 profile 的 `default_ingress` 注册 `assisthub-skills-read`，只包含原生 `skills_list` / `skill_view`。default 的 feishu toolsets 加入此项（见 `p34wire/default-p34.fragment.yaml`）；不启用包含 `skill_manage` 的完整 skills 组。重启后从实际主窗口列出并读取发布技能作为验收。
 
 Hermes 初始化会 chmod(0700) 收紧 ACL mask。`patch_hermes_core_readonly_acl.py` 只保留默认 home/skills 上既有、独占的 Core traversal/read ACL；不给其他目录或身份新授权。先 `--check`，备份 native `hermes_constants.py` 后应用，再重启网关，核对 Core namespace 的实际原生发现及 `.env`/sessions 仍不可读。
+
+首次应用上述补丁时，如旧mask已经归零，必须在启动Core之前恢复既有mask（default home为x、skills为rx），否则已有published head的启动可见性检查会失败。先核对named Core授权与其他class为空，再修复；补丁负责后续Hermes初始化保持，不自动新增授权。
