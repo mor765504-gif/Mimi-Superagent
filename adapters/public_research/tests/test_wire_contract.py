@@ -75,9 +75,10 @@ class WireContractTests(unittest.IsolatedAsyncioTestCase):
         ):
             config = json.loads((root / 'deploy/hermes/p34wire' / filename).read_text())
             self.assertEqual(server_names, set(config['mcp_servers']))
-            for platform, toolsets in config['platform_toolsets'].items():
-                self.assertIn(platform, ('feishu', 'cli'))
-                self.assertEqual({'mcp-' + name for name in server_names}, set(toolsets))
+            mcp_toolsets = {'mcp-' + name for name in server_names}
+            # feishu additionally reads approved native skills (closeout fix 8600c41); nothing else.
+            self.assertEqual({'feishu': mcp_toolsets | {'assisthub-skills-read'}, 'cli': mcp_toolsets},
+                             {platform: set(toolsets) for platform, toolsets in config['platform_toolsets'].items()})
             for name, server in config['mcp_servers'].items():
                 expected = ({'research_public', 'inspect_github', 'get_research_result'} if name == 'public-research'
                             else {'find_ebooks', 'get_ebook_request', 'acquire_ebook', 'deliver_ebook'})

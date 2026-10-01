@@ -20,8 +20,16 @@ from adapters.secretary_school.notes import BOOK_NOTE_SCHEMA
 REPO = Path(__file__).resolve().parents[3]
 
 
+HERMES_SOURCE_ROOT = os.environ.get('HERMES_SOURCE_ROOT')
+# The school_ingress plugin resolves identity through Hermes' own gateway package, which
+# is not vendored here. Optional in CI; run with a pinned Hermes source tree.
+requires_hermes = unittest.skipUnless(HERMES_SOURCE_ROOT, 'HERMES_SOURCE_ROOT not provided; needs the real Hermes gateway source')
+
+
 def bound_source(**values):
     # Canonical identity fixture; native resolution is covered by the production-source tests.
+    import sys
+    if HERMES_SOURCE_ROOT and HERMES_SOURCE_ROOT not in sys.path: sys.path.insert(0, HERMES_SOURCE_ROOT)
     from gateway.session_identity import RoutingIdentity
     source=SimpleNamespace(**values)
     source._identity=RoutingIdentity(source.profile,source.profile,Path('/tmp'),Path('/tmp'),multiplexed=False)
@@ -136,7 +144,11 @@ class RuntimeTests(unittest.TestCase):
         self.assertEqual(source['text'],cached[target])
         self.assertEqual(source['locator']['page_index'],target)
         self.assertEqual(source['locator']['part'],0)
-        self.assertEqual(set(source),{'text','source_ref','locator','source_descriptors'})
+        self.assertEqual(set(source),{'text','source_ref','locator','source_descriptors','excerpt_choices'})
+        # excerpt_choices (9390b4e) are verbatim text slices of the selected unit only.
+        self.assertTrue(source['excerpt_choices'])
+        for choice in source['excerpt_choices']:
+            self.assertIsInstance(choice,str);self.assertIn(choice,cached[target])
         self.assertEqual(len(source['source_descriptors']),1)
         self.assertEqual(source['source_descriptors'][0]['revision'],source_hash)
         serialized=json.dumps(self.calls[0])
@@ -220,6 +232,7 @@ class RuntimeTests(unittest.TestCase):
 
 
 class LayoutTests(unittest.TestCase):
+    @requires_hermes
     def test_native_register_owner_chat_and_current_message_upload(self):
         import importlib.util
         path=REPO/'deploy/hermes/plugins/school_ingress/__init__.py'
@@ -274,6 +287,7 @@ class LayoutTests(unittest.TestCase):
 
 if __name__=='__main__': unittest.main()
 
+@requires_hermes
 class NativeSessionTests(unittest.TestCase):
     def test_real_hermes_session_uses_school_profile_and_rejects_ambient(self):
         import importlib.util, sys
@@ -327,6 +341,7 @@ class AuthenticatedTransportTests(unittest.TestCase):
         self.assertNotIn('private-socket',str(result))
 
 class AdmissionOrderingTests(unittest.TestCase):
+    @requires_hermes
     def test_release_command_is_deferred_until_authenticated_llm_hook(self):
         import importlib.util,sys
         spec=importlib.util.spec_from_file_location('school_native_admission',REPO/'deploy/hermes/plugins/school_ingress/__init__.py')
@@ -348,6 +363,7 @@ class AdmissionOrderingTests(unittest.TestCase):
                 plugin.pre_llm_call()
                 self.assertEqual(client.return_value.call_sync.call_count,1)
 
+    @requires_hermes
     def test_duplicate_dispatch_and_lost_response_never_retry(self):
         import importlib.util,sys
         spec=importlib.util.spec_from_file_location('school_admission_retry',REPO/'deploy/hermes/plugins/school_ingress/__init__.py')

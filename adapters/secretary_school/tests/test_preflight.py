@@ -27,7 +27,7 @@ class PreflightTests(unittest.TestCase):
         spec = importlib.util.spec_from_file_location('school_preflight_test', SCRIPT)
         self.checker = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(self.checker)
-        self.temp = tempfile.TemporaryDirectory(dir='/private/tmp')
+        self.temp = tempfile.TemporaryDirectory(dir=os.path.realpath('/tmp'))  # /private/tmp on macOS
         self.addCleanup(self.temp.cleanup)
         self.base = Path(self.temp.name)
         self.home = self.base / 'account'
