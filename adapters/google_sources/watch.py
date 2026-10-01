@@ -44,7 +44,6 @@ from .llm import DeepSeek, ModelError
 POLL_S = 30
 SUBSYSTEM = "mail-reader"
 MAX_ATTEMPTS = 5  # model failures per message before it is parked in the failure list
-WITHDRAWN = frozenset(("TRASH", "SPAM"))
 
 
 def _log(**fields):
@@ -198,9 +197,8 @@ class Watcher:
     @staticmethod
     def _eligible(ref, since):
         """The existing content authorization: university sender, not the user's own mail,
-        not withdrawn, and inside the requested Malaysia-date window."""
-        labels = set(ref.get("labelIds") or [])
-        if labels & ({"SENT"} | WITHDRAWN) or not uni_mail.is_university(
+        inside the requested Malaysia-date window. Spam/trash labels do not exclude mail."""
+        if "SENT" in (ref.get("labelIds") or []) or not uni_mail.is_university(
                 parseaddr(gmail._headers(ref).get("from", ""))[1]):
             return False
         if since:
@@ -232,20 +230,31 @@ class Watcher:
         return parked
 
     def _flush_usage(self, key, record):
+        """Send the usage records saved but not yet in Core's ledger (idempotent by attempt_id)."""
         payload = record["payload"]
-        if payload.get("usage_recorded"):
+        if not payload.get("pending_usage"):
             return
-        for usage in payload.get("usage") or []:
-            self.core.record_usage(usage)  # Core dedupes by attempt_id, so a resend is harmless
-        payload["usage_recorded"] = True
+        for usage in payload["pending_usage"]:
+            self.core.record_usage(usage)
+        payload["pending_usage"] = []
         self.checkpoints.save_stage(key, record.get("stage") or key.split(".")[1], payload)
 
+    def _discard(self, slot, stages=mail_processing.TEMPORARY):
+        """Remove a slot's temporary stages, first sending any usage they still hold."""
+        for key in self.checkpoints.keys(slot, mail_processing.TEMPORARY):
+            if key.split(".")[1] in stages:
+                record = self.checkpoints.load_stage(key)
+                if record is not None:
+                    self._flush_usage(key, record)
+        return self.checkpoints.discard(slot, stages)
+
     def _withdrawn(self, message_id):
+        """Withdrawn = no longer retrievable from Gmail (deleted); labels do not count."""
         try:
-            ref = self.api.fetch(gmail.API + "/messages/" + message_id, gmail._metadata(("From",)))
+            self.api.fetch(gmail.API + "/messages/" + message_id, gmail._metadata(("From",)))
         except GoogleNotFound:
             return True
-        return bool(set(ref.get("labelIds") or []) & WITHDRAWN)
+        return False
 
     def _process(self, message, thread_id, latest_id, meta, reason=None):
         """One message through the staged path -> (outcome, items written, stale stages redone).
@@ -273,14 +282,14 @@ class Watcher:
                     # Core could not say what the student context is now: neither apply the
                     # saved result under unknown conditions nor pay to redo it blind.
                     return "deferred", 0, 0
-                stale = cp.discard(slot)  # saved under other inputs: never applied, redone
+                stale = self._discard(slot)  # saved under other inputs: never applied, redone
             if self.cancelled.is_set():
                 return "cancelled", 0, stale
             raw, usage = self.model.json_chat(uni_mail.SYSTEM, uni_mail.prompt(meta, text, classes, context),
                                               SUBSYSTEM)
             extracted = {"stage": "extracted", "payload": {
                 "input_digest": fixed["inputs"], "model": self.model.model, "usage": [usage],
-                "usage_recorded": False,
+                "pending_usage": [usage],
                 "items": uni_mail.clean_items(raw, text=text, received_at=meta["received_at"])}}
             cp.save_stage(ext_key, "extracted", extracted["payload"])
         if verified is None:
@@ -296,17 +305,21 @@ class Watcher:
                 try:
                     found = uni_mail.crosscheck_items(found, checked, text=text, received_at=meta["received_at"])
                 except ModelError:
-                    self.core.record_usage(check_usage)
+                    # keep this attempt's usage with the extraction until Core has it
+                    extracted["payload"]["usage"].append(check_usage)
+                    extracted["payload"].setdefault("pending_usage", []).append(check_usage)
+                    cp.save_stage(ext_key, "extracted", extracted["payload"])
+                    self._flush_usage(ext_key, extracted)
                     raise
             verified = {"stage": "verified", "payload": {
                 "input_digest": fixed["inputs"], "model": extracted["payload"]["model"], "items": found,
-                "usage": usage, "usage_recorded": not usage}}
+                "usage": usage, "pending_usage": list(usage)}}
             cp.save_stage(ver_key, "verified", verified["payload"])
         self._flush_usage(ver_key, verified)
         if self.cancelled.is_set():
             return "cancelled", 0, stale
         if self._withdrawn(latest_id):
-            cp.discard(slot)
+            self._discard(slot)
             self._note_failure(slot, latest_id, "core_write", "withdrawn", park=False)
             return "withdrawn", 0, stale
         items = verified["payload"]["items"]
@@ -321,7 +334,7 @@ class Watcher:
             "idempotency_key": receipt.get("idempotency_key"), "content_hash": receipt.get("content_hash"),
             "rule_version": uni_mail.RULE_VERSION, "items": len(items), "reason": reason,
             "at": self.now().isoformat()})
-        cp.discard(slot, mail_processing.TEMPORARY + ("failed",))
+        self._discard(slot, mail_processing.TEMPORARY + ("failed",))
         return "written", len(items), stale
 
     def read_university(self, message_ids, since=None, reanalysis=None):

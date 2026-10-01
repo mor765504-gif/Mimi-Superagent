@@ -186,25 +186,69 @@ class StageRecoveryTest(StagedBase):
         api, core = Api(message("m", TEXT)), Core()
         model = Model({"items": [item()]}, keep([item()]))
         original = api.fetch
-        checks = []
 
-        def trashed_after_model(url, query=None):
-            result = original(url, query)
+        def deleted_after_model(url, query=None):
             if "/messages/m" in url and len(model.calls) == 2:
-                checks.append(url)
-                return dict(result, labelIds=["TRASH"])
-            return result
+                raise GoogleNotFound(404, "not found")
+            return original(url, query)
 
-        api.fetch = trashed_after_model
+        api.fetch = deleted_after_model
         w = self.watcher(api, model, core)
         result = w.read_university(["m"])
         self.assertEqual((result["read"], result["withdrawn"]), (0, 1))
-        self.assertTrue(checks)
         self.assertFalse([e for e in core.envelopes if e["kind"] == "email_extract"])
         self.assertNotIn("m", w.state.pending_ids)
         self.assertNotIn("m", w.state.read_ids)
         self.assertEqual([f["reason"] for f in w.checkpoints.failed()], ["withdrawn"])
         self.assertEqual(self.stage_files(), ["failed"])
+
+    def test_spam_or_trash_labelled_university_mail_is_still_read(self):
+        for label in ("SPAM", "TRASH"):
+            with self.subTest(label=label):
+                mid = "m-" + label
+                api, core = Api(dict(message(mid, TEXT), labelIds=[label])), Core()
+                model = Model({"items": [item()]}, keep([item()]))
+                self.assertEqual(self.watcher(api, model, core).read_university([mid])["read"], 1)
+                self.assertEqual(len([e for e in core.envelopes if e["kind"] == "email_extract"]), 1)
+
+    def _unusable_check_while_core_down(self, api, core):
+        class DownOnCheck(Model):
+            def json_chat(inner, system, user, subsystem):
+                if subsystem.endswith(":check"):
+                    core.usage_down = True
+                return Model.json_chat(inner, system, user, subsystem)
+
+        first = DownOnCheck({"items": [item()]}, {"checks": []})
+        self.assertEqual(self.watcher(api, first, core).read_university(["m"])["core_failed"], 1)
+        self.assertEqual([u["attempt_id"] for u in core.usage], ["fake-1"])
+        core.usage_down = False
+
+    def test_unusable_check_usage_is_kept_while_core_down_and_resent(self):
+        api, core = Api(message("m", TEXT)), FlakyCore()
+        self._unusable_check_while_core_down(api, core)
+        second = Model(keep([item()]))
+        self.assertEqual(self.watcher(api, second, core).read_university(["m"])["read"], 1)
+        self.assertEqual(self.extract_calls(second), 0)
+        self.assertEqual([(u["attempt_id"], u["subsystem"]) for u in core.usage],
+                         [("fake-1", "mail-reader"), ("fake-2", "mail-reader:check"),
+                          ("fake-1", "mail-reader:check")])
+
+    def test_pending_usage_is_resent_before_a_stale_stage_is_discarded(self):
+        api, core = Api(message("m", TEXT)), FlakyCore()
+        self._unusable_check_while_core_down(api, core)
+        tool = core.tool
+
+        def new_context(name, args=None):
+            if name == "get_context":
+                return {"data": {"items": [{"summary": "Different situation now"}]}}
+            return tool(name, args)
+
+        core.tool = new_context
+        second = Model({"items": [item()]}, keep([item()]))
+        self.assertEqual(self.watcher(api, second, core).read_university(["m"])["stale"], 1)
+        # old extraction, its unusable check (kept while Core was down), new extraction, new check
+        self.assertEqual([u["subsystem"] for u in core.usage],
+                         ["mail-reader", "mail-reader:check", "mail-reader", "mail-reader:check"])
 
     def test_cancelled_run_refuses_write(self):
         api, core = Api(message("m", TEXT)), Core()
