@@ -62,6 +62,8 @@ C2/C3 的观察与 C4/C5 的本地开发可交错推进。7天基线只约束据
 
 验证命令形态：PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=core:. python -m unittest core.tests.test_waiting -v。使用已确认解释器与依赖；本次未执行。
 
+C0 移交两项在 `e4d03749` 原基线已复现的失败，C1 先分类再处理，不计为本轮 regression：`adapters.public_research.tests.test_wire_contract…test_profile_fragments_use_the_narrow_tool_allowlists`（closeout 修复 8600c41 为 feishu 增加 `assisthub-skills-read` 两个只读 reader，已部署）与 `adapters.secretary_school.tests.test_runtime…test_pdf_conversion_cached_idempotent_text_only_selected_unit`（service 已向输入加入 `excerpt_choices`）。属于本轮必需组的，以最小断言更正并保持原有收窄意图；否则记录 baseline exception。不为全绿修改业务行为。
+
 CI 区分必需纯代码/本机 fixture 组与可选 live/私有环境组。必需依赖安装失败、意外 skip、收集为0应失败。无需在每个小提交重跑无关模块；外部发送/权限/持久化的受影响测试不能省。
 
 ## C2：工具暴露、运行漂移和敏感请求核对
@@ -78,6 +80,8 @@ ROLE_LAYERS 读取 profiles.json 时先核对字段语义与当前消费者，�
 
 PR #99 按当前 main、实际部署代码、原权限意图检查；“生产已修”可以是关闭理由，但先确认修复已在规范源码可复现，避免只剩宿主手改。
 
+区分两类路径：A. public-research：公开材料，Luna subscription + DS fallback，不自动归入 sensitive_text；B. 私人内容：mail watcher（`DEEPSEEK_BASE_URL` 实际值、API 路径与数据政策）及 default delegation 子代理（`provider: deepseek` + Gmail 只读工具），分别核实。A 的独立 OAuth 验收不代表 B 已解决。
+
 敏感路径输出一张小表：功能、实际API端点身份、模型/供应商、已知数据政策、核验日期、是否符合用户决策。原始密钥不进入模型或 Git。当前未知项保留，不向互联网发送私人正文做探针。
 
 测试：缺观测不判green；未纳管文件可见；expected和actual工具差异；参数/工具漂移不自动放宽；原生读取不弹不必要卡、需批准动作不能绕确认。真实外发测试仅在对应授权范围内进行。
@@ -93,6 +97,8 @@ PR #99 按当前 main、实际部署代码、原权限意图检查；“生产�
 增量保存顺序建议：先固定并持久保存该区间的待送记录，再提交Core；收到幂等接受后推进本地水位，再清理待送项。源后来增长时先处理未完成区间，再计算下一段，不合并回已送达的旧区间。
 
 既有 default 计数与已入账数据通过兼容迁移保留，不因为新命名空间改变就重灌历史。新来源首次接入、源重建、计数回退、同次数token后续增长分别有测试。
+
+来源清单至少包括：intelligence UsageSink 直报（openai-codex subscription attempt 与 OpenRouter DS fallback attempt）、Hermes session 聚合、legacy PostgreSQL `ai_model_usage`、mail-reader 直接记录、school / flight 等其他 intelligence consumer、delegation 子代理。一个真实 provider attempt 只能有一个主计费来源。
 
 必测：两个库相同session key；同库多别名；Core已记default但首次接school；Core接受后本地checkpoint失败且新调用发生；计数回退后重新增长；重复spool重送；直接调用已上报又进入聚合表；一条delta含多次调用；无准确功能归因返回unknown。
 

@@ -19,6 +19,12 @@ Reconciled on 2026-09-26 from dated records in [../SERVER_STATE.md](../SERVER_ST
 
 Persona runtime deployment (2026-09-25), context configuration (2026-09-26) and remaining phone acceptance are tracked in [secretary](../areas/secretary.md); the maintenance assistant and its dated desktop acceptance (2026-09-24) are tracked in [SRE](../areas/sre.md). Google account/MCP access and Lark checks (2026-09-25) are tracked in [Google](../areas/google.md).
 
+2026-10-01 additions (dated records, not a fresh probe; details in [SERVER_STATE](../SERVER_STATE.md#2026-10-01-refresh-c0-reconciliation)):
+
+- Lean Core release `8600c41e4bec-closeout`, schema 16; the 2026-09-29 programme (P0–P9) was deployed, accepted on its limited real paths and frozen at 2026-10-01 11:05 +08 ([closeout record](../evidence/2026-09-30-closeout-live-status.md)). The school window (`assisthub-school`) runs separately.
+- The `public-research` MCP consumer runs Luna High (`gpt-6-luna`, `openai-codex` subscription, dedicated OAuth) with a per-execution DeepSeek fallback on explicit quota/auth/bounded provider failure ([Luna record](../evidence/2026-10-01-luna-codex-execution.md), [intelligence README](../../adapters/intelligence/README.md)). This is current production behaviour, not an experiment. Five Hermes main profiles remain OpenRouter DeepSeek; school/flight/ebook were not switched. A real user Lark → research → reply end-to-end on this route has not been accepted.
+- `assisthub-mail-watch` is enabled and running (since 2026-09-30) on its own DeepSeek env; its endpoint and data policy are unverified.
+
 Re-observe before changing production.
 
 ## Current work streams
@@ -54,10 +60,12 @@ Deliver:
 Status: deployed according to the 2026-09-23 record: the status timer runs every 5 minutes, with a card sent and updated in place; notifications are limited to degradation/recovery. Core overview reports `data_updated_at` per source. Phone receipt acceptance remains separate and pending; server-side delivery does not close it.
 
 ### 2a. Daily brief
-08:00 UTC+8 push to the private Lark chat via Core `get_brief` and `adapters/lark_status --brief`. The 2026-09-23 record includes the Core schedule in the brief and live Google Calendar projection (stream 5).
+Since 2026-09-30 the brief is the 07:45 +08 Hermes cron job in the default profile (prompt [deploy/hermes/cron/morning-brief.md](../../deploy/hermes/cron/morning-brief.md)); it reads Core brief context and reconciles tasks/waiting against both mailboxes (`reconcile_mail`). The earlier 08:00 code-rendered push (`adapters/lark_status --brief`, `assisthub-lark-brief.timer`) is disabled with its unit files retained; its consumer census and removal belong to convergence C6, not to an exemption.
 
 ### 2b. Usage ledger producers
 `adapters/usage_bridge` feeds Core's ledger from legacy PostgreSQL `ai_model_usage` and Hermes `session_model_usage` (systemd `assisthub-usage-{pg,hermes}`). DeepSeek prices stay "estimated" until confirmed. Direct reporting from each producer can replace the bridge later.
+
+`adapters/intelligence` already reports directly: its `UsageSink` writes one Core usage record per real provider attempt (keyed by `attempt_id`). A Luna attempt is `provider=openai-codex`, `billing_mode=subscription`, `cost_status=unknown` (never priced from public API token rates); a DeepSeek fallback attempt in the same execution is a separate OpenRouter `api` record; one execution may carry several usage refs, and a final success does not erase earlier quota/failure attempts. Any bridge extension must not count these attempts a second time (convergence C3).
 
 ### 3. Minimum secretary state and named tools
 Complete the remaining Deadline and evidence relationships around the existing Task / Event / Waiting state.
@@ -107,9 +115,39 @@ Entry: [../plans/2026-10-01-convergence/CONTROL.md](../plans/2026-10-01-converge
 
 This is a convergence release, not another platform rewrite. It preserves the current functionality and focuses on three directions: API/runtime cost reduction by eliminating repeated work, stronger closure and authority boundaries, and evidence-based slimming after consumer census. The active work packages are C0-C7.
 
-The 2026-09-29 Mimi upgrade plan has finished its role as the prior construction programme. Its files remain available for provenance until C0 extracts still-valid decisions and unresolved acceptance items, then archives them. It no longer has default construction authority.
+The 2026-09-29 Mimi upgrade plan has finished its role as the prior construction programme. C0 (2026-10-01) moved its still-valid decisions and open acceptance items to §9 below and archived the plan and the 2026-09-30 handover in [docs/history/2026-09-29-mimi-upgrade/](../history/2026-09-29-mimi-upgrade/). It has no construction authority.
+
+Construction baseline: the plan was published at `e4d03749`; C0 reconciled against main `2e5fda1` (PR #132/#133, Luna subscription execution and its production activation). That Luna work, including the DeepSeek fallback, is current behaviour that convergence must preserve, not drift to undo.
 
 C0 starts with current-document and runtime-fact reconciliation; C1 establishes repeatable tests; C2/C3 improve drift and usage truth. Independent local C4/C5 work may proceed once their own dependencies are met; the seven-day baseline is not a global stop. Sensitive-provider policy, suspending subscription write tools, shadow-chain disable/delete and second-mailbox expansion remain explicit pending decisions and are not authorized by this plan link.
+
+### 9. Carried over from the 2026-09-29 programme
+Source: archived [programme](../history/2026-09-29-mimi-upgrade/CONTROL.md), [P9 delivery](../history/2026-09-29-mimi-upgrade/P9-DELIVERY.md), [handover](../history/2026-09-29-mimi-upgrade/HANDOVER-2026-09-30.md) and the [closeout record](../evidence/2026-09-30-closeout-live-status.md). Only what still binds or is still open is kept here.
+
+Standing decisions:
+- Runtime split: DS owns conversation and persona; Luna does defined, disposable semantic steps with host-selected read tools only; code/APIs do computation, state, authorization and receipts. Runtime Luna never gets shell, repository write, deploy or builder rights, and engineering work is not routed through it.
+- No router/planner agent, global workflow engine, Redis/Kafka/Temporal or second SQLite source of truth. Core is the only canonical writer; no network/model/file I/O inside its transactions.
+- Model or user text never constructs trusted owner/chat/request_key/material/source; users are never asked for internal identifiers.
+- Do not use a proxy to evade a provider's regional restriction.
+- A newer schema is never opened by older Core code; rolling back past a migration means restoring the pre-migration snapshot and losing later writes, so forward fixes are preferred. Rollback never deletes later business data, receipts, usage or delivered files.
+- Frugal keeps its five tool names; pricing, ranking, taxes, stacking and thresholds are code decisions; `blocked` ≠ `no_inventory`; add one source at a time; no auto payment or booking.
+- Ebooks: work / edition / file are separate; `access_kind` is not a copyright verdict; no shadow libraries; download limits (100 MiB, 5 redirects, 120 s, no private addresses). Downloading or uploading a book is not a learning grant.
+- School learns only explicitly fed material; author view ≠ user preference ≠ active rule; the school profile has learning tools only. A formal skill needs user approval bound to its content hash; editing a candidate invalidates the approval; withdrawal uses the existing approval channel; a source rollback does not rewrite an approved skill head.
+- Subscriptions: API usage ≠ balance; unproven `renewal_at` stays unknown; no auto-renewal.
+- Budget exhaustion is not "no result"; retries are bounded; usage is never repaired by calling the model again.
+
+Open acceptance items (code / production / user acceptance recorded separately):
+- Frugal (P1): deployed; a real user Lark query plus card price check is still pending.
+- Public research (P3): limited real repository path accepted; general web-search transport has no production implementation; real Lark → DS → research → reply on the Luna route not accepted.
+- Ebooks (P4): public-domain PDF download/send/readback/open accepted; identity `uncertain`, completeness and device-opened `unknown`; Chinese samples / multiple-translation acceptance not done.
+- School (P5/P6): four-page official material accepted as a learning record, not a full book; skill `hisho-meeting-materials` v5 approved and published; withdrawal/rollback not exercised live.
+- Flight promotions (P7): public promotion discovery stays `unavailable`; no production wiring for intelligence source extraction.
+- Subscriptions (P8): reminder projection deployed; no real user-confirmed subscription accepted.
+- Smoke baseline: 48 PASS / 1 FAIL / 0 SKIP; the FAIL is 11 unknown-cost usage records, accepted by the user as a freeze exception — not zero-filled, not green.
+- Luna route: real subscription quota exhaustion not observed (only injected); the subscription endpoint takes no request-level output cap; two related tests fail on the original `e4d03749` baseline as well (`test_profile_fragments_use_the_narrow_tool_allowlists`, `test_pdf_conversion_cached_idempotent_text_only_selected_unit`) — classified in convergence C1.
+- P9 residual risk: a process with the same UID could forge a turn until the gateway has a dedicated credential; status unknown.
+- OpenRouter DeepSeek pricing in the usage bridge is still `estimated`; the OpenRouter closed-model appeal outcome is unknown.
+- Morning-brief user decisions still open from the handover: BTW3201 guest lecture (10/2) keep or delete; 10/21 travel-insurance briefing add or not; hotel comparison is not in the repository (new project or not).
 
 ## Frugal 机票比价（2026-09-27 历史进度）
 

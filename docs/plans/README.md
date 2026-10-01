@@ -15,7 +15,7 @@
 
 | 规划 | 状态 | 板块 | 详情 |
 |---|---|---|---|
-| AssistHub / 秘秘 2026-10-01 收敛工程：成本、闭环、指引和按证据瘦身 | 已批准设计；当前施工依据，产品代码尚未因此修改 | program / core / secretary / ingest | [总控入口](2026-10-01-convergence/CONTROL.md) |
+| AssistHub / 秘秘 2026-10-01 收敛工程：成本、闭环、指引和按证据瘦身 | 施工中（C0 文档对账已完成；C1 起按 CONTROL 状态表） | program / core / secretary / ingest | [总控入口](2026-10-01-convergence/CONTROL.md) |
 | 秘秘酒馆式角色运行架构（mimi_tavern ContextEngine + CCv3 卡）与三窗口迁移 | 部分落地（架构与迁移已上线；Lark 手机端实测、精调、planner 实验未做） | secretary | [2026-09-25-persona-runtime.md](2026-09-25-persona-runtime.md) |
 | VPN 防封加固：REALITY 偷自己、HY2 混淆+端口跳跃、订阅地址与备用入口（8444 已关闭） | 已批准未施工（随换机迁移落地） | infra | [2026-09-26-anti-block-hardening.md](2026-09-26-anti-block-hardening.md) |
 | 仓库遗留清理与待决事项 | 待决 | program | [pending-decisions.md](pending-decisions.md) |
@@ -25,10 +25,12 @@
 | 已发邮件未回复 → 等待事项；followup_draft 的 Gmail 草稿路径（仍不发送） | 已批准未施工 | google | NEXT §5 |
 | 跟进消息草稿（P2，需批准） | 已批准未施工 | core / secretary | NEXT §6 |
 | 旧 PostgreSQL / API / bridge 退役 | 待决（等消费方清零） | legacy | NEXT §7 |
-| usage_bridge 改为各生产方直接上报；DeepSeek 价格确认 | 已批准未施工 | ingest | NEXT §2b |
+| usage_bridge 改为各生产方直接上报；DeepSeek 价格确认 | 部分落地（intelligence 已经由 UsageSink 直报 Core；其余生产方及价格确认未做，见收敛 C3） | ingest | NEXT §2b |
 | WhatsApp 接收/重连修复后重新启用 | 待决 | legacy | `docs/SERVER_STATE.md` |
 | 领域能力：科研证据、校务截止、医疗报告索引、账单导入、订阅续费、证件/出行提醒、工程履历 | 已批准未施工 | 视领域 | NEXT “Ready queue”；原始条款见 [`CAPABILITY_COVERAGE.md`](../architecture/CAPABILITY_COVERAGE.md) |
 | infra：VPS 部署源从独立仓库切到 `assisthub/infra/`；u2 / Hysteria2 设备验收 | 已批准未施工 | infra | `infra/docs/production-state.md` |
+
+2026-09-29 秘秘升级计划（P0–P9）已于 2026-10-01 冻结并归档到 [`../history/2026-09-29-mimi-upgrade/`](../history/2026-09-29-mimi-upgrade/)，不再有施工权；仍有效的决定和未验收项见 NEXT §9。
 
 ## 维护方式
 

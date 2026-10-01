@@ -95,7 +95,7 @@ DGP、P3、P4、四页材料学习/查询、v5三场景及Moodle修复的既有�
 
 保留既有 handover/部署记录中的指针，不迁移、不改名、不创建新回滚策略：
 
-- `docs/program/HANDOVER-2026-09-30.md` 顶部已记载 v15→v16 私有副本演练及生产切换前一致备份；具体私有备份指针继续以主控既有记录为准，本文件不猜测补写路径。
+- `docs/history/2026-09-29-mimi-upgrade/HANDOVER-2026-09-30.md` 顶部已记载 v15→v16 私有副本演练及生产切换前一致备份；具体私有备份指针继续以主控既有记录为准，本文件不猜测补写路径。
 - 历史指针原样保留：`/var/lib/assisthub-core/backups/pre-v15-20260930T0737Z`、`/root/v15stage/rollback-*`、`jobs.json.bak-brief2-*`、`assisthub-mail-watch.service.bak-*`；另见 `docs/evidence/2026-09-30-brief2-deploy.md` 的 `/root/v15stage/rollback-before-mailrule`。这些是原阶段备份，不能自动当作当前 schema 16 的无损回退点。
 - DGP 既有指针：`/home/hermes/.hermes/config.yaml.bak-deleg-20260930T081053Z`、`/root/v15stage/hermes-tools-bak-20260930T081053Z/`。恢复前须遵循原记录，核对备份之后其他配置变化；本执行器未执行恢复。
 - 旧完整源码/runtime 的离机私有归档指针、可读性与关键文件/链接验证继续引用主控既有备份记录；本文件不发布私有归档或补造新位置。

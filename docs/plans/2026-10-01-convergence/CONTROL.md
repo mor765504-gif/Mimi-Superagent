@@ -14,6 +14,8 @@
 
 评审和设计基线：`f9a86120cd118b218035ae6aa2569c5e714d520b`。本轮文档发布前重新读取main仍为该提交。生产代码、各侧车、Hermes补丁及state/vps观测另有版本，不以main替代。
 
+**施工基线对账（C0，2026-10-01）**：设计基线 `f9a86120`；本目录首次发布于 `e4d03749`；施工开始时 main 为 `2e5fda1`。`e4d03749..2e5fda1` 共 5 个提交（PR #132/#133），只改 `adapters/intelligence/` 及其文档/证据：Luna subscription Codex adapter、独立 OAuth、public-research consumer 启用、每次 execution 内的 DS fallback、`openai-codex`/`subscription`/cost unknown 计量语义。这些是**现行代码与生产事实**，收敛工程保留，不当作漂移回滚；其余 C0–C7 文本不受该区间影响。现行事实已写入 [NEXT](../../program/NEXT.md)、[SERVER_STATE](../../SERVER_STATE.md#2026-10-01-refresh-c0-reconciliation) 与 [intelligence README](../../../adapters/intelligence/README.md)。
+
 模型与部署事实不从旧聊天推断。10月1日/9月30日早报的10/3轮等统计来自用户转交评审，并非本次复测；两天样本不作因果结论。未观测项保留unknown，7天从有效覆盖建立时开始，不从文档日期倒算。
 
 ## 3. 授权与状态
@@ -34,7 +36,7 @@
 
 | 包 | 下一项交付 | 起始状态 |
 |---|---|---|
-| C0 | 权威入口与有效决定、欠账对账 | NOT_STARTED |
+| C0 | 权威入口与有效决定、欠账对账 | LOCAL_VERIFIED（文档；无生产变更） |
 | C1 | 时间稳定测试与最小CI | NOT_STARTED |
 | C2 | 工具/补丁/部署漂移、敏感请求路径 | NOT_STARTED |
 | C3 | 用量覆盖与恢复正确性、测量基线 | NOT_STARTED |
@@ -72,6 +74,18 @@ worker完成或阻塞后回报提交、实际测试、部署/窗口状态、缺�
 ```
 
 ## 7. 最小交付回执
+
+### C0 回执（2026-10-01）
+
+- 基线：main `2e5fda1`（对 `e4d03749` 的差异见 §2）。生产只引用 state/vps `aa066b1`（18:45 +08）与带日期记录，未连服务器。
+- 改动：NEXT（现行状态、§2a 早报、§2b 用量直报、§8、新增 §9 迁出的有效决定/未验收项）、SERVER_STATE（2026-10-01 对账段及过时行更正）、plans/history 索引、intelligence README 生产状态；旧 2026-09-29 计划及 2026-09-30 交接移入 `docs/history/2026-09-29-mimi-upgrade/` 并加失效横幅；修正引用它们的相对链接。
+- 检查：仅 diff/链接/范围检查（文档包不跑产品测试）。
+- 实现 LOCAL_VERIFIED；生产不适用（文档）。回滚：revert 该提交。
+- 交给后续包的新事实（只记录，不改行为）：
+  - C2·B：`assisthub-mail-watch` 实际 enabled/running（SERVER_STATE 旧表写 disabled），读取 `attendance-deepseek.env` 的 `DEEPSEEK_BASE_URL`，值未知；default profile 的 delegation 子代理 `provider: deepseek`、带 `mcp-google-workspace-ro`，与五个主 profile 的 OpenRouter 路由不同。两者都是私人邮件路径，provider 政策待核。
+  - C2·A：mirror 不覆盖 `/etc/assisthub-mcp/` 与 `p34-code` 指针，public-research 的 Luna 配置只有带日期部署记录，无持续观测。
+  - C3：Core `host` 组件 degraded/disk_high（85–86%），属于运行事实，不在本轮功能范围；delegation 子代理用量在何处计量未知。
+  - C6：shadow worker/discovery、strategy discovery 仍 active，旧 08:00 早报 timer disabled、unit 保留。
 
 每包只追加：`包ID / commit / 真实检查与结果 / 实现状态 / 生产状态 / 未覆盖或待决 / 回滚`。原始邮件、密钥、会话、私有配置及完整实验输入不进Git。不另生成重复证据JSON、全仓hash清单或第二套总控文档。
 

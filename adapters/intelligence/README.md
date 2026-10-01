@@ -59,16 +59,19 @@ subject to the same strict validation and one bounded repair.
 
 | Consumer | Entry / configuration | Effect of this patch |
 |---|---|---|
-| Default `public-research` MCP | `p34_host.launcher` → private `/etc/assisthub-mcp/luna.env` → `default_research` → `SignedResearch` → `EventExecution` → `make_port` → `execute` | Supports the new route when explicitly configured. Public read tools only. |
+| Default `public-research` MCP | `p34_host.launcher` → private `/etc/assisthub-mcp/luna.env` → `default_research` → `SignedResearch` → `EventExecution` → `make_port` → `execute` | **Active since 2026-10-01 17:18 +08**: `codex / gpt-6-luna / high`, DS fallback `deepseek/deepseek-v4-flash` (low). Public read tools only. |
 | Default `ebook-acquire` MCP | Same env loader → `default_ebooks` → `SignedEbooks` | Loads the provider env but currently does **not** construct an intelligence port. No new model consumer added. |
 | Secretary school book-note / skill-draft | `SchoolBroker.runner` → `make_port`; runtime's `provider_env_file` currently points to `/etc/assisthub-core/luna-closeout.env` | Uses the shared factory if separately configured; not activated by changing the MCP env. Skill drafts are data, not autonomous publication. Existing school preflight remains OpenRouter-specific. |
 | Flight source extraction | Host-injected `make_port('flight_compare')` | Pure extraction port; no new production wiring or tool grants. |
 | `inspect_github` | Deterministic GitHub adapter | Does not itself call Luna. |
 | Hermes main conversation (five profiles) | Existing profile model/provider configuration | Unchanged: OpenRouter DeepSeek. |
 
-This patch alone changes no deployed config, code path, default model or gateway
-service. Production activation requires installing the reviewed code, completing
-a separate OAuth login for the adapter, configuring the **consumer's** private
-env file, then testing that deployed consumer. Preserve the current DS settings
-for fallback. Revert the MCP env to its existing OpenRouter DS settings to roll
-back routing; retain usage and research results.
+Production state (2026-10-01, [activation record](../../docs/evidence/2026-10-01-luna-codex-execution.md)):
+the reviewed code runs as MCP release `8600c41e4bec-luna-8997614` (`p34-code`),
+with a dedicated OAuth file that has completed a real refresh and the
+`public-research` env set as above. Only that consumer changed; school, flight,
+ebook and the five Hermes main models did not. Deployed-consumer checks passed
+(normal Luna, injected quota → DS, next request Luna again); a real user
+Lark → DS → research → reply run, and real quota exhaustion, are not yet accepted.
+Roll back by restoring the backed-up `luna.env` and `p34-code` pointer, then a
+graceful gateway reload; retain OAuth file, usage and research results.
