@@ -87,6 +87,34 @@ worker完成或阻塞后回报提交、实际测试、部署/窗口状态、缺�
   - C3：Core `host` 组件 degraded/disk_high（85–86%），属于运行事实，不在本轮功能范围；delegation 子代理用量在何处计量未知。
   - C6：shadow worker/discovery、strategy discovery 仍 active，旧 08:00 早报 timer disabled、unit 保留。
 
+### C2 事实采集（只读，2026-10-01；源：state/vps `aa066b1` 与仓库代码）
+
+工具暴露：Core MCP 由静态 `EXPOSED_TOOLS` 决定（38 个，含订阅 4 个：`get_subscriptions` 读，`record_subscription`、`record_subscription_observation`、`manage_subscription_reminder` 写）。default 与 maint 的 feishu/cron 均无 `tools.include` 过滤，故按配置+代码推断三个订阅写工具**当前已暴露**（未观测实际 tools/list）。挂起与否仍是 pending_decision，C2 只做等效固定。link-intake 仅 `get_context`；ai-daily、frugal 无 Core。
+
+敏感/provider 路径（端点值未知者保留 unknown，不做外网探针）：
+
+| 路径 | 数据类别 | 实际端点来源 | 已知数据政策 | 状态 |
+|---|---|---|---|---|
+| A. public-research（Luna） | 公开材料 | `chatgpt.com/backend-api/codex/responses`（订阅、独立 OAuth）；fallback OpenRouter `/chat/completions` | fallback 请求体只有 `allow_fallbacks:false`/order，**无 `data_collection`/zdr**；公开材料，不归 sensitive_text | 现行；env 文件不在 mirror |
+| B1. mail watcher | 学校邮件全文 | `DEEPSEEK_BASE_URL`（值未知，缺省 `api.deepseek.com`），`attendance-deepseek.env` | unknown | running；待决 |
+| B2. default delegation 子代理 | Gmail 只读（个人+Monash） | Hermes 内置 `deepseek` provider，profile `.env` 无 BASE_URL → 端点为 Hermes 内置缺省，unknown | unknown | 现行；待决 |
+| B3. default 主模型 | 通过 Core `get_inbox`/`get_email_thread` 与 Google MCP 读到私人邮件正文 | OpenRouter，固定上游 gmicloud→deepinfra→streamlake | `data_collection: deny`（≠ ZDR） | 现行 |
+| B4. share_intake / link-intake | 用户转交的私人对话 | `DEEPSEEK_BASE_URL`（同 B1 env）；link-intake 主模型 OpenRouter | unknown / deny | 现行 |
+| B5. secretary_school | 用户喂入材料 | `/etc/assisthub-school/runtime.json` → provider env（据记录 `luna-closeout.env`，OpenRouter 变量名） | 未见 data_collection 设置；unknown | 不在 mirror |
+| B6. legacy shadow worker / attendance API / 签到视觉 | 签到等私人素材，其他 unknown | `intelligence-model.env`（OPENAI_BASE_URL）、`attendance-deepseek.env` | unknown | shadow worker running |
+
+以上不改变任何 provider；敏感 provider 白名单与未知端点处置仍为 pending_decision，未知期间不扩大私人内容处理范围。
+
+观测缺口（交 C2 代码）：sre collector 不检查 Hermes 补丁 marker；drift 不覆盖 Hermes config、`/etc/assisthub-mcp/`、`p34-code`、school runtime；frugal 人设比对指向不存在的 SOUL.md；`deploy_maint.sh` 每次运行重复追加 maint cron 的 `mcp-sre-agent`（mirror 中重复 3 次）。
+
+模板漂移：`core/hermes_config.sample.yaml` 的 feishu 工具集停在 2026-09-23（7 项，生产 16 项）；`deploy/hermes/delegation/config.snippet.yaml` 的 feishu `-ro` 项缺 `mcp-` 前缀、`agent.disabled_toolsets` 在生产不存在；frugal 样例缺 Lark env 与 cli/cron 工具集；`profiles.json` 无 ai-daily。均为记录，未改配置。
+
+### C3 事实采集（只读，2026-10-01）
+
+- Core `record_usage` 按 `attempt_id` 插入一次。来源：intelligence UsageSink（uuid4 每 attempt，WAL spool）；mail watcher 与 share_intake 直写（`deepseek:<response id>`，无 spool）；usage_bridge pg（`pg-ai-model-usage:<row>`，近 3 天窗口）与 hermes（`hermes:<session>:<task>:<model>:<sha8>:calls<N>`）。
+- 生产 `assisthub-usage-hermes` 只读 default `/home/hermes/.hermes/state.db`；其他 profile 与 school 各有 state.db，**未计量**；delegation 子代理用量是否进入 session 聚合 unknown。
+- 已识别缺陷（C3 代码修复）：接受后 checkpoint 前崩溃再增长→重复计；计数回退后 id 复用→少计；调用数不变的 token 增长被丢弃；hermes key 无来源身份；首次接入按“Core 有任何 hermes 用量”一律建基线；响应无 id 时 `deepseek:None` 互相去重→少计；checkpoint 无 fsync。
+
 每包只追加：`包ID / commit / 真实检查与结果 / 实现状态 / 生产状态 / 未覆盖或待决 / 回滚`。原始邮件、密钥、会话、私有配置及完整实验输入不进Git。不另生成重复证据JSON、全仓hash清单或第二套总控文档。
 
 文档发布单独核验三文件、索引、相对链接、包名与权限一致性，并读取实际PR/merge状态。产品测试在实施时另跑；文档检查通过不能标C1或C7完成。
