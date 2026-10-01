@@ -67,7 +67,8 @@
   "platform_toolsets": {
     "feishu": [
       "mcp-public-research",
-      "mcp-ebook-acquire"
+      "mcp-ebook-acquire",
+      "assisthub-skills-read"
     ],
     "cli": [
       "mcp-public-research",

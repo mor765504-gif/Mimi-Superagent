@@ -88,7 +88,7 @@ scenario_command 必须是**单一绝对路径、受信 UID 所有、非软链/�
 
 正式布局：`<root>/<profile>/<skill>/versions/N` 与 `current -> versions/N`；**target 仅挂 `<root>/<profile>/view`**，其 `<skill> -> ../<skill>/current` 是扁平只读发现入口。不挂整个 profile/versions，否则旧版本可能被递归发现。SKILL.md 带 canonical name frontmatter。目标 config skills.external_dirs 声明这个 view，禁止 school 挂正式 skill 或获得 skill_manage。
 
-HermesDiscovery 在可信 Core UID 子进程用目标真实 HERMES_HOME 的 `skills_list` + `skill_view(preprocess=False)`，核对列表、原文和 `_source_path.resolve()` 均来自当前版本，拒绝同内容异路径 shadow/歧义/disabled/unavailable/组织 header 不一致。只授目标 config、skills、plugins 的窄只读访问，保持 Core 的 `ProtectHome=true`，不授目标 `.env` 或其它私有状态读取权。探针保留原生插件发现和技能选择，禁止 dotenv 自动加载；本发布器生成的 frontmatter 不声明环境秘密，因此仅在没有任何环境/credential-file 要求时提供空 readiness snapshot，仍执行其余原生检查。声明这些要求的技能直接拒绝，不能凭空标为可用；view 的 `setup_needed` 和 `readiness_status` 也必须明确通过。它证明无独立凭据要求的已发布技能在新 consumer process 中实际被发现，不证明业务 MCP 工具在线或长期网关缓存已刷新。上线仍须在实际目标进程验工具调用、reload/readback，暂停/撤回时确认热缓存不可用。
+HermesDiscovery 在可信 Core UID 子进程用目标真实 HERMES_HOME 的 `skills_list` + `skill_view(preprocess=False)`，核对列表、原文和 `_source_path.resolve()` 均来自当前版本，拒绝同内容异路径 shadow/歧义/disabled/unavailable/组织 header 不一致。只授目标 config、skills、plugins 的窄只读访问，使用 `deploy/systemd/assisthub-core-school-discovery.conf` 将 Core 的 `ProtectHome` 设为 `tmpfs`（空的只读 home 挂载，只 bind 上述三个输入；`true` 会将父目录遮为 000，导致窄 bind 也不可达），不授目标 `.env` 或其它私有状态读取权。探针保留原生插件发现和技能选择，禁止 dotenv 自动加载；本发布器生成的 frontmatter 不声明环境秘密，因此仅在没有任何环境/credential-file 要求时提供空 readiness snapshot，仍执行其余原生检查。声明这些要求的技能直接拒绝，不能凭空标为可用；view 的 `setup_needed` 和 `readiness_status` 也必须明确通过。它证明无独立凭据要求的已发布技能在新 consumer process 中实际被发现，不证明业务 MCP 工具在线或长期网关缓存已刷新。上线仍须在实际目标进程验工具调用、reload/readback，暂停/撤回时确认热缓存不可用。
 
 pause/revoke 在持久状态变更前先隔离 view，与 release apply/recovery 共用执行锁；崩溃可能留下隐藏技能，不会留下本轮撤回后仍可发现的 view。revoke_source 持久标 needs_review，保留 versions/current/head/批准历史。启动恢复只将真实 revoked enrollment 永久 revoke，paused 仅隐藏；resume 对仍有效的既有批准 head 恢复同一 view并读回，不制造新版本批准。恢复检查不通过保持不可见/unknown。
 
@@ -103,3 +103,12 @@ pause/revoke 在持久状态变更前先隔离 view，与 release apply/recovery
 Core drop-in 的 `RuntimeDirectoryMode` 也影响既有 `/run/assisthub-core`，必须保留原 `0750` 以供既有 service-group 客户端 traversal；只用 `ExecStartPre` 将新增 broker 目录收紧到 `0700`，随后 ACL helper 仅授权 school。不得把两个 runtime 目录一起改为 `0700` 导致原窗口失联。
 
 回滚停止/禁用 school.service，恢复独立 profile备份/移除新增 Core drop-in，在批准窗口重启**原唯一 Core**。保留已升级的 schema v16、学习授权/原书/notes/jobs/usage、候选/批准/发布历史。P6 用 release revoke/recover + native readback，不删版本/数据库，不降级至v8。未知/部分切换不能称成功。旧发布版本因新增 canonical frontmatter格式而重试出现immutable conflict时，保留旧文件，通过新候选版本重新批准发布，不覆写历史版本。
+
+
+### 2026-10-01 default consumer 权限补充
+
+生产 Core 使用 `UMask=0077`。发布器必须对新建且已验证的发布目录显式设置 0755；版本文件保持只读，不能以 Core 自身可读代替 Hermes 用户可读。
+
+主 profile 的 `default_ingress` 注册 `assisthub-skills-read`，只包含原生 `skills_list` / `skill_view`。default 的 feishu toolsets 加入此项（见 `p34wire/default-p34.fragment.yaml`）；不启用包含 `skill_manage` 的完整 skills 组。重启后从实际主窗口列出并读取发布技能作为验收。
+
+Hermes 初始化会 chmod(0700) 收紧 ACL mask。`patch_hermes_core_readonly_acl.py` 只保留默认 home/skills 上既有、独占的 Core traversal/read ACL；不给其他目录或身份新授权。先 `--check`，备份 native `hermes_constants.py` 后应用，再重启网关，核对 Core namespace 的实际原生发现及 `.env`/sessions 仍不可读。

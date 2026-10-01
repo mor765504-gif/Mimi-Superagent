@@ -48,6 +48,20 @@ class LocalPublisher:
         if path.stat().st_uid != os.geteuid():
             raise PermissionError('publisher must own release directory')
 
+    def _managed_directory(self, path):
+        created = False
+        if not path.exists() and not path.is_symlink():
+            path.mkdir(mode=0o755)
+            created = True
+        self._secure(path)
+        if created:
+            # mkdir's mode is masked by the service umask. Never widen existing paths.
+            fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+            try:
+                os.fchmod(fd, 0o755)
+            finally:
+                os.close(fd)
+
     def _base(self, profile, skill):
         identifier(profile)
         identifier(skill)
@@ -57,9 +71,7 @@ class LocalPublisher:
         node = self.root
         for part in (profile, skill, 'versions'):
             node = node / part
-            if not node.exists() and not node.is_symlink():
-                node.mkdir(mode=0o755)
-            self._secure(node)
+            self._managed_directory(node)
         return node.parent
 
     @staticmethod
@@ -130,9 +142,7 @@ class LocalPublisher:
                 temp.rmdir()
         # Hermes scans only this flat current-version view, never versions/.
         view = self.root / base.parent.name / 'view'
-        if not view.exists():
-            view.mkdir(mode=0o755)
-        self._secure(view)
+        self._managed_directory(view)
         link = view / base.name
         if link.is_symlink():
             if os.readlink(link) != '../' + base.name + '/current':
