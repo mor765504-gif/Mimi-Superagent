@@ -24,9 +24,20 @@
 - GitHub Actions `convergence-tests`：run #1 失败（runner 上 `/usr/share` 组可写触发 preflight 拒绝，测试夹具问题，`5c4c911` 修正）；run #2 于 `5c4c911` 通过。之后提交以本地同一脚本验证，GitHub 结果见分支最新 run。
 - 未运行：24 个 OPTIONAL 测试；任何生产、真实 Gmail、DeepSeek、Luna、Core 调用。
 
+## 生产部署 — 2026-10-01 20:28 +08
+
+用户授权后经 GitHub Actions `vps-run`（run 36861918444，`ops/mimi-deploy` @ `7794926`，脚本 `deploy/gha/convergence.sh`）部署：
+
+- Lean `current` → `779492620b06-convergence`（上一版 `8600c41e4bec-closeout`）；schema 16 不变，ping ok；Core 快照 `/var/lib/assisthub-core/backups/pre-convergence-20261001T1228Z`，counters/mail state/unit/sre 备份在 `/root/runcaihub-backups/convergence-20261001T1228Z`。
+- 用户决定已生效：三个订阅写工具挂起（新 release `tools/list` = 35）；用量 bridge 迁到 v2 状态（default 沿用原 id，未重复入账），ai-daily / frugal / link-intake / maint / school 以 baseline 接入，school 新增独立 timer。
+- Core、drain、mail-watch、share-intake、Hermes 网关重启后 active；新 sre collector 安装并运行一次。
+- **回归**：`assisthub-school` 处于 failed——其 unit `Requires=assisthub-core`，快照前停 Core 时被连带停止，脚本未重新启动它（已识别的脚本缺陷）。恢复需要在主机执行 `systemctl reset-failed assisthub-school && systemctl start assisthub-school`；本会话的恢复推送被权限拦截，待用户处理。
+- 部署时只读观察：mail watcher `DEEPSEEK_BASE_URL` 主机为 `api.deepseek.com`（DeepSeek 官方 API，非 OpenRouter）；default delegation 子代理 `provider: deepseek`；影子链近 14 天 API 日志中 `/v1/secretary/brief` 0 次（该接口是否写访问日志未知），三条健康行仍 active，近 7 天入队 27 / 结果 26。
+- 用户真实验收：未进行。
+
 ## 部署与用户验收
 
-- 本轮**无部署**、无生产配置变更、无真实外发。所有代码包生产状态 NOT_DEPLOYED。
+- 见上节：已部署（school 回归待恢复）；无真实外发。
 - 已有、非本轮的生产事实（带日期来源）：public-research Luna High + DS fallback 已于 2026-10-01 17:18 +08 启用；真实用户 Lark → research → 收件端到端仍未验收。
 
 ## 成本 / 用量覆盖
