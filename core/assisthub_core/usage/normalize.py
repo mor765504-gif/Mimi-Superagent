@@ -11,7 +11,7 @@ later re-pricing pass can audit exactly what the provider returned.
 """
 from assisthub_core.contracts import USAGE_FIELDS
 
-__all__ = ["from_deepseek_usage", "from_generic_usage", "estimate_from_bytes"]
+__all__ = ["from_deepseek_usage", "from_generic_usage", "estimate_from_bytes", "openai_compatible_route"]
 
 
 def _int_or_none(value):
@@ -45,6 +45,20 @@ def _record(*, attempt_id, subsystem, provider, requested_model, response_model,
         raw_usage=raw_usage,
     )
     return rec
+
+
+# Same upstream pin as the Hermes profiles' provider_routing; pricing.py prices
+# OpenRouter at the most expensive of these, which only holds while the pin does.
+_OPENROUTER_ROUTING = {"order": ["gmicloud", "deepinfra", "streamlake"], "ignore": ["relace"]}
+
+
+def openai_compatible_route(base_url):
+    """-> (usage provider, extra request-body fields) for an OpenAI-compatible base URL.
+    DeepSeek's official API and OpenRouter speak the same /chat/completions shape but
+    are billed from different price tables."""
+    if "openrouter.ai" in (base_url or ""):
+        return "openrouter", {"provider": dict(_OPENROUTER_ROUTING)}
+    return "deepseek", {}
 
 
 def from_deepseek_usage(usage, *, attempt_id, subsystem, provider="deepseek",

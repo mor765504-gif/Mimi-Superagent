@@ -46,6 +46,7 @@ class DeepSeek:
             raise ValueError("DEEPSEEK_API_KEY is not set")
         self.base = (base or os.environ.get("DEEPSEEK_BASE_URL") or DEFAULT_BASE).rstrip("/")
         self.model = model or os.environ.get("DEEPSEEK_MODEL") or DEFAULT_MODEL
+        self.provider, self._route = _normalize.openai_compatible_route(self.base)
         self._post, self._timeout_s = post, timeout_s
 
     def json_chat(self, system, user, subsystem):
@@ -54,7 +55,7 @@ class DeepSeek:
         body = json.dumps({"model": self.model, "temperature": 0,
                            "response_format": {"type": "json_object"},
                            "messages": [{"role": "system", "content": system},
-                                        {"role": "user", "content": user}]}).encode()
+                                        {"role": "user", "content": user}], **self._route}).encode()
         status, raw = self._post(self.base + "/chat/completions",
                                  {"Authorization": "Bearer " + self.api_key, "Content-Type": "application/json"},
                                  body, self._timeout_s)
@@ -63,7 +64,7 @@ class DeepSeek:
         data = json.loads(raw)
         usage = _pricing.price(_normalize.from_deepseek_usage(
             data.get("usage"), attempt_id=_attempt_id(data.get("id")), subsystem=subsystem,
-            requested_model=self.model, response_model=data.get("model"), request_id=data.get("id") or None,
+            provider=self.provider, requested_model=self.model, response_model=data.get("model"), request_id=data.get("id") or None,
             started_at=started_at))
         try:
             content = json.loads(data["choices"][0]["message"]["content"])

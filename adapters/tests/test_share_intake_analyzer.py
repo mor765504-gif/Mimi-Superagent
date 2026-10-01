@@ -113,6 +113,17 @@ class AnalyzerTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             analyzer.DeepSeekChat("key", "")  # no guessed model id
 
+    def test_openrouter_base_is_priced_as_openrouter(self):
+        def post(url, headers, body, timeout):
+            self.assertIn("provider", json.loads(body))
+            return 200, json.dumps({"id": "gen-1", "model": "deepseek/deepseek-v4-flash", "usage": {
+                "prompt_tokens": 1000, "completion_tokens": 200},
+                "choices": [{"message": {"content": "{\"proposals\": []}"}}]}).encode()
+        chat = analyzer.DeepSeekChat("key", "deepseek/deepseek-v4-flash", "https://openrouter.ai/api/v1", post=post)
+        _, usage = chat.complete([])
+        self.assertEqual(usage["provider"], "openrouter")
+        self.assertIsNotNone(usage["cost_usd"])
+
     def test_deepseek_missing_response_id_gets_a_fresh_local_attempt_id(self):
         def post(url, headers, body, timeout):
             return 200, json.dumps({"id": "", "model": "deepseek-flash", "usage": {

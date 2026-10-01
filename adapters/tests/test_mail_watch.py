@@ -192,6 +192,21 @@ class DeepSeekTest(unittest.TestCase):
         self.assertEqual((usage["subsystem"], usage["input_tokens"], usage["attempt_id"]),
                          ("mail-reader", 100, "deepseek:r1"))
 
+    def test_openrouter_base_is_priced_as_openrouter_with_pinned_routing(self):
+        sent = {}
+
+        def post(url, headers, body, timeout_s):
+            sent.update(url=url, body=json.loads(body))
+            return 200, json.dumps({"id": "gen-1", "model": "deepseek/deepseek-v4-flash",
+                                    "choices": [{"message": {"content": "{}"}}],
+                                    "usage": {"prompt_tokens": 1000, "completion_tokens": 100}}).encode()
+        _, usage = DeepSeek(api_key="k", base="https://openrouter.ai/api/v1", model="deepseek/deepseek-v4-flash",
+                            post=post).json_chat("s", "u", "mail-reader")
+        self.assertEqual(sent["url"], "https://openrouter.ai/api/v1/chat/completions")
+        self.assertEqual(sent["body"]["provider"]["order"], ["gmicloud", "deepinfra", "streamlake"])
+        self.assertEqual(usage["provider"], "openrouter")
+        self.assertIsNotNone(usage["cost_usd"])
+
     def test_missing_response_id_gets_a_fresh_local_attempt_id(self):
         def post(url, headers, body, timeout_s):
             return 200, json.dumps({"model": "deepseek-flash", "choices": [{"message": {"content": "{}"}}],
