@@ -1,7 +1,8 @@
 # Luna intelligence 接入验收 — 2026-10-01
 
-结论：intelligence 的 Luna High 路径和当次 DS 回退已实现，隔离环境的真实 consumer 验证通过。
-**未部署、未切换生产配置；扩大回归仍有两项已在原始基线复现的失败。**
+最新结论（2026-10-01 17:18 +08）：**已部署 MCP intelligence 的 Luna High 路径，五个 Hermes 主模型仍为 DS。**
+独立浏览器登录、真实续期、部署版本的三场景 consumer 验证均通过；网关平滑重启后，常驻 research 进程已读取新配置。
+扩大回归仍有两项已在原始基线复现的失败；尚未验证真实用户 Lark 消息端到端返回。下面先保留部署前验收记录，末节记录本次部署。
 
 ## 基线与边界
 
@@ -85,7 +86,7 @@ PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=.:core python -m unittest adapters.intellig
 早期实测发现 SSE 漏收和 DS 未遵守结构化输出，均先保留失败，再补针对性修复；最终使用上述正常 lookup 预算通过。
 独立 reviewer 的两个 P2（SSE 普通限流分类、输出预算）经修复复核关闭。
 
-## 尚未部署的内容与限制
+## 部署前剩余事项与限制（历史阶段）
 
 生产启用仍需：安装验收版本，给 adapter 建立独立订阅登录/安全凭据文件，把**实际 consumer**的
 luna.env 切为 codex / gpt-6-luna / high 并配置现有 DS fallback，然后做部署后验收。
@@ -96,3 +97,50 @@ luna.env 切为 codex / gpt-6-luna / high 并配置现有 DS fallback，然后�
 独立凭据线上续期、真实套餐耗尽和生产 Lark 消费链均未验收。
 
 回滚：恢复原有 MCP OpenRouter DS 配置及既有代码版本，保留研究结果、usage、登录和备份；不删除用户状态。
+
+## 后续部署与独立登录验收 — 2026-10-01 17:18 +08
+
+用户要求直接打开登录窗口，并继续部署。复用服务器 Hermes 自带的浏览器 PKCE 流程，
+通过临时 SSH loopback 映射接收本机浏览器回调。新授权直接保存到执行层独立文件，
+未写入 Hermes auth store、未复制其 refresh token、未改变任何 profile 的模型。
+凭据目录仅执行身份可访问，文件权限 0600；登录映射已关闭。
+使用 adapter 原有续期代码强制完成一次真实 refresh，再用续期后的文件完成真实 consumer 调用。
+首次续期检查因验证命令缺少 Core import path 而未执行；修正验证环境后通过，没有改业务代码。
+
+### Git 与部署范围
+
+- 实现与原验收记录经 [PR #132](https://github.com/mor765504-gif/assisthub/pull/132) 合并，main merge commit：`e66e74b65f7c011c181286c70f26829395e2c6fe`。
+- 实际部署代码仍为 `8997614b3c16da801a14d0f2e577dce673c4f2a0` 的 intelligence 改动；本次没有新增实现。
+- 从当前服务器 release `8600c41e4bec-closeout` 复制新目录，先 `git apply --check`，再只应用 `adapters/intelligence` patch。
+- 新 MCP release：`8600c41e4bec-luna-8997614`；只切换 `p34-code` 指针，Lean Core 的 `current` 指针保持原样。
+- `/etc/assisthub-mcp/luna.env` 已设为 `codex / gpt-6-luna / high`，保留原 OpenRouter key，并将原模型与 effort 用作 DS fallback。
+- 专用 `LUNA_CODEX_AUTH_FILE` 指向独立授权；`LUNA_CODEX_PROXY` 复用已有本机出口。本次未更改代理服务或 Hermes 的代理环境变量。
+- 备份目录：`/root/runcaihub-backups/luna-intelligence-20261001`，包含原 env、原 MCP release 指针和 Hermes 边界校验记录；均留在服务器，不入 Git。
+- 学校和 flight 独立配置未改变；ebook consumer 仍没有新增模型调用。
+
+### 部署后验证
+
+- 新 release 使用生产解释器、以 `hermes` 身份运行 intelligence 全模块：**114 tests 全部通过**。
+- 新独立 OAuth 文件真实续期成功；续期后的 Luna 请求成功，不再借用 Hermes access token。
+- 使用已部署的 `p34-code`、实际 `luna.env`、独立凭据和执行身份，运行真实 SignedResearch / stdio / GitHub / provider 调用。
+  持久化仍使用临时 Core 和签名测试入口，因此不会往生产会话写入伪造的 Lark 事件。
+
+| 场景 | provider 调用 | consumer / sources / claims | usage refs |
+|---|---|---|---|
+| 正常 Luna High | 2 次真实 Luna，均 HTTP 200 | ok / 1 / 1 | 2 |
+| 注入 hard quota | 1 次受控 Luna 429 + 2 次真实 DS HTTP 200 | ok / 1 / 1 | 3 |
+| 下一请求 | 2 次真实 Luna HTTP 200 | ok / 1 / 1 | 2 |
+
+- 读取实际 Hermes MCP command/args 启动 `public-research` 与 `ebook-acquire`，连接生产 Core 完成 initialize/tools-list，分别返回 3 / 4 个工具；无可信入口的 research 调用被拒绝。
+- 对 gateway 执行已有的平滑 reload，观察到主进程更换且 active/running；5 个 Lark 连接重新建立，启动期未出现 Python traceback。
+- 直接读取重启后常驻 `public-research` 进程的白名单环境字段：`codex / gpt-6-luna / high`，fallback 为 `deepseek/deepseek-v4-flash`。
+- 前后对照：五个 Hermes profile config 和原 Hermes auth 文件内容均未改变；五个模型均为 OpenRouter DS。
+
+证据边界：**生产代码与配置已激活**，真实 provider 的部署 consumer 验证通过；
+完整真实用户 Lark → DS → research → 用户收件链未在本次发送消息验证。
+quota 验证是受控错误注入，不代表真的耗尽订阅。两项原有基线失败和输出预算限制继续保留。
+
+### 回滚
+
+从上述备份恢复 `luna.env` 和 `p34-code` 原指针，再执行 gateway 平滑 reload，检查常驻 consumer 读取 OpenRouter DS。
+保留独立 OAuth 文件、业务数据和 usage；无需改变五个 Hermes 模型，也无需重启 Core 或变更网络。
