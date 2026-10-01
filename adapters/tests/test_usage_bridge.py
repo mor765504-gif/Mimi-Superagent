@@ -331,7 +331,7 @@ class CoreSocketSmokeTest(unittest.TestCase):
             cli.run_hermes([src([hermes_row(2, 1000, 50)])], client, tmp / "h.json", True)
             r = client.tool("get_ai_cost", {"since": "2026-01-01T00:00:00+00:00", "until": "2027-01-01T00:00:00+00:00",
                                             "group_by": "subsystem"})
-            self.assertEqual(r["data"]["call_count"], 2)
+            self.assertEqual(r["data"]["call_count"], 1 + 2)  # pg row + a hermes delta covering 2 calls
             self.assertGreater(r["data"]["estimated_cost_usd"], 0)
             self.assertEqual(sorted(g["key"] for g in r["data"]["groups"]), ["hermes", "legacy:canonical_extraction"])
         finally:

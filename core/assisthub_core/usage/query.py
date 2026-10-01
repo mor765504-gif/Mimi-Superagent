@@ -4,6 +4,7 @@ contract (see assisthub_core.contracts.NAMED_TOOLS["get_ai_cost"]).
 Not a general SQL surface: the only supported group_by values are the columns
 listed in GROUP_BY_COLUMNS.
 """
+import json
 from datetime import datetime, timezone
 
 from assisthub_core.contracts import make_tool_response
@@ -40,6 +41,24 @@ def _sums(rows):
     return known, estimated, unknown
 
 
+HERMES_DELTA_SOURCE = "hermes session_model_usage"
+
+
+def _calls(raw_usage_json):
+    """Real calls one ledger row stands for. A hermes usage_bridge delta row records the
+    calls it covers in raw_usage.delta.api_call_count (0 for a token-only row); every
+    other row is one provider attempt."""
+    if raw_usage_json and HERMES_DELTA_SOURCE in raw_usage_json:
+        try:
+            raw = json.loads(raw_usage_json)
+            calls = raw["delta"]["api_call_count"] if raw.get("source") == HERMES_DELTA_SOURCE else None
+        except (ValueError, TypeError, KeyError, AttributeError):
+            calls = None
+        if isinstance(calls, int) and not isinstance(calls, bool) and calls >= 0:
+            return calls
+    return 1
+
+
 def get_ai_cost(conn, since, until, group_by=None):
     """since/until: tz-aware ISO-8601 strings, compared lexically against the
     started_at TEXT column (valid because both sides use the same fixed
@@ -55,26 +74,27 @@ def get_ai_cost(conn, since, until, group_by=None):
     params = [utc_iso(since), utc_iso(until)]
 
     rows = conn.execute(
-        "SELECT cost_usd, cost_status FROM usage_ledger WHERE %s" % where, params
+        "SELECT cost_usd, cost_status, raw_usage_json FROM usage_ledger WHERE %s" % where, params
     ).fetchall()
-    call_count = len(rows)
-    known, estimated, unknown = _sums(rows)
+    call_count = sum(_calls(raw) for _, _, raw in rows)
+    known, estimated, unknown = _sums((cost, status) for cost, status, _ in rows)
 
     groups = None
     if group_by is not None:
         column = GROUP_BY_COLUMNS[group_by]
         grouped_rows = conn.execute(
-            "SELECT %s, cost_usd, cost_status FROM usage_ledger WHERE %s" % (column, where), params
+            "SELECT %s, cost_usd, cost_status, raw_usage_json FROM usage_ledger WHERE %s" % (column, where), params
         ).fetchall()
-        buckets = {}
-        for key, cost_usd, cost_status in grouped_rows:
+        buckets, calls = {}, {}
+        for key, cost_usd, cost_status, raw in grouped_rows:
             buckets.setdefault(key, []).append((cost_usd, cost_status))
+            calls[key] = calls.get(key, 0) + _calls(raw)
         groups = []
         for key in sorted(buckets, key=lambda k: "" if k is None else str(k)):
             g_known, g_estimated, g_unknown = _sums(buckets[key])
             groups.append({
                 "key": key,
-                "call_count": len(buckets[key]),
+                "call_count": calls[key],
                 "known_cost_usd": round(g_known, 8),
                 "estimated_cost_usd": round(g_estimated, 8),
                 "unknown_cost_calls": g_unknown,
@@ -91,7 +111,7 @@ def get_ai_cost(conn, since, until, group_by=None):
         "groups": groups,
     }
 
-    status = "empty" if call_count == 0 else "ok"
+    status = "empty" if not rows else "ok"
     coverage_gaps = []
     if unknown > 0:
         coverage_gaps.append(
