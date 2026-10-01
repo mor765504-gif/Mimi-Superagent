@@ -63,6 +63,7 @@ rollback() {
   systemctl daemon-reload
   systemctl restart assisthub-core; sleep 3
   systemctl restart assisthub-drain assisthub-mail-watch assisthub-share-intake hermes-gateway-7944f2ae
+  systemctl reset-failed assisthub-school 2>/dev/null; systemctl start assisthub-school
   sleep 5
   echo "after rollback: schema $(schema) current $(readlink -f "$LEAN/current") core $(systemctl is-active assisthub-core) gateway $(systemctl is-active hermes-gateway-7944f2ae)"
   exit 1
@@ -101,8 +102,10 @@ PY
 sec restart consumers
 systemctl restart assisthub-drain assisthub-mail-watch assisthub-share-intake
 systemctl restart hermes-gateway-7944f2ae
+# school Requires=assisthub-core: stopping Core above stopped it too.
+systemctl reset-failed assisthub-school 2>/dev/null; systemctl start assisthub-school
 sleep 10
-systemctl is-active assisthub-core assisthub-drain assisthub-mail-watch assisthub-share-intake hermes-gateway-7944f2ae
+systemctl is-active assisthub-core assisthub-drain assisthub-mail-watch assisthub-share-intake hermes-gateway-7944f2ae assisthub-school
 
 sec verify
 # Core MCP as Hermes launches it: list tools without touching the socket.

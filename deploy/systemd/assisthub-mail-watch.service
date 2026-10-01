@@ -10,7 +10,7 @@ SupplementaryGroups=assisthub-core
 EnvironmentFile=/etc/assisthub-core/core.env
 EnvironmentFile=/etc/assisthub-core/gcal.env
 # DEEPSEEK_API_KEY / DEEPSEEK_BASE_URL: the key the other AssistHub model callers already use
-EnvironmentFile=/etc/runcaihub/secrets/attendance-deepseek.env
+EnvironmentFile=/etc/runcaihub/secrets/mail-llm.env
 Environment=PYTHONPATH=/opt/assisthub-lean/current/core:/opt/assisthub-lean/current PYTHONDONTWRITEBYTECODE=1
 Environment=ASSISTHUB_MAIL_STATE=/var/lib/assisthub-mail/state.json
 WorkingDirectory=/opt/assisthub-lean/current

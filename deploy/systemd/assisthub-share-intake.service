@@ -10,7 +10,7 @@ User=assisthub
 Group=assisthub-core
 # Core socket, the DeepSeek key (existing file), Lark app credentials and this service's own settings
 EnvironmentFile=/etc/assisthub-core/core.env
-EnvironmentFile=/etc/runcaihub/secrets/attendance-deepseek.env
+EnvironmentFile=/etc/runcaihub/secrets/mail-llm.env
 EnvironmentFile=/etc/assisthub-core/lark.env
 EnvironmentFile=/etc/assisthub-core/share-intake.env
 Environment=PYTHONPATH=/opt/assisthub-lean/current/core:/opt/assisthub-lean/current PYTHONDONTWRITEBYTECODE=1

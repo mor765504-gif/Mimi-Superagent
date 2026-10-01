@@ -102,13 +102,14 @@ class DeepSeekChat:
             raise ValueError("SHARE_INTAKE_MODEL is not set")
         self.api_key, self.model = api_key, model
         self.base = (base or DEFAULT_BASE).rstrip("/")
+        self.provider, self._route = _normalize.openai_compatible_route(self.base)
         self._post, self._timeout_s = post, timeout_s
 
     def complete(self, messages):
         """-> (content text, usage record)."""
         started_at = datetime.now(timezone.utc).isoformat()
         body = json.dumps({"model": self.model, "temperature": 0, "response_format": {"type": "json_object"},
-                           "messages": messages}).encode("utf-8")
+                           "messages": messages, **self._route}).encode("utf-8")
         status, raw = self._post(self.base + "/chat/completions",
                                  {"Authorization": "Bearer " + self.api_key, "Content-Type": "application/json"},
                                  body, self._timeout_s)
@@ -121,7 +122,7 @@ class DeepSeekChat:
             raise AnalyzerError("deepseek returned an unreadable response") from None
         usage = _pricing.price(_normalize.from_deepseek_usage(
             data.get("usage"), attempt_id=_attempt_id(data.get("id")), subsystem=SUBSYSTEM,
-            requested_model=self.model, response_model=data.get("model"), request_id=data.get("id") or None,
+            provider=self.provider, requested_model=self.model, response_model=data.get("model"), request_id=data.get("id") or None,
             started_at=started_at))
         return content, usage
 
