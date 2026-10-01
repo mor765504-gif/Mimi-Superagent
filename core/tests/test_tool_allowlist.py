@@ -1,7 +1,7 @@
-"""C2 equivalent fixation of the Core MCP tool surface.
+"""Reviewed Core MCP tool surface (convergence C2).
 
-The allow-set equals the surface exposed on 2026-10-01; this file is the second, reviewed
-copy of it. Changing either side without the other fails here.
+Fixed at the 2026-10-01 surface, minus the three subscription write tools the user suspended
+the same day. This file is the second, reviewed copy; changing either side alone fails here.
 """
 import json
 import subprocess
@@ -15,7 +15,7 @@ from assisthub_core.tools import mcp_server as srv
 
 CORE_DIR = Path(__file__).resolve().parents[1]
 
-# Reviewed 2026-10-01 against EXPOSED_TOOLS at 4825cad: 34 named + 4 subscription tools.
+# Reviewed 2026-10-01: 34 named tools + get_subscriptions (three subscription writes suspended).
 FROZEN = frozenset({
     "approve_action", "cancel_action", "cancel_event", "close_context", "complete_task", "confirm_event",
     "execute_approved_action", "get_actions", "get_ai_cost", "get_attendance", "get_brief", "get_context",
@@ -23,8 +23,7 @@ FROZEN = frozenset({
     "get_system_overview", "get_tasks", "get_waiting", "move_day_plan", "plan_schedule", "record_event",
     "record_task", "record_waiting", "reschedule_task", "snooze", "stage_action", "sync_source_events",
     "sync_source_tasks", "sync_timetable", "update_task", "update_waiting", "upsert_context",
-    "get_subscriptions", "record_subscription", "record_subscription_observation",
-    "manage_subscription_reminder",
+    "get_subscriptions",
 })
 SUBSCRIPTION_WRITES = {"record_subscription", "record_subscription_observation", "manage_subscription_reminder"}
 
@@ -36,7 +35,7 @@ def _tools_list_names():
 
 class FrozenToolSurfaceTest(unittest.TestCase):
     def test_allow_set_is_the_reviewed_surface(self):
-        self.assertEqual(len(FROZEN), 38)
+        self.assertEqual(len(FROZEN), 35)
         self.assertEqual(tools.ALLOWED_TOOLS, FROZEN)
 
     def test_exposed_tools_and_specs_equal_the_allow_set(self):
@@ -49,11 +48,16 @@ class FrozenToolSurfaceTest(unittest.TestCase):
         self.assertEqual(len(names), len(set(names)))
         self.assertEqual(set(names), FROZEN)
 
-    def test_subscription_write_tools_stay_exposed_pending_user_decision(self):
-        # Suspending them is a separate, not yet approved switch; fixation must not hide them.
-        self.assertLessEqual(SUBSCRIPTION_WRITES, tools.ALLOWED_TOOLS)
-        self.assertLessEqual(SUBSCRIPTION_WRITES, set(tools.EXPOSED_TOOLS))
-        self.assertLessEqual(SUBSCRIPTION_WRITES, set(_tools_list_names()))
+    def test_subscription_write_tools_are_suspended(self):
+        # User decision 2026-10-01: not exposed to Hermes and rejected by tools/call.
+        self.assertFalse(SUBSCRIPTION_WRITES & tools.ALLOWED_TOOLS)
+        self.assertFalse(SUBSCRIPTION_WRITES & set(tools.EXPOSED_TOOLS))
+        self.assertFalse(SUBSCRIPTION_WRITES & set(_tools_list_names()))
+        self.assertIn("get_subscriptions", tools.EXPOSED_TOOLS)
+        for name in sorted(SUBSCRIPTION_WRITES):
+            resp = srv.handle_message({"jsonrpc": "2.0", "id": 2, "method": "tools/call",
+                                       "params": {"name": name, "arguments": {}}}, None)
+            self.assertIn("error", resp, name)
 
     def test_filter_drops_names_outside_the_allow_set(self):
         self.assertEqual(tools.allowed(("get_brief", "find_ebooks", "get_tasks")), ("get_brief", "get_tasks"))

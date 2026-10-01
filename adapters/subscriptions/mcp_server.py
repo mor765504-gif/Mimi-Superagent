@@ -1,8 +1,13 @@
 """Subscription-only MCP facade; delegates to the existing Core socket transport."""
 import json
 import sys
+from assisthub_core.tools import EXPOSED_TOOLS
 from assisthub_core.tools import mcp_server as core
-from assisthub_core.subscriptions.tools import NAMES, TOOL_SPECS
+from assisthub_core.subscriptions.tools import NAMES as ALL_NAMES, TOOL_SPECS as ALL_SPECS
+
+# Same reviewed surface as the Core MCP server: suspended write tools are neither listed nor callable.
+NAMES = tuple(name for name in ALL_NAMES if name in EXPOSED_TOOLS)
+TOOL_SPECS = [spec for spec in ALL_SPECS if spec['name'] in EXPOSED_TOOLS]
 
 
 def handle_message(msg, dispatcher):

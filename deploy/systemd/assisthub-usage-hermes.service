@@ -11,7 +11,15 @@ Environment=PYTHONPATH=/opt/assisthub-lean/current/core:/opt/assisthub-lean/curr
 WorkingDirectory=/opt/assisthub-lean/current
 StateDirectory=assisthub-usage-hermes
 StateDirectoryMode=0700
-ExecStart=/usr/bin/python3 -m adapters.usage_bridge --source hermes --write --state /var/lib/assisthub-usage-hermes/counters.json
+# default keeps its legacy ids and counters; the four other profiles were first connected on
+# 2026-10-01 with baseline (counted from then on, by user decision). Paths that resolve to the
+# same file are read once.
+ExecStart=/usr/bin/python3 -m adapters.usage_bridge --source hermes --write --state /var/lib/assisthub-usage-hermes/counters.json \
+  --hermes-db default=/home/hermes/.hermes/state.db \
+  --hermes-db ai-daily=/home/hermes/.hermes/profiles/ai-daily/state.db --first-run ai-daily=baseline \
+  --hermes-db frugal=/home/hermes/.hermes/profiles/frugal/state.db --first-run frugal=baseline \
+  --hermes-db link-intake=/home/hermes/.hermes/profiles/link-intake/state.db --first-run link-intake=baseline \
+  --hermes-db maint=/home/hermes/.hermes/profiles/maint/state.db --first-run maint=baseline
 NoNewPrivileges=true
 ProtectSystem=strict
 # state.db is opened read-only, but SQLite still needs its -shm file in WAL mode;

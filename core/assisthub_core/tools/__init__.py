@@ -7,13 +7,12 @@ from ..subscriptions.tools import NAMES as SUBSCRIPTION_TOOLS
 # NAMED_TOOLS registry, which also lists tools well beyond Lean Core's current scope
 # (record_task, stage_action, ...).
 #
-# ALLOWED_TOOLS is the reviewed allow-set (convergence C2, "equivalent fixation"): it equals the
-# surface exposed on 2026-10-01, so it changes nothing Hermes can call today. A candidate below
-# (including anything a module such as subscriptions appends) reaches Hermes only if it is also
-# named here; core/tests/test_tool_allowlist.py holds the second, reviewed copy.
-# PENDING USER DECISION (not approved): suspending the three subscription write tools
-# record_subscription, record_subscription_observation and manage_subscription_reminder. That is a
-# separate switch; until the user decides they stay allowed and exposed.
+# ALLOWED_TOOLS is the reviewed allow-set (convergence C2): a candidate below (including
+# anything a module such as subscriptions appends) reaches Hermes only if it is also named here;
+# core/tests/test_tool_allowlist.py holds the second, reviewed copy.
+# USER DECISION 2026-10-01: the three subscription write tools record_subscription,
+# record_subscription_observation and manage_subscription_reminder are suspended from the
+# Hermes surface; get_subscriptions stays. Their Core implementation is unchanged.
 ALLOWED_TOOLS = frozenset({
     "approve_action", "cancel_action", "cancel_event", "close_context", "complete_task", "confirm_event",
     "execute_approved_action", "get_actions", "get_ai_cost", "get_attendance", "get_brief", "get_context",
@@ -21,8 +20,7 @@ ALLOWED_TOOLS = frozenset({
     "get_system_overview", "get_tasks", "get_waiting", "move_day_plan", "plan_schedule", "record_event",
     "record_task", "record_waiting", "reschedule_task", "snooze", "stage_action", "sync_source_events",
     "sync_source_tasks", "sync_timetable", "update_task", "update_waiting", "upsert_context",
-    "get_subscriptions", "record_subscription", "record_subscription_observation",
-    "manage_subscription_reminder",
+    "get_subscriptions",
 })
 
 
