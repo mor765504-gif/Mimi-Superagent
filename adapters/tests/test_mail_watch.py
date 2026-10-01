@@ -192,6 +192,14 @@ class DeepSeekTest(unittest.TestCase):
         self.assertEqual((usage["subsystem"], usage["input_tokens"], usage["attempt_id"]),
                          ("mail-reader", 100, "deepseek:r1"))
 
+    def test_missing_response_id_gets_a_fresh_local_attempt_id(self):
+        def post(url, headers, body, timeout_s):
+            return 200, json.dumps({"model": "deepseek-flash", "choices": [{"message": {"content": "{}"}}],
+                                    "usage": {"prompt_tokens": 10, "completion_tokens": 1}}).encode()
+        ids = [DeepSeek(api_key="k", post=post).json_chat("s", "u", "mail-reader")[1]["attempt_id"] for _ in range(2)]
+        self.assertTrue(all(i.startswith("deepseek:local:") for i in ids), ids)
+        self.assertNotEqual(ids[0], ids[1])  # never one shared "deepseek:None" that dedupes later calls away
+
     def test_http_error_body_is_not_echoed(self):
         def post(url, headers, body, timeout_s):
             return 401, b'{"error": "key sk-secret invalid"}'
