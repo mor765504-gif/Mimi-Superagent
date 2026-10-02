@@ -121,6 +121,14 @@ Construction baseline: the plan was published at `e4d03749`; C0 reconciled again
 
 2026-10-01 status: C0–C5 implemented and locally verified on branch `claude/fervent-dirac-pdv3fw`, C6 census recorded, C7 record in [convergence delivery](../evidence/2026-10-01-convergence-delivery.md); nothing deployed. C0 starts with current-document and runtime-fact reconciliation; C1 establishes repeatable tests; C2/C3 improve drift and usage truth. Independent local C4/C5 work may proceed once their own dependencies are met; the seven-day baseline is not a global stop. Sensitive-provider policy, suspending subscription write tools, shadow-chain disable/delete and second-mailbox expansion remain explicit pending decisions and are not authorized by this plan link.
 
+### 8a. 秘秘 Lark UI（2026-10-02）
+
+Status: 用户已审阅并明确启动 U0–U4；先合并 docs-only PR #141 的完整指导，再从最新 main 的隔离 secretary 工作区施工。入口：[CONTROL](../plans/2026-10-02-lark-ui/CONTROL.md)、[IMPLEMENTATION](../plans/2026-10-02-lark-ui/IMPLEMENTATION.md)、[用户视觉原稿](../plans/2026-10-02-lark-ui/VISUAL_SPEC.md)。
+
+共享 UI 代码由一个主要 worker 写入；复用 Hermes 现有进度、最终发送、card action 和文字入站链。保护收敛工程、机票展示及既有批准卡，不改 Core、人物卡、运行时模型路由或业务权限。交付一个功能 PR，按包 RED→GREEN、受影响回归和离线跨边界验收到 CODE_VERIFIED。
+
+U5 由本地独立测试群完成电脑/手机 × 浅色/深色及原稿八项验证；未验收不能标 DEVICE_VERIFIED/USER_ACCEPTED/LIVE_VERIFIED。本次不授权真实外发、工作私聊测试、部署或重启。缺少上游源码/设备/权限只阻塞依赖步骤，其他包继续。
+
 ### 9. Carried over from the 2026-09-29 programme
 Source: archived [programme](../history/2026-09-29-mimi-upgrade/CONTROL.md), [P9 delivery](../history/2026-09-29-mimi-upgrade/P9-DELIVERY.md), [handover](../history/2026-09-29-mimi-upgrade/HANDOVER-2026-09-30.md) and the [closeout record](../evidence/2026-09-30-closeout-live-status.md). Only what still binds or is still open is kept here.
 

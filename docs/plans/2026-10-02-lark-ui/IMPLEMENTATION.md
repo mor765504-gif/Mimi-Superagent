@@ -1,6 +1,6 @@
 # 秘秘 Lark UI Implementation Plan
 
-日期：2026-10-02。状态：工程方案待用户审阅；代码未施工，未部署。
+日期：2026-10-02。状态：用户已于 2026-10-02 审阅并批准 U0–U4；本次合并指导时代码尚未施工，未部署。
 
 > For agentic workers: after the user approves this plan, execute it task by task; use `superpowers:executing-plans` when available. This document is not an execution receipt.
 
@@ -150,4 +150,4 @@ CODE_VERIFIED、DEVICE_VERIFIED、USER_ACCEPTED、LIVE_VERIFIED 分别记录，�
 
 回滚优先切 legacy；实现时必须保留并测试旧路径。代码回滚不清理已经接纳的选择/业务回执，不重新开放已消费按钮。批准后才将本计划排入 NEXT；未获批准的候选文件不构成开工指令。
 
-本次是文档补齐，U0–U5 未由文档发布者执行。已在 main 的前稿曾错误写成“已批准设计”，本修订明确纠正为“工程方案待用户审阅”。
+本次先合并文档指导，尚未执行 U0–U5。前稿在用户审阅前误写批准状态的历史已纠正；当前批准依据为用户 2026-10-02 明确发出的施工指令，不由文档自身授予权限。
