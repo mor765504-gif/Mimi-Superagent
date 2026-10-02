@@ -11,9 +11,9 @@ Source: [ops cleanup record](evidence/2026-10-02-ops-cleanup.md), observed live 
 | Lean Core release | `current` → `159d4592afb1-mail-openrouter` (#135), schema 16 |
 | Mail model | mail-watch / share-intake read `/etc/runcaihub/secrets/mail-llm.env` (OpenRouter `deepseek/deepseek-v4-flash`); Hermes default `delegation` on the same; attendance-extract and assisthub-api still use `attendance-deepseek.env` |
 | Shadow chain | `shadow-discovery`, `shadow-workers`, `strategy-discovery` desired `disabled`; both discovery timers and `assisthub-shadow-worker@{1,2}` disabled and stopped; units, code and queue kept |
-| Docker | only `assisthub-moodle` running (compose-managed, `group_add 984`, `mem_limit 1536m`, closeout image); old `moodle-collector` stopped, kept for rollback. `runcaihub-warp` and `woc-wechat-poc` removed with their images and data |
+| Docker | only `assisthub-moodle` running (compose-managed, `group_add 984`, `mem_limit 1536m`, closeout image); old `moodle-collector` container and its `pre-closeout` image removed 2026-10-02 11:20. `runcaihub-warp` and `woc-wechat-poc` removed with their images and data |
 | sing-box | outbounds `direct`, `KR_TEST` only; `KR_TEST` dials the Korea upstream directly (no WARP, no `KR_DIAL`) |
-| Disk | 56% used of 31G; journald capped at 200M |
+| Disk | 45% used of 31G (17G free) after removing `/var/backups/assisthub-migration` 2026-10-02 11:20; journald capped at 200M |
 | Failed units | none |
 
 ## 2026-10-01 refresh (C0 reconciliation)
