@@ -30,9 +30,24 @@ class Clock:
 class StepViewTests(unittest.TestCase):
     def test_mcp_tools_get_icon_and_chinese_name(self):
         self.assertEqual(cards.step_view({'title': 'mcp__sre_agent__ops_logs'}),
-                         ('file-link-text_outlined', '读取服务日志', ''))
+                         ('file-link-text_outlined', '读取服务日志', '', None))
         self.assertEqual(cards.step_view({'title': 'web_search - monash library hours'}),
-                         ('internet_outlined', '网页搜索', 'monash library hours'))
+                         ('internet_outlined', '网页搜索', 'monash library hours', None))
+
+    def test_brand_tools_are_recognised(self):
+        brand = lambda title: cards.step_view({'title': title})[3]
+        self.assertEqual(brand('mcp__github__search_code'), 'github')
+        self.assertEqual(brand('tool_call - Github · get file contents'), 'github')
+        self.assertEqual(brand('mcp__public_research__inspect_github'), 'github')
+        self.assertEqual(brand('mcp__google_workspace_monash__gmail_search'), 'gmail')
+        self.assertEqual(brand('tool_call - Google Workspace Monash · gmail search'), 'gmail')
+        self.assertEqual(brand('mcp__google_workspace__calendar_create'), 'google-calendar')
+        self.assertEqual(brand('mcp__google_workspace__drive_search'), 'google-drive')
+        self.assertEqual(brand('mcp__assisthub_core__get_moodle_assignments'), 'moodle')
+        self.assertEqual(brand('mcp__binance__dca_plan'), 'binance')
+        self.assertIsNone(brand('mcp__assisthub_core__get_schedule'))
+        for b in ('github', 'gmail', 'google-calendar', 'google-drive', 'moodle', 'binance'):
+            self.assertTrue((HERE / 'feishu_icons' / (b + '.png')).is_file(), b)
 
     def test_tool_call_shows_the_tool_it_ran(self):
         self.assertEqual(cards.step_view({'title': 'tool_call - Sre Agent · ops logs'})[1], '读取服务日志')
@@ -42,7 +57,7 @@ class StepViewTests(unittest.TestCase):
         self.assertIsNone(cards.step_view({'title': 'tool_describe - Reading tool details · 1 tool'}))
         self.assertIsNone(cards.step_view({'title': 'skill_view'}))
         self.assertEqual(cards.step_view({'title': 'mcp__new_server__fetch_weather'}),
-                         ('app-default_outlined', 'fetch weather', ''))
+                         ('app-default_outlined', 'fetch weather', '', None))
 
 
 class TurnTests(unittest.TestCase):
@@ -72,6 +87,17 @@ class TurnTests(unittest.TestCase):
         self.assertEqual(done['header']['icon']['token'], 'succeed_filled')
         self.assertEqual(done['header']['template'], 'green')
         self.assertEqual(done['body']['elements'][0]['header']['title']['content'], '查看步骤（2）')
+
+    def test_brand_steps_use_the_uploaded_logo_and_fall_back_without_one(self):
+        turn = cards.Turn(Clock())
+        turn.update([{'id': 'g', 'title': 'mcp__github__search_code', 'status': 'complete'},
+                     {'id': 's', 'title': 'mcp__assisthub_core__get_schedule', 'status': 'complete'}])
+        self.assertEqual(turn.brands(), {'github'})
+        steps = turn.card(finished=True, icon_keys={'github': 'img_v3_x'})['body']['elements'][0]['elements']
+        self.assertEqual(steps[0]['icon'], {'tag': 'custom_icon', 'img_key': 'img_v3_x'})
+        self.assertEqual(steps[1]['icon']['tag'], 'standard_icon')
+        fallback = turn.card(finished=True)['body']['elements'][0]['elements'][0]['icon']
+        self.assertEqual(fallback['token'], 'doc-search_outlined')
 
     def test_errors_turn_the_header_orange_and_count(self):
         turn = cards.Turn(Clock())
@@ -122,6 +148,42 @@ class IconTests(unittest.TestCase):
             self.assertEqual(EMOJI.findall(json.dumps(card, ensure_ascii=False)), [])
 
 
+class FakeAdapter:
+    def __init__(self, keys):
+        self._app_id, self.uploads, self.keys = 'cli_test', [], keys
+        self._client = type('C', (), {'im': type('I', (), {'v1': type('V', (), {
+            'image': type('Img', (), {'create': staticmethod(lambda req: req)})})})})
+
+    def _build_image_upload_body(self, image_type, image):
+        return image
+
+    def _build_image_upload_request(self, body):
+        return body
+
+    async def _run_blocking(self, fn, req):
+        self.uploads.append(req.name)
+        return self.keys.pop(0)
+
+    def _extract_response_field(self, response, field):
+        return response
+
+
+class IconUploadTests(unittest.TestCase):
+    def test_each_logo_is_uploaded_once_per_app_and_cached(self):
+        import asyncio
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as home, mock.patch.dict('os.environ', {'HOME': home}), \
+                mock.patch.object(cards, 'ICON_DIR', str(HERE / 'feishu_icons')):
+            a = FakeAdapter(['img_gh', None])
+            self.assertEqual(asyncio.run(cards.icon_keys(a, {'github', 'gmail'})), {'github': 'img_gh'})
+            self.assertEqual(sorted(a.uploads), ['github.png', 'gmail.png'])
+            self.assertEqual(asyncio.run(cards.icon_keys(a, {'github', 'gmail'})), {'github': 'img_gh'})
+            self.assertEqual(len(a.uploads), 2)  # cached key reused; failed one not retried in-process
+            fresh = FakeAdapter([])  # a new process of the same app reads the file cache
+            self.assertEqual(asyncio.run(cards.icon_keys(fresh, {'github'})), {'github': 'img_gh'})
+            self.assertEqual(fresh.uploads, [])
+
+
 ADAPTER_FIXTURE = '''class FeishuAdapter(BasePlatformAdapter):
     def x(self):
         pass
@@ -150,6 +212,7 @@ class PatchTests(unittest.TestCase):
             self.assertIn('def send_native_task_card_progress', once[1])
             compile(once[1], 'adapter', 'exec')
             self.assertTrue((root / patcher.MODULE_DEST).is_file())
+            self.assertTrue((root / patcher.ICONS_DEST / 'github.png').is_file())
             self.assertEqual(patcher.main([str(root)]), 0)
             self.assertEqual(once, ((root / patcher.RUN_TURN).read_text(), (root / patcher.ADAPTER).read_text()))
 

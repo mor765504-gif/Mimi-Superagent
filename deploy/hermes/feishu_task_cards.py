@@ -80,6 +80,26 @@ HEADER_ICON = {'running': ('loading_outlined', 'blue'), 'done': ('succeed_filled
                'error': ('warning_filled', 'orange')}
 PANEL_ICON = 'list-check_outlined'
 
+# Colour brand logos (deploy/hermes/feishu_icons/<brand>.png, installed next to this module):
+# Gmail / Google Calendar / Google Drive / GitHub from gilbarbara/logos (CC0, full colour),
+# Moodle / Binance from Simple Icons (CC0, brand colour), each on a white rounded tile.
+# Uploaded once per Lark app; the img_key is cached. Without a key the step keeps its
+# standard_icon, so a failed upload never breaks a card.
+ICON_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'assisthub_card_icons')
+BRAND_BY_SERVER = {'github': 'github', 'binance': 'binance'}
+BRAND_BY_PREFIX = (('gmail_', 'gmail'), ('calendar_', 'google-calendar'), ('drive_', 'google-drive'),
+                   ('binance_', 'binance'))
+BRAND_BY_TOOL = {'get_moodle_assignments': 'moodle', 'inspect_github': 'github'}
+
+
+def brand_of(server, base):
+    server = (server or '').lower().replace(' ', '_')
+    if server in BRAND_BY_SERVER:
+        return BRAND_BY_SERVER[server]
+    if base in BRAND_BY_TOOL:
+        return BRAND_BY_TOOL[base]
+    return next((b for p, b in BRAND_BY_PREFIX if base.startswith(p)), None)
+
 
 def enabled():
     return os.environ.get('HERMES_FEISHU_TASK_CARDS', '1').strip().lower() not in {'0', 'false', 'off', 'no'}
@@ -91,19 +111,24 @@ def _base(name):
 
 
 def step_view(task):
-    """task: {'id', 'title': '<tool> - <preview>' or '<tool>', 'status'} -> (icon, label, detail) or None."""
+    """task: {'id', 'title': '<tool> - <preview>' or '<tool>', 'status'}
+    -> (icon token, label, detail, brand or None), or None for a hidden step."""
     title = str(task.get('title') or '')
     tool, _, preview = title.partition(' - ')
     tool, preview = tool.strip(), preview.strip()
+    server = ''
     if tool == 'tool_call':
         # build_tool_preview renders it as "<Server Title> · <tool words>".
-        inner = preview.rsplit(' · ', 1)[-1] if preview else ''
+        server, _, inner = preview.rpartition(' · ')
         tool, preview = (inner.strip().lower().replace(' ', '_') or 'tool_call'), ''
+    else:
+        m = re.match(r'^mcp__([A-Za-z0-9_-]+?)__', tool)
+        server = m.group(1) if m else ''
     base = _base(tool)
     if base in HIDDEN:
         return None
     icon, label = TOOL_ZH.get(base, (DEFAULT_ICON, base.replace('_', ' ')))
-    return icon, label, preview
+    return icon, label, preview, brand_of(server, base)
 
 
 def _seconds(value):
@@ -114,26 +139,30 @@ def _icon(token, color):
     return {'tag': 'standard_icon', 'token': token, 'color': color}
 
 
-def build_card(steps, finished, elapsed):
-    """steps: [(icon token, label, detail, status, seconds-or-None)] in order. -> Lark card JSON 2.0."""
-    errors = sum(1 for s in steps if s[3] == 'error')
+def build_card(steps, finished, elapsed, icon_keys=None):
+    """steps: [(icon token, label, detail, brand, status, seconds-or-None)] in order;
+    icon_keys: {brand: img_key}. -> Lark card JSON 2.0."""
+    icon_keys = icon_keys or {}
+    errors = sum(1 for s in steps if s[4] == 'error')
     if finished:
         title = '完成 · %d 步 · %s' % (len(steps), _seconds(elapsed))
         state, template = ('error', 'orange') if errors else ('done', 'green')
         if errors:
             title += ' · %d 步出错' % errors
     else:
-        current = next((i for i in range(len(steps) - 1, -1, -1) if steps[i][3] == 'in_progress'), len(steps) - 1)
+        current = next((i for i in range(len(steps) - 1, -1, -1) if steps[i][4] == 'in_progress'), len(steps) - 1)
         title = '正在：%s（第 %d 步）' % (steps[current][1], current + 1)
         state, template = 'running', 'wathet'
     elements = []
-    for token, label, detail, status, secs in steps:
+    for token, label, detail, brand, status, secs in steps:
         icon_color, word, font = STATUS.get(status, STATUS['in_progress'])
         tail = word + ((' · ' + _seconds(secs)) if secs is not None and status != 'in_progress' else '')
         content = "%s　<font color='%s'>%s</font>" % (label, font, tail)
         if detail:
             content += "\n<font color='grey'>%s</font>" % detail.replace('<', '‹').replace('>', '›')
-        elements.append({'tag': 'markdown', 'content': content, 'icon': _icon(token, icon_color)})
+        icon = ({'tag': 'custom_icon', 'img_key': icon_keys[brand]} if brand in icon_keys
+                else _icon(token, icon_color))
+        elements.append({'tag': 'markdown', 'content': content, 'icon': icon})
     head_token, head_color = HEADER_ICON[state]
     return {
         'schema': '2.0',
@@ -158,7 +187,7 @@ class Turn:
         self.t0 = clock()
         self.order, self.steps = [], {}
         self.message_id = None
-        self.lock = asyncio.Lock()
+        self.lock = None  # created on first use, inside the gateway's event loop
 
     def update(self, tasks):
         now = self.clock()
@@ -176,7 +205,10 @@ class Turn:
                 s['end'] = now
             s['status'] = status
 
-    def card(self, finished=False):
+    def brands(self):
+        return {self.steps[t]['view'][3] for t in self.order} - {None}
+
+    def card(self, finished=False, icon_keys=None):
         now = self.clock()
         steps = []
         for tid in self.order:
@@ -184,13 +216,70 @@ class Turn:
             status = s['status'] if not (finished and s['status'] == 'in_progress') else 'complete'
             secs = (s['end'] if s['end'] is not None else (now if finished else None))
             steps.append(s['view'] + (status, None if secs is None else secs - s['start']))
-        return build_card(steps, finished, now - self.t0) if steps else None
+        return build_card(steps, finished, now - self.t0, icon_keys) if steps else None
 
 
 # ── adapter glue (lark_oapi only imported here) ──────────────────────────────────────────
 
 def _turns(adapter):
     return adapter.__dict__.setdefault('_assisthub_task_cards', {})
+
+
+def _cache_path():
+    return os.path.join(os.path.expanduser('~'), '.hermes', 'cache', 'assisthub_card_icons.json')
+
+
+def _load_cache():
+    try:
+        with open(_cache_path(), encoding='utf-8') as f:
+            data = json.load(f)
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def _save_cache(data):
+    path = _cache_path()
+    try:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        tmp = path + '.tmp'
+        with open(tmp, 'w', encoding='utf-8') as f:
+            json.dump(data, f)
+        os.replace(tmp, path)
+    except OSError:
+        pass  # the in-memory copy still serves this process
+
+
+async def icon_keys(adapter, brands):
+    """{brand: img_key} for this adapter's Lark app; uploads a missing logo once."""
+    app = str(getattr(adapter, '_app_id', '') or '')
+    state = adapter.__dict__.setdefault('_assisthub_icon_state', {'keys': None, 'failed': set()})
+    if state['keys'] is None:
+        state['keys'] = _load_cache().get(app, {})
+    keys = state['keys']
+    for brand in sorted(brands):
+        if brand in keys or brand in state['failed']:
+            continue
+        path = os.path.join(ICON_DIR, brand + '.png')
+        try:
+            import io
+            with open(path, 'rb') as f:
+                image = io.BytesIO(f.read())
+            image.name = brand + '.png'
+            body = adapter._build_image_upload_body(image_type='message', image=image)
+            response = await adapter._run_blocking(adapter._client.im.v1.image.create,
+                                                   adapter._build_image_upload_request(body))
+            key = adapter._extract_response_field(response, 'image_key')
+        except Exception:  # noqa: BLE001 - a logo must never cost the card
+            key = None
+        if key:
+            keys[brand] = key
+            cache = _load_cache()
+            cache[app] = dict(cache.get(app, {}), **{brand: key})
+            _save_cache(cache)
+        else:
+            state['failed'].add(brand)  # retried after the next gateway restart
+    return {b: keys[b] for b in brands if b in keys}
 
 
 async def _publish(adapter, chat_id, turn, card, reply_to, metadata):
@@ -219,9 +308,10 @@ async def send_progress(adapter, chat_id, tasks, reply_to=None, metadata=None):
         return SendResult(success=False, error='Not connected')
     key = (str(chat_id), str(reply_to or ''))
     turn = _turns(adapter).setdefault(key, Turn())
+    turn.lock = turn.lock or asyncio.Lock()
     async with turn.lock:
         turn.update(tasks or [])
-        card = turn.card()
+        card = turn.card(icon_keys=await icon_keys(adapter, turn.brands()))
         if card is None:  # only hidden discovery steps so far
             return SendResult(success=True, message_id=turn.message_id)
         return await _publish(adapter, chat_id, turn, card, reply_to, metadata)
@@ -231,7 +321,8 @@ async def stop_progress(adapter, chat_id, reply_to=None, metadata=None):
     turn = _turns(adapter).pop((str(chat_id), str(reply_to or '')), None)
     if turn is None or turn.message_id is None:
         return
+    turn.lock = turn.lock or asyncio.Lock()
     async with turn.lock:
-        card = turn.card(finished=True)
+        card = turn.card(finished=True, icon_keys=await icon_keys(adapter, turn.brands()))
         if card is not None:
             await _publish(adapter, chat_id, turn, card, reply_to, metadata)

@@ -8,7 +8,8 @@ switched on for Slack. This patch
 - lets the gateway enable it for Platform.FEISHU too (the text progress lane is then
   skipped for tool start/finish, exactly as for Slack);
 - gives the Feishu adapter the four lane methods, delegating to
-  ``assisthub_task_cards.py`` (copied from deploy/hermes/feishu_task_cards.py).
+  ``assisthub_task_cards.py`` (copied from deploy/hermes/feishu_task_cards.py), plus the
+  brand logos in ``assisthub_card_icons/`` (from deploy/hermes/feishu_icons/).
 Set HERMES_FEISHU_TASK_CARDS=0 in the gateway environment to turn it off again.
 If a card send fails the gateway falls back to its editable text update.
 
@@ -27,6 +28,8 @@ MODULE_SRC = HERE / 'feishu_task_cards.py'
 RUN_TURN = 'gateway/run_turn.py'
 ADAPTER = 'plugins/platforms/feishu/adapter.py'
 MODULE_DEST = 'plugins/platforms/feishu/assisthub_task_cards.py'
+ICONS_SRC = HERE / 'feishu_icons'
+ICONS_DEST = 'plugins/platforms/feishu/assisthub_card_icons'
 
 RUN_TURN_OLD = '''        if (
             source.platform == Platform.SLACK
@@ -92,14 +95,20 @@ def plan(root):
     if not dest.exists() or dest.read_text(encoding='utf-8') != module:
         compile(module, MODULE_DEST, 'exec')
         out[MODULE_DEST] = module
+    for png in sorted(ICONS_SRC.glob('*.png')):
+        rel = '%s/%s' % (ICONS_DEST, png.name)
+        data = png.read_bytes()
+        if not (root / rel).exists() or (root / rel).read_bytes() != data:
+            out[rel] = data
     return out
 
 
 def _write(path, text):
     mode = path.stat().st_mode & 0o777 if path.exists() else 0o644
+    path.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp = tempfile.mkstemp(dir=path.parent, prefix='.' + path.name + '.')
-    with os.fdopen(fd, 'w', encoding='utf-8') as f:
-        f.write(text)
+    with os.fdopen(fd, 'wb') as f:
+        f.write(text if isinstance(text, bytes) else text.encode('utf-8'))
     os.chmod(tmp, mode)
     if path.exists():
         st = path.stat()
