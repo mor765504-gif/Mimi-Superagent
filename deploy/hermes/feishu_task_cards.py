@@ -233,7 +233,7 @@ class Turn:
 # ── adapter glue (lark_oapi only imported here) ──────────────────────────────────────────
 
 def _turns(adapter):
-    return adapter.__dict__.setdefault('_assisthub_task_cards', {})
+    return adapter.__dict__.setdefault('_assisthub_task_card_turns', {})
 
 
 def _cache_path():

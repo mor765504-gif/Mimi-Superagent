@@ -1,0 +1,457 @@
+import concurrent.futures
+import importlib
+import json
+from pathlib import Path
+import tempfile
+import unittest
+
+
+class DeliveryTests(unittest.TestCase):
+    def setUp(self):
+        self.assertIsNotNone(importlib.util.find_spec('feishu_ui_delivery'),'U3 delivery module missing')
+        self.ui=importlib.import_module('feishu_ui_delivery')
+        self.tmp=tempfile.TemporaryDirectory();self.addCleanup(self.tmp.cleanup)
+        self.path=Path(self.tmp.name).resolve()/'ui.json'
+        self.store=self.ui.UiStore(self.path,clock=lambda:100)
+        self.turn=self.ui.TrustedTurn('app','default','chat','user','session','turn','root')
+        self.actor=self.turn
+        self.card=self.store.create_choice(self.turn,[{'id':'a','label':'接着查'},{'id':'b','label':'先这样'}],message_id='remote')
+
+    def test_first_duplicate_and_competing_buttons_consume_once(self):
+        first=self.store.accept(self.card,1,'a',self.actor)
+        again=self.store.accept(self.card,1,'b',self.actor)
+        self.assertEqual(first['status'],'accepted')
+        self.assertEqual(again['status'],'duplicate')
+        self.assertEqual(first['event_id'],again['event_id'])
+        self.assertEqual(self.store.claim(first['event_id'])['label'],'接着查')
+        self.assertIsNone(self.store.claim(first['event_id']))
+
+    def test_concurrent_clicks_and_text_are_mutually_exclusive(self):
+        def select(i):
+            fresh=self.ui.UiStore(self.path,clock=lambda:100)
+            return fresh.accept(self.card,1,'a' if i%2 else 'b',self.actor)
+        with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
+            statuses=[x['status'] for x in pool.map(select,range(8))]
+        self.assertEqual(statuses.count('accepted'),1)
+        self.assertEqual(self.store.text_replied(self.actor),[])
+
+    def test_text_closes_only_same_user_session_choices(self):
+        other=self.ui.TrustedTurn('app','default','chat2','user','session2','turn2','root2')
+        other_card=self.store.create_choice(other,[{'id':'x','label':'接着查'}],message_id='other')
+        self.assertEqual(self.store.text_replied(self.actor),[self.card])
+        self.assertEqual(self.store.accept(self.card,1,'a',self.actor)['status'],'duplicate')
+        self.assertEqual(self.store.accept(other_card,1,'x',other)['status'],'accepted')
+
+    def test_cross_profile_user_chat_session_revision_and_unknown_button_rejected(self):
+        import dataclasses
+        for key in ('app','profile','chat','user','session'):
+            bad=dataclasses.replace(self.actor,**{key:'other'})
+            self.assertEqual(self.store.accept(self.card,1,'a',bad)['status'],'rejected')
+        self.assertEqual(self.store.accept(self.card,2,'a',self.actor)['status'],'rejected')
+        self.assertEqual(self.store.accept(self.card,1,'bad',self.actor)['status'],'rejected')
+        self.assertEqual(self.store.accept(self.card,1,'a',self.actor)['status'],'accepted')
+
+    def test_persist_failure_before_accept_does_not_consume(self):
+        def fail(path,data):raise OSError('disk full')
+        bad=self.ui.UiStore(self.path,clock=lambda:100,writer=fail)
+        with self.assertRaises(OSError):bad.accept(self.card,1,'a',self.actor)
+        self.assertEqual(self.store.accept(self.card,1,'a',self.actor)['status'],'accepted')
+
+    def test_restart_replay_never_reprocesses_claimed_event_and_requires_reconciliation(self):
+        first=self.store.accept(self.card,1,'a',self.actor)
+        event=self.store.claim(first['event_id'])
+        restarted=self.ui.UiStore(self.path,clock=lambda:101)
+        self.assertIsNone(restarted.claim(first['event_id']))
+        self.assertEqual(restarted.accept(self.card,1,'a',self.actor)['status'],'duplicate')
+        self.assertEqual(restarted.event_status(first['event_id']),'dispatching')
+        restarted.settle(first['event_id'],'processed')
+        self.assertEqual(restarted.event_status(first['event_id']),'processed')
+        self.assertEqual(event['event_id'],first['event_id'])
+
+    def test_unclaimed_durable_acceptance_survives_restart(self):
+        first=self.store.accept(self.card,1,'a',self.actor)
+        restart=self.ui.UiStore(self.path,clock=lambda:101)
+        self.assertEqual(restart.claim(first['event_id'])['label'],'接着查')
+
+    def test_namespace_and_nonchoice_clicks_never_enter_button_path(self):
+        for value in ({'namespace':'approval'}, {'namespace':'assisthub.ui.v1','source_url':'x'}, {'namespace':'assisthub.ui.v1','card_id':self.card,'revision':1,'button_id':'a','label':'/restart'}):
+            self.assertIsNone(self.ui.callback_value(value))
+        self.assertEqual(self.ui.callback_value({'namespace':'assisthub.ui.v1','card_id':self.card,'revision':1,'button_id':'a'})['button_id'],'a')
+
+    def test_mode_denies_empty_targets_dm_other_profiles_and_defaults_legacy(self):
+        self.assertFalse(self.ui.mode_enabled(self.turn,'group',{}))
+        for kind,env in [('dm',{'HERMES_FEISHU_UI_MODE':'test','HERMES_FEISHU_UI_TEST_CHAT_IDS':'chat'}),('group',{'HERMES_FEISHU_UI_MODE':'test'}),('group',{'HERMES_FEISHU_UI_MODE':'test','HERMES_FEISHU_UI_TEST_CHAT_IDS':'other'})]:
+            self.assertFalse(self.ui.mode_enabled(self.turn,kind,env))
+        self.assertTrue(self.ui.mode_enabled(self.turn,'group',{'HERMES_FEISHU_UI_MODE':'test','HERMES_FEISHU_UI_TEST_CHAT_IDS':'chat'}))
+        import dataclasses
+        self.assertFalse(self.ui.mode_enabled(dataclasses.replace(self.turn,profile='school'),'group',{'HERMES_FEISHU_UI_MODE':'enabled'}))
+
+    def test_same_turn_different_tail_cannot_allocate_second_result(self):
+        first=self.store.begin_delivery(self.turn,'first')
+        with self.assertRaises(ValueError):self.store.begin_delivery(self.turn,'second')
+        self.assertEqual(self.store.begin_delivery(self.turn,'first')['uuid'],first['uuid'])
+        progress=self.store.begin_delivery(self.turn,'steps',slot='progress')
+        self.assertNotEqual(first['uuid'],progress['uuid'])
+        with self.assertRaises(ValueError):self.store.begin_delivery(self.turn,'changed',slot='progress')
+
+    def test_delivery_unknown_requires_readback_no_new_attempt_or_fallback(self):
+        self.assertEqual(self.store.begin_delivery(self.turn,'digest')['status'],'pending')
+        self.store.delivery_state(self.turn,'digest','unknown')
+        self.assertEqual(self.store.begin_delivery(self.turn,'digest')['status'],'unknown')
+        self.store.delivery_state(self.turn,'digest','delivered',message_id='m')
+        self.assertEqual(self.store.begin_delivery(self.turn,'digest')['message_id'],'m')
+        raw=self.path.read_text()
+        self.assertNotIn('conclusion',raw)
+        self.assertNotIn('source_url',raw)
+
+class RecoveryTests(unittest.TestCase):
+    setUp=DeliveryTests.setUp
+    def accepted(self):
+        return self.store.accept(self.card,1,'a',self.actor)['event_id']
+
+    def test_dead_claim_before_native_admission_can_resume_once(self):
+        self.assertTrue(hasattr(self.store,'reconcile_event'),'native reconciliation missing')
+        eid=self.accepted();self.store.claim(eid,owner_pid=99999999)
+        self.assertEqual(self.store.reconcile_event(eid,lambda sid,owner:False),'accepted')
+        self.assertIsNotNone(self.store.claim(eid))
+        self.assertIsNone(self.store.claim(eid))
+
+    def test_native_receipt_recovery_does_not_inject_twice(self):
+        self.assertTrue(hasattr(self.store,'native_prepared'),'native admission fence missing')
+        eid=self.accepted();self.store.claim(eid,owner_pid=99999999)
+        self.store.native_prepared(eid,'sid','input-owner')
+        self.assertEqual(self.store.reconcile_event(eid,lambda sid,owner:sid=='sid' and owner=='input-owner'),'native_admitted')
+        self.assertIsNone(self.store.claim(eid))
+        self.assertEqual(self.store.reconcile_event(eid,lambda *args:False),'native_admitted')
+
+    def test_query_error_is_durable_unknown_not_processed_or_reopened(self):
+        self.assertTrue(hasattr(self.store,'native_prepared'),'native admission fence missing')
+        eid=self.accepted();self.store.claim(eid,owner_pid=99999999)
+        self.store.native_prepared(eid,'sid','input-owner')
+        def unreadable(*args):raise OSError('native read failed')
+        self.assertEqual(self.store.reconcile_event(eid,unreadable),'unknown')
+        restarted=self.ui.UiStore(self.path,clock=lambda:101)
+        self.assertEqual(restarted.event_status(eid),'unknown')
+        self.assertEqual(restarted.accept(self.card,1,'a',self.actor)['status'],'duplicate')
+        self.assertIsNone(restarted.claim(eid))
+
+    def test_no_native_write_receipt_prevents_business_execution(self):
+        self.assertTrue(hasattr(self.ui,'native_admission_gate'),'native fail-closed gate missing')
+        eid=self.accepted();self.store.claim(eid)
+        calls=[]
+        def append(sid,row):calls.append(row)
+        with self.assertRaises(self.ui.NativeAcceptanceUnknown):
+            self.ui.native_admission_gate(self.store,eid,'sid','owner',{'role':'user','content':'接着查'},append,lambda *args:False)
+        self.assertEqual(len(calls),1)
+        self.assertEqual(self.store.event_status(eid),'unknown')
+
+    def test_native_readback_receipt_survives_lost_journal_receipt(self):
+        self.assertTrue(hasattr(self.ui,'native_admission_gate'),'native fail-closed gate missing')
+        eid=self.accepted();self.store.claim(eid,owner_pid=99999999)
+        rows={}
+        self.ui.native_admission_gate(self.store,eid,'sid','owner',{'content':'接着查'},lambda sid,row:rows.update({sid:row}),lambda sid,owner:sid in rows)
+        self.assertEqual(self.store.event_status(eid),'native_admitted')
+        self.assertIsNone(self.store.claim(eid))
+
+    def test_unknown_queries_native_receipt_even_while_original_process_lives(self):
+        eid=self.accepted();self.store.claim(eid)
+        self.store.native_prepared(eid,'sid','owner');self.store.settle(eid,'unknown')
+        observed=[]
+        def receipt(*args):observed.append(args);return True
+        self.assertEqual(self.store.reconcile_event(eid,receipt),'native_admitted')
+        self.assertEqual(len(observed),1)
+
+class SendTests(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        self.ui=importlib.import_module('feishu_ui_delivery')
+        self.tmp=tempfile.TemporaryDirectory();self.addCleanup(self.tmp.cleanup)
+        self.store=self.ui.UiStore(Path(self.tmp.name).resolve()/'ui.json')
+        self.turn=self.ui.TrustedTurn('app','default','chat','user','s','t','root')
+
+    async def test_unknown_readback_never_resends_or_falls_back(self):
+        self.assertTrue(hasattr(self.ui,'deliver_once'),'single-slot transport missing')
+        sends=[];reads=[]
+        async def send(kind,payload,uuid,quote):sends.append((kind,uuid,quote));raise TimeoutError('uncertain')
+        async def read(slot):reads.append(slot['uuid']);return None
+        r=await self.ui.deliver_once(self.store,self.turn,'interactive','card',send,read,fallback='plain')
+        self.assertEqual(r['status'],'unknown')
+        r=await self.ui.deliver_once(self.store,self.turn,'interactive','card',send,read,fallback='plain')
+        self.assertEqual(r['status'],'unknown')
+        self.assertEqual(len(sends),1);self.assertGreaterEqual(len(reads),1)
+
+    async def test_proven_failure_one_fallback_and_only_first_quotes(self):
+        self.assertTrue(hasattr(self.ui,'deliver_once'),'single-slot transport missing')
+        sent=[]
+        async def send(kind,payload,uuid,quote):
+            sent.append((kind,payload,uuid,quote))
+            return dict(status='failed') if kind=='interactive' else dict(status='delivered',message_id='m')
+        async def read(slot):return None
+        r=await self.ui.deliver_once(self.store,self.turn,'interactive','card',send,read,fallback='facts')
+        self.assertEqual(r['message_id'],'m');self.assertEqual(len(sent),2)
+        self.assertTrue(sent[0][3]);self.assertTrue(sent[1][3]) # first was proven not accepted
+        again=await self.ui.deliver_once(self.store,self.turn,'interactive','card',send,read,fallback='facts')
+        self.assertEqual(again['message_id'],'m');self.assertEqual(len(sent),2)
+        with self.assertRaises(ValueError):await self.ui.deliver_once(self.store,self.turn,'text','tail',send,read)
+
+    async def test_progress_and_result_have_unique_slots_and_late_progress_does_not_create(self):
+        self.assertTrue(hasattr(self.ui,'deliver_once'),'single-slot transport missing')
+        sent=[]
+        async def send(kind,payload,uuid,quote):sent.append((uuid,quote));return dict(status='delivered',message_id=str(len(sent)))
+        async def read(slot):return None
+        await self.ui.deliver_once(self.store,self.turn,'interactive','steps',send,read,slot='progress')
+        await self.ui.deliver_once(self.store,self.turn,'interactive','result',send,read)
+        await self.ui.deliver_once(self.store,self.turn,'interactive','steps',send,read,slot='progress')
+        self.assertEqual(len(sent),2);self.assertEqual([s[1] for s in sent],[True,False])
+
+class RuntimeTests(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        from types import SimpleNamespace as NS
+        self.NS=NS;self.ui=importlib.import_module('feishu_ui_delivery')
+        self.tmp=tempfile.TemporaryDirectory();self.addCleanup(self.tmp.cleanup)
+        self.adapter=NS(_app_id='app')
+        self.source=NS(platform=NS(value='feishu'),chat_id='chat',user_id='user',chat_type='group',thread_id='thread',message_id='root')
+        self.identity=NS(runtime_profile='default',transport_profile='default',transport_inferred=False,runtime_home=Path(self.tmp.name).resolve(),adapter=lambda:self.adapter)
+        self.adapter._canonicalize=lambda source:self.identity
+        self.adapter._source_session_key=lambda source:'native-session-key'
+        self.env={'HERMES_FEISHU_UI_MODE':'test','HERMES_FEISHU_UI_TEST_CHAT_IDS':'chat'}
+
+    def bind(self):
+        self.assertTrue(hasattr(self.ui,'bind_turn'),'host-bound presentation missing')
+        return self.ui.bind_turn(self.adapter,self.source,'sid','inbound','root',env=self.env)
+
+    async def test_model_can_stage_semantics_only_under_real_host_binding(self):
+        b=self.bind();payload={'conclusion':'合成结果','groups':[],'question':'接着查吗？','buttons':[{'id':'go','label':'接着查','kind':'primary'}]}
+        self.assertEqual(json.loads(self.ui.present_result(payload))['status'],'unavailable')
+        token=self.ui.CURRENT.set(b)
+        try:
+            self.assertEqual(json.loads(self.ui.present_result(payload))['status'],'staged')
+            self.assertNotIn('deliveries',self.adapter.__dict__) # staging isn't a send
+            self.assertEqual(json.loads(self.ui.present_result(dict(payload,chat_id='other')))['status'],'invalid')
+        finally:self.ui.CURRENT.reset(token)
+
+    async def test_target_provenance_and_profile_fail_closed(self):
+        self.bind()
+        self.assertIsNone(self.ui.bind_turn(self.adapter,self.source,'sid','t','root',env={}))
+        self.identity.transport_inferred=True
+        self.assertIsNone(self.ui.bind_turn(self.adapter,self.source,'sid','t','root',env=self.env))
+        self.identity.transport_inferred=False;self.identity.runtime_profile='school'
+        self.assertIsNone(self.ui.bind_turn(self.adapter,self.source,'sid','t','root',env={'HERMES_FEISHU_UI_MODE':'enabled'}))
+        self.identity.runtime_profile='default';self.source.chat_type='dm'
+        self.assertIsNone(self.ui.bind_turn(self.adapter,self.source,'sid','t','root',env=self.env))
+
+    async def test_plain_validation_preserves_facts_and_restart_exact(self):
+        self.bind()
+        original='## 标题\n\n**甲**事实。**乙**事实。\n\n'+('长事实。'*8)
+        normalized,issues=self.ui.validate_plain(original)
+        self.assertEqual(normalized,original);self.assertTrue(issues)
+        self.assertEqual(self.ui.restart_text(self.adapter,self.source,'old',env=self.env),'秘秘要重启一下，手上的事会中断。回来后发任意消息，我接着做。')
+        self.assertEqual(self.ui.restart_text(self.adapter,self.source,'old',env={}),'old')
+
+    async def test_request_guidance_and_registry_handler_are_presentation_only(self):
+        self.bind();entries=[]
+        class Registry:
+            def register(inner,**entry):entries.append(entry)
+        self.ui.register_tool(Registry())
+        self.assertEqual(entries[0]['name'],'present_result')
+        self.assertIn('最多 3 段',self.ui.REQUEST_GUIDANCE)
+        self.assertNotIn('chat_id',entries[0]['schema']['parameters']['properties'])
+
+    async def test_input_progress_result_create_two_then_only_patch(self):
+        b=self.bind();self.assertTrue(hasattr(self.ui,'progress_card'),'native progress/final lane missing')
+        created=[];patched=[]
+        async def raw(kind,payload,uuid,quote):created.append((kind,payload,uuid,quote));return dict(status='delivered',message_id='m'+str(len(created)))
+        async def read(slot):return None
+        async def patch_card(mid,card):patched.append((mid,card));return True
+        with patch_runtime_transport(self.ui,raw,read,patch_card):
+            await self.ui.progress_card(b,[{'id':'a','tool_name':'web_search','status':'in_progress'}])
+            await self.ui.progress_card(b,[{'id':'a','tool_name':'web_search','status':'complete'}])
+            token=self.ui.CURRENT.set(b)
+            try:self.ui.present_result({'conclusion':'合成完成','groups':[],'question':'接着查吗？','buttons':[{'id':'go','label':'接着查','kind':'primary'}]})
+            finally:self.ui.CURRENT.reset(token)
+            r=await self.ui.final_card(b,'tail')
+            await self.ui.progress_card(b,[{'id':'late','tool_name':'web_search','status':'in_progress'}])
+            await self.ui.final_card(b,'different tail')
+        self.assertEqual(len(created),2);self.assertTrue(created[0][3]);self.assertFalse(created[1][3])
+        self.assertEqual(r['status'],'delivered');self.assertEqual(len(patched),2)
+        self.assertNotIn('tail',created[-1][1])
+
+    async def test_no_tool_one_plain_result_and_fact_preserving_validation(self):
+        b=self.bind();self.assertTrue(hasattr(self.ui,'final_card'),'native final lane missing')
+        sent=[]
+        async def raw(kind,payload,uuid,quote):sent.append((kind,payload,quote));return dict(status='delivered',message_id='m')
+        async def read(slot):return None
+        async def patch_card(mid,card):raise AssertionError('no progress expected')
+        with patch_runtime_transport(self.ui,raw,read,patch_card):await self.ui.final_card(b,'两个事实。')
+        self.assertEqual(sent,[('text',json.dumps({'text':'两个事实。'},ensure_ascii=False),True)])
+
+    async def test_callback_trusts_native_actor_and_server_label_not_command(self):
+        b,cid,data=self.callback_fixture()
+        with patch.object(self.ui,'ui_env',lambda:self.env),patch.object(self.ui,'adapter_store',return_value=b.store):
+            result=await self.ui.accept_callback(self.adapter,data)
+            again=await self.ui.accept_callback(self.adapter,data)
+        self.assertEqual(result['status'],'accepted');self.assertEqual(again['status'],'duplicate')
+        self.assertEqual(b.store.pending_events()[0]['label'],'接着查')
+        data.event.operator.open_id='other'
+        with patch.object(self.ui,'ui_env',lambda:self.env),patch.object(self.ui,'adapter_store',return_value=b.store):self.assertEqual((await self.ui.accept_callback(self.adapter,data))['status'],'rejected')
+
+    def callback_fixture(self):
+        b=self.bind();self.assertTrue(hasattr(self.ui,'accept_callback'),'native callback glue missing')
+        cid=b.store.create_choice(b.turn,[{'id':'go','label':'接着查'}],message_id='card-message',route={'thread_id':'thread','chat_type':'group','session_key':'native-session-key'})
+        self.adapter.build_source=lambda **kw:self.NS(platform=self.NS(value='feishu'),**kw)
+        async def sender(identity):return {'user_id':identity.open_id,'user_name':'u','user_id_alt':''}
+        self.adapter._resolve_sender_profile=sender
+        self.adapter._is_interactive_operator_authorized=lambda uid:uid=='user'
+        self.adapter.gateway_runner=self.NS(session_store=self.NS(lookup_by_session_key=lambda key:self.NS(session_id='sid')))
+        self.adapter._submit_on_loop=lambda loop,coro:(coro.close() or True)
+        self.adapter._loop=None
+        value={'namespace':self.ui.NAMESPACE,'card_id':cid,'revision':1,'button_id':'go'}
+        data=self.NS(header=self.NS(app_id='app'),event=self.NS(action=self.NS(value=value),operator=self.NS(open_id='user'),context=self.NS(open_chat_id='chat',open_message_id='card-message')))
+        return b,cid,data
+
+    async def test_ui_render_failure_after_durable_acceptance_does_not_lose_dispatch(self):
+        b,cid,data=self.callback_fixture();scheduled=[]
+        def submit(loop,coro):scheduled.append(coro.cr_code.co_name);coro.close();return True
+        self.adapter._submit_on_loop=submit
+        with patch.object(self.ui,'ui_env',lambda:self.env),patch.object(self.ui,'adapter_store',return_value=b.store),patch.object(self.ui,'selected_card',side_effect=ValueError('UI rendering failed')):
+            result=await self.ui.accept_callback(self.adapter,data)
+        self.assertEqual(result['status'],'accepted');self.assertIn('dispatch_accepted',scheduled)
+        self.assertEqual(b.store.event_status(result['event_id']),'accepted')
+
+    async def test_over_budget_plain_fallback_preserves_all_attention_facts(self):
+        b=self.bind();token=self.ui.CURRENT.set(b)
+        rows=[{'id':'r'+str(i),'title':'合成关注'+str(i),'subtitle':'合成细节'+str(i),'status_class':'todo','status_text':'待查','tile':'T','source_url':'https://example.org/synthetic/'+str(i)} for i in range(31)]
+        try:self.ui.present_result({'conclusion':'合成待查','groups':[{'id':'g','rows':rows}]})
+        finally:self.ui.CURRENT.reset(token)
+        sent=[]
+        async def raw(kind,payload,uuid,quote):sent.append(payload);return dict(status='delivered',message_id='plain')
+        async def read(slot):return None
+        async def update(mid,card):return True
+        with patch_runtime_transport(self.ui,raw,read,update):await self.ui.final_card(b,'模型尾随，不含明细。')
+        for row in rows:
+            self.assertIn(row['title'],sent[0]);self.assertIn(row['subtitle'],sent[0]);self.assertIn(row['source_url'],sent[0])
+
+    async def test_restart_remote_card_choice_update_matches_live_renderer_states(self):
+        b,cid,data=self.callback_fixture()
+        from feishu_result_cards import validate_result,render_result
+        view=validate_result({'conclusion':'合成选择','groups':[],'buttons':[{'id':'go','label':'接着查','kind':'primary'}]})
+        wire=render_result(view,capabilities={'card_id':cid,'revision':1})
+        b.store.accept(cid,1,'go',b.turn);c=b.store.card(cid)
+        self.ui.disable_choice_wire(wire,c,cid)
+        raw=json.dumps(wire,ensure_ascii=False)
+        self.assertIn('done_outlined',raw);self.assertIn('已选择 · ',raw)
+
+    async def test_native_http_rejection_is_proven_failure_not_business_code_guess(self):
+        b=self.bind();response=self.NS(success=lambda:False,code=230001,raw=self.NS(status_code=400))
+        async def blocking(method,request):return response
+        self.adapter._client=self.NS(im=self.NS(v1=self.NS(message=self.NS(reply=lambda req:None))))
+        self.adapter._run_blocking=blocking
+        self.adapter._build_reply_message_body=lambda **kw:kw
+        self.adapter._build_reply_message_request=lambda root,body:(root,body)
+        self.adapter._response_succeeded=lambda r:r.success()
+        self.assertEqual((await self.ui.native_send(b,'interactive','card','uuid',True))['status'],'failed')
+        response.raw.status_code=503
+        self.assertEqual((await self.ui.native_send(b,'interactive','card','uuid',True))['status'],'unknown')
+        response.raw.status_code=408
+        self.assertEqual((await self.ui.native_send(b,'interactive','card','uuid',True))['status'],'unknown')
+
+    async def test_native_prepare_gate_uses_actual_transcript_receipt(self):
+        b=self.bind();self.assertTrue(hasattr(self.ui,'native_gate_for_turn'),'native turn fence missing')
+        cid=b.store.create_choice(b.turn,[{'id':'go','label':'接着查'}],message_id='m')
+        eid=b.store.accept(cid,1,'go',b.turn)['event_id'];b.store.claim(eid)
+        calls=[]
+        native=self.NS(append_to_transcript=lambda sid,row:calls.append((sid,row)),has_input_owner=lambda sid,owner:True)
+        runner=self.NS(session_store=native,_hmwa_user_transcript_entry=lambda event,prepared,ts:{'role':'user','content':'接着查','message_id':eid,'display_metadata':{'gateway_input_owner':'owner'}})
+        event=self.NS(message_id=eid,_assisthub_ui=b,_gateway_active_turn_session_key=b.session_key,_gateway_active_turn_token='durable-native-token')
+        self.ui.native_gate_for_turn(runner,event,self.NS(persistence_session_id='sid',persistence_owner='owner'))
+        self.assertEqual(b.store.event_status(eid),'native_admitted');self.assertEqual(calls[0][1]['message_id'],eid)
+
+    async def test_native_gate_rejects_missing_durable_resume_marker(self):
+        b=self.bind();cid=b.store.create_choice(b.turn,[{'id':'go','label':'接着查'}],message_id='m')
+        eid=b.store.accept(cid,1,'go',b.turn)['event_id'];b.store.claim(eid)
+        calls=[]
+        runner=self.NS(session_store=self.NS(append_to_transcript=lambda *a:calls.append(a),has_input_owner=lambda *a:True),_hmwa_user_transcript_entry=lambda *a:{})
+        with self.assertRaises(self.ui.NativeAcceptanceUnknown):self.ui.native_gate_for_turn(runner,self.NS(message_id=eid,_assisthub_ui=b),self.NS(persistence_session_id='sid',persistence_owner='owner'))
+        self.assertEqual(calls,[]);self.assertEqual(b.store.event_status(eid),'unknown')
+
+    async def test_plain_fallback_never_activates_undelivered_choice(self):
+        b=self.bind();token=self.ui.CURRENT.set(b)
+        try:self.ui.present_result({'conclusion':'合成选择','groups':[],'question':'接着查吗？','buttons':[{'id':'go','label':'接着查','kind':'primary'}]})
+        finally:self.ui.CURRENT.reset(token)
+        async def raw(kind,payload,uuid,quote):return dict(status='failed') if kind=='interactive' else dict(status='delivered',message_id='plain')
+        async def read(slot):return None
+        async def update(mid,card):return True
+        with patch_runtime_transport(self.ui,raw,read,update):await self.ui.final_card(b,'事实。')
+        cid=self.ui.digest([self.ui.NAMESPACE,self.ui.asdict(b.turn)])[:32]
+        self.assertFalse(b.store.card(cid)['active'])
+
+    async def test_adapter_wrapper_preserves_legacy_approval_other_namespace_and_rejects_ui_interims(self):
+        b=self.bind();self.assertTrue(hasattr(self.ui,'install_adapter'),'adapter wrapper missing')
+        class Adapter:
+            def _on_card_action_trigger(inner,data):return 'native-approval-or-command'
+            async def _dispatch_inbound_event(inner,event):return 'native-text'
+            async def send(inner,*args,**kwargs):return 'legacy-send'
+            async def edit_message(inner,*args,**kwargs):return 'legacy-edit'
+            def native_task_cards_enabled(inner):return False
+            async def send_native_task_card_progress(inner,*args,**kwargs):return 'legacy-progress'
+            async def stop_native_task_card_progress(inner,*args,**kwargs):return 'legacy-stop'
+        self.ui.install_adapter(Adapter)
+        adapter=Adapter();b=__import__('dataclasses').replace(b,adapter=adapter)
+        self.assertEqual(await adapter.send('chat','old'),'legacy-send')
+        data=self.NS(event=self.NS(action=self.NS(value={'hermes_action':'approve'})))
+        self.assertEqual(adapter._on_card_action_trigger(data),'native-approval-or-command')
+        data.event.action.value={'namespace':'other'}
+        self.assertEqual(adapter._on_card_action_trigger(data),'native-approval-or-command')
+        token=self.ui.CURRENT.set(b)
+        try:
+            with patch.object(self.ui,'send_result',lambda d:self.NS(success=d.get('status')=='delivered',retryable=False,error=d.get('status'))):
+                result=await adapter.send('chat','Thinking...')
+                self.assertFalse(result.success)
+        finally:self.ui.CURRENT.reset(token)
+
+    async def test_final_wrapper_consumes_only_ui_turn_and_preserves_legacy_exact(self):
+        b=self.bind();self.assertTrue(hasattr(self.ui,'install_base'),'native final wrapper missing')
+        class Base:
+            async def send_final_ledgered(inner,event,session_key,text_content,metadata,*,reply_to,is_ephemeral_response=False):return 'legacy',self.adapter
+            def _final_delivery_adapter(inner,source):return self.adapter
+        self.ui.install_base(Base);base=Base()
+        event=self.NS(source=self.source,message_id='inbound')
+        self.assertEqual((await base.send_final_ledgered(event,'key','old',{},reply_to='root'))[0],'legacy')
+        event._assisthub_ui=b
+        with patch.object(self.ui,'final_card',return_value={'status':'delivered','message_id':'m'}),patch.object(self.ui,'send_result',lambda d:self.NS(success=d['status']=='delivered',message_id=d['message_id'])):
+            result,adapter=await base.send_final_ledgered(event,'key','tail',{},reply_to='root')
+        self.assertTrue(result.success);self.assertIs(adapter,self.adapter)
+
+    async def test_display_quiets_surfaces_and_soft_warning_updates_same_progress(self):
+        b=self.bind();self.assertTrue(hasattr(self.ui,'install_turn'),'native request/display wrapper missing')
+        class Turns:
+            async def _hmwa_prepare_turn(inner,event,source,session_entry,session_key,quick,generation):return None,[]
+            async def _run_agent(inner,message,context_prompt,history,source,session_id,**kw):return context_prompt
+            def _run_agent_display_settings(inner,source):return self.NS(enabled_toolsets=['old'],disabled_toolsets=[],tool_progress_enabled=True,interim_assistant_messages_enabled=True,_thinking_enabled=True,_native_slack_task_cards=False,needs_progress_queue=True,resolve_display_setting=lambda *a,**k:True,_display_surface_mode=lambda *a,**k:'raw')
+            def _proxy_stream_consumer(inner,*a,**kw):return 'old-stream'
+            async def _run_agent_inactivity_warning(inner,*a,**kw):raise AssertionError('new UI cannot emit a warning bubble')
+            async def _run_agent_notify_long_running(inner,*a,**kw):raise AssertionError('new UI cannot emit heartbeat bubbles')
+            def _hmwa_prepend_reasoning(inner,result,response,source,silence):return 'old-reasoning'
+            def _hmwa_runtime_footer_line(inner,result,source,seconds):return 'old-footer'
+        self.ui.install_turn(Turns);turns=Turns();token=self.ui.CURRENT.set(b)
+        try:
+            with patch.object(self.ui,'ensure_tool_registered'):disp=turns._run_agent_display_settings(self.source)
+            self.assertFalse(disp.interim_assistant_messages_enabled);self.assertFalse(disp._thinking_enabled)
+            self.assertFalse(disp.resolve_display_setting({},'feishu','streaming',True))
+            self.assertIn('assisthub-ui',disp.enabled_toolsets)
+            with patch.object(self.ui,'progress_card',return_value={'status':'delivered'}) as progress:
+                await turns._run_agent_inactivity_warning(None,self.source,{})
+                self.assertTrue(progress.call_args.kwargs['warning'])
+            self.assertIsNone(turns._proxy_stream_consumer(self.source,None,None,None))
+        finally:self.ui.CURRENT.reset(token)
+
+
+from contextlib import contextmanager
+from unittest.mock import patch
+@contextmanager
+def patch_runtime_transport(ui,raw,read,patch_card):
+    async def transport(b,kind,payload,uuid,quote):return await raw(kind,payload,uuid,quote)
+    async def readback(b,slot):return await read(slot)
+    async def update(b,mid,card):return await patch_card(mid,card)
+    with patch.object(ui,'native_send',transport),patch.object(ui,'native_readback',readback),patch.object(ui,'native_patch',update):yield
+
+if __name__=='__main__':unittest.main()

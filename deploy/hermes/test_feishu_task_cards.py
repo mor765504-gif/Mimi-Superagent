@@ -28,6 +28,13 @@ class Clock:
 
 
 class StepViewTests(unittest.TestCase):
+    def test_state_does_not_shadow_installed_adapter_module_loader(self):
+        class Adapter:
+            @staticmethod
+            def _assisthub_task_cards():return cards
+        adapter=Adapter()
+        cards._turns(adapter)
+        self.assertTrue(callable(adapter._assisthub_task_cards),'turn state shadows the installed task-card loader')
     def test_mcp_tools_get_icon_and_chinese_name(self):
         self.assertEqual(cards.step_view({'title': 'mcp__sre_agent__ops_logs'}),
                          ('file-link-text_outlined', '读取服务日志', '', None))
