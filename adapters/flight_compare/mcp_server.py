@@ -35,7 +35,7 @@ TOOL_SPECS=[{'name':name,'description':description,'inputSchema':schema} for nam
  ('verify_flight_offer','Requote a selected offer without ordering. Login/checkout gaps remain explicit.',obj({'comparison_id':STR,'offer_id':STR,'expected_offer_version':INT,'payment_profile_ref':{'type':['string','null']},'request_key':STR},('comparison_id','offer_id','expected_offer_version','request_key'))),
  ('import_travel_offer','Import user-authorized material handle; saves candidates, does not confirm personal eligibility.',obj({'material_ref':STR,'material_type':enum('text','url','image','forwarded_message'),'comparison_id':{'type':['string','null']},'request_key':STR},('material_ref','material_type','request_key'))),
  ('manage_flight_watch','Only create a watch when explicitly requested. Durable applied receipt required before claiming success.',WATCH),
- ('get_flight_comparison','Read compact summary or paginated offers/history/promotions. offset starts at 0, limit 1..10 (default 5). Follow next_page to read ALL saved offers; no file tools needed. sources separates historical catalog from current query statuses.',obj({'comparison_id':{'type':['string','null']},'view':enum('summary','offers','coverage','promotions','history','sources'),'offset':{'type':'integer','minimum':0},'limit':{'type':'integer','minimum':1,'maximum':10},'expected_revision':INT},()))]]
+ ('get_flight_comparison','summary = top 10 offers, one row each, cheapest display fare first within each tier. offers = the same rows paged (offset from 0, limit 1..20, default 15); follow next_page to read ALL saved offers, no file tools needed. offer + offer_id = one offer in full. fare is the display price, not a confirmed total. sources separates the historical catalog from current query statuses.',obj({'comparison_id':{'type':['string','null']},'view':enum('summary','offers','offer','coverage','promotions','history','sources'),'offer_id':STR,'offset':{'type':'integer','minimum':0},'limit':{'type':'integer','minimum':1,'maximum':20},'expected_revision':INT},()))]]
 
 def _validate(value,schema):
     if 'anyOf' in schema:
@@ -72,8 +72,8 @@ def validate_arguments(name,args,specs=None):
     _validate(args,spec['inputSchema'])
 
 class FlightTools:
-    def __init__(self,client,providers=None,run_workers=True,lark=None,promotion_service=None,extraction_executor=None,promotion_flags=None,promotion_fetcher=None):
-        self.promotion_fetcher=promotion_fetcher
+    def __init__(self,client,providers=None,run_workers=True,lark=None,promotion_service=None,extraction_executor=None,promotion_flags=None,promotion_fetcher=None,fx=None):
+        self.promotion_fetcher=promotion_fetcher;self.fx=fx
         self.client=client;self.providers=providers if providers is not None else registry();self.run_workers=run_workers;self.lark=lark
         # promotion_service is a remote PromotionFinder facade, never a local DB service.
         self.promotion_service=promotion_service
@@ -129,7 +129,8 @@ class FlightTools:
             if data.get('status') in ('queued','running','partial','missing','login_required','challenge_required','unsupported','parse_error','access_unavailable') or data.get('kind')=='unparsed_material':state='unknown'
             if name in ('compare_flights','get_flight_comparison'):
                 from .presentation import compact_comparison
-                data=compact_comparison(data,args if name=='get_flight_comparison' else {'view':'summary'})
+                rates=self.fx.rates({o.get('currency') for o in data.get('offers') or []}) if self.fx else None
+                data=compact_comparison(data,args if name=='get_flight_comparison' else {'view':'summary'},rates)
             return make_tool_response(name,state,now,data=data)
         except (ValueError,KeyError,CoreError,CoreUnavailable) as exc:
             # Only structured codes, never remote response text, paths or tokens.
@@ -174,8 +175,9 @@ def main():
     from .intelligence import Flags, RemotePromotionFinder
     client=CoreClient(path)
     flags=Flags(find=os.environ.get('FRUGAL_PROMOTION_FIND_ENABLED')=='true')
+    from .fx import BocRates
     tools=FlightTools(client,lark=lark_from_env(),
-                      promotion_service=RemotePromotionFinder(client,flags=flags))
+                      promotion_service=RemotePromotionFinder(client,flags=flags),fx=BocRates())
     for line in sys.stdin:
         try:result=dispatch(json.loads(line),tools)
         except Exception:result={'jsonrpc':'2.0','id':None,'error':{'code':-32600,'message':'Invalid request'}}
