@@ -14,6 +14,7 @@ import datetime
 import glob
 import json
 import os
+import re
 import secrets
 import shutil
 import subprocess
@@ -127,7 +128,41 @@ def drift_pairs():
                                for p in glob.glob('/home/hermes/.hermes/profiles/*/SOUL.md')))
     for sre_file in sorted(glob.glob('/usr/local/lib/sre/state/*.py')):
         pairs.append((sre_file, ('sre/state/' + os.path.basename(sre_file),)))
+    for agent_file in sorted(glob.glob('/usr/local/lib/sre/agent/*.py')):
+        pairs.append((agent_file, ('sre/agent/' + os.path.basename(agent_file),)))
+    for skill in sorted(glob.glob('/home/hermes/.hermes/profiles/maint/skills/sre/*/SKILL.md')):
+        pairs.append((skill, ('sre/persona/skills/sre/%s/SKILL.md' % os.path.basename(os.path.dirname(skill)),)))
+    # Copied by hand from infra/scripts (the other runcaihub-* in /usr/local/bin are generated wrappers).
+    for script, source in SCRIPT_SOURCES:
+        if os.path.isfile(script):
+            pairs.append((script, (source,)))
+    for f in sorted(glob.glob('/opt/assisthub/moodle/*')):
+        if os.path.isfile(f) and not _backup(f):
+            pairs.append((f, ('attendance/moodle/' + os.path.basename(f),)))
     return pairs
+
+
+SCRIPT_SOURCES = (('/usr/local/bin/runcaihub-netlog', 'infra/scripts/netlog.py'),
+                  ('/usr/local/bin/runcaihub-traffic', 'infra/scripts/traffic.py'),
+                  ('/usr/local/bin/runcaihub-status', 'infra/scripts/status.sh'))
+LEAN_CURRENT = '/opt/assisthub-lean/current'
+
+
+def on_main(rev):
+    """True when commit ``rev`` (a release-name prefix) is contained in origin/main."""
+    r = subprocess.run(['git', '-C', str(REPO), 'merge-base', '--is-ancestor', rev, 'origin/main'],
+                       capture_output=True)
+    return r.returncode == 0
+
+
+def lean_release_row():
+    """Lean releases are named ``<12-hex commit>-<label>``; the code is in main iff that commit is."""
+    name = os.path.basename(os.path.realpath(LEAN_CURRENT))
+    m = re.match(r'([0-9a-f]{12})-', name)
+    if not m:
+        return '| `%s` → `%s` | — | unknown (release name has no commit) |' % (LEAN_CURRENT, name), 0
+    v = 'same' if on_main(m.group(1)) else 'DIFFERENT (commit not on main)'
+    return '| `%s` → `%s` | 提交 `%s` | %s |' % (LEAN_CURRENT, name, m.group(1), v), int(v != 'same')
 
 
 def drift_report():
@@ -140,6 +175,10 @@ def drift_report():
         v = 'unknown (unreadable on server)' if live is None else verdict(live, parts, main_file)
         differs += v == 'DIFFERENT'
         rows.append('| `%s` | %s | %s |' % (installed, ' + '.join('`%s`' % p for p in parts), v))
+    if os.path.exists(LEAN_CURRENT):
+        row, d = lean_release_row()
+        rows.insert(0, row)
+        differs += d
     head = ('# 部署与 GitHub main 的差异\n\n对比时间见 STATUS.md。DIFFERENT = 服务器上的文件和 main 不一样'
             '（可能是未合并分支部署、或绕过仓库直接改了服务器）；not in main = 仓库里没有对应文件；unknown = 服务器文件读不到，不算一致。\n\n'
             '| 服务器文件 | main 中的路径 | 结果 |\n|---|---|---|\n')
@@ -223,7 +262,7 @@ def main():
     t = now()
     if not args.dry_run and (REPO / '.git').exists() and due('fetch', FETCH_MINUTES, t):
         # Before the drift report, which compares against this ref.
-        git('fetch', '-q', '--depth', '1', 'origin', '+main:refs/remotes/origin/main', check=False)  # shallow: never a provable fast-forward
+        git('fetch', '-q', '--depth', '200', 'origin', '+main:refs/remotes/origin/main', check=False)  # shallow; deep enough for lean_release_row's ancestry check
         stamp('fetch', t)
     files, live_due, last, hits, nsecrets = build(t, args.force_live or bool(args.dry_run))
     if hits:

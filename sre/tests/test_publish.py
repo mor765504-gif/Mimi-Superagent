@@ -80,5 +80,34 @@ class DriftReportTests(unittest.TestCase):
         self.assertIn('| `/srv/x/gone.service` | `deploy/systemd/gone.service` | unknown (unreadable on server) |', report)
 
 
+    def test_hand_installed_scripts_agent_skills_and_moodle_are_compared(self):
+        globs = {'/usr/local/lib/sre/agent/*.py': ['/usr/local/lib/sre/agent/daemon.py'],
+                 '/home/hermes/.hermes/profiles/maint/skills/sre/*/SKILL.md':
+                     ['/home/hermes/.hermes/profiles/maint/skills/sre/vps-state/SKILL.md'],
+                 '/opt/assisthub/moodle/*': ['/opt/assisthub/moodle/compose.yaml',
+                                             '/opt/assisthub/moodle/compose.yaml.bak-mem-20261002']}
+        with mock.patch.object(publish.glob, 'glob', lambda pattern: globs.get(pattern, [])), \
+                mock.patch.object(publish.os.path, 'isfile', lambda p: True):
+            pairs = dict(publish.drift_pairs())
+        self.assertEqual(pairs['/usr/local/bin/runcaihub-netlog'], ('infra/scripts/netlog.py',))
+        self.assertEqual(pairs['/usr/local/lib/sre/agent/daemon.py'], ('sre/agent/daemon.py',))
+        self.assertEqual(pairs['/home/hermes/.hermes/profiles/maint/skills/sre/vps-state/SKILL.md'],
+                         ('sre/persona/skills/sre/vps-state/SKILL.md',))
+        self.assertEqual(pairs['/opt/assisthub/moodle/compose.yaml'], ('attendance/moodle/compose.yaml',))
+        self.assertNotIn('/opt/assisthub/moodle/compose.yaml.bak-mem-20261002', pairs)
+
+    def test_lean_release_row_checks_its_commit_is_on_main(self):
+        with mock.patch.object(publish.os.path, 'realpath',
+                               lambda p: '/opt/assisthub-lean/releases/159d4592afb1-mail-openrouter'), \
+                mock.patch.object(publish, 'on_main', lambda rev: rev == '159d4592afb1'):
+            self.assertEqual(publish.lean_release_row(), (
+                '| `/opt/assisthub-lean/current` → `159d4592afb1-mail-openrouter` | 提交 `159d4592afb1` | same |', 0))
+        with mock.patch.object(publish.os.path, 'realpath',
+                               lambda p: '/opt/assisthub-lean/releases/aaaaaaaaaaaa-hotfix'), \
+                mock.patch.object(publish, 'on_main', lambda rev: False):
+            row, differs = publish.lean_release_row()
+        self.assertIn('DIFFERENT (commit not on main)', row)
+        self.assertEqual(differs, 1)
+
 if __name__ == '__main__':
     unittest.main()
