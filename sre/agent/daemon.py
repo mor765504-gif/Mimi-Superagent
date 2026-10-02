@@ -11,6 +11,7 @@ the caller) -> confirm_action with that code, once, within ten minutes.
 Every response is scrubbed: each secret value from the server becomes <secret>.
 Also pushes a Lark message when the state mirror's health changes.
 """
+import datetime
 import difflib
 import json
 import os
@@ -26,6 +27,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / 'state'))
+import alerts  # noqa: E402
 import collect  # noqa: E402
 import nodeprobe  # noqa: E402
 
@@ -398,6 +400,12 @@ class LarkNotifier:
             return json.loads(r.read().decode())
 
     def send(self, text):
+        return self._send('text', {'text': text})
+
+    def send_card(self, card):
+        return self._send('interactive', card)
+
+    def _send(self, msg_type, content):
         try:
             env, targets = self._env(), self._targets()
             if not targets or not env.get('FEISHU_APP_ID'):
@@ -408,37 +416,49 @@ class LarkNotifier:
             ok = False
             for kind, rid in targets:
                 r = self._post(base + '/im/v1/messages?receive_id_type=' + kind,
-                               {'receive_id': rid, 'msg_type': 'text', 'content': json.dumps({'text': text}, ensure_ascii=False)}, tok)
+                               {'receive_id': rid, 'msg_type': msg_type,
+                                'content': json.dumps(content, ensure_ascii=False)}, tok)
                 ok = ok or r.get('code') == 0
             return ok
         except Exception:  # noqa: BLE001 - a failed notification must never crash the daemon
             return False
 
 
+def last_state_change(repo=STATE_REPO):
+    """Time of the newest configuration commit (state/, not chats/ or live/), or None."""
+    r = subprocess.run(['git', '-C', str(repo), 'log', '-1', '--format=%cI', '--', 'state/'],
+                       capture_output=True, text=True)
+    try:
+        return datetime.datetime.fromisoformat(r.stdout.strip()) if r.returncode == 0 and r.stdout.strip() else None
+    except ValueError:
+        return None
+
+
 def alert_loop(notifier, interval=60):
-    """Push a Lark message when the mirror's health summary or drift count changes."""
+    """Push Lark cards per alerts.plan: sustained problems, recoveries and the 09:00 digest."""
     seen_path = DATA / 'alert_state.json'
     while True:
         try:
             last = json.loads((Path('/var/lib/sre-state/last.json')).read_text())
             status = (STATE_REPO / 'STATUS.md').read_text()
             m = re.search(r'差异（(\d+) 项不同）', status)
-            now = {'problems': last.get('problems', []), 'drift': int(m.group(1)) if m else None}
+            try:
+                health = (STATE_REPO / 'live' / 'core-health.txt').read_text()
+            except OSError:
+                health = ''
             try:
                 seen = json.loads(seen_path.read_text())
             except (OSError, ValueError):
-                seen = None
-            if seen is not None and now != seen:
-                lines = ['【维修利亚的秘秘 · 状态变化】']
-                if now['problems'] != seen.get('problems'):
-                    lines += (['问题：'] + ['- ' + p for p in now['problems']]) if now['problems'] else ['✅ 之前的问题已恢复']
-                if now['drift'] != seen.get('drift'):
-                    lines.append('服务器与 GitHub main 不一致的文件：%s → %s 个' % (seen.get('drift'), now['drift']))
-                if notifier.send('\n'.join(lines)):
-                    seen_path.write_text(json.dumps(now))
-            elif seen is None:
-                DATA.mkdir(mode=0o700, parents=True, exist_ok=True)
-                seen_path.write_text(json.dumps(now))
+                seen = {}
+            now = datetime.datetime.now().astimezone()
+            cards, state = alerts.plan(seen, last.get('problems', []), now, last_change=last_state_change(),
+                                       drift=int(m.group(1)) if m else 0, health_text=health)
+            # A card that fails to send is not retried: the state already counts it as
+            # pushed, which is better than repeating it every minute while Lark is down.
+            for card in cards:
+                notifier.send_card(card)
+            DATA.mkdir(mode=0o700, parents=True, exist_ok=True)
+            seen_path.write_text(json.dumps(state, ensure_ascii=False))
         except (OSError, ValueError):
             pass
         time.sleep(interval)

@@ -117,5 +117,20 @@ class GuardTests(unittest.TestCase):
         self.assertTrue(guard.find('obfs-pass-0123456789'))
 
 
+    def test_model_ids_and_endpoints_in_env_files_are_settings_not_secrets(self):
+        guard = redact.SecretGuard()
+        guard.add_env_text('DEEPSEEK_API_KEY=sk-abcdefghijklmnopqrstuvwx\n'
+                           'DEEPSEEK_BASE_URL=https://openrouter.ai/api/v1\n'
+                           'DEEPSEEK_MODEL=deepseek/deepseek-v4-flash\n'
+                           'SHARE_INTAKE_MODEL=deepseek/deepseek-v4-flash\n'
+                           'LUNA_FALLBACK_MODEL=deepseek/deepseek-v4-flash\n'
+                           'WEBHOOK_URL=https://hooks.example/abc/Zx9Qk2Lm8Np4Rs7Tv1Wy\n'
+                           'PROXY_BASE_URL=http://user:Pw9xQ7mK2vL4@proxy.example:8080\n')
+        self.assertEqual(guard.find('  default: deepseek/deepseek-v4-flash'), [])
+        self.assertTrue(guard.find('sk-abcdefghijklmnopqrstuvwx'))
+        self.assertTrue(guard.find('Zx9Qk2Lm8Np4Rs7Tv1Wy'))  # a token inside a URL still counts
+        self.assertTrue(guard.find('Pw9xQ7mK2vL4'))  # so does a password in a *_BASE_URL
+        self.assertEqual(guard.find('https://openrouter.ai/api/v1'), [])
+
 if __name__ == '__main__':
     unittest.main()

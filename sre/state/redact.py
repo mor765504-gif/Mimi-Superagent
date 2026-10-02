@@ -17,6 +17,10 @@ URL_CREDENTIAL = re.compile(r'(?P<scheme>[a-z][a-z0-9+.-]*://)(?P<cred>[^/@\s:]+
 # Settings whose names only look secret: a switch under any such name, or a count
 # under a ``*_tokens`` name (``threshold_tokens``, ``PrivateTmp=true``).
 SWITCH = re.compile(r'(?i)^(true|false|yes|no|on|off)$')
+# Env names that hold a setting, not a credential: a model id such as
+# ``deepseek/deepseek-v4-flash`` looks high-entropy, and once loaded as a secret
+# it masked every Hermes config that names the same model.
+SETTING_NAME = re.compile(r'(?i)(_MODEL|_BASE_URL)$')
 TOKEN_COUNT_KEY = re.compile(r'(?i)tokens$')
 KEY_MATERIAL = [
     re.compile(r'-----BEGIN [A-Z ]*PRIVATE KEY-----'),
@@ -148,6 +152,10 @@ class SecretGuard:
                 continue
             key, value = line.split('=', 1)
             value = value.strip().strip('"').strip("'")
+            if SETTING_NAME.search(key.strip()) and not SECRET_KEY.search(key):
+                if '://' in value:
+                    self.add_raw(value)  # a URL is not kept; credentials or tokens inside it are
+                continue
             if SECRET_KEY.search(key) or _high_entropy(value, 16):
                 self.add_raw(value)
                 for part in URL_CREDENTIAL.findall(value):
