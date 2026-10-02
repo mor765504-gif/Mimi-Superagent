@@ -131,6 +131,12 @@ class GuardTests(unittest.TestCase):
         self.assertTrue(guard.find('Zx9Qk2Lm8Np4Rs7Tv1Wy'))  # a token inside a URL still counts
         self.assertTrue(guard.find('Pw9xQ7mK2vL4'))  # so does a password in a *_BASE_URL
         self.assertEqual(guard.find('https://openrouter.ai/api/v1'), [])
+        guard.add_json({'scenario': {'model': 'deepseek/deepseek-v4-flash', 'api_key': 'Kq8vT2mN5pR7wX1z'}})
+        self.assertEqual(guard.find('model: deepseek/deepseek-v4-flash'), [])
+        self.assertTrue(guard.find('Kq8vT2mN5pR7wX1z'))
+        secret_file = redact.SecretGuard()
+        secret_file.add_json({'model': 'm0del-under-a-secret-file-x9'}, secret=True)
+        self.assertTrue(secret_file.find('m0del-under-a-secret-file-x9'))  # *cred.json stays fully secret
 
 if __name__ == '__main__':
     unittest.main()

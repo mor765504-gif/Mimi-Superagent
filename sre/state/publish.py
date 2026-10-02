@@ -262,7 +262,7 @@ def main():
     t = now()
     if not args.dry_run and (REPO / '.git').exists() and due('fetch', FETCH_MINUTES, t):
         # Before the drift report, which compares against this ref.
-        git('fetch', '-q', '--depth', '1', 'origin', '+main:refs/remotes/origin/main', check=False)  # shallow: never a provable fast-forward
+        git('fetch', '-q', '--depth', '200', 'origin', '+main:refs/remotes/origin/main', check=False)  # shallow; deep enough for lean_release_row's ancestry check
         stamp('fetch', t)
     files, live_due, last, hits, nsecrets = build(t, args.force_live or bool(args.dry_run))
     if hits:

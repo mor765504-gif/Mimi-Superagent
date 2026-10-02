@@ -20,7 +20,7 @@ SWITCH = re.compile(r'(?i)^(true|false|yes|no|on|off)$')
 # Env names that hold a setting, not a credential: a model id such as
 # ``deepseek/deepseek-v4-flash`` looks high-entropy, and once loaded as a secret
 # it masked every Hermes config that names the same model.
-SETTING_NAME = re.compile(r'(?i)(_MODEL|_BASE_URL)$')
+SETTING_NAME = re.compile(r'(?i)(^|_)(MODEL|BASE_URL)$')
 TOKEN_COUNT_KEY = re.compile(r'(?i)tokens$')
 KEY_MATERIAL = [
     re.compile(r'-----BEGIN [A-Z ]*PRIVATE KEY-----'),
@@ -164,6 +164,11 @@ class SecretGuard:
     def add_json(self, node, secret=False):
         if isinstance(node, dict):
             for k, v in node.items():
+                if (not secret and isinstance(v, str) and SETTING_NAME.search(str(k))
+                        and not SECRET_KEY.search(str(k))):
+                    if '://' in v:
+                        self.add_raw(v)
+                    continue
                 self.add_json(v, secret or bool(SECRET_KEY.search(str(k))))
         elif isinstance(node, list):
             for v in node:
