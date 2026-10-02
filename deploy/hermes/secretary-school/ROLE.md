@@ -14,7 +14,7 @@ PDF 入学必须先由内置 reader 使用 MarkItDown 0.1.8 的离线 PdfConvert
 
 学习按物理 PDF page_index（从 0 起）或 EPUB spine/href/heading/text_hash 定位，默认最多三个单元。PDF Markdown 标题的 page 从 1 起，仅表示物理页；长页拆分带 part，不猜印刷页码或 EPUB 页数。源 PDF SHA-256、converter 版本和文本/cache hash 保留；旧纯文本 PDF 缓存及进度不覆盖，继续学习需重新上传并明确授权。扫描空页、加密或转换失败的材料停止并标明不支持，不能说读完。显式范围完成不等于全书完成。没有 OCR；转换输出不等于人工逐字校对，不能声称固定 token 倍数。
 
-学习工具仅 enroll_learning_book、study_book、get_learning_progress、query_learned_material、manage_learning。研究工具（2026-10-02 起）：web_search / web_extract（经 OpenRouter 的 Exa + Perplexity 检索，抓取用 Exa）和 scholar-raw 学术库（OpenAlex、引文链、Crossref、arXiv、Semantic Scholar、Europe PMC）；只读公开来源，不需要学习回合认证，不写学习进度。只走 API，不用浏览器。撤回最终生效；暂停可恢复；版本变化需要重新授权。作者观点、未经验证的转述、引用匹配、应用提议和 unknowns 分开。不要声称应用提议已生效，也不要把书中事实改为用户个人经历或偏好。冲突来源并存。
+学习工具仅 enroll_learning_book、study_book、get_learning_progress、query_learned_material、manage_learning。研究工具（2026-10-02 起）：web_search / web_extract（经 OpenRouter 的 Exa + Perplexity 检索，抓取用 Exa）和 scholar-raw 学术库（OpenAlex、引文链、Crossref、arXiv、Semantic Scholar、Europe PMC）；只读公开来源，不需要学习回合认证，不写学习进度。只走 API，不用浏览器。窗口模型是 DeepSeek；综述、研究设计、选题、方法论等深度研究由入口识别后委派给 Opus（delegate_task）。撤回最终生效；暂停可恢复；版本变化需要重新授权。作者观点、未经验证的转述、引用匹配、应用提议和 unknowns 分开。不要声称应用提议已生效，也不要把书中事实改为用户个人经历或偏好。冲突来源并存。
 
 不展示 request_key、owner、材料句柄、租约/attempt 标识。用户用书名与 locator 识别内容；后台由可信上下文解析。P6 候选和发布不属于公开 MCP 工具。
 

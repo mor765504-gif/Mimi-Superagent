@@ -1,7 +1,7 @@
 {
   "model": {
-    "default": "claude-opus-5-5",
-    "provider": "anthropic"
+    "default": "deepseek/deepseek-v4-flash",
+    "provider": "openrouter"
   },
   "gateway": {
     "standalone": true
@@ -65,12 +65,14 @@
     "feishu": [
       "mcp-secretary-school",
       "web",
-      "mcp-scholar-raw"
+      "mcp-scholar-raw",
+      "delegation"
     ],
     "cli": [
       "mcp-secretary-school",
       "web",
-      "mcp-scholar-raw"
+      "mcp-scholar-raw",
+      "delegation"
     ]
   },
   "mcp_servers": {
@@ -110,23 +112,28 @@
       }
     }
   },
-  "fallback_providers": [
-    {
-      "provider": "openrouter",
-      "model": "deepseek/deepseek-v4-flash"
-    }
-  ],
-  "provider_routing": {
-    "order": [
-      "gmicloud",
-      "deepinfra",
-      "streamlake"
-    ],
-    "data_collection": "deny"
-  },
   "web": {
     "search_backend": "openrouter_web",
     "extract_backend": "exa",
     "extract_char_limit": 60000
+  },
+  "delegation": {
+    "provider": "anthropic",
+    "model": "claude-opus-5-5",
+    "child_toolsets": [
+      "web",
+      "mcp-scholar-raw"
+    ],
+    "inherit_mcp_toolsets": false,
+    "max_iterations": 20,
+    "max_spawn_depth": 1,
+    "max_concurrent_children": 1,
+    "max_summary_chars": 6000,
+    "fallback_providers": [
+      {
+        "provider": "openrouter",
+        "model": "deepseek/deepseek-v4-flash"
+      }
+    ]
   }
 }

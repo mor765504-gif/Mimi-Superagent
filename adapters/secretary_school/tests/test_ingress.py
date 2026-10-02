@@ -82,6 +82,14 @@ class ResearchToolTests(unittest.TestCase):
         for tool in ('web_search', 'web_extract', 'mcp__scholar_raw__openalex_search'):
             self.assertIsNone(module.pre_tool_call(tool_name=tool, args={'query': 'x'}))
 
+    def test_deep_research_turns_route_to_delegate(self):
+        for text in ('帮我做一个平台劳动的文献综述', '我的研究设计有什么漏洞', 'Draft a literature review on gig work'):
+            self.assertIn('delegate_task', module._research_route(text))
+        for text in ('把这本书给你学：了解第三章', '今天学到哪了', '/school enroll 目标', '', None):
+            self.assertIsNone(module._research_route(text))
+        self.assertIn('delegate_task', module.pre_llm_call(user_message='开题报告怎么写')['context'])
+        self.assertIsNone(module.pre_tool_call(tool_name='delegate_task', args={}))
+
     def test_other_tools_stay_blocked(self):
         for tool in ('terminal', 'browser_navigate', 'mcp__scholar_raw_evil', 'web_search_x'):
             self.assertEqual(module.pre_tool_call(tool_name=tool, args={})['action'], 'block')

@@ -33,7 +33,7 @@ REQUIRED_ENV = (
 TOOLS = {'enroll_learning_book', 'study_book', 'get_learning_progress',
          'query_learned_material', 'manage_learning'}
 # Research tools (2026-10-02): OpenRouter web search and the read-only scholarly-database MCP.
-RESEARCH_TOOLSETS = ['mcp-secretary-school', 'web', 'mcp-scholar-raw']
+RESEARCH_TOOLSETS = ['mcp-secretary-school', 'web', 'mcp-scholar-raw', 'delegation']
 SCHOLAR_RAW_SERVER = '/opt/assisthub-lean/current/adapters/scholar_raw/mcp_server.py'
 RUNTIME_BLOCKERS = (
     'runtime.school_ingress_native', 'runtime.authenticated_turn_bridge',
@@ -304,8 +304,14 @@ def inspect_profile(profile, *, env_file=None, protected_roots=(), lark_env_file
           _get(config, 'memory', 'provider') == '' and
           _get(config, 'memory', 'memory_enabled') is False and
           _get(config, 'memory', 'user_profile_enabled') is False)
-    check('config.chat_model', lambda: _get(config, 'model', 'provider') == 'anthropic' and
-          _get(config, 'model', 'default') == 'claude-opus-5-5')
+    check('config.chat_model', lambda: _get(config, 'model', 'provider') == 'openrouter' and
+          _get(config, 'model', 'default') == 'deepseek/deepseek-v4-flash')
+    # Deep research only: the cheap window model delegates to Opus with research tools.
+    check('config.research_delegate', lambda: _get(config, 'delegation', 'provider') == 'anthropic' and
+          _get(config, 'delegation', 'model') == 'claude-opus-5-5' and
+          _get(config, 'delegation', 'child_toolsets') == ['web', 'mcp-scholar-raw'] and
+          _get(config, 'delegation', 'inherit_mcp_toolsets') is False and
+          _get(config, 'delegation', 'max_spawn_depth') == 1)
     check('config.web_backend', lambda: _get(config, 'web', 'search_backend') == 'openrouter_web' and
           _get(config, 'web', 'extract_backend') == 'exa')
     check('config.persona_engine', lambda: _get(config, 'context', 'engine') == 'mimi_tavern')
