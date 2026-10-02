@@ -1,5 +1,7 @@
 # Frugal flight comparison adapter
 
+> **FROZEN ON PURPOSE since 2026-10-02 (润's decision).** Keep the deployed version running; no new channels or features. State, known gaps and where to resume: [FROZEN.md](FROZEN.md).
+
 Core is the only SQLite writer. This adapter uses its Unix socket and runs provider I/O in bounded subprocesses. The five MCP tools require the isolated frugal Hermes profile and trusted ingress plugin; creating your own request key does not authorize a write.
 
 ## Runtime setup
