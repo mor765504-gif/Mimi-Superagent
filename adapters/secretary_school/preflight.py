@@ -33,7 +33,8 @@ REQUIRED_ENV = (
 TOOLS = {'enroll_learning_book', 'study_book', 'get_learning_progress',
          'query_learned_material', 'manage_learning'}
 # Research tools (2026-10-02): OpenRouter web search and the read-only scholarly-database MCP.
-RESEARCH_TOOLSETS = ['mcp-secretary-school', 'web', 'mcp-scholar-raw', 'delegation']
+RESEARCH_TOOLSETS = ['mcp-secretary-school', 'web', 'mcp-scholar-raw', 'mcp-research-export', 'delegation']
+RESEARCH_EXPORT_SERVER = '/opt/assisthub-lean/current/adapters/research_export/mcp_server.py'
 SCHOLAR_RAW_SERVER = '/opt/assisthub-lean/current/adapters/scholar_raw/mcp_server.py'
 RUNTIME_BLOCKERS = (
     'runtime.school_ingress_native', 'runtime.authenticated_turn_bridge',
@@ -353,7 +354,7 @@ def inspect_profile(profile, *, env_file=None, protected_roots=(), lark_env_file
           os.access(command, os.X_OK) and
           _get(mcp, 'args') in (['-m', 'adapters.secretary_school.mcp_server'], ['-m', 'adapters.secretary_school.mcp_runtime']) and
           type(_get(mcp, 'timeout')) is int and 0 < _get(mcp, 'timeout') <= 300)
-    check('mcp.tool_allowlist', lambda: isinstance(servers, dict) and set(servers) == {'secretary-school', 'scholar-raw'} and
+    check('mcp.tool_allowlist', lambda: isinstance(servers, dict) and set(servers) == {'secretary-school', 'scholar-raw', 'research-export'} and
           set(_get(mcp, 'tools', 'include', default=[])) == TOOLS and
           not _get(mcp, 'tools', 'exclude') and
           _get(config, 'platform_toolsets', 'feishu') == RESEARCH_TOOLSETS and
@@ -361,6 +362,10 @@ def inspect_profile(profile, *, env_file=None, protected_roots=(), lark_env_file
     scholar = _get(servers, 'scholar-raw', default={})
     check('mcp.scholar_raw_launch', lambda: _get(scholar, 'command') == '/usr/bin/python3' and
           _get(scholar, 'args') == [SCHOLAR_RAW_SERVER] and not _get(scholar, 'tools', 'include'))
+    export = _get(servers, 'research-export', default={})
+    check('mcp.research_export_launch', lambda: _get(export, 'command') == '/usr/bin/python3' and
+          _get(export, 'args') == [RESEARCH_EXPORT_SERVER] and
+          _get(export, 'env', 'RESEARCH_EXPORT_HOME') == str(profile))
     mcp_env = _get(mcp, 'env', default={})
     allowed_mcp_env = (MCP_ENV if _get(mcp, 'args') == ['-m', 'adapters.secretary_school.mcp_server'] else
                        {'PYTHONPATH','PYTHONDONTWRITEBYTECODE','SCHOOL_OWNER_ID','SCHOOL_CHAT_ID','SCHOOL_BROKER_SOCKET','SCHOOL_TURN_KEY_FILE'})

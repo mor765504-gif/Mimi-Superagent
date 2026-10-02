@@ -88,6 +88,7 @@ class PreflightTests(unittest.TestCase):
         self.config['plugins'] = {'enabled': ['mimi_tavern', 'school_ingress', 'openrouter_web']}
         self.config['context'] = {'engine': 'mimi_tavern'}
         self.config['model'] = {'default': 'deepseek/deepseek-v4-flash', 'provider': 'openrouter'}
+        self.config['mcp_servers']['research-export']['env']['RESEARCH_EXPORT_HOME'] = str(self.profile)
         self.config['platforms']['feishu']['extra']['default_group_policy'] = 'disabled'
         self.config['mcp_servers']['secretary-school'].update({
             'command': str(self.interpreter),
@@ -240,6 +241,7 @@ class PreflightTests(unittest.TestCase):
         self.config['platform_toolsets']['feishu'].append('terminal')
         self.config['mcp_servers']['scholar-raw']['args'] = ['/tmp/other_server.py']
         self.config['delegation']['child_toolsets'].append('terminal')
+        self.config['mcp_servers']['research-export']['env']['RESEARCH_EXPORT_HOME'] = '/var/lib/other-profile'
         self.config['platforms']['feishu']['extra']['allow_admin_from'] = ['ou_fixture']
         self.save()
         checks = self.checks()
@@ -247,6 +249,7 @@ class PreflightTests(unittest.TestCase):
         self.assertFalse(checks['mcp.tool_allowlist'])
         self.assertFalse(checks['mcp.scholar_raw_launch'])
         self.assertFalse(checks['config.research_delegate'])
+        self.assertFalse(checks['mcp.research_export_launch'])
         self.assertFalse(checks['gateway.slash_policy'])
         self.config['platforms']['feishu']['allow_all_users'] = True
         self.save()
