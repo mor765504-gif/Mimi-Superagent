@@ -19,9 +19,9 @@
 - 坑：每换一次容器，`/data/profile/Singleton{Lock,Socket,Cookie}` 会留着上个容器的锁，Chromium 拒绝启动。重建顺序固定为：`docker stop` → 删这三个文件 → `docker compose up -d`。
 - 内存：10-01 18:05 旧容器在 1g 上限被 OOM 杀（连续运行数天后）；新容器空闲约 490M、同步峰值约 670M。10-02 上限改 `1536m`（本 PR，`compose.yaml` 备份 `.bak-mem-20261002`）。
 - 验证：首次同步 9 门课 / 24 作业，考勤监视 ok（5 目标，第 10 周），spool 写入后被 drain 取走，无 EACCES。
-- 旧容器 `moodle-collector`（已停、`restart=no`）与镜像 `pre-closeout-6a136fa` 暂留作回滚，稳定后可删。
+- 旧容器 `moodle-collector`（已停、`restart=no`）与镜像 `pre-closeout-6a136fa` 暂留作回滚；10-02 11:20 新容器已稳定运行近 1 小时（healthy、0 次重启、无 OOM、峰值约 730M / 1.5G），按用户决定删除。
 
-## 3. 磁盘 86% → 56%
+## 3. 磁盘 86% → 45%
 
 | 动作 | 释放 |
 |---|---|
@@ -31,7 +31,7 @@
 | 删 `/root/.cache/pip`、`/root/assisthub-closeout-check-*`、`/root/v15stage` | 约 0.23G |
 | 废弃微信 PoC：删容器 `woc-wechat-poc`、镜像（4.6G）、`/opt/woc-poc`（含微信登录态）。删除前确认无 unit / cron / Caddy 依赖 | 约 5.8G |
 
-WARP 删除后（§4）为 56%，可用 14G。未动：`/var/backups/assisthub-migration`（3.3G，迁机回滚材料，待用户决定）。
+WARP 删除后（§4）为 56%，可用 14G。10-02 11:20 按用户决定再删除 `/var/backups/assisthub-migration`（3.3G，09-26 迁机时旧 Evoxt 主机的快照；删除前确认无任何 unit / 脚本引用；旧主机已停用，这是它的最后一份状态副本）和旧 Moodle 容器、镜像，降到 45%，可用 17G。
 
 ## 4. 移除 WARP
 
@@ -43,10 +43,9 @@ WARP 删除后（§4）为 56%，可用 14G。未动：`/var/backups/assisthub-m
 
 ## 5. 当前运行面（10-02 10:25 +08）
 
-运行中的容器只剩 `assisthub-moodle`（旧 `moodle-collector` 已停）。Core、drain、mail-watch、share-intake、school、Hermes 网关、assisthub-api、sing-box 均 active；`systemctl --failed` 为空。Lean `current` → `159d4592afb1-mail-openrouter`。
+运行中的容器只剩 `assisthub-moodle`（旧 `moodle-collector` 已于 10-02 11:20 删除）。Core、drain、mail-watch、share-intake、school、Hermes 网关、assisthub-api、sing-box 均 active；`systemctl --failed` 为空。Lean `current` → `159d4592afb1-mail-openrouter`。
 
 ## 6. 仍未做
 
 - 七天用量基线、价格核实（DeepSeek / OpenRouter 仍 estimated）、C5 早报对账接线、真实 Lark 验收、24 个 OPTIONAL 测试——见交接文档 §5。
 - 影子链 unit / 代码删除、`intelligence-production` release 树退役：未批准。
-- 迁机备份 3.3G、旧 Moodle 容器与镜像：待稳定后由用户决定。
