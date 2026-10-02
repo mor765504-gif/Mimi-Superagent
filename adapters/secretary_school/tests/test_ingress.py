@@ -79,7 +79,7 @@ class IngressTests(unittest.TestCase):
 
 class ResearchToolTests(unittest.TestCase):
     def test_research_tools_pass_without_turn_credential(self):
-        for tool in ('web_search', 'web_extract', 'mcp__scholar_raw__openalex_search'):
+        for tool in ('web_search', 'web_extract', 'mcp__scholar_raw__openalex_search', 'mcp__research_export__research_export'):
             self.assertIsNone(module.pre_tool_call(tool_name=tool, args={'query': 'x'}))
 
     def test_deep_research_turns_route_to_delegate(self):

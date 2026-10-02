@@ -66,12 +66,14 @@
       "mcp-secretary-school",
       "web",
       "mcp-scholar-raw",
+      "mcp-research-export",
       "delegation"
     ],
     "cli": [
       "mcp-secretary-school",
       "web",
       "mcp-scholar-raw",
+      "mcp-research-export",
       "delegation"
     ]
   },
@@ -109,6 +111,17 @@
       "timeout": 120,
       "env": {
         "PYTHONDONTWRITEBYTECODE": "1"
+      }
+    },
+    "research-export": {
+      "command": "/usr/bin/python3",
+      "args": [
+        "/opt/assisthub-lean/current/adapters/research_export/mcp_server.py"
+      ],
+      "timeout": 120,
+      "env": {
+        "PYTHONDONTWRITEBYTECODE": "1",
+        "RESEARCH_EXPORT_HOME": "/var/lib/assisthub-school/.hermes/profiles/school"
       }
     }
   },

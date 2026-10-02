@@ -274,7 +274,7 @@ async def pre_command(surface='', command='', native_stop_event=None, native_sto
 
 # Research tools need no learning-turn credential: they read public sources and write nothing.
 _RESEARCH_EXACT={'web_search','web_extract','tool_describe','tool_search','delegate_task'}
-_RESEARCH_PREFIX=('mcp__scholar_raw__',)
+_RESEARCH_PREFIX=('mcp__scholar_raw__','mcp__research_export__')
 
 
 def _research_tool(tool_name):
