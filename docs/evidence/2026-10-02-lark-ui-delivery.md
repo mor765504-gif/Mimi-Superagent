@@ -1,0 +1,126 @@
+# Lark UI 离线交付候选 — 2026-10-02
+
+状态：**用户要求暂停冻结的 WIP 检查点；未达到 CODE_VERIFIED**。2026-10-02 用户因剩余额度约 1% 要求立即冻结，已停止 writer 与后续测试。产品固定在 `defea128d058aa1f1b8998dc969d95ba3b96caab`，76 项离线检查通过、零跳过，但集中评审发现下列三个未关闭问题。功能 PR #143 保持 Draft，不合并、不部署、不重启、不真实外发。
+
+恢复时只继续原 writer 的这一轮最小修复，先 RED 后实现，验证受影响 task/delivery 与安装后 E2E，无需重新设计或重跑全仓：
+
+1. **P1：累计容量永久耗尽。** `feishu_ui_delivery.py` 的 cards/deliveries 各 256 条硬限制没有释放机制；128 个双槽回合后第 129 回合受阻，选择卡也会满额。保留已接纳事件、unknown 与防重放凭据，移除终身配额或采用不丢回执的最小方案。
+2. **P2：呈现工具暴露为步骤。** 原生任务只有 `id/title/status`，`title="present_result - synthetic"` 绕过仅查 tool_name 的隐藏过滤。按原生真实格式补测试并修复。
+3. **P2：无工具 cleanup 多发空进度卡。** `progress_card([], finished=True)` 新建“完成 · 0 步”卡并占首条引用；无可见步骤的更新/cleanup 不应 create，保留仍在执行的软超时例外。
+
+三项已由只读 reviewer 最短离线复现；冻结时产品修复尚未落盘。品牌缓存未接入新路径仅为披露项，standard_icon 属原稿允许方案，不需扩大施工。required CI 对 `defea128` 通过（1m40s），但该 job 不收集 deploy/hermes 测试；76 项为总控独立本机验收。U5 全部未做。
+
+## 基线、范围与依赖
+
+- 授权 main：`e868d927438e9861afc066d60c4a7e8bbfa7a4eb`；施工树：`/Users/run176504/Documents/Codex/assisthub/.worktrees/secretary-lark-ui-20261002`。
+- 精确产品测试基线：**`defea128d058aa1f1b8998dc969d95ba3b96caab`**。总控已 scoped commit、推送并读回 remote；该 commit 仅打包已测产品字节。报告另行集成，不改变产品测试基线。
+- U1/U2 已由总控提交：`3ae0aef5e946316aab810c8e5d3c89ec18243af1`，此前总控独立复跑 style 3 + result 10 + task 16 PASS、CI PASS。writer 本轮未执行任何 Git 写操作。
+- 精确真实上游：`/Users/run176504/.hermes/hermes-agent`，Git `c07501ec411b5364e5b12b7258c25a6a4c758545`，Hermes `0.21.4`；其 `venv/bin/python` 为 Python `3.11.16`。安装测试使用此对象的 `git show` / 完整 `git archive` 临时副本，不以合成上游或最新版代替。
+- 上游 `pyproject.toml` 固定 `lark-oapi==1.6.8`。离线入口测试复用隔离 SDK 文件及依赖：`/private/tmp/assisthub-lark-ui-sdk.ASkcj7` 与 `/tmp/assisthub-lark-ui-sdk-20261002/lib/python3.9/site-packages`，未改 Hermes venv。
+- 仅写授权的 UI 模块、相关 tests、两份合成 JSON 和本记录。task 模块额外修复状态属性与已安装模块 loader 属性同名的问题；未改旧 patcher。CONTROL/NEXT/index 的变动属总控，writer 未写。
+- 无 Git 提交/merge/push、部署、重启、SSH、HTTP、真实发送、凭据读取；未改 Core、人物卡、模型路由、权限及批准卡 patch。
+
+## U0 真实接线表
+
+以下路径均相对上述精确上游根；patcher 固定版本并校验相关原生方法 AST，漂移先拒绝。
+
+| 原生路径 / 函数 | 接线与复用机制 |
+|---|---|
+| `gateway/platforms/base.py`：`_canonicalize`、`_source_session_key`、`send_final_ledgered` | 复用冻结的 `RoutingIdentity`、实际 adapter、transport/runtime profile 和 native session key；仅宿主绑定可信 turn，拒绝推断 transport。UI final 消费固定结果槽，legacy 仍走原方法。 |
+| `plugins/platforms/feishu/adapter.py`：`_on_card_action_trigger` | 仅截取 `assisthub.ui.v1` 的严格 card/revision/button ID；SDK app/chat/message/operator 与原卡范围校验。label 从本地原记录读取，以普通 TEXT 入站，不把按钮当命令/批准。其他 namespace 调回原入口。 |
+| 同文件：`_dispatch_inbound_event`、`_process_inbound_message`、`_handle_message_with_guards` | 真实文字入站前关闭匹配的有效选择；按钮经 native build_source、actor 解析和 guarded handle_message。返回/排队不等于处理成功。 |
+| 同文件：`_build_reply_message_body/request`、`_build_create_message_body/request`、`_run_blocking` | 使用实际 SDK 请求构造，一次固定 UUID 请求；仅首次 reply，后续 create 到可信 chat/thread。原发送重试器不用于 UI unknown 的重派。Patch/Get 使用 1.6.8 builder；编辑失败不另建消息。 |
+| `gateway/run_turn.py`：`_hmwa_prepare_turn`、`_hmwa_user_transcript_entry`、`_handle_message_with_agent` | 宿主 PreparedTurn、persistence session/owner、active-turn token 绑定。窄 gate 放在 `event._heartbeat_execution_started = True` 后、业务 `_run_agent` 前，必须真实 transcript 写入并 `has_input_owner` 读回。 |
+| 同文件：`_run_agent`、`_run_agent_display_settings`、`_proxy_stream_consumer`、`_hmwa_prepend_reasoning`、`_hmwa_runtime_footer_line` | 请求级呈现指引和 ContextVar；实际 `**turn_kwargs` 解析；注册仅呈现语义的 `present_result` toolset，使用原 registry 的 no-cache availability。UI 模式安静显示，不另发过程/尾随/推理消息。 |
+| 同文件：`_run_agent_inactivity_warning`、`_run_agent_notify_long_running` | 仍执行的软超时更新原进度卡，不制造第三条消息；不把硬终止改成“仍在做”。 |
+| `gateway/run_shutdown.py`：`_notify_active_sessions_of_shutdown` | 仅合格 UI source 的 active-chat 文案逐字替换；原生恢复仍负责接续，其他路径保留旧行为。 |
+| `gateway/session.py`：`SessionStore.append_to_transcript`、`has_input_owner`、`mark_turn_active` | 复用实际 native transcript/active-turn 持久机制；本轮未修改 SessionStore 或 native 业务恢复。安装后测试真实调用临时 store，不以 mock receipt 代替。 |
+
+现有 Feishu message-id JSON writer 与 card-action 内存去重没有原子业务接纳回执，不能据此宣称可靠接纳。本实现增加窄小私有 `feishu_ui_state.json`（runtime profile home），使用 flock、临时文件/fsync/replace 和目录 fsync；不新建数据库。只保存可信路由标识、按钮 label、选择/事件/发送状态及摘要，不保存整张卡或结果来源明细；journal 仍属于私人运行时数据，不应入 Git。
+
+### 接纳 / 恢复合同
+
+1. `available → selected` 与稳定事件 ID 同一持久写入；文字回复互斥关闭同用户/会话有效选择。先 commit 接纳，再持久 claim=`dispatching`，再经原生入口；UI patch 失败不会撤回接纳或阻止调度。
+2. 业务之前记录 native session/input owner，并要求已成功持久化的 active-turn token；调用原生 user transcript 写入后读回 `has_input_owner`，只有明确读回才记 `native_admitted`。
+3. 恢复先查原 native owner：明确未接纳且原 owner 不存活时仅恢复一次；已读回接纳交原生恢复、不重复注入；查询失败/不可判定持久 `unknown`，不报处理成功、不重新开放按钮。三个分支已在实际安装代码 + 临时真实 SessionStore 上执行通过。
+4. 每个可信 turn 的 result/progress 各一个固定 slot；payload digest 只绑定首次内容，不参与 slot 身份。不同 payload 不能再开结果槽。发送 unknown 先读回，不重发、不走 fallback；只有明确未提交的拒绝才允许一次普通结果 fallback。SDK `code` 是业务码，HTTP 分类取 `raw.status_code`；408/429/5xx 和未分类响应保持 unknown。
+
+## 官方 wire 字段与合成样例
+
+核对日期 **2026-10-02**；下列官方正文由总控实际浏览器读取并提供字段证据。未发布额外文档快照，也未以本地 schema 缺失拒绝 wire renderer。
+
+| 官方来源 | 实际采用字段 / 边界 |
+|---|---|
+| [Card JSON 2.0 结构](https://open.feishu.cn/document/feishu-cards/card-json-v2-structure) | `schema: '2.0'`、`body.elements`、`summary` object、`width_mode: default`；`style.color` 使用 **light_mode/dark_mode**，text_size 使用 default/pc/mobile。最多 200 tagged components（包括 plain_text），容器最多 5 层。 |
+| [v2 interactive_container](https://open.feishu.cn/document/feishu-cards/card-json-v2-components/containers/interactive-container) | 正式 direction/margin/spacing/align/background_style/corner_radius/padding/width/height、behaviors callback.value/open_url.default_url、disabled/disabled_tips/hover_tips。空 behaviors 的悬停留 U5。 |
+| [v2 plain_text](https://open.feishu.cn/document/feishu-cards/card-json-v2-components/content-components/plain-text) | div.text plain_text、text_size/color/align、**lines**；div width/margin/icon。无 font_weight/bold 字段，不虚构。 |
+| [v2 collapsible_panel](https://open.feishu.cn/document/feishu-cards/card-json-v2-components/containers/collapsible-panel) | expanded=false，**background_color** 透明、border 省略；header title/icon/padding/width/vertical_align、icon_position/expanded_angle 正式键。 |
+| [v2 markdown](https://open.feishu.cn/document/feishu-cards/card-json-v2-components/content-components/rich-text) | cus-* text_size、text_align、font color；tile/capsule 内转义后的单 markdown 替代 div+plain_text，保留容器几何。标题明确采用原稿 §7.5 的 **markdown 加粗 + 默认字号降级**，未宣称 cus-title 原生 bold 或设备字号已验收。 |
+
+标准 11 行原结构 215 components；等效精简后 **190 components / 3 container depth / 5 tag depth**，未删关注行、来源箭头或悬停信息。tag depth 包含文本/图标，不等于官方容器层数。超出预算优先使用已存在 `detail_document_url`；无链接走普通结果，保留全部事实，不编造文档。复杂长列表视觉范围仍未覆盖。
+
+允许目录内仅保存两个明确标记合成数据的 wire JSON：
+
+- `deploy/hermes/fixtures/lark_ui/synthetic-result-11-disabled.json`：自洽 8 ok + 1 maybe + 2 todo，分组 5/4/2；**190/3/5**。与原稿 11 条却统计 9+1+2 的矛盾分开，不冒充真实课程结论。两个按钮默认 disabled、无 callback 绑定；来源均 example.org 合成路径。
+- `deploy/hermes/fixtures/lark_ui/synthetic-progress-warning.json`：**44 components / 4 container depth / 6 tag depth**，summary 与面板标题均为 `完成 · 4 步 · 1 步出错`，warning_outlined/cus-maybe-fg。所有步骤/错误均合成。
+
+两份 JSON 已实际加载、递归计数，断言 components≤200、container depth≤5、无 callback；结果两个 disabled，警告 summary 精确一致，exit 0。未发送。
+
+## 实际 RED → GREEN 与最后执行结果
+
+公共前缀：`PYTHONDONTWRITEBYTECODE=1`；工作目录为施工树。RED 表为施工时的失败回执，GREEN 为实现后实际命令；不把缺依赖 skip 计作接线通过。
+
+| 包 / 具体失败 | RED | GREEN / 实际覆盖 |
+|---|---|---|
+| U1/U2 渲染与进度 | 此前观察到缺 renderer/预算结构等失败，后实现真实 wire；原始逐条 stdout 未在本记录重放 | 总控固定 `3ae0aef5`，独立 style 3/result 10/task 16 PASS、CI PASS。本轮未重复无变更的全套 U1 检查。 |
+| U3 journal、唯一槽与接纳 | 初始缺 delivery 模块；同 turn 不同尾随 payload 产生第二槽的断言失败 | `python3 -m unittest discover -s deploy/hermes -p test_feishu_ui_delivery.py -q` 最后 **37 tests、exit 0、0 skip**。覆盖持久 CAS、并发/范围、文字互斥、unknown、一次 fallback、native gate 与呈现消费。 |
+| 原生入口具体修复 | 安装 E2E 实际 `_run_agent` 未绑定 UI：原函数参数是 `**turn_kwargs`；接纳后 UI render 抛错阻断调度；无链接长列表丢失语义事实；重启读回已选择 wire 未有精确图标/footer | 修正真实签名识别与 profile scope、接纳后的调度次序、完整语义普通 fallback、remote choice 更新；对应失败用例转 GREEN，含于 37 项及安装 E2E。SDK uri 模板断言另一次失败属于测试夹具，改查实际 paths.message_id，未以修改产品掩盖。 |
+| HTTP 拒绝分类 | `code=230001, raw.status_code=400` 预期 failed，实际 unknown；37 项中 1 FAIL、exit 1 | 读取真实 SDK BaseResponse/RawResponse 后改取 HTTP 状态；同命令 37 PASS。503/408 保留 unknown。 |
+| U4 patcher 七项 | patcher 不存在时七项 RED | 首装/重复/compile、check 只读、版本/方法漂移、预检失败不写、异常回滚、进程中断显式恢复/外部修改拒绝、旧新 task patch 顺序兼容 GREEN。 |
+| 可移植测试入口 | 新断言 `require_source` 不存在，1 ERROR、exit 1 | 新入口使用 HERMES_UI_SOURCE_ROOT，默认 HOME/.hermes/hermes-agent；解释器使用 HERMES_UI_PYTHON 或 source/venv/bin/python。缺精确对象给 commit/路径原因 skip；缺解释器/SDK 明示 skip。无个人绝对源码路径硬编码。 |
+| task 状态 / loader 属性冲突 | 已安装 adapter 的 `_assisthub_task_cards` 为模块，旧状态查找误复用；新增回归 RED | 状态改为 `_assisthub_task_card_turns`。`python3 -m unittest discover -s deploy/hermes -p test_feishu_task_cards.py -q` 最后 **17 tests、exit 0**。日志中预期漂移 refusal 是负例。 |
+
+安装后完整检查命令（本机 **9 tests、exit 0、0 skip**）：
+
+```sh
+HERMES_UI_SOURCE_ROOT=/Users/run176504/.hermes/hermes-agent \
+HERMES_UI_PYTHON=/Users/run176504/.hermes/hermes-agent/venv/bin/python \
+HERMES_UI_SDK_PATH=/private/tmp/assisthub-lark-ui-sdk.ASkcj7:/tmp/assisthub-lark-ui-sdk-20261002/lib/python3.9/site-packages \
+PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s deploy/hermes -p test_patch_hermes_feishu_ui.py -q
+```
+
+9 项包括七项 patcher、一项入口可移植性、一条安装后 fake E2E。E2E 在完整精确 archive 安装后实际 import adapter/Base/RunTurnMixin、native frozen RoutingIdentity、真实 SessionStore 与真实 SDK；网络 socket 被拒绝，模型/业务执行及 im 端点为 fake。驱动 `_run_agent → 原生进度 → present_result → send_final_ledgered → SDK card callback → guarded TEXT → transcript gate`：正常链 create=2，其余原地 patch，首条 reply、次条 create，尾随/重复/迟到不增发；接纳处理一次。实际 store 恢复三分支为明确未接纳恢复一次、已读回不注入、查询失败持久 unknown/按钮仍消费。此为真实安装代码的离线跨边界证明，不是线上业务或客户端证明。
+
+总控独立整组验收回执：显式 `PYTHONPATH=deploy/hermes`、`HERMES_UI_SOURCE_ROOT` 真实目录和 `HERMES_UI_SDK_PATH` 隔离目录，运行 style/result/task/delivery/patch 五个 unittest 模块，**76 项（3+10+17+37+9）、13.869s、OK、0 skip**。精确产品 baseline 为上述 `defea128d058aa1f1b8998dc969d95ba3b96caab`；此条为总控独立实跑回执，不冒充 writer 又重复执行。
+
+可移植性负环境实际命令：`HERMES_UI_SOURCE_ROOT=/nonexistent/synthetic-hermes PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s deploy/hermes -p test_patch_hermes_feishu_ui.py -v`：**9 tests，8 explicit skips + 1 portable test PASS，exit 0**。因此 CI 没有源码/解释器/SDK 时，七项安装检查和 E2E **未执行**；不能依据该 exit 0 声称 CI 已接线验收。未新增下载平台。
+
+原运行时只读检查：`PYTHONDONTWRITEBYTECODE=1 python3 deploy/hermes/patch_hermes_feishu_ui.py /Users/run176504/.hermes/hermes-agent --check` exit 0；随后 `git diff --exit-code c07501ec411b5364e5b12b7258c25a6a4c758545 -- gateway/platforms/base.py plugins/platforms/feishu/adapter.py gateway/run_turn.py gateway/run_shutdown.py` exit 0，四文件未改。`--check` 输出拟安装路径，不代表已安装。
+
+总控独立 SDK 回执（writer 未重复安装/跑此项）：`/tmp/assisthub-lark-ui-sdk-20261002/bin/python`，Python3.9.6、官方 PyPI lark-oapi1.6.8；真实 CallBackToast/P2CardActionTriggerResponse/CallBackCard 经 `lark.JSON.marshal` 读回 `toast={'type':'info','content':'已经选过了'}`、card.type=raw/schema2.0；PatchMessageRequest/Body、GetMessageRequest 的 message_id/path/content 断言均 PASS。无 HTTP。urllib3/LibreSSL 警告不影响此序列化证明，也不据此声明网络兼容。版本对应 SDK [callback 源码](https://raw.githubusercontent.com/larksuite/oapi-sdk-python/v1.6.8/lark_oapi/event/callback/model/p2_card_action_trigger.py)。
+
+## 未证明 / 非设备缺口
+
+- unknown 没有 native message ID 时，im.get 不能按 UUID 证明消息存在/不存在；保持 unknown，无自动清除或重发。native owner 查询不可判定也保留 unknown；自动解决 unknown 未覆盖。PID 重用或原进程仍活着保守不重派。
+- 普通回复采用请求级指引及诊断验证，不截掉事实；未证明模型输出始终满足全部段落/句子规则。超大普通 fallback 的平台字数/运输上限未做实际外发验证。
+- journal 目前 cards/deliveries 各有 256 条容量保护且无自动清理；live turn 暂存也有限额。长期累计行为未验收，容量到达会拒绝新槽，集中 review 需明确此限制，不能宣称无限期可用。
+- 新 UI 进度渲染支持传入品牌 img_key，旧上传/cache 与 fallback 保留；新运行时 progress 调用尚未证明接入品牌缓存。present_result 的工具进度隐藏用例只证明 tool_name 形式，不宣称所有原生 title 形式已覆盖。
+- 新旧模式、其他 profile/namespace 放行已做定向离线断言；未运行整套其他平台服务、生产 #99 批准卡或真实业务回归，不能由 fake 扩大承诺。
+- 无设备、用户或生产验收：DEVICE_VERIFIED / USER_ACCEPTED / LIVE_VERIFIED 均未取得。非设备代码缺口留集中 review，不能全部转嫁 U5。
+
+## U5 本地清单与回滚
+
+只在另行授权的独立测试群，绑定明确测试 chat；合成 JSON 默认 disabled，不能直接作为生产绑定卡。记录固定 commit、电脑/手机版本、浅/深色与脱敏截图/消息引用。
+
+1. 原稿 §7.1：cus-* 背景深浅适配；必要时按原稿枚举色降级。
+2. §7.2：无动作容器无悬停高亮；必要时分栏背景/text_tag 降级。
+3. §7.3：手机胶囊 10px 不变形；必要时 8px。
+4. §7.4：分隔线内缩；必要时整行贯穿。
+5. §7.5：显式 markdown 加粗/默认字号降级的手机映射与标题显示。
+6. §7.6：tile 两方向居中；必要时 24×24 降级。
+7. §7.7：电脑/手机选择同步、首次/重复/文字竞争/unknown 四状态；无降级，必须修。
+8. §7.8：无 header 的进度 summary 会话预览；无降级，必须修。
+
+全部八项未验收。另补来源箭头/hover、真实链接、关注长列表、窄屏两按钮、折叠展开中的进度 patch、软超时仍执行且有后续交付，以及原批准卡/其他 profile；原稿 11 与统计 12 的矛盾、info 不显示可选统计、>预算无文档普通结果范围需向用户明示。不得因此启用生产私聊。
+
+回滚优先 profile scoped `HERMES_FEISHU_UI_MODE=legacy`（本轮未操作运行时）。patch 中断保留私有 `.assisthub-feishu-ui-transaction.json`，`--check` 拒绝且不修；授权 sandbox 上显式 `--recover` 校验当前文件是前/后版本后恢复，外部独有修改拒绝覆盖。测试已证明异常回滚与进程中断恢复，不把逐文件 replace 当整包事务。完成安装后的源码撤回由总控按固定 commit/备份执行；`--recover` 只处理未完成安装。任何回滚均不得删除已接纳事件/原生 transcript、重新开放已消费按钮或重发 unknown。
