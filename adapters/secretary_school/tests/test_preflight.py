@@ -60,6 +60,10 @@ class PreflightTests(unittest.TestCase):
         persona.mkdir()
         (persona / '__init__.py').write_text('def register(ctx):\n    raise RuntimeError("not imported")\n')
         (persona / 'plugin.yaml').write_text('{"name":"mimi_tavern"}')
+        web = self.profile / 'plugins/openrouter_web'
+        web.mkdir()
+        (web / '__init__.py').write_text('def register(ctx):\n    raise RuntimeError("not imported")\n')
+        (web / 'plugin.yaml').write_text('{"name":"openrouter_web"}')
         self.protected = Path('/usr')
         # A root-owned system directory with no group/world write bit stands in for the
         # publisher root; /usr/share is group-writable on some CI runners.
@@ -81,7 +85,7 @@ class PreflightTests(unittest.TestCase):
             'HERMES_SOURCE_ROOT': str(self.source),
         }
         self.config = json.loads((REPO / 'deploy/hermes/secretary-school/config.sample.yaml').read_text())
-        self.config['plugins'] = {'enabled': ['mimi_tavern', 'school_ingress']}
+        self.config['plugins'] = {'enabled': ['mimi_tavern', 'school_ingress', 'openrouter_web']}
         self.config['context'] = {'engine': 'mimi_tavern'}
         self.config['model'] = {'default': 'deepseek/deepseek-v4-flash', 'provider': 'openrouter'}
         self.config['platforms']['feishu']['extra']['default_group_policy'] = 'disabled'
@@ -234,11 +238,15 @@ class PreflightTests(unittest.TestCase):
         self.config['skills']['external_dirs'] = [str(self.base)]
         self.config['skills']['create_dir'] = str(self.base)
         self.config['platform_toolsets']['feishu'].append('terminal')
+        self.config['mcp_servers']['scholar-raw']['args'] = ['/tmp/other_server.py']
+        self.config['delegation']['child_toolsets'].append('terminal')
         self.config['platforms']['feishu']['extra']['allow_admin_from'] = ['ou_fixture']
         self.save()
         checks = self.checks()
         self.assertFalse(checks['skills.mount_policy'])
         self.assertFalse(checks['mcp.tool_allowlist'])
+        self.assertFalse(checks['mcp.scholar_raw_launch'])
+        self.assertFalse(checks['config.research_delegate'])
         self.assertFalse(checks['gateway.slash_policy'])
         self.config['platforms']['feishu']['allow_all_users'] = True
         self.save()

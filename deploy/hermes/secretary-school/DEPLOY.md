@@ -114,3 +114,17 @@ Core drop-in 的 `RuntimeDirectoryMode` 也影响既有 `/run/assisthub-core`，
 Hermes 初始化会 chmod(0700) 收紧 ACL mask。`patch_hermes_core_readonly_acl.py` 只保留默认 home/skills 上既有、独占的 Core traversal/read ACL；不给其他目录或身份新授权。先 `--check`，备份 native `hermes_constants.py` 后应用，再重启网关，核对 Core namespace 的实际原生发现及 `.env`/sessions 仍不可读。
 
 首次应用上述补丁时，如旧mask已经归零，必须在启动Core之前恢复既有mask（default home为x、skills为rx），否则已有published head的启动可见性检查会失败。先核对named Core授权与其他class为空，再修复；补丁负责后续Hermes初始化保持，不自动新增授权。
+
+### 2026-10-02 读博研究层：DeepSeek 前台 + Opus 深度研究委派 + OpenRouter 搜索 + 学术库
+
+已在 hk-vps-01 现场上线并验收（CLI 与飞书网关），本节把它收回仓库。
+
+- **按任务分模型**：窗口主模型保持 OpenRouter `deepseek/deepseek-v4-flash`（聊天、读书学技能、简单查文献；前台缓存命中实测 80–99%）。学习执行仍走 P2 runner（`LUNA_MODEL`），不变。只有深度研究交给 `delegation`：`anthropic` / `claude-opus-5-5`，`child_toolsets: [web, mcp-scholar-raw]`，`inherit_mcp_toolsets: false`，深度 1、并发 1，fallback DeepSeek。
+- **识别规则**：Hermes 没有可用的按轮自动换模型（`smart_model_routing` 只是向导遗留键，运行时不读），ROLE.md 也不进 prompt。`school_ingress.pre_llm_call` 用关键词（综述、研究设计/问题/方案/空白、理论框架、方法论、选题、开题、读博、博士、套磁、导师、论证、学术写作及对应英文）识别深度研究轮，注入「先调用一次 delegate_task 交给研究助手（Opus）」的本轮路由；`/` 开头的命令和上传/学习/进度类消息不触发。实测：学习类问题只走 DeepSeek；综述请求前台 DeepSeek 2 次调用、Opus 子代理 7 次调用。
+- **Opus 凭据**：Claude 订阅 OAuth，跳转式登录（本机 localhost 回调，同 Hermes client_id，`redirect_uri=http://localhost:<port>/callback`，换 token 后经 SSH 交给 VPS）。凭据必须写成 **profile 自有的 pool 行**（`hermes_cli.auth.write_credential_pool("anthropic", [PooledCredential(source="manual:hermes_pkce", ...)])`，以 `assisthub-school` 身份执行）。只写 `.anthropic_oauth.json` 不够：Hermes 仅在 `model.provider` 选中 anthropic 时才从该单例播种，`delegation.provider` 不算，委派会报 `No Anthropic credentials found`；在 profile 不拥有 anthropic pool 时 `pool.add_entry` 会转写全局 root store 而静默不落盘。写入后删掉单例文件，避免两行共用同一个一次性 refresh token。`/opt/hermes-agent/venv` 需以 root 预装 `anthropic==0.87.0`（school 用户 lazy-install 无写权限）。
+- **出口**：香港直连 Anthropic 返回 403。sing-box `hermes-openai-in`（`127.0.0.1:18081`）首条规则的 `domain_suffix` 追加 `anthropic.com`、`claude.ai`、`claude.com` → `KR_TEST`；school `.env` 设 `HTTPS_PROXY`/`NO_PROXY`（见 `.env.example`）。sing-box 配置不在本仓库，改前备份、`sing-box check` 后重启；重启会短暂打断经代理的 SSH/订阅用户。
+- **搜索**：插件 `deploy/hermes/plugins/openrouter_web`（复制到 profile `plugins/`），`web.search_backend: openrouter_web`。每次检索并发调用 OpenRouter `web` 插件的 `exa`、`perplexity` 引擎，按 URL 去重合并；单个引擎失败不影响另一个。`OPENROUTER_WEB_ENGINES` 可改引擎。Firecrawl 在 OpenRouter 是 BYOK，未配 key 时 500；OpenRouter `web_fetch` 不把原文返回调用方，所以 `extract_backend: exa`（Hermes 自带 keyless）。
+- **学术库**：`adapters/scholar_raw/mcp_server.py`，标准库 stdio MCP，`/usr/bin/python3` 启动，工具全部 readOnly。Semantic Scholar 无 key 时常 429。
+- **入口放行**：`school_ingress.pre_tool_call` 对 `web_search`、`web_extract`、`tool_describe`、`tool_search`、`delegate_task`、`mcp__scholar_raw__*` 直接放行；其他非学习工具仍拦截，五项学习工具认证不变。不开 browser/terminal，只走 API。
+- **预检**：`preflight.py` 要求 DeepSeek 主模型、`config.research_delegate`（Opus 委派且子工具仅 web + scholar-raw）、`openrouter_web` 插件、`RESEARCH_TOOLSETS` 与 scholar-raw 启动路径（`/opt/assisthub-lean/current/adapters/scholar_raw/mcp_server.py`）。现场版本暂用 `/opt/assisthub-school/scholar_raw_mcp.py`，下次发布 release 时把 config 改到上述路径。
+- **回滚**：恢复 `/root/runcaihub-backups/school-opus-20261002T205725` 里的 config/.env/auth.json、把 `plugins/school_ingress` 换回 release 软链（原目标记在同目录 `school_ingress.symlink-target`）、删 `plugins/openrouter_web`，重启 `assisthub-school`；sing-box 用 `config.json.pre-anthropic-kr-20261002T205725`。
