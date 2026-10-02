@@ -36,7 +36,7 @@ TOOLS = [
     ('ops_changes', 'changes', 'Configuration changes recorded by the state mirror (git log of state/).',
      _schema({'hours': {'type': 'integer', 'description': '1-336, default 24'}})),
     ('ops_netlog', 'netlog', 'Hourly network performance table from the 5-minute log (kept 7 days): Korea '
-     'upstream request time dialled directly (kr_*) and via WARP (warp_*), ping and loss to the upstream, '
+     'upstream request time (kr_*), ping and loss to the upstream, '
      'HK direct baseline, AI connections and sing-box error classes. Use it for "slow / laggy" questions '
      'and to compare with earlier hours or days.',
      _schema({'hours': {'type': 'integer', 'description': '1-168, default 24'}})),

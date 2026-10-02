@@ -104,12 +104,13 @@ class FileTests(unittest.TestCase):
             text = netlog.report(d, since)
             self.assertIn('2026-09-26 12', text)
             row = [l for l in text.splitlines() if l.startswith('2026-09-26 12')][0]
-            # samples, KR fails, KR p50/p95, WARP fails/p50, ping avg/loss, HK p50
-            self.assertEqual(row.split()[2:12],
-                             ['3', '1', '1100', '1200', '0', '500', '190', '10', '25', '9'])
+            # samples, KR fails, KR p50/p95, ping avg/loss, HK p50 (old kr_warp fields are ignored)
+            self.assertEqual(row.split()[2:10],
+                             ['3', '1', '1100', '1200', '190', '10', '25', '9'])
+            self.assertNotIn('warp', text)
             self.assertIn('mux_eof=6', row)
             # client leg (REALITY 8445): retransmission %, RTT
-            self.assertEqual(row.split()[12:14], ['1.5', '90'])
+            self.assertEqual(row.split()[10:12], ['1.5', '90'])
 
 
 if __name__ == '__main__':
