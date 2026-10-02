@@ -1,4 +1,5 @@
 import json
+import re
 import sys
 import unittest
 from datetime import datetime, timedelta, timezone
@@ -115,10 +116,21 @@ class CardTests(unittest.TestCase):
     def test_card_is_a_lark_interactive_card_with_a_colour_per_kind(self):
         card = alerts.alert_card([alerts.describe('node HK-HY2 fail', '')], [], T0)
         self.assertEqual(card['header']['template'], 'red')
-        self.assertTrue(card['header']['title']['content'])
-        self.assertTrue(any(e.get('tag') == 'note' for e in card['elements']))
+        self.assertEqual(card['schema'], '2.0')
+        self.assertEqual(card['header']['icon']['tag'], 'standard_icon')
+        self.assertEqual(card['body']['elements'][0]['icon']['token'], 'error_filled')
         card = alerts.alert_card([], [alerts.describe('core host degraded', HEALTH)], T0)
         self.assertEqual(card['header']['template'], 'green')
+
+    def test_cards_use_lark_icons_not_emoji(self):
+        emoji = re.compile('[\\U0001F300-\\U0001FAFF\\u2300-\\u23FF\\u2600-\\u27BF\\u2B50]')
+        problems = [alerts.describe(p, HEALTH) for p in ('core host degraded', 'node HK-HY2 fail')]
+        for card in (alerts.alert_card(problems, problems[:1], T0), alerts.alert_card([], problems, T0),
+                     alerts.digest_card([(problems[0], '10-02 08:00')], 2, T0)):
+            text = json.dumps(card, ensure_ascii=False)
+            self.assertEqual(emoji.findall(text), [], text)
+            tokens = set(re.findall(r'"token": "([^"]+)"', text))
+            self.assertLessEqual(tokens, {'error_filled', 'warning_outlined', 'succeed_filled', 'info_outlined'})
 
     def test_every_known_problem_shape_gets_a_chinese_title(self):
         for problem in ['disk 91%', 'unit failed: x.service', 'unit not active: x.service (inactive)',

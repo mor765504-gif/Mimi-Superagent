@@ -133,27 +133,40 @@ def describe(problem, health_text=''):
     return d
 
 
-def _item_md(d, recovered=False):
+# Lark standard_icon tokens (official enumeration, checked 2026-10-02); no emoji in cards.
+ICON_URGENT, ICON_PROBLEM, ICON_OK, ICON_INFO = 'error_filled', 'warning_outlined', 'succeed_filled', 'info_outlined'
+
+
+def _icon(token, color):
+    return {'tag': 'standard_icon', 'token': token, 'color': color}
+
+
+def _item(d, recovered=False):
+    """-> (markdown content, icon token, icon colour) for one problem."""
     if recovered:
-        return '✅ **%s**' % d['title']
-    lines = ['%s **%s**' % ('🔴' if d['urgent'] else '🟠', d['title'])]
+        return d['title'], ICON_OK, 'green'
+    lines = ['**%s**' % d['title']]
     if d['detail']:
-        lines.append('情况：' + d['detail'])
+        lines.append("<font color='grey'>情况：%s</font>" % d['detail'])
     if d['impact']:
-        lines.append('影响：' + d['impact'])
-    return '\n'.join(lines)
+        lines.append("<font color='grey'>影响：%s</font>" % d['impact'])
+    token, color = (ICON_URGENT, 'red') if d['urgent'] else (ICON_PROBLEM, 'orange')
+    return '\n'.join(lines), token, color
 
 
-def _card(template, title, blocks, note):
+def _card(template, header_icon, title, items, note):
+    """items: [(content, icon token, colour)] -> Lark card JSON 2.0."""
     elements = []
-    for i, block in enumerate(blocks):
+    for i, (content, token, color) in enumerate(items):
         if i:
             elements.append({'tag': 'hr'})
-        elements.append({'tag': 'div', 'text': {'tag': 'lark_md', 'content': block}})
-    elements.append({'tag': 'note', 'elements': [{'tag': 'plain_text', 'content': note}]})
-    return {'config': {'wide_screen_mode': True},
-            'header': {'template': template, 'title': {'tag': 'plain_text', 'content': title}},
-            'elements': elements}
+        elements.append({'tag': 'markdown', 'content': content, 'icon': _icon(token, color)})
+    elements.append({'tag': 'markdown', 'content': "<font color='grey'>%s</font>" % note, 'text_size': 'notation'})
+    return {'schema': '2.0',
+            'config': {'summary': {'content': title}},
+            'header': {'template': template, 'title': {'tag': 'plain_text', 'content': title},
+                       'icon': _icon(*header_icon)},
+            'body': {'elements': elements}}
 
 
 def alert_card(problems, recovered, now):
@@ -162,24 +175,25 @@ def alert_card(problems, recovered, now):
     if problems:
         urgent = any(d['urgent'] for d in problems)
         title = ('服务器有 %d 个问题' % len(problems)) + ('，影响上网' if urgent else '')
-        blocks = [_item_md(d) for d in problems]
+        items = [_item(d) for d in problems]
         if recovered:
-            blocks.append('同时已恢复：' + '、'.join(d['title'] for d in recovered))
-        return _card('red' if urgent else 'orange', title, blocks,
-                     '已持续 10 分钟以上 · %s · 想看细节就在这里问我' % stamp)
-    return _card('green', '%d 个问题已恢复' % len(recovered), [_item_md(d, True) for d in recovered],
-                 '已稳定 10 分钟 · %s' % stamp)
+            items.append(('同时已恢复：' + '、'.join(d['title'] for d in recovered), ICON_OK, 'green'))
+        return _card('red' if urgent else 'orange', (ICON_URGENT, 'red') if urgent else (ICON_PROBLEM, 'orange'),
+                     title, items, '已持续 10 分钟以上 · %s · 想看细节就在这里问我' % stamp)
+    return _card('green', (ICON_OK, 'green'), '%d 个问题已恢复' % len(recovered),
+                 [_item(d, True) for d in recovered], '已稳定 10 分钟 · %s' % stamp)
 
 
 def digest_card(items, drift, now):
     blocks = []
-    if items:
-        blocks.append('**仍未解决（%d）**\n' % len(items) + '\n'.join(
-            '· %s（%s 起）' % (d['title'], since) for d, since in items))
+    for d, since in items:
+        blocks.append(('**%s**\n<font color=\'grey\'>%s 起，仍未解决</font>' % (d['title'], since),
+                       ICON_URGENT if d['urgent'] else ICON_PROBLEM, 'red' if d['urgent'] else 'orange'))
     if drift:
-        blocks.append('**服务器与 GitHub main 不一致：%d 个文件**\n'
-                      '多半是部署了还没合并的分支。问我「看看 drift」可以看是哪些。' % drift)
-    return _card('blue', '维秘日报 · %s' % now.strftime('%m-%d'), blocks,
+        blocks.append(('**服务器与 GitHub main 不一致：%d 个文件**\n'
+                       "<font color='grey'>多半是部署了还没合并的分支。问我「看看 drift」可以看是哪些。</font>" % drift,
+                       ICON_INFO, 'blue'))
+    return _card('blue', (ICON_INFO, 'blue'), '维秘日报 · %s' % now.strftime('%m-%d'), blocks,
                  '一切正常的日子不发日报 · %s' % now.strftime('%H:%M'))
 
 
