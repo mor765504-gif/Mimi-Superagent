@@ -1,5 +1,6 @@
 import importlib.util
 import json
+import re
 from pathlib import Path
 import tempfile
 import unittest
@@ -28,19 +29,20 @@ class Clock:
 
 class StepViewTests(unittest.TestCase):
     def test_mcp_tools_get_icon_and_chinese_name(self):
-        self.assertEqual(cards.step_view({'title': 'mcp__sre_agent__ops_logs'}), ('📜', '读取服务日志', ''))
+        self.assertEqual(cards.step_view({'title': 'mcp__sre_agent__ops_logs'}),
+                         ('file-link-text_outlined', '读取服务日志', ''))
         self.assertEqual(cards.step_view({'title': 'web_search - monash library hours'}),
-                         ('🌐', '网页搜索', 'monash library hours'))
+                         ('internet_outlined', '网页搜索', 'monash library hours'))
 
     def test_tool_call_shows_the_tool_it_ran(self):
-        self.assertEqual(cards.step_view({'title': 'tool_call - Sre Agent · ops logs'}), ('📜', '读取服务日志', ''))
-        self.assertEqual(cards.step_view({'title': 'tool_call - Google Workspace Monash · gmail search'}),
-                         ('🔍', '搜索邮件', ''))
+        self.assertEqual(cards.step_view({'title': 'tool_call - Sre Agent · ops logs'})[1], '读取服务日志')
+        self.assertEqual(cards.step_view({'title': 'tool_call - Google Workspace Monash · gmail search'})[1], '搜索邮件')
 
     def test_discovery_steps_are_hidden_and_unknown_tools_stay_readable(self):
         self.assertIsNone(cards.step_view({'title': 'tool_describe - Reading tool details · 1 tool'}))
         self.assertIsNone(cards.step_view({'title': 'skill_view'}))
-        self.assertEqual(cards.step_view({'title': 'mcp__new_server__fetch_weather'}), ('🔧', 'fetch weather', ''))
+        self.assertEqual(cards.step_view({'title': 'mcp__new_server__fetch_weather'}),
+                         ('app-default_outlined', 'fetch weather', ''))
 
 
 class TurnTests(unittest.TestCase):
@@ -54,15 +56,20 @@ class TurnTests(unittest.TestCase):
         turn.update([{'id': 'b', 'title': 'mcp__sre_agent__ops_overview', 'status': 'complete'},
                      {'id': 'c', 'title': 'tool_call - Sre Agent · ops logs', 'status': 'in_progress'}])
         running = turn.card()
-        self.assertEqual(running['header']['title']['content'], '⏳ 正在：读取服务日志（第 2 步）')
+        self.assertEqual(running['header']['title']['content'], '正在：读取服务日志（第 2 步）')
+        self.assertEqual(running['header']['icon']['token'], 'loading_outlined')
         self.assertEqual(running['schema'], '2.0')
         panel = running['body']['elements'][0]
         self.assertEqual(panel['tag'], 'collapsible_panel')
         self.assertFalse(panel['expanded'])
-        self.assertIn('🖥 **查看服务器总览**　✓ 1.2 秒', panel['elements'][0]['content'])
+        first = panel['elements'][0]
+        self.assertEqual(first['icon'], {'tag': 'standard_icon', 'token': 'computer_outlined', 'color': 'grey'})
+        self.assertEqual(first['content'], "查看服务器总览　<font color='grey'>完成 · 1.2 秒</font>")
+        self.assertIn('进行中', panel['elements'][1]['content'])
         clock.t += 10.8
         done = turn.card(finished=True)
-        self.assertEqual(done['header']['title']['content'], '✅ 完成 · 2 步 · 12 秒')
+        self.assertEqual(done['header']['title']['content'], '完成 · 2 步 · 12 秒')
+        self.assertEqual(done['header']['icon']['token'], 'succeed_filled')
         self.assertEqual(done['header']['template'], 'green')
         self.assertEqual(done['body']['elements'][0]['header']['title']['content'], '查看步骤（2）')
 
@@ -72,13 +79,47 @@ class TurnTests(unittest.TestCase):
         card = turn.card(finished=True)
         self.assertEqual(card['header']['template'], 'orange')
         self.assertIn('1 步出错', card['header']['title']['content'])
-        self.assertIn('✗', json.dumps(card, ensure_ascii=False))
+        step = card['body']['elements'][0]['elements'][0]
+        self.assertEqual(step['icon']['color'], 'red')
+        self.assertIn('出错', step['content'])
 
     def test_steps_beyond_the_gateway_window_are_kept(self):
         turn = cards.Turn(Clock())
         for i in range(12):
             turn.update([{'id': str(i), 'title': 'web_search - q%d' % i, 'status': 'complete'}])
         self.assertIn('（12）', turn.card(finished=True)['body']['elements'][0]['header']['title']['content'])
+
+
+# Checked against the official list (open.larksuite.com .../enumerations-for-icons, 1154 tokens)
+# on 2026-10-02. Add a token here only after checking it there: Lark rejects a card with an
+# unknown token outright.
+VERIFIED_ICONS = set('''
+add-doc_outlined alarm-clock_outlined app-default_outlined approval_outlined archive_outlined
+calendar-add_outlined calendar-edit_outlined calendar_outlined chat-news_outlined code_outlined
+command_outlined computer_outlined connect_outlined delete-trash_outlined delete_outlined details_outlined
+doc-search_outlined doc_outlined done_outlined download_outlined edit_outlined education_outlined
+file-link-text_outlined folder_outlined graduation_outlined history-search_outlined history_outlined
+inbox_outlined internet_outlined list-check_outlined loading_outlined magnify_outlined mail_outlined
+new-item_outlined platform_outlined qr_outlined refresh_outlined reply_outlined robot_outlined
+safe-pass_outlined safe_outlined search_outlined send_outlined sharelink_outlined sheet-currency_outlined
+sheet-line_outlined signal_outlined status-trip_outlined succeed_filled switch_outlined todo_outlined
+waiting_outlined wallet_outlined warning_filled web-card_outlined wiki-book_outlined
+'''.split())
+EMOJI = re.compile('[\\U0001F300-\\U0001FAFF\\u2300-\\u23FF\\u2600-\\u27BF\\u2B50\\u2705\\u274C]')
+
+
+class IconTests(unittest.TestCase):
+    def test_every_icon_is_a_verified_lark_token(self):
+        used = ({t for t, _ in cards.TOOL_ZH.values()} | {cards.DEFAULT_ICON, cards.PANEL_ICON}
+                | {t for t, _ in cards.HEADER_ICON.values()})
+        self.assertEqual(used - VERIFIED_ICONS, set())
+
+    def test_cards_carry_no_emoji(self):
+        turn = cards.Turn(Clock())
+        turn.update([{'id': str(i), 'title': name, 'status': st}
+                     for i, (name, st) in enumerate([(n, 'complete') for n in cards.TOOL_ZH] + [('x', 'error')])])
+        for card in (turn.card(), turn.card(finished=True)):
+            self.assertEqual(EMOJI.findall(json.dumps(card, ensure_ascii=False)), [])
 
 
 ADAPTER_FIXTURE = '''class FeishuAdapter(BasePlatformAdapter):
