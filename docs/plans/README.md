@@ -11,10 +11,11 @@
 | 已实现未部署 | 代码在 main 上，生产未启用（已部署但未完成验收记为部分落地） |
 | 部分落地 | 主体已上线，列出的剩余部分未做 |
 
-## 索引（2026-10-01；已有运行状态仍以各自日期记录为准）
+## 索引（2026-10-02；已有运行状态仍以各自日期记录为准）
 
 | 规划 | 状态 | 板块 | 详情 |
 |---|---|---|---|
+| 秘秘 Lark UI：结果卡、工具进度卡、普通回复和系统提示 | 已批准未施工（2026-10-02 用户审阅并启动 U0–U4；U5 本地验收，未部署） | secretary | [总控入口](2026-10-02-lark-ui/CONTROL.md) |
 | AssistHub / 秘秘 2026-10-01 收敛工程：成本、闭环、指引和按证据瘦身 | 施工中（C0 文档对账已完成；C1 起按 CONTROL 状态表） | program / core / secretary / ingest | [总控入口](2026-10-01-convergence/CONTROL.md) |
 | 秘秘酒馆式角色运行架构（mimi_tavern ContextEngine + CCv3 卡）与三窗口迁移 | 部分落地（架构与迁移已上线；Lark 手机端实测、精调、planner 实验未做） | secretary | [2026-09-25-persona-runtime.md](2026-09-25-persona-runtime.md) |
 | VPN 防封加固：REALITY 偷自己、HY2 混淆+端口跳跃、订阅地址与备用入口（8444 已关闭） | 已批准未施工（随换机迁移落地） | infra | [2026-09-26-anti-block-hardening.md](2026-09-26-anti-block-hardening.md) |
@@ -23,7 +24,7 @@
 | 秘书状态对象补全（Deadline 独立对象、事件证据关系、等待与任务/证据关联及后续闭环） | 部分落地（任务、等待、事件及用户确认关闭已存在） | core | NEXT §3、§6 |
 | SEMI_FIXED 移动提案作为显式流程 | 部分落地 | core | NEXT §4 |
 | 已发邮件未回复 → 等待事项；followup_draft 的 Gmail 草稿路径（仍不发送） | 已批准未施工 | google | NEXT §5 |
-| 跟进消息草稿（P2，需批准） | 已批准未施工 | core / secretary | NEXT §6 |
+| 跟进消息草稿（P2，需批准） | 已批准未施工 | core | NEXT §6 |
 | 旧 PostgreSQL / API / bridge 退役 | 待决（等消费方清零） | legacy | NEXT §7 |
 | usage_bridge 改为各生产方直接上报；DeepSeek 价格确认 | 部分落地（intelligence 已经由 UsageSink 直报 Core；其余生产方及价格确认未做，见收敛 C3） | ingest | NEXT §2b |
 | WhatsApp 接收/重连修复后重新启用 | 待决 | legacy | `docs/SERVER_STATE.md` |
