@@ -76,25 +76,13 @@ runcaihub-netlog report 168    # 最近 7 天
 
 `kr_p50/kr_p95` 明显高于平时，或 `ping_ms` 与 `loss%` 同步上升时，问题在香港到韩国上游这一段；`hk_p50` 同时变高，问题在 VPS 本身或香港出口。安装后需手动 `systemctl enable --now runcaihub-netlog.timer` 才开始采样。
 
-## WARP 中转（香港 → 韩国上游）
+## 韩国上游出站（2026-10-02 起只走直连）
 
-VPS 到韩国上游（KT 线路）默认经 HE 绕美国，RTT 约 190ms。2026-09-26 起，这一段经 Cloudflare WARP 走：
+sing-box 的 `KR_TEST` 直接拨号韩国上游，没有 `detour`。香港到上游直连约 91ms（2026-09-27 迁到 HostHatch 后不再绕美国）。
 
-- 容器 `runcaihub-warp`：官方客户端，隧道模式（只支持 MASQUE，不能改用 WireGuard），容器内由 microsocks 在 40001 提供 SOCKS5，构建文件在 `infra/warp/`。2026-09-27 实测，隧道模式走内核 TCP 栈，每次请求比代理模式（WARP 自带用户态栈）快约 40%，与直连基本持平。登记数据在持久卷 `/var/lib/runcaihub-warp`，端口只开放在 `127.0.0.1:40001`，内存上限 300MB，`--restart unless-stopped`。
-- sing-box：`KR_TEST` 的 `detour` 指向 urltest 组 `KR_DIAL = [direct, WARP]`，`tolerance: 150`。测速地址就是上游代理本身（`http://<上游IP>:<端口>/`）。sing-box 按顺序优先直连，只有直连不通或比 WARP 慢 150ms 以上才切 WARP，所以 WARP 是纯备用。迁到 HostHatch（2026-09-27）后，香港到上游直连 91ms，不再绕美国。生成器 `update_config` 干跑与该配置一致。
-- 效果：AI 节点回环自测从约 1.0 秒降到约 0.55 秒。`runcaihub-netlog report` 的 `warp_p50` 与 `kr_p50` 分别是经 WARP 和直连的耗时，`warp_fail` 升高说明 WARP 掉线。
+2026-09-26 至 2026-10-01 曾有 Cloudflare WARP 备用线路（容器 `runcaihub-warp`、urltest 组 `KR_DIAL = [direct, WARP]`），直连一直更快（`netlog` 09-27 至 10-01 每日 `kr_p50` 约 560–590ms，`warp_p50` 约 610–630ms，在 150ms 容差内 urltest 始终选直连；近 7 天 sing-box 日志无一次经 WARP 出站），10-01 起 WARP 采样全部失败。2026-10-02 按用户决定移除：容器、镜像、`/var/lib/runcaihub-warp`、sing-box 中的 `WARP` 与 `KR_DIAL` 出站、`netlog` 的 `kr_warp` 采样都已删除，构建文件 `infra/warp/` 也已从仓库删除（需要时从 git 历史恢复）。韩国上游坏了现在没有自动兜底。
 
-重建容器：
-
-```bash
-docker build -t runcaihub-warp infra/warp
-docker rm -f runcaihub-warp
-docker run -d --name runcaihub-warp --restart unless-stopped --memory 300m \
-  --cap-add NET_ADMIN --device /dev/net/tun --sysctl net.ipv6.conf.all.disable_ipv6=0 \
-  -v /var/lib/runcaihub-warp:/var/lib/cloudflare-warp -p 127.0.0.1:40001:40001 runcaihub-warp
-```
-
-**上游代理换 IP 时**，旧 IP 同时出现在 sing-box 的 `KR_TEST.server`、`KR_DIAL.url`，以及 `/etc/assisthub-core/share-intake.env`、`/etc/runcaihub/secrets/kr-proxy.env` 中。先备份，再用 `grep -rl <旧IP> /etc` 找出全部位置并一并替换，然后 `sing-box check`，最后重启 `sing-box` 和 `assisthub-share-intake`。
+**上游代理换 IP 时**，旧 IP 同时出现在 sing-box 的 `KR_TEST.server`，以及 `/etc/assisthub-core/share-intake.env`、`/etc/runcaihub/secrets/kr-proxy.env` 中。先备份，再用 `grep -rl <旧IP> /etc` 找出全部位置并一并替换，然后 `sing-box check`，最后重启 `sing-box` 和 `assisthub-share-intake`。
 
 ## 防封与主机加固（2026-09-27）
 

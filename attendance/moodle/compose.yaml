@@ -35,7 +35,8 @@ services:
     ports:
       - 127.0.0.1:6080:6080
     shm_size: 512mb
-    mem_limit: 1g
+    # 1g OOM-killed the collector on 2026-10-01 after days of uptime; ~670M peak while syncing
+    mem_limit: 1536m
     cpus: 1.0
     security_opt:
       - no-new-privileges:true

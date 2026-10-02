@@ -2,6 +2,20 @@ Observed 2026-09-30T14:40+08:00 from state/vps `a810b96`; partially refreshed 20
 
 # Production server state
 
+## 2026-10-02 refresh (ops cleanup)
+
+Source: [ops cleanup record](evidence/2026-10-02-ops-cleanup.md), observed live 2026-10-02 10:25 +08. Where this section conflicts with sections below, this section wins.
+
+| Item | 2026-10-02 fact |
+|---|---|
+| Lean Core release | `current` → `159d4592afb1-mail-openrouter` (#135), schema 16 |
+| Mail model | mail-watch / share-intake read `/etc/runcaihub/secrets/mail-llm.env` (OpenRouter `deepseek/deepseek-v4-flash`); Hermes default `delegation` on the same; attendance-extract and assisthub-api still use `attendance-deepseek.env` |
+| Shadow chain | `shadow-discovery`, `shadow-workers`, `strategy-discovery` desired `disabled`; both discovery timers and `assisthub-shadow-worker@{1,2}` disabled and stopped; units, code and queue kept |
+| Docker | only `assisthub-moodle` running (compose-managed, `group_add 984`, `mem_limit 1536m`, closeout image); old `moodle-collector` stopped, kept for rollback. `runcaihub-warp` and `woc-wechat-poc` removed with their images and data |
+| sing-box | outbounds `direct`, `KR_TEST` only; `KR_TEST` dials the Korea upstream directly (no WARP, no `KR_DIAL`) |
+| Disk | 56% used of 31G; journald capped at 200M |
+| Failed units | none |
+
 ## 2026-10-01 refresh (C0 reconciliation)
 
 Sources: state/vps mirror commit `aa066b1` (config and metrics 2026-10-01 18:45 +08), the [closeout record](evidence/2026-09-30-closeout-live-status.md) (frozen 2026-10-01 11:05 +08) and the [Luna activation record](evidence/2026-10-01-luna-codex-execution.md) (2026-10-01 17:18 +08). No server was contacted for this edit. Where this section conflicts with the 2026-09-30 tables below, this section wins.
