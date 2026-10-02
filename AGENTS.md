@@ -17,13 +17,19 @@ Do not revive an old architecture merely because its document is detailed.
 ## Repository control model
 
 - This repository is the single source of truth. `assisthub-attendance` and `runcaihub-infra` were deleted on 2026-09-24 after verifying their content is here; change `attendance/` and `infra/` here.
-- GitHub `main` is the control center. Construction happens on `area/<area>` branches in `.worktrees/<area>`; one primary writer per area. Merge a finished change group to `main` through a PR.
+- GitHub `main` is the integration truth. Use isolated branches/worktrees per independently buildable package (`area/<area>` for a single package, or a unique package branch/worktree). An area is a responsibility boundary, not a global lock: disjoint packages in the same area may run concurrently. Each shared file/interface has one owner at a time.
+- Workers write only explicitly assigned paths; they do not merge, push another worker's branch, or expand their scope. The controller owns integration, necessary diff review and final push/PR merge. Full rules: [REPOSITORY.md](docs/architecture/REPOSITORY.md).
 - Unlanded plans go to `docs/plans/`. Stage snapshots, drafts and freeze records stay in the area worktree, not on `main`. Superseded material goes to `docs/history/`.
 - Agents never fill in secrets. When a step needs a credential, stop and name the variable and its location for the user. Request the narrowest permission/scope that works.
 
 ## Personal-project engineering discipline
 
-- Default to one main implementer, one focused branch and one final review.
+- Ordinary small changes default to one main implementer, one focused branch and one focused review. Large projects with independent packages may build in parallel; dependency DAGs and independent write sets determine concurrency, not a fixed worker count.
+- Fix goals, non-goals, interfaces, Build/Acceptance DAGs, path ownership, acceptance and rollback before construction; workers implement the agreed design. Use ports/fakes/fixtures to unblock independent packages.
+- Use deterministic progress checks and process/timer waits; models intervene only on changes, anomalies or semantic decisions. Two failure rounds without new evidence become `BLOCKED`; independent work continues. Close background CLI stdin (`< /dev/null`).
+- Define acceptance packages during design; after RC, run independent nodes in parallel and dependencies in waves. Acceptance workers are read-only by default and never edit product code. Lower-cost models collect evidence/accept/triage; stronger models design, synthesize root causes and implement.
+- Use the standard `PASS`/`FAIL` receipt and failure classes in [REPOSITORY.md](docs/architecture/REPOSITORY.md). Cluster root causes before assigning a Repair Wave; revalidate only affected acceptance nodes and downstream dependencies.
+- Choose the lowest sufficient verification layer (unit → API → protocol → browser → Computer Use → human). Use Computer Use for UI issues and last-mile canaries; keep a risk-proportionate final E2E/canary for product releases and stronger readback/idempotency/rollback for high-risk effects.
 - Make one logical, revertable commit per meaningful change group; do not split work just to create process artifacts.
 - Do not create duplicate specs, evidence JSON, handoff documents and ledgers for ordinary changes. A delivery note needs: what changed, what was actually verified, what remains uncovered, and how to roll back.
 - Re-run only tests affected by code/interface/dependency changes. Unchanged areas do not need repeated full-suite validation.
@@ -31,6 +37,8 @@ Do not revive an old architecture merely because its document is detailed.
 - Contract/interface changes need both sides checked and one cross-boundary smoke test.
 - Persistence, permissions, external sends and migrations retain stronger negative/idempotency/recovery checks.
 - Do not treat test count, document size, agent count or repeated hashes as progress.
+
+These are the current long-term rules. The historical [2026-09-29 COORDINATION](docs/history/2026-09-29-mimi-upgrade/COORDINATION.md) grants no construction authority; its periodic model supervision is superseded. The one-writer constraint in [2026-10-01 convergence CONTROL](docs/plans/2026-10-01-convergence/CONTROL.md) is local to that convergence project, not a repository-wide concurrency cap. Lean Core's single database writer is a runtime invariant and remains unchanged.
 
 ## Hash/checksum policy
 
