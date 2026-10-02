@@ -227,3 +227,40 @@ class PatchTests(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class NewProgressTests(unittest.TestCase):
+    def test_new_progress_has_no_header_and_reports_errors_without_success_conversion(self):
+        self.assertTrue(hasattr(cards,'build_ui_card'),'U2 renderer missing')
+        steps=[('internet_outlined','网页搜索','example.org','',st,2.5) for st in ('complete','complete','error','in_progress')]
+        card=cards.build_ui_card(steps,True,12)
+        self.assertNotIn('header',card)
+        self.assertEqual(card['config']['summary']['content'],'完成 · 4 步 · 1 步出错')
+        panel=card['body']['elements'][0]
+        self.assertFalse(panel['expanded'])
+        self.assertEqual(panel['header']['title']['content'],'完成 · 4 步 · 1 步出错')
+        self.assertEqual(panel['header']['icon']['token'],'warning_outlined')
+        self.assertEqual(panel['header']['icon']['color'],'cus-maybe-fg')
+        self.assertIn('进行中',json.dumps(card,ensure_ascii=False))
+        self.assertNotIn('example.org?private',json.dumps(card))
+
+    def test_new_turn_terminal_fences_late_progress_and_preserves_unfinished_steps(self):
+        self.assertTrue(hasattr(cards.Turn,'finish'),'U2 terminal boundary missing')
+        turn=cards.Turn(Clock(),ui=True)
+        turn.update([{'id':'a','title':'web_search','status':'in_progress'}])
+        turn.finish('cancelled')
+        first=turn.card()
+        turn.update([{'id':'a','title':'web_search','status':'complete'},{'id':'late','title':'web_extract','status':'in_progress'}])
+        self.assertEqual(turn.card(),first)
+        self.assertNotIn('网页提取',json.dumps(first,ensure_ascii=False))
+        self.assertIn('进行中',json.dumps(first,ensure_ascii=False))
+
+    def test_empty_and_long_progress_are_protocol_bounded(self):
+        self.assertTrue(hasattr(cards,'build_ui_card'),'U2 renderer missing')
+        from feishu_result_cards import card_metrics
+        self.assertEqual(cards.build_ui_card([],False,0)['config']['summary']['content'],'正在处理')
+        steps=[('internet_outlined','网页搜索','https://example.org/a?token=secret#private',None,'complete',1) for _ in range(40)]
+        with self.assertRaises(ValueError):cards.build_ui_card(steps,True,40)
+        small=cards.build_ui_card(steps[:4],False,4)
+        self.assertNotIn('token=',json.dumps(small))
+        self.assertLessEqual(card_metrics(small)['components'],200)
