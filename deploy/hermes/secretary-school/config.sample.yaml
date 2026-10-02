@@ -148,5 +148,10 @@
         "model": "deepseek/deepseek-v4-flash"
       }
     ]
+  },
+  "tools": {
+    "tool_search": {
+      "enabled": "off"
+    }
   }
 }

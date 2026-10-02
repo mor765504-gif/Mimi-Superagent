@@ -58,12 +58,18 @@ class ResearchExportTests(unittest.TestCase):
         with self.assertRaises(rx.ExportError):
             rx.research_export(refs=['subagent-summary-0-link.txt'])
 
-    def test_non_json_input_fails_closed(self):
-        (self.deleg / 'subagent-summary-0-bad.txt').write_text('not json')
+    def test_prose_reports_are_bundled_and_garbage_fails_closed(self):
+        (self.deleg / 'subagent-summary-0-report.txt').write_text('# Mimi 报告\n正文', encoding='utf-8')
+        result = rx.research_export()
+        self.assertEqual(result['reports'], ['subagent-summary-0-report.txt'])
+        self.assertIn('reports/subagent-summary-0-report.md', result['files'])
+        self.assertEqual(len(result['products']), 2)
+        (self.deleg / 'subagent-summary-0-bin.txt').write_bytes(b'\xff\xfe\x00')
         with self.assertRaises(rx.ExportError):
-            rx.research_export(refs=['subagent-summary-0-bad.txt'])
-        self.assertFalse((self.home / 'cache' / 'documents').exists())
-
+            rx.research_export(refs=['subagent-summary-0-bin.txt'])
+        (self.deleg / 'subagent-summary-0-empty.txt').write_text('  ')
+        with self.assertRaises(rx.ExportError):
+            rx.research_export(refs=['subagent-summary-0-empty.txt'])
 
 if __name__ == '__main__':
     unittest.main()

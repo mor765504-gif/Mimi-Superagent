@@ -362,6 +362,8 @@ def inspect_profile(profile, *, env_file=None, protected_roots=(), lark_env_file
     scholar = _get(servers, 'scholar-raw', default={})
     check('mcp.scholar_raw_launch', lambda: _get(scholar, 'command') == '/usr/bin/python3' and
           _get(scholar, 'args') == [SCHOLAR_RAW_SERVER] and not _get(scholar, 'tools', 'include'))
+    # About 20 tools in total: keep them all eager so MCP tools such as research_export are visible.
+    check('config.tool_search_off', lambda: _get(config, 'tools', 'tool_search', 'enabled') == 'off')
     export = _get(servers, 'research-export', default={})
     check('mcp.research_export_launch', lambda: _get(export, 'command') == '/usr/bin/python3' and
           _get(export, 'args') == [RESEARCH_EXPORT_SERVER] and

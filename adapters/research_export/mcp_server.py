@@ -85,7 +85,7 @@ def _write_csv(path: Path, rows: list[dict], lead: list[str]) -> None:
             writer.writerow({k: _cell(row.get(k)) for k in keys})
 
 
-def _markdown(products: list[dict], features: list[dict], unresolved: list[dict]) -> str:
+def _markdown(products: list[dict], features: list[dict], unresolved: list[dict], reports: list[str]) -> str:
     names = [p['product'] for p in products]
     lines = ['# Competitive atlas', '', f'生成时间：{time.strftime("%Y-%m-%d %H:%M")}', '',
              '## 产品概览', '', '| 产品 | 功能数 | 来源数 | 未解决问题 | 输入文件 |', '|---|---|---|---|---|']
@@ -101,6 +101,8 @@ def _markdown(products: list[dict], features: list[dict], unresolved: list[dict]
     lines += ['', '## 未解决问题', '']
     for u in unresolved:
         lines.append(f"- **{u['product']}** {u.get('question', '')}（{u.get('why_unresolved', '')}）")
+    if reports:
+        lines += ['', '## 文字报告', ''] + [f'- `reports/{r}.md`' for r in reports]
     lines += ['', '完整字段见 `features.csv` / `features.jsonl`，来源见 `sources.csv`，原始结构见 `atlas.json`。', '']
     return '\n'.join(lines)
 
@@ -110,14 +112,21 @@ def research_export(refs=None, format: str = 'competitive_atlas', title: str = '
         raise ExportError('only format=competitive_atlas is supported')
     home = _home()
     paths = _resolve_refs(home, refs)
-    products, features, sources, unresolved, atlas = [], [], [], [], []
+    products, features, sources, unresolved, atlas, reports = [], [], [], [], [], []
     for p in paths:
         try:
-            data = json.loads(p.read_text(encoding='utf-8'))
-        except (UnicodeDecodeError, json.JSONDecodeError) as exc:
-            raise ExportError(f'{p.name} is not JSON: {exc}') from None
+            text = p.read_text(encoding='utf-8')
+        except UnicodeDecodeError:
+            raise ExportError(f'{p.name} is not UTF-8 text') from None
+        try:
+            data = json.loads(text)
+        except json.JSONDecodeError:
+            data = None
         if not isinstance(data, dict) or not isinstance(data.get('features'), list):
-            raise ExportError(f'{p.name} has no features list')
+            # A readable report (markdown/prose) rather than structured results: ship it as-is.
+            if text.strip():
+                reports.append((p, text))
+            continue
         name = str(data.get('product') or p.stem)
         atlas.append(dict(data, product=name, _ref=p.name))
         features += [dict(f, product=name) for f in data['features'] if isinstance(f, dict)]
@@ -126,10 +135,16 @@ def research_export(refs=None, format: str = 'competitive_atlas', title: str = '
         products.append({'product': name, 'ref': p.name, 'features': len(data['features']),
                          'sources': len(data.get('sources') or []), 'unresolved': len(data.get('unresolved') or [])})
 
+    if not products and not reports:
+        raise ExportError('no usable delegation results')
     run = time.strftime('%Y%m%d_%H%M%S')
     slug = re.sub(r'[^A-Za-z0-9_-]+', '-', title).strip('-')[:40] or 'competitive_atlas'
     out = home / 'cache' / 'documents' / 'research_export' / f'{run}_{slug}'
     out.mkdir(parents=True, exist_ok=False)
+    if reports:
+        (out / 'reports').mkdir()
+        for p, text in reports:
+            (out / 'reports' / (p.stem + '.md')).write_text(text, encoding='utf-8')
     (out / 'atlas.json').write_text(json.dumps({'format': 'competitive_atlas', 'generated_at': run,
                                                 'products': atlas}, ensure_ascii=False, indent=2), encoding='utf-8')
     with (out / 'features.jsonl').open('w', encoding='utf-8') as fh:
@@ -139,14 +154,16 @@ def research_export(refs=None, format: str = 'competitive_atlas', title: str = '
                                                 'capability_subdomain', 'description'])
     _write_csv(out / 'sources.csv', sources, ['product', 'source_id', 'title', 'url', 'source_type'])
     _write_csv(out / 'unresolved.csv', unresolved, ['product', 'id', 'question', 'why_unresolved'])
-    (out / 'atlas.md').write_text(_markdown(products, features, unresolved), encoding='utf-8')
+    (out / 'atlas.md').write_text(_markdown(products, features, unresolved, [p.stem for p, _ in reports]),
+                                  encoding='utf-8')
     zip_path = out.with_suffix('.zip')
+    files = sorted(str(f.relative_to(out)) for f in out.rglob('*') if f.is_file())
     with zipfile.ZipFile(zip_path, 'w', zipfile.ZIP_DEFLATED) as zf:
-        for f in sorted(out.iterdir()):
-            zf.write(f, f'{out.name}/{f.name}')
-    return {'zip': str(zip_path), 'media': f'MEDIA:{zip_path}', 'files': sorted(f.name for f in out.iterdir()),
-            'products': products, 'totals': {'features': len(features), 'sources': len(sources),
-                                             'unresolved': len(unresolved)},
+        for name in files:
+            zf.write(out / name, f'{out.name}/{name}')
+    return {'zip': str(zip_path), 'media': f'MEDIA:{zip_path}', 'files': files,
+            'products': products, 'reports': [p.name for p, _ in reports],
+            'totals': {'features': len(features), 'sources': len(sources), 'unresolved': len(unresolved)},
             'hint': '把 media 字段原样放进回复最后一行，网关会把 zip 发给用户。'}
 
 
@@ -156,9 +173,10 @@ SCHEMA = {'type': 'object', 'properties': {
     'format': {'type': 'string', 'enum': ['competitive_atlas']},
     'title': {'type': 'string', 'description': 'Short ASCII label for the bundle name.'}}}
 TOOL = {'name': 'research_export', 'inputSchema': SCHEMA,
-        'description': ('Export this profile\'s delegation results (subagent JSON summaries) as a competitive '
-                        'atlas bundle: atlas.md, atlas.json, features.jsonl/csv, sources.csv, unresolved.csv, '
-                        'zipped. Returns a MEDIA: tag to send the zip to the user.'),
+        'description': ('Export this profile\'s delegation results as a competitive atlas bundle: structured '
+                        'JSON summaries become atlas.md, atlas.json, features.jsonl/csv, sources.csv, '
+                        'unresolved.csv; prose reports are included under reports/. Zipped. Returns a MEDIA: '
+                        'tag to send the zip to the user.'),
         'annotations': {'readOnlyHint': False, 'destructiveHint': False, 'openWorldHint': False}}
 
 

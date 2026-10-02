@@ -221,7 +221,9 @@ _RESEARCH_ROUTE=('本轮路由：深度研究。先调用一次 delegate_task，
 
 # Every turn: the window model must know the Opus delegate exists, or it denies having it.
 _CAPABILITY=('能力说明：你有一个研究助手（Claude Opus 5.5），通过 delegate_task 调用，它能用 web_search 和 scholar-raw 学术库。'
-             '深度研究、或用户点名要用 Opus 时调用它；日常聊天和读书学习不要调用。')
+             '深度研究、或用户点名要用 Opus 时调用它；日常聊天和读书学习不要调用。'
+             '要导出或发送已有的研究结果（委派结果、竞品图谱等）时，调用 research_export 打包成 zip 发给用户，'
+             '不要为了导出重新派研究。')
 
 
 def _research_route(user_message):

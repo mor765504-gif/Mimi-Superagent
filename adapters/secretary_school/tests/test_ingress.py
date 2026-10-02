@@ -90,6 +90,7 @@ class ResearchToolTests(unittest.TestCase):
         self.assertIn('delegate_task', module.pre_llm_call(user_message='开题报告怎么写')['context'])
         self.assertIn('delegate_task', module._research_route('你能调用opus了吗'))
         self.assertIn('Opus', module.pre_llm_call(user_message='今天学到哪了')['context'])
+        self.assertIn('research_export', module.pre_llm_call(user_message='把结果导出发我')['context'])
         self.assertIsNone(module.pre_tool_call(tool_name='delegate_task', args={}))
 
     def test_other_tools_stay_blocked(self):
