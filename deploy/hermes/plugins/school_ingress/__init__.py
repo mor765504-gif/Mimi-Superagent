@@ -239,6 +239,15 @@ async def pre_command(surface='', command='', native_stop_event=None, native_sto
     return None
 
 
+# Research tools need no learning-turn credential: they read public sources and write nothing.
+_RESEARCH_EXACT={'web_search','web_extract','tool_describe','tool_search'}
+_RESEARCH_PREFIX=('mcp__scholar_raw__',)
+
+
+def _research_tool(tool_name):
+    return tool_name in _RESEARCH_EXACT or tool_name.startswith(_RESEARCH_PREFIX)
+
+
 def pre_tool_call(tool_name='', args=None, **kwargs):
     from adapters.secretary_school.mcp_server import TOOLS
     name=tool_name if tool_name in TOOLS else None
@@ -249,7 +258,9 @@ def pre_tool_call(tool_name='', args=None, **kwargs):
         except ImportError:
             name=None
     if name is None:
-        return {'action':'block','message':'学习窗口仅允许五项学习工具。'}
+        if _research_tool(tool_name):
+            return None
+        return {'action':'block','message':'学习窗口仅允许学习与研究工具。'}
     try:
         from adapters.secretary_school.mcp_server import _validate
         clean=dict(args or {}); clean.pop('_school_turn',None)

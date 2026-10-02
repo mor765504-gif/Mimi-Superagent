@@ -114,3 +114,15 @@ Core drop-in 的 `RuntimeDirectoryMode` 也影响既有 `/run/assisthub-core`，
 Hermes 初始化会 chmod(0700) 收紧 ACL mask。`patch_hermes_core_readonly_acl.py` 只保留默认 home/skills 上既有、独占的 Core traversal/read ACL；不给其他目录或身份新授权。先 `--check`，备份 native `hermes_constants.py` 后应用，再重启网关，核对 Core namespace 的实际原生发现及 `.env`/sessions 仍不可读。
 
 首次应用上述补丁时，如旧mask已经归零，必须在启动Core之前恢复既有mask（default home为x、skills为rx），否则已有published head的启动可见性检查会失败。先核对named Core授权与其他class为空，再修复；补丁负责后续Hermes初始化保持，不自动新增授权。
+
+### 2026-10-02 读博研究层：Opus 5.5 + OpenRouter 搜索 + 学术库
+
+已在 hk-vps-01 现场上线并验收（CLI 与飞书网关），本节把它收回仓库。
+
+- **模型**：`anthropic` / `claude-opus-5-5`，fallback OpenRouter `deepseek/deepseek-v4-flash`。凭据是 Claude 订阅 OAuth，存 profile 的 `.anthropic_oauth.json`（Hermes `hermes_pkce` 来源，自动刷新）。登录要跳转式：本机起 localhost 回调（同 Hermes client_id，`redirect_uri=http://localhost:<port>/callback`），换 token 后经 SSH 原子写入该文件，属主 `assisthub-school`、0600；不在终端粘贴 code。`/opt/hermes-agent/venv` 需以 root 预装 `anthropic==0.87.0`（school 用户 lazy-install 无写权限）。
+- **出口**：香港直连 Anthropic 返回 403。sing-box `hermes-openai-in`（`127.0.0.1:18081`）首条规则的 `domain_suffix` 追加 `anthropic.com`、`claude.ai`、`claude.com` → `KR_TEST`；school `.env` 设 `HTTPS_PROXY`/`NO_PROXY`（见 `.env.example`）。sing-box 配置不在本仓库，改前备份、`sing-box check` 后重启；重启会短暂打断经代理的 SSH/订阅用户。
+- **搜索**：插件 `deploy/hermes/plugins/openrouter_web`（复制到 profile `plugins/`），`web.search_backend: openrouter_web`。每次检索并发调用 OpenRouter `web` 插件的 `exa`、`perplexity` 引擎，按 URL 去重合并；单个引擎失败不影响另一个。`OPENROUTER_WEB_ENGINES` 可改引擎。Firecrawl 在 OpenRouter 是 BYOK，未配 key 时 500；OpenRouter `web_fetch` 不把原文返回调用方，所以 `extract_backend: exa`（Hermes 自带 keyless）。
+- **学术库**：`adapters/scholar_raw/mcp_server.py`，标准库 stdio MCP，`/usr/bin/python3` 启动，工具全部 readOnly。Semantic Scholar 无 key 时常 429。
+- **入口放行**：`school_ingress.pre_tool_call` 对 `web_search`、`web_extract`、`tool_describe`、`tool_search`、`mcp__scholar_raw__*` 直接放行；其他非学习工具仍拦截，五项学习工具认证不变。不开 browser/terminal。
+- **预检**：`preflight.py` 相应改为要求 Opus、`openrouter_web` 插件、`RESEARCH_TOOLSETS` 与 scholar-raw 启动路径（`/opt/assisthub-lean/current/adapters/scholar_raw/mcp_server.py`）。现场版本暂用 `/opt/assisthub-school/scholar_raw_mcp.py`，下次发布 release 时把 config 改到上述路径。
+- **回滚**：恢复 `/root/runcaihub-backups/school-opus-20261002T205725` 里的 config/.env、把 `plugins/school_ingress` 换回 release 软链（原目标记在同目录 `school_ingress.symlink-target`）、删 `plugins/openrouter_web`，重启 `assisthub-school`；sing-box 用 `config.json.pre-anthropic-kr-20261002T205725`。

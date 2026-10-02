@@ -76,4 +76,14 @@ class IngressTests(unittest.TestCase):
         result=asyncio.run(fresh.call_tool('query_learned_material',{'query':'会议'}))
         self.assertIn('Not tested',result['data']['records'][0]['note']['unknowns'])
 
+
+class ResearchToolTests(unittest.TestCase):
+    def test_research_tools_pass_without_turn_credential(self):
+        for tool in ('web_search', 'web_extract', 'mcp__scholar_raw__openalex_search'):
+            self.assertIsNone(module.pre_tool_call(tool_name=tool, args={'query': 'x'}))
+
+    def test_other_tools_stay_blocked(self):
+        for tool in ('terminal', 'browser_navigate', 'mcp__scholar_raw_evil', 'web_search_x'):
+            self.assertEqual(module.pre_tool_call(tool_name=tool, args={})['action'], 'block')
+
 if __name__=='__main__': unittest.main()

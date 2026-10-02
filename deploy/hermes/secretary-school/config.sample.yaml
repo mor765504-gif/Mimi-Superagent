@@ -1,7 +1,7 @@
 {
   "model": {
-    "default": "deepseek/deepseek-v4-flash",
-    "provider": "openrouter"
+    "default": "claude-opus-5-5",
+    "provider": "anthropic"
   },
   "gateway": {
     "standalone": true
@@ -31,7 +31,8 @@
   "plugins": {
     "enabled": [
       "mimi_tavern",
-      "school_ingress"
+      "school_ingress",
+      "openrouter_web"
     ]
   },
   "platforms": {
@@ -62,10 +63,14 @@
   },
   "platform_toolsets": {
     "feishu": [
-      "mcp-secretary-school"
+      "mcp-secretary-school",
+      "web",
+      "mcp-scholar-raw"
     ],
     "cli": [
-      "mcp-secretary-school"
+      "mcp-secretary-school",
+      "web",
+      "mcp-scholar-raw"
     ]
   },
   "mcp_servers": {
@@ -93,6 +98,35 @@
           "manage_learning"
         ]
       }
+    },
+    "scholar-raw": {
+      "command": "/usr/bin/python3",
+      "args": [
+        "/opt/assisthub-lean/current/adapters/scholar_raw/mcp_server.py"
+      ],
+      "timeout": 120,
+      "env": {
+        "PYTHONDONTWRITEBYTECODE": "1"
+      }
     }
+  },
+  "fallback_providers": [
+    {
+      "provider": "openrouter",
+      "model": "deepseek/deepseek-v4-flash"
+    }
+  ],
+  "provider_routing": {
+    "order": [
+      "gmicloud",
+      "deepinfra",
+      "streamlake"
+    ],
+    "data_collection": "deny"
+  },
+  "web": {
+    "search_backend": "openrouter_web",
+    "extract_backend": "exa",
+    "extract_char_limit": 60000
   }
 }

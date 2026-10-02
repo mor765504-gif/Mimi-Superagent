@@ -32,6 +32,9 @@ REQUIRED_ENV = (
 )
 TOOLS = {'enroll_learning_book', 'study_book', 'get_learning_progress',
          'query_learned_material', 'manage_learning'}
+# Research tools (2026-10-02): OpenRouter web search and the read-only scholarly-database MCP.
+RESEARCH_TOOLSETS = ['mcp-secretary-school', 'web', 'mcp-scholar-raw']
+SCHOLAR_RAW_SERVER = '/opt/assisthub-lean/current/adapters/scholar_raw/mcp_server.py'
 RUNTIME_BLOCKERS = (
     'runtime.school_ingress_native', 'runtime.authenticated_turn_bridge',
     'runtime.p2_runner', 'runtime.p6_publisher_discovery',
@@ -301,8 +304,10 @@ def inspect_profile(profile, *, env_file=None, protected_roots=(), lark_env_file
           _get(config, 'memory', 'provider') == '' and
           _get(config, 'memory', 'memory_enabled') is False and
           _get(config, 'memory', 'user_profile_enabled') is False)
-    check('config.chat_model', lambda: _get(config, 'model', 'provider') == 'openrouter' and
-          _get(config, 'model', 'default') == 'deepseek/deepseek-v4-flash')
+    check('config.chat_model', lambda: _get(config, 'model', 'provider') == 'anthropic' and
+          _get(config, 'model', 'default') == 'claude-opus-5-5')
+    check('config.web_backend', lambda: _get(config, 'web', 'search_backend') == 'openrouter_web' and
+          _get(config, 'web', 'extract_backend') == 'exa')
     check('config.persona_engine', lambda: _get(config, 'context', 'engine') == 'mimi_tavern')
     for plugin in ('mimi_tavern', 'school_ingress'):
         check('plugins.' + plugin + '_enabled', lambda plugin=plugin:
@@ -311,8 +316,9 @@ def inspect_profile(profile, *, env_file=None, protected_roots=(), lark_env_file
         # Do not import plugin code or run PluginManager (it can write reports).
         check('plugins.' + plugin + '_mount', lambda plugin=plugin:
               _plugin_mount(profile / 'plugins' / plugin))
+    check('plugins.openrouter_web_mount', lambda: _plugin_mount(profile / 'plugins' / 'openrouter_web'))
     check('plugins.allowlist', lambda: set(_get(config, 'plugins', 'enabled', default=[])) ==
-          {'mimi_tavern', 'school_ingress'})
+          {'mimi_tavern', 'school_ingress', 'openrouter_web'})
     check('skills.mount_policy', lambda: _get(config, 'skills', 'external_dirs') == [] and
           not _get(config, 'skills', 'create_dir') and
           _skills_mount(profile))
@@ -341,11 +347,14 @@ def inspect_profile(profile, *, env_file=None, protected_roots=(), lark_env_file
           os.access(command, os.X_OK) and
           _get(mcp, 'args') in (['-m', 'adapters.secretary_school.mcp_server'], ['-m', 'adapters.secretary_school.mcp_runtime']) and
           type(_get(mcp, 'timeout')) is int and 0 < _get(mcp, 'timeout') <= 300)
-    check('mcp.tool_allowlist', lambda: isinstance(servers, dict) and set(servers) == {'secretary-school'} and
+    check('mcp.tool_allowlist', lambda: isinstance(servers, dict) and set(servers) == {'secretary-school', 'scholar-raw'} and
           set(_get(mcp, 'tools', 'include', default=[])) == TOOLS and
           not _get(mcp, 'tools', 'exclude') and
-          _get(config, 'platform_toolsets', 'feishu') == ['mcp-secretary-school'] and
-          _get(config, 'platform_toolsets', 'cli') == ['mcp-secretary-school'])
+          _get(config, 'platform_toolsets', 'feishu') == RESEARCH_TOOLSETS and
+          _get(config, 'platform_toolsets', 'cli') == RESEARCH_TOOLSETS)
+    scholar = _get(servers, 'scholar-raw', default={})
+    check('mcp.scholar_raw_launch', lambda: _get(scholar, 'command') == '/usr/bin/python3' and
+          _get(scholar, 'args') == [SCHOLAR_RAW_SERVER] and not _get(scholar, 'tools', 'include'))
     mcp_env = _get(mcp, 'env', default={})
     allowed_mcp_env = (MCP_ENV if _get(mcp, 'args') == ['-m', 'adapters.secretary_school.mcp_server'] else
                        {'PYTHONPATH','PYTHONDONTWRITEBYTECODE','SCHOOL_OWNER_ID','SCHOOL_CHAT_ID','SCHOOL_BROKER_SOCKET','SCHOOL_TURN_KEY_FILE'})
