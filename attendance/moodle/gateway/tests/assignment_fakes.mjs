@@ -27,9 +27,9 @@ export async function privateDir(t) {
   return root;
 }
 export async function fixture(name) { return readFile(new URL(`./fixtures/assignment/${name}`, import.meta.url), 'utf8'); }
-export async function syntheticRanges({instance=true,blocked=false,mutate=html=>html}={}) {
+export async function syntheticRanges({instance=true,blocked=false,mutate=html=>html,graded=false}={}) {
   const assignment=ref('course_module',71),calls=[];
-  let html=await fixture('ranges.html');
+  let html=await fixture(graded?'ranges-graded.html':'ranges.html');
   if(!instance)html=html.replace(' data-assignmentid="901"','').replace('<input type="hidden" name="id" value="901">','');
   html=mutate(html);
   const data={html,url:'https://school.invalid/mod/assign/view.php?id=71',cmid:71,module_instance_id:null,fetched_at:'2026-10-03T00:00:00Z'};
