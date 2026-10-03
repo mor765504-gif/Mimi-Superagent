@@ -16,6 +16,14 @@
 
 测试：RED 两项（`cus-clear` 默认值、工具标签）失败后修复；本机 Hermes venv 跑 style/result/task/evidence/delivery/patch **149 tests / OK / 12 skip**，12 项 skip 都要 VPS 审计源码或隔离 SDK，由发布分支在 VPS 上补跑。不带仓库根目录的 `PYTHONPATH` 时，`EvidenceRuntimeTests` 会因 `No module named 'adapters'` 报 4 个错，干净的 origin/main 同样如此，属于环境问题。
 
+### 2026-10-04 发布回执：`faee35e9`
+
+主线合入 [PR #174](https://github.com/mor765504-gif/assisthub/pull/174)（merge `b04ff6986fb310bf9400e91e37bdb5ba2f7c39dd`，required CI 4/4 通过）。main 上还有尚未部署的并行改动，所以发布用的是从线上 `fc5476ae` 精确 cherry-pick 出来的 release 分支 `claude/lark-ui-polish-release` = `faee35e95b010d4282025ea182f0d4fa467d21be`，代码补丁与 main 逐行一致。
+
+- 测试：release 在本机 Hermes venv（含精确 Hermes Git 对象）上 **113 tests / OK / 12 skip**；在 VPS Python 3.12.14 上用审计源码副本加隔离空 HOME 跑 **113 tests / OK / 8 skip**。两边 skip 互补：本机 skip 的是审计源码和 SDK 类测试，VPS skip 的是需要 `c07501ec` Git 对象的测试。
+- 部署：沿用上一轮的严格流程。用上一版补丁包对线上源码做计划，结果为空，确认线上就是 `fc5476ae` 安装态；新计划只有 `assisthub_feishu_ui/feishu_card_style.py`、`assisthub_feishu_ui/feishu_task_cards.py`、`plugins/platforms/feishu/assisthub_task_cards.py` 三个文件。第一次 prepare 被变更集断言拦下，原因是 macOS tar 带进了 `._*.png` 元数据文件，当时还没有任何副作用；删掉这些文件后计划恢复为三个文件，再继续执行。之后依次通过：备份三个运行文件和五份配置，临时关闭重启通知，排空到零活动，干净停止，安装，编译，幂等检查（重复安装为 NOOP），启动；启动门（无 boot-send 超时或失败），5 个 profile 全部 connected，session store OK，没有待处理标记；五份配置恢复原字节，清除 drain。systemd 读回 `active/running`、`Result=success`，网关 `running`，active_agents 为 0。UI 仍只在测试模式下对独立测试群生效，没有扩大范围。
+- 线上复验：用**已安装**的渲染函数生成进度卡（4 步，含 `vision_analyze` 失败）和 3 行结果卡，发到测试群。桌面 Light 模式下两张卡都没有灰块；「看图」用 `image_outlined` 并标红色「出错」，「查看待办」用 `todo_outlined`；结果卡的磁贴、胶囊、按钮显式颜色保持不变。透明令牌与主题无关，本轮没有另截 Dark 模式。
+
 ## 本轮发布结论（2026-10-03，UTC+8）
 
 U0–U4为记录范围内的CODE_VERIFIED。主线产品 `73b2368c4fcf763ebc4a8abd8e4bc36acf378ae6`，功能修复 [PR #161](https://github.com/mor765504-gif/assisthub/pull/161)；VPS精确发布 `fc5476aea246572f6f205ff324938ca679e1c6a8`，不含并行PR154能力扩展。发布基线受影响result/delivery和安装后E2E **68 tests / 11.026s / OK / 0 skip**；主线受影响回归81项通过，安装E2E的网络与模型边界仍为fake。
