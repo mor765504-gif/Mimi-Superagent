@@ -146,6 +146,125 @@
         "PYTHONPATH": "/opt/assisthub-lean/current/core:/opt/assisthub-lean/current",
         "PYTHONDONTWRITEBYTECODE": "1"
       }
+    },
+    "grounding": {
+      "enabled": false,
+      "command": "/opt/assisthub-school/venv/bin/python",
+      "args": [
+        "-m",
+        "adapters.grounding.mcp_server"
+      ],
+      "timeout": 150,
+      "tools": {
+        "include": [
+          "time_now",
+          "weekday",
+          "convert_time"
+        ]
+      },
+      "env": {
+        "PYTHONPATH": "/opt/assisthub-lean/current/core:/opt/assisthub-lean/current",
+        "PYTHONDONTWRITEBYTECODE": "1"
+      }
+    },
+    "search-evidence": {
+      "enabled": false,
+      "command": "/opt/assisthub-school/venv/bin/python",
+      "args": [
+        "-m",
+        "adapters.search_evidence.mcp_server"
+      ],
+      "timeout": 150,
+      "tools": {
+        "include": [
+          "search_sources",
+          "read_source",
+          "build_evidence"
+        ]
+      },
+      "env": {
+        "PYTHONPATH": "/opt/assisthub-lean/current/core:/opt/assisthub-lean/current",
+        "PYTHONDONTWRITEBYTECODE": "1",
+        "ASSISTHUB_OWNER_REF": "__BIND_AUTHENTICATED_OWNER__",
+        "ASSISTHUB_CHAT_ID": "__BIND_AUTHENTICATED_CHAT__",
+        "ASSISTHUB_TASK_REF": "__BIND_AUTHENTICATED_TASK__",
+        "ASSISTHUB_CAPABILITY_HOST_FACTORY": "__TRUSTED_HOST_MODULE__:load_host_context"
+      }
+    },
+    "official-sources": {
+      "enabled": false,
+      "command": "/opt/assisthub-school/venv/bin/python",
+      "args": [
+        "-m",
+        "adapters.official_sources.mcp_server"
+      ],
+      "timeout": 150,
+      "tools": {
+        "include": [
+          "check_source_updates",
+          "list_source_packs"
+        ]
+      },
+      "env": {
+        "PYTHONPATH": "/opt/assisthub-lean/current/core:/opt/assisthub-lean/current",
+        "PYTHONDONTWRITEBYTECODE": "1",
+        "ASSISTHUB_OWNER_REF": "__BIND_AUTHENTICATED_OWNER__",
+        "ASSISTHUB_CHAT_ID": "__BIND_AUTHENTICATED_CHAT__",
+        "ASSISTHUB_TASK_REF": "__BIND_AUTHENTICATED_TASK__",
+        "ASSISTHUB_CAPABILITY_HOST_FACTORY": "__TRUSTED_HOST_MODULE__:load_host_context"
+      }
+    },
+    "multimodal": {
+      "enabled": false,
+      "command": "/opt/assisthub-school/venv/bin/python",
+      "args": [
+        "-m",
+        "adapters.multimodal.mcp_server"
+      ],
+      "timeout": 150,
+      "tools": {
+        "include": [
+          "inspect_media",
+          "parse_document",
+          "transcribe_audio",
+          "inspect_visual",
+          "analyze_video"
+        ]
+      },
+      "env": {
+        "PYTHONPATH": "/opt/assisthub-lean/current/core:/opt/assisthub-lean/current",
+        "PYTHONDONTWRITEBYTECODE": "1",
+        "ASSISTHUB_OWNER_REF": "__BIND_AUTHENTICATED_OWNER__",
+        "ASSISTHUB_CHAT_ID": "__BIND_AUTHENTICATED_CHAT__",
+        "ASSISTHUB_TASK_REF": "__BIND_AUTHENTICATED_TASK__",
+        "ASSISTHUB_CAPABILITY_HOST_FACTORY": "__TRUSTED_HOST_MODULE__:load_host_context",
+        "ASSISTHUB_BLOB_ROOT": "__HOST_CONTROLLED_BLOB_ROOT__",
+        "ASSISTHUB_BAILIAN_ENV": "/etc/assisthub-providers/bailian.env"
+      }
+    },
+    "research-bundle": {
+      "enabled": false,
+      "command": "/opt/assisthub-school/venv/bin/python",
+      "args": [
+        "-m",
+        "adapters.research_export.mcp_server"
+      ],
+      "timeout": 150,
+      "tools": {
+        "include": [
+          "export_bundle"
+        ]
+      },
+      "env": {
+        "PYTHONPATH": "/opt/assisthub-lean/current/core:/opt/assisthub-lean/current",
+        "PYTHONDONTWRITEBYTECODE": "1",
+        "ASSISTHUB_OWNER_REF": "__BIND_AUTHENTICATED_OWNER__",
+        "ASSISTHUB_CHAT_ID": "__BIND_AUTHENTICATED_CHAT__",
+        "ASSISTHUB_TASK_REF": "__BIND_AUTHENTICATED_TASK__",
+        "ASSISTHUB_CAPABILITY_HOST_FACTORY": "__TRUSTED_HOST_MODULE__:load_host_context",
+        "ASSISTHUB_BLOB_ROOT": "__HOST_CONTROLLED_BLOB_ROOT__",
+        "ASSISTHUB_OUTPUT_ROOT": "__HOST_CONTROLLED_OUTPUT_ROOT__"
+      }
     }
   },
   "web": {

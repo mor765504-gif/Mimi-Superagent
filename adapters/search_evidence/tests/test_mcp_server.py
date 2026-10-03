@@ -1,0 +1,87 @@
+import importlib
+import unittest
+from adapters.search_evidence.tests.fakes import FakeHTTP, host
+
+
+class SearchMCPTests(unittest.TestCase):
+    def setUp(self):
+        self.m = importlib.import_module('adapters.search_evidence.mcp_server')
+
+    def test_schemas(self):
+        tools = {t['name']: t for t in self.m.tools_list()}
+        self.assertEqual(set(tools), {'search_sources', 'read_source', 'build_evidence'})
+        self.assertEqual(tools['build_evidence']['inputSchema']['required'], ['candidate_refs'])
+        for t in tools.values():
+            self.assertFalse(t['inputSchema']['additionalProperties'])
+            self.assertNotIn('budget', t['inputSchema']['properties'])
+
+    def test_unconfigured(self):
+        for name, args in [('search_sources', {'query': 'synthetic'}), ('read_source', {'ref': 'ref-a'}),
+                           ('build_evidence', {'candidate_refs': ['ref-a']})]:
+            self.assertEqual(self.m.call_tool(name, args, host_ctx={})['status'], 'unavailable')
+
+    def test_reject_bindings(self):
+        for key in ('owner', 'chat', 'task_ref', 'budget', 'credential_ref', 'path', 'host_ctx'):
+            with self.assertRaises(ValueError):
+                self.m.call_tool('search_sources', {'query': 'x', key: 'evil'}, host_ctx=host())
+        with self.assertRaises(ValueError):
+            self.m.call_tool('search_sources', {'query': 'x', 'freshness': {'owner_ref': 'evil'}}, host_ctx=host())
+        with self.assertRaises(ValueError):
+            self.m.call_tool('build_evidence', {'candidate_refs': [], 'task_ref': 'other'}, host_ctx=host())
+
+    def test_ddg_fake_success_and_default_providers(self):
+        ctx = host()
+        ctx['ddg_http'] = FakeHTTP()
+        result = self.m.call_tool('search_sources', {'query': 'synthetic'}, host_ctx=ctx)
+        self.assertEqual(result['status'], 'ok')
+        data = result['data']['capability_result']['data']
+        self.assertFalse(data['body_read'])
+        self.assertEqual(data['candidates'][0]['provider'], 'ddg_html')
+        self.assertEqual([p.name for p in self.m.default_providers({})], ['ddg_html', 'openrouter_web'])
+
+    def test_direct_missing_credential(self):
+        ctx = host()
+        ctx['direct_provider_names'] = ['exa']
+        result = self.m.call_tool('search_sources', {'query': 'synthetic'}, host_ctx=ctx)
+        self.assertEqual(result['error']['code'], 'needs_authorization')
+
+    def test_read_then_build_retains_locators(self):
+        from adapters.search_evidence.tests.test_evidence import Fetch, host as evidence_host
+        ctx = evidence_host()
+        ctx['fetch_port'] = Fetch(b'<p>Synthetic policy.</p>')
+        read = self.m.call_tool('read_source', {'ref': 'https://example.org/policy'}, host_ctx=ctx)
+        self.assertEqual(read['status'], 'ok')
+        row = read['data']['capability_result']['data']
+        ctx.update(resolve_candidate=lambda ref: row,
+                   evidence_policy={'scope': 'synthetic', 'checked_within_scope': True})
+        pack = self.m.call_tool('build_evidence', {'candidate_refs': ['candidate-a'], 'task_ref': ctx['task_ref']}, host_ctx=ctx)
+        self.assertEqual(pack['status'], 'ok')
+        self.assertEqual(pack['data']['capability_result']['data']['items'][0]['locator']['kind'], 'paragraph')
+
+    def test_stdio_all_servers_unconfigured_and_reject_host(self):
+        import contextlib
+        import io
+        import json
+        from unittest.mock import patch
+        from adapters.grounding.mcp_server import serve
+        from adapters.official_sources import mcp_server as official
+        from adapters.multimodal import mcp_server as multimodal
+        from adapters.research_export import mcp_server as export
+        from adapters.capability_contracts import MaterialRef
+        material = MaterialRef({'source_id': 'synthetic'}, 'r1', 'a'*64, 'text/plain', 'a', 'blob',
+                               '2026-10-03T00:00:00Z', (), 'original').to_dict()
+        cases = [(self.m, 'search_sources', {'query': 'synthetic'}),
+                 (official, 'check_source_updates', {'source_id': 'synthetic'}),
+                 (multimodal, 'inspect_media', {'material_ref': material}),
+                 (export, 'export_bundle', {'format': 'materials_pack', 'material_refs': ['ref-a']})]
+        for server, name, args in cases:
+            with self.subTest(name=name):
+                reqs = [{'id': 1, 'method': 'tools/list'}, {'id': 2, 'method': 'tools/call', 'params': {'name': name, 'arguments': args}},
+                        {'id': 3, 'method': 'tools/call', 'params': {'name': name, 'arguments': dict(args, budget=1)}}]
+                out = io.StringIO()
+                with patch.dict('os.environ', {}, clear=True), patch('sys.stdin', io.StringIO('\n'.join(map(json.dumps, reqs)))), contextlib.redirect_stdout(out):
+                    server.main()
+                replies = list(map(json.loads, out.getvalue().splitlines()))
+                self.assertTrue(replies[0]['result']['tools'])
+                self.assertEqual(json.loads(replies[1]['result']['content'][0]['text'])['status'], 'unavailable')
+                self.assertEqual(replies[2]['error']['code'], -32602)
