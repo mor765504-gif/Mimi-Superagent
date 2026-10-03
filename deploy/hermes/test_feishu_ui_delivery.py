@@ -748,6 +748,36 @@ class RuntimeTests(unittest.IsolatedAsyncioTestCase):
         raw=json.dumps(wire,ensure_ascii=False)
         self.assertIn('done_outlined',raw);self.assertIn('已选择 · ',raw)
 
+    async def test_wire_disabled_buttons_match_renderer_neutral_background(self):
+        from feishu_result_cards import validate_result,render_result
+        b,cid,data=self.callback_fixture()
+        view=validate_result({'conclusion':'合成选择','groups':[],'buttons':[
+            {'id':'go','label':'接着查','kind':'primary'},
+            {'id':'stop','label':'先这样','kind':'secondary'}]})
+        def buttons(node):
+            if isinstance(node,dict):
+                if any(v.get('type')=='callback' for v in node.get('behaviors',[])):yield node
+                for value in node.values():yield from buttons(value)
+            elif isinstance(node,list):
+                for value in node:yield from buttons(value)
+        for chosen in (None,'go','stop'):
+            card={'state':'selected','chosen_button_id':chosen,'selected_at':'18:42'} if chosen else {'state':'text_replied'}
+            with self.subTest(chosen=chosen):
+                wire=render_result(view,capabilities={'card_id':cid,'revision':1})
+                self.ui.disable_choice_wire(wire,card,cid)
+                for node in buttons(wire):
+                    bid=node['behaviors'][0]['value']['button_id'];label=node['elements'][0]
+                    self.assertTrue(node['disabled'])
+                    if bid==chosen:
+                        self.assertEqual(node['background_style'],'cus-btn' if bid=='go' else 'cus-group')
+                        self.assertEqual(label['text']['text_color'],'cus-btn-text' if bid=='go' else 'default')
+                        self.assertEqual(label['icon']['token'],'done_outlined')
+                    else:
+                        self.assertEqual(node['background_style'],'cus-group')
+                        self.assertEqual(label['text']['text_color'],'default')
+                        self.assertNotIn('icon',label)
+                self.assertEqual(wire,render_result(view,card,{'card_id':cid,'revision':1}))
+
     async def test_restart_choice_restores_original_wire_despite_lossy_get_message(self):
         from dataclasses import replace
         from types import ModuleType
