@@ -17,6 +17,13 @@ SCHEMA_VERSION = 18  # SQLite canonical schema; ordered deltas recorded in schem
 CONFIG_KEYS = {
     "DEFAULT_P34_KEY_FILE": "Private default host service-key file; not model input.",
     "ASSISTHUB_CORE_HOST_SOCKET": "Optional owner-only socket for trusted learning ingestion and skill releases.",
+    "ASSISTHUB_BAILIAN_ENV": "Host-owned Bailian binding/credential file path; secret contents never enter model arguments or Git.",
+    "ASSISTHUB_BLOB_ROOT": "Host-owned private blob root for capability adapters; never model arguments.",
+    "ASSISTHUB_CAPABILITY_HOST_FACTORY": "Deployment-owned module:callable supplying trusted capability context; never model arguments.",
+    "ASSISTHUB_CHAT_ID": "Host-bound capability delivery chat; never model arguments.",
+    "ASSISTHUB_OUTPUT_ROOT": "Host-owned capability artifact output root; never model arguments.",
+    "ASSISTHUB_OWNER_REF": "Host-bound authenticated capability owner reference; never model arguments.",
+    "ASSISTHUB_TASK_REF": "Host-bound capability task reference; never model arguments.",
     **{prefix + suffix: description for prefix in ("FRUGAL", "SECRETARY", "SCHOOL", "DEFAULT")
        for suffix, description in (("_OWNER_ID", "Core-bound identity; never model arguments."),
                                    ("_CHAT_ID", "Core-bound resource delivery chat; never model arguments."))},
