@@ -6,17 +6,42 @@
 
 用户质疑后，总控只读核对实际 turn_context：施工 Curie 最初为 Sol 6.1 High，但于本地时间16:45的恢复后实际变为 Astra High；此前仍按 Sol 回报不准确。桌面 Poincare、已关闭的评审 Gauss 均为 Sol 6.1 High。总控已关闭 Curie，替换唯一施工 writer Helmholtz，并实际核对新 turn_context 为 `gpt-6.1-sol / high`；代码、未提交诊断 diff、测试失败与私有运行证据均保留，没有 reset。该纠正仅涉及工程 worker，不改 Hermes 运行时模型路由。
 
-诊断候选尚未交付：两条脱敏日志测试及 delivery44项通过，但 writer 与总控的 audited 安装后 E2E 均60秒超时；总控整组45tests/143.899s为FAIL（1 error）。当前不得部署该未提交候选或将其记作 CODE_VERIFIED，替换 worker 继续定位超时根因。
+诊断初次验收（历史失败，保留）：两条脱敏日志测试及 delivery44项通过，但 writer 与总控的 audited 安装后 E2E 均60秒超时；总控整组45tests/143.899s为FAIL（1 error）。当时禁止部署该未提交候选，替换 worker 随后定位并按原门槛复验，结果见下。
 
-### 诊断候选 `bd0bf619`：有界复验通过，尚未部署
+### 诊断产品 `bd0bf619`：有界复验通过，PR #155 已合并
 
 替换 Sol worker 获取15/30/45秒实际栈：旧 `c591302f` 的有效对照同样在 `_load_lark_oapi` 的 SDK 导入链超时，模块持续变化，诊断 diff 不是超时的必要条件。修复私有诊断脚本的两次准备错误不计为验收；没有修改产品、缩减验收或延长60秒子进程门。
 
 原仓库 `AuditedInstalledNativeTests` 最终 **1 test / 62.155s / OK / exit0 / 0 skip**；62.155s包含复制与安装，子进程在原60秒限制内结束并包含 `INSTALLED_NATIVE_FAKE_E2E_PASS`。delivery44项复用总控已通过的独立结果。诊断只记录本UI namespace到达、ID字段存在性、loop关系、拒绝阶段、异常类及状态，不记录身份值、payload、标签、异常正文；accept/duplicate/reject和其他namespace行为不变。主控已审diff。
 
+诊断 [PR #155](https://github.com/mor765504-gif/assisthub/pull/155) required CI [通过](https://github.com/mor765504-gif/assisthub/actions/runs/37119306530/job/111192158388)，2m22s；合入 `fd924705c8f82374718b690fa17dd5da2a1dacef`。诊断不改变按钮业务，不代表真实 callback 已修好。
+
 后续两个原生测试请求（第二卡18:49、安全printf进度19:03）在桌面均有真实@、绿色勾用户气泡、空输入框，但当前未收到回合结果。已停止更多发送；静态进度不替代此失败。5个已服务profile的app_id已只读核对全部唯一，其他WS复用default计数0。诊断部署后需一次真实边界证据，当前按钮/文字关闭/动态进度仍未验收。
 
-## 最新部署：`c591302f`（2026-10-03）
+## 作用域修复候选：`9fdef72e`，CODE_VERIFIED，待更新 VPS
+
+产品固定为 `9fdef72e8f8030eca2b1dc33e89a1e0cfb7af7bc`。实际失败链为 `bind_turn → ui_env → get_secret('HERMES_FEISHU_UI_MODE')`：UI callback、普通文字入站的前置处理及恢复入口未进入原生 runtime profile scope，multiplex secret guard 正确拒绝。只在上述 UI 边界复用 runner 的 `_profile_scope_for_source`，scope 持续覆盖接纳、后台任务创建及恢复 dispatch；原 actor/app/chat/message/session 校验保持，其他 namespace 沿旧入口，不使用 callback 值选 profile，不关闭 guard、不改业务权限/模型路由。
+
+- RED：真实原生 guard，callback 单项1.102s失败；扩展为 callback/text/recover 三个失败子项，1 test/2.375s。过程中的恢复隔离回归由总控审diff发现，首条绑定异常使整批中断的RED为1 test/3.144s。
+- GREEN：恢复原逐条绑定异常隔离，保留 dispatch 异常传播；7项定向检查/3.159s通过。完整受影响 delivery + `AuditedInstalledNativeTests` **46 tests / 10.605s / OK / exit0 / 0 skip**，原测试命令和60秒子进程门未放宽。
+- 新测试使用实际 audited Hermes 的 `secret_scope`、原生 profile context 和 `GatewayTurnMixin`，独立合成 home/env；身份/发送端口保留 fake，安装后 E2E 保留原真实源码/SDK、native SessionStore/TurnRunner。验证默认profile、ambient secondary不泄漏、foreign profile/actor拒绝、context恢复、后台task继承、重复接纳不新增事件；失败条 journal 保留且后条可恢复。
+- 总控审最终两文件diff、修复反馈及scope退出语义；不重复未改动renderer/完整patcher测试。writer已停止产品修改。当前live仍为 `bd0bf619`；此候选通过离线验证不能代替新的真实点击、文字关闭和动态进度验收。
+
+## 最新部署：安全诊断 `bd0bf619`（2026-10-03）
+
+在 PR #155 合入后由实际核实为 Sol 6.1 High 的唯一 writer 更新既有 VPS。实际 plan 精确为 `assisthub_feishu_ui/feishu_ui_delivery.py` 一个文件；当前文件和五份临时通知配置另行备份，最初及 c591 备份均保留。首次 prepare 误用20秒新鲜度门而失败，未做 live mutation；只恢复既有 prepare90秒门，drain/stop仍20秒、当前PID、零活动，随后通过。
+
+静默 drain、停服安装、compile/check、重复安装 NOOP 均通过。新进程的 fresh health（0.423秒）确认5个 profile connected、session store OK、活动0；启动通知任务无失败/超时并完成。五份通知配置已恢复原字节和权限元数据，仅本次 drain/quiet 标记已移除；恢复后 running，新鲜状态0.503秒。INFO 日志通路可用；诊断函数的实际 callback 命中仍须以下一次真实点击证明。总控独立 systemd 读回 active/running、Result=success。
+
+回滚可恢复本次私有备份中的 c591 delivery 原字节，沿相同静默 drain/通知保护流程重启；或按既有策略回退 legacy。完整原始备份保留，不删除 journal、accepted/unknown 记录，不重新开放已消费按钮。**本次未实际执行线上回滚**；离线 patcher/legacy 回退证据沿用既有固定基线。
+
+### 诊断后的真实点击：回调已到达，绑定 scope 异常
+
+本地19:36仅点击既有可用卡「测试甲」一次；桌面30秒内短暂 loading/按钮灰显后恢复，没有 toast、selected/footer、持续禁用或确认回复，随后停止。新进程日志19:36:09确认 `arrival`，open_id/user_id/union_id三种字段均存在；`same_loop=false`。随后 `binding_exception` 与 `dispatch_exception` 的异常类均为 `UnscopedSecretError`，响应 `unknown`。该群 journal 仍 card1/available/revision1、event0，未接纳、未产生业务重放。
+
+这定位到原生会话绑定缺少受信 profile 上下文；不是事件未送达或缺少 operator 字段的证据。下一修复仅复用原生作用域，不放宽身份、权限或secret guard；修复及真实复验前，按钮仍为 FAIL。后续入站未响应是否同根仍须验证。
+
+## 布局修复部署：`c591302f`（2026-10-03）
 
 修复 PR [#153](https://github.com/mor765504-gif/assisthub/pull/153) 已合并为 **`74baa791e2f70e1928913f83804290bf319b3fbf`**；固定产品测试基线 **`c591302f`** 不因后续规划、主干对账或验收记录提交改变。对账保留 main 的 Mimi expansion 文档 PR #152，无产品代码重叠；最终 required CI [通过](https://github.com/mor765504-gif/assisthub/actions/runs/37116320595/job/111183724479)，1m33s。
 
@@ -49,7 +74,7 @@ VPS 实际 journal 与 SDK 读回：本群 card=1、event=0；卡 available/acti
 
 未验证：手机、真实选择/重复点击/文字竞争、超过六行分组折叠、进度卡及 summary。桌面 executor 已恢复 **Light / Horizon / 跟随系统关闭 / 缩放100%** 并保留验收群。只留工具内联截图，没有另存或向 Git 上传含私人侧栏的原始截图。
 
-### 第一轮修复候选：`c591302f`，尚未更新 VPS
+### 第一轮修复候选历史验收：`c591302f`（部署结果见上）
 
 共享 panel 省略无效 `background_color="transparent"`，使用官方默认透明；结果/进度文字容器 `fill→auto`，避免占据整张卡片宽度导致同一行元素换行。两份合成 JSON 同步，未改原稿视觉、内容、业务或权限。
 
@@ -59,7 +84,7 @@ VPS 实际 journal 与 SDK 读回：本群 card=1、event=0；卡 available/acti
 - 真实 11 行宽度 probe 发送/读回成功，仍为 **190 components / 3 container depth / 5 tag depth**。桌面国际 Lark Light/Dark 均确认 tile/文字/状态同一行，divider 从文字列起始（距 tile 左缘约38逻辑像素）；未点击 Show More，普通滚动可见第1项“八成”和第10/11项“待查”，整卡不再出现 Show More。底部按钮横排、状态颜色可辨；已恢复 Light。
 - 协议探针和桌面复验不能代替新版本安装、真实 callback 接纳或手机验收。线上仍是前述 `1ded0cdc`，本候选待主控合入后沿同一静默流程更新。
 
-## 2026-10-03 U5 前置安装兼容候选（尚未部署）
+## 2026-10-03 U5 前置安装兼容候选历史记录（部署结果见上）
 
 **READY，文档交回总控集成。** 本轮兼容修复产品基线 **`1ded0cdc`**（代码/测试两文件，主控已固定并 push）；后续文档提交不改变该测试基线。本轮仅修改 `patch_hermes_feishu_ui.py`、直接测试及本记录；基于 `3d41aa005729659eca4bd26810cfd96d28e888ae` 的 `codex/secretary-lark-ui-u5-20261003`。PR #143 已合并（`88e392e6`），下方原产品基线 `2a3ccbd8` 和历史验收不变。未改 UI renderer、delivery、业务、权限、人物卡或其他 profile 配置。CONTROL 的并行修改属于总控，本 worker 未触碰。
 
