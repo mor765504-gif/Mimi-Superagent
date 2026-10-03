@@ -1,48 +1,19 @@
 """Pure, conservative reuse decisions; original EvidenceRecord is never relabelled.
 
 ChangeSet dependency coverage and sensitive-change flags come from the host's
-impact analysis, not a worker summary. These P6 types await shared contract wiring.
+impact analysis, not a worker summary. The wall-clock sample remains local
+until the P5/P6 same-name clock contract conflict is resolved.
 """
 from dataclasses import dataclass
 from pathlib import PurePosixPath
-from .contracts import Contract, EvidenceRecord, relative_path
-
-
-@dataclass(frozen=True, kw_only=True)
-class ChangeSet(Contract):
-    changed_paths: tuple[str, ...]
-    dependency_paths: tuple[str, ...]
-    dependencies_known: bool
-    dependency_digest: str
-    fixture_digest: str
-    assertion_digest: str
-    permissions_changed: bool = False
-    migrations_changed: bool = False
-    shared_config_changed: bool = False
-
-    def __post_init__(self):
-        super().__post_init__()
-        for name in ('changed_paths', 'dependency_paths'):
-            object.__setattr__(self, name, tuple(relative_path(p) for p in getattr(self, name)))
-
-
-@dataclass(frozen=True, kw_only=True)
-class EnvironmentRef(Contract):
-    environment_ref: str
-    live: bool = False
+from .contracts import (
+    ChangeSet, EnvironmentRef, ReuseDecision, Contract, EvidenceRecord,
+)
 
 
 @dataclass(frozen=True, kw_only=True)
 class ClockSample(Contract):
     wall_time: float
-
-
-@dataclass(frozen=True, kw_only=True)
-class ReuseDecision(Contract):
-    reusable: bool
-    required_validation: bool
-    evidence_refs: tuple[str, ...]
-    reason: str
 
 
 def _overlap(left: str, right: str) -> bool:

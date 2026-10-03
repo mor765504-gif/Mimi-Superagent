@@ -4,7 +4,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from dataclasses import dataclass, fields, is_dataclass
 import math
-from pathlib import PurePosixPath
+from pathlib import Path, PurePosixPath
 from types import MappingProxyType, UnionType
 from typing import Any, get_args, get_origin, get_type_hints
 from .probe import RuntimeCapabilities  # P0 owns this type, including provenance.
@@ -423,3 +423,125 @@ def from_wire(kind,value):
         except TypeError as exc: raise ValueError('missing contract field') from exc
     _check(kind,value)
     return value
+
+
+# P5/P6 contracts moved without changing their fields or validation.
+@dataclass(frozen=True, kw_only=True)
+class ClockSample(Contract):
+    monotonic: float
+
+
+@dataclass(frozen=True, kw_only=True)
+class CapacityPolicy(Contract):
+    controller_epoch: int
+    authorized_task_ids: tuple[str, ...] = ()
+    ready_since: tuple[tuple[str, float], ...] = ()
+    workers: int = 3
+    integration_slots: int = 1
+    aging_seconds: float = 1800
+    last_completed_cycle: int = 0
+    clear_cycles: int = 0
+
+    def __post_init__(self):
+        super().__post_init__()
+        if not 1 <= self.workers <= 6 or self.integration_slots != 1:
+            raise ValueError('capacity outside fixed P5 limits')
+
+
+@dataclass(frozen=True, kw_only=True)
+class DispatchProposal(Contract):
+    repo_id: str
+    task_id: str
+    expected_revision: int
+    controller_epoch: int
+    lane: str
+
+
+@dataclass(frozen=True, kw_only=True)
+class CheckSpec(Contract):
+    command_ref: str
+    argv: tuple[str, ...]
+    assertion_digest: str
+    kind: str = 'test'
+    valid_until: float | None = None
+
+    def __post_init__(self):
+        super().__post_init__()
+        if (not self.command_ref or not self.assertion_digest or not self.argv
+                or self.kind not in ('test', 'smoke') or not Path(self.argv[0]).is_absolute()):
+            raise ValueError('fixed host argv, assertion and check kind required')
+
+
+@dataclass(frozen=True, kw_only=True)
+class ImpactSpec(Contract):
+    write_set: tuple[str, ...]
+    checks: tuple[CheckSpec, ...]
+    environment_ref: str
+    dependency_digest: str
+    fixture_digest: str
+    shared_paths: tuple[str, ...] = ()
+    registered_shared_paths: tuple[str, ...] = ()
+    interface_paths: tuple[str, ...] = ()
+    counterpart_smoke_refs: tuple[str, ...] = ()
+
+    def __post_init__(self):
+        super().__post_init__()
+        for name in ('write_set', 'shared_paths', 'registered_shared_paths', 'interface_paths'):
+            object.__setattr__(self, name, tuple(relative_path(p) for p in getattr(self, name)))
+
+
+@dataclass(frozen=True, kw_only=True)
+class CandidateRun:
+    run_id: str
+    base_sha: str
+    candidate_sha: str
+    target_sha: str
+    combined_sha: str | None
+    worktree: Path | None
+    impact: ImpactSpec
+    status: str
+    reason: str | None = None
+    output_refs: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True, kw_only=True)
+class IntegrationReceipt:
+    status: str
+    run_id: str
+    candidate_sha: str | None
+    target_sha: str
+    evidence_refs: tuple[str, ...] = ()
+    reason: str | None = None
+    result_refs: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True, kw_only=True)
+class ChangeSet(Contract):
+    changed_paths: tuple[str, ...]
+    dependency_paths: tuple[str, ...]
+    dependencies_known: bool
+    dependency_digest: str
+    fixture_digest: str
+    assertion_digest: str
+    permissions_changed: bool = False
+    migrations_changed: bool = False
+    shared_config_changed: bool = False
+
+    def __post_init__(self):
+        super().__post_init__()
+        for name in ('changed_paths', 'dependency_paths'):
+            object.__setattr__(self, name, tuple(relative_path(p) for p in getattr(self, name)))
+
+
+@dataclass(frozen=True, kw_only=True)
+class EnvironmentRef(Contract):
+    environment_ref: str
+    live: bool = False
+
+
+@dataclass(frozen=True, kw_only=True)
+class ReuseDecision(Contract):
+    reusable: bool
+    required_validation: bool
+    evidence_refs: tuple[str, ...]
+    reason: str
