@@ -22,8 +22,11 @@ export async function refreshGatewaySession({context,page,baseUrl,outRef,loginMo
     }
     if(!authenticated) {
       await unlink(outRef).catch(e=>{if(e.code!=='ENOENT')throw e;});
-      await loginMonitor?.observe(false,'gateway_export');return 'login_required';
+      return 'login_required';
     }
     await bootstrapFromContext({context,page,baseUrl,outRef});return 'ok';
-  }catch{return 'unavailable';} // No raw URLs/cookies/Playwright diagnostics.
+  }catch{
+    await unlink(outRef).catch(()=>{});
+    return 'unavailable';
+  } // No raw URLs/cookies/Playwright diagnostics.
 }

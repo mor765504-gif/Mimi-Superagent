@@ -34,6 +34,48 @@ TOOLS = {'enroll_learning_book', 'study_book', 'get_learning_progress',
          'query_learned_material', 'manage_learning'}
 # Research tools (2026-10-02): OpenRouter web search and the read-only scholarly-database MCP.
 RESEARCH_TOOLSETS = ['mcp-secretary-school', 'web', 'mcp-scholar-raw', 'mcp-research-export', 'delegation']
+# Optional, host-configured additions. Disabled entries preserve the old surface.
+CAPABILITY_TOOLSETS = {'multimodal': 'mcp-multimodal', 'moodle-core': 'mcp-moodle-core'}
+CAPABILITY_TOOLS = {
+    'multimodal': ['inspect_media', 'parse_document', 'transcribe_audio', 'inspect_visual', 'analyze_video'],
+    'moodle-core': ['search_moodle', 'read_moodle', 'get_moodle_assignment_bundle', 'get_moodle_changes', 'export_moodle_materials'],
+}
+
+
+def school_toolsets(servers, *, staged_multimodal=False):
+    return RESEARCH_TOOLSETS + [toolset for name, toolset in CAPABILITY_TOOLSETS.items()
+                               if (name in servers and _get(servers[name], 'enabled') is not False) or
+                               (name == 'multimodal' and staged_multimodal)]
+
+
+def school_mcp_allowlist(config):
+    servers = _get(config, 'mcp_servers', default={})
+    if not isinstance(servers, dict): return False
+    disabled = {'moodle_gateway', 'grounding', 'search-evidence', 'official-sources', 'research-bundle'}
+    optional = set(CAPABILITY_TOOLSETS)
+    enabled = {k for k in servers if k not in disabled | optional or _get(servers[k], 'enabled') is not False}
+    active = enabled & optional
+    if enabled != {'secretary-school', 'scholar-raw', 'research-export'} | active: return False
+    learning = _get(servers, 'secretary-school', default={})
+    include = _get(learning, 'tools', 'include', default=[])
+    if not isinstance(include,list) or len(include)!=len(TOOLS) or set(include)!=TOOLS or _get(learning,'tools','exclude'): return False
+    for name in active:
+        entry = servers[name]
+        if _get(entry,'tools') != {'include':CAPABILITY_TOOLS[name]}: return False
+        if name == 'moodle-core':
+            if (_get(entry,'args') != ['-B','-m','adapters.moodle_gateway.core_mcp'] or
+                    _get(entry,'command') != '/opt/assisthub-school/venv/bin/python' or
+                    _get(entry,'timeout') != 180 or
+                    _get(entry,'env') != {'PYTHONPATH':'/opt/assisthub-lean/current/core:/opt/assisthub-lean/current',
+                        'PYTHONDONTWRITEBYTECODE':'1','ASSISTHUB_CORE_SOCKET':'/run/assisthub-core/core.sock'}): return False
+        else:
+            if _get(entry,'args') != ['-m','adapters.multimodal.mcp_server']: return False
+    expected = school_toolsets(servers)
+    staged = school_toolsets(servers, staged_multimodal=True)
+    actual = [_get(config,'platform_toolsets',surface) for surface in ('feishu','cli')]
+    return actual == [expected, expected] or actual == [staged, staged]
+
+
 RESEARCH_EXPORT_SERVER = '/opt/assisthub-lean/current/adapters/research_export/mcp_server.py'
 SCHOLAR_RAW_SERVER = '/opt/assisthub-lean/current/adapters/scholar_raw/mcp_server.py'
 RUNTIME_BLOCKERS = (
@@ -354,17 +396,7 @@ def inspect_profile(profile, *, env_file=None, protected_roots=(), lark_env_file
           os.access(command, os.X_OK) and
           _get(mcp, 'args') in (['-m', 'adapters.secretary_school.mcp_server'], ['-m', 'adapters.secretary_school.mcp_runtime']) and
           type(_get(mcp, 'timeout')) is int and 0 < _get(mcp, 'timeout') <= 300)
-    DISABLED_CAPABILITY_MCP_SERVERS = frozenset({
-        'moodle_gateway', 'grounding', 'search-evidence',
-        'official-sources', 'multimodal', 'research-bundle',
-    })
-    check('mcp.tool_allowlist', lambda: isinstance(servers, dict) and
-          {k for k in servers if k not in DISABLED_CAPABILITY_MCP_SERVERS or
-           _get(servers[k], 'enabled') is not False} == {'secretary-school', 'scholar-raw', 'research-export'} and
-          set(_get(mcp, 'tools', 'include', default=[])) == TOOLS and
-          not _get(mcp, 'tools', 'exclude') and
-          _get(config, 'platform_toolsets', 'feishu') == RESEARCH_TOOLSETS and
-          _get(config, 'platform_toolsets', 'cli') == RESEARCH_TOOLSETS)
+    check('mcp.tool_allowlist', lambda: school_mcp_allowlist(config))
     scholar = _get(servers, 'scholar-raw', default={})
     check('mcp.scholar_raw_launch', lambda: _get(scholar, 'command') == '/usr/bin/python3' and
           _get(scholar, 'args') == [SCHOLAR_RAW_SERVER] and not _get(scholar, 'tools', 'include'))

@@ -25,7 +25,14 @@ from datetime import datetime, timezone
 
 from ..contracts import make_tool_response, validate_tool_response
 from ..core_protocol import CoreClient, CoreError, CoreUnavailable
-from . import EXPOSED_TOOLS
+from . import EXPOSED_TOOLS as BASE_TOOLS
+from .moodle_gateway import TOOL_NAMES as MOODLE_TOOLS
+from .moodle_gateway import TOOL_SPECS as MOODLE_SPECS
+
+# Reviewed optional surface; a live Core binding gates list AND calls.
+ALLOWED_TOOLS = frozenset(BASE_TOOLS) | frozenset(MOODLE_TOOLS)
+_CANDIDATES = tuple(BASE_TOOLS) + tuple(n for n in MOODLE_TOOLS if n not in BASE_TOOLS)
+EXPOSED_TOOLS = tuple(n for n in _CANDIDATES if n in ALLOWED_TOOLS)
 from ..subscriptions.tools import TOOL_SPECS as SUBSCRIPTION_SPECS
 
 PROTOCOL_VERSION = "2025-03-26"
@@ -232,7 +239,7 @@ DAY_PLAN_TOOL_SPEC = {
         'required': ['task_id', 'from_date', 'to_date'], 'additionalProperties': False}}
 if DAY_PLAN_TOOL_SPEC['name'] in EXPOSED_TOOLS:
     TOOL_SPECS.append(DAY_PLAN_TOOL_SPEC)
-TOOL_SPECS += SUBSCRIPTION_SPECS
+TOOL_SPECS += SUBSCRIPTION_SPECS + MOODLE_SPECS
 TOOL_SPECS = [spec for spec in TOOL_SPECS if spec["name"] in EXPOSED_TOOLS]  # ALLOWED_TOOLS gate
 assert set(spec["name"] for spec in TOOL_SPECS) == set(EXPOSED_TOOLS)
 
@@ -254,6 +261,14 @@ class CoreDispatcher:
 
     def __init__(self, socket_path, timeout=10.0):
         self.client = CoreClient(socket_path, timeout=timeout)
+
+    def moodle_gateway_enabled(self):
+        # Read public host capability state; never load runtime/auth files here.
+        try:
+            response = self.client.tool('get_system_overview', {})
+            return response['data']['capabilities']['moodle_gateway'] is True
+        except Exception:
+            return False
 
     def call(self, name, arguments):
         try:
@@ -312,6 +327,12 @@ def _error(msg_id, code, message):
     return {"jsonrpc": "2.0", "id": msg_id, "error": {"code": code, "message": message}}
 
 
+def visible_tools(dispatcher):
+    # Legacy calls do not need discovery; only optional calls and list do.
+    enabled = isinstance(dispatcher, CoreDispatcher) and dispatcher.moodle_gateway_enabled()
+    return tuple(name for name in EXPOSED_TOOLS if enabled or name not in MOODLE_TOOLS)
+
+
 def handle_message(msg, dispatcher):
     """One JSON-RPC request -> a response dict, or None for a notification (no ``id``)."""
     msg_id = msg.get("id")
@@ -324,10 +345,11 @@ def handle_message(msg, dispatcher):
     if method == "notifications/initialized":
         return None
     if method == "tools/list":
-        return _result(msg_id, {"tools": TOOL_SPECS})
+        visible = set(visible_tools(dispatcher))
+        return _result(msg_id, {"tools": [s for s in TOOL_SPECS if s["name"] in visible]})
     if method == "tools/call":
         name = params.get("name")
-        if name not in EXPOSED_TOOLS:
+        if name not in EXPOSED_TOOLS or (name in MOODLE_TOOLS and name not in visible_tools(dispatcher)):
             return _error(msg_id, -32602, "unknown tool %r" % (name,))
         try:
             response = dispatcher.call(name, params.get("arguments"))

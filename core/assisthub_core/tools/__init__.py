@@ -1,6 +1,7 @@
 """AssistHub Lean Core Hermes-exposed tools (reads and internal task commands, P0/P1)."""
 from ..contracts import NAMED_TOOLS
 from ..subscriptions.tools import NAMES as SUBSCRIPTION_TOOLS
+from .moodle_gateway import TOOL_NAMES as MOODLE_TOOLS
 
 # The tools this Lean Core build exposes to Hermes over MCP (see tools/mcp_server.py and
 # tools/registry.py:IMPLEMENTED_TOOLS, which this is a subset of). A subset of the frozen
@@ -13,6 +14,8 @@ from ..subscriptions.tools import NAMES as SUBSCRIPTION_TOOLS
 # USER DECISION 2026-10-01: the three subscription write tools record_subscription,
 # record_subscription_observation and manage_subscription_reminder are suspended from the
 # Hermes surface; get_subscriptions stays. Their Core implementation is unchanged.
+# WIRE-I0b adds the five reviewed Moodle candidates. MCP list/call visibility still
+# requires the Core host's moodle_gateway capability (tools/mcp_server.py).
 ALLOWED_TOOLS = frozenset({
     "approve_action", "cancel_action", "cancel_event", "close_context", "complete_task", "confirm_event",
     "execute_approved_action", "get_actions", "get_ai_cost", "get_attendance", "get_brief", "get_context",
@@ -21,6 +24,8 @@ ALLOWED_TOOLS = frozenset({
     "record_task", "record_waiting", "reschedule_task", "snooze", "stage_action", "sync_source_events",
     "sync_source_tasks", "sync_timetable", "update_task", "update_waiting", "upsert_context",
     "get_subscriptions",
+    "search_moodle", "read_moodle", "get_moodle_assignment_bundle", "get_moodle_changes",
+    "export_moodle_materials",
 })
 
 
@@ -36,6 +41,7 @@ _CANDIDATES = ("approve_action", "cancel_action", "cancel_event", "complete_task
                "sync_timetable", "update_task", "update_waiting", "upsert_context")
 
 _CANDIDATES += SUBSCRIPTION_TOOLS
+_CANDIDATES += MOODLE_TOOLS
 EXPOSED_TOOLS = allowed(_CANDIDATES)
 
 assert set(EXPOSED_TOOLS) == ALLOWED_TOOLS, "every allowed tool must have an implemented candidate"

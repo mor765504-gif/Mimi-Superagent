@@ -121,8 +121,11 @@ class ExpansionIntegrationTests(unittest.TestCase):
                 self.assertEqual(call_tool(name, {}, ctx)['status'], 'unknown')
                 dispatch.assert_called_once_with(name, {}, ctx)
             self.assertEqual(call_tool(name, {}, self.ctx())['error'], 'moodle_gateway_not_configured')
-        self.assertFalse(set(gateway.TOOL_NAMES) & set(EXPOSED_TOOLS))
-        self.assertFalse(set(gateway.TOOL_NAMES) & {s['name'] for s in mcp_server.TOOL_SPECS})
+        self.assertTrue(set(gateway.TOOL_NAMES) <= set(EXPOSED_TOOLS))
+        self.assertTrue(set(gateway.TOOL_NAMES) <= {s['name'] for s in mcp_server.TOOL_SPECS})
+        # The reviewed optional specs are advertised only after host discovery.
+        listed=mcp_server.handle_message({'id':1,'method':'tools/list'},None)['result']['tools']
+        self.assertFalse(set(gateway.TOOL_NAMES) & {s['name'] for s in listed})
 
     def test_service_binding_mismatch_rejected_before_read_or_export(self):
         ctx, ref = self.service('alice','working:one','account-a')

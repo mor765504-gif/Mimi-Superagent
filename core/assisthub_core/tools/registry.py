@@ -120,7 +120,11 @@ def _dispatch_get_system_overview(args, ctx):
         data_times = _source_data_times(conn)
     finally:
         conn.close()
-    return _get_system_overview(lambda: rows, IMPLEMENTED_TOOLS, now=ctx.now(), data_times=data_times)
+    result = _get_system_overview(lambda: rows, IMPLEMENTED_TOOLS, now=ctx.now(), data_times=data_times)
+    result['data']['capabilities'] = {'moodle_gateway': ctx.moodle_gateway is not None}
+    for name in _moodle_gateway.TOOL_NAMES:
+        result['data'].setdefault('tools', {})[name] = ctx.moodle_gateway is not None
+    return result
 
 
 def _dispatch_get_ai_cost(args, ctx):

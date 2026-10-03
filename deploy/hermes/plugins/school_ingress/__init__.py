@@ -127,6 +127,65 @@ def _native_profile(source):
     return native.runtime_profile
 
 
+def _material_registry(config):
+    # The gateway does not inherit MCP child env. Read only its configured,
+    # nonsecret host projection path, never the provider env/key.
+    from hermes_cli.config import load_config_readonly
+    from adapters.multimodal.production import load_ingress_registry
+    entry = load_config_readonly().get('mcp_servers', {}).get('multimodal', {})
+    if entry.get('enabled') is False: raise ValueError('multimodal_disabled')
+    return load_ingress_registry(entry['env']['ASSISTHUB_MULTIMODAL_HOST'],
+        owner=config['SCHOOL_OWNER_ID'],chat=config['SCHOOL_CHAT_ID'])
+
+
+def _multimodal_outbound_active(config):
+    # Optional media must never prevent the native gateway from handling a turn.
+    try:
+        from hermes_cli.config import load_config_readonly
+        from adapters.multimodal.production import is_ingress_outbound_active
+        entry = load_config_readonly().get('mcp_servers', {}).get('multimodal', {})
+        if entry.get('enabled') is False: return False
+        return is_ingress_outbound_active(entry['env']['ASSISTHUB_MULTIMODAL_HOST'],
+            owner=config['SCHOOL_OWNER_ID'],chat=config['SCHOOL_CHAT_ID'])
+    except Exception:
+        return False
+
+
+_MEDIA_TYPES = {'.png':('image/png','image'),'.jpg':('image/jpeg','image'),'.jpeg':('image/jpeg','image'),
+    '.webp':('image/webp','image'),'.gif':('image/gif','image'),'.wav':('audio/wav','audio'),
+    '.mp3':('audio/mpeg','audio'),'.m4a':('audio/mp4','audio'),'.ogg':('audio/ogg','audio'),
+    '.opus':('audio/ogg','audio'),'.mp4':('video/mp4','video'),'.mov':('video/quicktime','video'),
+    '.webm':('video/webm','video')}
+_MAX_MEDIA = 100*1024*1024
+
+
+def _register_media(paths, who, config, fetched_at):
+    import hashlib
+    import stat
+    from adapters.capability_contracts import MaterialRef
+    materials=[]; registry=None
+    for index, raw_path in enumerate(paths):
+        path=Path(raw_path)
+        media=_MEDIA_TYPES.get(path.suffix.lower())
+        if media is None: continue
+        if registry is None: registry=_material_registry(config)
+        # Native download only; no symlinks/FIFOs and bounded bytes even if resized.
+        fd=os.open(path,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK)
+        with os.fdopen(fd,'rb') as stream:
+            info=os.fstat(stream.fileno())
+            if not stat.S_ISREG(info.st_mode) or info.st_size>_MAX_MEDIA: raise ValueError('invalid_media_upload')
+            content=stream.read(_MAX_MEDIA+1)
+        if not content or len(content)>_MAX_MEDIA: raise ValueError('invalid_media_upload')
+        digest=hashlib.sha256(content).hexdigest()
+        identity=json.dumps([who['sender'],who['chat'],who['event_id'],index,digest],separators=(',',':'))
+        ref=MaterialRef(source_ref={'surface':'school-lark','event_id':who['event_id']},
+            revision=who['event_id'],sha256=digest,mime=media[0],original_name=None,
+            blob_ref='school-media:'+hashlib.sha256(identity.encode()).hexdigest(),
+            fetched_at=fetched_at,locators=(),kind='original')
+        materials.append(registry.register(ref,content,category=media[1]).to_dict())
+    return materials
+
+
 def pre_gateway_dispatch(event=None, **kwargs):
     source=getattr(event,'source',None)
     # Dedicated gateway, not a multiplexed window: reject everything else.
@@ -140,6 +199,24 @@ def pre_gateway_dispatch(event=None, **kwargs):
             raise ValueError('untrusted_gateway')
         record=dict(who,text=event.text or '')
         paths=getattr(event,'media_urls',[]) or []
+        with _events_lock:
+            previous=_events.get(_event_key(who),(0,None))[1]
+        from datetime import datetime, timezone
+        fetched_at=(previous or {}).get('media_fetched_at') or datetime.now(timezone.utc).isoformat()
+        materials=[]; media_registered=False
+        try:
+            if len(paths)>16: raise ValueError('too_many_media_uploads')
+            materials=_register_media(paths,who,config,fetched_at)
+            media_registered=bool(materials) and len(materials)==len(paths)
+        except Exception:
+            # Registration is an optional enhancement. Keep native paths/types
+            # exactly as received; never retain exception text or file paths.
+            record['media_error']='school_media_registration_failed'
+        if not paths and previous and previous.get('materials'):
+            materials=previous['materials']
+        if materials:
+            record['materials']=materials
+            record['media_fetched_at']=fetched_at
         if len(paths)==1:
             # Only this native event's downloaded file, never a model-chosen path.
             from adapters.secretary_school.turn_auth import MAX_UPLOAD
@@ -157,9 +234,25 @@ def pre_gateway_dispatch(event=None, **kwargs):
             if len(_events)>=128: raise ValueError('turn_registry_full')
             key=_event_key(who)
             old=_events.get(key)
-            if old is not None and old[1]!=record:
-                raise ValueError('native_event_conflict')
+            if old is not None:
+                # Optional registration availability can change on a duplicate
+                # hook. Keep identity/text/upload and existing material binding
+                # immutable, but permit failed registration to recover.
+                media_fields={'materials','media_fetched_at','media_error'}
+                before={k:v for k,v in old[1].items() if k not in media_fields}
+                after={k:v for k,v in record.items() if k not in media_fields}
+                old_materials=old[1].get('materials')
+                if (before!=after or old_materials and materials and old_materials!=materials):
+                    raise ValueError('native_event_conflict')
+                if old_materials and not materials:
+                    record['materials']=old_materials
+                    record['media_fetched_at']=old[1]['media_fetched_at']
             _events[key]=(now+300,record)
+        if media_registered and _multimodal_outbound_active(config):
+            # Hand off only when every attachment is registered and the host's
+            # free-only guard is usable. Otherwise native vision/audio continues.
+            event.media_urls=[]
+            if hasattr(event,'media_types'): event.media_types=[]
         # Identity is bound; authorization has not run. Defer broker commands.
         return None
     except Exception:
@@ -209,6 +302,11 @@ def _learning_context(**kwargs):
 def pre_llm_call(user_message=None, **kwargs):
     learning=_learning_context(user_message=user_message, **kwargs)
     parts=[c for c in ((learning or {}).get('context'),) if c]
+    try:
+        materials=_current_event().get('materials',[])
+        if materials: parts.append('本消息已登记素材 MaterialRef：'+json.dumps(materials,ensure_ascii=False))
+    except Exception:
+        pass
     return {'context':'\n'.join(parts)} if parts else None
 
 
@@ -265,6 +363,12 @@ def pre_tool_call(tool_name='', args=None, **kwargs):
         except ImportError:
             name=None
     if name is None:
+        if tool_name.startswith(('mcp__multimodal__','mcp__moodle-core__')):
+            try:
+                _current_event()
+                return None
+            except Exception:
+                return {'action':'block','message':'当前学习消息认证失败；未执行。'}
         if _research_tool(tool_name):
             return None
         return {'action':'block','message':'学习窗口仅允许学习与研究工具。'}

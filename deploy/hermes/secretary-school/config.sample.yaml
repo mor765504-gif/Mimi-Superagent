@@ -263,6 +263,30 @@
         "ASSISTHUB_BLOB_ROOT": "__HOST_CONTROLLED_BLOB_ROOT__",
         "ASSISTHUB_OUTPUT_ROOT": "__HOST_CONTROLLED_OUTPUT_ROOT__"
       }
+    },
+    "moodle-core": {
+      "enabled": false,
+      "command": "/opt/assisthub-school/venv/bin/python",
+      "args": [
+        "-B",
+        "-m",
+        "adapters.moodle_gateway.core_mcp"
+      ],
+      "timeout": 180,
+      "env": {
+        "PYTHONPATH": "/opt/assisthub-lean/current/core:/opt/assisthub-lean/current",
+        "PYTHONDONTWRITEBYTECODE": "1",
+        "ASSISTHUB_CORE_SOCKET": "/run/assisthub-core/core.sock"
+      },
+      "tools": {
+        "include": [
+          "search_moodle",
+          "read_moodle",
+          "get_moodle_assignment_bundle",
+          "get_moodle_changes",
+          "export_moodle_materials"
+        ]
+      }
     }
   },
   "web": {

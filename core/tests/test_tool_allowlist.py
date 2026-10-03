@@ -1,7 +1,7 @@
 """Reviewed Core MCP tool surface (convergence C2).
 
-Fixed at the 2026-10-01 surface, minus the three subscription write tools the user suspended
-the same day. This file is the second, reviewed copy; changing either side alone fails here.
+The 2026-10-01 legacy surface plus five reviewed, host-gated Moodle tools (WIRE-I0b).
+This file is the second, reviewed copy; changing either side alone fails here.
 """
 import json
 import subprocess
@@ -12,11 +12,14 @@ from pathlib import Path
 from assisthub_core import tools
 from assisthub_core.contracts import NAMED_TOOLS
 from assisthub_core.tools import mcp_server as srv
+from assisthub_core.tools.moodle_gateway import TOOL_NAMES
+OPTIONAL = frozenset({'search_moodle', 'read_moodle', 'get_moodle_assignment_bundle',
+                      'get_moodle_changes', 'export_moodle_materials'})
 
 CORE_DIR = Path(__file__).resolve().parents[1]
 
 # Reviewed 2026-10-01: 34 named tools + get_subscriptions (three subscription writes suspended).
-FROZEN = frozenset({
+LEGACY_FROZEN = frozenset({
     "approve_action", "cancel_action", "cancel_event", "close_context", "complete_task", "confirm_event",
     "execute_approved_action", "get_actions", "get_ai_cost", "get_attendance", "get_brief", "get_context",
     "get_email_thread", "get_inbox", "get_moodle_assignments", "get_schedule", "get_source_health",
@@ -25,6 +28,7 @@ FROZEN = frozenset({
     "sync_source_tasks", "sync_timetable", "update_task", "update_waiting", "upsert_context",
     "get_subscriptions",
 })
+FROZEN = LEGACY_FROZEN | OPTIONAL
 SUBSCRIPTION_WRITES = {"record_subscription", "record_subscription_observation", "manage_subscription_reminder"}
 
 
@@ -35,18 +39,22 @@ def _tools_list_names():
 
 class FrozenToolSurfaceTest(unittest.TestCase):
     def test_allow_set_is_the_reviewed_surface(self):
-        self.assertEqual(len(FROZEN), 35)
+        self.assertEqual(len(LEGACY_FROZEN), 35)
+        self.assertEqual(len(FROZEN), 40)
+        self.assertEqual(frozenset(TOOL_NAMES), OPTIONAL)
         self.assertEqual(tools.ALLOWED_TOOLS, FROZEN)
 
     def test_exposed_tools_and_specs_equal_the_allow_set(self):
         self.assertEqual(len(tools.EXPOSED_TOOLS), len(set(tools.EXPOSED_TOOLS)))
         self.assertEqual(set(tools.EXPOSED_TOOLS), FROZEN)
-        self.assertEqual({spec["name"] for spec in srv.TOOL_SPECS}, FROZEN)
+        self.assertEqual({spec["name"] for spec in srv.TOOL_SPECS}, FROZEN | OPTIONAL)
+        self.assertEqual(srv.ALLOWED_TOOLS, FROZEN | OPTIONAL)
+        self.assertEqual(set(srv.EXPOSED_TOOLS), FROZEN | OPTIONAL)
 
     def test_tools_list_equals_the_allow_set(self):
         names = _tools_list_names()
         self.assertEqual(len(names), len(set(names)))
-        self.assertEqual(set(names), FROZEN)
+        self.assertEqual(set(names), LEGACY_FROZEN)
 
     def test_subscription_write_tools_are_suspended(self):
         # User decision 2026-10-01: not exposed to Hermes and rejected by tools/call.
@@ -86,7 +94,7 @@ class FrozenToolSurfaceTest(unittest.TestCase):
         out = json.loads(proc.stdout)
         self.assertNotIn(new, out["exposed"])
         self.assertNotIn(new, out["listed"])
-        self.assertEqual(set(out["listed"]), FROZEN)
+        self.assertEqual(set(out["listed"]), LEGACY_FROZEN)
         self.assertEqual(out["call"]["error"]["code"], -32602)
 
 
