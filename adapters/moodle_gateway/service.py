@@ -33,7 +33,7 @@ _SCOPE = frozenset(('course', 'term', 'campus', 'kind'))
 _FRESHNESS = frozenset(('cached', 'current', 'force'))
 _REF_FIELDS = frozenset(('site_ref', 'account_ref', 'course_id', 'kind', 'object_id'))
 _SECRET = re.compile(r'^(sesskey|wstoken|token|access_token|refresh_token|authorization|cookie|cookies|password|api_key|key|signature|sig|x-amz-.+|x-goog-.+)$', re.I)
-_PRIVATE_OUTPUT = (_FORBIDDEN - {'site_ref', 'account_ref', 'blob_ref', 'url'}) | {'staging_ref', 'originals'}
+_PRIVATE_OUTPUT = (_FORBIDDEN - {'site_ref', 'account_ref', 'blob_ref', 'url'}) | {'staging_ref', 'originals', 'proposed_checkpoint'}
 
 
 class InvalidArguments(ValueError):
@@ -261,6 +261,8 @@ class MoodleGatewayService:
         data = stored.get('data')
         if stored['outcome'] not in ('ok', 'partial') or data is None:
             return result, (), 0
+        if operation == 'bundle' and isinstance(data, dict) and data.get('bundle') and hasattr(self.core, 'bundle_reference'):
+            data['bundle_ref'] = self.core.bundle_reference(data['bundle'])
         if operation in ('catalog', 'changes') and isinstance(data, dict):
             data['catalog_ref'] = self._catalog_ref(params, operation)
         observed_at = self._now().isoformat()
@@ -434,8 +436,12 @@ class MoodleGatewayService:
                 gaps.append('delivery_'+status)
             public_receipt = {k: receipt.get(k) for k in ('sha256', 'bytes', 'delivery_ref')}
             public_receipt['status'] = status
+            local_package = {k:package[k] for k in ('package_ref','sha256','bytes')}
+            local_package['status'] = 'local_ready'
+            if receipt.get('status') == 'unavailable':
+                gaps.append('delivery_unavailable')
             return self.respond(tool, 'ok' if status == 'delivered' else 'unknown', self._now().isoformat(),
-                data=self._safe({'bundle_ref': bundle_ref, 'delivery': public_receipt}),
+                data=self._safe({'bundle_ref': bundle_ref, 'package':local_package, 'delivery': public_receipt}),
                 coverage_gaps=gaps, pending_count=int(status == 'accepted'))
         except (InvalidArguments, contract.ContractError):
             return self._error(tool, 'invalid_arguments')

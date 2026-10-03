@@ -58,8 +58,15 @@ def build_runtime(config, *, provider_env):
     from assisthub_core.service_host import environment_scopes
     scopes=environment_scopes()
     scopes['secretary-school']={'owner':config['owner'],'chat':config['chat'],'profile':'secretary-school'}
+    gateway={}
+    if config.get('moodle_gateway') is not None:
+        from adapters.moodle_gateway.runtime import runtime_factory
+        moodle=dict(config['moodle_gateway'],core_socket=config['core']['socket'],
+                    core_host_socket=config['core']['host_socket'])
+        gateway={'moodle_gateway_factory':runtime_factory(moodle),
+                 'moodle_gateway_owner_ref':config['owner']}
     core=CoreServer(config['core']['db'],config['core']['blobs'],config['core']['socket'],
-        host_socket_path=config['core']['host_socket'],service_scopes=scopes,release_factory=factory)
+        host_socket_path=config['core']['host_socket'],service_scopes=scopes,release_factory=factory,**gateway)
     try:
         from assisthub_core.skills_release.runtime import refresh_visibility
         refresh_visibility(core.store,core.services.release,config['owner'])
