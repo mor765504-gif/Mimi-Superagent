@@ -15,6 +15,7 @@
 
 | 规划 | 状态 | 板块 | 详情 |
 |---|---|---|---|
+| 秘秘能力扩张：Moodle融合、可信搜索、百炼多模态、原生上下文、资料包、交付与可选WorkBuddy | DESIGN_READY（文档前置；七交付面、25节点；未实施本轮扩张） | program / attendance / core / secretary / adapters | [总控入口](2026-10-03-mimi-expansion/CONTROL.md) |
 | Moodle Gateway：完整课程原始资料、作业包/rubric、共享教学日历及考勤消费者 | DESIGN_READY（2026-10-03；指导已发布，未施工，Monash live gate 待核） | attendance / core / ingest | [总控入口](2026-10-03-moodle-gateway/CONTROL.md) |
 | 秘秘 Lark UI：结果卡、工具进度卡、普通回复和系统提示 | CODE_VERIFIED（2026-10-03；PR #143/#151 已合并；测试群已部署，U5 进度卡拒绝待修） | secretary | [总控入口](2026-10-02-lark-ui/CONTROL.md) |
 | AssistHub / 秘秘 2026-10-01 收敛工程：成本、闭环、指引和按证据瘦身 | 施工中（C0 文档对账已完成；C1 起按 CONTROL 状态表） | program / core / secretary / ingest | [总控入口](2026-10-01-convergence/CONTROL.md) |

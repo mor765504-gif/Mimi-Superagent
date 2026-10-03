@@ -32,7 +32,7 @@
 
 ## 总控执行
 
-一个总控负责契约、共享文件、集成和验收。按 Build DAG 派独立写集，不按固定 agent 数造并发。若使用 Opus，则总控和施工均可由 Opus 执行；无需另建 Luna/GPT 监工链。worker 不合并、不越界、不修改运行时模型配置。
+本项目纳入[秘秘能力扩张工程](../2026-10-03-mimi-expansion/CONTROL.md)。按用户新决定，组合工程采用C0总控脑 → C1数据/校园分总控 → Sol High workers；一名事件驱动Luna High监工，RC阶段用临时Luna High并行验收。共享Core注册/迁移/配置写权归C0下I0，原G4负责专用工具与adapter。此段仅替换工程组织与共享owner，不改变本目录的Moodle技术契约、权限、G0–G6/GC/GD或A0–A9；也不改变产品运行时delegation。worker不合并、不越界。
 
 G0 固定契约后，GC 日历、GD 部署测试隔离、G1 transport、G4 Core/MCP 可按依赖并行；G2/G3 通过 fake port 开发，必须在真实 transport 接线后跨边界验收。新发现只更新受影响契约，不把总控变成第二个逐文件施工者。
 
