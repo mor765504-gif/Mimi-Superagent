@@ -16,7 +16,7 @@ import { EvidenceRef, ObjectRef } from './contracts.mjs';
 
 const bindings = new WeakMap(), blobs = new Map();
 const DEFAULT_FILE = 100 * 1024 ** 2, DEFAULT_BUNDLE = 512 * 1024 ** 2;
-const secretKey = /^(sesskey|wstoken|token|access_token|refresh_token|authorization|cookie|password|api_key|key|signature|sig|x-amz-.+|x-goog-.+)$/i;
+const secretKey = /^(sesskey|wstoken|token|access_token|refresh_token|authorization|cookie|password|api_key|key|signature|sig|expires|key-pair-id|policy|x-amz-.+|x-goog-.+)$/i;
 function unsafeIdentity(ref) {
   return Object.values(ref).some(value=>typeof value==='string'&&/^https?:\/\//i.test(value)&&credentialFreeUrl(value)!==new URL(value).href);
 }
