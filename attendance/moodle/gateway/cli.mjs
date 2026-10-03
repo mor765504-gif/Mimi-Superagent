@@ -17,7 +17,7 @@ export async function handleRequest(input,host={}) {
   if(Object.keys(request.params).length) return failure(requestId,'denied','invalid_probe_params');
   if(!host.authStateRef || !host.baseUrl) return failure(requestId,'login_required','auth_unavailable');
   try {
-    return await createTransport({...host,policy:{...host.policy,requestId}}).read('identity',{});
+    return await createTransport({...host,policy:{...host.policy,requestId}}).probe();
   } catch {return failure(requestId,'unavailable','probe_unavailable');}
 }
 async function main() {

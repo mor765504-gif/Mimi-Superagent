@@ -1,8 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { chmod, symlink } from 'node:fs/promises';
+import { chmod, symlink, readFile } from 'node:fs/promises';
 import { GatewayResult } from '../contracts.mjs';
 import { baseUrl, cookie, secret, sesskey, privateFixture, implementation, json, html, identityHTML, loginHTML, sequence } from './fixtures/transport/helpers.mjs';
+import { liveBrowser } from './fixtures/transport/dom.mjs';
 async function transport(t,responses,overrides={},policy={}) {
   const createTransport=await implementation('transport','createTransport');const {ref}=await privateFixture(t,overrides);const seen=[];
   return {client:createTransport({authStateRef:ref,baseUrl,policy,fetchImpl:sequence(responses,seen)}),seen};
@@ -49,7 +50,7 @@ test('expired Moodle session requires login before any request',async t => {cons
 for(const body of [{userid:43},[{error:false,data:{userid:43}}]]) {
   test(`account mismatch ${Array.isArray(body)?'AJAX':'read'} denied`,async t => {const {client,seen}=await transport(t,[json(body)]);const value=Array.isArray(body)?(await client.ajax([{methodname:'core_webservice_get_site_info',args:{}}]))[0]:await client.read('identity',{});result(value,'denied');assert.equal(seen.length,1);});
 }
-test('identity without positive account proof denied',async t => {const {client}=await transport(t,[html('<h1>Dashboard</h1>')]);result(await client.read('identity',{}),'denied');});
+test('identity without positive account proof is unresolved, not mismatch',async t => {const {client}=await transport(t,[html('<h1>Dashboard</h1>')]);const value=await client.read('identity',{});result(value,'unavailable');assert.equal(value.error.code,'identity_unresolved');});
 test('student record IDs within course data are not mistaken for current account identity',async t => {const {client}=await transport(t,[json([{error:false,data:[{userid:77,postid:2}]}])]);result((await client.ajax([{methodname:'mod_forum_get_discussion_posts',args:{discussionid:9}}]))[0],'ok');});
 test('auth scope mismatch, insecure file and symlink all refuse HTTP',async t => {
   const createTransport=await implementation('transport','createTransport');const {dir,ref}=await privateFixture(t);const seen=[];
@@ -107,7 +108,7 @@ test('jar rejects unrelated Set-Cookie domains and applies Max-Age over Expires'
 test('cross-origin redirect explicitly hands off without an external request',async t=>{const {client,seen}=await transport(t,[new Response(null,{status:302,headers:{location:'https://external.example.test/file'}})]);const value=await client.read('course',{id:7});result(value,'unavailable');assert.equal(value.error.code,'external_handoff');assert.equal(seen.length,1);});
 test('bootstrap-returned reference feeds transport after browser close',async t=>{
   const bootstrap=await implementation('auth','bootstrap');const createTransport=await implementation('transport','createTransport');const {dir}=await privateFixture(t);let closed=false;
-  const contextFactory=async()=>({newPage:async()=>({goto:async()=>{},url:()=>baseUrl+'/my/',evaluate:async()=>({userid:42,sesskey})}),cookies:async()=>[cookie()],close:async()=>{closed=true;}});
+  const contextFactory=async()=>({newPage:async()=>({goto:async()=>{},url:()=>baseUrl+'/my/',evaluate:async()=>({bodyUserid:'42',sesskey})}),cookies:async()=>[cookie()],close:async()=>{closed=true;}});
   const authStateRef=await bootstrap({profileDir:dir+'/profile',baseUrl,outRef:dir+'/bootstrapped.json',contextFactory});
   const client=createTransport({authStateRef,baseUrl,fetchImpl:async()=>{assert.ok(closed);return html(identityHTML);}});result(await client.read('identity',{}),'ok');
 });
@@ -115,4 +116,41 @@ test('identity probe returns only verified userid, not dashboard HTML or unrelat
 test('AJAX authentication/permission errors in 5xx batch are terminal per item',async t=>{
   const {client,seen}=await transport(t,[json([{error:true,exception:{errorcode:'invalidsesskey'}},{error:true,exception:{errorcode:'nopermissions'}}],503)]);
   const batch=await client.ajax([{methodname:'core_course_get_contents',args:{courseid:7}},{methodname:'core_course_get_contents',args:{courseid:8}}]);result(batch[0],'login_required');result(batch[1],'denied');assert.equal(seen.length,1);
+});
+
+for (const [fixture,outcome,code] of [['monash','ok',null],['ambiguous','unavailable','identity_unresolved'],['conflicting-profile','unavailable','identity_unresolved'],['unresolved','unavailable','identity_unresolved']]) {
+  test(`RW-G1 identity synthetic ${fixture} HTML`,async t=>{
+    const content=await readFile(new URL(`./fixtures/transport/${fixture}.html`,import.meta.url),'utf8');
+    const {client}=await transport(t,[html(content)]);const value=await client.read('identity');result(value,outcome);
+    if(code) assert.equal(value.error.code,code);else assert.deepEqual(value.data,{userid:42});
+  });
+}
+for (const [name,content,userid] of [
+  ['body priority','<body data-userid="42"><div data-userid="43"></div><a href="/user/profile.php?id=43">Profile</a></body>',42],
+  ['duplicate same IDs',"<body><div data-userid='42'></div><div data-userid=42></div><a href='/user/profile.php?course=1&amp;id=42'>Profile</a><a href='/user/profile.php?id=42'>Again</a></body>",42],
+  ['no profile link','<body><div data-userid="42"></div></body>',42],
+  ['multiple profile IDs','<body><div data-userid="42"></div><a href="/user/profile.php?id=42">A</a><a href="/user/profile.php?id=43">B</a></body>',null],
+  ['profile only','<body><a href="/user/profile.php?id=42">Profile</a></body>',null],
+  ['cfg only','<body><script>M.cfg = {"userid":42};</script></body>',null],
+  ['invalid ID alongside valid','<body><div data-userid="42"></div><div data-userid="bad"></div></body>',null],
+  ['comment and script are not attributes','<body><!-- <div data-userid="43"> --><script>const s=\'<div data-userid="43">\';</script><div data-userid="42"></div></body>',42],
+  ['confirmed different account','<body><div data-userid="43"></div><a href="/user/profile.php?id=43">Profile</a></body>',43],
+  ['invalid JSON identity',null,null]
+]) {
+  test(`RW-G1 identity ${name}`,async t=>{
+    const {client}=await transport(t,[content===null?json({userid:0}):html(content)]);const value=await client.read('identity');
+    result(value,userid===42?'ok':userid===43?'denied':'unavailable');
+    if(userid===43)assert.equal(value.error.code,'account_mismatch');
+    if(userid===null)assert.equal(value.error.code,'identity_unresolved');
+  });
+}
+
+test('RW-G1 online context export feeds HTTP identity and catalog after caller closes browser',async t=>{
+  const bootstrapFromContext=await implementation('auth','bootstrapFromContext');const createTransport=await implementation('transport','createTransport');const {dir}=await privateFixture(t);const fake=liveBrowser();
+  const authStateRef=await bootstrapFromContext({context:fake.context,page:fake.page,baseUrl,outRef:`${dir}/online-export.json`});
+  assert.equal(fake.seen.closed,false);await fake.context.close();const seen=[];
+  const content=await readFile(new URL('./fixtures/transport/monash.html',import.meta.url),'utf8');
+  const client=createTransport({authStateRef,baseUrl,fetchImpl:sequence([html(content),html('<body><h1>Synthetic courses</h1></body>')],seen)});
+  result(await client.read('identity'),'ok');result(await client.read('catalog'),'ok');assert.equal(seen.length,2);
+  for(const request of seen)assert.equal(request.headers.Cookie,`MoodleSession=${secret}`);
 });
