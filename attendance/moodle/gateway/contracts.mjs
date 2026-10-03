@@ -108,9 +108,14 @@ function coverage(value) {
   require(new Set(value.items.map(item => item.name)).size === value.items.length, 'duplicate coverage item');
   require(!value.complete_within_scope || (value.items.length > 0 && value.items.every(resolved)), 'coverage gaps prevent complete');
 }
+function assignmentRef(value) {
+  objectRef(value); oneOf(value.kind,['assignment','course_module']);
+}
 function bundle(value) {
-  shape(value,['assignment_ref','components','evidence_refs','attachments','rubric','related_notices','conflicts','missing_items','coverage','as_of']);
-  objectRef(value.assignment_ref); require(value.assignment_ref.kind === 'assignment', 'bundle requires assignment instance identity');
+  shape(value,['assignment_ref','components','evidence_refs','attachments','rubric','related_notices','conflicts','missing_items','coverage','as_of'],['identity_note']);
+  assignmentRef(value.assignment_ref);
+  if (value.assignment_ref.kind === 'course_module') require(value.identity_note === 'module_instance_id_unresolved', 'module identity requires unresolved instance note');
+  else require(!Object.hasOwn(value,'identity_note'), 'instance identity cannot carry unresolved module note');
   array(value.components, item => {
     shape(item,['name','status','data','evidence_refs']); text(item.name); oneOf(item.status,COVERAGE_STATUSES); array(item.evidence_refs,evidenceRef);
     require(item.status !== 'fetched' || item.evidence_refs.length > 0, 'fetched requires material evidence');
@@ -137,7 +142,8 @@ function embedded(value) {
   if (!object(value)) return;
   if (Object.hasOwn(value,'assignment_ref') && Object.hasOwn(value,'components')) { bundle(value); return; }
   for (const [key, child] of Object.entries(value)) {
-    if (child !== null && ['object_ref','assignment_ref','source_ref'].includes(key)) objectRef(child);
+    if (child !== null && key === 'assignment_ref') assignmentRef(child);
+    else if (child !== null && ['object_ref','source_ref'].includes(key)) objectRef(child);
     else if (child !== null && key === 'bundle') bundle(child);
     else if (child !== null && key === 'calendar') teachingCalendar(child);
     else embedded(child);

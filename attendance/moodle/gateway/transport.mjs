@@ -1,11 +1,15 @@
 import { open } from 'node:fs/promises';
 import { constants } from 'node:fs';
 import { randomUUID } from 'node:crypto';
+import { lookup } from 'node:dns/promises';
+import { isIP } from 'node:net';
+import { request as httpRequest } from 'node:http';
+import { request as httpsRequest } from 'node:https';
 import { CookieJar, siteURL } from './cookie_jar.mjs';
 import { GatewayResult, CapabilityRecord, PROTOCOL_VERSION } from './contracts.mjs';
 
 // Named read surfaces only. Extensions require owner review; policy can restrict,
-// never add routes/functions. Pluginfile downloads belong to the G3 file adapter.
+// never add routes/functions. Asset access is a host-only G3 binary port.
 const ROUTES = Object.freeze({
   identity:['',[]],catalog:['my/courses.php',['page']],course:['course/view.php',['id','section']],
   section:['course/section.php',['id']],
@@ -33,6 +37,51 @@ class Failure extends Error {
   constructor(outcome,code) {super(code);this.outcome=outcome;this.code=code;}
 }
 const fail=(outcome,code)=>{throw new Failure(outcome,code);};
+// Match the conservative address policy consumed by G3 files.mjs.
+function publicAddress(address) {
+  if (typeof address!=='string') return false;
+  const ip=address.replace(/^\[|\]$/g,'').toLowerCase(), version=isIP(ip);
+  if (version===4) {
+    const [a,b]=ip.split('.').map(Number);
+    return !(a===0 || a===10 || a===127 || a>=224 || (a===169&&b===254) || (a===172&&b>=16&&b<=31) || (a===192&&(b===168||b===0)) || (a===100&&b>=64&&b<=127) || (a===198&&(b===18||b===19)));
+  }
+  return version===6 && /^[23][0-9a-f]{3}:/.test(ip) && !ip.startsWith('2002:') && !ip.startsWith('2001:0:') && !ip.startsWith('2001:db8:');
+}
+// Native connection uses a validated address without another DNS resolution.
+// The URL hostname remains intact for Host, TLS SNI and certificate validation.
+function pinnedAssetFetch(value,options,requestImpl) {
+  return new Promise((resolve,reject)=>{
+    const url=new URL(value), address=options.resolved_addresses[0];
+    const pinnedLookup=(_host,opts,callback)=>{
+      const entry={address,family:isIP(address)};
+      if (opts?.all) callback(null,[entry]);else callback(null,address,entry.family);
+    };
+    const request=(requestImpl??(url.protocol==='https:'?httpsRequest:httpRequest))(url,{
+      method:'GET',headers:options.headers,signal:options.signal,agent:false,lookup:pinnedLookup
+    },response=>{
+      const remote=response.socket.remoteAddress?.replace(/^::ffff:/,'');
+      if (!options.resolved_addresses.includes(remote)) {
+        response.destroy();request.destroy();reject(new Failure('denied','asset_address_mismatch'));return;
+      }
+      const headers=new Headers();
+      for (const [key,value] of Object.entries(response.headers)) {
+        for (const item of Array.isArray(value)?value:[value]) if(item!==undefined) headers.append(key,item);
+      }
+      resolve({status:response.statusCode,headers,body:response,remote_address:remote});
+    });
+    request.on('error',reject);request.end();
+  });
+}
+function assetFilename(headers,url) {
+  const disposition=headers.get('content-disposition')??'';
+  const extended=/filename\*\s*=\s*UTF-8''([^;\s]+)/i.exec(disposition);
+  const plain=/filename\s*=\s*(?:"([^"]*)"|([^;\s]+))/i.exec(disposition);
+  let name;
+  try {name=extended?decodeURIComponent(extended[1]):plain?(plain[1]??plain[2]):decodeURIComponent(url.pathname.split('/').at(-1));} catch {return null;}
+  if (!name || name.length>240 || name==='.' || name==='..' || /[\\/\x00-\x1f\x7f]/.test(name)) return null;
+  try {if (/[\\/\x00-\x1f\x7f]/.test(decodeURIComponent(name))) return null;} catch {return null;}
+  return name;
+}
 function errorOutcome(payload) {
   if (!ownObject(payload)) return null;
   const error=ownObject(payload.exception)?payload.exception:payload;
@@ -250,7 +299,115 @@ export function createTransport({authStateRef,baseUrl,policy={},fetchImpl=global
     } finally {clearTimeout(timer);controller.abort();}
   }
   function secrets(current) {return [current.state.sesskey,current.state.wstoken,...current.jar.redactionValues()];}
+  /** Host-only DNS port: public IP[], not DNS records or a model tool.
+   * policy.resolveHost, assetRequestImpl and fetchImpl are trusted test seams.
+   */
+  async function resolveHost(host) {
+    if (typeof host!=='string' || /[\s/\\@%]/.test(host)) fail('denied','asset_host_invalid');
+    host=host.replace(/^\[|\]$/g,'').toLowerCase();
+    if (host==='localhost' || host.endsWith('.localhost') || host.endsWith('.local') || (!host.includes('.')&&!isIP(host))) fail('denied','asset_host_invalid');
+    const addresses=isIP(host)?[host]:policy.resolveHost?await policy.resolveHost(host):(await lookup(host,{all:true,verbatim:true})).map(item=>item.address);
+    if (!Array.isArray(addresses) || !addresses.length || !addresses.every(publicAddress)) fail('denied','asset_private_address');
+    return [...new Set(addresses)];
+  }
+  function assetURL(value) {
+    let url;try {url=new URL(value);} catch {fail('denied','asset_url_invalid');}
+    if (url.origin!==site.origin) fail('denied','external_handoff');
+    if (url.username || url.password || url.hash || (url.port&&!['80','443'].includes(url.port)) || [...url.searchParams.keys()].some(key=>SECRET_KEY.test(key))) fail('denied','asset_url_invalid');
+    const prefix=new URL(root()).pathname;
+    const path=url.pathname.slice(prefix.length);
+    if (!url.pathname.startsWith(prefix) || !/^(?:pluginfile|tokenpluginfile|draftfile)\.php(?:\/|$)/.test(path)) fail('denied','asset_route_not_allowed');
+    return url;
+  }
+  async function readAsset(args) {
+    let controller,timer,response,iterator;
+    try {
+      if(configurationError) throw configurationError;
+      if (!ownObject(args) || Object.keys(args).some(key=>!['url','asset_ref','redirect','credential_scope','resolved_addresses','freshness'].includes(key)) ||
+          (args.url!==undefined&&args.asset_ref!==undefined) ||
+          (args.redirect!==undefined&&args.redirect!=='manual') ||
+          (args.credential_scope!==undefined&&args.credential_scope!=='origin') ||
+          (args.freshness!==undefined&&args.freshness!=='refresh') ||
+          (policy.routes&&!policy.routes.includes('asset'))) fail('denied','invalid_asset_args');
+      let url=assetURL(args.url??args.asset_ref?.url);
+      const limit=policy.maxFileBytes??100*1024**2;
+      if (!Number.isSafeInteger(limit)||limit<=0) fail('denied','invalid_asset_policy');
+      controller=new AbortController();
+      const timeout=new Promise((_,reject)=>{timer=setTimeout(()=>{controller.abort();reject(new Failure('unavailable','request_timeout'));},timeoutMs);});
+      const bounded=work=>Promise.race([Promise.resolve().then(work),timeout]);
+      const current=await bounded(session);
+      async function cancelBody() {
+        try {await iterator?.return?.();} catch {}
+        iterator=null;
+        try {await response?.body?.cancel?.();} catch {}
+        response?.body?.destroy?.();
+      }
+      for(let hop=0;hop<=5;hop++) {
+        const addresses=await bounded(()=>resolveHost(url.hostname));
+        if (args.resolved_addresses!==undefined && (!Array.isArray(args.resolved_addresses) || !args.resolved_addresses.length || !args.resolved_addresses.every(ip=>addresses.includes(ip)))) fail('denied','asset_address_mismatch');
+        const headers={Accept:'*/*'}, cookie=current.jar.header(url.href);
+        if(cookie)headers.Cookie=cookie;
+        const fetchAsset=policy.assetRequestImpl || fetchImpl===globalThis.fetch?
+          (url,options)=>pinnedAssetFetch(url,options,policy.assetRequestImpl):fetchImpl;
+        response=await bounded(()=>fetchAsset(url.href,{
+          method:'GET',headers,redirect:'manual',credentials:'omit',signal:controller.signal,
+          resolved_addresses:args.resolved_addresses??addresses
+        }));
+        if (response.remote_address&&!addresses.includes(response.remote_address)) fail('denied','asset_address_mismatch');
+        if (response.url && response.url!==url.href) fail('denied','asset_automatic_redirect');
+        current.jar.absorb(url.href,response.headers);
+        // Only public metadata crosses the local binary port, never Set-Cookie.
+        const metadata=Object.fromEntries(['content-type','content-length','content-disposition','location'].flatMap(key=>{
+          const value=response.headers.get(key);return value===null?[]:[[key,value]];
+        }));
+        const success=data=>({...envelope('ok'),data}); // local bytes cannot enter JSONL/clean().
+        if(REDIRECTS.has(response.status)) {
+          const location=response.headers.get('location');
+          if(!location) fail('unavailable','redirect_missing');
+          let next;try {next=new URL(location,url);} catch {fail('denied','redirect_invalid');}
+          if(next.origin!==site.origin)fail('denied','external_handoff');
+          if(/\/(?:login(?:\/|$)|saml|oauth2\/authorize|sso(?:\/|$))/i.test(next.pathname)) fail('login_required','login_redirect');
+          next=assetURL(next.href);
+          await bounded(()=>resolveHost(next.hostname));
+          const status=response.status;
+          await bounded(cancelBody);response=null;
+          if(args.redirect==='manual') return success({status,headers:{...metadata,location:next.href},body:new Uint8Array(),url:url.href});
+          if(hop===5)fail('unavailable','redirect_limit');
+          url=next;continue;
+        }
+        if(response.status===401)fail('login_required','http_unauthorized');
+        if(response.status===403)fail('denied','http_forbidden');
+        if(response.status!==200)fail('unavailable','asset_http_failure');
+        const declared=metadata['content-length'];
+        if(declared!==undefined&&(!/^\d+$/.test(declared)||!Number.isSafeInteger(Number(declared))))fail('unavailable','asset_length_invalid');
+        if(declared!==undefined&&Number(declared)>limit)fail('unavailable','asset_size_limit');
+        if(!response.body?.[Symbol.asyncIterator])fail('unavailable','asset_body_unavailable');
+        iterator=response.body[Symbol.asyncIterator]();
+        let length=0;const chunks=[];
+        for(;;) {
+          const {value,done}=await bounded(()=>iterator.next());if(done)break;
+          if(!(value instanceof Uint8Array))fail('unavailable','asset_body_invalid');
+          length+=value.byteLength;if(length>limit)fail('unavailable','asset_size_limit');
+          chunks.push(Buffer.from(value));
+        }
+        iterator=null;
+        const bytes=Buffer.concat(chunks,length);
+        const mime=(metadata['content-type']??'application/octet-stream').split(';')[0].trim().toLowerCase();
+        if(loginPage(bytes.subarray(0,65536).toString('utf8')))fail('login_required','login_page');
+        if(declared!==undefined&&Number(declared)!==length)fail('unavailable','asset_length_mismatch');
+        return success({status:200,headers:metadata,body:bytes,bytes,mime,length,url:url.href,final_url:url.href,filename:assetFilename(response.headers,url),remote_address:response.remote_address??null});
+      }
+    } catch(error) {return errorResult(error);}
+    finally {
+      clearTimeout(timer);controller?.abort();
+      // Cancel without waiting for a provider that ignores AbortSignal.
+      void iterator?.return?.().catch(()=>{});
+      try {void response?.body?.cancel?.().catch(()=>{});} catch {}
+      response?.body?.destroy?.();
+    }
+  }
   async function read(route,args={}) {
+    if(route==='asset') return readAsset(args);
     try {
       if(configurationError) throw configurationError;
       const url=routeURL(route,args);const current=await session();const reply=await exchange(url,{},current);
@@ -315,5 +472,5 @@ export function createTransport({authStateRef,baseUrl,policy={},fetchImpl=global
     record('ajax','core_webservice_get_site_info',outcome);
     return envelope('ok',{userid:identity.data.userid,capabilities});
   }
-  return Object.freeze({read,ajax,rest,probe});
+  return Object.freeze({read,ajax,rest,probe,resolveHost});
 }

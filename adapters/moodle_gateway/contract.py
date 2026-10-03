@@ -172,11 +172,20 @@ def _coverage(value):
             (bool(value['items']) and all(_resolved(item) for item in value['items'])), 'coverage gaps prevent complete')
 
 
+def _assignment_ref(value):
+    _object_ref(value)
+    _one_of(value['kind'], ('assignment', 'course_module'))
+
+
 def _bundle(value):
     _shape(value, ('assignment_ref', 'components', 'evidence_refs', 'attachments', 'rubric',
-                   'related_notices', 'conflicts', 'missing_items', 'coverage', 'as_of'))
-    _object_ref(value['assignment_ref'])
-    require(value['assignment_ref']['kind'] == 'assignment', 'bundle requires assignment instance identity')
+                   'related_notices', 'conflicts', 'missing_items', 'coverage', 'as_of'), ('identity_note',))
+    _assignment_ref(value['assignment_ref'])
+    if value['assignment_ref']['kind'] == 'course_module':
+        require(value.get('identity_note') == 'module_instance_id_unresolved',
+                'module identity requires unresolved instance note')
+    else:
+        require('identity_note' not in value, 'instance identity cannot carry unresolved module note')
     def component(item):
         _shape(item, ('name', 'status', 'data', 'evidence_refs'))
         _text(item['name'])
@@ -231,7 +240,9 @@ def _embedded(value):
             _bundle(value)
             return
         for key, child in value.items():
-            if child is not None and key in ('object_ref', 'assignment_ref', 'source_ref'):
+            if child is not None and key == 'assignment_ref':
+                _assignment_ref(child)
+            elif child is not None and key in ('object_ref', 'source_ref'):
                 _object_ref(child)
             elif child is not None and key == 'bundle':
                 _bundle(child)
