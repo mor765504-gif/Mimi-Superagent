@@ -27,6 +27,8 @@ class CatalogTests(unittest.TestCase):
         self.assertEqual(len(list(catalog.pack_dir.glob('*.json'))), 3)
         self.assertGreaterEqual(len(catalog.entries), 2)
         for item in catalog.entries:
+            if item['scope']['institution'] != 'Monash':
+                continue
             p = SourceProfile.from_dict(item['profile'])
             self.assertEqual(p.official_urls, ())
             self.assertIsNone(p.reviewed_at)
@@ -52,7 +54,8 @@ class CatalogTests(unittest.TestCase):
         self.assertEqual(self.custom([item]).coverage_report()['verified'], 1)
 
     def test_monash_jurisdictions(self):
-        items = self.load().entries
+        items = [x for x in self.load().entries if x['scope']['institution'] == 'Monash']
+        self.assertEqual(len(items), 2)
         self.assertEqual({x['profile']['jurisdiction'] for x in items}, {'MY', 'AU'})
         self.assertEqual(len({x['profile']['source_id'] for x in items}), len(items))
         bad = entry()
@@ -80,8 +83,9 @@ class CatalogTests(unittest.TestCase):
         self.assertIsInstance(result, CapabilityResult)
         self.assertEqual(result.status, 'unknown')
         self.assertIn('campus', result.data['needs_clarification'])
-        self.assertEqual(set(result.data['candidates']), {x['profile']['source_id'] for x in catalog.entries})
-        campus = next(x['scope']['campus'] for x in catalog.entries if x['profile']['jurisdiction'] == 'MY')
+        school_entries = [x for x in catalog.entries if x['scope']['institution'] == 'Monash']
+        self.assertEqual(set(result.data['candidates']), {x['profile']['source_id'] for x in school_entries})
+        campus = next(x['scope']['campus'] for x in school_entries if x['profile']['jurisdiction'] == 'MY')
         result = catalog.resolve({'institution': 'Monash', 'campus': campus}).to_dict()
         self.assertEqual(result['status'], 'ok')
         self.assertTrue(all(x['profile']['jurisdiction'] == 'MY' for x in result['data']['entries']))
@@ -100,9 +104,17 @@ class CatalogTests(unittest.TestCase):
         self.assertIn('no_catalog_entry', missing.gaps)
 
     def test_region_pending_and_confirmed_limits(self):
-        report = self.load().coverage_report()
+        self.assertEqual(self.load().coverage_report()['regions_confirmed'], 9)
+        pending = dict(status='pending_c0_confirmation', regions=[dict(
+            region_id='MY', name='Synthetic region', status='pending_confirmation',
+            empty_reason='Synthetic: confirmation pending')], note='待 C0', entries=[])
+        report = self.custom([], pending).coverage_report()
         self.assertEqual(report['regions_confirmed'], 0)
         self.assertIn('待 C0', report['regions_note'])
+        bad = entry('pending-url', institution=None, campus=None, region='MY', topic='portal')
+        bad['profile'].update(topic='portal', official_urls=['https://school.example/rule'])
+        with self.assertRaises(ValueError):
+            self.custom([], dict(pending, entries=[bad]))
         regions = dict(status='confirmed', note='Synthetic', regions=[dict(
             region_id=f'r{i}', name=f'Synthetic {i}', status='confirmed', empty_reason=None) for i in range(9)])
         self.assertEqual(self.custom([], regions).coverage_report()['regions_confirmed'], 9)
@@ -295,3 +307,225 @@ class PackVersionTests(unittest.TestCase):
         expired = entry('expired')
         expired['profile']['valid_to'] = '2000-01-01T00:00:00Z'
         self.assertEqual(self.custom([expired]).entries, [])
+
+
+class ConfirmedRegionPackTests(unittest.TestCase):
+    """Public catalog expectations transcribed from C0's 2026-10-03 review.
+
+    These are shipped-data assertions, not provider fixtures. Tests do not read
+    the private review brief or perform network requests.
+    """
+
+    REGIONS = {'UK', 'US', 'AU', 'CA', 'HK', 'SG', 'DE', 'FR', 'MY'}
+    TOPICS = {'portal', 'immigration', 'tax', 'education'}
+    EXPECTED = {('AU', 'education'): ('https://www.education.gov.au/', 'browser_title_checked'),
+     ('AU', 'immigration'): ('https://immi.homeaffairs.gov.au/', 'http_200_curl'),
+     ('AU', 'portal'): ('https://my.gov.au/en/services?redirectFrom=australia.gov.au', 'http_200_curl'),
+     ('AU', 'tax'): ('https://www.ato.gov.au/', 'browser_title_checked'),
+     ('CA', 'education'): ('https://www.cmec.ca/en/', 'http_200_curl'),
+     ('CA', 'immigration'): ('https://www.canada.ca/en/immigration-refugees-citizenship.html',
+                             'browser_title_checked'),
+     ('CA', 'portal'): ('https://www.canada.ca/en.html', 'browser_title_checked'),
+     ('CA', 'tax'): ('https://www.canada.ca/en/revenue-agency.html', 'browser_title_checked'),
+     ('DE', 'education'): ('https://www.bmftr.bund.de/DE/Home/home_node.html', 'http_200_curl'),
+     ('DE', 'immigration'): ('https://www.make-it-in-germany.com/en/', 'http_200_curl'),
+     ('DE', 'portal'): ('https://verwaltung.bund.de/portal/', 'http_200_curl'),
+     ('DE', 'tax'): ('https://www.bundesfinanzministerium.de/Web/DE/Home/home.html', 'http_200_curl'),
+     ('FR', 'education'): ('https://www.enseignementsup-recherche.gouv.fr/fr', 'http_200_curl'),
+     ('FR', 'immigration'): ('https://france-visas.gouv.fr/', 'http_200_curl'),
+     ('FR', 'portal'): ('https://www.service-public.gouv.fr/', 'http_200_curl'),
+     ('FR', 'tax'): ('https://www.impots.gouv.fr/accueil', 'http_200_curl'),
+     ('HK', 'education'): ('https://www.edb.gov.hk/en/', 'http_200_curl'),
+     ('HK', 'immigration'): ('https://www.immd.gov.hk/eng/', 'http_200_curl'),
+     ('HK', 'portal'): ('https://www.gov.hk/en/residents/', 'http_200_curl'),
+     ('HK', 'tax'): ('https://www.ird.gov.hk/eng/', 'http_200_curl'),
+     ('MY', 'education'): ('https://www.mohe.gov.my/', 'http_200_curl'),
+     ('MY', 'immigration'): ('https://www.imi.gov.my/', 'http_200_curl'),
+     ('MY', 'portal'): ('https://www.malaysia.gov.my/my', 'http_200_curl'),
+     ('MY', 'tax'): ('https://www.hasil.gov.my/', 'http_200_curl'),
+     ('SG', 'education'): ('https://www.moe.gov.sg/', 'http_200_curl'),
+     ('SG', 'immigration'): ('https://www.ica.gov.sg/', 'http_200_curl'),
+     ('SG', 'portal'): ('https://www.gov.sg/', 'http_200_curl'),
+     ('SG', 'tax'): ('https://www.iras.gov.sg/', 'http_200_curl'),
+     ('UK', 'education'): ('https://www.gov.uk/government/organisations/department-for-education',
+                           'http_200_curl'),
+     ('UK', 'immigration'): ('https://www.gov.uk/browse/visas-immigration', 'http_200_curl'),
+     ('UK', 'portal'): ('https://www.gov.uk/', 'http_200_curl'),
+     ('UK', 'tax'): ('https://www.gov.uk/government/organisations/hm-revenue-customs', 'http_200_curl'),
+     ('US', 'education'): ('https://www.ed.gov/', 'http_200_curl'),
+     ('US', 'immigration'): ('https://www.uscis.gov/', 'http_200_curl'),
+     ('US', 'portal'): ('https://www.usa.gov/', 'http_200_curl'),
+     ('US', 'tax'): ('https://www.irs.gov/', 'http_200_curl')}
+
+    def setUp(self):
+        self.manifest = json.loads((Path(__file__).resolve().parents[1] /
+                                    'packs' / 'regions.json').read_text(encoding='utf-8'))
+        self.entries = []
+
+        def collect(value):
+            if isinstance(value, dict):
+                if 'profile' in value:
+                    self.entries.append(value)
+                else:
+                    for child in value.values():
+                        collect(child)
+            elif isinstance(value, list):
+                for child in value:
+                    collect(child)
+        collect(self.manifest)
+
+    def test_exact_confirmed_region_codes(self):
+        regions = self.manifest['regions']
+        self.assertEqual(self.manifest['status'], 'confirmed')
+        self.assertEqual(len(regions), 9)
+        self.assertEqual({row['region_id'] for row in regions}, self.REGIONS)
+        self.assertTrue(all(row['status'] == 'confirmed' and row['empty_reason'] is None
+                            for row in regions))
+
+    def test_four_topics_per_region_and_unique_profiles(self):
+        self.assertEqual(len(self.entries), 36)
+        self.assertEqual(len({row['profile']['source_id'] for row in self.entries}), 36)
+        for region in self.REGIONS:
+            with self.subTest(region=region):
+                profiles = [row['profile'] for row in self.entries
+                            if row['profile']['jurisdiction'] == region]
+                self.assertEqual(len(profiles), 4)
+                self.assertEqual({p['topic'] for p in profiles}, self.TOPICS)
+
+    def test_https_urls_and_methods_match_c0_review_exactly(self):
+        from urllib.parse import urlsplit
+        actual = {}
+        for row in self.entries:
+            p = row['profile']
+            self.assertEqual(len(p['official_urls']), 1)
+            url = p['official_urls'][0]
+            self.assertEqual(urlsplit(url).scheme, 'https')
+            self.assertIn(row['verification']['checked_by'],
+                          {'C0:http_200_curl', 'C0:browser_title_checked'})
+            key = (p['jurisdiction'], p['topic'])
+            self.assertNotIn(key, actual)
+            actual[key] = (url, row['verification']['checked_by'].split(':', 1)[1])
+        self.assertEqual(actual, self.EXPECTED)
+
+    def test_profile_contract_dates_authority_language_and_scope(self):
+        self.assertEqual(len(self.entries), 36)
+        for row in self.entries:
+            p = SourceProfile.from_dict(row['profile'])
+            with self.subTest(source_id=p.source_id):
+                self.assertTrue(p.authority and p.authority.strip())
+                language = {'DE': 'en' if p.topic == 'immigration' else 'de',
+                            'FR': 'fr', 'MY': 'ms'}.get(p.jurisdiction, 'en')
+                self.assertEqual(p.language, language)
+                self.assertEqual(p.reviewed_at, '2026-10-03T00:00:00Z')
+                self.assertEqual(p.valid_from, '2026-10-03T00:00:00Z')
+                self.assertIsNone(p.valid_to)
+                self.assertIsNone(p.campus)
+                self.assertEqual(p.access_mode, 'public')
+                self.assertEqual(row['scope'], dict(region=p.jurisdiction,
+                    institution=None, campus=None, course=None, academic_year=None,
+                    topic=p.topic))
+
+    def test_no_unverified_urls_or_policy_completeness_claim(self):
+        self.assertEqual(len(self.entries), 36)
+        unverified_urls = 0
+        for row in self.entries:
+            p = row['profile']
+            if row['status'] != 'verified' or not p['reviewed_at'] or not row['verification']:
+                unverified_urls += len(p['official_urls'])
+            self.assertEqual(row['status'], 'verified')
+            self.assertIsNone(row['empty_reason'])
+            self.assertEqual(row['verification']['checked_at'], '2026-10-03T00:00:00Z')
+            self.assertIn('入口不等于已取回全部政策', row['verification']['evidence_note'])
+            self.assertEqual(row['update_mechanism']['method'], 'page_diff')
+        self.assertEqual(unverified_urls, 0)
+
+    def test_catalog_confirms_nine_regions(self):
+        from adapters.official_sources.catalog import load_catalog
+        catalog = load_catalog(clock=lambda: NOW)
+        report = catalog.coverage_report()
+        self.assertEqual(report['regions_confirmed'], 9)
+        self.assertEqual(report['profiles'], 36)
+        self.assertEqual(report['unverified_urls'], 0)
+        self.assertEqual(report['verified'], 36)
+        self.assertEqual(report['pending'], 2)
+        self.assertTrue(report['entries_are_not_service_completeness'])
+        for region, topic in self.EXPECTED:
+            with self.subTest(region=region, topic=topic):
+                result = catalog.resolve({'region': region, 'topic': topic})
+                self.assertEqual(result.status, 'ok')
+                self.assertEqual(len(result.data['entries']), 1)
+                self.assertEqual(result.to_dict()['data']['entries'][0]['profile']['official_urls'],
+                                 [self.EXPECTED[region, topic][0]])
+
+
+class RegionLoadingTests(unittest.TestCase):
+    """Synthetic manifest validation; public shipped data is tested above."""
+
+    setUp = CatalogTests.setUp
+    custom = CatalogTests.custom
+
+    def manifest(self, items=None):
+        item = entry('national', institution=None, campus=None, region='MY', topic='portal')
+        item['profile'].update(topic='portal', official_urls=['https://school.example/rule'],
+                               reviewed_at=NOW, valid_from=NOW)
+        item.update(status='verified', empty_reason=None, verification=dict(
+            checked_by='synthetic', checked_at=NOW, evidence_note='Synthetic review'))
+        return dict(status='confirmed', note='Synthetic', regions=[dict(
+            region_id='MY', name='Synthetic region', status='confirmed', empty_reason=None)],
+            entries=[item] if items is None else items)
+
+    def test_manifest_entries_use_contract_validation_and_region_scope(self):
+        manifest = self.manifest()
+        self.assertEqual(self.custom([], manifest).resolve({'region': 'MY'}).status, 'ok')
+        mutations = [('profile', 'reviewed_at', '2026-10-03'),
+                     ('profile', 'official_urls', ['http://127.0.0.1/rule']),
+                     ('profile', 'jurisdiction', 'AU'), ('profile', 'topic', 'tax'),
+                     ('scope', 'region', 'AU'), ('scope', 'institution', 'Monash'),
+                     ('scope', 'campus', 'Malaysia'), ('scope', 'course', 'SYN101'),
+                     ('scope', 'academic_year', '2026'),
+                     ('verification', 'checked_at', '2026-10-03')]
+        for section, field, value in mutations:
+            bad = copy.deepcopy(manifest)
+            bad['entries'][0][section][field] = value
+            with self.subTest(section=section, field=field), self.assertRaises(ValueError):
+                self.custom([], bad)
+        with self.assertRaises(ValueError):
+            self.custom([], dict(manifest, owner='forged'))
+        with self.assertRaises(ValueError):
+            self.custom([], dict(manifest, entries={}))
+
+    def test_pending_manifest_cannot_carry_even_verified_urls(self):
+        manifest = self.manifest()
+        manifest.update(status='pending_c0_confirmation')
+        with self.assertRaises(ValueError):
+            self.custom([], manifest)
+        manifest = self.manifest()
+        manifest['regions'][0].update(status='pending_confirmation', empty_reason='Synthetic pending')
+        with self.assertRaises(ValueError):
+            self.custom([], manifest)
+
+    def test_region_profiles_must_be_verified(self):
+        item = entry('national', institution=None, campus=None, region='MY', topic='portal')
+        item['profile']['topic'] = 'portal'
+        with self.assertRaises(ValueError):
+            self.custom([], self.manifest([item]))
+
+    def test_region_duplicate_source_ids_are_rejected(self):
+        manifest = self.manifest()
+        with self.assertRaises(ValueError):
+            self.custom([], dict(manifest, entries=manifest['entries'] * 2))
+        with self.assertRaises(ValueError):
+            self.custom(manifest['entries'], manifest)
+
+    def test_region_entries_obey_validity_and_are_retained_in_history(self):
+        manifest = self.manifest()
+        expired = copy.deepcopy(manifest['entries'][0])
+        expired['profile'].update(source_id='expired', valid_from=None,
+                                  valid_to='2000-01-01T00:00:00Z')
+        future = copy.deepcopy(manifest['entries'][0])
+        future['profile'].update(source_id='future', valid_from='2999-01-01T00:00:00Z')
+        catalog = self.custom([], dict(manifest, entries=manifest['entries'] + [expired, future]))
+        self.assertEqual([e['profile']['source_id'] for e in catalog.entries], ['national'])
+        self.assertEqual(catalog.coverage_report()['profiles'], 1)
+        history = next(p for p in catalog.history if p['pack_id'] == 'legacy:regions')
+        self.assertEqual(len(history['entries']), 3)
