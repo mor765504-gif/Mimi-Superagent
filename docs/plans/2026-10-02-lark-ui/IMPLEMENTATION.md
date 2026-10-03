@@ -1,6 +1,6 @@
 # 秘秘 Lark UI Implementation Plan
 
-日期：2026-10-03。状态：U0–U4 CODE_VERIFIED；实际命令、固定基线、范围限制及回滚见[唯一交付记录](../../evidence/2026-10-02-lark-ui-delivery.md)。PR #143 待合并，U5 未验收，未部署。下列保留原始施工清单，实际验收以交付记录为准。
+日期：2026-10-03。状态：U0–U4 CODE_VERIFIED；实际命令、固定基线、范围限制及回滚见[唯一交付记录](../../evidence/2026-10-02-lark-ui-delivery.md)。PR #143 已合并为 `88e392e6`；用户已授权 VPS 本轮部署/重启/独立测试群外发，U5 前置验证中，尚未部署。下列保留原始施工清单，实际验收以交付记录为准。
 
 > For agentic workers: after the user approves this plan, execute it task by task; use `superpowers:executing-plans` when available. This document is not an execution receipt.
 
@@ -150,4 +150,4 @@ CODE_VERIFIED、DEVICE_VERIFIED、USER_ACCEPTED、LIVE_VERIFIED 分别记录，�
 
 回滚优先切 legacy；实现时必须保留并测试旧路径。代码回滚不清理已经接纳的选择/业务回执，不重新开放已消费按钮。批准后才将本计划排入 NEXT；未获批准的候选文件不构成开工指令。
 
-执行依据为用户 2026-10-02 的施工指令及 2026-10-03 的继续指令。U0–U4 已执行并取得记录范围内的离线 CODE_VERIFIED；U5 尚未执行，§3 明示的范围边界仍保留。未授权生产部署、重启或真实外发。
+执行依据为用户 2026-10-02 的施工指令及 2026-10-03 的继续指令。U0–U4 已执行并取得记录范围内的离线 CODE_VERIFIED；U5 处于前置验证，§3 明示的范围边界仍保留。用户随后明确授权既有 VPS 本轮部署、重启和独立测试群真实外发；工作私聊及扩大生产启用仍不在范围内。

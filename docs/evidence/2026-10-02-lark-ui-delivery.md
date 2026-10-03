@@ -1,5 +1,85 @@
 # Lark UI 离线交付候选 — 2026-10-02
 
+## 2026-10-03 U5 前置安装兼容候选（尚未部署）
+
+**READY，文档交回总控集成。** 本轮兼容修复产品基线 **`1ded0cdc`**（代码/测试两文件，主控已固定并 push）；后续文档提交不改变该测试基线。本轮仅修改 `patch_hermes_feishu_ui.py`、直接测试及本记录；基于 `3d41aa005729659eca4bd26810cfd96d28e888ae` 的 `codex/secretary-lark-ui-u5-20261003`。PR #143 已合并（`88e392e6`），下方原产品基线 `2a3ccbd8` 和历史验收不变。未改 UI renderer、delivery、业务、权限、人物卡或其他 profile 配置。CONTROL 的并行修改属于总控，本 worker 未触碰。
+
+### 精确来源与允许范围
+
+- 经既有 SSH 入口只读读取实际 VPS `/opt/hermes-agent`：Hermes `0.21.4`，运行解释器 `/opt/hermes-agent/venv/bin/python` 为 **3.12.14**，实际 SDK **lark-oapi 1.6.8**。目录无 `.git`、无 `.hermes-source-commit`；`.install_method=git` 不能证明 commit。**不声称整个远端源码来自 c07501ec。**
+- 唯一新增 profile：`vps-0.21.4-20261003`。只在无 Git/marker 时匹配四个完整受影响文件与 `pyproject.toml` 的 SHA256；未知显式 Git/marker 仍拒绝。归一化仅移除本 UI patch 精确 footer/gate/shutdown glue 和已知旧 task 的精确 adapter block / turn gate，限制出现次数与位置；不移除诊断、注释、空白或任意未 pin 方法。完整文件指纹包含这些字节。
+- 五个固定指纹见 patcher `AUDITED_FILES`：`gateway/platforms/base.py`、`plugins/platforms/feishu/adapter.py`、`gateway/run_turn.py`、`gateway/run_shutdown.py`、`pyproject.toml`。16 个方法 PINS 仍检查，只有本 profile 的 `_run_agent_display_settings` 接受实际九行 `assisthub-cards-diag` AST 变体；安装后逐字保留该诊断片段。普通 c075 profile 不接受此变体；不造 marker，不提供 force/skip-check。
+- Fixture 是实际远端代码字节，非合成上游：私有本机 `/private/tmp/assisthub-hermes-audited-20261003`。按本机精确 c075 Git 对象的文件名白名单，仅复制实际远端存在的根层 `.py`、`gateway/plugins/tools/hermes_cli/agent/acp_adapter` 内 `.py` 与 `pyproject.toml`，共 1649 个代码文件。文件名清单不代表远端 commit；未复制 `.env`、运行时 home、会话、数据库或凭据。目录 0700、文件 0600，不入 Git。
+- 目标解释器实跑使用 VPS 私有 `/tmp/assisthub-ui-audited-wo_um0ja`：同一代码白名单从 live **只读复制**到 source；patch bundle 是本轮工作树文件，测试在额外临时副本安装。独立空 HERMES_HOME、最小环境、synthetic app/secret/chat；真实 SDK / SessionStore / TurnRunner，网络 socket 和业务执行均 fake。未写 live 源码或真实 home，未启动 gateway、重启服务或发消息。
+- 测试入口新增 `HERMES_UI_AUDITED_SOURCE_ROOT`，依赖必须是上述真实代码副本；缺失明确 skip，不以 fixture 冒充实测。CI 没有私有快照/SDK/精确 Git 对象时，对应分支未执行；以下本机及 VPS 执行均 **0 skip**。
+
+### 本轮实际 RED → GREEN
+
+1. 初始本机 RED：`python3 -m unittest test_patch_hermes_feishu_ui.AuditedPatchTests.test_audited_snapshot_keeps_diagnostic_bytes_and_has_no_fabricated_marker test_patch_hermes_feishu_ui.AuditedPatchTests.test_every_whole_file_and_unapproved_diagnostic_variant_refuse -q`，设 `PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=deploy/hermes HERMES_UI_AUDITED_SOURCE_ROOT=/private/tmp/assisthub-hermes-audited-20261003`。**2 tests / 0.118s / 1 failure / exit 1**：真实快照 `--check` 因缺 marker 返回 1，正例期望 0；五个完整文件的额外注释、变更/移除诊断负例均被拒绝且无写入。
+2. 固定 profile 后，本机首次 **19 tests / 31.975s / OK / 0 skip**，但这不能证明目标 Python 兼容。
+3. 目标 VPS Python **3.12.14** 隔离副本实际 `patch_hermes_feishu_ui.py <source> --check` **exit 1**：`native boundary drift: gateway/platforms/base.py:send_final_ledgered`。证实 3.12 新增空 `type_params=[]` 改变 `ast.dump`。补单测 RED：`PortableSourceTests.test_only_empty_type_params_are_ignored_across_python_versions`，**1 test / 0.005s / ERROR / exit 1**（缺 `boundary_digest`）。
+4. 最小修复只对 ClassDef/FunctionDef/AsyncFunctionDef 的 **空** `type_params=[]` 规范化；非空泛型和任何其他未来字段仍参与 digest。文件字节 SHA256 完全不受 AST 规范化影响。
+
+最终本机命令：
+
+```sh
+HERMES_UI_AUDITED_SOURCE_ROOT=/private/tmp/assisthub-hermes-audited-20261003 \
+HERMES_UI_SOURCE_ROOT=/Users/run176504/.hermes/hermes-agent \
+HERMES_UI_PYTHON=/Users/run176504/.hermes/hermes-agent/venv/bin/python \
+HERMES_UI_SDK_PATH=/private/tmp/assisthub-lark-ui-sdk.ASkcj7:/tmp/assisthub-lark-ui-sdk-20261002/lib/python3.9/site-packages \
+PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=deploy/hermes python3 -m unittest test_patch_hermes_feishu_ui -q
+```
+
+**20 tests / 30.155s / OK / exit 0 / 0 skip**。含原 c075 路径和 VPS snapshot 各自的安装后 E2E；本机测试驱动 Python 3.9、E2E Python 3.11.16。
+
+主控独立验收回执（2026-10-03）：patcher 整组（含 audited/source root）**20 tests / 29.202s / PASS / 0 skip**。此为主控提供的实跑结果，不冒充 writer 重跑。产品代码已暂停；本记录收尾完成，兼容补丁产品基线已固定为 `1ded0cdc`，PR/合入由主控继续。
+
+VPS 隔离 bundle 内实际命令（最小环境中 PATH=/usr/bin:/bin）：
+
+```sh
+HERMES_UI_AUDITED_SOURCE_ROOT=/tmp/assisthub-ui-audited-wo_um0ja/source \
+HERMES_UI_PYTHON=/opt/hermes-agent/venv/bin/python \
+HERMES_UI_SDK_PATH=/opt/hermes-agent/venv/lib/python3.12/site-packages \
+HERMES_HOME=/tmp/assisthub-ui-audited-wo_um0ja/home \
+PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=/tmp/assisthub-ui-audited-wo_um0ja/patch \
+/opt/hermes-agent/venv/bin/python -B -m unittest \
+  test_patch_hermes_feishu_ui.AuditedPatchTests \
+  test_patch_hermes_feishu_ui.AuditedInstalledNativeTests \
+  test_patch_hermes_feishu_ui.PortableSourceTests -q
+```
+
+**12 tests / 22.877s / OK / exit 0 / 0 skip**。实际 Python 3.12.14：check 只读、首次安装 compile、重复安装字节相同、完整文件及非允许诊断漂移拒绝、显式错误版本拒绝、旧 task 顺序兼容、普通写异常恢复、KeyboardInterrupt 后 check 拒绝且不自修、显式 recover 恢复原字节、恢复拒绝外部新编辑全部通过。真实安装 E2E 覆盖 progress/final/callback/原生接纳与恢复三分支；没有 HTTP。私有运行日志为该临时根的 `runtime-tests.log`，不入仓库。没有重跑无关产品包。
+
+### 群目标与重启通知事实（只读；待主控执行授权）
+
+2026-10-03 主控最新裁定：本轮 gateway 共享 unit 已服务 profile 的短暂中断属于已授权重启范围，school 等独立 unit 不得操作。允许临时把该 unit 所有已服务 profile 的既有 `gateway_restart_notification` 设为 false，仅改通知字段；私有备份并保留原 unset 状态，不改业务路由、权限或 home target。旧进程必须 quiet/draining 且实际活动数归零后才停止。只要求本次受控重启不向工作聊天发通知，不要求恢复磁盘后长期内存静默；启动/marker 通知阶段确已结束且恢复不会重发时恢复原字段。否则保持 false 至本轮 U5 结束后安全恢复，仅该恢复步骤可留待办。Git 集成后的 live 执行指令尚未下发，当前没有远端配置写入。
+
+- 默认 bot 使用现有 **Lark domain**，显示名 **Jeon的秘书小姐**。SDK list/get 唯一匹配 **秘秘 UI 验收**，群模式，API 读回 **1 user + 1 bot**。真实目标只写私有 `/private/tmp/assisthub-lark-ui-u5-target-20261003.json`（0600）；未输出或写入仓库 chat ID/token，未读聊天内容。后续精确 allowlist 从该私有记录取值，不投工作私聊。
+- `gateway_restart_notification` 可通过 `platforms.feishu`（兼容 extra）、原生 root `feishu` 或 `gateway.platforms.feishu` 配置；原生默认 true。只读核对 default/frugal 的这三个位置均无显式通知设置。default 的 legacy `gateway.json` 不存在，所查 default 配置及环境未配置 home target；`display.suppress_warning_notifications=false`。这不是已关闭通知。现有 `.drain_request.json` 与 `.restart_notify.json` 均不存在。
+- 实际远端 `gateway/run_shutdown.py:_notify_active_sessions_of_shutdown` 先通知活动会话，再广播 home；`drain_control.write_drain_request(suppress_notification=True)` **仅屏蔽 home 关机广播**，不屏蔽活动会话。`gateway_restart_notification=false` 门控 shutdown、requester restart、startup/planned replay；新进程会读取新配置，不能假设改磁盘即可改变旧进程内存配置。SIGUSR1 / systemctl reload 是 drain+restart，**不是无重启的配置热加载**。
+- 当前运行状态读回 `served_profiles=[default, ai-daily, frugal, link-intake, maint]`；是共享 unit，不能声称只影响 default。仅读取这些已服务 profile 的通知字段，发现 **frugal 的环境存在非空 `*_HOME_CHANNEL`**，其余四个没有；未读取目标聊天内容、未输出目标 ID、未改任何 profile。quiet 不能阻止原生 `_send_home_channel_startup_notifications` 对其他 served profile 的启动广播；主控现已授权所有已服务 profile 临时使用既有通知开关，覆盖 frugal，不再等待该范围裁定。最近一次状态 active_agents=0，active_work 为空；这只是 preflight 快照，不能替代部署当时的清空证明。原生 `_persist_active_agents` 使用包含消息/API/cron 的 `_active_work_count()`，外部 drain watcher 会刷新该合计。
+- 后续最小执行顺序：先总控集成并固定候选；私有备份精确 patch 目标/配置及原不存在文件清单；核对源指纹；配置 default 的 test UI_MODE、精确群 allowlist 和既有通知开关。用现有 quiet drain 阻止新回合，等**当前 PID、状态新鲜且 draining、active_agents=0**；不以普通 running 时的旧零值或空 active_work 代替。保留 quiet marker 跨停止阶段，关闭启动通知后再启动；恢复服务健康后清除本次 marker。任一活动回合未清空、其他 served profile 的通知目标不能排除、或共享重启影响未获裁定即停在该 gate，不改其他 profile / school / SRE，不发送 `/restart` 到工作私聊。
+- 回滚：包安装中断用已验证 `--recover`，它保留/拒绝外部编辑；成功安装后的运营回滚须依赖执行前私有原字节备份（journal 在成功后会删除），恢复原目标文件与配置、移除仅本次新增文件，并按同样静默 drain 门槛重启。不能把 `--recover` 宣称为成功安装后的卸载功能。
+- 尚未部署、重启、真实外发或取得 U5。桌面国际 Lark 8.0.3 Light 可用由桌面 executor 报告；手机镜像连接失败只阻手机验收。电脑/手机 × 浅/深色、悬停、交互和真实网络行为仍待 U5，离线 E2E 不替代设备验收。
+
+具体安全重启计划（仅计划，等待主控集成后下发 live 指令）：
+
+1. 固定已合入 SHA，仅操作已授权共享 `hermes-gateway-7944f2ae.service`。按裁定临时关闭该 unit 所有已服务 profile 的既有通知开关，私有记录每处原值/原 unset，核实所有可能外发平台均被覆盖；不操作 school 等独立 unit。
+2. 私有备份将修改的源码、配置、文件权限和原不存在文件清单；用实际 Python 3.12.14 对 live 目录仅执行 `--check`。任何指纹漂移即停止，不改 pin、不强制安装。待新进程采用的配置限定 default `UI_MODE=test`、唯一验收群 allowlist、既有 Lark domain，并核对启动通知关闭及待发 restart marker 不会另投工作私聊。
+3. 使用现有 `write_drain_request(suppress_notification=True)`。确认当前服务 PID 对应的新鲜状态已进入 `draining`，且合计 `active_agents=0`；同时复核没有残留活动工作。未清空或读回失败则等待/停止，不用超时强杀推进，不以 quiet 代替该条件。
+4. 保留本次 quiet marker，停止该 unit；确认旧进程退出后再安装，避免运行中混用源码。安装后用同一解释器 `--check`、compile 和幂等检查；不启动第二个 gateway。安装异常按 journal `--recover`，成功安装后的回退使用步骤 2 的私有备份。
+5. 通知 gate 全部成立才启动同一 unit；核对新 PID、服务 active、默认 Lark 连接、test 模式与精确 allowlist。检查仍处于 drain 的状态，健康后清除仅本次创建的 marker，确认恢复接纳；不得通过工作私聊 `/restart`。健康失败不发测试消息，按原字节备份回滚并沿相同静默流程恢复。
+6. 仅在主控 live 指令下向已锁定的验收群发送合成 U5 样例。任何无法证明的通知抑制/共享服务边界均作为停止条件；手机连接故障仅阻手机验收，不冒充全设备通过。
+
+通知源码核对增量（只读，Git 集成可并行；尚非完整 live 放行）：
+
+- 关机活动会话/home 分别经 `run_shutdown.py:_notice_allowed`；quiet 只跳过 home 广播，旧进程须先排空。被中断 cron 经 `_restart_notification_allowed`，不允许用强制超时中断代替清空。
+- `/restart` 回执经 `run_notifications.py:_send_restart_notification` 的 launch config 开关；startup home 遍历 launch config 与 `_profile_configs`，逐目标检查开关；planned replay 用同一配置过滤 owed，并调用同一 startup 发送函数。全为 false 时 owed 为空，可解除 pending marker；重连 replay 仍走同一门控。
+- 恢复磁盘会触发 secondary rescan：`run_profile_reconcile.py:profile_serve_signature` 监测 config/.env，`_profile_reconcile_watcher` 每 30 秒 rescan，`_start_one_profile_adapters` 重新加载并替换 `_profile_configs`。**按最新裁定，这不再是长期静默 gate。** 对已有 profile 的配置 rescan 本身不调用 home startup 通知；已连接/已排队重连的平台跳过重复创建。重连路径仅在 planned restart marker 存在时安排 replay。因此恢复前须确认本次 boot 通知任务实际完成、相关 marker 已清除，不能把启动等待超时当作任务已结束；若不能确认则暂保留 false 至 U5 后安全恢复，不修改原生通知机制。
+- 此开关也不是所有自动外发的总开关：启动时 `_send_session_db_warning_notifications` 走 `present_notification`，不读 restart 开关；`_start_finish_wiring` 还调度已有 resume/restore，`_start_post_connect_services` 可恢复 pending update 通知。相关待发状态是否为空仍需定向只读确认，不读取聊天正文、不清除业务凭据或待办来制造通过。当前没有找到一个已证实同时覆盖上述路径和恢复后静默要求的单一进程级开关。
+
+---
+
 状态：**CODE_VERIFIED — 2026-10-03，限定下述离线路径**。原三项 review 问题完成 RED→GREEN，总控独立复跑及修复 diff 检查通过；最终产品基线为 **`2a3ccbd8af8d00a31d1b2091f1d5a64f34b3c5dc`**，后续文档提交不改变该基线。沿同一 PR #143 交付，待合并；U5、用户及生产验收仍未取得。2026-10-02 的暂停于 2026-10-03 明确解除，从 `f10c4156` 恢复同一 writer，无重新设计或重复全审；writer 现已结束。
 
 1. **P1 已修复：累计容量永久耗尽。** 移除 cards/deliveries/live 暂存的 256 条人为总量门及相伴暂存驱逐；不删除任何事件、unknown、已消费选择或防重放凭据。129 个双槽回合、累计 258 张卡及 258 个暂存回合通过，原 unknown/选择/事件及 replay fence 保留。单条输入边界不变；增长成本见下文。

@@ -1,6 +1,9 @@
 """Offline installation on the exact c07501ec snapshot, never on runtime files."""
 import importlib
+import ast
+import hashlib
 import os
+import shutil
 from pathlib import Path
 import subprocess
 import tempfile
@@ -11,6 +14,13 @@ from unittest.mock import patch
 UPSTREAM=Path(os.environ.get('HERMES_UI_SOURCE_ROOT',str(Path.home()/'.hermes/hermes-agent'))).expanduser()
 COMMIT='c07501ec411b5364e5b12b7258c25a6a4c758545'
 FILES=('gateway/platforms/base.py','plugins/platforms/feishu/adapter.py','gateway/run_turn.py','gateway/run_shutdown.py')
+
+
+def audited_source():
+    value=os.environ.get('HERMES_UI_AUDITED_SOURCE_ROOT')
+    if not value or not all((Path(value)/rel).is_file() for rel in (*FILES,'pyproject.toml')):
+        raise unittest.SkipTest('actual audited VPS source copy required; set HERMES_UI_AUDITED_SOURCE_ROOT')
+    return Path(value)
 
 
 def require_source(root):
@@ -27,6 +37,24 @@ def installed_python(root):
 
 
 class PortableSourceTests(unittest.TestCase):
+    def test_only_empty_type_params_are_ignored_across_python_versions(self):
+        p=importlib.import_module('patch_hermes_feishu_ui')
+        def method():return ast.parse('def f():\n    def nested(): pass\n').body[0]
+        baseline=method()
+        for node in ast.walk(baseline):
+            if 'type_params' in node._fields:node._fields=tuple(f for f in node._fields if f!='type_params')
+        expected=hashlib.sha256(ast.dump(baseline,include_attributes=False).encode()).hexdigest()
+        newer=method()
+        for node in ast.walk(newer):
+            if isinstance(node,ast.FunctionDef):
+                if 'type_params' not in node._fields:node._fields+=('type_params',)
+                node.type_params=[]
+        self.assertEqual(p.boundary_digest(newer),expected)
+        newer.type_params=[ast.Name(id='SyntheticTypeParameter',ctx=ast.Load())]
+        self.assertNotEqual(p.boundary_digest(newer),expected)
+        newer=method();newer._fields+=('unknown_future_field',);newer.unknown_future_field=[]
+        self.assertNotEqual(p.boundary_digest(newer),expected)
+
     def test_missing_exact_source_is_explicit_skip_and_interpreter_is_configurable(self):
         with tempfile.TemporaryDirectory() as temp:
             with self.assertRaisesRegex(unittest.SkipTest,COMMIT):require_source(Path(temp))
@@ -109,20 +137,67 @@ class PatchTests(unittest.TestCase):
         self.assertFalse(old.plan(self.root),'old patch must not overwrite the UI helper')
         self.assertEqual(after,self.snapshot())
 
+class AuditedPatchTests(PatchTests):
+    """Actual private VPS code copy, never a manufactured commit marker."""
+    def setUp(self):
+        source=audited_source()
+        self.p=importlib.import_module('patch_hermes_feishu_ui')
+        self.tmp=tempfile.TemporaryDirectory();self.addCleanup(self.tmp.cleanup)
+        self.root=Path(self.tmp.name).resolve()
+        for rel in (*FILES,'pyproject.toml'):
+            path=self.root/rel;path.parent.mkdir(parents=True,exist_ok=True)
+            path.write_bytes((source/rel).read_bytes())
+
+    def test_audited_snapshot_keeps_diagnostic_bytes_and_has_no_fabricated_marker(self):
+        path=self.root/'gateway/run_turn.py';before=path.read_text()
+        start=before.index('        try:  # assisthub-cards-diag')
+        end=before.index('        return self._RunAgentDisplay(',start)
+        diagnostic=before[start:end]
+        self.assertEqual(self.p.main([str(self.root),'--check']),0)
+        self.assertEqual(path.read_text(),before)
+        self.assertEqual(self.p.main([str(self.root)]),0)
+        self.assertIn(diagnostic,path.read_text())
+        self.assertFalse((self.root/'.hermes-source-commit').exists())
+        self.assertEqual(self.p.main([str(self.root),'--check']),0)
+        self.assertFalse(self.p.plan(self.root))
+
+    def test_every_whole_file_and_unapproved_diagnostic_variant_refuse(self):
+        for rel in (*FILES,'pyproject.toml'):
+            with self.subTest(rel=rel):
+                path=self.root/rel;original=path.read_bytes()
+                path.write_bytes(original+b'\n# synthetic unrelated drift\n')
+                before=self.snapshot()
+                self.assertEqual(self.p.main([str(self.root)]),1)
+                self.assertEqual(before,self.snapshot());path.write_bytes(original)
+        path=self.root/'gateway/run_turn.py';original=path.read_text()
+        path.write_text(original.replace('enabled_call=%s','enabled_call=%r'))
+        before=self.snapshot();self.assertEqual(self.p.main([str(self.root)]),1)
+        self.assertEqual(before,self.snapshot());path.write_text(original)
+        # Even the ordinary c075 method is NOT this audited snapshot's full file.
+        start=original.index('        try:  # assisthub-cards-diag')
+        end=original.index('        return self._RunAgentDisplay(',start)
+        path.write_text(original[:start]+original[end:])
+        before=self.snapshot();self.assertEqual(self.p.main([str(self.root)]),1)
+        self.assertEqual(before,self.snapshot())
+
+
 @unittest.skipUnless(os.environ.get('HERMES_UI_SDK_PATH'),'isolated SDK path required for installed-entrypoint smoke')
 class InstalledNativeTests(unittest.TestCase):
-    def test_actual_installed_entrypoints_with_fake_network_and_intelligence(self):
+    def copy_source(self,root):
         require_source(UPSTREAM)
+        archive=root.parent/'source.tar'
+        with archive.open('wb') as output:subprocess.run(['git','-C',str(UPSTREAM),'archive',COMMIT],stdout=output,check=True)
+        with tarfile.open(archive) as bundle:bundle.extractall(root)
+        (root/'.hermes-source-commit').write_text(COMMIT)
+
+    def test_actual_installed_entrypoints_with_fake_network_and_intelligence(self):
         interpreter=installed_python(UPSTREAM)
         if not interpreter.is_file():
             self.skipTest(f'installed-entrypoint interpreter unavailable at {interpreter}; set HERMES_UI_PYTHON')
         p=importlib.import_module('patch_hermes_feishu_ui')
         with tempfile.TemporaryDirectory() as temp:
             root=Path(temp).resolve()/'source';root.mkdir()
-            archive=root.parent/'source.tar'
-            with archive.open('wb') as output:subprocess.run(['git','-C',str(UPSTREAM),'archive',COMMIT],stdout=output,check=True)
-            with tarfile.open(archive) as bundle:bundle.extractall(root)
-            (root/'.hermes-source-commit').write_text(COMMIT)
+            self.copy_source(root)
             self.assertEqual(p.main([str(root)]),0)
             script=root.parent/'native-e2e.py';script.write_text(NATIVE_E2E)
             home=root.parent/'home';home.mkdir()
@@ -130,6 +205,17 @@ class InstalledNativeTests(unittest.TestCase):
             completed=subprocess.run([str(interpreter),str(script)],cwd=root,env=env,capture_output=True,text=True,timeout=60)
             self.assertEqual(completed.returncode,0,completed.stdout+completed.stderr)
             self.assertIn('INSTALLED_NATIVE_FAKE_E2E_PASS',completed.stdout)
+
+
+class AuditedInstalledNativeTests(InstalledNativeTests):
+    def copy_source(self,root):
+        # This directory contains only captured remote code, not runtime home/config.
+        source=audited_source()
+        for path in source.rglob('*'):
+            if path.is_file() and (path.suffix=='.py' or path.name=='pyproject.toml'):
+                self.assertFalse(path.is_symlink())
+                target=root/path.relative_to(source);target.parent.mkdir(parents=True,exist_ok=True)
+                shutil.copyfile(path,target)
 
 
 NATIVE_E2E=r'''
