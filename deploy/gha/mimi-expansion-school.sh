@@ -7,7 +7,7 @@ set -eEuo pipefail
 umask 077
 BK=/root/runcaihub-backups/mimi-expansion-school-$(date -u +%Y%m%dT%H%M%S)-$$
 LEAN=/opt/assisthub-lean
-SCHOOL_HOME=''; SCHOOL_USER=''; MUTATED=0; RESTARTED=0; HAD_PLUGIN=0
+SCHOOL_HOME=''; SCHOOL_USER=''; NEW=''; MUTATED=0; RESTARTED=0; HAD_PLUGIN=0
 step() { printf '%s\n' "$1"; }
 rollback() {
   trap - ERR HUP INT TERM
@@ -33,6 +33,8 @@ step PREFLIGHT
 [ "$(id -u)" = 0 ]
 [[ "${SRC_REV:-}" =~ ^[a-f0-9]{7,40}$ ]] || false
 [ -f "${SRC_TGZ:?SRC_TGZ required}" ]
+NEW="$LEAN/releases/$SRC_REV-mimi-expansion-school"
+[ ! -e "$NEW" ] && [ ! -e "$NEW.tmp" ] || false
 SETTINGS=$(python3 - school-settings <<'PY'
 # school-settings
 import pathlib, re, shlex, subprocess, sys
@@ -76,10 +78,23 @@ cp -a "$SCHOOL_HOME/config.yaml" "$BK/config.yaml"
 cp -a "$SCHOOL_HOME/plugins" "$BK/plugins"
 if [ -e "$SCHOOL_HOME/plugins/mimi_capabilities" ] || [ -L "$SCHOOL_HOME/plugins/mimi_capabilities" ]; then HAD_PLUGIN=1; fi
 step UNPACK
-mkdir "$BK/source"
-tar -xzf "$SRC_TGZ" --no-same-owner -C "$BK/source" deploy
-PLUGIN="$BK/source/deploy/hermes/plugins/mimi_capabilities"
+mkdir "$NEW.tmp"
+tar -xzf "$SRC_TGZ" --no-same-owner -C "$NEW.tmp" deploy
+mv "$NEW.tmp" "$NEW"
+chown -R root:root "$NEW"
+chmod -R u=rwX,go=rX "$NEW"
+PLUGIN="$NEW/deploy/hermes/plugins/mimi_capabilities"
 [ -f "$PLUGIN/plugin.yaml" ] && [ -f "$PLUGIN/__init__.py" ] || false
+step SERVICE_READABILITY
+# Stage public source outside the private backup root, before mutating the profile.
+# Exclude python -c's cwd entry so an old checkout cannot shadow the candidate.
+if ! runuser -u "$SCHOOL_USER" -- test -r "$NEW/deploy/hermes/plugins/mimi_capabilities/__init__.py" ||
+   ! runuser -u "$SCHOOL_USER" -- test -r "$NEW/deploy/hermes/plugins/mimi_capabilities/plugin.yaml" ||
+   ! runuser -u "$SCHOOL_USER" -- env PYTHONPATH="$NEW/deploy/hermes/plugins:$LEAN/current/core:$LEAN/current" PYTHONDONTWRITEBYTECODE=1 \
+       python3 -c 'import sys; sys.path = [p for p in sys.path if p]; import mimi_capabilities'; then
+  step 'ABORT: school release is unreadable or plugin import failed for service user'
+  exit 1
+fi
 step SWITCH
 MUTATED=1
 cp -a "$PLUGIN" "$SCHOOL_HOME/plugins/mimi_capabilities.new"
