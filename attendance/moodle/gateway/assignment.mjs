@@ -25,7 +25,7 @@ const cleanText=node=>text(node).replace(/\s+/g,' ').trim();
 const htmlOf=node=>serialize({nodeName:'#document-fragment',childNodes:[node]});
 const positive=value=>/^[1-9]\d*$/.test(String(value))&&Number.isSafeInteger(Number(value))?Number(value):null;
 // A missing instance ID cannot satisfy G0's current Bundle identity validator.
-// Keep only unchanged, builder-produced partial artifacts exportable in-process;
+// Keep only unchanged, builder-produced cmid artifacts exportable in-process;
 // I0 must extend G0 before these can be ingested as wire Bundles. No fake ID.
 const unresolvedBundles=new WeakMap();
 const identity=ref=>JSON.stringify([ref.site_ref,ref.account_ref,ref.course_id,ref.kind,String(ref.object_id)]);
@@ -39,11 +39,35 @@ function omitPersonalHtml(html) {
   for(const node of walk(doc,n=>personalPart(n)!==null))if(node.parentNode){node.parentNode.childNodes=node.parentNode.childNodes.filter(child=>child!==node);changed=true;}
   return changed?serialize(doc):html;
 }
+function rubricContainers(doc) {
+  const containers=walk(doc,n=>['table','div'].includes(n.tagName)&&(['rubric','markingguide','gradingform_rubric','gradingform_markingguide','gradingform_rubric_ranges','gradingform_rubric_ranges-description'].some(c=>isClass(n,c))||['rubric-rubricranges','rubricranges-criteria'].includes(attr(n,'id'))));
+  return {containers,roots:containers.filter(node=>!containers.some(other=>other!==node&&walk(other,n=>n===node).length))};
+}
 function observedRubric(data,html) {
   if(data.rubric_html)return {html:data.rubric_html,kind:data.rubric_kind??'rubric'};
-  const containers=walk(parseFragment(html),n=>['table','div'].includes(n.tagName)&&(['rubric','markingguide','gradingform_rubric','gradingform_markingguide','gradingform_rubric_ranges','gradingform_rubric_ranges-description'].some(c=>isClass(n,c))||['rubric-rubricranges','rubricranges-criteria'].includes(attr(n,'id'))));
-  const roots=containers.filter(node=>!containers.some(other=>other!==node&&walk(other,n=>n===node).length));
+  const {containers,roots}=rubricContainers(parseFragment(html));
   return roots.length?{html:roots.map(htmlOf).join('\n'),kind:data.rubric_kind??(containers.some(n=>attr(n,'id')==='rubricranges-criteria'||isClass(n,'gradingform_rubric_ranges'))?'rubric_ranges':roots.some(n=>isClass(n,'markingguide')||isClass(n,'gradingform_markingguide'))?'marking_guide':'rubric')}:null;
+}
+const selectionClass=name=>['selected','checked','chosen'].includes(name);
+function personalRubricNode(node) {
+  if(personalPart(node)!==null||['input','textarea','select','button'].includes(node.tagName)||['awardedscore','awarded-score','personal-score','gradinggrade','grade','feedback'].some(c=>isClass(node,c)))return true;
+  if(!['remark','remarktext'].some(c=>isClass(node,c)))return false;
+  // Static notes inside a level are teacher descriptors. Criterion remarks in
+  // a graded form, or editable remarks anywhere, belong to student feedback.
+  if(walk(node,n=>['input','textarea','select'].includes(n.tagName)).length)return true;
+  for(let parent=node.parentNode;parent;parent=parent.parentNode)if(isClass(parent,'level'))return false;
+  return true;
+}
+function teacherRubric(html) {
+  const doc=parseFragment(html);
+  const graded=walk(doc,node=>classes(node).some(selectionClass)||node.attrs?.some(a=>['checked','data-selected','data-awarded-score'].includes(a.name)||['aria-selected','aria-checked'].includes(a.name)&&a.value==='true')||personalPart(node)!==null||['input','textarea','select'].includes(node.tagName)||['awardedscore','awarded-score','personal-score','gradinggrade','grade','feedback'].some(c=>isClass(node,c))).length>0;
+  if(!graded)return {html,graded:false};
+  for(const node of walk(doc,personalRubricNode))if(node.parentNode)node.parentNode.childNodes=node.parentNode.childNodes.filter(child=>child!==node);
+  for(const node of walk(doc,n=>!!n.attrs)) {
+    node.attrs=node.attrs.filter(a=>!['checked','aria-selected','aria-checked','data-selected','data-awarded-score'].includes(a.name));
+    const cls=node.attrs.find(a=>a.name==='class');if(cls)cls.value=cls.value.split(/\s+/).filter(c=>!selectionClass(c)).join(' ');
+  }
+  return {html:serialize(doc),graded:true};
 }
 
 function localDate(raw) {
@@ -69,7 +93,8 @@ function assignmentPage(data,reference) {
     let url;try{url=new URL(attr(form,'action')??data.url,data.url);}catch{continue;}
     if(!url.pathname.endsWith('/mod/assign/view.php')||url.origin!==new URL(data.url).origin)continue;
     for(const input of walk(form,n=>n.tagName==='input'&&attr(n,'name')==='id'&&(attr(n,'type')??'').toLowerCase()==='hidden')) {
-      const id=positive(attr(input,'value'));if(id)ids.push(id);
+      const id=positive(attr(input,'value')),cmid=positive(data.cmid)??(reference.kind==='course_module'?positive(reference.object_id):null);
+      if(id&&id!==cmid)ids.push(id);
     }
   }
   const declared=positive(data.module_instance_id);if(declared)ids.push(declared);
@@ -97,6 +122,14 @@ function sanitizedHtml(html,teacherOnly=true) {
   // These credential attributes are presentation derivatives of the snapshot;
   // ordinary teacher HTML remains byte-identical. Never expose signed URLs.
   const doc=parseFragment(html); let changed=false;
+  if(teacherOnly) {
+    for(const node of rubricContainers(doc).roots) {
+      const safe=teacherRubric(htmlOf(node));if(!safe.graded||!node.parentNode)continue;
+      const parent=node.parentNode,replacements=parseFragment(safe.html).childNodes;
+      for(const child of replacements)child.parentNode=parent;
+      parent.childNodes.splice(parent.childNodes.indexOf(node),1,...replacements);changed=true;
+    }
+  }
   if(teacherOnly)for(const node of walk(doc,n=>personalPart(n)!==null)) {
     if(node.parentNode){node.parentNode.childNodes=node.parentNode.childNodes.filter(child=>child!==node);changed=true;}
   }
@@ -205,7 +238,7 @@ export async function buildAssignmentBundle(transport,catalog,assignmentRef,{fre
     if(components.some(c=>c.name===name))throw new TypeError('duplicate source component');
     const component={name,status,data:serializableSafe(data),evidence_refs:refs};components.push(component);
     for(const e of refs)if(!evidence_refs.some(x=>x.blob_ref===e.blob_ref))evidence_refs.push(e);
-    if(!['fetched','explicitly_absent'].includes(status))missing.push({name,status});
+    if(name!=='module_instance_id_unresolved'&&!['fetched','explicitly_absent'].includes(status))missing.push({name,status});
     return component;
   }
   async function snapshot(name,source,html) {
@@ -213,9 +246,11 @@ export async function buildAssignmentBundle(transport,catalog,assignmentRef,{fre
     const safe=sanitizedHtml(html,!name.startsWith('personal:')), evidence=await storeWebSnapshot(staging,source,safe,limits);
     return evidence.sha256?add(name,'fetched',{html:safe,text:cleanText(parse(safe)),kind:'web_snapshot'},[evidence]):add(name,evidence.status,{reason:evidence.reason});
   }
-  async function collectRubric(data,ref,name,teacherHtml) {
-    const observed=observedRubric(data,teacherHtml);if(!observed)return false;
-    const component=await snapshot(name,source(ref,data),observed.html);
+  async function collectRubric(data,ref,name,fullHtml) {
+    const observed=observedRubric(data,fullHtml);if(!observed)return false;
+    const teacher=teacherRubric(observed.html);
+    const component=await snapshot(name,source(ref,data),teacher.html);
+    if(includePersonal&&same(ref,assignment)&&teacher.graded)await snapshot('personal:rubric',source(ref,data),observed.html);
     if(component.status==='fetched') {
       try {
         const parsed=derivedRubric(component.data.html,observed.kind);component.data.derived=parsed;
@@ -255,9 +290,12 @@ export async function buildAssignmentBundle(transport,catalog,assignmentRef,{fre
   // The main snapshot is the observed evidence for discovery assertions; there
   // is no fabricated MaterialRef for an empty directory or an unvisited source.
   if(main) {
+    // Rubrics can be nested inside the otherwise personal submission table.
+    // Extract and strip student grading before any teacher-page cleanup.
+    const rubricObserved=await collectRubric(main,assignment,'rubric',main.html??'');
     const body=await snapshot('body',source(assignment,main),main.intro_html??main.html);
     const refs=body.evidence_refs;
-    if(!main.module_instance_id)add('module_instance_id_unresolved','not_checked',{cmid:main.cmid??(assignment.kind==='course_module'?positive(assignment.object_id):null),module_instance_id:null});
+    if(!main.module_instance_id)add('module_instance_id_unresolved',refs.length?'fetched':'not_checked',{informational:true,cmid:main.cmid??(assignment.kind==='course_module'?positive(assignment.object_id):null),module_instance_id:null},refs);
     add('catalog',catalogComplete&&refs.length?'fetched':'not_checked',{scope:'discovered course publishing entrances',gaps:catalog.coverage_gaps??[]},catalogComplete?refs:[]);
     const dates=Object.fromEntries(['open','due','cutoff'].map(key=>{
       const value=main.dates?.[key];return [key,{value:value?.value??null,...(value&&Object.hasOwn(value,'local_value')?{local_value:value.local_value}:{}),source:value?.source??null,timezone:value?.timezone??null}];
@@ -268,21 +306,58 @@ export async function buildAssignmentBundle(transport,catalog,assignmentRef,{fre
     if(main.introattachments?.length)await assets(main.introattachments,'introattachment',assignment);
     else absentOrUnchecked('introattachments',main.checked?.introattachments);
     const teacherHtml=sanitizedHtml(main.intro_html??main.html??'');
-    if(!await collectRubric(main,assignment,'rubric',sanitizedHtml(main.html??'')))absentOrUnchecked('rubric',main.checked?.rubric);
+    if(!rubricObserved)absentOrUnchecked('rubric',main.checked?.rubric);
     conflicts.push(...(main.conflicts??[]));
     const objects=catalog.objects??[];
-    const queue=[];
+    const queue=[],cached=new Map();let relatedChecked=main.checked?.related===true;
     for(const object of objects) {
       const proof=relation(object,assignment,teacherHtml,main.url)??relation(object,resolvedAssignment,teacherHtml,main.url);
       if(proof)queue.push({...object,proof});
       else if((object.relationships??[]).some(p=>same(p.assignment_ref,assignment)))add(`unresolved_relation:${identity(object.object_ref)}`,'not_checked');
     }
     for(const linked of main.related_refs??[])queue.push({object_ref:linked,proof:{type:'activity_id',evidence:assignment.object_id}});
-    add('related_discovery',main.checked?.related&&catalogComplete&&refs.length?'fetched':'not_checked',{observed_related_count:queue.length},main.checked?.related&&catalogComplete?refs:[]);
+    const assignmentObject=objects.find(o=>same(o.object_ref,assignment)||same(o.object_ref,resolvedAssignment)||o.module_type==='assign'&&String(o.cmid)===String(main.cmid));
+    // Section membership selects candidates to inspect, never proves relation.
+    const assessmentSections=new Set((catalog.sections??[]).filter(s=>String(s.course_id)===String(assignment.course_id)&&/\bassessment(?:s)?\b/i.test(s.name??'')).map(s=>String(s.section_id)));
+    const candidates=objects.filter(o=>o.object_ref&&o.object_ref.site_ref===assignment.site_ref&&o.object_ref.account_ref===assignment.account_ref&&String(o.object_ref.course_id)===String(assignment.course_id)&&!same(o.object_ref,assignment)&&!same(o.object_ref,resolvedAssignment)&&o.module_type!=='assign'&&o.section_id!=null&&(assignmentObject?.section_id!=null&&String(o.section_id)===String(assignmentObject.section_id)||assessmentSections.has(String(o.section_id)))&&(['forum','page','book','folder','resource','url'].includes(o.module_type)||['forum_post','notice','faq'].includes(o.object_ref.kind)));
+    let discoverySucceeded=true;
+    for(const object of candidates) {
+      if(queue.some(o=>same(o.object_ref,object.object_ref)))continue;
+      const name=`related_check:${identity(object.object_ref)}`,data=await read(object.object_ref,name);
+      if(!data||typeof data.html!=='string'||!data.html.trim()){discoverySucceeded=false;if(data)add(name,'parse_failed');continue;}
+      cached.set(identity(object.object_ref),data);
+      if(data.checked?.related===false)discoverySucceeded=false;
+      const doc=parseFragment(data.html),root=walk(doc,n=>attr(n,'id')==='region-main')[0]??doc;
+      for(const node of walk(root,n=>['nav','header','footer'].includes(n.tagName)||isClass(n,'breadcrumb')))if(node.parentNode)node.parentNode.childNodes=node.parentNode.childNodes.filter(c=>c!==node);
+      const content=sanitizedHtml(serialize(root));
+      const linked=observedLinks(content,data.url??object.url).find(l=>credentialFreeUrl(l.url)===credentialFreeUrl(main.url));
+      if(linked)queue.push({...object,proof:{type:'link',evidence:credentialFreeUrl(linked.url)}});
+      else {
+        const title=(assignmentObject?.name??assignmentObject?.title??'').trim();
+        const escaped=title.replace(/[.*+?^${}()|[\]\\]/g,'\\$&');
+        // A verified full activity title in an explicit body reference is proof;
+        // the candidate's name/heading and fuzzy A2 aliases are never proof.
+        const bodyNodes=walk(parseFragment(content),n=>['posting','post-content-container','mod_page','book_content'].some(c=>isClass(n,c)));
+        const bodyText=cleanText(bodyNodes.length?{childNodes:bodyNodes}:parseFragment(content));
+        const referencePrefix='\\b(?:for|regarding|about|refers? to|changes? to|applies to)\\s+["\'“]?';
+        if(title&&new RegExp(`${referencePrefix}${escaped}(?![\\p{L}\\p{N}])`,'iu').test(bodyText))queue.push({...object,proof:{type:'verified_title',evidence:{verified:true,title,source_url:credentialFreeUrl(data.url??object.url)}}});
+        else if(new RegExp(`${referencePrefix}(?:a\\s*2|(?:assignment|assessment)\\s*2)(?![\\p{L}\\p{N}])`,'iu').test(bodyText)) {
+          const assessmentTwo=/\b(?:a\s*2|(?:assignment|assessment)\s*2)\b/i;
+          const matches=objects.filter(o=>o.module_type==='assign'&&o.object_ref?.site_ref===assignment.site_ref&&o.object_ref?.account_ref===assignment.account_ref&&String(o.object_ref?.course_id)===String(assignment.course_id)&&assessmentTwo.test(o.name??o.title??''));
+          if(matches.length===1&&matches[0]===assignmentObject)queue.push({...object,proof:{type:'context',evidence:'Explicit A2 body reference to the unique catalog assessment in this course',source_url:credentialFreeUrl(data.url??object.url)}});
+          else discoverySucceeded=false;
+        }
+      }
+    }
+    relatedChecked=relatedChecked||assignmentObject?.section_id!=null;
+    const discoveryComplete=relatedChecked&&catalogComplete&&discoverySucceeded&&refs.length>0;
+    if(discoveryComplete&&!queue.length)add('related_discovery','explicitly_absent');
+    else add('related_discovery',discoveryComplete?'fetched':'not_checked',{observed_related_count:queue.length,checked_candidates:candidates.length},discoveryComplete?refs:[]);
     async function collectBodyAssets(data,prefix,ref) {
       const listed=data.assets??[], found=[];
       for(const link of observedLinks(prefix.startsWith('personal:')?(data.html??''):omitPersonalHtml(data.html??''),data.url)) {
         if(objects.some(o=>credentialFreeUrl(o.url)===credentialFreeUrl(link.url)))continue;
+        if((data.documents??[]).some(d=>credentialFreeUrl(d.url)===credentialFreeUrl(link.url)))continue;
         if(listed.some(a=>a.url===link.url)||main.introattachments?.some(a=>a.url===link.url))continue;
         found.push({...source(ref,data),...link});
       }
@@ -295,11 +370,11 @@ export async function buildAssignmentBundle(transport,catalog,assignmentRef,{fre
     while(queue.length) {
       const object=queue.shift(),ref=object.object_ref,key=identity(ref);
       if(seen.has(key))continue;seen.add(key);
-      const name=`related:${key}`,data=await read(ref,name); if(!data)continue;
+      const name=`related:${key}`,data=cached.get(key)??await read(ref,name); if(!data)continue;
+      await collectRubric(data,ref,`${name}:rubric`,data.html??'');
       const component=await snapshot(name,source(ref,data),data.html);
-      await collectRubric(data,ref,`${name}:rubric`,component.data?.html??omitPersonalHtml(data.html??''));
       conflicts.push(...(data.conflicts??[]));
-      if(['forum_post','notice','faq'].includes(ref.kind)&&component.status==='fetched')notices.push({source_ref:ref,relationship:object.proof,html:component.data.html,text:component.data.text,evidence_refs:component.evidence_refs});
+      if((['forum_post','notice','faq'].includes(ref.kind)||object.module_type==='forum')&&component.status==='fetched')notices.push({source_ref:ref,relationship:object.proof,html:component.data.html,text:component.data.text,evidence_refs:component.evidence_refs});
       await collectBodyAssets(data,name,ref);
       if(ref.kind==='folder') {
         if(Array.isArray(data.children)&&data.checked?.children) {
@@ -325,9 +400,10 @@ export async function buildAssignmentBundle(transport,catalog,assignmentRef,{fre
   const safeConflicts=serializableSafe(conflicts);
   const bundle={assignment_ref:resolvedAssignment,components,evidence_refs,attachments,rubric,related_notices:serializableSafe(notices),conflicts:safeConflicts,missing_items:missing,coverage:{scope:'Assignment page and explicitly related sources in discovered course publishing entrances'+(includePersonal?'; requested personal submission/feedback/grade':''),items:components.map(c=>({name:c.name,status:c.status})),complete_within_scope:missing.length===0&&safeConflicts.length===0},as_of:new Date().toISOString()};
   if(resolvedAssignment.kind==='assignment')return Bundle(bundle);
-  // Explicitly partial cmid artifact pending G0 Bundle identity widening.
+  // Cmid artifact pending G0 Bundle identity widening; unknown instance identity
+  // is informational, not missing teacher material (D009).
   if(!components.some(c=>c.name==='module_instance_id_unresolved')) {
-    add('module_instance_id_unresolved','not_checked',{cmid:positive(assignment.object_id),module_instance_id:null});
+    add('module_instance_id_unresolved','not_checked',{informational:true,cmid:positive(assignment.object_id),module_instance_id:null});
     bundle.coverage.items=components.map(c=>({name:c.name,status:c.status}));bundle.coverage.complete_within_scope=false;
   }
   unresolvedBundles.set(bundle,JSON.stringify(bundle));return bundle;

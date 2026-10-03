@@ -209,14 +209,15 @@ test('RW-G3 cmid builds five ranges criteria, exact original bytes, intro and da
   const result=spawnSync(`${process.env.HOME}/.hermes/hermes-agent/venv/bin/python`,['-c','import json,sys\nfrom adapters.capability_contracts.mapping import moodle_evidence_ref_to_material_ref\nfor item in json.load(sys.stdin): moodle_evidence_ref_to_material_ref(item).validate()'],{input:JSON.stringify(bundle.evidence_refs),encoding:'utf8',env:{...process.env,PYTHONDONTWRITEBYTECODE:'1',PYTHONPATH:'core:.'}});
   assert.equal(result.status,0,result.stderr);
 });
-test('RW-G3 missing instance ID stays null and exports a partial cmid package without substitution',async t=>{
+test('RW-G3 missing instance ID stays null and exports an informational cmid package without substitution',async t=>{
   const s=await rangesSetup(t,{instance:false}),bundle=await build(s);
-  assert.deepEqual(bundle.assignment_ref,s.assignment);assert.equal(bundle.coverage.complete_within_scope,false);
-  assert.ok(bundle.missing_items.some(g=>g.name==='module_instance_id_unresolved'));
+  assert.deepEqual(bundle.assignment_ref,s.assignment);assert.equal(bundle.coverage.complete_within_scope,true);
+  assert.ok(!bundle.missing_items.some(g=>g.name==='module_instance_id_unresolved'));
+  assert.equal(bundle.components.find(c=>c.name==='module_instance_id_unresolved').data.informational,true);
   assert.ok(bundle.evidence_refs.every(e=>e.cmid===71&&e.module_instance_id===null));
   const manifest=await s.writeBundlePackage(bundle,join(s.root,'unresolved'));
   assert.deepEqual(manifest.assignment_ref,s.assignment);
-  const forged=structuredClone(bundle);forged.coverage.complete_within_scope=true;
+  const forged=structuredClone(bundle);forged.assignment_ref.object_id=999;
   await assert.rejects(s.writeBundlePackage(forged,join(s.root,'forged-unresolved')));
 });
 for(const [name,mutate] of [
@@ -279,4 +280,39 @@ test('RW-G3 GET navigation id and unrelated form id cannot become assignment ins
 test('RW-G3 unexpected criterion row cannot be silently omitted from ranges table',async t=>{
   const s=await rangesSetup(t,{mutate:html=>html.replace('<tr class="criterion" id="rubricranges-criteria-4">','<tr class="unrecognized" id="rubricranges-criteria-4">').replace('Made-up presentation','')}),bundle=await build(s);
   assert.equal(bundle.components.find(c=>c.name==='rubric').status,'parse_failed');assert.equal(bundle.coverage.complete_within_scope,false);
+});
+
+for(const graded of [false,true])test(`RW-G3b nested rubric survives personal cleanup; graded=${graded}`,async t=>{
+  const s=await rangesSetup(t,{graded}),bundle=await build(s),rubric=bundle.components.find(c=>c.name==='rubric');
+  assert.equal(rubric.status,'fetched');assert.equal(bundle.rubric.criteria.length,5);
+  assert.equal(bundle.rubric.criteria[0].levels.length,4);
+  assert.equal((await s.readStagedEvidence(rubric.evidence_refs[0])).toString(),rubric.data.html);
+  assert.ok(!JSON.stringify(bundle).includes('PRIVATE_SYNTHETIC_'));
+  assert.ok(!/selected|aria-selected|data-selected/.test(rubric.data.html));
+  if(!graded)assert.match(rubric.data.html,/Entirely fictional grading criteria/);
+});
+test('RW-G3b graded standard rubric strips selection and comments but keeps teacher scores',async t=>{
+  const s=await setup(t),data=s.content.get(JSON.stringify(s.assignment));
+  delete data.rubric_html;data.html+=`<div class="submissionstatustable">${s.rubric.replace('class="level"','class="level checked"').replace('Sound analysis','Sound analysis<span class="awardedscore">PRIVATE_SYNTHETIC_SCORE</span><textarea>PRIVATE_SYNTHETIC_COMMENT</textarea>')}</div>`;
+  const bundle=await build(s);
+  assert.equal(bundle.rubric.kind,'rubric');assert.deepEqual(bundle.rubric.criteria[0].levels.map(l=>l.points),[0,1,2,3]);
+  assert.ok(!JSON.stringify(bundle).includes('PRIVATE_SYNTHETIC_'));
+  assert.ok(!bundle.components.find(c=>c.name==='rubric').data.html.includes('checked'));
+  assert.match(bundle.rubric.criteria[1].levels[3].description,/Keep the final remark/);
+});
+test('RW-G3b graded personal rubric is opt-in and exported separately',async t=>{
+  const s=await rangesSetup(t,{graded:true}),bundle=await s.buildAssignmentBundle(s.transport,s.catalog,s.assignment,{includePersonal:true,staging:s.staging});
+  const personal=bundle.components.find(c=>c.name==='personal:rubric');
+  assert.equal(personal.status,'fetched');assert.match(personal.data.html,/PRIVATE_SYNTHETIC_COMMENT/);assert.match(personal.data.html,/selected/);
+  const out=join(s.root,'graded-export'),manifest=await s.writeBundlePackage(bundle,out);
+  assert.ok(!(await readFile(join(out,'derived/bundle.json'),'utf8')).includes('PRIVATE_SYNTHETIC_'));
+  assert.ok(!JSON.stringify(bundle.rubric).includes('PRIVATE_SYNTHETIC_'));
+  const file=manifest.files.find(f=>f.evidence_ref?.blob_ref===personal.evidence_refs[0].blob_ref);
+  assert.ok(file.path.startsWith('personal/'));assert.match(await readFile(join(out,file.path),'utf8'),/PRIVATE_SYNTHETIC_COMMENT/);
+});
+test('RW-G3b POST id equal to cmid remains informational unresolved identity',async t=>{
+  const s=await rangesSetup(t,{instance:false,mutate:html=>html.replace('</body>','<form method="post" action="/mod/assign/view.php"><input type="hidden" name="id" value="71"></form></body>')}),bundle=await build(s);
+  assert.deepEqual(bundle.assignment_ref,s.assignment);assert.ok(bundle.evidence_refs.every(e=>e.module_instance_id===null));
+  assert.ok(!bundle.missing_items.some(g=>g.name==='module_instance_id_unresolved'));
+  assert.equal(bundle.components.find(c=>c.name==='module_instance_id_unresolved').data.informational,true);
 });

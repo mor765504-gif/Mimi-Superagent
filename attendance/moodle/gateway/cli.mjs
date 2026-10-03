@@ -198,7 +198,18 @@ export async function handleRequest(input,host={}) {
     if(p.assignment_ref && resolution && (components.length!==1||!matchesAssignment(components[0],p.assignment_ref)))return result(requestId,{...resolution.data,complete_within_scope:false},[...resolution.coverage_gaps,{name:'reference:selection_conflict',status:'not_checked'}]);
     const selected=components.length?components:[explicit];
     const results=[],gaps=[],evidence=[];
-    const bundleCatalog={objects:index.data.objects,complete_within_scope:index.data.coverage.complete_within_scope,coverage_gaps:index.coverage_gaps,readObject:(_transport,reference,options)=>port.read('object',{object_ref:reference,url:null,...options})};
+    // Unsupported module contents are independent of catalog enumeration. Keep
+    // discovery/relationship/page gaps and the actual accumulated G2 directory.
+    const catalogGaps=index.coverage_gaps.filter(g=>!g.name.startsWith('module:'));
+    const bundleCatalog={...index.data,complete_within_scope:!index.data.cursor&&catalogGaps.length===0,coverage_gaps:catalogGaps,async readObject(_transport,reference,options) {
+      const item=index.data.objects.find(o=>same(o.object_ref,reference));
+      if(host.transport||item?.module_type==='assign'||reference.kind==='assignment')return port.read('object',{object_ref:reference,url:null,...options});
+      // Reuse G2's bounded chapter/discussion/pagination reader for actual G1
+      // HTML; a forum listing alone cannot establish checked related absence.
+      const value=await readObject(port,reference);
+      if(!['ok','partial'].includes(value.outcome)||!value.data)return value;
+      return {...value,data:{...value.data,url:item?.url,cmid:item?.cmid??null,module_instance_id:item?.module_instance_id??null,fetched_at:value.evidence[0]?.fetched_at,checked:{assets:true,related:value.outcome==='ok'}}};
+    }};
     for(const component of selected) {
       const assignment_ref=p.assignment_ref??(component.object_ref.kind==='assignment'?component.object_ref:assignmentIdentity(component));
       if(component.module_type==='lti'||!assignment_ref) {

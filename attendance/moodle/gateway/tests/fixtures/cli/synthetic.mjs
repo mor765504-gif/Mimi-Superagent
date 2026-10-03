@@ -22,12 +22,13 @@ export async function privateFixture(t) {
   return {dir,ref};
 }
 // All responses are synthetic. Unexpected requests fail the test immediately.
-export function synthetic({lti=false,twoAssign=false,ambiguous=false,blocked=false,policy={},incomplete=false,noInstance=false,rawAssignmentHtml=null}={}) {
+export function synthetic({lti=false,twoAssign=false,ambiguous=false,blocked=false,policy={},incomplete=false,noInstance=false,rawAssignmentHtml=null,related=null,relatedBlocked=false,unlistedModule=false}={}) {
   const calls=[];
   const assignment=ref(),url=`${base}mod/assign/view.php?id=71`;
   const course={id:41,shortname:'MGM3782',fullname:'Synthetic course',viewurl:`${base}course/view.php?id=41`};
   const cm={id:71,instance:101,sectionid:8,modname:'assign',name:'A2 Part A',url};
   const modules=[cm,...(lti||twoAssign?[{id:72,instance:102,sectionid:8,modname:twoAssign?'assign':'lti',name:'A2 Part B',url:`${base}mod/${twoAssign?'assign':'lti'}/view.php?id=72`}]:[])];
+  if(related!==null)modules.push(...[74,75].map(id=>({id,instance:200+id,sectionid:8,modname:'forum',name:id===74?'A2 announcement':'A2 similar notice',url:`${base}mod/forum/view.php?id=${id}`})));
   const object={html:'<main><p>Verbatim synthetic assignment requirements.</p></main>',url,cmid:71,module_instance_id:101,fetched_at:'2026-10-03T00:00:00Z',introattachments:[{source_ref:assignment,original_name:'synthetic-brief.pdf',url:`${base}pluginfile.php/8/brief.pdf`,cmid:71,module_instance_id:101}],checked:{dates:true,introattachments:true,rubric:true,related:true,personal:true},personal:{feedback:{html:'<p>Synthetic private feedback</p>'}}};
   const envelope = (data,outcome='ok') => GatewayResult({protocol_version:PROTOCOL_VERSION,request_id:'fake-port',outcome,data:outcome==='ok'?data:null,coverage_gaps:[],evidence:[],error:outcome==='ok'?null:{code:'synthetic_failure',message:'Synthetic failure'}});
   const transport={policy,calls,async resolveHost(){return ['93.184.216.34'];},async ajax(batch){
@@ -37,7 +38,7 @@ export function synthetic({lti=false,twoAssign=false,ambiguous=false,blocked=fal
       assert.equal(methodname,'core_courseformat_get_state');
       if(incomplete)return envelope(null,'denied');
       const offset=args.courseid===42?10:0;
-      return envelope({section:[{id:8,sectionnumber:1,cmlist:modules.map(m=>m.id+offset)}],cm:modules.map(m=>({...m,id:m.id+offset,instance:noInstance?null:m.instance+offset}))});
+      return envelope({section:[{id:8,sectionnumber:1,cmlist:[...modules.map(m=>m.id+offset),...(unlistedModule?[999]:[])]}],cm:modules.map(m=>({...m,id:m.id+offset,instance:noInstance?null:m.instance+offset}))});
     });
   },async read(route,args){
     calls.push({route,args});
@@ -50,6 +51,11 @@ export function synthetic({lti=false,twoAssign=false,ambiguous=false,blocked=fal
       if(rawAssignmentHtml!==null)return envelope({html:rawAssignmentHtml,url:data.url,cmid:data.cmid,module_instance_id:null,fetched_at:data.fetched_at});
       if(noInstance){data.html=`<div data-assignmentid="${data.module_instance_id}">${data.html}</div>`;data.module_instance_id=null;}
       return envelope(data);
+    }
+    if([74,75].includes(args.object_ref.object_id)) {
+      if(relatedBlocked&&args.object_ref.object_id===74)return envelope(null,'denied');
+      const html=args.object_ref.object_id===74&&related==='alias'?'<div id="region-main"><div class="forumpost"><div class="posting">For A2, use the explicitly referenced synthetic instructions.</div></div></div>':args.object_ref.object_id===74&&related==='reference'?'<div id="region-main"><div class="forumpost"><div class="posting">For A2 Part A, use these explicitly referenced synthetic instructions.</div></div></div>':args.object_ref.object_id===74&&related?`<div id="region-main"><div class="forumpost"><div class="posting"><p>Linked synthetic announcement: <a href="${url}">A2</a> updated instructions.</p></div></div></div>`:'<div id="region-main"><div class="forumpost"><div class="posting">UNRELATED_SYNTHETIC_NOTICE A2 similar title, no activity reference.</div></div></div>';
+      return envelope({html,url:`${base}mod/forum/view.php?id=${args.object_ref.object_id}`,fetched_at:object.fetched_at,checked:{assets:true}});
     }
     assert.equal(args.object_ref.object_id,73);
     const html='<div id="region-main"><div class="mod_page"><p>Synthetic readable page</p></div></div>';

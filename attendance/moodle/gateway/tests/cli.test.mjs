@@ -247,9 +247,66 @@ test('RW-G3 one inaccessible component attachment preserves the other complete c
   assert.equal(value.data.complete_within_scope,false);assert.equal(value.data.components[0].status,'fetched');assert.equal(value.data.components[1].status,'not_checked');
   assert.ok(value.data.components.every(c=>c.bundle_ref));
 });
-test('RW-G3 CLI exports unresolved cmid manifest and explicit ID gap',async t=>{
+test('RW-G3 CLI exports unresolved cmid manifest and informational identity',async t=>{
   const rawAssignmentHtml=(await readFile(new URL('./fixtures/assignment/ranges.html',import.meta.url),'utf8')).replace(' data-assignmentid="901"','').replace('<input type="hidden" name="id" value="901">','');
-  const {value}=await exported(t,{noInstance:true,rawAssignmentHtml});check(value,'partial');
+  const {value}=await exported(t,{noInstance:true,rawAssignmentHtml});check(value,'ok');
   assert.ok(value.data.bundle_ref);assert.deepEqual(value.data.manifest.assignment_ref,ref('course_module',71));
-  assert.ok(value.data.manifest.missing_items.some(g=>g.name==='module_instance_id_unresolved'));assert.equal(value.data.complete_within_scope,false);
+  assert.ok(!value.data.manifest.missing_items.some(g=>g.name==='module_instance_id_unresolved'));assert.equal(value.data.complete_within_scope,true);
+  assert.ok(!value.coverage_gaps.some(g=>g.name==='module_instance_id_unresolved'));
+});
+
+for(const related of [true,false])test(`RW-G3b CLI checks same-section related bodies, reverse links only; related=${related}`,async t=>{
+  const {s,exportDir,value}=await exported(t,{related});check(value,'ok');
+  const out=join(exportDir,value.data.bundle_ref),bundle=JSON.parse(await readFile(join(out,'derived/bundle.json'),'utf8'));
+  assert.equal(bundle.components.find(c=>c.name==='catalog').status,'fetched');
+  assert.equal(bundle.components.find(c=>c.name==='related_discovery').status,related?'fetched':'explicitly_absent');
+  assert.equal(bundle.related_notices.length,related?1:0);
+  assert.ok(s.calls.some(c=>c.route==='object'&&c.args.object_ref.object_id===74));
+  assert.ok(!bundle.components.some(c=>c.data?.text?.includes('UNRELATED_SYNTHETIC_NOTICE')));
+  if(related)assert.match(bundle.related_notices[0].text,/Linked synthetic announcement/);
+});
+test('RW-G3b related candidate read failure remains not_checked and incomplete',async t=>{
+  const {value}=await exported(t,{related:true,relatedBlocked:true});check(value,'partial');
+  assert.ok(value.coverage_gaps.some(g=>g.name==='related_discovery'&&g.status==='not_checked'));
+  assert.equal(value.data.complete_within_scope,false);
+});
+test('RW-G3b incomplete catalog never asserts related absence',async t=>{
+  const {value}=await exported(t,{related:true,unlistedModule:true},{assignment_ref:ref()});check(value,'partial');
+  assert.ok(value.coverage_gaps.some(g=>g.name==='catalog'&&g.status==='not_checked'));
+  assert.ok(value.coverage_gaps.some(g=>g.name==='related_discovery'&&g.status==='not_checked'));
+});
+
+test('RW-G3b exact assignment title reference in notice body establishes relation',async t=>{
+  const {exportDir,value}=await exported(t,{related:'reference'});check(value,'ok');
+  const bundle=JSON.parse(await readFile(join(exportDir,value.data.bundle_ref,'derived/bundle.json'),'utf8'));
+  assert.equal(bundle.related_notices.length,1);assert.equal(bundle.related_notices[0].relationship.type,'verified_title');
+  assert.match(bundle.related_notices[0].text,/explicitly referenced synthetic instructions/);
+});
+test('RW-G3b default G1 bridge inspects forum discussions before related absence',async t=>{
+  const {handleRequest}=await import('../cli.mjs'),{ref:authStateRef}=await privateFixture(t),exportDir=await privateDir(t),seen=[];
+  const raw=(await readFile(new URL('./fixtures/assignment/ranges.html',import.meta.url),'utf8')).replace(/<div class="fileuploadsubmission">.*?<\/div>/,'');
+  const assignmentUrl=`${baseUrl}/mod/assign/view.php?id=71`;
+  const fetchImpl=sequence([
+    json([{error:false,data:{courses:[{id:41,shortname:'MGM3782',fullname:'Synthetic',viewurl:`${baseUrl}/course/view.php?id=41`}],nextoffset:-1}}]),
+    json([{error:false,data:{section:[{id:8,sectionnumber:1,cmlist:[71,74]}],cm:[{id:71,sectionid:8,modname:'assign',name:'A2',url:assignmentUrl},{id:74,sectionid:8,modname:'forum',name:'Synthetic announcements',url:`${baseUrl}/mod/forum/view.php?id=74`}]}}]),
+    html(raw),
+    html(`<div id="region-main"><div class="forumheaderlist"><a href="${baseUrl}/mod/forum/discuss.php?d=12">Announcement</a></div></div>`),
+    html(`<div id="region-main"><div class="forumpost"><div class="posting">Linked discussion: <a href="${assignmentUrl}">A2</a> teacher amendment.</div></div></div>`),
+  ],seen);
+  const value=await handleRequest(request('bundle',{assignment_ref:ref('course_module',71)}),{authStateRef,baseUrl,exportDir,fetchImpl,...scope});
+  check(value,'ok');assert.equal(seen.length,5);
+  assert.equal(seen[4].url,`${baseUrl}/mod/forum/discuss.php?d=12`);
+  const bundle=JSON.parse(await readFile(join(exportDir,value.data.bundle_ref,'derived/bundle.json'),'utf8'));
+  assert.equal(bundle.related_notices.length,1);assert.match(bundle.related_notices[0].text,/Linked discussion/);
+});
+
+test('RW-G3b explicit A2 body reference uses unique catalog assessment identity',async t=>{
+  const {exportDir,value}=await exported(t,{related:'alias'});check(value,'ok');
+  const bundle=JSON.parse(await readFile(join(exportDir,value.data.bundle_ref,'derived/bundle.json'),'utf8'));
+  assert.equal(bundle.related_notices.length,1);assert.match(bundle.related_notices[0].text,/For A2/);
+});
+test('RW-G3b ambiguous A2 body reference stays unchecked across multiple assignment parts',async t=>{
+  const {value}=await exported(t,{related:'alias',twoAssign:true});check(value,'partial');
+  assert.equal(value.data.complete_within_scope,false);
+  assert.ok(value.coverage_gaps.some(g=>g.name.endsWith('related_discovery')&&g.status==='not_checked'));
 });
