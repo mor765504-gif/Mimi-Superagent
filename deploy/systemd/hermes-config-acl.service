@@ -4,7 +4,7 @@ Description=Restore Core read-only ACL on Hermes config
 [Service]
 Type=oneshot
 User=root
-ExecStart=/bin/bash /opt/assisthub-lean/current/deploy/systemd/hermes-config-acl.sh
+ExecStart=/bin/bash /usr/local/libexec/assisthub/hermes-config-acl.sh
 ProtectSystem=strict
 ReadWritePaths=/home/hermes/.hermes
 ProtectHome=no
