@@ -42,7 +42,7 @@ function validateParams(operation,p) {
   if(operation==='bundle') {
     if(!Object.hasOwn(p,'query')&&!Object.hasOwn(p,'assignment_ref'))throw Error();
     if(Object.hasOwn(p,'query')&&(typeof p.query!=='string'||!p.query.trim()||p.query.length>2048||/https?:\/\/|[\\/]|[\x00-\x1f]/i.test(p.query)))throw Error();
-    if(Object.hasOwn(p,'assignment_ref')){validRef(p.assignment_ref);if(p.assignment_ref.kind!=='assignment')throw Error();}
+    if(Object.hasOwn(p,'assignment_ref')){validRef(p.assignment_ref);if(!['assignment','course_module'].includes(p.assignment_ref.kind))throw Error();}
     if(Object.hasOwn(p,'include_personal')&&typeof p.include_personal!=='boolean')throw Error();
     if(Object.hasOwn(p,'freshness')&&!['refresh','cached'].includes(p.freshness))throw Error();
   }
@@ -96,9 +96,10 @@ async function collectCatalog(transport,scope) {
   }
 }
 function assignmentIdentity(component) {
-  if(component.module_type!=='assign'||!positive(component.module_instance_id))return null;
-  return ObjectRef({...component.object_ref,kind:'assignment',object_id:component.module_instance_id});
+  if(component.module_type!=='assign')return null;
+  return positive(component.module_instance_id)?ObjectRef({...component.object_ref,kind:'assignment',object_id:component.module_instance_id}):component.object_ref.kind==='course_module'?ObjectRef(component.object_ref):null;
 }
+const matchesAssignment=(component,reference)=>component.module_type==='assign'&&(same(component.object_ref,reference)||same(assignmentIdentity(component),reference));
 function summary(manifest) {
   return {assignment_ref:manifest.assignment_ref,as_of:manifest.as_of,coverage:manifest.coverage,missing_items:manifest.missing_items,conflicts:manifest.conflicts,file_count:manifest.files.length,total_bytes:manifest.files.reduce((n,f)=>n+f.bytes,0)};
 }
@@ -181,6 +182,12 @@ export async function handleRequest(input,host={}) {
       return rebind(await readObject(port,p.object_ref),requestId);
     }
     const index=await discovered();if(!['ok','partial'].includes(index.outcome))return rebind(index,requestId);
+    let explicit;
+    if(p.assignment_ref) {
+      const candidates=index.data.objects.filter(o=>matchesAssignment(o,p.assignment_ref));
+      if(candidates.length!==1)return failure(requestId,'denied','assignment_reference_unresolved');
+      explicit=candidates[0];
+    }
     let resolution;
     if(p.query) {
       resolution=resolveReference(index,p.query,scope);
@@ -188,21 +195,24 @@ export async function handleRequest(input,host={}) {
       if(!['resolved','components'].includes(resolution.data.resolution))return result(requestId,{...resolution.data,complete_within_scope:false},[...resolution.coverage_gaps,{name:'reference:unresolved',status:'not_checked'}]);
     }
     const components=resolution?.data.resolution==='components'?resolution.data.components:resolution?.data.candidates??[];
-    if(p.assignment_ref && resolution && (components.length!==1||!same(assignmentIdentity(components[0]),p.assignment_ref)))return result(requestId,{...resolution.data,complete_within_scope:false},[...resolution.coverage_gaps,{name:'reference:selection_conflict',status:'not_checked'}]);
-    const selected=components.length?components:[{module_type:'assign',object_ref:p.assignment_ref,module_instance_id:p.assignment_ref.object_id,name:'Assignment'}];
+    if(p.assignment_ref && resolution && (components.length!==1||!matchesAssignment(components[0],p.assignment_ref)))return result(requestId,{...resolution.data,complete_within_scope:false},[...resolution.coverage_gaps,{name:'reference:selection_conflict',status:'not_checked'}]);
+    const selected=components.length?components:[explicit];
     const results=[],gaps=[],evidence=[];
-    // A component set has no single resolved reference, even when every part's
-    // declared bundle scope is complete. Preserve that distinction in v1.
-    if(selected.length>1)gaps.push({name:'reference:multiple_components',status:'not_checked'});
     const bundleCatalog={objects:index.data.objects,complete_within_scope:index.data.coverage.complete_within_scope,coverage_gaps:index.coverage_gaps,readObject:(_transport,reference,options)=>port.read('object',{object_ref:reference,url:null,...options})};
     for(const component of selected) {
-      const assignment_ref=component.object_ref.kind==='assignment'?component.object_ref:assignmentIdentity(component);
+      const assignment_ref=p.assignment_ref??(component.object_ref.kind==='assignment'?component.object_ref:assignmentIdentity(component));
       if(component.module_type==='lti'||!assignment_ref) {
         const status=component.module_type==='lti'?'external_handoff':'not_checked';
         results.push({object_ref:component.object_ref,module_type:component.module_type,name:component.name,status,bundle_ref:null,manifest:null});gaps.push({name:`component:${component.object_ref.object_id}`,status});continue;
       }
-      const bundle=await buildAssignmentBundle(port,bundleCatalog,assignment_ref,{freshness:p.freshness??'refresh',includePersonal:p.include_personal??false,limits:host.limits,staging});
-      const bundle_ref=`bundle-${randomUUID()}`,manifest=await writeBundlePackage(bundle,join(host.exportDir,bundle_ref));
+      let bundle,bundle_ref,manifest;
+      try {
+        bundle=await buildAssignmentBundle(port,bundleCatalog,assignment_ref,{freshness:p.freshness??'refresh',includePersonal:p.include_personal??false,limits:host.limits,staging});
+        bundle_ref=`bundle-${randomUUID()}`;manifest=await writeBundlePackage(bundle,join(host.exportDir,bundle_ref));
+      }catch {
+        results.push({object_ref:component.object_ref,module_type:component.module_type,name:component.name,status:'inaccessible',bundle_ref:null,manifest:null});
+        gaps.push({name:`component:${component.object_ref.object_id}`,status:'inaccessible'});continue;
+      }
       const componentGaps=bundle.coverage.items.filter(c=>!['fetched','explicitly_absent'].includes(c.status));
       if(bundle.conflicts.length)componentGaps.push({name:'conflicts',status:'not_checked'});
       gaps.push(...componentGaps.map(g=>({...g,name:selected.length>1?`${assignment_ref.object_id}:${g.name}`:g.name})));evidence.push(...bundle.evidence_refs);

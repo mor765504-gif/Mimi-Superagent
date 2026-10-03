@@ -22,7 +22,7 @@ export async function privateFixture(t) {
   return {dir,ref};
 }
 // All responses are synthetic. Unexpected requests fail the test immediately.
-export function synthetic({lti=false,twoAssign=false,ambiguous=false,blocked=false,policy={},incomplete=false}={}) {
+export function synthetic({lti=false,twoAssign=false,ambiguous=false,blocked=false,policy={},incomplete=false,noInstance=false,rawAssignmentHtml=null}={}) {
   const calls=[];
   const assignment=ref(),url=`${base}mod/assign/view.php?id=71`;
   const course={id:41,shortname:'MGM3782',fullname:'Synthetic course',viewurl:`${base}course/view.php?id=41`};
@@ -37,16 +37,18 @@ export function synthetic({lti=false,twoAssign=false,ambiguous=false,blocked=fal
       assert.equal(methodname,'core_courseformat_get_state');
       if(incomplete)return envelope(null,'denied');
       const offset=args.courseid===42?10:0;
-      return envelope({section:[{id:8,sectionnumber:1,cmlist:modules.map(m=>m.id+offset)}],cm:modules.map(m=>({...m,id:m.id+offset,instance:m.instance+offset}))});
+      return envelope({section:[{id:8,sectionnumber:1,cmlist:modules.map(m=>m.id+offset)}],cm:modules.map(m=>({...m,id:m.id+offset,instance:noInstance?null:m.instance+offset}))});
     });
   },async read(route,args){
     calls.push({route,args});
     if(route==='asset')return {outcome:'ok',data:{status:blocked?403:200,headers:{'content-type':'application/pdf','content-length':String(pdf.length)},body:pdf}};
     assert.equal(route,'object');
-    if(args.object_ref.kind==='assignment') {
-      assert.ok([101,...(twoAssign?[102]:[])].includes(args.object_ref.object_id));
+    if(args.object_ref.kind==='assignment'||args.object_ref.kind==='course_module'&&[71,...(twoAssign?[72]:[])].includes(args.object_ref.object_id)) {
+      assert.ok([101,71,...(twoAssign?[102,72]:[])].includes(args.object_ref.object_id));
       const data=structuredClone(object);if(!args.includePersonal)delete data.personal;
-      if(args.object_ref.object_id===102){data.url=`${base}mod/assign/view.php?id=72`;data.cmid=72;data.module_instance_id=102;data.introattachments=data.introattachments.map(a=>({...a,source_ref:ref('assignment',102),cmid:72,module_instance_id:102}));}
+      if([102,72].includes(args.object_ref.object_id)){data.url=`${base}mod/assign/view.php?id=72`;data.cmid=72;data.module_instance_id=102;data.introattachments=data.introattachments.map(a=>({...a,source_ref:ref('assignment',102),cmid:72,module_instance_id:102}));}
+      if(rawAssignmentHtml!==null)return envelope({html:rawAssignmentHtml,url:data.url,cmid:data.cmid,module_instance_id:null,fetched_at:data.fetched_at});
+      if(noInstance){data.html=`<div data-assignmentid="${data.module_instance_id}">${data.html}</div>`;data.module_instance_id=null;}
       return envelope(data);
     }
     assert.equal(args.object_ref.object_id,73);

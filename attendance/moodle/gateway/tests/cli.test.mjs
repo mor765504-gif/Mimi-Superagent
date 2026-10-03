@@ -123,7 +123,7 @@ test('explicit assignment ref and personal option propagate without inferring in
 for(const params of [{scope:{...scope,url:base}},{scope:{...scope,host:'evil'}},{scope,cookie:secret},{scope,cursor:{url:'https://evil.invalid'}}])test('catalog rejects unknown keys/unsafe scope or cursor before transport',async()=>{
   const {handleRequest}=await import('../cli.mjs'),s=synthetic();check(await handleRequest(request('catalog',params),s.host),'denied');assert.equal(s.calls.length,0);
 });
-for(const [operation,params] of [['read',{}],['read',{object_ref:ref(),path:'/private'}],['bundle',{query:'A2',url:base}],['bundle',{query:'A2',include_personal:'yes'}],['bundle',{query:''}],['bundle',{query:'A2',freshness:'invented'}],['bundle',{assignment_ref:ref('course_module',71)}],['changes',{cookie:secret}],['bundle',{assignment_ref:{...ref(),account_ref:'other'}}]])test(`rejects ${operation} invalid params ${JSON.stringify(params)}`,async()=>{
+for(const [operation,params] of [['read',{}],['read',{object_ref:ref(),path:'/private'}],['bundle',{query:'A2',url:base}],['bundle',{query:'A2',include_personal:'yes'}],['bundle',{query:''}],['bundle',{query:'A2',freshness:'invented'}],['bundle',{assignment_ref:ref('page',71)}],['changes',{cookie:secret}],['bundle',{assignment_ref:{...ref(),account_ref:'other'}}]])test(`rejects ${operation} invalid params ${JSON.stringify(params)}`,async()=>{
   const {handleRequest}=await import('../cli.mjs'),s=synthetic();check(await handleRequest(request(operation,params),s.host),'denied');assert.equal(s.calls.length,0);
 });
 test('bundle missing EXPORT_DIR returns unavailable before external reads',async()=>{
@@ -144,7 +144,7 @@ test('actual CLI applies EXPORT_DIR validation from host environment',async t=>{
 });
 
 test('multiple readable assignment parts build every component and only then mark complete',async t=>{
-  const {s,exportDir,value}=await exported(t,{twoAssign:true});check(value,'partial');assert.equal(value.data.complete_within_scope,true);
+  const {s,exportDir,value}=await exported(t,{twoAssign:true});check(value,'ok');assert.equal(value.data.complete_within_scope,true);
   assert.equal(value.data.components.length,2);assert.equal(s.calls.filter(c=>c.route==='object').length,2);
   for(const c of value.data.components){assert.equal(c.status,'fetched');assert.equal(c.manifest.coverage.complete_within_scope,true);await readFile(join(exportDir,c.bundle_ref,'manifest.json'));}
 });
@@ -181,4 +181,75 @@ test('bundle with only required environment bindings derives scope from authenti
 test('host transport failures return sanitized unavailable and never echo thrown private paths',async t=>{
   const {handleRequest}=await import('../cli.mjs'),exportDir=await privateDir(t),s=synthetic();s.transport.read=async()=>{throw Error(`${secret} ${exportDir}`);};
   const value=await handleRequest(request('read',{object_ref:ref('course_module',73)}),s.host);check(value,'unavailable');assert.ok(!JSON.stringify(value).includes(exportDir));
+});
+
+test('RW-G3 explicit cmid reference is verified in catalog and resolves page instance',async t=>{
+  const {s,value}=await exported(t,{noInstance:true},{assignment_ref:ref('course_module',71)});
+  check(value,'ok');assert.equal(value.data.manifest.assignment_ref.object_id,101);
+  assert.equal(value.data.manifest.assignment_ref.kind,'assignment');
+  assert.equal(s.calls.filter(c=>c.route==='object').length,1);
+  assert.equal(s.calls.find(c=>c.route==='object').args.object_ref.kind,'course_module');
+});
+test('RW-G3 cmid for unknown or non-assign catalog module is denied without object reads',async t=>{
+  for(const cmid of [72,73,999]) {
+    const {s,value}=await exported(t,{lti:true},{assignment_ref:ref('course_module',cmid)});
+    check(value,'denied');assert.equal(value.error.code,'assignment_reference_unresolved');
+    assert.equal(s.calls.filter(c=>c.route==='object').length,0);
+  }
+});
+test('RW-G3 missing catalog instances do not prevent every assign+lti component export',async t=>{
+  const {s,value}=await exported(t,{noInstance:true,lti:true});check(value,'partial');
+  assert.equal(value.data.components.length,2);assert.ok(value.data.components[0].bundle_ref);
+  assert.equal(value.data.components[0].manifest.assignment_ref.object_id,101);
+  assert.equal(value.data.components[1].status,'external_handoff');assert.equal(value.data.components[1].bundle_ref,null);
+  assert.equal(s.calls.filter(c=>c.route==='object').length,1);
+  assert.equal(value.data.complete_within_scope,false);
+});
+test('RW-G3 all readable cmid components build independently and finish complete',async t=>{
+  const {s,value}=await exported(t,{noInstance:true,twoAssign:true});check(value,'ok');
+  assert.equal(value.data.complete_within_scope,true);assert.equal(value.data.components.length,2);
+  assert.deepEqual(value.data.components.map(c=>c.manifest.assignment_ref.object_id),[101,102]);
+  assert.ok(value.data.components.every(c=>c.bundle_ref&&c.manifest.file_count>0));
+  assert.equal(new Set(s.calls.filter(c=>c.route==='object').map(c=>c.args.object_ref.object_id)).size,2);
+});
+test('RW-G3 raw ranges HTML exports a complete derived manifest through CLI',async t=>{
+  const rawAssignmentHtml=await readFile(new URL('./fixtures/assignment/ranges.html',import.meta.url),'utf8');
+  const {exportDir,value}=await exported(t,{noInstance:true,rawAssignmentHtml});check(value,'ok');
+  const out=join(exportDir,value.data.bundle_ref),rubric=JSON.parse(await readFile(join(out,'derived/rubric.json'),'utf8'));
+  assert.equal(rubric.criteria.length,5);assert.equal(value.data.complete_within_scope,true);
+  const manifest=JSON.parse(await readFile(join(out,'manifest.json'),'utf8'));
+  assert.equal(manifest.assignment_ref.object_id,901);
+  for(const f of manifest.files)assert.equal(hash(await readFile(join(out,f.path))),f.sha256);
+});
+test('RW-G3 G1 bridge reads assignment by cmid without unavailable assign WS calls',async t=>{
+  const {handleRequest}=await import('../cli.mjs'),{ref:authStateRef}=await privateFixture(t),exportDir=await privateDir(t),seen=[];
+  const raw=await readFile(new URL('./fixtures/assignment/ranges.html',import.meta.url),'utf8');
+  const fetchImpl=sequence([json([{error:false,data:{courses:[{id:41,shortname:'MGM3782',fullname:'Synthetic',viewurl:`${baseUrl}/course/view.php?id=41`}],nextoffset:-1}}]),json([{error:false,data:{section:[{id:8,sectionnumber:1,cmlist:[71]}],cm:[{id:71,sectionid:8,modname:'assign',name:'A2',url:`${baseUrl}/mod/assign/view.php?id=71`}]}}]),html(raw)],seen);
+  const value=await handleRequest(request('bundle',{assignment_ref:ref('course_module',71)}),{authStateRef,baseUrl,exportDir,fetchImpl,...scope});
+  check(value,'partial');assert.ok(value.data.bundle_ref);assert.equal(value.data.manifest.assignment_ref.object_id,901);
+  assert.equal(seen.length,3);assert.equal(seen[2].url,`${baseUrl}/mod/assign/view.php?id=71`);
+  assert.ok(value.coverage_gaps.some(g=>g.name.includes('asset')));
+});
+test('RW-G3 first component read failure still builds the next assign component',async t=>{
+  const {handleRequest}=await import('../cli.mjs'),s=synthetic({noInstance:true,twoAssign:true}),exportDir=await privateDir(t),read=s.transport.read;
+  s.transport.read=async(route,args)=>{
+    if(route==='object'&&args.object_ref.object_id===71){s.calls.push({route,args});throw Error('Synthetic first-component failure');}
+    return read(route,args);
+  };
+  const value=await handleRequest(request('bundle',{query:'MGM3782 A2'}),{...s.host,exportDir});check(value,'partial');
+  assert.equal(value.data.components.length,2);assert.equal(value.data.components[1].status,'fetched');assert.ok(value.data.components[1].bundle_ref);
+  assert.equal(value.data.complete_within_scope,false);assert.equal(s.calls.filter(c=>c.route==='object').length,2);
+});
+test('RW-G3 one inaccessible component attachment preserves the other complete component',async t=>{
+  const {handleRequest}=await import('../cli.mjs'),s=synthetic({noInstance:true,twoAssign:true}),exportDir=await privateDir(t),read=s.transport.read;
+  s.transport.read=async(route,args)=>route==='asset'&&args.asset_ref.module_instance_id===102?{outcome:'ok',data:{status:403,headers:{},body:Buffer.from('denied')}}:read(route,args);
+  const value=await handleRequest(request('bundle',{query:'MGM3782 A2'}),{...s.host,exportDir});check(value,'partial');
+  assert.equal(value.data.complete_within_scope,false);assert.equal(value.data.components[0].status,'fetched');assert.equal(value.data.components[1].status,'not_checked');
+  assert.ok(value.data.components.every(c=>c.bundle_ref));
+});
+test('RW-G3 CLI exports unresolved cmid manifest and explicit ID gap',async t=>{
+  const rawAssignmentHtml=(await readFile(new URL('./fixtures/assignment/ranges.html',import.meta.url),'utf8')).replace(' data-assignmentid="901"','').replace('<input type="hidden" name="id" value="901">','');
+  const {value}=await exported(t,{noInstance:true,rawAssignmentHtml});check(value,'partial');
+  assert.ok(value.data.bundle_ref);assert.deepEqual(value.data.manifest.assignment_ref,ref('course_module',71));
+  assert.ok(value.data.manifest.missing_items.some(g=>g.name==='module_instance_id_unresolved'));assert.equal(value.data.complete_within_scope,false);
 });
