@@ -195,6 +195,9 @@ class Turn:
             return
         now = self.clock()
         for task in tasks:
+            if self.ui and (task.get('tool_name') == 'present_result'
+                            or str(task.get('title') or '').partition(' - ')[0].strip() == 'present_result'):
+                continue
             view = step_view(task)
             if view is None:
                 continue

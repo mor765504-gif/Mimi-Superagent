@@ -94,6 +94,39 @@ class DeliveryTests(unittest.TestCase):
         self.assertNotEqual(first['uuid'],progress['uuid'])
         with self.assertRaises(ValueError):self.store.begin_delivery(self.turn,'changed',slot='progress')
 
+    def test_129_dual_slot_turns_preserve_early_unknown_and_replay_fences(self):
+        from dataclasses import replace
+        first=replace(self.turn,turn='capacity-0')
+        for i in range(129):
+            turn=replace(self.turn,turn='capacity-'+str(i))
+            for slot in ('progress','result'):
+                try:self.store.begin_delivery(turn,slot,slot=slot)
+                except ValueError as exc:self.fail(f'turn {i+1} {slot} rejected: {exc}')
+                self.store.delivery_state(turn,slot,'unknown' if slot=='result' else 'delivered',slot=slot)
+        restart=self.ui.UiStore(self.path)
+        self.assertEqual(restart.peek_delivery(first)['status'],'unknown')
+        self.assertEqual(restart.peek_delivery(first,'progress')['status'],'delivered')
+        self.assertFalse(restart.delivery_claim(first,'result','result','attempting','pending'))
+        with self.assertRaises(ValueError):restart.begin_delivery(first,'different')
+        self.assertEqual(len(json.loads(self.path.read_text())['deliveries']),258)
+
+    def test_inactive_choices_beyond_256_preserve_accepted_unknown_event(self):
+        from dataclasses import replace
+        eid=self.store.accept(self.card,1,'a',self.actor)['event_id']
+        self.store.claim(eid);self.store.settle(eid,'unknown')
+        before=json.loads(self.path.read_text())
+        for i in range(257):
+            turn=replace(self.turn,turn='inactive-'+str(i))
+            try:self.store.create_choice(turn,[{'id':'go','label':'接着查'}],active=False)
+            except ValueError as exc:self.fail(f'inactive choice {i+1} rejected: {exc}')
+        after=json.loads(self.path.read_text())
+        self.assertEqual(len(after['cards']),258)
+        self.assertEqual(after['cards'][self.card],before['cards'][self.card])
+        self.assertEqual(after['events'],before['events'])
+        restart=self.ui.UiStore(self.path,clock=lambda:100)
+        self.assertEqual(restart.accept(self.card,1,'b',self.actor)['status'],'duplicate')
+        self.assertIsNone(restart.claim(eid))
+
     def test_delivery_unknown_requires_readback_no_new_attempt_or_fallback(self):
         self.assertEqual(self.store.begin_delivery(self.turn,'digest')['status'],'pending')
         self.store.delivery_state(self.turn,'digest','unknown')
@@ -218,6 +251,48 @@ class RuntimeTests(unittest.IsolatedAsyncioTestCase):
     def bind(self):
         self.assertTrue(hasattr(self.ui,'bind_turn'),'host-bound presentation missing')
         return self.ui.bind_turn(self.adapter,self.source,'sid','inbound','root',env=self.env)
+
+    async def test_live_turns_beyond_256_do_not_reject_or_evict_prior_state(self):
+        from dataclasses import replace
+        b=self.bind();first=self.ui._memory(b);first['plain_issues']=['keep']
+        for i in range(257):
+            other=replace(b,turn=replace(b.turn,turn='live-'+str(i)))
+            try:self.ui._memory(other)
+            except ValueError as exc:self.fail(f'live turn {i+1} rejected: {exc}')
+        self.assertIs(self.ui._memory(b),first)
+        self.assertEqual(first['plain_issues'],['keep'])
+
+    async def test_empty_updates_and_cleanup_create_no_progress_before_plain_final(self):
+        b=self.bind();sent=[]
+        async def send(kind,payload,uuid,quote):
+            sent.append((kind,payload,quote));return dict(status='delivered',message_id='m')
+        async def read(slot):return None
+        async def update(mid,card):self.fail('empty progress must not patch')
+        with patch_runtime_transport(self.ui,send,read,update):
+            await self.ui.progress_card(b,[])
+            await self.ui.progress_card(b,[{'id':'hidden','title':'tool_describe','status':'complete'}])
+            await self.ui.progress_card(b,[],finished=True)
+            await self.ui.progress_card(b,[{'id':'late-cleanup','title':'web_search','status':'complete'}])
+            self.assertEqual(sent,[])
+            self.assertFalse(b.store.peek_delivery(b.turn,'progress'))
+            await self.ui.final_card(b,'两个事实。')
+            await self.ui.progress_card(b,[{'id':'late','title':'web_search','status':'complete'}])
+        self.assertEqual(len(sent),1)
+        self.assertEqual(sent[0],('text',json.dumps({'text':'两个事实。'},ensure_ascii=False),True))
+
+    async def test_empty_soft_timeout_still_creates_once_and_cleanup_only_patches(self):
+        b=self.bind();sent=[];patched=[]
+        async def send(kind,payload,uuid,quote):
+            sent.append(json.loads(payload));return dict(status='delivered',message_id='warning')
+        async def read(slot):return None
+        async def update(mid,card):patched.append((mid,card));return True
+        with patch_runtime_transport(self.ui,send,read,update):
+            await self.ui.progress_card(b,[],warning=True)
+            await self.ui.progress_card(b,[],finished=True)
+            await self.ui.progress_card(b,[{'id':'late','title':'web_search','status':'complete'}])
+        self.assertEqual(len(sent),1);self.assertEqual(len(patched),1)
+        self.assertEqual(sent[0]['config']['summary']['content'],'这件事比预想的慢，我还在做，好了告诉你。')
+        self.assertEqual(patched[0][0],'warning')
 
     async def test_model_can_stage_semantics_only_under_real_host_binding(self):
         b=self.bind();payload={'conclusion':'合成结果','groups':[],'question':'接着查吗？','buttons':[{'id':'go','label':'接着查','kind':'primary'}]}

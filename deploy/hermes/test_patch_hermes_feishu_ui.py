@@ -144,6 +144,7 @@ from gateway.session import SessionStore
 from gateway.session_identity import RoutingIdentity
 from gateway.platforms.base import MessageEvent,MessageType
 from gateway.run_turn import GatewayTurnMixin
+from gateway.run_turn_runner import TurnRunner
 from plugins.platforms.feishu import adapter as adapter_module
 from assisthub_feishu_ui import feishu_ui_delivery as ui
 assert str(Path(adapter_module.__file__).resolve()).startswith(str(Path.cwd()))
@@ -180,10 +181,18 @@ class Runner(GatewayTurnMixin):
         assert 'present_result' in resolve_toolset('assisthub-ui')
         await adapter.send_native_task_card_progress(source.chat_id,[{'id':'1','title':'web_search - synthetic search','status':'in_progress'}])
         await adapter.send_native_task_card_progress(source.chat_id,[{'id':'1','title':'web_search - synthetic search','status':'complete'}])
+        await native_cleanup(source)
+        assert len(created)==1 and len(patched)==2,'existing progress cleanup must only patch'
+        await adapter.send_native_task_card_progress(source.chat_id,[{'id':'late-cleanup','title':'web_search - late','status':'complete'}])
+        assert len(created)==1 and len(patched)==2,'late progress after cleanup must stay closed'
         result=await asyncio.to_thread(ui.present_result,{'conclusion':'合成完成','groups':[],'question':'接着查吗？','buttons':[{'id':'go','label':'接着查','kind':'primary'}]})
         assert json.loads(result)['status']=='staged'
         return {'final_response':'tail which must not be sent'}
 runner=Runner();adapter.gateway_runner=runner
+async def native_cleanup(source):
+    # Exact c075 TurnRunner finally block and its actual reply_to/metadata call.
+    ctx=NS(_run_still_current=lambda:False,source=source,_progress_reply_to=source.message_id,_progress_metadata={})
+    await TurnRunner(runner,ctx)._send_native_task_card_progress(adapter)
 native_build=adapter.build_source
 def build(**kw):
     source=native_build(**kw)
@@ -210,6 +219,21 @@ async def typing(*a,**kw):return None
 adapter.send_typing=typing;adapter.stop_typing=typing
 async def main():
     adapter._loop=asyncio.get_running_loop()
+    for index,tasks in enumerate((None,[],[{'id':'present','title':'present_result - synthetic','status':'complete'}],[{'id':'present','tool_name':'present_result','status':'complete'}])):
+        eid='synthetic-no-tools-'+str(index)
+        no_tools=MessageEvent(text='synthetic plain input',message_type=MessageType.TEXT,source=source,message_id=eid)
+        bound=ui.bind_turn(adapter,source,entry.session_id,eid,eid);no_tools._assisthub_ui=bound
+        token=ui.CURRENT.set(bound)
+        try:
+            if tasks is not None:await adapter.send_native_task_card_progress(source.chat_id,tasks)
+            await native_cleanup(source)
+            await adapter.send_native_task_card_progress(source.chat_id,[{'id':'late-empty-cleanup','title':'web_search','status':'complete'}])
+        finally:ui.CURRENT.reset(token)
+        assert not created and not patched,('empty/native presentation cleanup created progress',tasks,created,patched)
+        plain,_=await adapter.send_final_ledgered(no_tools,entry.session_key,'合成普通结果。',{},reply_to=eid)
+        assert plain.success and len(created)==1 and created[0][4]==eid
+        assert not bound.store.peek_delivery(bound.turn,'progress')
+        created.clear();patched.clear();cards.clear()
     event=MessageEvent(text='synthetic input',message_type=MessageType.TEXT,source=source,message_id='synthetic-root')
     b=ui.bind_turn(adapter,source,entry.session_id,event.message_id,'synthetic-root');assert b
     event._assisthub_ui=b

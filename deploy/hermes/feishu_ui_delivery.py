@@ -90,7 +90,6 @@ class UiStore:
             if existing:
                 if existing['turn']!=card['turn'] or existing['buttons']!=values:raise ValueError('choice_conflict')
             else:
-                if len(state['cards'])>=256:raise ValueError('ui_journal_capacity')
                 state['cards'][card_id]=card
         return card_id
 
@@ -178,7 +177,6 @@ class UiStore:
         key=digest([NAMESPACE,asdict(turn),slot])
         with self.transaction() as state:
             if key not in state['deliveries']:
-                if len(state['deliveries'])>=256:raise ValueError('ui_journal_capacity')
                 state['deliveries'][key]=dict(status='pending',uuid=key[:40],message_id=None,payload_digest=payload_digest)
             if state['deliveries'][key]['payload_digest']!=payload_digest:raise ValueError('turn_delivery_payload_conflict')
             return dict(state['deliveries'][key])
@@ -302,11 +300,6 @@ def _memory(bound):
     turns=bound.adapter.__dict__.setdefault('_assisthub_ui_turns',{})
     key=digest(asdict(bound.turn))
     if key not in turns:
-        if len(turns)>=256:
-            # Completed turns keep their durable slot fence; volatile views may expire.
-            for old in list(turns):
-                if turns[old].get('finished'):del turns[old]
-            if len(turns)>=256:raise ValueError('ui_live_turn_capacity')
         turns[key]=dict(view=None,finished=False,progress=None,plain_issues=[],bound=bound)
     return turns[key]
 
@@ -410,7 +403,13 @@ async def progress_card(bound,tasks,*,finished=False,warning=False):
     turn.lock=turn.lock or asyncio.Lock()
     async with turn.lock:
         if turn.finished:return dict(status='suppressed')
-        turn.update([t for t in tasks if t.get('tool_name')!='present_result'])
+        turn.update(tasks)
+        d=bound.store.peek_delivery(bound.turn,'progress')
+        # Native cleanup runs even when no visible tool ever ran. Only an
+        # executing soft-timeout warning may create a card without steps.
+        if not turn.steps and not warning and not d:
+            if finished:turn.finish('complete')
+            return dict(status='suppressed')
         if finished:
             outcome='failed' if any(s['status']=='in_progress' for s in turn.steps.values()) else 'complete'
             turn.finish(outcome)
@@ -423,7 +422,6 @@ async def progress_card(bound,tasks,*,finished=False,warning=False):
             phrase='这件事比预想的慢，我还在做，好了告诉你。'
             card['body']['elements'][0]['header']['title']['content']=phrase
             card['config']['summary']['content']=phrase
-        d=bound.store.peek_delivery(bound.turn,'progress')
         if d.get('status') in ('attempting','unknown'):
             receipt=await native_readback(bound,d)
             if receipt:

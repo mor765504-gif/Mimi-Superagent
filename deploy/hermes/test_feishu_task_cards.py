@@ -68,6 +68,21 @@ class StepViewTests(unittest.TestCase):
 
 
 class TurnTests(unittest.TestCase):
+    def test_ui_hides_present_result_in_native_title_and_tool_name_forms(self):
+        forms=[{'title':'present_result - synthetic'},{'title':'present_result'},
+               {'tool_name':'present_result','title':'synthetic'},
+               {'tool_name':'present_result'}]
+        for form in forms:
+            with self.subTest(form=form):
+                turn=cards.Turn(Clock(),ui=True)
+                turn.update([dict(id='hidden',status='complete',**form),
+                             {'id':'real','title':'web_search - present_result documentation','status':'complete'}])
+                self.assertEqual(turn.order,['real'])
+                self.assertNotIn('synthetic',json.dumps(turn.card()))
+        legacy=cards.Turn(Clock())
+        legacy.update([{'id':'legacy','title':'present_result - synthetic','status':'complete'}])
+        self.assertEqual(legacy.order,['legacy'])
+
     def test_running_card_names_the_current_step_and_finished_card_sums_up(self):
         clock = Clock()
         turn = cards.Turn(clock)
