@@ -1,5 +1,6 @@
 """P1 behavioral state/persistence checks. All state lives in private temporary roots."""
 import dataclasses
+import math
 import json
 import os
 from pathlib import Path
@@ -403,6 +404,50 @@ class LeaseTests(StoreTests):
         args=dict(expected_revision=view.view.revision,through_seq=view.through_seq,host_authority=self.authority)
         args.update(kw)
         return self.store.activate_reconciled_successor('r',checkpoint_id,1,'next',**args)
+    def test_direct_lease_accepts_clock_roundoff(self):
+        issued=4.1
+        self.assertNotEqual((issued+60.)-issued,60.)
+        for wall,mono in ((1000.,issued),(issued,100.),(issued,issued)):
+            with self.subTest(wall=wall,mono=mono):
+                try:
+                    lease=Lease(repo_id='r',principal_ref='c0',controller_epoch=1,
+                        issued_at=wall,expires_at=wall+60.,issued_monotonic=mono,
+                        expires_monotonic=mono+60.,boot_id='boot-A')
+                except ValueError as exc:
+                    self.fail(f'valid 60-second lease rejected for clock roundoff: {exc}')
+                self.assertEqual((lease.ttl_seconds,lease.renew_after_seconds),(60.,20.))
+                self.assertEqual(from_wire(Lease,to_wire(lease)),lease)
+    def test_store_lease_roundoff_issuance_renewal_restart_and_expiry(self):
+        self.clock.wall=self.clock.mono=4.1
+        self.assertNotEqual((self.clock.mono+60.)-self.clock.mono,60.)
+        self.store.close()
+        try:
+            self.store=Store(self.root/'fractional-state',self.authority)
+        except ValueError as exc:
+            self.fail(f'normal lease issuance rejected for clock roundoff: {exc}')
+        initial=self.store.lease('r')
+        self.assertEqual((initial.issued_at,initial.issued_monotonic),(4.1,4.1))
+        self.assertEqual(self.store.check_controller_lease('r','c0',1).status,'ok')
+        self.clock.advance(20.)
+        renewed=self.store.renew_controller_lease('r','c0',1,host_authority=self.authority)
+        self.assertEqual(renewed.status,'ok',renewed.reason)
+        lease=from_wire(Lease,to_wire(renewed.data['lease']))
+        self.assertEqual((lease.ttl_seconds,lease.renew_after_seconds),(60.,20.))
+        self.assertEqual(lease.expires_monotonic,self.clock.mono+60.)
+        self.store.close(); self.store=Store(self.root/'fractional-state',self.authority)
+        self.assertEqual(self.store.lease('r'),lease)
+        self.clock.mono=math.nextafter(lease.expires_monotonic,-math.inf)
+        self.assertEqual(self.store.check_controller_lease('r','c0',1).status,'ok')
+        self.clock.mono=lease.expires_monotonic
+        self.assertEqual(self.store.check_controller_lease('r','c0',1).status,'stale')
+        self.assertEqual(self.store.renew_controller_lease('r','c0',1,host_authority=self.authority).status,'stale')
+    def test_lease_roundoff_tolerance_keeps_fixed_timing_contract(self):
+        lease=self.store.lease('r')
+        for changes in ({'expires_at':lease.expires_at+1e-5},
+                {'expires_monotonic':lease.expires_monotonic+1e-5},
+                {'ttl_seconds':60.+1e-7},{'renew_after_seconds':20.+1e-7}):
+            with self.subTest(changes=changes):
+                with self.assertRaises(ValueError): dataclasses.replace(lease,**changes)
     def test_initial_lease_and_renewal_preserve_deadline_on_restart(self):
         lease=self.store.lease('r')
         self.assertIsInstance(lease,Lease)

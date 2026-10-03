@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass, fields, is_dataclass
+import math
 from pathlib import PurePosixPath
 from types import MappingProxyType, UnionType
 from typing import Any, get_args, get_origin, get_type_hints
@@ -237,8 +238,8 @@ class Lease(Contract):
         super().__post_init__()
         if (not all((self.repo_id,self.principal_ref,self.boot_id)) or self.controller_epoch<1
                 or self.ttl_seconds!=60 or self.renew_after_seconds!=20
-                or self.expires_at-self.issued_at!=self.ttl_seconds
-                or self.expires_monotonic-self.issued_monotonic!=self.ttl_seconds):
+                or not math.isclose(self.expires_at-self.issued_at,self.ttl_seconds,rel_tol=0.,abs_tol=1e-6)
+                or not math.isclose(self.expires_monotonic-self.issued_monotonic,self.ttl_seconds,rel_tol=0.,abs_tol=1e-6)):
             raise ValueError('invalid controller lease')
 
 
