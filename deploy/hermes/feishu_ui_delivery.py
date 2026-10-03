@@ -8,6 +8,7 @@ from dataclasses import asdict, dataclass
 import fcntl
 import hashlib
 import json
+import math
 import os
 from pathlib import Path
 import tempfile
@@ -17,6 +18,7 @@ from contextvars import ContextVar
 import re
 
 NAMESPACE='assisthub.ui.v1'
+CHOICE_WIRE_BYTES=64*1024
 
 
 def _callback_diagnostic(stage, *, operator=None, same_loop=None, status=None, error=None):
@@ -114,6 +116,73 @@ class UiStore:
 
     def card(self,card_id):
         with self.transaction() as state:return dict(state['cards'][card_id])
+
+    def _choice_wire_path(self,card_id,*,create=False):
+        if not re.fullmatch(r'[0-9a-f]{32}',card_id):raise ValueError('invalid_choice_snapshot_id')
+        folder=self.path.with_name(self.path.name+'.cards')
+        for path in (folder,*folder.parents):
+            if path.is_symlink():raise ValueError('unsafe_ui_path')
+        if create:folder.mkdir(mode=0o700,exist_ok=True)
+        if folder.exists() and folder.stat().st_mode&0o077:raise ValueError('private_ui_state_required')
+        return folder/(card_id+'.json')
+
+    def _read_choice_wire(self,path):
+        if path.is_symlink() or path.stat().st_mode&0o077:raise ValueError('private_ui_state_required')
+        if path.stat().st_size>2*CHOICE_WIRE_BYTES+8192:raise ValueError('choice_snapshot_byte_budget')
+        record=json.loads(path.read_text())
+        if (not isinstance(record,dict) or type(record.get('version')) is not int or record['version']!=1
+            or not isinstance(record.get('card_id'),str) or not re.fullmatch(r'[0-9a-f]{32}',record['card_id'])
+            or not isinstance(record.get('turn'),dict) or type(record.get('revision')) is not int or record['revision']<1
+            or type(record.get('expires')) not in (int,float) or (type(record['expires']) is float and not math.isfinite(record['expires']))
+            or not isinstance(record.get('payload'),str) or len(record['payload'].encode())>CHOICE_WIRE_BYTES
+            or not isinstance(record.get('payload_digest'),str) or not re.fullmatch(r'[0-9a-f]{64}',record['payload_digest'])):
+            raise ValueError('invalid_choice_snapshot_record')
+        try:TrustedTurn(**record['turn'])
+        except (TypeError,ValueError):raise ValueError('invalid_choice_snapshot_record') from None
+        return record
+
+    def save_choice_wire(self,card_id,turn,payload):
+        from feishu_result_cards import CardLimitExceeded
+        if len(payload.encode())>CHOICE_WIRE_BYTES:raise CardLimitExceeded('choice_snapshot_byte_budget')
+        with self.transaction() as state:
+            card=state['cards'][card_id]
+            if card['turn']!=asdict(turn) or card['expires']<self.clock():raise ValueError('choice_snapshot_binding')
+            record=dict(version=1,card_id=card_id,turn=card['turn'],revision=card['revision'],expires=card['expires'],payload_digest=digest(['interactive',payload]),payload=payload)
+            receipt=state['deliveries'].get(digest([NAMESPACE,card['turn'],'result']))
+            if receipt and receipt['payload_digest']!=record['payload_digest']:raise ValueError('choice_snapshot_conflict')
+            path=self._choice_wire_path(card_id,create=True)
+            # Lazy expiry is confined to private wire snapshots; never alter the journal.
+            removed=False
+            for old in path.parent.glob('*.json'):
+                if not re.fullmatch(r'[0-9a-f]{32}\.json',old.name):continue
+                try:
+                    if self._read_choice_wire(old)['expires']<self.clock():old.unlink();removed=True
+                except (OSError,ValueError) as exc:
+                    _callback_diagnostic('choice_snapshot_cleanup_exception',error=exc)
+            if removed:
+                fd=os.open(path.parent,os.O_RDONLY)
+                try:os.fsync(fd)
+                finally:os.close(fd)
+            if path.exists():
+                if self._read_choice_wire(path)!=record:raise ValueError('choice_snapshot_conflict')
+            else:self.writer(path,record)
+
+    def choice_wire(self,card_id):
+        with self.transaction() as state:
+            card=state['cards'][card_id];path=self._choice_wire_path(card_id)
+            if card['expires']<self.clock() or not path.exists():return None
+            record=self._read_choice_wire(path)
+            expected=dict(version=1,card_id=card_id,turn=card['turn'],revision=card['revision'],expires=card['expires'])
+            if any(record.get(k)!=v for k,v in expected.items()):raise ValueError('choice_snapshot_binding')
+            payload=record['payload']
+            if not isinstance(payload,str) or len(payload.encode())>CHOICE_WIRE_BYTES:raise ValueError('choice_snapshot_byte_budget')
+            fingerprint=digest(['interactive',payload])
+            receipt=state['deliveries'].get(digest([NAMESPACE,card['turn'],'result']),{})
+            if record.get('payload_digest')!=fingerprint or receipt.get('payload_digest')!=fingerprint:raise ValueError('choice_snapshot_payload_identity')
+            if receipt.get('status')!='delivered' or receipt.get('used_fallback') or receipt.get('message_id')!=card.get('message_id'):return None
+            wire=json.loads(payload)
+            if not isinstance(wire,dict) or wire.get('schema')!='2.0' or not isinstance(wire.get('body'),dict) or not isinstance(wire['body'].get('elements'),list):raise ValueError('invalid_choice_snapshot_wire')
+            return wire
 
     def accept(self,card_id,revision,button_id,actor):
         with self.transaction() as state:
@@ -487,6 +556,11 @@ async def final_card(bound,text):
                 capabilities=dict(card_id=cid,revision=1)
             card=render_result(view,capabilities=capabilities)
             kind,payload='interactive',json.dumps(card,ensure_ascii=False)
+            if cid:
+                try:bound.store.save_choice_wire(cid,bound.turn,payload)
+                except (OSError,ValueError) as exc:
+                    _callback_diagnostic('choice_snapshot_save_exception',error=exc)
+                    cid=None;kind,payload=fallback # No card send was attempted; preserve every semantic fact.
         except (CardLimitExceeded,DetailDocumentRequired):
             m['uncovered']='complex_list_requires_existing_document';cid=None
             kind,payload=fallback
@@ -552,27 +626,27 @@ async def _callback_bound(adapter,card,operator):
 
 def selected_card(bound,card):
     from feishu_result_cards import render_result
-    view=_memory(bound).get('view')
-    if view is None:return None # restart: remote get/patch path below owns readback
     cid=digest([NAMESPACE,asdict(bound.turn)])[:32]
+    wire=bound.store.choice_wire(cid)
+    if wire is not None:
+        disable_choice_wire(wire,card,cid)
+        return wire
+    view=_memory(bound).get('view')
+    if view is None:return None # GetMessage is a lossy projection, not a recovery wire.
     return render_result(view,choice=card,capabilities=dict(card_id=cid,revision=card['revision']))
 
 
 async def update_choice(bound,cid):
-    card=bound.store.card(cid);wire=selected_card(bound,card)
-    if wire is None and card.get('message_id'):
-        from lark_oapi.api.im.v1 import GetMessageRequest
-        request=GetMessageRequest.builder().message_id(card['message_id']).build()
-        response=await bound.adapter._run_blocking(bound.adapter._client.im.v1.message.get,request)
-        if not bound.adapter._response_succeeded(response):return None
-        items=getattr(getattr(response,'data',None),'items',None) or []
-        if len(items)!=1:return None
-        try:wire=json.loads(items[0].body.content)
-        except (AttributeError,ValueError,TypeError):return None
-        # Existing remote card, never rebuild lost facts from the narrow journal.
-        disable_choice_wire(wire,card,cid)
-    if wire is not None and card.get('message_id'):await native_patch(bound,card['message_id'],wire)
-    return wire
+    try:
+        card=bound.store.card(cid);wire=selected_card(bound,card)
+        if wire is None:
+            _callback_diagnostic('choice_restore_unavailable',status='unknown');return None
+        if not card.get('message_id') or not await native_patch(bound,card['message_id'],wire):
+            _callback_diagnostic('choice_patch',status='unknown');return None
+        _callback_diagnostic('choice_patch',status='updated')
+        return wire
+    except (OSError,ValueError,KeyError,TypeError) as exc:
+        _callback_diagnostic('choice_update_exception',error=exc);return None
 
 
 def disable_choice_wire(wire,card,cid):

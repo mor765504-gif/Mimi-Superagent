@@ -18,7 +18,28 @@
 
 后续两个原生测试请求（第二卡18:49、安全printf进度19:03）在桌面均有真实@、绿色勾用户气泡、空输入框，但当前未收到回合结果。已停止更多发送；静态进度不替代此失败。5个已服务profile的app_id已只读核对全部唯一，其他WS复用default计数0。诊断部署后需一次真实边界证据，当前按钮/文字关闭/动态进度仍未验收。
 
-## 当前交付：`9fdef72e` 已部署；离线 CODE_VERIFIED，桌面修后复验等待解锁
+## 完整卡片恢复候选：`e1bebead`，离线 CODE_VERIFIED，尚未更新 VPS
+
+产品基线 `e1bebeaded50b6b4aba1ea75c38ff1d027f1d873`。Lark GetMessage的有损投影不能作为原始schema-2卡片；新可选卡在发送前保存完整原始payload到独立私有快照，绑定TrustedTurn/card/revision/到期/原delivery digest，更新时还须匹配原message及delivered状态。目录0700、文件0600；单卡原payload最多64KiB。保留原24h有效期，过期快照在后续保存时惰性清理，不承诺定时删除；接纳journal始终保留，完整卡片内容不混入该journal或Git。
+
+缓存缺失、损坏、身份/摘要不符、过期时不拼造原卡；旧卡只有仍可信的内存原view可用时才沿原渲染，否则报告恢复不可用，不新发消息、不重开按钮。坏旧快照清理逐条隔离；发送前快照存储失败走既有semantic_plain保留完整事实。已投递/unknown回执仍禁止新发或重派。没有新增数据库、调度或通用消息平台，视觉未改。
+
+验证：真实有损回读的RED为1 test/0.044s、选中与文字关闭两个KeyError；存储失败及坏文件隔离定向GREEN为2 tests/0.060s。中间53项组合因新增中文JSON断言使用默认转义而失败，保留失败；修为结构字段断言，未删恢复检查。最终 delivery + AuditedInstalledNativeTests **54 tests / 11.830s / OK / exit0 / 0 skip**，原timeout不变。实际安装副本清空内存、重新打开store、SDK回读仅elements/title，验证原卡config/事实保持、选中图标/footer、文字关闭、重复选择只接纳一次、patch失败不新发/重处理、快照写失败保全事实。
+
+总控审过三个文件diff及反馈修复，writer已停止产品写入。旧合成甲乙卡没有可通过原投递digest校验的原件，仍无法无损修复，明确保留历史缺口；新候选不能追溯恢复已丢失数据。当前VPS仍为9fdef72e；新卡真实状态同步、文字关闭、动态进度待部署后复验。回滚可恢复9fdef72e或走legacy，保留快照和accepted/unknown journal，不以回滚清空去重状态。
+
+## 最新真实复验（2026-10-03 21:07，UTC+8）：收到确认，旧卡显示同步 FAIL
+
+VPS只读核对仍为 `9fdef72e` 的部署字节，服务active。Mac已解锁，在原合成甲乙卡仅点击一次「测试甲」，21:07:55开始；30秒内收到一条普通确认。原卡却没有selected/footer/持续禁用或toast；因此没有执行第二次点击，没有额外发送新请求。手机仍按用户要求延期。
+
+只读核对：journal只有1个事件、状态processed，原卡selected；对应native assistant行1条，input-owner持久user行2条。两条user行不能直接等同两次业务执行，本包不扩查；单次确认也不替代重复点击验收。卡片GetMessage成功返回1 item，但content只有 `elements` / `title`；`update_choice → disable_choice_wire` 读取 `body` 时KeyError，尚未调用Patch API。
+
+这是离线SDK替身使用完整卡片结构而遗漏的真实恢复边界。原旧测试卡未找到能通过原投递digest核验的完整present_result参数，不能无损重建；保留已接纳/处理回执，不拼造原卡、不新发消息遮盖失败。后续修复仅为新可选卡添加独立私有恢复快照，发送前保存完整wire并绑定TrustedTurn/card/revision/原投递digest，沿现有24h有效期；不把完整内容混入轻量接纳journal，不新增数据库/调度平台、不改视觉或业务权限。候选e1bebead随后完成54项离线验证，尚未部署，见顶部回执。
+
+当前U5：真实按钮接纳和普通确认已观察到；旧卡显示同步FAIL，重复点击、文字关闭、动态进度仍待验收。不能标完整DEVICE_VERIFIED/USER_ACCEPTED/LIVE_VERIFIED。
+
+## 已部署基线：`9fdef72e`，离线 CODE_VERIFIED
+
 
 产品固定为 `9fdef72e8f8030eca2b1dc33e89a1e0cfb7af7bc`。实际失败链为 `bind_turn → ui_env → get_secret('HERMES_FEISHU_UI_MODE')`：UI callback、普通文字入站的前置处理及恢复入口未进入原生 runtime profile scope，multiplex secret guard 正确拒绝。只在上述 UI 边界复用 runner 的 `_profile_scope_for_source`，scope 持续覆盖接纳、后台任务创建及恢复 dispatch；原 actor/app/chat/message/session 校验保持，其他 namespace 沿旧入口，不使用 callback 值选 profile，不关闭 guard、不改业务权限/模型路由。
 
