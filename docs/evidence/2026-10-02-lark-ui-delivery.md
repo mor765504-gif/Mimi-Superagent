@@ -1,6 +1,22 @@
-# Lark UI 离线交付候选 — 2026-10-02
+# Lark UI 交付与验收记录 — 2026-10-02 / 03
 
 2026-10-03 用户追加范围：当前手边无手机，明确本轮先不验收手机。手机 U5 延期，不阻塞 VPS 与电脑端收尾；电脑通过也不标记全设备 DEVICE_VERIFIED。
+
+## 最新部署：`c591302f`（2026-10-03）
+
+修复 PR [#153](https://github.com/mor765504-gif/assisthub/pull/153) 已合并为 **`74baa791e2f70e1928913f83804290bf319b3fbf`**；固定产品测试基线 **`c591302f`** 不因后续规划、主干对账或验收记录提交改变。对账保留 main 的 Mimi expansion 文档 PR #152，无产品代码重叠；最终 required CI [通过](https://github.com/mor765504-gif/assisthub/actions/runs/37116320595/job/111183724479)，1m33s。
+
+已在既有 VPS 更新该产品：保留最初备份并另存更新前备份，仅4个运行文件变化；鲜活 quiet/draining 活动合计0后干净停服，安装/compile/check/重复安装 NOOP 通过。新进程 running、5个已服务 profile connected、session store 正常；唯一验收群 allowlist 未扩大，5份通知配置恢复原字节，quiet marker 清除。总控独立再次读回服务 active/running、Result=success。
+
+修复后的静态 warning fixture 已发送/读回，**不是动态进度 canary**。真实群入站按钮/文字关闭/动态进度验收继续记录于本节；不把协议 probe 或静态 fixture 当作原生业务接纳证明。
+
+### 原生群入站与按钮真实验收：尚未通过
+
+桌面已发送一次真实蓝色 @mention 的合成请求。先出现 Hermes 既有一次性 home-channel onboarding 提示（可忽略，未设置 home），随后生成甲/乙选择卡；没有额外普通复述。静态警告卡的会话预览精确为“完成 · 4 步 · 1 步出错”，展开四行、三个耗时和红色“出错”标签可见，标题橙色警告图标正常。
+
+VPS 实际 journal 与 SDK 读回：本群 card=1、event=0；卡 available/active，default profile/app、可信用户/native session/root、群 route 均完整，唯一 result slot delivered 且 message 匹配，没有 progress slot。真实点击“测试甲”及仍可用时的“测试乙”均有 UI 加载反馈，但尚无 selected/footer/确认回复，journal 仍无接纳事件；**callback 与重复处理检查 FAIL，不宣称成功**。
+
+身份诊断的限制：消息读回为 open_id，原生 source 优先 tenant user_id；contact 返回未提供 user_id，显式 message user_id 请求被230027拒绝。跨类型比较产生的 false 是不可比较，不是证明不同用户。现有日志不区分未收到 callback 与静默拒绝，继续最小脱敏诊断，不放宽 actor/scope、不开新权限。第二请求/文字关闭/动态进度的真实状态仍在核实；本节不是完整电脑 U5 交付。
 
 ## 2026-10-03 VPS 测试群部署与首轮真实回执
 
