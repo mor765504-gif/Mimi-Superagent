@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Offline c07501ec UI glue installer. --check never writes; --recover is explicit.
+"""Offline pinned-source UI glue installer. --check never writes; --recover is explicit.
 
 Preflight validates every boundary before writing. A fsynced package journal lets
 an interrupted installation restore its earlier bytes; external edits refuse
@@ -8,6 +8,7 @@ recovery. This is not a service deployment or a multi-file filesystem transactio
 import argparse
 import ast
 import base64
+import copy
 import hashlib
 import json
 import os
@@ -42,6 +43,18 @@ PINS={
  'gateway/run_turn.py:_handle_message_with_agent':'948ef45d924756ccb4cc1f6879a7196c88a9ddbab797764d9adcd7d482247b63',
  'gateway/run_shutdown.py:_notify_active_sessions_of_shutdown':'cd00454631b2c9e1d940e710c260f32435632c9bc3158a75d9dc2fff4ba962d2',
 }
+# Actual VPS 0.21.4 code captured 2026-10-03, NOT a claim about its Git commit.
+# Entire files (including comments/unpinned methods) after only known glue removal.
+AUDITED_PROFILE='vps-0.21.4-20261003'
+AUDITED_FILES={
+ 'gateway/platforms/base.py':'7141d0c1dd939ad4ab9f78c0b494cc6dc94e4a53a2a70647a9239b79efbd4c87',
+ 'plugins/platforms/feishu/adapter.py':'fee701443a7499fe6b72589fc9a724587435f130bf9fb17f43a110033b0592c5',
+ 'gateway/run_turn.py':'3fb2528b0333194fec8592131715a752a82c04e03e4ea151d620d8eb58060d0b',
+ 'gateway/run_shutdown.py':'69a99a92a212db0799e460725ca4bc0820143e5be905a640267778e418419a25',
+ 'pyproject.toml':'4d62bca97fdfd8dc5f82fa7898515adfa30cb5b81b91b36bf26a0657169c79bf',
+}
+AUDITED_DIAG_KEY='gateway/run_turn.py:_run_agent_display_settings'
+AUDITED_DIAG_PIN='2a818559b7f6220c485b7d91faf9367dbedd4a12a3d36be14aec9bd2df001ab3'
 GATE='            event._heartbeat_execution_started = True\n'
 GATE_EXTRA='            from assisthub_feishu_ui.feishu_ui_delivery import native_gate_for_turn\n            native_gate_for_turn(self, event, prepared)\n'
 SHUTDOWN_OLD='self._send_shutdown_notice(adapter, chat_id, msg, "active chat", platform_str, metadata=metadata)'
@@ -57,10 +70,13 @@ def footer(rel):
 
 
 def source_version(root):
-    result=subprocess.run(['git','-C',str(root),'rev-parse','HEAD'],capture_output=True,text=True)
-    if result.returncode==0:return result.stdout.strip()
+    if (root/'.git').exists():
+        result=subprocess.run(['git','-C',str(root),'rev-parse','HEAD'],capture_output=True,text=True)
+        if result.returncode:raise ValueError('unreadable Hermes Git provenance')
+        return result.stdout.strip()
     # Explicit archive provenance: tests copy these bytes from git show COMMIT.
-    return (root/'.hermes-source-commit').read_text().strip()
+    marker=_safe(root,'.hermes-source-commit')
+    return marker.read_text().strip() if marker.exists() else None
 
 
 def _safe(root,rel):
@@ -72,25 +88,51 @@ def _safe(root,rel):
     return path
 
 
+def boundary_digest(method):
+    method=copy.deepcopy(method)
+    for node in ast.walk(method):
+        # Python 3.12 adds type_params=[] even to non-generic definitions.
+        # Keep nonempty generics and every other field: neither is this variant.
+        if isinstance(node,(ast.ClassDef,ast.FunctionDef,ast.AsyncFunctionDef)) and getattr(node,'type_params',None)==[]:
+            node._fields=tuple(field for field in node._fields if field!='type_params')
+    return hashlib.sha256(ast.dump(method,include_attributes=False).encode()).hexdigest()
+
+
 def plan(root):
-    if source_version(root)!=COMMIT:raise ValueError('Hermes source commit must be '+COMMIT)
+    version=source_version(root)
+    if version is not None and version!=COMMIT:raise ValueError('Hermes source commit must be '+COMMIT)
     if (root/JOURNAL).exists():raise ValueError('pending package journal; use --recover explicitly')
-    if 'version = "0.21.4"' not in (root/'pyproject.toml').read_text():raise ValueError('Hermes version drift')
-    originals={rel:_safe(root,rel).read_text() for rel in CLASSES}
+    project=_safe(root,'pyproject.toml').read_bytes()
+    if b'version = "0.21.4"' not in project:raise ValueError('Hermes version drift')
+    originals={rel:_safe(root,rel).read_bytes().decode('utf-8') for rel in CLASSES}
     normalized={}
     for rel,text in originals.items():
         if MARKER in text:
             block=footer(rel)
             if not text.endswith(block) or text.count('# '+MARKER+' begin')!=1:raise ValueError('UI glue drift: '+rel)
             text=text[:-len(block)]
-        text=text.replace(GATE_EXTRA,'').replace(SHUTDOWN_NEW,SHUTDOWN_OLD)
-        text=text.replace(old_task.RUN_TURN_NEW,old_task.RUN_TURN_OLD)
+        # Strip only one exact block at its known location; never erase arbitrary
+        # repeated snippets to make a modified snapshot match the audit.
+        for block,replacement,owner,anchor in (
+            (GATE_EXTRA,'','gateway/run_turn.py',GATE+GATE_EXTRA),
+            (SHUTDOWN_NEW,SHUTDOWN_OLD,'gateway/run_shutdown.py',SHUTDOWN_NEW),
+            (old_task.RUN_TURN_NEW,old_task.RUN_TURN_OLD,'gateway/run_turn.py',old_task.RUN_TURN_NEW),
+            (old_task.ADAPTER_BLOCK,'','plugins/platforms/feishu/adapter.py',old_task.ADAPTER_BLOCK+old_task.ADAPTER_ANCHOR),
+        ):
+            if block in text:
+                if rel!=owner or text.count(block)!=1 or anchor not in text:raise ValueError('known glue drift: '+rel)
+                text=text.replace(block,replacement,1)
         compile(text,rel,'exec');normalized[rel]=text
+    if version is None:
+        for rel,digest in AUDITED_FILES.items():
+            data=project if rel=='pyproject.toml' else normalized[rel].encode('utf-8')
+            if hashlib.sha256(data).hexdigest()!=digest:raise ValueError('audited source drift ('+AUDITED_PROFILE+'): '+rel)
     for key,pin in PINS.items():
+        if version is None and key==AUDITED_DIAG_KEY:pin=AUDITED_DIAG_PIN
         rel,name=key.split(':')
         tree=ast.parse(normalized[rel]);classes=[n for n in tree.body if isinstance(n,ast.ClassDef) and n.name==CLASSES[rel]]
         methods=[n for c in classes for n in c.body if isinstance(n,(ast.FunctionDef,ast.AsyncFunctionDef)) and n.name==name]
-        if len(methods)!=1 or hashlib.sha256(ast.dump(methods[0],include_attributes=False).encode()).hexdigest()!=pin:raise ValueError('native boundary drift: '+key)
+        if len(methods)!=1 or boundary_digest(methods[0])!=pin:raise ValueError('native boundary drift: '+key)
     # Compose the existing task patch in memory; never invoke its writing CLI.
     changes=old_task.plan(root)
     for rel in CLASSES:
