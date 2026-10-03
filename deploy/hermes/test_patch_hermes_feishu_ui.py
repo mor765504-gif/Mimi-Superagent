@@ -379,7 +379,7 @@ async def main():
     assert '已在对话中回复' in json.dumps(cards[closed_result['message_id']],ensure_ascii=False)
     disabled_button=cards[closed_result['message_id']]['body']['elements'][-2]['elements'][0]
     assert disabled_button['disabled'] is True and disabled_button['background_style']=='cus-group'
-    assert disabled_button['elements'][0]['text']['text_color']=='cus-text-3'
+    assert disabled_button['elements'][0]['text']['text_color']=='default'
     before=len(created);edit_method=adapter._client.im.v1.message.patch
     adapter._client.im.v1.message.patch=lambda request:NS(success=lambda:False,code=230001)
     try:assert await ui.update_choice(closed,closed_id) is None

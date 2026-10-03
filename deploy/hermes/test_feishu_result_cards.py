@@ -160,7 +160,7 @@ class ResultTests(unittest.TestCase):
                         self.assertEqual(label['icon']['token'],'done_outlined')
                     else:
                         self.assertEqual(node['background_style'],'cus-group')
-                        self.assertEqual(label['text']['text_color'],'cus-text-3')
+                        self.assertEqual(label['text']['text_color'],'default')
                         self.assertNotIn('icon',label)
 
     def test_component_budget_standard_11_and_complex_30(self):

@@ -774,7 +774,7 @@ class RuntimeTests(unittest.IsolatedAsyncioTestCase):
                         self.assertEqual(label['icon']['token'],'done_outlined')
                     else:
                         self.assertEqual(node['background_style'],'cus-group')
-                        self.assertEqual(label['text']['text_color'],'cus-text-3')
+                        self.assertEqual(label['text']['text_color'],'default')
                         self.assertNotIn('icon',label)
                 self.assertEqual(wire,render_result(view,card,{'card_id':cid,'revision':1}))
 
