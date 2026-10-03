@@ -1,6 +1,6 @@
 # 秘秘 Lark UI Implementation Plan
 
-日期：2026-10-03。状态：U0–U4 CODE_VERIFIED；实际命令、固定基线、范围限制及回滚见[唯一交付记录](../../evidence/2026-10-02-lark-ui-delivery.md)。PR #143 已合并为 `88e392e6`；用户已授权 VPS 本轮部署/重启/独立测试群外发，U5 前置验证中，尚未部署。下列保留原始施工清单，实际验收以交付记录为准。
+日期：2026-10-03。状态：U0–U4 CODE_VERIFIED；实际命令、固定基线、范围限制及回滚见[唯一交付记录](../../evidence/2026-10-02-lark-ui-delivery.md)。PR #143 已合并为 `88e392e6`；用户已授权 VPS 本轮部署/重启/独立测试群外发，已在 VPS 以唯一测试群 allowlist 部署 `ecac1fed`；U5 首轮进度卡 API 拒绝待修，尚未完整验收。下列保留原始施工清单，实际验收以交付记录为准。
 
 > For agentic workers: after the user approves this plan, execute it task by task; use `superpowers:executing-plans` when available. This document is not an execution receipt.
 

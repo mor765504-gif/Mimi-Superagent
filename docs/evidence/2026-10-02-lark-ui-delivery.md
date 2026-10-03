@@ -1,5 +1,34 @@
 # Lark UI 离线交付候选 — 2026-10-02
 
+2026-10-03 用户追加范围：当前手边无手机，明确本轮先不验收手机。手机 U5 延期，不阻塞 VPS 与电脑端收尾；电脑通过也不标记全设备 DEVICE_VERIFIED。
+
+## 2026-10-03 VPS 测试群部署与首轮真实回执
+
+- 功能 PR #143 已合并为 `88e392e6`；部署兼容 PR [#151](https://github.com/mor765504-gif/assisthub/pull/151) 已合并为 **`ecac1fede883354fa689d37597ba309b2f0d70cc`**。兼容修复测试基线 `1ded0cdc`，文档提交 `cd8063bb`；required CI [实跑通过](https://github.com/mor765504-gif/assisthub/actions/runs/37114240593/job/111177821321)，1m39s。CI 不替代下方私有源码安装测试。
+- 原 worker 按授权在既有 VPS 对同一 gateway 完成部署：先严格检查和私有备份，5 个服务 profile 的通知开关临时关闭，当前 PID 的新鲜 drain 状态确认活动合计为 0，干净停止后安装、compile、check，重复安装 NOOP；启动后默认 Lark connected、session store ok。5 份通知配置已恢复原字节/原 unset，仅移除本次 drain marker。UI 保持 **test，唯一独立群 allowlist**；没有扩大到工作私聊。
+- 总控独立 `systemctl show` 读回 **ActiveState=active / SubState=running / Result=success**。这只证明服务状态，不代替消息或设备验收。
+- 真实 Lark 外发首轮：标准 11 行 disabled 合成结果卡已发送到「秘秘 UI 验收」并经 API 读回；警告进度卡被明确拒绝，**230099 / 11310**，路径 `body.elements[0] (collapsible_panel)`，原因 `background_color` 无效。没有将拒绝记为 unknown 或成功，也未盲目重发。
+- 实际拒绝已交原 writer 最小修复共享 panel 的 wire 字段，先失败测试再实现；结果卡电脑端浅/深色可独立继续。该结果样例分组 5/4/2，不包含结果折叠面板，因此其成功不能证明 result panel 合法。
+- 当前为 **测试群部署成功、U5 部分进行中**；DEVICE_VERIFIED / USER_ACCEPTED / 全面 LIVE_VERIFIED 尚未取得。手机镜像无法连接仅阻手机检查。以下“尚未部署”是当时前置记录，不是当前状态。
+
+### 桌面 U5 第一轮：FAIL，保留真实失败
+
+国际 Lark **8.0.3 (7727.149)**；Light/Dark 两主题实测结果行纵向堆叠，未实现原稿横向三栏；整卡自动 Show More 默认隐藏两个待查关注项。已交同一 writer 集中修复横排协议根因，再验证截断，不把“业务未折叠”当作“客户端可见”。
+
+本轮桌面非阻断观察：绿/橙/灰状态可辨、背景随主题变化、主按钮反色；统计胶囊/分组外缘未见额外 hover 高亮；来源 hover 为“打开来源”（未打开链接）；divider 可见内缩，修复后需复验文字列对齐；标题加粗与 SYN 两轴居中可见；两按钮横排左对齐；会话结果预览为“合成数据：11项结果演示”。这些不代表手机映射或全项通过。
+
+未验证：手机、真实选择/重复点击/文字竞争、超过六行分组折叠、进度卡及 summary。桌面 executor 已恢复 **Light / Horizon / 跟随系统关闭 / 缩放100%** 并保留验收群。只留工具内联截图，没有另存或向 Git 上传含私人侧栏的原始截图。
+
+### 第一轮修复候选：`c591302f`，尚未更新 VPS
+
+共享 panel 省略无效 `background_color="transparent"`，使用官方默认透明；结果/进度文字容器 `fill→auto`，避免占据整张卡片宽度导致同一行元素换行。两份合成 JSON 同步，未改原稿视觉、内容、业务或权限。
+
+- panel RED：3 tests、4 个预期失败；修复后相关 76 tests PASS。宽度 RED：结果/进度两项失败，修复后两项 PASS。
+- 最终 worker 受影响 style/result/task/delivery **78 tests / 1.940s / OK / 0 skip**，audited 安装后 fake E2E **1 test / 8.028s / OK**。总控独立同四模块 **78 tests / 1.965s / OK / 0 skip**，检查最小 diff 与 fixture 变更；没有重复不受影响的完整 patcher。
+- 真实 panel 合并 probe：警告进度与七条结果的两类折叠面板同卡发送/读回成功，**98 components / 4 container depth**。它不是生产回合形状或已安装版本证明。
+- 真实 11 行宽度 probe 发送/读回成功，仍为 **190 components / 3 container depth / 5 tag depth**。桌面国际 Lark Light/Dark 均确认 tile/文字/状态同一行，divider 从文字列起始（距 tile 左缘约38逻辑像素）；未点击 Show More，普通滚动可见第1项“八成”和第10/11项“待查”，整卡不再出现 Show More。底部按钮横排、状态颜色可辨；已恢复 Light。
+- 协议探针和桌面复验不能代替新版本安装、真实 callback 接纳或手机验收。线上仍是前述 `1ded0cdc`，本候选待主控合入后沿同一静默流程更新。
+
 ## 2026-10-03 U5 前置安装兼容候选（尚未部署）
 
 **READY，文档交回总控集成。** 本轮兼容修复产品基线 **`1ded0cdc`**（代码/测试两文件，主控已固定并 push）；后续文档提交不改变该测试基线。本轮仅修改 `patch_hermes_feishu_ui.py`、直接测试及本记录；基于 `3d41aa005729659eca4bd26810cfd96d28e888ae` 的 `codex/secretary-lark-ui-u5-20261003`。PR #143 已合并（`88e392e6`），下方原产品基线 `2a3ccbd8` 和历史验收不变。未改 UI renderer、delivery、业务、权限、人物卡或其他 profile 配置。CONTROL 的并行修改属于总控，本 worker 未触碰。

@@ -15,6 +15,42 @@ class ResultTests(unittest.TestCase):
         self.assertIsNotNone(importlib.util.find_spec('feishu_result_cards'), 'U1 result module missing')
         self.ui=importlib.import_module('feishu_result_cards')
 
+    def test_folded_result_uses_default_transparent_panel_and_keeps_hidden_rows(self):
+        # One seven-row group actually folds; the 5/4/2 live sample has no panel.
+        view=self.ui.validate_result(payload(7,['ok']*7))
+        card=self.ui.render_result(view)
+        def walk(value):
+            if isinstance(value,dict):
+                yield value
+                for child in value.values():yield from walk(child)
+            elif isinstance(value,list):
+                for child in value:yield from walk(child)
+        panels=[node for node in walk(card) if node.get('tag')=='collapsible_panel']
+        self.assertEqual(len(panels),1)
+        self.assertNotIn('background_color',panels[0])
+        self.assertFalse(panels[0]['expanded'])
+        hidden=json.dumps(panels[0]['elements'],ensure_ascii=False)
+        for row in view.groups[0].rows[5:]:self.assertIn(row.title,hidden)
+        self.assertLessEqual(self.ui.card_metrics(card)['components'],200)
+
+    def test_horizontal_rows_do_not_give_text_the_full_card_width(self):
+        # Official interactive_container.fill is maximum card width, not flex:1.
+        # This caused tile / text / status to wrap into separate desktop rows.
+        card=self.ui.render_result(self.ui.validate_result(payload()))
+        group=next(x for x in card['body']['elements'] if x.get('corner_radius')=='12px')
+        rows=[x for x in group['elements'] if x.get('direction')=='horizontal']
+        self.assertEqual(len(rows),3)
+        for row in rows:
+            tile,text,status,arrow=row['elements']
+            self.assertEqual(tile['width'],'28px')
+            self.assertEqual(text['width'],'auto')
+            self.assertEqual(status['width'],'auto')
+            self.assertEqual(arrow['width'],'auto')
+            self.assertEqual(row['horizontal_spacing'],'10px')
+            self.assertEqual(row['hover_tips']['content'],'打开来源')
+            self.assertEqual(row['behaviors'][0]['type'],'open_url')
+            self.assertTrue(all(x['text']['lines']==1 for x in text['elements']))
+
     def test_card_threshold_and_button_exception(self):
         self.assertFalse(self.ui.should_present(self.ui.validate_result(payload(2))))
         self.assertTrue(self.ui.should_present(self.ui.validate_result(payload(2,buttons=True))))

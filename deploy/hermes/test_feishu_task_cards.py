@@ -252,6 +252,31 @@ if __name__ == '__main__':
 
 
 class NewProgressTests(unittest.TestCase):
+    def test_warning_renderer_and_review_fixture_omit_invalid_panel_background(self):
+        steps=[('internet_outlined','合成搜索','example.org','',status,2.5)
+               for status in ('complete','complete','error','in_progress')]
+        rendered=cards.build_ui_card(steps,True,12)
+        fixture=json.loads((HERE/'fixtures/lark_ui/synthetic-progress-warning.json').read_text())
+        for name,card in (('renderer',rendered),('reviewed_fixture',fixture)):
+            with self.subTest(source=name):
+                panel=card['body']['elements'][0]
+                self.assertEqual(panel['tag'],'collapsible_panel')
+                self.assertNotIn('background_color',panel)
+                self.assertEqual(panel['header']['icon']['token'],'warning_outlined')
+                self.assertIn('1 步出错',panel['header']['title']['content'])
+
+    def test_horizontal_progress_text_does_not_claim_full_card_width(self):
+        steps=[('internet_outlined','合成搜索','example.org','',status,2.5)
+               for status in ('complete','error','in_progress')]
+        card=cards.build_ui_card(steps,False,12)
+        group=card['body']['elements'][0]['elements'][0]
+        rows=[x for x in group['elements'] if x.get('direction')=='horizontal']
+        self.assertEqual(len(rows),3)
+        for row in rows:
+            self.assertEqual(row['elements'][0]['width'],'auto')
+            self.assertEqual(row['elements'][1]['width'],'auto')
+            self.assertEqual(row['horizontal_spacing'],'10px')
+
     def test_new_progress_has_no_header_and_reports_errors_without_success_conversion(self):
         self.assertTrue(hasattr(cards,'build_ui_card'),'U2 renderer missing')
         steps=[('internet_outlined','网页搜索','example.org','',st,2.5) for st in ('complete','complete','error','in_progress')]
