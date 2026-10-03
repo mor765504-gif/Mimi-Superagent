@@ -1,0 +1,87 @@
+# 秘秘能力扩张：交付记录
+
+本计划唯一的进度与交付记录。F0 manifest、各波派工摘要、逐 scope 状态都写在这里，不另建台账。私有运行日志、worker 原始输出和任何课程或个人资料不进 Git。
+
+## 1. F0 基线（2026-10-03）
+
+| 项 | 值 |
+|---|---|
+| 集成基线 | `origin/main` = `6ed124d8`（PR #152 合并）。核对时之后没有新提交，没有 reset |
+| 指导 | 组合指导 PR #152（`5b45187a` / 合并 `6ed124d8`）；Moodle 指导 PR #150（`3d41aa00`） |
+| 保留 | #143 Lark UI（离线 CODE_VERIFIED）、#149 回拨重新排队、#150 全部 Moodle 边界 |
+| 活动 PR | #144（Lark 卡片 loader 热修，是否已被 #143 覆盖仍待核，不自动合并或关闭）、#99、#91，均与本工程写集不相交 |
+| Hermes 固定版本 | 上游 `c07501ec`（`deploy/hermes/delegation/README.md:3`，UI patch 常量同值）；本机工程参考源码 `~/.hermes/hermes-agent` 的 HEAD 与之相同，提供 `register_tool`、`register_context_engine`、`register_memory_provider`（`hermes_cli/plugins.py:456/698/735`）。生产实际版本没有观测，不据此声称 |
+| F0 契约 | `adapters/capability_contracts/`，`capability/v1`，提交 `0f1a9532`，16 项 unittest 通过（C0 复跑） |
+
+## 2. 工程角色能力（AUTH-0）
+
+| 角色 | 实际调用 | 状态 |
+|---|---|---|
+| C0 总控 | Claude Code 中的 Claude Opus 5.5（`claude-opus-5-5`） | 可用 |
+| C1-A/B/C | 同一 Opus 配置；仅在需要设计、审查或归因时开会话。F0 与第一波由 C0 兼任 | 按需 |
+| Sol High 施工 | `codex exec -m gpt-6.1-sol -c model_reasoning_effort="high" -c features.multi_agent=false`，codex-cli 0.160.0，provider openai | 2026-10-03 探测 OK |
+| Luna High 监工、验收 | `codex exec -m gpt-6-luna -c model_reasoning_effort="high" -c features.multi_agent=false -s read-only` | 2026-10-03 探测 OK |
+| 确定性 watcher | 本机私有脚本，60 秒采样进程、日志增量和越界路径；不调用模型 | 运行中 |
+
+worker 的 codex 沙箱里 `.git` 只读，由 C0 审 diff 后按路径提交。所有后台调用都关闭 stdin。
+
+没有登录的模型角色一律返回 unavailable，不回退到别的模型或付费渠道（`resolve_role`，契约测试覆盖）。
+
+## 3. 预算
+
+- 工程模型：走现有订阅登录，每包一个 codex 会话，记录实际 `tokens used`，不折算为 API 价格。
+- 付费 API（百炼、Exa/Perplexity、WorkBuddy）：**未授权，金额为 0**。所有包只用 fake 或 fixture。
+- 生产、外发、记忆迁移：未授权。
+
+## 4. Owner manifest（按 F0 盘点固定）
+
+**I0 独占（C0 指派的集成 worker）**
+- Core 的以下文件：`contracts.py`、`store.py`（含 MIGRATIONS 与 `put_blob`）、`server.py`、`core_protocol.py`、`service_host.py`、`tools/registry.py`、`tools/mcp_server.py`、`tools/__init__.py`、`context.py`、`jobs.py`、`usage/`，以及新的 `schema_v17+.sql`。
+- 跨线接线点：`adapters/intelligence/usage.py`（UsageSink）、`adapters/p34_host/research.py` 与 `assisthub_p34_host.py`（搜索注入），以及 `deploy/hermes/*/config.sample.yaml`、`deploy/systemd/*.example`、`attendance/moodle/Dockerfile` 与 `deploy.sh` 的复制清单。
+- 迁移编号：当前源码 schema 是 16，没有 `migrations_pending` 机制。各包只交 pending SQL 片段，最终编号由 I0 分配。
+
+**包内独占**：各包写集见第 5 节派工摘要和 IMPLEMENTATION §1；`attendance/moodle/lean_spool.mjs` 继续是 `adapters/spool-node/spool.mjs` 的构建副本，由改源的包同步。
+
+**交接点**
+- watcher/capture：GC 改完后交给 G5。
+- `adapters/multimodal/providers/`：只能由 M2 创建，M3/M4 消费。
+- `school_ingress` 委派段：归 R1；同文件其他段落不改。
+- `research_export/mcp_server.py` 的新工具暴露：由 I0 做。
+
+## 5. 派工摘要
+
+| 波 | 包 | 分支 | 基线 | 状态 |
+|---|---|---|---|---|
+| F0 | 盘点（只读） | — | 6ed124d8 | 完成，报告留私有目录，结论见第 4、6 节 |
+| F0 | capability_contracts | `mx/f0-capability-contracts` | 6ed124d8 | 已集成 `0f1a9532` |
+| W1 | G0 Moodle v1 契约 | `mx/w1-g0` | 0f1a9532 | 施工中 |
+| W1 | GD 部署测试隔离 | `mx/w1-gd` | 0f1a9532 | 施工中 |
+| W1 | S1 搜索 provider/service | `mx/w1-s1` | 0f1a9532 | 施工中 |
+| W1 | M1 intake/文档 | `mx/w1-m1` | 0f1a9532 | 施工中 |
+| W1 | R3 时间/时区 | `mx/w1-r3` | 0f1a9532 | 施工中 |
+| W1 | D1 任务绑定 ZIP | `mx/w1-d1` | 0f1a9532 | 施工中 |
+
+## 6. F0 发现的、影响后续设计的差异
+
+1. Core 工具 envelope 只有 `ok/empty/unknown/unavailable` 四种状态，契约投影 partial→unknown，不夸大。
+2. 私有 blob 只能经 `resources/adopt_artifact` 进入：仅收 PDF/EPUB，inline 上限 5 MiB，达不到 Moodle 原件 100 MiB/文件的要求。**I0 需要新增受控原件 adopt 操作**，带 MIME 白名单、流式写入和大小上限，作为 G4/D1 真实接线的前置。
+3. context 是全局 subject 摘要，没有 owner/scope 字段。R2 的 owner/scope 隔离需要 I0 做 schema v17 扩展，不能直接复用现状。
+4. 现有插件里没有 memory provider 注册实例。R2 必须对照 `c07501ec` 源码的 `register_memory_provider` 实际接口，再在新 HOME 做隔离测试。
+5. school 的“强制委派”是关键词正则注入一段自然语言指令（`school_ingress/__init__.py:212-236`），不是代码直接委派。R1 只替换这一段。
+6. 搜索有三个互不相通的接缝：`WebAdapter`、`p34_host.combined_tools(search_public)`、Hermes `openrouter_web` provider；默认 factory 没有注入 web_search。S1 先做 provider 层，桥接由 I0 接。
+7. 周次有两套来源：collector 按日期除以七推周次（`attendance_helpers.mjs:41`），extractor 查 `teaching_weeks` 表。GC 负责统一。
+8. Lark 按钮过期现在返回 `rejected`，没有独立的 expired 状态；新 UI 只绑定 default profile。D2 处理。
+9. 现有缺陷：`get_moodle_assignments` 在显式请求的 ID 全部找不到时返回 empty 同时带 gaps，违反 envelope 校验，server 最终转成 unavailable（`moodle_assignments.py:56-59`）。归 G4/I0 修复波。
+10. Docker COPY 和 `deploy.sh` 的逐文件复制清单都还不包含 gateway/calendar 新文件，由 I0 在 G6 前补上。
+
+## 7. 授权门现状
+
+| 门 | 状态 | 阻塞的节点 |
+|---|---|---|
+| AUTH-0 工程模型 | 已核实 | — |
+| AUTH-1 Moodle Okta/MFA | 未请求，G1 只读探测就绪后再请求 | G1 live、V7（A6/A8） |
+| AUTH-2 百炼 | 未请求，M2/M3 fake 通过后由用户选 region/workspace/key/预算 | M2/M3/M4 live、V8 |
+| AUTH-3 新搜索 key | 未请求，按需 | S1 直连 live |
+| AUTH-4 WorkBuddy | 应用资料待准备 | W0 live、VW |
+| AUTH-5 记忆迁移、Lark 测试外发 | 未请求 | R2 迁移、V10 |
+| AUTH-6 部署 | 未请求，本轮不部署 | DEPLOYED |
