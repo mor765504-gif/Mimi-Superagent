@@ -150,9 +150,9 @@ def plan(root):
     init=root/PACKAGE/'__init__.py'
     if init.exists() and MARKER not in init.read_text():raise ValueError('unowned UI package')
     modules={'__init__.py':'# '+MARKER+'\n'}
-    for name in ('feishu_card_style.py','feishu_result_cards.py','feishu_task_cards.py','feishu_ui_delivery.py'):
+    for name in ('feishu_card_style.py','feishu_result_cards.py','feishu_task_cards.py','feishu_ui_delivery.py','feishu_evidence_views.py'):
         text=(HERE/name).read_text()
-        for mod in ('feishu_card_style','feishu_result_cards','feishu_task_cards'):
+        for mod in ('feishu_card_style','feishu_result_cards','feishu_task_cards','feishu_evidence_views'):
             text=text.replace('from '+mod+' import','from .'+mod+' import')
         modules[name]=text
     for name,text in modules.items():

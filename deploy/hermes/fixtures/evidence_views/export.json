@@ -1,0 +1,24 @@
+{
+  "status": "ok",
+  "data": {
+    "artifact_state": "generated_local",
+    "task_ref": "synthetic-task",
+    "format": "research",
+    "zip": "/synthetic/private/export.zip",
+    "directory": "/synthetic/private/export",
+    "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "size": 1234,
+    "files": [
+      "README.md",
+      "evidence.jsonl"
+    ],
+    "coverage": {
+      "status": "complete",
+      "scope": "合成范围"
+    }
+  },
+  "evidence_refs": [],
+  "gaps": [],
+  "usage_refs": [],
+  "job_ref": null
+}
