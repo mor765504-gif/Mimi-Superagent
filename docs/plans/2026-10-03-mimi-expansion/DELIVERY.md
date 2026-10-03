@@ -198,4 +198,7 @@ W1 集成头 `8253ccef` 合并检查：Python 274 项与 Node 120 项全部 OK�
 - #166 的监听单元原本从 `/opt/assisthub-lean/current` 执行脚本；线上 Core 版本里没有这个脚本，而且 Core 回滚会切换 `current`。因此脚本改装到 `/usr/local/libexec/assisthub/`，与 Core 版本无关。
 - 部署脚本 `deploy/gha/hermes-config-acl.sh`：只安装 `hermes-config-acl.{path,service}` 和脚本，执行 `enable --now` 并手动触发一次。不重启 Hermes、Core 或其他服务，不改 config.yaml 的内容、属主或权限。任一步失败都会自动撤回。
 - 回滚：`systemctl disable --now hermes-config-acl.path`，然后删除这三个文件并 `daemon-reload`。
-- 部署结果：见下方补记。
+- 部署结果（2026-10-04）：
+  - 第 1 次（#175，01:49 +08）：部署检查全部 yes，但 `.path` 同时设了 `PathExists=`，这是只要文件存在就触发的条件。服务在 1 秒内空跑 5 次后触发 `start-limit-hit`，路径单元随之进入 failed。这期间 ACL 一直在，Core 可读，school-visibility healthy。根因是 C0 的工单写错了（D017）。
+  - 第 2 次（#177，02:03 +08）：只保留 `PathChanged=`；部署前先 `reset-failed`，并等待 12 秒后再复查。6 项检查全部 yes。journal 显示启用后只触发一次，没有循环。状态镜像（02:04）里除原有的 `run-u211419` 外没有 failed unit，school-visibility healthy。
+  - 状态：DEPLOYED。「Hermes 真实重写 config.yaml 后 ACL 被自动补回」还没有在线上观察到，要等下一次自然重写，再看状态镜像里 school-visibility 是否仍为 healthy。
