@@ -105,7 +105,11 @@ def _validate_entry(entry):
 
 
 def _validate_regions(regions):
-    _keys(regions, ('status', 'regions', 'note'), 'regions manifest')
+    regions = reject_bindings(regions)
+    fields = ('status', 'regions', 'note')
+    if isinstance(regions, Mapping) and 'entries' in regions:
+        fields += ('entries',)
+    _keys(regions, fields, 'regions manifest')
     if regions['status'] not in ('pending_c0_confirmation', 'confirmed'):
         raise ValueError('unknown regions manifest status')
     text(regions['note'], 'regions note', nullable=False)
@@ -125,6 +129,20 @@ def _validate_regions(regions):
         text(row['empty_reason'], 'region empty_reason', nullable=row['status'] == 'confirmed')
     if regions['status'] == 'confirmed' and any(row['status'] != 'confirmed' for row in rows):
         raise ValueError('confirmed manifest contains unconfirmed region')
+    entries = regions.get('entries', [])
+    if not isinstance(entries, list):
+        raise ValueError('region entries must be an array')
+    for entry in entries:
+        _validate_entry(entry)
+        if regions['status'] != 'confirmed' or entry['status'] != 'verified':
+            raise ValueError('region profiles require a confirmed manifest and verified entries')
+        scope, profile = entry['scope'], entry['profile']
+        if (scope['region'] not in ids or scope['region'] != profile['jurisdiction']
+                or scope['topic'] is None or scope['topic'] != profile['topic']
+                or profile['campus'] is not None
+                or any(scope[key] is not None for key in
+                       ('institution', 'campus', 'course', 'academic_year'))):
+            raise ValueError('region profile must match its declared national region/topic scope')
     return regions
 
 
@@ -176,6 +194,8 @@ class Catalog:
 
     def coverage_report(self):
         entries = self.entries
+        region_ids = {e['profile']['source_id'] for pack in self._packs
+                      if pack['pack_id'] == 'legacy:regions' for e in pack['entries']}
         counts = {key: sum(e['coverage_class'] == key for e in entries) for key in COVERAGE_CLASSES}
         confirmed = (sum(r['status'] == 'confirmed' for r in self._regions['regions'])
                      if self._regions['status'] == 'confirmed' else 0)
@@ -184,6 +204,10 @@ class Catalog:
             pending=sum(e['status'] == 'pending_c0' for e in entries),
             not_applicable=sum(e['status'] == 'not_applicable' for e in entries),
             regions_confirmed=confirmed, regions_expected=9,
+            profiles=sum(e['profile']['source_id'] in region_ids for e in entries),
+            unverified_urls=sum(len(e['profile']['official_urls']) for e in entries
+                                if e['status'] != 'verified' or e['verification'] is None
+                                or e['profile']['reviewed_at'] is None),
             regions_note=f'regions_confirmed: {confirmed} / 9' + ('（待 C0）' if confirmed < 9 else ''),
             entries_are_not_service_completeness=True)
 
@@ -255,8 +279,12 @@ def load_catalog(pack_dir=None, *, previous=None, clock=None) -> Catalog:
     loaded = set()
     for path in sorted(root.glob('*.json')):
         if path.name == 'regions.json':
-            continue
-        pack = _validate_pack(json.loads(path.read_text(encoding='utf-8')), path)
+            if 'entries' not in regions:
+                continue
+            # Reuse legacy snapshot identity, validation and retention semantics.
+            pack = _validate_pack(regions['entries'], path)
+        else:
+            pack = _validate_pack(json.loads(path.read_text(encoding='utf-8')), path)
         identity = (pack['pack_id'], pack['version'])
         if identity in loaded:
             raise ValueError('duplicate pack_id/version')
