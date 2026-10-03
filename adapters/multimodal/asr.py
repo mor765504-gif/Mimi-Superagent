@@ -1,0 +1,199 @@
+"""ASR tool over validated M1 materials and M2 attempts.
+
+Trusted host_ctx extends M1 with binding, job_store, artifact_sink, task_ref,
+attempt_id, data_category, audio_profile(ref)->{duration_s, track_ids},
+audio_source(ref, track_id, asynchronous=...)->single-track source,
+asr_sync_max_duration_s/asr_sync_max_bytes (AUTH-2 capability limits), and
+optional max_result_bytes. No upload, arbitrary paths or automatic paid retry.
+A source callback MUST enforce one-object external-data authorization and expiry;
+return data:audio/... for sync, an authorized HTTPS object for async.
+"""
+from collections.abc import Mapping
+import hashlib
+import math
+from urllib.parse import urlsplit
+
+from adapters.capability_contracts import CapabilityResult, EvidenceItem, MaterialRef
+from .intake import _host_value, _load_material, _failure, _IntakeError, is_safe_fetch_target
+from .jobs import JobRunner
+from .providers.bailian import BailianBinding, BailianError
+
+
+def _failure_result(gap, status='unavailable'):
+    return CapabilityResult(status, None, (), (gap,), (), None)
+
+
+def _positive(value):
+    return type(value) in (int, float) and math.isfinite(value) and value > 0
+
+
+def _options(options):
+    if not isinstance(options, Mapping) or set(options) - {'track_id', 'language', 'terms'}:
+        return False
+    if 'track_id' in options and type(options['track_id']) is not int:
+        return False
+    language = options.get('language')
+    terms = options.get('terms', ())
+    return ((language is None or isinstance(language, str) and bool(language.strip()))
+            and isinstance(terms, (list, tuple)) and len(terms) <= 100
+            and all(isinstance(term, str) and 0 < len(term) <= 200 for term in terms))
+
+
+def _evidence_result(result, material_ref, language):
+    if result.status not in ('ok', 'partial') or not result.evidence_refs:
+        return result
+    response = result.data['provider_result']
+    text, sentences, words = None, [], None
+    if isinstance(response, Mapping):
+        transcripts = response.get('transcripts')
+        if isinstance(transcripts, (list, tuple)) and len(transcripts) == 1 and isinstance(transcripts[0], Mapping):
+            text = transcripts[0].get('text')
+            sentences = transcripts[0].get('sentences', ())
+        elif 'choices' in response:
+            choices = response['choices']
+            if isinstance(choices, (list, tuple)) and len(choices) == 1 and isinstance(choices[0], Mapping):
+                message = choices[0].get('message', {})
+                text = message.get('content') if isinstance(message, Mapping) else None
+    if not isinstance(text, str) or not text.strip():
+        return CapabilityResult('partial', {'job': result.data['job']}, result.evidence_refs,
+                                (*result.gaps, 'transcript_unavailable'), result.usage_refs, result.job_ref)
+    # Whitespace cleanup only, never rewrite negations, numbers, terms or grammar.
+    clean = ' '.join(text.split())
+    items = []
+    seed = hashlib.sha256((result.job_ref + material_ref.sha256).encode()).hexdigest()[:24]
+    def item(kind, excerpt, locator=None):
+        value = EvidenceItem('asr:' + seed + ':' + str(len(items)), material_ref, locator,
+            excerpt, kind, language, None, None, None, material_ref.fetched_at,
+            (material_ref.blob_ref, *result.evidence_refs))
+        items.append(value.to_dict())
+    item('transcript_raw', text)
+    item('transcript_clean', clean)
+    gaps = list(result.gaps)
+    observed_words = []
+    if not isinstance(sentences, (list, tuple)):
+        gaps.append('sentence_metadata_invalid')
+        sentences = ()
+    for sentence in sentences:
+        if not isinstance(sentence, Mapping) or not isinstance(sentence.get('text'), str):
+            gaps.append('sentence_metadata_invalid')
+            continue
+        start, end = sentence.get('begin_time'), sentence.get('end_time')
+        locator = None
+        if type(start) in (int, float) and type(end) in (int, float) and math.isfinite(start) and math.isfinite(end) and 0 <= start < end:
+            locator = {'kind': 'time_range', 'start_s': start / 1000, 'end_s': end / 1000}
+        elif start is not None or end is not None:
+            gaps.append('sentence_timestamps_invalid')
+        item('transcript_raw', sentence['text'], locator)
+        for word in sentence.get('words', ()) if isinstance(sentence.get('words', ()), (list, tuple)) else ():
+            if (isinstance(word, Mapping) and isinstance(word.get('text'), str)
+                    and type(word.get('begin_time')) in (int, float) and type(word.get('end_time')) in (int, float)
+                    and math.isfinite(word['begin_time']) and math.isfinite(word['end_time'])
+                    and 0 <= word['begin_time'] < word['end_time']):
+                observed_words.append(dict(word))
+            else:
+                gaps.append('word_timestamps_invalid')
+    if observed_words:
+        words = observed_words
+    data = dict(transcript_raw=text, transcript_clean=clean, word_timestamps=words,
+                items=items, track_ids=list(result.data['track_ids']), job=result.data['job'])
+    return CapabilityResult('partial' if gaps else 'ok', data,
+        (*result.evidence_refs, *(value['evidence_id'] for value in items)),
+        tuple(dict.fromkeys(gaps)), result.usage_refs, result.job_ref)
+
+
+def transcribe_audio(material_ref: MaterialRef, options, *, host_ctx, client) -> CapabilityResult:
+    if not _options(options):
+        return _failure_result('invalid_asr_options')
+    try:
+        _, media, intake_gaps = _load_material(material_ref, host_ctx=host_ctx)
+    except _IntakeError as error:
+        return _failure(error)
+    if media['media_type'] not in ('wav', 'mp3', 'flac', 'ogg') or intake_gaps:
+        return _failure_result('audio_material_required')
+    binding = _host_value(host_ctx, 'binding')
+    profile_reader = _host_value(host_ctx, 'audio_profile')
+    source_reader = _host_value(host_ctx, 'audio_source')
+    store = _host_value(host_ctx, 'job_store')
+    artifact_sink = _host_value(host_ctx, 'artifact_sink')
+    duration_limit = _host_value(host_ctx, 'asr_sync_max_duration_s')
+    byte_limit = _host_value(host_ctx, 'asr_sync_max_bytes')
+    result_limit = _host_value(host_ctx, 'max_result_bytes', 8 * 1024 * 1024)
+    if (not isinstance(binding, BailianBinding) or not callable(profile_reader) or not callable(source_reader)
+            or store is None or not callable(artifact_sink) or not _positive(duration_limit)
+            or type(byte_limit) is not int or byte_limit < 1 or type(result_limit) is not int or result_limit < 1):
+        return _failure_result('asr_host_capability_unavailable')
+    task_ref = _host_value(host_ctx, 'task_ref')
+    attempt_id = _host_value(host_ctx, 'attempt_id')
+    category = _host_value(host_ctx, 'data_category')
+    if not all(isinstance(value, str) and value.strip() for value in (task_ref, attempt_id, category)):
+        return _failure_result('trusted_task_binding_required', 'needs_authorization')
+    profile, denied = None, False
+    try:
+        profile = profile_reader(material_ref)
+    except PermissionError:
+        denied = True
+    except Exception:
+        pass
+    if denied:
+        return _failure_result('audio_access_denied', 'needs_authorization')
+    if not isinstance(profile, Mapping) or not _positive(profile.get('duration_s')):
+        return _failure_result('audio_profile_unavailable')
+    tracks = profile.get('track_ids')
+    if (not isinstance(tracks, (list, tuple)) or not tracks
+            or any(type(track) is not int or track < 0 for track in tracks) or len(set(tracks)) != len(tracks)):
+        return _failure_result('audio_tracks_unknown')
+    track_id = options.get('track_id')
+    if track_id is None:
+        if len(tracks) != 1:
+            return _failure_result('explicit_track_selection_required')
+        track_id = tracks[0]
+    if track_id not in tracks:
+        return _failure_result('invalid_audio_track')
+    asynchronous = profile['duration_s'] > duration_limit or media['size_bytes'] > byte_limit
+    if asynchronous and options.get('terms'):
+        return _failure_result('filetrans_terms_not_supported')
+    model = 'qwen3-asr-flash-filetrans' if asynchronous else 'qwen3-asr-flash'
+    task = dict(task_ref=task_ref, attempt_id=attempt_id, model_id=model, data_category=category,
+                options=dict(options), payload={})
+    try:
+        client.validate(task, binding, asynchronous=asynchronous)
+    except BailianError as error:
+        return _failure_result(error.gap, error.status)
+    runner = JobRunner(client, store, artifact_sink)
+    # Existing attempts are recovered before asking for a new expiring source.
+    row, failed = None, False
+    try:
+        row = store.load(attempt_id)
+    except Exception:
+        failed = True
+    if failed:
+        return _failure_result('job_store_unavailable', 'unknown')
+    if row is not None:
+        result = runner.start(task, binding, material_ref=material_ref, track_ids=[track_id],
+                              asynchronous=asynchronous, max_result_bytes=result_limit)
+        return _evidence_result(result, material_ref, options.get('language'))
+    source = None
+    try:
+        source = source_reader(material_ref, track_id, asynchronous=asynchronous)
+    except Exception:
+        pass
+    if asynchronous:
+        if not is_safe_fetch_target(source) or urlsplit(source).scheme != 'https':
+            return _failure_result('authorized_audio_url_unavailable', 'needs_authorization')
+        payload = {'input': {'file_urls': [source]}, 'parameters': {'enable_itn': False}}
+        if options.get('language'):
+            payload['parameters']['language_hints'] = [options['language']]
+    else:
+        if not isinstance(source, str) or not source.startswith('data:audio/') or ';base64,' not in source:
+            return _failure_result('authorized_audio_source_unavailable', 'needs_authorization')
+        payload = {'messages': [{'role': 'user', 'content': [
+                    {'type': 'input_audio', 'input_audio': {'data': source}}]}],
+                   'asr_options': {'enable_itn': False}}
+        if options.get('language'):
+            payload['asr_options']['language'] = options['language']
+        if options.get('terms'):
+            payload['messages'].insert(0, {'role': 'system', 'content': 'Terms: ' + ', '.join(options['terms'])})
+    task['payload'] = payload
+    result = runner.start(task, binding, material_ref=material_ref, track_ids=[track_id],
+                          asynchronous=asynchronous, max_result_bytes=result_limit)
+    return _evidence_result(result, material_ref, options.get('language'))
