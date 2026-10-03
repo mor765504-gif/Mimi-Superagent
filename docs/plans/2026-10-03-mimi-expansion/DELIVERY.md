@@ -54,12 +54,18 @@ worker 的 codex 沙箱里 `.git` 只读，由 C0 审 diff 后按路径提交。
 |---|---|---|---|---|
 | F0 | 盘点（只读） | — | 6ed124d8 | 完成，报告留私有目录，结论见第 4、6 节 |
 | F0 | capability_contracts | `mx/f0-capability-contracts` | 6ed124d8 | 已集成 `0f1a9532` |
-| W1 | G0 Moodle v1 契约 | `mx/w1-g0` | 0f1a9532 | 施工中 |
-| W1 | GD 部署测试隔离 | `mx/w1-gd` | 0f1a9532 | 施工中 |
-| W1 | S1 搜索 provider/service | `mx/w1-s1` | 0f1a9532 | 施工中 |
-| W1 | M1 intake/文档 | `mx/w1-m1` | 0f1a9532 | 施工中 |
-| W1 | R3 时间/时区 | `mx/w1-r3` | 0f1a9532 | 施工中 |
-| W1 | D1 任务绑定 ZIP | `mx/w1-d1` | 0f1a9532 | 施工中 |
+| W1 | G0 Moodle v1 契约 | `mx/w1-g0` | 0f1a9532 | 已集成 `626d89d4`；Node 120 / Python 120 OK |
+| W1 | GD 部署测试隔离 | `mx/w1-gd` | 0f1a9532 | 已集成 `e716f71a`；18 OK（fake ssh） |
+| W1 | S1 搜索 provider/service | `mx/w1-s1` | 0f1a9532 | 已集成 `80823608`；28 OK |
+| W1 | M1 intake/文档 | `mx/w1-m1` | 0f1a9532 | 已集成 `dd5b4b8f`；32 OK（PDF 解析器未注入时如实返回 unavailable） |
+| W1 | R3 时间/时区 | `mx/w1-r3` | 0f1a9532 | 已集成；33 OK；日历字段形状待 RW-R3-shape 修复（D003） |
+| W1 | D1 任务绑定 ZIP | `mx/w1-d1` | 0f1a9532 | 已集成；27 OK（含旧工具 4 项）；原件流式复制留修复波 |
+| I0 | parse5 8.0.1 锁定 | 控制分支 | — | `15f8dcea`（MIT；依赖 entities BSD-2-Clause） |
+| W2 | G1 G2 G3 GC S2 M2 + RW-R3-shape | `mx/w2-*` | 8253ccef | 施工中 |
+
+W1 集成头 `8253ccef` 合并检查：Python 274 项与 Node 120 项全部 OK，0 skip（C0 本机执行，2026-10-03）。
+
+**基线 DB 证据**：在私有临时 PostgreSQL（pgserver 内嵌，仅本机 socket）上执行 `attendance/extractor` 全部测试：63 项全部 OK，0 skip，包括 #149 `test_past_week_skip_is_requeued_when_the_calendar_moves_back`（基线 `6ed124d8` 的 extractor 代码）。旧的“62/63、DB skipped”缺口已有当前证据替代；GC 改动后在同一环境复跑。
 
 ## 6. F0 发现的、影响后续设计的差异
 
@@ -79,8 +85,8 @@ worker 的 codex 沙箱里 `.git` 只读，由 C0 审 diff 后按路径提交。
 | 门 | 状态 | 阻塞的节点 |
 |---|---|---|
 | AUTH-0 工程模型 | 已核实 | — |
-| AUTH-1 Moodle Okta/MFA | 未请求，G1 只读探测就绪后再请求 | G1 live、V7（A6/A8） |
-| AUTH-2 百炼 | 未请求，M2/M3 fake 通过后由用户选 region/workspace/key/预算 | M2/M3/M4 live、V8 |
+| AUTH-1 Moodle Okta/MFA | 用户 10-03 提前在本机专用 Chrome profile 完成登录（profile 私有、不进 Git）；首次会话未跨浏览器重启保留，已请用户勾选 Okta 保持登录后重登 | G1 live、V7（A6/A8） |
+| AUTH-2 百炼 | 用户指向已有 key（本机钥匙串 `dashscope-api-key`，华北 2 北京，新人免费额度）；计划仅在 M2 fake 通过后用合成/公开素材做最小 canary，预算只限免费额度；私人材料外送未授权 | M2/M3/M4 live、V8 |
 | AUTH-3 新搜索 key | 未请求，按需 | S1 直连 live |
 | AUTH-4 WorkBuddy | 应用资料待准备 | W0 live、VW |
 | AUTH-5 记忆迁移、Lark 测试外发 | 未请求 | R2 迁移、V10 |
