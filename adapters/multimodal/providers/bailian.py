@@ -2,6 +2,7 @@
 
 The host supplies a scoped secret_reader(ref) -> {key, provider, region,
 workspace_id}. A key string alone cannot prove regional/account binding.
+workspace_id=None explicitly binds the default workspace and omits its header.
 usage_sink.reserve(...) must be idempotent by attempt_id, return a reservation
 reference, and reject an unauthorized/exhausted budget. No default paid budget.
 Endpoint/model capabilities must still be verified by AUTH-2 before live use.
@@ -32,7 +33,7 @@ _HOST_FIELDS = HOST_BINDING_FIELDS | {
 class BailianBinding:
     provider: str
     region: str
-    workspace_id: str
+    workspace_id: str | None
     openai_base_url: str
     dashscope_base_url: str
     allowed_model_ids: tuple[str, ...]
@@ -56,8 +57,10 @@ class BailianError(Exception):
 def _validate_binding(binding):
     if not isinstance(binding, BailianBinding) or binding.provider != 'bailian':
         raise BailianError('invalid_provider_binding')
-    if not all(isinstance(value, str) and value.strip() for value in
-               (binding.workspace_id, binding.credential_ref, binding.budget_ref)):
+    if ((binding.workspace_id is not None and
+         not (isinstance(binding.workspace_id, str) and binding.workspace_id.strip()))
+            or not all(isinstance(value, str) and value.strip() for value in
+                       (binding.credential_ref, binding.budget_ref))):
         raise BailianError('incomplete_host_binding', 'needs_authorization')
     expected = _REGION_HOSTS.get(binding.region)
     for base, path in ((binding.openai_base_url, '/compatible-mode/v1'),
@@ -176,7 +179,8 @@ class BailianClient:
             pass
         if not isinstance(credential, Mapping):
             raise BailianError('scoped_credential_required', 'needs_authorization')
-        if any(credential.get(name) != getattr(binding, name) for name in ('provider', 'region', 'workspace_id')):
+        if any(name not in credential or credential[name] != getattr(binding, name)
+               for name in ('provider', 'region', 'workspace_id')):
             raise BailianError('credential_binding_mismatch', 'needs_authorization')
         key = credential.get('key')
         if not isinstance(key, str) or not key or any(ord(char) <= 32 or ord(char) >= 127 for char in key):
@@ -185,7 +189,9 @@ class BailianClient:
 
     def _send(self, method, url, binding, *, body=None, asynchronous=False):
         key = self._credential(binding)
-        headers = {'Authorization': 'Bearer ' + key, 'X-DashScope-WorkSpace': binding.workspace_id}
+        headers = {'Authorization': 'Bearer ' + key}
+        if binding.workspace_id is not None:
+            headers['X-DashScope-WorkSpace'] = binding.workspace_id
         if asynchronous:
             headers['X-DashScope-Async'] = 'enable'
         error, result, response = None, None, None
