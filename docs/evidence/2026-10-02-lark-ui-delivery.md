@@ -22,7 +22,7 @@
 
 - 测试：release 在本机 Hermes venv（含精确 Hermes Git 对象）上 **113 tests / OK / 12 skip**；在 VPS Python 3.12.14 上用审计源码副本加隔离空 HOME 跑 **113 tests / OK / 8 skip**。两边 skip 互补：本机 skip 的是审计源码和 SDK 类测试，VPS skip 的是需要 `c07501ec` Git 对象的测试。
 - 部署：沿用上一轮的严格流程。用上一版补丁包对线上源码做计划，结果为空，确认线上就是 `fc5476ae` 安装态；新计划只有 `assisthub_feishu_ui/feishu_card_style.py`、`assisthub_feishu_ui/feishu_task_cards.py`、`plugins/platforms/feishu/assisthub_task_cards.py` 三个文件。第一次 prepare 被变更集断言拦下，原因是 macOS tar 带进了 `._*.png` 元数据文件，当时还没有任何副作用；删掉这些文件后计划恢复为三个文件，再继续执行。之后依次通过：备份三个运行文件和五份配置，临时关闭重启通知，排空到零活动，干净停止，安装，编译，幂等检查（重复安装为 NOOP），启动；启动门（无 boot-send 超时或失败），5 个 profile 全部 connected，session store OK，没有待处理标记；五份配置恢复原字节，清除 drain。systemd 读回 `active/running`、`Result=success`，网关 `running`，active_agents 为 0。UI 仍只在测试模式下对独立测试群生效，没有扩大范围。
-- 线上复验：用**已安装**的渲染函数生成进度卡（4 步，含 `vision_analyze` 失败）和 3 行结果卡，发到测试群。桌面 Light 模式下两张卡都没有灰块；「看图」用 `image_outlined` 并标红色「出错」，「查看待办」用 `todo_outlined`；结果卡的磁贴、胶囊、按钮显式颜色保持不变。透明令牌与主题无关，本轮没有另截 Dark 模式。
+- 线上复验：用**已安装**的渲染函数生成进度卡（4 步，含 `vision_analyze` 失败）和 3 行结果卡，发到测试群。桌面 Light 模式下两张卡都没有灰块；「看图」用 `image_outlined` 并标红色「出错」，「查看待办」用 `todo_outlined`；结果卡的磁贴、胶囊、按钮显式颜色保持不变。随后把 Lark 外观临时切到 Dark 复看同两张卡：没有灰块，分组底、状态胶囊、红色「出错」、主按钮反色和次要文字都清晰可读；看完已切回 Light。
 
 ## 本轮发布结论（2026-10-03，UTC+8）
 
