@@ -1,24 +1,52 @@
 # Lark UI 离线交付候选 — 2026-10-02
 
-状态：**用户要求暂停冻结的 WIP 检查点；未达到 CODE_VERIFIED**。2026-10-02 用户因剩余额度约 1% 要求立即冻结，已停止 writer 与后续测试。产品固定在 `defea128d058aa1f1b8998dc969d95ba3b96caab`，76 项离线检查通过、零跳过，但集中评审发现下列三个未关闭问题。功能 PR #143 保持 Draft，不合并、不部署、不重启、不真实外发。
+状态：**CODE_VERIFIED — 2026-10-03，限定下述离线路径**。原三项 review 问题完成 RED→GREEN，总控独立复跑及修复 diff 检查通过；最终产品基线为 **`2a3ccbd8af8d00a31d1b2091f1d5a64f34b3c5dc`**，后续文档提交不改变该基线。沿同一 PR #143 交付，待合并；U5、用户及生产验收仍未取得。2026-10-02 的暂停于 2026-10-03 明确解除，从 `f10c4156` 恢复同一 writer，无重新设计或重复全审；writer 现已结束。
 
-恢复时只继续原 writer 的这一轮最小修复，先 RED 后实现，验证受影响 task/delivery 与安装后 E2E，无需重新设计或重跑全仓：
+1. **P1 已修复：累计容量永久耗尽。** 移除 cards/deliveries/live 暂存的 256 条人为总量门及相伴暂存驱逐；不删除任何事件、unknown、已消费选择或防重放凭据。129 个双槽回合、累计 258 张卡及 258 个暂存回合通过，原 unknown/选择/事件及 replay fence 保留。单条输入边界不变；增长成本见下文。
+2. **P2 已修复：呈现工具暴露为步骤。** 在 UI Turn 统一隐藏 `tool_name='present_result'`、原生 `title='present_result'` 和 `title='present_result - synthetic'`；真实业务工具的 preview 含该单词不会误隐藏。legacy 输出不变。
+3. **P2 已修复：无工具 cleanup 多发空进度卡。** 无可见步骤且没有 progress slot 时普通更新不 create；cleanup 关闭 Turn 但不发送，final 前的迟到步骤也不 create。已存在进度只 patch，执行中的空步骤 soft-timeout 仍可首次创建警告卡。
 
-1. **P1：累计容量永久耗尽。** `feishu_ui_delivery.py` 的 cards/deliveries 各 256 条硬限制没有释放机制；128 个双槽回合后第 129 回合受阻，选择卡也会满额。保留已接纳事件、unknown 与防重放凭据，移除终身配额或采用不丢回执的最小方案。
-2. **P2：呈现工具暴露为步骤。** 原生任务只有 `id/title/status`，`title="present_result - synthetic"` 绕过仅查 tool_name 的隐藏过滤。按原生真实格式补测试并修复。
-3. **P2：无工具 cleanup 多发空进度卡。** `progress_card([], finished=True)` 新建“完成 · 0 步”卡并占首条引用；无可见步骤的更新/cleanup 不应 create，保留仍在执行的软超时例外。
+本轮只改两个 UI 模块、三个直接测试文件和本记录。品牌缓存未接入新路径仍仅披露，standard_icon 属原稿允许方案。历史 required CI 对 `defea128` 通过（1m40s），但该 job 不收集 deploy/hermes 测试；历史 76 项为总控独立本机验收，不替代本轮下述实跑。
 
-三项已由只读 reviewer 最短离线复现；冻结时产品修复尚未落盘。品牌缓存未接入新路径仅为披露项，standard_icon 属原稿允许方案，不需扩大施工。required CI 对 `defea128` 通过（1m40s），但该 job 不收集 deploy/hermes 测试；76 项为总控独立本机验收。U5 全部未做。
+### 2026-10-03 修复回执
+
+总控正常 merge `origin/main` 的 `4109ec2c` 为 `25684122`，随后将实测的五个产品/测试文件固定为 `2a3ccbd8af8d00a31d1b2091f1d5a64f34b3c5dc`。新增学习窗口路由/权限与 UI 无重叠，本 worker 未改动、未重测其包。历史 `defea128` 不代替修后基线。
+
+| 失败复现 | RED | 最小修复及 GREEN |
+|---|---|---|
+| 累计 deliveries/cards/live | task+delivery 共 60 项，exit 1；明确断言第 129 回合 progress 被 ui_journal_capacity 拒绝、既有一张卡后第 256 张 inactive 卡拒绝、既有一个暂存后第 256 个 live 回合拒绝 | 移除三个总量门，保留全部状态。重开 journal 后早期 unknown 不可重复 claim、不同 payload 仍冲突；已接纳事件和已选卡字节数据保持。 |
+| 原生呈现工具 title | 同次 RED 中四个输入形式 subtest 暴露 hidden 步骤，期望仅 real 步骤 | 过滤移至 UI Turn.update，delivery 调用同一路径；legacy 及包含该单词的普通 preview 保留。 |
+| 空更新/真实 cleanup | 同次 RED 产生空 progress；安装后真实 c075 TurnRunner finally 调用 stop_native_task_card_progress(chat_id, reply_to=..., metadata=...)，创建“完成 · 0 步”，E2E 1 FAIL、exit 1 | 无可见步骤且无槽时不发送。真实安装 E2E 覆盖无 update、空 update、原生 title、tool_name 四种输入，各自最终仅一条引用的普通结果。 |
+| 空 cleanup→迟到可见步骤→final | 补入这一最短顺序后定向 1 FAIL、exit 1：迟到 web_search 在 final 前 create | 空 cleanup 同时 finish Turn。该顺序加入单测及真实安装 E2E；已有 progress cleanup 仅 patch，之后迟到也不增发。 |
+
+首次 task/delivery RED 为 60 tests、8 failures（含四个 title subtest）；最后实际命令：
+
+```sh
+PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=deploy/hermes python3 -m unittest test_feishu_task_cards test_feishu_ui_delivery -q
+```
+
+结果：**60 tests（task 18 + delivery 42），1.855s，OK，exit 0，0 skip**。包含 soft-timeout 空步骤首次警告可 create、cleanup 只 patch 和迟到抑制正例；日志中的旧 patch 漂移 refusal 是预期负例。
+
+```sh
+HERMES_UI_SOURCE_ROOT=/Users/run176504/.hermes/hermes-agent \
+HERMES_UI_PYTHON=/Users/run176504/.hermes/hermes-agent/venv/bin/python \
+HERMES_UI_SDK_PATH=/private/tmp/assisthub-lark-ui-sdk.ASkcj7:/tmp/assisthub-lark-ui-sdk-20261002/lib/python3.9/site-packages \
+PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=deploy/hermes python3 -m unittest test_patch_hermes_feishu_ui.InstalledNativeTests -q
+```
+
+结果：**1 test，10.296s，OK，exit 0，0 skip**。精确 c075 完整临时源码安装、compile/import、真实 SDK 和 SessionStore，网络/模型端口 fake；实际 TurnRunner cleanup 新负例与原有 final/callback/恢复三分支同次通过。未重装依赖、未写运行时、未外发；没有扩大重跑无关包或重开集中评审。
+
+总控独立复跑回执（2026-10-03）：task + delivery + InstalledNativeTests **61 tests、11.441s、OK、0 skip**，修复 diff 检查通过，精确产品基线 `2a3ccbd8af8d00a31d1b2091f1d5a64f34b3c5dc`。本条不冒充 writer 重复执行。未变更的 U1 结果/样式复用此前固定基线，原 patcher 完整测试回执保留；没有重跑全仓。
 
 ## 基线、范围与依赖
 
 - 授权 main：`e868d927438e9861afc066d60c4a7e8bbfa7a4eb`；施工树：`/Users/run176504/Documents/Codex/assisthub/.worktrees/secretary-lark-ui-20261002`。
-- 精确产品测试基线：**`defea128d058aa1f1b8998dc969d95ba3b96caab`**。总控已 scoped commit、推送并读回 remote；该 commit 仅打包已测产品字节。报告另行集成，不改变产品测试基线。
+- 修前精确产品测试基线：**`defea128d058aa1f1b8998dc969d95ba3b96caab`**。总控已 scoped commit、推送并读回 remote；该 commit 仅打包当时已测产品字节。2026-10-03 修后基线见顶部回执。
 - U1/U2 已由总控提交：`3ae0aef5e946316aab810c8e5d3c89ec18243af1`，此前总控独立复跑 style 3 + result 10 + task 16 PASS、CI PASS。writer 本轮未执行任何 Git 写操作。
 - 精确真实上游：`/Users/run176504/.hermes/hermes-agent`，Git `c07501ec411b5364e5b12b7258c25a6a4c758545`，Hermes `0.21.4`；其 `venv/bin/python` 为 Python `3.11.16`。安装测试使用此对象的 `git show` / 完整 `git archive` 临时副本，不以合成上游或最新版代替。
 - 上游 `pyproject.toml` 固定 `lark-oapi==1.6.8`。离线入口测试复用隔离 SDK 文件及依赖：`/private/tmp/assisthub-lark-ui-sdk.ASkcj7` 与 `/tmp/assisthub-lark-ui-sdk-20261002/lib/python3.9/site-packages`，未改 Hermes venv。
 - 仅写授权的 UI 模块、相关 tests、两份合成 JSON 和本记录。task 模块额外修复状态属性与已安装模块 loader 属性同名的问题；未改旧 patcher。CONTROL/NEXT/index 的变动属总控，writer 未写。
-- 无 Git 提交/merge/push、部署、重启、SSH、HTTP、真实发送、凭据读取；未改 Core、人物卡、模型路由、权限及批准卡 patch。
+- writer 未执行 Git 写操作；Git 集成和上传由总控完成。无人部署、重启或真实发送；本轮 UI diff 未改 Core、人物卡、模型路由、权限及批准卡 patch。
 
 ## U0 真实接线表
 
@@ -66,7 +94,7 @@
 
 两份 JSON 已实际加载、递归计数，断言 components≤200、container depth≤5、无 callback；结果两个 disabled，警告 summary 精确一致，exit 0。未发送。
 
-## 实际 RED → GREEN 与最后执行结果
+## 2026-10-02 历史 RED → GREEN 与执行结果
 
 公共前缀：`PYTHONDONTWRITEBYTECODE=1`；工作目录为施工树。RED 表为施工时的失败回执，GREEN 为实现后实际命令；不把缺依赖 skip 计作接线通过。
 
@@ -103,10 +131,10 @@ PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s deploy/hermes -p test_
 
 - unknown 没有 native message ID 时，im.get 不能按 UUID 证明消息存在/不存在；保持 unknown，无自动清除或重发。native owner 查询不可判定也保留 unknown；自动解决 unknown 未覆盖。PID 重用或原进程仍活着保守不重派。
 - 普通回复采用请求级指引及诊断验证，不截掉事实；未证明模型输出始终满足全部段落/句子规则。超大普通 fallback 的平台字数/运输上限未做实际外发验证。
-- journal 目前 cards/deliveries 各有 256 条容量保护且无自动清理；live turn 暂存也有限额。长期累计行为未验收，容量到达会拒绝新槽，集中 review 需明确此限制，不能宣称无限期可用。
-- 新 UI 进度渲染支持传入品牌 img_key，旧上传/cache 与 fallback 保留；新运行时 progress 调用尚未证明接入品牌缓存。present_result 的工具进度隐藏用例只证明 tool_name 形式，不宣称所有原生 title 形式已覆盖。
+- 2026-10-03 已移除 journal/live 的人为终身总量门，不做回执清理。journal 单文件随历史增长，每次事务整体读取/比较、变更时整体序列化/fsync，内存、锁持有时间和磁盘写入成本随记录数增长；adapter 暂存也随该进程回合数增长。未做长期规模性能测量，不声明无限容量，不引入数据库/后台清理平台。单条语义输入、按钮数、卡片协议预算仍保留。
+- 新 UI 进度渲染支持传入品牌 img_key，旧上传/cache 与 fallback 保留；新运行时 progress 调用尚未证明接入品牌缓存，standard_icon 为允许方案。本轮已证明原生 title 和 tool_name 的 present_result 隐藏，见顶部回执。
 - 新旧模式、其他 profile/namespace 放行已做定向离线断言；未运行整套其他平台服务、生产 #99 批准卡或真实业务回归，不能由 fake 扩大承诺。
-- 无设备、用户或生产验收：DEVICE_VERIFIED / USER_ACCEPTED / LIVE_VERIFIED 均未取得。非设备代码缺口留集中 review，不能全部转嫁 U5。
+- 无设备、用户或生产验收：DEVICE_VERIFIED / USER_ACCEPTED / LIVE_VERIFIED 均未取得。原集中 review 的三项已按限定范围修复，其余披露项不冒充 U5 已通过。
 
 ## U5 本地清单与回滚
 

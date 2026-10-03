@@ -123,7 +123,7 @@ Construction baseline: the plan was published at `e4d03749`; C0 reconciled again
 
 ### 8a. 秘秘 Lark UI（2026-10-02）
 
-Status: 用户要求暂停冻结 WIP（剩余额度约 1%）。产品 `defea128`、Draft PR #143；76 项离线通过，但三个评审问题未关闭，未达到 CODE_VERIFIED。恢复见[交付记录](../evidence/2026-10-02-lark-ui-delivery.md)。用户已审阅并明确启动 U0–U4；docs-only PR #141 已合并为 `e868d927`，从该最新 main 基线的隔离 secretary 分支施工。入口：[CONTROL](../plans/2026-10-02-lark-ui/CONTROL.md)、[IMPLEMENTATION](../plans/2026-10-02-lark-ui/IMPLEMENTATION.md)、[用户视觉原稿](../plans/2026-10-02-lark-ui/VISUAL_SPEC.md)。
+Status: **CODE_VERIFIED（2026-10-03，离线范围）**。功能 [PR #143](https://github.com/mor765504-gif/assisthub/pull/143) 待合并；产品 `2a3ccbd8`，已正常合入 main `4109ec2c`。三项评审问题已修复；总控独立受影响验收 61 项通过、零跳过，保留旧基线 76 项及完整 patcher 回退证据。范围、缺口及回滚见[交付记录](../evidence/2026-10-02-lark-ui-delivery.md)。入口：[CONTROL](../plans/2026-10-02-lark-ui/CONTROL.md)、[IMPLEMENTATION](../plans/2026-10-02-lark-ui/IMPLEMENTATION.md)、[用户视觉原稿](../plans/2026-10-02-lark-ui/VISUAL_SPEC.md)。
 
 共享 UI 代码由一个主要 worker 写入；复用 Hermes 现有进度、最终发送、card action 和文字入站链。保护收敛工程、机票展示及既有批准卡，不改 Core、人物卡、运行时模型路由或业务权限。交付一个功能 PR，按包 RED→GREEN、受影响回归和离线跨边界验收到 CODE_VERIFIED。
 
