@@ -1,0 +1,5 @@
+name: mimi_memory
+version: 0.1.0
+description: "Native Hermes memory provider backed by host-bound Core context; disabled until wired and authorized."
+author: assisthub
+kind: backend

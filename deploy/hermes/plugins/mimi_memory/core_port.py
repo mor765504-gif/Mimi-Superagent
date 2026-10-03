@@ -1,0 +1,72 @@
+"""D006 ports are host-bound per owner/scope; this module has no transport."""
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Protocol
+
+
+class CoreContextPort(Protocol):
+    def get_context(self, include_historical: bool = False) -> list[dict]: ...
+
+    def upsert_context(self, subject_key: str, summary: str, domain: str | None = None,
+                       lifecycle: str = 'active', importance: str = 'medium',
+                       valid_until: str | None = None, request_key: str | None = None,
+                       expected_version: int | None = None, source: str = 'hermes',
+                       source_ref: str | None = None) -> dict: ...
+
+    def close_context(self, subject_key: str, request_key: str | None = None) -> dict: ...
+
+    def withdraw_context(self, subject_key: str, request_key: str | None = None) -> dict: ...
+
+
+def validate_scope(scope: str, profile: str) -> None:
+    if not isinstance(scope, str) or scope != scope.strip():
+        raise ValueError('binding_invalid_scope')
+    if scope == 'work:' + profile:
+        return
+    if scope.startswith('shared:') and scope[7:].strip() and not any(c.isspace() for c in scope):
+        return
+    raise ValueError('binding_invalid_scope')
+
+
+def read_binding(home: str | Path) -> dict:
+    """Read only the host-owned non-secret binding; never scan legacy memories."""
+    home = Path(home)
+    if not home.is_absolute() or home.is_symlink() or not home.is_dir():
+        raise ValueError('binding_invalid_home')
+    resolved = home.resolve()
+    for ancestor in resolved.parents:
+        if (ancestor / 'mimi_memory.json').is_file() or (ancestor / 'config.yaml').is_file():
+            raise ValueError('binding_nested_home')
+    path = resolved / 'mimi_memory.json'
+    if path.is_symlink():
+        raise ValueError('binding_symlink')
+    try:
+        binding = json.loads(path.read_text(encoding='utf-8'))
+    except FileNotFoundError as exc:
+        raise ValueError('binding_missing') from exc
+    except (OSError, ValueError) as exc:
+        raise ValueError('binding_invalid') from exc
+    if not isinstance(binding, dict):
+        raise ValueError('binding_invalid')
+    for key in ('owner_ref', 'owner_user_id', 'profile', 'home'):
+        value = binding.get(key)
+        if not isinstance(value, str) or not value.strip() or value != value.strip():
+            raise ValueError('binding_invalid_' + key)
+    if any(c.isspace() for c in binding['profile']) or ':' in binding['profile']:
+        raise ValueError('binding_invalid_profile')
+    declared = Path(binding['home'])
+    if not declared.is_absolute() or declared.is_symlink() or declared.resolve() != resolved:
+        raise ValueError('binding_home_mismatch')
+    for key in ('read_scopes', 'write_scopes'):
+        scopes = binding.get(key)
+        if not isinstance(scopes, list) or (key == 'read_scopes' and not scopes):
+            raise ValueError('binding_invalid_' + key)
+        for scope in scopes:
+            validate_scope(scope, binding['profile'])
+        if len(set(scopes)) != len(scopes):
+            raise ValueError('binding_duplicate_scope')
+    # Drop every extra host field before handing the binding to a port factory.
+    return {key: binding[key] for key in ('owner_ref', 'owner_user_id', 'profile',
+                                         'home', 'read_scopes', 'write_scopes')}
