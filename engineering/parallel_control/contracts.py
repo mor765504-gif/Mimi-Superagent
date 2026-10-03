@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass, fields, is_dataclass
+import math
 from pathlib import PurePosixPath
 from types import MappingProxyType, UnionType
 from typing import Any, get_args, get_origin, get_type_hints
@@ -208,6 +209,49 @@ class StateView(Contract):
     blockers: tuple[str, ...] = ()
     capacity: int = 3
     integration_slots: int = 1
+
+
+@dataclass(frozen=True, kw_only=True)
+class HostClockSample(Contract):
+    wall_time: float
+    monotonic_time: float
+    boot_id: str
+    def __post_init__(self):
+        super().__post_init__()
+        if not self.boot_id or self.monotonic_time<0: raise ValueError('invalid host clock sample')
+
+
+@dataclass(frozen=True, kw_only=True)
+class Lease(Contract):
+    repo_id: str
+    principal_ref: str
+    controller_epoch: int
+    issued_at: float
+    expires_at: float
+    issued_monotonic: float
+    expires_monotonic: float
+    boot_id: str
+    ttl_seconds: float = 60.0
+    renew_after_seconds: float = 20.0
+    invalid_reason: str | None = None
+    def __post_init__(self):
+        super().__post_init__()
+        if (not all((self.repo_id,self.principal_ref,self.boot_id)) or self.controller_epoch<1
+                or self.ttl_seconds!=60 or self.renew_after_seconds!=20
+                or not math.isclose(self.expires_at-self.issued_at,self.ttl_seconds,rel_tol=0.,abs_tol=1e-6)
+                or not math.isclose(self.expires_monotonic-self.issued_monotonic,self.ttl_seconds,rel_tol=0.,abs_tol=1e-6)):
+            raise ValueError('invalid controller lease')
+
+
+@dataclass(frozen=True, kw_only=True)
+class HandoffState(Contract):
+    view: StateView
+    through_seq: int
+    principal_ref: str
+    controller_state: str
+    checkpoint: Checkpoint | None
+    lease: Lease | None
+    new_writes_allowed: bool
 
 
 @dataclass(frozen=True, kw_only=True)

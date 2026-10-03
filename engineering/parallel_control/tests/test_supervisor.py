@@ -254,12 +254,16 @@ class P1ConnectionTests(unittest.TestCase):
         self.assertEqual(self.request('release_resources',ReleaseResources(owner_ref=attempt.attempt_id)).status,'ok')
         self.assertEqual(self.client.snapshot('r').claims,())
     def test_handoff_preserves_worker_old_cancel_denied_new_executor_can_settle(self):
-        from engineering.parallel_control.contracts import PrepareHandoff, ActivateSuccessor, ReleaseResources
+        from engineering.parallel_control.contracts import ReleaseResources
         attempt,binding=self.launch()
         before=self.process
-        self.assertEqual(self.request('prepare_handoff',PrepareHandoff(checkpoint_id='checkpoint',new_principal='next')).status,'ok')
+        state=self.store.handoff_state('r')
+        self.assertEqual(self.store.prepare_reconciled_handoff('r','checkpoint','next',expected_epoch=1,
+            expected_revision=state.view.revision,through_seq=state.through_seq,host_authority=self.auth).status,'ok')
         self.auth.allow_successor('checkpoint','next',2)
-        self.assertEqual(self.request('activate_successor',ActivateSuccessor(checkpoint_id='checkpoint',expected_epoch=1,new_principal='next')).status,'ok')
+        state=self.store.handoff_state('r')
+        self.assertEqual(self.store.activate_reconciled_successor('r','checkpoint',1,'next',
+            expected_revision=state.view.revision,through_seq=state.through_seq,host_authority=self.auth).status,'ok')
         denied=self.supervisor.cancel_controlled(self.process,'cancel-test',client=self.client,repo_id='r')
         self.assertFalse(denied.confirmed)
         self.assertEqual(denied.reason,'control_cancel_stale')

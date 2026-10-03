@@ -46,7 +46,7 @@ class Store:
             self._db.row_factory=sqlite3.Row
             if self._db.execute('PRAGMA quick_check').fetchone()[0]!='ok': raise RuntimeError('state integrity check failed')
             version=self._db.execute('PRAGMA user_version').fetchone()[0]
-            if version not in (0,1): raise RuntimeError('unsupported state schema; stop writing')
+            if version not in (0,1,2): raise RuntimeError('unsupported state schema; stop writing')
             if version==0:
                 if self._db.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchone():
                     raise RuntimeError('unrecognized existing database; refuse replacement')
@@ -54,7 +54,19 @@ class Store:
                 principal,epoch=authority._bootstrap
                 try:
                     self._db.executescript('BEGIN IMMEDIATE;\n'+schema)
-                    self._db.execute('INSERT INTO metadata VALUES(1,0,?,?,?,3,1)',(epoch,principal,'ACTIVE'))
+                    self._db.execute('INSERT INTO metadata VALUES(1,0,?,?,?,3,1,0)',(epoch,principal,'ACTIVE'))
+                    self._issue_lease(authority.principals[principal].repo_id,principal,epoch)
+                    self._db.execute('COMMIT')
+                except Exception:
+                    if self._db.in_transaction: self._db.execute('ROLLBACK')
+                    raise
+            elif version==1:
+                # Migration preserves v1 state and events, and deliberately grants no lease.
+                try:
+                    self._db.execute('BEGIN IMMEDIATE')
+                    self._db.execute('ALTER TABLE metadata ADD COLUMN new_writes_stopped INTEGER NOT NULL DEFAULT 0')
+                    self._db.execute('CREATE TABLE controller_leases (repo_id TEXT PRIMARY KEY, body TEXT NOT NULL, last_wall REAL NOT NULL, last_monotonic REAL NOT NULL)')
+                    self._db.execute('PRAGMA user_version=2')
                     self._db.execute('COMMIT')
                 except Exception:
                     if self._db.in_transaction: self._db.execute('ROLLBACK')
@@ -78,6 +90,172 @@ class Store:
         except Exception:
             self.close()
             raise
+    def checkpoint(self,checkpoint_id,repo_id):
+        with self._lock:
+            self._alive()
+            if repo_id not in self.authority.repos: raise ValueError('unbound repository')
+            row=self._db.execute('SELECT repo_id,body FROM checkpoints WHERE checkpoint_id=?',(checkpoint_id,)).fetchone()
+            if row is None or row['repo_id']!=repo_id: raise ValueError('unknown or cross-repository checkpoint')
+            return from_wire(Checkpoint,json.loads(row['body']))
+    def _through_seq(self):
+        return self._db.execute('SELECT COALESCE(MAX(seq),0) FROM events').fetchone()[0]
+    def handoff_state(self,repo_id):
+        with self._lock:
+            self._alive()
+            self.snapshot(repo_id); m=self._meta()
+            valid=self.check_controller_lease(repo_id,m['controller_principal'],m['controller_epoch'])
+            m=self._meta()
+            row=self._db.execute('SELECT checkpoint_id FROM checkpoints WHERE repo_id=? AND expected_epoch=? ORDER BY rowid DESC LIMIT 1',(repo_id,m['controller_epoch'])).fetchone()
+            return HandoffState(view=self.snapshot(repo_id),through_seq=self._through_seq(),principal_ref=m['controller_principal'],
+                controller_state=m['controller_state'],checkpoint=self.checkpoint(row['checkpoint_id'],repo_id) if row else None,
+                lease=self.lease(repo_id),new_writes_allowed=valid.status=='ok' and m['controller_state']=='ACTIVE' and not m['new_writes_stopped'])
+    def lease(self,repo_id):
+        with self._lock:
+            self._alive()
+            if repo_id not in self.authority.repos: raise ValueError('unbound repository')
+            row=self._db.execute('SELECT body FROM controller_leases WHERE repo_id=?',(repo_id,)).fetchone()
+            return from_wire(Lease,json.loads(row['body'])) if row else None
+    def _issue_lease(self,repo_id,principal,epoch,*,sample=None):
+        sample=sample if sample is not None else self.authority.clock()
+        lease=Lease(repo_id=repo_id,principal_ref=principal,controller_epoch=epoch,
+            issued_at=sample.wall_time,expires_at=sample.wall_time+60,
+            issued_monotonic=sample.monotonic_time,expires_monotonic=sample.monotonic_time+60,boot_id=sample.boot_id)
+        self._db.execute('INSERT INTO controller_leases VALUES(?,?,?,?) ON CONFLICT(repo_id) DO UPDATE SET body=excluded.body,last_wall=excluded.last_wall,last_monotonic=excluded.last_monotonic',
+            (repo_id,_json(lease),sample.wall_time,sample.monotonic_time))
+        return lease
+    def _host_event(self,repo_id,event_type,payload):
+        meta=self._meta(); ident='host-'+uuid.uuid4().hex
+        seq=self._db.execute('INSERT INTO events(repo_id,body) VALUES(?,?)',(repo_id,'{}')).lastrowid
+        event=Event(event_id=ident,seq=seq,event_type=event_type,occurred_at=None,observed_at=time.time(),controller_epoch=meta['controller_epoch'],payload_ref=ident)
+        self._db.execute('UPDATE events SET body=? WHERE seq=?',(_json(event),seq))
+        self._db.execute('UPDATE metadata SET revision=revision+1 WHERE singleton=1')
+        self._db.execute('INSERT INTO requests VALUES(?,?,?,?,?)',(ident,'host',_json(ControlResult(status='ok',revision=meta['revision']+1,data=payload)),repo_id,_json({'action':event_type,'payload':payload})))
+    def _controller_matches(self,repo_id,principal,epoch):
+        if type(repo_id) is not str or type(principal) is not str or type(epoch) is not int: return False
+        m=self._meta(); p=self.authority.principals.get(principal)
+        return (p is not None and p.role=='C0' and p.repo_id==repo_id
+            and (m['controller_principal'],m['controller_epoch'])==(principal,epoch))
+    def check_controller_lease(self,repo_id,principal_ref,expected_epoch):
+        with self._lock:
+            self._alive()
+            def result(status,reason=None): return ControlResult(status=status,revision=self._meta()['revision'],data={},reason=reason)
+            if not self._controller_matches(repo_id,principal_ref,expected_epoch): return result('stale','retired or cross-repository controller')
+            lease=self.lease(repo_id)
+            if lease is None: return result('stale','no controller lease; host reconciliation required')
+            if (lease.principal_ref,lease.controller_epoch)!=(principal_ref,expected_epoch): return result('stale','lease binding mismatch')
+            if lease.invalid_reason: return result('stale',lease.invalid_reason)
+            row=self._db.execute('SELECT last_wall,last_monotonic FROM controller_leases WHERE repo_id=?',(repo_id,)).fetchone()
+            try:
+                sample=self.authority.clock()
+                reason=('host boot changed' if sample.boot_id!=lease.boot_id else
+                    'host clock moved backward' if sample.wall_time<row['last_wall'] or sample.monotonic_time<row['last_monotonic'] else
+                    'controller lease expired' if sample.wall_time>=lease.expires_at or sample.monotonic_time>=lease.expires_monotonic else None)
+            except ValueError:
+                reason='invalid host clock sample'; sample=None
+            try:
+                self._db.execute('BEGIN IMMEDIATE')
+                if reason:
+                    lease=replace(lease,invalid_reason=reason)
+                    self._db.execute('UPDATE controller_leases SET body=? WHERE repo_id=?',(_json(lease),repo_id))
+                    self._host_event(repo_id,'controller_lease_invalidated',{'lease':lease,'clock_sample':sample})
+                else:
+                    self._db.execute('UPDATE controller_leases SET last_wall=?,last_monotonic=? WHERE repo_id=?',(sample.wall_time,sample.monotonic_time,repo_id))
+                self._db.execute('COMMIT')
+            except sqlite3.DatabaseError:
+                if self._db.in_transaction: self._db.execute('ROLLBACK')
+                return result('failed','lease observation transaction failed')
+            return result('stale',reason) if reason else result('ok')
+    def _host_change(self,host_authority,repo_id,action,mutate):
+        with self._lock,self.authority._lock:
+            self._alive()
+            def result(status,reason): return ControlResult(status=status,revision=self._meta()['revision'],data={},reason=reason)
+            if host_authority is not self.authority: return result('denied','host Authority object identity required')
+            if self.authority.enforcement_mode=='OBSERVE_ONLY': return result('denied','observe-only surface')
+            if repo_id not in self.authority.repos: return result('denied','unbound repository')
+            try:
+                self._db.execute('BEGIN IMMEDIATE')
+                data=mutate(self._meta())
+                self._host_event(repo_id,action,data)
+                reply=ControlResult(status='ok',revision=self._meta()['revision'],data=freeze(to_wire(data)))
+                self._db.execute('COMMIT')
+                if action=='activate_successor':
+                    m=self._meta(); self.authority.activate(m['controller_principal'],m['controller_epoch'])
+                return reply
+            except Exception as exc:
+                if self._db.in_transaction: self._db.execute('ROLLBACK')
+                if isinstance(exc,Rejection): return result(exc.status,exc.reason)
+                if isinstance(exc,(ValueError,PermissionError)): return result('denied',str(exc))
+                if isinstance(exc,sqlite3.DatabaseError): return result('failed','host transaction failed; no mutation committed')
+                raise
+    def renew_controller_lease(self,repo_id,principal_ref,expected_epoch,*,host_authority):
+        with self._lock:
+            if host_authority is not self.authority: return ControlResult(status='denied',revision=self._meta()['revision'],data={},reason='host Authority object identity required')
+            checked=self.check_controller_lease(repo_id,principal_ref,expected_epoch)
+            if checked.status!='ok': return checked
+            def mutate(m):
+                # Extend from the same host sample that was validated, without a second
+                # clock read that could accidentally revive a lease across boot/expiry.
+                row=self._db.execute('SELECT last_wall,last_monotonic FROM controller_leases WHERE repo_id=?',(repo_id,)).fetchone()
+                sample=HostClockSample(wall_time=row['last_wall'],monotonic_time=row['last_monotonic'],boot_id=self.lease(repo_id).boot_id)
+                return {'lease':self._issue_lease(repo_id,principal_ref,expected_epoch,sample=sample)}
+            return self._host_change(host_authority,repo_id,'renew_controller_lease',mutate)
+    def stop_controller_writes(self,repo_id,principal_ref,expected_epoch,*,host_authority):
+        def mutate(m):
+            if not self._controller_matches(repo_id,principal_ref,expected_epoch): raise Rejection('stale','retired controller binding')
+            self._db.execute('UPDATE metadata SET new_writes_stopped=1 WHERE singleton=1')
+            return {'new_writes_allowed':False}
+        return self._host_change(host_authority,repo_id,'stop_controller_writes',mutate)
+    def _handoff_cas(self,repo_id,expected_epoch,expected_revision,through_seq):
+        m=self._meta()
+        if type(expected_revision) is not int or type(through_seq) is not int: raise Rejection('denied','integer revision and watermark required')
+        if not self._controller_matches(repo_id,m['controller_principal'],expected_epoch): raise Rejection('stale','controller epoch/repository changed')
+        if m['revision']!=expected_revision or self._through_seq()!=through_seq: raise Rejection('stale','state revision or event watermark changed')
+    def prepare_reconciled_handoff(self,repo_id,checkpoint_id,new_principal,*,expected_epoch,expected_revision,through_seq,host_authority):
+        def mutate(m):
+            self._handoff_cas(repo_id,expected_epoch,expected_revision,through_seq)
+            checkpoint=self._prepare_checkpoint(repo_id,checkpoint_id,new_principal,m)
+            return {'checkpoint':checkpoint}
+        return self._host_change(host_authority,repo_id,'prepare_handoff',mutate)
+    def activate_reconciled_successor(self,repo_id,checkpoint_id,expected_epoch,new_principal,*,expected_revision,through_seq,host_authority):
+        def mutate(m):
+            self._handoff_cas(repo_id,expected_epoch,expected_revision,through_seq)
+            row=self._db.execute('SELECT * FROM checkpoints WHERE checkpoint_id=?',(checkpoint_id,)).fetchone()
+            if row is None or (row['repo_id'],row['new_principal'],row['expected_epoch'])!=(repo_id,new_principal,expected_epoch):
+                raise Rejection('denied','checkpoint/epoch/successor mismatch')
+            self._successor(repo_id,new_principal,m)
+            checkpoint=self.checkpoint(checkpoint_id,repo_id)
+            if checkpoint.through_seq>through_seq or checkpoint.state_revision>expected_revision: raise Rejection('stale','checkpoint not caught up')
+            if m['controller_state']!='DRAINING': raise Rejection('stale','controller CAS no longer valid')
+            if not self.authority.successor_ready(checkpoint_id,new_principal,expected_epoch+1): raise Rejection('blocked','host sink reconciliation not confirmed')
+            if any(op.state in ('ACCEPTED','RUNNING','UNKNOWN') for op in self.snapshot(repo_id).operations):
+                raise Rejection('blocked','accepted or unknown operation requires reconciliation before new write authority')
+            changed=self._db.execute("UPDATE metadata SET controller_epoch=?,controller_principal=?,controller_state='ACTIVE',new_writes_stopped=0 WHERE singleton=1 AND controller_epoch=? AND revision=? AND controller_state='DRAINING'",(expected_epoch+1,new_principal,expected_epoch,expected_revision)).rowcount
+            if changed!=1: raise Rejection('stale','successor CAS lost')
+            lease=self._issue_lease(repo_id,new_principal,expected_epoch+1)
+            return {'lease':lease,'controller_epoch':expected_epoch+1,'principal_ref':new_principal}
+        return self._host_change(host_authority,repo_id,'activate_successor',mutate)
+    def _successor(self,repo,new_principal,meta):
+        principal=self.authority.principals.get(new_principal)
+        if principal is None or principal.role!='C0' or principal.repo_id!=repo or new_principal==meta['controller_principal']:
+            raise Rejection('denied','invalid host successor')
+    def _prepare_checkpoint(self,repo,checkpoint_id,new_principal,meta):
+        self._successor(repo,new_principal,meta)
+        if not isinstance(checkpoint_id,str) or not checkpoint_id: raise Rejection('denied','checkpoint ID required')
+        prior=self._db.execute('SELECT * FROM checkpoints WHERE checkpoint_id=?',(checkpoint_id,)).fetchone()
+        if prior:
+            if (prior['repo_id'],prior['new_principal'],prior['expected_epoch'])!=(repo,new_principal,meta['controller_epoch']):
+                raise Rejection('denied','checkpoint binding changed')
+            return self.checkpoint(checkpoint_id,repo)
+        if meta['controller_state']!='ACTIVE': raise Rejection('blocked','handoff already in progress')
+        view=self.snapshot(repo)
+        checkpoint=Checkpoint(checkpoint_id=checkpoint_id,through_seq=self._through_seq()+1,state_revision=meta['revision']+1,
+            git_refs=tuple(t.spec.base_sha for t in view.tasks),attempts=view.attempts,operations=view.operations,claims=view.claims,
+            decision_refs=view.decision_refs,auth_refs=tuple(sorted({r for t in view.tasks for r in t.spec.auth_refs})),
+            blockers=view.blockers,ready_refs=tuple(t.spec.task_id for t in view.tasks if t.state=='READY'))
+        self._db.execute('INSERT INTO checkpoints VALUES(?,?,?,?,?)',(checkpoint_id,repo,new_principal,meta['controller_epoch'],_json(checkpoint)))
+        self._db.execute("UPDATE metadata SET controller_state='DRAINING' WHERE singleton=1")
+        return checkpoint
+
     def _alive(self):
         if self._closed or os.getpid()!=self._pid: raise RuntimeError('store writer is closed or belongs to another process')
     def close(self):
@@ -197,6 +375,13 @@ class Store:
             denied=self.authority.authorize(request,ctx,meta['controller_epoch'],meta['controller_principal'])
             if denied: return result(*denied)
             if ctx.repo_id not in self.authority.repos: return result('denied','unbound repository')
+            if isinstance(request.payload,ActivateSuccessor): return result('denied','successor activation requires host API')
+            if ctx.role=='C0':
+                checked=self.check_controller_lease(ctx.repo_id,ctx.principal_ref,ctx.controller_epoch)
+                if checked.status!='ok': return checked
+                if meta['new_writes_stopped']: return result('blocked','controller new writes stopped for this epoch')
+                if meta['controller_state']!='ACTIVE' and not isinstance(request.payload,PrepareHandoff):
+                    return result('blocked','controller is draining')
             try:
                 self._scope(request,ctx)
                 grant_fingerprint=self.authority.grants.get(ctx.grant_ref)
@@ -447,32 +632,9 @@ class Store:
         if isinstance(p,AppendObservation):
             return {'recorded':True},()
         if isinstance(p,PrepareHandoff):
-            principal=self.authority.principals.get(p.new_principal)
-            if principal is None or principal.role!='C0' or principal.repo_id!=repo or p.new_principal==ctx.principal_ref:
-                raise Rejection('denied','invalid host successor')
-            if meta['controller_state']!='ACTIVE': raise Rejection('blocked','handoff already in progress')
-            view=self.snapshot(repo)
-            through=self._db.execute('SELECT COALESCE(MAX(seq),0) FROM events').fetchone()[0]+1
-            checkpoint=Checkpoint(checkpoint_id=p.checkpoint_id,through_seq=through,state_revision=meta['revision']+1,
-                git_refs=tuple(t.spec.base_sha for t in view.tasks),attempts=view.attempts,operations=view.operations,
-                claims=view.claims,decision_refs=view.decision_refs,auth_refs=tuple(sorted({r for t in view.tasks for r in t.spec.auth_refs})),
-                blockers=view.blockers,ready_refs=tuple(t.spec.task_id for t in view.tasks if t.state=='READY'))
-            self._db.execute('INSERT INTO checkpoints VALUES(?,?,?,?,?)',(p.checkpoint_id,repo,p.new_principal,meta['controller_epoch'],_json(checkpoint)))
-            self._db.execute("UPDATE metadata SET controller_state='DRAINING' WHERE singleton=1")
-            return {'checkpoint':checkpoint},()
+            return {'checkpoint':self._prepare_checkpoint(repo,p.checkpoint_id,p.new_principal,meta)},()
         if isinstance(p,ActivateSuccessor):
-            row=self._db.execute('SELECT * FROM checkpoints WHERE checkpoint_id=?',(p.checkpoint_id,)).fetchone()
-            if row is None or row['repo_id']!=repo or row['new_principal']!=p.new_principal or row['expected_epoch']!=p.expected_epoch:
-                raise Rejection('denied','checkpoint/epoch/successor mismatch')
-            if meta['controller_epoch']!=p.expected_epoch or meta['controller_state']!='DRAINING': raise Rejection('stale','controller CAS no longer valid')
-            newepoch=p.expected_epoch+1
-            if not self.authority.successor_ready(p.checkpoint_id,p.new_principal,newepoch): raise Rejection('blocked','host sink reconciliation not confirmed')
-            for op in self.snapshot(repo).operations:
-                if op.state in ('ACCEPTED','RUNNING','UNKNOWN'):
-                    raise Rejection('blocked','accepted or unknown operation requires reconciliation before new write authority')
-            changed=self._db.execute("UPDATE metadata SET controller_epoch=?,controller_principal=?,controller_state='ACTIVE' WHERE singleton=1 AND controller_epoch=? AND controller_state='DRAINING'",(newepoch,p.new_principal,p.expected_epoch)).rowcount
-            if changed!=1: raise Rejection('stale','successor CAS lost')
-            return {'controller_epoch':newepoch,'principal_ref':p.new_principal},()
+            raise Rejection('denied','successor activation requires host API')
         if isinstance(p,SetCapacity):
             if not 1<=p.workers<=6 or p.integration_slots!=1: raise Rejection('denied','capacity outside fixed policy')
             self._db.execute('UPDATE metadata SET capacity=?,integration_slots=? WHERE singleton=1',(p.workers,p.integration_slots))

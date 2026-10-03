@@ -133,9 +133,13 @@ class EffectTests(unittest.TestCase):
         self.assertTrue(all(self.client.event_payload(e.payload_ref) for e in events))
 
     def test_F04_partial_old_epoch_rejected_at_acceptance(self):
-        self.assertEqual(self.dispatch(self.c0,'prepare_handoff',PrepareHandoff(checkpoint_id='cp',new_principal='cnew')).status,'ok')
+        state = self.store.handoff_state('r')
+        self.assertEqual(self.store.prepare_reconciled_handoff('r','cp','cnew',expected_epoch=1,
+            expected_revision=state.view.revision,through_seq=state.through_seq,host_authority=self.auth).status,'ok')
         self.auth.allow_successor('cp','cnew',2)
-        self.assertEqual(self.dispatch(self.c0,'activate_successor',ActivateSuccessor(checkpoint_id='cp',expected_epoch=1,new_principal='cnew')).status,'ok')
+        state = self.store.handoff_state('r')
+        self.assertEqual(self.store.activate_reconciled_successor('r','cp',1,'cnew',
+            expected_revision=state.view.revision,through_seq=state.through_seq,host_authority=self.auth).status,'ok')
         with self.assertRaises(EffectRejected):
             self.port.prepare(self.op(),self.ctx)
         self.assertFalse((self.target/'count').exists())
@@ -177,14 +181,36 @@ class EffectTests(unittest.TestCase):
         thread.start()
         try:
             self.wait_started()
-            # P1 has no expiring operation claim; wall-clock beyond C0 TTL changes nothing.
-            with patch('time.time',return_value=time.time()+120):
+            from engineering.parallel_control.contracts import HostClockSample
+            sample = self.auth.clock()
+            # Advance both clocks in the existing boot domain, renewing before expiry.
+            with patch.object(self.auth,'clock',return_value=sample) as clock:
+                for elapsed in range(20,121,20):
+                    clock.return_value = HostClockSample(wall_time=sample.wall_time+elapsed,
+                        monotonic_time=sample.monotonic_time+elapsed,boot_id=sample.boot_id)
+                    self.assertEqual(self.store.renew_controller_lease('r','c0',1,
+                        host_authority=self.auth).status,'ok')
+                self.assertEqual(self.store.check_controller_lease('r','c0',1).status,'ok')
                 self.assert_claim('op1')
                 self.assertEqual(self.port.reconcile('op1').state,'UNKNOWN')
                 with self.assertRaises((TargetBusy,EffectRejected)):
                     self.make_port(action).prepare(self.op('op2',action),self.ctx)
                 denied = self.dispatch(self.c0,'release_resources',ReleaseResources(owner_ref='op1'))
                 self.assertEqual(denied.status,'blocked')
+                self.assert_claim('op1')
+                with self.assertRaises(TargetBusy):
+                    with TargetGuard(self.root/'locks',action.target_ref):
+                        pass
+                # An expired C0 gets stale, but neither the claim nor physical lock is released.
+                clock.return_value = HostClockSample(wall_time=sample.wall_time+181,
+                    monotonic_time=sample.monotonic_time+181,boot_id=sample.boot_id)
+                denied = self.dispatch(self.c0,'release_resources',ReleaseResources(owner_ref='op1'))
+                self.assertEqual(denied.status,'stale')
+                self.assert_claim('op1')
+                self.assertEqual(self.port.reconcile('op1').state,'UNKNOWN')
+                with self.assertRaises(TargetBusy):
+                    with TargetGuard(self.root/'locks',action.target_ref):
+                        pass
         finally:
             (self.target/'finish').touch()
             thread.join(5)
