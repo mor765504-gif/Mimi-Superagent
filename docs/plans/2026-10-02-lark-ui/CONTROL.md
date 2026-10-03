@@ -1,6 +1,6 @@
 # 秘秘 Lark UI 总控入口
 
-日期：2026-10-03。状态：U0–U4 CODE_VERIFIED；产品 `e1bebead`（PR #158）已部署VPS独立测试群，54项受影响/安装后E2E通过。新卡选择、重复点击、文字关闭桌面实测通过；完整U5仍有缺口，手机按用户要求延期。当前结果与历史失败均见[唯一交付记录](../../evidence/2026-10-02-lark-ui-delivery.md)，下列原始施工清单不作为验收回执。
+日期：2026-10-03。U0–U4 CODE_VERIFIED；主线修复 `73b2368c` / PR #161，VPS精确发布 `fc5476ae` 已部署，68项受影响/安装后E2E通过。桌面主要交互、动态进度更新与重启恢复已实测，禁用文字Light/Dark通过；来源导航及真实失败进度仍有缺口，手机延期。完整U5未通过，当前结果、固定基线和回滚见[唯一交付记录](../../evidence/2026-10-02-lark-ui-delivery.md)。
 
 ## 1. 三步走与权威入口
 
@@ -78,4 +78,4 @@ CODE_VERIFIED、DEVICE_VERIFIED、USER_ACCEPTED、LIVE_VERIFIED 分开记录。�
 
 2026-10-03 用户随后明确本轮手机验收延期（手边无设备），不再作为本轮电脑/VPS 收尾阻塞；仍保留手机待验收及完整 DEVICE_VERIFIED 未取得的事实。
 
-2026-10-03 当前状态：U0–U4 CODE_VERIFIED；完整卡片恢复产品 `e1bebead` 经54项受影响/安装后E2E验证，0 skip，PR #158 已合并并于21:44部署VPS独立测试群。新卡选择、重复点击提示且无新增回复、文字关闭已通过桌面实测；动态进度更新与每轮两条上限通过；真实工具失败警告未覆盖，Dark禁用主按钮可读性FAIL待修。此前旧合成卡缺少可校验原件，无法无损追溯修复；已处理回执保留，不重发。手机按用户要求延期，未宣称完整DEVICE_VERIFIED/USER_ACCEPTED/LIVE_VERIFIED。详见唯一交付记录。
+2026-10-03 最新发布为 `fc5476ae`，主线集成为 `73b2368c` / PR #161。CODE_VERIFIED不替代完整DEVICE_VERIFIED/USER_ACCEPTED/LIVE_VERIFIED；边界与回滚统一以交付记录为准。

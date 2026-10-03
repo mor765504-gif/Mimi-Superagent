@@ -127,7 +127,7 @@ Status: **CODE_VERIFIED（2026-10-03，离线范围）**。功能 [PR #143](http
 
 共享 UI 代码由一个主要 worker 写入；复用 Hermes 现有进度、最终发送、card action 和文字入站链。保护收敛工程、机票展示及既有批准卡，不改 Core、人物卡、运行时模型路由或业务权限。交付一个功能 PR，按包 RED→GREEN、受影响回归和离线跨边界验收到 CODE_VERIFIED。
 
-2026-10-03 当前状态：U0–U4 CODE_VERIFIED；完整卡片恢复产品 `e1bebead` 经54项受影响/安装后E2E验证，0 skip，PR #158 已合并并于21:44部署VPS独立测试群。新卡选择、重复点击提示且无新增回复、文字关闭已通过桌面实测；动态进度更新与每轮两条上限通过；真实工具失败警告未覆盖，Dark禁用主按钮可读性FAIL待修。此前旧合成卡缺少可校验原件，无法无损追溯修复；已处理回执保留，不重发。手机按用户要求延期，未宣称完整DEVICE_VERIFIED/USER_ACCEPTED/LIVE_VERIFIED。详见唯一交付记录。 电脑浅/深色布局和静态警告通过；具体缺口及回滚见[交付记录](../evidence/2026-10-02-lark-ui-delivery.md)。
+2026-10-03 最新发布：主线修复 `73b2368c` / PR #161，VPS精确backport `fc5476ae`，68项受影响/安装后E2E通过；仅独立测试群启用，未扩工作私聊。选择、重复点击、文字关闭、动态更新与两消息上限、跨进程恢复及禁用文字Light/Dark已实测。来源导航FAIL、真实工具失败警告未覆盖、旧卡缺原件及手机延期等缺口见[交付记录](../evidence/2026-10-02-lark-ui-delivery.md)。完整DEVICE_VERIFIED/USER_ACCEPTED/LIVE_VERIFIED仍未取得。
 
 ### 9. Carried over from the 2026-09-29 programme
 Source: archived [programme](../history/2026-09-29-mimi-upgrade/CONTROL.md), [P9 delivery](../history/2026-09-29-mimi-upgrade/P9-DELIVERY.md), [handover](../history/2026-09-29-mimi-upgrade/HANDOVER-2026-09-30.md) and the [closeout record](../evidence/2026-09-30-closeout-live-status.md). Only what still binds or is still open is kept here.

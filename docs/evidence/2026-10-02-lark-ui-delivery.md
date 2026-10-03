@@ -2,6 +2,16 @@
 
 2026-10-03 用户追加范围：当前手边无手机，明确本轮先不验收手机。手机 U5 延期，不阻塞 VPS 与电脑端收尾；电脑通过也不标记全设备 DEVICE_VERIFIED。
 
+## 本轮发布结论（2026-10-03，UTC+8）
+
+U0–U4为记录范围内的CODE_VERIFIED。主线产品 `73b2368c4fcf763ebc4a8abd8e4bc36acf378ae6`，功能修复 [PR #161](https://github.com/mor765504-gif/assisthub/pull/161)；VPS精确发布 `fc5476aea246572f6f205ff324938ca679e1c6a8`，不含并行PR154能力扩展。发布基线受影响result/delivery和安装后E2E **68 tests / 11.026s / OK / 0 skip**；主线受影响回归81项通过，安装E2E的网络与模型边界仍为fake。
+
+真实独立测试群已通过：桌面浅/深色结果布局、关注项可见、长列表协议探针展开/收起、静态4步1错警告及预览；新卡选择/重复点击/普通确认、文字关闭；实际web工具驱动同一进度卡更新及每轮最多进度+结果；真实重启后的可信快照原消息恢复更新。禁用文字按原生disabled兼容后，B实卡Light/Dark均可读，最终已安装函数生成wire与该探针逐字段相等；状态/事件/journal保持不变，无额外发送或重派。
+
+**完整U5尚未通过**：来源链接实际点击未观察到导航，局部FAIL/待定位；预设失败网页返回代理内容而没有结构化工具失败，真实动态「4步1错」未覆盖；手机按用户要求延期，跨设备选择同步未验。旧快照机制之前的合成卡缺可信原件，不能追溯无损恢复。未知发送/故障回退继续依靠离线负向验证，本次没有在线制造unknown或执行线上回滚；逐目标启动通知外发审计未完成。未标记完整DEVICE_VERIFIED、USER_ACCEPTED或LIVE_VERIFIED。
+
+部署仍仅test模式/唯一独立群allowlist，不扩大UI到工作私聊。当前备份可恢复09293344，继续保留e1及更早备份和legacy路径；回滚不清空快照、accepted/unknown journal或重新开放已消费按钮。电脑已恢复Light/Horizon/100%。下文保留各次真实失败与修复过程，不以新通过记录抹去旧失败。
+
 ## 执行模型核验纠正（2026-10-03）
 
 用户质疑后，总控只读核对实际 turn_context：施工 Curie 最初为 Sol 6.1 High，但于本地时间16:45的恢复后实际变为 Astra High；此前仍按 Sol 回报不准确。桌面 Poincare、已关闭的评审 Gauss 均为 Sol 6.1 High。总控已关闭 Curie，替换唯一施工 writer Helmholtz，并实际核对新 turn_context 为 `gpt-6.1-sol / high`；代码、未提交诊断 diff、测试失败与私有运行证据均保留，没有 reset。该纠正仅涉及工程 worker，不改 Hermes 运行时模型路由。
@@ -18,7 +28,7 @@
 
 后续两个原生测试请求（第二卡18:49、安全printf进度19:03）在桌面均有真实@、绿色勾用户气泡、空输入框，但当前未收到回合结果。已停止更多发送；静态进度不替代此失败。5个已服务profile的app_id已只读核对全部唯一，其他WS复用default计数0。诊断部署后需一次真实边界证据，当前按钮/文字关闭/动态进度仍未验收。
 
-## 当前产品：`e1bebead`，CODE_VERIFIED，已部署独立测试群
+## 完整卡片恢复产品：`e1bebead`，CODE_VERIFIED，已于21:44部署独立测试群
 
 产品基线 `e1bebeaded50b6b4aba1ea75c38ff1d027f1d873`。Lark GetMessage的有损投影不能作为原始schema-2卡片；新可选卡在发送前保存完整原始payload到独立私有快照，绑定TrustedTurn/card/revision/到期/原delivery digest，更新时还须匹配原message及delivered状态。目录0700、文件0600；单卡原payload最多64KiB。保留原24h有效期，过期快照在后续保存时惰性清理，不承诺定时删除；接纳journal始终保留，完整卡片内容不混入该journal或Git。
 
@@ -28,7 +38,7 @@
 
 总控审过三个文件diff及反馈修复，writer已停止产品写入。旧合成甲乙卡没有可通过原投递digest校验的原件，仍无法无损修复，明确保留历史缺口；新候选不能追溯恢复已丢失数据。PR #158 已合并，21:44更新VPS；新卡真实状态同步、文字关闭结果见下。回滚可恢复9fdef72e或走legacy，保留快照和accepted/unknown journal，不以回滚清空去重状态。
 
-## 当前部署与桌面回执（2026-10-03 21:44–21:56，UTC+8）
+## 恢复产品部署与桌面回执（2026-10-03 21:44–21:56，UTC+8）
 
 产品 [PR #158](https://github.com/mor765504-gif/assisthub/pull/158) 已合并为 `3f4df16bd5a7ced9aa4c5d5fc3a9925b1b2a4fce`，required CI [通过](https://github.com/mor765504-gif/assisthub/actions/runs/37126807887/job/111213661053)，1m38s。固定离线测试和部署产品仍为 `e1bebeaded50b6b4aba1ea75c38ff1d027f1d873`，文档回执不改变该基线。
 
@@ -52,19 +62,41 @@
 
 预设失败的example.invalid读取返回代理错误页，没有观察到工具结构化失败标志；这次不能算「完成 · 4 步 · 1 步出错」的真实动态验收通过。已有静态警告卡与离线错误路径证据仍保留，不冒充该缺口。没有再次追发或改变权限来制造工具失败。
 
-旧协议探针「其余2项」可展开显示条目5、6并收起；标准11行横排卡的八成/待查仍可见（不同样例，不合并成同卡证据）。来源箭头未暴露可核实目标URL，未点击，来源导航未验。Dark下C四行/divider布局正常，A勾选/已选择和B文字关闭状态保留；但B禁用主按钮文字几乎不可见，AX标签仍存在，记录视觉FAIL待最小配色修复。桌面已恢复Light/Horizon/100%，无新增发送。
+旧协议探针「其余2项」可展开显示条目5、6并收起；标准11行横排卡的八成/待查仍可见（不同样例，不合并成同卡证据）。最初来源箭头未暴露目标URL；主控随后核对合成fixture的公开example.org地址，桌面仅点击第1条来源一次，出现hover提示但未观察到导航，补查后台也无精确目标tab，来源导航未通过。Dark下C四行/divider布局正常，A勾选/已选择和B文字关闭状态保留；但B禁用主按钮文字几乎不可见，AX标签仍存在，记录视觉FAIL待最小配色修复。桌面已恢复Light/Horizon/100%，无新增发送。
 
-本回执集成前已fetch并快进到最新main `0d1ee76a`（并行PR #154）；保留其新工作，没有reset或覆盖。该合并不改变上述固定测试/部署基线，也未将其他新产品部署到VPS。
+本回执先快进main `0d1ee76a`（并行PR #154），随后显式合并main `476d6e99`（并行PR #159/#160），收尾前再合并最新 `8e39bbee`（并行PR #162/#163）；保留其新工作，没有reset或覆盖。该合并不改变上述固定测试/部署基线，也未将其他新产品部署到VPS。
 
 回滚使用本次私有备份恢复9fdef72e，或既有legacy路径；同样quiet drain与通知保护，保留快照和accepted/unknown journal，不重开已消费按钮。安装中断recover不等于成功安装后的卸载。离线patcher/legacy回退证据保留，本次没有执行线上回滚。
 
-## 深色禁用文字修复（待部署基线）
+## 首轮深色修复 `09293344`（历史部署，后续文字兼容补正见下）
 
 主控从真实Dark桌面FAIL定位到renderer和wire恢复更新均保留`cus-btn`浅底，却把未选/文字关闭按钮文字改为`cus-text-3`浅灰。产品 `1cf9751bbd9de90adf65e6175cf4afc47eae63d6` 仅将这类禁用按钮底色改为既有`cus-group`；选中按钮保留原底、文字和勾选，不改任何令牌色值。两条入口及三个直接测试文件共+64/-2，主控已审diff。
 
 RED两项/0.035s、四个失败；最新main受影响result+delivery以Hermes venv Python及完整scope环境通过81项/5.270s、0 skip。首次组合82项/11.609s中安装E2E通过，但四项并行PR154测试在系统Python3.9上因类型语法失败，整组记FAIL；中间补跑漏scope环境造成1 skip，随后完整环境81项0 skip通过，没有放宽timeout。安装后E2E不因整体环境错误冒称整组通过。
 
-为避免把并行PR154一同部署，主控从线上原PR158 merge基线建立独立release branch，精确cherry-pick同一修复为 `09293344b6e902bf756fb71849f559b29a78b0ad`；相对线上源码只有上述五文件。部署前须在该精确backport跑受影响/安装后E2E，再按同一严格来源及静默重启流程只更新两个运行文件。旧A/B快照和已消费回执保留；修后只更新原卡显示，不重开选择或重派业务。
+为避免把并行PR154一同部署，主控从线上原PR158 merge基线建立独立release branch，精确cherry-pick同一修复为 `09293344b6e902bf756fb71849f559b29a78b0ad`；相对线上源码只有上述五文件。该精确backport在完整四项环境与Hermes venv下，受影响result/delivery+AuditedInstalledNativeTests **68 tests / 11.067s / OK / 0 skip**。已push并远端确认；随后按同一严格来源及静默重启流程只更新两个运行文件。旧A/B快照和已消费回执保留；修后只更新原卡显示，不重开选择或重派业务。
+
+精确release `09293344`已部署：strict plan仅renderer+delivery，compile/check/NOOP通过；新进程running、5个profile connected，restore前boot完成、无timeout/failure，五配置恢复原字节，drain/quiet清除，另存两个运行文件加五配置共7份私有备份，旧备份未动。运行文件读回与release对应字节一致，总控独立systemd读回active/running、Result=success。
+
+独立原卡更新脚本曾在导入阶段失败，尚未发SDK请求；修正脚本入口后，从可信snapshot跨进程恢复A/B原卡，两次Patch API均code0。A仍selected/event1，B仍text_replied/event0；journal原字节、状态、事件数、两条结果消息记录不变，新发送/接纳/dispatch均0。这是真实重启后的原消息恢复更新，桌面最终Dark可读性另行确认。回滚恢复本次两个运行文件备份即e1bebead状态，保留snapshot和所有接纳/unknown回执；legacy离线回退证据不变，未做线上回滚。
+
+### 09293344 深色复验未通过与原生禁用兼容探针
+
+09293344修后Dark的B按钮仍过暗；桌面worker和总控直接只读截图均确认，不计视觉PASS。仅变中性背景不能解决自定义半透明文字叠加客户端disabled衰减的问题。没有重设计调色板：唯一writer从可信B原卡生成wire，仅将两枚已禁用callback按钮文字从`cus-text-3`改为飞书既有`default`，让原生禁用态自身降灰，背景仍`cus-group`、footer仍`cus-text-3`；其余字段逐项相等。
+
+该B原消息探针仅Patch一次、API code0，总控直接查看Dark截图，两个标签恢复可读灰字、与footer接近。B仍text_replied/event0，journal原字节和原消息记录不变，新发/接纳/dispatch均0；回滚wire仅私有保存0600。该探针不是已部署产品声明，须将相同规则固化、RED→GREEN、精确backport及部署后才记产品通过。浅色兼容与最终固定基线另见后续回执。
+
+来源导航独立项：箭头一次及随后首行文字主体一次均没有观察到页面打开；桌面worker和总控只读清单均未找到example.org目标tab。保持FAIL/待定位，不再盲目点击或新开目标页伪造成功；该局部缺口不否定其他已通过的交互验收。
+
+### 原生禁用兼容固化：主线73b2368c / 发布fc5476ae
+
+B原卡协议探针随后由桌面worker确认Dark两标签可辨、灰度接近footer，Light两标签清楚且仍禁用；已恢复Light/Horizon/100%。总控只读截图独立确认Dark前后变化，没有上传含私人侧栏的原始截图。
+
+相同规则固化为主线 `73b2368c4fcf763ebc4a8abd8e4bc36acf378ae6`（PR #161），精确发布backport `fc5476aea246572f6f205ff324938ca679e1c6a8`，两分支均已push并远端确认。相对上一颜色候选五文件+5/-5；不是改令牌色值，而是避免原稿灰字与客户端禁用衰减叠加。RED两项/0.031s、6 failures；GREEN两项/0.031s；主工作区受影响result/delivery在完整四项环境与Hermes venv下 **81 tests / 4.941s / OK / 0 skip**，未重复该分支安装E2E。最终release `fc5476ae` 在完整四项环境与Hermes venv下独立通过 **68 tests / 11.026s / OK / 0 skip**，包含安装后E2E；不借用09293344的测试结果。主线73b2368c的required CI已[通过](https://github.com/mor765504-gif/assisthub/actions/runs/37130836813/job/111225440838)。最终fc5476ae已部署，回执如下。
+
+最终发布fc5476ae：严格plan仅renderer+delivery，0929旧字节校验、安装后readback/compile/check/NOOP通过。新进程running、5 profile connected；首次boot完成标志尚未到时restore被gate阻止，随后确认完成才恢复五配置原字节，drain/quiet清除，另存7份本次私有备份。总控独立systemd确认active/running、Result=success。
+
+最终由已安装函数从可信快照生成B wire，与已通过Light/Dark的探针逐字段相等；A选中原色/icon保持，其余禁用文字default。两条原消息Patch均API code0，A仍selected/event1、B仍text_replied/event0；journal原字节、状态、事件数、两条结果消息记录不变，新发送/接纳/dispatch均0。该回执固定到fc5476ae，不由后续docs/merge commit替换测试基线。
 
 ## 历史真实失败（2026-10-03 21:07，UTC+8）：收到确认，旧卡显示同步 FAIL
 
