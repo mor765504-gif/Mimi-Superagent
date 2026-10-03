@@ -1,6 +1,7 @@
 import csv
 import hashlib
 import json
+import os
 from pathlib import Path, PurePosixPath
 import tempfile
 import unittest
@@ -237,3 +238,202 @@ class BundleTests(unittest.TestCase):
         self.assertEqual(list(self.ctx['output_root'].iterdir()), [])
         first, second = self.export(), self.export()
         self.assertNotEqual(first.data['zip'], second.data['zip'])
+
+    def large_original(self, mib=9, *, sparse=False):
+        chunk = b'\0' * (1024 * 1024) if sparse else b'synthetic' * 131072
+        digest = hashlib.sha256()
+        with self.fixture.path.open('wb') as stream:
+            for _ in range(mib):
+                if sparse:
+                    stream.seek(len(chunk), 1)
+                else:
+                    stream.write(chunk)
+                digest.update(chunk)
+            if sparse:
+                stream.truncate()
+        self.material = replace(self.material, sha256=digest.hexdigest())
+        self.fixture.records['ref-a']['material_ref'] = self.material
+        self.item = replace(self.item, material_ref=self.material)
+        self.pack = replace(self.pack, items=(self.item,))
+        self.ctx['evidence_pack'] = self.pack
+        return len(chunk) * mib
+
+    def test_large_original_copy_and_all_hash_readbacks_are_bounded(self):
+        size = self.large_original()
+        self.assertGreater(size, 8 * 1024 * 1024)
+        read_sizes = []
+
+        class BoundedReader:
+            def __init__(self, stream):
+                self.stream = stream
+
+            def __getattr__(self, name):
+                return getattr(self.stream, name)
+
+            def __enter__(self):
+                self.stream.__enter__()
+                return self
+
+            def __exit__(self, *args):
+                return self.stream.__exit__(*args)
+
+            def read(inner, size=-1):
+                self.assertGreater(size, 0, 'whole-file read is forbidden')
+                self.assertLessEqual(size, 1024 * 1024)
+                read_sizes.append(size)
+                return inner.stream.read(size)
+
+        fdopen, path_open, zip_open = os.fdopen, Path.open, zipfile.ZipFile.open
+
+        def open_fd(*args, **kwargs):
+            return BoundedReader(fdopen(*args, **kwargs))
+
+        def open_path(path, mode='r', *args, **kwargs):
+            stream = path_open(path, mode, *args, **kwargs)
+            return BoundedReader(stream) if mode == 'rb' else stream
+
+        zip_writes = []
+
+        def open_zip(zf, name, mode='r', *args, **kwargs):
+            stream = zip_open(zf, name, mode, *args, **kwargs)
+            if mode == 'w':
+                zip_writes.append((name, kwargs.get('force_zip64')))
+            return BoundedReader(stream) if mode == 'r' else stream
+
+        with patch.object(os, 'fdopen', side_effect=open_fd), \
+                patch.object(Path, 'open', open_path), \
+                patch.object(Path, 'read_bytes', side_effect=AssertionError('read_bytes forbidden')), \
+                patch.object(zipfile.ZipFile, 'open', open_zip), \
+                patch.object(zipfile.ZipFile, 'read', side_effect=AssertionError('ZipFile.read forbidden')):
+            result = self.export()
+        self.assertEqual(result.status, 'ok')
+        self.assertGreater(len(read_sizes), size // (1024 * 1024))
+        self.assertTrue(any(str(name).startswith('originals/') and zip64
+                            for name, zip64 in zip_writes))
+        files = self.read_bundle(result)
+        original = next(e for e in json.loads(files['manifest.json'])['files']
+                        if e['kind'] == 'original')
+        self.assertEqual(original['size'], size)
+        self.assertEqual(hashlib.sha256(files[original['path']]).hexdigest(), self.material.sha256)
+        self.assertEqual((Path(result.data['directory']) / original['path']).stat().st_size, size)
+
+    def assert_budget_receipt(self, result, limit):
+        self.assertEqual(result.status, 'partial')
+        self.assertEqual(result.data['artifact_state'], 'budget_exceeded')
+        self.assertNotIn('zip', result.data)
+        manifest = json.loads(Path(result.data['manifest']).read_text())
+        self.assertEqual(manifest['budget']['status'], 'budget_exceeded')
+        self.assertEqual(manifest['budget']['max_bundle_bytes'], limit)
+        self.assertGreater(manifest['budget']['requested_bytes'], limit)
+        self.assertEqual(manifest['coverage']['status'], 'partial')
+        self.assertTrue(any('budget_exceeded' in gap for gap in result.gaps))
+        self.assertEqual(manifest['files'], [])
+        self.assertTrue(manifest['excluded_files'])
+        self.assertFalse(list(Path(result.data['manifest']).parent.rglob('*.zip')))
+        self.assertFalse(list(Path(result.data['manifest']).parent.rglob('originals')))
+        return manifest
+
+    def test_compressible_large_original_cannot_bypass_host_budget(self):
+        size = self.large_original()
+        limit = 8 * 1024 * 1024
+        self.ctx['max_bundle_bytes'] = limit
+        manifest = self.assert_budget_receipt(self.export(), limit)
+        original = next(e for e in manifest['excluded_files'] if e['kind'] == 'original')
+        self.assertEqual(original['size'], size)
+        self.assertEqual(original['sha256'], self.material.sha256)
+        self.assertEqual(original['blob_ref'], self.material.blob_ref)
+
+    def test_budget_counts_multiple_originals_and_derived_payloads(self):
+        size = self.large_original()
+        second = replace(self.material, blob_ref='blob-second')
+        self.fixture.records['ref-second'] = dict(self.fixture.records['ref-a'], material_ref=second)
+        self.ctx['max_bundle_bytes'] = size + 1024 * 1024
+        manifest = self.assert_budget_receipt(self.export(['ref-a', 'ref-second']),
+                                             self.ctx['max_bundle_bytes'])
+        self.assertEqual(len([e for e in manifest['excluded_files'] if e['kind'] == 'original']), 2)
+        self.ctx['max_bundle_bytes'] = size
+        self.assert_budget_receipt(self.export(), size)
+
+    def test_default_512_mib_budget_rejects_sparse_original_without_copying(self):
+        self.large_original(513, sparse=True)
+        with patch.object(Path, 'read_bytes', side_effect=AssertionError('read_bytes forbidden')):
+            self.assert_budget_receipt(self.export(), 512 * 1024 * 1024)
+
+    def test_invalid_host_budgets_are_rejected_before_output(self):
+        for limit in (0, -1, True, '512', 1.5, None):
+            with self.subTest(limit=limit):
+                self.ctx['max_bundle_bytes'] = limit
+                with self.assertRaises(BundleRefError):
+                    self.export()
+        self.assertFalse(self.ctx['output_root'].exists())
+
+    def test_blob_change_between_preflight_and_copy_cleans_run(self):
+        mkdir = Path.mkdir
+        mutated = False
+
+        def mutate_on_output(path, *args, **kwargs):
+            nonlocal mutated
+            if path == self.ctx['output_root'] and not mutated:
+                self.fixture.path.write_bytes(b'X' * self.fixture.path.stat().st_size)
+                mutated = True
+            return mkdir(path, *args, **kwargs)
+
+        with patch.object(Path, 'mkdir', mutate_on_output), self.assertRaises(BundleRefError):
+            self.export()
+        self.assertTrue(mutated)
+        self.assertEqual(list(self.ctx['output_root'].iterdir()), [])
+
+    def test_zip_overhead_exceeding_budget_removes_package_and_leaves_receipt(self):
+        self.ctx['max_bundle_bytes'] = 65536
+        zip_class = zipfile.ZipFile
+
+        def zip_with_overhead(*args, **kwargs):
+            zf = zip_class(*args, **kwargs)
+            if zf.mode == 'w':
+                zf.comment = b's' * 65535
+            return zf
+
+        with patch('adapters.research_export.bundle.zipfile.ZipFile', side_effect=zip_with_overhead):
+            result = self.export()
+        self.assertEqual(result.status, 'partial')
+        self.assertEqual(result.data['artifact_state'], 'budget_exceeded')
+        manifest_path = Path(result.data['manifest'])
+        manifest = json.loads(manifest_path.read_text())
+        self.assertLessEqual(manifest['budget']['requested_bytes'], 65536)
+        self.assertGreater(manifest['budget']['archive_bytes'], 65536)
+        self.assertEqual(list(manifest_path.parent.iterdir()), [manifest_path])
+
+    def test_zip_stream_readback_detects_wrong_original_even_with_valid_crc(self):
+        zip_open = zipfile.ZipFile.open
+
+        class CorruptWriter:
+            def __init__(self, stream):
+                self.stream = stream
+
+            def __enter__(self):
+                self.stream.__enter__()
+                return self
+
+            def __exit__(self, *args):
+                return self.stream.__exit__(*args)
+
+            def write(self, data):
+                return self.stream.write(b'X' * len(data))
+
+        def corrupt_original(zf, name, mode='r', *args, **kwargs):
+            stream = zip_open(zf, name, mode, *args, **kwargs)
+            if mode == 'w' and str(name).startswith('originals/'):
+                return CorruptWriter(stream)
+            return stream
+
+        with patch.object(zipfile.ZipFile, 'open', corrupt_original), \
+                self.assertRaisesRegex(BundleRefError, 'archive readback mismatch'):
+            self.export()
+        self.assertEqual(list(self.ctx['output_root'].iterdir()), [])
+
+    def test_budget_receipt_write_failure_cleans_run(self):
+        self.ctx['max_bundle_bytes'] = 1
+        with patch.object(Path, 'write_text', side_effect=OSError('synthetic full disk')), \
+                self.assertRaises(OSError):
+            self.export()
+        self.assertEqual(list(self.ctx['output_root'].iterdir()), [])
