@@ -65,9 +65,9 @@ worker 的 codex 沙箱里 `.git` 只读，由 C0 审 diff 后按路径提交。
 | W2 | I0-A（原件 adopt、context v17、Moodle envelope 修复） | `mx/w2-i0a` | 8253ccef | 已集成；Core 641 项，仅 9 个已知 pypdf 环境错误 |
 | W3 | S3 D2 W0 M3 R1 R2 G4 | `mx/w3-*` | a3b04b66+ | 已集成（S3 31、D2 feishu 106、W0 41、M3 118、R1 24、R2 27、G4 adapter 162） |
 | W4 | M4 G5 G1b I0-B I0-C | `mx/w4-*` | — | 已集成（M4 144；G5 后 attendance node 483；I0-B 后 Core 680 项仅 9 环境错误） |
-| W5 | I0-D 能力 MCP 暴露面（默认关闭） | `mx/w5-i0-d` | — | 施工中（preflight 续作 I0-D2） |
+| W5 | I0-D 能力 MCP 暴露面（默认关闭）+ I0-D2 preflight | `mx/w5-i0-d` | — | 已集成 |
 | 修复 | RW-R3-shape、RW-ATT（#149 复活缺陷）、RW-G1、RW-G2/G2b/G2c、RW-M2、RW-D1、RW-G3 | `mx/rw-*` | — | 已集成；均由 live 实测或临时 PG 实测触发 |
-| 修复 | RW-G3b（rubric 在提交状态区被清洗、catalog/关联通知）、RW-G1c（附件下载端口、course_module 身份） | `mx/rw-*` | — | 施工中 |
+| 修复 | RW-G3b/c/d、RW-G1c/d/e（live 取回路径）、RW-INT（RC1 组合检查）、RW-S3（V2 断言缺口） | `mx/rw-*` | — | 已集成 |
 
 W1 集成头 `8253ccef` 合并检查：Python 274 项与 Node 120 项全部 OK，0 skip（C0 本机执行，2026-10-03）。
 
@@ -113,3 +113,56 @@ W1 集成头 `8253ccef` 合并检查：Python 274 项与 Node 120 项全部 OK�
 | AUTH-4 WorkBuddy | 应用资料待准备 | W0 live、VW |
 | AUTH-5 记忆迁移、Lark 测试外发 | 未请求 | R2 迁移、V10 |
 | AUTH-6 部署 | 未请求，本轮不部署 | DEPLOYED |
+
+
+## 8. 最终交付（RC3 = `a420699d`，2026-10-03）
+
+### 8.1 逐 scope 状态
+
+| Scope | 状态 | 依据 |
+|---|---|---|
+| F0 契约 / Moodle G0–G5 / GC / GD / G1b | CODE_VERIFIED | V0、V1 PASS；考勤与 Moodle node 测试 595 项、extractor 76 项（临时 PG，0 skip）、Core 680 项（仅 9 个 pypdf 环境错误） |
+| Moodle 真实只读（MGM3782 A2 的 assign 组件） | **LIVE_READ_VERIFIED** | V7：RC1 上做 3 轮 HTTP 取回与浏览器对照，6 项比对全部一致；RC1 到 RC3 gateway 代码零差异，证据可复用 |
+| Moodle「完整作业包」门 | **未通过（partial）** | A2 的第二个组件「A2 Peer evaluation」是外部 LTI 工具，只能标为外部转交；是否纳入范围需用户决定 |
+| 搜索 S1/S2、官方来源 S3 | CODE_VERIFIED；**V2 FAIL（BLOCKED）** | 134 项全过；九地区名单在指导中没有给出，目录无法填写，需用户提供 |
+| 多模态 M1–M4 | CODE_VERIFIED；M2 同步 ASR 为 PROVIDER_VERIFIED（范围限定） | V3 PASS；百炼 canary 范围：cn-beijing、默认 workspace、合成素材、免费额度 |
+| R1 委派 / R2 记忆 / R3 时间 | CODE_VERIFIED | V4 PASS；R2 未启用，未迁移任何记忆 |
+| D1 导出 / D2 卡片 | CODE_VERIFIED；A2 包本地 **DELIVERY_VERIFIED** | V6 PASS；V9 本地任务 ZIP 共 9 个文件，sha 全部一致，原件 PDF 字节不变 |
+| W0 WorkBuddy | CODE_VERIFIED（仅 fake） | 应用审核与 OAuth（AUTH-4）未进行 |
+| Core I0-A/B/C/D | CODE_VERIFIED | V5 PASS；schema v18 只能前滚 |
+| Lark 真实交付 / DEVICE / DEPLOYED | 未进行 | AUTH-5、AUTH-6 未授权；publisher 目前只支持 PDF/EPUB ≤5 MiB，不支持 ZIP |
+
+### 8.2 首个真实验收句：「把 MGM3782 A2 的全部原始要求、附件和 rubric 给我」逐件覆盖
+
+| 项 | 状态 | 说明 |
+|---|---|---|
+| 课程/学期身份 | fetched | 9 门在读课程中唯一匹配 3782 的一门（2026 年 S2 学期在读） |
+| A2 组件识别 | fetched | assign「Assessment 2 (A2) (Weightage 30%)」+ lti「A2 Peer evaluation」，没有被猜成单一对象 |
+| 作业正文 | fetched | 网页快照（web_snapshot）加文本提取 |
+| 开放、截止日期 | fetched | 保留原文 |
+| 教师附件 | fetched | 《2026 Assessment 2 MGM3782 FIXED v6.pdf》410,506 B，sha256 `4871319345e2f203fb5100f805e321a3e6890d4029f244162758985325ccdcf0`，与绕过 gateway 的独立下载字节一致 |
+| rubric | fetched | gradingform_rubric_ranges，5 个维度 × 5 档，各维度最高分合计 100；25 档说明全部取到 |
+| 课程目录核对 | fetched | |
+| 明确关联的公告/修改通知 | explicitly_absent | 已检查，没有找到明确关联 A2 的通知 |
+| 装饰图标 | 不计入 | theme/image.php 文件类型图标 |
+| A2 Peer evaluation（lti） | external_handoff | 外部工具，内容不在 Moodle 上 |
+| 实例 ID | 信息性标注 | Monash 没有可靠来源；使用 course_module 身份（D009） |
+
+原件与派生物只保存在本机私有目录，没有进入 Git。
+
+### 8.3 费用与验证范围
+
+- 付费 API：百炼 4 次调用（ASR 2 次、VL 1 次、反例 0 次发送），走新人免费额度；控制台账单未核对，记为未核实。其余 provider 零调用。
+- 工程模型：Sol 6.1 High 47 次 codex 会话，约 532 万 token；Luna High 验收 7+2 次会话；全部走订阅登录，不折算 API 价格。
+
+### 8.4 未通过或未开启的门（需要用户决定）
+
+1. 「A2 Peer evaluation」（LTI）是否算 A2 原始要求的一部分：如果算，完整包门保持未通过，需要另做 LTI 来源的接入；如果不算，assign 组件已满足完整性要求。
+2. 九地区的具体名单（S3、V2）。
+3. AUTH-2 扩展：私人材料外送、预算、filetrans 异步、VL 经 M3 的路径、Omni。
+4. AUTH-3 新的搜索 key；AUTH-4 WorkBuddy 应用审核（申请草稿已在私有目录备好）。
+5. AUTH-5：记忆迁移、Lark 测试群外发（还需先扩展 publisher 支持 ZIP）；AUTH-6 部署。
+
+### 8.5 回滚
+
+所有新能力在配置样例中默认关闭；school 的变化只有启用 mimi_capabilities 和 `fallback_providers: []`，回滚时还原该样例即可。考勤采集可以用 `MOODLE_TRANSPORT=browser`、`ATTENDANCE_CALENDAR_SOURCE=legacy` 回到旧路径。Core 的 schema v17/v18 只能前滚：回滚代码时必须保留 v18 兼容，不能降级 schema_meta。生产环境没有部署，所以没有生产回滚动作。
