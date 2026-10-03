@@ -130,7 +130,6 @@
       {
         "tag": "collapsible_panel",
         "expanded": false,
-        "background_color": "transparent",
         "padding": "0px",
         "header": {
           "title": {
@@ -181,7 +180,7 @@
                     "background_style": "default",
                     "corner_radius": "0px",
                     "padding": "0px",
-                    "width": "fill",
+                    "width": "auto",
                     "height": "auto",
                     "horizontal_spacing": "2px",
                     "vertical_spacing": "2px",
@@ -258,7 +257,7 @@
                     "background_style": "default",
                     "corner_radius": "0px",
                     "padding": "0px",
-                    "width": "fill",
+                    "width": "auto",
                     "height": "auto",
                     "horizontal_spacing": "2px",
                     "vertical_spacing": "2px",
@@ -335,7 +334,7 @@
                     "background_style": "default",
                     "corner_radius": "0px",
                     "padding": "0px",
-                    "width": "fill",
+                    "width": "auto",
                     "height": "auto",
                     "horizontal_spacing": "2px",
                     "vertical_spacing": "2px",
@@ -428,7 +427,7 @@
                     "background_style": "default",
                     "corner_radius": "0px",
                     "padding": "0px",
-                    "width": "fill",
+                    "width": "auto",
                     "height": "auto",
                     "horizontal_spacing": "2px",
                     "vertical_spacing": "2px",
