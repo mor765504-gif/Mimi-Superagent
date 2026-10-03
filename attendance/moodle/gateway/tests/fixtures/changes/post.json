@@ -1,0 +1,9 @@
+{
+  "discussion_url": "https://moodle.example.test/mod/forum/discuss.php?d=7",
+  "post": {
+    "postId": "101", "title": "Week 9 attendance codes", "author": "Synthetic Teacher", "postedAt": null,
+    "text": "Week 9 attendance", "html": "<p>Week 9 attendance</p>",
+    "images": [{"index":0,"src":"https://moodle.example.test/pluginfile.php/1/mod_forum/post/101/code.png","className":"","width":320,"height":120,"inHeader":false}],
+    "links": [], "tables": [], "attachments": []
+  }
+}

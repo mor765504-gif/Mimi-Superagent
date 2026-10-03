@@ -9,6 +9,7 @@ import { isMoodleHost, strayPagesToClose, withSessionRestore } from "./attendanc
 import { ensureMoodleSession, runAttendanceWatchLoop, watchConfig } from "./attendance_watch.mjs";
 import { createLoginMonitor } from "./login_monitor.mjs";
 import { createAssignmentSpooler } from "./lean_mapping.mjs";
+import { createSyncBridge } from "./gateway/sync_bridge.mjs";
 
 const { Pool } = pg;
 const url = process.env.MOODLE_URL || "https://learning.monash.edu/my/courses.php";
@@ -24,6 +25,14 @@ const loginMonitor = createLoginMonitor({ pool });
 const assignmentSpooler = createAssignmentSpooler({
   spoolDir: process.env.ASSISTHUB_SPOOL_DIR,
   importSpool: () => import("./lean_spool.mjs"),
+});
+let latestBrowserResult = null;
+const syncBridge = createSyncBridge({
+  browserScrape: scrape, browserResult: () => latestBrowserResult, saveSnapshot, assignmentSpooler, attendancePool: pool, captureEnabled, watchEnabled,
+  shadowAppend: async (dir, entries) => {
+    const mod = await import("./lean_spool.mjs");
+    for (const entry of entries) await mod.appendEnvelope(dir, "moodle", mod.makeEnvelope(entry));
+  },
 });
 
 // Top-level status/at belong to the full sync (the Docker healthcheck reads
@@ -214,6 +223,7 @@ async function scrape(page) {
       .catch((error) => console.error("moodle_spool_append_failed", error.message));
   }
   latestCourses = courses;
+  latestBrowserResult = { courses, assignments };
   // With the watcher on, it owns attendance capture (spec A7).
   if (captureEnabled && !watchEnabled) {
     try {
@@ -272,6 +282,7 @@ if (watchEnabled) {
         }
         return ok;
       },
+      ...syncBridge.watcherDeps,
     },
     healthSink: (block) => {
       watchHealth = block;
@@ -284,7 +295,8 @@ if (watchEnabled) {
 while (true) {
   let delay = intervalMs;
   try {
-    const counts = await scrape(page);
+    const counts = await syncBridge.scrape(page);
+    if (counts?.coursesData) latestCourses = counts.coursesData;
     if (counts) await health("ready", counts);
     else delay = 10_000;
   } catch (error) {

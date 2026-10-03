@@ -86,6 +86,12 @@ export async function runAttendanceWatchLoop({
         const errors = [];
         if (!targets || key !== targetsKey || startedAt - discoveredAt >= config.refreshMs) {
           targets = await discover(page, courses);
+          if (targets.outcome === "login_required" || targets.outcome === "denied" || targets.outcome === "unavailable") {
+            const error = new Error(`discover:${targets.outcome}`);
+            error.outcome = targets.outcome;
+            targets = null;
+            throw error;
+          }
           targetsKey = key;
           discoveredAt = startedAt;
           errors.push(...(targets.errors || []));
@@ -104,15 +110,16 @@ export async function runAttendanceWatchLoop({
           page, now: startedAt, currentWeek, calendar, calendarRevision, lastCaptured,
           shouldCapture: (ctx) => shouldCaptureDiscussionRealtime({ ...ctx, weekHint: ctx.currentWeek == null ? null : ctx.weekHint, activeMs: config.activeMs, previousMs: config.previousMs }),
         });
-        lastSuccess = new Date(now()).toISOString();
-        report("ok", {
+        const captureOutcome = stats.outcome && stats.outcome !== "ok" && stats.outcome !== "empty" ? stats.outcome : targets.outcome === "partial" ? "partial" : "ok";
+        if (captureOutcome === "ok") lastSuccess = new Date(now()).toISOString();
+        report(captureOutcome, {
           last_success: lastSuccess, current_week: currentWeek, calendar_reason: calendarWeek.reason, calendar_revision: calendarRevision, discussions: stats.discussions || 0,
           new_assets: stats.newAssets || 0, errors: [...errors, ...(stats.errors || [])].slice(0, 5),
           duration_ms: now() - startedAt,
         });
       }
     } catch (error) {
-      report("error", { errors: [String(error?.message || error).slice(0, 200)] });
+      report(error?.outcome || "error", { errors: [String(error?.message || error).slice(0, 200)] });
     }
     await sleep(nextWatchDelayMs(config, random), signal);
   }
