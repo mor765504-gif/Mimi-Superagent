@@ -1,6 +1,6 @@
 # 秘秘 Lark UI Implementation Plan
 
-日期：2026-10-03。状态：U0–U4 CODE_VERIFIED；实际命令、固定基线、范围限制及回滚见[唯一交付记录](../../evidence/2026-10-02-lark-ui-delivery.md)。PR #143 已合并为 `88e392e6`；用户已授权 VPS 本轮部署/重启/独立测试群外发，已在 VPS 以唯一测试群 allowlist 部署修复 `c591302f`；桌面静态视觉通过，真实callback/后续入站待定位，手机按用户要求延期。下列保留原始施工清单，实际验收以交付记录为准。
+日期：2026-10-03。状态：U0–U4 CODE_VERIFIED；产品 `e1bebead`（PR #158）已部署VPS独立测试群，54项受影响/安装后E2E通过。新卡选择、重复点击、文字关闭桌面实测通过；完整U5仍有缺口，手机按用户要求延期。当前结果与历史失败均见[唯一交付记录](../../evidence/2026-10-02-lark-ui-delivery.md)，下列原始施工清单不作为验收回执。
 
 > For agentic workers: after the user approves this plan, execute it task by task; use `superpowers:executing-plans` when available. This document is not an execution receipt.
 
@@ -152,6 +152,6 @@ CODE_VERIFIED、DEVICE_VERIFIED、USER_ACCEPTED、LIVE_VERIFIED 分别记录，�
 
 执行依据为用户 2026-10-02 的施工指令及 2026-10-03 的继续指令。U0–U4 已执行并取得记录范围内的离线 CODE_VERIFIED；U5 处于前置验证，§3 明示的范围边界仍保留。用户随后明确授权既有 VPS 本轮部署、重启和独立测试群真实外发；工作私聊及扩大生产启用仍不在范围内。
 
-2026-10-03 live诊断定位到UI入口缺失原生profile scope；`9fdef72e` 修复callback/text/recover，46项受影响及安装后E2E通过，已合入PR #156并部署VPS；21:07桌面点击已收到确认，但旧卡显示同步FAIL：GetMessage只回读elements/title；继续最小私有恢复快照修复，重复点击/文字关闭/动态进度仍待实测。手机U5按用户要求延期；完整设备/用户验收仍未取得。详见唯一交付记录。
+2026-10-03 历史阶段：live诊断定位到UI入口缺失原生profile scope；`9fdef72e` 修复callback/text/recover，46项受影响及安装后E2E通过，已合入PR #156并部署VPS；21:07桌面点击已收到确认，但旧卡显示同步FAIL：GetMessage只回读elements/title；继续最小私有恢复快照修复，重复点击/文字关闭/动态进度仍待实测。手机U5按用户要求延期；完整设备/用户验收仍未取得。详见唯一交付记录。
 
-2026-10-03 增量：完整卡片恢复候选 `e1bebead` 经54项受影响/安装后E2E验证，0 skip，待VPS更新与新卡真机复验。此前旧合成卡缺少可校验原件，无法无损追溯修复；已处理回执保留，不重发。详见唯一交付记录。
+2026-10-03 当前状态：U0–U4 CODE_VERIFIED；完整卡片恢复产品 `e1bebead` 经54项受影响/安装后E2E验证，0 skip，PR #158 已合并并于21:44部署VPS独立测试群。新卡选择、重复点击提示且无新增回复、文字关闭已通过桌面实测；动态进度更新与每轮两条上限通过；真实工具失败警告未覆盖，Dark禁用主按钮可读性FAIL待修。此前旧合成卡缺少可校验原件，无法无损追溯修复；已处理回执保留，不重发。手机按用户要求延期，未宣称完整DEVICE_VERIFIED/USER_ACCEPTED/LIVE_VERIFIED。详见唯一交付记录。

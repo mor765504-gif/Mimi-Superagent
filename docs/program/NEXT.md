@@ -123,11 +123,11 @@ Construction baseline: the plan was published at `e4d03749`; C0 reconciled again
 
 ### 8a. 秘秘 Lark UI（2026-10-02）
 
-Status: **CODE_VERIFIED（2026-10-03，离线范围）**。功能 [PR #143](https://github.com/mor765504-gif/assisthub/pull/143) 已合并为 `88e392e6`；产品测试基线 `2a3ccbd8` 不变。三项评审问题已修复；总控独立受影响验收 61 项通过、零跳过，保留旧基线 76 项及完整 patcher 回退证据。范围、缺口及回滚见[交付记录](../evidence/2026-10-02-lark-ui-delivery.md)。入口：[CONTROL](../plans/2026-10-02-lark-ui/CONTROL.md)、[IMPLEMENTATION](../plans/2026-10-02-lark-ui/IMPLEMENTATION.md)、[用户视觉原稿](../plans/2026-10-02-lark-ui/VISUAL_SPEC.md)。
+Status: **CODE_VERIFIED（2026-10-03，离线范围）**。功能 [PR #143](https://github.com/mor765504-gif/assisthub/pull/143) 已合并为 `88e392e6`；原始产品测试基线为 `2a3ccbd8`，后续修复基线见下。三项评审问题已修复；总控独立受影响验收 61 项通过、零跳过，保留旧基线 76 项及完整 patcher 回退证据。范围、缺口及回滚见[交付记录](../evidence/2026-10-02-lark-ui-delivery.md)。入口：[CONTROL](../plans/2026-10-02-lark-ui/CONTROL.md)、[IMPLEMENTATION](../plans/2026-10-02-lark-ui/IMPLEMENTATION.md)、[用户视觉原稿](../plans/2026-10-02-lark-ui/VISUAL_SPEC.md)。
 
 共享 UI 代码由一个主要 worker 写入；复用 Hermes 现有进度、最终发送、card action 和文字入站链。保护收敛工程、机票展示及既有批准卡，不改 Core、人物卡、运行时模型路由或业务权限。交付一个功能 PR，按包 RED→GREEN、受影响回归和离线跨边界验收到 CODE_VERIFIED。
 
-U5 由本地独立测试群完成电脑/手机 × 浅色/深色及原稿八项验证；未验收不能标 DEVICE_VERIFIED/USER_ACCEPTED/LIVE_VERIFIED。2026-10-03 用户随后授权既有 VPS 的本轮部署、重启及独立测试群真实外发，工作私聊测试仍禁止。兼容/实测修复 PR #151/#153 已合并，`c591302f` 已部署到唯一测试群；电脑浅/深色布局和静态警告卡通过，诊断 `bd0bf619` 已部署，真实callback到达后因缺失原生profile scope失败；修复 `9fdef72e` 已过46项离线验证并部署（PR #156），21:07桌面点击已收到确认，但旧卡显示同步FAIL（API有损回读），继续最小恢复快照修复；重复点击/文字关闭/动态进度仍待验证。手机已由用户明确延期；完整 U5 未取得，缺条件只阻塞依赖步骤。
+2026-10-03 当前状态：U0–U4 CODE_VERIFIED；完整卡片恢复产品 `e1bebead` 经54项受影响/安装后E2E验证，0 skip，PR #158 已合并并于21:44部署VPS独立测试群。新卡选择、重复点击提示且无新增回复、文字关闭已通过桌面实测；动态进度更新与每轮两条上限通过；真实工具失败警告未覆盖，Dark禁用主按钮可读性FAIL待修。此前旧合成卡缺少可校验原件，无法无损追溯修复；已处理回执保留，不重发。手机按用户要求延期，未宣称完整DEVICE_VERIFIED/USER_ACCEPTED/LIVE_VERIFIED。详见唯一交付记录。 电脑浅/深色布局和静态警告通过；具体缺口及回滚见[交付记录](../evidence/2026-10-02-lark-ui-delivery.md)。
 
 ### 9. Carried over from the 2026-09-29 programme
 Source: archived [programme](../history/2026-09-29-mimi-upgrade/CONTROL.md), [P9 delivery](../history/2026-09-29-mimi-upgrade/P9-DELIVERY.md), [handover](../history/2026-09-29-mimi-upgrade/HANDOVER-2026-09-30.md) and the [closeout record](../evidence/2026-09-30-closeout-live-status.md). Only what still binds or is still open is kept here.
@@ -194,5 +194,3 @@ Use [../../AGENTS.md](../../AGENTS.md). In short:
 - The seven unmerged `codex/v4-*` branches are archived (2026-09-23) as annotated tags `archive/codex/v4-*` on the same commits. The branches still exist; do not resume them as a construction path.
 - Do not merge old branches by name alone. Preserve unique assets first, then retire references when safe.
 - Repository publication and VPS deployment are separate approvals/actions.
-
-2026-10-03 增量：完整卡片恢复候选 `e1bebead` 经54项受影响/安装后E2E验证，0 skip，待VPS更新与新卡真机复验。此前旧合成卡缺少可校验原件，无法无损追溯修复；已处理回执保留，不重发。详见唯一交付记录。

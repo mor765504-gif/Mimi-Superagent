@@ -18,7 +18,7 @@
 
 后续两个原生测试请求（第二卡18:49、安全printf进度19:03）在桌面均有真实@、绿色勾用户气泡、空输入框，但当前未收到回合结果。已停止更多发送；静态进度不替代此失败。5个已服务profile的app_id已只读核对全部唯一，其他WS复用default计数0。诊断部署后需一次真实边界证据，当前按钮/文字关闭/动态进度仍未验收。
 
-## 完整卡片恢复候选：`e1bebead`，离线 CODE_VERIFIED，尚未更新 VPS
+## 当前产品：`e1bebead`，CODE_VERIFIED，已部署独立测试群
 
 产品基线 `e1bebeaded50b6b4aba1ea75c38ff1d027f1d873`。Lark GetMessage的有损投影不能作为原始schema-2卡片；新可选卡在发送前保存完整原始payload到独立私有快照，绑定TrustedTurn/card/revision/到期/原delivery digest，更新时还须匹配原message及delivered状态。目录0700、文件0600；单卡原payload最多64KiB。保留原24h有效期，过期快照在后续保存时惰性清理，不承诺定时删除；接纳journal始终保留，完整卡片内容不混入该journal或Git。
 
@@ -26,19 +26,57 @@
 
 验证：真实有损回读的RED为1 test/0.044s、选中与文字关闭两个KeyError；存储失败及坏文件隔离定向GREEN为2 tests/0.060s。中间53项组合因新增中文JSON断言使用默认转义而失败，保留失败；修为结构字段断言，未删恢复检查。最终 delivery + AuditedInstalledNativeTests **54 tests / 11.830s / OK / exit0 / 0 skip**，原timeout不变。实际安装副本清空内存、重新打开store、SDK回读仅elements/title，验证原卡config/事实保持、选中图标/footer、文字关闭、重复选择只接纳一次、patch失败不新发/重处理、快照写失败保全事实。
 
-总控审过三个文件diff及反馈修复，writer已停止产品写入。旧合成甲乙卡没有可通过原投递digest校验的原件，仍无法无损修复，明确保留历史缺口；新候选不能追溯恢复已丢失数据。当前VPS仍为9fdef72e；新卡真实状态同步、文字关闭、动态进度待部署后复验。回滚可恢复9fdef72e或走legacy，保留快照和accepted/unknown journal，不以回滚清空去重状态。
+总控审过三个文件diff及反馈修复，writer已停止产品写入。旧合成甲乙卡没有可通过原投递digest校验的原件，仍无法无损修复，明确保留历史缺口；新候选不能追溯恢复已丢失数据。PR #158 已合并，21:44更新VPS；新卡真实状态同步、文字关闭结果见下。回滚可恢复9fdef72e或走legacy，保留快照和accepted/unknown journal，不以回滚清空去重状态。
 
-## 最新真实复验（2026-10-03 21:07，UTC+8）：收到确认，旧卡显示同步 FAIL
+## 当前部署与桌面回执（2026-10-03 21:44–21:56，UTC+8）
+
+产品 [PR #158](https://github.com/mor765504-gif/assisthub/pull/158) 已合并为 `3f4df16bd5a7ced9aa4c5d5fc3a9925b1b2a4fce`，required CI [通过](https://github.com/mor765504-gif/assisthub/actions/runs/37126807887/job/111213661053)，1m38s。固定离线测试和部署产品仍为 `e1bebeaded50b6b4aba1ea75c38ff1d027f1d873`，文档回执不改变该基线。
+
+21:44部署仅更新 delivery 一个运行文件。严格来源计划、旧字节校验、新鲜当前PID零活动drain、compile/check及重复安装NOOP均通过；另存delivery与五份配置共6项私有备份。启动完成标志存在且先于配置恢复，无boot-send超时/失败；5个profile connected、session store OK、活动0。五配置恢复原字节/模式/属主，pending markers0、drain/quiet false。21:44:46完成恢复，总控独立systemd核对active/running、Result=success。通知抑制日志计数0，不宣称逐目标外发审计。UI仍仅test模式/独立群allowlist，没有扩大到工作私聊。
+
+桌面国际Lark 8.0.3 (7727.149)，Light，真实原生@；仅独立合成测试群：
+
+| 时间 | 实际操作 | 桌面观察 |
+|---|---|---|
+| 21:46:39 | 发送恢复验收A | 1张结果卡、两个按钮；未出现普通复述 |
+| 21:52:35 | 恢复甲首点击一次 | 勾选图标、footer「已选择 · 21:52」，另一按钮灰；1条普通确认 |
+| 21:53:25 | 再尝试已选按钮一次 | 提示「已经选过了」，观察期间0条新增回复 |
+| 21:54:39 | 发送文字关闭验收B | 1张结果卡，文本甲/乙齐全；无普通复述 |
+| 21:55:51 | 不点B，真实@发送文字回复 | 两按钮灰、footer「已在对话中回复」，1条「已按文字回复」普通确认 |
+
+新A快照真实存在，目录0700/文件0600，metadata与原delivery digest绑定通过，初始available/active、result一个delivered slot。此前四条terminal提示没有产生terminal调用（默认profile未开放该工具），因此progress0不能证明动态进度失败或通过。后端只读关联：A为selected、1 event/processed，UI patch updated、native确认1条；B为text_replied、0 event，UI patch updated、native确认1条。两卡均result一个delivered slot。重复点击窗口无新callback诊断，A journal仍仅1 event，未见重复处理；原生同owner仍有2条持久input行，不能据此断言两次业务执行。重复callback后台去重另由离线测试覆盖。现成web工具动态验收见下。
+
+### 22:00 动态进度与后续桌面补验
+
+22:00:18独立群真实@只发送一次C请求。实际执行 `web_extract → web_search → web_extract → web_extract`；桌面同一进度气泡从「正在读取网页 · 第4步」更新为「完成 · 4步 · 31秒」，展开有四个工具行。前3步实时转换未捕获；最终1张进度卡+1条普通回复，后端progress/result各1个delivered slot，native最终assistant行1条。`present_result`返回`ordinary_reply_required`，因为两项无按钮，符合原稿少于3项用普通回复的门槛，不是结果卡丢失。
+
+预设失败的example.invalid读取返回代理错误页，没有观察到工具结构化失败标志；这次不能算「完成 · 4 步 · 1 步出错」的真实动态验收通过。已有静态警告卡与离线错误路径证据仍保留，不冒充该缺口。没有再次追发或改变权限来制造工具失败。
+
+旧协议探针「其余2项」可展开显示条目5、6并收起；标准11行横排卡的八成/待查仍可见（不同样例，不合并成同卡证据）。来源箭头未暴露可核实目标URL，未点击，来源导航未验。Dark下C四行/divider布局正常，A勾选/已选择和B文字关闭状态保留；但B禁用主按钮文字几乎不可见，AX标签仍存在，记录视觉FAIL待最小配色修复。桌面已恢复Light/Horizon/100%，无新增发送。
+
+本回执集成前已fetch并快进到最新main `0d1ee76a`（并行PR #154）；保留其新工作，没有reset或覆盖。该合并不改变上述固定测试/部署基线，也未将其他新产品部署到VPS。
+
+回滚使用本次私有备份恢复9fdef72e，或既有legacy路径；同样quiet drain与通知保护，保留快照和accepted/unknown journal，不重开已消费按钮。安装中断recover不等于成功安装后的卸载。离线patcher/legacy回退证据保留，本次没有执行线上回滚。
+
+## 深色禁用文字修复（待部署基线）
+
+主控从真实Dark桌面FAIL定位到renderer和wire恢复更新均保留`cus-btn`浅底，却把未选/文字关闭按钮文字改为`cus-text-3`浅灰。产品 `1cf9751bbd9de90adf65e6175cf4afc47eae63d6` 仅将这类禁用按钮底色改为既有`cus-group`；选中按钮保留原底、文字和勾选，不改任何令牌色值。两条入口及三个直接测试文件共+64/-2，主控已审diff。
+
+RED两项/0.035s、四个失败；最新main受影响result+delivery以Hermes venv Python及完整scope环境通过81项/5.270s、0 skip。首次组合82项/11.609s中安装E2E通过，但四项并行PR154测试在系统Python3.9上因类型语法失败，整组记FAIL；中间补跑漏scope环境造成1 skip，随后完整环境81项0 skip通过，没有放宽timeout。安装后E2E不因整体环境错误冒称整组通过。
+
+为避免把并行PR154一同部署，主控从线上原PR158 merge基线建立独立release branch，精确cherry-pick同一修复为 `09293344b6e902bf756fb71849f559b29a78b0ad`；相对线上源码只有上述五文件。部署前须在该精确backport跑受影响/安装后E2E，再按同一严格来源及静默重启流程只更新两个运行文件。旧A/B快照和已消费回执保留；修后只更新原卡显示，不重开选择或重派业务。
+
+## 历史真实失败（2026-10-03 21:07，UTC+8）：收到确认，旧卡显示同步 FAIL
 
 VPS只读核对仍为 `9fdef72e` 的部署字节，服务active。Mac已解锁，在原合成甲乙卡仅点击一次「测试甲」，21:07:55开始；30秒内收到一条普通确认。原卡却没有selected/footer/持续禁用或toast；因此没有执行第二次点击，没有额外发送新请求。手机仍按用户要求延期。
 
 只读核对：journal只有1个事件、状态processed，原卡selected；对应native assistant行1条，input-owner持久user行2条。两条user行不能直接等同两次业务执行，本包不扩查；单次确认也不替代重复点击验收。卡片GetMessage成功返回1 item，但content只有 `elements` / `title`；`update_choice → disable_choice_wire` 读取 `body` 时KeyError，尚未调用Patch API。
 
-这是离线SDK替身使用完整卡片结构而遗漏的真实恢复边界。原旧测试卡未找到能通过原投递digest核验的完整present_result参数，不能无损重建；保留已接纳/处理回执，不拼造原卡、不新发消息遮盖失败。后续修复仅为新可选卡添加独立私有恢复快照，发送前保存完整wire并绑定TrustedTurn/card/revision/原投递digest，沿现有24h有效期；不把完整内容混入轻量接纳journal，不新增数据库/调度平台、不改视觉或业务权限。候选e1bebead随后完成54项离线验证，尚未部署，见顶部回执。
+这是离线SDK替身使用完整卡片结构而遗漏的真实恢复边界。原旧测试卡未找到能通过原投递digest核验的完整present_result参数，不能无损重建；保留已接纳/处理回执，不拼造原卡、不新发消息遮盖失败。后续修复仅为新可选卡添加独立私有恢复快照，发送前保存完整wire并绑定TrustedTurn/card/revision/原投递digest，沿现有24h有效期；不把完整内容混入轻量接纳journal，不新增数据库/调度平台、不改视觉或业务权限。e1bebead随后完成54项离线验证并部署，新卡回执见上；该历史卡仍无法追溯恢复。
 
-当前U5：真实按钮接纳和普通确认已观察到；旧卡显示同步FAIL，重复点击、文字关闭、动态进度仍待验收。不能标完整DEVICE_VERIFIED/USER_ACCEPTED/LIVE_VERIFIED。
+当时U5：真实按钮接纳和普通确认已观察到；旧卡显示同步FAIL，重复点击、文字关闭、动态进度尚未验收。不能标完整DEVICE_VERIFIED/USER_ACCEPTED/LIVE_VERIFIED。
 
-## 已部署基线：`9fdef72e`，离线 CODE_VERIFIED
+## 历史部署基线：`9fdef72e`，离线 CODE_VERIFIED
 
 
 产品固定为 `9fdef72e8f8030eca2b1dc33e89a1e0cfb7af7bc`。实际失败链为 `bind_turn → ui_env → get_secret('HERMES_FEISHU_UI_MODE')`：UI callback、普通文字入站的前置处理及恢复入口未进入原生 runtime profile scope，multiplex secret guard 正确拒绝。只在上述 UI 边界复用 runner 的 `_profile_scope_for_source`，scope 持续覆盖接纳、后台任务创建及恢复 dispatch；原 actor/app/chat/message/session 校验保持，其他 namespace 沿旧入口，不使用 callback 值选 profile，不关闭 guard、不改业务权限/模型路由。
