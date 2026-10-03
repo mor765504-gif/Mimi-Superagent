@@ -44,6 +44,7 @@ export function coverage(scope, entries) {
   return {scope,items:entries,complete_within_scope:entries.length > 0 && entries.every(e=>['fetched','explicitly_absent'].includes(e.status))};
 }
 const supported = new Set(['page','book','folder','url','forum']);
+const unknownModuleStatus = type => type==='lti' ? 'external_handoff' : 'not_checked';
 const moduleFrom = url => { try { return new URL(url).pathname.match(/\/mod\/([^/]+)\//)?.[1] ?? null; } catch { return null; } };
 const positive = value => /^\d+$/.test(value ?? '') && Number(value) > 0 ? Number(value) : null;
 
@@ -119,7 +120,7 @@ export async function readObject(transport, reference) {
   const data={object_ref,module_type:type,html:'',text:'',documents:[],links:[],files:[],posts:[],coverage:null,cursor:null};
   const gaps=[]; const entries=[]; const evidence=[];
   const finish=() => { data.html=data.documents.map(d=>d.html).join('\n'); data.text=data.documents.map(d=>d.text).join('\n\n'); data.coverage=coverage('discovered Moodle content pages; attachments are enumerated only',entries); return result(request_id,data,gaps,evidence); };
-  if (type && !supported.has(type)) { const gap={name:`module:${type}`,status:'not_checked'}; gaps.push(gap); entries.push(gap); return finish(); }
+  if (type && !supported.has(type)) { const gap={name:`module:${type}`,status:unknownModuleStatus(type)}; gaps.push(gap); entries.push(gap); return finish(); }
   const pending=[{url:null,path:[],object_ref}]; const visited=new Set(); let origin=null; const started=performance.now(); let count=0;
   const maxPages=transport.policy?.max_pages ?? 100; const maxMs=transport.policy?.max_duration_ms ?? 30000;
   while(pending.length) {
@@ -143,7 +144,7 @@ export async function readObject(transport, reference) {
     if(url && new URL(url).origin!==origin) { const gap={name,status:'external_handoff'}; gaps.push(gap); entries.push(gap); continue; }
     if(!type) type=moduleFrom(url); data.module_type=type;
     const currentType=task.module_type ?? type;
-    if(!supported.has(currentType)) { const gap={name:`module:${currentType ?? 'unknown'}`,status:'not_checked'}; entries.push(gap); gaps.push(gap); break; }
+    if(!supported.has(currentType)) { const gap={name:`module:${currentType ?? 'unknown'}`,status:unknownModuleStatus(currentType)}; entries.push(gap); gaps.push(gap); break; }
     let parsed; let proof;
     try { proof=snapshot(payload,task.object_ref); parsed=extract(parse(payload.html),currentType,url); } catch { parsed=null; }
     if(proof) evidence.push(proof);

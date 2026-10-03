@@ -7,7 +7,8 @@ import { GatewayResult, CapabilityRecord, PROTOCOL_VERSION } from './contracts.m
 // Named read surfaces only. Extensions require owner review; policy can restrict,
 // never add routes/functions. Pluginfile downloads belong to the G3 file adapter.
 const ROUTES = Object.freeze({
-  identity:['',[]],catalog:['my/courses.php',[]],course:['course/view.php',['id']],
+  identity:['',[]],catalog:['my/courses.php',['page']],course:['course/view.php',['id','section']],
+  section:['course/section.php',['id']],
   assignment:['mod/assign/view.php',['id']],page:['mod/page/view.php',['id']],
   book:['mod/book/view.php',['id','chapterid']],folder:['mod/folder/view.php',['id']],
   resource:['mod/resource/view.php',['id']],forum:['mod/forum/view.php',['id']],
@@ -22,7 +23,8 @@ const FUNCTIONS = Object.freeze({
   mod_forum_get_forums_by_courses:['courseids'],
   mod_forum_get_forum_discussions:['forumid','sortorder','page','perpage','groupid'],
   mod_forum_get_discussion_posts:['discussionid','sortby','sortdirection'],
-  core_course_get_enrolled_courses_by_timeline_classification:['classification','limit','offset','sort','customfieldname','customfieldvalue']
+  core_course_get_enrolled_courses_by_timeline_classification:['classification','limit','offset','sort','customfieldname','customfieldvalue'],
+  core_courseformat_get_state:['courseid']
 });
 const SECRET_KEY=/^(?:sesskey|wstoken|.*token|cookie|authorization|password|api[_-]?key|secret|signature|sig|x-amz-.+|x-goog-.+)$/i;
 const REDIRECTS = new Set([301,302,303,307,308]);

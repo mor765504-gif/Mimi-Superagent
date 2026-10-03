@@ -129,3 +129,14 @@ test('malformed transport result is a coverage gap, not an escaped empty result'
   const {readObject}=await api(); const response={async read(){return {unexpected:true};}};
   const result=GatewayResult(await readObject(response,ref('page',904))); assert.equal(result.outcome,'unavailable'); assert.equal(result.data,null);
 });
+
+test('RW-G2 lti is an explicit external handoff, including observed course_module routes',async()=>{
+  const {readObject}=await api();const transport=fakeTransport({});
+  const direct=await readObject(transport,ref('lti',950));
+  assert.equal(direct.outcome,'partial');assert.equal(direct.coverage_gaps[0].status,'external_handoff');assert.equal(transport.calls.length,0);
+  const observed=await readObject(fakeTransport({'course_module:950':{html:'<main>Synthetic launch</main>',url:`${baseUrl}mod/lti/view.php?id=950`}}),ref('course_module',950));
+  assert.equal(observed.data.module_type,'lti');assert.equal(observed.coverage_gaps[0].status,'external_handoff');
+  for(const type of ['cms','groupselect','h5pactivity']) {
+    const unknown=await readObject(transport,ref(type,950));assert.equal(unknown.coverage_gaps[0].status,'not_checked');
+  }
+});
