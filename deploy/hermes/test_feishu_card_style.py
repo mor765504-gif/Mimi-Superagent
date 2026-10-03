@@ -22,6 +22,32 @@ class StyleTests(unittest.TestCase):
         self.assertEqual(panel['header']['icon_position'],'right')
         self.assertEqual(panel['elements'],[child])
 
+    def test_containers_never_use_the_client_default_grey(self):
+        # Live Lark paints nested interactive_container 'default' grey, so each text
+        # block showed a content-width grey slab. Unset backgrounds are transparent.
+        import feishu_result_cards as result
+        import feishu_task_cards as task
+        self.assertEqual(self.style.container([])['background_style'],'cus-clear')
+        clear=self.style.style_tokens()['color']['cus-clear']
+        self.assertEqual(clear,{'light_mode':'rgba(0,0,0,0)','dark_mode':'rgba(0,0,0,0)'})
+        rows=[dict(id=str(i),title='t'+str(i),subtitle='s',tile='SOC',status_class='ok',status_text='已确认',source_url='https://example.org/'+str(i)) for i in range(3)]
+        view=result.validate_result(dict(conclusion='c',groups=[dict(id='g',title='g',rows=rows)],question='接着吗？',buttons=[dict(id='a',label='好',kind='primary'),dict(id='b',label='不',kind='secondary')]))
+        steps=[('web-card_outlined','读取网页','example.com',None,'complete',0.7),('image_outlined','看图','x',None,'error',None)]
+        for card in (result.render_result(view,capabilities={'card_id':'c','revision':1}),task.build_ui_card(steps,True,3.0)):
+            def walk(node):
+                if isinstance(node,dict):
+                    if node.get('tag')=='interactive_container':
+                        self.assertNotEqual(node['background_style'],'default')
+                    for value in node.values():walk(value)
+                elif isinstance(node,list):
+                    for value in node:walk(value)
+            walk(card)
+
+    def test_builtin_feishu_tools_have_chinese_labels(self):
+        import feishu_task_cards as task
+        self.assertEqual(task.step_view({'id':'1','title':'vision_analyze - 这张图里有什么？','status':'error'})[:2],('image_outlined','看图'))
+        self.assertEqual(task.step_view({'id':'2','title':'todo_list','status':'complete'})[:2],('todo_outlined','查看待办'))
+
     def test_dark_light_tokens_and_unknown_tile(self):
         tokens = self.style.style_tokens()
         self.assertEqual(tokens['color']['cus-group'], {'light_mode': 'rgba(120,120,128,0.08)', 'dark_mode': 'rgba(118,118,128,0.18)'})

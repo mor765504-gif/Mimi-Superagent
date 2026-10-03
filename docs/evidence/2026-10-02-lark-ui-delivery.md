@@ -2,6 +2,20 @@
 
 2026-10-03 用户追加范围：当前手边无手机，明确本轮先不验收手机。手机 U5 延期，不阻塞 VPS 与电脑端收尾；电脑通过也不标记全设备 DEVICE_VERIFIED。
 
+## 2026-10-04 续验与前端修复（Claude Code，UTC+8）
+
+两项 U5 缺口已在电脑端真实 Lark「秘秘 UI 验收」群关闭，手机仍按用户要求延期：
+
+- **来源跳转：PASS，不需要改产品。** 真鼠标点击结果卡来源行，标题、磁贴、状态胶囊、箭头四个位置都会打开精确 URL；PR #161 留下的 11 行原卡第 1 行打开 `example.org/synthetic/source-1`。Lark 把链接交给 macOS 默认 Chrome 实例，开在一个独立窗口；上一轮核查的是另一个 Chrome 实例的标签清单，误判为没有导航。临时验证用的「内层容器下发 open_url」候选因此未提交。
+- **真实失败步骤的动态警告：PASS。** 第一次用 `skill_view` 查一个不存在的技能：工具确实以 `success:false` 失败，但 `skill_view` 是进度卡按设计隐藏的发现步骤，卡片显示「完成 · 3 步」，属于选错测试工具，不是缺陷。改用可见的 `vision_analyze` 读取一张不存在的图片后，同一张进度卡从「正在读取网页 · 第 1 步」动态推进到「完成 · 4 步 · 1 步出错」：橙色警告图标，第 2 步标红色「出错」，其余三步显示耗时。
+
+真机复核时发现两处前端缺陷，按对照卡结果修复：
+
+1. **嵌套交互容器的灰底。** 背景为 `default` 的 `interactive_container` 嵌在另一个交互容器里时，Lark 会给它涂灰，导致结果卡和进度卡每个文字块下都有一块和文字等宽的深灰矩形，行与行长短参差。同一张对照卡上，现状 V1 能复现；V2 用透明自定义令牌 `cus-clear` 后干净；V3 用 column_set 也干净但改动面大。最终采用 V2：`container()` 的默认底色改为 `cus-clear`，显式底色（分组、胶囊、按钮、磁贴）不变，组件数不变。
+2. **内置工具缺中文名。** `vision_analyze`、`todo_list` 原先显示英文工具名和通用图标，现改为「看图」`image_outlined`、「查看待办」`todo_outlined`。两个令牌都在官方图标枚举表里，也做过真卡渲染检查（服务端不会拒收错误令牌，错误令牌渲染成坏图占位，所以以渲染结果为准）。
+
+测试：RED 两项（`cus-clear` 默认值、工具标签）失败后修复；本机 Hermes venv 跑 style/result/task/evidence/delivery/patch **149 tests / OK / 12 skip**，12 项 skip 都要 VPS 审计源码或隔离 SDK，由发布分支在 VPS 上补跑。不带仓库根目录的 `PYTHONPATH` 时，`EvidenceRuntimeTests` 会因 `No module named 'adapters'` 报 4 个错，干净的 origin/main 同样如此，属于环境问题。
+
 ## 本轮发布结论（2026-10-03，UTC+8）
 
 U0–U4为记录范围内的CODE_VERIFIED。主线产品 `73b2368c4fcf763ebc4a8abd8e4bc36acf378ae6`，功能修复 [PR #161](https://github.com/mor765504-gif/assisthub/pull/161)；VPS精确发布 `fc5476aea246572f6f205ff324938ca679e1c6a8`，不含并行PR154能力扩展。发布基线受影响result/delivery和安装后E2E **68 tests / 11.026s / OK / 0 skip**；主线受影响回归81项通过，安装E2E的网络与模型边界仍为fake。

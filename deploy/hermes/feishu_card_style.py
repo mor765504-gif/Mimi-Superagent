@@ -16,6 +16,8 @@ COLORS = {
     'cus-bad-fg': ('#D70015', '#FF6961'), 'cus-bad-bg': ('rgba(255,59,48,0.14)', 'rgba(255,69,58,0.20)'),
     'cus-info-fg': ('#0062CC', '#64B5FF'), 'cus-info-bg': ('rgba(0,122,255,0.12)', 'rgba(10,132,255,0.22)'),
     'cus-btn': ('#1C1C1E', '#F2F2F7'), 'cus-btn-text': ('#FFFFFF', '#1C1C1E'),
+    # Lark paints a nested interactive_container's 'default' background grey.
+    'cus-clear': ('rgba(0,0,0,0)', 'rgba(0,0,0,0)'),
 }
 TILES = {'teal': ('#30B0C7', '#40C8E0'), 'indigo': ('#5856D6', '#5E5CE6'),
          'orange': ('#FF9500', '#FF9F0A'), 'pink': ('#FF2D55', '#FF375F'),
@@ -63,7 +65,7 @@ def plain(content, size='cus-body', color='default', lines=1, align='left', widt
     return node
 
 
-def container(elements, *, direction='vertical', background='default', radius='0px', padding='0px', width='fill', height='auto', spacing='0px', behaviors=None):
+def container(elements, *, direction='vertical', background='cus-clear', radius='0px', padding='0px', width='fill', height='auto', spacing='0px', behaviors=None):
     return {'tag':'interactive_container','direction':direction,'background_style':background,'corner_radius':radius,'padding':padding,'width':width,'height':height,'horizontal_spacing':spacing,'vertical_spacing':spacing,'horizontal_align':'left','vertical_align':'center','elements':elements,'behaviors':behaviors or []}
 
 
