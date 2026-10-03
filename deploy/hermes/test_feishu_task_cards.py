@@ -28,6 +28,13 @@ class Clock:
 
 
 class StepViewTests(unittest.TestCase):
+    def test_state_does_not_shadow_installed_adapter_module_loader(self):
+        class Adapter:
+            @staticmethod
+            def _assisthub_task_cards():return cards
+        adapter=Adapter()
+        cards._turns(adapter)
+        self.assertTrue(callable(adapter._assisthub_task_cards),'turn state shadows the installed task-card loader')
     def test_mcp_tools_get_icon_and_chinese_name(self):
         self.assertEqual(cards.step_view({'title': 'mcp__sre_agent__ops_logs'}),
                          ('file-link-text_outlined', '读取服务日志', '', None))
@@ -61,6 +68,21 @@ class StepViewTests(unittest.TestCase):
 
 
 class TurnTests(unittest.TestCase):
+    def test_ui_hides_present_result_in_native_title_and_tool_name_forms(self):
+        forms=[{'title':'present_result - synthetic'},{'title':'present_result'},
+               {'tool_name':'present_result','title':'synthetic'},
+               {'tool_name':'present_result'}]
+        for form in forms:
+            with self.subTest(form=form):
+                turn=cards.Turn(Clock(),ui=True)
+                turn.update([dict(id='hidden',status='complete',**form),
+                             {'id':'real','title':'web_search - present_result documentation','status':'complete'}])
+                self.assertEqual(turn.order,['real'])
+                self.assertNotIn('synthetic',json.dumps(turn.card()))
+        legacy=cards.Turn(Clock())
+        legacy.update([{'id':'legacy','title':'present_result - synthetic','status':'complete'}])
+        self.assertEqual(legacy.order,['legacy'])
+
     def test_running_card_names_the_current_step_and_finished_card_sums_up(self):
         clock = Clock()
         turn = cards.Turn(clock)
@@ -227,3 +249,40 @@ class PatchTests(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class NewProgressTests(unittest.TestCase):
+    def test_new_progress_has_no_header_and_reports_errors_without_success_conversion(self):
+        self.assertTrue(hasattr(cards,'build_ui_card'),'U2 renderer missing')
+        steps=[('internet_outlined','网页搜索','example.org','',st,2.5) for st in ('complete','complete','error','in_progress')]
+        card=cards.build_ui_card(steps,True,12)
+        self.assertNotIn('header',card)
+        self.assertEqual(card['config']['summary']['content'],'完成 · 4 步 · 1 步出错')
+        panel=card['body']['elements'][0]
+        self.assertFalse(panel['expanded'])
+        self.assertEqual(panel['header']['title']['content'],'完成 · 4 步 · 1 步出错')
+        self.assertEqual(panel['header']['icon']['token'],'warning_outlined')
+        self.assertEqual(panel['header']['icon']['color'],'cus-maybe-fg')
+        self.assertIn('进行中',json.dumps(card,ensure_ascii=False))
+        self.assertNotIn('example.org?private',json.dumps(card))
+
+    def test_new_turn_terminal_fences_late_progress_and_preserves_unfinished_steps(self):
+        self.assertTrue(hasattr(cards.Turn,'finish'),'U2 terminal boundary missing')
+        turn=cards.Turn(Clock(),ui=True)
+        turn.update([{'id':'a','title':'web_search','status':'in_progress'}])
+        turn.finish('cancelled')
+        first=turn.card()
+        turn.update([{'id':'a','title':'web_search','status':'complete'},{'id':'late','title':'web_extract','status':'in_progress'}])
+        self.assertEqual(turn.card(),first)
+        self.assertNotIn('网页提取',json.dumps(first,ensure_ascii=False))
+        self.assertIn('进行中',json.dumps(first,ensure_ascii=False))
+
+    def test_empty_and_long_progress_are_protocol_bounded(self):
+        self.assertTrue(hasattr(cards,'build_ui_card'),'U2 renderer missing')
+        from feishu_result_cards import card_metrics
+        self.assertEqual(cards.build_ui_card([],False,0)['config']['summary']['content'],'正在处理')
+        steps=[('internet_outlined','网页搜索','https://example.org/a?token=secret#private',None,'complete',1) for _ in range(40)]
+        with self.assertRaises(ValueError):cards.build_ui_card(steps,True,40)
+        small=cards.build_ui_card(steps[:4],False,4)
+        self.assertNotIn('token=',json.dumps(small))
+        self.assertLessEqual(card_metrics(small)['components'],200)

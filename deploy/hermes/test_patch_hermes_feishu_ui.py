@@ -1,0 +1,295 @@
+"""Offline installation on the exact c07501ec snapshot, never on runtime files."""
+import importlib
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+import tarfile
+import unittest
+from unittest.mock import patch
+
+UPSTREAM=Path(os.environ.get('HERMES_UI_SOURCE_ROOT',str(Path.home()/'.hermes/hermes-agent'))).expanduser()
+COMMIT='c07501ec411b5364e5b12b7258c25a6a4c758545'
+FILES=('gateway/platforms/base.py','plugins/platforms/feishu/adapter.py','gateway/run_turn.py','gateway/run_shutdown.py')
+
+
+def require_source(root):
+    try:
+        result=subprocess.run(['git','-C',str(root),'cat-file','-e',COMMIT+'^{commit}'],capture_output=True)
+    except OSError as exc:
+        raise unittest.SkipTest(f'exact Hermes Git object {COMMIT} unavailable at {root}: {exc}') from exc
+    if result.returncode:
+        raise unittest.SkipTest(f'exact Hermes Git object {COMMIT} unavailable at {root}; set HERMES_UI_SOURCE_ROOT')
+
+
+def installed_python(root):
+    return Path(os.environ.get('HERMES_UI_PYTHON',str(root/'venv/bin/python'))).expanduser()
+
+
+class PortableSourceTests(unittest.TestCase):
+    def test_missing_exact_source_is_explicit_skip_and_interpreter_is_configurable(self):
+        with tempfile.TemporaryDirectory() as temp:
+            with self.assertRaisesRegex(unittest.SkipTest,COMMIT):require_source(Path(temp))
+            with patch.dict(os.environ,{'HERMES_UI_PYTHON':'/synthetic/python'}):
+                self.assertEqual(installed_python(Path(temp)),Path('/synthetic/python'))
+
+
+class PatchTests(unittest.TestCase):
+    def setUp(self):
+        require_source(UPSTREAM)
+        self.assertIsNotNone(importlib.util.find_spec('patch_hermes_feishu_ui'),'U4 patcher missing')
+        self.p=importlib.import_module('patch_hermes_feishu_ui')
+        self.tmp=tempfile.TemporaryDirectory();self.addCleanup(self.tmp.cleanup)
+        self.root=Path(self.tmp.name).resolve()
+        # The source of this fixture is a real, explicitly pinned Git object.
+        for rel in (*FILES,'pyproject.toml'):
+            data=subprocess.check_output(['git','-C',str(UPSTREAM),'show',COMMIT+':'+rel])
+            path=self.root/rel;path.parent.mkdir(parents=True,exist_ok=True);path.write_bytes(data)
+        (self.root/'.hermes-source-commit').write_text(COMMIT+'\n')
+
+    def snapshot(self):return {str(p.relative_to(self.root)):p.read_bytes() for p in self.root.rglob('*') if p.is_file()}
+
+    def test_check_is_read_only_install_compiles_and_second_install_is_identical(self):
+        before=self.snapshot();self.assertEqual(self.p.main([str(self.root),'--check']),0)
+        self.assertEqual(before,self.snapshot())
+        self.assertEqual(self.p.main([str(self.root)]),0);after=self.snapshot()
+        for rel in FILES:compile((self.root/rel).read_text(),rel,'exec')
+        self.assertEqual(self.p.main([str(self.root)]),0);self.assertEqual(after,self.snapshot())
+        self.assertIn('native_gate_for_turn',(self.root/'gateway/run_turn.py').read_text())
+
+    def test_version_or_glue_anchor_drift_refuses_before_any_write(self):
+        (self.root/'.hermes-source-commit').write_text('different')
+        before=self.snapshot();self.assertEqual(self.p.main([str(self.root)]),1);self.assertEqual(before,self.snapshot())
+        (self.root/'.hermes-source-commit').write_text(COMMIT)
+        path=self.root/'gateway/platforms/base.py'
+        path.write_text(path.read_text().replace('async def send_final_ledgered(','async def missing_final(',1))
+        before=self.snapshot();self.assertEqual(self.p.main([str(self.root)]),1);self.assertEqual(before,self.snapshot())
+
+    def test_preflight_compile_failure_leaves_all_files_unchanged(self):
+        path=self.root/'gateway/run_shutdown.py';path.write_text(path.read_text()+'\n!invalid\n')
+        before=self.snapshot();self.assertEqual(self.p.main([str(self.root)]),1);self.assertEqual(before,self.snapshot())
+
+    def test_write_exception_restores_all_original_files(self):
+        before=self.snapshot();original=self.p._write;calls=[]
+        def failure(path,data):
+            calls.append(path)
+            if len(calls)==3:raise OSError('synthetic interrupted write')
+            return original(path,data)
+        with patch.object(self.p,'_write',failure):self.assertEqual(self.p.main([str(self.root)]),1)
+        self.assertEqual(before,self.snapshot())
+
+    def test_process_interrupt_requires_explicit_recovery_check_never_repairs(self):
+        before=self.snapshot();original=self.p._write;calls=[]
+        def killed(path,data):
+            calls.append(path)
+            if len(calls)==3:raise KeyboardInterrupt('synthetic process death')
+            return original(path,data)
+        with patch.object(self.p,'_write',killed):
+            with self.assertRaises(KeyboardInterrupt):self.p.main([str(self.root)])
+        interrupted=self.snapshot();self.assertNotEqual(before,interrupted)
+        self.assertEqual(self.p.main([str(self.root),'--check']),1);self.assertEqual(interrupted,self.snapshot())
+        self.assertEqual(self.p.main([str(self.root),'--recover']),0);self.assertEqual(before,self.snapshot())
+
+    def test_recovery_refuses_to_overwrite_external_edit(self):
+        original=self.p._write;calls=[]
+        def killed(path,data):
+            calls.append(path)
+            if len(calls)==2:raise KeyboardInterrupt()
+            return original(path,data)
+        with patch.object(self.p,'_write',killed):
+            with self.assertRaises(KeyboardInterrupt):self.p.main([str(self.root)])
+        calls[0].write_bytes(b'# external unique edit\n')
+        before=self.snapshot();self.assertEqual(self.p.main([str(self.root),'--recover']),1);self.assertEqual(before,self.snapshot())
+
+    def test_old_task_patch_then_ui_and_ui_then_old_are_order_compatible(self):
+        old=importlib.import_module('patch_hermes_feishu_task_cards')
+        for rel,data in old.plan(self.root).items():old._write(self.root/rel,data)
+        self.assertEqual(self.p.main([str(self.root)]),0)
+        after=self.snapshot()
+        self.assertFalse(old.plan(self.root),'old patch must not overwrite the UI helper')
+        self.assertEqual(after,self.snapshot())
+
+@unittest.skipUnless(os.environ.get('HERMES_UI_SDK_PATH'),'isolated SDK path required for installed-entrypoint smoke')
+class InstalledNativeTests(unittest.TestCase):
+    def test_actual_installed_entrypoints_with_fake_network_and_intelligence(self):
+        require_source(UPSTREAM)
+        interpreter=installed_python(UPSTREAM)
+        if not interpreter.is_file():
+            self.skipTest(f'installed-entrypoint interpreter unavailable at {interpreter}; set HERMES_UI_PYTHON')
+        p=importlib.import_module('patch_hermes_feishu_ui')
+        with tempfile.TemporaryDirectory() as temp:
+            root=Path(temp).resolve()/'source';root.mkdir()
+            archive=root.parent/'source.tar'
+            with archive.open('wb') as output:subprocess.run(['git','-C',str(UPSTREAM),'archive',COMMIT],stdout=output,check=True)
+            with tarfile.open(archive) as bundle:bundle.extractall(root)
+            (root/'.hermes-source-commit').write_text(COMMIT)
+            self.assertEqual(p.main([str(root)]),0)
+            script=root.parent/'native-e2e.py';script.write_text(NATIVE_E2E)
+            home=root.parent/'home';home.mkdir()
+            env=dict(PATH=os.environ.get('PATH','/usr/bin:/bin'),PYTHONPATH=str(root)+os.pathsep+os.environ['HERMES_UI_SDK_PATH'],HERMES_HOME=str(home),PYTHONDONTWRITEBYTECODE='1',HERMES_FEISHU_UI_MODE='test',HERMES_FEISHU_UI_TEST_CHAT_IDS='synthetic-chat')
+            completed=subprocess.run([str(interpreter),str(script)],cwd=root,env=env,capture_output=True,text=True,timeout=60)
+            self.assertEqual(completed.returncode,0,completed.stdout+completed.stderr)
+            self.assertIn('INSTALLED_NATIVE_FAKE_E2E_PASS',completed.stdout)
+
+
+NATIVE_E2E=r'''
+import asyncio,json,os,socket,weakref
+from pathlib import Path
+from types import SimpleNamespace as NS
+from contextlib import nullcontext
+def deny(*a,**kw):raise AssertionError('network forbidden in offline smoke')
+socket.socket.connect=deny;socket.create_connection=deny
+from gateway.config import GatewayConfig,PlatformConfig,Platform
+from gateway.session import SessionStore
+from gateway.session_identity import RoutingIdentity
+from gateway.platforms.base import MessageEvent,MessageType
+from gateway.run_turn import GatewayTurnMixin
+from gateway.run_turn_runner import TurnRunner
+from plugins.platforms.feishu import adapter as adapter_module
+from assisthub_feishu_ui import feishu_ui_delivery as ui
+assert str(Path(adapter_module.__file__).resolve()).startswith(str(Path.cwd()))
+assert adapter_module._load_lark_oapi(),'isolated SDK import missing'
+home=Path(os.environ['HERMES_HOME'])
+config=GatewayConfig()
+store=SessionStore(home/'sessions',config)
+adapter=adapter_module.FeishuAdapter(PlatformConfig(enabled=True,extra={'app_id':'synthetic-app','app_secret':'synthetic-offline-only'}))
+adapter._owner_profile=None
+created=[];patched=[];cards={};handled=[]
+def response(mid):return NS(success=lambda:True,data=NS(message_id=mid))
+def create(request):
+    body=request.request_body;mid='synthetic-message-'+str(len(created)+1)
+    created.append((body.msg_type,body.content,body.uuid,request.uri,request.paths.get('message_id')))
+    if body.msg_type=='interactive':cards[mid]=json.loads(body.content)
+    return response(mid)
+def edit(request):
+    mid=request.message_id;cards[mid]=json.loads(request.request_body.content);patched.append(mid);return response(mid)
+def get(request):return NS(success=lambda:True,data=NS(items=[NS(body=NS(content=json.dumps(cards[request.message_id])))]))
+adapter._client=NS(im=NS(v1=NS(message=NS(create=create,reply=create,patch=edit,get=get))))
+async def blocking(method,request):return method(request)
+adapter._run_blocking=blocking
+class Runner(GatewayTurnMixin):
+    session_store=store
+    config=config
+    def _profile_scope_for_source(self,source):return nullcontext()
+    def _profile_name_for_source(self,*a,**kw):return None
+    def _delivery_adapter_for(self,source):return adapter
+    async def _run_agent_inner(self,message,context_prompt,history,source,session_id,**kw):
+        assert ui.CURRENT.get() is not None,'real _run_agent failed to bind presentation context'
+        assert ui.REQUEST_GUIDANCE in context_prompt
+        ui.ensure_tool_registered()
+        from toolsets import resolve_toolset
+        assert 'present_result' in resolve_toolset('assisthub-ui')
+        await adapter.send_native_task_card_progress(source.chat_id,[{'id':'1','title':'web_search - synthetic search','status':'in_progress'}])
+        await adapter.send_native_task_card_progress(source.chat_id,[{'id':'1','title':'web_search - synthetic search','status':'complete'}])
+        await native_cleanup(source)
+        assert len(created)==1 and len(patched)==2,'existing progress cleanup must only patch'
+        await adapter.send_native_task_card_progress(source.chat_id,[{'id':'late-cleanup','title':'web_search - late','status':'complete'}])
+        assert len(created)==1 and len(patched)==2,'late progress after cleanup must stay closed'
+        result=await asyncio.to_thread(ui.present_result,{'conclusion':'合成完成','groups':[],'question':'接着查吗？','buttons':[{'id':'go','label':'接着查','kind':'primary'}]})
+        assert json.loads(result)['status']=='staged'
+        return {'final_response':'tail which must not be sent'}
+runner=Runner();adapter.gateway_runner=runner
+async def native_cleanup(source):
+    # Exact c075 TurnRunner finally block and its actual reply_to/metadata call.
+    ctx=NS(_run_still_current=lambda:False,source=source,_progress_reply_to=source.message_id,_progress_metadata={})
+    await TurnRunner(runner,ctx)._send_native_task_card_progress(adapter)
+native_build=adapter.build_source
+def build(**kw):
+    source=native_build(**kw)
+    # Fake host routing registry; use the real frozen native identity object.
+    source._identity=RoutingIdentity('default','default',home,home,multiplexed=False,transport=weakref.ref(adapter))
+    return source
+adapter.build_source=build
+source=build(chat_id='synthetic-chat',chat_type='group',user_id='synthetic-user',message_id='synthetic-root')
+entry=store.get_or_create_session(source)
+async def sender(identity):return {'user_id':identity.open_id,'user_name':'synthetic user','user_id_alt':''}
+adapter._resolve_sender_profile=sender
+async def handle(incoming):
+    assert incoming.message_type is MessageType.TEXT and incoming.text=='接着查'
+    b=ui.bind_turn(adapter,incoming.source,entry.session_id,incoming.message_id,'synthetic-root')
+    incoming._assisthub_ui=b
+    incoming._gateway_active_turn_session_key=entry.session_key
+    incoming._gateway_active_turn_token=store.mark_turn_active(entry.session_key)
+    prepared=runner._PreparedTurn([], '',incoming.text,incoming.text,None,None,entry.session_id,'native-input-'+incoming.message_id)
+    ui.native_gate_for_turn(runner,incoming,prepared)
+    assert store.has_input_owner(entry.session_id,prepared.persistence_owner)
+    handled.append(incoming.message_id)
+adapter.handle_message=handle
+async def typing(*a,**kw):return None
+adapter.send_typing=typing;adapter.stop_typing=typing
+async def main():
+    adapter._loop=asyncio.get_running_loop()
+    for index,tasks in enumerate((None,[],[{'id':'present','title':'present_result - synthetic','status':'complete'}],[{'id':'present','tool_name':'present_result','status':'complete'}])):
+        eid='synthetic-no-tools-'+str(index)
+        no_tools=MessageEvent(text='synthetic plain input',message_type=MessageType.TEXT,source=source,message_id=eid)
+        bound=ui.bind_turn(adapter,source,entry.session_id,eid,eid);no_tools._assisthub_ui=bound
+        token=ui.CURRENT.set(bound)
+        try:
+            if tasks is not None:await adapter.send_native_task_card_progress(source.chat_id,tasks)
+            await native_cleanup(source)
+            await adapter.send_native_task_card_progress(source.chat_id,[{'id':'late-empty-cleanup','title':'web_search','status':'complete'}])
+        finally:ui.CURRENT.reset(token)
+        assert not created and not patched,('empty/native presentation cleanup created progress',tasks,created,patched)
+        plain,_=await adapter.send_final_ledgered(no_tools,entry.session_key,'合成普通结果。',{},reply_to=eid)
+        assert plain.success and len(created)==1 and created[0][4]==eid
+        assert not bound.store.peek_delivery(bound.turn,'progress')
+        created.clear();patched.clear();cards.clear()
+    event=MessageEvent(text='synthetic input',message_type=MessageType.TEXT,source=source,message_id='synthetic-root')
+    b=ui.bind_turn(adapter,source,entry.session_id,event.message_id,'synthetic-root');assert b
+    event._assisthub_ui=b
+    await runner._run_agent(event.text,'native-context',[],source,entry.session_id,inbound_message_id=event.message_id,event_message_id='synthetic-root',session_key=entry.session_key)
+    result,owner=await adapter.send_final_ledgered(event,entry.session_key,'tail which must not be sent',{},reply_to='synthetic-root')
+    assert result.success and owner is adapter
+    assert len(created)==2 and len(patched)==2,(created,patched)
+    assert created[0][3].endswith('/:message_id/reply') and created[0][4]=='synthetic-root' and created[1][3].endswith('/messages') and created[1][4] is None
+    assert 'tail which' not in created[1][1]
+    await adapter.send_final_ledgered(event,entry.session_key,'different tail',{},reply_to='synthetic-root')
+    assert len(created)==2
+    # Late progress carries its original request context, as native queue tasks do.
+    token=ui.CURRENT.set(b)
+    try:await adapter.send_native_task_card_progress(source.chat_id,[{'id':'late-ui','title':'web_search - late','status':'in_progress'}])
+    finally:ui.CURRENT.reset(token)
+    cid=ui.digest([ui.NAMESPACE,ui.asdict(b.turn)])[:32]
+    from lark_oapi.event.callback.model.p2_card_action_trigger import P2CardActionTrigger
+    click=P2CardActionTrigger({'header':{'app_id':'synthetic-app'},'event':{'operator':{'open_id':'synthetic-user'},'context':{'open_chat_id':'synthetic-chat','open_message_id':result.message_id},'action':{'value':{'namespace':ui.NAMESPACE,'card_id':cid,'revision':1,'button_id':'go'}}}})
+    reply=await asyncio.to_thread(adapter._on_card_action_trigger,click)
+    assert reply.toast.content=='已接纳'
+    await asyncio.sleep(.05)
+    again=await asyncio.to_thread(adapter._on_card_action_trigger,click)
+    assert again.toast.content=='已经选过了'
+    await asyncio.sleep(.05)
+    assert len(handled)==1,handled
+    assert b.store.event_status(handled[0])=='native_admitted'
+    assert b.store.claim(handled[0]) is None
+    assert b.store.card(cid)['state']=='selected'
+    # Restart reconciliation uses the REAL native transcript store, not a bool fixture.
+    from dataclasses import replace
+    def queued(name):
+        turn=replace(b.turn,turn='synthetic-'+name)
+        cid=b.store.create_choice(turn,[{'id':'go','label':'接着查'}],message_id='synthetic-'+name,route={'session_key':entry.session_key,'thread_id':None,'chat_type':'group'})
+        return b.store.accept(cid,1,'go',turn)['event_id'],cid
+    missing,c_missing=queued('unaccepted')
+    b.store.claim(missing,owner_pid=99999999);b.store.native_prepared(missing,entry.session_id,'owner-not-written')
+    assert not store.has_input_owner(entry.session_id,'owner-not-written')
+    await ui.recover_adapter(adapter)
+    assert handled.count(missing)==1 and b.store.event_status(missing)=='native_admitted'
+    committed,c_committed=queued('receipt-lost')
+    b.store.claim(committed,owner_pid=99999999);b.store.native_prepared(committed,entry.session_id,'native-proof')
+    store.append_to_transcript(entry.session_id,{'role':'user','content':'接着查','message_id':committed,'display_metadata':{'gateway_input_owner':'native-proof'}})
+    assert store.has_input_owner(entry.session_id,'native-proof')
+    await ui.recover_adapter(adapter)
+    assert committed not in handled and b.store.event_status(committed)=='native_admitted'
+    unknown,c_unknown=queued('query-unknown')
+    b.store.claim(unknown,owner_pid=99999999);b.store.native_prepared(unknown,entry.session_id,'unreadable-owner')
+    query=store.has_input_owner
+    def unreadable(*a):raise OSError('synthetic native read failure')
+    store.has_input_owner=unreadable
+    try:await ui.recover_adapter(adapter)
+    finally:store.has_input_owner=query
+    assert unknown not in handled and b.store.event_status(unknown)=='unknown'
+    assert b.store.card(c_unknown)['state']=='selected' and b.store.claim(unknown) is None
+    print('INSTALLED_NATIVE_FAKE_E2E_PASS: exact installed run_agent/progress/final/callback; native transcript receipt; no HTTP')
+asyncio.run(main())
+'''
+
+if __name__=='__main__':unittest.main()

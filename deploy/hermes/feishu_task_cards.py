@@ -182,16 +182,22 @@ class Turn:
     """One turn's card: remembers every step it has seen, with timing, across updates
     (the gateway only passes the last eight tasks)."""
 
-    def __init__(self, clock=time.monotonic):
+    def __init__(self, clock=time.monotonic, *, ui=False):
         self.clock = clock
+        self.ui, self.finished, self.outcome = ui, False, None
         self.t0 = clock()
         self.order, self.steps = [], {}
         self.message_id = None
         self.lock = None  # created on first use, inside the gateway's event loop
 
     def update(self, tasks):
+        if self.ui and self.finished:
+            return
         now = self.clock()
         for task in tasks:
+            if self.ui and (task.get('tool_name') == 'present_result'
+                            or str(task.get('title') or '').partition(' - ')[0].strip() == 'present_result'):
+                continue
             view = step_view(task)
             if view is None:
                 continue
@@ -205,24 +211,32 @@ class Turn:
                 s['end'] = now
             s['status'] = status
 
+    def finish(self, outcome="complete"):
+        if self.ui and not self.finished:
+            self.finished, self.outcome = True, outcome
+            self.ended_at = self.clock()
+
     def brands(self):
         return {self.steps[t]['view'][3] for t in self.order} - {None}
 
     def card(self, finished=False, icon_keys=None):
-        now = self.clock()
+        now = self.ended_at if self.ui and self.finished else self.clock()
+        finished = finished or (self.ui and self.finished)
         steps = []
         for tid in self.order:
             s = self.steps[tid]
-            status = s['status'] if not (finished and s['status'] == 'in_progress') else 'complete'
+            status = s['status'] if self.ui or not (finished and s['status'] == 'in_progress') else 'complete'
             secs = (s['end'] if s['end'] is not None else (now if finished else None))
             steps.append(s['view'] + (status, None if secs is None else secs - s['start']))
+        if self.ui:
+            return build_ui_card(steps, finished, now - self.t0, icon_keys, outcome=self.outcome)
         return build_card(steps, finished, now - self.t0, icon_keys) if steps else None
 
 
 # ── adapter glue (lark_oapi only imported here) ──────────────────────────────────────────
 
 def _turns(adapter):
-    return adapter.__dict__.setdefault('_assisthub_task_cards', {})
+    return adapter.__dict__.setdefault('_assisthub_task_card_turns', {})
 
 
 def _cache_path():
@@ -326,3 +340,41 @@ async def stop_progress(adapter, chat_id, reply_to=None, metadata=None):
         card = turn.card(finished=True, icon_keys=await icon_keys(adapter, turn.brands()))
         if card is not None:
             await _publish(adapter, chat_id, turn, card, reply_to, metadata)
+
+
+# JSON 2.0 fields are from the official v2 plain-text/container/panel docs;
+# the colour/title/mobile checks remain device acceptance, not fixture claims.
+def build_ui_card(steps, finished, elapsed, icon_keys=None, *, outcome=None):
+    from feishu_card_style import style_tokens, plain, container, icon, panel, source_label
+    from feishu_result_cards import card_metrics, CardLimitExceeded
+    icon_keys=icon_keys or {}
+    errors=sum(s[4]=='error' for s in steps)
+    if outcome in ('cancelled','failed'):
+        title=('已停止' if outcome=='cancelled' else '处理未完成')+' · %d 步'%len(steps)
+        token,color='warning_outlined','cus-maybe-fg'
+    elif finished:
+        title='完成 · %d 步 · '%len(steps)+('%d 步出错'%errors if errors else _seconds(elapsed))
+        token,color=('warning_outlined','cus-maybe-fg') if errors else ('done_outlined','cus-text-3')
+    else:
+        current=next((i for i in range(len(steps)-1,-1,-1) if steps[i][4]=='in_progress'),len(steps)-1)
+        title=('正在%s · 第 %d 步'%(steps[current][1],current+1)) if steps else '正在处理'
+        token,color='loading_outlined','cus-text-3'
+    elements=[]
+    for i,(tool_token,label,detail,brand,status,secs) in enumerate(steps):
+        if i:elements.append({'tag':'hr','margin':'0px 0px 0px 30px'})
+        step_icon={'tag':'custom_icon','img_key':icon_keys[brand]} if brand in icon_keys else icon(tool_token)
+        texts=[plain(label,icon=step_icon)]
+        if detail:
+            try:short=source_label(detail)
+            except ValueError:short=detail.split('?',1)[0].split('#',1)[0][:80]
+            texts.append(plain(short,'cus-sub','cus-text-2'))
+        if status in ('error','in_progress'):
+            cls='bad' if status=='error' else 'info'
+            tail=container([plain('出错' if status=='error' else '进行中','cus-sub','cus-'+cls+'-fg',width='auto')],background='cus-'+cls+'-bg',radius='10px',padding='2px 9px',width='auto')
+        else:tail=plain(_seconds(secs) if secs is not None else '完成','cus-sub','cus-text-3',width='auto')
+        elements.append(container([container(texts,spacing='2px'),tail],direction='horizontal',padding='8px 0px',spacing='10px'))
+    body=panel(title,[container(elements,background='cus-group',radius='12px',padding='4px 12px')],token=token,color=color)
+    body['header']['icon_position']='left'
+    card={'schema':'2.0','config':{'update_multi':True,'width_mode':'default','summary':{'content':title},'style':style_tokens()},'body':{'elements':[body]}}
+    if card_metrics(card)['components']>200:raise CardLimitExceeded('progress_component_budget_exceeded')
+    return card
