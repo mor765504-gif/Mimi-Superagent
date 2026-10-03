@@ -60,6 +60,7 @@ TOOL_ZH = {
     'web_search': ('internet_outlined', '网页搜索'), 'web_extract': ('web-card_outlined', '读取网页'),
     'terminal': ('command_outlined', '运行命令'), 'memory': ('wiki-book_outlined', '翻看记忆'),
     'session_search': ('history-search_outlined', '翻看历史对话'), 'delegate_task': ('robot_outlined', '交给助手处理'),
+    'vision_analyze': ('image_outlined', '看图'), 'todo_list': ('todo_outlined', '查看待办'),
     # Others
     'study_book': ('wiki-book_outlined', '学习书籍'), 'get_learning_progress': ('graduation_outlined', '查看学习进度'),
     'query_learned_material': ('doc-search_outlined', '查学过的内容'), 'enroll_learning_book': ('add-doc_outlined', '登记新书'),
