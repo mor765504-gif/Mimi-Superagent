@@ -89,3 +89,99 @@ configure host limits/root, register tools/envelope projection, and pass seriali
 evidence to M2/M3/M4/D1. No capability-contract change requested. Real PDF parsing
 needs an I0-owned dependency decision and real-parser verification if later enabled.
 No Core/deploy/lock files are changed. Roll back by deleting this new package.
+
+## M3 vision / OCR / Omni
+
+M3 adds three host-injected entry points, consuming `capability/v1` without
+changing the contracts, M1 or M2:
+
+```python
+inspect_visual(material_ref: MaterialRef, question: str, options, *, host_ctx, client) -> CapabilityResult
+ocr_image(material_ref: MaterialRef, options, *, host_ctx, client) -> CapabilityResult
+analyze_omni(material_ref: MaterialRef, question: str, options, *, host_ctx, client) -> CapabilityResult
+```
+
+`vision.VISUAL_TOOL_SCHEMA` and `ocr.OCR_TOOL_SCHEMA` describe model-facing inputs.
+Options accept only `language: str | null` and `table_mode: bool`; questions are
+nonblank text of at most 2000 characters. Host bindings never come from tool JSON.
+The package internally depends on M1 `intake._load_material` to obtain controlled
+bytes, verify real type, and check original hashes before/after the read. It does
+not open model-supplied paths. HTML, mismatched types and absolute blob references
+fail before provider dispatch. PDF OCR explicitly requires an unavailable
+rasterizer; no dependency, local OCR engine or replacement model is installed.
+
+Additional trusted host configuration:
+
+- `bailian_binding`: M2 `BailianBinding`; `visual_model_id`, `ocr_model_id`, and
+  optional `omni_model_id`: the exact host-selected IDs, with no fallback.
+- `provider_capabilities[model_id]`: `input_modalities` array containing `image`,
+  `protocol`, positive integer `max_image_bytes`, `max_pixels`, and
+  `max_output_tokens`. Missing records/modalities/limits fail closed before sending.
+- `uncertain_confidence_below`: finite 0..1, default 0.8.
+- M2 additionally requires trusted nonblank `task_ref` and `attempt_id`; host-owned
+  `data_category` defaults to `image` and must match the binding's data policy.
+  I0 must bind these to the authenticated task and assign/fence attempts before
+  dispatch. M3 has no durable attempt store, restart recovery or automatic retry.
+
+The integrated M2 signatures are `BailianClient(binding, transport, secret_reader,
+usage_sink)`, `request(task, binding)`, `submit(task, binding)`,
+`poll(provider_job_id, binding)`, and `fetch_result(result_url, binding, *,
+max_bytes=8*1024*1024, expected_mime='application/json')`. Images fit its existing
+OpenAI-compatible chat payload and configurable data-policy allowlist. M3 passes
+base64 data URLs; no public hosting, compression or downsampling occurs. PNG IHDR
+and JPEG SOF parsing determine dimensions, without a full codec decoder. Other
+image types or malformed dimension metadata carry `image_dimensions_unknown`;
+no pixel size or bbox is guessed. Known byte/pixel excess is rejected.
+
+Structured provider output requires `fields` and `tables` arrays; OCR additionally
+requires `text`. Fields have `name`, `type`, verbatim `text`, interpreted `value`,
+`legible` and `confidence`. Tables have 1-based `table`, declared `rows` and
+`columns`, and `cells`; each cell has 1-based `row`/`column`, positive
+`row_span`/`col_span`, `text`, `legible` and `confidence`. Optional bbox uses original
+pixel coordinates. Missing required keys, duplicate JSON keys, nonfinite numbers
+or unparseable JSON produce partial results, with raw text as derived evidence.
+No fake fields are inferred from that text.
+
+Cells retain original order and spans in data. Evidence uses the exact
+`table_cell` locator contract; overlaps, out-of-bounds spans and incomplete grids
+carry `table_structure_inconsistent` without padding or reordering. Bboxes become
+locators only within known image dimensions; otherwise `bbox_unverifiable` is
+reported. Evidence items are serialized `EvidenceItem`s, reference the original
+blob, and use `ocr` for OCR extraction or `derived` for visual/Omni interpretation.
+Model identity comes from the response; missing identity carries
+`model_id_unconfirmed`. Finish-length, token-limit and truncated-JSON signals
+produce `provider_output_truncated` and `complete: false`.
+
+Sensitive amount/date/negation fields become `uncertain: true` on poor legibility,
+low confidence or failed deterministic checks. Their value becomes their verbatim
+source fragment, with `uncertain_reason`; no corrected guess is returned. Amounts
+use strict decimal/grouping syntax with optional currency; dates accept legal
+calendar dates with year first or explicit English month names. Ambiguous numeric
+day/month dates are not guessed. Negation checks use conservative English/Chinese
+markers and recognized boolean/text interpretations; this is not a semantic
+proof for arbitrary prose. If an independent reading is present in the same
+response's `ocr_fields`/`vl_fields` (`name`, `text`), numeric/negation disagreement
+also marks the primary field uncertain. M3 does not launch a second provider call.
+
+Usage is recorded through **the injected M2 client's**
+`usage_sink.record_once(attempt_id, record)` once per dispatch, including sent
+provider failures. Missing usage is null with `usage_status: unknown`, never zero.
+A sink outage produces partial + `usage_record_pending` and an explicit unresolved
+unknown usage reference. Pre-send rejection creates no usage record. Durable
+record idempotency and any recovery belong to the host/M2 sink.
+
+Omni evidence is labeled `purpose: specialist_comparison`, independent of ASR and
+frames. Missing configuration yields `omni_not_configured`. `openai_chat` and
+`openai_responses` have separate payload shapes. **M2 handoff required:** the actual
+M2 `request` supports only `/chat/completions`; responses-mode Omni is therefore
+unavailable with that client and has only injected-fake-client verification.
+Unknown protocols are never sent. Vision and OCR do not import Omni.
+
+The repository-root unittest command above covers M1, M2 and M3 using only
+synthetic in-checkout PNG/JPEG bytes, fake transports and fake credentials. Real
+provider access, OCR/vision quality, actual model IDs/limits/prices and costs are
+unverified pending AUTH-2/V8. This package sends no private material and performs
+no live calls. I0 still owns tool/MCP registration, Core envelope projection
+(partial to unknown), host capability provenance and durable task/usage wiring.
+No capability-contract change is requested. Rollback: delete the seven new M3
+files and this appended section; M1/M2 files remain unchanged.
