@@ -122,3 +122,11 @@ test("T4: upsert returns the resulting fetch and extraction status", async () =>
   await upsertAsset(client, asset());
   assert.match(client.calls[0].sql, /RETURNING id, \(xmax = 0\) AS inserted, fetch_status, extraction_status/);
 });
+
+test('G5 injected HTTP forum failure is an error while other forums continue', async () => {
+  const { reply, ref, transport } = await import('./gateway/tests/changes_fakes.mjs');
+  const { captureHttpTargets } = await import('./gateway/sync_bridge.mjs');
+  const targets = [target({object_ref:ref('forum',1)}),target({object_ref:ref('forum',2),forumUrl:'https://moodle.example.test/mod/forum/view.php?id=2'})];
+  const stats = await captureAttendanceTargets(null,{},targets,{transport:transport(),httpCapture:captureHttpTargets,readObject:async(_t,r)=>r.object_id===1?reply(null,'login_required'):reply({posts:[],documents:[],links:[]}),currentWeek:null});
+  assert.equal(stats.forums,1);assert.equal(stats.outcome,'login_required');assert.ok(stats.errors.some(e=>e.includes('login_required')));
+});

@@ -147,3 +147,8 @@ test("abort before start exits immediately", async () => {
 test("course set key ignores order", () => {
   assert.equal(courseSetKey([{ url: "b" }, { url: "a" }]), courseSetKey([{ url: "a" }, { url: "b" }]));
 });
+
+test('G5 HTTP login_required cannot be reported as an empty successful capture', async () => {
+  const { run, log } = harness({passes:1,capture:async()=>({outcome:'login_required',errors:['forum:login_required'],discussions:0})});
+  await run;assert.equal(log.health[0].status,'login_required');assert.equal(log.health[0].last_success,null);
+});
