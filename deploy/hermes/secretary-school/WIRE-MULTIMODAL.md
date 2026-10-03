@@ -2,8 +2,8 @@
 
 WIRE-I0 update: school optional allowlist/toolsets, authenticated prefix gate and
 host attachment registration are implemented and locally fake-tested. Deployment
-remains blocked by the omitted Core package-level tools/__init__.py write scope;
-see WIRE-MG.md WIRE-I0 deployment order. Canonical Core usage linkage is a gap.
+uses the corrected isolated school target below; see WIRE-MG.md WIRE-I0
+deployment order. The former package-level Core blocker was resolved in WIRE-I0b. Canonical Core usage linkage is a gap.
 
 Repository implementation only. No deployment, network, provider calls, commit,
 merge or push was performed. Worker test baseline: `a41cc18618b240a782301c71469e1e23a9cf9db7`
@@ -13,15 +13,19 @@ shared capability contracts or configuration entry. No remote fetch was allowed.
 
 ## Production choices
 
-- School default profile: `/home/hermes/.hermes/config.yaml`; service user `hermes`;
-  interpreter `/opt/assisthub-school/venv/bin/python`.
+- C0 readback correction (2026-10-04): isolated unit `assisthub-school.service`,
+  user/group `assisthub-school` (uid 992), `HERMES_HOME=/var/lib/assisthub-school/.hermes/profiles/school`;
+  config is `assisthub-school:assisthub-school 0600`. Both scripts resolve User
+  and HERMES_HOME from `systemctl show assisthub-school.service -p User -p Environment`
+  and abort before writes on missing/ambiguous values. Interpreter:
+  `/opt/assisthub-school/venv/bin/python`. This worker has not re-observed production.
 - Factory: `adapters.multimodal.production:load_host_context`.
 - Root-installed identity/policy projection:
-  `/etc/assisthub-providers/multimodal-host.json`, root:hermes 0640. It contains
+  `/etc/assisthub-providers/multimodal-host.json`, root:assisthub-school 0640. It contains
   only `owner`, `chat`, `blob_root`, `free_quota_only_confirmed`; identity comes
-  from the same `/etc/assisthub-school/runtime.json` used by Core. Hermes receives
+  from the same `/etc/assisthub-school/runtime.json` used by Core. The school user receives
   no new access to that private runtime file or to Core's keys/database.
-- Blob/state root: `/var/lib/assisthub-school/multimodal-blobs`, hermes:hermes 0700.
+- Blob/state root: `/var/lib/assisthub-school/multimodal-blobs`, assisthub-school:assisthub-school 0700.
   Host config stays outside this writable root, protecting the free-only guard.
 - No fixed task placeholder: each authenticated profile MCP invocation gets a
   host-generated `school-media:<uuid>` task and `school-attempt:<uuid>` attempt.
@@ -48,23 +52,30 @@ shared capability contracts or configuration entry. No remote fetch was allowed.
 C0 runs `deploy/gha/mimi-wire-multimodal.sh` as root with reviewed `SRC_REV` and
 `SRC_TGZ`. The archive includes `adapters/` and `core/` as public school-process
 source under `/opt/assisthub-school/releases/<rev>-wire-mm`; it does not switch or
-restart Core. Reuse of that revision is idempotent. An explicitly supplied
-`WIRE_MM_SOURCE` can select an already installed reviewed source tree.
+restart Core. Reuse of that revision is idempotent. `WIRE_MM_*` overrides are retained only for synthetic tests; production must
+use the resolved service target. Run multimodal before school-mcp.
 
 Before unpack/mutation: check one nonempty key assignment by length and regular
-Hermes-owned config. Then verify service-user imports, take private backups and
+school-owned config. The env and host projection use root:assisthub-school
+0640 in a root:assisthub-school 0750 directory; blob/state is owned by the school
+user/group with mode 0700 (the service must write it). Then verify service-user imports, take private backups and
 baseline school preflight. Only missing nonsecret env fields are appended;
 conflicting/duplicate bindings abort. The key assignment is never printed,
 sourced or rewritten by the append operation. Config patch preserves all other
 field values, owner/mode and copyable ACL/xattrs, and uses atomic replacement.
+Where the production platform_toolsets exist, the same patch adds the matching
+`mcp-multimodal` toolset on feishu/cli so the real allowlist gate passes before
+school-mcp runs; unexpected toolsets abort.
 An intervening rewrite detected since backup aborts the patch.
 
-The regression gate rejects new failures/disappearing results. As Hermes, check
-real MCP tools/list and host/client/binding construction before and after restarting
-only `hermes-gateway-7944f2ae.service`. Neither verification reads the key, reserves
-budget or calls Bailian. Estimated outage: 5–30 seconds, unmeasured. Failures
+The regression gate rejects new failures/disappearing results. As the resolved
+school user, check MCP tools/list and host/client/binding construction before and
+after restarting only `assisthub-school.service`. Verify that the school user can
+read bailian.env and that `hermes` cannot read it; inability to execute the access
+check fails verification. Neither MCP/host check reads the key, reserves budget
+or calls Bailian. Main secretary service/config is untouched. Estimated outage: 5–30 seconds, unmeasured. Failures
 restore config/env/host projection and original env/directory ownership/modes;
-restart the gateway again if restart was attempted. Blob/job/usage state remains.
+restart only the school unit again if restart was attempted. Blob/job/usage state remains.
 
 ## Required I0/C0 wiring (production usability is not yet accepted)
 
@@ -77,11 +88,16 @@ restart the gateway again if restart was attempted. Blob/job/usage state remains
    policy exists, leave outbound disabled. Do not treat the canary's free usage
    or its fake `reserve=1` as such a guarantee. Quota/Arrearage errors latch
    `budget_exhausted`; clearing that latch requires a separate reviewed action.
-2. **Native tool visibility (I0 source/fake verified):** preflight now accepts
-   enabled multimodal and moodle-core only with exact reviewed tool lists and
-   matching school_toolsets. school-mcp pre-stages the approved multimodal
-   toolset; run session → core → school-mcp → multimodal (see WIRE-MG). The
-   existing multimodal script keeps its regression gate unchanged.
+2. **Native tool visibility:** run session → core → multimodal → school-mcp
+   (see WIRE-MG). School-mcp installs school_ingress and reconciles only the
+   optional multimodal toolset with an existing enabled multimodal entry; it does
+   not pre-stage a dormant toolset or enable/create that entry. It accepts the
+   production RESEARCH_TOOLSETS, optionally plus `mcp-multimodal`. Any obsolete
+   `moodle-core` entry is removed, never launched; unsupported toolsets fail closed.
+   School cannot reach `/run/assisthub-core/core.sock` and is not in the Core group.
+   Its only Core route is `/run/assisthub-school-broker/school-broker.sock`; future
+   Moodle access needs a separate broker-forwarding ticket. Main secretary already
+   gets all five Moodle tools through its Core MCP according to C0 readback.
 3. **Ingress (I0 source/fake verified, not live):** school_ingress admits exactly
    the added `mcp__multimodal__` and `mcp__moodle-core__` prefixes after current
    authenticated-event binding. The native hook registers image/audio/video bytes
