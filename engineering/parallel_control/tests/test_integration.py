@@ -9,6 +9,33 @@ import unittest
 
 from engineering.parallel_control.contracts import HostContext, Operation, ResourceClaim
 from engineering.parallel_control.integration import Integration, ImpactSpec, CheckSpec
+from engineering.parallel_control.effects import EffectPort, EffectReceipt, PreparedEffect
+
+
+class SyntheticGitFinalizer(EffectPort):
+    """Socket-free sink fixture exposing the preflight/write race with real Git."""
+
+    def __init__(self, git, run, advanced_sha, *, atomic):
+        self.git, self.run, self.advanced_sha = git, run, advanced_sha
+        self.atomic = atomic
+        self.calls = []
+
+    def prepare(self, op, ctx):
+        self.calls.append('prepare')
+        return PreparedEffect(op.op_id, op.op_id)
+
+    def execute(self, prepared_ref):
+        self.calls.append('execute')
+        if self.git('rev-parse', 'main') != self.run.target_sha:
+            return EffectReceipt(prepared_ref, 'FAILED')
+        # Another writer advances main after the sink's last version check.
+        if self.advanced_sha is not None:
+            self.git('update-ref', 'refs/heads/main', self.advanced_sha, self.run.target_sha)
+        args = ('update-ref', 'refs/heads/main', self.run.combined_sha)
+        if self.atomic:
+            args += (self.run.target_sha,)
+        self.git(*args)
+        return EffectReceipt(prepared_ref, 'SUCCEEDED')
 
 
 class IntegrationTests(unittest.TestCase):
@@ -191,6 +218,51 @@ class IntegrationTests(unittest.TestCase):
         self.assertEqual(self.manager.finalize_candidate(run.run_id, self.ctx).status, 'blocked')
         self.assertEqual(self.git('rev-parse', 'main'), target)
 
+    def test_undeclared_non_cas_finalizer_requires_manual_confirmation(self):
+        self.assert_manual_final_confirmation()
+
+    def test_non_atomic_finalizer_requires_manual_confirmation(self):
+        self.assert_manual_final_confirmation(atomic_compare_and_swap=False)
+
+    def assert_manual_final_confirmation(self, **binding_options):
+        sha = self.candidate('first', {'src/a': '1'})
+        advanced = self.candidate('advanced', {'docs/new': 'target advanced'})
+        for advance_before_finalize in (False, True):
+            with self.subTest(advance_before_finalize=advance_before_finalize):
+                self.git('update-ref', 'refs/heads/main', self.base)
+                manager = self.make_manager()
+                run = manager.prepare_candidate(self.base, sha, self.impact)
+                self.assertEqual([e.outcome for e in manager.verify_candidate(run)], ['PASS', 'PASS'])
+                port = SyntheticGitFinalizer(self.git, run, advanced, atomic=False)
+                manager.bind_finalizer(port, self.finalizer_operation, **binding_options)
+                if advance_before_finalize:
+                    self.git('update-ref', 'refs/heads/main', advanced, run.target_sha)
+                receipt = manager.finalize_candidate(run.run_id, self.ctx)
+                self.assertEqual(receipt.status, 'blocked')
+                self.assertEqual(receipt.reason, 'manual final confirmation required')
+                self.assertEqual(port.calls, [])
+                self.assertEqual(self.git('rev-parse', 'main'), advanced if advance_before_finalize else self.base)
+
+    @staticmethod
+    def finalizer_operation(selected, host):
+        return Operation(
+            op_id=selected.run_id, kind='synthetic-finalize', target_ref='git:synthetic:main',
+            payload_digest='synthetic', expected_target_version=selected.target_sha,
+            grant_ref=host.grant_ref, executor_ref='sink')
+
+    def test_declared_atomic_finalizer_succeeds(self):
+        sha = self.candidate('first', {'src/a': '1'})
+        run = self.manager.prepare_candidate(self.base, sha, self.impact)
+        self.assertEqual([e.outcome for e in self.manager.verify_candidate(run)], ['PASS', 'PASS'])
+        port = SyntheticGitFinalizer(self.git, run, None, atomic=True)
+        self.manager.bind_finalizer(port, self.finalizer_operation, atomic_compare_and_swap=True)
+        receipt = self.manager.finalize_candidate(run.run_id, self.ctx)
+        self.assertEqual(receipt.status, 'ok', receipt.reason)
+        self.assertEqual(port.calls, ['prepare', 'execute'])
+        self.assertEqual(self.git('rev-parse', 'main'), run.combined_sha)
+        self.assertEqual(self.manager.finalize_candidate(run.run_id, self.ctx), receipt)
+        self.assertEqual(port.calls, ['prepare', 'execute'])
+
     def test_p3_unique_effect_smoke(self):
         from engineering.parallel_control.authority import Authority, Grant, PrincipalBinding, RepoBinding
         from engineering.parallel_control.store import Store
@@ -232,7 +304,7 @@ class IntegrationTests(unittest.TestCase):
         self.manager.bind_finalizer(port, lambda selected, host: Operation(
             op_id=selected.run_id, kind=action.name, target_ref=action.target_ref,
             payload_digest=action.payload_digest, expected_target_version=selected.target_sha,
-            grant_ref=host.grant_ref, executor_ref='sink'))
+            grant_ref=host.grant_ref, executor_ref='sink'), atomic_compare_and_swap=True)
         receipt = self.manager.finalize_candidate(run.run_id, ctx)
         self.assertEqual(receipt.status, 'ok', receipt.reason)
         self.assertEqual(self.git('rev-parse', 'main'), run.combined_sha)

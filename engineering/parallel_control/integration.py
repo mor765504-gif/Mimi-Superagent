@@ -91,6 +91,7 @@ class Integration:
         self._temp = tempfile.TemporaryDirectory(prefix='p6-integration-')
         self._root = Path(self._temp.name)
         self._port: EffectPort | None = None
+        self._atomic_compare_and_swap = False
         self._operation_for: Callable[[CandidateRun, HostContext], Operation] | None = None
 
     def _git(self, *args: str, cwd: Path | None = None) -> subprocess.CompletedProcess:
@@ -254,6 +255,8 @@ class Integration:
         else:
             if run.status != 'ok':
                 return receipt('blocked', run.reason)
+            if self._port is not None and not self._atomic_compare_and_swap:
+                return receipt('blocked', 'manual final confirmation required')
             if self._head() != run.target_sha or not self._tree_matches(run):
                 if self._active == run_id:
                     self._active = None
@@ -299,10 +302,13 @@ class Integration:
                 self._active = None
         return result
 
-    def bind_finalizer(self, port: EffectPort, operation_for: Callable[[CandidateRun, HostContext], Operation]):
+    def bind_finalizer(self, port: EffectPort, operation_for: Callable[[CandidateRun, HostContext], Operation],
+                       *, atomic_compare_and_swap: bool = False):
+        """Host declares expected old SHA is checked atomically with the sink write."""
         if not isinstance(port, EffectPort) or not callable(operation_for) or self._pending:
             raise ValueError('trusted P3 binding required; cannot replace an accepted finalizer')
         self._port, self._operation_for = port, operation_for
+        self._atomic_compare_and_swap = atomic_compare_and_swap is True
 
     def close(self):
         for run in self._runs.values():
