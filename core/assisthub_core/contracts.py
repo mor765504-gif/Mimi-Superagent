@@ -10,7 +10,7 @@ import json
 from datetime import datetime
 
 CONTRACT_VERSION = "1.0"
-SCHEMA_VERSION = 16  # SQLite canonical schema; schema_v1..v16.sql deltas in order, recorded in schema_meta
+SCHEMA_VERSION = 17  # SQLite canonical schema; schema_v1..v16.sql deltas in order, recorded in schema_meta
 
 # ---- production config keys (values live outside Git) ----------------------
 CONFIG_KEYS = {
@@ -21,6 +21,8 @@ CONFIG_KEYS = {
                                    ("_CHAT_ID", "Core-bound resource delivery chat; never model arguments."))},
     "ASSISTHUB_DB_PATH": "Local-disk path of the single SQLite file (never a network share).",
     "ASSISTHUB_BLOB_DIR": "Private blob directory; files addressed by sha256.",
+    "ASSISTHUB_MATERIAL_STAGING_DIR": "Host-owned staging directory for adopting verified material into private blobs.",
+    "ASSISTHUB_MATERIAL_MAX_BYTES": "Maximum bytes allowed when adopting a staged material file.",
     "ASSISTHUB_SPOOL_DIR": "Adapter durable spool root; one subdirectory per source.",
     "ASSISTHUB_CORE_SOCKET": "Unix socket of the single-writer Core process.",
     "ASSISTHUB_FEISHU_ALLOWLIST": "Comma-separated Feishu open_ids allowed to DM the bot.",

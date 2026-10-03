@@ -56,6 +56,6 @@ def get_moodle_assignments(args, base_url, token, http_get, now):
     missing = sorted(ids - {i["assignment_id"] for i in items})
     if missing:
         gaps.append("not found: %s" % ", ".join(missing))
-    return make_tool_response("get_moodle_assignments", "ok" if items else "empty", as_of,
+    return make_tool_response("get_moodle_assignments", "ok" if items else ("unknown" if missing else "empty"), as_of,
                               data={"assignments": items, "collector_updated_at": body.get("updated_at")},
                               coverage_gaps=gaps)
