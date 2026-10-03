@@ -6,6 +6,7 @@ Neither this module nor its trusted methods are MCP tools. A cross-process host
 must implement authenticated event propagation; do not serialize this context
 into model arguments or fall back to a previous event on missing metadata.
 """
+import re
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
@@ -175,7 +176,7 @@ def _current_event():
         return dict(event)
 
 
-def pre_llm_call(**kwargs):
+def _learning_context(**kwargs):
     try:
         event=_current_event()
         from adapters.secretary_school.school_commands import parse_command
@@ -203,6 +204,40 @@ def pre_llm_call(**kwargs):
         return None
     except Exception:
         return {'context':'学习窗口入口未绑定当前认证消息；不得执行学习工具。'}
+
+
+# Cost routing: the window model is cheap DeepSeek (high prompt-cache hit) for chat,
+# book study and quick lookups; only deep research turns are handed to the Opus
+# delegate configured under ``delegation``. Matching is deliberate and keyword based.
+_RESEARCH_INTENT=re.compile(
+    r'深度研究|文献综述|综述|研究设计|研究问题|研究方案|研究计划|研究空白|理论框架|方法论|选题|开题|'
+    r'读博|博士|套磁|导师|论证|学术写作|opus|claude|'
+    r'literature review|research (design|question|proposal|gap)|methodolog|phd|theoretical framework',
+    re.I)
+_RESEARCH_ROUTE=('本轮路由：深度研究。先调用一次 delegate_task，把用户的完整问题作为 goal、已知背景作为 context 交给研究助手'
+                 '（Opus，可用 web_search 与 scholar-raw 学术库）；拿到结果后用你自己的口吻转述，保留来源链接与 DOI，'
+                 '不要自己先写长篇答案。若用户只是在上传书、学习、问进度，忽略本条。')
+
+
+# Every turn: the window model must know the Opus delegate exists, or it denies having it.
+_CAPABILITY=('能力说明：你有一个研究助手（Claude Opus 5.5），通过 delegate_task 调用，它能用 web_search 和 scholar-raw 学术库。'
+             '深度研究、或用户点名要用 Opus 时调用它；日常聊天和读书学习不要调用。'
+             '要导出或发送已有的研究结果（委派结果、竞品图谱等）时，调用 research_export 打包成 zip 发给用户，'
+             '不要为了导出重新派研究。')
+
+
+def _research_route(user_message):
+    text=user_message if isinstance(user_message,str) else ''
+    if not text or text.lstrip().startswith('/'):
+        return None
+    return _RESEARCH_ROUTE if _RESEARCH_INTENT.search(text) else None
+
+
+def pre_llm_call(user_message=None, **kwargs):
+    learning=_learning_context(user_message=user_message, **kwargs)
+    route=_research_route(user_message)
+    parts=[c for c in ((learning or {}).get('context'), _CAPABILITY, route) if c]
+    return {'context':'\n'.join(parts)} if parts else None
 
 
 async def pre_command(surface='', command='', native_stop_event=None, native_stop_admitted=False, **kwargs):
@@ -239,6 +274,15 @@ async def pre_command(surface='', command='', native_stop_event=None, native_sto
     return None
 
 
+# Research tools need no learning-turn credential: they read public sources and write nothing.
+_RESEARCH_EXACT={'web_search','web_extract','tool_describe','tool_search','delegate_task'}
+_RESEARCH_PREFIX=('mcp__scholar_raw__','mcp__research_export__')
+
+
+def _research_tool(tool_name):
+    return tool_name in _RESEARCH_EXACT or tool_name.startswith(_RESEARCH_PREFIX)
+
+
 def pre_tool_call(tool_name='', args=None, **kwargs):
     from adapters.secretary_school.mcp_server import TOOLS
     name=tool_name if tool_name in TOOLS else None
@@ -249,7 +293,9 @@ def pre_tool_call(tool_name='', args=None, **kwargs):
         except ImportError:
             name=None
     if name is None:
-        return {'action':'block','message':'学习窗口仅允许五项学习工具。'}
+        if _research_tool(tool_name):
+            return None
+        return {'action':'block','message':'学习窗口仅允许学习与研究工具。'}
     try:
         from adapters.secretary_school.mcp_server import _validate
         clean=dict(args or {}); clean.pop('_school_turn',None)

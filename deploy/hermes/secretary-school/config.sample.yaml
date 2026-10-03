@@ -31,7 +31,8 @@
   "plugins": {
     "enabled": [
       "mimi_tavern",
-      "school_ingress"
+      "school_ingress",
+      "openrouter_web"
     ]
   },
   "platforms": {
@@ -62,10 +63,18 @@
   },
   "platform_toolsets": {
     "feishu": [
-      "mcp-secretary-school"
+      "mcp-secretary-school",
+      "web",
+      "mcp-scholar-raw",
+      "mcp-research-export",
+      "delegation"
     ],
     "cli": [
-      "mcp-secretary-school"
+      "mcp-secretary-school",
+      "web",
+      "mcp-scholar-raw",
+      "mcp-research-export",
+      "delegation"
     ]
   },
   "mcp_servers": {
@@ -93,6 +102,56 @@
           "manage_learning"
         ]
       }
+    },
+    "scholar-raw": {
+      "command": "/usr/bin/python3",
+      "args": [
+        "/opt/assisthub-lean/current/adapters/scholar_raw/mcp_server.py"
+      ],
+      "timeout": 120,
+      "env": {
+        "PYTHONDONTWRITEBYTECODE": "1"
+      }
+    },
+    "research-export": {
+      "command": "/usr/bin/python3",
+      "args": [
+        "/opt/assisthub-lean/current/adapters/research_export/mcp_server.py"
+      ],
+      "timeout": 120,
+      "env": {
+        "PYTHONDONTWRITEBYTECODE": "1",
+        "RESEARCH_EXPORT_HOME": "/var/lib/assisthub-school/.hermes/profiles/school"
+      }
+    }
+  },
+  "web": {
+    "search_backend": "openrouter_web",
+    "extract_backend": "exa",
+    "extract_char_limit": 60000
+  },
+  "delegation": {
+    "provider": "anthropic",
+    "model": "claude-opus-5-5",
+    "child_toolsets": [
+      "web",
+      "mcp-scholar-raw"
+    ],
+    "inherit_mcp_toolsets": false,
+    "max_iterations": 20,
+    "max_spawn_depth": 1,
+    "max_concurrent_children": 1,
+    "max_summary_chars": 6000,
+    "fallback_providers": [
+      {
+        "provider": "openrouter",
+        "model": "deepseek/deepseek-v4-flash"
+      }
+    ]
+  },
+  "tools": {
+    "tool_search": {
+      "enabled": "off"
     }
   }
 }
