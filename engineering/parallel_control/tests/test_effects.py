@@ -3,6 +3,7 @@ from dataclasses import replace
 import json
 import multiprocessing
 import pwd
+import sys
 import os
 from pathlib import Path
 import tempfile
@@ -23,7 +24,7 @@ from engineering.parallel_control.effects import (
 )
 from engineering.parallel_control.target_guard import TargetBusy, TargetGuard, ServiceIdentity, ServicePreflight
 
-PYTHON = '/Users/run176504/.local/bin/python3.11'
+PYTHON = sys.executable
 SCRIPT = '''import json, os, pathlib, sys, time
 root = pathlib.Path(sys.argv[1])
 op_id = os.environ['P3_OP_ID']
