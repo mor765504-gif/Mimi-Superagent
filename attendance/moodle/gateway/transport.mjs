@@ -2,7 +2,7 @@ import { open } from 'node:fs/promises';
 import { constants } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { CookieJar, siteURL } from './cookie_jar.mjs';
-import { GatewayResult, PROTOCOL_VERSION } from './contracts.mjs';
+import { GatewayResult, CapabilityRecord, PROTOCOL_VERSION } from './contracts.mjs';
 
 // Named read surfaces only. Extensions require owner review; policy can restrict,
 // never add routes/functions. Pluginfile downloads belong to the G3 file adapter.
@@ -38,22 +38,64 @@ function errorOutcome(payload) {
   const code=String(error.errorcode ?? error.code ?? '');
   if (/invalidsesskey|requirelogin|notloggedin|sessionerror|invalidtoken|invalidsession/i.test(code)) return ['login_required','session_invalid'];
   if (/permission|access|denied|forbidden|requirecapability/i.test(code)) return ['denied','permission_denied'];
+  if (code==='servicenotavailable') return ['unavailable','servicenotavailable'];
   return ['unavailable','remote_error'];
 }
 function loginPage(text) {
   return /\bid\s*=\s*["']page-login-index["']/i.test(text) || /<input\b[^>]*\btype\s*=\s*["']password["']/i.test(text) || /<form\b[^>]*\baction\s*=\s*["'][^"']*(?:login\/index\.php|saml|oauth2\/authorize)/i.test(text);
 }
-function htmlUserid(text) {
-  const body=/<body\b[^>]*\bdata-userid\s*=\s*["'](\d+)["']/i.exec(text);
-  if (body) return Number(body[1]);
-  const cfg=/\bM\.cfg\s*=\s*(\{[^;]*?\})\s*;/.exec(text);
-  if (!cfg) return null;
-  try {return JSON.parse(cfg[1]).userid ?? null;} catch {return null;}
+function positiveUserid(value) {
+  if (!['string','number'].includes(typeof value) || !/^\d+$/.test(String(value))) return null;
+  const id=Number(value);return Number.isSafeInteger(id) && id>0?id:null;
 }
-function identityOf(data, text) {return ownObject(data) && Object.hasOwn(data,'userid') ? data.userid : text!==null?htmlUserid(text):null;}
+/** Shared conservative identity rule for HTTP attributes and browser DOM.
+ * M.cfg.userid and a profile link alone are not account proof.
+ */
+export function resolveUserid({bodyUserid=null,userids=[],profileHrefs=[]}) {
+  if (bodyUserid!==null) return positiveUserid(bodyUserid);
+  const ids=new Set(userids.map(positiveUserid));
+  if (ids.size!==1 || ids.has(null)) return null;
+  const userid=[...ids][0];const profiles=new Set();
+  for (const href of profileHrefs) {
+    let url;try {url=new URL(href,'https://identity.invalid/');} catch {continue;}
+    if (!url.pathname.endsWith('/user/profile.php') || !url.searchParams.has('id')) continue;
+    for (const id of url.searchParams.getAll('id')) profiles.add(positiveUserid(id));
+  }
+  if (profiles.size && (profiles.size!==1 || !profiles.has(userid))) return null;
+  return userid;
+}
+function attributeText(value) {
+  return value.replace(/&(?:amp|quot|apos|lt|gt);|&#(?:x[0-9a-f]+|\d+);/gi,entity=>{
+    if (entity[1]==='#') {
+      const code=entity[2].toLowerCase()==='x'?parseInt(entity.slice(3,-1),16):Number(entity.slice(2,-1));
+      return code>0 && code<=0x10ffff?String.fromCodePoint(code):'\ufffd';
+    }
+    return {'&amp;':'&','&quot;':'"','&apos;':"'",'&lt;':'<','&gt;':'>'}[entity.toLowerCase()];
+  });
+}
+function htmlUserid(text) {
+  // Scan only start-tag attributes, not comments or script/text contents. This
+  // is an identity attribute reader, not a nested content/rubric parser.
+  const markup=text.replace(/<!--[\s\S]*?(?:-->|$)|<(script|style|textarea|title)\b[^>]*>[\s\S]*?(?:<\/\1\s*>|$)/gi,'');
+  let bodyUserid=null;const userids=[];const profileHrefs=[];
+  for (const tag of markup.matchAll(/<([a-z][\w:-]*)\b((?:"[^"]*"|'[^']*'|[^'">])*)>/gi)) {
+    const attrs=new Map();
+    for (const attr of tag[2].matchAll(/([^\s=\/'"<>`]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+)))?/g)) {
+      const name=attr[1].toLowerCase();if(!attrs.has(name))attrs.set(name,attributeText(attr[2]??attr[3]??attr[4]??''));
+    }
+    if (attrs.has('data-userid')) {
+      const value=attrs.get('data-userid');userids.push(value);
+      if (tag[1].toLowerCase()==='body') bodyUserid=value;
+    }
+    if (tag[1].toLowerCase()==='a' && attrs.has('href')) profileHrefs.push(attrs.get('href'));
+  }
+  return resolveUserid({bodyUserid,userids,profileHrefs});
+}
+function identityOf(data, text) {return ownObject(data) && Object.hasOwn(data,'userid') ? positiveUserid(data.userid) : text!==null?htmlUserid(text):null;}
 function checkIdentity(identity,state,required=false) {
-  if (identity===null && !required) return;
-  if (!Number.isSafeInteger(Number(identity)) || Number(identity)<=0 || Number(identity)!==state.userid) fail('denied','account_mismatch');
+  const userid=positiveUserid(identity);
+  if (userid===null) {if(required)fail('unavailable','identity_unresolved');return;}
+  if (userid!==state.userid) fail('denied','account_mismatch');
 }
 function clean(value,secrets) {
   if (typeof value === 'string') {
@@ -256,5 +298,20 @@ export function createTransport({authStateRef,baseUrl,policy={},fetchImpl=global
       return envelope('ok',reply.data,null,secrets(current));
     } catch(error) {return errorResult(error);}
   }
-  return Object.freeze({read,ajax,rest});
+  /** Fresh observations only; no capability cache or private HTML in output. */
+  async function probe() {
+    const identity=await read('identity');
+    if (identity.outcome!=='ok') return identity;
+    const capabilities=[];
+    function record(transport,functionOrRoute,outcome) {
+      capabilities.push(CapabilityRecord({site_ref:policy.siteRef??site.origin,account_ref:policy.accountRef??String(identity.data.userid),surface:'identity',transport,function_or_route:functionOrRoute,outcome,observed_at:new Date(now()).toISOString(),parser_version:'identity/2',evidence_ref:null}));
+    }
+    record('http',new URL(root()).pathname,'supported');
+    const [info]=await ajax([{methodname:'core_webservice_get_site_info',args:{}}]);
+    if (info.outcome==='login_required' || info.error?.code==='account_mismatch') return info;
+    const outcome=info.outcome==='ok'?'supported':info.error?.code==='servicenotavailable'?'unsupported':info.outcome==='denied'?'denied':'transient';
+    record('ajax','core_webservice_get_site_info',outcome);
+    return envelope('ok',{userid:identity.data.userid,capabilities});
+  }
+  return Object.freeze({read,ajax,rest,probe});
 }
