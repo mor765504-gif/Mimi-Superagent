@@ -97,6 +97,93 @@ class BailianTests(unittest.TestCase):
         self.assertNotIn(SYNTHETIC_KEY, repr(self.client))
         self.assertNotIn(SYNTHETIC_KEY, repr(self.binding))
 
+    def test_default_workspace_sync_omits_header_for_asr_and_vl(self):
+        binding = replace(self.binding, workspace_id=None, region='cn-beijing',
+            openai_base_url='https://dashscope.aliyuncs.com/compatible-mode/v1',
+            dashscope_base_url='https://dashscope.aliyuncs.com')
+        credential = {**secret_reader('synthetic-credential'),
+                      'region': 'cn-beijing', 'workspace_id': None}
+        client = self.api.BailianClient(binding, self.http.transport, lambda ref: credential, self.usage)
+        self.addCleanup(client.close)
+        for model in ('qwen3-asr-flash', 'qwen3-vl-flash'):
+            with self.subTest(model=model):
+                self.http.steps = [reply({'choices': [], 'usage': {'input_tokens': 7}})]
+                value = client.request(task(model, attempt_id='attempt:' + model), binding)
+                request = self.http.requests[-1]
+                self.assertNotIn('X-DashScope-WorkSpace', request.headers)
+                self.assertEqual(request.headers['Authorization'], 'Bearer ' + SYNTHETIC_KEY)
+                self.assertEqual(str(request.url), binding.openai_base_url + '/chat/completions')
+                payload = json.loads(request.content)
+                self.assertEqual(payload['model'], model)
+                self.assertNotIn('workspace_id', payload)
+                self.assertEqual(value['usage']['input_tokens'], 7)
+        self.assertEqual(len(self.http.requests), 2)
+        self.assertEqual(len(self.usage.reservations), 2)
+
+    def test_async_submit_and_poll_preserve_optional_workspace_header(self):
+        for workspace in (None, 'synthetic-workspace'):
+            with self.subTest(workspace=workspace):
+                binding = replace(self.binding, workspace_id=workspace)
+                credential = {**secret_reader('synthetic-credential'), 'workspace_id': workspace}
+                http = FakeHTTP(accepted(), reply({'output': {'task_status': 'RUNNING'}}))
+                usage = FakeUsage()
+                client = self.api.BailianClient(binding, http.transport, lambda ref: credential, usage)
+                self.addCleanup(client.close)
+                value = client.submit(task('qwen3-asr-flash-filetrans',
+                    payload={'input': {'file_urls': ['https://audio.example.org/synthetic.wav']}}), binding)
+                client.poll(value['output']['task_id'], binding)
+                self.assertEqual(len(http.requests), 2)
+                submitted, polled = http.requests
+                self.assertEqual(submitted.headers['X-DashScope-Async'], 'enable')
+                self.assertNotIn('X-DashScope-Async', polled.headers)
+                self.assertEqual(submitted.url.path, '/api/v1/services/audio/asr/transcription')
+                self.assertEqual(polled.url.path, '/api/v1/tasks/synthetic-job')
+                for request in http.requests:
+                    self.assertEqual(request.headers['Authorization'], 'Bearer ' + SYNTHETIC_KEY)
+                    if workspace is None:
+                        self.assertNotIn('X-DashScope-WorkSpace', request.headers)
+                    else:
+                        self.assertEqual(request.headers['X-DashScope-WorkSpace'], workspace)
+                self.assertEqual(len(usage.reservations), 1)
+
+    def test_default_and_explicit_workspace_credentials_never_match(self):
+        for workspace, credential_workspace in ((None, 'synthetic-workspace'),
+                                                 ('synthetic-workspace', None)):
+            with self.subTest(workspace=workspace):
+                binding = replace(self.binding, workspace_id=workspace)
+                credential = {**secret_reader('synthetic-credential'), 'workspace_id': credential_workspace}
+                client = self.api.BailianClient(binding, self.http.transport, lambda ref: credential, self.usage)
+                self.addCleanup(client.close)
+                with self.assertRaises(self.api.BailianError) as caught:
+                    client.request(task(), binding)
+                self.assertEqual(caught.exception.gap, 'credential_binding_mismatch')
+                self.assertEqual(caught.exception.status, 'needs_authorization')
+                self.assertEqual(self.http.requests, [])
+
+    def test_default_workspace_requires_explicit_none_in_scoped_credential(self):
+        binding = replace(self.binding, workspace_id=None)
+        credential = secret_reader('synthetic-credential')
+        del credential['workspace_id']
+        client = self.api.BailianClient(binding, self.http.transport, lambda ref: credential, self.usage)
+        self.addCleanup(client.close)
+        with self.assertRaises(self.api.BailianError) as caught:
+            client.request(task(), binding)
+        self.assertEqual(caught.exception.gap, 'credential_binding_mismatch')
+        self.assertEqual(self.http.requests, [])
+
+    def test_invalid_non_none_workspace_still_blocks_before_secret_or_budget(self):
+        for workspace in ('', '   ', 0, False, []):
+            with self.subTest(workspace=workspace):
+                binding = replace(self.binding, workspace_id=workspace)
+                client = self.api.BailianClient(binding, self.http.transport, self.client.secret_reader, self.usage)
+                self.addCleanup(client.close)
+                with self.assertRaises(self.api.BailianError) as caught:
+                    client.request(task(), binding)
+                self.assertEqual(caught.exception.gap, 'incomplete_host_binding')
+                self.assertEqual(self.reader_calls, [])
+                self.assertEqual(self.usage.reservations, {})
+                self.assertEqual(self.http.requests, [])
+
     def test_filetrans_only_uses_dashscope_async(self):
         self.http.steps = [accepted()]
         value = self.client.submit(task('qwen3-asr-flash-filetrans',
