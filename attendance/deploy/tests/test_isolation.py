@@ -112,6 +112,19 @@ class ScriptIsolationTests(unittest.TestCase):
         self.assertIn('release) release', source)
         self.assertIn('ln -sfn $REL', source)
 
+    def test_moodle_runtime_copy_uses_explicit_host_port_and_preserves_paths(self):
+        result=self.run_script('deploy.sh',['moodle'])
+        self.assertEqual(result.returncode,0,result.stderr)
+        call=self.calls('ssh')[0]
+        self.assertEqual(call['args'][:4],['-p','2022','-o','BatchMode=yes'])
+        self.assertEqual(call['args'][4],'tester@fixture.invalid')
+        command=call['args'][-1]
+        self.assertIn('gateway/contracts.mjs',command)
+        self.assertIn('calendar.mjs',command)
+        self.assertIn('current/moodle/$f $f',command)
+        self.assertNotIn('tests/',command)
+        self.assertNotIn('._',command)
+
     def test_isolated_requires_each_host_setting(self):
         for missing in ('ASSISTHUB_HOST', 'ASSISTHUB_SSH_PORT'):
             with self.subTest(missing=missing):

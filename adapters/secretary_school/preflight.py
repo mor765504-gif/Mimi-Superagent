@@ -316,7 +316,7 @@ def inspect_profile(profile, *, env_file=None, protected_roots=(), lark_env_file
     check('config.web_backend', lambda: _get(config, 'web', 'search_backend') == 'openrouter_web' and
           _get(config, 'web', 'extract_backend') == 'exa')
     check('config.persona_engine', lambda: _get(config, 'context', 'engine') == 'mimi_tavern')
-    for plugin in ('mimi_tavern', 'school_ingress'):
+    for plugin in ('mimi_tavern', 'school_ingress', 'mimi_capabilities'):
         check('plugins.' + plugin + '_enabled', lambda plugin=plugin:
               plugin in _get(config, 'plugins', 'enabled', default=[]) and
               plugin not in _get(config, 'plugins', 'disabled', default=[]))
@@ -325,7 +325,7 @@ def inspect_profile(profile, *, env_file=None, protected_roots=(), lark_env_file
               _plugin_mount(profile / 'plugins' / plugin))
     check('plugins.openrouter_web_mount', lambda: _plugin_mount(profile / 'plugins' / 'openrouter_web'))
     check('plugins.allowlist', lambda: set(_get(config, 'plugins', 'enabled', default=[])) ==
-          {'mimi_tavern', 'school_ingress', 'openrouter_web'})
+          {'mimi_tavern', 'school_ingress', 'openrouter_web', 'mimi_capabilities'})
     check('skills.mount_policy', lambda: _get(config, 'skills', 'external_dirs') == [] and
           not _get(config, 'skills', 'create_dir') and
           _skills_mount(profile))
@@ -354,7 +354,8 @@ def inspect_profile(profile, *, env_file=None, protected_roots=(), lark_env_file
           os.access(command, os.X_OK) and
           _get(mcp, 'args') in (['-m', 'adapters.secretary_school.mcp_server'], ['-m', 'adapters.secretary_school.mcp_runtime']) and
           type(_get(mcp, 'timeout')) is int and 0 < _get(mcp, 'timeout') <= 300)
-    check('mcp.tool_allowlist', lambda: isinstance(servers, dict) and set(servers) == {'secretary-school', 'scholar-raw', 'research-export'} and
+    check('mcp.tool_allowlist', lambda: isinstance(servers, dict) and
+          {k for k in servers if k != 'moodle_gateway' or _get(servers[k], 'enabled') is not False} == {'secretary-school', 'scholar-raw', 'research-export'} and
           set(_get(mcp, 'tools', 'include', default=[])) == TOOLS and
           not _get(mcp, 'tools', 'exclude') and
           _get(config, 'platform_toolsets', 'feishu') == RESEARCH_TOOLSETS and

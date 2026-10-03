@@ -563,6 +563,36 @@ class EvidenceRuntimeTests(unittest.IsolatedAsyncioTestCase):
     asyncSetUp=RuntimeTests.asyncSetUp
     bind=RuntimeTests.bind
 
+    async def test_both_ui_tools_registered_with_default_profile_gate(self):
+        import dataclasses
+        entries=[]
+        class Registry:
+            def register(inner,**entry):entries.append(entry)
+        self.ui.register_tool(Registry())
+        self.assertEqual([e['name'] for e in entries],['present_result','present_evidence'])
+        entry=entries[1]
+        self.assertIs(entry['handler'],self.ui.present_evidence)
+        self.assertFalse(entry['check_fn']())
+        b=self.bind()
+        with self.context(b,None):self.assertTrue(entry['check_fn']())
+        b=dataclasses.replace(b,turn=dataclasses.replace(b.turn,profile='school'))
+        with self.context(b,None):self.assertFalse(entry['check_fn']())
+
+    async def test_registration_repairs_partial_registry_without_duplicates(self):
+        import types
+        import sys
+        entries={'present_result':{}}
+        class Registry:
+            def get_all_tool_names(inner):return list(entries)
+            def register(inner,**entry):
+                self.assertNotIn(entry['name'],entries)
+                entries[entry['name']]=entry
+        registry=types.ModuleType('tools.registry');registry.registry=Registry()
+        registry.no_cache_check_fn=lambda fn:fn
+        with patch.dict(sys.modules,{'tools.registry':registry}):
+            self.ui.ensure_tool_registered();self.ui.ensure_tool_registered()
+        self.assertEqual(set(entries),{'present_result','present_evidence'})
+
     def resolution(self,count=1):
         from test_feishu_evidence_views import fixture
         result,pack,export=fixture(count)

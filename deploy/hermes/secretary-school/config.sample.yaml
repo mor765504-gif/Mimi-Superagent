@@ -32,7 +32,8 @@
     "enabled": [
       "mimi_tavern",
       "school_ingress",
-      "openrouter_web"
+      "openrouter_web",
+      "mimi_capabilities"
     ]
   },
   "platforms": {
@@ -123,6 +124,28 @@
         "PYTHONDONTWRITEBYTECODE": "1",
         "RESEARCH_EXPORT_HOME": "/var/lib/assisthub-school/.hermes/profiles/school"
       }
+    },
+    "moodle_gateway": {
+      "enabled": false,
+      "command": "/opt/assisthub-school/venv/bin/python",
+      "args": [
+        "-m",
+        "adapters.moodle_gateway.ports"
+      ],
+      "timeout": 150,
+      "tools": {
+        "include": [
+          "search_moodle",
+          "read_moodle",
+          "get_moodle_assignment_bundle",
+          "get_moodle_changes",
+          "export_moodle_materials"
+        ]
+      },
+      "env": {
+        "PYTHONPATH": "/opt/assisthub-lean/current/core:/opt/assisthub-lean/current",
+        "PYTHONDONTWRITEBYTECODE": "1"
+      }
     }
   },
   "web": {
@@ -142,12 +165,7 @@
     "max_spawn_depth": 1,
     "max_concurrent_children": 1,
     "max_summary_chars": 6000,
-    "fallback_providers": [
-      {
-        "provider": "openrouter",
-        "model": "deepseek/deepseek-v4-flash"
-      }
-    ]
+    "fallback_providers": []
   },
   "tools": {
     "tool_search": {

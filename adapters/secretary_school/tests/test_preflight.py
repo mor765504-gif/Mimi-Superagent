@@ -86,6 +86,10 @@ class PreflightTests(unittest.TestCase):
         }
         self.config = json.loads((REPO / 'deploy/hermes/secretary-school/config.sample.yaml').read_text())
         self.config['plugins'] = {'enabled': ['mimi_tavern', 'school_ingress', 'openrouter_web']}
+        self.config['plugins']['enabled'].append('mimi_capabilities')
+        capability=self.profile/'plugins/mimi_capabilities';capability.mkdir()
+        (capability/'__init__.py').write_text('def register(ctx):\n    raise RuntimeError("never imported")\n')
+        (capability/'plugin.yaml').write_text('{"name":"mimi_capabilities"}')
         self.config['context'] = {'engine': 'mimi_tavern'}
         self.config['model'] = {'default': 'deepseek/deepseek-v4-flash', 'provider': 'openrouter'}
         self.config['mcp_servers']['research-export']['env']['RESEARCH_EXPORT_HOME'] = str(self.profile)
@@ -318,6 +322,34 @@ class PreflightTests(unittest.TestCase):
         (self.profile / 'plugins/school_ingress/plugin.yaml').write_text('{"name":"school_ingress"}')
         (self.profile / 'plugins/school_ingress/__init__.py').write_text('# No native register hook.\n')
         self.assertFalse(self.checks()['plugins.school_ingress_mount'])
+
+    def test_capability_plugin_required_mounted_and_no_extra_plugins(self):
+        plugin=self.profile/'plugins/mimi_capabilities'
+        (plugin/'__init__.py').write_text('def register(ctx):\n    pass\n')
+        (plugin/'plugin.yaml').write_text('{"name":"mimi_capabilities"}')
+        self.save()
+        self.assertTrue(self.checks()['plugins.allowlist'])
+        self.assertTrue(self.checks()['plugins.mimi_capabilities_enabled'])
+        self.assertTrue(self.checks()['plugins.mimi_capabilities_mount'])
+        (plugin/'plugin.yaml').unlink();self.assertFalse(self.checks()['plugins.mimi_capabilities_mount'])
+        self.config['plugins']['disabled']=['mimi_capabilities'];self.save()
+        self.assertFalse(self.checks()['plugins.mimi_capabilities_enabled'])
+        self.config['plugins']['enabled'].append('untrusted');self.save()
+        self.assertFalse(self.checks()['plugins.allowlist'])
+
+    def test_sample_capability_switch_keeps_memory_off_and_fallback_empty(self):
+        sample=json.loads((REPO/'deploy/hermes/secretary-school/config.sample.yaml').read_text())
+        self.assertIn('mimi_capabilities',sample['plugins']['enabled'])
+        self.assertEqual(sample['delegation']['fallback_providers'],[])
+        self.assertEqual(sample['memory']['provider'],'')
+        self.config['memory']['provider']='mimi_memory';self.save()
+        self.assertFalse(self.checks()['config.no_background_writers'])
+
+    def test_disabled_moodle_example_does_not_expand_school_tool_allowlist(self):
+        self.config['mcp_servers']['moodle_gateway']={'enabled':False}
+        self.save();self.assertTrue(self.checks()['mcp.tool_allowlist'])
+        self.config['mcp_servers']['moodle_gateway']['enabled']=True
+        self.save();self.assertFalse(self.checks()['mcp.tool_allowlist'])
 
     def test_runtime_flags_never_override_missing_and_gateway_stays_disabled(self):
         self.env.update({k.upper().replace('.', '_'): 'true' for k in RUNTIME})
