@@ -40,7 +40,7 @@ class UnitTests(unittest.TestCase):
         self.assertEqual(service["PrivateTmp"], "yes")
         self.assertEqual(service["ProtectHome"], "no")
         self.assertEqual(shlex.split(service["ExecStart"]), [
-            "/bin/bash", "/opt/assisthub-lean/current/deploy/systemd/hermes-config-acl.sh"])
+            "/bin/bash", "/usr/local/libexec/assisthub/hermes-config-acl.sh"])
 
     def test_script_syntax_and_strict_mode(self):
         self.assertTrue(SCRIPT.is_file())

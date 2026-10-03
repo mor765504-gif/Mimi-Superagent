@@ -123,7 +123,7 @@ W1 集成头 `8253ccef` 合并检查：Python 274 项与 Node 120 项全部 OK�
 |---|---|---|
 | F0 契约 / Moodle G0–G5 / GC / GD / G1b | CODE_VERIFIED | V0、V1 PASS；考勤与 Moodle node 测试 595 项、extractor 76 项（临时 PG，0 skip）、Core 680 项（仅 9 个 pypdf 环境错误） |
 | Moodle 真实只读（MGM3782 A2 的 assign 组件） | **LIVE_READ_VERIFIED** | V7：RC1 上做 3 轮 HTTP 取回与浏览器对照，6 项比对全部一致；RC1 到 RC3 gateway 代码零差异，证据可复用 |
-| Moodle「完整作业包」门 | **未通过（partial）** | A2 的第二个组件「A2 Peer evaluation」是外部 LTI 工具，只能标为外部转交；是否纳入范围需用户决定 |
+| Moodle「完整作业包」门 | **通过（按用户 2026-10-04 决定）** | 用户确认外部 LTI「A2 Peer evaluation」不算 A2 原始要求，只给入口链接；assign 组件（PDF + 5×5 rubric）已 LIVE_READ_VERIFIED |
 | 搜索 S1/S2、官方来源 S3 | CODE_VERIFIED；**V2 FAIL（BLOCKED）** | 134 项全过；九地区名单在指导中没有给出，目录无法填写，需用户提供 |
 | 多模态 M1–M4 | CODE_VERIFIED；M2 同步 ASR 为 PROVIDER_VERIFIED（范围限定） | V3 PASS；百炼 canary 范围：cn-beijing、默认 workspace、合成素材、免费额度 |
 | R1 委派 / R2 记忆 / R3 时间 | CODE_VERIFIED | V4 PASS；R2 未启用，未迁移任何记忆 |
@@ -157,7 +157,7 @@ W1 集成头 `8253ccef` 合并检查：Python 274 项与 Node 120 项全部 OK�
 
 ### 8.4 未通过或未开启的门（需要用户决定）
 
-1. 「A2 Peer evaluation」（LTI）是否算 A2 原始要求的一部分：如果算，完整包门保持未通过，需要另做 LTI 来源的接入；如果不算，assign 组件已满足完整性要求。
+1. ~~「A2 Peer evaluation」（LTI）是否算 A2 原始要求的一部分~~ 已决定（2026-10-04）：不算。原问题：如果算，完整包门保持未通过，需要另做 LTI 来源的接入；如果不算，assign 组件已满足完整性要求。
 2. 九地区的具体名单（S3、V2）。
 3. AUTH-2 扩展：私人材料外送、预算、filetrans 异步、VL 经 M3 的路径、Omni。
 4. AUTH-3 新的搜索 key；AUTH-4 WorkBuddy 应用审核（申请草稿已在私有目录备好）。
@@ -191,3 +191,11 @@ W1 集成头 `8253ccef` 合并检查：Python 274 项与 Node 120 项全部 OK�
 - Core：把 `current` 切回 `releases/159d4592afb1-mail-openrouter-si-nothing-fare-order`，并恢复 `/root/runcaihub-backups/mimi-expansion-core-*` 中的 schema-16 快照（会丢失快照之后的写入；schema 只能前滚）。
 - school：恢复 `/root/runcaihub-backups/mimi-expansion-school-*` 中的 config.yaml 和 plugins，然后重启。
 - 考勤：恢复旧 release、moodle 目录和 `moodle-rollback:*` 镜像标签；或者只设 `ATTENDANCE_CALENDAR_SOURCE=legacy`。
+
+## 10. ACL 监听器部署（用户 2026-10-04 批准）
+
+- 起因见 §9：Hermes 重写 `config.yaml` 时会丢掉 `user:assisthub-core:r` ACL。
+- #166 的监听单元原本从 `/opt/assisthub-lean/current` 执行脚本；线上 Core 版本里没有这个脚本，而且 Core 回滚会切换 `current`。因此脚本改装到 `/usr/local/libexec/assisthub/`，与 Core 版本无关。
+- 部署脚本 `deploy/gha/hermes-config-acl.sh`：只安装 `hermes-config-acl.{path,service}` 和脚本，执行 `enable --now` 并手动触发一次。不重启 Hermes、Core 或其他服务，不改 config.yaml 的内容、属主或权限。任一步失败都会自动撤回。
+- 回滚：`systemctl disable --now hermes-config-acl.path`，然后删除这三个文件并 `daemon-reload`。
+- 部署结果：见下方补记。
