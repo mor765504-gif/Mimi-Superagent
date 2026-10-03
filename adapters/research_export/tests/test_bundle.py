@@ -77,6 +77,51 @@ class BundleTests(unittest.TestCase):
         self.assertEqual(original['sha256'], self.material.sha256)
         self.assertEqual(original['source_ref'], self.material.to_dict()['source_ref'])
 
+    def assert_material_filename(self, material, expected_name):
+        self.fixture.records['ref-a']['material_ref'] = material
+        self.ctx['evidence_pack'] = replace(self.pack, items=(replace(
+            self.item, material_ref=material, evidence_kind=material.kind),))
+        result = self.export()
+        self.assertEqual(result.status, 'ok')
+        files = self.read_bundle(result)
+        manifest = json.loads(files['manifest.json'])
+        original = next(e for e in manifest['files'] if e['path'].startswith('originals/')
+                        and e['blob_ref'] == material.blob_ref)
+        expected_path = 'originals/0001-' + expected_name
+        self.assertEqual(original['path'], expected_path)
+        self.assertEqual({name for name in files if name.startswith('originals/')},
+                         {expected_path})
+        self.assertEqual(set(files) - {'manifest.json'}, {e['path'] for e in manifest['files']})
+        self.assertEqual(original['original_name'], material.original_name)
+        self.assertEqual(files[expected_path], self.fixture.path.read_bytes())
+        self.assertEqual(original['sha256'], material.sha256)
+        self.assertEqual(hashlib.sha256(files[expected_path]).hexdigest(), material.sha256)
+
+    def test_unnamed_html_snapshot_uses_html_extension(self):
+        self.fixture.path.write_bytes(b'<!doctype html><p>Synthetic snapshot</p>')
+        material = replace(self.material, original_name=None, mime='text/html',
+                           kind='web_snapshot',
+                           sha256=hashlib.sha256(self.fixture.path.read_bytes()).hexdigest())
+        self.assert_material_filename(material, 'material.html')
+
+    def test_unnamed_materials_use_mime_extensions(self):
+        for mime, extension in (('text/plain', '.txt'), ('application/pdf', '.pdf'),
+                                ('application/json', '.json'), ('image/png', '.png'),
+                                ('image/jpeg', '.jpg')):
+            with self.subTest(mime=mime):
+                self.assert_material_filename(
+                    replace(self.material, original_name=None, mime=mime), 'material' + extension)
+
+    def test_named_pdf_keeps_original_name(self):
+        self.assert_material_filename(
+            replace(self.material, original_name='Synthetic-A2.PDF', mime='application/pdf'),
+            'Synthetic-A2.PDF')
+
+    def test_unnamed_unknown_mime_uses_bin_extension(self):
+        self.assert_material_filename(
+            replace(self.material, original_name=None, mime='application/x-synthetic-unknown'),
+            'material.bin')
+
     def test_markdown_csv_and_jsonl_have_same_evidence_and_locator(self):
         files = self.read_bundle(self.export())
         report = files['report.md'].decode()
