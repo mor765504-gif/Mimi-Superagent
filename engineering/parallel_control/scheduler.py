@@ -1,44 +1,12 @@
 """P5 proposal-only scheduling; P1 remains the atomic admission boundary.
 
-The three local contracts await shared-contract ownership handoff. Ready timestamps
-and authorized task IDs are host observations, not task-auth_refs self-assertions.
+Ready timestamps and authorized task IDs are host observations, not task-auth_refs self-assertions.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
-
-from .contracts import Contract, ResourceClaim, StateView, TaskSpec
-
-
-@dataclass(frozen=True, kw_only=True)
-class ClockSample(Contract):
-    monotonic: float
-
-
-@dataclass(frozen=True, kw_only=True)
-class CapacityPolicy(Contract):
-    controller_epoch: int
-    authorized_task_ids: tuple[str, ...] = ()
-    ready_since: tuple[tuple[str, float], ...] = ()
-    workers: int = 3
-    integration_slots: int = 1
-    aging_seconds: float = 1800
-    last_completed_cycle: int = 0
-    clear_cycles: int = 0
-
-    def __post_init__(self):
-        super().__post_init__()
-        if not 1 <= self.workers <= 6 or self.integration_slots != 1:
-            raise ValueError('capacity outside fixed P5 limits')
-
-
-@dataclass(frozen=True, kw_only=True)
-class DispatchProposal(Contract):
-    repo_id: str
-    task_id: str
-    expected_revision: int
-    controller_epoch: int
-    lane: str
+from .contracts import (
+    ClockSample, CapacityPolicy, DispatchProposal, ResourceClaim, StateView, TaskSpec,
+)
 
 
 def choose_ready(view: StateView, capacity: CapacityPolicy,

@@ -6,7 +6,6 @@ must use a sink CAS on target_sha (or retain manual final confirmation); a local
 preflight alone is not an atomic GitHub PR merge gate. P8 owns the public wrapper
 and P1 evidence persistence; this object holds only short-lived candidate runs.
 """
-from dataclasses import dataclass
 import os
 from pathlib import Path
 import subprocess
@@ -14,68 +13,13 @@ import tempfile
 import time
 from typing import Callable
 import uuid
-from .contracts import Contract, EvidenceRecord, HostContext, Operation, relative_path
+from .contracts import (
+    CheckSpec, ImpactSpec, CandidateRun, IntegrationReceipt, EvidenceRecord,
+    HostContext, Operation,
+)
 from .effects import EffectPort, EffectRejected
 from .evidence import _overlap
 from .target_guard import TargetBusy
-
-
-@dataclass(frozen=True, kw_only=True)
-class CheckSpec(Contract):
-    command_ref: str
-    argv: tuple[str, ...]
-    assertion_digest: str
-    kind: str = 'test'
-    valid_until: float | None = None
-
-    def __post_init__(self):
-        super().__post_init__()
-        if (not self.command_ref or not self.assertion_digest or not self.argv
-                or self.kind not in ('test', 'smoke') or not Path(self.argv[0]).is_absolute()):
-            raise ValueError('fixed host argv, assertion and check kind required')
-
-
-@dataclass(frozen=True, kw_only=True)
-class ImpactSpec(Contract):
-    write_set: tuple[str, ...]
-    checks: tuple[CheckSpec, ...]
-    environment_ref: str
-    dependency_digest: str
-    fixture_digest: str
-    shared_paths: tuple[str, ...] = ()
-    registered_shared_paths: tuple[str, ...] = ()
-    interface_paths: tuple[str, ...] = ()
-    counterpart_smoke_refs: tuple[str, ...] = ()
-
-    def __post_init__(self):
-        super().__post_init__()
-        for name in ('write_set', 'shared_paths', 'registered_shared_paths', 'interface_paths'):
-            object.__setattr__(self, name, tuple(relative_path(p) for p in getattr(self, name)))
-
-
-@dataclass(frozen=True, kw_only=True)
-class CandidateRun:
-    run_id: str
-    base_sha: str
-    candidate_sha: str
-    target_sha: str
-    combined_sha: str | None
-    worktree: Path | None
-    impact: ImpactSpec
-    status: str
-    reason: str | None = None
-    output_refs: tuple[str, ...] = ()
-
-
-@dataclass(frozen=True, kw_only=True)
-class IntegrationReceipt:
-    status: str
-    run_id: str
-    candidate_sha: str | None
-    target_sha: str
-    evidence_refs: tuple[str, ...] = ()
-    reason: str | None = None
-    result_refs: tuple[str, ...] = ()
 
 
 class Integration:
