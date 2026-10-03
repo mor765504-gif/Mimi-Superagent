@@ -1,5 +1,7 @@
 # Lark UI 离线交付候选 — 2026-10-02
 
+2026-10-03 用户追加范围：当前手边无手机，明确本轮先不验收手机。手机 U5 延期，不阻塞 VPS 与电脑端收尾；电脑通过也不标记全设备 DEVICE_VERIFIED。
+
 ## 2026-10-03 VPS 测试群部署与首轮真实回执
 
 - 功能 PR #143 已合并为 `88e392e6`；部署兼容 PR [#151](https://github.com/mor765504-gif/assisthub/pull/151) 已合并为 **`ecac1fede883354fa689d37597ba309b2f0d70cc`**。兼容修复测试基线 `1ded0cdc`，文档提交 `cd8063bb`；required CI [实跑通过](https://github.com/mor765504-gif/assisthub/actions/runs/37114240593/job/111177821321)，1m39s。CI 不替代下方私有源码安装测试。
