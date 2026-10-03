@@ -354,8 +354,13 @@ def inspect_profile(profile, *, env_file=None, protected_roots=(), lark_env_file
           os.access(command, os.X_OK) and
           _get(mcp, 'args') in (['-m', 'adapters.secretary_school.mcp_server'], ['-m', 'adapters.secretary_school.mcp_runtime']) and
           type(_get(mcp, 'timeout')) is int and 0 < _get(mcp, 'timeout') <= 300)
+    DISABLED_CAPABILITY_MCP_SERVERS = frozenset({
+        'moodle_gateway', 'grounding', 'search-evidence',
+        'official-sources', 'multimodal', 'research-bundle',
+    })
     check('mcp.tool_allowlist', lambda: isinstance(servers, dict) and
-          {k for k in servers if k != 'moodle_gateway' or _get(servers[k], 'enabled') is not False} == {'secretary-school', 'scholar-raw', 'research-export'} and
+          {k for k in servers if k not in DISABLED_CAPABILITY_MCP_SERVERS or
+           _get(servers[k], 'enabled') is not False} == {'secretary-school', 'scholar-raw', 'research-export'} and
           set(_get(mcp, 'tools', 'include', default=[])) == TOOLS and
           not _get(mcp, 'tools', 'exclude') and
           _get(config, 'platform_toolsets', 'feishu') == RESEARCH_TOOLSETS and

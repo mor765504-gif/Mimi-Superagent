@@ -1,0 +1,60 @@
+"""Native material parsing and explicitly host-authorized media capabilities."""
+from adapters.capability_contracts import CapabilityResult, MaterialRef
+from adapters.grounding.mcp_server import (
+    _reply, bound, project, serve, tool, unavailable, validate_arguments)
+from . import host, intake, asr, vision, video
+
+
+def tools_list():
+    material = {'type': 'object', 'description': 'An already retrieved capability/v1 MaterialRef.'}
+    options = {'type': 'object'}
+    return [tool('inspect_media', 'Inspect controlled original bytes, detected media type and integrity.',
+                 {'material_ref': material}, ['material_ref']),
+            tool('parse_document', 'Parse native text and table structure while retaining original locators. ' + host.load_pdf_reader()[1],
+                 {'material_ref': material, 'options': options}, ['material_ref']),
+            tool('transcribe_audio', 'Transcribe authorized audio, retaining raw and clean text and observed timestamps; requires a configured provider and durable host ports.',
+                 {'material_ref': material, 'options': options}, ['material_ref']),
+            tool('inspect_visual', 'Inspect an authorized image for a question and retain located evidence and uncertainty; requires a configured provider.',
+                 {'material_ref': material, 'question': {'type': 'string'}, 'options': options}, ['material_ref', 'question']),
+            tool('analyze_video', 'Analyze authorized subtitles, audio and sampled frames with explicit coverage gaps; requires configured media and provider ports.',
+                 {'material_ref': material, 'question': {'type': 'string'}, 'options': options}, ['material_ref', 'question'])]
+
+
+def call_tool(name, arguments, *, host_ctx=None):
+    specs = {t['name']: t for t in tools_list()}
+    if name not in specs:
+        raise ValueError('unknown_tool')
+    ctx = host.load_host_context() if host_ctx is None else host.load_host_context(env={}, trusted=host_ctx)
+    args = validate_arguments(arguments, specs[name]['inputSchema'], ctx)
+    try:
+        material = MaterialRef.from_dict(args['material_ref'])
+    except (ValueError, TypeError):
+        raise ValueError('invalid_material_ref') from None
+    if not bound(ctx) or not callable(ctx.get('resolve_blob')) or ctx.get('blob_root') is None:
+        return project(unavailable('host_blob_resolver_unconfigured'))
+    try:
+        if name == 'inspect_media':
+            result = intake.inspect_media(material, host_ctx=ctx)
+        elif name == 'parse_document':
+            result = host.parse_document(material, args.get('options', {}), host_ctx=ctx)
+        elif ctx.get('client') is None or ctx.get('binding', ctx.get('bailian_binding')) is None:
+            result = unavailable('bailian_host_binding_unconfigured')
+        elif name == 'transcribe_audio':
+            result = asr.transcribe_audio(material, args.get('options', {}), host_ctx=ctx, client=ctx['client'])
+        elif name == 'inspect_visual':
+            result = vision.inspect_visual(material, args['question'], args.get('options', {}), host_ctx=ctx, client=ctx['client'])
+        else:
+            result = video.analyze_video(material, args['question'], args.get('options', {}), host_ctx=ctx, client=ctx['client'])
+    except PermissionError:
+        result = CapabilityResult('needs_authorization', None, (), ('media_access_denied',), (), None)
+    except Exception:
+        result = unavailable('multimodal_host_capability_failed')
+    return project(result)
+
+
+def main():
+    serve('multimodal', tools_list, call_tool)
+
+
+if __name__ == '__main__':
+    main()

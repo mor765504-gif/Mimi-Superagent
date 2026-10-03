@@ -359,6 +359,57 @@ class PreflightTests(unittest.TestCase):
         self.assertTrue(all(not checks[k] for k in RUNTIME))
         self.assertFalse(checks['gateway.disabled_until_wired'])
 
+    DISABLED_CAPABILITY_NAMES = (
+        'moodle_gateway', 'grounding', 'search-evidence',
+        'official-sources', 'multimodal', 'research-bundle',
+    )
+
+    def test_named_disabled_capability_servers_are_allowed(self):
+        servers = self.config['mcp_servers']
+        for name in self.DISABLED_CAPABILITY_NAMES:
+            servers.pop(name, None)
+        for name in self.DISABLED_CAPABILITY_NAMES:
+            with self.subTest(name=name):
+                servers[name] = {'enabled': False}
+                self.save()
+                self.assertTrue(self.checks()['mcp.tool_allowlist'])
+                del servers[name]
+        servers.update({name: {'enabled': False} for name in self.DISABLED_CAPABILITY_NAMES})
+        self.save()
+        self.assertTrue(self.checks()['mcp.tool_allowlist'])
+
+    def test_unnamed_disabled_capability_servers_are_rejected(self):
+        for name in self.DISABLED_CAPABILITY_NAMES:
+            self.config['mcp_servers'].pop(name, None)
+        for name in ('untrusted', 'search_evidence', 'official_sources', 'research_export'):
+            with self.subTest(name=name):
+                self.config['mcp_servers'][name] = {'enabled': False}
+                self.save()
+                self.assertFalse(self.checks()['mcp.tool_allowlist'])
+                del self.config['mcp_servers'][name]
+
+    def test_named_enabled_capability_servers_follow_strict_allowlist(self):
+        servers = self.config['mcp_servers']
+        entries = {name: servers.pop(name) for name in self.DISABLED_CAPABILITY_NAMES}
+        for name, entry in entries.items():
+            with self.subTest(name=name):
+                servers[name] = dict(entry, enabled=True)
+                self.save()
+                self.assertFalse(self.checks()['mcp.tool_allowlist'])
+                del servers[name]
+
+    def test_named_capability_exemption_requires_literal_false(self):
+        servers = self.config['mcp_servers']
+        for name in self.DISABLED_CAPABILITY_NAMES:
+            servers.pop(name, None)
+        for name in self.DISABLED_CAPABILITY_NAMES:
+            for entry in ({}, {'enabled': None}, {'enabled': 0}, {'enabled': 'false'}):
+                with self.subTest(name=name, entry=entry):
+                    servers[name] = entry
+                    self.save()
+                    self.assertFalse(self.checks()['mcp.tool_allowlist'])
+                    del servers[name]
+
 
 if __name__ == '__main__':
     unittest.main()
