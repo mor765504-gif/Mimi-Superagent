@@ -1,6 +1,7 @@
 // Pure helpers for attendance discovery/capture. No Playwright or DB here so
 // they can be unit-tested with plain objects (see attendance_helpers.test.mjs).
 import crypto from "node:crypto";
+import { weekFor } from "./calendar.mjs";
 
 export function sha256(value) {
   return crypto.createHash("sha256").update(value).digest("hex");
@@ -35,10 +36,14 @@ export function teachingPeriodFromName(name) {
   return match ? `${match[1].toUpperCase()} ${match[2]}` : null;
 }
 
-export function currentTeachingWeek(now, week1Start) {
-  const start = Date.parse(`${week1Start}T00:00:00+08:00`);
-  const days = Math.floor((now.getTime() - start) / 86_400_000);
-  return days < 0 ? 0 : Math.floor(days / 7) + 1;
+export function currentTeachingWeek(now, calendar, { source = process.env.ATTENDANCE_CALENDAR_SOURCE || "calendar" } = {}) {
+  if (source === "legacy") {
+    const week1Start = typeof calendar === "string" ? calendar : process.env.ATTENDANCE_WEEK1_START || "2026-07-27";
+    const start = Date.parse(`${week1Start}T00:00:00+08:00`);
+    const days = Math.floor((now.getTime() - start) / 86_400_000);
+    return days < 0 ? 0 : Math.floor(days / 7) + 1;
+  }
+  return weekFor(now, typeof calendar === "string" ? null : calendar).week;
 }
 
 const EXCLUDED_IMAGE_CLASS = /\b(userpicture|icon|emoji|logo|avatar|smallicon|activityicon)\b/i;

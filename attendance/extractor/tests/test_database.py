@@ -224,6 +224,63 @@ class PipelineDatabaseTests(unittest.TestCase):
         row = self.conn.execute('SELECT extraction_status, extraction_error FROM attendance_assets WHERE id=%s', (asset_id,)).fetchone()
         self.assertEqual((row['extraction_status'], row['extraction_error']), ('extracted', None))
 
+    def test_past_week_requeue_is_idempotent_and_does_not_duplicate_audit(self):
+        from attendance.pipeline import requeue_no_longer_past_week
+        pid = self.post('MGM3782', 'gc-idempotent', 'Week 9 Attendance Codes', 9)
+        aid = self.image(pid, 'MGM3782', tiny_png(101), 9)
+        self.conn.execute("UPDATE attendance_assets SET extraction_status='superseded', extraction_error='skipped:past_week' WHERE id=%s", (aid,))
+        self.assertEqual(requeue_no_longer_past_week(self.conn, 'S2 2026', 9), 1)
+        self.assertEqual(requeue_no_longer_past_week(self.conn, 'S2 2026', 9), 0)
+        row = self.conn.execute('SELECT extraction_status, extraction_error FROM attendance_assets WHERE id=%s', (aid,)).fetchone()
+        self.assertEqual((row['extraction_status'], row['extraction_error']), ('pending', None))
+        audit = self.conn.execute("SELECT count(*) AS n FROM attendance_extraction_runs WHERE asset_id=%s AND outcome='requeued:no_longer_past_week'", (aid,)).fetchone()
+        self.assertEqual(audit['n'], 1)
+
+    def test_past_week_requeue_does_not_restore_still_past_or_unknown_calendar(self):
+        from attendance.pipeline import requeue_no_longer_past_week
+        pid = self.post('MGM3782', 'gc-still-past', 'Week 8 Attendance Codes', 8)
+        aid = self.image(pid, 'MGM3782', tiny_png(102), 8)
+        self.conn.execute("UPDATE attendance_assets SET extraction_status='superseded', extraction_error='skipped:past_week' WHERE id=%s", (aid,))
+        for current in (9, 10, None):
+            self.assertEqual(requeue_no_longer_past_week(self.conn, 'S2 2026', current), 0)
+        row = self.conn.execute('SELECT extraction_status, extraction_error FROM attendance_assets WHERE id=%s', (aid,)).fetchone()
+        self.assertEqual((row['extraction_status'], row['extraction_error']), ('superseded', 'skipped:past_week'))
+        self.assertEqual(self.conn.execute('SELECT count(*) AS n FROM attendance_extraction_runs WHERE asset_id=%s', (aid,)).fetchone()['n'], 0)
+
+    def test_past_week_requeue_does_not_resurrect_an_asset_replaced_by_new_bytes(self):
+        from attendance.pipeline import requeue_no_longer_past_week
+        pid = self.post('MGM3782', 'gc-replaced', 'Week 9 Attendance Codes', 9)
+        old = self.image(pid, 'MGM3782', tiny_png(103), 9, locator='post:gc-replaced/image.png')
+        # First skipped for being past, then replaced at the same locator. The
+        # collector's supersede UPDATE preserves extraction_error on old rows.
+        self.conn.execute("UPDATE attendance_assets SET extraction_status='superseded', extraction_error='skipped:past_week' WHERE id=%s", (old,))
+        new = self.image(pid, 'MGM3782', tiny_png(104), 9, locator='post:gc-replaced/image.png')
+        self.conn.execute("UPDATE attendance_assets SET extraction_status='superseded' WHERE post_id=%s AND locator=%s AND id<>%s AND extraction_status<>'superseded'", (pid, 'post:gc-replaced/image.png', new))
+        self.assertEqual(requeue_no_longer_past_week(self.conn, 'S2 2026', 9), 0)
+        states = {r['id']:r['extraction_status'] for r in self.conn.execute('SELECT id, extraction_status FROM attendance_assets WHERE post_id=%s', (pid,)).fetchall()}
+        self.assertEqual(states, {old:'superseded', new:'pending'})
+        self.assertEqual(self.conn.execute('SELECT count(*) AS n FROM attendance_extraction_runs WHERE asset_id=%s', (old,)).fetchone()['n'], 0)
+
+    def test_explicit_historical_read_returns_verified_code_despite_past_week_gate(self):
+        from attendance.pipeline import run_once
+        from attendance.query import get_my_attendance_codes
+        pid = self.post('MGM3782', 'gc-historical', 'Week 7 Attendance Codes', 7)
+        aid = self.image(pid, 'MGM3782', tiny_png(105), 7)
+        vision = FakeVision({})
+        now = datetime(2026, 10, 3, tzinfo=timezone.utc)  # week 9
+        summary = run_once(self.conn, vision, fetcher=lambda url: None, now=now)
+        self.assertEqual(summary['assets'].get('skipped:past_week'), 1)
+        self.conn.execute("""INSERT INTO attendance_codes(teaching_period,course_code,week,activity_type,tutorial_group,class_date,attendance_code,
+                             confidence,status,source_kind,raw_extraction_json)
+                             VALUES('S2 2026','MGM3782',7,'Tutorial','3','2026-09-08','HIST7',1,'verified','moodle_image','{}')""")
+        result = get_my_attendance_codes(self.conn, 7, now=now)
+        mine = next(c for c in result['courses'] if c['course_code']=='MGM3782')
+        self.assertEqual((result['week'], result['current_week'], result['model_calls']), (7, 9, 0))
+        self.assertEqual((mine['state'], mine['attendance_code']), ('code_verified', 'HIST7'))
+        self.assertEqual(vision.calls, [])
+        row = self.conn.execute('SELECT extraction_status, extraction_error FROM attendance_assets WHERE id=%s', (aid,)).fetchone()
+        self.assertEqual((row['extraction_status'], row['extraction_error']), ('superseded', 'skipped:past_week'))
+
     def test_open_moodle_login_alert_is_surfaced_until_resolved(self):
         from attendance.query import get_my_attendance_codes, render_table
         self.assertIsNone(get_my_attendance_codes(self.conn, 8)['moodle_login_alert'])
