@@ -3,11 +3,12 @@
 This owns UI choices/delivery uncertainty only. It never authorizes business work.
 Canonical business data and approval handlers remain outside this module.
 """
-from contextlib import contextmanager
+from contextlib import contextmanager, asynccontextmanager, AsyncExitStack, nullcontext
 from dataclasses import asdict, dataclass
 import fcntl
 import hashlib
 import json
+import math
 import os
 from pathlib import Path
 import tempfile
@@ -17,6 +18,22 @@ from contextvars import ContextVar
 import re
 
 NAMESPACE='assisthub.ui.v1'
+CHOICE_WIRE_BYTES=64*1024
+
+
+def _callback_diagnostic(stage, *, operator=None, same_loop=None, status=None, error=None):
+    # Only fixed stage/status labels, presence booleans and exception class names.
+    # Never pass payloads, identifiers, labels, exception messages or tracebacks.
+    import logging
+    fields={'stage':stage}
+    if operator is not None:
+        for name in ('open_id','user_id','union_id'):
+            fields[name+'_present']=bool(getattr(operator,name,None))
+    if same_loop is not None:fields['same_loop']=bool(same_loop)
+    if status is not None:fields['status']=status
+    if error is not None:fields['error_type']=type(error).__name__
+    try:logging.getLogger('gateway.feishu_ui').info('callback %s',json.dumps(fields,sort_keys=True))
+    except Exception:pass # Diagnostics must not change acceptance/response behavior.
 
 
 @dataclass(frozen=True)
@@ -99,6 +116,73 @@ class UiStore:
 
     def card(self,card_id):
         with self.transaction() as state:return dict(state['cards'][card_id])
+
+    def _choice_wire_path(self,card_id,*,create=False):
+        if not re.fullmatch(r'[0-9a-f]{32}',card_id):raise ValueError('invalid_choice_snapshot_id')
+        folder=self.path.with_name(self.path.name+'.cards')
+        for path in (folder,*folder.parents):
+            if path.is_symlink():raise ValueError('unsafe_ui_path')
+        if create:folder.mkdir(mode=0o700,exist_ok=True)
+        if folder.exists() and folder.stat().st_mode&0o077:raise ValueError('private_ui_state_required')
+        return folder/(card_id+'.json')
+
+    def _read_choice_wire(self,path):
+        if path.is_symlink() or path.stat().st_mode&0o077:raise ValueError('private_ui_state_required')
+        if path.stat().st_size>2*CHOICE_WIRE_BYTES+8192:raise ValueError('choice_snapshot_byte_budget')
+        record=json.loads(path.read_text())
+        if (not isinstance(record,dict) or type(record.get('version')) is not int or record['version']!=1
+            or not isinstance(record.get('card_id'),str) or not re.fullmatch(r'[0-9a-f]{32}',record['card_id'])
+            or not isinstance(record.get('turn'),dict) or type(record.get('revision')) is not int or record['revision']<1
+            or type(record.get('expires')) not in (int,float) or (type(record['expires']) is float and not math.isfinite(record['expires']))
+            or not isinstance(record.get('payload'),str) or len(record['payload'].encode())>CHOICE_WIRE_BYTES
+            or not isinstance(record.get('payload_digest'),str) or not re.fullmatch(r'[0-9a-f]{64}',record['payload_digest'])):
+            raise ValueError('invalid_choice_snapshot_record')
+        try:TrustedTurn(**record['turn'])
+        except (TypeError,ValueError):raise ValueError('invalid_choice_snapshot_record') from None
+        return record
+
+    def save_choice_wire(self,card_id,turn,payload):
+        from feishu_result_cards import CardLimitExceeded
+        if len(payload.encode())>CHOICE_WIRE_BYTES:raise CardLimitExceeded('choice_snapshot_byte_budget')
+        with self.transaction() as state:
+            card=state['cards'][card_id]
+            if card['turn']!=asdict(turn) or card['expires']<self.clock():raise ValueError('choice_snapshot_binding')
+            record=dict(version=1,card_id=card_id,turn=card['turn'],revision=card['revision'],expires=card['expires'],payload_digest=digest(['interactive',payload]),payload=payload)
+            receipt=state['deliveries'].get(digest([NAMESPACE,card['turn'],'result']))
+            if receipt and receipt['payload_digest']!=record['payload_digest']:raise ValueError('choice_snapshot_conflict')
+            path=self._choice_wire_path(card_id,create=True)
+            # Lazy expiry is confined to private wire snapshots; never alter the journal.
+            removed=False
+            for old in path.parent.glob('*.json'):
+                if not re.fullmatch(r'[0-9a-f]{32}\.json',old.name):continue
+                try:
+                    if self._read_choice_wire(old)['expires']<self.clock():old.unlink();removed=True
+                except (OSError,ValueError) as exc:
+                    _callback_diagnostic('choice_snapshot_cleanup_exception',error=exc)
+            if removed:
+                fd=os.open(path.parent,os.O_RDONLY)
+                try:os.fsync(fd)
+                finally:os.close(fd)
+            if path.exists():
+                if self._read_choice_wire(path)!=record:raise ValueError('choice_snapshot_conflict')
+            else:self.writer(path,record)
+
+    def choice_wire(self,card_id):
+        with self.transaction() as state:
+            card=state['cards'][card_id];path=self._choice_wire_path(card_id)
+            if card['expires']<self.clock() or not path.exists():return None
+            record=self._read_choice_wire(path)
+            expected=dict(version=1,card_id=card_id,turn=card['turn'],revision=card['revision'],expires=card['expires'])
+            if any(record.get(k)!=v for k,v in expected.items()):raise ValueError('choice_snapshot_binding')
+            payload=record['payload']
+            if not isinstance(payload,str) or len(payload.encode())>CHOICE_WIRE_BYTES:raise ValueError('choice_snapshot_byte_budget')
+            fingerprint=digest(['interactive',payload])
+            receipt=state['deliveries'].get(digest([NAMESPACE,card['turn'],'result']),{})
+            if record.get('payload_digest')!=fingerprint or receipt.get('payload_digest')!=fingerprint:raise ValueError('choice_snapshot_payload_identity')
+            if receipt.get('status')!='delivered' or receipt.get('used_fallback') or receipt.get('message_id')!=card.get('message_id'):return None
+            wire=json.loads(payload)
+            if not isinstance(wire,dict) or wire.get('schema')!='2.0' or not isinstance(wire.get('body'),dict) or not isinstance(wire['body'].get('elements'),list):raise ValueError('invalid_choice_snapshot_wire')
+            return wire
 
     def accept(self,card_id,revision,button_id,actor):
         with self.transaction() as state:
@@ -477,6 +561,11 @@ async def final_card(bound,text):
                 capabilities=dict(card_id=cid,revision=1)
             card=render_result(view,capabilities=capabilities)
             kind,payload='interactive',json.dumps(card,ensure_ascii=False)
+            if cid:
+                try:bound.store.save_choice_wire(cid,bound.turn,payload)
+                except (OSError,ValueError) as exc:
+                    _callback_diagnostic('choice_snapshot_save_exception',error=exc)
+                    cid=None;kind,payload=fallback # No card send was attempted; preserve every semantic fact.
         except (CardLimitExceeded,DetailDocumentRequired):
             m['uncovered']='complex_list_requires_existing_document';cid=None
             kind,payload=fallback
@@ -517,39 +606,52 @@ def _current_session(adapter,source):
     return getattr(entry,'session_id',None)
 
 
+@asynccontextmanager
 async def _callback_bound(adapter,card,operator):
     profile=await adapter._resolve_sender_profile(operator)
     route=card.get('route',{});old=TrustedTurn(**card['turn'])
     source=adapter.build_source(chat_id=old.chat,chat_name=old.chat,chat_type=route.get('chat_type',''),user_id=profile['user_id'],user_name=profile['user_name'],thread_id=route.get('thread_id'),user_id_alt=profile['user_id_alt'])
     source.message_id=old.root_message_id
-    sid=_current_session(adapter,source)
-    b=bind_turn(adapter,source,sid,old.turn,old.root_message_id)
-    return b if b and UiStore.scope(b.turn)==UiStore.scope(old) and b.session_key==route.get('session_key') else None
+    identity=adapter._canonicalize(source)
+    if not identity or identity.transport_inferred or identity.adapter() is not adapter or identity.transport_profile!='default' or identity.runtime_profile!='default':
+        _callback_diagnostic('reject_native_binding',status='rejected');yield None;return
+    scope=getattr(adapter.gateway_runner,'_profile_scope_for_source',lambda source:nullcontext())
+    # Keep the native scope through acceptance/dispatch so created tasks inherit it.
+    with scope(source):
+        sid=_current_session(adapter,source)
+        b=bind_turn(adapter,source,sid,old.turn,old.root_message_id)
+        if not b:
+            _callback_diagnostic('reject_native_binding',status='rejected')
+        elif UiStore.scope(b.turn)!=UiStore.scope(old):
+            _callback_diagnostic('reject_actor_scope',status='rejected');b=None
+        elif b.session_key!=route.get('session_key'):
+            _callback_diagnostic('reject_session_route',status='rejected');b=None
+        yield b
 
 
 def selected_card(bound,card):
     from feishu_result_cards import render_result
-    view=_memory(bound).get('view')
-    if view is None:return None # restart: remote get/patch path below owns readback
     cid=digest([NAMESPACE,asdict(bound.turn)])[:32]
+    wire=bound.store.choice_wire(cid)
+    if wire is not None:
+        disable_choice_wire(wire,card,cid)
+        return wire
+    view=_memory(bound).get('view')
+    if view is None:return None # GetMessage is a lossy projection, not a recovery wire.
     return render_result(view,choice=card,capabilities=dict(card_id=cid,revision=card['revision']))
 
 
 async def update_choice(bound,cid):
-    card=bound.store.card(cid);wire=selected_card(bound,card)
-    if wire is None and card.get('message_id'):
-        from lark_oapi.api.im.v1 import GetMessageRequest
-        request=GetMessageRequest.builder().message_id(card['message_id']).build()
-        response=await bound.adapter._run_blocking(bound.adapter._client.im.v1.message.get,request)
-        if not bound.adapter._response_succeeded(response):return None
-        items=getattr(getattr(response,'data',None),'items',None) or []
-        if len(items)!=1:return None
-        try:wire=json.loads(items[0].body.content)
-        except (AttributeError,ValueError,TypeError):return None
-        # Existing remote card, never rebuild lost facts from the narrow journal.
-        disable_choice_wire(wire,card,cid)
-    if wire is not None and card.get('message_id'):await native_patch(bound,card['message_id'],wire)
-    return wire
+    try:
+        card=bound.store.card(cid);wire=selected_card(bound,card)
+        if wire is None:
+            _callback_diagnostic('choice_restore_unavailable',status='unknown');return None
+        if not card.get('message_id') or not await native_patch(bound,card['message_id'],wire):
+            _callback_diagnostic('choice_patch',status='unknown');return None
+        _callback_diagnostic('choice_patch',status='updated')
+        return wire
+    except (OSError,ValueError,KeyError,TypeError) as exc:
+        _callback_diagnostic('choice_update_exception',error=exc);return None
 
 
 def disable_choice_wire(wire,card,cid):
@@ -581,24 +683,41 @@ def disable_choice_wire(wire,card,cid):
 async def accept_callback(adapter,data):
     from types import SimpleNamespace
     event=getattr(data,'event',None);value=callback_value(getattr(getattr(event,'action',None),'value',None))
-    if value is None:return dict(status='rejected')
+    if value is None:
+        raw=getattr(getattr(event,'action',None),'value',None)
+        if isinstance(raw,dict) and raw.get('namespace')==NAMESPACE:_callback_diagnostic('reject_value',status='rejected')
+        return dict(status='rejected')
     # Journal path is profile-scoped native runtime home, not callback-controlled.
-    if getattr(adapter,'_owner_profile',None) not in (None,'default'):return dict(status='rejected')
+    if getattr(adapter,'_owner_profile',None) not in (None,'default'):
+        _callback_diagnostic('reject_profile',status='rejected');return dict(status='rejected')
     store=adapter_store(adapter)
     try:card=store.card(value['card_id'])
-    except (KeyError,OSError,ValueError):return dict(status='rejected')
+    except (KeyError,OSError,ValueError) as exc:
+        _callback_diagnostic('reject_journal_lookup',status='rejected',error=exc);return dict(status='rejected')
     turn=TrustedTurn(**card['turn']);ctx=getattr(event,'context',None);operator=getattr(event,'operator',None)
-    if (getattr(getattr(data,'header',None),'app_id',None)!=turn.app or getattr(ctx,'open_chat_id',None)!=turn.chat or getattr(ctx,'open_message_id',None)!=card.get('message_id') or not adapter._is_interactive_operator_authorized(getattr(operator,'open_id',''))):return dict(status='rejected')
-    b=await _callback_bound(adapter,card,operator)
-    if not b:return dict(status='rejected')
-    result=b.store.accept(value['card_id'],value['revision'],value['button_id'],b.turn)
-    if result['status'] in ('accepted','duplicate'):
-        eid=result.get('event_id')
-        if eid:adapter._submit_on_loop(adapter._loop,dispatch_accepted(b,eid))
-        adapter._submit_on_loop(adapter._loop,update_choice(b,value['card_id']))
-        try:result['card']=selected_card(b,b.store.card(value['card_id']))
-        except (OSError,ValueError):result['card']=None # business admission is already durable
-    return result
+    if getattr(getattr(data,'header',None),'app_id',None)!=turn.app:
+        _callback_diagnostic('reject_app',status='rejected');return dict(status='rejected')
+    if getattr(ctx,'open_chat_id',None)!=turn.chat:
+        _callback_diagnostic('reject_chat',status='rejected');return dict(status='rejected')
+    if getattr(ctx,'open_message_id',None)!=card.get('message_id'):
+        _callback_diagnostic('reject_message',status='rejected');return dict(status='rejected')
+    if not adapter._is_interactive_operator_authorized(getattr(operator,'open_id','')):
+        _callback_diagnostic('reject_operator_authorization',status='rejected');return dict(status='rejected')
+    try:
+        async with _callback_bound(adapter,card,operator) as b:
+            if not b:return dict(status='rejected')
+            result=b.store.accept(value['card_id'],value['revision'],value['button_id'],b.turn)
+            _callback_diagnostic('decision',status=result['status'])
+            if result['status'] in ('accepted','duplicate'):
+                eid=result.get('event_id')
+                if eid:adapter._submit_on_loop(adapter._loop,dispatch_accepted(b,eid))
+                adapter._submit_on_loop(adapter._loop,update_choice(b,value['card_id']))
+                try:result['card']=selected_card(b,b.store.card(value['card_id']))
+                except (OSError,ValueError):result['card']=None # business admission is already durable
+            return result
+    except Exception as exc:
+        _callback_diagnostic('binding_exception',error=exc);raise
+
 
 
 async def dispatch_accepted(bound,event_id):
@@ -628,10 +747,14 @@ async def recover_adapter(adapter):
     for e in store.pending_events():
         if e['turn']['app']!=getattr(adapter,'_app_id',None):continue
         card=store.card(e['card_id'])
-        try:b=await _callback_bound(adapter,card,SimpleNamespace(open_id=e['turn']['user'],user_id=None,union_id=None))
-        except Exception:b=None
-        if not b:continue # obsolete session/route remains pending; never misroute
-        await dispatch_accepted(b,e['event_id'])
+        async with AsyncExitStack() as scope:
+            try:
+                b=await scope.enter_async_context(_callback_bound(adapter,card,SimpleNamespace(open_id=e['turn']['user'],user_id=None,union_id=None)))
+            except Exception as exc:
+                _callback_diagnostic('recovery_binding_exception',error=exc)
+                continue
+            if not b:continue # obsolete session/route remains pending; never misroute
+            await dispatch_accepted(b,e['event_id'])
 
 
 def adapter_store(adapter):
@@ -648,6 +771,7 @@ def install_adapter(cls):
     def callback(self,data):
         value=getattr(getattr(getattr(data,'event',None),'action',None),'value',None)
         if not isinstance(value,dict) or value.get('namespace')!=NAMESPACE:return old_callback(self,data)
+        _callback_diagnostic('arrival',operator=getattr(data.event,'operator',None))
         result=dict(status='unknown')
         if self._loop_accepts_callbacks(self._loop):
             try:
@@ -655,8 +779,11 @@ def install_adapter(cls):
                 # event loop waiting for itself, never cancel an uncertain acceptance.
                 try:same_loop=asyncio.get_running_loop() is self._loop
                 except RuntimeError:same_loop=False
+                _callback_diagnostic('loop',same_loop=same_loop)
                 if not same_loop:result=asyncio.run_coroutine_threadsafe(accept_callback(self,data),self._loop).result(timeout=2)
-            except Exception:pass
+            except Exception as exc:_callback_diagnostic('dispatch_exception',error=exc)
+        else:_callback_diagnostic('loop_unavailable')
+        _callback_diagnostic('response',status=result['status'])
         from lark_oapi.event.callback.model.p2_card_action_trigger import CallBackToast
         response=self._card_response(result.get('card'))
         if response is not None:
@@ -669,15 +796,18 @@ def install_adapter(cls):
     @functools.wraps(old_inbound)
     async def inbound(self,event):
         if getattr(getattr(event,'message_type',None),'value',None)=='text' and not str(event.text or '').startswith(('/','!')) and not str(event.message_id or '').startswith('ui-'):
-            sid=_current_session(self,event.source)
-            b=bind_turn(self,event.source,sid,str(event.message_id or ''),getattr(event.source,'message_id',None) or str(event.message_id or ''))
-            if b:
-                for cid in b.store.text_replied(b.turn):
-                    try:
-                        c=b.store.card(cid)
-                        from dataclasses import replace
-                        await update_choice(replace(b,turn=TrustedTurn(**c['turn'])),cid)
-                    except Exception:pass # UI sync failure doesn't lose the native text
+            scope=getattr(getattr(self,'gateway_runner',None),'_profile_scope_for_source',lambda source:nullcontext())
+            with scope(event.source):
+                sid=_current_session(self,event.source)
+                b=bind_turn(self,event.source,sid,str(event.message_id or ''),getattr(event.source,'message_id',None) or str(event.message_id or ''))
+                if b:
+                    for cid in b.store.text_replied(b.turn):
+                        try:
+                            c=b.store.card(cid)
+                            from dataclasses import replace
+                            await update_choice(replace(b,turn=TrustedTurn(**c['turn'])),cid)
+                        except Exception:pass # UI sync failure doesn't lose the native text
+                return await old_inbound(self,event)
         return await old_inbound(self,event)
     cls._dispatch_inbound_event=inbound
     for name in ('send','edit_message'):
