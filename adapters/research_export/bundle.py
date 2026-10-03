@@ -78,7 +78,12 @@ def _file_digest(path):
 
 def _filename(index, material):
     # Prefix is unique even on case-insensitive extractors. Keep the raw name in manifest.
-    name = (material.original_name or 'material.bin').replace('\\', '/').rsplit('/', 1)[-1]
+    name = material.original_name
+    if not name:
+        extensions = {'text/html': '.html', 'text/plain': '.txt', 'application/pdf': '.pdf',
+                      'application/json': '.json', 'image/png': '.png', 'image/jpeg': '.jpg'}
+        name = 'material' + extensions.get(material.mime, '.bin')
+    name = name.replace('\\', '/').rsplit('/', 1)[-1]
     name = re.sub(r'[^A-Za-z0-9._-]', '_', name).strip('.')[:100] or 'material.bin'
     return f'originals/{index:04d}-{name}'
 
