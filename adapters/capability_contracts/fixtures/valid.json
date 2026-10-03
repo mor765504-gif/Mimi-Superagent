@@ -1,0 +1,165 @@
+{
+  "protocol_version": "capability/v1",
+  "samples": {
+    "MaterialRef": {
+      "source_ref": {
+        "site_ref": "synthetic-site",
+        "account_ref": "synthetic-account",
+        "course_id": 1001,
+        "kind": "assignment",
+        "object_id": 3001
+      },
+      "revision": "synthetic-r1",
+      "sha256": "75718f205b1951080757f2d5fdf5b0295da678358ad25604f72312d14bf664ea",
+      "mime": "application/pdf",
+      "original_name": "synthetic.pdf",
+      "blob_ref": "blob:synthetic-file",
+      "fetched_at": "2026-01-02T03:04:05Z",
+      "locators": [
+        {
+          "kind": "page",
+          "page": 1
+        }
+      ],
+      "kind": "original"
+    },
+    "EvidenceItem": {
+      "evidence_id": "synthetic-evidence",
+      "material_ref": {
+        "source_ref": {
+          "site_ref": "synthetic-site",
+          "account_ref": "synthetic-account",
+          "course_id": 1001,
+          "kind": "assignment",
+          "object_id": 3001
+        },
+        "revision": "synthetic-r1",
+        "sha256": "75718f205b1951080757f2d5fdf5b0295da678358ad25604f72312d14bf664ea",
+        "mime": "application/pdf",
+        "original_name": "synthetic.pdf",
+        "blob_ref": "blob:synthetic-file",
+        "fetched_at": "2026-01-02T03:04:05Z",
+        "locators": [
+          {
+            "kind": "page",
+            "page": 1
+          }
+        ],
+        "kind": "original"
+      },
+      "locator": null,
+      "excerpt": "Synthetic example only.",
+      "evidence_kind": "original",
+      "language": "en",
+      "scope": "synthetic assignment introduction",
+      "published_at": null,
+      "effective_at": null,
+      "retrieved_at": "2026-01-02T03:04:05Z",
+      "derivation_refs": []
+    },
+    "EvidencePack": {
+      "task_ref": "synthetic-task",
+      "items": [
+        {
+          "evidence_id": "synthetic-evidence",
+          "material_ref": {
+            "source_ref": {
+              "site_ref": "synthetic-site",
+              "account_ref": "synthetic-account",
+              "course_id": 1001,
+              "kind": "assignment",
+              "object_id": 3001
+            },
+            "revision": "synthetic-r1",
+            "sha256": "75718f205b1951080757f2d5fdf5b0295da678358ad25604f72312d14bf664ea",
+            "mime": "application/pdf",
+            "original_name": "synthetic.pdf",
+            "blob_ref": "blob:synthetic-file",
+            "fetched_at": "2026-01-02T03:04:05Z",
+            "locators": [
+              {
+                "kind": "page",
+                "page": 1
+              }
+            ],
+            "kind": "original"
+          },
+          "locator": null,
+          "excerpt": "Synthetic example only.",
+          "evidence_kind": "original",
+          "language": "en",
+          "scope": "synthetic assignment introduction",
+          "published_at": null,
+          "effective_at": null,
+          "retrieved_at": "2026-01-02T03:04:05Z",
+          "derivation_refs": []
+        }
+      ],
+      "conflicts": [],
+      "missing_items": [],
+      "coverage": {
+        "status": "complete",
+        "scope": "synthetic introduction only"
+      },
+      "as_of": "2026-01-02T03:04:05Z"
+    },
+    "CapabilityResult": {
+      "status": "ok",
+      "data": {
+        "synthetic": true
+      },
+      "evidence_refs": [
+        "synthetic-evidence"
+      ],
+      "gaps": [],
+      "usage_refs": [],
+      "job_ref": null
+    },
+    "ProviderJob": {
+      "task_ref": "synthetic-task",
+      "attempt_id": "synthetic-attempt",
+      "provider_job_id": null,
+      "provider": "synthetic-provider",
+      "model": null,
+      "state": "unknown",
+      "artifact_refs": [],
+      "usage_refs": []
+    },
+    "SourceProfile": {
+      "source_id": "synthetic-source",
+      "authority": null,
+      "jurisdiction": null,
+      "campus": null,
+      "topic": "synthetic examples",
+      "official_urls": [
+        "https://example.invalid/official"
+      ],
+      "language": "en",
+      "valid_from": null,
+      "valid_to": null,
+      "reviewed_at": "2026-01-02T03:04:05Z",
+      "access_mode": "public"
+    },
+    "MemoryProjection": {
+      "owner_ref": "synthetic-owner",
+      "scope": "synthetic-preferences",
+      "revision": "r1",
+      "facts": [
+        {
+          "text": "Synthetic fact."
+        }
+      ],
+      "source_refs": [
+        "synthetic-evidence"
+      ],
+      "validity": "active"
+    },
+    "EngineeringRole": {
+      "role": "builder",
+      "model_id": "synthetic-model",
+      "effort": "high",
+      "available": true,
+      "verified_at": "2026-01-02T03:04:05Z"
+    }
+  }
+}

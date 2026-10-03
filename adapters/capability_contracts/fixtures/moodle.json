@@ -1,0 +1,50 @@
+{
+  "protocol_version": "capability/v1",
+  "valid": [
+    {
+      "source_ref": {
+        "site_ref": "synthetic-site",
+        "account_ref": "synthetic-account",
+        "course_id": 1001,
+        "kind": "assignment",
+        "object_id": 3001
+      },
+      "revision": "synthetic-r1",
+      "sha256": "75718f205b1951080757f2d5fdf5b0295da678358ad25604f72312d14bf664ea",
+      "mime": "application/pdf",
+      "original_name": "synthetic.pdf",
+      "blob_ref": "blob:synthetic-file",
+      "fetched_at": "2026-01-02T03:04:05Z",
+      "locators": [
+        {
+          "kind": "page",
+          "page": 1
+        }
+      ],
+      "kind": "original",
+      "cmid": 2001,
+      "module_instance_id": 3001,
+      "url": "https://example.invalid/mod/assign/view.php?id=2001",
+      "parser_version": "synthetic/1"
+    },
+    {
+      "source_ref": {
+        "site_ref": "synthetic-site",
+        "account_ref": "synthetic-account",
+        "course_id": 1001,
+        "kind": "course_module",
+        "object_id": 2001
+      },
+      "revision": "synthetic-r1",
+      "sha256": "dd14b25dc18340d061bd415724a427affb34d06883a1cad3fd39f68e7bdae76b",
+      "mime": "text/html",
+      "original_name": null,
+      "blob_ref": "blob:synthetic-html",
+      "fetched_at": "2026-01-02T03:04:05Z",
+      "locators": [],
+      "kind": "web_snapshot",
+      "cmid": 2001,
+      "module_instance_id": 3001
+    }
+  ]
+}
