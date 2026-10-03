@@ -15,6 +15,58 @@ async function setup(t, options) {
   return {...api,...files,...course,root,staging};
 }
 const build = s => s.buildAssignmentBundle(s.transport,s.catalog,s.assignment,{freshness:'refresh',includePersonal:false,staging:s.staging});
+// Synthetic intro only: strict fake downloads make decorative requests visible.
+async function decorativeSetup(t, images, {blockedImage=false}={}) {
+  const s=await setup(t,{blocked:false}),data=s.content.get(JSON.stringify(s.assignment));
+  const brief='https://school.invalid/pluginfile.php/8/mod_assign/introattachment/0/invented-brief.pdf?forcedownload=1';
+  const image='https://school.invalid/pluginfile.php/8/mod_assign/intro/0/invented-diagram.png';
+  const png=Buffer.from([137,80,78,71,13,10,26,10,0,0,0,0]);
+  data.html=`<div class="activity-description" id="intro"><p>Invented instructions.</p><div class="fileuploadsubmission"><a class="icon" href="${brief}">${images}Invented brief</a></div><img src="/pluginfile.php/8/mod_assign/intro/0/invented-diagram.png" width="16" height="16" alt="Synthetic content diagram"></div>`;
+  data.introattachments=[];
+  s.catalog.objects=[];
+  const downloads=[];
+  s.transport={async resolveHost(){return ['93.184.216.34'];},async read(route,args){
+    assert.equal(route,'asset');
+    const url=args.asset_ref.url;downloads.push(url);
+    const result=url===brief?response(pdf):url===image&&!blockedImage?response(png,'image/png'):{status:403,headers:{},body:Buffer.from('synthetic denied')};
+    return {outcome:'ok',data:result};
+  }};
+  return {...s,brief,image,png,downloads};
+}
+test('RW-G3d intro theme icon is skipped while PDF and pluginfile content image are fetched',async t=>{
+  const icon='<img src="https://school.invalid/theme/image.php/boost/core/123/f/pdf" alt="PDF">';
+  const s=await decorativeSetup(t,icon),bundle=await build(s);
+  assert.deepEqual(s.downloads,[s.brief,s.image]);
+  assert.deepEqual(bundle.attachments.map(a=>a.sha256),[hash(pdf),hash(s.png)]);
+  assert.deepEqual(await s.readStagedEvidence(bundle.attachments[1]),s.png);
+  assert.deepEqual(bundle.missing_items,[]);
+  assert.equal(bundle.coverage.complete_within_scope,true);
+  assert.equal(bundle.components.filter(c=>c.name.includes(':asset:')).length,2);
+  assert.match(bundle.components.find(c=>c.name==='body').data.html,/theme\/image\.php/);
+});
+test('RW-G3d decorative src patterns match attendance helper semantics',async t=>{
+  const sources=['/theme/image.php/boost/core/123/f/pdf','/pix/f/pdf.png','/user/icon.php/9/f1','/core/emoji/1/smile.png','https://gravatar.invalid/avatar/synthetic','/pluginfile.php/8/user/icon/0/f1?rev=1','/synthetic/f2?rev=2','/synthetic/f3?rev=3'];
+  const s=await decorativeSetup(t,sources.map(src=>`<img src="${src}" alt="Synthetic decoration">`).join('')),bundle=await build(s);
+  assert.deepEqual(s.downloads,[s.brief,s.image]);
+  assert.equal(bundle.attachments.length,2);
+  assert.deepEqual(bundle.missing_items,[]);
+  assert.equal(bundle.coverage.complete_within_scope,true);
+});
+test('RW-G3d decorative classes match attendance helper semantics without filtering links',async t=>{
+  const classes=['userpicture','icon','emoji','logo','avatar','smallicon','activityicon'];
+  const s=await decorativeSetup(t,classes.map(cls=>`<img class="synthetic ${cls.toUpperCase()}" src="/pluginfile.php/8/mod_assign/intro/0/synthetic-${cls}.png">`).join('')),bundle=await build(s);
+  assert.deepEqual(s.downloads,[s.brief,s.image]);
+  assert.equal(bundle.attachments.length,2);
+  assert.deepEqual(bundle.missing_items,[]);
+  assert.equal(bundle.coverage.complete_within_scope,true);
+});
+test('RW-G3d inaccessible content image still creates a coverage gap',async t=>{
+  const s=await decorativeSetup(t,'<img src="/theme/image.php/boost/core/123/f/pdf">',{blockedImage:true}),bundle=await build(s);
+  assert.deepEqual(s.downloads,[s.brief,s.image]);
+  assert.equal(bundle.attachments.length,1);
+  assert.deepEqual(bundle.missing_items,[{name:'body:asset:2',status:'inaccessible'}]);
+  assert.equal(bundle.coverage.complete_within_scope,false);
+});
 test('synthetic A2 preserves source, two real attachments, all rubric levels and blocked gap', async t => {
   const s = await setup(t), bundle = await build(s);
   const body = bundle.components.find(c => c.name === 'body');
