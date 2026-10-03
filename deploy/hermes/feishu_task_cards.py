@@ -372,7 +372,8 @@ def build_ui_card(steps, finished, elapsed, icon_keys=None, *, outcome=None):
             cls='bad' if status=='error' else 'info'
             tail=container([plain('出错' if status=='error' else '进行中','cus-sub','cus-'+cls+'-fg',width='auto')],background='cus-'+cls+'-bg',radius='10px',padding='2px 9px',width='auto')
         else:tail=plain(_seconds(secs) if secs is not None else '完成','cus-sub','cus-text-3',width='auto')
-        elements.append(container([container(texts,spacing='2px'),tail],direction='horizontal',padding='8px 0px',spacing='10px'))
+        # Match result rows: full-card fill forces the status onto another line.
+        elements.append(container([container(texts,spacing='2px',width='auto'),tail],direction='horizontal',padding='8px 0px',spacing='10px'))
     body=panel(title,[container(elements,background='cus-group',radius='12px',padding='4px 12px')],token=token,color=color)
     body['header']['icon_position']='left'
     card={'schema':'2.0','config':{'update_multi':True,'width_mode':'default','summary':{'content':title},'style':style_tokens()},'body':{'elements':[body]}}

@@ -72,7 +72,8 @@ def icon(token,color='cus-text-3'):
 
 
 def panel(title, elements, *, token='down_outlined', color='cus-text-3'):
-    return {'tag':'collapsible_panel','expanded':False,'background_color':'transparent','padding':'0px','header':{'title':{'tag':'plain_text','content':title},'icon':dict(icon(token,color),size='20px 20px'),'icon_position':'right','icon_expanded_angle':180,'padding':'0px','vertical_align':'center'},'elements':elements}
+    # JSON 2.0 defaults to transparent; the literal "transparent" is not a color enum.
+    return {'tag':'collapsible_panel','expanded':False,'padding':'0px','header':{'title':{'tag':'plain_text','content':title},'icon':dict(icon(token,color),size='20px 20px'),'icon_position':'right','icon_expanded_angle':180,'padding':'0px','vertical_align':'center'},'elements':elements}
 
 
 def rich_text(content, size='cus-sub', color='default', align='left', icon_value=None):

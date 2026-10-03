@@ -185,7 +185,8 @@ def render_result(view, choice=None, capabilities=None):
             elems.append(container([rich_text(r['tile'],'cus-tile','white',align='center')],background='cus-tile-'+r['tile_color'],radius='7px',width='28px',height='28px'))
         texts=[plain(r['title'])]
         if r['subtitle']:texts.append(plain(r['subtitle'],'cus-sub','cus-text-2'))
-        elems.append(container(texts,spacing='2px'))
+        # fill means the full card width here, not the remaining row width.
+        elems.append(container(texts,spacing='2px',width='auto'))
         elems.append(capsule(r['status_text'],'cus-'+r['status_class']+'-bg','cus-'+r['status_class']+'-fg'))
         if r['source_url']:elems.append(plain('','cus-sub','cus-text-3',width='auto',icon=icon('right_outlined')))
         behaviors=[{'type':'open_url','default_url':r['source_url']}] if r['source_url'] else []
