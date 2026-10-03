@@ -7,6 +7,7 @@ import { request as httpRequest } from 'node:http';
 import { request as httpsRequest } from 'node:https';
 import { CookieJar, siteURL } from './cookie_jar.mjs';
 import { GatewayResult, CapabilityRecord, PROTOCOL_VERSION } from './contracts.mjs';
+import { credentialFreeUrl } from './files.mjs';
 
 // Named read surfaces only. Extensions require owner review; policy can restrict,
 // never add routes/functions. Asset access is a host-only G3 binary port.
@@ -313,11 +314,28 @@ export function createTransport({authStateRef,baseUrl,policy={},fetchImpl=global
   function assetURL(value) {
     let url;try {url=new URL(value);} catch {fail('denied','asset_url_invalid');}
     if (url.origin!==site.origin) fail('denied','external_handoff');
-    if (url.username || url.password || url.hash || (url.port&&!['80','443'].includes(url.port)) || [...url.searchParams.keys()].some(key=>SECRET_KEY.test(key))) fail('denied','asset_url_invalid');
+    if (url.username || url.password || url.hash || (url.port&&!['80','443'].includes(url.port)) || credentialFreeUrl(url.href)!==url.href || [...url.searchParams.keys()].some(key=>SECRET_KEY.test(key))) fail('denied','asset_url_invalid');
     const prefix=new URL(root()).pathname;
     const path=url.pathname.slice(prefix.length);
     if (!url.pathname.startsWith(prefix) || !/^(?:pluginfile|tokenpluginfile|draftfile)\.php(?:\/|$)/.test(path)) fail('denied','asset_route_not_allowed');
     return url;
+  }
+  function assetRedirectURL(value) {
+    // The initial URL is always a validated Moodle file route. Only this port
+    // may follow a CDN redirect; normal page/AJAX/REST redirects stay unchanged.
+    if (value.origin===site.origin) return assetURL(value.href);
+    if (value.protocol!=='https:') fail('denied','asset_redirect_https_required');
+    if (value.username || value.password || value.hash || (value.port && value.port!=='443')) fail('denied','asset_url_invalid');
+    const hosts=policy.assetRedirectHosts??['*.cloudfront.net'];
+    if (!Array.isArray(hosts) || hosts.some(host=>typeof host!=='string' || !/^(?:\*\.)?[a-z0-9]+(?:[.-][a-z0-9]+)*\.[a-z0-9]+$/i.test(host))) fail('denied','invalid_asset_policy');
+    const hostname=value.hostname.toLowerCase();
+    if (!hosts.some(host=>{
+      host=host.toLowerCase();
+      // Require a dot boundary and at least one subdomain label: never accept
+      // cloudfront.net itself or cloudfront.net.evil.test/evilcloudfront.net.
+      return host.startsWith('*.')?hostname.endsWith(host.slice(1)) && hostname.length>host.length-1:hostname===host;
+    })) fail('denied','asset_redirect_host_not_allowed');
+    return value;
   }
   async function readAsset(args) {
     let controller,timer,response,iterator;
@@ -330,6 +348,8 @@ export function createTransport({authStateRef,baseUrl,policy={},fetchImpl=global
           (args.freshness!==undefined&&args.freshness!=='refresh') ||
           (policy.routes&&!policy.routes.includes('asset'))) fail('denied','invalid_asset_args');
       let url=assetURL(args.url??args.asset_ref?.url);
+      const sourceURL=url.href;
+      let credentialless=false;
       const limit=policy.maxFileBytes??100*1024**2;
       if (!Number.isSafeInteger(limit)||limit<=0) fail('denied','invalid_asset_policy');
       controller=new AbortController();
@@ -344,20 +364,22 @@ export function createTransport({authStateRef,baseUrl,policy={},fetchImpl=global
       }
       for(let hop=0;hop<=5;hop++) {
         const addresses=await bounded(()=>resolveHost(url.hostname));
-        if (args.resolved_addresses!==undefined && (!Array.isArray(args.resolved_addresses) || !args.resolved_addresses.length || !args.resolved_addresses.every(ip=>addresses.includes(ip)))) fail('denied','asset_address_mismatch');
-        const headers={Accept:'*/*'}, cookie=current.jar.header(url.href);
+        // G3's address hint binds the initial source only. Every later hop is
+        // resolved and pinned independently, including a return to Moodle.
+        if (hop===0 && args.resolved_addresses!==undefined && (!Array.isArray(args.resolved_addresses) || !args.resolved_addresses.length || !args.resolved_addresses.every(ip=>addresses.includes(ip)))) fail('denied','asset_address_mismatch');
+        const headers={Accept:'*/*'}, cookie=credentialless?'':current.jar.header(url.href);
         if(cookie)headers.Cookie=cookie;
         const fetchAsset=policy.assetRequestImpl || fetchImpl===globalThis.fetch?
           (url,options)=>pinnedAssetFetch(url,options,policy.assetRequestImpl):fetchImpl;
         response=await bounded(()=>fetchAsset(url.href,{
           method:'GET',headers,redirect:'manual',credentials:'omit',signal:controller.signal,
-          resolved_addresses:args.resolved_addresses??addresses
+          resolved_addresses:hop===0?(args.resolved_addresses??addresses):addresses
         }));
         if (response.remote_address&&!addresses.includes(response.remote_address)) fail('denied','asset_address_mismatch');
         if (response.url && response.url!==url.href) fail('denied','asset_automatic_redirect');
-        current.jar.absorb(url.href,response.headers);
+        if (!credentialless) current.jar.absorb(url.href,response.headers);
         // Only public metadata crosses the local binary port, never Set-Cookie.
-        const metadata=Object.fromEntries(['content-type','content-length','content-disposition','location'].flatMap(key=>{
+        const metadata=Object.fromEntries(['content-type','content-length','content-disposition'].flatMap(key=>{
           const value=response.headers.get(key);return value===null?[]:[[key,value]];
         }));
         const success=data=>({...envelope('ok'),data}); // local bytes cannot enter JSONL/clean().
@@ -365,18 +387,20 @@ export function createTransport({authStateRef,baseUrl,policy={},fetchImpl=global
           const location=response.headers.get('location');
           if(!location) fail('unavailable','redirect_missing');
           let next;try {next=new URL(location,url);} catch {fail('denied','redirect_invalid');}
-          if(next.origin!==site.origin)fail('denied','external_handoff');
+          if (credentialless && next.protocol!=='https:') fail('denied','asset_redirect_https_required');
           if(/\/(?:login(?:\/|$)|saml|oauth2\/authorize|sso(?:\/|$))/i.test(next.pathname)) fail('login_required','login_redirect');
-          next=assetURL(next.href);
+          next=assetRedirectURL(next);
           await bounded(()=>resolveHost(next.hostname));
-          const status=response.status;
           await bounded(cancelBody);response=null;
-          if(args.redirect==='manual') return success({status,headers:{...metadata,location:next.href},body:new Uint8Array(),url:url.href});
-          if(hop===5)fail('unavailable','redirect_limit');
+          if(hop===5)fail(credentialless || next.origin!==site.origin?'denied':'unavailable','redirect_limit');
+          if (next.origin!==site.origin) credentialless=true;
+          // Even for G3's manual binary port, consume the entire bounded chain
+          // here so a signed Location never leaves transport and hop budgets
+          // cannot reset across calls. Each underlying HTTP request is manual.
           url=next;continue;
         }
         if(response.status===401)fail('login_required','http_unauthorized');
-        if(response.status===403)fail('denied','http_forbidden');
+        if(response.status===403)fail('denied',url.origin!==site.origin?'signed_url_rejected':'http_forbidden');
         if(response.status!==200)fail('unavailable','asset_http_failure');
         const declared=metadata['content-length'];
         if(declared!==undefined&&(!/^\d+$/.test(declared)||!Number.isSafeInteger(Number(declared))))fail('unavailable','asset_length_invalid');
@@ -395,7 +419,12 @@ export function createTransport({authStateRef,baseUrl,policy={},fetchImpl=global
         const mime=(metadata['content-type']??'application/octet-stream').split(';')[0].trim().toLowerCase();
         if(loginPage(bytes.subarray(0,65536).toString('utf8')))fail('login_required','login_page');
         if(declared!==undefined&&Number(declared)!==length)fail('unavailable','asset_length_mismatch');
-        return success({status:200,headers:metadata,body:bytes,bytes,mime,length,url:url.href,final_url:url.href,filename:assetFilename(response.headers,url),remote_address:response.remote_address??null});
+        const finalURL=new URL(credentialFreeUrl(url.href));
+        if (url.origin!==site.origin) finalURL.search='';
+        // url identifies G3's requested source; final_url is public metadata.
+        // A redirected connection's IP does not describe that source URL; its
+        // DNS/socket validation has already been enforced at every hop above.
+        return success({status:200,headers:metadata,body:bytes,bytes,mime,length,url:args.redirect==='manual'?sourceURL:finalURL.href,source_url:sourceURL,final_url:finalURL.href,filename:assetFilename(response.headers,url),remote_address:args.redirect==='manual'&&hop>0?null:response.remote_address??null});
       }
     } catch(error) {return errorResult(error);}
     finally {

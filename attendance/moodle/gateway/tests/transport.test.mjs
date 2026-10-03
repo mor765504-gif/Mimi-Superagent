@@ -220,7 +220,7 @@ test('RW-G1c follows at most five validated redirects and recomputes cookies',as
  const b=await transport(t,Array.from({length:6},redirect),{},assetPolicy);
  assert.equal((await b.client.read('asset',{url:assetURL})).error.code,'redirect_limit');assert.equal(b.seen.length,6);
 });
-test('RW-G1c G3 manual port returns one hop and bytes usable by fetchAsset',async t=>{
+test('RW-G1c G3 manual HTTP port returns bounded bytes usable by fetchAsset',async t=>{
  const {fetchAsset,bindPrivateStaging,readStagedEvidence}=await import('../files.mjs');
  const {dir}=await privateFixture(t);const staging=await bindPrivateStaging(dir);
  const {client,seen}=await transport(t,[new Response(null,{status:302,headers:{location:'/pluginfile.php/next/brief.pdf'}}),pdf()],{},assetPolicy);
@@ -280,4 +280,112 @@ test('RW-G1c native connection refuses connected IP outside validated DNS withou
  };
  const client=createTransport({authStateRef:ref,baseUrl,policy:{...assetPolicy,assetRequestImpl},fetchImpl:async()=>{throw new Error('native seam not selected');}});
  const value=await client.read('asset',{url:assetURL});assert.equal(value.outcome,'denied');assert.equal(value.error.code,'asset_address_mismatch');assert.ok(destroyed);
+});
+
+// RW-G1d: signed CDN redirects stay inside the trusted binary transport.
+const cdnHost='synthetic.cloudfront.net';
+const cdnAddress='8.8.8.8';
+const signedCDN=`https://${cdnHost}/attachments/brief.pdf?Expires=123&Signature=SYNTHETIC_CDN_SIGNATURE&Key-Pair-Id=SYNTHETIC_KEY&Policy=SYNTHETIC_POLICY&part=2`;
+const cdnPolicy={resolveHost:async host=>[host===cdnHost?cdnAddress:publicAddress]};
+const redirectTo=(location,status=303)=>new Response(null,{status,headers:{location}});
+function noCredentials(request) {
+  assert.ok(!Object.keys(request.headers).some(key=>/^(cookie|authorization|referer)$/i.test(key)));
+  assert.equal(request.credentials,'omit');
+}
+function noSignedURL(value) {
+  const output=JSON.stringify(value);
+  for(const term of ['Expires','Signature','Key-Pair-Id','Policy','SYNTHETIC_CDN_SIGNATURE','SYNTHETIC_KEY','SYNTHETIC_POLICY']) assert.ok(!output.includes(term),`public output contains ${term}`);
+}
+for(const route of ['pluginfile.php','tokenpluginfile.php','draftfile.php']) test(`RW-G1d ${route} 303 to signed CDN uses no credentials and strips final query`,async t=>{
+  const source=assetURL.replace('pluginfile.php',route)+'?forcedownload=1';
+  const {client,seen}=await transport(t,[redirectTo(signedCDN),pdf()],{},cdnPolicy);
+  const value=await client.read('asset',{url:source});
+  assert.equal(value.outcome,'ok');assert.equal(seen.length,2);assert.equal(seen[0].headers.Cookie,`MoodleSession=${secret}`);
+  assert.equal(seen[1].url,signedCDN);noCredentials(seen[1]);assert.deepEqual(seen[1].resolved_addresses,[cdnAddress]);
+  assert.equal(value.data.final_url,`https://${cdnHost}/attachments/brief.pdf`);assert.equal(value.data.source_url,source);
+  assert.equal(Buffer.from(value.data.bytes).toString(),'%PDF-1.7\nsynthetic');noSignedURL(value);
+});
+for(const [label,location,policy,code] of [
+  ['unlisted','https://outside.example.test/a.pdf',cdnPolicy,'asset_redirect_host_not_allowed'],
+  ['forged suffix','https://synthetic.cloudfront.net.evil.test/a.pdf',cdnPolicy,'asset_redirect_host_not_allowed'],
+  ['forged prefix','https://evilcloudfront.net/a.pdf',cdnPolicy,'asset_redirect_host_not_allowed'],
+  ['bare wildcard root','https://cloudfront.net/a.pdf',cdnPolicy,'asset_redirect_host_not_allowed'],
+  ['http',signedCDN.replace('https:','http:'),cdnPolicy,'asset_redirect_https_required'],
+  ['private IP','https://10.0.0.2/a.pdf',{...cdnPolicy,assetRedirectHosts:['10.0.0.2']},'asset_private_address'],
+  ['private DNS',signedCDN,{resolveHost:async host=>[host===cdnHost?'127.0.0.1':publicAddress]},'asset_private_address'],
+  ['mixed DNS',signedCDN,{resolveHost:async host=>host===cdnHost?[cdnAddress,'10.0.0.2']:[publicAddress]},'asset_private_address'],
+  ['empty host policy',signedCDN,{...cdnPolicy,assetRedirectHosts:[]},'asset_redirect_host_not_allowed'],
+  ['embedded credentials',signedCDN.replace('https://','https://user:pass@'),cdnPolicy,'asset_url_invalid']
+]) test(`RW-G1d refuses ${label} before destination fetch`,async t=>{
+  const {client,seen}=await transport(t,[redirectTo(location)],{},policy);
+  const value=await client.read('asset',{url:assetURL});result(value,'denied');assert.equal(value.error.code,code);assert.equal(seen.length,1);noSignedURL(value);
+});
+test('RW-G1d host policy accepts exact hosts and nested wildcard subdomains',async t=>{
+  for(const [location,hosts] of [['https://cdn.example.test/a.pdf',['cdn.example.test']],['https://a.b.cloudfront.net/a.pdf',undefined]]) {
+    const {client,seen}=await transport(t,[redirectTo(location),pdf()],{}, {...cdnPolicy,...(hosts?{assetRedirectHosts:hosts}:{})});
+    assert.equal((await client.read('asset',{url:assetURL})).outcome,'ok');noCredentials(seen[1]);
+  }
+});
+test('RW-G1d CDN 403 is signed_url_rejected without retry or signature output',async t=>{
+  const {client,seen}=await transport(t,[redirectTo(signedCDN),new Response('Expired',{status:403})],{},cdnPolicy);
+  const value=await client.read('asset',{url:assetURL});result(value,'denied');assert.equal(value.error.code,'signed_url_rejected');assert.equal(seen.length,2);noSignedURL(value);
+});
+test('RW-G1d every later redirect is checked and Moodle reentry never restores credentials',async t=>{
+  const {client,seen}=await transport(t,[redirectTo(signedCDN),redirectTo(assetURL),redirectTo(signedCDN),pdf()],{},cdnPolicy);
+  const value=await client.read('asset',{url:assetURL});assert.equal(value.outcome,'ok');seen.slice(1).forEach(noCredentials);noSignedURL(value);
+  for(const location of ['https://outside.example.test/a.pdf','http://synthetic.cloudfront.net/a.pdf']) {
+    const s=await transport(t,[redirectTo(signedCDN),redirectTo(location)],{},cdnPolicy);
+    result(await s.client.read('asset',{url:assetURL}),'denied');assert.equal(s.seen.length,2);
+  }
+});
+test('RW-G1d manual binary port bounds the whole chain and never exports a signed Location',async t=>{
+  const hops=[redirectTo(assetURL),redirectTo(signedCDN),...Array.from({length:3},()=>redirectTo(signedCDN))];
+  const {client,seen}=await transport(t,[...hops,pdf()],{},cdnPolicy);
+  const value=await client.read('asset',{asset_ref:{url:assetURL},redirect:'manual',credential_scope:'origin',resolved_addresses:[publicAddress],freshness:'refresh'});
+  assert.equal(value.outcome,'ok');assert.equal(seen.length,6);assert.equal(value.data.url,assetURL);assert.equal(value.data.remote_address,null);noSignedURL(value);
+  const b=await transport(t,Array.from({length:6},()=>redirectTo(signedCDN)),{},cdnPolicy);
+  const rejected=await b.client.read('asset',{url:assetURL,redirect:'manual'});result(rejected,'denied');assert.equal(rejected.error.code,'redirect_limit');assert.equal(b.seen.length,6);
+});
+test('RW-G1d real G3 consumer stages CDN bytes under the original pluginfile source',async t=>{
+  const {fetchAsset,bindPrivateStaging,readStagedEvidence}=await import('../files.mjs');
+  const {dir}=await privateFixture(t),staging=await bindPrivateStaging(dir);
+  const source_ref={site_ref:'synthetic',account_ref:'synthetic',course_id:7,kind:'course_module',object_id:42};
+  const {client,seen}=await transport(t,[redirectTo(signedCDN),pdf()],{},cdnPolicy);
+  const value=await fetchAsset(client,{url:assetURL,original_name:'brief.pdf',source_ref,cmid:42,module_instance_id:null},{},staging);
+  assert.equal(value.kind,'original');assert.equal(value.url,assetURL);assert.deepEqual(value.source_ref,source_ref);
+  assert.equal((await readStagedEvidence(value)).toString(),'%PDF-1.7\nsynthetic');assert.equal(seen.length,2);noCredentials(seen[1]);noSignedURL(value);
+  const rejected=await transport(t,[redirectTo(signedCDN),new Response('Expired',{status:403})],{},cdnPolicy);
+  const gap=await fetchAsset(rejected.client,{url:assetURL,original_name:'brief.pdf',source_ref},{},staging);
+  assert.equal(gap.status,'inaccessible');noSignedURL(gap);
+});
+test('RW-G1d native CDN hop pins its own DNS address and rejects socket mismatch without network',async t=>{
+  const {EventEmitter}=await import('node:events');const {Readable}=await import('node:stream');
+  const createTransport=await implementation('transport','createTransport');const {ref}=await privateFixture(t);
+  for(const mismatch of [false,true]) {
+    let calls=0;
+    const assetRequestImpl=(url,options,onResponse)=>{
+      calls++;const external=url.hostname===cdnHost,expectedAddress=external?cdnAddress:publicAddress;
+      assert.equal(options.agent,false);assert.notEqual(options.rejectUnauthorized,false);
+      options.lookup(url.hostname,{},(error,address,family)=>{assert.equal(error,null);assert.equal(address,expectedAddress);assert.equal(family,4);});
+      if(external) {assert.equal(url.href,signedCDN);assert.equal(options.headers.Cookie,undefined);assert.equal(options.headers.Authorization,undefined);assert.equal(options.headers.Referer,undefined);}
+      else assert.equal(options.headers.Cookie,`MoodleSession=${secret}`);
+      const request=new EventEmitter();request.destroy=()=>{};request.end=()=>queueMicrotask(()=>{
+        const response=Readable.from(external?[Buffer.from('%PDF-1.7\nsynthetic')]:[]);
+        response.statusCode=external?200:303;
+        response.headers=external?{'content-type':'application/pdf'}:{location:signedCDN};
+        response.socket={remoteAddress:external&&mismatch?'127.0.0.1':expectedAddress};onResponse(response);
+      });return request;
+    };
+    const client=createTransport({authStateRef:ref,baseUrl,policy:{...cdnPolicy,assetRequestImpl},fetchImpl:async()=>{throw new Error('unexpected network fallback');}});
+    const value=await client.read('asset',{url:assetURL});assert.equal(value.outcome,mismatch?'denied':'ok');
+    if(mismatch)assert.equal(value.error.code,'asset_address_mismatch');else assert.equal(value.data.remote_address,cdnAddress);
+    assert.equal(calls,2);noSignedURL(value);
+  }
+});
+test('RW-G1d later private DNS and CDN stream length mismatch remain refused',async t=>{
+  let cdnResolutions=0;
+  const {client,seen}=await transport(t,[redirectTo(signedCDN)],{}, {resolveHost:async host=>[host===cdnHost?(++cdnResolutions===1?cdnAddress:'10.0.0.2'):publicAddress]});
+  const value=await client.read('asset',{url:assetURL});result(value,'denied');assert.equal(value.error.code,'asset_private_address');assert.equal(seen.length,1);
+  const s=await transport(t,[redirectTo(signedCDN),new Response('%PDF-1.7\nsynthetic',{headers:{'content-type':'application/pdf','content-length':'999'}})],{},cdnPolicy);
+  const badLength=await s.client.read('asset',{url:assetURL});result(badLength,'unavailable');assert.equal(badLength.error.code,'asset_length_mismatch');noSignedURL(badLength);
 });

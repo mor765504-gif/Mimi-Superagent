@@ -145,3 +145,14 @@ test('concurrent downloads cannot collectively exceed shared bundle budget', asy
   assert.equal(outcomes.filter(x=>x.sha256).length,1);assert.equal(outcomes.filter(x=>x.status==='budget_exceeded').length,1);
   assert.equal((await readdir(s.root)).length,1);
 });
+test('RW-G1d evidence and denial URLs strip all CDN signing parameters', async t => {
+  const s=await setup(t);
+  const url='https://synthetic.cloudfront.net/brief.pdf?Expires=123&Signature=SYNTHETIC_SECRET&Key-Pair-Id=synthetic&Policy=synthetic&part=2';
+  assert.equal(s.credentialFreeUrl(url),'https://synthetic.cloudfront.net/brief.pdf?part=2');
+  const value=await s.fetchAsset(s.transport,asset('synthetic.pdf',url),{},s.staging);
+  assert.equal(value.url,'https://synthetic.cloudfront.net/brief.pdf?part=2');
+  s.transport.resolveHost=async()=>['10.0.0.2'];
+  const denied=await s.fetchAsset(s.transport,asset('synthetic.pdf',url),{},s.staging);
+  assert.equal(denied.status,'inaccessible');assert.equal(denied.url,'https://synthetic.cloudfront.net/brief.pdf?part=2');
+  for(const output of [value,denied]) assert.ok(!/Expires|Signature|Key-Pair-Id|Policy|SYNTHETIC_SECRET/.test(JSON.stringify(output)));
+});
