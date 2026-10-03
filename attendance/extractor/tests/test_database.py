@@ -200,6 +200,30 @@ class PipelineDatabaseTests(unittest.TestCase):
         self.assertEqual(status, {past_id: 'skipped:past_week', dup_id: 'skipped:same_image_already_read',
                                   covered_id: 'skipped:post_text_has_my_code'})
 
+    def test_past_week_skip_is_requeued_when_the_calendar_moves_back(self):
+        # 2026-10-03: the seed calendar ran one week ahead over the mid-semester
+        # break, so Week 9 images posted on 26-29 Sep were skipped as past_week.
+        # Correcting the calendar must bring them back to the vision queue.
+        from attendance.pipeline import run_once
+        now = datetime(2026, 9, 29, 3, tzinfo=timezone.utc)
+        self.conn.execute("""UPDATE teaching_weeks SET starts_on = DATE '2026-09-21' + (week - 9) * 7,
+                               ends_on = DATE '2026-09-21' + (week - 9) * 7 + 6
+                             WHERE teaching_period='S2 2026' AND week >= 9""")  # pre-014 calendar: 29 Sep = week 10
+        png = tiny_png(94)
+        vision = FakeVision({hashlib.sha256(png).hexdigest(): vision_payload([('Tutorial', 'Wednesday, 30 Sep', '03', '2:00PM', 'MGM9A')])})
+        pid = self.post('MGM3782', '920', 'Week 9 Attendance Codes', 9)
+        asset_id = self.image(pid, 'MGM3782', png, 9)
+        first = run_once(self.conn, vision, fetcher=lambda url: None, now=now)
+        self.assertEqual((first['assets'].get('skipped:past_week'), vision.calls), (1, []))
+        self.conn.execute("""UPDATE teaching_weeks SET starts_on = DATE '2026-09-28' + (week - 9) * 7,
+                               ends_on = DATE '2026-09-28' + (week - 9) * 7 + 6
+                             WHERE teaching_period='S2 2026' AND week >= 9""")  # 014: 29 Sep = week 9
+        second = run_once(self.conn, vision, fetcher=lambda url: None, now=now)
+        self.assertEqual(second['assets'].get('requeued:no_longer_past_week'), 1)
+        self.assertEqual(vision.calls, [hashlib.sha256(png).hexdigest()])
+        row = self.conn.execute('SELECT extraction_status, extraction_error FROM attendance_assets WHERE id=%s', (asset_id,)).fetchone()
+        self.assertEqual((row['extraction_status'], row['extraction_error']), ('extracted', None))
+
     def test_open_moodle_login_alert_is_surfaced_until_resolved(self):
         from attendance.query import get_my_attendance_codes, render_table
         self.assertIsNone(get_my_attendance_codes(self.conn, 8)['moodle_login_alert'])

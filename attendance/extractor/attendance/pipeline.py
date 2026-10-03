@@ -347,11 +347,30 @@ def _skip_facts(conn, asset, period) -> dict:
 ASSET_SELECT = '''SELECT a.*, p.post_url, p.title AS post_title FROM attendance_assets a LEFT JOIN attendance_posts p ON p.id=a.post_id'''
 
 
+def requeue_no_longer_past_week(conn, period, current_week: Optional[int]) -> int:
+    """past_week is only as right as the calendar. When teaching_weeks moves back
+    (014: the seed ran a week ahead over the mid-semester break), images it
+    skipped become current again and go back to the vision queue."""
+    if current_week is None:
+        return 0
+    with conn.transaction():
+        rows = conn.execute(
+            '''UPDATE attendance_assets SET extraction_status='pending', extraction_error=NULL
+                WHERE teaching_period=%s AND extraction_status='superseded' AND extraction_error='skipped:past_week'
+                  AND week_hint >= %s RETURNING id, attempts''', (period, current_week)).fetchall()
+        for row in rows:
+            _record_run(conn, row['id'], row['attempts'], 'requeued:no_longer_past_week')
+    return len(rows)
+
+
 def process_pending_assets(conn, vision, period, limit=25, now: Optional[datetime] = None) -> dict:
     calendar = load_calendar(conn, period)
     current = week_of_date(today_local(now), calendar)
     current_week = current.week if current else None
     stats = {}
+    requeued = requeue_no_longer_past_week(conn, period, current_week)
+    if requeued:
+        stats['requeued:no_longer_past_week'] = requeued
     rows = conn.execute(ASSET_SELECT + ''' WHERE a.teaching_period=%s AND a.extraction_status='pending' AND a.fetch_status='fetched'
                           AND a.source_kind IN ('moodle_text','moodle_image','docx_image')
                         ORDER BY a.week_hint DESC NULLS FIRST, a.id LIMIT %s''', (period, limit)).fetchall()
