@@ -19,7 +19,8 @@ ROOT = Path(__file__).resolve().parents[2]
 REQUIRED = ['core/tests', 'adapters/tests', 'adapters/intelligence/tests', 'adapters/public_research/tests',
             'adapters/p34_host/tests', 'adapters/google_sources/tests', 'adapters/ebook_acquire/tests',
             'adapters/resources/tests', 'adapters/subscriptions/tests', 'adapters/web_search/tests',
-            'adapters/flight_compare/tests', 'adapters/secretary_school/tests', 'sre/tests']
+            'adapters/flight_compare/tests', 'adapters/secretary_school/tests', 'sre/tests',
+            'engineering/parallel_control/tests']
 
 # OPTIONAL (live / private / real Hermes install): may skip in CI, but only with this reason.
 # (test id prefix, reason substring)
