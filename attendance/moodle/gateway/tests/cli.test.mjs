@@ -310,3 +310,65 @@ test('RW-G3b ambiguous A2 body reference stays unchecked across multiple assignm
   assert.equal(value.data.complete_within_scope,false);
   assert.ok(value.coverage_gaps.some(g=>g.name.endsWith('related_discovery')&&g.status==='not_checked'));
 });
+
+async function defaultAssetBundle(t,{status=200,external=false}={}) {
+  const {handleRequest}=await import('../cli.mjs'),{ref:authStateRef}=await privateFixture(t),exportDir=await privateDir(t),seen=[],resolved=[];
+  let raw=await readFile(new URL('./fixtures/assignment/ranges-descending.html',import.meta.url),'utf8');
+  if(external)raw=raw.replace('href="/pluginfile.php/8/mod_assign/intro/0/descending-data.pdf"','href="https://external.example.test/pluginfile.php/8/mod_assign/intro/0/descending-data.pdf"');
+  const assetResponse=()=>new Response(status===200?pdf:'Synthetic denied file',{status,headers:{'content-type':'application/pdf'}});
+  const fetchImpl=sequence([
+    json([{error:false,data:{courses:[{id:41,shortname:'MGM3782',fullname:'Synthetic',viewurl:`${baseUrl}/course/view.php?id=41`}],nextoffset:-1}}]),
+    json([{error:false,data:{section:[{id:8,sectionnumber:1,cmlist:[71]}],cm:[{id:71,sectionid:8,modname:'assign',name:'A2',url:`${baseUrl}/mod/assign/view.php?id=71`}]}}]),
+    html(raw),assetResponse(),...(!external?[assetResponse()]:[]),
+  ],seen);
+  const value=await handleRequest(request('bundle',{query:'MGM3782 A2'}),{authStateRef,baseUrl,exportDir,fetchImpl,...scope,policy:{resolveHost:async host=>{resolved.push(host);return ['93.184.216.34'];}}});
+  assert.ok(value.data?.bundle_ref,JSON.stringify(value));
+  const out=join(exportDir,value.data.bundle_ref),bundle=JSON.parse(await readFile(join(out,'derived/bundle.json'),'utf8'));
+  return {value,bundle,out,seen,resolved};
+}
+test('RW-G3c default CLI delegates DNS and both asset reads, exports unchanged bytes and hashes',async t=>{
+  const {value,bundle,out,seen,resolved}=await defaultAssetBundle(t);check(value,'ok');
+  assert.equal(value.data.complete_within_scope,true);
+  assert.equal(bundle.components.find(c=>c.name==='rubric').status,'fetched');
+  assert.equal(bundle.components.find(c=>c.name==='introattachment:asset:1').status,'fetched');
+  assert.equal(bundle.components.find(c=>c.name==='body:asset:2').status,'fetched');
+  assert.equal(bundle.attachments.length,2);assert.ok(bundle.attachments.every(a=>a.sha256===hash(pdf)));
+  const manifest=JSON.parse(await readFile(join(out,'manifest.json'),'utf8'));
+  const originals=manifest.files.filter(f=>f.evidence_ref?.kind==='original');
+  assert.equal(originals.length,2);
+  for(const file of originals){assert.deepEqual(await readFile(join(out,file.path)),pdf);assert.equal(file.sha256,hash(pdf));}
+  assert.equal(seen.length,5);assert.equal(resolved.length,4);
+  assert.ok(resolved.every(host=>host==='moodle.example.test'));
+  assert.ok(seen.slice(3).every(call=>new URL(call.url).origin===baseUrl));
+});
+for(const [status,expected] of [[403,'inaccessible'],[404,'external_handoff']])test(`RW-G3c default transport refusal ${status} leaves honest ${expected} assets`,async t=>{
+  const {value,bundle,seen}=await defaultAssetBundle(t,{status});check(value,'partial');
+  assert.equal(value.data.complete_within_scope,false);assert.equal(bundle.attachments.length,0);
+  const assets=bundle.components.filter(c=>c.name.includes(':asset:'));
+  assert.equal(assets.length,2);assert.ok(assets.every(c=>c.status===expected));assert.equal(seen.length,5);
+});
+test('RW-G3c default CLI retains transport same-origin rejection without fetching external bytes',async t=>{
+  const {value,bundle,seen}=await defaultAssetBundle(t,{external:true});check(value,'partial');
+  assert.equal(bundle.components.find(c=>c.name==='introattachment:asset:1').status,'fetched');
+  assert.equal(bundle.components.find(c=>c.name==='body:asset:2').status,'inaccessible');
+  assert.equal(bundle.attachments.length,1);assert.equal(seen.length,4);
+  assert.ok(seen.every(call=>new URL(call.url).origin===baseUrl));
+});
+test('RW-G3c orphan cm keeps its object gap while catalog and related discovery complete',async t=>{
+  const {handleRequest}=await import('../cli.mjs'),s=synthetic({orphanModule:true,related:true});
+  const catalog=await handleRequest(request('catalog',{scope}),s.host);check(catalog,'partial');
+  assert.ok(catalog.coverage_gaps.some(g=>g.name==='cm:41:73:section_not_listed'));
+  assert.equal(catalog.data.objects.find(o=>o.cmid===73).section_listed,false);
+  const {value,exportDir,s:built}=await exported(t,{orphanModule:true,related:true});check(value,'ok');
+  const bundle=JSON.parse(await readFile(join(exportDir,value.data.bundle_ref,'derived/bundle.json'),'utf8'));
+  assert.equal(bundle.components.find(c=>c.name==='catalog').status,'fetched');
+  assert.equal(bundle.components.find(c=>c.name==='related_discovery').status,'fetched');
+  assert.equal(bundle.related_notices.length,1);assert.equal(value.data.complete_within_scope,true);
+  assert.ok(built.calls.some(c=>c.route==='object'&&c.args.object_ref.object_id===74));
+});
+for(const enumerationFailure of ['state','state_parse','timeline'])test(`RW-G3c enumeration failure ${enumerationFailure} leaves catalog and related discovery incomplete`,async t=>{
+  const {value}=await exported(t,{related:true,enumerationFailure},{assignment_ref:ref()});check(value,'partial');
+  assert.equal(value.data.complete_within_scope,false);
+  assert.ok(value.coverage_gaps.some(g=>g.name==='catalog'&&g.status==='not_checked'));
+  assert.ok(value.coverage_gaps.some(g=>g.name==='related_discovery'&&g.status==='not_checked'));
+});

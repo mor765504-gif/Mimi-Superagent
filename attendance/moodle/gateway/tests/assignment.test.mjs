@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFile, readdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { syntheticCourse, syntheticRanges, privateDir, hash, pdf, csv, ref, response } from './assignment_fakes.mjs';
+import { syntheticCourse, syntheticRanges, privateDir, hash, pdf, csv, ref, response, fixture } from './assignment_fakes.mjs';
 
 async function setup(t, options) {
   let api;
@@ -181,6 +181,26 @@ async function rangesSetup(t,options={}) {
   const api=await import('../assignment.mjs'),files=await import('../files.mjs'),root=await privateDir(t);
   return {...api,...files,...await syntheticRanges(options),root,staging:await files.bindPrivateStaging(root)};
 }
+test('RW-G3c descending and equal score intervals preserve all 25 raw cells in source order',async t=>{
+  const html=await fixture('ranges-descending.html');
+  const s=await rangesSetup(t,{mutate:()=>html}),bundle=await build(s);
+  assert.equal(bundle.components.find(c=>c.name==='rubric').status,'fetched');
+  assert.equal(bundle.rubric.criteria.length,5);
+  for(const [order,criterion] of bundle.rubric.criteria.entries()) {
+    assert.equal(criterion.order,order);
+    assert.deepEqual(criterion.levels.map(l=>l.order),[0,1,2,3,4]);
+    assert.deepEqual(criterion.levels.map(l=>l.points_range),[{min:24,max:30},{min:14,max:24},{min:7,max:14},{min:7,max:7},{min:0,max:7}]);
+    assert.deepEqual(criterion.levels.map(l=>l.raw),['30 to 24 points','24 to 14 points','14 to 7 points','7 to 7 points','7 to 0 points']);
+    assert.deepEqual(criterion.levels.map(l=>l.score_source),criterion.levels.map(l=>l.raw));
+  }
+  const rubric=bundle.components.find(c=>c.name==='rubric');
+  assert.match((await s.readStagedEvidence(rubric.evidence_refs[0])).toString(),/30 to 24/);
+});
+for(const score of ['30 to points','to 24 points','X to 24 points','30 to X points','X to X points','30 nonsense points'])test(`RW-G3c incomplete/nonnumeric interval remains parse_failed: ${score}`,async t=>{
+  const s=await rangesSetup(t,{mutate:html=>html.replace('1–4',score)}),bundle=await build(s);
+  assert.equal(bundle.components.find(c=>c.name==='rubric').status,'parse_failed');
+  assert.equal(bundle.rubric,null);assert.equal(bundle.coverage.complete_within_scope,false);
+});
 test('RW-G3 cmid builds five ranges criteria, exact original bytes, intro and date snapshots',async t=>{
   const s=await rangesSetup(t),bundle=await build(s);
   assert.deepEqual(bundle.assignment_ref,ref('assignment',901));
