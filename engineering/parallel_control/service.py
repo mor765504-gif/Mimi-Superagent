@@ -1,0 +1,112 @@
+"""Bounded Unix socket service and typed clients; one control writer process.
+
+Tokens bind synthetic local channels to host contexts. They are not production
+credentials or a claim of isolation from other processes running as the same UID.
+"""
+from __future__ import annotations
+import json
+import os
+from pathlib import Path
+import socket
+import socketserver
+import threading
+from .contracts import PROTOCOL, ControlRequest, ControlResult, StateView, Event, from_wire, to_wire, freeze
+from .authority import Authority
+from .store import Store
+
+MAX_FRAME=1024*1024
+
+class _Handler(socketserver.StreamRequestHandler):
+    def handle(self):
+        self.connection.settimeout(3)
+        try:
+            line=self.rfile.readline(MAX_FRAME+1)
+            if not line.endswith(b'\n') or len(line)>MAX_FRAME: raise ValueError('invalid frame')
+            request=json.loads(line,parse_constant=lambda _: (_ for _ in ()).throw(ValueError('nonfinite JSON')))
+            response=self.server.control._handle(request)
+        except (ValueError,TypeError,KeyError,UnicodeError):
+            response={'error':'denied','reason':'invalid or unauthenticated protocol request'}
+        except (TimeoutError,OSError):
+            return
+        except Exception:
+            # Preserve private state and keep serving named reads; no traceback/payload disclosure.
+            response={'error':'failed','reason':'control service request failed'}
+        try:
+            self.wfile.write(json.dumps(to_wire(response),separators=(',',':'),allow_nan=False).encode()+b'\n')
+        except OSError:
+            pass  # Accepted mutation remains durable; retry SAME request ID.
+
+class ControlService:
+    def __init__(self,store: Store,socket_path: Path,authority: Authority):
+        if authority is not store.authority: raise ValueError('service must use store host authority')
+        if not isinstance(socket_path,Path) or not socket_path.is_absolute() or socket_path.parent.resolve()!=store.root.resolve():
+            raise ValueError('socket must be inside bound private state root')
+        if socket_path.exists() or socket_path.is_symlink(): raise ValueError('existing socket path; refuse replacement')
+        self.store,self.socket_path,self.authority=store,socket_path,authority
+        self._thread=None; self._closed=False
+        self._server=socketserver.UnixStreamServer(str(socket_path),_Handler)
+        self._server.control=self
+        socket_path.chmod(0o600)
+        self._socket_identity=socket_path.stat().st_ino
+    def start(self):
+        if self._closed or self._thread is not None: raise RuntimeError('service already started or closed')
+        self._thread=threading.Thread(target=self.serve_forever,name='parallel-control-writer',daemon=True)
+        self._thread.start()
+        return self
+    def serve_forever(self):
+        self._server.serve_forever(poll_interval=0.05)
+    def close(self):
+        if self._closed: return
+        self._closed=True
+        if self._thread is not None:
+            self._server.shutdown(); self._thread.join(timeout=4)
+            if self._thread.is_alive(): raise RuntimeError('control server failed to stop')
+        self._server.server_close()
+        if self.socket_path.exists() and self.socket_path.stat().st_ino==self._socket_identity: self.socket_path.unlink()
+    def _handle(self,message):
+        if not isinstance(message,dict) or set(message)!= {'protocol','token','method','params'} or message['protocol']!=PROTOCOL:
+            raise ValueError('invalid protocol envelope')
+        ctx=self.authority.resolve_channel(message['token'])
+        if not self.authority.authentic(ctx): raise ValueError('revoked channel identity')
+        method,params=message['method'],message['params']
+        if not isinstance(params,dict): raise ValueError('invalid named parameters')
+        if method=='dispatch':
+            if set(params)!={'request'}: raise ValueError('unknown dispatch fields')
+            return {'result':to_wire(self.store.dispatch(from_wire(ControlRequest,params['request']),ctx))}
+        if method=='snapshot':
+            if set(params)!={'repo_id'} or params['repo_id']!=ctx.repo_id: raise ValueError('cross-repository query')
+            return {'view':to_wire(self.store.snapshot(ctx.repo_id))}
+        if method=='events':
+            if set(params)!={'after_seq','limit'}: raise ValueError('unknown event fields')
+            return {'events':to_wire(self.store.events(params['after_seq'],params['limit'],repo_id=ctx.repo_id))}
+        if method=='event_payload':
+            if set(params)!={'payload_ref'}: raise ValueError('unknown payload fields')
+            return {'payload':to_wire(self.store.event_payload(params['payload_ref'],ctx.repo_id))}
+        raise ValueError('unknown named query')
+
+class ControlClient:
+    def __init__(self,socket_path: Path,binding_token: str):
+        if not isinstance(socket_path,Path) or not socket_path.is_absolute() or not isinstance(binding_token,str):
+            raise ValueError('host-issued socket binding required')
+        self.socket_path,self._token=socket_path,binding_token
+    def _call(self,method,params):
+        frame=json.dumps({'protocol':PROTOCOL,'token':self._token,'method':method,'params':to_wire(params)},separators=(',',':'),allow_nan=False).encode()+b'\n'
+        if len(frame)>MAX_FRAME: raise ValueError('request exceeds frame limit')
+        with socket.socket(socket.AF_UNIX,socket.SOCK_STREAM) as connection:
+            connection.settimeout(5)
+            connection.connect(str(self.socket_path)); connection.sendall(frame)
+            with connection.makefile('rb') as stream:
+                response=stream.readline(MAX_FRAME+1)
+        if not response.endswith(b'\n') or len(response)>MAX_FRAME: raise ValueError('invalid service response')
+        body=json.loads(response)
+        if 'error' in body: raise PermissionError(body['reason'])
+        return body
+    def dispatch(self,request: ControlRequest) -> ControlResult:
+        if not isinstance(request,ControlRequest): raise ValueError('typed control request required')
+        return from_wire(ControlResult,self._call('dispatch',{'request':request})['result'])
+    def snapshot(self,repo_id: str) -> StateView:
+        return from_wire(StateView,self._call('snapshot',{'repo_id':repo_id})['view'])
+    def events(self,after_seq: int,limit: int) -> list[Event]:
+        return [from_wire(Event,e) for e in self._call('events',{'after_seq':after_seq,'limit':limit})['events']]
+    def event_payload(self,payload_ref: str):
+        return freeze(self._call('event_payload',{'payload_ref':payload_ref})['payload'])
