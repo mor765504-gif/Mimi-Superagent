@@ -31,7 +31,7 @@ db_test() {
 moodle() {
   $S "set -e; cd /opt/assisthub/moodle; B=backups/attendance-\$(date -u +%Y%m%dT%H%M%SZ); mkdir -p \$B; cp collector.mjs attendance_helpers.mjs attendance_capture.mjs Dockerfile compose.yaml \$B/; cp attendance_watch.mjs login_monitor.mjs lean_spool.mjs lean_mapping.mjs \$B/ 2>/dev/null || true;
       mkdir -p gateway;
-      for f in package.json entrypoint.sh collector.mjs assignment_titles.mjs calendar.mjs attendance_helpers.mjs attendance_capture.mjs attendance_watch.mjs login_monitor.mjs lean_spool.mjs lean_mapping.mjs gateway/auth.mjs gateway/cookie_jar.mjs gateway/transport.mjs gateway/contracts.mjs gateway/cli.mjs gateway/catalog.mjs gateway/content.mjs gateway/assignment.mjs gateway/files.mjs Dockerfile compose.yaml; do cp /opt/assisthub/attendance/current/moodle/\$f \$f; done;
+      for f in package.json entrypoint.sh collector.mjs assignment_titles.mjs calendar.mjs attendance_helpers.mjs attendance_capture.mjs attendance_watch.mjs login_monitor.mjs lean_spool.mjs lean_mapping.mjs gateway/auth.mjs gateway/cookie_jar.mjs gateway/transport.mjs gateway/contracts.mjs gateway/cli.mjs gateway/catalog.mjs gateway/content.mjs gateway/assignment.mjs gateway/files.mjs gateway/changes.mjs gateway/sync_bridge.mjs Dockerfile compose.yaml; do cp /opt/assisthub/attendance/current/moodle/\$f \$f; done;
       docker compose build && docker compose up -d && echo backup=\$B"
 }
 extractor() {
