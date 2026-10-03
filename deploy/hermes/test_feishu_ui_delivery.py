@@ -1,6 +1,8 @@
 import concurrent.futures
 import importlib
 import json
+import os
+import subprocess
 from pathlib import Path
 import tempfile
 import unittest
@@ -235,6 +237,187 @@ class SendTests(unittest.IsolatedAsyncioTestCase):
         await self.ui.deliver_once(self.store,self.turn,'interactive','result',send,read)
         await self.ui.deliver_once(self.store,self.turn,'interactive','steps',send,read,slot='progress')
         self.assertEqual(len(sent),2);self.assertEqual([s[1] for s in sent],[True,False])
+
+@unittest.skipUnless(os.environ.get('HERMES_UI_AUDITED_SOURCE_ROOT'), 'actual audited native secret scope required')
+class NativeCallbackScopeTests(unittest.TestCase):
+    def test_callback_uses_native_guarded_scope_and_preserves_profile_isolation(self):
+        runtime=Path(os.environ['HERMES_UI_AUDITED_SOURCE_ROOT'])
+        interpreter=Path(os.environ['HERMES_UI_PYTHON'])
+        with tempfile.TemporaryDirectory() as temp:
+            home=Path(temp).resolve()
+            env=dict(PATH=os.environ.get('PATH','/usr/bin:/bin'),
+                     PYTHONPATH=str(Path(__file__).resolve().parent)+os.pathsep+str(runtime),
+                     HERMES_HOME=str(home),PYTHONDONTWRITEBYTECODE='1')
+            for boundary in ('callback','text','recover','recover_isolation'):
+                with self.subTest(boundary=boundary):
+                    env['UI_SCOPE_TEST_BOUNDARY']=boundary
+                    boundary_home=home/boundary;boundary_home.mkdir()
+                    env['HERMES_HOME']=str(boundary_home)
+                    result=subprocess.run([str(interpreter),'-c',GUARDED_CALLBACK_SCOPE],env=env,
+                                          capture_output=True,text=True,timeout=60)
+                    self.assertEqual(result.returncode,0,result.stdout) # Never expose native exception messages/notes.
+                    self.assertIn('NATIVE_CALLBACK_SCOPE_PASS',result.stdout)
+
+
+GUARDED_CALLBACK_SCOPE=r'''
+import asyncio,os,weakref
+from contextlib import nullcontext
+from pathlib import Path
+from types import SimpleNamespace as NS
+from unittest.mock import patch
+from dataclasses import replace
+import feishu_ui_delivery as ui
+from gateway.run_turn import GatewayTurnMixin
+from gateway.run import _profile_runtime_scope
+from gateway.session_identity import RoutingIdentity
+from hermes_constants import get_hermes_home
+from agent import secret_scope as secrets
+home=Path(os.environ['HERMES_HOME']); primary=home/'primary'; secondary=home/'secondary'
+primary.mkdir();secondary.mkdir()
+primary.joinpath('.env').write_text('HERMES_FEISHU_UI_MODE=test\nHERMES_FEISHU_UI_TEST_CHAT_IDS=chat\n')
+secondary.joinpath('.env').write_text('HERMES_FEISHU_UI_MODE=legacy\nHERMES_FEISHU_UI_TEST_CHAT_IDS=other-chat\n')
+class Adapter:pass
+adapter=Adapter();adapter._app_id='app';adapter._owner_profile=None
+identity=RoutingIdentity('default','default',primary,primary,multiplexed=True,transport=weakref.ref(adapter))
+adapter._canonicalize=lambda source:identity
+adapter._source_session_key=lambda source:'native-session-key'
+adapter.build_source=lambda **kw:NS(platform=NS(value='feishu'),**kw)
+source=adapter.build_source(chat_id='chat',chat_type='group',user_id='user',message_id='root',thread_id=None)
+env={'HERMES_FEISHU_UI_MODE':'test','HERMES_FEISHU_UI_TEST_CHAT_IDS':'chat'}
+b=ui.bind_turn(adapter,source,'sid','inbound','root',env=env)
+cid=b.store.create_choice(b.turn,[{'id':'go','label':'接着查'}],message_id='card-message',route={'chat_type':'group','thread_id':None,'session_key':'native-session-key'})
+class Runner(GatewayTurnMixin):
+    config=NS(multiplex_profiles=True)
+    session_store=NS(lookup_by_session_key=lambda key:NS(session_id='sid'))
+    def _resolve_profile_home_for_source(self,source):return adapter._canonicalize(source).runtime_home
+    def _profile_scope_for_source(self,source):
+        scope_homes.append(self._resolve_profile_home_for_source(source))
+        return super()._profile_scope_for_source(source)
+scope_homes=[];adapter.gateway_runner=Runner()
+async def sender(operator):return {'user_id':operator.user_id or operator.open_id,'user_name':'synthetic','user_id_alt':operator.union_id}
+adapter._resolve_sender_profile=sender
+adapter._is_interactive_operator_authorized=lambda uid:uid=='user'
+adapter._loop=None
+dispatch_contexts=[];scheduled=[]
+async def check_task_scope():
+    await asyncio.sleep(0)
+    dispatch_contexts.append((get_hermes_home(),secrets.get_secret('HERMES_FEISHU_UI_MODE')))
+def submit(loop,coro):
+    if coro.cr_code.co_name=='dispatch_accepted':scheduled.append(asyncio.create_task(check_task_scope()))
+    coro.close();return True
+adapter._submit_on_loop=submit
+value={'namespace':ui.NAMESPACE,'card_id':cid,'revision':1,'button_id':'go'}
+data=NS(header=NS(app_id='app'),event=NS(action=NS(value=value),operator=NS(open_id='user',user_id='user',union_id='alt'),context=NS(open_chat_id='chat',open_message_id='card-message'),profile='secondary'))
+async def main():
+    secrets.set_multiplex_active(True)
+    token=secrets.set_secret_scope(None)
+    try:
+        # The REAL fail-closed guard must reject even if process env contains a value.
+        os.environ['HERMES_FEISHU_UI_MODE']='enabled'
+        try:ui.ui_env()
+        except secrets.UnscopedSecretError as exc:assert exc.secret_name=='HERMES_FEISHU_UI_MODE'
+        else:raise AssertionError('unscoped guard did not fire')
+        boundary=os.environ['UI_SCOPE_TEST_BOUNDARY']
+        if boundary!='callback':
+            hits=[];original_env=ui.ui_env
+            def traced_env():
+                try:return original_env()
+                except secrets.UnscopedSecretError as exc:
+                    hits.append(exc.secret_name);raise
+            async def checked_dispatch(bound,event_id):
+                assert get_hermes_home()==primary
+                assert secrets.get_secret('HERMES_FEISHU_UI_MODE')=='test'
+                dispatch_contexts.append('recovered')
+            if boundary=='text':
+                async def old_inbound(self,event):
+                    assert get_hermes_home()==primary
+                    assert secrets.get_secret('HERMES_FEISHU_UI_MODE')=='test'
+                    return 'native-text'
+                async def noop(*a,**k):pass
+                Adapter._on_card_action_trigger=lambda self,data:'other-namespace'
+                Adapter._dispatch_inbound_event=old_inbound
+                Adapter.send=Adapter.edit_message=Adapter.send_native_task_card_progress=Adapter.stop_native_task_card_progress=noop
+                Adapter.native_task_cards_enabled=lambda self:False
+                ui.install_adapter(Adapter)
+                incoming=NS(source=source,message_type=NS(value='text'),text='synthetic text',message_id='new-text')
+                call=lambda:adapter._dispatch_inbound_event(incoming)
+            else:
+                good=b.store.accept(cid,1,'go',b.turn)['event_id']
+                if boundary=='recover_isolation':
+                    bad_turn=replace(b.turn,turn='stale-pending')
+                    bad_cid=b.store.create_choice(bad_turn,[{'id':'go','label':'接着查'}],message_id='stale-message',route={'chat_type':'group','thread_id':None,'session_key':'native-session-key'})
+                    bad=b.store.accept(bad_cid,1,'go',bad_turn)['event_id']
+                    pending={e['event_id']:e for e in b.store.pending_events()}
+                    b.store.pending_events=lambda:[pending[bad],pending[good]]
+                    attempts=[];original_sender=adapter._resolve_sender_profile
+                    async def first_binding_fails(operator):
+                        attempts.append(1)
+                        if len(attempts)==1:raise ValueError('PRIVATE_BINDING_FAILURE')
+                        return await original_sender(operator)
+                    adapter._resolve_sender_profile=first_binding_fails
+                call=lambda:ui.recover_adapter(adapter)
+            with patch.object(ui,'adapter_store',return_value=b.store),patch.object(ui,'ui_env',traced_env),patch.object(ui,'dispatch_accepted',checked_dispatch):
+                try:result=await call()
+                except secrets.UnscopedSecretError:result=None
+            if hits:
+                print('RED_REAL_GUARD boundary='+boundary+' key='+hits[0]+' call=bind_turn/ui_env/get_secret',flush=True)
+                raise SystemExit(1)
+            if boundary=='text':
+                assert result=='native-text' and b.store.card(cid)['state']=='text_replied'
+                assert adapter._on_card_action_trigger(NS(event=NS(action=NS(value={'namespace':'other'}))))=='other-namespace'
+            else:
+                assert dispatch_contexts==['recovered']
+                if boundary=='recover_isolation':
+                    assert len(attempts)==2
+                    assert b.store.event_status(bad)=='accepted' and b.store.card(bad_cid)['state']=='selected'
+                    assert b.store.event_status(good)=='accepted'
+            assert secrets.current_secret_scope() is None
+            print('NATIVE_CALLBACK_SCOPE_PASS: '+boundary+' real guard/native scope/context reset',flush=True)
+            return
+        with patch.object(ui,'adapter_store',return_value=b.store):
+            try:first=await ui.accept_callback(adapter,data)
+            except secrets.UnscopedSecretError as exc:
+                print('RED_REAL_GUARD key='+exc.secret_name+' call=bind_turn/ui_env/get_secret',flush=True)
+                raise SystemExit(1)
+            assert first['status']=='accepted'
+            assert secrets.current_secret_scope() is None
+            again=await ui.accept_callback(adapter,data)
+            assert again['status']=='duplicate' and len(b.store.pending_events())==1
+            assert all(h==primary for h in scope_homes)
+            await asyncio.gather(*scheduled)
+            assert dispatch_contexts==[(primary,'test'),(primary,'test')]
+            # An ambient secondary scope must neither choose the home nor leak after reset.
+            with _profile_runtime_scope(secondary):
+                assert (await ui.accept_callback(adapter,data))['status']=='duplicate'
+                assert get_hermes_home()==secondary and secrets.get_secret('HERMES_FEISHU_UI_MODE')=='legacy'
+            assert secrets.current_secret_scope() is None
+            await asyncio.gather(*scheduled)
+            assert dispatch_contexts[-1]==(primary,'test')
+            before=len(scope_homes)
+            adapter._owner_profile='secondary'
+            assert (await ui.accept_callback(adapter,data))['status']=='rejected'
+            assert len(scope_homes)==before
+            adapter._owner_profile=None
+            identity_old=identity
+            globals()['identity']=replace(identity,runtime_profile='secondary',runtime_home=secondary)
+            assert (await ui.accept_callback(adapter,data))['status']=='rejected'
+            assert len(scope_homes)==before # Never open another profile's secrets for this UI namespace.
+            globals()['identity']=identity_old
+            data.event.operator.user_id='other-native-actor'
+            assert (await ui.accept_callback(adapter,data))['status']=='rejected'
+            assert len(b.store.pending_events())==1 and b.store.card(cid)['state']=='selected'
+            assert secrets.current_secret_scope() is None
+        print('NATIVE_CALLBACK_SCOPE_PASS: real guard; native runtime context; accept/duplicate; task scope; foreign profile/actor rejected; context restored',flush=True)
+    finally:
+        secrets.reset_secret_scope(token);secrets.set_multiplex_active(False)
+try:asyncio.run(main())
+except Exception as exc:
+    import traceback
+    frame=traceback.extract_tb(exc.__traceback__)[-1]
+    print('SAFE_TEST_FAILURE type='+type(exc).__name__+' function='+frame.name+' line='+str(frame.lineno),flush=True)
+    raise SystemExit(1)
+'''
+
 
 class RuntimeTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):

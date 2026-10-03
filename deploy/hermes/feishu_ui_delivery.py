@@ -3,7 +3,7 @@
 This owns UI choices/delivery uncertainty only. It never authorizes business work.
 Canonical business data and approval handlers remain outside this module.
 """
-from contextlib import contextmanager
+from contextlib import contextmanager, asynccontextmanager, AsyncExitStack, nullcontext
 from dataclasses import asdict, dataclass
 import fcntl
 import hashlib
@@ -527,20 +527,27 @@ def _current_session(adapter,source):
     return getattr(entry,'session_id',None)
 
 
+@asynccontextmanager
 async def _callback_bound(adapter,card,operator):
     profile=await adapter._resolve_sender_profile(operator)
     route=card.get('route',{});old=TrustedTurn(**card['turn'])
     source=adapter.build_source(chat_id=old.chat,chat_name=old.chat,chat_type=route.get('chat_type',''),user_id=profile['user_id'],user_name=profile['user_name'],thread_id=route.get('thread_id'),user_id_alt=profile['user_id_alt'])
     source.message_id=old.root_message_id
-    sid=_current_session(adapter,source)
-    b=bind_turn(adapter,source,sid,old.turn,old.root_message_id)
-    if not b:
-        _callback_diagnostic('reject_native_binding',status='rejected');return None
-    if UiStore.scope(b.turn)!=UiStore.scope(old):
-        _callback_diagnostic('reject_actor_scope',status='rejected');return None
-    if b.session_key!=route.get('session_key'):
-        _callback_diagnostic('reject_session_route',status='rejected');return None
-    return b
+    identity=adapter._canonicalize(source)
+    if not identity or identity.transport_inferred or identity.adapter() is not adapter or identity.transport_profile!='default' or identity.runtime_profile!='default':
+        _callback_diagnostic('reject_native_binding',status='rejected');yield None;return
+    scope=getattr(adapter.gateway_runner,'_profile_scope_for_source',lambda source:nullcontext())
+    # Keep the native scope through acceptance/dispatch so created tasks inherit it.
+    with scope(source):
+        sid=_current_session(adapter,source)
+        b=bind_turn(adapter,source,sid,old.turn,old.root_message_id)
+        if not b:
+            _callback_diagnostic('reject_native_binding',status='rejected')
+        elif UiStore.scope(b.turn)!=UiStore.scope(old):
+            _callback_diagnostic('reject_actor_scope',status='rejected');b=None
+        elif b.session_key!=route.get('session_key'):
+            _callback_diagnostic('reject_session_route',status='rejected');b=None
+        yield b
 
 
 def selected_card(bound,card):
@@ -617,19 +624,21 @@ async def accept_callback(adapter,data):
         _callback_diagnostic('reject_message',status='rejected');return dict(status='rejected')
     if not adapter._is_interactive_operator_authorized(getattr(operator,'open_id','')):
         _callback_diagnostic('reject_operator_authorization',status='rejected');return dict(status='rejected')
-    try:b=await _callback_bound(adapter,card,operator)
+    try:
+        async with _callback_bound(adapter,card,operator) as b:
+            if not b:return dict(status='rejected')
+            result=b.store.accept(value['card_id'],value['revision'],value['button_id'],b.turn)
+            _callback_diagnostic('decision',status=result['status'])
+            if result['status'] in ('accepted','duplicate'):
+                eid=result.get('event_id')
+                if eid:adapter._submit_on_loop(adapter._loop,dispatch_accepted(b,eid))
+                adapter._submit_on_loop(adapter._loop,update_choice(b,value['card_id']))
+                try:result['card']=selected_card(b,b.store.card(value['card_id']))
+                except (OSError,ValueError):result['card']=None # business admission is already durable
+            return result
     except Exception as exc:
         _callback_diagnostic('binding_exception',error=exc);raise
-    if not b:return dict(status='rejected')
-    result=b.store.accept(value['card_id'],value['revision'],value['button_id'],b.turn)
-    _callback_diagnostic('decision',status=result['status'])
-    if result['status'] in ('accepted','duplicate'):
-        eid=result.get('event_id')
-        if eid:adapter._submit_on_loop(adapter._loop,dispatch_accepted(b,eid))
-        adapter._submit_on_loop(adapter._loop,update_choice(b,value['card_id']))
-        try:result['card']=selected_card(b,b.store.card(value['card_id']))
-        except (OSError,ValueError):result['card']=None # business admission is already durable
-    return result
+
 
 
 async def dispatch_accepted(bound,event_id):
@@ -659,10 +668,14 @@ async def recover_adapter(adapter):
     for e in store.pending_events():
         if e['turn']['app']!=getattr(adapter,'_app_id',None):continue
         card=store.card(e['card_id'])
-        try:b=await _callback_bound(adapter,card,SimpleNamespace(open_id=e['turn']['user'],user_id=None,union_id=None))
-        except Exception:b=None
-        if not b:continue # obsolete session/route remains pending; never misroute
-        await dispatch_accepted(b,e['event_id'])
+        async with AsyncExitStack() as scope:
+            try:
+                b=await scope.enter_async_context(_callback_bound(adapter,card,SimpleNamespace(open_id=e['turn']['user'],user_id=None,union_id=None)))
+            except Exception as exc:
+                _callback_diagnostic('recovery_binding_exception',error=exc)
+                continue
+            if not b:continue # obsolete session/route remains pending; never misroute
+            await dispatch_accepted(b,e['event_id'])
 
 
 def adapter_store(adapter):
@@ -704,15 +717,18 @@ def install_adapter(cls):
     @functools.wraps(old_inbound)
     async def inbound(self,event):
         if getattr(getattr(event,'message_type',None),'value',None)=='text' and not str(event.text or '').startswith(('/','!')) and not str(event.message_id or '').startswith('ui-'):
-            sid=_current_session(self,event.source)
-            b=bind_turn(self,event.source,sid,str(event.message_id or ''),getattr(event.source,'message_id',None) or str(event.message_id or ''))
-            if b:
-                for cid in b.store.text_replied(b.turn):
-                    try:
-                        c=b.store.card(cid)
-                        from dataclasses import replace
-                        await update_choice(replace(b,turn=TrustedTurn(**c['turn'])),cid)
-                    except Exception:pass # UI sync failure doesn't lose the native text
+            scope=getattr(getattr(self,'gateway_runner',None),'_profile_scope_for_source',lambda source:nullcontext())
+            with scope(event.source):
+                sid=_current_session(self,event.source)
+                b=bind_turn(self,event.source,sid,str(event.message_id or ''),getattr(event.source,'message_id',None) or str(event.message_id or ''))
+                if b:
+                    for cid in b.store.text_replied(b.turn):
+                        try:
+                            c=b.store.card(cid)
+                            from dataclasses import replace
+                            await update_choice(replace(b,turn=TrustedTurn(**c['turn'])),cid)
+                        except Exception:pass # UI sync failure doesn't lose the native text
+                return await old_inbound(self,event)
         return await old_inbound(self,event)
     cls._dispatch_inbound_event=inbound
     for name in ('send','edit_message'):
