@@ -1,0 +1,13 @@
+{
+  "status": "ok",
+  "data": {
+    "coverage": {
+      "status": "complete",
+      "scope": "合成范围"
+    }
+  },
+  "evidence_refs": [],
+  "gaps": [],
+  "usage_refs": [],
+  "job_ref": null
+}
