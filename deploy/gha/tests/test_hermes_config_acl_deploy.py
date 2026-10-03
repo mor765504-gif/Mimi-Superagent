@@ -16,7 +16,7 @@ SCRIPT = ROOT / 'deploy/gha/hermes-config-acl.sh'
 NAMES = ('hermes-config-acl.sh', 'hermes-config-acl.path', 'hermes-config-acl.service')
 
 FAKE = r'''
-import hashlib, json, os, shutil, signal, stat, sys
+import hashlib, json, os, shutil, signal, stat, subprocess, sys
 from pathlib import Path
 name = Path(sys.argv[0]).name
 args = sys.argv[1:]
@@ -32,10 +32,14 @@ if name == 'id':
     else: sys.exit(98)
 elif name == 'stat':
     assert args[-1] == str(config)
-    if args[1] == '%U': print('other' if fail == 'owner' else 'hermes')
+    changed = (root/'grant').exists()
+    if args[1] == '%U':
+        print('other' if fail == 'owner' or (fail == 'owner-change' and changed) else 'hermes')
     elif args[1] == '%u:%g:%a':
         s = config.stat()
-        print(f'{s.st_uid}:{s.st_gid}:{stat.S_IMODE(s.st_mode):o}')
+        uid = s.st_uid + (fail == 'uid-change' and changed)
+        gid = s.st_gid + (fail == 'group-change' and changed)
+        print(f'{uid}:{gid}:{stat.S_IMODE(s.st_mode):o}')
     else: sys.exit(98)
 elif name == 'sha256sum':
     print(hashlib.sha256(Path(args[-1]).read_bytes()).hexdigest()+'  '+args[-1])
@@ -52,7 +56,13 @@ elif name == 'install':
         dest = Path(args[-1]); shutil.copyfile(args[-2], dest); dest.chmod(mode)
         if fail == 'install' and dest.name == 'hermes-config-acl.path': sys.exit(9)
 elif name == 'systemctl':
-    if args == ['start', 'hermes-config-acl.service']:
+    settled = (root/'settled').exists()
+    if args == ['enable', '--now', 'hermes-config-acl.path']:
+        (root/'enabled').touch()
+        (root/'settled').unlink(missing_ok=True)
+    elif args == ['reset-failed', 'hermes-config-acl.path', 'hermes-config-acl.service']:
+        if fail == 'reset-failed': sys.exit(9)
+    elif args == ['start', 'hermes-config-acl.service']:
         if fail == 'start': sys.exit(9)
         (root/'grant').touch()
         if fail == 'content': config.write_text('synthetic replacement\n')
@@ -62,14 +72,27 @@ elif name == 'systemctl':
                                   'signal-hup': signal.SIGHUP,
                                   'signal-int': signal.SIGINT}[fail])
     elif args == ['is-active', 'hermes-config-acl.path']:
-        print('inactive' if fail == 'active' else 'active')
-        if fail == 'active': sys.exit(3)
+        if fail == 'active': print('inactive'); sys.exit(3)
+        if fail == 'delayed-path-limit' and settled: print('failed'); sys.exit(3)
+        print('active')
+    elif args == ['show', 'hermes-config-acl.service', '--property=ActiveState', '--value']:
+        print('failed' if settled and fail == 'delayed-service-failed' else 'inactive')
     elif args == ['show', 'hermes-config-acl.service', '--property=Result', '--value']:
-        print('exit-code' if fail == 'result' else 'success')
+        if settled and fail in ('delayed-path-limit', 'delayed-service-limit'):
+            print('start-limit-hit')
+        else: print('exit-code' if fail == 'result' else 'success')
     elif args not in ([ 'daemon-reload' ],
                       ['enable', '--now', 'hermes-config-acl.path'],
                       ['disable', '--now', 'hermes-config-acl.path'],
                       ['stop', 'hermes-config-acl.service']): sys.exit(98)
+elif name == 'sleep':
+    assert len(args) == 1 and (root/'enabled').exists() and (root/'grant').exists()
+    if fail.startswith('delayed-'):
+        # Before the settle boundary, the path still reports active.
+        result = subprocess.run(['systemctl', 'is-active', 'hermes-config-acl.path'],
+                                capture_output=True, text=True)
+        assert result.returncode == 0 and result.stdout.strip() == 'active'
+    (root/'settled').touch()  # Advance the synthetic window without a real wait.
 elif name == 'getfacl':
     assert args == ['-cp', '--', str(config)]
     if fail == 'getfacl':
@@ -99,10 +122,11 @@ class DeployTests(unittest.TestCase):
                              *(self.root/'etc/systemd/system'/n for n in NAMES[1:])]
         self.env = os.environ.copy()
         self.env.update(HERMES_CONFIG_ACL_TEST_ROOT=str(self.root),
+                        HERMES_CONFIG_ACL_SETTLE_SECONDS='0.25',
                         PATH=str(self.bin)+os.pathsep+self.env['PATH'], TMPDIR=str(self.root),
                         SRC_REV='abcdef1234567', SRC_TGZ=str(self.root/'source.tgz'))
         for name in ('id', 'stat', 'sha256sum', 'systemctl', 'systemd-analyze',
-                     'getfacl', 'setfacl', 'runuser', 'install'):
+                     'getfacl', 'setfacl', 'runuser', 'install', 'sleep'):
             path = self.bin/name
             path.write_text(f'#!{sys.executable}\n'+FAKE)
             path.chmod(0o755)
@@ -139,6 +163,7 @@ class DeployTests(unittest.TestCase):
                                 capture_output=True, text=True, timeout=20)
         output = result.stdout+result.stderr
         for secret in ('synthetic config only', 'synthetic private diagnostic',
+                       'synthetic replacement',
                        'user:assisthub-core:r--', hashlib.sha256(self.config.read_bytes()).hexdigest()):
             self.assertNotIn(secret, output)
         # Runtime invariant: every systemctl effect is confined to this watcher.
@@ -154,6 +179,10 @@ class DeployTests(unittest.TestCase):
         self.assertIn(['systemctl', 'disable', '--now', NAMES[1]], calls)
         self.assertIn(['systemctl', 'stop', NAMES[2]], calls)
         self.assertEqual(calls[-1], ['systemctl', 'daemon-reload'])
+        rollback_stop = max(i for i, c in enumerate(calls)
+                            if c == ['systemctl', 'stop', NAMES[2]])
+        self.assertIn(['systemctl', 'reset-failed', NAMES[1], NAMES[2]],
+                      calls[rollback_stop + 1:])
 
     def test_happy_path_install_order_readback_and_repeat(self):
         before = self.snapshot(self.config)
@@ -169,8 +198,17 @@ class DeployTests(unittest.TestCase):
             reload = calls.index(['systemctl', 'daemon-reload'])
             enable = calls.index(['systemctl', 'enable', '--now', NAMES[1]])
             start = calls.index(['systemctl', 'start', NAMES[2]])
+            reset = calls.index(['systemctl', 'reset-failed', NAMES[1], NAMES[2]])
+            settle = calls.index(['sleep', '0.25'])
             self.assertLess(calls.index(installs[-1]), reload)
-            self.assertLess(reload, enable); self.assertLess(enable, start)
+            self.assertLess(reload, reset); self.assertLess(reset, enable)
+            self.assertLess(enable, start); self.assertLess(start, settle)
+            for check in (['systemctl', 'is-active', NAMES[1]],
+                          ['systemctl', 'show', NAMES[2], '--property=ActiveState', '--value'],
+                          ['systemctl', 'show', NAMES[2], '--property=Result', '--value'],
+                          ['getfacl', '-cp', '--', str(self.config)],
+                          ['runuser', '-u', 'assisthub-core', '--', 'test', '-r', str(self.config)]):
+                self.assertLess(settle, calls.index(check))
             self.assertEqual(calls.count(['systemctl', 'start', NAMES[2]]), 1)
             self.assertNotIn(['systemctl', 'disable', '--now', NAMES[1]], calls)
             self.assertIn(['runuser', '-u', 'assisthub-core', '--', 'test', '-r', str(self.config)], calls)
@@ -226,16 +264,65 @@ class DeployTests(unittest.TestCase):
         for original, saved in zip(before, NAMES):
             self.assertEqual(self.snapshot(backups[0]/saved), original)
 
-    def test_config_content_or_mode_change_is_rejected_and_never_repaired(self):
-        for fail in ('content', 'mode'):
+    def test_config_content_change_is_allowed_without_attribute_changes(self):
+        before = self.snapshot(self.config)
+        result = self.run_deploy('content')
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(self.config.read_text(), 'synthetic replacement\n')
+        self.assertEqual(self.snapshot(self.config)[1:4], before[1:4])
+        self.assertNotIn('ROLLBACK', result.stdout.splitlines())
+
+    def test_config_owner_group_or_mode_change_is_rejected_and_never_repaired(self):
+        for fail in ('owner-change', 'uid-change', 'group-change', 'mode'):
             with self.subTest(fail=fail):
                 self.config.write_text('synthetic config only\n'); self.config.chmod(0o640)
+                # Each mutation must occur after this scenario's preflight.
+                (self.root/'grant').unlink(missing_ok=True)
                 result = self.run_deploy(fail)
                 self.assertNotEqual(result.returncode, 0)
                 self.assertIn('VERIFY', result.stdout.splitlines())
                 self.assert_rollback()
-                if fail == 'content': self.assertEqual(self.config.read_text(), 'synthetic replacement\n')
-                else: self.assertEqual(self.config.stat().st_mode & 0o777, 0o600)
+                self.assertEqual(self.config.read_text(), 'synthetic config only\n')
+                self.assertEqual(self.config.stat().st_mode & 0o777, 0o600 if fail == 'mode' else 0o640)
+
+    def test_delayed_rate_limit_or_failed_service_rolls_back(self):
+        before = self.snapshot(self.config)
+        for fail in ('delayed-path-limit', 'delayed-service-failed', 'delayed-service-limit'):
+            with self.subTest(fail=fail):
+                count = len(self.calls())
+                result = self.run_deploy(fail)
+                self.assertNotEqual(result.returncode, 0, result.stdout)
+                self.assertIn('VERIFY', result.stdout.splitlines())
+                self.assertIn('no', result.stdout.splitlines())
+                calls = self.calls()[count:]
+                checks = [i for i, c in enumerate(calls)
+                          if c == ['systemctl', 'is-active', NAMES[1]]]
+                self.assertEqual(len(checks), 2)
+                sleep = calls.index(['sleep', '0.25'])
+                reset = calls.index(['systemctl', 'reset-failed', NAMES[1], NAMES[2]])
+                enable = calls.index(['systemctl', 'enable', '--now', NAMES[1]])
+                self.assertLess(reset, enable); self.assertLess(sleep, checks[0])
+                self.assertLess(checks[0], checks[1])
+                self.assert_rollback()
+                self.assertFalse(any(p.exists() for p in self.destinations))
+                self.assertEqual(self.snapshot(self.config), before)
+
+    def test_settle_default_and_injected_duration_use_fake_sleep(self):
+        self.env.pop('HERMES_CONFIG_ACL_SETTLE_SECONDS')
+        self.assertEqual(self.run_deploy().returncode, 0)
+        self.assertIn(['sleep', '12'], self.calls())
+        count = len(self.calls())
+        self.env['HERMES_CONFIG_ACL_SETTLE_SECONDS'] = '1.75'
+        self.assertEqual(self.run_deploy().returncode, 0)
+        self.assertIn(['sleep', '1.75'], self.calls()[count:])
+
+    def test_reset_failed_errors_are_ignored_for_enable_and_rollback(self):
+        self.assertEqual(self.run_deploy('reset-failed').returncode, 0)
+        count = len(self.calls())
+        self.archive(bad_shell=True)
+        self.assertNotEqual(self.run_deploy('reset-failed').returncode, 0)
+        self.assert_rollback()
+        self.assertIn(['systemctl', 'reset-failed', NAMES[1], NAMES[2]], self.calls()[count:])
 
     def test_preflight_refuses_invalid_inputs_without_install(self):
         for fail in ('root', 'missing-user', 'owner'):
@@ -271,11 +358,12 @@ class DeployTests(unittest.TestCase):
         for token in ('set -eEuo pipefail', 'ERR HUP INT TERM', 'step PREFLIGHT',
                       'step BACKUP', 'step INSTALL', 'step ENABLE', 'step VERIFY',
                       'ROLLBACK', '--no-same-owner', 'bash -n', 'systemd-analyze verify',
-                      'cp -a', 'sha256sum', '/root/runcaihub-backups',
+                      'cp -a', '/root/runcaihub-backups',
                       '/usr/local/libexec/assisthub', '/etc/systemd/system',
                       '/home/hermes/.hermes/config.yaml'):
             self.assertIn(token, source)
         self.assertNotIn('/opt/assisthub-lean', source)
+        self.assertNotIn('sha256sum', source)
         self.assertNotRegex(source, r'\b(?:chmod|chown)\b')
         self.assertNotRegex(source, r'systemctl\s+restart\b')
         for unit in re.findall(r'systemctl\s+(?:stop|start|enable|disable)\s+(?:--now\s+)?([^\s;]+)', source):
