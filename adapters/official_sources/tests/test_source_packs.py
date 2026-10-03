@@ -6,7 +6,7 @@ import unittest
 from adapters.capability_contracts import SourceProfile, CapabilityResult
 from adapters.official_sources.tests.fakes import entry, NOW
 
-FIXTURES = Path(__file__).resolve().parents[3] / 'tests' / 'fixtures'
+FIXTURES = Path(__file__).resolve().parent / 'fixtures'
 
 
 class CatalogTests(unittest.TestCase):
