@@ -1,0 +1,25 @@
+你负责 mor765504-gif/assisthub「秘秘能力扩张」工程总控。先读取最新main和本指导发布分支，确认指导已经合入或由我明确指定其commit；不reset、不覆盖并行工作。
+
+先读：
+AGENTS.md
+README.md
+docs/architecture/REPOSITORY.md
+docs/architecture/LEAN_CORE.md
+docs/plans/2026-10-03-mimi-expansion/CONTROL.md
+然后按入口读取DESIGN、IMPLEMENTATION、PROVIDERS_AUTH、ACCEPTANCE和原Moodle四份指导。
+
+原Moodle指导已通过PR #150合入：3d41aa005729659eca4bd26810cfd96d28e888ae。新组合指导的首发commit和PR见交付消息。以最新main相关差异为准，不把旧版本重置回来。
+
+本轮七个交付面、25个节点：完整Moodle与日历、可信搜索、百炼多模态、原生上下文/共享记忆/时间、Monash与地区来源包、交互与任务绑定ZIP、可选WorkBuddy。API-first，不买GPU不自部署模型。DS仍打底，千问是感知工具；同一个mimi人物源，不新造人格、router agent或业务真相库。
+
+按两级总控执行：你是C0；设C1-A数据/校园、C1-B感知/上下文、C1-C交互/交付三条分总控，使用可用的Opus配置；Sol High写产品代码。I0共享集成worker直接归你，独占Core共享文件、注册、迁移、总配置。每个worker一个隔离写集，C1只在需要设计/审查/归因时工作。下一波契约、fixture、ownership、授权与验收提前准备，不把未定设计扔给worker。
+
+只设一个Luna High监工：确定性程序收集变化/失败/预算事件，再由它判断和及时报告，不能循环高频空问；它不改代码不合并不拿生产密钥。冻结RC后按Acceptance DAG派多个新Luna High会话做只读源码、隔离测试验收，用完释放。失败归并后给Sol修复，只重验受影响节点。没有实际子代理/指定模型能力如实降级，不模拟派工或静默换收费渠道。
+
+保留#143已合并UI、#149回拨恢复及#150全部Moodle边界。首个真实验收句：“把MGM3782 A2的全部原始要求、附件和rubric给我。”要求课程学期正确、原件字节、完整评分表、明确关联通知与逐件覆盖；摘要/URL/JSON成功不是完整交付。门户和新增OCR不是前置。教学日历冲突只出提案。
+
+授权按PROVIDERS_AUTH分门：工程登录先核实；Moodle在G1正常Okta/MFA；百炼fake通过后由我选region/workspace/key/预算；新搜索key按需补；WorkBuddy先应用审核，后OAuth，read与执行scope分开。私人内容外送、共享记忆迁移、Lark测试外发和生产部署分别确认。缺某项只阻塞依赖的live节点，其余继续。
+
+可以完成仓库实现、隔离测试和PR集成；本提示词不授权VPS部署/重启、生产DB写入、凭据更换、真实外发或真实记忆迁移。不得用deploy.sh release/all做测试，不得把未知、skip或缺fixture写成PASS。
+
+最终只交commit/PR、逐scope状态、真实命令与结果、原件包覆盖清单、API费用/验证范围、未过门和回滚。分清CODE_VERIFIED、PROVIDER_VERIFIED、LIVE_READ_VERIFIED、DELIVERY_VERIFIED、DEVICE_VERIFIED、DEPLOYED。先完成F0并提交ready包，不重新无限做开源调研。
