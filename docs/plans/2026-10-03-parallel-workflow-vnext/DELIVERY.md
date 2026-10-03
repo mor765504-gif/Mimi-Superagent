@@ -145,3 +145,93 @@ ADVISORY. PILOT: NOT_RUN. PRODUCTION: NOT_ENABLED. F01–F18 formal fault suite:
 NOT_RUN; prerequisite tests do not close the final gates. Rollback remains scoped
 reverts before dependent activation; preserve DB/events/attempts/unknown effects
 and use host reconciliation, never reset the state or mint replacement effect IDs.
+
+## Final code delivery P2–P9 — 2026-10-04 (C0 handed to Claude Code)
+
+After the user froze the previous C0 at 01:37 MYT ("routing problem"), Claude
+Code took over as C0 at about 01:40 MYT and finished at about 02:55 MYT.
+
+### Routing finding behind the freeze
+
+Every Codex request on this Mac goes through the local `codex-chatgpt-web`
+bridge (`openai_base_url = http://127.0.0.1:17841/v1`). Native model slugs
+(`gpt-6.1-sol`, `gpt-6-luna`, `gpt-6-astra`) are forwarded unchanged to
+`chatgpt.com/backend-api/codex`, and the request body rewrite does not change
+the model. `chatgpt-web/*` slugs are served by browser automation of ChatGPT Web
+(backend `gpt-5.6-sol/luna`). The bridge also enables "routed Web subagents" for
+native `spawn_agent`. That is why session labels from the earlier native
+subagents cannot prove their backend. From the takeover on, every worker and
+reviewer ran as a separate `codex exec -m <native slug>` process, and each
+`turn_context` was checked once.
+
+### Merged
+
+| Package | PR | Notes |
+|---|---|---|
+| P7 monitor/metrics/evaluator | [#173](https://github.com/mor765504-gif/assisthub/pull/173) | main+P7 112/112 before merge |
+| P3 effects/target guard | [#172](https://github.com/mor765504-gif/assisthub/pull/172) | CI failure was a hard-coded local interpreter in tests (TEST_HARNESS); fixed to `sys.executable` |
+| P4 leases/succession/context | [#182](https://github.com/mor765504-gif/assisthub/pull/182) | see repairs below |
+| P5 scheduler/capacity | [#180](https://github.com/mor765504-gif/assisthub/pull/180) | |
+| P6 integration/evidence | [#181](https://github.com/mor765504-gif/assisthub/pull/181) | see repairs below |
+| P8 CLI/entrypoints/contract lift | [#183](https://github.com/mor765504-gif/assisthub/pull/183) | not wired into `vps-run.yml` |
+| P9 F01–F18 acceptance drivers | [#184](https://github.com/mor765504-gif/assisthub/pull/184) | dry-run experiments only |
+
+Final main `dd7a6131`: engineering suite 207/207, 0 skipped (macOS host); every PR
+passed `engineering` on ubuntu-latest and macos-latest plus the existing `required` job.
+
+### Repairs found by acceptance (product defects, each fixed by RED→GREEN)
+
+- P6: a finalizer that only checked the target before an unconditional write could
+  overwrite an advanced main. Non-CAS finalizers now stop before the sink with
+  "manual final confirmation required" (found by independent Luna).
+- P4: wire-level `activate_successor` became host-API only. Three P2/P3 tests moved
+  to the host API with their original assertions kept. F07 now also asserts that
+  the live lock holds under a valid lease and after expiry (found by host run).
+- P4: `Lease` compared `expires-issued == ttl` exactly. On freshly booted CI runners
+  `monotonic()` is only hundreds of seconds, where `(t+60.0)-t != 60.0` for 13–40% of t.
+  The comparison now uses a 1e-6 tolerance (found by CI; local machine hit ~0.3%).
+- P8: under `python -m`, `ControlHost` was defined twice (`__main__` vs package),
+  so the wrapper always denied. It now has a single definition, and causes go to stderr.
+
+### F01–F18 (synthetic, macOS 15.3.1 arm64, RC = main a41cc186 + P8 + P9)
+
+PASS 17, FAIL 0, BLOCKED 1. F05 is BLOCKED because the independent-supervisor half
+passed but the native CLI leader hot handoff does not exist, so it is not reported as passing.
+Limits of the evidence that independent review recorded: F15/F16 simulate the
+service identity with POSIX mode bits (no real service UID/ACL), and F10/F11
+check scheduler proposals over snapshots, not many live workers. All scenarios
+are SYNTHETIC_ONLY, ADVISORY_SAME_UID, with no models and no production. Linux was
+covered by the CI engineering suite. The acceptance directory has not yet been
+run on Linux.
+
+### Models and usage (this delivery)
+
+Sol `gpt-6.1-sol/high`: 9 runs (P4, P5, P6, P8, P9 and four targeted repairs).
+Luna `gpt-6-luna/high`: 3 read-only acceptance runs (P5+P6, P4, P8+P9).
+Totals ≈10.8M input tokens (≈92% cached) and ≈152K output tokens. The Codex weekly
+window moved from 76% to 79%. Subscription use was not priced as API spend. No
+paid-channel switch was made.
+
+### Layered status
+
+- CODE: P0–P9 merged, accepted for repository scope.
+- LOCAL_RUNTIME: synthetic process/socket/lock evidence only; the real launcher and
+  native multi-session lifecycle are not verified. Handoff is cold, at safe points only.
+- ENFORCEMENT: ADVISORY (same-UID, not every entrypoint unified).
+- PILOT: NOT_RUN. The 24-run comparison needs budget approval first.
+- PRODUCTION: NOT_ENABLED.
+
+### Remaining gates (need user approval)
+
+1. Wire `deploy/gha/controlled-run.sh` into `.github/workflows/vps-run.yml`. This
+   changes a production entrypoint.
+2. A real host binding/service identity, and LOCAL_RUNTIME verification with the real launcher.
+3. 24-run model comparison (6 tasks × 2 strategies × 2 runs) after a budget report.
+4. Optional: run the acceptance directory in Linux CI.
+
+### Rollback
+
+Each package is a separate merge commit and can be reverted in reverse DAG order
+(P9→P8→P6/P5→P4→…). Nothing is enabled in production, so reverting changes code
+only. Do not reset control-state DBs or mint new effect IDs. Preserve
+inflight/unknown records and reconcile them through the host.
