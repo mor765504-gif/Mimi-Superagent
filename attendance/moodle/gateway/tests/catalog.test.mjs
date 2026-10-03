@@ -240,7 +240,7 @@ test('RW-G2b orphan modules retain identity, restrictions and per-module coverag
   assert.ok(!value.coverage_gaps.some(g=>g.status==='parse_failed'));
   for(const cm of fixture.state.cm) {
     const object=value.data.objects.find(o=>o.cmid===cm.id);
-    assert.equal(object.section_id,cm.sectionid);assert.equal(object.module_type,cm.modname);
+    assert.equal(object.section_id,cm.sectionid);assert.equal(object.module_type,cm.module);assert.equal(object.module_label,cm.modname);
     assert.equal(object.section_listed,cm.sectionid===8301);
     assert.equal(object.object_ref.object_id,cm.id);
     if(cm.sectionid!==8301) {
@@ -252,6 +252,48 @@ test('RW-G2b orphan modules retain identity, restrictions and per-module coverag
   assert.equal(value.data.objects.find(o=>o.cmid===9312).access_restrictions.uservisible,false);
   assert.ok(value.data.coverage.items.some(g=>g.name==='module:7301:9302' && g.status==='external_handoff'));
   assert.equal(value.data.coverage.complete_within_scope,false);
+});
+
+test('RW-G2c state retains display labels while classifying component short names',async()=>{
+  const value=await ajaxCatalog();const state=jsonFixture('state');
+  for(const cm of state.cm) {
+    const object=value.data.objects.find(o=>o.cmid===cm.id);
+    assert.equal(object.module_type,cm.module);assert.equal(object.module_label,cm.modname);
+    const gap=value.data.coverage.items.find(g=>g.name===`module:7101:${cm.id}`);
+    if(['cms','groupselect','h5pactivity','lti'].includes(cm.module)) {
+      assert.equal(gap.status,cm.module==='lti' ? 'external_handoff':'not_checked');
+    } else assert.equal(gap,undefined,'Known short names must not produce unknown-module gaps');
+  }
+});
+
+test('RW-G2c Assignment display name with assign component matches A2',async()=>{
+  const {resolveReference}=await api();const value=await repairCatalog();
+  const assignment=value.data.objects.find(o=>o.cmid===9301);
+  assert.equal(assignment.module_label,'Assignment');assert.equal(assignment.module_type,'assign');
+  const components=resolveReference(value,'A2',scope);
+  assert.equal(components.data.resolution,'components');
+  assert.deepEqual(components.data.components.map(o=>[o.cmid,o.module_type,o.module_label]),[[9301,'assign','Assignment'],[9302,'lti','External tool']]);
+  const single=structuredClone(value);single.data.objects=single.data.objects.filter(o=>o.cmid!==9302);
+  const resolved=resolveReference(single,'A2',scope);
+  assert.equal(resolved.data.resolution,'ambiguous','A single match in a partial catalog remains a candidate');
+  assert.deepEqual(resolved.data.candidates.map(o=>o.object_ref),[assignment.object_ref]);assert.equal(resolved.data.object_ref,null);
+});
+
+test('RW-G2c module falls back to modname only when absent or null',async()=>{
+  const {listCatalog,resolveReference}=await api();
+  for(const module of [undefined,null]) {
+    const fixture=repairFixture();fixture.state.cm=[{id:9301,sectionid:8301,modname:'assign',module,name:'Assessment 2'}];
+    if(module===undefined) delete fixture.state.cm[0].module;
+    fixture.state.section[0].cmlist=[9301];
+    const value=await listCatalog(ajaxTransport(fixture.timeline,{7301:fixture.state}),scope);
+    assert.equal(value.data.objects[0].module_type,'assign');assert.equal(value.data.objects[0].module_label,'assign');
+    assert.equal(resolveReference(value,'A2',scope).data.resolution,'resolved');
+  }
+  const fixture=repairFixture();fixture.state.cm=[{id:9301,sectionid:8301,module:'assign',modname:'课程作业',name:'Assessment 2'}];
+  fixture.state.section[0].cmlist=[9301];
+  const value=await listCatalog(ajaxTransport(fixture.timeline,{7301:fixture.state}),scope);
+  assert.equal(value.data.objects[0].module_type,'assign');assert.equal(value.data.objects[0].module_label,'课程作业');
+  assert.equal(resolveReference(value,'A2',scope).data.resolution,'resolved');
 });
 
 test('RW-G2b isolated parent and cmlist anomalies remain local coverage gaps',async()=>{
@@ -361,7 +403,7 @@ test('RW-G2 valid empty AJAX catalog is empty; known modules can be fully enumer
   const {listCatalog}=await api();
   const empty=await listCatalog(ajaxTransport({0:{courses:[],nextoffset:0}},{}),scope);
   assert.equal(empty.outcome,'empty');assert.deepEqual(empty.coverage_gaps,[]);
-  const state=jsonFixture('state');state.cm=state.cm.filter(c=>['resource','assign','label','folder','forum'].includes(c.modname));
+  const state=jsonFixture('state');state.cm=state.cm.filter(c=>['resource','assign','label','folder','forum'].includes(c.module));
   state.section.forEach(s=>s.cmlist=s.cmlist.filter(id=>state.cm.some(c=>c.id===id)));
   const value=await listCatalog(ajaxTransport(timeline(),{7101:JSON.stringify(state),7102:states()[7102]}),scope);
   assert.equal(value.outcome,'ok');assert.equal(value.data.coverage.complete_within_scope,true);

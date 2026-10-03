@@ -93,7 +93,8 @@ function parseState(payload,course,scope,base) {
     const parent=sections.find(s=>s.section_id===section_id);
     return {course_id:course.course_id,section_id,section_listed,sectionnumber:integer(cm.sectionnumber) ?? parent?.sectionnumber ?? null,object_ref:ref(scope,course.course_id,'course_module',cmid),cmid,
       // Moodle format state exposes cm.id, not the activity's instance ID.
-      module_instance_id:id(String(cm.instance ?? cm.module_instance_id)),module_type:cm.modname || null,name:cm.name || 'Unknown activity',
+      // module is the component short name; modname is its localized label.
+      module_instance_id:id(String(cm.instance ?? cm.module_instance_id)),module_type:cm.module ?? cm.modname ?? null,module_label:cm.modname ?? null,name:cm.name || 'Unknown activity',
       access_restrictions:cm.uservisible===false || cm.hascmrestrictions===true ? {uservisible:cm.uservisible ?? null,hascmrestrictions:cm.hascmrestrictions ?? null}:null,
       url:safeLink(cm.url,base),anchor:cm.anchor ?? null,visible:cm.visible ?? null,stealth:cm.stealth ?? null,uservisible:cm.uservisible ?? null,hascmrestrictions:cm.hascmrestrictions ?? null,indent:cm.indent ?? null,groupmode:cm.groupmode ?? null,module:cm.module ?? null,plugin:cm.plugin ?? null};
   });
