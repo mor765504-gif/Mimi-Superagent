@@ -1,6 +1,7 @@
 """Host-loaded declarative packs; catalog entries are not fetched materials."""
 import json
 from collections.abc import Mapping
+from datetime import datetime, timezone
 from pathlib import Path
 
 from adapters.capability_contracts import (
@@ -14,6 +15,24 @@ SCOPE_FIELDS = frozenset(('region', 'institution', 'campus', 'course', 'academic
 ENTRY_FIELDS = frozenset(('profile', 'scope', 'status', 'empty_reason', 'verification',
                           'update_mechanism', 'coverage_class'))
 COVERAGE_CLASSES = ('public_school', 'authorized_account', 'e2e_transaction')
+PACK_FIELDS = frozenset(('pack_id', 'version', 'reviewed_at', 'valid_from', 'valid_to', 'entries'))
+
+
+def _copy(value):
+    return json.loads(json.dumps(value))
+
+
+def _date(value):
+    return datetime.fromisoformat(value.replace('Z', '+00:00'))
+
+
+def _active(value, now):
+    return ((value['valid_from'] is None or _date(value['valid_from']) <= now)
+            and (value['valid_to'] is None or now <= _date(value['valid_to'])))
+
+
+def _utc_now():
+    return datetime.now(timezone.utc).isoformat()
 
 
 def reject_bindings(payload):
@@ -110,14 +129,33 @@ def _validate_regions(regions):
 
 
 class Catalog:
-    def __init__(self, pack_dir, entries, regions):
+    def __init__(self, pack_dir, entries, regions, *, packs=(), history=(), changes=(), clock=None):
         self.pack_dir = pack_dir
-        self._entries = json.loads(json.dumps(entries))
-        self._regions = json.loads(json.dumps(regions))
+        self._entries = _copy(entries)
+        self._regions = _copy(regions)
+        self._packs = _copy(packs)
+        self._history = _copy(history)
+        self._pack_changes = _copy(changes)
+        self._clock = clock if clock is not None else _utc_now
 
     @property
     def entries(self):
-        return json.loads(json.dumps(self._entries))
+        now = self._clock()
+        timestamp(now, 'catalog as_of', nullable=False)
+        now = _date(now)
+        entries = self._entries if not self._packs else [entry for pack in self._packs
+            if _active(pack, now) for entry in pack['entries']]
+        return _copy([entry for entry in entries if _active(entry['profile'], now)])
+
+    @property
+    def history(self):
+        """All accepted pack snapshots, including superseded/expired/removed rows."""
+        return _copy(self._history)
+
+    @property
+    def pack_changes(self):
+        """Readable transitions accepted by this load; never semantic overrides."""
+        return _copy(self._pack_changes)
 
     def resolve(self, query_scope: dict) -> CapabilityResult:
         query = reject_bindings(query_scope)
@@ -125,7 +163,7 @@ class Catalog:
             raise ValueError('query must contain only scope fields')
         for key, value in query.items():
             text(value, 'query.' + key)
-        candidates = [e for e in self._entries if all(value is None or e['scope'][key] == value
+        candidates = [e for e in self.entries if all(value is None or e['scope'][key] == value
                       for key, value in query.items())]
         if not candidates:
             return CapabilityResult('unavailable', {'entries': []}, (), ('no_catalog_entry',), (), None)
@@ -137,34 +175,115 @@ class Catalog:
         return CapabilityResult('ok', {'entries': candidates}, (), (), (), None)
 
     def coverage_report(self):
-        counts = {key: sum(e['coverage_class'] == key for e in self._entries) for key in COVERAGE_CLASSES}
+        entries = self.entries
+        counts = {key: sum(e['coverage_class'] == key for e in entries) for key in COVERAGE_CLASSES}
         confirmed = (sum(r['status'] == 'confirmed' for r in self._regions['regions'])
                      if self._regions['status'] == 'confirmed' else 0)
-        return dict(coverage_classes=counts, verified=sum(e['status'] == 'verified' for e in self._entries),
-            unverified=sum(e['status'] == 'unverified' for e in self._entries),
-            pending=sum(e['status'] == 'pending_c0' for e in self._entries),
-            not_applicable=sum(e['status'] == 'not_applicable' for e in self._entries),
+        return dict(coverage_classes=counts, verified=sum(e['status'] == 'verified' for e in entries),
+            unverified=sum(e['status'] == 'unverified' for e in entries),
+            pending=sum(e['status'] == 'pending_c0' for e in entries),
+            not_applicable=sum(e['status'] == 'not_applicable' for e in entries),
             regions_confirmed=confirmed, regions_expected=9,
             regions_note=f'regions_confirmed: {confirmed} / 9' + ('（待 C0）' if confirmed < 9 else ''),
             entries_are_not_service_completeness=True)
 
 
-def load_catalog(pack_dir=None) -> Catalog:
-    """pack_dir is supplied by host code, never by model tool arguments."""
+def _validate_pack(payload, path):
+    payload = reject_bindings(payload)
+    if isinstance(payload, list):
+        # Legacy arrays remain accepted but cannot be silently rewritten on reload.
+        pack = dict(pack_id='legacy:' + path.stem, version=None, reviewed_at=None,
+                    valid_from=None, valid_to=None, entries=payload)
+    else:
+        _keys(payload, PACK_FIELDS, 'source pack')
+        pack = payload
+        text(pack['pack_id'], 'pack_id', nullable=False)
+        if pack['pack_id'].startswith('legacy:'):
+            raise ValueError('reserved legacy pack_id')
+        text(pack['version'], 'pack version', nullable=False)
+        timestamp(pack['reviewed_at'], 'pack reviewed_at', nullable=False)
+        for name in ('valid_from', 'valid_to'):
+            timestamp(pack[name], 'pack ' + name)
+        if pack['valid_from'] is not None and pack['valid_to'] is not None:
+            if _date(pack['valid_from']) > _date(pack['valid_to']):
+                raise ValueError('pack valid_to precedes valid_from')
+    if not isinstance(pack['entries'], list):
+        raise ValueError('source pack entries must be an array')
+    ids = set()
+    for row in pack['entries']:
+        item = _validate_entry(row)
+        source_id = item['profile']['source_id']
+        if source_id in ids:
+            raise ValueError('duplicate source_id within pack')
+        ids.add(source_id)
+    return pack
+
+
+def _field_changes(before, after):
+    return {key: dict(before=before[key], after=after[key]) for key in sorted(before)
+            if before[key] != after[key]}
+
+
+def _pack_diff(old, new):
+    before = {e['profile']['source_id']: e for e in old['entries']}
+    after = {e['profile']['source_id']: e for e in new['entries']}
+    changed = []
+    for source_id in sorted(before.keys() & after.keys()):
+        a, b = before[source_id], after[source_id]
+        if a != b:
+            changed.append(dict(source_id=source_id,
+                scope=_field_changes(a['scope'], b['scope']),
+                profile=_field_changes(a['profile'], b['profile']),
+                entry=_field_changes({k: v for k, v in a.items() if k not in ('scope', 'profile')},
+                                     {k: v for k, v in b.items() if k not in ('scope', 'profile')})))
+    return dict(pack_id=new['pack_id'], previous_version=old['version'], version=new['version'],
+                metadata=_field_changes({k: v for k, v in old.items() if k != 'entries'},
+                                        {k: v for k, v in new.items() if k != 'entries'}),
+                entries_added=sorted(after.keys() - before.keys()),
+                entries_removed=sorted(before.keys() - after.keys()), entries_changed=changed)
+
+
+def load_catalog(pack_dir=None, *, previous=None, clock=None) -> Catalog:
+    """Host supplies path, prior Catalog and clock; old snapshots are retained."""
+    if previous is not None and not isinstance(previous, Catalog):
+        raise ValueError('previous must be a host-owned Catalog')
     root = Path(pack_dir) if pack_dir is not None else PACK_DIR
     regions = _validate_regions(json.loads((root / 'regions.json').read_text(encoding='utf-8')))
-    entries, ids = [], set()
+    history = previous.history if previous is not None else []
+    known = {(p['pack_id'], p['version']): p for p in history}
+    prior_ids = set(known)
+    loaded = set()
     for path in sorted(root.glob('*.json')):
         if path.name == 'regions.json':
             continue
-        rows = json.loads(path.read_text(encoding='utf-8'))
-        if not isinstance(rows, list):
-            raise ValueError('source pack must be an array of entries')
-        for row in rows:
-            item = _validate_entry(row)
+        pack = _validate_pack(json.loads(path.read_text(encoding='utf-8')), path)
+        identity = (pack['pack_id'], pack['version'])
+        if identity in loaded:
+            raise ValueError('duplicate pack_id/version')
+        loaded.add(identity)
+        if identity in known:
+            if pack != known[identity]:
+                raise ValueError('pack version is immutable; publish a new version')
+        else:
+            known[identity] = pack
+    groups = {}
+    for pack in known.values():
+        groups.setdefault(pack['pack_id'], []).append(pack)
+    history, current, changes, entries, ids = [], [], [], [], set()
+    for pack_id in sorted(groups):
+        versions = sorted(groups[pack_id], key=lambda p: _date(p['reviewed_at'])
+                          if p['reviewed_at'] is not None else datetime.min.replace(tzinfo=timezone.utc))
+        for old, new in zip(versions, versions[1:]):
+            if _date(old['reviewed_at']) == _date(new['reviewed_at']):
+                raise ValueError('ambiguous pack version review time')
+            if (new['pack_id'], new['version']) not in prior_ids:
+                changes.append(_pack_diff(old, new))
+        history.extend(versions)
+        current.append(versions[-1])
+        for item in versions[-1]['entries']:
             source_id = item['profile']['source_id']
             if source_id in ids:
                 raise ValueError('duplicate source_id across scopes/packs')
             ids.add(source_id)
             entries.append(item)
-    return Catalog(root, entries, regions)
+    return Catalog(root, entries, regions, packs=current, history=history, changes=changes, clock=clock)

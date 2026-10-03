@@ -6,7 +6,7 @@ import unittest
 from adapters.capability_contracts import SourceProfile, CapabilityResult
 from adapters.official_sources.tests.fakes import entry, NOW
 
-FIXTURES = Path(__file__).parent / 'fixtures'
+FIXTURES = Path(__file__).resolve().parents[3] / 'tests' / 'fixtures'
 
 
 class CatalogTests(unittest.TestCase):
@@ -137,3 +137,161 @@ class CatalogTests(unittest.TestCase):
     def test_model_bindings_rejected(self):
         with self.assertRaises(ValueError):
             self.load().resolve({'institution': 'Monash', 'owner': 'forged'})
+
+
+class PackVersionTests(unittest.TestCase):
+    """Versioned packs use synthetic profiles, including retained removals."""
+
+    setUp = CatalogTests.setUp
+    custom = CatalogTests.custom
+
+    def pack(self, version='v1', reviewed_at=NOW, entries=None, **metadata):
+        return dict(pack_id='synthetic-school', version=version, reviewed_at=reviewed_at,
+                    valid_from=None, valid_to=None,
+                    entries=[entry('rule', academic_year='2026'), entry('removed')]
+                    if entries is None else entries) | metadata
+
+    def versioned(self, packs, *, previous=None, now=NOW):
+        with tempfile.TemporaryDirectory(dir=FIXTURES) as tmp:
+            root = Path(tmp)
+            (root / 'regions.json').write_text(json.dumps(dict(
+                status='pending_c0_confirmation', regions=[], note='Synthetic')))
+            for index, pack in enumerate(packs):
+                (root / f'pack-{index}.json').write_text(json.dumps(pack))
+            return self.load(root, previous=previous, clock=lambda: now)
+
+    def test_reload_retains_removed_entries_and_metadata_differences(self):
+        old_pack = self.pack()
+        old_pack['entries'][0].update(status='verified', empty_reason=None, verification=dict(
+            checked_by='synthetic', checked_at=NOW, evidence_note='Synthetic old review'))
+        old_pack['entries'][0]['profile'].update(official_urls=['https://school.example/rule'], reviewed_at=NOW)
+        previous = self.versioned([old_pack])
+        before = copy.deepcopy(previous.history)
+        changed = entry('rule', academic_year='2027')
+        changed.update(status='verified', empty_reason=None, verification=dict(
+            checked_by='synthetic', checked_at='2026-10-04T00:00:00Z', evidence_note='Synthetic new review'))
+        changed['profile'].update(valid_from='2026-10-04T00:00:00Z',
+                                  official_urls=['https://school.example/rule'],
+                                  reviewed_at='2026-10-04T00:00:00Z')
+        new_pack = self.pack('v2', '2026-10-04T00:00:00Z', [changed],
+                             valid_from='2026-10-04T00:00:00Z',
+                             valid_to='2027-10-04T00:00:00Z')
+        current = self.versioned([new_pack], previous=previous, now='2026-10-04T00:00:00Z')
+        self.assertEqual(previous.history, before)
+        self.assertEqual(current.history, [old_pack, new_pack])
+        self.assertEqual([e['profile']['source_id'] for e in current.entries], ['rule'])
+        difference = current.pack_changes[0]
+        self.assertEqual(difference['previous_version'], 'v1')
+        self.assertEqual(difference['version'], 'v2')
+        self.assertEqual(difference['entries_removed'], ['removed'])
+        for field in ('version', 'reviewed_at', 'valid_from', 'valid_to'):
+            self.assertEqual(difference['metadata'][field],
+                             {'before': old_pack[field], 'after': new_pack[field]})
+        self.assertEqual(difference['entries_changed'][0]['scope']['academic_year'],
+                         {'before': '2026', 'after': '2027'})
+        self.assertEqual(difference['entries_changed'][0]['profile']['valid_from'],
+                         {'before': None, 'after': '2026-10-04T00:00:00Z'})
+        self.assertEqual(difference['entries_changed'][0]['profile']['reviewed_at'],
+                         {'before': NOW, 'after': '2026-10-04T00:00:00Z'})
+        self.assertEqual(current.resolve({'academic_year': '2026'}).status, 'unavailable')
+
+    def test_versions_in_one_directory_choose_review_time_not_filename(self):
+        old, new = self.pack('v9'), self.pack('v10', '2026-10-04T00:00:00Z', [entry('new')])
+        catalog = self.versioned([new, old])
+        self.assertEqual(catalog.history, [old, new])
+        self.assertEqual([e['profile']['source_id'] for e in catalog.entries], ['new'])
+        # Reloading only a stale pack cannot roll back the current version.
+        stale = self.versioned([old], previous=catalog)
+        self.assertEqual(stale.entries, catalog.entries)
+        self.assertEqual(stale.pack_changes, [])
+
+    def test_scope_changes_are_readable_for_campus_course_and_year(self):
+        for field, before, after in (('campus', 'Malaysia', 'Australia'),
+                                     ('course', 'SYN101', 'SYN102'),
+                                     ('academic_year', '2026', '2027')):
+            with self.subTest(field=field):
+                old = self.pack(entries=[entry('rule', **{field: before})])
+                new = self.pack('v2', '2026-10-04T00:00:00Z', [entry('rule', **{field: after})])
+                catalog = self.versioned([old, new])
+                self.assertEqual(catalog.pack_changes[0]['entries_changed'][0]['scope'][field],
+                                 {'before': before, 'after': after})
+
+    def test_expired_and_future_profiles_stay_in_history_only(self):
+        expired, future, active = entry('expired'), entry('future'), entry('active')
+        expired['profile']['valid_to'] = '2026-10-02T23:59:59Z'
+        future['profile']['valid_from'] = '2026-10-04T00:00:00Z'
+        active['profile'].update(valid_from=NOW, valid_to=NOW)
+        pack = self.pack(entries=[expired, future, active])
+        catalog = self.versioned([pack])
+        self.assertEqual([e['profile']['source_id'] for e in catalog.entries], ['active'])
+        self.assertEqual(catalog.history[0]['entries'], pack['entries'])
+        self.assertEqual(catalog.coverage_report()['unverified'], 1)
+        later = self.versioned([pack], now='2026-10-04T00:00:00Z')
+        self.assertEqual([e['profile']['source_id'] for e in later.entries], ['future'])
+
+    def test_clock_rechecks_validity_without_reloading(self):
+        item = entry('rule')
+        item['profile']['valid_to'] = NOW
+        pack = self.pack(entries=[item])
+        with tempfile.TemporaryDirectory(dir=FIXTURES) as tmp:
+            root = Path(tmp)
+            (root / 'regions.json').write_text(json.dumps(dict(
+                status='pending_c0_confirmation', regions=[], note='Synthetic')))
+            (root / 'sample.json').write_text(json.dumps(pack))
+            now = [NOW]
+            catalog = self.load(root, clock=lambda: now[0])
+            self.assertEqual(catalog.resolve({}).status, 'ok')
+            now[0] = '2026-10-03T00:00:01Z'
+            self.assertEqual(catalog.entries, [])
+            self.assertEqual(catalog.resolve({}).status, 'unavailable')
+            self.assertEqual(catalog.history[0]['entries'], [item])
+
+    def test_pack_valid_from_filters_and_revision_review_time_compares_instants(self):
+        old = self.pack('v1', '2026-10-03T08:00:00+08:00')
+        new = self.pack('v2', '2026-10-03T01:00:00Z', [entry('new')],
+                        valid_from='2026-10-04T00:00:00Z')
+        catalog = self.versioned([old, new])
+        self.assertEqual(catalog.entries, [])
+        self.assertEqual(catalog.history[-1], new)
+        self.assertEqual(self.versioned([new], now='2026-10-04T00:00:00Z').entries, new['entries'])
+
+    def test_expired_current_pack_never_falls_back_to_old_version(self):
+        old = self.pack()
+        new = self.pack('v2', '2026-10-04T00:00:00Z', [entry('new')], valid_to=NOW)
+        catalog = self.versioned([old, new], now='2026-10-05T00:00:00Z')
+        self.assertEqual(catalog.entries, [])
+        self.assertEqual(catalog.resolve({}).status, 'unavailable')
+        self.assertEqual(len(catalog.history), 2)
+
+    def test_missing_pack_on_reload_remains_available_with_history(self):
+        previous = self.versioned([self.pack()])
+        current = self.versioned([], previous=previous)
+        self.assertEqual(current.entries, previous.entries)
+        self.assertEqual(current.history, previous.history)
+        self.assertEqual(current.pack_changes, [])
+
+    def test_history_and_differences_are_defensive_copies(self):
+        catalog = self.versioned([self.pack(), self.pack('v2', '2026-10-04T00:00:00Z', [])])
+        catalog.history[0]['entries'].clear()
+        catalog.pack_changes[0]['entries_removed'].clear()
+        self.assertEqual(len(catalog.history[0]['entries']), 2)
+        self.assertEqual(catalog.pack_changes[0]['entries_removed'], ['removed', 'rule'])
+
+    def test_reject_conflicting_identity_and_invalid_version_metadata(self):
+        original = self.pack()
+        modified = self.pack(entries=[entry('different')])
+        for packs in ([original, original], [original, modified],
+                      [original, self.pack('v2')], [self.pack(version='')],
+                      [self.pack(reviewed_at=None)], [self.pack(reviewed_at='2026-10-03')],
+                      [self.pack(valid_from='2027-01-01T00:00:00Z', valid_to=NOW)],
+                      [self.pack(owner='forged')]):
+            with self.subTest(packs=packs), self.assertRaises(ValueError):
+                self.versioned(packs)
+        previous = self.versioned([original])
+        with self.assertRaises(ValueError):
+            self.versioned([modified], previous=previous)
+
+    def test_legacy_profiles_also_obey_validity(self):
+        expired = entry('expired')
+        expired['profile']['valid_to'] = '2000-01-01T00:00:00Z'
+        self.assertEqual(self.custom([expired]).entries, [])
