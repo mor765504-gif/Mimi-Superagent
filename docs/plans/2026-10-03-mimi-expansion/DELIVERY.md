@@ -202,3 +202,33 @@ W1 集成头 `8253ccef` 合并检查：Python 274 项与 Node 120 项全部 OK�
   - 第 1 次（#175，01:49 +08）：部署检查全部 yes，但 `.path` 同时设了 `PathExists=`，这是只要文件存在就触发的条件。服务在 1 秒内空跑 5 次后触发 `start-limit-hit`，路径单元随之进入 failed。这期间 ACL 一直在，Core 可读，school-visibility healthy。根因是 C0 的工单写错了（D017）。
   - 第 2 次（#177，02:03 +08）：只保留 `PathChanged=`；部署前先 `reset-failed`，并等待 12 秒后再复查。6 项检查全部 yes。journal 显示启用后只触发一次，没有循环。状态镜像（02:04）里除原有的 `run-u211419` 外没有 failed unit，school-visibility healthy。
   - 状态：DEPLOYED。「Hermes 真实重写 config.yaml 后 ACL 被自动补回」还没有在线上观察到，要等下一次自然重写，再看状态镜像里 school-visibility 是否仍为 healthy。
+
+## 11. Wiring deployment (user-approved 2026-10-04, D018–D021)
+
+User authorization: Bailian (cn-beijing) may process course materials, images and screenshots the user sends, and recordings; budget is free quota only (AUTH-2). The user put the key in `/etc/assisthub-providers/bailian.env` themselves.
+
+| Step | Result | Production readback |
+|---|---|---|
+| Code | Merged | #186 (multimodal host/budget), #187 (config key registration hotfix), #188 (Moodle gateway runtime/session export), #189 (Core visibility, school ingress, session export without false alerts), #190 (verify gate), #191 (retarget to the isolated school) |
+| 1 Moodle session export | **DEPLOYED** | `mimi-moodle-session.timer` active; `/var/lib/assisthub-core/moodle-auth/session.json` assisthub-core 0600, refreshed after each sync; collector healthy; the Monash login survived the container recreation |
+| — Host Node | Installed (D020) | `/usr/local/bin/node` v22.18.0, copied from the collector container; rollback is deleting that file |
+| 2 Core | **DEPLOYED** (2nd attempt) | `releases/3529b0a85411-wire-moodle`, schema 18; live `search_moodle` returned status=unknown (catalog-level partial coverage) count=119; the 1st attempt rolled back because the gate required status=ok (#190 fixed the gate) |
+| 3 Bailian wiring (isolated 读博秘秘) | **DEPLOYED**, outbound **off** | `assisthub-school.service` restarted only (about 19 s); bailian.env/multimodal-host.json root:assisthub-school 0640; the main 秘秘's hermes user cannot read the key; `free_quota_guard_unverified` |
+| 4 school ingress / toolsets | **DEPLOYED** | school_ingress registers media; when registration is unavailable it falls back to the existing path and never drops a message |
+
+Live acceptance:
+- **Main 秘秘** (`hermes-gateway-7944f2ae`, user hermes): its Core MCP has no include filter, so it already sees the 5 Moodle tools. Calling `search_moodle("MGM3782 Assessment 2")` as hermes returned 4 results, one of which is the A2 course_module. LIVE_READ_VERIFIED (search). Bundle and export were not run in this round.
+- **读博秘秘** (isolated `assisthub-school.service`): Moodle not wired. It cannot reach core.sock by design; that needs broker forwarding, as a separate ticket.
+- Bailian: config/tools/host binding verified; no real request made. Outbound stays off until the free-quota guard is confirmed (the user cannot currently log in to the Alibaba Cloud console to turn on "stop when free quota is used up").
+
+Still open:
+- Bailian outbound switch (the user must accept a worst case of about ¥3/month, or confirm the console setting). Long audio over 60 s needs filetrans. Scanned PDF OCR not wired.
+- Multimodal usage is not yet linked to the Core ledger.
+- Original-file ZIP cannot be delivered through Lark (the publisher does not support ZIP).
+- 读博秘秘 Moodle broker forwarding.
+- Lark evidence cards and U5.
+
+Rollback:
+- Core: switch `current` back to `releases/900fd55e345e-mimi-expansion`, restore runtime.json and remove the `moodle-gateway` drop-in (backups in `/root/runcaihub-backups/mimi-wire-moodle-core-*`).
+- Session: `systemctl disable --now mimi-moodle-session.timer` and restore the previous attendance release.
+- school: restore config.yaml/plugins/bailian.env from `/root/runcaihub-backups/mimi-wire-{multimodal,school-mcp}-*`, then restart `assisthub-school.service`.
