@@ -16,7 +16,7 @@
 | 规划 | 状态 | 板块 | 详情 |
 |---|---|---|---|
 | Moodle Gateway：完整课程原始资料、作业包/rubric、共享教学日历及考勤消费者 | DESIGN_READY（2026-10-03；指导已发布，未施工，Monash live gate 待核） | attendance / core / ingest | [总控入口](2026-10-03-moodle-gateway/CONTROL.md) |
-| 秘秘 Lark UI：结果卡、工具进度卡、普通回复和系统提示 | CODE_VERIFIED（2026-10-03；PR #143 已合并；U5 前置验证中，未部署） | secretary | [总控入口](2026-10-02-lark-ui/CONTROL.md) |
+| 秘秘 Lark UI：结果卡、工具进度卡、普通回复和系统提示 | CODE_VERIFIED（2026-10-03；PR #143/#151 已合并；测试群已部署，U5 进度卡拒绝待修） | secretary | [总控入口](2026-10-02-lark-ui/CONTROL.md) |
 | AssistHub / 秘秘 2026-10-01 收敛工程：成本、闭环、指引和按证据瘦身 | 施工中（C0 文档对账已完成；C1 起按 CONTROL 状态表） | program / core / secretary / ingest | [总控入口](2026-10-01-convergence/CONTROL.md) |
 | 秘秘酒馆式角色运行架构（mimi_tavern ContextEngine + CCv3 卡）与三窗口迁移 | 部分落地（架构与迁移已上线；Lark 手机端实测、精调、planner 实验未做） | secretary | [2026-09-25-persona-runtime.md](2026-09-25-persona-runtime.md) |
 | VPN 防封加固：REALITY 偷自己、HY2 混淆+端口跳跃、订阅地址与备用入口（8444 已关闭） | 已批准未施工（随换机迁移落地） | infra | [2026-09-26-anti-block-hardening.md](2026-09-26-anti-block-hardening.md) |
