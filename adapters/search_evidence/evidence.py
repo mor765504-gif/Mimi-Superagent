@@ -1,0 +1,171 @@
+"""Source-preserving evidence packs, using capability/v1 without a second store."""
+from collections.abc import Mapping
+from dataclasses import replace
+import hashlib
+import json
+import re
+import unicodedata
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
+
+from adapters.capability_contracts import CapabilityResult, EvidenceItem, EvidencePack, MaterialRef
+from adapters.public_research.evidence import public_url
+from .ranking import authorized
+
+
+def canonical_url(url, *, keep_params=()):
+    """Drop known tracking only; unknown/content parameters remain intact."""
+    if not public_url(url) or any(ord(c) < 32 for c in url):
+        raise ValueError('unsafe_url')
+    parts = urlsplit(url)
+    keep = set(keep_params)
+    pairs = [(k, v) for k, v in parse_qsl(parts.query, keep_blank_values=True)
+             if k in keep or not (k.lower().startswith('utm_')
+                                  or k.lower() in ('fbclid', 'gclid', 'msclkid', 'dclid'))]
+    host = parts.hostname.lower().rstrip('.')
+    if ':' in host:
+        host = '[' + host + ']'
+    port = parts.port
+    if port is not None and not ((parts.scheme.lower() == 'https' and port == 443)
+                                 or (parts.scheme.lower() == 'http' and port == 80)):
+        host += ':' + str(port)
+    # Stable sorting by key preserves order of repeated values (which may matter).
+    return urlunsplit((parts.scheme.lower(), host, parts.path or '/',
+                       urlencode(sorted(pairs, key=lambda pair: pair[0])), ''))
+
+
+def normalized_text(text):
+    return ' '.join(unicodedata.normalize('NFC', text).split())
+
+
+def content_fingerprint(text):
+    return hashlib.sha256(normalized_text(text).encode()).hexdigest()
+
+
+def source_revision(url, fingerprint):
+    return 'web:' + hashlib.sha256((url + '\n' + fingerprint).encode()).hexdigest()
+
+
+def build_evidence_pack(task_ref, candidates, policy, *, host_ctx) -> EvidencePack:
+    """Candidates are trusted S1 rows, S2 read results, or enriched read.data rows.
+
+    Enriched row = read.data + url/access/owner_ref/access_scope and optional
+    corrects/revises references. Only successfully read contract items become
+    evidence; snippets never do. Same text joins a syndication group while every
+    distinct source/locator stays available. Explicit corrections/revisions have
+    independent groups. checked_within_scope is a host-reviewed coverage flag,
+    never a heuristic based on result count. No persistent revision state here.
+    """
+    if (not isinstance(host_ctx, Mapping) or host_ctx.get('task_ref') != task_ref
+            or not isinstance(host_ctx.get('owner_ref'), str) or not host_ctx['owner_ref'].strip()):
+        raise ValueError('trusted_task_owner_required')
+    if not isinstance(policy, Mapping) or not isinstance(policy.get('scope'), str) or not policy['scope'].strip():
+        raise ValueError('declared_scope_required')
+    missing, conflicts, rows, items = [], [], [], []
+
+    def add_gap(gap):
+        if isinstance(gap, Mapping) and isinstance(gap.get('source_ref'), Mapping):
+            if not authorized(gap['source_ref'], host_ctx):
+                gap = {'code': 'access_denied'}
+        if gap not in missing:
+            missing.append(gap)
+
+    def unpack(value):
+        if isinstance(value, CapabilityResult):
+            for gap in value.to_dict()['gaps']:
+                add_gap(gap)
+            data = value.to_dict()['data']
+            if isinstance(data, dict):
+                if 'candidates' in data:
+                    rows.extend(data['candidates'])
+                elif 'material_ref' in data:
+                    rows.append(data)
+            if value.status not in ('ok', 'empty') and not value.gaps:
+                missing.append({'code': value.status})
+        elif isinstance(value, Mapping):
+            rows.append(dict(value))
+        else:
+            raise ValueError('invalid_candidate')
+
+    if isinstance(candidates, CapabilityResult):
+        unpack(candidates)
+    else:
+        for candidate in candidates:
+            unpack(candidate)
+    seen = set()
+    versions, superseded = {}, set()
+    read_urls = set()
+    for row in rows:
+        if row.get('body_read') is True and row.get('items') and authorized(row, host_ctx):
+            try:
+                read_urls.add(canonical_url(row.get('url') or row['material_ref']['source_ref']['url'],
+                                           keep_params=policy.get('keep_params', ())))
+            except (ValueError, KeyError, TypeError):
+                pass
+    for index, row in enumerate(rows):
+        source = row.get('material_ref', {}).get('source_ref', {})
+        # Material's private bindings cannot be downgraded by an outer public row.
+        acl = source if source.get('access') == 'private' else row
+        if not authorized(acl, host_ctx):
+            missing.append({'code': 'access_denied', 'candidate_index': index})
+            continue
+        for gap in row.get('gaps', ()):
+            add_gap(gap)
+        if row.get('body_read') is not True or not row.get('items') or not isinstance(row.get('text'), str):
+            try:
+                if canonical_url(row.get('url'), keep_params=policy.get('keep_params', ())) in read_urls:
+                    continue
+            except ValueError:
+                pass
+            missing.append({'code': 'body_unread', 'source_ref': {'url': row.get('url')}})
+            continue
+        try:
+            material = MaterialRef.from_dict(row['material_ref'])
+            url = canonical_url(material.source_ref.get('url') or row.get('url'),
+                                keep_params=policy.get('keep_params', ()))
+            fingerprint = row.get('content_fingerprint')
+            if not isinstance(fingerprint, str) or re.fullmatch('[0-9a-f]{64}', fingerprint) is None:
+                raise ValueError('read_fingerprint_required')
+            if row.get('body_complete') is True and fingerprint != content_fingerprint(row['text']):
+                raise ValueError('body_fingerprint_mismatch')
+            if row.get('body_complete') is not True and not row.get('gaps'):
+                missing.append({'code': 'body_incomplete', 'candidate_index': index})
+            revision = source_revision(url, fingerprint)
+            # Do not normalize away the raw snapshot hash or fetched_at.
+            material = replace(material, revision=revision)
+            relations = [{'kind': kind, 'source_ref': row[kind]}
+                         for kind in ('corrects', 'revises') if row.get(kind)]
+            independent = bool(relations)
+            versions.setdefault(url, set()).add(revision)
+            if isinstance(row.get('revises'), str):
+                superseded.add(row['revises'])
+            group = fingerprint if not independent else hashlib.sha256(
+                json.dumps([url, revision, relations], sort_keys=True).encode()).hexdigest()
+            for raw in row['items']:
+                item = raw if isinstance(raw, EvidenceItem) else EvidenceItem.from_dict(raw)
+                if item.material_ref.sha256 != material.sha256 or item.material_ref.source_ref != material.source_ref:
+                    raise ValueError('item_material_mismatch')
+                if item.locator is not None and item.locator not in material.locators:
+                    raise ValueError('unobserved_locator')
+                identity = json.dumps([url, revision, item.locator and dict(item.locator),
+                                       item.excerpt, item.evidence_kind, relations], sort_keys=True)
+                if identity in seen:
+                    continue
+                refs = list(item.to_dict()['derivation_refs'])
+                refs.extend(relations)
+                refs.append({'kind': 'syndication', 'group_id': group,
+                             'canonical_url': url, 'content_fingerprint': fingerprint})
+                new_item = replace(item, evidence_id=hashlib.sha256(identity.encode()).hexdigest(),
+                                   material_ref=material, derivation_refs=tuple(refs))
+                items.append(new_item)
+                seen.add(identity)
+        except (ValueError, TypeError, KeyError, AttributeError):
+            missing.append({'code': 'invalid_read_evidence', 'candidate_index': index})
+    conflicts.extend(policy.get('conflicts', ()))
+    for url, revisions in versions.items():
+        if len(revisions - superseded) > 1:
+            conflicts.append({'code': 'multiple_source_revisions', 'canonical_url': url,
+                              'revisions': sorted(revisions)})
+    status = ('partial' if missing or conflicts else
+              'complete' if policy.get('checked_within_scope') is True else 'unknown')
+    return EvidencePack(task_ref, tuple(items), tuple(conflicts), tuple(missing),
+                        {'status': status, 'scope': policy['scope']}, host_ctx.get('as_of'))
