@@ -63,10 +63,18 @@ class Store:
             self._db.execute('PRAGMA synchronous=FULL')
             self._db.execute('PRAGMA foreign_keys=ON')
             meta=self._meta()
-            authority.activate(meta['controller_principal'],meta['controller_epoch'])
+            # Validate the complete persisted event stream before admitting new writes.
+            # Reading through a cursor bounds memory without silently capping validation.
+            for row in self._db.execute('SELECT seq,body FROM events ORDER BY seq'):
+                try:
+                    event=from_wire(Event,json.loads(row['body']))
+                    if event.seq!=row['seq'] or event.seq<1:
+                        raise ValueError('event sequence does not match persisted row')
+                except (ValueError,TypeError) as exc:
+                    raise RuntimeError('invalid persisted event; state preserved, writes disabled') from exc
             # Fail closed on missing tables/invalid persisted typed bodies. Never clear them.
             for repo in authority.repos: self.snapshot(repo)
-            self.events(0,1)
+            authority.activate(meta['controller_principal'],meta['controller_epoch'])
         except Exception:
             self.close()
             raise
@@ -345,8 +353,10 @@ class Store:
                     old=self._attempt(t.current_attempt_id,repo)
                     if old.state not in ('EXITED','FAILED','CANCELLED','SUPERSEDED') or self._db.execute('SELECT 1 FROM claims WHERE owner_ref=?',(old.attempt_id,)).fetchone():
                         raise Rejection('blocked','previous attempt still owns resources or is uncertain')
-                if p.state=='REVIEW_READY':
+                if p.state in ('REVIEW_READY','INTEGRATION_READY','ACCEPTED'):
                     if not t.current_attempt_id or self._attempt(t.current_attempt_id,repo).state!='EXITED': raise Rejection('denied','worker still running or unknown')
+                    # Also protect persisted terminal states written by older versions.
+                    if not self._termination(t.current_attempt_id,()): raise Rejection('blocked','verified host executor termination required')
                 if p.state=='CANCELLED' and t.current_attempt_id:
                     a=self._attempt(t.current_attempt_id,repo)
                     if a.state!='CANCELLED' or not self._termination(a.attempt_id,()): raise Rejection('blocked','executor cancellation not confirmed')
@@ -363,11 +373,10 @@ class Store:
                      'RUNNING':{'EXITED','FAILED','UNKNOWN','CANCEL_REQUESTED'},'CANCEL_REQUESTED':{'CANCELLED','EXITED','FAILED','UNKNOWN'},
                      'UNKNOWN':{'RUNNING','EXITED','FAILED','CANCELLED'},'EXITED':{'EXITED'},'FAILED':{'FAILED'},'CANCELLED':{'CANCELLED'}}
             if p.state not in allowed.get(a.state,set()): raise Rejection('denied','invalid attempt state transition')
-            if p.state in ('CANCELLED',) or (a.state=='UNKNOWN' and p.state in ('EXITED','FAILED')):
+            if p.state in ('EXITED','FAILED','CANCELLED'):
                 if not self._termination(a.attempt_id,p.result_refs): raise Rejection('denied','verified host executor termination required')
             if p.process_ref and p.process_ref.runner_ref!=a.runner_ref: raise Rejection('denied','process runner mismatch')
             if a.process_ref and p.process_ref and a.process_ref!=p.process_ref: raise Rejection('denied','process identity changed')
-            if p.state in ('EXITED','FAILED'): self._termination(a.attempt_id,p.result_refs)
             a=replace(a,state=p.state,result_refs=p.result_refs or a.result_refs,process_ref=p.process_ref or a.process_ref)
             self._put('attempts','attempt_id',a.attempt_id,repo,a)
             return {'attempt_id':a.attempt_id,'state':a.state},()

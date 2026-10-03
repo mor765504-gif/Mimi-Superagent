@@ -103,8 +103,10 @@ class StoreTests(unittest.TestCase):
     def test_acceptance_requires_host_gate(self):
         self.register(); aid=self.claim()
         self.assertEqual(self.request('transition',Transition(entity_kind='task',entity_id='t',state='REVIEW_READY')).status,'denied')
-        for state in ('STARTING','RUNNING','EXITED'):
+        for state in ('STARTING','RUNNING'):
             self.assertEqual(self.request('transition',Transition(entity_kind='attempt',entity_id=aid,state=state),ctx=self.authority.issue_context('worker')).status,'ok')
+        self.authority.confirm_exit(aid,'host-exit')
+        self.assertEqual(self.request('transition',Transition(entity_kind='attempt',entity_id=aid,state='EXITED',result_refs=('host-exit',)),ctx=self.authority.issue_context('worker')).status,'ok')
         for state in ('REVIEW_READY','INTEGRATION_READY'):
             self.assertEqual(self.request('transition',Transition(entity_kind='task',entity_id='t',state=state)).status,'ok')
         accepted=Transition(entity_kind='task',entity_id='t',state='ACCEPTED',evidence_refs=('e',))
@@ -116,13 +118,87 @@ class StoreTests(unittest.TestCase):
             with self.subTest(kw=kw):
                 spec=self.task('t'+str(self.n),write=())
                 self.register(spec); aid=self.claim(spec.task_id)
-                for state in ('STARTING','RUNNING','EXITED'):
-                    self.request('transition',Transition(entity_kind='attempt',entity_id=aid,state=state))
+                for state in ('STARTING','RUNNING'):
+                    self.assertEqual(self.request('transition',Transition(entity_kind='attempt',entity_id=aid,state=state)).status,'ok')
+                self.authority.confirm_exit(aid,'host-exit-'+aid)
+                self.assertEqual(self.request('transition',Transition(entity_kind='attempt',entity_id=aid,state='EXITED',result_refs=('host-exit-'+aid,))).status,'ok')
                 for state in ('REVIEW_READY','INTEGRATION_READY'):
-                    self.request('transition',Transition(entity_kind='task',entity_id=spec.task_id,state=state))
+                    self.assertEqual(self.request('transition',Transition(entity_kind='task',entity_id=spec.task_id,state=state)).status,'ok')
                 eid='e'+str(self.n)
                 self.request('record_evidence',RecordEvidence(evidence=self.evidence(evidence_id=eid,**kw)),ctx=self.authority.issue_context('reviewer'))
                 self.assertEqual(self.request('transition',Transition(entity_kind='task',entity_id=spec.task_id,state='ACCEPTED',evidence_refs=(eid,))).status,'blocked')
+    def test_terminal_requires_matching_host_proof(self):
+        self.register(); aid=self.claim()
+        worker=self.authority.issue_context('worker')
+        for state in ('STARTING','RUNNING'):
+            self.assertEqual(self.request('transition',Transition(entity_kind='attempt',entity_id=aid,state=state),ctx=worker).status,'ok')
+        before=self.store.snapshot('r'); events=self.store.events(0,100)
+        for state in ('EXITED','FAILED'):
+            for refs in ((),('model-claimed-exit',)):
+                with self.subTest(state=state,refs=refs):
+                    reply=self.request('transition',Transition(entity_kind='attempt',entity_id=aid,state=state,result_refs=refs),ctx=worker)
+                    self.assertEqual(reply.status,'denied')
+                    self.assertEqual(self.store.snapshot('r'),before)
+                    self.assertEqual(self.store.events(0,100),events)
+        self.authority.confirm_exit(aid,'host-receipt')
+        self.assertEqual(self.request('transition',Transition(entity_kind='attempt',entity_id=aid,state='EXITED',result_refs=('wrong-receipt',)),ctx=worker).status,'denied')
+        self.assertEqual(self.request('transition',Transition(entity_kind='attempt',entity_id=aid,state='EXITED',result_refs=('host-receipt',)),ctx=worker).status,'ok')
+        # Durable host proof remains usable after the ephemeral registrar is gone.
+        self.store.close(); self.authority._exits.clear()
+        self.store=Store(self.root/'state',self.authority)
+        self.assertEqual(self.request('transition',Transition(entity_kind='task',entity_id='t',state='REVIEW_READY')).status,'ok')
+        self.assertEqual(self.request('release_resources',ReleaseResources(owner_ref=aid)).status,'ok')
+
+    def test_legacy_unproven_exit_cannot_advance_acceptance(self):
+        self.register(); aid=self.claim()
+        self.assertEqual(self.request('record_evidence',RecordEvidence(evidence=self.evidence()),ctx=self.authority.issue_context('reviewer')).status,'ok')
+        # Seed the exact persisted state the previous RC allowed, then reopen it.
+        attempt=self.store.snapshot('r').attempts[0]
+        self.store._put('attempts','attempt_id',aid,'r',dataclasses.replace(attempt,state='EXITED',result_refs=('model-claimed-exit',)))
+        self.store.close(); self.store=Store(self.root/'state',self.authority)
+        for current,next_state in (('RUNNING','REVIEW_READY'),('REVIEW_READY','INTEGRATION_READY'),('INTEGRATION_READY','ACCEPTED')):
+            with self.subTest(next_state=next_state):
+                task=self.store.snapshot('r').tasks[0]
+                self.store._put('tasks','task_id','t','r',dataclasses.replace(task,state=current))
+                reply=self.request('transition',Transition(entity_kind='task',entity_id='t',state=next_state,evidence_refs=('e',)))
+                self.assertEqual(reply.status,'blocked')
+                self.assertEqual(self.store.snapshot('r').tasks[0].state,current)
+
+    def test_nonfirst_corrupt_event_prevents_restart_without_repair(self):
+        self.register()
+        self.store.close(); path=self.root/'state'/'state.sqlite3'
+        with sqlite3.connect(path) as db:
+            original=json.loads(db.execute('SELECT body FROM events WHERE seq=2').fetchone()[0])
+        for corrupt in ('{invalid-json',json.dumps({'seq':2}),json.dumps(dict(original,seq=999))):
+            with self.subTest(corrupt=corrupt):
+                with sqlite3.connect(path) as db:
+                    db.execute('UPDATE events SET body=? WHERE seq=2',(corrupt,))
+                before=path.read_bytes()
+                reopened=None
+                try:
+                    with self.assertRaises(RuntimeError):
+                        reopened=Store(self.root/'state',self.authority)
+                finally:
+                    if reopened is not None: reopened.close()
+                self.assertEqual(path.read_bytes(),before,'startup must preserve corrupt evidence and state')
+
+    def test_equivalent_gate_aliases_reuse_exact_evidence(self):
+        gate=self.authority.gates['gate']
+        self.assertEqual(self.request('record_evidence',RecordEvidence(evidence=self.evidence()),ctx=self.authority.issue_context('reviewer')).status,'ok')
+        for index,changes in enumerate(({}, {'assertion_digest':'different-assertion'}, {'trusted_producers':('another-reviewer',)})):
+            with self.subTest(changes=changes):
+                self.authority.gates['alias']=dataclasses.replace(gate,acceptance_ref='alias',**changes)
+                spec=dataclasses.replace(self.task('alias-task-'+str(index),write=()),acceptance_refs=('gate','alias'))
+                self.register(spec); aid=self.claim(spec.task_id)
+                for state in ('STARTING','RUNNING'):
+                    self.assertEqual(self.request('transition',Transition(entity_kind='attempt',entity_id=aid,state=state)).status,'ok')
+                self.authority.confirm_exit(aid,'host-exit-'+aid)
+                self.assertEqual(self.request('transition',Transition(entity_kind='attempt',entity_id=aid,state='EXITED',result_refs=('host-exit-'+aid,))).status,'ok')
+                for state in ('REVIEW_READY','INTEGRATION_READY'):
+                    self.assertEqual(self.request('transition',Transition(entity_kind='task',entity_id=spec.task_id,state=state)).status,'ok')
+                result=self.request('transition',Transition(entity_kind='task',entity_id=spec.task_id,state='ACCEPTED',evidence_refs=('e',)))
+                self.assertEqual(result.status,'blocked' if changes else 'ok')
+
     def test_dependency_and_capacity(self):
         self.register(self.task('dependent',write=(),dependencies=('missing',)))
         self.assertEqual(self.request('claim',ClaimTask(task_id='dependent',runner_ref='worker')).status,'blocked')
@@ -253,6 +329,28 @@ print(json.dumps(to_wire(result)),flush=True)
         self.assertEqual(body['error'],'denied')
         self.assertEqual(luna.snapshot('r').tasks,())
         with self.assertRaises(PermissionError): ControlClient(self.service.socket_path,'fake-token').snapshot('r')
+    def test_socket_forged_terminal_rejected_host_publication_allowed(self):
+        from engineering.parallel_control.service import ControlClient
+        self.register(); aid=self.claim()
+        worker=ControlClient(self.service.socket_path,self.authority.bind_channel('worker'))
+        for state in ('STARTING','RUNNING'):
+            self.assertEqual(self.request('transition',Transition(entity_kind='attempt',entity_id=aid,state=state)).status,'ok')
+        self.assertEqual(self.request('record_evidence',RecordEvidence(evidence=self.evidence()),ctx=self.authority.issue_context('reviewer')).status,'ok')
+        before=self.client.snapshot('r')
+        for index,refs in enumerate(((),('model-claimed-exit',))):
+            req=ControlRequest(request_id='forged-terminal-'+str(index),expected_revision=before.revision,action='transition',payload=Transition(entity_kind='attempt',entity_id=aid,state='EXITED',result_refs=refs))
+            self.assertEqual(worker.dispatch(req).status,'denied')
+            self.assertEqual(self.client.snapshot('r'),before)
+        for state in ('REVIEW_READY','INTEGRATION_READY','ACCEPTED'):
+            req=ControlRequest(request_id='forged-task-'+state,expected_revision=before.revision,action='transition',payload=Transition(entity_kind='task',entity_id='t',state=state,evidence_refs=('e',)))
+            self.assertNotEqual(self.client.dispatch(req).status,'ok')
+        self.authority.confirm_exit(aid,'host-exit')
+        req=ControlRequest(request_id='verified-terminal',expected_revision=before.revision,action='transition',payload=Transition(entity_kind='attempt',entity_id=aid,state='EXITED',result_refs=('host-exit',)))
+        self.assertEqual(worker.dispatch(req).status,'ok')
+        for state in ('REVIEW_READY','INTEGRATION_READY','ACCEPTED'):
+            req=ControlRequest(request_id='verified-task-'+state,expected_revision=self.client.snapshot('r').revision,action='transition',payload=Transition(entity_kind='task',entity_id='t',state=state,evidence_refs=('e',)))
+            self.assertEqual(self.client.dispatch(req).status,'ok')
+
     def test_socket_read_projection_and_unknown_methods(self):
         self.register(self.task(decision_refs=('existing-region-decision',)))
         view=self.client.snapshot('r')

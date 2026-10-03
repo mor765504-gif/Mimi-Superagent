@@ -37,9 +37,10 @@ class ResourceTests(StoreTests):
         self.register(); aid=self.claim()
         self.authority.bind_grant(__import__('engineering.parallel_control.authority',fromlist=['Grant']).Grant(grant_ref='wg',principal_ref='worker',repo_id='r',actions=('transition','release_resources'),task_ids=('t',)))
         ctx=self.authority.issue_context('worker')
-        for state in ('STARTING','RUNNING','EXITED'):
-            self.request('transition',Transition(entity_kind='attempt',entity_id=aid,state=state),ctx=ctx)
-        self.assertEqual(self.request('release_resources',ReleaseResources(owner_ref=aid)).status,'denied')
+        for state in ('STARTING','RUNNING'):
+            self.assertEqual(self.request('transition',Transition(entity_kind='attempt',entity_id=aid,state=state),ctx=ctx).status,'ok')
+        self.assertEqual(self.request('transition',Transition(entity_kind='attempt',entity_id=aid,state='EXITED',result_refs=('model-claimed-exit',)),ctx=ctx).status,'denied')
+        self.assertEqual(self.request('release_resources',ReleaseResources(owner_ref=aid)).status,'blocked')
         self.authority.confirm_exit(aid,'exit-receipt')
         self.assertEqual(self.request('transition',Transition(entity_kind='attempt',entity_id=aid,state='EXITED',result_refs=('exit-receipt',)),ctx=ctx).status,'ok')
         self.assertEqual(self.request('release_resources',ReleaseResources(owner_ref=aid)).status,'ok')
