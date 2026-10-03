@@ -350,14 +350,23 @@ ASSET_SELECT = '''SELECT a.*, p.post_url, p.title AS post_title FROM attendance_
 def requeue_no_longer_past_week(conn, period, current_week: Optional[int]) -> int:
     """past_week is only as right as the calendar. When teaching_weeks moves back
     (014: the seed ran a week ahead over the mid-semester break), images it
-    skipped become current again and go back to the vision queue."""
+    skipped become current again and go back to the vision queue, unless a
+    newer content version replaced them. Replacement preserves the old skip
+    error; use the collector's post/locator or DOCX's URL/locator identity and
+    insertion order, regardless of the replacement's extraction status."""
     if current_week is None:
         return 0
     with conn.transaction():
         rows = conn.execute(
-            '''UPDATE attendance_assets SET extraction_status='pending', extraction_error=NULL
-                WHERE teaching_period=%s AND extraction_status='superseded' AND extraction_error='skipped:past_week'
-                  AND week_hint >= %s RETURNING id, attempts''', (period, current_week)).fetchall()
+            '''UPDATE attendance_assets AS a SET extraction_status='pending', extraction_error=NULL
+                WHERE a.teaching_period=%s AND a.extraction_status='superseded' AND a.extraction_error='skipped:past_week'
+                  AND a.week_hint >= %s
+                  AND NOT EXISTS (
+                    SELECT 1 FROM attendance_assets newer
+                    WHERE newer.id > a.id AND newer.sha256<>'' AND newer.locator=a.locator
+                      AND ((a.source_kind='docx_image' AND newer.source_url=a.source_url)
+                        OR (a.source_kind<>'docx_image' AND newer.post_id=a.post_id)))
+                RETURNING id, attempts''', (period, current_week)).fetchall()
         for row in rows:
             _record_run(conn, row['id'], row['attempts'], 'requeued:no_longer_past_week')
     return len(rows)
