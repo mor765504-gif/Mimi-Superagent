@@ -61,11 +61,33 @@ worker 的 codex 沙箱里 `.git` 只读，由 C0 审 diff 后按路径提交。
 | W1 | R3 时间/时区 | `mx/w1-r3` | 0f1a9532 | 已集成；33 OK；日历字段形状待 RW-R3-shape 修复（D003） |
 | W1 | D1 任务绑定 ZIP | `mx/w1-d1` | 0f1a9532 | 已集成；27 OK（含旧工具 4 项）；原件流式复制留修复波 |
 | I0 | parse5 8.0.1 锁定 | 控制分支 | — | `15f8dcea`（MIT；依赖 entities BSD-2-Clause） |
-| W2 | G1 G2 G3 GC S2 M2 + RW-R3-shape | `mx/w2-*` | 8253ccef | 施工中 |
+| W2 | G1 G2 G3 GC S2 M2 | `mx/w2-*` | 8253ccef | 已集成（G1 189、G2 35、G3 44、GC 48 node 测试；S2 80、M2 81 unittest） |
+| W2 | I0-A（原件 adopt、context v17、Moodle envelope 修复） | `mx/w2-i0a` | 8253ccef | 已集成；Core 641 项，仅 9 个已知 pypdf 环境错误 |
+| W3 | S3 D2 W0 M3 R1 R2 G4 | `mx/w3-*` | a3b04b66+ | 已集成（S3 31、D2 feishu 106、W0 41、M3 118、R1 24、R2 27、G4 adapter 162） |
+| W4 | M4 G5 G1b I0-B I0-C | `mx/w4-*` | — | 已集成（M4 144；G5 后 attendance node 483；I0-B 后 Core 680 项仅 9 环境错误） |
+| W5 | I0-D 能力 MCP 暴露面（默认关闭） | `mx/w5-i0-d` | — | 施工中（preflight 续作 I0-D2） |
+| 修复 | RW-R3-shape、RW-ATT（#149 复活缺陷）、RW-G1、RW-G2/G2b/G2c、RW-M2、RW-D1、RW-G3 | `mx/rw-*` | — | 已集成；均由 live 实测或临时 PG 实测触发 |
+| 修复 | RW-G3b（rubric 在提交状态区被清洗、catalog/关联通知）、RW-G1c（附件下载端口、course_module 身份） | `mx/rw-*` | — | 施工中 |
 
 W1 集成头 `8253ccef` 合并检查：Python 274 项与 Node 120 项全部 OK，0 skip（C0 本机执行，2026-10-03）。
 
 **基线 DB 证据**：在私有临时 PostgreSQL（pgserver 内嵌，仅本机 socket）上执行 `attendance/extractor` 全部测试：63 项全部 OK，0 skip，包括 #149 `test_past_week_skip_is_requeued_when_the_calendar_moves_back`（基线 `6ed124d8` 的 extractor 代码）。旧的“62/63、DB skipped”缺口已有当前证据替代；GC 改动后在同一环境复跑。
+
+## 5.1 Live 实测发现（AUTH-1 只读，用户本人 Monash 会话，2026-10-03）
+
+只记录结构与计数，没有课程内容进入 Git。
+
+- 会话：Okta 在无界面重开持久 profile 时不会静默续上会话；登录时导出的 MoodleSession 经普通 HTTP 有效；只带 MoodleSession 就足够。G1 bootstrap 改为在交互登录的 context 中执行（RW-G1）。
+- 身份：`<body>` 与 `M.cfg` 都没有 userid；页面上唯一的 `data-userid` 与 profile 链接取值一致（RW-G1）。`core_webservice_get_site_info`、`mod_assign_get_assignments` 都返回 servicenotavailable。
+- 目录：`my/courses.php` 不含课程链接（由 JS 加载）；`core_course_get_enrolled_courses_by_timeline_classification` 与 `core_courseformat_get_state` 可用，共 9 门课、1276 个对象。`get_state` 中有对学生可见、但所属 section 不在列表里的 cm；`modname` 是本地化显示名，`module` 才是组件短名（RW-G2/G2b/G2c）。
+- MGM3782 A2 解析为两个组件：assign「Assessment 2 (A2) (Weightage 30%)」与 lti「A2 Peer evaluation」（后者为外部转交）。
+- 作业页：rubric 用 `gradingform_rubric_ranges`（5 个 criterion），位于 `submissionstatustable` 内；页面没有可靠的实例 ID（D009：接受 course_module 身份并显式标注 unresolved）。
+
+## 5.2 百炼 canary（AUTH-2 范围：用户已有 key，cn-beijing，默认 workspace，只用合成素材，免费额度）
+
+- 直接调用：`qwen3-asr-flash` 同步转写逐字正确（音频 140 token，计 5 s）；`qwen3-vl-flash` 看图回答正确（图像 80 token）。
+- 经 M2 `BailianClient`（集成头 dc9d994f）：ASR 正确；预算预留 1 次、读凭据 1 次，输出中不含 key；allowlist 之外的模型在读凭据和发送之前就被拒绝。
+- 未做：私人材料外送、filetrans 异步、VL 经 M3 的完整路径、Omni、账单核对。
 
 ## 6. F0 发现的、影响后续设计的差异
 
