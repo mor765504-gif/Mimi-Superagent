@@ -4,8 +4,10 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."  # the attendance root, standalone or inside the monorepo
 TREE="HEAD:$(git rev-parse --show-prefix)"  # archive only this subtree
-HOST=${ASSISTHUB_HOST:-root@23.27.96.243}
-PORT=${ASSISTHUB_SSH_PORT:-2222}
+: "${ASSISTHUB_HOST:?ASSISTHUB_HOST must be explicitly provided}"
+: "${ASSISTHUB_SSH_PORT:?ASSISTHUB_SSH_PORT must be explicitly provided}"
+HOST=$ASSISTHUB_HOST
+PORT=$ASSISTHUB_SSH_PORT
 SHA=$(git rev-parse --short=16 HEAD)
 REL=/opt/assisthub/attendance/releases/$SHA
 PY=/opt/assisthub/intelligence-eval/venv/bin/python
