@@ -194,3 +194,5 @@ Use [../../AGENTS.md](../../AGENTS.md). In short:
 - The seven unmerged `codex/v4-*` branches are archived (2026-09-23) as annotated tags `archive/codex/v4-*` on the same commits. The branches still exist; do not resume them as a construction path.
 - Do not merge old branches by name alone. Preserve unique assets first, then retire references when safe.
 - Repository publication and VPS deployment are separate approvals/actions.
+
+2026-10-03 增量：完整卡片恢复候选 `e1bebead` 经54项受影响/安装后E2E验证，0 skip，待VPS更新与新卡真机复验。此前旧合成卡缺少可校验原件，无法无损追溯修复；已处理回执保留，不重发。详见唯一交付记录。
