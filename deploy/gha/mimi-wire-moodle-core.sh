@@ -79,6 +79,27 @@ runuser -u "$CORE_USER" -- env PYTHONDONTWRITEBYTECODE=1 PYTHONPATH="$NEW/core:$
   ASSISTHUB_MATERIAL_STAGING_DIR="$STAGING" MOODLE_GATEWAY_AUTH_STATE_REF="$AUTH" MOODLE_GATEWAY_BASE_URL="$MOODLE_GATEWAY_BASE_URL" \
   "$PYTHON" -I -c "import sys; sys.path[:0]=['$NEW/core','$NEW']; from adapters.moodle_gateway.deployment import preflight_config; preflight_config('$CANDIDATE')" > "$BK/service-preflight.log" 2>&1
 runuser -u "$CORE_USER" -- node --input-type=module -e "await import('file://$NEW/attendance/moodle/gateway/wire_cli.mjs')" >> "$BK/service-preflight.log" 2>&1
+# Check the candidate's two MCP surfaces without contacting Core or Moodle.
+# The unchanged expansion-core gate applies to hosts without a gateway; this
+# gateway-specific release must additionally expose all five after the switch.
+runuser -u "$CORE_USER" -- env PYTHONDONTWRITEBYTECODE=1 PYTHONPATH="$NEW/core:$NEW" \
+  "$PYTHON" -I - "$NEW" moodle-tools-preflight >> "$BK/service-preflight.log" 2>&1 <<'PY'
+# moodle-tools-preflight
+import sys
+sys.path[:0] = [sys.argv[1] + '/core', sys.argv[1]]
+from assisthub_core.tools import ALLOWED_TOOLS, EXPOSED_TOOLS
+from assisthub_core.tools.mcp_server import CoreDispatcher, handle_message
+expected = {'search_moodle', 'read_moodle', 'get_moodle_assignment_bundle',
+            'get_moodle_changes', 'export_moodle_materials'}
+assert expected <= ALLOWED_TOOLS and expected <= set(EXPOSED_TOOLS)
+for enabled in (False, True):
+    dispatcher = CoreDispatcher('/synthetic/unused')
+    dispatcher.client.tool = lambda name, args: {'data': {'capabilities': {'moodle_gateway': enabled}}}
+    listed = handle_message({'id': 1, 'method': 'tools/list'}, dispatcher)
+    names = {t['name'] for t in listed['result']['tools']}
+    assert {'get_moodle_assignments', 'get_attendance'} <= names
+    assert names & expected == (expected if enabled else set())
+PY
 python3 -m adapters.moodle_gateway.deployment check_schema "$DB"
 step FREEZE
 FROZEN=1
@@ -100,6 +121,22 @@ systemctl daemon-reload
 systemctl restart assisthub-core $DEPENDENTS
 step VERIFY
 systemctl is-active assisthub-core $DEPENDENTS
+# Actual Core host discovery must advertise every reviewed tool, including the
+# P1 export. Listing it does not invoke export or send any material.
+runuser -u "$CORE_USER" -- env PYTHONDONTWRITEBYTECODE=1 PYTHONPATH="$NEW/core:$NEW" \
+  "$PYTHON" -I - "$NEW" "$RUNTIME" moodle-tools-verify <<'PY'
+# moodle-tools-verify
+import json, sys
+sys.path[:0] = [sys.argv[1] + '/core', sys.argv[1]]
+from assisthub_core.tools.mcp_server import CoreDispatcher, handle_message
+with open(sys.argv[2]) as f:
+    config = json.load(f)
+dispatcher = CoreDispatcher(config['core']['socket'], timeout=125)
+listed = handle_message({'id': 1, 'method': 'tools/list'}, dispatcher)
+names = {t['name'] for t in listed['result']['tools']}
+assert {'get_moodle_assignments', 'get_attendance', 'search_moodle', 'read_moodle',
+        'get_moodle_assignment_bundle', 'get_moodle_changes', 'export_moodle_materials'} <= names
+PY
 # One real-session read as Core user. Output is status/count only, never content.
 runuser -u "$CORE_USER" -- env PYTHONDONTWRITEBYTECODE=1 PYTHONPATH="$NEW/core:$NEW" \
   "$PYTHON" -m adapters.moodle_gateway.deployment verify_core "$RUNTIME" "${MOODLE_VERIFY_QUERY:-MGM3782}"

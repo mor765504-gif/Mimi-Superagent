@@ -1,5 +1,10 @@
 # WIRE-MM implementation handoff (2026-10-04)
 
+WIRE-I0 update: school optional allowlist/toolsets, authenticated prefix gate and
+host attachment registration are implemented and locally fake-tested. Deployment
+remains blocked by the omitted Core package-level tools/__init__.py write scope;
+see WIRE-MG.md WIRE-I0 deployment order. Canonical Core usage linkage is a gap.
+
 Repository implementation only. No deployment, network, provider calls, commit,
 merge or push was performed. Worker test baseline: `a41cc18618b240a782301c71469e1e23a9cf9db7`
 plus this scoped working diff. Locally observed `origin/main` was `64a937a2` at
@@ -72,18 +77,23 @@ restart the gateway again if restart was attempted. Blob/job/usage state remains
    policy exists, leave outbound disabled. Do not treat the canary's free usage
    or its fake `reserve=1` as such a guarantee. Quota/Arrearage errors latch
    `budget_exhausted`; clearing that latch requires a separate reviewed action.
-2. **Native tool visibility:** current `adapters/secretary_school/preflight.py`
-   rejects enabled multimodal in `mcp.tool_allowlist` and its RESEARCH_TOOLSETS
-   lacks `mcp-multimodal`. I0/WIRE-MG must update that owned preflight and platform
-   toolsets. The script deliberately does not weaken its regression gate.
-3. **Ingress:** `deploy/hermes/plugins/school_ingress/__init__.py` currently
-   blocks `mcp__multimodal__*`. I0 owns the narrow prefix/authenticated-turn
-   wiring. Forward registered material bytes from authorized Moodle/user ingress
-   through `MaterialRegistry.register`; tools never open model-supplied paths.
-   This ticket cannot change those forbidden ingress/Core paths.
+2. **Native tool visibility (I0 source/fake verified):** preflight now accepts
+   enabled multimodal and moodle-core only with exact reviewed tool lists and
+   matching school_toolsets. school-mcp pre-stages the approved multimodal
+   toolset; run session → core → school-mcp → multimodal (see WIRE-MG). The
+   existing multimodal script keeps its regression gate unchanged.
+3. **Ingress (I0 source/fake verified, not live):** school_ingress admits exactly
+   the added `mcp__multimodal__` and `mcp__moodle-core__` prefixes after current
+   authenticated-event binding. The native hook registers image/audio/video bytes
+   from this event's downloaded files and removes native media paths before model
+   handling. pre_llm_call supplies only capability/v1 MaterialRef values; the
+   nonsecret projection loader verifies owner/chat without reading provider env.
+   Real Hermes/Lark hook ordering and client handling still need C0 acceptance.
+   Moodle-original → multimodal registry transfer is not wired by this ticket.
 4. **Canonical usage/task linkage:** the counter, jobs and usage are durable local
-   host state, not a Core ledger. I0 must connect canonical task references and
-   replay/export `record_once` records through existing Core UsageSink ports.
+   host state, not a Core ledger. Optional I0 Core UsageSink/task linkage was not
+   implemented and remains a gap; future integration can replay/export
+   `record_once` records through existing Core UsageSink ports.
    No new shared contract type/change is requested.
 
 ## Limits and offline evidence
@@ -149,3 +159,12 @@ quota_exhausted(value) -> bool
 
 All material/job/business results consume existing capability/v1 contracts. The
 five MCP names/schemas remain unchanged. OCR's internal adapter remains internal.
+
+
+I0 receipts and deploy order are consolidated in
+[WIRE-MG](../../../adapters/moodle_gateway/WIRE-MG.md#wire-i0-offline-tdd-receipts).
+Ingress: RED Ran 3 (failures=1, errors=1); replay RED Ran 6 (failures=1);
+GREEN Ran 6 / OK. Production adapter regression Ran 177 / OK; unchanged
+capability plugin Ran 24 / OK. School deployment shell/helper Ran 13 / OK,
+with fake uid/systemctl and synthetic files, including actual xattr readback
+and YAML/JSON patching; this is not Linux ACL or live Hermes acceptance.

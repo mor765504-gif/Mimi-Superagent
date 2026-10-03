@@ -14,6 +14,41 @@ from assisthub_core import contracts
 TOOL_NAMES = ('search_moodle', 'read_moodle', 'get_moodle_assignment_bundle',
               'get_moodle_changes', 'export_moodle_materials')
 PERMISSION_LEVELS = {name: 'P1' if name == 'export_moodle_materials' else 'P0' for name in TOOL_NAMES}
+# Closed MCP schemas mirrored from the gateway; the frozen integration test
+# checks equality. Core-only stdio must remain importable without adapters.
+_FRESH = {'type': 'string', 'enum': ['cached', 'current', 'force'], 'default': 'cached'}
+_SCOPE = {'type': ['object', 'null'], 'properties': {k: {'type': 'string'}
+          for k in ('course', 'term', 'campus', 'kind')}, 'additionalProperties': False}
+# Optional site/account identity lets callers reuse returned G0 ObjectRefs.
+# These are compared to the host binding, never used to select an account.
+_REF = {'type': 'object', 'properties': {'site_ref': {'type': 'string'},
+    'account_ref': {'type': 'string'}, 'course_id': {'type': ['integer', 'string']},
+    'kind': {'type': 'string'}, 'object_id': {'type': ['integer', 'string']}},
+    'required': ['course_id', 'kind', 'object_id'], 'additionalProperties': False}
+_PROPS = {
+    'search_moodle': {'query': {'type': 'string'}, 'scope': _SCOPE, 'freshness': _FRESH},
+    'read_moodle': {'object_ref': _REF, 'freshness': _FRESH},
+    'get_moodle_assignment_bundle': {'object_ref': _REF, 'query': {'type': 'string'},
+        'include_personal': {'type': 'boolean', 'default': False}, 'freshness': _FRESH},
+    'get_moodle_changes': {'scope': _SCOPE, 'freshness': _FRESH},
+    'export_moodle_materials': {'bundle_ref': {'type': 'string'},
+        'format': {'type': 'string', 'enum': ['original_package'], 'default': 'original_package'}},
+}
+_REQUIRED = {'search_moodle': ['query'], 'read_moodle': ['object_ref'],
+             'export_moodle_materials': ['bundle_ref']}
+TOOL_SPECS = []
+for name in TOOL_NAMES:
+    schema = {'type': 'object', 'properties': _PROPS[name], 'additionalProperties': False,
+              'required': _REQUIRED.get(name, [])}
+    if name == 'get_moodle_assignment_bundle':
+        schema['oneOf'] = [{'required': ['object_ref'], 'not': {'required': ['query']}},
+                           {'required': ['query'], 'not': {'required': ['object_ref']}}]
+    TOOL_SPECS.append({'name': name, 'inputSchema': schema,
+        'description': ('只读账号内 Moodle 课程资料；缓存、处理中、失败和空结果分别报告。'
+            if name != 'export_moodle_materials' else '将原件资料包仅发送到宿主绑定的本人目的地；accepted 不等于 delivered。'),
+        'annotations': {'readOnlyHint': name != 'export_moodle_materials',
+                        'destructiveHint': False, 'openWorldHint': True}})
+
 _NEW_KINDS = ('moodle_catalog', 'moodle_object', 'moodle_bundle')
 _VOLATILE = frozenset(('observed_at', 'attempt_id', 'fetched_at', 'as_of', 'request_id', 'staging_ref', 'blob_ref'))
 

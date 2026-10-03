@@ -1,6 +1,6 @@
 # WIRE-MG：离线施工交接
 
-状态：票内 repo implementation / deploy fake 验证 PASS；生产未部署，等待 I0/C0 接线与真实验收。
+状态：WIRE-MG 原票离线实现 PASS；WIRE-I0 允许范围接线/fake 验证已完成，包级 __init__.py 写权限缺口仍阻塞 Core deploy preflight；生产未部署。详见末尾 WIRE-I0。
 施工基线：`a41cc18618b240a782301c71469e1e23a9cf9db7`，测试针对该基线加本 worktree 未提交改动。只读发现本地 `origin/main` 已到 `64a937a2`；本票涉及的 gateway、collector、Core server、school runtime 与 capability contracts 在两头间无差异。没有联网 fetch/rebase/commit/push。
 
 ## 缺口与实现
@@ -10,7 +10,7 @@
 3. Python service 请求与旧 Node CLI 参数/输出不相容，旧 CLI changes 固定 unavailable，原 packager 也固定 unavailable。新增 wire CLI 仅把现有 G1/G2/G3/G5 接到既有 service，不另造 capability 类型。
 4. 选择 **学校 → Core MCP proxy → Core 内注入 gateway**。学校不运行独立 `adapters.moodle_gateway.mcp_server`，不获得会话文件。`core_mcp` 复用 Core 的 stdio serve/dispatcher，将 socket timeout 从默认 10 秒改成 125 秒；配置 include 限定五工具。
 5. Core 注入不能用普通 `CorePort.read_cached` 回调自身工具，否则递归。StorePort 使用既有只读 reader / source-events，采用 Core 传入的同一个 Store 完成 ingest/adoption，没有第二个 writer。独立 gateway owner 仅用于五工具，旧任务/context 的 legacy owner 不变。
-6. collector 每次 full-sync 返回后可选地被动导出当前页面：`bootstrapFromContext`，仅保留 version/origin/userid/sesskey/MoodleSession cookies，0600 原子替换。没有 newPage/goto/context close。失效时删除导出并通知现有 login_monitor。文件 I/O 异常不误报登录丢失。默认未设置导出变量时关闭。
+6. collector 每次 full-sync 返回后可选地被动导出当前页面：`bootstrapFromContext`，仅保留 version/origin/userid/sesskey/MoodleSession cookies，0600 原子替换。没有 newPage/goto/context close。失效/未知/异常时删除导出；WIRE-I0 已移除所有 export→login_monitor 通知，登录提醒仅由 collector 原检测负责。默认未设置导出变量时关闭。
 7. root timer 每 60 秒把容器用户拥有的 0600 原子文件转成 Core 用户拥有的 0600 原子文件；双方目录 0700。复制保留原始 mtime，不把旧导出伪装成新会话。20 分钟年龄上限、cookie expiry 和固定 userid 在 HTTP 之前校验。全程不打印会话。
 8. 原件经既有 adoption 写入 private blobs，导出跨进程可恢复的本地 ZIP，包含 originals、derived/bundle.json、manifest.json；校验实际 SHA/size/预算，文件 0600，响应只有 opaque package_ref/SHA/size。现有 publisher 仅允许 PDF/EPUB，ZIP 保持 unavailable，返回 local_ready + delivery_unavailable，不宣称已发送。
 
@@ -121,7 +121,7 @@ verify_core(config, *, query) -> None  (仅输出 status=ok count=N)
 
 ## I0/C0 接线需求
 
-I0：在 `core/assisthub_core/tools/__init__.py` 的 ALLOWED_TOOLS / candidates 中发布五工具；在 Core `mcp_server.py` 添加对应 spec（可复用 `adapters.moodle_gateway.mcp_server.TOOLS` 的现有闭合 schema），同步 `core/tests/test_tool_allowlist.py` 审核基线。NAMED_TOOLS / registry 已有五工具，不需要新 migration 或契约变更。未接通时 Core deploy preflight 明确失败，不停服务。
+I0 状态（WIRE-I0b 更新）：mcp_server 的候选/spec/动态宿主可见性、Core registry capability flag、冻结测试与学校配置/入口已接。Core-only 模块不导入 adapters，闭合 schema 与 gateway 由冻结测试核对一致。C0 已授权并补齐包级 `core/assisthub_core/tools/__init__.py` 的 ALLOWED_TOOLS / candidates / EXPOSED_TOOLS；既有 `preflight_config` 的包级检查已通过 synthetic 验证。NAMED_TOOLS 已有五工具，不需要 migration 或契约变更。生产 preflight/部署仍未执行。
 
 C0 合并学校默认 profile 的增量 YAML（如既有 Core MCP entry 已覆盖这五个名字，可仅扩大其 include 并采用同一 125 秒 proxy，不创建重复工具来源）：
 
@@ -154,3 +154,254 @@ mcp_servers:
 - changes 使用现有 G5 receipt-backed source-event checkpoint；失败 surface 不推进。独立外链/文件的全量复核 fetchAsset port 尚未接完，保持显式 coverage gap，不宣称所有 surface 都已覆盖。
 - bundle 查询的 cached 模式需要明确 object_ref；仅 query 时可使用 current。超时/大包仍使用有界同步路径，未注册新 background job worker。
 - 本票不提供 session age 性能/内存/真实下载完整性数据，不增加依赖，不请求 capability/v1 变更。只做 code/fake verified 交接。
+
+## WIRE-I0 deployment order
+
+I0 source baseline: `fcd7904f` (#186/#187/#188); local synthetic/fake verification
+only. No commit, network, provider call or deployment by the worker. Core MCP
+now discovers `data.capabilities.moodle_gateway` via Core's existing P0
+`get_system_overview`. An injected gateway sets it true; absent/unreachable/old
+hosts hide all five tools in both tools/list and tools/call. The reviewed schemas
+match the existing gateway; export stays P1 and the existing publisher/destination
+binding is unchanged. Legacy calls do not perform optional discovery.
+
+C0 deploys in this order (estimates, not measured downtime):
+
+| Step | Script | Estimated outage / wait |
+|---|---|---|
+| 1 session | `mimi-wire-moodle-session.sh` | collector recreate 30–90 seconds; new full sync/export may take up to 20 minutes |
+| 2 core | `mimi-wire-moodle-core.sh` | Core/reverse dependents 10–60 seconds plus startup; query check up to 125 seconds |
+| 3 school-mcp | `mimi-wire-school-mcp.sh` | only `hermes-gateway-7944f2ae.service`, 5–30 seconds |
+| 4 multimodal | `mimi-wire-multimodal.sh` | same gateway, another 5–30 seconds |
+
+Reason for school-mcp before multimodal: the existing multimodal script enables
+its entry but does not add its toolset. School-mcp pre-stages exactly the reviewed
+`mcp-multimodal` toolset and enables Moodle's entry/toolset; preflight accepts that
+one dormant, approved toolset. It does not create/modify/enable the multimodal
+entry or touch provider env/keys. The next multimodal patch then passes the exact
+allowlist check. All other enabled MCP entries remain forbidden. Samples keep
+both new services disabled. Do not run the old multimodal script first on a
+profile lacking the staged toolset.
+
+School-mcp takes `SRC_REV`/`SRC_TGZ`; `WIRE_SCHOOL_SOURCE` optionally selects an
+already installed reviewed checkout. It stages public deploy/adapters/core code
+with umask 022, imports as Hermes before mutation, backs up the original config
+and plugin, atomically patches config preserving owner/mode/copyable ACL/xattrs,
+refuses an intervening rewrite, uses native cp plus explicit xattr copying, installs only changed school_ingress code and
+compares strict nonempty before/after preflight receipts. New failures, vanished
+checks, unresolved allowlist/plugin mount, hidden Core gateway tools or a failed
+restart/verification trigger automatic config/plugin restoration. Verification
+runs the configured `adapters.moodle_gateway.core_mcp` proxy and checks its MCP
+list under the service uid before and after restart, without session/key access
+or Moodle/provider calls. No Core/collector restart is performed by this script.
+`mimi_capabilities` is unchanged and is not reinstalled. Linux ACL/systemd/archive
+staging and real Hermes/MCP consumer behavior still require C0 acceptance.
+
+Session export no longer observes false login state under any outcome. An
+unauthenticated/indeterminate/error export returns its status and deletes the
+stale file (best effort on filesystem errors); reminders belong exclusively to
+the collector's existing login detector.
+
+Native school attachments are registered in the authenticated
+`pre_gateway_dispatch` hook, using only this event's downloaded `media_urls`.
+Images/screenshots, audio and video go to the production MaterialRegistry with
+image/audio/video categories, capability/v1 refs and host-derived opaque IDs.
+No provider env is read by the ingress loader. Symlinks/FIFOs, oversized uploads,
+wrong identity and projection mismatches are denied. The hook clears native media
+paths after registration; pre_llm_call presents only MaterialRef dictionaries.
+Only `mcp__multimodal__` and `mcp__moodle-core__` are added to the tool gate, both
+requiring the exact current authenticated event. Existing research/learning
+policy remains. Limit: 16 attachments per event, 100 MiB per media file; formats
+outside the explicit extension mapping do not enter multimodal registration.
+
+WIRE-I0b resolves the package-level scope blocker with C0's narrow path grant:
+ALLOWED_TOOLS/_CANDIDATES/EXPOSED_TOOLS now include the five reviewed Moodle
+tools exactly once. The package has 40 candidates after filtering; MCP lists 40
+only when host discovery reports `moodle_gateway is True`, otherwise the legacy
+35. Unconfigured/old/unreachable hosts continue rejecting all five calls.
+`adapters.moodle_gateway.deployment.preflight_config` now accepts the synthetic
+candidate. The unchanged `mimi-expansion-core.sh` still verifies a host without
+a gateway; do not use its legacy absence assertion to deploy an enabled gateway.
+`mimi-wire-moodle-core.sh` checks both configured/unconfigured candidate lists
+before FREEZE, then checks all five (including P1 export) on the real Core list
+after restart, before the existing session read. Missing tools fail closed;
+post-switch list failures restore the old release/runtime. No export is invoked.
+
+Canonical multimodal record_once → Core UsageSink / Core task linkage is not
+implemented. Durable multimodal job/usage state remains local, as in WIRE-MM.
+No capability/v1 change or dependency/lock change is requested. Real provider,
+Monash login/download, Core UNIX sockets, Lark attachment consumption and external
+ZIP delivery remain unverified; ZIP publisher still reports delivery_unavailable.
+
+
+### WIRE-I0 offline TDD receipts
+
+All Python commands below run at repository root with
+`PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=core:. ~/.hermes/hermes-agent/venv/bin/python`
+(referred to as `<PY>`). Logs describe the fixed `fcd7904f` baseline plus this
+allowed working diff. No skipped/zero-test suite is counted as GREEN.
+
+```text
+Items 1/2/5 (Core visibility, exact preflight/toolsets and sample):
+RED <PY> -m unittest core.tests.test_wire_i0.VisibilityTests core.tests.test_wire_i0.OptionalPreflightTests
+    Ran 5 tests; FAILED (failures=2, errors=2)
+RED <PY> -m unittest core.tests.test_wire_i0.OptionalPreflightTests.test_pre_staged_multimodal_toolset_enables_existing_wire_script
+    Ran 1 test; FAILED (failures=1)
+RED <PY> -m unittest core.tests.test_wire_i0.VisibilityTests.test_list_discovers_host_once_and_legacy_call_does_not_discover
+    Ran 1 test; FAILED (failures=1)
+GREEN <PY> -m unittest core.tests.test_wire_i0
+    Ran 7 tests; OK
+
+Item 3 (host registration/authenticated prefix gate):
+RED <PY> -m unittest discover -s deploy/hermes/plugins/school_ingress/tests
+    Ran 3 tests; FAILED (failures=1, errors=1)
+Replay RED, same command after recovery tests:
+    Ran 6 tests; FAILED (failures=1)
+GREEN same command:
+    Ran 6 tests; OK
+
+Item 4 (export never drives loginMonitor, stale deletion):
+RED node --test --test-reporter=tap attendance/moodle/gateway/tests/wire_session.test.mjs
+    tests 5 / pass 3 / fail 2 / skipped 0
+GREEN same command:
+    tests 5 / pass 5 / fail 0 / skipped 0
+
+Items 6/7 (actual deployment shell/helper, recovery and documented order):
+RED <PY> -m unittest discover -s deploy/gha/tests -p test_mimi_wire_school_mcp.py
+    Ran 9 tests; FAILED (failures=3, errors=1)
+Order/documentation RED, same command after additional tests:
+    Ran 11 tests; FAILED (failures=1)
+Metadata RED, same command after adding native xattr readback:
+    Ran 13 tests; FAILED (errors=1; copied file lost synthetic xattr)
+GREEN same command:
+    Ran 13 tests; OK
+```
+
+Regression observations (full suites retain real baseline failures):
+
+```text
+<PY> -m unittest core.tests.test_wire_i0 core.tests.test_tool_allowlist core.tests.test_mcp_server.HandleMessageTest core.tests.test_mcp_server.SubprocessRoundTripFixtureTest core.tests.test_registry core.tests.test_expansion_integration adapters.secretary_school.tests.test_preflight
+    Ran 73 tests; OK
+<PY> -m unittest discover -s adapters/multimodal/tests -t .
+    Ran 177 tests; OK
+<PY> -m unittest discover -s deploy/hermes/plugins/mimi_capabilities/tests
+    Ran 24 tests; OK
+<PY> -m unittest discover -s core/tests -t .
+    BEFORE Ran 694; FAILED (failures=1, errors=49)
+    AFTER  Ran 701; FAILED (failures=1, errors=49)
+    exact ERROR/FAIL test-name set: added=[], removed=[]
+cd attendance/moodle && PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=../..:../../core node --test gateway/tests/
+    BEFORE tests 529 / pass 524 / fail 5 / skipped 0
+cd attendance/moodle && PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=../..:../../core node --test --test-reporter=tap gateway/tests/
+    AFTER tests 530 / pass 525 / fail 5 / skipped 0
+    exact failed-test-name set: added=[], removed=[]
+bash -n deploy/gha/mimi-wire-school-mcp.sh
+    exit 0
+git diff --check
+    exit 0
+```
+
+Core's local baseline is larger than the approximate socket-only count in the
+ticket: socket bind denial and missing pypdf cause the recorded unchanged set.
+Node's five baseline failures are the existing subprocess MaterialRef mapping
+checks; the requested temporary offline node_modules link was removed afterwards.
+No final full-suite result is labeled GREEN. At this pre-WIRE-I0b snapshot the
+package-level preflight_config export check was BLOCKED: all five Moodle names
+were absent from tools.EXPOSED_TOOLS. The current WIRE-I0b receipt below supersedes
+that blocker, without changing these earlier baseline/test receipts.
+
+Added/changed interfaces:
+
+```python
+CoreDispatcher.moodle_gateway_enabled() -> bool
+visible_tools(dispatcher) -> tuple
+school_toolsets(servers, *, staged_multimodal=False) -> list
+school_mcp_allowlist(config) -> bool
+load_ingress_registry(host_file, *, owner, chat) -> MaterialRegistry
+```
+
+Existing hook signatures remain `pre_gateway_dispatch(event=None, **kwargs)`,
+`pre_llm_call(user_message=None, **kwargs)` and
+`pre_tool_call(tool_name='', args=None, **kwargs)`. Session export retains
+`refreshGatewaySession({context,page,baseUrl,outRef,loginMonitor})` for caller
+compatibility, with no calls to loginMonitor. No new capability contract type.
+
+### WIRE-I0b current status / offline receipt (2026-10-04)
+
+Preserved the incoming uncommitted WIRE-I0 baseline. Only these nine authorized
+paths changed in WIRE-I0b (WIRE-MG edits are status updates):
+
+- `core/assisthub_core/tools/__init__.py`
+- `core/tests/test_wire_i0.py`
+- `core/tests/test_tool_allowlist.py`
+- `core/tests/test_expansion_integration.py`
+- `core/tests/test_tool_system_overview.py` (all-available frozen fixture)
+- `deploy/gha/mimi-wire-moodle-core.sh`
+- `deploy/gha/tests/test_mimi_wire_moodle.py`
+- `deploy/gha/tests/test_mimi_wire_moodle_tools.py`
+- `adapters/moodle_gateway/WIRE-MG.md`
+
+`<PY>` is the repository-root command prefix already defined above. Actual
+RED/GREEN output tails, with no skips or missing fixtures counted as success:
+
+```text
+<PY> -m unittest core.tests.test_wire_i0 core.tests.test_tool_allowlist core.tests.test_expansion_integration
+RED   Ran 24 tests in 0.386s
+      FAILED (failures=4, errors=1)
+GREEN Ran 24 tests in 0.373s
+      OK
+
+<PY> -m unittest discover -s deploy/gha/tests
+RED   Ran 79 tests in 65.178s
+      FAILED (failures=4, errors=1)
+GREEN Ran 79 tests in 62.648s
+      OK
+      PASS school-mcp verify
+
+<PY> -m unittest core.tests.test_tool_system_overview
+RED   Ran 7 tests in 0.001s
+      FAILED (failures=1)
+GREEN Ran 7 tests in 0.000s
+      OK
+
+<PY> -m unittest discover -s core/tests -t .
+BEFORE Ran 701 tests in 21.494s
+       FAILED (failures=1, errors=49)
+FINAL  Ran 704 tests in 21.569s
+       FAILED (failures=1, errors=49)
+Exact FAIL/ERROR test-name comparison: before=50, after=50, added=[], removed=[]
+
+for script in deploy/gha/*.sh; do bash -n "$script" || exit; done
+  exit 0
+git diff --check
+  exit 0
+```
+
+The first post-implementation full suite found one additional failure in the
+old system-overview all-available fixture (704 tests, 2 failures/49 errors).
+After separately reproducing RED, the explicit frozen fixture gained the five
+reviewed names; its existing assertions remain unchanged. The final failure set
+exactly matches the incoming local socket/missing-pypdf baseline; the full suite
+is not GREEN.
+
+Interface signatures are unchanged: `allowed(names) -> tuple`,
+`visible_tools(dispatcher) -> tuple`, `CoreDispatcher.moodle_gateway_enabled()
+-> bool`, and `handle_message(msg, dispatcher) -> dict | None`. No new tool
+signature or capability/v1 type; export remains P1. The deployment script adds
+the embedded `moodle-tools-preflight` and `moodle-tools-verify` assertion blocks.
+Tests execute these actual blocks with synthetic clients and execute actual
+Bash mutation/rollback flow with fake services. The unchanged expansion gate's
+actual verification block is also exercised against a synthetic unconfigured
+Core and SQLite schema=18. No network/provider/session/private data access.
+
+Handoff: no additional I0 wiring, contract or dependency change requested for
+this ticket. The package-level deployment blocker is cleared; this scope is an
+offline-verified deployment candidate for C0 review. Overall production
+deploy-ready is not established: C0 still needs a frozen integrated RC/archive,
+AUTH-6, host/service-user preflight and real Core socket/tools-list/readback,
+session-stage health and authorized Monash canary. No commit, push or deploy was
+performed by this worker. Existing multimodal canonical UsageSink/task linkage,
+live provider/attachment consumption and ZIP delivery limitations above remain;
+ZIP still reports delivery_unavailable. Roll back this ticket's scoped diff to
+the incoming WIRE-I0 baseline; production rollback remains the script's old
+release/runtime/drop-in restoration without restoring an older DB.

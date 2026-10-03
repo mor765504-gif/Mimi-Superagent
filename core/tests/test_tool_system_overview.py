@@ -15,10 +15,12 @@ def row(component_id, health, observed_at=NOW, reason_code="ok"):
 ALL_HEALTHY = [row("whatsapp-collector", "healthy"), row("moodle-full-sync", "healthy"),
               row("attendance-watcher", "healthy"), row("attendance-extractor", "healthy")]
 
+# WIRE-I0b: the all-available fixture includes the five reviewed gateway candidates.
 ALL_TOOLS = tuple(sorted({"approve_action", "cancel_action", "cancel_event", "complete_task", "confirm_event", "execute_approved_action",
              "get_actions", "get_ai_cost", "get_attendance", "get_brief", "get_inbox", "get_schedule", "get_source_health",
              "get_system_overview", "get_tasks", "get_waiting", "move_day_plan", "plan_schedule", "record_event", "record_task",
-             "record_waiting", "reschedule_task", "snooze", "stage_action", "sync_source_events", "sync_source_tasks", "sync_timetable", "update_task", "update_waiting", "get_context", "upsert_context", "close_context", "get_email_thread", "get_moodle_assignments", "get_subscriptions", "record_subscription", "record_subscription_observation", "manage_subscription_reminder"}))
+             "record_waiting", "reschedule_task", "snooze", "stage_action", "sync_source_events", "sync_source_tasks", "sync_timetable", "update_task", "update_waiting", "get_context", "upsert_context", "close_context", "get_email_thread", "get_moodle_assignments", "get_subscriptions", "record_subscription", "record_subscription_observation", "manage_subscription_reminder",
+             "search_moodle", "read_moodle", "get_moodle_assignment_bundle", "get_moodle_changes", "export_moodle_materials"}))
 
 
 class GetSystemOverviewTest(unittest.TestCase):

@@ -33,6 +33,8 @@ runuser() {
   echo "runuser $*" >> "$CALLS"
   if [[ "$FAIL_AT" == service-preflight && ! -e "$ONCE" ]]; then touch "$ONCE"; return 9; fi
   if [[ "$*" == *'verify_core'* && "$FAIL_AT" == verify ]]; then return 9; fi
+  if [[ "$*" == *'moodle-tools-preflight'* && "$FAIL_AT" == tools-preflight ]]; then return 9; fi
+  if [[ "$*" == *'moodle-tools-verify'* && "$FAIL_AT" == tools-verify ]]; then return 9; fi
 }
 python3() {
   echo "python3 $*" >> "$CALLS"
@@ -92,9 +94,11 @@ class DeployScripts(unittest.TestCase):
         self.assertIn('wire-moodle',current);self.assertIn('wired',config)
         self.assertLess(calls.index('runuser'),calls.index('systemctl stop'))
         self.assertIn('verify_core',calls);self.assertNotIn('migrate',calls)
+        self.assertLess(calls.index('moodle-tools-preflight'), calls.index('systemctl stop'))
+        self.assertGreater(calls.index('moodle-tools-verify'), calls.index('systemctl restart'))
 
     def test_core_verify_and_restart_failure_restore_release_config(self):
-        for failure in ('verify','restart'):
+        for failure in ('verify','restart','tools-verify'):
             with self.subTest(failure=failure):
                 run,calls,current,config=self.drive('core',failure)
                 self.assertNotEqual(run.returncode,0);self.assertEqual(current,'old');self.assertEqual(config,'{"old":true}')
@@ -103,6 +107,12 @@ class DeployScripts(unittest.TestCase):
     def test_core_unreadable_candidate_does_not_stop_service(self):
         run,calls,current,config=self.drive('core','service-preflight')
         self.assertNotEqual(run.returncode,0);self.assertNotIn('systemctl stop',calls);self.assertEqual(current,'old')
+
+    def test_missing_tools_preflight_does_not_stop_service(self):
+        run,calls,current,config=self.drive('core','tools-preflight')
+        self.assertNotEqual(run.returncode,0)
+        self.assertNotIn('systemctl stop',calls)
+        self.assertEqual(current,'old');self.assertEqual(config,'{"old":true}')
 
     def test_session_happy_and_failed_health_rollback(self):
         run,calls,current,_=self.drive('session');self.assertEqual(run.returncode,0,run.stdout+run.stderr)

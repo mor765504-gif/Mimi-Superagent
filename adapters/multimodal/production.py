@@ -295,6 +295,50 @@ class FreeOnlyTransport:
         if self.inner: self.inner.close()
 
 
+def load_ingress_registry(host_file, *, owner, chat):
+    """Host attachment hook only: read the nonsecret projection, never provider env."""
+    path = Path(host_file)
+    if not path.is_absolute() or path.resolve() != path: raise ValueError('host_config_symlink')
+    info = path.stat()
+    if info.st_uid not in (0,os.geteuid()) or info.st_mode & 0o027:
+        raise ValueError('host_config_permissions')
+    config = read_json(path)
+    if (config.get('owner'),config.get('chat')) != (owner,chat):
+        raise PermissionError('ingress_identity_mismatch')
+    return MaterialRegistry(config['blob_root'],owner)
+
+
+def is_ingress_outbound_active(host_file, *, owner, chat) -> bool:
+    """Read-only native-media handoff guard; no provider env, budget writes or I/O
+    beyond the nonsecret host projection and its local budget snapshot.
+
+    Unknown/untrusted state keeps native media available. The actual provider
+    dispatch still performs its own authorization and budget reservation.
+    """
+    try:
+        path = Path(host_file)
+        if not path.is_absolute() or path.resolve() != path: return False
+        info = path.stat()
+        if info.st_uid != 0 or info.st_mode & 0o027: return False
+        config = read_json(path)
+        if ((config.get('owner'),config.get('chat')) != (owner,chat)
+                or config.get('free_quota_only_confirmed') is not True):
+            return False
+        # Match load_host_context's attestation trust boundary, without creating
+        # a provider context, task/attempt, transport, lock or ledger.
+        for directory in (path.parent, *path.parent.parents):
+            parent_info = directory.stat()
+            if parent_info.st_uid != 0 or parent_info.st_mode & 0o022: return False
+        root = private_root(config['blob_root'])
+        budget_path = root / 'budget.json'
+        value = (read_json(budget_path) if budget_path.exists() or budget_path.is_symlink()
+                 else MonthlyBudget.empty())
+        MonthlyBudget.validate_state(value)
+        return not value['quota_blocked']
+    except Exception:
+        return False
+
+
 def load_host_context():
     path = Path(os.environ['ASSISTHUB_MULTIMODAL_HOST'])
     if path.resolve() != path: raise ValueError('host_config_symlink')

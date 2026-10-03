@@ -28,11 +28,11 @@ test('wire auth age and pinned userid are checked before any HTTP call',async t=
   const mismatch=await createTransport({authStateRef:ref,baseUrl,fetchImpl,policy:{expectedUserid:43}}).read('catalog');
   assert.equal(mismatch.outcome,'denied');assert.equal(fetches,0);
 });
-test('expired cookies invalidate export and feed existing login monitor, no new page or navigation',async t=>{
+test('expired cookies invalidate export without touching collector login monitor, no new page or navigation',async t=>{
   const {dir}=await privateFixture(t),fake=liveBrowser(undefined,{cookies:[cookie({expires:1})]}),outRef=`${dir}/wire.json`;
   await writeFile(outRef,'old');const seen=[];
   assert.equal(await refreshGatewaySession({context:fake.context,page:fake.page,baseUrl,outRef,loginMonitor:{observe:async(...a)=>seen.push(a)}}),'login_required');
-  await assert.rejects(access(outRef));assert.deepEqual(seen,[[false,'gateway_export']]);
+  await assert.rejects(access(outRef));assert.deepEqual(seen,[]);
   assert.deepEqual(fake.seen.navigations,[]);assert.equal(fake.seen.newPages,0);
 });
 test('missing Moodle page never navigates to login and secret exceptions do not escape',async t=>{
@@ -41,4 +41,12 @@ test('missing Moodle page never navigates to login and secret exceptions do not 
   assert.equal(fake.seen.newPages,0);
   fake.page.evaluate=async()=>{throw Error(sesskey);};
   assert.equal(await refreshGatewaySession({context:fake.context,page:fake.page,baseUrl,outRef:`${dir}/wire.json`}),'unavailable');
+});
+
+test('indeterminate auth or export error deletes stale file without login observation',async t=>{
+  const {dir}=await privateFixture(t),fake=liveBrowser(),outRef=`${dir}/wire.json`,seen=[];
+  await writeFile(outRef,'stale');
+  fake.page.evaluate=async()=>{throw Error('synthetic export error');};
+  assert.equal(await refreshGatewaySession({context:fake.context,page:fake.page,baseUrl,outRef,loginMonitor:{observe:async(...args)=>seen.push(args)}}),'unavailable');
+  await assert.rejects(access(outRef));assert.deepEqual(seen,[]);
 });
