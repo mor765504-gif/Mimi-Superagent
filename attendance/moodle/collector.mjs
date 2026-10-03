@@ -10,6 +10,7 @@ import { ensureMoodleSession, runAttendanceWatchLoop, watchConfig } from "./atte
 import { createLoginMonitor } from "./login_monitor.mjs";
 import { createAssignmentSpooler } from "./lean_mapping.mjs";
 import { createSyncBridge } from "./gateway/sync_bridge.mjs";
+import { refreshGatewaySession } from "./gateway/session_export.mjs";
 
 const { Pool } = pg;
 const url = process.env.MOODLE_URL || "https://learning.monash.edu/my/courses.php";
@@ -296,6 +297,11 @@ while (true) {
   let delay = intervalMs;
   try {
     const counts = await syncBridge.scrape(page);
+    // Optional passive export: keep browser transport and all sync results intact.
+    const gatewaySession = await refreshGatewaySession({context,page,
+      baseUrl:new URL(url).origin,outRef:process.env.MOODLE_GATEWAY_SESSION_EXPORT,
+      loginMonitor});
+    if (gatewaySession !== 'disabled') console.log('moodle_gateway_session', gatewaySession);
     if (counts?.coursesData) latestCourses = counts.coursesData;
     if (counts) await health("ready", counts);
     else delay = 10_000;

@@ -171,16 +171,18 @@ function safeArgs(args,allowed) {
   }
   return scan(args);
 }
-async function loadState(ref,site) {
+async function loadState(ref,site,{now=Date.now,maxAgeMs=Infinity,expectedUserid}={}) {
   let file;
   try {
     if (typeof ref !== 'string' || !ref) fail('login_required','auth_unavailable');
     file=await open(ref,constants.O_RDONLY | constants.O_NOFOLLOW);
     const stat=await file.stat();
     if (!stat.isFile() || stat.size>1024*1024 || (stat.mode & 0o077)!==0 || stat.uid!==process.getuid?.()) fail('login_required','auth_unavailable');
+    if (Number.isFinite(maxAgeMs) && (!Number.isFinite(stat.mtimeMs) || now()-stat.mtimeMs>maxAgeMs || now()<stat.mtimeMs-60000)) fail('login_required','session_expired');
     const state=JSON.parse(await file.readFile('utf8'));
     if (state.origin!==site.origin) fail('denied','auth_scope_mismatch');
     if (state.version!==1 || !Number.isSafeInteger(state.userid) || state.userid<=0 || typeof state.sesskey!=='string' || !state.sesskey || !Array.isArray(state.cookies)) fail('login_required','auth_unavailable');
+    if (expectedUserid!==undefined && state.userid!==expectedUserid) fail('denied','account_mismatch');
     if (state.wstoken!==undefined && (typeof state.wstoken!=='string' || !state.wstoken)) fail('login_required','auth_unavailable');
     return state;
   } catch(error) {
@@ -216,7 +218,7 @@ export function createTransport({authStateRef,baseUrl,policy={},fetchImpl=global
   const errorResult = error => envelope(error instanceof Failure?error.outcome:'unavailable',null,error instanceof Failure?error.code:'transport_unavailable');
   async function session() {
     if (configurationError) throw configurationError;
-    sessionPromise ??= loadState(authStateRef,site).then(state=>({state,jar:new CookieJar({baseUrl,cookies:state.cookies,now})}));
+    sessionPromise ??= loadState(authStateRef,site,{now,maxAgeMs:policy.authMaxAgeMs,expectedUserid:policy.expectedUserid}).then(state=>({state,jar:new CookieJar({baseUrl,cookies:state.cookies,now})}));
     const current=await sessionPromise;
     if (!current.jar.activeCookies().some(cookie=>/^MoodleSession[A-Za-z0-9_-]*$/.test(cookie.name))) fail('login_required','session_expired');
     return current;

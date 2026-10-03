@@ -8,7 +8,7 @@ import { siteURL } from './cookie_jar.mjs';
 import { listCatalog, resolveReference } from './catalog.mjs';
 import { readObject } from './content.mjs';
 import { buildAssignmentBundle, writeBundlePackage } from './assignment.mjs';
-import { bindPrivateStaging, storeWebSnapshot } from './files.mjs';
+import { bindPrivateStaging, storeWebSnapshot, readStagedEvidence } from './files.mjs';
 
 const safeRequestId=value=>typeof value==='string' && /^[A-Za-z0-9_.:-]{1,128}$/.test(value)?value:'invalid-request';
 const object=value=>value!==null && typeof value==='object' && !Array.isArray(value);
@@ -232,6 +232,14 @@ export async function handleRequest(input,host={}) {
       const componentGaps=bundle.coverage.items.filter(c=>!['fetched','explicitly_absent'].includes(c.status));
       if(bundle.conflicts.length)componentGaps.push({name:'conflicts',status:'not_checked'});
       gaps.push(...componentGaps.map(g=>({...g,name:selected.length>1?`${assignment_ref.object_id}:${g.name}`:g.name})));evidence.push(...bundle.evidence_refs);
+      if(host.coreBundle && selected.length===1 && bundle.assignment_ref.kind==='assignment') {
+        const originals=[];
+        for(const ev of bundle.evidence_refs.filter(e=>e.kind==='original')) {
+          if(originals.some(o=>o.sha256===ev.sha256))continue;
+          originals.push({sha256:ev.sha256,staging_ref:ev.blob_ref,size:(await readStagedEvidence(ev)).length});
+        }
+        return result(requestId,{bundle,originals},gaps,evidence);
+      }
       results.push({object_ref:component.object_ref,module_type:component.module_type,name:component.name,status:bundle.coverage.complete_within_scope?'fetched':'not_checked',bundle_ref,manifest:summary(manifest)});
     }
     const complete=results.length>0 && results.every(c=>c.status==='fetched'&&c.manifest.coverage.complete_within_scope);
