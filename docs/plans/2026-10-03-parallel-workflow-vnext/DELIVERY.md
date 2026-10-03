@@ -100,3 +100,48 @@ No product state/schema or live entrypoint changed. For later control rollout,
 stop new claims, preserve attempts/operations/epoch/evidence, reconcile accepted
 unknown effects, and return to the existing scheduler; never clear state or
 restart unknown operations to obtain a clean status.
+
+
+## P1 acceptance and next candidates — 2026-10-04
+
+P0 and I0 early CI registration merged in [PR #169](https://github.com/mor765504-gif/assisthub/pull/169),
+main `9db86b9c`. Linux/macOS engineering 20/20 passed in Actions run 37138176122.
+
+P1 merged in [PR #170](https://github.com/mor765504-gif/assisthub/pull/170),
+main `8233c6650c3132897d23bacd059c93b081c9b893`.
+Initial code `0ffafa22`, repaired code `80ae703f80c57646fd5459110d4bc4c93d10f814`.
+The state/socket/authority package separates ordinary capacity from the I0 slot,
+requires host termination proof, binds replay to authenticated provenance, retains
+unknown operation claims, and rejects corrupted persisted events before startup.
+
+Two independent Luna High nodes found two confirmed roots in the initial candidate:
+forged terminal advancement and incomplete event-history startup validation. Sol
+reproduced and repaired them; the same affected independent nodes then passed
+focused regressions on `80ae703f`. A proposed uniqueness constraint on equivalent
+evidence gates was a false positive and was retracted; mismatched assertion or
+trusted producer still rejects proof. Required engineering tests passed 53/53,
+zero skips on both Linux and macOS in [run 37140083165](https://github.com/mor765504-gif/assisthub/actions/runs/37140083165).
+Existing required suites passed with their unchanged 24 optional skips. The local
+host count also passed 53/53, but its raw log lacks embedded SHA provenance; the
+CI receipt binds its own result to the exact candidate and PR merge combination.
+
+Luna sandbox Unix-socket bind failures remain ENVIRONMENT for those local review
+runs. Focused in-process revalidation and CI socket execution are separate evidence;
+no assertion was weakened to erase a failure. Reviewers changed no candidate code.
+Actual session metadata retains `gpt-6-luna/high`; Sol remains `gpt-6.1-sol/high`.
+The approved subscription route is unchanged. Complete token/money totals are still
+unknown; failure and review calls are included when available, never priced as API use.
+
+P2/P3/P7 are pending independent acceptance and CI in draft PRs #171/#172/#173.
+Their local combinations with current main passed respectively 74/74, 77/77 and
+91/91, zero skips. These are different package combinations, not additive totals
+or final acceptance. P4's required lease/checkpoint ports are frozen in CONTRACTS
+and not yet implemented or accepted. With three integration candidates, new
+noncritical feature admission is paused; the lease prerequisite may proceed.
+
+CODE: P0/P1 and early CI accepted; P2–P9 not accepted. LOCAL_RUNTIME: synthetic
+P0/P1 process/socket evidence only, full native lifecycle unknown. ENFORCEMENT:
+ADVISORY. PILOT: NOT_RUN. PRODUCTION: NOT_ENABLED. F01–F18 formal fault suite:
+NOT_RUN; prerequisite tests do not close the final gates. Rollback remains scoped
+reverts before dependent activation; preserve DB/events/attempts/unknown effects
+and use host reconciliation, never reset the state or mint replacement effect IDs.

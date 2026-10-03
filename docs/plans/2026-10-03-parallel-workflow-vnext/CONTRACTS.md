@@ -1,6 +1,6 @@
 # 并行控制接口约定 v1
 
-状态：实施前契约。下列类型、路径和接口是待实现的约定，不是现有 API。只用于开发侧，绝不映射成秘秘产品 Core 的新增业务状态。
+状态：实施契约；各接口的实际完成度以 DELIVERY 为准，未验收扩展不视为可用 API。只用于开发侧，绝不映射成秘秘产品 Core 的新增业务状态。
 
 ## 1. 数据与信任
 
@@ -64,3 +64,53 @@ P5默认普通worker=3、上限6、I0=1，待集成>2触发背压；测试进程
 P4阈值350000/400000/450000/500000，区分建议/prepare/target/no-new-writes；bootstrap目标10K–30K只限制默认索引，不截断必要决定。初版不自动清空当前CLI或转移原生leader。
 
 P6从单候选队列开始，不实施自动批量二分或跨机合并服务。P7相同incident+相同证据只通知一次，新证据增补同incident；不是按每分钟周期调用模型。所有新能力默认off；失败保留可读状态与未解决操作，不能清库“修好”。
+
+## 6. P1/P4 宿主换班接口增量（2026-10-04 冻结，待实现验收）
+
+已合入的 P1 基线为 PR #170（代码 `80ae703f`）；以下增量由同一 P1 owner
+在独立工作树实现。全部数据类型 frozen、keyword-only，嵌套集合不可变。
+
+```python
+HostClockSample(wall_time: float, monotonic_time: float, boot_id: str)
+Lease(repo_id: str, principal_ref: str, controller_epoch: int,
+      issued_at: float, expires_at: float, issued_monotonic: float,
+      expires_monotonic: float, boot_id: str, ttl_seconds: float = 60.0,
+      renew_after_seconds: float = 20.0, invalid_reason: str | None = None)
+HandoffState(view: StateView, through_seq: int, principal_ref: str,
+             controller_state: str, checkpoint: Checkpoint | None,
+             lease: Lease | None, new_writes_allowed: bool)
+```
+
+`Authority` 只增加宿主 `clock: Callable[[], HostClockSample] | None` 注入。
+默认使用实际 wall/monotonic/boot，测试可以使用明确的 fake clock。
+
+命名读取：`Store.checkpoint(checkpoint_id, repo_id)`、`handoff_state(repo_id)`、
+`lease(repo_id)`、`check_controller_lease(repo_id, principal_ref, expected_epoch)`。
+前者返回持久 Checkpoint；handoff_state 原子返回状态与事件水位；lease 可以为 None；
+check 返回 ControlResult。ControlClient 提供相同读取，但 checkpoint 的 repo 来自
+已绑定通道，所有查询拒绝跨 repo。读取不授予角色或 epoch。
+
+仅宿主可调用以下 Store 方法，必须提供 keyword-only `host_authority` 且对象身份
+等于 Store 实际 Authority；不能由 socket JSON 创建此能力：
+
+- `renew_controller_lease(repo_id, principal_ref, expected_epoch, *, host_authority)`；
+- `stop_controller_writes(repo_id, principal_ref, expected_epoch, *, host_authority)`，
+  同 epoch 内不可逆，供 500K 停新写入策略使用；
+- `prepare_reconciled_handoff(repo_id, checkpoint_id, new_principal, *, expected_epoch,
+  expected_revision, through_seq, host_authority)`，用于旧 C0 已失联或没有有效 lease
+  的恢复，创建 checkpoint/DRAINING，不授予新写权；
+- `activate_reconciled_successor(repo_id, checkpoint_id, expected_epoch, new_principal,
+  *, expected_revision, through_seq, host_authority)`。
+
+上述修改均返回 ControlResult；checkpoint/lease 放入 data 的同名 wire 字段。
+激活在同一短事务中复核 repo、successor、epoch、checkpoint、当前 revision、完整事件
+水位和宿主 sink 确认，再 CAS/发 lease/写事件。现有 `ActivateSuccessor` wire action
+收紧为拒绝，替代为宿主 API；普通有效 C0 仍可 prepare_handoff。存在
+ACCEPTED/RUNNING/UNKNOWN 操作时保守阻断激活，不用换班强杀或重发效果。
+
+新建 DB 才消耗显式 Authority.bootstrap 的初始租约意图。旧 DB 的 v1→v2 迁移只做
+事务性增量，保留全部状态和事件，不自动授租约；宿主追平后以 epoch+1 激活。
+重启不重置截止时间，过期或旧 boot 租约不能续活。wall 和 monotonic 均必须有效，
+时钟异常/过期在同一写者事件链中锁定失效。C0 新修改在 replay 前检查租约和停写门；
+P3 执行前也检查该宿主租约。有效 worker/EXECUTOR 的结果授权及已接受操作资源
+不随 C0 租约失效。20 秒续约属于宿主职责，不引入模型计时心跳或第二份租约账本。
