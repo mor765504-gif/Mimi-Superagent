@@ -22,7 +22,7 @@ export async function privateFixture(t) {
   return {dir,ref};
 }
 // All responses are synthetic. Unexpected requests fail the test immediately.
-export function synthetic({lti=false,twoAssign=false,ambiguous=false,blocked=false,policy={},incomplete=false,noInstance=false,rawAssignmentHtml=null,related=null,relatedBlocked=false,unlistedModule=false}={}) {
+export function synthetic({lti=false,twoAssign=false,ambiguous=false,blocked=false,policy={},incomplete=false,noInstance=false,rawAssignmentHtml=null,related=null,relatedBlocked=false,unlistedModule=false,orphanModule=false,enumerationFailure=null}={}) {
   const calls=[];
   const assignment=ref(),url=`${base}mod/assign/view.php?id=71`;
   const course={id:41,shortname:'MGM3782',fullname:'Synthetic course',viewurl:`${base}course/view.php?id=41`};
@@ -34,11 +34,13 @@ export function synthetic({lti=false,twoAssign=false,ambiguous=false,blocked=fal
   const transport={policy,calls,async resolveHost(){return ['93.184.216.34'];},async ajax(batch){
     return batch.map(({methodname,args})=>{
       calls.push({methodname,args});
-      if(methodname==='core_course_get_enrolled_courses_by_timeline_classification')return envelope({courses:[course,...(ambiguous?[{...course,id:42,viewurl:`${base}course/view.php?id=42`}]:[])],nextoffset:-1});
+      if(methodname==='core_course_get_enrolled_courses_by_timeline_classification'&&args.offset===1)return envelope(null,'denied');
+      if(methodname==='core_course_get_enrolled_courses_by_timeline_classification')return envelope({courses:[course,...(ambiguous||enumerationFailure?.startsWith('state')?[{...course,id:42,viewurl:`${base}course/view.php?id=42`}]:[])],nextoffset:enumerationFailure==='timeline'?1:-1});
       assert.equal(methodname,'core_courseformat_get_state');
-      if(incomplete)return envelope(null,'denied');
+      if(incomplete||args.courseid===42&&enumerationFailure==='state')return envelope(null,'denied');
+      if(args.courseid===42&&enumerationFailure==='state_parse')return envelope({section:[],cm:'malformed synthetic state'});
       const offset=args.courseid===42?10:0;
-      return envelope({section:[{id:8,sectionnumber:1,cmlist:[...modules.map(m=>m.id+offset),...(unlistedModule?[999]:[])]}],cm:modules.map(m=>({...m,id:m.id+offset,instance:noInstance?null:m.instance+offset}))});
+      return envelope({section:[{id:8,sectionnumber:1,cmlist:[...modules.map(m=>m.id+offset),...(unlistedModule?[999]:[])]}],cm:[...modules,...(orphanModule?[{id:73,instance:203,sectionid:999,modname:'page',name:'Synthetic orphan page',url:`${base}mod/page/view.php?id=73`}]:[])].map(m=>({...m,id:m.id+offset,instance:noInstance?null:m.instance+offset}))});
     });
   },async read(route,args){
     calls.push({route,args});

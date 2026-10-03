@@ -186,11 +186,16 @@ function derivedRubric(html,kind) {
         // A hyphen separating positive endpoints is not a negative sign.
         const match=raw?.match(/^\s*(?:points?\s*:?\s*)?(-?\d+(?:\.\d+)?)\s*(?:[–—-]|to)\s*(-?\d+(?:\.\d+)?)\s*(?:points?)?\s*$/i);
         if(match) {
-          const min=Number(match[1]),max=Number(match[2]);
-          if(min>max)throw new TypeError('reversed score interval');
-          points_range={min,max};
-        }else if(values.length===1)points=values[0];
-        else throw new TypeError('unparseable score interval');
+          const first=Number(match[1]),second=Number(match[2]);
+          if(!Number.isFinite(first)||!Number.isFinite(second))throw new TypeError('nonfinite score interval');
+          points_range={min:Math.min(first,second),max:Math.max(first,second)};
+        }else {
+          // A single numeric score is supported, but a broken interval must
+          // never become a single score by ignoring its missing endpoint.
+          const single=raw?.match(/^\s*(?:points?\s*:?\s*)?(-?\d+(?:\.\d+)?)\s*(?:points?)?\s*$/i);
+          if(!single||!Number.isFinite(Number(single[1])))throw new TypeError('unparseable score interval');
+          points=Number(single[1]);
+        }
       }else {
         if(values.length!==1&&!(kind==='marking_guide'&&raw===null))throw new TypeError('unparseable score');
         points=values[0]??null;
@@ -200,7 +205,7 @@ function derivedRubric(html,kind) {
       for(const score of walk(content,n=>isClass(n,'score')))if(score.parentNode)score.parentNode.childNodes=score.parentNode.childNodes.filter(n=>n!==score);
       const levelDescription=cleanText(definition??(kind==='marking_guide'?level:content));
       if(!levelDescription)throw new TypeError('level description missing');
-      return {order:index,description:levelDescription,points,points_range,score_source:raw,remarks:walk(level,n=>isClass(n,'remark')||isClass(n,'remarktext')).map(cleanText)};
+      return {order:index,description:levelDescription,points,points_range,score_source:raw,...(kind==='rubric_ranges'?{raw}:{}),remarks:walk(level,n=>isClass(n,'remark')||isClass(n,'remarktext')).map(cleanText)};
     })};
   });
   if(!criteria.length)throw new TypeError('rubric/guide criteria could not be parsed');

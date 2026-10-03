@@ -145,7 +145,9 @@ export async function handleRequest(input,host={}) {
     async function discovered() {catalog??=await collectCatalog(transport,scopeWithUrl);return catalog;}
     const port=host.transport??{
       policy:host.policy,
+      resolveHost(hostname) {return transport.resolveHost(hostname);},
       async read(route,args) {
+        if(route==='asset')return transport.read('asset',args);
         if(route!=='object')return failure(requestId,'unavailable','asset_port_unavailable');
         const found=await discovered();if(!['ok','partial'].includes(found.outcome))return found;
         const reference=args.object_ref;
@@ -182,6 +184,12 @@ export async function handleRequest(input,host={}) {
       return rebind(await readObject(port,p.object_ref),requestId);
     }
     const index=await discovered();if(!['ok','partial'].includes(index.outcome))return rebind(index,requestId);
+    // Orphan cm/section relationships and unsupported contents do not mean
+    // enumeration failed. A listed cm missing from state still leaves a real
+    // enumeration hole; page/state/parse/budget gaps also remain conservative.
+    const catalogGaps=index.coverage_gaps.filter(g=>!g.name.startsWith('module:')&&!g.name.startsWith('cm:')&&!/^section:.*:parent_section_not_listed$/.test(g.name));
+    const catalogComplete=!index.data.cursor&&catalogGaps.length===0;
+    const enumerationIndex={...index,coverage_gaps:catalogGaps,data:{...index.data,coverage:{...index.data.coverage,complete_within_scope:catalogComplete}}};
     let explicit;
     if(p.assignment_ref) {
       const candidates=index.data.objects.filter(o=>matchesAssignment(o,p.assignment_ref));
@@ -190,7 +198,7 @@ export async function handleRequest(input,host={}) {
     }
     let resolution;
     if(p.query) {
-      resolution=resolveReference(index,p.query,scope);
+      resolution=resolveReference(enumerationIndex,p.query,scope);
       if(!['ok','partial'].includes(resolution.outcome))return rebind(resolution,requestId);
       if(!['resolved','components'].includes(resolution.data.resolution))return result(requestId,{...resolution.data,complete_within_scope:false},[...resolution.coverage_gaps,{name:'reference:unresolved',status:'not_checked'}]);
     }
@@ -198,10 +206,7 @@ export async function handleRequest(input,host={}) {
     if(p.assignment_ref && resolution && (components.length!==1||!matchesAssignment(components[0],p.assignment_ref)))return result(requestId,{...resolution.data,complete_within_scope:false},[...resolution.coverage_gaps,{name:'reference:selection_conflict',status:'not_checked'}]);
     const selected=components.length?components:[explicit];
     const results=[],gaps=[],evidence=[];
-    // Unsupported module contents are independent of catalog enumeration. Keep
-    // discovery/relationship/page gaps and the actual accumulated G2 directory.
-    const catalogGaps=index.coverage_gaps.filter(g=>!g.name.startsWith('module:'));
-    const bundleCatalog={...index.data,complete_within_scope:!index.data.cursor&&catalogGaps.length===0,coverage_gaps:catalogGaps,async readObject(_transport,reference,options) {
+    const bundleCatalog={...index.data,complete_within_scope:catalogComplete,coverage_gaps:catalogGaps,async readObject(_transport,reference,options) {
       const item=index.data.objects.find(o=>same(o.object_ref,reference));
       if(host.transport||item?.module_type==='assign'||reference.kind==='assignment')return port.read('object',{object_ref:reference,url:null,...options});
       // Reuse G2's bounded chapter/discussion/pagination reader for actual G1
