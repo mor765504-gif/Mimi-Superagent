@@ -249,7 +249,10 @@ def create(request):
     return response(mid)
 def edit(request):
     mid=request.message_id;cards[mid]=json.loads(request.request_body.content);patched.append(mid);return response(mid)
-def get(request):return NS(success=lambda:True,data=NS(items=[NS(body=NS(content=json.dumps(cards[request.message_id])))]))
+def get(request):
+    # Actual GetMessage returns a lossy projection, not the schema-2 send payload.
+    assert request.message_id in cards
+    return NS(success=lambda:True,data=NS(items=[NS(body=NS(content=json.dumps({'elements':[{'tag':'text','text':'synthetic projection'}],'title':'synthetic title'})))]))
 adapter._client=NS(im=NS(v1=NS(message=NS(create=create,reply=create,patch=edit,get=get))))
 async def blocking(method,request):return method(request)
 adapter._run_blocking=blocking
@@ -336,6 +339,12 @@ async def main():
     try:await adapter.send_native_task_card_progress(source.chat_id,[{'id':'late-ui','title':'web_search - late','status':'in_progress'}])
     finally:ui.CURRENT.reset(token)
     cid=ui.digest([ui.NAMESPACE,ui.asdict(b.turn)])[:32]
+    import copy
+    original=copy.deepcopy(cards[result.message_id])
+    # Discard process memory, reopen the durable store, then use the real SDK callback.
+    adapter.__dict__.pop('_assisthub_ui_turns',None)
+    from dataclasses import replace
+    b=replace(b,store=ui.UiStore(b.store.path))
     from lark_oapi.event.callback.model.p2_card_action_trigger import P2CardActionTrigger
     click=P2CardActionTrigger({'header':{'app_id':'synthetic-app'},'event':{'operator':{'open_id':'synthetic-user'},'context':{'open_chat_id':'synthetic-chat','open_message_id':result.message_id},'action':{'value':{'namespace':ui.NAMESPACE,'card_id':cid,'revision':1,'button_id':'go'}}}})
     reply=await asyncio.to_thread(adapter._on_card_action_trigger,click)
@@ -348,6 +357,42 @@ async def main():
     assert b.store.event_status(handled[0])=='native_admitted'
     assert b.store.claim(handled[0]) is None
     assert b.store.card(cid)['state']=='selected'
+    assert result.message_id in patched
+    restored=cards[result.message_id]
+    assert restored['config']==original['config'] and restored['body']['elements'][:-2]==original['body']['elements'][:-1]
+    assert 'done_outlined' in json.dumps(restored)
+    assert restored['body']['elements'][-1]['text']['content'].startswith('已选择 · ')
+    assert len(created)==2,'choice restore/duplicate created another message'
+    # Ordinary-text close also restores the full original wire after memory loss.
+    from assisthub_feishu_ui.feishu_result_cards import validate_result
+    closed=replace(b,turn=replace(b.turn,turn='synthetic-text-close'))
+    ui._memory(closed)['view']=validate_result({'conclusion':'合成完整结果','groups':[],'question':'接着查吗？','buttons':[{'id':'go','label':'接着查','kind':'primary'}]})
+    closed_result=await ui.final_card(closed,'tail must not be sent')
+    closed_id=ui.digest([ui.NAMESPACE,ui.asdict(closed.turn)])[:32]
+    adapter.__dict__.pop('_assisthub_ui_turns',None)
+    closed=replace(closed,store=ui.UiStore(closed.store.path))
+    assert closed.store.text_replied(closed.turn)==[closed_id]
+    assert await ui.update_choice(closed,closed_id) is not None
+    assert '已在对话中回复' in json.dumps(cards[closed_result['message_id']],ensure_ascii=False)
+    before=len(created);edit_method=adapter._client.im.v1.message.patch
+    adapter._client.im.v1.message.patch=lambda request:NS(success=lambda:False,code=230001)
+    try:assert await ui.update_choice(closed,closed_id) is None
+    finally:adapter._client.im.v1.message.patch=edit_method
+    assert len(created)==before and len(handled)==1,'failed edit must never send/reprocess'
+    # Pre-send snapshot I/O failure uses the existing native plain transport with all facts.
+    broken=replace(b,turn=replace(b.turn,turn='synthetic-snapshot-io-failure'))
+    ui._memory(broken)['view']=validate_result({'conclusion':'合成保全事实','groups':[{'id':'g','rows':[{'id':'r','title':'合成条目','subtitle':'合成细节','status_class':'todo','status_text':'待查','source_url':'https://example.org/synthetic'}]}],'buttons':[{'id':'go','label':'接着查','kind':'primary'}]})
+    writer=broken.store.writer
+    def no_snapshot(path,value):
+        if path.parent.name.endswith('.cards'):raise OSError('synthetic snapshot write failure')
+        return writer(path,value)
+    broken.store.writer=no_snapshot
+    try:plain=await ui.final_card(broken,'tail missing facts')
+    finally:broken.store.writer=writer
+    assert plain['status']=='delivered' and created[-1][0] in ('text','post')
+    sent_plain=json.dumps(json.loads(created[-1][1]),ensure_ascii=False)
+    assert all(fact in sent_plain for fact in ['合成保全事实','合成条目','合成细节','待查','https://example.org/synthetic'])
+    assert len(created)==before+1
     # Restart reconciliation uses the REAL native transcript store, not a bool fixture.
     from dataclasses import replace
     def queued(name):

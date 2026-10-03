@@ -139,6 +139,85 @@ class DeliveryTests(unittest.TestCase):
         self.assertNotIn('conclusion',raw)
         self.assertNotIn('source_url',raw)
 
+    def choice_snapshot(self):
+        from feishu_result_cards import validate_result,render_result
+        wire=render_result(validate_result({'conclusion':'私有合成事实','groups':[],'buttons':[{'id':'a','label':'接着查','kind':'primary'},{'id':'b','label':'先这样','kind':'secondary'}]}),capabilities={'card_id':self.card,'revision':1})
+        payload=json.dumps(wire,ensure_ascii=False)
+        self.store.save_choice_wire(self.card,self.turn,payload)
+        fingerprint=self.ui.digest(['interactive',payload]);self.store.begin_delivery(self.turn,fingerprint)
+        self.store.delivery_state(self.turn,fingerprint,'delivered',message_id='remote')
+        return wire,self.store._choice_wire_path(self.card)
+
+    def test_choice_snapshot_is_private_exact_and_outside_dedup_journal(self):
+        wire,path=self.choice_snapshot()
+        self.assertEqual(path.stat().st_mode&0o777,0o600)
+        self.assertEqual(path.parent.stat().st_mode&0o777,0o700)
+        self.assertNotIn('私有合成事实',self.path.read_text())
+        self.assertEqual(self.ui.UiStore(self.path,clock=lambda:100).choice_wire(self.card),wire)
+
+    def test_choice_snapshot_rejects_binding_payload_and_delivery_identity_changes(self):
+        wire,path=self.choice_snapshot();original=path.read_bytes()
+        changes={'turn':dict(self.ui.asdict(self.turn),user='other'),'card_id':'0'*32,'revision':2,'expires':999,'payload':json.dumps({'body':{'elements':[]}}),'payload_digest':'wrong'}
+        for key,value in changes.items():
+            with self.subTest(key=key):
+                record=json.loads(original);record[key]=value;path.write_text(json.dumps(record))
+                with self.assertRaises(ValueError):self.store.choice_wire(self.card)
+                path.write_bytes(original)
+        with self.store.transaction() as state:
+            state['deliveries'][self.ui.digest([self.ui.NAMESPACE,self.ui.asdict(self.turn),'result'])]['payload_digest']='changed'
+        with self.assertRaises(ValueError):self.store.choice_wire(self.card)
+        with self.assertRaises(ValueError):self.store.save_choice_wire(self.card,self.turn,json.dumps(wire))
+
+    def test_choice_snapshot_expiry_prunes_only_wire_and_keeps_unknown_event(self):
+        from dataclasses import replace
+        wire,path=self.choice_snapshot();eid=self.store.accept(self.card,1,'a',self.turn)['event_id']
+        self.store.claim(eid);self.store.settle(eid,'unknown');before=self.path.read_bytes()
+        self.store.clock=lambda:100+86401
+        self.assertIsNone(self.store.choice_wire(self.card));self.assertEqual(self.path.read_bytes(),before)
+        turn=replace(self.turn,turn='fresh')
+        cid=self.store.create_choice(turn,[{'id':'a','label':'接着查'}],active=False)
+        self.store.save_choice_wire(cid,turn,json.dumps(wire))
+        self.assertFalse(path.exists());self.assertEqual(self.store.event_status(eid),'unknown')
+        self.assertEqual(self.store.card(self.card)['state'],'selected');self.assertIsNone(self.store.claim(eid))
+
+    def test_choice_snapshot_rejects_oversize_and_public_or_symlink_storage(self):
+        from feishu_result_cards import CardLimitExceeded
+        with self.assertRaises(CardLimitExceeded):self.store.save_choice_wire(self.card,self.turn,'x'*(self.ui.CHOICE_WIRE_BYTES+1))
+        wire,path=self.choice_snapshot()
+        path.chmod(0o644)
+        with self.assertRaises(ValueError):self.store.choice_wire(self.card)
+        path.chmod(0o600);original=path.read_bytes();path.unlink();elsewhere=path.parent/'private-original';elsewhere.write_bytes(original);path.symlink_to(elsewhere)
+        with self.assertRaises(ValueError):self.store.choice_wire(self.card)
+
+    def test_choice_snapshot_cleanup_isolates_each_bad_record_without_deleting_it(self):
+        from dataclasses import replace
+        wire,path=self.choice_snapshot();valid=path.read_bytes()
+        cases=('bad_json','missing_expiry','not_dict','bad_expiry_type','public','symlink','unreadable')
+        original_read=Path.read_text
+        for index,case in enumerate(cases):
+            with self.subTest(case=case):
+                bad=path.parent/('%032x.json'%(index+1))
+                if case=='bad_json':bad.write_text('{')
+                elif case=='missing_expiry':
+                    record=json.loads(valid);del record['expires'];bad.write_text(json.dumps(record))
+                elif case=='not_dict':bad.write_text('[]')
+                elif case=='bad_expiry_type':
+                    record=json.loads(valid);record['expires']='expired';bad.write_text(json.dumps(record))
+                elif case=='symlink':bad.symlink_to(path)
+                else:bad.write_bytes(valid)
+                if not bad.is_symlink():bad.chmod(0o644 if case=='public' else 0o600)
+                before=bad.read_bytes()
+                def unreadable(p,*a,**kw):
+                    if p==bad:raise OSError('synthetic unreadable snapshot')
+                    return original_read(p,*a,**kw)
+                turn=replace(self.turn,turn='new-after-'+case)
+                cid=self.store.create_choice(turn,[{'id':'a','label':'接着查'}],active=False)
+                with patch.object(Path,'read_text',unreadable) if case=='unreadable' else patch.object(Path,'read_text',original_read):
+                    self.store.save_choice_wire(cid,turn,json.dumps(wire))
+                self.assertEqual(bad.read_bytes(),before)
+                self.assertTrue(self.store._choice_wire_path(cid).exists())
+                bad.unlink()
+
 class RecoveryTests(unittest.TestCase):
     setUp=DeliveryTests.setUp
     def accepted(self):
@@ -668,6 +747,113 @@ class RuntimeTests(unittest.IsolatedAsyncioTestCase):
         self.ui.disable_choice_wire(wire,c,cid)
         raw=json.dumps(wire,ensure_ascii=False)
         self.assertIn('done_outlined',raw);self.assertIn('已选择 · ',raw)
+
+    async def test_restart_choice_restores_original_wire_despite_lossy_get_message(self):
+        from dataclasses import replace
+        from types import ModuleType
+        from feishu_result_cards import validate_result,render_result
+        args={'conclusion':'合成原始事实','groups':[{'id':'g','title':'合成明细','rows':[{'id':'r','title':'合成条目','subtitle':'保留全部细节','status_class':'todo','status_text':'待查','source_url':'https://example.org/synthetic'}]}],
+              'question':'继续吗？','buttons':[{'id':'go','label':'接着查','kind':'primary'}]}
+        lossy={'elements':[{'tag':'text','text':'合成回读投影'}],'title':'合成标题'}
+        sdk=ModuleType('lark_oapi.api.im.v1')
+        builder=self.NS();builder.message_id=lambda mid:builder;builder.build=lambda:object()
+        sdk.GetMessageRequest=self.NS(builder=lambda:builder)
+        for state in ('selected','text_replied'):
+            with self.subTest(state=state):
+                b=self.bind();b=replace(b,turn=replace(b.turn,turn='restore-'+state))
+                token=self.ui.CURRENT.set(b)
+                try:self.ui.present_result(args)
+                finally:self.ui.CURRENT.reset(token)
+                sent=[];patched=[];reads=[]
+                async def raw(kind,payload,uuid,quote):
+                    snapshot=b.store._choice_wire_path(self.ui.digest([self.ui.NAMESPACE,self.ui.asdict(b.turn)])[:32])
+                    self.assertEqual(json.loads(snapshot.read_text())['payload'],payload)
+                    sent.append((kind,payload));return dict(status='delivered',message_id='restore-message')
+                async def read(slot):return None
+                async def update(mid,wire):patched.append((mid,wire));return True
+                async def blocking(method,request):
+                    reads.append(1);return self.NS(success=lambda:True,data=self.NS(items=[self.NS(body=self.NS(content=json.dumps(lossy)))]))
+                self.adapter._client=self.NS(im=self.NS(v1=self.NS(message=self.NS(get=lambda request:None))))
+                self.adapter._run_blocking=blocking;self.adapter._response_succeeded=lambda r:r.success()
+                with patch_runtime_transport(self.ui,raw,read,update),patch.dict('sys.modules',{'lark_oapi.api.im.v1':sdk}):
+                    await self.ui.final_card(b,'unused model tail')
+                    cid=self.ui.digest([self.ui.NAMESPACE,self.ui.asdict(b.turn)])[:32]
+                    self.adapter.__dict__.pop('_assisthub_ui_turns',None)
+                    b=replace(b,store=self.ui.UiStore(b.store.path))
+                    if state=='selected':
+                        eid=b.store.accept(cid,1,'go',b.turn)['event_id']
+                        b.store.claim(eid);b.store.settle(eid,'processed')
+                    else:self.assertEqual(b.store.text_replied(b.turn),[cid])
+                    await self.ui.update_choice(b,cid)
+                    expected=render_result(validate_result(args),choice=b.store.card(cid),capabilities={'card_id':cid,'revision':1})
+                    self.assertEqual(patched,[('restore-message',expected)])
+                    self.assertEqual(reads,[]) # The SDK projection is deliberately never a restoration source.
+                    self.assertEqual(len(sent),1)
+                    if state=='selected':
+                        self.assertEqual(b.store.accept(cid,1,'go',b.turn)['status'],'duplicate')
+                        self.assertIsNone(b.store.claim(eid))
+
+    async def test_legacy_lossy_restore_and_failed_patch_never_send_or_reopen(self):
+        b,cid,data=self.callback_fixture();eid=b.store.accept(cid,1,'go',b.turn)['event_id']
+        b.store.claim(eid);b.store.settle(eid,'unknown')
+        async def no_send(*args):self.fail('choice synchronization must never create a message')
+        async def read(slot):return None
+        async def no_patch(*args):self.fail('legacy card has no verified original wire')
+        with patch_runtime_transport(self.ui,no_send,read,no_patch):
+            self.assertIsNone(await self.ui.update_choice(b,cid))
+        self.assertEqual(b.store.event_status(eid),'unknown');self.assertIsNone(b.store.claim(eid))
+        from feishu_result_cards import validate_result,render_result
+        view=validate_result({'conclusion':'合成完整事实','groups':[],'buttons':[{'id':'go','label':'接着查','kind':'primary'}]})
+        payload=json.dumps(render_result(view,capabilities={'card_id':cid,'revision':1}),ensure_ascii=False)
+        b.store.save_choice_wire(cid,b.turn,payload);fingerprint=self.ui.digest(['interactive',payload])
+        b.store.begin_delivery(b.turn,fingerprint);b.store.delivery_state(b.turn,fingerprint,'delivered',message_id='card-message')
+        async def failed_patch(*args):return False
+        with patch_runtime_transport(self.ui,no_send,read,failed_patch):
+            self.assertIsNone(await self.ui.update_choice(b,cid))
+        self.assertEqual(b.store.event_status(eid),'unknown');self.assertIsNone(b.store.claim(eid))
+
+    async def test_choice_snapshot_write_failure_preserves_facts_and_unknown_never_retries(self):
+        from dataclasses import replace
+        b=self.bind();args={'conclusion':'合成原件','groups':[{'id':'g','rows':[{'id':'r','title':'合成事实','subtitle':'合成细节','status_class':'todo','status_text':'待查','source_url':'https://example.org/synthetic'}]}],'buttons':[{'id':'go','label':'接着查','kind':'primary'}]}
+        token=self.ui.CURRENT.set(b)
+        try:self.ui.present_result(args)
+        finally:self.ui.CURRENT.reset(token)
+        sent=[]
+        async def raw(kind,payload,uuid,quote):
+            sent.append((kind,payload));return dict(status='delivered',message_id='plain') if kind=='text' else dict(status='unknown')
+        async def read(slot):return None
+        async def update(*args):self.fail('inactive unknown card must not patch')
+        writer=b.store.writer
+        def fail_snapshot(path,value):
+            if path.parent.name.endswith('.cards'):raise OSError('synthetic snapshot failure')
+            return writer(path,value)
+        with patch_runtime_transport(self.ui,raw,read,update):
+            b.store.writer=fail_snapshot
+            self.assertEqual((await self.ui.final_card(b,'tail'))['status'],'delivered')
+            self.assertEqual(sent[0][0],'text')
+            for fact in ('合成原件','合成事实','合成细节','待查','https://example.org/synthetic'):self.assertIn(fact,sent[0][1])
+            b.store.writer=writer
+            self.adapter.__dict__.pop('_assisthub_ui_turns',None)
+            token=self.ui.CURRENT.set(b)
+            try:self.ui.present_result(args)
+            finally:self.ui.CURRENT.reset(token)
+            b.store.writer=fail_snapshot
+            await self.ui.final_card(b,'tail')
+            self.assertEqual(len(sent),1) # Delivered plain fallback is never sent twice.
+            b.store.writer=writer;b=replace(b,turn=replace(b.turn,turn='unknown-send'))
+            token=self.ui.CURRENT.set(b)
+            try:self.ui.present_result(args)
+            finally:self.ui.CURRENT.reset(token)
+            await self.ui.final_card(b,'tail')
+            self.assertEqual(b.store.peek_delivery(b.turn)['status'],'unknown')
+            self.adapter.__dict__.pop('_assisthub_ui_turns',None)
+            token=self.ui.CURRENT.set(b)
+            try:self.ui.present_result(args)
+            finally:self.ui.CURRENT.reset(token)
+            b.store.writer=fail_snapshot
+            await self.ui.final_card(b,'tail')
+            self.assertEqual(b.store.peek_delivery(b.turn)['status'],'unknown')
+        self.assertEqual(len(sent),2);self.assertEqual(sent[1][0],'interactive')
 
     async def test_native_http_rejection_is_proven_failure_not_business_code_guess(self):
         b=self.bind();response=self.NS(success=lambda:False,code=230001,raw=self.NS(status_code=400))
