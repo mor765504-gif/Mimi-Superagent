@@ -185,3 +185,99 @@ test('RW-G2 real G1 transport feeds catalog AJAX with synthetic HTTP only',async
   assert.equal(resolveReference(value,'2468 A2',binding).data.components.length,2);
   assert.equal(calls.length,2);assert.ok(calls.every(c=>c.url.startsWith(`${baseUrl}/learning/lib/ajax/service.php?`)));
 });
+
+// RW-G1c: every DNS/fetch response is synthetic; never resolve a real host.
+const publicAddress='93.184.216.34';
+const assetURL=`${baseUrl}/pluginfile.php/42/mod_assign/introattachment/0/brief.pdf`;
+const assetPolicy={resolveHost:async()=>[publicAddress]};
+const pdf=()=>new Response('%PDF-1.7\nsynthetic',{headers:{'content-type':'application/pdf','content-disposition':'attachment; filename="brief.pdf"'}});
+for(const route of ['pluginfile.php','tokenpluginfile.php','draftfile.php']) test(`RW-G1c ${route} same-origin download bytes and metadata`,async t=>{
+  const {client,seen}=await transport(t,[pdf()],{},assetPolicy);
+  const value=await client.read('asset',{url:assetURL.replace('pluginfile.php',route)});
+  assert.equal(value.outcome,'ok');assert.equal(Buffer.from(value.data.bytes).toString(),'%PDF-1.7\nsynthetic');
+  assert.equal(value.data.mime,'application/pdf');assert.equal(value.data.length,18);assert.equal(value.data.filename,'brief.pdf');
+  assert.equal(value.data.final_url,seen[0].url);assert.equal(seen[0].headers.Cookie,`MoodleSession=${secret}`);
+  assert.deepEqual(seen[0].resolved_addresses,[publicAddress]);
+});
+test('RW-G1c rejects external and non-file destinations before fetch',async t=>{
+ const {client,seen}=await transport(t,[],{},assetPolicy);
+ for(const url of ['https://external.example.test/pluginfile.php/1/a.pdf',`${baseUrl}/mod/assign/view.php?id=2`,`${baseUrl}/other/pluginfile.php/2`,`${baseUrl}/pluginfile.phpx/a`,`${baseUrl}/pluginfile.php/1/a?token=secret`]) {
+  const value=await client.read('asset',{url});assert.equal(value.outcome,'denied');
+ }
+ assert.equal(seen.length,0);
+});
+test('RW-G1c redirect to external/private/non-file destination is never fetched',async t=>{
+ for(const location of ['https://external.example.test/pluginfile.php/a','http://127.0.0.1/pluginfile.php/a',`${baseUrl}/admin/index.php`]) {
+  const {client,seen}=await transport(t,[new Response(null,{status:302,headers:{location}})],{},assetPolicy);
+  const value=await client.read('asset',{url:assetURL});assert.equal(value.outcome,'denied');assert.equal(seen.length,1);
+ }
+});
+test('RW-G1c follows at most five validated redirects and recomputes cookies',async t=>{
+ const redirect=()=>new Response(null,{status:302,headers:{location:'/pluginfile.php/next/brief.pdf','set-cookie':'MoodleSession=SYNTHETIC_ASSET_ROTATED; Path=/pluginfile.php; Secure'}});
+ const {client,seen}=await transport(t,[...Array.from({length:5},redirect),pdf()],{},assetPolicy);
+ assert.equal((await client.read('asset',{url:assetURL})).outcome,'ok');assert.equal(seen.length,6);
+ assert.equal(seen.at(-1).headers.Cookie,'MoodleSession=SYNTHETIC_ASSET_ROTATED; MoodleSession='+secret);
+ const b=await transport(t,Array.from({length:6},redirect),{},assetPolicy);
+ assert.equal((await b.client.read('asset',{url:assetURL})).error.code,'redirect_limit');assert.equal(b.seen.length,6);
+});
+test('RW-G1c G3 manual port returns one hop and bytes usable by fetchAsset',async t=>{
+ const {fetchAsset,bindPrivateStaging,readStagedEvidence}=await import('../files.mjs');
+ const {dir}=await privateFixture(t);const staging=await bindPrivateStaging(dir);
+ const {client,seen}=await transport(t,[new Response(null,{status:302,headers:{location:'/pluginfile.php/next/brief.pdf'}}),pdf()],{},assetPolicy);
+ const source_ref={site_ref:'synthetic',account_ref:'synthetic',course_id:7,kind:'course_module',object_id:42};
+ const value=await fetchAsset(client,{url:assetURL,original_name:'brief.pdf',source_ref,cmid:42,module_instance_id:null},{},staging);
+ assert.equal(value.kind,'original');assert.equal((await readStagedEvidence(value)).toString(),'%PDF-1.7\nsynthetic');assert.equal(seen.length,2);
+});
+for(const declared of [false,true]) test(`RW-G1c ${declared?'declared':'streamed'} over-limit aborts and cancels`,async t=>{
+ let cancelled=false,signal;
+ const body=new ReadableStream({start(c){c.enqueue(new Uint8Array(32));},cancel(){cancelled=true;}});
+ const {client}=await transport(t,[(url,opts)=>{signal=opts.signal;return new Response(body,{headers:{'content-type':'application/pdf',...(declared?{'content-length':'32'}:{})}});}],{}, {...assetPolicy,maxFileBytes:16});
+ const value=await client.read('asset',{url:assetURL});assert.equal(value.error.code,'asset_size_limit');assert.ok(signal.aborted);assert.ok(cancelled);
+});
+test('RW-G1c login HTML is login_required even with PDF MIME',async t=>{
+ const {client}=await transport(t,[new Response(loginHTML,{headers:{'content-type':'application/pdf'}})],{},assetPolicy);
+ result(await client.read('asset',{url:assetURL}),'login_required');
+});
+test('RW-G1c resolveHost provides IP array and rejects mixed private DNS',async t=>{
+ const {client,seen}=await transport(t,[],{}, {resolveHost:async()=>[publicAddress,'127.0.0.1']});
+ await assert.rejects(()=>client.resolveHost('moodle.example.test'));
+ assert.equal((await client.read('asset',{url:assetURL})).outcome,'denied');assert.equal(seen.length,0);
+ const a=await transport(t,[],{},assetPolicy);assert.deepEqual(await a.client.resolveHost('moodle.example.test'),[publicAddress]);
+});
+test('RW-G1c revalidates DNS on redirects and refuses mismatching G3 DNS hints',async t=>{
+ let count=0;const {client,seen}=await transport(t,[new Response(null,{status:302,headers:{location:'/pluginfile.php/next/brief.pdf'}})],{}, {resolveHost:async()=>++count===1?[publicAddress]:['10.0.0.2']});
+ assert.equal((await client.read('asset',{url:assetURL})).outcome,'denied');assert.equal(seen.length,1);
+ const b=await transport(t,[],{},assetPolicy);
+ const value=await b.client.read('asset',{asset_ref:{url:assetURL},redirect:'manual',credential_scope:'origin',resolved_addresses:['8.8.8.8'],freshness:'refresh'});
+ assert.equal(value.outcome,'denied');assert.equal(b.seen.length,0);
+});
+
+test('RW-G1c native connection pins DNS while retaining TLS hostname without network',async t=>{
+ const {EventEmitter}=await import('node:events');const {Readable}=await import('node:stream');
+ const createTransport=await implementation('transport','createTransport');const {ref}=await privateFixture(t);
+ let calls=0;
+ const assetRequestImpl=(url,options,onResponse)=>{
+  calls++;assert.equal(url.hostname,'moodle.example.test');assert.equal(options.agent,false);
+  assert.notEqual(options.rejectUnauthorized,false);assert.equal(options.headers.Cookie,`MoodleSession=${secret}`);
+  options.lookup(url.hostname,{},(error,address,family)=>{assert.equal(error,null);assert.equal(address,publicAddress);assert.equal(family,4);});
+  options.lookup(url.hostname,{all:true},(error,entries)=>{assert.equal(error,null);assert.deepEqual(entries,[{address:publicAddress,family:4}]);});
+  const request=new EventEmitter();request.end=()=>queueMicrotask(()=>{
+   const body=Readable.from([Buffer.from('%PDF-1.7\nsynthetic')]);body.statusCode=200;
+   body.headers={'content-type':'application/pdf'};body.socket={remoteAddress:publicAddress};onResponse(body);
+  });request.destroy=()=>{};return request;
+ };
+ // A fail-closed fetch guard ensures even the RED run cannot contact a network.
+ const client=createTransport({authStateRef:ref,baseUrl,policy:{...assetPolicy,assetRequestImpl},fetchImpl:async()=>{throw new Error('native seam not selected');}});
+ const value=await client.read('asset',{url:assetURL});assert.equal(value.outcome,'ok');assert.equal(value.data.remote_address,publicAddress);assert.equal(calls,1);
+});
+test('RW-G1c native connection refuses connected IP outside validated DNS without network',async t=>{
+ const {EventEmitter}=await import('node:events');const {Readable}=await import('node:stream');
+ const createTransport=await implementation('transport','createTransport');const {ref}=await privateFixture(t);let destroyed=false;
+ const assetRequestImpl=(_url,_options,onResponse)=>{
+  const request=new EventEmitter();request.end=()=>queueMicrotask(()=>{
+   const response=Readable.from([]);response.statusCode=200;response.socket={remoteAddress:'127.0.0.1'};onResponse(response);
+  });request.destroy=()=>{destroyed=true;};return request;
+ };
+ const client=createTransport({authStateRef:ref,baseUrl,policy:{...assetPolicy,assetRequestImpl},fetchImpl:async()=>{throw new Error('native seam not selected');}});
+ const value=await client.read('asset',{url:assetURL});assert.equal(value.outcome,'denied');assert.equal(value.error.code,'asset_address_mismatch');assert.ok(destroyed);
+});
