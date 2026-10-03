@@ -2,6 +2,20 @@
 
 2026-10-03 用户追加范围：当前手边无手机，明确本轮先不验收手机。手机 U5 延期，不阻塞 VPS 与电脑端收尾；电脑通过也不标记全设备 DEVICE_VERIFIED。
 
+## 执行模型核验纠正（2026-10-03）
+
+用户质疑后，总控只读核对实际 turn_context：施工 Curie 最初为 Sol 6.1 High，但于本地时间16:45的恢复后实际变为 Astra High；此前仍按 Sol 回报不准确。桌面 Poincare、已关闭的评审 Gauss 均为 Sol 6.1 High。总控已关闭 Curie，替换唯一施工 writer Helmholtz，并实际核对新 turn_context 为 `gpt-6.1-sol / high`；代码、未提交诊断 diff、测试失败与私有运行证据均保留，没有 reset。该纠正仅涉及工程 worker，不改 Hermes 运行时模型路由。
+
+诊断候选尚未交付：两条脱敏日志测试及 delivery44项通过，但 writer 与总控的 audited 安装后 E2E 均60秒超时；总控整组45tests/143.899s为FAIL（1 error）。当前不得部署该未提交候选或将其记作 CODE_VERIFIED，替换 worker 继续定位超时根因。
+
+### 诊断候选 `bd0bf619`：有界复验通过，尚未部署
+
+替换 Sol worker 获取15/30/45秒实际栈：旧 `c591302f` 的有效对照同样在 `_load_lark_oapi` 的 SDK 导入链超时，模块持续变化，诊断 diff 不是超时的必要条件。修复私有诊断脚本的两次准备错误不计为验收；没有修改产品、缩减验收或延长60秒子进程门。
+
+原仓库 `AuditedInstalledNativeTests` 最终 **1 test / 62.155s / OK / exit0 / 0 skip**；62.155s包含复制与安装，子进程在原60秒限制内结束并包含 `INSTALLED_NATIVE_FAKE_E2E_PASS`。delivery44项复用总控已通过的独立结果。诊断只记录本UI namespace到达、ID字段存在性、loop关系、拒绝阶段、异常类及状态，不记录身份值、payload、标签、异常正文；accept/duplicate/reject和其他namespace行为不变。主控已审diff。
+
+后续两个原生测试请求（第二卡18:49、安全printf进度19:03）在桌面均有真实@、绿色勾用户气泡、空输入框，但当前未收到回合结果。已停止更多发送；静态进度不替代此失败。5个已服务profile的app_id已只读核对全部唯一，其他WS复用default计数0。诊断部署后需一次真实边界证据，当前按钮/文字关闭/动态进度仍未验收。
+
 ## 最新部署：`c591302f`（2026-10-03）
 
 修复 PR [#153](https://github.com/mor765504-gif/assisthub/pull/153) 已合并为 **`74baa791e2f70e1928913f83804290bf319b3fbf`**；固定产品测试基线 **`c591302f`** 不因后续规划、主干对账或验收记录提交改变。对账保留 main 的 Mimi expansion 文档 PR #152，无产品代码重叠；最终 required CI [通过](https://github.com/mor765504-gif/assisthub/actions/runs/37116320595/job/111183724479)，1m33s。
