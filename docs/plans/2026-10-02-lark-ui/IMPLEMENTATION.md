@@ -152,4 +152,4 @@ CODE_VERIFIED、DEVICE_VERIFIED、USER_ACCEPTED、LIVE_VERIFIED 分别记录，�
 
 执行依据为用户 2026-10-02 的施工指令及 2026-10-03 的继续指令。U0–U4 已执行并取得记录范围内的离线 CODE_VERIFIED；U5 处于前置验证，§3 明示的范围边界仍保留。用户随后明确授权既有 VPS 本轮部署、重启和独立测试群真实外发；工作私聊及扩大生产启用仍不在范围内。
 
-2026-10-03 live诊断定位到UI入口缺失原生profile scope；`9fdef72e` 修复callback/text/recover，46项受影响及安装后E2E通过，已合入PR #156并部署VPS；修后桌面复验被Mac锁屏阻塞，尚未点击/新发送，等待用户解锁。手机U5按用户要求延期；完整设备/用户验收仍未取得。详见唯一交付记录。
+2026-10-03 live诊断定位到UI入口缺失原生profile scope；`9fdef72e` 修复callback/text/recover，46项受影响及安装后E2E通过，已合入PR #156并部署VPS；21:07桌面点击已收到确认，但旧卡显示同步FAIL：GetMessage只回读elements/title；继续最小私有恢复快照修复，重复点击/文字关闭/动态进度仍待实测。手机U5按用户要求延期；完整设备/用户验收仍未取得。详见唯一交付记录。
