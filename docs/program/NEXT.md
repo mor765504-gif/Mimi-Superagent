@@ -123,11 +123,11 @@ Construction baseline: the plan was published at `e4d03749`; C0 reconciled again
 
 ### 8a. 秘秘 Lark UI（2026-10-02）
 
-Status: **CODE_VERIFIED（2026-10-03，离线范围）**。功能 [PR #143](https://github.com/mor765504-gif/assisthub/pull/143) 待合并；产品 `2a3ccbd8`，已正常合入 main `4109ec2c`。三项评审问题已修复；总控独立受影响验收 61 项通过、零跳过，保留旧基线 76 项及完整 patcher 回退证据。范围、缺口及回滚见[交付记录](../evidence/2026-10-02-lark-ui-delivery.md)。入口：[CONTROL](../plans/2026-10-02-lark-ui/CONTROL.md)、[IMPLEMENTATION](../plans/2026-10-02-lark-ui/IMPLEMENTATION.md)、[用户视觉原稿](../plans/2026-10-02-lark-ui/VISUAL_SPEC.md)。
+Status: **CODE_VERIFIED（2026-10-03，离线范围）**。功能 [PR #143](https://github.com/mor765504-gif/assisthub/pull/143) 已合并为 `88e392e6`；产品测试基线 `2a3ccbd8` 不变。三项评审问题已修复；总控独立受影响验收 61 项通过、零跳过，保留旧基线 76 项及完整 patcher 回退证据。范围、缺口及回滚见[交付记录](../evidence/2026-10-02-lark-ui-delivery.md)。入口：[CONTROL](../plans/2026-10-02-lark-ui/CONTROL.md)、[IMPLEMENTATION](../plans/2026-10-02-lark-ui/IMPLEMENTATION.md)、[用户视觉原稿](../plans/2026-10-02-lark-ui/VISUAL_SPEC.md)。
 
 共享 UI 代码由一个主要 worker 写入；复用 Hermes 现有进度、最终发送、card action 和文字入站链。保护收敛工程、机票展示及既有批准卡，不改 Core、人物卡、运行时模型路由或业务权限。交付一个功能 PR，按包 RED→GREEN、受影响回归和离线跨边界验收到 CODE_VERIFIED。
 
-U5 由本地独立测试群完成电脑/手机 × 浅色/深色及原稿八项验证；未验收不能标 DEVICE_VERIFIED/USER_ACCEPTED/LIVE_VERIFIED。本次不授权真实外发、工作私聊测试、部署或重启。缺少上游源码/设备/权限只阻塞依赖步骤，其他包继续。
+U5 由本地独立测试群完成电脑/手机 × 浅色/深色及原稿八项验证；未验收不能标 DEVICE_VERIFIED/USER_ACCEPTED/LIVE_VERIFIED。2026-10-03 用户随后授权既有 VPS 的本轮部署、重启及独立测试群真实外发，工作私聊测试仍禁止。当前 U5 前置兼容已在实际 VPS Python 3.12 隔离副本验证，尚未部署；缺条件只阻塞依赖步骤。
 
 ### 9. Carried over from the 2026-09-29 programme
 Source: archived [programme](../history/2026-09-29-mimi-upgrade/CONTROL.md), [P9 delivery](../history/2026-09-29-mimi-upgrade/P9-DELIVERY.md), [handover](../history/2026-09-29-mimi-upgrade/HANDOVER-2026-09-30.md) and the [closeout record](../evidence/2026-09-30-closeout-live-status.md). Only what still binds or is still open is kept here.
