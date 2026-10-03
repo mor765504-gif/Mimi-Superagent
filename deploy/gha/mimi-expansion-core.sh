@@ -138,7 +138,18 @@ step UNPACK
 mkdir "$NEW.tmp"
 tar -xzf "$SRC_TGZ" --no-same-owner -C "$NEW.tmp" adapters core deploy ops sre
 mv "$NEW.tmp" "$NEW"
-chmod -R go-w "$NEW"
+chown -R root:root "$NEW"
+chmod -R u=rwX,go=rX "$NEW"
+step SERVICE_READABILITY
+# Fail explicitly before FREEZE: a rejected candidate needs no rollback or outage.
+# Exclude python -c's cwd entry so an old checkout cannot shadow the candidate.
+if ! runuser -u "$CORE_USER" -- test -r "$NEW/adapters/secretary_school/core_runtime.py" ||
+   ! runuser -u "$CORE_USER" -- test -r "$NEW/core/assisthub_core/server.py" ||
+   ! runuser -u "$CORE_USER" -- env PYTHONPATH="$NEW/core:$NEW" PYTHONDONTWRITEBYTECODE=1 \
+       python3 -c 'import sys; sys.path = [p for p in sys.path if p]; import adapters.secretary_school.core_runtime; import assisthub_core.server'; then
+  step 'ABORT: Core release is unreadable or entry imports failed for service user'
+  exit 1
+fi
 step PROBE
 PYTHONPATH="$NEW/core:$NEW" PYTHONDONTWRITEBYTECODE=1 python3 - core-probe "$BK/core.sqlite" "$BK/schema-probe.sqlite" "$BK/probe-blobs" <<'PY'
 # core-probe
