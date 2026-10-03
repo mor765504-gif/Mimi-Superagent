@@ -68,8 +68,20 @@ tar -xzf "$SRC_TGZ" --no-same-owner -C "$NEW.tmp" attendance
 # The GHA archive is the whole monorepo; attendance release root is the subtree.
 mv "$NEW.tmp/attendance" "$NEW"
 rmdir "$NEW.tmp"
-chown -R assisthub:assisthub "$NEW"
-chmod -R go-w "$NEW"
+chown -R root:root "$NEW"
+chmod -R u=rwX,go=rX "$NEW"
+step SERVICE_READABILITY
+# assisthub is the extractor/migration user below. Also check container build inputs
+# with this non-root reader; the Docker build daemon can read the same public source.
+# Exclude python -c's cwd entry so an old checkout cannot shadow the candidate.
+if ! runuser -u assisthub -- test -r "$NEW/extractor/attendance/__main__.py" ||
+   ! runuser -u assisthub -- test -r "$NEW/moodle/Dockerfile" ||
+   ! runuser -u assisthub -- test -r "$NEW/moodle/entrypoint.sh" ||
+   ! runuser -u assisthub -- env PYTHONPATH="$NEW/extractor" PYTHONDONTWRITEBYTECODE=1 \
+       python3 -c 'import sys; sys.path = [p for p in sys.path if p]; import attendance.__main__'; then
+  step 'ABORT: attendance release is unreadable or extractor import failed for service user'
+  exit 1
+fi
 # Use the same file list as attendance/deploy/deploy.sh, with gateway + calendar.
 FILES=(package.json entrypoint.sh collector.mjs assignment_titles.mjs calendar.mjs
   attendance_helpers.mjs attendance_capture.mjs attendance_watch.mjs login_monitor.mjs

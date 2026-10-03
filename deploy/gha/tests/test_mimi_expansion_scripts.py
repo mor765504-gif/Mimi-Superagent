@@ -31,7 +31,8 @@ systemctl() {
   if [[ "$*" == restart* && "${FAIL_AT:-}" == restart && ! -e "$ONCE" ]]; then touch "$ONCE"; return 9; fi
 }
 python3() {
-  local code; code=$(cat)
+  local code
+  if [[ "${1:-}" != -c ]]; then code=$(cat); fi
   echo "python3 $*" >> "$CALLS"
   if [[ "${2:-}" == "${FAIL_AT:-never}" && ! -e "$ONCE" ]]; then touch "$ONCE"; return 9; fi
   case "${2:-}" in
@@ -46,11 +47,13 @@ python3() {
     attendance-transport) [[ "${FAIL_AT:-}" != transport ]];;
   esac
 }
-runuser() {
+runuser() (
   echo "runuser $*" >> "$CALLS"; shift 3
+  if [[ "$1" == test && "${FAIL_AT:-}" == service-unreadable ]]; then return 9; fi
   if [[ "$1" == env ]]; then shift; while [[ "$1" == *=* ]]; do export "$1"; shift; done; fi
+  if [[ "$1" == python3 && "${2:-}" == -c && "${FAIL_AT:-}" == service-import ]]; then return 9; fi
   "$@"
-}
+)
 docker() {
   echo "docker $*" >> "$CALLS"
   case "$*" in
@@ -67,7 +70,10 @@ systemd-run() { echo "systemd-run $*" >> "$CALLS"; [[ "${FAIL_AT:-}" != migrate 
 sleep() { echo "sleep $*" >> "$CALLS"; }
 id() { echo 0; }
 chown() { echo "chown $*" >> "$CALLS"; }
-chmod() { echo "chmod $*" >> "$CALLS"; }
+chmod() {
+  echo "chmod $*" >> "$CALLS"
+  if [[ "$1" == -R && "$2" == u=rwX,go=rX ]]; then command chmod "$@"; fi
+}
 df() { printf 'Filesystem 1K-blocks Used Available Use%% Mounted\nfake 9000000 1 8000000 1%% /\n'; }
 readlink() { echo "readlink $*" >> "$CALLS"; (cd "$2" && pwd -P); }
 mv() {
@@ -105,13 +111,14 @@ class Scripts(unittest.TestCase):
                       'opt/assisthub/moodle/gateway', 'var/lib/school/plugins/existing',
                       'var/lib', 'root/runcaihub-backups', 'payload/attendance/moodle/gateway',
                       'payload/attendance/extractor/attendance',
-                      'payload/deploy/hermes/plugins/mimi_capabilities', 'payload/core',
-                      'payload/adapters', 'payload/ops', 'payload/sre'):
+                      'payload/deploy/hermes/plugins/mimi_capabilities', 'payload/core/assisthub_core',
+                      'payload/adapters/secretary_school', 'payload/ops', 'payload/sre'):
                 (p/d).mkdir(parents=True, exist_ok=True)
             for base in ('opt/assisthub-lean', 'opt/assisthub/attendance'):
                 (p/base/'current').symlink_to(p/base/'releases/old')
             (p/'var/lib/core.sqlite').write_text('synthetic database')
             (p/'var/lib/school/config.yaml').write_text('{"preserve":"original"}')
+            (p/'var/lib/school/config.yaml').chmod(0o600)
             (p/'var/lib/school/plugins/existing/plugin.yaml').write_text('original')
             (p/'opt/assisthub/moodle/compose.yaml').write_text('original compose')
             (p/'payload/attendance/moodle/compose.yaml').write_text('new compose')
@@ -125,10 +132,17 @@ class Scripts(unittest.TestCase):
             (p/'payload/attendance/extractor/attendance/__main__.py').write_text('migrate')
             (p/'payload/deploy/hermes/plugins/mimi_capabilities/plugin.yaml').write_text('name: mimi_capabilities')
             (p/'payload/deploy/hermes/plugins/mimi_capabilities/__init__.py').write_text('def register(): pass')
+            (p/'payload/core/assisthub_core/server.py').write_text('# synthetic entry')
+            (p/'payload/adapters/secretary_school/core_runtime.py').write_text('# synthetic entry')
+            # Reproduce umask 077 source modes, including an executable that must stay executable.
+            for path in (p/'payload').rglob('*'):
+                path.chmod(0o700 if path.is_dir() else 0o600)
+            (p/'payload/attendance/moodle/entrypoint.sh').chmod(0o700)
             (p/'archive.tgz').touch()
             if existing:
-                base = 'opt/assisthub-lean' if name == 'core' else 'opt/assisthub/attendance'
-                (p/base/'releases'/f'{rev}-mimi-expansion').mkdir()
+                base = 'opt/assisthub/attendance' if name == 'attendance' else 'opt/assisthub-lean'
+                suffix = '-school' if name == 'school' else ''
+                (p/base/'releases'/f'{rev}-mimi-expansion{suffix}').mkdir()
             text = source(name)
             for prefix in ('/opt/', '/var/lib/', '/root/', '/run/', '/etc/', '/home/'):
                 text = text.replace(prefix, str(p)+prefix)
@@ -144,6 +158,24 @@ class Scripts(unittest.TestCase):
                      'compose': (p/'opt/assisthub/moodle/compose.yaml').read_text(),
                      'failed_core': bool(list(p.glob('root/runcaihub-backups/*/failed-core/core.sqlite'))),
                      'plugin_present': (p/'var/lib/school/plugins/mimi_capabilities').exists()}
+            state['release_modes'] = {
+                str(path.relative_to(p)): path.stat().st_mode & 0o777
+                for base in ('opt/assisthub-lean/releases', 'opt/assisthub/attendance/releases')
+                for path in (p/base).rglob('*') if 'mimi-expansion' in str(path)
+            }
+            state['release_directories'] = {
+                str(path.relative_to(p))
+                for base in ('opt/assisthub-lean/releases', 'opt/assisthub/attendance/releases')
+                for path in (p/base).rglob('*') if path.is_dir() and 'mimi-expansion' in str(path)
+            }
+            state['backup_modes'] = [path.stat().st_mode & 0o777
+                                     for path in (p/'root/runcaihub-backups').iterdir()]
+            state['config_mode'] = (p/'var/lib/school/config.yaml').stat().st_mode & 0o777
+            state['backup_file_modes'] = [
+                path.stat().st_mode & 0o777
+                for pattern in ('*/previous-*', '*/config.yaml')
+                for path in (p/'root/runcaihub-backups').glob(pattern)
+            ]
 
             return result, calls, state
 
@@ -163,6 +195,76 @@ class Scripts(unittest.TestCase):
                 self.assertNotRegex(s, r'(?i)(?:key|token|password)\s*=\s*[\x27\x22]?[A-Za-z0-9_-]{16,}')
                 self.assertNotRegex(s, r'\b(?:ssh|scp|curl|wget)\b|set -x')
                 self.assertNotIn('ATTENDANCE_CALENDAR_SOURCE=', s)
+
+    def test_release_permissions_after_unpack_and_before_service_precheck(self):
+        for name in NAMES:
+            with self.subTest(name=name):
+                s = source(name)
+                permissions = s.index('chmod -R u=rwX,go=rX "$NEW"')
+                self.assertLess(s.index('tar -xzf'), permissions)
+                self.assertLess(s.index('mv "$NEW.tmp'), permissions)
+                self.assertLess(permissions, s.index('step SERVICE_READABILITY'))
+                self.assertIn('chown -R root:root "$NEW"', s)
+                self.assertIn('umask 077', s)
+                self.assertIn('install -d -m 0700 "$BK"', s)
+                self.assertNotRegex(s, r'chmod -R [^\n]*"\$BK')
+
+    def test_service_precheck_precedes_freeze_or_mutation(self):
+        entries = {'core': ('adapters/secretary_school/core_runtime.py', 'core/assisthub_core/server.py'),
+                   'school': ('deploy/hermes/plugins/mimi_capabilities/__init__.py',),
+                   'attendance': ('extractor/attendance/__main__.py', 'moodle/Dockerfile')}
+        imports = {'core': ('adapters.secretary_school.core_runtime', 'assisthub_core.server'),
+                   'school': ('mimi_capabilities',), 'attendance': ('attendance.__main__',)}
+        users = {'core': '"$CORE_USER"', 'school': '"$SCHOOL_USER"', 'attendance': 'assisthub'}
+        for name in NAMES:
+            with self.subTest(name=name):
+                s = source(name)
+                start = s.index('step SERVICE_READABILITY')
+                boundary = s.index('step FREEZE' if name == 'core' else 'MUTATED=1')
+                check = s[start:boundary]
+                for entry in entries[name]:
+                    self.assertIn(f'runuser -u {users[name]} -- test -r "$NEW/{entry}"', check)
+                self.assertIn('python3 -c', check)
+                # python -c otherwise puts cwd before the candidate PYTHONPATH.
+                self.assertIn('sys.path = [p for p in sys.path if p]', check)
+                for module in imports[name]:
+                    self.assertIn('import '+module, check)
+                self.assertIn('PYTHONPATH="$NEW', check)
+                self.assertIn('exit 1', check)
+
+    def test_service_precheck_failure_exits_without_stop_switch_or_rollback(self):
+        for name in NAMES:
+            for fail in ('service-unreadable', 'service-import'):
+                with self.subTest(name=name, fail=fail):
+                    r, calls, state = self.drive(name, fail)
+                    self.assertNotEqual(r.returncode, 0, r.stdout+r.stderr)
+                    self.assertIn('ABORT', r.stdout+r.stderr)
+                    self.assertNotIn('ROLLBACK', r.stdout+r.stderr)
+                    self.assertNotIn('systemctl stop', calls)
+                    self.assertNotIn('systemctl restart', calls)
+                    self.assertNotIn('systemd-run', calls)
+                    self.assertNotIn('compose build', calls)
+                    self.assertNotIn('up -d', calls)
+                    self.assertNotIn('current.new', calls)
+                    self.assertTrue(state['core'].endswith('/old'))
+                    self.assertTrue(state['attendance'].endswith('/old'))
+                    self.assertIn('original', state['school_config'])
+                    self.assertFalse(state['plugin_present'])
+                    self.assertEqual(state['compose'], 'original compose')
+
+    def test_release_modes_and_private_backup_modes(self):
+        for name in NAMES:
+            with self.subTest(name=name):
+                r, calls, state = self.drive(name)
+                self.assertEqual(r.returncode, 0, r.stdout+r.stderr)
+                self.assertTrue(state['release_modes'])
+                for path, mode in state['release_modes'].items():
+                    expected = 0o755 if path in state['release_directories'] or path.endswith('entrypoint.sh') else 0o644
+                    self.assertEqual(mode, expected, path)
+                self.assertEqual(state['backup_modes'], [0o700])
+                self.assertTrue(state['backup_file_modes'])
+                self.assertTrue(all(mode == 0o600 for mode in state['backup_file_modes']))
+                self.assertEqual(state['config_mode'], 0o600)
 
     def test_success_and_backups_before_switch(self):
         for name in NAMES:
@@ -236,7 +338,7 @@ class Scripts(unittest.TestCase):
         self.assertFalse(state['failed_core'])
 
     def test_existing_release_is_rejected_without_mutation(self):
-        for name in ('core', 'attendance'):
+        for name in NAMES:
             with self.subTest(name=name):
                 r, calls, _ = self.drive(name, existing=True)
                 self.assertNotEqual(r.returncode, 0)
