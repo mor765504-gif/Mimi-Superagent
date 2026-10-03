@@ -27,6 +27,10 @@ Persona runtime deployment (2026-09-25), context configuration (2026-09-26) and 
 
 Re-observe before changing production.
 
+## 并行工程工作流 vNext（设计批准，尚未施工）
+
+入口：[总控指导](../plans/2026-10-03-parallel-workflow-vnext/CONTROL.md)。本次只发布已批准设计、P0–P9施工计划、接口、18项故障验收与启动提示词，不替代下方产品工作流。旧工程继续按AGENTS/REPOSITORY执行；新控制器、热换班与目标侧锁通过对应验收后才启用。模型对照、本人CLI试行和生产操作按指导分别确认授权。
+
 ## Current work streams
 
 These are value/dependency streams, not mandatory microservices or separate review ceremonies.
