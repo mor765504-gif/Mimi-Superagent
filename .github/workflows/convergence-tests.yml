@@ -30,3 +30,19 @@ jobs:
             -r adapters/ebook_acquire/requirements.txt
       - name: Required suites
         run: python .github/scripts/run_required_tests.py
+
+  engineering:
+    # Early P0 platform proof; discovery includes future engineering test modules.
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Required engineering suite
+        run: python .github/scripts/run_required_tests.py engineering/parallel_control/tests
