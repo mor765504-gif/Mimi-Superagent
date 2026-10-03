@@ -332,7 +332,11 @@ def register_tool(registry):
     if registry.__class__.__module__=='tools.registry':
         from tools.registry import no_cache_check_fn
         available=no_cache_check_fn(available)
-    registry.register(name='present_result',toolset='assisthub-ui',schema=schema,handler=present_result,check_fn=available)
+    names=registry.get_all_tool_names() if hasattr(registry,'get_all_tool_names') else ()
+    if 'present_result' not in names:
+        registry.register(name='present_result',toolset='assisthub-ui',schema=schema,handler=present_result,check_fn=available)
+    if 'present_evidence' not in names:
+        registry.register(**evidence_tool_spec())
 
 
 def validate_plain(text):
@@ -735,7 +739,8 @@ def install_base(cls):
 
 def ensure_tool_registered():
     from tools.registry import registry
-    if 'present_result' not in registry.get_all_tool_names():register_tool(registry)
+    names=registry.get_all_tool_names()
+    if 'present_result' not in names or 'present_evidence' not in names:register_tool(registry)
 
 
 def install_turn(cls):
