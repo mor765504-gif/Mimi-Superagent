@@ -33,6 +33,10 @@ def call_tool(name, arguments, *, host_ctx=None):
     if not bound(ctx) or not callable(ctx.get('resolve_blob')) or ctx.get('blob_root') is None:
         return project(unavailable('host_blob_resolver_unconfigured'))
     try:
+        registry = ctx.get('material_registry')
+        if registry is not None:
+            # Host-registered category, never a model-selected data grant.
+            ctx['data_category'] = registry.row(material)['category']
         if name == 'inspect_media':
             result = intake.inspect_media(material, host_ctx=ctx)
         elif name == 'parse_document':

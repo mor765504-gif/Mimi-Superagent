@@ -1,0 +1,151 @@
+# WIRE-MM implementation handoff (2026-10-04)
+
+Repository implementation only. No deployment, network, provider calls, commit,
+merge or push was performed. Worker test baseline: `a41cc18618b240a782301c71469e1e23a9cf9db7`
+plus this scoped working diff. Locally observed `origin/main` was `64a937a2` at
+review; it has no changes relative to this baseline in the ticket's component,
+shared capability contracts or configuration entry. No remote fetch was allowed.
+
+## Production choices
+
+- School default profile: `/home/hermes/.hermes/config.yaml`; service user `hermes`;
+  interpreter `/opt/assisthub-school/venv/bin/python`.
+- Factory: `adapters.multimodal.production:load_host_context`.
+- Root-installed identity/policy projection:
+  `/etc/assisthub-providers/multimodal-host.json`, root:hermes 0640. It contains
+  only `owner`, `chat`, `blob_root`, `free_quota_only_confirmed`; identity comes
+  from the same `/etc/assisthub-school/runtime.json` used by Core. Hermes receives
+  no new access to that private runtime file or to Core's keys/database.
+- Blob/state root: `/var/lib/assisthub-school/multimodal-blobs`, hermes:hermes 0700.
+  Host config stays outside this writable root, protecting the free-only guard.
+- No fixed task placeholder: each authenticated profile MCP invocation gets a
+  host-generated `school-media:<uuid>` task and `school-attempt:<uuid>` attempt.
+  These are local invocation references, **not canonical Core task IDs**.
+- Bailian region `cn-beijing`; default workspace (no workspace field appended and
+  no workspace header). Models exactly `["qwen3-vl-flash","qwen3-asr-flash"]`:
+  the two IDs in the existing synthetic canary. OCR uses VL; no unverified OCR,
+  Omni or filetrans ID is enabled. Never fallback to another model/provider.
+- `data_policy=["image","video","audio"]`: existing adapter categories for
+  D018's screenshots/images, course videos and recordings/meeting audio. Native
+  course PDF/text parsing is local; the registry supplies each material's category.
+- `budget_ref=school:bailian:free-only:200-requests:10800-audio-seconds:v1`;
+  `credential_ref=school:bailian:cn-beijing:default`.
+- Budget calendar: Asia/Shanghai (Bailian cn-beijing). 200 submissions/month;
+  `3 * 3600 = 10800` seconds/month, stored as 10800000 ms. Measured host audio
+  durations round upward to ms; missing/nonfinite duration is denied. Requests
+  reserve before credential access, including failed/ambiguous submissions.
+  Flock serializes writers; temp-file/fsync/replace commits state atomically.
+  Persistent months survive process/restart/month rollover; no automatic reset
+  on quota errors. Repeated dispatch of a reserved attempt is forbidden.
+
+## Deployment and rollback
+
+C0 runs `deploy/gha/mimi-wire-multimodal.sh` as root with reviewed `SRC_REV` and
+`SRC_TGZ`. The archive includes `adapters/` and `core/` as public school-process
+source under `/opt/assisthub-school/releases/<rev>-wire-mm`; it does not switch or
+restart Core. Reuse of that revision is idempotent. An explicitly supplied
+`WIRE_MM_SOURCE` can select an already installed reviewed source tree.
+
+Before unpack/mutation: check one nonempty key assignment by length and regular
+Hermes-owned config. Then verify service-user imports, take private backups and
+baseline school preflight. Only missing nonsecret env fields are appended;
+conflicting/duplicate bindings abort. The key assignment is never printed,
+sourced or rewritten by the append operation. Config patch preserves all other
+field values, owner/mode and copyable ACL/xattrs, and uses atomic replacement.
+An intervening rewrite detected since backup aborts the patch.
+
+The regression gate rejects new failures/disappearing results. As Hermes, check
+real MCP tools/list and host/client/binding construction before and after restarting
+only `hermes-gateway-7944f2ae.service`. Neither verification reads the key, reserves
+budget or calls Bailian. Estimated outage: 5–30 seconds, unmeasured. Failures
+restore config/env/host projection and original env/directory ownership/modes;
+restart the gateway again if restart was attempted. Blob/job/usage state remains.
+
+## Required I0/C0 wiring (production usability is not yet accepted)
+
+1. **Free-only billing:** repository has no proof of a provider-side no-paid-
+   spillover facility. A local request cap is not a money/free-quota guarantee.
+   Factory defaults `free_quota_only_confirmed=false`, returning
+   `free_quota_guard_unverified` / `needs_authorization` before credentials or
+   reservations. C0 must verify a real no-paid-spillover account/provider policy
+   before explicitly attesting true in the root-managed host file. If no such
+   policy exists, leave outbound disabled. Do not treat the canary's free usage
+   or its fake `reserve=1` as such a guarantee. Quota/Arrearage errors latch
+   `budget_exhausted`; clearing that latch requires a separate reviewed action.
+2. **Native tool visibility:** current `adapters/secretary_school/preflight.py`
+   rejects enabled multimodal in `mcp.tool_allowlist` and its RESEARCH_TOOLSETS
+   lacks `mcp-multimodal`. I0/WIRE-MG must update that owned preflight and platform
+   toolsets. The script deliberately does not weaken its regression gate.
+3. **Ingress:** `deploy/hermes/plugins/school_ingress/__init__.py` currently
+   blocks `mcp__multimodal__*`. I0 owns the narrow prefix/authenticated-turn
+   wiring. Forward registered material bytes from authorized Moodle/user ingress
+   through `MaterialRegistry.register`; tools never open model-supplied paths.
+   This ticket cannot change those forbidden ingress/Core paths.
+4. **Canonical usage/task linkage:** the counter, jobs and usage are durable local
+   host state, not a Core ledger. I0 must connect canonical task references and
+   replay/export `record_once` records through existing Core UsageSink ports.
+   No new shared contract type/change is requested.
+
+## Limits and offline evidence
+
+Short WAV ASR is implemented with stdlib. Compressed audio/video extraction uses
+already installed `/usr/bin/ffprobe` and `/usr/bin/ffmpeg`, local file/pipe protocols,
+bounded output/time and private derived artifacts. No binary/dependency installer
+is provided; host availability and real decoding are unverified. Audio >60 s or
+>1 MiB uses the existing filetrans branch, which is explicitly not allowlisted:
+no automatic hosting, upload, chunking or paid fallback. Long lecture ASR needs
+C0's filetrans canary and an authorized single-object hosting port. Native PDF
+needs already installed pypdf 5/6; scanned PDF rasterization is not implemented.
+There is no dedicated OCR MCP tool; existing inspect_visual can read screenshot
+fields using VL, and the internal ocr_image adapter is configured for that ID.
+
+Offline TDD receipts (no skipped tests):
+
+```text
+PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=core:. ~/.hermes/hermes-agent/venv/bin/python -m unittest adapters.multimodal.tests.test_production -v
+RED: Ran 10 tests in 0.006s; FAILED (failures=6, errors=8)
+# Subsequent negative/recovery additions were separately run RED before repairs:
+RecoveryTests: Ran 4 tests; FAILED (failures=2, errors=1)
+IntegrationTests: Ran 2 tests; FAILED (failures=1)
+CounterSafetyTests: Ran 2 tests; FAILED (failures=1)
+QuotaTests (AllocationQuota regression): Ran 2 tests; FAILED (failures=1)
+
+PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=core:. ~/.hermes/hermes-agent/venv/bin/python -m unittest discover -s adapters/multimodal/tests -t . -v
+GREEN: Ran 177 tests in 0.626s; OK
+
+PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=core:. ~/.hermes/hermes-agent/venv/bin/python -m unittest discover -s deploy/gha/tests -p test_mimi_wire_multimodal.py -v
+RED: Ran 5 tests in 0.037s; FAILED (failures=2, errors=1)
+GREEN: Ran 10 tests in 16.000s; OK
+```
+
+Deployment tests run the actual checkout's shell/helper/import/MCP/host checks
+with fake systemctl/runuser/install/chown and synthetic temporary files. They
+prove append idempotence, other-field preservation, private backups, missing/empty/
+duplicate-key abort, no key in stdout/stderr, conflicting bindings, regression
+rejection and verify-failure rollback. Linux ownership/ACL/systemd, archive staging,
+Hermes real ingress/consumer, paid guard availability, provider quality and
+production downtime remain unverified. These are not live acceptance receipts.
+
+## Implemented host interface signatures
+
+```python
+load_host_context() -> dict
+MonthlyBudget.reserve(*, task_ref, attempt_id, budget_ref, model_id, audio_seconds=0) -> str
+MonthlyBudget.reserve_audio(**kwargs) -> str
+MonthlyBudget.claim_dispatch(attempt_id) -> None
+MonthlyBudget.block_quota() -> None
+MonthlyBudget.record_once(attempt_id, record) -> str
+MaterialRegistry.register(ref: MaterialRef, content: bytes, *, category: str) -> MaterialRef
+MaterialRegistry.resolve(ref: MaterialRef) -> Path
+JobStore.create(job: ProviderJob, metadata: dict) -> bool
+JobStore.load(attempt_id) -> tuple[ProviderJob, dict] | None
+JobStore.save(job: ProviderJob, metadata: dict) -> None
+MediaTools.probe(ref: MaterialRef) -> dict
+MediaTools.extract_audio(ref: MaterialRef, track_id) -> MaterialRef
+MediaTools.extract_frames(ref: MaterialRef, timestamps_s) -> list
+MediaTools.read_subtitles(ref: MaterialRef, track_id) -> list
+quota_exhausted(value) -> bool
+```
+
+All material/job/business results consume existing capability/v1 contracts. The
+five MCP names/schemas remain unchanged. OCR's internal adapter remains internal.

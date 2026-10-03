@@ -234,11 +234,9 @@
       "env": {
         "PYTHONPATH": "/opt/assisthub-lean/current/core:/opt/assisthub-lean/current",
         "PYTHONDONTWRITEBYTECODE": "1",
-        "ASSISTHUB_OWNER_REF": "__BIND_AUTHENTICATED_OWNER__",
-        "ASSISTHUB_CHAT_ID": "__BIND_AUTHENTICATED_CHAT__",
-        "ASSISTHUB_TASK_REF": "__BIND_AUTHENTICATED_TASK__",
-        "ASSISTHUB_CAPABILITY_HOST_FACTORY": "__TRUSTED_HOST_MODULE__:load_host_context",
-        "ASSISTHUB_BLOB_ROOT": "__HOST_CONTROLLED_BLOB_ROOT__",
+        "ASSISTHUB_CAPABILITY_HOST_FACTORY": "adapters.multimodal.production:load_host_context",
+        "ASSISTHUB_MULTIMODAL_HOST": "/etc/assisthub-providers/multimodal-host.json",
+        "ASSISTHUB_BLOB_ROOT": "/var/lib/assisthub-school/multimodal-blobs",
         "ASSISTHUB_BAILIAN_ENV": "/etc/assisthub-providers/bailian.env"
       }
     },

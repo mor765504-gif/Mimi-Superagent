@@ -154,7 +154,7 @@ def transcribe_audio(material_ref: MaterialRef, options, *, host_ctx, client) ->
         return _failure_result('filetrans_terms_not_supported')
     model = 'qwen3-asr-flash-filetrans' if asynchronous else 'qwen3-asr-flash'
     task = dict(task_ref=task_ref, attempt_id=attempt_id, model_id=model, data_category=category,
-                options=dict(options), payload={})
+                options=dict(options), payload={}, audio_seconds=profile['duration_s'])
     try:
         client.validate(task, binding, asynchronous=asynchronous)
     except BailianError as error:
