@@ -136,7 +136,7 @@ W1 集成头 `8253ccef` 合并检查：Python 274 项与 Node 120 项全部 OK�
 
 | 项 | 状态 | 说明 |
 |---|---|---|
-| 课程/学期身份 | fetched | 9 门在读课程中唯一匹配 3782 的一门（2026 年 S2 学期在读） |
+| 课程/学期身份 | fetched | 9 门在读（timeline inprogress）课程中唯一匹配 3782 的一门；具体学期字段本轮未单独核对 |
 | A2 组件识别 | fetched | assign「Assessment 2 (A2) (Weightage 30%)」+ lti「A2 Peer evaluation」，没有被猜成单一对象 |
 | 作业正文 | fetched | 网页快照（web_snapshot）加文本提取 |
 | 开放、截止日期 | fetched | 保留原文 |
@@ -152,7 +152,7 @@ W1 集成头 `8253ccef` 合并检查：Python 274 项与 Node 120 项全部 OK�
 
 ### 8.3 费用与验证范围
 
-- 付费 API：百炼 4 次调用（ASR 2 次、VL 1 次、反例 0 次发送），走新人免费额度；控制台账单未核对，记为未核实。其余 provider 零调用。
+- 付费 API：百炼实际发出 3 次请求（直接调用 ASR 1 次、VL 1 次；经 M2 客户端 ASR 1 次；反例在发送前被拒绝），走新人免费额度；控制台账单未核对，记为未核实。其余 provider 零调用。
 - 工程模型：Sol 6.1 High 47 次 codex 会话，约 532 万 token；Luna High 验收 7+2 次会话；全部走订阅登录，不折算 API 价格。
 
 ### 8.4 未通过或未开启的门（需要用户决定）
