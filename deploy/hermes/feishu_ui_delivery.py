@@ -19,6 +19,21 @@ import re
 NAMESPACE='assisthub.ui.v1'
 
 
+def _callback_diagnostic(stage, *, operator=None, same_loop=None, status=None, error=None):
+    # Only fixed stage/status labels, presence booleans and exception class names.
+    # Never pass payloads, identifiers, labels, exception messages or tracebacks.
+    import logging
+    fields={'stage':stage}
+    if operator is not None:
+        for name in ('open_id','user_id','union_id'):
+            fields[name+'_present']=bool(getattr(operator,name,None))
+    if same_loop is not None:fields['same_loop']=bool(same_loop)
+    if status is not None:fields['status']=status
+    if error is not None:fields['error_type']=type(error).__name__
+    try:logging.getLogger('gateway.feishu_ui').info('callback %s',json.dumps(fields,sort_keys=True))
+    except Exception:pass # Diagnostics must not change acceptance/response behavior.
+
+
 @dataclass(frozen=True)
 class TrustedTurn:
     app: str
@@ -519,7 +534,13 @@ async def _callback_bound(adapter,card,operator):
     source.message_id=old.root_message_id
     sid=_current_session(adapter,source)
     b=bind_turn(adapter,source,sid,old.turn,old.root_message_id)
-    return b if b and UiStore.scope(b.turn)==UiStore.scope(old) and b.session_key==route.get('session_key') else None
+    if not b:
+        _callback_diagnostic('reject_native_binding',status='rejected');return None
+    if UiStore.scope(b.turn)!=UiStore.scope(old):
+        _callback_diagnostic('reject_actor_scope',status='rejected');return None
+    if b.session_key!=route.get('session_key'):
+        _callback_diagnostic('reject_session_route',status='rejected');return None
+    return b
 
 
 def selected_card(bound,card):
@@ -576,17 +597,32 @@ def disable_choice_wire(wire,card,cid):
 async def accept_callback(adapter,data):
     from types import SimpleNamespace
     event=getattr(data,'event',None);value=callback_value(getattr(getattr(event,'action',None),'value',None))
-    if value is None:return dict(status='rejected')
+    if value is None:
+        raw=getattr(getattr(event,'action',None),'value',None)
+        if isinstance(raw,dict) and raw.get('namespace')==NAMESPACE:_callback_diagnostic('reject_value',status='rejected')
+        return dict(status='rejected')
     # Journal path is profile-scoped native runtime home, not callback-controlled.
-    if getattr(adapter,'_owner_profile',None) not in (None,'default'):return dict(status='rejected')
+    if getattr(adapter,'_owner_profile',None) not in (None,'default'):
+        _callback_diagnostic('reject_profile',status='rejected');return dict(status='rejected')
     store=adapter_store(adapter)
     try:card=store.card(value['card_id'])
-    except (KeyError,OSError,ValueError):return dict(status='rejected')
+    except (KeyError,OSError,ValueError) as exc:
+        _callback_diagnostic('reject_journal_lookup',status='rejected',error=exc);return dict(status='rejected')
     turn=TrustedTurn(**card['turn']);ctx=getattr(event,'context',None);operator=getattr(event,'operator',None)
-    if (getattr(getattr(data,'header',None),'app_id',None)!=turn.app or getattr(ctx,'open_chat_id',None)!=turn.chat or getattr(ctx,'open_message_id',None)!=card.get('message_id') or not adapter._is_interactive_operator_authorized(getattr(operator,'open_id',''))):return dict(status='rejected')
-    b=await _callback_bound(adapter,card,operator)
+    if getattr(getattr(data,'header',None),'app_id',None)!=turn.app:
+        _callback_diagnostic('reject_app',status='rejected');return dict(status='rejected')
+    if getattr(ctx,'open_chat_id',None)!=turn.chat:
+        _callback_diagnostic('reject_chat',status='rejected');return dict(status='rejected')
+    if getattr(ctx,'open_message_id',None)!=card.get('message_id'):
+        _callback_diagnostic('reject_message',status='rejected');return dict(status='rejected')
+    if not adapter._is_interactive_operator_authorized(getattr(operator,'open_id','')):
+        _callback_diagnostic('reject_operator_authorization',status='rejected');return dict(status='rejected')
+    try:b=await _callback_bound(adapter,card,operator)
+    except Exception as exc:
+        _callback_diagnostic('binding_exception',error=exc);raise
     if not b:return dict(status='rejected')
     result=b.store.accept(value['card_id'],value['revision'],value['button_id'],b.turn)
+    _callback_diagnostic('decision',status=result['status'])
     if result['status'] in ('accepted','duplicate'):
         eid=result.get('event_id')
         if eid:adapter._submit_on_loop(adapter._loop,dispatch_accepted(b,eid))
@@ -643,6 +679,7 @@ def install_adapter(cls):
     def callback(self,data):
         value=getattr(getattr(getattr(data,'event',None),'action',None),'value',None)
         if not isinstance(value,dict) or value.get('namespace')!=NAMESPACE:return old_callback(self,data)
+        _callback_diagnostic('arrival',operator=getattr(data.event,'operator',None))
         result=dict(status='unknown')
         if self._loop_accepts_callbacks(self._loop):
             try:
@@ -650,8 +687,11 @@ def install_adapter(cls):
                 # event loop waiting for itself, never cancel an uncertain acceptance.
                 try:same_loop=asyncio.get_running_loop() is self._loop
                 except RuntimeError:same_loop=False
+                _callback_diagnostic('loop',same_loop=same_loop)
                 if not same_loop:result=asyncio.run_coroutine_threadsafe(accept_callback(self,data),self._loop).result(timeout=2)
-            except Exception:pass
+            except Exception as exc:_callback_diagnostic('dispatch_exception',error=exc)
+        else:_callback_diagnostic('loop_unavailable')
+        _callback_diagnostic('response',status=result['status'])
         from lark_oapi.event.callback.model.p2_card_action_trigger import CallBackToast
         response=self._card_response(result.get('card'))
         if response is not None:
