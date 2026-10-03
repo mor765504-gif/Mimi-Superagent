@@ -7,14 +7,15 @@ import {
   courseCodeFromName, currentTeachingWeek, imageLocator, isAttendanceCandidate, linkedDocuments,
   groupDiscussionLinks, postContentHash, selectContentImages, sha256, shouldCaptureDiscussion, teachingPeriodFromName, weekFromText,
 } from "./attendance_helpers.mjs";
+import { loadTeachingCalendar, weekFor } from "./calendar.mjs";
 
-const week1Start = process.env.ATTENDANCE_WEEK1_START || "2026-07-27";
 const periodFilter = process.env.ATTENDANCE_TEACHING_PERIOD || "S2 2026";
 const recaptureMs = Number(process.env.ATTENDANCE_RECAPTURE_MINUTES || 60) * 60_000;
 const debugDir = process.env.ATTENDANCE_DEBUG_DIR || "";
 const MAX_IMAGE_BYTES = 8 * 1024 * 1024;
 
 const lastCaptured = new Map(); // discussionId -> epoch ms (process lifetime)
+const calendarRevisions = new WeakMap(); // recapture map -> last period/revision
 
 async function settle(page, timeout = 15_000) {
   await page.waitForLoadState("networkidle", { timeout }).catch(() => {});
@@ -238,15 +239,25 @@ export async function discoverAttendanceTargets(page, courses) {
 }
 
 const legacyPolicy = ({ weekHint, lastCapturedAt, now, currentWeek }) =>
-  shouldCaptureDiscussion({ weekHint, lastCapturedAt, now, currentWeek, recaptureMs });
+  shouldCaptureDiscussion({ weekHint: currentWeek == null ? null : weekHint, lastCapturedAt, now, currentWeek, recaptureMs });
 
 // Fast path: scan cached forum targets only; open a discussion when the
 // policy says so. options.page reuses a caller-owned page (left open).
 export async function captureAttendanceTargets(context, pool, targets, options = {}) {
   const stats = { courses: 0, forums: 0, discussions: 0, posts: 0, images: 0, unreadable: 0, newAssets: 0, errors: [] };
   const now = options.now ?? Date.now();
-  const currentWeek = options.currentWeek ?? currentTeachingWeek(new Date(now), week1Start);
+  const calendarSource = process.env.ATTENDANCE_CALENDAR_SOURCE || "calendar";
+  const calendar = Object.hasOwn(options, "calendar") ? options.calendar : calendarSource === "legacy" ? null : await loadTeachingCalendar(
+    targets[0]?.period || periodFilter, { query: pool.query?.bind(pool) },
+  ).catch(() => null);
+  const calendarWeek = calendarSource === "legacy"
+    ? { week: currentTeachingWeek(new Date(now), undefined, { source: "legacy" }), calendar_revision: "legacy" }
+    : weekFor(new Date(now), calendar);
+  const currentWeek = Object.hasOwn(options, "currentWeek") ? options.currentWeek : calendarWeek.week;
   const seenMap = options.lastCaptured || lastCaptured;
+  const calendarRevision = options.calendarRevision ?? calendarWeek.calendar_revision;
+  if (calendarRevisions.has(seenMap) && calendarRevisions.get(seenMap) !== calendarRevision) seenMap.clear();
+  calendarRevisions.set(seenMap, calendarRevision);
   const shouldCapture = options.shouldCapture || legacyPolicy;
   const dumpDir = options.debugDir ?? debugDir;
   const ownPage = !options.page;
