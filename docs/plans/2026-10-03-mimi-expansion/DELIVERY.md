@@ -166,3 +166,28 @@ W1 集成头 `8253ccef` 合并检查：Python 274 项与 Node 120 项全部 OK�
 ### 8.5 回滚
 
 所有新能力在配置样例中默认关闭；school 的变化只有启用 mimi_capabilities 和 `fallback_providers: []`，回滚时还原该样例即可。考勤采集可以用 `MOODLE_TRANSPORT=browser`、`ATTENDANCE_CALENDAR_SOURCE=legacy` 回到旧路径。Core 的 schema v17/v18 只能前滚：回滚代码时必须保留 v18 兼容，不能降级 schema_meta。生产环境没有部署，所以没有生产回滚动作。
+
+## 9. 部署记录（AUTH-6，用户 2026-10-03 批准第 0–3 步）
+
+| 步 | 结果 | 生产读回（2026-10-03 23:2x +08） |
+|---|---|---|
+| 0 合入 main | 完成 | #154、#159（九地区）、#160/#163/#164（部署脚本）、#162（Core 启动容错） |
+| 1 Lean Core | **DEPLOYED**（第 4 次尝试） | `/opt/assisthub-lean/current` → `releases/900fd55e345e-mimi-expansion`，schema 18；`get_moodle_assignments`、`get_attendance` 均 ok；新 Moodle 工具不经 Core MCP 暴露 |
+| 2 school | **DEPLOYED**（第 2 次尝试） | school 插件目录含 `mimi_capabilities`，`plugins.enabled` 已包含它，`delegation.fallback_providers: []`；preflight 回归门槛无新增失败 |
+| 3 考勤 / Moodle 容器 | **DEPLOYED** | `/opt/assisthub/attendance/current` → `releases/86f167cd78b2-mimi-expansion`；容器 healthy；`MOODLE_TRANSPORT` 未设置（仍走浏览器）；周次读 teaching_weeks；attendance-watcher、moodle-full-sync、两个 spool 均 green |
+
+### 事故与修复（第 1 步）
+- 第 1–3 次尝试都在切换后失败并回滚。直接原因：部署脚本里的 `umask 077` 让新 release 只有 root 可读（RW-DEP 已修，并加了停服前以服务用户身份做的可读、可导入预检）。
+- 回滚期间 Core 两次无法启动（约 22:17–22:22、22:23–22:25 +08）：`/home/hermes/.hermes/config.yaml` 上授予 assisthub-core 读权限的 ACL 会在 Hermes 定期重写配置时丢失；旧版 Core 启动时的 school 技能可见性核对因此失败并以 78 退出。处理：手工补回 ACL 恢复服务；#162 让单个技能核对失败不再中止 Core 启动（环境问题记 degraded，撤权仍是强制的）。
+- 期间另一条 Lark UI 修复线（Codex，#161）也在操作生产，重启过 Hermes 网关。
+- 数据：回滚恢复的是停写后的最终快照，期间事件经 spool 重放，没有观察到丢失。
+
+### 部署后仍未关闭的项
+- `school-visibility:default:hisho-meeting-materials` 为 yellow（degraded）：Hermes 会持续重写 config.yaml 并冲掉 ACL，Core 无法核实该技能的可见性。需要一个不依赖 ACL 的根治方案（例如 Hermes 保存配置时保留 ACL，或给 Core 提供一份专用的只读技能目录声明）。
+- 部署前就已存在的失败 unit `run-u211419.service`，与本次无关。
+- 未部署：Lark 证据卡片（需要 U5 设备验收）；Moodle 原件包工具接入日常秘秘（需要在 VPS 上建立 Moodle 会话）；百炼 key（需要用户放入 `/etc/assisthub-providers/bailian.env`）。
+
+### 回滚
+- Core：把 `current` 切回 `releases/159d4592afb1-mail-openrouter-si-nothing-fare-order`，并恢复 `/root/runcaihub-backups/mimi-expansion-core-*` 中的 schema-16 快照（会丢失快照之后的写入；schema 只能前滚）。
+- school：恢复 `/root/runcaihub-backups/mimi-expansion-school-*` 中的 config.yaml 和 plugins，然后重启。
+- 考勤：恢复旧 release、moodle 目录和 `moodle-rollback:*` 镜像标签；或者只设 `ATTENDANCE_CALENDAR_SOURCE=legacy`。
