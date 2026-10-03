@@ -91,24 +91,85 @@ class TrustedScenarioCommand:
 
 
 def refresh_visibility(store, service, owner):
-    """Restart/resume guard: pauses hide views, only actual revokes are permanent."""
+    """Revoke fail-closed first; isolate optional per-head visibility failures.
+
+    Target discovery is read before any visibility mutation. An unavailable
+    environment leaves the current view alone. Health uses the existing Store
+    writer and hermes source so get_source_health can read it back.
+    """
+    from adapters.secretary_school.discovery import NativeDiscoveryEnvironmentError
     records=LearningRecords(store,owner)
     with store._lock:
         revoked=store.conn.execute("SELECT id FROM school_enrollments WHERE owner=? AND state='revoked'",(owner,)).fetchall()
         heads=store.conn.execute('SELECT h.profile,h.skill_id,c.candidate_json FROM secretary_skill_heads h '
             'JOIN secretary_skill_candidates c ON c.skill_id=h.skill_id AND c.version=h.version').fetchall()
     from datetime import datetime, timezone
+    def report(row, health, reason):
+        store.report_health([{
+            'component_id': 'school-visibility:' + row['profile'] + ':' + row['skill_id'],
+            'source': 'hermes', 'health': health, 'reason_code': reason,
+            'summary': json.dumps({'profile': row['profile'], 'skill_id': row['skill_id'],
+                                   'reason': reason}, sort_keys=True),
+            'observed_at': datetime.now(timezone.utc).isoformat(),
+        }])
+
+    def failure_reason(exc, operation):
+        if isinstance(exc, NativeDiscoveryEnvironmentError):
+            return exc.code
+        # Do not persist arbitrary exception messages (which can contain content).
+        codes = {'native_skill_readback_mismatch', 'native_skill_still_visible',
+                 'approved_head_absent', 'approved_head_mismatch', 'visibility_readback_unknown'}
+        if str(exc) in codes:
+            return str(exc)
+        if str(exc) == 'quarantine readback unconfirmed':
+            return 'quarantine_readback_unconfirmed'
+        return operation + '_unavailable'
+
+    mismatches = {'native_skill_readback_mismatch', 'native_skill_still_visible',
+                  'approved_head_absent', 'approved_head_mismatch', 'visibility_readback_unknown'}
+    # No degradation handler encloses revocation: its security semantics remain
+    # mandatory, including discovery/readback failures in the revoke hook.
     for row in revoked:
         store._school_release_revoke(row['id'],datetime.now(timezone.utc))
     for row in heads:
         draft=json.loads(row['candidate_json']); refs=tuple(draft.get('sources',{}))
         observed=records.read(refs)
         status=service.discovery_status(row['profile'],row['skill_id'])
-        if status['status']!='ok' or any(not observed.get(ref,{}).get('active') for ref in refs):
-            service.publisher.quarantine(row['profile'],row['skill_id'])
-        else:
-            service.publisher.restore_visibility(row['profile'],row['skill_id'],
-                {key:status[key] for key in ('version','content_hash')})
+        quarantine = status['status']!='ok' or any(not observed.get(ref,{}).get('active') for ref in refs)
+        try:
+            seen = service.publisher.discovery.reload_view(row['profile'], row['skill_id'])
+            if not quarantine and seen is not None:
+                quarantine = seen != {key:status[key] for key in ('version','content_hash')}
+        except NativeDiscoveryEnvironmentError as exc:
+            report(row, 'degraded', exc.code)
+            continue
+        except ValueError as exc:
+            if str(exc) in mismatches:
+                quarantine = True
+            else:
+                report(row, 'degraded', failure_reason(exc, 'discovery'))
+                continue
+        except Exception as exc:
+            report(row, 'degraded', failure_reason(exc, 'discovery'))
+            continue
+        operation = 'quarantine' if quarantine else 'restore_visibility'
+        try:
+            if quarantine:
+                service.publisher.quarantine(row['profile'],row['skill_id'])
+            else:
+                try:
+                    service.publisher.restore_visibility(row['profile'],row['skill_id'],
+                        {key:status[key] for key in ('version','content_hash')})
+                except (ValueError, RuntimeError) as exc:
+                    if isinstance(exc, NativeDiscoveryEnvironmentError) or str(exc) not in mismatches:
+                        raise
+                    quarantine = True
+                    operation = 'quarantine'
+                    service.publisher.quarantine(row['profile'],row['skill_id'])
+        except Exception as exc:
+            report(row, 'degraded', failure_reason(exc, operation))
+            continue
+        report(row, 'healthy', 'visibility_quarantined' if quarantine else 'visibility_confirmed')
 
 
 def release_factory(*, owner, root, profiles, school_uid, discovery, tools, scenarios, confirmations):

@@ -13,7 +13,7 @@ import threading
 from .turn_auth import TurnVerifier, load_key
 from .runtime import SchoolBroker
 from .broker import BrokerServer
-from .discovery import HermesDiscovery
+from .discovery import HermesDiscovery, NativeDiscoveryEnvironmentError
 from .preflight import _env
 from adapters.intelligence.usage import UsageSink
 from assisthub_core.skills_release.runtime import BoundConfirmations, TrustedScenarioCommand, release_factory
@@ -83,8 +83,20 @@ def main(argv=None):
         provider,valid=_env(provider_path.read_text())
         if not valid:raise ValueError('provider_env_invalid')
         core,ipc=build_runtime(config,provider_env=provider)
-    except Exception:
-        __import__('sys').stderr.write('school Core runtime configuration/setup unavailable.\n');return 78
+    except Exception as exc:
+        # Never print arbitrary exception text, provider values or config contents.
+        codes = NativeDiscoveryEnvironmentError.CODES | {
+            'selected_release_source_mismatch', 'distinct_school_user_required',
+            'private_core_runtime_config_required', 'private_provider_env_required',
+            'provider_env_invalid', 'private_turn_key_required', 'turn_key_must_be_32_raw_bytes',
+            'turn_key_ancestry_unsafe', 'trusted_scenario_executable_required',
+            'untrusted_scenario_executable', 'scenario_executable_unavailable',
+            'scenario_usage_replay_pending',
+        }
+        code = str(exc) if str(exc) in codes else 'runtime_setup_unavailable'
+        __import__('sys').stderr.write(
+            f'school Core runtime configuration/setup unavailable: {type(exc).__name__} {code}\n')
+        return 78
     stopped=threading.Event()
     for sig in (signal.SIGTERM,signal.SIGINT):signal.signal(sig,lambda *_:stopped.set())
     started=False
