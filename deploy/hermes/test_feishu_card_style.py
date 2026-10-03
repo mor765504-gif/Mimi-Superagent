@@ -10,6 +10,18 @@ class StyleTests(unittest.TestCase):
         self.assertIsNotNone(importlib.util.find_spec('feishu_card_style'), 'U1 style module missing')
         self.style = importlib.import_module('feishu_card_style')
 
+    def test_panel_omits_invalid_transparent_enum_and_uses_official_default(self):
+        # Live Lark 230099 / 11310 rejects background_color='transparent'.
+        # Official JSON 2.0 panel docs: optional field, default transparent.
+        child=self.style.plain('synthetic detail')
+        panel=self.style.panel('合成详情',[child])
+        self.assertNotIn('background_color',panel)
+        self.assertNotIn('background_color',panel['header'])
+        self.assertFalse(panel['expanded'])
+        self.assertEqual(panel['padding'],'0px')
+        self.assertEqual(panel['header']['icon_position'],'right')
+        self.assertEqual(panel['elements'],[child])
+
     def test_dark_light_tokens_and_unknown_tile(self):
         tokens = self.style.style_tokens()
         self.assertEqual(tokens['color']['cus-group'], {'light_mode': 'rgba(120,120,128,0.08)', 'dark_mode': 'rgba(118,118,128,0.18)'})

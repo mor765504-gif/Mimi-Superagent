@@ -1,6 +1,8 @@
 import concurrent.futures
 import importlib
 import json
+import os
+import subprocess
 from pathlib import Path
 import tempfile
 import unittest
@@ -137,6 +139,85 @@ class DeliveryTests(unittest.TestCase):
         self.assertNotIn('conclusion',raw)
         self.assertNotIn('source_url',raw)
 
+    def choice_snapshot(self):
+        from feishu_result_cards import validate_result,render_result
+        wire=render_result(validate_result({'conclusion':'私有合成事实','groups':[],'buttons':[{'id':'a','label':'接着查','kind':'primary'},{'id':'b','label':'先这样','kind':'secondary'}]}),capabilities={'card_id':self.card,'revision':1})
+        payload=json.dumps(wire,ensure_ascii=False)
+        self.store.save_choice_wire(self.card,self.turn,payload)
+        fingerprint=self.ui.digest(['interactive',payload]);self.store.begin_delivery(self.turn,fingerprint)
+        self.store.delivery_state(self.turn,fingerprint,'delivered',message_id='remote')
+        return wire,self.store._choice_wire_path(self.card)
+
+    def test_choice_snapshot_is_private_exact_and_outside_dedup_journal(self):
+        wire,path=self.choice_snapshot()
+        self.assertEqual(path.stat().st_mode&0o777,0o600)
+        self.assertEqual(path.parent.stat().st_mode&0o777,0o700)
+        self.assertNotIn('私有合成事实',self.path.read_text())
+        self.assertEqual(self.ui.UiStore(self.path,clock=lambda:100).choice_wire(self.card),wire)
+
+    def test_choice_snapshot_rejects_binding_payload_and_delivery_identity_changes(self):
+        wire,path=self.choice_snapshot();original=path.read_bytes()
+        changes={'turn':dict(self.ui.asdict(self.turn),user='other'),'card_id':'0'*32,'revision':2,'expires':999,'payload':json.dumps({'body':{'elements':[]}}),'payload_digest':'wrong'}
+        for key,value in changes.items():
+            with self.subTest(key=key):
+                record=json.loads(original);record[key]=value;path.write_text(json.dumps(record))
+                with self.assertRaises(ValueError):self.store.choice_wire(self.card)
+                path.write_bytes(original)
+        with self.store.transaction() as state:
+            state['deliveries'][self.ui.digest([self.ui.NAMESPACE,self.ui.asdict(self.turn),'result'])]['payload_digest']='changed'
+        with self.assertRaises(ValueError):self.store.choice_wire(self.card)
+        with self.assertRaises(ValueError):self.store.save_choice_wire(self.card,self.turn,json.dumps(wire))
+
+    def test_choice_snapshot_expiry_prunes_only_wire_and_keeps_unknown_event(self):
+        from dataclasses import replace
+        wire,path=self.choice_snapshot();eid=self.store.accept(self.card,1,'a',self.turn)['event_id']
+        self.store.claim(eid);self.store.settle(eid,'unknown');before=self.path.read_bytes()
+        self.store.clock=lambda:100+86401
+        self.assertIsNone(self.store.choice_wire(self.card));self.assertEqual(self.path.read_bytes(),before)
+        turn=replace(self.turn,turn='fresh')
+        cid=self.store.create_choice(turn,[{'id':'a','label':'接着查'}],active=False)
+        self.store.save_choice_wire(cid,turn,json.dumps(wire))
+        self.assertFalse(path.exists());self.assertEqual(self.store.event_status(eid),'unknown')
+        self.assertEqual(self.store.card(self.card)['state'],'selected');self.assertIsNone(self.store.claim(eid))
+
+    def test_choice_snapshot_rejects_oversize_and_public_or_symlink_storage(self):
+        from feishu_result_cards import CardLimitExceeded
+        with self.assertRaises(CardLimitExceeded):self.store.save_choice_wire(self.card,self.turn,'x'*(self.ui.CHOICE_WIRE_BYTES+1))
+        wire,path=self.choice_snapshot()
+        path.chmod(0o644)
+        with self.assertRaises(ValueError):self.store.choice_wire(self.card)
+        path.chmod(0o600);original=path.read_bytes();path.unlink();elsewhere=path.parent/'private-original';elsewhere.write_bytes(original);path.symlink_to(elsewhere)
+        with self.assertRaises(ValueError):self.store.choice_wire(self.card)
+
+    def test_choice_snapshot_cleanup_isolates_each_bad_record_without_deleting_it(self):
+        from dataclasses import replace
+        wire,path=self.choice_snapshot();valid=path.read_bytes()
+        cases=('bad_json','missing_expiry','not_dict','bad_expiry_type','public','symlink','unreadable')
+        original_read=Path.read_text
+        for index,case in enumerate(cases):
+            with self.subTest(case=case):
+                bad=path.parent/('%032x.json'%(index+1))
+                if case=='bad_json':bad.write_text('{')
+                elif case=='missing_expiry':
+                    record=json.loads(valid);del record['expires'];bad.write_text(json.dumps(record))
+                elif case=='not_dict':bad.write_text('[]')
+                elif case=='bad_expiry_type':
+                    record=json.loads(valid);record['expires']='expired';bad.write_text(json.dumps(record))
+                elif case=='symlink':bad.symlink_to(path)
+                else:bad.write_bytes(valid)
+                if not bad.is_symlink():bad.chmod(0o644 if case=='public' else 0o600)
+                before=bad.read_bytes()
+                def unreadable(p,*a,**kw):
+                    if p==bad:raise OSError('synthetic unreadable snapshot')
+                    return original_read(p,*a,**kw)
+                turn=replace(self.turn,turn='new-after-'+case)
+                cid=self.store.create_choice(turn,[{'id':'a','label':'接着查'}],active=False)
+                with patch.object(Path,'read_text',unreadable) if case=='unreadable' else patch.object(Path,'read_text',original_read):
+                    self.store.save_choice_wire(cid,turn,json.dumps(wire))
+                self.assertEqual(bad.read_bytes(),before)
+                self.assertTrue(self.store._choice_wire_path(cid).exists())
+                bad.unlink()
+
 class RecoveryTests(unittest.TestCase):
     setUp=DeliveryTests.setUp
     def accepted(self):
@@ -235,6 +316,187 @@ class SendTests(unittest.IsolatedAsyncioTestCase):
         await self.ui.deliver_once(self.store,self.turn,'interactive','result',send,read)
         await self.ui.deliver_once(self.store,self.turn,'interactive','steps',send,read,slot='progress')
         self.assertEqual(len(sent),2);self.assertEqual([s[1] for s in sent],[True,False])
+
+@unittest.skipUnless(os.environ.get('HERMES_UI_AUDITED_SOURCE_ROOT'), 'actual audited native secret scope required')
+class NativeCallbackScopeTests(unittest.TestCase):
+    def test_callback_uses_native_guarded_scope_and_preserves_profile_isolation(self):
+        runtime=Path(os.environ['HERMES_UI_AUDITED_SOURCE_ROOT'])
+        interpreter=Path(os.environ['HERMES_UI_PYTHON'])
+        with tempfile.TemporaryDirectory() as temp:
+            home=Path(temp).resolve()
+            env=dict(PATH=os.environ.get('PATH','/usr/bin:/bin'),
+                     PYTHONPATH=str(Path(__file__).resolve().parent)+os.pathsep+str(runtime),
+                     HERMES_HOME=str(home),PYTHONDONTWRITEBYTECODE='1')
+            for boundary in ('callback','text','recover','recover_isolation'):
+                with self.subTest(boundary=boundary):
+                    env['UI_SCOPE_TEST_BOUNDARY']=boundary
+                    boundary_home=home/boundary;boundary_home.mkdir()
+                    env['HERMES_HOME']=str(boundary_home)
+                    result=subprocess.run([str(interpreter),'-c',GUARDED_CALLBACK_SCOPE],env=env,
+                                          capture_output=True,text=True,timeout=60)
+                    self.assertEqual(result.returncode,0,result.stdout) # Never expose native exception messages/notes.
+                    self.assertIn('NATIVE_CALLBACK_SCOPE_PASS',result.stdout)
+
+
+GUARDED_CALLBACK_SCOPE=r'''
+import asyncio,os,weakref
+from contextlib import nullcontext
+from pathlib import Path
+from types import SimpleNamespace as NS
+from unittest.mock import patch
+from dataclasses import replace
+import feishu_ui_delivery as ui
+from gateway.run_turn import GatewayTurnMixin
+from gateway.run import _profile_runtime_scope
+from gateway.session_identity import RoutingIdentity
+from hermes_constants import get_hermes_home
+from agent import secret_scope as secrets
+home=Path(os.environ['HERMES_HOME']); primary=home/'primary'; secondary=home/'secondary'
+primary.mkdir();secondary.mkdir()
+primary.joinpath('.env').write_text('HERMES_FEISHU_UI_MODE=test\nHERMES_FEISHU_UI_TEST_CHAT_IDS=chat\n')
+secondary.joinpath('.env').write_text('HERMES_FEISHU_UI_MODE=legacy\nHERMES_FEISHU_UI_TEST_CHAT_IDS=other-chat\n')
+class Adapter:pass
+adapter=Adapter();adapter._app_id='app';adapter._owner_profile=None
+identity=RoutingIdentity('default','default',primary,primary,multiplexed=True,transport=weakref.ref(adapter))
+adapter._canonicalize=lambda source:identity
+adapter._source_session_key=lambda source:'native-session-key'
+adapter.build_source=lambda **kw:NS(platform=NS(value='feishu'),**kw)
+source=adapter.build_source(chat_id='chat',chat_type='group',user_id='user',message_id='root',thread_id=None)
+env={'HERMES_FEISHU_UI_MODE':'test','HERMES_FEISHU_UI_TEST_CHAT_IDS':'chat'}
+b=ui.bind_turn(adapter,source,'sid','inbound','root',env=env)
+cid=b.store.create_choice(b.turn,[{'id':'go','label':'接着查'}],message_id='card-message',route={'chat_type':'group','thread_id':None,'session_key':'native-session-key'})
+class Runner(GatewayTurnMixin):
+    config=NS(multiplex_profiles=True)
+    session_store=NS(lookup_by_session_key=lambda key:NS(session_id='sid'))
+    def _resolve_profile_home_for_source(self,source):return adapter._canonicalize(source).runtime_home
+    def _profile_scope_for_source(self,source):
+        scope_homes.append(self._resolve_profile_home_for_source(source))
+        return super()._profile_scope_for_source(source)
+scope_homes=[];adapter.gateway_runner=Runner()
+async def sender(operator):return {'user_id':operator.user_id or operator.open_id,'user_name':'synthetic','user_id_alt':operator.union_id}
+adapter._resolve_sender_profile=sender
+adapter._is_interactive_operator_authorized=lambda uid:uid=='user'
+adapter._loop=None
+dispatch_contexts=[];scheduled=[]
+async def check_task_scope():
+    await asyncio.sleep(0)
+    dispatch_contexts.append((get_hermes_home(),secrets.get_secret('HERMES_FEISHU_UI_MODE')))
+def submit(loop,coro):
+    if coro.cr_code.co_name=='dispatch_accepted':scheduled.append(asyncio.create_task(check_task_scope()))
+    coro.close();return True
+adapter._submit_on_loop=submit
+value={'namespace':ui.NAMESPACE,'card_id':cid,'revision':1,'button_id':'go'}
+data=NS(header=NS(app_id='app'),event=NS(action=NS(value=value),operator=NS(open_id='user',user_id='user',union_id='alt'),context=NS(open_chat_id='chat',open_message_id='card-message'),profile='secondary'))
+async def main():
+    secrets.set_multiplex_active(True)
+    token=secrets.set_secret_scope(None)
+    try:
+        # The REAL fail-closed guard must reject even if process env contains a value.
+        os.environ['HERMES_FEISHU_UI_MODE']='enabled'
+        try:ui.ui_env()
+        except secrets.UnscopedSecretError as exc:assert exc.secret_name=='HERMES_FEISHU_UI_MODE'
+        else:raise AssertionError('unscoped guard did not fire')
+        boundary=os.environ['UI_SCOPE_TEST_BOUNDARY']
+        if boundary!='callback':
+            hits=[];original_env=ui.ui_env
+            def traced_env():
+                try:return original_env()
+                except secrets.UnscopedSecretError as exc:
+                    hits.append(exc.secret_name);raise
+            async def checked_dispatch(bound,event_id):
+                assert get_hermes_home()==primary
+                assert secrets.get_secret('HERMES_FEISHU_UI_MODE')=='test'
+                dispatch_contexts.append('recovered')
+            if boundary=='text':
+                async def old_inbound(self,event):
+                    assert get_hermes_home()==primary
+                    assert secrets.get_secret('HERMES_FEISHU_UI_MODE')=='test'
+                    return 'native-text'
+                async def noop(*a,**k):pass
+                Adapter._on_card_action_trigger=lambda self,data:'other-namespace'
+                Adapter._dispatch_inbound_event=old_inbound
+                Adapter.send=Adapter.edit_message=Adapter.send_native_task_card_progress=Adapter.stop_native_task_card_progress=noop
+                Adapter.native_task_cards_enabled=lambda self:False
+                ui.install_adapter(Adapter)
+                incoming=NS(source=source,message_type=NS(value='text'),text='synthetic text',message_id='new-text')
+                call=lambda:adapter._dispatch_inbound_event(incoming)
+            else:
+                good=b.store.accept(cid,1,'go',b.turn)['event_id']
+                if boundary=='recover_isolation':
+                    bad_turn=replace(b.turn,turn='stale-pending')
+                    bad_cid=b.store.create_choice(bad_turn,[{'id':'go','label':'接着查'}],message_id='stale-message',route={'chat_type':'group','thread_id':None,'session_key':'native-session-key'})
+                    bad=b.store.accept(bad_cid,1,'go',bad_turn)['event_id']
+                    pending={e['event_id']:e for e in b.store.pending_events()}
+                    b.store.pending_events=lambda:[pending[bad],pending[good]]
+                    attempts=[];original_sender=adapter._resolve_sender_profile
+                    async def first_binding_fails(operator):
+                        attempts.append(1)
+                        if len(attempts)==1:raise ValueError('PRIVATE_BINDING_FAILURE')
+                        return await original_sender(operator)
+                    adapter._resolve_sender_profile=first_binding_fails
+                call=lambda:ui.recover_adapter(adapter)
+            with patch.object(ui,'adapter_store',return_value=b.store),patch.object(ui,'ui_env',traced_env),patch.object(ui,'dispatch_accepted',checked_dispatch):
+                try:result=await call()
+                except secrets.UnscopedSecretError:result=None
+            if hits:
+                print('RED_REAL_GUARD boundary='+boundary+' key='+hits[0]+' call=bind_turn/ui_env/get_secret',flush=True)
+                raise SystemExit(1)
+            if boundary=='text':
+                assert result=='native-text' and b.store.card(cid)['state']=='text_replied'
+                assert adapter._on_card_action_trigger(NS(event=NS(action=NS(value={'namespace':'other'}))))=='other-namespace'
+            else:
+                assert dispatch_contexts==['recovered']
+                if boundary=='recover_isolation':
+                    assert len(attempts)==2
+                    assert b.store.event_status(bad)=='accepted' and b.store.card(bad_cid)['state']=='selected'
+                    assert b.store.event_status(good)=='accepted'
+            assert secrets.current_secret_scope() is None
+            print('NATIVE_CALLBACK_SCOPE_PASS: '+boundary+' real guard/native scope/context reset',flush=True)
+            return
+        with patch.object(ui,'adapter_store',return_value=b.store):
+            try:first=await ui.accept_callback(adapter,data)
+            except secrets.UnscopedSecretError as exc:
+                print('RED_REAL_GUARD key='+exc.secret_name+' call=bind_turn/ui_env/get_secret',flush=True)
+                raise SystemExit(1)
+            assert first['status']=='accepted'
+            assert secrets.current_secret_scope() is None
+            again=await ui.accept_callback(adapter,data)
+            assert again['status']=='duplicate' and len(b.store.pending_events())==1
+            assert all(h==primary for h in scope_homes)
+            await asyncio.gather(*scheduled)
+            assert dispatch_contexts==[(primary,'test'),(primary,'test')]
+            # An ambient secondary scope must neither choose the home nor leak after reset.
+            with _profile_runtime_scope(secondary):
+                assert (await ui.accept_callback(adapter,data))['status']=='duplicate'
+                assert get_hermes_home()==secondary and secrets.get_secret('HERMES_FEISHU_UI_MODE')=='legacy'
+            assert secrets.current_secret_scope() is None
+            await asyncio.gather(*scheduled)
+            assert dispatch_contexts[-1]==(primary,'test')
+            before=len(scope_homes)
+            adapter._owner_profile='secondary'
+            assert (await ui.accept_callback(adapter,data))['status']=='rejected'
+            assert len(scope_homes)==before
+            adapter._owner_profile=None
+            identity_old=identity
+            globals()['identity']=replace(identity,runtime_profile='secondary',runtime_home=secondary)
+            assert (await ui.accept_callback(adapter,data))['status']=='rejected'
+            assert len(scope_homes)==before # Never open another profile's secrets for this UI namespace.
+            globals()['identity']=identity_old
+            data.event.operator.user_id='other-native-actor'
+            assert (await ui.accept_callback(adapter,data))['status']=='rejected'
+            assert len(b.store.pending_events())==1 and b.store.card(cid)['state']=='selected'
+            assert secrets.current_secret_scope() is None
+        print('NATIVE_CALLBACK_SCOPE_PASS: real guard; native runtime context; accept/duplicate; task scope; foreign profile/actor rejected; context restored',flush=True)
+    finally:
+        secrets.reset_secret_scope(token);secrets.set_multiplex_active(False)
+try:asyncio.run(main())
+except Exception as exc:
+    import traceback
+    frame=traceback.extract_tb(exc.__traceback__)[-1]
+    print('SAFE_TEST_FAILURE type='+type(exc).__name__+' function='+frame.name+' line='+str(frame.lineno),flush=True)
+    raise SystemExit(1)
+'''
+
 
 class RuntimeTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
@@ -369,6 +631,77 @@ class RuntimeTests(unittest.IsolatedAsyncioTestCase):
         data.event.operator.open_id='other'
         with patch.object(self.ui,'ui_env',lambda:self.env),patch.object(self.ui,'adapter_store',return_value=b.store):self.assertEqual((await self.ui.accept_callback(self.adapter,data))['status'],'rejected')
 
+    async def test_callback_diagnostics_keep_acceptance_and_never_log_payload_or_ids(self):
+        b,cid,data=self.callback_fixture()
+        data.event.operator.user_id='PRIVATE_TENANT_ID'
+        data.event.operator.union_id='PRIVATE_UNION_ID'
+        data.event.action.value['private_payload']='PRIVATE_PAYLOAD'
+        # Extra model fields still fail callback validation; don't change that contract.
+        del data.event.action.value['private_payload']
+        data.event.private_payload='PRIVATE_PAYLOAD'
+        with patch.object(self.ui,'ui_env',lambda:self.env),patch.object(self.ui,'adapter_store',return_value=b.store):
+            with self.assertLogs('gateway.feishu_ui',level='INFO') as logs:
+                accepted=await self.ui.accept_callback(self.adapter,data)
+                duplicate=await self.ui.accept_callback(self.adapter,data)
+                data.event.operator.open_id='PRIVATE_OTHER_ACTOR'
+                rejected=await self.ui.accept_callback(self.adapter,data)
+        self.assertEqual([x['status'] for x in (accepted,duplicate,rejected)],['accepted','duplicate','rejected'])
+        self.assertEqual(len(b.store.pending_events()),1)
+        events=[json.loads(record.getMessage().removeprefix('callback ')) for record in logs.records]
+        self.assertIn({'stage':'decision','status':'accepted'},events)
+        self.assertIn({'stage':'decision','status':'duplicate'},events)
+        self.assertIn({'stage':'reject_operator_authorization','status':'rejected'},events)
+        wire='\n'.join(logs.output)
+        for secret in (cid,'PRIVATE_TENANT_ID','PRIVATE_UNION_ID','PRIVATE_PAYLOAD','PRIVATE_OTHER_ACTOR','card-message','native-session-key','接着查'):
+            self.assertNotIn(secret,wire)
+        for event in events:
+            self.assertLessEqual(set(event),{'stage','status','error_type','same_loop','open_id_present','user_id_present','union_id_present'})
+
+    async def test_callback_wrapper_diagnostics_preserve_same_loop_unknown_and_other_namespaces(self):
+        import asyncio
+        from unittest.mock import AsyncMock
+        NS=self.NS
+        class Adapter:
+            def _on_card_action_trigger(self,data):return 'legacy-response'
+            def _card_response(self,card=None):return NS(card=card)
+            def _loop_accepts_callbacks(self,loop):return True
+            async def _dispatch_inbound_event(self,event):pass
+            async def send(self,*a,**k):pass
+            async def edit_message(self,*a,**k):pass
+            def native_task_cards_enabled(self):return False
+            async def send_native_task_card_progress(self,*a,**k):pass
+            async def stop_native_task_card_progress(self,*a,**k):pass
+        self.ui.install_adapter(Adapter)
+        adapter=Adapter();adapter._loop=asyncio.get_running_loop()
+        data=NS(event=NS(action=NS(value={'namespace':self.ui.NAMESPACE,'secret':'PRIVATE_PAYLOAD'}),operator=NS(open_id='PRIVATE_OPEN_ID',user_id=None,union_id='PRIVATE_UNION_ID')))
+        toast_module='lark_oapi.event.callback.model.p2_card_action_trigger'
+        with patch.dict('sys.modules',{toast_module:NS(CallBackToast=NS)}),patch.object(self.ui,'accept_callback',new_callable=AsyncMock) as accept:
+            with self.assertLogs('gateway.feishu_ui',level='INFO') as logs:
+                response=adapter._on_card_action_trigger(data)
+            self.assertEqual(response.toast.content,'正在核对，请稍候')
+            accept.assert_not_called() # Diagnose the existing branch; no speculative behavior fix.
+            events=[json.loads(r.getMessage().removeprefix('callback ')) for r in logs.records]
+            self.assertIn({'stage':'arrival','open_id_present':True,'user_id_present':False,'union_id_present':True},events)
+            self.assertIn({'stage':'loop','same_loop':True},events)
+            self.assertIn({'stage':'response','status':'unknown'},events)
+            data.event.action.value={'namespace':'other'}
+            import logging
+            with patch.object(logging.getLogger('gateway.feishu_ui'),'info') as logger:
+                self.assertEqual(adapter._on_card_action_trigger(data),'legacy-response')
+                logger.assert_not_called()
+            data.event.action.value={'namespace':self.ui.NAMESPACE}
+            adapter._loop=object()
+            def fail_dispatch(coro,loop):
+                coro.close();raise ValueError('PRIVATE_EXCEPTION_MESSAGE')
+            with patch('asyncio.run_coroutine_threadsafe',side_effect=fail_dispatch):
+                with self.assertLogs('gateway.feishu_ui',level='INFO') as failed:
+                    response=adapter._on_card_action_trigger(data)
+            self.assertEqual(response.toast.content,'正在核对，请稍候')
+            self.assertIn({'stage':'dispatch_exception','error_type':'ValueError'},[json.loads(r.getMessage().removeprefix('callback ')) for r in failed.records])
+            self.assertNotIn('PRIVATE_EXCEPTION_MESSAGE','\n'.join(failed.output))
+        for secret in ('PRIVATE_PAYLOAD','PRIVATE_OPEN_ID','PRIVATE_UNION_ID'):
+            self.assertNotIn(secret,'\n'.join(logs.output))
+
     def callback_fixture(self):
         b=self.bind();self.assertTrue(hasattr(self.ui,'accept_callback'),'native callback glue missing')
         cid=b.store.create_choice(b.turn,[{'id':'go','label':'接着查'}],message_id='card-message',route={'thread_id':'thread','chat_type':'group','session_key':'native-session-key'})
@@ -414,6 +747,113 @@ class RuntimeTests(unittest.IsolatedAsyncioTestCase):
         self.ui.disable_choice_wire(wire,c,cid)
         raw=json.dumps(wire,ensure_ascii=False)
         self.assertIn('done_outlined',raw);self.assertIn('已选择 · ',raw)
+
+    async def test_restart_choice_restores_original_wire_despite_lossy_get_message(self):
+        from dataclasses import replace
+        from types import ModuleType
+        from feishu_result_cards import validate_result,render_result
+        args={'conclusion':'合成原始事实','groups':[{'id':'g','title':'合成明细','rows':[{'id':'r','title':'合成条目','subtitle':'保留全部细节','status_class':'todo','status_text':'待查','source_url':'https://example.org/synthetic'}]}],
+              'question':'继续吗？','buttons':[{'id':'go','label':'接着查','kind':'primary'}]}
+        lossy={'elements':[{'tag':'text','text':'合成回读投影'}],'title':'合成标题'}
+        sdk=ModuleType('lark_oapi.api.im.v1')
+        builder=self.NS();builder.message_id=lambda mid:builder;builder.build=lambda:object()
+        sdk.GetMessageRequest=self.NS(builder=lambda:builder)
+        for state in ('selected','text_replied'):
+            with self.subTest(state=state):
+                b=self.bind();b=replace(b,turn=replace(b.turn,turn='restore-'+state))
+                token=self.ui.CURRENT.set(b)
+                try:self.ui.present_result(args)
+                finally:self.ui.CURRENT.reset(token)
+                sent=[];patched=[];reads=[]
+                async def raw(kind,payload,uuid,quote):
+                    snapshot=b.store._choice_wire_path(self.ui.digest([self.ui.NAMESPACE,self.ui.asdict(b.turn)])[:32])
+                    self.assertEqual(json.loads(snapshot.read_text())['payload'],payload)
+                    sent.append((kind,payload));return dict(status='delivered',message_id='restore-message')
+                async def read(slot):return None
+                async def update(mid,wire):patched.append((mid,wire));return True
+                async def blocking(method,request):
+                    reads.append(1);return self.NS(success=lambda:True,data=self.NS(items=[self.NS(body=self.NS(content=json.dumps(lossy)))]))
+                self.adapter._client=self.NS(im=self.NS(v1=self.NS(message=self.NS(get=lambda request:None))))
+                self.adapter._run_blocking=blocking;self.adapter._response_succeeded=lambda r:r.success()
+                with patch_runtime_transport(self.ui,raw,read,update),patch.dict('sys.modules',{'lark_oapi.api.im.v1':sdk}):
+                    await self.ui.final_card(b,'unused model tail')
+                    cid=self.ui.digest([self.ui.NAMESPACE,self.ui.asdict(b.turn)])[:32]
+                    self.adapter.__dict__.pop('_assisthub_ui_turns',None)
+                    b=replace(b,store=self.ui.UiStore(b.store.path))
+                    if state=='selected':
+                        eid=b.store.accept(cid,1,'go',b.turn)['event_id']
+                        b.store.claim(eid);b.store.settle(eid,'processed')
+                    else:self.assertEqual(b.store.text_replied(b.turn),[cid])
+                    await self.ui.update_choice(b,cid)
+                    expected=render_result(validate_result(args),choice=b.store.card(cid),capabilities={'card_id':cid,'revision':1})
+                    self.assertEqual(patched,[('restore-message',expected)])
+                    self.assertEqual(reads,[]) # The SDK projection is deliberately never a restoration source.
+                    self.assertEqual(len(sent),1)
+                    if state=='selected':
+                        self.assertEqual(b.store.accept(cid,1,'go',b.turn)['status'],'duplicate')
+                        self.assertIsNone(b.store.claim(eid))
+
+    async def test_legacy_lossy_restore_and_failed_patch_never_send_or_reopen(self):
+        b,cid,data=self.callback_fixture();eid=b.store.accept(cid,1,'go',b.turn)['event_id']
+        b.store.claim(eid);b.store.settle(eid,'unknown')
+        async def no_send(*args):self.fail('choice synchronization must never create a message')
+        async def read(slot):return None
+        async def no_patch(*args):self.fail('legacy card has no verified original wire')
+        with patch_runtime_transport(self.ui,no_send,read,no_patch):
+            self.assertIsNone(await self.ui.update_choice(b,cid))
+        self.assertEqual(b.store.event_status(eid),'unknown');self.assertIsNone(b.store.claim(eid))
+        from feishu_result_cards import validate_result,render_result
+        view=validate_result({'conclusion':'合成完整事实','groups':[],'buttons':[{'id':'go','label':'接着查','kind':'primary'}]})
+        payload=json.dumps(render_result(view,capabilities={'card_id':cid,'revision':1}),ensure_ascii=False)
+        b.store.save_choice_wire(cid,b.turn,payload);fingerprint=self.ui.digest(['interactive',payload])
+        b.store.begin_delivery(b.turn,fingerprint);b.store.delivery_state(b.turn,fingerprint,'delivered',message_id='card-message')
+        async def failed_patch(*args):return False
+        with patch_runtime_transport(self.ui,no_send,read,failed_patch):
+            self.assertIsNone(await self.ui.update_choice(b,cid))
+        self.assertEqual(b.store.event_status(eid),'unknown');self.assertIsNone(b.store.claim(eid))
+
+    async def test_choice_snapshot_write_failure_preserves_facts_and_unknown_never_retries(self):
+        from dataclasses import replace
+        b=self.bind();args={'conclusion':'合成原件','groups':[{'id':'g','rows':[{'id':'r','title':'合成事实','subtitle':'合成细节','status_class':'todo','status_text':'待查','source_url':'https://example.org/synthetic'}]}],'buttons':[{'id':'go','label':'接着查','kind':'primary'}]}
+        token=self.ui.CURRENT.set(b)
+        try:self.ui.present_result(args)
+        finally:self.ui.CURRENT.reset(token)
+        sent=[]
+        async def raw(kind,payload,uuid,quote):
+            sent.append((kind,payload));return dict(status='delivered',message_id='plain') if kind=='text' else dict(status='unknown')
+        async def read(slot):return None
+        async def update(*args):self.fail('inactive unknown card must not patch')
+        writer=b.store.writer
+        def fail_snapshot(path,value):
+            if path.parent.name.endswith('.cards'):raise OSError('synthetic snapshot failure')
+            return writer(path,value)
+        with patch_runtime_transport(self.ui,raw,read,update):
+            b.store.writer=fail_snapshot
+            self.assertEqual((await self.ui.final_card(b,'tail'))['status'],'delivered')
+            self.assertEqual(sent[0][0],'text')
+            for fact in ('合成原件','合成事实','合成细节','待查','https://example.org/synthetic'):self.assertIn(fact,sent[0][1])
+            b.store.writer=writer
+            self.adapter.__dict__.pop('_assisthub_ui_turns',None)
+            token=self.ui.CURRENT.set(b)
+            try:self.ui.present_result(args)
+            finally:self.ui.CURRENT.reset(token)
+            b.store.writer=fail_snapshot
+            await self.ui.final_card(b,'tail')
+            self.assertEqual(len(sent),1) # Delivered plain fallback is never sent twice.
+            b.store.writer=writer;b=replace(b,turn=replace(b.turn,turn='unknown-send'))
+            token=self.ui.CURRENT.set(b)
+            try:self.ui.present_result(args)
+            finally:self.ui.CURRENT.reset(token)
+            await self.ui.final_card(b,'tail')
+            self.assertEqual(b.store.peek_delivery(b.turn)['status'],'unknown')
+            self.adapter.__dict__.pop('_assisthub_ui_turns',None)
+            token=self.ui.CURRENT.set(b)
+            try:self.ui.present_result(args)
+            finally:self.ui.CURRENT.reset(token)
+            b.store.writer=fail_snapshot
+            await self.ui.final_card(b,'tail')
+            self.assertEqual(b.store.peek_delivery(b.turn)['status'],'unknown')
+        self.assertEqual(len(sent),2);self.assertEqual(sent[1][0],'interactive')
 
     async def test_native_http_rejection_is_proven_failure_not_business_code_guess(self):
         b=self.bind();response=self.NS(success=lambda:False,code=230001,raw=self.NS(status_code=400))
