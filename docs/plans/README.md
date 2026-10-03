@@ -15,6 +15,7 @@
 
 | 规划 | 状态 | 板块 | 详情 |
 |---|---|---|---|
+| 并行工程工作流 vNext：可换班主控、资源协调、连续调度与证据验收 | 已批准未施工（P0–P9；18项故障验收；本次仅前置指导） | program / engineering（计划） | [总控入口](2026-10-03-parallel-workflow-vnext/CONTROL.md) |
 | 秘秘能力扩张：Moodle融合、可信搜索、百炼多模态、原生上下文、资料包、交付与可选WorkBuddy | DESIGN_READY（文档前置；七交付面、25节点；未实施本轮扩张） | program / attendance / core / secretary / adapters | [总控入口](2026-10-03-mimi-expansion/CONTROL.md) |
 | Moodle Gateway：完整课程原始资料、作业包/rubric、共享教学日历及考勤消费者 | DESIGN_READY（2026-10-03；指导已发布，未施工，Monash live gate 待核） | attendance / core / ingest | [总控入口](2026-10-03-moodle-gateway/CONTROL.md) |
 | 秘秘 Lark UI：结果卡、工具进度卡、普通回复和系统提示 | CODE_VERIFIED（2026-10-03；PR #161，VPSfc5476ae/68项通过；交互/动态更新/恢复/禁用文字通过；来源导航与错误进度有缺口，手机延期） | secretary | [总控入口](2026-10-02-lark-ui/CONTROL.md) |

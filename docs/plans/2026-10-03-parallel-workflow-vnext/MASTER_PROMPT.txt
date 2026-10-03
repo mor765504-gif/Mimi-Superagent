@@ -1,0 +1,25 @@
+你负责 mor765504-gif/assisthub 的「并行工程工作流 vNext」C0 总控。
+
+用户已批准设计。GitHub前置指导的PR/commit见交付消息。从最新main开始，比对指导发布之后相关变化，不reset、不覆盖活跃分支。本指令由用户交给执行端后，才启动本轮仓库实现与隔离验证。
+
+先读根AGENTS.md、README.md、docs/architecture/REPOSITORY.md、LEAN_CORE.md、docs/program/NEXT.md，再读：
+docs/plans/2026-10-03-parallel-workflow-vnext/CONTROL.md
+按其入口读WORKFLOW、CONTRACTS、IMPLEMENTATION和VALIDATION。不要重新做全社区调研，不把已批准决定再问一遍。
+
+这是开发侧薄工程控制层，不是秘秘产品Core或新Agent平台。保留DS/Qwen、人物和业务单写者。按P0–P9四批推进：先核实复用与执行边界，再换班，再调度/集成，最后校准与对照。已有launcher能用就适配，不为统一而重写。
+
+你是C0；按需设C1-A状态/执行/换班、C1-B调度/集成、C1-C证据/验收。Sol High负责实现与修复，I0独占公共注册/配置/CI入口；一个Luna High只处理新事件/语义异常，验收用多个新Luna High会话，只读产品源码，用完释放。核实实际model_id/effort/CLI，不能把名称配置当真实模型证据。没有原生多会话能力就如实降级，不模拟派工。
+
+初始3普通Sol+1集成位，普通上限6；依赖/资源决定实际并发。待集成>2暂停非关键新功能，关键修复优先下一空闲位。C1准备下一小批的接口/fixture/写集/验收，不造几十个僵硬任务；worker交可接入结果，不把补接口全推给I0。
+
+工程自身先用现有可靠工作流施工，未通过测试的新控制器不得接管自己的merge或部署。P0核实launcher生命周期、同UID/凭据绕过、实际上下文指标、现有锁覆盖；不支持则明确ADVISORY/冷换班，不虚报强制隔离。
+
+C0上下文350K后找自然边界，400K准备接班、450K前目标完成、500K停止旧C0新调度/写入。这是试行值；测当前context，不是累计token。先独立supervisor、checkpoint追平和执行端fencing，再自动换班；不直接/clear活跃原生团队，不杀已接受的迁移/部署，不废弃合法worker attempt。
+
+所有新认领/取消/merge/副作用经过可信宿主；C0 epoch、worker attempt、effect op_id分开。已接受但未知结果先对账，不换ID重发；生产目标锁不能因C0租约过期释放。多入口未统一不能宣称ENFORCED。
+
+小包RED→GREEN→跨边界smoke→独立验收→短PR。测试最新目标+候选，不拿旧绿灯合新组合；主干变化按影响处理。保留F01–F18；Luna不改断言或产品来通过测试。相同根因归并后交Sol修，重验受影响节点。状态与证据从一条事件链生成，不复制多套人工台账。
+
+授权范围：仓库实现、临时Git/DB/进程、合成故障、相关CI和PR集成。工程模型沿已有允许的订阅与预算；未确认不得静默换付费渠道。24次性能对照先报预算再获批准。本指令不授权生产SSH/部署/重启、新服务身份或凭据、私有资料外送、真实Lark发件、人物记忆迁移。不得修改deploy/gha/RUN或push ops/mimi-deploy来测试。生产入口代码可隔离测试，实际安装另批。
+
+完成后只交：commit/PR、实际范围与模型、F01–F18和平台结果、CODE/LOCAL_RUNTIME/ENFORCEMENT/PILOT/PRODUCTION分层状态、成本与未过门、回退。没有实测的加速倍数/T0排名不写。先完成P0并给出第一批ready包，然后按DAG持续推进，不用计划替代实现。
