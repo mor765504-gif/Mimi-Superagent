@@ -20,7 +20,7 @@ class StoreTests(unittest.TestCase):
         self.repo=self.root/'repo'; self.repo.mkdir()
         self.authority=Authority(repos=(RepoBinding(repo_id='r',root=self.repo,resources=(ResourceClaim(resource_id='svc',mode='exclusive',scope='host/test'),)),), principals=(PrincipalBinding(principal_ref='c0',role='C0',repo_id='r'),PrincipalBinding(principal_ref='next',role='C0',repo_id='r'),PrincipalBinding(principal_ref='worker',role='WORKER',repo_id='r',grant_ref='wg'),PrincipalBinding(principal_ref='reviewer',role='LUNA',repo_id='r',grant_ref='rg')),
             grants=(Grant(grant_ref='wg',principal_ref='worker',repo_id='r',actions=('transition',),task_ids=('t',)),Grant(grant_ref='rg',principal_ref='reviewer',repo_id='r',actions=('record_evidence',)),Grant(grant_ref='og',principal_ref='c0',repo_id='r',actions=('accept_operation','settle_operation'),resource_ids=('svc',),operation_ids=('op',))),
-            acceptance_gates=(AcceptanceGate(acceptance_ref='gate',candidate_sha='candidate',target_sha='target',environment_ref='env',dependency_digest='dep',fixture_digest='fixture',assertion_digest='assert',command_ref='cmd',trusted_producers=('reviewer',)),))
+            acceptance_gates=(AcceptanceGate(acceptance_ref='gate',candidate_sha='candidate',target_sha='target',environment_ref='env',dependency_digest='dep',fixture_digest='fixture',assertion_digest='assert',command_ref='cmd',trusted_producers=('reviewer',)),),**getattr(self,'authority_options',{'clock':FakeHostClock()}))
         self.ctx=self.authority.bootstrap('c0')
         self.store=Store(self.root/'state',self.authority)
         self.addCleanup(lambda:self.store.close())
@@ -237,9 +237,12 @@ class StoreTests(unittest.TestCase):
         worker=self.authority.issue_context('worker')
         self.assertEqual(self.request('prepare_handoff',PrepareHandoff(checkpoint_id='cp',new_principal='next')).status,'ok')
         payload=ActivateSuccessor(checkpoint_id='cp',expected_epoch=1,new_principal='next')
-        self.assertEqual(self.request('activate_successor',payload).status,'blocked')
+        self.assertEqual(self.request('activate_successor',payload).status,'denied')
+        state=self.store.handoff_state('r')
+        args=dict(expected_revision=state.view.revision,through_seq=state.through_seq,host_authority=self.authority)
+        self.assertEqual(self.store.activate_reconciled_successor('r','cp',1,'next',**args).status,'blocked')
         self.authority.allow_successor('cp','next',2)
-        self.assertEqual(self.request('activate_successor',payload).status,'ok')
+        self.assertEqual(self.store.activate_reconciled_successor('r','cp',1,'next',**args).status,'ok')
         self.assertEqual(self.authority.resolve_channel(token).controller_epoch,1)
         self.assertEqual(self.request('set_capacity',SetCapacity(workers=2),ctx=old).status,'stale')
         self.assertEqual(self.request('transition',Transition(entity_kind='attempt',entity_id=aid,state='STARTING'),ctx=worker).status,'ok')
@@ -361,6 +364,161 @@ print(json.dumps(to_wire(result)),flush=True)
         with self.assertRaises(PermissionError): self.client._call('execute_sql',{'sql':'DELETE FROM tasks'})
         with self.assertRaises(PermissionError): self.client.snapshot('other-repo')
         with self.assertRaises(PermissionError): self.client.event_payload('missing')
+    def test_socket_handoff_named_reads_do_not_grant_host_capability(self):
+        from engineering.parallel_control.service import ControlClient
+        self.register()
+        self.assertEqual(self.request('prepare_handoff',PrepareHandoff(checkpoint_id='cp',new_principal='next')).status,'ok')
+        reader=ControlClient(self.service.socket_path,self.authority.bind_channel('reviewer'))
+        self.assertEqual(reader.checkpoint('cp'),self.store.checkpoint('cp','r'))
+        self.assertEqual(reader.handoff_state('r'),self.store.handoff_state('r'))
+        self.assertEqual(reader.lease('r'),self.store.lease('r'))
+        self.assertEqual(reader.check_controller_lease('r','c0',1).status,'ok')
+        with self.assertRaises(PermissionError): reader.handoff_state('other')
+        with self.assertRaises(PermissionError): reader.lease('other')
+        with self.assertRaises(PermissionError): reader.check_controller_lease('other','c0',1)
+        with self.assertRaises(PermissionError): reader._call('checkpoint',{'checkpoint_id':'cp','repo_id':'other'})
+        for method in ('renew_controller_lease','stop_controller_writes','prepare_reconciled_handoff','activate_reconciled_successor'):
+            with self.assertRaises(PermissionError): reader._call(method,{})
+        self.assertEqual(self.authority.resolve_channel(reader._token).controller_epoch,None)
 
 for _name in dir(StoreTests):
     if _name.startswith('test_'): setattr(SocketTests,_name,None)
+
+
+class FakeHostClock:
+    def __init__(self): self.wall=1000.; self.mono=100.; self.boot='boot-A'
+    def __call__(self): return HostClockSample(wall_time=self.wall,monotonic_time=self.mono,boot_id=self.boot)
+    def advance(self,seconds): self.wall+=seconds; self.mono+=seconds
+
+class LeaseTests(StoreTests):
+    def setUp(self):
+        self.clock=FakeHostClock()
+        self.authority_options={'clock':self.clock}
+        super().setUp()
+    def host_prepare(self,checkpoint_id='cp'):
+        view=self.store.handoff_state('r')
+        return self.store.prepare_reconciled_handoff('r',checkpoint_id,'next',expected_epoch=view.view.controller_epoch,expected_revision=view.view.revision,through_seq=view.through_seq,host_authority=self.authority)
+    def host_activate(self,checkpoint_id='cp',**kw):
+        view=self.store.handoff_state('r')
+        args=dict(expected_revision=view.view.revision,through_seq=view.through_seq,host_authority=self.authority)
+        args.update(kw)
+        return self.store.activate_reconciled_successor('r',checkpoint_id,1,'next',**args)
+    def test_initial_lease_and_renewal_preserve_deadline_on_restart(self):
+        lease=self.store.lease('r')
+        self.assertIsInstance(lease,Lease)
+        self.assertEqual((lease.ttl_seconds,lease.renew_after_seconds),(60,20))
+        self.clock.advance(20)
+        result=self.store.renew_controller_lease('r','c0',1,host_authority=self.authority)
+        self.assertEqual(result.status,'ok')
+        renewed=from_wire(Lease,to_wire(result.data['lease']))
+        self.assertEqual(renewed.expires_at,1080.)
+        self.store.close(); self.clock.advance(5); self.store=Store(self.root/'state',self.authority)
+        self.assertEqual(self.store.lease('r'),renewed)
+        self.assertEqual(self.store.check_controller_lease('r','c0',1).status,'ok')
+    def test_expired_controller_denied_worker_and_claims_survive(self):
+        self.register(); aid=self.claim()
+        worker=self.authority.issue_context('worker')
+        self.clock.advance(60)
+        self.assertEqual(self.request('set_capacity',SetCapacity(workers=2)).status,'stale')
+        self.assertEqual(self.request('transition',Transition(entity_kind='attempt',entity_id=aid,state='CANCEL_REQUESTED')).status,'stale')
+        self.assertEqual(self.request('transition',Transition(entity_kind='attempt',entity_id=aid,state='STARTING'),ctx=worker).status,'ok')
+        self.assertEqual(len(self.store.snapshot('r').claims),1)
+        self.assertEqual(self.store.renew_controller_lease('r','c0',1,host_authority=self.authority).status,'stale')
+    def test_stop_gate_does_not_invalidate_worker_results(self):
+        self.register(); aid=self.claim()
+        self.assertEqual(self.store.stop_controller_writes('r','c0',1,host_authority=self.authority).status,'ok')
+        self.assertEqual(self.request('set_capacity',SetCapacity(workers=2)).status,'blocked')
+        self.assertFalse(self.store.handoff_state('r').new_writes_allowed)
+        worker=self.authority.issue_context('worker')
+        for state in ('STARTING','RUNNING'):
+            self.assertEqual(self.request('transition',Transition(entity_kind='attempt',entity_id=aid,state=state),ctx=worker).status,'ok')
+        self.authority.confirm_exit(aid,'host-exit')
+        self.assertEqual(self.request('transition',Transition(entity_kind='attempt',entity_id=aid,state='EXITED',result_refs=('host-exit',)),ctx=worker).status,'ok')
+    def test_host_identity_not_caller_role(self):
+        for fake in (object(),self.ctx,{'role':'C0'}):
+            with self.subTest(fake=type(fake).__name__):
+                result=self.store.renew_controller_lease('r','c0',1,host_authority=fake)
+                self.assertEqual(result.status,'denied')
+                self.assertEqual(self.store.stop_controller_writes('r','c0',1,host_authority=fake).status,'denied')
+                self.assertEqual(self.host_activate(host_authority=fake).status,'denied')
+    def test_old_wire_activation_denied_even_after_host_sink_ack(self):
+        self.assertEqual(self.request('prepare_handoff',PrepareHandoff(checkpoint_id='cp',new_principal='next')).status,'ok')
+        self.authority.allow_successor('cp','next',2)
+        self.assertEqual(self.request('activate_successor',ActivateSuccessor(checkpoint_id='cp',expected_epoch=1,new_principal='next')).status,'denied')
+    def test_clock_invalidity_is_durable_and_recorded_once(self):
+        for name,value in (('wall',1060.),('mono',160.),('boot','boot-B')):
+            with self.subTest(clock=name):
+                self.clock.wall=1000.; self.clock.mono=100.; self.clock.boot='boot-A'
+                # Each isolated state starts with an explicit bootstrap lease.
+                other=Store(self.root/('state-'+name),self.authority)
+                try:
+                    setattr(self.clock,name,value)
+                    self.assertEqual(other.check_controller_lease('r','c0',1).status,'stale')
+                    self.assertIsNotNone(other.lease('r').invalid_reason)
+                    events=other.events(0,100)
+                    self.assertEqual([e.event_type for e in events],['controller_lease_invalidated'])
+                    self.clock.wall=1000.; self.clock.mono=100.; self.clock.boot='boot-A'
+                    self.assertEqual(other.renew_controller_lease('r','c0',1,host_authority=self.authority).status,'stale')
+                    self.assertEqual(other.events(0,100),events)
+                    other.close(); other=Store(self.root/('state-'+name),self.authority)
+                    self.assertEqual(other.check_controller_lease('r','c0',1).status,'stale')
+                finally: other.close()
+    def test_backward_clock_and_expired_replay_are_rejected(self):
+        self.register()
+        req=ControlRequest(request_id='capacity-once',expected_revision=self.store.snapshot('r').revision,action='set_capacity',payload=SetCapacity(workers=2))
+        self.assertEqual(self.store.dispatch(req,self.ctx).status,'ok')
+        self.clock.advance(30)
+        self.assertEqual(self.store.check_controller_lease('r','c0',1).status,'ok')
+        self.clock.mono-=1
+        self.assertEqual(self.store.dispatch(req,self.ctx).status,'stale')
+        self.assertIn('backward',self.store.lease('r').invalid_reason)
+        self.clock.advance(31)
+        self.assertEqual(self.store.renew_controller_lease('r','c0',1,host_authority=self.authority).status,'stale')
+    def test_stop_gate_is_checked_before_replay_and_survives_restart(self):
+        req=ControlRequest(request_id='capacity-once',expected_revision=0,action='set_capacity',payload=SetCapacity(workers=2))
+        self.assertEqual(self.store.dispatch(req,self.ctx).status,'ok')
+        self.store.stop_controller_writes('r','c0',1,host_authority=self.authority)
+        self.store.close(); self.store=Store(self.root/'state',self.authority)
+        self.assertEqual(self.store.dispatch(req,self.ctx).status,'blocked')
+        self.clock.advance(20)
+        self.assertEqual(self.store.renew_controller_lease('r','c0',1,host_authority=self.authority).status,'ok')
+        self.assertFalse(self.store.handoff_state('r').new_writes_allowed)
+    def test_migration_preserves_state_and_requires_recovery(self):
+        self.register(); aid=self.claim(); before=self.store.snapshot('r'); events=self.store.events(0,100)
+        self.store.close()
+        # Reconstruct the exact v1 table shapes while retaining all existing task/event rows.
+        with sqlite3.connect(self.root/'state'/'state.sqlite3') as db:
+            db.execute('DROP TABLE controller_leases')
+            db.execute('ALTER TABLE metadata DROP COLUMN new_writes_stopped')
+            db.execute('PRAGMA user_version=1')
+        self.store=Store(self.root/'state',self.authority)
+        self.assertEqual(self.store.snapshot('r'),before)
+        self.assertEqual(self.store.events(0,100),events)
+        self.assertIsNone(self.store.lease('r'))
+        self.assertEqual(self.request('set_capacity',SetCapacity(workers=2)).status,'stale')
+        self.assertEqual(self.host_prepare().status,'ok')
+        self.authority.allow_successor('cp','next',2)
+        self.assertEqual(self.host_activate().status,'ok')
+        self.assertEqual(self.store.lease('r').controller_epoch,2)
+        self.assertEqual(self.store.snapshot('r').attempts[0].attempt_id,aid)
+    def test_activation_rolls_back_epoch_checkpoint_and_lease_on_event_failure(self):
+        self.host_prepare(); self.authority.allow_successor('cp','next',2)
+        before=self.store.handoff_state('r')
+        with patch.object(self.store,'_host_event',side_effect=sqlite3.IntegrityError('injected event failure')):
+            self.assertEqual(self.host_activate().status,'failed')
+        self.assertEqual(self.store.handoff_state('r'),before)
+        self.assertEqual(self.authority._bootstrap,('c0',1))
+        self.assertEqual(self.host_activate().status,'ok')
+    def test_host_handoff_binding_and_stale_revision(self):
+        state=self.store.handoff_state('r')
+        self.assertEqual(self.host_prepare().status,'ok')
+        self.authority.allow_successor('cp','next',2)
+        self.assertEqual(self.host_activate(expected_revision=state.view.revision).status,'stale')
+        self.assertEqual(self.store.prepare_reconciled_handoff('r','cp','c0',expected_epoch=1,
+            expected_revision=self.store.snapshot('r').revision,through_seq=self.store.handoff_state('r').through_seq,host_authority=self.authority).status,'denied')
+        with self.assertRaises(ValueError): self.store.checkpoint('cp','other')
+        with self.assertRaises(ValueError): self.store.lease('other')
+        self.assertEqual(self.store.stop_controller_writes('other','c0',1,host_authority=self.authority).status,'denied')
+
+for _name in dir(StoreTests):
+    if _name.startswith('test_'): setattr(LeaseTests,_name,None)

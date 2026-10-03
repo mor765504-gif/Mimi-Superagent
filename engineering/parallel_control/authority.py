@@ -11,7 +11,7 @@ import math
 import secrets
 import threading
 import time
-from .contracts import HostContext, ResourceClaim, PAYLOADS, relative_path
+from .contracts import HostContext, HostClockSample, ResourceClaim, PAYLOADS, relative_path
 
 @dataclass(frozen=True, kw_only=True)
 class RepoBinding:
@@ -71,7 +71,7 @@ class AcceptanceGate:
         if not self.trusted_producers: raise ValueError('independent producer required')
 
 class Authority:
-    def __init__(self, repos, principals, grants=(), acceptance_gates=(), enforcement_mode='ADVISORY'):
+    def __init__(self, repos, principals, grants=(), acceptance_gates=(), enforcement_mode='ADVISORY', *, clock=None):
         if enforcement_mode not in ('OBSERVE_ONLY','ADVISORY'):
             raise ValueError('P1 does not certify ENFORCED')
         repos,principals,grants,acceptance_gates=map(tuple,(repos,principals,grants,acceptance_gates))
@@ -85,6 +85,7 @@ class Authority:
             if p.role not in ('C0','C1','WORKER','EXECUTOR','LUNA','READ_ONLY') or p.repo_id not in self.repos:
                 raise ValueError('invalid host principal')
         self.enforcement_mode=enforcement_mode
+        self._clock=clock
         self._contexts=[]
         self._channels={}
         self._bootstrap=None
@@ -100,6 +101,17 @@ class Authority:
                 raise ValueError('invalid bootstrap controller')
             self._bootstrap=(controller_principal,controller_epoch)
             return self.issue_context(controller_principal)
+    def clock(self) -> HostClockSample:
+        if self._clock is not None:
+            sample=self._clock()
+            if not isinstance(sample,HostClockSample): raise ValueError('typed host clock required')
+            return sample
+        from .supervisor import boot_identity
+        import subprocess
+        try: boot_id=boot_identity()
+        except (OSError,RuntimeError,subprocess.SubprocessError) as exc:
+            raise ValueError('host boot identity unavailable') from exc
+        return HostClockSample(wall_time=time.time(),monotonic_time=time.monotonic(),boot_id=boot_id)
     def _validate_grant(self,grant):
         if not isinstance(grant,Grant): raise ValueError('typed host grant required')
         p=self.principals.get(grant.principal_ref)

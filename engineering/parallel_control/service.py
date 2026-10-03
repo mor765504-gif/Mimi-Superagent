@@ -10,7 +10,7 @@ from pathlib import Path
 import socket
 import socketserver
 import threading
-from .contracts import PROTOCOL, ControlRequest, ControlResult, StateView, Event, from_wire, to_wire, freeze
+from .contracts import PROTOCOL, ControlRequest, ControlResult, StateView, Event, Checkpoint, HandoffState, Lease, from_wire, to_wire, freeze
 from .authority import Authority
 from .store import Store
 
@@ -82,6 +82,16 @@ class ControlService:
         if method=='event_payload':
             if set(params)!={'payload_ref'}: raise ValueError('unknown payload fields')
             return {'payload':to_wire(self.store.event_payload(params['payload_ref'],ctx.repo_id))}
+        if method=='checkpoint':
+            if set(params)!={'checkpoint_id'}: raise ValueError('unknown checkpoint fields')
+            return {'checkpoint':to_wire(self.store.checkpoint(params['checkpoint_id'],ctx.repo_id))}
+        if method in ('handoff_state','lease'):
+            if set(params)!={'repo_id'} or params['repo_id']!=ctx.repo_id: raise ValueError('cross-repository query')
+            return {method:to_wire(getattr(self.store,method)(ctx.repo_id))}
+        if method=='check_controller_lease':
+            if set(params)!={'repo_id','principal_ref','expected_epoch'} or params['repo_id']!=ctx.repo_id:
+                raise ValueError('unknown or cross-repository lease fields')
+            return {'result':to_wire(self.store.check_controller_lease(ctx.repo_id,params['principal_ref'],params['expected_epoch']))}
         raise ValueError('unknown named query')
 
 class ControlClient:
@@ -110,3 +120,12 @@ class ControlClient:
         return [from_wire(Event,e) for e in self._call('events',{'after_seq':after_seq,'limit':limit})['events']]
     def event_payload(self,payload_ref: str):
         return freeze(self._call('event_payload',{'payload_ref':payload_ref})['payload'])
+    def checkpoint(self,checkpoint_id: str) -> Checkpoint:
+        return from_wire(Checkpoint,self._call('checkpoint',{'checkpoint_id':checkpoint_id})['checkpoint'])
+    def handoff_state(self,repo_id: str) -> HandoffState:
+        return from_wire(HandoffState,self._call('handoff_state',{'repo_id':repo_id})['handoff_state'])
+    def lease(self,repo_id: str) -> Lease | None:
+        body=self._call('lease',{'repo_id':repo_id})['lease']
+        return from_wire(Lease,body) if body is not None else None
+    def check_controller_lease(self,repo_id: str,principal_ref: str,expected_epoch: int) -> ControlResult:
+        return from_wire(ControlResult,self._call('check_controller_lease',{'repo_id':repo_id,'principal_ref':principal_ref,'expected_epoch':expected_epoch})['result'])

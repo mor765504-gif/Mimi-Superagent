@@ -2,7 +2,8 @@
 CREATE TABLE metadata (
  singleton INTEGER PRIMARY KEY CHECK(singleton=1), revision INTEGER NOT NULL,
  controller_epoch INTEGER NOT NULL, controller_principal TEXT NOT NULL,
- controller_state TEXT NOT NULL, capacity INTEGER NOT NULL, integration_slots INTEGER NOT NULL
+ controller_state TEXT NOT NULL, capacity INTEGER NOT NULL, integration_slots INTEGER NOT NULL,
+ new_writes_stopped INTEGER NOT NULL DEFAULT 0
 );
 CREATE TABLE tasks (task_id TEXT PRIMARY KEY, repo_id TEXT NOT NULL, body TEXT NOT NULL);
 CREATE TABLE attempts (attempt_id TEXT PRIMARY KEY, repo_id TEXT NOT NULL, body TEXT NOT NULL);
@@ -18,4 +19,6 @@ CREATE TABLE requests (request_id TEXT PRIMARY KEY, binding TEXT NOT NULL, body 
 CREATE TABLE checkpoints (checkpoint_id TEXT PRIMARY KEY, repo_id TEXT NOT NULL,
  new_principal TEXT NOT NULL, expected_epoch INTEGER NOT NULL, body TEXT NOT NULL);
 CREATE TABLE termination_receipts (owner_ref TEXT PRIMARY KEY, receipt_ref TEXT NOT NULL);
-PRAGMA user_version=1;
+CREATE TABLE controller_leases (repo_id TEXT PRIMARY KEY, body TEXT NOT NULL,
+ last_wall REAL NOT NULL, last_monotonic REAL NOT NULL);
+PRAGMA user_version=2;
