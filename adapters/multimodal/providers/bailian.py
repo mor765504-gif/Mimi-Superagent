@@ -102,6 +102,24 @@ def _reject_constant(value):
     raise ValueError('nonfinite_json')
 
 
+def quota_exhausted(value):
+    """Classify bounded provider diagnostics; never return their private text."""
+    if not isinstance(value, Mapping):
+        return False
+    error = value.get('error')
+    fields = [value.get('code'), value.get('message')]
+    if isinstance(error, Mapping):
+        fields += [error.get('code'), error.get('message'), error.get('type')]
+    elif isinstance(error, str):
+        fields.append(error)
+    text = ' '.join(v for v in fields if isinstance(v, str)).lower()
+    # AllocationQuota/Throttling quota codes are treated conservatively as an
+    # exhausted free allowance, even if the diagnostic lacks "exceeded".
+    return bool(re.search(r'quota|arrearage|insufficient[ _-]?(?:quota|balance)|'
+                          r'quota.*(?:exceed|exhaust|deplet)|(?:exceed|exhaust).*quota|'
+                          r'payment[ _-]?required|balance.*insufficient', text))
+
+
 class BailianClient:
     def __init__(self, binding, transport, secret_reader, usage_sink):
         if transport is None:
@@ -161,14 +179,27 @@ class BailianClient:
 
     def _prepare(self, task, binding, asynchronous):
         body = self._validate_task(task, binding, asynchronous)
+        guard = getattr(self._transport, 'authorize_request', None)
+        if callable(guard):
+            guard()  # Free-only policy is checked before reserving or reading a key.
         reservation = None
         try:
-            reservation = self.usage_sink.reserve(task_ref=task['task_ref'], attempt_id=task['attempt_id'],
-                budget_ref=binding.budget_ref, model_id=task['model_id'])
+            reserve = self.usage_sink.reserve
+            kwargs = dict(task_ref=task['task_ref'], attempt_id=task['attempt_id'],
+                          budget_ref=binding.budget_ref, model_id=task['model_id'])
+            if 'audio_seconds' in task and callable(getattr(self.usage_sink, 'reserve_audio', None)):
+                reserve = self.usage_sink.reserve_audio
+                kwargs['audio_seconds'] = task['audio_seconds']
+            reservation = reserve(**kwargs)
+        except BailianError:
+            raise
         except Exception:
             pass
         if not isinstance(reservation, str) or not reservation:
             raise BailianError('budget_unavailable', 'needs_authorization')
+        claim = getattr(self.usage_sink, 'claim_dispatch', None)
+        if callable(claim):
+            claim(task['attempt_id'])
         return body
 
     def _credential(self, binding):
@@ -198,7 +229,21 @@ class BailianClient:
         try:
             response = self._exchange(method, url, headers=headers, body=body)
             code = response.status_code
-            if code in (401, 403, 404):
+            diagnostic = None
+            if not 200 <= code < 300:
+                content = bytearray()
+                for chunk in response.iter_bytes(chunk_size=4096):
+                    content.extend(chunk)
+                    if len(content) > 65536:
+                        break
+                if len(content) <= 65536:
+                    try:
+                        diagnostic = json.loads(content)
+                    except (ValueError, UnicodeError):
+                        diagnostic = {'message': content.decode('utf-8', errors='replace')}
+            if code == 402 or quota_exhausted(diagnostic):
+                error = BailianError('budget_exhausted', 'needs_authorization')
+            elif code in (401, 403, 404):
                 error = BailianError('credential_unavailable' if code == 401 else 'model_permission_denied',
                                      'needs_authorization' if code == 401 else 'unavailable')
             elif code >= 500 or code in (408,):
@@ -217,7 +262,9 @@ class BailianClient:
                 else:
                     result = _redact(result, key)
                     rejection = result.get('error') or result.get('code')
-                    if rejection:
+                    if quota_exhausted(result):
+                        error = BailianError('budget_exhausted', 'needs_authorization')
+                    elif rejection:
                         code = rejection.get('code') if isinstance(rejection, dict) else rejection
                         if code in ('ModelNotFound', 'InvalidModel', 'AccessDenied', 'ModelAccessDenied'):
                             error = BailianError('model_permission_denied')
@@ -225,6 +272,8 @@ class BailianClient:
                             error = BailianError('credential_unavailable', 'needs_authorization')
                         else:
                             error = BailianError('provider_request_rejected', 'failed')
+        except BailianError as caught:
+            error = caught
         except Exception:
             error = BailianError('provider_response_unknown', 'unknown', ambiguous=True)
         finally:
@@ -237,7 +286,12 @@ class BailianClient:
                 except Exception:
                     pass
         if error:
-            error.sent = True
+            error.sent = error.gap not in ('free_quota_guard_unverified', 'provider_target_denied')
+            if error.gap == 'budget_exhausted' and callable(getattr(self.usage_sink, 'block_quota', None)):
+                try:
+                    self.usage_sink.block_quota()
+                except Exception:
+                    pass  # A damaged ledger also denies future reservations.
             raise error
         return result
 
