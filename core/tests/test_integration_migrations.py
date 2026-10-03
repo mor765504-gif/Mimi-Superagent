@@ -13,7 +13,7 @@ CONTEXT_V17_SQL = {
       subject_key TEXT NOT NULL CHECK (length(trim(subject_key)) > 0),
       domain TEXT,
       summary TEXT NOT NULL CHECK (length(trim(summary)) > 0),
-      lifecycle TEXT NOT NULL CHECK (lifecycle IN ('stable','active','temporary','historical')),
+      lifecycle TEXT NOT NULL CHECK (lifecycle IN ('stable','active','temporary','historical','withdrawn')),
       importance TEXT NOT NULL CHECK (importance IN ('high','medium','low')),
       valid_until TEXT,
       source TEXT NOT NULL,
@@ -28,7 +28,7 @@ CONTEXT_V17_SQL = {
     'context_events': '''CREATE TABLE "context_events" (
       id INTEGER PRIMARY KEY,
       context_id TEXT NOT NULL REFERENCES "context_items"(context_id),
-      command TEXT NOT NULL CHECK (command IN ('create','update','close')),
+      command TEXT NOT NULL CHECK (command IN ('create','update','close','withdraw')),
       summary TEXT NOT NULL,
       lifecycle TEXT NOT NULL,
       request_key TEXT,
@@ -51,7 +51,7 @@ def seed_legacy_context(conn):
 
 
 def assert_v17_context_upgrade(case, conn, table, old_sql, old_rows):
-    """Pin the intentional v17 DDL change and preserve every legacy field/row/FK."""
+    """Pin the intentional v17/v18 DDL changes and preserve every legacy field/row/FK."""
     actual_sql = conn.execute('SELECT sql FROM sqlite_master WHERE name=?', (table,)).fetchone()[0]
     # Whitespace is formatting; every column, CHECK, FK and UNIQUE must match.
     case.assertEqual(' '.join(actual_sql.split()), ' '.join(CONTEXT_V17_SQL[table].split()))
@@ -67,6 +67,15 @@ def assert_v17_context_upgrade(case, conn, table, old_sql, old_rows):
     case.assertEqual([tuple(r) for r in conn.execute('PRAGMA foreign_key_list("'+table+'")')], old_fks)
     case.assertEqual([tuple(r) for r in conn.execute('SELECT * FROM "'+table+'"')],
                      [tuple(r) + ('legacy', 'shared') for r in old_rows])
+
+
+def source_v18_sql(old_sql):
+    """Expected v18 DDL delta only; all historical columns/constraints remain."""
+    with sqlite3.connect(':memory:') as expected:
+        expected.execute(old_sql)
+        for column in ('snapshot_hash', 'last_confirmed_at', 'last_confirmed_attempt_id'):
+            expected.execute('ALTER TABLE source_events ADD COLUMN '+column+' TEXT')
+        return expected.execute("SELECT sql FROM sqlite_master WHERE name='source_events'").fetchone()[0]
 
 
 class IntegrationMigrations(unittest.TestCase):
@@ -100,6 +109,11 @@ class IntegrationMigrations(unittest.TestCase):
                         if table in CONTEXT_V17_SQL:
                             assert_v17_context_upgrade(self, st.conn, table, sql, rows[table])
                             continue
+                        if table == 'source_events':
+                            # v18 appends only these three nullable columns; pin
+                            # the exact resulting DDL, indexes/constraints and data.
+                            sql = source_v18_sql(sql)
+                            rows[table] = [r + (None, None, None) for r in rows[table]]
                         self.assertEqual(st.conn.execute('SELECT sql FROM sqlite_master WHERE name=?', (table,)).fetchone()[0], sql)
                         if table != 'schema_meta':
                             self.assertEqual([tuple(r) for r in st.conn.execute('SELECT * FROM "'+table+'"')], rows[table])

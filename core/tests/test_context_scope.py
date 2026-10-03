@@ -100,8 +100,8 @@ class ContextScopeTests(unittest.TestCase):
         self.assertTrue(response['data']['applied'])
         self.assertEqual(context.get_context(self.store.conn)[0]['scope'], 'shared')
 
-    def test_empty_database_reaches_v17(self):
-        self.assertEqual(self.store.conn.execute("SELECT value FROM schema_meta WHERE key='schema_version'").fetchone()[0], '17')
+    def test_empty_database_reaches_v18(self):
+        self.assertEqual(self.store.conn.execute("SELECT value FROM schema_meta WHERE key='schema_version'").fetchone()[0], '18')
         self.assertEqual(self.store.conn.execute('PRAGMA foreign_key_check').fetchall(), [])
 
 
@@ -123,7 +123,7 @@ class ContextMigrationTests(unittest.TestCase):
             finally:
                 reader.close()
             with Store(db, root/'blobs') as store:
-                self.assertEqual(store.conn.execute("SELECT value FROM schema_meta WHERE key='schema_version'").fetchone()[0], '17')
+                self.assertEqual(store.conn.execute("SELECT value FROM schema_meta WHERE key='schema_version'").fetchone()[0], '18')
                 item = context.get_context(store.conn)[0]
                 self.assertEqual((item['context_id'], item['version'], item['owner_ref'], item['scope']),
                                  ('c', 4, 'legacy', 'shared'))
@@ -155,3 +155,50 @@ class ContextMigrationTests(unittest.TestCase):
             self.assertEqual(conn.execute('SELECT * FROM context_events').fetchall(), events)
             self.assertEqual(conn.execute("SELECT name,sql FROM sqlite_master ORDER BY name").fetchall(), definitions)
             self.assertFalse(conn.in_transaction)
+
+
+class ContextWithdrawalTests(unittest.TestCase):
+    setUp = ContextScopeTests.setUp
+    write = ContextScopeTests.write
+    read = ContextScopeTests.read
+
+    def test_closed_context_requires_explicit_current_revision_to_reactivate(self):
+        self.write()
+        self.store.command('close_context', {'subject_key':'subject'}, NOW, owner_ref='alice')
+        self.assertEqual(self.write()['reason'], 'closed')
+        self.assertEqual(self.read(), [])
+
+    def test_withdrawal_is_terminal_even_for_replayed_or_current_upserts(self):
+        item = self.write(request_key='create')['context']
+        r = self.store.command('withdraw_context', {'subject_key':'subject','request_key':'forget'}, NOW,
+                               owner_ref='alice')
+        self.assertTrue(r['applied'])
+        self.assertEqual(r['context']['lifecycle'], 'withdrawn')
+        for args in ({}, {'request_key':'create'}, {'expected_version':item['version'] + 1}):
+            self.assertEqual(self.write(**args)['reason'], 'withdrawn')
+        self.assertEqual(self.read(include_historical=True), [])
+        self.assertEqual(self.store.command('close_context', {'subject_key':'subject'}, NOW,
+                                           owner_ref='alice')['reason'], 'withdrawn')
+
+    def test_withdraw_replay_is_scoped_and_does_not_reveal_content(self):
+        self.write(); self.write('bob')
+        args = {'subject_key':'subject','request_key':'same'}
+        a = self.store.command('withdraw_context', args, NOW, owner_ref='alice')
+        b = self.store.command('withdraw_context', args, NOW, owner_ref='bob')
+        self.assertTrue(a['applied'] and b['applied'])
+        again = self.store.command('withdraw_context', args, NOW, owner_ref='alice')
+        self.assertEqual(again['reason'], 'already_recorded')
+        self.assertNotIn('fixture', str(again))
+        self.assertEqual(a['context']['version'], 2)
+
+    def test_registry_withdraw_host_binding_and_permission(self):
+        from assisthub_core.contracts import NAMED_TOOLS
+        self.assertEqual(NAMED_TOOLS.get('withdraw_context'), 'P1')
+        self.write()
+        ctx = ToolContext(lambda:open_reader(self.store.db_path), {}, lambda:NOW,
+                          self.store.command, owner_ref='alice')
+        for field in ('owner_ref', 'scope'):
+            response = call_tool('withdraw_context', {'subject_key':'subject',field:'bob'}, ctx)
+            self.assertEqual(response['error'], 'host_bound_context')
+        self.assertTrue(call_tool('withdraw_context', {'subject_key':'subject'}, ctx)['data']['applied'])
+        self.assertEqual(call_tool('get_context', {'include_historical':True}, ctx)['data']['items'], [])

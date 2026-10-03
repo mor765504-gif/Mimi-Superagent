@@ -1,9 +1,8 @@
-"""Pure new-kind envelope construction and read-side observation fencing.
+"""New-kind envelopes, confirmation-aware reads and host-injected dispatch.
 
 No Store, adapter import, private directory or writer connection is used.
-The frozen Core envelope hashes the entire payload. snapshot_hash is a separate
-content-only identity; cross-attempt duplicate receipts require I0 to extend
-Core validation/ingest together (not bypass validation in this worker).
+The Core envelope hashes the entire payload. snapshot_hash is a separate
+content identity; confirmation metadata does not rewrite the original envelope.
 """
 import copy
 import json
@@ -108,18 +107,41 @@ def latest_object(reader_conn, key):
     """Return a source-event dict selected by payload time, then attempt order.
 
     key is the canonical moodle:<source_event_id> idempotency key. Only new kinds
-    are eligible; no legacy MAX(version) consumer or projection is altered.
+    are eligible. Preserve G4's equal-time attempt ordering for compatibility;
+    Core's source_event_latest view uses confirmation time, then version.
     """
     rows = reader_conn.execute(
-        'SELECT id,version,source_event_id,kind,payload_json,observed_at,blob_refs_json '
+        'SELECT id,version,source_event_id,kind,payload_json,observed_at,blob_refs_json,'
+        'last_confirmed_at,last_confirmed_attempt_id '
         'FROM source_events WHERE source=? AND idempotency_key=? AND kind IN (?,?,?)',
         ('moodle', key, *_NEW_KINDS)).fetchall()
     candidates = []
     for row in rows:
-        event_id, version, source_id, kind, payload_json, observed_at, refs = tuple(row)
+        event_id, version, source_id, kind, payload_json, observed_at, refs, confirmed, confirmed_attempt = tuple(row)
         payload = json.loads(payload_json)
-        time = _observed(payload['observed_at'])
-        order = (time, _attempt_order(payload['attempt_id']), event_id)
+        time = _observed(confirmed or payload['observed_at'])
+        order = (time, _attempt_order(confirmed_attempt or payload['attempt_id']), version)
         candidates.append((order, {'id': event_id, 'version': version, 'source_event_id': source_id,
-            'kind': kind, 'observed_at': observed_at, 'payload': payload, 'blob_refs': json.loads(refs)}))
+            'kind': kind, 'observed_at': observed_at, 'payload': payload, 'blob_refs': json.loads(refs),
+            'last_confirmed_at': confirmed, 'last_confirmed_attempt_id': confirmed_attempt}))
     return max(candidates, key=lambda c: c[0])[1] if candidates else None
+
+
+def dispatch_tool(name, args, ctx):
+    """Delegate only to an explicitly injected, owner/scope-bound gateway service.
+
+    Core neither loads adapter credentials nor exposes these tools on its MCP.
+    The service owns argument validation, cache authorization and publisher ports.
+    """
+    service = ctx.moodle_gateway
+    if service is None:
+        return contracts.make_tool_response(name, 'unavailable', ctx.now().isoformat(),
+                                             error='moodle_gateway_not_configured')
+    binding = getattr(service, 'host', {})
+    if (binding.get('owner_ref'), binding.get('scope', 'shared')) != (ctx.owner_ref, ctx.scope):
+        return contracts.make_tool_response(name, 'unavailable', ctx.now().isoformat(), error='host_bound_moodle')
+    response = getattr(service, name)(**(args or {}))
+    contracts.validate_tool_response(response)
+    if response['tool'] != name:
+        raise contracts.ContractError('moodle_gateway_tool_mismatch')
+    return response

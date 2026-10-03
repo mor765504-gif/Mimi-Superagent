@@ -19,7 +19,7 @@ from datetime import timezone
 
 from .tasks import TaskInputError, parse_due
 
-LIFECYCLES = ("stable", "active", "temporary", "historical")
+LIFECYCLES = ("stable", "active", "temporary", "historical", "withdrawn")
 IMPORTANCE = ("high", "medium", "low")
 FIELDS = ("context_id", "subject_key", "domain", "summary", "lifecycle", "importance", "valid_until",
           "source", "source_ref", "version", "created_at", "updated_at", "owner_ref", "scope")
@@ -82,6 +82,10 @@ def _choice(args, name, allowed, default):
 def upsert_context(conn, args, now, *, owner_ref="legacy", scope="shared"):
     _binding(args, owner_ref, scope)
     subject_key = _subject_key(args)
+    item = _by_subject(conn, subject_key, owner_ref, scope)
+    # Terminal withdrawal wins even over a replayed request or stale revision.
+    if item is not None and item["lifecycle"] == "withdrawn":
+        return {"applied": False, "reason": "withdrawn", "context": item}
     summary = " ".join(str(args.get("summary") or "").split())
     if not summary:
         raise TaskInputError("summary is required")
@@ -91,7 +95,7 @@ def upsert_context(conn, args, now, *, owner_ref="legacy", scope="shared"):
     replayed = _replayed(conn, request_key, owner_ref, scope)
     if replayed is not None:
         return {"applied": False, "reason": "already_recorded", "context": replayed}
-    lifecycle = _choice(args, "lifecycle", LIFECYCLES, "active")
+    lifecycle = _choice(args, "lifecycle", tuple(v for v in LIFECYCLES if v != "withdrawn"), "active")
     importance = _choice(args, "importance", IMPORTANCE, "medium")
     valid_until, _ = parse_due(args.get("valid_until"))
     stamp = _utc(now)
@@ -110,6 +114,8 @@ def upsert_context(conn, args, now, *, owner_ref="legacy", scope="shared"):
     expected = args.get("expected_version")
     if expected is not None and int(expected) != item["version"]:
         return {"applied": False, "reason": "version_conflict", "context": item}
+    if item["lifecycle"] == "historical" and expected is None:
+        return {"applied": False, "reason": "closed", "context": item}
     if (item["summary"], item["lifecycle"], item["importance"], item["valid_until"]) == \
             (summary, lifecycle, importance, valid_until):
         return {"applied": False, "reason": "unchanged", "context": item}
@@ -130,6 +136,8 @@ def close_context(conn, args, now, *, owner_ref="legacy", scope="shared"):
     item = _by_subject(conn, _subject_key(args), owner_ref, scope)
     if item is None:
         return {"applied": False, "reason": "not_found", "context": None}
+    if item["lifecycle"] == "withdrawn":
+        return {"applied": False, "reason": "withdrawn", "context": item}
     request_key = args.get("request_key") or None
     replayed = _replayed(conn, request_key, owner_ref, scope)
     if replayed is not None:
@@ -147,13 +155,36 @@ def close_context(conn, args, now, *, owner_ref="legacy", scope="shared"):
     return {"applied": True, "reason": None, "context": item}
 
 
-COMMANDS = {"upsert_context": upsert_context, "close_context": close_context}
+def withdraw_context(conn, args, now, *, owner_ref="legacy", scope="shared"):
+    """Forget content permanently, retaining only the scoped revision/replay tombstone."""
+    _binding(args, owner_ref, scope)
+    item = _by_subject(conn, _subject_key(args), owner_ref, scope)
+    if item is None:
+        return {"applied": False, "reason": "not_found", "context": None}
+    request_key = args.get("request_key") or None
+    replayed = _replayed(conn, request_key, owner_ref, scope)
+    if replayed is not None:
+        return {"applied": False, "reason": "already_recorded", "context": replayed}
+    if item["lifecycle"] == "withdrawn":
+        return {"applied": False, "reason": "withdrawn", "context": item}
+    conn.execute("UPDATE context_items SET lifecycle='withdrawn', summary='[withdrawn]', "
+                 "domain=NULL, source_ref=NULL, valid_until=NULL, version=version+1, updated_at=? "
+                 "WHERE context_id=? AND version=?",
+                 (_utc(now), item["context_id"], item["version"]))
+    conn.execute("UPDATE context_events SET summary='[withdrawn]' WHERE context_id=?", (item["context_id"],))
+    item = _row(conn, item["context_id"])
+    _log(conn, item, "withdraw", request_key, now)
+    return {"applied": True, "reason": None, "context": item}
+
+
+COMMANDS = {"upsert_context": upsert_context, "close_context": close_context,
+            "withdraw_context": withdraw_context}
 
 
 def get_context(conn, include_historical=False, *, owner_ref="legacy", scope="shared"):
     """Current context, most important first; historical rows only on request."""
     _binding({}, owner_ref, scope)
-    where = "WHERE owner_ref = ? AND scope = ?"
+    where = "WHERE owner_ref = ? AND scope = ? AND lifecycle != 'withdrawn'"
     if not include_historical:
         where += " AND lifecycle != 'historical'"
     rows = [dict(zip(FIELDS, r)) for r in conn.execute(
@@ -164,4 +195,4 @@ def get_context(conn, include_historical=False, *, owner_ref="legacy", scope="sh
     return rows
 
 
-__all__ = ["COMMANDS", "close_context", "get_context", "upsert_context", "LIFECYCLES", "IMPORTANCE"]
+__all__ = ["COMMANDS", "close_context", "withdraw_context", "get_context", "upsert_context", "LIFECYCLES", "IMPORTANCE"]
