@@ -18,16 +18,28 @@
 
 后续两个原生测试请求（第二卡18:49、安全printf进度19:03）在桌面均有真实@、绿色勾用户气泡、空输入框，但当前未收到回合结果。已停止更多发送；静态进度不替代此失败。5个已服务profile的app_id已只读核对全部唯一，其他WS复用default计数0。诊断部署后需一次真实边界证据，当前按钮/文字关闭/动态进度仍未验收。
 
-## 作用域修复候选：`9fdef72e`，CODE_VERIFIED，待更新 VPS
+## 当前交付：`9fdef72e` 已部署；离线 CODE_VERIFIED，桌面修后复验等待解锁
 
 产品固定为 `9fdef72e8f8030eca2b1dc33e89a1e0cfb7af7bc`。实际失败链为 `bind_turn → ui_env → get_secret('HERMES_FEISHU_UI_MODE')`：UI callback、普通文字入站的前置处理及恢复入口未进入原生 runtime profile scope，multiplex secret guard 正确拒绝。只在上述 UI 边界复用 runner 的 `_profile_scope_for_source`，scope 持续覆盖接纳、后台任务创建及恢复 dispatch；原 actor/app/chat/message/session 校验保持，其他 namespace 沿旧入口，不使用 callback 值选 profile，不关闭 guard、不改业务权限/模型路由。
 
 - RED：真实原生 guard，callback 单项1.102s失败；扩展为 callback/text/recover 三个失败子项，1 test/2.375s。过程中的恢复隔离回归由总控审diff发现，首条绑定异常使整批中断的RED为1 test/3.144s。
 - GREEN：恢复原逐条绑定异常隔离，保留 dispatch 异常传播；7项定向检查/3.159s通过。完整受影响 delivery + `AuditedInstalledNativeTests` **46 tests / 10.605s / OK / exit0 / 0 skip**，原测试命令和60秒子进程门未放宽。
 - 新测试使用实际 audited Hermes 的 `secret_scope`、原生 profile context 和 `GatewayTurnMixin`，独立合成 home/env；身份/发送端口保留 fake，安装后 E2E 保留原真实源码/SDK、native SessionStore/TurnRunner。验证默认profile、ambient secondary不泄漏、foreign profile/actor拒绝、context恢复、后台task继承、重复接纳不新增事件；失败条 journal 保留且后条可恢复。
-- 总控审最终两文件diff、修复反馈及scope退出语义；不重复未改动renderer/完整patcher测试。writer已停止产品修改。当前live仍为 `bd0bf619`；此候选通过离线验证不能代替新的真实点击、文字关闭和动态进度验收。
+- 总控审最终两文件diff、修复反馈及scope退出语义；不重复未改动renderer/完整patcher测试。writer已停止产品修改。该修复随后已部署，见下方回执；离线验证不能代替新的真实点击、文字关闭和动态进度验收。
 
-## 最新部署：安全诊断 `bd0bf619`（2026-10-03）
+### 修复 VPS 部署与当前阻塞（2026-10-03）
+
+修复 [PR #156](https://github.com/mor765504-gif/assisthub/pull/156) 已合并为 `2759da14f280ca8a29336ad9bd489559b57ea66e`；required CI [通过](https://github.com/mor765504-gif/assisthub/actions/runs/37121507467/job/111198353386)，1m40s。固定测试/部署产品仍是 `9fdef72e`。
+
+实际仅更新 delivery 一个运行文件，另存旧delivery及五config共6项私有备份，原始、c591、诊断备份和journals均保留。首次prepare的上一版本字节检查拒绝，旧diag bundle对live仍NOOP、live字节与已记录bd0部署一致，未改配置/服务；纠正部署包基线后严格校验继续通过。发现前一PID在19:48:35–43间干净stop/start，systemd无失败或自动重启计数；原因未从记录确定，未冒称本轮操作。未发现活跃部署进程或产品漂移，实际currentPID新鲜零活动后才继续。
+
+备份、quiet drain、停服安装、compile/check、重复安装NOOP通过；新进程running、5个profile connected、session store OK、活动0。五config恢复原字节/权限/属主，pending markers=0、drain/quiet=false。总控独立systemd读回active/running、Result=success。补充定向启动窗口核对：当前PID对应窗口存在 `Press Ctrl+C to stop`，无boot-send超时/失败及startup ERROR/CRITICAL；结合源码先await启动发送、完成finish wiring、再打印该标志的顺序，支持启动等待已结束。未收集到逐profile的通知抑制日志（计数0），不宣称完成了逐目标外发审计；不能仅由pending=0推定协程完成。
+
+修后首次桌面复测启动时Mac已锁定，CUA无法操作；**没有检查卡状态、没有点击、没有新发送**。主控已请求用户手动解锁，此条件只阻桌面修后验收；手机另由用户明确延期。之前电脑浅/深色布局、关注项可见及静态警告/summary实测保留，但当前版本的按钮/重复点击/文字关闭/动态进度仍待真实复验，不宣称DEVICE_VERIFIED、USER_ACCEPTED或完整LIVE_VERIFIED。
+
+回滚：本次私有备份可恢复此前bd0诊断delivery，原始备份及legacy回退继续保留。成功安装后的回滚按同样quiet drain/通知保护执行，不使用仅处理安装中断的recover当卸载；不删除accepted/unknown记录、不重新开放已消费按钮。本次未实际线上回滚。
+
+## 安全诊断部署历史：`bd0bf619`（2026-10-03）
 
 在 PR #155 合入后由实际核实为 Sol 6.1 High 的唯一 writer 更新既有 VPS。实际 plan 精确为 `assisthub_feishu_ui/feishu_ui_delivery.py` 一个文件；当前文件和五份临时通知配置另行备份，最初及 c591 备份均保留。首次 prepare 误用20秒新鲜度门而失败，未做 live mutation；只恢复既有 prepare90秒门，drain/stop仍20秒、当前PID、零活动，随后通过。
 
