@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # C0 review + AUTH-6 required. Steps: resolve unit HERMES_HOME -> backup config/plugins
-# -> unpack plugin -> patch two fields -> school preflight -> restart -> active/log gate.
+# -> unpack plugin -> baseline preflight -> patch two fields -> regression gate
+# -> restart -> active/log gate.
 # Estimated outage: one gateway restart, 5-30s (unmeasured). Rollback restores the
 # exact config and previous plugin; no model/provider/key/persona edits.
 set -eEuo pipefail
@@ -9,6 +10,43 @@ BK=/root/runcaihub-backups/mimi-expansion-school-$(date -u +%Y%m%dT%H%M%S)-$$
 LEAN=/opt/assisthub-lean
 SCHOOL_HOME=''; SCHOOL_USER=''; NEW=''; MUTATED=0; RESTARTED=0; HAD_PLUGIN=0
 step() { printf '%s\n' "$1"; }
+school_preflight() {
+  local phase=$1 rc
+  step "$phase"
+  # Both observations use the same integrated preflight and arguments. Exit 1
+  # describes an incomplete existing layout, not a deployment regression.
+  # Keep raw output private, including unexpected diagnostics/tracebacks.
+  if PYTHONPATH="$LEAN/current/core:$LEAN/current" PYTHONDONTWRITEBYTECODE=1 \
+      python3 - school-preflight "$SCHOOL_HOME" "$LEAN/current" \
+      > "$BK/preflight-$phase.log" 2> "$BK/preflight-$phase.err" <<'PY'
+# school-preflight
+import sys
+from adapters.secretary_school.preflight import main
+sys.exit(main([sys.argv[2], '--lark-env-file', '/etc/assisthub-core/school-lark.env',
+              '--protected-root', '/var/lib/assisthub-core',
+              '--protected-root', '/home/hermes/.hermes']))
+PY
+  then rc=0; else rc=$?; fi
+  PYTHONDONTWRITEBYTECODE=1 python3 - school-preflight-result \
+      "$BK/preflight-$phase.log" "$BK/preflight-$phase.json" "$rc" <<'PY'
+# school-preflight-result
+import json, pathlib, re, sys
+try:
+    if int(sys.argv[4]) not in (0, 1): raise ValueError('preflight execution failed')
+    checks = {}
+    for line in pathlib.Path(sys.argv[2]).read_text().splitlines():
+        match = re.fullmatch(r'(PASS|MISSING|FAIL) ([A-Za-z0-9_]+(?:[.-][A-Za-z0-9_]+)*)', line)
+        if not match or match[2] in checks: raise ValueError('invalid check output')
+        checks[match[2]] = match[1]
+    if not checks: raise ValueError('no checks collected')
+    pathlib.Path(sys.argv[3]).write_text(json.dumps(checks)+'\n')
+except Exception:
+    raise SystemExit('ABORT: school preflight evidence invalid; private diagnostics retained')
+# Only validated check IDs and fixed status labels reach stdout.
+for name, status in sorted(checks.items()):
+    if status != 'PASS': print(status, name)
+PY
+}
 rollback() {
   trap - ERR HUP INT TERM
   set +e
@@ -95,6 +133,7 @@ if ! runuser -u "$SCHOOL_USER" -- test -r "$NEW/deploy/hermes/plugins/mimi_capab
   step 'ABORT: school release is unreadable or plugin import failed for service user'
   exit 1
 fi
+school_preflight BASELINE
 step SWITCH
 MUTATED=1
 cp -a "$PLUGIN" "$SCHOOL_HOME/plugins/mimi_capabilities.new"
@@ -133,14 +172,29 @@ except Exception:
     print('ABORT: school config patch rejected', file=sys.stderr); sys.exit(1)
 PY
 step PROBE
-# Use the integrated release preflight, never relax its result or overwrite config.
-PYTHONPATH="$LEAN/current/core:$LEAN/current" PYTHONDONTWRITEBYTECODE=1 python3 - school-preflight "$SCHOOL_HOME" "$LEAN/current" <<'PY'
-# school-preflight
-import sys
-from adapters.secretary_school.preflight import main
-sys.exit(main([sys.argv[2], '--lark-env-file', '/etc/assisthub-core/school-lark.env',
-              '--protected-root', '/var/lib/assisthub-core',
-              '--protected-root', '/home/hermes/.hermes']))
+school_preflight AFTER
+PYTHONDONTWRITEBYTECODE=1 python3 - school-regression \
+    "$BK/preflight-BASELINE.json" "$BK/preflight-AFTER.json" <<'PY'
+# school-regression
+import json, pathlib, sys
+try:
+    baseline, after = [json.loads(pathlib.Path(p).read_text()) for p in sys.argv[2:4]]
+    failures = lambda checks: {name for name, status in checks.items() if status in ('MISSING', 'FAIL')}
+    new_failures = failures(after) - failures(baseline)
+    # A missing result cannot prove that a formerly failing check improved.
+    disappeared = set(baseline) - set(after)
+    unresolved = set()
+    for name in ('plugins.mimi_capabilities_enabled', 'plugins.mimi_capabilities_mount'):
+        if name in failures(baseline):
+            if after.get(name) != 'PASS': unresolved.add(name)
+        elif name not in baseline or name not in after:
+            print('SKIP', name, '(check absent from preflight)')
+    for label, names in (('REGRESSION', new_failures), ('NO_RESULT', disappeared), ('UNRESOLVED', unresolved)):
+        for name in sorted(names): print(label, name)
+except Exception:
+    raise SystemExit('ABORT: school preflight comparison failed')
+if new_failures or disappeared or unresolved:
+    raise SystemExit('ABORT: school preflight regression gate failed')
 PY
 RESTARTED_AT=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 RESTARTED=1

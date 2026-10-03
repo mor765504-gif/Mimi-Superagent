@@ -117,7 +117,7 @@ except Exception:
 PY
 # Preserve active reverse dependents (not merely Wants= or an inactive unit).
 REVERSE=$(systemctl list-dependencies --reverse --plain --no-legend assisthub-core)
-for unit in $(printf '%s\n' "$REVERSE" | awk '/^[a-zA-Z0-9_.@-]+\.service$/ {print $1}'); do
+for unit in $(printf '%s\n' "$REVERSE" | awk '{sub(/^[[:space:]]+/, "")} /^[a-zA-Z0-9_.@-]+\.service$/ {print $1}'); do
   case "$unit" in assisthub-core.service|assisthub-api.service|assisthub-drain.service) continue;; esac
   if systemctl is-active --quiet "$unit"; then DEPENDENTS="$DEPENDENTS $unit"; fi
 done

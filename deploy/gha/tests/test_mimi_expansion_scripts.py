@@ -25,9 +25,12 @@ systemctl() {
   echo "systemctl $*" >> "$CALLS"
   case "$*" in
     'show assisthub-core --property=Requires --value') echo '';;
-    'list-dependencies --reverse --plain --no-legend assisthub-core') echo 'assisthub-school.service';;
+    'list-dependencies --reverse --plain --no-legend assisthub-core') printf '%s\n' "$REVERSE_UNITS";;
     'is-active --quiet assisthub-school') return 0;;
+    'is-active --quiet inactive.service') return 3;;
   esac
+  if [[ "$*" == 'is-active assisthub-core assisthub-api assisthub-drain'* &&
+        "$*" == *'assisthub-school.service'* && "${FAIL_AT:-}" == dependent-inactive ]]; then return 3; fi
   if [[ "$*" == restart* && "${FAIL_AT:-}" == restart && ! -e "$ONCE" ]]; then touch "$ONCE"; return 9; fi
 }
 python3() {
@@ -43,6 +46,20 @@ python3() {
     core-probe) cp "$3" "$4";;
     core-freeze-backup) cp "$3" "$4";;
     school-patch) echo '{"plugins":{"enabled":["mimi_capabilities"]},"delegation":{"fallback_providers":[]}}' > "$3";;
+    school-preflight)
+      if [[ ! -e "$FIX/preflight-count" ]]; then
+        touch "$FIX/preflight-count"
+        echo 'preflight baseline' >> "$CALLS"
+        printf '%s\n' "$BASELINE_PREFLIGHT"
+        echo 'synthetic-private-diagnostic' >&2
+        return "$BASELINE_RC"
+      else
+        echo 'preflight after' >> "$CALLS"
+        printf '%s\n' "$AFTER_PREFLIGHT"
+        echo 'synthetic-private-diagnostic' >&2
+        return "$AFTER_RC"
+      fi;;
+    school-preflight-result|school-regression) "$REAL_PYTHON" "$@" <<< "$code";;
     school-logs) [[ "${FAIL_AT:-}" != plugin-error ]];;
     attendance-transport) [[ "${FAIL_AT:-}" != transport ]];;
   esac
@@ -104,7 +121,17 @@ def block(name, label):
 
 
 class Scripts(unittest.TestCase):
-    def drive(self, name, fail='', rev='abcdef123456', existing=False):
+    def drive(self, name, fail='', rev='abcdef123456', existing=False, *,
+              baseline=None, after=None, baseline_rc=None, after_rc=None,
+              reverse='assisthub-school.service', installed_plugin=False):
+        default = ('PASS config.parse\nPASS plugins.mimi_capabilities_enabled\n'
+                   'PASS plugins.mimi_capabilities_mount')
+        baseline = default if baseline is None else baseline
+        after = default if after is None else after
+        if baseline_rc is None:
+            baseline_rc = int(bool(re.search(r'(?m)^(MISSING|FAIL) ', baseline)))
+        if after_rc is None:
+            after_rc = int(bool(re.search(r'(?m)^(MISSING|FAIL) ', after)))
         with tempfile.TemporaryDirectory(prefix='mimi-offline-') as tmp:
             p = Path(tmp)
             for d in ('opt/assisthub-lean/releases/old', 'opt/assisthub/attendance/releases/old',
@@ -120,6 +147,10 @@ class Scripts(unittest.TestCase):
             (p/'var/lib/school/config.yaml').write_text('{"preserve":"original"}')
             (p/'var/lib/school/config.yaml').chmod(0o600)
             (p/'var/lib/school/plugins/existing/plugin.yaml').write_text('original')
+            if installed_plugin:
+                old_plugin = p/'var/lib/school/plugins/mimi_capabilities'
+                old_plugin.mkdir()
+                (old_plugin/'__init__.py').write_text('# original plugin')
             (p/'opt/assisthub/moodle/compose.yaml').write_text('original compose')
             (p/'payload/attendance/moodle/compose.yaml').write_text('new compose')
             for file in ('package.json','entrypoint.sh','collector.mjs','assignment_titles.mjs',
@@ -148,7 +179,9 @@ class Scripts(unittest.TestCase):
                 text = text.replace(prefix, str(p)+prefix)
             env = dict(os.environ, FIX=str(p), CALLS=str(p/'calls'), ONCE=str(p/'once'),
                        PAYLOAD=str(p/'payload'), SRC_REV=rev, SRC_TGZ=str(p/'archive.tgz'),
-                       FAIL_AT=fail, PYTHONDONTWRITEBYTECODE='1', REAL_PYTHON=sys.executable)
+                       FAIL_AT=fail, PYTHONDONTWRITEBYTECODE='1', REAL_PYTHON=sys.executable,
+                       BASELINE_PREFLIGHT=baseline, AFTER_PREFLIGHT=after,
+                       BASELINE_RC=str(baseline_rc), AFTER_RC=str(after_rc), REVERSE_UNITS=reverse)
             result = subprocess.run(['bash', '-s'], input=FAKES+'\n'+text, env=env,
                                     text=True, capture_output=True, timeout=15)
             calls = (p/'calls').read_text() if (p/'calls').exists() else ''
@@ -158,6 +191,8 @@ class Scripts(unittest.TestCase):
                      'compose': (p/'opt/assisthub/moodle/compose.yaml').read_text(),
                      'failed_core': bool(list(p.glob('root/runcaihub-backups/*/failed-core/core.sqlite'))),
                      'plugin_present': (p/'var/lib/school/plugins/mimi_capabilities').exists()}
+            state['plugin_source'] = ((p/'var/lib/school/plugins/mimi_capabilities/__init__.py').read_text()
+                                      if state['plugin_present'] else None)
             state['release_modes'] = {
                 str(path.relative_to(p)): path.stat().st_mode & 0o777
                 for base in ('opt/assisthub-lean/releases', 'opt/assisthub/attendance/releases')
@@ -312,6 +347,108 @@ class Scripts(unittest.TestCase):
         self.assertNotEqual(r.returncode, 0)
         self.assertIn('original', state['school_config'])
         self.assertNotIn('systemctl restart', calls)
+
+    def test_school_preflight_reduction_passes_with_nonzero_exits(self):
+        baseline = ('MISSING binding.gateway_owner_chat\nFAIL runtime.school_ingress_native\n'
+                    'MISSING plugins.mimi_capabilities_enabled\nMISSING plugins.mimi_capabilities_mount')
+        after = ('MISSING binding.gateway_owner_chat\nPASS runtime.school_ingress_native\n'
+                 'PASS plugins.mimi_capabilities_enabled\nPASS plugins.mimi_capabilities_mount')
+        r, calls, state = self.drive('school', baseline=baseline, after=after)
+        self.assertEqual(r.returncode, 0, r.stdout+r.stderr)
+        self.assertNotIn('ROLLBACK', r.stdout)
+        self.assertTrue(state['plugin_present'])
+        self.assertLess(r.stdout.index('BASELINE'), r.stdout.index('SWITCH'))
+        self.assertLess(calls.index('preflight baseline'), calls.index('school-patch'))
+        self.assertLess(calls.index('school-patch'), calls.index('preflight after'))
+        self.assertLess(calls.index('preflight after'), calls.index('systemctl restart'))
+        probes = [line for line in calls.splitlines() if line.startswith('python3 - school-preflight ')]
+        self.assertEqual(len(probes), 2)
+        self.assertEqual(probes[0], probes[1])
+        self.assertNotIn('synthetic-private-diagnostic', r.stdout+r.stderr)
+
+    def test_school_preflight_new_failure_rolls_back_without_restart(self):
+        for status in ('MISSING', 'FAIL'):
+            for installed in (False, True):
+                with self.subTest(status=status, installed=installed):
+                    r, calls, state = self.drive('school', installed_plugin=installed,
+                        baseline='MISSING binding.gateway_owner_chat\nPASS mcp.launch',
+                        after=f'MISSING binding.gateway_owner_chat\n{status} mcp.launch')
+                    self.assertNotEqual(r.returncode, 0)
+                    self.assertIn('ROLLBACK', r.stdout)
+                    self.assertIn('mcp.launch', r.stdout)
+                    self.assertIn('preflight baseline', calls)
+                    self.assertIn('preflight after', calls)
+                    self.assertIn('original', state['school_config'])
+                    self.assertEqual(state['plugin_present'], installed)
+                    self.assertEqual(state['plugin_source'], '# original plugin' if installed else None)
+                    self.assertNotIn('systemctl restart', calls)
+                    self.assertNotIn('systemctl stop', calls)
+
+    def test_school_preflight_mimi_baseline_failures_must_clear(self):
+        ids = ('plugins.mimi_capabilities_enabled', 'plugins.mimi_capabilities_mount')
+        baseline = '\n'.join('MISSING '+key for key in ids)
+        for remaining in (ids[:1], ids[1:], ids):
+            with self.subTest(remaining=remaining):
+                after = '\n'.join(('FAIL ' if key in remaining else 'PASS ')+key for key in ids)
+                r, calls, state = self.drive('school', baseline=baseline, after=after)
+                self.assertNotEqual(r.returncode, 0)
+                self.assertIn('ROLLBACK', r.stdout)
+                self.assertIn('preflight after', calls)
+                self.assertIn('original', state['school_config'])
+                self.assertFalse(state['plugin_present'])
+                self.assertNotIn('systemctl restart', calls)
+
+    def test_school_preflight_absent_optional_checks_are_reported(self):
+        r, calls, _ = self.drive('school', baseline='MISSING mcp.launch', after='FAIL mcp.launch')
+        self.assertEqual(r.returncode, 0, r.stdout+r.stderr)
+        for key in ('plugins.mimi_capabilities_enabled', 'plugins.mimi_capabilities_mount'):
+            self.assertIn('SKIP '+key, r.stdout)
+        self.assertIn('preflight after', calls)
+
+    def test_school_preflight_invalid_evidence_fails_closed_and_redacts(self):
+        for output, rc in (('', 0), ('private synthetic-profile value', 1),
+                           ('PASS config.parse\nprivate synthetic-profile value', 1),
+                           ('PASS config.parse\nMISSING config.parse', 1),
+                           ('PASS config.parse', 9)):
+            for phase in ('baseline', 'after'):
+                with self.subTest(output=output, rc=rc, phase=phase):
+                    kwargs = {phase: output, phase+'_rc': rc}
+                    r, calls, state = self.drive('school', **kwargs)
+                    self.assertNotEqual(r.returncode, 0)
+                    self.assertNotIn('synthetic-profile', r.stdout+r.stderr)
+                    self.assertNotIn('synthetic-private-diagnostic', r.stdout+r.stderr)
+                    self.assertNotIn('systemctl restart', calls)
+                    self.assertIn('original', state['school_config'])
+                    self.assertFalse(state['plugin_present'])
+                    if phase == 'baseline': self.assertNotIn('SWITCH', r.stdout)
+                    else: self.assertIn('ROLLBACK', r.stdout)
+
+    def test_core_indented_active_dependents_restart_and_verify(self):
+        reverse = ('assisthub-core.service\n  assisthub-school.service\n\tworker@one.service\n'
+                   '  inactive.service\n  assisthub-api.service\n  assisthub-drain.service\n  ignored.target')
+        r, calls, _ = self.drive('core', reverse=reverse)
+        self.assertEqual(r.returncode, 0, r.stdout+r.stderr)
+        self.assertIn('systemctl is-active --quiet assisthub-school.service', calls)
+        self.assertIn('systemctl is-active --quiet inactive.service', calls)
+        for operation in ('stop', 'restart', 'is-active'):
+            lines = [line for line in calls.splitlines()
+                     if line.startswith('systemctl '+operation+' assisthub-api assisthub-drain') or
+                     line.startswith('systemctl '+operation+' assisthub-core assisthub-api')]
+            self.assertTrue(lines, operation)
+            for line in lines:
+                self.assertIn('assisthub-school.service', line)
+                self.assertIn('worker@one.service', line)
+                self.assertNotIn('inactive.service', line)
+                self.assertNotIn('ignored.target', line)
+
+    def test_core_inactive_dependent_verification_rolls_back(self):
+        r, calls, state = self.drive('core', fail='dependent-inactive',
+                                    reverse='  assisthub-school.service')
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn('ROLLBACK', r.stdout)
+        self.assertTrue(state['core'].endswith('/old'))
+        self.assertTrue(state['failed_core'])
+        self.assertIn('systemctl restart assisthub-api assisthub-drain assisthub-school.service', calls)
 
     def test_attendance_transport_and_migration_fail_closed(self):
         for fail in ('transport', 'migrate'):
