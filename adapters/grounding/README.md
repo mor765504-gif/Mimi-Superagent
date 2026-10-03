@@ -51,19 +51,20 @@ FakeTeachingCalendar(period, timezone, revision, weeks, explicit_breaks, evidenc
 输入必须含 Moodle DESIGN §7.1 的六字段；revision 原样回传、不自行生成。
 `week_for` 按设计直接返回 `{week: int|null, reason, calendar_revision}`；不是另一种能力 envelope。
 
-GC 尚未施工，设计未规定 `weeks/explicit_breaks` 的内部字段。本包使用以下最小区间约定，
-**接线时须由 GC/I0 对齐，不代表已验证 GC 实现**：
+区间形状遵循已集成的 G0 `moodle-gateway/v1` 契约
+（`attendance/moodle/gateway/contracts.mjs` 与 `adapters/moodle_gateway/contract.py`）：
 
-```json
-{
-  "period": "synthetic-period",
-  "timezone": "Asia/Kuala_Lumpur",
-  "revision": "synthetic-r1",
-  "weeks": [{"week": 42, "start": "2026-10-01", "end": "2026-10-02"}],
-  "explicit_breaks": [{"start": "2026-10-03", "end": "2026-10-04"}],
-  "evidence_refs": ["synthetic:example"]
-}
-```
+- `weeks` 元素严格为 `{week, start_date, end_date}`。
+- `explicit_breaks` 元素严格为 `{start_date, end_date, evidence_refs}`，其中
+  `evidence_refs` 必须非空，且每项是有效的 G0 EvidenceRef。
+- 顶层 `evidence_refs` 也使用 G0 EvidenceRef；所有数组必须是 JSON list。
+- 不接受旧 `start/end` 别名，也不接受额外字段、重复教学周或重叠区间。
+
+`week_for` 将只读端口的六字段提取为快照；mapping 保留全部字段交给
+`adapters.moodle_gateway.contract.validate_teaching_calendar` 校验，使用其独立副本
+进行查询。非法快照在查询区间前抛 `ValueError`（G0 `ContractError` 为其子类），
+不会因查询日期缺覆盖而绕过校验，也不另造一套日历校验规则。
+测试中的完整日历和 EvidenceRef 均为合成数据，见 `tests/test_calendar_port.py`。
 
 起止均包含；不要求区间恰好七天，不向前后推算。覆盖的教学区间 reason=`teaching`；
 明确 break 区间 week=null/reason=`break`；缺覆盖 week=null/reason=`unknown`，不称 holiday。
@@ -78,6 +79,8 @@ GC 尚未施工，设计未规定 `weeks/explicit_breaks` 的内部字段。本�
 ```sh
 PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=core:. ~/.hermes/hermes-agent/venv/bin/python -m unittest discover -s adapters/grounding/tests -t . -v
 ```
+
+以下为首轮施工历史证据，不代表本次修复基线：
 
 在 F0 基线 `0f1a9532` 上，先仅写测试和两个空实现模块：
 `Ran 32 tests in 0.010s` / `FAILED (errors=53)`（subtest 导致 error 数大于测试数）。
@@ -95,5 +98,29 @@ PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=core:. ~/.hermes/hermes-agent/venv/bin/pyth
 覆盖指定星期、伦敦↔吉隆坡跨日、2026 伦敦 fold/gap、显式 offset 消歧、date-only、
 未知时区、F0 序列化，以及 Moodle 9/20–10/05 边界、无证据间隙、revision 更新与冲突拒绝。
 本包离线测试不证明 V4 全门、GC Node/Python 共用 fixture、真实校历、Hermes 可见性或部署。
-无 F0 契约变更/新依赖请求。I0 接线后仍需工具注册烟测，GC 到位后仍需跨语言日历一致性验证。
-本票按指令不 commit/push。回滚：删除本票新增的 `adapters/grounding/` 目录。
+无 F0 契约变更/新依赖请求。I0 接线后仍需工具注册烟测与 GC 跨语言日历一致性验证。
+
+### RW-R3-shape 修复证据
+
+基线 `8253ccef`；先将所有区间 fixture 改为 G0 形状、补齐合成 EvidenceRef，
+增加旧形状拒绝及 G0 非法快照拒绝测试，再修改实现。上述 grounding 完整命令的 RED：
+`Ran 35 tests in 0.012s` / `FAILED (failures=2, errors=15)`。
+旧形状拒绝测试单独 RED：
+
+```sh
+PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=core:. ~/.hermes/hermes-agent/venv/bin/python -m unittest adapters.grounding.tests.test_calendar_port.CalendarTests.test_legacy_start_end_shape_is_rejected -v
+```
+
+尾部：`AssertionError: ValueError not raised`；`Ran 1 test in 0.002s` /
+`FAILED (failures=1)`。合成日历已独立通过 G0 校验器。
+修改实现后，上述 grounding 完整命令 GREEN：`Ran 35 tests in 0.030s` / `OK`。
+G0 回归命令及 GREEN：
+
+```sh
+PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=core:. ~/.hermes/hermes-agent/venv/bin/python -m unittest discover -s adapters/moodle_gateway/tests -t .
+```
+
+`Ran 120 tests in 0.063s` / `OK`。两组均零失败/错误/跳过；保留全部原有日期、
+break、unknown 与 revision 断言。仅证明本票离线 Python 行为及 G0 契约回归，
+不证明 V4 全门、真实校历、GC 跨语言共用 fixture、Hermes 接线或部署。
+本票按指令不 commit/push。回滚仅恢复本票三个文件到 `8253ccef` 的版本。

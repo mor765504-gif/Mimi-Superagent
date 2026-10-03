@@ -6,15 +6,28 @@ from datetime import date, datetime
 from adapters.grounding import calendar_port
 
 
+def synthetic_evidence():
+    return {
+        "source_ref": {"site_ref": "synthetic-site", "account_ref": "synthetic-account",
+                       "course_id": 1001, "kind": "calendar", "object_id": 3001},
+        "revision": "synthetic-evidence-r1", "sha256": "a" * 64,
+        "mime": "application/json", "original_name": "synthetic-calendar.json",
+        "blob_ref": "blob:synthetic-calendar", "fetched_at": "2026-09-01T00:00:00Z",
+        "locators": [], "kind": "original", "cmid": None,
+        "module_instance_id": None, "url": None, "parser_version": "synthetic/1",
+    }
+
+
 def synthetic_calendar():
     # Acceptance boundary examples only; not an actual university calendar.
     return calendar_port.FakeTeachingCalendar(
         period="synthetic-2026", timezone="Asia/Kuala_Lumpur", revision="fixture-r1",
-        weeks=[{"week": 8, "start": "2026-09-14", "end": "2026-09-20"},
-               {"week": 9, "start": "2026-09-28", "end": "2026-10-04"},
-               {"week": 10, "start": "2026-10-05", "end": "2026-10-11"}],
-        explicit_breaks=[{"start": "2026-09-21", "end": "2026-09-27"}],
-        evidence_refs=["synthetic:calendar-boundaries"])
+        weeks=[{"week": 8, "start_date": "2026-09-14", "end_date": "2026-09-20"},
+               {"week": 9, "start_date": "2026-09-28", "end_date": "2026-10-04"},
+               {"week": 10, "start_date": "2026-10-05", "end_date": "2026-10-11"}],
+        explicit_breaks=[{"start_date": "2026-09-21", "end_date": "2026-09-27",
+                          "evidence_refs": [synthetic_evidence()]}],
+        evidence_refs=[synthetic_evidence()])
 
 
 class CalendarTests(unittest.TestCase):
@@ -62,7 +75,7 @@ class CalendarTests(unittest.TestCase):
 
     def test_supplied_nonweekly_range_is_not_extrapolated(self):
         payload = vars(synthetic_calendar()).copy()
-        payload["weeks"] = [{"week": 42, "start": "2026-10-01", "end": "2026-10-02"}]
+        payload["weeks"] = [{"week": 42, "start_date": "2026-10-01", "end_date": "2026-10-02"}]
         self.assertEqual(calendar_port.week_for("2026-10-02", payload)["week"], 42)
         self.assertEqual(calendar_port.week_for("2026-10-03", payload)["reason"], "unknown")
 
@@ -93,18 +106,54 @@ class CalendarTests(unittest.TestCase):
 
     def test_invalid_or_overlapping_ranges_are_rejected(self):
         bad_weeks = [
-            [{"week": 0, "start": "2026-10-01", "end": "2026-10-02"}],
-            [{"week": True, "start": "2026-10-01", "end": "2026-10-02"}],
-            [{"week": 8, "start": "2026-10-03", "end": "2026-10-02"}],
-            [{"week": 8, "start": "2026-02-30", "end": "2026-10-02"}],
-            [{"week": 8, "start": "2026-10-01", "end": "2026-10-03"},
-             {"week": 9, "start": "2026-10-03", "end": "2026-10-04"}],
-            [{"week": 8, "start": "2026-09-20", "end": "2026-09-21"}]]
+            [{"week": 0, "start_date": "2026-10-01", "end_date": "2026-10-02"}],
+            [{"week": True, "start_date": "2026-10-01", "end_date": "2026-10-02"}],
+            [{"week": 8, "start_date": "2026-10-03", "end_date": "2026-10-02"}],
+            [{"week": 8, "start_date": "2026-02-30", "end_date": "2026-10-02"}],
+            [{"week": 8, "start_date": "2026-10-01", "end_date": "2026-10-03"},
+             {"week": 9, "start_date": "2026-10-03", "end_date": "2026-10-04"}],
+            [{"week": 8, "start_date": "2026-09-20", "end_date": "2026-09-21"}]]
         for weeks in bad_weeks:
             payload = vars(synthetic_calendar()).copy()
             payload["weeks"] = weeks
             with self.subTest(weeks=weeks), self.assertRaises(ValueError):
                 calendar_port.week_for("2026-10-05", payload)
+
+    def test_legacy_start_end_shape_is_rejected(self):
+        for fields in (("weeks",), ("explicit_breaks",), ("weeks", "explicit_breaks")):
+            payload = copy.deepcopy(vars(synthetic_calendar()))
+            for field in fields:
+                for entry in payload[field]:
+                    entry["start"] = entry.pop("start_date")
+                    entry["end"] = entry.pop("end_date")
+            with self.subTest(fields=fields), self.assertRaises(ValueError):
+                calendar_port.week_for("2026-10-03", payload)
+
+    def test_invalid_g0_calendar_is_rejected_before_lookup(self):
+        # Query outside coverage: invalid snapshots must still be refused.
+        payloads = []
+        for evidence in ([], ["synthetic:invalid-evidence"]):
+            payload = copy.deepcopy(vars(synthetic_calendar()))
+            payload["explicit_breaks"][0]["evidence_refs"] = evidence
+            payloads.append(payload)
+        payload = copy.deepcopy(vars(synthetic_calendar()))
+        payload["weeks"][1]["week"] = 8
+        payloads.append(payload)
+        payload = copy.deepcopy(vars(synthetic_calendar()))
+        payload["evidence_refs"] = ["synthetic:invalid-evidence"]
+        payloads.append(payload)
+        payload = copy.deepcopy(vars(synthetic_calendar()))
+        payload["timezone"] = "Synthetic/Invalid"
+        payloads.append(payload)
+        payload = copy.deepcopy(vars(synthetic_calendar()))
+        payload["extra_field"] = "invalid"
+        payloads.append(payload)
+        payload = copy.deepcopy(vars(synthetic_calendar()))
+        payload["weeks"][0]["start"] = payload["weeks"][0]["start_date"]
+        payloads.append(payload)
+        for payload in payloads:
+            with self.subTest(payload=payload), self.assertRaises(ValueError):
+                calendar_port.week_for("2027-01-01", payload)
 
     def test_datetime_is_not_silently_converted_to_calendar_date(self):
         for value in (datetime(2026, 10, 5), "2026-10-05T00:00:00+08:00", "20261005"):
@@ -113,7 +162,8 @@ class CalendarTests(unittest.TestCase):
 
     def test_identical_week_and_break_range_is_rejected_as_conflict(self):
         payload = vars(synthetic_calendar()).copy()
-        payload["explicit_breaks"] = [{"start": "2026-09-14", "end": "2026-09-20"}]
+        payload["explicit_breaks"] = [{"start_date": "2026-09-14", "end_date": "2026-09-20",
+                                       "evidence_refs": [synthetic_evidence()]}]
         with self.assertRaisesRegex(ValueError, "overlapping"):
             calendar_port.week_for("2026-09-20", payload)
 
