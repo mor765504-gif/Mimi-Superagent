@@ -11,6 +11,7 @@ from pathlib import Path
 from assisthub_core.store import Store, MIGRATIONS, SchemaError, _connect, _check_schema_version
 from assisthub_core.tasks import TaskInputError
 from assisthub_core.tools.registry import ToolContext, call_tool
+from tests.test_integration_migrations import CONTEXT_V17_SQL, assert_v17_context_upgrade, seed_legacy_context
 
 NOW = datetime(2026, 9, 30, 8, tzinfo=timezone.utc)
 
@@ -184,13 +185,19 @@ class SubscriptionMigrations(unittest.TestCase):
                 conn.execute("INSERT INTO travel_ingress VALUES ('i','owner','op','msg','{}','2026-09-30')")
                 conn.execute("INSERT INTO travel_watches VALUES ('w','owner',1,'active','{}',NULL,'2027-01-01',NULL,'today','today')")
                 conn.execute("INSERT INTO blobs VALUES ('sentinel','text/plain',1,'today')")
+                seed_legacy_context(conn)
                 tables = dict(conn.execute("SELECT name, sql FROM sqlite_master WHERE type='table'"))
                 before = {t: conn.execute('SELECT * FROM "'+t+'"').fetchall() for t in tables if t != 'schema_meta'}
             with Store(db, Path(td)/'blobs') as st:
                 for table, sql in tables.items():
+                    if table in CONTEXT_V17_SQL:
+                        assert_v17_context_upgrade(self, st.conn, table, sql, before[table])
+                        continue
                     self.assertEqual(st.conn.execute('SELECT sql FROM sqlite_master WHERE name=?', (table,)).fetchone()[0], sql)
                 for table, rows in before.items():
-                    self.assertEqual([tuple(r) for r in st.conn.execute('SELECT * FROM "'+table+'"')], rows)
+                    expected = [tuple(r) + ('legacy', 'shared') for r in rows] if table in CONTEXT_V17_SQL else rows
+                    self.assertEqual([tuple(r) for r in st.conn.execute('SELECT * FROM "'+table+'"')], expected)
+                self.assertEqual(st.conn.execute('PRAGMA foreign_key_check').fetchall(), [])
                 self.assertEqual(st.conn.execute('PRAGMA integrity_check').fetchone()[0], 'ok')
 
     def test_failed_v9_is_atomic_and_preserves_v8(self):

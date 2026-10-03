@@ -8,6 +8,7 @@ ctx attributes:
   ctx.reader()  -> read-only sqlite3.Connection to the Core DB (caller closes it)
   ctx.now()     -> tz-aware UTC datetime
   ctx.env       -> mapping of registered config keys (contracts.CONFIG_KEYS)
+  ctx.owner_ref / ctx.scope -> authenticated host context binding; never tool args
 """
 import json
 from datetime import datetime, timedelta, timezone
@@ -48,11 +49,13 @@ class ToolContext:
     """``command(name, args, now)`` runs a task command through the single writer; only
     Core's server provides it, so read-only callers (tests, fixtures) cannot write."""
 
-    def __init__(self, reader, env, now=None, command=None):
+    def __init__(self, reader, env, now=None, command=None, *, owner_ref="legacy", scope="shared"):
         self.reader = reader
         self.env = env
         self.now = now or (lambda: datetime.now(timezone.utc))
         self.command = command
+        self.owner_ref = owner_ref
+        self.scope = scope
 
 
 def _component_health_rows(conn):
@@ -201,7 +204,8 @@ def _dispatch_get_context(args, ctx):
     now = ctx.now()
     conn = ctx.reader()
     try:
-        rows = _context.get_context(conn, bool((args or {}).get("include_historical")))
+        rows = _context.get_context(conn, bool((args or {}).get("include_historical")),
+                                    owner_ref=ctx.owner_ref, scope=ctx.scope)
     finally:
         conn.close()
     return make_tool_response("get_context", "ok" if rows else "empty", now.isoformat(),
@@ -216,7 +220,10 @@ def _command_dispatcher(name):
         if ctx.command is None:
             return make_tool_response(name, "unavailable", now.isoformat(), error="no_writer_in_this_context")
         try:
-            receipt = ctx.command(name, args or {}, now)
+            if name in _context.COMMANDS and (ctx.owner_ref, ctx.scope) != ("legacy", "shared"):
+                receipt = ctx.command(name, args or {}, now, owner_ref=ctx.owner_ref, scope=ctx.scope)
+            else:
+                receipt = ctx.command(name, args or {}, now)
         except _tasks.TaskInputError as exc:
             return make_tool_response(name, "unavailable", now.isoformat(), error="bad_request: %s" % exc)
         return make_tool_response(name, "ok", now.isoformat(), data=receipt, freshness_s=0)
@@ -362,6 +369,8 @@ _DISPATCH.update({name: _command_dispatcher(name) for name in COMMAND_TOOLS})
 
 
 def call_tool(name, args, ctx):
+    if name in (*_context.COMMANDS, "get_context") and {"owner_ref", "scope"} & set(args or {}):
+        return make_tool_response(name, "unavailable", ctx.now().isoformat(), error="host_bound_context")
     handler = _DISPATCH.get(name)
     if handler is None:
         return make_tool_response(name, "unavailable", ctx.now().isoformat(), error="not_implemented")
