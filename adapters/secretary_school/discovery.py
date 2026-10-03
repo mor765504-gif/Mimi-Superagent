@@ -12,6 +12,16 @@ import sys
 from .skills import identifier
 
 
+class NativeDiscoveryEnvironmentError(ValueError):
+    """Target discovery could not be observed; this is not a content mismatch."""
+    CODES = frozenset(('target_home_untraversable', 'target_config_unreadable',
+        'native_discovery_timeout', 'native_discovery_unavailable', 'native_skill_setup_unavailable'))
+
+    def __init__(self, code):
+        self.code = code if code in self.CODES else 'native_discovery_unavailable'
+        super().__init__(self.code)
+
+
 class FilesystemDiscovery:
     def __init__(self, root, homes):
         self.root=Path(root);self.homes={identifier(k):Path(v) for k,v in homes.items()}
@@ -35,18 +45,44 @@ class HermesDiscovery(FilesystemDiscovery):
         self.release_source=str(release_source or Path(__file__).resolve().parents[2])
 
     def _probe(self, profile, skill):
+        identifier(profile); identifier(skill)
+        home = self.homes[profile]
+        try:
+            traversable = os.access(home, os.X_OK) and home.is_dir()
+        except OSError:
+            traversable = False
+        if not traversable:
+            raise NativeDiscoveryEnvironmentError('target_home_untraversable')
+        config = home / 'config.yaml'
+        try:
+            readable = os.access(config, os.R_OK) and config.is_file()
+        except OSError:
+            readable = False
+        if not readable:
+            raise NativeDiscoveryEnvironmentError('target_config_unreadable')
         # Explicit target home; no Core keys, .env, model transport, shell or cwd projects.
         env={'PATH':'/usr/bin:/bin','HERMES_HOME':str(self.homes[profile]),
              'HOME':str(self.homes[profile].parent),'PYTHONDONTWRITEBYTECODE':'1',
              'PYTHONPATH':os.pathsep.join([self.hermes_source,self.release_source,self.release_source+'/core'])}
-        result=subprocess.run([self.python,'-B','-m','adapters.secretary_school.discovery','--probe',skill],
-            env=env,cwd='/',capture_output=True,text=True,timeout=30)
-        if result.returncode!=0 or len(result.stdout)>512000: raise ValueError('native_discovery_unavailable')
-        probe=json.loads(result.stdout)
-        if not probe.get('success'): raise ValueError('native_discovery_unavailable')
+        try:
+            result=subprocess.run([self.python,'-B','-m','adapters.secretary_school.discovery','--probe',skill],
+                env=env,cwd='/',capture_output=True,text=True,timeout=30)
+        except subprocess.TimeoutExpired:
+            raise NativeDiscoveryEnvironmentError('native_discovery_timeout') from None
+        except (OSError, UnicodeError):
+            raise NativeDiscoveryEnvironmentError('native_discovery_unavailable') from None
+        if result.returncode!=0 or len(result.stdout)>512000:
+            raise NativeDiscoveryEnvironmentError('native_discovery_unavailable')
+        try:
+            probe=json.loads(result.stdout)
+        except ValueError:
+            raise NativeDiscoveryEnvironmentError('native_discovery_unavailable') from None
+        if (not isinstance(probe, dict) or probe.get('success') is not True or
+                type(probe.get('listed')) is not bool):
+            raise NativeDiscoveryEnvironmentError('native_discovery_unavailable')
         if probe.get('listed') and 'content' in probe and (probe.get('setup_needed') is not False or
                                     probe.get('readiness_status') != 'available'):
-            raise ValueError('native_skill_setup_unavailable')
+            raise NativeDiscoveryEnvironmentError('native_skill_setup_unavailable')
         return probe
 
     def shadowed(self, profile, skill_id):
