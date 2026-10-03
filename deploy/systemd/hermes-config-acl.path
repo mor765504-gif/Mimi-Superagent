@@ -3,7 +3,6 @@ Description=Restore Core read ACL when Hermes replaces its config
 
 [Path]
 PathChanged=/home/hermes/.hermes/config.yaml
-PathExists=/home/hermes/.hermes/config.yaml
 Unit=hermes-config-acl.service
 
 [Install]

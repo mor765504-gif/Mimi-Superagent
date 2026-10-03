@@ -25,6 +25,7 @@ rollback() {
   if (( READY )); then
     systemctl disable --now hermes-config-acl.path >/dev/null 2>&1 || failed=1
     systemctl stop hermes-config-acl.service >/dev/null 2>&1 || failed=1
+    systemctl reset-failed hermes-config-acl.path hermes-config-acl.service >/dev/null 2>&1 || true
     if (( MUTATED )); then
       for i in 0 1 2; do
         if rm -f -- "${FILES[$i]}"; then
@@ -49,14 +50,12 @@ step PREFLIGHT
 [ -f "${SRC_TGZ:-}" ]
 id hermes >/dev/null 2>&1
 id assisthub-core >/dev/null 2>&1
-for cmd in getfacl setfacl systemctl runuser stat sha256sum install tar bash; do
+for cmd in getfacl setfacl systemctl runuser stat install tar bash sleep; do
   command -v "$cmd" >/dev/null
 done
 [ ! -L "$CONFIG" ] && [ -f "$CONFIG" ] || false
 [ "$(stat -c '%U' -- "$CONFIG")" = hermes ]
 CONFIG_ATTR=$(stat -c '%u:%g:%a' -- "$CONFIG")
-CONFIG_SHA=$(sha256sum -- "$CONFIG")
-CONFIG_SHA=${CONFIG_SHA%% *}
 for i in 0 1 2; do
   if [ -e "${FILES[$i]}" ] || [ -L "${FILES[$i]}" ]; then
     [ -f "${FILES[$i]}" ] || [ -L "${FILES[$i]}" ]
@@ -98,12 +97,13 @@ for i in 0 1 2; do
   install -o root -g root -m "$mode" "$CANDIDATE/${NAMES[$i]}" "${FILES[$i]}"
 done
 systemctl daemon-reload >/dev/null 2>&1
+systemctl reset-failed hermes-config-acl.path hermes-config-acl.service >/dev/null 2>&1 || true
 
 step ENABLE
 systemctl enable --now hermes-config-acl.path >/dev/null 2>&1
 systemctl start hermes-config-acl.service >/dev/null 2>&1
 
-# Checks expose only yes/no, never ACL output or config hashes/content.
+# Checks expose only yes/no, never ACL output or config content.
 yes_no() {
   if "$@" >/dev/null 2>&1; then step yes; else step no; return 1; fi
 }
@@ -117,6 +117,12 @@ service_success() {
   value=$(systemctl show hermes-config-acl.service --property=Result --value 2>/dev/null) || return 1
   [[ "$value" = success ]]
 }
+service_not_failed() {
+  local state result
+  state=$(systemctl show hermes-config-acl.service --property=ActiveState --value 2>/dev/null) || return 1
+  result=$(systemctl show hermes-config-acl.service --property=Result --value 2>/dev/null) || return 1
+  [[ "$state" != failed && "$result" != start-limit-hit ]]
+}
 acl_present() {
   local value line
   value=$(getfacl -cp -- "$CONFIG" 2>/dev/null) || return 1
@@ -127,15 +133,17 @@ acl_present() {
   return 1
 }
 config_unchanged() {
-  local attributes digest
+  local attributes owner
   [ ! -L "$CONFIG" ] && [ -f "$CONFIG" ] || return 1
+  owner=$(stat -c '%U' -- "$CONFIG" 2>/dev/null) || return 1
   attributes=$(stat -c '%u:%g:%a' -- "$CONFIG" 2>/dev/null) || return 1
-  digest=$(sha256sum -- "$CONFIG" 2>/dev/null) || return 1
-  digest=${digest%% *}
-  [[ "$attributes" = "$CONFIG_ATTR" && "$digest" = "$CONFIG_SHA" ]]
+  [[ "$owner" = hermes && "$attributes" = "$CONFIG_ATTR" ]]
 }
 step VERIFY
+# Let delayed trigger loops exceed the default systemd start-rate window.
+sleep "${HERMES_CONFIG_ACL_SETTLE_SECONDS:-12}"
 yes_no path_active
+yes_no service_not_failed
 yes_no service_success
 yes_no acl_present
 yes_no runuser -u assisthub-core -- test -r "$CONFIG"

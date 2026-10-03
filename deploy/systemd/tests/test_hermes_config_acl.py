@@ -23,10 +23,12 @@ class UnitTests(unittest.TestCase):
         self.assertEqual(parser.read(SYSTEMD / name), [str(SYSTEMD / name)])
         return parser
 
-    def test_path_watches_existing_and_replaced_config(self):
+    def test_path_has_only_change_trigger_and_no_level_trigger(self):
         unit = self.unit("hermes-config-acl.path")
         self.assertEqual(unit["Path"]["PathChanged"], TARGET)
-        self.assertEqual(unit["Path"]["PathExists"], TARGET)
+        for trigger in ("PathExists", "PathExistsGlob", "DirectoryNotEmpty"):
+            self.assertNotIn(trigger, unit["Path"])
+        self.assertEqual(set(unit["Path"]), {"PathChanged", "Unit"})
         self.assertEqual(unit["Path"]["Unit"], "hermes-config-acl.service")
         self.assertEqual(unit["Install"]["WantedBy"], "paths.target")
 
