@@ -127,7 +127,7 @@ Status: **CODE_VERIFIED（2026-10-03，离线范围）**。功能 [PR #143](http
 
 共享 UI 代码由一个主要 worker 写入；复用 Hermes 现有进度、最终发送、card action 和文字入站链。保护收敛工程、机票展示及既有批准卡，不改 Core、人物卡、运行时模型路由或业务权限。交付一个功能 PR，按包 RED→GREEN、受影响回归和离线跨边界验收到 CODE_VERIFIED。
 
-U5 由本地独立测试群完成电脑/手机 × 浅色/深色及原稿八项验证；未验收不能标 DEVICE_VERIFIED/USER_ACCEPTED/LIVE_VERIFIED。2026-10-03 用户随后授权既有 VPS 的本轮部署、重启及独立测试群真实外发，工作私聊测试仍禁止。兼容/实测修复 PR #151/#153 已合并，`c591302f` 已部署到唯一测试群；电脑浅/深色布局和静态警告卡通过，诊断 `bd0bf619` 已部署，真实callback到达后因缺失原生profile scope失败；修复 `9fdef72e` 已过46项离线验证，待更新VPS及真实复验。手机已由用户明确延期；完整 U5 未取得，缺条件只阻塞依赖步骤。
+U5 由本地独立测试群完成电脑/手机 × 浅色/深色及原稿八项验证；未验收不能标 DEVICE_VERIFIED/USER_ACCEPTED/LIVE_VERIFIED。2026-10-03 用户随后授权既有 VPS 的本轮部署、重启及独立测试群真实外发，工作私聊测试仍禁止。兼容/实测修复 PR #151/#153 已合并，`c591302f` 已部署到唯一测试群；电脑浅/深色布局和静态警告卡通过，诊断 `bd0bf619` 已部署，真实callback到达后因缺失原生profile scope失败；修复 `9fdef72e` 已过46项离线验证并部署（PR #156），修后桌面复验被Mac锁屏阻塞，等待用户解锁；尚未点击或新发送。手机已由用户明确延期；完整 U5 未取得，缺条件只阻塞依赖步骤。
 
 ### 9. Carried over from the 2026-09-29 programme
 Source: archived [programme](../history/2026-09-29-mimi-upgrade/CONTROL.md), [P9 delivery](../history/2026-09-29-mimi-upgrade/P9-DELIVERY.md), [handover](../history/2026-09-29-mimi-upgrade/HANDOVER-2026-09-30.md) and the [closeout record](../evidence/2026-09-30-closeout-live-status.md). Only what still binds or is still open is kept here.
