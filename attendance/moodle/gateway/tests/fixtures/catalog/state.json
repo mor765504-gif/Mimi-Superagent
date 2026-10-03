@@ -1,0 +1,17 @@
+{
+  "section": [
+    {"id": 8101, "number": 0, "title": "Synthetic orientation", "parentid": null, "visible": true, "cmlist": [9101]},
+    {"id": 8102, "sectionnumber": 1, "title": "Synthetic assessment components", "parentsectionid": 8101, "collapsed": true, "cmlist": [9102, 9103, 9104, 9105, 9106, 9107, 9108, 9109]}
+  ],
+  "cm": [
+    {"id": 9101, "anchor": "module-9101", "name": "Synthetic handbook", "visible": true, "stealth": false, "sectionid": 8101, "sectionnumber": 0, "uservisible": true, "hascmrestrictions": false, "modname": "resource", "indent": 0, "groupmode": 0, "module": "resource", "plugin": "mod_resource", "url": "https://moodle.example.test/learning/mod/resource/view.php?id=9101"},
+    {"id": 9102, "anchor": "module-9102", "name": "Assessment 2 submission", "visible": true, "stealth": false, "sectionid": 8102, "sectionnumber": 1, "uservisible": true, "hascmrestrictions": false, "modname": "assign", "indent": 0, "groupmode": 0, "module": "assign", "plugin": "mod_assign", "url": "https://moodle.example.test/learning/mod/assign/view.php?id=9102"},
+    {"id": 9103, "name": "A2 external assessment", "sectionid": 8102, "sectionnumber": 1, "uservisible": true, "hascmrestrictions": false, "modname": "lti", "url": "https://moodle.example.test/learning/mod/lti/view.php?id=9103"},
+    {"id": 9104, "name": "Synthetic custom panel", "sectionid": 8102, "sectionnumber": 1, "uservisible": false, "hascmrestrictions": true, "modname": "cms", "url": null},
+    {"id": 9105, "name": "Synthetic group selection", "sectionid": 8102, "sectionnumber": 1, "uservisible": true, "hascmrestrictions": true, "modname": "groupselect", "url": null},
+    {"id": 9106, "name": "Synthetic interactive activity", "sectionid": 8102, "sectionnumber": 1, "uservisible": true, "hascmrestrictions": false, "modname": "h5pactivity", "url": null},
+    {"id": 9107, "name": "Synthetic label", "sectionid": 8102, "sectionnumber": 1, "uservisible": true, "hascmrestrictions": false, "modname": "label", "url": null},
+    {"id": 9108, "name": "Synthetic folder", "sectionid": 8102, "sectionnumber": 1, "uservisible": true, "hascmrestrictions": false, "modname": "folder", "url": "https://moodle.example.test/learning/mod/folder/view.php?id=9108"},
+    {"id": 9109, "name": "Synthetic forum", "sectionid": 8102, "sectionnumber": 1, "uservisible": true, "hascmrestrictions": false, "modname": "forum", "url": "https://moodle.example.test/learning/mod/forum/view.php?id=9109"}
+  ]
+}

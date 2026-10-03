@@ -154,3 +154,34 @@ test('RW-G1 online context export feeds HTTP identity and catalog after caller c
   result(await client.read('identity'),'ok');result(await client.read('catalog'),'ok');assert.equal(seen.length,2);
   for(const request of seen)assert.equal(request.headers.Cookie,`MoodleSession=${secret}`);
 });
+
+test('RW-G2 permits timeline/state AJAX and rejects undeclared parameters',async t=>{
+  const {client,seen}=await transport(t,[json([{error:false,data:{courses:[],nextoffset:0}},{error:false,data:'{"section":[],"cm":[]}'}])]);
+  const methods=[{methodname:'core_course_get_enrolled_courses_by_timeline_classification',args:{classification:'all',offset:0,limit:0,sort:'fullname'}},{methodname:'core_courseformat_get_state',args:{courseid:7101}}];
+  const values=await client.ajax(methods);assert.equal(values.length,2);values.forEach(v=>result(v,'ok'));
+  assert.equal(seen.length,1);assert.deepEqual(JSON.parse(seen[0].body).map(({index,...call})=>call),methods);
+  for(const call of methods) result((await client.ajax([{...call,args:{...call.args,url:'https://evil.example.test'}}]))[0],'denied');
+  assert.equal(seen.length,1);
+});
+test('RW-G2 named catalog/course/section route tables align with G2 and reject scope/url',async t=>{
+  const {client,seen}=await transport(t,[html('<main>Synthetic catalog</main>'),html('<main>Synthetic course</main>'),html('<main>Synthetic section</main>'),html('<main>Synthetic course section</main>')]);
+  for(const [route,args] of [['catalog',{page:1}],['course',{id:7101}],['section',{id:8101}],['course',{id:7101,section:1}]]) result(await client.read(route,args),'ok');
+  assert.deepEqual(seen.map(r=>r.url),[`${baseUrl}/my/courses.php?page=1`,`${baseUrl}/course/view.php?id=7101`,`${baseUrl}/course/section.php?id=8101`,`${baseUrl}/course/view.php?id=7101&section=1`]);
+  for(const route of ['catalog','course','section']) for(const extra of [{url:'https://evil.example.test'},{scope:{site_ref:'synthetic'}}]) result(await client.read(route,{...(route==='catalog'?{}:{id:7101}),...extra}),'denied');
+  result(await client.read('section',{}),'denied');assert.equal(seen.length,4);
+});
+
+test('RW-G2 real G1 transport feeds catalog AJAX with synthetic HTTP only',async t=>{
+  const {listCatalog,resolveReference}=await import('../catalog.mjs');
+  const first=JSON.parse(await readFile(new URL('./fixtures/catalog/timeline-first.json',import.meta.url),'utf8'));
+  first.nextoffset=0;const state=await readFile(new URL('./fixtures/catalog/state.json',import.meta.url),'utf8');
+  const createTransport=await implementation('transport','createTransport');const {ref}=await privateFixture(t);
+  const calls=[];const actual=createTransport({authStateRef:ref,baseUrl:`${baseUrl}/learning/`,fetchImpl:async(url,options)=>{
+    calls.push({url,options});const payload=JSON.parse(options.body);
+    return json(payload.map(call=>({error:false,data:call.methodname==='core_courseformat_get_state' ? state : first})));
+  }});
+  const binding={site_ref:'synthetic-site',account_ref:'synthetic-account',url:`${baseUrl}/learning/my/courses.php`};
+  const value=GatewayResult(await listCatalog(actual,binding));assert.equal(value.data.courses.length,1);assert.equal(value.data.objects.length,9);
+  assert.equal(resolveReference(value,'2468 A2',binding).data.components.length,2);
+  assert.equal(calls.length,2);assert.ok(calls.every(c=>c.url.startsWith(`${baseUrl}/learning/lib/ajax/service.php?`)));
+});
