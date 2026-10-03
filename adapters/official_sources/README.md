@@ -13,7 +13,9 @@ Offline adapter; consumes `capability/v1`. No HTTP client, credentials or DB wri
 - `Catalog.resolve(query_scope: dict) -> CapabilityResult`: exact scope matching;
   ambiguous campus/year => `unknown` with clarification fields and source IDs.
 - `Catalog.coverage_report() -> dict`: separate coverage classes/statuses and
-  confirmed regions; entries never imply service completeness.
+  confirmed regions; `profiles` counts currently applicable national profiles from
+  `regions.json`, `unverified_urls` counts URLs lacking complete entry verification
+  across the current catalog. Entries never imply service completeness.
 - `check_updates(source_profile, checkpoint, *, fetch_port, snapshot_sink,
   host_ctx, clock) -> CapabilityResult`: host owns ports, identity and clock.
 - `fetch_port.fetch(url, *, timeout_s, max_bytes)` returns status/final_url/
@@ -26,7 +28,7 @@ Offline adapter; consumes `capability/v1`. No HTTP client, credentials or DB wri
 ## Pack/null semantics
 
 Pack files may be legacy arrays of entries or versioned objects;
-`regions.json` remains a separate manifest. A versioned object contains exactly:
+`regions.json` is a region manifest with optional top-level `entries`. A versioned object contains exactly:
 
 ```json
 {
@@ -72,7 +74,25 @@ All SourceProfile fields and six scope fields must be present; unknown = null.
 Course/year belong to separate entries. Year-rule entries use scope topic
 `academic_year_rules` and require `academic_year`; other year scopes still match
 exactly. Scope campus matches profile campus; Monash uses Malaysia/MY or
-Australia/AU. Region IDs/names remain empty pending C0, never guessed.
+Australia/AU. The region manifest contains the user-confirmed nine-region list (2026-10-03):
+UK, US, AU, CA, HK, SG, DE, FR, MY. Its required fields remain `status`, `regions`,
+`note`; optional `entries` uses the exact existing source-entry schema. Each row
+in `regions` still has `region_id`, `name`, `status`, `empty_reason`. Old manifests
+without `entries` remain accepted. Pending manifests must omit entries or use an
+empty array; they cannot carry URLs, even if an entry claims to be verified.
+National entries require a confirmed manifest, verified status, a jurisdiction
+and topic matching their region/topic scope, and null institution/campus/course/
+academic_year. Unknown fields and recursively injected host bindings are rejected.
+
+Manifest entries enter the same loading, uniqueness, applicability and history
+path as other packs, under `legacy:regions`. Their profile validity is rechecked
+on each read. With `previous`, this legacy entry snapshot is immutable like other
+legacy arrays; changing it requires host migration to a versioned source pack.
+The region-list metadata is validated on load but is not a versioned history.
+The default current report is `regions_confirmed=9`, `profiles=36`,
+`unverified_urls=0`, `verified=36`, `pending=2`; total entries are 38, including two
+pending Monash profiles. Existing coverage-class labels remain unchanged; counts
+include entries, not a claim of complete school or national-policy coverage.
 No URLs/review time/verification on unverified entries; readable reason required.
 A verified entry requires nonempty safe public URLs, reviewed_at and verification
 (checked_by/checked_at/evidence_note); empty_reason is null.
@@ -103,17 +123,18 @@ Offline unittest commands (run from the repository root with
 `PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=core:.` and the host's Python 3.11):
 
 ```sh
-~/.hermes/hermes-agent/venv/bin/python -m unittest discover -s adapters/official_sources/tests -v
+~/.hermes/hermes-agent/venv/bin/python -m unittest discover -s adapters/official_sources/tests -t . -v
 ~/.hermes/hermes-agent/venv/bin/python -m unittest discover -s adapters/search_evidence/tests -t . -v
 ~/.hermes/hermes-agent/venv/bin/python -m unittest discover -s tests -p test_changes.py -v
 ```
 
-All fixtures/ports are synthetic. Pack tests cover retained versions/removals,
+All provider fixtures/ports are synthetic; shipped-data tests assert the supplied C0 review. Pack tests cover retained versions/removals,
 metadata and campus/course/year differences, time bounds and stale reloads.
 The root `tests/test_changes.py` asserts same-URL academic-year replacement,
 both retained snapshots/revision chain and independent conflicting notices.
-C0 separately checks public pages before adding verification/review time/URLs;
-C0 confirms nine regions and campus topics. AUTH-1 gates actual account reads.
+C0 supplied a 2026-10-03 review of 36 public government entry URLs, four per
+confirmed region. This worker makes no new network verification claim. Monash
+campus topics/URLs remain pending. AUTH-1 gates actual account reads.
 I0 owns Core checkpoint/blob persistence, tools/permissions/deploy; integrate
 S2 fetch/extraction ports rather than retaining two permanent HTML parsers.
 I0 must retain old pack files or pass a prior Catalog on reload and persist pack
@@ -121,5 +142,30 @@ history for process restarts. MCP currently exposes current entries; presenting
 pack history/differences requires I0-owned tool wiring. SourceProfile and other
 `capability/v1` types are unchanged; course/year remain catalog scope fields.
 No deployment, live read, service completeness or semantic conflict claim.
-RW-S3 rollback: restore the prior catalog implementation and scoped tests/README;
-no Core, contracts, deploy configuration or shipped pack files were changed.
+RW-S3 rollback: restore its scoped catalog implementation, tests and README;
+RW-S3c additionally restores regions.json. No Core/contracts/deploy state changes.
+
+
+## RW-S3c nine-region loading (2026-10-03)
+
+Supersedes RW-S3b's manifest/profile loading blocker. The manifest now carries
+36 verified SourceProfile entries: portal, immigration, tax and education for
+each confirmed region. URLs and review methods match the existing C0 review
+assertions exactly; no new URL or worker network check was added. National
+region/topic queries resolve through Catalog; Monash queries remain campus-scoped
+and their two pending entries still carry no URL.
+
+The SourceProfile contract requires timezone-bearing timestamps. The supplied
+review date is encoded as `2026-10-03T00:00:00Z` for reviewed_at, valid_from and
+checked_at; C0's actual check time is unknown. valid_from is catalog validity,
+not a policy effective date; valid_to remains null. 入口不等于已取回全部政策。
+No full-policy retrieval, live provider read or deployment is claimed.
+
+Offline acceptance covers all old tests and RW-S3b's six shipped-data tests,
+plus synthetic manifest/schema/scope/URL/duplicate/validity/history tests. The
+search_evidence test suite is run unchanged. I0 still owns runtime fetch/blob/
+checkpoint persistence and tool wiring; there is no new contract change request.
+The pre-existing F0 all-unchanged checkpoint gap above is outside this ticket.
+No commit/push is performed by this worker; integration and publication belong
+to the controller. Rollback restores only the four allowed RW-S3c files to the
+RW-S3b worktree baseline, preserving other uncommitted work.
