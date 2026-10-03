@@ -143,10 +143,16 @@ function sanitizedHtml(html,teacherOnly=true) {
   return changed?serialize(doc):html;
 }
 function observedLinks(html,url) {
+  // Same src/class exclusion semantics as attendance_helpers.mjs
+  // EXCLUDED_IMAGE_SRC / EXCLUDED_IMAGE_CLASS. Do not apply its size/header
+  // heuristics here: even a small teacher content image remains an asset.
+  const excludedImageClass=/\b(userpicture|icon|emoji|logo|avatar|smallicon|activityicon)\b/i;
+  const excludedImageSrc=/\/(user\/icon|theme\/image\.php|pix\/|core\/emoji)|gravatar|\/f[123]\?rev/i;
   const doc=parseFragment(html), links=[];
   for(const node of walk(doc,n=>['a','img','source'].includes(n.tagName))) {
     const raw=attr(node,node.tagName==='a'?'href':'src'); if(!raw)continue;
     try { const target=new URL(raw,url); if(!['https:','http:'].includes(target.protocol))continue;
+      if(node.tagName==='img'&&(excludedImageClass.test(attr(node,'class')??'')||excludedImageSrc.test(target.href)))continue;
       const name=attr(node,'download')||decodeURIComponent(target.pathname.split('/').at(-1));
       links.push({url:target.href,original_name:name,embedded:node.tagName!=='a'});
     }catch{}
