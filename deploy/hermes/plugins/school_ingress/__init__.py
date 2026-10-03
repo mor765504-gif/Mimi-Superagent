@@ -206,37 +206,9 @@ def _learning_context(**kwargs):
         return {'context':'学习窗口入口未绑定当前认证消息；不得执行学习工具。'}
 
 
-# Cost routing: the window model is cheap DeepSeek (high prompt-cache hit) for chat,
-# book study and quick lookups; only deep research turns are handed to the Opus
-# delegate configured under ``delegation``. Matching is deliberate and keyword based.
-_RESEARCH_INTENT=re.compile(
-    r'深度研究|文献综述|综述|研究设计|研究问题|研究方案|研究计划|研究空白|理论框架|方法论|选题|开题|'
-    r'读博|博士|套磁|导师|论证|学术写作|opus|claude|'
-    r'literature review|research (design|question|proposal|gap)|methodolog|phd|theoretical framework',
-    re.I)
-_RESEARCH_ROUTE=('本轮路由：深度研究。先调用一次 delegate_task，把用户的完整问题作为 goal、已知背景作为 context 交给研究助手'
-                 '（Opus，可用 web_search 与 scholar-raw 学术库）；拿到结果后用你自己的口吻转述，保留来源链接与 DOI，'
-                 '不要自己先写长篇答案。若用户只是在上传书、学习、问进度，忽略本条。')
-
-
-# Every turn: the window model must know the Opus delegate exists, or it denies having it.
-_CAPABILITY=('能力说明：你有一个研究助手（Claude Opus 5.5），通过 delegate_task 调用，它能用 web_search 和 scholar-raw 学术库。'
-             '深度研究、或用户点名要用 Opus 时调用它；日常聊天和读书学习不要调用。'
-             '要导出或发送已有的研究结果（委派结果、竞品图谱等）时，调用 research_export 打包成 zip 发给用户，'
-             '不要为了导出重新派研究。')
-
-
-def _research_route(user_message):
-    text=user_message if isinstance(user_message,str) else ''
-    if not text or text.lstrip().startswith('/'):
-        return None
-    return _RESEARCH_ROUTE if _RESEARCH_INTENT.search(text) else None
-
-
 def pre_llm_call(user_message=None, **kwargs):
     learning=_learning_context(user_message=user_message, **kwargs)
-    route=_research_route(user_message)
-    parts=[c for c in ((learning or {}).get('context'), _CAPABILITY, route) if c]
+    parts=[c for c in ((learning or {}).get('context'),) if c]
     return {'context':'\n'.join(parts)} if parts else None
 
 

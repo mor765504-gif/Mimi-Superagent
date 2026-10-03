@@ -1,0 +1,5 @@
+name: mimi_capabilities
+version: "1.0.0"
+description: "Declare actual native capabilities and disclose delegate model changes."
+provides_hooks:
+  - transform_tool_result
