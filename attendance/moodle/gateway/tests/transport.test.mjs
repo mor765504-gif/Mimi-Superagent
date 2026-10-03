@@ -389,3 +389,49 @@ test('RW-G1d later private DNS and CDN stream length mismatch remain refused',as
   const s=await transport(t,[redirectTo(signedCDN),new Response('%PDF-1.7\nsynthetic',{headers:{'content-type':'application/pdf','content-length':'999'}})],{},cdnPolicy);
   const badLength=await s.client.read('asset',{url:assetURL});result(badLength,'unavailable');assert.equal(badLength.error.code,'asset_length_mismatch');noSignedURL(badLength);
 });
+
+// RW-G1e: fragments are local navigation data, never request/evidence data.
+const assetFragment='#SYNTHETIC_FRAGMENT/pluginfile.php/original/path';
+function noAssetFragment(value,seen) {
+  assert.ok(!JSON.stringify(value).includes('SYNTHETIC_FRAGMENT'),'result omits fragment data');
+  assert.ok(seen.every(request=>new URL(request.url).hash===''),'requests omit fragments');
+}
+test('RW-G1e signed CDN 303 discards fragment and preserves the signed request query',async t=>{
+  const {client,seen}=await transport(t,[redirectTo(signedCDN+assetFragment),pdf()],{},cdnPolicy);
+  const value=await client.read('asset',{url:assetURL});
+  assert.equal(value.outcome,'ok');assert.equal(seen.length,2);assert.equal(seen[1].url,signedCDN);
+  noCredentials(seen[1]);assert.deepEqual(seen[1].resolved_addresses,[cdnAddress]);
+  assert.equal(Buffer.from(value.data.bytes).toString(),'%PDF-1.7\nsynthetic');
+  assert.equal(value.data.source_url,assetURL);assert.equal(value.data.final_url,`https://${cdnHost}/attachments/brief.pdf`);
+  noSignedURL(value);noAssetFragment(value,seen);
+});
+for(const input of ['url','asset_ref']) test(`RW-G1e initial ${input} discards fragment before validation and evidence`,async t=>{
+  const source=assetURL+'?forcedownload=1&part=2%23literal';
+  const {client,seen}=await transport(t,[pdf()],{},assetPolicy);
+  const value=await client.read('asset',{...(input==='url'?{url:source+assetFragment}:{asset_ref:{url:source+assetFragment}}),redirect:'manual'});
+  assert.equal(value.outcome,'ok');assert.equal(seen.length,1);assert.equal(seen[0].url,source);
+  assert.equal(value.data.url,source);assert.equal(value.data.source_url,source);assert.equal(value.data.final_url,source);
+  noAssetFragment(value,seen);
+});
+test('RW-G1e relative same-origin 303 discards fragment before route validation',async t=>{
+  const path='/pluginfile.php/next/brief.pdf?forcedownload=1';
+  const {client,seen}=await transport(t,[redirectTo(path+assetFragment),pdf()],{},assetPolicy);
+  const value=await client.read('asset',{url:assetURL});
+  assert.equal(value.outcome,'ok');assert.equal(seen.length,2);assert.equal(seen[1].url,baseUrl+path);
+  assert.equal(value.data.final_url,baseUrl+path);noAssetFragment(value,seen);
+});
+for(const [label,prefix] of [['username','user@'],['password',':pass@'],['non-443 port',null]]) {
+  test(`RW-G1e CDN fragment cannot bypass ${label} rejection`,async t=>{
+    const location=(prefix?signedCDN.replace('https://',`https://${prefix}`):signedCDN.replace(cdnHost,`${cdnHost}:444`))+assetFragment;
+    const {client,seen}=await transport(t,[redirectTo(location)],{},cdnPolicy);
+    const value=await client.read('asset',{url:assetURL});
+    result(value,'denied');assert.equal(value.error.code,'asset_url_invalid');assert.equal(seen.length,1);
+    noSignedURL(value);noAssetFragment(value,seen);
+  });
+  test(`RW-G1e initial fragment cannot bypass ${label} rejection`,async t=>{
+    const url=(prefix?assetURL.replace('https://',`https://${prefix}`):assetURL.replace('moodle.example.test','moodle.example.test:444'))+assetFragment;
+    const {client,seen}=await transport(t,[],{},assetPolicy);
+    const value=await client.read('asset',{url});
+    result(value,'denied');assert.equal(seen.length,0);noAssetFragment(value,seen);
+  });
+}

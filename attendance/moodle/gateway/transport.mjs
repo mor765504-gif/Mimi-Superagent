@@ -313,8 +313,9 @@ export function createTransport({authStateRef,baseUrl,policy={},fetchImpl=global
   }
   function assetURL(value) {
     let url;try {url=new URL(value);} catch {fail('denied','asset_url_invalid');}
+    url.hash=''; // Fragments never form part of the request target or evidence.
     if (url.origin!==site.origin) fail('denied','external_handoff');
-    if (url.username || url.password || url.hash || (url.port&&!['80','443'].includes(url.port)) || credentialFreeUrl(url.href)!==url.href || [...url.searchParams.keys()].some(key=>SECRET_KEY.test(key))) fail('denied','asset_url_invalid');
+    if (url.username || url.password || (url.port&&!['80','443'].includes(url.port)) || credentialFreeUrl(url.href)!==url.href || [...url.searchParams.keys()].some(key=>SECRET_KEY.test(key))) fail('denied','asset_url_invalid');
     const prefix=new URL(root()).pathname;
     const path=url.pathname.slice(prefix.length);
     if (!url.pathname.startsWith(prefix) || !/^(?:pluginfile|tokenpluginfile|draftfile)\.php(?:\/|$)/.test(path)) fail('denied','asset_route_not_allowed');
@@ -323,9 +324,10 @@ export function createTransport({authStateRef,baseUrl,policy={},fetchImpl=global
   function assetRedirectURL(value) {
     // The initial URL is always a validated Moodle file route. Only this port
     // may follow a CDN redirect; normal page/AJAX/REST redirects stay unchanged.
+    value.hash='';
     if (value.origin===site.origin) return assetURL(value.href);
     if (value.protocol!=='https:') fail('denied','asset_redirect_https_required');
-    if (value.username || value.password || value.hash || (value.port && value.port!=='443')) fail('denied','asset_url_invalid');
+    if (value.username || value.password || (value.port && value.port!=='443')) fail('denied','asset_url_invalid');
     const hosts=policy.assetRedirectHosts??['*.cloudfront.net'];
     if (!Array.isArray(hosts) || hosts.some(host=>typeof host!=='string' || !/^(?:\*\.)?[a-z0-9]+(?:[.-][a-z0-9]+)*\.[a-z0-9]+$/i.test(host))) fail('denied','invalid_asset_policy');
     const hostname=value.hostname.toLowerCase();
