@@ -1,0 +1,33 @@
+[
+  {
+    "profile": {
+      "source_id": "monash_my_public_scope_pending",
+      "authority": "Monash",
+      "jurisdiction": "MY",
+      "campus": "Malaysia",
+      "topic": null,
+      "official_urls": [],
+      "language": null,
+      "valid_from": null,
+      "valid_to": null,
+      "reviewed_at": null,
+      "access_mode": "public"
+    },
+    "scope": {
+      "region": null,
+      "institution": "Monash",
+      "campus": "Malaysia",
+      "course": null,
+      "academic_year": null,
+      "topic": null
+    },
+    "status": "pending_c0",
+    "empty_reason": "未经核验：worker 离线，topic 范围及官网入口待 C0 核对",
+    "verification": null,
+    "update_mechanism": {
+      "method": "page_diff",
+      "notes": "公开入口核验后定向页面对比；当前无已核验 URL"
+    },
+    "coverage_class": "public_school"
+  }
+]
