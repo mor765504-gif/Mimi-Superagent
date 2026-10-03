@@ -369,6 +369,77 @@ class RuntimeTests(unittest.IsolatedAsyncioTestCase):
         data.event.operator.open_id='other'
         with patch.object(self.ui,'ui_env',lambda:self.env),patch.object(self.ui,'adapter_store',return_value=b.store):self.assertEqual((await self.ui.accept_callback(self.adapter,data))['status'],'rejected')
 
+    async def test_callback_diagnostics_keep_acceptance_and_never_log_payload_or_ids(self):
+        b,cid,data=self.callback_fixture()
+        data.event.operator.user_id='PRIVATE_TENANT_ID'
+        data.event.operator.union_id='PRIVATE_UNION_ID'
+        data.event.action.value['private_payload']='PRIVATE_PAYLOAD'
+        # Extra model fields still fail callback validation; don't change that contract.
+        del data.event.action.value['private_payload']
+        data.event.private_payload='PRIVATE_PAYLOAD'
+        with patch.object(self.ui,'ui_env',lambda:self.env),patch.object(self.ui,'adapter_store',return_value=b.store):
+            with self.assertLogs('gateway.feishu_ui',level='INFO') as logs:
+                accepted=await self.ui.accept_callback(self.adapter,data)
+                duplicate=await self.ui.accept_callback(self.adapter,data)
+                data.event.operator.open_id='PRIVATE_OTHER_ACTOR'
+                rejected=await self.ui.accept_callback(self.adapter,data)
+        self.assertEqual([x['status'] for x in (accepted,duplicate,rejected)],['accepted','duplicate','rejected'])
+        self.assertEqual(len(b.store.pending_events()),1)
+        events=[json.loads(record.getMessage().removeprefix('callback ')) for record in logs.records]
+        self.assertIn({'stage':'decision','status':'accepted'},events)
+        self.assertIn({'stage':'decision','status':'duplicate'},events)
+        self.assertIn({'stage':'reject_operator_authorization','status':'rejected'},events)
+        wire='\n'.join(logs.output)
+        for secret in (cid,'PRIVATE_TENANT_ID','PRIVATE_UNION_ID','PRIVATE_PAYLOAD','PRIVATE_OTHER_ACTOR','card-message','native-session-key','接着查'):
+            self.assertNotIn(secret,wire)
+        for event in events:
+            self.assertLessEqual(set(event),{'stage','status','error_type','same_loop','open_id_present','user_id_present','union_id_present'})
+
+    async def test_callback_wrapper_diagnostics_preserve_same_loop_unknown_and_other_namespaces(self):
+        import asyncio
+        from unittest.mock import AsyncMock
+        NS=self.NS
+        class Adapter:
+            def _on_card_action_trigger(self,data):return 'legacy-response'
+            def _card_response(self,card=None):return NS(card=card)
+            def _loop_accepts_callbacks(self,loop):return True
+            async def _dispatch_inbound_event(self,event):pass
+            async def send(self,*a,**k):pass
+            async def edit_message(self,*a,**k):pass
+            def native_task_cards_enabled(self):return False
+            async def send_native_task_card_progress(self,*a,**k):pass
+            async def stop_native_task_card_progress(self,*a,**k):pass
+        self.ui.install_adapter(Adapter)
+        adapter=Adapter();adapter._loop=asyncio.get_running_loop()
+        data=NS(event=NS(action=NS(value={'namespace':self.ui.NAMESPACE,'secret':'PRIVATE_PAYLOAD'}),operator=NS(open_id='PRIVATE_OPEN_ID',user_id=None,union_id='PRIVATE_UNION_ID')))
+        toast_module='lark_oapi.event.callback.model.p2_card_action_trigger'
+        with patch.dict('sys.modules',{toast_module:NS(CallBackToast=NS)}),patch.object(self.ui,'accept_callback',new_callable=AsyncMock) as accept:
+            with self.assertLogs('gateway.feishu_ui',level='INFO') as logs:
+                response=adapter._on_card_action_trigger(data)
+            self.assertEqual(response.toast.content,'正在核对，请稍候')
+            accept.assert_not_called() # Diagnose the existing branch; no speculative behavior fix.
+            events=[json.loads(r.getMessage().removeprefix('callback ')) for r in logs.records]
+            self.assertIn({'stage':'arrival','open_id_present':True,'user_id_present':False,'union_id_present':True},events)
+            self.assertIn({'stage':'loop','same_loop':True},events)
+            self.assertIn({'stage':'response','status':'unknown'},events)
+            data.event.action.value={'namespace':'other'}
+            import logging
+            with patch.object(logging.getLogger('gateway.feishu_ui'),'info') as logger:
+                self.assertEqual(adapter._on_card_action_trigger(data),'legacy-response')
+                logger.assert_not_called()
+            data.event.action.value={'namespace':self.ui.NAMESPACE}
+            adapter._loop=object()
+            def fail_dispatch(coro,loop):
+                coro.close();raise ValueError('PRIVATE_EXCEPTION_MESSAGE')
+            with patch('asyncio.run_coroutine_threadsafe',side_effect=fail_dispatch):
+                with self.assertLogs('gateway.feishu_ui',level='INFO') as failed:
+                    response=adapter._on_card_action_trigger(data)
+            self.assertEqual(response.toast.content,'正在核对，请稍候')
+            self.assertIn({'stage':'dispatch_exception','error_type':'ValueError'},[json.loads(r.getMessage().removeprefix('callback ')) for r in failed.records])
+            self.assertNotIn('PRIVATE_EXCEPTION_MESSAGE','\n'.join(failed.output))
+        for secret in ('PRIVATE_PAYLOAD','PRIVATE_OPEN_ID','PRIVATE_UNION_ID'):
+            self.assertNotIn(secret,'\n'.join(logs.output))
+
     def callback_fixture(self):
         b=self.bind();self.assertTrue(hasattr(self.ui,'accept_callback'),'native callback glue missing')
         cid=b.store.create_choice(b.turn,[{'id':'go','label':'接着查'}],message_id='card-message',route={'thread_id':'thread','chat_type':'group','session_key':'native-session-key'})
