@@ -1,5 +1,6 @@
 """Offline, task-bound materials_pack export. Publication is a separate operation."""
 import csv
+from contextlib import contextmanager
 import hashlib
 import html
 import io
@@ -16,6 +17,8 @@ from adapters.capability_contracts import CapabilityResult, EvidencePack, PROTOC
 from .refs import BundleRefError, _absolute_path, resolve_bundle_refs
 
 PROFILES = frozenset({'materials_pack'})
+CHUNK_BYTES = 1024 * 1024
+DEFAULT_MAX_BUNDLE_BYTES = 512 * 1024 * 1024
 
 
 def _json(value):
@@ -31,8 +34,9 @@ def _md(value):
     return text
 
 
-def _read_blob(path):
-    """Open every component without following symlinks, then read a regular file."""
+@contextmanager
+def _open_blob(path):
+    """Open a regular file without following symlinks in any component."""
     path = _absolute_path(path)
     directory = os.open(path.anchor, os.O_RDONLY | os.O_DIRECTORY)
     try:
@@ -45,11 +49,31 @@ def _read_blob(path):
         with os.fdopen(fd, 'rb') as stream:
             if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
                 raise BundleRefError('blob must remain a regular file')
-            return stream.read()
+            yield stream
     except OSError as exc:
         raise BundleRefError('blob is no longer safely readable') from exc
     finally:
         os.close(directory)
+
+
+def _stream_digest(stream, target=None, *, max_bytes=None):
+    """Hash and optionally copy bounded chunks; never buffer a whole original."""
+    digest, size = hashlib.sha256(), 0
+    while True:
+        chunk = stream.read(CHUNK_BYTES)
+        if not chunk:
+            return digest.hexdigest(), size
+        size += len(chunk)
+        if max_bytes is not None and size > max_bytes:
+            raise BundleRefError('original grew after preflight')
+        digest.update(chunk)
+        if target is not None:
+            target.write(chunk)
+
+
+def _file_digest(path):
+    with _open_blob(path) as stream:
+        return _stream_digest(stream)
 
 
 def _filename(index, material):
@@ -107,6 +131,12 @@ def export_bundle(task_ref, format, material_refs, *, host_ctx) -> CapabilityRes
 
     Only materials_pack is exposed here. Existing competitive_atlas remains at
     mcp_server.research_export, with its original signature and behavior.
+
+    host_ctx.max_bundle_bytes is a positive integer (default 512 MiB). It bounds
+    all uncompressed bundle files, including derived files and the manifest,
+    and the final ZIP size. Over budget returns partial / budget_exceeded with
+    a standalone manifest receipt, excluded_files, and no ZIP or copied originals.
+    This receipt is diagnostic metadata, not a package subject to the byte cap.
     """
     if not isinstance(format, str) or format not in PROFILES:
         raise BundleRefError('new bundle profile must be materials_pack; competitive_atlas uses legacy tool')
@@ -123,6 +153,10 @@ def export_bundle(task_ref, format, material_refs, *, host_ctx) -> CapabilityRes
     root = _absolute_path(host_ctx.get('output_root'))
     if root == Path(root.anchor):
         raise BundleRefError('output_root must be bounded')
+    # Host-only port, deliberately absent from model-supplied tool arguments.
+    limit = host_ctx.get('max_bundle_bytes', DEFAULT_MAX_BUNDLE_BYTES)
+    if type(limit) is not int or limit <= 0:
+        raise BundleRefError('host max_bundle_bytes must be a positive integer')
 
     selected = []
     for record in records:
@@ -153,17 +187,16 @@ def export_bundle(task_ref, format, material_refs, *, host_ctx) -> CapabilityRes
         coverage['status'] = 'partial'
 
     # Validate all bytes before creating anything under the output root.
-    originals, payloads = [], {}
+    originals, blob_paths, payloads = [], {}, {}
     for index, material in enumerate(selected, 1):
         record = next(record for record in records if record['material_ref'] == material)
-        content = _read_blob(record['blob_path'])
-        digest = hashlib.sha256(content).hexdigest()
+        digest, size = _file_digest(record['blob_path'])
         if digest != material.sha256.lower():
             raise BundleRefError('original hash does not match MaterialRef')
         path = _filename(index, material)
-        payloads[path] = content
+        blob_paths[path] = record['blob_path']
         originals.append({'path': path, 'kind': material.kind, 'sha256': digest,
-                          'size': len(content), 'source_ref': material.to_dict()['source_ref'],
+                          'size': size, 'source_ref': material.to_dict()['source_ref'],
                           'coverage': dict(coverage), 'blob_ref': material.blob_ref,
                           'original_name': material.original_name,
                           'material_ref': material.to_dict()})
@@ -181,8 +214,6 @@ def export_bundle(task_ref, format, material_refs, *, host_ctx) -> CapabilityRes
     entries = list(originals)
     sources = [material.to_dict()['source_ref'] for material in selected]
     for path, content in payloads.items():
-        if path.startswith('originals/'):
-            continue
         entries.append({'path': path, 'sha256': hashlib.sha256(content).hexdigest(),
                         'size': len(content), 'kind': 'derived', 'source_ref': sources,
                         'coverage': dict(coverage)})
@@ -194,6 +225,31 @@ def export_bundle(task_ref, format, material_refs, *, host_ctx) -> CapabilityRes
                 'files': sorted(entries, key=lambda entry: entry['path']),
                 'manifest_policy': 'manifest excludes itself; archive sha256 is in CapabilityResult'}
     payloads['manifest.json'] = (_json(manifest) + '\n').encode('utf-8')
+    # Count original AND derived/manifest bytes before compression. Highly
+    # compressible files must not evade the host's material package budget.
+    requested_bytes = sum(entry['size'] for entry in entries) + len(payloads['manifest.json'])
+    budget = {'status': 'within_budget', 'max_bundle_bytes': limit,
+              'requested_bytes': requested_bytes, 'basis': 'uncompressed_bundle_bytes'}
+
+    def budget_receipt(reason, *, archive_bytes=None):
+        """No truncated package: retain a standalone manifest explaining omissions."""
+        budget['status'] = 'budget_exceeded'
+        if archive_bytes is not None:
+            budget['archive_bytes'] = archive_bytes
+        gaps.append('budget_exceeded: ' + reason)
+        coverage['status'] = 'partial'
+        manifest['artifact_state'] = 'budget_exceeded'
+        manifest['budget'] = budget
+        manifest['excluded_files'] = [dict(entry, status='budget_exceeded',
+            coverage=dict(coverage)) for entry in manifest['files']]
+        manifest['files'] = []
+        manifest['manifest_policy'] = 'standalone budget receipt; no material package generated'
+        receipt = run / 'manifest.json'
+        receipt.write_text(_json(manifest) + '\n', encoding='utf-8')
+        return CapabilityResult('partial',
+            {'artifact_state': 'budget_exceeded', 'task_ref': task_ref, 'format': format,
+             'manifest': str(receipt), 'files': [], 'coverage': coverage, 'budget': budget},
+            tuple(row['evidence_id'] for row in rows), tuple(gaps), (), None)
 
     root.mkdir(mode=0o700, parents=True, exist_ok=True)
     _absolute_path(root)
@@ -201,25 +257,51 @@ def export_bundle(task_ref, format, material_refs, *, host_ctx) -> CapabilityRes
     archive = run / 'materials_pack.zip'
     content_root = run / 'bundle'
     try:
+        if requested_bytes > limit:
+            return budget_receipt('uncompressed bundle exceeds host limit')
+        for original in originals:
+            path = original['path']
+            target = content_root / path
+            target.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+            with _open_blob(blob_paths[path]) as source, target.open('wb') as output:
+                copied = _stream_digest(source, output, max_bytes=original['size'])
+            expected = (original['sha256'], original['size'])
+            if copied != expected or _file_digest(target) != expected:
+                raise BundleRefError('original copy hash/size mismatch')
         for path, content in payloads.items():
             target = content_root / path
             target.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
             target.write_bytes(content)
-            if target.read_bytes() != content:
+            if _file_digest(target) != (hashlib.sha256(content).hexdigest(), len(content)):
                 raise BundleRefError('generated file readback mismatch')
+        paths = sorted([*blob_paths, *payloads])
         with zipfile.ZipFile(archive, 'w', zipfile.ZIP_DEFLATED) as zf:
-            for path in sorted(payloads):
-                zf.write(content_root / path, path)
+            for path in paths:
+                with _open_blob(content_root / path) as source, \
+                        zf.open(path, 'w', force_zip64=True) as output:
+                    _stream_digest(source, output)
         with zipfile.ZipFile(archive) as zf:
-            if len(zf.namelist()) != len(payloads) or any(
-                    zf.read(path) != content for path, content in payloads.items()):
+            if sorted(zf.namelist()) != paths:
                 raise BundleRefError('archive readback mismatch')
-        zip_bytes = archive.read_bytes()
+            expected_entries = {entry['path']: (entry['sha256'], entry['size'])
+                                for entry in entries}
+            expected_entries['manifest.json'] = (
+                hashlib.sha256(payloads['manifest.json']).hexdigest(), len(payloads['manifest.json']))
+            for path in paths:
+                with zf.open(path) as source:
+                    if _stream_digest(source) != expected_entries[path]:
+                        raise BundleRefError('archive readback mismatch')
+        zip_digest, zip_size = _file_digest(archive)
+        # ZIP headers can exceed a tight host limit even when payloads fit.
+        if zip_size > limit:
+            archive.unlink()
+            shutil.rmtree(content_root)
+            return budget_receipt('ZIP bytes exceed host limit', archive_bytes=zip_size)
         return CapabilityResult('partial' if gaps else 'ok',
             {'artifact_state': 'generated_local', 'task_ref': task_ref, 'format': format,
              'zip': str(archive), 'directory': str(content_root),
-             'sha256': hashlib.sha256(zip_bytes).hexdigest(), 'size': len(zip_bytes),
-             'files': sorted(payloads), 'coverage': coverage},
+             'sha256': zip_digest, 'size': zip_size,
+             'files': paths, 'coverage': coverage},
             tuple(row['evidence_id'] for row in rows), tuple(gaps), (), None)
     except BaseException:
         shutil.rmtree(run)
