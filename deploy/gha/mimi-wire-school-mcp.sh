@@ -1,22 +1,51 @@
 #!/usr/bin/env bash
-# C0 only: session -> core -> school-mcp -> multimodal. No deployment by worker.
-# Gateway-only outage ~5-30s, unmeasured. No credentials/provider calls/Core restart.
+# C0 only: session -> core -> multimodal -> school-mcp. No deployment by worker.
+# Isolated school-only outage ~5-30s, unmeasured. No credentials/provider calls/Core restart.
 set -eEuo pipefail
 umask 022
-UNIT=hermes-gateway-7944f2ae.service
-SCHOOL_HOME=${WIRE_SCHOOL_HOME:-/home/hermes/.hermes}
-SCHOOL_USER=${WIRE_SCHOOL_USER:-hermes}
+UNIT=assisthub-school.service
+SCHOOL_HOME=
+SCHOOL_USER=
 PY=${WIRE_SCHOOL_PYTHON:-/opt/assisthub-school/venv/bin/python}
 SOURCE=${WIRE_SCHOOL_SOURCE:-/opt/assisthub-lean/current}
 BK=${WIRE_SCHOOL_BACKUPS:-/root/runcaihub-backups}/mimi-wire-school-mcp-$(date -u +%Y%m%dT%H%M%S)-$$
 MUTATED=0; RESTARTED=0; HAD_PLUGIN=0
+resolve_target() {
+  local shown target
+  shown=$(systemctl show "$UNIT" -p User -p Environment) || return 1
+  # Parse systemd's quoted Environment assignments as data, never shell code.
+  target=$("$PY" - "$shown" <<'PYTARGET'
+import pathlib, re, shlex, sys
+try:
+    rows = sys.argv[1].splitlines()
+    users = [row.removeprefix('User=') for row in rows if row.startswith('User=')]
+    environments = [row.removeprefix('Environment=') for row in rows if row.startswith('Environment=')]
+    if len(users) != 1 or len(environments) != 1: raise ValueError()
+    user = users[0]
+    if not re.fullmatch(r'[A-Za-z_][A-Za-z0-9_-]*', user): raise ValueError()
+    homes = [value.partition('=')[2] for value in shlex.split(environments[0])
+             if value.startswith('HERMES_HOME=')]
+    if len(homes) != 1: raise ValueError()
+    home = homes[0]
+    if not home or not pathlib.Path(home).is_absolute() or any(ord(c) < 32 for c in home): raise ValueError()
+except Exception:
+    raise SystemExit('ABORT school service target missing or ambiguous')
+print(user + '\n' + home)
+PYTARGET
+  ) || return 1
+  SCHOOL_USER=${target%%$'\n'*}
+  SCHOOL_HOME=${target#*$'\n'}
+  # These overrides belong to the synthetic host harness only. Even tests must
+  # provide an unambiguous service readback before an override is considered.
+  SCHOOL_USER=${WIRE_SCHOOL_USER:-$SCHOOL_USER}
+  SCHOOL_HOME=${WIRE_SCHOOL_HOME:-$SCHOOL_HOME}
+}
 step() { printf '%s\n' "$1"; }
 helper() {
   env PYTHONDONTWRITEBYTECODE=1 PYTHONPATH="$SOURCE/core:$SOURCE" "$PY" - "$@" <<'PY'
 import json, os, pathlib, pwd, re, shutil, stat, subprocess, sys, tempfile
 import yaml
 from adapters.secretary_school.preflight import RESEARCH_TOOLSETS, school_toolsets
-from assisthub_core.tools.moodle_gateway import TOOL_NAMES
 phase=sys.argv[1]; home=pathlib.Path(sys.argv[2]); backup=pathlib.Path(sys.argv[3]); user=sys.argv[4]
 path=home/'config.yaml'
 def regular(p):
@@ -48,12 +77,12 @@ def replacement(p, text, metadata):
         finally: os.close(fd)
     finally:
         if os.path.exists(name): os.unlink(name)
-def entry():
-    return {'enabled':True,'command':'/opt/assisthub-school/venv/bin/python',
-        'args':['-B','-m','adapters.moodle_gateway.core_mcp'],'timeout':180,
-        'env':{'PYTHONPATH':'/opt/assisthub-lean/current/core:/opt/assisthub-lean/current',
-            'PYTHONDONTWRITEBYTECODE':'1','ASSISTHUB_CORE_SOCKET':'/run/assisthub-core/core.sock'},
-        'tools':{'include':list(TOOL_NAMES)}}
+def expected_toolsets(servers):
+    # The school account has no direct Core socket access. Do not activate a
+    # dormant multimodal entry or invent a toolset before its owner installs it.
+    multimodal=servers.get('multimodal')
+    if multimodal is not None and not isinstance(multimodal,dict): raise ValueError('invalid_multimodal')
+    return school_toolsets({k:v for k,v in servers.items() if k!='moodle-core'})
 def candidate():
     info=regular(path)
     if info.st_uid!=pwd.getpwnam(user).pw_uid: raise ValueError('config_owner')
@@ -61,19 +90,17 @@ def candidate():
     if not isinstance(cfg,dict): raise ValueError('invalid_config')
     servers=cfg.setdefault('mcp_servers',{})
     if not isinstance(servers,dict): raise ValueError('invalid_servers')
-    old=servers.get('moodle-core')
-    if old is not None:
-        if not isinstance(old,dict) or dict(old,enabled=True)!=entry(): raise ValueError('conflicting_entry')
+    # Remove the obsolete direct-Core entry, without executing its command.
+    servers.pop('moodle-core',None)
     # Never replace/enable the multimodal entry: its script owns it.
     toolsets=cfg.setdefault('platform_toolsets',{})
-    permitted=set(RESEARCH_TOOLSETS)|{'mcp-multimodal','mcp-moodle-core'}
+    permitted=set(RESEARCH_TOOLSETS)|{'mcp-multimodal'}
     if not isinstance(toolsets,dict): raise ValueError('invalid_toolsets')
     for surface in ('feishu','cli'):
         current=toolsets.get(surface)
         if not isinstance(current,list) or len(current)!=len(set(current)) or set(current)-permitted or not set(RESEARCH_TOOLSETS)<=set(current):
             raise ValueError('unexpected_toolset')
-    servers['moodle-core']=entry()
-    expected=school_toolsets(servers, staged_multimodal=True)
+    expected=expected_toolsets(servers)
     for surface in ('feishu','cli'): toolsets[surface]=expected
     text=json.dumps(cfg,ensure_ascii=False,indent=2)+'\n' if is_json else yaml.safe_dump(cfg,allow_unicode=True,sort_keys=False)
     return text
@@ -109,16 +136,8 @@ try:
             if after.get(name)!='PASS': raise ValueError('unresolved_wiring')
     elif phase=='verify':
         cfg,_=read(path)
-        if cfg['mcp_servers']['moodle-core']!=entry(): raise ValueError('entry_drift')
-        if any(cfg['platform_toolsets'][s]!=school_toolsets(cfg['mcp_servers'], staged_multimodal=True) for s in ('feishu','cli')): raise ValueError('toolset_drift')
-        launch=cfg['mcp_servers']['moodle-core']; env=dict(os.environ,**launch['env'])
-        requests='\n'.join(json.dumps(r) for r in [{'id':1,'method':'initialize'}, {'id':2,'method':'tools/list'}])+'\n'
-        proc=subprocess.run([launch['command'],*launch['args']],input=requests,text=True,capture_output=True,env=env,timeout=180,cwd='/')
-        if proc.returncode: raise ValueError('mcp_process')
-        replies=[json.loads(line) for line in proc.stdout.splitlines()]
-        listed=next(r['result']['tools'] for r in replies if r.get('id')==2)
-        names=[s['name'] for s in listed]
-        if len(names)!=len(set(names)) or not set(TOOL_NAMES)<=set(names): raise ValueError('core_gateway_hidden')
+        if 'moodle-core' in cfg['mcp_servers']: raise ValueError('direct_core_entry')
+        if any(cfg['platform_toolsets'][s]!=expected_toolsets(cfg['mcp_servers']) for s in ('feishu','cli')): raise ValueError('toolset_drift')
     else: raise ValueError('invalid_phase')
 except Exception:
     raise SystemExit('ABORT school-mcp '+phase+' failed; no private diagnostics printed')
@@ -169,6 +188,7 @@ rollback() {
 trap rollback ERR HUP INT TERM
 step PREFLIGHT
 [[ "$(id -u)" = 0 ]]
+resolve_target
 [[ "${SRC_REV:-}" =~ ^[a-f0-9]{7,40}$ ]]
 if [[ -z "${WIRE_SCHOOL_SOURCE:-}" ]]; then
   SOURCE="/opt/assisthub-school/releases/$SRC_REV-school-mcp"
@@ -189,7 +209,7 @@ step SERVICE_READABILITY
 PLUGIN="$SOURCE/deploy/hermes/plugins/school_ingress"
 runuser -u "$SCHOOL_USER" -- test -r "$PLUGIN/plugin.yaml"
 runuser -u "$SCHOOL_USER" -- env PYTHONDONTWRITEBYTECODE=1 PYTHONPATH="$SOURCE/deploy/hermes/plugins:$SOURCE/core:$SOURCE" \
-  "$PY" -c 'import sys; sys.path=[p for p in sys.path if p]; import school_ingress; import adapters.multimodal.production; import adapters.moodle_gateway.core_mcp' >/dev/null 2>&1
+  "$PY" -c 'import sys; sys.path=[p for p in sys.path if p]; import school_ingress; import adapters.multimodal.production' >/dev/null 2>&1
 step BACKUP
 install -d -m 0700 "$BK"
 cp -a "$SCHOOL_HOME/config.yaml" "$BK/config.yaml"
@@ -215,4 +235,4 @@ systemctl is-active --quiet "$UNIT"
 verify_school
 rm -rf "$SCHOOL_HOME/plugins/school_ingress.previous"
 trap - ERR HUP INT TERM
-step 'VERIFIED school config/plugin/MCP list only; no provider call; ~5-30s estimated gateway outage'
+step 'VERIFIED isolated school config/plugin/toolsets only; no provider call; ~5-30s estimated school outage'

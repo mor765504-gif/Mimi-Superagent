@@ -123,28 +123,14 @@ verify_core(config, *, query) -> None  (仅输出 status=ok count=N)
 
 I0 状态（WIRE-I0b 更新）：mcp_server 的候选/spec/动态宿主可见性、Core registry capability flag、冻结测试与学校配置/入口已接。Core-only 模块不导入 adapters，闭合 schema 与 gateway 由冻结测试核对一致。C0 已授权并补齐包级 `core/assisthub_core/tools/__init__.py` 的 ALLOWED_TOOLS / candidates / EXPOSED_TOOLS；既有 `preflight_config` 的包级检查已通过 synthetic 验证。NAMED_TOOLS 已有五工具，不需要 migration 或契约变更。生产 preflight/部署仍未执行。
 
-C0 合并学校默认 profile 的增量 YAML（如既有 Core MCP entry 已覆盖这五个名字，可仅扩大其 include 并采用同一 125 秒 proxy，不创建重复工具来源）：
-
-```yaml
-mcp_servers:
-  moodle-core:
-    command: /opt/assisthub-school/venv/bin/python
-    args: ["-B", "-m", "adapters.moodle_gateway.core_mcp"]
-    timeout: 180
-    env:
-      PYTHONPATH: /opt/assisthub-lean/current/core:/opt/assisthub-lean/current
-      PYTHONDONTWRITEBYTECODE: "1"
-      ASSISTHUB_CORE_SOCKET: /run/assisthub-core/core.sock
-    tools:
-      include:
-        - search_moodle
-        - read_moodle
-        - get_moodle_assignment_bundle
-        - get_moodle_changes
-        - export_moodle_materials
-```
-
-此 entry 不含 auth state / provider env / host socket。没有修改 WIRE-MM 拥有的配置样例。
+C0 2026-10-04 生产回读更正（本 worker 未联网复测）：读博秘秘是独立的
+`assisthub-school.service`，User/group 为 `assisthub-school`（uid 992），
+`HERMES_HOME=/var/lib/assisthub-school/.hermes/profiles/school`。该用户不属于
+assisthub-core 组，不能访问 `/run/assisthub-core/core.sock`；只经签名 broker
+`/run/assisthub-school-broker/school-broker.sock` 到 Core。本轮不增加学校
+`moodle-core` entry；后续 Moodle 接入必须另票实现 broker forwarding。主秘秘已
+经无 include filter 的 Core MCP 获得五工具，按 C0 回读无需修改。旧默认 profile
+直连建议与上面的旧学校接线描述不再作为部署指令。配置样例不在本票写范围。
 
 ## 未覆盖 / 已知限制
 
@@ -171,31 +157,45 @@ C0 deploys in this order (estimates, not measured downtime):
 |---|---|---|
 | 1 session | `mimi-wire-moodle-session.sh` | collector recreate 30–90 seconds; new full sync/export may take up to 20 minutes |
 | 2 core | `mimi-wire-moodle-core.sh` | Core/reverse dependents 10–60 seconds plus startup; query check up to 125 seconds |
-| 3 school-mcp | `mimi-wire-school-mcp.sh` | only `hermes-gateway-7944f2ae.service`, 5–30 seconds |
-| 4 multimodal | `mimi-wire-multimodal.sh` | same gateway, another 5–30 seconds |
+| 3 multimodal | `mimi-wire-multimodal.sh` | only `assisthub-school.service`, 5–30 seconds |
+| 4 school-mcp | `mimi-wire-school-mcp.sh` | only the same isolated school unit, another 5–30 seconds |
 
-Reason for school-mcp before multimodal: the existing multimodal script enables
-its entry but does not add its toolset. School-mcp pre-stages exactly the reviewed
-`mcp-multimodal` toolset and enables Moodle's entry/toolset; preflight accepts that
-one dormant, approved toolset. It does not create/modify/enable the multimodal
-entry or touch provider env/keys. The next multimodal patch then passes the exact
-allowlist check. All other enabled MCP entries remain forbidden. Samples keep
-both new services disabled. Do not run the old multimodal script first on a
-profile lacking the staged toolset.
+Multimodal atomically installs its entry and matching `mcp-multimodal` toolset
+on the existing feishu/cli surfaces so the real allowlist regression gate can
+pass first. School-mcp then idempotently reconciles `mcp-multimodal` only when
+the entry exists and is enabled. No dormant toolset is pre-staged. The real
+feishu/cli baseline is exactly RESEARCH_TOOLSETS: `mcp-secretary-school, web,
+mcp-scholar-raw, mcp-research-export, delegation`; an optional `mcp-multimodal`
+is also accepted. School-mcp never creates/enables the multimodal entry and
+removes an obsolete moodle-core entry without executing it. Other unexpected
+toolsets (including mcp-moodle-core) fail closed; their cleanup is an I0 decision.
 
-School-mcp takes `SRC_REV`/`SRC_TGZ`; `WIRE_SCHOOL_SOURCE` optionally selects an
-already installed reviewed checkout. It stages public deploy/adapters/core code
-with umask 022, imports as Hermes before mutation, backs up the original config
-and plugin, atomically patches config preserving owner/mode/copyable ACL/xattrs,
-refuses an intervening rewrite, uses native cp plus explicit xattr copying, installs only changed school_ingress code and
-compares strict nonempty before/after preflight receipts. New failures, vanished
-checks, unresolved allowlist/plugin mount, hidden Core gateway tools or a failed
-restart/verification trigger automatic config/plugin restoration. Verification
-runs the configured `adapters.moodle_gateway.core_mcp` proxy and checks its MCP
-list under the service uid before and after restart, without session/key access
-or Moodle/provider calls. No Core/collector restart is performed by this script.
-`mimi_capabilities` is unchanged and is not reinstalled. Linux ACL/systemd/archive
-staging and real Hermes/MCP consumer behavior still require C0 acceptance.
+Both school scripts resolve User and HERMES_HOME from
+`systemctl show assisthub-school.service -p User -p Environment` before any
+mutation. Missing, empty or ambiguous values abort without backups/staging.
+Existing WIRE_SCHOOL_*/WIRE_MM_* overrides are for synthetic tests only. Restart,
+active check and rollback restart target only `assisthub-school.service`; they
+never call systemctl for the main secretary gateway. Provider env/host projection
+use root:assisthub-school 0640, their directory root:assisthub-school 0750, and
+blob/state root assisthub-school:assisthub-school 0700. Multimodal runs tools/list
+and host self-check under the school user, and verifies `hermes` cannot read
+bailian.env both before and after restart. The unit/group/socket facts here are
+C0 readback, not a live observation by this worker.
+
+School-mcp takes `SRC_REV`/`SRC_TGZ`, stages public deploy/adapters/core code
+with umask 022, imports as the resolved school user before mutation, backs up
+the original config/plugin, atomically patches config preserving owner/mode/
+copyable ACL/xattrs, refuses an intervening rewrite, and installs only the
+reviewed school_ingress code (authenticated media registration and
+`mcp__multimodal__*` allowance). It compares strict nonempty before/after
+preflight receipts and verifies toolsets under the school uid before and after
+restart. It launches no Moodle/Core MCP proxy. New failures, vanished checks,
+unresolved allowlist/plugin mount or failed restart/verification restore
+config/plugin and restart only the school unit if needed. `mimi_capabilities`
+is unchanged. Linux ACL/systemd/archive staging and real school consumer
+behavior still require C0 acceptance. The existing plugin also allows the old
+Moodle prefix; without an MCP entry it exposes no Moodle tool. Removing that
+legacy prefix or updating preflight/config samples is outside WIRE-TGT scope.
 
 Session export no longer observes false login state under any outcome. An
 unauthenticated/indeterminate/error export returns its status and deletes the
