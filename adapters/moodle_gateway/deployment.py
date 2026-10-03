@@ -65,24 +65,62 @@ def preflight_config(config_path):
     if not set(TOOL_NAMES)<=set(EXPOSED_TOOLS) or not set(TOOL_NAMES)<={t['name'] for t in TOOL_SPECS}:raise ValueError('i0_mcp_wiring_required')
 
 
+_VERIFY_STAGES = ('schema', 'tools', 'live_search', 'collector_sync_health')
+
+
+def _unchecked_gap(gap):
+    # Core projects Gateway coverage entries as "name:status" strings. These
+    # are the only unchecked/handoff statuses in the existing Gateway contract.
+    if not isinstance(gap, str):
+        return False
+    codes = gap.split(':')
+    if codes[-1] not in ('not_checked', 'external_handoff'):
+        return False
+    # An allowed final status must not mask an earlier auth/transport failure.
+    return not any(code.lower().startswith(('auth', 'session', 'login', 'transport',
+                                           'network', 'connection', 'permission')) or
+                   code.lower().endswith(('_unauthorized', '_forbidden', '_denied',
+                                          '_failure', '_failed', '_error', '_timeout',
+                                          '_unavailable')) or
+                   code.lower() in ('denied', 'forbidden', 'unauthorized', 'unauthenticated',
+                                    'invalidsesskey', 'invalid_session', 'invalid_token',
+                                    'timeout', 'unavailable', 'failed', 'account_mismatch',
+                                    'identity_unresolved', 'rate_limited',
+                                    'retry_budget_exceeded') for code in codes)
+
+
 def verify_core(config,*,query):
-    from assisthub_core.core_protocol import CoreClient
-    from assisthub_core.tools.mcp_server import CoreDispatcher,handle_message
-    client=CoreClient(config['core']['socket'],timeout=125)
-    if client.ping()['schema_version']!=18:raise ValueError('schema')
-    names={t['name'] for t in handle_message({'id':1,'method':'tools/list'},CoreDispatcher(config['core']['socket']))['result']['tools']}
-    if not {'search_moodle','read_moodle','get_moodle_assignment_bundle','get_moodle_changes'}<=names:raise ValueError('tools')
-    response=client.tool('search_moodle',{'query':query,'freshness':'current'})
-    if response['status']!='ok':raise ValueError('live_search')
-    data=response['data'];count=len(data['catalog'])
-    health=client.tool('get_source_health',{})
-    components=[c for source in health['data']['sources'].values() for c in source['components']]
-    if not any(c['component_id']=='moodle-full-sync' and c['color']=='green' and c['freshness_s'] is not None and 0<=c['freshness_s']<=1200 for c in components):raise ValueError('collector_sync_health')
-    print(f'status=ok count={count}')
+    """Check wiring, not complete content coverage; emit only bounded counters."""
+    stage = 'schema'
+    try:
+        from assisthub_core.core_protocol import CoreClient
+        from assisthub_core.tools.mcp_server import CoreDispatcher,handle_message
+        client=CoreClient(config['core']['socket'],timeout=125)
+        if client.ping()['schema_version']!=18:raise ValueError(stage)
+        stage = 'tools'
+        names={t['name'] for t in handle_message({'id':1,'method':'tools/list'},CoreDispatcher(config['core']['socket']))['result']['tools']}
+        if not {'search_moodle','read_moodle','get_moodle_assignment_bundle','get_moodle_changes'}<=names:raise ValueError(stage)
+        stage = 'live_search'
+        response=client.tool('search_moodle',{'query':query,'freshness':'current'})
+        if response['status'] not in ('ok', 'unknown') or response['error']:raise ValueError(stage)
+        catalog=response['data']['catalog'];gaps=response['coverage_gaps']
+        if not isinstance(catalog, list) or not catalog:raise ValueError(stage)
+        if not isinstance(gaps, list) or not all(_unchecked_gap(gap) for gap in gaps):raise ValueError(stage)
+        count=len(catalog)
+        stage = 'collector_sync_health'
+        health=client.tool('get_source_health',{})
+        components=[c for source in health['data']['sources'].values() for c in source['components']]
+        if not any(c['component_id']=='moodle-full-sync' and c['color']=='green' and c['freshness_s'] is not None and 0<=c['freshness_s']<=1200 for c in components):raise ValueError(stage)
+    except Exception:
+        # Include connection, malformed-response and tool errors in the stage,
+        # without retaining private diagnostics in the displayed exception.
+        raise ValueError(stage) from None
+    print(f"status={response['status']} count={count} gaps={len(gaps)}")
 
 
 def main(argv=None):
     args=sys.argv[1:] if argv is None else argv
+    operation=None
     try:
         operation=args[0]
         if operation=='verify_core':verify_core(json.loads(Path(args[1]).read_text()),query=args[2])
@@ -92,8 +130,13 @@ def main(argv=None):
         elif operation=='check_schema':check_schema(*args[1:])
         else:raise ValueError('operation')
         return 0
-    except Exception:
-        sys.stderr.write('Moodle wiring check failed; private diagnostics suppressed\n');return 1
+    except Exception as exc:
+        if operation=='verify_core':
+            stage=str(exc) if isinstance(exc,ValueError) and str(exc) in _VERIFY_STAGES else 'schema'
+            sys.stderr.write(f'Moodle wiring check failed: {stage}\n')
+        else:
+            sys.stderr.write('Moodle wiring check failed; private diagnostics suppressed\n')
+        return 1
 
 
 if __name__=='__main__':raise SystemExit(main())

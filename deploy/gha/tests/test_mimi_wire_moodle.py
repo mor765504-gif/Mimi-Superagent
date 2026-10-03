@@ -152,13 +152,12 @@ class SessionRelay(unittest.TestCase):
 class VerifyCore(unittest.TestCase):
     def test_fake_core_socket_verification_checks_names_status_and_count_only(self):
         from adapters.moodle_gateway.deployment import verify_core
-        from adapters.moodle_gateway.tests.fakes import result
         fake=__import__('unittest.mock',fromlist=['Mock']).Mock()
         fake.ping.return_value={'schema_version':18}
-        fake.tool.side_effect=[{'status':'ok','data':{'catalog':[{'private':'DO_NOT_PRINT'}]}},
+        fake.tool.side_effect=[{'status':'ok','error':None,'coverage_gaps':[], 'data':{'catalog':[{'private':'DO_NOT_PRINT'}]}},
           {'status':'ok','data':{'sources':{'moodle':{'components':[{'component_id':'moodle-full-sync','color':'green','freshness_s':3}]}}}}]
         import contextlib,io
         out=io.StringIO()
         with patch('assisthub_core.core_protocol.CoreClient',return_value=fake),patch('assisthub_core.tools.mcp_server.handle_message',return_value={'result':{'tools':[{'name':n} for n in ('search_moodle','read_moodle','get_moodle_assignment_bundle','get_moodle_changes')]}}),contextlib.redirect_stdout(out):
             verify_core({'core':{'socket':'synthetic'},'moodle_gateway':{}},query='Synthetic')
-        self.assertIn('status=ok count=1',out.getvalue());self.assertNotIn('DO_NOT_PRINT',out.getvalue())
+        self.assertEqual(out.getvalue(),'status=ok count=1 gaps=0\n');self.assertNotIn('DO_NOT_PRINT',out.getvalue())
