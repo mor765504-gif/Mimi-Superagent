@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFile, readdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { syntheticCourse, privateDir, hash, pdf, csv, ref, response } from './assignment_fakes.mjs';
+import { syntheticCourse, syntheticRanges, privateDir, hash, pdf, csv, ref, response } from './assignment_fakes.mjs';
 
 async function setup(t, options) {
   let api;
@@ -175,4 +175,108 @@ test('explicitly related second rubric is preserved as another form, with no tru
   assert.equal(bundle.rubric.forms.length,2);
   assert.equal(bundle.rubric.forms[1].criteria[1].levels.length,4);
   assert.ok(bundle.components.some(c=>c.name.startsWith('related:')&&c.name.endsWith(':rubric')&&c.status==='fetched'));
+});
+
+async function rangesSetup(t,options={}) {
+  const api=await import('../assignment.mjs'),files=await import('../files.mjs'),root=await privateDir(t);
+  return {...api,...files,...await syntheticRanges(options),root,staging:await files.bindPrivateStaging(root)};
+}
+test('RW-G3 cmid builds five ranges criteria, exact original bytes, intro and date snapshots',async t=>{
+  const s=await rangesSetup(t),bundle=await build(s);
+  assert.deepEqual(bundle.assignment_ref,ref('assignment',901));
+  assert.equal(bundle.coverage.complete_within_scope,true);
+  const body=bundle.components.find(c=>c.name==='body');
+  assert.match(body.data.html,/id="intro"/);assert.match(body.data.text,/fictional supply network & explain/);
+  assert.ok(!body.data.text.includes('Invented framing'));
+  assert.ok(!JSON.stringify(bundle).includes('PRIVATE_SYNTHETIC_PENDING'));
+  assert.equal(bundle.rubric.kind,'rubric_ranges');assert.equal(bundle.rubric.criteria.length,5);
+  assert.deepEqual(bundle.rubric.criteria.map(c=>c.order),[0,1,2,3,4]);
+  assert.equal(bundle.rubric.criteria[0].description,'Invented framing');
+  assert.deepEqual(bundle.rubric.criteria[0].levels.map(l=>l.points_range),[{min:0,max:0},{min:1,max:4},{min:5,max:8},{min:9,max:10}]);
+  assert.equal(bundle.rubric.criteria[0].levels[0].description,'No submission');
+  assert.equal(bundle.rubric.criteria[0].levels[1].points,null);
+  assert.equal(bundle.rubric.criteria[0].levels[1].score_source,'1–4');
+  assert.ok(!Object.hasOwn(bundle.rubric,'submission_status'));
+  const rubric=bundle.components.find(c=>c.name==='rubric');
+  assert.match(rubric.data.html,/rubricranges-criteria-4-levels-table/);assert.equal(rubric.evidence_refs[0].kind,'web_snapshot');
+  assert.equal(rubric.evidence_refs[0].cmid,71);assert.equal(rubric.evidence_refs[0].module_instance_id,901);
+  const dates=bundle.components.find(c=>c.name==='dates');
+  assert.match(dates.data.open.source,/Opened: Thursday/);assert.match(dates.data.due.source,/Due: Thursday/);assert.match(dates.data.cutoff.source,/Cut-off date: Friday/);
+  assert.equal(dates.data.due.timezone,null);assert.equal(dates.data.due.value,null);
+  assert.match((await s.readStagedEvidence(dates.evidence_refs[0])).toString(),/activity-dates/);
+  assert.equal(bundle.attachments.length,1);assert.equal(bundle.attachments[0].sha256,hash(pdf));
+  assert.deepEqual(await s.readStagedEvidence(bundle.attachments[0]),pdf);
+  const result=spawnSync(`${process.env.HOME}/.hermes/hermes-agent/venv/bin/python`,['-c','import json,sys\nfrom adapters.capability_contracts.mapping import moodle_evidence_ref_to_material_ref\nfor item in json.load(sys.stdin): moodle_evidence_ref_to_material_ref(item).validate()'],{input:JSON.stringify(bundle.evidence_refs),encoding:'utf8',env:{...process.env,PYTHONDONTWRITEBYTECODE:'1',PYTHONPATH:'core:.'}});
+  assert.equal(result.status,0,result.stderr);
+});
+test('RW-G3 missing instance ID stays null and exports a partial cmid package without substitution',async t=>{
+  const s=await rangesSetup(t,{instance:false}),bundle=await build(s);
+  assert.deepEqual(bundle.assignment_ref,s.assignment);assert.equal(bundle.coverage.complete_within_scope,false);
+  assert.ok(bundle.missing_items.some(g=>g.name==='module_instance_id_unresolved'));
+  assert.ok(bundle.evidence_refs.every(e=>e.cmid===71&&e.module_instance_id===null));
+  const manifest=await s.writeBundlePackage(bundle,join(s.root,'unresolved'));
+  assert.deepEqual(manifest.assignment_ref,s.assignment);
+  const forged=structuredClone(bundle);forged.coverage.complete_within_scope=true;
+  await assert.rejects(s.writeBundlePackage(forged,join(s.root,'forged-unresolved')));
+});
+for(const [name,mutate] of [
+  ['form only',html=>html.replace(' data-assignmentid="901"','')],
+  ['attribute only',html=>html.replace('<input type="hidden" name="id" value="901">','')],
+])test(`RW-G3 resolves instance from ${name}`,async t=>{
+  const s=await rangesSetup(t,{mutate}),bundle=await build(s);assert.equal(bundle.assignment_ref.object_id,901);
+});
+for(const [name,mutate] of [
+  ['missing levels',html=>html.replace('class="level"','class="unknown"')],
+  ['invalid interval',html=>html.replace('1–4','four-ish')],
+  ['empty criterion',html=>html.replace('Made-up presentation','')],
+])test(`RW-G3 one malformed ranges criterion fails whole rubric: ${name}`,async t=>{
+  const s=await rangesSetup(t,{mutate}),bundle=await build(s);
+  assert.equal(bundle.components.find(c=>c.name==='rubric').status,'parse_failed');
+  assert.equal(bundle.rubric,null);assert.equal(bundle.coverage.complete_within_scope,false);
+});
+test('RW-G3 personal status is separated on request and never inferred from rubric levels',async t=>{
+  const s=await rangesSetup(t),bundle=await s.buildAssignmentBundle(s.transport,s.catalog,s.assignment,{includePersonal:true,staging:s.staging});
+  assert.match(bundle.components.find(c=>c.name==='personal:submission').data.text,/PRIVATE_SYNTHETIC_PENDING/);
+  const out=join(s.root,'personal'),manifest=await s.writeBundlePackage(bundle,out);
+  assert.ok(!(await readFile(join(out,'derived/bundle.json'),'utf8')).includes('PRIVATE_SYNTHETIC_PENDING'));
+  assert.ok(manifest.files.some(f=>f.path.startsWith('personal/')));
+});
+test('RW-G3 inaccessible intro attachment prevents complete',async t=>{
+  const s=await rangesSetup(t,{blocked:true}),bundle=await build(s);
+  assert.equal(bundle.attachments.length,0);assert.equal(bundle.coverage.complete_within_scope,false);
+  assert.ok(bundle.missing_items.some(g=>g.status==='inaccessible'));
+});
+test('RW-G3 course module must be catalog-verified as assign before reading',async t=>{
+  const s=await rangesSetup(t);s.catalog.objects[0].module_type='page';
+  await assert.rejects(build(s),/assign/);assert.equal(s.calls.length,0);
+});
+test('RW-G3 standard rubric cannot silently retain a criterion without levels',async t=>{
+  const s=await setup(t),data=s.content.get(JSON.stringify(s.assignment));
+  data.rubric_html='<table class="gradingform_rubric"><tr class="criterion"><td>Good</td><td class="level" data-score="1">Synthetic level</td></tr><tr class="criterion"><td>Broken</td></tr></table>';
+  const bundle=await build(s);assert.equal(bundle.components.find(c=>c.name==='rubric').status,'parse_failed');assert.equal(bundle.coverage.complete_within_scope,false);
+});
+test('RW-G3 navigation links are not assignment-related teacher content',async t=>{
+  const s=await rangesSetup(t,{mutate:html=>html.replace('<div id="region-main">','<nav><a href="/mod/page/view.php?id=88">Other course activity</a></nav><div id="region-main">')});
+  s.catalog.objects.push({object_ref:ref('course_module',88),module_type:'page',url:'https://school.invalid/mod/page/view.php?id=88'});
+  const bundle=await build(s);assert.equal(s.calls.length,1);assert.equal(bundle.coverage.complete_within_scope,true);
+});
+test('RW-G3 English date text retains parsed local dates with unknown timezone',async t=>{
+  const s=await rangesSetup(t),bundle=await build(s),dates=bundle.components.find(c=>c.name==='dates').data;
+  assert.equal(dates.open.local_value,'2026-10-01T09:00:00');
+  assert.equal(dates.due.local_value,'2026-10-15T23:59:00');
+  assert.equal(dates.cutoff.local_value,'2026-10-16T23:59:00');
+  assert.equal(dates.due.value,null);assert.equal(dates.due.timezone,null);
+});
+test('RW-G3 conflicting page IDs remain unresolved with explicit conflict',async t=>{
+  const s=await rangesSetup(t,{mutate:html=>html.replace('name="id" value="901"','name="id" value="902"')}),bundle=await build(s);
+  assert.deepEqual(bundle.assignment_ref,s.assignment);assert.ok(bundle.conflicts.some(c=>c.reason==='module_instance_id_conflict'));
+  assert.equal(bundle.coverage.complete_within_scope,false);assert.ok(bundle.evidence_refs.every(e=>e.module_instance_id===null));
+});
+test('RW-G3 GET navigation id and unrelated form id cannot become assignment instance',async t=>{
+  const s=await rangesSetup(t,{instance:false,mutate:html=>html.replace('</body>','<form method="get" action="/mod/assign/view.php"><input type="hidden" name="id" value="71"></form><form method="post" action="/mod/quiz/view.php"><input type="hidden" name="id" value="19"></form></body>')}),bundle=await build(s);
+  assert.deepEqual(bundle.assignment_ref,s.assignment);assert.ok(bundle.evidence_refs.every(e=>e.module_instance_id===null));
+});
+test('RW-G3 unexpected criterion row cannot be silently omitted from ranges table',async t=>{
+  const s=await rangesSetup(t,{mutate:html=>html.replace('<tr class="criterion" id="rubricranges-criteria-4">','<tr class="unrecognized" id="rubricranges-criteria-4">').replace('Made-up presentation','')}),bundle=await build(s);
+  assert.equal(bundle.components.find(c=>c.name==='rubric').status,'parse_failed');assert.equal(bundle.coverage.complete_within_scope,false);
 });

@@ -27,6 +27,20 @@ export async function privateDir(t) {
   return root;
 }
 export async function fixture(name) { return readFile(new URL(`./fixtures/assignment/${name}`, import.meta.url), 'utf8'); }
+export async function syntheticRanges({instance=true,blocked=false,mutate=html=>html}={}) {
+  const assignment=ref('course_module',71),calls=[];
+  let html=await fixture('ranges.html');
+  if(!instance)html=html.replace(' data-assignmentid="901"','').replace('<input type="hidden" name="id" value="901">','');
+  html=mutate(html);
+  const data={html,url:'https://school.invalid/mod/assign/view.php?id=71',cmid:71,module_instance_id:null,fetched_at:'2026-10-03T00:00:00Z'};
+  const catalog={objects:[{object_ref:assignment,module_type:'assign',cmid:71,module_instance_id:null,url:data.url}],complete_within_scope:true,coverage_gaps:[],async readObject(_transport,reference,options) {
+    calls.push({reference,options});assertRef(reference);
+    return {outcome:'ok',data:structuredClone(data)};
+  }};
+  function assertRef(reference) {if(JSON.stringify(reference)!==JSON.stringify(assignment))throw Error('unexpected synthetic reference');}
+  const attachment='https://school.invalid/pluginfile.php/8/mod_assign/introattachment/0/invented-brief.pdf?forcedownload=1';
+  return {assignment,catalog,transport:fakeTransport({[attachment]:blocked?{status:403,headers:{},body:Buffer.from('denied')}:response()}),data,html,calls};
+}
 export async function syntheticCourse({blocked = true} = {}) {
   const assignment = ref();
   const section = ref('section', 22), notice = ref('forum_post', 23), folder = ref('folder', 24);
