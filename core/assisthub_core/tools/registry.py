@@ -23,6 +23,8 @@ from .. import actions as _actions
 from .. import events as _events
 from .. import waiting as _waiting
 from .. import context as _context
+from .. import projections as _projections
+from . import moodle_gateway as _moodle_gateway
 from ..subscriptions import service as _subscriptions
 from .email_thread import ReadOnlyGmail, get_email_thread as _get_email_thread
 from .moodle_assignments import get_moodle_assignments as _get_moodle_assignments
@@ -39,23 +41,24 @@ COMMAND_TOOLS = ("manage_subscription_reminder", "record_subscription", "record_
                  "record_event", "confirm_event", "cancel_event", "plan_schedule", "move_day_plan",
                  "stage_action", "approve_action", "execute_approved_action", "cancel_action",
                  "sync_source_tasks", "sync_source_events", "update_task",
-                 "sync_timetable", "sync_email_items", "upsert_context", "close_context", "reconcile_mail")
+                 "sync_timetable", "sync_email_items", "upsert_context", "close_context", "withdraw_context", "reconcile_mail")
 IMPLEMENTED_TOOLS = ("get_subscriptions", "get_source_health", "get_system_overview", "get_ai_cost", "get_attendance", "get_brief",
                      "get_tasks", "get_waiting", "get_schedule", "get_actions", "get_inbox", "get_context",
-                     "get_email_thread", "get_moodle_assignments") + COMMAND_TOOLS
+                     "get_email_thread", "get_moodle_assignments") + COMMAND_TOOLS + _moodle_gateway.TOOL_NAMES
 
 
 class ToolContext:
     """``command(name, args, now)`` runs a task command through the single writer; only
     Core's server provides it, so read-only callers (tests, fixtures) cannot write."""
 
-    def __init__(self, reader, env, now=None, command=None, *, owner_ref="legacy", scope="shared"):
+    def __init__(self, reader, env, now=None, command=None, *, owner_ref="legacy", scope="shared", moodle_gateway=None):
         self.reader = reader
         self.env = env
         self.now = now or (lambda: datetime.now(timezone.utc))
         self.command = command
         self.owner_ref = owner_ref
         self.scope = scope
+        self.moodle_gateway = moodle_gateway
 
 
 def _component_health_rows(conn):
@@ -232,12 +235,8 @@ def _command_dispatcher(name):
 
 def _latest_moodle_assignments(conn):
     """Latest version of each Moodle assignment: (payload dict, occurred_at)."""
-    cur = conn.execute(
-        "SELECT e.payload_json, e.occurred_at FROM source_events e "
-        "JOIN (SELECT idempotency_key, MAX(version) AS v FROM source_events "
-        "      WHERE source = 'moodle' AND kind = 'assignment' GROUP BY idempotency_key) m "
-        "  ON e.idempotency_key = m.idempotency_key AND e.version = m.v")
-    return [(json.loads(payload), occurred_at) for payload, occurred_at in cur.fetchall()]
+    return [(json.loads(r['payload_json']), r['occurred_at'])
+            for r in _projections.latest_source_events(conn, 'moodle', 'assignment')]
 
 
 GOOGLE_KINDS = (("gmail", "email"), ("gmail", "sent_thread"), ("gmail", "email_extract"), ("drive", "file"))
@@ -249,13 +248,8 @@ def _latest_google_rows(ctx):
     try:
         rows = {}
         for source, kind in GOOGLE_KINDS:
-            cur = conn.execute(
-                "SELECT e.payload_json, e.occurred_at, e.idempotency_key FROM source_events e "
-                "JOIN (SELECT idempotency_key, MAX(version) AS v FROM source_events "
-                "      WHERE source = ? AND kind = ? GROUP BY idempotency_key) m "
-                "  ON e.idempotency_key = m.idempotency_key AND e.version = m.v", (source, kind))
-            rows[kind] = [(dict(json.loads(payload), _mail_id=key), occurred_at)
-                          for payload, occurred_at, key in cur.fetchall()]
+            rows[kind] = [(dict(json.loads(r['payload_json']), _mail_id=r['idempotency_key']), r['occurred_at'])
+                          for r in _projections.latest_source_events(conn, source, kind)]
         return rows
     finally:
         conn.close()
@@ -366,6 +360,15 @@ _DISPATCH = {
     "get_moodle_assignments": _dispatch_get_moodle_assignments,
 }
 _DISPATCH.update({name: _command_dispatcher(name) for name in COMMAND_TOOLS})
+
+
+def _gateway_dispatcher(name):
+    def dispatch(args, ctx):
+        return _moodle_gateway.dispatch_tool(name, args, ctx)
+    return dispatch
+
+
+_DISPATCH.update({name: _gateway_dispatcher(name) for name in _moodle_gateway.TOOL_NAMES})
 
 
 def call_tool(name, args, ctx):

@@ -11,7 +11,7 @@ from assisthub_core.server import CoreServer
 from assisthub_core.store import Store,MIGRATIONS
 from assisthub_core.service_host import environment_scopes
 from assisthub_core.p34 import SignedP34Client,digest,load_service_key
-from tests.test_integration_migrations import CONTEXT_V17_SQL, assert_v17_context_upgrade, seed_legacy_context
+from tests.test_integration_migrations import CONTEXT_V17_SQL, assert_v17_context_upgrade, seed_legacy_context, source_v18_sql
 
 IDENTITY={'owner':'owner','chat':'chat','profile':'default','scope':'default'}
 KEY=b'x'*32
@@ -160,11 +160,14 @@ class P34MigrationTests(unittest.TestCase):
                 tables=dict(conn.execute("SELECT name,sql FROM sqlite_master WHERE type='table'"))
                 rows={name:conn.execute('SELECT * FROM '+name).fetchall() for name in tables if name!='schema_meta'}
             with Store(db,root/'blobs') as store:
-                self.assertEqual(store.conn.execute("SELECT value FROM schema_meta WHERE key='schema_version'").fetchone()[0],'17')
+                self.assertEqual(store.conn.execute("SELECT value FROM schema_meta WHERE key='schema_version'").fetchone()[0],'18')
                 for name,sql in tables.items():
                     if name in CONTEXT_V17_SQL:
                         assert_v17_context_upgrade(self, store.conn, name, sql, rows[name])
                         continue
+                    if name == 'source_events':
+                        sql = source_v18_sql(sql)
+                        rows[name] = [tuple(r) + (None, None, None) for r in rows[name]]
                     self.assertEqual(store.conn.execute('SELECT sql FROM sqlite_master WHERE name=?',(name,)).fetchone()[0],sql)
                     if name!='schema_meta':self.assertEqual([tuple(r) for r in store.conn.execute('SELECT * FROM '+name)],rows[name])
                 self.assertEqual(store.conn.execute('PRAGMA foreign_key_check').fetchall(),[])

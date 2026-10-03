@@ -11,7 +11,7 @@ from pathlib import Path
 from assisthub_core.store import Store, MIGRATIONS, SchemaError, _connect, _check_schema_version
 from assisthub_core.tasks import TaskInputError
 from assisthub_core.tools.registry import ToolContext, call_tool
-from tests.test_integration_migrations import CONTEXT_V17_SQL, assert_v17_context_upgrade, seed_legacy_context
+from tests.test_integration_migrations import CONTEXT_V17_SQL, assert_v17_context_upgrade, seed_legacy_context, source_v18_sql
 
 NOW = datetime(2026, 9, 30, 8, tzinfo=timezone.utc)
 
@@ -193,6 +193,9 @@ class SubscriptionMigrations(unittest.TestCase):
                     if table in CONTEXT_V17_SQL:
                         assert_v17_context_upgrade(self, st.conn, table, sql, before[table])
                         continue
+                    if table == 'source_events':
+                        sql = source_v18_sql(sql)
+                        before[table] = [tuple(r) + (None, None, None) for r in before[table]]
                     self.assertEqual(st.conn.execute('SELECT sql FROM sqlite_master WHERE name=?', (table,)).fetchone()[0], sql)
                 for table, rows in before.items():
                     expected = [tuple(r) + ('legacy', 'shared') for r in rows] if table in CONTEXT_V17_SQL else rows

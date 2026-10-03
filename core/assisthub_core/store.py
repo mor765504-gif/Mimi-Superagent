@@ -6,6 +6,7 @@ stdlib only, Python >= 3.9.
 import codecs
 import fcntl
 import hashlib
+import json
 import os
 import sqlite3
 import stat
@@ -29,6 +30,19 @@ from .usage import ledger as _ledger
 from .subscriptions import service as _subscriptions
 
 SCHEMA_DIR = Path(__file__).resolve().parent
+
+
+def _confirmation(payload, observed_at):
+    """Opt-in content observation; legacy envelopes retain arrival ordering."""
+    if not isinstance(payload, dict):
+        return None, None, None
+    snapshot = payload.get('snapshot_hash')
+    observed = None
+    if snapshot is not None or 'observed_at' in payload:
+        observed = _ledger.utc_iso(payload.get('observed_at', observed_at))
+    return snapshot, observed, payload.get('attempt_id') if observed is not None else None
+
+
 # Ordered migrations applied to reach contracts.SCHEMA_VERSION. Each entry is
 # (version, path-to-sql-file); files are applied in order, lowest first.
 MIGRATIONS = [
@@ -49,6 +63,7 @@ MIGRATIONS = [
     (15, SCHEMA_DIR / "schema_v15.sql"),
     (16, SCHEMA_DIR / "schema_v16.sql"),
     (17, SCHEMA_DIR / "schema_v17.sql"),
+    (18, SCHEMA_DIR / "schema_v18.sql"),
 ]
 
 
@@ -237,6 +252,14 @@ def _apply_migrations(conn, pending):
         for _version, path in pending:
             for stmt in _split_sql_statements(path.read_text()):
                 conn.execute(stmt)
+            if _version == 18:
+                # Preserve immutable envelopes; normalize old confirmation times
+                # in Python to retain microseconds and correctly compare offsets.
+                for row in conn.execute('SELECT id,payload_json,observed_at FROM source_events').fetchall():
+                    payload = json.loads(row[1])
+                    snapshot, observed, attempt = _confirmation(payload, row[2])
+                    conn.execute('UPDATE source_events SET snapshot_hash=?, last_confirmed_at=?, '
+                                 'last_confirmed_attempt_id=? WHERE id=?', (snapshot, observed, attempt, row[0]))
         conn.execute(
             "UPDATE schema_meta SET value=? WHERE key='schema_version'",
             (str(pending[-1][0]),),
@@ -613,11 +636,21 @@ class Store:
 
         key = envelope["idempotency_key"]
         content_hash = envelope["content_hash"]
+        snapshot, observed, attempt = _confirmation(envelope["payload"], envelope["observed_at"])
 
-        existing = self.conn.execute(
-            "SELECT id FROM source_events WHERE idempotency_key=? AND content_hash=?",
-            (key, content_hash),
-        ).fetchone()
+        latest = self.conn.execute(
+            'SELECT last_confirmed_at FROM source_event_latest WHERE idempotency_key=?', (key,)).fetchone()
+        stale = bool(observed is not None and latest is not None and
+                     latest['last_confirmed_at'] is not None and observed < latest['last_confirmed_at'])
+
+        if snapshot is not None:
+            existing = self.conn.execute(
+                'SELECT id,last_confirmed_at FROM source_events WHERE idempotency_key=? AND snapshot_hash=? '
+                'ORDER BY version DESC LIMIT 1', (key, snapshot)).fetchone()
+        else:
+            existing = self.conn.execute(
+                'SELECT id,last_confirmed_at FROM source_events WHERE idempotency_key=? AND content_hash=?',
+                (key, content_hash)).fetchone()
 
         now = _now_iso()
         receipt_id = str(uuid.uuid4())
@@ -625,6 +658,9 @@ class Store:
         if existing is not None:
             event_id = existing["id"]
             status = "duplicate"
+            if observed is not None and (existing['last_confirmed_at'] is None or observed >= existing['last_confirmed_at']):
+                self.conn.execute('UPDATE source_events SET last_confirmed_at=?, last_confirmed_attempt_id=? WHERE id=?',
+                                  (observed, attempt, event_id))
         else:
             max_version_row = self.conn.execute(
                 "SELECT MAX(version) AS v FROM source_events WHERE idempotency_key=?",
@@ -657,12 +693,17 @@ class Store:
                 ),
             )
             event_id = cur.lastrowid
+            self.conn.execute('UPDATE source_events SET snapshot_hash=?, last_confirmed_at=?, '
+                              'last_confirmed_attempt_id=? WHERE id=?', (snapshot, observed, attempt, event_id))
 
         self.conn.execute(
             "INSERT INTO receipts (receipt_id, idempotency_key, status, content_hash, "
             "event_id, recorded_at) VALUES (?,?,?,?,?,?)",
             (receipt_id, key, status, content_hash, event_id, now),
         )
+        if observed is not None:
+            self.conn.execute('INSERT INTO source_observations (receipt_id,event_id,observed_at,attempt_id) VALUES (?,?,?,?)',
+                              (receipt_id, event_id, observed, attempt))
 
         return c.validate_receipt(
             {
@@ -671,6 +712,6 @@ class Store:
                 "status": status,
                 "content_hash": content_hash,
                 "recorded_at": now,
-                "detail": None,
+                "detail": "stale_attempt" if stale else None,
             }
         )

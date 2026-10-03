@@ -44,13 +44,19 @@ def _utc(dt):
     return dt.astimezone(timezone.utc).isoformat()
 
 
+def latest_source_events(conn, source, kind):
+    """Fenced latest; read-only historical schemas retain their legacy behavior."""
+    if conn.execute("SELECT 1 FROM sqlite_master WHERE type='view' AND name='source_event_latest'").fetchone():
+        return conn.execute('SELECT * FROM source_event_latest WHERE source=? AND kind=?', (source, kind)).fetchall()
+    return conn.execute(
+        'SELECT e.* FROM source_events e JOIN '
+        '(SELECT idempotency_key,MAX(version) v FROM source_events WHERE source=? AND kind=? GROUP BY idempotency_key) m '
+        'ON e.idempotency_key=m.idempotency_key AND e.version=m.v', (source, kind)).fetchall()
+
+
 def _latest_assignments(conn):
-    rows = conn.execute(
-        "SELECT e.idempotency_key, e.payload_json, e.occurred_at FROM source_events e "
-        "JOIN (SELECT idempotency_key, MAX(version) AS v FROM source_events "
-        "      WHERE source = 'moodle' AND kind = 'assignment' GROUP BY idempotency_key) m "
-        "  ON e.idempotency_key = m.idempotency_key AND e.version = m.v").fetchall()
-    return [(key, json.loads(payload), occurred_at) for key, payload, occurred_at in rows]
+    return [(r['idempotency_key'], json.loads(r['payload_json']), r['occurred_at'])
+            for r in latest_source_events(conn, 'moodle', 'assignment')]
 
 
 def _projected_task(conn, request_key):
@@ -128,12 +134,8 @@ def _parse_class_start(class_date, class_time):
 
 
 def _latest_attendance_codes(conn):
-    rows = conn.execute(
-        "SELECT e.source_event_id, e.payload_json FROM source_events e "
-        "JOIN (SELECT idempotency_key, MAX(version) AS v FROM source_events "
-        "      WHERE source = 'attendance' AND kind = 'attendance_code' GROUP BY idempotency_key) m "
-        "  ON e.idempotency_key = m.idempotency_key AND e.version = m.v").fetchall()
-    return [(sid, json.loads(payload)) for sid, payload in rows]
+    return [(r['source_event_id'], json.loads(r['payload_json']))
+            for r in latest_source_events(conn, 'attendance', 'attendance_code')]
 
 
 def sync_source_events(conn, args, now):
@@ -288,12 +290,8 @@ def _key(*parts):
 
 
 def _latest_extracts(conn):
-    rows = conn.execute(
-        "SELECT e.source_event_id, e.payload_json FROM source_events e "
-        "JOIN (SELECT idempotency_key, MAX(version) AS v FROM source_events "
-        "      WHERE source = 'gmail' AND kind = 'email_extract' GROUP BY idempotency_key) m "
-        "  ON e.idempotency_key = m.idempotency_key AND e.version = m.v").fetchall()
-    extracts = [(sid, json.loads(payload)) for sid, payload in rows]
+    extracts = [(r['source_event_id'], json.loads(r['payload_json']))
+                for r in latest_source_events(conn, 'gmail', 'email_extract')]
     extracts.sort(key=lambda row: row[1].get("received_at") or "")
     return extracts
 
