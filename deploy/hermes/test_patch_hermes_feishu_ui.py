@@ -362,6 +362,9 @@ async def main():
     assert restored['config']==original['config'] and restored['body']['elements'][:-2]==original['body']['elements'][:-1]
     assert 'done_outlined' in json.dumps(restored)
     assert restored['body']['elements'][-1]['text']['content'].startswith('已选择 · ')
+    selected_button=restored['body']['elements'][-2]['elements'][0]
+    assert selected_button['background_style']=='cus-btn'
+    assert selected_button['elements'][0]['text']['text_color']=='cus-btn-text'
     assert len(created)==2,'choice restore/duplicate created another message'
     # Ordinary-text close also restores the full original wire after memory loss.
     from assisthub_feishu_ui.feishu_result_cards import validate_result
@@ -374,6 +377,9 @@ async def main():
     assert closed.store.text_replied(closed.turn)==[closed_id]
     assert await ui.update_choice(closed,closed_id) is not None
     assert '已在对话中回复' in json.dumps(cards[closed_result['message_id']],ensure_ascii=False)
+    disabled_button=cards[closed_result['message_id']]['body']['elements'][-2]['elements'][0]
+    assert disabled_button['disabled'] is True and disabled_button['background_style']=='cus-group'
+    assert disabled_button['elements'][0]['text']['text_color']=='cus-text-3'
     before=len(created);edit_method=adapter._client.im.v1.message.patch
     adapter._client.im.v1.message.patch=lambda request:NS(success=lambda:False,code=230001)
     try:assert await ui.update_choice(closed,closed_id) is None

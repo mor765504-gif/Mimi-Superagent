@@ -667,7 +667,9 @@ def disable_choice_wire(wire,card,cid):
                     label=node['elements'][0]
                     if card['state']=='selected' and value['button_id']==card['chosen_button_id']:
                         label['icon']=icon('done_outlined',label['text']['text_color'])
-                    else:label['text']['text_color']='cus-text-3'
+                    else:
+                        label['text']['text_color']='cus-text-3'
+                        node['background_style']='cus-group'
             for value in list(node.values()):walk(value)
         elif isinstance(node,list):
             for value in node:walk(value)

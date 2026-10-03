@@ -139,6 +139,30 @@ class ResultTests(unittest.TestCase):
         self.assertTrue(any(x.get('lines')==1 for x in walk(card)))
         self.assertFalse(any('max_lines' in x or 'font_weight' in x or 'bold' in x for x in walk(card)))
 
+    def test_disabled_buttons_use_neutral_background_preserving_selected_colors(self):
+        view=self.ui.validate_result(payload(buttons=True))
+        def buttons(node):
+            if isinstance(node,dict):
+                if any(b.get('type')=='callback' for b in node.get('behaviors',[])):yield node
+                for value in node.values():yield from buttons(value)
+            elif isinstance(node,list):
+                for value in node:yield from buttons(value)
+        for chosen in (None,'continue','stop'):
+            choice={'state':'selected','chosen_button_id':chosen,'selected_at':'18:42'} if chosen else {'state':'text_replied'}
+            with self.subTest(chosen=chosen):
+                card=self.ui.render_result(view,choice,{'card_id':'card123','revision':1})
+                for node in buttons(card):
+                    bid=node['behaviors'][0]['value']['button_id'];label=node['elements'][0]
+                    self.assertTrue(node['disabled'])
+                    if bid==chosen:
+                        self.assertEqual(node['background_style'],'cus-btn' if bid=='continue' else 'cus-group')
+                        self.assertEqual(label['text']['text_color'],'cus-btn-text' if bid=='continue' else 'default')
+                        self.assertEqual(label['icon']['token'],'done_outlined')
+                    else:
+                        self.assertEqual(node['background_style'],'cus-group')
+                        self.assertEqual(label['text']['text_color'],'cus-text-3')
+                        self.assertNotIn('icon',label)
+
     def test_component_budget_standard_11_and_complex_30(self):
         self.assertTrue(hasattr(self.ui,'render_result'),'wire renderer missing')
         p=payload(11, ['ok']*8+['maybe','todo','todo'],buttons=True)

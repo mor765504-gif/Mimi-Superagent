@@ -219,7 +219,7 @@ def render_result(view, choice=None, capabilities=None):
     for b in layout['buttons']:
         bg='cus-btn' if b['kind']=='primary' else 'cus-group'
         color='cus-btn-text' if b['kind']=='primary' else ('cus-bad-fg' if b['kind']=='danger' else 'default')
-        if not b['enabled'] and not b['icon']:color='cus-text-3'
+        if not b['enabled'] and not b['icon']:color='cus-text-3';bg='cus-group'
         node=container([plain(b['label'],color=color,width='auto',icon=icon(b['icon'],color) if b['icon'] else None)],background=bg,radius='16px',padding='7px 16px',width='fill' if layout['button_layout']=='vertical' else 'auto')
         bound=isinstance(caps.get('card_id'),str) and bool(caps['card_id']) and type(caps.get('revision')) is int
         node['disabled']=not b['enabled'] or not bound
