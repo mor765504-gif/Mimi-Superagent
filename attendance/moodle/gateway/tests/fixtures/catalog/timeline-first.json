@@ -1,0 +1,4 @@
+{
+  "courses": [{"id": 7101, "shortname": "SYN2468", "fullname": "Synthetic Systems Workshop", "term": "2026-T2", "campus": "TEST", "aliases": ["Systems Lab"], "viewurl": "https://moodle.example.test/learning/course/view.php?id=7101"}],
+  "nextoffset": 1
+}

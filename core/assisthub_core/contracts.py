@@ -7,20 +7,30 @@ stdlib only, Python >= 3.9.
 """
 import hashlib
 import json
+import re
 from datetime import datetime
 
 CONTRACT_VERSION = "1.0"
-SCHEMA_VERSION = 16  # SQLite canonical schema; schema_v1..v16.sql deltas in order, recorded in schema_meta
+SCHEMA_VERSION = 18  # SQLite canonical schema; ordered deltas recorded in schema_meta
 
 # ---- production config keys (values live outside Git) ----------------------
 CONFIG_KEYS = {
     "DEFAULT_P34_KEY_FILE": "Private default host service-key file; not model input.",
     "ASSISTHUB_CORE_HOST_SOCKET": "Optional owner-only socket for trusted learning ingestion and skill releases.",
+    "ASSISTHUB_BAILIAN_ENV": "Host-owned Bailian binding/credential file path; secret contents never enter model arguments or Git.",
+    "ASSISTHUB_BLOB_ROOT": "Host-owned private blob root for capability adapters; never model arguments.",
+    "ASSISTHUB_CAPABILITY_HOST_FACTORY": "Deployment-owned module:callable supplying trusted capability context; never model arguments.",
+    "ASSISTHUB_CHAT_ID": "Host-bound capability delivery chat; never model arguments.",
+    "ASSISTHUB_OUTPUT_ROOT": "Host-owned capability artifact output root; never model arguments.",
+    "ASSISTHUB_OWNER_REF": "Host-bound authenticated capability owner reference; never model arguments.",
+    "ASSISTHUB_TASK_REF": "Host-bound capability task reference; never model arguments.",
     **{prefix + suffix: description for prefix in ("FRUGAL", "SECRETARY", "SCHOOL", "DEFAULT")
        for suffix, description in (("_OWNER_ID", "Core-bound identity; never model arguments."),
                                    ("_CHAT_ID", "Core-bound resource delivery chat; never model arguments."))},
     "ASSISTHUB_DB_PATH": "Local-disk path of the single SQLite file (never a network share).",
     "ASSISTHUB_BLOB_DIR": "Private blob directory; files addressed by sha256.",
+    "ASSISTHUB_MATERIAL_STAGING_DIR": "Host-owned staging directory for adopting verified material into private blobs.",
+    "ASSISTHUB_MATERIAL_MAX_BYTES": "Maximum bytes allowed when adopting a staged material file.",
     "ASSISTHUB_SPOOL_DIR": "Adapter durable spool root; one subdirectory per source.",
     "ASSISTHUB_CORE_SOCKET": "Unix socket of the single-writer Core process.",
     "ASSISTHUB_FEISHU_ALLOWLIST": "Comma-separated Feishu open_ids allowed to DM the bot.",
@@ -111,6 +121,17 @@ def validate_envelope(env):
     _require(isinstance(env["kind"], str) and env["kind"], "kind required")
     _require(isinstance(env["payload"], dict), "payload must be an object")
     _require(env["content_hash"] == content_hash(env["payload"]), "content_hash mismatch")
+    payload = env["payload"]
+    if isinstance(payload, dict):
+        if "snapshot_hash" in payload:
+            _require(isinstance(payload["snapshot_hash"], str) and
+                     re.fullmatch(r"sha256:[0-9a-f]{64}", payload["snapshot_hash"]),
+                     "snapshot_hash must be a content sha256")
+        if "observed_at" in payload:
+            _require(_is_aware_iso(payload["observed_at"]), "payload observed_at must be tz-aware ISO-8601")
+        if "snapshot_hash" in payload or "observed_at" in payload:
+            _require(payload.get('attempt_id') is None or isinstance(payload['attempt_id'], str),
+                     'attempt_id must be a string or null')
     _require(_is_aware_iso(env["observed_at"]), "observed_at must be tz-aware ISO-8601")
     _require(env["occurred_at"] is None or _is_aware_iso(env["occurred_at"]),
              "occurred_at must be null or tz-aware ISO-8601")
@@ -163,6 +184,9 @@ NAMED_TOOLS = {
     "get_attendance": "P0", "get_source_health": "P0", "get_system_overview": "P0",
     "get_ai_cost": "P0", "get_evidence": "P0", "get_actions": "P0", "get_inbox": "P0", "get_context": "P0",
     "get_email_thread": "P0", "get_moodle_assignments": "P0",
+    # Adapter MCP is the sole Hermes surface for these five tools.
+    "search_moodle": "P0", "read_moodle": "P0", "get_moodle_assignment_bundle": "P0",
+    "get_moodle_changes": "P0", "export_moodle_materials": "P1",
     # internal commands
     "record_task": "P0", "reschedule_task": "P1", "confirm_event": "P0",
     "record_waiting": "P0", "update_waiting": "P0",
@@ -173,7 +197,7 @@ NAMED_TOOLS = {
     "cancel_action": "P0", "sync_source_tasks": "P0", "sync_source_events": "P0", "sync_timetable": "P0",
     "sync_email_items": "P0", "reconcile_mail": "P0",
     "update_task": "P0",
-    "upsert_context": "P0", "close_context": "P0",
+    "upsert_context": "P1", "close_context": "P1", "withdraw_context": "P1",
 }
 
 

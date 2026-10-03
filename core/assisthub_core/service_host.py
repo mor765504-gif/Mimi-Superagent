@@ -17,8 +17,8 @@ from .resources.service import ResourceService
 from .learning.service import LearningService
 from .travel.contracts import TravelError
 
-SERVICE_OPS = ('research', 'resources', 'learning', 'skills_release', 'promotions', 'learning_host')
-HOST_ONLY_OPS = ('learning_host', 'skills_release')
+SERVICE_OPS = ('research', 'resources', 'learning', 'skills_release', 'promotions', 'learning_host', 'materials')
+HOST_ONLY_OPS = ('learning_host', 'skills_release', 'materials')
 RESEARCH_OPERATIONS = frozenset(('create_research_request', 'begin_attempt',
     'cancel_research_request', 'attempt_active', 'record_research_result',
     'record_usage_refs', 'read_research_result'))
@@ -60,6 +60,18 @@ def _invoke(service, operation, args):
 class CoreServiceHost:
     def __init__(self, store, scopes=None, release_factory=None, clock=None, p34_key=None):
         self.store = store
+        self.material_staging_dir = os.environ.get('ASSISTHUB_MATERIAL_STAGING_DIR')
+        self.material_max_bytes = 100*1024*1024
+        if self.material_staging_dir is not None:
+            from .store import material_staging_stat
+            material_staging_stat(self.material_staging_dir)
+            try:
+                self.material_max_bytes = int(os.environ.get('ASSISTHUB_MATERIAL_MAX_BYTES', self.material_max_bytes))
+            except ValueError as exc:
+                raise ValueError('material_size_limit_config') from exc
+            if self.material_max_bytes <= 0:
+                raise ValueError('material_size_limit_config')
+
         self.clock = clock or (lambda: datetime.now(timezone.utc))
         self.scopes = environment_scopes() if scopes is None else scopes
         self.research, self.resources, self.learning, self.promotions = {}, {}, {}, {}
@@ -108,6 +120,17 @@ class CoreServiceHost:
         if request.get('scope')=='default' and not p34_authenticated:
             raise ServiceRejected('trusted_ingress_required')
         try:
+            if domain == 'materials':
+                if request.get('scope') is not None:
+                    raise ContractError('material_scope_is_host_configured')
+                if operation != 'adopt_original':
+                    raise ContractError('unknown_material_operation')
+                if self.material_staging_dir is None:
+                    raise ServiceUnavailable('material_staging_unconfigured')
+                if set(args) != {'staged_name', 'declared_mime', 'original_name', 'source_ref'}:
+                    raise ContractError('invalid_material_arguments')
+                return self.store.adopt_original(self.material_staging_dir, **args,
+                                                 max_bytes=self.material_max_bytes)
             if domain == 'learning_host':
                 service = self._scoped(self.learning, request.get('scope'))
                 if operation not in ('register_artifact','trusted_enrollment'):

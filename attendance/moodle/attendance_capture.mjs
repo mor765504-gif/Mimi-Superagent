@@ -7,14 +7,15 @@ import {
   courseCodeFromName, currentTeachingWeek, imageLocator, isAttendanceCandidate, linkedDocuments,
   groupDiscussionLinks, postContentHash, selectContentImages, sha256, shouldCaptureDiscussion, teachingPeriodFromName, weekFromText,
 } from "./attendance_helpers.mjs";
+import { loadTeachingCalendar, weekFor } from "./calendar.mjs";
 
-const week1Start = process.env.ATTENDANCE_WEEK1_START || "2026-07-27";
 const periodFilter = process.env.ATTENDANCE_TEACHING_PERIOD || "S2 2026";
 const recaptureMs = Number(process.env.ATTENDANCE_RECAPTURE_MINUTES || 60) * 60_000;
 const debugDir = process.env.ATTENDANCE_DEBUG_DIR || "";
 const MAX_IMAGE_BYTES = 8 * 1024 * 1024;
 
 const lastCaptured = new Map(); // discussionId -> epoch ms (process lifetime)
+const calendarRevisions = new WeakMap(); // recapture map -> last period/revision
 
 async function settle(page, timeout = 15_000) {
   await page.waitForLoadState("networkidle", { timeout }).catch(() => {});
@@ -147,11 +148,14 @@ export async function upsertAsset(client, asset) {
   return { id, isNew, extractionStatus, wakeRequested };
 }
 
-async function captureDiscussion(page, pool, meta, discussion, stats) {
+async function captureDiscussion(page, pool, meta, discussion, stats, injected = {}) {
+  let posts = injected.posts;
+  if (!posts) {
   await page.goto(discussion.href, { waitUntil: "domcontentloaded", timeout: 60_000 });
   await settle(page);
   await waitForImages(page);
-  const posts = await page.evaluate(snapshotPosts);
+  posts = await page.evaluate(snapshotPosts);
+  }
   if (debugDir && !stats.dumped) {
     stats.dumped = true;
     await fs.mkdir(debugDir, { recursive: true }).catch(() => {});
@@ -177,7 +181,7 @@ async function captureDiscussion(page, pool, meta, discussion, stats) {
           bytes: Buffer.from(textPayload), mime: "application/json", sha: sha256(textPayload), fetchStatus: "fetched" });
         for (const img of selectContentImages(post.images)) {
           const locator = imageLocator(img);
-          const got = await fetchImage(page, img);
+          const got = injected.fetchImage ? await injected.fetchImage(img) : await fetchImage(page, img);
           if (got.error) stats.unreadable += 1; else stats.images += 1;
           const r = await upsertAsset(client, { ...base, postId, kind: "moodle_image", url: img.src.replace(/tokenpluginfile\.php\/[0-9a-f]+\//, "tokenpluginfile.php/<token>/"),
             locator, bytes: got.bytes, mime: got.mime, sha: got.bytes ? sha256(got.bytes) : "",
@@ -238,15 +242,43 @@ export async function discoverAttendanceTargets(page, courses) {
 }
 
 const legacyPolicy = ({ weekHint, lastCapturedAt, now, currentWeek }) =>
-  shouldCaptureDiscussion({ weekHint, lastCapturedAt, now, currentWeek, recaptureMs });
+  shouldCaptureDiscussion({ weekHint: currentWeek == null ? null : weekHint, lastCapturedAt, now, currentWeek, recaptureMs });
 
 // Fast path: scan cached forum targets only; open a discussion when the
 // policy says so. options.page reuses a caller-owned page (left open).
 export async function captureAttendanceTargets(context, pool, targets, options = {}) {
   const stats = { courses: 0, forums: 0, discussions: 0, posts: 0, images: 0, unreadable: 0, newAssets: 0, errors: [] };
   const now = options.now ?? Date.now();
-  const currentWeek = options.currentWeek ?? currentTeachingWeek(new Date(now), week1Start);
+  const calendarSource = process.env.ATTENDANCE_CALENDAR_SOURCE || "calendar";
+  const calendar = Object.hasOwn(options, "calendar") ? options.calendar : calendarSource === "legacy" ? null : await loadTeachingCalendar(
+    targets[0]?.period || periodFilter, { query: pool.query?.bind(pool) },
+  ).catch(() => null);
+  const calendarWeek = calendarSource === "legacy"
+    ? { week: currentTeachingWeek(new Date(now), undefined, { source: "legacy" }), calendar_revision: "legacy" }
+    : weekFor(new Date(now), calendar);
+  const currentWeek = Object.hasOwn(options, "currentWeek") ? options.currentWeek : calendarWeek.week;
   const seenMap = options.lastCaptured || lastCaptured;
+  const calendarRevision = options.calendarRevision ?? calendarWeek.calendar_revision;
+  if (calendarRevisions.has(seenMap) && calendarRevisions.get(seenMap) !== calendarRevision) seenMap.clear();
+  calendarRevisions.set(seenMap, calendarRevision);
+  if (options.transport) {
+    const httpCapture = options.httpCapture || (await import("./gateway/sync_bridge.mjs")).captureHttpTargets;
+    return httpCapture(options.transport, pool, targets, { ...options, now, currentWeek, calendar, calendarRevision, lastCaptured: seenMap,
+      persistDiscussion: async (meta, discussion, posts, stats) => captureDiscussion(null, pool, meta, discussion, stats, {
+        posts,
+        fetchImage: async (img) => {
+          try {
+            if (!options.fetchAsset) return { error: "http_asset_unbound" };
+            const fetched = await options.fetchAsset(options.transport, { source_ref: meta.object_ref, url: img.src,
+              original_name: decodeURIComponent(new URL(img.src).pathname.split("/").pop()), cmid: null, module_instance_id: null }, options.limits || {}, options.staging);
+            const proof = fetched.evidence_ref || (fetched.blob_ref ? fetched : null);
+            const bytes = fetched.bytes || (proof && options.readAssetBytes ? await options.readAssetBytes(proof) : null);
+            return bytes ? { bytes, mime: proof?.mime || fetched.mime } : { error: "http_asset_unavailable" };
+          } catch { return { error: "http_asset_failed" }; }
+        },
+      }),
+    });
+  }
   const shouldCapture = options.shouldCapture || legacyPolicy;
   const dumpDir = options.debugDir ?? debugDir;
   const ownPage = !options.page;

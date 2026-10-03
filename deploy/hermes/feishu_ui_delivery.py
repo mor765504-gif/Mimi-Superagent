@@ -187,9 +187,10 @@ class UiStore:
     def accept(self,card_id,revision,button_id,actor):
         with self.transaction() as state:
             c=state['cards'].get(card_id)
-            if not c or not c['active'] or c['expires']<self.clock() or revision!=c['revision'] or button_id not in c['buttons'] or self.scope(actor)!=self.scope(TrustedTurn(**c['turn'])):
+            if not c or not c['active'] or revision!=c['revision'] or button_id not in c['buttons'] or self.scope(actor)!=self.scope(TrustedTurn(**c['turn'])):
                 return dict(status='rejected')
             if c['state']!='available':return dict(status='duplicate',event_id=c.get('event_id'))
+            if c['expires']<self.clock():return dict(status='rejected',reason='expired')
             event_id='ui-'+digest([NAMESPACE,card_id,revision])[:40]
             c.update(state='selected',chosen_button_id=button_id,selected_at=time.strftime('%H:%M',time.localtime(self.clock())),event_id=event_id)
             state['events'][event_id]=dict(event_id=event_id,status='accepted',label=c['buttons'][button_id],turn=c['turn'],card_id=card_id,route=c.get('route',{}),gate=1)
@@ -415,7 +416,11 @@ def register_tool(registry):
     if registry.__class__.__module__=='tools.registry':
         from tools.registry import no_cache_check_fn
         available=no_cache_check_fn(available)
-    registry.register(name='present_result',toolset='assisthub-ui',schema=schema,handler=present_result,check_fn=available)
+    names=registry.get_all_tool_names() if hasattr(registry,'get_all_tool_names') else ()
+    if 'present_result' not in names:
+        registry.register(name='present_result',toolset='assisthub-ui',schema=schema,handler=present_result,check_fn=available)
+    if 'present_evidence' not in names:
+        registry.register(**evidence_tool_spec())
 
 
 def validate_plain(text):
@@ -783,7 +788,7 @@ def install_adapter(cls):
         response=self._card_response(result.get('card'))
         if response is not None:
             toast=CallBackToast();toast.type='info'
-            toast.content={'accepted':'已接纳','duplicate':'已经选过了','rejected':'没送到，再点一次'}.get(result['status'],'正在核对，请稍候')
+            toast.content='已过期，请重新发起' if result.get('reason')=='expired' else {'accepted':'已接纳','duplicate':'已经选过了','rejected':'没送到，再点一次'}.get(result['status'],'正在核对，请稍候')
             response.toast=toast
         return response
     cls._on_card_action_trigger=callback
@@ -864,7 +869,8 @@ def install_base(cls):
 
 def ensure_tool_registered():
     from tools.registry import registry
-    if 'present_result' not in registry.get_all_tool_names():register_tool(registry)
+    names=registry.get_all_tool_names()
+    if 'present_result' not in names or 'present_evidence' not in names:register_tool(registry)
 
 
 def install_turn(cls):
@@ -948,3 +954,63 @@ def install_turn(cls):
     def footer(self,result,source,seconds):return None if source_is_ui(self,source) else old_footer(self,result,source,seconds)
     cls._hmwa_runtime_footer_line=footer
     cls._assisthub_ui_installed=True
+
+
+# Host resolver closes over the authenticated owner/task and rechecks ACL on each
+# lookup. Models receive opaque result refs only; no evidence or routing fields.
+EVIDENCE_RESOLVER=ContextVar('assisthub_feishu_evidence_resolver',default=None)
+
+
+def present_evidence(args,**kwargs):
+    bound=CURRENT.get();resolver=EVIDENCE_RESOLVER.get()
+    if bound is None or bound.turn.profile!='default' or not callable(resolver):
+        return json.dumps(dict(status='unavailable'))
+    from feishu_evidence_views import VIEWS,build_evidence_view,evidence_plain
+    from feishu_result_cards import validate_result,should_present
+    if (not isinstance(args,dict) or set(args)!={'result_ref','view'} or
+        not isinstance(args['result_ref'],str) or not args['result_ref'].strip() or
+        not isinstance(args['view'],str) or args['view'] not in VIEWS):
+        return json.dumps(dict(status='invalid'))
+    memory=_memory(bound)
+    if memory['finished']:return json.dumps(dict(status='consumed'))
+    try:resolved=resolver(args['result_ref'])
+    except (LookupError,PermissionError):return json.dumps(dict(status='unavailable'))
+    try:
+        if not isinstance(resolved,dict) or set(resolved)-{'result','pack','export','detail_document_url'} or 'result' not in resolved:
+            raise ValueError('invalid_host_resolution')
+        payload=build_evidence_view(args['view'],**resolved)
+        view=validate_result(payload)
+        uncovered='large_table_requires_document_or_attachment' if any(
+            '未覆盖：large_table_requires_document_or_attachment' in row.subtitle
+            for group in view.groups for row in group.rows) else None
+        if not should_present(view):
+            plain=evidence_plain(args['view'],**{k:v for k,v in resolved.items() if k!='detail_document_url'})
+            return json.dumps(dict(status='ordinary_reply_required',plain=plain),ensure_ascii=False)
+        memory['view']=view
+        response=dict(status='staged')
+        if uncovered:
+            memory['uncovered']=uncovered;response['uncovered']=uncovered
+        else:memory.pop('uncovered',None)
+        return json.dumps(response,ensure_ascii=False)
+    except ValueError:
+        # No host payload, private ref or resolver exception reaches tool output.
+        return json.dumps(dict(status='invalid'))
+
+
+def evidence_tool_spec():
+    from feishu_evidence_views import VIEWS
+    def available():
+        bound=CURRENT.get()
+        return bound is not None and bound.turn.profile=='default'
+    try:
+        from tools.registry import no_cache_check_fn
+    except ImportError:
+        # Offline builder environment has no Hermes registry. I0 calls this in
+        # Hermes, where the native decorator marks the actual per-turn check.
+        pass
+    else:available=no_cache_check_fn(available)
+    schema=dict(name='present_evidence',description='按宿主授权结果查看证据、时间、缺口与导出背景，暂存后发送一次。',
+        parameters=dict(type='object',additionalProperties=False,required=['result_ref','view'],
+            properties=dict(result_ref=dict(type='string',minLength=1),view=dict(type='string',enum=list(VIEWS)))))
+    return dict(name='present_evidence',toolset='assisthub-ui',schema=schema,
+        handler=present_evidence,check_fn=available)

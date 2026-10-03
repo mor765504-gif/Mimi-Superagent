@@ -3,13 +3,18 @@ ingest, and content-addressed blobs.
 
 stdlib only, Python >= 3.9.
 """
+import codecs
 import fcntl
 import hashlib
+import json
 import os
 import sqlite3
+import stat
+import struct
 import tempfile
 import threading
 import uuid
+import zipfile
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -25,6 +30,19 @@ from .usage import ledger as _ledger
 from .subscriptions import service as _subscriptions
 
 SCHEMA_DIR = Path(__file__).resolve().parent
+
+
+def _confirmation(payload, observed_at):
+    """Opt-in content observation; legacy envelopes retain arrival ordering."""
+    if not isinstance(payload, dict):
+        return None, None, None
+    snapshot = payload.get('snapshot_hash')
+    observed = None
+    if snapshot is not None or 'observed_at' in payload:
+        observed = _ledger.utc_iso(payload.get('observed_at', observed_at))
+    return snapshot, observed, payload.get('attempt_id') if observed is not None else None
+
+
 # Ordered migrations applied to reach contracts.SCHEMA_VERSION. Each entry is
 # (version, path-to-sql-file); files are applied in order, lowest first.
 MIGRATIONS = [
@@ -44,7 +62,96 @@ MIGRATIONS = [
     (14, SCHEMA_DIR / "schema_v14.sql"),
     (15, SCHEMA_DIR / "schema_v15.sql"),
     (16, SCHEMA_DIR / "schema_v16.sql"),
+    (17, SCHEMA_DIR / "schema_v17.sql"),
+    (18, SCHEMA_DIR / "schema_v18.sql"),
 ]
+
+
+class MaterialAdoptError(ValueError):
+    """Stable host refusal code; staging is retained on failures."""
+
+
+def material_staging_stat(staging_dir):
+    try:
+        fd = os.open(staging_dir, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    except OSError as exc:
+        raise MaterialAdoptError("material_staging_invalid") from exc
+    try:
+        info = os.fstat(fd)
+        if info.st_uid != os.getuid() or stat.S_IMODE(info.st_mode) & 0o077:
+            raise MaterialAdoptError("material_staging_not_private")
+        return info
+    finally:
+        os.close(fd)
+
+
+def _original_media_type(path, head, declared_mime):
+    """Signature check, never an extension or a provider's claimed Content-Type.
+
+    Office ZIP central directory is bounded before ZipFile parses it. No member
+    is decompressed here: parsers own structural validation and zip-bomb policy.
+    """
+    if head.startswith(b'%PDF-'):
+        return 'application/pdf'
+    if head.startswith(b'\x89PNG\r\n\x1a\n'):
+        return 'image/png'
+    if head.startswith(b'\xff\xd8\xff'):
+        return 'image/jpeg'
+    if head.startswith((b'GIF87a', b'GIF89a')):
+        return 'image/gif'
+    if head.startswith(b'RIFF') and head[8:12] in (b'WEBP', b'WAVE'):
+        return 'image/webp' if head[8:12] == b'WEBP' else 'audio/wav'
+    if head.startswith(b'ID3') or (len(head) >= 4 and head[0] == 0xff
+            and head[1] & 0xe0 == 0xe0 and (head[1] >> 3) & 3 != 1
+            and (head[1] >> 1) & 3 != 0 and 0 < head[2] >> 4 < 15
+            and (head[2] >> 2) & 3 != 3):
+        return 'audio/mpeg'
+    if head[4:8] == b'ftyp':
+        brand = head[8:12]
+        if brand in (b'M4A ', b'M4B '):
+            return 'audio/mp4'
+        if brand in (b'isom', b'iso2', b'iso5', b'iso6', b'mp41', b'mp42', b'avc1', b'M4V ', b'dash'):
+            return 'video/mp4'
+    if head.startswith(b'PK\x03\x04'):
+        try:
+            with open(path, 'rb') as stream:
+                stream.seek(0, os.SEEK_END)
+                size = stream.tell()
+                stream.seek(max(0, size - 65557))
+                tail = stream.read(65557)
+                eocd = tail.rfind(b'PK\x05\x06')
+                if eocd < 0 or eocd + 22 > len(tail):
+                    raise MaterialAdoptError('material_signature_unsupported')
+                # ZIP64 can override EOCD sizes; ordinary <=100 MiB Office
+                # originals need no ZIP64 and we refuse it rather than read
+                # an unbounded ZIP64 central directory into memory.
+                if tail[max(0, eocd - 20):eocd].startswith(b'PK\x06\x07'):
+                    raise MaterialAdoptError('material_signature_unsupported')
+                directory_bytes = struct.unpack_from('<I', tail, eocd + 12)[0]
+                if directory_bytes > 1024*1024:
+                    raise MaterialAdoptError('material_signature_unsupported')
+            with zipfile.ZipFile(path) as archive:
+                names = set(archive.namelist())
+                if '[Content_Types].xml' not in names:
+                    raise MaterialAdoptError('material_signature_unsupported')
+                signatures = {
+                    'word/document.xml': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+                    'xl/workbook.xml': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+                    'ppt/presentation.xml': 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+                }
+                matches = [mime for name, mime in signatures.items() if name in names]
+                if len(matches) == 1:
+                    return matches[0]
+        except (zipfile.BadZipFile, ValueError, struct.error):
+            pass
+        raise MaterialAdoptError('material_signature_unsupported')
+    # Full incremental UTF-8/binary validation follows during streaming.
+    prefix = head.lstrip(b'\xef\xbb\xbf \t\r\n').lower()
+    if prefix.startswith((b'<!doctype html', b'<html', b'<head', b'<body')):
+        return 'text/html'
+    if declared_mime in ('text/plain', 'text/markdown', 'text/csv', 'text/html'):
+        return declared_mime
+    raise MaterialAdoptError('material_signature_unsupported')
 
 
 class SchemaError(Exception):
@@ -145,6 +252,14 @@ def _apply_migrations(conn, pending):
         for _version, path in pending:
             for stmt in _split_sql_statements(path.read_text()):
                 conn.execute(stmt)
+            if _version == 18:
+                # Preserve immutable envelopes; normalize old confirmation times
+                # in Python to retain microseconds and correctly compare offsets.
+                for row in conn.execute('SELECT id,payload_json,observed_at FROM source_events').fetchall():
+                    payload = json.loads(row[1])
+                    snapshot, observed, attempt = _confirmation(payload, row[2])
+                    conn.execute('UPDATE source_events SET snapshot_hash=?, last_confirmed_at=?, '
+                                 'last_confirmed_attempt_id=? WHERE id=?', (snapshot, observed, attempt, row[0]))
         conn.execute(
             "UPDATE schema_meta SET value=? WHERE key='schema_version'",
             (str(pending[-1][0]),),
@@ -257,6 +372,142 @@ class Store:
                 raise
         return ref
 
+    def adopt_original(self, staging_dir, *, staged_name, declared_mime, original_name,
+                       source_ref, max_bytes=100*1024*1024):
+        """Host-owned private staging, streamed immutable bytes, short DB write.
+
+        blob_ref is the existing content-addressed SHA256 key, never a file path.
+        This receipt is consumed by MaterialRef; it is not another public type.
+        """
+        from adapters.capability_contracts import MaterialRef
+        from adapters.capability_contracts import ContractError as CapabilityContractError
+
+        if (not isinstance(staged_name, str) or not staged_name or '..' in staged_name
+                or any(c in staged_name for c in ('/', '\\', '\x00')) or staged_name == '.'):
+            raise MaterialAdoptError('invalid_staged_name')
+        if type(max_bytes) is not int or max_bytes <= 0:
+            raise MaterialAdoptError('material_size_limit_config')
+        configured = material_staging_stat(staging_dir)
+        root_fd = file_fd = None
+        tmp_path = None
+        published = False
+        dest = None
+        try:
+            root_fd = os.open(staging_dir, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+            root_info = os.fstat(root_fd)
+            if root_info.st_uid != os.getuid() or stat.S_IMODE(root_info.st_mode) & 0o077:
+                raise MaterialAdoptError('material_staging_not_private')
+            if (root_info.st_dev, root_info.st_ino) != (configured.st_dev, configured.st_ino):
+                raise MaterialAdoptError('material_staging_changed')
+            try:
+                file_fd = os.open(staged_name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=root_fd)
+            except FileNotFoundError as exc:
+                raise MaterialAdoptError('staged_file_missing') from exc
+            except OSError as exc:
+                raise MaterialAdoptError('staged_file_not_regular') from exc
+            before = os.fstat(file_fd)
+            if not stat.S_ISREG(before.st_mode):
+                raise MaterialAdoptError('staged_file_not_regular')
+            if before.st_size > max_bytes:
+                raise MaterialAdoptError('material_size_limit')
+            if before.st_size == 0:
+                raise MaterialAdoptError('material_empty')
+            tmp_fd, tmp_path = tempfile.mkstemp(dir=self.blob_dir)
+            digest = hashlib.sha256()
+            total = 0
+            head = b''
+            # Validate every text byte (including UTF-8 split across chunks).
+            decoder = codecs.getincrementaldecoder('utf-8-sig')('strict')
+            text_valid = True
+            with os.fdopen(tmp_fd, 'wb') as output:
+                while True:
+                    chunk = os.read(file_fd, min(1024*1024, max_bytes - total + 1))
+                    if not chunk:
+                        break
+                    total += len(chunk)
+                    if total > max_bytes:
+                        raise MaterialAdoptError('material_size_limit')
+                    if len(head) < 65536:
+                        head += chunk[:65536 - len(head)]
+                    if text_valid:
+                        try:
+                            decoded = decoder.decode(chunk)
+                            if any(ord(c) < 32 and c not in '\t\r\n\f' for c in decoded):
+                                text_valid = False
+                        except UnicodeDecodeError:
+                            text_valid = False
+                    digest.update(chunk)
+                    output.write(chunk)
+                if text_valid:
+                    try:
+                        decoder.decode(b'', final=True)
+                    except UnicodeDecodeError:
+                        text_valid = False
+                # ZIP sniffing needs flushed output, but no SQL transaction.
+                output.flush()
+                media_type = _original_media_type(tmp_path, head, declared_mime)
+                if media_type.startswith('text/') and not text_valid:
+                    raise MaterialAdoptError('material_signature_unsupported')
+                if media_type != declared_mime:
+                    raise MaterialAdoptError('material_mime_mismatch')
+                after = os.fstat(file_fd)
+                current = os.stat(staged_name, dir_fd=root_fd, follow_symlinks=False)
+                fingerprint = lambda info: (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
+                if fingerprint(before) != fingerprint(after) or fingerprint(after) != fingerprint(current):
+                    raise MaterialAdoptError('staged_file_changed')
+                os.fsync(output.fileno())
+            sha256 = digest.hexdigest()
+            try:
+                MaterialRef(source_ref=source_ref, revision=None, sha256=sha256,
+                            mime=media_type, original_name=original_name, blob_ref=sha256,
+                            fetched_at=_now_iso(), locators=(), kind='original')
+            except CapabilityContractError as exc:
+                raise MaterialAdoptError('invalid_material_metadata') from exc
+            dest = Path(self.blob_dir) / sha256
+            # Serialize publish + DB bookkeeping. Filesystem I/O precedes BEGIN.
+            with self._lock:
+                if not dest.exists():
+                    os.rename(tmp_path, dest)
+                    tmp_path = None
+                    published = True
+                    directory_fd = os.open(self.blob_dir, os.O_RDONLY | os.O_DIRECTORY)
+                    try:
+                        os.fsync(directory_fd)
+                    finally:
+                        os.close(directory_fd)
+                self.conn.execute('BEGIN IMMEDIATE')
+                try:
+                    self.conn.execute(
+                        'INSERT OR IGNORE INTO blobs (sha256, media_type, bytes, created_at) VALUES (?, ?, ?, ?)',
+                        (sha256, media_type, total, _now_iso()))
+                    self.conn.execute('COMMIT')
+                except BaseException:
+                    self.conn.execute('ROLLBACK')
+                    if published:
+                        dest.unlink()
+                        published = False
+                    raise
+            current = os.stat(staged_name, dir_fd=root_fd, follow_symlinks=False)
+            if fingerprint(current) != fingerprint(after):
+                raise MaterialAdoptError('staged_file_changed')
+            os.unlink(staged_name, dir_fd=root_fd)
+            return {'sha256':sha256, 'media_type':media_type, 'bytes':total, 'blob_ref':sha256}
+        except (sqlite3.Error, OSError) as exc:
+            # A BEGIN/directory-fsync failure must not publish an unregistered blob.
+            if published and dest is not None:
+                with self._lock:
+                    if self.conn.execute('SELECT 1 FROM blobs WHERE sha256=?', (dest.name,)).fetchone() is None:
+                        dest.unlink(missing_ok=True)
+            code = 'material_persistence_error' if isinstance(exc, sqlite3.Error) else 'material_io_error'
+            raise MaterialAdoptError(code) from exc
+        finally:
+            if tmp_path is not None:
+                os.unlink(tmp_path)
+            if file_fd is not None:
+                os.close(file_fd)
+            if root_fd is not None:
+                os.close(root_fd)
+
     # ---- usage ledger -----------------------------------------------------
     def record_usage(self, usage):
         """Durable, idempotent (by attempt_id) usage-ledger write, serialized
@@ -267,7 +518,7 @@ class Store:
             return _ledger.record(self.conn, usage)
 
     # ---- task and waiting commands ---------------------------------------
-    def command(self, name, args, now=None):
+    def command(self, name, args, now=None, *, owner_ref="legacy", scope="shared"):
         """Run one named state command (tasks/waiting/events/actions/context COMMANDS) in a
         single writer transaction and return its receipt. TaskInputError
         propagates after rollback; a business refusal (not found, conflict)
@@ -279,7 +530,10 @@ class Store:
         with self._lock:
             self.conn.execute("BEGIN IMMEDIATE")
             try:
-                receipt = command(self.conn, dict(args or {}), now)
+                if name in _context.COMMANDS:
+                    receipt = command(self.conn, dict(args or {}), now, owner_ref=owner_ref, scope=scope)
+                else:
+                    receipt = command(self.conn, dict(args or {}), now)
                 self.conn.execute("COMMIT")
             except BaseException:
                 self.conn.execute("ROLLBACK")
@@ -382,11 +636,21 @@ class Store:
 
         key = envelope["idempotency_key"]
         content_hash = envelope["content_hash"]
+        snapshot, observed, attempt = _confirmation(envelope["payload"], envelope["observed_at"])
 
-        existing = self.conn.execute(
-            "SELECT id FROM source_events WHERE idempotency_key=? AND content_hash=?",
-            (key, content_hash),
-        ).fetchone()
+        latest = self.conn.execute(
+            'SELECT last_confirmed_at FROM source_event_latest WHERE idempotency_key=?', (key,)).fetchone()
+        stale = bool(observed is not None and latest is not None and
+                     latest['last_confirmed_at'] is not None and observed < latest['last_confirmed_at'])
+
+        if snapshot is not None:
+            existing = self.conn.execute(
+                'SELECT id,last_confirmed_at FROM source_events WHERE idempotency_key=? AND snapshot_hash=? '
+                'ORDER BY version DESC LIMIT 1', (key, snapshot)).fetchone()
+        else:
+            existing = self.conn.execute(
+                'SELECT id,last_confirmed_at FROM source_events WHERE idempotency_key=? AND content_hash=?',
+                (key, content_hash)).fetchone()
 
         now = _now_iso()
         receipt_id = str(uuid.uuid4())
@@ -394,6 +658,9 @@ class Store:
         if existing is not None:
             event_id = existing["id"]
             status = "duplicate"
+            if observed is not None and (existing['last_confirmed_at'] is None or observed >= existing['last_confirmed_at']):
+                self.conn.execute('UPDATE source_events SET last_confirmed_at=?, last_confirmed_attempt_id=? WHERE id=?',
+                                  (observed, attempt, event_id))
         else:
             max_version_row = self.conn.execute(
                 "SELECT MAX(version) AS v FROM source_events WHERE idempotency_key=?",
@@ -426,12 +693,17 @@ class Store:
                 ),
             )
             event_id = cur.lastrowid
+            self.conn.execute('UPDATE source_events SET snapshot_hash=?, last_confirmed_at=?, '
+                              'last_confirmed_attempt_id=? WHERE id=?', (snapshot, observed, attempt, event_id))
 
         self.conn.execute(
             "INSERT INTO receipts (receipt_id, idempotency_key, status, content_hash, "
             "event_id, recorded_at) VALUES (?,?,?,?,?,?)",
             (receipt_id, key, status, content_hash, event_id, now),
         )
+        if observed is not None:
+            self.conn.execute('INSERT INTO source_observations (receipt_id,event_id,observed_at,attempt_id) VALUES (?,?,?,?)',
+                              (receipt_id, event_id, observed, attempt))
 
         return c.validate_receipt(
             {
@@ -440,6 +712,6 @@ class Store:
                 "status": status,
                 "content_hash": content_hash,
                 "recorded_at": now,
-                "detail": None,
+                "detail": "stale_attempt" if stale else None,
             }
         )

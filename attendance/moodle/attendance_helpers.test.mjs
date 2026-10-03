@@ -29,8 +29,8 @@ test("week, course code and teaching period parsing", () => {
   assert.equal(weekFromText("Weekly Attendance Codes"), null);
   assert.equal(courseCodeFromName("BTW3201  - MUM S2 2026"), "BTW3201");
   assert.equal(teachingPeriodFromName("MGW3681 - MUM S2 2026"), "S2 2026");
-  assert.equal(currentTeachingWeek(new Date("2026-09-08T04:00:00Z"), "2026-07-27"), 7);
-  assert.equal(currentTeachingWeek(new Date("2026-09-14T01:00:00Z"), "2026-07-27"), 8);
+  assert.equal(currentTeachingWeek(new Date("2026-09-08T04:00:00Z"), "2026-07-27", { source: "legacy" }), 7);
+  assert.equal(currentTeachingWeek(new Date("2026-09-14T01:00:00Z"), "2026-07-27", { source: "legacy" }), 8);
 });
 
 test("B: single tokenpluginfile image is selected", () => {

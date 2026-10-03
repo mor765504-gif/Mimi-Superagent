@@ -77,15 +77,29 @@ test("jitter keeps every delay within ±15s of 90s", () => {
 });
 
 test("capture uses the realtime policy and the watcher page", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const fixture = JSON.parse(await readFile(new URL("./fixtures/calendar/s2_2026_synthetic.json", import.meta.url), "utf8"));
   const page = { isClosed: () => false };
-  const { run, log } = harness({ passes: 1, page });
-  await run;
-  const { shouldCapture, page: used, currentWeek } = log.lastOptions;
+  const controller = new AbortController();
+  const now = Date.parse("2026-10-03T02:00:00Z"); // synthetic calendar: week 9 after the break
+  let options;
+  await runAttendanceWatchLoop({
+    context: {}, pool: { query: async () => fixture.query_result }, page,
+    getCourses: async () => COURSES, signal: controller.signal, config: watchConfig({}),
+    deps: {
+      now: () => now, random: () => 0.5,
+      ensureSession: async () => true,
+      discover: async () => [{ courseCode: "MGW3681", period: "S2 2026", forumUrl: "synthetic:forum" }],
+      capture: async (_context, _pool, _targets, supplied) => { options = supplied; return { discussions: 1 }; },
+      sleep: async () => controller.abort(),
+    },
+  });
+  const { shouldCapture, page: used, currentWeek } = options;
   assert.equal(used, page);
-  assert.equal(currentWeek, 8);
-  const now = Date.parse("2026-09-14T02:00:00Z");
-  assert.equal(shouldCapture({ weekHint: 8, lastCapturedAt: now - 91_000, now, currentWeek: 8 }), true);
-  assert.equal(shouldCapture({ weekHint: 5, lastCapturedAt: now - 3600_000, now, currentWeek: 8 }), false);
+  assert.equal(currentWeek, 9);
+  assert.equal(options.calendarRevision, fixture.loaded_revision);
+  assert.equal(shouldCapture({ weekHint: 9, lastCapturedAt: now - 91_000, now, currentWeek }), true);
+  assert.equal(shouldCapture({ weekHint: 6, lastCapturedAt: now - 3600_000, now, currentWeek }), false);
 });
 
 test("logged-out pass neither discovers nor captures", async () => {
@@ -132,4 +146,9 @@ test("abort before start exits immediately", async () => {
 
 test("course set key ignores order", () => {
   assert.equal(courseSetKey([{ url: "b" }, { url: "a" }]), courseSetKey([{ url: "a" }, { url: "b" }]));
+});
+
+test('G5 HTTP login_required cannot be reported as an empty successful capture', async () => {
+  const { run, log } = harness({passes:1,capture:async()=>({outcome:'login_required',errors:['forum:login_required'],discussions:0})});
+  await run;assert.equal(log.health[0].status,'login_required');assert.equal(log.health[0].last_success,null);
 });

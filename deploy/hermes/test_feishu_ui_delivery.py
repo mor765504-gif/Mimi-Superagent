@@ -970,3 +970,197 @@ def patch_runtime_transport(ui,raw,read,patch_card):
     with patch.object(ui,'native_send',transport),patch.object(ui,'native_readback',readback),patch.object(ui,'native_patch',update):yield
 
 if __name__=='__main__':unittest.main()
+
+
+class EvidenceExpiryTests(unittest.TestCase):
+    setUp=DeliveryTests.setUp
+
+    def test_expired_available_rejects_without_event_or_text_close(self):
+        self.store.clock=lambda:86501
+        self.assertEqual(self.store.accept(self.card,1,'a',self.actor),{'status':'rejected','reason':'expired'})
+        self.assertEqual(self.store.card(self.card)['state'],'available')
+        with self.store.transaction() as state:self.assertEqual(state['events'],{})
+        self.assertEqual(self.store.text_replied(self.actor),[])
+        self.assertEqual(self.store.card(self.card)['state'],'available')
+
+    def test_expired_selected_is_duplicate_but_unauthorized_does_not_leak_reason(self):
+        selected=self.store.accept(self.card,1,'a',self.actor)
+        self.store.clock=lambda:86501
+        self.assertEqual(self.store.accept(self.card,1,'b',self.actor),
+            {'status':'duplicate','event_id':selected['event_id']})
+        from dataclasses import replace
+        self.assertEqual(self.store.accept(self.card,1,'a',replace(self.actor,user='other')),{'status':'rejected'})
+        self.assertEqual(self.store.accept(self.card,2,'a',self.actor),{'status':'rejected'})
+        self.assertEqual(self.store.accept(self.card,1,'unknown',self.actor),{'status':'rejected'})
+
+    def test_restart_uses_persisted_absolute_expiry(self):
+        restarted=self.ui.UiStore(self.path,clock=lambda:86501)
+        self.assertEqual(restarted.accept(self.card,1,'a',self.actor),{'status':'rejected','reason':'expired'})
+        with restarted.transaction() as state:self.assertEqual(state['version'],1)
+
+
+class EvidenceRuntimeTests(unittest.IsolatedAsyncioTestCase):
+    asyncSetUp=RuntimeTests.asyncSetUp
+    bind=RuntimeTests.bind
+
+    async def test_both_ui_tools_registered_with_default_profile_gate(self):
+        import dataclasses
+        entries=[]
+        class Registry:
+            def register(inner,**entry):entries.append(entry)
+        self.ui.register_tool(Registry())
+        self.assertEqual([e['name'] for e in entries],['present_result','present_evidence'])
+        entry=entries[1]
+        self.assertIs(entry['handler'],self.ui.present_evidence)
+        self.assertFalse(entry['check_fn']())
+        b=self.bind()
+        with self.context(b,None):self.assertTrue(entry['check_fn']())
+        b=dataclasses.replace(b,turn=dataclasses.replace(b.turn,profile='school'))
+        with self.context(b,None):self.assertFalse(entry['check_fn']())
+
+    async def test_registration_repairs_partial_registry_without_duplicates(self):
+        import types
+        import sys
+        entries={'present_result':{}}
+        class Registry:
+            def get_all_tool_names(inner):return list(entries)
+            def register(inner,**entry):
+                self.assertNotIn(entry['name'],entries)
+                entries[entry['name']]=entry
+        registry=types.ModuleType('tools.registry');registry.registry=Registry()
+        registry.no_cache_check_fn=lambda fn:fn
+        with patch.dict(sys.modules,{'tools.registry':registry}):
+            self.ui.ensure_tool_registered();self.ui.ensure_tool_registered()
+        self.assertEqual(set(entries),{'present_result','present_evidence'})
+
+    def resolution(self,count=1):
+        from test_feishu_evidence_views import fixture
+        result,pack,export=fixture(count)
+        return dict(result=result,pack=pack,export=export)
+
+    def context(self,bound,resolver):
+        @contextmanager
+        def binding():
+            token=self.ui.CURRENT.set(bound);rt=self.ui.EVIDENCE_RESOLVER.set(resolver)
+            try:yield
+            finally:self.ui.EVIDENCE_RESOLVER.reset(rt);self.ui.CURRENT.reset(token)
+        return binding()
+
+    async def test_present_evidence_unavailable_without_binding_resolver_or_default_profile(self):
+        args={'result_ref':'private-ref','view':'evidence'}
+        self.assertTrue(hasattr(self.ui,'present_evidence'),'D2 host entry missing')
+        self.assertEqual(json.loads(self.ui.present_evidence(args)),{'status':'unavailable'})
+        b=self.bind()
+        with self.context(b,None):self.assertEqual(json.loads(self.ui.present_evidence(args)),{'status':'unavailable'})
+        from dataclasses import replace
+        with self.context(replace(b,turn=replace(b.turn,profile='school')),lambda ref:self.fail('resolver called')):
+            self.assertEqual(json.loads(self.ui.present_evidence(args)),{'status':'unavailable'})
+
+    async def test_model_fields_rejected_before_resolving(self):
+        b=self.bind()
+        with self.context(b,lambda ref:self.fail('resolver must not see model evidence or bindings')):
+            for field in ('rows','owner_ref','task_ref','items','evidence','owner','task'):
+                args={'result_ref':'r','view':'evidence',field:[]}
+                self.assertEqual(json.loads(self.ui.present_evidence(args))['status'],'invalid')
+            for args in ({'result_ref':'r'}, {'result_ref':None,'view':'evidence'}, {'result_ref':'r','view':'invented'}):
+                self.assertEqual(json.loads(self.ui.present_evidence(args))['status'],'invalid')
+
+    async def test_resolver_lookup_and_acl_failure_do_not_echo_ref(self):
+        b=self.bind()
+        for exception in (LookupError,PermissionError):
+            def resolver(ref):raise exception(ref)
+            with self.context(b,resolver):
+                value=self.ui.present_evidence({'result_ref':'private-ref','view':'evidence'})
+                self.assertEqual(json.loads(value),{'status':'unavailable'})
+                self.assertNotIn('private-ref',value)
+
+    async def test_stage_final_once_and_consumed_never_resolves_again(self):
+        b=self.bind();created=[];resolved=[]
+        def resolver(ref):resolved.append(ref);self.assertIs(self.ui.CURRENT.get(),b);return self.resolution()
+        async def send(*args):created.append(args);return dict(status='delivered',message_id='synthetic-remote')
+        async def read(slot):return None
+        async def update(*args):return True
+        with self.context(b,resolver),patch_runtime_transport(self.ui,send,read,update):
+            args={'result_ref':'r','view':'timing'}
+            self.assertEqual(json.loads(self.ui.present_evidence(args)),{'status':'staged'})
+            self.assertEqual(created,[])
+            await self.ui.final_card(b,'事实。');await self.ui.final_card(b,'事实。')
+            self.assertEqual(json.loads(self.ui.present_evidence(args)),{'status':'consumed'})
+        self.assertEqual(len(created),1);self.assertEqual(len(resolved),1)
+        self.assertEqual(created[0][0],'interactive')
+
+    async def test_ordinary_reply_retains_all_small_view_facts(self):
+        b=self.bind()
+        with self.context(b,lambda ref:self.resolution()):
+            value=json.loads(self.ui.present_evidence({'result_ref':'r','view':'original'}))
+        self.assertEqual(value['status'],'ordinary_reply_required')
+        for expected in ('合成原文 0','段落 1'):self.assertIn(expected,value['plain'])
+        self.assertIsNone(self.ui._memory(b)['view'])
+
+    async def test_unknown_only_reads_back_and_never_second_fallback(self):
+        b=self.bind();created=[];reads=[]
+        async def send(*args):created.append(args);return dict(status='unknown')
+        async def read(slot):reads.append(slot);return None
+        async def update(*args):return True
+        with self.context(b,lambda ref:self.resolution()),patch_runtime_transport(self.ui,send,read,update):
+            self.assertEqual(json.loads(self.ui.present_evidence({'result_ref':'r','view':'timing'}))['status'],'staged')
+            first=await self.ui.final_card(b,'事实。')
+            again=await self.ui.final_card(b,'事实。')
+            from feishu_result_cards import render_result
+            payload=json.dumps(render_result(self.ui._memory(b)['view']),ensure_ascii=False)
+            await self.ui.deliver_once(b.store,b.turn,'interactive',payload,send,read,fallback=('text','tail'))
+        self.assertEqual(first['status'],'unknown');self.assertEqual(again['status'],'unknown')
+        self.assertEqual(len(created),1);self.assertEqual(len(reads),2)
+        self.assertFalse(b.store.peek_delivery(b.turn).get('used_fallback',False))
+
+    async def test_uncovered_is_host_metadata_and_summary_is_validated(self):
+        b=self.bind();resolution=self.resolution(200);resolution['export']=None
+        with self.context(b,lambda ref:resolution):
+            value=json.loads(self.ui.present_evidence({'result_ref':'r','view':'evidence'}))
+        self.assertEqual(value['status'],'staged')
+        self.assertEqual(value['uncovered'],'large_table_requires_document_or_attachment')
+        self.assertEqual(self.ui._memory(b)['uncovered'],value['uncovered'])
+
+    async def test_tool_visibility_is_turn_local_and_marked_uncached(self):
+        import sys
+        import types
+        marked=[]
+        registry=types.ModuleType('tools.registry')
+        def no_cache_check_fn(fn):marked.append(fn);return fn
+        registry.no_cache_check_fn=no_cache_check_fn
+        with patch.dict(sys.modules,{'tools.registry':registry}):spec=self.ui.evidence_tool_spec()
+        self.assertEqual(spec['name'],'present_evidence');self.assertEqual(spec['toolset'],'assisthub-ui')
+        self.assertIs(spec['handler'],self.ui.present_evidence)
+        self.assertIn(spec['check_fn'],marked)
+        self.assertFalse(spec['check_fn']())
+        with self.context(self.bind(),None):self.assertTrue(spec['check_fn']())
+        self.assertFalse(spec['check_fn']())
+        self.assertEqual(set(spec['schema']['parameters']['properties']),{'result_ref','view'})
+        self.assertFalse(spec['schema']['parameters']['additionalProperties'])
+
+    async def test_expired_toast_mapping_keeps_existing_toasts(self):
+        import concurrent.futures
+        import sys
+        import types
+        class Adapter:
+            def _on_card_action_trigger(inner,data):return None
+            async def _dispatch_inbound_event(inner,event):return None
+            async def send(inner,*args,**kwargs):return None
+            async def edit_message(inner,*args,**kwargs):return None
+            def native_task_cards_enabled(inner):return False
+            async def send_native_task_card_progress(inner,*args,**kwargs):return None
+            async def stop_native_task_card_progress(inner,*args,**kwargs):return None
+            def _loop_accepts_callbacks(inner,loop):return True
+            def _card_response(inner,card):return self.NS()
+        self.ui.install_adapter(Adapter);adapter=Adapter();adapter._loop=object()
+        module=types.ModuleType('lark_oapi.event.callback.model.p2_card_action_trigger')
+        module.CallBackToast=self.NS
+        data=self.NS(event=self.NS(action=self.NS(value={'namespace':self.ui.NAMESPACE})))
+        for result,expected in [({'status':'rejected','reason':'expired'},'已过期，请重新发起'),
+            ({'status':'duplicate'},'已经选过了'),({'status':'rejected'},'没送到，再点一次'),
+            ({'status':'accepted'},'已接纳'),({'status':'unknown'},'正在核对，请稍候')]:
+            def completed(coro,loop):
+                coro.close();future=concurrent.futures.Future();future.set_result(result);return future
+            with patch.dict(sys.modules,{module.__name__:module}),patch('asyncio.run_coroutine_threadsafe',completed):
+                response=adapter._on_card_action_trigger(data)
+            self.assertEqual(response.toast.content,expected)

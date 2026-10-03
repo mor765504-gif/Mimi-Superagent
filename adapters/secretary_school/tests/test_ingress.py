@@ -82,15 +82,14 @@ class ResearchToolTests(unittest.TestCase):
         for tool in ('web_search', 'web_extract', 'mcp__scholar_raw__openalex_search', 'mcp__research_export__research_export'):
             self.assertIsNone(module.pre_tool_call(tool_name=tool, args={'query': 'x'}))
 
-    def test_deep_research_turns_route_to_delegate(self):
-        for text in ('帮我做一个平台劳动的文献综述', '我的研究设计有什么漏洞', 'Draft a literature review on gig work'):
-            self.assertIn('delegate_task', module._research_route(text))
-        for text in ('把这本书给你学：了解第三章', '今天学到哪了', '/school enroll 目标', '', None):
-            self.assertIsNone(module._research_route(text))
-        self.assertIn('delegate_task', module.pre_llm_call(user_message='开题报告怎么写')['context'])
-        self.assertIn('delegate_task', module._research_route('你能调用opus了吗'))
-        self.assertIn('Opus', module.pre_llm_call(user_message='今天学到哪了')['context'])
-        self.assertIn('research_export', module.pre_llm_call(user_message='把结果导出发我')['context'])
+    def test_research_and_export_have_no_keyword_routing(self):
+        from unittest.mock import patch
+        for name in ('_RESEARCH_INTENT', '_RESEARCH_ROUTE', '_research_route'):
+            self.assertFalse(hasattr(module, name), name)
+        with patch.object(module, '_learning_context', return_value=None):
+            for text in ('帮我做一个平台劳动的文献综述', '你能调用opus了吗',
+                         '用opus把刚才的结果导出发我', '今天学到哪了'):
+                self.assertIsNone(module.pre_llm_call(user_message=text))
         self.assertIsNone(module.pre_tool_call(tool_name='delegate_task', args={}))
 
     def test_other_tools_stay_blocked(self):

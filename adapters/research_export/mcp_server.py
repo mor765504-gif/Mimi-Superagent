@@ -199,9 +199,17 @@ def main() -> None:
             _reply(mid, {'protocolVersion': req.get('params', {}).get('protocolVersion', '2025-06-18'),
                          'capabilities': {'tools': {}}, 'serverInfo': {'name': 'research-export', 'version': '0.1'}})
         elif method == 'tools/list':
-            _reply(mid, {'tools': [TOOL]})
+            _reply(mid, {'tools': tools_list()})
         elif method == 'tools/call':
             p = req.get('params', {})
+            if p.get('name') == 'export_bundle':
+                try:
+                    result = call_tool('export_bundle', p.get('arguments', {}))
+                    _reply(mid, {'content': [{'type': 'text', 'text': json.dumps(result, ensure_ascii=False)}],
+                                 'isError': result['status'] == 'unavailable'})
+                except ValueError:
+                    _reply(mid, error={'code': -32602, 'message': 'invalid_tool_arguments'})
+                continue
             if p.get('name') != 'research_export':
                 _reply(mid, error={'code': -32602, 'message': f"unknown tool {p.get('name')}"})
                 continue
@@ -214,6 +222,46 @@ def main() -> None:
             _reply(mid, {})
         else:
             _reply(mid, error={'code': -32601, 'message': f'method not found: {method}'})
+
+
+def tools_list():
+    # Keep the legacy launch (script path, no PYTHONPATH) dependency-free.
+    return [TOOL, {
+        'name': 'export_bundle',
+        'description': 'Export explicitly selected materials and existing evidence into a local materials pack with originals, report and manifest.',
+        'inputSchema': {'type': 'object', 'additionalProperties': False,
+            'properties': {
+                'task_ref': {'type': 'string', 'description': 'Must match the authenticated current task.'},
+                'format': {'type': 'string', 'enum': ['materials_pack']},
+                'material_refs': {'type': 'array', 'items': {'type': ['string', 'object']}}},
+            'required': ['format', 'material_refs']}}]
+
+
+def call_tool(name, arguments, *, host_ctx=None):
+    if not __package__:
+        # Trusted checkout location; model arguments never select an import path.
+        root = str(Path(__file__).resolve().parents[2])
+        if root not in sys.path:
+            sys.path.insert(0, root)
+    from adapters.capability_contracts import CapabilityResult, MaterialRef
+    from adapters.grounding.mcp_server import bound, env_context, project, unavailable, validate_arguments
+    from adapters.research_export.bundle import export_bundle
+    if name != 'export_bundle':
+        raise ValueError('unknown_tool')
+    ctx = env_context() if host_ctx is None else dict(host_ctx)
+    args = validate_arguments(arguments, tools_list()[1]['inputSchema'], ctx)
+    if (not bound(ctx) or not callable(ctx.get('resolve_material')) or
+            not ctx.get('allowed_blob_roots') or not ctx.get('output_root') or
+            ctx.get('evidence_pack') is None):
+        return project(unavailable('bundle_host_context_unconfigured'))
+    try:
+        refs = [MaterialRef.from_dict(ref) if isinstance(ref, dict) else ref for ref in args['material_refs']]
+        result = export_bundle(ctx['task_ref'], args['format'], refs, host_ctx=ctx)
+    except PermissionError:
+        result = CapabilityResult('needs_authorization', None, (), ('material_access_denied',), (), None)
+    except Exception:
+        result = unavailable('bundle_host_capability_failed')
+    return project(result)
 
 
 if __name__ == '__main__':

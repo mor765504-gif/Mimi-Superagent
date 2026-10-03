@@ -50,3 +50,12 @@ test("startup and empty DB fallback preserve an empty result without inventing c
     assert.equal(queries.length, 1);
   }
 });
+
+test('G5 HTTP course parsing has the same external IDs as browser and DB fallback', async () => {
+  const { httpSnapshot } = await import('./gateway/sync_bridge.mjs');
+  const { reply, scope } = await import('./gateway/tests/changes_fakes.mjs');
+  const courses = [{externalId:'41',name:'MGW3681 S2 2026',url:'https://moodle.example.test/course/view.php?id=41'}];
+  const result = await httpSnapshot({},scope,{catalog:async()=>reply({courses:[{course_id:41,name:courses[0].name,url:courses[0].url}],objects:[]})});
+  assert.deepEqual(result.data.courses,courses);
+  assert.deepEqual(await fixture(result.data.courses,[]).getCourses(),courses);
+});

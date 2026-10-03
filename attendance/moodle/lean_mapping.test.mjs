@@ -125,3 +125,12 @@ test("real writer failure (spool root is a file) does not throw", async () => {
     await fs.rm(dir, { recursive: true, force: true });
   }
 });
+
+test('G5 changes use object/catalog kinds while assignment bytes remain unchanged', async () => {
+  const { moodleChangeEnvelopeArgs, moodleAssignmentEnvelopeArgs } = await import('./lean_mapping.mjs');
+  const item = { externalId:'73', courseExternalId:'41', title:'A2', url:'https://moodle.example.test/mod/assign/view.php?id=73' };
+  assert.equal(JSON.stringify(moodleAssignmentEnvelopeArgs(item,'2026-10-03T03:00:00Z')), '{"source":"moodle","sourceEventId":"73","kind":"assignment","payload":{"course_external_id":"41","title":"A2","url":"https://moodle.example.test/mod/assign/view.php?id=73","due_text":null,"submission_status":null},"observedAt":"2026-10-03T03:00:00Z","occurredAt":null}');
+  const change = {object_ref:{site_ref:'s',account_ref:'a',course_id:41,kind:'forum',object_id:1},sha256:'a'.repeat(64),scope_key:'s:a:41:forum'};
+  assert.equal(moodleChangeEnvelopeArgs(change,'2026-10-03T03:00:00Z').kind,'moodle_object');
+  assert.equal(moodleChangeEnvelopeArgs({...change,surface:'catalog'},'2026-10-03T03:00:00Z').kind,'moodle_catalog');
+});

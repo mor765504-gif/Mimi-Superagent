@@ -1,0 +1,223 @@
+{
+  "calendar": {
+    "period": "S2 2026",
+    "timezone": "Asia/Kuala_Lumpur",
+    "weeks": [
+      {
+        "week": 8,
+        "start_date": "2026-09-14",
+        "end_date": "2026-09-20"
+      },
+      {
+        "week": 9,
+        "start_date": "2026-09-28",
+        "end_date": "2026-10-04"
+      },
+      {
+        "week": 10,
+        "start_date": "2026-10-05",
+        "end_date": "2026-10-11"
+      },
+      {
+        "week": 12,
+        "start_date": "2026-10-19",
+        "end_date": "2026-10-25"
+      }
+    ],
+    "explicit_breaks": [
+      {
+        "start_date": "2026-09-21",
+        "end_date": "2026-09-27",
+        "evidence_refs": [
+          {
+            "source_ref": {
+              "site_ref": "synthetic",
+              "account_ref": "fixture",
+              "course_id": "calendar",
+              "kind": "calendar",
+              "object_id": "s2-2026"
+            },
+            "revision": "synthetic-v1",
+            "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "mime": "application/json",
+            "original_name": "synthetic-calendar.json",
+            "blob_ref": "fixture:calendar",
+            "fetched_at": "2026-09-01T00:00:00Z",
+            "locators": [],
+            "kind": "original",
+            "cmid": null,
+            "module_instance_id": null,
+            "url": null,
+            "parser_version": null
+          }
+        ]
+      }
+    ],
+    "evidence_refs": [
+      {
+        "source_ref": {
+          "site_ref": "synthetic",
+          "account_ref": "fixture",
+          "course_id": "calendar",
+          "kind": "calendar",
+          "object_id": "s2-2026"
+        },
+        "revision": "synthetic-v1",
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "mime": "application/json",
+        "original_name": "synthetic-calendar.json",
+        "blob_ref": "fixture:calendar",
+        "fetched_at": "2026-09-01T00:00:00Z",
+        "locators": [],
+        "kind": "original",
+        "cmid": null,
+        "module_instance_id": null,
+        "url": null,
+        "parser_version": null
+      }
+    ],
+    "revision": "c3ed1a14fe8841cea6edde19637fd4a380bfc2813e0183f2f0e2f171c36a747b"
+  },
+  "query_result": {
+    "rows": [
+      {
+        "teaching_period": "S2 2026",
+        "week": 8,
+        "starts_on": "2026-09-14",
+        "ends_on": "2026-09-20",
+        "source": "synthetic_confirmed"
+      },
+      {
+        "teaching_period": "S2 2026",
+        "week": 9,
+        "starts_on": "2026-09-28",
+        "ends_on": "2026-10-04",
+        "source": "synthetic_confirmed"
+      },
+      {
+        "teaching_period": "S2 2026",
+        "week": 10,
+        "starts_on": "2026-10-05",
+        "ends_on": "2026-10-11",
+        "source": "synthetic_confirmed"
+      },
+      {
+        "teaching_period": "S2 2026",
+        "week": 12,
+        "starts_on": "2026-10-19",
+        "ends_on": "2026-10-25",
+        "source": "synthetic_confirmed"
+      }
+    ],
+    "explicit_breaks": [
+      {
+        "start_date": "2026-09-21",
+        "end_date": "2026-09-27",
+        "evidence_refs": [
+          {
+            "source_ref": {
+              "site_ref": "synthetic",
+              "account_ref": "fixture",
+              "course_id": "calendar",
+              "kind": "calendar",
+              "object_id": "s2-2026"
+            },
+            "revision": "synthetic-v1",
+            "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "mime": "application/json",
+            "original_name": "synthetic-calendar.json",
+            "blob_ref": "fixture:calendar",
+            "fetched_at": "2026-09-01T00:00:00Z",
+            "locators": [],
+            "kind": "original",
+            "cmid": null,
+            "module_instance_id": null,
+            "url": null,
+            "parser_version": null
+          }
+        ]
+      }
+    ],
+    "evidence_refs": [
+      {
+        "source_ref": {
+          "site_ref": "synthetic",
+          "account_ref": "fixture",
+          "course_id": "calendar",
+          "kind": "calendar",
+          "object_id": "s2-2026"
+        },
+        "revision": "synthetic-v1",
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "mime": "application/json",
+        "original_name": "synthetic-calendar.json",
+        "blob_ref": "fixture:calendar",
+        "fetched_at": "2026-09-01T00:00:00Z",
+        "locators": [],
+        "kind": "original",
+        "cmid": null,
+        "module_instance_id": null,
+        "url": null,
+        "parser_version": null
+      }
+    ]
+  },
+  "cases": [
+    {
+      "date": "2026-09-20",
+      "week": 8,
+      "reason": "teaching"
+    },
+    {
+      "date": "2026-09-21",
+      "week": null,
+      "reason": "break"
+    },
+    {
+      "date": "2026-09-24",
+      "week": null,
+      "reason": "break"
+    },
+    {
+      "date": "2026-09-27",
+      "week": null,
+      "reason": "break"
+    },
+    {
+      "date": "2026-09-28",
+      "week": 9,
+      "reason": "teaching"
+    },
+    {
+      "date": "2026-10-03",
+      "week": 9,
+      "reason": "teaching"
+    },
+    {
+      "date": "2026-10-05",
+      "week": 10,
+      "reason": "teaching"
+    },
+    {
+      "date": "2026-09-13",
+      "week": null,
+      "reason": "unknown"
+    },
+    {
+      "date": "2026-10-12",
+      "week": null,
+      "reason": "unknown"
+    },
+    {
+      "date": "2026-10-18",
+      "week": null,
+      "reason": "unknown"
+    },
+    {
+      "date": "2026-10-19",
+      "week": 12,
+      "reason": "teaching"
+    }
+  ],
+  "loaded_revision": "7c9605cb97728207ae43369fbda44b1c535905ccd647f52f4da006fa6a8745ca"
+}

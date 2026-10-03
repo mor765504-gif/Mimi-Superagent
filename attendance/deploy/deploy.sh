@@ -4,8 +4,10 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."  # the attendance root, standalone or inside the monorepo
 TREE="HEAD:$(git rev-parse --show-prefix)"  # archive only this subtree
-HOST=${ASSISTHUB_HOST:-root@23.27.96.243}
-PORT=${ASSISTHUB_SSH_PORT:-2222}
+: "${ASSISTHUB_HOST:?ASSISTHUB_HOST must be explicitly provided}"
+: "${ASSISTHUB_SSH_PORT:?ASSISTHUB_SSH_PORT must be explicitly provided}"
+HOST=$ASSISTHUB_HOST
+PORT=$ASSISTHUB_SSH_PORT
 SHA=$(git rev-parse --short=16 HEAD)
 REL=/opt/assisthub/attendance/releases/$SHA
 PY=/opt/assisthub/intelligence-eval/venv/bin/python
@@ -28,7 +30,8 @@ db_test() {
 }
 moodle() {
   $S "set -e; cd /opt/assisthub/moodle; B=backups/attendance-\$(date -u +%Y%m%dT%H%M%SZ); mkdir -p \$B; cp collector.mjs attendance_helpers.mjs attendance_capture.mjs Dockerfile compose.yaml \$B/; cp attendance_watch.mjs login_monitor.mjs lean_spool.mjs lean_mapping.mjs \$B/ 2>/dev/null || true;
-      for f in collector.mjs attendance_helpers.mjs attendance_capture.mjs attendance_watch.mjs login_monitor.mjs lean_spool.mjs lean_mapping.mjs Dockerfile compose.yaml; do cp /opt/assisthub/attendance/current/moodle/\$f .; done;
+      mkdir -p gateway;
+      for f in package.json entrypoint.sh collector.mjs assignment_titles.mjs calendar.mjs attendance_helpers.mjs attendance_capture.mjs attendance_watch.mjs login_monitor.mjs lean_spool.mjs lean_mapping.mjs gateway/auth.mjs gateway/cookie_jar.mjs gateway/transport.mjs gateway/contracts.mjs gateway/cli.mjs gateway/catalog.mjs gateway/content.mjs gateway/assignment.mjs gateway/files.mjs gateway/changes.mjs gateway/sync_bridge.mjs Dockerfile compose.yaml; do cp /opt/assisthub/attendance/current/moodle/\$f \$f; done;
       docker compose build && docker compose up -d && echo backup=\$B"
 }
 extractor() {

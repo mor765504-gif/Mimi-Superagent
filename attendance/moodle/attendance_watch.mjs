@@ -4,8 +4,7 @@
 // ~90 s with the realtime recapture policy. Evidence only; no model calls.
 import { captureAttendanceTargets, discoverAttendanceTargets } from "./attendance_capture.mjs";
 import { currentTeachingWeek, isMoodleHost, shouldCaptureDiscussionRealtime } from "./attendance_helpers.mjs";
-
-const week1Start = process.env.ATTENDANCE_WEEK1_START || "2026-07-27";
+import { loadTeachingCalendar, weekFor } from "./calendar.mjs";
 
 export function watchConfig(env = process.env) {
   const num = (name, fallback) => {
@@ -61,6 +60,7 @@ export async function runAttendanceWatchLoop({
   const discover = deps.discover || discoverAttendanceTargets;
   const capture = deps.capture || captureAttendanceTargets;
   const lastCaptured = new Map();
+  let calendarRevision; // revision changes invalidate week-based recapture timestamps
   let targets = null;
   let targetsKey = "";
   let discoveredAt = 0;
@@ -86,24 +86,40 @@ export async function runAttendanceWatchLoop({
         const errors = [];
         if (!targets || key !== targetsKey || startedAt - discoveredAt >= config.refreshMs) {
           targets = await discover(page, courses);
+          if (targets.outcome === "login_required" || targets.outcome === "denied" || targets.outcome === "unavailable") {
+            const error = new Error(`discover:${targets.outcome}`);
+            error.outcome = targets.outcome;
+            targets = null;
+            throw error;
+          }
           targetsKey = key;
           discoveredAt = startedAt;
           errors.push(...(targets.errors || []));
         }
-        const currentWeek = currentTeachingWeek(new Date(startedAt), week1Start);
+        const calendarSource = process.env.ATTENDANCE_CALENDAR_SOURCE || "calendar";
+        const calendar = calendarSource === "legacy" ? null : await loadTeachingCalendar(
+          process.env.ATTENDANCE_TEACHING_PERIOD || "S2 2026", { query: pool.query?.bind(pool) },
+        ).catch(() => null); // unavailable is unknown, never the legacy arithmetic
+        const calendarWeek = calendarSource === "legacy"
+          ? { week: currentTeachingWeek(new Date(startedAt), undefined, { source: "legacy" }), reason: "teaching", calendar_revision: "legacy" }
+          : weekFor(new Date(startedAt), calendar);
+        if (calendarWeek.calendar_revision !== calendarRevision) lastCaptured.clear();
+        calendarRevision = calendarWeek.calendar_revision;
+        const currentWeek = calendarWeek.week;
         const stats = await capture(context, pool, targets, {
-          page, now: startedAt, currentWeek, lastCaptured,
-          shouldCapture: (ctx) => shouldCaptureDiscussionRealtime({ ...ctx, activeMs: config.activeMs, previousMs: config.previousMs }),
+          page, now: startedAt, currentWeek, calendar, calendarRevision, lastCaptured,
+          shouldCapture: (ctx) => shouldCaptureDiscussionRealtime({ ...ctx, weekHint: ctx.currentWeek == null ? null : ctx.weekHint, activeMs: config.activeMs, previousMs: config.previousMs }),
         });
-        lastSuccess = new Date(now()).toISOString();
-        report("ok", {
-          last_success: lastSuccess, current_week: currentWeek, discussions: stats.discussions || 0,
+        const captureOutcome = stats.outcome && stats.outcome !== "ok" && stats.outcome !== "empty" ? stats.outcome : targets.outcome === "partial" ? "partial" : "ok";
+        if (captureOutcome === "ok") lastSuccess = new Date(now()).toISOString();
+        report(captureOutcome, {
+          last_success: lastSuccess, current_week: currentWeek, calendar_reason: calendarWeek.reason, calendar_revision: calendarRevision, discussions: stats.discussions || 0,
           new_assets: stats.newAssets || 0, errors: [...errors, ...(stats.errors || [])].slice(0, 5),
           duration_ms: now() - startedAt,
         });
       }
     } catch (error) {
-      report("error", { errors: [String(error?.message || error).slice(0, 200)] });
+      report(error?.outcome || "error", { errors: [String(error?.message || error).slice(0, 200)] });
     }
     await sleep(nextWatchDelayMs(config, random), signal);
   }

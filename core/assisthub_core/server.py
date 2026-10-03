@@ -197,10 +197,14 @@ class _RequestHandler(socketserver.StreamRequestHandler):
 
         # Read tools only open readers. State commands write through the Store, the one
         # writer, inside its lock (registry.COMMAND_TOOLS); nothing else gets `command`.
+        host = getattr(self.server, 'owner_server', None)
         ctx = registry.ToolContext(
             reader=lambda: store.open_reader(st.db_path),
             env={k: os.environ[k] for k in contracts.CONFIG_KEYS if k in os.environ},
             command=st.command,
+            owner_ref=getattr(host, 'tool_owner_ref', 'legacy'),
+            scope=getattr(host, 'tool_scope', 'shared'),
+            moodle_gateway=getattr(host, 'moodle_gateway', None),
         )
         try:
             result = registry.call_tool(name, tool_args, ctx)
@@ -242,8 +246,13 @@ class CoreServer:
     store.WriterLockError (nothing about the socket is touched in that case).
     """
 
-    def __init__(self, db_path, blob_dir, socket_path, *, service_scopes=None, release_factory=None, host_socket_path=None, p34_key=None):
+    def __init__(self, db_path, blob_dir, socket_path, *, service_scopes=None, release_factory=None, host_socket_path=None, p34_key=None,
+                 tool_owner_ref="legacy", tool_scope="shared", moodle_gateway_factory=None):
         self.socket_path = str(socket_path)
+        if any(not isinstance(v, str) or not v.strip() for v in (tool_owner_ref, tool_scope)):
+            raise ValueError('tool_context_binding_required')
+        self.tool_owner_ref, self.tool_scope = tool_owner_ref, tool_scope
+        self.moodle_gateway = None
         if host_socket_path is not None and os.path.realpath(host_socket_path) == os.path.realpath(socket_path):
             raise ValueError("host_socket_must_be_separate")
         self.store = store.Store(db_path, blob_dir)
@@ -252,6 +261,8 @@ class CoreServer:
         self._sock_server = None
         try:
             self.services = CoreServiceHost(self.store, service_scopes, release_factory, p34_key=p34_key)
+            if moodle_gateway_factory is not None:
+                self.moodle_gateway = moodle_gateway_factory(self.store, owner_ref=tool_owner_ref, scope=tool_scope)
             _prepare_socket_dir(self.socket_path)
             _reap_stale_socket(self.socket_path)
             self._sock_server = _UnixStreamServer(self.socket_path, self.store)

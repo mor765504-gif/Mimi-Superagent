@@ -1,0 +1,168 @@
+# 秘秘能力扩张：交付记录
+
+本计划唯一的进度与交付记录。F0 manifest、各波派工摘要、逐 scope 状态都写在这里，不另建台账。私有运行日志、worker 原始输出和任何课程或个人资料不进 Git。
+
+## 1. F0 基线（2026-10-03）
+
+| 项 | 值 |
+|---|---|
+| 集成基线 | `origin/main` = `6ed124d8`（PR #152 合并）。核对时之后没有新提交，没有 reset |
+| 指导 | 组合指导 PR #152（`5b45187a` / 合并 `6ed124d8`）；Moodle 指导 PR #150（`3d41aa00`） |
+| 保留 | #143 Lark UI（离线 CODE_VERIFIED）、#149 回拨重新排队、#150 全部 Moodle 边界 |
+| 活动 PR | #144（Lark 卡片 loader 热修，是否已被 #143 覆盖仍待核，不自动合并或关闭）、#99、#91，均与本工程写集不相交 |
+| Hermes 固定版本 | 上游 `c07501ec`（`deploy/hermes/delegation/README.md:3`，UI patch 常量同值）；本机工程参考源码 `~/.hermes/hermes-agent` 的 HEAD 与之相同，提供 `register_tool`、`register_context_engine`、`register_memory_provider`（`hermes_cli/plugins.py:456/698/735`）。生产实际版本没有观测，不据此声称 |
+| F0 契约 | `adapters/capability_contracts/`，`capability/v1`，提交 `0f1a9532`，16 项 unittest 通过（C0 复跑） |
+
+## 2. 工程角色能力（AUTH-0）
+
+| 角色 | 实际调用 | 状态 |
+|---|---|---|
+| C0 总控 | Claude Code 中的 Claude Opus 5.5（`claude-opus-5-5`） | 可用 |
+| C1-A/B/C | 同一 Opus 配置；仅在需要设计、审查或归因时开会话。F0 与第一波由 C0 兼任 | 按需 |
+| Sol High 施工 | `codex exec -m gpt-6.1-sol -c model_reasoning_effort="high" -c features.multi_agent=false`，codex-cli 0.160.0，provider openai | 2026-10-03 探测 OK |
+| Luna High 监工、验收 | `codex exec -m gpt-6-luna -c model_reasoning_effort="high" -c features.multi_agent=false -s read-only` | 2026-10-03 探测 OK |
+| 确定性 watcher | 本机私有脚本，60 秒采样进程、日志增量和越界路径；不调用模型 | 运行中 |
+
+worker 的 codex 沙箱里 `.git` 只读，由 C0 审 diff 后按路径提交。所有后台调用都关闭 stdin。
+
+没有登录的模型角色一律返回 unavailable，不回退到别的模型或付费渠道（`resolve_role`，契约测试覆盖）。
+
+## 3. 预算
+
+- 工程模型：走现有订阅登录，每包一个 codex 会话，记录实际 `tokens used`，不折算为 API 价格。
+- 付费 API（百炼、Exa/Perplexity、WorkBuddy）：**未授权，金额为 0**。所有包只用 fake 或 fixture。
+- 生产、外发、记忆迁移：未授权。
+
+## 4. Owner manifest（按 F0 盘点固定）
+
+**I0 独占（C0 指派的集成 worker）**
+- Core 的以下文件：`contracts.py`、`store.py`（含 MIGRATIONS 与 `put_blob`）、`server.py`、`core_protocol.py`、`service_host.py`、`tools/registry.py`、`tools/mcp_server.py`、`tools/__init__.py`、`context.py`、`jobs.py`、`usage/`，以及新的 `schema_v17+.sql`。
+- 跨线接线点：`adapters/intelligence/usage.py`（UsageSink）、`adapters/p34_host/research.py` 与 `assisthub_p34_host.py`（搜索注入），以及 `deploy/hermes/*/config.sample.yaml`、`deploy/systemd/*.example`、`attendance/moodle/Dockerfile` 与 `deploy.sh` 的复制清单。
+- 迁移编号：当前源码 schema 是 16，没有 `migrations_pending` 机制。各包只交 pending SQL 片段，最终编号由 I0 分配。
+
+**包内独占**：各包写集见第 5 节派工摘要和 IMPLEMENTATION §1；`attendance/moodle/lean_spool.mjs` 继续是 `adapters/spool-node/spool.mjs` 的构建副本，由改源的包同步。
+
+**交接点**
+- watcher/capture：GC 改完后交给 G5。
+- `adapters/multimodal/providers/`：只能由 M2 创建，M3/M4 消费。
+- `school_ingress` 委派段：归 R1；同文件其他段落不改。
+- `research_export/mcp_server.py` 的新工具暴露：由 I0 做。
+
+## 5. 派工摘要
+
+| 波 | 包 | 分支 | 基线 | 状态 |
+|---|---|---|---|---|
+| F0 | 盘点（只读） | — | 6ed124d8 | 完成，报告留私有目录，结论见第 4、6 节 |
+| F0 | capability_contracts | `mx/f0-capability-contracts` | 6ed124d8 | 已集成 `0f1a9532` |
+| W1 | G0 Moodle v1 契约 | `mx/w1-g0` | 0f1a9532 | 已集成 `626d89d4`；Node 120 / Python 120 OK |
+| W1 | GD 部署测试隔离 | `mx/w1-gd` | 0f1a9532 | 已集成 `e716f71a`；18 OK（fake ssh） |
+| W1 | S1 搜索 provider/service | `mx/w1-s1` | 0f1a9532 | 已集成 `80823608`；28 OK |
+| W1 | M1 intake/文档 | `mx/w1-m1` | 0f1a9532 | 已集成 `dd5b4b8f`；32 OK（PDF 解析器未注入时如实返回 unavailable） |
+| W1 | R3 时间/时区 | `mx/w1-r3` | 0f1a9532 | 已集成；33 OK；日历字段形状待 RW-R3-shape 修复（D003） |
+| W1 | D1 任务绑定 ZIP | `mx/w1-d1` | 0f1a9532 | 已集成；27 OK（含旧工具 4 项）；原件流式复制留修复波 |
+| I0 | parse5 8.0.1 锁定 | 控制分支 | — | `15f8dcea`（MIT；依赖 entities BSD-2-Clause） |
+| W2 | G1 G2 G3 GC S2 M2 | `mx/w2-*` | 8253ccef | 已集成（G1 189、G2 35、G3 44、GC 48 node 测试；S2 80、M2 81 unittest） |
+| W2 | I0-A（原件 adopt、context v17、Moodle envelope 修复） | `mx/w2-i0a` | 8253ccef | 已集成；Core 641 项，仅 9 个已知 pypdf 环境错误 |
+| W3 | S3 D2 W0 M3 R1 R2 G4 | `mx/w3-*` | a3b04b66+ | 已集成（S3 31、D2 feishu 106、W0 41、M3 118、R1 24、R2 27、G4 adapter 162） |
+| W4 | M4 G5 G1b I0-B I0-C | `mx/w4-*` | — | 已集成（M4 144；G5 后 attendance node 483；I0-B 后 Core 680 项仅 9 环境错误） |
+| W5 | I0-D 能力 MCP 暴露面（默认关闭）+ I0-D2 preflight | `mx/w5-i0-d` | — | 已集成 |
+| 修复 | RW-R3-shape、RW-ATT（#149 复活缺陷）、RW-G1、RW-G2/G2b/G2c、RW-M2、RW-D1、RW-G3 | `mx/rw-*` | — | 已集成；均由 live 实测或临时 PG 实测触发 |
+| 修复 | RW-G3b/c/d、RW-G1c/d/e（live 取回路径）、RW-INT（RC1 组合检查）、RW-S3（V2 断言缺口） | `mx/rw-*` | — | 已集成 |
+
+W1 集成头 `8253ccef` 合并检查：Python 274 项与 Node 120 项全部 OK，0 skip（C0 本机执行，2026-10-03）。
+
+**基线 DB 证据**：在私有临时 PostgreSQL（pgserver 内嵌，仅本机 socket）上执行 `attendance/extractor` 全部测试：63 项全部 OK，0 skip，包括 #149 `test_past_week_skip_is_requeued_when_the_calendar_moves_back`（基线 `6ed124d8` 的 extractor 代码）。旧的“62/63、DB skipped”缺口已有当前证据替代；GC 改动后在同一环境复跑。
+
+## 5.1 Live 实测发现（AUTH-1 只读，用户本人 Monash 会话，2026-10-03）
+
+只记录结构与计数，没有课程内容进入 Git。
+
+- 会话：Okta 在无界面重开持久 profile 时不会静默续上会话；登录时导出的 MoodleSession 经普通 HTTP 有效；只带 MoodleSession 就足够。G1 bootstrap 改为在交互登录的 context 中执行（RW-G1）。
+- 身份：`<body>` 与 `M.cfg` 都没有 userid；页面上唯一的 `data-userid` 与 profile 链接取值一致（RW-G1）。`core_webservice_get_site_info`、`mod_assign_get_assignments` 都返回 servicenotavailable。
+- 目录：`my/courses.php` 不含课程链接（由 JS 加载）；`core_course_get_enrolled_courses_by_timeline_classification` 与 `core_courseformat_get_state` 可用，共 9 门课、1276 个对象。`get_state` 中有对学生可见、但所属 section 不在列表里的 cm；`modname` 是本地化显示名，`module` 才是组件短名（RW-G2/G2b/G2c）。
+- MGM3782 A2 解析为两个组件：assign「Assessment 2 (A2) (Weightage 30%)」与 lti「A2 Peer evaluation」（后者为外部转交）。
+- 作业页：rubric 用 `gradingform_rubric_ranges`（5 个 criterion），位于 `submissionstatustable` 内；页面没有可靠的实例 ID（D009：接受 course_module 身份并显式标注 unresolved）。
+
+## 5.2 百炼 canary（AUTH-2 范围：用户已有 key，cn-beijing，默认 workspace，只用合成素材，免费额度）
+
+- 直接调用：`qwen3-asr-flash` 同步转写逐字正确（音频 140 token，计 5 s）；`qwen3-vl-flash` 看图回答正确（图像 80 token）。
+- 经 M2 `BailianClient`（集成头 dc9d994f）：ASR 正确；预算预留 1 次、读凭据 1 次，输出中不含 key；allowlist 之外的模型在读凭据和发送之前就被拒绝。
+- 未做：私人材料外送、filetrans 异步、VL 经 M3 的完整路径、Omni、账单核对。
+
+## 6. F0 发现的、影响后续设计的差异
+
+1. Core 工具 envelope 只有 `ok/empty/unknown/unavailable` 四种状态，契约投影 partial→unknown，不夸大。
+2. 私有 blob 只能经 `resources/adopt_artifact` 进入：仅收 PDF/EPUB，inline 上限 5 MiB，达不到 Moodle 原件 100 MiB/文件的要求。**I0 需要新增受控原件 adopt 操作**，带 MIME 白名单、流式写入和大小上限，作为 G4/D1 真实接线的前置。
+3. context 是全局 subject 摘要，没有 owner/scope 字段。R2 的 owner/scope 隔离需要 I0 做 schema v17 扩展，不能直接复用现状。
+4. 现有插件里没有 memory provider 注册实例。R2 必须对照 `c07501ec` 源码的 `register_memory_provider` 实际接口，再在新 HOME 做隔离测试。
+5. school 的“强制委派”是关键词正则注入一段自然语言指令（`school_ingress/__init__.py:212-236`），不是代码直接委派。R1 只替换这一段。
+6. 搜索有三个互不相通的接缝：`WebAdapter`、`p34_host.combined_tools(search_public)`、Hermes `openrouter_web` provider；默认 factory 没有注入 web_search。S1 先做 provider 层，桥接由 I0 接。
+7. 周次有两套来源：collector 按日期除以七推周次（`attendance_helpers.mjs:41`），extractor 查 `teaching_weeks` 表。GC 负责统一。
+8. Lark 按钮过期现在返回 `rejected`，没有独立的 expired 状态；新 UI 只绑定 default profile。D2 处理。
+9. 现有缺陷：`get_moodle_assignments` 在显式请求的 ID 全部找不到时返回 empty 同时带 gaps，违反 envelope 校验，server 最终转成 unavailable（`moodle_assignments.py:56-59`）。归 G4/I0 修复波。
+10. Docker COPY 和 `deploy.sh` 的逐文件复制清单都还不包含 gateway/calendar 新文件，由 I0 在 G6 前补上。
+
+## 7. 授权门现状
+
+| 门 | 状态 | 阻塞的节点 |
+|---|---|---|
+| AUTH-0 工程模型 | 已核实 | — |
+| AUTH-1 Moodle Okta/MFA | 用户 10-03 提前在本机专用 Chrome profile 完成登录（profile 私有、不进 Git）；首次会话未跨浏览器重启保留，已请用户勾选 Okta 保持登录后重登 | G1 live、V7（A6/A8） |
+| AUTH-2 百炼 | 用户指向已有 key（本机钥匙串 `dashscope-api-key`，华北 2 北京，新人免费额度）；计划仅在 M2 fake 通过后用合成/公开素材做最小 canary，预算只限免费额度；私人材料外送未授权 | M2/M3/M4 live、V8 |
+| AUTH-3 新搜索 key | 未请求，按需 | S1 直连 live |
+| AUTH-4 WorkBuddy | 应用资料待准备 | W0 live、VW |
+| AUTH-5 记忆迁移、Lark 测试外发 | 未请求 | R2 迁移、V10 |
+| AUTH-6 部署 | 未请求，本轮不部署 | DEPLOYED |
+
+
+## 8. 最终交付（RC3 = `a420699d`，2026-10-03）
+
+### 8.1 逐 scope 状态
+
+| Scope | 状态 | 依据 |
+|---|---|---|
+| F0 契约 / Moodle G0–G5 / GC / GD / G1b | CODE_VERIFIED | V0、V1 PASS；考勤与 Moodle node 测试 595 项、extractor 76 项（临时 PG，0 skip）、Core 680 项（仅 9 个 pypdf 环境错误） |
+| Moodle 真实只读（MGM3782 A2 的 assign 组件） | **LIVE_READ_VERIFIED** | V7：RC1 上做 3 轮 HTTP 取回与浏览器对照，6 项比对全部一致；RC1 到 RC3 gateway 代码零差异，证据可复用 |
+| Moodle「完整作业包」门 | **未通过（partial）** | A2 的第二个组件「A2 Peer evaluation」是外部 LTI 工具，只能标为外部转交；是否纳入范围需用户决定 |
+| 搜索 S1/S2、官方来源 S3 | CODE_VERIFIED；**V2 FAIL（BLOCKED）** | 134 项全过；九地区名单在指导中没有给出，目录无法填写，需用户提供 |
+| 多模态 M1–M4 | CODE_VERIFIED；M2 同步 ASR 为 PROVIDER_VERIFIED（范围限定） | V3 PASS；百炼 canary 范围：cn-beijing、默认 workspace、合成素材、免费额度 |
+| R1 委派 / R2 记忆 / R3 时间 | CODE_VERIFIED | V4 PASS；R2 未启用，未迁移任何记忆 |
+| D1 导出 / D2 卡片 | CODE_VERIFIED；A2 包本地 **DELIVERY_VERIFIED** | V6 PASS；V9 本地任务 ZIP 共 9 个文件，sha 全部一致，原件 PDF 字节不变 |
+| W0 WorkBuddy | CODE_VERIFIED（仅 fake） | 应用审核与 OAuth（AUTH-4）未进行 |
+| Core I0-A/B/C/D | CODE_VERIFIED | V5 PASS；schema v18 只能前滚 |
+| Lark 真实交付 / DEVICE / DEPLOYED | 未进行 | AUTH-5、AUTH-6 未授权；publisher 目前只支持 PDF/EPUB ≤5 MiB，不支持 ZIP |
+
+### 8.2 首个真实验收句：「把 MGM3782 A2 的全部原始要求、附件和 rubric 给我」逐件覆盖
+
+| 项 | 状态 | 说明 |
+|---|---|---|
+| 课程/学期身份 | fetched | 9 门在读（timeline inprogress）课程中唯一匹配 3782 的一门；具体学期字段本轮未单独核对 |
+| A2 组件识别 | fetched | assign「Assessment 2 (A2) (Weightage 30%)」+ lti「A2 Peer evaluation」，没有被猜成单一对象 |
+| 作业正文 | fetched | 网页快照（web_snapshot）加文本提取 |
+| 开放、截止日期 | fetched | 保留原文 |
+| 教师附件 | fetched | 《2026 Assessment 2 MGM3782 FIXED v6.pdf》410,506 B，sha256 `4871319345e2f203fb5100f805e321a3e6890d4029f244162758985325ccdcf0`，与绕过 gateway 的独立下载字节一致 |
+| rubric | fetched | gradingform_rubric_ranges，5 个维度 × 5 档，各维度最高分合计 100；25 档说明全部取到 |
+| 课程目录核对 | fetched | |
+| 明确关联的公告/修改通知 | explicitly_absent | 已检查，没有找到明确关联 A2 的通知 |
+| 装饰图标 | 不计入 | theme/image.php 文件类型图标 |
+| A2 Peer evaluation（lti） | external_handoff | 外部工具，内容不在 Moodle 上 |
+| 实例 ID | 信息性标注 | Monash 没有可靠来源；使用 course_module 身份（D009） |
+
+原件与派生物只保存在本机私有目录，没有进入 Git。
+
+### 8.3 费用与验证范围
+
+- 付费 API：百炼实际发出 3 次请求（直接调用 ASR 1 次、VL 1 次；经 M2 客户端 ASR 1 次；反例在发送前被拒绝），走新人免费额度；控制台账单未核对，记为未核实。其余 provider 零调用。
+- 工程模型：Sol 6.1 High 47 次 codex 会话，约 532 万 token；Luna High 验收 7+2 次会话；全部走订阅登录，不折算 API 价格。
+
+### 8.4 未通过或未开启的门（需要用户决定）
+
+1. 「A2 Peer evaluation」（LTI）是否算 A2 原始要求的一部分：如果算，完整包门保持未通过，需要另做 LTI 来源的接入；如果不算，assign 组件已满足完整性要求。
+2. 九地区的具体名单（S3、V2）。
+3. AUTH-2 扩展：私人材料外送、预算、filetrans 异步、VL 经 M3 的路径、Omni。
+4. AUTH-3 新的搜索 key；AUTH-4 WorkBuddy 应用审核（申请草稿已在私有目录备好）。
+5. AUTH-5：记忆迁移、Lark 测试群外发（还需先扩展 publisher 支持 ZIP）；AUTH-6 部署。
+
+### 8.5 回滚
+
+所有新能力在配置样例中默认关闭；school 的变化只有启用 mimi_capabilities 和 `fallback_providers: []`，回滚时还原该样例即可。考勤采集可以用 `MOODLE_TRANSPORT=browser`、`ATTENDANCE_CALENDAR_SOURCE=legacy` 回到旧路径。Core 的 schema v17/v18 只能前滚：回滚代码时必须保留 v18 兼容，不能降级 schema_meta。生产环境没有部署，所以没有生产回滚动作。

@@ -73,3 +73,50 @@ class ResearchExportTests(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class ExportBundleMCPTests(unittest.TestCase):
+    def test_schemas(self):
+        tools = {t['name']: t for t in rx.tools_list()}
+        self.assertEqual(set(tools), {'research_export', 'export_bundle'})
+        self.assertEqual(tools['research_export'], rx.TOOL)
+        self.assertEqual(tools['export_bundle']['inputSchema']['required'], ['format', 'material_refs'])
+
+    def test_unconfigured(self):
+        value = rx.call_tool('export_bundle', {'format': 'materials_pack', 'material_refs': ['ref-a']}, host_ctx={})
+        self.assertEqual(value['status'], 'unavailable')
+
+    def test_reject_bindings_and_wrong_task(self):
+        args = {'format': 'materials_pack', 'material_refs': ['ref-a']}
+        for key in ('owner', 'chat', 'budget', 'credential_ref', 'output_root', 'host_ctx'):
+            with self.assertRaises(ValueError):
+                rx.call_tool('export_bundle', dict(args, **{key: 'evil'}), host_ctx={})
+        with self.assertRaises(ValueError):
+            rx.call_tool('export_bundle', dict(args, task_ref='evil'), host_ctx={'task_ref': 'task-a'})
+
+    def test_fake_bundle_success(self):
+        from adapters.research_export.tests.test_bundle import BundleTests
+        fixture = BundleTests()
+        fixture.setUp()
+        self.addCleanup(fixture.doCleanups)
+        value = rx.call_tool('export_bundle', {'format': 'materials_pack', 'material_refs': ['ref-a'],
+                                             'task_ref': 'task-a'}, host_ctx=fixture.ctx)
+        self.assertEqual(value['status'], 'ok')
+        result = value['data']['capability_result']
+        with zipfile.ZipFile(result['data']['zip']) as archive:
+            self.assertIsNone(archive.testzip())
+            self.assertIn('manifest.json', archive.namelist())
+
+    def test_legacy_script_launch_without_pythonpath(self):
+        import subprocess
+        import sys
+        requests = [{'id': 1, 'method': 'tools/list'},
+                    {'id': 2, 'method': 'tools/call', 'params': {'name': 'export_bundle',
+                     'arguments': {'format': 'materials_pack', 'material_refs': ['ref-a']}}}]
+        process = subprocess.run([sys.executable, str(Path(rx.__file__).resolve())],
+            input='\n'.join(map(json.dumps, requests))+'\n', text=True, capture_output=True,
+            env={'PYTHONDONTWRITEBYTECODE': '1'}, cwd=Path(rx.__file__).resolve().parents[2])
+        self.assertEqual(process.returncode, 0, process.stderr)
+        replies = list(map(json.loads, process.stdout.splitlines()))
+        self.assertEqual(replies[0]['result']['tools'][0], rx.TOOL)
+        self.assertEqual(json.loads(replies[1]['result']['content'][0]['text'])['status'], 'unavailable')

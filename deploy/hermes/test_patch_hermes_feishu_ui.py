@@ -424,3 +424,15 @@ asyncio.run(main())
 '''
 
 if __name__=='__main__':unittest.main()
+
+
+class EvidenceModulePatchTests(unittest.TestCase):
+    setUp=PatchTests.setUp
+
+    def test_evidence_module_copied_and_result_import_rewritten(self):
+        changes=self.p.plan(self.root)
+        rel='assisthub_feishu_ui/feishu_evidence_views.py'
+        self.assertIn(rel,changes)
+        self.assertIn('from .feishu_result_cards import',changes[rel])
+        self.assertNotIn('from feishu_result_cards import',changes[rel])
+        compile(changes[rel],rel,'exec')

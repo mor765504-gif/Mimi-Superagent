@@ -1,0 +1,53 @@
+{
+  "task_ref": "synthetic-task",
+  "items": [
+    {
+      "evidence_id": "e0",
+      "material_ref": {
+        "source_ref": {
+          "source_id": "synthetic",
+          "source_profile": {
+            "source_id": "synthetic",
+            "authority": null,
+            "jurisdiction": "MY",
+            "campus": null,
+            "topic": null,
+            "official_urls": [],
+            "language": null,
+            "valid_from": null,
+            "valid_to": null,
+            "reviewed_at": null,
+            "access_mode": null
+          }
+        },
+        "revision": "r1",
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "mime": "text/plain",
+        "original_name": "synthetic.txt",
+        "blob_ref": "private:synthetic-blob",
+        "fetched_at": "2026-10-03T10:00:00Z",
+        "locators": [],
+        "kind": "original"
+      },
+      "locator": {
+        "kind": "paragraph",
+        "paragraph": 1
+      },
+      "excerpt": "合成原文 0",
+      "evidence_kind": "original",
+      "language": "zh",
+      "scope": null,
+      "published_at": null,
+      "effective_at": null,
+      "retrieved_at": "2026-10-03T10:00:00Z",
+      "derivation_refs": []
+    }
+  ],
+  "conflicts": [],
+  "missing_items": [],
+  "coverage": {
+    "status": "complete",
+    "scope": "合成范围"
+  },
+  "as_of": null
+}

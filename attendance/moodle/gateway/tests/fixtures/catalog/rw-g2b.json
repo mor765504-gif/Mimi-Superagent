@@ -1,0 +1,24 @@
+{
+  "timeline": {
+    "0": {"courses": [{"id": 7301, "shortname": "SYN8642 Workshop", "fullname": "Synthetic Systems Workshop", "term": "2026-T2"}], "nextoffset": 9},
+    "9": {"courses": [], "nextoffset": 9}
+  },
+  "state": {
+    "section": [{"id": 8301, "sectionnumber": 0, "parentsectionid": 0, "title": "Synthetic overview", "cmlist": [9301, 9302, 9303, 9304, 9305, 9306, 9307]}],
+    "cm": [
+      {"id": 9301, "sectionid": 8301, "modname": "Assignment", "module": "assign", "name": "Assessment 2 (A2) (Weightage 30%)", "uservisible": true, "visible": true},
+      {"id": 9302, "sectionid": 8399, "modname": "External tool", "module": "lti", "name": "A2 Peer evaluation", "uservisible": true, "visible": true},
+      {"id": 9303, "sectionid": 8301, "modname": "Assignment", "module": "assign", "name": "Assessment 20"},
+      {"id": 9304, "sectionid": 8301, "modname": "Assignment", "module": "assign", "name": "A21"},
+      {"id": 9305, "sectionid": 8301, "modname": "Assignment", "module": "assign", "name": "Week 2"},
+      {"id": 9306, "sectionid": 8301, "modname": "Assignment", "module": "assign", "name": "Assignment 21"},
+      {"id": 9307, "sectionid": 8301, "modname": "External tool", "module": "lti", "name": "Assessment Task 20"},
+      {"id": 9308, "sectionid": 8398, "modname": "File", "module": "resource", "name": "Synthetic file", "uservisible": true, "visible": true},
+      {"id": 9309, "sectionid": 8398, "modname": "URL", "module": "url", "name": "Synthetic link", "uservisible": true, "visible": true},
+      {"id": 9310, "sectionid": 8398, "modname": "Folder", "module": "folder", "name": "Synthetic folder", "uservisible": true, "visible": true},
+      {"id": 9311, "sectionid": 8398, "modname": "Text and media area", "module": "label", "name": "Synthetic text", "uservisible": true, "visible": true},
+      {"id": 9312, "sectionid": 8397, "modname": "Assignment", "module": "assign", "name": "Restricted synthetic assignment", "uservisible": false, "visible": true},
+      {"id": 9313, "sectionid": 8398, "modname": "Grade sync", "module": "gradesync", "name": "Synthetic grade sync", "uservisible": true, "visible": true}
+    ]
+  }
+}
