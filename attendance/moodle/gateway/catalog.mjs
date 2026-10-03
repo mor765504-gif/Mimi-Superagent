@@ -72,8 +72,9 @@ function timelineCourse(course,scope,base) {
 }
 function parseState(payload,course,scope,base) {
   const state=typeof payload==='string' ? JSON.parse(payload):payload;
-  if(!state || !Array.isArray(state.section) || !Array.isArray(state.cm)) throw new TypeError('Invalid course state');
-  const sectionIds=new Set();const cmIds=new Set();
+  if(!state || typeof state!=='object' || Array.isArray(state) || !Array.isArray(state.section) || !Array.isArray(state.cm)) throw new TypeError('Invalid course state');
+  const sectionIds=new Set();const cmIds=new Set();const gaps=[];
+  const relationGap=(kind,object_id,reason)=>({name:`${kind}:${course.course_id}:${object_id}:${reason}`,status:'not_checked',reason});
   const sections=state.section.map(section=>{
     const section_id=id(String(section?.id));
     if(!section_id || sectionIds.has(section_id)) throw new TypeError('Invalid section ID');
@@ -81,23 +82,24 @@ function parseState(payload,course,scope,base) {
     const sectionnumber=integer(section.sectionnumber ?? section.number);
     return {course_id:course.course_id,section_id,parent_section_id:id(String(section.parentsectionid ?? section.parentid ?? section.parent_section_id)),sectionnumber,number:sectionnumber,name:section.title || section.name || null,collapsed:section.collapsed===true};
   });
-  for(const section of sections) if(section.parent_section_id!==null && !sectionIds.has(section.parent_section_id)) throw new TypeError('Unknown parent section');
+  for(const section of sections) if(section.parent_section_id!==null && !sectionIds.has(section.parent_section_id)) gaps.push(relationGap('section',section.section_id,'parent_section_not_listed'));
   const objects=state.cm.map(cm=>{
     const cmid=id(String(cm?.id));
     if(!cmid || cmIds.has(cmid)) throw new TypeError('Invalid cm ID');
     cmIds.add(cmid);
     const section_id=id(String(cm.sectionid));
-    if(section_id!==null && !sectionIds.has(section_id)) throw new TypeError('Unknown cm section');
+    const section_listed=sectionIds.has(section_id);
+    if(!section_listed) gaps.push(relationGap('cm',cmid,'section_not_listed'));
     const parent=sections.find(s=>s.section_id===section_id);
-    return {course_id:course.course_id,section_id,sectionnumber:integer(cm.sectionnumber) ?? parent?.sectionnumber ?? null,object_ref:ref(scope,course.course_id,'course_module',cmid),cmid,
+    return {course_id:course.course_id,section_id,section_listed,sectionnumber:integer(cm.sectionnumber) ?? parent?.sectionnumber ?? null,object_ref:ref(scope,course.course_id,'course_module',cmid),cmid,
       // Moodle format state exposes cm.id, not the activity's instance ID.
       module_instance_id:id(String(cm.instance ?? cm.module_instance_id)),module_type:cm.modname || null,name:cm.name || 'Unknown activity',
       access_restrictions:cm.uservisible===false || cm.hascmrestrictions===true ? {uservisible:cm.uservisible ?? null,hascmrestrictions:cm.hascmrestrictions ?? null}:null,
       url:safeLink(cm.url,base),anchor:cm.anchor ?? null,visible:cm.visible ?? null,stealth:cm.stealth ?? null,uservisible:cm.uservisible ?? null,hascmrestrictions:cm.hascmrestrictions ?? null,indent:cm.indent ?? null,groupmode:cm.groupmode ?? null,module:cm.module ?? null,plugin:cm.plugin ?? null};
   });
   // cmlist is a discovered membership list, not permission to fetch missing IDs.
-  for(const section of state.section) if(Array.isArray(section.cmlist) && section.cmlist.some(cmid=>!cmIds.has(id(String(cmid))))) throw new TypeError('Missing listed cm');
-  return {records:[...sections.map(s=>record('sections',s)),...objects.map(o=>record('objects',o))],follow:[],gaps:objects.map(moduleGap).filter(Boolean)};
+  for(const section of state.section) if(Array.isArray(section.cmlist) && section.cmlist.some(cmid=>!cmIds.has(id(String(cmid))))) gaps.push(relationGap('section',id(String(section.id)),'cm_not_listed'));
+  return {records:[...sections.map(s=>record('sections',s)),...objects.map(o=>record('objects',o))],follow:[],gaps:[...gaps,...objects.map(moduleGap).filter(Boolean)]};
 }
 function htmlRoute(raw,base) {
   const url=new URL(raw);const root=new URL(base);
@@ -179,10 +181,9 @@ export async function listCatalog(transport, scope, cursor=null) {
         if(task.kind==='timeline') {
           const payload=response.data;
           if(!payload || !Array.isArray(payload.courses) || !(payload.nextoffset===-1 || integer(payload.nextoffset)!==null)) throw new TypeError('Invalid timeline page');
-          if(payload.nextoffset>0 && payload.nextoffset<=task.offset) throw new TypeError('Timeline did not advance');
           const courses=payload.courses.map(c=>timelineCourse(c,scope,base));
           const follow=courses.filter(c=>!emitted.has(identity('courses',c))).map(course=>({kind:'state',course,url:course.url}));
-          if(payload.nextoffset>0) follow.push({kind:'timeline',offset:payload.nextoffset,url:startUrl,course:null});
+          if(courses.length && payload.nextoffset>task.offset) follow.push({kind:'timeline',offset:payload.nextoffset,url:startUrl,course:null});
           parsed={records:courses.map(c=>record('courses',c)),follow,gaps:[]};
         } else if(task.kind==='state') parsed=parseState(response.data,task.course,scope,base);
         else {
@@ -212,19 +213,25 @@ export async function listCatalog(transport, scope, cursor=null) {
   const all=[...entries,...transient];
   if(htmlFallback) all.push({name:'catalog:html-fallback',status:'not_checked'});
   data.coverage=coverage('all enrolled timeline courses and discovered Moodle course-format modules',all);
-  const gaps=all.filter(e=>!['fetched','explicitly_absent'].includes(e.status));
+  // Gateway v1 gaps are strictly {name,status}; retain diagnostic reasons in
+  // catalog coverage and in each relation gap's stable name.
+  const gaps=all.filter(e=>!['fetched','explicitly_absent'].includes(e.status)).map(({name,status})=>({name,status}));
   if(!gaps.length && !emitted.size) return GatewayResult({protocol_version:PROTOCOL_VERSION,request_id,outcome:'empty',data:[],coverage_gaps:[],evidence,error:null});
   return result(request_id,data,gaps,evidence);
 }
 
 const normalized = value => (value ?? '').toLowerCase().replace(/\s+/g,' ').trim();
+const assessmentText = value => normalized(value).replace(/[()]/g,' ').replace(/\s+/g,' ').trim();
+const assessmentTwo = /\b(?:a\s*2|assignment\s*2|assessment\s*(?:task\s*)?2)\b/;
 function courseMatch(course,query) {
   const q=normalized(query);
   const fields=[course.code,course.name,course.term,course.campus,...course.aliases].map(normalized);
+  const codes=[course.code,course.name].flatMap(field=>normalized(field).match(/\b[a-z]{3}\d{4}\b/g) ?? []);
   return !q || q.split(' ').every(token=>{
     // A numeric code is an alias of the complete numeric suffix, never a
     // substring of a different course such as MGM13782 or MGM37820.
-    if(/^\d+$/.test(token)) return fields.some(field=>field.match(/\d+/g)?.includes(token));
+    if(/^\d+$/.test(token)) return /^\d{4}$/.test(token) && codes.some(code=>code.slice(-4)===token);
+    if(/^[a-z]{3}\d{4}$/.test(token)) return codes.includes(token);
     return fields.some(field=>field.includes(token));
   });
 }
@@ -237,16 +244,17 @@ export function resolveReference(catalog, query, scope) {
   const empty=()=>GatewayResult({protocol_version:PROTOCOL_VERSION,request_id,outcome:'empty',data:[],coverage_gaps:[],evidence:[],error:null});
   if(catalog?.outcome==='empty') return empty();
   if(!index || !index.scope || index.scope.site_ref!==scope.site_ref || index.scope.account_ref!==scope.account_ref) return failure(request_id,'denied','catalog_scope_mismatch');
-  const match=normalized(query).match(/\b(?:a\s*2|assignment\s*2|assessment\s*2)\b/);
-  const part=match ? normalized(query).match(/\bpart\s+([a-z])\b/):null;
-  let courseQuery=match ? normalized(query).replace(match[0],'').trim():query;
+  const text=assessmentText(query);const match=text.match(assessmentTwo);
+  const part=match ? text.match(/\bpart\s+([a-z])\b/):null;
+  let courseQuery=match ? text.replace(match[0],'').trim():query;
   if(part) courseQuery=courseQuery.replace(part[0],'').trim();
   const courses=index.courses.filter(c=>(scope.course_id==null || String(c.course_id)===String(scope.course_id)) && (scope.term==null || normalized(c.term)===normalized(scope.term)) && (scope.campus==null || normalized(c.campus)===normalized(scope.campus)) && courseMatch(c,courseQuery));
-  const candidates=match ? index.objects.filter(o=>courses.some(c=>c.course_id===o.course_id) && ['assign','lti'].includes(o.module_type) && /\b(?:a\s*2|assignment\s*2|assessment\s*2)\b/i.test(o.name) && (!part || normalized(o.name).match(/\bpart\s+([a-z])\b/)?.[1]===part[1])):courses;
-  const components=match && candidates.length>1 && new Set(candidates.map(c=>c.course_id)).size===1 ? candidates:[];
+  const candidates=match ? index.objects.filter(o=>courses.some(c=>c.course_id===o.course_id) && ['assign','lti'].includes(o.module_type) && assessmentTwo.test(assessmentText(o.name)) && (!part || normalized(o.name).match(/\bpart\s+([a-z])\b/)?.[1]===part[1])):courses;
+  const components=match && courses.length===1 && candidates.length>1 ? candidates:[];
   const complete=index.coverage?.complete_within_scope===true;
   const gaps=[...sourceGaps]; if(!complete && !gaps.length) gaps.push({name:'catalog-unchecked',status:'not_checked'});
   if(!candidates.length && !gaps.length) return empty();
-  const data={resolution:!candidates.length ? 'not_found':components.length ? 'components':candidates.length===1 && complete ? 'resolved':'ambiguous',object_ref:candidates.length===1 && complete ? candidates[0].object_ref:null,candidates,components};
+  const unique=courses.length===1 && candidates.length===1 && (!match || complete);
+  const data={resolution:!candidates.length ? 'not_found':components.length ? 'components':unique ? 'resolved':'ambiguous',object_ref:unique ? candidates[0].object_ref:null,candidates,components};
   return result(request_id,data,gaps);
 }

@@ -77,7 +77,7 @@ test('term campus name and explicit alias narrow the course', async () => {
   for (const query of ['3782','SCM','Supply Chain Management']) {
     const result = resolveReference(index,query,{...scope,term:'2026-S2',campus:'MY'});
     assert.equal(result.data.candidates.length,1);assert.equal(result.data.candidates[0].course_id,41);
-    assert.equal(result.data.object_ref,null);assert.equal(result.outcome,'partial');
+    assert.deepEqual(result.data.object_ref,result.data.candidates[0].object_ref);assert.equal(result.data.resolution,'resolved');assert.equal(result.outcome,'partial');
   }
 });
 test('A2 Part A/B returns explicit components, never a single object', async () => {
@@ -112,7 +112,7 @@ test('discovered dashboard courses are followed and their section-only page inhe
 });
 test('course numeric aliases are exact and query may contain a term or a specific A2 part', async () => {
   const {resolveReference}=await api(); const index=await catalog();
-  const term=resolveReference(index,'3782 2026-S2',scope); assert.equal(term.data.candidates.length,1); assert.equal(term.data.candidates[0].course_id,41);assert.equal(term.data.object_ref,null);
+  const term=resolveReference(index,'3782 2026-S2',scope); assert.equal(term.data.candidates.length,1); assert.equal(term.data.candidates[0].course_id,41);assert.deepEqual(term.data.object_ref,term.data.candidates[0].object_ref);
   const part=resolveReference(index,'3782 A2 Part A',{...scope,term:'2026-S2'}); assert.equal(part.data.candidates.length,1); assert.equal(part.data.candidates[0].object_ref.object_id,901);assert.equal(part.data.object_ref,null);
   const changed=structuredClone(index); changed.data.courses.push({...changed.data.courses[0],course_id:99,code:'MGM13782',name:'MGM13782 Synthetic',aliases:[]});
   assert.equal(resolveReference(changed,'3782',scope).data.candidates.length,2);
@@ -216,15 +216,146 @@ test('RW-G2 AJAX item budget resumes without missing or duplicate rows',async()=
   assert.equal(rows.length,13);assert.equal(new Set(rows).size,13);
   assert.equal(value.outcome,'partial','Prior unknown modules remain gaps across budget cursors');
 });
-test('RW-G2 timeline loops, malformed pages and malformed cm arrays are parse gaps',async()=>{
+test('RW-G2 malformed pages and malformed cm identities are parse gaps',async()=>{
   const {listCatalog}=await api();
-  for(const pages of [{0:{courses:[],nextoffset:1},1:{courses:[],nextoffset:1}},{0:{courses:null,nextoffset:0}},{0:{courses:[{id:'bad'}],nextoffset:0}}]) {
+  for(const pages of [{0:{courses:null,nextoffset:0}},{0:{courses:[{id:'bad'}],nextoffset:0}}]) {
     const value=await listCatalog(ajaxTransport(pages,{}),scope);
     assert.equal(value.outcome,'partial');assert.ok(value.coverage_gaps.some(g=>g.status==='parse_failed'));
   }
   const s=states();s[7101]=JSON.stringify({section:[],cm:[{id:0,modname:'page'}]});
   const value=await listCatalog(ajaxTransport(timeline(),s),scope);
   assert.ok(value.coverage_gaps.some(g=>g.name==='course:7101:state' && g.status==='parse_failed'));
+});
+
+const repairFixture = () => jsonFixture('rw-g2b');
+async function repairCatalog(options={}) {
+  const {listCatalog}=await api();const fixture=repairFixture();
+  return listCatalog(ajaxTransport(fixture.timeline,{7301:JSON.stringify(fixture.state)},options),scope);
+}
+
+test('RW-G2b orphan modules retain identity, restrictions and per-module coverage reasons',async()=>{
+  const value=GatewayResult(await repairCatalog());const fixture=repairFixture();
+  assert.equal(value.data.objects.length,fixture.state.cm.length);
+  assert.equal(value.data.cursor,null);assert.equal(value.outcome,'partial');
+  assert.ok(!value.coverage_gaps.some(g=>g.status==='parse_failed'));
+  for(const cm of fixture.state.cm) {
+    const object=value.data.objects.find(o=>o.cmid===cm.id);
+    assert.equal(object.section_id,cm.sectionid);assert.equal(object.module_type,cm.modname);
+    assert.equal(object.section_listed,cm.sectionid===8301);
+    assert.equal(object.object_ref.object_id,cm.id);
+    if(cm.sectionid!==8301) {
+      const gap=value.data.coverage.items.find(g=>g.name===`cm:7301:${cm.id}:section_not_listed`);
+      assert.ok(gap);assert.equal(gap.status,'not_checked');assert.equal(gap.reason,'section_not_listed');
+      assert.ok(value.coverage_gaps.some(g=>g.name===gap.name && g.status==='not_checked'));
+    }
+  }
+  assert.equal(value.data.objects.find(o=>o.cmid===9312).access_restrictions.uservisible,false);
+  assert.ok(value.data.coverage.items.some(g=>g.name==='module:7301:9302' && g.status==='external_handoff'));
+  assert.equal(value.data.coverage.complete_within_scope,false);
+});
+
+test('RW-G2b isolated parent and cmlist anomalies remain local coverage gaps',async()=>{
+  const {listCatalog}=await api();const fixture=repairFixture();
+  fixture.state.section[0].parentsectionid=8396;fixture.state.section[0].cmlist.push(9399);
+  const value=await listCatalog(ajaxTransport(fixture.timeline,{7301:fixture.state}),scope);
+  assert.equal(value.data.sections[0].parent_section_id,8396);
+  assert.equal(value.data.objects.length,fixture.state.cm.length);
+  assert.ok(value.data.coverage.items.some(g=>g.reason==='parent_section_not_listed' && g.status==='not_checked'));
+  assert.ok(value.data.coverage.items.some(g=>g.reason==='cm_not_listed' && g.status==='not_checked'));
+  assert.ok(!value.coverage_gaps.some(g=>g.status==='parse_failed'));
+});
+
+test('RW-G2b structural corruption still fails only the affected course',async t=>{
+  const {listCatalog}=await api();const good={section:[{id:8501}],cm:[{id:9501,sectionid:8501,modname:'page'}]};
+  const badStates={null:null,array:[],sections:{section:{},cm:[]},modules:{section:[],cm:{}},duplicateSection:{section:[{id:8401},{id:8401}],cm:[]},duplicateCm:{section:[],cm:[{id:9401},{id:9401}]}};
+  for(const [name,bad] of Object.entries(badStates)) await t.test(name,async()=>{
+    const page={courses:[{id:7401,shortname:'SYN1357'},{id:7501,shortname:'SYN9753'}],nextoffset:0};
+    const value=await listCatalog(ajaxTransport({0:page},{7401:JSON.stringify(bad),7501:JSON.stringify(good)}),scope);
+    assert.equal(value.data.objects.length,1);assert.equal(value.data.objects[0].cmid,9501);
+    assert.ok(value.coverage_gaps.some(g=>g.name==='course:7401:state' && g.status==='parse_failed'));
+    assert.ok(value.data.coverage.items.some(g=>g.name==='course:7501:state' && g.status==='fetched'));
+  });
+});
+
+test('RW-G2b empty timeline page terminates even with unchanged or advancing nextoffset',async()=>{
+  const {listCatalog}=await api();
+  for(const nextoffset of [9,10,-1,0]) {
+    const fixture=repairFixture();fixture.timeline[9].nextoffset=nextoffset;
+    const transport=ajaxTransport(fixture.timeline,{7301:{section:[],cm:[]}});
+    const value=await listCatalog(transport,scope);
+    assert.equal(value.outcome,'ok');assert.equal(value.data.cursor,null);assert.deepEqual(value.coverage_gaps,[]);
+    assert.deepEqual(transport.calls.filter(c=>c.methodname===timelineMethod).map(c=>c.args.offset),[0,9]);
+    assert.equal(value.data.coverage.complete_within_scope,true);
+  }
+  const transport=ajaxTransport({0:{courses:[],nextoffset:9}},{});
+  assert.equal((await listCatalog(transport,scope)).outcome,'empty');assert.equal(transport.calls.length,1);
+});
+
+test('RW-G2b nonempty timeline page with nonadvancing offset is retained and terminates',async()=>{
+  const {listCatalog}=await api();
+  for(const nextoffset of [9,3,0,-1]) {
+    const pages={0:{courses:[{id:7301}],nextoffset:9},9:{courses:[{id:7302}],nextoffset}};
+    const transport=ajaxTransport(pages,{7301:{section:[],cm:[]},7302:{section:[],cm:[]}});
+    const value=await listCatalog(transport,scope);
+    assert.equal(value.outcome,'ok');assert.deepEqual(value.data.courses.map(c=>c.course_id),[7301,7302]);
+    assert.equal(value.data.cursor,null);assert.equal(transport.calls.length,4);
+  }
+});
+
+test('RW-G2b unique course resolves from shortname or fullname despite unrelated catalog gaps',async()=>{
+  const {resolveReference}=await api();const value=await repairCatalog();
+  for(const field of ['code','name']) {
+    const index=structuredClone(value);index.data.courses[0].code=null;index.data.courses[0].name='Synthetic workshop';
+    index.data.courses[0][field]='Synthetic SYN8642 workshop';
+    for(const query of ['8642','SYN8642','syn8642']) {
+      const r=GatewayResult(resolveReference(index,query,scope));
+      assert.equal(r.data.resolution,'resolved');assert.equal(r.data.object_ref.object_id,7301);
+      assert.equal(r.outcome,'partial');assert.deepEqual(r.coverage_gaps,value.coverage_gaps);
+    }
+  }
+  for(const invalid of ['SYN18642','SYN86420','XSYN8642','SYN8642X']) {
+    const index=structuredClone(value);index.data.courses[0].code=invalid;index.data.courses[0].name='Synthetic workshop';
+    for(const query of ['8642','SYN8642']) assert.equal(resolveReference(index,query,scope).data.resolution,'not_found');
+  }
+  const index=structuredClone(value);index.data.courses[0].code=null;index.data.courses[0].name='Synthetic workshop 8642';
+  assert.equal(resolveReference(index,'8642',scope).data.resolution,'not_found');
+});
+
+test('RW-G2b A2 aliases return assign and lti components without confusing larger numbers',async()=>{
+  const {resolveReference}=await api();const value=await repairCatalog();
+  for(const query of ['8642 A2','SYN8642 (a 2)','A2','Assessment 2','Assignment 2','Assessment Task 2','(A2)','8642 Assessment (Task) (2)']) {
+    const r=GatewayResult(resolveReference(value,query,scope));
+    assert.equal(r.data.resolution,'components',query);assert.equal(r.data.object_ref,null);
+    assert.deepEqual(r.data.components.map(o=>[o.cmid,o.module_type]),[[9301,'assign'],[9302,'lti']]);
+    assert.deepEqual(r.coverage_gaps,value.coverage_gaps);
+  }
+  for(const title of ['A2','Assessment 2','Assignment 2','Assessment Task 2','(a 2)','Assessment (Task) (2)']) {
+    const index=structuredClone(value);index.data.objects.find(o=>o.cmid===9301).name=title;
+    assert.deepEqual(resolveReference(index,'A2',scope).data.components.map(o=>o.cmid),[9301,9302],title);
+  }
+});
+
+test('RW-G2b multiple terms remain ambiguous even when only one course has matching components',async()=>{
+  const {resolveReference}=await api();const value=await repairCatalog();
+  value.data.courses.push({...value.data.courses[0],course_id:7302,term:'2025-T2',object_ref:{...value.data.courses[0].object_ref,course_id:7302,object_id:7302}});
+  for(const query of ['8642','8642 A2','A2']) {
+    const r=resolveReference(value,query,scope);assert.equal(r.data.resolution,'ambiguous');assert.equal(r.data.object_ref,null);assert.deepEqual(r.data.components,[]);
+  }
+  assert.equal(resolveReference(value,'8642',{...scope,term:'2026-T2'}).data.resolution,'resolved');
+  assert.equal(resolveReference(value,'8642 A2',{...scope,term:'2026-T2'}).data.resolution,'components');
+});
+
+test('RW-G2b orphan coverage reasons survive item-budget continuation without lost modules',async()=>{
+  const {listCatalog}=await api();const fixture=repairFixture();
+  const transport=ajaxTransport(fixture.timeline,{7301:JSON.stringify(fixture.state)},{policy:{max_items:2}});
+  let cursor=null;let final;const modules=[];let attempts=0;
+  do {
+    final=GatewayResult(await listCatalog(transport,scope,cursor));modules.push(...final.data.objects);cursor=final.data.cursor;
+    assert.ok(++attempts<20);
+  }while(cursor);
+  assert.equal(modules.length,fixture.state.cm.length);assert.equal(new Set(modules.map(o=>o.cmid)).size,modules.length);
+  assert.equal(final.data.coverage.items.filter(g=>g.reason==='section_not_listed').length,7);
+  assert.ok(!final.coverage_gaps.some(g=>g.status==='parse_failed'));
 });
 test('RW-G2 valid empty AJAX catalog is empty; known modules can be fully enumerated',async()=>{
   const {listCatalog}=await api();
