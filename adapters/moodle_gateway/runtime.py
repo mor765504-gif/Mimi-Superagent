@@ -8,6 +8,8 @@ import copy
 import hashlib
 import json
 import os
+import re
+import stat
 from pathlib import Path
 from . import ports, contract
 from .node_client import NodeGatewayClient
@@ -110,8 +112,43 @@ class RuntimeNodeClient(NodeGatewayClient):
         return super().call(operation,p,request_id=request_id)
 
 
+def publisher_status(*, environ=None):
+    """Configuration only; no token request, filesystem read or external send."""
+    env = os.environ if environ is None else environ
+    domain = env.get('FEISHU_DOMAIN')
+    if domain and domain.strip() and domain != 'lark':
+        raise ValueError('lark_domain_required')
+    return 'configured' if domain == 'lark' and all(
+        isinstance(env.get(k), str) and env[k].strip()
+        for k in ('FEISHU_APP_ID', 'FEISHU_APP_SECRET')) else 'unavailable'
+
+
+def read_original_package(staging_dir, package_ref):
+    """Read only a private digest-addressed ZIP made by OriginalPackager."""
+    from adapters.p34_host.documents import DOCUMENT_LIMIT
+    if not isinstance(package_ref, str) or not re.fullmatch(r'package:[0-9a-f]{64}', package_ref):
+        raise ValueError('opaque_package_required')
+    root = Path(staging_dir)
+    info = root.lstat()
+    if (not root.is_absolute() or root.resolve() != root or not stat.S_ISDIR(info.st_mode)
+            or info.st_uid != os.getuid() or info.st_mode & 0o077):
+        raise ValueError('private_staging_required')
+    sha = package_ref.split(':', 1)[1]
+    fd = os.open(root / ('package-' + sha + '.zip'), os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    with os.fdopen(fd, 'rb') as f:
+        info = os.fstat(f.fileno())
+        if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid()
+                or info.st_mode & 0o077 or not 0 < info.st_size <= DOCUMENT_LIMIT):
+            raise ValueError('private_package_limit')
+        data = f.read(DOCUMENT_LIMIT + 1)
+    if len(data) != info.st_size or hashlib.sha256(data).hexdigest() != sha:
+        raise ValueError('package_integrity_failed')
+    return {'media_type': 'application/zip', 'content': data, 'original_name': 'moodle-originals.zip'}
+
+
 def runtime_factory(config, *, environ=None, node=None):
     env=dict(os.environ if environ is None else environ);config=copy.deepcopy(config)
+    state = publisher_status(environ=env)
     if not config.get('core_host_socket') or os.path.realpath(config['core_host_socket'])==os.path.realpath(config['core_socket']):
         raise ValueError('Separate owner-only Core host socket required')
     def build(store, *, owner_ref, scope):
@@ -125,5 +162,14 @@ def runtime_factory(config, *, environ=None, node=None):
             core=port,env=node_env,timeout_s=config['limits'].get('gateway_timeout_s',120))
         service.packager=OriginalPackager(port.read_blob,max_file_bytes=port.max_bytes,
             max_bundle_bytes=config['limits'].get('max_bundle_bytes',512*1024*1024))
+        if state == 'configured':
+            binding = config.get('delivery_binding')
+            if not isinstance(binding, dict) or not isinstance(binding.get('chat_ref'), str) or not binding['chat_ref'].strip():
+                raise ValueError('publisher_delivery_binding_required')
+            staging = env['ASSISTHUB_MATERIAL_STAGING_DIR']
+            documents = ports.MoodleLarkFiles.from_environment(chat=binding['chat_ref'],
+                state_dir=Path(staging) / 'publisher-state', environ=env)
+            service.publisher = ports.DocumentPublisher(documents,
+                lambda ref: read_original_package(staging, ref), binding)
         return service
     return build
