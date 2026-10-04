@@ -36,7 +36,10 @@ def fixture_test(item, accepted, version):
                 from adapters.capability_contracts import CapabilityResult, to_core_semantics
                 result = contract.to_capability_result(item['payload'])
                 self.assertIsInstance(result, CapabilityResult)
-                self.assertEqual(result.status, item['expected_status'])
+                # The shared legacy fixture's generic denied has no observed
+                # permission cause; R5 no longer treats it as authorization.
+                expected = 'unavailable' if original['outcome'] == 'denied' and original['error']['code'] == 'denied' else item['expected_status']
+                self.assertEqual(result.status, expected)
                 self.assertEqual(result.to_dict()['gaps'], original['coverage_gaps'])
                 self.assertEqual(result.to_dict()['evidence_refs'], original['evidence'])
                 self.assertEqual(result.to_dict()['data'], None if original['outcome'] == 'empty' else original,
