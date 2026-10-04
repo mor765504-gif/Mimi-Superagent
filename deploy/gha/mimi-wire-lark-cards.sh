@@ -64,15 +64,30 @@ fi
 for unit in "${UNITS[@]}"; do
   shown=$(systemctl show "$unit" -p User -p WorkingDirectory -p ExecStart)
   resolved=$("$PY" - "$shown" <<'PYTARGET'
-import pathlib,re,sys
+import pathlib,re,stat,sys
 rows=dict(line.partition('=')[::2] for line in sys.argv[1].splitlines() if '=' in line)
-user=rows.get('User','');root=pathlib.Path(rows.get('WorkingDirectory',''))
-exe=re.search(r'\bpath=([^ ;]+)',rows.get('ExecStart',''))
-if not re.fullmatch(r'[A-Za-z_][A-Za-z0-9_-]*',user) or user=='root' or not root.is_absolute() or root.resolve()!=root or not exe:
+user=rows.get('User','')
+executables=re.findall(r'\bpath=([^ ;]+)',rows.get('ExecStart',''))
+if not re.fullmatch(r'[A-Za-z_][A-Za-z0-9_-]*',user) or user=='root' or len(executables)!=1:
     raise SystemExit('ABORT service target missing or ambiguous')
-python=pathlib.Path(exe[1])
-if python != root/'venv/bin/python' or not python.is_file():
+exe=executables[0]
+match=re.fullmatch(r'(/.+)/venv/bin/(?:python|hermes)',exe)
+if not match or str(pathlib.Path(exe))!=exe:
     raise SystemExit('ABORT service interpreter does not belong to Hermes installation')
+root=pathlib.Path(match[1])
+python=root/'venv/bin/python'
+try:
+    # WorkingDirectory is the profile home, not the shared code installation.
+    if not root.is_absolute() or root.resolve(strict=True)!=root:
+        raise SystemExit('ABORT Hermes installation root missing or ambiguous')
+    metadata=root.stat()
+    if not stat.S_ISDIR(metadata.st_mode) or metadata.st_uid!=0 or metadata.st_mode & 0o022:
+        raise SystemExit('ABORT Hermes installation root must be a root-owned non-writable directory')
+    resolved=python.resolve(strict=True)
+    if not resolved.is_relative_to(root) or not stat.S_ISREG(resolved.stat().st_mode):
+        raise SystemExit('ABORT service interpreter does not belong to Hermes installation')
+except (OSError,RuntimeError):
+    raise SystemExit('ABORT Hermes installation root or interpreter unavailable')
 print(user);print(root);print(python)
 PYTARGET
   )
@@ -80,8 +95,13 @@ PYTARGET
   rest=${resolved#*$'\n'}; ROOTS+=("${rest%%$'\n'*}"); PYS+=("${rest#*$'\n'}")
   systemctl is-active --quiet "$unit"
 done
-[[ "${ROOTS[0]}" = "${ROOTS[1]}" ]]
+if [[ "${ROOTS[0]}" != "${ROOTS[1]}" ]]; then
+  printf '%s\n' 'ABORT services do not share a Hermes installation' >&2
+  exit 1
+fi
 TARGET=${ROOTS[0]}
+# Bootstrap Python only stages and resolves targets; patch/restore use Hermes.
+PY=${PYS[0]}
 step 'BACKUP shared patched files'
 install -d -m 0700 "$BK"
 "$PY" "$SOURCE/deploy/hermes/patch_hermes_feishu_ui.py" "$TARGET" --check > "$BK/check.log" 2>&1
