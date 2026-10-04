@@ -9,6 +9,7 @@ by another POST. This is message delivery evidence, not desktop acceptance.
 """
 import argparse
 import asyncio
+from dataclasses import asdict
 import hashlib
 import http.client
 import json
@@ -28,9 +29,9 @@ from adapters.capability_contracts import CapabilityResult, EvidenceItem, Eviden
 from adapters.moodle_gateway.ports import MoodleLarkFiles
 from adapters.p34_host.documents import LarkHTTP
 from adapters.p34_host.private import directory, load_json
-from feishu_evidence_views import build_evidence_view
+from feishu_evidence_views import build_evidence_view, evidence_table_csv
 from feishu_result_cards import card_metrics, render_result, validate_result
-from feishu_ui_delivery import TrustedTurn, UiStore, deliver_once, digest
+from feishu_ui_delivery import NAMESPACE, TrustedTurn, UiStore, deliver_once, digest
 
 
 SAMPLE_NAMES = ('evidence_ok', 'evidence_unknown', 'evidence_partial',
@@ -90,9 +91,13 @@ def validate_card(card: dict) -> None:
         raise ValueError('card_component_limit')
 
 
-def render_sample(name: str) -> dict:
+def render_sample(name: str, *, table_status='unknown') -> dict:
     result, pack = build_sample(name)
-    semantic = build_evidence_view('evidence', result=result.to_dict(), pack=pack.to_dict())
+    options={}
+    if name=='evidence_large':
+        artifact=evidence_table_csv(result=result.to_dict(),pack=pack.to_dict())
+        options['file_delivery']=dict(name=artifact['name'],row_count=artifact['row_count'],status=table_status)
+    semantic = build_evidence_view('evidence', result=result.to_dict(), pack=pack.to_dict(),**options)
     card = render_result(validate_result(semantic))
     validate_card(card)
     return card
@@ -261,14 +266,15 @@ class SampleSender:
 
         return asyncio.run(deliver_once(store, turn, 'interactive', payload, send, readback))
 
-    def send_original(self, content: bytes) -> dict:
+    def send_original(self, content: bytes, *, media_type='application/pdf',
+                      name='u5-synthetic-original.pdf', delivery_id=None) -> dict:
         self._ready()
         documents = MoodleLarkFiles.from_environment(chat=self.chat, state_dir=self.state_dir / 'files',
             environ=self.environ, transport=self)
-        delivery_id = 'u5-original:' + digest([self.app_id, self.chat, 'original_file'])
+        delivery_id = delivery_id or 'u5-original:' + digest([self.app_id, self.chat, 'original_file'])
         mid = None
         try:
-            key = documents.upload_file(content, 'application/pdf', 'u5-synthetic-original.pdf', delivery_id)
+            key = documents.upload_file(content, media_type, name, delivery_id)
             cached = load_json(documents._path(delivery_id))['status'] in ('sent', 'unknown')
             receipt = documents.send_document(key, self.chat, delivery_id)
             # Cached sent/unknown states carry no current readback evidence.
@@ -291,6 +297,30 @@ class SampleSender:
             except Exception:
                 pass
         return {'status': 'unknown', 'message_id': mid}
+
+    def send_large(self) -> dict:
+        """The 100-row sample exercises the same full-table CSV and file note."""
+        self._ready()
+        store=UiStore(self.state_dir/'cards.json')
+        turn=TrustedTurn(self.app_id,'default',self.chat,'synthetic-u5-user',
+                         'synthetic-u5-samples','evidence_large','synthetic-u5-root')
+        prior=store.peek_delivery(turn)
+        if prior:
+            # Preserve the initial card's file note/fingerprint across recovery;
+            # an unknown file/card never triggers another POST.
+            status=prior.get('table_status','unknown')
+        else:
+            result,pack=build_sample('evidence_large')
+            artifact=evidence_table_csv(result=result.to_dict(),pack=pack.to_dict())
+            receipt=self.send_original(artifact['content'],media_type=artifact['media_type'],
+                name=artifact['name'],delivery_id='u5-large:'+digest([self.app_id,self.chat,'evidence_large']))
+            status=receipt['status']
+        card=render_sample('evidence_large',table_status=status)
+        store.begin_delivery(turn,digest(['interactive',json.dumps(card,ensure_ascii=False)]))
+        with store.transaction() as state:
+            state['deliveries'][digest([NAMESPACE,asdict(turn),'result'])]['table_status']=status
+        receipt=self.send_card('evidence_large',card)
+        return receipt if status=='delivered' else dict(receipt,status='unknown')
 
 
 class _Parser(argparse.ArgumentParser):
@@ -334,7 +364,8 @@ def main(argv=None, *, stdin=None, stdout=None, stderr=None, environ=None,
         return 1
     for name in names:
         try:
-            receipt = sender.send_original(pdf) if name == 'original_file' else sender.send_card(name, rendered[name])
+            receipt = (sender.send_original(pdf) if name == 'original_file' else
+                       sender.send_large() if name == 'evidence_large' else sender.send_card(name, rendered[name]))
         except Exception:
             receipt = {'status': 'unknown'}
         status = 'delivered' if receipt.get('status') == 'delivered' else 'unknown'

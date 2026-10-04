@@ -258,7 +258,7 @@ class UiStore:
             return e['status']
 
     def begin_delivery(self,turn,payload_digest,*,slot='result'):
-        if slot not in ('result','progress'):raise ValueError('invalid_delivery_slot')
+        if slot not in ('result','progress','evidence_file'):raise ValueError('invalid_delivery_slot')
         key=digest([NAMESPACE,asdict(turn),slot])
         with self.transaction() as state:
             if key not in state['deliveries']:
@@ -399,6 +399,8 @@ def present_result(args,**kwargs):
         memory=_memory(bound)
         if memory['finished']:return json.dumps(dict(status='consumed'))
         memory['view']=view
+        memory.pop('evidence_delivery',None)
+        memory.pop('uncovered',None)
         return json.dumps(dict(status='staged'),ensure_ascii=False)
     except ValueError as exc:return json.dumps(dict(status='invalid',reason=str(exc)))
 
@@ -549,6 +551,7 @@ async def final_card(bound,text):
     from feishu_result_cards import render_result,CardLimitExceeded,DetailDocumentRequired
     m=_memory(bound)
     if m['finished']:return bound.store.peek_delivery(bound.turn) or dict(status='unknown')
+    await prepare_evidence_file(bound)
     text,issues=validate_plain(text);m['plain_issues']=issues
     kind,payload=plain_payload(bound,text);fallback=(kind,payload);cid=None
     view=m['view']
@@ -982,7 +985,7 @@ def present_evidence(args,**kwargs):
     try:
         if not isinstance(resolved,dict) or set(resolved)-{'result','pack','export','detail_document_url'} or 'result' not in resolved:
             raise ValueError('invalid_host_resolution')
-        payload=build_evidence_view(args['view'],**resolved)
+        resolved,payload=_stage_evidence_document(args['view'],resolved)
         view=validate_result(payload)
         uncovered='large_table_requires_document_or_attachment' if any(
             '未覆盖：large_table_requires_document_or_attachment' in row.subtitle
@@ -991,6 +994,7 @@ def present_evidence(args,**kwargs):
             plain=evidence_plain(args['view'],**{k:v for k,v in resolved.items() if k!='detail_document_url'})
             return json.dumps(dict(status='ordinary_reply_required',plain=plain),ensure_ascii=False)
         memory['view']=view
+        memory['evidence_delivery']=dict(view=args['view'],resolved=resolved)
         response=dict(status='staged')
         if uncovered:
             memory['uncovered']=uncovered;response['uncovered']=uncovered
@@ -1025,9 +1029,104 @@ def evidence_tool_spec():
 EVIDENCE_DOCUMENT=ContextVar('assisthub_feishu_evidence_document',default=None)
 
 
+def _stage_evidence_document(view,resolved):
+    from copy import deepcopy
+    from feishu_evidence_views import build_evidence_view
+    resolved=deepcopy(resolved)
+    payload=build_evidence_view(view,**resolved)
+    uncovered=any('未覆盖：large_table_requires_document_or_attachment' in r.get('subtitle','')
+        for group in payload['groups'] for r in group['rows'])
+    publisher=EVIDENCE_DOCUMENT.get()
+    if uncovered and not resolved.get('detail_document_url') and callable(publisher):
+        try:
+            url=publisher(deepcopy(resolved))
+            if url:
+                candidate=dict(resolved,detail_document_url=url)
+                payload=build_evidence_view(view,**candidate);resolved=candidate
+        except Exception:pass # A failed publisher still permits the ordinary CSV path.
+    return resolved,payload
+
+
+async def native_upload_evidence_csv(bound,artifact):
+    """Use Hermes' existing in-process SDK upload builders and authenticated client."""
+    import io
+    adapter=bound.adapter
+    if not getattr(adapter,'_client',None):return None
+    with io.BytesIO(artifact['content']) as stream:
+        body=adapter._build_file_upload_body(file_type='stream',file_name=artifact['name'],file=stream)
+        request=adapter._build_file_upload_request(body)
+        response=await adapter._run_blocking(adapter._client.im.v1.file.create,request)
+    if not adapter._response_succeeded(response):return None
+    key=adapter._extract_response_field(response,'file_key')
+    return key if isinstance(key,str) and key else None
+
+
+async def native_evidence_file_readback(bound,receipt):
+    """Only the recorded file message in the bound conversation can confirm."""
+    mid=receipt.get('message_id');key=receipt.get('file_key')
+    if not mid or not key:return None
+    from lark_oapi.api.im.v1 import GetMessageRequest
+    request=GetMessageRequest.builder().message_id(mid).build()
+    adapter=bound.adapter
+    response=await adapter._run_blocking(adapter._client.im.v1.message.get,request)
+    if not adapter._response_succeeded(response):return None
+    for item in getattr(getattr(response,'data',None),'items',None) or ():
+        try:content=json.loads(getattr(getattr(item,'body',None),'content',''))
+        except (TypeError,ValueError):continue
+        thread=getattr(bound.source,'thread_id',None)
+        if (getattr(item,'message_id',None)==mid and getattr(item,'chat_id',None)==bound.turn.chat
+            and getattr(item,'msg_type',None)=='file' and not getattr(item,'deleted',False)
+            and (not thread or getattr(item,'thread_id',None)==thread)
+            and isinstance(content,dict) and content.get('file_key')==key):
+            return dict(status='delivered',message_id=mid)
+    return None
+
+
+async def deliver_evidence_file(bound,artifact):
+    # Reuse the UI send fence in a separate slot; unknown never allocates a
+    # second upload/message. Neither model input nor the CSV carries a recipient.
+    payload=json.dumps(dict(name=artifact['name'],row_count=artifact['row_count'],
+        sha256=hashlib.sha256(artifact['content']).hexdigest()),sort_keys=True)
+    async def send(kind,wire,uuid,quote):
+        key=await native_upload_evidence_csv(bound,artifact)
+        if not key:return dict(status='unknown')
+        with bound.store.transaction() as state:
+            state['deliveries'][digest([NAMESPACE,asdict(bound.turn),'evidence_file'])]['file_key']=key
+        return await native_send(bound,'file',json.dumps(dict(file_key=key)),uuid,True)
+    return await deliver_once(bound.store,bound.turn,'evidence_csv',payload,send,
+        lambda receipt:native_evidence_file_readback(bound,receipt),slot='evidence_file')
+
+
+async def prepare_evidence_file(bound):
+    from feishu_evidence_views import evidence_table_csv,build_evidence_view
+    from feishu_result_cards import validate_result
+    memory=_memory(bound);staged=memory.get('evidence_delivery')
+    if not staged or staged['resolved'].get('detail_document_url'):return
+    artifact=None
+    try:
+        artifact=evidence_table_csv(view=staged['view'],**staged['resolved'])
+        if artifact is None:return
+        receipt=await deliver_evidence_file(bound,artifact)
+        status='delivered' if receipt.get('status')=='delivered' and receipt.get('message_id') else 'unknown'
+    except Exception:
+        status='unknown'
+    if artifact is None:
+        # An export limit/conflict leaves delivery unknown too. Count only
+        # acquired rows, without inventing missing indices or claiming a file.
+        pack=staged['resolved'].get('pack') or {}
+        items=pack.get('items',[])
+        table=items and all(item['locator'] and item['locator']['kind']=='table_cell' for item in items)
+        count=len({(item['locator']['table'],item['locator']['row']) for item in items}) if table else len(items)
+        if not count:return
+        artifact=dict(name='evidence-full-table.csv',row_count=count)
+    memory['view']=validate_result(build_evidence_view(staged['view'],**staged['resolved'],
+        file_delivery=dict(name=artifact['name'],row_count=artifact['row_count'],status=status)))
+    if status=='delivered':memory.pop('uncovered',None)
+
+
 def stage_agent_evidence(bound, agent_result):
     """Consume current-turn tool rows before the native final ledger sends once."""
-    from feishu_evidence_views import resolve_evidence_result, build_evidence_view
+    from feishu_evidence_views import resolve_evidence_result
     from feishu_result_cards import validate_result
     memory=_memory(bound)
     if memory['finished'] or not isinstance(agent_result,dict):return False
@@ -1046,18 +1145,12 @@ def stage_agent_evidence(bound, agent_result):
                 if len(texts)!=1:continue
                 value=json.loads(texts[0])
             resolved=resolve_evidence_result(value)
-            payload=build_evidence_view('evidence',**resolved)
+            resolved,payload=_stage_evidence_document('evidence',resolved)
         except (ValueError,TypeError,KeyError):continue
         uncovered=any('未覆盖：large_table_requires_document_or_attachment' in r.get('subtitle','')
             for group in payload['groups'] for r in group['rows'])
-        if uncovered:
-            publisher=EVIDENCE_DOCUMENT.get()
-            if callable(publisher):
-                try:
-                    url=publisher(resolved)
-                    if url:payload=build_evidence_view('evidence',**resolved,detail_document_url=url);uncovered=False
-                except Exception:pass # failed attachment path remains visibly uncovered
         memory['view']=validate_result(payload)
+        memory['evidence_delivery']=dict(view='evidence',resolved=resolved)
         if uncovered:memory['uncovered']='large_table_requires_document_or_attachment'
         else:memory.pop('uncovered',None)
         return True
