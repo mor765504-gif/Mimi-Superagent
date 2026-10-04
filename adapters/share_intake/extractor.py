@@ -28,7 +28,7 @@ from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_ope
 
 ALLOWED_HOSTS = ("chatgpt.com", "chat.openai.com")
 SHARE_PATH = re.compile(r"^/share/[A-Za-z0-9-]{8,80}/?$")
-MAX_BYTES = 8 * 1024 * 1024
+MAX_BYTES = 32 * 1024 * 1024  # long conversations already exceed 9 MB of page
 TIMEOUT_S = 20.0
 MAX_REDIRECTS = 3
 RETRY_DELAY_S = 3.0

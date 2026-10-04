@@ -99,6 +99,11 @@ class FetchTest(unittest.TestCase):
                 x.http_fetch(URL, resolve=PUBLIC, opener=opener(http_error(code)))
             self.assertEqual(cm.exception.reason, reason)
 
+    def test_long_conversation_page_is_accepted(self):
+        # real share pages for ~230-turn conversations measured 9.0-9.6 MB on 2026-10-04
+        body = b"x" * (10 * 1024 * 1024)
+        self.assertEqual(len(x.http_fetch(URL, resolve=PUBLIC, opener=opener(body))[1]), len(body))
+
     def test_oversized_page_is_refused(self):
         with self.assertRaises(x.ShareError) as cm:
             x.http_fetch(URL, resolve=PUBLIC, opener=opener(b"x" * (x.MAX_BYTES + 1)))
