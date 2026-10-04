@@ -233,3 +233,18 @@ Rollback:
 - Session: `systemctl disable --now mimi-moodle-session.timer` and restore the previous attendance release.
 - school: restore config.yaml/plugins/bailian.env from `/root/runcaihub-backups/mimi-wire-{multimodal,school-mcp}-*`, then restart `assisthub-school.service`.
 - 2026-10-04 update (D022): the user accepted "worst case about ¥3/month" (local cap of 200 requests and 3 hours of audio per month). `free_quota_only_confirmed=true` is written to the root-managed `multimodal-host.json`, and **Bailian outbound for 读博秘秘 is now on**. After the restart, readback shows outbound_active=yes and host_context=ok; no real request has been made yet. Rollback: set that field back to false, or restore `/root/runcaihub-backups/attest-multimodal-*`, then restart `assisthub-school.service`.
+
+## 12. Round 3: school Moodle, long audio, Lark cards (user-approved 2026-10-04, D023–D025)
+
+| Item | Status | Evidence |
+|---|---|---|
+| School Moodle (4 P0 tools via the signed broker) | **DEPLOYED / LIVE_READ_VERIFIED** | #194; Core `releases/6c1cbed41f18-school-moodle`; deploy verify through the real broker path `search_moodle` status=unknown count=119; export (P1) not open to school; school still cannot reach core.sock |
+| Long audio (DashScope temporary upload + qwen3-asr-flash-filetrans) | **DEPLOYED / PROVIDER_VERIFIED** | #196; C0 live canary (synthetic macOS TTS, 218 s): upload → submit → SUCCEEDED → product fetch_result (http→https only for the exact Beijing result host) → accurate transcript, usage.seconds=218; school multimodal runs `/opt/assisthub-school/releases/f3032155c979-wire-filetrans`, allowlist includes filetrans. 4 canary submissions in total (about 14.5 minutes of audio quota) |
+| Moodle original-file publisher | **DEPLOYED**, live send not yet triggered | #198; Core `releases/d863b431b60a-wire-moodle-publisher`; drop-in `70-moodle-publisher.conf` (EnvironmentFile=lark.env, credentials not copied); recipient = main 秘秘's private chat (checked against the lark.env status chat); verify `publisher=configured`, no send |
+| Lark evidence cards | **DEPLOYED / desktop DEVICE_VERIFIED** | #195/#197/#199; both gateways restarted in turn; U5 sender #200/#201 sent 5 synthetic samples to 「秘秘 UI 验收」, all with readback: evidence_ok ff5952, evidence_unknown e83fe4, evidence_partial 8bdaef, evidence_large f9af4e, original_file d7bed9; **user desktop acceptance passed** (2026-10-04). Mobile still deferred at the user's request |
+
+Fixes during the round (all caught at preflight or verify; production unaffected): `test_wire_i0` regression from the broker preflight (blocked by the strict merge gate); filetrans result URL is http (canary found it, #196 fixed it); the publisher recipient pointed at the school chat (fixed to the main chat); lark-cards archive check was too strict (#197); Hermes installation root resolved wrongly (#199); U5 group check used chat_type (#201).
+
+Still open: the large-table "full document" link is not wired (the card says it is pending); originals >5 MiB are not covered; scanned PDF OCR; no background auto-polling for long audio (results are fetched with resume); `deployment.patch_runtime` would reset delivery_binding to the school chat on the next `mimi-wire-moodle-core` run (rerun the publisher script after that); mobile U5.
+
+Rollback: Core switch `current` back to the previous release, delete `70-moodle-publisher.conf` + restore runtime.json (backups in `/root/runcaihub-backups/mimi-wire-*`); Hermes cards restore the shared patched files from `/root/runcaihub-backups/mimi-wire-lark-cards-*` and restart both gateways; filetrans restore the bailian.env backup and restart assisthub-school.
