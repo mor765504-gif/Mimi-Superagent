@@ -67,7 +67,7 @@ class WireRuntime(unittest.TestCase):
         config={'source_root':str(Path(core_runtime.__file__).resolve().parents[2]),'school_user':'school','core_turn_key_file':'synthetic','owner':'synthetic-owner','chat':'synthetic-chat',
           'release':{'root':'/synthetic/release','targets':{'default':'/synthetic/target'},'hermes_python':'/synthetic/python','hermes_source':'/synthetic/source','tools':[],'scenario_command':['/synthetic/probe']},
           'core':{'db':'db','blobs':'blobs','socket':'worker','host_socket':'host'},'broker_socket':'broker','usage_spool':'usage','moodle_gateway':self.config}
-        core=SimpleNamespace(store=self.store,services=SimpleNamespace(release=None))
+        core=SimpleNamespace(store=self.store,services=SimpleNamespace(release=None),moodle_gateway_owner_ref='synthetic-owner')
         with patch.object(core_runtime.pwd,'getpwnam',return_value=SimpleNamespace(pw_uid=os.geteuid()+10000)),patch.object(core_runtime,'load_key',return_value=b'a'*32),patch.object(core_runtime,'release_factory'),patch.object(core_runtime,'TrustedScenarioCommand'),patch.object(core_runtime,'SchoolBroker'),patch.object(core_runtime,'BrokerServer'),patch('assisthub_core.skills_release.runtime.refresh_visibility'),patch('assisthub_core.server.CoreServer',return_value=core) as ctor,patch.dict(os.environ,self.env):
             core_runtime.build_runtime(config,provider_env={})
         self.assertTrue(callable(ctor.call_args.kwargs['moodle_gateway_factory']))

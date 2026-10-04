@@ -40,6 +40,7 @@ python3() {
   echo "python3 $*" >> "$CALLS"
   if [[ "$*" == *'patch_runtime'* ]]; then printf '{"wired":true}' > "$5"; fi
   if [[ "$*" == *'snapshot'* ]]; then cp "$4" "$5"; fi
+  if [[ "$*" == *'verify_delivery_binding'* && "$*" != *'runtime.candidate.json'* && "$FAIL_AT" == binding-drift ]]; then return 9; fi
   if [[ "$*" == *'check_schema'* ]]; then [[ "$FAIL_AT" != schema ]]; fi
 }
 chown() { :; }
@@ -93,12 +94,14 @@ class DeployScripts(unittest.TestCase):
         run,calls,current,config=self.drive('core');self.assertEqual(run.returncode,0,run.stdout+run.stderr)
         self.assertIn('wire-moodle',current);self.assertIn('wired',config)
         self.assertLess(calls.index('runuser'),calls.index('systemctl stop'))
+        self.assertEqual(calls.count('verify_delivery_binding'),2)
+        self.assertGreater(calls.rindex('verify_delivery_binding'),calls.index('systemctl restart'))
         self.assertIn('verify_core',calls);self.assertNotIn('migrate',calls)
         self.assertLess(calls.index('moodle-tools-preflight'), calls.index('systemctl stop'))
         self.assertGreater(calls.index('moodle-tools-verify'), calls.index('systemctl restart'))
 
     def test_core_verify_and_restart_failure_restore_release_config(self):
-        for failure in ('verify','restart','tools-verify'):
+        for failure in ('verify','restart','tools-verify','binding-drift'):
             with self.subTest(failure=failure):
                 run,calls,current,config=self.drive('core',failure)
                 self.assertNotEqual(run.returncode,0);self.assertEqual(current,'old');self.assertEqual(config,'{"old":true}')

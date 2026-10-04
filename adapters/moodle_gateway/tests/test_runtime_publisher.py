@@ -89,7 +89,7 @@ class RuntimePublisher(unittest.TestCase):
         path.write_bytes(content);path.chmod(0o644)
         with self.assertRaises(ValueError):reader('package:'+sha)
         path.chmod(0o600)
-        with path.open('wb') as f:f.truncate(5*1024*1024+1)
+        with path.open('wb') as f:f.truncate(29_000_000+1)
         with self.assertRaises(ValueError):reader('package:'+sha)
         path.unlink();other=self.root/'other';other.write_bytes(content);path.symlink_to(other)
         with self.assertRaises((ValueError,OSError)):reader('package:'+sha)

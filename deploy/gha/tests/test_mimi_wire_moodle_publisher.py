@@ -22,6 +22,10 @@ systemctl() {
     *is-active*inactive.service*) return 3;;
     'is-active assisthub-core'*) if [[ "$FAIL_AT" == active && ! -f "$ONCE" ]]; then touch "$ONCE"; return 9; fi;;
     restart*)
+      if [[ "$FAIL_AT" == binding_drift && ! -f "$ONCE" ]]; then
+        touch "$ONCE"
+        "$REAL_PYTHON" -c 'import json,sys;from pathlib import Path;p=Path(sys.argv[1]);c=json.loads(p.read_text());c["moodle_gateway"]["delivery_binding"]["chat_ref"]="synthetic-drift";p.write_text(json.dumps(c))' "$TEST_RUNTIME"
+      fi
       if [[ "$FAIL_AT" == runtime_corrupt && ! -f "$ONCE" ]]; then
         touch "$ONCE"; printf 'synthetic broken JSON\n' > "$TEST_RUNTIME"; return 9
       fi
@@ -68,7 +72,7 @@ python3() {
 class PublisherDeploy(unittest.TestCase):
     def drive(self,fail='',names=True,domain='lark',mode='deploy',existing=False,
               p34_chat='synthetic-main-private-chat',status_chat='synthetic-main-private-chat',
-              rollback_source=True):
+              rollback_source=True, initialized=True):
         script=SCRIPT.read_text()
         with tempfile.TemporaryDirectory() as tmp:
             p=Path(tmp).resolve()
@@ -88,8 +92,11 @@ class PublisherDeploy(unittest.TestCase):
                 'core_socket':'synthetic-unused.sock','core_host_socket':'synthetic-host.sock',
                 'staging_dir':str(p/'var/lib/assisthub-core/moodle-staging'),
                 'spool_dir':str(p/'var/lib/assisthub-core/moodle-spool'),'limits':{'max_cache_age_s':900}}}
+            if not initialized: del cfg['moodle_gateway']['delivery_binding']
             runtime.write_text(json.dumps(cfg));runtime.chmod(0o640);original=runtime.read_bytes()
             runtime_before=runtime.stat()
+            candidate=runtime.parent/'moodle-publisher-abcdef123456-candidate.json'
+            if fail=='candidate-exists': candidate.write_text('synthetic-existing-candidate')
             rollback_dir=p/'root/runcaihub-backups/synthetic-deployment'
             if mode=='rollback' and rollback_source:
                 rollback_dir.mkdir();(rollback_dir/'runtime.json').write_bytes(original)
@@ -151,7 +158,8 @@ class PublisherDeploy(unittest.TestCase):
                     and p34.stat().st_mode==p34_before[1].st_mode,
                 'releases':sorted(x.name for x in (lean/'releases').iterdir()),
                 'database_kept':database.read_bytes()==database_before,
-                'temp_files':list(runtime.parent.glob('.moodle-binding-*'))}
+                'temp_files':list(runtime.parent.glob('.moodle-binding-*')),
+                'candidate':candidate.read_text() if candidate.exists() else None}
             return run,calls,(lean/'current').resolve().name,dropin.read_text() if dropin.exists() else None, \
                 (secret.read_text(),before.st_mode==secret.stat().st_mode,before.st_ino==secret.stat().st_ino,runtime.read_bytes()==original)
 
@@ -171,7 +179,7 @@ class PublisherDeploy(unittest.TestCase):
         self.assertNotIn('export_moodle_materials',calls)
 
     def test_failure_rolls_back_dropin_release_without_database_restore(self):
-        for failure in ('restart','tools','active','drift'):
+        for failure in ('restart','tools','active','drift','binding_drift'):
             with self.subTest(failure=failure):
                 run,calls,current,dropin,kept=self.drive(fail=failure)
                 self.assertNotEqual(run.returncode,0);self.assertIn('ROLLBACK',run.stdout)
@@ -181,12 +189,11 @@ class PublisherDeploy(unittest.TestCase):
                 self.assertIn('binding_action patch',calls);self.assertIn('binding_action restore',calls)
                 self.assertTrue(self.binding_receipt['p34_kept'])
 
-    def test_binding_patch_changes_only_recipient_atomically_with_exact_backup(self):
+    def test_binding_patch_preserves_entire_binding_atomically_with_exact_backup(self):
         run,calls,_,dropin,_=self.drive()
         self.assertEqual(run.returncode,0,run.stdout+run.stderr)
         r=self.binding_receipt;expected=json.loads(r['before'])
-        expected['moodle_gateway']['delivery_binding']['chat_ref']='synthetic-main-private-chat'
-        self.assertTrue(json.loads(r['after'])==expected,'only delivery recipient may change')
+        self.assertTrue(json.loads(r['after'])==expected,'existing delivery binding must stay unchanged')
         self.assertTrue(r['metadata_kept']);self.assertTrue(r['replaced']);self.assertTrue(r['p34_kept'])
         self.assertTrue(r['backups']==[r['before']],'backup must retain original runtime bytes')
         self.assertFalse(r['temp_files'])
@@ -195,7 +202,7 @@ class PublisherDeploy(unittest.TestCase):
             self.assertNotIn(value,run.stdout+run.stderr+calls)
 
     def test_mismatched_binding_aborts_before_any_write_without_printing_ids(self):
-        run,calls,current,dropin,kept=self.drive(status_chat='synthetic-other-private-chat')
+        run,calls,current,dropin,kept=self.drive(status_chat='synthetic-other-private-chat',initialized=False)
         self.assertNotEqual(run.returncode,0)
         self.assertNotIn('systemctl stop',calls);self.assertNotIn('install ',calls)
         self.assertIsNone(dropin);self.assertEqual(current,'3529b0a85411-wire-moodle')
@@ -211,11 +218,31 @@ class PublisherDeploy(unittest.TestCase):
                 ('synthetic-main-private-chat',None),('synthetic-main-private-chat',''),
                 ('synthetic-main-private-chat\nDEFAULT_CHAT_ID=synthetic-duplicate','synthetic-main-private-chat')):
             with self.subTest():
-                run,calls,_,_,kept=self.drive(p34_chat=p34_chat,status_chat=status_chat)
+                run,calls,_,_,kept=self.drive(p34_chat=p34_chat,status_chat=status_chat,initialized=False)
                 self.assertNotEqual(run.returncode,0);self.assertNotIn('systemctl stop',calls)
                 self.assertTrue(all(kept[1:]));self.assertFalse(self.binding_receipt['backups'])
                 for value in ('synthetic-main-private-chat','synthetic-duplicate'):
                     self.assertNotIn(value,run.stdout+run.stderr+calls)
+
+    def test_existing_candidate_is_not_deleted_or_overwritten_on_preflight_failure(self):
+        run,calls,_,_,_=self.drive(fail='candidate-exists')
+        self.assertNotEqual(run.returncode,0)
+        self.assertNotIn('systemctl stop',calls)
+        self.assertEqual(self.binding_receipt['candidate'],'synthetic-existing-candidate')
+
+    def test_first_initialization_uses_matching_main_binding_in_service_preflight(self):
+        run,calls,_,_,_=self.drive(initialized=False)
+        self.assertEqual(run.returncode,0,run.stdout+run.stderr)
+        self.assertEqual(json.loads(self.binding_receipt['after'])['moodle_gateway']['delivery_binding'],
+            {'chat_ref':'synthetic-main-private-chat'})
+        self.assertLess(calls.index('binding_action patch'),calls.index('systemctl stop'))
+        self.assertNotIn('synthetic-main-private-chat',run.stdout+run.stderr+calls)
+
+    def test_existing_binding_ignores_mismatched_default_settings(self):
+        run,calls,_,_,kept=self.drive(status_chat='synthetic-different-default')
+        self.assertEqual(run.returncode,0,run.stdout+run.stderr)
+        self.assertEqual(json.loads(self.binding_receipt['before']),json.loads(self.binding_receipt['after']))
+        self.assertNotIn('synthetic-different-default',run.stdout+run.stderr+calls)
 
     def test_existing_dropin_restored_on_failure(self):
         run,_,current,dropin,_=self.drive(fail='tools',existing=True)
@@ -274,7 +301,7 @@ class PublisherDeploy(unittest.TestCase):
         self.assertNotEqual(run.returncode,0)
         self.assertEqual(current,'3529b0a85411-wire-moodle');self.assertIsNone(dropin)
         self.assertTrue(all(kept[1:]));self.assertTrue(self.binding_receipt['metadata_kept'])
-        self.assertIn('systemctl restart assisthub-core',calls)
+        self.assertNotIn('systemctl stop',calls)
         self.assertFalse(self.binding_receipt['temp_files'])
         for value in ('synthetic-main-private-chat','synthetic-school-chat'):
             self.assertNotIn(value,run.stdout+run.stderr+calls)

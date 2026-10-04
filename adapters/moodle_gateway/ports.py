@@ -156,9 +156,10 @@ class UnavailablePublisher:
         return {'status':'unavailable'}
 
 
-# The shared HTTP multipart transport already maps non-PDF MIME to file_type=stream.
-# Keep its 5 MiB resource/readback ceiling, below the API's file message limit.
-from adapters.p34_host.documents import LarkDocuments
+# Keep the shared journal/readback protocol with gateway-only file limits.
+from adapters.p34_host.documents import LarkDocuments, _message_route
+from .limits import ORIGINAL_PART_MAX_BYTES
+from .lark_transport import MoodleLarkHTTP
 
 
 class MoodleLarkFiles(LarkDocuments):
@@ -177,10 +178,13 @@ class MoodleLarkFiles(LarkDocuments):
         'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet':'.xlsx',
         'text/plain':'.txt', 'text/csv':'.csv', 'application/octet-stream':'.bin'}
 
+    def __init__(self, **kwargs):
+        if kwargs.get('transport') is None: kwargs['transport'] = MoodleLarkHTTP()
+        super().__init__(**kwargs)
+
     @classmethod
     def from_environment(cls, *, chat, state_dir, environ, transport=None):
         """Core's systemd-injected credentials stay in memory, never in state."""
-        from adapters.p34_host.documents import LarkHTTP
         from adapters.p34_host.private import directory
         if environ.get('FEISHU_DOMAIN') != 'lark':
             raise ValueError('lark_domain_required')
@@ -191,22 +195,35 @@ class MoodleLarkFiles(LarkDocuments):
             raise ValueError('lark_credentials_required')
         if not isinstance(chat, str) or not chat.strip():
             raise ValueError('current_chat_required')
-        # Retain LarkDocuments' request, journal, cancellation and readback logic.
+        # Retain LarkDocuments' journal, cancellation and readback logic;
         # Its file-based constructor remains available to existing consumers.
         obj = cls.__new__(cls)
         obj.credentials, obj.chat = values, chat
         obj.root = directory(state_dir)
-        obj.transport = transport if transport is not None else LarkHTTP()
+        obj.transport = transport if transport is not None else MoodleLarkHTTP()
         obj.cancelled = lambda: False
         return obj
 
     @classmethod
     def validate_file(cls, content, media_type, name):
-        from adapters.p34_host.documents import DOCUMENT_LIMIT
         if media_type not in cls.TYPES:raise ValueError('unsupported_original_type')
-        if not isinstance(content,bytes) or not 0<len(content)<=DOCUMENT_LIMIT:raise ValueError('original_file_limit')
+        if not isinstance(content,bytes) or not 0<len(content)<=ORIGINAL_PART_MAX_BYTES:raise ValueError('original_file_limit')
         if not isinstance(name,str) or not 0<len(name)<=200 or name in ('.','..') or any(
             c in '/\\"' or ord(c)<32 or ord(c)==127 for c in name):raise ValueError('unsafe_original_name')
+
+    def _request(self,method,path,**kwargs):
+        auth=self.transport.request('POST','/auth/v3/tenant_access_token/internal',json_body={
+            'app_id':self.credentials['P34_LARK_APP_ID'],'app_secret':self.credentials['P34_LARK_APP_SECRET']})
+        token=auth.get('tenant_access_token')
+        if auth.get('code')!=0 or not isinstance(token,str) or not token:raise ValueError('lark_auth_unavailable')
+        # Cancellation can race with token retrieval. GET readback remains allowed.
+        if method!='GET':self._check()
+        r=self.transport.request(method,path,token=token,**kwargs)
+        if method=='GET' and _message_route(path,resource=True):
+            if not isinstance(r,bytes) or len(r)>ORIGINAL_PART_MAX_BYTES:raise ValueError('lark_resource_unconfirmed')
+            return r
+        if r.get('code')!=0 or not isinstance(r.get('data'),dict):raise ValueError('lark_operation_unconfirmed')
+        return r['data']
 
     def upload_file(self, content, media_type, name, delivery_id):
         from adapters.p34_host.private import locked, load_json, write_json
