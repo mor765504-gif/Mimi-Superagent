@@ -30,8 +30,10 @@ REQUIRED_ENV = (
     'ASSISTHUB_CORE_SOCKET', 'PYTHONDONTWRITEBYTECODE',
     'SCHOOL_PUBLISH_ROOT', 'SCHOOL_PUBLISHER_USER', 'HERMES_SOURCE_ROOT',
 )
-TOOLS = {'enroll_learning_book', 'study_book', 'get_learning_progress',
-         'query_learned_material', 'manage_learning'}
+LEARNING_TOOLS = {'enroll_learning_book', 'study_book', 'get_learning_progress',
+                  'query_learned_material', 'manage_learning'}
+TOOLS = LEARNING_TOOLS | {'search_moodle', 'read_moodle',
+                          'get_moodle_assignment_bundle', 'get_moodle_changes'}
 # Research tools (2026-10-02): OpenRouter web search and the read-only scholarly-database MCP.
 RESEARCH_TOOLSETS = ['mcp-secretary-school', 'web', 'mcp-scholar-raw', 'mcp-research-export', 'delegation']
 # Optional, host-configured additions. Disabled entries preserve the old surface.
@@ -58,7 +60,11 @@ def school_mcp_allowlist(config):
     if enabled != {'secretary-school', 'scholar-raw', 'research-export'} | active: return False
     learning = _get(servers, 'secretary-school', default={})
     include = _get(learning, 'tools', 'include', default=[])
-    if not isinstance(include,list) or len(include)!=len(TOOLS) or set(include)!=TOOLS or _get(learning,'tools','exclude'): return False
+    # Support the learning-only profile and the full Moodle P0 broker profile;
+    # partial additions, duplicates and unrelated tools remain forbidden.
+    if (not isinstance(include, list) or not all(isinstance(name, str) for name in include) or
+            len(include) != len(set(include)) or set(include) not in (LEARNING_TOOLS, TOOLS) or
+            _get(learning, 'tools', 'exclude')): return False
     for name in active:
         entry = servers[name]
         if _get(entry,'tools') != {'include':CAPABILITY_TOOLS[name]}: return False

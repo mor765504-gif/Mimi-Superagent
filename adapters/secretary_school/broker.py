@@ -49,8 +49,14 @@ class BrokerClient:
             if len(raw)>MAX_LINE_BYTES or not raw.endswith(b'\n'):
                 raise ValueError('invalid_school_response')
             result=json.loads(raw)
-            if not isinstance(result,dict) or result.get('status') not in ('ok','partial','unknown','failed'):
+            if not isinstance(result,dict) or result.get('status') not in ('ok','partial','unknown','failed','empty','unavailable'):
                 raise ValueError('invalid_school_response')
+            from .mcp_server import MOODLE_TOOLS
+            if result.get('status') in ('empty', 'unavailable'):
+                if name not in MOODLE_TOOLS: raise ValueError('invalid_school_response')
+                from assisthub_core.contracts import validate_tool_response
+                validate_tool_response(result)
+                if result['tool'] != name: raise ValueError('invalid_school_response')
             return result
 
 

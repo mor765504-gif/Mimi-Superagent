@@ -51,7 +51,7 @@ class IngressTests(unittest.TestCase):
         asyncio.run(serve(self.bridge,io.StringIO(''.join(json.dumps(m)+'\n' for m in messages)),output))
         replies=[json.loads(line) for line in output.getvalue().splitlines()]
         self.assertEqual([r['id'] for r in replies],[1,2,3,4])
-        self.assertEqual(len(replies[1]['result']['tools']),5)
+        self.assertEqual(len(replies[1]['result']['tools']),9)  # 5 learning + 4 Moodle P0 (BROKER-MG)
         result=json.loads(replies[2]['result']['content'][0]['text'])
         self.assertEqual(result['data']['committed_units'],2)
         result=json.loads(replies[3]['result']['content'][0]['text'])

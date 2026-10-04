@@ -70,7 +70,9 @@ def build_runtime(config, *, provider_env):
     try:
         from assisthub_core.skills_release.runtime import refresh_visibility
         refresh_visibility(core.store,core.services.release,config['owner'])
-        broker=SchoolBroker(core.store,auth,provider_env=provider_env,spool_dir=config['usage_spool'],release=core.services.release)
+        from .core_port import MoodleCorePort
+        moodle = MoodleCorePort(core, owner=auth.owner) if config.get('moodle_gateway') is not None else None
+        broker=SchoolBroker(core.store,auth,provider_env=provider_env,spool_dir=config['usage_spool'],release=core.services.release,moodle=moodle)
         ipc=BrokerServer(config['broker_socket'],broker,school_uid=school.pw_uid)
         return core,ipc
     except BaseException:

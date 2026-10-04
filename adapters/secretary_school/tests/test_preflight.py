@@ -1,5 +1,6 @@
 """Exercise the offline checker, including its fail-closed release boundary."""
 import importlib.util
+import copy
 import contextlib
 import io
 import json
@@ -15,10 +16,106 @@ from unittest.mock import patch
 SCRIPT = Path(__file__).resolve().parents[1] / 'preflight.py'
 REPO = SCRIPT.parents[2]
 TOOLS = ['enroll_learning_book', 'study_book', 'get_learning_progress',
-         'query_learned_material', 'manage_learning']
+         'query_learned_material', 'manage_learning', 'search_moodle', 'read_moodle',
+         'get_moodle_assignment_bundle', 'get_moodle_changes']
 RUNTIME = ['runtime.school_ingress_native', 'runtime.authenticated_turn_bridge',
            'runtime.p2_runner', 'runtime.p6_publisher_discovery',
            'runtime.persona_school_mapping', 'runtime.service_identity_and_socket_acl']
+
+
+class SchoolAllowlistTests(unittest.TestCase):
+    """Both release include lists retain the existing optional-entry policy."""
+    def setUp(self):
+        from adapters.secretary_school import preflight
+        self.checker = preflight
+        self.config = json.loads((REPO / 'deploy/hermes/secretary-school/config.sample.yaml').read_text())
+
+    def check_include(self, include):
+        self.config['mcp_servers']['secretary-school']['tools'] = {'include': include}
+        return self.checker.school_mcp_allowlist(self.config)
+
+    def test_accepts_exact_five_or_nine_tools_in_any_order(self):
+        for tools in (TOOLS[:5], TOOLS):
+            for include in (tools, list(reversed(tools))):
+                with self.subTest(include=include):
+                    self.assertTrue(self.check_include(include))
+
+    def test_rejects_partial_duplicate_extra_and_malformed_includes(self):
+        invalid = [[], TOOLS[:4], *[TOOLS[:size] for size in (6, 7, 8)],
+                   TOOLS[:5] + ['export_moodle_materials'],
+                   'study_book', tuple(TOOLS), None, TOOLS[:-1] + [{}]]
+        for tools in (TOOLS[:5], TOOLS):
+            invalid.extend([tools + ['arbitrary'], tools + [tools[0]],
+                            tools[:-1] + [tools[0]], tools[:-1] + ['arbitrary']])
+        for include in invalid:
+            with self.subTest(include=include):
+                self.assertFalse(self.check_include(include))
+        for tools in (TOOLS[:5], TOOLS):
+            self.check_include(tools)
+            self.config['mcp_servers']['secretary-school']['tools']['exclude'] = ['study_book']
+            self.assertFalse(self.checker.school_mcp_allowlist(self.config))
+
+    def test_conditional_and_pre_staged_toolsets_for_both_include_lists(self):
+        sample = copy.deepcopy(self.config)
+        for tools in (TOOLS[:5], TOOLS):
+            for multimodal in ('absent', False, True):
+                for moodle in ('absent', False, True):
+                    for staged in (False, True):
+                        with self.subTest(size=len(tools), multimodal=multimodal,
+                                          moodle=moodle, staged=staged):
+                            self.config = copy.deepcopy(sample)
+                            servers = self.config['mcp_servers']
+                            for name, state in (('multimodal', multimodal), ('moodle-core', moodle)):
+                                if state == 'absent':
+                                    del servers[name]
+                                else:
+                                    servers[name]['enabled'] = state
+                            expected = self.checker.RESEARCH_TOOLSETS + (
+                                ['mcp-multimodal'] if multimodal is True or staged else []) + (
+                                ['mcp-moodle-core'] if moodle is True else [])
+                            self.config['platform_toolsets'] = {
+                                surface: list(expected) for surface in ('cli', 'feishu')}
+                            self.assertTrue(self.check_include(tools))
+                            self.config['platform_toolsets']['cli'].append('terminal')
+                            self.assertFalse(self.checker.school_mcp_allowlist(self.config))
+
+    def test_moodle_toolset_is_required_only_for_active_entry(self):
+        for tools in (TOOLS[:5], TOOLS):
+            for enabled in (False, True):
+                self.config['mcp_servers']['moodle-core']['enabled'] = enabled
+                for surface in ('cli', 'feishu'):
+                    self.config['platform_toolsets'][surface] = self.checker.RESEARCH_TOOLSETS + (
+                        [] if enabled else ['mcp-moodle-core'])
+                with self.subTest(size=len(tools), enabled=enabled):
+                    self.assertFalse(self.check_include(tools))
+
+    def test_enabled_optional_entries_keep_exact_tools_and_launch_policy(self):
+        sample = copy.deepcopy(self.config)
+        for tools in (TOOLS[:5], TOOLS):
+            self.config = copy.deepcopy(sample)
+            for name in ('multimodal', 'moodle-core'):
+                self.config['mcp_servers'][name]['enabled'] = True
+            for surface in ('cli', 'feishu'):
+                self.config['platform_toolsets'][surface] = self.checker.RESEARCH_TOOLSETS + [
+                    'mcp-multimodal', 'mcp-moodle-core']
+            self.assertTrue(self.check_include(tools))
+            for name in ('multimodal', 'moodle-core'):
+                saved = copy.deepcopy(self.config['mcp_servers'][name])
+                mutations = [lambda e: e['tools']['include'].append('arbitrary'),
+                             lambda e: e['tools']['include'].append(e['tools']['include'][0]),
+                             lambda e: e['tools'].update(exclude=['inspect_media']),
+                             lambda e: e.update(args=['-m', 'arbitrary'])]
+                if name == 'moodle-core':
+                    mutations += [lambda e: e.update(command='/synthetic/other-python'),
+                                  lambda e: e.update(timeout=179),
+                                  lambda e: e['env'].update(ASSISTHUB_CORE_SOCKET='/synthetic/other.sock'),
+                                  lambda e: e['env'].update(UNTRUSTED='synthetic')]
+                for mutate in mutations:
+                    self.config['mcp_servers'][name] = copy.deepcopy(saved)
+                    mutate(self.config['mcp_servers'][name])
+                    with self.subTest(size=len(tools), name=name, mutate=mutate):
+                        self.assertFalse(self.checker.school_mcp_allowlist(self.config))
+                self.config['mcp_servers'][name] = saved
 
 
 class PreflightTests(unittest.TestCase):
