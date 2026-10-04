@@ -25,7 +25,7 @@ ENV = {'FEISHU_APP_ID': 'synthetic-app', 'FEISHU_APP_SECRET': 'synthetic-secret'
 class FakeLark:
     def __init__(self):
         self.calls = []
-        self.group = {'name': '秘秘 UI 验收', 'chat_type': 'group',
+        self.group = {'name': '秘秘 UI 验收', 'chat_type': 'private', 'chat_mode': 'group',
                       'user_count': '1', 'bot_count': '1'}
         self.messages = {}
         self.readback = 'delivered'
@@ -137,7 +137,7 @@ class SenderTests(unittest.TestCase):
         self.assertEqual(samples.read_chat_id(SingleLine(CHAT + '\n')), CHAT)
 
     def test_group_mismatch_never_sends_or_uploads(self):
-        for field, value in (('name', 'other'), ('chat_type', 'p2p'),
+        for field, value in (('name', 'other'), ('chat_mode', 'p2p'),
                              ('user_count', '2'), ('bot_count', '0'),
                              ('user_count', None), ('bot_count', True)):
             with self.subTest(field=field, value=value):
@@ -145,6 +145,36 @@ class SenderTests(unittest.TestCase):
                 self.assertNotEqual(self.run_cli()[0], 0)
                 self.assertEqual(self.fake.sends(), [])
                 self.assertIsNone(self.fake.upload)
+
+    def test_private_and_public_group_modes_pass_preflight(self):
+        for chat_type in ('private', 'public'):
+            for count in ('1', 1):
+                with self.subTest(chat_type=chat_type, count=count):
+                    self.fake = FakeLark()
+                    self.fake.group.update(chat_type=chat_type, user_count=count, bot_count=count)
+                    sender = samples.SampleSender(chat=CHAT, environ=ENV,
+                        transport=self.fake, state_dir=self.state)
+                    sender.check_group()
+                    self.assertTrue(sender.checked)
+                    self.assertEqual(self.fake.sends(), [])
+                    self.assertIsNone(self.fake.upload)
+
+    def test_non_group_or_missing_mode_aborts_without_sending_or_uploading(self):
+        for mode in ('p2p', 'topic', 'other', '', None):
+            for chat_type in ('private', 'public', 'group'):
+                with self.subTest(mode=mode, chat_type=chat_type):
+                    self.fake = FakeLark()
+                    self.fake.group['chat_type'] = chat_type
+                    if mode is None:
+                        self.fake.group.pop('chat_mode')
+                    else:
+                        self.fake.group['chat_mode'] = mode
+                    code, out, _ = self.run_cli()
+                    self.assertEqual(code, 1)
+                    self.assertEqual(out, 'preflight failed -\n')
+                    self.assertEqual(self.fake.sends(), [])
+                    self.assertIsNone(self.fake.upload)
+                    self.assertEqual(list(self.state.iterdir()), [])
 
     def test_group_error_is_redacted_and_never_sends(self):
         self.fake.group_error = True

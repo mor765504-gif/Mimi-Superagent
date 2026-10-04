@@ -203,7 +203,7 @@ class SampleSender:
         group = self._request('GET', '/im/v1/chats/' + quote(self.chat, safe=''))
         def one(value):
             return (type(value) is int and value == 1) or (type(value) is str and value == '1')
-        if (group.get('name') != _GROUP or group.get('chat_type') != 'group' or
+        if (group.get('name') != _GROUP or group.get('chat_mode') != 'group' or
                 not one(group.get('user_count')) or not one(group.get('bot_count'))):
             raise ValueError('acceptance_group_mismatch')
         self.checked = True
