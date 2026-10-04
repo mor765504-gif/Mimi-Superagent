@@ -8,41 +8,115 @@ on:
   pull_request:
   push:
     branches: [main, 'area/**', 'claude/**']
+  workflow_dispatch:
+    inputs:
+      runner_mode:
+        description: 'Use github-hosted for an outage fallback or clean-environment verification'
+        type: choice
+        options: [self-hosted, github-hosted]
+        default: self-hosted
+
+concurrency:
+  # Push and PR runs for the same source branch share a group.
+  group: convergence-tests-${{ github.event.pull_request.head.repo.full_name || github.repository }}-${{ github.head_ref || github.ref_name }}
+  cancel-in-progress: true
 
 permissions:
   contents: read
 
 jobs:
   required:
-    runs-on: ubuntu-latest
+    # Explicit fallback: dispatch input or repository variable CI_RUNNER_MODE.
+    # Fork PRs never execute on the persistent private machines.
+    runs-on: ${{ fromJSON((inputs.runner_mode == 'github-hosted' || vars.CI_RUNNER_MODE == 'github-hosted' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository)) && '["ubuntu-latest"]' || '["self-hosted", "Linux", "X64", "assisthub-ci"]') }}
+    defaults:
+      run:
+        shell: bash
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
         with:
+          persist-credentials: false
           fetch-depth: 0  # flight_compare persona tests read a base commit with git show
       - uses: actions/setup-python@v5
+        if: runner.environment != 'self-hosted'
         with:
           python-version: '3.11'
+      # A relocatable interpreter also works in env-scrubbed test subprocesses.
+      - name: Set up isolated Python on self-hosted runner
+        if: runner.environment == 'self-hosted'
+        uses: astral-sh/setup-uv@94527f2e458b27549849d47d273a16bec83a01e9 # v7
+        env:
+          UV_PYTHON_INSTALL_DIR: ${{ runner.tool_cache }}/uv-python
+        with:
+          version: '0.12.23'
+          python-version: '3.11'
+          activate-environment: true
+          venv-path: ${{ runner.temp }}/venv-${{ github.job }}
+          enable-cache: false
+      - name: Create isolated test environment
+        if: runner.environment != 'self-hosted'
+        run: |
+          python -m venv "$RUNNER_TEMP/venv-$GITHUB_JOB"
+          echo "$RUNNER_TEMP/venv-$GITHUB_JOB/bin" >> "$GITHUB_PATH"
+      - name: Verify Python can start with a clean environment
+        run: env -i "$(command -v python)" -c 'import sys; assert sys.version_info[:2] == (3, 11)'
       - name: Install pinned test dependencies
         run: |
+          python -m ensurepip --upgrade
           python -m pip install --disable-pip-version-check \
             -r adapters/secretary_school/requirements.txt \
             -r adapters/ebook_acquire/requirements.txt
       - name: Required suites
-        run: python .github/scripts/run_required_tests.py
+        run: |
+          # Match hosted-runner file modes for synthetic service-permission fixtures.
+          umask 0022
+          python .github/scripts/run_required_tests.py
 
   engineering:
+    name: engineering (${{ matrix.os }})
     # Early P0 platform proof; discovery includes future engineering test modules.
-    runs-on: ${{ matrix.os }}
+    runs-on: ${{ fromJSON((inputs.runner_mode == 'github-hosted' || vars.CI_RUNNER_MODE == 'github-hosted' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository)) && format('["{0}"]', matrix.os) || matrix.self_hosted) }}
+    defaults:
+      run:
+        shell: bash
     timeout-minutes: 10
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
+        include:
+          - os: ubuntu-latest
+            self_hosted: '["self-hosted", "Linux", "X64", "assisthub-ci"]'
+          - os: macos-latest
+            self_hosted: '["self-hosted", "macOS", "ARM64", "assisthub-ci"]'
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-python@v5
+        if: runner.environment != 'self-hosted'
         with:
           python-version: '3.11'
+      # A relocatable interpreter also works in env-scrubbed test subprocesses.
+      - name: Set up isolated Python on self-hosted runner
+        if: runner.environment == 'self-hosted'
+        uses: astral-sh/setup-uv@94527f2e458b27549849d47d273a16bec83a01e9 # v7
+        env:
+          UV_PYTHON_INSTALL_DIR: ${{ runner.tool_cache }}/uv-python
+        with:
+          version: '0.12.23'
+          python-version: '3.11'
+          activate-environment: true
+          venv-path: ${{ runner.temp }}/venv-${{ github.job }}
+          enable-cache: false
+      - name: Create isolated test environment
+        if: runner.environment != 'self-hosted'
+        run: |
+          python -m venv "$RUNNER_TEMP/venv-$GITHUB_JOB"
+          echo "$RUNNER_TEMP/venv-$GITHUB_JOB/bin" >> "$GITHUB_PATH"
+      - name: Verify Python can start with a clean environment
+        run: env -i "$(command -v python)" -c 'import sys; assert sys.version_info[:2] == (3, 11)'
       - name: Required engineering suite
-        run: python .github/scripts/run_required_tests.py engineering/parallel_control/tests
+        run: |
+          umask 0022
+          python .github/scripts/run_required_tests.py engineering/parallel_control/tests
