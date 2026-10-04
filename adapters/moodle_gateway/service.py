@@ -444,8 +444,14 @@ class MoodleGatewayService:
                 if receipt.get('status') == 'unavailable': gaps.append('delivery_unavailable')
                 receipts.append(dict(number=number, total=len(parts), label=f'{number}/{len(parts)}', status=status,
                     sha256=receipt.get('sha256'), bytes=receipt.get('bytes'), delivery_ref=receipt.get('delivery_ref')))
-            status = 'delivered' if len(confirmed) == len(parts) else 'unknown'
-            if status != 'delivered': gaps.append('delivery_unknown')
+            # Acceptance acknowledges receipt of the export request only.
+            # Once delivery starts, every part needs confirmation; a pending
+            # or uncertain part keeps the whole delivery unknown.
+            if all(r['status'] == 'accepted' for r in receipts):
+                status = 'accepted'
+            else:
+                status = 'delivered' if len(confirmed) == len(parts) else 'unknown'
+            if status != 'delivered': gaps.append('delivery_'+status)
             handoffs = package.get('external_handoff', [])
             gaps.extend('original:'+g['sha256']+':external_handoff' for g in handoffs)
             public_receipt = dict(status=status, sha256=package['sha256'], bytes=package['bytes'],

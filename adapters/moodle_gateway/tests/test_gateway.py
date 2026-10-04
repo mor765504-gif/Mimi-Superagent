@@ -101,12 +101,47 @@ class GatewayTests(unittest.TestCase):
             self.pub.status = state
             self.pub.calls.clear()
             r = self.assert_response(self.service.export_moodle_materials(bundle_ref='bundle:synthetic'), 'unknown')
-            self.assertEqual(r['data']['delivery']['status'], 'unknown')
+            self.assertEqual(r['data']['delivery']['status'], state)
             self.assertEqual(r['data']['delivery']['parts'][0]['status'], state)
+            self.assertEqual(r['data']['delivery']['confirmed_parts'], [])
+            self.assertEqual(r['pending_count'], int(state == 'accepted'))
+            self.assertIn('delivery_'+state, r['coverage_gaps'])
             self.assertEqual(len(self.pub.calls), 1)
+        self.pub.status = 'accepted'
         self.pub.bad_hash = True
         r = self.assert_response(self.service.export_moodle_materials(bundle_ref='bundle:synthetic'), 'unknown')
+        self.assertEqual(r['data']['delivery']['status'], 'unknown')
+        self.assertEqual(r['pending_count'], 0)
+        self.assertNotIn('delivery_accepted', r['coverage_gaps'])
         self.assertIn('part_1:delivery_integrity_unverified', r['coverage_gaps'])
+
+    def test_multipart_acceptance_and_delivery_stages(self):
+        package = self.pkg.build(bundle(), self.host['staging_dir'])
+        parts = [dict(package, package_ref='package:synthetic-'+str(i)) for i in range(1, 4)]
+        package['parts'] = parts
+        cases = (
+            (('accepted', 'accepted', 'accepted'), 'accepted', [], 3),
+            (('delivered', 'delivered', 'delivered'), 'delivered', [1, 2, 3], 0),
+            (('delivered', 'accepted', 'delivered'), 'unknown', [1, 3], 1),
+            (('accepted', 'unknown', 'accepted'), 'unknown', [], 2),
+            (('delivered', 'unknown', 'delivered'), 'unknown', [1, 3], 0),
+            (('accepted', 'unavailable', 'accepted'), 'unknown', [], 2),
+        )
+        for states, expected, confirmed, pending in cases:
+            with self.subTest(states=states):
+                receipts = [dict(status=state, sha256=part['sha256'], bytes=part['bytes'],
+                                 delivery_ref='delivery:synthetic-'+str(i))
+                            for i, (part, state) in enumerate(zip(parts, states), 1)]
+                with patch.object(self.pkg, 'build', return_value=package), \
+                        patch.object(self.pub, 'publish', side_effect=receipts) as publish:
+                    r = self.assert_response(self.service.export_moodle_materials('bundle:synthetic'),
+                                             'ok' if expected == 'delivered' else 'unknown')
+                self.assertEqual(publish.call_count, 3)
+                self.assertEqual(r['data']['delivery']['status'], expected)
+                self.assertEqual(r['data']['delivery']['confirmed_parts'], confirmed)
+                self.assertEqual(r['pending_count'], pending)
+                if expected != 'delivered':
+                    self.assertIn('delivery_'+expected, r['coverage_gaps'])
 
     def test_large_original_private_adoption(self):
         data = b's'* (6*1024*1024)
