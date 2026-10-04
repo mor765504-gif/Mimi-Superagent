@@ -90,7 +90,7 @@ class VideoFixture:
             audio_profile=lambda ref: {'duration_s': 120 if asynchronous else 30, 'track_ids': [0]},
             audio_source=lambda ref, track_id, asynchronous: ('https://audio.example.org/synthetic.wav'
                 if asynchronous else 'data:audio/wav;base64,' + base64.b64encode(self.audio_bytes).decode()),
-            asr_sync_max_duration_s=60, asr_sync_max_bytes=100000,
+            asr_sync_max_duration_s=60, asr_sync_max_bytes=100000, asr_wait_seconds=0,
             visual_model_id='qwen3-vl-flash', provider_capabilities={'qwen3-vl-flash': {
                 'input_modalities': ['image'], 'protocol': 'openai_chat', 'max_image_bytes': 100000,
                 'max_pixels': 100000, 'max_output_tokens': 1024}})

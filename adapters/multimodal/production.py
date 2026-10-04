@@ -398,6 +398,8 @@ def load_host_context():
         usage_sink=sink,job_store=JobStore(root),artifact_sink=artifact_sink,
         audio_profile=registry.audio_profile,audio_source=registry.audio_source,audio_upload=registry.audio_upload,
         asr_sync_max_duration_s=60,asr_sync_max_bytes=1024*1024,
+        asr_wait_seconds=float(os.environ.get('ASSISTHUB_MM_WAIT_SECONDS','600')),
+        asr_poll_interval_s=5,pdf_ocr_enabled=True,
         visual_model_id='qwen3-vl-flash',ocr_model_id='qwen3-vl-flash',
         provider_capabilities={'qwen3-vl-flash':dict(input_modalities=['image'],protocol='openai_chat',
             max_image_bytes=1024*1024,max_pixels=1024*1024,max_output_tokens=1024)},

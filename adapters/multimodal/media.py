@@ -11,7 +11,9 @@ import math
 import os
 from pathlib import Path
 import selectors
+import shutil
 import subprocess
+import tempfile
 import time
 import wave
 from adapters.capability_contracts import MaterialRef
@@ -40,12 +42,22 @@ def bounded_run(argv, *, timeout=30, max_bytes=1024*1024):
 
 
 class MediaTools:
-    def __init__(self, registry, *, runner=bounded_run): self.registry,self.runner=registry,runner
+    def __init__(self, registry, *, runner=bounded_run, max_duration_s=7200, max_audio_bytes=100*1024*1024):
+        self.registry,self.runner=registry,runner
+        self.max_duration_s,self.max_audio_bytes=max_duration_s,max_audio_bytes
+    def _binary(self, name):
+        path=shutil.which(name)
+        if path is None:
+            # Custom runners are trusted synthetic ports, do not require binaries.
+            if self.runner is not bounded_run: return '/usr/bin/'+name
+            raise ValueError(name+'_unavailable')
+        return path
     def _path(self, ref):
         self.registry.content(ref)  # Full MaterialRef + owner + hash + MIME checks.
         return str(self.registry.resolve(ref))
     def probe(self, ref):
-        response=self.runner(['/usr/bin/ffprobe','-v','error','-protocol_whitelist','file,pipe',
+        self._binary('ffmpeg')
+        response=self.runner([self._binary('ffprobe'),'-v','error','-protocol_whitelist','file,pipe',
             '-show_format','-show_streams','-of','json',self._path(ref)],timeout=30,max_bytes=65536)
         value=json.loads(response.stdout)
         duration=float(value['format']['duration'])
@@ -56,17 +68,22 @@ class MediaTools:
         return dict(duration_s=duration,audio_tracks=tracks('audio'),subtitle_tracks=tracks('subtitle'))
     def decode_audio(self, ref, track_id):
         profile=self.probe(ref)
-        if profile['duration_s']>60: raise PermissionError('long_audio_hosting_unavailable')
+        if profile['duration_s']>self.max_duration_s: raise ValueError('audio_duration_exceeds_limit')
+        if math.ceil(profile['duration_s']*16000)*2+44 > self.max_audio_bytes:
+            raise ValueError('media_output_too_large')
         if track_id not in {r['track_id'] for r in profile['audio_tracks']}:
             raise PermissionError('audio_track_denied')
-        result=self.runner(['/usr/bin/ffmpeg','-nostdin','-v','error','-protocol_whitelist','file,pipe',
-            '-i',self._path(ref),'-map','0:'+str(track_id),'-ac','1','-ar','8000',
-            '-f','s16le','pipe:1'],timeout=30,max_bytes=960000)
-        stream=io.BytesIO()
-        with wave.open(stream,'wb') as output:
-            output.setnchannels(1); output.setsampwidth(2); output.setframerate(8000)
-            output.writeframes(result.stdout)
-        return stream.getvalue()
+        result=self.runner([self._binary('ffmpeg'),'-nostdin','-v','error','-protocol_whitelist','file,pipe',
+            '-i',self._path(ref),'-map','0:'+str(track_id),'-t',str(self.max_duration_s),'-ac','1','-ar','16000',
+            '-f','s16le','pipe:1'],timeout=120,max_bytes=self.max_audio_bytes-44)
+        # Private, unlinked scratch file in the owner's 0700 registry. It is
+        # closed on every exit; only the registered derivative is retained.
+        with tempfile.TemporaryFile(dir=self.registry.root,prefix='.mm-audio-') as stream:
+            with wave.open(stream,'wb') as output:
+                output.setnchannels(1); output.setsampwidth(2); output.setframerate(16000)
+                output.writeframes(result.stdout)
+            stream.seek(0)
+            return stream.read(self.max_audio_bytes+1)
     def _derived(self, ref, raw, mime, name, tag, category):
         digest=hashlib.sha256(raw).hexdigest()
         source={**ref.source_ref, 'multimodal_derivation':{'parent_blob_ref':ref.blob_ref,'operation':tag}}
@@ -77,6 +94,18 @@ class MediaTools:
             ref.fetched_at,(), 'original')
         return self.registry.register(child,raw,category=category)
     def extract_audio(self, ref, track_id):
+        profile=self.probe(ref)
+        if profile['duration_s'] > self.max_duration_s:
+            raise ValueError('audio_duration_exceeds_limit')
+        if track_id not in {row['track_id'] for row in profile['audio_tracks']}:
+            raise PermissionError('audio_track_denied')
+        if profile['duration_s'] > 60:
+            raw=self.runner([self._binary('ffmpeg'),'-nostdin','-v','error','-protocol_whitelist','file,pipe',
+                '-i',self._path(ref),'-map','0:'+str(track_id),'-t',str(self.max_duration_s),
+                '-ac','1','-ar','16000','-c:a','libmp3lame','-b:a','32k','-f','mp3','pipe:1'],
+                timeout=120,max_bytes=self.max_audio_bytes).stdout
+            if len(raw)>self.max_audio_bytes: raise ValueError('media_output_too_large')
+            return self._derived(ref,raw,'audio/mpeg','track.mp3','track:'+str(track_id),'audio')
         return self._derived(ref,self.decode_audio(ref,track_id),'audio/wav','track.wav',
                              'track:'+str(track_id),'audio')
     def extract_frames(self, ref, timestamps_s):

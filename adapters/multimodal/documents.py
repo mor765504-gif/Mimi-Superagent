@@ -1,4 +1,4 @@
-"""Native document text extraction; no OCR, provider, persistence or network."""
+"""Native document extraction; host-authorized sparse PDF OCR uses M2 ports."""
 from collections.abc import Mapping
 import hashlib
 from html.parser import HTMLParser
@@ -289,14 +289,24 @@ def parse_document(material_ref: MaterialRef, options, *, host_ctx) -> Capabilit
                 (not isinstance(options["language"], str) or not options["language"].strip()))):
         return _result("failed", gaps=("invalid_document_options",))
     try:
-        _, metadata, intake_gaps, extracted = _load_material(
-            material_ref, host_ctx=host_ctx, _consume=_extract)
+        usage_refs = ()
+        if host_ctx.get('pdf_ocr_enabled') and material_ref.mime.split(';')[0] == 'application/pdf':
+            # Complete intake/hash validation before any external OCR request.
+            raw, metadata, intake_gaps = _load_material(material_ref, host_ctx=host_ctx)
+            if intake_gaps:
+                return _result('failed', metadata, intake_gaps)
+            from .pdf_ocr import extract_pdf
+            *extracted, usage_refs = extract_pdf(raw, options, host_ctx)
+        else:
+            _, metadata, intake_gaps, extracted = _load_material(
+                material_ref, host_ctx=host_ctx, _consume=_extract)
         text, records, parse_gaps, parser, override_status = extracted
         gaps = (*intake_gaps, *parse_gaps)
         if override_status != "unavailable":
             gaps = (*gaps, *_quality(text))
         items = []
-        for index, (excerpt, locator) in enumerate(records, 1):
+        for index, record in enumerate(records, 1):
+            excerpt, locator = record[:2]
             if not excerpt.strip():
                 continue
             # Scope and source revision contribute to identity; original IDs stay intact.
@@ -304,12 +314,15 @@ def parse_document(material_ref: MaterialRef, options, *, host_ctx) -> Capabilit
             item = EvidenceItem(
                 evidence_id="m1:" + hashlib.sha256(identity).hexdigest(),
                 material_ref=material_ref, locator=locator, excerpt=excerpt,
-                evidence_kind="derived", language=options.get("language"), scope=None,
+                evidence_kind=record[2] if len(record)>2 else "derived", language=options.get("language"), scope=None,
                 published_at=None, effective_at=None, retrieved_at=material_ref.fetched_at,
                 derivation_refs=(material_ref.blob_ref,))
             items.append(item)
         data = {**metadata, "parser": parser, "text": text, "items": [item.to_dict() for item in items]}
+        if parser == 'pdf_native_and_ocr':
+            data['ocr_pages_per_request'] = 3
         status = override_status or ("partial" if gaps else "ok")
-        return _result(status, data, gaps, [item.evidence_id for item in items])
+        return CapabilityResult(status, data, tuple(item.evidence_id for item in items),
+            tuple(dict.fromkeys(gaps)), tuple(usage_refs), None)
     except _IntakeError as exc:
         return _failure(exc)

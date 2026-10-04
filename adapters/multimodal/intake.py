@@ -22,13 +22,14 @@ _MIMES = {
     "png": "image/png", "jpeg": "image/jpeg", "gif": "image/gif",
     "tiff": "image/tiff", "webp": "image/webp", "wav": "audio/wav",
     "mp3": "audio/mpeg", "flac": "audio/flac", "ogg": "application/ogg",
+    "m4a": "audio/mp4", "aac": "audio/aac",
     "mp4": "video/mp4", "webm": "video/webm", "unknown": "application/octet-stream",
 }
 _EXTENSIONS = {".pdf": "pdf", ".docx": "docx", ".zip": "zip", ".html": "html",
                ".htm": "html", ".txt": "text", ".md": "text", ".markdown": "text",
                ".png": "png", ".jpg": "jpeg", ".jpeg": "jpeg", ".gif": "gif",
                ".tif": "tiff", ".tiff": "tiff", ".webp": "webp", ".wav": "wav",
-               ".mp3": "mp3", ".flac": "flac", ".ogg": "ogg", ".mp4": "mp4", ".webm": "webm"}
+               ".mp3": "mp3", ".flac": "flac", ".ogg": "ogg", ".mp4": "mp4", ".webm": "webm", ".m4a":"m4a", ".aac":"aac"}
 
 
 class _IntakeError(Exception):
@@ -131,10 +132,10 @@ def _detect_type(data):
         if data[8:12] == b"WEBP":
             return "webp"
     if len(data) >= 12 and data[4:8] == b"ftyp":
-        return "mp4"
+        return "m4a" if data[8:12] in (b'M4A ',b'M4B ') else "mp4"
     utf16 = data.startswith((b"\xff\xfe", b"\xfe\xff"))
     if not utf16 and len(data) >= 2 and data[0] == 0xff and data[1] & 0xe0 == 0xe0:
-        return "mp3"
+        return "aac" if data[1] & 0xf6 == 0xf0 else "mp3"
     sample = _decode_text(data[:65536])
     # Content markers, never MIME/name, decide whether this is HTML.
     if re.search(r"<(?:!doctype\s+html\b|html\b|head\b|body\b|p\b|table\b|div\b)", sample, re.I):
@@ -194,6 +195,10 @@ def _type_gaps(material_ref, kind):
         accepted_mimes.update(("text/markdown", "text/x-markdown"))
     if kind == "ogg":
         accepted_mimes.update(("audio/ogg", "video/ogg"))
+    if kind in ('m4a','mp4'):
+        accepted_mimes.update(('audio/mp4','audio/x-m4a','video/mp4'))
+        if extension_kind in ('m4a','mp4'):
+            extension_kind=kind
     mismatch = (extension_kind is not None and extension_kind != kind) or declared not in accepted_mimes
     if mismatch and kind == "html" and (extension_kind == "pdf" or declared == "application/pdf"):
         raise _IntakeError("media_type_mismatch", data={"media_type": "html", "mime": "text/html"})

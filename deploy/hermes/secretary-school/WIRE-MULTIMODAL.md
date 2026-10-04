@@ -114,13 +114,14 @@ restart only the school unit again if restart was attempted. Blob/job/usage stat
 
 ## Limits and offline evidence
 
-Short WAV ASR is implemented with stdlib. Compressed audio/video extraction uses
-already installed `/usr/bin/ffprobe` and `/usr/bin/ffmpeg`, local file/pipe protocols,
-bounded output/time and private derived artifacts. No binary/dependency installer
+Short WAV ASR is implemented with stdlib. Compressed audio/video extraction requires runtime-detected `ffprobe` and `ffmpeg`,
+local file/pipe protocols, bounded output/time and private derived artifacts.
+Corrected C0 facts say the production host has no ffmpeg yet; C0 installs it
+from the official Ubuntu 24.04 repository in a separate ops step. No binary/dependency installer
 is provided; host availability and real decoding are unverified. The former audio >60 s / >1 MiB rejection is addressed in the ASR-LONG
 repository implementation below; production activation and the real long-file
-provider path remain C0 gates. Native PDF
-needs already installed pypdf 5/6; scanned PDF rasterization is not implemented.
+provider path remain C0 gates. Native PDF uses pypdf 5/6 when available, with pypdfium2 as the production
+text-layer fallback. R4 below adds bounded scanned-page rasterization and OCR.
 There is no dedicated OCR MCP tool; existing inspect_visual can read screenshot
 fields using VL, and the internal ocr_image adapter is configured for that ID.
 
@@ -256,8 +257,9 @@ After restart, the caller repeats the same MaterialRef and original options with
 loads only the old attempt, verifies material/options/category/provider binding,
 polls the same task_id and returns timestamped evidence. It works even when the
 original blob is missing after acceptance. MCP's current registry owner/category
-check remains in front of recovery. No autonomous polling daemon was added;
-I0/consumer must retain job_ref and invoke recovery until terminal. A crash without
+check remains in front of recovery. No autonomous polling daemon was added. R4 below adds a bounded foreground
+wait on the initial async call; I0/consumer retains job_ref only for timeout,
+interruption or failed result retrieval and can invoke existing recovery. A crash without
 a saved provider task_id stays `unknown`, including during upload/submission;
 that attempt never uploads/submits again. No automatic retry or new paid attempt.
 
@@ -302,8 +304,8 @@ change requested. Limits: current bounded intake/upload is 100 MiB (a 120-minute
 uncompressed WAV may exceed it); compressed audio profiling needs installed
 ffprobe; no new codec installer. Production uploads one registered audio stream;
 multitrack compressed sources need a separately bounded extraction port and are
-refused here. Long-video audio extraction still uses the prior ≤60 s media port
-and is outside this ticket. Filetrans terms are refused rather than ignored.
+refused here. That ASR-LONG baseline used the prior ≤60 s video audio port; R4 below
+extends extraction to bounded long tracks. Filetrans terms are refused rather than ignored.
 No Lark/Hermes real consumer, 30–120 minute recording, billing or deployment claim.
 
 ASR-LONG TDD commands and actual output tails (0 skip throughout):
@@ -351,3 +353,211 @@ also passed. Actual MCP call_tool → upload/submit fake → new host invocation
 old job poll/download → capability/v1 timestamped evidence passed without another
 reservation. Test logs were summarized here and removed; no fixture/session data
 is included in the deliverable. No required offline check was skipped.
+
+## R4-MM handoff (2026-10-04, repository + synthetic verification only)
+
+Baseline: `aefb3ca40a7bf2528bb225ea6f5c4ff880630799`, equal to the local
+`origin/main` readback. No fetch/network/provider call/deployment/commit/push or
+child agent. This receipt describes that baseline plus the scoped worktree diff.
+
+Behavior:
+
+- Production `parse_document` uses the native text layer first (pypdf when
+  available, pypdfium2 fallback). Pages with fewer than **40 non-whitespace
+  characters** use OCR; native pages never enter the provider payload, including
+  mixed documents. Full original intake/hash verification precedes outbound I/O.
+  Raster limits: **150 DPI**, **2,000,000 pixels/page**, **1 MiB PNG/page**.
+  Oversized PNGs fail with a page gap instead of silent downsampling/retry.
+  OCR uses only `qwen3-vl-flash`, **3 pages per request** (last batch may be
+  smaller), **30 total pages per call**. Excess is `pdf_page_cap:31-<total>`.
+  Every request goes through one existing Bailian budget reservation/dispatch
+  claim, including failed or ambiguous sends; no refund/retry/new queue.
+  Page text carries the original PDF MaterialRef and `{kind: page, page: N}`;
+  native kind is `derived`, OCR kind is `ocr`. Missing/duplicate/empty/malformed
+  page output and raster errors produce `ocr_page_failed:N`; truncation produces
+  `ocr_page_truncated:N`. Usage records remain known/unknown, never guessed zero.
+- Initial async ASR waits inside the tool, polling every **5 s**, default
+  **N=600 s**, maximum configurable **3600 s**. Trusted host settings are
+  `asr_wait_seconds`, `asr_poll_interval_s`; production reads
+  `ASSISTHUB_MM_WAIT_SECONDS`. None are model options. Sleep and poll/download
+  time count against the deadline; transport phase timeouts shrink with remaining
+  time and streaming checks use that same deadline. The dedicated main-thread
+  MCP additionally installs/restores a scoped POSIX deadline timer, interrupting
+  a blocked poll/download without leaving a background provider thread. An
+  embedding worker thread or pre-existing host timer falls back to job_ref with
+  `asr_wait_deadline_unavailable`, without stealing a timer. Success returns full raw/clean
+  text and timestamped evidence immediately. Timeout returns the old job_ref
+  with `asr_wait_timeout`; existing resume is still one bound recovery operation.
+  Unknown submissions never poll/resubmit without an accepted provider task ID.
+- `transcribe_audio` admits m4a (M4A/M4B or MP4 audio MIME), AAC ADTS and
+  MP4/WebM audio extraction. Runtime detection of missing ffmpeg returns
+  `ffmpeg_unavailable`; missing ffprobe is separately `ffprobe_unavailable`.
+  Multiple tracks require explicit integer `options.track_id`.
+  Tracks ≤60 s become **16 kHz mono WAV**; longer tracks become **16 kHz mono
+  MP3, 32 kbit/s** before the existing sync/filetrans selection. No installer.
+  Conversion accepts at most **7200 s**, **100 MiB** output and **120 s**
+  subprocess wall time; out-of-bounds tracks are refused rather than silently
+  truncated. Only local file/pipe protocols, no remote demuxing. WAV scratch uses
+  a private auto-closed temporary file in the owner's 0700 registry; long MP3
+  output uses a bounded pipe. Registered derivatives are 0600 and retained for
+  recovery. Original/options → derivative binding is saved **before upload**;
+  resume with original MaterialRef/options/job_ref works without original bytes.
+
+C0 script: `deploy/gha/mimi-wire-multimodal-r4.sh`, root with reviewed
+`SRC_REV`/`SRC_TGZ`. Resolve User/HERMES_HOME exclusively from
+`assisthub-school.service`, take private backups, publish public school-side
+`adapters/` + `core/` source into a unique revision release (no Core switch),
+preflight as school user, atomically change only multimodal source command,
+PYTHONPATH and **timeout=N+60 (default 660)**. Preserve all other configuration
+values, uid/gid/mode and copyable xattrs/ACLs. Reuse existing filetrans allowlist
+splice to add the already-authorized third model from C0's two-model baseline:
+key line/inode unchanged, never sourced/printed/read by a secret reader; suffix
+rollback only. Unexpected binding or key-after-allowlist layout aborts.
+Candidate and post-restart checks run tools/list and host self-check without
+provider I/O or budget reservation. Restart **only school**. Failure restores
+allowlist/config and re-restarts school only if restart was attempted. Config
+rewrites since backup abort patching; rewrites after patch block destructive
+rollback and report incomplete recovery. Blobs/jobs/usage remain untouched.
+Main secretary, broker/Core socket/group membership/runtime and isolation do not
+change. `WIRE_R4_*` overrides are synthetic-harness inputs, not production target
+selection. Nondefault N must already be configured in the multimodal MCP env
+(or inherited service environment), and match `WIRE_R4_WAIT_SECONDS`; the patch
+refuses mismatch and does not inject another config field.
+
+Scoped files (all allowed):
+
+```text
+adapters/multimodal/asr.py
+adapters/multimodal/documents.py
+adapters/multimodal/intake.py
+adapters/multimodal/jobs.py
+adapters/multimodal/mcp_server.py
+adapters/multimodal/media.py
+adapters/multimodal/pdf_ocr.py
+adapters/multimodal/production.py
+adapters/multimodal/providers/bailian.py
+adapters/multimodal/r4_wire.py
+adapters/multimodal/tests/bailian_fakes.py
+adapters/multimodal/tests/video_fakes.py
+adapters/multimodal/tests/test_r4.py
+adapters/multimodal/tests/test_r4_wire.py
+deploy/gha/mimi-wire-multimodal-r4.sh
+deploy/hermes/secretary-school/WIRE-MULTIMODAL.md
+```
+
+Implemented signatures (shared capability/v1 unchanged):
+
+```python
+parse_document(material_ref: MaterialRef, options, *, host_ctx) -> CapabilityResult
+native_pages(raw, reader, *, max_pages=30) -> list[str]
+rasterize_page(raw, page_number, *, dpi=150, max_pixels=2000000) -> bytes
+extract_pdf(raw, options, ctx) -> tuple
+transcribe_audio(material_ref: MaterialRef, options, *, host_ctx, client) -> CapabilityResult
+resume_transcription(attempt_id: str, material_ref: MaterialRef, options, *, host_ctx, client) -> CapabilityResult
+JobRunner.resume(attempt_id: str, *, deadline=None, clock=time.monotonic) -> CapabilityResult
+BailianClient.poll(provider_job_id, binding, *, deadline=None, clock=time.monotonic) -> dict
+BailianClient.fetch_result(result_url, binding, *, max_bytes=8388608, expected_mime='application/json', deadline=None, clock=time.monotonic) -> bytes
+MediaTools(registry, *, runner=bounded_run, max_duration_s=7200, max_audio_bytes=104857600)
+MediaTools.extract_audio(ref: MaterialRef, track_id: int) -> MaterialRef
+patch_timeout(config, *, wait_seconds=600, backup=None, source=None, python=None) -> None
+r4_wire.verify(config, envfile, source, python, wait_seconds) -> None
+```
+
+TDD receipts, repository root, zero skips:
+
+```text
+# Prefix P for every Python command below:
+P = PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=core:. ~/.hermes/hermes-agent/venv/bin/python
+
+P -m unittest adapters.multimodal.tests.test_r4 -v
+Initial RED:
+Ran 10 tests in 0.020s
+FAILED (failures=6, errors=4)
+
+P -m unittest adapters.multimodal.tests.test_r4_wire -v
+Deployment RED:
+Ran 5 tests in 0.141s
+FAILED (failures=1, errors=4)
+
+P -m unittest adapters.multimodal.tests.test_r4.CodecTests.test_transcoded_video_job_is_bound_before_submit_and_resumes_original -v
+Binding-before-send RED:
+Ran 1 test in 0.025s
+FAILED (failures=1)
+
+P -m unittest adapters.multimodal.tests.test_r4.CodecTests.test_long_audio_extracts_mp3_at_16k_mono_with_bounded_size -v
+Long-codec RED:
+Ran 1 test in 0.003s
+FAILED (errors=1)
+
+P -m unittest adapters.multimodal.tests.test_r4_wire.WireTests.test_happy_timeout_only_and_key_bytes_inode_untouched -v
+Corrected-two-model-baseline RED:
+Ran 1 test in 1.030s
+FAILED (failures=1)
+
+P -m unittest adapters.multimodal.tests.test_r4.WaitTests.test_hard_deadline_interrupts_a_blocking_poll -v
+Hard-deadline RED:
+Ran 1 test in 0.220s
+FAILED (failures=1)
+# Actual blocking-poll elapsed was 0.214783209 s with N=0.04 s.
+
+P -m unittest adapters.multimodal.tests.test_r4.PDFTests.test_missing_host_attempt_never_fabricates_an_attempt -v
+Trusted-attempt RED:
+Ran 1 test in 0.007s
+FAILED (failures=1)
+
+P -m unittest adapters.multimodal.tests.test_r4 adapters.multimodal.tests.test_r4_wire -v
+GREEN:
+Ran 28 tests in 5.588s
+OK
+PASS tools_list host_binding filetrans (no provider call or key read)
+PASS R4 host_self_check pdfium/PIL; ffmpeg=unavailable
+
+P -m unittest discover -s adapters/multimodal/tests -t . -v
+Ran 227 tests in 5.748s
+OK
+
+P -m unittest discover -s deploy/gha/tests -p 'test_mimi_wire_multimodal*.py' -v
+Ran 23 tests in 28.186s
+OK
+
+P -m unittest discover -s adapters/capability_contracts/tests -t . -v
+Ran 16 tests in 0.012s
+OK
+```
+
+`bash -n deploy/gha/mimi-wire-multimodal-r4.sh` and `git diff --check` pass.
+Tests use fake provider/codec/PDFium ports and synthetic data. Actual MCP
+call_tool → scanned PDF → batch request → page evidence, and initial
+call_tool → submit/poll/fetch → full transcript are exercised locally. Existing
+recovery fixture hosts explicitly set wait=0 to retain their one-poll assertions;
+new wait tests separately exercise success, deadline and poll-I/O accounting,
+hard interruption of a blocked transport, existing-timer preservation and
+non-main-thread fallback. Legacy deployment regression (23) and shared contract
+regression (16) are reused after the final ASR deadline/PDF authority repair: those
+checks have unchanged interfaces/behavior, while the final 227-test module suite
+includes actual R4 shell/helper/import/MCP checks against the repaired code.
+
+**Uncovered / C0 gates:** the specified local interpreter lacks `pypdfium2`:
+actual `P -c 'import pypdfium2, PIL'` exits 1 with
+`ModuleNotFoundError: No module named 'pypdfium2'`. No dependency was installed,
+no required check was skipped or reported as real rendering success. The PDFium
+port test verifies dimensions before allocation/closing bitmaps using a synthetic
+port; host-check imports in the shell-helper test use synthetic modules. Real
+PDFium/PIL rendering, ffmpeg decoding (including libmp3lame availability), Linux
+uid/group/ACL/systemd/archive staging, quality/billing, real 30–120 minute provider
+results and Hermes/Lark consumer behavior remain unverified. C0 must install
+ffmpeg separately and run the real self-check/render/codec/provider canaries.
+The N bound covers post-submit foreground waiting; upload/submission/conversion
+precede it and disk/scheduler/transport timing can add overhead. In particular,
+existing temporary upload has a 300 s write timeout: the N+60 MCP margin is not a
+proof that every worst-case upload plus wait fits. Large/dense scanned pages,
+short meaningful text pages below threshold, OCR truncation and codec timeouts
+remain explicit limits, not full-document quality guarantees.
+
+**I0 wiring:** keep authenticated PDF/audio/video registration and original
+MaterialRef/options/job_ref through interruption; Moodle-original registration
+and canonical Core usage/task linkage remain the earlier package's gaps. C0
+owns deployment/ops/live acceptance; coordinator owns commit/push. No contract
+change/new dependency requested. Rollback restores the previous school source
+and timeout plus original allowlist suffix via private backup, then restarts only
+school; retain all material/job/usage state.
