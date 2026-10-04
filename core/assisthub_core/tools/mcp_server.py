@@ -272,7 +272,11 @@ class CoreDispatcher:
 
     def call(self, name, arguments):
         try:
-            return self.client.tool(name, arguments or {})
+            # Gateway downloads may take 120 s; stay below Hermes's 300 s limit.
+            # A per-call client keeps ordinary tools and discovery at their default.
+            client = (CoreClient(self.client.socket_path, timeout=240.0)
+                      if name in MOODLE_TOOLS else self.client)
+            return client.tool(name, arguments or {})
         except CoreUnavailable:
             raise ToolCallFailed(make_tool_response(name, "unavailable", _now_iso(), error="core_unreachable"))
         except CoreError as exc:
