@@ -164,7 +164,8 @@ from adapters.p34_host.documents import LarkDocuments
 class MoodleLarkFiles(LarkDocuments):
     """Moodle originals over the existing ordinary file-message path/journal.
 
-    Host constructs this with the existing dedicated credential/state paths.
+    Host constructs this with dedicated credential/state paths, or Core's
+    systemd environment through from_environment (no credential file/copy).
     No recipient inference, new credentials or automatic resend mechanism.
     """
     TYPES = {'application/zip':'.zip', 'application/pdf':'.pdf',
@@ -175,6 +176,29 @@ class MoodleLarkFiles(LarkDocuments):
         'application/vnd.ms-excel':'.xls',
         'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet':'.xlsx',
         'text/plain':'.txt', 'text/csv':'.csv', 'application/octet-stream':'.bin'}
+
+    @classmethod
+    def from_environment(cls, *, chat, state_dir, environ, transport=None):
+        """Core's systemd-injected credentials stay in memory, never in state."""
+        from adapters.p34_host.documents import LarkHTTP
+        from adapters.p34_host.private import directory
+        if environ.get('FEISHU_DOMAIN') != 'lark':
+            raise ValueError('lark_domain_required')
+        values = {target: environ.get(source) for source, target in (
+            ('FEISHU_APP_ID', 'P34_LARK_APP_ID'),
+            ('FEISHU_APP_SECRET', 'P34_LARK_APP_SECRET'))}
+        if any(not isinstance(v, str) or not v.strip() for v in values.values()):
+            raise ValueError('lark_credentials_required')
+        if not isinstance(chat, str) or not chat.strip():
+            raise ValueError('current_chat_required')
+        # Retain LarkDocuments' request, journal, cancellation and readback logic.
+        # Its file-based constructor remains available to existing consumers.
+        obj = cls.__new__(cls)
+        obj.credentials, obj.chat = values, chat
+        obj.root = directory(state_dir)
+        obj.transport = transport if transport is not None else LarkHTTP()
+        obj.cancelled = lambda: False
+        return obj
 
     @classmethod
     def validate_file(cls, content, media_type, name):

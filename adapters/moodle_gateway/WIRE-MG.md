@@ -405,3 +405,186 @@ live provider/attachment consumption and ZIP delivery limitations above remain;
 ZIP still reports delivery_unavailable. Roll back this ticket's scoped diff to
 the incoming WIRE-I0 baseline; production rollback remains the script's old
 release/runtime/drop-in restoration without restoring an older DB.
+
+### CARDS-I0 current status / offline receipt (2026-10-04)
+
+Baseline `5eec2ec2` includes #194/#195. CARDS-I0 only changes
+`runtime.py`, injection-related `ports.py`, `tests/test_runtime_publisher.py`,
+`deploy/gha/mimi-wire-moodle-publisher.sh`, its
+`deploy/gha/tests/test_mimi_wire_moodle_publisher.py`, and this status section.
+No commit, push, network, deployment, credential/session inspection or real send
+was performed. All data/service/process fixtures are synthetic.
+
+Core runtime now constructs `MoodleLarkFiles` + `DocumentPublisher` when all
+three FEISHU variables are nonempty and FEISHU_DOMAIN is exactly `lark`.
+Absent/blank credentials leave `UnavailablePublisher`; other nonblank domains
+fail closed. Only `moodle_gateway.delivery_binding.chat_ref` chooses the
+recipient. The existing private journal/readback semantics remain; credentials
+stay in memory, never in journal/package/Node env/tool response. Digest-only
+package reads reject tampering, symlinks, foreign/readable files and >5 MiB
+(the existing Lark transport ceiling). Packages above that ceiling do not send.
+
+The new script always publishes a reviewed public archive as
+`$SRC_REV-wire-moodle-publisher`. A new Core release is required: local Git
+inspection of the supplied production revision `3529b0a85411` finds
+`DocumentPublisher` but no `MoodleLarkFiles`, and #195 is not its ancestor;
+that revision also predates this injection. This is source evidence combined
+with C0's supplied production pointer, not a fresh host observation.
+
+The script resolves Core User and active reverse service dependents, checks
+credential names only, preserves runtime JSON and credentials unchanged,
+backs up config/drop-in/release pointer and SQLite schema 18, stages public
+code + existing collector node_modules, and assembles the real publisher as
+the service user using synthetic credentials before downtime. It installs
+only `[Service]` + `EnvironmentFile=/etc/assisthub-core/lark.env` in
+`70-moodle-publisher.conf`; it does not change credentials/groups/permissions
+or school/broker isolation. Verification checks Core active, identical full
+before/after tools/list (including all six Moodle tools), and the actual
+MainPID environment with `publisher_status`, printing only
+`publisher=configured`. Discovery calls only the existing P0 overview;
+verification never invokes a Moodle read/export, upload, token request or send.
+Configuration status establishes assembly/environment, not provider auth or
+successful file delivery.
+
+Automatic failure rollback restores the previous release/drop-in, reloads and
+restarts the same active dependency set, without restoring an older DB or
+losing new receipts. Explicit `bash .../mimi-wire-moodle-publisher.sh rollback`
+removes the drop-in, daemon-reloads and restarts that set; it retains the public
+release and all journals/receipts. Neither path changes runtime JSON.
+
+`<PY>` below is exactly the repository-root prefix
+`PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=core:. ~/.hermes/hermes-agent/venv/bin/python`.
+Actual RED/GREEN tails (no skips or zero-test success):
+
+```text
+<PY> -m unittest adapters.moodle_gateway.tests.test_runtime_publisher
+RED   Ran 7 tests in 0.128s
+      FAILED (failures=10, errors=12)
+GREEN Ran 7 tests in 0.125s
+      OK
+
+<PY> -m unittest deploy.gha.tests.test_mimi_wire_moodle_publisher
+RED   Ran 8 tests in 0.002s
+      FAILED (errors=9)
+      FileNotFoundError: new target script not implemented yet (not a fixture)
+GREEN Ran 8 tests in 4.332s
+      OK
+
+<PY> -m unittest adapters.moodle_gateway.tests.test_runtime_publisher deploy.gha.tests.test_mimi_wire_moodle_publisher
+FINAL Ran 15 tests in 4.416s
+      OK
+
+<PY> -m unittest discover -s adapters/moodle_gateway/tests -t .
+      Ran 228 tests in 1.614s
+      FAILED (failures=1, errors=2)
+```
+
+The wider suite is NOT GREEN. Executing HEAD's original ports/runtime in
+memory (no copied checkout) with existing tests runs 221 tests in 1.458s,
+`FAILED (failures=1, errors=2)`, with exactly the same failure/error names:
+Node synthetic E2E lacks installed `parse5`; the old Core runtime fixture
+lacks #194's `moodle_gateway_owner_ref`, followed by its duplicate Store-close
+cleanup error. No new failure names. No dependencies were installed or locks
+changed. Focused regression receipts and syntax/scope checks accompany the
+worker report.
+
+Interfaces:
+`runtime_factory(config, *, environ=None, node=None)` retains its signature;
+`publisher_status(*, environ=None) -> str` returns configured/unavailable
+(or rejects a non-Lark domain);
+`read_original_package(staging_dir, package_ref) -> dict` is the host-only
+verified byte reader;
+`MoodleLarkFiles.from_environment(*, chat, state_dir, environ, transport=None)`
+is the in-memory constructor. No capability/v1 type, Core interface, dependency
+or migration change requested. I0 must include this package and #195 in its
+reviewed archive; C0 owns deployment, real service-user/socket/process readback
+and any separately authorized provider/file-delivery canary. No production
+or real delivery acceptance is claimed.
+
+```text
+<PY> -m unittest adapters.moodle_gateway.tests.test_ports adapters.moodle_gateway.tests.test_publisher_cards adapters.moodle_gateway.tests.test_runtime_publisher deploy.gha.tests.test_mimi_wire_moodle_publisher
+      Ran 36 tests in 4.707s
+      OK
+bash -n deploy/gha/mimi-wire-moodle-publisher.sh
+      exit 0
+git diff --check
+      exit 0
+```
+
+### CARDS-I0b current status / offline receipt (2026-10-04)
+
+PASS for this ticket's offline acceptance. Preserved all incoming uncommitted
+CARDS-I0 work. This section supersedes the preceding CARDS-I0 statements that
+deployment/rollback leave runtime JSON unchanged. C0 supplied the production
+identity comparison; this worker did not read production env/session files.
+
+Only these three allowed paths changed in CARDS-I0b:
+
+- `deploy/gha/mimi-wire-moodle-publisher.sh`
+- `deploy/gha/tests/test_mimi_wire_moodle_publisher.py`
+- this status section of `adapters/moodle_gateway/WIRE-MG.md`
+
+Before backups, candidate writes or service stops, root-side embedded Python
+reads only the named chat values: `p34.env`'s `DEFAULT_CHAT_ID` must be nonempty,
+unique and equal to `lark.env`'s `ASSISTHUB_LARK_STATUS_CHAT_ID`. Missing, blank,
+duplicate or mismatching values abort without mutations. No env sourcing;
+IDs never enter shell variables/argv or output. Credential-name checks remain.
+The drop-in retains `EnvironmentFile=/etc/assisthub-core/lark.env` (the main
+app); school/broker permissions and env files are unchanged.
+
+After freeze and backup, the script rechecks the chat equality and changes only
+the value of `moodle_gateway.delivery_binding.chat_ref` to `DEFAULT_CHAT_ID`.
+Other JSON field values, including both owner and school-chat bindings, remain
+unchanged; JSON whitespace is reserialized. A temporary file in the runtime
+directory preserves UID/GID/mode, fsyncs content, atomically replaces runtime
+and fsyncs the directory. Readback compares the full config against the backup
+with only this field changed. No tool invocation sends or uploads anything.
+
+Automatic failure rollback atomically restores the exact backup bytes and
+UID/GID/mode, then restores release/drop-in and restarts the same dependents.
+It can restore even if the current JSON has become malformed. DB/journals are
+not restored. Explicit rollback now requires the selected deployment backup:
+`bash deploy/gha/mimi-wire-moodle-publisher.sh rollback <deployment-backup-dir>`.
+It validates the backup before any mutation, saves the incoming runtime/drop-in,
+restores runtime and removes the publisher drop-in; it retains the current
+public release. Failure during explicit rollback restores its incoming state.
+
+Actual TDD evidence (`<PY>` is the exact repository-root prefix defined above):
+
+```text
+<PY> -m unittest adapters.moodle_gateway.tests.test_runtime_publisher deploy.gha.tests.test_mimi_wire_moodle_publisher adapters.moodle_gateway.tests.test_ports adapters.moodle_gateway.tests.test_publisher_cards
+RED   Ran 41 tests in 8.705s
+      FAILED (failures=13)
+GREEN Ran 41 tests in 7.156s
+      OK
+
+<PY> -m unittest deploy.gha.tests.test_mimi_wire_moodle_publisher.PublisherDeploy.test_corrupted_runtime_after_switch_can_still_be_restored deploy.gha.tests.test_mimi_wire_moodle_publisher.PublisherDeploy.test_atomic_replace_failure_keeps_original_and_restores_service
+RED   Ran 2 tests in 1.153s
+      FAILED (failures=1)
+      Corrupt current JSON prevented backup restoration; replacement-failure
+      recovery already passed. Fixed restoration to validate the backup only.
+
+<PY> -m unittest adapters.moodle_gateway.tests.test_runtime_publisher deploy.gha.tests.test_mimi_wire_moodle_publisher adapters.moodle_gateway.tests.test_ports adapters.moodle_gateway.tests.test_publisher_cards
+FINAL Ran 43 tests in 8.427s
+      OK
+bash -n deploy/gha/mimi-wire-moodle-publisher.sh
+      exit 0
+git diff --check
+      exit 0
+```
+
+All 43 tests ran without skips. They exercise actual Bash/embedded Python with
+synthetic host/services, exact backup/rollback bytes, preserved file metadata,
+mismatch/no-write/redacted diagnostics, restart/tools/active/drift failures,
+malformed current JSON, failed atomic replacement and temporary-file cleanup.
+An initial fault-injection harness attempt had a Bash pattern syntax error;
+it was corrected before recording the second genuine product RED above.
+
+Interface added inside Bash: `delivery_binding <check|patch|verify|check_restore|restore> [backup-runtime-path]`.
+No public Python interface, capability/v1 contract, dependency or migration
+change. I0/C0 must include this updated script in the reviewed archive and pass
+the chosen deployment backup directory for explicit rollback. No other wiring
+or contract change requested. No commit/push/network/deploy/real send performed.
+Real root/service UID ownership, systemd/socket/process readback and successful
+main-app file delivery remain C0's production acceptance; no live PASS claimed.
+The preceding wider-suite/Node dependency limitations remain uncovered here.
