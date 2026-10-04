@@ -36,20 +36,28 @@ step PREFLIGHT
 if [[ -z "$SOURCE" ]]; then
   [[ -f "${SRC_TGZ:?SRC_TGZ required}" ]]
   SOURCE=/opt/assisthub-school/releases/$SRC_REV-lark-cards
-  [[ ! -e "$SOURCE" ]]
-  install -d -m 0755 "$SOURCE"
-  # Reject traversal, links and devices in the reviewed public source archive.
-  "$PY" - "$SRC_TGZ" "$SOURCE" <<'PYSTAGE'
-import pathlib,sys,tarfile
-with tarfile.open(sys.argv[1]) as t:
-    members=[]
-    for m in t.getmembers():
-        p=pathlib.PurePosixPath(m.name)
-        if p.is_absolute() or '..' in p.parts or not (m.isfile() or m.isdir()):
-            raise SystemExit('ABORT unsafe source archive')
-        if p.parts and p.parts[0] in ('deploy','adapters','core','attendance'):
-            members.append(m)
-    t.extractall(sys.argv[2],members=members)
+  [[ ! -e "$SOURCE" && ! -L "$SOURCE" ]] || exit 1
+  # Reject traversal everywhere; links/devices only matter in unpacked prefixes.
+  "$PY" - "$SRC_TGZ" "$SOURCE" <<'PYSTAGE' || exit 1
+import pathlib,shutil,sys,tarfile
+source=pathlib.Path(sys.argv[2])
+# Exclusive creation is outside the cleanup block: never remove an existing path.
+source.mkdir(mode=0o755,parents=True,exist_ok=False)
+try:
+    with tarfile.open(sys.argv[1]) as t:
+        members=[]
+        for m in t.getmembers():
+            p=pathlib.PurePosixPath(m.name)
+            if p.is_absolute() or '..' in p.parts:
+                raise SystemExit('ABORT unsafe source archive')
+            if p.parts and p.parts[0] in ('deploy','adapters','core','attendance'):
+                if not (m.isfile() or m.isdir()):
+                    raise SystemExit('ABORT unsafe source archive')
+                members.append(m)
+        t.extractall(source,members=members)
+except BaseException:
+    shutil.rmtree(source)
+    raise
 PYSTAGE
 fi
 [[ -f "$SOURCE/deploy/hermes/patch_hermes_feishu_ui.py" ]]

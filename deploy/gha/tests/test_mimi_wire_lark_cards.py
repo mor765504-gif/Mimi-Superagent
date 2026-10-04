@@ -1,7 +1,11 @@
 """Execute deployment shell with synthetic installations and fake host services."""
 import os
+import io
 from pathlib import Path
+import shlex
 import subprocess
+import sys
+import tarfile
 import tempfile
 import unittest
 
@@ -89,3 +93,111 @@ class RegressionReceiptTests(unittest.TestCase):
                 if valid:exec(compile(code,'receipt-gate','exec'),{})
                 else:
                     with self.assertRaises(SystemExit):exec(compile(code,'receipt-gate','exec'),{})
+
+
+class ArchiveStageTests(unittest.TestCase):
+    """Run the real shell preflight/staging with synthetic archives, no services."""
+
+    def setUp(self):
+        self.temp=tempfile.TemporaryDirectory(dir=SCRIPT.parent/'tests')
+        self.addCleanup(self.temp.cleanup)
+        self.root=Path(self.temp.name)
+        self.source=self.root/'releases'/'synthetic-lark-cards'
+        self.archive=self.root/'source.tgz'
+        self.bin=self.root/'bin';self.bin.mkdir()
+        fake_id=self.bin/'id';fake_id.write_text('#!/bin/sh\necho 0\n');fake_id.chmod(0o755)
+        boundary='\nfor unit in "${UNITS[@]}"; do\n  shown='
+        self.assertIn(boundary,SCRIPT.read_text())
+        self.stage=SCRIPT.read_text().split(boundary,1)[0].replace(
+            'SOURCE=/opt/assisthub-school/releases/$SRC_REV-lark-cards',
+            'SOURCE='+shlex.quote(str(self.source)))
+
+    def write_archive(self,entries=()):
+        with tarfile.open(self.archive,'w:gz') as archive:
+            for name,kind in [('deploy/hermes/patch_hermes_feishu_ui.py',tarfile.REGTYPE),
+                              ('adapters/synthetic.txt',tarfile.REGTYPE),
+                              ('core/synthetic.txt',tarfile.REGTYPE),
+                              ('attendance/synthetic.txt',tarfile.REGTYPE),*entries]:
+                member=tarfile.TarInfo(name);member.type=kind
+                if kind in (tarfile.SYMTYPE,tarfile.LNKTYPE):member.linkname='synthetic-target'
+                content=b'synthetic fixture\n'
+                if member.isfile():member.size=len(content)
+                archive.addfile(member,io.BytesIO(content) if member.isfile() else None)
+
+    def run_stage(self,**extra):
+        env=dict(os.environ,PATH=str(self.bin)+':'+os.environ['PATH'],
+                 WIRE_CARDS_PYTHON=sys.executable,WIRE_CARDS_SOURCE='',
+                 WIRE_CARDS_BACKUPS=str(self.root/'backups'),SRC_REV='a'*40,
+                 SRC_TGZ=str(self.archive),PYTHONDONTWRITEBYTECODE='1',PYTHONPATH='core:.')
+        return subprocess.run(['bash'],input=self.stage,cwd=ROOT,env=dict(env,**extra),
+                              text=True,capture_output=True)
+
+    def test_outside_links_pass_and_are_not_unpacked(self):
+        self.write_archive([('vps/opt-assisthub/intelligence-production/current',tarfile.SYMTYPE),
+                            ('vps/opt-assisthub/intelligence-v2/current',tarfile.LNKTYPE),
+                            ('deployment/current',tarfile.SYMTYPE),
+                            ('docs/synthetic-device',tarfile.CHRTYPE)])
+        result=self.run_stage()
+        self.assertEqual(result.returncode,0,result.stdout+result.stderr)
+        self.assertEqual({str(p.relative_to(self.source)) for p in self.source.rglob('*') if p.is_file()},
+                         {'deploy/hermes/patch_hermes_feishu_ui.py','adapters/synthetic.txt',
+                          'core/synthetic.txt','attendance/synthetic.txt'})
+        for excluded in ('vps','deployment','docs'):
+            self.assertFalse((self.source/excluded).exists())
+
+    def test_inside_links_and_special_files_abort_and_cleanup(self):
+        for prefix in ('deploy','adapters','core','attendance'):
+            for kind in (tarfile.SYMTYPE,tarfile.LNKTYPE,tarfile.CHRTYPE,tarfile.BLKTYPE,tarfile.FIFOTYPE):
+                with self.subTest(prefix=prefix,kind=kind):
+                    self.write_archive([(prefix+'/unsafe',kind)])
+                    result=self.run_stage()
+                    self.assertNotEqual(result.returncode,0)
+                    self.assertIn('ABORT unsafe source archive',result.stderr)
+                    self.assertFalse(self.source.exists())
+
+    def test_absolute_and_parent_paths_abort_anywhere_and_cleanup(self):
+        for name in ('/core/unsafe','/docs/unsafe','core/../unsafe','docs/../unsafe','../unsafe'):
+            with self.subTest(name=name):
+                self.write_archive([(name,tarfile.REGTYPE)])
+                result=self.run_stage()
+                self.assertNotEqual(result.returncode,0)
+                self.assertIn('ABORT unsafe source archive',result.stderr)
+                self.assertFalse(self.source.exists())
+
+    def test_corrupt_archive_cleans_created_directory(self):
+        self.archive.write_bytes(b'synthetic invalid archive')
+        result=self.run_stage()
+        self.assertNotEqual(result.returncode,0)
+        self.assertIn('ReadError',result.stderr)
+        self.assertFalse(self.source.exists())
+
+    def test_partial_extraction_failure_cleans_created_directory(self):
+        self.write_archive([('core/blocker',tarfile.REGTYPE),('core/blocker/child',tarfile.REGTYPE)])
+        result=self.run_stage()
+        self.assertNotEqual(result.returncode,0)
+        self.assertRegex(result.stderr,r'NotADirectoryError|FileExistsError')
+        self.assertFalse(self.source.exists())
+
+    def test_existing_directory_is_preserved(self):
+        self.write_archive()
+        self.source.mkdir(parents=True)
+        sentinel=self.source/'retained';sentinel.write_text('before')
+        result=self.run_stage()
+        self.assertNotEqual(result.returncode,0)
+        self.assertEqual(sentinel.read_text(),'before')
+        self.assertEqual(list(self.source.iterdir()),[sentinel])
+
+    def test_existing_dangling_symlink_is_preserved(self):
+        self.write_archive()
+        self.source.parent.mkdir()
+        self.source.symlink_to(self.root/'missing')
+        result=self.run_stage()
+        self.assertNotEqual(result.returncode,0)
+        self.assertTrue(self.source.is_symlink())
+
+    def test_supplied_source_is_preserved_on_preflight_failure(self):
+        self.source.mkdir(parents=True)
+        sentinel=self.source/'retained';sentinel.write_text('before')
+        result=self.run_stage(WIRE_CARDS_SOURCE=str(self.source))
+        self.assertNotEqual(result.returncode,0)
+        self.assertEqual(sentinel.read_text(),'before')
