@@ -6,6 +6,8 @@ umask 022
 LEAN=/opt/assisthub-lean
 RUNTIME=/etc/assisthub-school/runtime.json
 DB=/var/lib/assisthub-core/core.db
+P34_ENV=/etc/assisthub-core/p34.env
+LARK_ENV=/etc/assisthub-core/lark.env
 AUTH=/var/lib/assisthub-core/moodle-auth/session.json
 STAGING=/var/lib/assisthub-core/moodle-staging
 DROPIN=/etc/systemd/system/assisthub-core.service.d/70-moodle-gateway.conf
@@ -70,7 +72,8 @@ chmod -R u=rwX,go=rX "$NEW"
 install -d -o "$CORE_USER" -g "$CORE_USER" -m 0700 "$STAGING" /var/lib/assisthub-core/moodle-spool
 export PYTHONPATH="$NEW/core:$NEW" PYTHONDONTWRITEBYTECODE=1
 export ASSISTHUB_MATERIAL_STAGING_DIR="$STAGING" MOODLE_GATEWAY_AUTH_STATE_REF="$AUTH"
-python3 -m adapters.moodle_gateway.deployment patch_runtime "$BK/runtime.json" "$BK/runtime.candidate.json" "$LEAN/current" "$MOODLE_GATEWAY_BASE_URL" "$AUTH" "$STAGING"
+python3 -m adapters.moodle_gateway.deployment patch_runtime "$BK/runtime.json" "$BK/runtime.candidate.json" "$LEAN/current" "$MOODLE_GATEWAY_BASE_URL" "$AUTH" "$STAGING" "$P34_ENV" "$LARK_ENV"
+python3 -m adapters.moodle_gateway.deployment verify_delivery_binding "$BK/runtime.json" "$BK/runtime.candidate.json" "$P34_ENV" "$LARK_ENV"
 # Service preflight cannot traverse root's private backup directory.
 install -o "$CORE_USER" -g "$CORE_USER" -m 0600 "$BK/runtime.candidate.json" "$CANDIDATE"
 step SERVICE_PREFLIGHT
@@ -120,6 +123,8 @@ switch_to "$NEW"
 systemctl daemon-reload
 systemctl restart assisthub-core $DEPENDENTS
 step VERIFY
+# Compare only; helper never prints recipient IDs. ERR triggers rollback.
+python3 -m adapters.moodle_gateway.deployment verify_delivery_binding "$BK/runtime.json" "$RUNTIME" "$P34_ENV" "$LARK_ENV"
 systemctl is-active assisthub-core $DEPENDENTS
 # Actual Core host discovery must advertise every reviewed tool, including the
 # P1 export. Listing it does not invoke export or send any material.

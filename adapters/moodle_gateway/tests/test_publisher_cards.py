@@ -3,7 +3,8 @@ import hashlib
 import unittest
 from unittest.mock import patch
 from adapters.moodle_gateway.ports import DocumentPublisher
-from adapters.p34_host.documents import LarkDocuments, DOCUMENT_LIMIT
+from adapters.p34_host.documents import LarkDocuments
+from adapters.moodle_gateway.limits import ORIGINAL_PART_MAX_BYTES
 
 
 class PublisherCardsTests(unittest.TestCase):
@@ -37,7 +38,7 @@ class PublisherCardsTests(unittest.TestCase):
             self.assertEqual(self.publisher.publish('package:synthetic',self.binding)['status'],'unknown')
 
     def test_file_limits_names_and_rebinding_before_send(self):
-        for package in (dict(media_type='application/zip',content=b'x'*(DOCUMENT_LIMIT+1),original_name='x.zip'),
+        for package in (dict(media_type='application/zip',content=b'x'*(ORIGINAL_PART_MAX_BYTES+1),original_name='x.zip'),
                         dict(media_type='application/zip',content=b'x',original_name='bad"\r\n.zip')):
             self.publisher.package_reader=lambda ref:package
             with self.assertRaises(ValueError):self.publisher.publish('package:synthetic',self.binding)

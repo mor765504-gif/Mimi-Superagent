@@ -125,7 +125,7 @@ def publisher_status(*, environ=None):
 
 def read_original_package(staging_dir, package_ref):
     """Read only a private digest-addressed ZIP made by OriginalPackager."""
-    from adapters.p34_host.documents import DOCUMENT_LIMIT
+    from .limits import ORIGINAL_PART_MAX_BYTES
     if not isinstance(package_ref, str) or not re.fullmatch(r'package:[0-9a-f]{64}', package_ref):
         raise ValueError('opaque_package_required')
     root = Path(staging_dir)
@@ -138,12 +138,26 @@ def read_original_package(staging_dir, package_ref):
     with os.fdopen(fd, 'rb') as f:
         info = os.fstat(f.fileno())
         if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid()
-                or info.st_mode & 0o077 or not 0 < info.st_size <= DOCUMENT_LIMIT):
+                or info.st_mode & 0o077 or not 0 < info.st_size <= ORIGINAL_PART_MAX_BYTES):
             raise ValueError('private_package_limit')
-        data = f.read(DOCUMENT_LIMIT + 1)
+        data = f.read(ORIGINAL_PART_MAX_BYTES + 1)
     if len(data) != info.st_size or hashlib.sha256(data).hexdigest() != sha:
         raise ValueError('package_integrity_failed')
-    return {'media_type': 'application/zip', 'content': data, 'original_name': 'moodle-originals.zip'}
+    name = 'moodle-originals.zip'
+    # Generated ZIP metadata labels multipart uploads; opaque legacy packages
+    # keep their existing filename. Content hash verification above is required.
+    import io, zipfile
+    if zipfile.is_zipfile(io.BytesIO(data)):
+        with zipfile.ZipFile(io.BytesIO(data)) as z:
+            info = z.getinfo('manifest.json')
+            if info.file_size > ORIGINAL_PART_MAX_BYTES:
+                raise ValueError('manifest_limit')
+            manifest = json.loads(z.read(info))
+        part = manifest.get('part', {})
+        number, total = part.get('number'), part.get('total')
+        if type(number) is int and type(total) is int and 1 <= number <= total and total > 1:
+            name = f'moodle-originals-part-{number}-of-{total}.zip'
+    return {'media_type': 'application/zip', 'content': data, 'original_name': name}
 
 
 def runtime_factory(config, *, environ=None, node=None):

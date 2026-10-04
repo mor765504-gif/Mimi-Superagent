@@ -420,29 +420,44 @@ class MoodleGatewayService:
             if not binding:
                 return self._error(tool, 'destination_not_authorized')
             package = self.packager.build(resolved['bundle'], self.host['staging_dir'])
-            # A packager must have computed this hash/size over actual bytes.
+            # Single-part identity is its byte hash; multipart identity binds
+            # the ordered part byte hashes and sizes.
             if not isinstance(package.get('sha256'), str) or not re.fullmatch('[0-9a-f]{64}', package['sha256']) or type(package.get('bytes')) is not int or package['bytes'] < 0:
                 raise ValueError('Verified package bytes required')
-            receipt = self.publisher.publish(package['package_ref'], binding)
-            status = receipt.get('status')
-            gaps = []
-            verified = receipt.get('sha256') == package['sha256'] and receipt.get('bytes') == package['bytes']
-            if not verified:
-                status = 'unknown'
-                gaps.append('delivery_integrity_unverified')
-            if status not in ('accepted', 'delivered', 'unknown'):
-                status = 'unknown'
-            if status != 'delivered':
-                gaps.append('delivery_'+status)
-            public_receipt = {k: receipt.get(k) for k in ('sha256', 'bytes', 'delivery_ref')}
-            public_receipt['status'] = status
+            # Legacy injected packagers have a single descriptor. Every real
+            # part is independently published/read back under a unique journal.
+            parts = package.get('parts') or [package]
+            receipts = []; gaps = []; confirmed = []
+            for number, part in enumerate(parts, 1):
+                try:
+                    receipt = self.publisher.publish(part['package_ref'], binding)
+                except Exception:
+                    receipt = {'status':'unknown'}  # Never resend uncertain parts.
+                if not isinstance(receipt, dict): receipt = {'status':'unknown'}
+                status = receipt.get('status')
+                verified = receipt.get('sha256') == part['sha256'] and receipt.get('bytes') == part['bytes']
+                if not verified:
+                    status = 'unknown'; gaps.append(f'part_{number}:delivery_integrity_unverified')
+                if status not in ('accepted', 'delivered', 'unknown'): status = 'unknown'
+                if status == 'delivered': confirmed.append(number)
+                else: gaps.append(f'part_{number}:delivery_'+status)
+                if receipt.get('status') == 'unavailable': gaps.append('delivery_unavailable')
+                receipts.append(dict(number=number, total=len(parts), label=f'{number}/{len(parts)}', status=status,
+                    sha256=receipt.get('sha256'), bytes=receipt.get('bytes'), delivery_ref=receipt.get('delivery_ref')))
+            status = 'delivered' if len(confirmed) == len(parts) else 'unknown'
+            if status != 'delivered': gaps.append('delivery_unknown')
+            handoffs = package.get('external_handoff', [])
+            gaps.extend('original:'+g['sha256']+':external_handoff' for g in handoffs)
+            public_receipt = dict(status=status, sha256=package['sha256'], bytes=package['bytes'],
+                delivery_ref=receipts[0]['delivery_ref'] if len(parts) == 1 else None,
+                parts=receipts, confirmed_parts=confirmed)
             local_package = {k:package[k] for k in ('package_ref','sha256','bytes')}
             local_package['status'] = 'local_ready'
-            if receipt.get('status') == 'unavailable':
-                gaps.append('delivery_unavailable')
-            return self.respond(tool, 'ok' if status == 'delivered' else 'unknown', self._now().isoformat(),
-                data=self._safe({'bundle_ref': bundle_ref, 'package':local_package, 'delivery': public_receipt}),
-                coverage_gaps=gaps, pending_count=int(status == 'accepted'))
+            local_package['parts'] = [{k:p[k] for k in ('package_ref','sha256','bytes')} for p in parts]
+            return self.respond(tool, 'ok' if status == 'delivered' and not handoffs else 'unknown', self._now().isoformat(),
+                data=self._safe({'bundle_ref': bundle_ref, 'package':local_package,
+                    'delivery': public_receipt, 'external_handoff':handoffs}),
+                coverage_gaps=gaps, pending_count=sum(r['status']=='accepted' for r in receipts))
         except (InvalidArguments, contract.ContractError):
             return self._error(tool, 'invalid_arguments')
         except Exception:

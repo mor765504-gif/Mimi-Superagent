@@ -101,11 +101,12 @@ class GatewayTests(unittest.TestCase):
             self.pub.status = state
             self.pub.calls.clear()
             r = self.assert_response(self.service.export_moodle_materials(bundle_ref='bundle:synthetic'), 'unknown')
-            self.assertEqual(r['data']['delivery']['status'], state)
+            self.assertEqual(r['data']['delivery']['status'], 'unknown')
+            self.assertEqual(r['data']['delivery']['parts'][0]['status'], state)
             self.assertEqual(len(self.pub.calls), 1)
         self.pub.bad_hash = True
         r = self.assert_response(self.service.export_moodle_materials(bundle_ref='bundle:synthetic'), 'unknown')
-        self.assertIn('delivery_integrity_unverified', r['coverage_gaps'])
+        self.assertIn('part_1:delivery_integrity_unverified', r['coverage_gaps'])
 
     def test_large_original_private_adoption(self):
         data = b's'* (6*1024*1024)

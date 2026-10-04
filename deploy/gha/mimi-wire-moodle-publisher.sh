@@ -13,13 +13,13 @@ P34_ENV=/etc/assisthub-core/p34.env
 DROPIN=/etc/systemd/system/assisthub-core.service.d/70-moodle-publisher.conf
 PYTHON="$LEAN/closeout-venv/bin/python"
 BK=/root/runcaihub-backups/mimi-wire-moodle-publisher-$(date -u +%Y%m%dT%H%M%S)-$$
-OLD=''; NEW=''; FROZEN=0; CHANGED=0; BINDING_CHANGED=0; HAD_DROPIN=0; DEPENDENTS=''
+OLD=''; NEW=''; CANDIDATE=''; CANDIDATE_OWNED=0; FROZEN=0; CHANGED=0; BINDING_CHANGED=0; HAD_DROPIN=0; DEPENDENTS=''
 step() { printf '%s\n' "$1"; }
 switch_to() { ln -sfn "$1" "$LEAN/current.new"; mv -T "$LEAN/current.new" "$LEAN/current"; }
 # Values stay inside root Python memory, never shell variables, argv or logs.
 # No sourcing of env files; read only the two named non-secret chat bindings.
 delivery_binding() {
-  python3 -I - "$1" "$RUNTIME" "$P34_ENV" "$LARK_ENV" "${2:-}" <<'PY'
+  python3 -I - "$1" "${3:-$RUNTIME}" "$P34_ENV" "$LARK_ENV" "${2:-}" <<'PY'
 import json, os, stat, sys, tempfile
 from pathlib import Path
 
@@ -32,8 +32,8 @@ def regular(path):
 def config(path):
     regular(path)
     value = json.loads(path.read_bytes())
-    if not isinstance(value['moodle_gateway']['delivery_binding']['chat_ref'], str):
-        raise ValueError('delivery_binding_required')
+    if not isinstance(value.get('moodle_gateway'), dict):
+        raise ValueError('moodle_gateway_required')
     return value
 
 def chat(path, name):
@@ -85,15 +85,21 @@ try:
             atomic(runtime, backup.read_bytes(), backup_info)
     elif action in ('check', 'patch', 'verify'):
         value = config(runtime)
-        recipient = chat(Path(p34), 'DEFAULT_CHAT_ID')
-        if recipient != chat(Path(lark), 'ASSISTHUB_LARK_STATUS_CHAT_ID'):
-            raise ValueError('chat_binding_mismatch')
+        def binding(value):
+            gateway = value['moodle_gateway']
+            if 'delivery_binding' in gateway:
+                return gateway['delivery_binding']  # Preserve even empty: fail closed.
+            recipient = chat(Path(p34), 'DEFAULT_CHAT_ID')
+            if recipient != chat(Path(lark), 'ASSISTHUB_LARK_STATUS_CHAT_ID'):
+                raise ValueError('chat_binding_mismatch')
+            return {'chat_ref': recipient}
+        expected_binding = binding(value)
         if action == 'patch':
-            value['moodle_gateway']['delivery_binding']['chat_ref'] = recipient
+            value['moodle_gateway']['delivery_binding'] = expected_binding
             atomic(runtime, (json.dumps(value, ensure_ascii=False) + '\n').encode(), info)
         elif action == 'verify':
             expected = config(Path(backup))
-            expected['moodle_gateway']['delivery_binding']['chat_ref'] = recipient
+            expected['moodle_gateway']['delivery_binding'] = binding(expected)
             if value != expected:
                 raise ValueError('runtime_readback_mismatch')
     else:
@@ -107,6 +113,7 @@ rollback() {
   trap - ERR HUP INT TERM
   set +e
   step ROLLBACK >&3
+  if (( CANDIDATE_OWNED )); then rm -f "$CANDIDATE" || exit 1; fi
   if (( FROZEN )); then
     systemctl stop $DEPENDENTS assisthub-core || { step 'ROLLBACK FAILED: stop failed'; exit 1; }
     if (( CHANGED )); then
@@ -157,7 +164,7 @@ if [[ "$MODE" == rollback ]]; then
   exit 0
 fi
 [[ "${SRC_REV:-}" =~ ^[a-f0-9]{7,40}$ ]]
-[ -f "${SRC_TGZ:?SRC_TGZ required}" ] && [ -f "$RUNTIME" ] && [ -f "$LARK_ENV" ] && [ -f "$P34_ENV" ]
+[ -f "${SRC_TGZ:?SRC_TGZ required}" ] && [ -f "$RUNTIME" ] && [ -f "$LARK_ENV" ]
 [ -x "$PYTHON" ]
 NEW="$LEAN/releases/$SRC_REV-wire-moodle-publisher"
 [ ! -e "$NEW" ] && [ ! -e "$NEW.tmp" ]
@@ -208,16 +215,22 @@ docker cp assisthub-moodle:/app/node_modules "$NEW/attendance/moodle/node_module
 chown -R root:root "$NEW"
 chmod -R u=rwX,go=rX "$NEW"
 step SERVICE_PREFLIGHT
+CANDIDATE=/etc/assisthub-school/moodle-publisher-$SRC_REV-candidate.json
+[ ! -e "$CANDIDATE" ]
+CANDIDATE_OWNED=1
+cp -a "$RUNTIME" "$CANDIDATE"
+delivery_binding patch '' "$CANDIDATE"
 runuser -u "$CORE_USER" -- test -r "$NEW/adapters/secretary_school/core_runtime.py"
 # Assemble the real factory under the service UID using synthetic credentials.
 # No credential file reads, Node call, Store writer, upload or token request.
 runuser -u "$CORE_USER" -- env PYTHONDONTWRITEBYTECODE=1 \
-  PYTHONPATH="$NEW/core:$NEW" "$PYTHON" -I - "$NEW" "$RUNTIME" moodle-publisher-preflight > "$BK/service-preflight.log" 2>&1 <<'PY'
+  PYTHONPATH="$NEW/core:$NEW" "$PYTHON" -I - "$NEW" "$CANDIDATE" moodle-publisher-preflight > "$BK/service-preflight.log" 2>&1 <<'PY'
 import json, sys
 sys.path[:0] = [sys.argv[1] + '/core', sys.argv[1]]
 from adapters.moodle_gateway.runtime import runtime_factory, publisher_status
 from adapters.moodle_gateway.ports import DocumentPublisher, MoodleLarkFiles
 from adapters.p34_host.documents import LarkHTTP
+from adapters.moodle_gateway.lark_transport import MoodleLarkHTTP
 from assisthub_core.contracts import SCHEMA_VERSION
 assert SCHEMA_VERSION == 18
 with open(sys.argv[2]) as f:
@@ -229,6 +242,7 @@ env = {'ASSISTHUB_MATERIAL_STAGING_DIR': config['staging_dir'],
 def forbid(*args, **kwargs):
     raise AssertionError('preflight_external_io_forbidden')
 LarkHTTP.request = forbid
+MoodleLarkHTTP.request = forbid
 service = runtime_factory(config, environ=env)(None, owner_ref=config['owner_ref'], scope='shared')
 assert isinstance(service.publisher, DocumentPublisher)
 assert isinstance(service.publisher.documents, MoodleLarkFiles)
@@ -246,7 +260,7 @@ python3 -m adapters.moodle_gateway.deployment snapshot "$DB" "$BK/core.sqlite"
 step SWITCH
 CHANGED=1
 BINDING_CHANGED=1
-delivery_binding patch
+delivery_binding restore "$CANDIDATE"
 install -d -m 0755 "$(dirname "$DROPIN")"
 # Only an EnvironmentFile directive. systemd reads it as root: no new groups,
 # file permissions, credential copies or changes to school/broker isolation.
@@ -287,5 +301,8 @@ except Exception:
     raise SystemExit(1)
 print('publisher=configured')
 PY
+rm -f "$CANDIDATE"
+CANDIDATE=''
+CANDIDATE_OWNED=0
 trap - ERR HUP INT TERM
 step 'VERIFIED Core active; tools unchanged; publisher configured; no send'

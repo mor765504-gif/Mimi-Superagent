@@ -1,8 +1,10 @@
 """Bounded script helpers. No credentials/provider loading or external sends."""
+import copy
 import json
 import os
 from pathlib import Path
 import sqlite3
+import stat
 import sys
 import tempfile
 from urllib.parse import urlsplit
@@ -18,16 +20,54 @@ def atomic_json(path,value):
         if os.path.exists(tmp):os.unlink(tmp)
 
 
-def patch_runtime(source,target,release_root,base_url,auth_ref,staging):
+def initial_delivery_binding(p34_env=None, lark_env=None):
+    """Read only named recipient settings; no credentials are parsed/output."""
+    def chat(path, name):
+        if path is None or not Path(path).exists(): return None
+        p = Path(path)
+        if not stat.S_ISREG(p.lstat().st_mode): raise ValueError('binding_file_required')
+        found = []
+        with p.open() as f:
+            for line in f:
+                key, sep, value = line.partition('=')
+                if sep and key.strip() == name:
+                    value = value.strip()
+                    if len(value) >= 2 and value[0] in ('"', "'") and value[-1] == value[0]: value = value[1:-1]
+                    if not value or any(c.isspace() or c in ('"', "'", '\\') for c in value):
+                        raise ValueError('chat_binding_required')
+                    found.append(value)
+        if len(found) > 1: raise ValueError('chat_binding_required')
+        return found[0] if found else None
+    recipient = chat(p34_env, 'DEFAULT_CHAT_ID')
+    status = chat(lark_env, 'ASSISTHUB_LARK_STATUS_CHAT_ID')
+    if recipient is None and status is None: return {'chat_ref':''}
+    if recipient is None or recipient != status: raise ValueError('chat_binding_mismatch')
+    return {'chat_ref':recipient}
+
+
+def verify_delivery_binding(before, after, p34_env=None, lark_env=None):
+    """Compare bindings only; never output identities. Initial setup is explicit."""
+    previous = json.loads(Path(before).read_text()).get('moodle_gateway', {})
+    current = json.loads(Path(after).read_text())['moodle_gateway']
+    expected = (previous['delivery_binding'] if 'delivery_binding' in previous else
+                initial_delivery_binding(p34_env, lark_env))
+    if 'delivery_binding' not in current or current['delivery_binding'] != expected:
+        raise ValueError('delivery_binding_changed')
+
+
+def patch_runtime(source,target,release_root,base_url,auth_ref,staging,p34_env=None,lark_env=None):
     config=json.loads(Path(source).read_text());state=json.loads(Path(auth_ref).read_text())
     url=urlsplit(base_url);origin=url.scheme+'://'+url.netloc
     if url.scheme!='https' or url.username or url.password or url.path not in ('','/') or url.query or url.fragment:raise ValueError('base_url')
     if state['origin']!=origin or type(state['userid']) is not int or state['userid']<=0:raise ValueError('auth_scope')
+    previous = config.get('moodle_gateway', {})
+    binding = (copy.deepcopy(previous['delivery_binding']) if 'delivery_binding' in previous else
+               initial_delivery_binding(p34_env, lark_env))
     config['source_root']=release_root
     config['moodle_gateway']={'owner_ref':config['owner'],'chat_ref':config['chat'],
         'account_ref':str(state['userid']),'site_ref':origin,
         'core_socket':config['core']['socket'],'core_host_socket':config['core']['host_socket'],
-        'delivery_binding':{'chat_ref':config['chat']},'staging_dir':staging,
+        'delivery_binding':binding,'staging_dir':staging,
         'spool_dir':str(Path(staging).parent/'moodle-spool'),
         'limits':{'max_file_bytes':100*1024*1024,'max_bundle_bytes':512*1024*1024,
                   'max_cache_age_s':900,'gateway_timeout_s':120,'bundle_sync_timeout_s':120}}
@@ -124,6 +164,7 @@ def main(argv=None):
     try:
         operation=args[0]
         if operation=='verify_core':verify_core(json.loads(Path(args[1]).read_text()),query=args[2])
+        elif operation=='verify_delivery_binding':verify_delivery_binding(*args[1:])
         elif operation=='patch_runtime':patch_runtime(*args[1:])
         elif operation=='preflight_config':preflight_config(*args[1:])
         elif operation=='snapshot':snapshot(*args[1:])
