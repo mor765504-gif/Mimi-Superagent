@@ -82,3 +82,16 @@ class IngressTests(unittest.TestCase):
             record=school._events[school._event_key(self.who)][1]
             self.assertNotIn('materials',record)
             self.assertEqual(record['media_error'],'school_media_registration_failed')
+
+
+class BlobRefFormatTests(unittest.TestCase):
+    """Production 2026-10-04: 'school-media:<hex>' failed intake's _safe_ref."""
+
+    def test_ingress_blob_ref_passes_multimodal_intake_safety(self):
+        import inspect
+        from adapters.multimodal.intake import _safe_ref
+        import school_ingress
+        source = inspect.getsource(school_ingress._register_media)
+        self.assertIn("blob_ref='blob:school-media/'", source)
+        self.assertTrue(_safe_ref('blob:school-media/' + 'a' * 64))
+        self.assertFalse(_safe_ref('school-media:' + 'a' * 64))
