@@ -11,6 +11,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 import json
 import re
+import uuid
 from urllib.parse import urlsplit
 import httpx
 
@@ -120,6 +121,21 @@ def quota_exhausted(value):
                           r'payment[ _-]?required|balance.*insufficient', text))
 
 
+def is_bailian_oss_target(url):
+    """Beijing official OSS only, without userinfo, alternate ports or redirects.
+
+    Confirm exact bucket/region and DNS/connected-IP behavior in C0 canary.
+    Never allow arbitrary user-provided hosting domains.
+    """
+    try:
+        parsed = urlsplit(url)
+        return (is_safe_fetch_target(url) and parsed.scheme == 'https'
+                and parsed.port in (None,443) and parsed.username is None and parsed.password is None
+                and bool(re.fullmatch(r'[a-z0-9][a-z0-9-]*\.oss-cn-beijing\.aliyuncs\.com',parsed.hostname or '')))
+    except (ValueError,TypeError):
+        return False
+
+
 class BailianClient:
     def __init__(self, binding, transport, secret_reader, usage_sink):
         if transport is None:
@@ -225,6 +241,8 @@ class BailianClient:
             headers['X-DashScope-WorkSpace'] = binding.workspace_id
         if asynchronous:
             headers['X-DashScope-Async'] = 'enable'
+            if str((body or {}).get('input', {}).get('file_url', '')).startswith('oss://'):
+                headers['X-DashScope-OssResourceResolve'] = 'enable'
         error, result, response = None, None, None
         try:
             response = self._exchange(method, url, headers=headers, body=body)
@@ -262,7 +280,7 @@ class BailianClient:
                 else:
                     result = _redact(result, key)
                     rejection = result.get('error') or result.get('code')
-                    if quota_exhausted(result):
+                    if quota_exhausted(result) or quota_exhausted(result.get('output')):
                         error = BailianError('budget_exhausted', 'needs_authorization')
                     elif rejection:
                         code = rejection.get('code') if isinstance(rejection, dict) else rejection
@@ -300,9 +318,81 @@ class BailianClient:
         body = self._prepare(task, binding, False)
         return self._send('POST', binding.openai_base_url.rstrip('/') + '/chat/completions', binding, body=body)
 
+    def upload_temporary(self, source, binding):
+        """DashScope policy -> private temporary OSS object; caller reserves first.
+
+        Protocol candidate follows the official temporary-file upload flow. No
+        cached official upload snapshot exists here; C0 must confirm these fields,
+        expiry, billing and qwen filetrans support before production acceptance.
+        No automatic retries, redirect following, public bucket or third-party host.
+        """
+        self._binding(binding)
+        if binding.region != 'cn-beijing':
+            raise BailianError('temporary_upload_region_unverified', 'needs_authorization')
+        if (not isinstance(source, Mapping) or not isinstance(source.get('content'),bytes)
+                or not source['content'] or len(source['content']) > 100*1024*1024
+                or source.get('mime') not in ('audio/wav','audio/mpeg','audio/flac','audio/ogg','application/ogg')
+                or not re.fullmatch(r'[A-Za-z0-9_-]+\.(wav|mp3|flac|ogg)',source.get('filename',''))):
+            raise BailianError('authorized_upload_source_invalid', 'needs_authorization')
+        policy = self._send('GET', binding.dashscope_base_url.rstrip('/') +
+            '/api/v1/uploads?action=getPolicy&model=qwen3-asr-flash-filetrans', binding)
+        data = policy.get('data')
+        if (not isinstance(data,dict) or not is_bailian_oss_target(data.get('upload_host'))
+                or not isinstance(data.get('upload_dir'),str)
+                or not re.fullmatch(r'[A-Za-z0-9_/-]+',data['upload_dir'])
+                or any(p in ('','..','.') for p in data['upload_dir'].split('/'))
+                or data.get('x_oss_object_acl') != 'private'
+                or data.get('x_oss_forbid_overwrite') not in ('true',True)
+                or any(not isinstance(data.get(k),str) or not data[k] for k in
+                       ('policy','signature','oss_access_key_id'))):
+            raise BailianError('temporary_upload_policy_invalid','needs_authorization')
+        key = data['upload_dir'] + '/' + uuid.uuid4().hex + '.' + source['filename'].rsplit('.',1)[1]
+        fields = {'OSSAccessKeyId':data['oss_access_key_id'], 'Signature':data['signature'],
+            'policy':data['policy'], 'key':key, 'x-oss-object-acl':'private',
+            'x-oss-forbid-overwrite':'true', 'success_action_status':'200'}
+        response = None
+        error = None
+        try:
+            request = httpx.Request('POST',data['upload_host'],data=fields,
+                files={'file':(source['filename'],source['content'],source['mime'])},
+                extensions={'timeout':{'connect':30.0,'read':60.0,'write':300.0,'pool':30.0}})
+            response = self._transport.handle_request(request)
+            if not 200 <= response.status_code < 300:
+                diagnostic = bytearray()
+                for chunk in response.iter_bytes(chunk_size=4096):
+                    diagnostic.extend(chunk)
+                    if len(diagnostic)>65536: break
+                try:
+                    parsed = json.loads(diagnostic) if len(diagnostic)<=65536 else None
+                except (ValueError,UnicodeError): parsed = None
+                if response.status_code==402 or quota_exhausted(parsed):
+                    error = BailianError('budget_exhausted','needs_authorization',sent=True)
+                    block = getattr(self.usage_sink,'block_quota',None)
+                    if callable(block):
+                        try: block()
+                        except Exception: pass
+                else:
+                    error = BailianError('temporary_upload_failed','failed',sent=True)
+        except Exception:
+            error = BailianError('temporary_upload_unknown','unknown',ambiguous=True,sent=True)
+        finally:
+            if response is not None: response.close()
+            fields.clear()
+        if error: raise error
+        return 'oss://' + key
+
     def submit(self, task, binding):
-        """Only filetrans DashScope asynchronous submission, no auto retry."""
+        """Reserve once for upload + submit; polls/download never reserve again."""
         body = self._prepare(task, binding, True)
+        source_reader = task.get('upload_source')
+        if source_reader is not None:
+            if not callable(source_reader):
+                raise BailianError('authorized_upload_source_invalid','needs_authorization')
+            try:
+                source = source_reader()
+            except Exception:
+                raise BailianError('authorized_upload_source_unavailable','needs_authorization') from None
+            body['input'] = {'file_url': self.upload_temporary(source, binding)}
         return self._send('POST', binding.dashscope_base_url.rstrip('/') +
                           '/api/v1/services/audio/asr/transcription', binding, body=body, asynchronous=True)
 
@@ -317,12 +407,21 @@ class BailianClient:
                      expected_mime='application/json'):
         """Bounded result bytes without provider credentials or redirect following.
 
+        Only the C0-verified Beijing result host may upgrade HTTP to HTTPS.
+        The signed path/query stays intact and is never logged here.
         Host transport MUST also enforce DNS/connected-IP egress constraints;
         M1 lexical guards alone do not protect against DNS rebinding.
         """
         self._binding(binding)
-        if (not is_safe_fetch_target(result_url) or urlsplit(result_url).scheme != 'https'
+        if (not is_safe_fetch_target(result_url)
                 or type(max_bytes) is not int or max_bytes < 1 or expected_mime != 'application/json'):
+            raise BailianError('unsafe_result_target', 'needs_authorization')
+        parsed = urlsplit(result_url)
+        if (parsed.scheme == 'http' and binding.region == 'cn-beijing' and parsed.port is None
+                and re.fullmatch(r'dashscope-result-bj\.oss-cn-beijing\.aliyuncs\.com',
+                                 parsed.hostname or '')):
+            result_url = parsed._replace(scheme='https').geturl()
+        elif parsed.scheme != 'https':
             raise BailianError('unsafe_result_target', 'needs_authorization')
         error, content, response = None, bytearray(), None
         try:

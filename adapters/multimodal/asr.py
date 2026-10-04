@@ -4,7 +4,7 @@ Trusted host_ctx extends M1 with binding, job_store, artifact_sink, task_ref,
 attempt_id, data_category, audio_profile(ref)->{duration_s, track_ids},
 audio_source(ref, track_id, asynchronous=...)->single-track source,
 asr_sync_max_duration_s/asr_sync_max_bytes (AUTH-2 capability limits), and
-optional max_result_bytes. No upload, arbitrary paths or automatic paid retry.
+optional max_result_bytes. Optional audio_upload supplies one authorized original for DashScope temporary upload.
 A source callback MUST enforce one-object external-data authorization and expiry;
 return data:audio/... for sync, an authorized HTTPS object for async.
 """
@@ -28,9 +28,11 @@ def _positive(value):
 
 
 def _options(options):
-    if not isinstance(options, Mapping) or set(options) - {'track_id', 'language', 'terms'}:
+    if not isinstance(options, Mapping) or set(options) - {'track_id', 'language', 'terms', 'job_ref'}:
         return False
     if 'track_id' in options and type(options['track_id']) is not int:
+        return False
+    if 'job_ref' in options and (not isinstance(options['job_ref'],str) or not options['job_ref'].strip()):
         return False
     language = options.get('language')
     terms = options.get('terms', ())
@@ -101,9 +103,41 @@ def _evidence_result(result, material_ref, language):
         tuple(dict.fromkeys(gaps)), result.usage_refs, result.job_ref)
 
 
+def resume_transcription(attempt_id: str, material_ref: MaterialRef, options, *, host_ctx, client) -> CapabilityResult:
+    """Host-authorized read/poll of a bound job, no original/upload needed.
+
+    MCP admission and MaterialRegistry row enforce current owner/category; the
+    stored material/options/provider binding must still match. Never reassign
+    a missing attempt to a newly generated invocation.
+    """
+    store = _host_value(host_ctx, 'job_store')
+    sink = _host_value(host_ctx, 'artifact_sink')
+    binding = _host_value(host_ctx, 'binding')
+    if store is None or not callable(sink) or binding != client.binding:
+        return _failure_result('asr_host_capability_unavailable')
+    try:
+        row = store.load(attempt_id)
+    except Exception:
+        return _failure_result('job_store_unavailable','unknown')
+    if row is None:
+        return _failure_result('attempt_not_found','unknown')
+    job,meta = row
+    from .jobs import _options_fingerprint, _fingerprint
+    requested = {k:v for k,v in options.items() if k!='job_ref'}
+    if (meta.get('material_ref') != material_ref.to_dict()
+            or meta.get('data_category') != _host_value(host_ctx,'data_category')
+            or meta.get('binding_fingerprint') != _fingerprint(binding)
+            or meta.get('options_fingerprint') != _options_fingerprint({'options':requested})):
+        return _failure_result('attempt_binding_mismatch','needs_authorization')
+    result = JobRunner(client,store,sink).resume(attempt_id)
+    return _evidence_result(result,material_ref,requested.get('language'))
+
+
 def transcribe_audio(material_ref: MaterialRef, options, *, host_ctx, client) -> CapabilityResult:
     if not _options(options):
         return _failure_result('invalid_asr_options')
+    if options.get('job_ref'):
+        return resume_transcription(options['job_ref'], material_ref, options, host_ctx=host_ctx, client=client)
     try:
         _, media, intake_gaps = _load_material(material_ref, host_ctx=host_ctx)
     except _IntakeError as error:
@@ -113,12 +147,13 @@ def transcribe_audio(material_ref: MaterialRef, options, *, host_ctx, client) ->
     binding = _host_value(host_ctx, 'binding')
     profile_reader = _host_value(host_ctx, 'audio_profile')
     source_reader = _host_value(host_ctx, 'audio_source')
+    upload_reader = _host_value(host_ctx, 'audio_upload')
     store = _host_value(host_ctx, 'job_store')
     artifact_sink = _host_value(host_ctx, 'artifact_sink')
     duration_limit = _host_value(host_ctx, 'asr_sync_max_duration_s')
     byte_limit = _host_value(host_ctx, 'asr_sync_max_bytes')
     result_limit = _host_value(host_ctx, 'max_result_bytes', 8 * 1024 * 1024)
-    if (not isinstance(binding, BailianBinding) or not callable(profile_reader) or not callable(source_reader)
+    if (not isinstance(binding, BailianBinding) or not callable(profile_reader)
             or store is None or not callable(artifact_sink) or not _positive(duration_limit)
             or type(byte_limit) is not int or byte_limit < 1 or type(result_limit) is not int or result_limit < 1):
         return _failure_result('asr_host_capability_unavailable')
@@ -173,26 +208,34 @@ def transcribe_audio(material_ref: MaterialRef, options, *, host_ctx, client) ->
                               asynchronous=asynchronous, max_result_bytes=result_limit)
         return _evidence_result(result, material_ref, options.get('language'))
     source = None
-    try:
-        source = source_reader(material_ref, track_id, asynchronous=asynchronous)
-    except Exception:
-        pass
-    if asynchronous:
-        if not is_safe_fetch_target(source) or urlsplit(source).scheme != 'https':
-            return _failure_result('authorized_audio_url_unavailable', 'needs_authorization')
-        payload = {'input': {'file_urls': [source]}, 'parameters': {'enable_itn': False}}
+    if asynchronous and callable(upload_reader):
+        # The runner persists the attempt before upload/policy/submit. The client
+        # reserves once before the first external operation; no URL is persisted.
+        task['upload_source'] = lambda: upload_reader(material_ref, track_id)
+        payload = {'input': {}, 'parameters': {'enable_itn': False}}
         if options.get('language'):
-            payload['parameters']['language_hints'] = [options['language']]
+            payload['parameters']['language'] = options['language']
     else:
-        if not isinstance(source, str) or not source.startswith('data:audio/') or ';base64,' not in source:
-            return _failure_result('authorized_audio_source_unavailable', 'needs_authorization')
-        payload = {'messages': [{'role': 'user', 'content': [
-                    {'type': 'input_audio', 'input_audio': {'data': source}}]}],
-                   'asr_options': {'enable_itn': False}}
-        if options.get('language'):
-            payload['asr_options']['language'] = options['language']
-        if options.get('terms'):
-            payload['messages'].insert(0, {'role': 'system', 'content': 'Terms: ' + ', '.join(options['terms'])})
+        try:
+            source = source_reader(material_ref, track_id, asynchronous=asynchronous)
+        except Exception:
+            pass
+        if asynchronous:
+            if not is_safe_fetch_target(source) or urlsplit(source).scheme != 'https':
+                return _failure_result('authorized_audio_url_unavailable', 'needs_authorization')
+            payload = {'input': {'file_url': source}, 'parameters': {'enable_itn': False}}
+            if options.get('language'):
+                payload['parameters']['language'] = options['language']
+        else:
+            if not isinstance(source, str) or not source.startswith('data:audio/') or ';base64,' not in source:
+                return _failure_result('authorized_audio_source_unavailable', 'needs_authorization')
+            payload = {'messages': [{'role': 'user', 'content': [
+                        {'type': 'input_audio', 'input_audio': {'data': source}}]}],
+                       'asr_options': {'enable_itn': False}}
+            if options.get('language'):
+                payload['asr_options']['language'] = options['language']
+            if options.get('terms'):
+                payload['messages'].insert(0, {'role': 'system', 'content': 'Terms: ' + ', '.join(options['terms'])})
     task['payload'] = payload
     result = runner.start(task, binding, material_ref=material_ref, track_ids=[track_id],
                           asynchronous=asynchronous, max_result_bytes=result_limit)

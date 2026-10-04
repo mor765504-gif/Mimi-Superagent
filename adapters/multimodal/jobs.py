@@ -11,6 +11,7 @@ plus host-only phase=submitting. A crash there cannot authorize resubmission.
 from dataclasses import replace
 import hashlib
 import json
+import math
 from typing import Protocol
 
 from adapters.capability_contracts import CapabilityResult, MaterialRef, ProviderJob, may_resubmit
@@ -75,6 +76,8 @@ class JobRunner:
         value = meta.get('usage')
         record = dict(provider=job.provider, model=job.model, task_ref=job.task_ref,
                       provider_job_id=job.provider_job_id, track_ids=meta['track_ids'],
+                      reserved_audio_seconds=meta.get('reserved_audio_seconds'),
+                      upload_billing_status='unknown' if meta.get('temporary_upload') else 'not_applicable',
                       usage=value, usage_status='known' if isinstance(value, dict) and value else 'unknown')
         usage_ref = None
         try:
@@ -131,7 +134,10 @@ class JobRunner:
                         options_fingerprint=_options_fingerprint(task),
                         material_ref=material_ref.to_dict(), track_ids=list(track_ids),
                         data_category=task['data_category'], asynchronous=asynchronous,
-                        max_result_bytes=max_result_bytes, result=None, usage=None, gaps=[])
+                        max_result_bytes=max_result_bytes, result=None, usage=None, gaps=[],
+                        temporary_upload=callable(task.get('upload_source')),
+                        reserved_audio_seconds=math.ceil(task['audio_seconds'])
+                            if asynchronous and 'audio_seconds' in task else None)
             created = None
             try:
                 created = self.store.create(job, meta)
@@ -250,7 +256,15 @@ class JobRunner:
             job = self._usage(job, meta)
             if state != 'succeeded':
                 return self._view(job, meta)
-            results = output.get('results')
+            # C0 Qwen filetrans puts the URL in output.result. Keep direct URL
+            # and legacy one-file results manifests compatible. A malformed
+            # result object must not silently fall back to another manifest.
+            if 'result' in output:
+                results = [output['result']]
+            elif isinstance(output.get('transcription_url'), str):
+                results = [{'transcription_url': output['transcription_url']}]
+            else:
+                results = output.get('results')
             if (not isinstance(results, list) or len(results) != 1 or not isinstance(results[0], dict)
                     or results[0].get('subtask_status', 'SUCCEEDED') != 'SUCCEEDED'):
                 return self._view(job, meta, gaps=('result_manifest_invalid',))
