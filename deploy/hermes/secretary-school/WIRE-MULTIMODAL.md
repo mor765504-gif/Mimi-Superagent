@@ -31,17 +31,18 @@ shared capability contracts or configuration entry. No remote fetch was allowed.
   host-generated `school-media:<uuid>` task and `school-attempt:<uuid>` attempt.
   These are local invocation references, **not canonical Core task IDs**.
 - Bailian region `cn-beijing`; default workspace (no workspace field appended and
-  no workspace header). Models exactly `["qwen3-vl-flash","qwen3-asr-flash"]`:
-  the two IDs in the existing synthetic canary. OCR uses VL; no unverified OCR,
-  Omni or filetrans ID is enabled. Never fallback to another model/provider.
+  no workspace header). Deployed baseline models are `["qwen3-vl-flash","qwen3-asr-flash"]`.
+  ASR-LONG below adds `qwen3-asr-flash-filetrans` in repository code and a C0-only
+  upgrade script; this worker has not enabled it on the host. OCR uses VL; Omni
+  remains disabled. Never fallback to another model/provider.
 - `data_policy=["image","video","audio"]`: existing adapter categories for
   D018's screenshots/images, course videos and recordings/meeting audio. Native
   course PDF/text parsing is local; the registry supplies each material's category.
 - `budget_ref=school:bailian:free-only:200-requests:10800-audio-seconds:v1`;
   `credential_ref=school:bailian:cn-beijing:default`.
 - Budget calendar: Asia/Shanghai (Bailian cn-beijing). 200 submissions/month;
-  `3 * 3600 = 10800` seconds/month, stored as 10800000 ms. Measured host audio
-  durations round upward to ms; missing/nonfinite duration is denied. Requests
+  `3 * 3600 = 10800` seconds/month, stored as 10800000 ms. Measured sync audio
+  durations round upward to ms; ASR-LONG filetrans rounds upward to whole seconds; missing/nonfinite duration is denied. Requests
   reserve before credential access, including failed/ambiguous submissions.
   Flock serializes writers; temp-file/fsync/replace commits state atomically.
   Persistent months survive process/restart/month rollover; no automatic reset
@@ -79,15 +80,14 @@ restart only the school unit again if restart was attempted. Blob/job/usage stat
 
 ## Required I0/C0 wiring (production usability is not yet accepted)
 
-1. **Free-only billing:** repository has no proof of a provider-side no-paid-
-   spillover facility. A local request cap is not a money/free-quota guarantee.
-   Factory defaults `free_quota_only_confirmed=false`, returning
-   `free_quota_guard_unverified` / `needs_authorization` before credentials or
-   reservations. C0 must verify a real no-paid-spillover account/provider policy
-   before explicitly attesting true in the root-managed host file. If no such
-   policy exists, leave outbound disabled. Do not treat the canary's free usage
-   or its fake `reserve=1` as such a guarantee. Quota/Arrearage errors latch
-   `budget_exhausted`; clearing that latch requires a separate reviewed action.
+1. **Free-only billing (corrected C0 facts, 2026-10-04):** the deployed host
+   projection has `free_quota_only_confirmed=true`; outbound is enabled under the
+   user's accepted worst case of about ¥3/month, with the local 200-request /
+   10800-second monthly cap. This worker did not re-observe or change that flag.
+   Unattested hosts still fail closed. Provider quota/Arrearage errors latch
+   `budget_exhausted`; no automatic latch clearing, refunds or paid retries.
+   The local ledger does not independently prove provider billing. Temporary
+   upload billing remains unknown and needs C0 readback/canary.
 2. **Native tool visibility:** run session → core → multimodal → school-mcp
    (see WIRE-MG). School-mcp installs school_ingress and reconciles only the
    optional multimodal toolset with an existing enabled multimodal entry; it does
@@ -97,7 +97,7 @@ restart only the school unit again if restart was attempted. Blob/job/usage stat
    School cannot reach `/run/assisthub-core/core.sock` and is not in the Core group.
    Its only Core route is `/run/assisthub-school-broker/school-broker.sock`; future
    Moodle access needs a separate broker-forwarding ticket. Main secretary already
-   gets all five Moodle tools through its Core MCP according to C0 readback.
+   sees all 40 Core tools, including six Moodle tools, according to corrected C0 readback.
 3. **Ingress (I0 source/fake verified, not live):** school_ingress admits exactly
    the added `mcp__multimodal__` and `mcp__moodle-core__` prefixes after current
    authenticated-event binding. The native hook registers image/audio/video bytes
@@ -117,10 +117,9 @@ restart only the school unit again if restart was attempted. Blob/job/usage stat
 Short WAV ASR is implemented with stdlib. Compressed audio/video extraction uses
 already installed `/usr/bin/ffprobe` and `/usr/bin/ffmpeg`, local file/pipe protocols,
 bounded output/time and private derived artifacts. No binary/dependency installer
-is provided; host availability and real decoding are unverified. Audio >60 s or
->1 MiB uses the existing filetrans branch, which is explicitly not allowlisted:
-no automatic hosting, upload, chunking or paid fallback. Long lecture ASR needs
-C0's filetrans canary and an authorized single-object hosting port. Native PDF
+is provided; host availability and real decoding are unverified. The former audio >60 s / >1 MiB rejection is addressed in the ASR-LONG
+repository implementation below; production activation and the real long-file
+provider path remain C0 gates. Native PDF
 needs already installed pypdf 5/6; scanned PDF rasterization is not implemented.
 There is no dedicated OCR MCP tool; existing inspect_visual can read screenshot
 fields using VL, and the internal ocr_image adapter is configured for that ID.
@@ -184,3 +183,171 @@ GREEN Ran 6 / OK. Production adapter regression Ran 177 / OK; unchanged
 capability plugin Ran 24 / OK. School deployment shell/helper Ran 13 / OK,
 with fake uid/systemctl and synthetic files, including actual xattr readback
 and YAML/JSON patching; this is not Linux ACL or live Hermes acceptance.
+
+
+## ASR-LONG repository handoff (2026-10-04)
+
+Baseline `27288a5c304d8e255b8e993351d7de7efab783df` equals the locally observed
+`origin/main`; no fetch, network, provider call, deployment, commit, merge, push
+or child agent. Receipt applies to that baseline plus this worktree's scoped diff.
+
+Implemented flow: host-measured >60 s OR >1 MiB selects filetrans. The durable
+attempt is created before external I/O. `MonthlyBudget` reserves one request and
+`ceil(duration_s)` seconds before policy retrieval/upload/submission; upload,
+polls and download consume no additional local requests. Existing sync ms buckets
+remain valid in the same ledger. A file larger than remaining monthly seconds is
+refused before credential access. Failed/ambiguous operations retain reservations.
+Provider quota in policy, OSS upload, submission or poll latches the durable
+`budget_exhausted` flag; provider task failure/timeout has structured capability/v1
+status/gaps. Upload billing is explicitly recorded as `unknown`, not free/zero.
+
+Production `MaterialRegistry.audio_upload` supplies one hash-checked authorized
+original in its compressed form (or original WAV), without third-party hosting.
+The candidate official DashScope flow uses:
+
+- `GET https://dashscope.aliyuncs.com/api/v1/uploads?action=getPolicy&model=qwen3-asr-flash-filetrans`,
+  same region/key/workspace as submission; response `data` fields `upload_host`,
+  `upload_dir`, `policy`, `signature`, `oss_access_key_id`, `x_oss_object_acl`,
+  `x_oss_forbid_overwrite`.
+- Multipart POST to that private Beijing OSS upload host: `OSSAccessKeyId`,
+  `Signature`, `policy`, `key`, `x-oss-object-acl=private`,
+  `x-oss-forbid-overwrite=true`, `success_action_status=200`, `file`. No Bailian
+  bearer key is sent to OSS. The resulting `oss://<key>` is held in memory only.
+- `POST /api/v1/services/audio/asr/transcription`, model
+  `qwen3-asr-flash-filetrans`, `input.file_url` (singular), parameters
+  `enable_itn=false` and optional `language`; headers `X-DashScope-Async=enable`
+  and `X-DashScope-OssResourceResolve=enable`.
+- `GET /api/v1/tasks/<task_id>`; direct `output.transcription_url` or the existing
+  one-file `output.results` manifest; bounded JSON fetch without provider headers.
+  Full text and returned sentence/word times become existing `EvidenceItem`s;
+  no invented times. Temporary URLs/policy/signatures are not stored in JobStore.
+
+**C0 live canary (2026-10-04, C0-reported):** synthetic Chinese TTS audio, 218 s,
+cn-beijing, against this worktree's pre-ASR-LONG2 code, passed getPolicy upload →
+`oss://` → filetrans submit → PENDING → poll SUCCEEDED, with `usage.seconds=218`.
+Poll output keys were `end_time, result, scheduled_time, submit_time, task_id,
+task_status`; the signed URL was at `output.result.transcription_url`. Result
+fetch failed with `unsafe_result_target` because its scheme was HTTP. C0 verified
+that changing only the scheme to HTTPS returned 200 and JSON containing
+`transcripts[0].text` and `sentences`. No signed query is included in this record.
+
+ASR-LONG2 consumes the nested result object and permits HTTP → HTTPS only for
+the exact host regex `dashscope-result-bj\.oss-cn-beijing\.aliyuncs\.com`, with a
+cn-beijing binding and no explicit port. All other HTTP targets remain rejected;
+HTTPS URLs retain their existing validation. No redirect following or provider
+credentials are used for fetching. The synthetic fixture mirrors the observed
+poll/result shape and checks raw/clean text, sentence times, usage and archiving.
+This repair has offline verification only; C0 must rerun the repaired live
+fetch/archive path before treating it as a successful end-to-end canary.
+
+**Remaining C0 gates:** this checkout still has no official upload documentation
+snapshot. The old Paraformer-style `file_urls` / `language_hints` shape was
+corrected to the Qwen-specific singular `file_url` / `language` shape. Check current official
+[Qwen ASR API reference](https://www.alibabacloud.com/help/en/model-studio/qwen-asr-api-reference)
+and its temporary upload guide. Independently confirm policy fields, OSS
+resource-resolve header, automatic expiry/retention, upload quota/billing and timestamps.
+No exact expiry duration or zero-cost upload claim is made. Official OSS hosts
+must match `<bucket>.oss-cn-beijing.aliyuncs.com`; redirects, unrelated domains,
+userinfo/alternate ports and bearer headers to OSS are denied. Live DNS/connected-
+IP behavior is not independently verified by the offline HTTP fixture.
+
+After restart, the caller repeats the same MaterialRef and original options with
+`options.job_ref=<returned job_ref>` through existing `transcribe_audio`. This
+loads only the old attempt, verifies material/options/category/provider binding,
+polls the same task_id and returns timestamped evidence. It works even when the
+original blob is missing after acceptance. MCP's current registry owner/category
+check remains in front of recovery. No autonomous polling daemon was added;
+I0/consumer must retain job_ref and invoke recovery until terminal. A crash without
+a saved provider task_id stays `unknown`, including during upload/submission;
+that attempt never uploads/submits again. No automatic retry or new paid attempt.
+
+C0 upgrade script: `deploy/gha/mimi-wire-multimodal-filetrans.sh`, root with reviewed
+SRC_REV/SRC_TGZ. Resolve only `assisthub-school.service` User/HERMES_HOME; take opaque
+private backup first; stage public source without switching Core; import as school
+user; preflight allowlist; splice only allowed_model_ids JSON value in bailian.env;
+keep root:assisthub-school 0640. No key value is materialized, printed, sourced or
+rewritten: metadata scanning finds delimiters/names via mmap and skips key values;
+splice/rollback writes start AFTER the key byte range and retain the original inode.
+If key assignment occurs below the allowlist, abort without mutation. Copying the
+private backup is an opaque filesystem operation. The script changes only the
+isolated multimodal MCP source path/interpreter in config, preserving toolsets and
+other entry fields; detects config drift since backup. Candidate/final service-user
+checks verify tools/list, metadata/identity, audio upload port and existing state
+without constructing a secret reader, reserving budget or calling the provider.
+Restart only school. Failure restores the original env suffix/config and restarts
+school again only if restart was attempted. Main secretary, broker, Core group
+membership/socket/keys, runtime config and all ledgers remain untouched.
+Synthetic WIRE_FT_* overrides are only for the test harness. Existing production
+revision directory is refused rather than silently overwritten. Root/systemd/ACL
+and archive staging are not proven by macOS fake-host tests; C0 must verify these.
+
+Interfaces (no capability/v1 changes/new third-party dependency):
+
+```python
+transcribe_audio(material_ref: MaterialRef, options, *, host_ctx, client) -> CapabilityResult
+resume_transcription(attempt_id: str, material_ref: MaterialRef, options, *, host_ctx, client) -> CapabilityResult
+BailianClient.upload_temporary(source: dict, binding: BailianBinding) -> str
+BailianClient.submit(task: dict, binding: BailianBinding) -> dict
+MaterialRegistry.audio_upload(ref: MaterialRef, track_id: int) -> dict
+MonthlyBudget.reserve(*, task_ref, attempt_id, budget_ref, model_id, audio_seconds=0) -> str
+JobRunner.resume(attempt_id: str) -> CapabilityResult
+filetrans_wire.patch_allowlist(path) -> None
+filetrans_wire.restore_allowlist(path, backup) -> None
+filetrans_wire.verify(config, envfile, source, python) -> None
+```
+
+I0 wiring: keep returned job_ref plus original MaterialRef/options for recovery;
+canonical Core task/usage linkage remains the prior package's gap. No contract
+change requested. Limits: current bounded intake/upload is 100 MiB (a 120-minute
+uncompressed WAV may exceed it); compressed audio profiling needs installed
+ffprobe; no new codec installer. Production uploads one registered audio stream;
+multitrack compressed sources need a separately bounded extraction port and are
+refused here. Long-video audio extraction still uses the prior ≤60 s media port
+and is outside this ticket. Filetrans terms are refused rather than ignored.
+No Lark/Hermes real consumer, 30–120 minute recording, billing or deployment claim.
+
+ASR-LONG TDD commands and actual output tails (0 skip throughout):
+
+```text
+# Prefix for every command, run at repository root:
+PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=core:. ~/.hermes/hermes-agent/venv/bin/python
+
+-m unittest adapters.multimodal.tests.test_filetrans deploy.gha.tests.test_mimi_wire_multimodal_filetrans -v
+Initial RED: Ran 16 tests in 0.058s; FAILED (failures=17, errors=4)
+
+-m unittest adapters.multimodal.tests.test_filetrans -v
+Recovery/usage RED: Ran 14 tests in 0.076s; FAILED (failures=3, errors=1)
+
+-m unittest adapters.multimodal.tests.test_filetrans deploy.gha.tests.test_mimi_wire_multimodal_filetrans -v
+Quota RED: Ran 23 tests in 7.850s; FAILED (failures=2)
+
+-m unittest deploy.gha.tests.test_mimi_wire_multimodal_filetrans.FiletransWireTests.test_concurrent_config_rewrite_is_preserved -v
+Config-drift RED: Ran 1 test in 0.083s; FAILED (errors=1)
+Config-drift GREEN: Ran 1 test in 0.077s; OK
+```
+
+```text
+PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=core:. ~/.hermes/hermes-agent/venv/bin/python -m unittest adapters.multimodal.tests.test_filetrans deploy.gha.tests.test_mimi_wire_multimodal_filetrans -v
+Ran 25 tests in 7.357s
+OK
+PASS tools_list host_binding filetrans (no provider call or key read)
+
+PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=core:. ~/.hermes/hermes-agent/venv/bin/python -m unittest discover -s adapters/multimodal/tests -t . -v
+Ran 194 tests in 0.827s
+OK
+
+PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=core:. ~/.hermes/hermes-agent/venv/bin/python -m unittest discover -s deploy/gha/tests -p 'test_mimi_wire_multimodal*.py' -v
+Ran 23 tests in 27.464s
+OK
+PASS tools_list host_binding filetrans (no provider call or key read)
+
+PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=core:. ~/.hermes/hermes-agent/venv/bin/python -m unittest discover -s adapters/capability_contracts/tests -t . -v
+Ran 16 tests in 0.012s
+OK
+```
+
+`bash -n deploy/gha/mimi-wire-multimodal-filetrans.sh` and `git diff --check`
+also passed. Actual MCP call_tool → upload/submit fake → new host invocation →
+old job poll/download → capability/v1 timestamped evidence passed without another
+reservation. Test logs were summarized here and removed; no fixture/session data
+is included in the deliverable. No required offline check was skipped.

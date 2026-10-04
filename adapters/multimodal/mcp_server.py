@@ -12,7 +12,7 @@ def tools_list():
                  {'material_ref': material}, ['material_ref']),
             tool('parse_document', 'Parse native text and table structure while retaining original locators. ' + host.load_pdf_reader()[1],
                  {'material_ref': material, 'options': options}, ['material_ref']),
-            tool('transcribe_audio', 'Transcribe authorized audio, retaining raw and clean text and observed timestamps; requires a configured provider and durable host ports.',
+            tool('transcribe_audio', 'Transcribe authorized audio, retaining raw and clean text and observed timestamps; requires a configured provider and durable host ports. For running jobs repeat the same options with options.job_ref to resume after restart.',
                  {'material_ref': material, 'options': options}, ['material_ref']),
             tool('inspect_visual', 'Inspect an authorized image for a question and retain located evidence and uncertainty; requires a configured provider.',
                  {'material_ref': material, 'question': {'type': 'string'}, 'options': options}, ['material_ref', 'question']),

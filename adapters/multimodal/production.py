@@ -24,7 +24,7 @@ import httpx
 from adapters.capability_contracts import MaterialRef, ProviderJob
 from .providers.bailian import BailianError
 
-MODELS = ('qwen3-vl-flash', 'qwen3-asr-flash')
+MODELS = ('qwen3-vl-flash', 'qwen3-asr-flash', 'qwen3-asr-flash-filetrans')
 CATEGORIES = ('image', 'video', 'audio')
 BUDGET_REF = 'school:bailian:free-only:200-requests:10800-audio-seconds:v1'
 CREDENTIAL_REF = 'school:bailian:cn-beijing:default'
@@ -90,7 +90,9 @@ class State:
 
 
 class MonthlyBudget:
-    """Conservative reservations never refunded; seconds rounded UP to ms.
+    """Conservative reservations never refunded; filetrans rounds UP to seconds.
+
+    Historical sync reservations still round to milliseconds; ledger units stay ms.
 
     Calendar is cn-beijing (Asia/Shanghai). Retain past buckets so clock rollback
     cannot reset limits. Failed/ambiguous requests consume their reservations.
@@ -114,7 +116,7 @@ class MonthlyBudget:
             identity=row['identity']
             if (not isinstance(identity,list) or len(identity)!=3 or not isinstance(identity[0],str)
                     or identity[1] not in MODELS or type(identity[2]) is not int or identity[2]<0
-                    or identity[1]=='qwen3-asr-flash' and identity[2]<=0
+                    or identity[1] in ('qwen3-asr-flash','qwen3-asr-flash-filetrans') and identity[2]<=0
                     or row['ref']!='reservation:'+attempt): raise ValueError('invalid_reservation')
             month=row['month']
             total=totals.setdefault(month,{'requests':0,'audio_ms':0})
@@ -129,11 +131,12 @@ class MonthlyBudget:
             raise BailianError('budget_scope_denied', 'needs_authorization')
         if not all(isinstance(v,str) and v.strip() for v in (task_ref, attempt_id)):
             raise BailianError('trusted_task_binding_required', 'needs_authorization')
-        audio = model_id == 'qwen3-asr-flash'
+        audio = model_id in ('qwen3-asr-flash','qwen3-asr-flash-filetrans')
         if (type(audio_seconds) not in (int,float) or not math.isfinite(audio_seconds)
                 or audio_seconds < 0 or audio and audio_seconds <= 0):
             raise BailianError('audio_budget_duration_required', 'needs_authorization')
-        milliseconds = math.ceil(audio_seconds*1000) if audio else 0
+        milliseconds = (math.ceil(audio_seconds)*1000 if model_id == 'qwen3-asr-flash-filetrans'
+                        else math.ceil(audio_seconds*1000)) if audio else 0
         identity = [task_ref,model_id,milliseconds]
         try:
             with self.state.transaction(self.empty) as value:
@@ -246,6 +249,21 @@ class MaterialRegistry:
         with wave.open(io.BytesIO(self.content(ref))) as stream:
             return {'duration_s':stream.getnframes()/stream.getframerate(), 'track_ids':[0]}
 
+    def audio_upload(self, ref, track_id):
+        """One registered original, one explicitly selected track; no hosting.
+
+        Avoid decoding 30-120 minutes into an unbounded PCM buffer. For compressed
+        multitrack sources, extraction needs a separately bounded host port.
+        """
+        profile = self.audio_profile(ref)
+        if profile['track_ids'] != [track_id]:
+            raise PermissionError('filetrans_single_track_required')
+        raw = self.content(ref)
+        suffix = {'audio/wav': '.wav', 'audio/mpeg': '.mp3',
+                  'audio/flac': '.flac', 'application/ogg': '.ogg', 'audio/ogg': '.ogg'}.get(ref.mime.split(';')[0])
+        if suffix is None: raise PermissionError('audio_material_required')
+        return {'content': raw, 'filename': 'audio'+suffix, 'mime': ref.mime}
+
     def audio_source(self, ref, track_id, *, asynchronous):
         if asynchronous: raise PermissionError('audio_hosting_unavailable')
         if ref.mime.split(';')[0] != 'audio/wav':
@@ -287,7 +305,11 @@ class FreeOnlyTransport:
             raise BailianError('free_quota_guard_unverified','needs_authorization')
     def handle_request(self, request):
         self.authorize_request()
-        if request.url.host != 'dashscope.aliyuncs.com' or request.url.scheme != 'https':
+        from .providers.bailian import is_bailian_oss_target
+        api = request.url.host == 'dashscope.aliyuncs.com'
+        oss = is_bailian_oss_target(str(request.url))
+        if (request.url.scheme != 'https' or request.url.port not in (None,443)
+                or not (api or oss) or oss and 'authorization' in request.headers):
             raise BailianError('provider_target_denied','needs_authorization')
         if self.inner is None: self.inner = httpx.HTTPTransport(retries=0, trust_env=False)
         return self.inner.handle_request(request)
@@ -374,7 +396,7 @@ def load_host_context():
         blob_root=root,resolve_blob=registry.resolve,material_registry=registry,
         transport=FreeOnlyTransport(confirmed=config.get('free_quota_only_confirmed',False)),
         usage_sink=sink,job_store=JobStore(root),artifact_sink=artifact_sink,
-        audio_profile=registry.audio_profile,audio_source=registry.audio_source,
+        audio_profile=registry.audio_profile,audio_source=registry.audio_source,audio_upload=registry.audio_upload,
         asr_sync_max_duration_s=60,asr_sync_max_bytes=1024*1024,
         visual_model_id='qwen3-vl-flash',ocr_model_id='qwen3-vl-flash',
         provider_capabilities={'qwen3-vl-flash':dict(input_modalities=['image'],protocol='openai_chat',

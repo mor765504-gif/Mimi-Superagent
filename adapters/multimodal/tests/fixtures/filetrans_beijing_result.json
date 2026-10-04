@@ -1,0 +1,25 @@
+{
+  "poll": {
+    "output": {
+      "end_time": "2026-10-04 00:03:40.000",
+      "result": {
+        "transcription_url": "http://dashscope-result-bj.oss-cn-beijing.aliyuncs.com/prod/synthetic/result.json?Expires=synthetic&Signature=synthetic-signed-query"
+      },
+      "scheduled_time": "2026-10-04 00:00:01.000",
+      "submit_time": "2026-10-04 00:00:00.000",
+      "task_id": "synthetic-job",
+      "task_status": "SUCCEEDED"
+    },
+    "usage": {"seconds": 218}
+  },
+  "result": {
+    "transcripts": [
+      {
+        "text": "  合成测试：不要支付四十二元。\n",
+        "sentences": [
+          {"text": "合成测试：不要支付四十二元。", "begin_time": 1000, "end_time": 3000}
+        ]
+      }
+    ]
+  }
+}
