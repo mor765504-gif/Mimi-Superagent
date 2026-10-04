@@ -10,9 +10,9 @@ def tools_list():
     options = {'type': 'object'}
     return [tool('inspect_media', 'Inspect controlled original bytes, detected media type and integrity.',
                  {'material_ref': material}, ['material_ref']),
-            tool('parse_document', 'Parse native text and table structure while retaining original locators. ' + host.load_pdf_reader()[1],
+            tool('parse_document', 'Parse native text locally with locators. Sparse/scanned PDF pages use bounded OCR (3 pages/request, 30 pages/call) when the host authorizes Bailian. ' + host.load_pdf_reader()[1],
                  {'material_ref': material, 'options': options}, ['material_ref']),
-            tool('transcribe_audio', 'Transcribe authorized audio, retaining raw and clean text and observed timestamps; requires a configured provider and durable host ports. For running jobs repeat the same options with options.job_ref to resume after restart.',
+            tool('transcribe_audio', 'Transcribe authorized audio, including m4a/aac/video tracks when ffmpeg is installed. Long jobs wait internally up to the host limit (default 600 s) and return full text; on timeout retain job_ref and resume with the same material/options. Requires a configured provider and durable host ports.',
                  {'material_ref': material, 'options': options}, ['material_ref']),
             tool('inspect_visual', 'Inspect an authorized image for a question and retain located evidence and uncertainty; requires a configured provider.',
                  {'material_ref': material, 'question': {'type': 'string'}, 'options': options}, ['material_ref', 'question']),

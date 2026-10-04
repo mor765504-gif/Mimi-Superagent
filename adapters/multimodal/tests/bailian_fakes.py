@@ -168,6 +168,6 @@ class AudioFixture:
     def host(self, binding, store, artifacts):
         return dict(blob_root=self.root, resolve_blob=lambda ref: self.root / ref.blob_ref,
                     audio_profile=lambda ref: {'duration_s': self.duration, 'track_ids': self.tracks},
-                    audio_source=self.source, asr_sync_max_duration_s=60, asr_sync_max_bytes=100000,
+                    audio_source=self.source, asr_sync_max_duration_s=60, asr_sync_max_bytes=100000, asr_wait_seconds=0,
                     binding=binding, job_store=store, artifact_sink=artifacts,
                     task_ref='task:synthetic', attempt_id='attempt:synthetic', data_category='synthetic_audio')

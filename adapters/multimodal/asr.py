@@ -9,8 +9,12 @@ A source callback MUST enforce one-object external-data authorization and expiry
 return data:audio/... for sync, an authorized HTTPS object for async.
 """
 from collections.abc import Mapping
+from contextlib import contextmanager
 import hashlib
 import math
+import signal
+import threading
+import time
 from urllib.parse import urlsplit
 
 from adapters.capability_contracts import CapabilityResult, EvidenceItem, MaterialRef
@@ -25,6 +29,81 @@ def _failure_result(gap, status='unavailable'):
 
 def _positive(value):
     return type(value) in (int, float) and math.isfinite(value) and value > 0
+
+
+class _DerivedContext:
+    def __init__(self, base, ref, options):
+        self.base=base
+        self.asr_source_material_ref=ref.to_dict()
+        self.asr_source_options=dict(options)
+    def __getattr__(self, name):
+        missing=object()
+        value=_host_value(self.base,name,missing)
+        if value is missing: raise AttributeError(name)
+        return value
+
+
+class _WaitDeadline(BaseException):
+    """Escape transport Exception handlers so they cannot swallow the deadline."""
+
+
+@contextmanager
+def _hard_wait(seconds):
+    # The dedicated stdio MCP serves on its main thread. Do not steal an
+    # embedding host's active timer, or leave a provider thread running after return.
+    if (threading.current_thread() is not threading.main_thread()
+            or not hasattr(signal,'setitimer') or any(signal.getitimer(signal.ITIMER_REAL))):
+        yield False
+        return
+    previous=signal.getsignal(signal.SIGALRM)
+    def expired(signum,frame):
+        raise _WaitDeadline()
+    signal.signal(signal.SIGALRM,expired)
+    try:
+        signal.setitimer(signal.ITIMER_REAL,seconds)
+        yield True
+    finally:
+        signal.setitimer(signal.ITIMER_REAL,0)
+        signal.signal(signal.SIGALRM,previous)
+
+
+def _wait(result, runner, host_ctx):
+    """One bounded foreground wait; no resubmit, queue or background worker."""
+    limit = _host_value(host_ctx, 'asr_wait_seconds', 600)
+    interval = _host_value(host_ctx, 'asr_poll_interval_s', 5)
+    if type(limit) not in (int,float) or not math.isfinite(limit) or not 0 <= limit <= 3600 or not _positive(interval):
+        return CapabilityResult('failed',None,(),('invalid_asr_wait_limits',),(),result.job_ref)
+    if not limit or result.status != 'running':
+        return result
+    clock = _host_value(host_ctx, 'asr_monotonic', time.monotonic)
+    sleep = _host_value(host_ctx, 'asr_sleep', time.sleep)
+    deadline = clock() + limit
+    previous=result
+    try:
+        with _hard_wait(limit) as bounded:
+            if not bounded:
+                return CapabilityResult(result.status,result.data,result.evidence_refs,
+                    (*result.gaps,'asr_wait_deadline_unavailable'),result.usage_refs,result.job_ref)
+            while result.status == 'running':
+                remaining = deadline - clock()
+                if remaining <= 0:
+                    break
+                sleep(min(interval, remaining))
+                # Poll I/O also consumes wall time. Do not begin a poll at the deadline.
+                remaining = deadline - clock()
+                if remaining <= 0:
+                    break
+                previous=result
+                result = runner.resume(result.job_ref, deadline=deadline, clock=clock)
+                if clock() >= deadline and result.status not in ('ok','partial','failed','needs_authorization','unavailable'):
+                    result=previous
+                    break
+    except _WaitDeadline:
+        result=previous
+    if result.status == 'running':
+        return CapabilityResult(result.status,result.data,result.evidence_refs,
+            (*result.gaps,'asr_wait_timeout'),result.usage_refs,result.job_ref)
+    return result
 
 
 def _options(options):
@@ -124,6 +203,9 @@ def resume_transcription(attempt_id: str, material_ref: MaterialRef, options, *,
     job,meta = row
     from .jobs import _options_fingerprint, _fingerprint
     requested = {k:v for k,v in options.items() if k!='job_ref'}
+    if meta.get('source_material_ref') == material_ref.to_dict() and meta.get('source_options') == requested:
+        material_ref = MaterialRef.from_dict(meta['material_ref'])
+        requested = dict(requested,track_id=0)
     if (meta.get('material_ref') != material_ref.to_dict()
             or meta.get('data_category') != _host_value(host_ctx,'data_category')
             or meta.get('binding_fingerprint') != _fingerprint(binding)
@@ -142,6 +224,35 @@ def transcribe_audio(material_ref: MaterialRef, options, *, host_ctx, client) ->
         _, media, intake_gaps = _load_material(material_ref, host_ctx=host_ctx)
     except _IntakeError as error:
         return _failure(error)
+    if media['media_type'] in ('m4a','aac','mp4','webm') and not intake_gaps:
+        tools = _host_value(host_ctx, 'media_tools')
+        if tools is None:
+            return _failure_result('audio_extraction_unavailable')
+        try:
+            profile = tools.probe(material_ref)
+            tracks = [row['track_id'] for row in profile['audio_tracks']]
+            selected = options.get('track_id')
+            if selected is None:
+                if len(tracks)!=1:
+                    return _failure_result('explicit_track_selection_required')
+                selected=tracks[0]
+            if selected not in tracks:
+                return _failure_result('invalid_audio_track')
+            child = tools.extract_audio(material_ref, selected)
+        except FileNotFoundError:
+            return _failure_result('ffmpeg_unavailable')
+        except ValueError as error:
+            gap = str(error)
+            return _failure_result(gap if gap in ('ffmpeg_unavailable','ffprobe_unavailable','audio_duration_exceeds_limit','media_output_too_large','media_timeout') else 'audio_extraction_failed')
+        except PermissionError:
+            return _failure_result('audio_access_denied','needs_authorization')
+        except Exception:
+            return _failure_result('audio_extraction_failed')
+        # Transcribe a single derived track. Retain the original binding for restart
+        # recovery; caller keeps the original MaterialRef/options and job_ref.
+        derived_options = dict(options,track_id=0)
+        return transcribe_audio(child,derived_options,
+            host_ctx=_DerivedContext(host_ctx,material_ref,options),client=client)
     if media['media_type'] not in ('wav', 'mp3', 'flac', 'ogg') or intake_gaps:
         return _failure_result('audio_material_required')
     binding = _host_value(host_ctx, 'binding')
@@ -190,6 +301,9 @@ def transcribe_audio(material_ref: MaterialRef, options, *, host_ctx, client) ->
     model = 'qwen3-asr-flash-filetrans' if asynchronous else 'qwen3-asr-flash'
     task = dict(task_ref=task_ref, attempt_id=attempt_id, model_id=model, data_category=category,
                 options=dict(options), payload={}, audio_seconds=profile['duration_s'])
+    source_ref = _host_value(host_ctx,'asr_source_material_ref')
+    if source_ref is not None:
+        task.update(source_material_ref=source_ref,source_options=_host_value(host_ctx,'asr_source_options'))
     try:
         client.validate(task, binding, asynchronous=asynchronous)
     except BailianError as error:
@@ -206,7 +320,7 @@ def transcribe_audio(material_ref: MaterialRef, options, *, host_ctx, client) ->
     if row is not None:
         result = runner.start(task, binding, material_ref=material_ref, track_ids=[track_id],
                               asynchronous=asynchronous, max_result_bytes=result_limit)
-        return _evidence_result(result, material_ref, options.get('language'))
+        return _evidence_result(_wait(result,runner,host_ctx), material_ref, options.get('language'))
     source = None
     if asynchronous and callable(upload_reader):
         # The runner persists the attempt before upload/policy/submit. The client
@@ -239,4 +353,4 @@ def transcribe_audio(material_ref: MaterialRef, options, *, host_ctx, client) ->
     task['payload'] = payload
     result = runner.start(task, binding, material_ref=material_ref, track_ids=[track_id],
                           asynchronous=asynchronous, max_result_bytes=result_limit)
-    return _evidence_result(result, material_ref, options.get('language'))
+    return _evidence_result(_wait(result,runner,host_ctx), material_ref, options.get('language'))

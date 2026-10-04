@@ -10,6 +10,7 @@ Endpoint/model capabilities must still be verified by AUTH-2 before live use.
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 import json
+import time
 import re
 import uuid
 from urllib.parse import urlsplit
@@ -146,13 +147,18 @@ class BailianClient:
     def close(self):
         self._transport.close()
 
-    def _exchange(self, method, url, *, headers=None, body=None):
+    def _exchange(self, method, url, *, headers=None, body=None, deadline=None, clock=time.monotonic):
         # httpx.Client emits the full URL at INFO, including signed query args.
         # Use its transport API directly, without ambient auth/proxy defaults,
         # automatic redirects/retries or URL logging. Host transports must keep
         # logging credential-free and enforce DNS/connected-IP egress policy.
+        timeout = 30.0
+        if deadline is not None:
+            remaining = deadline-clock()
+            if remaining <= 0: raise TimeoutError('asr_wait_timeout')
+            timeout = min(timeout, remaining/4)
         request = httpx.Request(method, url, headers=headers, json=body,
-            extensions={'timeout': {'connect': 30.0, 'read': 30.0, 'write': 30.0, 'pool': 30.0}})
+            extensions={'timeout': dict.fromkeys(('connect','read','write','pool'),timeout)})
         return self._transport.handle_request(request)
 
     def _binding(self, binding):
@@ -234,7 +240,7 @@ class BailianClient:
             raise BailianError('credential_unavailable', 'needs_authorization')
         return key
 
-    def _send(self, method, url, binding, *, body=None, asynchronous=False):
+    def _send(self, method, url, binding, *, body=None, asynchronous=False, deadline=None, clock=time.monotonic):
         key = self._credential(binding)
         headers = {'Authorization': 'Bearer ' + key}
         if binding.workspace_id is not None:
@@ -245,12 +251,13 @@ class BailianClient:
                 headers['X-DashScope-OssResourceResolve'] = 'enable'
         error, result, response = None, None, None
         try:
-            response = self._exchange(method, url, headers=headers, body=body)
+            response = self._exchange(method, url, headers=headers, body=body, deadline=deadline, clock=clock)
             code = response.status_code
             diagnostic = None
             if not 200 <= code < 300:
                 content = bytearray()
                 for chunk in response.iter_bytes(chunk_size=4096):
+                    if deadline is not None and clock() >= deadline: raise TimeoutError('asr_wait_timeout')
                     content.extend(chunk)
                     if len(content) > 65536:
                         break
@@ -271,6 +278,7 @@ class BailianClient:
             else:
                 content = bytearray()
                 for chunk in response.iter_bytes(chunk_size=65536):
+                    if deadline is not None and clock() >= deadline: raise TimeoutError('asr_wait_timeout')
                     content.extend(chunk)
                     if len(content) > 8 * 1024 * 1024:
                         raise ValueError('provider_response_too_large')
@@ -396,15 +404,15 @@ class BailianClient:
         return self._send('POST', binding.dashscope_base_url.rstrip('/') +
                           '/api/v1/services/audio/asr/transcription', binding, body=body, asynchronous=True)
 
-    def poll(self, provider_job_id, binding):
+    def poll(self, provider_job_id, binding, *, deadline=None, clock=time.monotonic):
         """GET the same provider task; never reserve/submit another model call."""
         self._binding(binding)
         if not isinstance(provider_job_id, str) or not re.fullmatch(r'[A-Za-z0-9_-]{1,256}', provider_job_id):
             raise BailianError('invalid_provider_job_id')
-        return self._send('GET', binding.dashscope_base_url.rstrip('/') + '/api/v1/tasks/' + provider_job_id, binding)
+        return self._send('GET', binding.dashscope_base_url.rstrip('/') + '/api/v1/tasks/' + provider_job_id, binding, deadline=deadline, clock=clock)
 
     def fetch_result(self, result_url, binding, *, max_bytes=8 * 1024 * 1024,
-                     expected_mime='application/json'):
+                     expected_mime='application/json', deadline=None, clock=time.monotonic):
         """Bounded result bytes without provider credentials or redirect following.
 
         Only the C0-verified Beijing result host may upgrade HTTP to HTTPS.
@@ -425,7 +433,7 @@ class BailianClient:
             raise BailianError('unsafe_result_target', 'needs_authorization')
         error, content, response = None, bytearray(), None
         try:
-            response = self._exchange('GET', result_url)
+            response = self._exchange('GET', result_url, deadline=deadline, clock=clock)
             if response is not None:
                 code = response.status_code
                 mime = response.headers.get('content-type', '').split(';', 1)[0].strip().lower()
@@ -439,6 +447,7 @@ class BailianClient:
                     error = BailianError('result_too_large', 'partial')
                 else:
                     for chunk in response.iter_bytes(chunk_size=min(65536, max_bytes + 1)):
+                        if deadline is not None and clock() >= deadline: raise TimeoutError('asr_wait_timeout')
                         content.extend(chunk)
                         if len(content) > max_bytes:
                             error = BailianError('result_too_large', 'partial')

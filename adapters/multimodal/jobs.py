@@ -12,6 +12,7 @@ from dataclasses import replace
 import hashlib
 import json
 import math
+import time
 from typing import Protocol
 
 from adapters.capability_contracts import CapabilityResult, MaterialRef, ProviderJob, may_resubmit
@@ -138,6 +139,8 @@ class JobRunner:
                         temporary_upload=callable(task.get('upload_source')),
                         reserved_audio_seconds=math.ceil(task['audio_seconds'])
                             if asynchronous and 'audio_seconds' in task else None)
+            if task.get('source_material_ref') is not None:
+                meta.update(source_material_ref=task['source_material_ref'],source_options=task['source_options'])
             created = None
             try:
                 created = self.store.create(job, meta)
@@ -208,7 +211,7 @@ class JobRunner:
         self._save(job, meta)
         return self._view(job, meta, gaps=(gap,))
 
-    def resume(self, attempt_id: str) -> CapabilityResult:
+    def resume(self, attempt_id: str, *, deadline=None, clock=time.monotonic) -> CapabilityResult:
         """Recover an attempt. Missing or unknown-without-ID never means retry."""
         job = None
         try:
@@ -232,7 +235,8 @@ class JobRunner:
                     job = self._usage(job, meta)
                 return self._view(job, meta)
             try:
-                response = self.client.poll(job.provider_job_id, self.client.binding)
+                bounded = {'deadline':deadline,'clock':clock} if deadline is not None else {}
+                response = self.client.poll(job.provider_job_id, self.client.binding, **bounded)
             except BailianError as error:
                 return _cap('unknown', job, gaps=(error.gap,))
             output = response.get('output', {})
@@ -271,7 +275,7 @@ class JobRunner:
             result_url = results[0].get('transcription_url')
             try:
                 content = self.client.fetch_result(result_url, self.client.binding,
-                                                   max_bytes=meta['max_result_bytes'])
+                                                   max_bytes=meta['max_result_bytes'], **bounded)
             except BailianError as error:
                 return self._defer(job, meta, error.gap)
             meta['result'] = json.loads(content)
