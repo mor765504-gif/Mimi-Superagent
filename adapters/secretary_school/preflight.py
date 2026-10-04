@@ -30,15 +30,17 @@ REQUIRED_ENV = (
     'ASSISTHUB_CORE_SOCKET', 'PYTHONDONTWRITEBYTECODE',
     'SCHOOL_PUBLISH_ROOT', 'SCHOOL_PUBLISHER_USER', 'HERMES_SOURCE_ROOT',
 )
-TOOLS = {'enroll_learning_book', 'study_book', 'get_learning_progress',
-         'query_learned_material', 'manage_learning', 'search_moodle', 'read_moodle',
-         'get_moodle_assignment_bundle', 'get_moodle_changes'}
+LEARNING_TOOLS = {'enroll_learning_book', 'study_book', 'get_learning_progress',
+                  'query_learned_material', 'manage_learning'}
+TOOLS = LEARNING_TOOLS | {'search_moodle', 'read_moodle',
+                          'get_moodle_assignment_bundle', 'get_moodle_changes'}
 # Research tools (2026-10-02): OpenRouter web search and the read-only scholarly-database MCP.
 RESEARCH_TOOLSETS = ['mcp-secretary-school', 'web', 'mcp-scholar-raw', 'mcp-research-export', 'delegation']
 # Optional, host-configured additions. Disabled entries preserve the old surface.
-CAPABILITY_TOOLSETS = {'multimodal': 'mcp-multimodal'}
+CAPABILITY_TOOLSETS = {'multimodal': 'mcp-multimodal', 'moodle-core': 'mcp-moodle-core'}
 CAPABILITY_TOOLS = {
     'multimodal': ['inspect_media', 'parse_document', 'transcribe_audio', 'inspect_visual', 'analyze_video'],
+    'moodle-core': ['search_moodle', 'read_moodle', 'get_moodle_assignment_bundle', 'get_moodle_changes', 'export_moodle_materials'],
 }
 
 
@@ -51,18 +53,29 @@ def school_toolsets(servers, *, staged_multimodal=False):
 def school_mcp_allowlist(config):
     servers = _get(config, 'mcp_servers', default={})
     if not isinstance(servers, dict): return False
-    disabled = {'moodle_gateway', 'moodle-core', 'grounding', 'search-evidence', 'official-sources', 'research-bundle'}
+    disabled = {'moodle_gateway', 'grounding', 'search-evidence', 'official-sources', 'research-bundle'}
     optional = set(CAPABILITY_TOOLSETS)
     enabled = {k for k in servers if k not in disabled | optional or _get(servers[k], 'enabled') is not False}
     active = enabled & optional
     if enabled != {'secretary-school', 'scholar-raw', 'research-export'} | active: return False
     learning = _get(servers, 'secretary-school', default={})
     include = _get(learning, 'tools', 'include', default=[])
-    if not isinstance(include,list) or len(include)!=len(TOOLS) or set(include)!=TOOLS or _get(learning,'tools','exclude'): return False
+    # Support the learning-only profile and the full Moodle P0 broker profile;
+    # partial additions, duplicates and unrelated tools remain forbidden.
+    if (not isinstance(include, list) or not all(isinstance(name, str) for name in include) or
+            len(include) != len(set(include)) or set(include) not in (LEARNING_TOOLS, TOOLS) or
+            _get(learning, 'tools', 'exclude')): return False
     for name in active:
         entry = servers[name]
         if _get(entry,'tools') != {'include':CAPABILITY_TOOLS[name]}: return False
-        if _get(entry,'args') != ['-m','adapters.multimodal.mcp_server']: return False
+        if name == 'moodle-core':
+            if (_get(entry,'args') != ['-B','-m','adapters.moodle_gateway.core_mcp'] or
+                    _get(entry,'command') != '/opt/assisthub-school/venv/bin/python' or
+                    _get(entry,'timeout') != 180 or
+                    _get(entry,'env') != {'PYTHONPATH':'/opt/assisthub-lean/current/core:/opt/assisthub-lean/current',
+                        'PYTHONDONTWRITEBYTECODE':'1','ASSISTHUB_CORE_SOCKET':'/run/assisthub-core/core.sock'}): return False
+        else:
+            if _get(entry,'args') != ['-m','adapters.multimodal.mcp_server']: return False
     expected = school_toolsets(servers)
     staged = school_toolsets(servers, staged_multimodal=True)
     actual = [_get(config,'platform_toolsets',surface) for surface in ('feishu','cli')]

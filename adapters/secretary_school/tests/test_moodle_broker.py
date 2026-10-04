@@ -179,7 +179,7 @@ class MoodleBrokerTests(unittest.TestCase):
         with self.assertRaises(ValueError): port.call('export_moodle_materials', {'bundle_ref':'x'})
         with self.assertRaises(ValueError): core_port.MoodleCorePort(core, owner='other')
 
-    def test_preflight_exact_include_and_no_direct_core_route(self):
+    def test_preflight_exact_include_and_explicit_optional_core_route(self):
         config = json.loads((ROOT/'deploy/hermes/secretary-school/config.sample.yaml').read_text())
         self.assertTrue(preflight.school_mcp_allowlist(config))
         entry = config['mcp_servers']['secretary-school']
@@ -190,6 +190,10 @@ class MoodleBrokerTests(unittest.TestCase):
             self.assertFalse(preflight.school_mcp_allowlist(altered))
         config['mcp_servers']['moodle-core']['enabled'] = True
         for surface in ('cli','feishu'): config['platform_toolsets'][surface].append('mcp-moodle-core')
+        # MG2 preserves the original explicitly enabled, strictly configured
+        # optional route; the nine-tool broker include does not disable it.
+        self.assertTrue(preflight.school_mcp_allowlist(config))
+        config['mcp_servers']['moodle-core']['env']['ASSISTHUB_CORE_SOCKET'] = '/synthetic/unapproved.sock'
         self.assertFalse(preflight.school_mcp_allowlist(config))
 
 
