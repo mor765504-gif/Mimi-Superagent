@@ -1,7 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile, readdir, chmod, symlink } from 'node:fs/promises';
+import { basename } from 'node:path';
 import { asset, response, fakeTransport, privateDir, pdf, hash } from './assignment_fakes.mjs';
+import { stagedNameCases } from './staged_name_cases.mjs';
 
 const implementation = async () => {
   try { return await import('../files.mjs'); }
@@ -11,6 +13,32 @@ async function setup(t, routes) {
   const api = await implementation();
   const root = await privateDir(t);
   return {...api, root, staging:await api.bindPrivateStaging(root), transport:fakeTransport(routes)};
+}
+for (const [index, {name, suffix, rejected, mime='application/pdf'}] of stagedNameCases.entries()) {
+  test(`safe staged basename preserves original metadata: case ${index}`, async t => {
+    const s = await setup(t, {'https://school.invalid/file/one':response(pdf,mime)});
+    const result = await s.fetchAsset(s.transport,asset(name),{},s.staging);
+    if (rejected) {
+      assert.equal(result.status,'inaccessible');
+      assert.deepEqual(await readdir(s.root),[]);
+      return;
+    }
+    assert.equal(result.sha256,hash(pdf),JSON.stringify(result));
+    assert.equal(result.original_name,name);
+    const staged = basename(s.resolveStagedEvidence(result));
+    const prefix = new RegExp(`^${hash(pdf)}-[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}-`);
+    assert.match(staged,prefix);
+    assert.match(staged,/^[A-Za-z0-9][A-Za-z0-9_.-]{0,254}$/);
+    assert.ok(!staged.includes('..'));
+    assert.ok(!staged.includes('__'));
+    assert.ok(!staged.endsWith('.'));
+    if (suffix) assert.equal(staged.replace(prefix,''),suffix);
+    else {
+      assert.equal(staged.length,255);
+      assert.ok(staged.endsWith(name.endsWith('.pdf')?'.pdf':'s'));
+    }
+    assert.deepEqual(await readFile(s.resolveStagedEvidence(result)),pdf);
+  });
 }
 test('actual downloaded bytes produce G0 evidence and matching hash', async t => {
   const s = await setup(t);

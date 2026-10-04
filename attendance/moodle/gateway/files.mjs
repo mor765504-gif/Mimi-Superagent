@@ -8,7 +8,7 @@
  * shared profile, consumed by the existing Python mapping at integration.
  */
 import { open, lstat, realpath, unlink, link, readFile } from 'node:fs/promises';
-import { resolve, join } from 'node:path';
+import { resolve, join, extname } from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import { isIP } from 'node:net';
 import { isDeepStrictEqual } from 'node:util';
@@ -58,6 +58,17 @@ function gap(asset, status, reason) {
 }
 class AssetFailure extends Error { constructor(status,message) { super(message); this.status=status; } }
 const fail = (status,message) => { throw new AssetFailure(status,message); };
+function stagedBasename(sha256, originalName) {
+  const prefix = `${sha256}-${randomUUID()}-`, budget = 255-prefix.length;
+  // Only the host's storage name changes; evidence/export retain the original.
+  const safe = originalName.replace(/[^A-Za-z0-9_.-]/g,'_')
+    .replace(/_+/g,'_').replace(/\.{2,}/g,'.').replace(/\.+$/,'') || '_';
+  const extension = extname(safe);
+  if (extension.length >= budget) fail('inaccessible','staged extension exceeds basename budget');
+  const stem = safe.slice(0,safe.length-extension.length).slice(0,budget-extension.length)
+    .replace(/\.+$/,'') || '_';
+  return prefix+stem+extension;
+}
 function publicIP(address) {
   const ip = address.replace(/^\[|\]$/g,'').toLowerCase(), version=isIP(ip);
   if (version===4) {
@@ -146,7 +157,7 @@ async function persist(body,asset,mime,staging,limits,{kind='original',fetchedAt
     const bytes=Buffer.concat(collected);
     if (kind==='original') checkSignature(bytes,mime,asset.original_name);
     const sha256=createHash('sha256').update(bytes).digest('hex');
-    const file=`${sha256}-${randomUUID()}${kind==='web_snapshot'?'.html':'-'+asset.original_name}`;
+    const file=kind==='web_snapshot'?`${sha256}-${randomUUID()}.html`:stagedBasename(sha256,asset.original_name);
     await handle.close(); handle=null;
     await binding(staging); finalPath=join(bound.root,file);
     // Exclusive hard link avoids rename's overwrite behavior, even for same name.
