@@ -180,7 +180,7 @@ class PortsTests(unittest.TestCase):
         self.assertEqual(publisher.publish('package:synthetic',binding),{'status':'unavailable'})
         self.assertEqual(calls,[])
         publisher.package_reader=lambda ref:{'content':b'%PDF synthetic','media_type':'application/pdf'}
-        with self.assertRaises(TimeoutError):publisher.publish('package:synthetic',binding)
+        self.assertEqual(publisher.publish('package:synthetic',binding)['status'],'unknown')
         self.assertEqual(calls,['upload','send'])
 
     def test_g3_uuid_locator_maps_to_basename(self):

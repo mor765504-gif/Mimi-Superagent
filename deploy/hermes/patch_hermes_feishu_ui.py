@@ -154,7 +154,13 @@ def plan(root):
         text=(HERE/name).read_text()
         for mod in ('feishu_card_style','feishu_result_cards','feishu_task_cards','feishu_evidence_views'):
             text=text.replace('from '+mod+' import','from .'+mod+' import')
+        text=text.replace('from adapters.capability_contracts', 'from .capability_contracts')
+        text=text.replace('from adapters.moodle_gateway import contract','from . import moodle_contract as contract')
         modules[name]=text
+    # Copy the canonical pure types, never maintain a second contract definition.
+    for name in ('__init__.py','models.py','mapping.py'):
+        modules['capability_contracts/'+name]=(HERE.parents[1]/'adapters/capability_contracts'/name).read_text()
+    modules['moodle_contract.py']=(HERE.parents[1]/'adapters/moodle_gateway/contract.py').read_text().replace('from adapters.capability_contracts','from .capability_contracts')
     for name,text in modules.items():
         rel=PACKAGE+'/'+name;path=_safe(root,rel)
         compile(text,rel,'exec')
@@ -215,17 +221,80 @@ def install(root,changes):
     (root/JOURNAL).unlink()
 
 
+def backup_snapshot(root, backup):
+    """Snapshot precisely owned code and bind recovery to planned after bytes."""
+    changes=plan(root)
+    backup=Path(backup)
+    if backup.exists():raise ValueError('snapshot_already_exists')
+    backup.mkdir(mode=0o700,parents=True)
+    files={}
+    for rel,text in changes.items():
+        path=_safe(root,rel);before=path.read_bytes() if path.exists() else None
+        after=text if isinstance(text,bytes) else text.encode()
+        files[rel]=dict(before=base64.b64encode(before).decode() if before is not None else None,
+            mode=path.stat().st_mode&0o777 if path.exists() else 0o644,
+            uid=path.stat().st_uid if path.exists() else None,
+            gid=path.stat().st_gid if path.exists() else None,
+            after=hashlib.sha256(after).hexdigest())
+    _atomic(backup/'snapshot.json',json.dumps(dict(root=str(root),marker=MARKER,files=files)).encode(),0o600)
+
+
+def restore_snapshot(root, backup):
+    path=Path(backup)/'snapshot.json'
+    if path.is_symlink() or path.stat().st_mode&0o077 or path.stat().st_uid!=os.getuid():raise ValueError('private_snapshot_required')
+    data=json.loads(path.read_text())
+    if data.get('root')!=str(root) or data.get('marker')!=MARKER:raise ValueError('snapshot_target_mismatch')
+    for rel,row in data['files'].items():
+        if rel not in CLASSES and rel!=old_task.MODULE_DEST and not rel.startswith((PACKAGE+'/',old_task.ICONS_DEST+'/')):raise ValueError('unowned_snapshot_target')
+        target=_safe(root,rel);current=target.read_bytes() if target.exists() else None
+        previous=base64.b64decode(row['before']) if row['before'] is not None else None
+        if current!=previous and (current is None or hashlib.sha256(current).hexdigest()!=row['after']):raise ValueError('snapshot_external_edit')
+    # Clear an interrupted patch transaction before restoring the external backup.
+    if (root/JOURNAL).exists():recover(root)
+    for rel,row in data['files'].items():
+        target=_safe(root,rel)
+        if row['before'] is None:
+            if target.exists():target.unlink()
+        else:
+            _atomic(target,base64.b64decode(row['before']),row['mode'])
+            if os.getuid()==0:os.chown(target,row['uid'],row['gid'])
+    # Remove newly created, empty package directories only.
+    folders={(_safe(root,rel)).parent for rel,row in data['files'].items() if row['before'] is None}
+    for folder in sorted(folders,key=lambda p:len(p.parts),reverse=True):
+        if folder.is_dir() and not any(folder.iterdir()):folder.rmdir()
+
+
+def verify_installed(root):
+    if plan(root):raise ValueError('installed_patch_differs_from_candidate')
+    # Run from the real installation in a fresh process: no repository import can
+    # mask missing packaged contracts or a broken relative import.
+    code="""from assisthub_feishu_ui.feishu_evidence_views import resolve_evidence_result, build_evidence_view
+from assisthub_feishu_ui.capability_contracts import CapabilityResult
+from assisthub_feishu_ui.feishu_ui_delivery import stage_agent_evidence
+p=build_evidence_view('evidence',**resolve_evidence_result(CapabilityResult('unknown',None,(),(),(),None)))
+assert p['conclusion']=='结果未知'
+"""
+    env=dict(os.environ,PYTHONPATH=str(root),PYTHONDONTWRITEBYTECODE='1')
+    subprocess.run([sys.executable,'-c',code],cwd=root,env=env,check=True,capture_output=True)
+
+
 def main(argv=None):
     ap=argparse.ArgumentParser(description=__doc__);ap.add_argument('root')
-    group=ap.add_mutually_exclusive_group();group.add_argument('--check',action='store_true');group.add_argument('--recover',action='store_true')
+    group=ap.add_mutually_exclusive_group();group.add_argument('--check',action='store_true');group.add_argument('--recover',action='store_true');group.add_argument('--backup-dir');group.add_argument('--restore-dir');group.add_argument('--verify-installed',action='store_true')
     args=ap.parse_args(argv);root=Path(args.root).absolute()
     try:
+        if args.backup_dir:
+            backup_snapshot(root,Path(args.backup_dir));print('code backup complete');return 0
+        if args.restore_dir:
+            restore_snapshot(root,Path(args.restore_dir));print('code rollback complete');return 0
+        if args.verify_installed:
+            verify_installed(root);print('installed evidence imports verified');return 0
         if args.recover:
             recover(root);print('recovery complete');return 0
         changes=plan(root)
         if not args.check:install(root,changes)
         print(('check ok: ' if args.check else 'patched: ')+(', '.join(sorted(changes)) or 'already patched'));return 0
-    except (OSError,ValueError,SyntaxError) as exc:
+    except (OSError,ValueError,SyntaxError,subprocess.CalledProcessError) as exc:
         print('refused: '+str(exc),file=sys.stderr);return 1
 
 

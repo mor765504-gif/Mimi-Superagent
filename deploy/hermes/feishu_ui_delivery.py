@@ -904,7 +904,9 @@ def install_turn(cls):
             try:
                 _memory(b)
                 p['context_prompt']=str(p.get('context_prompt') or '')+'\n\n'+REQUEST_GUIDANCE
-                return await old_agent(*values.args,**values.kwargs)
+                result=await old_agent(*values.args,**values.kwargs)
+                stage_agent_evidence(b,result)
+                return result
             finally:CURRENT.reset(token)
     cls._run_agent=agent
     old_display=cls._run_agent_display_settings
@@ -1016,3 +1018,47 @@ def evidence_tool_spec():
             properties=dict(result_ref=dict(type='string',minLength=1),view=dict(type='string',enum=list(VIEWS)))))
     return dict(name='present_evidence',toolset='assisthub-ui',schema=schema,
         handler=present_evidence,check_fn=available)
+
+
+# Host-provided document/attachment publisher; never model arguments or routes.
+# It receives validated evidence and returns an existing safe document URL.
+EVIDENCE_DOCUMENT=ContextVar('assisthub_feishu_evidence_document',default=None)
+
+
+def stage_agent_evidence(bound, agent_result):
+    """Consume current-turn tool rows before the native final ledger sends once."""
+    from feishu_evidence_views import resolve_evidence_result, build_evidence_view
+    from feishu_result_cards import validate_result
+    memory=_memory(bound)
+    if memory['finished'] or not isinstance(agent_result,dict):return False
+    messages=agent_result.get('messages',())
+    if not isinstance(messages,(list,tuple)):return False
+    for row in reversed(messages):
+        if not isinstance(row,dict):continue
+        if row.get('role')=='user':break
+        if row.get('role')!='tool':continue
+        value=row.get('content')
+        try:
+            if isinstance(value,str):value=json.loads(value)
+            # MCP text content blocks are host tool output, never assistant prose.
+            if isinstance(value,list):
+                texts=[x.get('text') for x in value if isinstance(x,dict) and x.get('type')=='text']
+                if len(texts)!=1:continue
+                value=json.loads(texts[0])
+            resolved=resolve_evidence_result(value)
+            payload=build_evidence_view('evidence',**resolved)
+        except (ValueError,TypeError,KeyError):continue
+        uncovered=any('未覆盖：large_table_requires_document_or_attachment' in r.get('subtitle','')
+            for group in payload['groups'] for r in group['rows'])
+        if uncovered:
+            publisher=EVIDENCE_DOCUMENT.get()
+            if callable(publisher):
+                try:
+                    url=publisher(resolved)
+                    if url:payload=build_evidence_view('evidence',**resolved,detail_document_url=url);uncovered=False
+                except Exception:pass # failed attachment path remains visibly uncovered
+        memory['view']=validate_result(payload)
+        if uncovered:memory['uncovered']='large_table_requires_document_or_attachment'
+        else:memory.pop('uncovered',None)
+        return True
+    return False

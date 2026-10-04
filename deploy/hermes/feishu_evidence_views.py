@@ -196,7 +196,7 @@ def _safe(value):
     text = str(value)
     text = re.sub(r'https?://\S+', '链接已隐藏', text)
     text = re.sub(r'(?:private|blob|signed):\S+', '私有引用已隐藏', text)
-    text = ''.join(c if ord(c) >= 32 and not 0x1F000 <= ord(c) <= 0x1FAFF else ' ' for c in text)
+    text = ''.join(c if ord(c) >= 32 and not (0x1F000 <= ord(c) <= 0x1FAFF or 0x2300 <= ord(c) <= 0x27FF or ord(c) in (0xA9, 0xAE, 0x200D, 0x20E3, 0xFE0F)) else ' ' for c in text)
     return text.strip() or '未知'
 
 
@@ -345,7 +345,12 @@ def _semantic_rows(view, result, pack, export, detail_document_url):
                 text = '原文较长，请查看'+('明细文档或导出包' if detail_document_url else '导出包或明细文档')
             else:
                 text = '原文：'+_safe(excerpt)
-            output.append(_row(title, text+'；'+_location(item['locator']), _item_status(item)))
+            ref = item['material_ref']['source_ref']
+            source = _source_profile(item, result)
+            row = _row(title, text+'；'+_location(item['locator'])+'；来源：'+_safe(ref.get('source_id') or ref.get('site_ref'))+'；检索时间：'+_safe(item['retrieved_at']), _item_status(item))
+            url = _original_url(ref.get('url')) or next((_original_url(u) for u in source.get('official_urls', ()) if _original_url(u)), None)
+            if url: row['source_url'] = url
+            output.append(row)
         elif view == 'timing':
             for label, value in (('发布时间', item['published_at']), ('生效时间', item['effective_at']),
                 ('检索时间', item['retrieved_at']), ('取得时间', item['material_ref']['fetched_at'])):
@@ -355,7 +360,8 @@ def _semantic_rows(view, result, pack, export, detail_document_url):
             for label, value in (('适用范围',item['scope']), ('司法辖区',profile.get('jurisdiction')),
                 ('校区',profile.get('campus')), ('有效起始',profile.get('valid_from')), ('有效截止',profile.get('valid_to'))):
                 output.append(_row(label+'：'+_safe(value), title))
-    return output+gaps or [_row('证据：未知')]
+    if not output:output=[_row('证据：未知','来源：未知；检索时间：未知')]
+    return output+gaps
 
 
 def _payload(conclusion, view, rows, document):
@@ -372,6 +378,12 @@ def _summary(view, result, pack, export, document, full_rows):
                    '覆盖状态：'+{'complete':'已齐','partial':'部分取得','unknown':'未知'}[coverage['status']]),
               _row('关注项 %d 项；缺口/冲突 %d 项'%(len(attention),len(gaps)),
                    '声明范围：'+_display(coverage['scope'],350))]
+    items = pack['items'] if pack else []
+    sources = {str(item['material_ref']['source_ref'].get('source_id') or item['material_ref']['source_ref'].get('site_ref') or '未知') for item in items}
+    times = sorted(item['retrieved_at'] for item in items if item['retrieved_at'])
+    timing = ('最早 '+times[0]+'；最晚 '+times[-1]) if times else '未知'
+    output.append(_row('来源：%d 个已报告来源'%len(sources) if sources else '来源：未知',
+        '检索时间：'+timing+'；检索时间未知 %d 项'%(len(items)-len(times))))
     counts = Counter(row['status_text'] for row in attention)
     counts.update(row['status_text'] for row in gaps if row['status_class']=='info')
     if counts:
@@ -456,3 +468,76 @@ def evidence_plain(view, *, result, pack=None, export=None):
         for row in group['rows']:
             lines.append(' · '.join(value for value in (row['title'],row['subtitle'],row['status_text']) if value))
     return '\n'.join(lines)
+
+
+def _original_url(value):
+    from feishu_card_style import validate_url
+    if not isinstance(value, str): return None
+    try:
+        parsed = urlsplit(value)
+        from urllib.parse import parse_qsl
+        if parsed.fragment: return None
+        # Keep ordinary public Moodle IDs; never carry signed/auth query values.
+        if any(key not in ('id','course','section','page') or not re.fullmatch(r'[0-9]+',val)
+               for key,val in parse_qsl(parsed.query,keep_blank_values=True)):return None
+        validate_url(value)
+        return value
+    except ValueError:
+        return None
+
+
+def resolve_evidence_result(value):
+    """Normalize only validated host tool results, using capability/v1 types."""
+    from adapters.capability_contracts import CapabilityResult, EvidencePack, EvidenceItem, MaterialRef
+    if isinstance(value, (CapabilityResult, EvidencePack)): value = value.to_dict()
+    if not isinstance(value, dict): raise ValueError('not_evidence_result')
+    if set(value) == _PACK:
+        pack = EvidencePack.from_dict(value)
+        status = 'ok' if pack.coverage['status'] == 'complete' else 'partial'
+        result = CapabilityResult(status, {'coverage':dict(pack.coverage)}, (), (), (), None)
+        return dict(result=result.to_dict(), pack=pack.to_dict())
+    if value.get('protocol_version') == 'moodle-gateway/v1':
+        from adapters.moodle_gateway import contract
+        gateway = contract.validate_result(value)
+        result = contract.to_capability_result(gateway)
+        def original(ref):
+            material=contract.to_material_ref(ref).to_dict()
+            if _original_url(ref.get('url')):material['source_ref']['url']=ref['url']
+            return MaterialRef.from_dict(material)
+        items = tuple(EvidenceItem('moodle-'+str(i), original(ref),
+            ref['locators'][0] if ref['locators'] else None, None, ref['kind'],
+            None, None, None, None, None, ()) for i,ref in enumerate(gateway['evidence']))
+        data = gateway['data'] if isinstance(gateway['data'],dict) else {}
+        bundle = data.get('bundle', data)
+        coverage = bundle.get('coverage', {})
+        declared = coverage.get('complete_within_scope')
+        # Lack of a gap is not positive proof of completeness.
+        state = 'partial' if gateway['coverage_gaps'] else ('complete' if declared is True else 'unknown')
+        pack = EvidencePack(gateway['request_id'], items, (), tuple(gateway['coverage_gaps']),
+            {'status':state,'scope':coverage.get('scope') or '未知'}, bundle.get('as_of'))
+        return dict(result=result.to_dict(), pack=pack.to_dict())
+    result = CapabilityResult.from_dict(value)
+    data = result.to_dict()['data']
+    if isinstance(data,dict) and data.get('protocol_version') == 'moodle-gateway/v1':
+        resolved = resolve_evidence_result(data)
+        resolved['result'] = result.to_dict()
+        return resolved
+    pack = data.get('evidence_pack') if isinstance(data,dict) else None
+    if pack is None and isinstance(data,dict) and set(data) == _PACK: pack = data
+    resolved = dict(result=result.to_dict())
+    if pack is not None: resolved['pack'] = EvidencePack.from_dict(pack).to_dict()
+    else:
+        items=[]
+        candidates=list(result.to_dict()['evidence_refs'])
+        if isinstance(data,dict) and isinstance(data.get('items'),list):candidates+=data['items']
+        seen=set()
+        for ref in candidates:
+            if not isinstance(ref,dict):continue
+            try:
+                item=EvidenceItem.from_dict(ref)
+                if item.evidence_id not in seen:items.append(item);seen.add(item.evidence_id)
+            except ValueError:continue # opaque refs need the host resolver; never infer contents
+        if items:
+            coverage=data.get('coverage',{'status':'unknown','scope':'未知'}) if isinstance(data,dict) else {'status':'unknown','scope':'未知'}
+            resolved['pack']=EvidencePack('tool-result',tuple(items),(),(),coverage,None).to_dict()
+    return resolved
