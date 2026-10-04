@@ -253,7 +253,7 @@ Rollback: Core switch `current` back to the previous release, delete `70-moodle-
 
 | Item | Status | Evidence |
 |---|---|---|
-| Large-table full document | **DEPLOYED**, desktop U5 pending user confirmation | #203; the full table goes as a BOM CSV file to the same chat, and the card footer shows file name, row count, and delivery status; new U5 sample `evidence_large` 9b3cfe delivered with readback (CSV plus card) |
+| Large-table full document | **DEPLOYED / desktop DEVICE_VERIFIED** (user confirmed 2026-10-04, D027) | #203; the full table goes as a BOM CSV file to the same chat, and the card footer shows file name, row count, and delivery status; new U5 sample `evidence_large` 9b3cfe delivered with readback (CSV plus card) |
 | Originals over 5 MiB | **DEPLOYED** (no live send yet) | #204; Core `releases/<b6c408ba2992>-wire-moodle-publisher`; packages above 29,000,000 bytes are split into numbered ZIPs by file; a single file over the limit → external_handoff plus a Moodle link; each part has its own receipt; export acceptance stays `accepted` |
 | Deploys no longer reset the recipient | **DEPLOYED** | #204; `patch_runtime` keeps the existing delivery_binding, and `mimi-wire-moodle-core` checks before and after deploy that it is unchanged |
 | Scanned PDF OCR | **DEPLOYED / PROVIDER_VERIFIED** | #205/#207; pypdfium2 rasterization + qwen3-vl-flash (3 pages per request, up to 30 pages per call); live run on a synthetic 2-page image PDF: status ok, page-2 text recognized |
