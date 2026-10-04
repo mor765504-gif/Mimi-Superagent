@@ -27,9 +27,16 @@ def native_pages(raw, reader, *, max_pages=PAGE_CAP):
     with pdfium.PdfDocument(raw) as doc:
         texts = []
         for index in range(min(len(doc), max_pages)):
-            with doc[index] as page:
-                with page.get_textpage() as textpage:
+            # pypdfium2 5.x: PdfPage/PdfTextPage expose close(), not `with`.
+            page = doc[index]
+            try:
+                textpage = page.get_textpage()
+                try:
                     texts.append(textpage.get_text_range())
+                finally:
+                    textpage.close()
+            finally:
+                page.close()
         return texts
 
 
@@ -50,7 +57,8 @@ def rasterize_page(raw, page_number, *, dpi=DPI, max_pixels=MAX_PIXELS):
     if type(dpi) is not int or not 1 <= dpi <= DPI or type(max_pixels) is not int or not 1 <= max_pixels <= MAX_PIXELS:
         raise ValueError('invalid_pdf_limits')
     with pdfium.PdfDocument(raw) as doc:
-        with doc[page_number-1] as page:
+        page = doc[page_number-1]  # pypdfium2 5.x: PdfPage is not a context manager
+        try:
             width, height = page.get_size()
             if not all(math.isfinite(v) and v > 0 for v in (width, height)):
                 raise ValueError('invalid_pdf_page_size')
@@ -75,6 +83,8 @@ def rasterize_page(raw, page_number, *, dpi=DPI, max_pixels=MAX_PIXELS):
                     image.close()
             finally:
                 bitmap.close()
+        finally:
+            page.close()
 
 
 def extract_pdf(raw, options, ctx):

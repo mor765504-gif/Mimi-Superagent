@@ -141,18 +141,21 @@ class PDFTests(MaterialCase):
         def render(scale):
             self.assertLessEqual(math.ceil(200*scale)**2,10000)
             return SimpleNamespace(to_pil=lambda:image,close=lambda:closes.append('bitmap'))
-        page=SimpleNamespace(get_size=lambda:(200,200),render=render,
-            get_textpage=lambda:nullcontext(SimpleNamespace(get_text_range=lambda:'Local words')))
+        # Mirrors pypdfium2 5.x: no context-manager protocol on page/textpage.
+        page=SimpleNamespace(get_size=lambda:(200,200),render=render,close=lambda:closes.append('page'),
+            get_textpage=lambda:SimpleNamespace(get_text_range=lambda:'Local words',close=lambda:closes.append('textpage')))
         class Doc:
             def __enter__(self): return self
             def __exit__(self,*args): closes.append('doc')
             def __len__(self): return 1
-            def __getitem__(self,n): return nullcontext(page)
+            def __getitem__(self,n): return page
         with patch.dict('sys.modules',{'pypdfium2':SimpleNamespace(PdfDocument=lambda data:Doc())}):
             self.assertIn('Local words',native_pages(raw,None)[0])
             self.assertEqual(rasterize_page(raw,1,dpi=150,max_pixels=10000),png(100,100))
         self.assertIn('bitmap',closes)
         self.assertIn('image',closes)
+        self.assertIn('page',closes)
+        self.assertIn('textpage',closes)
 
 
 class WaitTests(unittest.TestCase):
