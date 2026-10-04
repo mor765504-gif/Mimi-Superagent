@@ -370,7 +370,7 @@ def _payload(conclusion, view, rows, document):
                 detail_document_url=document or '')
 
 
-def _summary(view, result, pack, export, document, full_rows):
+def _summary(view, result, pack, export, document, full_rows, file_delivery=None):
     coverage = _cover(result,pack)
     attention = [row for row in full_rows if row['status_class'] in ('maybe','todo','bad')]
     gaps = _gap_rows(result,pack,export if view=='export' else None)
@@ -399,7 +399,9 @@ def _summary(view, result, pack, export, document, full_rows):
         output += full_rows[:5]
     artifact = export if export is not None else (result if view=='export' else None)
     attachment = bool(artifact and isinstance(artifact['data'],dict) and artifact['data'].get('artifact_state')=='generated_local')
-    if document:
+    if file_delivery:
+        pass # The host-confirmed file note is a separate group at the card bottom.
+    elif document:
         output.append(dict(_row('打开明细','查看宿主提供的文档',('info','明细')),source_url=document))
     elif attachment:
         output.append(_row('全量明细请查看导出包', '已生成；附件交付由宿主处理', ('info','明细')))
@@ -421,9 +423,14 @@ def _redact(rows, pack, export):
                 row[key] = row[key].replace(value, '私有引用已隐藏')
 
 
-def build_evidence_view(view, *, result, pack=None, export=None, detail_document_url=None):
+def build_evidence_view(view, *, result, pack=None, export=None, detail_document_url=None, file_delivery=None):
     """Return only validate_result fields; uncovered is a summary fact, not a new type."""
     _validate(view,result,pack,export)
+    if file_delivery is not None:
+        _require(isinstance(file_delivery,dict) and set(file_delivery)=={'name','row_count','status'})
+        _require(file_delivery['status'] in ('delivered','unknown'))
+        _require(type(file_delivery['row_count']) is int and file_delivery['row_count']>0)
+        _require(isinstance(file_delivery['name'],str) and bool(re.fullmatch(r'[A-Za-z0-9_-]+\.csv',file_delivery['name'])))
     if detail_document_url is not None:
         _require(isinstance(detail_document_url,str) and bool(detail_document_url))
         parsed = urlsplit(detail_document_url)
@@ -451,12 +458,73 @@ def build_evidence_view(view, *, result, pack=None, export=None, detail_document
             except CardLimitExceeded:
                 large = True
     if large:
-        output = _summary(view,result,pack,export,detail_document_url,output)
+        output = _summary(view,result,pack,export,detail_document_url,output,file_delivery)
         _redact(output, pack, artifact)
         payload = _payload(conclusion,view,output,detail_document_url)
+    if file_delivery is not None:
+        delivered=file_delivery['status']=='delivered'
+        note='全表已作为文件发送' if delivered else '全表交付状态未知'
+        payload['groups'].append(dict(id='evidence-file',title='全表文件',rows=[dict(
+            _row(note, '%s；%d 行'%(file_delivery['name'],file_delivery['row_count']),
+                 ('info','已发送' if delivered else '未知')),id='evidence-file-note')]))
     validate_result(payload)
     render_result(validate_result(payload))
     return payload
+
+
+def evidence_table_csv(*, result, pack=None, export=None, view='evidence', detail_document_url=None):
+    """Export acquired cells only, using canonical capability/v1 evidence types.
+
+    No blobs are opened. Missing cell contents stay unknown; small tables have
+    no file. Mixed/non-table evidence keeps one record per item with locators.
+    """
+    import csv
+    import io
+    from adapters.capability_contracts import CapabilityResult, EvidencePack
+    result=CapabilityResult.from_dict(result).to_dict()
+    pack=EvidencePack.from_dict(pack).to_dict() if pack is not None else None
+    export=CapabilityResult.from_dict(export).to_dict() if export is not None else None
+    _validate(view,result,pack,export)
+    if detail_document_url:return None
+    items=pack['items'] if pack else []
+    private={item['material_ref']['blob_ref'] for item in items}
+    if export and isinstance(export['data'],dict):
+        private.update(export['data'].get(key) for key in ('zip','directory'))
+    def cell(value):
+        text='未知' if value is None else str(value)
+        for ref in sorted((v for v in private if isinstance(v,str) and v),key=len,reverse=True):
+            text=text.replace(ref,'私有引用已隐藏')
+        text=re.sub(r'https?://\S+', '链接已隐藏', text)
+        text=re.sub(r'(?:private|blob|signed):\S+', '私有引用已隐藏', text)
+        # Excel must treat source text as data, including untrusted formulas.
+        return "'"+text if text.lstrip().startswith(('=','+','-','@')) else text
+    if items and all(item['locator'] and item['locator']['kind']=='table_cell' for item in items):
+        cells={};columns=set()
+        for item in items:
+            loc=item['locator'];key=(loc['table'],loc['row'],loc['column'])
+            _require(key not in cells) # Never silently overwrite conflicting evidence.
+            cells[key]=item['excerpt'];columns.add(loc['column'])
+        indices=sorted({key[:2] for key in cells});columns=sorted(columns)
+        if len(indices)<=30:return None
+        header=['表','行']+['列'+str(col) for col in columns]
+        records=[[table,row]+[cell(cells.get((table,row,col))) for col in columns] for table,row in indices]
+    elif items:
+        if len(items)<=30:return None
+        header=['证据ID','原文','定位','来源','证据类型','语言','适用范围','发布时间','生效时间','检索时间','取得时间']
+        records=[]
+        for item in items:
+            ref=item['material_ref']['source_ref']
+            records.append([cell(value) for value in (item['evidence_id'],item['excerpt'],
+                _location(item['locator']),ref.get('source_id') or ref.get('site_ref'),item['evidence_kind'],
+                item['language'],item['scope'],item['published_at'],item['effective_at'],
+                item['retrieved_at'],item['material_ref']['fetched_at'])])
+    else:
+        return None # Opaque refs are not acquired table contents.
+    stream=io.StringIO(newline='');writer=csv.writer(stream)
+    writer.writerow(header);writer.writerows(records)
+    content=stream.getvalue().encode('utf-8-sig')
+    _require(len(content)<=5*1024*1024)
+    return dict(name='evidence-full-table.csv',media_type='text/csv',row_count=len(records),content=content)
 
 
 def evidence_plain(view, *, result, pack=None, export=None):

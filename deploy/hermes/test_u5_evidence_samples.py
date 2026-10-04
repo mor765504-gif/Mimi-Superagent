@@ -208,9 +208,9 @@ class SenderTests(unittest.TestCase):
     def test_all_samples_send_and_readback(self):
         code, out, _ = self.run_cli()
         self.assertEqual(code, 0)
-        self.assertEqual(len(self.fake.sends()), 5)
+        self.assertEqual(len(self.fake.sends()), 6) # The large table also sends one CSV file.
         self.assertTrue(all(' delivered ' in line for line in out.splitlines()))
-        self.assertEqual(sum(c[0] == 'GET' and '/messages/' in c[1] for c in self.fake.calls), 5)
+        self.assertEqual(sum(c[0] == 'GET' and '/messages/' in c[1] for c in self.fake.calls), 6)
 
     def test_readback_unknown_stops_first_failure_no_resend(self):
         self.fake.readback = 'unknown'
@@ -410,14 +410,15 @@ class RenderingTests(unittest.TestCase):
         text = json.dumps(samples.render_sample('evidence_partial'), ensure_ascii=False)
         self.assertIn('部分取得', text); self.assertIn('external_handoff', text)
 
-    def test_large_table_100_rows_bounded_pending_document(self):
+    def test_large_table_100_rows_bounded_unconfirmed_file_note(self):
         _, pack = samples.build_sample('evidence_large')
         self.assertEqual(len(pack.items), 100)
         self.assertTrue(all(i.locator['kind'] == 'table_cell' for i in pack.items))
         text = json.dumps(samples.render_sample('evidence_large'), ensure_ascii=False)
         self.assertIn('100', text); self.assertIn('摘要', text)
-        self.assertIn('全量明细需要文档或附件', text); self.assertIn('待补', text)
-        self.assertIn('large_table_requires_document_or_attachment', text)
+        self.assertIn('全表交付状态未知', text)
+        self.assertIn('evidence-full-table.csv；100 行', text)
+        self.assertNotIn('全表已作为文件发送', text)
         self.assertNotIn('合成表格行 100', text)
         self.assertLess(len(text), 15000)
 
