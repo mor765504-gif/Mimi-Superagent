@@ -19,6 +19,7 @@ CONFIG_KEYS = {
     "ASSISTHUB_CORE_HOST_SOCKET": "Optional owner-only socket for trusted learning ingestion and skill releases.",
     "ASSISTHUB_BAILIAN_ENV": "Host-owned Bailian binding/credential file path; secret contents never enter model arguments or Git.",
     "ASSISTHUB_MULTIMODAL_HOST": "Root-managed multimodal host projection (owner, chat, blob root, free-quota attestation); no secrets.",
+    "ASSISTHUB_MM_WAIT_SECONDS": "Host-set in-call wait (seconds) for long-audio transcription before returning job_ref; no secrets.",
     "ASSISTHUB_BLOB_ROOT": "Host-owned private blob root for capability adapters; never model arguments.",
     "ASSISTHUB_CAPABILITY_HOST_FACTORY": "Deployment-owned module:callable supplying trusted capability context; never model arguments.",
     "ASSISTHUB_CHAT_ID": "Host-bound capability delivery chat; never model arguments.",
