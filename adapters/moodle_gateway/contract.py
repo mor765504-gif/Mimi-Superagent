@@ -22,8 +22,10 @@ COVERAGE_STATUSES = ('fetched', 'explicitly_absent', 'inaccessible', 'not_checke
                      'budget_exceeded', 'parse_failed', 'external_handoff')
 CAPABILITY_OUTCOMES = ('supported', 'unsupported', 'denied', 'login_required', 'transient', 'unverified')
 OUTCOME_STATUS_MAP = {'ok': 'ok', 'partial': 'unknown', 'empty': 'empty',
-                      'login_required': 'needs_authorization', 'denied': 'needs_authorization',
+                      'login_required': 'needs_authorization', 'denied': 'unavailable',
                       'unavailable': 'unavailable'}
+AUTH_ERROR_CODES = frozenset(('permission_denied', 'http_forbidden', 'signed_url_rejected',
+                             'login_required', 'session_expired', 'invalidsesskey', 'auth_unavailable'))
 
 
 def _shape(value, required, optional=()):
@@ -347,6 +349,10 @@ def to_capability_result(payload: dict) -> CapabilityResult:
     """
     result = validate_result(payload)
     status = OUTCOME_STATUS_MAP[result['outcome']]
+    # Denied also covers invalid references, scope/route checks and policy
+    # refusals. Only observed authentication/permission causes ask for login.
+    if result['outcome'] == 'denied' and result['error']['code'] in AUTH_ERROR_CODES:
+        status = 'needs_authorization'
     data = None if status == 'empty' else result
     return CapabilityResult(status, data, tuple(result['evidence']),
                             tuple(result['coverage_gaps']), (), None)

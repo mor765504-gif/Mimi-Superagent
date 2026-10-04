@@ -232,7 +232,7 @@ export async function handleRequest(input,host={}) {
       const componentGaps=bundle.coverage.items.filter(c=>!['fetched','explicitly_absent'].includes(c.status));
       if(bundle.conflicts.length)componentGaps.push({name:'conflicts',status:'not_checked'});
       gaps.push(...componentGaps.map(g=>({...g,name:selected.length>1?`${assignment_ref.object_id}:${g.name}`:g.name})));evidence.push(...bundle.evidence_refs);
-      if(host.coreBundle && selected.length===1 && bundle.assignment_ref.kind==='assignment') {
+      if(host.coreBundle && selected.length===1) {
         const originals=[];
         for(const ev of bundle.evidence_refs.filter(e=>e.kind==='original')) {
           if(originals.some(o=>o.sha256===ev.sha256))continue;

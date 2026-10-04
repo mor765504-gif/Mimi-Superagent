@@ -368,7 +368,9 @@ class MoodleGatewayService:
                 raise InvalidArguments()
             if object_ref is not None:
                 p['object_ref'] = self._ref(object_ref)
-                if p['object_ref']['kind'] != 'assignment':
+                # G3 verifies course modules against the scoped catalog before
+                # reading; cmid must never be relabelled as an instance ID.
+                if p['object_ref']['kind'] not in ('assignment', 'course_module'):
                     raise InvalidArguments()
             if freshness == 'cached':
                 return self._read(tool, 'bundle', p, p['object_ref'])
@@ -381,12 +383,19 @@ class MoodleGatewayService:
                 data = resolved['data'] or {}
                 candidates = data.get('candidates', data.get('catalog', []))
                 if len(candidates) != 1 or resolved['outcome'] == 'partial':
+                    # Preserve the existing candidate listing without silently
+                    # choosing an assign over a matching external component.
+                    for candidate in candidates:
+                        if candidate.get('module_type') == 'lti':
+                            candidate['status'] = 'external_handoff'
                     resolved, gaps, pending = self._persist(resolved, p, 'catalog')
                     return self._response(tool, resolved, gaps=(*gaps,
                         'reference_ambiguous' if len(candidates) > 1 else 'reference_unresolved'), pending=pending)
                 candidate = candidates[0]
                 p['object_ref'] = self._ref(candidate.get('object_ref', candidate))
-                if p['object_ref']['kind'] != 'assignment':
+                if p['object_ref']['kind'] not in ('assignment', 'course_module'):
+                    raise InvalidArguments()
+                if p['object_ref']['kind'] == 'course_module' and candidate.get('module_type') != 'assign':
                     raise InvalidArguments()
             return self._read(tool, 'bundle', p, p['object_ref'])
         except (InvalidArguments, contract.ContractError):

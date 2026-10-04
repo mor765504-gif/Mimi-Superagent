@@ -181,8 +181,10 @@ class GatewayTests(unittest.TestCase):
         for outcome, status in (('empty', 'empty'), ('partial', 'unknown'), ('login_required', 'unavailable'), ('denied', 'unavailable')):
             self.node.response = result(None, outcome)
             r = self.assert_response(self.service.search_moodle(query='A2', freshness='current'), status)
-            if outcome in ('login_required', 'denied'):
+            if outcome == 'login_required':
                 self.assertEqual(r['error']['code'], 'needs_authorization')
+            if outcome == 'denied':
+                self.assertEqual(r['error']['code'], 'synthetic_failure')
             if status == 'empty':
                 self.assertEqual(r['coverage_gaps'], [])
 

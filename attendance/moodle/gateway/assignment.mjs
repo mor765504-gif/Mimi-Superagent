@@ -24,9 +24,8 @@ function text(node) { if(node.nodeName==='#text')return node.value; if(['script'
 const cleanText=node=>text(node).replace(/\s+/g,' ').trim();
 const htmlOf=node=>serialize({nodeName:'#document-fragment',childNodes:[node]});
 const positive=value=>/^[1-9]\d*$/.test(String(value))&&Number.isSafeInteger(Number(value))?Number(value):null;
-// A missing instance ID cannot satisfy G0's current Bundle identity validator.
-// Keep only unchanged, builder-produced cmid artifacts exportable in-process;
-// I0 must extend G0 before these can be ingested as wire Bundles. No fake ID.
+// Keep only unchanged, builder-produced cmid artifacts exportable in-process.
+// The wire contract records the unresolved instance explicitly; no fake ID.
 const unresolvedBundles=new WeakMap();
 const identity=ref=>JSON.stringify([ref.site_ref,ref.account_ref,ref.course_id,ref.kind,String(ref.object_id)]);
 const same=(a,b)=>a&&b&&identity(a)===identity(b);
@@ -411,13 +410,15 @@ export async function buildAssignmentBundle(transport,catalog,assignmentRef,{fre
   const safeConflicts=serializableSafe(conflicts);
   const bundle={assignment_ref:resolvedAssignment,components,evidence_refs,attachments,rubric,related_notices:serializableSafe(notices),conflicts:safeConflicts,missing_items:missing,coverage:{scope:'Assignment page and explicitly related sources in discovered course publishing entrances'+(includePersonal?'; requested personal submission/feedback/grade':''),items:components.map(c=>({name:c.name,status:c.status})),complete_within_scope:missing.length===0&&safeConflicts.length===0},as_of:new Date().toISOString()};
   if(resolvedAssignment.kind==='assignment')return Bundle(bundle);
-  // Cmid artifact pending G0 Bundle identity widening; unknown instance identity
-  // is informational, not missing teacher material (D009).
+  // Unknown instance identity is informational, not missing teacher material
+  // (D009). Preserve cmid with the existing G0 wire identity note.
   if(!components.some(c=>c.name==='module_instance_id_unresolved')) {
     add('module_instance_id_unresolved','not_checked',{informational:true,cmid:positive(assignment.object_id),module_instance_id:null});
     bundle.coverage.items=components.map(c=>({name:c.name,status:c.status}));bundle.coverage.complete_within_scope=false;
   }
-  unresolvedBundles.set(bundle,JSON.stringify(bundle));return bundle;
+  bundle.identity_note='module_instance_id_unresolved';
+  const validated=Bundle(bundle);
+  unresolvedBundles.set(validated,JSON.stringify(validated));return validated;
 }
 
 /** Host API only: outDir is a new private export directory, never a model tool
