@@ -265,3 +265,17 @@ Production defects found by the live checks this round (both fixed and redeploye
 - #207: in production pypdfium2 5.13, PdfPage/PdfTextPage are not context managers, so every page rasterization failed; they are now closed explicitly, and the test fakes were updated to match 5.x.
 
 Bailian usage this round: OCR 1 request; audio 1 × 218 s.
+
+## 14. First acceptance sentence end to end: A2 originals delivered to the user (user-approved 2026-10-04, D028–D029)
+
+"把MGM3782 A2的全部原始要求、附件和rubric给我。" Fetched through the main 秘秘's Core MCP path and sent to the user's private chat with the main 秘秘: **DELIVERY_VERIFIED**.
+
+- `get_moodle_assignment_bundle(course_module cmid 5734372, freshness=current)` → status ok, complete, no gaps; contains the rubric; the PDF sha256 matches the independent download from V7.
+- `export_moodle_materials` → delivered 1/1, readback confirmed; ZIP 334,487 B (sha256 `4e4826e0b6f9…`).
+- ZIP contents: `originals/1-2026 Assessment 2 MGM3782 FIXED v6.pdf` 410,506 B, sha256 `4871319345e2f203…` (byte-identical to the Moodle original); `derived/bundle.json` (assignment requirements plus the 5×5 rubric); `manifest.json`.
+- The external LTI "A2 Peer evaluation" is not part of the original requirements, per the user's decision (D015).
+
+Three production defects this live path exposed (all fixed and deployed):
+- #210: the assignment bundle did not accept Monash cmid (course_module) refs, and "cannot resolve" was mislabeled as needs_authorization.
+- #211: the Core MCP client timed out after 10 s, so live bundle/export always returned core_unreachable; Moodle tools now get 240 s.
+- #212: originals whose filenames contain spaces failed staging adoption; storage names are now sanitized while the original names are kept.
