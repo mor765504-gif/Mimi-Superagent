@@ -153,18 +153,55 @@ class CorePort:
 
 class UnavailablePublisher:
     def publish(self, package_ref, delivery_binding):
-        # Existing adapters.p34_host.documents.LarkDocuments supports PDF/EPUB,
-        # not Moodle ZIP. Do not bypass its MIME guard or claim a file send.
         return {'status':'unavailable'}
 
 
-class DocumentPublisher:
-    """Reuse p34_host.documents.LarkDocuments; do not widen its MIME policy.
+# The shared HTTP multipart transport already maps non-PDF MIME to file_type=stream.
+# Keep its 5 MiB resource/readback ceiling, below the API's file message limit.
+from adapters.p34_host.documents import LarkDocuments
 
-    Host supplies an already-bound documents object and an authorized opaque
-    package reader. Construction never reads credentials or creates a sender.
-    ZIP stays unavailable until the existing publisher owner supports it.
+
+class MoodleLarkFiles(LarkDocuments):
+    """Moodle originals over the existing ordinary file-message path/journal.
+
+    Host constructs this with the existing dedicated credential/state paths.
+    No recipient inference, new credentials or automatic resend mechanism.
     """
+    TYPES = {'application/zip':'.zip', 'application/pdf':'.pdf',
+        'application/epub+zip':'.epub', 'application/msword':'.doc',
+        'application/vnd.openxmlformats-officedocument.wordprocessingml.document':'.docx',
+        'application/vnd.ms-powerpoint':'.ppt',
+        'application/vnd.openxmlformats-officedocument.presentationml.presentation':'.pptx',
+        'application/vnd.ms-excel':'.xls',
+        'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet':'.xlsx',
+        'text/plain':'.txt', 'text/csv':'.csv', 'application/octet-stream':'.bin'}
+
+    @classmethod
+    def validate_file(cls, content, media_type, name):
+        from adapters.p34_host.documents import DOCUMENT_LIMIT
+        if media_type not in cls.TYPES:raise ValueError('unsupported_original_type')
+        if not isinstance(content,bytes) or not 0<len(content)<=DOCUMENT_LIMIT:raise ValueError('original_file_limit')
+        if not isinstance(name,str) or not 0<len(name)<=200 or name in ('.','..') or any(
+            c in '/\\"' or ord(c)<32 or ord(c)==127 for c in name):raise ValueError('unsafe_original_name')
+
+    def upload_file(self, content, media_type, name, delivery_id):
+        from adapters.p34_host.private import locked, load_json, write_json
+        self.validate_file(content,media_type,name);self._check()
+        path=self._path(delivery_id);sha=hashlib.sha256(content).hexdigest()
+        with locked(self.root):
+            if path.exists():
+                state=load_json(path)
+                if state['sha']!=sha or state['chat']!=self.chat:raise ValueError('upload_payload_conflict')
+                return state['file_key']
+            data=self._request('POST','/im/v1/files',file=(content,media_type,name))
+            key=data.get('file_key')
+            if not isinstance(key,str) or not key:raise ValueError('file_upload_unconfirmed')
+            write_json(path,dict(chat=self.chat,sha=sha,file_key=key,status='uploaded',message_id=None))
+            return key
+
+
+class DocumentPublisher:
+    """Host-bound original publisher; confirmed chat/file readback or unknown."""
     def __init__(self, documents, package_reader, delivery_binding):
         self.documents, self.package_reader = documents, package_reader
         self.binding = copy.deepcopy(delivery_binding)
@@ -172,27 +209,34 @@ class DocumentPublisher:
             raise ValueError('Host-bound current-chat publisher required')
 
     def publish(self, package_ref, delivery_binding):
-        from adapters.p34_host.documents import DOCUMENT_LIMIT
         if delivery_binding != self.binding or self.documents.chat != self.binding['chat_ref']:
             raise ValueError('Host delivery binding mismatch')
         if not isinstance(package_ref,str) or not package_ref or package_ref.startswith(('/', '~')):
             raise ValueError('Opaque package reference required')
         package = self.package_reader(package_ref)
         media_type, content = package['media_type'], package['content']
-        if media_type not in ('application/pdf','application/epub+zip'):
+        generic = callable(getattr(self.documents,'upload_file',None))
+        if not generic and media_type not in ('application/pdf','application/epub+zip'):
             return {'status':'unavailable'}
-        if not isinstance(content, bytes) or not 0 < len(content) <= DOCUMENT_LIMIT:
-            raise ValueError('Existing publisher document limit exceeded')
+        name = package.get('original_name') or ('moodle-originals'+MoodleLarkFiles.TYPES.get(media_type,'.bin'))
+        MoodleLarkFiles.validate_file(content,media_type,name)
         sha = hashlib.sha256(content).hexdigest()
         delivery_id = 'moodle:'+hashlib.sha256(json.dumps(
             {'package_ref':package_ref, 'binding':self.binding},
             sort_keys=True,separators=(',',':')).encode()).hexdigest()
-        key = self.documents.upload_document(content, media_type, delivery_id)
-        # Existing sender persists its claim and handles restart/replay. No
-        # automatic retry here, especially after an ambiguous send exception.
-        receipt = self.documents.send_document(key, self.binding['chat_ref'], delivery_id)
-        evidence = receipt.get('evidence') or {}
-        confirmed = (receipt.get('status') == 'sent' and bool(receipt.get('message_id')) and
+        try:
+            key = (self.documents.upload_file(content,media_type,name,delivery_id) if generic else
+                   self.documents.upload_document(content,media_type,delivery_id))
+            if self.documents.chat != self.binding['chat_ref']:raise ValueError('host_chat_changed')
+            receipt = self.documents.send_document(key, self.binding['chat_ref'], delivery_id)
+            # Existing send_document can return cached sent without evidence. Read
+            # it back rather than upgrading that cache entry to delivered.
+            if isinstance(receipt,dict) and receipt.get('status')=='sent' and not receipt.get('evidence') and callable(getattr(self.documents,'readback',None)):
+                receipt=self.documents.readback(delivery_id,self.binding['chat_ref'])
+        except Exception:
+            return {'status':'unknown','sha256':sha,'bytes':len(content),'delivery_ref':None}
+        evidence = receipt.get('evidence') or {} if isinstance(receipt,dict) else {}
+        confirmed = (isinstance(receipt,dict) and receipt.get('status') == 'sent' and bool(receipt.get('message_id')) and
             evidence.get('chat_id') == self.binding['chat_ref'] and
             evidence.get('delivery_id') == delivery_id and
             evidence.get('message_id') == receipt['message_id'] and
@@ -200,7 +244,7 @@ class DocumentPublisher:
                 ('message_chat_file_matched','file_key'),
                 ('message_chat_file_content_sha256_matched','content_sha256')))
         return {'status':'delivered' if confirmed else 'unknown', 'sha256':sha,
-                'bytes':len(content), 'delivery_ref':receipt.get('message_id')}
+                'bytes':len(content), 'delivery_ref':receipt.get('message_id') if isinstance(receipt,dict) else None}
 
 
 class UnavailablePackager:

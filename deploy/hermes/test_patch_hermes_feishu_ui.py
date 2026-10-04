@@ -77,6 +77,23 @@ class PatchTests(unittest.TestCase):
 
     def snapshot(self):return {str(p.relative_to(self.root)):p.read_bytes() for p in self.root.rglob('*') if p.is_file()}
 
+    def test_cards_deploy_snapshot_restores_all_owned_code(self):
+        before=self.snapshot()
+        backup=self.root.parent/(self.root.name+'-cards-backup')
+        self.addCleanup(shutil.rmtree,backup,True)
+        self.p.backup_snapshot(self.root,backup)
+        self.assertEqual(self.p.main([str(self.root)]),0)
+        self.assertEqual(self.p.main([str(self.root),'--verify-installed']),0)
+        self.p.restore_snapshot(self.root,backup)
+        self.assertEqual(before,self.snapshot())
+
+    def test_cards_contracts_are_packaged_from_canonical_source(self):
+        changes=self.p.plan(self.root)
+        self.assertIn('assisthub_feishu_ui/capability_contracts/models.py',changes)
+        self.assertIn('assisthub_feishu_ui/moodle_contract.py',changes)
+        self.assertIn('from .capability_contracts import',changes['assisthub_feishu_ui/feishu_evidence_views.py'])
+
+
     def test_check_is_read_only_install_compiles_and_second_install_is_identical(self):
         before=self.snapshot();self.assertEqual(self.p.main([str(self.root),'--check']),0)
         self.assertEqual(before,self.snapshot())
