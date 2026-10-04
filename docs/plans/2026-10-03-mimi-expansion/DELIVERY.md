@@ -248,3 +248,20 @@ Fixes during the round (all caught at preflight or verify; production unaffected
 Still open: the large-table "full document" link is not wired (the card says it is pending); originals >5 MiB are not covered; scanned PDF OCR; no background auto-polling for long audio (results are fetched with resume); `deployment.patch_runtime` would reset delivery_binding to the school chat on the next `mimi-wire-moodle-core` run (rerun the publisher script after that); mobile U5.
 
 Rollback: Core switch `current` back to the previous release, delete `70-moodle-publisher.conf` + restore runtime.json (backups in `/root/runcaihub-backups/mimi-wire-*`); Hermes cards restore the shared patched files from `/root/runcaihub-backups/mimi-wire-lark-cards-*` and restart both gateways; filetrans restore the bailian.env backup and restart assisthub-school.
+
+## 13. Round 4: wrap up the remaining 5 items (user-approved 2026-10-04 "帮我全部完成", D026)
+
+| Item | Status | Evidence |
+|---|---|---|
+| Large-table full document | **DEPLOYED**, desktop U5 pending user confirmation | #203; the full table goes as a BOM CSV file to the same chat, and the card footer shows file name, row count, and delivery status; new U5 sample `evidence_large` 9b3cfe delivered with readback (CSV plus card) |
+| Originals over 5 MiB | **DEPLOYED** (no live send yet) | #204; Core `releases/<b6c408ba2992>-wire-moodle-publisher`; packages above 29,000,000 bytes are split into numbered ZIPs by file; a single file over the limit → external_handoff plus a Moodle link; each part has its own receipt; export acceptance stays `accepted` |
+| Deploys no longer reset the recipient | **DEPLOYED** | #204; `patch_runtime` keeps the existing delivery_binding, and `mimi-wire-moodle-core` checks before and after deploy that it is unchanged |
+| Scanned PDF OCR | **DEPLOYED / PROVIDER_VERIFIED** | #205/#207; pypdfium2 rasterization + qwen3-vl-flash (3 pages per request, up to 30 pages per call); live run on a synthetic 2-page image PDF: status ok, page-2 text recognized |
+| Long audio returns a result directly | **DEPLOYED / PROVIDER_VERIFIED** | #205; waits up to 600 s inside the call, school multimodal MCP timeout 660 s; live run on synthetic m4a (218 s): ffmpeg conversion → filetrans → status ok, full text returned |
+| m4a/video audio | **DEPLOYED** | ffmpeg 6.1.1 (official Ubuntu repo, D026) installed; selftest as the school user passed |
+
+Production defects found by the live checks this round (both fixed and redeployed):
+- #206: the school_ingress blob_ref `school-media:<hex>` contained `:` and was rejected by intake as `unsafe_blob_ref`. **From D022 (Bailian outbound enabled) until #206 was deployed, images and audio users sent to 读博秘秘 would fail on the tool path.** Changed to `blob:school-media/<hex>`, with a regression test.
+- #207: in production pypdfium2 5.13, PdfPage/PdfTextPage are not context managers, so every page rasterization failed; they are now closed explicitly, and the test fakes were updated to match 5.x.
+
+Bailian usage this round: OCR 1 request; audio 1 × 218 s.
