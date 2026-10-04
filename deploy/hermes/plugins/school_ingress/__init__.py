@@ -180,7 +180,7 @@ def _register_media(paths, who, config, fetched_at):
         identity=json.dumps([who['sender'],who['chat'],who['event_id'],index,digest],separators=(',',':'))
         ref=MaterialRef(source_ref={'surface':'school-lark','event_id':who['event_id']},
             revision=who['event_id'],sha256=digest,mime=media[0],original_name=None,
-            blob_ref='school-media:'+hashlib.sha256(identity.encode()).hexdigest(),
+            blob_ref='blob:school-media/'+hashlib.sha256(identity.encode()).hexdigest(),
             fetched_at=fetched_at,locators=(),kind='original')
         materials.append(registry.register(ref,content,category=media[1]).to_dict())
     return materials
