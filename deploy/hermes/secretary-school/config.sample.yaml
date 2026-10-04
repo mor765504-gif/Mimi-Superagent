@@ -100,7 +100,11 @@
           "study_book",
           "get_learning_progress",
           "query_learned_material",
-          "manage_learning"
+          "manage_learning",
+          "search_moodle",
+          "read_moodle",
+          "get_moodle_assignment_bundle",
+          "get_moodle_changes"
         ]
       }
     },

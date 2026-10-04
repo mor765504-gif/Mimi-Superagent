@@ -15,7 +15,8 @@ from unittest.mock import patch
 SCRIPT = Path(__file__).resolve().parents[1] / 'preflight.py'
 REPO = SCRIPT.parents[2]
 TOOLS = ['enroll_learning_book', 'study_book', 'get_learning_progress',
-         'query_learned_material', 'manage_learning']
+         'query_learned_material', 'manage_learning', 'search_moodle', 'read_moodle',
+         'get_moodle_assignment_bundle', 'get_moodle_changes']
 RUNTIME = ['runtime.school_ingress_native', 'runtime.authenticated_turn_bridge',
            'runtime.p2_runner', 'runtime.p6_publisher_discovery',
            'runtime.persona_school_mapping', 'runtime.service_identity_and_socket_acl']

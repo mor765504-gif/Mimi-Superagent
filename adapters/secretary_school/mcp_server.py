@@ -12,6 +12,7 @@ import sys
 from assisthub_core.core_protocol import CoreError
 from .core_port import LearningCorePort
 from .service import SchoolService
+from assisthub_core.tools.moodle_gateway import TOOL_SPECS as CORE_MOODLE_SPECS
 
 from assisthub_core.learning.contracts import LearningError, require
 
@@ -31,20 +32,41 @@ TOOLS={
                                      'limit':{'type':'integer','minimum':1,'maximum':50}},['query']),
     'manage_learning': schema({'enrollment_id':STR,'operation':{'type':'string','enum':['pause','resume','revoke']}},['enrollment_id','operation']),
 }
+MOODLE_TOOLS = ('search_moodle', 'read_moodle', 'get_moodle_assignment_bundle', 'get_moodle_changes')
+# Consume Core's exact schemas; P1 export never enters the school surface.
+TOOLS.update({spec['name']: spec['inputSchema'] for spec in CORE_MOODLE_SPECS
+              if spec['name'] in MOODLE_TOOLS})
 
 
 def _validate(spec, value):
     kind=spec['type']
+    if isinstance(kind, list):
+        for option in kind:
+            try:
+                _validate(dict(spec, type=option), value)
+                return
+            except LearningError:
+                pass
+        require(False, 'invalid_arguments')
     require((kind=='object' and isinstance(value,dict)) or (kind=='string' and isinstance(value,str)) or
             (kind=='integer' and type(value) is int) or (kind=='boolean' and type(value) is bool) or
-            (kind=='array' and isinstance(value,list)), 'invalid_arguments')
+            (kind=='array' and isinstance(value,list)) or (kind=='null' and value is None), 'invalid_arguments')
     if kind=='object':
         require(set(spec.get('required',[]))<=set(value)<=set(spec['properties']), 'invalid_arguments')
         for key,item in value.items(): _validate(spec['properties'][key],item)
+        if 'oneOf' in spec:
+            matches = [set(branch.get('required', [])) <= set(value) and
+                       not set(branch.get('not', {}).get('required', [])) <= set(value)
+                       for branch in spec['oneOf']]
+            require(sum(matches) == 1, 'invalid_arguments')
     elif kind=='array':
         require(len(value)<=100,'too_many_arguments')
         for item in value: _validate(spec['items'],item)
-    elif kind=='string': require(0<len(value)<=2000,'invalid_text_argument')
+    elif kind=='string':
+        # Retain the legacy learning STR bound. Core Moodle schemas declare
+        # their own string constraints; transport still bounds total bytes.
+        limit = spec.get('maxLength', 2000 if 'minLength' in spec else len(value))
+        require(spec.get('minLength', 0)<=len(value)<=limit,'invalid_text_argument')
     elif kind=='integer': require(spec.get('minimum',value)<=value<=spec.get('maximum',value),'invalid_integer_argument')
     if 'enum' in spec: require(value in spec['enum'],'invalid_enum_argument')
 
@@ -65,6 +87,7 @@ class Bridge:
         try:
             require(name in TOOLS,'unknown_school_tool')
             _validate(TOOLS[name],args)
+            require(name not in MOODLE_TOOLS, 'signed_broker_required')
             if name=='enroll_learning_book':
                 require(self.enrollment_key is not None,'trusted_ingress_required')
                 key=self.enrollment_key()
@@ -100,7 +123,7 @@ class Bridge:
         elif method=='tools/call':
             params=request.get('params',{})
             data=await self.call_tool(params.get('name'),params.get('arguments',{}))
-            result={'content':[{'type':'text','text':json.dumps(data,ensure_ascii=False)}], 'isError':data['status']=='failed'}
+            result={'content':[{'type':'text','text':json.dumps(data,ensure_ascii=False)}], 'isError':data['status'] in ('failed','unavailable')}
         else: return {'jsonrpc':'2.0','id':ident,'error':{'code':-32601,'message':'Method not found'}}
         return {'jsonrpc':'2.0','id':ident,'result':result}
 

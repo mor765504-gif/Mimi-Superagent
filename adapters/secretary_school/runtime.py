@@ -14,7 +14,7 @@ import threading
 from adapters.intelligence import ExecutionContext
 from adapters.intelligence.ports import make_port
 from assisthub_core.learning.service import LearningService
-from .mcp_server import Bridge, TOOLS, _validate
+from .mcp_server import Bridge, TOOLS, MOODLE_TOOLS, _validate
 from .reader import read_book, ReaderError
 from .service import SchoolService
 from .turn_auth import MAX_UPLOAD
@@ -25,11 +25,12 @@ def refused():
 
 
 class SchoolBroker:
-    def __init__(self, store, verifier, *, provider_env, spool_dir, transport=None, release=None):
+    def __init__(self, store, verifier, *, provider_env, spool_dir, transport=None, release=None, moodle=None):
         self.store, self.verifier = store, verifier
         self.provider_env, self.spool_dir, self.transport = provider_env, spool_dir, transport
         self.learning = LearningService(store, verifier.owner)
         self.release = release
+        self.moodle = moodle
         self._tokens = {}; self._lock = threading.Lock()
         self._slots = threading.BoundedSemaphore(2)
 
@@ -142,6 +143,18 @@ class SchoolBroker:
                 self.cancel(); return {'status':'ok','data':{'cancel_requested':True}}
             if name not in TOOLS: raise ValueError('unknown_tool')
             _validate(TOOLS[name],args)
+            if name in MOODLE_TOOLS:
+                if self.moodle is None:
+                    from assisthub_core.contracts import make_tool_response
+                    from datetime import datetime, timezone
+                    return make_tool_response(name, 'unavailable', datetime.now(timezone.utc).isoformat(),
+                                              error='school_moodle_not_configured')
+                # Remote Gateway I/O runs outside the learning transaction and
+                # never invokes the learning runner or enrolls course material.
+                try:
+                    return await asyncio.to_thread(self.moodle.call, name, args)
+                except Exception:
+                    return {'status':'unknown','data':None,'error':'school_moodle_outcome_unconfirmed'}
             if name=='manage_learning' and args['operation'] in ('pause','revoke'):
                 self.cancel(args['enrollment_id'])
             key=self._enroll(event) if name=='enroll_learning_book' else None
