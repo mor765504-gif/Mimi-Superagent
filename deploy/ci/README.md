@@ -34,7 +34,8 @@ remain in the owner-only installation directories; never archive these in Git.
   `cancel-in-progress: true`; newer runs supersede older work, including queued work.
 - Existing feature branches must incorporate this workflow change to stop using
   their old GitHub-hosted configuration. Main merging alone does not rewrite them.
-- The independent `vps-run` deployment workflow is preserved unchanged. Its
+- The independent `vps-run` deployment workflow runs on `assisthub-mac-arm64` (no hosted
+  minutes). It keeps its deploy key and ssh config in `$RUNNER_TEMP`, never `~/.ssh`. Its
   `cancel-in-progress: false` avoids interrupting production deployment mid-script.
 
 ## Host operation and isolation

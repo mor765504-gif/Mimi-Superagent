@@ -1,6 +1,8 @@
 # Runs one committed script on the VPS per push to ops/mimi-deploy.
 # deploy/gha/RUN names the script (deploy/gha/<name>.sh); nothing else is executed.
 # Secrets: VPS_SSH_KEY (dedicated deploy key), VPS_HOST_KEY (pinned known_hosts line).
+# Runs on the self-hosted Mac runner (GitHub-hosted minutes are not available). That runner is the
+# login user, so the deploy key, known_hosts and ssh config live in $RUNNER_TEMP, never ~/.ssh.
 name: vps-run
 
 on:
@@ -16,7 +18,7 @@ permissions:
 
 jobs:
   run:
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, macOS, ARM64, assisthub-ci]
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
@@ -35,17 +37,22 @@ jobs:
           HOST_KEY: ${{ secrets.VPS_HOST_KEY }}
         run: |
           test -n "$KEY" && test -n "$HOST_KEY" || { echo "VPS_SSH_KEY / VPS_HOST_KEY not set"; exit 1; }
-          install -d -m 700 ~/.ssh
-          printf '%s\n' "$KEY" > ~/.ssh/id_ed25519 && chmod 600 ~/.ssh/id_ed25519
-          printf '%s\n' "$HOST_KEY" > ~/.ssh/known_hosts
-          printf 'Host vps\n  HostName 103.69.128.18\n  User root\n  StrictHostKeyChecking yes\n  ServerAliveInterval 30\n' > ~/.ssh/config
+          d="$RUNNER_TEMP/vps-ssh"; rm -rf "$d"; install -d -m 700 "$d"
+          printf '%s\n' "$KEY" > "$d/id_ed25519" && chmod 600 "$d/id_ed25519"
+          printf '%s\n' "$HOST_KEY" > "$d/known_hosts"
+          printf 'Host vps\n  HostName 103.69.128.18\n  User root\n  IdentityFile %s/id_ed25519\n  IdentitiesOnly yes\n  UserKnownHostsFile %s/known_hosts\n  StrictHostKeyChecking yes\n  ServerAliveInterval 30\n' "$d" "$d" > "$d/config"
+          echo "SSH_CFG=$d/config" >> "$GITHUB_ENV"
 
       - name: Upload release tarball
         run: |
           rev="$(git rev-parse --short=12 HEAD)"
-          git archive --format=tar.gz -o /tmp/src.tgz HEAD
-          ssh vps "install -d -m 0755 /var/tmp/gha && cat > /var/tmp/gha/src-$rev.tgz" < /tmp/src.tgz
+          git archive --format=tar.gz -o "$RUNNER_TEMP/src.tgz" HEAD
+          ssh -F "$SSH_CFG" vps "install -d -m 0755 /var/tmp/gha && cat > /var/tmp/gha/src-$rev.tgz" < "$RUNNER_TEMP/src.tgz"
           echo "SRC_REV=$rev" >> "$GITHUB_ENV"
 
       - name: Run ${{ steps.pick.outputs.name }}
-        run: ssh vps "SRC_REV=$SRC_REV SRC_TGZ=/var/tmp/gha/src-$SRC_REV.tgz bash -s" < "deploy/gha/${{ steps.pick.outputs.name }}.sh"
+        run: ssh -F "$SSH_CFG" vps "SRC_REV=$SRC_REV SRC_TGZ=/var/tmp/gha/src-$SRC_REV.tgz bash -s" < "deploy/gha/${{ steps.pick.outputs.name }}.sh"
+
+      - name: Remove deploy key
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/vps-ssh" "$RUNNER_TEMP/src.tgz"
