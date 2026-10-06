@@ -38,8 +38,7 @@
 **Files:**
 - Create: `core/assisthub_core/cases.py`
 - Create: `core/tests/test_cases.py`
-- Modify: `core/assisthub_core/store.py` command dispatch
-- Modify: `core/assisthub_core/tools/registry.py`
+- Integration request to I0: `core/assisthub_core/store.py` command dispatch and `core/assisthub_core/tools/registry.py`
 
 **Interfaces:**
 - `record_case(conn, args, now, *, owner_ref, scope) -> receipt`
@@ -49,7 +48,8 @@
 - Relations are added through typed helper `link_case_object(...)`, not copied fields.
 
 - [ ] Write RED create/update/close/replay/version tests.
-- [ ] Implement minimal commands.
+- [ ] Implement minimal commands in lane-owned files.
+- [ ] Submit the tiny Store/registry wiring diff to I0; do not land it from the S worker branch.
 - [ ] Run `PYTHONPATH=.:core python -m unittest core.tests.test_cases -v`.
 - [ ] Commit `feat(core): add thin case lifecycle`.
 
@@ -58,8 +58,7 @@
 **Files:**
 - Create: `core/assisthub_core/interpretation.py`
 - Create: `core/tests/test_interpretation.py`
-- Modify: `core/assisthub_core/store.py`
-- Modify: `core/assisthub_core/tools/registry.py`
+- Integration request to I0: `core/assisthub_core/store.py` and `core/assisthub_core/tools/registry.py`
 
 **Interfaces:**
 - `apply_interpretation(conn, args, now, *, owner_ref, scope) -> receipt`.
@@ -76,10 +75,29 @@
 - [ ] Write RED test where effect 2 would fail and assert effect 1 leaves no write.
 - [ ] Write stale expected-version test.
 - [ ] Implement using the **existing outer Store.command transaction**; do not nest transactions.
+- [ ] Submit Store/registry wiring to I0 for integration.
 - [ ] Run interpretation + affected task/waiting/event tests.
 - [ ] Commit `feat(core): atomically apply semantic interpretations`.
 
-### Task 3: Create mail InterpretationProposal producer
+### Task 3: Make Gmail observation identity account-aware (T10 release migration)
+
+**Files:**
+- Modify: `adapters/google_sources/gmail.py`
+- Modify: `adapters/google_sources/watch.py`
+- Modify: `adapters/google_sources/tests/test_mail_safety.py`
+
+**Interfaces:**
+- Extend envelope builders with a trusted host-supplied `account_ref` parameter; model/user payload cannot choose it.
+- New multi-account source event identity includes account namespace before native Gmail message/thread ID.
+- Preserve one-account compatibility: existing stored legacy keys remain readable; do not silently rewrite historical source_events in place.
+
+- [ ] **Step 1:** Add RED test: same native Gmail message ID under account A and account B yields distinct idempotency keys.
+- [ ] **Step 2:** Add positive control: repeated observation from the same account/native ID is still the same key/version lineage.
+- [ ] **Step 3:** Thread Watcher._account_scope() into Gmail envelope construction and checkpoint identity.
+- [ ] **Step 4:** Run `python .github/scripts/run_required_tests.py adapters/google_sources/tests core/tests`.
+- [ ] **Step 5:** Commit `feat(mail): namespace gmail observations by account`.
+
+### Task 4: Create mail InterpretationProposal producer
 
 **Files:**
 - Create: `adapters/google_sources/semantic_mail.py`
@@ -98,7 +116,7 @@
 - [ ] No Core write when coverage is insufficient.
 - [ ] Run google_sources tests.
 
-### Task 4: Cut legacy reconcile to review-only
+### Task 5: Cut legacy reconcile to review-only
 
 **Files:**
 - Modify: `core/assisthub_core/reconcile.py`
@@ -113,7 +131,7 @@
 python .github/scripts/run_required_tests.py core/tests adapters/google_sources/tests
 ```
 
-### Task 5: Cross-boundary acceptance
+### Task 6: Cross-boundary acceptance
 
 Create `core/tests/test_state_convergence.py` with:
 - submitted → acknowledged → needs_more → resubmitted → approved;
