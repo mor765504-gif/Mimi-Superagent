@@ -40,7 +40,7 @@
 **Interfaces:**
 - Change: `CalendarClient.update(event_id, event, etag=None)`.
 - Change: `CalendarClient.delete(event_id, etag=None)`.
-- Produce: new `GooglePreconditionFailed` (or the repository's chosen explicit 412 class) without collapsing it into `GoogleRejected`.
+- Produce: new `GooglePreconditionFailed` for HTTP 412; do not collapse it into `GoogleRejected`.
 
 - [ ] **Step 1: Write client RED tests**
 
