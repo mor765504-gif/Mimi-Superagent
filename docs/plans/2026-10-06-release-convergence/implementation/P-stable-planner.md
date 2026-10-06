@@ -87,7 +87,7 @@
 **Files:**
 - Modify: `core/assisthub_core/tools/brief.py`
 - Modify: `core/tests/test_tool_brief.py`
-- Add if needed: `core/assisthub_core/brief_revision.py`
+- Create: `core/assisthub_core/brief_revision.py`
 
 **Interfaces:**
 - Brief consumes Core state, source freshness, pending interpretations, last material notification revision.
