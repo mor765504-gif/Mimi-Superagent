@@ -19,7 +19,7 @@
 
 **Goal:** Stop a reused context `request_key` from silently acknowledging a contradictory context write while preserving safe exact replay.
 
-**Architecture:** Keep context replay ownership inside `core/assisthub_core/context.py`. Do not add a generic idempotency service. This repair proves the reported T05 contradiction for the fields currently durably represented by `context_events`; I0 may later add a canonical request digest if broader context write shapes require it.
+**Architecture:** Keep context replay ownership inside `core/assisthub_core/context.py`. Do not add a generic idempotency service. This repair proves the reported T05 contradiction for the fields currently durably represented by `context_events`; this repair intentionally covers only payload fields durably represented by the current event log. Broader request-digest support belongs to a separate reviewed I0 change, not this branch.
 
 ## Review Focus
 
