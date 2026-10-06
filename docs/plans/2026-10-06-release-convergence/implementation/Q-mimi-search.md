@@ -39,7 +39,7 @@
 - Modify: `adapters/search_evidence/service.py`
 - Modify: `adapters/search_evidence/mcp_server.py`
 - Modify: `adapters/search_evidence/tests/test_mcp_server.py`
-- Modify/create service test module as current layout requires.
+- Create: `adapters/search_evidence/tests/test_service.py`
 
 **Interfaces:**
 - `SearchService.search(query, scope, freshness, budget, *, host_ctx, mode="lookup", continuation=None)`.
@@ -103,7 +103,7 @@
 **Files:**
 - Create: `docs/plans/2026-10-06-release-convergence/research-service-census.md`
 - Modify only after census: `core/assisthub_core/research/*`, `adapters/public_research/*`
-- Cross-repo change only if needed: `research-agent-v2` retrieval adapter.
+- Do not modify `research-agent-v2` in this task. First commit the census; if the bridge contract requires a Research OS change, create a separate cross-repo plan after that census is reviewed.
 
 **Interfaces:**
 - Assisthub exports discovery/material results.
