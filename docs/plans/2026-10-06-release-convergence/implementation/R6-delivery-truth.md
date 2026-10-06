@@ -40,7 +40,7 @@
 **Interfaces:**
 - Keep existing external result key `cards_delivered` for compatibility.
 - Define it as true only when all cards required for that response were actually accepted and returned message IDs.
-- Add a non-breaking diagnostic field only if needed, e.g. `delivery_status: "delivered"|"partial"|"not_configured"|"failed"`.
+- Do not add a new public diagnostic field in this repair. Keep the external shape stable and make `cards_delivered` truthful; richer delivery status belongs to the later shared delivery contract.
 
 - [ ] **Step 1: Add failing FakeLark cases**
 
