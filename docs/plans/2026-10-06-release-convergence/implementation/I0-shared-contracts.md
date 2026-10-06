@@ -103,7 +103,7 @@ python .github/scripts/run_required_tests.py core/tests
 
 **Files:**
 - Modify: `adapters/capability_contracts/mapping.py`
-- Modify: `adapters/capability_contracts/tests` or the existing mapping test module
+- Modify: `adapters/capability_contracts/tests/test_contracts.py`
 - Read-only census: consumers of `to_core_semantics`
 
 **Interfaces:**
