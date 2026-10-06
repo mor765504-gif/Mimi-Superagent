@@ -1,0 +1,11 @@
+契约ID,边界,复用与变更策略,输入输出/语义,状态权威,失败与兼容语义,候选owner,证据ID
+C01,身份、授权与结果封套,保留现有host binding / Core IPC / capability/v1,可信入口绑定owner/profile/account/operation；模型只提交业务参数,Core单用户实例；profile权限由host验证,版本/权限缺失拒绝；unknown不改成empty,I0；各入口owner负责适配,"E03,E04,E10,E11,E19"
+C02,来源观测与事项身份,复用source_events；新增内部Observation视图,source+account+native_id+revision；occurred/observed/effective分开,连接器拥有来源同步水位；Core持久化观测,来源覆盖不足不关闭任务；旧版本不覆盖新版本,W_MAIL/W_STUDENT；I0管共同映射,"E08,E09,E19,X02"
+C03,语义候选到业务提交,新增内部InterpretationProposal与提交回执,关联证据+对象版本+明确允许的effects；Case薄关联层,Core是Task/Waiting/Case唯一写者,模型完成度/信心不等于授权；同语义操作重复不再写,W_STATE；I0管schema/registry,"E02,E08,E09,E10"
+C04,规划输入与差量计划,新增PlannerSnapshot / PlanPatch内部端口,相关状态版本+policy+time validity；保留计划ID,Planner纯计算；Core原子应用patch,无语义变化NOOP；过期basis拒绝；用户锁定不自动移动,W_PLAN；I0管命令暴露,"E07,E14,E19"
+C05,记忆快照、修正与撤回,扩展CoreContextPort，保留MemoryProjection外层,active facts+opaque scope_revision；host-only tombstone元数据；逐subject CAS,Core context持久事实；Hermes消费可失效快照,撤回不能复活；旧prompt失效；跨session不能只看max(version),W_MEMORY；I0管context schema/ports,"E05,E06,E18"
+C06,统一检索与研究桥,保留三MCP工具；补候选分页/扩展端口,query_id/provider provenance/rank/cursor/coverage不丢；read→MaterialRef,Search负责检索；Research OS负责研究判断/来源捕获,无付费Search默认回退；限流不等于零；不篡改Research OS状态,W_SEARCH；Research桥单owner,"E03,E12,E20,E21"
+C07,链接解析、媒体与材料生命周期,新增LinkResolution容器；不扩写MaterialRef v1,resolve→fetch→adopt→derive；未下载只有候选，不伪造hash,Intake管请求；blob管字节；Multimodal管派生物,大文件不走JSON/base64主通道；撤权/GC/下载取消检查,W_INTAKE；I0管adopt/契约,"E03,E10,E11,E13"
+C08,模型执行、预算与长任务,复用现有intelligence / ProviderJob / usage,逻辑operation与每次provider attempt分开；结果不拥有业务状态,host管预算和凭据；Core账本/现有job各守职责,unknown不自动重发；失败attempt仍计费；取消后迟到结果不生效,各adapter；I0管共用jobs/usage,"E03,E10,E11,E13"
+C09,投影、通知与交付,保留Calendar稳定键和既有delivery日志,业务revision→projection payload→external receipt；通知按语义变化去重,投影器拥有mapping/etag/送达记录；Core拥有业务,receipt未知不称已送达；配置可用≠实际送达；412保留用户更改,W_PLAN/W_UI；I0管交付入口,"E13,E14,E15,X01"
+C10,配置、部署、备份与发行,新增声明式manifest/字段所有权；保留现有部署机制,desired→compiled→effective→observed；schema/code/config绑定,Release owner管生成字段；Hermes/连接器管运行字段,未知字段保留；不跨profile重启；恢复不重放已发生外部效果,W_RELEASE；I0集成及最终发布,"E10,E16,E17,E18,E19"

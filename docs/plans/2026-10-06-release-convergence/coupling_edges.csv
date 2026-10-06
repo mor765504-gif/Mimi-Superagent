@@ -1,0 +1,27 @@
+边ID,上游,下游,耦合类型,契约,必须保持的含义,需要一起修改的接缝,验证包,证据ID
+K01,可信入站,Core/各MCP,权限/调用,C01,scope/owner/chat/request不可由模型自报,入口代码与host配置同步,F01,"E10,E11,E17"
+K02,Google ingest,Core source_events,数据/时序,C02,消息标识、水位、正文范围、账号绑定,watcher与source mapping同步,F02,"E08,E09,E19"
+K03,Mail interpreter,Task/Waiting/Case,语义/写入,C03,ack与完成定义；effects按关联及版本应用,候选生成与Core应用器分开；共享测试,F02,"E08,E09"
+K04,Moodle/Student,Mail/Case,来源关系,"C02,C03",同一事项多来源；course_module与assignment区分,ObjectRef mapping及business links同步,F07,"E04,E08"
+K05,Task/Waiting/Case,Planner,数据/失效,C04,只有规划相关变化令basis失效,状态commit与planner消费测试,F03,E07
+K06,Planner,day_plans,持久化/事务,C04,差量patch；稳定ID；并发用户修改优先,events/day_plans/scheduling一起验证,F03,E07
+K07,day_plans,Google Calendar,投影身份,C09,保留day:task:date；不要按plan_run_id造外部ID,Planner与projection共享golden输出,F03,E14
+K08,Calendar adapter,Google Calendar,外部并发,C09,GET后用户修改；If-Match /412不可丢,projection和HTTP client一起改,F03,"E14,E15,X01"
+K09,Core read models,Brief/Lark,时序/通知,C09,一致快照；异常/确认项按revision去重,不以固定早报文本代替业务状态修复,F03,"E02,E07,E13"
+K10,Core context,mimi_memory,数据/CAS,C05,撤回元数据读取和scope revision语义必须一致,context/port/provider/fixture共同变更,F04,"E05,E06"
+K11,mimi_memory,Hermes/mimi_tavern,上下文生命周期,C05,失效记忆不能留在session snapshot再注入,host hook顺序及压缩边界联合测试,F04,"E06,E18"
+K12,Search providers,SearchService,覆盖/预算,"C06,C08",首源即停vs跨源覆盖；cursor/provenance,按请求模式选择调度；非固定全源扇出,F05,"E12,E21"
+K13,SearchService,Public Research/School,接口/错误,"C01,C06",三MCP工具映射；旧status不能抹掉partial,producer/consumer共享wire fixture,F05,"E04,E12,E21"
+K14,Mimi Search,Research OS,跨仓/状态归属,C06,只输出检索页；Research OS自己登记候选、裁决与Zotero写入,薄桥不搬Research DB；单research controller,F05,E20
+K15,Link providers,Universal Intake,数据/配置,C07,12源统一解析结果；附件未知不默认已下载,独立provider可并行；统一manifest单owner,F06,"E03,E13"
+K16,Intake/Search/School,Material store,生命周期/字节,C07,resolve与adopt分开；不能绕host staged gate,素材adopt/授权共用；metadata只传ref,F06,"E03,E10,E11"
+K17,Material store,ASR/VL/Export,生命周期/成本,"C07,C08",原件与派生物定位；异步取消；预算,不依赖provider内部临时路径,F06,"E03,E10"
+K18,Material GC/backup,Memory/Case/Delivery,恢复/撤回,"C05,C07,C10",24h缓存与持久引用、撤回与备份冲突,引用pin、删除审计、恢复审查联合验,"F06,F08","E05,E13,E16"
+K19,Publisher,Lark结果卡,回执/故障,C09,渠道配置不代表送达；unknown不可宣传成功,send/readback与renderer同一receipt语义,F06,E13
+K20,School pack,Core/official sources,语义/配置,"C02,C03,C10",code≠出勤事实；政策只影响适用case,学校规则数据化；不造第二Case状态机,F07,"E04,E09"
+K21,Intelligence,全部模型消费者,费用/执行,C08,每次attempt唯一；取消及fallback授权；最长调用不阻塞Core,共用runner变更测全部实际consumer,"F01,F05,F06","E03,E11,E13"
+K22,Product config compiler,Hermes/units/MCP,部署/字段所有权,C10,共享yaml、UID、socket组、超时、收件人不冲突,shared config只I0集成；按manifest逐字段patch,F08,"E10,E18,E19"
+K23,Updater/restorer,DB+blobs+operational state,恢复/外部效果,C10,DB完整≠产品完整；映射/receipt/撤回均需保留,独立restore profile禁外发，核实后再启用,F08,"E16,E14"
+K24,Build packaging,Python/Node/Hermes,依赖/复制,C10,spool源与构建副本；可选pack缺包不能崩Core,锁文件与copy manifest由I0登记,F08,"E17,E18"
+K25,并行开发者,shared files/共享设备,写集/资源,C10,不冲突文件也可能共享DB、socket、HOME、网关,每tester隔离；真实目标同一时刻单操作者,"F01,F08",E17
+K26,Private overlays/state,Public release,数据/发行,C10,公开allowlist，不自动导出聊天/VPS/密钥/个人persona,主仓修完后抽取；首发构建验证无隐式依赖,F08,E17

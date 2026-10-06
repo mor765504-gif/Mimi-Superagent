@@ -1,0 +1,25 @@
+证据ID,来源,固定版本URL,本轮实际阅读范围,证据限制
+E01,主仓基线,https://api.github.com/repos/mor765504-gif/assisthub/branches/main,元数据,本轮读取；main SHA固定，非生产部署版本
+E02,现行架构,https://github.com/mor765504-gif/assisthub/blob/6b6ae24c939ddd9ce9df8c968c0fded6951ce188/docs/architecture/LEAN_CORE.md,文档全文,单一Core业务写入；逻辑模块不等于独立服务
+E03,共享数据类型,https://github.com/mor765504-gif/assisthub/blob/6b6ae24c939ddd9ce9df8c968c0fded6951ce188/adapters/capability_contracts/models.py,代码1–310行,严格字段集合；MaterialRef/EvidenceItem/CapabilityResult
+E04,契约状态映射,https://github.com/mor765504-gif/assisthub/blob/6b6ae24c939ddd9ce9df8c968c0fded6951ce188/adapters/capability_contracts/mapping.py,代码全文,partial→unknown，原业务状态保留；ObjectRef严格字段
+E05,Core Context,https://github.com/mor765504-gif/assisthub/blob/6b6ae24c939ddd9ce9df8c968c0fded6951ce188/core/assisthub_core/context.py,代码全文,get_context过滤withdrawn；撤回CAS与行版本
+E06,MemoryProvider,https://github.com/mor765504-gif/assisthub/blob/6b6ae24c939ddd9ce9df8c968c0fded6951ce188/deploy/hermes/plugins/mimi_memory/provider.py,代码1–370行,scope max(version)、静态prompt、真实port未默认提供
+E07,日程持久化入口,https://github.com/mor765504-gif/assisthub/blob/6b6ae24c939ddd9ce9df8c968c0fded6951ce188/core/assisthub_core/events.py,代码117–300行,远期planned删除重建；近端锁定；plan_runs
+E08,邮件对账,https://github.com/mor765504-gif/assisthub/blob/6b6ae24c939ddd9ce9df8c968c0fded6951ce188/core/assisthub_core/reconcile.py,代码180–330行,地址/关键词/时间匹配；等待回信只received
+E09,学校邮件抽取,https://github.com/mor765504-gif/assisthub/blob/6b6ae24c939ddd9ce9df8c968c0fded6951ce188/adapters/google_sources/uni_mail.py,代码1–110行,四类日程事件；Monash规则与两阶段模型
+E10,Core服务组装,https://github.com/mor765504-gif/assisthub/blob/6b6ae24c939ddd9ce9df8c968c0fded6951ce188/core/assisthub_core/service_host.py,代码1–235行,scope映射、privileged操作、材料adopt、5MiB inline
+E11,Core IPC,https://github.com/mor765504-gif/assisthub/blob/6b6ae24c939ddd9ce9df8c968c0fded6951ce188/core/assisthub_core/core_protocol.py,代码1–270行,Unix socket v1，8MiB报文上限，薄client
+E12,搜索编排,https://github.com/mor765504-gif/assisthub/blob/6b6ae24c939ddd9ce9df8c968c0fded6951ce188/adapters/search_evidence/service.py,代码全文,当前逐provider到首批候选即停；预算与取消
+E13,Share Intake服务,https://github.com/mor765504-gif/assisthub/blob/6b6ae24c939ddd9ce9df8c968c0fded6951ce188/adapters/share_intake/service.py,代码1–260行,原入口ChatGPT；快照、确认、交付与计费处理
+E14,Calendar投影,https://github.com/mor765504-gif/assisthub/blob/6b6ae24c939ddd9ce9df8c968c0fded6951ce188/adapters/gcal_projection/projection.py,代码1–270行,event:id/day:task:date稳定键；etag预检查
+E15,Calendar HTTP client,https://github.com/mor765504-gif/assisthub/blob/6b6ae24c939ddd9ce9df8c968c0fded6951ce188/adapters/gcal_projection/google.py,代码1–210行,update/delete未传If-Match；网络结果分类
+E16,Core备份恢复,https://github.com/mor765504-gif/assisthub/blob/6b6ae24c939ddd9ce9df8c968c0fded6951ce188/core/assisthub_core/backup.py,代码全文,SQLite backup+blobs；恢复检查完整性与行数
+E17,主仓工程边界,https://github.com/mor765504-gif/assisthub/blob/6b6ae24c939ddd9ce9df8c968c0fded6951ce188/AGENTS.md,文档1–180行,共享文件单owner，分支/worktree，发布不等于部署
+E18,上下文编排,https://github.com/mor765504-gif/assisthub/blob/6b6ae24c939ddd9ce9df8c968c0fded6951ce188/deploy/hermes/plugins/mimi_tavern/engine.py,代码1–235行,继承压缩器；request-only persona；不是MemoryProvider串行服务
+E19,Core版本与Envelope,https://github.com/mor765504-gif/assisthub/blob/6b6ae24c939ddd9ce9df8c968c0fded6951ce188/core/assisthub_core/contracts.py,代码1–92行,CONTRACT_VERSION1.0；SCHEMA_VERSION18；envelope固定字段
+E20,Research OS入口,https://github.com/mor765504-gif/research-agent-v2/blob/918ad81f25c4e5548daf02700d7e44b7a2559c5f/skills/research-v2/SKILL.md,文档1–125行,研究主循环、候选捕获、Zotero/Project归属
+E21,Search MCP,https://github.com/mor765504-gif/assisthub/blob/6b6ae24c939ddd9ce9df8c968c0fded6951ce188/adapters/search_evidence/mcp_server.py,代码1–210行,三工具暴露、默认DDG/OpenRouter/direct stub组装
+X01,Google Calendar版本控制,https://developers.google.com/workspace/calendar/api/guides/version-resources,官方英文文档,If-Match保护update/delete；冲突412
+X02,Gmail同步,https://developers.google.com/workspace/gmail/api/guides/sync,官方英文文档,history过期404需要full sync；覆盖范围需明确
+X03,SQLite隔离,https://sqlite.org/isolation.html,官方英文文档,提交事务可见性、单writer、读快照

@@ -1,0 +1,74 @@
+模块ID,区域,模块,候选实施owner,关联契约,建议动作,本轮边界与具体修改,证据ID,用户决定
+M01,产品,Release Scope,W_RELEASE,C10,验证,先在主仓收敛；本设计是候选，不擅自变成已批准首发范围,E17,待审阅
+M02,Core,Task,W_STATE,"C03,C04",修改,保留现有命令；补证据关系与语义effect版本栅栏,"E08,E07",待审阅
+M03,Core,Waiting,W_STATE,C03,修改,回信received与需求完成分开；绑定具体事项而非仅联系人,E08,待审阅
+M04,Core,Case / Lifecycle,W_STATE,C03,新增设计,只聚合关系和结果；不复制任务、等待、截止字段,E02,待审阅
+M05,Core,Semantic Event,W_STATE,"C02,C03",新增设计,采用Observation→Proposal→Commit，不让模型事件直接驱动写入,"E08,E09",待审阅
+M06,Core,Evidence Relation,W_STATE,"C02,C03,C07",修改,来源版本、引用范围与对象变更同回执关联,"E03,E19",待审阅
+M07,Core,Action / Approval,W_STATE,"C01,C09",验证,保留审批；候选解释不能替代用户授权,"E02,E10",待审阅
+M08,Planner,Scheduling,W_PLAN,C04,修改,输入快照、时间失效点、最小扰动；先保留可行旧计划,E07,待审阅
+M09,Planner,Day Plans persistence,W_PLAN,"C04,C09",修改,按稳定task/date关系patch；不因新run更换身份,"E07,E14",待审阅
+M10,Planner,secretary_tick,W_PLAN,"C04,C09",修改,变化通知加定期兜底；不自动把每次tick解释成新计划,E07,待审阅
+M11,Brief,Daily Brief,W_PLAN,"C03,C09",修改,读收敛快照；处理队列有缺口时展示，不重新另建对账逻辑,"E02,E08",待审阅
+M12,Calendar,Google Calendar Projection,W_PLAN,C09,修改,保留稳定键与drift；补HTTP条件更新/删除的联合验证,"E14,E15,X01",待审阅
+M13,Mail,google_sources,W_MAIL,"C02,C03",修改,account+thread+message+revision及读覆盖；同步与理解分离,"E08,E09,X02",待审阅
+M14,Mail,uni_mail,W_MAIL,"C02,C03",修改,学校规则变profile数据；产出解释候选，不直接改业务,E09,待审阅
+M15,Mail,reconcile_mail,W_MAIL,C03,修改,现有matcher只做候选关联；同事项语义证据满足才提交,E08,待审阅
+M16,Mail,get_email_thread,W_MAIL,C02,接线,按需补线程上下文；截断明确，不靠最后一句推整件事完成,"E08,E09",待审阅
+M17,Google,Google Workspace MCP,W_RELEASE,"C01,C09,C10",接线,account与读写权限初始化；作用域不随profile名字猜,"E10,E19",待审阅
+M18,Google,OAuth/account management,W_RELEASE,"C01,C10",修改,凭据运行态独立；每provider刷新锁；不回写公开配置,"E15,E19",待审阅
+M19,Context,mimi_tavern,W_MEMORY,"C05,C10",验证,保留request-only编排及压缩参数；不得接管记忆持久化,E18,待审阅
+M20,Persona,card / profile overlay,W_RELEASE,"C05,C10",泛化,通用模板与私有卡分离；不重写用户已确定人格,"E02,E17,E18",待审阅
+M21,Memory,Core Context,W_MEMORY,C05,修改,scope revision、撤回CAS、host-only元数据快照；不能只说不动,"E05,E06",待审阅
+M22,Memory,mimi_memory,W_MEMORY,C05,修改,真实port与快照失效；remember/correct/forget并发与跨session,"E05,E06,E18",待审阅
+M23,Search,SearchProvider/SearchService,W_SEARCH,"C06,C08",修改,按lookup/coverage模式选择源；保留每源来源与进度,"E12,E21",待审阅
+M24,Search,DDG/direct web search,W_SEARCH,C06,接线,作为来源之一；配置与rate-limit失败不伪装零结果,"E12,E21",待审阅
+M25,Search,OpenAlex/Crossref,W_SEARCH,C06,接线,薄provider桥；不复制Research OS候选数据库,"E20,E21",待审阅
+M26,Search,Read / extract / dedup / ranking / evidence,W_SEARCH,"C06,C07",修改,严格MaterialRef不扩写；阅读范围、来源修订、重复关系可追溯,"E03,E04,E21",待审阅
+M27,Research,public_research,W_SEARCH,"C06,C08",接线,只调用检索端口；底层来源metadata仍保留供研究判断,"E12,E20,E21",待审阅
+M28,Research,official_sources,W_STUDENT,"C02,C03,C06",泛化,规则pack只声明适用条件、来源、日期；不直接替用户改Case,"E04,E09",待审阅
+M29,Intake,share_intake,W_INTAKE,"C07,C09",修改,抽平台入口、下载/分析/确认/交付分层，保留现有功能,E13,待审阅
+M30,Intake,LinkProvider / LinkArtifact,W_INTAKE,C07,新增设计,新增LinkResolution清单容器；已落地材料仍用MaterialRef v1,"E03,E13",待审阅
+M31,Media,Media extractors：八平台,W_INTAKE,C07,接线,B站/抖音/YouTube/X/Reddit/小红书/Instagram/TikTok独立provider,E13,待审阅
+M32,Article,微信公众号 extractor,W_INTAKE,C07,接线,正文、图像、附件分别列能力；无内容/访问失败分开,E13,待审阅
+M33,AI Share,ChatGPT provider,W_INTAKE,C07,修改,把既有实现适配为provider；不新增隐藏消息导出,E13,待审阅
+M34,AI Share,Claude provider,W_INTAKE,C07,接线,按实际公共分享结构实现；附件仅有引用不得标为已下载,E13,待审阅
+M35,AI Share,Gemini provider,W_INTAKE,C07,接线,按实测选择HTTP或按需浏览器；不声称已接入,E13,待审阅
+M36,Multimodal,Material / document / ASR / vision,W_INTAKE,"C07,C08",修改,统一原件与派生物清单、job、预算、取消和证据位置,"E03,E10,E11",待审阅
+M37,Student,Moodle Gateway,W_STUDENT,"C02,C07",泛化,保留ObjectRef命名空间；school account/site/term显式绑定,E04,待审阅
+M38,Student,Attendance,W_STUDENT,"C02,C03",泛化,学校adapter输出观察事实；签到码不等于实际出勤记录,"E04,E09",待审阅
+M39,Student,secretary_school,W_STUDENT,"C01,C06,C07",修改,复用已有broker与scope；不扩大独立school进程权限,E10,待审阅
+M40,Student,Timetable / ICS,W_STUDENT,"C02,C04",接线,课程实例、时区、重复规则、取消与override；不反向吞入自家投影,E14,待审阅
+M41,Student,Manual import,W_STUDENT,"C02,C07",接线,材料解析候选经确认再绑定学期/课程；不直接当学校官方数据,"E03,E04",待审阅
+M42,Student,Visa / Student Pass,W_STUDENT,C03,新增设计,共用Case/task/waiting；资料已收≠审理完毕；不写死法律条件,"E02,E08",待审阅
+M43,Student,School selection,W_STUDENT,"C03,C06",接线,检索比较和申请Case分离；项目候选与正式决定分开,E20,待审阅
+M44,Intelligence,Intelligence Provider,I0,C08,验证,保留现有执行接口；不因设计审计更换生产模型,"E03,E11",待审阅
+M45,Intelligence,AGY,I0,"C08,C10",暂不改变,只纳入consumer/config依赖检查；不根据merge标题断言在线状态,E01,待审阅
+M46,Usage,Usage ledger,I0,"C08,C10",修改,attempt记账唯一；失败记录不能被consumer吞掉,"E11,E13",待审阅
+M47,UI,Lark Cards/UI,W_UI,C09,验证,只修跨边界receipt/unknown/partial问题，不重设计视觉,"E13,E04",待审阅
+M48,UI,Profile routing,W_RELEASE,"C01,C10",修改,profile能力manifest与真实grant一致；不是扩大一个全能profile,"E10,E18",待审阅
+M49,UI,Link Intake profile,W_INTAKE,"C01,C07,C09",接线,平台数量增加不扩Core写权；发送仍绑定原入口,E13,待审阅
+M50,Deployment,Config model,W_RELEASE,C10,新增设计,声明配置、生成字段、运行字段所有权；禁止整文件覆盖,"E18,E19",待审阅
+M51,Deployment,Installer,W_RELEASE,C10,新增设计,同一manifest创建目录、身份、工具与units；先在主仓验证,"E17,E19",待审阅
+M52,Deployment,Onboarding,W_RELEASE,"C01,C10",新增设计,逐项授权及可跳过依赖；不推测账号/profile绑定,"E10,E19",待审阅
+M53,Deployment,Doctor,W_RELEASE,C10,新增设计,检查有效配置与实际consumer；不能以文件存在显示绿色,"E10,E18",待审阅
+M54,Deployment,Status,W_RELEASE,"C09,C10",接线,整合现有health；source freshness与观察时间不混,"E02,E19",待审阅
+M55,Deployment,Update,W_RELEASE,C10,新增设计,candidate release验证后按目标锁切换；仅重启受影响实例,E17,待审阅
+M56,Deployment,Backup / Restore,W_RELEASE,"C05,C09,C10",修改,补全refs/hash/operational manifests；停外发恢复；防止撤回数据复活,"E05,E14,E16",待审阅
+M57,Deployment,Uninstall,W_RELEASE,C10,新增设计,默认移除程序保留数据；明确授权才清理用户资产,E17,待审阅
+M58,Deployment,systemd templates,W_RELEASE,"C01,C10",修改,UID/group/socket、HOME、timeout与manifest一致；不碰不相关unit,"E10,E11,E19",待审阅
+M59,Packaging,Dependency packaging,W_RELEASE,C10,修改,可选pack懒加载；Hermes版本锁定；Node/Python跨边界fixture,"E17,E18",待审阅
+M60,Migration,Schema migrations,I0,"C03,C05,C10",修改,当前18；下一号由集成者在RC时分配；不让各worker抢号,E19,待审阅
+M61,Legacy,PostgreSQL/API/bridge,W_RELEASE,C10,验证,先查consumer和读取路径；无替代不能以清理名义删除,E17,待审阅
+M62,Legacy,old brief/status services,W_RELEASE,"C09,C10",验证,核实禁用与仍被调用的差别；只退已替代consumer,E17,待审阅
+M63,Security,Secret handling,W_RELEASE,"C01,C10",接线,真实凭据不进fixture/日志；数据面只传opaque reference,"E10,E19",待审阅
+M64,Security,Owner/scope binding,I0,"C01,C05",修改,各入口绑定测试；新port不得接受model owner/profile越权,"E03,E05,E10",待审阅
+M65,Data,Retention/export/delete,W_RELEASE,"C05,C07,C10",修改,临时缓存、证据引用、备份、外部已送内容的不同删除语义,"E05,E13,E16",待审阅
+M66,Release,Public/private classification,W_RELEASE,C10,验证,先做发行allowlist；现在不拆仓；最后抽取公开包,E17,待审阅
+M67,Release,License / NOTICE,W_RELEASE,C10,验证,逐依赖记录来源、版本、许可证；技术可复用不等于自动可换许可证,E17,待审阅
+M68,Release,Clean-room CI,W_RELEASE,C10,新增设计,空HOME与无生产凭据安装、升级、恢复、卸载；记录环境缺口,E17,待审阅
+M69,Release,E2E acceptance,I0,全部,验证,边界反例→双模块→三模块→RC；不按测试数量判断产品完成,E17,待审阅
+M70,Docs,README / Quickstart,W_RELEASE,C10,修改,以真实发布manifest和验证结果生成支持矩阵,E17,待审阅
+M71,Docs,Architecture docs,I0,全部,修改,单份当前设计；本包CSV和Excel为同源视图，不建第二台账,"E02,E17",待审阅
+M72,Docs,Privacy / Data model,W_RELEASE,"C01,C07,C10",新增设计,写明原件、模型外送、凭据、缓存、删除与导出范围,"E03,E13,E19",待审阅
+M73,Docs,Plugin guide,W_RELEASE,"C06,C07,C10",新增设计,source插件只提交声明/端口，不获得全局状态或部署写权,"E03,E17",待审阅

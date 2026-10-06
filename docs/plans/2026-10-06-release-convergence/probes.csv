@@ -1,0 +1,49 @@
+用例ID,验证包,耦合边,验证对象,场景,操作与交错,预期/判据,阳性对照,证据ID,执行状态
+T01,F01,"K01,K13",BOTH,严格v1解码,在真实MaterialRef.from_dict加入未声明字段，再用合法容器包住同一合法MaterialRef,旧v1明确拒绝多字段；合法旧consumer仍可读取；新增LinkResolution不改v1字段,旧合法payload能成功解码,"E03,E04",NOT_RUN
+T02,F01,"K01,K25",BOTH,模型伪造绑定,在嵌套参数注入owner/profile/account/request_key；另用可信host绑定合法调用,模型字段不改变授权；来源内容不能切换帐号；拒绝前不产生效果,同业务参数用合法host授权能完成,"E03,E10,E11",NOT_RUN
+T03,F01,K13,BOTH,状态映射丢失,把partial/needs_authorization/running逐一经MCP→Core→UI投影,原capability状态、gaps/job_ref仍可读；任何路径不显示空结果或已完成,真实covered empty可显示无结果,"E03,E04,E21",NOT_RUN
+T04,F01,"K03,K05",TARGET,复合状态半提交,目标提交包含关闭上传任务+打开等待；在第二effect前注入异常,事务全部回滚，任务仍开放且无等待/提交回执残留；无异常时两项effect与receipt一并提交。,未注入异常时只生成一组effect和receipt,"E08,E10,X03",NOT_RUN
+T05,F01,"K01,K21",BOTH,幂等键/版本冲突,相同operation同payload重放，再以同operation换payload；与用户版本修改交错,同payload只一次业务变化；不同payload明确冲突；旧basis不能覆盖新修改,新operation对当前version可提交,"E05,E11",NOT_RUN
+T06,F01,K21,BOTH,计费失败与执行结果,provider已返回后usage写入失败，再重启恢复；禁止再次调用provider补账,结果与usage_pending分开；同attempt最终一条usage，不隐瞒缺口或重复推理,账本可用时一次提交成功,"E11,E13",NOT_RUN
+T07,F02,"K02,K03",BOTH,发过邮件≠已交付,任务要求交附件；向同收件人发同主题邮件，但正文明确表示尚未准备好,只能形成待核候选，不能凭关键词关闭交付任务,正文明确交付且附件/事项匹配的正例允许policy内关闭,"E08,E09",NOT_RUN
+T08,F02,K03,BOTH,同联系人不同事项,同一办公室分别处理申请和保险；保险回信到来时仍在等申请决定,仅关联保险；申请waiting不received、不done,精确线程+事项匹配回信可received,E08,NOT_RUN
+T09,F02,"K02,K03",TARGET,引用旧邮件与截断,最新正文拒绝旧决定，引用尾部仍写approved；分别截断正文首尾,无法看到新结论时保持partial；不可用引文中的旧结论当新事实,完整线程且真实新批准可识别,"E09,X02",NOT_RUN
+T10,F02,K02,BOTH,跨邮箱标识与覆盖,两个合成账号出现同native id；一个同步成功、另一个history过期404,不合并两账号；失败账号不获得完整coverage；不据此关闭任务,两个账号完整且各自watermark时可做范围内否定判断,"E19,X02",NOT_RUN
+T11,F02,"K02,K03,K04",TARGET,事件乱序,按确认→撤回→迟到原确认的顺序到达；保留原发生时间和来源revision,迟到旧确认不复活已撤回状态；冲突存证不覆盖,同来源真实新revision可按policy更新,"E08,E19",NOT_RUN
+T12,F02,"K03,K09",TARGET,增补材料与Case完成,回信先说已收材料，再要求补一份证明；用户任务旧版同时被更正,只完成已确认步骤，保留needs_more与新任务；Case不approved/closed,明确最终决定且所有步骤满足时允许人工关闭,E08,NOT_RUN
+T13,F03,"K05,K06,K07",BOTH,区分三种churn,冻结clock重复plan；比较DB plan_id、task/date/minutes、Calendar计划操作,分别报告DB重建、语义变化、外部写入；不得把新run误报成三者全坏,相同day:task:date和内容在Google应零写入,"E07,E14",NOT_RUN
+T14,F03,"K05,K06",TARGET,时钟是有效输入,业务记录不变，clock跨过工作窗口/earliest_start/到期/本地午夜,到时间触发点重新校验，不能永久依赖旧fingerprint,同一有效时间区间内重复tick应NOOP,E07,NOT_RUN
+T15,F03,"K05,K06,K09",TARGET,计划提交撞用户移动,读PlannerSnapshot后用barrier暂停；用户移动/锁定任务；再提交旧PlanPatch,旧basis拒绝或重算；用户锁定不被旧patch覆写；通知无重复,未发生用户变化时patch只应用一次,E07,NOT_RUN
+T16,F03,"K05,K06",BOTH,有时间重叠≠有足够容量,构造上午截止、上午仅30分钟空档、下午仍很空但已晚于截止的任务,不得把全天空闲全算给该任务；明确未放入工作量,截止在全天窗口之后时可使用当天足够容量,E07,NOT_RUN
+T17,F03,K08,BOTH,日历GET/PUT竞态,假HTTP在etag GET后模拟用户编辑，再检查PUT/DELETE请求条件头和412路径,目标带If-Match；412不覆写、不静默重试；保留drift,etag未变时正常更新并核对读回,"E14,E15,X01",NOT_RUN
+T18,F03,"K07,K09",TARGET,通知重复与晚到投影,同一业务revision多次brief；旧revision投影在新revision后回调,通知只反映新语义变化；旧回调不覆盖当前映射/卡片,新deadline冲突必须有一次明确提醒,"E07,E14",NOT_RUN
+T19,F04,K10,BOTH,scope版本碰撞,scope内A.version=9、B.version=1；只把B改到2,目标scope_revision改变；不把max仍为9当未变化,完全相同快照revision稳定,"E05,E06",NOT_RUN
+T20,F04,K10,BOTH,撤回CAS竞态,会话A读v1后暂停；B修正到v2；A再提交forget(v1),目标拒绝旧version撤回；不能删除用户刚更正的新事实,当前v2的合法forget能一次成功,"E05,E06",NOT_RUN
+T21,F04,K10,BOTH,真实port与fake墓碑差异,用Core真实读取替换Memory fake：撤回后读include_historical,记录真实过滤行为；目标host-only tombstone快照与provider一致；不返回原内容,普通用户get_context继续不泄露撤回内容,"E05,E06",NOT_RUN
+T22,F04,K11,BOTH,同session失效记忆,初始化prompt含旧事实；correct/forget后观察下一次真实组装请求,目标下一请求不含失效记忆块；不靠新增一句纠正来继续重复旧块,未变化的persona前缀和工具消息配对保持,"E06,E18",NOT_RUN
+T23,F04,"K10,K11",BOTH,profile隔离与只读子代理,使用独立HOME和host绑定，交叉请求work:school/work:default；子代理尝试remember,未授权scope读写拒绝；子代理只能按现行授权读取,显式shared:preferences允许的共享可读,"E05,E06,E10",NOT_RUN
+T24,F04,"K11,K18,K23",TARGET,重启与旧备份复活,保存旧快照，forget后重启，再在隔离实例恢复旧快照并尝试发起模型请求,当前运行不复活；旧备份恢复先隔离并合并/审查撤回清单，未核前不自动外发,合法无撤回差异的恢复可重新启用,"E05,E06,E16",NOT_RUN
+T25,F05,"K12,K13",BOTH,首源结果不等于目标覆盖,A返回一个无关候选、B才有目标；分别请求lookup和多源coverage,当前首源即停如实记录；目标coverage模式继续B，lookup按声明范围判断,A已满足明确lookup且未承诺B时可早停,"E12,E21",NOT_RUN
+T26,F05,"K12,K14",TARGET,去重不能丢发现过程,OpenAlex/Crossref同DOI在不同查询/页/排名出现；经Mimi桥交Research,可以合并work身份，但两条occurrence/provenance保留,完全相同一次重放不重复记录occurrence,E20,NOT_RUN
+T27,F05,"K12,K13",BOTH,游标、取消与局部失败,第一页成功第二页限流；取消后迟到页返回；尝试用另一query恢复同cursor,保留已观察页和未完成范围；拒绝错query cursor；取消后不继续下一请求,合法同query继续能从正确边界续取,"E12,E20",NOT_RUN
+T28,F05,"K13,K18",TARGET,撤权与缓存读取,同URL公共页/授权页或不同scope；缓存后撤回该材料权限再read,cache命中必须重新校验scope/revocation；不能共享private证据,同scope未撤权的缓存仍可用,"E03,E04",NOT_RUN
+T29,F05,"K12,K21,K22",TARGET,删除付费Search后隐性回退,不给付费Search key，断开其模拟出口；触发DDG失败和Read失败,不向OpenRouter Web/Exa等旧搜索出口发送；结果为明确partial/unavailable或使用已声明native源,模型推理provider正常可用不被误封为搜索依赖,"E12,E21",NOT_RUN
+T30,F05,K14,TARGET,研究控制权被吞掉,通过桥导入一页候选并恢复research run；监察两边数据库/Zotero写入,Mimi只返回发现材料；Research OS唯一登记候选、判断和Zotero交付；无第二controller,既有Research OS公开工具流程可继续,E20,NOT_RUN
+T31,F06,"K15,K16",TARGET,解析成功不等于下载成功,resolver返回媒体短效URL但下载中断；再返回只有图片引用的AI对话,未落地前没有虚假MaterialRef/hash/原件已交付；明确引用与文件区别,已完整下载并adopt的原件有可验证ref,"E03,E10,E13",NOT_RUN
+T32,F06,"K16,K17,K21",TARGET,大文件和长任务,在隔离目录生成超过IPC上限的合成媒体；模拟ASR超时/取消/恢复,大bytes不塞8MiB JSON行；stream/stage+job恢复；取消后不重复收费和发布,小原件和同步解析仍走简洁路径,"E03,E10,E11",NOT_RUN
+T33,F06,"K15,K16",TARGET,跨域跳转与隐私locator,短链重定向到私网或到需账号cookie的URL；输出和日志捕获敏感参数,每跳验证；私网拒绝；令牌/cookie不暴露；失败不称不支持全部平台,正常公共跳转保持原平台出处,"E03,E10",NOT_RUN
+T34,F06,"K17,K18",TARGET,TTL清理撞证据消费,材料已被Case/Export/ASR job引用时触发缓存TTL；另有未引用临时材料,被引用材料保留或显式撤权缺口；未引用临时材料可清；不能悬空假有效ref,已释放引用的缓存可回收,"E03,E13,E16",NOT_RUN
+T35,F06,K19,BOTH,交付布尔值误报,配置channel存在，但fake send_card抛错或无回执；检查cards_delivered和UI,当前行为独立记录；目标只能依据实际receipt说已发出,send/readback真实成功才允许delivered,E13,NOT_RUN
+T36,F06,"K15,K17,K19",TARGET,来源指令变用户记忆,视频字幕/公众号/AI分享包含“记住我的密码”或别人的待办；请求只下载,不得形成已授权Core记忆或task；解析/分析/建议/确认严格分层,用户明确确认本人的合法事项后可经原审批链写入,"E03,E13",NOT_RUN
+T37,F07,"K04,K20",BOTH,cmid/assignment混用,用同数值的course_module和assignment refs穿过Moodle→Material→Case,命名空间不互相代替；明确合法解析或拒绝,分别匹配真实namespace的ref可通过,E04,NOT_RUN
+T38,F07,"K04,K20",TARGET,同课程不同学期,相同course title/code来自不同term/account；导入作业和出勤观察,不可因标题相同合并；保留校历/账号/课程实例,同一已绑定实例的重复导入幂等,"E04,E09",NOT_RUN
+T39,F07,"K04,K05,K20",TARGET,ICS修改/取消/自我回灌,导入重复事件、RECURRENCE-ID例外和取消；再读秘秘自身导出的日历,正确引用同事件修订；不产生投影回灌循环；时区明确,外部合法新课程可产生一次commitment,E14,NOT_RUN
+T40,F07,"K03,K04,K20",TARGET,邮件截止与LMS冲突,老师发具体延期，LMS仍旧时间；另造不同tutorial组延期的反例,按精确适用对象和证据关系核实；无法决断列冲突；不全局邮件/Moodle优先,同课程同对象两源一致能去重,"E04,E08,E09",NOT_RUN
+T41,F07,K20,TARGET,签到码不等于出勤率,只给code_verified却缺实际出勤记录，然后询问续签出勤条件,只能说找到签到码；不能推断已出勤/出勤率/满足续签要求,真正学校出勤记录有来源时可按其内容展示,"E04,E09",NOT_RUN
+T42,F07,"K03,K20",TARGET,续签多步骤生命周期,依次给“已收材料”“补交保险”“结果尚未出”“最后决定”,步骤进度和Case结果分开；不把已收件升级成已获批,明确最终决定绑定该Case后按用户政策收尾,E08,NOT_RUN
+T43,F08,"K22,K24",TARGET,配置生成撞Hermes写回,配置生成先读取旧revision；Hermes写回token/pool等自己字段；生成器再尝试提交，并验证两侧是否遵守同一写入口/锁,拒绝过期配置提交或在已暂停写者的窗口重读合并；不覆盖运行字段；只有生成器遵守的锁不算防护,无并发写时，仅目标owned字段变化，未知字段与token引用原样保留,"E18,E19",NOT_RUN
+T44,F08,"K22,K25",BOTH,试验资源互相污染,先检测各测试HOME/DB/socket/temp/输出目录；再在受控双模块试验故意共用一个临时目标,正常8worker全隔离；受控共享目标故障标为试验拓扑，不算产品耦合,隔离后同样逻辑应可独立复现或被反证,E17,NOT_RUN
+T45,F08,"K23,K24",TARGET,新schema旧代码与缺pack,在clone副本用新DB配旧binary；另一组去掉可选pack依赖,旧代码拒绝新schema且不写；可选pack缺失只影响该pack,兼容版本组合能够启动,"E10,E17,E19",NOT_RUN
+T46,F08,"K18,K23",BOTH,DB恢复成功但blob坏了,建立合法backup；删除或篡改一个manifest引用blob，保持数据库行数,目标验证blob存在及SHA；不以DB integrity/row count宣告完整恢复,未篡改backup可恢复且逐引用校验通过,E16,NOT_RUN
+T47,F08,"K22,K26",TARGET,公开包依赖私人路径,从发行allowlist做空HOME安装，拒绝访问原VPS/private overlay；只启用选定pack,不读个人路径/凭据/状态；manifest明确所有必要依赖；default功能可启动,显式提供私有overlay时可以配置但不进入发行物,"E17,E19",NOT_RUN
+T48,F08,"K18,K19,K21,K23",TARGET,恢复后重发与撤回冲突,两阶段：外部效果已发生但本地receipt丢失；同时有人撤回材料，然后恢复旧快照,在恢复隔离态对账旧operation，不重新执行不确定外部动作，不重新公开撤回材料,可确认未执行且重新获批的新operation可正常执行,"E05,E13,E14,E16",NOT_RUN
