@@ -98,7 +98,25 @@ PYTHONPATH=.:core python -m unittest core.tests.test_integration_migrations core
 python .github/scripts/run_required_tests.py core/tests
 ```
 
-### Task 4: Commit
+
+### Task 4: Normalize release-facing capability outcome semantics (T03)
+
+**Files:**
+- Modify: `adapters/capability_contracts/mapping.py`
+- Modify: `adapters/capability_contracts/tests` or the existing mapping test module
+- Read-only census: consumers of `to_core_semantics`
+
+**Interfaces:**
+- Keep `CapabilityResult` / capability/v1 unchanged.
+- Do not claim raw status was lost: the nested `capability_result` remains authoritative.
+- Release-facing projections must distinguish at least `running`, `partial`, `needs_authorization`, and hard `unavailable` to consumers that currently only inspect the Core top-level status.
+
+- [ ] **Step 1:** Enumerate every consumer of `to_core_semantics` and record whether it reads the top-level status, nested capability_result, or both.
+- [ ] **Step 2:** Add RED mapping tests that demonstrate the exact consumer-visible ambiguity, not merely that two statuses map to `unknown`.
+- [ ] **Step 3:** Make the narrowest compatibility-preserving projection change; do not bump capability/v1 unless a consumer cannot be fixed otherwise.
+- [ ] **Step 4:** Run affected capability/adapters tests and commit separately as `fix(contracts): preserve actionable capability outcomes`.
+
+### Task 5: Commit
 
 ```bash
 git add core/assisthub_core/schema_v19.sql core/assisthub_core/contracts.py core/assisthub_core/store.py core/assisthub_core/tools/registry.py core/tests
