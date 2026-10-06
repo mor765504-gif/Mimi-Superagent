@@ -16,7 +16,7 @@ import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
-REQUIRED = ['core/tests', 'adapters/tests', 'adapters/intelligence/tests', 'adapters/public_research/tests',
+REQUIRED = ['core/tests', 'adapters/tests', 'adapters/intelligence/tests', 'adapters/agy_gateway/tests', 'adapters/public_research/tests',
             'adapters/p34_host/tests', 'adapters/google_sources/tests', 'adapters/ebook_acquire/tests',
             'adapters/resources/tests', 'adapters/subscriptions/tests', 'adapters/web_search/tests',
             'adapters/flight_compare/tests', 'adapters/secretary_school/tests', 'sre/tests',

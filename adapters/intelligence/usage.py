@@ -32,7 +32,7 @@ def _text(value):
 
 def map_usage(response, *, attempt_id, started_at, requested_model, outcome, http_status=None,
               gateway='openrouter'):
-    if gateway not in ('openrouter', 'azure', 'codex'):
+    if gateway not in ('openrouter', 'azure', 'codex', 'agy'):
         raise ValueError('unsupported usage gateway')
     response = response if isinstance(response, dict) else {}
     usage = response.get('usage')
@@ -46,9 +46,9 @@ def map_usage(response, *, attempt_id, started_at, requested_model, outcome, htt
     record = dict.fromkeys(USAGE_FIELDS)
     record.update(attempt_id=attempt_id, subsystem='intelligence',
                   provider='azure' if gateway == 'azure' else 'openai-codex' if gateway == 'codex'
-                  else _text(response.get('provider')) or 'unknown',
+                  else 'google-agy' if gateway == 'agy' else _text(response.get('provider')) or 'unknown',
                   requested_model=requested_model, response_model=_text(response.get('model')),
-                  billing_mode='subscription' if gateway == 'codex' else 'api', request_id=_text(response.get('id')), started_at=started_at,
+                  billing_mode='subscription' if gateway in ('codex', 'agy') else 'api', request_id=_text(response.get('id')), started_at=started_at,
                   input_tokens=_count(usage.get('prompt_tokens')),
                   cached_input_tokens=_count(prompt_details.get('cached_tokens')),
                   output_tokens=_count(usage.get('completion_tokens')),

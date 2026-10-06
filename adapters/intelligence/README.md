@@ -55,6 +55,16 @@ DS fallback gets the explicit host schema in its prompt as well as
 `response_format`, because a provider can ignore that parameter; output remains
 subject to the same strict validation and one bounded repair.
 
+## Google AI Pro route (agy)
+
+`LUNA_PROVIDER=agy` (or `INTELLIGENCE_PROVIDER=agy`) sends inference to the local
+[agy gateway](../../deploy/agy/README.md) over `AGY_SOCKET`. Models are limited to
+`gemini-3.8-flash-medium` / `-high`. Tool calls come back as a structured envelope and
+are executed by this runner only. One execution keeps one warm agy session. Quota,
+login and region refusals fall back to `LUNA_FALLBACK_MODEL` exactly like the Codex
+route; usage is recorded as `google-agy`, `subscription`, cost unknown. No consumer
+uses it yet.
+
 ## Actual consumer wiring (inspected 2026-10-01)
 
 | Consumer | Entry / configuration | Effect of this patch |

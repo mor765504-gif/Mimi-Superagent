@@ -10,19 +10,21 @@ import re
 import stat
 import sys
 
-from .client import client_from_env
+from .client import client_from_env, normalize_env
 
 COMMON = ('LUNA_PROVIDER', 'LUNA_MODEL', 'LUNA_REASONING_EFFORT')
 PROVIDERS = {
     'openrouter': ('OPENROUTER_API_KEY', 'OPENROUTER_BASE_URL'),
     'azure': ('AZURE_OPENAI_API_KEY', 'AZURE_OPENAI_ENDPOINT'),
+    'agy': ('AGY_SOCKET', 'LUNA_FALLBACK_MODEL', 'LUNA_FALLBACK_REASONING_EFFORT', 'OPENROUTER_API_KEY',
+            'OPENROUTER_BASE_URL', 'LUNA_PROVIDER_ORDER', 'LUNA_REQUIRE_PARAMETERS'),
     'codex': ('LUNA_CODEX_AUTH_FILE', 'LUNA_CODEX_PROXY', 'LUNA_FALLBACK_MODEL',
               'LUNA_FALLBACK_REASONING_EFFORT', 'OPENROUTER_API_KEY', 'OPENROUTER_BASE_URL',
               'LUNA_PROVIDER_ORDER', 'LUNA_REQUIRE_PARAMETERS'),
 }
 REQUIRED = {'openrouter': ('OPENROUTER_API_KEY',),
             'azure': ('AZURE_OPENAI_API_KEY', 'AZURE_OPENAI_ENDPOINT'),
-            'codex': ('LUNA_CODEX_AUTH_FILE',)}
+            'codex': ('LUNA_CODEX_AUTH_FILE',), 'agy': ('AGY_SOCKET',)}
 SERVERS = {'public-research': 'adapters.public_research.mcp_server',
            'ebook-acquire': 'adapters.ebook_acquire.mcp_server'}
 MAX_ENV_BYTES = 64 * 1024
@@ -70,9 +72,13 @@ def _parse(body):
 
 def selected_luna_env(values, *, strict=False):
     """Validate only the chosen provider; never build/call a model transport."""
+    try:
+        values = normalize_env(values)
+    except ValueError:
+        raise RuntimeError('conflicting INTELLIGENCE_* and LUNA_* variables') from None
     provider = values.get('LUNA_PROVIDER', '' if strict else 'openrouter')
     if provider not in PROVIDERS:
-        raise RuntimeError('LUNA_PROVIDER must be openrouter, azure or codex')
+        raise RuntimeError('LUNA_PROVIDER must be openrouter, azure, codex or agy')
     allowed = set(COMMON + PROVIDERS[provider])
     if strict and set(values) - allowed:
         raise RuntimeError('unsupported variable in dedicated env file')

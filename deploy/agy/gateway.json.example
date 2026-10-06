@@ -1,0 +1,16 @@
+{
+  "binary": "/var/lib/assisthub-agy/.local/bin/agy",
+  "expected_version": "1.2.17",
+  "argv": ["--agent", "assisthub-inference", "--model", "{model}",
+           "--input-format", "stream-json", "--output-format", "stream-json",
+           "--json-schema", "{schema_file}"],
+  "input_line": {"event": "user", "message": {"role": "user", "content": "{prompt}"}},
+  "models": ["gemini-3.8-flash-medium", "gemini-3.8-flash-high"],
+  "max_sessions": 4,
+  "idle_seconds": 120,
+  "default_timeout": 120,
+  "workdir": "/var/lib/assisthub-agy/empty",
+  "schema_dir": "/var/lib/assisthub-agy/schemas",
+  "pass_env": ["HOME", "DBUS_SESSION_BUS_ADDRESS", "XDG_RUNTIME_DIR"],
+  "region_proxy": "http://127.0.0.1:18082"
+}

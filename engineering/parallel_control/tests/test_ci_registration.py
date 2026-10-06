@@ -28,7 +28,7 @@ class CIRegistrationTests(unittest.TestCase):
 
     def test_registration_preserves_existing_required_suites(self):
         legacy = [
-            'core/tests', 'adapters/tests', 'adapters/intelligence/tests',
+            'core/tests', 'adapters/tests', 'adapters/intelligence/tests', 'adapters/agy_gateway/tests',
             'adapters/public_research/tests', 'adapters/p34_host/tests',
             'adapters/google_sources/tests', 'adapters/ebook_acquire/tests',
             'adapters/resources/tests', 'adapters/subscriptions/tests',

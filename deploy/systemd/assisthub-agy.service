@@ -1,0 +1,28 @@
+# USER unit of the dedicated assisthub-agy account (needs `loginctl enable-linger
+# assisthub-agy`), so agy gets that account's D-Bus session and Secret Service
+# keyring holding the Google login. Install to
+# /var/lib/assisthub-agy/.config/systemd/user/ and run
+#   machinectl shell assisthub-agy@ /bin/bash -c 'systemctl --user daemon-reload && systemctl --user enable --now assisthub-agy'
+# /run/assisthub-agy comes from deploy/tmpfiles.d/assisthub-agy.conf. The gateway is stdlib-only and
+# runs from its own release (/opt/assisthub-agy/current), independent of the Core Lean release.
+# Install: deploy/gha/agy-gateway-install.sh. See deploy/agy/README.md.
+[Unit]
+Description=AssistHub agy gateway: inference-only Unix socket in front of the pinned agy CLI
+
+[Service]
+Type=simple
+Environment=AGY_CLI_DISABLE_AUTO_UPDATE=true
+Environment=PYTHONPATH=/opt/assisthub-agy/current PYTHONDONTWRITEBYTECODE=1
+WorkingDirectory=/opt/assisthub-agy/current
+# The keyring is created with an empty password for this service account only;
+# unlock it after every boot before agy needs the token.
+ExecStartPre=/bin/sh -c "printf '' | /usr/bin/gnome-keyring-daemon --unlock --replace --components=secrets --daemonize >/dev/null"
+ExecStart=/usr/bin/python3 -m adapters.agy_gateway serve --config /etc/assisthub-agy/gateway.json --socket /run/assisthub-agy/agy.sock
+Restart=on-failure
+RestartSec=30
+UMask=0077
+NoNewPrivileges=true
+MemoryMax=1G
+
+[Install]
+WantedBy=default.target
