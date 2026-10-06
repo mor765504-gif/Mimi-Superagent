@@ -38,7 +38,8 @@
 **Files:**
 - Create: `adapters/secretary_school/identity.py`
 - Create: `adapters/secretary_school/tests/test_school_identity.py`
-- Modify: relevant ingress/mapping adapters.
+- Modify: `adapters/mapping/moodle.py`
+- Modify: `adapters/secretary_school/school_moodle.py`
 
 **Interfaces:**
 - `SchoolObjectRef(site_ref, account_ref, term_ref, course_ref, kind, object_id, cohort_ref=None)`.
