@@ -95,7 +95,7 @@ PYTHONPATH=.:core python -m unittest deploy.hermes.plugins.mimi_memory.tests.tes
 - Snapshot truncation occurs on complete serialized fact records, never mid-JSON-line.
 
 - [ ] **Step 1: Add RED tests** for low-row revision change and same-session forget.
-- [ ] **Step 2: Implement prompt rebuild helper** `_refresh_scope(scope) -> None` or equivalent focused method.
+- [ ] **Step 2: Implement prompt rebuild helper** `_refresh_scope(scope: str) -> None` and call it after a successful remember/correct/forget before the next turn.
 - [ ] **Step 3: Run memory suites**
 ```bash
 PYTHONPATH=.:core python -m unittest discover -s deploy/hermes/plugins/mimi_memory/tests -t . -v
