@@ -103,6 +103,7 @@ class MoodleGatewayService:
 
     def _error(self, tool, code):
         return self.respond(tool, 'unavailable', self._now().isoformat(), data=None,
+                            capability_outcome='unavailable',
                             error={'code': code, 'message': 'Moodle operation unavailable: '+code})
 
     def _scan(self, value, trail=()):
@@ -174,7 +175,7 @@ class MoodleGatewayService:
         mapped['data'] = self._safe(result['data']) if status != 'unavailable' else None
         mapped['evidence'] = self._safe(result['evidence'])
         mapped['coverage_gaps'] = [g['name']+':'+g['status'] for g in result['coverage_gaps']] + list(gaps)
-        mapped['pending_count'] = pending
+        mapped['pending_count'] = max(mapped['pending_count'], pending)
         if status == 'unavailable':
             # Keep needs_authorization from F0. Do not return a nested raw error
             # or capability payload which might contain transport credentials.
@@ -187,6 +188,7 @@ class MoodleGatewayService:
             mapped['error'] = None
             if status == 'empty' and explicit_ref is not None:
                 status = 'unknown'
+                mapped['capability_outcome'] = 'unknown'
                 mapped['coverage_gaps'].append('not_found:'+str(explicit_ref['kind'])+':'+str(explicit_ref['object_id']))
                 mapped['data'] = None
             data = result.get('data')
@@ -198,9 +200,11 @@ class MoodleGatewayService:
                 mapped['data']['complete'] = complete
                 if not complete:
                     status = 'unknown'
+                    if mapped['capability_outcome'] != 'running':
+                        mapped['capability_outcome'] = 'partial'
                     if not mapped['coverage_gaps']:
                         mapped['coverage_gaps'].append('bundle_incomplete')
-            if mapped['coverage_gaps'] or pending:
+            if mapped['coverage_gaps'] or mapped['pending_count']:
                 status = 'unknown'
         return self.respond(tool, status, as_of or self._now().isoformat(), freshness_s=age, **mapped)
 
@@ -305,7 +309,8 @@ class MoodleGatewayService:
             cached = self.core.read_cached(tool, params, owner_ref=self.host['owner_ref'],
                 account_ref=self.host['account_ref'], site_ref=self.host['site_ref'])
             if cached is None:
-                return self.respond(tool, 'unknown', self._now().isoformat(), coverage_gaps=['cache_miss'])
+                return self.respond(tool, 'unknown', self._now().isoformat(),
+                                    capability_outcome='unknown', coverage_gaps=['cache_miss'])
             r = contract.validate_result(cached['result'])
             self._identity_check(r)
             age = (self._now()-_timestamp(cached['as_of'])).total_seconds()
@@ -354,7 +359,7 @@ class MoodleGatewayService:
         if not isinstance(job.get('job_ref'), str) or not job['job_ref']:
             raise ValueError('Job receipt required')
         return self.respond(tool, 'unknown', self._now().isoformat(), data=self._safe({'job_ref': job['job_ref']}),
-                            pending_count=1, coverage_gaps=['bundle_processing'])
+                            capability_outcome='running', pending_count=1, coverage_gaps=['bundle_processing'])
 
     def get_moodle_assignment_bundle(self, object_ref: dict | None = None, query: str | None = None,
                                     include_personal: bool = False, freshness: str = 'cached', **extra) -> dict:
@@ -470,6 +475,9 @@ class MoodleGatewayService:
             local_package['status'] = 'local_ready'
             local_package['parts'] = [{k:p[k] for k in ('package_ref','sha256','bytes')} for p in parts]
             return self.respond(tool, 'ok' if status == 'delivered' and not handoffs else 'unknown', self._now().isoformat(),
+                capability_outcome=('partial' if status == 'delivered' and handoffs else
+                                    'ok' if status == 'delivered' else
+                                    'running' if status == 'accepted' else 'unknown'),
                 data=self._safe({'bundle_ref': bundle_ref, 'package':local_package,
                     'delivery': public_receipt, 'external_handoff':handoffs}),
                 coverage_gaps=gaps, pending_count=sum(r['status']=='accepted' for r in receipts))
@@ -478,4 +486,5 @@ class MoodleGatewayService:
         except Exception:
             # Never retry a send after uncertain outcome, including an exception.
             return self.respond(tool, 'unknown', self._now().isoformat(),
+                capability_outcome='unknown',
                 coverage_gaps=['delivery_unknown'], data={'bundle_ref': self._safe(bundle_ref)})

@@ -62,7 +62,8 @@ def to_core_semantics(result: CapabilityResult) -> dict:
     """Keyword subset for Core make_tool_response; host supplies tool/as_of.
 
     No Core import (in particular, no socket client). Original business status,
-    usage and job references remain under data or error.capability_result.
+    usage and job references remain under data or error.capability_result. The
+    additive top-level outcome selects Core's response-only 1.1 envelope.
     """
     require(isinstance(result, CapabilityResult), 'result must be CapabilityResult')
     result.validate()
@@ -71,6 +72,7 @@ def to_core_semantics(result: CapabilityResult) -> dict:
     unavailable = status == 'unavailable'
     return {
         'status': status,
+        'capability_outcome': result.status,
         'data': None if unavailable else {'capability_result': payload},
         'coverage_gaps': payload['gaps'],
         'pending_count': int(result.status == 'running'),

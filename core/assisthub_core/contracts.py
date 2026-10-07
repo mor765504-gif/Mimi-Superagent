@@ -210,6 +210,12 @@ def validate_receipt(r):
 TOOL_STATUSES = ("ok", "empty", "unknown", "unavailable")
 TOOL_FIELDS = ("tool", "contract_version", "status", "as_of", "freshness_s",
                "coverage_gaps", "pending_count", "data", "evidence", "error")
+# Only this optional tool-response field selects 1.1. Source ingress, ping and
+# the shared CONTRACT_VERSION stay 1.0; capability/v1 retains its eight statuses.
+TOOL_RESPONSE_VERSION = "1.1"
+CAPABILITY_OUTCOMES = ("ok", "partial", "empty", "unavailable",
+                       "needs_authorization", "running", "failed", "unknown")
+_NO_CAPABILITY_OUTCOME = object()
 
 NAMED_TOOLS = {
     "get_subscriptions": "P0", "record_subscription": "P0",
@@ -247,18 +253,30 @@ NAMED_TOOLS = {
 
 
 def make_tool_response(tool, status, as_of, data=None, freshness_s=None,
-                       coverage_gaps=(), pending_count=0, evidence=(), error=None):
+                       coverage_gaps=(), pending_count=0, evidence=(), error=None, *,
+                       capability_outcome=_NO_CAPABILITY_OUTCOME):
     resp = {
         "tool": tool, "contract_version": CONTRACT_VERSION, "status": status,
         "as_of": as_of, "freshness_s": freshness_s, "coverage_gaps": list(coverage_gaps),
         "pending_count": pending_count, "data": data, "evidence": list(evidence), "error": error,
     }
+    if capability_outcome is not _NO_CAPABILITY_OUTCOME:
+        resp["capability_outcome"] = capability_outcome
+        resp["contract_version"] = TOOL_RESPONSE_VERSION
     validate_tool_response(resp)
     return resp
 
 
 def validate_tool_response(r):
-    _require(set(r) == set(TOOL_FIELDS), "tool response fields mismatch")
+    _require(isinstance(r, dict), "tool response must be an object")
+    has_outcome = "capability_outcome" in r
+    fields = set(TOOL_FIELDS) | ({"capability_outcome"} if has_outcome else set())
+    _require(set(r) == fields, "tool response fields mismatch")
+    version = TOOL_RESPONSE_VERSION if has_outcome else CONTRACT_VERSION
+    _require(r["contract_version"] == version, "unsupported tool response contract_version")
+    if has_outcome:
+        _require(isinstance(r["capability_outcome"], str) and
+                 r["capability_outcome"] in CAPABILITY_OUTCOMES, "bad capability_outcome")
     _require(r["tool"] in NAMED_TOOLS, "unregistered tool %r" % r["tool"])
     _require(r["status"] in TOOL_STATUSES, "bad tool status")
     _require(_is_aware_iso(r["as_of"]), "as_of must be tz-aware ISO-8601")

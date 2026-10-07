@@ -157,6 +157,17 @@ Historical fixture versions, no-reader-upgrade behavior and rows/events assertio
 stay exact. No product guard change. Run these three GREEN then affected Core
 once, followed by fresh independent Luna on frozen candidate.
 
+## P0 B actual-consumer projection amendment
+
+P0 found Moodle `contract.py::OUTCOME_STATUS_MAP` still maps partial to unknown;
+injected all-eight converter tests prove wire handling, not native semantics.
+B ownership adds only `adapters/moodle_gateway/contract.py` partial→CapabilityResult
+partial projection and direct tests; Core status remains unknown. Require RED
+unpatched gateway partial→service→Core/MCP/live+cached chain, retaining payload
+and coverage. Local incomplete bundles/explicit not-found transformations must
+report partial/unknown rather than stale ok/empty; running pending_count must
+preserve the mapper's pending count. No Moodle/v1 schema change or broad rewrite.
+
 ## Current evidence
 
 - Released baseline checked; dedicated branch/worktree created.
@@ -165,7 +176,7 @@ once, followed by fresh independent Luna on frozen candidate.
   Approved exact-three updates passed3/3, then final affected Core802/802,
   zero skips/failures. C1 inspected scoped diff and diff-check passed. Tests bind
   the A code frozen without further product edits into the next candidate commit.
-- Fresh Luna acceptance pending. B/C not dispatched; no domain writer.
+- A Luna PASS at dd089156a9bfb0079d71ca8e9e714c132bb6b102: focused50/50 and four independently executed SQLite/Store probe groups (migration, contracts/hash, persistence/authority, abort/commit). Initial pytest-unavailable and malformed probe setup were TEST_HARNESS, corrected without runtime changes. C1 compared archive bytes with Git commit after probes; unchanged. A gate accepted, B owns shared files next. C not dispatched; no domain writer.
 
 ## Runtime/model attribution
 
@@ -177,5 +188,34 @@ CLI processes with closed stdin. No Astra implementation or exploratory worker.
 |---|---|---|---|---|---|
 | C1-I0 coordination | gpt-6-astra / high | 01a11530-7c35-7c61-a3bd-4fde30a60fc0 | native C1 | active, Git/coordination only | native chat |
 | A construction and same-task fixes | gpt-6.1-sol / high | 01a11537-0ccf-76a0-b93c-8562d849d11f | CLI | finished, writer released | A-cli.log; A-D10-cli.log; A-schema-cli.log |
-| A independent acceptance | gpt-6-luna / high | pending dispatch | CLI | pending, product read-only | A-luna-cli.log |
-| B/C construction | gpt-6.1-sol / high | not dispatched | CLI | gated | B/C-cli.log |
+| A independent acceptance | gpt-6-luna / high | 01a11551-83b5-7740-97de-761acb5a2459 | CLI | PASS, exited, product read-only | A-luna-cli.log |
+| B construction | gpt-6.1-sol / high | 01a11554-49d5-73c0-9573-8d99790b03d4 | CLI | finished, writer released | B-cli.log |
+| C construction | gpt-6.1-sol / high | not dispatched | CLI | gated | C-cli.log |
+
+## B implementation evidence (independent acceptance pending)
+
+B changes four product files: contracts response section, capability mapping,
+Moodle contract partial conversion, Moodle service projections. No CoreClient or
+MCP product rewrite was needed: existing readers use the shared validator.
+Omission emits 1.0; outcome presence emits 1.1; explicit null/unknown/version-field
+mismatch reject. Shared CONTRACT_VERSION/source ingestion and ping remain 1.0.
+Native Moodle partial now stays partial through live/cache/socket/MCP; local
+incomplete bundles, explicit not-found, pending and export bypass outcomes are
+covered. All-eight injected converter cases are wire evidence only.
+
+Initial B RED:16 methods,21 failing+57 error subtests. P0 native-converter RED:
+three real failures, then focused8/8. Final affected suites: Core94, capability16,
+Moodle259, grounding44, search88, multimodal229, export46, official_sources58:
+834 passed, no skips. Unchanged six suites retain their original B test baseline;
+Moodle-only amendment reran affected Moodle paths. No full-required claim yet.
+
+Retained environment failures: missing Node parse5 and Python yaml; stale Moodle
+schema18 assertion. A subsequent PRAGMA user_version test and MCP lazy-import
+mock capture were corrected TEST_HARNESS errors. Actual schema_meta is checked.
+Declared attendance/moodle npm lock installed in task-private B-node with scripts,
+audit/funding and browser download disabled. Worktree node_modules is a temporary
+untracked symlink, explicitly excluded from scoped Git staging. B-venv reuses
+WaveR dependencies read-only plus existing declared Hermes PyYAML6.0.3 pure
+module; shared runtimes unchanged. Multimodal uses B-venv. Private raw evidence
+is in B-*.log under task /tmp, never Git. Older strict readers reject 1.1; E owns
+reader-first rollout. B frozen for fresh Luna next; no deployment or merge.

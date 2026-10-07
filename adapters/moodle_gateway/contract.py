@@ -21,7 +21,7 @@ OPERATIONS = ('probe', 'catalog', 'read', 'bundle', 'changes')
 COVERAGE_STATUSES = ('fetched', 'explicitly_absent', 'inaccessible', 'not_checked',
                      'budget_exceeded', 'parse_failed', 'external_handoff')
 CAPABILITY_OUTCOMES = ('supported', 'unsupported', 'denied', 'login_required', 'transient', 'unverified')
-OUTCOME_STATUS_MAP = {'ok': 'ok', 'partial': 'unknown', 'empty': 'empty',
+OUTCOME_STATUS_MAP = {'ok': 'ok', 'partial': 'partial', 'empty': 'empty',
                       'login_required': 'needs_authorization', 'denied': 'unavailable',
                       'unavailable': 'unavailable'}
 AUTH_ERROR_CODES = frozenset(('permission_denied', 'http_forbidden', 'signed_url_rejected',
