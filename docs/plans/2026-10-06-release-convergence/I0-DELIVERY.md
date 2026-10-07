@@ -190,7 +190,8 @@ CLI processes with closed stdin. No Astra implementation or exploratory worker.
 | A construction and same-task fixes | gpt-6.1-sol / high | 01a11537-0ccf-76a0-b93c-8562d849d11f | CLI | finished, writer released | A-cli.log; A-D10-cli.log; A-schema-cli.log |
 | A independent acceptance | gpt-6-luna / high | 01a11551-83b5-7740-97de-761acb5a2459 | CLI | PASS, exited, product read-only | A-luna-cli.log |
 | B construction | gpt-6.1-sol / high | 01a11554-49d5-73c0-9573-8d99790b03d4 | CLI | finished, writer released | B-cli.log |
-| C construction | gpt-6.1-sol / high | not dispatched | CLI | gated | C-cli.log |
+| B acceptance | gpt-6-luna / high | 01a11565-3334-7e53-94b6-d884244c37ef | CLI | PASS, exited, product read-only | B-luna-cli.log |
+| C construction | gpt-6.1-sol / high | 01a11569-3dc1-7ca0-8588-98f16473836c | CLI | finished, writer released | C-cli.log |
 
 ## B implementation evidence (independent acceptance pending)
 
@@ -219,3 +220,54 @@ WaveR dependencies read-only plus existing declared Hermes PyYAML6.0.3 pure
 module; shared runtimes unchanged. Multimodal uses B-venv. Private raw evidence
 is in B-*.log under task /tmp, never Git. Older strict readers reject 1.1; E owns
 reader-first rollout. B frozen for fresh Luna next; no deployment or merge.
+
+## Future S deadline cutover checkpoint (P0, no I0 construction)
+
+D01 source-deadline provenance remains an S integration decision before cutover.
+Existing projections.sync_source_tasks directly reschedules differing due values;
+task_events holds full args_json/version, but historical automatic and manual
+reschedules both lack provenance. Do not infer authority from request-key markers
+or guess ambiguous historical origins. S may propose conservative review-only
+mismatches plus typed interpretation/source versions/CAS using existing events
+and receipts. No new task columns, deadline-origin schema or census/workers here;
+v19 remains unchanged unless later actual-consumer evidence warrants a decision.
+
+## B independent acceptance
+
+Luna CLI01a11565-3334-7e53-94b6-d884244c37ef, gpt-6-luna/high, PASS on
+1be5ea86331aae610dae499ae8f231347c39d28a: focused83 plus multimodal1;
+independent direct8-outcome/negative/version/ingestion probe. Focused run includes
+unpatched native partial persisted live/cache across actual Core socket and
+Core/Moodle MCP, local outcome/pending/sanitization and queued ingress tests.
+C1 compared archive source bytes to Git after probes; unchanged. Private dependency
+symlink is test setup, not delivered source. B gate accepted; C is next solewriter.
+
+## C implementation and transport freeze
+
+CoreServer(memory_bindings=...) validates host configuration before Store opens.
+Each opaque selector maps to exactly owner_ref/scope/read/write (explicit boolean
+grants). CoreClient.memory(operation,args,selector=...) sends socket-v1 op memory
+with exactly selector/operation/args. Existing privileged0600 host socket only;
+public socket denies all memory calls. No model-facing multi-scope named tool.
+Finite get_context/get_memory_snapshot/upsert_context/close_context/withdraw_context
+operations reject unknown fields and caller owner/scope/clock before data access.
+Writes use existing Store.command; snapshot uses a read-only Core connection.
+Strict withdrawal CAS, optional close CAS and create expected_version0 are carried;
+absent-subject nonzero CAS cannot create. No new context schema or replay ledger.
+
+Native registration/default MimiMemoryProvider use real socket_port_factory and
+SocketCoreContextPort. Trusted synthetic-profile mimi_memory_transport.json has
+socket_path and selectors mapping each permitted scope to selector/read/write.
+Missing/malformed mappings fail closed without connecting; server grants remain
+authoritative. Existing binding/receipt identity checks, tombstones, refresh and
+failed-readback receipt/null-revision behavior remain. CLI defaults unconfigured;
+profile activation and deployment are E-owned, not performed.
+
+RED:10 real socket tests and6 native-loader tests reproduced missing service/API
+and unwired default. GREEN:transport10, pinned native suite43, affectedCore116,
+capability16; final service error-classification recheck13 and native transport7
+passed. Retain stale-expectation harness errors and actual ContractError-wrapped-
+as-ValueError product defect; explicit ContractError re-raise fixed classification
+before freezing. Synthetic HOME/HERMES_HOME only; pinned Hermes source confirmed
+c07501ec411b5364e5b12b7258c25a6a4c758545. Private C-*.log retained.
+Fresh Luna, final required/explicit suites and draft-PR CI remain pending.

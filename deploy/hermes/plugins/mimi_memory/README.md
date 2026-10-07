@@ -1,10 +1,11 @@
-# mimi_memory (R2, offline bridge)
+# mimi_memory (R5 behavior, I0 host transport)
 
 Native Hermes `MemoryProvider` bridge using `adapters.capability_contracts`
-`MemoryProjection` (`capability/v1`). Baseline: `8d0b8b9d`; Hermes source pin
-verified locally: `c07501ec411b5364e5b12b7258c25a6a4c758545`.
-No real Core transport, local memory files, migrations, threads or paid services.
-Default construction is unavailable with `core_context_v17_not_wired`.
+`MemoryProjection` (`capability/v1`). Hermes source pin:
+`c07501ec411b5364e5b12b7258c25a6a4c758545`.
+The native registration and default constructor use a concrete CoreClient factory
+over the existing privileged AF_UNIX host socket. Memory content stays in Core;
+the plugin creates no local memory files, migrations or background threads.
 No profile configuration is changed or enabled by this package.
 
 ## Host binding and D006 port
@@ -30,11 +31,13 @@ gateway user or profile identity fail closed. Another HOME is detected by an
 ancestor's `mimi_memory.json` or `config.yaml` (only existence checks).
 The provider never chmods or writes files; deployment owns binding permissions.
 
-`MimiMemoryProvider(port_factory=None)` accepts a host factory with signature
+`MimiMemoryProvider(port_factory=None)` defaults to `socket_port_factory` and
+accepts an injected host factory with signature
 `factory(binding: dict, scope: str) -> CoreContextPort`. The factory receives a
 copy of the validated binding and creates a transport context bound to that
 owner and one allowed scope. It is not called by availability or identity checks.
-`CoreContextPort` is a Protocol, with no socket/DB implementation:
+Default availability validates all local transport mappings/grants without
+connecting. `CoreContextPort` is a Protocol implemented by `SocketCoreContextPort`:
 
 ```python
 get_context(include_historical=False) -> list[dict]
@@ -42,9 +45,67 @@ get_memory_snapshot() -> dict
 upsert_context(subject_key, summary, domain=None, lifecycle="active",
                importance="medium", valid_until=None, request_key=None,
                expected_version=None, source="hermes", source_ref=None) -> dict
-close_context(subject_key, request_key=None) -> dict
+close_context(subject_key, request_key=None, *, expected_version=None) -> dict
 withdraw_context(subject_key, *, expected_version, request_key=None) -> dict
 ```
+
+## Trusted transport configuration
+
+The host separately writes `$HERMES_HOME/mimi_memory_transport.json`, read-only
+to the agent, alongside the identity binding above. Both files are host authority,
+never model arguments. Matching synthetic transport configuration:
+
+```json
+{
+  "socket_path": "/absolute/temporary/core-host.sock",
+  "selectors": {
+    "shared:preferences": {"selector": "opaque-preferences", "read": true, "write": true},
+    "work:default": {"selector": "opaque-work", "read": true, "write": true}
+  }
+}
+```
+
+The absolute socket path and exact scope mapping are mandatory. Unknown fields,
+symlinked configuration, absent mappings, nonboolean grants or a missing requested
+read/write grant fail closed before any connection. Empty binding `write_scopes`
+permits read-only use. Local grants limit the port; Core independently enforces
+its own grants. A model-facing `scope` selects one bound mapping and supplies no
+owner or new permission. The server's actual owner/scope envelope must match the
+validated identity binding or initialization/refresh fails closed.
+
+Trusted Core host construction supplies `memory_bindings`; it has no environment
+identity fallback and is unconfigured by default:
+
+```python
+CoreServer(db_path, blob_dir, public_socket_path,
+    host_socket_path="/absolute/temporary/core-host.sock",
+    memory_bindings={
+        "opaque-preferences": {"owner_ref": "synthetic-owner",
+            "scope": "shared:preferences", "read": True, "write": True},
+        "opaque-work": {"owner_ref": "synthetic-owner",
+            "scope": "work:default", "read": True, "write": True},
+    })
+```
+
+All server grants are validated before Store/database creation. Each requires
+exactly `owner_ref`, `scope`, `read`, `write`, with a nonblank selector and binding,
+strict boolean grants and at least one granted operation class. The independent
+host socket has mode `0600`; the service-group public socket rejects every memory
+operation, even reads. There is no generic memory MCP tool or model multi-scope
+service registration.
+
+`CoreClient.memory(operation, args=None, *, selector)` sends socket-v1 `op=memory`
+with exactly `{selector, operation, args}`. The finite operations are the five
+port methods above. Unknown operations/selectors/fields, owner/scope arguments,
+untrusted clocks and malformed argument types are rejected before data I/O.
+Missing selectors return `SERVICE_UNAVAILABLE`; denied channel/grants return
+`SERVICE_REJECTED`; malformed requests return `BAD_REQUEST`. Writes call
+`Store.command` once inside Core's single-writer transaction. Reads use Core-owned
+read-only connections; snapshot rows and event revision come from one SELECT.
+The host UTC clock supplies write timestamps and snapshot expiry evaluation.
+Upsert CAS permits zero only for creation, with a nonzero expected version
+refusing an absent subject. Withdrawal requires a positive strict integer CAS;
+close accepts an optional positive CAS. No client opens the database.
 
 D006 supersedes the original owner/scope-in-args and `close_context(mode=...)`
 proposal. Owner/scope are never operation arguments. Forget uses
@@ -133,12 +194,15 @@ with `_ProviderCollector`. Generic PluginContext registration is inert.
 Hermes permits one external provider. Its tools also require the `memory` toolset
 or an already-present builtin memory tool; a disabled `memory` toolset blocks them.
 
-## Offline acceptance
+## Synthetic acceptance
 
 From the repository root, without `-t .`:
 
 ```sh
-PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=core:.:deploy/hermes/plugins/mimi_memory ~/.hermes/hermes-agent/venv/bin/python -m unittest discover -s deploy/hermes/plugins/mimi_memory/tests -v
+test_home=$(mktemp -d /tmp/mimi-memory-home.XXXXXX)
+umask 0022
+HOME="$test_home" HERMES_HOME="$test_home" PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=core:.:deploy/hermes/plugins/mimi_memory /Users/run176504/.hermes/hermes-agent/venv/bin/python -m unittest discover -s deploy/hermes/plugins/mimi_memory/tests -v
+HOME="$test_home" HERMES_HOME="$test_home" PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=core:. /tmp/assisthub-wave-r-20261007/required-venv/bin/python -m unittest core.tests.test_memory_transport -v
 ```
 
 All test HOME directories are `TemporaryDirectory` fixtures. Fixed Hermes source
@@ -149,35 +213,35 @@ No skips are permitted. Coverage includes all 15 ticket assertions, per-subject
 conflicts, event-based scope revisions, withdrawal CAS races, expiry, read-only
 factory checks, file-read boundaries, snapshot limits and malformed/foreign receipts.
 
-## I0 wiring, gates and remaining limitations
+The transport tests use genuine CoreServer/CoreClient sockets and the pinned
+Hermes ABC/loader, with isolated HOME/HERMES_HOME and temporary database/socket
+directories. Third-party provider discovery is excluded. They cover native
+remember/correct/forget prompt updates, failed refresh, non-primary/read-only
+contexts, grant/configuration refusals, isolation, CAS and private tombstones.
 
-- I0 owns real v17 context operations, I0-B withdrawal/tombstone enforcement and
-  `CoreContextPort` through CoreClient/socket, never direct DB. The native
-  registration/default constructor must receive the real factory during I0
-  integration; this package deliberately registers an unwired provider.
-- I0 owns profile host bindings, `memory.provider: mimi_memory`, `memory` toolset,
-  school `preflight.py`, and C0's decision on `school_ingress` allowing
-  `mimi_memory_*`. Verify builtin `memory` behavior with `memory_enabled: false`.
-- Existing legacy context callers keep I0-A's `legacy` owner / `shared` scope.
-  Old-row migration, including `google_sources/watch.py` and
-  `share_intake/contracts.py` consumers, belongs to I0 after authorization.
+## Gates and remaining limitations
+
+- Profile activation, `memory.provider: mimi_memory`, the `memory` toolset,
+  school preflight/ingress and builtin-memory settings require separate rollout
+  authority. This package changes none of those configurations or real profiles.
+- Existing legacy context callers retain `legacy` owner / `shared` scope.
+  No legacy-row import or identity inference is performed.
 - AUTH-5 must identify allowed shared scopes and separately approve any legacy
   import. AUTH-6 gates deployment. Nothing here enables either operation.
-- R5 resolves the former row-maximum revision and read-before-withdraw race
-  limitations in the bounded offline components: Core supplies an event-based
-  scope revision and enforces withdrawal CAS inside its single-writer transaction.
-  I0 must carry the snapshot envelope and required `expected_version` through
-  real transport; this package does not supply that wiring.
+- R5's event-based revision, snapshot envelope and withdrawal CAS now cross the
+  real socket unchanged. Unrepresented nondefault-source upsert replay remains
+  `idempotency_conflict`; no context-event schema expansion is introduced.
 - Cross-process request replay recovery is not established. Local revision checks
-  may reject a replay after restart; I0 should provide an owner/scope-bound receipt
-  lookup if durable replay acknowledgements are required. Do not automatically
+  may reject a replay after restart. There is no durable receipt lookup or new
+  replay ledger in this package. Do not automatically
   retry unknown writes. If post-write readback fails, preserve the write receipt
   with `revision: null` and clear the stale prompt; no success is inferred for
   snapshot refresh. There is no automatic background refresh/recovery or polling
   of other sessions' changes.
-- Live socket transport, production persistence, real-account owner isolation,
-  deployed Hermes/Lark delivery, binding filesystem ACLs and production
-  acceptance remain unverified.
+- Synthetic real socket/native-loader acceptance is local evidence only.
+  Profile activation, deployed/live socket transport, production persistence,
+  real-account owner isolation, deployed Hermes/Lark delivery, binding filesystem
+  ACLs and production acceptance remain unverified.
 
 Rollback: remove this plugin directory. For an authorized future deployment,
 restore `memory.provider: ""`; do not delete any Core memory rows.

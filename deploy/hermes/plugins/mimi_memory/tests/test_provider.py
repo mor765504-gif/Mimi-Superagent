@@ -77,11 +77,11 @@ class ProviderTests(MemoryCase):
         p.on_turn_start(2, 'message', author_id='user-owner-1')
         self.assertTrue(self.remember(p)['applied'])
 
-    def test_unwired_missing_and_malformed_binding_fail_closed(self):
+    def test_missing_transport_and_malformed_binding_fail_closed(self):
         cls = self.provider_class()
         p = cls()
         self.assertFalse(p.is_available())
-        self.assertIn('core_context_v17_not_wired', p.unavailable_reason())
+        self.assertIn('memory_transport_missing', p.unavailable_reason())
         (self.a / 'mimi_memory.json').unlink()
         p = cls(self.core.factory)
         self.assertFalse(p.is_available())

@@ -250,7 +250,10 @@ class CoreServer:
     """
 
     def __init__(self, db_path, blob_dir, socket_path, *, service_scopes=None, release_factory=None, host_socket_path=None, p34_key=None,
-                 tool_owner_ref="legacy", tool_scope="shared", moodle_gateway_factory=None, moodle_gateway_owner_ref=None):
+                 tool_owner_ref="legacy", tool_scope="shared", moodle_gateway_factory=None, moodle_gateway_owner_ref=None,
+                 memory_bindings=None):
+        from .memory_service import validate_memory_bindings
+        memory_bindings = validate_memory_bindings(memory_bindings)
         self.socket_path = str(socket_path)
         if any(not isinstance(v, str) or not v.strip() for v in (tool_owner_ref, tool_scope)):
             raise ValueError('tool_context_binding_required')
@@ -266,7 +269,8 @@ class CoreServer:
         self._host_thread = None
         self._sock_server = None
         try:
-            self.services = CoreServiceHost(self.store, service_scopes, release_factory, p34_key=p34_key)
+            self.services = CoreServiceHost(self.store, service_scopes, release_factory, p34_key=p34_key,
+                                            memory_bindings=memory_bindings)
             if moodle_gateway_factory is not None:
                 self.moodle_gateway = moodle_gateway_factory(self.store, owner_ref=moodle_gateway_owner_ref or tool_owner_ref, scope=tool_scope)
             _prepare_socket_dir(self.socket_path)

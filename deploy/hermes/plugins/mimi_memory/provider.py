@@ -10,12 +10,12 @@ from typing import Callable
 
 from agent.memory_provider import MemoryProvider
 from adapters.capability_contracts import MemoryProjection, strip_model_supplied_bindings
-from .core_port import CoreContextPort, read_binding
+from .core_port import CoreContextPort, read_binding, socket_port_factory, validate_socket_binding
 
 
 class MimiMemoryProvider(MemoryProvider):
     def __init__(self, port_factory: Callable[[dict, str], CoreContextPort] | None = None):
-        self._factory = port_factory
+        self._factory = socket_port_factory if port_factory is None else port_factory
         self._binding = None
         self._home = os.environ.get('HERMES_HOME', '')
         self._reason = 'not_initialized'
@@ -34,11 +34,10 @@ class MimiMemoryProvider(MemoryProvider):
         return 'mimi_memory'
 
     def is_available(self) -> bool:
-        if self._factory is None:
-            self._reason = 'core_context_v17_not_wired'
-            return False
         try:
             self._binding = read_binding(self._home)
+            if self._factory is socket_port_factory:
+                validate_socket_binding(self._binding)
         except (ValueError, OSError) as exc:
             self._reason = str(exc) if isinstance(exc, ValueError) else 'binding_invalid'
             return False
