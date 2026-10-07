@@ -38,18 +38,29 @@ owner and one allowed scope. It is not called by availability or identity checks
 
 ```python
 get_context(include_historical=False) -> list[dict]
+get_memory_snapshot() -> dict
 upsert_context(subject_key, summary, domain=None, lifecycle="active",
                importance="medium", valid_until=None, request_key=None,
                expected_version=None, source="hermes", source_ref=None) -> dict
 close_context(subject_key, request_key=None) -> dict
-withdraw_context(subject_key, request_key=None) -> dict
+withdraw_context(subject_key, *, expected_version, request_key=None) -> dict
 ```
 
 D006 supersedes the original owner/scope-in-args and `close_context(mode=...)`
-proposal. Owner/scope are never operation arguments. Forget uses the pending
-I0-B `withdraw_context`, not historical close. Fake storage uses the actual row
-fields, per-row `version`, and owner/scope-bound request keys. A withdrawn row
-rejects every upsert; there is no reopen/import path.
+proposal. Owner/scope are never operation arguments. Forget uses
+`withdraw_context`, not historical close, with the observed subject version as
+required CAS (`expected_version`). Fake storage uses the actual row fields,
+per-row `version`, and owner/scope-bound request keys. A withdrawn row rejects
+every upsert; there is no reopen/import path.
+
+`get_memory_snapshot` returns an owner/scope envelope with `scope_revision`,
+`facts` and `tombstones`. Core reads rows and revision in one SQLite SELECT;
+facts exclude historical, withdrawn and expired content. Tombstones contain only
+`subject_key`, `version` and `updated_at`. The revision is the decimal string of
+the maximum `context_events.id` for that owner/scope (empty scope: `"0"`), not the
+maximum row version. Applied creates, corrections, closes and withdrawals
+advance it, including changes to lower-version subjects; no-op/rejected writes
+do not. Expiry filters facts at read time without creating an event revision.
 
 ## Hermes interfaces and behavior
 
@@ -77,12 +88,16 @@ and status callbacks, optional `session_title`/`session_title_source`, `cwd`,
 The ABC additionally documents `flush` and `parent_session_id`.
 Every non-primary context is read-only. A foreign turn author or bot cannot write.
 
-Initialization reads each permitted read scope once, including historical rows
-and tombstones for revision checks. Projections hide withdrawn, historical and
-expired facts. The snapshot is static for the session, at most 2000 characters,
-with all scope revisions before truncated facts. An oversized metadata header
-fails closed. Recall refreshes the separate observed view; it never changes the
-prompt. Reset reloads the snapshot. Ordinary session switches retain it.
+Initialization reads each permitted read scope once through
+`get_memory_snapshot`. The prompt is at most 2000 characters, with all scope
+revisions before truncated facts. An oversized metadata header fails closed.
+Write receipt handling refreshes the affected scope and rebuilds the prompt, so
+same-session remember/correct/forget changes appear in the next-turn prompt.
+If post-write refresh fails, the receipt is retained with `revision: null`, the
+affected observed scope is dropped and the prompt is cleared to prevent stale
+content on the next turn. Recall refreshes the separate observed view without
+rebuilding the prompt. `on_turn_start` checks authorship, without polling Core.
+Reset reloads the snapshot; ordinary session switches retain the current prompt.
 
 Tools: `mimi_memory_recall(scope)`,
 `mimi_memory_remember(scope, subject_key, summary, expected_revision?)`,
@@ -91,14 +106,18 @@ Tool parameters pass through `strip_model_supplied_bindings` before use. Only
 schema fields are consumed; model owner/home/profile/request keys cannot bind a
 port. Out-of-scope calls do not read or write the port. Writes require the latest
 scope revision for corrections and withdrawals, compare the subject's observed
-version too, and always pass `expected_version` on upsert (`0` when new).
+version too, and pass `expected_version` on upsert (`0` when new) and withdrawal.
 Core reasons such as `version_conflict`, `withdrawn`, `unchanged`, and
 `already_recorded` are preserved without retry. Receipts include revision and
 active/corrected/withdrawn validity. Read/receipt owner/scope are checked.
 
 Trusted host `request_key` kwargs take precedence over the fallback digest of
 session/tool/scope/subject/summary/expected revision. A same-session exact replay
-passes the original write payload to Core and receives `already_recorded`.
+passes the original write payload to Core; a changed intent under the same key
+is rejected locally. Withdrawal replay returns `already_recorded` for the same
+subject/CAS payload. Remember uses `source="hermes:mimi_memory"`; current Core
+events do not record that source, so Core rejects its replay with
+`idempotency_conflict` rather than acknowledging an unprovable payload.
 Request payload caching is in memory, not a persisted delivery ledger.
 
 Inherited pinned ABC hooks are inert: `prefetch` returns `""`, `on_pre_compress`
@@ -127,8 +146,8 @@ is imported without accessing real HOME state. The native loader follows a
 temporary plugin symlink to the repository source; code is not copied elsewhere.
 Discovery probes only this provider, excluding third-party imports/credentials.
 No skips are permitted. Coverage includes all 15 ticket assertions, per-subject
-conflicts hidden by scope maximum, race receipts, expiry, read-only factory
-checks, file-read boundaries, snapshot limits and malformed/foreign receipts.
+conflicts, event-based scope revisions, withdrawal CAS races, expiry, read-only
+factory checks, file-read boundaries, snapshot limits and malformed/foreign receipts.
 
 ## I0 wiring, gates and remaining limitations
 
@@ -144,22 +163,21 @@ checks, file-read boundaries, snapshot limits and malformed/foreign receipts.
   `share_intake/contracts.py` consumers, belongs to I0 after authorization.
 - AUTH-5 must identify allowed shared scopes and separately approve any legacy
   import. AUTH-6 gates deployment. Nothing here enables either operation.
-- **Port change request:** D006 withdrawal lacks atomic `expected_version`.
-  Local read-before-withdraw detects stale sessions but cannot close the race
-  between that check and the withdrawal. I0/C0 should add CAS to the named
-  operation before claiming concurrent withdrawal safety.
-- **Revision clarification request:** existing `version` is per row.
-  Projection revision is `str(max(version))` including tombstones; it can remain
-  unchanged when a lower-version subject changes or a new row is created.
-  Per-subject checks and CAS still reject stale overwrites (tested), but this is
-  not a monotonic scope-wide change token. I0/C0 must define one if required.
+- R5 resolves the former row-maximum revision and read-before-withdraw race
+  limitations in the bounded offline components: Core supplies an event-based
+  scope revision and enforces withdrawal CAS inside its single-writer transaction.
+  I0 must carry the snapshot envelope and required `expected_version` through
+  real transport; this package does not supply that wiring.
 - Cross-process request replay recovery is not established. Local revision checks
   may reject a replay after restart; I0 should provide an owner/scope-bound receipt
   lookup if durable replay acknowledgements are required. Do not automatically
   retry unknown writes. If post-write readback fails, preserve the write receipt
-  with `revision: null`; no success is inferred for snapshot refresh.
-- Real socket/persistence, real owner isolation, deployed Hermes/Lark delivery,
-  binding filesystem ACLs and production acceptance remain unverified.
+  with `revision: null` and clear the stale prompt; no success is inferred for
+  snapshot refresh. There is no automatic background refresh/recovery or polling
+  of other sessions' changes.
+- Live socket transport, production persistence, real-account owner isolation,
+  deployed Hermes/Lark delivery, binding filesystem ACLs and production
+  acceptance remain unverified.
 
 Rollback: remove this plugin directory. For an authorized future deployment,
 restore `memory.provider: ""`; do not delete any Core memory rows.
