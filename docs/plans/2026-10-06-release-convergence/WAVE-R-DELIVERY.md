@@ -1,6 +1,6 @@
 # Wave R execution and delivery
 
-Updated 2026-10-07. **IN PROGRESS: R2/R3/R4/R6/R7 reviewed and integrated; R1 repaired, fresh Luna reacceptance running; R5 waiting. I0 NOT AUTHORIZED.**
+Updated 2026-10-07. **IN PROGRESS: R1/R2/R3/R4/R6/R7 accepted/integrated; R5 implementing. I0 NOT AUTHORIZED.**
 
 ## Authority, identity and runtime
 
@@ -16,15 +16,15 @@ Each package uses branch `codex/rc-d02-rN-20261007` and worktree `.worktrees/rc-
 
 | Package | Initial worker ID | Package commit | Integration commit / status |
 |---|---|---|---|
-| R1 | 01a114f3-ff7a-7c82-b286-261490e198f8 | 4a1240af4db977a6a153c157ebedf4f74dd0e673 | not integrated: repair f31663094f773a6066845fdf7e0e702b5a82fca4; Luna reacceptance running |
+| R1 | 01a114f3-ff7a-7c82-b286-261490e198f8 | 4a1240af4db977a6a153c157ebedf4f74dd0e673 | accepted repair f31663094f773a6066845fdf7e0e702b5a82fca4; integrated3f4642c9931b374e9e1e3b0dc8b2ca37b09e9435 |
 | R2 | 01a114f4-002e-7043-b6c0-957f99350c0a | b1c2c05bd76fccd750c3d65d733a2e53445407bf | a8dd9b36472fb4127ff9a844a95d0fcb3e14fdf1; accepted, Core748/748 |
 | R3 | 01a114f4-00bb-7640-878b-037c3e946ebc | 5b6e6cb4f09d638364e9b66c99009a5507561f2c | a76bf2552813abc5343257d8f2b4a12e7ea9b01a; accepted |
 | R4 | 01a114f4-0157-7901-9ace-dff6fb1802d7 | d2956c8891f889e9978e66bdf7eb82e9879ff595 | 04328ada84293a89a74d94f6c329a2094baab352; accepted |
-| R5 | unassigned | none | waiting for R1 acceptance/integration and shared-file handoff |
+| R5 | Sol CLI (see runtime header in raw log) | base3f4642c9931b374e9e1e3b0dc8b2ca37b09e9435 | implementing after R1 accepted/integrated |
 | R6 | 01a114f7-5419-7d21-9924-3cb2a1e3289c | a06ee0b00be749daca66644cf8ff71543b03c9fb | d7d198417535ae2c7ce37a4a5f2be53a2824175c; accepted |
 | R7 | 01a114f7-c2d5-7fd2-a467-3b6c28554c2d | a56c14f13bfa69f073c7ac581a1cc539380aa9e6 | e1703fe104ac94b45d56818bed5f39cd53fc549a; accepted |
 
-R1 CLI repair session: `01a11501-d2fe-7f20-98a0-4a6455196787`. R1 owns context.py/test_context_scope.py until accepted; R5 cannot write either concurrently. Shared contracts/store/schema/registry/protocol/capability mappings remain forbidden. Exact package scopes and assertions derive from implementation/R1–R7.
+R1 CLI repair session: `01a11501-d2fe-7f20-98a0-4a6455196787`. R1 ownership has ended. R5 now exclusively owns context.py/test_context_scope.py; no overlapping writers. Shared contracts/store/schema/registry/protocol/capability mappings remain forbidden. Exact package scopes and assertions derive from implementation/R1–R7.
 
 ## Scope decisions and plan drift
 
@@ -56,7 +56,7 @@ Raw logs/probes/receipts stay outside Git in `/tmp/assisthub-wave-r-20261007/` w
 
 ## Remaining Wave R gates / publication
 
-R1 repair → fresh Luna affected counterexample gate → integration → R5 CLI implementation/explicit memory+Core checks/independent adversarial acceptance → integration. After all seven accepted: fresh `python .github/scripts/run_required_tests.py`, capture exact tested SHA, per-suite collected/pass/skip/fail and exit, cluster genuine failures and repair owning scope. I0 requires subsequent P0 gate approval.
+R1 repair/reacceptance/integration complete. R5 CLI implementation → explicit memory/Core/capability checks → independent adversarial acceptance → integration. After all seven accepted: fresh `python .github/scripts/run_required_tests.py`, capture exact tested SHA, per-suite collected/pass/skip/fail and exit, cluster genuine failures and repair owning scope. I0 requires subsequent P0 gate approval.
 
 Draft integration PR targets main; codex branch pushes alone do not trigger convergence-tests. Verify fresh PR Actions at actual head, not old design run. Never touch ops/mimi-deploy or merge main. Initial ownership checkpoint7fbe7bdc and later143fe351 remotely verified; final remote delivery pending. Package rollback is scoped git revert, preserving runtime/business state.
 
@@ -74,3 +74,7 @@ These do not authorize I0 or domain implementation and are not acceptance waiver
 - **E:** recovery manifests/post-backup revocation reconciliation required; material/recovery persistence freezes await lane proposal. Isolated Hermes/version and full explicit suite discovery belong in RC.
 
 R1 repair f3166309: 40-test RED10 failures before fix; GREEN40/40 plus7/7 new regressions. Required inside CLI sandbox:732 collected/691 passed/40 errors/1 failure, socket permission restriction; preserved as ENVIRONMENT. Controller host required run and fresh bounded Luna gate pending. Repair changes only context.py and context scope tests.
+
+R1 final repair gate PASS at f3166309: independent Luna focused40/40 and11/11 own Store assertions; separate host Core732/732 exit0. Integrated at3f4642c9, Core required771/771 exit0. Original PRODUCT_DEFECT and sandbox ENVIRONMENT failures retained.
+
+P0 R5 acceptance clarification: baseline is intentionally offline. Test-only host-bound adapter must connect actual Store/context code and actual MimiMemoryProvider, with real pinned Hermes ABC/loader and synthetic HOME where available; no duplicate fake business semantics. Bounded repair/consumer contract acceptance only. Real CoreClient/socket, default registration/factory and profile/deployment wiring stay explicit I0/RC gap, no transport invention. Precise new test path needs ownership approval; initial R5 prompt confines edits to existing assigned files.
