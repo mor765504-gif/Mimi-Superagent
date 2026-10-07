@@ -24,7 +24,7 @@ import hashlib
 import json
 from datetime import date, datetime, time, timedelta, timezone
 
-from .google import GoogleConflict, GoogleNotFound, GoogleRejected, GoogleUnknown
+from .google import GoogleConflict, GoogleNotFound, GooglePreconditionFailed, GoogleRejected, GoogleUnknown
 
 LOCAL_TZ = timezone(timedelta(hours=8))
 WINDOW_DAYS = 14
@@ -165,7 +165,7 @@ def reconcile(state, wanted, client, now):
                         drifted(key, "id_taken_by_other_event")
                         continue
                     if not readback_ok(body, got):
-                        got = client.update(body["id"], body)
+                        got = client.update(body["id"], body, etag=got.get("etag"))
                 if not readback_ok(body, got):
                     summary["readback_mismatch"].append(key)
                 remember(key, body, got)
@@ -182,7 +182,7 @@ def reconcile(state, wanted, client, now):
                 if current.get("etag") != record["etag"]:
                     drifted(key, "edited_on_google")
                     continue
-                got = client.update(record["google_id"], body)
+                got = client.update(record["google_id"], body, etag=current.get("etag"))
                 if not readback_ok(body, got):
                     summary["readback_mismatch"].append(key)
                 remember(key, body, got)
@@ -199,9 +199,11 @@ def reconcile(state, wanted, client, now):
                 if current.get("etag") != record["etag"]:
                     drifted(key, "edited_on_google")
                     continue
-                client.delete(record["google_id"])
+                client.delete(record["google_id"], etag=current.get("etag"))
                 state["events"].pop(key)
                 summary["deleted"] += 1
+        except GooglePreconditionFailed:
+            drifted(key, "etag_changed_during_write")
         except GoogleUnknown as exc:
             summary["unknown"].append({"key": key, "op": op, "detail": str(exc)})
         except GoogleRejected as exc:

@@ -7,6 +7,7 @@ and never written back or logged.
 Outcomes are kept apart:
   GoogleNotFound   404/410: the event is gone on Google's side
   GoogleConflict   409: an event with that id already exists (a retried insert)
+  GooglePreconditionFailed 412: the event changed before the conditional write
   GoogleRejected   any other 4xx: nothing was applied
   GoogleUnknown    network failure, timeout, 5xx, 429: may or may not have applied
 """
@@ -33,6 +34,10 @@ class GoogleNotFound(GoogleError):
 
 
 class GoogleConflict(GoogleError):
+    pass
+
+
+class GooglePreconditionFailed(GoogleError):
     pass
 
 
@@ -82,11 +87,13 @@ class CalendarClient:
         self._expires = self._clock() + max(60, int(data.get("expires_in", 3600)) - 120)
         return self._token
 
-    def _call(self, method, path, payload=None, query=None, base=API):
+    def _call(self, method, path, payload=None, query=None, base=API, etag=None):
         # query may be a dict or a list of pairs (a repeated parameter such as metadataHeaders)
         url = base + path + ("?" + urlencode(query) if query else "")
         headers = {"Authorization": "Bearer " + self._access_token(),
                    "Content-Type": "application/json; charset=utf-8"}
+        if etag is not None:
+            headers["If-Match"] = etag
         body = json.dumps(payload, ensure_ascii=False).encode() if payload is not None else None
         status, raw = self._http(method, url, headers, body, self._timeout_s)
         if status in (429,) or status >= 500:
@@ -95,6 +102,8 @@ class CalendarClient:
             raise GoogleNotFound(status, "not found")
         if status == 409:
             raise GoogleConflict(status, "already exists")
+        if status == 412:
+            raise GooglePreconditionFailed(status, "etag changed")
         if status >= 400:
             try:
                 message = json.loads(raw).get("error", {}).get("message", "")
@@ -112,11 +121,11 @@ class CalendarClient:
     def get(self, event_id):
         return self._call("GET", "%s/%s" % (self._events(), event_id))
 
-    def update(self, event_id, event):
-        return self._call("PUT", "%s/%s" % (self._events(), event_id), event)
+    def update(self, event_id, event, etag=None):
+        return self._call("PUT", "%s/%s" % (self._events(), event_id), event, etag=etag)
 
-    def delete(self, event_id):
-        self._call("DELETE", "%s/%s" % (self._events(), event_id))
+    def delete(self, event_id, etag=None):
+        self._call("DELETE", "%s/%s" % (self._events(), event_id), etag=etag)
 
 
 class GoogleApi(CalendarClient):

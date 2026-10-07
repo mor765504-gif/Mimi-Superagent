@@ -9,7 +9,7 @@ from contextlib import redirect_stdout
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from adapters.gcal_projection import cli, projection
+from adapters.gcal_projection import cli, google as google_api, projection
 from adapters.gcal_projection.google import (CalendarClient, GoogleConflict, GoogleNotFound, GoogleRejected,
                                              GoogleUnknown)
 from assisthub_core import contracts as c
@@ -67,18 +67,156 @@ class FakeGoogle:
             raise GoogleNotFound(404, "gone")
         return dict(self.events[event_id])
 
-    def update(self, event_id, body):
+    def update(self, event_id, body, etag=None):
         self.calls.append(("update", event_id))
         self._maybe_fail("update")
         self.events[event_id] = dict(body, etag=self._etag())
         return dict(self.events[event_id])
 
-    def delete(self, event_id):
+    def delete(self, event_id, etag=None):
         self.calls.append(("delete", event_id))
         self.events.pop(event_id)
 
     def user_edits(self, event_id, **changes):
         self.events[event_id].update(changes, etag=self._etag())
+
+
+class CalendarHttp:
+    """HTTP boundary with server-side revisions, including edits after a GET snapshot."""
+    def __init__(self):
+        self.google = FakeGoogle()
+        self.requests = []
+        self.edit_after_get = False
+        self.write_status = None
+
+    def __call__(self, method, url, headers, body, timeout_s):
+        if url == google_api.TOKEN_URL:
+            return 200, b'{"access_token": "synthetic", "expires_in": 3600}'
+        self.requests.append((method, url, dict(headers), body))
+        event_id = url.rsplit('/', 1)[-1]
+        try:
+            if method == 'POST':
+                got = self.google.insert(json.loads(body))
+            elif method == 'GET':
+                got = self.google.get(event_id)
+                if self.edit_after_get:
+                    self.edit_after_get = False
+                    self.google.user_edits(event_id, summary='User changed this after GET')
+            else:
+                if self.write_status is not None:
+                    return self.write_status, b'{"error": {"message": "synthetic failure"}}'
+                expected = headers.get('If-Match')
+                if expected is not None and expected != self.google.events[event_id]['etag']:
+                    return 412, b'{"error": {"message": "revision changed"}}'
+                if method == 'PUT':
+                    got = self.google.update(event_id, json.loads(body))
+                elif method == 'DELETE':
+                    self.google.delete(event_id)
+                    return 204, b''
+                else:
+                    raise AssertionError('unexpected method: ' + method)
+        except GoogleConflict:
+            return 409, b'{}'
+        except GoogleNotFound:
+            return 404, b'{}'
+        return 200, json.dumps(got).encode()
+
+    def client(self):
+        return CalendarClient({'client_id': 'synthetic', 'client_secret': 'synthetic',
+                               'refresh_token': 'synthetic'}, 'synthetic-calendar',
+                              http=self, clock=lambda: 0.0)
+
+
+class ConditionalReconcileTest(unittest.TestCase):
+    def test_concurrent_edit_protects_update_delete_and_insert_retry(self):
+        for op in ('update', 'delete', 'insert_retry'):
+            with self.subTest(op=op):
+                http, state = CalendarHttp(), {}
+                client = http.client()
+                original = projection.desired_events(schedule([commitment()]))
+                projection.reconcile(state, original, client, NOW)
+                record = dict(state['events']['event:e1'])
+                if op == 'insert_retry':
+                    state['events'].clear()  # applied insert whose local receipt was lost
+                wanted = {} if op == 'delete' else projection.desired_events(
+                    schedule([commitment(title='Core changed title')]))
+                http.edit_after_get = True
+                result = projection.reconcile(state, wanted, client, NOW)
+                gid = projection.google_id('event:e1')
+                self.assertIn(gid, http.google.events)
+                self.assertEqual(http.google.events[gid]['summary'], 'User changed this after GET')
+                self.assertEqual(result['drift'], [{'key': 'event:e1', 'kind': 'etag_changed_during_write'}])
+                self.assertEqual((result['created'], result['updated'], result['deleted']), (0, 0, 0))
+                self.assertEqual((result['unknown'], result['rejected']), ([], []))
+                self.assertEqual(state['events'].get('event:e1'), None if op == 'insert_retry' else record)
+                writes = [r for r in http.requests if r[0] in ('PUT', 'DELETE')]
+                self.assertEqual(len(writes), 1)
+                self.assertEqual(writes[0][2]['If-Match'], record['etag'])
+                before = len(http.requests)
+                projection.reconcile(state, wanted, client, NOW)
+                self.assertEqual(len(http.requests), before)  # drift never rereads and retries
+
+    def test_unchanged_revision_update_and_delete_succeed(self):
+        http, state = CalendarHttp(), {}
+        client = http.client()
+        original = projection.desired_events(schedule([commitment()]))
+        self.assertEqual(projection.reconcile(state, original, client, NOW)['created'], 1)
+        first_etag = state['events']['event:e1']['etag']
+        changed = projection.desired_events(schedule([commitment(title='New title')]))
+        result = projection.reconcile(state, changed, client, NOW)
+        self.assertEqual(result['updated'], 1)
+        self.assertEqual(result['readback_mismatch'], [])
+        self.assertEqual(http.requests[-1][2]['If-Match'], first_etag)
+        second_etag = state['events']['event:e1']['etag']
+        self.assertNotEqual(first_etag, second_etag)
+        before = len(http.requests)
+        self.assertEqual(projection.reconcile(state, changed, client, NOW)['unchanged'], 1)
+        self.assertEqual(len(http.requests), before)
+        self.assertEqual(projection.reconcile(state, {}, client, NOW)['deleted'], 1)
+        self.assertEqual(http.requests[-1][2]['If-Match'], second_etag)
+        self.assertEqual((state['events'], state['drift'], http.google.events), ({}, {}, {}))
+
+    def test_insert_retry_repairs_own_event_with_current_revision(self):
+        http, state = CalendarHttp(), {}
+        client = http.client()
+        projection.reconcile(state, projection.desired_events(schedule([commitment()])), client, NOW)
+        expected = state['events']['event:e1']['etag']
+        state['events'].clear()
+        wanted = projection.desired_events(schedule([commitment(title='Changed before retry')]))
+        result = projection.reconcile(state, wanted, client, NOW)
+        self.assertEqual(result['created'], 1)
+        self.assertEqual(result['drift'], [])
+        self.assertEqual(http.requests[-1][2]['If-Match'], expected)
+        self.assertEqual(len(http.google.events), 1)
+
+    def test_insert_retry_does_not_adopt_another_owners_event(self):
+        http = CalendarHttp()
+        wanted = projection.desired_events(schedule([commitment()]))
+        body = wanted['event:e1']
+        http.google.insert(dict(body, extendedProperties={'private': {'assisthub_key': 'other'}}))
+        state = {}
+        result = projection.reconcile(state, wanted, http.client(), NOW)
+        self.assertEqual(result['drift'], [{'key': 'event:e1', 'kind': 'id_taken_by_other_event'}])
+        self.assertEqual(state['events'], {})
+        self.assertEqual([r[0] for r in http.requests], ['POST', 'GET'])
+
+    def test_unknown_and_rejected_writes_keep_receipt_without_drift(self):
+        for op in ('update', 'delete'):
+            for status, bucket in ((503, 'unknown'), (429, 'unknown'), (403, 'rejected')):
+                with self.subTest(op=op, status=status):
+                    http, state = CalendarHttp(), {}
+                    client = http.client()
+                    projection.reconcile(state, projection.desired_events(schedule([commitment()])), client, NOW)
+                    record = dict(state['events']['event:e1'])
+                    wanted = {} if op == 'delete' else projection.desired_events(
+                        schedule([commitment(title='New title')]))
+                    http.write_status = status
+                    result = projection.reconcile(state, wanted, client, NOW)
+                    self.assertEqual(len(result[bucket]), 1)
+                    self.assertEqual(result[bucket][0]['op'], op)
+                    self.assertEqual(state['events']['event:e1'], record)
+                    self.assertEqual(state['drift'], {})
+                    self.assertEqual(http.requests[-1][2]['If-Match'], record['etag'])
 
 
 class ReconcileTest(unittest.TestCase):
@@ -276,6 +414,40 @@ class CliTest(unittest.TestCase):
         with redirect_stdout(io.StringIO()):
             self.assertEqual(cli.main(["--apply"], env=env, core=self.Core(schedule()), now=NOW), 2)
 
+    def test_conditional_conflict_is_persisted_and_blocks_later_passes(self):
+        for op in ('update', 'delete', 'insert_retry'):
+            with self.subTest(op=op):
+                path = self.tmp / ('state-' + op + '.json')
+                env = dict(self.env, ASSISTHUB_GCAL_STATE=str(path))
+                http = CalendarHttp()
+                core = self.Core(schedule([commitment()]))
+
+                def apply():
+                    with redirect_stdout(io.StringIO()) as out:
+                        code = cli.main(['--apply'], env=env, core=core, client=http.client(), now=NOW)
+                    self.assertEqual(code, 0)
+                    return json.loads(out.getvalue())
+
+                apply()
+                original = json.loads(path.read_text())
+                if op == 'insert_retry':
+                    original['events'].clear()
+                    path.write_text(json.dumps(original))
+                core.data = schedule() if op == 'delete' else schedule([commitment(title='New title')])
+                http.edit_after_get = True
+                result = apply()
+                self.assertEqual(result['drift'], [{'key': 'event:e1', 'kind': 'etag_changed_during_write'}])
+                saved = json.loads(path.read_text())
+                self.assertEqual(saved['events'], original['events'])
+                self.assertEqual(saved['drift']['event:e1'],
+                                 {'kind': 'etag_changed_during_write', 'at': NOW.isoformat()})
+                before = len(http.requests)
+                core.data = schedule()  # restart/reload must also block later deletion
+                self.assertEqual(apply()['deleted'], 0)
+                self.assertEqual(len(http.requests), before)
+                self.assertEqual(http.google.events[projection.google_id('event:e1')]['summary'],
+                                 'User changed this after GET')
+
 
 class ClientTest(unittest.TestCase):
     CREDS = {"client_id": "cid", "client_secret": "s3cret", "refresh_token": "r3fresh"}
@@ -317,6 +489,38 @@ class ClientTest(unittest.TestCase):
     def test_missing_credentials_are_refused(self):
         with self.assertRaises(ValueError):
             CalendarClient({"client_id": "x"}, "cal")
+
+    def test_update_and_delete_send_exact_if_match(self):
+        cl = self.client([self.TOKEN, (200, {'etag': '"8"'}), (204, {})])
+        body = {'summary': 'Synthetic title'}
+        self.assertEqual(cl.update('ah1', body, etag='"7"')['etag'], '"8"')
+        cl.delete('ah1', etag='"8"')
+        self.assertEqual([r[0] for r in self.requests], ['POST', 'PUT', 'DELETE'])
+        self.assertEqual(self.requests[1][2]['If-Match'], '"7"')
+        self.assertEqual(self.requests[2][2]['If-Match'], '"8"')
+        self.assertEqual(json.loads(self.requests[1][3]), body)
+        self.assertIsNone(self.requests[2][3])
+        self.assertNotIn('If-Match', self.requests[0][2])
+
+    def test_conditional_parameters_remain_optional(self):
+        cl = self.client([self.TOKEN, (200, {}), (204, {})])
+        cl.update('ah1', {})
+        cl.delete('ah1')
+        for request in self.requests:
+            self.assertNotIn('If-Match', request[2])
+
+    def test_412_has_distinct_precondition_outcome(self):
+        self.assertTrue(hasattr(google_api, 'GooglePreconditionFailed'))
+        for method in ('update', 'delete'):
+            with self.subTest(method=method):
+                cl = self.client([self.TOKEN, (412, {'error': {'message': 'changed'}})])
+                with self.assertRaises(google_api.GooglePreconditionFailed) as cm:
+                    if method == 'update':
+                        cl.update('ah1', {}, etag='"7"')
+                    else:
+                        cl.delete('ah1', etag='"7"')
+                self.assertEqual(cm.exception.status, 412)
+                self.assertNotIsInstance(cm.exception, (GoogleRejected, GoogleUnknown, GoogleConflict))
 
 
 if __name__ == "__main__":
