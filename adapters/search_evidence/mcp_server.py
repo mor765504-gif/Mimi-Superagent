@@ -7,14 +7,17 @@ from . import service, extract, evidence
 from .providers.ddg_html import DDGHTMLProvider
 from .providers.openalex import OpenAlexProvider
 from .providers.crossref import CrossrefProvider
+from .providers.native_http import NativeHTTP
 from .occurrence import CONTINUATION_FIELDS
 from .providers.direct_stub import DirectStubProvider
 
 
 def default_providers(host_ctx):
     providers = [DDGHTMLProvider(host_ctx.get('ddg_http')),
-                 OpenAlexProvider(host_ctx.get('openalex_http')),
-                 CrossrefProvider(host_ctx.get('crossref_http'))]
+                 OpenAlexProvider(host_ctx['openalex_http'] if 'openalex_http' in host_ctx
+                                  else NativeHTTP('openalex')),
+                 CrossrefProvider(host_ctx['crossref_http'] if 'crossref_http' in host_ctx
+                                  else NativeHTTP('crossref'))]
     providers.extend(DirectStubProvider(name) for name in host_ctx.get('direct_provider_names', ()))
     return tuple(providers)
 

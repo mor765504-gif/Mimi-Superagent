@@ -41,6 +41,8 @@ class SearchMCPTests(unittest.TestCase):
 
     def test_direct_missing_credential(self):
         ctx = host(requests=4)
+        # Explicitly disable native HTTP for this optional-stub denial fixture.
+        ctx.update(openalex_http=None, crossref_http=None)
         ctx['direct_provider_names'] = ['exa']
         result = self.m.call_tool('search_sources', {'query': 'synthetic'}, host_ctx=ctx)
         self.assertEqual(result['error']['code'], 'needs_authorization')
@@ -122,3 +124,24 @@ class SearchMCPTests(unittest.TestCase):
         self.assertEqual(len(b.calls), 1)
         with self.assertRaises(ValueError):
             self.m.call_tool('search_sources', {'query': 'x', 'continuation': dict(token, owner_ref='evil')}, host_ctx=ctx)
+
+    def test_missing_native_ports_construct_usable_runtime_transports(self):
+        # No network occurs during construction; omission must not mean disabled.
+        providers = self.m.default_providers({})
+        self.assertIsNotNone(providers[1].http, 'OpenAlex default is still always unconfigured')
+        self.assertIsNotNone(providers[2].http, 'Crossref default is still always unconfigured')
+        self.assertTrue(callable(providers[1].http.get))
+        self.assertTrue(callable(providers[2].http.get))
+
+    def test_explicit_native_ports_and_disable_are_preserved(self):
+        from .test_academic_providers import Transport
+        port = Transport({'meta': {'count': 0, 'next_cursor': None}, 'results': []})
+        providers = self.m.default_providers({'openalex_http': port, 'crossref_http': None})
+        self.assertIs(providers[1].http, port)
+        self.assertIsNone(providers[2].http)
+        self.assertEqual(port.calls, [])
+
+    def test_model_cannot_supply_native_endpoints_or_connection_seams(self):
+        for key in ('endpoint', 'base_url', 'native_http', 'resolver', 'transport', 'openalex_http', 'crossref_http'):
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                self.m.call_tool('search_sources', {'query': 'x', key: 'http://127.0.0.1'}, host_ctx=host())

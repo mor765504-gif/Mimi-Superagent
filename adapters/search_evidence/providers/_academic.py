@@ -7,6 +7,7 @@ from urllib.parse import quote
 
 from adapters.capability_contracts import CapabilityResult
 from ..occurrence import valid_cursor
+from .native_http import NativeHTTPError
 from ._common import (authorization_error, cancelled, failure, positive_budget,
                       project_candidates, public_scope, retrieved_now, timeout_budget)
 
@@ -112,6 +113,8 @@ class NativeAcademicProvider:
                 return failure(self.name, 'rate_limited')
             if isinstance(error, TimeoutError):
                 return failure(self.name, 'timeout')
+            if isinstance(error, NativeHTTPError):
+                return failure(self.name, error.code)
             return failure(self.name, 'transport_failed' if isinstance(error, OSError) else 'response_invalid')
 
     def envelope(self, payload):

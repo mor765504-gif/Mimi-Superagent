@@ -64,13 +64,22 @@ selectors. Repeated or malformed returned cursors produce a gap and allow the
 next provider rather than a loop. Replaying a selector across separate calls
 may reissue retrieval; there is no persistent request deduplication in Search.
 
-## Injected native metadata transport
+## Default native metadata transport
 
 `OpenAlexProvider(http)` and `CrossrefProvider(http)` each perform at most one
-bounded metadata request per invocation. Defaults inject `openalex_http` and
-`crossref_http` from the trusted host; absent transports are unavailable. No
-network client, environment read, credential resolution or paid account is
-created here. Ports implement:
+bounded metadata request per invocation. The trusted MCP factory constructs
+usable `NativeHTTP("openalex")` and `NativeHTTP("crossref")` when their host port
+keys are omitted. These anonymous ports need no custom host injection or API
+key to issue a bounded GET. Construction performs no I/O; calls still require
+valid trusted bindings/scope/budget, and provider authorization/rate failures
+remain actionable. DDG retains its existing injected HTTP boundary.
+
+Explicit `openalex_http`/`crossref_http` ports are preserved by identity. An
+explicit `None` disables that provider and truthfully returns
+transport_unconfigured; it is distinct from omission. Direct construction
+`OpenAlexProvider(None)`/`CrossrefProvider(None)` also remains unconfigured. No
+credential, proxy, cookie, paid account or environment-based auth is created.
+Ports retain the existing interface:
 
 ```python
 async def get(url, *, params, headers, timeout_s, max_bytes):
@@ -80,9 +89,25 @@ async def get(url, *, params, headers, timeout_s, max_bytes):
 
 The endpoints are fixed `https://api.openalex.org/works` and
 `https://api.crossref.org/works`; queries/cursors travel in params, not URLs chosen
-by callers. Ports must encode params, bound streamed bytes/time, enforce the
-fixed endpoint/no unsafe redirects, and apply any authorized host policy before
-network access. The provider independently checks returned size and timeout.
+by callers. `NativeHTTP` binds each port to its one exact endpoint, rejects
+endpoint variants/extra params/credential headers, and URL-encodes query/cursor
+values. It reuses the existing stdlib `PublicHTTP`/`PinnedTransport`: all DNS
+answers must be public, the numeric peer is pinned, TLS verifies the original
+hostname, and redirects, ambient proxies/cookies/auth, compressed bodies and
+ambiguous framing are refused. Connect/header/body reads run under one absolute
+deadline and bounded body size; sockets close after every request. DNS runs in
+an isolated, killable `-I -B` Python subprocess with empty environment/closed
+stdin, so shared runtimes receive no new bytecode. The deadline starts before
+executor scheduling; an expired queued worker starts no request. A cancelled
+in-flight thread may finish or reach its original deadline, but makes no retry
+or subsequent request. The provider independently checks returned size/timeout.
+
+Default transport errors preserve finite body_limit/redirect_blocked/
+unsafe_address/peer_mismatch/dns_unavailable/response_invalid/transport_failed
+codes; timeout remains explicit. Custom injected ports must provide the same
+public-target/byte/time safeguards. Low-level transport/resolver constructor
+seams are trusted Python host/test objects, never model tool arguments or
+private-network bypass flags.
 Native max_results is 1–100 and max_bytes 1–200000. No automatic authentication,
 contact address or credential is supplied. A host needing authentication owns
 it outside Q. Default anonymous transports must not activate paid billing.
@@ -107,16 +132,26 @@ These documentation reads are not live provider API tests.
 
 ResearchService/public_research/P34 consumers remain intact. The
 [ResearchService census](../../docs/plans/2026-10-06-release-convergence/research-service-census.md)
-is the first review checkpoint only; ResearchOS retains run/intent/candidate/
-reading/Zotero authority. Q owns extraction/ranking/cache and consumer tests
+has the P0-accepted preserve-all/zero-shrink conclusion; ResearchOS retains
+run/intent/candidate/reading/Zotero authority. Q owns extraction/ranking/cache and consumer tests
 until C1 explicitly hands those paths to L. No shared Core change is required.
 
 ```sh
-PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=.:core /tmp/assisthub-i0-20261007/B-venv/bin/python -m unittest discover -s adapters/search_evidence/tests -t . -v
+PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=.:core /tmp/assisthub-i0-20261007/B-venv/bin/python -m unittest adapters.search_evidence.tests.test_native_http adapters.search_evidence.tests.test_academic_providers adapters.search_evidence.tests.test_mcp_server -v
 ```
 
-Tests use synthetic ports and public metadata fixtures only. Scope/counts,
-commands, limitations and exact frozen paths are retained privately in Q's
-result.md; C1 freezes the commit before fresh independent Luna probes. Rollback
-restores Q's pre-change search files/default factory and removes the new Q-only
-modules/tests/doc; no database migration or business-data deletion is needed.
+Native runtime tests exercise the actual default MCP factory, NativeHTTP,
+provider parsers and stdlib socket/framing/deadline transport against a local
+HTTP server. A trusted test connection seam routes those fixed public requests
+to loopback and emulates a public peer; production endpoint/DNS policy has no
+model bypass. Separate negative probes reject private/mixed DNS and wrong peers.
+These are real local HTTP tests, not live public-API/TLS/OAuth/Linux acceptance.
+
+Commands, exit codes and limitations for the bounded transport follow-up are in
+Q's private native-*.log/native-result.md. The accepted census is reused without
+recrawl, and no Core/public_research/ResearchOS path is changed. The concrete
+bridge proposal is private bridge-proposal.md for C1/P0 review; no consumer
+cutover or XG3 completion is inferred from native transport. C1 freezes a new
+candidate before fresh independent probes. Rollback restores only this
+follow-up's MCP/academic/README/test edits and removes native_http.py and its
+tests; no migration/business-data deletion or accepted-census rollback needed.
