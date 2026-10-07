@@ -47,11 +47,18 @@ class ContextTest(unittest.TestCase):
 
     def test_a_repeated_request_key_is_not_applied_twice(self):
         args = {"subject_key": "phone", "summary": "iPhone 16 Pro 已售出", "request_key": "share-intake:si_1:p1"}
-        self.assertTrue(self.cmd("upsert_context", **args)["applied"])
-        # the same confirmation again, even with a different summary, changes nothing
-        again = self.cmd("upsert_context", 1, **dict(args, summary="something else"))
-        self.assertEqual((again["applied"], again["reason"], again["context"]["summary"]),
-                         (False, "already_recorded", "iPhone 16 Pro 已售出"))
+        first = self.cmd("upsert_context", **args)
+        self.assertTrue(first["applied"])
+        events = self.store.conn.execute("SELECT * FROM context_events").fetchall()
+        # Exact replay is acknowledged; a conflicting summary is refused. Neither writes.
+        for summary, reason in ((args["summary"], "already_recorded"),
+                                ("something else", "idempotency_conflict")):
+            with self.subTest(summary=summary):
+                again = self.cmd("upsert_context", 1, **dict(args, summary=summary))
+                self.assertEqual((again["applied"], again["reason"]), (False, reason))
+                self.assertEqual(again["context"], first["context"])
+                self.assertEqual(context.get_context(self.store.conn), [first["context"]])
+                self.assertEqual(self.store.conn.execute("SELECT * FROM context_events").fetchall(), events)
         self.assertEqual(self.store.conn.execute("SELECT COUNT(*) FROM context_events").fetchone()[0], 1)
 
     def test_close_keeps_the_row_as_historical(self):

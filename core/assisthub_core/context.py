@@ -6,8 +6,8 @@ legacy/shared. Host binding never comes from model args.
 "CUHK exchange application: submitted", "phone: iPhone 16 Pro sold". Only a confirmed
 one-line summary is stored; the conversation it came from is not. upsert_context creates
 or replaces the summary for a subject_key; close_context marks it historical. Each write
-can carry a request_key, and a repeated key is answered with already_recorded instead of
-a second change -- that is what makes a double-clicked confirmation harmless.
+can carry a request_key. Matching upsert replays return already_recorded; contradictory
+or unprovable replays return idempotency_conflict without changing state.
 
 Commands run inside Core's single-writer transaction (Store.command) and return receipts
 shaped like the task ones: {"applied": bool, "reason": str|None, "context": {...}}.
@@ -50,12 +50,18 @@ def _by_subject(conn, subject_key, owner_ref, scope):
 
 
 def _replayed(conn, request_key, owner_ref, scope):
-    """The item a request_key already changed, or None when the key is new."""
+    """Original durable event plus the current item, or None when the key is new."""
     if not request_key:
         return None
-    row = conn.execute("SELECT context_id FROM context_events WHERE request_key = ? AND owner_ref = ? AND scope = ?",
+    fields = ("context_id", "command", "summary", "lifecycle", "version")
+    row = conn.execute("SELECT %s FROM context_events WHERE request_key = ? AND owner_ref = ? AND scope = ?" %
+                       ", ".join(fields),
                        (request_key, owner_ref, scope)).fetchone()
-    return _row(conn, row[0]) if row else None
+    if row is None:
+        return None
+    event = dict(zip(fields, row))
+    event["context"] = _row(conn, event["context_id"])
+    return event
 
 
 def _log(conn, item, command, request_key, now):
@@ -91,11 +97,22 @@ def upsert_context(conn, args, now, *, owner_ref="legacy", scope="shared"):
         raise TaskInputError("summary is required")
     if len(summary) > MAX_SUMMARY:
         raise TaskInputError("summary is longer than %d characters" % MAX_SUMMARY)
+    lifecycle = _choice(args, "lifecycle", tuple(v for v in LIFECYCLES if v != "withdrawn"), "active")
     request_key = args.get("request_key") or None
     replayed = _replayed(conn, request_key, owner_ref, scope)
     if replayed is not None:
-        return {"applied": False, "reason": "already_recorded", "context": replayed}
-    lifecycle = _choice(args, "lifecycle", tuple(v for v in LIFECYCLES if v != "withdrawn"), "active")
+        # The current row may have changed since this event; it cannot prove the
+        # original payload. Events omit these optional fields, so non-default
+        # values (including hermes:mimi_memory source) cannot be safely replayed.
+        unrepresented = (args.get("domain") or args.get("valid_until") or args.get("source_ref") or
+                         (args.get("importance") or "medium") != "medium" or
+                         (args.get("source") or "hermes") != "hermes")
+        matches = (replayed["command"] in ("create", "update") and
+                   replayed["context"]["subject_key"] == subject_key and
+                   (replayed["summary"], replayed["lifecycle"]) == (summary, lifecycle) and
+                   not unrepresented)
+        return {"applied": False, "reason": "already_recorded" if matches else "idempotency_conflict",
+                "context": replayed["context"]}
     importance = _choice(args, "importance", IMPORTANCE, "medium")
     valid_until, _ = parse_due(args.get("valid_until"))
     stamp = _utc(now)
@@ -141,7 +158,7 @@ def close_context(conn, args, now, *, owner_ref="legacy", scope="shared"):
     request_key = args.get("request_key") or None
     replayed = _replayed(conn, request_key, owner_ref, scope)
     if replayed is not None:
-        return {"applied": False, "reason": "already_recorded", "context": replayed}
+        return {"applied": False, "reason": "already_recorded", "context": replayed["context"]}
     expected = args.get("expected_version")
     if expected is not None and int(expected) != item["version"]:
         return {"applied": False, "reason": "version_conflict", "context": item}
@@ -164,7 +181,7 @@ def withdraw_context(conn, args, now, *, owner_ref="legacy", scope="shared"):
     request_key = args.get("request_key") or None
     replayed = _replayed(conn, request_key, owner_ref, scope)
     if replayed is not None:
-        return {"applied": False, "reason": "already_recorded", "context": replayed}
+        return {"applied": False, "reason": "already_recorded", "context": replayed["context"]}
     if item["lifecycle"] == "withdrawn":
         return {"applied": False, "reason": "withdrawn", "context": item}
     conn.execute("UPDATE context_items SET lifecycle='withdrawn', summary='[withdrawn]', "

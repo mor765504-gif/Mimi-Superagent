@@ -19,10 +19,10 @@ class ContextScopeTests(unittest.TestCase):
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
         self.store = Store(self.root/'db', self.root/'blobs')
-        self.addCleanup(self.store.close)
+        self.addCleanup(lambda:self.store.close())
 
     def write(self, owner='alice', scope='shared', **args):
-        return self.store.command('upsert_context', dict(subject_key='subject', summary='fixture', **args),
+        return self.store.command('upsert_context', dict({'subject_key':'subject', 'summary':'fixture'}, **args),
                                   NOW, owner_ref=owner, scope=scope)
 
     def read(self, owner='alice', scope='shared', **kw):
@@ -46,6 +46,125 @@ class ContextScopeTests(unittest.TestCase):
         c = self.write(scope='working:t', request_key='same')
         self.assertTrue(all(r['applied'] for r in (a, b, c)))
         self.assertEqual(self.write(request_key='same')['reason'], 'already_recorded')
+
+    def test_same_request_key_different_summary_is_conflict(self):
+        first = self.write(request_key='rk', summary='submitted')
+        self.assertTrue(first['applied'])
+        events = self.store.conn.execute('SELECT * FROM context_events').fetchall()
+        replay = self.write(request_key='rk', summary='rejected')
+        self.assertFalse(replay['applied'])
+        self.assertEqual(replay['reason'], 'idempotency_conflict')
+        self.assertEqual(replay['context'], first['context'])
+        self.assertEqual(self.read(), [first['context']])
+        self.assertEqual(self.store.conn.execute('SELECT * FROM context_events').fetchall(), events)
+
+    def test_same_request_key_same_payload_is_still_replay(self):
+        first = self.write(request_key='rk', summary='submitted')
+        replay = self.write(request_key='rk', subject_key=' SUBJECT ', summary='  submitted\n',
+                            lifecycle='active', importance='medium', source='hermes')
+        self.assertFalse(replay['applied'])
+        self.assertEqual(replay['reason'], 'already_recorded')
+        self.assertEqual(replay['context'], first['context'])
+        self.assertEqual(self.store.conn.execute('SELECT COUNT(*) FROM context_events').fetchone()[0], 1)
+
+    def test_same_request_key_different_lifecycle_is_conflict(self):
+        first = self.write(request_key='rk', lifecycle='temporary')
+        replay = self.write(request_key='rk', lifecycle='stable')
+        self.assertEqual((replay['applied'], replay['reason']), (False, 'idempotency_conflict'))
+        self.assertEqual(self.read(), [first['context']])
+
+    def test_same_request_key_different_subject_is_conflict(self):
+        first = self.write(request_key='rk')
+        replay = self.write(request_key='rk', subject_key='another')
+        self.assertEqual((replay['applied'], replay['reason']), (False, 'idempotency_conflict'))
+        self.assertEqual(self.read(), [first['context']])
+
+    def test_conflicting_replay_keys_remain_owner_and_scope_local(self):
+        records = []
+        for owner, scope, summary in (('alice', 'shared', 'submitted'),
+                                      ('bob', 'shared', 'rejected'),
+                                      ('alice', 'working:t', 'pending')):
+            first = self.write(owner, scope, request_key='rk', summary=summary)
+            self.assertTrue(first['applied'])
+            records.append(first['context']['context_id'])
+            replay = self.write(owner, scope, request_key='rk', summary=summary)
+            self.assertEqual(replay['reason'], 'already_recorded')
+            conflict = self.write(owner, scope, request_key='rk', summary='contradiction')
+            self.assertEqual(conflict['reason'], 'idempotency_conflict')
+            self.assertEqual(self.read(owner, scope), [first['context']])
+        self.assertEqual(len(set(records)), 3)
+
+    def test_replay_compares_original_event_after_later_version(self):
+        self.write(request_key='original', summary='submitted')
+        latest = self.write(request_key='later', summary='rejected')['context']
+        for summary, reason in (('submitted', 'already_recorded'), ('rejected', 'idempotency_conflict')):
+            with self.subTest(summary=summary):
+                replay = self.write(request_key='original', summary=summary)
+                self.assertEqual((replay['applied'], replay['reason']), (False, reason))
+                self.assertEqual(replay['context'], latest)
+        self.assertEqual([tuple(row) for row in self.store.conn.execute(
+            'SELECT summary, version FROM context_events ORDER BY id')],
+            [('submitted', 1), ('rejected', 2)])
+
+    def test_update_replay_preserves_expected_version_semantics(self):
+        first = self.write(summary='pending')['context']
+        updated = self.write(request_key='update', summary='submitted', expected_version=first['version'])
+        self.assertTrue(updated['applied'])
+        replay = self.write(request_key='update', summary='submitted', expected_version=first['version'])
+        self.assertEqual(replay['reason'], 'already_recorded')
+        self.assertEqual(replay['context'], updated['context'])
+        conflict = self.write(request_key='update', summary='rejected', expected_version=first['version'])
+        self.assertEqual(conflict['reason'], 'idempotency_conflict')
+        stale = self.write(request_key='new', summary='rejected', expected_version=first['version'])
+        self.assertEqual(stale['reason'], 'version_conflict')
+        unchanged = self.write(summary='submitted')
+        self.assertEqual(unchanged['reason'], 'unchanged')
+        self.assertEqual(self.read(), [updated['context']])
+        self.assertEqual(self.store.conn.execute('SELECT COUNT(*) FROM context_events').fetchone()[0], 2)
+
+    def test_unlogged_nondefault_payload_fails_closed_even_on_exact_replay(self):
+        # Events omit these fields: the current item is not evidence of the original request.
+        for field, value in (('domain', 'study'), ('importance', 'high'),
+                             ('valid_until', '2026-10-10'), ('source', 'hermes:mimi_memory'),
+                             ('source_ref', 'synthetic-ref')):
+            with self.subTest(field=field):
+                args = dict(subject_key=field, request_key=field, **{field:value})
+                first = self.write(**args)
+                self.assertTrue(first['applied'])
+                events = self.store.conn.execute('SELECT * FROM context_events').fetchall()
+                replay = self.write(**args)
+                self.assertEqual((replay['applied'], replay['reason']), (False, 'idempotency_conflict'))
+                self.assertEqual(replay['context'], first['context'])
+                self.assertEqual(self.store.conn.execute('SELECT * FROM context_events').fetchall(), events)
+
+    def test_replay_and_conflict_survive_store_restart(self):
+        self.write(request_key='original', summary='submitted')
+        latest = self.write(request_key='later', summary='rejected')['context']
+        self.store.close()
+        self.store = Store(self.root/'db', self.root/'blobs')
+        reader = open_reader(self.store.db_path)
+        try:
+            self.assertEqual(context.get_context(reader, owner_ref='alice'), [latest])
+        finally:
+            reader.close()
+        events = self.store.conn.execute('SELECT * FROM context_events').fetchall()
+        for summary, reason in (('submitted', 'already_recorded'), ('rejected', 'idempotency_conflict')):
+            replay = self.write(request_key='original', summary=summary)
+            self.assertEqual((replay['applied'], replay['reason']), (False, reason))
+            self.assertEqual(replay['context'], latest)
+        self.assertEqual(self.store.conn.execute('SELECT * FROM context_events').fetchall(), events)
+
+    def test_close_key_cannot_replay_as_upsert_and_close_stays_historical(self):
+        self.write()
+        args = {'subject_key':'subject', 'request_key':'close'}
+        closed = self.store.command('close_context', args, NOW, owner_ref='alice')['context']
+        again = self.store.command('close_context', args, NOW, owner_ref='alice')
+        self.assertEqual((again['applied'], again['reason']), (False, 'already_recorded'))
+        self.assertEqual(again['context'], closed)
+        collision = self.write(request_key='close', lifecycle='historical')
+        self.assertEqual((collision['applied'], collision['reason']), (False, 'idempotency_conflict'))
+        self.assertEqual(self.read(), [])
+        self.assertEqual(self.read(include_historical=True), [closed])
 
     def test_close_fences_stale_version_and_revision_increases(self):
         a = self.write()['context']
@@ -190,6 +309,26 @@ class ContextWithdrawalTests(unittest.TestCase):
         self.assertEqual(again['reason'], 'already_recorded')
         self.assertNotIn('fixture', str(again))
         self.assertEqual(a['context']['version'], 2)
+
+    def test_replay_after_withdrawal_uses_redacted_current_row(self):
+        self.write(summary='synthetic private summary', request_key='create')
+        withdrawn = self.store.command('withdraw_context', {'subject_key':'subject','request_key':'forget'},
+                                       NOW, owner_ref='alice')['context']
+        events = self.store.conn.execute('SELECT * FROM context_events').fetchall()
+        for key in ('create', 'forget'):
+            replay = self.write(request_key=key, summary='synthetic private summary')
+            self.assertEqual((replay['applied'], replay['reason']), (False, 'withdrawn'))
+            self.assertEqual(replay['context'], withdrawn)
+        close = self.store.command('close_context', {'subject_key':'subject','request_key':'create'},
+                                   NOW, owner_ref='alice')
+        self.assertEqual(close['reason'], 'withdrawn')
+        again = self.store.command('withdraw_context', {'subject_key':'subject','request_key':'forget'},
+                                   NOW, owner_ref='alice')
+        self.assertEqual(again['reason'], 'already_recorded')
+        self.assertEqual(again['context'], withdrawn)
+        self.assertNotIn('synthetic private summary', str(again) + str(events))
+        self.assertEqual(self.read(include_historical=True), [])
+        self.assertEqual(self.store.conn.execute('SELECT * FROM context_events').fetchall(), events)
 
     def test_registry_withdraw_host_binding_and_permission(self):
         from assisthub_core.contracts import NAMED_TOOLS
