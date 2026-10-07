@@ -1,6 +1,6 @@
 # Wave R delivery
 
-Updated 2026-10-07. **R1–R7 bounded package acceptance complete and integrated. Fresh local required run has dependency/environment failures; fresh final-head PR CI is the remaining required gate. I0 NOT AUTHORIZED.**
+Updated 2026-10-07. **R1–R7 bounded package acceptance complete and integrated; corrected fresh host required suite PASS. P0 programme/I0 gate remains closed. No main merge or deployment.**
 
 ## Authority, baseline and ownership
 
@@ -59,29 +59,33 @@ Separate concurrency Luna01a1151a-5884-70e1-a4e0-fe7d55c9a512 reproduced PRODUCT
 
 Frozen code/test baseline: **`cc68f99261b218d7c6baccaa8fc36142354021c2`**. Only this delivery note had documentation edits during the run; no code/test changes. Command: bundled Python3.12.14 `.github/scripts/run_required_tests.py`, umask0022. **Exit1:1989 collected,1937 passed,24 allowed optional skips,28 failures/errors.** Environment clusters: absent httpx (3), installed pypdf6.10.0 instead of pinned6.14.2 (18), absent markitdown (7, including dependent output assertions). Intelligence import failure reduced collection122 vs131 in dependency-complete CI. No new Wave R product failure found.
 
+P0 authorized a disposable venv (no shared runtime changes), installing exactly the CI manifests `adapters/secretary_school/requirements.txt` and `adapters/ebook_acquire/requirements.txt`. Clean-environment interpreter check passed. Fresh corrected full run at **`ec81df919b4209e87c5430d08ef33694e6ceb4b8`**, identical code/tests to cc68f992: **exit0,1998 collected,1974 passed,24 allowed optional skips,0 failures**. The 28 original failures were resolved entirely by the declared environment, no code changes. Initial per-suite failures retained: intelligence3, p34_host8, ebook8, resources2, secretary_school7.
+
+Corrected host required results:
+
 | Suite | Collected | Passed | Skipped | Failed |
 |---|---:|---:|---:|---:|
 | core/tests | 773 | 773 | 0 | 0 |
 | adapters/tests | 275 | 275 | 0 | 0 |
-| adapters/intelligence/tests | 122 | 119 | 0 | 3 |
+| adapters/intelligence/tests | 131 | 131 | 0 | 0 |
 | adapters/agy_gateway/tests | 12 | 12 | 0 | 0 |
 | adapters/public_research/tests | 26 | 26 | 0 | 0 |
-| adapters/p34_host/tests | 78 | 69 | 1 | 8 |
+| adapters/p34_host/tests | 78 | 77 | 1 | 0 |
 | adapters/google_sources/tests | 44 | 44 | 0 | 0 |
-| adapters/ebook_acquire/tests | 25 | 17 | 0 | 8 |
-| adapters/resources/tests | 66 | 64 | 0 | 2 |
+| adapters/ebook_acquire/tests | 25 | 25 | 0 | 0 |
+| adapters/resources/tests | 66 | 66 | 0 | 0 |
 | adapters/subscriptions/tests | 15 | 15 | 0 | 0 |
 | adapters/web_search/tests | 18 | 18 | 0 | 0 |
 | adapters/flight_compare/tests | 117 | 102 | 15 | 0 |
-| adapters/secretary_school/tests | 129 | 114 | 8 | 7 |
+| adapters/secretary_school/tests | 129 | 121 | 8 | 0 |
 | sre/tests | 82 | 82 | 0 | 0 |
 | engineering/parallel_control/tests | 207 | 207 | 0 | 0 |
 
 Explicit affected suites at the same code baseline: memory36/36, capability16/16, exits0, zero skips; memory uses the pinned Hermes interpreter and synthetic HOME. Default required discovery omits memory/capability/search-evidence/multimodal; full RC discovery remains required downstream.
 
-Draft [PR234](https://github.com/mor765504-gif/assisthub/pull/234) targets **main**, attached to Wave R and P0 chats. Historical CI37581402664 at39ea00fd: requiredFAIL (Core766/766, adapters261/264), Linux/macOS engineeringPASS; retained, not final evidence. Fresh final-head PR CI must close the remaining required gate with declared pinned dependencies; local environment failure stays separate. Codex branch push alone is not the trigger; the open PR triggers it. No ops/mimi-deploy branch touched.
+Draft [PR234](https://github.com/mor765504-gif/assisthub/pull/234) targets **main**, attached to Wave R and P0 chats. Historical CI37581402664 at39ea00fd: requiredFAIL (Core766/766, adapters261/264), Linux/macOS engineeringPASS; retained, not final evidence. Fresh final-head PR CI with declared pinned dependencies is verified separately through the PR checks and bound to the remote SHA in the final handoff; the original local environment failure stays separate. Codex branch push alone is not the trigger; the open PR triggers it. No ops/mimi-deploy branch touched.
 
-Scoped diff since reviewed931e0f9a passes; diff against main has only inherited reviewed D0.2 Markdown hard-break warnings. Final report records remote integration SHA and actual-head CI. Later delivery-note commits do not change the tested product baseline.
+Scoped diff since reviewed931e0f9a passes; diff against main has only inherited reviewed D0.2 Markdown hard-break warnings. Final report records the remotely verified integration SHA and fresh actual-head CI run/jobs. The PR checks retain that immutable Actions receipt. Later delivery-note commits do not change the tested product baseline.
 
 ## Runtime attribution and uncovered acceptance
 
@@ -103,3 +107,7 @@ These do not authorize I0 or domain implementation and are not acceptance waiver
 - **Q:** preserve active ResearchService consumers pending census/cutover.
 - **L:** Store.adopt_original through host-only materials/adopt_original; Q/L extract.py ownership needs explicit handoff.
 - **E:** recovery manifests/post-backup revocation reconciliation required; material/recovery persistence freezes await lane proposal. Isolated Hermes/version and full explicit suite discovery belong in RC.
+
+- **D06 / future authority:** initial task/waiting/event Case links and effects are restricted to host legacy/shared because those objects are unscoped; no inferred ownership or multitenancy expansion. Context links use exact actual binding. Interpretations use (owner_ref,scope,request_key) uniqueness, canonical derived child keys and exact applied receipt. Material/evidence links unavailable until a real authority resolver. Standalone Case replay persistence proposal pending.
+- **D07 / future memory transport:** finite host-only service over existing transport with server-configured scope grants/selectors; owner/scope never operation args. Require synthetic real socket plus actual Hermes loader acceptance. Profile activation is separate E ownership; no deployment authorized.
+- **D08 / future material/recovery:** no speculative Core tables. L/E identify durable consumer refs/jobs/pins and post-backup revocation authority; without the latter, restored egress remains quarantined. Capability projection placement remains under P0/Carson review; preserve existing payload/null semantics and four public statuses.
