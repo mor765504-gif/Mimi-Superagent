@@ -7,6 +7,8 @@ import shutil
 import tempfile
 import threading
 import unittest
+from copy import deepcopy
+from unittest.mock import patch
 from datetime import datetime, timedelta, timezone
 from http.client import HTTPConnection
 from pathlib import Path
@@ -17,7 +19,7 @@ from assisthub_core.core_protocol import CoreClient, CoreUnavailable
 from assisthub_core.server import CoreServer
 from assisthub_core.tools import registry
 
-from adapters.share_intake import cards, download_server, extractor, mcp_server, service
+from adapters.share_intake import cards, contracts, download_server, extractor, mcp_server, service
 from adapters.share_intake.cache import SNAPSHOT_TTL, SnapshotStore
 from adapters.tests import share_intake_fixtures as f
 from adapters.tests.test_share_intake_analyzer import FIXTURE_REPLY, FakeChat
@@ -214,6 +216,193 @@ class ApplyTest(unittest.TestCase):
         got = self.svc.apply(out["snapshot"]["snapshot_id"], out["analysis"]["proposal_set_hash"], pick)
         self.assertEqual([r["outcome"] for r in got["results"]], ["created", "created"])
         self.assertEqual((self.core.count("context_items"), self.core.count("tasks"), self.core.count("events")), (1, 1, 0))
+
+    def test_bound_success_replays_without_core_calls_or_events_after_restart(self):
+        out = self.create()
+        sid, h = out["snapshot"]["snapshot_id"], out["analysis"]["proposal_set_hash"]
+        receipts, write = [], self.core.tool
+        def capture(tool, args):
+            receipt = write(tool, args)
+            receipts.append(deepcopy(receipt))
+            return receipt
+        with patch.object(self.core, "tool", side_effect=capture) as calls:
+            first = self.svc.apply(sid, h)
+        saved = self.svc.store.read_json(sid, "applied.json")
+        for call, result, receipt in zip(calls.call_args_list, first["results"], receipts):
+            record = saved[result["proposal_id"]]
+            self.assertEqual(record["request"], {"snapshot_id": sid, "proposal_set_hash": h,
+                                                 "tool": call.args[0], "args": call.args[1]})
+            self.assertIs(record["core_receipt"]["data"]["applied"], True)
+            self.assertEqual(record["core_receipt"], receipt)
+        before = list(self.core.store.conn.iterdump())
+        for restart in (False, True):
+            if restart:
+                self.svc = service.ShareIntake(SnapshotStore(self.tmp / "si"), SECRET, "https://h.example",
+                                               self.core, now=lambda: self.clock[0])
+            with patch.object(self.core, "tool", wraps=self.core.tool) as calls:
+                retry = self.svc.apply(sid, h)
+            self.assertEqual([r["outcome"] for r in retry["results"]], ["duplicate"] * 4)
+            self.assertEqual([r["core_id"] for r in retry["results"]],
+                             [r["core_id"] for r in first["results"]])
+            calls.assert_not_called()
+            self.assertEqual(list(self.core.store.conn.iterdump()), before)
+            self.assertEqual(self.svc.store.read_json(sid, "applied.json"), saved)
+
+    def test_changed_bound_payload_or_tool_is_refused_before_any_write(self):
+        out = self.create()
+        sid, h = out["snapshot"]["snapshot_id"], out["analysis"]["proposal_set_hash"]
+        self.svc.apply(sid, h)
+        saved = self.svc.store.read_json(sid, "applied.json")
+        write = contracts.core_write
+        for field, value in (("summary", "changed"), ("domain", "changed"), ("source", "changed"),
+                             ("source_ref", "changed"), ("request_key", "changed"), ("tool", "record_task")):
+            with self.subTest(field=field):
+                def changed(p, snapshot_id):
+                    tool, args = write(p, snapshot_id)
+                    if p["type"] == "context_update":
+                        if field == "tool":
+                            tool = value
+                        else:
+                            args[field] = value
+                    return tool, args
+                with patch.object(contracts, "core_write", side_effect=changed), \
+                        patch.object(self.core, "tool", wraps=self.core.tool) as calls:
+                    retry = self.svc.apply(sid, h)
+                self.assertEqual((retry["status"], retry["reason"]), ("refused", "applied_receipt_mismatch"))
+                calls.assert_not_called()
+                self.assertEqual(self.svc.store.read_json(sid, "applied.json"), saved)
+
+    def test_changed_proposal_set_collision_is_refused(self):
+        out = self.create()
+        sid, h = out["snapshot"]["snapshot_id"], out["analysis"]["proposal_set_hash"]
+        self.svc.apply(sid, h)
+        saved = self.svc.store.read_json(sid, "applied.json")
+        pset = self.svc.store.read_json(sid, "proposals.json")
+        pset["proposals"][-1]["title"] = "different approved set, same chosen writes"
+        pset["proposal_set_hash"] = contracts.proposal_set_hash(pset)
+        self.svc.store.write_json(sid, "proposals.json", pset)
+        with patch.object(self.core, "tool", wraps=self.core.tool) as calls:
+            retry = self.svc.apply(sid, pset["proposal_set_hash"])
+        self.assertEqual((retry["status"], retry["reason"]), ("refused", "applied_receipt_mismatch"))
+        calls.assert_not_called()
+        self.assertEqual(self.svc.store.read_json(sid, "applied.json"), saved)
+
+    def test_malformed_legacy_or_ambiguous_applied_receipts_fail_closed(self):
+        out = self.create()
+        sid, h = out["snapshot"]["snapshot_id"], out["analysis"]["proposal_set_hash"]
+        self.svc.apply(sid, h)
+        saved = self.svc.store.read_json(sid, "applied.json")
+        pid = out["analysis"]["recommended_ids"][0]
+        cases = [[], {pid: None}, {pid: {"outcome": "created", "core_id": "old", "at": NOW.isoformat()}}]
+        for field, value in (("core_receipt", None), ("core_receipt", {"status": "ok", "data": {}}),
+                             ("outcome", "unknown"), ("core_id", "wrong"), ("failures", None),
+                             ("failures", [None])):
+            malformed = deepcopy(saved)
+            malformed[pid][field] = value
+            cases.append(malformed)
+        ambiguous = deepcopy(saved)
+        ambiguous[pid]["core_receipt"]["data"]["applied"] = "yes"
+        cases.append(ambiguous)
+        wrong_tool = deepcopy(saved)
+        wrong_tool[pid]["core_receipt"]["tool"] = "upsert_context"
+        cases.append(wrong_tool)
+        for field in ("as_of", "contract_version", "tool"):
+            incomplete = deepcopy(saved)
+            del incomplete[pid]["core_receipt"][field]
+            cases.append(incomplete)
+        for index, value in enumerate(cases):
+            with self.subTest(case=index):
+                self.svc.store.write_json(sid, "applied.json", value)
+                before = (self.svc.store.root / sid / "applied.json").read_bytes()
+                with patch.object(self.core, "tool", wraps=self.core.tool) as calls:
+                    retry = self.svc.apply(sid, h)
+                self.assertEqual((retry["status"], retry["reason"]), ("refused", "invalid_applied_receipt"))
+                calls.assert_not_called()
+                self.assertEqual((self.svc.store.root / sid / "applied.json").read_bytes(), before)
+        (self.svc.store.root / sid / "applied.json").write_text("{broken", encoding="utf-8")
+        with patch.object(self.core, "tool", wraps=self.core.tool) as calls:
+            retry = self.svc.apply(sid, h)
+        self.assertEqual(retry["reason"], "invalid_applied_receipt")
+        calls.assert_not_called()
+
+    def test_partial_batch_preserves_success_and_failure_receipts(self):
+        out = self.create()
+        sid, h = out["snapshot"]["snapshot_id"], out["analysis"]["proposal_set_hash"]
+        write = self.core.tool
+        def fail_context(tool, args):
+            if tool == "upsert_context":
+                raise CoreUnavailable("down")
+            return write(tool, args)
+        with patch.object(self.core, "tool", side_effect=fail_context):
+            first = self.svc.apply(sid, h)
+        self.assertEqual(first["status"], "partial")
+        saved = self.svc.store.read_json(sid, "applied.json")
+        failed = next(r["proposal_id"] for r in first["results"] if r["outcome"] == "failed")
+        succeeded = [r["proposal_id"] for r in first["results"] if r["outcome"] == "created"]
+        with patch.object(self.core, "tool", wraps=write) as calls:
+            self.svc.apply(sid, h, succeeded[:1])
+        calls.assert_not_called()
+        self.assertEqual(self.svc.store.read_json(sid, "applied.json"), saved)
+        with patch.object(self.core, "tool", wraps=write) as calls:
+            retry = self.svc.apply(sid, h)
+        self.assertEqual(calls.call_count, 1)
+        self.assertEqual(retry["status"], "ok")
+        after = self.svc.store.read_json(sid, "applied.json")
+        self.assertEqual(after[failed]["failures"], [saved[failed]])
+        for pid in succeeded:
+            self.assertEqual(after[pid], saved[pid])
+
+    def test_core_conflict_is_preserved_and_never_translated_to_duplicate(self):
+        out = self.create()
+        sid, h = out["snapshot"]["snapshot_id"], out["analysis"]["proposal_set_hash"]
+        pset = self.svc.store.read_json(sid, "proposals.json")
+        p = next(p for p in pset["proposals"] if p["type"] == "context_update")
+        tool, args = contracts.core_write(p, sid)
+        self.core.tool(tool, args)  # Core effect exists, but no bound adapter receipt.
+        expected = self.core.tool(tool, args)
+        self.assertEqual(expected["data"]["reason"], "idempotency_conflict")
+        for _ in range(2):
+            with patch.object(self.core, "tool", wraps=self.core.tool) as calls:
+                got = self.svc.apply(sid, h, [p["proposal_id"]])
+            self.assertEqual(got["results"][0]["outcome"], "failed")
+            self.assertEqual(got["results"][0]["detail"], "idempotency_conflict")
+            calls.assert_called_once()
+            saved = self.svc.store.read_json(sid, "applied.json")[p["proposal_id"]]
+            self.assertEqual(saved["core_receipt"], expected)
+
+    def test_ambiguous_live_receipt_is_not_cached_as_success(self):
+        out = self.create()
+        sid, h = out["snapshot"]["snapshot_id"], out["analysis"]["proposal_set_hash"]
+        response = {"status": "ok", "data": {"applied": True, "reason": None, "task": {}}}
+        with patch.object(self.core, "tool", return_value=response):
+            first = self.svc.apply(sid, h, ["p1"])
+        self.assertEqual(first["results"][0]["outcome"], "failed")
+        saved = self.svc.store.read_json(sid, "applied.json")["p1"]
+        self.assertEqual(saved["core_receipt"], response)
+        with patch.object(self.core, "tool", wraps=self.core.tool) as calls:
+            retry = self.svc.apply(sid, h, ["p1"])
+        calls.assert_called_once()
+        self.assertEqual(retry["results"][0]["outcome"], "created")
+
+    def test_interrupted_batch_retains_earlier_receipts(self):
+        out = self.create()
+        sid, h = out["snapshot"]["snapshot_id"], out["analysis"]["proposal_set_hash"]
+        write = self.core.tool
+        def interrupt(tool, args):
+            if tool == "record_event":
+                raise RuntimeError("unexpected client interruption")
+            return write(tool, args)
+        with patch.object(self.core, "tool", side_effect=interrupt):
+            with self.assertRaisesRegex(RuntimeError, "interruption"):
+                self.svc.apply(sid, h)
+        saved = self.svc.store.read_json(sid, "applied.json")
+        self.assertEqual(set(saved), {"p1"})
+        with patch.object(self.core, "tool", wraps=write) as calls:
+            retry = self.svc.apply(sid, h)
+        self.assertEqual([c.args[0] for c in calls.call_args_list],
+                         ["record_event", "record_waiting", "upsert_context"])
+        self.assertEqual([r["outcome"] for r in retry["results"]], ["duplicate"] + ["created"] * 3)
+        self.assertEqual(self.svc.store.read_json(sid, "applied.json")["p1"], saved["p1"])
 
     def test_refusals_write_nothing(self):
         out = self.create()
