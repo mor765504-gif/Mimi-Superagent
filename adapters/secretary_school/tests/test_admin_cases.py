@@ -1,0 +1,264 @@
+"""Real S1/SQLite + Store transactions; TEST-ONLY U dispatch injection.
+
+No claim of named socket/MCP registration or deployed admin routing.
+"""
+import tempfile
+import unittest
+from datetime import datetime, timezone
+from pathlib import Path
+from unittest.mock import patch
+from assisthub_core import cases, context, contracts as c
+from assisthub_core.store import Store, open_reader
+from adapters.secretary_school import admin_cases as admin
+
+NOW=datetime(2026,10,7,4,tzinfo=timezone.utc)
+
+
+class AdminTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp=tempfile.TemporaryDirectory(prefix='assisthub-u-admin-',dir='/tmp');self.addCleanup(self.tmp.cleanup)
+        self.store=Store(Path(self.tmp.name)/'core.db',Path(self.tmp.name)/'blobs');self.addCleanup(self.store.close)
+        self.counter=0
+
+    def command(self,op,args,owner='legacy',scope='shared'):
+        with patch.dict(context.COMMANDS,{op:getattr(admin,op)}):
+            return self.store.command(op,args,NOW,owner_ref=owner,scope=scope)
+
+    def create(self,key='create',owner='legacy',scope='shared'):
+        return self.command('create_admin_case',dict(kind='visa',subject='Visa application',request_key=key),owner,scope)['case']
+
+    def evidence(self,case,phase,**facts):
+        self.counter+=1
+        env=c.make_envelope('manual','admin-'+str(self.counter),'admin_observation',
+             {'admin_observation':dict(case_id=case['case_id'],phase=phase,**facts)},NOW.isoformat())
+        self.store.ingest(env)
+        row=self.store.conn.execute('SELECT * FROM source_events WHERE idempotency_key=?',(env['idempotency_key'],)).fetchone()
+        return {k:row[k] for k in ('source','idempotency_key','version','content_hash')}
+
+    def phase(self,case,phase,expected_phase_version=0,owner='legacy',scope='shared',**facts):
+        return self.command('set_admin_phase',dict(case_id=case['case_id'],phase=phase,
+            expected_case_version=case['version'],expected_phase_version=expected_phase_version,
+            observation_ref=self.evidence(case,phase,**facts),request_key='phase:'+str(self.counter)),owner,scope)
+
+    def read(self,case,owner='legacy',scope='shared'):
+        return admin.read_admin_case(self.store.conn,case['case_id'],owner_ref=owner,scope=scope)
+
+    def test_acknowledgement_not_decision_or_close_and_real_context_link(self):
+        case=self.create(); result=self.phase(case,'acknowledged')
+        self.assertTrue(result['applied']); read=self.read(case)
+        self.assertEqual(read['phase'],'acknowledged')
+        self.assertEqual(read['case']['lifecycle'],'open');self.assertIsNone(read['case']['outcome'])
+        self.assertEqual(read['case']['version'],1)
+        self.assertEqual(read['phase_context']['domain'],'admin_phase')
+        self.assertEqual(read['phase_context']['subject_key'],'case:'+case['case_id']+':admin_phase')
+        self.assertEqual(read['phase_context']['owner_ref'],'legacy')
+        self.assertEqual(read['relations'][0]['object_id'],read['phase_context']['context_id'])
+
+    def test_needs_more_creates_steps_and_reuses_only_linked_waiting(self):
+        case=self.create()
+        args=dict(case_id=case['case_id'],expected_case_version=1,expected_phase_version=0,
+            observation_ref=self.evidence(case,'needs_more',supplement_title='Provide transcript',counterparty='Registrar'),
+            request_key='supplement1')
+        r=self.command('request_admin_supplement',args);self.assertTrue(r['applied'],r)
+        self.assertEqual(r['waiting']['status'],'needs_more');self.assertEqual(r['task']['status'],'open')
+        self.assertEqual(self.read(case)['phase'],'needs_more')
+        second=dict(args,expected_phase_version=r['phase_context']['version'],request_key='supplement2',
+            observation_ref=self.evidence(case,'needs_more',supplement_title='Provide signed transcript',counterparty='Registrar'),
+            task_id=r['task']['task_id'],expected_task_version=r['task']['version'],
+            waiting_id=r['waiting']['waiting_id'],expected_waiting_version=r['waiting']['version'])
+        r2=self.command('request_admin_supplement',second);self.assertTrue(r2['applied'],r2)
+        self.assertEqual(r2['task']['task_id'],r['task']['task_id'])
+        self.assertEqual(self.store.conn.execute('SELECT count(*) FROM tasks').fetchone()[0],1)
+        self.assertEqual(self.store.conn.execute('SELECT count(*) FROM waiting').fetchone()[0],1)
+
+    def test_explicit_decision_and_separate_CAS_close_no_sibling_closure(self):
+        case=self.create()
+        supplement=self.command('request_admin_supplement',dict(case_id=case['case_id'],expected_case_version=1,
+            expected_phase_version=0,request_key='steps',
+            observation_ref=self.evidence(case,'needs_more',supplement_title='Provide transcript',counterparty='Registrar')))
+        r=self.command('decide_admin_case',dict(case_id=case['case_id'],expected_case_version=1,
+            expected_phase_version=supplement['phase_context']['version'],outcome='granted',request_key='decision',
+            observation_ref=self.evidence(case,'decided',outcome='granted')))
+        self.assertTrue(r['applied']);self.assertEqual(r['case']['outcome'],'granted')
+        self.assertEqual(r['case']['lifecycle'],'open');self.assertEqual(r['case']['version'],2)
+        args=dict(case_id=case['case_id'],expected_case_version=1,expected_phase_version=r['phase_context']['version'],
+            request_key='close',observation_ref=self.evidence(case,'closed'))
+        stale=self.command('close_admin_case',args);self.assertEqual(stale['reason'],'version_conflict')
+        args['expected_case_version']=2
+        close=self.command('close_admin_case',args);self.assertTrue(close['applied']);self.assertEqual(close['case']['version'],3)
+        self.assertEqual(self.read(case)['phase'],'closed')
+        self.assertEqual(self.store.conn.execute('SELECT status FROM tasks').fetchone()[0],'open')
+        self.assertEqual(self.store.conn.execute('SELECT status FROM waiting').fetchone()[0],'needs_more')
+
+    def test_scoped_context_positive_and_step_authority_refusal(self):
+        case=self.create(owner='student',scope='school')
+        self.assertTrue(self.phase(case,'submitted',owner='student',scope='school')['applied'])
+        self.assertEqual(self.read(case,'student','school')['phase'],'submitted')
+        r=self.command('request_admin_supplement',dict(case_id=case['case_id'],expected_case_version=1,
+            expected_phase_version=1,request_key='steps',
+            observation_ref=self.evidence(case,'needs_more',supplement_title='Provide transcript',counterparty='Registrar')),
+            'student','school')
+        self.assertEqual(r['reason'],'authority_unavailable')
+        self.assertEqual(self.read(case,'student','school')['phase'],'submitted')
+        self.assertEqual(self.store.conn.execute('SELECT count(*) FROM tasks').fetchone()[0],0)
+        for owner,scope in (('other','school'),('student','other')):
+            with self.assertRaises(c.CommandAbort):self.read(case,owner,scope)
+
+    def test_later_stale_waiting_refusal_rolls_back_task_context_and_links(self):
+        case=self.create();r=self.command('request_admin_supplement',dict(case_id=case['case_id'],
+            expected_case_version=1,expected_phase_version=0,request_key='first',
+            observation_ref=self.evidence(case,'needs_more',supplement_title='First',counterparty='Registrar')))
+        self.store.command('update_waiting',{'waiting_id':r['waiting']['waiting_id'],'status':'received','expected_version':r['waiting']['version']})
+        before=self.read(case); count=self.store.conn.execute('SELECT count(*) FROM task_events').fetchone()[0]
+        r2=self.command('request_admin_supplement',dict(case_id=case['case_id'],expected_case_version=1,
+            expected_phase_version=1,request_key='second',waiting_id=r['waiting']['waiting_id'],expected_waiting_version=1,
+            observation_ref=self.evidence(case,'needs_more',supplement_title='Second',counterparty='Registrar')))
+        self.assertEqual(r2['reason'],'version_conflict')
+        self.assertEqual(self.read(case),before)
+        self.assertEqual(self.store.conn.execute('SELECT count(*) FROM tasks').fetchone()[0],1)
+        self.assertEqual(self.store.conn.execute('SELECT count(*) FROM task_events').fetchone()[0],count)
+
+    def test_later_context_refusal_rolls_back_successful_S1_decision_and_receipt(self):
+        case=self.create();self.phase(case,'submitted')
+        before=self.read(case)
+        r=self.command('decide_admin_case',dict(case_id=case['case_id'],expected_case_version=1,
+            expected_phase_version=0,outcome='rejected',request_key='decision-rollback',
+            observation_ref=self.evidence(case,'decided',outcome='rejected')))
+        self.assertEqual(r['reason'],'version_conflict')
+        self.assertEqual(self.read(case),before)
+        self.assertEqual(self.store.conn.execute('SELECT count(*) FROM case_events').fetchone()[0],1)
+
+    def test_later_real_waiting_refusal_rolls_back_created_task_and_phase_links(self):
+        from assisthub_core import waiting
+        case=self.create()
+        first=self.command('request_admin_supplement',dict(case_id=case['case_id'],expected_case_version=1,
+            expected_phase_version=0,request_key='first',observation_ref=self.evidence(case,'needs_more',
+                              supplement_title='First',counterparty='Registrar')))
+        before=self.read(case)
+        actual=waiting.update_waiting
+        def late_refusal(conn,args,now):
+            # TEST-ONLY dependent-call fault injection into the actual Core
+            # waiting evaluator after U has already created a task and links.
+            return actual(conn,dict(args,expected_version=args['expected_version']+1),now)
+        with patch.object(waiting,'update_waiting',late_refusal):
+            r=self.command('request_admin_supplement',dict(case_id=case['case_id'],expected_case_version=1,
+                expected_phase_version=1,waiting_id=first['waiting']['waiting_id'],
+                expected_waiting_version=first['waiting']['version'],request_key='later',
+                observation_ref=self.evidence(case,'needs_more',supplement_title='Later',counterparty='Registrar')))
+        self.assertEqual(r['reason'],'version_conflict');self.assertEqual(self.read(case),before)
+        self.assertEqual(self.store.conn.execute('SELECT count(*) FROM tasks').fetchone()[0],1)
+
+    def test_same_contact_different_case_cannot_use_sibling_waiting(self):
+        a=self.create('a');b=self.create('b')
+        r=self.command('request_admin_supplement',dict(case_id=a['case_id'],expected_case_version=1,
+            expected_phase_version=0,request_key='a:step',observation_ref=self.evidence(a,'needs_more',
+                                    supplement_title='Transcript',counterparty='Registrar')))
+        result=self.command('request_admin_supplement',dict(case_id=b['case_id'],expected_case_version=1,
+            expected_phase_version=0,request_key='b:step',waiting_id=r['waiting']['waiting_id'],expected_waiting_version=2,
+            observation_ref=self.evidence(b,'needs_more',supplement_title='Transcript',counterparty='Registrar')))
+        self.assertEqual(result['reason'],'case_step_not_linked');self.assertIsNone(self.read(b)['phase'])
+
+    def test_context_receipt_conflict_and_unchanged_wrong_evidence_fail_closed(self):
+        case=self.create();r=self.phase(case,'submitted')
+        args=dict(case_id=case['case_id'],phase='submitted',expected_case_version=1,expected_phase_version=1,
+            observation_ref=self.evidence(case,'submitted'),request_key='same-phase-new-source')
+        r2=self.command('set_admin_phase',args)
+        self.assertFalse(r2['applied']);self.assertEqual(r2['reason'],'phase_receipt_mismatch')
+        self.assertEqual(self.read(case)['phase_context'],r['phase_context'])
+
+    def test_source_case_phase_and_stale_revision_do_not_grant_permission(self):
+        case=self.create();other=self.create('other')
+        for ref in (self.evidence(other,'submitted'),self.evidence(case,'acknowledged')):
+            r=self.command('set_admin_phase',dict(case_id=case['case_id'],phase='submitted',expected_case_version=1,
+                expected_phase_version=0,request_key='forged'+str(self.counter),observation_ref=ref))
+            self.assertEqual(r['reason'],'admin_evidence_mismatch')
+        ref=self.evidence(case,'submitted')
+        env=c.make_envelope('manual','admin-'+str(self.counter),'admin_observation',
+            {'admin_observation':dict(case_id=case['case_id'],phase='acknowledged')},NOW.isoformat())
+        self.store.ingest(env)
+        r=self.command('set_admin_phase',dict(case_id=case['case_id'],phase='submitted',expected_case_version=1,
+            expected_phase_version=0,request_key='stale',observation_ref=ref))
+        self.assertEqual(r['reason'],'source_version_conflict')
+        self.assertIsNone(self.read(case)['phase'])
+
+    def test_decided_closed_not_generic_phase_and_strict_CAS(self):
+        case=self.create()
+        for phase in ('needs_more','decided','closed'):
+            with self.assertRaises(ValueError):self.phase(case,phase)
+        for version in (True,'1',None,0):
+            with self.assertRaises(ValueError):
+                self.command('set_admin_phase',dict(case_id=case['case_id'],phase='submitted',expected_case_version=version,
+                    expected_phase_version=0,request_key='invalid',observation_ref=self.evidence(case,'submitted')))
+        with self.assertRaises(ValueError):
+            self.command('create_admin_case',dict(kind='visa',subject='Visa',request_key='bad',owner_ref='forged'))
+
+    def test_read_only_and_withdrawn_phase_is_unknown(self):
+        case=self.create();r=self.phase(case,'processing')
+        conn=open_reader(self.store.db_path)
+        try:self.assertEqual(admin.read_admin_case(conn,case['case_id'],owner_ref='legacy',scope='shared')['phase'],'processing')
+        finally:conn.close()
+        self.store.command('withdraw_context',dict(subject_key=r['phase_context']['subject_key'],expected_version=1,request_key='withdraw'))
+        self.assertIsNone(self.read(case)['phase'])
+        self.assertIn('admin_phase_unavailable',self.read(case)['gaps'])
+
+    def test_actual_consumer_routes_only_finite_host_calls_and_host_supplies_key(self):
+        self.assertEqual(admin.AdminCaseConsumer().call('create_admin_case',{'kind':'visa','subject':'Visa'})['reason'],
+                         'student_admin_unconfigured')
+        outer=self
+        class HostPort:
+            # TEST-ONLY transport assembly, actual S1/Store evaluator underneath.
+            def command(self,operation,args):
+                return outer.command(operation,dict(args,request_key='host-generated'))
+            def read_admin_case(self,case_id):
+                return admin.read_admin_case(outer.store.conn,case_id,owner_ref='legacy',scope='shared')
+        consumer=admin.AdminCaseConsumer(HostPort())
+        case=consumer.call('create_admin_case',{'kind':'visa','subject':'Visa'})['case']
+        self.assertEqual(consumer.read(case['case_id'])['case'],case)
+        for field in ('request_key','owner_ref','scope'):
+            with self.assertRaises(ValueError):consumer.call('create_admin_case',{'kind':'visa','subject':'Visa',field:'forged'})
+        with self.assertRaises(ValueError):consumer.call('run_commands_atomically',{})
+
+    def test_late_relation_fault_rolls_back_context_task_waiting(self):
+        case=self.create();before=self.read(case)
+        actual=cases.link_case_object
+        def failed_link(conn,args,now,**binding):
+            if args['object_kind']=='waiting':raise c.CommandAbort(c.CommandRefusal('authority_unavailable'))
+            return actual(conn,args,now,**binding)
+        with patch.object(cases,'link_case_object',failed_link):
+            r=self.command('request_admin_supplement',dict(case_id=case['case_id'],expected_case_version=1,
+                expected_phase_version=0,request_key='late-link',observation_ref=self.evidence(case,'needs_more',
+                                        supplement_title='Transcript',counterparty='Registrar')))
+        self.assertEqual(r['reason'],'authority_unavailable');self.assertEqual(self.read(case),before)
+        for table in ('tasks','waiting','context_items','context_events','case_relations','task_events','waiting_events'):
+            self.assertEqual(self.store.conn.execute('SELECT count(*) FROM '+table).fetchone()[0],0,table)
+
+    def test_incomplete_evidence_and_duplicate_supplement_never_write_again(self):
+        case=self.create()
+        env=c.make_envelope('manual','incomplete','admin_observation',{
+            'admin_observation':{'case_id':case['case_id'],'phase':'submitted'},
+            'coverage_gaps':['attachment_missing']},NOW.isoformat())
+        self.store.ingest(env)
+        ref={'source':'manual','idempotency_key':env['idempotency_key'],'version':1,'content_hash':env['content_hash']}
+        r=self.command('set_admin_phase',dict(case_id=case['case_id'],phase='submitted',expected_case_version=1,
+            expected_phase_version=0,request_key='partial',observation_ref=ref))
+        self.assertEqual(r['reason'],'admin_evidence_unresolved');self.assertIsNone(self.read(case)['phase'])
+        args=dict(case_id=case['case_id'],expected_case_version=1,expected_phase_version=0,request_key='retry',
+            observation_ref=self.evidence(case,'needs_more',supplement_title='Transcript',counterparty='Registrar'))
+        self.assertTrue(self.command('request_admin_supplement',args)['applied'])
+        before=self.read(case)
+        retry=self.command('request_admin_supplement',args)
+        self.assertFalse(retry['applied']);self.assertEqual(self.read(case),before)
+        self.assertEqual(self.store.conn.execute('SELECT count(*) FROM tasks').fetchone()[0],1)
+
+    def test_explicit_corrected_outcome_keeps_real_decided_phase_and_new_evidence_link(self):
+        case=self.create()
+        first=self.command('decide_admin_case',dict(case_id=case['case_id'],expected_case_version=1,
+            expected_phase_version=0,outcome='rejected',request_key='first-decision',
+            observation_ref=self.evidence(case,'decided',outcome='rejected')))
+        second=self.command('decide_admin_case',dict(case_id=case['case_id'],expected_case_version=2,
+            expected_phase_version=first['phase_context']['version'],outcome='granted',request_key='correction',
+            observation_ref=self.evidence(case,'decided',outcome='granted')))
+        self.assertTrue(second['applied'],second);self.assertEqual(second['case']['outcome'],'granted')
+        self.assertEqual(second['case']['lifecycle'],'open');self.assertEqual(second['case']['version'],3)
+        self.assertEqual(second['phase_context'],first['phase_context'])
+        self.assertNotEqual(second['relations'][0]['source_ref'],first['relations'][0]['source_ref'])

@@ -49,6 +49,50 @@ class ResourcePort(Protocol):
     def resolve_uploaded_book(self, trusted_event: object) -> object: ...
 
 
+class StudentPackService:
+    """Host-assembled Student reader and optional trusted interpretation port.
+
+    Kept separate from the existing SchoolService learning workflow. No new
+    model tools or broker/auth bypass: Moodle uses its current bound read port;
+    deadline application requires an independently configured S2 host port.
+    """
+    def __init__(self, provider, *, interpretation_port=None, host_owner_ref='legacy',
+                 host_scope='shared', request_key_factory=None):
+        from assisthub_core.contracts import validate_host_binding
+        from uuid import uuid4
+        validate_host_binding(host_owner_ref,host_scope)
+        self.provider, self.interpretation_port = provider, interpretation_port
+        self.owner_ref,self.scope=host_owner_ref,host_scope
+        self.request_key_factory=request_key_factory or (lambda:'student-deadline:'+uuid4().hex)
+
+    def read(self, category, course_ref=None):
+        methods={'courses':'read_courses','assignments':'read_assignments',
+                 'deadlines':'read_deadlines','timetable':'read_timetable','attendance':'read_attendance'}
+        if category not in methods: raise ValueError('unsupported_student_read')
+        if category=='courses':
+            if course_ref is not None: raise ValueError('course_catalog_filter_not_supported')
+            return self.provider.read_courses()
+        return getattr(self.provider,methods[category])(course_ref)
+
+    def prepare_deadline(self,target,evidence):
+        """Host supplies actual readbacks/mapping; key and binding are host-only."""
+        from .deadline_mapping import build_deadline_candidate
+        return build_deadline_candidate(target,evidence,request_key=self.request_key_factory(),
+                                         owner_ref=self.owner_ref,scope=self.scope)
+
+    def submit_deadline(self, candidate):
+        from .deadline_mapping import DeadlineCandidate
+        if not isinstance(candidate,DeadlineCandidate): raise ValueError('deadline_candidate_required')
+        if candidate.unresolved or candidate.proposal is None:
+            return {'applied':False,'reason':'unresolved' if candidate.unresolved else 'unchanged'}
+        if self.interpretation_port is None:
+            return {'applied':False,'reason':'student_interpretation_unconfigured'}
+        # This callable is a host-only consumer. It is absent from School MCP
+        # and CoreMCP. S owns source authority/CAS/replay and atomic apply.
+        from assisthub_core.contracts import validate_interpretation_proposal
+        return self.interpretation_port.submit(validate_interpretation_proposal(candidate.proposal))
+
+
 class SchoolService:
     def __init__(self, core: CorePort, runner: ExecutionPort):
         self.core, self.runner = core, runner
