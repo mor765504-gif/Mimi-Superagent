@@ -20,7 +20,7 @@ Each package uses branch `codex/rc-d02-rN-20261007` and worktree `.worktrees/rc-
 | R2 | 01a114f4-002e-7043-b6c0-957f99350c0a | b1c2c05bd76fccd750c3d65d733a2e53445407bf | a8dd9b36472fb4127ff9a844a95d0fcb3e14fdf1; accepted, Core748/748 |
 | R3 | 01a114f4-00bb-7640-878b-037c3e946ebc | 5b6e6cb4f09d638364e9b66c99009a5507561f2c | a76bf2552813abc5343257d8f2b4a12e7ea9b01a; accepted |
 | R4 | 01a114f4-0157-7901-9ace-dff6fb1802d7 | d2956c8891f889e9978e66bdf7eb82e9879ff595 | 04328ada84293a89a74d94f6c329a2094baab352; accepted |
-| R5 | Sol CLI (see runtime header in raw log) | base3f4642c9931b374e9e1e3b0dc8b2ca37b09e9435 | implementing after R1 accepted/integrated |
+| R5 | 01a11508-a5ec-73d0-adfe-f955ac41d4ce (Sol CLI) | base3f4642c9931b374e9e1e3b0dc8b2ca37b09e9435 | implementing after R1 accepted/integrated |
 | R6 | 01a114f7-5419-7d21-9924-3cb2a1e3289c | a06ee0b00be749daca66644cf8ff71543b03c9fb | d7d198417535ae2c7ce37a4a5f2be53a2824175c; accepted |
 | R7 | 01a114f7-c2d5-7fd2-a467-3b6c28554c2d | a56c14f13bfa69f073c7ac581a1cc539380aa9e6 | e1703fe104ac94b45d56818bed5f39cd53fc549a; accepted |
 
@@ -75,6 +75,6 @@ These do not authorize I0 or domain implementation and are not acceptance waiver
 
 R1 repair f3166309: 40-test RED10 failures before fix; GREEN40/40 plus7/7 new regressions. Required inside CLI sandbox:732 collected/691 passed/40 errors/1 failure, socket permission restriction; preserved as ENVIRONMENT. Controller host required run and fresh bounded Luna gate pending. Repair changes only context.py and context scope tests.
 
-R1 final repair gate PASS at f3166309: independent Luna focused40/40 and11/11 own Store assertions; separate host Core732/732 exit0. Integrated at3f4642c9, Core required771/771 exit0. Original PRODUCT_DEFECT and sandbox ENVIRONMENT failures retained.
+R1 final repair gate PASS at f3166309: independent Luna focused40/40 and11/11 own Store assertions; separate host Core732/732 exit0. Integrated at3f4642c9, Core required766/766 exit0. Original PRODUCT_DEFECT and sandbox ENVIRONMENT failures retained.
 
 P0 R5 acceptance clarification: baseline is intentionally offline. Test-only host-bound adapter must connect actual Store/context code and actual MimiMemoryProvider, with real pinned Hermes ABC/loader and synthetic HOME where available; no duplicate fake business semantics. Bounded repair/consumer contract acceptance only. Real CoreClient/socket, default registration/factory and profile/deployment wiring stay explicit I0/RC gap, no transport invention. Precise new test path needs ownership approval; initial R5 prompt confines edits to existing assigned files.
