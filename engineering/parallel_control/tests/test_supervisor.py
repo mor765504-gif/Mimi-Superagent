@@ -53,11 +53,17 @@ class SupervisorTests(unittest.TestCase):
         self.assertEqual(restarted.start(attempt,binding),process)
         self.assertEqual(restarted.inspect(process).state,'RUNNING')
     def test_starting_without_identity_never_respawns(self):
+        from unittest.mock import patch
         supervisor,binding,attempt=self.setup_runner()
-        supervisor.reserve(attempt,binding)
-        with self.assertRaises(StartUnknown): supervisor.start(attempt,binding)
-        with self.assertRaises(StartUnknown): Supervisor(supervisor.root,bindings=(binding,)).start(attempt,binding)
+        token=supervisor.reserve(attempt,binding)
+        restarted=Supervisor(supervisor.root,bindings=(binding,))
+        with patch('engineering.parallel_control.supervisor.subprocess.Popen') as spawn:
+            for owner in (supervisor,restarted):
+                with self.assertRaises(StartUnknown) as raised: owner.start(attempt,binding)
+                self.assertEqual(raised.exception.start_token,token)
+            spawn.assert_not_called()
         self.assertEqual(supervisor.reconcile(attempt.attempt_id).state,'UNKNOWN')
+        self.assertFalse((supervisor.root/attempt.attempt_id/'guardian.log').exists())
     def test_pid_start_boot_and_runner_mismatch_never_kill(self):
         supervisor,binding,attempt,process=self.start()
         for forged in (replace(process,pid=os.getpid()),replace(process,start_identity='wrong'),
@@ -144,13 +150,75 @@ class SupervisorTests(unittest.TestCase):
 
     def test_two_callers_start_only_one_process(self):
         from concurrent.futures import ThreadPoolExecutor
+        from unittest.mock import patch
+        import fcntl
+        import threading
         supervisor,binding,attempt=self.setup_runner()
         second=Supervisor(supervisor.root,bindings=(binding,))
-        with ThreadPoolExecutor(max_workers=2) as pool:
-            results=list(pool.map(lambda owner: owner.start(attempt,binding),(supervisor,second)))
-        self.processes.append((supervisor,results[0]))
+        reserved=threading.Event()
+        release=threading.Event()
+        checkpoint=threading.Event()
+        follower=threading.local()
+        reserve=supervisor._reserve
+        flock=fcntl.flock
+        monotonic=time.monotonic
+        def pause_creator(*args):
+            result=reserve(*args)
+            reserved.set()
+            self.assertTrue(release.wait(5),'creator was not released')
+            return result
+        def observe_contention(fd,operation):
+            if getattr(follower,'active',False) and operation==fcntl.LOCK_EX:
+                try:
+                    return flock(fd,operation|fcntl.LOCK_NB)
+                except BlockingIOError:
+                    checkpoint.set()  # A real OS lock is held by the creator.
+            return flock(fd,operation)
+        def follower_clock():
+            if getattr(follower,'active',False):
+                follower.ticks+=1
+                return follower.ticks
+            return monotonic()
+        def start_follower():
+            follower.active=True
+            follower.ticks=0
+            return second.start(attempt,binding)
+        with patch.object(supervisor,'_reserve',side_effect=pause_creator), \
+                patch('engineering.parallel_control.supervisor.fcntl.flock',side_effect=observe_contention), \
+                patch('engineering.parallel_control.supervisor.time.monotonic',side_effect=follower_clock), \
+                patch('engineering.parallel_control.supervisor.subprocess.Popen',wraps=subprocess.Popen) as spawn:
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                first=pool.submit(supervisor.start,attempt,binding)
+                try:
+                    self.assertTrue(reserved.wait(5),'creator did not reserve STARTING')
+                    following=pool.submit(start_follower)
+                    following.add_done_callback(lambda _: checkpoint.set())
+                    # Without serialization, the follower's unchanged observation
+                    # deadline expires while the creator is paused before spawn.
+                    self.assertTrue(checkpoint.wait(5),'follower made no causal progress')
+                finally:
+                    release.set()
+                process=first.result(timeout=5)
+                self.processes.append((supervisor,process))
+                results=[process,following.result(timeout=5)]
+            self.assertEqual(sum('--guard' in call.args[0] for call in spawn.call_args_list),1)
         self.assertEqual(results[0],results[1])
         self.assertEqual(len(list(supervisor.root.glob('*/running.json'))),1)
+
+    def test_interrupted_creator_keeps_starting_unknown_never_respawns(self):
+        from unittest.mock import patch
+        supervisor,binding,attempt=self.setup_runner()
+        with patch.object(supervisor,'_launch',side_effect=RuntimeError('interrupted before spawn')):
+            with self.assertRaisesRegex(RuntimeError,'interrupted before spawn'):
+                supervisor.start(attempt,binding)
+        token=supervisor.reserve(attempt,binding)
+        restarted=Supervisor(supervisor.root,bindings=(binding,))
+        with patch('engineering.parallel_control.supervisor.subprocess.Popen') as spawn:
+            with self.assertRaises(StartUnknown) as raised: restarted.start(attempt,binding)
+            self.assertEqual(raised.exception.start_token,token)
+            spawn.assert_not_called()
+        self.assertEqual(restarted.reconcile(attempt.attempt_id).state,'UNKNOWN')
+        self.assertFalse((supervisor.root/attempt.attempt_id/'running.json').exists())
 
     def test_incomplete_start_journal_never_respawns(self):
         supervisor,binding,attempt=self.setup_runner()

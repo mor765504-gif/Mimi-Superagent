@@ -2,9 +2,12 @@
 import sqlite3
 import tempfile
 import unittest
+from datetime import datetime, timezone
 from pathlib import Path
+from unittest.mock import patch
 from assisthub_core import contracts
 from assisthub_core.store import Store, MIGRATIONS, SchemaError, open_reader
+from assisthub_core import tasks, waiting, events, context
 
 
 CONTEXT_V17_SQL = {
@@ -79,6 +82,76 @@ def source_v18_sql(old_sql):
 
 
 class IntegrationMigrations(unittest.TestCase):
+    def seed_v18(self, db):
+        with sqlite3.connect(db) as conn:
+            conn.row_factory = sqlite3.Row
+            for version, path in MIGRATIONS:
+                if version <= 18:
+                    conn.executescript(path.read_text())
+            conn.execute("INSERT INTO schema_meta VALUES ('schema_version','18')")
+            conn.execute("INSERT INTO schema_meta VALUES ('sentinel','preserved')")
+            now = datetime(2026, 10, 7, tzinfo=timezone.utc)
+            tasks.record_task(conn, {"title": "old task", "request_key": "task-old"}, now)
+            waiting.record_waiting(conn, {"subject": "old waiting", "request_key": "waiting-old"}, now)
+            events.record_event(conn, {"title": "old event", "starts_at": "2026-10-08T01:00:00+00:00",
+                "ends_at": "2026-10-08T02:00:00+00:00", "request_key": "event-old"}, now)
+            context.upsert_context(conn, {"subject_key": "old", "summary": "old scoped context",
+                "request_key": "context-old"}, now, owner_ref="fixture", scope="private")
+            conn.execute("INSERT INTO blobs VALUES ('fixture','text/plain',1,'today')")
+            definitions = dict(conn.execute("SELECT name,sql FROM sqlite_master WHERE type='table'"))
+            rows = {t: [tuple(r) for r in conn.execute('SELECT * FROM "'+t+'"')]
+                    for t in definitions if t != 'schema_meta'}
+        return definitions, rows
+
+    def test_v18_to_v19_preserves_all_tables_rows_and_foreign_keys(self):
+        self.assertEqual(contracts.SCHEMA_VERSION, 19)
+        with tempfile.TemporaryDirectory() as td:
+            db = Path(td)/'db'
+            definitions, rows = self.seed_v18(db)
+            with Store(db, Path(td)/'blobs') as st:
+                self.assertEqual(st.conn.execute("SELECT value FROM schema_meta WHERE key='schema_version'").fetchone()[0], '19')
+                for table, sql in definitions.items():
+                    self.assertEqual(st.conn.execute('SELECT sql FROM sqlite_master WHERE name=?', (table,)).fetchone()[0], sql)
+                    if table != 'schema_meta':
+                        self.assertEqual([tuple(r) for r in st.conn.execute('SELECT * FROM "'+table+'"')], rows[table])
+                self.assertEqual(st.conn.execute("SELECT value FROM schema_meta WHERE key='sentinel'").fetchone()[0], 'preserved')
+                for table in ('cases', 'case_relations', 'case_events', 'interpretation_receipts'):
+                    self.assertEqual(st.conn.execute('SELECT count(*) FROM '+table).fetchone()[0], 0)
+                self.assertEqual(st.conn.execute('PRAGMA foreign_key_check').fetchall(), [])
+                self.assertEqual(st.conn.execute('PRAGMA integrity_check').fetchone()[0], 'ok')
+            with Store(db, Path(td)/'blobs') as reopened:
+                self.assertEqual(reopened.conn.execute('PRAGMA integrity_check').fetchone()[0], 'ok')
+
+    def test_failed_v19_migration_rolls_back_prior_ddl_and_preserves_v18(self):
+        with tempfile.TemporaryDirectory() as td:
+            db = Path(td)/'db'
+            definitions, rows = self.seed_v18(db)
+            with sqlite3.connect(db) as conn:
+                conn.execute('CREATE TABLE interpretation_receipts(sentinel TEXT)')
+                conn.execute("INSERT INTO interpretation_receipts VALUES ('collision-fixture')")
+            with self.assertRaises(sqlite3.OperationalError):
+                Store(db, Path(td)/'blobs')
+            with sqlite3.connect(db) as conn:
+                self.assertEqual(conn.execute("SELECT value FROM schema_meta WHERE key='schema_version'").fetchone()[0], '18')
+                for table in ('cases', 'case_relations', 'case_events'):
+                    self.assertIsNone(conn.execute("SELECT name FROM sqlite_master WHERE name=?", (table,)).fetchone())
+                for table, old in rows.items():
+                    self.assertEqual(conn.execute('SELECT * FROM "'+table+'"').fetchall(), old)
+                self.assertEqual(conn.execute('SELECT * FROM interpretation_receipts').fetchall(), [('collision-fixture',)])
+
+    def test_v18_supported_reader_and_writer_refuse_v19_without_writes(self):
+        with tempfile.TemporaryDirectory() as td:
+            db = Path(td)/'db'
+            with Store(db, Path(td)/'blobs') as st:
+                self.assertEqual(st.conn.execute("SELECT value FROM schema_meta WHERE key='schema_version'").fetchone()[0], '19')
+            with patch.object(contracts, 'SCHEMA_VERSION', 18):
+                with self.assertRaises(SchemaError):
+                    open_reader(db)
+                with self.assertRaises(SchemaError):
+                    Store(db, Path(td)/'blobs')
+            with sqlite3.connect(db) as conn:
+                self.assertEqual(conn.execute("SELECT value FROM schema_meta WHERE key='schema_version'").fetchone()[0], '19')
+
     def test_zero_and_existing_baselines(self):
         for baseline in (0, 8, 9):
             with self.subTest(baseline=baseline), tempfile.TemporaryDirectory() as td:

@@ -16,9 +16,10 @@ from .research.service import ResearchService
 from .resources.service import ResourceService
 from .learning.service import LearningService
 from .travel.contracts import TravelError
+from .memory_service import MemoryService, validate_memory_bindings
 
-SERVICE_OPS = ('research', 'resources', 'learning', 'skills_release', 'promotions', 'learning_host', 'materials')
-HOST_ONLY_OPS = ('learning_host', 'skills_release', 'materials')
+SERVICE_OPS = ('research', 'resources', 'learning', 'skills_release', 'promotions', 'learning_host', 'materials', 'memory')
+HOST_ONLY_OPS = ('learning_host', 'skills_release', 'materials', 'memory')
 RESEARCH_OPERATIONS = frozenset(('create_research_request', 'begin_attempt',
     'cancel_research_request', 'attempt_active', 'record_research_result',
     'record_usage_refs', 'read_research_result'))
@@ -58,7 +59,8 @@ def _invoke(service, operation, args):
 
 
 class CoreServiceHost:
-    def __init__(self, store, scopes=None, release_factory=None, clock=None, p34_key=None):
+    def __init__(self, store, scopes=None, release_factory=None, clock=None, p34_key=None, memory_bindings=None):
+        memory_bindings = validate_memory_bindings(memory_bindings)
         self.store = store
         self.material_staging_dir = os.environ.get('ASSISTHUB_MATERIAL_STAGING_DIR')
         self.material_max_bytes = 100*1024*1024
@@ -73,6 +75,7 @@ class CoreServiceHost:
                 raise ValueError('material_size_limit_config')
 
         self.clock = clock or (lambda: datetime.now(timezone.utc))
+        self.memory = MemoryService(store, memory_bindings, self.clock)
         self.scopes = environment_scopes() if scopes is None else scopes
         self.research, self.resources, self.learning, self.promotions = {}, {}, {}, {}
         for key, identity in self.scopes.items():
@@ -112,6 +115,16 @@ class CoreServiceHost:
     def call(self, domain, request, *, privileged=False, p34_authenticated=False):
         if domain in HOST_ONLY_OPS and not privileged:
             raise ServiceRejected("host_channel_required")
+        if domain == 'memory':
+            if (not isinstance(request, dict) or set(request) != {'selector', 'operation', 'args'}
+                    or not isinstance(request['operation'], str) or not isinstance(request['args'], dict)):
+                raise ContractError('invalid_memory_request')
+            try:
+                return self.memory.call(request['operation'], request['args'], request['selector'])
+            except ContractError:
+                raise
+            except (ValueError, LookupError, PermissionError, TypeError) as exc:
+                raise ServiceRejected(str(exc)) from exc
         if not isinstance(request, dict) or set(request) - {'scope', 'operation', 'args'}:
             raise ContractError('invalid_service_request')
         operation, args = request.get('operation'), request.get('args', {})

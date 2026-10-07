@@ -263,12 +263,14 @@ class ContextScopeTests(unittest.TestCase):
         self.assertEqual(context.get_context(self.store.conn)[0]['scope'], 'shared')
 
     def test_empty_database_reaches_v18(self):
-        self.assertEqual(self.store.conn.execute("SELECT value FROM schema_meta WHERE key='schema_version'").fetchone()[0], '18')
+        from assisthub_core import contracts
+        self.assertEqual(self.store.conn.execute("SELECT value FROM schema_meta WHERE key='schema_version'").fetchone()[0], str(contracts.SCHEMA_VERSION))
         self.assertEqual(self.store.conn.execute('PRAGMA foreign_key_check').fetchall(), [])
 
 
 class ContextMigrationTests(unittest.TestCase):
     def test_v16_upgrade_preserves_rows_events_and_reader_does_not_upgrade(self):
+        from assisthub_core import contracts
         with tempfile.TemporaryDirectory() as td:
             root = Path(td); db = root/'db'
             with sqlite3.connect(db) as conn:
@@ -285,7 +287,7 @@ class ContextMigrationTests(unittest.TestCase):
             finally:
                 reader.close()
             with Store(db, root/'blobs') as store:
-                self.assertEqual(store.conn.execute("SELECT value FROM schema_meta WHERE key='schema_version'").fetchone()[0], '18')
+                self.assertEqual(store.conn.execute("SELECT value FROM schema_meta WHERE key='schema_version'").fetchone()[0], str(contracts.SCHEMA_VERSION))
                 item = context.get_context(store.conn)[0]
                 self.assertEqual((item['context_id'], item['version'], item['owner_ref'], item['scope']),
                                  ('c', 4, 'legacy', 'shared'))

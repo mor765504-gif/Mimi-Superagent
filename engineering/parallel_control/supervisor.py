@@ -219,10 +219,15 @@ class Supervisor:
         return self._reserve(attempt, binding)[1]['start_token']
 
     def start(self, attempt: Attempt, binding: RunnerBinding) -> ProcessRef:
-        path, record, created = self._reserve(attempt, binding)
-        if created and attempt.state != 'RESERVED':
-            raise StartUnknown(record['start_token'])
-        return self._launch(attempt.attempt_id, path, record, created)
+        self._validate(attempt, binding)
+        # Serialize this attempt through acknowledgement, so a concurrent caller
+        # cannot time out while its creator is still launching. Caller death
+        # releases the lock; a retained STARTING still never permits respawn.
+        with _lock(self.root / ('.start-' + attempt.attempt_id + '.lock')):
+            path, record, created = self._reserve(attempt, binding)
+            if created and attempt.state != 'RESERVED':
+                raise StartUnknown(record['start_token'])
+            return self._launch(attempt.attempt_id, path, record, created)
 
     def _launch(self, attempt_id, path, record, created):
         if created:
@@ -327,39 +332,42 @@ class Supervisor:
         no HostContext is accepted from the worker or written into its environment.
         """
         self._validate(attempt, binding)
-        view = client.snapshot(repo_id)
-        current = next((a for a in view.attempts if a.attempt_id == attempt.attempt_id), None)
-        if (current is None or current.task_id != attempt.task_id or current.generation != attempt.generation
-                or current.runner_ref != binding.runner_ref):
-            raise PermissionError('attempt was not claimed through the host control channel')
-        path, record, created = self._reserve(current, binding)
-        if current.state == 'RESERVED':
-            request = ControlRequest(request_id='start-' + record['start_token'],
-                expected_revision=view.revision, action='transition',
-                payload=Transition(entity_kind='attempt', entity_id=current.attempt_id, state='STARTING'))
-            result = self._dispatch_once(path, 'publish-starting', request, client)
-            if result.status != 'ok':
-                raise PermissionError('control admission ' + result.status)
-        elif created:
-            # The database says STARTING/RUNNING, but local identity is missing.
-            # It may have spawned before the local journal was lost. Never retry.
-            raise StartUnknown(record['start_token'])
-        process = self._launch(current.attempt_id, path, record, created)
-        # Fast processes may already have exited. Publish RUNNING identity first;
-        # the host separately calls publish_control with a verified exit callback.
-        view = client.snapshot(repo_id)
-        current = next(a for a in view.attempts if a.attempt_id == current.attempt_id)
-        if current.state in ('STARTING', 'UNKNOWN'):
-            request = ControlRequest(request_id='running-' + process.start_token,
-                expected_revision=view.revision, action='transition',
-                payload=Transition(entity_kind='attempt', entity_id=current.attempt_id,
-                                   state='RUNNING', process_ref=process))
-            result = self._dispatch_once(path, 'publish-running', request, client)
-            if result.status != 'ok':
+        # Share the same start lock with standalone callers, including the
+        # controlled snapshot/admission and RUNNING publication acknowledgement.
+        with _lock(self.root / ('.start-' + attempt.attempt_id + '.lock')):
+            view = client.snapshot(repo_id)
+            current = next((a for a in view.attempts if a.attempt_id == attempt.attempt_id), None)
+            if (current is None or current.task_id != attempt.task_id or current.generation != attempt.generation
+                    or current.runner_ref != binding.runner_ref):
+                raise PermissionError('attempt was not claimed through the host control channel')
+            path, record, created = self._reserve(current, binding)
+            if current.state == 'RESERVED':
+                request = ControlRequest(request_id='start-' + record['start_token'],
+                    expected_revision=view.revision, action='transition',
+                    payload=Transition(entity_kind='attempt', entity_id=current.attempt_id, state='STARTING'))
+                result = self._dispatch_once(path, 'publish-starting', request, client)
+                if result.status != 'ok':
+                    raise PermissionError('control admission ' + result.status)
+            elif created:
+                # The database says STARTING/RUNNING, but local identity is missing.
+                # It may have spawned before the local journal was lost. Never retry.
+                raise StartUnknown(record['start_token'])
+            process = self._launch(current.attempt_id, path, record, created)
+            # Fast processes may already have exited. Publish RUNNING identity first;
+            # the host separately calls publish_control with a verified exit callback.
+            view = client.snapshot(repo_id)
+            current = next(a for a in view.attempts if a.attempt_id == current.attempt_id)
+            if current.state in ('STARTING', 'UNKNOWN'):
+                request = ControlRequest(request_id='running-' + process.start_token,
+                    expected_revision=view.revision, action='transition',
+                    payload=Transition(entity_kind='attempt', entity_id=current.attempt_id,
+                                       state='RUNNING', process_ref=process))
+                result = self._dispatch_once(path, 'publish-running', request, client)
+                if result.status != 'ok':
+                    raise StartUnknown(process.start_token)
+            elif current.process_ref != process:
                 raise StartUnknown(process.start_token)
-        elif current.process_ref != process:
-            raise StartUnknown(process.start_token)
-        return process
+            return process
 
     def publish_control(self, attempt_id: str, *, client, repo_id: str, confirm_exit=None) -> ControlResult:
         """Publish observed lifecycle to P1, idempotently; never release claims here.

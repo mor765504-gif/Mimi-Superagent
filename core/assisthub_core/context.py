@@ -118,6 +118,8 @@ def upsert_context(conn, args, now, *, owner_ref="legacy", scope="shared"):
     stamp = _utc(now)
     item = _by_subject(conn, subject_key, owner_ref, scope)
     if item is None:
+        if args.get('expected_version') is not None and args['expected_version'] != 0:
+            return {"applied": False, "reason": "version_conflict", "context": None}
         context_id = uuid.uuid4().hex
         conn.execute(
             "INSERT INTO context_items (context_id, subject_key, domain, summary, lifecycle, importance, "

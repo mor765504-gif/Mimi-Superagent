@@ -10,7 +10,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-HERMES_SOURCE = Path.home() / '.hermes/hermes-agent'
+HERMES_SOURCE = Path('/Users/run176504/.hermes/hermes-agent')
 PLUGIN = Path(__file__).resolve().parents[1]
 
 
@@ -146,7 +146,7 @@ class MemoryCase(unittest.TestCase):
         self.b = Path(self.tmp.name, 'b')
         self.a.mkdir()
         self.b.mkdir()
-        self.env = patch.dict(os.environ, {'HERMES_HOME': str(self.a),
+        self.env = patch.dict(os.environ, {'HOME': str(self.a), 'HERMES_HOME': str(self.a),
                                           'HERMES_ENABLE_PROJECT_PLUGINS': '0'})
         self.env.start()
         self.addCleanup(self.env.stop)

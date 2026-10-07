@@ -77,7 +77,7 @@ class WireRuntime(unittest.TestCase):
     def test_factory_requires_host_socket_and_pins_identity_environment(self):
         with self.assertRaises(ValueError):runtime_factory(dict(self.config,core_host_socket=self.config['core_socket']),environ=self.env)
         service=self.service();self.assertEqual(service.host['owner_ref'],'synthetic-owner')
-        self.assertEqual(contracts.SCHEMA_VERSION,18)
+        self.assertEqual(int(self.store.conn.execute("SELECT value FROM schema_meta WHERE key='schema_version'").fetchone()[0]), contracts.SCHEMA_VERSION)
 
     def test_gateway_owner_is_separate_from_legacy_tool_context(self):
         from assisthub_core.server import CoreServer, _RequestHandler

@@ -43,7 +43,7 @@ from assisthub_core import contracts
 
 PROTOCOL_VERSION = "1"
 MAX_LINE_BYTES = 8 * 1024 * 1024
-OPS = ("p34", "ping", "ingest", "record_usage", "report_health", "tool", "travel", "subscriptions", "research", "resources", "learning", "skills_release", "promotions", "learning_host", "subscription_provider_balance", "materials")
+OPS = ("p34", "ping", "ingest", "record_usage", "report_health", "tool", "travel", "subscriptions", "research", "resources", "learning", "skills_release", "promotions", "learning_host", "subscription_provider_balance", "materials", "memory")
 ERROR_CODES = ("BAD_REQUEST", "UNKNOWN_OP", "INTERNAL", "SERVICE_REJECTED", "SERVICE_UNAVAILABLE")
 
 
@@ -111,6 +111,11 @@ class CoreClient:
 
     def research(self, operation, args=None, *, scope="secretary"):
         return self.service("research", operation, args, scope=scope)
+
+    def memory(self, operation, args=None, *, selector):
+        """Host-only IPC. Opaque selector resolves server-owned identity and grants."""
+        return self.call('memory', {'selector': selector, 'operation': operation,
+                                    'args': {} if args is None else args})
 
     def resources(self, operation, args=None, *, scope="frugal"):
         return self.service("resources", operation, args, scope=scope)
