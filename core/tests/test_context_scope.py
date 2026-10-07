@@ -7,6 +7,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from assisthub_core import context
+from assisthub_core.tasks import TaskInputError
 from assisthub_core.store import Store, MIGRATIONS, open_reader
 from assisthub_core.tools.registry import ToolContext, call_tool
 
@@ -318,15 +319,116 @@ class ContextMigrationTests(unittest.TestCase):
             self.assertFalse(conn.in_transaction)
 
 
+class MemorySnapshotTests(unittest.TestCase):
+    setUp = ContextScopeTests.setUp
+    write = ContextScopeTests.write
+    read = ContextScopeTests.read
+
+    def snapshot(self, owner='alice', scope='shared'):
+        return context.get_memory_snapshot(self.store.conn, owner_ref=owner, scope=scope, now=NOW)
+
+    def test_snapshot_revision_tracks_low_version_updates_and_new_subjects(self):
+        self.assertEqual(self.snapshot()['scope_revision'], '0')
+        for version in range(1, 5):
+            self.write(subject_key='high', summary='high %d' % version)
+        before = self.snapshot()
+        self.write(subject_key='low', summary='low 1')
+        created = self.snapshot()
+        self.write(subject_key='low', summary='low 2', expected_version=1)
+        updated = self.snapshot()
+        self.assertEqual([s['scope_revision'] for s in (before, created, updated)], ['4', '5', '6'])
+        self.assertEqual(max(r['version'] for r in updated['facts']), 4)
+        self.write(subject_key='low', summary='low 2')
+        self.assertEqual(self.snapshot(), updated)
+
+    def test_snapshot_binding_revision_isolation_and_read_only_reader(self):
+        self.write()
+        snapshot = self.snapshot()
+        self.write('bob', summary='foreign owner')
+        self.write(scope='working:t', summary='foreign scope')
+        self.assertEqual(self.snapshot(), snapshot)
+        self.assertEqual(self.snapshot('nobody')['scope_revision'], '0')
+        self.assertEqual(self.snapshot('bob')['scope_revision'], '2')
+        self.assertEqual(self.snapshot(scope='working:t')['scope_revision'], '3')
+        reader = open_reader(self.store.db_path)
+        try:
+            self.assertEqual(context.get_memory_snapshot(reader, owner_ref='alice', scope='shared', now=NOW), snapshot)
+            self.assertFalse(reader.in_transaction)
+        finally:
+            reader.close()
+        with self.assertRaises(TaskInputError):
+            context.get_memory_snapshot(self.store.conn, owner_ref='', scope='shared')
+
+    def test_snapshot_tombstone_has_only_metadata_and_no_withdrawn_content(self):
+        self.write(summary='SYNTHETIC_PRIVATE', domain='private', source_ref='private-ref')
+        receipt = self.store.command('withdraw_context', dict(subject_key='subject', expected_version=1),
+                                     NOW, owner_ref='alice')
+        snapshot = self.snapshot()
+        self.assertEqual(snapshot['facts'], [])
+        self.assertEqual(snapshot['scope_revision'], '2')
+        self.assertEqual(snapshot['tombstones'], [dict(subject_key='subject', version=2,
+                                                     updated_at=receipt['context']['updated_at'])])
+        self.assertNotIn('PRIVATE', str(snapshot))
+        self.assertNotIn('private-ref', str(snapshot))
+        self.assertEqual(self.read(include_historical=True), [])
+        self.assertNotIn('SYNTHETIC_PRIVATE', str(self.store.conn.execute('SELECT * FROM context_events').fetchall()))
+
+    def test_snapshot_excludes_historical_and_expired_facts_without_losing_revision(self):
+        self.write(subject_key='historical', lifecycle='historical')
+        self.write(subject_key='expired', valid_until='2020-01-01')
+        self.write(subject_key='current', lifecycle='stable', valid_until='2030-01-01')
+        snapshot = self.snapshot()
+        self.assertEqual(snapshot['scope_revision'], '3')
+        self.assertEqual([r['subject_key'] for r in snapshot['facts']], ['current'])
+        self.assertEqual(snapshot['tombstones'], [])
+
+
 class ContextWithdrawalTests(unittest.TestCase):
     setUp = ContextScopeTests.setUp
     write = ContextScopeTests.write
     read = ContextScopeTests.read
 
+    def test_withdraw_requires_expected_version_and_rejects_stale_correction(self):
+        self.write()
+        corrected = self.write(summary='corrected', expected_version=1)['context']
+        events = self.store.conn.execute('SELECT * FROM context_events').fetchall()
+        with self.assertRaisesRegex(TaskInputError, 'expected_version_required'):
+            self.store.command('withdraw_context', {'subject_key':'subject'}, NOW, owner_ref='alice')
+        for invalid in (True, '2', -1, 0):
+            with self.subTest(invalid=invalid), self.assertRaises(TaskInputError):
+                self.store.command('withdraw_context', dict(subject_key='subject', expected_version=invalid),
+                                   NOW, owner_ref='alice')
+        stale = self.store.command('withdraw_context', dict(subject_key='subject', expected_version=1),
+                                   NOW, owner_ref='alice')
+        self.assertEqual((stale['applied'], stale['reason']), (False, 'version_conflict'))
+        self.assertEqual(self.read(), [corrected])
+        self.assertEqual(self.store.conn.execute('SELECT * FROM context_events').fetchall(), events)
+        self.assertFalse(self.store.conn.in_transaction)
+
+    def test_withdraw_replay_preserves_original_cas_and_rejects_changed_cas(self):
+        self.write()
+        args = dict(subject_key='subject', expected_version=1, request_key='forget')
+        first = self.store.command('withdraw_context', args, NOW, owner_ref='alice')
+        events = self.store.conn.execute('SELECT * FROM context_events').fetchall()
+        self.assertTrue(first['applied'])
+        replay = self.store.command('withdraw_context', args, NOW, owner_ref='alice')
+        self.assertEqual(replay['reason'], 'already_recorded')
+        changed = self.store.command('withdraw_context', dict(args, expected_version=2), NOW, owner_ref='alice')
+        self.assertEqual(changed['reason'], 'idempotency_conflict')
+        self.assertEqual(self.store.conn.execute('SELECT * FROM context_events').fetchall(), events)
+
+    def test_nonreplay_missing_subject_still_requires_expected_version(self):
+        with self.assertRaisesRegex(TaskInputError, 'expected_version_required'):
+            self.store.command('withdraw_context', {'subject_key':'missing'}, NOW, owner_ref='alice')
+        missing = self.store.command('withdraw_context', dict(subject_key='missing', expected_version=1),
+                                     NOW, owner_ref='alice')
+        self.assertEqual((missing['applied'], missing['reason']), (False, 'not_found'))
+        self.assertEqual(self.store.conn.execute('SELECT COUNT(*) FROM context_events').fetchone()[0], 0)
+
     def test_withdraw_key_cannot_acknowledge_another_subject(self):
         self.write(summary='synthetic private summary')
         target = self.write(subject_key='another')['context']
-        withdrawn = self.store.command('withdraw_context', {'subject_key':'subject', 'request_key':'forget'},
+        withdrawn = self.store.command('withdraw_context', {'subject_key':'subject', 'request_key':'forget', 'expected_version':1},
                                        NOW, owner_ref='alice')['context']
         rows = self.store.conn.execute('SELECT * FROM context_items').fetchall()
         events = self.store.conn.execute('SELECT * FROM context_events').fetchall()
@@ -365,13 +467,14 @@ class ContextWithdrawalTests(unittest.TestCase):
         self.write(summary='synthetic private summary', request_key='create')
         self.store.command('close_context', {'subject_key':'subject', 'request_key':'close'},
                            NOW, owner_ref='alice')
-        withdrawn = self.store.command('withdraw_context', {'subject_key':'subject', 'request_key':'forget'},
+        withdrawn = self.store.command('withdraw_context', {'subject_key':'subject', 'request_key':'forget', 'expected_version':2},
                                        NOW, owner_ref='alice')['context']
         events = self.store.conn.execute('SELECT * FROM context_events').fetchall()
         for key, reason in (('create', 'idempotency_conflict'), ('close', 'idempotency_conflict'),
                             ('forget', 'already_recorded'), ('unused', 'withdrawn')):
             with self.subTest(key=key):
-                replay = self.store.command('withdraw_context', {'subject_key':' SUBJECT ', 'request_key':key},
+                replay = self.store.command('withdraw_context', {'subject_key':' SUBJECT ', 'request_key':key,
+                                                                     'expected_version':3 if key == 'unused' else 2},
                                             NOW, owner_ref='alice')
                 self.assertEqual((replay['applied'], replay['reason']), (False, reason))
                 self.assertEqual(replay['context'], withdrawn)
@@ -383,7 +486,7 @@ class ContextWithdrawalTests(unittest.TestCase):
             for owner, scope in (('alice', 'shared'), ('bob', 'shared'), ('alice', 'working:t')):
                 with self.subTest(command=command, owner=owner, scope=scope):
                     self.write(owner, scope, subject_key=command)
-                    args = {'subject_key':command, 'request_key':command}
+                    args = {'subject_key':command, 'request_key':command, 'expected_version':1}
                     result = self.store.command(command, args, NOW, owner_ref=owner, scope=scope)
                     self.assertTrue(result['applied'])
                     rows = self.store.conn.execute('SELECT * FROM context_items').fetchall()
@@ -402,7 +505,7 @@ class ContextWithdrawalTests(unittest.TestCase):
 
     def test_withdrawal_is_terminal_even_for_replayed_or_current_upserts(self):
         item = self.write(request_key='create')['context']
-        r = self.store.command('withdraw_context', {'subject_key':'subject','request_key':'forget'}, NOW,
+        r = self.store.command('withdraw_context', {'subject_key':'subject','request_key':'forget','expected_version':1}, NOW,
                                owner_ref='alice')
         self.assertTrue(r['applied'])
         self.assertEqual(r['context']['lifecycle'], 'withdrawn')
@@ -414,7 +517,7 @@ class ContextWithdrawalTests(unittest.TestCase):
 
     def test_withdraw_replay_is_scoped_and_does_not_reveal_content(self):
         self.write(); self.write('bob')
-        args = {'subject_key':'subject','request_key':'same'}
+        args = {'subject_key':'subject','request_key':'same','expected_version':1}
         a = self.store.command('withdraw_context', args, NOW, owner_ref='alice')
         b = self.store.command('withdraw_context', args, NOW, owner_ref='bob')
         self.assertTrue(a['applied'] and b['applied'])
@@ -425,7 +528,7 @@ class ContextWithdrawalTests(unittest.TestCase):
 
     def test_replay_after_withdrawal_uses_redacted_current_row(self):
         self.write(summary='synthetic private summary', request_key='create')
-        withdrawn = self.store.command('withdraw_context', {'subject_key':'subject','request_key':'forget'},
+        withdrawn = self.store.command('withdraw_context', {'subject_key':'subject','request_key':'forget','expected_version':1},
                                        NOW, owner_ref='alice')['context']
         events = self.store.conn.execute('SELECT * FROM context_events').fetchall()
         for key in ('create', 'forget'):
@@ -435,7 +538,7 @@ class ContextWithdrawalTests(unittest.TestCase):
         close = self.store.command('close_context', {'subject_key':'subject','request_key':'create'},
                                    NOW, owner_ref='alice')
         self.assertEqual(close['reason'], 'withdrawn')
-        again = self.store.command('withdraw_context', {'subject_key':'subject','request_key':'forget'},
+        again = self.store.command('withdraw_context', {'subject_key':'subject','request_key':'forget','expected_version':1},
                                    NOW, owner_ref='alice')
         self.assertEqual(again['reason'], 'already_recorded')
         self.assertEqual(again['context'], withdrawn)
@@ -452,5 +555,5 @@ class ContextWithdrawalTests(unittest.TestCase):
         for field in ('owner_ref', 'scope'):
             response = call_tool('withdraw_context', {'subject_key':'subject',field:'bob'}, ctx)
             self.assertEqual(response['error'], 'host_bound_context')
-        self.assertTrue(call_tool('withdraw_context', {'subject_key':'subject'}, ctx)['data']['applied'])
+        self.assertTrue(call_tool('withdraw_context', {'subject_key':'subject','expected_version':1}, ctx)['data']['applied'])
         self.assertEqual(call_tool('get_context', {'include_historical':True}, ctx)['data']['items'], [])
