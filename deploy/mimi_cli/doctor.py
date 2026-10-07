@@ -6,6 +6,7 @@ import stat
 import sys
 
 from .config import load_config, projections, safe_path, validate_config
+from .payload import PLUGIN_FILES
 
 
 def _check(state, reason, **facts):
@@ -180,7 +181,22 @@ def observe(root):
         checks['hermes_projection'] = _check('healthy', 'owned_projection_aligned')
     except (OSError, ValueError, AttributeError):
         checks['hermes_projection'] = _check('invalid', 'owned_projection_missing_or_drifted')
-    checks['native_profile'] = _check('unverified', 'native_provider_activation_deferred')
+    try:
+        native = load_config(home/'config.yaml')
+        wanted = expected[home/'config.yaml'][0]
+        if (native.get('timezone') != wanted['timezone']
+                or any(native.get('model', {}).get(k) != v for k, v in wanted['model'].items())
+                or native.get('memory', {}).get('provider') != 'mimi_memory'):
+            raise ValueError('native_projection_drift')
+        if 'mimi_memory' in native.get('plugins', {}).get('disabled', []):
+            raise ValueError('native_provider_disabled')
+        if not all(safe_path(home/'plugins/mimi_memory'/name).is_file() for name in PLUGIN_FILES):
+            checks['native_profile'] = _check('missing', 'installed_native_plugin_missing')
+        else:
+            checks['native_profile'] = _check('unverified', 'native_config_and_plugin_present_runtime_not_exercised')
+    except (OSError, ValueError, AttributeError, TypeError):
+        checks['native_profile'] = _check('invalid', 'native_config_missing_invalid_disabled_or_drifted')
+    checks['payload'] = _check('healthy', 'installed_core_module_present') if safe_path(root/'app/core/assisthub_core/server.py').is_file() else _check('missing', 'installed_core_module_missing')
     checks['linux_service'] = _check('unsupported' if sys.platform != 'linux' else 'unverified',
                                     'isolated_linux_install_service_gate_pending')
     checks['reader_rollout'] = _check('unverified', 'reader_first_response_1_1_rollout_not_observed')

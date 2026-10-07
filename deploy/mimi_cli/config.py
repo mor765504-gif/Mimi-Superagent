@@ -211,10 +211,16 @@ def projections(root, config):
     server = {'memory_bindings': {s: dict(owner_ref=binding['owner_ref'], **g) for s, g in grants.items()}}
     hermes = {k: copy.deepcopy(config[k]) for k in ('profile', 'timezone', 'model')}
     hermes['memory'] = {'provider': 'mimi_memory'}
+    # JSON is a YAML subset understood by the pinned native Hermes reader.
+    # No YAML dependency, credential resolving or existing native YAML rewriting.
+    native = {'timezone': config['timezone'],
+              'model': {'provider': config['model']['provider'], 'default': config['model']['model']},
+              'memory': {'provider': 'mimi_memory'}}
     return {
         root/'config/desired.json': (config, tuple(config)),
         root/'config/hermes-projection.json': (hermes, ()),
         root/'config/core-memory.json': (server, ('memory_bindings',)),
         home/'mimi_memory.json': (binding, tuple(binding)),
         home/'mimi_memory_transport.json': (transport, ('selectors',)),
+        home/'config.yaml': (native, ()),
     }

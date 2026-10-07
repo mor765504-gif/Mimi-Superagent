@@ -137,6 +137,30 @@ class ConfigTests(Sandbox):
 
 
 class InstallTests(Sandbox):
+    def test_native_json_projection_preserves_unrelated_fields(self):
+        self.assertEqual(self.install_cli().returncode, 0)
+        path = self.root/'profiles/synthetic/config.yaml'
+        value = json.loads(path.read_text())
+        value['memory']['max_entry_chars'] = 777
+        value['terminal'] = {'timeout': 21}
+        path.write_text(json.dumps(value))
+        cfg = desired()
+        cfg['model']['model'] = 'changed'
+        self.save(cfg)
+        self.assertEqual(self.install_cli().returncode, 0)
+        updated = json.loads(path.read_text())
+        self.assertEqual(updated['memory']['max_entry_chars'], 777)
+        self.assertEqual(updated['terminal']['timeout'], 21)
+        self.assertEqual(updated['model']['default'], 'changed')
+
+    def test_existing_non_json_native_yaml_refuses_without_overwrite(self):
+        self.assertEqual(self.install_cli().returncode, 0)
+        path = self.root/'profiles/synthetic/config.yaml'
+        raw = 'memory:\n  provider: builtin\nterminal:\n  timeout: 21\n'
+        path.write_text(raw)
+        self.assertNotEqual(self.install_cli().returncode, 0)
+        self.assertEqual(path.read_text(), raw)
+
     def test_actual_module_install_idempotent_empty_home(self):
         first = self.install_cli()
         self.assertEqual(first.returncode, 0, first.stderr+first.stdout)
@@ -237,6 +261,15 @@ class InstallTests(Sandbox):
 
 
 class ObservationTests(Sandbox):
+    def test_native_projection_drift_reported(self):
+        self.assertEqual(self.install_cli().returncode, 0)
+        path = self.root/'profiles/synthetic/config.yaml'
+        value = json.loads(path.read_text())
+        value['memory']['provider'] = 'builtin'
+        path.write_text(json.dumps(value))
+        report = json.loads(self.cli('doctor').stdout)
+        self.assertEqual(report['checks']['native_profile']['state'], 'invalid')
+
     def test_checkout_cli_without_core_pythonpath_observes_install(self):
         self.env['PYTHONPATH'] = str(REPO)
         self.assertEqual(self.install_cli().returncode, 0)

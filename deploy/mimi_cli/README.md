@@ -1,6 +1,6 @@
-# Mimi CLI foundation
+# Mimi CLI installed memory foundation
 
-Run from the repository checkout with Python 3.11+:
+Run from the checkout with Python 3.11+:
 
 ```sh
 python -m deploy.mimi_cli install --root /absolute/synthetic-root --config /absolute/desired.json
@@ -8,79 +8,117 @@ python -m deploy.mimi_cli doctor --root /absolute/synthetic-root
 python -m deploy.mimi_cli status --root /absolute/synthetic-root
 ```
 
-`deploy/mimi.example.json` documents desired config v1. JSON uses only stdlib;
-unknown desired keys, duplicate keys, literal credential fields, invalid scopes
-and ambiguous scope→selector assignments refuse. Credentials are absolute
-`{file,key}` references; no credentials are embedded or resolved. Google accounts
-reference nonsecret OAuth metadata `{scopes,expires_at,revoked}` separately from
-credentials. Current metadata only means **unverified**, never OAuth success.
-Missing, revoked, insufficient scopes and expired metadata are distinct failures.
-The installer neither reads nor rewrites expiry metadata.
+Desired config v1 is documented by `deploy/mimi.example.json`. JSON uses stdlib;
+unknown desired fields, duplicate keys, literal credential fields, invalid grants
+and ambiguous scope→selector assignments refuse. Credentials remain absolute
+`{file,key}` references; the installer does not resolve them or copy credentials.
+Google accounts separately reference nonsecret OAuth metadata
+`{scopes,expires_at,revoked}`. Current metadata remains **unverified**, never OAuth
+success. Missing, revoked, insufficient-scope and expired metadata are explicit
+failures. Install and observation never extend expiry.
 
-Install creates private directories, five JSON projections and an inert user
-service unit plan under the supplied root. It does not initialize/migrate a DB,
-provision application code, activate Hermes, install a unit into systemd, start
-services, call providers or send messages. Default effects are `planned`.
-`--executor fake` explicitly simulates only daemon reload and unit enable;
-`--fake-fail daemon-reload` exercises the partial-install inventory. Fake effects
-never establish Linux acceptance. A partial failure leaves `rollback-install.json`
-with changed paths/revisions and failed effect; it is not a data recovery manifest.
-An idempotent successful retry removes that inventory.
+Install creates private directories, config projections, an application payload
+and an inert user unit plan. Its source is the executing CLI's distribution root,
+so a rerun from the installed CLI works without the checkout. It packages only:
 
-Owned files:
+- `core/assisthub_core` Python and SQL code, excluding tests/caches/hidden paths.
+- Two required Core import assets: `travel/airport_timezones.json` and its
+  `AIRPORT_DATA_LICENSE.txt`, copied unchanged.
+- The three Python files of `adapters/capability_contracts`, required by the native
+  memory provider; no adapter fixtures, accounts or other domain deployment code.
+- Seven CLI module files declared by `payload.CLI_FILES`, excluding tests.
+- Four unmodified native memory plugin files declared by `payload.PLUGIN_FILES`,
+  in `app/deploy/hermes/plugins/mimi_memory` for the installed CLI and in the
+  native profile's `plugins/mimi_memory` for actual Hermes discovery.
 
-- `config/desired.json`: validated snapshot of desired config v1.
+Core, capability and plugin bytes are copied verbatim; there are no source patches,
+checkout symlinks, whole-repository copies, persona overlays, sessions, .env files,
+real profiles or credential harvesting. The external pinned Hermes interpreter/
+source is reused read-only, not copied into the payload. Other domain assets and
+release packaging remain later gates; this is the installed memory foundation.
+
+Owned projections:
+
+- `config/desired.json`: validated desired config v1 snapshot.
 - `config/hermes-projection.json`: owned profile/timezone/model fields and
   `memory.provider=mimi_memory`; unrelated fields, including nested model fields,
-  survive. This JSON is a projection input, not an activated native config.yaml.
-- `config/core-memory.json`: exact `{memory_bindings}` envelope mapping each
-  selector to `{owner_ref,scope,read,write}`. The service plan references it using
-  `ASSISTHUB_CORE_MEMORY_CONFIG`.
-- `profiles/<profile>/mimi_memory.json`: native host binding, exact configured
-  identity/home/read_scopes/write_scopes; unrelated host fields survive.
-- `profiles/<profile>/mimi_memory_transport.json`: exact
-  `{socket_path,selectors}` with scope→`{selector,read,write}`.
-- `units/mimi-core.service`: planned user unit referencing `app/core` under the
-  install root; payload and activation remain later gates.
+  survive. Credential pointers remain in this projection only.
+- `config/core-memory.json`: exact `{memory_bindings}` envelope mapping each opaque
+  selector to `{owner_ref,scope,read,write}`. Accepted Core main/serve reads it via
+  `ASSISTHUB_CORE_MEMORY_CONFIG` before opening Store.
+- `profiles/<profile>/mimi_memory.json`: host identity/home/read_scopes/write_scopes;
+  unrelated host fields survive.
+- `profiles/<profile>/mimi_memory_transport.json`: exact `{socket_path,selectors}`
+  with scope→`{selector,read,write}`.
+- `profiles/<profile>/config.yaml`: **JSON content**, a YAML subset consumed by the
+  pinned native Hermes reader; owned timezone, model.provider/model.default and
+  memory.provider. No YAML dependency or embedded credentials. Unrelated JSON
+  fields survive. Existing non-JSON native YAML refuses before writes rather than
+  being silently overwritten.
+- `units/mimi-core.service`: inert user service plan using the installed Core
+  module, payload PYTHONPATH, explicit public/host sockets and trusted mapping.
 
-The complete selector tables are installer-owned and replaced together with the
-binding scope lists, so removed grants cannot linger. Existing unrelated fields
-in files whose runtime contract demands an exact envelope cause refusal rather
-than silent deletion. Each projection uses a revision-CAS check, cooperating
-writer lock, fsync and same-directory temp+atomic replace. A file revision change
-refuses the update. This is per-file atomicity, not a multi-file transaction;
-partial install inventory records the changes. Locks have persistent private
-sidecar files; unchanged reruns do not rewrite projections or unit plans. Root
-and managed directories must be private; symlink roots/ancestors/files refuse.
-Darwin's system `/tmp` alias alone is normalized to `/private/tmp`.
+Complete selector tables and binding scope lists are installer-owned; removed
+grants cannot linger. Exact-envelope files containing unowned fields refuse
+rather than silently delete them. Every payload/config/unit write uses per-file
+revision CAS, cooperating writer locks, fsync and same-directory temp+replace.
+A revision change refuses; this is not a multi-file transaction. Partial failure
+leaves `rollback-install.json`, a path/revision inventory, not a data recovery
+manifest. An idempotent successful retry removes it. Lock sidecars remain private;
+unchanged reruns do not rewrite payload/config/unit bytes or mtimes. Roots and
+managed directories must be private; user symlink paths refuse. Darwin's system
+`/tmp` alias alone is normalized to `/private/tmp`.
 
-Doctor/status make fresh read-only schema_meta and real socket ping observations,
-validate installed projections and host/profile mapping alignment, and exercise
-only read grants using get_memory_snapshot. They emit no memory content or
-credential values. Core's host socket must be owner-only; its public socket may
-use its existing owner/service-group access. A stale socket or absent mapping is
-unavailable, not healthy. Write-only grants remain unverified. Referenced
-credentials are checked for existence only, never opened. Linux service/native
-activation/reader rollout remain explicitly unverified or unsupported until their
-later gates. Output is JSON; exits: 0 prepared/healthy, 1 unknown/degraded,
-2 invalid operation or install failure. `prepared` is construction, not activation.
+Install does not initialize/migrate a database, start Core/Hermes, invoke systemd,
+call providers or send messages. Default effects are `planned`; `--executor fake`
+explicitly simulates daemon reload and unit enable. `--fake-fail daemon-reload`
+exercises the failure inventory. These effects never establish Linux acceptance.
+Installing config selects the native backend; an actual native session still has
+to load/initialize it against a running Core service. The local installed consumer
+checks do that explicitly with synthetic HOME/HERMES_HOME, the pinned native
+loader and the actual installed `python -m assisthub_core.server` subprocess.
 
-I0 must wire main/serve→CoreServer(memory_bindings=...) using the strict validator
-before Store opens. Configured missing/empty/invalid mappings must refuse, with
-no fallback to model identity or credential authority. A selector grants nothing
-on its own. Host files must be protected from model writes; same UID/0600 by
-itself is not process authority separation. The local socket tests use the
-existing constructor and do not prove installed main/native Hermes integration.
-C1 owns the final installed native Hermes→host socket→Core and Linux gates.
+To run the installed Core locally, use PYTHONPATH `<root>/app/core:<root>/app`,
+set ASSISTHUB_DB_PATH=`<root>/data/core.sqlite3`, ASSISTHUB_BLOB_DIR=`<root>/data/blobs`,
+ASSISTHUB_CORE_SOCKET=`<root>/run/core.sock`, ASSISTHUB_CORE_HOST_SOCKET=
+`<root>/run/host.sock` and ASSISTHUB_CORE_MEMORY_CONFIG=`<root>/config/core-memory.json`,
+then run `python -m assisthub_core.server`. Both sockets are explicit and separate.
+Native Hermes uses HERMES_HOME=`<root>/profiles/<profile>` and the existing pinned
+Hermes source/interpreter with `<root>/app/core:<root>/app` on its module path.
+Keep HOME synthetic for these probes. No OS service installation is implied.
 
-D09 rollout is reader-first: readers supporting optional response 1.1 precede
-outcome-emitting adapters; minimum reader 1.1 applies only when capability_outcome
-is present. Omission remains response 1.0; source 1.0, socket v1 and capability/v1
-are unchanged. No shared version bump or writer cutover occurs here.
+Doctor/status freshly read schema_meta, actual socket pings, mapping/config drift
+and read-grant memory identity via get_memory_snapshot. They emit no memory facts,
+credential content or remote error text. Core's host socket is owner-only; the
+public socket can retain its owner/service-group access. Missing/stale sockets,
+incompatible schema and invalid bindings remain degraded. Native config/plugin
+presence is observed separately from an exercised native session. Existing
+credentials/current metadata remain unverified; no OAuth/provider/Lark live
+success. Write grants are not exercised by doctor. Linux service and global reader
+rollout remain unsupported/unverified; status never reuses cached service health.
+Output is JSON; exits: 0 prepared/healthy, 1 unknown/degraded, 2 operation/install
+failure. `prepared` does not mean a service or native session is running.
 
-Update, recovery, uninstall and domain capability manifests are deferred. Future
-D08 recovery must use writer-fenced snapshots and declared domain manifests,
-preserve original 24h/60min expiry, and quarantine/reconcile unknown effects
-before activation. This foundation creates no generic persistence, automatic
-receipt replay or restored-egress authority. Reverse this package by removing its
-owned source files through C1; do not remove or overwrite user business data.
+A selector is routing, not permission. Accepted Core validates host mappings before
+Store, resolves host identity/grants and refuses caller-supplied owner/scope.
+Supported host/API/capability controls are the boundary. 0600 and common UID do not
+isolate a hostile same-UID process. The installed local probes exercise native
+remember/correct/forget, next-turn prompt refresh, stale CAS, missing/invalid
+startup/profile mappings, read-only grants, public-socket and cross-scope denials;
+fresh independent acceptance belongs to C1 after source freeze.
+
+D09 remains reader-first: minimum reader 1.1 only for capability_outcome-bearing
+responses; omission response1.0/source1.0/socketv1/capability/v1 unchanged. No writer
+cutover, shared version bump or global release acceptance occurs here.
+
+Domain manifests, public extraction, Linux/systemd, release update, recovery and
+uninstall are deferred. D08 recovery needs writer-fenced snapshots, declared
+consumer state, reconciliation/quarantine and original 24h/60min expiry. D14 adds
+the existing locked Lark state.json briefs[local_date] MAX14: pending exact card/
+revision/chat/UUID before send and actual success receipt/last success revision
+only after nonblank message_id. Future backup must include that existing file and
+quarantine unknown pending effects. Missing legacy bodies remain unknown/reconcile;
+never regenerate/resend them. Await P's exact frozen format for recovery tests.
+This package creates no generic persistence, restored-egress authority or receipt
+replay. C1 owns reverts; never overwrite an older business database or remove user
+data while reversing generated code/config projections.

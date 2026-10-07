@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 
 from .config import load_config, projections, revision, safe_path, validate_config, write_bytes, write_projection
+from .payload import payload
 
 
 class FakeExecutor:
@@ -23,17 +24,17 @@ def _quote(value):
 
 
 def unit_plan(root):
-    """An inert plan; application payload provision and Linux activation are later gates."""
+    """An inert user service plan; Linux activation remains a separate gate."""
     env = {
         'ASSISTHUB_DB_PATH': root/'data/core.sqlite3',
         'ASSISTHUB_BLOB_DIR': root/'data/blobs',
         'ASSISTHUB_CORE_SOCKET': root/'run/core.sock',
         'ASSISTHUB_CORE_HOST_SOCKET': root/'run/host.sock',
         'ASSISTHUB_CORE_MEMORY_CONFIG': root/'config/core-memory.json',
-        'PYTHONPATH': root/'app/core',
+        'PYTHONPATH': os.pathsep.join((str(root/'app/core'), str(root/'app'))),
         'PYTHONDONTWRITEBYTECODE': '1',
     }
-    return ('[Unit]\nDescription=Mimi Core (activation requires I0 startup wiring)\n'
+    return ('[Unit]\nDescription=Mimi Core\n'
             '[Service]\nType=simple\nUMask=0077\n'
             'WorkingDirectory='+_quote(root/'app')+'\n'+
             ''.join('Environment='+_quote(k+'='+str(v))+'\n' for k, v in env.items())+
@@ -49,6 +50,7 @@ def install(root, config_path, *, executor=None):
         raise ValueError('install_root_permissions_unsafe')
     config = validate_config(load_config(config_path))
     compiled = projections(root, config)
+    packaged = payload(root, config['profile'])
     # Preflight malformed/exact-owner projections before producing any new config.
     revisions = {}
     for path, (projection, _) in compiled.items():
@@ -61,10 +63,19 @@ def install(root, config_path, *, executor=None):
                 raise ValueError('exact_projection_unowned_fields')
     unit = root/'units/mimi-core.service'
     revisions[unit] = revision(unit)
+    for path in packaged:
+        revisions[path] = revision(path)
     journal = root/'rollback-install.json'
     journal_revision = revision(journal)
     # No runtime/profile discovery and no real HOME/config reads.
-    dirs = ('config', 'data', 'data/blobs', 'run', 'units', 'profiles', 'profiles/'+config['profile'])
+    directories = {root/name for name in ('config', 'data', 'data/blobs', 'run', 'units', 'profiles',
+                                          'profiles/'+config['profile'])}
+    for path in packaged:
+        parent = path.parent
+        while parent != root:
+            directories.add(parent)
+            parent = parent.parent
+    dirs = sorted((str(p.relative_to(root)) for p in directories), key=lambda p: (len(Path(p).parts), p))
     for name in dirs:
         safe_path(root/name)
     root.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -90,6 +101,9 @@ def install(root, config_path, *, executor=None):
             for path, (projection, owned_objects) in compiled.items():
                 if write_projection(path, projection, expected_revision=revisions[path], replace_objects=owned_objects):
                     changed.append({'path': str(path.relative_to(root)), 'before_revision': revisions[path], 'after_revision': revision(path)})
+            for path, data in packaged.items():
+                if write_bytes(path, data, expected_revision=revisions[path]):
+                    changed.append({'path': str(path.relative_to(root)), 'before_revision': revisions[path], 'after_revision': revision(path)})
             if write_bytes(unit, unit_plan(root), expected_revision=revisions[unit]):
                 changed.append({'path': str(unit.relative_to(root)), 'before_revision': revisions[unit], 'after_revision': revision(unit)})
             if executor is not None:
@@ -104,7 +118,7 @@ def install(root, config_path, *, executor=None):
             return {'state': 'prepared', 'effects': 'simulated' if executor else 'planned',
                     'profile_home': str(root/'profiles'/config['profile']),
                     'changed_paths': [c['path'] for c in changed],
-                    'pending': ['I0 startup wiring', 'application payload/native provider activation',
+                    'pending': ['native session/Core service runtime verification',
                                 'isolated Linux install/service acceptance'],
                     'effect_plan': ['daemon-reload', 'enable:mimi-core.service']}
         except (OSError, ValueError, RuntimeError) as exc:
