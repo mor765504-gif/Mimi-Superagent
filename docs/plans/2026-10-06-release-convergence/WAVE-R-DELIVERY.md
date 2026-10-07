@@ -1,66 +1,97 @@
-# Wave R execution and delivery
+# Wave R delivery
 
-Updated 2026-10-07. **IN PROGRESS: R5 accepted/integrated; R6 integrated replay repair awaits concurrency acceptance; final required suite pending. I0 NOT AUTHORIZED.**
+Updated 2026-10-07. **R1–R7 bounded package acceptance complete and integrated. Fresh local required run has dependency/environment failures; fresh final-head PR CI is the remaining required gate. I0 NOT AUTHORIZED.**
 
-## Authority, identity and runtime
+## Authority, baseline and ownership
 
-- AssistHub product baseline `6b6ae24c939ddd9ce9df8c968c0fded6951ce188`; reviewed design/package base `931e0f9a743658663616b6e1328c85978a8f194c` differs only in release docs/plans index.
-- P0 owns programme gates. Wave R C1 owns dispatch, package Git and integration branch `codex/rc-d02-integration-20261007`. Local main remains untouched (initial HEAD `9adc1502`, 513 behind origin/main).
-- User approval supersedes old USER REVIEW REQUIRED labels. No deployment, auth/private data, external sends, main merge, schema/shared contract changes or I0 execution.
-- Workflow authority: 2026-10-03 vNext WORKFLOW, engineering/parallel_control README and DELIVERY final section. C0/C1, isolated resource claims, backpressure, event-driven Luna, candidate-bound evidence apply. Actual scheduling is manual/ADVISORY; host binding/real launcher unverified. No controller infrastructure enabled or edited.
-- Initial native workers requested gpt-6.1-sol/high; turn metadata confirms requested settings only, not backend attestation. P0 inspected bridge 5.0.4 forwarding non-chatgpt-web slugs to native Codex with model/effort preserved; no evidence of substitution. Future R5/repairs use explicit `codex exec -m gpt-6.1-sol -c model_reasoning_effort=high`. Luna uses separate gpt-6-luna/high CLI; headers retained. The brief routing HOLD is resolved; existing work preserved.
+- AssistHub product baseline and freshly fetched origin/main: `6b6ae24c939ddd9ce9df8c968c0fded6951ce188`. Reviewed design `931e0f9a743658663616b6e1328c85978a8f194c` differs only in release docs/plans index.
+- P0 owns programme gates. Wave R C1 alone owns integration/Git on `codex/rc-d02-integration-20261007`, worktree `.worktrees/rc-d02-integration-20261007`. Local main remains untouched at `9adc1502532c1574bb37090538e6e4fb8517251c` (513 behind origin/main).
+- User execution approval satisfies old USER REVIEW REQUIRED labels. No main merge, deployment, auth/private data, external sends, shared schema/registry/protocol changes or I0 construction.
+- Package owners have finished; **no active product writers and R5 context ownership is released**. Rollback is scoped package reverts, preserving business/runtime data.
+- Package branches/worktrees use `codex/rc-d02-rN-20261007` / `.worktrees/rc-d02-rN-20261007`; R6 compatibility repair additionally uses `rc-d02-r6-replay-20261007`. Exact ordinary write sets are the linked [R1–R7 plans](implementation/INDEX.md); additions are listed below.
 
-## Ownership and current state
-
-Each package uses branch `codex/rc-d02-rN-20261007` and worktree `.worktrees/rc-d02-rN-20261007`. Native implementers are closed; CLI R1 repair is accepted and CLI R5 product/docs/test work is accepted; R6 replay repair awaits final independent concurrency acceptance. Workers do not mutate Git. C1 is sole integration writer.
-
-| Package | Initial worker ID | Package commit | Integration commit / status |
+| Package | Initial implementer/session | Package delivery | Final integration |
 |---|---|---|---|
-| R1 | 01a114f3-ff7a-7c82-b286-261490e198f8 | 4a1240af4db977a6a153c157ebedf4f74dd0e673 | accepted repair f31663094f773a6066845fdf7e0e702b5a82fca4; integrated3f4642c9931b374e9e1e3b0dc8b2ca37b09e9435 |
-| R2 | 01a114f4-002e-7043-b6c0-957f99350c0a | b1c2c05bd76fccd750c3d65d733a2e53445407bf | a8dd9b36472fb4127ff9a844a95d0fcb3e14fdf1; accepted, Core748/748 |
-| R3 | 01a114f4-00bb-7640-878b-037c3e946ebc | 5b6e6cb4f09d638364e9b66c99009a5507561f2c | a76bf2552813abc5343257d8f2b4a12e7ea9b01a; accepted |
-| R4 | 01a114f4-0157-7901-9ace-dff6fb1802d7 | d2956c8891f889e9978e66bdf7eb82e9879ff595 | 04328ada84293a89a74d94f6c329a2094baab352; accepted |
-| R5 | 01a11508-a5ec-73d0-adfe-f955ac41d4ce (Sol CLI) | 71586b5d / dfd1aa6a / 8565f347 / 4b7907f8 | aaaf4c300980f79154fdd5161bab6e7581ec646a; accepted bounded offline contract |
-| R6 | 01a114f7-5419-7d21-9924-3cb2a1e3289c | a06ee0b00be749daca66644cf8ff71543b03c9fb | d7d198417535ae2c7ce37a4a5f2be53a2824175c; accepted |
-| R7 | 01a114f7-c2d5-7fd2-a467-3b6c28554c2d | a56c14f13bfa69f073c7ac581a1cc539380aa9e6 | e1703fe104ac94b45d56818bed5f39cd53fc549a; accepted |
+| R1 | 01a114f3-ff7a-7c82-b286-261490e198f8 | 4a1240af + f31663094f773a6066845fdf7e0e702b5a82fca4 | 3f4642c9 |
+| R2 | 01a114f4-002e-7043-b6c0-957f99350c0a | b1c2c05bd76fccd750c3d65d733a2e53445407bf | a8dd9b36 |
+| R3 | 01a114f4-00bb-7640-878b-037c3e946ebc | 5b6e6cb4f09d638364e9b66c99009a5507561f2c | a76bf255 |
+| R4 | 01a114f4-0157-7901-9ace-dff6fb1802d7 | d2956c8891f889e9978e66bdf7eb82e9879ff595 | 04328ada |
+| R5 | 01a11508-a5ec-73d0-adfe-f955ac41d4ce (Sol CLI) | 71586b5d / dfd1aa6a / 8565f347 / 4b7907f8fac0c78e9504cd24317356cfd840b38c | 12dbdf49 / 55c6a7f1 / 14cd07a5 / aaaf4c30 |
+| R6 | 01a114f7-5419-7d21-9924-3cb2a1e3289c | a06ee0b00be749daca66644cf8ff71543b03c9fb | d7d19841 |
+| R6 repair | 01a11512-8fb1-72b3-8827-facefe0aeac6; concurrency01a1151d-1e15-7213-8ca9-6777168dd7ee | 2f4a5761 / f3cfa76570ad4a712467a65c4c61846df6dea359 | f3e37d48 / cc68f992 |
+| R7 | 01a114f7-c2d5-7fd2-a467-3b6c28554c2d | a56c14f13bfa69f073c7ac581a1cc539380aa9e6 | e1703fe1 |
 
-R1 CLI repair session: `01a11501-d2fe-7f20-98a0-4a6455196787`. R1 ownership has ended. R5 now exclusively owns context.py/test_context_scope.py; no overlapping writers. Shared contracts/store/schema/registry/protocol/capability mappings remain forbidden. Exact package scopes and assertions derive from implementation/R1–R7.
+All package branch heads above were pushed and remotely verified. R1 repair CLI01a11501-d2fe-7f20-98a0-4a6455196787; R5 test correction CLI01a11517-656d-76d0-b95d-9556821f150d; README follow-ups01a11512-1e16-7af0-a4b1-8eca1a4c344f and01a11517-1717-75d3-91cd-26cc2f32cf2d. Native implementers are closed; CLI jobs finished.
 
-## Scope decisions and plan drift
+## Actual changes and scope decisions
 
-- P0 approved R1 addition: ONLY `test_a_repeated_request_key_is_not_applied_twice` in core/tests/test_context.py. Old expectation accepted changed-summary replay; revised test preserves exact replay, rejects conflict, asserts zero extra effects. Initial Core 724/725 failure retained as stale test contract, not waived.
-- P0 approved R2 addition: core/assisthub_core/reconcile_assess.py candidate-kind discrimination and waiting maybe→suspected, evidence/account provenance retained, proposed_status=None. Assessment remains read-only. Earlier Core 713/718 and mixed-ID KeyError retained; regression RED before fix. No semantic-mail expansion.
-- R5 plan has test-command drift: tests use bare fake_core_port import and lack package markers; use component README discovery without `-t .`, supported isolated Hermes interpreter/source, no unrelated package-file edits.
-- R5 baseline provider deliberately lacks production transport/default factory. Prove actual Core behavior and provider boundary offline; do not call fake-only results runtime acceptance. Raise exact shared wiring request if needed, never bypass I0 gate.
-- R1 unrepresented non-default event fields (including source=hermes:mimi_memory) deliberately fail closed; broader request digests remain outside scope.
-- Default required runner excludes explicit memory/capability/search-evidence/multimodal suites. Run affected explicit suites; memory mandatory for R5.
+- **R1/R5 context/memory:** replay validates original event intent/subject/command; unrepresented non-default fields fail closed. Event IDs provide scoped revision; read-only snapshots contain active facts plus metadata-only tombstones. Withdrawal CAS prevents stale forget; provider refreshes its prompt after writes and truncates whole JSON records.
+- **R2:** heuristic mail reconciliation produces review candidates, never completion/received writes. P0 approved narrow `reconcile_assess.py` mixed-kind consumer handling; waiting maybe→suspected with evidence/account provenance and proposed_status=None.
+- **R3:** due-clipped shared capacity and retained allocations prevent overbooking; undated/multiday controls preserved.
+- **R4:** conditional GCal update/delete/create409 recovery uses If-Match;412 becomes persisted drift and is not retried.
+- **R6:** card-delivery truth comes from this invocation's receipts. P0-approved integrated repair binds saved Core success to exact snapshot/proposal-set/tool/args, replays without another Core call, retains failures and partial successes, refuses legacy/malformed/conflicting receipts. One service lock serializes confirmations, including read/validate/Core/persist; no keyed-lock lifecycle or cache.py edits.
+- **R7:** restore validates content-addressed blob names/contents and staged DB/row counts before atomic publication; pre-existing targets remain untouched. E3 quarantine unchanged.
+- P0 approved R1 test addition ONLY `test_a_repeated_request_key_is_not_applied_twice` in test_context.py: exact replay retained, changed summary conflicts, no extra effects. Stale contract corrected, no waiver.
+- P0 approved R5 addition ONLY `test_server_passes_host_context_to_named_tool_dispatch` in test_expansion_integration.py: missing CAS refused/state preserved; success uses actual upsert receipt version and verifies owner/scope. README-only addition updates stale port/revision/refresh/CAS wording and retains unwired transport/recovery limits.
+- R5 plan test commands drifted: bare fake_core_port imports and no package markers require README-style discovery without `-t .`. No unrelated package-marker edits.
 
-## Verification evidence
+## Package acceptance and retained failures
 
-Commands use PYTHONDONTWRITEBYTECODE=1, PYTHONPATH=.:core and bundled Python 3.12.14 (shell `python` absent). Worker runs test the base plus patch; package commits preserve that exact product tree. Luna tests an exact disposable archive and verifies no source edits; independent counterexamples are additional to worker tests.
+| Package | Retained RED / actual defect | Final bounded evidence |
+|---|---|---|
+| R1 | Initial collision RED; stale Core contract724/725. First Luna6/7 probes exposed cross-subject terminal receipt reuse | Repair40/40 +7 regressions; Luna40 focused +11 own Store assertions; host Core732/732; integrated Core766/766 |
+| R2 | Negated mail completed task; one reply satisfied two waitings; initial Core713/718 and mixed-kind KeyError | Focused51/51, Core719/719; Luna actual-baseline reproduction plus Store no-effects/account/kind/dry-run/replay and explicit-confirmation controls |
+| R3 | Old planner assigned120 vs30 minutes; RED41 with17 failing assertions | Focused41/41, Core725/725; Luna independent shared/retained capacity and undated/multiday controls |
+| R4 | RED32:7 failures/9 errors | Focused32/32, adapters258/258; Luna own update/delete/create409 races, unchanged-write controls, persisted drift |
+| R5 | Core46:2 failures/4 errors; memory35:5 failures/2 errors; intermediate date error and extra CAS/cache regressions preserved | Core47/47, memory36/36, capability16/16; Luna13 own real-component assertions +47/36 suites; host corrected Core773/773 |
+| R6 | Original RED25:11 failures. CI39ea00fd then exposed three retry failures after R1 integration | Original focused25/adapters255 and18 own delivery probes; replay32/32 +host272/272; final concurrency35/35 +host275/275 |
+| R7 | RED14:10 failures/2 errors; original restore accepted missing/corrupt blobs | Focused19/19, Core732/732; Luna19 tests +5 independent integrity/target/positive probes, two baseline defects reproduced |
 
-| Package | Original RED / retained failure | Worker focused / affected required | Luna independent evidence |
-|---|---|---|---|
-| R1 | summary collision RED; initial 27-test run 13 failures. Later Luna: 7 probes, 6 pass, close key reused for another subject misleadingly acknowledges wrong receipt | 33/33; Core 725/725 at 4a1240af before adversarial repair | FAIL PRODUCT_DEFECT; exact replay/later-row/owner-scope/terminal redaction pass. Command+subject validation repair required in close/withdraw |
-| R2 | old negated mail completed task; one reply satisfied two waitings; assessment mixed-kind RED KeyError | 51/51; Core 719/719 | PASS; original baseline defects reproduced; real Store dry-run/replay preserves rows/events, suspected evidence keeps account/kind, explicit versioned confirmation still works |
-| R3 | T16 old planner assigned 120 rather than 30 minutes | 41/41; Core 725/725 | PASS; own shared/retained capacity probes and undated/multiday controls. Invalid first retained-work fixture corrected to real caller contract |
-| R4 | 32 tests with 7 failures/9 errors; races overwrote/deleted user edit | 32/32; adapters 258/258 | PASS; own update/delete/create409 races, unchanged write controls and persisted drift prevent later retry |
-| R6 | confirmed 25-test RED, 11 failures/0 errors | 25/25; adapters 255/255 | PASS; 16 own exception/None/empty/False cases plus two positive controls through new/reused create; fresh receipt truth and content preservation |
-| R7 | missing/corrupt blob restore returned True; 14 tests 10 failures/2 errors | 19/19; Core 732/732 | PASS; focused19/19; five HEAD integrity/target/positive probes pass; same harness reproduces both missing/corrupt defects on actual baseline |
+R1 repair's CLI full Core732/691passed/40errors/1failure was AF_UNIX sandbox ENVIRONMENT; separate host732/732 passed. Initial Luna read-only R4 had8 tempfile errors (24/32 pass), R3 had22 (19/41 pass); authorized disposable workspace-write follow-ups passed32/32 and41/41. R6 CLI socket denial left24/25 pass; C1 host25/25 and Luna's18 independent receipt cases closed that boundary. These failures remain in raw evidence, never relabeled as product success.
 
-Integrated required checks: R4 at 04328ada adapters 258/258; R3 at a76bf255 Core725/725; R6 at d7d19841 adapters264/264; R7 at e1703fe1 Core743/743. All exit0, zero skips/failures. R2 at a8dd9b36 Core748/748, exit0, zero skips/failures.
+R5 product candidate `dfd1aa6a31c53dd2ebb41f73dcc83fb68a2c1fbf` passed real Core Store/context plus actual MimiMemoryProvider through test-only host-bound adapters. Hermes source pin `c07501ec411b5364e5b12b7258c25a6a4c758545`, Python3.11.16, real ABC/loader, synthetic HOME/HERMES_HOME. Eight real-component tests supplement fixtures. Luna import/host-key harness mistakes were corrected before final13/13; C1 verified unchanged staged archive. Initial host Core773/772passed/1error was the stale missing-CAS test; P0-authorized test-only fix at4b7907f8 passed method1/1 and host773/773, preserving the original failure.
 
-Retained environment evidence: initial read-only Luna R4 run had 8 tempfile errors (24/32 pass; separate12 direct pass); R3 had22 tempfile errors (19/41 pass). Authorized disposable workspace-write follow-ups passed32/32 and41/41 without product edits. R6 workspace-write denied AF_UNIX bind (24/25 pass); C1 independently ran same archived suite on host,25/25 exit0. Luna explicitly attributes that execution to C1 and independently ran its 18 receipt probes. No failure erased or relabeled as product PASS.
+R6 replay candidate2f4a5761: seven independent supported-contract probes passed (restart, changed binding, unknown effect, read-error recovery, interrupted batch, malformed/legacy, failed-then-success). Luna retained overall FAIL for a directly fabricated valid private-cache receipt. **P0 classified its security consequence TEST_HARNESS/out-of-contract premise**: dirs0700/files0600, daemon-owned cache, supported operations accept snapshot/hash/ids and HTTP serves Markdown; no supported receipt-submission path established. Store is trusted, not tamper-proof. No HMAC/auth expansion or universal authenticity claim.
 
-Raw logs/probes/receipts stay outside Git in `/tmp/assisthub-wave-r-20261007/` with package-prefixed names. Receipts preserve status/stage/expected/actual/evidence/suspected_class/reproducibility/downstream_impact. No live Google/Lark/Gmail, device, production restore, quarantine or deployment acceptance claimed.
+Separate concurrency Luna01a1151a-5884-70e1-a4e0-fe7d55c9a512 reproduced PRODUCT_DEFECT at2f4a5761: two created effects, one saved receipt due stale RMW; sequential control passed, no duplicate Core rows. Original failure preserved. Repair f3cfa765 had2/2 RED then2/2 GREEN; fresh Luna01a11521-b741-7240-8b40-ba99cfe24717 **PASS**: four executed stages (sequential, same task, same context/nondefault source, disjoint) plus3 affected tests. Exact retries added no Core calls/events or receipt replacement. C1 host275/275 is separately attributed; Luna did not run sockets. Confirmations on one daemon instance serialize; multiprocess and create/dismiss/GC races are unverified.
 
-## Remaining Wave R gates / publication
+## Fresh final required run and publication
 
-R1 and R5 repair/reacceptance/integration complete. R6 replay compatibility repair must pass newly requested concurrency acceptance. After all seven accepted: fresh `python .github/scripts/run_required_tests.py`, capture exact tested SHA, per-suite collected/pass/skip/fail and exit, cluster genuine failures and repair owning scope. I0 requires subsequent P0 gate approval.
+Frozen code/test baseline: **`cc68f99261b218d7c6baccaa8fc36142354021c2`**. Only this delivery note had documentation edits during the run; no code/test changes. Command: bundled Python3.12.14 `.github/scripts/run_required_tests.py`, umask0022. **Exit1:1989 collected,1937 passed,24 allowed optional skips,28 failures/errors.** Environment clusters: absent httpx (3), installed pypdf6.10.0 instead of pinned6.14.2 (18), absent markitdown (7, including dependent output assertions). Intelligence import failure reduced collection122 vs131 in dependency-complete CI. No new Wave R product failure found.
 
-Draft integration PR targets main; codex branch pushes alone do not trigger convergence-tests. Verify fresh PR Actions at actual head, not old design run. Never touch ops/mimi-deploy or merge main. Initial ownership checkpoint7fbe7bdc and later143fe351 remotely verified; checkpoint39ea00fd remotely verified; draft PR#234 targets main and is attached. Fresh run37581402664 uses head39ea00fd (six-package checkpoint, not final R5 evidence). Final remote delivery pending. Package rollback is scoped git revert, preserving runtime/business state.
+| Suite | Collected | Passed | Skipped | Failed |
+|---|---:|---:|---:|---:|
+| core/tests | 773 | 773 | 0 | 0 |
+| adapters/tests | 275 | 275 | 0 | 0 |
+| adapters/intelligence/tests | 122 | 119 | 0 | 3 |
+| adapters/agy_gateway/tests | 12 | 12 | 0 | 0 |
+| adapters/public_research/tests | 26 | 26 | 0 | 0 |
+| adapters/p34_host/tests | 78 | 69 | 1 | 8 |
+| adapters/google_sources/tests | 44 | 44 | 0 | 0 |
+| adapters/ebook_acquire/tests | 25 | 17 | 0 | 8 |
+| adapters/resources/tests | 66 | 64 | 0 | 2 |
+| adapters/subscriptions/tests | 15 | 15 | 0 | 0 |
+| adapters/web_search/tests | 18 | 18 | 0 | 0 |
+| adapters/flight_compare/tests | 117 | 102 | 15 | 0 |
+| adapters/secretary_school/tests | 129 | 114 | 8 | 7 |
+| sre/tests | 82 | 82 | 0 | 0 |
+| engineering/parallel_control/tests | 207 | 207 | 0 | 0 |
 
-## P0 downstream census and adjudications — future gates only
+Explicit affected suites at the same code baseline: memory36/36, capability16/16, exits0, zero skips; memory uses the pinned Hermes interpreter and synthetic HOME. Default required discovery omits memory/capability/search-evidence/multimodal; full RC discovery remains required downstream.
+
+Draft [PR234](https://github.com/mor765504-gif/assisthub/pull/234) targets **main**, attached to Wave R and P0 chats. Historical CI37581402664 at39ea00fd: requiredFAIL (Core766/766, adapters261/264), Linux/macOS engineeringPASS; retained, not final evidence. Fresh final-head PR CI must close the remaining required gate with declared pinned dependencies; local environment failure stays separate. Codex branch push alone is not the trigger; the open PR triggers it. No ops/mimi-deploy branch touched.
+
+Scoped diff since reviewed931e0f9a passes; diff against main has only inherited reviewed D0.2 Markdown hard-break warnings. Final report records remote integration SHA and actual-head CI. Later delivery-note commits do not change the tested product baseline.
+
+## Runtime attribution and uncovered acceptance
+
+Use adopted vNext WORKFLOW / engineering/parallel_control README / DELIVERY rules: C0/C1 ownership, resource backpressure, event-driven Luna and candidate-bound evidence. Scheduling remains manual **ADVISORY**; host binding/real launcher unverified, no controller infrastructure enabled. Initial native workers requested Sol6.1/high; metadata proves requested settings, not backend attestation. P0 inspected bridge5.0.4 native forwarding with model/effort preserved, no substitution evidence. R5/repairs use explicit Sol6.1/high CLI; Luna uses explicit Luna/high CLI, headers retained.
+
+R5 remains an offline component bridge with default `core_context_v17_not_wired`. **I0 request:** expose named host-bound snapshot envelope, forward withdrawal expected_version, inject real CoreContextPort factory and coordinate public consumer paths. Real CoreClient/socket/default registration/profile/deployed memory acceptance is unverified. Ordinary reads remain private; exact MimiMemory upsert replay with unrepresented nondefault source deliberately fails closed. Cross-process replay recovery, production restore/crash/cleanup behavior, live external providers/delivery and RC canaries are not established.
+
+Private raw logs/probes/receipts: `/tmp/assisthub-wave-r-20261007/` only. This is the sole branch-local progress/delivery note. No raw sessions, credentials or production data are in Git.
+
+## P0 downstream decisions — future gates only
 
 These do not authorize I0 or domain implementation and are not acceptance waivers.
 
@@ -72,25 +103,3 @@ These do not authorize I0 or domain implementation and are not acceptance waiver
 - **Q:** preserve active ResearchService consumers pending census/cutover.
 - **L:** Store.adopt_original through host-only materials/adopt_original; Q/L extract.py ownership needs explicit handoff.
 - **E:** recovery manifests/post-backup revocation reconciliation required; material/recovery persistence freezes await lane proposal. Isolated Hermes/version and full explicit suite discovery belong in RC.
-
-R1 repair f3166309: 40-test RED10 failures before fix; GREEN40/40 plus7/7 new regressions. Required inside CLI sandbox:732 collected/691 passed/40 errors/1 failure, socket permission restriction; preserved as ENVIRONMENT. Repair changes only context.py and context scope tests; final gates are recorded below.
-
-R1 final repair gate PASS at f3166309: independent Luna focused40/40 and11/11 own Store assertions; separate host Core732/732 exit0. Integrated at3f4642c9, Core required766/766 exit0. Original PRODUCT_DEFECT and sandbox ENVIRONMENT failures retained.
-
-P0 R5 acceptance clarification: baseline is intentionally offline. Test-only host-bound adapter must connect actual Store/context code and actual MimiMemoryProvider, with real pinned Hermes ABC/loader and synthetic HOME where available; no duplicate fake business semantics. Bounded repair/consumer contract acceptance only. Real CoreClient/socket, default registration/factory and profile/deployment wiring stay explicit I0/RC gap, no transport invention. Precise new test path needs ownership approval; initial R5 prompt confines edits to existing assigned files.
-
-Latest origin/main fetched during execution remains6b6ae24c; no integration-base product drift. Scoped diff check since reviewed931e0f9a passes. Diff check against main reports only inherited Markdown hard-break whitespace in reviewed D0.2 docs; these were not changed by Wave R.
-
-R5 runtime baseline: installed Hermes source c07501ec411b5364e5b12b7258c25a6a4c758545, relevant ABC/loader/initialization paths clean; interpreter Python3.11.16. Tests use synthetic HOME, not production configuration. R5 confirmed initial Core RED46 tests (2 failures/4 errors) and memory RED35 tests (5 failures/2 errors) before implementation; source/schema/default transport changes remain bounded.
-
-
-Current acceptance update: R5 targeted GREEN at base3f4642c9 plus patch: Core47/47, explicit memory36/36, capability16/16, zero skips. Eight real Store/provider boundary tests supplement fixture tests. R5 product candidate awaits frozen commit, host Core and independent Luna; no runtime transport acceptance. P0 additionally approved ONLY mimi_memory/README.md stale snapshot/CAS signatures, event revision and next-turn refresh descriptions; keep unwired factory/transport/recovery limits. Docs follow-up Sol CLI session01a11512-1e16-7af0-a4b1-8eca1a4c344f in existing R5 worktree; no product reruns for docs alone.
-
-CI37581402664 at exact39ea00fd: required FAIL; engineering Linux/macOS PASS. Core766/766; adapters264 collected/261 passed/3 failures, all Share Intake confirmation retry returning failed for context. Root cause: R1 deliberately refuses replay for non-default fields absent original event, while intake resends successful context commands. Existing receipt delivery probes remain valid; combined retry gate is reopened. Preserve R1 failclosed policy. Bounded Sol CLI repair session01a11512-8fb1-72b3-8827-facefe0aeac6 owns ONLY adapters/share_intake/service.py and adapters/tests/test_share_intake_apply.py in .worktrees/rc-d02-r6-replay-20261007, branch codex/rc-d02-r6-replay-20261007 at39ea00fd. Investigate exact payload-bound prior success receipts in existing applied.json; unknown/failed/conflicting receipts cannot become duplicate success. No contracts/schema/transport changes; stop for precise scope if needed. This is necessary integrated compatibility repair, not a waiver of retained CI failure.
-
-
-R5 final gate: candidate product dfd1aa6a31c53dd2ebb41f73dcc83fb68a2c1fbf passed independent Luna36/36 memory,47/47 focused Core and13/13 own real Store/provider probes under synthetic HOME/HERMES_HOME and pinned Hermes. Initial probe harness import/host-key mistakes corrected before final PASS; no product defect found. Luna incorrectly described the staged archive as lacking Git metadata; C1 separately verified unstaged git diff exit0 and no untracked files. Boundaries unchanged: offline components only, no transport/deployed acceptance.
-
-R5 host Core originally773 collected/772 passed/1 error: test_expansion_integration.test_server_passes_host_context_to_named_tool_dispatch omitted required CAS. P0 approved ONLY that method; Sol CLI01a11517-656d-76d0-b95d-9556821f150d preserved original RED, added missing-version refusal/state preservation and uses actual upsert receipt version. MethodGREEN1/1; host Core773/773 exit0 at4b7907f8fac0c78e9504cd24317356cfd840b38c. Product guard untouched. README-only correction8565f347 reviewed; temporary follow-up01a11517-1717-75d3-91cd-26cc2f32cf2d removed duplicate evidence prose. R5 integrated as12dbdf49,55c6a7f1,14cd07a5,aaaf4c30; source ownership released.
-
-R6 replay candidate2f4a576155b6865b31b8d9d162c5e9caed65e769: worker32/32 nonsocket; C1 host adapters272/272, no skips/fails, exit0. P0 expressly approved bounded existing-receipt binding repair; exact replay preserves original success without Core writes/new receipt, unknown/conflict remains failed. Luna01a11519-2250-7443-99f3-5f7c480c1b9e reviews executed readback/restart/collision/partial-failure probes. P0 identified actual threaded service plus shared applied.json.tmp: additional bounded concurrent-confirmation probe required before acceptance. No generic locking infrastructure; smallest owned-path repair only if reproduced. Original card-delivery evidence stays tied to its earlier baseline.
