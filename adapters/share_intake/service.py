@@ -22,6 +22,7 @@ Markdown itself.
 from __future__ import annotations
 
 import hashlib
+import threading
 from datetime import datetime, timezone
 
 from assisthub_core.core_protocol import CoreError, CoreUnavailable
@@ -63,6 +64,10 @@ class ShareIntake:
         self.channels = {k: v for k, v in (channels or {}).items() if v and v[0] and v[1]}
         self._fetch, self._proxy, self._now = fetch, proxy, now
         self._health = ("healthy", "no_gc_yet", "running, first gc pending")
+        # The threaded daemon shares this instance. Serialize the entire apply
+        # read/validate/Core/persist sequence, including the store's fixed temp
+        # filename. Different snapshots also queue; no keyed-lock lifecycle.
+        self._apply_lock = threading.Lock()
 
     # ---- delivery ---------------------------------------------------------------
     def _send(self, channel, card, uuid):
@@ -211,6 +216,10 @@ class ShareIntake:
                 "applied_receipt_mismatch": "确认的请求与先前写入回执不一致，没有重试任何内容。"}
 
     def apply(self, snapshot_id, proposal_set_hash, proposal_ids=None):
+        with self._apply_lock:
+            return self._apply(snapshot_id, proposal_set_hash, proposal_ids)
+
+    def _apply(self, snapshot_id, proposal_set_hash, proposal_ids):
         now = self._now()
         meta, pset, refusal = self._load_set(snapshot_id, proposal_set_hash, now)
         if refusal:

@@ -217,6 +217,112 @@ class ApplyTest(unittest.TestCase):
         self.assertEqual([r["outcome"] for r in got["results"]], ["created", "created"])
         self.assertEqual((self.core.count("context_items"), self.core.count("tasks"), self.core.count("events")), (1, 1, 0))
 
+    def concurrent_confirmations(self, selections):
+        out = self.create()
+        sid, h = out["snapshot"]["snapshot_id"], out["analysis"]["proposal_set_hash"]
+        first_at_core, release_first = threading.Event(), threading.Event()
+        second_started, second_read, first_finished = (threading.Event() for _ in range(3))
+        dispatch_lock = threading.Lock()
+        write, read = self.core.tool, self.svc.store.read_json
+        results, errors, receipts, first_saved = {}, {}, [], {}
+        deadline = 5
+
+        def observed_read(snapshot_id, name):
+            try:
+                return read(snapshot_id, name)
+            finally:
+                if name == "applied.json" and threading.current_thread().name == "confirm-second":
+                    second_read.set()  # includes an absent receipt file
+
+        def gated_core(tool, args):
+            # Only real Core dispatch is serialized, as in the single-writer runtime.
+            # Gates stay outside this lock and never require both applies to enter.
+            if threading.current_thread().name == "confirm-second":
+                if not first_finished.wait(deadline):
+                    raise AssertionError("first confirmation did not finish")
+            with dispatch_lock:
+                receipt = write(tool, args)
+                receipts.append((deepcopy(args), deepcopy(receipt)))
+            if threading.current_thread().name == "confirm-first":
+                first_at_core.set()
+                if not release_first.wait(deadline):
+                    raise AssertionError("first confirmation was not released")
+            return receipt
+
+        def run(label, selection):
+            try:
+                if label == "second":
+                    second_started.set()
+                results[label] = self.svc.apply(sid, h, selection)
+                if label == "first":
+                    first_saved.update(read(sid, "applied.json"))
+            except Exception as exc:
+                errors[label] = exc
+            finally:
+                if label == "first":
+                    first_finished.set()
+
+        threads = [threading.Thread(target=run, args=(label, selection),
+                                    name="confirm-" + label, daemon=True)
+                   for label, selection in zip(("first", "second"), selections)]
+        with patch.object(self.svc.store, "read_json", side_effect=observed_read), \
+                patch.object(self.core, "tool", side_effect=gated_core):
+            threads[0].start()
+            try:
+                self.assertTrue(first_at_core.wait(deadline), "first apply did not reach real Core")
+                threads[1].start()
+                self.assertTrue(second_started.wait(deadline), "second apply did not start")
+                # On the old service, force the second stale read before releasing
+                # the first. A serialized service cannot read yet; release on the
+                # bounded timeout rather than deadlocking on a two-party barrier.
+                second_read.wait(1)
+            finally:
+                release_first.set()
+                for thread in threads:
+                    if thread.ident is not None:
+                        thread.join(deadline)
+        self.assertFalse(any(t.is_alive() for t in threads), "confirmation thread exceeded deadline")
+        self.assertEqual(errors, {})
+        self.assertEqual([results[k]["status"] for k in ("first", "second")], ["ok", "ok"])
+        return sid, h, results, receipts, first_saved
+
+    def test_concurrent_same_selection_replays_original_without_core_call(self):
+        sid, h, results, receipts, original = self.concurrent_confirmations((["p1"], ["p1"]))
+        self.assertEqual(len(receipts), 1, "exact concurrent retry must not call Core again")
+        self.assertEqual([results[k]["results"][0]["outcome"] for k in ("first", "second")],
+                         ["created", "duplicate"])
+        self.assertEqual(results["first"]["results"][0]["core_id"], results["second"]["results"][0]["core_id"])
+        self.assertEqual(self.svc.store.read_json(sid, "applied.json"), original)
+        self.assertEqual(original["p1"]["core_receipt"], receipts[0][1])
+        self.assertEqual([self.core.count(t) for t in ("tasks", "task_events")], [1, 1])
+        before = list(self.core.store.conn.iterdump())
+        with patch.object(self.core, "tool", wraps=self.core.tool) as calls:
+            self.assertEqual(self.svc.apply(sid, h, ["p1"])["results"][0]["outcome"], "duplicate")
+        calls.assert_not_called()
+        self.assertEqual(list(self.core.store.conn.iterdump()), before)
+        self.assertEqual(self.svc.store.read_json(sid, "applied.json"), original)
+
+    def test_concurrent_disjoint_selections_preserve_both_original_proofs(self):
+        sid, h, results, receipts, original = self.concurrent_confirmations((["p1"], ["p2"]))
+        self.assertEqual(len(receipts), 2)
+        self.assertEqual([results[k]["results"][0]["outcome"] for k in ("first", "second")],
+                         ["created", "created"])
+        saved = self.svc.store.read_json(sid, "applied.json")
+        self.assertEqual(set(saved), {"p1", "p2"})
+        self.assertEqual(saved["p1"], original["p1"])
+        for args, receipt in receipts:
+            pid = args["request_key"].rsplit(":", 1)[1]
+            self.assertEqual(saved[pid]["core_receipt"], receipt)
+            self.assertIs(saved[pid]["core_receipt"]["data"]["applied"], True)
+        self.assertEqual([self.core.count(t) for t in ("tasks", "task_events", "events")], [1, 1, 1])
+        before = list(self.core.store.conn.iterdump())
+        with patch.object(self.core, "tool", wraps=self.core.tool) as calls:
+            retry = self.svc.apply(sid, h, ["p1", "p2"])
+        calls.assert_not_called()
+        self.assertEqual([r["outcome"] for r in retry["results"]], ["duplicate", "duplicate"])
+        self.assertEqual(list(self.core.store.conn.iterdump()), before)
+        self.assertEqual(self.svc.store.read_json(sid, "applied.json"), saved)
+
     def test_bound_success_replays_without_core_calls_or_events_after_restart(self):
         out = self.create()
         sid, h = out["snapshot"]["snapshot_id"], out["analysis"]["proposal_set_hash"]
@@ -271,6 +377,30 @@ class ApplyTest(unittest.TestCase):
                 self.assertEqual((retry["status"], retry["reason"]), ("refused", "applied_receipt_mismatch"))
                 calls.assert_not_called()
                 self.assertEqual(self.svc.store.read_json(sid, "applied.json"), saved)
+
+    def test_successful_receipt_read_error_recovers_without_core_calls(self):
+        out = self.create()
+        sid, h = out["snapshot"]["snapshot_id"], out["analysis"]["proposal_set_hash"]
+        self.svc.apply(sid, h, ["p1"])
+        saved = self.svc.store.read_json(sid, "applied.json")
+        before = list(self.core.store.conn.iterdump())
+        read = self.svc.store.read_json
+
+        def unreadable(snapshot_id, name):
+            if name == "applied.json":
+                raise OSError("temporary receipt read error")
+            return read(snapshot_id, name)
+
+        with patch.object(self.core, "tool", wraps=self.core.tool) as calls:
+            with patch.object(self.svc.store, "read_json", side_effect=unreadable):
+                refused = self.svc.apply(sid, h, ["p1"])
+            self.assertEqual((refused["status"], refused["reason"]), ("refused", "invalid_applied_receipt"))
+            retry = self.svc.apply(sid, h, ["p1"])
+        calls.assert_not_called()
+        self.assertEqual(retry["results"][0]["outcome"], "duplicate")
+        self.assertEqual(retry["results"][0]["core_id"], saved["p1"]["core_id"])
+        self.assertEqual(self.svc.store.read_json(sid, "applied.json"), saved)
+        self.assertEqual(list(self.core.store.conn.iterdump()), before)
 
     def test_changed_proposal_set_collision_is_refused(self):
         out = self.create()
