@@ -85,3 +85,61 @@ deadline or refresh TTL. Unknown effects stay quarantined with their original
 payload/receipt for reconciliation, with no startup resend. Prior-date unknown
 briefs do not block a new daily identity and are never relabeled success. E still
 waits for P's exact final format and never edits the Lark consumer.
+
+## Q/L/E user freeze — 2026-10-07
+
+User explicitly froze this stage to stop token use. All recorded Q/L/E builder and
+acceptance process groups were checked after shutdown: zero live processes.
+No next provider wave, new acceptance, integration, retry or debug run is queued.
+Resume only after an explicit user instruction. No new tests ran for this freeze.
+
+| Lane | Exact saved HEAD | State at freeze |
+|---|---|---|
+| Q | `493cb39eae0e1679339b612205ebccdedfa80109` | Native checkpoint accepted; D16 source saved in five uncommitted files; SIGINT at receipt boundary, final receipt absent. |
+| L | `423fb22b06954b6324dad369f1a45e08a97c493e` | Foundation accepted; status delta saved in four uncommitted files, writer exit0; 14 direct and 67 foundation checks previously passed, independent acceptance not run. |
+| E | `5cf030b84601ad6f009161d12ca0fd469de949c5` | Installed synthetic consumer accepted; uninstall just launched then stopped before product edits; source clean. |
+| L-youtube | `39b8bfa43601f2761dec50e09cab37844e75b9a4` | Construction checkpoint only; clean; provider acceptance not started. |
+| L-bilibili | `2cf8202d09d244b8dd46f975138238f03a3acfd0` | Construction checkpoint only; clean; provider acceptance not started. |
+| L-reddit | `69efe22dce1a112ed08197905c3b6d37e7fcd429` | Construction checkpoint only; clean; provider acceptance not started. |
+| L-chatgpt | `51a51b5ae288109de5d85c60c10d2a6846ecb99e` | Construction checkpoint only; clean; provider acceptance not started. |
+
+Q D16 uncommitted paths: `adapters/search_evidence/host_web.py`,
+`adapters/search_evidence/tests/test_host_web.py`,
+`adapters/p34_host/assisthub_p34_host.py`, `adapters/p34_host/research.py`,
+`adapters/p34_host/tests/test_host.py`. The writer had reported 15 focused GREEN
+checks and nine signed-native cases through real Core AF_UNIX and deterministic
+HTTP; this is construction evidence, not fresh independent acceptance. The
+freeze interrupted final receipt writing. No shrink or ResearchOS change occurred.
+
+L status uncommitted paths: `adapters/link_intake/fetch.py`,
+`adapters/link_intake/service.py`, `adapters/link_intake/tests/test_fetch.py`,
+`adapters/link_intake/tests/test_service.py`. Typed HTTP metadata and service
+mapping are not handed to leaves or integrated. No leaf tests consumed this delta.
+
+Four leaves retain local synthetic parsing/transport coverage only. YouTube
+cipher/n/segmented/authenticated acquisition remains unsupported. Bilibili lacks
+required Referer support in the frozen default transport and has genuine JSON,
+DASH-audio/WebM/FLV adoption limits. Reddit JSON cannot be relabeled or adopted by
+current Core; supported actual HTML/media still need integrated acceptance.
+ChatGPT original HTML adoption has synthetic evidence, but compatibility facade,
+attachments and live provider behavior remain open. The other eight sources
+(Douyin, X, Xiaohongshu, Instagram, TikTok, WeChat, Claude, Gemini) were not started.
+No live twelve-source coverage or whole-L completion is claimed.
+
+Open gates: Q D16 independent acceptance; actual ResearchOS-led ordered
+begin-query/retrieval/record-results synthetic probe; Q-to-L extraction/ranking/
+cache/current-authority consumer handoff; L native durable derive/publish and
+compatibility facade; remaining providers; XG2/XG3/XG4; E update/backup/restore/
+uninstall, final domain manifests, public extraction and isolated Linux CI.
+P's D14 final format remains pending. Preserve D08 current authority, original
+expiry and restore quarantine. No shared Core edits, production activation,
+credentials, external sends, public repo or merge were performed by this freeze.
+
+Resume entry: this section plus the existing Q-DELIVERY.md and L-DELIVERY.md on
+their respective saved branches. Preserve `.worktrees/rc-d02-{q,l,e}-20261007`
+and the four provider worktrees; do not reset/rebase active saved changes. Private
+coordination state/logs are `/tmp/assisthub-qle-20261007/state.json`; the `freeze/`
+subdirectory also retains saved Q/L file archives and patches. Source diffs remain
+in the worktrees, independently of temporary logs. On explicit resume, first
+reconcile the frozen status and ownership with P0; do not recrawl the accepted
+ResearchService census. P0 retains sole integration/merge authority.
