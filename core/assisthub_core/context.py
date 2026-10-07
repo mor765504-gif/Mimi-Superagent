@@ -158,7 +158,9 @@ def close_context(conn, args, now, *, owner_ref="legacy", scope="shared"):
     request_key = args.get("request_key") or None
     replayed = _replayed(conn, request_key, owner_ref, scope)
     if replayed is not None:
-        return {"applied": False, "reason": "already_recorded", "context": replayed["context"]}
+        matches = replayed["command"] == "close" and replayed["context_id"] == item["context_id"]
+        return {"applied": False, "reason": "already_recorded" if matches else "idempotency_conflict",
+                "context": replayed["context"]}
     expected = args.get("expected_version")
     if expected is not None and int(expected) != item["version"]:
         return {"applied": False, "reason": "version_conflict", "context": item}
@@ -181,7 +183,9 @@ def withdraw_context(conn, args, now, *, owner_ref="legacy", scope="shared"):
     request_key = args.get("request_key") or None
     replayed = _replayed(conn, request_key, owner_ref, scope)
     if replayed is not None:
-        return {"applied": False, "reason": "already_recorded", "context": replayed["context"]}
+        matches = replayed["command"] == "withdraw" and replayed["context_id"] == item["context_id"]
+        return {"applied": False, "reason": "already_recorded" if matches else "idempotency_conflict",
+                "context": replayed["context"]}
     if item["lifecycle"] == "withdrawn":
         return {"applied": False, "reason": "withdrawn", "context": item}
     conn.execute("UPDATE context_items SET lifecycle='withdrawn', summary='[withdrawn]', "

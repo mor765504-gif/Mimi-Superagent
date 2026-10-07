@@ -177,6 +177,48 @@ class ContextScopeTests(unittest.TestCase):
         updated = self.write(expected_version=b['version'])['context']
         self.assertEqual(updated['version'], b['version'] + 1)
 
+    def test_close_key_cannot_acknowledge_another_subject(self):
+        self.write()
+        target = self.write(subject_key='another')['context']
+        self.store.command('close_context', {'subject_key':'subject', 'request_key':'close'},
+                           NOW, owner_ref='alice')
+        rows = self.store.conn.execute('SELECT * FROM context_items').fetchall()
+        events = self.store.conn.execute('SELECT * FROM context_events').fetchall()
+        replay = self.store.command('close_context', {'subject_key':'another', 'request_key':'close'},
+                                    NOW, owner_ref='alice')
+        self.assertEqual((replay['applied'], replay['reason']), (False, 'idempotency_conflict'))
+        self.assertEqual(self.read(), [target])
+        self.assertEqual(self.store.conn.execute('SELECT * FROM context_items').fetchall(), rows)
+        self.assertEqual(self.store.conn.execute('SELECT * FROM context_events').fetchall(), events)
+
+    def test_close_rejects_create_and_update_keys(self):
+        for command in ('create', 'update'):
+            with self.subTest(command=command):
+                self.write(subject_key=command, request_key=command, summary='first')
+                if command == 'update':
+                    self.write(subject_key=command, request_key='updated', summary='latest')
+                rows = self.store.conn.execute('SELECT * FROM context_items').fetchall()
+                events = self.store.conn.execute('SELECT * FROM context_events').fetchall()
+                key = command if command == 'create' else 'updated'
+                replay = self.store.command('close_context', {'subject_key':command, 'request_key':key},
+                                            NOW, owner_ref='alice')
+                self.assertEqual((replay['applied'], replay['reason']), (False, 'idempotency_conflict'))
+                self.assertEqual(self.store.conn.execute('SELECT * FROM context_items').fetchall(), rows)
+                self.assertEqual(self.store.conn.execute('SELECT * FROM context_events').fetchall(), events)
+
+    def test_close_exact_replay_keeps_stale_revision_and_current_row_semantics(self):
+        first = self.write()['context']
+        args = {'subject_key':'subject', 'request_key':'close', 'expected_version':first['version']}
+        closed = self.store.command('close_context', args, NOW, owner_ref='alice')['context']
+        for reactivate in (False, True):
+            current = self.write(expected_version=closed['version'])['context'] if reactivate else closed
+            events = self.store.conn.execute('SELECT * FROM context_events').fetchall()
+            replay = self.store.command('close_context', dict(args, subject_key=' SUBJECT '),
+                                        NOW, owner_ref='alice')
+            self.assertEqual((replay['applied'], replay['reason']), (False, 'already_recorded'))
+            self.assertEqual(replay['context'], current)
+            self.assertEqual(self.store.conn.execute('SELECT * FROM context_events').fetchall(), events)
+
     def test_close_checks_expected_version(self):
         self.write()
         r = self.store.command('close_context', {'subject_key':'subject', 'expected_version':0}, NOW,
@@ -280,6 +322,77 @@ class ContextWithdrawalTests(unittest.TestCase):
     setUp = ContextScopeTests.setUp
     write = ContextScopeTests.write
     read = ContextScopeTests.read
+
+    def test_withdraw_key_cannot_acknowledge_another_subject(self):
+        self.write(summary='synthetic private summary')
+        target = self.write(subject_key='another')['context']
+        withdrawn = self.store.command('withdraw_context', {'subject_key':'subject', 'request_key':'forget'},
+                                       NOW, owner_ref='alice')['context']
+        rows = self.store.conn.execute('SELECT * FROM context_items').fetchall()
+        events = self.store.conn.execute('SELECT * FROM context_events').fetchall()
+        for command in ('withdraw_context', 'close_context'):
+            with self.subTest(command=command):
+                replay = self.store.command(command, {'subject_key':'another', 'request_key':'forget'},
+                                            NOW, owner_ref='alice')
+                self.assertEqual((replay['applied'], replay['reason']), (False, 'idempotency_conflict'))
+                self.assertEqual(replay['context'], withdrawn)
+                self.assertNotIn('synthetic private summary', str(replay))
+                self.assertEqual(self.read(), [target])
+                self.assertEqual(self.store.conn.execute('SELECT * FROM context_items').fetchall(), rows)
+                self.assertEqual(self.store.conn.execute('SELECT * FROM context_events').fetchall(), events)
+
+    def test_withdraw_rejects_create_update_and_close_keys(self):
+        for command in ('create', 'update', 'close'):
+            with self.subTest(command=command):
+                self.write(subject_key=command, request_key=command, summary='first')
+                key = command
+                if command == 'update':
+                    key = 'updated'
+                    self.write(subject_key=command, request_key=key, summary='latest')
+                elif command == 'close':
+                    key = 'closed'
+                    self.store.command('close_context', {'subject_key':command, 'request_key':key},
+                                       NOW, owner_ref='alice')
+                rows = self.store.conn.execute('SELECT * FROM context_items').fetchall()
+                events = self.store.conn.execute('SELECT * FROM context_events').fetchall()
+                replay = self.store.command('withdraw_context', {'subject_key':command, 'request_key':key},
+                                            NOW, owner_ref='alice')
+                self.assertEqual((replay['applied'], replay['reason']), (False, 'idempotency_conflict'))
+                self.assertEqual(self.store.conn.execute('SELECT * FROM context_items').fetchall(), rows)
+                self.assertEqual(self.store.conn.execute('SELECT * FROM context_events').fetchall(), events)
+
+    def test_terminal_withdraw_rejects_other_command_keys_without_revealing_content(self):
+        self.write(summary='synthetic private summary', request_key='create')
+        self.store.command('close_context', {'subject_key':'subject', 'request_key':'close'},
+                           NOW, owner_ref='alice')
+        withdrawn = self.store.command('withdraw_context', {'subject_key':'subject', 'request_key':'forget'},
+                                       NOW, owner_ref='alice')['context']
+        events = self.store.conn.execute('SELECT * FROM context_events').fetchall()
+        for key, reason in (('create', 'idempotency_conflict'), ('close', 'idempotency_conflict'),
+                            ('forget', 'already_recorded'), ('unused', 'withdrawn')):
+            with self.subTest(key=key):
+                replay = self.store.command('withdraw_context', {'subject_key':' SUBJECT ', 'request_key':key},
+                                            NOW, owner_ref='alice')
+                self.assertEqual((replay['applied'], replay['reason']), (False, reason))
+                self.assertEqual(replay['context'], withdrawn)
+                self.assertNotIn('synthetic private summary', str(replay))
+                self.assertEqual(self.store.conn.execute('SELECT * FROM context_events').fetchall(), events)
+
+    def test_terminal_command_keys_remain_owner_and_scope_local(self):
+        for command in ('close_context', 'withdraw_context'):
+            for owner, scope in (('alice', 'shared'), ('bob', 'shared'), ('alice', 'working:t')):
+                with self.subTest(command=command, owner=owner, scope=scope):
+                    self.write(owner, scope, subject_key=command)
+                    args = {'subject_key':command, 'request_key':command}
+                    result = self.store.command(command, args, NOW, owner_ref=owner, scope=scope)
+                    self.assertTrue(result['applied'])
+                    rows = self.store.conn.execute('SELECT * FROM context_items').fetchall()
+                    events = self.store.conn.execute('SELECT * FROM context_events').fetchall()
+                    replay = self.store.command(command, args, NOW, owner_ref=owner, scope=scope)
+                    self.assertEqual((replay['applied'], replay['reason']), (False, 'already_recorded'))
+                    self.assertEqual(replay['context'], result['context'])
+                    self.assertEqual(self.store.conn.execute('SELECT * FROM context_items').fetchall(), rows)
+                    self.assertEqual(self.store.conn.execute('SELECT * FROM context_events').fetchall(), events)
 
     def test_closed_context_requires_explicit_current_revision_to_reactivate(self):
         self.write()
