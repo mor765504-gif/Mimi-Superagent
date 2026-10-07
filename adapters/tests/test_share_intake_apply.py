@@ -53,12 +53,16 @@ class LocalCore:
 
 
 class FakeLark:
-    def __init__(self):
+    def __init__(self, *receipts):
         self.sent, self.updated = [], []
+        self.receipts = iter(receipts)
 
     def send_card(self, chat_id, card, uuid):
         self.sent.append(card)
-        return "om_%d" % len(self.sent)
+        receipt = next(self.receipts, "om_%d" % len(self.sent))
+        if isinstance(receipt, Exception):
+            raise receipt
+        return receipt
 
     def update_card(self, message_id, card):
         self.updated.append((message_id, card))
@@ -84,6 +88,7 @@ class ApplyTest(unittest.TestCase):
 
     def test_create_gives_link_first_then_proposals_and_writes_nothing(self):
         out = self.create()
+        self.assertIs(out["cards_delivered"], True)
         self.assertEqual([c["header"]["title"]["content"] for c in self.lark.sent], ["📄 已转换为 Markdown", "🧠 我看完了"])
         self.assertIn(out["snapshot"]["download_url"], json.dumps(self.lark.sent[0], ensure_ascii=False))
         self.assertEqual(out["analysis"]["recommended_ids"], ["p1", "p2", "p3", "p4"])
@@ -97,6 +102,98 @@ class ApplyTest(unittest.TestCase):
         status, _, body = download_server.download_response(self.svc.store, SECRET, path.path + "?" + path.query, NOW)
         self.assertEqual(status, 200)
         self.assertIn(body.decode("utf-8"), self.chat.calls[0][1]["content"])
+
+    def assert_snapshot_ready_without_writes(self, out):
+        self.assertEqual((out["status"], out["analysis"]["status"]), ("ok", "ok"))
+        self.assertEqual(set(out), {"status", "reused_earlier_snapshot", "snapshot", "cards_delivered", "analysis"})
+        sid = out["snapshot"]["snapshot_id"]
+        store = SnapshotStore(self.svc.store.root.parent)  # read back through a fresh store
+        markdown, meta = store.markdown(sid)
+        self.assertEqual(meta["analysis_status"], "ready")
+        self.assertEqual(store.read_json(sid, "proposals.json")["proposal_set_hash"],
+                         out["analysis"]["proposal_set_hash"])
+        path = urlsplit(out["snapshot"]["download_url"])
+        status, _, body = download_server.download_response(store, SECRET, path.path + "?" + path.query, self.clock[0])
+        self.assertEqual(status, 200)
+        self.assertEqual(body, markdown)
+        self.assertTrue(body.startswith("# 测试对话".encode()))
+        self.assertEqual([self.core.count(t) for t in ("tasks", "events", "waiting", "context_items")], [0] * 4)
+        return meta
+
+    def test_download_card_failure_keeps_snapshot_and_confirmations_working(self):
+        self.lark = FakeLark(RuntimeError("send failed"), "om_proposals")
+        self.svc.channels = {"secretary": (self.lark, "oc_x")}
+        out = self.create()
+        meta = self.assert_snapshot_ready_without_writes(out)
+        self.assertEqual((meta["download_message_id"], meta["proposals_message_id"]), (None, "om_proposals"))
+        self.assertIs(out["cards_delivered"], False)
+
+        # Notification failure cannot erase a persisted proposal or permit duplicate writes.
+        self.svc = service.ShareIntake(SnapshotStore(self.tmp / "si"), SECRET, "https://h.example", self.core,
+                                       channels={"secretary": (self.lark, "oc_x")}, now=lambda: self.clock[0])
+        sid, h = out["snapshot"]["snapshot_id"], out["analysis"]["proposal_set_hash"]
+        self.assertEqual([r["outcome"] for r in self.svc.apply(sid, h)["results"]], ["created"] * 4)
+        self.assertEqual(self.lark.updated[-1][0], "om_proposals")
+        self.assertEqual([r["outcome"] for r in self.svc.apply(sid, h)["results"]], ["duplicate"] * 4)
+        self.assertEqual([self.core.count(t) for t in ("tasks", "events", "waiting", "context_items")], [1] * 4)
+
+    def test_proposals_card_failure_does_not_claim_complete_delivery(self):
+        self.lark = FakeLark("om_download", RuntimeError("send failed"))
+        self.svc.channels = {"secretary": (self.lark, "oc_x")}
+        out = self.create()
+        meta = self.assert_snapshot_ready_without_writes(out)
+        self.assertEqual((meta["download_message_id"], meta["proposals_message_id"]), ("om_download", None))
+        self.assertIs(out["cards_delivered"], False)
+
+    def test_missing_message_id_is_not_delivery(self):
+        cases = ((None, "om_proposals"), ("", "om_proposals"), ("om_download", None), ("om_download", ""))
+        for index, receipts in enumerate(cases):
+            with self.subTest(receipts=receipts):
+                self.svc.store = SnapshotStore(self.tmp / ("missing-%d" % index))
+                self.svc.chat = FakeChat(FIXTURE_REPLY)
+                self.svc.channels = {"secretary": (FakeLark(*receipts), "oc_x")}
+                out = self.create()
+                self.assert_snapshot_ready_without_writes(out)
+                self.assertIs(out["cards_delivered"], False)
+
+    def test_no_channel_keeps_snapshot_and_analysis_success(self):
+        self.svc.channels = {}
+        out = self.create()
+        meta = self.assert_snapshot_ready_without_writes(out)
+        self.assertEqual((meta["download_message_id"], meta["proposals_message_id"]), (None, None))
+        self.assertIs(out["cards_delivered"], False)
+
+    def test_reused_snapshot_delivery_uses_fresh_receipts_after_restart(self):
+        first = self.create()
+        self.assertIs(first["cards_delivered"], True)
+        sid = first["snapshot"]["snapshot_id"]
+        markdown, _ = self.svc.store.markdown(sid)
+        cases = ((RuntimeError("download failed"), "om_new_proposals", False),
+                 ("om_new_download", RuntimeError("proposals failed"), False),
+                 (None, "om_new_proposals", False), ("om_new_download", "", False),
+                 ("om_new_download", "om_new_proposals", True))
+        self.clock[0] = NOW + timedelta(minutes=1)
+        for download, proposals, delivered in cases:
+            with self.subTest(download=download, proposals=proposals):
+                self.lark = FakeLark(download, proposals)
+                self.svc = service.ShareIntake(SnapshotStore(self.tmp / "si"), SECRET, "https://h.example", self.core,
+                                               chat=self.chat, channels={"secretary": (self.lark, "oc_x")},
+                                               fetch=lambda url, proxy: PAGE, now=lambda: self.clock[0])
+                out = self.create()
+                meta = self.assert_snapshot_ready_without_writes(out)
+                self.assertTrue(out["reused_earlier_snapshot"])
+                self.assertEqual(out["snapshot"]["snapshot_id"], sid)
+                self.assertNotEqual(out["snapshot"]["download_url"], first["snapshot"]["download_url"])
+                self.assertEqual(self.svc.store.markdown(sid)[0], markdown)
+                self.assertEqual(len(self.chat.calls), 1)
+                self.assertEqual([c["header"]["title"]["content"] for c in self.lark.sent],
+                                 ["📄 已转换为 Markdown", "🧠 我看完了"])
+                self.assertIs(out["cards_delivered"], delivered)
+                if delivered:
+                    self.assertEqual(meta["proposals_message_id"], "om_new_proposals")
+
+        self.svc.apply(sid, out["analysis"]["proposal_set_hash"])
+        self.assertEqual(self.lark.updated[-1][0], "om_new_proposals")
 
     def test_confirm_once_writes_each_item_twice_creates_nothing(self):
         out = self.create()
@@ -193,9 +290,26 @@ class ApplyTest(unittest.TestCase):
         self.svc.chat = FakeChat("nope", "still nope")
         out = self.svc.create(URL)
         self.assertEqual((out["status"], out["analysis"]["status"]), ("ok", "failed"))
+        self.assertIs(out["cards_delivered"], True)
         self.assertIn("download_url", out["snapshot"])
         self.assertEqual(self.lark.sent[-1]["header"]["title"]["content"], "🧠 内容判断失败")
         self.assertEqual(len(self.core.usage), 2)  # both attempts are in the ledger
+
+    def test_analysis_failure_card_send_failure_keeps_download_readable(self):
+        self.svc.chat = FakeChat("nope", "still nope")
+        self.lark = FakeLark("om_download", RuntimeError("send failed"))
+        self.svc.channels = {"secretary": (self.lark, "oc_x")}
+        out = self.create()
+        self.assertEqual(out["analysis"]["status"], "failed")
+        path = urlsplit(out["snapshot"]["download_url"])
+        status, _, body = download_server.download_response(self.svc.store, SECRET, path.path + "?" + path.query, NOW)
+        self.assertEqual(status, 200)
+        self.assertTrue(body.startswith("# 测试对话".encode()))
+        meta = SnapshotStore(self.tmp / "si").read_json(out["snapshot"]["snapshot_id"], "meta.json")
+        self.assertEqual((meta["analysis_status"], meta["download_message_id"], meta["proposals_message_id"]),
+                         ("failed", "om_download", None))
+        self.assertEqual(len(self.core.usage), 2)
+        self.assertIs(out["cards_delivered"], False)
 
     def test_same_share_again_reuses_the_snapshot(self):
         first = self.create()
@@ -203,6 +317,8 @@ class ApplyTest(unittest.TestCase):
         self.assertTrue(second["reused_earlier_snapshot"])
         self.assertEqual(second["snapshot"]["snapshot_id"], first["snapshot"]["snapshot_id"])
         self.assertEqual(len(self.chat.calls), 1)  # not analysed (or paid for) twice
+        self.assertIs(second["cards_delivered"], True)
+        self.assertEqual(len(self.lark.sent), 4)
 
     def test_fetch_failure_says_why_and_stores_nothing(self):
         def gone(url, proxy):
@@ -218,6 +334,7 @@ class ApplyTest(unittest.TestCase):
         self.svc.chat = FakeChat({"proposals": []})
         out = self.svc.create(URL)
         self.assertEqual(out["analysis"]["status"], "empty")
+        self.assertIs(out["cards_delivered"], True)
         self.assertIn("我没发现", json.dumps(self.lark.sent[-1], ensure_ascii=False))
 
     def test_card_shape(self):
@@ -307,6 +424,7 @@ class CrossBoundarySmoke(unittest.TestCase):
                     return json.loads(json.loads(out.getvalue())["result"]["content"][0]["text"])
 
                 created = mcp("share_intake_create", {"url": URL})
+                self.assertIs(created["cards_delivered"], False)  # real socket result, no Lark channel
                 link = urlsplit(created["snapshot"]["download_url"])
                 conn = HTTPConnection("127.0.0.1", port, timeout=5)
                 conn.request("GET", link.path + "?" + link.query)

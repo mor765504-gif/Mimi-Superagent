@@ -153,12 +153,15 @@ class ShareIntake:
 
     def _result(self, meta, pset, now, link=None, exp=None, reused=False):
         channel = meta.get("channel") or DEFAULT_CHANNEL
+        receipts = [meta.get("download_message_id"), meta.get("proposals_message_id")]
         if link is None:  # a reused snapshot gets a fresh link and its cards again, in this window
             link, exp = signer.download_url(self.public_base, self.secret, meta["snapshot_id"], now)
-            self._send(channel, cards.download_card(meta, link, exp), "si-dl-%s-%d" % (meta["snapshot_id"], exp))
+            receipts = [self._send(channel, cards.download_card(meta, link, exp),
+                                   "si-dl-%s-%d" % (meta["snapshot_id"], exp))]
             if pset is not None:
                 message_id = self._send(channel, cards.proposals_card(pset),
                                         "si-pr-%s-%d" % (meta["snapshot_id"], exp))
+                receipts.append(message_id)
                 if message_id:
                     self.store.update_meta(meta["snapshot_id"], proposals_message_id=message_id, channel=channel)
         out = {"status": "ok", "reused_earlier_snapshot": reused,
@@ -166,7 +169,7 @@ class ShareIntake:
                             "filename": meta["display_filename"], "size_bytes": meta["size_bytes"],
                             "content_sha256": meta["content_sha256"], "download_url": link,
                             "download_expires_at": datetime.fromtimestamp(exp, timezone.utc).isoformat()},
-               "cards_delivered": channel in self.channels}
+               "cards_delivered": all(receipts)}
         if channel == DEFAULT_CHANNEL and "link" in self.channels:
             out["hint"] = LINK_WINDOW_HINT
         if pset is None:
