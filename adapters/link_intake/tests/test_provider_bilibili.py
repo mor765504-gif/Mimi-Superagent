@@ -1,0 +1,236 @@
+"""Offline parser/security checks using the real foundation fetcher and vault."""
+import io
+import json
+from pathlib import Path
+import tempfile
+import unittest
+from datetime import datetime, timedelta, timezone
+from unittest.mock import patch
+
+from adapters.link_intake.providers.bilibili import BilibiliProvider, BilibiliResolutionError
+from adapters.link_intake.fetch import SecureFetcher, FetchError
+from adapters.link_intake.locators import EphemeralLocators
+from adapters.link_intake.retention import HostBinding, Retention, AuthorizationError
+from adapters.link_intake.service import ProviderRegistry, LinkIntakeService
+
+ROOT = Path(__file__).parent / 'fixtures' / 'bilibili'
+URL = 'https://www.bilibili.com/video/BV1Q541167Qg'
+SCRATCH = '/tmp/assisthub-qle-20261007/L-bilibili'
+
+class Response:
+    def __init__(self, content=b'x', status=200, headers=None):
+        self.status=status; self.headers=headers or {}; self.body=io.BytesIO(content); self.closed=False
+    def read(self,size):
+        assert 0 < size <= 65536
+        return self.body.read(size)
+    def close(self): self.closed=True
+
+class Transport:
+    def __init__(self, responses): self.responses=list(responses); self.calls=[]
+    def open(self,url,addresses):
+        self.calls.append((url,addresses)); return self.responses.pop(0)
+
+class BilibiliTests(unittest.TestCase):
+    def setUp(self):
+        self.temp=tempfile.TemporaryDirectory(dir=SCRATCH); self.addCleanup(self.temp.cleanup)
+        self.stage=Path(self.temp.name)
+        self.now=datetime(2026,10,7,0,0,tzinfo=timezone.utc)
+        self.clock=lambda:self.now
+        self.binding=HostBinding('synthetic-owner','synthetic-task','source')
+        self.locators=EphemeralLocators(self.binding,clock=self.clock)
+        self.transport=Transport([]); self.dns_calls=[]
+        def dns(host,port): self.dns_calls.append((host,port)); return ['93.184.216.34']
+        self.fetcher=SecureFetcher(self.stage,resolver=dns,transport=self.transport,clock=self.clock)
+        self.provider=BilibiliProvider(self.fetcher,self.locators,clock=self.clock)
+    def page(self,name='public',extra=()):
+        self.transport.responses=[Response((ROOT/(name+'.html')).read_bytes()),*extra]
+    def raw(self,candidate): return self.locators.resolve(candidate.locator,binding=self.binding)
+    def resolve(self,name='public',url=URL):
+        self.page(name); return self.provider.resolve(url,{})
+    def test_url_normalization_and_rejection(self):
+        for url in [URL,URL+'/?p=2&spm_id_from=333','http://bilibili.com/video/av123','https://b23.tv/Ab12cdE']:
+            self.assertTrue(self.provider.can_handle(url),url)
+        for url in ['https://evil.bilibili.com/video/BV1Q541167Qg',URL+'.evil',URL+'?p=0',URL+'?p=2&p=3',URL+'?token=DUMMY','https://u:p@www.bilibili.com/video/BV1Q541167Qg','https://bilibili.com:8443/video/BV1Q541167Qg','https://b23.tv/a/b','https://bilibili.com/bangumi/play/ep1']:
+            self.assertFalse(self.provider.can_handle(url),url)
+        r=self.resolve(url='http://bilibili.com/video/BV1Q541167Qg/?spm_id_from=333')
+        self.assertEqual(r.canonical_url,URL); self.assertEqual(self.transport.calls[0][0],URL)
+    def test_public_fields_and_opaque_representations(self):
+        r=self.resolve(); r.validate()
+        self.assertEqual((r.source,r.source_id,r.kind,r.access),('bilibili','BV1Q541167Qg','video','public'))
+        self.assertEqual((r.title,r.author),('Synthetic video','Synthetic uploader'))
+        self.assertEqual(r.published_at,'2020-09-13T12:26:40+00:00')
+        self.assertEqual({c.kind for c in r.candidates},{'video','audio','image'})
+        self.assertEqual((datetime.fromisoformat(r.expires_at)-self.now).total_seconds(),86400)
+        for c in r.candidates:
+            self.assertTrue(c.locator.startswith('locator:'))
+            self.assertLessEqual((datetime.fromisoformat(c.expires_at)-self.now).total_seconds(),3600)
+        for secret in ('DUMMY','sign=','media.bilivideo','sha256','blob_ref','MaterialRef'):
+            self.assertNotIn(secret,json.dumps(r.to_dict()))
+        self.assertEqual(list(self.stage.iterdir()),[])
+    def test_private_preview_remains_private(self):
+        self.assertEqual(self.resolve('restricted_preview').access,'private')
+    def test_deleted_private_rate_risk_fixed_errors(self):
+        for fixture,code,access in [('deleted','bilibili_deleted_or_unavailable',None),('private','bilibili_private','private'),('ratelimited','bilibili_rate_limited',None),('risk','bilibili_rate_limited',None)]:
+            with self.subTest(fixture=fixture):
+                self.page(fixture)
+                with self.assertRaises(BilibiliResolutionError) as err: self.provider.resolve(URL,{})
+                self.assertEqual(err.exception.code,code); self.assertEqual(err.exception.access,access)
+                self.assertEqual(list(self.stage.iterdir()),[])
+    def test_short_redirect_and_av_canonical(self):
+        self.transport.responses=[Response(status=302,headers={'location':URL+'?spm_id_from=333'}),Response((ROOT/'public.html').read_bytes())]
+        r=self.provider.resolve('https://b23.tv/Ab12cdE',{})
+        self.assertEqual(r.canonical_url,URL); self.assertEqual(len(self.dns_calls),2)
+        self.assertEqual(self.resolve(url='https://bilibili.com/video/av123').canonical_url,URL)
+    def test_av_redirect_to_bv_still_checks_original_aid(self):
+        self.transport.responses=[Response(status=302,headers={'location':URL}),Response((ROOT/'public.html').read_bytes())]
+        self.assertEqual(self.provider.resolve('https://bilibili.com/video/av123',{}).canonical_url,URL)
+        self.transport.responses=[Response(status=302,headers={'location':URL}),Response((ROOT/'public.html').read_bytes())]
+        with self.assertRaisesRegex(BilibiliResolutionError,'identity_mismatch'):
+            self.provider.resolve('https://bilibili.com/video/av124',{})
+    def test_short_part_preserved_and_direct_mismatch_rejected(self):
+        self.transport.responses=[Response(status=302,headers={'location':URL+'?p=2&spm_id_from=333'}),Response((ROOT/'part2.html').read_bytes())]
+        r=self.provider.resolve('https://b23.tv/Ab12cdE',{})
+        self.assertEqual(r.canonical_url,URL+'?p=2'); self.assertEqual(r.source_id,'BV1Q541167Qg_p2')
+        self.page()
+        with self.assertRaisesRegex(BilibiliResolutionError,'identity_mismatch'):
+            self.provider.resolve('https://bilibili.com/video/BV1Q541167Qx',{})
+    def test_wrong_part_payload_fails_closed(self):
+        text=(ROOT/'public.html').read_text().replace('"cid": 456','"cid": 999')
+        self.transport.responses=[Response(text.encode())]
+        with self.assertRaisesRegex(BilibiliResolutionError,'part_mismatch'): self.provider.resolve(URL+'?p=2',{})
+    def test_page_redirect_external_private_and_downgrade_blocked(self):
+        for target in ['https://example.org/stolen?token=DUMMY','https://127.0.0.1/a','http://www.bilibili.com/video/BV1Q541167Qg']:
+            self.transport.responses=[Response(status=302,headers={'location':target})]
+            count=len(self.transport.calls)
+            with self.assertRaises(BilibiliResolutionError) as err: self.provider.resolve('https://b23.tv/Ab12cdE',{})
+            self.assertNotIn('DUMMY',str(err.exception)); self.assertEqual(len(self.transport.calls),count+1)
+    def test_page_mixed_dns_never_opens(self):
+        self.fetcher.resolver=lambda h,p:['93.184.216.34','10.0.0.1']
+        with self.assertRaises(BilibiliResolutionError): self.provider.resolve(URL,{})
+        self.assertFalse(self.transport.calls)
+    def test_http_failures_honest_and_no_tokens(self):
+        for status,code in [(404,'bilibili_deleted_or_unavailable'),(403,'bilibili_access_denied'),(412,'bilibili_rate_limited'),(429,'bilibili_rate_limited')]:
+            self.transport.responses=[Response(status=status)]
+            with self.assertRaises(BilibiliResolutionError) as err: self.provider.resolve(URL,{})
+            self.assertEqual(err.exception.code,code)
+        self.assertEqual(self.locators._entries,{})
+    def test_payload_bound_and_interrupt_cleanup(self):
+        for response in [Response(b'x'*(2*1024*1024+1)),Response(b'x',headers={'content-length':'99'})]:
+            self.transport.responses=[response]
+            with self.assertRaises(BilibiliResolutionError): self.provider.resolve(URL,{})
+            self.assertEqual(list(self.stage.iterdir()),[]); self.assertTrue(response.closed)
+        r=Response()
+        r.read=lambda s:(_ for _ in ()).throw(OSError('https://evil/?cookie=DUMMY'))
+        self.transport.responses=[r]
+        with self.assertRaises(BilibiliResolutionError) as err: self.provider.resolve(URL,{})
+        self.assertNotIn('DUMMY',str(err.exception)); self.assertIsNone(err.exception.__cause__)
+    def test_no_shape_guess_or_javascript_execution(self):
+        for content in [b'<html>login</html>',b'<script>window.__INITIAL_STATE__=eval("DUMMY")</script>',b'{"video":{"url":"https://evil/"}}']:
+            self.transport.responses=[Response(content)]
+            with self.assertRaises(BilibiliResolutionError): self.provider.resolve(URL,{})
+    def test_expired_media_is_not_issued_cover_can_remain(self):
+        r=self.resolve('expired'); self.assertEqual([c.kind for c in r.candidates],['image'])
+    def test_provider_shorter_deadline_and_expired_vault(self):
+        deadline=int((self.now+timedelta(seconds=90)).timestamp())
+        text=(ROOT/'public.html').read_text().replace('1791332400',str(deadline))
+        self.transport.responses=[Response(text.encode())]
+        r=self.provider.resolve(URL,{})
+        c=next(c for c in r.candidates if c.kind=='video')
+        self.assertEqual(datetime.fromisoformat(c.expires_at),self.now+timedelta(seconds=90))
+        self.now+=timedelta(seconds=91)
+        with self.assertRaises(AuthorizationError): self.raw(c)
+    def test_known_expiry_forms_are_conservative(self):
+        epoch=int((self.now+timedelta(seconds=30)).timestamp())
+        for key,value in [('expires',str(epoch)),('wsTime',format(epoch,'x')),('deadline','invalid')]:
+            text=(ROOT/'public.html').read_text().replace('deadline=1791332400',key+'='+value)
+            self.transport.responses=[Response(text.encode())]
+            r=self.provider.resolve(URL,{})
+            media=[c for c in r.candidates if c.kind in ('video','audio')]
+            if value=='invalid': self.assertEqual(media,[])
+            else:
+                self.assertEqual(len(media),2)
+                self.assertEqual(datetime.fromisoformat(media[0].expires_at),self.now+timedelta(seconds=30))
+    def test_staging_directory_replacement_cannot_bypass_host_identity(self):
+        moved=self.stage.with_name(self.stage.name+'-moved')
+        self.stage.rename(moved)
+        self.stage.mkdir(mode=0o700)
+        try:
+            self.page()
+            with self.assertRaisesRegex(BilibiliResolutionError,'resolution_fetch_failed'): self.provider.resolve(URL,{})
+            self.assertFalse(self.transport.calls)
+        finally:
+            self.stage.rmdir()
+            moved.rename(self.stage)
+    def test_durl_is_ordered_fragments_not_fabricated_combined_video(self):
+        r=self.resolve('durl'); videos=[c for c in r.candidates if c.kind=='video']
+        self.assertEqual(len(videos),2)
+        self.assertEqual([self.raw(c).split('/')[-1] for c in videos],['part1.mp4','part2.mp4'])
+    def test_real_subtitle_api_payload_yields_json_original(self):
+        self.provider=BilibiliProvider(self.fetcher,self.locators,clock=self.clock,include_subtitles=True)
+        self.page(extra=[Response((ROOT/'subtitle.json').read_bytes())])
+        r=self.provider.resolve(URL,{})
+        c=next(c for c in r.candidates if c.kind=='text')
+        self.assertEqual(c.mime,'application/json'); self.assertTrue(c.original_name.endswith('.json'))
+        self.assertIn('DUMMY_SUBTITLE',self.raw(c)); self.assertNotIn('DUMMY',json.dumps(r.to_dict()))
+        self.assertEqual(self.transport.calls[-1][0],'https://api.bilibili.com/x/player/wbi/v2?bvid=BV1Q541167Qg&cid=456')
+        self.assertEqual(list(self.stage.iterdir()),[])
+    def test_subtitle_login_or_failure_does_not_invent_text(self):
+        self.provider=BilibiliProvider(self.fetcher,self.locators,clock=self.clock,include_subtitles=True)
+        for response in [Response((ROOT/'subtitle_login.json').read_bytes()),Response(status=403)]:
+            self.page(extra=[response]); r=self.provider.resolve(URL,{})
+            self.assertNotIn('text',[c.kind for c in r.candidates])
+    def test_context_dependencies_are_host_objects_only(self):
+        provider=BilibiliProvider()
+        self.page(); r=provider.resolve(URL,{'fetcher':self.fetcher,'locators':self.locators,'clock':self.clock})
+        self.assertEqual(r.access,'public')
+        for ctx in [{},{'fetcher':'http://evil','locators':{}},{'owner':'forged'},{'credentials':'DUMMY'}]:
+            with self.assertRaises(BilibiliResolutionError): provider.resolve(URL,ctx)
+    def test_foundation_registry_service_fetch_boundary(self):
+        class Authority:
+            def authorize(inner,*args,**kw): return True
+        class Records:
+            def find(inner,*args): return None
+            def resolve(inner,*args): return None
+        retained=self.stage/'retained'
+        retention=Retention(retained,Authority(),existing_records=Records())
+        service=LinkIntakeService(ProviderRegistry({'bilibili':self.provider}),self.fetcher,object(),retention,self.binding,self.locators,clock=self.clock)
+        self.page(); receipt=service.resolve(URL)
+        self.assertEqual(receipt.status,'ok'); self.assertIsNone(receipt.original)
+        c=next(c for c in receipt.result.candidates if c.kind=='video')
+        self.transport.responses=[Response(b'\x00\x00\x00\x18ftypisomsynthetic')]
+        fetched=service.fetch(receipt.result,[c.candidate_id])[0]
+        self.assertEqual(fetched.status,'ok'); self.assertTrue(fetched.result.startswith('stage:'))
+        self.assertIsNone(fetched.original)
+    def test_alternate_dash_keys_unsupported_mime_and_secret_metadata(self):
+        text=(ROOT/'public.html').read_text().replace('"baseUrl"','"url"').replace('"mimeType"','"mime_type"')
+        text=text.replace('Synthetic video','https://media/?cookie=DUMMY')
+        self.transport.responses=[Response(text.encode())]
+        r=self.provider.resolve(URL,{})
+        self.assertIsNone(r.title); self.assertIn('video',[c.kind for c in r.candidates])
+        text=text.replace('video/mp4','application/unknown')
+        self.transport.responses=[Response(text.encode())]
+        self.assertNotIn('video',[c.kind for c in self.provider.resolve(URL,{}).candidates])
+    def test_all_representations_absent_fails_without_vault_entries(self):
+        text=(ROOT/'expired.html').read_text().replace('//i0.hdslb.com/bfs/archive/synthetic.jpg','not-a-url')
+        self.transport.responses=[Response(text.encode())]
+        with self.assertRaisesRegex(BilibiliResolutionError,'no_supported_representations'): self.provider.resolve(URL,{})
+        self.assertEqual(self.locators._entries,{})
+    def test_final_audio_initial_private_dns_is_guarded(self):
+        text=(ROOT/'public.html').read_text().replace('https://media.bilivideo.com/audio.m4s','https://127.0.0.1/audio.m4s')
+        self.transport.responses=[Response(text.encode())]
+        r=self.provider.resolve(URL,{})
+        c=next(c for c in r.candidates if c.kind=='audio')
+        with self.assertRaises(FetchError): self.fetcher.fetch(c,self.raw(c))
+        self.assertEqual(list(self.stage.iterdir()),[])
+    def test_subtitle_redirect_external_denied_without_extra_connection(self):
+        self.provider=BilibiliProvider(self.fetcher,self.locators,clock=self.clock,include_subtitles=True)
+        self.page(extra=[Response(status=302,headers={'location':'https://example.org/secret?cookie=DUMMY'})])
+        r=self.provider.resolve(URL,{})
+        self.assertNotIn('text',[c.kind for c in r.candidates]); self.assertEqual(len(self.transport.calls),2)
+    def test_final_media_redirect_private_is_guarded(self):
+        r=self.resolve(); c=next(c for c in r.candidates if c.kind=='video')
+        self.transport.responses=[Response(status=302,headers={'location':'https://127.0.0.1/private'})]
+        with self.assertRaises(FetchError): self.fetcher.fetch(c,self.raw(c))
+        self.assertEqual(list(self.stage.iterdir()),[])
+
+if __name__ == '__main__': unittest.main()
