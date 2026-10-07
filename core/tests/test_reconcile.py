@@ -41,7 +41,24 @@ class ReconcileTest(unittest.TestCase):
     def run_reconcile(self, tasks=(), waiting=(), sent_threads=(SENT,), inbox=()):
         return reconcile(NOW, tasks, waiting, sent_threads, inbox)
 
-    def test_four_submission_tasks_complete_as_one_group(self):
+    def test_keyword_sent_mail_is_candidate_not_completion(self):
+        mail = dict(SENT, subject='Application documents not submitted',
+                    snippet='I have not sent the required documents yet.')
+        result = self.run_reconcile([task()], sent_threads=[mail])
+        self.assertEqual(result['complete_tasks'], [])
+        self.assertEqual([r['task_id'] for r in result['maybe']], ['package'])
+        self.assertIn(mail['subject'], result['maybe'][0]['evidence'])
+
+    def test_same_counterparty_two_matters_need_binding_not_subject_similarity(self):
+        rows = [waiting('signature'), waiting('visa', subject='Visa approval')]
+        mail = {'from': {'address': ABROAD}, 'thread_id': 'signature-thread',
+                'subject': rows[0]['subject'], 'date': REPLY['last_at']}
+        result = self.run_reconcile(waiting=rows, sent_threads=[], inbox=[mail])
+        self.assertEqual(result['waiting_received'], [])
+        self.assertEqual([r['waiting_id'] for r in result['maybe']], ['signature', 'visa'])
+        self.assertTrue(all(r['evidence'] and r['reason'] for r in result['maybe']))
+
+    def test_four_submission_tasks_group_without_completion_propagation(self):
         rows = [task('package'),
                 task('deadline', title='CUHK exchange application deadline',
                      notes='CUHK application instructions', due_at='2026-10-02T15:59:00+00:00'),
@@ -50,10 +67,10 @@ class ReconcileTest(unittest.TestCase):
                 task('prep', title='CUHK：备齐申请材料并打包', notes='发 ' + ADDRESS)]
         result = self.run_reconcile(rows)
         self.assertEqual(result['duplicate_groups'], [['deadline', 'documents', 'package', 'prep']])
-        self.assertEqual({r['task_id'] for r in result['complete_tasks']}, {r['task_id'] for r in rows})
-        self.assertEqual({r['evidence'] for r in result['complete_tasks']},
+        self.assertEqual(result['complete_tasks'], [])
+        self.assertEqual({r['task_id'] for r in result['maybe']}, {'package', 'prep'})
+        self.assertEqual({r['evidence'] for r in result['maybe']},
                          {'9/29 18:19 发给 ' + ADDRESS + '《' + SUBJECT + '》'})
-        self.assertEqual(result['maybe'], [])
 
     def test_private_shape_keeps_different_due_days_separate(self):
         rows = [task('package'), task('deadline', title='CUHK exchange application deadline',
@@ -63,13 +80,16 @@ class ReconcileTest(unittest.TestCase):
                 task('prep', title='CUHK：备齐材料和 Record Sheet', due_at='2026-09-26'),
                 task('reminder', title='CUHK：截止前一天打包发邮件', due_at='2026-10-01')]
         result = self.run_reconcile(rows)
-        self.assertEqual(len(result['complete_tasks']), 5)
+        self.assertEqual(result['complete_tasks'], [])
+        self.assertEqual({r['task_id'] for r in result['maybe']}, {'package', 'prep', 'reminder'})
         self.assertEqual(result['duplicate_groups'], [['deadline', 'documents', 'package']])
 
     def test_waiting_reply_after_request_from_thread(self):
         result = self.run_reconcile(waiting=[waiting()], sent_threads=[REPLY])
-        self.assertEqual(result['waiting_received'], [{'waiting_id': 'signature',
-            'evidence': '9/28 09:42 收到 ' + ABROAD + ' 回复《' + REPLY['subject'] + '》'}])
+        self.assertEqual(result['waiting_received'], [])
+        self.assertEqual([r['waiting_id'] for r in result['maybe']], ['signature'])
+        self.assertEqual(result['maybe'][0]['evidence'],
+                         '9/28 09:42 收到 ' + ABROAD + ' 回复《' + REPLY['subject'] + '》')
 
     def test_waiting_inbox_rfc_date_and_core_envelope(self):
         mail = {'from': {'address': ABROAD.upper(), 'name': 'Example Adviser'},
@@ -78,8 +98,9 @@ class ReconcileTest(unittest.TestCase):
                            'occurred_at': '2026-09-28T01:42:52Z'}):
             with self.subTest(row=row):
                 result = self.run_reconcile(waiting=[waiting(status='quiet')], inbox=[row])
-                self.assertEqual(len(result['waiting_received']), 1)
-                self.assertIn('9/28 09:42', result['waiting_received'][0]['evidence'])
+                self.assertEqual(result['waiting_received'], [])
+                self.assertEqual([r['waiting_id'] for r in result['maybe']], ['signature'])
+                self.assertIn('9/28 09:42', result['maybe'][0]['evidence'])
 
     def test_waiting_only_waiting_and_quiet_and_strictly_new_reply(self):
         rows = [waiting('eligible'), waiting('quiet', status='quiet'),
@@ -89,16 +110,17 @@ class ReconcileTest(unittest.TestCase):
                 waiting('noaddress', counterparty='Example Adviser'),
                 waiting('other', counterparty='other@example.edu')]
         result = self.run_reconcile(waiting=rows, sent_threads=[REPLY])
-        self.assertEqual([r['waiting_id'] for r in result['waiting_received']], ['eligible', 'quiet'])
+        self.assertEqual(result['waiting_received'], [])
+        self.assertEqual([r['waiting_id'] for r in result['maybe']], ['eligible', 'quiet'])
         self.assertEqual(self.run_reconcile(waiting=[waiting()],
                          sent_threads=[dict(REPLY, last_from_me=True)])['waiting_received'], [])
 
     def test_moodle_never_completed_or_grouped_even_with_strong_match(self):
         rows = [task(), task('a2', origin='moodle', title='Assessment 2 (A2): application documents')]
         result = self.run_reconcile(rows)
-        self.assertEqual([r['task_id'] for r in result['complete_tasks']], ['package'])
+        self.assertEqual(result['complete_tasks'], [])
         self.assertEqual(result['duplicate_groups'], [])
-        self.assertEqual(result['maybe'], [])
+        self.assertEqual([r['task_id'] for r in result['maybe']], ['package'])
 
     def test_address_only_and_stopwords_are_weak(self):
         for title, subject in [('Budget approval', 'Weekend photographs'),
@@ -120,14 +142,18 @@ class ReconcileTest(unittest.TestCase):
         for title in ('提交申請資料', '提交申请材料', '香港中文大学交换申请', 'DOCUMENT', 'Record Sheet'):
             result = self.run_reconcile([task(title=title, notes='ＡＤＭＩＳＳＩＯＮＳ＠ＥＸＡＭＰＬＥ．ＥＤＵ')],
                 sent_threads=[dict(SENT, subject='Application documents CUHK record sheet')])
-            self.assertEqual(len(result['complete_tasks']), 1, title)
+            self.assertEqual(result['complete_tasks'], [], title)
+            self.assertEqual([r['task_id'] for r in result['maybe']], ['package'], title)
+            self.assertIn('人工确认', result['maybe'][0]['reason'])
         result = self.run_reconcile([task(title='application', notes=ADDRESS)],
                                    sent_threads=[dict(SENT, subject='Misapplication')])
         self.assertEqual(result['complete_tasks'], [])
 
     def test_sent_time_strictly_after_created_and_not_after_now(self):
         for created in (SENT['last_at'], '2026-09-29T11:00:00Z', None, 'not-a-time'):
-            self.assertEqual(self.run_reconcile([task(created_at=created)])['complete_tasks'], [])
+            result = self.run_reconcile([task(created_at=created)])
+            self.assertEqual(result['complete_tasks'], [])
+            self.assertEqual(result['maybe'], [])
         for sent in ('2026-09-30T10:00:00Z', '2026-09-29T10:19:28', None, 'bad'):
             self.assertEqual(self.run_reconcile([task()], sent_threads=[dict(SENT, last_at=sent)])
                              ['complete_tasks'], [])
@@ -139,8 +165,9 @@ class ReconcileTest(unittest.TestCase):
                                       'to': {'address': ADDRESS}, 'subject': SUBJECT},
                                      {'from_me': False, 'date': REPLY['last_at']}])
         result = self.run_reconcile([task()], sent_threads=[thread])
-        self.assertEqual(len(result['complete_tasks']), 1)
-        self.assertIn('9/29 18:19 发给 ' + ADDRESS, result['complete_tasks'][0]['evidence'])
+        self.assertEqual(result['complete_tasks'], [])
+        self.assertEqual([r['task_id'] for r in result['maybe']], ['package'])
+        self.assertIn('9/29 18:19 发给 ' + ADDRESS, result['maybe'][0]['evidence'])
         # A count proves there was an outgoing message, but not when it was sent.
         result = self.run_reconcile([task()], sent_threads=[dict(SENT, last_from_me=False, messages=4)])
         self.assertEqual(result['complete_tasks'], [])
@@ -152,6 +179,7 @@ class ReconcileTest(unittest.TestCase):
                 'received_at': None, 'observed_at': '2026-09-28T01:48:06Z'}
         result = self.run_reconcile(waiting=[waiting()], inbox=[mail], sent_threads=[])
         self.assertEqual(result['waiting_received'], [])
+        self.assertEqual(result['maybe'], [])
 
     def test_due_one_hour_inclusive_date_only_and_no_transitive_bridge(self):
         rows = [task('a', due_at='2026-10-02T14:00:00Z'),
@@ -170,9 +198,11 @@ class ReconcileTest(unittest.TestCase):
         rows = [task('a', title='budget', notes=ADDRESS), task('b', title='photographs', notes=ADDRESS)]
         self.assertEqual(self.run_reconcile(rows, sent_threads=[])['duplicate_groups'], [['a', 'b']])
 
-    def test_group_propagation_requires_mail_after_every_members_creation(self):
+    def test_groups_do_not_propagate_review_candidates(self):
         rows = [task('a'), task('b', notes=None, created_at='2026-09-29T11:00:00Z')]
-        self.assertEqual([r['task_id'] for r in self.run_reconcile(rows)['complete_tasks']], ['a'])
+        result = self.run_reconcile(rows)
+        self.assertEqual(result['complete_tasks'], [])
+        self.assertEqual([r['task_id'] for r in result['maybe']], ['a'])
 
     def test_closed_tasks_and_duplicate_or_shuffled_events_and_purity(self):
         rows = [task('open'), task('done', status='done'), task('cancelled', status='cancelled')]
@@ -180,7 +210,9 @@ class ReconcileTest(unittest.TestCase):
         before = copy.deepcopy(inputs)
         result = reconcile(NOW, *inputs)
         self.assertEqual(inputs, before)
-        self.assertEqual([r['task_id'] for r in result['complete_tasks']], ['open'])
+        self.assertEqual(result['complete_tasks'], [])
+        self.assertEqual([r['task_id'] for r in result['maybe'] if 'task_id' in r], ['open'])
+        self.assertEqual([r['waiting_id'] for r in result['maybe'] if 'waiting_id' in r], ['signature'])
         self.assertEqual(result, reconcile(NOW, rows[::-1], inputs[1], inputs[2][::-1], []))
         self.assertEqual(self.run_reconcile([task()], sent_threads=[{'payload': SENT}]),
                          self.run_reconcile([task()]))
@@ -200,13 +232,17 @@ class ReconcileTest(unittest.TestCase):
         for mail in ({'from': {'address': ABROAD}, 'date': '2026-09-30T01:00:00Z'},
                      {'from': {'address': 'other@example.edu'}, 'date': REPLY['last_at']},
                      {'from': {'address': ABROAD}, 'date': waiting()['last_event_at']}):
-            self.assertEqual(self.run_reconcile(waiting=[waiting()], sent_threads=[], inbox=[mail])
-                             ['waiting_received'], [])
+            result = self.run_reconcile(waiting=[waiting()], sent_threads=[], inbox=[mail])
+            self.assertEqual(result['waiting_received'], [])
+            self.assertEqual(result['maybe'], [])
 
     def test_message_sent_label_and_subject_from_thread(self):
         thread = dict(SENT, last_from_me=False, messages=[{'labelIds': ['SENT'],
                       'occurred_at': SENT['last_at'], 'to': {'address': ADDRESS}}])
-        self.assertEqual(len(self.run_reconcile([task()], sent_threads=[thread])['complete_tasks']), 1)
+        result = self.run_reconcile([task()], sent_threads=[thread])
+        self.assertEqual(result['complete_tasks'], [])
+        self.assertEqual([r['task_id'] for r in result['maybe']], ['package'])
+        self.assertIn(SUBJECT, result['maybe'][0]['evidence'])
 
     def test_no_two_keyword_votes_for_record_sheet_or_generic_words(self):
         rows = [task('a', title='Record  Sheet deadline', notes=None),
@@ -217,7 +253,7 @@ class ReconcileTest(unittest.TestCase):
 class ApplicationTest(unittest.TestCase):
     """Exercise the recommended command boundary locally, without a server."""
 
-    def test_commands_preserve_evidence_versions_and_replay_is_idempotent(self):
+    def test_user_confirmed_commands_preserve_evidence_versions_and_replay_is_idempotent(self):
         from assisthub_core.store import Store
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -229,9 +265,12 @@ class ApplicationTest(unittest.TestCase):
                 item = store.command('record_waiting', {'subject': 'CUHK record sheet',
                                      'counterparty': ABROAD}, created)['waiting']
                 result = reconcile(NOW, [task_row], [item], [SENT, REPLY], [])
-                done = result['complete_tasks'][0]
-                got = result['waiting_received'][0]
-                task_args = dict(done, expected_version=task_row['version'])
+                self.assertEqual((result['complete_tasks'], result['waiting_received']), ([], []))
+                done = next(r for r in result['maybe'] if 'task_id' in r)
+                got = next(r for r in result['maybe'] if 'waiting_id' in r)
+                # Explicit user confirmation uses the existing versioned commands.
+                task_args = {'task_id': done['task_id'], 'evidence': done['evidence'],
+                             'expected_version': task_row['version']}
                 waiting_args = {'waiting_id': got['waiting_id'], 'status': 'received',
                                 'note': got['evidence'], 'expected_version': item['version']}
                 completed = store.command('complete_task', task_args, NOW)

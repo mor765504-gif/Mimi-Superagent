@@ -111,11 +111,13 @@ def assess_mail(now, tasks, waiting, sent_threads, inbox, coverage) -> list[dict
 
     def refs(key, id_field, item_id, evidence):
         sources = [account for account, result in per_account.items()
-                   if any(r[id_field] == item_id and r['evidence'] == evidence for r in result[key])]
+                   if any(id_field in r and r[id_field] == item_id and r['evidence'] == evidence
+                          for r in result[key])]
         return [{'evidence': evidence, 'accounts': _sorted_accounts(sources)}]
 
     completed = {r['task_id']: r['evidence'] for r in legacy['complete_tasks']}
     maybe = {r['task_id']: r for r in legacy['maybe'] if 'task_id' in r}
+    waiting_maybe = {r['waiting_id']: r for r in legacy['maybe'] if 'waiting_id' in r}
     received = {r['waiting_id']: r['evidence'] for r in legacy['waiting_received']}
     gaps = coverage_gaps(coverage, accounts)
     cov_ref = _coverage_ref(coverage)
@@ -176,6 +178,10 @@ def assess_mail(now, tasks, waiting, sent_threads, inbox, coverage) -> list[dict
                          evidence_refs=refs('waiting_received', 'waiting_id', waiting_id, received[waiting_id]))
         elif _instant(item.get('last_event_at')) is None:
             entry.update(assessment='unresolved', reason='等待项缺少可靠的最后事件时间')
+        elif waiting_id in waiting_maybe:
+            candidate = waiting_maybe[waiting_id]
+            entry.update(assessment='suspected', reason=candidate['reason'],
+                         evidence_refs=refs('maybe', 'waiting_id', waiting_id, candidate['evidence']))
         elif not _addresses(item.get('counterparty')):
             entry.update(assessment='unresolved', reason='对方没有可对账的邮件地址')
         elif gaps:

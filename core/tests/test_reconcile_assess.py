@@ -45,6 +45,32 @@ def by_id(entries):
 
 
 class AssessMailTest(unittest.TestCase):
+    def test_mixed_candidates_keep_kind_and_exact_evidence_account_provenance(self):
+        tasks, waits = [task('shared')], [waiting('shared')]
+        reply = {'account': 'uni', 'from': {'address': ABROAD},
+                 'subject': 'Re: endorsement', 'occurred_at': '2026-09-28T01:42:52+00:00'}
+        sent = [SENT, dict(SENT, account='work', subject='Hello',
+                           last_at='2026-09-28T01:00:00+00:00')]
+        inbox = [reply, dict(reply, account='personal'),
+                 dict(reply, account='work', subject='Another matter',
+                      occurred_at='2026-09-29T01:00:00+00:00')]
+        coverage = dict(COVERAGE, work=cov())
+        before = copy.deepcopy((tasks, waits, sent, inbox, coverage))
+        out = assess_mail(NOW, tasks, waits, sent, inbox, coverage)
+        self.assertEqual((tasks, waits, sent, inbox, coverage), before)
+        entries = {(e['item_kind'], e['item_id']): e for e in out}
+        candidates = reconcile(NOW, tasks, waits, sent, inbox)['maybe']
+        for kind, id_field, accounts in (('task', 'task_id', ['uni']),
+                                        ('waiting', 'waiting_id', ['personal', 'uni'])):
+            with self.subTest(kind=kind):
+                entry = entries[(kind, 'shared')]
+                candidate = next(r for r in candidates if id_field in r)
+                self.assertEqual(entry['assessment'], 'suspected')
+                self.assertIsNone(entry['proposed_status'])
+                self.assertEqual(entry['reason'], candidate['reason'])
+                self.assertEqual(entry['evidence_refs'],
+                                 [{'evidence': candidate['evidence'], 'accounts': accounts}])
+
     def test_entry_shape_and_matched_equals_reconcile(self):
         tasks = [task(), task('other', title='Pay hall fees', notes='bursar@example.edu', version=1)]
         waits = [waiting()]
@@ -67,6 +93,10 @@ class AssessMailTest(unittest.TestCase):
         self.assertEqual(entries['sig']['waiting_version'], 2)
         self.assertEqual(entries['docs']['evidence_refs'][0]['accounts'], ['uni'])
         self.assertEqual(entries['sig']['evidence_refs'][0]['accounts'], ['personal'])
+        self.assertEqual(entries['sig']['assessment'], 'suspected')
+        self.assertEqual(entries['docs']['assessment'], 'suspected')
+        self.assertEqual(matched_tasks, set())
+        self.assertEqual(matched_wait, set())
         self.assertEqual(entries['other']['assessment'], 'checked_no_evidence')
         # assessment is a judgement, never a business status
         self.assertTrue(all(t['status'] == 'open' for t in tasks))
@@ -86,10 +116,10 @@ class AssessMailTest(unittest.TestCase):
                  'occurred_at': '2026-09-28T01:00:00+00:00'}
         self.assertEqual(by_id(assess_mail(NOW, [task()], [], [], [stray], COVERAGE))['docs']['assessment'],
                          'unresolved')
-        # matched evidence from the healthy mailbox still stands
+        # A send candidate from the healthy mailbox remains visible for review.
         coverage = {'uni': cov(), 'personal': cov(complete=False, error='imap timeout')}
         self.assertEqual(by_id(assess_mail(NOW, [task()], [], [SENT], [], coverage))['docs']['assessment'],
-                         'matched')
+                         'suspected')
 
     def test_no_coverage_at_all_is_unresolved(self):
         out = by_id(assess_mail(NOW, [task()], [waiting()], [], [], {}))
@@ -133,27 +163,32 @@ class AssessMailTest(unittest.TestCase):
         self.assertEqual([m['task_id'] for m in legacy['maybe']], ['docs'])
         self.assertEqual(out['docs']['assessment'], 'suspected')
 
-    def test_waiting_matched_only_ever_means_received(self):
+    def test_unbound_waiting_reply_never_proposes_received_or_done(self):
         reply = {'account': 'uni', 'from': {'address': ABROAD},
                  'subject': 'Re: signed and done, all complete', 'occurred_at': '2026-09-28T01:42:52+00:00'}
         out = assess_mail(NOW, [], [waiting(), waiting('q', status='quiet')], [], [reply], COVERAGE)
-        self.assertEqual({e['assessment'] for e in out}, {'matched'})
+        self.assertEqual({e['assessment'] for e in out}, {'suspected'})
+        legacy = reconcile(NOW, [], [waiting(), waiting('q', status='quiet')], [], [reply])
+        self.assertEqual(legacy['waiting_received'], [])
+        self.assertEqual([r['waiting_id'] for r in legacy['maybe']], ['q', 'sig'])
         for entry in out:
-            self.assertEqual(entry['proposed_status'], 'received')
+            self.assertIsNone(entry['proposed_status'])
             self.assertNotIn('done', repr({k: v for k, v in entry.items() if k != 'evidence_refs'}))
         # non-open waiting items are not considered at all
         self.assertEqual(assess_mail(NOW, [], [waiting(status='received'), waiting('d', status='done')],
                                      [], [reply], COVERAGE), [])
         tasks = by_id(assess_mail(NOW, [task()], [], [SENT], [], COVERAGE))
-        self.assertEqual(tasks['docs']['proposed_status'], 'done')
+        self.assertIsNone(tasks['docs']['proposed_status'])
+        self.assertEqual(tasks['docs']['assessment'], 'suspected')
 
-    def test_new_message_after_watermark_invalidates_and_rematches(self):
+    def test_new_message_after_watermark_invalidates_and_surfaces_candidate(self):
         prior = by_id(assess_mail(NOW, [task()], [], [], [], {'uni': cov(W1)}))['docs']
         self.assertEqual(prior['assessment'], 'checked_no_evidence')
         self.assertTrue(still_valid(prior, 3, {'uni': cov(W1)}))
         self.assertFalse(still_valid(prior, 3, {'uni': cov(W2)}))  # new mail
         fresh = by_id(assess_mail(NOW, [task()], [], [SENT], [], {'uni': cov(W2)}))['docs']
-        self.assertEqual(fresh['assessment'], 'matched')
+        self.assertEqual(fresh['assessment'], 'suspected')
+        self.assertIsNone(fresh['proposed_status'])
 
     def test_task_version_change_invalidates(self):
         prior = by_id(assess_mail(NOW, [task()], [], [], [], COVERAGE))['docs']
@@ -202,7 +237,8 @@ class BriefProjectionTest(unittest.TestCase):
                       reconcile={'assessments': assessments, 'coverage': coverage, 'receipts': receipts})
         section = r['data']['reconcile']
         self.assertEqual(section['status'], 'unknown')
-        self.assertEqual(section['counts']['matched'], 1)
+        self.assertEqual(section['counts']['matched'], 0)
+        self.assertEqual(section['counts']['suspected'], 1)
         self.assertEqual([c['task_id'] for c in section['closed_by_receipt']['completed']], ['docs'])
         self.assertEqual({a['account']: a['complete'] for a in section['coverage']},
                          {'personal': False, 'uni': True})
