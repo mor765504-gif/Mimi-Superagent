@@ -239,6 +239,7 @@ NAMED_TOOLS = {
     # Adapter MCP is the sole Hermes surface for these five tools.
     "search_moodle": "P0", "read_moodle": "P0", "get_moodle_assignment_bundle": "P0",
     "get_moodle_changes": "P0", "export_moodle_materials": "P1",
+    "get_cases": "P0", "record_case": "P0", "update_case": "P0",
     # internal commands
     "record_task": "P0", "reschedule_task": "P1", "confirm_event": "P0",
     "record_waiting": "P0", "update_waiting": "P0",

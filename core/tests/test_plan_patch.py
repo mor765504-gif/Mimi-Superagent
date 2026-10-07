@@ -119,6 +119,12 @@ class PatchTest(unittest.TestCase):
             self.assertTrue(self.apply(prepared)['applied'])
 
     def test_manual_move_survives_new_commitment_and_conflict_is_visible(self):
+        from unittest.mock import patch
+        # This legacy semantic test already fixes historical NOW. Its elapsed
+        # host clock is fixed here; separate D13 tests cover actual elapsed time.
+        clock = patch('assisthub_core.store.time.monotonic', return_value=100.0)
+        clock.start()
+        self.addCleanup(clock.stop)
         task=self._seed_task('Manual hard conflict',60,'2026-10-05T20:55:00+08:00')
         self.store.command('plan_schedule',{},NOW)
         self.store.command('move_day_plan',{'task_id':task,'from_date':'2026-09-30','to_date':'2026-10-03'},NOW)

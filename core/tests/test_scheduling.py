@@ -234,6 +234,12 @@ class EventCommandsTest(unittest.TestCase):
         self.assertEqual(self.cmd("confirm_event", event_id="nope")["reason"], "not_found")
 
     def test_deadline_bounded_plan_persists_and_replanning_does_not_duplicate(self):
+        from unittest.mock import patch
+        # This legacy semantic test already fixes historical NOW. Its elapsed
+        # host clock is fixed here; separate D13 tests cover actual elapsed time.
+        clock = patch('assisthub_core.store.time.monotonic', return_value=100.0)
+        clock.start()
+        self.addCleanup(clock.stop)
         receipt = self.cmd('record_task', title='T16 persisted', due=local(23, '10:00').isoformat())
         task_id = receipt['task']['task_id']
         self.store.conn.execute('UPDATE tasks SET estimate_minutes=120 WHERE task_id=?', (task_id,))

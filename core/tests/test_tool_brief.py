@@ -80,10 +80,13 @@ class GetBriefTest(unittest.TestCase):
 
 class BriefThroughRegistryTest(unittest.TestCase):
     def test_brief_from_core_db(self):
-        conn = sqlite3.connect(":memory:")
-        conn.row_factory = sqlite3.Row
-        conn.executescript((CORE_DIR / "assisthub_core" / "schema_v1.sql").read_text())
-        conn.executescript((CORE_DIR / "assisthub_core" / "schema_v2.sql").read_text())
+        import tempfile
+        from assisthub_core import store as st
+        tmp = tempfile.TemporaryDirectory(prefix="d15-brief-")
+        self.addCleanup(tmp.cleanup)
+        writer = st.Store(Path(tmp.name) / "core.db", Path(tmp.name) / "blobs")
+        self.addCleanup(writer.close)
+        conn = writer.conn
         rows = [("moodle:1", 1, "old title", (NOW + timedelta(days=2)).isoformat(), "No submissions have been made yet"),
                 ("moodle:1", 2, "A1", (NOW + timedelta(days=2)).isoformat(), "Submitted for grading"),
                 ("moodle:2", 1, "A2", (NOW + timedelta(days=3)).isoformat(), "No submissions have been made yet")]
@@ -97,16 +100,14 @@ class BriefThroughRegistryTest(unittest.TestCase):
                      (NOW.isoformat(), NOW.isoformat()))
         conn.commit()
 
-        class Borrowed:  # registry closes each reader; keep the in-memory DB alive
-            def __getattr__(self, name):
-                return getattr(conn, name)
-
-            def close(self):
-                pass
-        r = registry.call_tool("get_brief", {}, registry.ToolContext(reader=Borrowed, env={}, now=lambda: NOW))
+        r = registry.call_tool("get_brief", {}, registry.ToolContext(
+            reader=lambda: st.open_reader(writer.db_path), env={}, now=lambda: NOW))
         c.validate_tool_response(r)
-        # latest version wins: moodle:1 is now submitted, only A2 is due
-        self.assertEqual([e["title"] for e in r["data"]["deadlines"]["due_soon"]], ["A2"])
+        # Latest observations are interpretation gaps, never raw-Moodle guesses.
+        self.assertEqual(r["data"]["deadlines"]["due_soon"], [])
+        pending = r["data"]["interpretation"]["pending"]
+        self.assertEqual({(p["idempotency_key"], p["version"]) for p in pending},
+                         {("moodle:1", 2), ("moodle:2", 1)})
         # no legacy API configured: attendance is 'unknown' (not migrated), never an empty week
         self.assertEqual(r["data"]["attendance"]["status"], "unknown")
         # an empty day on a ledger that has never recorded anything says nothing about spend

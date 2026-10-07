@@ -359,10 +359,12 @@ class CaseTests(unittest.TestCase):
         self.assertEqual(self.counts(), (1, 2, 0))
 
     def test_checkpoint_does_not_register_public_tools_or_link_command(self):
+        # D15 integration supersedes the S1 unregistered checkpoint.
         self.assertEqual(set(cases().COMMANDS), {"record_case", "update_case"})
-        for name in ("record_case", "update_case", "get_cases", "link_case", "link_case_object"):
+        for name in ("record_case", "update_case", "get_cases"):
+            self.assertIn(name, c.NAMED_TOOLS)
+        for name in ("link_case", "link_case_object", "apply_interpretation"):
             self.assertNotIn(name, c.NAMED_TOOLS)
-        for name in cases().COMMANDS:
             with self.assertRaises(KeyError):
                 self.store.command(name, {}, NOW)
 

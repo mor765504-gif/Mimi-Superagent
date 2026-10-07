@@ -13,9 +13,10 @@ import stat
 import struct
 import tempfile
 import threading
+import time
 import uuid
 import zipfile
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from . import contracts as c
@@ -25,6 +26,7 @@ from . import projections as _projections
 from . import tasks as _tasks
 from . import waiting as _waiting
 from . import context as _context
+from . import cases as _cases
 from . import reconcile as _reconcile
 from .usage import ledger as _ledger
 from .subscriptions import service as _subscriptions
@@ -528,15 +530,35 @@ class Store:
         multi-effect callers must raise CommandAbort on a later refusal."""
         command = {**_tasks.COMMANDS, **_waiting.COMMANDS, **_events.COMMANDS, **_actions.COMMANDS,
                    **_projections.COMMANDS, **_context.COMMANDS, **_subscriptions.COMMANDS,
-                   **_reconcile.COMMANDS}[name]
+                   **_reconcile.COMMANDS, **_cases.COMMANDS}[name]
+        args = dict(args or {})
+        if name == "plan_schedule" and set(args) - {"policy", "horizon_days"}:
+            raise c.ContractError("plan_schedule fields mismatch")
+        started = time.monotonic() if name == "plan_schedule" else None
         now = now or datetime.now(timezone.utc)
+        if name == "plan_schedule":
+            from .plan_patch import apply_plan_patch
+            # Capture a consistent basis briefly, then release BOTH the read
+            # transaction and Store lock before pure scheduling computation.
+            with self._lock:
+                self.conn.execute("BEGIN")
+                try:
+                    snapshot = _events.snapshot_plan_schedule(self.conn, args, now)
+                    self.conn.execute("COMMIT")
+                except BaseException:
+                    self.conn.execute("ROLLBACK")
+                    raise
+            prepared = _events.compute_plan_schedule(snapshot)
         with self._lock:
             self.conn.execute("BEGIN IMMEDIATE")
             try:
-                if name in _context.COMMANDS:
-                    receipt = command(self.conn, dict(args or {}), now, owner_ref=owner_ref, scope=scope)
+                if name == "plan_schedule":
+                    apply_now = now + timedelta(seconds=time.monotonic() - started)
+                    receipt = apply_plan_patch(self.conn, prepared, apply_now)
+                elif name in _context.COMMANDS or name in _cases.COMMANDS:
+                    receipt = command(self.conn, args, now, owner_ref=owner_ref, scope=scope)
                 else:
-                    receipt = command(self.conn, dict(args or {}), now)
+                    receipt = command(self.conn, args, now)
                 self.conn.execute("COMMIT")
             except c.CommandAbort as exc:
                 self.conn.execute("ROLLBACK")
