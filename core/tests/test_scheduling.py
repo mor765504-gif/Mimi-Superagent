@@ -286,5 +286,33 @@ class MigrationTest(unittest.TestCase):
             shutil.rmtree(tmp)
 
 
+
+
+class StableSchedulingTest(unittest.TestCase):
+    def test_equally_feasible_old_plan_beats_earliest_day_reshuffle(self):
+        old=[{'task_id':'old','plan_date':'2026-09-25','minutes':60}]
+        result=scheduling.plan(NOW,[task('old',60)],[],existing_plans=old)
+        self.assertEqual([(p['plan_date'],p['minutes']) for p in result['day_plans']],[('2026-09-25',60)])
+
+    def test_deadline_improvement_releases_old_slot_for_urgent_work(self):
+        old=[{'task_id':'later','plan_date':'2026-09-23','minutes':360}]
+        result=scheduling.plan(NOW,[task('later',360),task('urgent',360,'2026-09-23','date')],[],existing_plans=old)
+        self.assertEqual([(p['task_id'],p['plan_date'],p['minutes']) for p in result['day_plans']],
+                         [('urgent','2026-09-23',360),('later','2026-09-24',360)])
+
+    def test_explicit_earliest_start_clips_available_minutes(self):
+        item=task('late start',360)
+        item['earliest_start']=local(23,'21:00').isoformat()
+        result=scheduling.plan(NOW,[item],[])
+        self.assertEqual(result['day_plans'][0]['minutes'],60)
+
+    def test_feasible_fragmented_old_assignment_is_retained_exactly(self):
+        old=[{'task_id':'old','plan_date':'2026-09-25','minutes':30},
+             {'task_id':'old','plan_date':'2026-09-26','minutes':30}]
+        result=scheduling.plan(NOW,[task('old',60)],[],existing_plans=old)
+        self.assertEqual([(p['plan_date'],p['minutes']) for p in result['day_plans']],
+                         [('2026-09-25',30),('2026-09-26',30)])
+
+
 if __name__ == "__main__":
     unittest.main()
