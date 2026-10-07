@@ -1,6 +1,6 @@
 # Wave R execution and delivery
 
-Updated 2026-10-07. **IN PROGRESS: R1/R2/R3/R4/R6/R7 accepted/integrated; R5 implementing. I0 NOT AUTHORIZED.**
+Updated 2026-10-07. **IN PROGRESS: six packages integrated; R5 candidate ready for acceptance; fresh CI exposed R1×R6 replay incompatibility under repair. I0 NOT AUTHORIZED.**
 
 ## Authority, identity and runtime
 
@@ -12,7 +12,7 @@ Updated 2026-10-07. **IN PROGRESS: R1/R2/R3/R4/R6/R7 accepted/integrated; R5 imp
 
 ## Ownership and current state
 
-Each package uses branch `codex/rc-d02-rN-20261007` and worktree `.worktrees/rc-d02-rN-20261007`. Native implementers are closed; CLI R1 repair finished and independent acceptance continues. Workers do not mutate Git. C1 is sole integration writer.
+Each package uses branch `codex/rc-d02-rN-20261007` and worktree `.worktrees/rc-d02-rN-20261007`. Native implementers are closed; CLI R1 repair is accepted and CLI R5 product implementation is complete; approved README follow-up and R6 replay repair are active. Workers do not mutate Git. C1 is sole integration writer.
 
 | Package | Initial worker ID | Package commit | Integration commit / status |
 |---|---|---|---|
@@ -58,7 +58,7 @@ Raw logs/probes/receipts stay outside Git in `/tmp/assisthub-wave-r-20261007/` w
 
 R1 repair/reacceptance/integration complete. R5 CLI implementation → explicit memory/Core/capability checks → independent adversarial acceptance → integration. After all seven accepted: fresh `python .github/scripts/run_required_tests.py`, capture exact tested SHA, per-suite collected/pass/skip/fail and exit, cluster genuine failures and repair owning scope. I0 requires subsequent P0 gate approval.
 
-Draft integration PR targets main; codex branch pushes alone do not trigger convergence-tests. Verify fresh PR Actions at actual head, not old design run. Never touch ops/mimi-deploy or merge main. Initial ownership checkpoint7fbe7bdc and later143fe351 remotely verified; final remote delivery pending. Package rollback is scoped git revert, preserving runtime/business state.
+Draft integration PR targets main; codex branch pushes alone do not trigger convergence-tests. Verify fresh PR Actions at actual head, not old design run. Never touch ops/mimi-deploy or merge main. Initial ownership checkpoint7fbe7bdc and later143fe351 remotely verified; checkpoint39ea00fd remotely verified; draft PR#234 targets main and is attached. Fresh run37581402664 uses head39ea00fd (six-package checkpoint, not final R5 evidence). Final remote delivery pending. Package rollback is scoped git revert, preserving runtime/business state.
 
 ## P0 downstream census and adjudications — future gates only
 
@@ -73,8 +73,17 @@ These do not authorize I0 or domain implementation and are not acceptance waiver
 - **L:** Store.adopt_original through host-only materials/adopt_original; Q/L extract.py ownership needs explicit handoff.
 - **E:** recovery manifests/post-backup revocation reconciliation required; material/recovery persistence freezes await lane proposal. Isolated Hermes/version and full explicit suite discovery belong in RC.
 
-R1 repair f3166309: 40-test RED10 failures before fix; GREEN40/40 plus7/7 new regressions. Required inside CLI sandbox:732 collected/691 passed/40 errors/1 failure, socket permission restriction; preserved as ENVIRONMENT. Controller host required run and fresh bounded Luna gate pending. Repair changes only context.py and context scope tests.
+R1 repair f3166309: 40-test RED10 failures before fix; GREEN40/40 plus7/7 new regressions. Required inside CLI sandbox:732 collected/691 passed/40 errors/1 failure, socket permission restriction; preserved as ENVIRONMENT. Repair changes only context.py and context scope tests; final gates are recorded below.
 
 R1 final repair gate PASS at f3166309: independent Luna focused40/40 and11/11 own Store assertions; separate host Core732/732 exit0. Integrated at3f4642c9, Core required766/766 exit0. Original PRODUCT_DEFECT and sandbox ENVIRONMENT failures retained.
 
 P0 R5 acceptance clarification: baseline is intentionally offline. Test-only host-bound adapter must connect actual Store/context code and actual MimiMemoryProvider, with real pinned Hermes ABC/loader and synthetic HOME where available; no duplicate fake business semantics. Bounded repair/consumer contract acceptance only. Real CoreClient/socket, default registration/factory and profile/deployment wiring stay explicit I0/RC gap, no transport invention. Precise new test path needs ownership approval; initial R5 prompt confines edits to existing assigned files.
+
+Latest origin/main fetched during execution remains6b6ae24c; no integration-base product drift. Scoped diff check since reviewed931e0f9a passes. Diff check against main reports only inherited Markdown hard-break whitespace in reviewed D0.2 docs; these were not changed by Wave R.
+
+R5 runtime baseline: installed Hermes source c07501ec411b5364e5b12b7258c25a6a4c758545, relevant ABC/loader/initialization paths clean; interpreter Python3.11.16. Tests use synthetic HOME, not production configuration. R5 confirmed initial Core RED46 tests (2 failures/4 errors) and memory RED35 tests (5 failures/2 errors) before implementation; source/schema/default transport changes remain bounded.
+
+
+Current acceptance update: R5 targeted GREEN at base3f4642c9 plus patch: Core47/47, explicit memory36/36, capability16/16, zero skips. Eight real Store/provider boundary tests supplement fixture tests. R5 product candidate awaits frozen commit, host Core and independent Luna; no runtime transport acceptance. P0 additionally approved ONLY mimi_memory/README.md stale snapshot/CAS signatures, event revision and next-turn refresh descriptions; keep unwired factory/transport/recovery limits. Docs follow-up Sol CLI session01a11512-1e16-7af0-a4b1-8eca1a4c344f in existing R5 worktree; no product reruns for docs alone.
+
+CI37581402664 at exact39ea00fd: required FAIL; engineering Linux/macOS PASS. Core766/766; adapters264 collected/261 passed/3 failures, all Share Intake confirmation retry returning failed for context. Root cause: R1 deliberately refuses replay for non-default fields absent original event, while intake resends successful context commands. Existing receipt delivery probes remain valid; combined retry gate is reopened. Preserve R1 failclosed policy. Bounded Sol CLI repair session01a11512-8fb1-72b3-8827-facefe0aeac6 owns ONLY adapters/share_intake/service.py and adapters/tests/test_share_intake_apply.py in .worktrees/rc-d02-r6-replay-20261007, branch codex/rc-d02-r6-replay-20261007 at39ea00fd. Investigate exact payload-bound prior success receipts in existing applied.json; unknown/failed/conflicting receipts cannot become duplicate success. No contracts/schema/transport changes; stop for precise scope if needed. This is necessary integrated compatibility repair, not a waiver of retained CI failure.
