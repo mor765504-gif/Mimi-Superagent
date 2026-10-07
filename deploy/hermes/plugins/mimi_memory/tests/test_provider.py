@@ -2,11 +2,11 @@ import json
 import threading
 from unittest.mock import Mock, patch
 
-from fake_core_port import FakeBoundPort, MemoryCase
+from fake_core_port import FakeBoundPort, MemoryCase, RealBoundPort, RealMemoryCase
 
 
 class ProviderTests(MemoryCase):
-    def test_correction_returns_revision_without_mutating_prompt(self):
+    def test_correction_refreshes_next_turn_prompt(self):
         p = self.provider()
         created = self.remember(p)
         self.assertTrue(created['applied'])
@@ -17,7 +17,10 @@ class ProviderTests(MemoryCase):
         self.assertEqual(corrected['context']['version'], 2)
         self.assertEqual(corrected['validity'], 'corrected')
         self.assertNotEqual(corrected['revision'], created['revision'])
-        self.assertEqual(p.system_prompt_block(), prompt)
+        p.on_turn_start(1, 'next turn')
+        self.assertNotEqual(p.system_prompt_block(), prompt)
+        self.assertNotIn('Prefer concise answers', p.system_prompt_block())
+        self.assertIn('Prefer detailed answers', p.system_prompt_block())
         p.on_session_switch('s3', reset=True)
         self.assertIn('Prefer detailed answers', p.system_prompt_block())
         self.assertIn(corrected['revision'], p.system_prompt_block())
@@ -106,7 +109,7 @@ class ProviderTests(MemoryCase):
         p = self.provider()
         first = self.remember(p)
         replay = self.remember(p)
-        self.assertEqual(replay['reason'], 'already_recorded')
+        self.assertEqual(replay['reason'], 'idempotency_conflict')
         self.assertEqual(replay['context']['version'], first['context']['version'])
         self.assertEqual(len(self.core.rows), 1)
         self.assertEqual(self.core.rows[('owner-1', 'shared:preferences', 'style')]['version'], 1)
@@ -119,7 +122,7 @@ class ProviderTests(MemoryCase):
         one = json.loads(p.handle_tool_call('mimi_memory_remember', args, request_key='host-call-1'))
         two = json.loads(p.handle_tool_call('mimi_memory_remember', args, request_key='host-call-1',
                                            ))
-        self.assertEqual(two['reason'], 'already_recorded')
+        self.assertEqual(two['reason'], 'idempotency_conflict')
         self.assertEqual(two['context']['version'], one['context']['version'])
 
     def test_correction_without_revision_and_stale_forget_do_not_write(self):
@@ -146,7 +149,7 @@ class ProviderTests(MemoryCase):
     def test_core_errors_are_json_unavailable_and_leave_prompt_static(self):
         p = self.provider()
         prompt = p.system_prompt_block()
-        with patch.object(FakeBoundPort, 'get_context', side_effect=OSError('offline')):
+        with patch.object(FakeBoundPort, 'get_memory_snapshot', side_effect=OSError('offline')):
             self.assertEqual(self.tool(p, 'recall', scope='shared:preferences')['reason'], 'unavailable')
         self.assertEqual(p.system_prompt_block(), prompt)
 
@@ -172,20 +175,21 @@ class ProviderTests(MemoryCase):
                 self.assertEqual(len(self.core.writes()), count + 1)
                 self.assertEqual(result['context']['summary'], 'Other session')
 
-    def test_subject_version_detects_changes_hidden_by_scope_maximum(self):
+    def test_scope_revision_changes_for_low_version_subject(self):
         p = self.provider()
         high = self.tool(p, scope='shared:preferences', subject_key='high', summary='High v1')
         high = self.tool(p, scope='shared:preferences', subject_key='high', summary='High v2',
                          expected_revision=high['revision'])
         high = self.tool(p, scope='shared:preferences', subject_key='high', summary='High v3',
                          expected_revision=high['revision'])
-        self.remember(p, summary='Low v1')
+        low = self.remember(p, summary='Low v1')
         stale = self.provider(session='stale')
         other = self.provider(session='other')
-        new = self.remember(other, summary='Low v2', expected_revision=high['revision'])
-        self.assertEqual(new['revision'], high['revision'])
+        new = self.remember(other, summary='Low v2', expected_revision=low['revision'])
+        self.assertTrue(new['applied'])
+        self.assertNotEqual(new['revision'], low['revision'])
         count = len(self.core.writes())
-        refused = self.remember(stale, summary='Low stale', expected_revision=high['revision'])
+        refused = self.remember(stale, summary='Low stale', expected_revision=low['revision'])
         self.assertEqual(refused['reason'], 'version_conflict')
         self.assertEqual(len(self.core.writes()), count)
 
@@ -215,6 +219,8 @@ class ProviderTests(MemoryCase):
         self.assertIn('work:default', prompt)
         self.assertIn('revision', prompt)
         self.assertLessEqual(len(prompt), 2000)
+        for line in prompt.splitlines()[1:]:
+            self.assertIsInstance(json.loads(line), dict)
 
     def test_bad_port_receipt_never_raises_or_leaks_foreign_owner(self):
         p = self.provider()
@@ -230,3 +236,123 @@ class ProviderTests(MemoryCase):
                 result = self.remember(p, summary='Another')
                 self.assertEqual(result['reason'], 'unavailable')
                 self.assertNotIn('SYNTHETIC_OTHER_OWNER', json.dumps(result))
+
+
+class RealProviderBoundaryTests(RealMemoryCase):
+    def test_same_session_remember_correct_forget_and_cross_session_canonical_state(self):
+        p = self.provider()
+        created = self.remember(p, summary='SYNTHETIC_OLD')
+        self.assertTrue(created['applied'])
+        p.on_turn_start(1, 'next')
+        self.assertIn('SYNTHETIC_OLD', p.system_prompt_block())
+        corrected = self.remember(p, summary='SYNTHETIC_NEW', expected_revision=created['revision'])
+        self.assertTrue(corrected['applied'])
+        p.on_turn_start(2, 'next')
+        self.assertNotIn('SYNTHETIC_OLD', p.system_prompt_block())
+        self.assertIn('SYNTHETIC_NEW', p.system_prompt_block())
+        q = self.provider(session='second')
+        self.assertEqual(q.system_prompt_block(), p.system_prompt_block())
+        deleted = self.tool(p, 'forget', scope='shared:preferences', subject_key='style',
+                            expected_revision=corrected['revision'])
+        self.assertTrue(deleted['applied'])
+        p.on_turn_start(3, 'next')
+        self.assertNotIn('SYNTHETIC_NEW', p.system_prompt_block())
+        recall = self.tool(q, 'recall', scope='shared:preferences')
+        self.assertEqual(recall['facts'], [])
+        self.assertEqual(recall['revision'], deleted['revision'])
+        self.assertEqual(recall['validity'], 'withdrawn')
+        self.assertEqual(self.provider(session='third').system_prompt_block(), p.system_prompt_block())
+        writes = self.core.writes()
+        self.assertEqual([c['args']['expected_version'] for c in writes], [0, 1, 2])
+        port = self.core.factory(self.bind(self.a), 'shared:preferences')
+        self.assertEqual(port.get_context(include_historical=True), [])
+        self.assertEqual(set(port.get_memory_snapshot()['tombstones'][0]),
+                         {'subject_key', 'version', 'updated_at'})
+
+    def test_low_version_update_advances_event_revision_and_fences_stale_scope(self):
+        p = self.provider()
+        high = self.tool(p, scope='shared:preferences', subject_key='high', summary='high 1')
+        for version in (2, 3, 4):
+            high = self.tool(p, scope='shared:preferences', subject_key='high', summary='high %d' % version,
+                             expected_revision=high['revision'])
+            self.assertTrue(high['applied'])
+        low = self.remember(p, summary='low 1')
+        self.assertNotEqual(low['revision'], high['revision'])
+        stale = self.provider(session='stale')
+        newer = self.remember(p, summary='low 2', expected_revision=low['revision'])
+        self.assertTrue(newer['applied'])
+        self.assertNotEqual(newer['revision'], low['revision'])
+        self.assertEqual(newer['revision'], '6')
+        count = len(self.core.writes())
+        refused = self.tool(stale, 'forget', scope='shared:preferences', subject_key='high',
+                            expected_revision=low['revision'])
+        self.assertEqual(refused['reason'], 'version_conflict')
+        self.assertEqual(len(self.core.writes()), count)
+
+    def test_correction_racing_with_forget_is_rejected_by_core_cas(self):
+        p = self.provider()
+        created = self.remember(p)
+        original = RealBoundPort.withdraw_context
+
+        def race(port, **args):
+            self.core.store.command('upsert_context', dict(subject_key='style', summary='RACING_CORRECTION',
+                                                         expected_version=1), owner_ref=port.owner, scope=port.scope)
+            return original(port, **args)
+
+        with patch.object(RealBoundPort, 'withdraw_context', race):
+            refused = self.tool(p, 'forget', scope='shared:preferences', subject_key='style',
+                                expected_revision=created['revision'])
+        self.assertEqual((refused['applied'], refused['reason']), (False, 'version_conflict'))
+        self.assertEqual(refused['context']['summary'], 'RACING_CORRECTION')
+        recall = self.tool(p, 'recall', scope='shared:preferences')
+        self.assertEqual(recall['facts'][0]['version'], 2)
+
+    def test_real_replay_respects_r1_nondefault_source_and_withdraw_replays(self):
+        p = self.provider()
+        first = self.remember(p)
+        replay = self.remember(p)
+        self.assertEqual((replay['applied'], replay['reason']), (False, 'idempotency_conflict'))
+        self.assertEqual(replay['context'], first['context'])
+        args = dict(scope='shared:preferences', subject_key='style', expected_revision=first['revision'])
+        deleted = self.tool(p, 'forget', **args)
+        self.assertTrue(deleted['applied'])
+        repeated = self.tool(p, 'forget', **args)
+        self.assertEqual((repeated['applied'], repeated['reason']), (False, 'already_recorded'))
+        self.assertEqual(repeated['revision'], deleted['revision'])
+        self.assertEqual(self.core.store.conn.execute('SELECT COUNT(*) FROM context_events').fetchone()[0], 2)
+
+    def test_failed_refresh_preserves_receipt_and_drops_stale_next_turn_prompt(self):
+        p = self.provider()
+        first = self.remember(p, summary='SYNTHETIC_OLD')
+        original = RealBoundPort.upsert_context
+
+        def write_then_offline(port, **args):
+            receipt = original(port, **args)
+            failing.start()
+            self.addCleanup(failing.stop)
+            return receipt
+
+        failing = patch.object(RealBoundPort, 'get_memory_snapshot', side_effect=OSError('offline'))
+        with patch.object(RealBoundPort, 'upsert_context', write_then_offline):
+            result = self.remember(p, summary='SYNTHETIC_NEW', expected_revision=first['revision'])
+        self.assertTrue(result['applied'])
+        self.assertIsNone(result['revision'])
+        p.on_turn_start(2, 'next')
+        self.assertNotIn('SYNTHETIC_OLD', p.system_prompt_block())
+
+    def test_cached_host_withdraw_key_cannot_acknowledge_different_payload(self):
+        p = self.provider()
+        self.remember(p)
+        second = self.tool(p, scope='shared:preferences', subject_key='second', summary='KEEP_THIS')
+        args = dict(scope='shared:preferences', subject_key='style', expected_revision=second['revision'])
+        first = json.loads(p.handle_tool_call('mimi_memory_forget', args, request_key='host-forget'))
+        self.assertTrue(first['applied'])
+        events = self.core.store.conn.execute('SELECT * FROM context_events').fetchall()
+        for tool, changed in (('forget', dict(args, subject_key='second')),
+                              ('forget', dict(args, expected_revision=first['revision'])),
+                              ('remember', dict(args, subject_key='second', summary='DONT_APPLY'))):
+            with self.subTest(tool=tool, changed=changed):
+                receipt = json.loads(p.handle_tool_call('mimi_memory_' + tool, changed, request_key='host-forget'))
+                self.assertEqual((receipt['applied'], receipt['reason']), (False, 'idempotency_conflict'))
+        self.assertEqual(self.tool(p, 'recall', scope='shared:preferences')['facts'][0]['summary'], 'KEEP_THIS')
+        self.assertEqual(self.core.store.conn.execute('SELECT * FROM context_events').fetchall(), events)
