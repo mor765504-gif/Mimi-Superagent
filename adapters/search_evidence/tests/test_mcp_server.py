@@ -37,10 +37,10 @@ class SearchMCPTests(unittest.TestCase):
         data = result['data']['capability_result']['data']
         self.assertFalse(data['body_read'])
         self.assertEqual(data['candidates'][0]['provider'], 'ddg_html')
-        self.assertEqual([p.name for p in self.m.default_providers({})], ['ddg_html', 'openrouter_web'])
+        self.assertEqual([p.name for p in self.m.default_providers({})], ['ddg_html', 'openalex', 'crossref'])
 
     def test_direct_missing_credential(self):
-        ctx = host()
+        ctx = host(requests=4)
         ctx['direct_provider_names'] = ['exa']
         result = self.m.call_tool('search_sources', {'query': 'synthetic'}, host_ctx=ctx)
         self.assertEqual(result['error']['code'], 'needs_authorization')
@@ -85,3 +85,40 @@ class SearchMCPTests(unittest.TestCase):
                 self.assertTrue(replies[0]['result']['tools'])
                 self.assertEqual(json.loads(replies[1]['result']['content'][0]['text'])['status'], 'unavailable')
                 self.assertEqual(replies[2]['error']['code'], -32602)
+
+    def test_coverage_schema_and_actual_service_path(self):
+        from .fakes import FakeProvider
+        spec = self.m.tools_list()[0]['inputSchema']['properties']
+        self.assertEqual(spec['mode']['enum'], ['lookup', 'coverage'])
+        a, b = FakeProvider('a'), FakeProvider('b')
+        reply = self.m.call_tool('search_sources', {'query': 'synthetic', 'mode': 'coverage'},
+                                 host_ctx=host([a, b]))
+        self.assertEqual(reply['capability_outcome'], 'ok')
+        self.assertEqual([len(a.calls), len(b.calls)], [1, 1])
+        with self.assertRaises(ValueError):
+            self.m.call_tool('search_sources', {'query': 'x', 'mode': 'research'}, host_ctx=host())
+
+    def test_default_factory_has_no_paid_fallback_even_if_execution_injected(self):
+        from .fakes import FakeExecution
+        execution = FakeExecution()
+        names = [p.name for p in self.m.default_providers({'openrouter_execution': execution})]
+        self.assertEqual(names, ['ddg_html', 'openalex', 'crossref'])
+        self.assertEqual(execution.requests, [])
+
+    def test_bound_continuation_passes_mcp_without_becoming_host_authority(self):
+        from .fakes import FakeProvider
+        a, b = FakeProvider('a'), FakeProvider('b')
+        ctx = host([a, b], requests=1)
+        first = self.m.call_tool('search_sources', {'query': 'synthetic', 'mode': 'coverage'}, host_ctx=ctx)
+        token = first['data']['capability_result']['data']['continuation']
+        ctx['budget']['provider_requests'] = 3
+        resumed = self.m.call_tool('search_sources', {'query': 'synthetic', 'mode': 'coverage',
+                                                     'continuation': token}, host_ctx=ctx)
+        self.assertEqual(resumed['capability_outcome'], 'ok')
+        self.assertEqual([len(a.calls), len(b.calls)], [1, 1])
+        bad = self.m.call_tool('search_sources', {'query': 'other', 'mode': 'coverage',
+                                                 'continuation': token}, host_ctx=ctx)
+        self.assertEqual(bad['status'], 'unavailable')
+        self.assertEqual(len(b.calls), 1)
+        with self.assertRaises(ValueError):
+            self.m.call_tool('search_sources', {'query': 'x', 'continuation': dict(token, owner_ref='evil')}, host_ctx=ctx)
