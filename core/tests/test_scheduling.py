@@ -85,6 +85,80 @@ class PlannerTest(unittest.TestCase):
         self.assertEqual(r['day_plans'],[])
         self.assertEqual(r['unplaced'][0]['reason'],'no_capacity_before_due')
 
+    def test_t16_morning_deadline_cannot_use_afternoon_capacity(self):
+        busy = [(local(23, '09:30'), local(23, '12:30'))]
+        r = scheduling.plan(NOW, [task('T16', 120, local(23, '10:00').isoformat(), 'datetime')], busy)
+        self.assertEqual([(p['plan_date'], p['minutes']) for p in r['day_plans']],
+                         [('2026-09-23', 30)])
+        self.assertEqual((r['unplaced'][0]['placed_minutes'], r['unplaced'][0]['missing_minutes']), (30, 90))
+        self.assertEqual(r['unplaced'][0]['reason'], 'no_capacity_before_due')
+        self.assertEqual(r['deferred'], [])
+
+    def test_deadline_inside_window_clips_commitment_intersections(self):
+        busy = [(local(23, '10:00'), local(23, '10:30')),
+                (local(23, '10:15'), local(23, '10:30')),
+                (local(23, '11:30'), local(23, '12:30'))]
+        r = scheduling.plan(NOW, [task('Clipped', 120, local(23, '11:00').isoformat(), 'datetime')], busy)
+        self.assertEqual([p['minutes'] for p in r['day_plans']], [90])
+        self.assertEqual(r['unplaced'][0]['missing_minutes'], 30)
+
+    def test_deadline_boundaries_preserve_thirty_minute_granularity(self):
+        for due, expected in [('09:00', 0), ('09:29', 0), ('09:30', 30), ('12:00', 180),
+                              ('12:30', 210), ('14:00', 210), ('14:30', 240)]:
+            with self.subTest(due=due):
+                r = scheduling.plan(NOW, [task('Boundary', 360, local(23, due).isoformat(), 'datetime')], [])
+                self.assertEqual(sum(p['minutes'] for p in r['day_plans']), expected)
+                self.assertEqual(r['unplaced'][0]['missing_minutes'], 360 - expected)
+
+    def test_deadline_uses_instant_across_timezone_offsets(self):
+        for due in ('2026-09-23T12:00:00+08:00', '2026-09-23T04:00:00+00:00',
+                    '2026-09-23T00:00:00-04:00'):
+            with self.subTest(due=due):
+                r = scheduling.plan(NOW, [task('Timezone', 240, due, 'datetime')], [])
+                self.assertEqual([p['minutes'] for p in r['day_plans']], [180])
+                self.assertEqual(r['unplaced'][0]['missing_minutes'], 60)
+
+    def test_fully_busy_before_due_leaves_task_unplaced(self):
+        r = scheduling.plan(NOW, [task('Busy', 60, local(23, '10:00').isoformat(), 'datetime')],
+                            [(local(23, '09:00'), local(23, '10:00'))])
+        self.assertEqual(r['day_plans'], [])
+        self.assertEqual(r['unplaced'][0]['missing_minutes'], 60)
+
+    def test_undated_and_end_of_day_deadlines_keep_full_capacity(self):
+        for due, kind in [(None, None), ('2026-09-23', 'date'),
+                          (local(23, '23:59').isoformat(), 'datetime')]:
+            with self.subTest(due=due):
+                r = scheduling.plan(NOW, [task('Full day', 360, due, kind)], [])
+                self.assertEqual([(p['plan_date'], p['minutes']) for p in r['day_plans']],
+                                 [('2026-09-23', 360)])
+                self.assertEqual(r['unplaced'], [])
+                self.assertEqual(r['deferred'], [])
+
+    def test_multiday_deadline_keeps_earlier_days_and_clips_last_day(self):
+        r = scheduling.plan(NOW, [task('Multiday', 600, local(24, '10:00').isoformat(), 'datetime')], [])
+        self.assertEqual([(p['plan_date'], p['minutes']) for p in r['day_plans']],
+                         [('2026-09-23', 360), ('2026-09-24', 60)])
+        self.assertEqual(r['unplaced'][0]['missing_minutes'], 180)
+
+    def test_deadline_capacity_is_shared_between_tasks(self):
+        r = scheduling.plan(NOW, [task('First', 60, local(23, '10:00').isoformat(), 'datetime'),
+                                  task('Second', 90, local(23, '11:00').isoformat(), 'datetime')], [])
+        self.assertEqual({p['task_id']: p['minutes'] for p in r['day_plans']}, {'First': 60, 'Second': 60})
+        self.assertEqual([(p['task_id'], p['missing_minutes']) for p in r['unplaced']], [('Second', 30)])
+
+    def test_retained_day_plans_consume_deadline_capacity(self):
+        r = scheduling.plan(NOW, [task('Retained', 90, local(23, '10:30').isoformat(), 'datetime')], [],
+                            used_per_day={'2026-09-23': 60})
+        self.assertEqual([p['minutes'] for p in r['day_plans']], [30])
+        self.assertEqual(r['unplaced'][0]['missing_minutes'], 60)
+
+    def test_pull_forward_pass_cannot_reuse_capacity_after_due(self):
+        r = scheduling.plan(NOW, [task('Pull forward', 120, local(23, '10:00').isoformat(), 'datetime')],
+                            [(local(23, '09:30'), local(23, '12:30'))], {'lead_time_days': 0})
+        self.assertEqual([p['minutes'] for p in r['day_plans']], [30])
+        self.assertTrue(r['day_plans'][0]['pulled_forward'])
+        self.assertEqual(r['unplaced'][0]['missing_minutes'], 90)
+
     def test_far_work_waits_for_lead_time(self):
         r = scheduling.plan(NOW,[task('Synthetic far',120,local(23,'12:00',25).isoformat(),'datetime')],[])
         self.assertEqual(r['day_plans'],[])
@@ -158,6 +232,30 @@ class EventCommandsTest(unittest.TestCase):
         self.assertTrue(self.cmd("cancel_event", event_id=e["event_id"])["applied"])
         self.assertEqual(self.cmd("cancel_event", event_id=e["event_id"])["reason"], "already_cancelled")
         self.assertEqual(self.cmd("confirm_event", event_id="nope")["reason"], "not_found")
+
+    def test_deadline_bounded_plan_persists_and_replanning_does_not_duplicate(self):
+        receipt = self.cmd('record_task', title='T16 persisted', due=local(23, '10:00').isoformat())
+        task_id = receipt['task']['task_id']
+        self.store.conn.execute('UPDATE tasks SET estimate_minutes=120 WHERE task_id=?', (task_id,))
+        self.store.conn.commit()
+        self.cmd('record_event', title='Synthetic morning commitment', kind='FIXED',
+                 starts_at=local(23, '09:30').isoformat(), ends_at=local(23, '12:30').isoformat())
+        first = self.cmd('plan_schedule')
+        self.assertEqual(len(first['unplaced']), 1)
+        self.assertEqual(first['unplaced'][0]['missing_minutes'], 90)
+        self.assertEqual(first['day_plans_made'], 1)
+        rows = self.store.conn.execute('SELECT * FROM day_plans WHERE task_id=?', (task_id,)).fetchall()
+        self.assertEqual((rows[0]['plan_date'], rows[0]['minutes'], rows[0]['status']),
+                         ('2026-09-23', 30, 'locked'))
+        self.store.close()
+        self.store = st.Store(self.tmp / 'core.db', self.tmp / 'blobs')
+        schedule = events.get_schedule(self.store.conn, NOW, days=1)
+        self.assertEqual(schedule['unplaced'][0]['missing_minutes'], 90)
+        again = self.cmd('plan_schedule', 5)
+        self.assertEqual(again['day_plans_made'], 0)
+        self.assertEqual(again['unplaced'][0]['missing_minutes'], 90)
+        self.assertEqual(rows, self.store.conn.execute('SELECT * FROM day_plans WHERE task_id=?', (task_id,)).fetchall())
+        self.assertEqual(self.store.conn.execute("SELECT COUNT(*) FROM events WHERE kind='WORK_BLOCK'").fetchone()[0], 0)
 
 
 class MigrationTest(unittest.TestCase):
