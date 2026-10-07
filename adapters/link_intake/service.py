@@ -1,0 +1,242 @@
+"""Host-only foundation orchestration. No Store writes, tool registration or sends.
+
+Ports are configured by the host. Model inputs are only URL/options, candidate
+IDs, retained reference IDs and finite requested output names.
+"""
+from collections.abc import Mapping
+from dataclasses import dataclass
+from datetime import datetime,timezone
+from types import MappingProxyType
+import uuid
+import hashlib
+from adapters.capability_contracts import MaterialRef, CapabilityResult
+from assisthub_core.core_protocol import CoreError, CoreUnavailable
+from .contracts import LinkResolution, Receipt, ContractError, safe_url, instant, bounded_text
+from .fetch import FetchError
+from .retention import AuthorizationError, HostBinding
+
+OUTPUTS=frozenset(('transcript','summary','translation','ocr','evidence','frames','document'))
+
+@dataclass(frozen=True)
+class DeliveryBinding:
+    """Privileged host-selected delivery target; no model JSON constructor."""
+    target: str
+    request_key: str
+    def __post_init__(self):
+        bounded_text(self.target,'delivery_target'); bounded_text(self.request_key,'delivery_request_key')
+
+class ProviderRegistry:
+    """Foundation sole owner. Leaves register via injected mapping, no edits here."""
+    def __init__(self,providers):
+        if not isinstance(providers,Mapping): raise ValueError('provider_mapping_required')
+        self.providers=MappingProxyType(dict(providers))
+    def resolve(self,url,host_ctx):
+        for name,provider in self.providers.items():
+            try:
+                if provider.can_handle(url) is not True: continue
+                result=provider.resolve(url,host_ctx)
+                if not isinstance(result,LinkResolution): raise ContractError('resolution_required')
+                result.validate()
+                if result.source!=name: raise ContractError('provider_source_mismatch')
+                return result
+            except Exception:
+                # A leaf outage does not take down another matching provider.
+                continue
+        raise LookupError('no_provider_resolution')
+
+class LinkIntakeService:
+    def __init__(self,providers,fetcher,core,retention,binding,locators,*,clock=None,
+                 provider_context=None,deriver=None,publisher=None):
+        if not isinstance(binding,HostBinding): raise ValueError('host_binding_required')
+        self.providers=providers; self.fetcher=fetcher; self.core=core
+        self.retention=retention; self.binding=binding; self.locators=locators
+        self.clock=clock or (lambda:datetime.now(timezone.utc))
+        self.provider_context=MappingProxyType(dict(provider_context or {}))
+        self.deriver=deriver; self.publisher=publisher; self._staged={}; self._jobs={}; self._deliveries={}; self._delivery_intents={}; self._resolved=set()
+    def resolve(self,url,options=None):
+        try:
+            if options is not None and (not isinstance(options,Mapping) or options):
+                raise ContractError('unknown_resolve_options')
+            safe_url(url)
+            self.retention.authorize(self.binding,{'url':url},'resolve')
+            resolution=self.providers.resolve(url,self.provider_context)
+            if self.clock()<instant(resolution.resolved_at) or self.clock()>=instant(resolution.expires_at):
+                raise ContractError('resolution_expired')
+            self.retention.authorize(self.binding,resolution.to_dict(),'resolve')
+            self._resolved.add(resolution)
+            return Receipt('resolve','ok',resolution)
+        except AuthorizationError: return Receipt('resolve','needs_authorization',reason='current_authority_required')
+        except Exception: return Receipt('resolve','failed',reason='resolution_failed')
+    def fetch(self,resolution,candidate_ids):
+        try:
+            if not isinstance(resolution,LinkResolution): raise ContractError('resolution_required')
+            resolution.validate()
+            if resolution not in self._resolved: raise ContractError('unissued_resolution')
+            if self.clock()<instant(resolution.resolved_at) or self.clock()>=instant(resolution.expires_at):
+                raise ContractError('resolution_expired')
+            if (not isinstance(candidate_ids,(list,tuple)) or not candidate_ids
+                    or not all(isinstance(x,str) for x in candidate_ids)
+                    or len(set(candidate_ids))!=len(candidate_ids)):
+                raise ContractError('candidate_ids_invalid')
+            candidates={c.candidate_id:c for c in resolution.candidates}
+            if not set(candidate_ids)<=set(candidates): raise ContractError('unknown_candidate')
+        except Exception: return (Receipt('fetch','failed',reason='fetch_input_invalid'),)
+        receipts=[]
+        for candidate_id in candidate_ids:
+            stage=None
+            try:
+                self.retention.authorize(self.binding,resolution.to_dict(),'fetch')
+                candidate=candidates[candidate_id]
+                url=self.locators.resolve(candidate.locator,binding=self.binding)
+                stage=self.fetcher.fetch(candidate,url)
+                self.retention.authorize(self.binding,resolution.to_dict(),'fetch')
+                token='stage:'+uuid.uuid4().hex
+                self._staged[token]={'stage':stage,'resolution':resolution,'candidate':candidate,
+                                     'state':'fetched','material':None,'receipt':None}
+                receipts.append(Receipt('fetch','ok',token))
+            except AuthorizationError:
+                if stage is not None: self.fetcher.discard(stage)
+                receipts.append(Receipt('fetch','needs_authorization',reason='current_authority_required'))
+            except FetchError as exc:
+                receipts.append(Receipt('fetch','failed',reason=str(exc)))
+            except Exception:
+                receipts.append(Receipt('fetch','failed',reason='fetch_failed'))
+        return tuple(receipts)
+    def adopt(self,staged_ref):
+        if not isinstance(staged_ref,str) or staged_ref not in self._staged:
+            return Receipt('adopt','failed',reason='unknown_staged_ref')
+        entry=self._staged[staged_ref]; material=entry['material']
+        if entry['receipt'] is not None:
+            try: self._current(entry['receipt'].result,'adopt',entry['receipt'].original)
+            except AuthorizationError: return Receipt('adopt','needs_authorization',reason='current_authority_required')
+            return entry['receipt']
+        if entry['state']=='unknown': return Receipt('adopt','unknown',reason='adoption_unknown_no_resend')
+        try:
+            resolution=entry['resolution']; candidate=entry['candidate']; stage=entry['stage']
+            self.retention.authorize(self.binding,material or resolution.to_dict(),'adopt')
+            if material is None:
+                if self.clock()>=instant(resolution.expires_at) or self.clock()>=instant(candidate.expires_at):
+                    raise FetchError('staging_expired')
+                self.fetcher.verify(stage)
+                source={'source':resolution.source,'source_id':resolution.source_id,
+                        'url':resolution.canonical_url,'access':resolution.access}
+                # Only the existing finite host service; never inline bytes/base64.
+                entry['state']='unknown'
+                result=self.core.service('materials','adopt_original',{
+                    'staged_name':stage.name,'declared_mime':candidate.mime,
+                    'original_name':candidate.original_name,'source_ref':source})
+                if (not isinstance(result,dict) or set(result)!={'sha256','media_type','bytes','blob_ref'}
+                        or result['sha256']!=stage.sha256 or result['media_type']!=candidate.mime
+                        or type(result['bytes']) is not int or result['bytes']!=stage.bytes
+                        or result['blob_ref']!=stage.sha256):
+                    return Receipt('adopt','unknown',reason='adoption_receipt_mismatch')
+                material=MaterialRef(source,None,result['sha256'],result['media_type'],candidate.original_name,
+                                     result['blob_ref'],stage.fetched_at,(),'original')
+                entry['material']=material; entry['state']='adopted'
+            opaque=self.retention.retain(material,self.binding)
+            entry['receipt']=Receipt('adopt','ok',opaque,material)
+            return entry['receipt']
+        except AuthorizationError:
+            return Receipt('adopt','needs_authorization',original=material,reason='current_authority_required')
+        except CoreUnavailable:
+            entry['state']='unknown'
+            return Receipt('adopt','unknown',reason='adoption_unknown_no_resend')
+        except CoreError:
+            entry['state']='fetched'
+            return Receipt('adopt','failed',reason='core_adoption_rejected')
+        except FetchError as exc: return Receipt('adopt','failed',reason=str(exc))
+        except Exception:
+            return Receipt('adopt','partial' if material is not None else 'unknown',original=material,
+                           reason='retention_failed' if material is not None else 'adoption_failed')
+    def read(self,opaque_ref,reader):
+        material=self.retention.get(opaque_ref,self.binding,'read')
+        content=reader(material)
+        current=self.retention.get(opaque_ref,self.binding,'read')
+        if current!=material or not isinstance(content,bytes) or hashlib.sha256(content).hexdigest()!=material.sha256.lower():
+            raise ValueError('original_bytes_mismatch')
+        return content
+    def derive(self,opaque_ref,requested_outputs):
+        material=None; pending=None
+        try:
+            material=self.retention.get(opaque_ref,self.binding,'derive')
+            if (not isinstance(requested_outputs,(list,tuple)) or not requested_outputs
+                    or not all(isinstance(x,str) and x in OUTPUTS for x in requested_outputs)
+                    or len(set(requested_outputs))!=len(requested_outputs)):
+                raise ValueError('outputs_invalid')
+            outputs=tuple(sorted(requested_outputs)); key=(opaque_ref,outputs)
+            if key in self._jobs:
+                self._current(opaque_ref,'derive',self._jobs[key].original)
+                return self._jobs[key]
+            if self.deriver is None: return Receipt('derive','unavailable',original=material,reason='derive_unconfigured')
+            # Port MUST own durable MM job state, current auth and no-resend on restart.
+            pending=Receipt('derive','unknown',original=material,reason='derive_state_unknown_no_resend')
+            self._jobs[key]=pending
+            result=self.deriver.derive(material,outputs,opaque_ref=opaque_ref,binding=self.binding,
+                                       authorize=lambda:self._current(opaque_ref,'derive',material)==material)
+            self._current(opaque_ref,'derive',material)
+            if not isinstance(result,CapabilityResult): raise ValueError('derive_receipt_required')
+            result.validate()
+            receipt=Receipt('derive',result.status,result.to_dict(),material)
+            self._jobs[key]=receipt
+            return receipt
+        except AuthorizationError: return Receipt('derive','needs_authorization',original=material,reason='current_authority_required')
+        except Exception:
+            if pending is not None: return pending
+            return Receipt('derive','failed',original=material,reason='derive_failed')
+    def publish(self,selection,delivery_binding):
+        originals=[]; pending=None
+        try:
+            if (not isinstance(delivery_binding,DeliveryBinding) or not isinstance(selection,(list,tuple))
+                    or not selection or not all(isinstance(ref,str) for ref in selection)
+                    or len(set(selection))!=len(selection)):
+                raise ValueError('publish_input_invalid')
+            selection=tuple(selection)
+            for opaque in selection: originals.append(self.retention.get(opaque,self.binding,'export'))
+            key=delivery_binding.request_key
+            intent=(delivery_binding.target,tuple(sorted(zip(selection,originals),key=lambda pair:pair[0])))
+            if key in self._deliveries:
+                if self._delivery_intents[key]!=intent:
+                    return Receipt('publish','failed',reason='delivery_intent_conflict')
+                return self._deliveries[key]
+            if self.publisher is None:
+                return Receipt('publish','unavailable',{'originals':[m.to_dict() for m in originals]},reason='publish_unconfigured')
+            # Publisher checks current authority immediately at actual egress and
+            # owns delivery idempotency/no-resend; an export manifest is not delivery.
+            pending=Receipt('publish','unknown',{'originals':[m.to_dict() for m in originals]},reason='delivery_unknown_no_resend')
+            self._delivery_intents[key]=intent
+            self._deliveries[key]=pending
+            result=self.publisher.publish(tuple(originals),delivery_binding,binding=self.binding,
+                                          authorize=lambda:self._authorize_selection(selection,originals))
+            self._authorize_selection(selection,originals)
+            if not isinstance(result,CapabilityResult): raise ValueError('delivery_receipt_required')
+            result.validate()
+            receipt=Receipt('publish',result.status,{'originals':[m.to_dict() for m in originals],
+                                                   'delivery':result.to_dict()})
+            self._deliveries[key]=receipt
+            return receipt
+        except AuthorizationError:
+            return Receipt('publish','needs_authorization',reason='current_authority_required')
+        except Exception:
+            if pending is not None: return pending
+            return Receipt('publish','failed',{'originals':[m.to_dict() for m in originals]},reason='publish_failed')
+    def _current(self,opaque,action,expected):
+        current=self.retention.get(opaque,self.binding,action)
+        if current!=expected: raise AuthorizationError('exact_material_reference_changed')
+        return current
+    def _authorize_selection(self,selection,originals):
+        for opaque,material in zip(selection,originals): self._current(opaque,'export',material)
+        return True
+    def gc(self):
+        """Only expired verified unadopted staging. Never touch blobs/domain jobs.
+
+        Unknown adoption retains bytes. Core itself removes staging on successful
+        adoption; original and durable refs survive the ephemeral snapshot TTL.
+        """
+        count=0
+        self._resolved={r for r in self._resolved if self.clock()<instant(r.expires_at)}
+        for token,entry in list(self._staged.items()):
+            if entry['state']=='fetched' and self.clock()>=min(instant(entry['resolution'].expires_at),instant(entry['candidate'].expires_at)):
+                try: self.fetcher.discard(entry['stage'])
+                except FetchError: continue
+                del self._staged[token]; count+=1
+        return count
