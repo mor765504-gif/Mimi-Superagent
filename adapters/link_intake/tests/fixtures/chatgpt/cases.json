@@ -1,0 +1,51 @@
+{
+  "synthetic": true,
+  "canonical": [
+    {
+      "input": "https://chat.openai.com:443/share/abcdefgh-1234/?utm_source=test#fragment",
+      "output": "https://chatgpt.com/share/abcdefgh-1234"
+    }
+  ],
+  "http_errors": [
+    {
+      "status": 404,
+      "reason": "deleted"
+    },
+    {
+      "status": 410,
+      "reason": "deleted"
+    },
+    {
+      "status": 401,
+      "reason": "private"
+    },
+    {
+      "status": 403,
+      "reason": "access_denied"
+    },
+    {
+      "status": 429,
+      "reason": "rate_limited"
+    },
+    {
+      "status": 503,
+      "reason": "network_error"
+    }
+  ],
+  "representations": {
+    "acquired": "text/html",
+    "kind": "conversation",
+    "candidate_id": "original_page",
+    "embedded_payloads": [
+      "React Flight loaderData routes/share.* serverResponse.data mapping + linear_conversation ids",
+      "__NEXT_DATA__ props.pageProps.serverResponse.data inline linear_conversation messages"
+    ],
+    "not_acquired": [
+      "Markdown",
+      "JSON API",
+      "image/file attachments",
+      "audio",
+      "video"
+    ]
+  }
+}

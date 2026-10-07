@@ -1,0 +1,408 @@
+"""Offline synthetic payloads, actual SecureFetcher and frozen host boundaries."""
+import io
+import json
+import hashlib
+import os
+from pathlib import Path
+import tempfile
+import unittest
+from datetime import datetime, timedelta, timezone
+from unittest.mock import patch
+
+from adapters.link_intake.providers.chatgpt import ChatGPTProvider, ChatGPTProviderError
+from adapters.link_intake.contracts import Candidate, LinkResolution
+from adapters.link_intake.fetch import SecureFetcher, FetchError
+from adapters.link_intake.locators import EphemeralLocators
+from adapters.link_intake.retention import HostBinding, AuthorizationError
+from adapters.link_intake.service import ProviderRegistry, LinkIntakeService
+from adapters.share_intake.extractor import parse_share_html, to_markdown
+from adapters.tests.share_intake_fixtures import SECRET_MARKERS, conversation, message, share_html
+
+FIXTURES = Path(__file__).parent / 'fixtures' / 'chatgpt'
+SCRATCH = '/tmp/assisthub-qle-20261007/L-chatgpt'
+URL = 'https://chatgpt.com/share/abcdefgh-1234'
+
+
+def fixture(name):
+    return (FIXTURES / name).read_bytes()
+
+
+class Response:
+    def __init__(self, body=b'', status=200, headers=None):
+        self.status = status
+        self.headers = headers or {}
+        self.body = io.BytesIO(body)
+        self.closed = False
+        self.read_sizes = []
+
+    def read(self, size):
+        self.read_sizes.append(size)
+        return self.body.read(size)
+
+    def close(self):
+        self.closed = True
+
+
+class Transport:
+    def __init__(self):
+        self.responses = []
+        self.calls = []
+
+    def open(self, url, addresses):
+        self.calls.append((url, addresses))
+        response = self.responses.pop(0)
+        if isinstance(response, Exception):
+            raise response
+        return response
+
+
+class ChatGPTTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory(dir=SCRATCH)
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name)
+        self.now = datetime(2026, 10, 7, 0, 1, tzinfo=timezone.utc)
+        self.clock = lambda: self.now
+        self.binding = HostBinding('fixture-owner', 'fixture-task', 'fixture-source')
+        self.locators = EphemeralLocators(self.binding, clock=self.clock)
+        self.transport = Transport()
+        self.fetcher = SecureFetcher(self.root, resolver=lambda h, p: ('93.184.216.34',),
+                                     transport=self.transport, clock=self.clock)
+        self.provider = ChatGPTProvider(fetcher=self.fetcher, locators=self.locators, clock=self.clock)
+
+    def resolve(self, body=None, status=200, headers=None, url=URL, context=None):
+        self.transport.responses.append(Response(fixture('modern.html') if body is None else body,
+                                                 status, headers))
+        return self.provider.resolve(url, context or {})
+
+    def test_canonical_alias_query_fragment_and_case(self):
+        for case in json.loads(fixture('cases.json'))['canonical']:
+            r = self.resolve(url=case['input'])
+            self.assertEqual(r.canonical_url, case['output'])
+            self.assertEqual(r.source_id, 'abcdefgh-1234')
+            self.assertEqual(self.transport.calls[-1][0], case['output'])
+        self.assertTrue(self.provider.can_handle('https://CHATGPT.COM/share/abcdefgh-1234'))
+
+    def test_invalid_links_have_no_network_or_private_error_text(self):
+        for url in (None, 7, '', 'http://chatgpt.com/share/abcdefgh-1234',
+                    'https://chatgpt.com.evil.test/share/abcdefgh-1234',
+                    'https://chatgpt.com/c/abcdefgh-1234', 'https://chatgpt.com/share/abc',
+                    'https://user:secret@chatgpt.com/share/abcdefgh-1234',
+                    'https://chatgpt.com:444/share/abcdefgh-1234',
+                    'https://chatgpt.com:bad/share/abcdefgh-1234',
+                    'https://chatgpt.com/share/abcdefgh-1234%2fsecret',
+                    'https://chatgpt.com/share/abcdefgh-1234\\secret',
+                    'https://chatgpt.com/share/abcdefgh-1234?token=bad%0aheader'):
+            with self.subTest(url=url):
+                self.assertFalse(self.provider.can_handle(url))
+                with self.assertRaises(ChatGPTProviderError) as cm:
+                    self.provider.resolve(url, {})
+                self.assertEqual(str(cm.exception), 'invalid_url')
+        self.assertFalse(self.transport.calls)
+
+    def test_real_payloads_yield_original_page_without_fake_exports(self):
+        for name in ('modern.html', 'legacy.html'):
+            body = fixture(name)
+            r = self.resolve(body)
+            self.assertIsInstance(r, LinkResolution)
+            self.assertEqual((r.source, r.kind, r.access), ('chatgpt', 'conversation', 'public'))
+            self.assertEqual(r.title, '测试对话 Test chat')
+            self.assertIsNone(r.author)
+            self.assertIsNone(r.published_at)
+            self.assertEqual(len(r.candidates), 1)
+            c = r.candidates[0]
+            self.assertEqual((c.candidate_id, c.kind, c.mime, c.original_name),
+                             ('original_page', 'conversation', 'text/html', 'abcdefgh-1234.html'))
+            self.assertEqual(self.locators.resolve(c.locator, binding=self.binding), URL)
+            self.assertEqual(set(c.to_dict()), set(Candidate.__dataclass_fields__))
+            self.assertNotIn('sha256', json.dumps(r.to_dict()))
+            self.assertEqual(list(self.root.iterdir()), [])
+            # The candidate fetch obtains the original HTML, not generated Markdown.
+            self.transport.responses.append(Response(body))
+            stage = self.fetcher.fetch(c, self.locators.resolve(c.locator, binding=self.binding))
+            self.assertEqual((self.root / stage.name).read_bytes(), body)
+            md = to_markdown(parse_share_html(body.decode()))
+            self.assertIn('| 材料 | 截止 |', md)
+            self.assertIn("print('hello')", md)
+            self.assertFalse(any(marker in md for marker in SECRET_MARKERS))
+            self.fetcher.discard(stage)
+
+    def test_payload_content_is_parsed_not_fixture_title(self):
+        body = share_html(conversation([message('u', 'user', 'other input'),
+                                        message('a', 'assistant', 'other output')], 'A different title')).encode()
+        self.assertEqual(self.resolve(body).title, 'A different title')
+
+    def test_snapshot_24h_locator_60min_and_bound_expiry(self):
+        r = self.resolve()
+        self.assertEqual(datetime.fromisoformat(r.expires_at) - self.now, timedelta(hours=24))
+        c = r.candidates[0]
+        self.assertEqual(datetime.fromisoformat(c.expires_at) - self.now, timedelta(minutes=60))
+        self.assertEqual(self.locators.resolve(c.locator, binding=self.binding), URL)
+        with self.assertRaises(AuthorizationError):
+            self.locators.resolve(c.locator, binding=HostBinding('other', 'fixture-task', 'fixture-source'))
+        self.now += timedelta(minutes=60)
+        with self.assertRaises(AuthorizationError):
+            self.locators.resolve(c.locator, binding=self.binding)
+        self.assertGreater(datetime.fromisoformat(r.expires_at), self.now)
+
+    def test_host_known_shorter_provider_expiry_is_honored(self):
+        end = (self.now + timedelta(minutes=5)).isoformat()
+        r = self.resolve(context={'provider_expires_at': end})
+        self.assertEqual(r.candidates[0].expires_at, end)
+        self.assertEqual(r.expires_at, end)
+        for end in (self.now.isoformat(), 'invalid'):
+            before = len(self.transport.calls)
+            with self.assertRaises(ChatGPTProviderError):
+                self.provider.resolve(URL, {'provider_expires_at': end})
+            self.assertEqual(len(self.transport.calls), before)
+
+    def test_dependencies_are_host_injected_and_required(self):
+        self.transport.responses.append(Response(fixture('modern.html')))
+        provider = ChatGPTProvider()
+        r = provider.resolve(URL, {'fetcher': self.fetcher, 'locators': self.locators, 'clock': self.clock})
+        self.assertEqual(r.access, 'public')
+        with self.assertRaisesRegex(ChatGPTProviderError, 'host_dependencies_required'):
+            provider.resolve(URL, {'owner':'ignored', 'credentials':'ignored'})
+        self.assertEqual(list(self.root.iterdir()), [])
+
+    def test_http_failure_fixtures_and_cleanup(self):
+        for case in json.loads(fixture('cases.json'))['http_errors']:
+            response = Response(status=case['status'])
+            self.transport.responses.append(response)
+            with self.assertRaises(ChatGPTProviderError) as cm:
+                self.provider.resolve(URL, {})
+            self.assertEqual(cm.exception.reason, case['reason'])
+            self.assertTrue(response.closed)
+            self.assertEqual(list(self.root.iterdir()), [])
+
+    def test_payload_deleted_private_and_unsupported_cleanup(self):
+        for name, reason in (('deleted.html', 'deleted'), ('private.html', 'private'),
+                             ('empty.html', 'unsupported_page'), ('malformed.html', 'unsupported_page')):
+            with self.assertRaises(ChatGPTProviderError) as cm:
+                self.resolve(fixture(name))
+            self.assertEqual(cm.exception.reason, reason)
+            self.assertEqual(list(self.root.iterdir()), [])
+        self.assertFalse(self.locators._entries)
+
+    def test_page_fetch_is_real_secure_pinned_policy_and_capped(self):
+        response = Response(fixture('modern.html'))
+        self.transport.responses.append(response)
+        r = self.provider.resolve(URL, {})
+        self.assertEqual(self.transport.calls, [(URL, ('93.184.216.34',))])
+        self.assertTrue(response.closed)
+        self.assertTrue(all(0 < size <= 65536 for size in response.read_sizes))
+        self.fetcher.max_bytes = 10
+        with self.assertRaisesRegex(ChatGPTProviderError, 'unsupported_page'):
+            self.resolve()
+        self.assertEqual(list(self.root.iterdir()), [])
+        self.assertEqual(r.access, 'public')
+
+    def test_initial_dns_private_mixed_mapped_loopback_fail_closed(self):
+        for addresses in (('127.0.0.1',), ('10.0.0.1',), ('93.184.216.34', '10.0.0.1'),
+                          ('::ffff:127.0.0.1',), (), ('::1',)):
+            self.fetcher.resolver = lambda h, p: addresses
+            with self.assertRaisesRegex(ChatGPTProviderError, 'unsafe_resolution'):
+                self.provider.resolve(URL, {})
+        self.assertFalse(self.transport.calls)
+
+    def test_redirect_is_rechecked_and_canonical_final_share_preserved(self):
+        target = 'https://chat.openai.com/share/ijklmnop-1234?signature=RAW-SECRET'
+        self.transport.responses.extend([Response(status=302, headers={'location': target}),
+                                         Response(fixture('modern.html'))])
+        r = self.provider.resolve(URL, {})
+        self.assertEqual(r.canonical_url, 'https://chatgpt.com/share/ijklmnop-1234')
+        self.assertEqual(r.source_id, 'ijklmnop-1234')
+        self.assertNotIn('RAW-SECRET', json.dumps(r.to_dict()))
+        # Redirect URL is retained ONLY in the host vault for final acquisition.
+        self.assertEqual(self.locators.resolve(r.candidates[0].locator, binding=self.binding), target)
+        self.assertEqual(self.transport.calls[-1], (target, ('93.184.216.34',)))
+
+    def test_redirect_login_off_provider_private_ip_and_downgrade_blocked(self):
+        for target, reason in (('/auth/login?token=RAW-SECRET', 'private'),
+                               ('https://evil.test/share/abcdefgh-1234?signature=RAW-SECRET', 'unsafe_resolution'),
+                               ('https://127.0.0.1/share/abcdefgh-1234', 'unsafe_resolution'),
+                               ('http://chatgpt.com/share/abcdefgh-1234', 'unsafe_resolution')):
+            self.transport.responses = [Response(status=302, headers={'location': target})]
+            self.transport.calls.clear()
+            with self.assertRaises(ChatGPTProviderError) as cm:
+                self.provider.resolve(URL, {})
+            self.assertEqual(str(cm.exception), reason)
+            self.assertEqual(len(self.transport.calls), 1)
+            self.assertEqual(list(self.root.iterdir()), [])
+
+    def test_final_candidate_redirect_uses_foundation_ssrf_policy(self):
+        r = self.resolve()
+        self.transport.responses = [Response(status=302, headers={'location':'https://169.254.169.254/latest'})]
+        with self.assertRaises(FetchError):
+            self.fetcher.fetch(r.candidates[0], self.locators.resolve(r.candidates[0].locator, binding=self.binding))
+        self.assertEqual(len(self.transport.calls), 2)  # one resolve + one final initial hop
+        self.assertEqual(list(self.root.iterdir()), [])
+
+    def test_network_exception_and_title_never_leak_signed_url_or_cookie(self):
+        raw = 'https://chatgpt.com/share/abcdefgh-1234?signature=RAW-SECRET'
+        self.transport.responses.append(OSError(raw + ' cookie=COOKIE-SECRET'))
+        with self.assertRaises(ChatGPTProviderError) as cm:
+            self.provider.resolve(URL, {})
+        self.assertEqual(str(cm.exception), 'network_error')
+        self.assertIsNone(cm.exception.__cause__)
+        body = share_html(conversation([message('u', 'user', 'hello')], raw)).encode()
+        r = self.resolve(body, headers={'set-cookie':'COOKIE-SECRET'})
+        self.assertIsNone(r.title)
+        self.assertNotIn('RAW-SECRET', json.dumps(r.to_dict()))
+        self.assertNotIn('COOKIE-SECRET', json.dumps(r.to_dict()))
+
+    def test_expiry_during_read_cleans_without_issuing_locator(self):
+        response = Response(fixture('modern.html'))
+        original = response.read
+        def read(size):
+            data = original(size)
+            self.now += timedelta(minutes=61)
+            return data
+        response.read = read
+        self.transport.responses.append(response)
+        with self.assertRaisesRegex(ChatGPTProviderError, 'provider_expired'):
+            self.provider.resolve(URL, {})
+        self.assertEqual(list(self.root.iterdir()), [])
+        self.assertFalse(self.locators._entries)
+
+    def test_bad_encoding_mime_length_and_invalid_utf8_clean_staging(self):
+        for body, headers in ((fixture('modern.html'), {'content-encoding': 'gzip'}),
+                              (fixture('modern.html'), {'content-type': 'application/json'}),
+                              (fixture('modern.html'), {'content-length': '1'}),
+                              (b'\xff<html></html>', {})):
+            response = Response(body, headers=headers)
+            self.transport.responses = [response]
+            with self.assertRaisesRegex(ChatGPTProviderError, 'unsupported_page'):
+                self.provider.resolve(URL, {})
+            self.assertTrue(response.closed)
+            self.assertEqual(list(self.root.iterdir()), [])
+            self.assertFalse(self.locators._entries)
+
+    def test_same_host_redirect_dns_rebinding_refused_before_second_request(self):
+        dns_calls = []
+        def dns(host, port):
+            dns_calls.append((host, port))
+            return ('93.184.216.34',) if len(dns_calls) == 1 else ('127.0.0.1',)
+        self.fetcher.resolver = dns
+        self.transport.responses = [Response(status=302, headers={'location': URL})]
+        with self.assertRaisesRegex(ChatGPTProviderError, 'unsafe_resolution'):
+            self.provider.resolve(URL, {})
+        self.assertEqual(len(dns_calls), 2)
+        self.assertEqual(len(self.transport.calls), 1)
+
+    def test_tighter_host_redirect_limit_is_preserved(self):
+        self.fetcher.max_redirects = 0
+        response = Response(status=302, headers={'location': URL})
+        self.transport.responses = [response]
+        with self.assertRaisesRegex(ChatGPTProviderError, 'unsafe_resolution'):
+            self.provider.resolve(URL, {})
+        self.assertEqual(len(self.transport.calls), 1)
+        self.assertTrue(response.closed)
+
+    def test_context_defaults_to_fetcher_clock_and_never_mutates_host_transport(self):
+        provider = ChatGPTProvider(fetcher=self.fetcher, locators=self.locators)
+        self.transport.responses = [Response(fixture('modern.html'))]
+        r = provider.resolve(URL, {})
+        self.assertEqual(r.resolved_at, self.now.isoformat())
+        self.assertIs(self.fetcher.transport, self.transport)
+        self.assertEqual(self.fetcher.max_bytes, 100 * 1024 * 1024)
+        self.assertEqual(self.fetcher.max_redirects, 5)
+
+    def test_replaced_host_staging_root_is_refused(self):
+        held = self.root / 'original'
+        held.mkdir(mode=0o700)
+        self.fetcher.root = held
+        with self.assertRaisesRegex(ChatGPTProviderError, 'unsafe_resolution'):
+            self.provider.resolve(URL, {})
+        self.assertFalse(self.transport.calls)
+        self.assertEqual(list(held.iterdir()), [])
+
+    def test_metadata_long_whitespace_controls_and_missing_title_are_normalized(self):
+        for title, expected in ((None, None), ('a\x00b', None), ('a' * 4095 + ' b' * 10, 'a' * 4095),
+                                ('  Line one\nLine two  ', 'Line one Line two')):
+            body = share_html(conversation([message('u', 'user', 'hello')], title)).encode()
+            self.assertEqual(self.resolve(body).title, expected)
+
+    def test_locator_capacity_failure_leaves_no_inspection_bytes(self):
+        self.locators.max_entries = 1
+        self.resolve()
+        with self.assertRaises(ChatGPTProviderError):
+            self.resolve()
+        self.assertEqual(list(self.root.iterdir()), [])
+        self.assertEqual(len(self.locators._entries), 1)
+
+    def test_service_real_local_core_adopts_original_html_and_exact_source(self):
+        # Synthetic host socket only: adoption belongs to the service, not leaf.
+        from assisthub_core.server import CoreServer
+        from assisthub_core.core_protocol import CoreClient
+        from adapters.link_intake.retention import Retention
+        class Authority:
+            def authorize(self, *args, **kwargs):
+                return True
+        class NoRecords:
+            def find(self, material, binding):
+                return None
+            def resolve(self, opaque_ref, binding):
+                return None
+        staging = self.root / 'staging'
+        staging.mkdir(mode=0o700)
+        self.fetcher = SecureFetcher(staging, resolver=lambda h, p: ('93.184.216.34',),
+                                     transport=self.transport, clock=self.clock)
+        self.provider = ChatGPTProvider(fetcher=self.fetcher, locators=self.locators, clock=self.clock)
+        with patch.dict(os.environ, {'ASSISTHUB_MATERIAL_STAGING_DIR': str(staging)}):
+            server = CoreServer(self.root / 'db', self.root / 'blobs', self.root / 'public.sock',
+                                host_socket_path=self.root / 'host.sock', service_scopes={})
+            server.start()
+            try:
+                client = CoreClient(self.root / 'host.sock')
+                retention = Retention(self.root / 'retained', Authority(), existing_records=NoRecords())
+                service = LinkIntakeService(ProviderRegistry({'chatgpt': self.provider}), self.fetcher,
+                                           client, retention, self.binding, self.locators, clock=self.clock)
+                body = fixture('modern.html')
+                self.transport.responses = [Response(body), Response(body)]
+                r = service.resolve(URL, {})
+                self.assertEqual(r.status, 'ok')
+                staged = service.fetch(r.result, ['original_page'])[0]
+                self.assertEqual(staged.status, 'ok')
+                adopted = service.adopt(staged.result)
+                self.assertEqual(adopted.status, 'ok', adopted.reason)
+                self.assertEqual(adopted.original.mime, 'text/html')
+                self.assertEqual(adopted.original.sha256, hashlib.sha256(body).hexdigest())
+                self.assertEqual(dict(adopted.original.source_ref), {
+                    'source': 'chatgpt', 'source_id': 'abcdefgh-1234', 'url': URL, 'access': 'public'})
+                self.assertEqual(service.read(adopted.result,
+                                 lambda m: (self.root / 'blobs' / m.blob_ref).read_bytes()), body)
+                self.assertEqual(list(staging.iterdir()), [])
+                self.now += timedelta(hours=25)
+                self.assertEqual(service.gc(), 0)
+                self.assertEqual(service.read(adopted.result,
+                                 lambda m: (self.root / 'blobs' / m.blob_ref).read_bytes()), body)
+            finally:
+                server.stop()
+
+    def test_registry_and_service_resolve_fetch_without_core_writes(self):
+        class Authority:
+            def authorize(self, *args, **kwargs):
+                return None
+        class NoCore:
+            def service(self, *args, **kwargs):
+                raise AssertionError('no Core writes before adopt')
+        service = LinkIntakeService(ProviderRegistry({'chatgpt': self.provider}), self.fetcher,
+                                   NoCore(), Authority(), self.binding, self.locators, clock=self.clock)
+        body = fixture('modern.html')
+        self.transport.responses = [Response(body), Response(body)]
+        receipt = service.resolve(URL, {})
+        self.assertEqual(receipt.status, 'ok')
+        self.assertIsNone(receipt.original)
+        self.assertEqual(receipt.result.access, 'public')
+        fetched = service.fetch(receipt.result, ['original_page'])[0]
+        self.assertEqual(fetched.status, 'ok')
+        self.assertTrue(fetched.result.startswith('stage:'))
+        self.assertIsNone(fetched.original)
+        stage = service._staged[fetched.result]['stage']
+        self.assertEqual((self.root / stage.name).read_bytes(), body)
+        self.fetcher.discard(stage)
+
+
+if __name__ == '__main__':
+    unittest.main()
