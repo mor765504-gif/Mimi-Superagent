@@ -1,0 +1,503 @@
+"""Offline leaf checks using real SecureFetcher staging and bound locators."""
+from datetime import datetime, timedelta, timezone
+import io
+import json
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import patch
+
+from adapters.link_intake.contracts import LinkResolution
+from adapters.link_intake.fetch import FetchError, SecureFetcher
+from adapters.link_intake.locators import EphemeralLocators
+from adapters.link_intake.providers.reddit import RedditProvider, RedditResolutionError
+from adapters.link_intake.retention import AuthorizationError, HostBinding
+from adapters.link_intake.service import LinkIntakeService, ProviderRegistry
+
+
+FIXTURES = Path(__file__).parent / 'fixtures' / 'reddit'
+SCRATCH = Path('/tmp/assisthub-qle-20261007/L-reddit')
+URL = 'https://www.reddit.com/r/synthetic/comments/abc123/a_title/'
+COMMENT_URL = URL + 'def456/'
+NOW = datetime(2026, 10, 7, tzinfo=timezone.utc)
+
+
+class Response:
+    def __init__(self, content=b'', status=200, headers=None):
+        self.status = status
+        self.headers = headers or {}
+        self.body = io.BytesIO(content)
+        self.closed = False
+        self.read_sizes = []
+
+    def read(self, size):
+        self.read_sizes.append(size)
+        return self.body.read(size)
+
+    def close(self):
+        self.closed = True
+
+
+class Transport:
+    def __init__(self):
+        self.responses = []
+        self.calls = []
+
+    def open(self, url, addresses):
+        self.calls.append((url, addresses))
+        return self.responses.pop(0)
+
+
+class RedditTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory(dir=SCRATCH)
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name)
+        self.now = NOW
+        self.clock = lambda: self.now
+        self.binding = HostBinding('synthetic-owner', 'leaf-test', 'current')
+        self.vault = EphemeralLocators(self.binding, clock=self.clock)
+        self.transport = Transport()
+        self.dns_calls = []
+
+        def dns(host, port):
+            self.dns_calls.append((host, port))
+            return ['93.184.216.34']
+
+        self.fetcher = SecureFetcher(self.root, resolver=dns, transport=self.transport,
+                                     clock=self.clock)
+        self.provider = RedditProvider(fetcher=self.fetcher, locators=self.vault,
+                                       clock=self.clock)
+
+    def load(self, name):
+        return json.loads((FIXTURES / name).read_text())
+
+    def queue(self, payload):
+        if not isinstance(payload, bytes):
+            payload = json.dumps(payload).encode()
+        response = Response(payload)
+        self.transport.responses.append(response)
+        return response
+
+    def resolve_fixture(self, name, url=URL):
+        self.queue((FIXTURES / name).read_bytes())
+        return self.provider.resolve(url, {})
+
+    def raw(self, candidate):
+        return self.vault.resolve(candidate.locator, binding=self.binding)
+
+    def post(self, name='text.json'):
+        return self.load(name)[0]['data']['children'][0]['data']
+
+    def test_supported_url_forms_and_lookalikes(self):
+        urls = self.load('canonical_urls.json')
+        for url in urls['supported']:
+            with self.subTest(url=url):
+                self.assertTrue(self.provider.can_handle(url))
+        for url in urls['unsupported'] + [None, 12, 'not a URL']:
+            with self.subTest(url=url):
+                self.assertFalse(self.provider.can_handle(url))
+        self.assertFalse(self.transport.calls)
+
+    def test_aliases_normalize_to_payload_post_identity(self):
+        for url in self.load('canonical_urls.json')['supported'][:5]:
+            with self.subTest(url=url):
+                result = self.resolve_fixture('text.json', url)
+                self.assertEqual(result.source, 'reddit')
+                self.assertEqual(result.source_id, 't3_abc123')
+                self.assertEqual(result.canonical_url, 'https://www.reddit.com/r/synthetic/comments/abc123/')
+                self.assertEqual(result.access, 'public')
+        self.assertTrue(all('?utm' not in url for url, _ in self.transport.calls))
+
+    def test_text_snapshot_is_real_listing_json_with_frozen_contract(self):
+        response = self.queue((FIXTURES / 'text.json').read_bytes())
+        result = self.provider.resolve(URL, {})
+        self.assertIsInstance(result, LinkResolution)
+        self.assertEqual(LinkResolution.from_dict(result.to_dict()), result)
+        self.assertEqual(result.kind, 'text')
+        self.assertEqual(result.title, 'A synthetic post')
+        self.assertEqual(result.author, 'fixture_author')
+        self.assertEqual(result.published_at, NOW.isoformat())
+        self.assertEqual(len(result.candidates), 1)
+        candidate = result.candidates[0]
+        self.assertEqual((candidate.candidate_id, candidate.mime), ('source_json', 'application/json'))
+        self.assertEqual(self.raw(candidate), 'https://www.reddit.com/r/synthetic/comments/abc123.json?raw_json=1&limit=100&depth=10')
+        self.assertEqual(result.expires_at, (NOW + timedelta(hours=24)).isoformat())
+        self.assertEqual(candidate.expires_at, (NOW + timedelta(hours=1)).isoformat())
+        self.assertFalse({'sha256', 'blob_ref', 'material_ref'} & set(result.to_dict()))
+        self.assertFalse(list(self.root.iterdir()))
+        self.assertTrue(response.closed)
+        self.assertTrue(all(0 < size <= 65536 for size in response.read_sizes))
+
+    def test_parser_uses_payload_values_not_fixture_constants(self):
+        data = self.load('text.json')
+        post = data[0]['data']['children'][0]['data']
+        post.update(id='fff111', name='t3_fff111', title='Another title', author='another',
+                    permalink='/r/other/comments/fff111/another/', subreddit='other')
+        self.queue(data)
+        result = self.provider.resolve('https://redd.it/fff111', {})
+        self.assertEqual((result.source_id, result.title, result.author), ('t3_fff111', 'Another title', 'another'))
+
+    def test_comment_url_selects_nested_comment_and_uses_comment_identity(self):
+        result = self.resolve_fixture('comment.json', COMMENT_URL)
+        self.assertEqual(result.source_id, 't1_def456')
+        self.assertEqual(result.canonical_url, 'https://www.reddit.com/r/synthetic/comments/abc123/_/def456/')
+        self.assertEqual((result.kind, result.author), ('text', 'comment_author'))
+        self.assertIn('/_/def456.json?', self.raw(result.candidates[0]))
+
+    def test_documented_focal_comment_query_is_not_silently_treated_as_post(self):
+        result = self.resolve_fixture('comment.json', URL + '?comment=def456&context=3')
+        self.assertEqual(result.source_id, 't1_def456')
+        self.assertEqual(result.author, 'comment_author')
+        self.assertIn('/_/def456/', result.canonical_url)
+
+    def test_conflicting_duplicate_or_invalid_focal_comment_query_refuses(self):
+        for url in (URL + '?comment=', URL + '?comment=bad-id',
+                    URL + '?comment=def456&comment=fff111',
+                    COMMENT_URL + '?comment=fff111'):
+            with self.subTest(url=url):
+                self.assertFalse(self.provider.can_handle(url))
+
+    def test_missing_deleted_or_wrong_parent_comment_does_not_return_post(self):
+        for change, reason in [('missing', 'reddit_comment_unavailable'),
+                               ('deleted', 'reddit_deleted_or_removed'),
+                               ('parent', 'reddit_identity_mismatch')]:
+            data = self.load('comment.json')
+            comment = data[1]['data']['children'][0]['data']['replies']['data']['children'][0]['data']
+            if change == 'missing':
+                comment['id'] = 'other'
+            elif change == 'deleted':
+                comment['body'] = '[deleted]'
+            else:
+                comment['link_id'] = 't3_fff111'
+            self.queue(data)
+            with self.subTest(change=change), self.assertRaisesRegex(RedditResolutionError, reason):
+                self.provider.resolve(COMMENT_URL, {})
+
+    def test_image_signed_url_is_vault_only_and_shorter_expiry_respected(self):
+        result = self.resolve_fixture('image.json')
+        self.assertEqual(result.kind, 'image')
+        image = next(c for c in result.candidates if c.kind == 'image')
+        self.assertEqual(image.mime, 'image/png')
+        self.assertEqual(image.expires_at, (NOW + timedelta(minutes=15)).isoformat())
+        self.assertIn('token=synthetic-only', self.raw(image))
+        output = json.dumps(result.to_dict())
+        self.assertNotIn('synthetic-only', output)
+        self.assertNotIn('i.redd.it', output)
+        self.now += timedelta(minutes=15)
+        with self.assertRaises(AuthorizationError):
+            self.raw(image)
+        self.assertTrue(self.raw(result.candidates[0]))
+
+    def test_provider_expired_or_invalid_signed_media_is_not_issued(self):
+        for query in ('expires=1791331199', 'expires=unknown'):
+            data = self.load('image.json')
+            data[0]['data']['children'][0]['data']['url_overridden_by_dest'] = 'https://i.redd.it/image.png?' + query
+            self.queue(data)
+            result = self.provider.resolve(URL, {})
+            self.assertEqual([c.candidate_id for c in result.candidates], ['source_json'])
+
+    def test_duplicate_expiry_uses_earliest_and_aws_short_expiry(self):
+        for query in ('expires=1791331500&expires=1791332100',
+                      'X-Amz-Date=20261007T000000Z&X-Amz-Expires=300&X-Amz-Signature=synthetic-only'):
+            data = self.load('image.json')
+            data[0]['data']['children'][0]['data']['url_overridden_by_dest'] = 'https://i.redd.it/image.png?' + query
+            self.queue(data)
+            result = self.provider.resolve(URL, {})
+            image = next(c for c in result.candidates if c.kind == 'image')
+            self.assertEqual(image.expires_at, (NOW + timedelta(minutes=5)).isoformat())
+
+    def test_preview_query_format_and_manifest_masquerading_as_fallback(self):
+        data = self.load('image.json')
+        data[0]['data']['children'][0]['data']['url_overridden_by_dest'] = 'https://preview.redd.it/image.jpg?format=webp&s=synthetic-only'
+        self.queue(data)
+        result = self.provider.resolve(URL, {})
+        image = next(c for c in result.candidates if c.kind == 'image')
+        self.assertEqual(image.mime, 'image/webp')
+        data = self.load('video.json')
+        data[0]['data']['children'][0]['data']['secure_media']['reddit_video']['fallback_url'] = 'https://v.redd.it/synthetic/HLSPlaylist.m3u8'
+        self.queue(data)
+        result = self.provider.resolve(URL, {})
+        self.assertEqual([c.candidate_id for c in result.candidates], ['source_json'])
+
+    def test_video_uses_only_explicit_direct_mp4_not_guessed_audio_or_manifests(self):
+        result = self.resolve_fixture('video.json')
+        self.assertEqual(result.kind, 'video')
+        media = [c for c in result.candidates if c.candidate_id != 'source_json']
+        self.assertEqual(len(media), 1)
+        self.assertEqual(media[0].mime, 'video/mp4')
+        self.assertEqual(self.raw(media[0]), 'https://v.redd.it/synthetic/DASH_720.mp4?source=fallback')
+        self.assertEqual(len(self.transport.calls), 1)
+
+    def test_gallery_order_gif_mp4_and_bad_item_not_fabricated(self):
+        result = self.resolve_fixture('gallery.json')
+        media = result.candidates[1:]
+        self.assertEqual([c.mime for c in media], ['image/gif', 'video/mp4', 'image/jpeg'])
+        self.assertEqual(self.raw(media[0]), 'https://i.redd.it/two.gif?a=1&b=2')
+        self.assertEqual(self.raw(media[2]), 'https://i.redd.it/one.jpg')
+        self.assertNotIn('bad.png', repr(result.to_dict()))
+        self.assertEqual(len(set(c.candidate_id for c in media)), 3)
+
+    def test_gallery_deduplicates_and_rejects_truncation(self):
+        data = self.load('gallery.json')
+        post = data[0]['data']['children'][0]['data']
+        post['gallery_data']['items'].append({'media_id': 'one'})
+        self.queue(data)
+        result = self.provider.resolve(URL, {})
+        self.assertEqual(len(result.candidates), 4)
+        data = self.load('gallery.json')
+        data[0]['data']['children'][0]['data']['gallery_data']['items'] *= 65
+        self.queue(data)
+        with self.assertRaisesRegex(RedditResolutionError, 'reddit_representation_limit'):
+            self.provider.resolve(URL, {})
+
+    def test_preview_representation_and_external_page_are_not_full_media(self):
+        data = self.load('text.json')
+        post = data[0]['data']['children'][0]['data']
+        post.update(is_self=False, selftext='', url='https://example.org/story')
+        post['preview'] = {'images': [{'source': {'url': 'https://preview.redd.it/preview.jpg?a=1&amp;b=2'}}]}
+        self.queue(data)
+        result = self.provider.resolve(URL, {})
+        self.assertEqual(result.kind, 'web')
+        preview = result.candidates[1]
+        self.assertTrue(preview.candidate_id.startswith('preview_'))
+        self.assertEqual(self.raw(preview), 'https://preview.redd.it/preview.jpg?a=1&b=2')
+        self.assertEqual(len(self.transport.calls), 1)
+
+    def test_private_payload_is_explicit_and_restricted_public_read_is_public(self):
+        for name, expected in [('private.json', 'private'), ('restricted.json', 'public')]:
+            result = self.resolve_fixture(name)
+            self.assertEqual(result.access, expected)
+
+    def test_unknown_access_fails_closed(self):
+        data = self.load('text.json')
+        data[0]['data']['children'][0]['data']['subreddit_type'] = 'unknown_future_kind'
+        self.queue(data)
+        with self.assertRaisesRegex(RedditResolutionError, 'reddit_access_unknown'):
+            self.provider.resolve(URL, {})
+
+    def test_deleted_private_rate_limit_and_not_found_fixtures(self):
+        for name, reason in [('deleted.json', 'reddit_deleted_or_removed'),
+                             ('removed.json', 'reddit_deleted_or_removed'),
+                             ('private_error.json', 'reddit_private_or_restricted'),
+                             ('rate_limit.json', 'reddit_rate_limited'),
+                             ('not_found.json', 'reddit_not_found')]:
+            self.queue((FIXTURES / name).read_bytes())
+            with self.subTest(name=name), self.assertRaisesRegex(RedditResolutionError, reason):
+                self.provider.resolve(URL, {})
+            self.assertFalse(list(self.root.iterdir()))
+
+    def test_non_200_statuses_remain_honestly_generic_and_no_retry(self):
+        for status in (403, 404, 429, 503):
+            response = Response(b'private/raw?token=synthetic-only', status=status)
+            self.transport.responses.append(response)
+            count = len(self.transport.calls)
+            with self.assertRaisesRegex(RedditResolutionError, '^reddit_http_unavailable$') as raised:
+                self.provider.resolve(URL, {})
+            self.assertTrue(raised.exception.__suppress_context__)
+            self.assertEqual(len(self.transport.calls), count + 1)
+            self.assertTrue(response.closed)
+            self.assertFalse(list(self.root.iterdir()))
+
+    def test_html_metadata_snapshot_and_real_media(self):
+        provider = RedditProvider(fetcher=self.fetcher, locators=self.vault,
+                                  clock=self.clock, page_format='html')
+        self.queue((FIXTURES / 'metadata.html').read_bytes())
+        result = provider.resolve(URL, {})
+        self.assertEqual((result.title, result.author), ('HTML synthetic post', 'html_author'))
+        self.assertEqual(result.published_at, NOW.isoformat())
+        self.assertEqual(result.candidates[0].mime, 'text/html')
+        self.assertEqual([c.kind for c in result.candidates[1:]], ['video', 'image'])
+        self.assertEqual(self.raw(result.candidates[0]), 'https://www.reddit.com/r/synthetic/comments/abc123/')
+        self.assertNotIn('synthetic-only', json.dumps(result.to_dict()))
+
+    def test_private_readable_html_uses_explicit_host_classification(self):
+        provider = RedditProvider(fetcher=self.fetcher, locators=self.vault,
+                                  clock=self.clock, page_format='html', html_access='private')
+        self.queue((FIXTURES / 'metadata.html').read_bytes())
+        result = provider.resolve(URL, {})
+        self.assertEqual(result.access, 'private')
+
+    def test_html_gates_and_unmatched_metadata_refuse(self):
+        for name, reason in [('private.html', 'reddit_private_or_restricted'),
+                             ('rate_limit.html', 'reddit_rate_limited'),
+                             ('deleted.html', 'reddit_deleted_or_removed'),
+                             ('login.html', 'reddit_login_required')]:
+            self.queue((FIXTURES / name).read_bytes())
+            with self.subTest(name=name), self.assertRaisesRegex(RedditResolutionError, reason):
+                self.provider.resolve(URL, {})
+        self.queue((FIXTURES / 'metadata.html').read_bytes().replace(b'abc123', b'fff111'))
+        with self.assertRaisesRegex(RedditResolutionError, 'reddit_identity_mismatch'):
+            self.provider.resolve(URL, {})
+
+    def test_html_logo_untyped_embed_and_title_alone_are_not_post_acquisition(self):
+        page = (FIXTURES / 'metadata.html').read_bytes()
+        page = page.replace(b'https://i.redd.it/synthetic.png', b'https://www.redditstatic.com/icon.png')
+        page = page.replace(b'content="video/mp4"', b'content="text/html"')
+        self.queue(page)
+        result = self.provider.resolve(URL, {})
+        self.assertEqual([c.candidate_id for c in result.candidates], ['source_html'])
+        self.queue(b'<html><head><title>Reddit</title></head><body>please wait</body></html>')
+        with self.assertRaisesRegex(RedditResolutionError, 'reddit_html_metadata_unavailable'):
+            self.provider.resolve(URL, {})
+
+    def test_malformed_and_wrong_post_payloads_do_not_make_locators(self):
+        for data in (b'not json', b'{broken', b'[]', b'{}', b'{"title":"fake"}'):
+            self.queue(data)
+            with self.subTest(data=data), self.assertRaises(RedditResolutionError):
+                self.provider.resolve(URL, {})
+        self.queue(self.load('text.json'))
+        with self.assertRaisesRegex(RedditResolutionError, 'reddit_identity_mismatch'):
+            self.provider.resolve('https://redd.it/fff111', {})
+        self.assertFalse(self.vault._entries)
+
+    def test_metadata_is_bounded_and_signed_query_cannot_leak_through_title(self):
+        data = self.load('text.json')
+        post = data[0]['data']['children'][0]['data']
+        post.update(title='Look https://i.redd.it/a.png?token=synthetic-only\n' + 'x' * 6000,
+                    author='[deleted]', created_utc='bad')
+        self.queue(data)
+        result = self.provider.resolve(URL, {})
+        self.assertLessEqual(len(result.title), 4096)
+        self.assertNotIn('synthetic-only', result.title)
+        self.assertNotIn('\n', result.title)
+        self.assertIsNone(result.author)
+        self.assertIsNone(result.published_at)
+
+    def test_uppercase_signed_url_in_metadata_is_also_redacted(self):
+        data = self.load('text.json')
+        data[0]['data']['children'][0]['data']['title'] = 'Look HTTPS://i.redd.it/a.png?cookie=synthetic-only'
+        self.queue(data)
+        result = self.provider.resolve(URL, {})
+        self.assertNotIn('synthetic-only', json.dumps(result.to_dict()))
+
+    def test_resolution_page_every_hop_is_checked_and_pinned(self):
+        self.transport.responses = [Response(status=302, headers={'location': 'https://public.example/page'}),
+                                    Response(status=307, headers={'location': 'http://169.254.169.254/latest'})]
+        with self.assertRaisesRegex(RedditResolutionError, 'reddit_page_fetch_failed'):
+            self.provider.resolve(URL, {})
+        self.assertEqual(len(self.transport.calls), 2)
+        self.assertEqual([h for h, _ in self.dns_calls], ['www.reddit.com', 'public.example'])
+        self.assertTrue(all(addresses == ('93.184.216.34',) for _, addresses in self.transport.calls))
+        self.assertFalse(list(self.root.iterdir()))
+
+    def test_initial_private_or_mixed_dns_and_https_downgrade(self):
+        for addresses in (['10.0.0.1'], ['93.184.216.34', '127.0.0.1']):
+            self.fetcher.resolver = lambda h, p: addresses
+            with self.assertRaisesRegex(RedditResolutionError, 'reddit_page_fetch_failed'):
+                self.provider.resolve(URL, {})
+            self.assertFalse(self.transport.calls)
+        self.fetcher.resolver = lambda h, p: ['93.184.216.34']
+        self.transport.responses = [Response(status=302, headers={'location': 'http://public.example/page'})]
+        with self.assertRaisesRegex(RedditResolutionError, 'reddit_page_fetch_failed'):
+            self.provider.resolve(URL, {})
+        self.assertEqual(len(self.transport.calls), 1)
+
+    def test_page_is_bounded_during_download_and_limit_does_not_mutate_host_fetcher(self):
+        self.queue(b'x' * (2 * 1024 * 1024 + 1))
+        with self.assertRaisesRegex(RedditResolutionError, 'reddit_page_fetch_failed'):
+            self.provider.resolve(URL, {})
+        self.assertEqual(self.fetcher.max_bytes, 100 * 1024 * 1024)
+        self.assertFalse(list(self.root.iterdir()))
+
+    def test_staging_root_swap_between_limit_clone_and_host_check_refuses(self):
+        moved = self.root.parent / (self.root.name + '-moved')
+        import shutil
+        self.addCleanup(lambda: shutil.rmtree(moved, ignore_errors=True))
+        original = self.fetcher._root_fd
+
+        def swapped():
+            fd = original()
+            self.root.rename(moved)
+            self.root.mkdir(mode=0o700)
+            return fd
+
+        with patch.object(self.fetcher, '_root_fd', side_effect=swapped):
+            with self.assertRaisesRegex(RedditResolutionError, 'reddit_page_fetch_failed'):
+                self.provider.resolve(URL, {})
+        self.assertFalse(self.transport.calls)
+        self.assertFalse(self.vault._entries)
+
+    def test_naive_host_clock_refuses_before_network(self):
+        provider = RedditProvider(fetcher=self.fetcher, locators=self.vault,
+                                  clock=lambda: NOW.replace(tzinfo=None))
+        with self.assertRaisesRegex(RedditResolutionError, 'reddit_host_clock_invalid'):
+            provider.resolve(URL, {})
+        self.assertFalse(self.transport.calls)
+
+    def test_host_dependencies_must_be_real_bound_foundation_objects(self):
+        provider = RedditProvider()
+        with self.assertRaisesRegex(RedditResolutionError, 'reddit_host_dependencies_required'):
+            provider.resolve(URL, {})
+        with self.assertRaisesRegex(RedditResolutionError, 'reddit_host_dependencies_required'):
+            provider.resolve(URL, {'fetcher': object(), 'locators': self.vault})
+        self.queue(self.load('text.json'))
+        result = provider.resolve(URL, {'fetcher': self.fetcher, 'locators': self.vault, 'clock': self.clock})
+        self.assertEqual(result.source, 'reddit')
+
+    def test_transport_exception_has_only_safe_error_text(self):
+        with patch.object(self.transport, 'open', side_effect=OSError('https://private/?cookie=synthetic-only')):
+            with self.assertRaises(RedditResolutionError) as raised:
+                self.provider.resolve(URL, {})
+        self.assertEqual(str(raised.exception), 'reddit_page_fetch_failed')
+        self.assertTrue(raised.exception.__suppress_context__)
+        self.assertFalse(list(self.root.iterdir()))
+
+    def test_vault_binding_and_candidate_one_hour_expiry(self):
+        result = self.resolve_fixture('text.json')
+        candidate = result.candidates[0]
+        with self.assertRaises(AuthorizationError):
+            self.vault.resolve(candidate.locator, binding=HostBinding('other', 'leaf-test', 'current'))
+        self.now += timedelta(hours=1)
+        with self.assertRaises(AuthorizationError):
+            self.raw(candidate)
+
+    def test_service_registry_resolve_fetch_boundary_without_core_write(self):
+        class AuthorityOnly:
+            def authorize(inner, *args):
+                return True
+
+        class CoreForbidden:
+            def service(inner, *args):
+                raise AssertionError('leaf boundary never calls Core')
+
+        service = LinkIntakeService(ProviderRegistry({'reddit': self.provider}), self.fetcher,
+                                    CoreForbidden(), AuthorityOnly(), self.binding,
+                                    self.vault, clock=self.clock)
+        self.queue((FIXTURES / 'image.json').read_bytes())
+        resolved = service.resolve(URL)
+        self.assertEqual(resolved.status, 'ok')
+        image = next(c for c in resolved.result.candidates if c.kind == 'image')
+        content = b'\x89PNG\r\n\x1a\nsynthetic image bytes'
+        self.queue(content)
+        fetched = service.fetch(resolved.result, [image.candidate_id])[0]
+        self.assertEqual(fetched.status, 'ok')
+        self.assertIsNone(fetched.original)
+        stage = service._staged[fetched.result]['stage']
+        self.assertEqual((self.root / stage.name).read_bytes(), content)
+        self.fetcher.discard(stage)
+
+    def test_final_candidate_redirect_is_guarded_by_service_fetch(self):
+        result = self.resolve_fixture('image.json')
+        image = next(c for c in result.candidates if c.kind == 'image')
+        self.transport.responses = [Response(status=302, headers={'location': 'http://127.0.0.1/secret'})]
+        with self.assertRaises(FetchError):
+            self.fetcher.fetch(image, self.raw(image))
+        self.assertFalse(list(self.root.iterdir()))
+
+    def test_no_dependency_or_shared_module_edits_required_for_registry_isolation(self):
+        self.queue((FIXTURES / 'rate_limit.json').read_bytes())
+        class Backup:
+            def can_handle(inner, url):
+                return True
+
+            def resolve(inner, url, ctx):
+                from adapters.link_intake.tests.test_contracts import resolution
+                return resolution()
+
+        result = ProviderRegistry({'reddit': self.provider, 'fixture': Backup()}).resolve(URL, {})
+        self.assertEqual(result.source, 'fixture')
+
+
+if __name__ == '__main__':
+    unittest.main()
