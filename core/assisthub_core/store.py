@@ -64,6 +64,7 @@ MIGRATIONS = [
     (16, SCHEMA_DIR / "schema_v16.sql"),
     (17, SCHEMA_DIR / "schema_v17.sql"),
     (18, SCHEMA_DIR / "schema_v18.sql"),
+    (19, SCHEMA_DIR / "schema_v19.sql"),
 ]
 
 
@@ -520,9 +521,11 @@ class Store:
     # ---- task and waiting commands ---------------------------------------
     def command(self, name, args, now=None, *, owner_ref="legacy", scope="shared"):
         """Run one named state command (tasks/waiting/events/actions/context COMMANDS) in a
-        single writer transaction and return its receipt. TaskInputError
-        propagates after rollback; a business refusal (not found, conflict)
-        commits nothing but is a normal receipt with applied=False."""
+        single writer transaction and return its receipt. Input/unexpected errors
+        propagate after rollback. CommandAbort carries a typed business refusal:
+        all earlier effects roll back before its applied=False receipt returns.
+        Ordinary returned receipts preserve existing single-command semantics;
+        multi-effect callers must raise CommandAbort on a later refusal."""
         command = {**_tasks.COMMANDS, **_waiting.COMMANDS, **_events.COMMANDS, **_actions.COMMANDS,
                    **_projections.COMMANDS, **_context.COMMANDS, **_subscriptions.COMMANDS,
                    **_reconcile.COMMANDS}[name]
@@ -535,6 +538,9 @@ class Store:
                 else:
                     receipt = command(self.conn, dict(args or {}), now)
                 self.conn.execute("COMMIT")
+            except c.CommandAbort as exc:
+                self.conn.execute("ROLLBACK")
+                receipt = exc.refusal.to_receipt()
             except BaseException:
                 self.conn.execute("ROLLBACK")
                 raise

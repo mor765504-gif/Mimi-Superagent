@@ -8,10 +8,12 @@ stdlib only, Python >= 3.9.
 import hashlib
 import json
 import re
+from copy import deepcopy
+from dataclasses import dataclass, field
 from datetime import datetime
 
 CONTRACT_VERSION = "1.0"
-SCHEMA_VERSION = 18  # SQLite canonical schema; ordered deltas recorded in schema_meta
+SCHEMA_VERSION = 19  # SQLite canonical schema; ordered deltas recorded in schema_meta
 
 # ---- production config keys (values live outside Git) ----------------------
 CONFIG_KEYS = {
@@ -64,6 +66,47 @@ class ContractError(ValueError):
 def _require(cond, msg):
     if not cond:
         raise ContractError(msg)
+
+
+@dataclass(frozen=True, init=False)
+class CommandRefusal:
+    """Host-created typed business refusal for the outer writer transaction.
+
+    ``CommandRefusal(reason: str, details: dict | None = None)`` preserves the
+    existing applied=False receipt convention. Details cannot override applied
+    or reason; copies isolate caller input and returned receipts. Reasons remain
+    lane-owned. Details must describe a refusal, not claim speculative writes
+    survived rollback. This is an internal type, never a model binding or tool.
+    """
+    reason: str
+    _details: dict = field(repr=False)
+
+    def __init__(self, reason, details=None):
+        _require(isinstance(reason, str) and bool(reason.strip()), "refusal reason required")
+        details = {} if details is None else details
+        _require(isinstance(details, dict), "refusal details must be an object")
+        _require(not {"applied", "reason"}.intersection(details),
+                 "refusal details cannot override applied or reason")
+        object.__setattr__(self, "reason", reason)
+        object.__setattr__(self, "_details", deepcopy(details))
+
+    def to_receipt(self):
+        """Return a fresh applied=False receipt, only after outer rollback."""
+        return {"applied": False, "reason": self.reason, **deepcopy(self._details)}
+
+
+class CommandAbort(Exception):
+    """Abort Store.command with a CommandRefusal; Store rolls back before return.
+
+    ``CommandAbort(refusal: CommandRefusal)`` is the stable lane integration
+    seam for multi-effect refusal. Raise it inside the existing outer command
+    transaction. It never begins/commits a transaction or registers an evaluator.
+    """
+
+    def __init__(self, refusal):
+        _require(isinstance(refusal, CommandRefusal), "CommandAbort requires CommandRefusal")
+        self.refusal = refusal
+        super().__init__(refusal.reason)
 
 
 def _is_aware_iso(value):
@@ -284,3 +327,222 @@ def validate_health_observation(o):
     _require(o["health"] in HEALTH_VALUES, "bad health %r" % o["health"])
     _require(_is_aware_iso(o["observed_at"]), "observed_at must be tz-aware ISO-8601")
     return o
+
+
+# ---- D10 internal Case / interpretation structure (not named commands) -----
+CASE_LIFECYCLES = ("open", "closed")
+RELATION_OBJECT_KINDS = ("task", "waiting", "event", "context", "material", "evidence")
+EXPECTED_OBJECT_KINDS = ("task", "waiting", "event", "context", "case")
+INTERPRETATION_EFFECT_TYPES = ("record_task", "complete_task", "record_waiting", "update_waiting",
+                               "record_event", "update_case", "link_case", "reschedule_task")
+CASE_FIELDS = ("kind", "subject", "lifecycle", "outcome")
+MAX_CASE_SUBJECT = 500  # Existing bounded context-summary convention.
+MODEL_AUTHORITY_FIELDS = frozenset({"owner_ref", "scope", "request_key"})
+
+
+def _nonblank(value, name, limit=None):
+    _require(isinstance(value, str) and bool(value.strip()), name + " must be nonblank text")
+    _require(limit is None or len(value) <= limit, name + " exceeds bound")
+    return value
+
+
+def _positive_version(value):
+    _require(type(value) is int and value > 0, "version must be a positive strict integer")
+    return value
+
+
+def _identifier(value, name):
+    _require(isinstance(value, str) and re.fullmatch(r"[a-z][a-z0-9_]{0,63}", value),
+             name + " must be an extensible lowercase identifier")
+    return value
+
+
+def validate_case_kind(value):
+    """D10 extensible label; never a command selector or authority grant."""
+    return _identifier(value, "case_kind")
+
+
+def validate_case_lifecycle(value):
+    _require(value in CASE_LIFECYCLES, "case_lifecycle must be open or closed")
+    return value
+
+
+def validate_case_outcome(value):
+    return None if value is None else _identifier(value, "case_outcome")
+
+
+def validate_relation_type(value):
+    return _identifier(value, "relation_type")
+
+
+def _case_field(name, value):
+    if name == "subject":
+        _nonblank(value, name)
+        return _nonblank(" ".join(value.split()), name, MAX_CASE_SUBJECT)
+    return {"kind": validate_case_kind, "lifecycle": validate_case_lifecycle,
+            "outcome": validate_case_outcome}[name](value)
+
+
+def validate_case(args):
+    """Validate exactly kind/subject/lifecycle/outcome; return normalized copy.
+
+    Row identity, version, timestamps and binding are host/persistence fields.
+    No implicit lifecycle/outcome policy; callers supply all four fields.
+    """
+    _require(isinstance(args, dict) and set(args) == set(CASE_FIELDS), "Case fields mismatch")
+    return {name: _case_field(name, args[name]) for name in CASE_FIELDS}
+
+
+def validate_case_relation(args):
+    """Pure five-field link structure; actual object authority needs a resolver.
+
+    Exactly case_id/object_kind/object_id/relation_type/source_ref. The last is
+    null or a nonblank locator, not an authority grant. material/evidence are
+    structurally valid but unavailable for persistence until a real resolver.
+    """
+    fields = {"case_id", "object_kind", "object_id", "relation_type", "source_ref"}
+    _require(isinstance(args, dict) and set(args) == fields, "Case relation fields mismatch")
+    _nonblank(args["case_id"], "case_id")
+    _nonblank(args["object_id"], "object_id")
+    _require(args["object_kind"] in RELATION_OBJECT_KINDS, "unsupported relation object_kind")
+    validate_relation_type(args["relation_type"])
+    if args["source_ref"] is not None:
+        _nonblank(args["source_ref"], "source_ref")
+    return dict(args)
+
+
+def validate_host_binding(owner_ref, scope):
+    """Internal, explicit trusted arguments; never deserialize from model args."""
+    return _nonblank(owner_ref, "owner_ref"), _nonblank(scope, "scope")
+
+
+def validate_request_key(value):
+    return _nonblank(value, "request_key", 256)
+
+
+def validate_proposal_hash(value):
+    _require(isinstance(value, str) and re.fullmatch(r"[0-9a-f]{64}", value),
+             "proposal_hash must be lowercase 64 hex characters")
+    return value
+
+
+def _json_structure(value, *, reject_authority=False):
+    """Require JSON values with string keys and finite numbers, recursively."""
+    if isinstance(value, dict):
+        _require(all(isinstance(k, str) for k in value), "JSON object keys must be text")
+        if reject_authority:
+            _require(not MODEL_AUTHORITY_FIELDS.intersection(value), "model authority/child key rejected")
+        for item in value.values():
+            _json_structure(item, reject_authority=reject_authority)
+    elif isinstance(value, list):
+        for item in value:
+            _json_structure(item, reject_authority=reject_authority)
+    else:
+        _require(value is None or type(value) in (str, bool, int, float), "non-JSON value")
+    try:
+        json.dumps(value, allow_nan=False, ensure_ascii=False).encode("utf-8")
+    except (ValueError, UnicodeError, TypeError) as exc:
+        raise ContractError("invalid JSON value") from exc
+
+
+def validate_interpretation_effect(effect):
+    """D10 exactly {type,args}. Business arguments, including due, are S-owned.
+
+    reschedule_task is the existing narrow due-change command, not arbitrary task
+    mutation. Its business args/preconditions remain with S and tasks.py. No
+    dynamic commands, external effects, model binding or child request_key.
+    """
+    _require(isinstance(effect, dict) and set(effect) == {"type", "args"}, "effect fields mismatch")
+    _require(effect["type"] in INTERPRETATION_EFFECT_TYPES, "unsupported effect type")
+    _require(isinstance(effect["args"], dict), "effect args must be an object")
+    _json_structure(effect["args"], reject_authority=True)
+    return deepcopy(effect)
+
+
+def _interpretation_structure(proposal):
+    fields = {"request_key", "proposal_hash", "observation_refs", "expected_versions", "effects"}
+    _require(isinstance(proposal, dict) and set(proposal) == fields, "proposal fields mismatch")
+    validate_request_key(proposal["request_key"])
+    validate_proposal_hash(proposal["proposal_hash"])
+    refs, versions, effects = (proposal[k] for k in ("observation_refs", "expected_versions", "effects"))
+    for values, lower, upper in ((refs, 1, 128), (versions, 0, 128), (effects, 1, 64)):
+        _require(isinstance(values, list) and lower <= len(values) <= upper, "proposal list bound violated")
+    for ref in refs:
+        _require(isinstance(ref, dict) and set(ref) == {"source", "idempotency_key", "version", "content_hash"},
+                 "observation ref fields mismatch")
+        _require(ref["source"] in SOURCES, "unknown observation source")
+        _nonblank(ref["idempotency_key"], "observation key")
+        _positive_version(ref["version"])
+        _require(isinstance(ref["content_hash"], str) and re.fullmatch(r"sha256:[0-9a-f]{64}", ref["content_hash"]),
+                 "observation content_hash must be sha256:hex")
+    seen = set()
+    for version in versions:
+        _require(isinstance(version, dict) and set(version) == {"object_kind", "object_id", "version"},
+                 "expected version fields mismatch")
+        _require(version["object_kind"] in EXPECTED_OBJECT_KINDS, "unsupported expected object_kind")
+        _nonblank(version["object_id"], "expected object_id")
+        _positive_version(version["version"])
+        pair = (version["object_kind"], version["object_id"])
+        _require(pair not in seen, "duplicate expected object version")
+        seen.add(pair)
+    for effect in effects:
+        validate_interpretation_effect(effect)
+    _json_structure(proposal)
+    return proposal
+
+
+def canonical_interpretation_intent(proposal):
+    """D10 hash body: sorted refs/versions, ordered effects, no key/hash/binding.
+
+    Structural validation only here permits the producer to compute a new hash.
+    Sorting uses the shared canonical JSON of each record as its stable key.
+    """
+    _interpretation_structure(proposal)
+    return {"observation_refs": sorted(deepcopy(proposal["observation_refs"]), key=canonical_json),
+            "expected_versions": sorted(deepcopy(proposal["expected_versions"]), key=canonical_json),
+            "effects": deepcopy(proposal["effects"])}
+
+
+def interpretation_proposal_hash(proposal):
+    """Return lowercase SHA-256 of the canonical D10 intent, without prefix."""
+    return hashlib.sha256(canonical_json(canonical_interpretation_intent(proposal)).encode("utf-8")).hexdigest()
+
+
+def validate_interpretation_proposal(proposal):
+    """Validate D10 structure and recomputed hash; actual sources/CAS are S-owned."""
+    expected_hash = interpretation_proposal_hash(proposal)
+    _require(proposal["proposal_hash"] == expected_hash, "proposal_hash mismatch")
+    return deepcopy(proposal)
+
+
+def case_request_hash(command, args):
+    """Canonical finite Case command intent, including update target/CAS.
+
+    record_case requires explicit kind/subject/lifecycle/outcome/request_key.
+    update_case requires case_id/expected_version/request_key and one or more
+    Case fields. Omitted patch fields stay omitted. Key is validated but excluded
+    from hash; receipt scope/key provides its binding. No business command runs.
+    """
+    _require(command in ("record_case", "update_case"), "unsupported Case command")
+    _require(isinstance(args, dict), "Case args must be an object")
+    validate_request_key(args.get("request_key"))
+    if command == "record_case":
+        _require(set(args) == set(CASE_FIELDS) | {"request_key"}, "record_case fields mismatch")
+        intent = validate_case({k: args[k] for k in CASE_FIELDS})
+    else:
+        required = {"case_id", "expected_version", "request_key"}
+        _require(required <= set(args) <= required | set(CASE_FIELDS), "update_case fields mismatch")
+        _require(bool(set(args).intersection(CASE_FIELDS)), "Case update requires changed fields")
+        intent = {"case_id": _nonblank(args["case_id"], "case_id"),
+                  "expected_version": _positive_version(args["expected_version"])}
+        intent.update({name: _case_field(name, args[name]) for name in CASE_FIELDS if name in args})
+    return hashlib.sha256(canonical_json({"command": command, "args": intent}).encode("utf-8")).hexdigest()
+
+
+def derived_child_request_key(request_key, effect_index, *, owner_ref, scope):
+    """Canonical S child key, bound to host scope, parent key and ordered index."""
+    validate_request_key(request_key)
+    validate_host_binding(owner_ref, scope)
+    _require(type(effect_index) is int and 0 <= effect_index < 64, "effect_index outside D10 bound")
+    identity = {"owner_ref": owner_ref, "scope": scope, "request_key": request_key, "effect_index": effect_index}
+    return "interpretation-child:" + hashlib.sha256(canonical_json(identity).encode("utf-8")).hexdigest()

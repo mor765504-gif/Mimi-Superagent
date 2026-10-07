@@ -160,7 +160,7 @@ class P34MigrationTests(unittest.TestCase):
                 tables=dict(conn.execute("SELECT name,sql FROM sqlite_master WHERE type='table'"))
                 rows={name:conn.execute('SELECT * FROM '+name).fetchall() for name in tables if name!='schema_meta'}
             with Store(db,root/'blobs') as store:
-                self.assertEqual(store.conn.execute("SELECT value FROM schema_meta WHERE key='schema_version'").fetchone()[0],'18')
+                self.assertEqual(store.conn.execute("SELECT value FROM schema_meta WHERE key='schema_version'").fetchone()[0],str(contracts.SCHEMA_VERSION))
                 for name,sql in tables.items():
                     if name in CONTEXT_V17_SQL:
                         assert_v17_context_upgrade(self, store.conn, name, sql, rows[name])
