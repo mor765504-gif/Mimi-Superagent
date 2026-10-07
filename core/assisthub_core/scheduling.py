@@ -55,13 +55,16 @@ def _commitments(busy):
         yield start.astimezone(LOCAL_TZ), end.astimezone(LOCAL_TZ), is_class
 
 
-def day_capacity(day, busy, policy=None, now=None):
+def day_capacity(day, busy, policy=None, now=None, deadline=None):
     policy = dict(DEFAULT_POLICY, **(policy or {}))
     windows = [(_at(day, start), _at(day, end)) for start, end in policy['windows'].get(str(day.weekday()), [])]
     if now is not None:
         # time already gone today is not capacity
         local_now = now.astimezone(LOCAL_TZ)
         windows = [(max(start, local_now), end) for start, end in windows if end > local_now]
+    if deadline is not None:
+        local_deadline = deadline.astimezone(LOCAL_TZ)
+        windows = [(start, min(end, local_deadline)) for start, end in windows if start < local_deadline]
     commitments = list(_commitments(busy))
     midnight, next_midnight = _at(day, '00:00'), _at(day + timedelta(days=1), '00:00')
     has_class = any(is_class and start < next_midnight and end > midnight for start, end, is_class in commitments)
@@ -88,8 +91,9 @@ def plan(now, tasks, busy, policy=None, horizon_days=None, used_per_day=None):
     horizon_end = _at(start_day + timedelta(days=horizon_days), '00:00')
     days = [start_day + timedelta(days=i) for i in range(horizon_days)]
     commitments = list(busy)
+    used = dict(used_per_day or {})
     remaining_capacity = {d.isoformat(): max(0, day_capacity(d, commitments, policy, now) -
-                                             (used_per_day or {}).get(d.isoformat(), 0)) for d in days}
+                                             used.get(d.isoformat(), 0)) for d in days}
     candidates = [t for t in tasks if t.get('kind', 'MOVABLE') in ('MOVABLE', 'SEMI_FIXED')]
     candidates.sort(key=lambda t: (due_instant(t.get('due_at'), t.get('due_kind')) or horizon_end,
                                    -(t.get('estimate_minutes') or policy['default_estimate_minutes']), t['task_id']))
@@ -100,12 +104,14 @@ def plan(now, tasks, busy, policy=None, horizon_days=None, used_per_day=None):
         # estimate, then subtract booked effort, preserving totals across runs.
         remainder = task.get('remaining_minutes', estimate)
         remainder += (-estimate) % 30
-        left[task['task_id']] = _place(task, remainder, days, remaining_capacity, policy, plans, now, True)
+        left[task['task_id']] = _place(task, remainder, days, remaining_capacity, policy, plans, now, True,
+                                      commitments, used)
     for task in candidates:
         remaining, placed = left[task['task_id']]
         due = due_instant(task.get('due_at'), task.get('due_kind'))
         if remaining > 0 and due is not None and due <= horizon_end:
-            more, extra = _place(task, remaining, days, remaining_capacity, policy, plans, now, False)
+            more, extra = _place(task, remaining, days, remaining_capacity, policy, plans, now, False,
+                                 commitments, used)
             left[task['task_id']] = more, placed + extra
     unplaced, deferred = [], []
     for task in candidates:
@@ -136,7 +142,7 @@ def plan(now, tasks, busy, policy=None, horizon_days=None, used_per_day=None):
             'horizon_end': horizon_end.astimezone(timezone.utc).isoformat()}
 
 
-def _place(task, remaining, days, capacity, policy, plans, now, lead_time):
+def _place(task, remaining, days, capacity, policy, plans, now, lead_time, busy, used):
     due = due_instant(task.get('due_at'), task.get('due_kind'))
     earliest = datetime.fromisoformat(task['earliest_start']) if task.get('earliest_start') else None
     if lead_time and due is not None:
@@ -154,7 +160,13 @@ def _place(task, remaining, days, capacity, policy, plans, now, lead_time):
         if not eligible:
             continue
         day_key = day.isoformat()
-        minutes = min(remaining, capacity[day_key]) // 30 * 30
+        available = capacity[day_key]
+        if due is not None:
+            # Day plans have no clock times. Charge retained work and both
+            # placement passes against the same deadline-bounded capacity.
+            before_due = day_capacity(day, busy, policy, now, deadline=due)
+            available = min(available, max(0, before_due - used.get(day_key, 0)))
+        minutes = min(remaining, available) // 30 * 30
         if minutes < 30:
             continue
         plans.append({'task_id': task['task_id'], 'title': task['title'], 'plan_date': day_key,
@@ -163,6 +175,7 @@ def _place(task, remaining, days, capacity, policy, plans, now, lead_time):
         remaining -= minutes
         placed += minutes
         capacity[day_key] -= minutes
+        used[day_key] = used.get(day_key, 0) + minutes
         if remaining <= 0:
             break
     return remaining, placed

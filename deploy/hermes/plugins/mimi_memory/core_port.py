@@ -9,6 +9,10 @@ from typing import Protocol
 class CoreContextPort(Protocol):
     def get_context(self, include_historical: bool = False) -> list[dict]: ...
 
+    def get_memory_snapshot(self) -> dict:
+        """owner_ref/scope envelope, scope_revision, facts and metadata-only tombstones."""
+        ...
+
     def upsert_context(self, subject_key: str, summary: str, domain: str | None = None,
                        lifecycle: str = 'active', importance: str = 'medium',
                        valid_until: str | None = None, request_key: str | None = None,
@@ -17,7 +21,8 @@ class CoreContextPort(Protocol):
 
     def close_context(self, subject_key: str, request_key: str | None = None) -> dict: ...
 
-    def withdraw_context(self, subject_key: str, request_key: str | None = None) -> dict: ...
+    def withdraw_context(self, subject_key: str, *, expected_version: int,
+                         request_key: str | None = None) -> dict: ...
 
 
 def validate_scope(scope: str, profile: str) -> None:

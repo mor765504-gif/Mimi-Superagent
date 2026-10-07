@@ -164,6 +164,19 @@ class ExpansionIntegrationTests(unittest.TestCase):
             r = handler._call_tool(self.store, {'name':'read_moodle','args':{'object_ref':ref}})
             self.assertEqual(r['data']['text'], 'bound-cache')
             r = handler._call_tool(self.store, {'name':'upsert_context','args':{'subject_key':'bound','summary':'synthetic'}})
-            self.assertEqual(r['data']['context']['owner_ref'], 'alice')
-            r = handler._call_tool(self.store, {'name':'withdraw_context','args':{'subject_key':'bound'}})
             self.assertTrue(r['data']['applied'])
+            context = r['data']['context']
+            self.assertEqual((context['owner_ref'], context['scope']), ('alice', 'working:one'))
+            r = handler._call_tool(self.store, {'name':'withdraw_context','args':{'subject_key':'bound'}})
+            self.assertEqual(r['status'], 'unavailable')
+            self.assertEqual(r['error'], 'bad_request: expected_version_required')
+            self.assertIsNone(r['data'])
+            r = handler._call_tool(self.store, {'name':'get_context','args':{}})
+            self.assertEqual(r['data']['items'], [context])
+            r = handler._call_tool(self.store, {'name':'withdraw_context','args':{
+                'subject_key':'bound','expected_version':context['version']}})
+            self.assertTrue(r['data']['applied'])
+            self.assertEqual((r['data']['context']['owner_ref'], r['data']['context']['scope']),
+                             ('alice', 'working:one'))
+            self.assertEqual(r['data']['context']['lifecycle'], 'withdrawn')
+            self.assertEqual(r['data']['context']['version'], context['version'] + 1)

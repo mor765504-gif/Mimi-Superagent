@@ -7,6 +7,8 @@ import shutil
 import tempfile
 import threading
 import unittest
+from copy import deepcopy
+from unittest.mock import patch
 from datetime import datetime, timedelta, timezone
 from http.client import HTTPConnection
 from pathlib import Path
@@ -17,7 +19,7 @@ from assisthub_core.core_protocol import CoreClient, CoreUnavailable
 from assisthub_core.server import CoreServer
 from assisthub_core.tools import registry
 
-from adapters.share_intake import cards, download_server, extractor, mcp_server, service
+from adapters.share_intake import cards, contracts, download_server, extractor, mcp_server, service
 from adapters.share_intake.cache import SNAPSHOT_TTL, SnapshotStore
 from adapters.tests import share_intake_fixtures as f
 from adapters.tests.test_share_intake_analyzer import FIXTURE_REPLY, FakeChat
@@ -53,12 +55,16 @@ class LocalCore:
 
 
 class FakeLark:
-    def __init__(self):
+    def __init__(self, *receipts):
         self.sent, self.updated = [], []
+        self.receipts = iter(receipts)
 
     def send_card(self, chat_id, card, uuid):
         self.sent.append(card)
-        return "om_%d" % len(self.sent)
+        receipt = next(self.receipts, "om_%d" % len(self.sent))
+        if isinstance(receipt, Exception):
+            raise receipt
+        return receipt
 
     def update_card(self, message_id, card):
         self.updated.append((message_id, card))
@@ -84,6 +90,7 @@ class ApplyTest(unittest.TestCase):
 
     def test_create_gives_link_first_then_proposals_and_writes_nothing(self):
         out = self.create()
+        self.assertIs(out["cards_delivered"], True)
         self.assertEqual([c["header"]["title"]["content"] for c in self.lark.sent], ["📄 已转换为 Markdown", "🧠 我看完了"])
         self.assertIn(out["snapshot"]["download_url"], json.dumps(self.lark.sent[0], ensure_ascii=False))
         self.assertEqual(out["analysis"]["recommended_ids"], ["p1", "p2", "p3", "p4"])
@@ -97,6 +104,98 @@ class ApplyTest(unittest.TestCase):
         status, _, body = download_server.download_response(self.svc.store, SECRET, path.path + "?" + path.query, NOW)
         self.assertEqual(status, 200)
         self.assertIn(body.decode("utf-8"), self.chat.calls[0][1]["content"])
+
+    def assert_snapshot_ready_without_writes(self, out):
+        self.assertEqual((out["status"], out["analysis"]["status"]), ("ok", "ok"))
+        self.assertEqual(set(out), {"status", "reused_earlier_snapshot", "snapshot", "cards_delivered", "analysis"})
+        sid = out["snapshot"]["snapshot_id"]
+        store = SnapshotStore(self.svc.store.root.parent)  # read back through a fresh store
+        markdown, meta = store.markdown(sid)
+        self.assertEqual(meta["analysis_status"], "ready")
+        self.assertEqual(store.read_json(sid, "proposals.json")["proposal_set_hash"],
+                         out["analysis"]["proposal_set_hash"])
+        path = urlsplit(out["snapshot"]["download_url"])
+        status, _, body = download_server.download_response(store, SECRET, path.path + "?" + path.query, self.clock[0])
+        self.assertEqual(status, 200)
+        self.assertEqual(body, markdown)
+        self.assertTrue(body.startswith("# 测试对话".encode()))
+        self.assertEqual([self.core.count(t) for t in ("tasks", "events", "waiting", "context_items")], [0] * 4)
+        return meta
+
+    def test_download_card_failure_keeps_snapshot_and_confirmations_working(self):
+        self.lark = FakeLark(RuntimeError("send failed"), "om_proposals")
+        self.svc.channels = {"secretary": (self.lark, "oc_x")}
+        out = self.create()
+        meta = self.assert_snapshot_ready_without_writes(out)
+        self.assertEqual((meta["download_message_id"], meta["proposals_message_id"]), (None, "om_proposals"))
+        self.assertIs(out["cards_delivered"], False)
+
+        # Notification failure cannot erase a persisted proposal or permit duplicate writes.
+        self.svc = service.ShareIntake(SnapshotStore(self.tmp / "si"), SECRET, "https://h.example", self.core,
+                                       channels={"secretary": (self.lark, "oc_x")}, now=lambda: self.clock[0])
+        sid, h = out["snapshot"]["snapshot_id"], out["analysis"]["proposal_set_hash"]
+        self.assertEqual([r["outcome"] for r in self.svc.apply(sid, h)["results"]], ["created"] * 4)
+        self.assertEqual(self.lark.updated[-1][0], "om_proposals")
+        self.assertEqual([r["outcome"] for r in self.svc.apply(sid, h)["results"]], ["duplicate"] * 4)
+        self.assertEqual([self.core.count(t) for t in ("tasks", "events", "waiting", "context_items")], [1] * 4)
+
+    def test_proposals_card_failure_does_not_claim_complete_delivery(self):
+        self.lark = FakeLark("om_download", RuntimeError("send failed"))
+        self.svc.channels = {"secretary": (self.lark, "oc_x")}
+        out = self.create()
+        meta = self.assert_snapshot_ready_without_writes(out)
+        self.assertEqual((meta["download_message_id"], meta["proposals_message_id"]), ("om_download", None))
+        self.assertIs(out["cards_delivered"], False)
+
+    def test_missing_message_id_is_not_delivery(self):
+        cases = ((None, "om_proposals"), ("", "om_proposals"), ("om_download", None), ("om_download", ""))
+        for index, receipts in enumerate(cases):
+            with self.subTest(receipts=receipts):
+                self.svc.store = SnapshotStore(self.tmp / ("missing-%d" % index))
+                self.svc.chat = FakeChat(FIXTURE_REPLY)
+                self.svc.channels = {"secretary": (FakeLark(*receipts), "oc_x")}
+                out = self.create()
+                self.assert_snapshot_ready_without_writes(out)
+                self.assertIs(out["cards_delivered"], False)
+
+    def test_no_channel_keeps_snapshot_and_analysis_success(self):
+        self.svc.channels = {}
+        out = self.create()
+        meta = self.assert_snapshot_ready_without_writes(out)
+        self.assertEqual((meta["download_message_id"], meta["proposals_message_id"]), (None, None))
+        self.assertIs(out["cards_delivered"], False)
+
+    def test_reused_snapshot_delivery_uses_fresh_receipts_after_restart(self):
+        first = self.create()
+        self.assertIs(first["cards_delivered"], True)
+        sid = first["snapshot"]["snapshot_id"]
+        markdown, _ = self.svc.store.markdown(sid)
+        cases = ((RuntimeError("download failed"), "om_new_proposals", False),
+                 ("om_new_download", RuntimeError("proposals failed"), False),
+                 (None, "om_new_proposals", False), ("om_new_download", "", False),
+                 ("om_new_download", "om_new_proposals", True))
+        self.clock[0] = NOW + timedelta(minutes=1)
+        for download, proposals, delivered in cases:
+            with self.subTest(download=download, proposals=proposals):
+                self.lark = FakeLark(download, proposals)
+                self.svc = service.ShareIntake(SnapshotStore(self.tmp / "si"), SECRET, "https://h.example", self.core,
+                                               chat=self.chat, channels={"secretary": (self.lark, "oc_x")},
+                                               fetch=lambda url, proxy: PAGE, now=lambda: self.clock[0])
+                out = self.create()
+                meta = self.assert_snapshot_ready_without_writes(out)
+                self.assertTrue(out["reused_earlier_snapshot"])
+                self.assertEqual(out["snapshot"]["snapshot_id"], sid)
+                self.assertNotEqual(out["snapshot"]["download_url"], first["snapshot"]["download_url"])
+                self.assertEqual(self.svc.store.markdown(sid)[0], markdown)
+                self.assertEqual(len(self.chat.calls), 1)
+                self.assertEqual([c["header"]["title"]["content"] for c in self.lark.sent],
+                                 ["📄 已转换为 Markdown", "🧠 我看完了"])
+                self.assertIs(out["cards_delivered"], delivered)
+                if delivered:
+                    self.assertEqual(meta["proposals_message_id"], "om_new_proposals")
+
+        self.svc.apply(sid, out["analysis"]["proposal_set_hash"])
+        self.assertEqual(self.lark.updated[-1][0], "om_new_proposals")
 
     def test_confirm_once_writes_each_item_twice_creates_nothing(self):
         out = self.create()
@@ -117,6 +216,323 @@ class ApplyTest(unittest.TestCase):
         got = self.svc.apply(out["snapshot"]["snapshot_id"], out["analysis"]["proposal_set_hash"], pick)
         self.assertEqual([r["outcome"] for r in got["results"]], ["created", "created"])
         self.assertEqual((self.core.count("context_items"), self.core.count("tasks"), self.core.count("events")), (1, 1, 0))
+
+    def concurrent_confirmations(self, selections):
+        out = self.create()
+        sid, h = out["snapshot"]["snapshot_id"], out["analysis"]["proposal_set_hash"]
+        first_at_core, release_first = threading.Event(), threading.Event()
+        second_started, second_read, first_finished = (threading.Event() for _ in range(3))
+        dispatch_lock = threading.Lock()
+        write, read = self.core.tool, self.svc.store.read_json
+        results, errors, receipts, first_saved = {}, {}, [], {}
+        deadline = 5
+
+        def observed_read(snapshot_id, name):
+            try:
+                return read(snapshot_id, name)
+            finally:
+                if name == "applied.json" and threading.current_thread().name == "confirm-second":
+                    second_read.set()  # includes an absent receipt file
+
+        def gated_core(tool, args):
+            # Only real Core dispatch is serialized, as in the single-writer runtime.
+            # Gates stay outside this lock and never require both applies to enter.
+            if threading.current_thread().name == "confirm-second":
+                if not first_finished.wait(deadline):
+                    raise AssertionError("first confirmation did not finish")
+            with dispatch_lock:
+                receipt = write(tool, args)
+                receipts.append((deepcopy(args), deepcopy(receipt)))
+            if threading.current_thread().name == "confirm-first":
+                first_at_core.set()
+                if not release_first.wait(deadline):
+                    raise AssertionError("first confirmation was not released")
+            return receipt
+
+        def run(label, selection):
+            try:
+                if label == "second":
+                    second_started.set()
+                results[label] = self.svc.apply(sid, h, selection)
+                if label == "first":
+                    first_saved.update(read(sid, "applied.json"))
+            except Exception as exc:
+                errors[label] = exc
+            finally:
+                if label == "first":
+                    first_finished.set()
+
+        threads = [threading.Thread(target=run, args=(label, selection),
+                                    name="confirm-" + label, daemon=True)
+                   for label, selection in zip(("first", "second"), selections)]
+        with patch.object(self.svc.store, "read_json", side_effect=observed_read), \
+                patch.object(self.core, "tool", side_effect=gated_core):
+            threads[0].start()
+            try:
+                self.assertTrue(first_at_core.wait(deadline), "first apply did not reach real Core")
+                threads[1].start()
+                self.assertTrue(second_started.wait(deadline), "second apply did not start")
+                # On the old service, force the second stale read before releasing
+                # the first. A serialized service cannot read yet; release on the
+                # bounded timeout rather than deadlocking on a two-party barrier.
+                second_read.wait(1)
+            finally:
+                release_first.set()
+                for thread in threads:
+                    if thread.ident is not None:
+                        thread.join(deadline)
+        self.assertFalse(any(t.is_alive() for t in threads), "confirmation thread exceeded deadline")
+        self.assertEqual(errors, {})
+        self.assertEqual([results[k]["status"] for k in ("first", "second")], ["ok", "ok"])
+        return sid, h, results, receipts, first_saved
+
+    def test_concurrent_same_selection_replays_original_without_core_call(self):
+        sid, h, results, receipts, original = self.concurrent_confirmations((["p1"], ["p1"]))
+        self.assertEqual(len(receipts), 1, "exact concurrent retry must not call Core again")
+        self.assertEqual([results[k]["results"][0]["outcome"] for k in ("first", "second")],
+                         ["created", "duplicate"])
+        self.assertEqual(results["first"]["results"][0]["core_id"], results["second"]["results"][0]["core_id"])
+        self.assertEqual(self.svc.store.read_json(sid, "applied.json"), original)
+        self.assertEqual(original["p1"]["core_receipt"], receipts[0][1])
+        self.assertEqual([self.core.count(t) for t in ("tasks", "task_events")], [1, 1])
+        before = list(self.core.store.conn.iterdump())
+        with patch.object(self.core, "tool", wraps=self.core.tool) as calls:
+            self.assertEqual(self.svc.apply(sid, h, ["p1"])["results"][0]["outcome"], "duplicate")
+        calls.assert_not_called()
+        self.assertEqual(list(self.core.store.conn.iterdump()), before)
+        self.assertEqual(self.svc.store.read_json(sid, "applied.json"), original)
+
+    def test_concurrent_disjoint_selections_preserve_both_original_proofs(self):
+        sid, h, results, receipts, original = self.concurrent_confirmations((["p1"], ["p2"]))
+        self.assertEqual(len(receipts), 2)
+        self.assertEqual([results[k]["results"][0]["outcome"] for k in ("first", "second")],
+                         ["created", "created"])
+        saved = self.svc.store.read_json(sid, "applied.json")
+        self.assertEqual(set(saved), {"p1", "p2"})
+        self.assertEqual(saved["p1"], original["p1"])
+        for args, receipt in receipts:
+            pid = args["request_key"].rsplit(":", 1)[1]
+            self.assertEqual(saved[pid]["core_receipt"], receipt)
+            self.assertIs(saved[pid]["core_receipt"]["data"]["applied"], True)
+        self.assertEqual([self.core.count(t) for t in ("tasks", "task_events", "events")], [1, 1, 1])
+        before = list(self.core.store.conn.iterdump())
+        with patch.object(self.core, "tool", wraps=self.core.tool) as calls:
+            retry = self.svc.apply(sid, h, ["p1", "p2"])
+        calls.assert_not_called()
+        self.assertEqual([r["outcome"] for r in retry["results"]], ["duplicate", "duplicate"])
+        self.assertEqual(list(self.core.store.conn.iterdump()), before)
+        self.assertEqual(self.svc.store.read_json(sid, "applied.json"), saved)
+
+    def test_bound_success_replays_without_core_calls_or_events_after_restart(self):
+        out = self.create()
+        sid, h = out["snapshot"]["snapshot_id"], out["analysis"]["proposal_set_hash"]
+        receipts, write = [], self.core.tool
+        def capture(tool, args):
+            receipt = write(tool, args)
+            receipts.append(deepcopy(receipt))
+            return receipt
+        with patch.object(self.core, "tool", side_effect=capture) as calls:
+            first = self.svc.apply(sid, h)
+        saved = self.svc.store.read_json(sid, "applied.json")
+        for call, result, receipt in zip(calls.call_args_list, first["results"], receipts):
+            record = saved[result["proposal_id"]]
+            self.assertEqual(record["request"], {"snapshot_id": sid, "proposal_set_hash": h,
+                                                 "tool": call.args[0], "args": call.args[1]})
+            self.assertIs(record["core_receipt"]["data"]["applied"], True)
+            self.assertEqual(record["core_receipt"], receipt)
+        before = list(self.core.store.conn.iterdump())
+        for restart in (False, True):
+            if restart:
+                self.svc = service.ShareIntake(SnapshotStore(self.tmp / "si"), SECRET, "https://h.example",
+                                               self.core, now=lambda: self.clock[0])
+            with patch.object(self.core, "tool", wraps=self.core.tool) as calls:
+                retry = self.svc.apply(sid, h)
+            self.assertEqual([r["outcome"] for r in retry["results"]], ["duplicate"] * 4)
+            self.assertEqual([r["core_id"] for r in retry["results"]],
+                             [r["core_id"] for r in first["results"]])
+            calls.assert_not_called()
+            self.assertEqual(list(self.core.store.conn.iterdump()), before)
+            self.assertEqual(self.svc.store.read_json(sid, "applied.json"), saved)
+
+    def test_changed_bound_payload_or_tool_is_refused_before_any_write(self):
+        out = self.create()
+        sid, h = out["snapshot"]["snapshot_id"], out["analysis"]["proposal_set_hash"]
+        self.svc.apply(sid, h)
+        saved = self.svc.store.read_json(sid, "applied.json")
+        write = contracts.core_write
+        for field, value in (("summary", "changed"), ("domain", "changed"), ("source", "changed"),
+                             ("source_ref", "changed"), ("request_key", "changed"), ("tool", "record_task")):
+            with self.subTest(field=field):
+                def changed(p, snapshot_id):
+                    tool, args = write(p, snapshot_id)
+                    if p["type"] == "context_update":
+                        if field == "tool":
+                            tool = value
+                        else:
+                            args[field] = value
+                    return tool, args
+                with patch.object(contracts, "core_write", side_effect=changed), \
+                        patch.object(self.core, "tool", wraps=self.core.tool) as calls:
+                    retry = self.svc.apply(sid, h)
+                self.assertEqual((retry["status"], retry["reason"]), ("refused", "applied_receipt_mismatch"))
+                calls.assert_not_called()
+                self.assertEqual(self.svc.store.read_json(sid, "applied.json"), saved)
+
+    def test_successful_receipt_read_error_recovers_without_core_calls(self):
+        out = self.create()
+        sid, h = out["snapshot"]["snapshot_id"], out["analysis"]["proposal_set_hash"]
+        self.svc.apply(sid, h, ["p1"])
+        saved = self.svc.store.read_json(sid, "applied.json")
+        before = list(self.core.store.conn.iterdump())
+        read = self.svc.store.read_json
+
+        def unreadable(snapshot_id, name):
+            if name == "applied.json":
+                raise OSError("temporary receipt read error")
+            return read(snapshot_id, name)
+
+        with patch.object(self.core, "tool", wraps=self.core.tool) as calls:
+            with patch.object(self.svc.store, "read_json", side_effect=unreadable):
+                refused = self.svc.apply(sid, h, ["p1"])
+            self.assertEqual((refused["status"], refused["reason"]), ("refused", "invalid_applied_receipt"))
+            retry = self.svc.apply(sid, h, ["p1"])
+        calls.assert_not_called()
+        self.assertEqual(retry["results"][0]["outcome"], "duplicate")
+        self.assertEqual(retry["results"][0]["core_id"], saved["p1"]["core_id"])
+        self.assertEqual(self.svc.store.read_json(sid, "applied.json"), saved)
+        self.assertEqual(list(self.core.store.conn.iterdump()), before)
+
+    def test_changed_proposal_set_collision_is_refused(self):
+        out = self.create()
+        sid, h = out["snapshot"]["snapshot_id"], out["analysis"]["proposal_set_hash"]
+        self.svc.apply(sid, h)
+        saved = self.svc.store.read_json(sid, "applied.json")
+        pset = self.svc.store.read_json(sid, "proposals.json")
+        pset["proposals"][-1]["title"] = "different approved set, same chosen writes"
+        pset["proposal_set_hash"] = contracts.proposal_set_hash(pset)
+        self.svc.store.write_json(sid, "proposals.json", pset)
+        with patch.object(self.core, "tool", wraps=self.core.tool) as calls:
+            retry = self.svc.apply(sid, pset["proposal_set_hash"])
+        self.assertEqual((retry["status"], retry["reason"]), ("refused", "applied_receipt_mismatch"))
+        calls.assert_not_called()
+        self.assertEqual(self.svc.store.read_json(sid, "applied.json"), saved)
+
+    def test_malformed_legacy_or_ambiguous_applied_receipts_fail_closed(self):
+        out = self.create()
+        sid, h = out["snapshot"]["snapshot_id"], out["analysis"]["proposal_set_hash"]
+        self.svc.apply(sid, h)
+        saved = self.svc.store.read_json(sid, "applied.json")
+        pid = out["analysis"]["recommended_ids"][0]
+        cases = [[], {pid: None}, {pid: {"outcome": "created", "core_id": "old", "at": NOW.isoformat()}}]
+        for field, value in (("core_receipt", None), ("core_receipt", {"status": "ok", "data": {}}),
+                             ("outcome", "unknown"), ("core_id", "wrong"), ("failures", None),
+                             ("failures", [None])):
+            malformed = deepcopy(saved)
+            malformed[pid][field] = value
+            cases.append(malformed)
+        ambiguous = deepcopy(saved)
+        ambiguous[pid]["core_receipt"]["data"]["applied"] = "yes"
+        cases.append(ambiguous)
+        wrong_tool = deepcopy(saved)
+        wrong_tool[pid]["core_receipt"]["tool"] = "upsert_context"
+        cases.append(wrong_tool)
+        for field in ("as_of", "contract_version", "tool"):
+            incomplete = deepcopy(saved)
+            del incomplete[pid]["core_receipt"][field]
+            cases.append(incomplete)
+        for index, value in enumerate(cases):
+            with self.subTest(case=index):
+                self.svc.store.write_json(sid, "applied.json", value)
+                before = (self.svc.store.root / sid / "applied.json").read_bytes()
+                with patch.object(self.core, "tool", wraps=self.core.tool) as calls:
+                    retry = self.svc.apply(sid, h)
+                self.assertEqual((retry["status"], retry["reason"]), ("refused", "invalid_applied_receipt"))
+                calls.assert_not_called()
+                self.assertEqual((self.svc.store.root / sid / "applied.json").read_bytes(), before)
+        (self.svc.store.root / sid / "applied.json").write_text("{broken", encoding="utf-8")
+        with patch.object(self.core, "tool", wraps=self.core.tool) as calls:
+            retry = self.svc.apply(sid, h)
+        self.assertEqual(retry["reason"], "invalid_applied_receipt")
+        calls.assert_not_called()
+
+    def test_partial_batch_preserves_success_and_failure_receipts(self):
+        out = self.create()
+        sid, h = out["snapshot"]["snapshot_id"], out["analysis"]["proposal_set_hash"]
+        write = self.core.tool
+        def fail_context(tool, args):
+            if tool == "upsert_context":
+                raise CoreUnavailable("down")
+            return write(tool, args)
+        with patch.object(self.core, "tool", side_effect=fail_context):
+            first = self.svc.apply(sid, h)
+        self.assertEqual(first["status"], "partial")
+        saved = self.svc.store.read_json(sid, "applied.json")
+        failed = next(r["proposal_id"] for r in first["results"] if r["outcome"] == "failed")
+        succeeded = [r["proposal_id"] for r in first["results"] if r["outcome"] == "created"]
+        with patch.object(self.core, "tool", wraps=write) as calls:
+            self.svc.apply(sid, h, succeeded[:1])
+        calls.assert_not_called()
+        self.assertEqual(self.svc.store.read_json(sid, "applied.json"), saved)
+        with patch.object(self.core, "tool", wraps=write) as calls:
+            retry = self.svc.apply(sid, h)
+        self.assertEqual(calls.call_count, 1)
+        self.assertEqual(retry["status"], "ok")
+        after = self.svc.store.read_json(sid, "applied.json")
+        self.assertEqual(after[failed]["failures"], [saved[failed]])
+        for pid in succeeded:
+            self.assertEqual(after[pid], saved[pid])
+
+    def test_core_conflict_is_preserved_and_never_translated_to_duplicate(self):
+        out = self.create()
+        sid, h = out["snapshot"]["snapshot_id"], out["analysis"]["proposal_set_hash"]
+        pset = self.svc.store.read_json(sid, "proposals.json")
+        p = next(p for p in pset["proposals"] if p["type"] == "context_update")
+        tool, args = contracts.core_write(p, sid)
+        self.core.tool(tool, args)  # Core effect exists, but no bound adapter receipt.
+        expected = self.core.tool(tool, args)
+        self.assertEqual(expected["data"]["reason"], "idempotency_conflict")
+        for _ in range(2):
+            with patch.object(self.core, "tool", wraps=self.core.tool) as calls:
+                got = self.svc.apply(sid, h, [p["proposal_id"]])
+            self.assertEqual(got["results"][0]["outcome"], "failed")
+            self.assertEqual(got["results"][0]["detail"], "idempotency_conflict")
+            calls.assert_called_once()
+            saved = self.svc.store.read_json(sid, "applied.json")[p["proposal_id"]]
+            self.assertEqual(saved["core_receipt"], expected)
+
+    def test_ambiguous_live_receipt_is_not_cached_as_success(self):
+        out = self.create()
+        sid, h = out["snapshot"]["snapshot_id"], out["analysis"]["proposal_set_hash"]
+        response = {"status": "ok", "data": {"applied": True, "reason": None, "task": {}}}
+        with patch.object(self.core, "tool", return_value=response):
+            first = self.svc.apply(sid, h, ["p1"])
+        self.assertEqual(first["results"][0]["outcome"], "failed")
+        saved = self.svc.store.read_json(sid, "applied.json")["p1"]
+        self.assertEqual(saved["core_receipt"], response)
+        with patch.object(self.core, "tool", wraps=self.core.tool) as calls:
+            retry = self.svc.apply(sid, h, ["p1"])
+        calls.assert_called_once()
+        self.assertEqual(retry["results"][0]["outcome"], "created")
+
+    def test_interrupted_batch_retains_earlier_receipts(self):
+        out = self.create()
+        sid, h = out["snapshot"]["snapshot_id"], out["analysis"]["proposal_set_hash"]
+        write = self.core.tool
+        def interrupt(tool, args):
+            if tool == "record_event":
+                raise RuntimeError("unexpected client interruption")
+            return write(tool, args)
+        with patch.object(self.core, "tool", side_effect=interrupt):
+            with self.assertRaisesRegex(RuntimeError, "interruption"):
+                self.svc.apply(sid, h)
+        saved = self.svc.store.read_json(sid, "applied.json")
+        self.assertEqual(set(saved), {"p1"})
+        with patch.object(self.core, "tool", wraps=write) as calls:
+            retry = self.svc.apply(sid, h)
+        self.assertEqual([c.args[0] for c in calls.call_args_list],
+                         ["record_event", "record_waiting", "upsert_context"])
+        self.assertEqual([r["outcome"] for r in retry["results"]], ["duplicate"] + ["created"] * 3)
+        self.assertEqual(self.svc.store.read_json(sid, "applied.json")["p1"], saved["p1"])
 
     def test_refusals_write_nothing(self):
         out = self.create()
@@ -193,9 +609,26 @@ class ApplyTest(unittest.TestCase):
         self.svc.chat = FakeChat("nope", "still nope")
         out = self.svc.create(URL)
         self.assertEqual((out["status"], out["analysis"]["status"]), ("ok", "failed"))
+        self.assertIs(out["cards_delivered"], True)
         self.assertIn("download_url", out["snapshot"])
         self.assertEqual(self.lark.sent[-1]["header"]["title"]["content"], "🧠 内容判断失败")
         self.assertEqual(len(self.core.usage), 2)  # both attempts are in the ledger
+
+    def test_analysis_failure_card_send_failure_keeps_download_readable(self):
+        self.svc.chat = FakeChat("nope", "still nope")
+        self.lark = FakeLark("om_download", RuntimeError("send failed"))
+        self.svc.channels = {"secretary": (self.lark, "oc_x")}
+        out = self.create()
+        self.assertEqual(out["analysis"]["status"], "failed")
+        path = urlsplit(out["snapshot"]["download_url"])
+        status, _, body = download_server.download_response(self.svc.store, SECRET, path.path + "?" + path.query, NOW)
+        self.assertEqual(status, 200)
+        self.assertTrue(body.startswith("# 测试对话".encode()))
+        meta = SnapshotStore(self.tmp / "si").read_json(out["snapshot"]["snapshot_id"], "meta.json")
+        self.assertEqual((meta["analysis_status"], meta["download_message_id"], meta["proposals_message_id"]),
+                         ("failed", "om_download", None))
+        self.assertEqual(len(self.core.usage), 2)
+        self.assertIs(out["cards_delivered"], False)
 
     def test_same_share_again_reuses_the_snapshot(self):
         first = self.create()
@@ -203,6 +636,8 @@ class ApplyTest(unittest.TestCase):
         self.assertTrue(second["reused_earlier_snapshot"])
         self.assertEqual(second["snapshot"]["snapshot_id"], first["snapshot"]["snapshot_id"])
         self.assertEqual(len(self.chat.calls), 1)  # not analysed (or paid for) twice
+        self.assertIs(second["cards_delivered"], True)
+        self.assertEqual(len(self.lark.sent), 4)
 
     def test_fetch_failure_says_why_and_stores_nothing(self):
         def gone(url, proxy):
@@ -218,6 +653,7 @@ class ApplyTest(unittest.TestCase):
         self.svc.chat = FakeChat({"proposals": []})
         out = self.svc.create(URL)
         self.assertEqual(out["analysis"]["status"], "empty")
+        self.assertIs(out["cards_delivered"], True)
         self.assertIn("我没发现", json.dumps(self.lark.sent[-1], ensure_ascii=False))
 
     def test_card_shape(self):
@@ -307,6 +743,7 @@ class CrossBoundarySmoke(unittest.TestCase):
                     return json.loads(json.loads(out.getvalue())["result"]["content"][0]["text"])
 
                 created = mcp("share_intake_create", {"url": URL})
+                self.assertIs(created["cards_delivered"], False)  # real socket result, no Lark channel
                 link = urlsplit(created["snapshot"]["download_url"])
                 conn = HTTPConnection("127.0.0.1", port, timeout=5)
                 conn.request("GET", link.path + "?" + link.query)

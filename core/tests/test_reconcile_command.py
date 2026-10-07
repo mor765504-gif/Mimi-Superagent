@@ -1,11 +1,10 @@
 """reconcile_mail: the Core command around the pure reconciler."""
-import json
 import tempfile
 import unittest
 from datetime import datetime
 from pathlib import Path
 
-from assisthub_core import store
+from assisthub_core import contracts, store
 from assisthub_core.tools.brief import mail_section
 
 NOW = datetime.fromisoformat("2026-09-29T22:00:00+08:00")
@@ -27,31 +26,67 @@ class ReconcileCommandTest(unittest.TestCase):
             "address": "officer@partner.example.edu"}, "last_from_me": True,
             "last_at": "2026-09-29T18:19:00+08:00", "messages": 1}, "2026-09-29T18:19:00+08:00")
         self._event("email", "m1", {"subject": "Re: record sheet endorsement", "from": {
-            "address": "abroad@home.example.edu"}}, "2026-09-28T09:42:00+08:00")
+            "address": "abroad@home.example.edu"}, "thread_id": "endorsement-thread"},
+                    "2026-09-28T09:42:00+08:00")
 
     def tearDown(self):
         self.store.close()
         self.tmp.cleanup()
 
     def _event(self, kind, key, payload, occurred_at):
-        self.store.conn.execute(
-            "INSERT INTO source_events (source_event_id, source, kind, idempotency_key, version, payload_json, "
-            "content_hash, occurred_at, observed_at, ingested_at) VALUES (?, 'gmail', ?, ?, 1, ?, ?, ?, ?, ?)",
-            (key, kind, key, json.dumps(payload), "h-" + key, occurred_at, occurred_at, occurred_at))
-        self.store.conn.commit()
+        receipt = self.store.ingest(contracts.make_envelope(
+            'gmail', key, kind, payload, occurred_at, occurred_at=occurred_at))
+        self.assertIn(receipt['status'], ('accepted', 'duplicate', 'conflict'))
+        return receipt
+
+    def test_heuristic_reconcile_preserves_rows_events_and_candidates_on_replay(self):
+        other = self.store.command('record_waiting', {
+            'subject': 'Visa approval', 'counterparty': 'abroad@home.example.edu',
+            'channel': 'email'}, datetime.fromisoformat(CREATED))['waiting']['waiting_id']
+
+        def state():
+            return {table: [tuple(row) for row in self.store.conn.execute(
+                'SELECT * FROM ' + table + ' ORDER BY 1')]
+                for table in ('tasks', 'waiting', 'task_events', 'waiting_events', 'source_events')}
+
+        before = state()
+        dry = self.store.command('reconcile_mail', {'dry_run': True}, NOW)
+        result = self.store.command('reconcile_mail', {}, NOW)
+        self.assertEqual((result['completed'], result['received'], result['skipped']), ([], [], []))
+        self.assertEqual(state(), before)
+        self.assertEqual(dry['maybe'], result['maybe'])
+        self.assertEqual({r['waiting_id'] for r in result['maybe'] if 'waiting_id' in r},
+                         {self.wait, other})
+        self.assertEqual([r['task_id'] for r in result['maybe'] if 'task_id' in r], [self.task])
+        self.assertEqual(self.store.command('reconcile_mail', {}, NOW), result)
+        self.assertEqual(state(), before)
+        self.store.close()
+        self.store = store.Store(Path(self.tmp.name) / 'core.db', Path(self.tmp.name) / 'blobs')
+        self.assertEqual(state(), before)
+        self.assertEqual(self.store.command('reconcile_mail', {}, NOW), result)
+        self.assertEqual(state(), before)
 
     def test_dry_run_writes_nothing(self):
         result = self.store.command("reconcile_mail", {"dry_run": True}, NOW)
         self.assertFalse(result["applied"])
-        self.assertEqual([r["task_id"] for r in result["completed"]], [self.task])
-        self.assertEqual([r["waiting_id"] for r in result["received"]], [self.wait])
+        self.assertEqual((result['completed'], result['received']), ([], []))
+        self.assertEqual([r['task_id'] for r in result['maybe'] if 'task_id' in r], [self.task])
+        self.assertEqual([r['waiting_id'] for r in result['maybe'] if 'waiting_id' in r], [self.wait])
         status = self.store.conn.execute("SELECT status FROM tasks WHERE task_id=?", (self.task,)).fetchone()[0]
         self.assertEqual(status, "open")
 
-    def test_applies_with_evidence_and_second_run_is_a_no_op(self):
+    def test_user_confirmation_applies_with_evidence_and_reconcile_is_a_no_op(self):
         result = self.store.command("reconcile_mail", {}, NOW)
-        self.assertEqual(len(result["completed"]), 1)
-        self.assertIn("officer@partner.example.edu", result["completed"][0]["evidence"])
+        done = next(r for r in result['maybe'] if 'task_id' in r)
+        got = next(r for r in result['maybe'] if 'waiting_id' in r)
+        self.assertIn('officer@partner.example.edu', done['evidence'])
+        completed = self.store.command('complete_task', {
+            'task_id': self.task, 'evidence': done['evidence'], 'expected_version': 1}, NOW)
+        received = self.store.command('update_waiting', {
+            'waiting_id': self.wait, 'status': 'received', 'expected_version': 1,
+            'note': '已收到回信：' + got['evidence']}, NOW)
+        self.assertTrue(completed['applied'])
+        self.assertTrue(received['applied'])
         task = self.store.conn.execute("SELECT status FROM tasks WHERE task_id=?", (self.task,)).fetchone()[0]
         wait = self.store.conn.execute("SELECT status, notes FROM waiting WHERE waiting_id=?", (self.wait,)).fetchone()
         self.assertEqual(task, "done")
@@ -59,6 +94,33 @@ class ReconcileCommandTest(unittest.TestCase):
         self.assertIn("已收到回信", wait[1])
         again = self.store.command("reconcile_mail", {}, NOW)
         self.assertEqual((again["completed"], again["received"], again["skipped"]), ([], [], []))
+        self.assertEqual(again['maybe'], [])
+
+    def test_duplicate_ingest_and_new_versions_never_authorize_heuristic_writes(self):
+        payload = {'subject': 'Application documents not submitted',
+                   'snippet': 'The required attachment has not been delivered.',
+                   'to': {'address': 'officer@partner.example.edu'}, 'last_from_me': True,
+                   'last_at': '2026-09-29T19:00:00+08:00', 'messages': 2}
+        at = payload['last_at']
+        # Store records a changed payload at the same source key as a new
+        # version with a conflict receipt; it is not a discarded observation.
+        self.assertEqual(self._event('sent_thread', 't1', payload, at)['status'], 'conflict')
+        self.assertEqual(self._event('sent_thread', 't1', payload, at)['status'], 'duplicate')
+        self.assertEqual(self.store.conn.execute(
+            "SELECT COUNT(*) FROM source_events WHERE source_event_id='t1'").fetchone()[0], 2)
+        result = self.store.command('reconcile_mail', {}, NOW)
+        self.assertEqual((result['completed'], result['received']), ([], []))
+        self.assertEqual(len(result['maybe']), 2)
+        task_candidate = next(r for r in result['maybe'] if 'task_id' in r)
+        self.assertIn(payload['subject'], task_candidate['evidence'])
+        self.assertEqual(self.store.conn.execute('SELECT status, version FROM tasks').fetchone()[:],
+                         ('open', 1))
+        self.assertEqual(self.store.conn.execute('SELECT status, version FROM waiting').fetchone()[:],
+                         ('waiting', 1))
+        self.assertEqual(self.store.conn.execute(
+            'SELECT COUNT(*) FROM task_events WHERE command="complete_task"').fetchone()[0], 0)
+        self.assertEqual(self.store.conn.execute(
+            'SELECT COUNT(*) FROM waiting_events WHERE command="update_waiting"').fetchone()[0], 0)
 
 
 class BriefConfirmTest(unittest.TestCase):

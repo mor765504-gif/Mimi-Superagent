@@ -22,9 +22,11 @@ Markdown itself.
 from __future__ import annotations
 
 import hashlib
+import threading
 from datetime import datetime, timezone
 
 from assisthub_core.core_protocol import CoreError, CoreUnavailable
+from assisthub_core.contracts import ContractError, validate_tool_response
 
 from . import analyzer, cards, contracts, extractor, signer
 from .cache import SnapshotMissing, SnapshotStore
@@ -62,6 +64,10 @@ class ShareIntake:
         self.channels = {k: v for k, v in (channels or {}).items() if v and v[0] and v[1]}
         self._fetch, self._proxy, self._now = fetch, proxy, now
         self._health = ("healthy", "no_gc_yet", "running, first gc pending")
+        # The threaded daemon shares this instance. Serialize the entire apply
+        # read/validate/Core/persist sequence, including the store's fixed temp
+        # filename. Different snapshots also queue; no keyed-lock lifecycle.
+        self._apply_lock = threading.Lock()
 
     # ---- delivery ---------------------------------------------------------------
     def _send(self, channel, card, uuid):
@@ -153,12 +159,15 @@ class ShareIntake:
 
     def _result(self, meta, pset, now, link=None, exp=None, reused=False):
         channel = meta.get("channel") or DEFAULT_CHANNEL
+        receipts = [meta.get("download_message_id"), meta.get("proposals_message_id")]
         if link is None:  # a reused snapshot gets a fresh link and its cards again, in this window
             link, exp = signer.download_url(self.public_base, self.secret, meta["snapshot_id"], now)
-            self._send(channel, cards.download_card(meta, link, exp), "si-dl-%s-%d" % (meta["snapshot_id"], exp))
+            receipts = [self._send(channel, cards.download_card(meta, link, exp),
+                                   "si-dl-%s-%d" % (meta["snapshot_id"], exp))]
             if pset is not None:
                 message_id = self._send(channel, cards.proposals_card(pset),
                                         "si-pr-%s-%d" % (meta["snapshot_id"], exp))
+                receipts.append(message_id)
                 if message_id:
                     self.store.update_meta(meta["snapshot_id"], proposals_message_id=message_id, channel=channel)
         out = {"status": "ok", "reused_earlier_snapshot": reused,
@@ -166,7 +175,7 @@ class ShareIntake:
                             "filename": meta["display_filename"], "size_bytes": meta["size_bytes"],
                             "content_sha256": meta["content_sha256"], "download_url": link,
                             "download_expires_at": datetime.fromtimestamp(exp, timezone.utc).isoformat()},
-               "cards_delivered": channel in self.channels}
+               "cards_delivered": all(receipts)}
         if channel == DEFAULT_CHANNEL and "link" in self.channels:
             out["hint"] = LINK_WINDOW_HINT
         if pset is None:
@@ -202,9 +211,15 @@ class ShareIntake:
                 "modified": "这批建议在服务器上被改动过，为安全起见没有写入任何内容。",
                 "hash_mismatch": "确认的内容和我给出的建议对不上，没有写入任何内容。请按最新的卡片确认。",
                 "unknown_ids": "有些编号不在这批建议里，没有写入任何内容。",
-                "not_applicable": "选中的事项里有不能写入的（例如没有明确时间的日程），没有写入任何内容。"}
+                "not_applicable": "选中的事项里有不能写入的（例如没有明确时间的日程），没有写入任何内容。",
+                "invalid_applied_receipt": "先前的写入回执无法核实，为安全起见没有重试任何内容。",
+                "applied_receipt_mismatch": "确认的请求与先前写入回执不一致，没有重试任何内容。"}
 
     def apply(self, snapshot_id, proposal_set_hash, proposal_ids=None):
+        with self._apply_lock:
+            return self._apply(snapshot_id, proposal_set_hash, proposal_ids)
+
+    def _apply(self, snapshot_id, proposal_set_hash, proposal_ids):
         now = self._now()
         meta, pset, refusal = self._load_set(snapshot_id, proposal_set_hash, now)
         if refusal:
@@ -219,19 +234,53 @@ class ShareIntake:
         if not ids:
             return {"status": "ok", "message": "没有选中任何事项，所以什么都没有写入。", "results": []}
 
-        results = []
-        for pid in ids:
-            p = by_id[pid]
-            tool, args = contracts.core_write(p, snapshot_id)
-            results.append(dict(self._write(tool, args), proposal_id=pid, title=p["title"], type=p["type"]))
         applied = {}
         try:
             applied = self.store.read_json(snapshot_id, "applied.json")
         except SnapshotMissing:
             pass
-        for r in results:
-            applied[r["proposal_id"]] = {"outcome": r["outcome"], "at": now.isoformat(), "core_id": r.get("core_id")}
-        self.store.write_json(snapshot_id, "applied.json", applied)
+        except (ValueError, OSError):
+            return {"status": "refused", "reason": "invalid_applied_receipt",
+                    "message": self.REFUSALS["invalid_applied_receipt"], "results": []}
+        if not isinstance(applied, dict):
+            return {"status": "refused", "reason": "invalid_applied_receipt",
+                    "message": self.REFUSALS["invalid_applied_receipt"], "results": []}
+
+        # Check every selected binding before making any effects. A valid receipt
+        # proves this exact request, not merely the per-proposal request_key.
+        requests = {}
+        for pid in ids:
+            tool, args = contracts.core_write(by_id[pid], snapshot_id)
+            request = {"snapshot_id": snapshot_id, "proposal_set_hash": proposal_set_hash,
+                       "tool": tool, "args": args}
+            requests[pid] = request
+            if pid not in applied:
+                continue
+            previous = applied[pid]
+            refusal = None
+            if not self._valid_applied(previous):
+                refusal = "invalid_applied_receipt"
+            elif previous["request"] != request:
+                refusal = "applied_receipt_mismatch"
+            if refusal:
+                return {"status": "refused", "reason": refusal, "message": self.REFUSALS[refusal], "results": []}
+
+        results = []
+        for pid in ids:
+            p, request, previous = by_id[pid], requests[pid], applied.get(pid)
+            if previous and previous["outcome"] in ("created", "duplicate"):
+                result = {"outcome": "duplicate", "detail": "already_recorded", "core_id": previous["core_id"]}
+            else:
+                result = self._write(request["tool"], request["args"])
+                record = dict(result, at=now.isoformat(), request=request)
+                if previous:
+                    # Keep known failed attempts when a subsequent attempt succeeds.
+                    record["failures"] = previous.get("failures", []) + [
+                        {k: v for k, v in previous.items() if k != "failures"}]
+                applied[pid] = record
+                # A later batch failure must not erase earlier Core receipts.
+                self.store.write_json(snapshot_id, "applied.json", applied)
+            results.append(dict(result, proposal_id=pid, title=p["title"], type=p["type"]))
         self._replace(meta.get("channel") or DEFAULT_CHANNEL, meta.get("proposals_message_id"),
                       cards.result_card(results))
 
@@ -240,24 +289,65 @@ class ShareIntake:
         return {"status": status, "results": [{k: r.get(k) for k in ("proposal_id", "title", "type", "outcome",
                                                                      "detail", "core_id")} for r in results]}
 
+    @staticmethod
+    def _receipt_result(tool, resp):
+        """Only an explicit Core result with the expected object id proves success."""
+        if not isinstance(resp, dict):
+            return {"outcome": "failed", "detail": "invalid Core receipt", "core_id": None}
+        try:
+            validate_tool_response(resp)
+        except (ContractError, TypeError, ValueError):
+            return {"outcome": "failed", "detail": "invalid Core receipt", "core_id": None}
+        if resp.get("tool") != tool:
+            return {"outcome": "failed", "detail": "invalid Core receipt", "core_id": None}
+        if resp.get("status") != "ok":
+            return {"outcome": "failed", "detail": resp.get("error") or resp.get("status") or "invalid Core receipt",
+                    "core_id": None}
+        receipt = resp.get("data")
+        if not isinstance(receipt, dict):
+            return {"outcome": "failed", "detail": "invalid Core receipt", "core_id": None}
+        kind = {"record_task": "task", "record_waiting": "waiting", "record_event": "event",
+                "upsert_context": "context"}.get(tool)
+        obj = receipt.get(kind)
+        core_id = obj.get(kind + "_id") if kind and isinstance(obj, dict) else None
+        if not isinstance(core_id, str) or not core_id.strip():
+            return {"outcome": "failed", "detail": receipt.get("reason") or "invalid Core receipt", "core_id": None}
+        if receipt.get("applied") is True and receipt.get("reason") is None:
+            return {"outcome": "created", "detail": None, "core_id": core_id}
+        if receipt.get("applied") is False and receipt.get("reason") in (
+                "already_recorded", "duplicate_within_window", "unchanged"):
+            return {"outcome": "duplicate", "detail": receipt["reason"], "core_id": core_id}
+        return {"outcome": "failed", "detail": receipt.get("reason") or "not applied", "core_id": core_id}
+
+    def _valid_applied(self, record):
+        if not isinstance(record, dict) or not isinstance(record.get("request"), dict):
+            return False
+        request = record["request"]
+        if set(request) != {"snapshot_id", "proposal_set_hash", "tool", "args"} or \
+                not isinstance(request["args"], dict) or not isinstance(request["tool"], str):
+            return False
+        if not isinstance(record.get("at"), str) or "core_receipt" not in record:
+            return False
+        failures = record.get("failures", [])
+        if not isinstance(failures, list) or any(
+                not isinstance(f, dict) or "failures" in f or f.get("outcome") != "failed" or
+                f.get("request") != request or not self._valid_applied(f) for f in failures):
+            return False
+        if record["core_receipt"] is None:
+            return record.get("outcome") == "failed" and bool(record.get("detail")) and not record.get("core_id")
+        expected = self._receipt_result(request["tool"], record["core_receipt"])
+        return all(record.get(k) == expected[k] for k in ("outcome", "detail", "core_id"))
+
     def _write(self, tool, args):
-        """One Core command -> {"outcome": created|duplicate|failed, "detail", "core_id"}."""
+        """Keep the original Core response alongside the result used by the card."""
         try:
             resp = self.core.tool(tool, args)
         except CoreUnavailable:
-            return {"outcome": "failed", "detail": "Core 暂时不可用"}
+            return {"outcome": "failed", "detail": "Core 暂时不可用", "core_id": None, "core_receipt": None}
         except CoreError as exc:
-            return {"outcome": "failed", "detail": "Core 拒绝了请求（%s）" % exc.code}
-        if resp["status"] != "ok":
-            return {"outcome": "failed", "detail": resp.get("error") or resp["status"]}
-        receipt = resp["data"] or {}
-        obj = next((receipt[k] for k in ("task", "waiting", "event", "context") if receipt.get(k)), None) or {}
-        core_id = obj.get("task_id") or obj.get("waiting_id") or obj.get("event_id") or obj.get("context_id")
-        if receipt.get("applied"):
-            return {"outcome": "created", "detail": None, "core_id": core_id}
-        if receipt.get("reason") in ("already_recorded", "duplicate_within_window", "unchanged"):
-            return {"outcome": "duplicate", "detail": receipt["reason"], "core_id": core_id}
-        return {"outcome": "failed", "detail": receipt.get("reason") or "not applied", "core_id": core_id}
+            return {"outcome": "failed", "detail": "Core 拒绝了请求（%s）" % exc.code,
+                    "core_id": None, "core_receipt": None}
+        return dict(self._receipt_result(tool, resp), core_receipt=resp)
 
     def dismiss(self, snapshot_id, proposal_set_hash):
         now = self._now()

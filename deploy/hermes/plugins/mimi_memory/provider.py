@@ -1,8 +1,7 @@
-"""Native Hermes provider: static snapshots and explicit Core context tools only."""
+"""Native Hermes provider: scoped snapshots and explicit Core context tools only."""
 from __future__ import annotations
 
 from copy import deepcopy
-from datetime import datetime, timezone
 import hashlib
 import json
 import os
@@ -69,22 +68,9 @@ class MimiMemoryProvider(MemoryProvider):
             if kwargs.get('agent_identity') is not None and kwargs['agent_identity'] != self._binding['profile']:
                 raise ValueError('binding_profile_mismatch')
             self._primary = kwargs.get('agent_context', 'primary') == 'primary'
-            projections = []
             for scope in self._binding['read_scopes']:
-                rows = self._rows(scope)
-                self._known[scope] = rows
-                projections.append(self._projection(scope, rows).to_dict())
-            header = 'mimi_memory session snapshot\n' + json.dumps({
-                'owner_ref': self._binding['owner_ref'], 'profile': self._binding['profile'],
-                'revision': {p['scope']: p['revision'] for p in projections}},
-                ensure_ascii=False, sort_keys=True) + '\n'
-            if len(header) > 2000:
-                raise ValueError('snapshot_metadata_too_large')
-            facts = '\n'.join(json.dumps({'scope': p['scope'], 'subject_key': fact['subject_key'],
-                                          'summary': fact['summary'], 'version': fact['version']},
-                                         ensure_ascii=False, sort_keys=True)
-                              for p in projections for fact in p['facts'])
-            self._prompt = header + facts[:2000 - len(header)]
+                self._known[scope] = self._snapshot(scope)
+            self._rebuild_prompt()
             self._reason = ''
             self._ready = True
         except Exception:
@@ -99,37 +85,80 @@ class MimiMemoryProvider(MemoryProvider):
             self._ports[scope] = self._factory(deepcopy(self._binding), scope)
         return self._ports[scope]
 
-    def _rows(self, scope: str) -> list[dict]:
-        # Include tombstones for revision/conflict checks; never project their contents.
-        rows = self._port(scope).get_context(include_historical=True)
-        for row in rows:
+    def _snapshot(self, scope: str) -> dict:
+        snapshot = self._port(scope).get_memory_snapshot()
+        if (not isinstance(snapshot, dict) or snapshot.get('owner_ref') != self._binding['owner_ref']
+                or snapshot.get('scope') != scope):
+            raise ValueError('port_binding_mismatch')
+        revision = snapshot.get('scope_revision')
+        if not isinstance(revision, str) or not revision.isascii() or not revision.isdecimal():
+            raise ValueError('port_revision_mismatch')
+        if not isinstance(snapshot.get('facts'), list) or not isinstance(snapshot.get('tombstones'), list):
+            raise ValueError('port_snapshot_mismatch')
+        subjects = set()
+        for row in snapshot['facts'] + snapshot['tombstones']:
+            if (not isinstance(row, dict) or type(row.get('version')) is not int or row['version'] < 1
+                    or not isinstance(row.get('subject_key'), str) or not row['subject_key'].strip()
+                    or row['subject_key'] in subjects):
+                raise ValueError('port_subject_or_version_mismatch')
+            subjects.add(row['subject_key'])
+        for row in snapshot['facts']:
             if (row.get('owner_ref') != self._binding['owner_ref'] or row.get('scope') != scope
-                    or type(row.get('version')) is not int or row['version'] < 1):
-                raise ValueError('port_binding_or_version_mismatch')
-        return deepcopy(rows)
+                    or row.get('lifecycle') not in ('active', 'stable', 'temporary')
+                    or not isinstance(row.get('summary'), str)):
+                raise ValueError('port_fact_mismatch')
+        for row in snapshot['tombstones']:
+            if set(row) != {'subject_key', 'version', 'updated_at'} or not isinstance(row['updated_at'], str):
+                raise ValueError('port_tombstone_mismatch')
+        json.dumps(snapshot, allow_nan=False)
+        return deepcopy(snapshot)
 
     @staticmethod
-    def _revision(rows: list[dict]) -> str:
-        return str(max((r['version'] for r in rows), default=0))
+    def _revision(snapshot: dict) -> str:
+        return snapshot['scope_revision']
 
-    def _projection(self, scope: str, rows: list[dict]) -> MemoryProjection:
-        active = []
-        for row in sorted(rows, key=lambda r: r['subject_key']):
-            if row['lifecycle'] in ('withdrawn', 'historical'):
-                continue
-            if row.get('valid_until'):
-                expiry = datetime.fromisoformat(row['valid_until'].replace('Z', '+00:00'))
-                if expiry <= datetime.now(timezone.utc):
-                    continue
-            active.append(row)
+    @staticmethod
+    def _subject(snapshot: dict, subject: str) -> dict | None:
+        return next((r for r in snapshot.get('facts', []) + snapshot.get('tombstones', [])
+                     if r['subject_key'] == subject), None)
+
+    def _projection(self, scope: str, snapshot: dict) -> MemoryProjection:
+        # The host-bound snapshot determines current validity, including expiry.
+        active = sorted(snapshot['facts'], key=lambda r: r['subject_key'])
         validity = ('corrected' if any(r['version'] > 1 for r in active) else 'active') if active else (
-            'withdrawn' if any(r['lifecycle'] == 'withdrawn' for r in rows) else 'unknown')
+            'withdrawn' if snapshot['tombstones'] else 'unknown')
         projection = MemoryProjection(owner_ref=self._binding['owner_ref'], scope=scope,
-                                      revision=self._revision(rows), facts=tuple(active),
+                                      revision=self._revision(snapshot), facts=tuple(active),
                                       source_refs=tuple(r['source_ref'] for r in active if r.get('source_ref')),
                                       validity=validity)
         projection.validate()
         return projection
+
+    def _rebuild_prompt(self) -> None:
+        projections = [self._projection(scope, self._known[scope]).to_dict()
+                       for scope in self._binding['read_scopes']]
+        header = 'mimi_memory session snapshot\n' + json.dumps({
+            'owner_ref': self._binding['owner_ref'], 'profile': self._binding['profile'],
+            'revision': {p['scope']: p['revision'] for p in projections}},
+            ensure_ascii=False, sort_keys=True) + '\n'
+        if len(header) > 2000:
+            raise ValueError('snapshot_metadata_too_large')
+        records = []
+        size = len(header)
+        for projection in projections:
+            for fact in projection['facts']:
+                record = json.dumps({'scope': projection['scope'], 'subject_key': fact['subject_key'],
+                                     'summary': fact['summary'], 'version': fact['version']},
+                                    ensure_ascii=False, sort_keys=True)
+                added = len(record) + bool(records)
+                if size + added <= 2000:
+                    records.append(record)
+                    size += added
+        self._prompt = header + '\n'.join(records)
+
+    def _refresh_scope(self, scope: str) -> None:
+        self._known[scope] = self._snapshot(scope)
+        self._rebuild_prompt()
 
     def system_prompt_block(self) -> str:
         return self._prompt
@@ -196,20 +225,20 @@ class MimiMemoryProvider(MemoryProvider):
         if not recall and not self._author_allowed:
             return self._error('author_mismatch')
         try:
-            rows = self._rows(scope)
+            snapshot = self._snapshot(scope)
         except Exception:
             return self._error('unavailable')
         if recall:
-            self._known[scope] = rows
-            return self._projection(scope, rows).to_dict()
+            self._known[scope] = snapshot
+            return self._projection(scope, snapshot).to_dict()
         subject = args.get('subject_key')
         if not isinstance(subject, str) or not subject.strip():
             return self._error('invalid_args')
         subject = subject.strip().lower()
-        current = next((r for r in rows if r['subject_key'] == subject), None)
-        known = next((r for r in self._known.get(scope, []) if r['subject_key'] == subject), None)
-        if current and current['lifecycle'] == 'withdrawn' and name == 'mimi_memory_remember':
-            return self._error('withdrawn', revision=self._revision(rows), context=None)
+        current = self._subject(snapshot, subject)
+        known = self._subject(self._known.get(scope, {}), subject)
+        if current and any(r['subject_key'] == subject for r in snapshot['tombstones']) and name == 'mimi_memory_remember':
+            return self._error('withdrawn', revision=self._revision(snapshot), context=None)
         summary = args.get('summary')
         if name == 'mimi_memory_remember':
             if not isinstance(summary, str):
@@ -227,8 +256,12 @@ class MimiMemoryProvider(MemoryProvider):
                                     args.get('expected_revision')], sort_keys=True, ensure_ascii=False)
             request = 'mimi_memory:' + hashlib.sha256(canonical.encode()).hexdigest()
         cache_key = (scope, request)
+        intent = (name, subject, summary if name == 'mimi_memory_remember' else None,
+                  args.get('expected_revision'))
         if cache_key in self._requests:
-            method, payload = self._requests[cache_key]
+            method, payload, original_intent = self._requests[cache_key]
+            if intent != original_intent:
+                return self._error('idempotency_conflict', revision=self._revision(snapshot), context=None)
             receipt = getattr(self._port(scope), method)(**payload)
             return self._finish(scope, receipt, method == 'upsert_context' and bool(known))
         expected = args.get('expected_revision')
@@ -237,15 +270,15 @@ class MimiMemoryProvider(MemoryProvider):
             return self._error('expected_revision_required')
         if expected is not None and not isinstance(expected, str):
             return self._error('invalid_args')
-        if expected is not None and expected != self._revision(rows):
-            return self._error('version_conflict', revision=self._revision(rows), context=None)
-        # A newer row may be hidden by the max(version) projection revision;
-        # compare the subject version too, using the separate observed view.
+        if expected is not None and expected != self._revision(snapshot):
+            return self._error('version_conflict', revision=self._revision(snapshot), context=None)
+        # Keep the separately observed subject version as an additional CAS fence.
         if current and (known is None or known['version'] != current['version']):
-            return self._error('version_conflict', revision=self._revision(rows), context=None)
+            return self._error('version_conflict', revision=self._revision(snapshot), context=None)
         if name == 'mimi_memory_forget':
             method = 'withdraw_context'
-            payload = dict(subject_key=subject, request_key=request)
+            payload = dict(subject_key=subject, request_key=request,
+                           expected_version=known['version'] if known else 0)
         else:
             method = 'upsert_context'
             payload = dict(subject_key=subject, summary=summary, lifecycle='active',
@@ -254,7 +287,7 @@ class MimiMemoryProvider(MemoryProvider):
         receipt = getattr(self._port(scope), method)(**payload)
         result = self._finish(scope, receipt, correction)
         if result.get('applied'):
-            self._requests[cache_key] = (method, payload)
+            self._requests[cache_key] = (method, payload, intent)
         return result
 
     def _finish(self, scope: str, receipt: dict, corrected: bool) -> dict:
@@ -270,11 +303,13 @@ class MimiMemoryProvider(MemoryProvider):
             return self._error('unavailable')
         # Reading after a write may fail; preserve the durable receipt as such.
         try:
-            rows = self._rows(scope)
-            self._known[scope] = rows
-            revision = self._revision(rows)
+            self._refresh_scope(scope)
+            revision = self._revision(self._known[scope])
         except Exception:
             revision = None
+            # An acknowledged write invalidates the old prompt even if readback fails.
+            self._known.pop(scope, None)
+            self._prompt = ''
         result = deepcopy(receipt)
         result['revision'] = revision
         context = result.get('context')

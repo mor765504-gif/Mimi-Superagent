@@ -1,0 +1,43 @@
+{
+  "package": "assisthub-release-convergence",
+  "publication_revision": "github-prep-1",
+  "design_version": "D0.1",
+  "stage": "AUDIT_PREPARED",
+  "repository": "mor765504-gif/assisthub",
+  "source_baseline": "6b6ae24c939ddd9ce9df8c968c0fded6951ce188",
+  "research_reference": "mor765504-gif/research-agent-v2@918ad81f25c4e5548daf02700d7e44b7a2559c5f",
+  "design_branch": "docs/release-convergence",
+  "entrypoint": "CONTROL.md",
+  "design_sha256": "ac46a075399c370c340b19b25a10d6791889bf88dc54186f6f71d1e6cc8b610b",
+  "counts": {
+    "modules": 73,
+    "coupling_edges": 26,
+    "contracts": 10,
+    "invariants": 24,
+    "probes": 48,
+    "packets": 8
+  },
+  "product_tests": "NOT_RUN",
+  "flash_dispatch": "NOT_STARTED",
+  "production_changes": "NONE",
+  "product_code_changes": "NONE",
+  "normalization": "CSV UTF-8/LF; repeated URL view columns centralized in sources.csv; substantive fields unchanged",
+  "preserved_text": [
+    "DESIGN.md",
+    "FLASH_CONTROL.md",
+    "flash/F01.md",
+    "flash/F02.md",
+    "flash/F03.md",
+    "flash/F04.md",
+    "flash/F05.md",
+    "flash/F06.md",
+    "flash/F07.md",
+    "flash/F08.md"
+  ],
+  "excluded_companions": [
+    "Mimi_Coupling_Review.xlsx",
+    "offline README.md",
+    "offline manifest.json"
+  ],
+  "authority": "GitHub commit/branch/PR; local worktrees are execution only; D0.1 is not implementation authority"
+}

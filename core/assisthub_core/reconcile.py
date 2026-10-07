@@ -9,12 +9,14 @@ Results: complete_tasks [{task_id, evidence}], duplicate_groups [[task_id, ...]]
 waiting_received [{waiting_id, evidence}], maybe [{task_id|waiting_id, evidence,
 reason}]. All lists have stable ordering. Only open, non-Moodle tasks participate.
 Groups are conservative, disjoint pairwise matches: no transitive bridge can
-relax the one-hour deadline or shared-deliverable rule. Propagation also requires
-the same mail to postdate every member's creation; otherwise direct matches stand.
+relax the one-hour deadline or shared-deliverable rule. They are diagnostics only.
+The stored task/waiting rows have no durable mail identity binding, so address /
+keyword / time matches only produce review candidates. Neither task completion
+nor waiting receipt is inferred automatically, even when mail has a thread ID.
 
 Gmail currently stores ``messages`` as a count. When last_from_me is false that
-count cannot establish when the user sent anything, so it never completes a
-task. An optional message list can establish older sends via from_me /
+count cannot establish when the user sent anything. An optional message list
+can establish older sends for review via from_me /
 last_from_me / SENT labelIds and an explicit date/at/occurred_at. Observation
 times never substitute for send/receive times. Inbox occurrence is taken from
 occurred_at or date/received_at, including RFC email Date headers.
@@ -187,7 +189,7 @@ def _replies(sent_threads, inbox, now):
 
 
 def reconcile(now, tasks, waiting, sent_threads, inbox) -> dict:
-    """Propose state changes from explicit mail evidence, leaving all inputs intact."""
+    """Surface mail review candidates and duplicate diagnostics without canonical changes."""
     now = _instant(now)
     if now is None:
         raise ValueError('now must be a datetime with an explicit UTC offset')
@@ -198,7 +200,6 @@ def reconcile(now, tasks, waiting, sent_threads, inbox) -> dict:
                    and (created := _instant(t.get('created_at'))) is not None and created <= now),
                   key=lambda t: t['task_id'])
     meta = {}
-    matches = {}
     weak = {}
     for task in rows:
         task_id = task['task_id']
@@ -210,14 +211,14 @@ def reconcile(now, tasks, waiting, sent_threads, inbox) -> dict:
             if address not in addresses or (stamp is not None and stamp <= created):
                 continue
             if stamp is not None and keywords & words:
-                matches.setdefault(task_id, []).append((stamp, evidence))
+                reason = '收件地址和关键词匹配，但没有任务与邮件的可靠绑定；需人工确认交付'
             else:
                 reason = '收件地址匹配，但没有共同的显著关键词' if not keywords & words else '线程缺少用户消息的可靠发送时间'
-                # One question per task: prefer the latest dated mail over a
-                # thread whose user-send time is unknown. Stable tie-breaking.
-                rank = (stamp is not None, stamp or created, evidence, reason)
-                if task_id not in weak or rank > weak[task_id][0]:
-                    weak[task_id] = (rank, {'task_id': task_id, 'evidence': evidence, 'reason': reason})
+            # One question per task: prefer the latest dated mail over a
+            # thread whose user-send time is unknown. Stable tie-breaking.
+            rank = (stamp is not None, stamp or created, evidence, reason)
+            if task_id not in weak or rank > weak[task_id][0]:
+                weak[task_id] = (rank, {'task_id': task_id, 'evidence': evidence, 'reason': reason})
 
     def duplicate(a, b):
         addresses, words, due, _ = meta[a]
@@ -236,16 +237,9 @@ def reconcile(now, tasks, waiting, sent_threads, inbox) -> dict:
         else:
             groups.append([task_id])
     groups = [g for g in groups if len(g) > 1]
-    completed = {task_id: min(mail)[1] for task_id, mail in matches.items()}
-    for group in groups:
-        candidates = [mail for member in group for mail in matches.get(member, [])
-                      if all(mail[0] > meta[other][3] for other in group)]
-        if candidates:
-            evidence = min(candidates)[1]
-            completed.update((member, evidence) for member in group)
 
     replies = _replies(sent_threads, inbox, now)
-    received = {}
+    waiting_maybe = {}
     for item in waiting:
         if item.get('status') not in ('waiting', 'quiet'):
             continue
@@ -255,14 +249,17 @@ def reconcile(now, tasks, waiting, sent_threads, inbox) -> dict:
         addresses = _addresses(item.get('counterparty'))
         for address, stamp, evidence in replies:
             if address in addresses and stamp > since:
-                received[item['waiting_id']] = evidence
+                waiting_maybe[item['waiting_id']] = {
+                    'waiting_id': item['waiting_id'], 'evidence': evidence,
+                    'reason': '对方在最后事件后回信，但没有等待项与邮件的可靠绑定；需人工确认事项',
+                }
                 break
-    # Completed group members no longer need a brief question about weaker mail.
-    maybe = [weak[task_id][1] for task_id in sorted(weak) if task_id not in completed]
+    maybe = ([weak[task_id][1] for task_id in sorted(weak)]
+             + [waiting_maybe[item_id] for item_id in sorted(waiting_maybe)])
     return {
-        'complete_tasks': [{'task_id': task_id, 'evidence': completed[task_id]} for task_id in sorted(completed)],
+        'complete_tasks': [],
         'duplicate_groups': groups,
-        'waiting_received': [{'waiting_id': item_id, 'evidence': received[item_id]} for item_id in sorted(received)],
+        'waiting_received': [],
         'maybe': maybe,
     }
 
@@ -276,8 +273,8 @@ def _rows(conn, sql, params=()):
 
 
 def reconcile_mail(conn, args, now):
-    """Close tasks the user already delivered by mail and mark answered waiting items
-    received, with the mail as evidence. ``dry_run`` returns the proposal only.
+    """Return legacy mail review candidates; heuristics cannot change canonical state.
+    ``dry_run`` returns the proposal only.
     Writes go through tasks.complete_task / waiting.update_waiting with the version
     read here, so a concurrent user change wins (version_conflict, nothing written)."""
     from . import tasks as _tasks, waiting as _waiting

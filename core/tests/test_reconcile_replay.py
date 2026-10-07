@@ -46,12 +46,13 @@ class ReplayTest(unittest.TestCase):
         result = replay(snap, production)
         self.assertEqual(snap, before)
         self.assertEqual(result['status'], 'comparable')
-        self.assertEqual(result['agreement'], [{'action': 'complete_task', 'item_id': 'docs'}])
-        self.assertEqual(result['candidate_extra'], [{'action': 'mark_received', 'item_id': 'sig'}])
-        self.assertEqual(result['candidate_missing'], [{'action': 'complete_task', 'item_id': 'fees'}])
+        self.assertEqual(result['agreement'], [])
+        self.assertEqual(result['candidate_extra'], [])
+        self.assertEqual(result['candidate_missing'], production)
         self.assertNotIn('recall', repr(result).lower())
         self.assertEqual({a['item_id']: a['assessment'] for a in result['assessments']},
-                         {'docs': 'matched', 'fees': 'checked_no_evidence', 'sig': 'matched'})
+                         {'docs': 'suspected', 'fees': 'checked_no_evidence', 'sig': 'suspected'})
+        self.assertTrue(all(a['proposed_status'] is None for a in result['assessments']))
 
     def test_production_result_shape_converts(self):
         result = {'completed': [{'task_id': 'docs', 'evidence': 'e'}],
@@ -60,7 +61,9 @@ class ReplayTest(unittest.TestCase):
         actions = actions_from_reconcile_result(result)
         self.assertEqual(actions, [{'action': 'complete_task', 'item_id': 'docs'},
                                    {'action': 'mark_received', 'item_id': 'sig'}])
-        self.assertEqual(replay(snapshot(), actions)['candidate_extra'], [])
+        compared = replay(snapshot(), actions)
+        self.assertEqual(compared['candidate_extra'], [])
+        self.assertEqual(compared['candidate_missing'], actions)
 
     def test_incomplete_snapshot_is_non_comparable(self):
         cases = {

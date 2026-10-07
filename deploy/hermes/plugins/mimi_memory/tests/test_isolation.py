@@ -1,7 +1,7 @@
 import json
 from unittest.mock import patch
 
-from fake_core_port import MemoryCase
+from fake_core_port import MemoryCase, RealBoundPort, RealMemoryCase
 
 
 class IsolationTests(MemoryCase):
@@ -114,3 +114,55 @@ class IsolationTests(MemoryCase):
         count = len(self.core.calls)
         self.assertEqual(self.tool(p, 'recall', scope='work:default')['reason'], 'scope_denied')
         self.assertEqual(len(self.core.calls), count)
+
+
+class RealIsolationBoundaryTests(RealMemoryCase):
+    def test_real_owner_scope_isolation_and_model_bindings_cannot_escape(self):
+        a = self.provider()
+        self.remember(a, summary='OWNER_ONE_SHARED')
+        self.remember(a, summary='OWNER_ONE_WORK', scope='work:default')
+        b = self.provider(self.b)
+        self.assertIn('OWNER_ONE_SHARED', b.system_prompt_block())
+        self.assertNotIn('OWNER_ONE_WORK', b.system_prompt_block())
+        self.bind(self.b, owner='owner-2', profile='school')
+        foreign = self.provider(self.b, session='foreign')
+        recall = self.tool(foreign, 'recall', scope='shared:preferences')
+        self.assertEqual((recall['revision'], recall['facts']), ('0', []))
+        result = self.remember(foreign, summary='OWNER_TWO', owner_ref='owner-1',
+                               home=str(self.a), profile='default', request_key='model-key')
+        self.assertTrue(result['applied'])
+        self.assertEqual(result['context']['owner_ref'], 'owner-2')
+        self.assertNotEqual(self.core.writes()[-1]['args']['request_key'], 'model-key')
+        self.assertEqual(self.tool(a, 'recall', scope='shared:preferences')['revision'], '1')
+        count = len(self.core.calls)
+        self.assertEqual(self.remember(foreign, scope='work:default')['reason'], 'scope_denied')
+        self.assertEqual(len(self.core.calls), count)
+
+    def test_real_read_only_and_foreign_author_never_mutate_store(self):
+        for agent_context in ('subagent', 'cron', 'flush'):
+            p = self.provider(agent_context=agent_context)
+            self.assertEqual(self.remember(p)['reason'], 'read_only')
+            self.assertEqual(self.tool(p, 'forget', scope='shared:preferences', subject_key='style',
+                                      expected_revision='0')['reason'], 'read_only')
+        p = self.provider()
+        p.on_turn_start(1, 'foreign', author_id='user-owner-2')
+        self.assertEqual(self.remember(p)['reason'], 'author_mismatch')
+        self.assertEqual(self.core.writes(), [])
+        self.assertEqual(self.core.store.conn.execute('SELECT COUNT(*) FROM context_events').fetchone()[0], 0)
+
+    def test_foreign_snapshot_envelope_and_fact_are_rejected(self):
+        self.remember(self.provider(), summary='SYNTHETIC_OWNER_ONE')
+        foreign_binding = self.bind(self.b, owner='owner-2', profile='school')
+        foreign_snapshot = self.core.factory(foreign_binding, 'shared:preferences').get_memory_snapshot()
+        p = self.provider()
+        with patch.object(RealBoundPort, 'get_memory_snapshot', return_value=foreign_snapshot):
+            result = self.tool(p, 'recall', scope='shared:preferences')
+        self.assertEqual(result['reason'], 'unavailable')
+        foreign_snapshot['owner_ref'] = 'owner-1'
+        foreign_snapshot['facts'] = [dict(owner_ref='owner-2', scope='shared:preferences',
+                                        subject_key='secret', summary='SYNTHETIC_FOREIGN', version=1,
+                                        lifecycle='active')]
+        with patch.object(RealBoundPort, 'get_memory_snapshot', return_value=foreign_snapshot):
+            result = self.tool(p, 'recall', scope='shared:preferences')
+        self.assertEqual(result['reason'], 'unavailable')
+        self.assertNotIn('SYNTHETIC_FOREIGN', json.dumps(result))

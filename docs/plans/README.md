@@ -2,6 +2,14 @@
 
 这里只放**还没有落地**的东西：已经提出或批准、但代码还没写完、还没部署或还在等决定的规划。已经生效的内容写在 `docs/architecture/`、`docs/program/NEXT.md` 和各组件 README；被取代或已执行完的方案移到 `docs/history/`。施工中的快照和草稿留在对应板块的 worktree，不放这里。
 
+## 新增验证准备（2026-10-06）
+
+| 规划 | 状态 | 板块 | 详情 |
+|---|---|---|---|
+| 首发收敛：完整耦合设计D0.1与Flash并行反证 | AUDIT_PREPARED；73模块、26耦合边、10契约、24不变量、48场景/8包；全部NOT_RUN；不是产品施工授权 | program / core / adapters / secretary / release | [唯一总控入口](2026-10-06-release-convergence/CONTROL.md) |
+
+本次只新增上述GitHub工作入口；下方历史条目的状态没有在本次发布中重新复核。先在主仓反证设计和修订，再经用户审阅进入实施，不另起public产品施工仓。
+
 ## 状态
 
 | 状态 | 含义 |

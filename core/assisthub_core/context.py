@@ -1,13 +1,13 @@
 """Context registry: one confirmed row per host-bound owner/scope/subject.
 
-The existing version field is the monotonic revision; legacy calls use
-legacy/shared. Host binding never comes from model args.
+Row versions fence subject writes; context event IDs track scope revisions.
+Legacy calls use legacy/shared. Host binding never comes from model args.
 
 "CUHK exchange application: submitted", "phone: iPhone 16 Pro sold". Only a confirmed
 one-line summary is stored; the conversation it came from is not. upsert_context creates
 or replaces the summary for a subject_key; close_context marks it historical. Each write
-can carry a request_key, and a repeated key is answered with already_recorded instead of
-a second change -- that is what makes a double-clicked confirmation harmless.
+can carry a request_key. Matching upsert replays return already_recorded; contradictory
+or unprovable replays return idempotency_conflict without changing state.
 
 Commands run inside Core's single-writer transaction (Store.command) and return receipts
 shaped like the task ones: {"applied": bool, "reason": str|None, "context": {...}}.
@@ -15,9 +15,9 @@ shaped like the task ones: {"applied": bool, "reason": str|None, "context": {...
 from __future__ import annotations
 
 import uuid
-from datetime import timezone
+from datetime import datetime, timezone
 
-from .tasks import TaskInputError, parse_due
+from .tasks import TaskInputError, due_instant, parse_due
 
 LIFECYCLES = ("stable", "active", "temporary", "historical", "withdrawn")
 IMPORTANCE = ("high", "medium", "low")
@@ -50,12 +50,18 @@ def _by_subject(conn, subject_key, owner_ref, scope):
 
 
 def _replayed(conn, request_key, owner_ref, scope):
-    """The item a request_key already changed, or None when the key is new."""
+    """Original durable event plus the current item, or None when the key is new."""
     if not request_key:
         return None
-    row = conn.execute("SELECT context_id FROM context_events WHERE request_key = ? AND owner_ref = ? AND scope = ?",
+    fields = ("context_id", "command", "summary", "lifecycle", "version")
+    row = conn.execute("SELECT %s FROM context_events WHERE request_key = ? AND owner_ref = ? AND scope = ?" %
+                       ", ".join(fields),
                        (request_key, owner_ref, scope)).fetchone()
-    return _row(conn, row[0]) if row else None
+    if row is None:
+        return None
+    event = dict(zip(fields, row))
+    event["context"] = _row(conn, event["context_id"])
+    return event
 
 
 def _log(conn, item, command, request_key, now):
@@ -91,11 +97,22 @@ def upsert_context(conn, args, now, *, owner_ref="legacy", scope="shared"):
         raise TaskInputError("summary is required")
     if len(summary) > MAX_SUMMARY:
         raise TaskInputError("summary is longer than %d characters" % MAX_SUMMARY)
+    lifecycle = _choice(args, "lifecycle", tuple(v for v in LIFECYCLES if v != "withdrawn"), "active")
     request_key = args.get("request_key") or None
     replayed = _replayed(conn, request_key, owner_ref, scope)
     if replayed is not None:
-        return {"applied": False, "reason": "already_recorded", "context": replayed}
-    lifecycle = _choice(args, "lifecycle", tuple(v for v in LIFECYCLES if v != "withdrawn"), "active")
+        # The current row may have changed since this event; it cannot prove the
+        # original payload. Events omit these optional fields, so non-default
+        # values (including hermes:mimi_memory source) cannot be safely replayed.
+        unrepresented = (args.get("domain") or args.get("valid_until") or args.get("source_ref") or
+                         (args.get("importance") or "medium") != "medium" or
+                         (args.get("source") or "hermes") != "hermes")
+        matches = (replayed["command"] in ("create", "update") and
+                   replayed["context"]["subject_key"] == subject_key and
+                   (replayed["summary"], replayed["lifecycle"]) == (summary, lifecycle) and
+                   not unrepresented)
+        return {"applied": False, "reason": "already_recorded" if matches else "idempotency_conflict",
+                "context": replayed["context"]}
     importance = _choice(args, "importance", IMPORTANCE, "medium")
     valid_until, _ = parse_due(args.get("valid_until"))
     stamp = _utc(now)
@@ -141,7 +158,9 @@ def close_context(conn, args, now, *, owner_ref="legacy", scope="shared"):
     request_key = args.get("request_key") or None
     replayed = _replayed(conn, request_key, owner_ref, scope)
     if replayed is not None:
-        return {"applied": False, "reason": "already_recorded", "context": replayed}
+        matches = replayed["command"] == "close" and replayed["context_id"] == item["context_id"]
+        return {"applied": False, "reason": "already_recorded" if matches else "idempotency_conflict",
+                "context": replayed["context"]}
     expected = args.get("expected_version")
     if expected is not None and int(expected) != item["version"]:
         return {"applied": False, "reason": "version_conflict", "context": item}
@@ -159,18 +178,29 @@ def withdraw_context(conn, args, now, *, owner_ref="legacy", scope="shared"):
     """Forget content permanently, retaining only the scoped revision/replay tombstone."""
     _binding(args, owner_ref, scope)
     item = _by_subject(conn, _subject_key(args), owner_ref, scope)
-    if item is None:
-        return {"applied": False, "reason": "not_found", "context": None}
     request_key = args.get("request_key") or None
+    expected = args.get("expected_version")
     replayed = _replayed(conn, request_key, owner_ref, scope)
     if replayed is not None:
-        return {"applied": False, "reason": "already_recorded", "context": replayed}
+        matches = (item is not None and replayed["command"] == "withdraw" and
+                   replayed["context_id"] == item["context_id"] and
+                   (expected is None or (type(expected) is int and expected == replayed["version"] - 1)))
+        return {"applied": False, "reason": "already_recorded" if matches else "idempotency_conflict",
+                "context": replayed["context"]}
+    if expected is None:
+        raise TaskInputError("expected_version_required")
+    if item is None:
+        return {"applied": False, "reason": "not_found", "context": None}
+    if type(expected) is not int or expected < 1:
+        raise TaskInputError("expected_version must be a positive integer")
+    if expected != item["version"]:
+        return {"applied": False, "reason": "version_conflict", "context": item}
     if item["lifecycle"] == "withdrawn":
         return {"applied": False, "reason": "withdrawn", "context": item}
     conn.execute("UPDATE context_items SET lifecycle='withdrawn', summary='[withdrawn]', "
                  "domain=NULL, source_ref=NULL, valid_until=NULL, version=version+1, updated_at=? "
                  "WHERE context_id=? AND version=?",
-                 (_utc(now), item["context_id"], item["version"]))
+                 (_utc(now), item["context_id"], expected))
     conn.execute("UPDATE context_events SET summary='[withdrawn]' WHERE context_id=?", (item["context_id"],))
     item = _row(conn, item["context_id"])
     _log(conn, item, "withdraw", request_key, now)
@@ -195,4 +225,36 @@ def get_context(conn, include_historical=False, *, owner_ref="legacy", scope="sh
     return rows
 
 
-__all__ = ["COMMANDS", "close_context", "withdraw_context", "get_context", "upsert_context", "LIFECYCLES", "IMPORTANCE"]
+def get_memory_snapshot(conn, *, owner_ref, scope, now=None):
+    """Host-bound read: active facts and content-free withdrawal metadata.
+
+    One SELECT keeps the event revision and rows in the same SQLite snapshot,
+    including when invoked on a read-only connection outside a transaction.
+    """
+    _binding({}, owner_ref, scope)
+    now = now or datetime.now(timezone.utc)
+    rows = conn.execute(
+        "SELECT revision.scope_revision, %s FROM "
+        "(SELECT COALESCE(MAX(id), 0) AS scope_revision FROM context_events "
+        "WHERE owner_ref=? AND scope=?) AS revision "
+        "LEFT JOIN context_items AS item ON item.owner_ref=? AND item.scope=? "
+        "AND item.lifecycle != 'historical' ORDER BY item.subject_key" %
+        ", ".join("item." + field for field in FIELDS),
+        (owner_ref, scope, owner_ref, scope)).fetchall()
+    facts, tombstones = [], []
+    for row in rows:
+        item = dict(zip(FIELDS, row[1:]))
+        if item['context_id'] is None:
+            continue
+        if item['lifecycle'] == 'withdrawn':
+            tombstones.append({field: item[field] for field in ('subject_key', 'version', 'updated_at')})
+        else:
+            valid_until, kind = parse_due(item['valid_until'])
+            if valid_until is None or due_instant(valid_until, kind) > now:
+                facts.append(item)
+    return dict(owner_ref=owner_ref, scope=scope, scope_revision=str(rows[0][0]),
+                facts=facts, tombstones=tombstones)
+
+
+__all__ = ["COMMANDS", "close_context", "withdraw_context", "get_context", "get_memory_snapshot",
+           "upsert_context", "LIFECYCLES", "IMPORTANCE"]
