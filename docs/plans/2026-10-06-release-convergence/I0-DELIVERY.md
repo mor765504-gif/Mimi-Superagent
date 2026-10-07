@@ -1,6 +1,7 @@
 # I0 shared contracts stage
 
-Updated 2026-10-07. CONSTRUCTION AUTHORISED; no acceptance or deployment claim.
+Updated 2026-10-07. A/B/C constructed and independently accepted locally;
+final integration checks below. No domain, deployment or merge acceptance claim.
 
 ## Authority and baseline
 
@@ -168,7 +169,7 @@ and coverage. Local incomplete bundles/explicit not-found transformations must
 report partial/unknown rather than stale ok/empty; running pending_count must
 preserve the mapper's pending count. No Moodle/v1 schema change or broad rewrite.
 
-## Current evidence
+## A construction checkpoint evidence
 
 - Released baseline checked; dedicated branch/worktree created.
 - A implementation finished; D10 RED 26 tests (4 failures,12 errors) retained;
@@ -192,8 +193,9 @@ CLI processes with closed stdin. No Astra implementation or exploratory worker.
 | B construction | gpt-6.1-sol / high | 01a11554-49d5-73c0-9573-8d99790b03d4 | CLI | finished, writer released | B-cli.log |
 | B acceptance | gpt-6-luna / high | 01a11565-3334-7e53-94b6-d884244c37ef | CLI | PASS, exited, product read-only | B-luna-cli.log |
 | C construction | gpt-6.1-sol / high | 01a11569-3dc1-7ca0-8588-98f16473836c | CLI | finished, writer released | C-cli.log |
+| C independent acceptance | gpt-6-luna / high | 01a11574-b38a-7ce2-96a1-74a492dd856a | CLI | PASS, exited, product read-only | C-luna-cli.log |
 
-## B implementation evidence (independent acceptance pending)
+## B implementation evidence (before independent acceptance below)
 
 B changes four product files: contracts response section, capability mapping,
 Moodle contract partial conversion, Moodle service projections. No CoreClient or
@@ -270,4 +272,111 @@ passed. Retain stale-expectation harness errors and actual ContractError-wrapped
 as-ValueError product defect; explicit ContractError re-raise fixed classification
 before freezing. Synthetic HOME/HERMES_HOME only; pinned Hermes source confirmed
 c07501ec411b5364e5b12b7258c25a6a4c758545. Private C-*.log retained.
-Fresh Luna, final required/explicit suites and draft-PR CI remain pending.
+Luna independently accepted frozen product candidate
+`2b5337f23c25e2e9bd2bf4d6db50ca096413a242`: native43 and socket10 passed,
+plus16 independent assertions using the actual pinned Hermes memory loader and
+Core AF_UNIX sockets. These cover remember/correct/forget prompt refresh, stale
+CAS refusal, withdrawal, scope isolation, server-owned selector identity and
+read-only/public-socket denials. C1 compared the archive's1983 source files with
+Git after acceptance; unchanged. Private C-luna-result.md/probe.py/log retained.
+
+### E→I0 startup wiring request (deferred activation boundary)
+
+Verified `core/assisthub_core/server.py`: only the CoreServer constructor accepts
+`memory_bindings`. `serve(db_path, blob_dir, socket_path, *, host_socket_path=None)`
+does not accept/forward mappings. `main()` reads ASSISTHUB_DB_PATH,
+ASSISTHUB_BLOB_DIR, ASSISTHUB_CORE_SOCKET and optional ASSISTHUB_CORE_HOST_SOCKET;
+it loads no trusted memory mapping. Merely setting the host socket environment
+variable or installing the plugin does not configure this service.
+
+E must specify the trusted startup configuration source and matching host/profile
+selector mapping, then request the shared I0 server owner to wire that source
+through main/serve into CoreServer(memory_bindings=...). Reuse the existing exact
+selector→{owner_ref,scope,read,write} validator before Store opens. Coordinate E's
+profile mimi_memory.json and mimi_memory_transport.json configuration with the
+server mapping; neither profile claims nor selectors grant new server authority.
+Acceptance for that later change must start the installed CLI in clean synthetic
+HOME and exercise native provider→socket→Core, including absent/invalid mapping
+refusal. No such CLI wiring or profile activation was implemented or accepted by
+I0-C. This is an E integration request, not a C construction blocker.
+
+`core/assisthub_core/memory_service.py` is explicitly owned by I0-C as the approved
+finite host service; it does not expose multi-scope authority as model-facing
+named tools. Shared server/service/protocol changes remain single-owner work.
+
+### S interface handoff
+
+Use contracts.CommandRefusal(reason, details=None) with CommandAbort(refusal);
+Store.command rolls back the outer transaction before returning the refusal.
+Pure structural entrypoints are validate_case, validate_case_relation,
+validate_interpretation_proposal, canonical_interpretation_intent,
+interpretation_proposal_hash, case_request_hash, and
+derived_child_request_key(request_key, effect_index, *, owner_ref, scope).
+case_persistence exposes load_case/require_object_authority/insert_case_relation,
+replay_case_receipt/save_case_receipt, require_interpretation_authority, and
+replay_interpretation_receipt/save_interpretation_receipt with explicit trusted
+owner_ref/scope. Save helpers require the existing outer transaction and exact
+successful receipts; replay precedes mutable checks. S owns source-event
+resolution/freshness, business args/CAS, evaluator and command registration.
+Record/update Case and apply_interpretation remain unregistered. D10 above and
+the source-deadline cutover checkpoint remain binding downstream boundaries.
+
+## Final local integration receipt
+
+Fixed tested product commit: `2b5337f23c25e2e9bd2bf4d6db50ca096413a242`.
+This final note-only checkpoint changes no tested source, tests or dependencies.
+Freshly fetched origin/main remains released70f0ad; no semantic drift to reconcile.
+All three Sol writers and fresh Luna acceptance sessions have exited. No domain
+workers launched; P0 controls the next DAG. I0 remains the shared-contract owner
+for later bounded S/P/E requests, without a permanent worker/monitor.
+
+| Final required suite | Collected | Passed | Allowed skips | Failed |
+|---|---:|---:|---:|---:|
+| core | 818 | 818 | 0 | 0 |
+| adapters | 275 | 275 | 0 | 0 |
+| intelligence | 131 | 131 | 0 | 0 |
+| agy_gateway | 12 | 12 | 0 | 0 |
+| public_research | 26 | 26 | 0 | 0 |
+| p34_host | 78 | 77 | 1 | 0 |
+| google_sources | 44 | 44 | 0 | 0 |
+| ebook_acquire | 25 | 25 | 0 | 0 |
+| resources | 66 | 66 | 0 | 0 |
+| subscriptions | 15 | 15 | 0 | 0 |
+| web_search | 18 | 18 | 0 | 0 |
+| flight_compare | 117 | 102 | 15 | 0 |
+| secretary_school | 129 | 121 | 8 | 0 |
+| sre | 82 | 82 | 0 | 0 |
+| engineering/parallel_control | 207 | 207 | 0 | 0 |
+| **Total** | **2043** | **2019** | **24** | **0** |
+
+Explicit final affected suites all passed without skips: capability16,
+search_evidence88, Moodle259, grounding44, multimodal229, research_export46
+(682 total). Pinned native memory43 also passed without skips. Required Core818
+includes the real memory transport tests. Skips are only runner-allowlisted
+native/private-material tests; no deployed acceptance is inferred.
+
+Commands ran from the dedicated worktree with umask0022 and
+PYTHONDONTWRITEBYTECODE=1 (all exit0):
+
+```sh
+/tmp/assisthub-wave-r-20261007/required-venv/bin/python .github/scripts/run_required_tests.py
+/tmp/assisthub-i0-20261007/B-venv/bin/python .github/scripts/run_required_tests.py adapters/capability_contracts/tests adapters/search_evidence/tests adapters/moodle_gateway/tests adapters/grounding/tests adapters/multimodal/tests adapters/research_export/tests
+env HOME=/tmp/assisthub-i0-20261007/FINAL-memory-home HERMES_HOME=/tmp/assisthub-i0-20261007/FINAL-memory-home HERMES_ENABLE_PROJECT_PLUGINS=0 PYTHONPATH=core:.:deploy/hermes/plugins/mimi_memory /Users/run176504/.hermes/hermes-agent/venv/bin/python -m unittest discover -s deploy/hermes/plugins/mimi_memory/tests -v
+```
+
+Private FINAL-required.log, FINAL-explicit.log, FINAL-memory.log and exit receipts
+remain outside Git. Shared runtime unchanged. Temporary task dependency symlink
+is excluded from Git and removed after testing.
+
+[PR235](https://github.com/mor765504-gif/assisthub/pull/235) was opened as draft.
+First CI run37593314902 on2b5337f2 failed only unchanged engineering
+test_supervisor.SupervisorTests.test_two_callers_start_only_one_process with
+StartUnknown (STARTING unresolved); Core818 and other required suites passed,
+as did both dedicated Linux/macOS engineering jobs. Retain the failed run; this
+is a suspected environment/timing failure, not erased or treated as green.
+No engineering source change belongs to I0. P0 conditionally authorized normal
+merge only after fresh all-three CI PASS at the actual remote head, final local
+PASS, no unexplained scope change and reconciled base. No admin/bypass/force.
+Final exact-head CI/merge receipt belongs in the PR and P0 handoff, avoiding a
+documentation-commit/CI receipt loop. Profile activation and deployment remain
+unperformed; the E startup request above remains open after integration.
