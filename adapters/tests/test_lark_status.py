@@ -8,6 +8,7 @@ import unittest
 from contextlib import redirect_stdout
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from unittest.mock import patch
 
 from adapters.lark_status import brief, card, cli, views
 from adapters.lark_status.lark import LarkClient, LarkRejected, LarkUnknown
@@ -781,6 +782,189 @@ class D14BriefDeliveryTest(unittest.TestCase):
         self.store.save(state)
         self.assertEqual(self.deliver(self.client([self.success('om_test')]),test=True)['brief'],'ok')
         self.assertEqual(self.store.load()['briefs'],original)
+
+
+class D14RetryWindowRepairTest(unittest.TestCase):
+    """Bounded retry timing with actual StateStore/LarkClient and synthetic HTTP."""
+    MORNING = D14BriefDeliveryTest.MORNING
+    REVISION = D14BriefDeliveryTest.REVISION
+    OTHER_REVISION = D14BriefDeliveryTest.OTHER_REVISION
+    TOKEN = D14BriefDeliveryTest.TOKEN
+    setUp = D14BriefDeliveryTest.setUp
+    tearDown = D14BriefDeliveryTest.tearDown
+    response = D14BriefDeliveryTest.response
+    client = D14BriefDeliveryTest.client
+    deliver = D14BriefDeliveryTest.deliver
+    success = D14BriefDeliveryTest.success
+
+    def assert_refused(self, minutes=10, test=False, expected='unknown'):
+        before = self.store.path.read_bytes()
+        count = len(self.requests)
+        result = self.deliver(self.client([self.success('om_unsafe')]),
+                              self.response(self.OTHER_REVISION, True),
+                              minutes=minutes, test=test)
+        self.assertEqual(result['brief'], expected)
+        self.assertEqual(len(self.requests), count)
+        self.assertEqual(self.store.path.read_bytes(), before)
+
+    def test_original_one_hour_interval_is_durable_before_first_effect(self):
+        observed = []
+        def durable():
+            record = self.store.load()['briefs']['2026-09-23']
+            self.assertEqual(record['outcome'], 'pending')
+            self.assertEqual(record.get('first_attempt_at'), self.MORNING.isoformat())
+            self.assertEqual(record.get('retry_deadline'),
+                             (self.MORNING+timedelta(hours=1)).isoformat())
+            observed.append(record['uuid'])
+        self.before_effect = durable
+        self.assertEqual(self.deliver(self.client([self.success()]))['brief'], 'ok')
+        self.assertEqual(len(observed), 1)
+
+    def test_expired_unknown_and_crash_pending_preserve_receipt_and_last_success(self):
+        for outcome in ('unknown', 'pending'):
+            for minutes in (60, 61):
+                with self.subTest(outcome=outcome, minutes=minutes):
+                    self.store = StateStore(self.tmp/('%s-%d.json'%(outcome, minutes)))
+                    self.deliver(self.client([self.success('om_previous')]),
+                                 now=self.MORNING-timedelta(days=1))
+                    self.deliver(self.client([(502, {})]), self.response(self.OTHER_REVISION))
+                    state = self.store.load()
+                    state['briefs']['2026-09-23']['outcome'] = outcome
+                    self.store.save(state)
+                    self.assert_refused(minutes=minutes)
+                    self.assertEqual(self.store.load()['brief_last_success']['oc_chat']['message_id'],
+                                     'om_previous')
+
+    def test_missing_timing_is_not_reconstructed_from_mutable_at(self):
+        for missing in (('first_attempt_at',), ('retry_deadline',),
+                        ('first_attempt_at', 'retry_deadline'), ('at',)):
+            with self.subTest(missing=missing):
+                self.store = StateStore(self.tmp/('missing-%d.json'%len(self.requests)))
+                self.deliver(self.client([(502, {})]))
+                state = self.store.load()
+                record = state['briefs']['2026-09-23']
+                for field in missing:
+                    record.pop(field, None)
+                self.store.save(state)
+                self.assert_refused()
+
+    def test_invalid_naive_future_and_inconsistent_timing_fail_closed(self):
+        cases = [
+            {'first_attempt_at': 'bad timestamp'},
+            {'first_attempt_at': None},
+            {'first_attempt_at': 17},
+            {'first_attempt_at': self.MORNING.replace(tzinfo=None).isoformat()},
+            {'retry_deadline': 'bad timestamp'},
+            {'retry_deadline': (self.MORNING+timedelta(hours=1)).replace(tzinfo=None).isoformat()},
+            {'retry_deadline': self.MORNING.isoformat()},
+            {'retry_deadline': (self.MORNING-timedelta(seconds=1)).isoformat()},
+            {'retry_deadline': (self.MORNING+timedelta(hours=1, seconds=1)).isoformat()},
+            {'first_attempt_at': (self.MORNING+timedelta(minutes=11)).isoformat()},
+            {'at': (self.MORNING-timedelta(seconds=1)).isoformat()},
+            {'at': (self.MORNING+timedelta(minutes=11)).isoformat()},
+            {'at': self.MORNING.replace(tzinfo=None).isoformat()},
+            {'at': 'bad timestamp'},
+        ]
+        for index, changes in enumerate(cases):
+            with self.subTest(changes=changes):
+                self.store = StateStore(self.tmp/('invalid-%d.json'%index))
+                self.deliver(self.client([(502, {})]))
+                state = self.store.load()
+                state['briefs']['2026-09-23'].update(changes)
+                self.store.save(state)
+                self.assert_refused()
+
+    def test_clock_rollback_after_retry_does_not_replay_or_extend(self):
+        self.deliver(self.client([(502, {})]))
+        self.assertEqual(self.deliver(self.client([(502, {})]), minutes=20)['brief'], 'unknown')
+        self.assert_refused(minutes=10)
+
+    def test_retries_and_state_store_reconstruction_never_extend_deadline(self):
+        client = self.client([(502, {}), (502, {}), (502, {})])
+        for minutes in (0, 20, 50):
+            self.store = StateStore(self.store.path)
+            self.assertEqual(self.deliver(client, minutes=minutes)['brief'], 'unknown')
+            record = self.store.load()['briefs']['2026-09-23']
+            self.assertEqual(record.get('first_attempt_at'), self.MORNING.isoformat())
+            self.assertEqual(record.get('retry_deadline'),
+                             (self.MORNING+timedelta(hours=1)).isoformat())
+        self.assertEqual(self.requests[0][2], self.requests[1][2])
+        self.assertEqual(self.requests[0][2], self.requests[2][2])
+        self.assert_refused(minutes=60)
+
+    def test_within_window_duplicate_ack_uses_original_body_and_revision_after_restore(self):
+        self.deliver(self.client([(502, {})]))
+        original = self.requests[-1][2]
+        self.store = StateStore(self.store.path)
+        self.assertEqual(self.deliver(self.client([self.success('om_original')]),
+                                     self.response(self.OTHER_REVISION, True), minutes=59)['brief'], 'ok')
+        self.assertEqual(self.requests[-1][2], original)
+        state = self.store.load()
+        self.assertEqual(state['brief_last_success']['oc_chat']['revision'], self.REVISION)
+        self.assertEqual(state['brief_last_success']['oc_chat']['message_id'], 'om_original')
+        self.assertEqual(state['briefs']['2026-09-23'].get('first_attempt_at'), self.MORNING.isoformat())
+        self.assertEqual(state['briefs']['2026-09-23'].get('retry_deadline'),
+                         (self.MORNING+timedelta(hours=1)).isoformat())
+
+    def test_expired_test_retry_preserves_normal_and_test_receipts(self):
+        self.deliver(self.client([self.success('om_daily')]))
+        self.deliver(self.client([(502, {})]), test=True)
+        self.assert_refused(minutes=61, test=True)
+
+    def test_day_one_unknown_stays_frozen_while_day_two_sends_its_daily_identity(self):
+        self.deliver(self.client([self.success('om_previous')]),
+                     now=self.MORNING-timedelta(days=1))
+        self.deliver(self.client([(502, {})]))
+        day_one = self.store.load()['briefs']['2026-09-23']
+        day_one_wire = json.loads(self.requests[-1][2])
+        self.assert_refused(minutes=61)
+        self.assertEqual(self.deliver(self.client([self.success('om_day_two')]),
+                                     self.response(self.OTHER_REVISION, True),
+                                     now=self.MORNING+timedelta(days=1))['brief'], 'ok')
+        state = self.store.load()
+        self.assertEqual(state['briefs']['2026-09-23'], day_one)
+        day_two = state['briefs']['2026-09-24']
+        day_two_wire = json.loads(self.requests[-1][2])
+        self.assertNotEqual(day_two_wire['uuid'], day_one_wire['uuid'])
+        self.assertNotEqual(day_two_wire['content'], day_one_wire['content'])
+        self.assertEqual(day_two.get('first_attempt_at'),
+                         (self.MORNING+timedelta(days=1)).isoformat())
+        self.assertEqual(state['brief_last_success']['oc_chat']['message_id'], 'om_day_two')
+        self.assertEqual(state['brief_last_success']['oc_chat']['date'], '2026-09-24')
+
+    def test_known_rejection_stays_rejected_when_retry_interval_expires(self):
+        self.assertEqual(self.deliver(self.client([(400, {'code':230001, 'msg':'refused'})]))['brief'],
+                         'rejected')
+        self.assert_refused(minutes=61, expected='rejected')
+        self.assertNotIn('oc_chat', self.store.load().get('brief_last_success', {}))
+
+    def test_aware_non_utc_timing_represents_the_same_safe_interval(self):
+        self.deliver(self.client([(502, {})]))
+        state = self.store.load()
+        record = state['briefs']['2026-09-23']
+        local = timezone(timedelta(hours=8))
+        for field in ('first_attempt_at', 'at'):
+            record[field] = self.MORNING.astimezone(local).isoformat()
+        record['retry_deadline'] = (self.MORNING+timedelta(hours=1)).astimezone(local).isoformat()
+        self.store.save(state)
+        self.assertEqual(self.deliver(self.client([self.success()]), minutes=59)['brief'], 'ok')
+
+    def test_time_spent_fetching_counts_against_original_interval(self):
+        with patch('time.monotonic', side_effect=[0.0, 3601.0]):
+            result = self.deliver(self.client([self.success('om_too_late')]))
+        self.assertEqual(result['brief'], 'unknown')
+        self.assertEqual(self.requests, [])
+        self.assertNotIn('oc_chat', self.store.load().get('brief_last_success', {}))
+
+    def test_expiry_during_durable_save_refuses_effect_and_preserves_original_receipt(self):
+        self.deliver(self.client([(502, {})]))
+        before = self.store.path.read_bytes()
+        count = len(self.requests)
+        with patch('time.monotonic', side_effect=[0.0, 0.0, 3601.0]):
+            result = self.deliver(self.client([self.success('om_too_late')]), minutes=10)
+        self.assertEqual(result['brief'], 'unknown')
+        self.assertEqual(len(self.requests), count)
+        self.assertEqual(self.store.path.read_bytes(), before)
 
 
 if __name__ == "__main__":

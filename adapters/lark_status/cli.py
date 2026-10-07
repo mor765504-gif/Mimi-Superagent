@@ -22,7 +22,8 @@ import hashlib
 import json
 import os
 import sys
-from datetime import datetime, timezone
+import time
+from datetime import datetime, timedelta, timezone
 
 from assisthub_core.core_protocol import CoreClient, CoreError, CoreUnavailable
 
@@ -133,6 +134,7 @@ def run_once(core, lark, store, chat_id, now=None):
 
 
 MAX_BRIEF_RECORDS = 14
+BRIEF_RETRY_WINDOW = timedelta(hours=1)
 
 
 def fetch_brief(core):
@@ -170,6 +172,40 @@ def _brief_reconcile(date, test, reason):
             "core": "unknown", "detail": reason}
 
 
+def _brief_timestamp(value):
+    if not isinstance(value, str):
+        return None
+    try:
+        parsed = datetime.fromisoformat(value)
+    except ValueError:
+        return None
+    return parsed if parsed.utcoffset() is not None else None
+
+
+def _brief_retry_reason(record, now):
+    first = _brief_timestamp(record.get("first_attempt_at"))
+    deadline = _brief_timestamp(record.get("retry_deadline"))
+    last = _brief_timestamp(record.get("at"))
+    if first is None or deadline is None or last is None:
+        return "retry_timing_missing_or_invalid"
+    if not timedelta(0) < deadline - first <= BRIEF_RETRY_WINDOW:
+        return "retry_deadline_invalid"
+    if first > now or last > now or last < first:
+        return "retry_clock_rollback_or_future_skew"
+    if last >= deadline or now >= deadline:
+        return "retry_window_expired"
+    return None
+
+
+def _brief_retry_blocked(date, test, outcome, reason):
+    result = _brief_reconcile(date, test, reason)
+    # A known API rejection remains a rejection; a closed window supplies no
+    # successful receipt and does not turn it into an ambiguous delivery.
+    if outcome == "rejected":
+        result["brief"] = "rejected"
+    return result
+
+
 def _prune_briefs(briefs):
     for key in sorted(briefs)[:-MAX_BRIEF_RECORDS]:
         if briefs[key].get("outcome") not in ("pending", "unknown"):
@@ -179,11 +215,15 @@ def _prune_briefs(briefs):
 def run_brief(core, lark, store, chat_id, now=None, test=False):
     """One scheduled daily brief per target/date, independent of material revision.
 
-    Persist card/revision/target/UUID before the effect. Unknown/crash recovery
-    replays that binding exactly. Tests have separate pending state and never
+    Persist card/revision/target/UUID and the original one-hour interval before
+    the effect. Unknown/crash recovery replays that binding only inside the
+    original interval. Tests have separate pending state and never
     advance normal success. Core receives no delivery-state/model arguments.
     """
+    started = time.monotonic()
     now = now or datetime.now(timezone.utc)
+    if not isinstance(now, datetime) or now.utcoffset() is None:
+        return _brief_reconcile(None, test, "retry_host_time_invalid")
     date = now.astimezone(brief.LOCAL_TZ).date().isoformat()
     with store.locked():
         state = store.load()
@@ -221,12 +261,19 @@ def run_brief(core, lark, store, chat_id, now=None, test=False):
                 store.save(state)
             return {"brief": "outside_window", "date": date}
 
+        if outcome in ("pending", "unknown", "rejected"):
+            reason = _brief_retry_reason(record, now)
+            if reason:
+                return _brief_retry_blocked(date, test, outcome, reason)
+
         if record is None or outcome not in ("pending", "unknown", "rejected"):
             response = fetch_brief(core)
             revision = ((response or {}).get("data") or {}).get("revision")
             revision = revision if _nonblank(revision) else None
             last_success = state.get("brief_last_success", {}).get(chat_id) or {}
             record = {"outcome": "pending", "at": now.isoformat(), "date": date,
+                      "first_attempt_at": now.isoformat(),
+                      "retry_deadline": (now + BRIEF_RETRY_WINDOW).isoformat(),
                       "uuid": _uuid("brief-test" if test else "brief", chat_id,
                                     now.isoformat() if test else date),
                       "chat_id": chat_id, "test": test,
@@ -234,11 +281,20 @@ def run_brief(core, lark, store, chat_id, now=None, test=False):
                       "as_of": (response or {}).get("as_of"),
                       "core": "ok" if response and response.get("status") != "unavailable" else "unavailable",
                       "material_change": revision is not None and revision != last_success.get("revision")}
+        # Lock waits, Core reads and rendering consume the original interval.
+        reason = _brief_retry_reason(record, now + timedelta(seconds=time.monotonic() - started))
+        if reason:
+            return _brief_retry_blocked(date, test, outcome, reason)
+        original_record = records.get(key)
         record = dict(record, outcome="pending", at=now.isoformat())
         records[key] = record
-        if not test:
-            _prune_briefs(briefs)
         store.save(state)  # durable bound intent BEFORE any network effect
+        reason = _brief_retry_reason(record, now + timedelta(seconds=time.monotonic() - started))
+        if reason:
+            if original_record is not None:
+                records[key] = original_record
+                store.save(state)  # restore the original receipt, without a delivery log entry
+            return _brief_retry_blocked(date, test, outcome, reason)
         kind = "brief_test" if test else "brief"
         try:
             message_id = lark.send_card(record["chat_id"], record["card"], record["uuid"])
@@ -259,6 +315,8 @@ def run_brief(core, lark, store, chat_id, now=None, test=False):
             state.setdefault("brief_last_success", {})[record["chat_id"]] = {
                 "revision": record["revision"], "message_id": message_id,
                 "date": record["date"], "at": now.isoformat()}
+        if not test:
+            _prune_briefs(briefs)
         store.save(state)
         return {"brief": outcome, "date": date, "test": test,
                 "core": record.get("core", "unknown"), "material_change": record.get("material_change")}
