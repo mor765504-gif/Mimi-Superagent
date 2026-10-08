@@ -22,7 +22,7 @@ import stat
 from urllib.parse import parse_qsl, urlencode
 
 from ..contracts import Candidate, LinkResolution, safe_url, LINK_TTL_SECONDS, SHARE_TTL_SECONDS
-from ..fetch import SecureFetcher, fingerprint
+from ..fetch import SecureFetcher, FetchError, fingerprint
 from ..locators import EphemeralLocators
 
 PAGE_LIMIT = 2 * 1024 * 1024
@@ -38,6 +38,15 @@ class BilibiliResolutionError(ValueError):
         self.code = code
         self.access = access
         super().__init__(code)
+
+
+def _propagate_http(error):
+    """Forward only typed, literal HTTP metadata; never inspect text or causes."""
+    if not isinstance(error, FetchError): return
+    try: code = error.http_status
+    except Exception: return
+    if type(code) is int and 100 <= code <= 599:
+        raise FetchError('http_failed', http_status=code) from None
 
 
 def _input(url):
@@ -226,7 +235,8 @@ class BilibiliProvider:
             finally: os.close(root_fd)
             reader.verify(stage)
             return content, wrapper.final_url
-        except Exception:
+        except Exception as exc:
+            _propagate_http(exc)
             raise BilibiliResolutionError(wrapper.failure or 'bilibili_resolution_fetch_failed') from None
         finally:
             if stage is not None: reader.discard(stage)
@@ -350,5 +360,6 @@ class BilibiliProvider:
             resolution.validate()
             return resolution
         except BilibiliResolutionError: raise
-        except Exception:
+        except Exception as exc:
+            _propagate_http(exc)
             raise BilibiliResolutionError('bilibili_resolution_invalid') from None

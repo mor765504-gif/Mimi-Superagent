@@ -15,7 +15,7 @@ from adapters.link_intake.service import ProviderRegistry, LinkIntakeService
 
 ROOT = Path(__file__).parent / 'fixtures' / 'bilibili'
 URL = 'https://www.bilibili.com/video/BV1Q541167Qg'
-SCRATCH = '/tmp/assisthub-qle-20261007/L-bilibili'
+SCRATCH = '/tmp/assisthub-qle-20261007/resume-20261008/L-bilibili/optional-subtitle'
 
 class Response:
     def __init__(self, content=b'x', status=200, headers=None):
@@ -109,10 +109,11 @@ class BilibiliTests(unittest.TestCase):
         with self.assertRaises(BilibiliResolutionError): self.provider.resolve(URL,{})
         self.assertFalse(self.transport.calls)
     def test_http_failures_honest_and_no_tokens(self):
-        for status,code in [(404,'bilibili_deleted_or_unavailable'),(403,'bilibili_access_denied'),(412,'bilibili_rate_limited'),(429,'bilibili_rate_limited')]:
+        for status in (401,403,404,410,412,429,503):
             self.transport.responses=[Response(status=status)]
-            with self.assertRaises(BilibiliResolutionError) as err: self.provider.resolve(URL,{})
-            self.assertEqual(err.exception.code,code)
+            with self.assertRaises(FetchError) as err: self.provider.resolve(URL,{})
+            self.assertEqual(err.exception.http_status,status)
+            self.assertEqual(str(err.exception),'http_failed')
         self.assertEqual(self.locators._entries,{})
     def test_payload_bound_and_interrupt_cleanup(self):
         for response in [Response(b'x'*(2*1024*1024+1)),Response(b'x',headers={'content-length':'99'})]:
@@ -232,5 +233,240 @@ class BilibiliTests(unittest.TestCase):
         self.transport.responses=[Response(status=302,headers={'location':'https://127.0.0.1/private'})]
         with self.assertRaises(FetchError): self.fetcher.fetch(c,self.raw(c))
         self.assertEqual(list(self.stage.iterdir()),[])
+
+class BilibiliHTTPTests(unittest.TestCase):
+    """Typed-status repair against the actual foundation registry/service."""
+    setUp=BilibiliTests.setUp
+    page=BilibiliTests.page
+    def service(self,providers=None,authority=None):
+        class Authority:
+            def authorize(inner,*args,**kw): return True
+        class Records:
+            def find(inner,*args): raise AssertionError('resolution has no material')
+            def resolve(inner,*args): raise AssertionError('resolution has no retained ref')
+        retention=Retention(self.stage/'retained',authority or Authority(),existing_records=Records())
+        return LinkIntakeService(ProviderRegistry(providers or {'bilibili':self.provider}),self.fetcher,
+                                 object(),retention,self.binding,self.locators,clock=self.clock)
+    def no_stage_or_tokens(self,service=None):
+        self.assertFalse([x for x in self.stage.iterdir() if x.name.startswith('stage-')])
+        self.assertEqual(self.locators._entries,{})
+        if service is not None:
+            self.assertEqual(service._staged,{})
+            self.assertEqual(service._resolved,set())
+    def http_response(self,status):
+        response=Response(b'body DUMMY_COOKIE https://media/?sign=DUMMY_SIGN',status,
+                          {'set-cookie':'DUMMY_COOKIE','x-secret':'DUMMY_HEADER'})
+        response.read=lambda size: (_ for _ in ()).throw(AssertionError('HTTP error body must not be read'))
+        self.transport.responses=[response]
+        return response
+    def test_direct_read_and_outer_resolve_preserve_typed_http(self):
+        for status in (100,401,403,404,410,412,429,500,503,599):
+            for operation in ('read','resolve'):
+                with self.subTest(status=status,operation=operation):
+                    response=self.http_response(status)
+                    with self.assertRaises(FetchError) as error:
+                        if operation=='read': self.provider._read(URL,self.fetcher,self.now)
+                        else: self.provider.resolve(URL,{})
+                    self.assertEqual(error.exception.http_status,status)
+                    self.assertEqual(error.exception.args,('http_failed',))
+                    self.assertIsNone(error.exception.__cause__)
+                    self.assertTrue(error.exception.__suppress_context__)
+                    self.assertTrue(response.closed)
+                    self.no_stage_or_tokens()
+    def test_actual_service_http_receipt_mapping(self):
+        service=self.service()
+        for status,receipt_status,reason in [(401,'needs_authorization','http_access_denied'),
+                (403,'needs_authorization','http_access_denied'),(404,'unavailable','not_found'),
+                (410,'unavailable','not_found'),(429,'unavailable','rate_limited'),
+                (412,'unavailable','http_unavailable'),(503,'unavailable','http_unavailable')]:
+            with self.subTest(status=status):
+                response=self.http_response(status)
+                receipt=service.resolve(URL)
+                self.assertEqual((receipt.status,receipt.reason),(receipt_status,reason))
+                self.assertIsNone(receipt.result); self.assertIsNone(receipt.original)
+                output=json.dumps(receipt.to_dict())
+                for secret in ('DUMMY','cookie','sign=','media','headers','locator'): self.assertNotIn(secret,output)
+                self.assertTrue(response.closed); self.no_stage_or_tokens(service)
+    def test_optional_subtitle_http_omits_failed_text_preserves_originals(self):
+        self.provider=BilibiliProvider(self.fetcher,self.locators,clock=self.clock,include_subtitles=True)
+        service=self.service()
+        for status in (401,429,503):
+            for operation in ('direct','service'):
+                with self.subTest(status=status,operation=operation):
+                    response=self.http_response(status)
+                    self.page(extra=[response])  # actual primary status200 HTML
+                    before=len(self.locators._entries)
+                    if operation=='direct':
+                        resolution=self.provider.resolve(URL,{})
+                    else:
+                        receipt=service.resolve(URL)
+                        self.assertEqual((receipt.status,receipt.reason),('ok',None))
+                        self.assertIsNone(receipt.original)
+                        resolution=receipt.result
+                        self.assertEqual(service._staged,{})
+                    resolution.validate()
+                    self.assertEqual(resolution.access,'public')
+                    self.assertEqual({c.kind for c in resolution.candidates},{'video','audio','image'})
+                    self.assertEqual({c.mime for c in resolution.candidates},{'video/mp4','audio/mp4','image/jpeg'})
+                    self.assertEqual(len(resolution.candidates),3)
+                    self.assertEqual(len(self.locators._entries),before+3)
+                    self.assertTrue(response.closed)
+                    self.assertEqual(list(self.transport.responses),[])
+                    self.assertFalse([x for x in self.stage.iterdir() if x.name.startswith('stage-')])
+                    payload=json.dumps(resolution.to_dict())
+                    for secret in ('DUMMY','cookie','sign=','http_status'):
+                        self.assertNotIn(secret,payload)
+    def test_optional_http_outage_with_no_supported_originals_still_fails(self):
+        self.provider=BilibiliProvider(self.fetcher,self.locators,clock=self.clock,include_subtitles=True)
+        service=self.service()
+        content=(ROOT/'expired.html').read_text().replace('//i0.hdslb.com/bfs/archive/synthetic.jpg','not-a-url').encode()
+        for status in (401,429,503):
+            with self.subTest(status=status):
+                response=self.http_response(status)
+                self.transport.responses=[Response(content,status=200),response]
+                with self.assertRaises(BilibiliResolutionError) as error: self.provider.resolve(URL,{})
+                self.assertEqual(error.exception.code,'bilibili_no_supported_representations')
+                self.assertFalse(hasattr(error.exception,'http_status'))
+                self.assertTrue(response.closed)
+                self.no_stage_or_tokens(service)
+                response=self.http_response(status)
+                self.transport.responses=[Response(content,status=200),response]
+                receipt=service.resolve(URL)
+                self.assertEqual((receipt.status,receipt.reason),('failed','resolution_failed'))
+                self.assertIsNone(receipt.result); self.assertIsNone(receipt.original)
+                self.no_stage_or_tokens(service)
+    def test_http_failure_allows_actual_leaf_successful_fallback(self):
+        first=BilibiliProvider(self.fetcher,self.locators,clock=self.clock)
+        class First:
+            def can_handle(inner,url): return first.can_handle(url)
+            def resolve(inner,url,ctx): return first.resolve(url,ctx)
+        service=self.service({'first':First(),'bilibili':self.provider})
+        for status in (401,403,404,410,429,503):
+            with self.subTest(status=status):
+                denied=self.http_response(status)
+                self.transport.responses=[denied,Response((ROOT/'public.html').read_bytes())]
+                receipt=service.resolve(URL)
+                self.assertEqual(receipt.status,'ok'); self.assertIsNone(receipt.reason)
+                self.assertEqual(receipt.result.source,'bilibili')
+                self.assertIsNone(receipt.original); self.assertTrue(denied.closed)
+                self.assertFalse(service._staged)
+                self.assertFalse([x for x in self.stage.iterdir() if x.name.startswith('stage-')])
+    def test_typed_failure_aggregation_and_failed_fallback_keep_http_evidence(self):
+        service=self.service({'first':self.provider,'bilibili':self.provider})
+        for statuses,expected in [((404,403),('needs_authorization','http_access_denied')),
+                                  ((429,404),('unavailable','rate_limited')),
+                                  ((410,503),('unavailable','http_unavailable'))]:
+            with self.subTest(statuses=statuses):
+                self.transport.responses=[Response(status=status) for status in statuses]
+                receipt=service.resolve(URL)
+                self.assertEqual((receipt.status,receipt.reason),expected)
+                self.no_stage_or_tokens(service)
+        class Broken:
+            def can_handle(inner,url): return True
+            def resolve(inner,url,ctx): raise ValueError('404 DUMMY_COOKIE')
+        service=self.service({'bilibili':self.provider,'broken':Broken()})
+        self.http_response(403); receipt=service.resolve(URL)
+        self.assertEqual((receipt.status,receipt.reason),('needs_authorization','http_access_denied'))
+        self.no_stage_or_tokens(service)
+    def test_typed_errors_are_sanitized_at_read_and_outer_wrappers(self):
+        for operation in ('read','resolve'):
+            error=FetchError('https://media/?sign=DUMMY_SIGN cookie=DUMMY_COOKIE',http_status=403)
+            target=patch.object(SecureFetcher,'fetch',side_effect=error) if operation=='read' else patch.object(self.provider,'_read',side_effect=error)
+            with target:
+                with self.assertRaises(FetchError) as forwarded:
+                    if operation=='read': self.provider._read(URL,self.fetcher,self.now)
+                    else: self.provider.resolve(URL,{})
+            self.assertEqual(forwarded.exception.http_status,403)
+            self.assertEqual(forwarded.exception.args,('http_failed',))
+            self.assertNotIn('DUMMY',str(forwarded.exception))
+            self.assertIsNone(forwarded.exception.__cause__)
+            self.no_stage_or_tokens()
+    def test_legacy_failure_isolation_keeps_real_leaf_success(self):
+        class Broken:
+            def can_handle(inner,url): return True
+            def resolve(inner,url,ctx): raise ValueError('403 cookie=DUMMY')
+        class ProbeBroken:
+            def can_handle(inner,url): raise FetchError('DUMMY',http_status=403)
+        service=self.service({'broken':Broken(),'probe_broken':ProbeBroken(),'bilibili':self.provider})
+        self.page(); receipt=service.resolve(URL)
+        self.assertEqual(receipt.status,'ok'); self.assertEqual(receipt.result.source,'bilibili')
+        self.assertNotIn('DUMMY',json.dumps(receipt.to_dict())); self.assertIsNone(receipt.original)
+    def test_current_authority_denial_preempts_http_and_fallback(self):
+        class Authority:
+            def authorize(inner,*args,**kw): return False
+        class Fallback:
+            def can_handle(inner,url): raise AssertionError('must not reach fallback')
+        service=self.service({'bilibili':self.provider,'fallback':Fallback()},Authority())
+        self.http_response(429)
+        receipt=service.resolve(URL)
+        self.assertEqual((receipt.status,receipt.reason),('needs_authorization','current_authority_required'))
+        self.assertFalse(self.transport.calls); self.no_stage_or_tokens(service)
+    def test_authority_revocation_after_http_then_fallback_blocks_release(self):
+        class Authority:
+            allowed=True
+            def authorize(inner,*args,**kw): return inner.allowed
+        authority=Authority()
+        provider=self.provider
+        class Fallback:
+            def can_handle(inner,url): return True
+            def resolve(inner,url,ctx):
+                result=provider.resolve(url,ctx)
+                authority.allowed=False
+                return result
+        service=self.service({'first':provider,'bilibili':Fallback()},authority)
+        denied=self.http_response(403)
+        self.transport.responses=[denied,Response((ROOT/'public.html').read_bytes())]
+        receipt=service.resolve(URL)
+        self.assertEqual((receipt.status,receipt.reason),('needs_authorization','current_authority_required'))
+        self.assertIsNone(receipt.result); self.assertIsNone(receipt.original)
+        self.assertEqual(service._resolved,set()); self.assertEqual(service._staged,{})
+        self.assertFalse([x for x in self.stage.iterdir() if x.name.startswith('stage-')])
+    def test_no_string_cause_or_untyped_status_inference(self):
+        untyped=ValueError('HTTP 403 cookie=DUMMY'); untyped.http_status=403
+        nonhttp=FetchError('HTTP 403 cookie=DUMMY')
+        nonhttp.__cause__=FetchError('http_failed',http_status=403)
+        for error in [untyped,nonhttp,ValueError('429 rate_limited')]:
+            with self.subTest(error_type=type(error).__name__):
+                with patch.object(self.provider,'_read',side_effect=error):
+                    receipt=self.service().resolve(URL)
+                self.assertEqual((receipt.status,receipt.reason),('failed','resolution_failed'))
+                self.assertNotIn('DUMMY',json.dumps(receipt.to_dict())); self.no_stage_or_tokens()
+    def test_malformed_mutated_metadata_and_http_reply_are_not_coerced(self):
+        class IntLike(int): pass
+        class BrokenStatus(FetchError):
+            @property
+            def http_status(inner): raise ValueError('DUMMY')
+            @http_status.setter
+            def http_status(inner,value): pass
+        for status in (None,True,False,'403',403.0,99,600,IntLike(403),{'status':403}):
+            with self.subTest(status_type=type(status).__name__):
+                error=FetchError('DUMMY'); error.http_status=status
+                with patch.object(self.provider,'_read',side_effect=error):
+                    receipt=self.service().resolve(URL)
+                self.assertEqual((receipt.status,receipt.reason),('failed','resolution_failed'))
+                self.no_stage_or_tokens()
+        with patch.object(self.provider,'_read',side_effect=BrokenStatus('DUMMY')):
+            self.assertEqual(self.service().resolve(URL).status,'failed')
+        for status in ('403',403.0,True,99,600):
+            self.http_response(status)
+            receipt=self.service().resolve(URL)
+            self.assertEqual((receipt.status,receipt.reason),('failed','resolution_failed'))
+            self.no_stage_or_tokens()
+    def test_negative_platform_payloads_do_not_fabricate_http(self):
+        service=self.service()
+        for fixture in ('private','deleted','ratelimited','risk'):
+            with self.subTest(fixture=fixture):
+                self.page(fixture)
+                with self.assertRaises(BilibiliResolutionError) as error: self.provider.resolve(URL,{})
+                self.assertFalse(hasattr(error.exception,'http_status'))
+                self.page(fixture); receipt=service.resolve(URL)
+                self.assertEqual((receipt.status,receipt.reason),('failed','resolution_failed'))
+                self.no_stage_or_tokens(service)
+    def test_nonhttp_redirect_policy_keeps_legacy_failure(self):
+        self.transport.responses=[Response(status=302,headers={'location':'https://127.0.0.1/?cookie=DUMMY'})]
+        receipt=self.service().resolve('https://b23.tv/Ab12cdE')
+        self.assertEqual((receipt.status,receipt.reason),('failed','resolution_failed'))
+        self.assertEqual(len(self.transport.calls),1)
+        self.assertNotIn('DUMMY',json.dumps(receipt.to_dict())); self.no_stage_or_tokens()
 
 if __name__ == '__main__': unittest.main()
