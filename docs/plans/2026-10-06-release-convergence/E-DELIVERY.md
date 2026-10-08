@@ -143,3 +143,99 @@ subdirectory also retains saved Q/L file archives and patches. Source diffs rema
 in the worktrees, independently of temporary logs. On explicit resume, first
 reconcile the frozen status and ownership with P0; do not recrawl the accepted
 ResearchService census. P0 retains sole integration/merge authority.
+
+## 2026-10-08 normal stage: resumed Q/L/E checkpoints
+
+P0 explicitly released the prior freeze after a bounded read-only reconciliation.
+All seven owned heads matched their remote branches; no active owned CLI writer
+or post-freeze Gemini edit was found. Saved Q D16 five-file and L status four-file
+contents matched the freeze archives exactly. No stash/reset or dirty rebase was
+used. P0's global review identified only Moodle changes structural-gap handling
+and AGY operations changes; D0.2 plans and Q/L/E interfaces/ownership were unchanged.
+Those unrelated changes remain preserved. Later P0 released D15 main
+`29958f48faa2436631c54137d6fe3b491e08febb` (Case internal and D13/Brief wiring).
+L clean merge: `f6060d651cbe46bf04aab55a0d50aa6e2771471c`.
+E clean merge: `9fafcaf20754cc2efdf47ee9dabf71275df42d30`. Fixed acceptance archives were not mutated; merge
+baselines are distinct from the exact tested products listed below. Main changes
+contained no `adapters/link_intake` or `deploy/mimi_cli` overlap. Subsequent work
+checks actual cross-boundary impact; no unchanged global suite was rerun.
+
+| Package | Exact tested source | Result and limit |
+|---|---|---|
+| Q D16 signed native discovery | `d28e6f6e8571ab64f268e5ff7083e4c1277434d4` | Worker 17 focused, 62 affected, nine actual signed Core socket/local HTTP cases. Fresh Luna nine PASS, one initial FAIL; same Luna corrected only the failed probe and added one negative control, both PASS. |
+| L typed HTTP status | `259b56a4419d4e0cfe1fb573b0b8c050a03f826b` | Worker 67 foundation (includes 14 direct); fresh Luna 14 direct plus independent fetch→registry→service probe PASS. |
+| YouTube HTTP leaf | `e69985da9e0408e6ac248b5fe8d64a21bfb332ed` | Fresh Luna 22 selected local checks PASS; actual parser/fetch/vault/service; no live provider/adoption claim. |
+| Bilibili HTTP leaf | `da046111535c1e0d058dc83f21632eb9f2fef4bc` | Fresh Luna scoped parser/HTTP and independent probes PASS. C1 identified and the original owner repaired optional-subtitle regression before freeze: retain available originals, omit failed subtitle, never claim complete representations. |
+| Reddit HTTP leaf | `bb00aaf01ecd6796f3d3fe1fc0fc19f3dbf89f39` | Fresh Luna 33 synthetic probes PASS; partial representation coverage; JSON adoption remains unsupported. |
+| ChatGPT HTTP leaf | `a73112a06714a10b7b88b5f473a78370dbf2fc33` | Fresh Luna 26 synthetic checks PASS; original HTML only, no facade/attachment/live claim. |
+| E external-inventory uninstall | `dbebf719d83db4137471c190b3c79858a5a2a3b3` | Worker 18 focused+4 directly affected PASS. Fresh Luna 18 focused and one independent actual installed CLI lifecycle PASS; explicit independent trusted inventory required. Automatic capture remains next package. |
+
+All scoped source checkpoints were pushed and remote heads verified. This stage
+note does not retag those fixed tests onto a later documentation/merge commit.
+Shared Core/P files were not edited by lane workers. Source archives remained
+unchanged during acceptance. Raw logs, private synthetic state and receipts stay
+outside Git under the existing task-private coordination directory.
+
+Q revocation adjudication: initial FAIL was a success-only harness expectation.
+P0 accepts JSON-RPC -32000/SERVICE_REJECTED after actual mapping revocation as
+correct fail-closed behavior. Same Luna observed mapping still revoked, zero
+research result rows, request still running (not falsely cancelled), one model
+call and one native HTTP call, one real durable usage ledger record matching the
+actual handoff ref/execution/attempt, and empty spool after ledger acknowledgment.
+The attempt's usage_refs_json is NULL because its later linking write was rejected.
+That missing link and unavailable revoked-turn read/recovery remain explicit
+limitations, not ledger loss or permission to bypass grants. Initial FAIL and
+all harness deviations are retained. No Core/public_research repair or new
+accounting interface was introduced; nine prior PASS probes were not repeated.
+
+Model/runtime: construction remained original Sol6.1/high CLI sessions
+Q `01a11598-1129-78e0-a55b-18df6b0909eb`,
+L `01a11598-10a7-7910-9f72-138815ca37a6`,
+E `01a11598-10b3-78c1-b71f-0afae4c972df`, with original leaf sessions.
+Fresh acceptance used explicit gpt-6-luna/high CLI; Q follow-up reused its original
+fresh session `01a11bc0-d5b3-7402-a6bc-015a8b81a883` as P0 directed. Stdin stayed
+closed and active Sol count never exceeded six. YouTube review prose incorrectly
+claimed it could not instantiate Luna; CLI and turn_context both confirm
+`gpt-6-luna/high` for `01a11bcc-344f-7c11-b145-a9e336224709`. These are runtime
+routing records, not backend attestation. E uninstall reviewer
+`01a11bd7-f307-7b30-9ca7-6ee7952bab11` violated the no-Git instruction with read-only
+cat-file/diff-tree/archive queries; no Git mutation/source edit occurred. This
+process deviation is disclosed rather than erasing or repeating passing tests.
+
+### Approved next E capture-hook write set
+
+After the external-inventory candidate above, the same E owner may change only:
+- `deploy/mimi_cli/install.py`: successful install ownership-receipt path.
+- `deploy/mimi_cli/tests/test_install_ownership.py`: actual installed CLI lifecycle
+  and ownership/root/revision/modified-file positive and negative checks.
+- `deploy/mimi_cli/uninstall.py`: only existing finite capture/verification API
+  wiring needed by the successful install hook.
+
+Record distribution-owned paths/revisions and owned projection leaves only for
+successful writes. Missing/mismatched trusted receipt must make self-reinstall
+refuse; never bless unknown or modified installed source. Failed install cannot
+write a successful receipt. Preserve runtime unknown fields, data and existing
+allowlists/path/symlink bounds; no new framework or recovery manifest. Required
+acceptance is real installed CLI install→uninstall with user data retained; the
+external-inventory candidate is not proof of that automatic lifecycle. Future
+update may refresh ownership only for successful writes, but update is not this
+hook's scope.
+
+D14 dependency is now exact accepted `fc71bf7cd4516a0c60105f526c068c7eba3f4a07`
+cli.py plus unchanged StateStore format, read via P's supplied handoff. Preserve
+configured state path, existing sibling flock and atomic tmp/fsync/replace,
+unknown fields, bound payload/target/UUID, aware immutable first_attempt_at and
+retry_deadline (original <=1 hour), test/daily identity partition and verified
+last success. Pending/unknown records survive pruning; 14 is not a hard bound.
+Old-day unknown does not block a new daily identity. Restore never extends TTL,
+regenerates missing bodies, relabels unknown success or resends at startup.
+E never edits that P consumer. Recovery construction remains a later dependency.
+
+Current follow-ons remain separately unaccepted: Q actual ResearchOS-led ordered
+capture uses only parameterized private synthetic state, no ResearchOS product
+edit; L typed payload errors are assigned to the sole foundation owner after the
+four HTTP freezes, with conflicts handled conservatively. Actual HTTP200 payload
+classification must later traverse each adapted real leaf/service boundary.
+Remaining eight providers have not started. Q extraction/ranking/cache ownership
+is not handed to L. XG2/XG3/XG4, full lifecycle/recovery, isolated Linux CI, live
+provider/authentication, production and public-repository publication remain open.
