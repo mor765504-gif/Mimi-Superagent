@@ -31,17 +31,33 @@ class ProviderRegistry:
         if not isinstance(providers,Mapping): raise ValueError('provider_mapping_required')
         self.providers=MappingProxyType(dict(providers))
     def resolve(self,url,host_ctx):
+        http_failures=[]
         for name,provider in self.providers.items():
+            matched=False
             try:
                 if provider.can_handle(url) is not True: continue
+                matched=True
                 result=provider.resolve(url,host_ctx)
                 if not isinstance(result,LinkResolution): raise ContractError('resolution_required')
                 result.validate()
                 if result.source!=name: raise ContractError('provider_source_mismatch')
                 return result
+            except FetchError as exc:
+                # Only typed failure from a matching resolver counts. Never keep
+                # exception text, causes, response objects or arbitrary metadata.
+                try: code=getattr(exc,'http_status',None)
+                except Exception: code=None
+                if matched and type(code) is int and 100<=code<=599:
+                    http_failures.append(code)
             except Exception:
                 # A leaf outage does not take down another matching provider.
                 continue
+        if http_failures:
+            # Deterministic evidence precedence, not a claim about the cause of
+            # denial or a proof that every provider found the source absent.
+            priority=lambda code: (0 if code==403 else 1 if code==401 else
+                                   2 if code==429 else 4 if code in (404,410) else 3,code)
+            raise FetchError('http_failed',http_status=min(http_failures,key=priority))
         raise LookupError('no_provider_resolution')
 
 class LinkIntakeService:
@@ -66,6 +82,17 @@ class LinkIntakeService:
             self._resolved.add(resolution)
             return Receipt('resolve','ok',resolution)
         except AuthorizationError: return Receipt('resolve','needs_authorization',reason='current_authority_required')
+        except FetchError as exc:
+            try: code=getattr(exc,'http_status',None)
+            except Exception: code=None
+            if type(code) is not int or not 100<=code<=599:
+                return Receipt('resolve','failed',reason='resolution_failed')
+            if code in (401,403):
+                # Denial can have causes beyond missing credentials. No claim
+                # that adding credentials suffices, and no host grant bypass.
+                return Receipt('resolve','needs_authorization',reason='http_access_denied')
+            reason='not_found' if code in (404,410) else 'rate_limited' if code==429 else 'http_unavailable'
+            return Receipt('resolve','unavailable',reason=reason)
         except Exception: return Receipt('resolve','failed',reason='resolution_failed')
     def fetch(self,resolution,candidate_ids):
         try:
