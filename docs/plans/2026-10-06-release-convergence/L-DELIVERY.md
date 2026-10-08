@@ -208,3 +208,50 @@ bytes changed. Review path typos, temporary directory setup and harness reruns
 remain in private receipts, without summing repeats. The foundation proposal
 used L-representation/result.md rather than its assigned diagnostic directory;
 no product edit occurred during diagnosis. No private runtime/raw logs are published.
+
+## 2026-10-09 universal HTML semantic handoff freeze
+
+Representation-only candidate `92ddcbfae8dc07f4feea89d1f6f31ef4a6a5fdf9` is
+scoped-pushed; fresh Luna is checking that fixed archive. It does not establish
+conversation identity or full content continuity. P0 separately froze the exact
+LinkProvider.validate_original(resolution,candidate,stage)->literal None and
+ProviderRegistry.validate_original API. The sole foundation owner writes ONLY
+service.py, providers/__init__.py and tests/test_service.py in the dedicated
+codex/rc-d02-l-semantic-20261009 successor from92ddcbfa. No concurrent service writer.
+
+ALL HTML originals require an explicit validator; absent/unknown/non-None refuses.
+No legacy no-op, duck typing, resolver fallback, source allowlist or model toggle.
+Both host stages use representation -> exact source/candidate -> bounded read-only
+leaf parser on actual final staged bytes -> integrity/current authority -> token/RPC.
+This package is INTEGRATION-GATED: no merge until every currently supported HTML
+producer below is explicitly adapted and has actual positive/negative acceptance.
+Non-HTML policy is unchanged; inspection HTML does not make a binary leaf an HTML
+original producer. This finite table used only current known candidate definitions,
+not a new source/provider census.
+
+| Leaf | Current exact source | Original output class | Required semantic handoff |
+|---|---|---|---|
+| bilibili | `fd318907d3641038175d2400575f3daf880ad098` | Non-HTML binary plus optional JSON (JSON adoption unsupported) | No semantic leaf dispatch; existing limits preserved |
+| youtube | `aaa698a192b9da7d6af05ede530c63e8475e2cdc` | HTML watch-page | `adapters/link_intake/providers/youtube.py`; `adapters/link_intake/tests/test_provider_youtube.py`; `adapters/link_intake/tests/fixtures/youtube/**` |
+| reddit | `3cce719476dbe62c4237952f90b64a24afdaed80` | HTML source_html (HTML mode) | `adapters/link_intake/providers/reddit.py`; `adapters/link_intake/tests/test_provider_reddit.py`; `adapters/link_intake/tests/fixtures/reddit/**` |
+| chatgpt | `6a93e8b5ea2c291643fd5a766f0d11a805da4f05` | HTML original_page | `adapters/link_intake/providers/chatgpt.py`; `adapters/link_intake/tests/test_provider_chatgpt.py`; `adapters/link_intake/tests/fixtures/chatgpt/**` |
+| douyin | `543d6f22ead633e6891fa0298846ba7ccfd03188` | Binary originals only | No semantic leaf dispatch; existing limits preserved |
+| x | `6cb4fd50b72680657294b9f2c05d81032f20ea6a` | Binary originals only | No semantic leaf dispatch; existing limits preserved |
+| xiaohongshu | `bed73f1b27a4a59896baacd4d22f81829f04a626` | NOT IMPLEMENTED / capacity blocked | No semantic leaf dispatch; existing limits preserved |
+| instagram | `c6a794920fc762e42ae4ebdb33522b4abaf20dce` | Binary originals only | No semantic leaf dispatch; existing limits preserved |
+| tiktok | `bb1cf270f1d6f272a441c12495d511fdedfb15de` | Binary originals only | No semantic leaf dispatch; existing limits preserved |
+| wechat | `37470e05991df2e95ea8a481235f79c76f1781cc` | HTML article | `adapters/link_intake/providers/wechat.py`; `adapters/link_intake/tests/test_provider_wechat.py`; `adapters/link_intake/tests/fixtures/wechat/**` |
+| claude | `c981525319fccb3b5b58cf329d70c7908163db83` | HTML original-html | `adapters/link_intake/providers/claude.py`; `adapters/link_intake/tests/test_provider_claude.py`; `adapters/link_intake/tests/fixtures/claude/**` |
+| gemini | `dfa565b704bae017c34880f92a36f3467052a2ae` | HTML original_html | `adapters/link_intake/providers/gemini.py`; `adapters/link_intake/tests/test_provider_gemini.py`; `adapters/link_intake/tests/fixtures/gemini/**` |
+
+Sequence: freeze semantic foundation and fresh Luna API gate FIRST; then the
+existing Claude owner adapts its three listed paths and exercises real Core HTML
+positive plus login/other canonical/empty-role/malformed negatives. WeChat/Gemini
+own frozen handoffs follow, then YouTube/Reddit/ChatGPT in capacity-bounded waves.
+At most6 Sol including E/foundation/repairs; one writer per leaf/shared path.
+No leaf has been dispatched for semantic changes before this table. A parser that
+accepts malformed/truncated content is a bounded leaf defect to report/repair,
+not a full-conversation guarantee. Supported identity/content at fetch is the gate;
+exact inspected-byte equality/full-conversation and new hash protocols are excluded.
+Xiaohongshu stays blocked with no retry/substitution. Q extraction/ranking/cache
+write ownership is unchanged; no Core/schema/locator expansion.
