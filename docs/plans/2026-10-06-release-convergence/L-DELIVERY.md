@@ -45,3 +45,61 @@ affected restored egress quarantined. No global pin table/Core catalogue.
 Rollback is a scoped code reversal before activation; preserve adopted originals,
 existing domain records, sidecars, unknown staging and delivery history. P0 retains
 integration/merge authority. Provider construction is not live provider acceptance.
+
+
+## 2026-10-08 typed payload handoff and next rolling leaves
+
+Exact accepted foundation `bed73f1b27a4a59896baacd4d22f81829f04a626`, based on
+clean merge `f6060d651cbe46bf04aab55a0d50aa6e2771471c` of P0-released
+`29958f48faa2436631c54137d6fe3b491e08febb`. Three changed paths are errors.py,
+service.py (only both resolve methods and import), and direct test_service.py.
+Same Sol CLI/high session `01a11598-10a7-7910-9f72-138815ca37a6` passed13 new,
+10 affected and one actual Core/private-original merge smoke. Fresh Luna CLI/high
+`01a11be6-71ef-7210-9785-d910f334262b` independently passed13+10 with zero skips.
+Luna's initial private runner errors are retained; no product defect or source
+change. C1 bound the immutable archive after acceptance. This is foundation
+contract acceptance; no actual leaf HTTP200 coverage is inferred.
+
+**Explicit consumer API handoff, effective at this candidate:** leaf owners import
+`ProviderResolutionError` from `adapters.link_intake.errors` and raise that exact
+class with one builtin string: private, deleted, rate_limited, unavailable, or
+unsupported. Constructor rejects other values/types/metadata. Constant safe
+str/repr contains no URL/body. No subclass/duck typing, fabricated HTTP status,
+or permission from a stored selector. Actual `FetchError.http_status` remains
+accepted259b HTTP metadata and must survive leaf wrappers. Successful matching
+fallback wins; conflicting typed reasons or unknown failures give unavailable,
+never guessed private/deleted. Agreement with observed HTTP preserves the HTTP
+mapping. All existing current-authority and MaterialRef v1 gates remain unchanged.
+Foundation/error/service/fetch/registry ownership stays with the sole L owner;
+Q extraction/ranking/cache ownership remains Q and has NOT transferred.
+
+Existing HTTP candidate evidence remains fixed: YouTube e69985da9e0408e6ac248b5fe8d64a21bfb332ed;
+Bilibili da046111535c1e0d058dc83f21632eb9f2fef4bc;
+Reddit bb00aaf01ecd6796f3d3fe1fc0fc19f3dbf89f39;
+ChatGPT a73112a06714a10b7b88b5f473a78370dbf2fc33.
+Their same leaf owners may consume this frozen API only in their own module,
+direct tests and fixtures; actual HTTP200 payload-to-service adaptation is still
+pending. No full HTTP suites repeat solely for this handoff. Bilibili optional
+subtitle failure preserves acquired representations and truthful partial coverage;
+Reddit JSON adoption remains unsupported, with no MIME relabelling.
+
+P0 conditionally released next four leaves; L plan Task5 names all four modules.
+Their exact write sets are frozen before dispatch:
+
+| Leaf | Module | Direct test | Fixtures |
+|---|---|---|---|
+| Douyin | adapters/link_intake/providers/douyin.py | adapters/link_intake/tests/test_provider_douyin.py | adapters/link_intake/tests/fixtures/douyin/** |
+| X | adapters/link_intake/providers/x.py | adapters/link_intake/tests/test_provider_x.py | adapters/link_intake/tests/fixtures/x/** |
+| Xiaohongshu | adapters/link_intake/providers/xiaohongshu.py | adapters/link_intake/tests/test_provider_xiaohongshu.py | adapters/link_intake/tests/fixtures/xiaohongshu/** |
+| Instagram | adapters/link_intake/providers/instagram.py | adapters/link_intake/tests/test_provider_instagram.py | adapters/link_intake/tests/fixtures/instagram/** |
+
+Each gets one codex branch/worktree from exact bed73 and explicit Sol6.1/high CLI,
+closed stdin, private scratch, no Git or recursive delegation. Runtime/session/log
+state is recorded in the existing private group state at launch. Group maximum six
+active Sol includes Q/E/current-leaf/integration/repair work. No foundation exports,
+Core, MIME, Q paths, bypass authentication, proxies, paid fallback or new framework.
+Real native-constructable parsing and local HTTP plus typed HTTP200 failure through
+service positive/negative probes are required. Synthetic fixtures are not live
+platform acceptance; limitations remain explicit. Fresh Luna follows each frozen
+candidate; no whole-L/publication claim. Remaining provider and XG2/XG3/XG4 gates
+remain open. Rollback is scoped leaf reversal before integration; P0 merges.
