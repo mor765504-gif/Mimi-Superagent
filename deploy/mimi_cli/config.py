@@ -202,8 +202,9 @@ def projections(root, config):
     profile = config['profile']
     home = root/'profiles'/profile
     grants = config['memory']['bindings']
-    read = [g['scope'] for g in grants.values() if g['read']]
-    write = [g['scope'] for g in grants.values() if g['write']]
+    # Native prompt budget priority is case-sensitive lexical selector order.
+    read = [grants[s]['scope'] for s in sorted(grants) if grants[s]['read']]
+    write = [grants[s]['scope'] for s in sorted(grants) if grants[s]['write']]
     binding = dict(owner_ref=config['memory']['owner_ref'], owner_user_id=config['memory']['owner_user_id'],
                    profile=profile, home=str(home), read_scopes=read, write_scopes=write)
     transport = dict(socket_path=str(root/'run/host.sock'), selectors={
