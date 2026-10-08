@@ -1,0 +1,281 @@
+"""Anonymous X embed metadata -> CDN image/progressive MP4 candidates.
+
+Native source: cdn.syndication.twimg.com/tweet-result. See fixtures/x/SOURCES.md
+for inspected source shapes and limits. No OAuth, guest activation, browser
+cookies, credential fallback or arbitrary HTTP. JSON is resolution diagnostics,
+never a disguised text/HTML original. Empty/TweetTombstone/error payloads cannot
+prove private/deleted/rate causes; they remain unavailable.
+
+The host supplies existing SecureFetcher/EphemeralLocators and owns authority.
+Returned candidates contain only vault locators. unsupported_representations is
+a host-local, per-call tuple of finite coverage labels, not extra contract data.
+"""
+from collections.abc import Mapping
+from datetime import datetime, timedelta, timezone
+import hashlib
+import json
+import os
+import re
+import stat
+from urllib.parse import parse_qsl
+
+from ..contracts import Candidate, LinkResolution, LINK_TTL_SECONDS, SHARE_TTL_SECONDS, instant, safe_url
+from ..errors import ProviderResolutionError
+from ..fetch import FetchError, SecureFetcher, fingerprint
+from ..locators import EphemeralLocators
+
+_HOSTS = frozenset(('x.com', 'www.x.com', 'm.x.com', 'mobile.x.com',
+                    'twitter.com', 'www.twitter.com', 'm.twitter.com', 'mobile.twitter.com'))
+_PATH = re.compile(r'/(?:[A-Za-z0-9_]{1,15}/status|i/web/status|i/status|statuses)/'
+                   r'([1-9][0-9]{0,19})(?:/(?:photo|video)/[1-9][0-9]?)?/?\Z')
+_HANDLE = re.compile(r'[A-Za-z0-9_]{1,15}\Z')
+_IMAGE_MIMES = {'jpg': 'image/jpeg', 'jpeg': 'image/jpeg', 'png': 'image/png',
+                'gif': 'image/gif', 'webp': 'image/webp'}
+_PAGE_LIMIT = 2 * 1024 * 1024
+
+
+def _source_id(url):
+    parsed = safe_url(url)
+    match = _PATH.fullmatch(parsed.path)
+    if parsed.hostname not in _HOSTS or parsed.port is not None or match is None:
+        raise ValueError('unsupported_x_url')
+    return match[1]
+
+
+def _unique_object(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError('duplicate_json_key')
+        result[key] = value
+    return result
+
+
+def _metadata(value):
+    if not isinstance(value, str):
+        return None
+    value = ' '.join(value.split())
+    if not value or any(ord(c) < 32 for c in value):
+        return None
+    return value[:4096]
+
+
+class XProvider:
+    def __init__(self, fetcher, locators, *, clock=None):
+        if not isinstance(fetcher, SecureFetcher) or not isinstance(locators, EphemeralLocators):
+            raise ValueError('x_host_fetcher_and_locators_required')
+        self.fetcher = fetcher
+        self.locators = locators
+        self.clock = clock or (lambda: datetime.now(timezone.utc))
+        self.unsupported_representations = ()
+
+    def can_handle(self, url):
+        try:
+            _source_id(url)
+            return True
+        except (ValueError, TypeError, AttributeError):
+            return False
+
+    def canonicalize(self, url):
+        """Offline identity; author comes only from the checked source payload."""
+        return 'https://x.com/i/web/status/' + _source_id(url)
+
+    def _read_page(self, source_id, expires_at):
+        page_url = ('https://cdn.syndication.twimg.com/tweet-result?id=' + source_id
+                    + '&lang=en&token=0')
+        # Internal fetch budget descriptor, never issued as a resolution candidate
+        # or entered in the locator vault. Only returned media use vault tokens.
+        budget = Candidate('x_resolution_page', 'web', 'application/json', None,
+                           'locator:x_resolution_page', expires_at)
+        stage = self.fetcher.fetch(budget, page_url)
+        try:
+            if stage.bytes > _PAGE_LIMIT:
+                raise ProviderResolutionError('unavailable')
+            self.fetcher.verify(stage)
+            root_fd = self.fetcher._root_fd()
+            try:
+                fd = os.open(stage.name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=root_fd)
+            finally:
+                os.close(root_fd)
+            with os.fdopen(fd, 'rb') as stream:
+                before = os.fstat(stream.fileno())
+                if not stat.S_ISREG(before.st_mode) or fingerprint(before) != stage.fingerprint:
+                    raise FetchError('staged_file_changed')
+                body = stream.read(_PAGE_LIMIT + 1)
+                if (len(body) != stage.bytes or hashlib.sha256(body).hexdigest() != stage.sha256
+                        or fingerprint(os.fstat(stream.fileno())) != stage.fingerprint):
+                    raise FetchError('staged_file_changed')
+            try:
+                data = json.loads(body.decode('utf-8'), object_pairs_hook=_unique_object,
+                                  parse_constant=lambda value: (_ for _ in ()).throw(ValueError('invalid_json')))
+            except (ValueError, UnicodeError, RecursionError):
+                raise ProviderResolutionError('unavailable') from None
+            return data
+        finally:
+            self.fetcher.discard(stage)
+
+    def _representations(self, data, link_end, omitted):
+        representations = []
+        seen = set()
+
+        def add(raw_url, kind, mime, candidate_id):
+            try:
+                parsed = safe_url(raw_url, ephemeral=True)
+                host = 'pbs.twimg.com' if kind == 'image' else 'video.twimg.com'
+                if parsed.scheme != 'https' or parsed.hostname != host or parsed.port is not None:
+                    raise ValueError('unsupported_media_url')
+                suffix = parsed.path.rsplit('.', 1)[-1].lower()
+                if kind == 'image':
+                    formats = [v.lower() for k, v in parse_qsl(parsed.query) if k == 'format']
+                    if len(formats) > 1:
+                        raise ValueError('ambiguous_media_format')
+                    image_format = formats[0] if formats else suffix
+                    mime = _IMAGE_MIMES.get(image_format)
+                    if mime is None or not parsed.path.startswith('/media/'):
+                        raise ValueError('unsupported_image')
+                elif suffix != 'mp4':
+                    raise ValueError('unsupported_video')
+                expiry = link_end
+                # Explicit URL expiry only SHORTENS host TTL; never authorizes.
+                expires = [v for k, v in parse_qsl(parsed.query) if k.lower() == 'expires']
+                if expires:
+                    if len(expires) != 1 or not re.fullmatch(r'[0-9]{1,12}', expires[0]):
+                        raise ValueError('invalid_media_expiry')
+                    expiry = min(expiry, datetime.fromtimestamp(int(expires[0]), timezone.utc))
+                if expiry <= self.clock():
+                    omitted.add('expired_media')
+                    return
+                if raw_url in seen:
+                    return
+                if len(representations) >= 64:
+                    omitted.add('candidate_limit')
+                    return
+                seen.add(raw_url)
+                extension = 'jpg' if mime == 'image/jpeg' else mime.split('/')[1]
+                representations.append((candidate_id, kind, mime, candidate_id + '.' + extension,
+                                        raw_url, expiry.isoformat()))
+            except (ValueError, TypeError, OverflowError, OSError):
+                omitted.add('unsupported_media_url')
+
+        details = data.get('mediaDetails')
+        if details is not None:
+            if not isinstance(details, list):
+                omitted.add('malformed_media')
+                details = []
+            if len(details) > 64:
+                omitted.add('candidate_limit')
+            for index, media in enumerate(details[:64], 1):
+                if not isinstance(media, dict):
+                    omitted.add('malformed_media')
+                    continue
+                availability = media.get('ext_media_availability')
+                if availability is not None and (not isinstance(availability, dict)
+                                                 or availability.get('status') != 'Available'):
+                    omitted.add('unavailable_media')
+                    continue
+                if media.get('type') == 'photo':
+                    add(media.get('media_url_https'), 'image', None, 'photo_' + str(index))
+                elif media.get('type') in ('video', 'animated_gif'):
+                    info = media.get('video_info')
+                    variants = info.get('variants') if isinstance(info, dict) else None
+                    self._videos(variants, 'video_' + str(index), add, omitted)
+                else:
+                    omitted.add('unsupported_media')
+        # Native top-level aliases are independent optional representations.
+        # A malformed mediaDetails branch cannot erase available alias bytes.
+        photos = data.get('photos', [])
+        if isinstance(photos, list):
+            if len(photos) > 64:
+                omitted.add('candidate_limit')
+            for index, photo in enumerate(photos[:64], 1):
+                if isinstance(photo, dict):
+                    add(photo.get('url'), 'image', None, 'alias_photo_' + str(index))
+                else:
+                    omitted.add('malformed_media')
+        else:
+            omitted.add('malformed_media')
+        video = data.get('video')
+        if isinstance(video, dict):
+            availability = video.get('mediaAvailability')
+            if availability is not None and (not isinstance(availability, dict)
+                                             or availability.get('status') != 'Available'):
+                omitted.add('unavailable_media')
+            else:
+                self._videos(video.get('variants'), 'alias_video_1', add, omitted, legacy=True)
+        elif video is not None:
+            omitted.add('malformed_media')
+        return representations
+
+    @staticmethod
+    def _videos(variants, prefix, add, omitted, *, legacy=False):
+        if not isinstance(variants, list):
+            omitted.add('malformed_media')
+            return
+        if len(variants) > 64:
+            omitted.add('candidate_limit')
+        for index, variant in enumerate(variants[:64], 1):
+            if not isinstance(variant, dict):
+                omitted.add('malformed_media')
+                continue
+            mime = variant.get('type' if legacy else 'content_type')
+            if mime == 'video/mp4':
+                add(variant.get('src' if legacy else 'url'), 'video', mime, prefix + '_' + str(index))
+            else:
+                omitted.add('hls' if mime in ('application/x-mpegURL', 'application/vnd.apple.mpegurl')
+                            else 'unsupported_video')
+
+    def resolve(self, url, host_ctx):
+        self.unsupported_representations = ()
+        if not isinstance(host_ctx, Mapping):
+            raise ValueError('x_host_context_required')
+        try:
+            source_id = _source_id(url)
+        except (ValueError, TypeError, AttributeError):
+            raise ProviderResolutionError('unsupported') from None
+        now = self.clock()
+        snapshot_end = now + timedelta(seconds=SHARE_TTL_SECONDS)
+        if 'x_expires_at' in host_ctx:
+            try:
+                snapshot_end = min(snapshot_end, instant(host_ctx['x_expires_at']))
+            except (ValueError, TypeError, AttributeError):
+                raise ProviderResolutionError('unavailable') from None
+        link_end = min(snapshot_end, now + timedelta(seconds=LINK_TTL_SECONDS))
+        if link_end <= now:
+            raise ProviderResolutionError('unavailable')
+        data = self._read_page(source_id, link_end.isoformat())
+        # The positive proof is a complete matching Tweet returned by the fixed
+        # anonymous public-embed source, not the absence of a private boolean.
+        if (not isinstance(data, dict) or data.get('__typename') != 'Tweet'
+                or data.get('id_str') != source_id or 'error' in data or 'errors' in data):
+            raise ProviderResolutionError('unavailable')
+        user = data.get('user')
+        if (not isinstance(user, dict) or not isinstance(user.get('screen_name'), str)
+                or not _HANDLE.fullmatch(user['screen_name'])
+                or ('protected' in user and user['protected'] is not False)
+                or ('possibly_sensitive' in data and data['possibly_sensitive'] is not False)):
+            # Conflicting/restricted markers are not a new private-access API.
+            raise ProviderResolutionError('unavailable')
+        try:
+            published_at = instant(data['created_at']).isoformat()
+        except (KeyError, ValueError, TypeError, AttributeError):
+            raise ProviderResolutionError('unavailable') from None
+        if not isinstance(data.get('text'), str):
+            raise ProviderResolutionError('unavailable')
+        omitted = {'json_snapshot'}
+        for key, label in (('quoted_tweet', 'quoted_tweet'), ('parent', 'thread'),
+                           ('note_tweet', 'long_text'), ('card', 'card')):
+            if key in data:
+                omitted.add(label)
+        plans = self._representations(data, link_end, omitted)
+        self.unsupported_representations = tuple(sorted(omitted))
+        if not plans:
+            raise ProviderResolutionError('unsupported')
+        if self.clock() >= link_end:
+            raise ProviderResolutionError('unavailable')
+        # Parse/validate all representations before issuing any opaque locator.
+        candidates = tuple(Candidate(cid, kind, mime, name, self.locators.issue(raw_url, expiry), expiry)
+                           for cid, kind, mime, name, raw_url, expiry in plans)
+        return LinkResolution('x', source_id, 'https://x.com/' + user['screen_name'] + '/status/' + source_id,
+                              'video' if any(c.kind == 'video' for c in candidates) else 'image',
+                              _metadata(data['text']), user['screen_name'], published_at, 'public',
+                              now.isoformat(), snapshot_end.isoformat(), candidates)
