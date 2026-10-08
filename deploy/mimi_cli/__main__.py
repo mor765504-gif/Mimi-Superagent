@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 
 from .doctor import observe
-from .install import FakeExecutor, install
+from .install import FakeExecutor, install, install_fence
 from .status import status
 
 
@@ -31,6 +31,15 @@ def main(argv=None):
                                                'remove:mimi-core.service', 'daemon-reload'))
     removal.add_argument('--wipe-data', action='store_true')
     removal.add_argument('--confirm-wipe-data', action='store_true')
+    backup = commands.add_parser('backup', help='Offline Core bytes only; no full-product backup.')
+    backup.add_argument('--core-only', action='store_true', required=True)
+    backup.add_argument('--root', type=Path, required=True)
+    backup.add_argument('--destination', type=Path, required=True)
+    restore = commands.add_parser('restore', help='Restore Core bytes into a new isolated target only.')
+    restore.add_argument('--core-only', action='store_true', required=True)
+    restore.add_argument('--offline', action='store_true', required=True)
+    restore.add_argument('--snapshot', type=Path, required=True)
+    restore.add_argument('--target', type=Path, required=True)
     args = parser.parse_args(argv)
     try:
         if args.command == 'install':
@@ -48,9 +57,21 @@ def main(argv=None):
             result = uninstall(args.root, args.inventory,
                                executor=FakeExecutor(args.fake_fail) if args.executor == 'fake' else None,
                                wipe_data=args.wipe_data, confirm_wipe_data=args.confirm_wipe_data)
+        elif args.command == 'backup':
+            from .recovery import backup_core
+            with install_fence(args.root) as fence:
+                result = backup_core(args.root, args.destination, fence=fence)
+        elif args.command == 'restore':
+            from .recovery import restore_core_isolated
+            result = restore_core_isolated(args.snapshot, args.target)
         else:
             result = observe(args.root) if args.command == 'doctor' else status(args.root)
         print(json.dumps(result, sort_keys=True))
+        if args.command in ('backup', 'restore'):
+            expected = 'backed_up_core' if args.command == 'backup' else 'restored_offline_core'
+            return 0 if (result.get('state') == expected and result.get('scope') == 'core_only'
+                         and result.get('full_ready') is False and result.get('runtime_activated') is False
+                         and result.get('activation_status') == 'blocked') else 1
         if (args.command == 'update' and args.synthetic_core
                 and result['state'] == 'updated_local_core' and result.get('full_ready') is False
                 and result.get('health_scope') == 'synthetic_core'):
