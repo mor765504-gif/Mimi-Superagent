@@ -8,14 +8,14 @@ from datetime import datetime, timedelta, timezone
 from unittest.mock import patch
 
 from adapters.link_intake.contracts import LinkResolution, instant
-from adapters.link_intake.fetch import SecureFetcher
+from adapters.link_intake.fetch import SecureFetcher, FetchError
 from adapters.link_intake.locators import EphemeralLocators
-from adapters.link_intake.retention import HostBinding
+from adapters.link_intake.retention import HostBinding, Retention
 from adapters.link_intake.service import LinkIntakeService, ProviderRegistry
 from adapters.link_intake.providers.youtube import YouTubeProvider, YouTubeError
 
 FIXTURES = Path(__file__).parent / 'fixtures' / 'youtube'
-SCRATCH = '/tmp/assisthub-qle-20261007/L-youtube'
+SCRATCH = '/tmp/assisthub-qle-20261007/resume-20261008/L-youtube'
 VIDEO_ID = 'BaW_jenozKc'
 URL = 'https://www.youtube.com/watch?v=' + VIDEO_ID
 NOW = datetime(2026, 10, 7, 0, 0, tzinfo=timezone.utc)
@@ -181,11 +181,16 @@ class YouTubeTests(unittest.TestCase):
         self.assertEqual(self.locators._entries, {})
 
     def test_http_429_403_404_are_honest_sanitized_and_close(self):
-        for status,reason in [(429,'rate_limited'), (403,'access_denied'), (404,'unavailable')]:
+        for status in (429, 403, 404):
             response = Response(b'raw cookie=SYNTHETIC_SECRET', status=status)
             self.transport.responses = [response]
-            self.assert_error(reason)
+            with self.assertRaises(FetchError) as caught:
+                self.provider.resolve(URL, {})
+            self.assertEqual(caught.exception.http_status, status)
+            self.assertEqual(str(caught.exception), 'http_failed')
+            self.assertEqual(response.read_sizes, [])
             self.assertTrue(response.closed)
+            self.assertEqual(list(self.root.iterdir()), [])
 
     def test_unknown_status_wrong_id_and_malformed_payload_no_locators(self):
         p = payload(); p['videoDetails']['videoId'] = 'other_ID123'
@@ -354,6 +359,236 @@ class YouTubeTests(unittest.TestCase):
         self.now += timedelta(minutes=15)
         with self.assertRaisesRegex(ValueError, 'candidate_expired'):
             self.fetcher.fetch(c, raw)
+
+
+class YouTubeHTTPTests(unittest.TestCase):
+    """Actual frozen registry/service boundary; no live requests or Core calls."""
+    setUp = YouTubeTests.setUp
+
+    def service(self, providers=None, authority=None):
+        class Authority:
+            def authorize(self, *args, **kwargs): return True
+        class NoRecords:
+            def find(self, *args): raise AssertionError('resolve must not retain')
+            def resolve(self, *args): raise AssertionError('resolve must not read originals')
+        class NoCore:
+            def service(self, *args, **kwargs): raise AssertionError('resolve must not call Core')
+        retention = Retention(self.root/'retention', authority or Authority(), existing_records=NoRecords())
+        return LinkIntakeService(ProviderRegistry(providers or {'youtube':self.provider}),
+                                 self.fetcher, NoCore(), retention, self.binding,
+                                 self.locators, clock=self.clock)
+
+    def assert_no_stage(self, service=None):
+        self.assertFalse(any(path.name.startswith('stage-') for path in self.root.iterdir()))
+        if service is not None:
+            self.assertEqual(service._staged, {})
+
+    def assert_failed_receipt(self, receipt, status, reason, service):
+        self.assertEqual((receipt.phase, receipt.status, receipt.reason), ('resolve', status, reason))
+        self.assertIsNone(receipt.result)
+        self.assertIsNone(receipt.original)
+        self.assertEqual(service._resolved, set())
+        self.assertEqual(self.locators._entries, {})
+        self.assert_no_stage(service)
+        wire = json.dumps(receipt.to_dict())
+        for private in ('SYNTHETIC_SECRET', 'cookie=', 'sig=', 'googlevideo', 'locator:', 'sha256', 'blob_ref'):
+            self.assertNotIn(private, wire)
+
+    def test_direct_http_propagates_only_literal_status_without_read_stage_or_secret(self):
+        for status in (100, 401, 403, 404, 410, 429, 500, 503, 599):
+            with self.subTest(status=status):
+                response = Response(b'cookie=SYNTHETIC_SECRET&sig=SYNTHETIC_SECRET', status=status)
+                self.transport.responses = [response]
+                with self.assertRaises(FetchError) as caught:
+                    self.provider.resolve(URL, {})
+                error = caught.exception
+                self.assertIs(type(error), FetchError)
+                self.assertIs(type(error.http_status), int)
+                self.assertEqual(error.http_status, status)
+                self.assertEqual(error.args, ('http_failed',))
+                self.assertNotIn('SYNTHETIC_SECRET', repr(error))
+                self.assertTrue(response.closed)
+                self.assertEqual(response.read_sizes, [])
+                self.assertEqual(self.locators._entries, {})
+                self.assert_no_stage()
+
+    def test_actual_registry_service_http_receipts_match_frozen_mapping(self):
+        for code,status,reason in [(401,'needs_authorization','http_access_denied'),
+                                  (403,'needs_authorization','http_access_denied'),
+                                  (404,'unavailable','not_found'), (410,'unavailable','not_found'),
+                                  (429,'unavailable','rate_limited'), (500,'unavailable','http_unavailable'),
+                                  (503,'unavailable','http_unavailable'), (599,'unavailable','http_unavailable')]:
+            with self.subTest(code=code):
+                response = Response(b'cookie=SYNTHETIC_SECRET', status=code)
+                self.transport.responses = [response]
+                service = self.service()
+                receipt = service.resolve(URL, {})
+                self.assert_failed_receipt(receipt, status, reason, service)
+                self.assertTrue(response.closed)
+                self.assertEqual(response.read_sizes, [])
+
+    def test_invalid_typed_metadata_untyped_errors_and_causes_are_not_http(self):
+        class IntLike(int): pass
+        bad_values = (None, True, False, '403', 403.0, 99, 600, {}, [], float('nan'), IntLike(403))
+        errors = []
+        for value in bad_values:
+            error = FetchError('403 cookie=SYNTHETIC_SECRET')
+            # Bypass constructor sanitization deliberately: leaf must revalidate.
+            error.http_status = value
+            errors.append(error)
+        class BrokenStatus(FetchError):
+            def __getattribute__(self, name):
+                if name == 'http_status': raise ValueError('cookie=SYNTHETIC_SECRET')
+                return super().__getattribute__(name)
+        errors.append(BrokenStatus('raw sig=SYNTHETIC_SECRET'))
+        untyped = ValueError('http_failed 403 cookie=SYNTHETIC_SECRET')
+        untyped.http_status = 403
+        errors.append(untyped)
+        wrapped = RuntimeError('wrapper cookie=SYNTHETIC_SECRET')
+        wrapped.__cause__ = FetchError('http_failed', http_status=429)
+        errors.extend([wrapped, FetchError('legacy_non_http_policy_failure')])
+        for error in errors:
+            with self.subTest(error_type=type(error).__name__):
+                with patch.object(SecureFetcher, 'fetch', side_effect=error):
+                    with self.assertRaisesRegex(YouTubeError, '^youtube_page_fetch_failed$'):
+                        self.provider.resolve(URL, {})
+                    service = self.service()
+                    self.assert_failed_receipt(service.resolve(URL, {}), 'failed', 'resolution_failed', service)
+        self.assertFalse(self.transport.calls)
+
+    def test_actual_malformed_response_codes_are_not_coerced_or_guessed(self):
+        class IntLike(int): pass
+        for status in ('403', 403.0, True, 99, 600, None, IntLike(403)):
+            with self.subTest(value=repr(status)):
+                response = Response(b'cookie=SYNTHETIC_SECRET', status=status)
+                self.transport.responses = [response]
+                with self.assertRaisesRegex(YouTubeError, '^youtube_page_fetch_failed$'):
+                    self.provider.resolve(URL, {})
+                self.assertTrue(response.closed)
+                self.assertEqual(response.read_sizes, [])
+                self.transport.responses = [Response(status=status)]
+                service = self.service()
+                self.assert_failed_receipt(service.resolve(URL, {}), 'failed', 'resolution_failed', service)
+
+    def test_every_host_wrapper_sanitizes_valid_typed_errors(self):
+        for code in (401, 403, 404, 410, 429, 503):
+            with self.subTest(code=code, wrapper='page'):
+                error = FetchError('https://cdn.googlevideo.com/?sig=SYNTHETIC_SECRET cookie=SYNTHETIC_SECRET', http_status=code)
+                with patch.object(SecureFetcher, 'fetch', side_effect=error):
+                    with self.assertRaises(FetchError) as caught:
+                        self.provider.resolve(URL, {})
+                self.assertEqual(caught.exception.args, ('http_failed',))
+                self.assertEqual(caught.exception.http_status, code)
+                self.assert_no_stage()
+            with self.subTest(code=code, wrapper='cleanup'):
+                self.transport.responses = [Response((FIXTURES/'public.html').read_bytes())]
+                original_discard = SecureFetcher.discard
+                def discard(fetcher, stage):
+                    original_discard(fetcher, stage)
+                    raise error
+                with patch.object(SecureFetcher, 'discard', discard):
+                    with self.assertRaises(FetchError) as caught:
+                        self.provider.resolve(URL, {})
+                self.assertEqual(caught.exception.args, ('http_failed',))
+                self.assertEqual(caught.exception.http_status, code)
+                self.assert_no_stage()
+            with self.subTest(code=code, wrapper='locator'):
+                self.transport.responses = [Response((FIXTURES/'public.html').read_bytes())]
+                with patch.object(self.locators, 'issue', side_effect=error):
+                    with self.assertRaises(FetchError) as caught:
+                        self.provider.resolve(URL, {})
+                self.assertEqual(caught.exception.args, ('http_failed',))
+                self.assertEqual(caught.exception.http_status, code)
+                self.assertEqual(self.locators._entries, {})
+                self.assert_no_stage()
+
+    def test_successful_fallback_wins_and_broken_nonmatching_providers_are_isolated(self):
+        class Nonmatching:
+            def can_handle(self, url): return False
+            def resolve(self, *args): raise AssertionError('must not resolve')
+        class BrokenProbe:
+            def can_handle(self, url): raise FetchError('raw cookie=SYNTHETIC_SECRET', http_status=403)
+            def resolve(self, *args): raise AssertionError('must not resolve')
+        class BrokenResolve:
+            def can_handle(self, url): return True
+            def resolve(self, *args): raise RuntimeError('sig=SYNTHETIC_SECRET')
+        for code in (401,403,404,410,429,503):
+            with self.subTest(code=code):
+                self.transport.responses = [Response(status=code), Response((FIXTURES/'public.html').read_bytes())]
+                fallback = YouTubeProvider(fetcher=self.fetcher, locators=self.locators, clock=self.clock)
+                service = self.service({'skip':Nonmatching(), 'probe':BrokenProbe(), 'broken':BrokenResolve(),
+                                        'primary':self.provider, 'youtube':fallback})
+                receipt = service.resolve(URL, {})
+                self.assertEqual(receipt.status, 'ok')
+                self.assertEqual(receipt.result.source, 'youtube')
+                self.assertEqual(receipt.result.access, 'public')
+                self.assertIsNone(receipt.original)
+                self.assert_no_stage(service)
+                self.assertNotIn('SYNTHETIC_SECRET', json.dumps(receipt.to_dict()))
+
+    def test_mixed_matching_failures_preserve_selected_actual_http_evidence(self):
+        class UnrelatedFailure:
+            def can_handle(self, url): return True
+            def resolve(self, *args): raise RuntimeError('cookie=SYNTHETIC_SECRET')
+        for codes,status,reason in [((404,429),'unavailable','rate_limited'),
+                                   ((410,503),'unavailable','http_unavailable'),
+                                   ((401,403),'needs_authorization','http_access_denied')]:
+            for order in (codes, tuple(reversed(codes))):
+                with self.subTest(order=order):
+                    self.transport.responses = [Response(status=code) for code in order]
+                    service = self.service({'broken':UnrelatedFailure(), 'first':self.provider,
+                                            'second':YouTubeProvider(fetcher=self.fetcher,locators=self.locators,clock=self.clock)})
+                    self.assert_failed_receipt(service.resolve(URL, {}), status, reason, service)
+
+    def test_current_authority_refusal_blocks_http_and_fallback_and_rechecks_success(self):
+        class Authority:
+            def __init__(self, outcomes): self.outcomes = iter(outcomes); self.calls = 0
+            def authorize(self, *args, **kwargs):
+                self.calls += 1
+                result = next(self.outcomes)
+                if isinstance(result, Exception): raise result
+                return result
+        for outcome in (False, None, OSError('cookie=SYNTHETIC_SECRET')):
+            authority = Authority([outcome])
+            self.transport.calls.clear()
+            service = self.service({'first':self.provider, 'youtube':self.provider}, authority)
+            self.assert_failed_receipt(service.resolve(URL, {}), 'needs_authorization', 'current_authority_required', service)
+            self.assertFalse(self.transport.calls)
+            self.assertEqual(authority.calls, 1)
+        self.transport.responses = [Response(status=403), Response((FIXTURES/'public.html').read_bytes())]
+        authority = Authority([True, False])
+        service = self.service({'first':self.provider, 'youtube':self.provider}, authority)
+        receipt = service.resolve(URL, {})
+        self.assertEqual((receipt.status,receipt.reason), ('needs_authorization','current_authority_required'))
+        self.assertIsNone(receipt.result)
+        self.assertIsNone(receipt.original)
+        self.assertEqual(service._resolved, set())
+        self.assertEqual(authority.calls, 2)
+        self.assert_no_stage(service)
+        self.assertNotIn('SYNTHETIC_SECRET', json.dumps(receipt.to_dict()))
+
+    def test_private_deleted_rate_payloads_do_not_fabricate_http(self):
+        for fixture,reason in [('private','private'), ('deleted','deleted'), ('unavailable','unavailable'),
+                               ('rate_limit','rate_limited'), ('bot_challenge','authentication_required')]:
+            with self.subTest(fixture=fixture):
+                self.transport.responses = [Response((FIXTURES/(fixture+'.html')).read_bytes())]
+                with self.assertRaises(YouTubeError) as caught:
+                    self.provider.resolve(URL, {})
+                self.assertEqual(str(caught.exception), 'youtube_'+reason)
+                self.assertNotIsInstance(caught.exception, FetchError)
+                self.assertFalse(hasattr(caught.exception, 'http_status'))
+                self.transport.responses = [Response((FIXTURES/(fixture+'.html')).read_bytes())]
+                service = self.service()
+                self.assert_failed_receipt(service.resolve(URL, {}), 'failed', 'resolution_failed', service)
+
+    def test_non_http_policy_after_redirect_keeps_legacy_error_and_no_denied_target(self):
+        redirect = Response(status=302, headers={'location':'https://169.254.169.254/private?sig=SYNTHETIC_SECRET'})
+        self.transport.responses = [redirect]
+        service = self.service()
+        self.assert_failed_receipt(service.resolve(URL, {}), 'failed', 'resolution_failed', service)
+        self.assertTrue(redirect.closed)
+        self.assertEqual(len(self.transport.calls), 1)
+        self.assertEqual(self.transport.calls[0][1], ('93.184.216.34',))
 
 
 if __name__ == '__main__':

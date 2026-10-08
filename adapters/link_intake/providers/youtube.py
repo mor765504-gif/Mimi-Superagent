@@ -44,16 +44,16 @@ class YouTubeError(ValueError):
     """Finite sanitized reason only; never include page text, URLs or cookies."""
 
 
-class _PageTransport:
-    """Observe HTTP status while SecureFetcher still owns every hop and stream."""
-    def __init__(self, transport):
-        self.transport = transport
-        self.status = None
-
-    def open(self, url, addresses):
-        response = self.transport.open(url, addresses)
-        self.status = response.status
-        return response
+def _propagate_http_failure(error):
+    """Pass only frozen typed HTTP evidence; never infer from text or causes."""
+    if not isinstance(error, FetchError):
+        return
+    try:
+        code = getattr(error, 'http_status', None)
+    except Exception:
+        return
+    if type(code) is int and 100 <= code <= 599:
+        raise FetchError('http_failed', http_status=code) from None
 
 
 def _identity(url):
@@ -253,13 +253,12 @@ class YouTubeProvider:
             return False
 
     def _page(self, fetcher, url, expires_at):
-        observer = _PageTransport(fetcher.transport)
         # Reuse the actual foundation path and identical host resolver/transport,
         # with an independent small page budget, never an unguarded HTTP client.
         stage = None
         try:
             bounded = SecureFetcher(
-                fetcher.root, resolver=fetcher.resolver, transport=observer,
+                fetcher.root, resolver=fetcher.resolver, transport=fetcher.transport,
                 clock=fetcher.clock, max_bytes=min(fetcher.max_bytes, PAGE_MAX_BYTES),
                 max_redirects=fetcher.max_redirects,
             )
@@ -287,15 +286,15 @@ class YouTubeProvider:
                     raise FetchError('staged_file_changed')
             bounded.verify(stage)
             return data
-        except Exception:
-            code = {429: 'rate_limited', 401: 'authentication_required', 403: 'access_denied',
-                    404: 'unavailable', 410: 'unavailable'}.get(observer.status, 'page_fetch_failed')
-            raise YouTubeError('youtube_' + code) from None
+        except Exception as exc:
+            _propagate_http_failure(exc)
+            raise YouTubeError('youtube_page_fetch_failed') from None
         finally:
             if stage is not None:
                 try:
                     bounded.discard(stage)
-                except Exception:
+                except Exception as exc:
+                    _propagate_http_failure(exc)
                     # Do not delete an unknown/replaced file or expose its path.
                     raise YouTubeError('youtube_page_cleanup_failed') from None
 
@@ -358,5 +357,6 @@ class YouTubeProvider:
                 _published_at(microformat), access, started.isoformat(),
                 (started + timedelta(seconds=SHARE_TTL_SECONDS)).isoformat(), tuple(candidates),
             )
-        except Exception:
+        except Exception as exc:
+            _propagate_http_failure(exc)
             raise YouTubeError('youtube_locator_or_contract_failed') from None
