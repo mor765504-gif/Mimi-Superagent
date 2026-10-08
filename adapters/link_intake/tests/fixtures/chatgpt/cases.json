@@ -9,27 +9,39 @@
   "http_errors": [
     {
       "status": 404,
-      "reason": "deleted"
+      "reason": "http_failed",
+      "receipt_status": "unavailable",
+      "receipt_reason": "not_found"
     },
     {
       "status": 410,
-      "reason": "deleted"
+      "reason": "http_failed",
+      "receipt_status": "unavailable",
+      "receipt_reason": "not_found"
     },
     {
       "status": 401,
-      "reason": "private"
+      "reason": "http_failed",
+      "receipt_status": "needs_authorization",
+      "receipt_reason": "http_access_denied"
     },
     {
       "status": 403,
-      "reason": "access_denied"
+      "reason": "http_failed",
+      "receipt_status": "needs_authorization",
+      "receipt_reason": "http_access_denied"
     },
     {
       "status": 429,
-      "reason": "rate_limited"
+      "reason": "http_failed",
+      "receipt_status": "unavailable",
+      "receipt_reason": "rate_limited"
     },
     {
       "status": 503,
-      "reason": "network_error"
+      "reason": "http_failed",
+      "receipt_status": "unavailable",
+      "receipt_reason": "http_unavailable"
     }
   ],
   "representations": {

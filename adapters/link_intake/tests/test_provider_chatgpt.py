@@ -13,13 +13,13 @@ from adapters.link_intake.providers.chatgpt import ChatGPTProvider, ChatGPTProvi
 from adapters.link_intake.contracts import Candidate, LinkResolution
 from adapters.link_intake.fetch import SecureFetcher, FetchError
 from adapters.link_intake.locators import EphemeralLocators
-from adapters.link_intake.retention import HostBinding, AuthorizationError
+from adapters.link_intake.retention import HostBinding, AuthorizationError, Retention
 from adapters.link_intake.service import ProviderRegistry, LinkIntakeService
 from adapters.share_intake.extractor import parse_share_html, to_markdown
 from adapters.tests.share_intake_fixtures import SECRET_MARKERS, conversation, message, share_html
 
 FIXTURES = Path(__file__).parent / 'fixtures' / 'chatgpt'
-SCRATCH = '/tmp/assisthub-qle-20261007/L-chatgpt'
+SCRATCH = '/tmp/assisthub-qle-20261007/resume-20261008/L-chatgpt'
 URL = 'https://chatgpt.com/share/abcdefgh-1234'
 
 
@@ -169,9 +169,10 @@ class ChatGPTTests(unittest.TestCase):
         for case in json.loads(fixture('cases.json'))['http_errors']:
             response = Response(status=case['status'])
             self.transport.responses.append(response)
-            with self.assertRaises(ChatGPTProviderError) as cm:
+            with self.assertRaises(FetchError) as cm:
                 self.provider.resolve(URL, {})
-            self.assertEqual(cm.exception.reason, case['reason'])
+            self.assertEqual(cm.exception.http_status, case['status'])
+            self.assertEqual(cm.exception.args, ('http_failed',))
             self.assertTrue(response.closed)
             self.assertEqual(list(self.root.iterdir()), [])
 
@@ -402,6 +403,231 @@ class ChatGPTTests(unittest.TestCase):
         stage = service._staged[fetched.result]['stage']
         self.assertEqual((self.root / stage.name).read_bytes(), body)
         self.fetcher.discard(stage)
+
+
+class HTTPStatusChatGPTTests(unittest.TestCase):
+    """Affected resolution path only: no fetch/adopt/Core/live provider calls."""
+    setUp = ChatGPTTests.setUp
+
+    def service(self, providers=None, granted=True):
+        outer = self
+        class Authority:
+            def authorize(self, *args, **kwargs):
+                outer.auth_calls.append((args, kwargs))
+                if isinstance(outer.granted, Exception):
+                    raise outer.granted
+                return outer.granted
+        class NoCore:
+            def service(self, *args, **kwargs):
+                raise AssertionError('resolution must not write Core')
+        temp = tempfile.TemporaryDirectory(dir=SCRATCH)
+        self.addCleanup(temp.cleanup)
+        self.granted = granted
+        self.auth_calls = []
+        retention = Retention(temp.name, Authority())
+        return LinkIntakeService(ProviderRegistry(providers or {'chatgpt': self.provider}),
+                                self.fetcher, NoCore(), retention, self.binding,
+                                self.locators, clock=self.clock)
+
+    def assert_failure(self, service, receipt, status, reason):
+        self.assertEqual((receipt.phase, receipt.status, receipt.reason), ('resolve', status, reason))
+        self.assertIsNone(receipt.result)
+        self.assertIsNone(receipt.original)
+        self.assertFalse(service._resolved)
+        self.assertFalse(service._staged)
+        self.assertFalse(list(self.root.iterdir()))
+        self.assertFalse(self.locators._entries)
+        self.assertNotIn('RAW-SECRET', json.dumps(receipt.to_dict()))
+        self.assertNotIn('COOKIE-SECRET', json.dumps(receipt.to_dict()))
+
+    def test_actual_registry_service_http_mapping_without_body_stage_or_secret(self):
+        for case in json.loads(fixture('cases.json'))['http_errors']:
+            with self.subTest(code=case['status']):
+                service = self.service()
+                response = Response(b'RAW-SECRET private payload', status=case['status'],
+                                    headers={'set-cookie': 'COOKIE-SECRET', 'x-private-url': '?token=RAW-SECRET'})
+                self.transport.responses = [response]
+                self.assert_failure(service, service.resolve(URL, {}),
+                                    case['receipt_status'], case['receipt_reason'])
+                self.assertTrue(response.closed)
+                self.assertFalse(response.read_sizes)
+                self.assertEqual(len(self.auth_calls), 1)
+
+    def test_http_failure_preserves_actual_html_fallback_for_every_code(self):
+        for code in (401, 403, 404, 410, 429, 503):
+            with self.subTest(code=code):
+                service = self.service({'primary': self.provider, 'chatgpt': self.provider})
+                denial = Response(status=code)
+                page = Response(fixture('modern.html'))
+                self.transport.responses = [denial, page]
+                receipt = service.resolve(URL, {})
+                self.assertEqual(receipt.status, 'ok')
+                self.assertEqual((receipt.result.source, receipt.result.access), ('chatgpt', 'public'))
+                self.assertEqual(receipt.result.candidates[0].mime, 'text/html')
+                self.assertTrue(denial.closed and page.closed)
+                self.assertEqual(len(self.auth_calls), 2)
+                self.assertFalse(list(self.root.iterdir()))
+                self.assertFalse(service._staged)
+                self.locators._entries.clear()  # discard this synthetic run's vault before next case
+
+    def test_typed_transport_errors_are_sanitized_and_strictly_revalidated(self):
+        class IntLike(int):
+            pass
+        for code in (100, 200, 401, 403, 404, 410, 429, 503, 599):
+            with self.subTest(code=code):
+                self.transport.responses = [FetchError('?token=RAW-SECRET cookie=COOKIE-SECRET', http_status=code)]
+                with self.assertRaises(FetchError) as caught:
+                    self.provider.resolve(URL, {})
+                error = caught.exception
+                self.assertEqual(error.http_status, code)
+                self.assertEqual(error.args, ('http_failed',))
+                self.assertEqual(vars(error), {'http_status': code})
+                self.assertIsNone(error.__cause__)
+                self.assertTrue(error.__suppress_context__)
+                self.assertNotIn('SECRET', repr(error))
+        for code in (None, '403', 403.0, True, 99, 600, IntLike(403), {'status': 403}):
+            with self.subTest(malformed=code):
+                error = FetchError('legacy-network-error RAW-SECRET')
+                error.http_status = code  # test post-construction malformed host metadata
+                self.transport.responses = [error]
+                service = self.service()
+                self.assert_failure(service, service.resolve(URL, {}), 'failed', 'resolution_failed')
+
+    def test_broken_typed_metadata_keeps_legacy_failure_and_fallback_isolation(self):
+        class Broken(FetchError):
+            def __getattribute__(self, name):
+                if name == 'http_status':
+                    raise ValueError('RAW-SECRET')
+                return super().__getattribute__(name)
+        self.transport.responses = [Broken('legacy_failure RAW-SECRET')]
+        with self.assertRaisesRegex(ChatGPTProviderError, '^network_error$'):
+            self.provider.resolve(URL, {})
+        service = self.service({'primary': self.provider, 'chatgpt': self.provider})
+        self.transport.responses = [Broken('RAW-SECRET'), Response(fixture('legacy.html'))]
+        receipt = service.resolve(URL, {})
+        self.assertEqual(receipt.status, 'ok')
+        self.assertEqual(receipt.result.kind, 'conversation')
+        self.assertFalse(list(self.root.iterdir()))
+
+    def test_cleanup_wrapper_preserves_only_explicit_typed_http_metadata(self):
+        # Inject a typed host error at the outermost cleanup wrapper. Existing
+        # discard performs local file I/O only; this is not a platform HTTP claim.
+        original = SecureFetcher.discard
+        for code in (503, None, '403', True):
+            with self.subTest(code=code):
+                def discard(fetcher, stage):
+                    original(fetcher, stage)
+                    error = FetchError('RAW-SECRET cookie=COOKIE-SECRET')
+                    error.http_status = code
+                    raise error
+                self.transport.responses = [Response(fixture('private.html'))]
+                with patch.object(SecureFetcher, 'discard', discard):
+                    if code == 503:
+                        with self.assertRaises(FetchError) as caught:
+                            self.provider.resolve(URL, {})
+                        self.assertEqual(caught.exception.args, ('http_failed',))
+                        self.assertEqual(caught.exception.http_status, 503)
+                    else:
+                        with self.assertRaisesRegex(ChatGPTProviderError, '^unsafe_resolution$'):
+                            self.provider.resolve(URL, {})
+                self.assertFalse(list(self.root.iterdir()))
+                self.assertFalse(self.locators._entries)
+
+    def test_matching_leaf_http_failures_use_frozen_aggregate_priority(self):
+        for codes, status, reason in (((404, 429), 'unavailable', 'rate_limited'),
+                                     ((429, 404), 'unavailable', 'rate_limited'),
+                                     ((410, 503), 'unavailable', 'http_unavailable'),
+                                     ((401, 403), 'needs_authorization', 'http_access_denied')):
+            with self.subTest(codes=codes):
+                service = self.service({'primary': self.provider, 'chatgpt': self.provider})
+                self.transport.responses = [Response(status=code) for code in codes]
+                self.assert_failure(service, service.resolve(URL, {}), status, reason)
+
+    def test_malformed_raw_http_status_is_not_coerced_or_guessed(self):
+        class IntLike(int):
+            pass
+        for code in ('403', 403.0, True, None, 99, 600, IntLike(403)):
+            with self.subTest(code=code):
+                response = Response(b'RAW-SECRET', status=code)
+                self.transport.responses = [response]
+                service = self.service()
+                self.assert_failure(service, service.resolve(URL, {}), 'failed', 'resolution_failed')
+                self.assertTrue(response.closed)
+                self.assertFalse(response.read_sizes)
+
+    def test_untyped_strings_attributes_and_http_causes_are_not_inferred(self):
+        untyped = ValueError('HTTP 403 token=RAW-SECRET')
+        untyped.http_status = 403
+        wrapped = FetchError('legacy_failure HTTP 429 RAW-SECRET')
+        wrapped.__cause__ = FetchError('RAW-SECRET', http_status=403)
+        for error in (untyped, wrapped, FetchError('http_failed 404 RAW-SECRET')):
+            with self.subTest(error_type=type(error).__name__):
+                self.transport.responses = [error]
+                service = self.service()
+                self.assert_failure(service, service.resolve(URL, {}), 'failed', 'resolution_failed')
+
+    def test_200_private_deleted_payloads_never_fabricate_http_status(self):
+        for name, reason in (('private.html', 'private'), ('deleted.html', 'deleted')):
+            with self.subTest(name=name):
+                self.transport.responses = [Response(fixture(name))]
+                with self.assertRaises(ChatGPTProviderError) as caught:
+                    self.provider.resolve(URL, {})
+                self.assertEqual(caught.exception.reason, reason)
+                self.assertIsNone(getattr(caught.exception, 'http_status', None))
+                self.transport.responses = [Response(fixture(name))]
+                service = self.service()
+                self.assert_failure(service, service.resolve(URL, {}), 'failed', 'resolution_failed')
+
+    def test_redirect_policy_failure_never_becomes_prior_http_status(self):
+        response = Response(status=302, headers={'location': 'https://127.0.0.1/share/abcdefgh-1234?token=RAW-SECRET'})
+        self.transport.responses = [response]
+        service = self.service()
+        self.assert_failure(service, service.resolve(URL, {}), 'failed', 'resolution_failed')
+        self.assertTrue(response.closed)
+        self.assertEqual(len(self.transport.calls), 1)
+
+    def test_nonmatching_and_probe_exceptions_do_not_supply_http_evidence(self):
+        class Nonmatching:
+            def can_handle(self, url):
+                return False
+            def resolve(self, url, context):
+                raise AssertionError('nonmatching provider must not run')
+        class BrokenProbe:
+            def can_handle(self, url):
+                raise FetchError('RAW-SECRET', http_status=403)
+            def resolve(self, url, context):
+                raise AssertionError('failed probe must not resolve')
+        service = self.service({'unmatched': Nonmatching(), 'probe': BrokenProbe()})
+        self.assert_failure(service, service.resolve(URL, {}), 'failed', 'resolution_failed')
+        service = self.service({'unmatched': Nonmatching(), 'probe': BrokenProbe(), 'chatgpt': self.provider})
+        self.transport.responses = [Response(status=429)]
+        self.assert_failure(service, service.resolve(URL, {}), 'unavailable', 'rate_limited')
+
+    def test_current_authority_gates_provider_fallback_and_result_release(self):
+        for granted in (False, None, OSError('RAW-SECRET')):
+            with self.subTest(granted_type=type(granted).__name__):
+                service = self.service({'primary': self.provider, 'chatgpt': self.provider}, granted=granted)
+                self.assert_failure(service, service.resolve(URL, {}),
+                                    'needs_authorization', 'current_authority_required')
+                self.assertFalse(self.transport.calls)
+        service = self.service({'primary': self.provider, 'chatgpt': self.provider})
+        self.transport.responses = [Response(status=403)]
+        page = Response(fixture('modern.html'))
+        original = page.read
+        def revoke(size):
+            self.granted = False
+            return original(size)
+        page.read = revoke
+        self.transport.responses.append(page)
+        receipt = service.resolve(URL, {})
+        self.assertEqual((receipt.status, receipt.reason), ('needs_authorization', 'current_authority_required'))
+        self.assertIsNone(receipt.result)
+        self.assertFalse(service._resolved)
+        self.assertFalse(service._staged)
+        self.assertFalse(list(self.root.iterdir()))
+        self.assertTrue(page.closed)
+        self.assertEqual(len(self.auth_calls), 2)
+        # An unexported host-only locator is not a grant; vault binding remains required.
 
 
 if __name__ == '__main__':

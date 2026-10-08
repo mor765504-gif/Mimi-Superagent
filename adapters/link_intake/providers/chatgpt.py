@@ -39,6 +39,18 @@ class ChatGPTProviderError(ValueError):
         super().__init__(reason)
 
 
+def _typed_http_error(exc):
+    if not isinstance(exc, FetchError):
+        return None
+    try:
+        code = exc.http_status
+    except Exception:
+        return None
+    if type(code) is int and 100 <= code <= 599:
+        return FetchError('http_failed', http_status=code)
+    return None
+
+
 def _canonical(url):
     try:
         if not isinstance(url, str) or not url or len(url) > 4096:
@@ -214,6 +226,9 @@ class ChatGPTProvider:
         except ShareError as exc:
             raise ChatGPTProviderError(exc.reason) from None
         except FetchError as exc:
+            http_error = _typed_http_error(exc)
+            if http_error is not None:
+                raise http_error from None
             reason = guard.reason
             if reason is None:
                 code = str(exc)
@@ -234,7 +249,10 @@ class ChatGPTProvider:
             if stage is not None:
                 try:
                     page_fetcher.discard(stage)
-                except Exception:
+                except Exception as exc:
+                    http_error = _typed_http_error(exc)
+                    if http_error is not None:
+                        raise http_error from None
                     # Refuse deletion of a changed/unverifiable stage; no scan/GC
                     # of staging owned by another operation. Host must reconcile.
                     raise ChatGPTProviderError('unsafe_resolution') from None
