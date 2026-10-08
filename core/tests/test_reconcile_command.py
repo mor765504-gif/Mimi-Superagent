@@ -145,3 +145,19 @@ class BriefConfirmTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+class LegacyWriteBypassTest(unittest.TestCase):
+    setUp = ReconcileCommandTest.setUp
+    tearDown = ReconcileCommandTest.tearDown
+    _event = ReconcileCommandTest._event
+    def test_even_injected_legacy_strong_proposal_cannot_write_canonical_state(self):
+        from unittest.mock import patch
+        proposal={'complete_tasks':[{'task_id':self.task,'evidence':'Synthetic match'}],
+                  'waiting_received':[{'waiting_id':self.wait,'evidence':'Synthetic reply'}],
+                  'duplicate_groups':[], 'maybe':[]}
+        with patch('assisthub_core.reconcile.reconcile',return_value=proposal):
+            result=self.store.command('reconcile_mail',{},NOW)
+        self.assertEqual((result['completed'],result['received']),([],[]))
+        self.assertEqual(self.store.conn.execute('SELECT status FROM tasks WHERE task_id=?',(self.task,)).fetchone()[0],'open')
+        self.assertEqual(self.store.conn.execute('SELECT status FROM waiting WHERE waiting_id=?',(self.wait,)).fetchone()[0],'waiting')
+        self.assertEqual(len(result['maybe']),2)

@@ -52,8 +52,10 @@ class ProjectionTest(unittest.TestCase):
         self.assignment()
         self.sync()
         self.assignment(days=9)  # Moodle moved the deadline
-        self.assertEqual(self.sync(1)["rescheduled"], 1)
-        self.assertEqual(self.rows()[0]["due_at"], (NOW + timedelta(days=9)).astimezone(timezone.utc).isoformat())
+        result = self.sync(1)
+        self.assertEqual(result["rescheduled"], 0)
+        self.assertEqual(result["review"][0]["proposed_due"], (NOW + timedelta(days=9)).isoformat())
+        self.assertEqual(self.rows()[0]["due_at"], (NOW + timedelta(days=5)).isoformat())
         self.assignment(status="Submitted for grading")
         self.assertEqual(self.sync(2)["completed"], 1)
         row = self.rows()[0]
@@ -203,3 +205,85 @@ class ProjectionTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+class D11ReviewTest(unittest.TestCase):
+    def setUp(self):
+        from assisthub_core import contracts as c
+        self.c=c
+        self.tmp=tempfile.TemporaryDirectory()
+        self.store=st.Store(Path(self.tmp.name)/'core.db',Path(self.tmp.name)/'blobs')
+        self.addCleanup(self.tmp.cleanup);self.addCleanup(self.store.close)
+
+    def observe(self, source, mid, days, kind=None):
+        due=(NOW+timedelta(days=days)).isoformat()
+        payload={'title':'Essay','submission_status':'No submissions','due_at':due} if source=='moodle' else {
+            'subject':'Essay deadline','received_at':NOW.isoformat(),'pipeline':2,'items':[{
+            'kind':'deadline','title':'Registration','course':'ABC1001','for_user':'yes','confidence':.9,
+            'evidence':'Essay is due on the stated day','due_at':due}]}
+        env=self.c.make_envelope(source,mid,kind or ('assignment' if source=='moodle' else 'email_extract'),payload,NOW.isoformat(),occurred_at=due)
+        self.store.ingest(env)
+        return env
+
+    def sync(self,source):
+        return self.store.command('sync_source_tasks' if source=='moodle' else 'sync_email_items',{},NOW)
+
+    def task(self):
+        row=self.store.conn.execute('SELECT task_id FROM tasks').fetchone()
+        return tasks._row(self.store.conn,row[0])
+
+    def test_both_real_ingested_sources_review_mismatch_without_writes(self):
+        for source in ('moodle','gmail'):
+            with self.subTest(source=source):
+                # Isolated source key/title task per iteration.
+                self.observe(source,source+'-first',3)
+                self.sync(source)
+                row=self.store.conn.execute('SELECT task_id FROM tasks WHERE origin=?',('moodle' if source=='moodle' else 'email',)).fetchone()
+                before=tasks._row(self.store.conn,row[0])
+                env=self.observe(source,source+'-first' if source=='moodle' else source+'-extension',8)
+                result=self.sync(source)
+                self.assertEqual(result['rescheduled'],0)
+                review=next(r for r in result['review'] if r['task_id']==before['task_id'])
+                ref=review['observation_ref']
+                actual=self.store.conn.execute('SELECT version,content_hash FROM source_events WHERE idempotency_key=? ORDER BY version DESC LIMIT 1',(env['idempotency_key'],)).fetchone()
+                self.assertEqual(ref,{'source':source,'idempotency_key':env['idempotency_key'],'version':actual[0],'content_hash':actual[1]})
+                self.assertEqual(review['expected_version'],before['version'])
+                self.assertEqual(tasks._row(self.store.conn,before['task_id']),before)
+                self.assertEqual(self.sync(source)['review'],result['review'])
+
+    def test_manual_due_edit_is_preserved_without_invented_old_event_provenance(self):
+        self.observe('moodle','one',3);self.sync('moodle')
+        task=self.task()
+        self.store.command('reschedule_task',{'task_id':task['task_id'],'due':'2026-10-10'},NOW)
+        before=tasks._row(self.store.conn,task['task_id'])
+        self.observe('moodle','one',9)
+        result=self.sync('moodle')
+        self.assertEqual(result['review'][0]['current_due'],before['due_at'])
+        self.assertEqual(tasks._row(self.store.conn,task['task_id']),before)
+
+    def test_no_latest_mail_arbitration_for_competing_due_claims(self):
+        self.observe('gmail','initial',3);self.sync('gmail')
+        original=self.task()
+        self.observe('gmail','extension',7);self.observe('gmail','later-conflict',5)
+        result=self.sync('gmail')
+        self.assertEqual(tasks._row(self.store.conn,original['task_id']),original)
+        self.assertEqual({r['proposed_due'] for r in result['review']},
+                         {(NOW+timedelta(days=d)).isoformat() for d in (5,7)})
+
+    def test_competing_initial_mail_claims_are_visible_unresolved(self):
+        self.observe('gmail','a',4);self.observe('gmail','b',6)
+        result=self.sync('gmail')
+        self.assertEqual(result['created'],0)
+        self.assertEqual(len(result['review']),2)
+        self.assertTrue(all(r['reason']=='ambiguous_due' for r in result['review']))
+
+    def test_equal_due_closed_task_and_proven_submission_are_preserved(self):
+        self.observe('moodle','one',3);self.sync('moodle')
+        self.assertNotIn('review',self.sync('moodle'))
+        task=self.task();self.store.command('complete_task',{'task_id':task['task_id']},NOW)
+        self.observe('moodle','one',9)
+        self.assertNotIn('review',self.sync('moodle'))
+        other=self.c.make_envelope('moodle','other','assignment',{'title':'Other','submission_status':'No submissions'},NOW.isoformat(),occurred_at=(NOW+timedelta(days=5)).isoformat())
+        self.store.ingest(other);self.sync('moodle')
+        other=self.c.make_envelope('moodle','other','assignment',{'title':'Other','submission_status':'Submitted for grading'},NOW.isoformat(),occurred_at=(NOW+timedelta(days=5)).isoformat())
+        self.store.ingest(other)
+        self.assertEqual(self.sync('moodle')['completed'],1)

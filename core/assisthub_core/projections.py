@@ -5,7 +5,7 @@ request_key, which makes the projection idempotent: running it again changes not
 It keeps the task in step with the source, and it never resurrects what the user closed:
 
   new unsubmitted assignment        -> a task is created (origin "moodle")
-  its due date changed              -> the open projected task is rescheduled
+  its due date changed              -> a visible source-bound review candidate
   it is submitted                   -> the open projected task is completed, with a note
   the user completed it themselves  -> nothing; a submitted assignment is not re-opened
   a task the user recorded by hand  -> never touched (only projected tasks are)
@@ -61,10 +61,10 @@ def _latest_assignments(conn):
 
 def _projected_task(conn, request_key):
     row = conn.execute(
-        "SELECT task_id, status, due_at, due_kind, title FROM tasks WHERE request_key = ?", (request_key,)).fetchone()
+        "SELECT task_id, status, due_at, due_kind, title, version FROM tasks WHERE request_key = ?", (request_key,)).fetchone()
     if row is None:
         return None
-    return {"task_id": row[0], "status": row[1], "due_at": row[2], "due_kind": row[3], "title": row[4]}
+    return {"task_id": row[0], "status": row[1], "due_at": row[2], "due_kind": row[3], "title": row[4], "version": row[5]}
 
 
 def is_submitted(status_text):
@@ -72,11 +72,27 @@ def is_submitted(status_text):
     return bool(status_text) and status_text.strip().lower().startswith("submitted")
 
 
+def _observation_ref(row):
+    return {field: row[field] for field in ("source", "idempotency_key", "version", "content_hash")}
+
+
+def _due_review(existing, wanted, ref, *, evidence=None, reason="review_required"):
+    # Mapping a source to a task identifies a candidate; it does NOT prove who
+    # last chose the task due date. Historical task_events cannot establish that.
+    return {"type": "due_mismatch", "task_id": existing["task_id"] if existing else None,
+            "expected_version": existing["version"] if existing else None,
+            "current_due": existing["due_at"] if existing else None,
+            "proposed_due": wanted, "observation_ref": ref, "evidence": evidence,
+            "reason": reason}
+
+
 def sync_source_tasks(conn, args, now):
     """Bring projected tasks in line with the latest Moodle assignments."""
     created = updated = completed = skipped = 0
+    review = []
     horizon_end = now + HORIZON
-    for key, payload, due_iso in _latest_assignments(conn):
+    for source_row in latest_source_events(conn, 'moodle', 'assignment'):
+        key, payload, due_iso = source_row['idempotency_key'], json.loads(source_row['payload_json']), source_row['occurred_at']
         request_key = PROJECTION_PREFIX + key
         existing = _projected_task(conn, request_key)
         submitted = is_submitted(payload.get("submission_status"))
@@ -107,12 +123,15 @@ def sync_source_tasks(conn, args, now):
             continue
         wanted_due = _utc(due) if due else None
         if existing["due_at"] != wanted_due:
-            _tasks.reschedule_task(conn, {"task_id": existing["task_id"], "due": wanted_due}, now)
-            updated += 1
+            review.append(_due_review(existing, wanted_due, _observation_ref(source_row),
+                                      evidence=payload.get("url")))
         else:
             skipped += 1
-    return {"applied": True, "reason": None, "created": created, "rescheduled": updated,
-            "completed": completed, "unchanged": skipped}
+    result = {"applied": True, "reason": None, "created": created, "rescheduled": updated,
+              "completed": completed, "unchanged": skipped}
+    if review:
+        result["review"] = sorted(review, key=lambda item: (item["task_id"], item["observation_ref"]["idempotency_key"]))
+    return result
 
 
 def _parse_class_start(class_date, class_time):
@@ -290,9 +309,9 @@ def _key(*parts):
 
 
 def _latest_extracts(conn):
-    extracts = [(r['source_event_id'], json.loads(r['payload_json']))
+    extracts = [(r['source_event_id'], json.loads(r['payload_json']), _observation_ref(r))
                 for r in latest_source_events(conn, 'gmail', 'email_extract')]
-    extracts.sort(key=lambda row: row[1].get("received_at") or "")
+    extracts.sort(key=lambda row: row[2]['idempotency_key'])
     return extracts
 
 
@@ -317,15 +336,16 @@ def _titled(item):
 
 def sync_email_items(conn, args, now):
     """Dated items read from university mail -> tasks (deadlines) and SEMI_FIXED
-    commitments (events). The latest mail about the same deadline wins, so an extension
-    moves the task. Moodle stays authoritative for its assignments; an event already in
+    commitments (events). Existing-task due mismatches are review-only with actual
+    source identity; competing initial claims are unresolved, never latest-arrival
+    arbitration. Moodle covers equivalent initial assignments; an event already in
     the schedule under a similar title is not added twice. Changes and cancellations are
     never applied here: they are counted and shown to the user. Uncertain items are
     returned as confirm notices, never projected into tasks or commitments."""
     deadlines, events = {}, {}
     low = notices = 0
-    confirm = []
-    for message_id, meta in _latest_extracts(conn):
+    confirm, review = [], []
+    for message_id, meta, observation in _latest_extracts(conn):
         for item in meta.get("items") or []:
             if item.get("for_user") == "no":
                 low += 1
@@ -340,7 +360,7 @@ def sync_email_items(conn, args, now):
             elif (item.get("confidence") or 0) < EMAIL_MIN_CONFIDENCE:
                 low += 1
             elif item.get("kind") == "deadline":
-                deadlines[_key(item.get("course"), _norm(item["title"]))] = (item, meta)
+                deadlines.setdefault(_key(item.get("course"), _norm(item["title"])), []).append((item, meta, observation))
             elif item.get("kind") == "event":
                 start = item.get("starts_at") or item.get("due_at")
                 events[_key(item.get("course"), _norm(item["title"]), (start or "")[:16])] = (item, meta)
@@ -348,25 +368,42 @@ def sync_email_items(conn, args, now):
                 notices += 1
     counts = {"created": 0, "rescheduled": 0, "events_created": 0, "covered": 0, "out_of_range": 0,
               "unchanged": 0}
-    for key, (item, meta) in deadlines.items():
-        due = _instant(item.get("due_at"))
-        if due is None or not (now < due <= now + EMAIL_TASK_HORIZON):
-            counts["out_of_range"] += 1
-            continue
-        if _moodle_covers(conn, item["title"], due):
-            counts["covered"] += 1
-            continue
+    for key, claims in sorted(deadlines.items()):
         request_key = EMAIL_DEADLINE_PREFIX + key
         existing = _projected_task(conn, request_key)
-        if existing is None:
-            _tasks.record_task(conn, {"title": _titled(item), "due": _utc(due), "origin": "email",
-                                      "request_key": request_key, "notes": _mail_note(meta, item)}, now)
-            counts["created"] += 1
-        elif existing["status"] == "open" and existing["due_at"] != _utc(due):
-            _tasks.reschedule_task(conn, {"task_id": existing["task_id"], "due": _utc(due)}, now)
-            counts["rescheduled"] += 1
-        else:
-            counts["unchanged"] += 1
+        eligible = []
+        for item, meta, observation in claims:
+            due = _instant(item.get("due_at"))
+            if due is None or not (now < due <= now + EMAIL_TASK_HORIZON):
+                counts["out_of_range"] += 1
+                continue
+            eligible.append((item, meta, observation, _utc(due)))
+        if not eligible:
+            continue
+        if existing is not None:
+            if existing["status"] != "open":
+                counts["unchanged"] += 1
+                continue
+            different = [claim for claim in eligible if claim[3] != existing["due_at"]]
+            if different:
+                for item, meta, observation, wanted in different:
+                    review.append(_due_review(existing, wanted, observation, evidence=item.get("evidence")))
+            else:
+                counts["unchanged"] += 1
+            continue
+        if len({claim[3] for claim in eligible}) > 1:
+            for item, meta, observation, wanted in eligible:
+                review.append(_due_review(None, wanted, observation, evidence=item.get("evidence"), reason="ambiguous_due"))
+            continue
+        # Equivalent claims do not need arrival arbitration. Deterministic
+        # source order chooses display provenance only, never a competing date.
+        item, meta, observation, wanted = eligible[0]
+        if _moodle_covers(conn, item["title"], _instant(wanted)):
+            counts["covered"] += 1
+            continue
+        _tasks.record_task(conn, {"title": _titled(item), "due": wanted, "origin": "email",
+                                  "request_key": request_key, "notes": _mail_note(meta, item)}, now)
+        counts["created"] += 1
     for key, (item, meta) in events.items():
         start = _instant(item.get("starts_at") or item.get("due_at"))
         if start is None or not (now < start <= now + EMAIL_EVENT_HORIZON):
@@ -394,7 +431,10 @@ def sync_email_items(conn, args, now):
                                     "notes": _mail_note(meta, item, extra), "request_key": request_key}, now)
         counts["events_created"] += 1
     confirm.sort(key=lambda notice: _instant(notice["when"]))
-    return dict(counts, applied=True, reason=None, low_confidence=low, notices=notices, confirm=confirm)
+    result = dict(counts, applied=True, reason=None, low_confidence=low, notices=notices, confirm=confirm)
+    if review:
+        result["review"] = sorted(review, key=lambda item: (item["task_id"] or "", item["observation_ref"]["idempotency_key"]))
+    return result
 
 
 COMMANDS = {"sync_source_tasks": sync_source_tasks, "sync_source_events": sync_source_events,

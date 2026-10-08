@@ -17,9 +17,10 @@ from .resources.service import ResourceService
 from .learning.service import LearningService
 from .travel.contracts import TravelError
 from .memory_service import MemoryService, validate_memory_bindings
+from .interpretation import MailInterpretationService, validate_mail_bindings
 
-SERVICE_OPS = ('research', 'resources', 'learning', 'skills_release', 'promotions', 'learning_host', 'materials', 'memory')
-HOST_ONLY_OPS = ('learning_host', 'skills_release', 'materials', 'memory')
+SERVICE_OPS = ('research', 'resources', 'learning', 'skills_release', 'promotions', 'learning_host', 'materials', 'memory', 'state_interpretation')
+HOST_ONLY_OPS = ('learning_host', 'skills_release', 'materials', 'memory', 'state_interpretation')
 RESEARCH_OPERATIONS = frozenset(('create_research_request', 'begin_attempt',
     'cancel_research_request', 'attempt_active', 'record_research_result',
     'record_usage_refs', 'read_research_result'))
@@ -59,8 +60,9 @@ def _invoke(service, operation, args):
 
 
 class CoreServiceHost:
-    def __init__(self, store, scopes=None, release_factory=None, clock=None, p34_key=None, memory_bindings=None):
+    def __init__(self, store, scopes=None, release_factory=None, clock=None, p34_key=None, memory_bindings=None, mail_bindings=None):
         memory_bindings = validate_memory_bindings(memory_bindings)
+        mail_bindings = validate_mail_bindings(mail_bindings)
         self.store = store
         self.material_staging_dir = os.environ.get('ASSISTHUB_MATERIAL_STAGING_DIR')
         self.material_max_bytes = 100*1024*1024
@@ -76,6 +78,7 @@ class CoreServiceHost:
 
         self.clock = clock or (lambda: datetime.now(timezone.utc))
         self.memory = MemoryService(store, memory_bindings, self.clock)
+        self.mail_interpretation = MailInterpretationService(store, mail_bindings, self.clock)
         self.scopes = environment_scopes() if scopes is None else scopes
         self.research, self.resources, self.learning, self.promotions = {}, {}, {}, {}
         for key, identity in self.scopes.items():
@@ -115,6 +118,12 @@ class CoreServiceHost:
     def call(self, domain, request, *, privileged=False, p34_authenticated=False):
         if domain in HOST_ONLY_OPS and not privileged:
             raise ServiceRejected("host_channel_required")
+        if domain == 'state_interpretation':
+            if (not isinstance(request, dict) or set(request) != {'scope', 'operation', 'args'}
+                    or not isinstance(request['operation'], str) or not isinstance(request['args'], dict)):
+                raise ContractError('invalid_mail_producer_request')
+            return self.mail_interpretation.call(request['operation'], request['args'], request['scope'],
+                                                 privileged=privileged)
         if domain == 'memory':
             if (not isinstance(request, dict) or set(request) != {'selector', 'operation', 'args'}
                     or not isinstance(request['operation'], str) or not isinstance(request['args'], dict)):

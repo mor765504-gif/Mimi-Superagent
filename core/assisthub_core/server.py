@@ -252,11 +252,15 @@ class CoreServer:
 
     def __init__(self, db_path, blob_dir, socket_path, *, service_scopes=None, release_factory=None, host_socket_path=None, p34_key=None,
                  tool_owner_ref="legacy", tool_scope="shared", moodle_gateway_factory=None, moodle_gateway_owner_ref=None,
-                 memory_bindings=None):
+                 memory_bindings=None, mail_bindings=None):
         from .memory_service import validate_memory_bindings
+        from .interpretation import validate_mail_bindings
         memory_bindings = validate_memory_bindings(memory_bindings)
+        mail_bindings = validate_mail_bindings(mail_bindings)
         if memory_bindings and (not host_socket_path or not os.fspath(host_socket_path).strip()):
             raise ValueError('memory_host_socket_required')
+        if mail_bindings and (not host_socket_path or not os.fspath(host_socket_path).strip()):
+            raise ValueError('mail_bindings_need_host_socket')
         self.socket_path = str(socket_path)
         if any(not isinstance(v, str) or not v.strip() for v in (tool_owner_ref, tool_scope)):
             raise ValueError('tool_context_binding_required')
@@ -273,7 +277,7 @@ class CoreServer:
         self._sock_server = None
         try:
             self.services = CoreServiceHost(self.store, service_scopes, release_factory, p34_key=p34_key,
-                                            memory_bindings=memory_bindings)
+                                            memory_bindings=memory_bindings, mail_bindings=mail_bindings)
             if moodle_gateway_factory is not None:
                 self.moodle_gateway = moodle_gateway_factory(self.store, owner_ref=moodle_gateway_owner_ref or tool_owner_ref, scope=tool_scope)
             _prepare_socket_dir(self.socket_path)
@@ -334,12 +338,12 @@ class CoreServer:
         self.stop()
 
 
-def serve(db_path, blob_dir, socket_path, *, host_socket_path=None, memory_bindings=None):
+def serve(db_path, blob_dir, socket_path, *, host_socket_path=None, memory_bindings=None, mail_bindings=None):
     """Blocking: run a CoreServer until SIGTERM/SIGINT, then shut down
     cleanly (socket unlinked, Store closed, writer lock released). Only
     installs signal handlers, so it must run on a process's main thread."""
     server = CoreServer(db_path, blob_dir, socket_path, host_socket_path=host_socket_path,
-                        memory_bindings=memory_bindings)
+                        memory_bindings=memory_bindings, mail_bindings=mail_bindings)
     server.start()
 
     stop_event = threading.Event()
@@ -419,12 +423,17 @@ def main():
         sys.exit(2)
 
     try:
+        from .interpretation import load_mail_bindings
+        mail_config = os.environ.get('ASSISTHUB_MAIL_BINDINGS_FILE')
+        if mail_config is not None and (not mail_config or not os.path.isabs(mail_config)):
+            raise ValueError('mail_config_invalid_path')
+        mail_bindings = load_mail_bindings(mail_config)
         bindings = None
         if 'ASSISTHUB_CORE_MEMORY_CONFIG' in os.environ:
             bindings = load_startup_memory_bindings(os.environ['ASSISTHUB_CORE_MEMORY_CONFIG'])
         serve(db_path, blob_dir, socket_path,
               host_socket_path=os.environ.get("ASSISTHUB_CORE_HOST_SOCKET"),
-              memory_bindings=bindings)
+              memory_bindings=bindings, mail_bindings=mail_bindings)
     except (store.WriterLockError, SocketInUseError) as exc:
         _log("error: %s" % exc)
         sys.exit(1)
