@@ -419,3 +419,78 @@ restore verifies first into an exclusively new private isolated target. Actual
 installed module origins and installed CLI consumer tests remain pending for this
 successor. No install/config/uninstall/Core/shared guard edits are authorized.
 This note is not a product retest or full product recovery/activation acceptance.
+
+
+## 2026-10-09 installed offline CLI and released-main composition
+
+This partial package adds explicit installed `backup --core-only --root
+--destination` and `restore --core-only --offline --snapshot --target` commands.
+Missing scope flags refuse nonzero before mutation. Backup uses the same install
+fence; restore verifies first and exclusively creates a new private isolated
+target. No service/socket activation, overwrite of an existing installed root,
+full-backup alias or unquarantine callback. Exit0 requires the exact scoped success
+state; `core_only`, `full_ready=false`, `runtime_activated=false` and
+`activation_status=blocked` remain explicit. Payload inclusion adds only the
+previously accepted recovery.py/capabilities.py modules.
+
+Exact CLI product91ca444eb66067a573a45430c2b15473dbc98cea changed __main__.py,
+payload.py and new test_recovery_cli.py. Worker10 new methods passed across the
+initial/focused runs plus two directly affected ownership methods. Two initial
+schema-fixture failures were caused by unclosed fixture SQLite connections;
+closing only those fixture connections retained the product guards and raw RED.
+Fresh Luna/high CLI01a11ca5-7e60-7662-8a54-5afeb91e89e9 passed10 selected methods
+with zero skips; C1 bound2040 archive files unchanged/no extras. Actual installed
+module origins, real SQLite/blob readback, source/receipt/snapshot preservation,
+required flags, contention, corruption/schema/target failures and exact command
+exit semantics were exercised. Earlier offline12558 20+1 and canonical166c ten
+remain separate fixed component receipts, not a sum or later product retest.
+
+Clean released D18 reconciliation yielded mixed5a24b67e28536000b9add2a0bf7528a288094650
+(parents91ca and d4c2d6597b183f04ca024212908efae08080875a). SAME E Sol6.1/high CLI
+01a11598-10b3-78c1-b71f-0afae4c972df performed read-only affected consumer checks
+and exited0; all product bytes stayed unchanged. Actual payload compiler emitted
+118 entries. Six D18 Core files are included: admin_cases.py, core_protocol.py,
+interpretation.py, server.py, service_host.py and store.py; installed origins and
+bytes matched. Changed Student/Google/Moodle adapter producers remain excluded,
+so their configured assembly was not inferred from Core constructor availability.
+
+Exactly two composition checks passed: one actual installed CLI
+install -> backup -> verify -> isolated restore method, and one real installed
+Core main child/socket probe with nine operations (two pings/schema19-contract1.0,
+two configured memory selector reads, public memory refusal, public/host Student
+admin and deadline refusals). Host Student operations were honestly unconfigured,
+not healthy. The owned child exited0, sockets were removed, writer lock could be
+reacquired, four Student/context/interpretation tables stayed empty and the
+ownership receipt was unchanged. Initial startup harness omitted legitimate
+compiler lock siblings and failed before launching Core; finite harness expectation
+was corrected once with raw failure preserved. No product repair or suite rerun.
+
+After executor exit, explicitly merged released PR245
+a06790374a02e97259cbdb2cb87b11062202024b and prior controller note history into
+clean1a759477a2222dd76fc4fb031ed2509afee2e592. Actual incoming delta is ONLY
+adapters/secretary_school/admin_cases.py (six finite operations now delegate to
+released Core) and its direct test. Both are absent from the measured118-entry
+payload; included Core/CLI/native files and tested consumer imports are unchanged.
+No unchanged suite repeated. Mixed runtime evidence remains5a24; final note/merge
+source is not relabelled as a product retest. Standard PR CI remains its own gate.
+
+Next concrete owner seam, requested but NOT implemented here: L
+Retention(root,authority,existing_records) requires an actual trusted
+authorize(selector, owner, task, exact resource, action) caller and exact domain
+ExistingRecords.find/resolve mapping. Its atomic record publication does not
+provide a group writer snapshot fence. Actual read/derive/export revocation and
+writer quiescence must be frozen by those owners before E can close non-Core
+restore. Stored selector/grant is never current permission. Existing P/Google/MM
+and spool consumers still need real effect/read/derive/export gates/fences;
+a manifest boolean is not enforcement. D14 format is frozen but its body/UUID/
+first_attempt_at/retry_deadline preservation is not proved by unrelated Core bytes.
+
+Installed Student is separately blocked: actual assembly entrypoint
+adapters/secretary_school/core_runtime.py::build_runtime is outside this payload;
+main/serve do not assemble Student pack/verifiers/Moodle runtime. I0/Student own
+the accepted startup/authority caller; E cannot guess a dependency allowlist or
+claim configured Student business acceptance. No new construction is authorized
+by this report. Full D08 recovery/current authority/effect quarantine, Linux
+installer services, live/native authentication, public extraction and XG4 remain
+OPEN. Legacy incompatible priority receipts and cross-filesystem hard-link limits
+remain explicit. No deployment or automatic merge; P0 retains final PR gates.
