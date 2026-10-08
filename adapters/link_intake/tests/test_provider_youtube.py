@@ -1,5 +1,7 @@
 """Offline parsing/security probes. Synthetic payloads are not live acceptance."""
 import io
+import hashlib
+import os
 import json
 from pathlib import Path
 import tempfile
@@ -14,6 +16,9 @@ from adapters.link_intake.locators import EphemeralLocators
 from adapters.link_intake.retention import HostBinding, Retention
 from adapters.link_intake.service import LinkIntakeService, ProviderRegistry
 from adapters.link_intake.providers.youtube import YouTubeProvider, YouTubeError
+from assisthub_core.server import CoreServer
+from assisthub_core.core_protocol import CoreClient, CoreUnavailable
+from dataclasses import replace
 
 FIXTURES = Path(__file__).parent / 'fixtures' / 'youtube'
 SCRATCH = '/tmp/assisthub-qle-20261007/resume-20261008/L-youtube/payload-adapt'
@@ -727,6 +732,223 @@ class YouTubePayloadTests(unittest.TestCase):
         for secret in ('SYNTHETIC_ONLY','googlevideo','sig=', 'material_ref','blob_ref','sha256'):
             self.assertNotIn(secret,wire)
         self.assert_no_stage(service)
+
+
+class YouTubeSemanticTests(unittest.TestCase):
+    """Actual YouTube HTML semantics, local Core RPC/adoption, no live network."""
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory(dir='/private/tmp/ah-qle-yosem9/tmp')
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name)
+        self.stage = self.root/'stage'; self.stage.mkdir(mode=0o700)
+        env = patch.dict(os.environ, {'ASSISTHUB_MATERIAL_STAGING_DIR':str(self.stage)})
+        env.start(); self.addCleanup(env.stop)
+        self.server = CoreServer(self.root/'db', self.root/'blobs', self.root/'public.sock',
+                                 host_socket_path=self.root/'host.sock', service_scopes={})
+        self.server.start(); self.addCleanup(self.server.stop)
+        self.client = CoreClient(self.root/'host.sock')
+        class Authority:
+            allowed = True
+            def authorize(inner, *args, **kwargs): return inner.allowed
+        class NoRecords:
+            def find(inner, *args): return None
+            def resolve(inner, *args): return None
+        self.authority = Authority()
+        self.binding = HostBinding('synthetic-owner','synthetic-task','synthetic-selector')
+        self.clock = lambda: NOW
+        self.locators = EphemeralLocators(self.binding, clock=self.clock)
+        self.transport = Transport([])
+        self.fetcher = SecureFetcher(self.stage, resolver=lambda h,p:['93.184.216.34'],
+                                     transport=self.transport, clock=self.clock)
+        self.provider = YouTubeProvider(fetcher=self.fetcher, locators=self.locators, clock=self.clock)
+        self.retention = Retention(self.root/'retained',self.authority,existing_records=NoRecords())
+        self.service = LinkIntakeService(ProviderRegistry({'youtube':self.provider}),self.fetcher,self.client,
+                                        self.retention,self.binding,self.locators,clock=self.clock)
+        self.public = (FIXTURES/'public.html').read_bytes()
+
+    def response(self, body, mime='text/html; charset=utf-8'):
+        return Response(body, status=200, headers={'content-type':mime,'content-length':str(len(body))})
+
+    def issued(self, body=None):
+        self.transport.responses = [self.response(self.public if body is None else body)]
+        receipt = self.service.resolve(URL,{})
+        self.assertEqual(receipt.status,'ok')
+        return receipt.result
+
+    def fetch_html(self, resolution, body):
+        self.transport.responses = [self.response(body)]
+        return self.service.fetch(resolution,['watch-page'])[0]
+
+    def negatives(self):
+        wrong = payload(); wrong['videoDetails']['videoId'] = 'aaaaaaaaaaa'
+        unknown = {'playabilityStatus':{'status':'UNKNOWN','reason':'unknown availability'}}
+        return [
+            ('wrong-identity',page(wrong), 'unavailable', 'unsupported'),
+            ('login',b'<html><body>Please log in cookie=SYNTHETIC_SECRET</body></html>','unavailable','unsupported'),
+            ('empty',b'',None,None),
+            ('shell',b'<!doctype html><html><body><div id="player"></div></body></html>','unavailable','unsupported'),
+            ('malformed',b'<html><script>var ytInitialPlayerResponse={bad};</script></html>','unavailable','unsupported'),
+            ('truncated',page(payload()).split(b'"streamingData"',1)[0], 'unavailable','unsupported'),
+            ('private',(FIXTURES/'private.html').read_bytes(),'needs_authorization','private'),
+            ('deleted',(FIXTURES/'deleted.html').read_bytes(),'unavailable','deleted'),
+            ('rate',(FIXTURES/'rate_limit.html').read_bytes(),'unavailable','rate_limited'),
+            ('bot',(FIXTURES/'bot_challenge.html').read_bytes(),'unavailable','unavailable'),
+            ('unknown',page(unknown),'unavailable','unavailable'),
+        ]
+
+    def assert_no_effect(self, receipt, rpc):
+        self.assertIsNone(receipt.original)
+        self.assertIsNone(receipt.result)
+        rpc.assert_not_called()
+        self.assertEqual(list(self.stage.iterdir()),[])
+        self.assertEqual(list((self.root/'blobs').iterdir()),[])
+        self.assertEqual(list(self.retention.root.iterdir()),[])
+        wire = json.dumps(receipt.to_dict())
+        for secret in ('SYNTHETIC_SECRET','SYNTHETIC_ONLY','cookie=','sig=','blob_ref','sha256'):
+            self.assertNotIn(secret,wire)
+
+    def test_supported_private_html_actual_core_adopt_readback_and_both_boundaries(self):
+        p = payload(); p['videoDetails']['isPrivate'] = True
+        original = page(p)
+        r = self.issued(original)
+        self.assertEqual(r.access,'private')
+        with patch.object(self.client,'service',wraps=self.client.service) as rpc:
+            fetched = self.fetch_html(r,original)
+            self.assertEqual(fetched.status,'ok')
+            self.assertIsNone(fetched.original)
+            rpc.assert_not_called()
+            entry = self.service._staged[fetched.result]
+            before = (entry['stage'],r,r.candidates)
+            calls = len(self.transport.calls)
+            # Direct class method is not an instance callback and reads no network.
+            method = YouTubeProvider.__dict__['validate_original']
+            with patch.object(self.transport,'open',side_effect=AssertionError('no validator refetch')):
+                self.assertIs(method(self.provider,r,entry['candidate'],entry['stage']),None)
+                adopted = self.service.adopt(fetched.result)
+            self.assertEqual(adopted.status,'ok')
+            self.assertEqual(rpc.call_count,1)
+            self.assertEqual(len(self.transport.calls),calls)
+            self.assertEqual((entry['stage'],r,r.candidates),before)
+            self.assertEqual(adopted.original.mime,'text/html')
+            self.assertEqual(adopted.original.sha256,hashlib.sha256(original).hexdigest())
+            self.assertEqual(adopted.original.source_ref['access'],'private')
+            self.assertEqual(self.service.read(adopted.result,lambda m:(self.root/'blobs'/m.blob_ref).read_bytes()),original)
+            self.assertEqual(list(self.stage.iterdir()),[])
+
+    def test_http200_negative_fetch_refuses_token_rpc_original_and_clean_stage(self):
+        r = self.issued()
+        for name,body,status,reason in self.negatives():
+            with self.subTest(name=name), patch.object(self.client,'service',wraps=self.client.service) as rpc:
+                receipt = self.fetch_html(r,body)
+                self.assertNotEqual(receipt.status,'ok')
+                if status is not None:
+                    self.assertEqual((receipt.status,receipt.reason),(status,reason))
+                self.assert_no_effect(receipt,rpc)
+
+    def test_pre_rpc_rechecks_actual_verified_stage_semantics_not_resolve_metadata(self):
+        r = self.issued()
+        for name,body,status,reason in self.negatives():
+            if not body: continue  # host already refuses empty before any token
+            with self.subTest(name=name), patch.object(self.client,'service',wraps=self.client.service) as rpc:
+                fetched = self.fetch_html(r,self.public)
+                self.assertEqual(fetched.status,'ok')
+                entry = self.service._staged[fetched.result]
+                # Supply a genuinely newly verified descriptor/bytes, so host
+                # integrity alone succeeds and the second semantic pass is decisive.
+                self.fetcher.discard(entry['stage'])
+                self.transport.responses = [self.response(body)]
+                entry['stage'] = self.fetcher.fetch(entry['candidate'],URL)
+                receipt = self.service.adopt(fetched.result)
+                self.assertEqual((receipt.status,receipt.reason),(status,reason))
+                self.assert_no_effect(receipt,rpc)
+
+    def test_constructor_context_injection_and_changed_inspection_bytes_are_supported(self):
+        provider = YouTubeProvider()
+        self.service = LinkIntakeService(ProviderRegistry({'youtube':provider}),self.fetcher,self.client,
+                                        self.retention,self.binding,self.locators,clock=self.clock,
+                                        provider_context={'fetcher':self.fetcher,'locators':self.locators,'clock':self.clock})
+        r = self.issued()
+        p = payload(); p['videoDetails']['title'] = 'Different valid stage title'
+        body = page(p)
+        fetched = self.fetch_html(r,body)
+        self.assertEqual(fetched.status,'ok')
+        adopted = self.service.adopt(fetched.result)
+        self.assertEqual(adopted.status,'ok')
+        self.assertEqual((self.root/'blobs'/adopted.original.blob_ref).read_bytes(),body)
+
+    def test_validator_rejects_wrong_trusted_identity_and_private_scope_promotion(self):
+        r = self.issued()
+        self.transport.responses = [self.response(self.public)]
+        c = r.candidates[0]
+        stage = self.fetcher.fetch(c,URL)
+        before = (stage,r,c,(self.stage/stage.name).read_bytes())
+        for bad in (replace(r,source='other'),replace(r,source_id='aaaaaaaaaaa'),
+                    replace(r,canonical_url='https://www.youtube.com/watch?v=aaaaaaaaaaa')):
+            with self.assertRaises(ProviderResolutionError) as caught:
+                self.provider.validate_original(bad,c,stage)
+            self.assertIs(type(caught.exception),ProviderResolutionError)
+            self.assertIn(caught.exception.reason,('unsupported','unavailable'))
+        self.assertEqual((stage,r,c,(self.stage/stage.name).read_bytes()),before)
+        self.fetcher.discard(stage)
+        p = payload(); p['videoDetails']['isPrivate']=True
+        receipt = self.fetch_html(r,page(p))
+        self.assertEqual((receipt.status,receipt.reason),('needs_authorization','private'))
+        self.assertEqual(list(self.stage.iterdir()),[])
+
+    def test_current_authority_after_semantic_success_is_not_bypassed(self):
+        r = self.issued()
+        self.authority.allowed=False
+        self.transport.responses=[self.response(self.public)]
+        calls=len(self.transport.calls)
+        receipt=self.service.fetch(r,['watch-page'])[0]
+        self.assertEqual(receipt.status,'needs_authorization')
+        self.assertEqual(len(self.transport.calls),calls)
+        self.authority.allowed=True
+        fetched=self.fetch_html(r,self.public)
+        self.assertEqual(fetched.status,'ok')
+        self.authority.allowed=False
+        with patch.object(self.client,'service',wraps=self.client.service) as rpc:
+            receipt=self.service.adopt(fetched.result)
+            self.assertEqual(receipt.status,'needs_authorization')
+            rpc.assert_not_called()
+        self.assertEqual(len(list(self.stage.iterdir())),1)
+        self.authority.allowed=True
+        self.assertEqual(self.service.adopt(fetched.result).status,'ok')
+
+    def test_optional_binary_survives_independent_html_refusal_without_relabel(self):
+        r=self.issued()
+        # Actual deterministic bytes satisfying existing MP4 signature checks;
+        # no decoder/playback or live recording claim.
+        binary=b'\x00\x00\x00\x18ftypisom\x00\x00\x02\x00isomiso2'+b'\x00\x00\x00\x08mdat'
+        self.transport.responses=[self.response(b'<html>login</html>'),self.response(binary,'video/mp4')]
+        html,video=self.service.fetch(r,['watch-page','format-18'])
+        self.assertNotEqual(html.status,'ok')
+        self.assertEqual(video.status,'ok')
+        adopted=self.service.adopt(video.result)
+        self.assertEqual(adopted.status,'ok')
+        self.assertEqual(adopted.original.mime,'video/mp4')
+        self.assertEqual((self.root/'blobs'/adopted.original.blob_ref).read_bytes(),binary)
+
+    def test_unknown_adoption_is_not_resubmitted_or_revalidated(self):
+        r=self.issued()
+        fetched=self.fetch_html(r,self.public)
+        self.assertEqual(fetched.status,'ok')
+        with patch.object(self.client,'service',side_effect=CoreUnavailable('synthetic uncertainty')) as rpc:
+            first=self.service.adopt(fetched.result)
+            second=self.service.adopt(fetched.result)
+        self.assertEqual((first.status,second.status),('unknown','unknown'))
+        self.assertEqual(rpc.call_count,1)
+        self.assertEqual(len(list(self.stage.iterdir())),1)
+
+
+    def test_unknown_status_text_does_not_supply_private_or_deleted_evidence(self):
+        r = self.issued()
+        for reason in ('This is a private video. Please sign in.', 'This video has been removed by the uploader.'):
+            body = page({'playabilityStatus':{'status':'FUTURE_UNKNOWN_STATE','reason':reason}})
+            with patch.object(self.client,'service',wraps=self.client.service) as rpc:
+                receipt = self.fetch_html(r,body)
+                self.assertEqual((receipt.status,receipt.reason),('unavailable','unavailable'))
+                self.assert_no_effect(receipt,rpc)
 
 
 if __name__ == '__main__':

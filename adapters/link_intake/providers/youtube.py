@@ -24,7 +24,7 @@ from ..contracts import (
     Candidate, LinkResolution, LINK_TTL_SECONDS, SHARE_TTL_SECONDS,
     instant, safe_url,
 )
-from ..fetch import SecureFetcher, FetchError, fingerprint
+from ..fetch import SecureFetcher, FetchError, VerifiedStage, fingerprint
 from ..errors import ProviderResolutionError
 from ..locators import EphemeralLocators
 
@@ -242,11 +242,37 @@ def _format(row, now, media_end):
         return None
 
 
+def _read_page_stage(fetcher, stage):
+    """Existing bounded private reader, shared by resolve and semantic validation."""
+    if (type(stage) is not VerifiedStage or type(stage.bytes) is not int
+            or not 0 < stage.bytes <= PAGE_MAX_BYTES
+            or re.fullmatch(r'stage-[0-9a-f]{32}', stage.name) is None):
+        raise FetchError('staged_page_invalid')
+    fetcher.verify(stage)
+    # Pin the staging parent and descriptor; never follow an arbitrary path.
+    root_fd = fetcher._root_fd()
+    try:
+        fd = os.open(stage.name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=root_fd)
+    finally:
+        os.close(root_fd)
+    with os.fdopen(fd, 'rb') as source:
+        before = os.fstat(source.fileno())
+        if not stat.S_ISREG(before.st_mode) or fingerprint(before) != stage.fingerprint:
+            raise FetchError('staged_file_changed')
+        data = source.read(PAGE_MAX_BYTES + 1)
+        if (len(data) != stage.bytes or len(data) > PAGE_MAX_BYTES
+                or fingerprint(os.fstat(source.fileno())) != stage.fingerprint):
+            raise FetchError('staged_file_changed')
+    fetcher.verify(stage)
+    return data
+
+
 class YouTubeProvider:
     def __init__(self, *, fetcher=None, locators=None, clock=None):
         self.fetcher = fetcher
         self.locators = locators
         self.clock = clock
+        self._original_fetcher = fetcher
 
     def can_handle(self, url) -> bool:
         try:
@@ -270,25 +296,7 @@ class YouTubeProvider:
             request = Candidate('resolution-page', 'web', 'text/html', None,
                                 'locator:resolution_page', expires_at)
             stage = bounded.fetch(request, url)
-            bounded.verify(stage)
-            # Pin the staging parent and verify the descriptor before/after read.
-            # Foundation has no public bounded-read port; keep this coupling
-            # explicit for host integration rather than bypassing private staging.
-            root_fd = bounded._root_fd()
-            try:
-                fd = os.open(stage.name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=root_fd)
-            finally:
-                os.close(root_fd)
-            with os.fdopen(fd, 'rb') as source:
-                before = os.fstat(source.fileno())
-                if not stat.S_ISREG(before.st_mode) or fingerprint(before) != stage.fingerprint:
-                    raise FetchError('staged_file_changed')
-                data = source.read(PAGE_MAX_BYTES + 1)
-                if (len(data) != stage.bytes or len(data) > PAGE_MAX_BYTES
-                        or fingerprint(os.fstat(source.fileno())) != stage.fingerprint):
-                    raise FetchError('staged_file_changed')
-            bounded.verify(stage)
-            return data
+            return _read_page_stage(bounded, stage)
         except Exception as exc:
             _propagate_http_failure(exc)
             raise YouTubeError('youtube_page_fetch_failed') from None
@@ -301,6 +309,58 @@ class YouTubeProvider:
                     # Do not delete an unknown/replaced file or expose its path.
                     raise YouTubeError('youtube_page_cleanup_failed') from None
 
+    def validate_original(self, resolution: LinkResolution, candidate: Candidate,
+                          stage: VerifiedStage) -> None:
+        """Validate actual HTML original bytes, not inspection metadata or authority.
+
+        No network/refetch, credentials, writes, deletion or metadata mutation.
+        Supported player payload/identity only; no full-page completeness or
+        equality-to-inspection promise. Binary candidates retain host policy.
+        """
+        try:
+            if type(resolution) is not LinkResolution or type(candidate) is not Candidate:
+                raise ProviderResolutionError('unsupported')
+            resolution.validate(); candidate.validate()
+            video_id, canonical_url = _identity(resolution.canonical_url)
+            if (resolution.source != 'youtube' or resolution.source_id != video_id
+                    or resolution.canonical_url != canonical_url
+                    or candidate not in resolution.candidates
+                    or candidate.candidate_id != 'watch-page' or candidate.kind != 'web'
+                    or candidate.mime != 'text/html'):
+                raise ProviderResolutionError('unsupported')
+            fetcher = self.fetcher if self.fetcher is not None else self._original_fetcher
+            if not isinstance(fetcher, SecureFetcher):
+                raise ProviderResolutionError('unavailable')
+            data = _read_page_stage(fetcher, stage)
+            try:
+                response = _player_response(data)
+            except YouTubeError:
+                raise ProviderResolutionError('unsupported') from None
+            details = _object(response.get('videoDetails'))
+            # An explicit different identity cannot supply private/deleted proof
+            # about the trusted source, even if its reason text says otherwise.
+            if details.get('videoId') is not None and details.get('videoId') != video_id:
+                raise ProviderResolutionError('unsupported')
+            status = _object(response.get('playabilityStatus')).get('status')
+            if status not in ('OK', 'ERROR', 'UNPLAYABLE', 'LOGIN_REQUIRED',
+                              'AGE_CHECK_REQUIRED', 'AGE_VERIFICATION_REQUIRED'):
+                raise ProviderResolutionError('unavailable')
+            try:
+                _check_playability(response)
+            except YouTubeError:
+                # Login/bot/age challenge alone does not prove source private.
+                raise ProviderResolutionError('unavailable') from None
+            if details.get('videoId') != video_id or type(details.get('isPrivate')) is not bool:
+                raise ProviderResolutionError('unavailable')
+            microformat = _object(_object(response.get('microformat')).get('playerMicroformatRenderer'))
+            if resolution.access == 'public' and (details['isPrivate'] or microformat.get('isUnlisted') is True):
+                raise ProviderResolutionError('private')
+            return None
+        except ProviderResolutionError:
+            raise
+        except Exception:
+            raise ProviderResolutionError('unavailable') from None
+
     def resolve(self, url, host_ctx: Mapping) -> LinkResolution:
         video_id, canonical_url = _identity(url)
         if not isinstance(host_ctx, Mapping):
@@ -310,6 +370,8 @@ class YouTubeProvider:
         clock = self.clock if self.clock is not None else host_ctx.get('clock')
         if not isinstance(fetcher, SecureFetcher) or not isinstance(locators, EphemeralLocators):
             raise YouTubeError('youtube_host_configuration_required')
+        # Remember only the effective trusted host dependency for context injection.
+        self._original_fetcher = fetcher
         clock = clock if clock is not None else fetcher.clock
         if not callable(clock):
             raise YouTubeError('youtube_host_configuration_required')
