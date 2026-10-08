@@ -234,6 +234,12 @@ class EventCommandsTest(unittest.TestCase):
         self.assertEqual(self.cmd("confirm_event", event_id="nope")["reason"], "not_found")
 
     def test_deadline_bounded_plan_persists_and_replanning_does_not_duplicate(self):
+        from unittest.mock import patch
+        # This legacy semantic test already fixes historical NOW. Its elapsed
+        # host clock is fixed here; separate D13 tests cover actual elapsed time.
+        clock = patch('assisthub_core.store.time.monotonic', return_value=100.0)
+        clock.start()
+        self.addCleanup(clock.stop)
         receipt = self.cmd('record_task', title='T16 persisted', due=local(23, '10:00').isoformat())
         task_id = receipt['task']['task_id']
         self.store.conn.execute('UPDATE tasks SET estimate_minutes=120 WHERE task_id=?', (task_id,))
@@ -284,6 +290,34 @@ class MigrationTest(unittest.TestCase):
                 s.close()
         finally:
             shutil.rmtree(tmp)
+
+
+
+
+class StableSchedulingTest(unittest.TestCase):
+    def test_equally_feasible_old_plan_beats_earliest_day_reshuffle(self):
+        old=[{'task_id':'old','plan_date':'2026-09-25','minutes':60}]
+        result=scheduling.plan(NOW,[task('old',60)],[],existing_plans=old)
+        self.assertEqual([(p['plan_date'],p['minutes']) for p in result['day_plans']],[('2026-09-25',60)])
+
+    def test_deadline_improvement_releases_old_slot_for_urgent_work(self):
+        old=[{'task_id':'later','plan_date':'2026-09-23','minutes':360}]
+        result=scheduling.plan(NOW,[task('later',360),task('urgent',360,'2026-09-23','date')],[],existing_plans=old)
+        self.assertEqual([(p['task_id'],p['plan_date'],p['minutes']) for p in result['day_plans']],
+                         [('urgent','2026-09-23',360),('later','2026-09-24',360)])
+
+    def test_explicit_earliest_start_clips_available_minutes(self):
+        item=task('late start',360)
+        item['earliest_start']=local(23,'21:00').isoformat()
+        result=scheduling.plan(NOW,[item],[])
+        self.assertEqual(result['day_plans'][0]['minutes'],60)
+
+    def test_feasible_fragmented_old_assignment_is_retained_exactly(self):
+        old=[{'task_id':'old','plan_date':'2026-09-25','minutes':30},
+             {'task_id':'old','plan_date':'2026-09-26','minutes':30}]
+        result=scheduling.plan(NOW,[task('old',60)],[],existing_plans=old)
+        self.assertEqual([(p['plan_date'],p['minutes']) for p in result['day_plans']],
+                         [('2026-09-25',30),('2026-09-26',30)])
 
 
 if __name__ == "__main__":
