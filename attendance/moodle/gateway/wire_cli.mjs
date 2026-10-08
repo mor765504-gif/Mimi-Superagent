@@ -4,6 +4,7 @@ import {pathToFileURL} from 'node:url';
 import {handleRequest} from './cli.mjs';
 import {createTransport} from './transport.mjs';
 import {detectChanges} from './changes.mjs';
+import {readStagedEvidence} from './files.mjs';
 import {GatewayRequest,GatewayResult,PROTOCOL_VERSION} from './contracts.mjs';
 
 const response=(rid,outcome,data=null,gaps=[],evidence=[],code=null)=>GatewayResult({protocol_version:PROTOCOL_VERSION,request_id:rid,outcome,data,coverage_gaps:gaps,evidence,error:code?{code,message:'Moodle gateway unavailable'}:null});
@@ -11,7 +12,7 @@ const request=(r,operation,params)=>({...r,operation,params});
 function assignment(item) {
   return item.module_type==='assign' && item.module_instance_id?{...item,object_ref:{...item.object_ref,kind:'assignment',object_id:item.module_instance_id}}:item;
 }
-async function catalog(r,host) {
+async function catalog(r,host,preserveDuplicates=false) {
   let cursor=null,objects=[],courses=[],gaps=[],evidence=[];
   for(let i=0;i<32;i++) {
     const value=await handleRequest(request(r,'catalog',{scope:{site_ref:host.site_ref,account_ref:host.account_ref},cursor}),host);
@@ -20,9 +21,26 @@ async function catalog(r,host) {
     cursor=value.data.cursor;if(!cursor)break;
   }
   if(cursor)gaps.push({name:'catalog:page_budget',status:'budget_exceeded'});
-  objects=[...new Map(objects.map(o=>[JSON.stringify(o.object_ref),o])).values()];
+  if(!preserveDuplicates)objects=[...new Map(objects.map(o=>[JSON.stringify(o.object_ref),o])).values()];
   courses=[...new Map(courses.map(c=>[String(c.course_id),c])).values()];
   return response(r.request_id,gaps.length?'partial':'ok',{objects,courses,cursor},gaps,evidence);
+}
+async function adoptionMetadata(value) {
+  if(!value.data || !['ok','partial'].includes(value.outcome))return value;
+  const originals=new Map();
+  async function visit(item) {
+    if(!item || typeof item!=='object')return;
+    if(item.source_ref && ['original','web_snapshot'].includes(item.kind) && item.blob_ref?.startsWith('staging:')) {
+      // The registry verifies source metadata, private file and digest. Size is
+      // measured from actual bytes, never inferred from a public EvidenceRef.
+      const bytes=await readStagedEvidence(item);
+      if(!originals.has(item.sha256))originals.set(item.sha256,{staging_ref:item.blob_ref,sha256:item.sha256,size:bytes.length});
+      return;
+    }
+    for(const child of Object.values(item))await visit(child);
+  }
+  await visit(value);
+  return {...value,data:{...value.data,originals:[...originals.values()]}};
 }
 export async function handleWireRequest(input,host={}) {
   const rid=typeof input?.request_id==='string'&&/^[A-Za-z0-9_.:-]{1,128}$/.test(input.request_id)?input.request_id:'invalid-request';
@@ -38,18 +56,25 @@ export async function handleWireRequest(input,host={}) {
       if(identity.outcome!=='ok')return {...identity,request_id:rid};
     }
     if(r.operation==='read') {
-      if(p.object_ref?.kind!=='assignment')return handleRequest(request(r,'read',{object_ref:p.object_ref}),host);
+      if(p.object_ref?.kind==='course_module') {
+        const index=await catalog(r,host,true);
+        if(!['ok','partial'].includes(index.outcome))return index;
+        const candidates=index.data.objects.filter(item=>['site_ref','account_ref','course_id','kind','object_id']
+          .every(key=>item.object_ref?.[key]===p.object_ref[key]));
+        if(candidates.length!==1)return response(rid,'denied',null,[],[],'assignment_reference_unresolved');
+        if(candidates[0].module_type!=='assign')return handleRequest(request(r,'read',{object_ref:p.object_ref}),host);
+      }else if(p.object_ref?.kind!=='assignment')return handleRequest(request(r,'read',{object_ref:p.object_ref}),host);
       // G2 reads pages/books/forums; G3 already owns assignment parsing and
       // excluding personal feedback. Reuse it for the assignment refs returned
       // by search instead of letting G2 report an unsupported module.
-      const value=await handleRequest(request(r,'bundle',{assignment_ref:p.object_ref,
-        include_personal:false,freshness:'refresh'}),{...host,coreBundle:true});
+      const value=await adoptionMetadata(await handleRequest(request(r,'bundle',{assignment_ref:p.object_ref,
+        include_personal:false,freshness:'refresh'}),{...host,coreBundle:true}));
       if(!value.data?.bundle)return value;
       return {...value,data:{object_ref:p.object_ref,content:value.data.bundle,originals:value.data.originals}};
     }
-    if(r.operation==='bundle')return handleRequest(request(r,'bundle',{
+    if(r.operation==='bundle')return await adoptionMetadata(await handleRequest(request(r,'bundle',{
       ...(p.object_ref?{assignment_ref:p.object_ref}:{query:p.query}),include_personal:p.include_personal??false,
-      freshness:'refresh'}),{...host,coreBundle:true});
+      freshness:'refresh'}),{...host,coreBundle:true}));
     const index=await catalog(r,host);if(!['ok','partial'].includes(index.outcome))return index;
     const scope=p.scope??{};
     if(Object.keys(scope).some(k=>!['course','term','campus','kind'].includes(k)))return response(rid,'denied',null,[],[],'invalid_scope');

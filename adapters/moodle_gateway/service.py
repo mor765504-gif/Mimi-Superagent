@@ -6,7 +6,8 @@ Port contracts (I0 supplies the production implementations):
   adopt_original(staging_ref, *, media_type, sha256, size) -> Core blob reference
   ingest(envelope) -> validated Core receipt
   enqueue_job(kind, payload, dedupe_key) -> {job_ref}
-G3 supplies data.originals [{staging_ref, sha256, size}] alongside G0 evidence;
+G3 supplies data.originals [{staging_ref, sha256, size}] for staged originals
+and web snapshots alongside G0 evidence;
 opaque staging references stay private and are never model arguments/results.
 """
 import copy
@@ -193,6 +194,8 @@ class MoodleGatewayService:
                 mapped['data'] = None
             data = result.get('data')
             b = data.get('bundle') if isinstance(data, dict) else None
+            if b is None and isinstance(data, dict) and isinstance(data.get('content'), dict) and 'assignment_ref' in data['content']:
+                b = data['content']
             if b is None and isinstance(data, dict) and 'assignment_ref' in data:
                 b = data
             if b is not None:
@@ -227,7 +230,7 @@ class MoodleGatewayService:
         adopted, total = {}, 0
         private_evidence = []
         for ev in _evidences(result):
-            if ev['kind'] != 'original':
+            if ev['kind'] != 'original' and not (ev['kind'] == 'web_snapshot' and ev['blob_ref'].startswith('staging:')):
                 continue
             sha = ev['sha256']
             if sha not in adopted:
@@ -245,6 +248,8 @@ class MoodleGatewayService:
                 if ref != {'sha256': sha, 'media_type': ev['mime'], 'bytes': size}:
                     raise ValueError('Adopt receipt hash/size mismatch')
                 adopted[sha] = ref
+            if adopted[sha]['media_type'] != ev['mime']:
+                raise ValueError('Conflicting evidence MIME')
             ev['blob_ref'] = 'blob:'+sha
             private_evidence.append(dict(ev, size=adopted[sha]['bytes']))
         return blob_refs_for(private_evidence)
@@ -283,6 +288,8 @@ class MoodleGatewayService:
             stored['outcome'] = 'partial'
             stored['coverage_gaps'].append({'name': 'original_adoption_pending', 'status': 'not_checked'})
             b = stored['data'].get('bundle') if isinstance(stored['data'], dict) else None
+            if b is None and isinstance(stored['data'], dict) and isinstance(stored['data'].get('content'), dict) and 'assignment_ref' in stored['data']['content']:
+                b = stored['data']['content']
             if b is None and isinstance(stored['data'], dict) and 'assignment_ref' in stored['data']:
                 b = stored['data']
             if b is not None:
