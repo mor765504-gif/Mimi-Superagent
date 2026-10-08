@@ -25,12 +25,13 @@ def refused():
 
 
 class SchoolBroker:
-    def __init__(self, store, verifier, *, provider_env, spool_dir, transport=None, release=None, moodle=None):
+    def __init__(self, store, verifier, *, provider_env, spool_dir, transport=None, release=None, moodle=None, student=None):
         self.store, self.verifier = store, verifier
         self.provider_env, self.spool_dir, self.transport = provider_env, spool_dir, transport
         self.learning = LearningService(store, verifier.owner)
         self.release = release
         self.moodle = moodle
+        self.student = student
         self._tokens = {}; self._lock = threading.Lock()
         self._slots = threading.BoundedSemaphore(2)
 
@@ -133,6 +134,12 @@ class SchoolBroker:
         executing_host=False
         try:
             event=self.verifier.verify(credential,name,args)
+            from .school_commands import STUDENT_COMMANDS, parse_command
+            if name in STUDENT_COMMANDS:
+                if parse_command(event['text']) != (name,args): return refused()
+                if self.student is None:
+                    return {'applied':False, 'status':'unavailable', 'reason':'student_pack_unconfigured'}
+                return await asyncio.to_thread(self.student.call, name, args, credential, event)
             if name in ('draft_school_skill','stage_school_skill','confirm_school_release'):
                 from .school_commands import parse_command
                 if parse_command(event['text'])!=(name,args):return refused()

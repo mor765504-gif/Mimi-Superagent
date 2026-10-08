@@ -262,3 +262,13 @@ class AdminCaseConsumer:
         c._nonblank(case_id,'case_id')
         if self.port is None: return {'status':'unavailable','reason':'student_admin_unconfigured'}
         return self.port.read_admin_case(case_id)
+
+    def create_from_turn(self,kind,subject,credential):
+        """Existing signed host entry only. Core derives its durable key.
+
+        No source/phase is synthesized; the old conn evaluators above remain
+        until I0's frozen Core extraction is available for a coordinated switch.
+        """
+        c._nonblank(kind,'kind',500); c._nonblank(subject,'subject',500)
+        if self.port is None: return {'applied':False,'reason':'student_admin_unconfigured'}
+        return self.port.command('create_admin_case',{'kind':kind,'subject':subject,'credential':credential})
