@@ -27,6 +27,7 @@ import argparse
 import json
 import os
 import re
+import stat
 import sys
 import threading
 import time
@@ -793,19 +794,101 @@ def account_scope(api):
     return str(address).strip().lower()
 
 
+def load_student_runtime(path, admin_selector):
+    """Extract the explicit grant from the existing private runtime JSON only.
+
+    Open each path component without following symlinks. Check the final descriptor
+    before a bounded read, including nonblocking refusal of devices/FIFOs. No other
+    runtime field is interpreted, and failures never disclose private file contents.
+    """
+    from assisthub_core.interpretation import validate_student_pack
+    fd = None
+    try:
+        contracts._nonblank(admin_selector, "admin selector")
+        runtime = Path(path)
+        contracts._require(runtime.is_absolute() and '..' not in runtime.parts,
+                           "student_runtime_unconfigured")
+        directory_flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_NONBLOCK
+        fd = os.open('/', directory_flags)
+        for component in runtime.parts[1:-1]:
+            child = os.open(component, directory_flags, dir_fd=fd)
+            os.close(fd)
+            fd = child
+        child = os.open(runtime.name or '.', os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=fd)
+        os.close(fd)
+        fd = child
+        info = os.fstat(fd)
+        contracts._require(stat.S_ISREG(info.st_mode) and info.st_uid in (0, os.geteuid())
+                           and not info.st_mode & 0o077 and info.st_size <= 65536,
+                           "student_runtime_unconfigured")
+        content = bytearray()
+        while len(content) <= 65536:
+            chunk = os.read(fd, 65537 - len(content))
+            if not chunk:
+                break
+            content.extend(chunk)
+        contracts._require(len(content) <= 65536, "student_runtime_unconfigured")
+        document = json.loads(content.decode('utf-8'))
+        contracts._require(isinstance(document, dict) and 'student_pack' in document
+                           and isinstance(document['student_pack'], dict), "student_runtime_unconfigured")
+        pack = validate_student_pack(document['student_pack'])
+        grant = pack['admin_grants'].get(admin_selector)
+        contracts._require(grant is not None and 'read_admin_case' in grant['operations'],
+                           "student_runtime_unconfigured")
+        return pack
+    except (OSError, ValueError, TypeError, RecursionError):
+        raise contracts.ContractError("student_runtime_unconfigured") from None
+    finally:
+        if fd is not None:
+            os.close(fd)
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(prog="python -m adapters.google_sources.watch")
     parser.add_argument("--once", action="store_true")
     parser.add_argument("--semantic-mail", action="store_true", help="Use the finite trusted host producer route (requires I0 wiring)")
     parser.add_argument("--semantic-selector", default="mail-reader", help="Host-configured producer selector; never model input")
+    parser.add_argument("--student-runtime-config", help="Existing absolute private runtime JSON; requires --admin-selector and --semantic-mail")
+    parser.add_argument("--admin-selector", help="Explicit configured admin grant; requires --student-runtime-config")
     bounds = parser.add_mutually_exclusive_group()
     bounds.add_argument("--backfill-days", type=int)
     bounds.add_argument("--backfill-since", type=lambda value: uni_mail.since_date(value).isoformat())
     args = parser.parse_args(argv)
+    student_pack = None
+    admin_enabled = args.student_runtime_config is not None or args.admin_selector is not None
+    ordinary_socket = os.environ.get("ASSISTHUB_CORE_SOCKET", "/run/assisthub-core/core.sock")
+    state_path = os.environ.get("ASSISTHUB_MAIL_STATE", "/var/lib/assisthub-mail/state.json")
+    host_socket = os.environ.get("ASSISTHUB_CORE_HOST_SOCKET")
+    if admin_enabled:
+        try:
+            contracts._require(args.student_runtime_config is not None and args.admin_selector is not None
+                               and args.semantic_mail, "student_runtime_unconfigured")
+            contracts._nonblank(host_socket, "host socket")
+            contracts._nonblank(ordinary_socket, "ordinary socket")
+            contracts._nonblank(args.semantic_selector, "trusted mail producer selector")
+            contracts._require(Path(host_socket).resolve() != Path(ordinary_socket).resolve(),
+                               "student_runtime_unconfigured")
+            student_pack = load_student_runtime(args.student_runtime_config, args.admin_selector)
+            contracts._require(Path(student_pack['checkpoint_dir']).resolve() !=
+                               (Path(state_path).parent / mail_processing.DIR_NAME).resolve(),
+                               "student_runtime_unconfigured")
+        except (OSError, ValueError, TypeError, RuntimeError):
+            _log(ok=False, error="student_runtime_unconfigured")
+            return 2
     try:
         api = GoogleApi(_credentials())
-        core = CoreClient(os.environ.get("ASSISTHUB_CORE_SOCKET", "/run/assisthub-core/core.sock"))
-        state = State(os.environ.get("ASSISTHUB_MAIL_STATE", "/var/lib/assisthub-mail/state.json"))
+        if admin_enabled:
+            try:
+                account = gmail.normalize_account(account_scope(api))
+                contracts._require(account == student_pack['admin_grants'][args.admin_selector]['mail_account_ref'],
+                                   "student_runtime_mailbox_unverified")
+            except (GoogleError, GoogleUnknown, OSError, ValueError, TypeError, AttributeError):
+                _log(ok=False, error="student_runtime_mailbox_unverified")
+                return 2
+        else:
+            account = lambda: account_scope(api)
+        core = CoreClient(ordinary_socket)
+        state = State(state_path)
     except (OSError, ValueError) as exc:
         _log(ok=False, error=str(exc)[:200])
         return 2
@@ -815,13 +898,13 @@ def main(argv=None):
         model = None
     semantic_core = None
     if args.semantic_mail:
-        host_socket = os.environ.get("ASSISTHUB_CORE_HOST_SOCKET")
         if not host_socket:
             _log(ok=False, error="semantic_mail_host_socket_unconfigured")
             return 2
         semantic_core = CoreClient(host_socket)
-    watcher = Watcher(api, core, state, model, account=lambda: account_scope(api),
-                      semantic_core=semantic_core, semantic_selector=args.semantic_selector)
+    watcher = Watcher(api, core, state, model, account=account,
+                      semantic_core=semantic_core, semantic_selector=args.semantic_selector,
+                      student_pack=student_pack, admin_selector=args.admin_selector)
     if args.backfill_days is not None or args.backfill_since is not None:
         _log(backfill=watcher.backfill(args.backfill_days, since=args.backfill_since))
     while True:
