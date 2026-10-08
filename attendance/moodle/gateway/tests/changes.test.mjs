@@ -111,3 +111,37 @@ test('own object budget has resumable cursor and total scan timeout freezes scop
   const expired=await scan(transport(),checkpoint(),{...options,now:()=>clock+=10,policy:{forceRefresh:true,max_duration_ms:5}});
   assert.equal(expired.outcome,'partial');assert.equal(expired.data.changes.length,0);
 });
+
+test('orphan cm with section_not_listed does not freeze watermark and advances catalog checkpoint',async()=>{
+  const object={course_id:41,module_type:'forum',object_ref:ref('course_module',999),name:'Orphaned activity'};
+  const gaps=[
+    {name:'cm:41:999:section_not_listed',status:'not_checked'},
+    {name:'section:41:100:parent_section_not_listed',status:'not_checked'},
+    {name:'module:41:998',status:'not_checked'},
+  ];
+  const catalog=async()=>reply({courses:[],objects:[object]},'partial',gaps);
+  const readObject=async()=>reply({text:'orphan content'});
+  const r=await scan(transport(),checkpoint(),{policy:{forceRefresh:true},catalog,readObject});
+  assert.equal(r.outcome,'ok');
+  assert.equal(r.data.proposed_checkpoint[key].watermark,START-120000);
+  assert.equal(r.data.proposed_checkpoint[key].catalog_checked_at,START);
+  assert.equal(r.data.proposed_checkpoint[key].objects.length,1);
+  assert.equal(r.data.changes.length,1);
+});
+
+test('course-specific fatal gap freezes only affected course while orphan cm advances',async()=>{
+  const s={...scope,courses:[41,42],surfaces:['forum']}, k2=scopeKey({...scope,course_id:42},'forum');
+  const cp={...checkpoint(),[k2]:{...checkpoint()[key]}};
+  const o41={course_id:41,module_type:'forum',object_ref:ref('course_module',101)};
+  const o42={course_id:42,module_type:'forum',object_ref:ref('course_module',102)};
+  const gaps=[
+    {name:'cm:41:101:section_not_listed',status:'not_checked'},
+    {name:'course:42:state',status:'not_checked'},
+  ];
+  const catalog=async()=>reply({courses:[],objects:[o41,o42]},'partial',gaps);
+  const readObject=async()=>reply({text:'ok'});
+  const r=await detectChanges(transport([reply({instances:[]}),reply({instances:[]})]),s,cp,{now:()=>START,policy:{forceRefresh:true},catalog,readObject});
+  assert.equal(r.outcome,'partial');
+  assert.equal(r.data.proposed_checkpoint[key].watermark,START-120000);
+  assert.deepEqual(r.data.proposed_checkpoint[k2],cp[k2]);
+});
