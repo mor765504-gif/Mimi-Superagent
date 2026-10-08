@@ -486,6 +486,13 @@ class RedditProvider:
         except RedditResolutionError:
             raise
         except FetchError as exc:
+            try:
+                code = getattr(exc, 'http_status', None)
+            except Exception:
+                code = None
+            if type(code) is int and 100 <= code <= 599:
+                raise FetchError('http_failed', http_status=code) from None
+            # Preserve legacy reason labels only; text never supplies HTTP metadata.
             reason = 'reddit_http_unavailable' if str(exc) == 'http_failed' else 'reddit_page_fetch_failed'
             raise RedditResolutionError(reason) from None
         except Exception:

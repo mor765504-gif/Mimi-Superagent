@@ -1,9 +1,11 @@
 """Offline leaf checks using real SecureFetcher staging and bound locators."""
 from datetime import datetime, timedelta, timezone
+from dataclasses import replace
 import io
 import json
 from pathlib import Path
 import tempfile
+import traceback
 import unittest
 from unittest.mock import patch
 
@@ -11,12 +13,12 @@ from adapters.link_intake.contracts import LinkResolution
 from adapters.link_intake.fetch import FetchError, SecureFetcher
 from adapters.link_intake.locators import EphemeralLocators
 from adapters.link_intake.providers.reddit import RedditProvider, RedditResolutionError
-from adapters.link_intake.retention import AuthorizationError, HostBinding
+from adapters.link_intake.retention import AuthorizationError, HostBinding, Retention
 from adapters.link_intake.service import LinkIntakeService, ProviderRegistry
 
 
 FIXTURES = Path(__file__).parent / 'fixtures' / 'reddit'
-SCRATCH = Path('/tmp/assisthub-qle-20261007/L-reddit')
+SCRATCH = Path('/tmp/assisthub-qle-20261007/resume-20261008/L-reddit')
 URL = 'https://www.reddit.com/r/synthetic/comments/abc123/a_title/'
 COMMENT_URL = URL + 'def456/'
 NOW = datetime(2026, 10, 7, tzinfo=timezone.utc)
@@ -287,16 +289,19 @@ class RedditTests(unittest.TestCase):
                 self.provider.resolve(URL, {})
             self.assertFalse(list(self.root.iterdir()))
 
-    def test_non_200_statuses_remain_honestly_generic_and_no_retry(self):
-        for status in (403, 404, 429, 503):
+    def test_non_200_statuses_preserve_typed_http_without_retry_or_body_read(self):
+        for status in (100, 401, 403, 404, 410, 429, 503, 599):
             response = Response(b'private/raw?token=synthetic-only', status=status)
             self.transport.responses.append(response)
             count = len(self.transport.calls)
-            with self.assertRaisesRegex(RedditResolutionError, '^reddit_http_unavailable$') as raised:
+            with self.assertRaisesRegex(FetchError, '^http_failed$') as raised:
                 self.provider.resolve(URL, {})
+            self.assertEqual(raised.exception.http_status, status)
+            self.assertEqual(vars(raised.exception), {'http_status': status})
             self.assertTrue(raised.exception.__suppress_context__)
             self.assertEqual(len(self.transport.calls), count + 1)
             self.assertTrue(response.closed)
+            self.assertFalse(response.read_sizes)
             self.assertFalse(list(self.root.iterdir()))
 
     def test_html_metadata_snapshot_and_real_media(self):
@@ -497,6 +502,320 @@ class RedditTests(unittest.TestCase):
 
         result = ProviderRegistry({'reddit': self.provider, 'fixture': Backup()}).resolve(URL, {})
         self.assertEqual(result.source, 'fixture')
+
+
+class RedditHTTPStatusTests(unittest.TestCase):
+    """Real leaf/fetch/registry/service; offline replies and no Core invocation."""
+
+    load = RedditTests.load
+    queue = RedditTests.queue
+
+    def setUp(self):
+        RedditTests.setUp(self)
+
+    def service(self, providers=None, authority=None):
+        class CurrentAuthority:
+            def authorize(inner, selector, **kwargs):
+                return True
+
+        temp = tempfile.TemporaryDirectory(dir=SCRATCH)
+        self.addCleanup(temp.cleanup)
+        retention = Retention(Path(temp.name) / 'retained', authority or CurrentAuthority())
+        self.core_calls = []
+
+        class CoreForbidden:
+            def service(inner, *args):
+                self.core_calls.append(args)
+                raise AssertionError('resolve must never call Core')
+
+        return LinkIntakeService(ProviderRegistry(providers or {'reddit': self.provider}),
+                                 self.fetcher, CoreForbidden(), retention, self.binding,
+                                 self.vault, clock=self.clock)
+
+    def http_response(self, code):
+        response = Response(b'synthetic-secret body https://private.invalid/?token=synthetic-secret',
+                            status=code, headers={'set-cookie': 'synthetic-secret',
+                                                 'x-private-url': 'https://private.invalid/?token=synthetic-secret'})
+        self.transport.responses.append(response)
+        return response
+
+    def fallback(self):
+        calls = []
+
+        class Fallback:
+            def can_handle(inner, url):
+                return True
+
+            def resolve(inner, url, ctx):
+                from adapters.link_intake.tests.test_contracts import resolution
+                calls.append(url)
+                return replace(resolution(), source='fallback')
+
+        return Fallback(), calls
+
+    def assert_failure(self, service, receipt, status, reason):
+        self.assertEqual((receipt.phase, receipt.status, receipt.reason), ('resolve', status, reason))
+        self.assertIsNone(receipt.result)
+        self.assertIsNone(receipt.original)
+        self.assertFalse(service._resolved)
+        self.assertFalse(service._staged)
+        self.assertFalse(self.vault._entries)
+        self.assertFalse(list(self.root.iterdir()))
+        self.assertFalse(self.core_calls)
+        encoded = json.dumps(receipt.to_dict())
+        self.assertFalse(any(marker in encoded for marker in
+                             ('synthetic-secret', 'private.invalid', 'locator:', 'cookie', 'token=')))
+
+    def test_actual_registry_service_maps_terminal_http_for_json_and_html_modes(self):
+        expected = {401: ('needs_authorization', 'http_access_denied'),
+                    403: ('needs_authorization', 'http_access_denied'),
+                    404: ('unavailable', 'not_found'), 410: ('unavailable', 'not_found'),
+                    429: ('unavailable', 'rate_limited'),
+                    100: ('unavailable', 'http_unavailable'), 201: ('unavailable', 'http_unavailable'),
+                    418: ('unavailable', 'http_unavailable'), 500: ('unavailable', 'http_unavailable'),
+                    503: ('unavailable', 'http_unavailable'), 599: ('unavailable', 'http_unavailable')}
+        for page_format in ('json', 'html'):
+            self.provider.page_format = page_format
+            for code, (status, reason) in expected.items():
+                with self.subTest(page_format=page_format, code=code):
+                    response = self.http_response(code)
+                    service = self.service()
+                    count = len(self.transport.calls)
+                    self.assert_failure(service, service.resolve(URL), status, reason)
+                    self.assertEqual(len(self.transport.calls), count + 1)
+                    self.assertTrue(response.closed)
+                    self.assertFalse(response.read_sizes)
+                    self.assertEqual(self.transport.calls[-1][1], ('93.184.216.34',))
+
+    def test_typed_error_is_sanitized_even_when_legacy_args_and_context_have_secrets(self):
+        for code in (100, 401, 403, 404, 410, 429, 503, 599):
+            error = FetchError('https://private.invalid/?cookie=synthetic-secret', http_status=code)
+            with self.subTest(code=code), patch.object(SecureFetcher, 'fetch', side_effect=error):
+                with self.assertRaises(FetchError) as caught:
+                    self.provider.resolve(URL, {})
+                self.assertEqual(caught.exception.args, ('http_failed',))
+                self.assertEqual(vars(caught.exception), {'http_status': code})
+                self.assertIsNone(caught.exception.__cause__)
+                self.assertTrue(caught.exception.__suppress_context__)
+                rendered = ''.join(traceback.format_exception(caught.exception))
+                self.assertFalse('synthetic-secret' in rendered)
+                self.assertFalse('private.invalid' in rendered)
+                service = self.service()
+                receipt = service.resolve(URL)
+                self.assertFalse('synthetic-secret' in json.dumps(receipt.to_dict()))
+            self.assertFalse(list(self.root.iterdir()))
+            self.assertFalse(self.vault._entries)
+
+    def test_mutated_missing_or_broken_http_metadata_is_not_coerced(self):
+        class IntLike(int):
+            pass
+
+        class BrokenMetadata(FetchError):
+            def __getattribute__(inner, name):
+                if name == 'http_status':
+                    raise RuntimeError('synthetic-secret')
+                return super().__getattribute__(name)
+
+        errors = []
+        for value in (None, '403', 403.0, True, False, 99, 600, {'status': 403}, IntLike(403)):
+            error = FetchError('untrusted status=403 synthetic-secret')
+            error.http_status = value
+            errors.append(error)
+        missing = FetchError('untrusted status=403 synthetic-secret')
+        del missing.http_status
+        errors.extend((missing, BrokenMetadata('untrusted status=403 synthetic-secret')))
+        for index, error in enumerate(errors):
+            with self.subTest(index=index), patch.object(SecureFetcher, 'fetch', side_effect=error):
+                with self.assertRaises(RedditResolutionError) as caught:
+                    self.provider.resolve(URL, {})
+                self.assertEqual(str(caught.exception), 'reddit_page_fetch_failed')
+                self.assertFalse(isinstance(caught.exception, FetchError))
+                service = self.service()
+                self.assert_failure(service, service.resolve(URL), 'failed', 'resolution_failed')
+
+    def test_malformed_terminal_response_status_has_no_http_classification(self):
+        class IntLike(int):
+            pass
+
+        for code in ('401', 403.0, True, None, 99, 600, IntLike(429)):
+            with self.subTest(type=type(code).__name__):
+                response = self.http_response(code)
+                service = self.service()
+                self.assert_failure(service, service.resolve(URL), 'failed', 'resolution_failed')
+                self.assertTrue(response.closed)
+                self.assertFalse(response.read_sizes)
+
+    def test_legacy_non_http_errors_keep_their_old_sanitized_reasons(self):
+        for reason, legacy in (('http_failed', 'reddit_http_unavailable'),
+                               ('unsafe_address', 'reddit_page_fetch_failed'),
+                               ('size_limit', 'reddit_page_fetch_failed'),
+                               ('candidate_expired', 'reddit_page_fetch_failed'),
+                               ('download_failed', 'reddit_page_fetch_failed')):
+            with self.subTest(reason=reason), patch.object(SecureFetcher, 'fetch', side_effect=FetchError(reason)):
+                with self.assertRaises(RedditResolutionError) as caught:
+                    self.provider.resolve(URL, {})
+                self.assertEqual(str(caught.exception), legacy)
+                self.assertFalse(isinstance(caught.exception, FetchError))
+                service = self.service()
+                self.assert_failure(service, service.resolve(URL), 'failed', 'resolution_failed')
+
+    def test_untyped_metadata_strings_and_typed_causes_do_not_supply_http_status(self):
+        untyped = RuntimeError('HTTP 401 synthetic-secret')
+        untyped.http_status = 401
+        labelled = RedditResolutionError('reddit_private_or_restricted')
+        labelled.http_status = 403
+        try:
+            raise FetchError('synthetic-secret', http_status=403)
+        except FetchError as cause:
+            wrapped = ValueError('http_failed 403')
+            wrapped.__cause__ = cause
+        for error in (untyped, labelled, wrapped):
+            with self.subTest(type=type(error).__name__), patch.object(SecureFetcher, 'fetch', side_effect=error):
+                service = self.service()
+                self.assert_failure(service, service.resolve(URL), 'failed', 'resolution_failed')
+
+    def test_payload_private_deleted_rate_and_not_found_labels_never_fabricate_http(self):
+        for name in ('private_error.json', 'deleted.json', 'removed.json', 'rate_limit.json',
+                     'not_found.json', 'private.html', 'rate_limit.html', 'deleted.html', 'login.html'):
+            with self.subTest(fixture=name):
+                self.queue((FIXTURES / name).read_bytes())
+                with self.assertRaises(RedditResolutionError) as caught:
+                    self.provider.resolve(URL, {})
+                self.assertFalse(isinstance(caught.exception, FetchError))
+                self.assertIsNone(getattr(caught.exception, 'http_status', None))
+                self.queue((FIXTURES / name).read_bytes())
+                service = self.service()
+                self.assert_failure(service, service.resolve(URL), 'failed', 'resolution_failed')
+
+    def test_matching_successful_fallback_wins_after_each_actual_reddit_http_failure(self):
+        for code in (401, 403, 404, 410, 429, 503):
+            with self.subTest(code=code):
+                response = self.http_response(code)
+                fallback, calls = self.fallback()
+                service = self.service({'reddit': self.provider, 'fallback': fallback})
+                receipt = service.resolve(URL)
+                self.assertEqual((receipt.status, receipt.result.source), ('ok', 'fallback'))
+                self.assertEqual(calls, [URL])
+                self.assertEqual(service._resolved, {receipt.result})
+                self.assertFalse(service._staged)
+                self.assertFalse(self.core_calls)
+                self.assertFalse(self.vault._entries)
+                self.assertFalse(list(self.root.iterdir()))
+                self.assertTrue(response.closed)
+                self.assertFalse(response.read_sizes)
+
+    def test_matching_failure_aggregation_keeps_observed_reddit_code(self):
+        for reddit_code, other_code, expected in ((429, 404, ('unavailable', 'rate_limited')),
+                                                   (404, 429, ('unavailable', 'rate_limited')),
+                                                   (410, 503, ('unavailable', 'http_unavailable')),
+                                                   (403, 429, ('needs_authorization', 'http_access_denied'))):
+            class OtherHTTP:
+                def can_handle(inner, url):
+                    return True
+
+                def resolve(inner, url, ctx):
+                    raise FetchError('synthetic-secret', http_status=other_code)
+
+            with self.subTest(reddit=reddit_code, other=other_code):
+                self.http_response(reddit_code)
+                service = self.service({'reddit': self.provider, 'other': OtherHTTP()})
+                self.assert_failure(service, service.resolve(URL), *expected)
+
+    def test_probe_failures_nonmatches_and_invalid_results_are_isolated(self):
+        class BrokenProbe:
+            def can_handle(inner, url):
+                raise FetchError('synthetic-secret', http_status=403)
+
+        class Nonmatching:
+            def can_handle(inner, url):
+                return False
+
+            def resolve(inner, url, ctx):
+                raise AssertionError('must not be called')
+
+        class InvalidResult:
+            def can_handle(inner, url):
+                return True
+
+            def resolve(inner, url, ctx):
+                return {'http_status': 401, 'cookie': 'synthetic-secret'}
+
+        response = self.http_response(404)
+        service = self.service({'probe': BrokenProbe(), 'no': Nonmatching(),
+                                'invalid': InvalidResult(), 'reddit': self.provider})
+        self.assert_failure(service, service.resolve(URL), 'unavailable', 'not_found')
+        self.assertTrue(response.closed)
+        self.assertEqual(len(self.transport.calls), 1)
+        service = self.service()
+        self.assert_failure(service, service.resolve('https://example.org/unhandled'),
+                            'failed', 'resolution_failed')
+        self.assertEqual(len(self.transport.calls), 1)
+
+    def test_current_authority_denial_precedes_reddit_and_fallback(self):
+        for grant in (False, None, 1, {'allow': True}, 'raise'):
+            class Authority:
+                def authorize(inner, selector, **kwargs):
+                    if grant == 'raise':
+                        raise RuntimeError('synthetic-secret')
+                    return grant
+
+            fallback, calls = self.fallback()
+            service = self.service({'reddit': self.provider, 'fallback': fallback}, authority=Authority())
+            with self.subTest(grant=type(grant).__name__), patch.object(self.provider, 'resolve', wraps=self.provider.resolve) as resolve:
+                self.assert_failure(service, service.resolve(URL), 'needs_authorization', 'current_authority_required')
+                resolve.assert_not_called()
+                self.assertFalse(calls)
+                self.assertFalse(self.transport.calls)
+
+    def test_final_current_authority_check_rejects_a_successful_fallback(self):
+        class Authority:
+            def __init__(inner):
+                inner.calls = 0
+
+            def authorize(inner, selector, **kwargs):
+                inner.calls += 1
+                return inner.calls == 1
+
+        self.http_response(403)
+        fallback, calls = self.fallback()
+        authority = Authority()
+        service = self.service({'reddit': self.provider, 'fallback': fallback}, authority=authority)
+        self.assert_failure(service, service.resolve(URL), 'needs_authorization', 'current_authority_required')
+        self.assertEqual(calls, [URL])
+        self.assertEqual(authority.calls, 2)
+
+    def test_redirect_terminal_http_survives_and_ssrf_redirect_is_not_http_evidence(self):
+        self.transport.responses = [Response(status=302, headers={'location': 'https://public.example/page'}),
+                                    Response(status=403)]
+        responses = list(self.transport.responses)
+        service = self.service()
+        self.assert_failure(service, service.resolve(URL), 'needs_authorization', 'http_access_denied')
+        self.assertEqual([host for host, _ in self.dns_calls], ['www.reddit.com', 'public.example'])
+        self.assertTrue(all(r.closed and not r.read_sizes for r in responses))
+        count = len(self.transport.calls)
+        self.transport.responses = [Response(status=302, headers={'location': 'http://169.254.169.254/latest'})]
+        service = self.service()
+        self.assert_failure(service, service.resolve(URL), 'failed', 'resolution_failed')
+        self.assertEqual(len(self.transport.calls), count + 1)
+
+    def test_actual_successful_html_media_and_private_json_keep_their_original_contract(self):
+        for fixture, fmt, access in (('metadata.html', 'html', 'public'), ('private.json', 'json', 'private')):
+            with self.subTest(fixture=fixture):
+                self.provider.page_format = fmt
+                self.queue((FIXTURES / fixture).read_bytes())
+                service = self.service()
+                receipt = service.resolve(URL)
+                self.assertEqual(receipt.status, 'ok')
+                self.assertEqual(receipt.result.access, access)
+                self.assertEqual(receipt.result.expires_at, (NOW + timedelta(hours=24)).isoformat())
+                self.assertEqual(receipt.result.candidates[0].expires_at, (NOW + timedelta(hours=1)).isoformat())
+                self.assertEqual(receipt.result.candidates[0].mime, 'text/html' if fmt == 'html' else 'application/json')
+                if fmt == 'html':
+                    self.assertEqual([c.mime for c in receipt.result.candidates], ['text/html', 'video/mp4', 'image/png'])
+                self.assertFalse('synthetic-only' in json.dumps(receipt.to_dict()))
+                self.assertFalse(list(self.root.iterdir()))
+                self.assertFalse(service._staged)
+                self.assertFalse(self.core_calls)
 
 
 if __name__ == '__main__':
