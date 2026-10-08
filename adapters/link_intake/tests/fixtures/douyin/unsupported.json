@@ -1,0 +1,24 @@
+{
+  "status_code": 0,
+  "aweme_detail": {
+    "aweme_id": "6961737553342991651",
+    "desc": "Synthetic public video",
+    "create_time": 1620905839,
+    "author": {
+      "nickname": "Synthetic creator"
+    },
+    "status": {
+      "is_private": false,
+      "is_delete": false,
+      "private_status": 0
+    },
+    "video": {},
+    "images": [
+      {
+        "url_list": [
+          "https://media.example.org/image.png"
+        ]
+      }
+    ]
+  }
+}
