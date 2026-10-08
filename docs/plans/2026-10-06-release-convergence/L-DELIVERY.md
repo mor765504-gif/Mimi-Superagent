@@ -162,3 +162,139 @@ bypass, proxy, credential activation, paid fallback or real sends. Real construc
 local HTTP and typed-payload-through-service positive/negative checks are required;
 source-grounding gaps remain explicit. No platform is completed merely because an
 unsupported outcome is returned. Fresh fixed-candidate Luna follows each leaf.
+
+## 2026-10-09 frozen leaf reviews and representation repair checkpoint
+
+The following commits were scoped-pushed and remote verified. Private raw failures
+and exact construction baselines remain retained; reviews used protected archives.
+All five fresh reviewers were explicit gpt-6-luna/high CLI, read-only product scope.
+
+| Leaf | Frozen source | Independent local checks | Remaining gate |
+|---|---|---|---|
+| tiktok | `bb1cf270f1d6f272a441c12495d511fdedfb15de` | 10 selected checks PASS | Refetch/content continuity and live/platform coverage OPEN; Claude/WeChat/Gemini mandatory representation gate BLOCKED |
+| wechat | `37470e05991df2e95ea8a481235f79c76f1781cc` | 9 selected checks PASS | Refetch/content continuity and live/platform coverage OPEN; Claude/WeChat/Gemini mandatory representation gate BLOCKED |
+| claude | `c981525319fccb3b5b58cf329d70c7908163db83` | 13 selected checks PASS | Refetch/content continuity and live/platform coverage OPEN; Claude/WeChat/Gemini mandatory representation gate BLOCKED |
+| gemini | `dfa565b704bae017c34880f92a36f3467052a2ae` | 8 selected checks PASS | Refetch/content continuity and live/platform coverage OPEN; Claude/WeChat/Gemini mandatory representation gate BLOCKED |
+
+TikTok reused 27 pre-image-correction worker passes plus three affected checks
+against the corrected PNG; these are not 30 distinct tests. Cover adoption does
+not prove playable video. Claude remains a BLOCKED construction checkpoint.
+Native HTTP200 cause/representation gaps in each leaf provenance remain explicit.
+Bilibili fd318907d3641038175d2400575f3daf880ad098, Reddit
+3cce719476dbe62c4237952f90b64a24afdaed80 and ChatGPT
+6a93e8b5ea2c291643fd5a766f0d11a805da4f05 now have fixed-archive
+independent targeted 12/19/12 PASS respectively; older fixed HTTP evidence remains
+separate. These do not imply a complete twelve-provider release.
+
+The real Claude negative observed HTML resolve then JSON refetch becoming a
+text/html MaterialRef. Its handler actually sent a misleading text/html header;
+empty fixture headers were not proof of a missing wire header. Existing RED is
+retained. P0 approved the sole foundation owner to repair ONLY fetch.py, service.py
+(fetch/adopt and necessary cleanup/imports), tests/test_fetch.py and
+tests/test_service.py on codex/rc-d02-l-representation-20261009, from f0cd1d1a.
+Frozen host additions are trailing VerifiedStage.response_media_type=None and
+SecureFetcher.verify_representation(stage, expected_mime): actual final headers
+normalized before duplicate loss; HTML-only metadata/signature/strict UTF-8 guard
+before token exposure and adoption, preserving authority and owned cleanup.
+No Core/MaterialRef/schema/registry/locator/provider hook change is authorized.
+This repairs representation only. Actual final-stage provider semantic validation
+is a separate proposed handoff; login/deleted/other-conversation HTML remains OPEN.
+Same Sol session 01a11598-10a7-7910-9f72-138815ca37a6, gpt-6.1-sol/high CLI,
+was launched with closed stdin. No additional leaf writer or Xiaohongshu retry.
+
+Review deviations retained: Gemini attempted prohibited read-only Git in an
+archive (exit128) and created an extra empty private scratch file; no product
+bytes changed. Review path typos, temporary directory setup and harness reruns
+remain in private receipts, without summing repeats. The foundation proposal
+used L-representation/result.md rather than its assigned diagnostic directory;
+no product edit occurred during diagnosis. No private runtime/raw logs are published.
+
+## 2026-10-09 universal HTML semantic handoff freeze
+
+Representation-only candidate `92ddcbfae8dc07f4feea89d1f6f31ef4a6a5fdf9` is
+scoped-pushed; fresh Luna is checking that fixed archive. It does not establish
+conversation identity or full content continuity. P0 separately froze the exact
+LinkProvider.validate_original(resolution,candidate,stage)->literal None and
+ProviderRegistry.validate_original API. The sole foundation owner writes ONLY
+service.py, providers/__init__.py and tests/test_service.py in the dedicated
+codex/rc-d02-l-semantic-20261009 successor from92ddcbfa. No concurrent service writer.
+
+ALL HTML originals require an explicit validator; absent/unknown/non-None refuses.
+No legacy no-op, duck typing, resolver fallback, source allowlist or model toggle.
+Both host stages use representation -> exact source/candidate -> bounded read-only
+leaf parser on actual final staged bytes -> integrity/current authority -> token/RPC.
+This package is INTEGRATION-GATED: no merge until every currently supported HTML
+producer below is explicitly adapted and has actual positive/negative acceptance.
+Non-HTML policy is unchanged; inspection HTML does not make a binary leaf an HTML
+original producer. This finite table used only current known candidate definitions,
+not a new source/provider census.
+
+| Leaf | Current exact source | Original output class | Required semantic handoff |
+|---|---|---|---|
+| bilibili | `fd318907d3641038175d2400575f3daf880ad098` | Non-HTML binary plus optional JSON (JSON adoption unsupported) | No semantic leaf dispatch; existing limits preserved |
+| youtube | `aaa698a192b9da7d6af05ede530c63e8475e2cdc` | HTML watch-page | `adapters/link_intake/providers/youtube.py`; `adapters/link_intake/tests/test_provider_youtube.py`; `adapters/link_intake/tests/fixtures/youtube/**` |
+| reddit | `3cce719476dbe62c4237952f90b64a24afdaed80` | HTML source_html (HTML mode) | `adapters/link_intake/providers/reddit.py`; `adapters/link_intake/tests/test_provider_reddit.py`; `adapters/link_intake/tests/fixtures/reddit/**` |
+| chatgpt | `6a93e8b5ea2c291643fd5a766f0d11a805da4f05` | HTML original_page | `adapters/link_intake/providers/chatgpt.py`; `adapters/link_intake/tests/test_provider_chatgpt.py`; `adapters/link_intake/tests/fixtures/chatgpt/**` |
+| douyin | `543d6f22ead633e6891fa0298846ba7ccfd03188` | Binary originals only | No semantic leaf dispatch; existing limits preserved |
+| x | `6cb4fd50b72680657294b9f2c05d81032f20ea6a` | Binary originals only | No semantic leaf dispatch; existing limits preserved |
+| xiaohongshu | `bed73f1b27a4a59896baacd4d22f81829f04a626` | NOT IMPLEMENTED / capacity blocked | No semantic leaf dispatch; existing limits preserved |
+| instagram | `c6a794920fc762e42ae4ebdb33522b4abaf20dce` | Binary originals only | No semantic leaf dispatch; existing limits preserved |
+| tiktok | `bb1cf270f1d6f272a441c12495d511fdedfb15de` | Binary originals only | No semantic leaf dispatch; existing limits preserved |
+| wechat | `37470e05991df2e95ea8a481235f79c76f1781cc` | HTML article | `adapters/link_intake/providers/wechat.py`; `adapters/link_intake/tests/test_provider_wechat.py`; `adapters/link_intake/tests/fixtures/wechat/**` |
+| claude | `c981525319fccb3b5b58cf329d70c7908163db83` | HTML original-html | `adapters/link_intake/providers/claude.py`; `adapters/link_intake/tests/test_provider_claude.py`; `adapters/link_intake/tests/fixtures/claude/**` |
+| gemini | `dfa565b704bae017c34880f92a36f3467052a2ae` | HTML original_html | `adapters/link_intake/providers/gemini.py`; `adapters/link_intake/tests/test_provider_gemini.py`; `adapters/link_intake/tests/fixtures/gemini/**` |
+
+Sequence: freeze semantic foundation and fresh Luna API gate FIRST; then the
+existing Claude owner adapts its three listed paths and exercises real Core HTML
+positive plus login/other canonical/empty-role/malformed negatives. WeChat/Gemini
+own frozen handoffs follow, then YouTube/Reddit/ChatGPT in capacity-bounded waves.
+At most6 Sol including E/foundation/repairs; one writer per leaf/shared path.
+No leaf has been dispatched for semantic changes before this table. A parser that
+accepts malformed/truncated content is a bounded leaf defect to report/repair,
+not a full-conversation guarantee. Supported identity/content at fetch is the gate;
+exact inspected-byte equality/full-conversation and new hash protocols are excluded.
+Xiaohongshu stays blocked with no retry/substitution. Q extraction/ranking/cache
+write ownership is unchanged; no Core/schema/locator expansion.
+
+
+## 2026-10-09 foundation gate accepted; actual HTML owners resumed
+
+Representation candidate92ddcbfae8dc07f4feea89d1f6f31ef4a6a5fdf9 is independently
+accepted for representation only: fresh Luna session01a11c60-4a71-79e3-afd8-6abdb2483da8
+passed18 focused plus2 actual Claude checks. The old misleading-header JSON RED,
+path/setup deviations and non-counted repeated runs remain preserved. This does
+not establish conversation/content identity.
+
+Semantic foundation candidate769e1a21666f755a9019e3294caf702be2f723cc is frozen,
+pushed and remote verified from92dd. Exact three paths remain service.py,
+providers/__init__.py and tests/test_service.py. Same foundation Sol stopped after
+22 new distinct checks across main/focused runs plus18 selected affected checks
+once. Strict host literal-None and pre-adopt full-membership repairs retain their
+own RED/GREEN evidence; the earlier20 main pass is not a final22-suite retest.
+Fresh Luna/high CLI session01a11c7d-c3fc-7593-9854-ca40caff821c ran13 selected
+final-candidate checks: all PASS, no retries or Git. C1 bound2020 archived source
+files unchanged with no extras. This closes only the explicit API/host gate.
+
+The finite twelve-leaf table above and six required HTML owner write sets remain
+unchanged. C1 explicitly merged769e into clean original Claude/WeChat/Gemini leaf
+branches without altering their retained independent baseline archives:
+
+| Leaf | Clean successor baseline | Existing Sol6.1/high CLI session | Role/state |
+|---|---|---|---|
+| Claude | 235d1bf9643324742900c9d54d544fa5462f55d6 | 01a11c18-0d1e-7c91-a3ce-65e4542877e0 | First real parser consumer, running |
+| WeChat | f987e55bdd63ec47e8faa23684a7c541e7700527 | 01a11c18-0bd6-7d91-8269-0a8614f70e30 | Disjoint actual parser consumer, running |
+| Gemini | 5c91ac905891843fe6b7ff1854d7db1b1e527483 | 01a11c18-0eec-7053-9d93-1874f327953f | Disjoint actual parser consumer, running |
+
+Each writes only its named provider, direct test and own fixtures from the frozen
+table. Actual leaf -> registry -> service -> synthetic Core HTML positive and
+login/other-identity/empty/shell/malformed negatives are required. Validators
+read the actual stage using bounded existing parsers; no refetch, credentials,
+mutation/deletion, shared edits, fake identity closure or full-conversation claim.
+Original JSON-refetch failure is retained while assertions may accept earlier
+fetch refusal. YouTube/Reddit/ChatGPT adaptation remains pending in rolling waves.
+E has one independent canonical selector-order writer: current group4/6 Sol;
+foundation and both foundation Luna reviewers have exited. No Xiaohongshu retry.
+
+All six actual HTML consumer gates are still OPEN at this checkpoint. No merge
+until every supported HTML-producing leaf has accepted positive/negative evidence.
+No new source census, Q write handoff, Core change or runtime activation occurred.
