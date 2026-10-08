@@ -303,3 +303,156 @@ class ServiceTests(unittest.TestCase):
                 return CapabilityResult('ok',{'delivered':True},(),(),(),None)
         self.service.publisher=Delivery()
         self.assertEqual(self.service.publish([a.result],DeliveryBinding('target','request')).status,'needs_authorization')
+
+class HTTPStatusResolutionTests(unittest.TestCase):
+    def setUp(self):
+        self.temp=tempfile.TemporaryDirectory(dir='/tmp/assisthub-qle-20261007/L/status')
+        self.addCleanup(self.temp.cleanup); self.root=Path(self.temp.name)
+        self.stage=self.root/'stage'; self.stage.mkdir(mode=0o700)
+        self.clock=lambda:datetime(2026,10,7,0,1,tzinfo=timezone.utc)
+        self.authority=Authority(); self.binding=HostBinding('owner','task','current-selector')
+        self.retention=Retention(self.root/'retention',self.authority,existing_records=NoDomainRecords())
+        self.fetcher=SecureFetcher(self.stage,resolver=lambda h,p:['93.184.216.34'],
+                                  transport=Transport([]),clock=self.clock)
+        self.locators=EphemeralLocators(self.binding,clock=self.clock)
+
+    def service(self,providers):
+        return LinkIntakeService(ProviderRegistry(providers),self.fetcher,None,
+                                 self.retention,self.binding,self.locators,clock=self.clock)
+
+    def http_provider(self,status):
+        outer=self
+        class HTTPProvider:
+            def can_handle(inner,url): return True
+            def resolve(inner,url,host_ctx):
+                outer.fetcher.transport=Transport([Response(b'private body synthetic-secret',status=status,
+                                                            headers={'set-cookie':'synthetic-secret'})])
+                outer.fetcher.fetch(resolution().candidates[0],'https://example.org/page?token=synthetic-secret')
+                raise AssertionError('non-200 must not resolve')
+        return HTTPProvider()
+
+    def test_actual_registry_and_service_preserve_all_approved_http_classifications(self):
+        from adapters.link_intake.fetch import FetchError
+        expected={401:('needs_authorization','http_access_denied'),
+                  403:('needs_authorization','http_access_denied'),
+                  404:('unavailable','not_found'),410:('unavailable','not_found'),
+                  429:('unavailable','rate_limited'),500:('unavailable','http_unavailable'),
+                  503:('unavailable','http_unavailable')}
+        for http_status,(status,reason) in expected.items():
+            with self.subTest(http_status=http_status):
+                service=self.service({'http':self.http_provider(http_status)})
+                with self.assertRaises(FetchError) as caught:
+                    service.providers.resolve('https://example.org/item',{})
+                self.assertEqual(caught.exception.http_status,http_status)
+                self.assertEqual(str(caught.exception),'http_failed')
+                receipt=service.resolve('https://example.org/item',{})
+                self.assertEqual((receipt.status,receipt.reason),(status,reason))
+                self.assertIsNone(receipt.result); self.assertIsNone(receipt.original)
+                self.assertNotIn('synthetic-secret',json.dumps(receipt.to_dict()))
+                self.assertFalse(service._resolved); self.assertFalse(service._staged)
+                self.assertFalse(list(self.stage.iterdir()))
+
+    def test_http_failure_never_preempts_matching_successful_fallback(self):
+        for status in (401,403,404,410,429,503):
+            with self.subTest(status=status):
+                service=self.service({'http':self.http_provider(status),'fixture':Provider(self.locators)})
+                receipt=service.resolve('https://example.org/item',{})
+                self.assertEqual(receipt.status,'ok'); self.assertEqual(receipt.result.source,'fixture')
+                self.assertIn(receipt.result,service._resolved)
+                self.assertFalse(list(self.stage.iterdir()))
+
+    def test_matching_failures_aggregate_finite_status_deterministically(self):
+        from adapters.link_intake.fetch import FetchError
+        # Access denial > unauthorized > rate limit > other HTTP > absence.
+        for statuses,selected in (((404,429),429),((429,404),429),((401,403),403),
+                                  ((403,401),403),((410,503),503),((404,410),404)):
+            registry=ProviderRegistry({str(i):self.http_provider(status) for i,status in enumerate(statuses)})
+            with self.subTest(statuses=statuses),self.assertRaises(FetchError) as caught:
+                registry.resolve('https://example.org/item',{})
+            self.assertEqual(caught.exception.http_status,selected)
+            self.assertEqual(vars(caught.exception),{'http_status':selected})
+
+    def test_typed_exception_messages_and_arbitrary_metadata_never_leak(self):
+        from adapters.link_intake.fetch import FetchError
+        class Typed:
+            def can_handle(inner,url): return True
+            def resolve(inner,url,ctx): raise FetchError('credential=synthetic-secret locator:secret',http_status=429)
+        class Untyped:
+            def can_handle(inner,url): return True
+            def resolve(inner,url,ctx):
+                error=RuntimeError('synthetic-secret'); error.http_status=401; raise error
+        registry=ProviderRegistry({'untyped':Untyped(),'typed':Typed()})
+        with self.assertRaises(FetchError) as caught: registry.resolve('https://example.org/item',{})
+        self.assertEqual(caught.exception.http_status,429)
+        self.assertEqual(caught.exception.args,('http_failed',))
+        self.assertIsNone(caught.exception.__cause__); self.assertIsNone(caught.exception.__context__)
+        receipt=self.service(registry.providers).resolve('https://example.org/item',{})
+        self.assertEqual((receipt.status,receipt.reason),('unavailable','rate_limited'))
+        self.assertNotIn('synthetic-secret',json.dumps(receipt.to_dict()))
+
+    def test_unknown_wrapped_and_malformed_errors_remain_honest_failures(self):
+        from adapters.link_intake.fetch import FetchError
+        class Unknown:
+            def can_handle(inner,url): return True
+            def resolve(inner,url,ctx): raise RuntimeError('synthetic-secret')
+        class Legacy:
+            def can_handle(inner,url): return True
+            def resolve(inner,url,ctx): raise FetchError('download_failed')
+        class Mutated:
+            def can_handle(inner,url): return True
+            def resolve(inner,url,ctx):
+                error=FetchError('synthetic-secret'); error.http_status='401'; raise error
+        class Wrapped:
+            def can_handle(inner,url): return True
+            def resolve(inner,url,ctx):
+                try: raise FetchError('synthetic-secret',http_status=403)
+                except FetchError: raise ValueError('provider_http_unavailable')
+        for provider in (Unknown(),Legacy(),Mutated(),Wrapped()):
+            with self.subTest(provider=type(provider).__name__):
+                receipt=self.service({'unknown':provider}).resolve('https://example.org/item',{})
+                self.assertIn(receipt.status,('unavailable','failed'))
+                self.assertIsNone(receipt.result); self.assertIsNone(receipt.original)
+                self.assertNotIn('synthetic-secret',json.dumps(receipt.to_dict()))
+
+    def test_nonmatching_provider_and_can_handle_errors_do_not_supply_status(self):
+        from adapters.link_intake.fetch import FetchError
+        class Nonmatching:
+            def can_handle(inner,url): return False
+            def resolve(inner,url,ctx): raise FetchError('http_failed',http_status=401)
+        class BrokenProbe:
+            def can_handle(inner,url): raise FetchError('synthetic-secret',http_status=403)
+        receipt=self.service({'no':Nonmatching(),'probe':BrokenProbe()}).resolve('https://example.org/item',{})
+        self.assertEqual((receipt.status,receipt.reason),('failed','resolution_failed'))
+
+    def test_current_authority_denial_still_blocks_provider_and_fallback(self):
+        self.authority.allowed=False
+        service=self.service({'http':self.http_provider(403),'fixture':Provider(self.locators)})
+        with patch.object(service.providers,'resolve',side_effect=AssertionError('authority must precede provider')) as call:
+            receipt=service.resolve('https://example.org/item',{})
+        call.assert_not_called()
+        self.assertEqual((receipt.status,receipt.reason),('needs_authorization','current_authority_required'))
+        self.assertFalse(service._resolved)
+    def test_service_receipts_report_http_failure_instead_of_generic_resolution_failed(self):
+        for code,status,reason in ((401,'needs_authorization','http_access_denied'),
+                                  (403,'needs_authorization','http_access_denied'),
+                                  (404,'unavailable','not_found'),(410,'unavailable','not_found'),
+                                  (429,'unavailable','rate_limited'),(503,'unavailable','http_unavailable')):
+            with self.subTest(code=code):
+                receipt=self.service({'http':self.http_provider(code)}).resolve('https://example.org/item',{})
+                self.assertEqual((receipt.status,receipt.reason),(status,reason))
+                self.assertIsNone(receipt.result); self.assertIsNone(receipt.original)
+                self.assertFalse(list(self.stage.iterdir()))
+    def test_broken_typed_metadata_does_not_break_successful_fallback(self):
+        from adapters.link_intake.fetch import FetchError
+        class BrokenMetadata(FetchError):
+            def __getattribute__(inner,name):
+                if name=='http_status': raise RuntimeError('synthetic-secret')
+                return super().__getattribute__(name)
+        class Broken:
+            def can_handle(inner,url): return True
+            def resolve(inner,url,ctx): raise BrokenMetadata('synthetic-secret')
+        service=self.service({'broken':Broken(),'fixture':Provider(self.locators)})
+        self.assertEqual(service.resolve('https://example.org/item',{}).status,'ok')
+        receipt=self.service({'broken':Broken()}).resolve('https://example.org/item',{})
+        self.assertEqual((receipt.status,receipt.reason),('failed','resolution_failed'))
+        self.assertNotIn('synthetic-secret',json.dumps(receipt.to_dict()))
