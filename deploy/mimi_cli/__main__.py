@@ -1,4 +1,4 @@
-"""python -m deploy.mimi_cli install|doctor|status --root <absolute-path>."""
+"""python -m deploy.mimi_cli install|doctor|status|uninstall --root <absolute-path>."""
 import argparse
 import json
 from pathlib import Path
@@ -18,6 +18,14 @@ def main(argv=None):
     setup.add_argument('--fake-fail', choices=('daemon-reload', 'enable:mimi-core.service'))
     for command in ('doctor', 'status'):
         commands.add_parser(command).add_argument('--root', type=Path, required=True)
+    removal = commands.add_parser('uninstall')
+    removal.add_argument('--root', type=Path, required=True)
+    removal.add_argument('--inventory', type=Path)
+    removal.add_argument('--executor', choices=('plan', 'fake'), default='plan')
+    removal.add_argument('--fake-fail', choices=('stop:mimi-core.service', 'disable:mimi-core.service',
+                                               'remove:mimi-core.service', 'daemon-reload'))
+    removal.add_argument('--wipe-data', action='store_true')
+    removal.add_argument('--confirm-wipe-data', action='store_true')
     args = parser.parse_args(argv)
     try:
         if args.command == 'install':
@@ -25,10 +33,17 @@ def main(argv=None):
                 raise ValueError('fake_failure_requires_fake_executor')
             result = install(args.root, args.config,
                              executor=FakeExecutor(args.fake_fail) if args.executor == 'fake' else None)
+        elif args.command == 'uninstall':
+            from .uninstall import uninstall
+            if args.fake_fail and args.executor != 'fake':
+                raise ValueError('fake_failure_requires_fake_executor')
+            result = uninstall(args.root, args.inventory,
+                               executor=FakeExecutor(args.fake_fail) if args.executor == 'fake' else None,
+                               wipe_data=args.wipe_data, confirm_wipe_data=args.confirm_wipe_data)
         else:
             result = observe(args.root) if args.command == 'doctor' else status(args.root)
         print(json.dumps(result, sort_keys=True))
-        return 0 if result['state'] in ('prepared', 'healthy') else 1
+        return 0 if result['state'] in ('prepared', 'healthy', 'uninstalled') else 1
     except (OSError, ValueError, RuntimeError, ImportError) as exc:
         # Emit finite local reasons only; never dump JSON values, secret paths or remote text.
         reason = str(exc) if isinstance(exc, ValueError) and str(exc).replace('_', '').isalnum() else type(exc).__name__

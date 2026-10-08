@@ -4,7 +4,7 @@ from pathlib import Path
 from .config import safe_path
 
 CLI_FILES = ('__init__.py', '__main__.py', 'config.py', 'doctor.py', 'install.py',
-             'status.py', 'payload.py')
+             'status.py', 'payload.py', 'uninstall.py')
 PLUGIN_FILES = ('__init__.py', 'core_port.py', 'provider.py', 'plugin.yaml')
 CORE_ASSETS = ('travel/airport_timezones.json', 'travel/AIRPORT_DATA_LICENSE.txt')
 CAPABILITY_FILES = ('__init__.py', 'models.py', 'mapping.py')

@@ -6,6 +6,7 @@ Run from the checkout with Python 3.11+:
 python -m deploy.mimi_cli install --root /absolute/synthetic-root --config /absolute/desired.json
 python -m deploy.mimi_cli doctor --root /absolute/synthetic-root
 python -m deploy.mimi_cli status --root /absolute/synthetic-root
+python -m deploy.mimi_cli uninstall --root /absolute/synthetic-root --inventory /absolute/ownership.json
 ```
 
 Desired config v1 is documented by `deploy/mimi.example.json`. JSON uses stdlib;
@@ -26,7 +27,7 @@ so a rerun from the installed CLI works without the checkout. It packages only:
   `AIRPORT_DATA_LICENSE.txt`, copied unchanged.
 - The three Python files of `adapters/capability_contracts`, required by the native
   memory provider; no adapter fixtures, accounts or other domain deployment code.
-- Seven CLI module files declared by `payload.CLI_FILES`, excluding tests.
+- Eight CLI module files declared by `payload.CLI_FILES`, excluding tests.
 - Four unmodified native memory plugin files declared by `payload.PLUGIN_FILES`,
   in `app/deploy/hermes/plugins/mimi_memory` for the installed CLI and in the
   native profile's `plugins/mimi_memory` for actual Hermes discovery.
@@ -111,14 +112,79 @@ D09 remains reader-first: minimum reader 1.1 only for capability_outcome-bearing
 responses; omission response1.0/source1.0/socketv1/capability/v1 unchanged. No writer
 cutover, shared version bump or global release acceptance occurs here.
 
-Domain manifests, public extraction, Linux/systemd, release update, recovery and
-uninstall are deferred. D08 recovery needs writer-fenced snapshots, declared
-consumer state, reconciliation/quarantine and original 24h/60min expiry. D14 adds
-the existing locked Lark state.json briefs[local_date] MAX14: pending exact card/
-revision/chat/UUID before send and actual success receipt/last success revision
-only after nonblank message_id. Future backup must include that existing file and
-quarantine unknown pending effects. Missing legacy bodies remain unknown/reconcile;
-never regenerate/resend them. Await P's exact frozen format for recovery tests.
+Domain manifests, public extraction, Linux/systemd, release update and recovery
+remain deferred. D08 recovery needs writer-fenced snapshots, declared consumer
+state and current-authority reconciliation/quarantine; existing expiries must not
+be extended. Accepted D14 fc71bf7c fixes the existing locked Lark state.json format:
+normal briefs[date] or date:targethash, brief_tests[chat_id], and
+brief_last_success[chat_id] only after nonblank message_id and revision. Pending
+records keep their original card/revision/chat/UUID, timezone-aware first_attempt_at
+and retry_deadline, with 0 < deadline-first <= 1 hour. Missing/future/rollback timing
+or now/last >= deadline refuses; retries change only outcome/at/receipt. Future
+backup/restore must retain exact times and quarantine unknown pending, with no
+startup resend or restore TTL extension. Missing legacy bodies remain
+unknown/reconcile, never regenerated/resend. Prior-date unknown is retained and
+does not block a new daily identity. Recovery can use this frozen format later;
+this package does not implement it or change the consumer.
 This package creates no generic persistence, restored-egress authority or receipt
 replay. C1 owns reverts; never overwrite an older business database or remove user
 data while reversing generated code/config projections.
+
+## Inventory-bound uninstall
+
+The module CLI removes only the receipt's owned local code/config/unit projections.
+It preserves all business DB/blobs/materials/receipts/spool, external referenced
+credentials, profile state and unrelated files by default. For JSON projections,
+only exact captured owned leaves/objects are removed; unrelated fields, including
+nested runtime settings, remain. Exact payload/unit bytes must match captured
+SHA256 revisions. A changed owned field, unsafe/symlink path, active install/Core
+writer or unresolved Core socket refuses. Unowned projection changes before the
+operation are allowed; changes during preflight/effects are revision conflicts.
+Directories and lock inodes remain; uninstall never recursively deletes the root.
+
+An explicit host-trusted ownership inventory is required outside the install root.
+The accepted installer saves only partial-failure inventory, not a successful
+ownership receipt. The five-path uninstall package cannot change that installer.
+From an independent trusted distribution matching the installed bytes, an
+administrator can capture immediately after successful installation:
+
+```python
+import json
+from pathlib import Path
+from deploy.mimi_cli.config import load_config
+from deploy.mimi_cli.uninstall import capture_inventory
+
+root = Path('/absolute/synthetic-root')
+receipt = capture_inventory(root, load_config('/absolute/desired.json'))
+target = Path('/absolute/ownership.json')  # outside root; trusted private location
+target.write_text(json.dumps(receipt), encoding='utf-8')
+target.chmod(0o600)
+```
+
+Capture rejects edited/missing payload, mismatched owned projections, unresolved
+partial installs and source inside the installed root. It records only generated
+ownership, never unrelated runtime content or credential values. Do not backfill
+old ownership by hashing possibly edited installed source. C1's follow-up hook must
+capture/refresh the receipt at successful install/update; absence today is an
+explicit refusal, not inferred authority. An installed CLI can consume the external
+receipt and finishes its command before removing its own modules. Multi-file
+removal is not transactional; a late failure requires operator review. A retained
+projection already stripped of owned fields cannot be silently readopted/retried
+with an old receipt.
+
+Runtime effects are an explicit plan, or `--executor fake` calls the existing test
+executor for stop/disable/remove of mimi-core.service and daemon reload. No
+systemctl is invoked. Default local removal returns `effects=planned` and
+`runtime_stop=not_executed`; fake returns simulated, never a Linux stop claim.
+Actual absent sockets and the existing Core `data/core.sqlite3.lock` flock are
+checked/held before removal. Only that known Core/install fence is established;
+independent adapter writers and real Linux service readback remain later gates.
+The Core lock may be created as empty fencing metadata when absent, and is kept.
+
+`--wipe-data` requires a separate `--confirm-wipe-data` flag. Confirming without
+requesting wipe also refuses. Synthetic confirmed wipe considers only data/,
+materials/, receipts/ and spool/ inside root; it rejects symlinks/nonregular entries
+and concurrent changes. It keeps lock files/inodes, directories, external consumers,
+profile state and unrelated paths. This is a bounded local wipe, not a complete
+domain data erasure or recovery policy. Default uninstall never scans or wipes
+those data trees. Real external writer/OS service acceptance is still open.
