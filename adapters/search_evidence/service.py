@@ -4,6 +4,8 @@ from collections.abc import Mapping
 from copy import deepcopy
 
 from adapters.capability_contracts import CapabilityResult, strip_model_supplied_bindings
+from .occurrence import (query_digest, continuation_for, validate_continuation,
+                         valid_cursor, occurrence, append_unique)
 from .providers._common import (authorization_error, cancelled, failure,
                                project_candidates, public_scope, timeout_budget)
 
@@ -16,11 +18,13 @@ class SearchService:
         if any(not isinstance(name, str) or not name.strip() for name in names) or len(set(names)) != len(names):
             raise ValueError('providers require unique names')
 
-    async def search(self, query, scope, freshness, budget, *, host_ctx) -> CapabilityResult:
+    async def search(self, query, scope, freshness, budget, *, host_ctx, mode="lookup", continuation=None) -> CapabilityResult:
         try:
             # Strip every model-supplied JSON argument before interpreting it.
             cleaned = strip_model_supplied_bindings(dict(query=query, scope=scope,
                                                          freshness=freshness, budget=budget))
+            if mode not in ('lookup', 'coverage'):
+                raise ValueError('invalid_mode')
             question = cleaned['query']
             if isinstance(question, Mapping):
                 question = question.get('query')
@@ -57,20 +61,41 @@ class SearchService:
         if not self.providers:
             return failure('search_service', 'providers_unconfigured')
 
-        candidates, gaps, usage_refs = [], [], []
+        digest = query_digest(question)
+        index, cursor = 0, None
+        if continuation is not None:
+            try:
+                index, cursor = validate_continuation(continuation, digest=digest,
+                                                      mode=mode, providers=self.providers)
+            except (ValueError, TypeError, KeyError):
+                return failure('search_service', 'invalid_continuation')
+        candidates, occurrences, gaps, usage_refs = [], [], [], []
+        seen_occurrences, visited = set(), set()
+        calls = 0
         authorization_needed, incomplete = False, False
         continuation = None
-        for index, provider in enumerate(self.providers):
-            if cancelled(cancel) or index >= limit:
+        while index < len(self.providers):
+            provider = self.providers[index]
+            if cancelled(cancel) or calls >= limit:
                 incomplete = True
                 code = 'cancelled' if cancelled(cancel) else 'budget_exhausted'
                 gaps.append({'provider': provider.name, 'code': code})
-                continuation = {'provider_index': index, 'provider': provider.name}
+                continuation = continuation_for(digest, mode, index, provider.name, cursor)
                 break
+            if (index, cursor) in visited:
+                gaps.append({'provider': provider.name, 'code': 'cursor_repeated'})
+                index, cursor = index + 1, None
+                continue
+            visited.add((index, cursor))
             bindings = deepcopy(trusted_budget)
-            bindings['provider_requests'] = limit - index
+            bindings.pop('cursor', None)  # only the validated selector can resume a page
+            if cursor is not None:
+                bindings['cursor'] = cursor
+            bindings['provider_requests'] = limit - calls
             bindings.update(owner_ref=owner, task_ref=task,
                             credential_ref=credentials.get(provider.name))
+            calls += 1
+            next_cursor = None
             try:
                 reply = await asyncio.wait_for(provider.search(question, deepcopy(trusted_scope),
                     deepcopy(requested_freshness), bindings, cancel=cancel), timeout)
@@ -84,30 +109,48 @@ class SearchService:
                 if reply.status in ('ok', 'partial'):
                     if not isinstance(reply.data, Mapping):
                         raise ValueError('invalid_provider_result')
-                    rows, rejected = project_candidates(provider.name,
-                        reply.data.get('candidates'), domains)
+                    raw_rows = reply.data.get('candidates')
+                    rows, rejected = project_candidates(provider.name, raw_rows, domains)
                     gaps.extend(rejected)
                     candidates.extend(rows)
+                    # Project each original row so rejected rows cannot shift source rank.
+                    for rank, raw in enumerate(raw_rows, 1):
+                        projected, _ = project_candidates(provider.name, [raw], domains)
+                        if projected:
+                            append_unique(occurrences, seen_occurrences, occurrence(projected[0],
+                                provider=provider.name, digest=digest, rank=rank, cursor=cursor))
                     if not rows and not rejected:
                         gaps.append({'provider': provider.name, 'code': 'no_candidates_unconfirmed'})
                     if reply.status == 'partial' and not reply.gaps and not rejected:
                         gaps.append({'provider': provider.name, 'code': 'partial'})
                 elif reply.status != 'empty' and not reply.gaps:
                     gaps.append({'provider': provider.name, 'code': reply.status})
+                if reply.status in ('ok', 'partial', 'empty') and isinstance(reply.data, Mapping):
+                    proposed = reply.data.get('cursor')
+                    if not valid_cursor(proposed):
+                        gaps.append({'provider': provider.name, 'code': 'cursor_invalid'})
+                    elif proposed is not None and (index, proposed) in visited:
+                        gaps.append({'provider': provider.name, 'code': 'cursor_repeated'})
+                    else:
+                        next_cursor = proposed
             except Exception as error:
                 auth = authorization_error(error)
                 authorization_needed |= auth
                 gaps.append({'provider': provider.name,
                              'code': 'needs_authorization' if auth else 'provider_failed'})
+            if next_cursor is None:
+                index, cursor = index + 1, None
+            else:
+                cursor = next_cursor
             if cancelled(cancel):
                 incomplete = True
                 gaps.append({'provider': provider.name, 'code': 'cancelled'})
-                if index + 1 < len(self.providers):
-                    continuation = {'provider_index': index + 1,
-                                    'provider': self.providers[index + 1].name}
+                if index < len(self.providers):
+                    continuation = continuation_for(digest, mode, index, self.providers[index].name, cursor)
                 break
-            if candidates:
-                # Discovery stops at usable candidates; S2 owns reading/gap filling.
+            if mode == 'lookup' and candidates:
+                if index < len(self.providers):
+                    continuation = continuation_for(digest, mode, index, self.providers[index].name, cursor)
                 break
 
         if not candidates and not gaps:
@@ -116,13 +159,14 @@ class SearchService:
                   'needs_authorization' if authorization_needed else 'unavailable')
         if candidates and not gaps:
             status = 'ok'
-        data = {'candidates': candidates, 'body_read': False, 'continuation': continuation}
+        data = {'candidates': candidates, 'occurrences': occurrences, 'body_read': False,
+                'continuation': continuation}
         return CapabilityResult(status, data, (), tuple(gaps), tuple(usage_refs), None)
 
 
-async def search(query, scope, freshness, budget, *, host_ctx) -> CapabilityResult:
+async def search(query, scope, freshness, budget, *, host_ctx, mode="lookup", continuation=None) -> CapabilityResult:
     """Host supplies provider instances; there is no automatic network fallback."""
     if not isinstance(host_ctx, Mapping):
         return failure('search_service', 'invalid_host_or_query')
     return await SearchService(host_ctx.get('providers', ())).search(
-        query, scope, freshness, budget, host_ctx=host_ctx)
+        query, scope, freshness, budget, host_ctx=host_ctx, mode=mode, continuation=continuation)

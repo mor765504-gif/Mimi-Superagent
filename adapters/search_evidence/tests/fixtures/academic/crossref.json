@@ -1,0 +1,1 @@
+{"status":"ok","message-type":"work-list","message":{"total-results":2,"next-cursor":"next+/=","items":[{"DOI":"10.1234/synthetic","URL":"https://doi.org/10.1234/synthetic","title":["Synthetic scholarly result"],"abstract":"<jats:p>Synthetic abstract only</jats:p>"}]}}

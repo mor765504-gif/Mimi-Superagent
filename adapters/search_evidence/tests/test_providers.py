@@ -47,7 +47,10 @@ class ServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([len(p.calls) for p in providers], [1, 1, 0])
         self.assertEqual(reply.status, 'partial')
         self.assertEqual(reply.gaps[-1]['code'], 'budget_exhausted')
-        self.assertEqual(reply.data['continuation'], {'provider_index': 2, 'provider': '2'})
+        self.assertEqual(reply.data['continuation']['provider_index'], 2)
+        self.assertEqual(reply.data['continuation']['provider'], '2')
+        self.assertEqual(reply.data['continuation']['mode'], 'lookup')
+        self.assertIsNone(reply.data['continuation']['cursor'])
 
     async def test_host_bindings_ignore_model_keywords_and_source_instructions(self):
         p = FakeProvider('good')
