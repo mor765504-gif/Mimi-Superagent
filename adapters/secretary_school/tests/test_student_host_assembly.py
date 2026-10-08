@@ -4,6 +4,11 @@ import copy
 import json
 import tempfile
 import unittest
+import importlib
+import os
+import subprocess
+import hashlib
+from datetime import datetime, timezone
 from pathlib import Path
 from unittest.mock import Mock
 
@@ -157,7 +162,7 @@ class AssemblyTests(unittest.TestCase):
     def test_operator_version_pin_rechecked_after_remote_read(self):
         assembly=self.assembly();args={'school_selector':'school','task_id':self.task['task_id']}
         event,credential=self.event('submit_student_deadline',args,f"/student deadline school {self.task['task_id']}")
-        def remote(*args):
+        def remote(*args,**kwargs):
             self.assertFalse(self.store.conn.in_transaction)
             self.store.command('reschedule_task',{'task_id':self.task['task_id'],'due':'2026-10-20'})
             return SchoolRead('ok',(self.observation,))
@@ -390,7 +395,7 @@ class U3MailBindingsTests(unittest.TestCase):
 
     def test_declared_dependency_actual_private_loader_and_absent_behavior(self):
         from assisthub_core import interpretation
-        self.assertTrue(Path(interpretation.__file__).resolve().is_relative_to(Path('/tmp/assisthub-state-20261007/D17-runtime/core').resolve()))
+        self.assertTrue(Path(interpretation.__file__).resolve().is_relative_to(Path('/tmp/assisthub-i0-d18-20261008/U5-construction-dependency-9b1f3a3a/core').resolve()))
         self.assertEqual(self.load(None),{})
         loaded=self.load(self.path)
         self.assertEqual(loaded['mail-reader']['account_ref'],'person@example.test')
@@ -520,6 +525,263 @@ class U4MainBoundaryTests(unittest.TestCase):
             if not present:config.pop('student_pack')
             with self.subTest(student_pack_present=present):
                 self.run_main(config,forbid_provider=False)
+
+
+class U6SuccessorNativeTests(unittest.TestCase):
+    """Signed default Student consumer, actual native bytes and D18 Unix apply."""
+    def setUp(self):
+        from adapters.secretary_school.core_port import MoodleCorePort
+        from adapters.secretary_school.core_runtime import StudentCreateIntentVerifier
+        from adapters.secretary_school.service import StudentHostAssembly
+        from adapters.secretary_school.runtime import SchoolBroker
+        from adapters.moodle_gateway.node_client import NodeGatewayClient
+        from adapters.moodle_gateway.runtime import StorePort
+        from adapters.moodle_gateway.service import MoodleGatewayService
+        from assisthub_core.core_protocol import CoreClient
+        from datetime import datetime, timezone
+        archive=Path('/tmp/assisthub-i0-d18-20261008/U5-construction-dependency-9b1f3a3a/core/assisthub_core').resolve()
+        repository=Path(__file__).resolve().parents[3]
+        origins={}
+        for name in ('assisthub_core.store','assisthub_core.server','assisthub_core.service_host',
+                     'assisthub_core.interpretation','assisthub_core.core_protocol',
+                     'adapters.secretary_school.provider','adapters.secretary_school.service',
+                     'adapters.secretary_school.core_port','adapters.moodle_gateway.service',
+                     'adapters.moodle_gateway.runtime','adapters.moodle_gateway.node_client'):
+            path=Path(importlib.import_module(name).__file__).resolve()
+            self.assertTrue(path.is_relative_to(archive if name.startswith('assisthub_core.') else repository),str(path))
+            origins[name]=str(path)
+        print('U6_SUCCESSOR_ORIGINS '+json.dumps(origins),flush=True)
+        self.tmp=tempfile.TemporaryDirectory(prefix='U6-successor-',dir='/tmp');self.addCleanup(self.tmp.cleanup)
+        self.root=Path(self.tmp.name).resolve()
+        staging=self.root/'staging';staging.mkdir(mode=0o700)
+        self.ref=SchoolObjectRef('synthetic-site','synthetic-account','T2',41,'course_module',71,'B')
+        # Seed and close the sole writer before real CoreServer opens it.
+        seed=Store(self.root/'core.db',self.root/'blobs')
+        try:self.task=seed.command('record_task',{'title':'Synthetic exact CMID deadline','due':'2026-10-10','request_key':'successor:task'})['task']
+        finally:seed.close()
+        self.config={'checkpoint_dir':str(self.root/'checkpoints'),
+            'school_grants':{'school':{'owner_ref':'legacy','scope':'shared','operations':['submit_student_deadline'],
+                'site_ref':self.ref.site_ref,'account_ref':self.ref.account_ref}},'admin_grants':{},
+            'deadline_bindings':[dict(school_selector='school',school_ref=self.ref.to_dict(),
+                task_id=self.task['task_id'],deadline_authority='lms',authority_task_version=1)]}
+        self.signer=TurnSigner(b's'*32,owner='owner',chat='chat')
+        self.verifier=TurnVerifier(b's'*32,owner='owner',chat='chat')
+        self.native_records=[];self.submissions=[];self.ingests=[]
+        self.after_native=None;self.before_submit=None
+        entry=self.root/'native.mjs'
+        entry.write_text('''
+import {createInterface} from 'node:readline';
+import {pathToFileURL} from 'node:url';
+globalThis.fetch=async()=>{throw Error('external fetch forbidden');};
+const root=ROOT;
+const {handleWireRequest}=await import(pathToFileURL(root+'/attendance/moodle/gateway/wire_cli.mjs').href);
+const {synthetic}=await import(pathToFileURL(root+'/attendance/moodle/gateway/tests/fixtures/cli/synthetic.mjs').href);
+const lines=createInterface({input:process.stdin,crlfDelay:Infinity});let input;
+for await(const line of lines){input=JSON.parse(line);break;}lines.close();
+const local=synthetic({blocked:process.env.SYNTHETIC_MODE==='partial'});
+local.object.html='<div id="region-main"><div class="activity-dates"><strong>Due:</strong> <time datetime="2026-10-15T04:00:00Z">15 October 2026</time></div><p>Verbatim synthetic assignment requirements.</p></div>';
+if(process.env.SYNTHETIC_MODE==='unknown')local.object.html='<div id="region-main"><div class="activity-dates"><strong>Due:</strong> Date not announced</div></div>';
+local.object.fetched_at=new Date().toISOString();
+local.host.exportDir=process.env.SYNTHETIC_EXPORT_DIR;
+const value=await handleWireRequest(input,local.host);
+process.stderr.write(JSON.stringify({native_entry:root+'/attendance/moodle/gateway/wire_cli.mjs',native_assignment:root+'/attendance/moodle/gateway/assignment.mjs',native_content:root+'/attendance/moodle/gateway/content.mjs',calls:local.calls})+'\\n');
+process.stdout.write(JSON.stringify(value)+'\\n');
+'''.replace('ROOT',json.dumps(str(repository))))
+
+        def runner(argv,**kwargs):
+            completed=subprocess.run(argv,**kwargs)
+            record=dict(request=json.loads(kwargs['input']),exit_code=completed.returncode,
+                        stdout=completed.stdout,stderr=completed.stderr)
+            self.native_records.append(record)
+            print('U6_SUCCESSOR_NATIVE '+json.dumps(record),flush=True)
+            self.assertEqual(completed.returncode,0,completed.stderr)
+            for key in ('native_entry','native_assignment','native_content'):
+                self.assertTrue(Path(json.loads(completed.stderr)[key]).is_relative_to(repository))
+            if self.after_native:self.after_native()
+            return completed
+        self.node=NodeGatewayClient(['node',str(entry)],runner=runner,env={
+            'PATH':os.environ['PATH'],'NODE_OPTIONS':os.environ.get('NODE_OPTIONS',''),
+            'SYNTHETIC_EXPORT_DIR':str(staging),'SYNTHETIC_MODE':'complete'})
+        host=dict(owner_ref='legacy',scope='shared',account_ref=self.ref.account_ref,site_ref=self.ref.site_ref,
+            chat_ref='synthetic-chat',staging_dir=str(staging),spool_dir=str(self.root/'spool'),
+            limits={'max_cache_age_s':900,'max_file_bytes':1048576,'max_bundle_bytes':8388608})
+        def gateway(store,**kwargs):
+            return MoodleGatewayService(self.node,StorePort(store,host,{'ASSISTHUB_MATERIAL_STAGING_DIR':str(staging)}),
+                host_ctx=host,publisher=None,packager=None,clock=lambda:datetime.now(timezone.utc))
+        self.core=CoreServer(self.root/'core.db',self.root/'blobs',self.root/'worker.sock',
+            host_socket_path=self.root/'host.sock',service_scopes={},student_pack=self.config,
+            student_turn_verifier=StudentCreateIntentVerifier(self.verifier),
+            moodle_gateway_factory=gateway,moodle_gateway_owner_ref='legacy')
+        self.core.start();self.addCleanup(self.core.stop)
+        fixture=self
+        class RecordingClient(CoreClient):
+            def ingest(inner,envelope):
+                receipt=super().ingest(envelope)
+                fixture.ingests.append(dict(envelope=copy.deepcopy(envelope),receipt=copy.deepcopy(receipt)))
+                return receipt
+            def service(inner,domain,operation,args=None,*,scope=None):
+                fixture.submissions.append(copy.deepcopy(args))
+                if fixture.before_submit:fixture.before_submit(args)
+                return super().service(domain,operation,args,scope=scope)
+        self.client=RecordingClient(self.root/'host.sock')
+        self.moodle=MoodleCorePort(self.core,owner='legacy')
+        self.assembly=StudentHostAssembly(self.core.store,self.config,host_socket=str(self.root/'host.sock'),
+            verifier=self.verifier,moodle_port=self.moodle,client=self.client)
+        self.broker=SchoolBroker(self.core.store,self.verifier,provider_env={},spool_dir=self.root/'usage',student=self.assembly)
+        self.args={'school_selector':'school','task_id':self.task['task_id']}
+        self.event={'sender':'owner','chat':'chat','profile':'secretary-school','event_id':'U6-successor-original',
+            'text':'/student deadline school '+self.task['task_id']}
+
+    def submit(self,credential=None):
+        credential=credential or self.signer.issue(self.event,'submit_student_deadline',self.args)
+        return asyncio.run(self.broker.call('submit_student_deadline',self.args,credential))
+
+    def task_now(self):
+        with self.core.store._lock:
+            return dict(self.core.store.conn.execute('SELECT * FROM tasks WHERE task_id=?',(self.task['task_id'],)).fetchone())
+
+    def checkpoint(self):
+        paths=list((self.root/'checkpoints').glob('*.json'))
+        self.assertEqual(len(paths),1)
+        return paths[0],paths[0].read_bytes()
+
+    def verify_applied(self,result):
+        from adapters.moodle_gateway.contract import to_material_ref
+        self.assertIs(result['applied'],True,result)
+        self.assertEqual(self.task_now()['due_at'],'2026-10-15T04:00:00+00:00')
+        self.assertEqual(self.task_now()['version'],2)
+        self.assertEqual(len(self.native_records),1)
+        self.assertEqual(self.native_records[0]['request']['params'],dict(object_ref=self.ref.to_moodle_ref(),freshness='current'))
+        native=json.loads(self.native_records[0]['stdout'])
+        date=next(part for part in native['data']['content']['components'] if part['name']=='dates')['evidence_refs'][0]
+        self.assertEqual(date['source_ref'],self.ref.to_moodle_ref())
+        self.assertEqual(native['data']['content']['assignment_ref'],dict(self.ref.to_moodle_ref(),kind='assignment',object_id=101))
+        envelope=self.ingests[0]['envelope'];receipt=self.ingests[0]['receipt']
+        c.validate_receipt(receipt)
+        self.assertEqual(receipt['idempotency_key'],envelope['idempotency_key'])
+        self.assertEqual(receipt['content_hash'],c.content_hash(envelope['payload']))
+        with self.core.store._lock:
+            row,payload=self.assembly._source(self.core.store.conn,receipt['receipt_id'])
+            count=self.core.store.conn.execute('SELECT count(*) FROM interpretation_receipts').fetchone()[0]
+        self.assertEqual(count,1)
+        observation=payload['school_observation']
+        self.assertEqual(observation['ref'],self.ref.to_dict())
+        self.assertEqual(observation['source_ref'],self.ref.to_moodle_ref())
+        material=observation['material_refs'][0]
+        self.assertEqual(material['kind'],'web_snapshot');self.assertEqual(material['mime'],'text/html')
+        self.assertEqual(material['source_ref'],date['source_ref']);self.assertEqual(material['sha256'],date['sha256'])
+        self.assertEqual(material['blob_ref'],'blob:'+date['sha256'])
+        durable=self.core.moodle_gateway.core.read_blob(to_material_ref(dict(date,blob_ref=material['blob_ref'])))
+        self.assertEqual(hashlib.sha256(durable).hexdigest(),date['sha256'])
+        self.assertIn(b'2026-10-15T04:00:00Z',durable)
+        proposal=self.submissions[0]
+        c.validate_interpretation_proposal(proposal)
+        self.assertEqual(proposal['observation_refs'],[dict(source=row['source'],idempotency_key=row['idempotency_key'],
+            version=row['version'],content_hash=row['content_hash'])])
+        self.assertEqual(proposal['expected_versions'],[dict(object_kind='task',object_id=self.task['task_id'],version=1)])
+        self.assertEqual(proposal['effects'],[dict(type='reschedule_task',args=dict(task_id=self.task['task_id'],
+            due='2026-10-15T04:00:00+00:00',expected_version=1))])
+        print('U6_SUCCESSOR_CONFIRMED '+json.dumps(dict(school_ref=observation['ref'],material=material,
+            source_receipt=receipt,proposal=proposal,apply_receipt=result,task=self.task_now())),flush=True)
+
+    def test_successor_signed_default_real_native_to_D18_apply_and_original_replay(self):
+        from adapters.secretary_school.provider import MoodleProvider
+        self.assertIs(self.assembly.provider_factory,MoodleProvider)
+        result=self.submit();self.verify_applied(result)
+        path,before=self.checkpoint()
+        self.core.store.command('reschedule_task',dict(task_id=self.task['task_id'],due='2026-10-20',expected_version=2))
+        replay=self.submit()
+        self.assertEqual(replay,result)
+        self.assertEqual(self.submissions,[self.submissions[0],self.submissions[0]])
+        self.assertEqual(path.read_bytes(),before);self.assertEqual(len(self.native_records),1)
+        self.assertEqual(self.task_now()['version'],3);self.assertEqual(self.task_now()['due_at'],'2026-10-20')
+
+    def test_successor_replay_requires_current_adapter_and_core_grants(self):
+        result=self.submit();self.verify_applied(result)
+        path,before=self.checkpoint()
+        self.core.services.student_deadline.student_pack['school_grants']['school']['operations']=[]
+        self.assertFalse(self.submit()['applied']);self.assertEqual(len(self.native_records),1)
+        self.assertEqual(self.submissions[-1],self.submissions[0]);self.assertEqual(path.read_bytes(),before)
+        self.assembly.deadlines['school'].grant['operations']=[]
+        count=len(self.submissions)
+        self.assertEqual(self.submit()['reason'],'student_grant_denied')
+        self.assertEqual(len(self.submissions),count);self.assertEqual(self.task_now()['version'],2)
+
+    def test_successor_missing_unknown_or_stale_binding_refuses_before_native(self):
+        from adapters.secretary_school.service import StudentHostAssembly
+        for change in ('mapping','term','cohort','authority','version','operation'):
+            config=copy.deepcopy(self.config)
+            if change=='mapping':config['deadline_bindings']=[]
+            if change in ('term','cohort'):config['deadline_bindings'][0]['school_ref'][change+'_ref']=None
+            if change=='authority':config['deadline_bindings'][0]['deadline_authority']='unknown'
+            if change=='version':config['deadline_bindings'][0]['authority_task_version']=2
+            if change=='operation':config['school_grants']['school']['operations']=[]
+            self.broker.student=StudentHostAssembly(self.core.store,config,host_socket=str(self.root/'host.sock'),
+                verifier=self.verifier,moodle_port=self.moodle,client=self.client)
+            with self.subTest(change=change):self.assertFalse(self.submit()['applied'])
+        bad=copy.deepcopy(self.config);bad['deadline_bindings'][0]['school_ref']['account_ref']='foreign'
+        with self.assertRaises(ValueError):StudentHostAssembly(self.core.store,bad,host_socket=str(self.root/'host.sock'),
+            verifier=self.verifier,moodle_port=self.moodle,client=self.client)
+        self.assertEqual(self.native_records,[]);self.assertEqual(self.submissions,[])
+        self.assertEqual(self.task_now()['version'],1)
+
+    def test_successor_wrong_native_identity_or_partial_unknown_dates_never_proposes(self):
+        from adapters.secretary_school.service import StudentHostAssembly
+        for mode in ('wrong','partial','unknown'):
+            config=copy.deepcopy(self.config)
+            if mode=='wrong':config['deadline_bindings'][0]['school_ref']['object_id']=999
+            self.node.env['SYNTHETIC_MODE']=mode
+            self.broker.student=StudentHostAssembly(self.core.store,config,host_socket=str(self.root/'host.sock'),
+                verifier=self.verifier,moodle_port=self.moodle,client=self.client)
+            with self.subTest(mode=mode):self.assertFalse(self.submit()['applied'])
+        self.assertEqual(self.submissions,[]);self.assertEqual(self.ingests,[])
+        self.assertEqual(self.task_now()['version'],1)
+        self.assertEqual(list((self.root/'checkpoints').glob('*.json')),[])
+
+    def test_successor_manual_authority_refuses_native_lms_replacement(self):
+        from adapters.secretary_school.service import StudentHostAssembly
+        config=copy.deepcopy(self.config);config['deadline_bindings'][0]['deadline_authority']='manual'
+        self.broker.student=StudentHostAssembly(self.core.store,config,host_socket=str(self.root/'host.sock'),
+            verifier=self.verifier,moodle_port=self.moodle,client=self.client)
+        result=self.submit()
+        self.assertFalse(result['applied']);self.assertEqual(self.submissions,[])
+        self.assertEqual(self.task_now()['version'],1)
+        self.assertEqual(list((self.root/'checkpoints').glob('*.json')),[])
+
+    def test_successor_task_change_during_native_read_rechecks_pin_before_proposal(self):
+        def manual():self.core.store.command('reschedule_task',dict(task_id=self.task['task_id'],due='2026-10-20',expected_version=1))
+        self.after_native=manual
+        result=self.submit()
+        self.assertEqual(result['reason'],'student_deadline_authority_stale')
+        self.assertEqual(self.submissions,[]);self.assertEqual(self.task_now()['version'],2)
+        self.assertEqual(list((self.root/'checkpoints').glob('*.json')),[])
+
+    def test_successor_unapplied_task_CAS_retry_preserves_exact_original_proposal(self):
+        def manual(proposal):
+            self.core.store.command('reschedule_task',dict(task_id=self.task['task_id'],due='2026-10-20',expected_version=1))
+            self.before_submit=None
+        self.before_submit=manual
+        result=self.submit();self.assertFalse(result['applied'],result)
+        path,before=self.checkpoint()
+        original=copy.deepcopy(self.submissions[0])
+        self.assertFalse(self.submit()['applied'])
+        self.assertEqual(self.submissions,[original,original]);self.assertEqual(path.read_bytes(),before)
+        self.assertEqual(len(self.native_records),1);self.assertEqual(self.task_now()['version'],2)
+
+    def test_successor_unapplied_stale_source_retry_never_refreshes_key_or_evidence(self):
+        def stale(proposal):
+            with self.core.store._lock:
+                row=self.core.store.conn.execute('SELECT * FROM source_events WHERE idempotency_key=? AND version=?',
+                    (proposal['observation_refs'][0]['idempotency_key'],1)).fetchone()
+            payload=json.loads(row['payload_json']);payload['coverage_gaps']=['synthetic source invalidation']
+            self.core.store.ingest(c.make_envelope('moodle',row['source_event_id'],row['kind'],payload,datetime.now(timezone.utc).isoformat()))
+            self.before_submit=None
+        self.before_submit=stale
+        result=self.submit();self.assertFalse(result['applied'],result)
+        path,before=self.checkpoint();original=copy.deepcopy(self.submissions[0])
+        self.assertFalse(self.submit()['applied'])
+        self.assertEqual(self.submissions,[original,original]);self.assertEqual(path.read_bytes(),before)
+        self.assertEqual(len(self.native_records),1);self.assertEqual(self.task_now()['version'],1)
 
 
 if __name__=='__main__':unittest.main()

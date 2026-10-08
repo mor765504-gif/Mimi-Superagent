@@ -49,13 +49,13 @@ class MoodleProviderTests(unittest.TestCase):
         from adapters.secretary_school.deadline_mapping import DeadlineEvidence,DeadlineTarget
         from adapters.secretary_school.service import StudentPackService
         import hashlib
-        raw=b'Synthetic assignment dates: due 2026-10-12.'
+        raw=b'<time datetime="2026-10-12T04:00:00Z">Synthetic assignment dates</time>'
         sha=hashlib.sha256(raw).hexdigest()
-        original=Path(self.tmp.name)/'dates.pdf';original.write_bytes(raw)
+        original=Path(self.tmp.name)/'dates.html';original.write_bytes(raw)
         self.core.staged['staging:synthetic']=original
-        ev=evidence(sha)
-        # Exact native G3 dates component and EvidenceRef; service adopts actual
-        # bytes, then U maps returned MaterialRef with no invented evidence.
+        ev=dict(evidence(sha),kind='web_snapshot',mime='text/html',original_name=None)
+        # Synthetic wire shape unit check; the separate default consumer test
+        # below the host boundary exercises real native-generated evidence.
         b=bundle();b.update(components=[dict(name='dates',status='fetched',
             data={'due':{'value':'2026-10-12T04:00:00Z','source':'teacher_page','timezone':'UTC'}},evidence_refs=[ev])],
             evidence_refs=[ev],coverage={'scope':'assignment','items':[{'name':'dates','status':'fetched'}],
@@ -85,6 +85,80 @@ class MoodleProviderTests(unittest.TestCase):
         target=DeadlineTarget.from_task(obs.ref,task,deadline_authority='lms')
         candidate=StudentPackService(self.provider).prepare_deadline(target,[evidence])
         self.assertEqual(candidate.effects[0]['args']['due'],obs.data['due_at'])
+
+    def successor_deadline_response(self):
+        from adapters.moodle_gateway.tests.fakes import bundle,evidence
+        import hashlib
+        raw=b'<time datetime="2026-10-15T04:00:00Z">Due</time>'
+        sha=hashlib.sha256(raw).hexdigest()
+        staged=Path(self.tmp.name)/'successor-date.html';staged.write_bytes(raw)
+        self.core.staged['staging:successor-date.html']=staged
+        self.provider=MoodleProvider(self.port,site_ref=REF['site_ref'],account_ref=REF['account_ref'],
+            term_ref='T2',cohort_ref='B',freshness='current')
+        ref=SchoolObjectRef.from_moodle_ref(dict(REF,kind='course_module',object_id=2001),term_ref='T2',cohort_ref='B')
+        ev=dict(evidence(sha,'staging:successor-date.html'),source_ref=ref.to_moodle_ref(),
+            kind='web_snapshot',mime='text/html',original_name=None)
+        b=bundle();b['components']=[dict(name='dates',status='fetched',
+            data={'due':{'value':'2026-10-15T04:00:00Z','source':'Due','timezone':'UTC'}},evidence_refs=[ev])]
+        b['coverage']['items']=[dict(name='dates',status='fetched')];b['evidence_refs']=[ev]
+        value=result(dict(object_ref=ref.to_moodle_ref(),content=b,originals=[dict(
+            staging_ref=ev['blob_ref'],sha256=sha,size=len(raw))]))
+        value['evidence']=[ev];self.node.response=value
+        return ref,value
+
+    def test_successor_exact_seven_field_cmid_without_query_preserves_source_and_instance(self):
+        ref,_=self.successor_deadline_response()
+        read=self.provider.read_deadlines(ref.course_ref,object_ref=ref)
+        self.assertEqual(read.status,'ok',read.gaps)
+        self.assertIsNone(self.provider.query)
+        self.assertEqual(self.node.calls,[('read',dict(object_ref=ref.to_moodle_ref(),freshness='current'))])
+        observation=read.observations[0]
+        self.assertEqual(observation.ref,ref);self.assertEqual(observation.source_ref,ref.to_moodle_ref())
+        self.assertEqual(observation.data['due_at'],'2026-10-15T04:00:00+00:00')
+        self.assertEqual(observation.data['content']['assignment_ref'],REF)
+        self.assertEqual(observation.material_refs[0].source_ref,ref.to_moodle_ref())
+        self.assertEqual(observation.material_refs[0].kind,'web_snapshot')
+
+    def test_successor_invalid_exact_selection_never_calls_native_or_guesses_query(self):
+        from dataclasses import replace
+        ref,_=self.successor_deadline_response()
+        for wrong in (ref.to_dict(),replace(ref,term_ref='foreign'),replace(ref,cohort_ref='A'),
+                      replace(ref,site_ref='foreign'),replace(ref,account_ref='foreign')):
+            with self.subTest(wrong=wrong),self.assertRaises(ValueError):
+                self.provider.read_deadlines(object_ref=wrong)
+        for wrong_course in (999,str(ref.course_ref)):
+            with self.assertRaises(ValueError):self.provider.read_deadlines(wrong_course,object_ref=ref)
+        self.assertEqual(self.node.calls,[])
+        self.assertEqual(self.provider.read_deadlines().gaps,('moodle_catalog_query_required',))
+        self.assertEqual(self.node.calls,[])
+
+    def test_successor_wrong_native_relationship_or_missing_date_evidence_is_unresolved(self):
+        for change in ('course','kind','instance','cmid','source','missing','duplicate','original'):
+            ref,value=self.successor_deadline_response()
+            b=value['data']['content'];ev=b['components'][0]['evidence_refs'][0]
+            if change=='course':b['assignment_ref']=dict(REF,course_id=999)
+            if change=='kind':b['assignment_ref']=dict(REF,kind='course_module')
+            if change=='instance':ev['module_instance_id']=999
+            if change=='cmid':ev['cmid']=999
+            if change=='source':ev['source_ref']=dict(ref.to_moodle_ref(),object_id=999)
+            if change=='missing':b['components'][0]['evidence_refs']=[]
+            if change=='duplicate':b['components'].append(dict(b['components'][0]))
+            if change=='original':ev['kind']='original'
+            self.node.response=value
+            with self.subTest(change=change):
+                read=self.provider.read_deadlines(object_ref=ref)
+                self.assertNotEqual(read.status,'ok');self.assertEqual(read.observations,())
+
+    def test_successor_partial_or_unknown_due_cannot_supply_complete_deadline(self):
+        for change in ('partial','coverage','due'):
+            ref,value=self.successor_deadline_response()
+            if change=='partial':value['outcome']='partial'
+            if change=='coverage':value['data']['content']['coverage']['complete_within_scope']=False
+            if change=='due':value['data']['content']['components'][0]['data']['due']['value']=None
+            self.node.response=value
+            with self.subTest(change=change):
+                read=self.provider.read_deadlines(object_ref=ref)
+                self.assertNotEqual(read.status,'ok')
 
     def test_host_pinned_documents_and_missing_semantic_feeds(self):
         p=MoodleProvider(self.port,site_ref=REF['site_ref'],account_ref=REF['account_ref'],query='Synthetic',

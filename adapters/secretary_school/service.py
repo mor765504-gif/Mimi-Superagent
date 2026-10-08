@@ -249,7 +249,7 @@ class StudentHostAssembly:
                 return self._refuse('student_deadline_authority_stale')
             provider = self.provider_factory(self.moodle,site_ref=ref.site_ref,account_ref=ref.account_ref,
                 term_ref=ref.term_ref,cohort_ref=ref.cohort_ref,freshness='current')
-            read = provider.read_deadlines(ref.course_ref)
+            read = provider.read_deadlines(ref.course_ref, object_ref=ref)
             if read.status!='ok' or read.gaps: return self._refuse('source_coverage_incomplete')
             observations = [obs for obs in read.observations if obs.ref==ref]
             if len(observations)!=1: return self._refuse('student_deadline_mapping_unresolved')

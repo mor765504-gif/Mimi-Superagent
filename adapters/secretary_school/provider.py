@@ -193,37 +193,64 @@ class MoodleProvider:
     def read_courses(self): return self._catalog('course')
     def read_assignments(self, course_ref=None): return self._catalog('assignment',course_ref)
 
-    def read_deadlines(self,course_ref=None):
+    def read_deadlines(self,course_ref=None,*,object_ref=None):
         """Read native G3 dates through the existing reference port, bounded.
 
         Preserve exact EvidenceRef/MaterialRef; unknown/local-only dates or
         incomplete coverage do not become a writable canonical deadline.
+        An explicit SchoolObjectRef selects one object; omitted object_ref
+        retains the existing catalog query and read budget.
         """
         from assisthub_core.tasks import parse_due
-        catalog=self.read_assignments(course_ref)
-        if catalog.status not in ('ok','partial'): return catalog
-        gaps=list(catalog.gaps);observations=[];status=catalog.status;job=None
-        if len(catalog.observations)>16: gaps.append('moodle_deadline_read_budget')
-        for entry in catalog.observations[:16]:
-            result=self.read_object(entry.ref)
+        if object_ref is None:
+            catalog=self.read_assignments(course_ref)
+            if catalog.status not in ('ok','partial'): return catalog
+            refs=[entry.ref for entry in catalog.observations]
+            gaps=list(catalog.gaps);status=catalog.status
+        else:
+            if not isinstance(object_ref,SchoolObjectRef): raise ValueError('school_ref_required')
+            if course_ref is not None and (course_ref!=object_ref.course_ref or type(course_ref) is not type(object_ref.course_ref)):
+                raise ValueError('school_course_mismatch')
+            refs=[object_ref];gaps=[];status='ok'
+        observations=[];job=None
+        if len(refs)>16: gaps.append('moodle_deadline_read_budget')
+        for ref in refs[:16]:
+            result=self.read_object(ref)
             gaps.extend(result.gaps)
             if result.status not in ('ok','partial'):
                 status=result.status;job=result.job_ref;continue
+            if result.status=='partial' and status=='ok': status='partial'
             for observation in result.observations:
                 try:
                     bundle=observation.data.get('content')
-                    if not isinstance(bundle,dict) or bundle.get('assignment_ref')!=entry.ref.to_moodle_ref():
+                    if not isinstance(bundle,dict) or not isinstance(bundle.get('assignment_ref'),dict):
                         raise ValueError('moodle_deadline_bundle_identity_missing')
                     components=[part for part in bundle.get('components',()) if part['name']=='dates']
                     if len(components)!=1 or components[0]['status']!='fetched' or not components[0]['evidence_refs']:
                         raise ValueError('moodle_deadline_dates_unresolved')
+                    native=ref.to_moodle_ref();resolved=bundle['assignment_ref']
+                    for ev in components[0]['evidence_refs']:
+                        if ev['source_ref']!=native or ev['kind']!='web_snapshot' or ev['blob_ref']!='blob:'+ev['sha256']:
+                            raise ValueError('moodle_deadline_dates_unresolved')
+                    if resolved!=native:
+                        # N1 keeps dated evidence bound to the requested CMID;
+                        # the separately observed assignment instance is not an
+                        # alias or a replacement for that source identity.
+                        if (ref.kind!='course_module' or resolved.get('kind')!='assignment' or
+                            set(resolved)!=set(native) or any(resolved[k]!=native[k] or type(resolved[k]) is not type(native[k])
+                                for k in ('site_ref','account_ref','course_id')) or
+                            any(ev.get('cmid')!=ref.object_id or type(ev.get('cmid')) is not type(ref.object_id) or
+                                ev.get('module_instance_id')!=resolved['object_id'] or
+                                type(ev.get('module_instance_id')) is not type(resolved['object_id'])
+                                for ev in components[0]['evidence_refs'])):
+                            raise ValueError('moodle_deadline_bundle_identity_missing')
                     value=components[0]['data']['due']['value']
                     due,_=parse_due(value)
                     if due is None: raise ValueError('moodle_deadline_due_unknown')
                     mats=tuple(to_material_ref(ev) for ev in components[0]['evidence_refs'])
                     data=dict(observation.data,due_at=due,deadline_role='lms',
-                              deadline_audience='cohort' if entry.ref.cohort_ref is not None else 'global')
-                    observations.append(SchoolObservation(entry.ref,'assignment',observation.source_ref,
+                              deadline_audience='cohort' if ref.cohort_ref is not None else 'global')
+                    observations.append(SchoolObservation(ref,'assignment',observation.source_ref,
                         observation.revision,data,mats))
                     if not bundle.get('coverage',{}).get('complete_within_scope'):
                         gaps.append('moodle_deadline_bundle_incomplete')
