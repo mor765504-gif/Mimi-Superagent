@@ -17,6 +17,7 @@ SCHEMA_VERSION = 19  # SQLite canonical schema; ordered deltas recorded in schem
 
 # ---- production config keys (values live outside Git) ----------------------
 CONFIG_KEYS = {
+    "ASSISTHUB_MAIL_BINDINGS_FILE": "Optional absolute private host-owned JSON file of finite mail producer grants; absence grants nothing; never model/caller authority.",
     "DEFAULT_P34_KEY_FILE": "Private default host service-key file; not model input.",
     "ASSISTHUB_CORE_HOST_SOCKET": "Optional owner-only socket for trusted learning ingestion and skill releases.",
     "ASSISTHUB_CORE_MEMORY_CONFIG": "Optional absolute host-owned JSON file of trusted memory selector grants; never model input.",

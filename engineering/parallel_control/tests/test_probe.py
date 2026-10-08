@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import stat
+import subprocess
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -25,7 +26,38 @@ class ProbeTests(unittest.TestCase):
         path = self.root / "fake-codex"
         path.write_text("#!/bin/sh\n" + body, encoding="utf-8")
         path.chmod(0o700)
+        self.cli_fixture_path = path
         return path
+
+    def probe_cli_fixture(self, bindings):
+        self.assertEqual(bindings.cli_path, self.cli_fixture_path)
+        real_run = subprocess.run
+        self.fixture_timed_out = False
+        self.fixture_timeout_output = None
+
+        def launch_shell_fixture(argv, **kwargs):
+            self.assertEqual(argv, [str(self.cli_fixture_path), "--version"])
+            self.assertEqual(kwargs["env"], {"PATH": os.defpath, "LC_ALL": "C"})
+            self.assertEqual(kwargs["stdin"], subprocess.DEVNULL)
+            self.assertEqual(kwargs["stderr"], subprocess.DEVNULL)
+            self.assertEqual(kwargs["timeout"], 1.0)
+            self.assertIs(kwargs["check"], False)
+            try:
+                # Only generated shell fixtures use an explicit interpreter.
+                # Forward all production kwargs to a real child unchanged.
+                return real_run(["/bin/sh", *argv], **kwargs)
+            except subprocess.TimeoutExpired:
+                self.fixture_timed_out = True
+                output = kwargs["stdout"]
+                position = output.tell()
+                output.seek(0)
+                self.fixture_timeout_output = output.read(257)
+                output.seek(position)
+                raise
+
+        with patch("engineering.parallel_control.probe.subprocess.run",
+                   side_effect=launch_shell_fixture):
+            return probe_runtime(bindings)
 
     def test_probe_no_secret_disclosure(self):
         secret = "synthetic-private-value-never-return"
@@ -38,7 +70,7 @@ class ProbeTests(unittest.TestCase):
         bindings = HostBindings(cli_path=cli, requested_model_id="gpt-6.1-sol",
                                 requested_effort="high", model_support=True)
         with patch.dict(os.environ, {"P0_SYNTHETIC_SECRET": secret}):
-            result = probe_runtime(bindings)
+            result = self.probe_cli_fixture(bindings)
         self.assertEqual(result.runner_version, "codex-cli 0.160.0")
         self.assertEqual(result.runner_version_source, "cli_version")
         self.assertEqual(result.model_id, UNKNOWN)
@@ -133,13 +165,17 @@ class ProbeTests(unittest.TestCase):
         self.assertIn("requested_model_unsupported", result.unavailable_reasons)
 
     def test_version_failures_do_not_echo_output_or_errors(self):
+        slow_body = "printf 'codex-cli 0.160.0\\n'\nexec sleep 3\n"
         for body in ("printf 'codex-cli 0.160.0\\nSECRET\\n'\n",
-                     "printf 'SECRET\\n' >&2\nexit 2\n", "sleep 3\n"):
+                     "printf 'SECRET\\n' >&2\nexit 2\n", slow_body):
             with self.subTest(body=body):
-                result = probe_runtime(HostBindings(cli_path=self.cli(body)))
+                result = self.probe_cli_fixture(HostBindings(cli_path=self.cli(body)))
                 self.assertEqual(result.runner_version, UNKNOWN)
                 self.assertIn("cli_version_unavailable", result.unavailable_reasons)
                 self.assertNotIn("SECRET", repr(result))
+                self.assertEqual(self.fixture_timed_out, body == slow_body)
+                if body == slow_body:
+                    self.assertEqual(self.fixture_timeout_output, b"codex-cli 0.160.0\n")
 
     def test_missing_and_relative_bindings_are_not_searched(self):
         for path in (self.root / "missing", Path("fake-codex")):

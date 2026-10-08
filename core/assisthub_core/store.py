@@ -27,6 +27,7 @@ from . import tasks as _tasks
 from . import waiting as _waiting
 from . import context as _context
 from . import cases as _cases
+from . import interpretation as _interpretation
 from . import reconcile as _reconcile
 from .usage import ledger as _ledger
 from .subscriptions import service as _subscriptions
@@ -530,7 +531,7 @@ class Store:
         multi-effect callers must raise CommandAbort on a later refusal."""
         command = {**_tasks.COMMANDS, **_waiting.COMMANDS, **_events.COMMANDS, **_actions.COMMANDS,
                    **_projections.COMMANDS, **_context.COMMANDS, **_subscriptions.COMMANDS,
-                   **_reconcile.COMMANDS, **_cases.COMMANDS}[name]
+                   **_reconcile.COMMANDS, **_cases.COMMANDS, **_interpretation.COMMANDS}[name]
         args = dict(args or {})
         if name == "plan_schedule" and set(args) - {"policy", "horizon_days"}:
             raise c.ContractError("plan_schedule fields mismatch")
@@ -555,7 +556,7 @@ class Store:
                 if name == "plan_schedule":
                     apply_now = now + timedelta(seconds=time.monotonic() - started)
                     receipt = apply_plan_patch(self.conn, prepared, apply_now)
-                elif name in _context.COMMANDS or name in _cases.COMMANDS:
+                elif name in _context.COMMANDS or name in _cases.COMMANDS or name in _interpretation.COMMANDS:
                     receipt = command(self.conn, args, now, owner_ref=owner_ref, scope=scope)
                 else:
                     receipt = command(self.conn, args, now)
