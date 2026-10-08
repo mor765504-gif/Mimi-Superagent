@@ -318,3 +318,179 @@ activation remain OPEN. Earlier installed Hermes and automatic uninstall receipt
 retain their original fixed baselines. No post-merge full-suite ritual or real
 profile activation occurred. This branch is a scoped local foundation delivery,
 not full E release or public-repository extraction approval.
+
+
+## 2026-10-09 offline Core component and ordering decision
+
+Fixed four-file candidate `12558c6f46843683e4eb265a99eff2f90a512259`, from
+released main `d91508f9c2b3dc6142931f3dc47f3101be8031cf`, adds capabilities.py,
+recovery.py and their two direct test files. Same E Sol6.1/high CLI session
+01a11598-10b3-78c1-b71f-0afae4c972df passed 33 focused new methods and four
+direct Core backup checks. Five strengthened negative repeats are part of those
+33, not additional coverage. Initial RED and repair failures remain retained.
+
+Fresh Luna/high CLI session 01a11c76-204f-74c0-b5ee-2ddd9a5c58e4 independently
+passed 20 selected methods plus one real synthetic install -> backup -> verify ->
+isolated restore probe. Candidate archive binding: 2039 source files unchanged,
+no extras. An initial probe accidentally inherited the whole TestCase and ran
+52 methods; that deviation is retained and excluded from acceptance counts. Its
+corrected single probe passed. This documentation commit is not a product retest.
+
+The component declares only finite known capability fields; unknown packs and
+non-Core closures remain blocked. Backup uses the same install fence and actual
+Core writer lock with a strict SQLite/blob/reference manifest. Restore verifies
+first, creates a new private isolated target and never starts services, sockets,
+providers, callbacks or replay. Result remains core_only/restored_offline_core,
+full_ready=false, runtime_activated=false, activation_status=blocked. Actual
+corruption/reference/schema/fence/target and concurrent user-file preservation
+negatives passed. Hard-link read views require the same filesystem; cross-FS
+non-success is retained, with no copy fallback. No CLI packing, full D08/domain
+revocation/quarantine, D14 expiry, Linux or activation acceptance is claimed.
+
+**OPEN valid-unsorted-install gate:** the existing trusted inventory verifier
+recompiles read_scopes/write_scopes after JSON map serialization, causing
+install_inventory_projection_mismatch for a valid unsorted binding input. The
+component acceptance uses an originally sorted real installer input; no receipt
+was forged or repaired, and this is not all-valid-install acceptance.
+
+P0 conditionally authorized a sequential narrow order-insensitive comparison in
+uninstall.py and two tests, only if scope order had no semantics. The same E Sol
+resumed on a clean successor, examined actual consumers, then stopped with zero
+product changes and zero new tests: config.py:204-208 preserves binding insertion
+order; native mimi_memory/provider.py:137-155 consumes read_scopes in that order
+under a shared 2000-character prompt budget. Earlier scopes can exclude later
+facts. Core-port membership authorization being unordered does not remove this
+observable native precedence. Prior unsorted RED is preserved, not repeated.
+
+Decision escalated to P0: freeze deterministic compiler selection order before
+initial projection/receipt, or preserve explicit ordered selection through
+serialization. Neither compiler/native-consumer changes nor treating reordered
+scopes as equivalent are implemented by this checkpoint. Existing owned-byte,
+leaf, multiplicity, selector, grant and config-revision checks stay strict.
+Rollback remains the scoped four-file component commit; this successor note
+contains no product change. Full recovery and the unsorted gate remain open.
+
+
+## 2026-10-09 canonical selector priority accepted; offline CLI successor
+
+P0 adjudicated the ordering decision: compiler projections intentionally use
+case-sensitive lexical selector-key order before initial installation/capture.
+This deliberately sets native prompt selection priority; it does not declare
+scope order irrelevant or change the native 2000-character budget. No casefold,
+locale, normalization or sorting of scope values. Prior conditional comparator
+permission was revoked; the correct zero-diff STOP above remains part of history.
+
+Product candidate166c562c6241d13b96eb441988351ee1aa5bfd93, from offline12558,
+changes only config.py::projections (two list expressions/comment) and three
+direct test files. Strict uninstall/ownership/runtime/Core/receipt checks are
+unchanged. Worker10 focused plus9 affected methods passed. A test-only successor
+parameterized actual legacy distribution input and new log outputs for fixed
+archives; four affected methods passed with zero skips, compiler bytes unchanged.
+Original RED/GREEN and first test packet stay fixed. No broad repeat was required.
+
+Fresh Luna/high CLI session01a11c91-518b-7971-a4db-b3d2c8c3b886 independently
+passed10 explicit methods with zero failures/errors/skips. C1 verified2039 archived
+source files unchanged/no extras. Pre-handoff test hash mismatch and a private
+report-builder failure after a complete test run are preserved; only the final
+successful10 are counted, not repeated attempts. Offline20+1 evidence is reused.
+
+Verified: opposite map insertion orders yield the same canonical projection and
+real trusted receipt; genuine native MimiMemoryProvider includes work-scope facts
+in its1880-character budget fixture; actual unsorted install/capture -> backup ->
+verify -> isolated restore retains the synthetic row/blob and receipt. Actual
+post-install scope reorder/removal/duplication/type/grant/other-owned-leaf mutations
+still refuse. All three legacy integration checks executed against the fixed old
+12558 archive: old canonical default supports current independent reinstall;
+incompatible old insertion-priority receipt refuses before install/backup mutation.
+No existing receipt/runtime projection is rewritten or blessed and backup does not
+silently migrate priority. This compatibility limit is deliberate and retained.
+
+The canonical fresh-install gate is accepted; unsupported legacy ordering remains
+explicit. Cross-filesystem hard-link non-success, Core-only scope and all wider
+D08/current-authority/effect-quarantine/Linux/auth/activation limits are unchanged.
+
+P0 separately released the next exact three paths: __main__.py backup/restore
+routing, payload.py finite additions recovery.py/capabilities.py, and new
+tests/test_recovery_cli.py. Same E Sol session resumed on a clean dedicated
+codex/rc-d02-e-recovery-cli-20261009 from166c after the fixed Luna gate passed.
+Required backup --core-only and restore --core-only --offline flags must fail
+nonzero before mutation when absent. Frozen backup uses the same install fence;
+restore verifies first into an exclusively new private isolated target. Actual
+installed module origins and installed CLI consumer tests remain pending for this
+successor. No install/config/uninstall/Core/shared guard edits are authorized.
+This note is not a product retest or full product recovery/activation acceptance.
+
+
+## 2026-10-09 installed offline CLI and released-main composition
+
+This partial package adds explicit installed `backup --core-only --root
+--destination` and `restore --core-only --offline --snapshot --target` commands.
+Missing scope flags refuse nonzero before mutation. Backup uses the same install
+fence; restore verifies first and exclusively creates a new private isolated
+target. No service/socket activation, overwrite of an existing installed root,
+full-backup alias or unquarantine callback. Exit0 requires the exact scoped success
+state; `core_only`, `full_ready=false`, `runtime_activated=false` and
+`activation_status=blocked` remain explicit. Payload inclusion adds only the
+previously accepted recovery.py/capabilities.py modules.
+
+Exact CLI product91ca444eb66067a573a45430c2b15473dbc98cea changed __main__.py,
+payload.py and new test_recovery_cli.py. Worker10 new methods passed across the
+initial/focused runs plus two directly affected ownership methods. Two initial
+schema-fixture failures were caused by unclosed fixture SQLite connections;
+closing only those fixture connections retained the product guards and raw RED.
+Fresh Luna/high CLI01a11ca5-7e60-7662-8a54-5afeb91e89e9 passed10 selected methods
+with zero skips; C1 bound2040 archive files unchanged/no extras. Actual installed
+module origins, real SQLite/blob readback, source/receipt/snapshot preservation,
+required flags, contention, corruption/schema/target failures and exact command
+exit semantics were exercised. Earlier offline12558 20+1 and canonical166c ten
+remain separate fixed component receipts, not a sum or later product retest.
+
+Clean released D18 reconciliation yielded mixed5a24b67e28536000b9add2a0bf7528a288094650
+(parents91ca and d4c2d6597b183f04ca024212908efae08080875a). SAME E Sol6.1/high CLI
+01a11598-10b3-78c1-b71f-0afae4c972df performed read-only affected consumer checks
+and exited0; all product bytes stayed unchanged. Actual payload compiler emitted
+118 entries. Six D18 Core files are included: admin_cases.py, core_protocol.py,
+interpretation.py, server.py, service_host.py and store.py; installed origins and
+bytes matched. Changed Student/Google/Moodle adapter producers remain excluded,
+so their configured assembly was not inferred from Core constructor availability.
+
+Exactly two composition checks passed: one actual installed CLI
+install -> backup -> verify -> isolated restore method, and one real installed
+Core main child/socket probe with nine operations (two pings/schema19-contract1.0,
+two configured memory selector reads, public memory refusal, public/host Student
+admin and deadline refusals). Host Student operations were honestly unconfigured,
+not healthy. The owned child exited0, sockets were removed, writer lock could be
+reacquired, four Student/context/interpretation tables stayed empty and the
+ownership receipt was unchanged. Initial startup harness omitted legitimate
+compiler lock siblings and failed before launching Core; finite harness expectation
+was corrected once with raw failure preserved. No product repair or suite rerun.
+
+After executor exit, explicitly merged released PR245
+a06790374a02e97259cbdb2cb87b11062202024b and prior controller note history into
+clean1a759477a2222dd76fc4fb031ed2509afee2e592. Actual incoming delta is ONLY
+adapters/secretary_school/admin_cases.py (six finite operations now delegate to
+released Core) and its direct test. Both are absent from the measured118-entry
+payload; included Core/CLI/native files and tested consumer imports are unchanged.
+No unchanged suite repeated. Mixed runtime evidence remains5a24; final note/merge
+source is not relabelled as a product retest. Standard PR CI remains its own gate.
+
+Next concrete owner seam, requested but NOT implemented here: L
+Retention(root,authority,existing_records) requires an actual trusted
+authorize(selector, owner, task, exact resource, action) caller and exact domain
+ExistingRecords.find/resolve mapping. Its atomic record publication does not
+provide a group writer snapshot fence. Actual read/derive/export revocation and
+writer quiescence must be frozen by those owners before E can close non-Core
+restore. Stored selector/grant is never current permission. Existing P/Google/MM
+and spool consumers still need real effect/read/derive/export gates/fences;
+a manifest boolean is not enforcement. D14 format is frozen but its body/UUID/
+first_attempt_at/retry_deadline preservation is not proved by unrelated Core bytes.
+
+Installed Student is separately blocked: actual assembly entrypoint
+adapters/secretary_school/core_runtime.py::build_runtime is outside this payload;
+main/serve do not assemble Student pack/verifiers/Moodle runtime. I0/Student own
+the accepted startup/authority caller; E cannot guess a dependency allowlist or
+claim configured Student business acceptance. No new construction is authorized
+by this report. Full D08 recovery/current authority/effect quarantine, Linux
+installer services, live/native authentication, public extraction and XG4 remain
+OPEN. Legacy incompatible priority receipts and cross-filesystem hard-link limits
+remain explicit. No deployment or automatic merge; P0 retains final PR gates.

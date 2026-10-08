@@ -55,6 +55,71 @@ class Sandbox(unittest.TestCase):
 
 
 class ConfigTests(Sandbox):
+    def test_canonical_selector_order_independent_of_insertion_and_scope_order(self):
+        from deploy.mimi_cli.config import projections
+        cfg = desired()
+        grants = {
+            'é': dict(scope='shared:accent', read=True, write=True),
+            'a': dict(scope='shared:preferences', read=True, write=False),
+            '[': dict(scope='shared:bracket', read=False, write=True),
+            'Z': dict(scope='work:synthetic', read=True, write=True),
+        }
+        cfg['memory']['bindings'] = grants
+        before = copy.deepcopy(cfg)
+        first = projections(self.root, cfg)
+        cfg['memory']['bindings'] = dict(reversed(list(grants.items())))
+        second = projections(self.root, cfg)
+        self.assertEqual(first, second)
+        binding = first[self.root/'profiles/synthetic/mimi_memory.json'][0]
+        self.assertEqual(binding['read_scopes'], ['work:synthetic', 'shared:preferences', 'shared:accent'])
+        self.assertEqual(binding['write_scopes'], ['work:synthetic', 'shared:bracket', 'shared:accent'])
+        self.assertEqual(before['memory']['bindings'], grants)
+        self.assertEqual(list(grants), ['é', 'a', '[', 'Z'])
+
+    def test_native_provider_budget_uses_canonical_selector_priority(self):
+        from deploy.mimi_cli.config import projections, write_projection
+        cfg = desired()
+        cfg['memory']['bindings'] = {
+            'a-later': dict(scope='shared:preferences', read=True, write=False),
+            'Z-priority': dict(scope='work:synthetic', read=True, write=True),
+        }
+        path = self.root/'profiles/synthetic/mimi_memory.json'
+        value, replacements = projections(self.root, cfg)[path]
+        write_projection(path, value, expected_revision=None, replace_objects=replacements)
+        env = dict(self.env, HERMES_HOME=str(path.parent), PYTHONPATH=os.pathsep.join((
+            str(REPO/'deploy/hermes/plugins'), str(REPO), str(REPO/'core'),
+            '/Users/run176504/.hermes/hermes-agent')))
+        script = '''
+import json, os
+from mimi_memory.provider import MimiMemoryProvider
+class SnapshotPort:
+    def __init__(self, binding, scope):
+        self.binding, self.scope = binding, scope
+    def get_memory_snapshot(self):
+        return dict(owner_ref=self.binding['owner_ref'], scope=self.scope, scope_revision='1',
+            tombstones=[], facts=[dict(owner_ref=self.binding['owner_ref'], scope=self.scope,
+            subject_key=str(i), version=1, lifecycle='stable', summary='x'*500) for i in range(6)])
+p = MimiMemoryProvider(port_factory=SnapshotPort)
+p.initialize('synthetic-budget', hermes_home=os.environ['HERMES_HOME'],
+             user_id='synthetic-user', agent_identity='synthetic')
+prompt = p.system_prompt_block()
+records = [json.loads(line) for line in prompt.splitlines()[2:]]
+assert p._ready, p.unavailable_reason()
+assert records and len(prompt) <= 2000
+assert all(row['scope'] == 'work:synthetic' for row in records), records
+print(json.dumps(dict(scope='native_provider_synthetic_budget', ready=p._ready,
+    scopes=[row['scope'] for row in records], prompt_characters=len(prompt),
+    full_ready=False, runtime_activated=False)))
+'''
+        result = subprocess.run(['/Users/run176504/.hermes/hermes-agent/venv/bin/python', '-c', script],
+            cwd=self.home, env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=30)
+        (ARTIFACTS/'native-budget.log').write_text(result.stdout+result.stderr+
+                                                 '\nactual_exit_code='+str(result.returncode)+'\n')
+        self.assertEqual(result.returncode, 0, result.stdout+result.stderr)
+        report = json.loads(result.stdout)
+        self.assertEqual(set(report['scopes']), {'work:synthetic'})
+        self.assertFalse(report['full_ready'])
+
     def test_validate_example_and_reject_secret_literals(self):
         from deploy.mimi_cli.config import load_config, validate_config
         validate_config(load_config(REPO/'deploy/mimi.example.json'))
