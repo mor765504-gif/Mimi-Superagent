@@ -143,3 +143,160 @@ class HTTPStatusFetchTests(unittest.TestCase):
         self.assertEqual(str(caught.exception),'unsafe_address')
         self.assertIsNone(caught.exception.http_status)
         self.assertFalse(fetcher.transport.calls); self.assertFalse(list(self.root.iterdir()))
+
+# Parse exact serialized HTTP headers with the production response adapter.
+# No network, automatic Content-Type, leaf import or private path is involved.
+def _wire_response(body, headers=(), status=200):
+    import http.client
+    from adapters.link_intake.fetch import _Response
+    raw = ('HTTP/1.1 %d Fixture\r\n' % status).encode('ascii')
+    raw += b''.join((key+': '+value+'\r\n').encode('ascii') for key,value in headers)
+    raw += ('Content-Length: %d\r\n\r\n' % len(body)).encode('ascii') + body
+    class WireSocket:
+        def makefile(self, mode): return io.BytesIO(raw)
+    class Connection:
+        closed = False
+        def close(self): self.closed = True
+    response = http.client.HTTPResponse(WireSocket())
+    response.begin()
+    return _Response(response, Connection())
+
+class _WireTransport:
+    def __init__(self, responses): self.responses=list(responses); self.calls=[]
+    def open(self, url, addresses):
+        self.calls.append((url,tuple(addresses)))
+        body,headers,status=self.responses.pop(0)
+        return _wire_response(body,headers,status)
+
+HTML = b'<!doctype html><html><body>Original \xe2\x82\xac</body></html>'
+
+class RepresentationFetchTests(unittest.TestCase):
+    def setUp(self):
+        self.temp=tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup); self.root=Path(self.temp.name)
+        self.clock=lambda:datetime(2026,10,7,0,1,tzinfo=timezone.utc)
+        self.candidate=resolution().candidates[0]
+    fetcher = FetchTests.fetcher
+
+    def stage(self, body=HTML, headers=()):
+        fetcher=SecureFetcher(self.root,resolver=lambda h,p:['93.184.216.34'],
+            transport=_WireTransport([(body,headers,200)]),clock=self.clock)
+        return fetcher,fetcher.fetch(self.candidate,'https://example.org/original')
+
+    def test_final_wire_metadata_and_old_constructor_compatibility(self):
+        from adapters.link_intake.fetch import VerifiedStage
+        fetcher,stage=self.stage(headers=[('Content-Type','Text/HTML; charset="UTF-8"'),
+                                         ('content-type','text/html; CHARSET=utf-8')])
+        self.assertEqual(stage.response_media_type,'text/html')
+        legacy=VerifiedStage(stage.name,stage.sha256,stage.bytes,stage.fingerprint,stage.fetched_at)
+        self.assertIsNone(legacy.response_media_type)
+        fetcher.verify_representation(legacy,'text/html')
+        fetcher.discard(stage)
+        fetcher,stage=self.stage()
+        self.assertIsNone(stage.response_media_type)
+        fetcher.verify_representation(stage,'text/html')
+
+    def test_contradictory_and_malformed_actual_header_lists_are_sanitized(self):
+        cases=[ [('Content-Type','text/html'),('Content-Type','application/json')],
+                [('Content-Type','text/html; charset=utf-8'),('Content-Type','text/html; charset=latin1')],
+                [('Content-Type','text/html; charset=')], [('Content-Type','text/html, application/json')],
+                [('Content-Type','text/html; secret="unterminated')], [('Content-Type','')],
+                [('Content-Type','secret-'+('x'*4097))] ]
+        for headers in cases:
+            with self.subTest(case=cases.index(headers)),self.assertRaises(FetchError) as caught:
+                self.stage(headers=headers)
+            self.assertEqual(str(caught.exception),'response_media_type_invalid')
+            self.assertIsNone(caught.exception.http_status)
+            self.assertFalse(list(self.root.iterdir()))
+
+    def test_redirect_mime_does_not_replace_final_metadata_or_http_failure(self):
+        fetcher=SecureFetcher(self.root,resolver=lambda h,p:['93.184.216.34'],clock=self.clock,
+            transport=_WireTransport([(b'',[('Location','/next'),('Content-Type','application/json')],302),
+                                      (HTML,[],200)]))
+        stage=fetcher.fetch(self.candidate,'https://example.org/original')
+        self.assertIsNone(stage.response_media_type)
+        fetcher.verify_representation(stage,'text/html'); fetcher.discard(stage)
+        fetcher.transport=_WireTransport([(b'secret',[('Content-Type','broken secret')],403)])
+        with self.assertRaises(FetchError) as caught:
+            fetcher.fetch(self.candidate,'https://example.org/original')
+        self.assertEqual(caught.exception.http_status,403)
+        self.assertEqual(str(caught.exception),'http_failed')
+        self.assertFalse(list(self.root.iterdir()))
+
+    def test_json_with_honest_lying_and_truly_absent_wire_type_is_not_html(self):
+        for headers in ([('Content-Type','application/json')],[('Content-Type','text/html')],[]):
+            fetcher,stage=self.stage(b'{"secret":"raw locator and body"}',headers)
+            with self.subTest(headers=headers),self.assertRaises(FetchError) as caught:
+                fetcher.verify_representation(stage,'text/html')
+            self.assertEqual(str(caught.exception),'representation_mismatch')
+            self.assertIsNone(caught.exception.http_status)
+            fetcher.discard(stage)
+
+    def test_html_header_disagreement_never_relabels_real_html(self):
+        fetcher,stage=self.stage(headers=[('Content-Type','application/json')])
+        with self.assertRaisesRegex(FetchError,'representation_mismatch'):
+            fetcher.verify_representation(stage,'text/html')
+        self.assertEqual(stage.response_media_type,'application/json')
+        self.assertEqual((fetcher.root/stage.name).read_bytes(),HTML)
+
+    def test_true_html_tokens_bom_and_full_utf8_are_required(self):
+        positives=[HTML,b'\xef\xbb\xbf \r\n<HTML><body>ok</body></HTML>',b'<head>ok</head>',b'<body>ok</body>']
+        negatives=[b'<htmlish>fake',b'<!doctype htmlish>fake',b'"<html>wrapped"',
+                   b'\xef\xbb<html>badbom',b' '*4096+HTML,HTML+b'\xff',HTML+b'\x00',b'<html\x0b>bad']
+        for body in positives:
+            fetcher,stage=self.stage(body); fetcher.verify_representation(stage,'text/html'); fetcher.discard(stage)
+        for body in negatives:
+            fetcher,stage=self.stage(body)
+            with self.subTest(case=negatives.index(body)),self.assertRaisesRegex(FetchError,'representation_mismatch'):
+                fetcher.verify_representation(stage,'text/html')
+            fetcher.discard(stage)
+
+    def test_split_utf8_and_bounded_stream_reads(self):
+        from unittest.mock import patch
+        import os
+        body=b'<html>'+b'x'*(65535-6)+b'\xe2\x82\xac'+b'</html>'
+        fetcher,stage=self.stage(body)
+        original=os.read; sizes=[]
+        def read(fd,size): sizes.append(size); return original(fd,size)
+        with patch('adapters.link_intake.fetch.os.read',side_effect=read):
+            fetcher.verify_representation(stage,'text/html')
+        self.assertTrue(sizes); self.assertTrue(all(0<size<=65536 for size in sizes))
+        self.assertEqual(stage.sha256,__import__('hashlib').sha256(body).hexdigest())
+
+    def test_non_html_binary_is_not_decoded_or_header_relabelled(self):
+        body=b'\x89PNG\r\n\x1a\n\xff\x00binary'
+        fetcher,stage=self.stage(body,[('Content-Type','application/octet-stream')])
+        fetcher.verify_representation(stage,'image/png')
+        self.assertEqual((fetcher.root/stage.name).read_bytes(),body)
+
+    def test_stage_metadata_is_revalidated_without_coercion_or_secret_leak(self):
+        from dataclasses import replace
+        class Text(str): pass
+        fetcher,stage=self.stage()
+        for value in (True,{},[],Text('text/html'),'text/html; secret=token','RAW SECRET'):
+            with self.subTest(kind=type(value).__name__),self.assertRaises(FetchError) as caught:
+                fetcher.verify_representation(replace(stage,response_media_type=value),'text/html')
+            self.assertEqual(str(caught.exception),'representation_mismatch')
+        for expected in (True,None,{},Text('text/html'),'TEXT/HTML','text/html; charset=utf-8'):
+            with self.assertRaises(FetchError): fetcher.verify_representation(stage,expected)
+
+    def test_changed_file_size_hash_and_cleanup_race_preserve_changed_path(self):
+        from dataclasses import replace
+        from unittest.mock import patch
+        fetcher,stage=self.stage()
+        with self.assertRaises(FetchError):
+            fetcher.verify_representation(replace(stage,bytes=stage.bytes+1),'text/html')
+        path=fetcher.root/stage.name; path.write_bytes(HTML+b'changed')
+        with self.assertRaises(FetchError): fetcher.verify_representation(stage,'text/html')
+        with self.assertRaises(FetchError): fetcher.discard(stage)
+        self.assertTrue(path.exists())
+        path.unlink()
+        fetcher,stage=self.stage()
+        original=fetcher.verify
+        def race(value): original(value); (fetcher.root/value.name).write_bytes(b'changed after verification')
+        with patch.object(fetcher,'verify',side_effect=race),self.assertRaises(FetchError): fetcher.discard(stage)
+        self.assertEqual((fetcher.root/stage.name).read_bytes(),b'changed after verification')
+
+    def test_genuine_login_deleted_or_truncated_html_is_only_representation(self):
+        for body in (b'<html><body>login</body></html>',b'<html><body>deleted</body></html>',b'<html><body>truncated'):
+            fetcher,stage=self.stage(body); fetcher.verify_representation(stage,'text/html'); fetcher.discard(stage)

@@ -675,3 +675,177 @@ class PayloadResolutionTests(unittest.TestCase):
         receipt=service.resolve('https://example.org/item',{})
         self.assertEqual((receipt.status,receipt.reason),('needs_authorization','current_authority_required'))
         self.assertFalse(service._resolved)
+
+class RepresentationServiceTests(unittest.TestCase):
+    setUp=ServiceTests.setUp
+    staged=ServiceTests.staged
+    acquired=ServiceTests.acquired
+
+    def html_resolution(self, mime='text/html'):
+        class OriginalProvider(Provider):
+            def resolve(inner,url,ctx):
+                base=super().resolve(url,ctx)
+                candidate=replace(base.candidates[0],mime=mime,kind='web',original_name='original')
+                return replace(base,kind='web',candidates=(candidate,))
+        self.service.providers=ProviderRegistry({'fixture':OriginalProvider(self.locators)})
+        receipt=self.service.resolve('https://example.org/item',{})
+        self.assertEqual(receipt.status,'ok')
+        return receipt.result
+
+    def wire(self, body, headers=()):
+        from adapters.link_intake.tests.test_fetch import _WireTransport
+        self.fetcher.transport=_WireTransport([(body,headers,200)])
+
+    def assert_no_material(self):
+        self.assertEqual(list((self.root/'blobs').iterdir()),[])
+        self.assertEqual(list((self.root/'retained').iterdir()),[])
+
+    def test_json_refetch_honest_lying_absent_conflicting_malformed_never_calls_core(self):
+        headers_cases=[ [('Content-Type','application/json')], [('Content-Type','text/html')], [],
+                        [('Content-Type','text/html'),('Content-Type','application/json')],
+                        [('Content-Type','broken raw secret')] ]
+        resolution=self.html_resolution()
+        for headers in headers_cases:
+            self.wire(b'{"error":"secret"}',headers)
+            with self.subTest(case=headers_cases.index(headers)),patch.object(self.client,'service',wraps=self.client.service) as call:
+                fetched,=self.service.fetch(resolution,['original'])
+            self.assertEqual(fetched.status,'failed'); self.assertIsNone(fetched.result); self.assertIsNone(fetched.original)
+            self.assertNotIn('secret',str(fetched.to_dict())); call.assert_not_called()
+            self.assertEqual(self.service._staged,{})
+            self.assertEqual(list(self.stage.iterdir()),[]); self.assert_no_material()
+
+    def test_actual_html_core_adoption_authorized_readback_and_replay(self):
+        from adapters.link_intake.tests.test_fetch import HTML
+        resolution=self.html_resolution(); self.wire(HTML,[('Content-Type','text/html; charset=utf-8')])
+        fetched,=self.service.fetch(resolution,['original'])
+        self.assertEqual(fetched.status,'ok'); self.assertIsNone(fetched.original)
+        with patch.object(self.client,'service',wraps=self.client.service) as calls:
+            adopted=self.service.adopt(fetched.result)
+            replay=self.service.adopt(fetched.result)
+        self.assertEqual(adopted.status,'ok'); self.assertEqual(adopted,replay); self.assertEqual(calls.call_count,1)
+        self.assertEqual(adopted.original.mime,'text/html')
+        self.assertEqual(adopted.original.sha256,hashlib.sha256(HTML).hexdigest())
+        self.assertEqual(self.service.read(adopted.result,lambda ref:(self.root/'blobs'/ref.blob_ref).read_bytes()),HTML)
+        self.assertEqual(list(self.stage.iterdir()),[])
+        self.authority.allowed=False
+        self.assertEqual(self.service.adopt(fetched.result).status,'needs_authorization')
+
+    def test_adopt_preflight_refuses_validly_staged_json_and_invalidates_token(self):
+        resolution=self.html_resolution(); candidate=resolution.candidates[0]
+        self.wire(b'{"secret":"not HTML"}',[('Content-Type','text/html')])
+        # Deliberate host-side injection exercises adopt independently of fetch's guard.
+        stage=self.fetcher.fetch(candidate,self.locators.resolve(candidate.locator,binding=self.binding))
+        token='stage:preflight-test'
+        self.service._staged[token]={'stage':stage,'resolution':resolution,'candidate':candidate,
+                                     'state':'fetched','material':None,'receipt':None}
+        with patch.object(self.client,'service',wraps=self.client.service) as calls:
+            receipt=self.service.adopt(token)
+            repeated=self.service.adopt(token)
+        self.assertEqual(receipt.status,'failed'); self.assertIsNone(receipt.original)
+        self.assertEqual(repeated.status,'failed'); calls.assert_not_called()
+        self.assertEqual(list(self.stage.iterdir()),[]); self.assertEqual(self.service._staged,{})
+        self.assert_no_material()
+
+    def test_current_authority_before_fetch_and_after_guard_cleans_stage(self):
+        from adapters.link_intake.tests.test_fetch import HTML
+        resolution=self.html_resolution(); self.wire(HTML)
+        self.authority.allowed=False
+        self.assertEqual(self.service.fetch(resolution,['original'])[0].status,'needs_authorization')
+        self.assertFalse(self.fetcher.transport.calls)
+        self.authority.allowed=True
+        original=self.fetcher.verify_representation
+        for value in (False,None):
+            self.wire(HTML)
+            def revoke(stage,mime): original(stage,mime); self.authority.allowed=value
+            with patch.object(self.fetcher,'verify_representation',side_effect=revoke):
+                receipt,=self.service.fetch(resolution,['original'])
+            self.assertEqual(receipt.status,'needs_authorization'); self.assertIsNone(receipt.result)
+            self.assertEqual(list(self.stage.iterdir()),[]); self.assert_no_material()
+            self.authority.allowed=True
+
+    def test_adopt_rechecks_current_authority_after_guard_before_rpc(self):
+        from adapters.link_intake.tests.test_fetch import HTML
+        resolution=self.html_resolution(); self.wire(HTML)
+        fetched,=self.service.fetch(resolution,['original']); original=self.fetcher.verify_representation
+        def revoke(stage,mime): original(stage,mime); self.authority.allowed=None
+        with patch.object(self.fetcher,'verify_representation',side_effect=revoke),patch.object(self.client,'service',wraps=self.client.service) as calls:
+            receipt=self.service.adopt(fetched.result)
+        self.assertEqual(receipt.status,'needs_authorization'); self.assertIsNone(receipt.original)
+        calls.assert_not_called(); self.assert_no_material()
+        self.assertEqual(len(list(self.stage.iterdir())),1)  # Authorized retry remains possible.
+
+    def test_optional_candidate_failure_preserves_successful_original(self):
+        from adapters.link_intake.tests.test_fetch import _WireTransport
+        resolution=self.html_resolution()
+        candidate=resolution.candidates[0]
+        other=replace(candidate,candidate_id='optional-pdf',mime='application/pdf',kind='document')
+        resolution=replace(resolution,candidates=(candidate,other))
+        self.service._resolved.add(resolution)
+        self.fetcher.transport=_WireTransport([(b'{"error":1}',[],200),(PDF,[],200)])
+        failed,good=self.service.fetch(resolution,['original','optional-pdf'])
+        self.assertEqual(failed.status,'failed'); self.assertEqual(good.status,'ok')
+        adopted=self.service.adopt(good.result)
+        self.assertEqual(adopted.status,'ok'); self.assertEqual(adopted.original.mime,'application/pdf')
+        self.assertEqual(list(self.stage.iterdir()),[])
+
+    def test_supported_binary_formats_pass_unchanged_actual_core(self):
+        import io, zipfile
+        formats=[('image/png',b'\x89PNG\r\n\x1a\n\xff\x00fixture'),
+                 ('image/jpeg',b'\xff\xd8\xff\xe0\x00fixture'),('image/gif',b'GIF89a\x00fixture'),
+                 ('image/webp',b'RIFF\x10\x00\x00\x00WEBP\xfffixture'),
+                 ('video/mp4',b'\x00\x00\x00\x18ftypisom\x00fixture'),
+                 ('audio/mpeg',b'ID3\xff\x00fixture'),('audio/wav',b'RIFF\x10\x00\x00\x00WAVE\xfffixture'),
+                 ('audio/mp4',b'\x00\x00\x00\x18ftypM4A \xfffixture'),('application/pdf',PDF)]
+        for name,mime in [('word/document.xml','application/vnd.openxmlformats-officedocument.wordprocessingml.document'),
+                          ('xl/workbook.xml','application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'),
+                          ('ppt/presentation.xml','application/vnd.openxmlformats-officedocument.presentationml.presentation')]:
+            data=io.BytesIO()
+            with zipfile.ZipFile(data,'w') as archive:
+                archive.writestr('[Content_Types].xml','<Types/>'); archive.writestr(name,'<root/>')
+            formats.append((mime,data.getvalue()))
+        for mime,body in formats:
+            with self.subTest(mime=mime):
+                resolution=self.html_resolution(mime); self.wire(body,[('Content-Type','application/octet-stream')])
+                fetched,=self.service.fetch(resolution,['original'])
+                self.assertEqual(fetched.status,'ok')
+                adopted=self.service.adopt(fetched.result)
+                self.assertEqual(adopted.status,'ok'); self.assertEqual(adopted.original.mime,mime)
+                self.assertEqual(adopted.original.sha256,hashlib.sha256(body).hexdigest())
+                self.assertEqual((self.root/'blobs'/adopted.original.blob_ref).read_bytes(),body)
+        self.assertEqual(list(self.stage.iterdir()),[])
+
+    def test_unknown_effect_never_reruns_guard_resends_or_discards(self):
+        from adapters.link_intake.tests.test_fetch import HTML
+        from assisthub_core.core_protocol import CoreUnavailable
+        resolution=self.html_resolution(); self.wire(HTML)
+        fetched,=self.service.fetch(resolution,['original'])
+        with patch.object(self.client,'service',side_effect=CoreUnavailable('raw secret')) as calls:
+            receipt=self.service.adopt(fetched.result)
+        self.assertEqual(receipt.status,'unknown'); calls.assert_called_once()
+        with (patch.object(self.fetcher,'verify_representation',side_effect=AssertionError('no new guard')),
+              patch.object(self.client,'service',side_effect=AssertionError('no resend'))):
+            repeated=self.service.adopt(fetched.result)
+        self.assertEqual(repeated.status,'unknown'); self.assertEqual(len(list(self.stage.iterdir())),1)
+        self.service.clock=lambda:datetime(2026,10,9,tzinfo=timezone.utc)
+        self.assertEqual(self.service.gc(),0); self.assertIsNone(receipt.original)
+
+    def test_cleanup_failure_is_sanitized_and_changed_file_is_not_deleted(self):
+        from adapters.link_intake.tests.test_fetch import HTML
+        resolution=self.html_resolution(); self.wire(HTML)
+        original=self.fetcher.verify_representation
+        def damage(stage,mime):
+            original(stage,mime); (self.stage/stage.name).write_bytes(b'changed file raw secret')
+            raise RuntimeError('raw secret URL')
+        with patch.object(self.fetcher,'verify_representation',side_effect=damage):
+            fetched,=self.service.fetch(resolution,['original'])
+        self.assertEqual(fetched.status,'failed'); self.assertIsNone(fetched.result)
+        self.assertNotIn('secret',str(fetched.to_dict())); self.assertEqual(len(list(self.stage.iterdir())),1)
+        self.assert_no_material()
+
+    def test_arbitrary_guard_error_cleans_verified_owned_stage_without_leaking(self):
+        from adapters.link_intake.tests.test_fetch import HTML
+        resolution=self.html_resolution(); self.wire(HTML)
+        with patch.object(self.fetcher,'verify_representation',side_effect=RuntimeError('secret URL body')):
+            fetched,=self.service.fetch(resolution,['original'])
+        self.assertEqual(fetched.status,'failed'); self.assertNotIn('secret',str(fetched.to_dict()))
+        self.assertEqual(list(self.stage.iterdir()),[]); self.assert_no_material()

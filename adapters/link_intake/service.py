@@ -139,19 +139,33 @@ class LinkIntakeService:
                 candidate=candidates[candidate_id]
                 url=self.locators.resolve(candidate.locator,binding=self.binding)
                 stage=self.fetcher.fetch(candidate,url)
+                self.fetcher.verify_representation(stage,candidate.mime)
                 self.retention.authorize(self.binding,resolution.to_dict(),'fetch')
                 token='stage:'+uuid.uuid4().hex
                 self._staged[token]={'stage':stage,'resolution':resolution,'candidate':candidate,
                                      'state':'fetched','material':None,'receipt':None}
                 receipts.append(Receipt('fetch','ok',token))
             except AuthorizationError:
-                if stage is not None: self.fetcher.discard(stage)
-                receipts.append(Receipt('fetch','needs_authorization',reason='current_authority_required'))
+                cleaned=stage is None or self._discard_stage(stage)
+                receipts.append(Receipt('fetch','needs_authorization',reason='current_authority_required' if cleaned else 'staging_cleanup_failed'))
             except FetchError as exc:
-                receipts.append(Receipt('fetch','failed',reason=str(exc)))
+                cleaned=stage is None or self._discard_stage(stage)
+                reason='fetch_failed'
+                if (type(exc) is FetchError and len(exc.args)==1 and type(exc.args[0]) is str
+                        and exc.args[0] in ('representation_mismatch','response_media_type_invalid')):
+                    reason=exc.args[0]
+                receipts.append(Receipt('fetch','failed',reason=reason if cleaned else 'staging_cleanup_failed'))
             except Exception:
-                receipts.append(Receipt('fetch','failed',reason='fetch_failed'))
+                cleaned=stage is None or self._discard_stage(stage)
+                receipts.append(Receipt('fetch','failed',reason='fetch_failed' if cleaned else 'staging_cleanup_failed'))
         return tuple(receipts)
+    def _discard_stage(self,stage):
+        """Only verified host-owned unadopted staging; never leak cleanup errors."""
+        try:
+            self.fetcher.discard(stage)
+            return True
+        except Exception:
+            return False
     def adopt(self,staged_ref):
         if not isinstance(staged_ref,str) or staged_ref not in self._staged:
             return Receipt('adopt','failed',reason='unknown_staged_ref')
@@ -161,13 +175,23 @@ class LinkIntakeService:
             except AuthorizationError: return Receipt('adopt','needs_authorization',reason='current_authority_required')
             return entry['receipt']
         if entry['state']=='unknown': return Receipt('adopt','unknown',reason='adoption_unknown_no_resend')
+        if entry['state']=='rejected': return Receipt('adopt','failed',reason='staging_cleanup_failed')
         try:
             resolution=entry['resolution']; candidate=entry['candidate']; stage=entry['stage']
             self.retention.authorize(self.binding,material or resolution.to_dict(),'adopt')
             if material is None:
                 if self.clock()>=instant(resolution.expires_at) or self.clock()>=instant(candidate.expires_at):
                     raise FetchError('staging_expired')
-                self.fetcher.verify(stage)
+                try:
+                    self.fetcher.verify_representation(stage,candidate.mime)
+                except Exception:
+                    # No Core effect has started. A changed/unverifiable path is
+                    # preserved and quarantined; it must never be adopted/retried.
+                    entry['state']='rejected'
+                    cleaned=self._discard_stage(stage)
+                    if cleaned: del self._staged[staged_ref]
+                    return Receipt('adopt','failed',reason='representation_verification_failed' if cleaned else 'staging_cleanup_failed')
+                self.retention.authorize(self.binding,resolution.to_dict(),'adopt')
                 source={'source':resolution.source,'source_id':resolution.source_id,
                         'url':resolution.canonical_url,'access':resolution.access}
                 # Only the existing finite host service; never inline bytes/base64.
@@ -194,7 +218,7 @@ class LinkIntakeService:
         except CoreError:
             entry['state']='fetched'
             return Receipt('adopt','failed',reason='core_adoption_rejected')
-        except FetchError as exc: return Receipt('adopt','failed',reason=str(exc))
+        except FetchError: return Receipt('adopt','failed',reason='staging_verification_failed')
         except Exception:
             return Receipt('adopt','partial' if material is not None else 'unknown',original=material,
                            reason='retention_failed' if material is not None else 'adoption_failed')

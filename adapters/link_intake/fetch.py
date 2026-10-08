@@ -5,11 +5,13 @@ Injected DNS/transport ports are privileged host dependencies, never model JSON.
 """
 from dataclasses import dataclass
 from datetime import datetime, timezone
+import codecs
 import hashlib
 import http.client
 import ipaddress
 import os
 from pathlib import Path
+import re
 import socket
 import ssl
 import stat
@@ -44,11 +46,61 @@ class VerifiedStage:
     bytes: int
     fingerprint: tuple
     fetched_at: str
+    response_media_type: str | None = None
+
+_TOKEN = r"[!#$%&'*+.^_`|~0-9A-Za-z-]+"
+_MEDIA_TYPE = re.compile(_TOKEN+r'/'+_TOKEN, re.ASCII)
+_PARAMETER = re.compile(r'[ \t]*;[ \t]*('+_TOKEN+r')[ \t]*=[ \t]*('+_TOKEN+
+                        r'|"(?:[\x20-\x21\x23-\x5b\x5d-\x7e]|\\[\x20-\x7e])*")[ \t]*', re.ASCII)
+_HTML_START = re.compile(br'(?:<!doctype[ \t\r\n\f]+html(?=[ \t\r\n\f>])|'
+                         br'<(?:html|head|body)(?=[ \t\r\n\f>/]))', re.I)
+
+def _response_media_type(values):
+    """Normalize the final HTTP field list without losing contradictory fields.
+
+    Parameters are syntax checked, then discarded; no raw value is retained.
+    Header evidence is never a substitute for verifying the staged bytes.
+    """
+    media_type=None; parameters={}; total=0
+    for value in values:
+        if type(value) is not str:
+            raise FetchError('response_media_type_invalid')
+        total+=len(value)
+        if total>4096 or not value.isascii() or any(ord(c)<32 and c!='\t' for c in value) or '\x7f' in value:
+            raise FetchError('response_media_type_invalid')
+        value=value.strip(' \t')
+        match=_MEDIA_TYPE.match(value)
+        if match is None: raise FetchError('response_media_type_invalid')
+        normalized=match[0].lower(); position=match.end()
+        if media_type is not None and normalized!=media_type:
+            raise FetchError('response_media_type_invalid')
+        media_type=normalized
+        while position<len(value):
+            parameter=_PARAMETER.match(value,position)
+            if parameter is None: raise FetchError('response_media_type_invalid')
+            key,content=parameter.groups(); key=key.lower()
+            if content.startswith('"'):
+                content=re.sub(r'\\(.)',r'\1',content[1:-1])
+            if key=='charset': content=content.lower()
+            if key in parameters and parameters[key]!=content:
+                raise FetchError('response_media_type_invalid')
+            parameters[key]=content; position=parameter.end()
+    return media_type
 
 class _Response:
     def __init__(self,response,connection):
         self.response=response; self.connection=connection
-        self.status=response.status; self.headers={k.lower():v for k,v in response.getheaders()}
+        self.status=response.status
+        try:
+            headers=response.getheaders()
+            # Redirect/error representation metadata cannot replace final evidence
+            # or mask an observed HTTP failure with a header parsing failure.
+            self.response_media_type=(_response_media_type(v for k,v in headers if k.lower()=='content-type')
+                                      if self.status==200 else None)
+            self.headers={k.lower():v for k,v in headers}
+        except Exception:
+            self.close()
+            raise
     def read(self,size): return self.response.read(size)
     def close(self):
         try: self.response.close()
@@ -133,6 +185,13 @@ class SecureFetcher:
                     raise FetchError('redirect_downgrade')
                 url=next_url
             if response.status!=200: raise FetchError('http_failed',http_status=response.status)
+            if isinstance(response,_Response):
+                response_media_type=response.response_media_type
+            else:
+                # Legacy trusted mapping transports have no duplicate field list.
+                # Real transports must normalize the complete list as _Response does.
+                response_media_type=_response_media_type(v for k,v in response.headers.items()
+                                                         if type(k) is str and k.lower()=='content-type')
             if response.headers.get('content-encoding','identity').lower()!='identity':
                 raise FetchError('encoding_unsupported')
             length=response.headers.get('content-length')
@@ -155,7 +214,7 @@ class SecureFetcher:
                 if self.clock()>=instant(candidate.expires_at): raise FetchError('candidate_expired')
                 output.flush(); os.fsync(output.fileno()); info=os.fstat(output.fileno())
             os.fsync(root_fd)
-            stage=VerifiedStage(name,digest.hexdigest(),total,fingerprint(info),self.clock().isoformat())
+            stage=VerifiedStage(name,digest.hexdigest(),total,fingerprint(info),self.clock().isoformat(),response_media_type)
             completed=True; return stage
         except FetchError: raise
         except Exception as exc: raise FetchError('download_failed') from exc
@@ -166,19 +225,61 @@ class SecureFetcher:
                     if name is not None and not completed: os.unlink(name,dir_fd=root_fd)
                 finally: os.close(root_fd)
     def verify(self,stage):
+        self._verify(stage)
+    def verify_representation(self,stage,expected_mime):
+        """Host-only staged integrity plus a conservative HTML byte predicate.
+
+        This does not prove source identity, content completeness or permission.
+        Binary signature/media-type policy remains exclusively with Core.
+        """
+        if (type(expected_mime) is not str or len(expected_mime)>4096
+                or expected_mime!=expected_mime.lower() or _MEDIA_TYPE.fullmatch(expected_mime) is None):
+            raise FetchError('representation_mismatch')
+        if type(stage) is not VerifiedStage:
+            raise FetchError('representation_mismatch')
+        media_type=stage.response_media_type
+        if media_type is not None and (type(media_type) is not str or len(media_type)>4096
+                or _MEDIA_TYPE.fullmatch(media_type) is None or media_type!=media_type.lower()):
+            raise FetchError('representation_mismatch')
+        html=expected_mime=='text/html'
+        if html and media_type not in (None,'text/html'):
+            raise FetchError('representation_mismatch')
+        self._verify(stage,html=html)
+    def _verify(self,stage,*,html=False):
+        if (type(stage.bytes) is not int or not 0<stage.bytes<=self.max_bytes
+                or type(stage.name) is not str or re.fullmatch(r'stage-[a-f0-9]{32}',stage.name) is None
+                or type(stage.sha256) is not str or re.fullmatch(r'[a-f0-9]{64}',stage.sha256) is None):
+            raise FetchError('staged_file_changed')
         root_fd=self._root_fd(); fd=None
         try:
             fd=os.open(stage.name,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK,dir_fd=root_fd)
             before=os.fstat(fd)
             if not stat.S_ISREG(before.st_mode) or fingerprint(before)!=stage.fingerprint:
                 raise FetchError('staged_file_changed')
-            digest=hashlib.sha256()
+            digest=hashlib.sha256(); total=0; head=b''
+            decoder=codecs.getincrementaldecoder('utf-8-sig')('strict') if html else None
             while True:
                 chunk=os.read(fd,65536)
                 if not chunk: break
+                total+=len(chunk)
+                if total>self.max_bytes or total>stage.bytes: raise FetchError('staged_file_changed')
+                if html:
+                    if len(head)<4096: head+=chunk[:4096-len(head)]
+                    text=decoder.decode(chunk)
+                    if any(ord(c)<32 and c not in '\t\r\n\f' for c in text):
+                        raise FetchError('representation_mismatch')
                 digest.update(chunk)
-            if digest.hexdigest()!=stage.sha256 or fingerprint(os.fstat(fd))!=stage.fingerprint:
+            if total!=stage.bytes or digest.hexdigest()!=stage.sha256 or fingerprint(os.fstat(fd))!=stage.fingerprint:
                 raise FetchError('staged_file_changed')
+            current=os.stat(stage.name,dir_fd=root_fd,follow_symlinks=False)
+            if fingerprint(current)!=stage.fingerprint: raise FetchError('staged_file_changed')
+            if html:
+                decoder.decode(b'',final=True)
+                if head.startswith(b'\xef\xbb\xbf'): head=head[3:]
+                if _HTML_START.match(head.lstrip(b' \t\r\n\f')) is None:
+                    raise FetchError('representation_mismatch')
+        except UnicodeError:
+            raise FetchError('representation_mismatch') from None
         except OSError as exc: raise FetchError('staged_file_changed') from exc
         finally:
             if fd is not None: os.close(fd)
@@ -186,5 +287,10 @@ class SecureFetcher:
     def discard(self,stage):
         self.verify(stage)
         fd=self._root_fd()
-        try: os.unlink(stage.name,dir_fd=fd)
+        try:
+            if fingerprint(os.stat(stage.name,dir_fd=fd,follow_symlinks=False))!=stage.fingerprint:
+                raise FetchError('staged_file_changed')
+            os.unlink(stage.name,dir_fd=fd)
+        except OSError:
+            raise FetchError('staged_file_changed') from None
         finally: os.close(fd)
