@@ -10,19 +10,218 @@ CORE_ASSETS = ('travel/airport_timezones.json', 'travel/AIRPORT_DATA_LICENSE.txt
 CAPABILITY_FILES = ('__init__.py', 'models.py', 'mapping.py')
 
 
+# Exact C1-bound c7701ce8 Student entry closure: 146 sources + 24 declarations/assets.
+# Static distribution paths, not runtime-discovered authority or a private manifest dependency.
+STUDENT_FILES = (
+    'adapters/__init__.py',
+    'adapters/capability_contracts/__init__.py',
+    'adapters/capability_contracts/mapping.py',
+    'adapters/capability_contracts/models.py',
+    'adapters/ebook_acquire/__init__.py',
+    'adapters/ebook_acquire/contracts.py',
+    'adapters/flight_compare/__init__.py',
+    'adapters/flight_compare/intelligence.py',
+    'adapters/flight_compare/promotions.py',
+    'adapters/flight_compare/providers/__init__.py',
+    'adapters/flight_compare/providers/base.py',
+    'adapters/google_sources/__init__.py',
+    'adapters/google_sources/mail_processing.py',
+    'adapters/intelligence/__init__.py',
+    'adapters/intelligence/agy_client.py',
+    'adapters/intelligence/azure_client.py',
+    'adapters/intelligence/client.py',
+    'adapters/intelligence/codex_client.py',
+    'adapters/intelligence/contracts.py',
+    'adapters/intelligence/evidence.py',
+    'adapters/intelligence/openrouter_client.py',
+    'adapters/intelligence/policy.py',
+    'adapters/intelligence/ports.py',
+    'adapters/intelligence/runner.py',
+    'adapters/intelligence/usage.py',
+    'adapters/moodle_gateway/__init__.py',
+    'adapters/moodle_gateway/contract.py',
+    'adapters/moodle_gateway/lark_transport.py',
+    'adapters/moodle_gateway/limits.py',
+    'adapters/moodle_gateway/mcp_server.py',
+    'adapters/moodle_gateway/node_client.py',
+    'adapters/moodle_gateway/packager.py',
+    'adapters/moodle_gateway/ports.py',
+    'adapters/moodle_gateway/runtime.py',
+    'adapters/moodle_gateway/service.py',
+    'adapters/p34_host/__init__.py',
+    'adapters/p34_host/documents.py',
+    'adapters/p34_host/http.py',
+    'adapters/p34_host/private.py',
+    'adapters/public_research/__init__.py',
+    'adapters/public_research/contracts.py',
+    'adapters/public_research/evidence.py',
+    'adapters/public_research/intelligence.py',
+    'adapters/public_research/web.py',
+    'adapters/resources/__init__.py',
+    'adapters/resources/download.py',
+    'adapters/resources/epub_verify.py',
+    'adapters/resources/pdf_verify.py',
+    'adapters/resources/safe_paths.py',
+    'adapters/secretary_school/__init__.py',
+    'adapters/secretary_school/admin_cases.py',
+    'adapters/secretary_school/broker.py',
+    'adapters/secretary_school/core_port.py',
+    'adapters/secretary_school/core_runtime.py',
+    'adapters/secretary_school/deadline_mapping.py',
+    'adapters/secretary_school/discovery.py',
+    'adapters/secretary_school/identity.py',
+    'adapters/secretary_school/mcp_server.py',
+    'adapters/secretary_school/notes.py',
+    'adapters/secretary_school/preflight.py',
+    'adapters/secretary_school/provider.py',
+    'adapters/secretary_school/publisher.py',
+    'adapters/secretary_school/reader.py',
+    'adapters/secretary_school/runtime.py',
+    'adapters/secretary_school/school_commands.py',
+    'adapters/secretary_school/service.py',
+    'adapters/secretary_school/skills.py',
+    'adapters/secretary_school/turn_auth.py',
+    'adapters/spool/__init__.py',
+    'adapters/spool/spool.py',
+    'attendance/moodle/gateway/assignment.mjs',
+    'attendance/moodle/gateway/catalog.mjs',
+    'attendance/moodle/gateway/changes.mjs',
+    'attendance/moodle/gateway/cli.mjs',
+    'attendance/moodle/gateway/content.mjs',
+    'attendance/moodle/gateway/contracts.mjs',
+    'attendance/moodle/gateway/cookie_jar.mjs',
+    'attendance/moodle/gateway/files.mjs',
+    'attendance/moodle/gateway/transport.mjs',
+    'attendance/moodle/gateway/wire_cli.mjs',
+    'core/assisthub_core/__init__.py',
+    'core/assisthub_core/actions.py',
+    'core/assisthub_core/admin_cases.py',
+    'core/assisthub_core/brief_revision.py',
+    'core/assisthub_core/case_persistence.py',
+    'core/assisthub_core/cases.py',
+    'core/assisthub_core/context.py',
+    'core/assisthub_core/contracts.py',
+    'core/assisthub_core/core_protocol.py',
+    'core/assisthub_core/day_plans.py',
+    'core/assisthub_core/events.py',
+    'core/assisthub_core/interpretation.py',
+    'core/assisthub_core/jobs.py',
+    'core/assisthub_core/learning/__init__.py',
+    'core/assisthub_core/learning/contracts.py',
+    'core/assisthub_core/learning/repository.py',
+    'core/assisthub_core/learning/service.py',
+    'core/assisthub_core/memory_service.py',
+    'core/assisthub_core/p34.py',
+    'core/assisthub_core/plan_patch.py',
+    'core/assisthub_core/planner_state.py',
+    'core/assisthub_core/projections.py',
+    'core/assisthub_core/reconcile.py',
+    'core/assisthub_core/research/__init__.py',
+    'core/assisthub_core/research/repository.py',
+    'core/assisthub_core/research/service.py',
+    'core/assisthub_core/resources/__init__.py',
+    'core/assisthub_core/resources/repository.py',
+    'core/assisthub_core/resources/service.py',
+    'core/assisthub_core/scheduling.py',
+    'core/assisthub_core/server.py',
+    'core/assisthub_core/service_host.py',
+    'core/assisthub_core/skills_release/__init__.py',
+    'core/assisthub_core/skills_release/runtime.py',
+    'core/assisthub_core/skills_release/service.py',
+    'core/assisthub_core/store.py',
+    'core/assisthub_core/subscriptions/__init__.py',
+    'core/assisthub_core/subscriptions/contracts.py',
+    'core/assisthub_core/subscriptions/host.py',
+    'core/assisthub_core/subscriptions/reminders.py',
+    'core/assisthub_core/subscriptions/repository.py',
+    'core/assisthub_core/subscriptions/service.py',
+    'core/assisthub_core/subscriptions/tools.py',
+    'core/assisthub_core/subscriptions/worker.py',
+    'core/assisthub_core/tasks.py',
+    'core/assisthub_core/tools/__init__.py',
+    'core/assisthub_core/tools/attendance.py',
+    'core/assisthub_core/tools/brief.py',
+    'core/assisthub_core/tools/email_thread.py',
+    'core/assisthub_core/tools/moodle_assignments.py',
+    'core/assisthub_core/tools/moodle_gateway.py',
+    'core/assisthub_core/tools/registry.py',
+    'core/assisthub_core/tools/source_health.py',
+    'core/assisthub_core/tools/system_overview.py',
+    'core/assisthub_core/travel/__init__.py',
+    'core/assisthub_core/travel/contracts.py',
+    'core/assisthub_core/travel/pricing.py',
+    'core/assisthub_core/travel/promotion_service.py',
+    'core/assisthub_core/travel/ranking.py',
+    'core/assisthub_core/travel/repository.py',
+    'core/assisthub_core/travel/service.py',
+    'core/assisthub_core/usage/__init__.py',
+    'core/assisthub_core/usage/ledger.py',
+    'core/assisthub_core/usage/pricing.py',
+    'core/assisthub_core/usage/query.py',
+    'core/assisthub_core/waiting.py',
+    'core/assisthub_core/schema_v1.sql',
+    'core/assisthub_core/schema_v2.sql',
+    'core/assisthub_core/schema_v3.sql',
+    'core/assisthub_core/schema_v4.sql',
+    'core/assisthub_core/schema_v5.sql',
+    'core/assisthub_core/schema_v6.sql',
+    'core/assisthub_core/schema_v7.sql',
+    'core/assisthub_core/schema_v8.sql',
+    'core/assisthub_core/schema_v9.sql',
+    'core/assisthub_core/schema_v10.sql',
+    'core/assisthub_core/schema_v11.sql',
+    'core/assisthub_core/schema_v12.sql',
+    'core/assisthub_core/schema_v13.sql',
+    'core/assisthub_core/schema_v14.sql',
+    'core/assisthub_core/schema_v15.sql',
+    'core/assisthub_core/schema_v16.sql',
+    'core/assisthub_core/schema_v17.sql',
+    'core/assisthub_core/schema_v18.sql',
+    'core/assisthub_core/schema_v19.sql',
+    'core/assisthub_core/travel/airport_timezones.json',
+    'core/assisthub_core/travel/AIRPORT_DATA_LICENSE.txt',
+    'attendance/moodle/package.json',
+    'attendance/moodle/package-lock.json',
+    'adapters/secretary_school/requirements.txt',
+)
+
+# Already shipped foundation files outside the Student entry import closure.
+FOUNDATION_CORE_FILES = (
+    'core/assisthub_core/backup.py',
+    'core/assisthub_core/reconcile_assess.py',
+    'core/assisthub_core/reconcile_replay.py',
+    'core/assisthub_core/subscriptions/extraction.py',
+    'core/assisthub_core/tools/feishu.py',
+    'core/assisthub_core/tools/mcp_server.py',
+    'core/assisthub_core/usage/deepseek_adapter.py',
+    'core/assisthub_core/usage/hooks.py',
+    'core/assisthub_core/usage/normalize.py',
+)
+DISTRIBUTION_FILES = STUDENT_FILES + FOUNDATION_CORE_FILES
+
+
 def payload(root, profile):
-    """Package Core code/SQL/assets, capability types, CLI and native plugin files.
+    """Package the finite accepted entry closure and existing foundation files.
 
     Source is this CLI's distribution root: checkout or installed app. No ambient
-    HOME, entire-repository copy, symlink source, persona/session/config harvesting.
-    Core's registry/service imports require its package; non-code domain assets and
-    domain deployment adapters are outside this memory-runtime foundation.
+    HOME, whole-repository scan, dependency provisioning or persona/session harvesting.
+    Conditional Hermes discovery, scenario and native host prerequisites remain
+    host supplied; these bytes do not establish runtime readiness.
     """
     root = safe_path(root)
     distribution = Path(__file__).resolve().parents[2]
+    # Preserve the existing self-source refusal for unrecognized Core code.
+    # Enumeration does not confer ownership: only the finite list is copied.
     core = distribution/'core/assisthub_core'
     if not core.is_dir():
         raise ValueError('payload_core_source_missing')
+    for source in core.rglob('*'):
+        relative = source.relative_to(core)
+        if source.suffix not in ('.py', '.sql') or any(
+                p.startswith('.') or p in ('tests', '__pycache__') for p in relative.parts):
+            continue
+        if str(source.relative_to(distribution)) not in DISTRIBUTION_FILES:
+            raise ValueError('payload_core_source_unrecognized')
     result = {}
 
     def include(source, target):
@@ -31,19 +230,8 @@ def payload(root, profile):
             raise ValueError('payload_source_missing')
         result[safe_path(target)] = source.read_bytes()
 
-    for source in sorted(core.rglob('*')):
-        relative = source.relative_to(core)
-        if source.suffix not in ('.py', '.sql') or any(p.startswith('.') or p in ('tests', '__pycache__') for p in relative.parts):
-            continue
-        include(source, root/'app/core/assisthub_core'/relative)
-    if not result:
-        raise ValueError('payload_core_source_empty')
-    # Required at server import time; retain the data's upstream license verbatim.
-    for name in CORE_ASSETS:
-        include(core/name, root/'app/core/assisthub_core'/name)
-    for name in CAPABILITY_FILES:
-        include(distribution/'adapters/capability_contracts'/name,
-                root/'app/adapters/capability_contracts'/name)
+    for name in DISTRIBUTION_FILES:
+        include(distribution/name, root/'app'/name)
     for name in CLI_FILES:
         include(distribution/'deploy/mimi_cli'/name, root/'app/deploy/mimi_cli'/name)
     for name in PLUGIN_FILES:

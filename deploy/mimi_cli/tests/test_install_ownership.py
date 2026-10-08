@@ -337,6 +337,61 @@ class InstallOwnershipTests(unittest.TestCase):
         self.assertEqual(self.snapshot(), before)
         return result
 
+    def test_student_finite_membership_refuses_dependency_and_unlisted_ownership(self):
+        from deploy.mimi_cli.uninstall import _allowed
+        for name in ('app/adapters/secretary_school/core_runtime.py',
+                     'app/attendance/moodle/gateway/wire_cli.mjs',
+                     'app/attendance/moodle/package-lock.json'):
+            self.assertTrue(_allowed(name, 'bytes', 'synthetic'), name)
+        for name in ('app/adapters/secretary_school/unlisted.py',
+                     'app/core/assisthub_core/unlisted.py',
+                     'app/attendance/moodle/gateway/unlisted.mjs',
+                     'app/attendance/moodle/node_modules/parse5/index.js',
+                     'app/attendance/moodle/gateway/tests/private.mjs',
+                     'app/attendance/moodle/gateway/../wire_cli.mjs'):
+            self.assertFalse(_allowed(name, 'bytes', 'synthetic'), name)
+
+    def test_student_owned_asset_edit_and_source_symlink_refuse_self_reinstall(self):
+        self.success()
+        source = self.root/'app/attendance/moodle/package-lock.json'
+        original = source.read_bytes()
+        source.write_bytes(original+b'\n')
+        self.refusal()
+        source.write_bytes(original)
+        external = self.base/'unowned-lock.json'
+        external.write_bytes(original)
+        source.unlink()
+        source.symlink_to(external)
+        self.refusal()
+        self.assertTrue(source.is_symlink())
+        self.assertEqual(external.read_bytes(), original)
+        source.unlink()
+        self.refusal()  # Installed source cannot bless a missing new declared asset.
+
+    def test_student_owned_mutation_and_forged_dependency_inventory_refuse(self):
+        self.success()
+        source = self.root/'app/adapters/secretary_school/core_runtime.py'
+        self.assertTrue(source.is_file(), 'actual Student payload missing')
+        original = source.read_bytes()
+        source.write_bytes(original+b'\n# concurrent modified-owned source\n')
+        before = self.snapshot()
+        result = self.cli('uninstall', '--inventory', str(self.receipt), installed=True)
+        self.assertNotEqual(result.returncode, 0)
+        after = self.snapshot()
+        self.assertEqual({n:after[n] for n in before}, before)
+        source.write_bytes(original)
+        inventory = json.loads(self.receipt.read_text())
+        dependency = self.root/'app/attendance/moodle/node_modules/host.js'
+        dependency.parent.mkdir(parents=True, exist_ok=True)
+        dependency.write_bytes(b'host supplied')
+        inventory['files'][str(dependency.relative_to(self.root))] = {
+            'kind':'bytes', 'revision':hashlib.sha256(dependency.read_bytes()).hexdigest()}
+        self.receipt.write_text(json.dumps(inventory))
+        before = self.snapshot()
+        result = self.cli('uninstall', '--inventory', str(self.receipt), installed=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(self.snapshot(), before)
+
     def test_actual_install_automatic_receipt_installed_uninstall_preserves_data(self):
         from deploy.mimi_cli.payload import payload
         self.success()
