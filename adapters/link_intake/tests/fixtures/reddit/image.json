@@ -1,0 +1,31 @@
+[
+  {
+    "kind": "Listing",
+    "data": {
+      "children": [
+        {
+          "kind": "t3",
+          "data": {
+            "id": "abc123",
+            "name": "t3_abc123",
+            "permalink": "/r/synthetic/comments/abc123/a_title/",
+            "subreddit": "synthetic",
+            "subreddit_type": "public",
+            "title": "A synthetic post",
+            "author": "fixture_author",
+            "created_utc": 1791331200,
+            "is_self": false,
+            "selftext": "",
+            "url_overridden_by_dest": "https://i.redd.it/synthetic.png?token=synthetic-only&expires=1791332100"
+          }
+        }
+      ]
+    }
+  },
+  {
+    "kind": "Listing",
+    "data": {
+      "children": []
+    }
+  }
+]

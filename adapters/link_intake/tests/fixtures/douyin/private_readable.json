@@ -1,0 +1,33 @@
+{
+  "status_code": 0,
+  "aweme_detail": {
+    "aweme_id": "6961737553342991651",
+    "desc": "Synthetic public video",
+    "create_time": 1620905839,
+    "author": {
+      "nickname": "Synthetic creator"
+    },
+    "status": {
+      "is_private": true,
+      "is_delete": false,
+      "private_status": 1
+    },
+    "video": {
+      "play_addr": {
+        "url_list": [
+          "https://media.example.org/play.mp4?x-expires=1791419400"
+        ]
+      },
+      "download_addr": {
+        "url_list": [
+          "https://media.example.org/download.mp4"
+        ]
+      },
+      "cover": {
+        "url_list": [
+          "https://media.example.org/cover.png"
+        ]
+      }
+    }
+  }
+}
