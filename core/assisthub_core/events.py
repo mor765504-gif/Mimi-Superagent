@@ -17,8 +17,8 @@ import json
 import uuid
 from datetime import datetime, timedelta, timezone
 
-from . import scheduling, day_plans
-from .tasks import LOCAL_TZ, TaskInputError
+from . import scheduling, day_plans, planner_state, plan_patch
+from .tasks import LOCAL_TZ, TaskInputError, due_instant
 
 EVENT_FIELDS = ("event_id", "title", "starts_at", "ends_at", "kind", "status", "task_id", "plan_run_id",
                 "source", "notes", "version", "created_at", "updated_at")
@@ -136,91 +136,127 @@ def _already_booked(conn, now):
     return booked
 
 
-def plan_schedule(conn, args, now):
+def snapshot_plan_schedule(conn, args, now):
+    """Capture under caller-owned consistent read transaction; never mutate."""
     if not day_plans.available(conn):
         raise TaskInputError("day_plans migration is required before planning")
-    policy = dict(scheduling.DEFAULT_POLICY, **(args.get("policy") or {}))
-    horizon_days = int(args.get("horizon_days") or policy["horizon_days"])
-    today = now.astimezone(LOCAL_TZ).date()
-    tomorrow = (today + timedelta(days=1)).isoformat()
-    stamp = _utc(now)
-    commitments = _commitments(conn)
-    latest = conn.execute('SELECT policy_json FROM plan_runs ORDER BY started_at DESC,rowid DESC LIMIT 1').fetchone()
-    previous = json.loads(latest[0]) if latest else {}
-    # Only newly recorded/changed commitments may disturb a user's locked dates.
-    # Keep capacity metadata in the existing run ledger, not a second state table.
-    windows = sorted({(c['starts_at'], c['ends_at'], c['kind'],
-                       c['source'] == 'timetable' or c['title'].endswith(('Tutorial','Lecture')))
-                      for c in commitments})
-    previous_windows = {tuple(w) for w in previous.get('commitment_windows', [])}
-    # Local dates touched by a newly recorded/changed commitment. Only those days
-    # may have their locked plans re-planned.
-    new_days = set()
-    for start, end, _, _ in set(windows) - previous_windows:
-        first = datetime.fromisoformat(start.replace('Z', '+00:00')).astimezone(LOCAL_TZ).date()
-        last = datetime.fromisoformat(end.replace('Z', '+00:00')).astimezone(LOCAL_TZ).date()
-        while first <= last:
-            new_days.add(first.isoformat())
-            first += timedelta(days=1)
+    return planner_state.build_snapshot(conn,now,args.get('policy'),args.get('horizon_days'))
 
-    # A previously distant plan becomes stable when it enters today/tomorrow.
-    conn.execute("UPDATE day_plans SET status='locked',updated_at=? "
-                 "WHERE status='planned' AND plan_date BETWEEN ? AND ?",
-                 (stamp, today.isoformat(), tomorrow))
-    locked = conn.execute("SELECT plan_date,SUM(minutes) FROM day_plans WHERE status='locked' "
-                          "AND plan_date>=? GROUP BY plan_date", (today.isoformat(),)).fetchall()
-    # Today's capacity counts only the time still ahead; other days count whole.
-    capacities = {day: scheduling.day_capacity(datetime.fromisoformat(day).date(), commitments, policy,
-                                               now if day == today.isoformat() else None)
-                  for day, _ in locked}
-    changed_locked_days = sorted(day for day, minutes in locked
-                                 if day in new_days and minutes - capacities[day] > 30)
-    for day in changed_locked_days:
-        conn.execute("DELETE FROM day_plans WHERE plan_date=? AND status IN ('planned','locked')", (day,))
-    superseded_plans = conn.execute("DELETE FROM day_plans WHERE status='planned' AND plan_date>?",
-                                   (tomorrow,)).rowcount
 
-    # All retained rows consume task effort, including unfinished history and done
-    # pieces. Past unfinished work is offered for manual moving, never duplicated.
-    booked = _already_booked(conn, now)
-    used = {}
-    for task_id, day, minutes, status in conn.execute(
-            "SELECT task_id,plan_date,minutes,status FROM day_plans WHERE status!='moved'"):
-        booked[task_id] = booked.get(task_id, 0) + minutes
-        if day >= today.isoformat() and status in ('planned', 'locked', 'done'):
-            used[day] = used.get(day, 0) + minutes
-    tasks = []
-    for task in _open_tasks_for_planning(conn, now):
-        estimate = task['estimate_minutes']
-        remaining = (estimate if estimate is not None else policy['default_estimate_minutes']) - booked.get(task['task_id'], 0)
-        if remaining > 0:
-            tasks.append(dict(task, remaining_minutes=remaining, estimate_assumed=estimate is None))
-    result = scheduling.plan(now, tasks, commitments, policy, horizon_days, used_per_day=used)
+def prepare_plan_schedule(conn, args, now):
+    """Convenience snapshot + compute, without acquiring a lock/transaction.
 
-    plan_run_id = uuid.uuid4().hex
-    superseded = conn.execute(
-        "DELETE FROM events WHERE kind='WORK_BLOCK' AND source='planner' "
-        "AND status='planned' AND ends_at>?", (stamp,)).rowcount
-    for entry in result['day_plans']:
-        day_plans.insert(conn, entry['task_id'], entry['plan_date'], entry['minutes'],
-                         'locked' if entry['plan_date'] <= tomorrow else 'planned', plan_run_id, now)
-    # Keep the existing run ledger: blocks_made is zero; no schema version is taken.
-    for offset in range(horizon_days):
-        day = today + timedelta(days=offset)
-        capacities[day.isoformat()] = scheduling.day_capacity(day, commitments, policy)
-    notices = sorted({d for d in previous.get('locked_day_notices', []) + changed_locked_days
-                      if d >= today.isoformat()})
-    run_policy = dict(result['policy'], changed_locked_days=changed_locked_days, locked_day_notices=notices,
-                      commitment_windows=windows, day_capacities=capacities)
-    conn.execute(
-        "INSERT INTO plan_runs (plan_run_id,started_at,horizon_start,horizon_end,blocks_made,unplaced_json,policy_json) "
-        "VALUES (?,?,?,?,?,?,?)", (plan_run_id, stamp, stamp, result['horizon_end'], 0,
-                                  json.dumps(result['unplaced'], ensure_ascii=False),
-                                  json.dumps(run_policy, ensure_ascii=False)))
-    return {'applied': True, 'reason': None, 'plan_run_id': plan_run_id, 'blocks_made': 0,
-            'day_plans_made': len(result['day_plans']), 'superseded_blocks': superseded,
-            'superseded_day_plans': superseded_plans, 'changed_locked_days': changed_locked_days,
-            'unplaced': result['unplaced'], 'deferred': result['deferred'], 'horizon_end': result['horizon_end']}
+    I0's Store must instead capture snapshot_plan_schedule under a brief read
+    transaction, then release transaction AND lock before compute_plan_schedule.
+    The compatibility command still computes under Store's transaction; this API
+    does not claim that the current dispatcher has been rewired.
+    """
+    return compute_plan_schedule(snapshot_plan_schedule(conn,args,now))
+
+
+def compute_plan_schedule(snapshot):
+    """Pure host-side planner; no connection, network, files or state mutation."""
+    now=datetime.fromisoformat(snapshot['evaluated_at'])
+    policy=snapshot['policy']
+    horizon=snapshot['horizon_days']
+    basis=planner_state.snapshot_fingerprint(snapshot)
+    previous=snapshot['previous']
+    previous_policy=previous['policy'] if previous else {}
+    common={k:snapshot[k] for k in ('policy','horizon_days','evaluated_at','valid_until','next_time_trigger')}
+    if (previous_policy.get('planner_basis_hash')==basis and
+            previous_policy.get('valid_until') and now < datetime.fromisoformat(previous_policy['valid_until'])):
+        return dict(common,basis_hash=basis,noop=True,inserts=[],updates=[],retirements=[],change_reasons=[],
+                    legacy_retirements=[],changed_locked_days=[],unplaced=previous['unplaced'],
+                    deferred=previous_policy.get('deferred',[]),horizon_end=previous['horizon_end'],
+                    lock_conflicts=previous_policy.get('lock_conflicts',[]))
+    today=now.astimezone(LOCAL_TZ).date()
+    tomorrow=(today+timedelta(days=1)).isoformat()
+    commitments=[e for e in snapshot['events'] if e['status']=='confirmed' and e['kind'] in COMMITMENT_KINDS]
+    windows=sorted({(c['starts_at'],c['ends_at'],c['kind'],
+                    c['source']=='timetable' or c['title'].endswith(('Tutorial','Lecture'))) for c in commitments})
+    old_windows={tuple(w) for w in previous_policy.get('commitment_windows',[])}
+    new_days=set()
+    for start,end,_,_ in set(windows)-old_windows:
+        day=datetime.fromisoformat(start).astimezone(LOCAL_TZ).date()
+        last=datetime.fromisoformat(end).astimezone(LOCAL_TZ).date()
+        while day<=last:
+            new_days.add(day.isoformat())
+            day+=timedelta(days=1)
+    existing=[dict(p) for p in snapshot['day_plans']]
+    locked_totals={}
+    for p in existing:
+        if p['status']=='planned' and p['plan_date']<=tomorrow:
+            p['status']='locked'
+        if p['status']=='locked' and p['plan_date']>=today.isoformat():
+            locked_totals[p['plan_date']]=locked_totals.get(p['plan_date'],0)+p['minutes']
+    # Preserve explicit manual moves even on impacted days. Report their excess
+    # capacity rather than silently overwriting the user's choice.
+    impacted_days={day for day,minutes in locked_totals.items() if day in new_days and minutes-
+        scheduling.day_capacity(datetime.fromisoformat(day).date(),commitments,policy,
+                                now if day==today.isoformat() else None)>30}
+    changed_days=sorted({p['plan_date'] for p in existing if p['status']=='locked' and not p['manual']
+                         and p['plan_date'] in impacted_days})
+    retained=[]
+    movable=[]
+    for p in existing:
+        unlock=(p['status']=='locked' and p['plan_date'] in changed_days and not p['manual'])
+        if p['status']=='planned' or unlock:
+            movable.append(dict(p,status='planned'))
+        else:
+            retained.append(p)
+    booked,used={},{}
+    for event in snapshot['events']:
+        if event['kind']=='WORK_BLOCK' and event['status']=='confirmed' and datetime.fromisoformat(event['ends_at'])>now:
+            minutes=int((datetime.fromisoformat(event['ends_at'])-datetime.fromisoformat(event['starts_at'])).total_seconds()/60)
+            booked[event['task_id']]=booked.get(event['task_id'],0)+minutes
+    for p in retained:
+        booked[p['task_id']]=booked.get(p['task_id'],0)+p['minutes']
+        if p['plan_date']>=today.isoformat():
+            used[p['plan_date']]=used.get(p['plan_date'],0)+p['minutes']
+    lock_conflicts=[]
+    task_map={t['task_id']:t for t in snapshot['tasks']}
+    for p in retained:
+        if p['status']!='locked' or p['plan_date']<today.isoformat():
+            continue
+        t=task_map[p['task_id']]
+        day=datetime.fromisoformat(p['plan_date']).date()
+        earliest=datetime.fromisoformat(t['earliest_start']) if t['earliest_start'] else None
+        bound=max(now,earliest) if earliest else now
+        available=scheduling.day_capacity(day,commitments,policy,bound,
+                                           deadline=due_instant(t['due_at'],t['due_kind']))
+        if used.get(p['plan_date'],0)>available:
+            lock_conflicts.append({'plan_id':p['plan_id'],'task_id':p['task_id'],
+                'plan_date':p['plan_date'],'reason':'locked_assignment_infeasible'})
+    tasks=[]
+    for t in snapshot['tasks']:
+        if t['status']!='open' or (t['snoozed_until'] and datetime.fromisoformat(t['snoozed_until'])>now):
+            continue
+        estimate=t['estimate_minutes']
+        remaining=(estimate if estimate is not None else policy['default_estimate_minutes'])-booked.get(t['task_id'],0)
+        if remaining>0:
+            tasks.append(dict(t,remaining_minutes=remaining,estimate_assumed=estimate is None))
+    result=scheduling.plan(now,tasks,commitments,policy,horizon,used_per_day=used,existing_plans=movable)
+    candidate=retained+[dict(p,status='locked' if p['plan_date']<=tomorrow else 'planned') for p in result['day_plans']]
+    patch=plan_patch.diff_plan(snapshot['day_plans'],candidate,basis)
+    legacy=[e['event_id'] for e in snapshot['events'] if e['kind']=='WORK_BLOCK' and
+            e['status']=='planned' and e['source']=='planner' and datetime.fromisoformat(e['ends_at'])>now]
+    notices=sorted({d for d in previous_policy.get('locked_day_notices',[])+changed_days if d>=today.isoformat()})
+    capacities={(today+timedelta(days=i)).isoformat():
+                scheduling.day_capacity(today+timedelta(days=i),commitments,policy) for i in range(horizon)}
+    run_policy=dict(policy,changed_locked_days=changed_days,locked_day_notices=notices,
+                    commitment_windows=windows,day_capacities=capacities,lock_conflicts=lock_conflicts)
+    noop=(previous is not None and not any(patch[k] for k in ('inserts','updates','retirements')) and not legacy and
+          previous['unplaced']==result['unplaced'] and previous_policy.get('deferred',[])==result['deferred'] and
+          previous_policy.get('locked_day_notices',[])==notices and
+          previous_policy.get('lock_conflicts',[])==lock_conflicts)
+    return dict(patch,**common,noop=noop,legacy_retirements=legacy,run_policy=run_policy,
+                changed_locked_days=changed_days,unplaced=result['unplaced'],deferred=result['deferred'],
+                horizon_end=result['horizon_end'],lock_conflicts=lock_conflicts)
+
+
+def plan_schedule(conn, args, now):
+    """Compatibility path: CAS applies in Store's transaction; I0 wiring pending."""
+    return plan_patch.apply_plan_patch(conn,prepare_plan_schedule(conn,args,now),now)
 
 
 COMMANDS = {"record_event": record_event, "confirm_event": confirm_event, "cancel_event": cancel_event,
@@ -248,5 +284,6 @@ def get_schedule(conn, now, days=2):
                                             end.astimezone(LOCAL_TZ).date().isoformat()),
             "unfinished_yesterday": day_plans.unfinished(conn, now.astimezone(LOCAL_TZ).date().isoformat()),
             "changed_locked_days": notices,
+            "lock_conflicts": latest_policy.get("lock_conflicts", []),
             "unplaced": unplaced,
             "last_plan_run": {"plan_run_id": latest[0], "started_at": latest[1]} if latest else None}
