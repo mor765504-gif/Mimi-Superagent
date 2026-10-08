@@ -10,7 +10,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from adapters.google_sources import mail_processing, reanalyze, uni_mail, watch
+from adapters.google_sources import gmail, mail_processing, reanalyze, uni_mail, watch
 from adapters.google_sources.llm import ModelError
 from adapters.google_sources.tests.test_mail_safety import NOW, Api, Core, Model, item, keep, message
 from adapters.gcal_projection.google import GoogleNotFound
@@ -376,7 +376,8 @@ class ReanalyzeTest(StagedBase):
                                  "--reason", "audience rule fix", "--limit", "5")
         self.assertEqual(len(model.calls), 2)
         latest = [e for e in self.core.envelopes if e["kind"] == "email_extract"][-1]
-        self.assertEqual((latest["source_event_id"], latest["payload"]["items"][0]["title"]), ("b", "Corrected"))
+        self.assertEqual((latest["source_event_id"], latest["payload"]["items"][0]["title"]),
+                         (gmail.source_identity("b", "email_extract", account_ref="student@example.edu"), "Corrected"))
         self.assertEqual((again["selected"], again["already_current"]), (["a"], 1))  # "a" untouched
         self.assertEqual((self.path / "state.json").read_bytes(), state_before)  # read state never rewritten
         self.assertEqual(self.core.tools[-2:], ["sync_email_items", "plan_schedule"])

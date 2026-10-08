@@ -205,7 +205,7 @@ class MailSafetyTest(unittest.TestCase):
         self.assertEqual(w.read_university(["unsure-au"])["items"], 2)
         result = self.store.command("sync_email_items", {}, NOW)
         self.assertEqual((result["created"], result["events_created"], result["notices"]), (0, 0, 2))
-        self.assertEqual([n["mail_id"] for n in result["confirm"]], ["unsure-au", "unsure-au"])
+        self.assertEqual([n["mail_id"] for n in result["confirm"]], [gmail.source_identity("unsure-au", "email_extract", account_ref="default")] * 2)
 
     def test_backward_compatible_state_and_new_message_in_read_thread(self):
         (self.path / "state.json").write_text(json.dumps({"history_id": "1", "read_ids": ["old"]}))
@@ -290,7 +290,7 @@ class MailSafetyTest(unittest.TestCase):
         model, core = Model({"items": [item()]}, keep([item()])), Core()
         w = self.watcher(Api(older, boundary), model, core)
         self.assertEqual(w.backfill(since="2026-09-23")["read"], 1)
-        self.assertEqual(core.envelopes[0]["source_event_id"], "boundary")
+        self.assertEqual(core.envelopes[0]["source_event_id"], gmail.source_identity("boundary", "email_extract", account_ref="default"))
 
     def test_newest_thread_message_read_once_even_when_only_old_id_listed(self):
         old = message("old", "Time: 3.15 pm - 5 pm", thread="thread", received="2026-09-24T08:00:00+08:00")
@@ -381,3 +381,60 @@ class OptionalEventRuleTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+class AccountIdentityTest(unittest.TestCase):
+    def test_host_accounts_namespace_message_thread_and_full_read(self):
+        msg=message('same','Please submit the form')
+        thread={'id':'same','messages':[dict(msg,labelIds=['SENT'])]}
+        envelopes=[]
+        for account in ('a@example.edu','b@example.edu'):
+            envelopes += [gmail.email_envelope(msg,NOW.isoformat(),account_ref=account),
+                          gmail.sent_thread_envelope(thread,NOW.isoformat(),account_ref=account)]
+        self.assertEqual(len({e['idempotency_key'] for e in envelopes}),4)
+        self.assertEqual(gmail.email_envelope(msg,NOW.isoformat(),account_ref='A@example.edu'),envelopes[0])
+        self.assertEqual(gmail.email_envelope(msg,NOW.isoformat())['idempotency_key'],'gmail:same')
+        class FullApi(Api):
+            def fetch(self,url,query=None):
+                if url.endswith('/threads'): return {'threads':[{'id':'same'}]}
+                if url.endswith('/threads/same'): return thread
+                return super().fetch(url,query)
+        full=gmail.read(FullApi(msg),NOW.isoformat(),account_ref='a@example.edu')
+        self.assertEqual({e['idempotency_key'] for e in full},{e['idempotency_key'] for e in envelopes[:2]})
+
+    def test_extract_identity_is_distinct_and_legacy_rows_remain_readable(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory)
+            with Store(root/'core.db',root/'blobs') as store:
+                msg=message('same','Form due Friday')
+                legacy=gmail.email_envelope(msg,NOW.isoformat())
+                store.ingest(legacy)
+                email=gmail.email_envelope(msg,NOW.isoformat(),account_ref='a@example.edu')
+                extracted=uni_mail.extract_envelope(msg,{'subject':'Form','from':'office@monash.edu','received_at':gmail._when(msg)},[], 'synthetic',NOW.isoformat())
+                extracted=gmail.bind_envelope(extracted,account_ref='a@example.edu')
+                store.ingest(email);store.ingest(extracted)
+                self.assertNotEqual(email['idempotency_key'],extracted['idempotency_key'])
+                self.assertEqual(store.conn.execute('SELECT count(*) FROM source_events WHERE idempotency_key=?',(legacy['idempotency_key'],)).fetchone()[0],1)
+                store.ingest(email)
+                self.assertEqual(store.conn.execute('SELECT max(version) FROM source_events WHERE idempotency_key=?',(email['idempotency_key'],)).fetchone()[0],1)
+
+    def test_incremental_host_account_binds_all_envelopes(self):
+        with tempfile.TemporaryDirectory() as directory:
+            msg=message('m','Plain notice')
+            core=Core()
+            state=watch.State(Path(directory)/'state.json');state.history_id='1'
+            w=watch.Watcher(Api(msg),core,state,now=lambda:NOW,account='a@example.edu')
+            w.incremental()
+            self.assertEqual(core.envelopes[0]['idempotency_key'],
+                             gmail.email_envelope(msg,NOW.isoformat(),account_ref='a@example.edu')['idempotency_key'])
+
+    def test_shared_state_switch_accounts_preserves_separate_read_lineages(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory);msg=message('m','No dated item')
+            a=watch.Watcher(Api(msg),Core(),watch.State(root/'state.json'),Model({'items':[]}),now=lambda:NOW,account='a@example.edu')
+            a.read_university(['m'])
+            bmodel=Model({'items':[]})
+            b=watch.Watcher(Api(msg),Core(),watch.State(root/'state.json'),bmodel,now=lambda:NOW,account='b@example.edu')
+            self.assertEqual(b.read_university(['m'])['read'],1)
+            self.assertEqual(len(bmodel.calls),1)
+            again=watch.Watcher(Api(msg),Core(),watch.State(root/'state.json'),Model(),now=lambda:NOW,account='a@example.edu')
+            self.assertEqual(again.read_university(['m'])['read'],0)

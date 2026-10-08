@@ -47,6 +47,8 @@ class FakeGoogle:
             if self.fail_drive:
                 return 403, json.dumps({"error": {"message": "Drive API disabled"}}).encode()
             return 200, json.dumps({"files": [FILE]}).encode()
+        if path.endswith("/profile"):
+            return 200, json.dumps({"emailAddress": "fixture@example.edu", "historyId": "1"}).encode()
         if path.endswith("/messages"):
             return 200, json.dumps({"messages": [{"id": "m1"}]}).encode()
         if path.endswith("/messages/m1"):
@@ -80,7 +82,7 @@ class ReadersTest(unittest.TestCase):
         self.assertEqual(mail["from"], {"name": "Tutor Name", "address": "tutor@monash.edu"})
         self.assertEqual(mail["labels"], ["INBOX", "UNREAD"])  # user labels dropped
         self.assertEqual(len(mail["snippet"]), gmail.SNIPPET_CHARS)
-        threads = {e["source_event_id"]: e["payload"] for e in by_kind["sent_thread"]}
+        threads = {e["source_event_id"].rsplit(":", 2)[-2] + ":" + e["source_event_id"].rsplit(":", 1)[-1]: e["payload"] for e in by_kind["sent_thread"]}
         self.assertEqual(set(threads), {"thread:t2", "thread:t3"})  # t4 has nothing from the user
         self.assertTrue(threads["thread:t2"]["last_from_me"])
         self.assertFalse(threads["thread:t3"]["last_from_me"])
