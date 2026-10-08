@@ -59,6 +59,25 @@ def load_runtime_mail_bindings(config):
     return bindings
 
 
+def load_runtime_memory_bindings(config):
+    """Preserve Core's trusted memory loader at the replacement entry.
+
+    Environment presence is authoritative: only absence is unconfigured.
+    Configured invalid grants or sockets refuse before credentials/Store.
+    """
+    if 'ASSISTHUB_CORE_MEMORY_CONFIG' not in os.environ:
+        return None
+    from assisthub_core.server import load_startup_memory_bindings
+    bindings = load_startup_memory_bindings(os.environ['ASSISTHUB_CORE_MEMORY_CONFIG'])
+    core = config.get('core', {})
+    host, worker = core.get('host_socket'), core.get('socket')
+    if (not isinstance(host, str) or not host.strip() or
+            not isinstance(worker, str) or not worker.strip() or
+            os.path.realpath(host) == os.path.realpath(worker)):
+        raise ValueError('memory_bindings_need_distinct_host_socket')
+    return bindings
+
+
 def validate_student_pack(value, *, moodle_gateway=None):
     """Validate the optional section of the EXISTING private runtime JSON.
 
@@ -136,6 +155,7 @@ def build_runtime(config, *, provider_env):
     from assisthub_core.server import CoreServer
     student_pack = validate_student_pack(config.get('student_pack'), moodle_gateway=config.get('moodle_gateway'))
     mail_bindings = load_runtime_mail_bindings(config)
+    memory_bindings = load_runtime_memory_bindings(config)
     if Path(config['source_root']).resolve()!=Path(__file__).resolve().parents[2]:
         raise ValueError('selected_release_source_mismatch')
     school=pwd.getpwnam(config['school_user'])
@@ -175,7 +195,7 @@ def build_runtime(config, *, provider_env):
                               'student_turn_verifier': StudentCreateIntentVerifier(auth)}
     core=CoreServer(config['core']['db'],config['core']['blobs'],config['core']['socket'],
         host_socket_path=config['core']['host_socket'],service_scopes=scopes,release_factory=factory,
-        mail_bindings=mail_bindings,**gateway,**student_shared)
+        mail_bindings=mail_bindings,memory_bindings=memory_bindings,**gateway,**student_shared)
     try:
         from assisthub_core.skills_release.runtime import refresh_visibility
         refresh_visibility(core.store,core.services.release,config['owner'])
@@ -205,6 +225,7 @@ def main(argv=None):
         # CLI must reject bad mail config before reading provider credentials.
         # build_runtime repeats the guard for callers that bypass this CLI.
         load_runtime_mail_bindings(config)
+        load_runtime_memory_bindings(config)
         provider_path=Path(config['provider_env_file'])
         if provider_path.is_symlink() or provider_path.stat().st_uid!=os.geteuid() or provider_path.stat().st_mode & 0o077:
             raise ValueError('private_provider_env_required')
@@ -221,6 +242,7 @@ def main(argv=None):
             'untrusted_scenario_executable', 'scenario_executable_unavailable',
             'scenario_usage_replay_pending',
             'mail_bindings_path_must_be_absolute', 'mail_bindings_need_distinct_host_socket',
+            'memory_bindings_need_distinct_host_socket',
         }
         code = str(exc) if str(exc) in codes else 'runtime_setup_unavailable'
         __import__('sys').stderr.write(

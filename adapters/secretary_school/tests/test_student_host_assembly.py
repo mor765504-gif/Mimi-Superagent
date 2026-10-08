@@ -784,4 +784,164 @@ process.stdout.write(JSON.stringify(value)+'\\n');
         self.assertEqual(len(self.native_records),1);self.assertEqual(self.task_now()['version'],1)
 
 
+class UMemoryStartupTests(unittest.TestCase):
+    """Replacement entry, real Core sockets; only OS user lookup is synthetic."""
+    def setUp(self):
+        from adapters.secretary_school import core_runtime
+        self.tmp=tempfile.TemporaryDirectory(prefix='U-memory-',dir='/tmp')
+        self.addCleanup(self.tmp.cleanup)
+        self.root=Path(self.tmp.name).resolve()
+        self.bindings={
+            'writer':{'owner_ref':'synthetic-owner','scope':'work:school','read':True,'write':True},
+            'reader':{'owner_ref':'synthetic-owner','scope':'work:school','read':True,'write':False},
+            'write-only':{'owner_ref':'synthetic-owner','scope':'work:school','read':False,'write':True}}
+        self.memory=self.root/'memory.json'
+        self.memory.write_text(json.dumps({'memory_bindings':self.bindings}));self.memory.chmod(0o600)
+        self.provider=self.root/'provider.env'
+        self.provider.write_text('# synthetic; no provider calls\n');self.provider.chmod(0o600)
+        self.key=self.root/'turn.key';self.key.write_bytes(b'x'*32);self.key.chmod(0o600)
+        (self.root/'release').mkdir(mode=0o700)
+        self.config={'source_root':str(Path(core_runtime.__file__).resolve().parents[2]),
+            'school_user':'synthetic-lower-uid-fixture','core_turn_key_file':str(self.key),
+            'owner':'owner','chat':'chat','provider_env_file':str(self.provider),
+            'release':{'root':str(self.root/'release'),'targets':{},
+                'hermes_python':'unavailable','hermes_source':'unavailable',
+                'tools':[],'scenario_command':['/usr/bin/true']},
+            'core':{'db':str(self.root/'core.db'),'blobs':str(self.root/'blobs'),
+                'socket':str(self.root/'worker.sock'),'host_socket':str(self.root/'host.sock')},
+            'broker_socket':str(self.root/'broker.sock'),'usage_spool':str(self.root/'usage')}
+        self.path=self.root/'runtime.json'
+
+    def assert_preallocation_refusal(self, memory_path, *, cli, config=None):
+        from unittest.mock import patch
+        from types import SimpleNamespace
+        from adapters.secretary_school import core_runtime
+        config=config or self.config
+        self.path.write_text(json.dumps(config));self.path.chmod(0o600)
+        original_stat=Path.stat;original_read=Path.read_text;access=[]
+        def stat(node,*args,**kwargs):
+            if node==self.provider:
+                access.append('provider-stat');raise AssertionError('provider access before memory refusal')
+            return original_stat(node,*args,**kwargs)
+        def read(node,*args,**kwargs):
+            if node==self.provider:
+                access.append('provider-read');raise AssertionError('provider access before memory refusal')
+            return original_read(node,*args,**kwargs)
+        def forbidden(name):
+            def call(*args,**kwargs):
+                access.append(name);raise ValueError(name+' before memory refusal')
+            return call
+        with patch.dict(os.environ,{'ASSISTHUB_CORE_MEMORY_CONFIG':str(memory_path)},clear=True), \
+             patch.object(Path,'stat',stat),patch.object(Path,'read_text',read), \
+             patch.object(core_runtime.pwd,'getpwnam',return_value=SimpleNamespace(pw_uid=os.geteuid()+10000)), \
+             patch.object(core_runtime,'load_key',forbidden('key')), \
+             patch('assisthub_core.store.Store',forbidden('Store')):
+            if cli:self.assertEqual(core_runtime.main(['--config',str(self.path)]),78)
+            else:
+                with self.assertRaises((ValueError,OSError)):
+                    core_runtime.build_runtime(config,provider_env={})
+        self.assertEqual(access,[])
+        self.assertFalse(Path(self.config['core']['db']).exists())
+
+    def invalid_paths(self):
+        broken=self.root/'broken.json';broken.write_text('{broken')
+        empty=self.root/'empty.json';empty.write_text('{"memory_bindings":{}}')
+        duplicate=self.root/'duplicate.json';duplicate.write_text('{"memory_bindings":{},"memory_bindings":{}}')
+        grant=self.root/'grant.json';grant.write_text('{"memory_bindings":{"x":{"owner_ref":"o","scope":"shared","read":1,"write":false}}}')
+        envelope=self.root/'envelope.json';envelope.write_text('{"memory_bindings":{},"unexpected":true}')
+        unsafe=self.root/'unsafe.json';unsafe.write_bytes(self.memory.read_bytes());unsafe.chmod(0o666)
+        link=self.root/'link.json';link.symlink_to(self.memory)
+        return ('',' ','relative.json',self.root/'missing.json',broken,empty,duplicate,grant,envelope,unsafe,link)
+
+    def test_malformed_memory_cli_precedes_provider_key_and_store(self):
+        for path in self.invalid_paths():
+            with self.subTest(path=str(path)):self.assert_preallocation_refusal(path,cli=True)
+
+    def test_malformed_memory_direct_build_precedes_key_and_store(self):
+        for path in self.invalid_paths():
+            with self.subTest(path=str(path)):self.assert_preallocation_refusal(path,cli=False)
+
+    def test_configured_memory_requires_distinct_nonempty_host_and_worker_before_allocation(self):
+        alias=self.root/'worker-alias';alias.symlink_to(self.config['core']['socket'])
+        for field,value in (('host_socket',None),('host_socket',''),('host_socket',' '),
+                ('host_socket',self.config['core']['socket']),('host_socket',str(alias)),
+                ('socket',None),('socket',''),('socket',' ')):
+            config=copy.deepcopy(self.config);config['core'][field]=value
+            for cli in (True,False):
+                with self.subTest(field=field,value=value,cli=cli):
+                    self.assert_preallocation_refusal(self.memory,cli=cli,config=config)
+
+    def start_main(self, *, configured):
+        import time
+        from assisthub_core.core_protocol import CoreClient,CoreUnavailable
+        repository=Path(__file__).resolve().parents[3]
+        self.path.write_text(json.dumps(self.config));self.path.chmod(0o600)
+        # No substituted builder, factory, verifier, provider, dispatch or receipt.
+        # Only getpwnam supplies a declared lower OS-UID fixture. No discovery
+        # targets/scenario calls are made against this empty synthetic database.
+        script='''
+import importlib,json,os,sys
+from types import SimpleNamespace
+from unittest.mock import patch
+from adapters.secretary_school import core_runtime
+names=('adapters.secretary_school.core_runtime','adapters.secretary_school.runtime',
+       'adapters.secretary_school.broker','adapters.secretary_school.turn_auth',
+       'assisthub_core.server','assisthub_core.store','assisthub_core.memory_service')
+print('U_MEMORY_ORIGINS '+json.dumps({n:importlib.import_module(n).__file__ for n in names}),flush=True)
+with patch.object(core_runtime.pwd,'getpwnam',return_value=SimpleNamespace(pw_uid=os.geteuid()+10000)):
+    raise SystemExit(core_runtime.main(sys.argv[1:]))
+'''
+        env={'PATH':os.environ['PATH'],'PYTHONPATH':str(repository)+os.pathsep+str(repository/'core'),
+             'PYTHONDONTWRITEBYTECODE':'1'}
+        if configured:env['ASSISTHUB_CORE_MEMORY_CONFIG']=str(self.memory)
+        process=subprocess.Popen([os.sys.executable,'-B','-c',script,'--config',str(self.path)],
+            stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True,
+            env=env,cwd=str(self.root))
+        def stop():
+            if process.poll() is None:process.terminate()
+            stdout,stderr=process.communicate(timeout=8)
+            print(stdout,end='',flush=True);print('U_MEMORY_MAIN_EXIT '+str(process.returncode)+' '+stderr,flush=True)
+            self.assertEqual(process.returncode,0,stderr)
+            origins=json.loads(stdout.split('U_MEMORY_ORIGINS ',1)[1].splitlines()[0])
+            for name,path in origins.items():self.assertTrue(Path(path).resolve().is_relative_to(repository),name)
+        self.addCleanup(stop)
+        host=CoreClient(self.config['core']['host_socket'],timeout=0.3)
+        deadline=time.monotonic()+8
+        while time.monotonic()<deadline:
+            if process.poll() is not None:
+                self.fail('actual replacement main exited before sockets became ready')
+            try:
+                host.call('ping',{})
+                if Path(self.config['broker_socket']).exists():return host,CoreClient(self.config['core']['socket'])
+            except CoreUnavailable:pass
+            time.sleep(0.02)
+        self.fail('actual replacement main readiness timeout')
+
+    def test_actual_main_configured_memory_read_write_and_selector_denials(self):
+        from assisthub_core.core_protocol import CoreError
+        host,public=self.start_main(configured=True)
+        args={'subject_key':'synthetic-topic','summary':'Synthetic remembered fact','request_key':'memory:one'}
+        try:result=host.memory('upsert_context',args,selector='writer')
+        except CoreError as exc:self.fail('replacement entry dropped configured memory: '+str(exc))
+        self.assertTrue(result)
+        snapshot=host.memory('get_memory_snapshot',selector='reader')
+        self.assertIn('Synthetic remembered fact',json.dumps(snapshot))
+        for client,operation,params,selector in ((host,'upsert_context',dict(args,request_key='memory:denied'),'reader'),
+                (host,'get_context',{},'write-only'),(host,'get_context',{},'unknown'),
+                (public,'upsert_context',dict(args,request_key='memory:public'),'writer'),
+                (host,'get_context',{'owner_ref':'foreign'},'reader')):
+            with self.subTest(operation=operation,selector=selector),self.assertRaises(CoreError):
+                client.memory(operation,params,selector=selector)
+        self.assertEqual(host.memory('get_memory_snapshot',selector='reader'),snapshot)
+
+    def test_actual_main_absent_memory_remains_unconfigured(self):
+        from assisthub_core.core_protocol import CoreError
+        host,public=self.start_main(configured=False)
+        for client in (host,public):
+            with self.assertRaises(CoreError):client.memory('get_context',selector='writer')
+        from adapters.secretary_school.core_runtime import load_runtime_memory_bindings
+        from unittest.mock import patch
+        with patch.dict(os.environ,{},clear=True):self.assertIsNone(load_runtime_memory_bindings(self.config))
+
+
 if __name__=='__main__':unittest.main()
