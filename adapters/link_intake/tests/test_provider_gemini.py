@@ -1,6 +1,7 @@
 """Synthetic native DOM over real local HTTP; no live Gemini/account calls."""
 from collections import deque
 from datetime import datetime, timedelta, timezone
+from dataclasses import replace
 import hashlib
 import http.client
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -21,7 +22,7 @@ from adapters.link_intake.locators import EphemeralLocators
 from adapters.link_intake.retention import AuthorizationError, HostBinding, Retention
 from adapters.link_intake.service import LinkIntakeService, ProviderRegistry
 
-SCRATCH = Path('/tmp/assisthub-qle-20261007/resume-20261008/L-gemini')
+SCRATCH = Path('/private/tmp/ah-qle-gesem9')
 FIXTURES = Path(__file__).parent / 'fixtures' / 'gemini'
 URL = 'https://gemini.google.com/share/abcxyz'
 SHORT = 'https://g.co/gemini/share/abcxyz'
@@ -380,6 +381,34 @@ class GeminiTests(unittest.TestCase):
         self.assertEqual(list(self.stage.iterdir()), [])
 
     def test_actual_core_html_adoption_readback_and_revocation(self):
+        self.start_core()
+        resolution = self.resolved()
+        final_body = PUBLIC.replace(b'Check the soil first.', b'Fresh synthetic final-page response.')
+        self.serve(self.page(final_body))
+        original_validate = GeminiProvider.validate_original
+        with patch.object(GeminiProvider, 'validate_original', autospec=True,
+                          side_effect=original_validate) as validators:
+            fetched = self.service.fetch(resolution, ['original_html'])[0]
+            self.assertEqual(fetched.status, 'ok')
+            with patch.object(self.service.core, 'service', wraps=self.service.core.service) as calls:
+                adopted = self.service.adopt(fetched.result)
+            self.assertEqual(validators.call_count, 2)
+        self.assertEqual(adopted.status, 'ok')
+        self.assertEqual(adopted.original.mime, 'text/html')
+        self.assertEqual(adopted.original.sha256, hashlib.sha256(final_body).hexdigest())
+        self.assertEqual(adopted.original.source_ref['access'], 'public')
+        self.assertEqual(set(calls.call_args.args[2]), {'staged_name', 'declared_mime', 'original_name', 'source_ref'})
+        self.assertEqual(len(self.transport.calls), 2)
+        reader = lambda material: (self.root / 'blobs' / material.blob_ref).read_bytes()
+        self.assertEqual(self.service.read(adopted.result, reader), final_body)
+        self.assertEqual(list(self.stage.iterdir()), [])
+        self.now += timedelta(days=2)
+        self.assertEqual(self.service.gc(), 0)
+        self.assertEqual(self.service.read(adopted.result, reader), final_body)
+        self.authority.allowed = False
+        with self.assertRaises(AuthorizationError): self.service.read(adopted.result, reader)
+
+    def start_core(self):
         from assisthub_core.server import CoreServer
         from assisthub_core.core_protocol import CoreClient
         env = patch.dict(os.environ, {'ASSISTHUB_MATERIAL_STAGING_DIR': str(self.stage)})
@@ -390,25 +419,146 @@ class GeminiTests(unittest.TestCase):
         server.start()
         self.addCleanup(server.stop)
         self.service.core = CoreClient(self.root / 'host.sock')
+
+    def semantic_negative_pages(self):
+        return (
+            (FIXTURES / 'login.html').read_bytes(),
+            (FIXTURES / 'private.html').read_bytes(),
+            (FIXTURES / 'deleted.html').read_bytes(),
+            PUBLIC.replace(b'abcxyz', b'otherid'),
+            PUBLIC.replace(b'user-query', b'empty-role'),
+            PUBLIC.replace(b'model-response-text', b'empty-response').replace(b'message-content', b'empty-content'),
+            b'<!doctype html><html><body><article></article></body></html>',
+            SHELL, UNKNOWN,
+            PUBLIC.replace(b'</share-turn-viewer>', b'', 1),
+            PUBLIC[:-20],
+            PUBLIC + b'<unfinished',
+        )
+
+    def test_semantic_http200_refetch_refusals_no_rpc_material_or_retention(self):
+        self.start_core()
         resolution = self.resolved()
+        for body in self.semantic_negative_pages():
+            with self.subTest(body=body[:60]):
+                self.serve(self.page(body))
+                with patch.object(self.service.core, 'service', wraps=self.service.core.service) as rpc, \
+                     patch.object(self.retention, 'retain', wraps=self.retention.retain) as retain:
+                    refused = self.service.fetch(resolution, ['original_html'])[0]
+                self.assertEqual((refused.status, refused.reason), ('unavailable', 'unavailable'))
+                self.assertIsNone(refused.original)
+                self.assertIsNone(refused.result)
+                rpc.assert_not_called()
+                retain.assert_not_called()
+                self.assertEqual(list(self.stage.iterdir()), [])
+                self.assertFalse(self.service._staged)
+                self.assertEqual(list((self.root / 'blobs').iterdir()), [])
+                self.assertEqual(list((self.root / 'retained').iterdir()), [])
+
+    def test_semantic_registry_reads_actual_stage_no_network_or_mutation(self):
+        resolution = self.resolved()
+        self.serve(self.page())
+        candidate = resolution.candidates[0]
+        stage = self.fetcher.fetch(candidate, URL)
+        before = (stage, (self.stage / stage.name).stat(), (self.stage / stage.name).read_bytes())
+        with patch.object(self.fetcher, 'fetch', side_effect=AssertionError('validator cannot fetch')), \
+             patch.object(self.fetcher, 'discard', side_effect=AssertionError('validator cannot delete')):
+            self.assertIsNone(self.service.providers.validate_original(resolution, candidate, stage))
+        self.assertEqual(stage, before[0])
+        self.assertEqual((self.stage / stage.name).stat(), before[1])
+        self.assertEqual((self.stage / stage.name).read_bytes(), before[2])
+
+    def test_semantic_pre_adopt_actual_replacement_stage_refused_without_effect(self):
+        self.start_core()
+        resolution = self.resolved()
+        candidate = resolution.candidates[0]
+        for body in self.semantic_negative_pages():
+            with self.subTest(body=body[:60]):
+                self.serve(self.page())
+                token = self.service.fetch(resolution, ['original_html'])[0]
+                self.assertEqual(token.status, 'ok')
+                # Trusted fixture host installs independently acquired valid staging.
+                # This is test preparation, never a refetch/write inside the validator.
+                old_stage = self.service._staged[token.result]['stage']
+                self.serve(self.page(body))
+                final_stage = self.fetcher.fetch(candidate, URL)
+                self.fetcher.discard(old_stage)
+                self.service._staged[token.result]['stage'] = final_stage
+                with patch.object(self.service.core, 'service', wraps=self.service.core.service) as rpc, \
+                     patch.object(self.retention, 'retain', wraps=self.retention.retain) as retain:
+                    refused = self.service.adopt(token.result)
+                self.assertEqual((refused.status, refused.reason), ('unavailable', 'unavailable'))
+                self.assertIsNone(refused.original)
+                rpc.assert_not_called()
+                retain.assert_not_called()
+                self.assertEqual(list(self.stage.iterdir()), [])
+                self.assertFalse(self.service._staged)
+                self.assertEqual(list((self.root / 'blobs').iterdir()), [])
+                self.assertEqual(list((self.root / 'retained').iterdir()), [])
+
+    def test_semantic_trusted_source_and_canonical_identity_required(self):
+        resolution = self.resolved()
+        candidate = resolution.candidates[0]
+        self.serve(self.page())
+        stage = self.fetcher.fetch(candidate, URL)
+        for changed in (replace(resolution, source='claude'),
+                        replace(resolution, source_id='otherid'),
+                        replace(resolution, canonical_url='https://gemini.google.com/share/otherid'),
+                        replace(resolution, canonical_url='https://example.org/share/abcxyz')):
+            with self.subTest(source=changed.source, canonical=changed.canonical_url), \
+                 self.assertRaises(ProviderResolutionError) as raised:
+                self.provider.validate_original(changed, candidate, stage)
+            self.assertEqual(raised.exception.reason, 'unavailable')
+
+    def test_semantic_malformed_trailing_payload_not_ignored(self):
+        for body in (PUBLIC + b'<unfinished', PUBLIC + b'<!-- unfinished',
+                     PUBLIC + b'outside document', PUBLIC + PUBLIC, PUBLIC[:-20]):
+            with self.subTest(tail=body[-30:]), self.assertRaises(ProviderResolutionError):
+                parse_share_page(body, 'abcxyz')
+
+    def test_semantic_current_authority_after_parser_at_both_boundaries(self):
+        self.start_core()
+        resolution = self.resolved()
+        original_parser = parse_share_page
+        def revoke(body, share_id):
+            result = original_parser(body, share_id)
+            self.authority.allowed = False
+            return result
+        self.serve(self.page())
+        with patch('adapters.link_intake.providers.gemini.parse_share_page', side_effect=revoke), \
+             patch.object(self.service.core, 'service', wraps=self.service.core.service) as rpc:
+            refused = self.service.fetch(resolution, ['original_html'])[0]
+        self.assertEqual(refused.status, 'needs_authorization')
+        self.assertIsNone(refused.result)
+        rpc.assert_not_called()
+        self.assertEqual(list(self.stage.iterdir()), [])
+        self.authority.allowed = True
         self.serve(self.page())
         fetched = self.service.fetch(resolution, ['original_html'])[0]
         self.assertEqual(fetched.status, 'ok')
-        with patch.object(self.service.core, 'service', wraps=self.service.core.service) as calls:
-            adopted = self.service.adopt(fetched.result)
-        self.assertEqual(adopted.status, 'ok')
-        self.assertEqual(adopted.original.mime, 'text/html')
-        self.assertEqual(adopted.original.sha256, hashlib.sha256(PUBLIC).hexdigest())
-        self.assertEqual(adopted.original.source_ref['access'], 'public')
-        self.assertEqual(set(calls.call_args.args[2]), {'staged_name', 'declared_mime', 'original_name', 'source_ref'})
-        reader = lambda material: (self.root / 'blobs' / material.blob_ref).read_bytes()
-        self.assertEqual(self.service.read(adopted.result, reader), PUBLIC)
+        with patch('adapters.link_intake.providers.gemini.parse_share_page', side_effect=revoke), \
+             patch.object(self.service.core, 'service', wraps=self.service.core.service) as rpc, \
+             patch.object(self.retention, 'retain', wraps=self.retention.retain) as retain:
+            refused = self.service.adopt(fetched.result)
+        self.assertEqual(refused.status, 'needs_authorization')
+        self.assertIsNone(refused.original)
+        rpc.assert_not_called()
+        retain.assert_not_called()
+        self.assertEqual(len(list(self.stage.iterdir())), 1)
+        self.assertEqual(list((self.root / 'blobs').iterdir()), [])
+
+    def test_semantic_refetch_json_truthful_headers_earlier_refusal(self):
+        self.start_core()
+        resolution = self.resolved()
+        self.serve(self.page(b'{"status":"PRIVATE"}', headers={'Content-Type': 'application/json'}))
+        with patch.object(self.service.core, 'service', wraps=self.service.core.service) as rpc, \
+             patch.object(self.retention, 'retain', wraps=self.retention.retain) as retain:
+            refused = self.service.fetch(resolution, ['original_html'])[0]
+        self.assertEqual((refused.status, refused.reason), ('failed', 'representation_mismatch'))
+        self.assertIsNone(refused.original)
+        self.assertIsNone(refused.result)
+        rpc.assert_not_called()
+        retain.assert_not_called()
         self.assertEqual(list(self.stage.iterdir()), [])
-        self.now += timedelta(days=2)
-        self.assertEqual(self.service.gc(), 0)
-        self.assertEqual(self.service.read(adopted.result, reader), PUBLIC)
-        self.authority.allowed = False
-        with self.assertRaises(AuthorizationError): self.service.read(adopted.result, reader)
 
 
 if __name__ == '__main__':

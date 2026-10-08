@@ -72,8 +72,15 @@ class _ShareHTML(HTMLParser):
         self.root = _Node('root')
         self.stack = [self.root]
         self.nodes = 0
+        self.document = False
 
     def handle_starttag(self, tag, attrs):
+        if len(self.stack) == 1:
+            if tag != 'html' or self.document:
+                raise ProviderResolutionError('unavailable')
+            self.document = True
+        elif tag == 'html':
+            raise ProviderResolutionError('unavailable')
         self.nodes += 1
         if self.nodes > 50000 or len(self.stack) >= 128:
             raise ProviderResolutionError('unavailable')
@@ -98,6 +105,10 @@ class _ShareHTML(HTMLParser):
         self.stack.pop()
 
     def handle_data(self, data):
+        # HTMLParser.close() can turn unfinished trailing markup into text.
+        # It cannot silently belong to an already closed native document.
+        if len(self.stack) == 1 and data.strip():
+            raise ProviderResolutionError('unavailable')
         self.stack[-1].children.append(data)
 
 
@@ -138,8 +149,11 @@ def parse_share_page(body, share_id):
             raise ProviderResolutionError('unavailable')
         parser = _ShareHTML()
         parser.feed(text)
+        # close() can silently discard a buffered unfinished tag/comment tail.
+        if parser.rawdata:
+            raise ProviderResolutionError('unavailable')
         parser.close()
-        if len(parser.stack) != 1:
+        if len(parser.stack) != 1 or not parser.document:
             raise ProviderResolutionError('unavailable')
         nodes = list(_elements(parser.root))
         for node in nodes:
@@ -201,6 +215,23 @@ class GeminiProvider:
 
     def can_handle(self, url):
         return _share_url(url) is not None
+
+    def validate_original(self, resolution, candidate, stage) -> None:
+        """Read actual final staging with the existing bounded native parser.
+
+        The host owns candidate membership, representation, integrity, authority
+        and cleanup. This method does no fetch, credential operation or stage
+        write/deletion. Successful parsing proves supported native content and
+        identity here, not equality to inspection bytes or full conversation.
+        """
+        identity = _share_url(resolution.canonical_url)
+        if (resolution.source != 'gemini' or identity is None
+                or resolution.source_id != identity[0]
+                or resolution.canonical_url != identity[1]
+                or candidate.mime != 'text/html'):
+            raise ProviderResolutionError('unavailable')
+        parse_share_page(self._read_page(stage), resolution.source_id)
+        return None
 
     def _read_page(self, stage):
         self.fetcher.verify(stage)
