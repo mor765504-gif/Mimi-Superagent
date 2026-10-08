@@ -16,6 +16,10 @@ from assisthub_core.core_protocol import CoreError, encode
 from assisthub_core.server import _RequestHandler
 from assisthub_core.service_host import CoreServiceHost
 
+# Only the native fixture tests restore this method inside their trusted local
+# connection seam. The ordinary host tests keep their network prohibition.
+_NATIVE_SOCKET_CONNECT = socket.socket.connect
+
 
 class HostTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
@@ -49,6 +53,227 @@ class HostTests(unittest.IsolatedAsyncioTestCase):
         who=who or self.who
         self.bridge.register_turn(who, 'authenticated message')
         return self.bridge.issue(who,tool,args)
+
+    def native_fixture(self, *, body=None, status=200):
+        from contextlib import ExitStack
+        from urllib.parse import parse_qs, urlsplit
+        from adapters.search_evidence.tests.test_native_http import LocalServer, LocalWire, FIXTURES, native
+        def pages(path):
+            params=parse_qs(urlsplit(path).query)
+            provider='openalex' if 'search' in params else 'crossref'
+            payload=json.loads((FIXTURES/(provider+'.json')).read_text())
+            if provider=='openalex':
+                cursor=params['cursor'][0]
+                payload['meta']['next_cursor']='page-2' if cursor=='*' else None
+                if cursor!='*':payload['results'].insert(0, {'id':'invalid'})
+            return json.dumps(payload).encode()
+        server=LocalServer(body=pages if body is None else body,status=status)
+        self.addCleanup(server.close)
+        stack=ExitStack(); self.addCleanup(stack.close)
+        stack.enter_context(patch.object(socket.socket,'connect',_NATIVE_SOCKET_CONNECT))
+        stack.enter_context(patch.object(native(),'PinnedTransport',side_effect=lambda:LocalWire(server)))
+        stack.enter_context(patch.object(native(),'resolve',return_value=['8.8.8.8']))
+        return server
+
+    def native_handler(self, model, *, mode='lookup', host_cap=None, domains=()):
+        from adapters.p34_host import assisthub_p34_host as host
+        from adapters.public_research.tests.test_research import FakeHTTP, repo
+        original=host.EventExecution
+        # Trusted construction policy, never a model tool argument or endpoint.
+        constructor=patch.object(host,'EventExecution',side_effect=lambda **kwargs:original(
+            **kwargs,native_mode=mode,native_host_cap=host_cap,native_domains=domains))
+        constructor.start(); self.addCleanup(constructor.stop)
+        return host.build_research('/unused',self.bridge,
+            env={'LUNA_MODEL':'fixture/model','OPENROUTER_API_KEY':'synthetic'},
+            state_dir=self.root,github_transport=FakeHTTP(repo()),model_transport=model).handler
+
+    async def native_call(self, handler, args, *, name='research_public', seal=None):
+        seal=self.envelope(name,args) if seal is None else seal
+        result=await handler.handle({'id':1,'method':'tools/call','params':{'name':name,
+            'arguments':dict(args,_host_ingress=seal)}})
+        self.assertNotIn('error',result)
+        return json.loads(result['result']['content'][0]['text'])
+
+    async def test_signed_native_discovery_saved_read_replay_occurrences_and_usage(self):
+        from adapters.intelligence.tests.test_ports import Transport, tool_reply, reply
+        from adapters.search_evidence.occurrence import query_digest
+        server=self.native_fixture()
+        query='  synthetic exact query  '
+        model=Transport(tool_reply('search_web',{'query':query}),reply({'claims':[],'conflicts':[]}))
+        handler=self.native_handler(model,mode='coverage')
+        args={'question':'synthetic discovery'};seal=self.envelope('research_public',args)
+        result=await self.native_call(handler,args,seal=seal)
+        export=result['discovery_exports'][0]
+        self.assertEqual(export['schema'],'discovery-export/v1')
+        self.assertEqual(export['execution_id'],result['execution_id'])
+        self.assertEqual((export['query'],export['query_digest'],export['mode']),(query,query_digest(query),'coverage'))
+        self.assertFalse(export['body_read']);self.assertEqual(export['evidence_refs'],[])
+        self.assertEqual(export['material_refs'],[]);self.assertEqual(result['sources'],[])
+        rows=export['capability_result']['data']['occurrences']
+        self.assertEqual([(r['provider'],r['page_or_cursor'],r['rank']) for r in rows],
+                         [('openalex','*',1),('openalex','page-2',2),('crossref','*',1)])
+        self.assertEqual(len({r['url'] for r in rows}),1)
+        self.assertTrue(all(r['observed_at'] and r['query_digest']==query_digest(query) for r in rows))
+        self.assertEqual(export['native_calls'],{'used':4,'limit':4})
+        self.assertEqual(result['status'],'unknown');self.assertFalse(result['coverage']['exhaustive'])
+        self.assertIn('discovery_body_unread',result['coverage']['gaps'])
+        self.assertEqual(len(server.calls),3)
+        self.assertEqual(result,await self.native_call(handler,args,seal=seal))
+        self.assertEqual(result,await self.native_call(handler,{'execution_id':result['execution_id']},name='get_research_result'))
+        self.assertEqual((len(server.calls),len(model.calls)),(3,2))
+        self.assertEqual(self.store.conn.execute('SELECT count(*) FROM usage_ledger').fetchone()[0],2)
+        self.assertEqual(len(result['usage_refs']),2)
+        with self.assertRaises(ValueError):self.bridge.issue(self.who,'research_public',{'question':'changed'})
+        # A returned snapshot cannot mutate the persisted capture/replay.
+        result['discovery_exports'][0]['capability_result']['data']['occurrences'].clear()
+        saved=await self.native_call(handler,args,seal=seal)
+        self.assertEqual(len(saved['discovery_exports'][0]['capability_result']['data']['occurrences']),3)
+        read_args={'execution_id':saved['execution_id']}
+        read_seal=self.bridge.issue(self.who,'get_research_result',read_args)
+        self.services.scopes['default']['owner']='different'
+        rejected=await handler.handle({'id':1,'method':'tools/call','params':{'name':'get_research_result',
+            'arguments':dict(read_args,_host_ingress=read_seal)}})
+        self.assertIn('error',rejected);self.assertEqual(len(server.calls),3)
+
+    async def test_signed_native_lookup_cumulative_attempt_budget_across_search_calls(self):
+        from adapters.intelligence.tests.test_ports import Transport, tool_reply, reply
+        server=self.native_fixture()
+        model=Transport(tool_reply('search_web',{'query':'lookup'},count=3),reply({'claims':[],'conflicts':[]}))
+        handler=self.native_handler(model)
+        result=await self.native_call(handler,{'question':'lookup'})
+        exports=result['discovery_exports']
+        self.assertEqual([e['mode'] for e in exports],['lookup']*3)
+        self.assertEqual([e['native_calls']['used'] for e in exports],[2,4,4])
+        self.assertEqual(len(server.calls),2)  # each failed DDG attempt also debited
+        self.assertEqual(exports[-1]['capability_result']['gaps'][0]['code'],'budget_exhausted')
+        self.assertEqual(len(model.calls),2);self.assertEqual(len(result['usage_refs']),2)
+
+    async def test_signed_native_cancel_during_http_retains_usage_and_stops_next_page(self):
+        from adapters.intelligence.tests.test_ports import Transport, tool_reply
+        from adapters.search_evidence.tests.test_native_http import FIXTURES
+        from threading import Event
+        loop=asyncio.get_running_loop();completed=Event()
+        def cancel():
+            try:self.bridge.cancel(self.who)
+            finally:completed.set()
+        def body(path):
+            loop.call_soon_threadsafe(cancel)
+            if not completed.wait(2):raise AssertionError('fixture cancellation did not execute')
+            return (FIXTURES/'openalex.json').read_bytes()
+        server=self.native_fixture(body=body)
+        model=Transport(tool_reply('search_web',{'query':'cancel me'}))
+        handler=self.native_handler(model,mode='coverage')
+        result=await self.native_call(handler,{'question':'cancel me'})
+        self.assertIn('cancelled',result['coverage']['gaps'])
+        self.assertNotIn('discovery_exports',result)  # inactive attempt cannot publish late data
+        self.assertEqual((len(server.calls),len(model.calls)),(1,1))
+        # Cancelled readbacks deliberately return the existing safe state-only
+        # shape. Attempt accounting is retained separately, including its refs.
+        refs=self.store.conn.execute('SELECT usage_refs_json FROM research_attempt_usage WHERE execution_id=?',
+                                     (result['execution_id'],)).fetchone()[0]
+        self.assertEqual(len(json.loads(refs)),1)
+        self.assertEqual(self.store.conn.execute('SELECT count(*) FROM usage_ledger').fetchone()[0],1)
+        self.assertEqual(self.store.conn.execute('SELECT count(*) FROM research_results').fetchone()[0],0)
+
+    async def test_signed_native_authorization_outcome_stays_unread_and_safe(self):
+        from adapters.intelligence.tests.test_ports import Transport, tool_reply, reply
+        server=self.native_fixture(body=b'private error body',status=401)
+        model=Transport(tool_reply('search_web',{'query':'unauthorized'}),reply({'claims':[],'conflicts':[]}))
+        handler=self.native_handler(model,mode='coverage')
+        result=await self.native_call(handler,{'question':'unauthorized'})
+        self.assertEqual(result['discovery_exports'][0]['capability_result']['status'],'needs_authorization')
+        self.assertEqual(len(server.calls),2)
+        self.assertEqual(result['status'],'unknown');self.assertEqual(result['sources'],[])
+        self.assertNotIn('private error body',str(result))
+
+    async def test_signed_native_domain_disjoint_and_stricter_cap_fail_closed(self):
+        from adapters.intelligence.tests.test_ports import Transport, tool_reply, reply
+        server=self.native_fixture()
+        model=Transport(tool_reply('search_web',{'query':'restricted'}),reply({'claims':[],'conflicts':[]}))
+        handler=self.native_handler(model,domains=('example.org',),host_cap=1)
+        result=await self.native_call(handler,{'question':'restricted','allowed_domains':['doi.org']})
+        self.assertEqual(result['discovery_exports'][0]['capability_result']['gaps'][0]['code'],'domains_disjoint')
+        self.assertEqual(result['sources'],[]);self.assertEqual(server.calls,[])
+
+    async def test_signed_native_research_budget_is_same_twelve_call_execution_allowance(self):
+        from adapters.intelligence.tests.test_ports import Transport, tool_reply, reply
+        server=self.native_fixture()
+        model=Transport(tool_reply('search_web',{'query':'coverage'},count=4),reply({'claims':[],'conflicts':[]}))
+        handler=self.native_handler(model,mode='coverage')
+        result=await self.native_call(handler,{'question':'coverage','mode':'research'})
+        exports=result['discovery_exports']
+        self.assertEqual([e['native_calls'] for e in exports],
+                         [{'used':n,'limit':12} for n in (4,8,12,12)])
+        self.assertEqual(len(server.calls),9);self.assertEqual(len(result['usage_refs']),2)
+
+    async def test_signed_native_default_factory_lookup_and_stricter_cap(self):
+        from adapters.intelligence.tests.test_ports import Transport, tool_reply, reply
+        from adapters.p34_host.assisthub_p34_host import build_research
+        from adapters.public_research.tests.test_research import FakeHTTP, repo
+        server=self.native_fixture()
+        model=Transport(tool_reply('search_web',{'query':'default'}),reply({'claims':[],'conflicts':[]}))
+        handler=build_research('/unused',self.bridge,
+            env={'LUNA_MODEL':'fixture/model','OPENROUTER_API_KEY':'synthetic'},
+            state_dir=self.root,github_transport=FakeHTTP(repo()),model_transport=model).handler
+        result=await self.native_call(handler,{'question':'default','mode':'research'})
+        self.assertEqual(result['discovery_exports'][0]['mode'],'lookup')
+        self.assertEqual(result['discovery_exports'][0]['native_calls'],{'used':2,'limit':12})
+        self.assertEqual(len(server.calls),1)
+        # A stricter trusted host cap can only reduce the original allowance.
+        who=dict(self.who,message_id='event-capped')
+        seal=self.envelope('research_public',{'question':'capped'},who)
+        capped=self.native_handler(Transport(tool_reply('search_web',{'query':'capped'}),
+                                   reply({'claims':[],'conflicts':[]})),host_cap=1)
+        result=await self.native_call(capped,{'question':'capped'},seal=seal)
+        self.assertEqual(result['discovery_exports'][0]['native_calls'],{'used':1,'limit':1})
+        self.assertEqual(len(server.calls),1)  # failed first DDG attempt exhausts stricter cap
+
+    async def test_signed_native_discovery_never_upgrades_separate_body_evidence(self):
+        from adapters.intelligence.tests.test_ports import Transport, tool_reply, reply
+        from adapters.p34_host.assisthub_p34_host import build_research
+        from adapters.public_research.evidence import source
+        from adapters.public_research.tests.test_research import FakeHTTP, repo
+        server=self.native_fixture();fetches=[]
+        url='https://doi.org/10.1234/synthetic'
+        class Text:
+            async def fetch_public_text(self,url,**kwargs):
+                fetches.append((url,kwargs))
+                return {'url':url,'text':'explicit synthetic body read'}
+        observed=source(url,'fetched_page','body',excerpt='explicit synthetic body read')
+        tools=tool_reply('search_web',{'query':'discover'})
+        body=tools.body['choices'][0]['message']
+        body['tool_calls'].append({'id':'explicit-fetch','type':'function','function':{
+            'name':'fetch_public_text','arguments':json.dumps({'url':url})}})
+        model=Transport(tools,reply({'claims':[{'claim':'synthetic body claim',
+            'source_ids':[observed['source_id']],'qualification':'reported'}],'conflicts':[]}))
+        handler=build_research('/unused',self.bridge,
+            env={'LUNA_MODEL':'fixture/model','OPENROUTER_API_KEY':'synthetic'},state_dir=self.root,
+            github_transport=FakeHTTP(repo()),model_transport=model,public_text=Text()).handler
+        result=await self.native_call(handler,{'question':'discover then explicit fetch'})
+        self.assertEqual(len(fetches),1);self.assertEqual(len(server.calls),1)
+        self.assertEqual(len(result['sources']),1);self.assertEqual(result['status'],'partial')
+        export=result['discovery_exports'][0]
+        self.assertFalse(export['body_read']);self.assertEqual(export['material_refs'],[])
+        self.assertEqual(export['evidence_refs'],[])
+        self.assertEqual(result['sources'][0]['source_id'],observed['source_id'])
+        self.assertIn('discovery_body_unread',result['coverage']['gaps'])
+
+    async def test_signed_native_tool_policy_and_existing_read_budget_reject_before_http(self):
+        from adapters.intelligence.tests.test_ports import Transport, tool_reply
+        server=self.native_fixture();model=Transport();handler=self.native_handler(model)
+        for index, response in enumerate((
+                tool_reply('search_web',{'query':'query','mode':'coverage'}),
+                tool_reply('search_web',{'query':'query','endpoint':'http://127.0.0.1'}),
+                tool_reply('search_web',{'query':'query'},count=5))):
+            with self.subTest(index=index):
+                model.steps.append(response)
+                args={'question':'denied '+str(index)}
+                seal=self.envelope('research_public',args,dict(self.who,message_id='policy-'+str(index)))
+                result=await self.native_call(handler,args,seal=seal)
+                self.assertEqual(result['status'],'unknown')
+                self.assertNotIn('discovery_exports',result)
+                self.assertEqual(len(result['usage_refs']),1)
+        self.assertEqual(len(model.calls),3);self.assertEqual(server.calls,[])
 
     async def test_forged_cross_chat_and_changed_payload_rejected(self):
         seal=self.envelope('inspect_github', {'repo':'org/project'})
@@ -302,7 +527,7 @@ class HostTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.store.conn.execute('SELECT count(*) FROM usage_ledger').fetchone()[0],1)
         self.assertEqual(self.store.conn.execute('SELECT count(*) FROM research_results').fetchone()[0],0)
 
-    async def test_optional_search_injection_is_executable_and_default_is_unavailable(self):
+    async def test_optional_search_injection_is_preserved(self):
         from adapters.p34_host.assisthub_p34_host import build_research
         from adapters.intelligence.tests.test_ports import Transport, tool_reply, reply
         from adapters.public_research.evidence import source
@@ -317,7 +542,9 @@ class HostTests(unittest.IsolatedAsyncioTestCase):
         r=await mcp.handle({'id':1,'method':'tools/call','params':{'name':'research_public','arguments':dict(args,_host_ingress=seal)}})
         data=json.loads(r['result']['content'][0]['text'])
         self.assertEqual(data['capabilities']['web_search']['availability'],'available')
+        self.assertEqual(data['capabilities']['web_search']['reason'],'host_public_search_injected')
         self.assertEqual(len(data['sources']),1)
+        self.assertNotIn('discovery_exports',data)
 
     async def test_signed_ingress_verified_in_separate_process_without_session_env(self):
         seal=self.envelope('inspect_github',{'repo':'org/project'})
