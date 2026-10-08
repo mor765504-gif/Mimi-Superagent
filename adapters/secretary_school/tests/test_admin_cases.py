@@ -7,7 +7,8 @@ import unittest
 from datetime import datetime, timezone
 from pathlib import Path
 from unittest.mock import patch
-from assisthub_core import cases, context, contracts as c
+from assisthub_core import admin_cases as core_admin, cases, context, contracts as c
+from assisthub_core import store as core_store
 from assisthub_core.store import Store, open_reader
 from adapters.secretary_school import admin_cases as admin
 
@@ -42,6 +43,154 @@ class AdminTests(unittest.TestCase):
 
     def read(self,case,owner='legacy',scope='shared'):
         return admin.read_admin_case(self.store.conn,case['case_id'],owner_ref=owner,scope=scope)
+
+    def test_uconn_current_worktree_module_origins(self):
+        repository=Path(__file__).resolve().parents[3]
+        for module in (core_admin,cases,context,c,core_store):
+            expected=repository/'core'/'assisthub_core'/(module.__name__.rsplit('.',1)[-1]+'.py')
+            self.assertEqual(Path(module.__file__).resolve(),expected)
+            print('Uconn module origin: '+module.__name__+' = '+str(expected),flush=True)
+        self.assertEqual(Path(admin.__file__).resolve(),repository/'adapters/secretary_school/admin_cases.py')
+
+    def test_uconn_all_finite_delegates_execute_actual_core_through_facade(self):
+        outer=self
+        class HostPort:
+            def command(self,operation,args):
+                return outer.command(operation,dict(args,request_key='uconn:'+operation))
+            def read_admin_case(self,case_id):
+                return admin.read_admin_case(outer.store.conn,case_id,owner_ref='legacy',scope='shared')
+        consumer=admin.AdminCaseConsumer(HostPort())
+        def call(operation,args):
+            with patch.object(core_admin,operation,wraps=getattr(core_admin,operation)) as delegate:
+                result=consumer.call(operation,args)
+                delegate.assert_called_once()
+                self.assertIs(delegate.call_args.args[0],self.store.conn)
+                self.assertEqual(delegate.call_args.args[1],dict(args,request_key='uconn:'+operation))
+                self.assertEqual(delegate.call_args.args[2],NOW)
+                self.assertEqual(delegate.call_args.kwargs,{'owner_ref':'legacy','scope':'shared'})
+                self.assertTrue(result['applied'],result)
+                return result
+        case=call('create_admin_case',{'kind':'visa','subject':'Visa application'})['case']
+        def common(phase,case_version,phase_version,**facts):
+            return dict(case_id=case['case_id'],expected_case_version=case_version,
+                expected_phase_version=phase_version,observation_ref=self.evidence(case,phase,**facts))
+        phase=call('set_admin_phase',dict(common('submitted',1,0),phase='submitted'))
+        supplement=call('request_admin_supplement',common('needs_more',1,phase['phase_context']['version'],
+            supplement_title='Transcript',counterparty='Registrar'))
+        decision=call('decide_admin_case',dict(common('decided',1,supplement['phase_context']['version'],
+            outcome='granted'),outcome='granted'))
+        closed=call('close_admin_case',common('closed',decision['case']['version'],decision['phase_context']['version']))
+        with patch.object(core_admin,'read_admin_case',wraps=core_admin.read_admin_case) as delegate:
+            result=consumer.read(case['case_id'])
+            delegate.assert_called_once_with(self.store.conn,case['case_id'],owner_ref='legacy',scope='shared')
+        self.assertEqual(result['case'],closed['case']);self.assertEqual(result['phase'],'closed')
+        self.assertEqual({step['object_kind'] for step in result['steps']},{'task','waiting'})
+        self.assertFalse(self.store.conn.in_transaction)
+
+    def test_uconn_actual_source_preparation_facade_and_core_decision(self):
+        import hashlib
+        from adapters.secretary_school.service import StudentHostAssembly
+        case=self.create()
+        grant={'owner_ref':'legacy','scope':'shared','operations':['read_admin_case','decide_admin_case'],
+               'mail_account_ref':'person@example.test'}
+        config={'checkpoint_dir':str(Path(self.tmp.name).resolve()/'checkpoints'),'school_grants':{},
+                'admin_grants':{'admin':grant},'deadline_bindings':[]}
+        outer=self
+        class InProcessClient:
+            # Transport substitute only: actual released Core owns the transaction.
+            def service(self,domain,operation,args,*,scope):
+                outer.assertEqual((domain,scope),('student_admin','admin'))
+                return outer.store.student_admin(operation,args,NOW,admin_selector=scope,student_pack=config)
+        assembly=StudentHostAssembly(self.store,config,host_socket='unused-test-socket',
+            verifier=None,moodle_port=None,client=InProcessClient())
+        payload={'admin_observation':{'case_id':case['case_id'],'phase':'decided','outcome':'granted'},
+            'coverage':dict.fromkeys(('complete','thread_complete','attachments_complete','scope_resolved'),True),
+            'body_hash':c.content_hash({'fixture':'body'}),'thread_hash':c.content_hash({'fixture':'thread'})}
+        source_id='account:'+hashlib.sha256(b'person@example.test').hexdigest()+':semantic:uconn'
+        receipt=self.store.ingest(c.make_envelope('gmail',source_id,'email_semantic',payload,NOW.isoformat()))
+        args=dict(case_id=case['case_id'],expected_case_version=1,expected_phase_version=0,
+                  receipt_id=receipt['receipt_id'],outcome='granted')
+        actual_call=admin.AdminCaseConsumer.call
+        with patch.object(admin.AdminCaseConsumer,'call',autospec=True,side_effect=actual_call) as facade, \
+                patch.object(core_admin,'decide_admin_case',wraps=core_admin.decide_admin_case) as delegate:
+            result=assembly._admin_source(assembly.admin['admin'],'decide_admin_case',args)
+            self.assertEqual(facade.call_args.args[1:],('decide_admin_case',args))
+            delegate.assert_called_once()
+            self.assertEqual(delegate.call_args.args[1]['observation_ref']['content_hash'],receipt['content_hash'])
+        self.assertTrue(result['applied'],result);self.assertEqual(self.read(case)['phase'],'decided')
+        self.assertEqual(self.read(case)['case']['outcome'],'granted')
+        before=self.business_rows()
+        config['admin_grants']['admin']['operations']=['read_admin_case']
+        with patch.object(core_admin,'decide_admin_case',wraps=core_admin.decide_admin_case) as delegate:
+            refused=admin.AdminCaseConsumer(assembly.admin['admin']).call('decide_admin_case',args)
+            delegate.assert_not_called()
+        self.assertEqual(refused['reason'],'student_admin_grant_denied')
+        self.assertEqual(self.business_rows(),before)
+
+    def test_uconn_current_authority_change_refuses_write_and_read(self):
+        case=self.create(owner='student',scope='school')
+        args=dict(case_id=case['case_id'],phase='submitted',expected_case_version=1,expected_phase_version=0,
+                  observation_ref=self.evidence(case,'submitted'),request_key='authority-change')
+        self.assertEqual(self.read(case,'student','school')['case'],case)
+        # A changed trusted caller binding must refresh actual object authority.
+        current_owner='other-student'
+        before=self.business_rows()
+        with patch.object(core_admin,'set_admin_phase',wraps=core_admin.set_admin_phase) as delegate:
+            result=self.command('set_admin_phase',args,current_owner,'school')
+            delegate.assert_called_once()
+        self.assertEqual(result['reason'],'authority_unavailable');self.assertEqual(self.business_rows(),before)
+        with patch.object(core_admin,'read_admin_case',wraps=core_admin.read_admin_case) as delegate:
+            with self.assertRaises(c.CommandAbort):self.read(case,current_owner,'school')
+            delegate.assert_called_once()
+        self.assertEqual(self.read(case,'student','school')['case'],case)
+
+    def business_rows(self):
+        tables=('cases','case_events','context_items','context_events','case_relations',
+                'tasks','task_events','waiting','waiting_events')
+        return {table:[tuple(row) for row in self.store.conn.execute('SELECT * FROM '+table+' ORDER BY rowid')]
+                for table in tables}
+
+    def test_uconn_late_typed_abort_propagates_until_caller_rolls_back_all_rows(self):
+        case=self.create()
+        first=self.command('request_admin_supplement',dict(case_id=case['case_id'],expected_case_version=1,
+            expected_phase_version=0,request_key='uconn:first',observation_ref=self.evidence(case,'needs_more',
+                supplement_title='First',counterparty='Registrar')))
+        args=dict(case_id=case['case_id'],expected_case_version=1,expected_phase_version=1,
+            waiting_id=first['waiting']['waiting_id'],expected_waiting_version=first['waiting']['version'],
+            request_key='uconn:late',observation_ref=self.evidence(case,'needs_more',
+                supplement_title='Later',counterparty='Different registrar'))
+        before=self.business_rows()
+        self.store.conn.execute('BEGIN IMMEDIATE')
+        try:
+            with patch.object(core_admin,'request_admin_supplement',wraps=core_admin.request_admin_supplement) as delegate:
+                with self.assertRaises(c.CommandAbort) as raised:
+                    admin.request_admin_supplement(self.store.conn,args,NOW,owner_ref='legacy',scope='shared')
+                delegate.assert_called_once_with(self.store.conn,args,NOW,owner_ref='legacy',scope='shared')
+            self.assertEqual(raised.exception.refusal.to_receipt()['reason'],'admin_counterparty_mismatch')
+            self.assertTrue(self.store.conn.in_transaction)
+            pending=self.business_rows()
+            for table in ('tasks','task_events','case_relations'):
+                self.assertGreater(len(pending[table]),len(before[table]),table)
+        finally:
+            self.store.conn.execute('ROLLBACK')
+        self.assertEqual(self.business_rows(),before)
+        self.assertFalse(self.store.conn.in_transaction)
+
+    def test_uconn_public_facade_errors_unconfigured_and_exact_create_forwarding(self):
+        from unittest.mock import Mock
+        consumer=admin.AdminCaseConsumer()
+        self.assertEqual(consumer.read('case'),{'status':'unavailable','reason':'student_admin_unconfigured'})
+        self.assertEqual(consumer.create_from_turn('visa','Visa',{}),
+                         {'applied':False,'reason':'student_admin_unconfigured'})
+        for operation,args in (('execute',{}),('create_admin_case',[]),('create_admin_case',{'request_key':'forged'})):
+            with self.assertRaises(ValueError):consumer.call(operation,args)
+        for value in ('',None):
+            with self.assertRaises(ValueError):consumer.read(value)
+            with self.assertRaises(ValueError):consumer.create_from_turn(value,'Visa',{})
+        port=Mock();credential={'synthetic':'credential'}
+        result=admin.AdminCaseConsumer(port).create_from_turn('visa','Visa',credential)
+        port.command.assert_called_once_with('create_admin_case',{'kind':'visa','subject':'Visa','credential':credential})
+        self.assertIs(result,port.command.return_value)
 
     def test_acknowledgement_not_decision_or_close_and_real_context_link(self):
         case=self.create(); result=self.phase(case,'acknowledged')
