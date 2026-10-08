@@ -25,6 +25,7 @@ from ..contracts import (
     instant, safe_url,
 )
 from ..fetch import SecureFetcher, FetchError, fingerprint
+from ..errors import ProviderResolutionError
 from ..locators import EphemeralLocators
 
 PAGE_MAX_BYTES = 4 * 1024 * 1024
@@ -158,6 +159,8 @@ def _check_playability(response):
         code = 'authentication_required'
     else:
         code = 'unavailable'
+    if code in ('private', 'deleted', 'rate_limited', 'unavailable'):
+        raise ProviderResolutionError(code) from None
     raise YouTubeError('youtube_' + code)
 
 
