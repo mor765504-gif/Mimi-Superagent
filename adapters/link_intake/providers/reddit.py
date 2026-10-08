@@ -30,6 +30,7 @@ from ..contracts import Candidate, ContractError, LinkResolution, safe_url
 from ..contracts import LINK_TTL_SECONDS, SHARE_TTL_SECONDS
 from ..fetch import FetchError, SecureFetcher, fingerprint
 from ..locators import EphemeralLocators
+from adapters.link_intake.errors import ProviderResolutionError
 
 
 PAGE_MAX_BYTES = 2 * 1024 * 1024
@@ -197,18 +198,20 @@ def _permalink(row, expected):
 def _json_post(payload, target):
     if isinstance(payload, dict) and 'error' in payload:
         error = payload['error']
+        if type(error) is not int:
+            raise ProviderResolutionError('unavailable')
         if error == 429:
-            raise RedditResolutionError('reddit_rate_limited')
+            raise ProviderResolutionError('rate_limited')
         if error in (401, 403):
-            raise RedditResolutionError('reddit_private_or_restricted')
+            raise ProviderResolutionError('private' if payload.get('reason') == 'private' else 'unavailable')
         if error in (404, 410):
-            raise RedditResolutionError('reddit_not_found')
-        raise RedditResolutionError('reddit_provider_error')
+            raise ProviderResolutionError('unavailable')
+        raise ProviderResolutionError('unavailable')
     if not isinstance(payload, list) or not 1 <= len(payload) <= 2:
         raise RedditResolutionError('reddit_payload_unsupported')
     rows = _children(payload[0])
     if not rows:
-        raise RedditResolutionError('reddit_not_found')
+        raise ProviderResolutionError('unavailable')
     if len(rows) != 1 or not isinstance(rows[0], dict) or rows[0].get('kind') != 't3':
         raise RedditResolutionError('reddit_payload_unsupported')
     post = rows[0].get('data')
@@ -224,7 +227,9 @@ def _json_post(payload, target):
         if selected.get('link_id') != 't3_' + target.post:
             raise RedditResolutionError('reddit_identity_mismatch')
     if _removed(selected, 'body' if target.comment else 'selftext'):
-        raise RedditResolutionError('reddit_deleted_or_removed')
+        body = 'body' if target.comment else 'selftext'
+        reason = 'deleted' if selected.get(body) == '[deleted]' or selected.get('deleted') is True else 'unavailable'
+        raise ProviderResolutionError(reason)
     canonical = _permalink(selected, target)
     return post, selected, canonical, access
 
@@ -267,25 +272,26 @@ def _html_metadata(content, target):
     page = _Metadata()
     page.feed(content)
     visible = ' '.join(page.visible).lower()
-    gates = (('too many requests', 'reddit_rate_limited'),
-             ('this community is private', 'reddit_private_or_restricted'),
-             ('this subreddit is private', 'reddit_private_or_restricted'),
-             ('this post was deleted', 'reddit_deleted_or_removed'),
-             ('this post was removed', 'reddit_deleted_or_removed'),
-             ("you've been blocked by network security", 'reddit_http_unavailable'))
+    gates = (('too many requests', 'rate_limited'),
+             ('this community is private', 'private'),
+             ('this subreddit is private', 'private'),
+             ('this post was deleted', 'deleted'),
+             ('this post was removed', 'unavailable'),
+             ("you've been blocked by network security", 'unavailable'))
     # Without identity metadata a gate page cannot be treated as a post.
     canonical = page.canonical or page.first('og:url')
     if not canonical:
-        for marker, reason in gates:
-            if marker in visible:
-                raise RedditResolutionError(reason)
+        reasons = {reason for marker, reason in gates if marker in visible}
+        if reasons:
+            raise ProviderResolutionError(next(iter(reasons)) if len(reasons) == 1 else 'unavailable')
         if 'log in to continue' in visible:
-            raise RedditResolutionError('reddit_login_required')
+            raise ProviderResolutionError('unavailable')
         raise RedditResolutionError('reddit_html_metadata_unavailable')
     normalized = _permalink({'permalink': canonical}, target)
     for marker, reason in gates:
         if marker in visible:
-            raise RedditResolutionError(reason)
+            # A marker alongside post metadata may be quoted content, not a gate.
+            raise ProviderResolutionError('unavailable')
     if not page.first('og:title') or target.comment:
         # OG fields describe the post, not an individual comment body.
         raise RedditResolutionError('reddit_html_metadata_unavailable')
@@ -483,7 +489,7 @@ class RedditProvider:
     def resolve(self, url, host_ctx):
         try:
             return self._resolve(url, host_ctx)
-        except RedditResolutionError:
+        except (RedditResolutionError, ProviderResolutionError):
             raise
         except FetchError as exc:
             try:

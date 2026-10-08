@@ -10,6 +10,7 @@ import unittest
 from unittest.mock import patch
 
 from adapters.link_intake.contracts import LinkResolution
+from adapters.link_intake.errors import ProviderResolutionError
 from adapters.link_intake.fetch import FetchError, SecureFetcher
 from adapters.link_intake.locators import EphemeralLocators
 from adapters.link_intake.providers.reddit import RedditProvider, RedditResolutionError
@@ -18,7 +19,7 @@ from adapters.link_intake.service import LinkIntakeService, ProviderRegistry
 
 
 FIXTURES = Path(__file__).parent / 'fixtures' / 'reddit'
-SCRATCH = Path('/tmp/assisthub-qle-20261007/resume-20261008/L-reddit')
+SCRATCH = Path('/tmp/assisthub-qle-20261007/resume-20261008/L-reddit/payload-adapt/tmp')
 URL = 'https://www.reddit.com/r/synthetic/comments/abc123/a_title/'
 COMMENT_URL = URL + 'def456/'
 NOW = datetime(2026, 10, 7, tzinfo=timezone.utc)
@@ -173,8 +174,14 @@ class RedditTests(unittest.TestCase):
             else:
                 comment['link_id'] = 't3_fff111'
             self.queue(data)
-            with self.subTest(change=change), self.assertRaisesRegex(RedditResolutionError, reason):
-                self.provider.resolve(COMMENT_URL, {})
+            with self.subTest(change=change):
+                if change == 'deleted':
+                    with self.assertRaises(ProviderResolutionError) as caught:
+                        self.provider.resolve(COMMENT_URL, {})
+                    self.assertEqual(caught.exception.reason, 'deleted')
+                else:
+                    with self.assertRaisesRegex(RedditResolutionError, reason):
+                        self.provider.resolve(COMMENT_URL, {})
 
     def test_image_signed_url_is_vault_only_and_shorter_expiry_respected(self):
         result = self.resolve_fixture('image.json')
@@ -279,14 +286,13 @@ class RedditTests(unittest.TestCase):
             self.provider.resolve(URL, {})
 
     def test_deleted_private_rate_limit_and_not_found_fixtures(self):
-        for name, reason in [('deleted.json', 'reddit_deleted_or_removed'),
-                             ('removed.json', 'reddit_deleted_or_removed'),
-                             ('private_error.json', 'reddit_private_or_restricted'),
-                             ('rate_limit.json', 'reddit_rate_limited'),
-                             ('not_found.json', 'reddit_not_found')]:
+        for name, reason in [('deleted.json', 'deleted'), ('removed.json', 'unavailable'),
+                             ('private_error.json', 'private'), ('rate_limit.json', 'rate_limited'),
+                             ('not_found.json', 'unavailable')]:
             self.queue((FIXTURES / name).read_bytes())
-            with self.subTest(name=name), self.assertRaisesRegex(RedditResolutionError, reason):
+            with self.subTest(name=name), self.assertRaises(ProviderResolutionError) as caught:
                 self.provider.resolve(URL, {})
+            self.assertEqual(caught.exception.reason, reason)
             self.assertFalse(list(self.root.iterdir()))
 
     def test_non_200_statuses_preserve_typed_http_without_retry_or_body_read(self):
@@ -324,13 +330,12 @@ class RedditTests(unittest.TestCase):
         self.assertEqual(result.access, 'private')
 
     def test_html_gates_and_unmatched_metadata_refuse(self):
-        for name, reason in [('private.html', 'reddit_private_or_restricted'),
-                             ('rate_limit.html', 'reddit_rate_limited'),
-                             ('deleted.html', 'reddit_deleted_or_removed'),
-                             ('login.html', 'reddit_login_required')]:
+        for name, reason in [('private.html', 'private'), ('rate_limit.html', 'rate_limited'),
+                             ('deleted.html', 'deleted'), ('login.html', 'unavailable')]:
             self.queue((FIXTURES / name).read_bytes())
-            with self.subTest(name=name), self.assertRaisesRegex(RedditResolutionError, reason):
+            with self.subTest(name=name), self.assertRaises(ProviderResolutionError) as caught:
                 self.provider.resolve(URL, {})
+            self.assertEqual(caught.exception.reason, reason)
         self.queue((FIXTURES / 'metadata.html').read_bytes().replace(b'abc123', b'fff111'))
         with self.assertRaisesRegex(RedditResolutionError, 'reddit_identity_mismatch'):
             self.provider.resolve(URL, {})
@@ -675,17 +680,23 @@ class RedditHTTPStatusTests(unittest.TestCase):
                 self.assert_failure(service, service.resolve(URL), 'failed', 'resolution_failed')
 
     def test_payload_private_deleted_rate_and_not_found_labels_never_fabricate_http(self):
-        for name in ('private_error.json', 'deleted.json', 'removed.json', 'rate_limit.json',
-                     'not_found.json', 'private.html', 'rate_limit.html', 'deleted.html', 'login.html'):
+        reasons = {'private_error.json': 'private', 'deleted.json': 'deleted',
+                   'removed.json': 'unavailable', 'rate_limit.json': 'rate_limited',
+                   'not_found.json': 'unavailable', 'private.html': 'private',
+                   'rate_limit.html': 'rate_limited', 'deleted.html': 'deleted', 'login.html': 'unavailable'}
+        for name, reason in reasons.items():
             with self.subTest(fixture=name):
                 self.queue((FIXTURES / name).read_bytes())
-                with self.assertRaises(RedditResolutionError) as caught:
+                with self.assertRaises(ProviderResolutionError) as caught:
                     self.provider.resolve(URL, {})
+                self.assertIs(type(caught.exception), ProviderResolutionError)
+                self.assertEqual(caught.exception.reason, reason)
                 self.assertFalse(isinstance(caught.exception, FetchError))
                 self.assertIsNone(getattr(caught.exception, 'http_status', None))
                 self.queue((FIXTURES / name).read_bytes())
                 service = self.service()
-                self.assert_failure(service, service.resolve(URL), 'failed', 'resolution_failed')
+                self.assert_failure(service, service.resolve(URL),
+                                    'needs_authorization' if reason == 'private' else 'unavailable', reason)
 
     def test_matching_successful_fallback_wins_after_each_actual_reddit_http_failure(self):
         for code in (401, 403, 404, 410, 429, 503):
@@ -816,6 +827,233 @@ class RedditHTTPStatusTests(unittest.TestCase):
                 self.assertFalse(list(self.root.iterdir()))
                 self.assertFalse(service._staged)
                 self.assertFalse(self.core_calls)
+
+
+class RedditPayloadAdaptationTests(unittest.TestCase):
+    """HTTP200 fixtures through actual leaf/secure staging/registry/service."""
+    setUp = RedditHTTPStatusTests.setUp
+    load = RedditHTTPStatusTests.load
+    queue = RedditHTTPStatusTests.queue
+    service = RedditHTTPStatusTests.service
+    assert_failure = RedditHTTPStatusTests.assert_failure
+
+    def fixture(self, name):
+        response = self.queue((FIXTURES / name).read_bytes())
+        self.assertEqual(response.status, 200)
+        return response
+
+    def second_leaf(self):
+        return RedditProvider(fetcher=self.fetcher, locators=self.vault, clock=self.clock)
+
+    def test_existing_http200_fixtures_reach_exact_finite_api_and_actual_service(self):
+        cases = {'private_error.json': 'private', 'private.html': 'private',
+                 'deleted.json': 'deleted', 'deleted.html': 'deleted',
+                 'rate_limit.json': 'rate_limited', 'rate_limit.html': 'rate_limited',
+                 'removed.json': 'unavailable', 'not_found.json': 'unavailable',
+                 'login.html': 'unavailable'}
+        for name, reason in cases.items():
+            with self.subTest(fixture=name):
+                response = self.fixture(name)
+                with self.assertRaises(ProviderResolutionError) as caught:
+                    self.provider.resolve(URL, {})
+                error = caught.exception
+                self.assertIs(type(error), ProviderResolutionError)
+                self.assertIs(type(error.reason), str)
+                self.assertEqual(error.reason, reason)
+                self.assertEqual(error.args, ('provider_resolution_failed',))
+                self.assertEqual(str(error), 'provider_resolution_failed')
+                self.assertFalse(isinstance(error, FetchError))
+                self.assertFalse(hasattr(error, 'http_status'))
+                self.assertEqual(vars(error), {})
+                with self.assertRaises(AttributeError):
+                    error.reason = 'private'
+                self.assertTrue(response.closed and response.read_sizes)
+                self.assertFalse(list(self.root.iterdir()))
+                self.assertFalse(self.vault._entries)
+                self.fixture(name)
+                service = self.service()
+                self.assert_failure(service, service.resolve(URL),
+                                    'needs_authorization' if reason == 'private' else 'unavailable', reason)
+
+    def test_ambiguous_platform_errors_never_claim_private_deleted_or_fake_http(self):
+        for payload in ({'error': 401}, {'error': 403, 'message': 'Forbidden'},
+                        {'error': 403, 'reason': 'restricted'}, {'error': 404}, {'error': 410},
+                        {'error': 999, 'reason': 'private'}, {'error': '429'},
+                        {'error': 429.0}, {'error': True, 'reason': 'private'}):
+            with self.subTest(payload_type=type(payload['error']).__name__):
+                self.queue(payload)
+                service = self.service()
+                self.assert_failure(service, service.resolve(URL), 'unavailable', 'unavailable')
+        self.queue([{'kind': 'Listing', 'data': {'children': []}}])
+        service = self.service()
+        self.assert_failure(service, service.resolve(URL), 'unavailable', 'unavailable')
+
+    def test_removed_content_is_unavailable_while_explicit_comment_deletion_is_deleted(self):
+        for body, expected in (('[removed]', 'unavailable'), ('[deleted]', 'deleted')):
+            data = self.load('comment.json')
+            data[1]['data']['children'][0]['data']['replies']['data']['children'][0]['data']['body'] = body
+            self.queue(data)
+            service = self.service()
+            self.assert_failure(service, service.resolve(COMMENT_URL), 'unavailable', expected)
+        data = self.load('text.json')
+        data[0]['data']['children'][0]['data'].update(removed=True, removed_by_category='moderator')
+        self.queue(data)
+        service = self.service()
+        self.assert_failure(service, service.resolve(URL), 'unavailable', 'unavailable')
+
+    def test_unknown_or_malformed_markers_remain_generic_failures(self):
+        for payload in (b'{broken', b'{"message":"private deleted rate_limited"}',
+                        b'<html><title>Private or deleted?</title><body>unknown challenge</body></html>'):
+            self.queue(payload)
+            service = self.service()
+            self.assert_failure(service, service.resolve(URL), 'failed', 'resolution_failed')
+        data = self.load('text.json')
+        data[0]['data']['children'][0]['data']['subreddit_type'] = 'unknown_future_kind'
+        self.queue(data)
+        service = self.service()
+        self.assert_failure(service, service.resolve(URL), 'failed', 'resolution_failed')
+
+    def test_html_conflicting_gate_or_readable_metadata_is_not_specific_private_or_deleted(self):
+        pages = [b'<html><body>This community is private. This post was deleted.</body></html>',
+                 (FIXTURES / 'metadata.html').read_bytes().replace(
+                     b'Synthetic readable post.', b'This community is private.'),
+                 b'<html><body>This post was removed.</body></html>',
+                 b"<html><body>You've been blocked by network security</body></html>"]
+        for page in pages:
+            self.queue(page)
+            service = self.service()
+            self.assert_failure(service, service.resolve(URL), 'unavailable', 'unavailable')
+
+    def test_two_actual_leaf_payload_observations_agree_or_conflict_in_both_orders(self):
+        for fixtures, expected in ((('private_error.json', 'private.html'), 'private'),
+                                   (('deleted.json', 'deleted.html'), 'deleted'),
+                                   (('rate_limit.json', 'rate_limit.html'), 'rate_limited'),
+                                   (('private_error.json', 'deleted.json'), 'unavailable'),
+                                   (('deleted.json', 'removed.json'), 'unavailable'),
+                                   (('private_error.json', None), 'unavailable')):
+            for ordered in (fixtures, tuple(reversed(fixtures))):
+                with self.subTest(fixtures=ordered):
+                    for name in ordered:
+                        self.fixture(name) if name else self.queue(b'{broken')
+                    service = self.service({'reddit': self.provider, 'second_reddit': self.second_leaf()})
+                    count = len(self.transport.calls)
+                    self.assert_failure(service, service.resolve(URL),
+                                        'needs_authorization' if expected == 'private' else 'unavailable', expected)
+                    self.assertEqual(len(self.transport.calls), count + 2)
+
+    def test_actual_leaf_payload_and_observed_http_consensus_or_conflict(self):
+        for fixture, code, status, reason in (
+                ('private_error.json', 403, 'needs_authorization', 'http_access_denied'),
+                ('deleted.json', 404, 'unavailable', 'not_found'),
+                ('rate_limit.json', 429, 'unavailable', 'rate_limited'),
+                ('private_error.json', 404, 'unavailable', 'unavailable'),
+                ('deleted.json', 403, 'unavailable', 'unavailable')):
+            for reverse in (False, True):
+                with self.subTest(fixture=fixture, code=code, reverse=reverse):
+                    if reverse:
+                        self.transport.responses.append(Response(status=code))
+                        self.fixture(fixture)
+                    else:
+                        self.fixture(fixture)
+                        self.transport.responses.append(Response(status=code))
+                    service = self.service({'reddit': self.provider, 'second_reddit': self.second_leaf()})
+                    self.assert_failure(service, service.resolve(URL), status, reason)
+
+    def test_successful_actual_reddit_leaf_fallback_wins_in_both_orders(self):
+        for failure in ('private_error.json', 'deleted.json', 'rate_limit.json', 'removed.json'):
+            for success_first in (False, True):
+                with self.subTest(failure=failure, success_first=success_first):
+                    failed_leaf = self.second_leaf()
+                    successful_leaf = self.second_leaf()
+                    if success_first:
+                        self.fixture('metadata.html')
+                        self.fixture(failure)
+                        providers = {'reddit': successful_leaf, 'denied': failed_leaf}
+                    else:
+                        self.fixture(failure)
+                        self.fixture('metadata.html')
+                        providers = {'denied': failed_leaf, 'reddit': successful_leaf}
+                    service = self.service(providers)
+                    count = len(self.transport.calls)
+                    receipt = service.resolve(URL)
+                    self.assertEqual(receipt.status, 'ok')
+                    self.assertEqual(receipt.result.source, 'reddit')
+                    self.assertEqual([c.mime for c in receipt.result.candidates], ['text/html', 'video/mp4', 'image/png'])
+                    self.assertEqual(len(self.transport.calls), count + (1 if success_first else 2))
+                    self.assertFalse(service._staged or self.core_calls or list(self.root.iterdir()))
+                    self.transport.responses.clear()
+
+    def test_payload_errors_are_sanitized_even_when_received_page_contains_signed_urls(self):
+        for name, reason in (('private_error.json', 'private'), ('deleted.json', 'deleted')):
+            payload = self.load(name)
+            if isinstance(payload, dict):
+                payload['message'] = 'https://private.invalid/?cookie=synthetic-secret'
+            else:
+                payload[0]['data']['children'][0]['data']['title'] = 'https://private.invalid/?cookie=synthetic-secret'
+            self.queue(payload)
+            with self.assertRaises(ProviderResolutionError) as caught:
+                self.provider.resolve(URL, {})
+            self.assertEqual(caught.exception.reason, reason)
+            rendered = ''.join(traceback.format_exception(caught.exception))
+            self.assertFalse('synthetic-secret' in rendered or 'private.invalid' in rendered)
+            self.queue(payload)
+            service = self.service()
+            self.assert_failure(service, service.resolve(URL),
+                                'needs_authorization' if reason == 'private' else 'unavailable', reason)
+
+    def test_actual_current_authority_gates_typed_payload_and_successful_fallback(self):
+        class Denied:
+            def authorize(inner, selector, **kwargs):
+                return False
+
+        response = self.fixture('private_error.json')
+        service = self.service(authority=Denied())
+        self.assert_failure(service, service.resolve(URL), 'needs_authorization', 'current_authority_required')
+        self.assertFalse(response.read_sizes or self.transport.calls)
+        self.transport.responses.clear()
+
+        class Revoked:
+            def __init__(inner):
+                inner.calls = 0
+
+            def authorize(inner, selector, **kwargs):
+                inner.calls += 1
+                return inner.calls == 1
+
+        self.fixture('private_error.json')
+        self.fixture('metadata.html')
+        authority = Revoked()
+        service = self.service({'denied': self.second_leaf(), 'reddit': self.second_leaf()}, authority=authority)
+        receipt = service.resolve(URL)
+        self.assertEqual((receipt.status, receipt.reason), ('needs_authorization', 'current_authority_required'))
+        self.assertEqual(authority.calls, 2)
+        self.assertIsNone(receipt.result)
+        self.assertFalse(service._resolved or service._staged or self.core_calls or list(self.root.iterdir()))
+        self.assertFalse('synthetic-only' in json.dumps(receipt.to_dict()))
+
+    def test_readable_private_and_originals_survive_failed_optional_representations(self):
+        payloads = [('private.json', self.load('private.json'), 'private'),
+                    ('gallery.json', self.load('gallery.json'), 'public')]
+        data = self.load('video.json')
+        post = data[0]['data']['children'][0]['data']
+        post['secure_media']['reddit_video'].pop('fallback_url')
+        post['preview'] = {'images': [{'source': {'url': 'https://preview.redd.it/cover.jpg'}}]}
+        payloads.append(('missing_video', data, 'public'))
+        for name, payload, access in payloads:
+            with self.subTest(name=name):
+                self.queue(payload)
+                service = self.service()
+                receipt = service.resolve(URL)
+                self.assertEqual(receipt.status, 'ok')
+                self.assertEqual(receipt.result.access, access)
+                self.assertEqual(receipt.result.candidates[0].mime, 'application/json')
+                self.assertEqual(receipt.result.expires_at, (NOW + timedelta(hours=24)).isoformat())
+                self.assertEqual(receipt.result.candidates[0].expires_at, (NOW + timedelta(hours=1)).isoformat())
+                if name == 'gallery.json':
+                    self.assertEqual([c.mime for c in receipt.result.candidates[1:]], ['image/gif', 'video/mp4', 'image/jpeg'])
+                if name == 'missing_video':
+                    self.assertEqual([c.mime for c in receipt.result.candidates], ['application/json', 'image/jpeg'])
+                self.assertFalse(service._staged or self.core_calls or list(self.root.iterdir()))
 
 
 if __name__ == '__main__':
