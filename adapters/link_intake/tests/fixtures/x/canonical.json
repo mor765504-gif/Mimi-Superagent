@@ -1,0 +1,26 @@
+{
+  "accepted": [
+    "https://x.com/fixture/status/1234567890123456789",
+    "https://twitter.com/fixture/status/1234567890123456789?s=20",
+    "http://mobile.twitter.com/fixture/status/1234567890123456789",
+    "https://www.x.com/i/web/status/1234567890123456789",
+    "https://m.twitter.com/fixture/status/1234567890123456789/video/1",
+    "https://x.com/fixture/status/1234567890123456789/photo/2",
+    "https://twitter.com/statuses/1234567890123456789",
+    "https://x.com/i/status/1234567890123456789"
+  ],
+  "rejected": [
+    "https://x.com/fixture",
+    "https://x.com/search?q=example",
+    "https://x.com/i/spaces/abc",
+    "https://t.co/abc",
+    "https://x.com.evil.test/fixture/status/1234567890123456789",
+    "https://u:p@x.com/fixture/status/1234567890123456789",
+    "https://x.com:8443/fixture/status/1234567890123456789",
+    "https://x.com/fixture/status/1234567890123456789?token=synthetic-secret",
+    "https://x.com/fixture/status/1234567890123456789#fragment",
+    "https://x.com/fixture/status/0",
+    "https://x.com/fixture/status/not-a-number",
+    "https://x.com/fixture/status/1234567890123456789/video/0"
+  ]
+}
