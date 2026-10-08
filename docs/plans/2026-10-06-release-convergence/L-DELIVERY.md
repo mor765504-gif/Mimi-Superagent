@@ -162,3 +162,49 @@ bypass, proxy, credential activation, paid fallback or real sends. Real construc
 local HTTP and typed-payload-through-service positive/negative checks are required;
 source-grounding gaps remain explicit. No platform is completed merely because an
 unsupported outcome is returned. Fresh fixed-candidate Luna follows each leaf.
+
+## 2026-10-09 frozen leaf reviews and representation repair checkpoint
+
+The following commits were scoped-pushed and remote verified. Private raw failures
+and exact construction baselines remain retained; reviews used protected archives.
+All five fresh reviewers were explicit gpt-6-luna/high CLI, read-only product scope.
+
+| Leaf | Frozen source | Independent local checks | Remaining gate |
+|---|---|---|---|
+| tiktok | `bb1cf270f1d6f272a441c12495d511fdedfb15de` | 10 selected checks PASS | Refetch/content continuity and live/platform coverage OPEN; Claude/WeChat/Gemini mandatory representation gate BLOCKED |
+| wechat | `37470e05991df2e95ea8a481235f79c76f1781cc` | 9 selected checks PASS | Refetch/content continuity and live/platform coverage OPEN; Claude/WeChat/Gemini mandatory representation gate BLOCKED |
+| claude | `c981525319fccb3b5b58cf329d70c7908163db83` | 13 selected checks PASS | Refetch/content continuity and live/platform coverage OPEN; Claude/WeChat/Gemini mandatory representation gate BLOCKED |
+| gemini | `dfa565b704bae017c34880f92a36f3467052a2ae` | 8 selected checks PASS | Refetch/content continuity and live/platform coverage OPEN; Claude/WeChat/Gemini mandatory representation gate BLOCKED |
+
+TikTok reused 27 pre-image-correction worker passes plus three affected checks
+against the corrected PNG; these are not 30 distinct tests. Cover adoption does
+not prove playable video. Claude remains a BLOCKED construction checkpoint.
+Native HTTP200 cause/representation gaps in each leaf provenance remain explicit.
+Bilibili fd318907d3641038175d2400575f3daf880ad098, Reddit
+3cce719476dbe62c4237952f90b64a24afdaed80 and ChatGPT
+6a93e8b5ea2c291643fd5a766f0d11a805da4f05 now have fixed-archive
+independent targeted 12/19/12 PASS respectively; older fixed HTTP evidence remains
+separate. These do not imply a complete twelve-provider release.
+
+The real Claude negative observed HTML resolve then JSON refetch becoming a
+text/html MaterialRef. Its handler actually sent a misleading text/html header;
+empty fixture headers were not proof of a missing wire header. Existing RED is
+retained. P0 approved the sole foundation owner to repair ONLY fetch.py, service.py
+(fetch/adopt and necessary cleanup/imports), tests/test_fetch.py and
+tests/test_service.py on codex/rc-d02-l-representation-20261009, from f0cd1d1a.
+Frozen host additions are trailing VerifiedStage.response_media_type=None and
+SecureFetcher.verify_representation(stage, expected_mime): actual final headers
+normalized before duplicate loss; HTML-only metadata/signature/strict UTF-8 guard
+before token exposure and adoption, preserving authority and owned cleanup.
+No Core/MaterialRef/schema/registry/locator/provider hook change is authorized.
+This repairs representation only. Actual final-stage provider semantic validation
+is a separate proposed handoff; login/deleted/other-conversation HTML remains OPEN.
+Same Sol session 01a11598-10a7-7910-9f72-138815ca37a6, gpt-6.1-sol/high CLI,
+was launched with closed stdin. No additional leaf writer or Xiaohongshu retry.
+
+Review deviations retained: Gemini attempted prohibited read-only Git in an
+archive (exit128) and created an extra empty private scratch file; no product
+bytes changed. Review path typos, temporary directory setup and harness reruns
+remain in private receipts, without summing repeats. The foundation proposal
+used L-representation/result.md rather than its assigned diagnostic directory;
+no product edit occurred during diagnosis. No private runtime/raw logs are published.
