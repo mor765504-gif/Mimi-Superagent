@@ -239,3 +239,48 @@ classification must later traverse each adapted real leaf/service boundary.
 Remaining eight providers have not started. Q extraction/ranking/cache ownership
 is not handed to L. XG2/XG3/XG4, full lifecycle/recovery, isolated Linux CI, live
 provider/authentication, production and public-repository publication remain open.
+
+
+## 2026-10-08 successful ownership capture accepted
+
+Exact source `974a40eaffb8b3b67de3e1cb0aaa137b16f84ccc` follows the separately
+accepted external-inventory uninstall source `dbebf719d83db4137471c190b3c79858a5a2a3b3`.
+Only install.py, finite uninstall.py capture helpers and test_install_ownership.py
+changed. Same Sol CLI/high `01a11598-10b3-78c1-b71f-0afae4c972df` passed19 new
+plus29 affected unique methods. One affected AF_UNIX path-length environment
+failure and its one-method corrected pass remain recorded. Initial RED and
+publication/incomplete-receipt hardening failures are retained.
+Fresh Luna CLI/high `01a11be9-0f3c-7ca1-82a0-66cd88f0d5c9` independently ran19
+actual-CLI methods, all passed with zero skips. C1 verified immutable archive
+bytes after completion. No Git by this reviewer. Its private artifacts used
+E-capture/acceptance rather than acceptance-package/acceptance; no product writes.
+
+Successful install returns external sibling ownership_inventory, capturing only
+verified dynamic payload/unit bytes and compiled owned projection leaves. Actual
+installed CLI uninstall consumes this automatic receipt and preserves opaque
+user DB/blob/material/receipt/spool/profile bytes and unknown native fields.
+Valid same-root self-reinstall succeeds; missing/mismatched/incomplete prior
+receipt, changed source/owned files and unsafe/root/traversal/symlink cases refuse.
+Failure does not issue a fresh success receipt; publication fault compensation
+is revision-bound. Existing allowlists/removal rules remain unchanged. Arbitrary
+hostile same-UID code and power-loss atomic multi-file rollback are not claimed.
+Receipt mode0600 is a host permission setting, not stronger process isolation.
+
+This closes the local synthetic CLI automatic ownership loop. Native service
+effects remain planned; Linux install/stop/readback, update/recovery, real OAuth,
+provider and deployment gates remain open. Prior installed-memory/Hermes evidence
+stays at its original exact candidate, not retagged or rerun by this package.
+
+Next existing-plan Task4 is assigned sequentially to the same E owner with exact
+initial write set: deploy/mimi_cli/update.py,
+deploy/mimi_cli/tests/test_update.py, deploy/mimi_cli/__main__.py only update
+routing, deploy/mimi_cli/payload.py only finite inclusion of update.py. Use existing
+install/projection/ownership and Core backup APIs; do not create a parallel
+installer or recovery framework. A necessary additional existing E helper edit
+must be justified before C1 widens the write set. No Core/P/domain files.
+Prepare/backup/compatibility/switch/health must preserve user data; rollback cannot
+restore old business DB over newer writes. Refresh the same ownership receipt
+only after successful writes. Unavailable authoritative backup or health remains
+failure/pending, never simulated acceptance. Full D08 recovery manifest/cutover
+waits actual frozen domain interfaces and current revocation authority; exact D14
+immutable timing/payload/daily identity and quarantine requirements are unchanged.
