@@ -54,7 +54,7 @@ class U5StudentSocketTests(unittest.TestCase):
         from adapters.secretary_school.service import StudentHostAssembly
         from adapters.secretary_school.runtime import SchoolBroker
         from adapters.secretary_school.broker import BrokerServer, BrokerClient
-        archive=Path('/tmp/assisthub-i0-d18-20261008/U5-construction-dependency-9b1f3a3a/core/assisthub_core').resolve()
+        archive=(Path(__file__).resolve().parents[3]/'core'/'assisthub_core').resolve()
         adapter=Path(__file__).resolve().parents[1]
         for name in ('admin_cases','store','service_host','server'):
             module=importlib.import_module('assisthub_core.'+name)

@@ -395,7 +395,7 @@ class U3MailBindingsTests(unittest.TestCase):
 
     def test_declared_dependency_actual_private_loader_and_absent_behavior(self):
         from assisthub_core import interpretation
-        self.assertTrue(Path(interpretation.__file__).resolve().is_relative_to(Path('/tmp/assisthub-i0-d18-20261008/U5-construction-dependency-9b1f3a3a/core').resolve()))
+        self.assertTrue(Path(interpretation.__file__).resolve().is_relative_to((Path(__file__).resolve().parents[3]/'core').resolve()))
         self.assertEqual(self.load(None),{})
         loaded=self.load(self.path)
         self.assertEqual(loaded['mail-reader']['account_ref'],'person@example.test')
@@ -539,7 +539,7 @@ class U6SuccessorNativeTests(unittest.TestCase):
         from adapters.moodle_gateway.service import MoodleGatewayService
         from assisthub_core.core_protocol import CoreClient
         from datetime import datetime, timezone
-        archive=Path('/tmp/assisthub-i0-d18-20261008/U5-construction-dependency-9b1f3a3a/core/assisthub_core').resolve()
+        archive=(Path(__file__).resolve().parents[3]/'core'/'assisthub_core').resolve()
         repository=Path(__file__).resolve().parents[3]
         origins={}
         for name in ('assisthub_core.store','assisthub_core.server','assisthub_core.service_host',

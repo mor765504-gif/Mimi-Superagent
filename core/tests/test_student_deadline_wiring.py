@@ -193,7 +193,7 @@ class StudentDeadlineEntryCompositionTest(unittest.TestCase):
         from core.tests.test_student_admin_wiring import CompositionRuntime
         temp=tempfile.TemporaryDirectory(prefix='d18-dc-',dir='/tmp');self.addCleanup(temp.cleanup)
         self.runtime=CompositionRuntime(Path(temp.name)/'r');self.addCleanup(self.runtime.close)
-        runtime=self.runtime
+        runtime=self.runtime;runtime.configure_native()
         with Store(runtime.config['core']['db'],runtime.config['core']['blobs']) as store:
             self.task=store.command('record_task',dict(title='Essay',due='2026-10-10'),NOW)['task']
         runtime.pack['school_grants']['school']=dict(owner_ref='legacy',scope='shared',operations=['submit_student_deadline'],
@@ -205,65 +205,101 @@ class StudentDeadlineEntryCompositionTest(unittest.TestCase):
         args=dict(school_selector=selector,task_id=self.task['task_id'])
         credential=runtime.signed('submit_student_deadline',args,'/student deadline '+selector+' '+self.task['task_id'],event_id)
         return args,credential
-    def test_actual_default_runtime_signed_deadline_has_source_provider(self):
-        with self.runtime as runtime:
-            args,credential=self.signed_deadline(runtime)
-            result=runtime.wire('submit_student_deadline',args,credential)
-            self.assertTrue(result['applied'],result)
-            self.assertEqual(tasks._row(runtime.core.store.conn,self.task['task_id'])['due_at'],'2026-10-15')
-    def test_actual_runtime_broker_deadline_provider_boundary_one_effect_and_denials(self):
-        from adapters.secretary_school import provider
+    def deadline(self,runtime,**kwargs):
+        from adapters.secretary_school.broker import BrokerClient
+        args,credential=self.signed_deadline(runtime,**kwargs)
+        return BrokerClient(runtime.config['broker_socket'],timeout=15).call_sync('submit_student_deadline',args,credential)
+    def verify_native(self,runtime,result):
+        import hashlib,json
         from adapters.secretary_school.identity import SchoolObjectRef
-        fixture=self
-        class DeadlineProvider:
-            # Only the remote Moodle observation boundary is synthetic. The
-            # real assembly/ingest/source pin/Core apply path remains intact.
-            def __init__(self,port,**identity):
-                self.port=port
-                fixture.assertEqual((identity['site_ref'],identity['account_ref']),
-                                    (fixture.runtime.school['site_ref'],fixture.runtime.school['account_ref']))
-            def read_deadlines(self,course):
-                fixture.assertEqual(course,42)
-                ref=SchoolObjectRef.from_dict(fixture.runtime.school)
-                obs=provider.SchoolObservation(ref,'assignment',ref.to_moodle_ref(),'1',
-                    dict(due_at='2026-10-15',deadline_role='lms',deadline_audience='cohort'))
-                return provider.SchoolRead('ok',(obs,))
-        with patch.object(provider,'MoodleProvider',DeadlineProvider),self.runtime as runtime:
-            args,credential=self.signed_deadline(runtime)
-            result=runtime.wire('submit_student_deadline',args,credential)
-            self.assertTrue(result['applied'],result)
-            self.assertEqual(tasks._row(runtime.core.store.conn,self.task['task_id'])['due_at'],'2026-10-15')
-            self.assertEqual(runtime.count('interpretation_receipts'),1)
-            # Same signed upstream event with a fresh nonce replays the original
-            # proposal/CAS, despite the now changed task version.
-            args,credential=self.signed_deadline(runtime)
-            self.assertEqual(runtime.wire('submit_student_deadline',args,credential),result)
-            self.assertEqual(runtime.count('interpretation_receipts'),1)
+        self.assertTrue(result['applied'],result)
+        task=runtime.rows('SELECT * FROM tasks WHERE task_id=?',(self.task['task_id'],))[0]
+        self.assertEqual((task['due_at'],task['version']),('2026-10-15T04:00:00+00:00',2))
+        records=runtime.native_records();self.assertEqual(len(records),1)
+        native=records[0];ref=SchoolObjectRef.from_dict(runtime.school).to_moodle_ref()
+        self.assertEqual(native['request']['params'],dict(object_ref=ref,freshness='current'))
+        self.assertEqual(native['response']['outcome'],'ok',native)
+        repository=Path(__file__).resolve().parents[2]
+        for name,file in (('native_entry','wire_cli.mjs'),('native_assignment','assignment.mjs'),('native_content','content.mjs')):
+            self.assertEqual(Path(native[name]).resolve(),repository/'attendance/moodle/gateway'/file)
+        bundle=native['response']['data']['content']
+        self.assertEqual(bundle['assignment_ref'],dict(ref,kind='assignment',object_id=101))
+        date=next(part for part in bundle['components'] if part['name']=='dates')
+        self.assertEqual(date['status'],'fetched')
+        evidence=date['evidence_refs'][0]
+        self.assertEqual(evidence['source_ref'],ref)
+        self.assertEqual((evidence['cmid'],evidence['module_instance_id']),(71,101))
+        rows=runtime.rows("SELECT e.*,r.receipt_id FROM source_events e JOIN receipts r ON r.event_id=e.id WHERE e.kind='school_observation'")
+        self.assertEqual(len(rows),1)
+        row=rows[0];payload=json.loads(row['payload_json']);observation=payload['school_observation']
+        self.assertEqual((observation['ref'],observation['source_ref']),(runtime.school,ref))
+        self.assertEqual(payload['coverage_gaps'],[])
+        self.assertEqual(c.content_hash(payload),row['content_hash'])
+        current=runtime.rows('SELECT id FROM source_event_latest WHERE source=? AND idempotency_key=?',(row['source'],row['idempotency_key']))[0]
+        self.assertEqual(current['id'],row['id'])
+        material=observation['material_refs'][0]
+        self.assertEqual((material['kind'],material['mime'],material['source_ref']),('web_snapshot','text/html',ref))
+        self.assertEqual(material['sha256'],evidence['sha256'])
+        self.assertEqual(material['blob_ref'],'blob:'+material['sha256'])
+        durable=(Path(runtime.config['core']['blobs'])/material['sha256']).read_bytes()
+        self.assertEqual(hashlib.sha256(durable).hexdigest(),material['sha256'])
+        self.assertIn(b'2026-10-15T04:00:00Z',durable)
+        self.assertEqual(runtime.count('interpretation_receipts'),1)
+        print('D18_NATIVE_CONFIRMED '+json.dumps(dict(native=native,school_receipt=row['receipt_id'],school_ref=observation['ref'],material=material,apply_receipt=result,task_version=task['version'])),flush=True)
+    def test_actual_default_runtime_signed_deadline_has_source_provider(self):
+        from adapters.secretary_school.provider import MoodleProvider
+        with self.runtime as runtime:
+            self.assertIs(runtime.broker.server.broker.student.provider_factory,MoodleProvider)
+            result=self.deadline(runtime);self.verify_native(runtime,result)
             before=runtime.count('task_events')
-            args,credential=self.signed_deadline(runtime,selector='missing',event_id='missing')
-            self.assertFalse(runtime.wire('submit_student_deadline',args,credential)['applied'])
-            # Fresh event cannot bypass stale pinned authority.
-            args,credential=self.signed_deadline(runtime,event_id='fresh-stale')
-            self.assertEqual(runtime.wire('submit_student_deadline',args,credential)['reason'],'student_deadline_authority_stale')
-            grant=runtime.broker.server.broker.student.deadlines['school'].grant
-            grant['operations'].remove('submit_student_deadline')
-            args,credential=self.signed_deadline(runtime,event_id='revoked')
-            self.assertEqual(runtime.wire('submit_student_deadline',args,credential)['reason'],'student_grant_denied')
+            self.assertEqual(self.deadline(runtime),result)
+            self.assertEqual((runtime.count('task_events'),len(runtime.native_records())),(before,1))
+            runtime.core.services.student_deadline.student_pack['school_grants']['school']['operations']=[]
+            denied=self.deadline(runtime)
+            self.assertEqual(denied['reason'],'student_deadline_unconfigured',denied)
             self.assertEqual(runtime.count('task_events'),before)
-            self.assertEqual({k:runtime.core.moodle_gateway.host[k] for k in ('site_ref','account_ref')},
-                             {k:runtime.school[k] for k in ('site_ref','account_ref')})
-            # SAME private runtime JSON also drives signed creation and the
-            # actual S CLI. No separately assembled Core/Case/writer is used.
-            from core.tests.test_student_admin_wiring import CompositionGoogle,AdminModel,composition_mail_cli
-            from core.tests.test_mail_interpretation_wiring import message
-            created=runtime.create_wire();self.assertTrue(created['applied'],created)
-            case_id=created['case']['case_id'];text='Visa application has been granted.'
-            msg=message(text,'same-json');msg['payload']['headers'][1]['value']='Visa application'
-            google=CompositionGoogle(msg);self.addCleanup(google.close)
-            model=AdminModel(dict(case_id=case_id,phase='decided',outcome='granted'),dict(phase=text,outcome=text),'decision')
-            code,logs=composition_mail_cli(runtime,google,model)
-            self.assertEqual(code,0,logs)
-            self.assertEqual((logs[0]['backfill']['read'],logs[0]['backfill']['core_failed']),(1,0),logs)
-            self.assertEqual(runtime.view(case_id)['case']['outcome'],'granted')
-            self.assertEqual(runtime.rows("SELECT count(*) AS n FROM source_events WHERE kind='email_semantic'")[0]['n'],1)
-            self.assertEqual(runtime.count('receipts'),2)  # one Moodle + one final mail
+    def test_actual_runtime_broker_deadline_native_same_json_main_mail_replay_and_denials(self):
+        from core.tests.test_student_admin_wiring import CompositionGoogle,AdminModel,composition_mail_cli
+        from core.tests.test_mail_interpretation_wiring import message
+        from adapters.secretary_school.broker import BrokerClient
+        runtime=self.runtime;runtime.start_entry()
+        result=self.deadline(runtime);self.verify_native(runtime,result)
+        args,credential=runtime.signed_create()
+        created=BrokerClient(runtime.config['broker_socket'],timeout=5).call_sync('create_admin_case',args,credential)
+        self.assertTrue(created['applied'],created);self.assertEqual(runtime.count('cases'),1)
+        case_id=created['case']['case_id'];text='Visa application has been granted.'
+        msg=message(text,'same-json');msg['payload']['headers'][1]['value']='Visa application'
+        google=CompositionGoogle(msg);self.addCleanup(google.close)
+        model=AdminModel(dict(case_id=case_id,phase='decided',outcome='granted'),dict(phase=text,outcome=text),'decision')
+        code,logs=composition_mail_cli(runtime,google,model)
+        self.assertEqual(code,0,logs)
+        self.assertEqual((logs[0]['backfill']['read'],logs[0]['backfill']['core_failed']),(1,0),logs)
+        self.assertEqual(runtime.view(case_id)['case']['outcome'],'granted')
+        self.assertEqual(runtime.rows("SELECT count(*) AS n FROM source_events WHERE kind='email_semantic'")[0]['n'],1)
+        self.assertEqual(runtime.count('usage_ledger'),1)
+        edited=runtime.public.tool('reschedule_task',dict(task_id=self.task['task_id'],due='2026-10-20',expected_version=2))
+        self.assertEqual(edited['status'],'ok',edited)
+        self.assertEqual(self.deadline(runtime),result)
+        self.assertEqual(len(runtime.native_records()),1)
+        self.assertEqual(runtime.rows('SELECT due_at,version FROM tasks WHERE task_id=?',(self.task['task_id'],))[0],dict(due_at='2026-10-20',version=3))
+        before=runtime.count('task_events')
+        self.assertEqual(self.deadline(runtime,event_id='fresh-stale')['reason'],'student_deadline_authority_stale')
+        self.assertFalse(self.deadline(runtime,selector='missing',event_id='missing')['applied'])
+        # Actual signed expiry, with a synthetic issuance time; verifier is real.
+        import time
+        runtime.signer.clock=lambda:time.time()-301
+        args,credential=self.signed_deadline(runtime,event_id='expired')
+        expired=BrokerClient(runtime.config['broker_socket'],timeout=5).call_sync('submit_student_deadline',args,credential)
+        self.assertEqual(expired['status'],'failed')
+        self.assertEqual(runtime.count('task_events'),before)
+        self.assertEqual(len(runtime.native_records()),1)
+    def test_actual_default_native_partial_unknown_do_not_write_task(self):
+        with self.runtime as runtime:
+            for mode in ('partial','unknown'):
+                with self.subTest(mode=mode):
+                    runtime.private(runtime.native_mode,mode.encode())
+                    result=self.deadline(runtime,event_id=mode)
+                    self.assertFalse(result['applied'],result)
+                    self.assertEqual(result['reason'],'source_coverage_incomplete')
+                    self.assertEqual(runtime.rows('SELECT due_at,version FROM tasks WHERE task_id=?',(self.task['task_id'],))[0],dict(due_at='2026-10-10',version=1))
+                    self.assertEqual(runtime.count('interpretation_receipts'),0)

@@ -368,12 +368,31 @@ from urllib.parse import parse_qs, urlsplit
 from threading import Thread
 
 
+@contextlib.contextmanager
+def native_runtime_boundary(entry):
+    """Real Node JSONL/G3 with only its offline lower transport selected."""
+    if entry is None:
+        yield
+        return
+    from adapters.moodle_gateway import runtime as gateway_runtime
+    original=gateway_runtime.RuntimeNodeClient
+    class OfflineNative(original):
+        def __init__(self,argv,**kwargs):
+            # Production filters parser hooks from node_env. This existing
+            # read-only parse5 resolution hook belongs only to the fixture.
+            kwargs['env']=dict(kwargs.get('env') or {},NODE_OPTIONS=os.environ.get('NODE_OPTIONS',''))
+            super().__init__(['node',str(entry)],**kwargs)
+    with patch.object(gateway_runtime,'RuntimeNodeClient',OfflineNative):
+        yield
+
+
 class CompositionRuntime:
     def __init__(self, root):
         from adapters.secretary_school import core_runtime
         self.root=Path(root).resolve()
         self.root.mkdir(parents=True,mode=0o700)
         self.core=self.broker=self.process=None
+        self.native_entry=None
         self.stack=contextlib.ExitStack()
         self.school=dict(site_ref='fixture-site',account_ref='fixture-student',term_ref='T2',
                          course_ref=42,kind='course_module',object_id=81,cohort_ref='B')
@@ -413,11 +432,45 @@ class CompositionRuntime:
     def private(path,data):
         Path(path).write_bytes(data);Path(path).chmod(0o600)
     def save_config(self):self.private(self.config_path,json.dumps(self.config).encode())
+    def configure_native(self):
+        self.school.update(site_ref='synthetic-site',account_ref='synthetic-account',course_ref=41,object_id=71)
+        self.config['moodle_gateway'].update(site_ref=self.school['site_ref'],account_ref=self.school['account_ref'])
+        self.native_entry=self.root/'native.mjs'
+        self.native_log=self.root/'native.jsonl'
+        self.native_mode=self.root/'native-mode'
+        self.private(self.native_mode,b'complete')
+        repository=Path(__file__).resolve().parents[2]
+        script='''import {createInterface} from 'node:readline';
+import {pathToFileURL} from 'node:url';
+import {appendFileSync,readFileSync} from 'node:fs';
+globalThis.fetch=async()=>{throw Error('external fetch forbidden');};
+const root=ROOT;
+const {handleWireRequest}=await import(pathToFileURL(root+'/attendance/moodle/gateway/wire_cli.mjs').href);
+const {synthetic}=await import(pathToFileURL(root+'/attendance/moodle/gateway/tests/fixtures/cli/synthetic.mjs').href);
+const lines=createInterface({input:process.stdin,crlfDelay:Infinity});let input;
+for await(const line of lines){input=JSON.parse(line);break;}lines.close();
+const mode=readFileSync(MODE,'utf8');
+const local=synthetic({blocked:mode==='partial'});
+local.object.html='<div id="region-main"><div class="activity-dates"><strong>Due:</strong> <time datetime="2026-10-15T04:00:00Z">15 October 2026</time></div><p>Verbatim synthetic assignment requirements.</p></div>';
+if(mode==='unknown')local.object.html='<div id="region-main"><div class="activity-dates"><strong>Due:</strong> Date not announced</div></div>';
+local.object.fetched_at=new Date().toISOString();
+local.host.exportDir=process.env.MOODLE_GATEWAY_EXPORT_DIR;
+const response=await handleWireRequest(input,local.host);
+appendFileSync(LOG,JSON.stringify({request:input,response,native_entry:root+'/attendance/moodle/gateway/wire_cli.mjs',native_assignment:root+'/attendance/moodle/gateway/assignment.mjs',native_content:root+'/attendance/moodle/gateway/content.mjs',calls:local.calls})+'\\n',{mode:0o600});
+process.stdout.write(JSON.stringify(response)+'\\n');
+'''
+        self.private(self.native_entry,script.replace('ROOT',json.dumps(str(repository))).replace('MODE',json.dumps(str(self.native_mode))).replace('LOG',json.dumps(str(self.native_log))).encode())
+        self.environ['NODE_OPTIONS']=os.environ.get('NODE_OPTIONS','')
+        self.environ['PATH']=os.environ['PATH']
+        self.save_config()
+    def native_records(self):
+        return [json.loads(line) for line in self.native_log.read_text().splitlines()] if self.native_log.exists() else []
     def __enter__(self):
         from adapters.secretary_school import core_runtime,broker
         self.stack.enter_context(patch.dict(os.environ,self.environ,clear=True))
         self.stack.enter_context(patch.object(core_runtime.pwd,'getpwnam',return_value=SimpleNamespace(pw_uid=os.geteuid()+10000)))
         self.stack.enter_context(patch.object(broker,'peer_uid',return_value=os.geteuid()+10000))
+        self.stack.enter_context(native_runtime_boundary(self.native_entry))
         try:
             self.core,self.broker=core_runtime.build_runtime(json.loads(self.config_path.read_text()),provider_env={})
             self.core.start();self.broker.start()
@@ -446,10 +499,11 @@ class CompositionRuntime:
 from types import SimpleNamespace
 from unittest.mock import patch
 from adapters.secretary_school import core_runtime,broker
-with patch.object(core_runtime.pwd,"getpwnam",return_value=SimpleNamespace(pw_uid=os.geteuid()+10000)), patch.object(broker,"peer_uid",return_value=os.geteuid()+10000):
+from core.tests.test_student_admin_wiring import native_runtime_boundary
+with patch.object(core_runtime.pwd,"getpwnam",return_value=SimpleNamespace(pw_uid=os.geteuid()+10000)), patch.object(broker,"peer_uid",return_value=os.geteuid()+10000), native_runtime_boundary(sys.argv[2] or None):
     sys.exit(core_runtime.main(["--config",sys.argv[1]]))
 '''
-        self.process=subprocess.Popen([sys.executable,'-c',script,str(self.config_path)],env=self.environ,
+        self.process=subprocess.Popen([sys.executable,'-c',script,str(self.config_path),str(self.native_entry or '')],env=self.environ,
             stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True)
         until=time.monotonic()+10
         while time.monotonic()<until:
