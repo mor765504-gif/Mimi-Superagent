@@ -14,6 +14,140 @@ ARTIFACTS = Path('/tmp/assisthub-qle-20261007/resume-20261008/E-update/seam-buil
 
 
 class InstallOwnershipTests(unittest.TestCase):
+    def legacy_source(self):
+        """Explicit test-only immutable checkout/archive, supplied by the caller."""
+        supplied = os.environ.get('MIMI_TEST_LEGACY_SOURCE')
+        if not supplied:
+            self.skipTest('optional legacy integration requires MIMI_TEST_LEGACY_SOURCE (12558 source)')
+        source = Path(supplied)
+        self.assertTrue(source.is_absolute() and source.is_dir(), 'invalid explicit legacy source')
+        self.assertTrue((source/'deploy/mimi_cli/config.py').is_file(), 'legacy source package missing')
+        return source
+
+    def canonical_config(self):
+        value = json.loads(self.config.read_text())
+        value['memory']['bindings'] = {
+            'a-later': dict(scope='shared:preferences', read=True, write=False),
+            'Z-priority': dict(scope='work:synthetic', read=True, write=True),
+        }
+        self.config.write_text(json.dumps(value))
+        return value
+
+    def test_canonical_actual_receipt_opposite_maps_self_reinstall_and_uninstall(self):
+        from deploy.mimi_cli.uninstall import _verify_install_projections
+        value = self.canonical_config()
+        self.success()
+        path = self.root/'profiles/synthetic/mimi_memory.json'
+        self.assertEqual(json.loads(path.read_text())['read_scopes'], ['work:synthetic', 'shared:preferences'])
+        _verify_install_projections(self.root, json.loads(self.receipt.read_text()))
+        before, receipt = self.snapshot(), self.receipt.read_bytes()
+        value['memory']['bindings'] = dict(reversed(list(value['memory']['bindings'].items())))
+        self.config.write_text(json.dumps(value))
+        self.assertEqual(self.success(installed=True)['changed_paths'], [])
+        self.assertEqual(self.snapshot(), before)
+        self.assertEqual(self.receipt.read_bytes(), receipt)
+        other = self.base/'opposite-map'
+        result = self.cli('install', root=other)
+        self.assertEqual(result.returncode, 0, result.stdout+result.stderr)
+        other_receipt = Path(json.loads(result.stdout)['ownership_inventory'])
+        _verify_install_projections(other, json.loads(other_receipt.read_text()))
+        other_binding = json.loads((other/'profiles/synthetic/mimi_memory.json').read_text())
+        binding = json.loads(path.read_text())
+        for leaf in ('read_scopes', 'write_scopes'):
+            self.assertEqual(other_binding[leaf], binding[leaf])
+        data = self.root/'data/retained'
+        data.write_bytes(b'unknown business data')
+        result = self.cli('uninstall', '--inventory', str(self.receipt), installed=True)
+        self.assertEqual(result.returncode, 0, result.stdout+result.stderr)
+        self.assertEqual(data.read_bytes(), b'unknown business data')
+
+    def test_canonical_receipt_runtime_scope_grant_and_other_mutations_refuse(self):
+        self.canonical_config()
+        self.success()
+        # Uninstall retains its advisory lock inode even when preflight refuses.
+        (self.root/'data/core.sqlite3.lock').touch(mode=0o644)
+        binding = self.root/'profiles/synthetic/mimi_memory.json'
+        transport = self.root/'profiles/synthetic/mimi_memory_transport.json'
+        variants = (
+            (binding, lambda v: v['read_scopes'].reverse()),
+            (binding, lambda v: v['read_scopes'].pop()),
+            (binding, lambda v: v['read_scopes'].append(v['read_scopes'][0])),
+            (binding, lambda v: v['read_scopes'].__setitem__(0, 'shared:foreign')),
+            (binding, lambda v: v['read_scopes'].__setitem__(0, 1)),
+            (binding, lambda v: v['write_scopes'].append('shared:preferences')),
+            (binding, lambda v: v.update(owner_ref='other-owner')),
+            (transport, lambda v: v['selectors']['shared:preferences'].update(write=True)),
+        )
+        receipt = self.receipt.read_bytes()
+        for path, edit in variants:
+            with self.subTest(path=path.name, edit=edit):
+                original = path.read_bytes()
+                value = json.loads(original); edit(value)
+                path.write_text(json.dumps(value))
+                before = self.snapshot()
+                result = self.cli('uninstall', '--inventory', str(self.receipt), installed=True)
+                self.assertNotEqual(result.returncode, 0, result.stdout)
+                self.assertIn('owned_projection_modified', result.stdout+result.stderr)
+                self.assertEqual(self.snapshot(), before)
+                self.assertEqual(self.receipt.read_bytes(), receipt)
+                path.write_bytes(original)
+
+    def test_canonical_write_scope_reordering_refuses_installed_removal(self):
+        value = self.canonical_config()
+        value['memory']['bindings']['B-second-write'] = dict(scope='shared:writable', read=False, write=True)
+        self.config.write_text(json.dumps(value))
+        self.success()
+        (self.root/'data/core.sqlite3.lock').touch(mode=0o644)
+        path = self.root/'profiles/synthetic/mimi_memory.json'
+        native = json.loads(path.read_text())
+        self.assertEqual(native['write_scopes'], ['shared:writable', 'work:synthetic'])
+        native['write_scopes'].reverse()
+        path.write_text(json.dumps(native))
+        before, receipt = self.snapshot(), self.receipt.read_bytes()
+        result = self.cli('uninstall', '--inventory', str(self.receipt), installed=True)
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertIn('owned_projection_modified', result.stdout+result.stderr)
+        self.assertEqual(self.snapshot(), before)
+        self.assertEqual(self.receipt.read_bytes(), receipt)
+
+    def test_incompatible_actual_legacy_receipt_not_migrated_or_rewritten(self):
+        legacy = self.legacy_source()
+        self.canonical_config()
+        env = dict(self.env, PYTHONPATH=str(legacy))
+        command = [sys.executable, '-m', 'deploy.mimi_cli', 'install', '--root', str(self.root),
+                   '--config', str(self.config)]
+        result = subprocess.run(command, cwd=legacy, env=env, stdin=subprocess.DEVNULL,
+                                capture_output=True, text=True, timeout=30)
+        (self.logs/'legacy-install.log').write_text('legacy_source='+str(legacy)+'\ncommand='+json.dumps(command)+'\n'+result.stdout+
+            result.stderr+'\nactual_exit_code='+str(result.returncode)+'\n')
+        self.assertEqual(result.returncode, 0, result.stdout+result.stderr)
+        binding = self.root/'profiles/synthetic/mimi_memory.json'
+        self.assertEqual(json.loads(binding.read_text())['read_scopes'], ['shared:preferences', 'work:synthetic'])
+        receipt = self.receipt.read_bytes()
+        refusal = self.refusal(installed=False)
+        self.assertIn('install_inventory_projection_mismatch', refusal.stdout+refusal.stderr)
+        self.assertEqual(self.receipt.read_bytes(), receipt)
+
+    def test_actual_legacy_canonical_receipt_independent_reinstall_supported(self):
+        legacy = self.legacy_source()
+        value = self.canonical_config()
+        value['memory']['bindings'] = dict(sorted(value['memory']['bindings'].items()))
+        self.config.write_text(json.dumps(value))
+        command = [sys.executable, '-m', 'deploy.mimi_cli', 'install', '--root', str(self.root),
+                   '--config', str(self.config)]
+        result = subprocess.run(command, cwd=legacy, env=dict(self.env, PYTHONPATH=str(legacy)),
+            stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=30)
+        (self.logs/'legacy-canonical-install.log').write_text('legacy_source='+str(legacy)+'\ncommand='+json.dumps(command)+'\n'+result.stdout+
+            result.stderr+'\nactual_exit_code='+str(result.returncode)+'\n')
+        self.assertEqual(result.returncode, 0, result.stdout+result.stderr)
+        path = self.root/'profiles/synthetic/mimi_memory.json'
+        value = json.loads(path.read_text()); value['unowned_runtime'] = {'counter': 9}
+        path.write_text(json.dumps(value))
+        self.success()
+        self.assertEqual(json.loads(path.read_text())['read_scopes'], ['work:synthetic', 'shared:preferences'])
+        self.assertEqual(json.loads(path.read_text())['unowned_runtime'], {'counter': 9})
+        self.success(installed=True)
+
     def test_rollback_refuses_concurrent_receipt_symlink_records_recovery(self):
         from deploy.mimi_cli.install import install_fence,prepare_install,apply_install,rollback_install
         self.success()
