@@ -423,3 +423,124 @@ class ReanalyzeTest(StagedBase):
 
 if __name__ == "__main__":
     unittest.main()
+
+class AdminStageRecoveryTest(StagedBase):
+    """Real authorized Case/source rows; TEST-ONLY absent shared read/host routing.
+
+    Admin effect transport is a recorder, NOT an integrated admin evaluator.
+    """
+    def setUp(self):
+        super().setUp()
+        from assisthub_core import cases,context
+        from datetime import datetime,timezone
+        self.now=datetime(2026,10,8,tzinfo=timezone.utc)
+        self.store=Store(self.path/'core.db',self.path/'blobs');self.addCleanup(self.store.close)
+        with patch.dict(context.COMMANDS,cases.COMMANDS):
+            self.case=self.store.command('record_case',{'kind':'admin','subject':'Visa application','lifecycle':'open','outcome':None,
+                'request_key':'case'},self.now)['case']
+        self.pack={'checkpoint_dir':str(self.path/'student-stages'),'school_grants':{},'deadline_bindings':[],
+          'admin_grants':{'admin':{'owner_ref':'legacy','scope':'shared','operations':['read_admin_case','decide_admin_case',
+                       'set_admin_phase','request_admin_supplement','close_admin_case'],'mail_account_ref':'student@example.edu'}}}
+        self.text='Visa application has been granted.'
+
+    def admin_model(self,**changes):
+        from adapters.google_sources.tests.test_semantic_mail import admin_response
+        raw=admin_response({'case_id':self.case['case_id'],'phase':'decided','outcome':'granted'},
+             {'phase':self.text,'outcome':self.text},event='decision',**changes)
+        return Model(raw)
+
+    def admin_core(self):
+        from assisthub_core import cases,case_persistence,context
+        outer=self
+        class HostRecorder(Core):
+            # Explicit component bridge. Production registry/student_admin absent.
+            down=False;ambiguous=False;read_calls=0
+            def tool(inner,name,args=None):
+                if name=='get_cases':return {'status':'ok','data':{'items':cases.get_cases(outer.store.conn,owner_ref='legacy',scope='shared')}}
+                return super().tool(name,args)
+            def service(inner,domain,operation,args,*,scope):
+                outer.assertEqual((domain,scope),('student_admin','admin'))
+                if operation=='read_admin_case':
+                    inner.read_calls+=1
+                    case=case_persistence.load_case(outer.store.conn,args['case_id'],owner_ref='legacy',scope='shared')
+                    phase=next((row for row in context.get_context(outer.store.conn,owner_ref='legacy',scope='shared')
+                                if row['subject_key']=='case:'+args['case_id']+':admin_phase'),None)
+                    return {'case':case,'phase_context':phase,'steps':[]}
+                inner.applies.append((operation,args.copy()))
+                if inner.down:raise CoreUnavailable('transport offline')
+                if inner.ambiguous:
+                    inner.ambiguous=False
+                    # An ambiguous-response recorder proves retry identity only.
+                    raise CoreUnavailable('effect may have happened; response lost')
+                return {'applied':False,'reason':'admin_runtime_unwired'}
+        core=HostRecorder(self.store);core.applies=[];return core
+
+    def admin_watcher(self,core,model,**changes):
+        api=Api(message('m',self.text,subject='Visa application',received=self.now.isoformat()))
+        return watch.Watcher(api,core,watch.State(self.path/'state.json'),model,now=lambda:self.now,
+          account='student@example.edu',semantic_core=core,student_pack=self.pack,admin_selector='admin',**changes)
+
+    def test_single_final_envelope_real_case_fact_and_unwired_effect_is_visible(self):
+        core=self.admin_core();model=self.admin_model()
+        result=self.admin_watcher(core,model).read_university(['m'])
+        envs=[env for env in core.envelopes if env['kind']=='email_semantic']
+        self.assertEqual(len(envs),1)
+        self.assertEqual(envs[0]['payload']['admin_observation'],{'case_id':self.case['case_id'],'phase':'decided','outcome':'granted'})
+        self.assertTrue(result['review']);self.assertEqual(result['review'][0]['reason'],'admin_runtime_unwired')
+        self.assertEqual(core.applies[0][0],'decide_admin_case')
+        self.assertEqual(set(core.applies[0][1]),{'case_id','expected_case_version','expected_phase_version','receipt_id','outcome'})
+        self.assertIsNone(self.store.conn.execute('SELECT outcome FROM cases WHERE case_id=?',(self.case['case_id'],)).fetchone()[0])
+        self.assertEqual(self.store.conn.execute("SELECT count(*) FROM source_events WHERE kind='email_semantic'").fetchone()[0],1)
+        self.assertEqual(len(model.calls),1)
+
+    def test_core_ingest_outage_retains_model_fact_and_original_envelope(self):
+        core=self.admin_core();normal=core.ingest
+        core.ingest=lambda env:(_ for _ in ()).throw(CoreUnavailable('offline'))
+        self.assertEqual(self.admin_watcher(core,self.admin_model()).read_university(['m'])['core_failed'],1)
+        core.ingest=normal;idle=Model()
+        result=self.admin_watcher(core,idle).read_university(['m'])
+        self.assertEqual(idle.calls,[]);self.assertTrue(result['review']);self.assertEqual(len(core.usage),1)
+        self.assertEqual(len(core.envelopes),1)
+
+    def test_ambiguous_effect_retry_never_refreshes_key_CAS_or_original_proposal(self):
+        from assisthub_core import cases,context
+        core=self.admin_core();core.ambiguous=True
+        first=self.admin_watcher(core,self.admin_model()).read_university(['m'])
+        self.assertEqual(first['core_failed'],1)
+        saved_args=core.applies[0][1].copy()
+        before=list(Path(self.pack['checkpoint_dir']).glob('*.verified.*.json'))
+        checkpoint=json.loads(before[0].read_text())['payload'];original_key=checkpoint['request_key']
+        with patch.dict(context.COMMANDS,cases.COMMANDS):
+            self.store.command('update_case',{'case_id':self.case['case_id'],'expected_version':1,'request_key':'user',
+                'outcome':'rejected'},self.now)
+        idle=Model();self.admin_watcher(core,idle).read_university(['m'])
+        self.assertEqual(idle.calls,[]);self.assertEqual(core.applies[1][1],saved_args);self.assertEqual(core.read_calls,1)
+        after=json.loads(before[0].read_text())['payload'];self.assertEqual(after['request_key'],original_key)
+        self.assertEqual(len(core.envelopes),1)
+
+    def test_partial_body_review_does_not_submit_admin_effect(self):
+        core=self.admin_core();self.text='Visa application result is attached.'
+        result=self.admin_watcher(core,self.admin_model()).read_university(['m'])
+        self.assertTrue(result['review']);self.assertEqual(core.applies,[])
+        self.assertNotIn('admin_observation',core.envelopes[0]['payload'])
+
+    def test_missing_real_case_surface_is_not_silent_fake_success(self):
+        from assisthub_core.core_protocol import CoreError
+        core=self.admin_core();previous=core.tool
+        def absent(name,args=None):
+            if name=='get_cases':raise CoreError('UNKNOWN_OP','get_cases not wired')
+            return previous(name,args)
+        core.tool=absent;model=Model()
+        result=self.admin_watcher(core,model).read_university(['m'])
+        self.assertEqual(result['core_failed'],1);self.assertEqual(model.calls,[]);self.assertEqual(core.envelopes,[])
+
+    def test_original_admin_proposal_uses_explicit_student_checkpoint_directory(self):
+        core=self.admin_core();core.down=True
+        self.admin_watcher(core,self.admin_model()).read_university(['m'])
+        self.assertEqual(len(list(Path(self.pack['checkpoint_dir']).glob('*.verified.*.json'))),1)
+        self.assertEqual(list((self.path/mail_processing.DIR_NAME).glob('*.verified.*.json')),[])
+
+    def test_admin_checkpoint_directory_must_be_distinct_from_mail(self):
+        from assisthub_core.contracts import ContractError
+        self.pack['checkpoint_dir']=str(self.path/mail_processing.DIR_NAME)
+        with self.assertRaises(ContractError):self.admin_watcher(self.admin_core(),Model())

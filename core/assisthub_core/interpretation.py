@@ -299,3 +299,185 @@ def load_mail_bindings(path):
         return validate_mail_bindings(value)
     finally:
         os.close(fd)
+
+# D18 finite Student deadline boundary. Configuration is passed by the host,
+# never imported from adapters, loaded from a new grant file, or taken from args.
+_STUDENT_FIELDS={'checkpoint_dir','school_grants','admin_grants','deadline_bindings'}
+_SCHOOL_FIELDS={'site_ref','account_ref','term_ref','course_ref','kind','object_id','cohort_ref'}
+_ADMIN_OPS={'read_admin_case','create_admin_case','set_admin_phase',
+            'request_admin_supplement','decide_admin_case','close_admin_case'}
+
+
+def _school_ref(value):
+    c._require(isinstance(value,dict) and set(value)==_SCHOOL_FIELDS,'school_ref_fields_mismatch')
+    for field in ('site_ref','account_ref','kind'):c._nonblank(value[field],field)
+    for field in ('term_ref','cohort_ref'):
+        if value[field] is not None:c._nonblank(value[field],field)
+    for field in ('course_ref','object_id'):
+        if type(value[field]) is int:c._require(value[field]>0,'school_native_id_invalid')
+        else:c._nonblank(value[field],field)
+    return deepcopy(value)
+
+
+def validate_student_pack(config):
+    """Validate the existing private runtime JSON's optional D18 section only.
+
+    No installation, activation, guessed grants or extra persistence. Unknown
+    mappings are representable but remain unresolved at apply. Native IDs retain
+    int/string identity. Conflicting/duplicate mappings cannot activate.
+    """
+    if config is None:return {'checkpoint_dir':None,'school_grants':{},'admin_grants':{},'deadline_bindings':[]}
+    c._require(isinstance(config,dict) and {'checkpoint_dir'}<=set(config)<=_STUDENT_FIELDS,'student_pack_fields_mismatch')
+    c._nonblank(config['checkpoint_dir'],'student checkpoint_dir')
+    result={'checkpoint_dir':config['checkpoint_dir'],'school_grants':{},'admin_grants':{},'deadline_bindings':[]}
+    for kind,fields,operations in (
+        ('school_grants',{'owner_ref','scope','operations','site_ref','account_ref'},{'submit_student_deadline'}),
+        ('admin_grants',{'owner_ref','scope','operations','mail_account_ref'},_ADMIN_OPS)):
+        grants=config.get(kind,{})
+        c._require(isinstance(grants,dict) and len(grants)<=128,'invalid_student_grants')
+        for selector,grant in grants.items():
+            c._nonblank(selector,'student selector')
+            c._require(isinstance(grant,dict) and set(grant)==fields,'student_grant_fields_mismatch')
+            c.validate_host_binding(grant['owner_ref'],grant['scope'])
+            ops=grant['operations']
+            c._require(isinstance(ops,list) and all(isinstance(op,str) and op in operations for op in ops) and
+                       len(set(ops))==len(ops),'invalid_student_operations')
+            for field in fields-{'owner_ref','scope','operations'}:c._nonblank(grant[field],field)
+            result[kind][selector]=deepcopy(grant)
+            if kind=='admin_grants':result[kind][selector]['mail_account_ref']=grant['mail_account_ref'].strip().lower()
+    bindings=config.get('deadline_bindings',[])
+    c._require(isinstance(bindings,list) and len(bindings)<=1024,'invalid_deadline_bindings')
+    seen_ref=set();seen_task=set()
+    for mapping in bindings:
+        c._require(isinstance(mapping,dict) and set(mapping)=={'school_selector','school_ref','task_id',
+                   'deadline_authority','authority_task_version'},'deadline_binding_fields_mismatch')
+        selector=mapping['school_selector'];c._require(isinstance(selector,str) and selector in result['school_grants'],'deadline_selector_unconfigured')
+        school=_school_ref(mapping['school_ref']);grant=result['school_grants'][selector]
+        c._require(all(school[k]==grant[k] for k in ('site_ref','account_ref')),'deadline_grant_identity_mismatch')
+        c._nonblank(mapping['task_id'],'deadline task_id');c._positive_version(mapping['authority_task_version'])
+        c._require(mapping['deadline_authority'] in ('unknown','lms','interpreted','manual'),'invalid_deadline_authority')
+        ref_key=(selector,c.canonical_json(school));task_key=(selector,mapping['task_id'])
+        c._require(ref_key not in seen_ref and task_key not in seen_task,'ambiguous_deadline_binding')
+        seen_ref.add(ref_key);seen_task.add(task_key);result['deadline_bindings'].append(deepcopy(mapping))
+    return result
+
+
+def student_deadline_request_key(proposal, *, owner_ref, scope):
+    c.validate_host_binding(owner_ref,scope)
+    body={'binding':[owner_ref,scope],'observation_refs':sorted(proposal['observation_refs'],key=c.canonical_json),
+          'task_id':proposal['effects'][0]['args']['task_id']}
+    return 'student-deadline:'+hashlib.sha256(c.canonical_json(body).encode()).hexdigest()
+
+
+def _student_grant(config, selector, moodle_identity, owner_ref, scope):
+    config=validate_student_pack(config)
+    grant=config['school_grants'].get(selector) if isinstance(selector,str) else None
+    if grant is None or 'submit_student_deadline' not in grant['operations']:_abort('student_deadline_unconfigured')
+    if (grant['owner_ref'],grant['scope'])!=(owner_ref,scope):_abort('authority_unavailable')
+    if (not isinstance(moodle_identity,dict) or set(moodle_identity)!={'site_ref','account_ref'} or
+        any(moodle_identity[k]!=grant[k] for k in ('site_ref','account_ref'))):_abort('school_source_authority_unavailable')
+    if (owner_ref,scope)!=('legacy','shared'):_abort('authority_unavailable')
+    return config,grant
+
+
+def _student_source(conn, ref, mapping, grant):
+    """Actual immutable row + host map; freshness checked after saved replay."""
+    import json
+    from urllib.parse import quote
+    if ref['source']!='moodle':_abort('school_source_authority_unavailable')
+    row=conn.execute('SELECT * FROM source_events WHERE source=? AND idempotency_key=? AND version=? AND content_hash=?',
+                    (ref['source'],ref['idempotency_key'],ref['version'],ref['content_hash'])).fetchone()
+    if row is None:_abort('observation_not_found')
+    payload=json.loads(row['payload_json'])
+    if c.content_hash(payload)!=ref['content_hash'] or c.idempotency_key('moodle',row['source_event_id'])!=ref['idempotency_key']:
+        _abort('school_source_identity_mismatch')
+    if payload.get('coverage_gaps') or payload.get('unresolved'):_abort('school_evidence_unresolved')
+    observation=payload.get('school_observation')
+    if row['kind']=='school_observation' and isinstance(observation,dict):
+        c._require(set(observation)=={'ref','category','source_ref','revision','data','material_refs','evidence_items'},'invalid_school_observation')
+        school=_school_ref(observation['ref']);data=observation['data']
+        if (observation['category']!='assignment' or not isinstance(data,dict) or
+            row['source_event_id']!='school/v1/'+quote(c.canonical_json(school),safe='')):_abort('school_source_identity_mismatch')
+        if observation['source_ref']!={'site_ref':school['site_ref'],'account_ref':school['account_ref'],
+            'course_id':school['course_ref'],'kind':school['kind'],'object_id':school['object_id']}:
+            _abort('school_source_identity_mismatch')
+    elif row['kind']=='assignment' and isinstance(payload.get('school_object_ref'),dict):
+        # Only U's explicitly bound CMID compatibility producer, not inferred IDs.
+        school=_school_ref(payload['school_object_ref'])
+        if (school['kind']!='course_module' or payload.get('course_external_id')!=school['course_ref'] or
+            row['source_event_id'] not in (str(school['object_id']),'school/v1/'+quote(c.canonical_json(school),safe=''))):
+            _abort('school_source_identity_mismatch')
+        data={'due_at':row['occurred_at'],'deadline_role':'lms','deadline_audience':'global'}
+    else:_abort('school_source_identity_unavailable')
+    target=mapping['school_ref']
+    if any(c.canonical_json(school[k])!=c.canonical_json(target[k]) for k in _SCHOOL_FIELDS-{'cohort_ref'}):
+        _abort('school_target_identity_mismatch')
+    if any(school[k]!=grant[k] for k in ('site_ref','account_ref')):_abort('school_source_authority_unavailable')
+    if data.get('unresolved') or data.get('coverage_gaps'):_abort('school_evidence_unresolved')
+    role=data.get('deadline_role');audience=data.get('deadline_audience')
+    if role not in ('lms','extension'):_abort('school_source_authority_unavailable')
+    if not ((audience=='global' and school['cohort_ref'] is None) or
+            (audience=='cohort' and school['cohort_ref']==target['cohort_ref'])):_abort('school_cohort_unresolved')
+    due,_=tasks.parse_due(data.get('due_at'))
+    if due is None:_abort('school_evidence_unresolved')
+    return due,role
+
+
+def apply_student_deadline(conn, proposal, now, *, owner_ref, scope,
+                           school_selector, student_pack, moodle_identity):
+    """D18 EXACT D10 / ONE reschedule, in the existing outer Store transaction.
+
+    Current grant/map/source identity gate precedes saved success replay. Mutable
+    task authority version and source freshness follow replay, preserving exact
+    retries after the apply itself increments the task version. No adapter import.
+    """
+    p._transaction(conn);proposal=c.validate_interpretation_proposal(proposal)
+    c._require(len(proposal['effects'])==1 and proposal['effects'][0]['type']=='reschedule_task','student_single_reschedule_required')
+    args=validate_effect_args(proposal['effects'][0])
+    c._require(set(args)=={'task_id','due','expected_version'} and args['due'] is not None,'student_deadline_business_fields_mismatch')
+    due,_=tasks.parse_due(args['due']);c._require(due is not None,'student_deadline_due_required')
+    c._require(proposal['expected_versions']==[{'object_kind':'task','object_id':args['task_id'],'version':args['expected_version']}],
+               'student_deadline_CAS_vector_mismatch')
+    c._require(len({c.canonical_json(ref) for ref in proposal['observation_refs']})==len(proposal['observation_refs']),
+               'student_duplicate_observation_refs')
+    config,grant=_student_grant(student_pack,school_selector,moodle_identity,owner_ref,scope)
+    c._require(proposal['request_key']==student_deadline_request_key(proposal,owner_ref=owner_ref,scope=scope),'student_deadline_host_key_mismatch')
+    mappings=[item for item in config['deadline_bindings'] if item['school_selector']==school_selector and item['task_id']==args['task_id']]
+    if len(mappings)!=1:_abort('deadline_mapping_unresolved')
+    mapping=mappings[0];school=mapping['school_ref']
+    if school['term_ref'] is None or school['cohort_ref'] is None or mapping['deadline_authority']=='unknown':
+        _abort('deadline_mapping_unresolved')
+    evidence=[_student_source(conn,ref,mapping,grant) for ref in proposal['observation_refs']]
+    if any(item[0]!=due for item in evidence):_abort('deadline_evidence_mismatch')
+    replay=p.replay_interpretation_receipt(conn,proposal,owner_ref=owner_ref,scope=scope)
+    if replay is not None:return replay
+    p.require_interpretation_authority(conn,proposal,owner_ref=owner_ref,scope=scope)
+    task=tasks._row(conn,args['task_id'])
+    if task['version']!=mapping['authority_task_version']:_abort('deadline_authority_unresolved')
+    if task['status']!='open':_abort('task_not_open')
+    if mapping['deadline_authority'] in ('manual','interpreted') and due!=task['due_at']:
+        _abort('protected_deadline_authority')
+    for ref in proposal['observation_refs']:resolve_observation(conn,ref,owner_ref=owner_ref,scope=scope)
+    return apply_interpretation(conn,proposal,now,owner_ref=owner_ref,scope=scope)
+
+
+COMMANDS['apply_student_deadline']=apply_student_deadline
+
+
+class StudentDeadlineService:
+    """Finite privileged service construction; I0 Store/config routing is absent."""
+    def __init__(self,store,student_pack=None,moodle_identity=None,clock=None):
+        from datetime import timezone
+        self.store=store;self.student_pack=validate_student_pack(student_pack)
+        self.moodle_identity=deepcopy(moodle_identity);self.clock=clock or (lambda:datetime.now(timezone.utc))
+
+    def call(self,proposal,selector,*,privileged=False):
+        from .service_host import ServiceRejected
+        if not privileged:raise ServiceRejected('host_channel_required')
+        config=self.student_pack
+        grant=config['school_grants'].get(selector) if isinstance(selector,str) else None
+        if grant is None:raise ServiceRejected('student_deadline_unconfigured')
+        # Config and current grant are also rechecked in the writer transaction.
+        return self.store.command('apply_student_deadline',proposal,self.clock(),
+            owner_ref=grant['owner_ref'],scope=grant['scope'],student_pack=config,
+            school_selector=selector,moodle_identity=self.moodle_identity)

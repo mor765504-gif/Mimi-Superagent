@@ -102,16 +102,28 @@ class State:
 
 class Watcher:
     def __init__(self, api, core, state, model=None, now=lambda: datetime.now(timezone.utc),
-                 account="default", checkpoints=None, *, semantic_core=None, semantic_selector="mail-reader"):
+                 account="default", checkpoints=None, *, semantic_core=None, semantic_selector="mail-reader",
+                 student_pack=None, admin_selector=None):
         self.api, self.core, self.state, self.model, self.now = api, core, state, model, now
         # account scope of the checkpoints: a string, or a callable resolved on first use
         self.account = account
         self.semantic_core, self.semantic_selector = semantic_core, semantic_selector
+        from assisthub_core.interpretation import validate_student_pack
+        self.student_pack = validate_student_pack(student_pack)
+        self.admin_selector = admin_selector
+        if admin_selector is not None:
+            contracts._require(semantic_core is not None and isinstance(admin_selector, str)
+                               and admin_selector in self.student_pack["admin_grants"], "admin_producer_unconfigured")
+        self.admin_checkpoints = (mail_processing.Checkpoints(self.student_pack["checkpoint_dir"])
+                                  if admin_selector is not None else None)
         if semantic_core is not None:
             contracts._nonblank(semantic_selector, "trusted mail producer selector")
         self._semantic_reviews = []
         self.checkpoints = checkpoints or mail_processing.Checkpoints(
             Path(state.path).parent / mail_processing.DIR_NAME)
+        if self.admin_checkpoints is not None:
+            contracts._require(self.admin_checkpoints.root.resolve() != self.checkpoints.root.resolve(),
+                               "student_checkpoints_must_be_separate_from_mail")
         self.cancelled = threading.Event()  # set -> no further model call or Core write
         self._classes, self._classes_at, self._classes_ok = None, 0.0, False
         self._context, self._context_at, self._context_ok = None, 0.0, False
@@ -264,7 +276,7 @@ class Watcher:
             "parked": parked, "rule_version": uni_mail.RULE_VERSION, "at": self.now().isoformat()})
         return parked
 
-    def _flush_usage(self, key, record):
+    def _flush_usage(self, key, record, *, checkpoints=None):
         """Send the usage records saved but not yet in Core's ledger (idempotent by attempt_id)."""
         payload = record["payload"]
         if not payload.get("pending_usage"):
@@ -272,7 +284,7 @@ class Watcher:
         for usage in payload["pending_usage"]:
             self.core.record_usage(usage)
         payload["pending_usage"] = []
-        self.checkpoints.save_stage(key, record.get("stage") or key.split(".")[1], payload)
+        (checkpoints or self.checkpoints).save_stage(key, record.get("stage") or key.split(".")[1], payload)
 
     def _discard(self, slot, stages=mail_processing.TEMPORARY):
         """Remove a slot's temporary stages, first sending any usage they still hold."""
@@ -404,6 +416,13 @@ class Watcher:
         current = next(row for row in shaped if row["message_id"] == latest_id)
         thread_complete = (bool(thread_id) and not thread.get("nextPageToken") and
                            not any(row["body_truncated"] for row in shaped))
+        if self.admin_selector is not None:
+            with self.admin_checkpoints.exclusive() as owned:
+                if not owned:
+                    return "deferred", 0, 0
+                admin_result = self._process_admin_semantic(message, thread, current, shaped, thread_complete, slot)
+            if admin_result is not None:
+                return admin_result
         source = gmail.semantic_observation_envelope(message, thread, self.now().isoformat(), account_ref=self._account_scope())
         ingest = self.core.ingest(source)
         if ingest.get("status") not in contracts.SPOOL_RELEASABLE or not ingest.get("receipt_id"):
@@ -480,7 +499,139 @@ class Watcher:
             "request_key": receipt["request_key"], "proposal_hash": receipt["proposal_hash"], "receipt": receipt,
             "rule_version": semantic_mail.RULE_VERSION, "at": self.now().isoformat()})
         self._discard(slot, mail_processing.TEMPORARY + ("failed",))
+        if self.admin_checkpoints is not None:
+            with self.admin_checkpoints.exclusive() as owned:
+                if owned:
+                    self.admin_checkpoints.discard(slot, mail_processing.TEMPORARY)
         return "written", len(proposal["effects"]), 0
+
+    def _admin_review(self, slot, message_id, why, candidate):
+        self._note_failure(slot, message_id, 'admin_review', why, park=True)
+        self._semantic_reviews.append({'message_id':message_id,'reason':why,'candidate':candidate})
+        return 'review_pending',0,0
+
+    def _process_admin_semantic(self, message, thread, current, shaped, thread_complete, slot):
+        """D18 actual authorized Case read -> producer -> ONE final source envelope.
+
+        Original fact/envelope/operation/CAS/key survive network or ambiguous
+        effect failures in existing private checkpoints. The future student_admin
+        socket route is explicit; unavailable shared routing remains a blocker.
+        Non-admin output falls through to the unchanged S2 mail basis/apply route.
+        """
+        from assisthub_core.interpretation import validate_student_pack
+        config=validate_student_pack(self.student_pack)
+        grant=config['admin_grants'].get(self.admin_selector)
+        if grant is None or 'read_admin_case' not in grant['operations']:
+            return self._admin_review(slot,message['id'],'admin_read_grant_unavailable',None)
+        if grant['mail_account_ref']!=self._account_scope():
+            return self._admin_review(slot,message['id'],'admin_mailbox_authority_unavailable',None)
+        binding={k:grant[k] for k in ('owner_ref','scope')}
+        cp=self.admin_checkpoints
+        key=mail_processing.stage_key(slot,'verified',rule_version=semantic_mail.ADMIN_RULE_VERSION)
+        record=cp.load_stage(key)
+        if record is None:
+            # This is the D15 approved finite Core surface, not an admin fixture
+            # or a read synthesized from the model. Missing routing propagates.
+            response=self.core.tool('get_cases',{'include_closed':False})
+            data=response.get('data') or {}
+            rows=data.get('items')
+            if response.get('status') not in ('ok','empty') or not isinstance(rows,list):
+                raise CoreError('SERVICE_UNAVAILABLE','current_case_read_unavailable')
+            if any(not isinstance(row,dict) or row.get('owner_ref')!=binding['owner_ref'] or
+                   row.get('scope')!=binding['scope'] for row in rows):
+                raise CoreError('SERVICE_REJECTED','admin_case_read_binding_mismatch')
+            classes,context,inputs_ok=self._inputs()
+            primary=semantic_mail.primary_text(current['body_text'])
+            codes=set(re.findall(r'\b[A-Z]{3}[0-9]{4}\b',(current['subject'] or '')+' '+primary))
+            groups=re.findall(r'\b(?:group|cohort)\s+([A-Z]|[0-9]+)\b',primary,re.I)
+            scope_ok=not codes and not groups
+            if codes or groups:
+                scope_ok=inputs_ok and all(any(code in entry for entry in classes) for code in codes)
+                if groups:
+                    scope_ok=scope_ok and len(codes)==1 and len(set(groups))==1 and any(
+                        next(iter(codes),'') in entry and entry.split()[-1].lower()==groups[0].lower() for entry in classes)
+            def unsupported_quote(part):
+                encoded=(part.get('body') or {}).get('data')
+                return bool(encoded and part.get('mimeType')=='text/html' and re.search(
+                    r'gmail_quote|yahoo_quoted|moz-cite-prefix|<blockquote',uni_mail._decode(encoded),re.I)) or any(
+                    unsupported_quote(child) for child in part.get('parts') or [])
+            observation={'message_id':message['id'],'subject':current['subject'],'text':current['body_text'],
+                         'body_complete':not current['body_truncated'] and not unsupported_quote(message.get('payload') or {}),
+                         'attachments':current['attachments']}
+            thread_context={'complete':thread_complete,'scope_resolved':scope_ok,'case_candidates_complete':len(rows)<=128,
+                            'messages':shaped,'classes':classes}
+            if self.cancelled.is_set():return 'cancelled',0,0
+            candidate=semantic_mail.build_admin_observation(observation,thread_context,rows[:128],self.model)
+            source=gmail.semantic_observation_envelope(message,thread,self.now().isoformat(),
+                       account_ref=self._account_scope(),admin_candidate=candidate)
+            fact=candidate['admin_observation']
+            original={'candidate':candidate,'source':source,'binding':binding,
+                      'pending_usage':list(candidate['usage'])}
+            if fact is not None:
+                target=next(row for row in rows if row['case_id']==fact['case_id'])
+                operation={'needs_more':'request_admin_supplement','decided':'decide_admin_case','closed':'close_admin_case'}.get(
+                    fact['phase'],'set_admin_phase')
+                original.update(operation=operation,expected_case_version=target['version'],
+                    request_key=semantic_mail.admin_observation_request_key(source,fact['case_id'],operation,**binding))
+            cp.save_stage(key,'verified',original);record={'stage':'verified','payload':original}
+        original=record['payload'];candidate=original['candidate'];source=original['source']
+        if original['binding']!=binding:
+            return self._admin_review(slot,message['id'],'admin_original_binding_changed',candidate)
+        # Never reingest a saved old envelope to manufacture a current revision.
+        if (source['payload']['body_hash']!=contracts.content_hash(message.get('payload') or {}) or
+            source['payload']['thread_hash']!=contracts.content_hash(thread)):
+            return self._admin_review(slot,message['id'],'admin_source_changed',candidate)
+        self._flush_usage(key,record,checkpoints=cp)
+        fact=candidate['admin_observation']
+        if fact is None and not candidate['unresolved']:
+            return None  # explicit non-admin; original S2 consumer remains intact
+        if self.cancelled.is_set():return 'cancelled',0,0
+        if self._withdrawn(message['id']):return 'withdrawn',0,0
+        if 'ingest' not in original:
+            ingest=self.core.ingest(source)
+            if ingest.get('status') not in contracts.SPOOL_RELEASABLE or not ingest.get('receipt_id'):
+                return self._admin_review(slot,message['id'],'admin_source_not_accepted',candidate)
+            original['ingest']=ingest;cp.save_stage(key,'verified',original)
+        if fact is None:
+            return self._admin_review(slot,message['id'],','.join(candidate['unresolved']) or 'admin_unresolved',candidate)
+        operation=original['operation']
+        if operation not in grant['operations']:
+            return self._admin_review(slot,message['id'],'admin_operation_grant_unavailable',candidate)
+        if 'proposal' not in original:
+            snapshot=self.semantic_core.service('student_admin','read_admin_case',{'case_id':fact['case_id']},scope=self.admin_selector)
+            case=snapshot.get('case') or {}
+            if (case.get('case_id')!=fact['case_id'] or case.get('version')!=original['expected_case_version'] or
+                case.get('lifecycle')!='open' or any(case.get(k)!=v for k,v in binding.items())):
+                return self._admin_review(slot,message['id'],'admin_target_changed',candidate)
+            phase=snapshot.get('phase_context')
+            phase_version=0 if phase is None else phase.get('version')
+            if type(phase_version) is not int or phase_version<0 or (phase is not None and phase_version==0):
+                return self._admin_review(slot,message['id'],'admin_phase_CAS_unavailable',candidate)
+            args={'case_id':fact['case_id'],'expected_case_version':original['expected_case_version'],
+                  'expected_phase_version':phase_version,'receipt_id':original['ingest']['receipt_id']}
+            if operation=='set_admin_phase':args['phase']=fact['phase']
+            if operation=='decide_admin_case':args['outcome']=fact['outcome']
+            if operation=='request_admin_supplement' and snapshot.get('steps'):
+                # Existing-step reuse requires exact typed linked mapping; do
+                # not invent IDs or silently create parallel supplement work.
+                matches={}
+                for kind,field,wanted in (('task','title',fact['supplement_title']),('waiting','counterparty',fact['counterparty'])):
+                    items=[step['item'] for step in snapshot['steps'] if step.get('object_kind')==kind and
+                           step.get('item',{}).get(field)==wanted]
+                    if len(items)!=1:return self._admin_review(slot,message['id'],'admin_supplement_mapping_unresolved',candidate)
+                    item=items[0];matches[kind+'_id']=item[kind+'_id'];matches['expected_'+kind+'_version']=item['version']
+                args.update(matches)
+            original['proposal']={'domain':'student_admin','operation':operation,'args':args,'selector':self.admin_selector}
+            cp.save_stage(key,'verified',original)  # ORIGINAL CAS/operation before any effect
+        proposal=original['proposal']
+        receipt=self.semantic_core.service(proposal['domain'],proposal['operation'],proposal['args'],scope=proposal['selector'])
+        if receipt.get('applied') is not True:
+            return self._admin_review(slot,message['id'],receipt.get('reason') or 'admin_effect_refused',candidate)
+        self.checkpoints.save_stage(self._receipt_key(slot),'core_written',{'message_id':message['id'],'items':1,
+            'request_key':original['request_key'],'receipt':receipt,'rule_version':semantic_mail.ADMIN_RULE_VERSION,'at':self.now().isoformat()})
+        self._discard(slot,mail_processing.TEMPORARY+('failed',))
+        cp.discard(slot,mail_processing.TEMPORARY)
+        return 'written',1,0
 
     def read_university(self, message_ids, since=None, reanalysis=None):
         """Read university mail through the staged path. ``reanalysis`` (a reason) is the
