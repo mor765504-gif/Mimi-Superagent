@@ -12,6 +12,7 @@ from unittest.mock import patch
 from adapters.link_intake.providers.chatgpt import ChatGPTProvider, ChatGPTProviderError
 from adapters.link_intake.contracts import Candidate, LinkResolution
 from adapters.link_intake.fetch import SecureFetcher, FetchError
+from adapters.link_intake.errors import ProviderResolutionError
 from adapters.link_intake.locators import EphemeralLocators
 from adapters.link_intake.retention import HostBinding, AuthorizationError, Retention
 from adapters.link_intake.service import ProviderRegistry, LinkIntakeService
@@ -19,7 +20,7 @@ from adapters.share_intake.extractor import parse_share_html, to_markdown
 from adapters.tests.share_intake_fixtures import SECRET_MARKERS, conversation, message, share_html
 
 FIXTURES = Path(__file__).parent / 'fixtures' / 'chatgpt'
-SCRATCH = '/tmp/assisthub-qle-20261007/resume-20261008/L-chatgpt'
+SCRATCH = '/tmp/assisthub-qle-20261007/resume-20261008/L-chatgpt/payload-adapt/tmp'
 URL = 'https://chatgpt.com/share/abcdefgh-1234'
 
 
@@ -178,9 +179,10 @@ class ChatGPTTests(unittest.TestCase):
 
     def test_payload_deleted_private_and_unsupported_cleanup(self):
         for name, reason in (('deleted.html', 'deleted'), ('private.html', 'private'),
-                             ('empty.html', 'unsupported_page'), ('malformed.html', 'unsupported_page')):
-            with self.assertRaises(ChatGPTProviderError) as cm:
+                             ('empty.html', 'unsupported'), ('malformed.html', 'unsupported')):
+            with self.assertRaises(ProviderResolutionError) as cm:
                 self.resolve(fixture(name))
+            self.assertIs(type(cm.exception), ProviderResolutionError)
             self.assertEqual(cm.exception.reason, reason)
             self.assertEqual(list(self.root.iterdir()), [])
         self.assertFalse(self.locators._entries)
@@ -570,13 +572,15 @@ class HTTPStatusChatGPTTests(unittest.TestCase):
         for name, reason in (('private.html', 'private'), ('deleted.html', 'deleted')):
             with self.subTest(name=name):
                 self.transport.responses = [Response(fixture(name))]
-                with self.assertRaises(ChatGPTProviderError) as caught:
+                with self.assertRaises(ProviderResolutionError) as caught:
                     self.provider.resolve(URL, {})
+                self.assertIs(type(caught.exception), ProviderResolutionError)
                 self.assertEqual(caught.exception.reason, reason)
                 self.assertIsNone(getattr(caught.exception, 'http_status', None))
                 self.transport.responses = [Response(fixture(name))]
                 service = self.service()
-                self.assert_failure(service, service.resolve(URL, {}), 'failed', 'resolution_failed')
+                self.assert_failure(service, service.resolve(URL, {}),
+                                    'needs_authorization' if reason == 'private' else 'unavailable', reason)
 
     def test_redirect_policy_failure_never_becomes_prior_http_status(self):
         response = Response(status=302, headers={'location': 'https://127.0.0.1/share/abcdefgh-1234?token=RAW-SECRET'})
@@ -628,6 +632,168 @@ class HTTPStatusChatGPTTests(unittest.TestCase):
         self.assertTrue(page.closed)
         self.assertEqual(len(self.auth_calls), 2)
         # An unexported host-only locator is not a grant; vault binding remains required.
+
+
+class PayloadChatGPTTests(unittest.TestCase):
+    """Actual HTTP200 staged payloads through this leaf and frozen host boundary."""
+    setUp = ChatGPTTests.setUp
+    service = HTTPStatusChatGPTTests.service
+    assert_failure = HTTPStatusChatGPTTests.assert_failure
+
+    def response(self, body):
+        return Response(body, headers={'content-type': 'text/html; charset=utf-8',
+                                       'set-cookie': 'COOKIE-SECRET'})
+
+    def test_existing_200_payloads_use_exact_finite_api_and_actual_boundary(self):
+        for name, reason in (('private.html', 'private'), ('deleted.html', 'deleted'),
+                             ('empty.html', 'unsupported'), ('malformed.html', 'unsupported'),
+                             ('unknown_error.html', 'unavailable')):
+            with self.subTest(name=name):
+                response = self.response(fixture(name))
+                self.transport.responses = [response]
+                with self.assertRaises(ProviderResolutionError) as caught:
+                    self.provider.resolve(URL, {})
+                error = caught.exception
+                self.assertIs(type(error), ProviderResolutionError)
+                self.assertIs(type(error.reason), str)
+                self.assertEqual(error.reason, reason)
+                self.assertEqual(error.args, ('provider_resolution_failed',))
+                self.assertEqual(str(error), 'provider_resolution_failed')
+                self.assertFalse(hasattr(error, 'http_status'))
+                self.assertEqual(vars(error), {})
+                self.assertIsNone(error.__cause__)
+                self.assertTrue(error.__suppress_context__)
+                with self.assertRaises(AttributeError):
+                    error.reason = 'private'
+                with self.assertRaises(AttributeError):
+                    error.http_status = 403
+                self.assertTrue(response.closed)
+                self.assertTrue(all(0 < size <= 65536 for size in response.read_sizes))
+                self.assertFalse(list(self.root.iterdir()))
+                self.assertFalse(self.locators._entries)
+                registry = ProviderRegistry({'chatgpt': self.provider})
+                self.transport.responses = [self.response(fixture(name))]
+                with self.assertRaises(ProviderResolutionError) as aggregate:
+                    registry.resolve(URL, {})
+                self.assertIs(type(aggregate.exception), ProviderResolutionError)
+                self.assertEqual(aggregate.exception.reason, reason)
+                self.assertIsNone(aggregate.exception.__context__)
+                self.transport.responses = [self.response(fixture(name))]
+                service = self.service()
+                self.assert_failure(service, service.resolve(URL, {}),
+                                    'needs_authorization' if reason == 'private' else 'unavailable', reason)
+
+    def test_modern_legacy_positive_service_retains_original_kind_access_and_ttls(self):
+        for name in ('modern.html', 'legacy.html'):
+            with self.subTest(name=name):
+                service = self.service()
+                response = self.response(fixture(name))
+                self.transport.responses = [response]
+                receipt = service.resolve(URL, {})
+                self.assertEqual(receipt.status, 'ok')
+                r = receipt.result
+                self.assertEqual((r.source, r.kind, r.access), ('chatgpt', 'conversation', 'public'))
+                self.assertEqual((r.canonical_url, r.title), (URL, '测试对话 Test chat'))
+                self.assertEqual(len(r.candidates), 1)
+                c = r.candidates[0]
+                self.assertEqual((c.candidate_id, c.kind, c.mime, c.original_name),
+                                 ('original_page', 'conversation', 'text/html', 'abcdefgh-1234.html'))
+                self.assertEqual(self.locators.resolve(c.locator, binding=self.binding), URL)
+                self.assertEqual(datetime.fromisoformat(c.expires_at) - self.now, timedelta(minutes=60))
+                self.assertEqual(datetime.fromisoformat(r.expires_at) - self.now, timedelta(hours=24))
+                self.assertIsNone(receipt.original)
+                self.assertNotIn('sha256', json.dumps(r.to_dict()))
+                self.assertEqual(len(self.auth_calls), 2)
+                self.assertFalse(list(self.root.iterdir()))
+                self.assertFalse(service._staged)
+                self.locators._entries.clear()
+
+    def test_unproven_error_text_objects_and_rate_marker_remain_generic(self):
+        # These are adversarial synthetic negatives, not new platform error facts.
+        for text in ('Conversation not found', 'Conversation has not been deleted.',
+                     'private', 'Too many requests', 'Unexpected failure RAW-SECRET',
+                     {'message': 'You do not have access', 'http_status': 403}, None):
+            with self.subTest(marker_type=type(text).__name__):
+                body = share_html(None, {'type': 'error', 'error': text}).encode()
+                self.transport.responses = [self.response(body)]
+                service = self.service()
+                self.assert_failure(service, service.resolve(URL, {}), 'unavailable', 'unavailable')
+
+    def test_payload_failure_never_erases_actual_leaf_successful_fallback(self):
+        for name in ('private.html', 'deleted.html', 'malformed.html', 'unknown_error.html'):
+            with self.subTest(name=name):
+                self.transport.calls.clear()
+                self.transport.responses = [self.response(fixture(name)), self.response(fixture('modern.html'))]
+                service = self.service({'primary': self.provider, 'chatgpt': self.provider})
+                receipt = service.resolve(URL, {})
+                self.assertEqual(receipt.status, 'ok')
+                self.assertEqual(receipt.result.candidates[0].mime, 'text/html')
+                self.assertEqual(len(self.transport.calls), 2)
+                self.assertFalse(list(self.root.iterdir()))
+                self.locators._entries.clear()
+                # Reverse provider ordering: success returns without reading the failure.
+                self.transport.calls.clear()
+                self.transport.responses = [self.response(fixture('legacy.html')), self.response(fixture(name))]
+                service = self.service({'chatgpt': self.provider, 'secondary': self.provider})
+                self.assertEqual(service.resolve(URL, {}).status, 'ok')
+                self.assertEqual(len(self.transport.calls), 1)
+                self.assertEqual(len(self.transport.responses), 1)
+                self.locators._entries.clear()
+
+    def test_actual_leaf_consensus_conflicts_and_http_agreement_are_order_safe(self):
+        def observation(value):
+            if type(value) is int:
+                return Response(b'RAW-SECRET', status=value)
+            if value == 'network':
+                return OSError('RAW-SECRET')
+            return self.response(fixture(value))
+        for pair, status, reason in (
+                (('private.html', 'private.html'), 'needs_authorization', 'private'),
+                (('deleted.html', 'deleted.html'), 'unavailable', 'deleted'),
+                (('private.html', 'deleted.html'), 'unavailable', 'unavailable'),
+                (('private.html', 'unknown_error.html'), 'unavailable', 'unavailable'),
+                (('private.html', 'network'), 'unavailable', 'unavailable'),
+                (('private.html', 'malformed.html'), 'unavailable', 'unavailable'),
+                (('private.html', 404), 'unavailable', 'unavailable'),
+                (('deleted.html', 403), 'unavailable', 'unavailable'),
+                (('private.html', 403), 'needs_authorization', 'http_access_denied'),
+                (('deleted.html', 410), 'unavailable', 'not_found')):
+            for ordered in (pair, pair[::-1]):
+                with self.subTest(pair=ordered):
+                    self.transport.responses = [observation(value) for value in ordered]
+                    service = self.service({'primary': self.provider, 'chatgpt': self.provider})
+                    self.assert_failure(service, service.resolve(URL, {}), status, reason)
+
+    def test_payload_current_authority_prechecks_and_post_release_still_gate(self):
+        for grant in (False, None, OSError('RAW-SECRET')):
+            with self.subTest(grant_type=type(grant).__name__):
+                service = self.service(granted=grant)
+                self.assert_failure(service, service.resolve(URL, {}),
+                                    'needs_authorization', 'current_authority_required')
+                self.assertFalse(self.transport.calls)
+        service = self.service({'primary': self.provider, 'chatgpt': self.provider})
+        response = self.response(fixture('modern.html'))
+        read = response.read
+        def revoked_read(size):
+            self.granted = False
+            return read(size)
+        response.read = revoked_read
+        self.transport.responses = [self.response(fixture('private.html')), response]
+        receipt = service.resolve(URL, {})
+        self.assertEqual((receipt.status, receipt.reason), ('needs_authorization', 'current_authority_required'))
+        self.assertIsNone(receipt.result)
+        self.assertFalse(service._resolved)
+        self.assertFalse(service._staged)
+        self.assertFalse(list(self.root.iterdir()))
+        self.assertEqual(len(self.auth_calls), 2)
+
+    def test_unparsed_login_redirect_and_network_are_not_payload_classifications(self):
+        for response in (Response(status=302, headers={'location': '/auth/login?token=RAW-SECRET'}),
+                         OSError('private deleted rate_limited RAW-SECRET')):
+            with self.subTest(response_type=type(response).__name__):
+                self.transport.responses = [response]
+                service = self.service()
+                self.assert_failure(service, service.resolve(URL, {}), 'failed', 'resolution_failed')
 
 
 if __name__ == '__main__':

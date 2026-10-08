@@ -20,8 +20,9 @@ import stat
 from urllib.parse import unquote, urlsplit
 
 from adapters.share_intake.extractor import (
-    ALLOWED_HOSTS, SHARE_PATH, ShareError, parse_share_html,
+    ALLOWED_HOSTS, SHARE_PATH, ShareError, parse_share_html, flight_payload, decode_flight,
 )
+from adapters.link_intake.errors import ProviderResolutionError
 from ..contracts import (
     Candidate, LinkResolution, LINK_TTL_SECONDS, SHARE_TTL_SECONDS,
     instant, safe_url,
@@ -49,6 +50,33 @@ def _typed_http_error(exc):
     if type(code) is int and 100 <= code <= 599:
         return FetchError('http_failed', http_status=code)
     return None
+
+
+def _share_error_reason(html):
+    """Refine only a parsed share error, without the legacy private default.
+
+    These two messages are grounded in the existing source fixtures. Unknown
+    errors, 'not found', negated deletion and rate/challenge text prove no cause.
+    """
+    try:
+        flat = flight_payload(html)
+        routes = (decode_flight(flat).get('loaderData') or {}) if flat is not None else {}
+        route = next((value for key, value in routes.items()
+                      if key.startswith('routes/share.') and isinstance(value, dict)), {})
+        response = route.get('serverResponse') or {}
+        if not isinstance(response, dict) or response.get('type') != 'error':
+            return 'unavailable'
+        words = response.get('error')
+        if type(words) is not str:
+            return 'unavailable'
+        words = ' '.join(words.split()).casefold()
+        if words == 'you do not have access':
+            return 'private'
+        if words == 'conversation has been deleted. start a new chat.':
+            return 'deleted'
+    except Exception:
+        pass
+    return 'unavailable'
 
 
 def _canonical(url):
@@ -201,7 +229,8 @@ class ChatGPTProvider:
             inspection = Candidate('inspect_page', 'conversation', 'text/html', None,
                                    'locator:inspection', deadline.isoformat())
             stage = page_fetcher.fetch(inspection, canonical)
-            conversation = parse_share_html(_read_page(page_fetcher, stage))
+            html = _read_page(page_fetcher, stage)
+            conversation = parse_share_html(html)
             resolved = clock()
             if resolved >= deadline:
                 raise ChatGPTProviderError('provider_expired')
@@ -221,9 +250,15 @@ class ChatGPTProvider:
             return LinkResolution('chatgpt', source_id, canonical, 'conversation',
                                   _title(conversation['title']), None, None, 'public',
                                   resolved.isoformat(), snapshot_end.isoformat(), (candidate,))
+        except ProviderResolutionError:
+            raise
         except ChatGPTProviderError:
             raise
         except ShareError as exc:
+            if exc.reason == 'unsupported_page':
+                raise ProviderResolutionError('unsupported') from None
+            if exc.reason in ('private', 'deleted'):
+                raise ProviderResolutionError(_share_error_reason(html)) from None
             raise ChatGPTProviderError(exc.reason) from None
         except FetchError as exc:
             http_error = _typed_http_error(exc)
@@ -249,6 +284,8 @@ class ChatGPTProvider:
             if stage is not None:
                 try:
                     page_fetcher.discard(stage)
+                except ProviderResolutionError:
+                    raise
                 except Exception as exc:
                     http_error = _typed_http_error(exc)
                     if http_error is not None:
