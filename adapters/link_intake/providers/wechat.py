@@ -29,6 +29,7 @@ _IMAGE_MIMES = {'png': 'image/png', 'jpeg': 'image/jpeg', 'jpg': 'image/jpeg',
 _VOID = frozenset(('area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input',
                    'link', 'meta', 'param', 'source', 'track', 'wbr'))
 _INERT = frozenset(('script', 'style', 'noscript', 'template'))
+_CONTROLS = frozenset(('form', 'button', 'select', 'textarea'))
 _TIME = re.compile(r'\bvar\s+(?:create_time|ct)\s*=\s*([\'"]?)([0-9]{1,12})\1\s*;')
 
 
@@ -70,6 +71,20 @@ def _text(parts):
     return ' '.join(' '.join(parts).split())
 
 
+def _check_identity(canonical, source_id, claims=()):
+    try:
+        expected = _identity(canonical)
+        if expected != (canonical, source_id):
+            raise ValueError('trusted_identity_conflict')
+        # Explicit claims must agree; no signed JS mining or short/full alias
+        # guessing. Without claims this binds the host-request identity only.
+        for claim in claims:
+            if _identity(claim) != expected:
+                raise ValueError('article_identity_conflict')
+    except (ValueError, TypeError, UnicodeError):
+        raise ProviderResolutionError('unavailable') from None
+
+
 def _metadata(values):
     values = {_text([value]) for value in values if _text([value])}
     if len(values) != 1:
@@ -102,6 +117,7 @@ class Article:
     published_at: str | None
     text: str
     images: tuple
+    canonical_urls: tuple = ()
 
 
 class _ArticleParser(HTMLParser):
@@ -120,6 +136,9 @@ class _ArticleParser(HTMLParser):
         self.article_closed = False
         self.challenge = False
         self.malformed = False
+        self.html_count = 0
+        self.body_count = 0
+        self.canonical_urls = []
 
     def handle_starttag(self, tag, attrs):
         # Duplicate attributes can change identity/body interpretation.
@@ -127,13 +146,23 @@ class _ArticleParser(HTMLParser):
         if len({key for key, _ in attrs}) != len(attrs):
             self.malformed = True
         attrs = dict(attrs)
+        if tag == 'html':
+            self.html_count += 1
+            if self.stack or self.html_count != 1:
+                self.malformed = True
+        if tag == 'body':
+            self.body_count += 1
+            if self.body_count != 1 or not any(frame['tag'] == 'html' for frame in self.stack):
+                self.malformed = True
         classes = (attrs.get('class') or '').split()
-        inert = any(frame['tag'] in _INERT for frame in self.stack)
+        inert = any(frame['tag'] in _INERT | _CONTROLS for frame in self.stack)
         role = None
         if not inert:
             if tag == 'div' and attrs.get('id') == 'js_content':
                 role = 'article'
                 self.article_count += 1
+                if not any(frame['tag'] == 'body' for frame in self.stack):
+                    self.malformed = True
             elif tag in ('h1', 'h2') and 'rich_media_title' in classes:
                 role = 'title'
             elif attrs.get('id') == 'js_name':
@@ -144,6 +173,11 @@ class _ArticleParser(HTMLParser):
                 value = attrs.get('content') or ''
                 if attrs.get('property') == 'og:title': self.meta_titles.append(value)
                 if attrs.get('name') == 'author': self.meta_authors.append(value)
+            if any(frame['tag'] == 'head' for frame in self.stack):
+                if tag == 'meta' and attrs.get('property') == 'og:url':
+                    self.canonical_urls.append(attrs.get('content') or '')
+                if tag == 'link' and 'canonical' in (attrs.get('rel') or '').lower().split():
+                    self.canonical_urls.append(attrs.get('href') or '')
             if tag == 'img' and any(frame['role'] == 'article' for frame in self.stack):
                 image = _image(attrs.get('data-src') or attrs.get('src'))
                 if image is not None and image not in self.images and len(self.images) < 63:
@@ -161,8 +195,12 @@ class _ArticleParser(HTMLParser):
     def handle_endtag(self, tag):
         index = next((i for i in range(len(self.stack) - 1, -1, -1) if self.stack[i]['tag'] == tag), None)
         if index is None:
+            if tag not in _VOID:
+                self.malformed = True
             return
         frames = self.stack[index:]
+        if len(frames) != 1:
+            self.malformed = True
         del self.stack[index:]
         for frame in frames:
             if frame['role'] == 'article':
@@ -174,9 +212,11 @@ class _ArticleParser(HTMLParser):
             if frame['tag'] == 'script': self.scripts.append(''.join(frame['parts']))
 
     def handle_data(self, data):
+        if data.strip() and not any(frame['tag'] == 'html' for frame in self.stack):
+            self.malformed = True
         if self.stack and self.stack[-1]['tag'] == 'script':
             self.stack[-1]['parts'].append(data)
-        if any(frame['tag'] in _INERT for frame in self.stack):
+        if any(frame['tag'] in _INERT | _CONTROLS for frame in self.stack):
             return
         if not any(frame['tag'] == 'head' for frame in self.stack): self.visible.append(data)
         if any(frame['role'] == 'article' for frame in self.stack): self.body_text.append(data)
@@ -184,7 +224,7 @@ class _ArticleParser(HTMLParser):
             if frame['role'] in ('title', 'name'): frame['parts'].append(data)
 
 
-def parse_article(body):
+def parse_article(body, *, expected_identity=None):
     """Parse a bounded UTF-8 HTML shape; scripts only supply decimal public time.
 
     Deletion needs a whole visible-message page without an article container.
@@ -201,9 +241,18 @@ def parse_article(body):
         raise ProviderResolutionError('unavailable')
     parser = _ArticleParser()
     parser.feed(html)
+    # HTMLParser otherwise tolerates unfinished comments/tags at EOF. This
+    # supported subset requires an explicitly closed whole article/message.
+    if parser.rawdata.strip():
+        parser.malformed = True
     parser.close()
-    if parser.challenge or parser.malformed:
+    if (parser.challenge or parser.malformed or parser.stack
+            or parser.html_count != 1 or parser.body_count != 1):
         raise ProviderResolutionError('unavailable')
+    if expected_identity is not None:
+        canonical, source_id = expected_identity
+        # Check message identity before carrying a source-specific category.
+        _check_identity(canonical, source_id, parser.canonical_urls)
     if parser.article_count == 0 and _text(parser.visible) == '该内容已被发布者删除':
         raise ProviderResolutionError('deleted')
     if (parser.article_count != 1 or not parser.article_closed or parser.stack
@@ -219,7 +268,7 @@ def parse_article(body):
     # Explicit author metadata conflicts stay null rather than falling back.
     author = _metadata(parser.meta_authors) if parser.meta_authors else _metadata(parser.names)
     return Article(_metadata(parser.titles) if parser.titles else _metadata(parser.meta_titles),
-                   author, published, _text(parser.body_text), tuple(parser.images))
+                   author, published, _text(parser.body_text), tuple(parser.images), tuple(parser.canonical_urls))
 
 
 class WeChatProvider:
@@ -239,6 +288,53 @@ class WeChatProvider:
         except (ValueError, TypeError, UnicodeError):
             return False
 
+    def _read_stage(self, stage):
+        """Read-only bounded original bytes; no HTTP, stage mutation or cleanup.
+
+        Shared host gates own representation, integrity and current authority.
+        File descriptor/path/fingerprint checks here bound this local read only;
+        they introduce no new inspected-byte identity or lifecycle protocol.
+        """
+        if (type(stage.bytes) is not int or not 0 < stage.bytes <= PAGE_LIMIT
+                or type(stage.name) is not str or re.fullmatch(r'stage-[a-f0-9]{32}', stage.name) is None):
+            raise ProviderResolutionError('unavailable')
+        root_fd = private_root(self.fetcher.root)
+        try:
+            if fingerprint(os.fstat(root_fd))[:2] != self.fetcher.root_identity:
+                raise ProviderResolutionError('unavailable')
+            fd = os.open(stage.name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=root_fd)
+            with os.fdopen(fd, 'rb') as stream:
+                info = os.fstat(stream.fileno())
+                if not stat.S_ISREG(info.st_mode) or fingerprint(info) != stage.fingerprint:
+                    raise ProviderResolutionError('unavailable')
+                body = stream.read(PAGE_LIMIT + 1)
+                if len(body) != stage.bytes or fingerprint(os.fstat(stream.fileno())) != stage.fingerprint:
+                    raise ProviderResolutionError('unavailable')
+            return body
+        finally:
+            os.close(root_fd)
+
+    def validate_original(self, resolution, candidate, stage) -> None:
+        """Actual supported article/identity at fetch and pre-adopt, not equality.
+
+        Pure bounded stage reader + existing parser. Never resolve again, consult
+        credentials, change metadata/stage, delete, or grant authority. Unknown
+        login/private/rate wording stays unavailable; only the parser's narrow
+        complete deletion-message shape carries deleted.
+        """
+        if (resolution.source != 'wechat' or resolution.kind != 'web' or resolution.access != 'public'
+                or candidate.candidate_id != 'article' or candidate.kind != 'web' or candidate.mime != 'text/html'):
+            raise ProviderResolutionError('unavailable')
+        try:
+            _check_identity(resolution.canonical_url, resolution.source_id)
+            parse_article(self._read_stage(stage),
+                          expected_identity=(resolution.canonical_url, resolution.source_id))
+        except ProviderResolutionError:
+            raise
+        except Exception:
+            raise ProviderResolutionError('unavailable') from None
+        return None
+
     def _page_bytes(self, candidate, url):
         # The same trusted DNS/transport policy, with a lower page byte limit.
         # No mutation of the host fetcher's limits or policy and no unguarded IO.
@@ -251,18 +347,7 @@ class WeChatProvider:
         stage = fetcher.fetch(candidate, url)  # Actual FetchError status propagates.
         try:
             fetcher.verify(stage)
-            root_fd = private_root(fetcher.root)
-            try:
-                fd = os.open(stage.name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=root_fd)
-                with os.fdopen(fd, 'rb') as stream:
-                    info = os.fstat(stream.fileno())
-                    if not stat.S_ISREG(info.st_mode) or fingerprint(info) != stage.fingerprint:
-                        raise FetchError('staged_file_changed')
-                    body = stream.read(PAGE_LIMIT + 1)
-                    if len(body) != stage.bytes or fingerprint(os.fstat(stream.fileno())) != stage.fingerprint:
-                        raise FetchError('staged_file_changed')
-            finally:
-                os.close(root_fd)
+            body = self._read_stage(stage)
             fetcher.verify(stage)
             return body
         finally:
@@ -281,7 +366,7 @@ class WeChatProvider:
         # or material. The frozen vault has no per-token revoke operation.
         page_request = Candidate('article', 'web', 'text/html', 'wechat-article.html',
                                  self.locators.issue(canonical, expires), expires)
-        article = parse_article(self._page_bytes(page_request, canonical))
+        article = parse_article(self._page_bytes(page_request, canonical), expected_identity=(canonical, source_id))
         if self.clock() >= now + timedelta(seconds=CANDIDATE_TTL):
             raise ProviderResolutionError('unavailable')
         candidates = [page_request]

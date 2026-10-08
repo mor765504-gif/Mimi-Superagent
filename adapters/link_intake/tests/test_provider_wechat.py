@@ -18,6 +18,7 @@ from unittest.mock import patch
 from urllib.parse import urlsplit
 import zlib
 import struct
+from dataclasses import replace
 
 from adapters.link_intake.contracts import instant
 from adapters.link_intake.errors import ProviderResolutionError
@@ -29,7 +30,7 @@ from adapters.link_intake.service import LinkIntakeService, ProviderRegistry
 from assisthub_core.core_protocol import CoreClient
 from assisthub_core.server import CoreServer
 
-SCRATCH = Path('/tmp/assisthub-qle-20261007/resume-20261008/L-wechat')
+SCRATCH = Path('/private/tmp/ah-qle-wesem9')
 FIXTURES = Path(__file__).parent / 'fixtures' / 'wechat'
 ARTICLE_URL = 'https://mp.weixin.qq.com/s/synthetic_article'
 IMAGE_URL = 'https://mmbiz.qpic.cn/mmbiz_png/synthetic/0?wx_fmt=png&from=appmsg'
@@ -173,6 +174,7 @@ class ParserTests(unittest.TestCase):
 class WeChatHTTPTests(unittest.TestCase):
     def setUp(self):
         SCRATCH.mkdir(mode=0o700, parents=True, exist_ok=True)
+        (SCRATCH / 'tmp').mkdir(mode=0o700, exist_ok=True)
         self.temp = tempfile.TemporaryDirectory(dir=SCRATCH / 'tmp')
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
@@ -447,6 +449,261 @@ class WeChatHTTPTests(unittest.TestCase):
         failed = self.service.fetch(resolved.result, ['article'])[0]
         self.assertEqual(failed.status, 'needs_authorization')
         self.assert_no_stage()
+
+
+class WeChatSemanticTests(unittest.TestCase):
+    # Reuse this leaf's native local HTTP harness, without inheriting/repeating
+    # the earlier independent capability suite.
+    stop_http = WeChatHTTPTests.stop_http
+    assert_no_stage = WeChatHTTPTests.assert_no_stage
+
+    def setUp(self):
+        WeChatHTTPTests.setUp(self)
+
+    def start_core(self):
+        env = patch.dict(os.environ, {'ASSISTHUB_MATERIAL_STAGING_DIR': str(self.stage)})
+        env.start()
+        self.addCleanup(env.stop)
+        core = CoreServer(self.root / 'db', self.root / 'blobs', self.root / 'public.sock',
+                          host_socket_path=self.root / 'host.sock', service_scopes={})
+        core.start()
+        self.addCleanup(core.stop)
+        self.service.core = CoreClient(self.root / 'host.sock')
+        rpc = patch.object(self.service.core, 'service', wraps=self.service.core.service)
+        self.rpc = rpc.start()
+        self.addCleanup(rpc.stop)
+        retain = patch.object(self.retention, 'retain', wraps=self.retention.retain)
+        self.retain = retain.start()
+        self.addCleanup(retain.stop)
+
+    def assert_no_effects(self):
+        self.rpc.assert_not_called()
+        self.retain.assert_not_called()
+        self.assertEqual(list((self.root / 'blobs').iterdir()), [])
+        self.assertEqual(list((self.root / 'retained').iterdir()), [])
+
+    def negative_pages(self):
+        return [('unknown_private_wording.html', 'unavailable'),
+                ('unknown_rate_wording.html', 'unavailable'),
+                ('verification.html', 'unavailable'), ('deleted.html', 'deleted'),
+                ('semantic-login.html', 'unavailable'), ('semantic-empty.html', 'unavailable'),
+                ('semantic-shell.html', 'unavailable'), ('semantic-other-identity.html', 'unavailable'),
+                ('semantic-malformed.html', 'unavailable'), ('semantic-truncated.html', 'unavailable'),
+                ('semantic-truncated-deleted.html', 'unavailable')]
+
+    def issued(self):
+        self.routes[ARTICLE_URL] = (200, fixture('article.html'), {'Content-Type': 'text/html; charset=utf-8'})
+        receipt = self.service.resolve(ARTICLE_URL)
+        self.assertEqual(receipt.status, 'ok')
+        return receipt.result
+
+    def test_class_declared_validator_reads_actual_stage_without_io_effects(self):
+        resolution = self.issued()
+        candidate = resolution.candidates[0]
+        stage = self.fetcher.fetch(candidate, ARTICLE_URL)
+        before = (self.stage / stage.name).read_bytes()
+        descriptor = replace(stage)
+        self.assertIn('validate_original', WeChatProvider.__dict__)
+        with patch.object(self.fetcher, 'fetch', side_effect=AssertionError('no_refetch')), \
+             patch.object(self.transport, 'open', side_effect=AssertionError('no_network')), \
+             patch.object(self.fetcher, 'discard', side_effect=AssertionError('host_cleanup_only')):
+            self.assertIsNone(self.provider.validate_original(resolution, candidate, stage))
+        self.assertEqual(stage, descriptor)
+        self.assertEqual((self.stage / stage.name).read_bytes(), before)
+        self.fetcher.verify(stage)
+
+    def test_supported_changed_article_real_core_both_boundaries_and_readback(self):
+        self.start_core()
+        resolution = self.issued()
+        changed = fixture('article.html').replace('这是合成的正文。'.encode(), '正文已经更新。'.encode())
+        self.routes[ARTICLE_URL] = (200, changed, {'Content-Type': 'text/html; charset=utf-8'})
+        method = WeChatProvider.validate_original
+        with patch.object(WeChatProvider, 'validate_original', autospec=True, side_effect=method) as validator:
+            fetched = self.service.fetch(resolution, ['article'])[0]
+            self.assertEqual(fetched.status, 'ok')
+            self.assertIsNone(fetched.original)
+            adopted = self.service.adopt(fetched.result)
+            self.assertEqual(adopted.status, 'ok')
+            self.assertEqual(validator.call_count, 2)
+            self.assertEqual(validator.call_args_list[0].args[1:3], (resolution, resolution.candidates[0]))
+        self.rpc.assert_called_once()
+        self.retain.assert_called_once()
+        self.assertEqual(adopted.original.mime, 'text/html')
+        self.assertEqual(adopted.original.source_ref['access'], 'public')
+        self.assertEqual(adopted.original.source_ref['url'], ARTICLE_URL)
+        self.assertEqual(self.service.read(adopted.result,
+            lambda material: (self.root / 'blobs' / material.blob_ref).read_bytes()), changed)
+        self.assertEqual(len(self.transport.calls), 2)  # resolve + candidate; no parser refetch.
+        self.assertEqual(list(self.stage.iterdir()), [])
+        self.authority.allowed = False
+        with self.assertRaises(AuthorizationError):
+            self.service.read(adopted.result, lambda material: b'not_released')
+
+    def test_http200_refetched_negatives_refuse_before_token_rpc_retention(self):
+        self.start_core()
+        for name, reason in self.negative_pages():
+            with self.subTest(name=name):
+                resolution = self.issued()
+                self.routes[ARTICLE_URL] = (200, fixture(name), {'Content-Type': 'text/html; charset=utf-8'})
+                receipt = self.service.fetch(resolution, ['article'])[0]
+                self.assertEqual((receipt.status, receipt.reason), ('unavailable', reason))
+                self.assertIsNone(receipt.result)
+                self.assertIsNone(receipt.original)
+                self.assert_no_stage()
+                self.assert_no_effects()
+
+    def test_actual_pre_adopt_final_stage_negatives_refuse_before_rpc(self):
+        self.start_core()
+        for name, reason in self.negative_pages():
+            with self.subTest(name=name):
+                resolution = self.issued()
+                fetched = self.service.fetch(resolution, ['article'])[0]
+                self.assertEqual(fetched.status, 'ok')
+                entry = self.service._staged[fetched.result]
+                # Trusted fixture host supplies another genuinely fetched, verified
+                # final descriptor. This is not inspected-byte equality, forged
+                # hashes, or a product parser mutating/deleting its stage.
+                self.routes[ARTICLE_URL] = (200, fixture(name), {'Content-Type': 'text/html; charset=utf-8'})
+                final = self.fetcher.fetch(entry['candidate'], ARTICLE_URL)
+                self.fetcher.discard(entry['stage'])
+                entry['stage'] = final
+                before = len(self.transport.calls)
+                receipt = self.service.adopt(fetched.result)
+                self.assertEqual((receipt.status, receipt.reason), ('unavailable', reason))
+                self.assertIsNone(receipt.result)
+                self.assertIsNone(receipt.original)
+                self.assertEqual(len(self.transport.calls), before)
+                self.assert_no_stage()
+                self.assert_no_effects()
+
+    def test_parser_rejects_malformed_and_truncated_whole_message(self):
+        for name in ('semantic-malformed.html', 'semantic-truncated.html', 'semantic-truncated-deleted.html'):
+            with self.subTest(name=name), self.assertRaises(ProviderResolutionError) as caught:
+                parse_article(fixture(name))
+            self.assertIs(type(caught.exception), ProviderResolutionError)
+            self.assertEqual(caught.exception.reason, 'unavailable')
+
+    def test_canonical_identity_conflicts_never_become_private_or_deleted(self):
+        resolution = self.issued()
+        candidate = resolution.candidates[0]
+        stage = self.fetcher.fetch(candidate, ARTICLE_URL)
+        for corrupted in (replace(resolution, source='other'), replace(resolution, source_id='other'),
+                          replace(resolution, canonical_url='https://mp.weixin.qq.com/s/other')):
+            with self.subTest(identity=corrupted.source_id), self.assertRaises(ProviderResolutionError) as caught:
+                self.provider.validate_original(corrupted, candidate, stage)
+            self.assertEqual(caught.exception.reason, 'unavailable')
+        self.routes[ARTICLE_URL] = (200, fixture('semantic-other-identity.html'), {'Content-Type': 'text/html'})
+        final = self.fetcher.fetch(candidate, ARTICLE_URL)
+        with self.assertRaises(ProviderResolutionError) as caught:
+            self.provider.validate_original(resolution, candidate, final)
+        self.assertEqual(caught.exception.reason, 'unavailable')
+
+    def test_header_and_json_refetch_evidence_allows_earlier_fetch_refusal(self):
+        self.start_core()
+        cases = [(b'{"error":"synthetic"}', 'application/json'),
+                 (b'{"error":"synthetic"}', 'text/html'),
+                 (fixture('article.html'), 'application/json'), (b'not html', 'text/plain')]
+        for body, media_type in cases:
+            with self.subTest(media_type=media_type, body=body[:20]):
+                resolution = self.issued()
+                self.routes[ARTICLE_URL] = (200, body, {'Content-Type': media_type})
+                fetched = self.service.fetch(resolution, ['article'])[0]
+                self.assertEqual(fetched.status, 'failed')
+                self.assertEqual(fetched.reason, 'representation_mismatch')
+                self.assertIsNone(fetched.original)
+                self.assert_no_stage()
+                self.assert_no_effects()
+
+    def test_current_authority_after_real_parser_at_both_boundaries(self):
+        self.start_core()
+        resolution = self.issued()
+        method = WeChatProvider.validate_original
+        def revoke(provider, *args):
+            result = method(provider, *args)
+            self.authority.allowed = False
+            return result
+        with patch.object(WeChatProvider, 'validate_original', revoke):
+            refused = self.service.fetch(resolution, ['article'])[0]
+        self.assertEqual(refused.status, 'needs_authorization')
+        self.assert_no_stage()
+        self.assert_no_effects()
+        self.authority.allowed = True
+        fetched = self.service.fetch(resolution, ['article'])[0]
+        self.assertEqual(fetched.status, 'ok')
+        with patch.object(WeChatProvider, 'validate_original', revoke):
+            refused = self.service.adopt(fetched.result)
+        self.assertEqual(refused.status, 'needs_authorization')
+        self.assertIsNone(refused.original)
+        self.assert_no_effects()
+        self.assertIn(fetched.result, self.service._staged)  # Valid stage preserved for authorized retry.
+        self.fetcher.verify(self.service._staged[fetched.result]['stage'])
+
+    def test_optional_image_survives_semantic_html_refusal(self):
+        self.start_core()
+        resolution = self.issued()
+        self.routes[ARTICLE_URL] = (200, fixture('semantic-shell.html'), {'Content-Type': 'text/html'})
+        html, image = self.service.fetch(resolution, ['article', 'image_001'])
+        self.assertEqual((html.status, html.reason), ('unavailable', 'unavailable'))
+        self.assertEqual(image.status, 'ok')
+        self.assert_no_effects()
+        adopted = self.service.adopt(image.result)
+        self.assertEqual(adopted.status, 'ok')
+        self.assertEqual(adopted.original.mime, 'image/png')
+        self.assertEqual(self.service.read(adopted.result,
+            lambda material: (self.root / 'blobs' / material.blob_ref).read_bytes()), png())
+        self.assertEqual(self.service._staged[image.result]['state'], 'adopted')
+
+    def test_matching_and_conflicting_canonical_declarations(self):
+        resolution = self.issued()
+        candidate = resolution.candidates[0]
+        for marker in (b'<meta property="og:url" content="' + ARTICLE_URL.encode() + b'">',
+                       b'<link rel="canonical" href="' + ARTICLE_URL.encode() + b'">'):
+            body = fixture('article.html').replace(b'</head>', marker + b'</head>')
+            self.routes[ARTICLE_URL] = (200, body, {'Content-Type': 'text/html'})
+            stage = self.fetcher.fetch(candidate, ARTICLE_URL)
+            self.assertIsNone(self.provider.validate_original(resolution, candidate, stage))
+        marker = (b'<link rel="canonical" href="' + ARTICLE_URL.encode() + b'">'
+                  b'<meta property="og:url" content="https://mp.weixin.qq.com/s/other">')
+        self.routes[ARTICLE_URL] = (200, fixture('article.html').replace(b'</head>', marker + b'</head>'),
+                                   {'Content-Type': 'text/html'})
+        stage = self.fetcher.fetch(candidate, ARTICLE_URL)
+        with self.assertRaises(ProviderResolutionError) as caught:
+            self.provider.validate_original(resolution, candidate, stage)
+        self.assertEqual(caught.exception.reason, 'unavailable')
+
+    def test_trusted_identity_conflict_precedes_deleted_payload_category(self):
+        resolution = self.issued()
+        candidate = resolution.candidates[0]
+        self.routes[ARTICLE_URL] = (200, fixture('deleted.html'), {'Content-Type': 'text/html'})
+        stage = self.fetcher.fetch(candidate, ARTICLE_URL)
+        with self.assertRaises(ProviderResolutionError) as caught:
+            self.provider.validate_original(replace(resolution, source_id='other'), candidate, stage)
+        self.assertEqual(caught.exception.reason, 'unavailable')
+        self.fetcher.verify(stage)
+
+    def test_actual_refetched_page_limit_refusal_is_readonly_and_host_cleans(self):
+        self.start_core()
+        resolution = self.issued()
+        body = b'<!doctype html><html><body><div id="js_content">' + b'x' * (2 * 1024 * 1024) + b'</div></body></html>'
+        self.routes[ARTICLE_URL] = (200, body, {'Content-Type': 'text/html'})
+        receipt = self.service.fetch(resolution, ['article'])[0]
+        self.assertEqual((receipt.status, receipt.reason), ('unavailable', 'unavailable'))
+        self.assertIsNone(receipt.original)
+        self.assert_no_stage()
+        self.assert_no_effects()
+
+    def test_other_canonical_message_cannot_claim_requested_article_deleted(self):
+        self.start_core()
+        for claim, reason in [('https://mp.weixin.qq.com/s/other', 'unavailable'), (ARTICLE_URL, 'deleted')]:
+            with self.subTest(claim=claim):
+                resolution = self.issued()
+                body = fixture('deleted.html').replace(b'<head>',
+                    b'<head><meta property="og:url" content="' + claim.encode() + b'">')
+                self.routes[ARTICLE_URL] = (200, body, {'Content-Type': 'text/html'})
+                receipt = self.service.fetch(resolution, ['article'])[0]
+                self.assertEqual((receipt.status, receipt.reason), ('unavailable', reason))
+                self.assert_no_stage()
+                self.assert_no_effects()
 
 
 if __name__ == '__main__': unittest.main()

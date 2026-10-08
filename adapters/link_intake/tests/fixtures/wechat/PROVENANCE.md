@@ -32,3 +32,42 @@ or mislabeled text. Service refetches candidates; it is not a persisted resolve
 snapshot or an assurance that a changing upstream page stays identical.
 Live articles, current HTTP200 private/rate pages, account-only content,
 media availability, and real host authority/domain integrations remain OPEN.
+
+## 2026-10-09 semantic owner adaptation (offline only)
+
+The semantic-* fixtures are newly self-authored negative shapes: login form,
+metadata/iframe-only empty article, shell, explicit other og:url, unmatched
+closing tag, unfinished trailing comment, and incomplete deletion message.
+They are not live platform captures. Incomplete or malformed status messages
+cannot establish deletion; unknown login/private/rate text stays unavailable.
+
+The existing parser now requires explicit html/body closure, balanced non-void
+markup and populated js_content outside form/button/select/textarea controls.
+This is a bounded supported subset, not general browser DOM recovery or a
+complete article/media guarantee; otherwise usable pages with optional omitted
+closing tags or form-only content can refuse conservatively.
+
+Optional HEAD rel=canonical / og:url fields are consistency assertions when
+present. Synthetic matching/conflicting fixtures test their handling; no new
+external research or claim that WeChat always emits these fields. Without a
+claim, only the trusted requested canonical URL/source_id is bound; hidden IDs,
+short/full alias equivalence and identity across redirects remain unproven.
+Declared conflicting/invalid identity refuses after actual content parsing.
+
+WeChatProvider.validate_original is class-declared and reads the actual bounded
+final VerifiedStage through the existing parser, without HTTP/refetch, credential
+access, metadata/stage mutation or deletion. The frozen host independently owns
+representation/integrity/current-authority checks and cleanup at BOTH boundaries.
+Supported changed content is allowed: this is not inspected-byte equality.
+
+Pre-adopt negative fixtures use a trusted test host to replace the entry's stage
+with another genuinely HTTP-fetched VerifiedStage, after host cleanup of its old
+stage. This exercises the actual final bytes without a new product hash/lifecycle
+protocol or a parser mutating its input. All HTTP headers come from the local
+server; deliberately contradictory JSON/HTML header cases remain refusal tests,
+not byte relabeling. Existing capability evidence and source copies are preserved.
+All six HTML leaves remain INTEGRATION-GATED pending C1/fresh Luna; no live PASS.
+Trusted expected identity is checked before a parsed whole-message deletion
+category is carried: an explicit other canonical cannot declare the requested
+article deleted. This ordering is exercised with matching/conflicting synthetic
+message HEAD claims. Existing no-context parser calls keep their original API.
