@@ -4,15 +4,15 @@ Ports are configured by the host. Model inputs are only URL/options, candidate
 IDs, retained reference IDs and finite requested output names.
 """
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass,replace
 from datetime import datetime,timezone
 from types import MappingProxyType
 import uuid
 import hashlib
 from adapters.capability_contracts import MaterialRef, CapabilityResult
 from assisthub_core.core_protocol import CoreError, CoreUnavailable
-from .contracts import LinkResolution, Receipt, ContractError, safe_url, instant, bounded_text
-from .fetch import FetchError
+from .contracts import Candidate, LinkResolution, Receipt, ContractError, safe_url, instant, bounded_text
+from .fetch import FetchError, VerifiedStage
 from .errors import ProviderResolutionError, _validated_reason
 from .retention import AuthorizationError, HostBinding
 
@@ -78,6 +78,41 @@ class ProviderRegistry:
                                    2 if code==429 else 4 if code in (404,410) else 3,code)
             raise FetchError('http_failed',http_status=min(http_failures,key=priority))
         raise LookupError('no_provider_resolution')
+    def validate_original(self,resolution,candidate,stage):
+        """Invoke only the explicit owner; no matching, fallback or network resolve.
+
+        Only literal None succeeds. Metadata mutation conflicts with every typed
+        claim. The host separately rechecks actual staged bytes even on failure.
+        """
+        reason='unavailable'
+        try:
+            if (type(resolution) is not LinkResolution or type(candidate) is not Candidate
+                    or type(stage) is not VerifiedStage):
+                raise ContractError('original_validation_binding_invalid')
+            resolution.validate(); candidate.validate()
+            if candidate not in resolution.candidates:
+                raise ContractError('original_validation_candidate_invalid')
+            provider=self.providers[resolution.source]
+            resolution_before=resolution.to_dict(); candidate_before=candidate.to_dict()
+            stage_before=replace(stage)
+            try:
+                # Class-declared implementation: dynamic __getattr__/instance
+                # callback factories cannot supply an implicit success method.
+                result=type(provider).validate_original(provider,resolution,candidate,stage)
+                reason=None if result is None else 'unavailable'
+            except ProviderResolutionError as exc:
+                reason=_validated_reason(exc) or 'unavailable'
+            except Exception:
+                reason='unavailable'
+            if (resolution.to_dict()!=resolution_before or candidate.to_dict()!=candidate_before
+                    or stage!=stage_before):
+                reason='unavailable'
+            if reason is None: return None
+        except Exception:
+            reason='unavailable'
+        # Fresh finite exception outside handlers: never carry raw leaf causes,
+        # HTTP status, credentials, response objects or arbitrary exception text.
+        raise ProviderResolutionError(reason)
 
 class LinkIntakeService:
     def __init__(self,providers,fetcher,core,retention,binding,locators,*,clock=None,
@@ -140,6 +175,14 @@ class LinkIntakeService:
                 url=self.locators.resolve(candidate.locator,binding=self.binding)
                 stage=self.fetcher.fetch(candidate,url)
                 self.fetcher.verify_representation(stage,candidate.mime)
+                if candidate.mime=='text/html':
+                    parser_stage=stage; stage=replace(parser_stage)
+                    try:
+                        if self.providers.validate_original(resolution,candidate,parser_stage) is not None:
+                            raise ProviderResolutionError('unavailable')
+                    finally:
+                        self.fetcher.verify(stage)
+                        if parser_stage!=stage: raise FetchError('staged_file_changed')
                 self.retention.authorize(self.binding,resolution.to_dict(),'fetch')
                 token='stage:'+uuid.uuid4().hex
                 self._staged[token]={'stage':stage,'resolution':resolution,'candidate':candidate,
@@ -148,6 +191,13 @@ class LinkIntakeService:
             except AuthorizationError:
                 cleaned=stage is None or self._discard_stage(stage)
                 receipts.append(Receipt('fetch','needs_authorization',reason='current_authority_required' if cleaned else 'staging_cleanup_failed'))
+            except ProviderResolutionError as exc:
+                cleaned=stage is None or self._discard_stage(stage)
+                reason=_validated_reason(exc)
+                if cleaned and reason is not None:
+                    receipts.append(Receipt('fetch','needs_authorization' if reason=='private' else 'unavailable',reason=reason))
+                else:
+                    receipts.append(Receipt('fetch','failed',reason='semantic_validation_failed' if cleaned else 'staging_cleanup_failed'))
             except FetchError as exc:
                 cleaned=stage is None or self._discard_stage(stage)
                 reason='fetch_failed'
@@ -184,6 +234,24 @@ class LinkIntakeService:
                     raise FetchError('staging_expired')
                 try:
                     self.fetcher.verify_representation(stage,candidate.mime)
+                    if resolution not in self._resolved or candidate not in resolution.candidates:
+                        raise ProviderResolutionError('unavailable')
+                    if candidate.mime=='text/html':
+                        parser_stage=stage; stage=replace(parser_stage)
+                        try:
+                            if self.providers.validate_original(resolution,candidate,parser_stage) is not None:
+                                raise ProviderResolutionError('unavailable')
+                        finally:
+                            self.fetcher.verify(stage)
+                            if parser_stage!=stage: raise FetchError('staged_file_changed')
+                except ProviderResolutionError as exc:
+                    entry['state']='rejected'
+                    cleaned=self._discard_stage(stage)
+                    if cleaned: del self._staged[staged_ref]
+                    reason=_validated_reason(exc)
+                    if cleaned and reason is not None:
+                        return Receipt('adopt','needs_authorization' if reason=='private' else 'unavailable',reason=reason)
+                    return Receipt('adopt','failed',reason='semantic_validation_failed' if cleaned else 'staging_cleanup_failed')
                 except Exception:
                     # No Core effect has started. A changed/unverifiable path is
                     # preserved and quarantined; it must never be adopted/retried.

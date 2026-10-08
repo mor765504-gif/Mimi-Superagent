@@ -687,6 +687,11 @@ class RepresentationServiceTests(unittest.TestCase):
                 base=super().resolve(url,ctx)
                 candidate=replace(base.candidates[0],mime=mime,kind='web',original_name='original')
                 return replace(base,kind='web',candidates=(candidate,))
+            def validate_original(inner,resolution,candidate,stage):
+                # Explicit foundation fixture port, not a real provider parser.
+                self.assertIn(candidate,resolution.candidates)
+                self.assertEqual(stage.bytes,(self.stage/stage.name).stat().st_size)
+                return None
         self.service.providers=ProviderRegistry({'fixture':OriginalProvider(self.locators)})
         receipt=self.service.resolve('https://example.org/item',{})
         self.assertEqual(receipt.status,'ok')
@@ -849,3 +854,359 @@ class RepresentationServiceTests(unittest.TestCase):
             fetched,=self.service.fetch(resolution,['original'])
         self.assertEqual(fetched.status,'failed'); self.assertNotIn('secret',str(fetched.to_dict()))
         self.assertEqual(list(self.stage.iterdir()),[]); self.assert_no_material()
+
+class _SemanticFixtureProvider(Provider):
+    """Explicit bounded read-only foundation port; no actual leaf semantics."""
+    def __init__(self,locators,fetcher):
+        super().__init__(locators); self.fetcher=fetcher; self.action=None; self.seen=[]
+    def resolve(self,url,host_ctx):
+        result=super().resolve(url,host_ctx)
+        candidate=replace(result.candidates[0],kind='web',mime='text/html',original_name='fixture.html')
+        return replace(result,kind='web',candidates=(candidate,))
+    def validate_original(self,resolution,candidate,stage):
+        with (self.fetcher.root/stage.name).open('rb') as original:
+            data=original.read(4097)
+        if len(data)>4096: raise ValueError('fixture parser bound')
+        self.seen.append((resolution,candidate,stage.name,data))
+        if self.action is not None: return self.action(resolution,candidate,stage)
+        return None
+
+class SemanticServiceTests(unittest.TestCase):
+    def setUp(self):
+        self.temp=tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup); self.root=Path(self.temp.name)
+        self.stage=self.root/'stage'; self.stage.mkdir(mode=0o700)
+        env=patch.dict(os.environ,{'ASSISTHUB_MATERIAL_STAGING_DIR':str(self.stage)})
+        env.start(); self.addCleanup(env.stop)
+        self.server=CoreServer(self.root/'db',self.root/'blobs',self.root/'public.sock',
+                               host_socket_path=self.root/'host.sock',service_scopes={})
+        self.server.start(); self.addCleanup(self.server.stop)
+        self.client=CoreClient(self.root/'host.sock')
+        self.authority=Authority(); self.binding=HostBinding('synthetic-owner','semantic-fixture','current-source')
+        self.clock=lambda:datetime(2026,10,7,0,1,tzinfo=timezone.utc)
+        self.retention=Retention(self.root/'retained',self.authority,existing_records=NoDomainRecords())
+        self.transport=Transport([])
+        self.fetcher=SecureFetcher(self.stage,resolver=lambda h,p:['93.184.216.34'],transport=self.transport,clock=self.clock)
+        self.locators=EphemeralLocators(self.binding,clock=self.clock)
+        self.provider=_SemanticFixtureProvider(self.locators,self.fetcher)
+        self.registry=ProviderRegistry({'fixture':self.provider})
+        self.service=LinkIntakeService(self.registry,self.fetcher,self.client,self.retention,self.binding,self.locators,clock=self.clock)
+        self.html=b'<html><body>Actual final fixture bytes</body></html>'
+    def resolution(self):
+        receipt=self.service.resolve('https://example.org/item',{})
+        self.assertEqual(receipt.status,'ok'); return receipt.result
+    def fetch(self,resolution=None):
+        if resolution is None: resolution=self.resolution()
+        self.transport.responses=[Response(self.html)]
+        return self.service.fetch(resolution,['original'])[0]
+    def inject(self,resolution=None):
+        # Deliberate owned host staging exercises adopt without fetch gating.
+        if resolution is None: resolution=self.resolution()
+        candidate=resolution.candidates[0]; self.transport.responses=[Response(self.html)]
+        stage=self.fetcher.fetch(candidate,self.locators.resolve(candidate.locator,binding=self.binding))
+        self.fetcher.verify_representation(stage,candidate.mime)
+        token='stage:injected-semantic'
+        self.service._staged[token]={'resolution':resolution,'candidate':candidate,'stage':stage,
+                                    'state':'fetched','material':None,'receipt':None}
+        return token,stage
+    def no_material(self):
+        self.assertFalse(list((self.root/'blobs').iterdir()))
+        self.assertFalse(list((self.root/'retained').iterdir()))
+    def denied(self,receipt,status='unavailable',reason='unavailable'):
+        self.assertEqual((receipt.status,receipt.reason),(status,reason))
+        self.assertIsNone(receipt.original); self.assertIsNone(receipt.result)
+        self.assertNotIn('secret',str(receipt.to_dict())); self.no_material()
+    @staticmethod
+    def raises(error):
+        def reject(*args): raise error
+        return reject
+
+    def test_registry_protocol_routes_only_exact_owner_and_actual_stage(self):
+        from adapters.link_intake.providers import LinkProvider
+        from adapters.link_intake.fetch import VerifiedStage
+        self.assertIn('validate_original',LinkProvider.__dict__)
+        resolution=self.resolution(); token,stage=self.inject(resolution)
+        self.assertIs(type(stage),VerifiedStage)
+        other=unittest.mock.Mock()
+        registry=ProviderRegistry({'fixture':self.provider,'other':other})
+        with (patch.object(self.provider,'can_handle',side_effect=AssertionError('no matching')),
+              patch.object(self.provider,'resolve',side_effect=AssertionError('no refetch'))):
+            self.assertIsNone(registry.validate_original(resolution,resolution.candidates[0],stage))
+        self.assertEqual(self.provider.seen[-1],(resolution,resolution.candidates[0],stage.name,self.html))
+        other.validate_original.assert_not_called(); other.resolve.assert_not_called()
+
+    def test_registry_rejects_wrong_source_full_candidate_membership_and_types(self):
+        from adapters.link_intake.errors import ProviderResolutionError
+        resolution=self.resolution(); token,stage=self.inject(resolution); candidate=resolution.candidates[0]
+        cases=[(replace(resolution,source='unknown'),candidate,stage),
+               (resolution,replace(candidate,locator='locator:different'),stage),
+               (resolution,replace(candidate,candidate_id='different'),stage),
+               (resolution,replace(candidate,mime='application/pdf'),stage),
+               (resolution,replace(candidate,original_name='changed.html'),stage),
+               ({},candidate,stage),(resolution,{},stage),(resolution,candidate,{})]
+        for values in cases:
+            with self.subTest(case=cases.index(values)),self.assertRaises(ProviderResolutionError) as caught:
+                self.registry.validate_original(*values)
+            self.assertEqual(caught.exception.reason,'unavailable')
+        self.assertFalse(self.provider.seen)
+
+    def test_registry_requires_literal_none_not_truthiness_or_coercion(self):
+        from adapters.link_intake.errors import ProviderResolutionError
+        class Evil:
+            def __bool__(inner): raise AssertionError('no bool')
+            def __repr__(inner): raise AssertionError('no repr')
+        resolution=self.resolution(); token,stage=self.inject(resolution)
+        for value in (True,False,0,'',[],{},Evil()):
+            self.provider.action=lambda *args:value
+            with self.assertRaises(ProviderResolutionError) as caught:
+                self.registry.validate_original(resolution,resolution.candidates[0],stage)
+            self.assertEqual(caught.exception.reason,'unavailable')
+        self.provider.action=None
+        self.assertIsNone(self.registry.validate_original(resolution,resolution.candidates[0],stage))
+
+    def test_missing_validator_and_inherited_protocol_stub_fail_at_both_boundaries(self):
+        from adapters.link_intake.providers import LinkProvider
+        resolution=self.resolution()
+        class Inherited(Provider,LinkProvider): pass
+        class Dynamic(Provider):
+            def __getattr__(inner,name):
+                if name=='validate_original': return lambda *args:None
+                raise AttributeError(name)
+        for provider in (Provider(self.locators),Inherited(self.locators),Dynamic(self.locators)):
+            self.service.providers=ProviderRegistry({'fixture':provider})
+            fetched=self.fetch(resolution); self.denied(fetched)
+            self.assertFalse(list(self.stage.iterdir()))
+            token,stage=self.inject(resolution)
+            with patch.object(self.client,'service',wraps=self.client.service) as calls:
+                adopted=self.service.adopt(token)
+            self.denied(adopted); calls.assert_not_called(); self.assertFalse(list(self.stage.iterdir()))
+
+    def test_positive_html_validates_twice_then_actual_core_readback_and_no_replay(self):
+        fetched=self.fetch(); self.assertEqual(fetched.status,'ok')
+        with patch.object(self.client,'service',wraps=self.client.service) as calls:
+            adopted=self.service.adopt(fetched.result); replay=self.service.adopt(fetched.result)
+        self.assertEqual(adopted.status,'ok'); self.assertEqual(adopted,replay); calls.assert_called_once()
+        self.assertEqual(len(self.provider.seen),2)
+        self.assertEqual(self.provider.seen[0][2:],self.provider.seen[1][2:])
+        self.assertEqual(self.service.read(adopted.result,lambda ref:(self.root/'blobs'/ref.blob_ref).read_bytes()),self.html)
+        self.assertEqual(adopted.original.sha256,hashlib.sha256(self.html).hexdigest())
+        self.assertFalse(list(self.stage.iterdir()))
+
+    def test_sequence_representation_semantic_integrity_current_authority_at_both(self):
+        events=[]; representation=self.fetcher.verify_representation; verify=self.fetcher.verify
+        authority=self.authority.authorize
+        def represent(*args): events.append('representation'); return representation(*args)
+        def integrity(*args): events.append('integrity'); return verify(*args)
+        def authorize(*args,**kwargs): events.append('authority'); return authority(*args,**kwargs)
+        self.provider.action=lambda *args:events.append('semantic')
+        resolution=self.resolution()
+        with patch.object(self.fetcher,'verify_representation',side_effect=represent),patch.object(self.fetcher,'verify',side_effect=integrity),patch.object(self.authority,'authorize',side_effect=authorize):
+            fetched=self.fetch(resolution)
+            self.assertEqual(events,['authority','representation','semantic','integrity','authority'])
+            events.clear()
+            adopted=self.service.adopt(fetched.result)
+        self.assertEqual(adopted.status,'ok')
+        self.assertEqual(events[:5],['authority','representation','semantic','integrity','authority'])
+
+    def test_finite_semantic_failures_sanitized_and_cleaned_at_fetch_and_adopt(self):
+        from adapters.link_intake.errors import ProviderResolutionError
+        resolution=self.resolution()
+        for reason in ('private','deleted','rate_limited','unavailable','unsupported'):
+            error=ProviderResolutionError(reason); error.args=('secret locator body',)
+            self.provider.action=self.raises(error)
+            expected='needs_authorization' if reason=='private' else 'unavailable'
+            with self.subTest(phase='fetch',reason=reason),patch.object(self.client,'service',wraps=self.client.service) as calls:
+                self.denied(self.fetch(resolution),expected,reason)
+            calls.assert_not_called(); self.assertFalse(list(self.stage.iterdir()))
+            token,stage=self.inject(resolution)
+            with self.subTest(phase='adopt',reason=reason),patch.object(self.client,'service',wraps=self.client.service) as calls:
+                self.denied(self.service.adopt(token),expected,reason)
+            calls.assert_not_called(); self.assertNotIn(token,self.service._staged)
+            self.assertFalse(list(self.stage.iterdir()))
+
+    def test_unknown_malformed_subclass_and_http_errors_never_infer_private_deleted(self):
+        from adapters.link_intake.errors import ProviderResolutionError
+        from adapters.link_intake.fetch import FetchError
+        malformed=ProviderResolutionError('private'); object.__setattr__(malformed,'_reason',{})
+        class Malicious(ProviderResolutionError):
+            @property
+            def reason(inner): raise AssertionError('no custom property')
+            def __str__(inner): raise AssertionError('no custom display')
+        cases=[ValueError('secret private deleted'),RuntimeError('secret private'),
+               FetchError('secret denial',http_status=403),malformed,Malicious('deleted')]
+        resolution=self.resolution()
+        for error in cases:
+            self.provider.action=self.raises(error)
+            self.denied(self.fetch(resolution))
+            token,stage=self.inject(resolution)
+            with patch.object(self.client,'service',wraps=self.client.service) as calls:
+                self.denied(self.service.adopt(token))
+            calls.assert_not_called(); self.assertFalse(list(self.stage.iterdir()))
+
+    def test_semantic_owner_failure_never_tries_other_matching_provider(self):
+        from adapters.link_intake.errors import ProviderResolutionError
+        self.provider.action=self.raises(ProviderResolutionError('deleted'))
+        other=unittest.mock.Mock()
+        self.service.providers=ProviderRegistry({'fixture':self.provider,'fallback':other})
+        resolution=self.resolution()
+        self.denied(self.fetch(resolution),'unavailable','deleted')
+        other.can_handle.assert_not_called(); other.resolve.assert_not_called(); other.validate_original.assert_not_called()
+
+    def test_return_non_none_fails_and_cleans_at_fetch_and_pre_adopt(self):
+        resolution=self.resolution(); self.provider.action=lambda *args:True
+        self.denied(self.fetch(resolution)); self.assertFalse(list(self.stage.iterdir()))
+        token,stage=self.inject(resolution)
+        with patch.object(self.client,'service',wraps=self.client.service) as calls:
+            self.denied(self.service.adopt(token))
+        calls.assert_not_called(); self.assertFalse(list(self.stage.iterdir()))
+
+    def test_file_mutation_or_deletion_detected_at_both_boundaries_no_core(self):
+        resolution=self.resolution()
+        for phase in ('fetch','adopt'):
+            for mutation in ('change','delete'):
+                def damage(r,c,stage):
+                    path=self.stage/stage.name
+                    if mutation=='change': path.write_bytes(self.html+b'changed')
+                    else: path.unlink()
+                    return None
+                self.provider.action=damage
+                token,stage=self.inject(resolution) if phase=='adopt' else (None,None)
+                with self.subTest(phase=phase,mutation=mutation),patch.object(self.client,'service',wraps=self.client.service) as calls:
+                    receipt=self.service.adopt(token) if phase=='adopt' else self.fetch(resolution)
+                self.denied(receipt,'failed','staging_cleanup_failed'); calls.assert_not_called()
+                if phase=='adopt':
+                    self.assertEqual(self.service._staged[token]['state'],'rejected')
+                    with patch.object(self.client,'service',side_effect=AssertionError('never retry')):
+                        self.assertEqual(self.service.adopt(token).status,'failed')
+                for path in self.stage.iterdir(): path.unlink()  # Owned fixture teardown only.
+
+    def test_stage_descriptor_mutation_cannot_redirect_cleanup_to_other_owned_file(self):
+        from dataclasses import fields
+        from adapters.link_intake.fetch import VerifiedStage
+        resolution=self.resolution(); candidate=resolution.candidates[0]
+        self.transport.responses=[Response(PDF)]
+        victim=self.fetcher.fetch(candidate,self.locators.resolve(candidate.locator,binding=self.binding))
+        def redirect(r,c,stage):
+            for field in fields(VerifiedStage): object.__setattr__(stage,field.name,getattr(victim,field.name))
+            return None
+        self.provider.action=redirect
+        fetched=self.fetch(resolution)
+        self.denied(fetched,'failed','fetch_failed')
+        self.assertEqual([path.name for path in self.stage.iterdir()],[victim.name])
+        self.assertEqual((self.stage/victim.name).read_bytes(),PDF)
+
+    def test_resolution_candidate_mutation_conflicts_with_typed_reason(self):
+        from adapters.link_intake.errors import ProviderResolutionError
+        for field,value in (('source_id','changed'),('canonical_url','https://example.org/changed')):
+            resolution=self.resolution(); token,stage=self.inject(resolution)
+            def mutate(r,c,s): object.__setattr__(r,field,value); raise ProviderResolutionError('private')
+            self.provider.action=mutate
+            self.denied(self.service.adopt(token)); self.assertFalse(list(self.stage.iterdir()))
+            self.provider.action=None
+        resolution=self.resolution()
+        def mutate_candidate(r,c,s): object.__setattr__(c,'original_name','changed.html'); raise ProviderResolutionError('deleted')
+        self.provider.action=mutate_candidate
+        self.denied(self.fetch(resolution)); self.assertFalse(list(self.stage.iterdir()))
+
+    def test_file_mutation_plus_typed_private_is_unknown_conflict_not_permission_claim(self):
+        from adapters.link_intake.errors import ProviderResolutionError
+        def conflict(r,c,stage):
+            (self.stage/stage.name).write_bytes(b'<html>different</html>')
+            raise ProviderResolutionError('private')
+        self.provider.action=conflict
+        fetched=self.fetch(); self.denied(fetched,'failed','staging_cleanup_failed')
+
+    def test_current_authority_revoked_or_unknown_after_parser_at_both_boundaries(self):
+        resolution=self.resolution()
+        for phase in ('fetch','adopt'):
+            for value in (False,None):
+                self.authority.allowed=True
+                def revoke(*args): self.authority.allowed=value; return None
+                self.provider.action=revoke
+                token,stage=self.inject(resolution) if phase=='adopt' else (None,None)
+                with self.subTest(phase=phase,value=value),patch.object(self.client,'service',wraps=self.client.service) as calls:
+                    receipt=self.service.adopt(token) if phase=='adopt' else self.fetch(resolution)
+                self.denied(receipt,'needs_authorization','current_authority_required'); calls.assert_not_called()
+                if phase=='fetch': self.assertFalse(list(self.stage.iterdir()))
+                else: self.assertTrue((self.stage/stage.name).exists()); self.fetcher.discard(stage); del self.service._staged[token]
+
+    def test_adopt_wrong_candidate_membership_refuses_before_parser_and_core(self):
+        resolution=self.resolution(); token,stage=self.inject(resolution)
+        self.service._staged[token]['candidate']=replace(resolution.candidates[0],locator='locator:wrong')
+        with patch.object(self.client,'service',wraps=self.client.service) as calls:
+            self.denied(self.service.adopt(token))
+        calls.assert_not_called(); self.assertFalse(self.provider.seen); self.assertFalse(list(self.stage.iterdir()))
+
+    def test_unknown_core_effect_has_no_parser_resend_retry_or_gc(self):
+        from assisthub_core.core_protocol import CoreUnavailable
+        fetched=self.fetch()
+        with patch.object(self.client,'service',side_effect=CoreUnavailable('secret effect')) as calls:
+            first=self.service.adopt(fetched.result)
+        self.assertEqual(first.status,'unknown'); self.assertIsNone(first.original); calls.assert_called_once()
+        count=len(self.provider.seen)
+        self.provider.action=self.raises(AssertionError('never validate again'))
+        with patch.object(self.client,'service',side_effect=AssertionError('never resend')):
+            repeated=self.service.adopt(fetched.result)
+        self.assertEqual(repeated.status,'unknown'); self.assertEqual(len(self.provider.seen),count)
+        self.service.clock=lambda:datetime(2026,10,9,tzinfo=timezone.utc)
+        self.assertEqual(self.service.gc(),0); self.assertEqual(len(list(self.stage.iterdir())),1)
+
+    def test_non_html_without_validator_keeps_actual_core_policy(self):
+        self.service.providers=ProviderRegistry({'fixture':Provider(self.locators)})
+        self.transport.responses=[Response(PDF)]
+        resolution=self.service.resolve('https://example.org/item',{}).result
+        fetched=self.service.fetch(resolution,['original'])[0]
+        self.assertEqual(fetched.status,'ok')
+        adopted=self.service.adopt(fetched.result)
+        self.assertEqual(adopted.status,'ok'); self.assertEqual(adopted.original.mime,'application/pdf')
+        self.assertEqual((self.root/'blobs'/adopted.original.blob_ref).read_bytes(),PDF)
+
+    def test_optional_non_html_survives_html_validator_refusal(self):
+        from adapters.link_intake.errors import ProviderResolutionError
+        resolution=self.resolution(); candidate=resolution.candidates[0]
+        other=replace(candidate,candidate_id='binary',mime='application/pdf',kind='document')
+        resolution=replace(resolution,candidates=(candidate,other)); self.service._resolved.add(resolution)
+        self.provider.action=self.raises(ProviderResolutionError('unsupported'))
+        self.transport.responses=[Response(self.html),Response(PDF)]
+        failed,good=self.service.fetch(resolution,['original','binary'])
+        self.assertEqual(failed.status,'unavailable'); self.assertEqual(good.status,'ok')
+        adopted=self.service.adopt(good.result); self.assertEqual(adopted.status,'ok')
+        self.assertEqual(len(self.provider.seen),1); self.assertFalse(list(self.stage.iterdir()))
+
+    def test_matching_resolve_fallback_success_unchanged_then_validates_winning_owner(self):
+        from adapters.link_intake.errors import ProviderResolutionError
+        class Broken(Provider):
+            def resolve(inner,url,ctx): raise ProviderResolutionError('private')
+        broken=Broken(self.locators)
+        self.service.providers=ProviderRegistry({'broken':broken,'fixture':self.provider})
+        with patch.object(broken,'resolve',wraps=broken.resolve) as calls:
+            fetched=self.fetch()
+        self.assertEqual(fetched.status,'ok'); calls.assert_called_once(); self.assertEqual(len(self.provider.seen),1)
+
+    def test_host_revalidates_registry_literal_none_at_both_boundaries(self):
+        class Evil:
+            def __bool__(inner): raise AssertionError('no coercion')
+            def __repr__(inner): raise AssertionError('no display')
+        resolution=self.resolution()
+        for value in (True,False,0,{},Evil()):
+            for phase in ('fetch','adopt'):
+                token,stage=self.inject(resolution) if phase=='adopt' else (None,None)
+                with patch.object(self.registry,'validate_original',return_value=value),patch.object(self.client,'service',wraps=self.client.service) as calls:
+                    receipt=self.service.adopt(token) if phase=='adopt' else self.fetch(resolution)
+                self.denied(receipt); calls.assert_not_called(); self.assertFalse(list(self.stage.iterdir()))
+        fetched=self.fetch(resolution)
+        self.assertEqual(fetched.status,'ok')
+        self.assertEqual(self.service.adopt(fetched.result).status,'ok')
+
+    def test_pre_adopt_corrupt_binary_candidate_or_unissued_source_cannot_skip_binding(self):
+        resolution=self.resolution()
+        for corrupt in ('binary-candidate','source-identity'):
+            token,stage=self.inject(resolution)
+            if corrupt=='binary-candidate':
+                self.service._staged[token]['candidate']=replace(resolution.candidates[0],mime='application/pdf')
+            else:
+                self.service._staged[token]['resolution']=replace(resolution,source_id='unissued-identity')
+            with patch.object(self.client,'service',wraps=self.client.service) as calls:
+                self.denied(self.service.adopt(token))
+            calls.assert_not_called(); self.assertFalse(list(self.stage.iterdir()))
+        self.assertFalse(self.provider.seen)
