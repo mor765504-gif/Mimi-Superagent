@@ -78,7 +78,7 @@ def day_capacity(day, busy, policy=None, now=None, deadline=None):
     return max(0, int(available // 30) * 30)
 
 
-def plan(now, tasks, busy, policy=None, horizon_days=None, used_per_day=None):
+def _plan(now, tasks, busy, policy=None, horizon_days=None, used_per_day=None, existing_plans=()):
     """Return day_plans, unplaced/deferred minutes and the policy, without writes.
 
     Lead time and explicit earliest_start are respected in pass one. Tasks due
@@ -104,14 +104,14 @@ def plan(now, tasks, busy, policy=None, horizon_days=None, used_per_day=None):
         # estimate, then subtract booked effort, preserving totals across runs.
         remainder = task.get('remaining_minutes', estimate)
         remainder += (-estimate) % 30
-        left[task['task_id']] = _place(task, remainder, days, remaining_capacity, policy, plans, now, True,
-                                      commitments, used)
+        left[task['task_id']] = _place_stable(task, remainder, days, remaining_capacity, policy, plans, now, True,
+                                      commitments, used, existing_plans)
     for task in candidates:
         remaining, placed = left[task['task_id']]
         due = due_instant(task.get('due_at'), task.get('due_kind'))
         if remaining > 0 and due is not None and due <= horizon_end:
-            more, extra = _place(task, remaining, days, remaining_capacity, policy, plans, now, False,
-                                 commitments, used)
+            more, extra = _place_stable(task, remaining, days, remaining_capacity, policy, plans, now, False,
+                                 commitments, used, existing_plans)
             left[task['task_id']] = more, placed + extra
     unplaced, deferred = [], []
     for task in candidates:
@@ -142,7 +142,7 @@ def plan(now, tasks, busy, policy=None, horizon_days=None, used_per_day=None):
             'horizon_end': horizon_end.astimezone(timezone.utc).isoformat()}
 
 
-def _place(task, remaining, days, capacity, policy, plans, now, lead_time, busy, used):
+def _place(task, remaining, days, capacity, policy, plans, now, lead_time, busy, used, limits=None):
     due = due_instant(task.get('due_at'), task.get('due_kind'))
     earliest = datetime.fromisoformat(task['earliest_start']) if task.get('earliest_start') else None
     if lead_time and due is not None:
@@ -161,11 +161,14 @@ def _place(task, remaining, days, capacity, policy, plans, now, lead_time, busy,
             continue
         day_key = day.isoformat()
         available = capacity[day_key]
-        if due is not None:
+        if due is not None or earliest is not None:
             # Day plans have no clock times. Charge retained work and both
             # placement passes against the same deadline-bounded capacity.
-            before_due = day_capacity(day, busy, policy, now, deadline=due)
+            hard_begin = max(now, datetime.fromisoformat(task['earliest_start'])) if task.get('earliest_start') else now
+            before_due = day_capacity(day, busy, policy, hard_begin, deadline=due)
             available = min(available, max(0, before_due - used.get(day_key, 0)))
+        if limits is not None:
+            available = min(available, limits.get(day_key, 0))
         minutes = min(remaining, available) // 30 * 30
         if minutes < 30:
             continue
@@ -179,3 +182,52 @@ def _place(task, remaining, days, capacity, policy, plans, now, lead_time, busy,
         if remaining <= 0:
             break
     return remaining, placed
+
+
+def _place_stable(task, remaining, days, capacity, policy, plans, now, lead_time, busy, used, existing):
+    limits={}
+    for p in existing:
+        if p['task_id']==task['task_id']:
+            limits[p['plan_date']]=limits.get(p['plan_date'],0)+p['minutes']
+    retained=0
+    if limits and lead_time:
+        # Preserve old pieces before placing newly needed effort. Lead time is a
+        # soft preference; explicit earliest/due/capacity remain hard bounds.
+        remaining,retained=_place(task,remaining,days,capacity,policy,plans,now,False,busy,used,limits)
+        for p in plans:
+            if p['task_id']==task['task_id']:
+                p['pulled_forward']=False
+    remaining,extra=_place(task,remaining,days,capacity,policy,plans,now,lead_time,busy,used)
+    return remaining,retained+extra
+
+
+def plan(now, tasks, busy, policy=None, horizon_days=None, used_per_day=None, existing_plans=()):
+    """Hard feasibility, then due shortfall, then changed tasks and cross-day effort.
+
+    Compare the deadline-first allocation with a prior-date-first allocation. The
+    prior allocation wins only when it does not worsen deadline or total coverage.
+    This is a deterministic bounded heuristic, not a global optimizer.
+    """
+    tasks, busy, existing = list(tasks), list(busy), list(existing_plans)
+    baseline = _plan(now,tasks,busy,policy,horizon_days,used_per_day)
+    if not existing:
+        return baseline
+    stable = _plan(now,tasks,busy,policy,horizon_days,used_per_day,existing)
+    old = {}
+    for p in existing:
+        key=p['task_id'],p['plan_date']
+        old[key]=old.get(key,0)+p['minutes']
+
+    def score(result):
+        # Compare by task identity, so moving a deficit between tasks cannot be
+        # hidden by different-length lists of only missing tasks.
+        missing={e['task_id']:e['missing_minutes'] for e in result['unplaced']}
+        due_order=sorted(tasks,key=lambda t:(due_instant(t.get('due_at'),t.get('due_kind')) or
+                         datetime.max.replace(tzinfo=timezone.utc),t['task_id']))
+        risk=tuple(missing.get(t['task_id'],0) for t in due_order)
+        new={(p['task_id'],p['plan_date']):p['minutes'] for p in result['day_plans']}
+        keys=old.keys()|new.keys()
+        changed={k[0] for k in keys if old.get(k,0)!=new.get(k,0)}
+        movement=sum(abs(old.get(k,0)-new.get(k,0)) for k in keys)
+        return risk, len(changed), movement
+    return min((stable,baseline),key=score)

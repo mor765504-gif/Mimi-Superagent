@@ -535,7 +535,7 @@ class OuterCommandAbortTest(unittest.TestCase):
         self.assertEqual(self.store.conn.execute("SELECT count(*) FROM task_events").fetchone()[0], 0)
 
     def test_unimplemented_domain_commands_stay_unregistered(self):
-        for name in ("record_case", "update_case", "apply_interpretation"):
+        for name in ("apply_interpretation",):
             with self.subTest(name=name):
                 self.assertNotIn(name, c.NAMED_TOOLS)
                 with self.assertRaises(KeyError):

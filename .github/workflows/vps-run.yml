@@ -40,7 +40,7 @@ jobs:
           d="$RUNNER_TEMP/vps-ssh"; rm -rf "$d"; install -d -m 700 "$d"
           printf '%s\n' "$KEY" > "$d/id_ed25519" && chmod 600 "$d/id_ed25519"
           printf '%s\n' "$HOST_KEY" > "$d/known_hosts"
-          printf 'Host vps\n  HostName 103.69.128.18\n  User root\n  IdentityFile %s/id_ed25519\n  IdentitiesOnly yes\n  UserKnownHostsFile %s/known_hosts\n  StrictHostKeyChecking yes\n  ServerAliveInterval 30\n' "$d" "$d" > "$d/config"
+          printf 'Host vps\n  HostName 103.69.128.18\n  User root\n  IdentityFile %s/id_ed25519\n  IdentitiesOnly yes\n  UserKnownHostsFile %s/known_hosts\n  StrictHostKeyChecking yes\n  ServerAliveInterval 30\n  ProxyCommand sh -c '\''nc -z 127.0.0.1 7897 2>/dev/null && exec nc -X 5 -x 127.0.0.1:7897 %%h %%p || exec nc %%h %%p'\''\n' "$d" "$d" > "$d/config"
           echo "SSH_CFG=$d/config" >> "$GITHUB_ENV"
 
       - name: Upload release tarball

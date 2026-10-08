@@ -71,6 +71,11 @@ class ReminderProjection(unittest.TestCase):
                          "2026-10-03T08:00:00+00:00")
 
     def test_reminder_is_visible_but_never_becomes_planned_work_or_overload(self):
+        # This legacy semantic test already fixes historical NOW. Its elapsed
+        # host clock is fixed here; separate D13 tests cover actual elapsed time.
+        clock = patch('assisthub_core.store.time.monotonic', return_value=100.0)
+        clock.start()
+        self.addCleanup(clock.stop)
         self.assertEqual(self.project()["status"], "projected")
         plan = self.port.tool("plan_schedule")["data"]
         self.assertEqual(plan["unplaced"], [])
