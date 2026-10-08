@@ -456,3 +456,222 @@ class HTTPStatusResolutionTests(unittest.TestCase):
         receipt=self.service({'broken':Broken()}).resolve('https://example.org/item',{})
         self.assertEqual((receipt.status,receipt.reason),('failed','resolution_failed'))
         self.assertNotIn('synthetic-secret',json.dumps(receipt.to_dict()))
+
+class PayloadResolutionTests(unittest.TestCase):
+    def setUp(self):
+        self.temp=tempfile.TemporaryDirectory(prefix='link-payload-')
+        self.addCleanup(self.temp.cleanup); self.root=Path(self.temp.name)
+        self.stage=self.root/'stage'; self.stage.mkdir(mode=0o700)
+        self.clock=lambda:datetime(2026,10,7,0,1,tzinfo=timezone.utc)
+        self.authority=Authority(); self.binding=HostBinding('owner','task','current-selector')
+        self.retention=Retention(self.root/'retention',self.authority,existing_records=NoDomainRecords())
+        self.fetcher=SecureFetcher(self.stage,resolver=lambda h,p:['93.184.216.34'],
+                                  transport=Transport([]),clock=self.clock)
+        self.locators=EphemeralLocators(self.binding,clock=self.clock)
+
+    def error(self,reason):
+        from adapters.link_intake.errors import ProviderResolutionError
+        return ProviderResolutionError(reason)
+
+    def provider(self,reason):
+        outer=self
+        class PayloadProvider:
+            def can_handle(inner,url): return True
+            def resolve(inner,url,host_ctx): raise outer.error(reason)
+        return PayloadProvider()
+
+    def service(self,providers):
+        return LinkIntakeService(ProviderRegistry(providers),self.fetcher,None,
+                                 self.retention,self.binding,self.locators,clock=self.clock)
+
+    def test_finite_contract_generic_display_and_no_http_metadata(self):
+        from adapters.link_intake.errors import ProviderResolutionError
+        for reason in ('private','deleted','rate_limited','unavailable','unsupported'):
+            with self.subTest(reason=reason):
+                error=self.error(reason)
+                self.assertIs(type(error),ProviderResolutionError)
+                self.assertIsInstance(error,ValueError); self.assertEqual(error.reason,reason)
+                self.assertEqual(error.args,('provider_resolution_failed',))
+                self.assertEqual(str(error),'provider_resolution_failed')
+                self.assertEqual(repr(error),"ProviderResolutionError('provider_resolution_failed')")
+                self.assertFalse(hasattr(error,'http_status'))
+                with self.assertRaises(AttributeError): error.http_status=403
+
+    def test_constructor_bad_values_types_and_metadata_are_strict_and_sanitized(self):
+        from adapters.link_intake.errors import ProviderResolutionError
+        class SecretStr(str):
+            def __str__(inner): raise AssertionError('never stringify bad input')
+        for reason in (None,True,False,0,1,1.0,{},[],(),set(),SecretStr('private'),
+                       'PRIVATE',' private','private ','','secret=https://example.org/?token=synthetic-secret'):
+            with self.subTest(kind=type(reason).__name__),self.assertRaises(ValueError) as caught:
+                self.error(reason)
+            self.assertEqual(str(caught.exception),'invalid_provider_resolution_reason')
+            self.assertNotIn('synthetic-secret',repr(caught.exception))
+        for key in ('url','body','metadata','http_status'):
+            with self.subTest(key=key),self.assertRaises(TypeError) as caught:
+                ProviderResolutionError('private',**{key:'synthetic-secret'})
+            self.assertNotIn('synthetic-secret',str(caught.exception))
+
+    def test_registry_and_service_preserve_unanimous_typed_payload_categories(self):
+        from adapters.link_intake.errors import ProviderResolutionError
+        for reason in ('private','deleted','rate_limited','unavailable','unsupported'):
+            with self.subTest(reason=reason):
+                service=self.service({'a':self.provider(reason),'b':self.provider(reason)})
+                with self.assertRaises(ProviderResolutionError) as caught:
+                    service.providers.resolve('https://example.org/item',{})
+                self.assertEqual(caught.exception.reason,reason)
+                self.assertIsNone(caught.exception.__cause__); self.assertIsNone(caught.exception.__context__)
+                receipt=service.resolve('https://example.org/item',{})
+                self.assertEqual((receipt.status,receipt.reason),
+                                 ('needs_authorization' if reason=='private' else 'unavailable',reason))
+                self.assertIsNone(receipt.result); self.assertIsNone(receipt.original)
+                self.assertFalse(service._resolved); self.assertFalse(service._staged)
+                self.assertFalse(list(self.stage.iterdir()))
+
+    def test_matching_success_wins_over_every_typed_payload_failure(self):
+        for reason in ('private','deleted','rate_limited','unavailable','unsupported'):
+            with self.subTest(reason=reason):
+                service=self.service({'failure':self.provider(reason),'fixture':Provider(self.locators)})
+                receipt=service.resolve('https://example.org/item',{})
+                self.assertEqual(receipt.status,'ok'); self.assertEqual(receipt.result.source,'fixture')
+                self.assertIn(receipt.result,service._resolved)
+
+    def test_conflicting_payload_reasons_are_generic_in_both_provider_orders(self):
+        from itertools import combinations
+        reasons=('private','deleted','rate_limited','unavailable','unsupported')
+        for left,right in combinations(reasons,2):
+            for pair in ((left,right),(right,left)):
+                with self.subTest(pair=pair):
+                    receipt=self.service({'a':self.provider(pair[0]),'b':self.provider(pair[1])}).resolve('https://example.org/item',{})
+                    self.assertEqual((receipt.status,receipt.reason),('unavailable','unavailable'))
+
+    def test_untyped_unknown_conflict_never_declares_private_or_deleted(self):
+        class Unknown:
+            def can_handle(inner,url): return True
+            def resolve(inner,url,ctx):
+                error=ValueError('synthetic-secret'); error.reason='private'; error.http_status=401
+                raise error
+        for reason in ('private','deleted','rate_limited','unsupported'):
+            for providers in ({'known':self.provider(reason),'unknown':Unknown()},
+                              {'unknown':Unknown(),'known':self.provider(reason)}):
+                with self.subTest(reason=reason):
+                    receipt=self.service(providers).resolve('https://example.org/item',{})
+                    self.assertEqual((receipt.status,receipt.reason),('unavailable','unavailable'))
+                    self.assertNotIn('synthetic-secret',json.dumps(receipt.to_dict()))
+        receipt=self.service({'unknown':Unknown()}).resolve('https://example.org/item',{})
+        self.assertEqual((receipt.status,receipt.reason),('failed','resolution_failed'))
+
+    def test_nonmatching_and_broken_probe_never_supply_payload_classification(self):
+        outer=self
+        class Nonmatching:
+            def can_handle(inner,url): return False
+            def resolve(inner,url,ctx): raise outer.error('private')
+        class BrokenProbe:
+            def can_handle(inner,url): raise outer.error('deleted')
+        for provider in (Nonmatching(),BrokenProbe()):
+            receipt=self.service({'probe':provider}).resolve('https://example.org/item',{})
+            self.assertEqual((receipt.status,receipt.reason),('failed','resolution_failed'))
+        receipt=self.service({'known':self.provider('private'),'probe':BrokenProbe()}).resolve('https://example.org/item',{})
+        self.assertEqual((receipt.status,receipt.reason),('unavailable','unavailable'))
+        receipt=self.service({'known':self.provider('private'),'no':Nonmatching()}).resolve('https://example.org/item',{})
+        self.assertEqual((receipt.status,receipt.reason),('needs_authorization','private'))
+
+    def test_http_and_payload_consensus_keeps_actual_http_evidence(self):
+        from adapters.link_intake.fetch import FetchError
+        outer=self
+        class HTTP:
+            def __init__(inner,code): inner.code=code
+            def can_handle(inner,url): return True
+            def resolve(inner,url,ctx): raise FetchError('http_failed',http_status=inner.code)
+        for reason,code,status,display in (('private',403,'needs_authorization','http_access_denied'),
+                                          ('deleted',404,'unavailable','not_found'),
+                                          ('rate_limited',429,'unavailable','rate_limited'),
+                                          ('unavailable',503,'unavailable','http_unavailable')):
+            for providers in ({'p':self.provider(reason),'h':HTTP(code)}, {'h':HTTP(code),'p':self.provider(reason)}):
+                with self.subTest(reason=reason,code=code):
+                    service=outer.service(providers)
+                    with self.assertRaises(FetchError) as caught: service.providers.resolve('https://example.org/item',{})
+                    self.assertEqual(caught.exception.http_status,code)
+                    receipt=service.resolve('https://example.org/item',{})
+                    self.assertEqual((receipt.status,receipt.reason),(status,display))
+
+    def test_http_payload_disagreement_never_misdeclares_private_or_deleted(self):
+        from adapters.link_intake.fetch import FetchError
+        class HTTP:
+            def __init__(inner,code): inner.code=code
+            def can_handle(inner,url): return True
+            def resolve(inner,url,ctx): raise FetchError('http_failed',http_status=inner.code)
+        for reason,code in (('private',404),('deleted',403),('private',429),('unsupported',503),('deleted',500)):
+            for providers in ({'p':self.provider(reason),'h':HTTP(code)}, {'h':HTTP(code),'p':self.provider(reason)}):
+                with self.subTest(reason=reason,code=code):
+                    receipt=self.service(providers).resolve('https://example.org/item',{})
+                    self.assertEqual((receipt.status,receipt.reason),('unavailable','unavailable'))
+        service=self.service({'p':self.provider('private'),'auth':HTTP(403),'notfound':HTTP(404)})
+        self.assertEqual((service.resolve('https://example.org/item',{}).status,
+                          service.resolve('https://example.org/item',{}).reason),('unavailable','unavailable'))
+
+    def test_reason_mutation_cannot_promote_classification(self):
+        error=self.error('unsupported')
+        for name,value in (('reason','private'),('_reason','deleted'),('_declared_reason','private')):
+            with self.subTest(name=name),self.assertRaises(AttributeError): setattr(error,name,value)
+        error.__dict__['reason']='private'
+        self.assertEqual(error.reason,'unsupported')
+        error.args=('synthetic-secret',)
+        self.assertEqual(str(error),'provider_resolution_failed')
+        self.assertNotIn('synthetic-secret',repr(error))
+        # Even invasive storage mutation is revalidated against constructor intent.
+        object.__setattr__(error,'_reason','private')
+        class Corrupt:
+            def can_handle(inner,url): return True
+            def resolve(inner,url,ctx): raise error
+        receipt=self.service({'corrupt':Corrupt()}).resolve('https://example.org/item',{})
+        self.assertEqual((receipt.status,receipt.reason),('failed','resolution_failed'))
+        service=self.service({'good':self.provider('deleted'),'corrupt':Corrupt()})
+        self.assertEqual((service.resolve('https://example.org/item',{}).status,
+                          service.resolve('https://example.org/item',{}).reason),('unavailable','unavailable'))
+
+    def test_invalid_mutated_storage_and_custom_subclasses_fail_closed_without_methods(self):
+        from adapters.link_intake.errors import ProviderResolutionError
+        class Malicious(ProviderResolutionError):
+            def __getattribute__(inner,name):
+                if name in ('reason','_reason','_declared_reason'): raise AssertionError('no subclass metadata calls')
+                return super().__getattribute__(name)
+            def __str__(inner): raise AssertionError('never stringify a leaf error')
+        for value in (True,{},[],None,'secret=synthetic-secret'):
+            error=self.error('private'); object.__setattr__(error,'_reason',value)
+            with self.subTest(value=type(value).__name__):
+                service=self.service({})
+                with patch.object(service.providers,'resolve',side_effect=error): receipt=service.resolve('https://example.org/item',{})
+                self.assertEqual((receipt.status,receipt.reason),('failed','resolution_failed'))
+                self.assertNotIn('synthetic-secret',json.dumps(receipt.to_dict()))
+        malicious=Malicious('private')
+        class Bad:
+            def can_handle(inner,url): return True
+            def resolve(inner,url,ctx): raise malicious
+        receipt=self.service({'bad':Bad()}).resolve('https://example.org/item',{})
+        self.assertEqual((receipt.status,receipt.reason),('failed','resolution_failed'))
+        self.assertEqual(self.service({'bad':Bad(),'fixture':Provider(self.locators)}).resolve('https://example.org/item',{}).status,'ok')
+        service=self.service({})
+        with patch.object(service.providers,'resolve',side_effect=malicious): receipt=service.resolve('https://example.org/item',{})
+        self.assertEqual((receipt.status,receipt.reason),('failed','resolution_failed'))
+
+    def test_service_revalidates_finite_error_directly(self):
+        for reason in ('private','deleted','rate_limited','unavailable','unsupported'):
+            service=self.service({})
+            with patch.object(service.providers,'resolve',side_effect=self.error(reason)):
+                receipt=service.resolve('https://example.org/item',{})
+            self.assertEqual((receipt.status,receipt.reason),('needs_authorization' if reason=='private' else 'unavailable',reason))
+
+    def test_current_host_authority_pre_and_post_checks_remain_real(self):
+        self.authority.allowed=False; service=self.service({'p':self.provider('private'),'fixture':Provider(self.locators)})
+        with patch.object(service.providers,'resolve',side_effect=AssertionError('precheck first')) as call:
+            receipt=service.resolve('https://example.org/item',{})
+        call.assert_not_called(); self.assertEqual(receipt.reason,'current_authority_required')
+        self.authority.allowed=True; outer=self
+        class Revoke(Provider):
+            def resolve(inner,url,ctx):
+                result=super().resolve(url,ctx); outer.authority.allowed=False; return result
+        service=self.service({'p':self.provider('unsupported'),'fixture':Revoke(self.locators)})
+        receipt=service.resolve('https://example.org/item',{})
+        self.assertEqual((receipt.status,receipt.reason),('needs_authorization','current_authority_required'))
+        self.assertFalse(service._resolved)
