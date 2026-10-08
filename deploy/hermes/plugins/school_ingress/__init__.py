@@ -87,6 +87,99 @@ _results={}
 _events_lock=threading.Lock()
 
 
+@dataclass(frozen=True)
+class StudentTerminalOutcome:
+    """Process-local terminal receipt; never admission or a durable replay ledger."""
+    state: str
+    operation: str
+    args_json: str
+    event_binding: tuple
+    receipt: object = None
+
+
+def _student_binding(event):
+    source=event.source
+    return (source.user_id,source.chat_id,'secretary-school',event.message_id,event.text,
+            getattr(source.platform,'value',None),source.message_id,_native_profile(source))
+
+
+def _register_student_event(event,record):
+    # This pre-auth hook records identity ONLY, including attachments for refusal.
+    # No file read/registration, signing, broker call or authority is inferred here.
+    key=_event_key(record);now=time.time()
+    record=dict(record,student_binding=_student_binding(event),
+                student_media=bool(event.media_urls or getattr(event,'media_types',None)))
+    with _events_lock:
+        for old_key,(expiry,_) in list(_events.items()):
+            if expiry<=now and not isinstance(_results.get(old_key),StudentTerminalOutcome):
+                _events.pop(old_key,None);_results.pop(old_key,None)
+        old=_events.get(key)
+        if old is not None and old[1]!=record:raise ValueError('native_event_conflict')
+        if key not in _events and len(_events)>=128:raise ValueError('turn_registry_full')
+        _events[key]=(now+300,record)
+
+
+async def _student_terminal(native_event):
+    from adapters.secretary_school.school_commands import parse_command,STUDENT_COMMANDS
+    from adapters.secretary_school.turn_auth import canonical
+    import asyncio
+    parsed=parse_command(getattr(native_event,'text',None))
+    operation,args=parsed if parsed else ('',{})
+    args_json=canonical(args).decode()
+    event_binding=()
+    try:
+        config=binding();source=native_event.source
+        event_binding=_student_binding(native_event)
+        who=session_identity()
+        if (parsed is None or operation not in STUDENT_COMMANDS or
+                not native_event.text.startswith('student ') or getattr(native_event,'internal',False) or
+                native_event.allow_gateway_control is not True or
+                event_binding[5] not in ('feishu','lark') or event_binding[7]!='school' or
+                source.profile!='school' or source.user_id!=config['SCHOOL_OWNER_ID'] or
+                source.chat_id!=config['SCHOOL_CHAT_ID'] or not isinstance(native_event.message_id,str) or
+                not native_event.message_id or source.message_id!=native_event.message_id or
+                _event_key(who)!=event_binding[:4]):
+            raise ValueError('student_binding_invalid')
+        key=_event_key(who)
+        with _events_lock:
+            expiry,registered=_events.get(key,(0,None))
+            if (expiry<=time.time() or registered is None or
+                    registered.get('student_binding')!=event_binding or registered.get('student_media') or
+                    registered['text']!=native_event.text or native_event.media_urls or native_event.media_types):
+                raise ValueError('current_native_student_required')
+            previous=_results.get(key)
+            if previous is not None:
+                if (type(previous) is StudentTerminalOutcome and previous.event_binding==event_binding and
+                        previous.operation==operation and previous.args_json==args_json):return previous
+                raise ValueError('student_claim_conflict')
+            # Claim synchronously before signing/awaiting. Timeout/cancellation keeps it unknown.
+            unknown=StudentTerminalOutcome('unknown',operation,args_json,event_binding)
+            _results[key]=unknown
+            signed_event={k:registered[k] for k in ('sender','chat','profile','event_id','text')}
+    except Exception:
+        return StudentTerminalOutcome('refused',operation,args_json,event_binding)
+    try:
+        from adapters.secretary_school.broker import BrokerClient,_validate_student_response
+        credential=signer().issue(signed_event,operation,args)
+        receipt=await asyncio.wait_for(BrokerClient(config['SCHOOL_BROKER_SOCKET'],timeout=2).call(
+            operation,args,credential),timeout=2)
+        _validate_student_response(operation,args,receipt)
+        # A transport/unconfigured or generic failure response cannot prove that
+        # a downstream send/write did not occur. Only typed business refusals
+        # or actual success receipts establish a confirmed result after claim.
+        if receipt.get('status') in ('failed','unavailable'):
+            return unknown
+        state='refused' if receipt.get('applied') is False else 'completed'
+        terminal=StudentTerminalOutcome(state,operation,args_json,event_binding,receipt)
+        with _events_lock:
+            if _results.get(key) is unknown:_results[key]=terminal
+            return _results[key]
+    except asyncio.CancelledError:
+        raise  # Claim remains unknown; cancellation does not undo a broker effect.
+    except Exception:
+        return unknown
+
+
 def binding():
     from agent.secret_scope import get_secret, is_multiplex_active
     if is_multiplex_active() or os.environ.get('HERMES_GATEWAY_PROFILES') or os.environ.get('HERMES_PROFILES'):
@@ -198,6 +291,10 @@ def pre_gateway_dispatch(event=None, **kwargs):
                 who['profile']!='secretary-school' or not who['event_id'] or getattr(event,'internal',False)):
             raise ValueError('untrusted_gateway')
         record=dict(who,text=event.text or '')
+        from adapters.secretary_school.school_commands import is_student_boundary
+        if is_student_boundary(event.text):
+            _register_student_event(event,record)
+            return None
         paths=getattr(event,'media_urls',[]) or []
         with _events_lock:
             previous=_events.get(_event_key(who),(0,None))[1]
@@ -229,7 +326,7 @@ def pre_gateway_dispatch(event=None, **kwargs):
         with _events_lock:
             now=time.time()
             for key, (expiry, _) in list(_events.items()):
-                if expiry<=now:
+                if expiry<=now and not isinstance(_results.get(key),StudentTerminalOutcome):
                     _events.pop(key,None);_results.pop(key,None)
             if len(_events)>=128: raise ValueError('turn_registry_full')
             key=_event_key(who)
@@ -272,8 +369,10 @@ def _current_event():
 def _learning_context(**kwargs):
     try:
         event=_current_event()
-        from adapters.secretary_school.school_commands import parse_command
+        from adapters.secretary_school.school_commands import parse_command,STUDENT_COMMANDS
         command=parse_command(event['text'])
+        if command is not None and command[0] in STUDENT_COMMANDS:
+            return {'context':'Student commands require the admitted native terminal; no pre-LLM effect.'}
         key=_event_key(event)
         with _events_lock:
             result=_results.get(key)
@@ -310,7 +409,10 @@ def pre_llm_call(user_message=None, **kwargs):
     return {'context':'\n'.join(parts)} if parts else None
 
 
-async def pre_command(surface='', command='', native_stop_event=None, native_stop_admitted=False, **kwargs):
+async def pre_command(surface='', command='', native_stop_event=None, native_stop_admitted=False,
+                      native_student_event=None,native_student_admitted=False,**kwargs):
+    if surface=='gateway' and command=='student' and native_student_admitted is True:
+        return await _student_terminal(native_student_event)
     # Only the narrow post-admission native patch supplies this event. The normal
     # idle observer supplies no event and must not cancel again or use ambient identity.
     if surface!='gateway' or command!='stop' or native_stop_admitted is not True:

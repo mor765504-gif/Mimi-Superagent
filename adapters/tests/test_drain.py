@@ -223,19 +223,37 @@ class SigtermTest(unittest.TestCase):
         env["ASSISTHUB_CORE_SOCKET"] = dead_socket
         env["PYTHONPATH"] = "core:."
         env["PYTHONDONTWRITEBYTECODE"] = "1"
+        status_path = Path(root) / "drain_status.json"
+        deadline = time.monotonic() + 5
         proc = subprocess.Popen(
             [sys.executable, "-m", "adapters.drain", "--poll-interval", "30", "--backoff-cap", "1"],
             cwd=str(REPO_ROOT), env=env)
         try:
-            time.sleep(0.4)
+            while True:
+                startup_code = proc.poll()
+                self.assertIsNone(
+                    startup_code,
+                    "drainer exited before status readiness: returncode=%r" % startup_code)
+                remaining = deadline - time.monotonic()
+                self.assertGreater(
+                    remaining, 0,
+                    "drainer did not publish valid status before deadline; returncode=%r" % proc.poll())
+                if status_path.exists():
+                    ready_status = json.loads(status_path.read_text("utf-8"))
+                    self.assertIn("core_reachable", ready_status)
+                    self.assertIn("last_cycle_at", ready_status)
+                    break
+                time.sleep(min(0.01, remaining))
+            self.assertGreater(
+                deadline - time.monotonic(), 0,
+                "status readiness consumed the shutdown deadline")
             proc.send_signal(signal.SIGTERM)
-            code = proc.wait(timeout=5)
+            code = proc.wait(timeout=max(0, deadline - time.monotonic()))
         finally:
             if proc.poll() is None:
                 proc.kill()
                 proc.wait()
         self.assertEqual(code, 0)
-        status_path = Path(root) / "drain_status.json"
         self.assertTrue(status_path.exists())
         status = json.loads(status_path.read_text("utf-8"))
         self.assertIn("core_reachable", status)
