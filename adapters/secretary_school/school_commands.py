@@ -6,17 +6,22 @@ STUDENT_COMMANDS = frozenset(('submit_student_deadline', 'read_admin_case', 'cre
     'set_admin_phase', 'request_admin_supplement', 'decide_admin_case', 'close_admin_case'))
 
 
+def is_student_boundary(text):
+    """Batch classification only; neither admission nor permission to execute."""
+    return isinstance(text,str) and text.startswith(('student ','/student '))
+
+
 def parse_command(text):
     if not isinstance(text, str):
         return None
     token = r'([A-Za-z0-9_.:-]{1,128})'
-    match = re.fullmatch(r'/student deadline '+token+' '+token, text)
+    match = re.fullmatch(r'(?:/student|student) deadline '+token+' '+token, text)
     if match:
         return 'submit_student_deadline', dict(school_selector=match[1], task_id=match[2])
-    match = re.fullmatch(r'/student case read '+token+' '+token, text)
+    match = re.fullmatch(r'(?:/student|student) case read '+token+' '+token, text)
     if match:
         return 'read_admin_case', dict(admin_selector=match[1], case_id=match[2])
-    match = re.fullmatch(r'/student case create '+token+r' (.{1,4000})', text)
+    match = re.fullmatch(r'(?:/student|student) case create '+token+r' (.{1,4000})', text)
     if match:
         try:
             def unique(pairs):
@@ -32,7 +37,7 @@ def parse_command(text):
             return 'create_admin_case', dict(intent, admin_selector=match[1])
         except (ValueError, TypeError):
             return None
-    match = re.fullmatch(r'/student admin (set_admin_phase|request_admin_supplement|decide_admin_case|close_admin_case) '+token+r' (.{1,8000})', text)
+    match = re.fullmatch(r'(?:/student|student) admin (set_admin_phase|request_admin_supplement|decide_admin_case|close_admin_case) '+token+r' (.{1,8000})', text)
     if match:
         try:
             from assisthub_core import contracts as c

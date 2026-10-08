@@ -326,6 +326,22 @@ class U3CreateIntentTests(unittest.TestCase):
         from adapters.secretary_school.core_runtime import StudentCreateIntentVerifier
         return StudentCreateIntentVerifier(self.auth)
 
+    def test_native_literal_and_slash_preserve_original_text_and_create_key(self):
+        from adapters.secretary_school.core_port import student_create_request_key
+        from adapters.secretary_school.school_commands import parse_command
+        keys=[]
+        for prefix in ('student ','/student '):
+            event=dict(self.event,text=prefix+'case create admin '+json.dumps({'kind':'exchange','subject':'application'}))
+            self.assertEqual(parse_command(event['text']),('create_admin_case',self.args))
+            credential=self.signer.issue(event,'create_admin_case',self.args)
+            verified=self.wrapper().verify_create_intent(credential,**self.args)
+            self.assertEqual(verified,event)
+            self.assertEqual(verified['text'],event['text'])
+            keys.append(student_create_request_key('legacy','shared',verified,'exchange','application'))
+            renewed=self.signer.issue(event,'create_admin_case',self.args)
+            self.assertEqual(self.wrapper().verify_create_intent(renewed,**self.args),event)
+        self.assertEqual(keys[0],keys[1])
+
     def test_real_verified_event_after_consumed_nonce_and_stable_renewed_credential(self):
         credential=self.signer.issue(self.event,'create_admin_case',self.args)
         self.auth.verify(credential,'create_admin_case',self.args)
