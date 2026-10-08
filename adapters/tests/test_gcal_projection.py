@@ -523,8 +523,7 @@ class ClientTest(unittest.TestCase):
                 self.assertNotIsInstance(cm.exception, (GoogleRejected, GoogleUnknown, GoogleConflict))
 
 
-if __name__ == "__main__":
-    unittest.main()
+
 
 
 class AuthTest(unittest.TestCase):
@@ -583,3 +582,97 @@ class AuthTest(unittest.TestCase):
             auth.finish(self.tmp / "pending.json", self.tmp / "creds.json",
                         "http://localhost:1/?state=%s&code=x" % q["state"][0], http=http)
         self.assertFalse((self.tmp / "creds.json").exists())
+
+class StablePlannerCalendarTransportTest(unittest.TestCase):
+    """Actual Store planner → schedule → projection → CalendarClient → HTTP boundary."""
+    def setUp(self):
+        from assisthub_core import store as st
+        self.tmp=Path(tempfile.mkdtemp())
+        self.store=st.Store(self.tmp/'core.db',self.tmp/'blobs')
+        self.http=CalendarHttp()
+        self.client=self.http.client()
+        self.state={}
+        self.work=self.store.command('record_task',{'title':'Synthetic long work'},NOW)['task']['task_id']
+        self.store.conn.execute('UPDATE tasks SET estimate_minutes=1200 WHERE task_id=?',(self.work,))
+        self.store.conn.commit()
+
+    def tearDown(self):
+        self.store.close()
+        shutil.rmtree(self.tmp)
+
+    def project(self):
+        from assisthub_core.events import get_schedule
+        wanted=projection.desired_events(get_schedule(self.store.conn,NOW,14))
+        return wanted,projection.reconcile(self.state,wanted,self.client,NOW)
+
+    def test_actual_create_repeat_noop_and_minimal_update_readback(self):
+        first=self.store.command('plan_schedule',{},NOW)
+        wanted,receipt=self.project()
+        self.assertGreater(receipt['created'],2)
+        self.assertEqual(receipt['readback_mismatch'],[])
+        for key,body in wanted.items():
+            got=self.client.get(body['id'])
+            self.assertTrue(projection.readback_ok(body,got))
+            self.assertEqual(got['extendedProperties']['private']['assisthub_key'],key)
+        before=[tuple(r) for r in self.store.conn.execute('SELECT * FROM day_plans ORDER BY plan_id')]
+        calls=len(self.http.requests)
+        repeat=self.store.command('plan_schedule',{},NOW+timedelta(seconds=1))
+        again,receipt=self.project()
+        self.assertFalse(repeat['applied'])
+        self.assertEqual(repeat['plan_run_id'],first['plan_run_id'])
+        self.assertEqual(len(self.http.requests),calls)
+        self.assertEqual(again,wanted)
+        self.assertEqual(before,[tuple(r) for r in self.store.conn.execute('SELECT * FROM day_plans ORDER BY plan_id')])
+        # Increase effort: unchanged assignments keep IDs/content; only last day's
+        # minutes update and any necessary new day is created.
+        self.store.conn.execute('UPDATE tasks SET estimate_minutes=1260 WHERE task_id=?',(self.work,))
+        self.store.conn.commit()
+        self.store.command('plan_schedule',{},NOW)
+        changed,receipt=self.project()
+        self.assertEqual(receipt['updated'],1)
+        self.assertEqual(receipt['deleted'],0)
+        self.assertEqual(receipt['readback_mismatch'],[])
+        puts=[req for req in self.http.requests[calls:] if req[0]=='PUT']
+        self.assertEqual(len(puts),1)
+        self.assertIn('If-Match',puts[0][2])
+        for body in changed.values():
+            self.assertTrue(projection.readback_ok(body,self.client.get(body['id'])))
+
+    def test_manual_move_plus_new_due_changes_only_necessary_keys(self):
+        self.store.command('plan_schedule',{},NOW)
+        old,_=self.project()
+        self.store.command('move_day_plan',{'task_id':self.work,'from_date':'2026-09-25','to_date':'2026-09-29'},NOW)
+        urgent=self.store.command('record_task',{'title':'Synthetic urgent','due':'2026-09-25'},NOW)['task']['task_id']
+        self.store.command('plan_schedule',{},NOW)
+        new,result=self.project()
+        moved='day:%s:2026-09-29'%self.work
+        retired='day:%s:2026-09-25'%self.work
+        self.assertIn(moved,new)
+        self.assertNotIn(retired,new)
+        self.assertEqual(result['deleted'],1)
+        self.assertEqual(result['created'],2)  # manual target and new urgent task
+        self.assertEqual(result['updated'],0)
+        for key in old.keys()&new.keys():
+            self.assertEqual(old[key],new[key])
+        self.assertTrue(any(key.startswith('day:'+urgent+':') for key in new))
+        self.assertEqual(self.store.conn.execute("SELECT SUM(minutes) FROM day_plans WHERE task_id=? AND status='locked' AND plan_date='2026-09-29'",(self.work,)).fetchone()[0],360)
+
+    def test_phone_edit_during_conditional_update_is_drift_without_core_write(self):
+        self.store.command('plan_schedule',{},NOW)
+        wanted,_=self.project()
+        self.store.conn.execute('UPDATE tasks SET estimate_minutes=1260 WHERE task_id=?',(self.work,))
+        self.store.conn.commit()
+        self.store.command('plan_schedule',{},NOW)
+        before=list(self.store.conn.iterdump())
+        self.http.edit_after_get=True
+        changed,result=self.project()
+        self.assertEqual(result['updated'],0)
+        self.assertEqual(result['drift'][0]['kind'],'etag_changed_during_write')
+        key=result['drift'][0]['key']
+        self.assertEqual(self.http.google.events[changed[key]['id']]['summary'],'User changed this after GET')
+        self.assertEqual(before,list(self.store.conn.iterdump()))
+        self.assertEqual(projection.reconcile(self.state,changed,self.client,NOW)['updated'],0)
+
+
+if __name__ == "__main__":
+    unittest.main()

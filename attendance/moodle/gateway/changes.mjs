@@ -19,6 +19,13 @@ function content(value) {
 }
 export function contentHash(value) { return createHash('sha256').update(JSON.stringify(content(value))).digest('hex'); }
 const successful = r => ['ok','empty'].includes(r?.outcome) && !(r.coverage_gaps?.length);
+const isStructuralGap = g => g.name.startsWith('module:') || g.name.startsWith('cm:') || /^section:.*:parent_section_not_listed$/.test(g.name);
+const fatalCatalogGaps = (r, course_id) => (r?.coverage_gaps ?? []).filter(g => {
+  if (isStructuralGap(g)) return false;
+  const match = g.name.match(/^(?:course|section|cm|module):([^:]+)/);
+  if (match && String(match[1]) !== String(course_id)) return false;
+  return true;
+});
 const surfaceOf = object => object.module_type==='assign' ? 'assignment' : object.module_type==='forum' ? 'forum' : ['resource','folder'].includes(object.module_type) ? 'file' : ['url','lti'].includes(object.module_type) ? 'external' : 'catalog';
 const gapFor = (name,r) => ({name,status:['denied','login_required'].includes(r?.outcome)?'inaccessible':'not_checked'});
 const safeRead = async fn => {try {return await fn();} catch {return failure('g5','unavailable','read_failed');}};
@@ -76,8 +83,11 @@ export async function detectChanges(transport,scope,checkpoint={}, {
     else {
       const refresh=needsCatalog(entry);
       if(refresh) {
-        if(!successful(catalogReply)) addGap(catalogReply);
-        else {
+        const fatalGaps=fatalCatalogGaps(catalogReply,course_id);
+        if(!['ok','partial','empty'].includes(catalogReply?.outcome) || catalogReply?.data?.cursor || fatalGaps.length) {
+          local.push(...(fatalGaps.length ? fatalGaps.map(g=>({...g,name:`${key}:${g.name}`})) : [gapFor(key,catalogReply)]));
+          if(catalogReply?.data?.cursor) cursors[key]=catalogReply.data.cursor;
+        } else {
           next.catalog_checked_at=started;
           const objects=(catalogReply.data?.objects ?? []).filter(o=>String(o.course_id ?? o.object_ref?.course_id)===String(course_id));
           next.objects=objects.filter(o=>surfaceOf(o)===surface);

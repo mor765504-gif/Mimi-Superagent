@@ -28,6 +28,7 @@ from datetime import datetime, timedelta, timezone
 
 from ..contracts import make_tool_response
 from ..projections import is_submitted
+from ..brief_revision import brief_revision, notification_state
 
 LOCAL_TZ = timezone(timedelta(hours=8))
 WEEKDAYS = ("周一", "周二", "周三", "周四", "周五", "周六", "周日")
@@ -137,14 +138,14 @@ def cost_section(response, ledger_ever_used=True):
             "unknown_cost_calls": data.get("unknown_cost_calls", 0)}
 
 
-def tasks_section(groups):
+def tasks_section(groups, *, include_moodle=False):
     """Open tasks from tasks.open_tasks: overdue and today listed, the rest counted.
     Tasks projected from Moodle are left out here because the deadlines section already
     lists that assignment; showing both would read as two separate things to do."""
     if groups is None:
         return _section_from_error("tasks unreadable")
     brief_fields = ("task_id", "title", "due_at", "due_kind")
-    groups = {k: [t for t in (v or []) if t.get("origin") != "moodle"] for k, v in groups.items()}
+    groups = {k: [t for t in (v or []) if include_moodle or t.get("origin") != "moodle"] for k, v in groups.items()}
     listed = {k: [{f: t.get(f) for f in brief_fields} for t in groups.get(k) or []] for k in ("overdue", "today")}
     status = "ok" if (listed["overdue"] or listed["today"]) else "empty"
     return {"status": status, **listed, "upcoming_count": len(groups.get("upcoming") or []),
@@ -177,7 +178,10 @@ def schedule_section(schedule):
     unplaced = schedule.get('unplaced') or []
     return {'status': 'ok' if commitments or work or unfinished or unplaced else 'empty',
             'today_commitments': commitments, 'today_work': work, 'unfinished_yesterday': unfinished,
-            'unplaced': unplaced, 'changed_locked_days': schedule.get('changed_locked_days') or [], 'gaps': []}
+            'unplaced': unplaced, 'changed_locked_days': schedule.get('changed_locked_days') or [],
+            'lock_conflicts':schedule.get('lock_conflicts') or [],
+            'gaps':['locked assignment conflicts with current constraints: %s on %s' %
+                    (c['task_id'],c['plan_date']) for c in schedule.get('lock_conflicts') or []]}
 
 
 def actions_section(response):
@@ -339,26 +343,40 @@ def reconcile_section(assessments, coverage, receipts=None):
 
 def get_brief(now, moodle_rows, attendance_response, overview_response, cost_response, ledger_ever_used=True,
               task_groups=None, waiting_groups=None, schedule=None, actions=None, google_rows=None,
-              reconcile=None):
+              reconcile=None, canonical_inputs=None, last_notified_revision=None):
     today = now.astimezone(LOCAL_TZ).date()
     system = system_section(overview_response)
     sections = {
         "schedule": schedule_section(schedule),
-        "tasks": tasks_section(task_groups),
+        "tasks": tasks_section(task_groups, include_moodle=canonical_inputs is not None),
         "waiting": waiting_section(waiting_groups),
         "actions": actions_section(actions),
         "attendance": attendance_section(attendance_response, today),
-        "deadlines": deadlines_section(moodle_rows, now, system.get("moodle_color")),
+        "deadlines": (deadlines_section(moodle_rows, now, system.get("moodle_color")) if canonical_inputs is None
+                      else {"status":"empty","overdue":[],"due_soon":[],"gaps":[],
+                            "authority":"canonical_tasks"}),
         "system": system,
         "ai_cost": cost_section(cost_response, ledger_ever_used),
     }
-    if google_rows is not None:  # older callers pass nothing: no mail/drive sections at all
+    if canonical_inputs is not None:
+        pending = canonical_inputs['pending_interpretations']
+        sections['interpretation'] = {'status':'unknown' if canonical_inputs['gaps'] else 'empty',
+            'pending_count':len(pending),'pending':pending,
+            'source_freshness':canonical_inputs['source_freshness'],'gaps':canonical_inputs['gaps']}
+        sections['mail'] = {'status':'unknown' if any(p['source']=='gmail' for p in pending) else 'empty',
+                           'authority':'canonical_tasks_waiting_events','gaps':[]}
+        if google_rows is not None:
+            sections['drive'] = drive_section(google_rows.get('file'), now)
+    if google_rows is not None and canonical_inputs is None:  # legacy compatibility only
         sections["mail"] = mail_section(google_rows.get("email"), google_rows.get("sent_thread"), now,
                                         extract_rows=google_rows.get("email_extract"))
         sections["drive"] = drive_section(google_rows.get("file"), now)
-    if reconcile is not None:  # optional projection; absent unless the caller supplies assessments
+    if reconcile is not None and canonical_inputs is None:  # legacy compatibility only
         sections["reconcile"] = reconcile_section(reconcile.get("assessments"), reconcile.get("coverage"),
                                                   reconcile.get("receipts"))
+    if canonical_inputs is None:
+        sections['interpretation'] = {'status':'unknown','pending_count':None,
+                                     'gaps':['canonical interpretation coverage not wired']}
     gaps = []
     for name, section in sections.items():
         if section["status"] == "unavailable":
@@ -368,5 +386,10 @@ def get_brief(now, moodle_rows, attendance_response, overview_response, cost_res
             **sections}
     pending = (len(sections["deadlines"].get("overdue") or []) + len(sections["deadlines"].get("due_soon") or [])
                + len(sections["tasks"].get("overdue") or []) + len(sections["tasks"].get("today") or []))
+    revision=brief_revision(data,canonical_inputs)
+    data['revision']=revision
+    data['notification']=notification_state(revision,last_notified_revision)
+    if canonical_inputs is not None:
+        pending += len(canonical_inputs['pending_interpretations'])
     return make_tool_response("get_brief", "unknown" if gaps else "ok", now.isoformat(), data=data,
                               coverage_gaps=gaps, pending_count=pending)
