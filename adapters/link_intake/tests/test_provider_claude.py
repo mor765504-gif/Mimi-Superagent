@@ -24,7 +24,8 @@ from assisthub_core.core_protocol import CoreClient
 from assisthub_core.server import CoreServer
 
 FIXTURES = Path(__file__).parent / 'fixtures' / 'claude'
-SCRATCH = Path('/tmp/assisthub-qle-20261007/resume-20261008/L-claude/tmp')
+# Canonical short local test root; no private user DB/session paths.
+SCRATCH = Path('/private/tmp/ah-qle-clsem9/tmp')
 URL = 'https://claude.ai/share/11111111-2222-4333-8444-555555555555'
 PUBLIC = (FIXTURES/'public.html').read_bytes()
 PUBLIC_IP = '93.184.216.34'
@@ -89,7 +90,8 @@ class ClaudeTests(unittest.TestCase):
                 owner.requests.append((self.path, self.headers['Host']))
                 status, headers, body = owner.responses.pop(0)
                 self.send_response(status)
-                self.send_header('Content-Type', 'text/html; charset=utf-8')
+                if not any(key.lower() == 'content-type' for key in headers):
+                    self.send_header('Content-Type', 'text/html; charset=utf-8')
                 for key, value in headers.items():
                     self.send_header(key, value)
                 if 'Content-Length' not in headers:
@@ -207,7 +209,8 @@ class ClaudeTests(unittest.TestCase):
             b'{"error":{"type":"private"}}', b'{"error":"deleted"}', b'{"error":"rate_limited"}']
         for body in bodies:
             with self.subTest(body=body):
-                self.responses = [(200, {}, body)]
+                headers = {'Content-Type':'application/json'} if body.startswith(b'{') else {}
+                self.responses = [(200, headers, body)]
                 receipt = self.resolve()
                 self.assertEqual((receipt.status, receipt.reason), ('unavailable', 'unavailable'))
                 self.assertIsNone(receipt.result)
@@ -370,6 +373,212 @@ class ClaudeTests(unittest.TestCase):
         with self.assertRaises(FetchError):
             provider.resolve(URL, {})
         self.assert_clean()
+
+
+class ClaudeSemanticTests(unittest.TestCase):
+    """Actual owner parser + local HTTP + real synthetic Core at both boundaries.
+
+    Reuse only the owned fixture setup, not inherited old capability methods.
+    """
+    setUp = ClaudeTests.setUp
+    close_http = ClaudeTests.close_http
+    resolve = ClaudeTests.resolve
+    assert_clean = ClaudeTests.assert_clean
+
+    def start_core(self):
+        env = patch.dict(os.environ, {'ASSISTHUB_MATERIAL_STAGING_DIR': str(self.stage)})
+        env.start()
+        self.addCleanup(env.stop)
+        server = CoreServer(self.root/'db', self.root/'blobs', self.root/'p.sock',
+                            host_socket_path=self.root/'h.sock', service_scopes={})
+        server.start()
+        self.addCleanup(server.stop)
+        client = CoreClient(self.root/'h.sock')
+        rpc_patch = patch.object(client, 'service', wraps=client.service)
+        self.rpc = rpc_patch.start()
+        self.addCleanup(rpc_patch.stop)
+        self.service.core = client
+
+    def staged(self, body=PUBLIC, headers=None):
+        resolution = self.resolve().result
+        self.assertIsNotNone(resolution)
+        self.responses = [(200, headers or {}, body)]
+        fetched, = self.service.fetch(resolution, ['original-html'])
+        return resolution, fetched
+
+    def assert_refused(self, receipt, expected=None):
+        self.assertIn(receipt.status, ('unavailable', 'failed'))
+        if expected is not None:
+            self.assertEqual((receipt.status, receipt.reason), expected)
+        self.assertIsNone(receipt.original)
+        self.assertIsNone(receipt.result)
+        self.rpc.assert_not_called()
+        self.assert_clean()
+        self.assertEqual(list((self.root/'blobs').iterdir()), [])
+
+    def negatives(self):
+        return {
+            'login': (FIXTURES/'login.html').read_bytes(),
+            'shell': (FIXTURES/'shell.html').read_bytes(),
+            'unknown-labels': (FIXTURES/'unknown_states.html').read_bytes(),
+            'other-canonical': PUBLIC.replace(b'555555555555', b'666666666666'),
+            'no-canonical': PUBLIC.replace(b'rel="canonical"', b'rel="other"'),
+            'empty-user': PUBLIC.replace(b'Explain a bounded leaf.', b' \n '),
+            'empty-assistant': PUBLIC.replace(b'Inspect the original page.', b'').replace(b'print("verified bytes")', b''),
+            'mismatched-close': PUBLIC.replace(b'</body>', b'</div>'),
+            'truncated-root': PUBLIC.rsplit(b'</body>', 1)[0],
+            'truncated-trailing-comment': PUBLIC+b'<!-- unfinished',
+            'truncated-trailing-tag': PUBLIC+b'<unfinished',
+            'trailing-outside-text': PUBLIC+b'outside document',
+        }
+
+    def test_class_declared_validator_literal_none_readonly_on_verified_stage(self):
+        resolution = self.resolve().result
+        candidate, = resolution.candidates
+        self.responses = [(200, {}, PUBLIC)]
+        stage = self.fetcher.fetch(candidate, URL)
+        descriptor = replace(stage)
+        before = (self.stage/stage.name).read_bytes()
+        with patch.object(self.fetcher, 'fetch', side_effect=AssertionError('validator must not refetch')), \
+             patch.object(self.fetcher, 'discard', side_effect=AssertionError('host owns deletion')), \
+             patch.object(self.locators, 'issue', side_effect=AssertionError('no new locator')):
+            self.assertIn('validate_original', ClaudeProvider.__dict__)
+            self.assertIsNone(self.provider.validate_original(resolution, candidate, stage))
+            self.assertIsNone(self.service.providers.validate_original(resolution, candidate, stage))
+        self.assertEqual(stage, descriptor)
+        self.assertEqual((self.stage/stage.name).read_bytes(), before)
+        self.assertEqual(len(self.requests), 2)
+        self.fetcher.discard(stage)
+        self.assert_clean()
+
+    def test_actual_different_supported_html_core_adoption_readback_both_validations(self):
+        self.start_core()
+        changed = PUBLIC.replace(b'Inspect the original page.', b'Actual acquisition is a later valid snapshot.')
+        with patch.object(ClaudeProvider, 'validate_original', autospec=True,
+                          side_effect=ClaudeProvider.validate_original) as validated:
+            resolution, fetched = self.staged(changed)
+            self.assertEqual(fetched.status, 'ok')
+            self.assertIsNone(fetched.original)
+            self.assertEqual(validated.call_count, 1)
+            adopted = self.service.adopt(fetched.result)
+            self.assertEqual(adopted.status, 'ok')
+            self.assertEqual(validated.call_count, 2)
+        self.assertEqual(self.rpc.call_count, 1)
+        self.assertEqual(self.rpc.call_args.args[:2], ('materials', 'adopt_original'))
+        self.assertEqual(set(self.rpc.call_args.args[2]), {'staged_name', 'declared_mime', 'original_name', 'source_ref'})
+        self.assertEqual(adopted.original.mime, 'text/html')
+        self.assertEqual(adopted.original.sha256, hashlib.sha256(changed).hexdigest())
+        self.assertEqual(adopted.original.source_ref['access'], 'public')
+        self.assertEqual(self.service.read(adopted.result,
+            lambda material: (self.root/'blobs'/material.blob_ref).read_bytes()), changed)
+        self.assertEqual(len(self.requests), 2, 'validator must not make a third fetch')
+        self.assertEqual(list(self.stage.iterdir()), [])
+
+    def test_actual_http200_semantic_fetch_negatives_no_rpc_material_and_cleanup(self):
+        self.start_core()
+        for label, body in self.negatives().items():
+            with self.subTest(label=label):
+                self.responses = [(200, {}, PUBLIC)]
+                before = len(self.requests)
+                resolution, fetched = self.staged(body)
+                self.assert_refused(fetched, ('unavailable', 'unavailable'))
+                self.assertEqual(len(self.requests), before+2)
+
+    def test_original_html_resolve_json_refetch_no_core_accepts_earlier_fetch_refusal(self):
+        self.start_core()
+        # Preserve the earlier RED scenario while allowing the new host's earlier
+        # fetch refusal. These HTTP headers accurately describe the sent JSON.
+        resolution, fetched = self.staged(b'{"error":{"type":"unknown"}}',
+            {'Content-Type':'application/json; charset=utf-8'})
+        receipt = self.service.adopt(fetched.result) if fetched.status == 'ok' else fetched
+        self.assert_refused(receipt)
+        self.assertEqual((fetched.status, fetched.reason), ('failed', 'representation_mismatch'))
+        self.assertEqual(len(self.requests), 2)
+
+    def test_pre_rpc_rereads_actual_html_semantics_and_host_cleans_refusal(self):
+        self.start_core()
+        for label, body in self.negatives().items():
+            with self.subTest(label=label):
+                self.responses = [(200, {}, PUBLIC)]
+                resolution, fetched = self.staged()
+                self.assertEqual(fetched.status, 'ok')
+                entry = self.service._staged[fetched.result]
+                # Trusted fixture replaces the descriptor with a fresh verified
+                # HTTP stage; validator does not mutate it. No hash/equality
+                # inspection protocol is being smuggled into the candidate.
+                self.fetcher.discard(entry['stage'])
+                self.responses = [(200, {}, body)]
+                entry['stage'] = self.fetcher.fetch(resolution.candidates[0], URL)
+                before = len(self.requests)
+                adopted = self.service.adopt(fetched.result)
+                self.assert_refused(adopted, ('unavailable', 'unavailable'))
+                self.assertEqual(len(self.requests), before)
+
+    def test_validator_rejects_untrusted_source_id_canonical_and_candidate_binding(self):
+        resolution = self.resolve().result
+        candidate, = resolution.candidates
+        self.responses = [(200, {}, PUBLIC)]
+        stage = self.fetcher.fetch(candidate, URL)
+        invalid = [
+            (replace(resolution, source='other'), candidate),
+            (replace(resolution, source_id='other-id'), candidate),
+            (replace(resolution, canonical_url=URL.replace('555555555555', '666666666666')), candidate),
+            (replace(resolution, access='private'), candidate),
+            (resolution, replace(candidate, candidate_id='other')),
+            (resolution, replace(candidate, mime='application/json')),
+        ]
+        for source, selection in invalid:
+            with self.subTest(source=source.source, source_id=source.source_id, candidate=selection.candidate_id):
+                with self.assertRaises(ProviderResolutionError) as raised:
+                    self.provider.validate_original(source, selection, stage)
+                self.assertIs(type(raised.exception), ProviderResolutionError)
+                self.assertEqual(raised.exception.reason, 'unavailable')
+        self.assertEqual((self.stage/stage.name).read_bytes(), PUBLIC)
+        self.fetcher.discard(stage)
+        self.assert_clean()
+
+    def test_current_authority_after_actual_parser_blocks_fetch_and_pre_rpc(self):
+        self.start_core()
+        original = ClaudeProvider.validate_original
+        def revoking(provider, *args):
+            result = original(provider, *args)
+            self.authority.allowed = False
+            return result
+        with patch.object(ClaudeProvider, 'validate_original', revoking):
+            resolution, fetched = self.staged()
+        self.assertEqual(fetched.status, 'needs_authorization')
+        self.rpc.assert_not_called()
+        self.assert_clean()
+        self.authority.allowed = True
+        self.responses = [(200, {}, PUBLIC)]
+        resolution, fetched = self.staged()
+        self.assertEqual(fetched.status, 'ok')
+        with patch.object(ClaudeProvider, 'validate_original', revoking):
+            adopted = self.service.adopt(fetched.result)
+        self.assertEqual(adopted.status, 'needs_authorization')
+        self.rpc.assert_not_called()
+        self.assertEqual(len(list(self.stage.iterdir())), 1, 'authority denial preserves staging')
+        self.authority.allowed = True
+        adopted = self.service.adopt(fetched.result)
+        self.assertEqual(adopted.status, 'ok')
+        self.assertEqual(self.rpc.call_count, 1)
+
+    def test_resolution_rejects_existing_parser_malformed_trailing_tokens(self):
+        # Bounded defect probe of the ORIGINAL parser, independent of API absence.
+        for body in (PUBLIC+b'<!-- unfinished', PUBLIC+b'<unfinished', PUBLIC+b'outside document'):
+            with self.subTest(tail=body[len(PUBLIC):]):
+                self.responses = [(200, {}, body)]
+                self.assertEqual(self.resolve().status, 'unavailable')
+                self.assert_clean()
+
+    def test_actual_stage_bounds_are_enforced_without_validator_cleanup_or_rpc(self):
+        self.start_core()
+        resolution = self.resolve().result
+        self.provider.max_page_bytes = len(PUBLIC)
+        oversized = PUBLIC.replace(b'Inspect the original page.', b'A'*4096)
+        self.responses = [(200, {}, oversized)]
+        fetched, = self.service.fetch(resolution, ['original-html'])
+        self.assert_refused(fetched, ('unavailable', 'unavailable'))
 
 
 if __name__ == '__main__':

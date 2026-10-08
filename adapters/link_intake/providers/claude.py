@@ -12,6 +12,9 @@ Host composition (all dependencies are trusted host objects):
 Use the same fetcher/locator vault in LinkIntakeService. The host should set a
 small SecureFetcher.max_bytes for these HTML originals (e.g. 2 MiB). Inspection
 also caps in-memory bytes independently; service re-fetches the original URL.
+Class-declared validate_original reads that actual verified stage at fetch and
+pre-adopt. It requires a matching page canonical and conversation bodies; it
+does not promise inspected-byte equality or complete conversation coverage.
 """
 from collections.abc import Mapping
 from datetime import datetime, timedelta, timezone
@@ -22,7 +25,7 @@ import re
 
 from ..contracts import Candidate, ContractError, LinkResolution, safe_url
 from ..errors import ProviderResolutionError
-from ..fetch import FetchError, SecureFetcher, fingerprint, private_root
+from ..fetch import FetchError, SecureFetcher, VerifiedStage, fingerprint, private_root
 from ..locators import EphemeralLocators
 
 _SHARE_PATH = re.compile(r'/share/([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})/?\Z')
@@ -118,7 +121,13 @@ class _ConversationHTML(HTMLParser):
         self.stack.pop()
 
     def handle_data(self, data):
-        if not self.stack or self.stack[-1][1]:
+        if not self.stack:
+            # A balanced conversation cannot bless stray document-external text.
+            # Pending incomplete markup is checked separately in finish().
+            if data.strip():
+                self.bad = True
+            return
+        if self.stack[-1][1]:
             return
         _, _, turn, header = self.stack[-1]
         if turn is not None:
@@ -127,6 +136,10 @@ class _ConversationHTML(HTMLParser):
             self.header.append(data)
 
     def finish(self, expected):
+        # HTMLParser may silently discard an unfinished comment/tag on close;
+        # unconsumed tokenizer bytes are not a supported complete HTML page.
+        if self.rawdata.strip():
+            self.bad = True
         self.close()
         roles = {role for role, text in self.turns if ''.join(text).strip()}
         if (self.bad or self.stack or not self.html or not self.body
@@ -190,6 +203,52 @@ class ClaudeProvider:
                 os.close(fd)
             os.close(root_fd)
 
+    def _parse_page(self, stage, identity, *, require_canonical=False):
+        page = self._read_page(stage)
+        prefix = page.lstrip(b'\xef\xbb\xbf \t\r\n').lower()
+        if not prefix.startswith((b'<!doctype html', b'<html')):
+            raise ProviderResolutionError('unavailable')
+        parser = _ConversationHTML()
+        parser.feed(page.decode('utf-8-sig', errors='strict'))
+        title = parser.finish(identity)
+        # A later original must carry actual page identity evidence as well as
+        # content. Missing identity is unknown, never a metadata-only success.
+        if require_canonical and not parser.canonicals:
+            raise ProviderResolutionError('unavailable')
+        return title
+
+    def validate_original(self, resolution: LinkResolution, candidate: Candidate,
+                          stage: VerifiedStage) -> None:
+        """Read-only semantic validation of actual host-verified original bytes.
+
+        Host owns cleanup/current authority, descriptor integrity and Core RPC.
+        No network, resolve retry, locator operation, writes or permission claim.
+        Unknown state/identity/markup yields exact finite unavailable only.
+        """
+        try:
+            if (type(resolution) is not LinkResolution or type(candidate) is not Candidate
+                    or type(stage) is not VerifiedStage):
+                raise ProviderResolutionError('unavailable')
+            resolution.validate()
+            candidate.validate()
+            identity = _identity(resolution.canonical_url)
+            if (resolution.source != 'claude' or identity is None
+                    or resolution.source_id != identity[0]
+                    or resolution.canonical_url != identity[1]
+                    or resolution.kind != 'conversation' or resolution.access != 'public'
+                    or candidate not in resolution.candidates
+                    or candidate.candidate_id != 'original-html'
+                    or candidate.kind != 'conversation' or candidate.mime != 'text/html'):
+                raise ProviderResolutionError('unavailable')
+            self._parse_page(stage, identity, require_canonical=True)
+        except Exception:
+            # No platform payload categories are established for these unknown
+            # states. Do not attach body/URL/error text or fabricate HTTP status.
+            pass
+        else:
+            return None
+        raise ProviderResolutionError('unavailable')
+
     def resolve(self, url, host_ctx: Mapping):
         identity = _identity(url)
         if identity is None:
@@ -204,13 +263,7 @@ class ClaudeProvider:
             # All per-hop DNS, pinned transport, redirects and byte limits remain
             # owned by the supplied SecureFetcher. No separate HTTP client here.
             stage = self.fetcher.fetch(probe, identity[1])
-            page = self._read_page(stage)
-            prefix = page.lstrip(b'\xef\xbb\xbf \t\r\n').lower()
-            if not prefix.startswith((b'<!doctype html', b'<html')):
-                raise ProviderResolutionError('unavailable')
-            parser = _ConversationHTML()
-            parser.feed(page.decode('utf-8-sig', errors='strict'))
-            title = parser.finish(identity)
+            title = self._parse_page(stage, identity)
             if self.clock() >= start + timedelta(seconds=self.link_ttl_seconds):
                 raise FetchError('candidate_expired')
         except (FetchError, ProviderResolutionError):
