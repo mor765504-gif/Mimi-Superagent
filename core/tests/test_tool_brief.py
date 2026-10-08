@@ -80,10 +80,13 @@ class GetBriefTest(unittest.TestCase):
 
 class BriefThroughRegistryTest(unittest.TestCase):
     def test_brief_from_core_db(self):
-        conn = sqlite3.connect(":memory:")
-        conn.row_factory = sqlite3.Row
-        conn.executescript((CORE_DIR / "assisthub_core" / "schema_v1.sql").read_text())
-        conn.executescript((CORE_DIR / "assisthub_core" / "schema_v2.sql").read_text())
+        import tempfile
+        from assisthub_core import store as st
+        tmp = tempfile.TemporaryDirectory(prefix="d15-brief-")
+        self.addCleanup(tmp.cleanup)
+        writer = st.Store(Path(tmp.name) / "core.db", Path(tmp.name) / "blobs")
+        self.addCleanup(writer.close)
+        conn = writer.conn
         rows = [("moodle:1", 1, "old title", (NOW + timedelta(days=2)).isoformat(), "No submissions have been made yet"),
                 ("moodle:1", 2, "A1", (NOW + timedelta(days=2)).isoformat(), "Submitted for grading"),
                 ("moodle:2", 1, "A2", (NOW + timedelta(days=3)).isoformat(), "No submissions have been made yet")]
@@ -97,21 +100,103 @@ class BriefThroughRegistryTest(unittest.TestCase):
                      (NOW.isoformat(), NOW.isoformat()))
         conn.commit()
 
-        class Borrowed:  # registry closes each reader; keep the in-memory DB alive
-            def __getattr__(self, name):
-                return getattr(conn, name)
-
-            def close(self):
-                pass
-        r = registry.call_tool("get_brief", {}, registry.ToolContext(reader=Borrowed, env={}, now=lambda: NOW))
+        r = registry.call_tool("get_brief", {}, registry.ToolContext(
+            reader=lambda: st.open_reader(writer.db_path), env={}, now=lambda: NOW))
         c.validate_tool_response(r)
-        # latest version wins: moodle:1 is now submitted, only A2 is due
-        self.assertEqual([e["title"] for e in r["data"]["deadlines"]["due_soon"]], ["A2"])
+        # Latest observations are interpretation gaps, never raw-Moodle guesses.
+        self.assertEqual(r["data"]["deadlines"]["due_soon"], [])
+        pending = r["data"]["interpretation"]["pending"]
+        self.assertEqual({(p["idempotency_key"], p["version"]) for p in pending},
+                         {("moodle:1", 2), ("moodle:2", 1)})
         # no legacy API configured: attendance is 'unknown' (not migrated), never an empty week
         self.assertEqual(r["data"]["attendance"]["status"], "unknown")
         # an empty day on a ledger that has never recorded anything says nothing about spend
         self.assertEqual(r["data"]["ai_cost"]["status"], "unknown")
         self.assertIn("never recorded", " ".join(r["coverage_gaps"]))
+
+
+
+
+class CanonicalBriefTest(unittest.TestCase):
+    def setUp(self):
+        from . import test_day_plans as fixture
+        fixture.DayPlanAcceptanceTest.setUp(self)
+
+    def tearDown(self):
+        from . import test_day_plans as fixture
+        fixture.DayPlanAcceptanceTest.tearDown(self)
+
+    def seed_source(self):
+        ref={'source':'gmail','idempotency_key':'gmail:synthetic','version':1,'content_hash':'sha256:'+'a'*64}
+        self.store.conn.execute("INSERT INTO source_events (idempotency_key,version,source,source_event_id,kind,"
+            "content_hash,observed_at,ingested_at,payload_json,last_confirmed_at) VALUES (?,?,?,'synthetic','email',?,?,?,?,?)",
+            (ref['idempotency_key'],1,'gmail',ref['content_hash'],NOW.isoformat(),NOW.isoformat(),'{}',NOW.isoformat()))
+        self.store.conn.execute("INSERT INTO component_health VALUES ('gmail-sync','gmail','healthy','ok',NULL,?,?)",(NOW.isoformat(),NOW.isoformat()))
+        self.store.conn.commit()
+        return ref
+
+    def inputs(self, now=NOW, **binding):
+        from assisthub_core.brief_revision import build_brief_inputs
+        return build_brief_inputs(self.store.conn,now,**binding)
+
+    def brief(self, inputs, now=NOW, last=None):
+        return get_brief(now,[],None,overview(),None,task_groups={},waiting_groups={},
+                         schedule={'from':now.isoformat()},canonical_inputs=inputs,last_notified_revision=last,
+                         google_rows={'email':[], 'sent_thread':[], 'email_extract':[], 'file':[]})
+
+    def test_revision_repeat_and_pending_gap_are_read_only(self):
+        self.seed_source()
+        from unittest.mock import patch
+        before=list(self.store.conn.iterdump())
+        changes=self.store.conn.total_changes
+        with patch('assisthub_core.tools.brief.mail_section',side_effect=AssertionError('duplicate mail semantics')):
+            first=self.brief(self.inputs())
+            repeat=self.brief(self.inputs(NOW+timedelta(seconds=1)),NOW+timedelta(seconds=1),first['data']['revision'])
+        self.assertEqual(first['data']['revision'],repeat['data']['revision'])
+        self.assertFalse(repeat['data']['notification']['material_change'])
+        self.assertTrue(first['data']['notification']['material_change'])
+        self.assertEqual(first['data']['interpretation']['pending_count'],1)
+        self.assertIn('pending interpretation',' '.join(first['coverage_gaps']))
+        c.validate_tool_response(first)
+        self.assertEqual(changes,self.store.conn.total_changes)
+        self.assertEqual(before,list(self.store.conn.iterdump()))
+
+    def test_receipt_exact_source_version_hash_and_scope_then_new_source_is_pending(self):
+        ref=self.seed_source()
+        def receipt(key,ref,scope='shared'):
+            self.store.conn.execute("INSERT INTO interpretation_receipts VALUES (?,?,?,?,?,'legacy',?,?)",
+                (key,'b'*64,json.dumps([ref]),'[{}]',NOW.isoformat(),scope,'{"applied":true}'))
+            self.store.conn.commit()
+        receipt('wrong-scope',ref,'private')
+        self.assertEqual(len(self.inputs()['pending_interpretations']),1)
+        receipt('wrong-hash',dict(ref,content_hash='sha256:'+'c'*64))
+        self.assertEqual(len(self.inputs()['pending_interpretations']),1)
+        receipt('correct',ref)
+        self.assertEqual(self.inputs()['pending_interpretations'],[])
+        self.store.conn.execute('UPDATE source_events SET version=2,content_hash=?',('sha256:'+'d'*64,))
+        self.store.conn.commit()
+        self.assertEqual(len(self.inputs()['pending_interpretations']),1)
+
+    def test_stale_source_changes_revision_and_business_write_changes_revision(self):
+        self.seed_source()
+        first=self.brief(self.inputs())
+        later=NOW+timedelta(minutes=4)
+        stale=self.brief(self.inputs(later),later,first['data']['revision'])
+        self.assertTrue(stale['data']['notification']['material_change'])
+        self.assertIn('source gmail',' '.join(stale['coverage_gaps']))
+        self.store.command('record_task',{'title':'Canonical changed'},NOW)
+        changed=self.brief(self.inputs(),last=first['data']['revision'])
+        self.assertTrue(changed['data']['notification']['material_change'])
+
+    def test_actual_registry_brief_reads_do_not_write(self):
+        from assisthub_core import store as st
+        self.seed_source()
+        before=list(self.store.conn.iterdump())
+        ctx=registry.ToolContext(lambda:st.open_reader(self.store.db_path),{},now=lambda:NOW,command=self.store.command)
+        first=registry.call_tool('get_brief',{},ctx)
+        second=registry.call_tool('get_brief',{},ctx)
+        self.assertEqual(first['data']['revision'],second['data']['revision'])
+        self.assertEqual(before,list(self.store.conn.iterdump()))
 
 
 if __name__ == "__main__":

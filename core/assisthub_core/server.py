@@ -16,6 +16,7 @@ import signal
 import socket
 import socketserver
 import sqlite3
+import stat
 import sys
 import threading
 
@@ -25,7 +26,7 @@ from . import store
 from .tools import registry
 from .service_host import CoreServiceHost, SERVICE_OPS, ServiceRejected, ServiceUnavailable
 
-__all__ = ["CoreServer", "SocketInUseError", "serve", "main"]
+__all__ = ["CoreServer", "SocketInUseError", "load_startup_memory_bindings", "serve", "main"]
 
 
 _REQUIRED_ARGS = {"ingest": "envelope", "record_usage": "usage"}
@@ -254,6 +255,8 @@ class CoreServer:
                  memory_bindings=None):
         from .memory_service import validate_memory_bindings
         memory_bindings = validate_memory_bindings(memory_bindings)
+        if memory_bindings and (not host_socket_path or not os.fspath(host_socket_path).strip()):
+            raise ValueError('memory_host_socket_required')
         self.socket_path = str(socket_path)
         if any(not isinstance(v, str) or not v.strip() for v in (tool_owner_ref, tool_scope)):
             raise ValueError('tool_context_binding_required')
@@ -331,11 +334,12 @@ class CoreServer:
         self.stop()
 
 
-def serve(db_path, blob_dir, socket_path, *, host_socket_path=None):
+def serve(db_path, blob_dir, socket_path, *, host_socket_path=None, memory_bindings=None):
     """Blocking: run a CoreServer until SIGTERM/SIGINT, then shut down
     cleanly (socket unlinked, Store closed, writer lock released). Only
     installs signal handlers, so it must run on a process's main thread."""
-    server = CoreServer(db_path, blob_dir, socket_path, host_socket_path=host_socket_path)
+    server = CoreServer(db_path, blob_dir, socket_path, host_socket_path=host_socket_path,
+                        memory_bindings=memory_bindings)
     server.start()
 
     stop_event = threading.Event()
@@ -355,6 +359,56 @@ def serve(db_path, blob_dir, socket_path, *, host_socket_path=None):
             signal.signal(sig, handler)
 
 
+def load_startup_memory_bindings(path):
+    """Read trusted host grants before any Store or socket startup side effects.
+
+    Check the leaf, allowing system ancestor aliases such as macOS /tmp.
+    Ownership/mode checks do not isolate hostile processes with the same UID.
+    """
+    from .memory_service import validate_memory_bindings
+
+    path = os.fspath(path)
+    if not path or not os.path.isabs(path):
+        raise ValueError('memory_config_invalid_path')
+
+    def validate_file(info):
+        if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid()
+                or info.st_mode & 0o022):
+            raise ValueError('memory_config_unsafe_file')
+
+    def unique_object(pairs):
+        result = {}
+        for key, value in pairs:
+            if key in result:
+                raise ValueError('memory_config_duplicate_key')
+            result[key] = value
+        return result
+
+    before = os.lstat(path)
+    validate_file(before)
+    # NOFOLLOW rejects a swapped leaf symlink; NONBLOCK avoids hanging if the
+    # leaf becomes a FIFO between lstat and open. Verify the actual descriptor.
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    try:
+        opened = os.fstat(fd)
+        validate_file(opened)
+        if (opened.st_dev, opened.st_ino) != (before.st_dev, before.st_ino):
+            raise ValueError('memory_config_file_changed')
+        with os.fdopen(fd, 'r', encoding='utf-8', closefd=False) as source:
+            try:
+                config = json.load(source, object_pairs_hook=unique_object)
+            except RecursionError as exc:
+                raise ValueError('memory_config_invalid_json') from exc
+    finally:
+        os.close(fd)
+    if not isinstance(config, dict) or set(config) != {'memory_bindings'}:
+        raise ValueError('memory_config_invalid_envelope')
+    bindings = validate_memory_bindings(config['memory_bindings'])
+    if not bindings:
+        raise ValueError('memory_config_missing_bindings')
+    return bindings
+
+
 def main():
     try:
         db_path = os.environ["ASSISTHUB_DB_PATH"]
@@ -365,10 +419,18 @@ def main():
         sys.exit(2)
 
     try:
-        serve(db_path, blob_dir, socket_path, host_socket_path=os.environ.get("ASSISTHUB_CORE_HOST_SOCKET"))
+        bindings = None
+        if 'ASSISTHUB_CORE_MEMORY_CONFIG' in os.environ:
+            bindings = load_startup_memory_bindings(os.environ['ASSISTHUB_CORE_MEMORY_CONFIG'])
+        serve(db_path, blob_dir, socket_path,
+              host_socket_path=os.environ.get("ASSISTHUB_CORE_HOST_SOCKET"),
+              memory_bindings=bindings)
     except (store.WriterLockError, SocketInUseError) as exc:
         _log("error: %s" % exc)
         sys.exit(1)
+    except (OSError, ValueError) as exc:
+        _log("error: invalid startup configuration (%s)" % type(exc).__name__)
+        sys.exit(2)
 
 
 if __name__ == "__main__":

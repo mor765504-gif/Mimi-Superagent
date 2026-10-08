@@ -13,6 +13,7 @@ from adapters.capability_contracts import MaterialRef, CapabilityResult
 from assisthub_core.core_protocol import CoreError, CoreUnavailable
 from .contracts import LinkResolution, Receipt, ContractError, safe_url, instant, bounded_text
 from .fetch import FetchError
+from .errors import ProviderResolutionError, _validated_reason
 from .retention import AuthorizationError, HostBinding
 
 OUTPUTS=frozenset(('transcript','summary','translation','ocr','evidence','frames','document'))
@@ -31,7 +32,7 @@ class ProviderRegistry:
         if not isinstance(providers,Mapping): raise ValueError('provider_mapping_required')
         self.providers=MappingProxyType(dict(providers))
     def resolve(self,url,host_ctx):
-        http_failures=[]
+        http_failures=[]; payload_failures=[]; unknown_failure=False
         for name,provider in self.providers.items():
             matched=False
             try:
@@ -42,6 +43,10 @@ class ProviderRegistry:
                 result.validate()
                 if result.source!=name: raise ContractError('provider_source_mismatch')
                 return result
+            except ProviderResolutionError as exc:
+                reason=_validated_reason(exc)
+                if matched and reason is not None: payload_failures.append(reason)
+                else: unknown_failure=True
             except FetchError as exc:
                 # Only typed failure from a matching resolver counts. Never keep
                 # exception text, causes, response objects or arbitrary metadata.
@@ -49,9 +54,23 @@ class ProviderRegistry:
                 except Exception: code=None
                 if matched and type(code) is int and 100<=code<=599:
                     http_failures.append(code)
+                else: unknown_failure=True
             except Exception:
-                # A leaf outage does not take down another matching provider.
+                # Unknown/probe failures never supply a category or block success.
+                unknown_failure=True
                 continue
+        if payload_failures:
+            reasons=set(payload_failures)
+            for code in http_failures:
+                reasons.add('private' if code in (401,403) else 'deleted' if code in (404,410)
+                            else 'rate_limited' if code==429 else 'unavailable')
+            # A payload-specific claim requires agreement and no unknown conflict.
+            # Never reinterpret unknown/platform text or invent HTTP evidence.
+            if unknown_failure or len(reasons)!=1:
+                raise ProviderResolutionError('unavailable')
+            if not http_failures:
+                raise ProviderResolutionError(next(iter(reasons)))
+            # Consistent observed HTTP evidence retains the accepted HTTP mapping.
         if http_failures:
             # Deterministic evidence precedence, not a claim about the cause of
             # denial or a proof that every provider found the source absent.
@@ -82,6 +101,10 @@ class LinkIntakeService:
             self._resolved.add(resolution)
             return Receipt('resolve','ok',resolution)
         except AuthorizationError: return Receipt('resolve','needs_authorization',reason='current_authority_required')
+        except ProviderResolutionError as exc:
+            reason=_validated_reason(exc)
+            if reason is None: return Receipt('resolve','failed',reason='resolution_failed')
+            return Receipt('resolve','needs_authorization' if reason=='private' else 'unavailable',reason=reason)
         except FetchError as exc:
             try: code=getattr(exc,'http_status',None)
             except Exception: code=None
