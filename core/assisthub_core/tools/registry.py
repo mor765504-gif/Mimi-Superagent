@@ -16,6 +16,7 @@ from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
 from ..contracts import ContractError, NAMED_TOOLS, make_tool_response
+from .. import brief_revision
 from ..usage.query import get_ai_cost as _get_ai_cost
 from .attendance import CoreAttendance, LegacyAttendanceAPI, get_attendance as _get_attendance
 from .. import tasks as _tasks
@@ -23,6 +24,7 @@ from .. import actions as _actions
 from .. import events as _events
 from .. import waiting as _waiting
 from .. import context as _context
+from .. import cases as _cases
 from .. import projections as _projections
 from . import moodle_gateway as _moodle_gateway
 from ..subscriptions import service as _subscriptions
@@ -36,7 +38,7 @@ from .system_overview import get_system_overview as _get_system_overview
 # contracts.NAMED_TOOLS which also lists tools well beyond current scope
 # (record_task, stage_action, ...). get_system_overview's "tools" field
 # reports this set, not a static Hermes-exposed subset.
-COMMAND_TOOLS = ("manage_subscription_reminder", "record_subscription", "record_subscription_observation", "record_task", "complete_task", "snooze", "reschedule_task",
+COMMAND_TOOLS = ("record_case", "update_case", "manage_subscription_reminder", "record_subscription", "record_subscription_observation", "record_task", "complete_task", "snooze", "reschedule_task",
                  "record_waiting", "update_waiting",
                  "record_event", "confirm_event", "cancel_event", "plan_schedule", "move_day_plan",
                  "stage_action", "approve_action", "execute_approved_action", "cancel_action",
@@ -44,7 +46,7 @@ COMMAND_TOOLS = ("manage_subscription_reminder", "record_subscription", "record_
                  "sync_timetable", "sync_email_items", "upsert_context", "close_context", "withdraw_context", "reconcile_mail")
 IMPLEMENTED_TOOLS = ("get_subscriptions", "get_source_health", "get_system_overview", "get_ai_cost", "get_attendance", "get_brief",
                      "get_tasks", "get_waiting", "get_schedule", "get_actions", "get_inbox", "get_context",
-                     "get_email_thread", "get_moodle_assignments") + COMMAND_TOOLS + _moodle_gateway.TOOL_NAMES
+                     "get_email_thread", "get_moodle_assignments", "get_cases") + COMMAND_TOOLS + _moodle_gateway.TOOL_NAMES
 
 
 class ToolContext:
@@ -219,6 +221,23 @@ def _dispatch_get_context(args, ctx):
                               data={"items": rows}, freshness_s=0)
 
 
+def _dispatch_get_cases(args, ctx):
+    args = args or {}
+    if set(args) - {"include_closed"}:
+        raise ContractError("get_cases fields mismatch")
+    if "include_closed" in args and type(args["include_closed"]) is not bool:
+        raise ContractError("include_closed must be boolean")
+    now = ctx.now()
+    conn = ctx.reader()
+    try:
+        rows = _cases.get_cases(conn, args.get("include_closed", False),
+                                owner_ref=ctx.owner_ref, scope=ctx.scope)
+    finally:
+        conn.close()
+    return make_tool_response("get_cases", "ok" if rows else "empty", now.isoformat(),
+                              data={"items": rows}, freshness_s=0)
+
+
 def _command_dispatcher(name):
     def dispatch(args, ctx):
         if name not in NAMED_TOOLS:
@@ -227,7 +246,7 @@ def _command_dispatcher(name):
         if ctx.command is None:
             return make_tool_response(name, "unavailable", now.isoformat(), error="no_writer_in_this_context")
         try:
-            if name in _context.COMMANDS and (ctx.owner_ref, ctx.scope) != ("legacy", "shared"):
+            if name in _cases.COMMANDS or (name in _context.COMMANDS and (ctx.owner_ref, ctx.scope) != ("legacy", "shared")):
                 receipt = ctx.command(name, args or {}, now, owner_ref=ctx.owner_ref, scope=ctx.scope)
             else:
                 receipt = ctx.command(name, args or {}, now)
@@ -288,36 +307,43 @@ def _dispatch_get_brief(args, ctx):
     start_today, _ = local_day_bounds(now)
     yesterday = start_today - timedelta(days=1)
 
-    def moodle_rows():
+    try:
         conn = ctx.reader()
         try:
-            return _latest_moodle_assignments(conn)
+            conn.execute("BEGIN")
+            canonical = brief_revision.build_brief_inputs(
+                conn, now, owner_ref=ctx.owner_ref, scope=ctx.scope)
+            tasks = _tasks.open_tasks(conn, now)
+            waiting = _waiting.open_waiting(conn, now)
+            schedule = _events.get_schedule(conn, now, 1)
+            action_groups = _actions.get_actions(conn, now, False)
+            actions = make_tool_response("get_actions", "ok" if any(action_groups.values()) else "empty",
+                                         now.isoformat(), data=action_groups, freshness_s=0)
+            overview = _get_system_overview(lambda: _component_health_rows(conn), IMPLEMENTED_TOOLS,
+                                             now=now, data_times=_source_data_times(conn))
+            cost = _get_ai_cost(conn, yesterday.isoformat(), start_today.isoformat())
+            ledger_ever_used = conn.execute("SELECT EXISTS (SELECT 1 FROM usage_ledger)").fetchone()[0] == 1
+            # Drive metadata remains a read projection. Mail and Moodle semantics
+            # come exclusively from canonical objects/interpretation receipts.
+            files = [(json.loads(row['payload_json']), row['occurred_at'])
+                     for row in _projections.latest_source_events(conn, 'drive', 'file')]
+            conn.execute("COMMIT")
+        except BaseException:
+            conn.execute("ROLLBACK")
+            raise
         finally:
             conn.close()
+    except Exception:
+        # None would select legacy semantic rendering in tools.brief; do not
+        # reinterpret observations when the canonical snapshot is unreadable.
+        return make_tool_response("get_brief", "unavailable", now.isoformat(),
+                                  error="canonical_snapshot_unavailable",
+                                  coverage_gaps=["canonical Brief snapshot unavailable"])
 
-    def cost():
-        conn = ctx.reader()
-        try:
-            return _get_ai_cost(conn, yesterday.isoformat(), start_today.isoformat())
-        finally:
-            conn.close()
-
-    def ledger_ever_used():
-        conn = ctx.reader()
-        try:
-            return conn.execute("SELECT EXISTS (SELECT 1 FROM usage_ledger)").fetchone()[0] == 1
-        finally:
-            conn.close()
-
-    return _get_brief(now, _safe(moodle_rows), _safe(lambda: _dispatch_get_attendance({}, ctx)),
-                      _safe(lambda: _dispatch_get_system_overview({}, ctx)), _safe(cost),
-                      ledger_ever_used=_safe(ledger_ever_used) is not False,
-                      task_groups=_safe(lambda: _open_tasks(ctx, now)),
-                      waiting_groups=_safe(lambda: _open_waiting(ctx, now)),
-                      schedule=_safe(lambda: _schedule(ctx, now, 1)),
-                      actions=_safe(lambda: _dispatch_get_actions({}, ctx)),
-                      google_rows=_safe(lambda: _latest_google_rows(ctx)) or {"email": None, "sent_thread": None,
-                                                                              "email_extract": [], "file": None})
+    return _get_brief(now, [], _safe(lambda: _dispatch_get_attendance({}, ctx)), overview, cost,
+                      ledger_ever_used=ledger_ever_used, task_groups=tasks, waiting_groups=waiting,
+                      schedule=schedule, actions=actions, google_rows={"file": files},
+                      canonical_inputs=canonical)
 
 
 def _dispatch_get_email_thread(args, ctx):
@@ -360,6 +386,7 @@ _DISPATCH = {
     "get_actions": _dispatch_get_actions,
     "get_inbox": _dispatch_get_inbox,
     "get_context": _dispatch_get_context,
+    "get_cases": _dispatch_get_cases,
     "get_email_thread": _dispatch_get_email_thread,
     "get_moodle_assignments": _dispatch_get_moodle_assignments,
 }
@@ -376,6 +403,8 @@ _DISPATCH.update({name: _gateway_dispatcher(name) for name in _moodle_gateway.TO
 
 
 def call_tool(name, args, ctx):
+    if name in (*_cases.COMMANDS, "get_cases") and {"owner_ref", "scope"} & set(args or {}):
+        return make_tool_response(name, "unavailable", ctx.now().isoformat(), error="host_bound_case")
     if name in (*_context.COMMANDS, "get_context") and {"owner_ref", "scope"} & set(args or {}):
         return make_tool_response(name, "unavailable", ctx.now().isoformat(), error="host_bound_context")
     handler = _DISPATCH.get(name)

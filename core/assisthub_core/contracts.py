@@ -19,6 +19,7 @@ SCHEMA_VERSION = 19  # SQLite canonical schema; ordered deltas recorded in schem
 CONFIG_KEYS = {
     "DEFAULT_P34_KEY_FILE": "Private default host service-key file; not model input.",
     "ASSISTHUB_CORE_HOST_SOCKET": "Optional owner-only socket for trusted learning ingestion and skill releases.",
+    "ASSISTHUB_CORE_MEMORY_CONFIG": "Optional absolute host-owned JSON file of trusted memory selector grants; never model input.",
     "ASSISTHUB_BAILIAN_ENV": "Host-owned Bailian binding/credential file path; secret contents never enter model arguments or Git.",
     "ASSISTHUB_MULTIMODAL_HOST": "Root-managed multimodal host projection (owner, chat, blob root, free-quota attestation); no secrets.",
     "ASSISTHUB_MM_WAIT_SECONDS": "Host-set in-call wait (seconds) for long-audio transcription before returning job_ref; no secrets.",
@@ -238,6 +239,7 @@ NAMED_TOOLS = {
     # Adapter MCP is the sole Hermes surface for these five tools.
     "search_moodle": "P0", "read_moodle": "P0", "get_moodle_assignment_bundle": "P0",
     "get_moodle_changes": "P0", "export_moodle_materials": "P1",
+    "get_cases": "P0", "record_case": "P0", "update_case": "P0",
     # internal commands
     "record_task": "P0", "reschedule_task": "P1", "confirm_event": "P0",
     "record_waiting": "P0", "update_waiting": "P0",

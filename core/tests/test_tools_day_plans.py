@@ -86,3 +86,17 @@ class DayPlanToolsTest(unittest.TestCase):
         with self.assertRaisesRegex(TaskInputError,'migration'):
             self.store.command('plan_schedule',{},NOW)
         self.assertEqual(self.store.conn.execute('SELECT COUNT(*) FROM plan_runs').fetchone()[0],0)
+
+class StablePlannerRedTest(unittest.TestCase):
+    setUp = fixture.DayPlanAcceptanceTest.setUp
+    tearDown = fixture.DayPlanAcceptanceTest.tearDown
+    _seed_task = fixture.DayPlanAcceptanceTest._seed_task
+
+    def test_replanning_future_is_a_zero_write_noop(self):
+        from datetime import timedelta
+        self._seed_task('Future stability',1200,'2026-10-07T23:59:00+08:00')
+        self.store.command('plan_schedule',{},NOW)
+        before=self.store.conn.total_changes
+        result=self.store.command('plan_schedule',{},NOW+timedelta(seconds=1))
+        self.assertFalse(result['applied'])
+        self.assertEqual(before,self.store.conn.total_changes)
