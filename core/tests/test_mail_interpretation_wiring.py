@@ -183,13 +183,22 @@ class MailWiringTest(unittest.TestCase):
         self.assertEqual((self.count('tasks'), self.count('task_events'), self.count('interpretation_receipts')), (1, 1, 1))
 
     def test_watcher_authenticated_local_http_normal_ingest_host_basis_apply_store(self):
-        task = self.task()
+        prior = self.public.ingest(envelope('Reflection essay is due 10 October 2026.', mid='wm'))
+        self.assertEqual(prior['status'], 'accepted')
+        original = self.service('apply', {'receipt_id': prior['receipt_id'], 'expected_versions': [],
+            'effects': [{'type': 'record_task', 'args': {'title': 'Reflection essay', 'due': '2026-10-10'}}]})
+        self.assertTrue(original['applied'])
+        task = original['effects'][0]['receipt']['task']
+        baseline = tuple(self.count(t) for t in ('tasks', 'task_events', 'interpretation_receipts'))
+        self.assertEqual(baseline, (1, 1, 1))
+        # Watcher ingests the newer revision of this same canonical source wm
+        # through authenticated HTTP; its host apply must prove real continuity.
         fixture = SyntheticGoogle(message(mid='wm'))
         self.addCleanup(fixture.close)
         effect = {'type': 'reschedule_task', 'args': {'task_id': task['task_id'], 'due': '2026-10-15'}}
         def before_apply():
             self.assertEqual(tasks._row(self.server.store.conn, task['task_id'])['due_at'], '2026-10-10')
-            self.assertEqual(self.count('interpretation_receipts'), 0)
+            self.assertEqual(self.count('interpretation_receipts'), baseline[2])
         model = SyntheticModel(effect, before=before_apply)
         with patch.object(gmail, 'API', fixture.base+'/gmail/v1/users/me'):
             watcher = watch.Watcher(fixture.api, self.public, watch.State(self.root/'state.json'), model,
@@ -198,7 +207,8 @@ class MailWiringTest(unittest.TestCase):
             result = watcher.read_university(['wm'])
             self.assertEqual((result['read'], result['items'], result['core_failed']), (1, 1, 0))
             self.assertEqual(tasks._row(self.server.store.conn, task['task_id'])['due_at'], '2026-10-15')
-            self.assertEqual(self.count('interpretation_receipts'), 1)
+            self.assertEqual(tuple(self.count(t) for t in ('tasks', 'task_events', 'interpretation_receipts')),
+                             (baseline[0], baseline[1]+1, baseline[2]+1))
             self.assertEqual(self.count('usage_ledger'), 1)
             slot = mail_processing.slot_of(ACCOUNT, 't', 'wm')
             saved = watcher.checkpoints.load_stage(watcher._receipt_key(slot))['payload']
@@ -218,6 +228,49 @@ class MailWiringTest(unittest.TestCase):
         self.denied('basis', {'receipt_id': self.receipt['receipt_id']}, selector='no-read', code='SERVICE_REJECTED')
         self.denied('apply', self.args, selector='no-write', code='SERVICE_REJECTED')
         self.assertEqual(self.count('interpretation_receipts'), 0)
+
+    def test_manual_v4_fresh_mail_actual_watcher_returns_review_without_success(self):
+        task = self.task()
+        for version, due in ((1, '2026-10-12'), (2, '2026-10-15'), (3, '2026-10-20')):
+            task = self.server.store.command('reschedule_task', dict(
+                task_id=task['task_id'], due=due, expected_version=version), NOW)['task']
+        self.assertEqual(task['version'], 4)
+        before = tuple(self.count(t) for t in ('tasks', 'task_events', 'interpretation_receipts'))
+        fixture = SyntheticGoogle(message('Reflection essay current due changes to 17 October 2026.', mid='authority-review'))
+        self.addCleanup(fixture.close)
+        model = SyntheticModel(dict(type='reschedule_task', args=dict(task_id=task['task_id'], due='2026-10-17')))
+        with patch.object(gmail, 'API', fixture.base+'/gmail/v1/users/me'):
+            watcher = watch.Watcher(fixture.api, self.public, watch.State(self.root/'authority-state.json'), model,
+                now=lambda: NOW, account=lambda: watch.account_scope(fixture.api),
+                semantic_core=self.host, semantic_selector='mail-reader')
+            result = watcher.read_university(['authority-review'])
+        # The caller counts only successful writes as read; review is separate.
+        self.assertEqual((result['read'], result['items'], result['review_pending'], result['core_failed']), (0, 0, 1, 0))
+        self.assertNotIn('authority-review', watcher.state.read_ids)
+        self.assertEqual(watcher._semantic_reviews[0]['reason'], 'mail_deadline_authority_unresolved')
+        self.assertIsNotNone(watcher._semantic_reviews[0]['candidate']['proposal'])
+        self.assertEqual(tuple(self.count(t) for t in ('tasks', 'task_events', 'interpretation_receipts')), before)
+        current = tasks._row(self.server.store.conn, task['task_id'])
+        self.assertEqual((current['due_at'], current['version']), ('2026-10-20', 4))
+        slot = mail_processing.slot_of(ACCOUNT, 't', 'authority-review')
+        self.assertIsNone(watcher.checkpoints.load_stage(watcher._receipt_key(slot)))
+        actual = self.server.store.conn.execute("SELECT r.receipt_id FROM receipts r JOIN source_events e ON e.id=r.event_id WHERE e.kind='email_semantic' AND e.source_event_id LIKE ?", ('%:semantic:authority-review',)).fetchone()
+        self.assertIsNotNone(actual)
+        self.assertEqual(self.service('basis', {'receipt_id': actual[0]})['subject_candidates'][0]['version'], 4)
+        self.assertIn(('POST', '/token'), fixture.calls)
+
+    def test_actual_watcher_can_create_genuine_new_deadline(self):
+        fixture = SyntheticGoogle(message(mid='authority-new'))
+        self.addCleanup(fixture.close)
+        model = SyntheticModel(dict(type='record_task', args=dict(title='Reflection essay', due='2026-10-15')))
+        with patch.object(gmail, 'API', fixture.base+'/gmail/v1/users/me'):
+            watcher = watch.Watcher(fixture.api, self.public, watch.State(self.root/'new-state.json'), model,
+                now=lambda: NOW, account=lambda: watch.account_scope(fixture.api),
+                semantic_core=self.host, semantic_selector='mail-reader')
+            result = watcher.read_university(['authority-new'])
+        self.assertEqual((result['items'], result['review_pending'], result['core_failed']), (1, 0, 0))
+        self.assertEqual(tuple(self.count(t) for t in ('tasks', 'task_events', 'interpretation_receipts')), (1, 1, 1))
+        self.assertEqual(self.server.store.conn.execute('SELECT due_at FROM tasks').fetchone()[0], '2026-10-15')
 
     def test_wrong_account_kind_and_source_receipts_denied(self):
         receipts = [self.public.ingest(envelope(account='other@example.invalid')),
@@ -281,10 +334,26 @@ class MailWiringTest(unittest.TestCase):
         self.assertEqual(tasks._row(self.server.store.conn, task['task_id'])['due_at'], '2026-10-11')
 
     def test_original_replay_after_target_and_source_mutation_and_restart_changed_intent_conflict(self):
-        task = self.task()
+        prior = self.public.ingest(envelope('Reflection essay is due 10 October 2026.'))
+        self.assertEqual(prior['status'], 'conflict')
+        prior_basis = self.service('basis', {'receipt_id': prior['receipt_id']})
+        created = self.service('apply', {'receipt_id': prior['receipt_id'], 'expected_versions': [],
+            'effects': [{'type': 'record_task', 'args': {'title': 'Reflection essay', 'due': '2026-10-10'}}]})
+        self.assertTrue(created['applied'])
+        task = created['effects'][0]['receipt']['task']
+        baseline = tuple(self.count(t) for t in ('tasks', 'task_events', 'interpretation_receipts'))
+        self.assertEqual(baseline, (1, 1, 1))
+        self.receipt = self.public.ingest(envelope('Reflection essay current deadline is due 15 October 2026.'))
+        self.assertEqual(self.receipt['status'], 'conflict')
+        current_ref = self.basis()['observation_ref']
+        self.assertEqual(current_ref['idempotency_key'], prior_basis['observation_ref']['idempotency_key'])
+        self.assertEqual(current_ref['version'], prior_basis['observation_ref']['version']+1)
+        self.args = {**self.args, 'receipt_id': self.receipt['receipt_id']}
         args = self.task_args(task)
         original = self.service('apply', args)
         self.assertTrue(original['applied'])
+        self.assertEqual(tuple(self.count(t) for t in ('tasks', 'task_events', 'interpretation_receipts')),
+                         (baseline[0], baseline[1]+1, baseline[2]+1))
         self.public.tool('reschedule_task', {'task_id': task['task_id'], 'due': '2026-10-16'})
         self.public.ingest(envelope('Reflection essay is due 17 October 2026.'))
         before = self.count('task_events')
@@ -294,7 +363,8 @@ class MailWiringTest(unittest.TestCase):
         changed = copy.deepcopy(args)
         changed['effects'][0]['args']['due'] = '2026-10-18'
         self.assertEqual(self.service('apply', changed), {'applied': False, 'reason': 'idempotency_conflict'})
-        self.assertEqual((self.count('tasks'), self.count('interpretation_receipts'), self.count('task_events')), (1, 1, before))
+        self.assertEqual((self.count('tasks'), self.count('interpretation_receipts'), self.count('task_events')),
+                         (baseline[0], baseline[2]+1, before))
         self.assertEqual(tasks._row(self.server.store.conn, task['task_id'])['due_at'], '2026-10-16')
 
     def test_later_child_refusal_rolls_back_rows_events_and_parent_receipt(self):

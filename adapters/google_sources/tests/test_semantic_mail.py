@@ -127,32 +127,88 @@ class WatcherConsumerTest(unittest.TestCase):
              watch.State(self.root/'state.json'),model,now=lambda:NOW,account='student@example.edu',
              semantic_core=core,semantic_selector='mail-reader',**changes)
 
+    def _mail_deadline_fixture(self):
+        from datetime import timedelta
+        # Leave the shared public-task/negative fixtures intact. This positive
+        # fixture owns a fresh actual Store with no ambiguous duplicate title.
+        self.store=Store(self.root/'mail-authority.db',self.root/'mail-authority-blobs')
+        self.addCleanup(self.store.close)
+        setup=self.core()
+        earlier=NOW-timedelta(seconds=1)
+        msg=message('m','Reflection essay is due 10 October 2026.',
+                    subject='Reflection essay',received=earlier.isoformat())
+        env=gmail.semantic_observation_envelope(msg,{'id':msg['threadId'],'messages':[msg]},
+                                              earlier.isoformat(),account_ref='student@example.edu')
+        ingest=setup.ingest(env)
+        self.assertEqual(ingest['status'],'accepted')
+        created=setup.service('state_interpretation','apply',{'receipt_id':ingest['receipt_id'],
+            'expected_versions':[],'effects':[{'type':'record_task','args':{
+                'title':'Reflection essay','due':'2026-10-10'}}]},scope='mail-reader')
+        self.assertTrue(created['applied'])
+        self.task=created['effects'][0]['receipt']['task']
+        ref=setup.service('state_interpretation','basis',{'receipt_id':ingest['receipt_id']},
+                          scope='mail-reader')['observation_ref']
+        baseline=tuple(self.store.conn.execute('SELECT count(*) FROM '+table).fetchone()[0]
+                       for table in ('tasks','task_events','interpretation_receipts'))
+        self.assertEqual(baseline,(1,1,1))
+        self.assertEqual(setup.usage,[])
+        # A fresh consumer trace/usage recorder keeps setup out of retry totals.
+        return self.core(),baseline,ref
+
     def test_real_source_producer_consumer_applies_typed_due_and_replays_no_model(self):
+        from adapters.google_sources import mail_processing
+        core,baseline,prior_ref=self._mail_deadline_fixture()
         text='Reflection essay is due 15 October 2026.'
         effect={'type':'reschedule_task','args':{'task_id':self.task['task_id'],'due':'2026-10-15'}}
-        model=Model(response([effect],text));core=self.core()
-        result=self.watcher(core,model,text).read_university(['m'])
+        model=Model(response([effect],text));consumer=self.watcher(core,model,text)
+        result=consumer.read_university(['m'])
         self.assertEqual(result['read'],1)
         self.assertEqual(tasks._row(self.store.conn,self.task['task_id'])['due_at'],'2026-10-15')
         self.assertFalse(any(n in core.tools for n in ('sync_email_items','apply_interpretation')))
-        self.assertEqual(self.store.conn.execute('SELECT count(*) FROM interpretation_receipts').fetchone()[0],1)
+        self.assertEqual(tuple(self.store.conn.execute('SELECT count(*) FROM '+table).fetchone()[0]
+                               for table in ('tasks','task_events','interpretation_receipts')),
+                         (baseline[0],baseline[1]+1,baseline[2]+1))
         apply_args=next(call[2] for call in core.service_calls if call[1]=='apply')
         self.assertEqual(set(apply_args),{'receipt_id','effects','expected_versions'})
+        current_ref=core.service('state_interpretation','basis',{'receipt_id':apply_args['receipt_id']},
+                                 scope='mail-reader')['observation_ref']
+        self.assertEqual((current_ref['idempotency_key'],current_ref['version']),
+                         (prior_ref['idempotency_key'],prior_ref['version']+1))
+        self.assertEqual(core.envelopes[0]['idempotency_key'],prior_ref['idempotency_key'])
+        slot=mail_processing.slot_of('student@example.edu','t-m','m')
+        self.assertTrue(consumer.checkpoints.load_stage(consumer._receipt_key(slot))['payload']['receipt']['applied'])
         idle=Model()
         self.assertEqual(self.watcher(core,idle,text).read_university(['m'])['read'],0)
         self.assertEqual(idle.calls,[])
 
     def test_core_down_keeps_proposal_and_usage_then_retries_without_model(self):
+        from adapters.google_sources import mail_processing
+        core,baseline,prior_ref=self._mail_deadline_fixture()
         text='Reflection essay is due 15 October 2026.'
         effect={'type':'reschedule_task','args':{'task_id':self.task['task_id'],'due':'2026-10-15'}}
-        model=Model(response([effect],text));core=self.core(down=True)
-        first=self.watcher(core,model,text).read_university(['m'])
+        model=Model(response([effect],text));core.down=True
+        consumer=self.watcher(core,model,text);first=consumer.read_university(['m'])
         self.assertEqual(first['core_failed'],1)
         self.assertEqual(tasks._row(self.store.conn,self.task['task_id'])['due_at'],'2026-10-10')
+        self.assertEqual(tuple(self.store.conn.execute('SELECT count(*) FROM '+table).fetchone()[0]
+                               for table in ('tasks','task_events','interpretation_receipts')),baseline)
+        slot=mail_processing.slot_of('student@example.edu','t-m','m')
+        verified=consumer.checkpoints.load_stage(mail_processing.stage_key(slot,'verified',rule_version=module().RULE_VERSION))
+        self.assertIsNotNone(verified['payload']['candidate']['proposal'])
+        ref=verified['payload']['candidate']['proposal']['observation_refs'][0]
+        self.assertEqual((ref['idempotency_key'],ref['version']),
+                         (prior_ref['idempotency_key'],prior_ref['version']+1))
+        self.assertIsNone(consumer.checkpoints.load_stage(consumer._receipt_key(slot)))
+        self.assertEqual(len(core.usage),1)
         core.down=False;idle=Model()
         self.assertEqual(self.watcher(core,idle,text).read_university(['m'])['read'],1)
         self.assertEqual(idle.calls,[])
         self.assertEqual(len(core.usage),1)
+        self.assertEqual(tasks._row(self.store.conn,self.task['task_id'])['due_at'],'2026-10-15')
+        self.assertEqual(tuple(self.store.conn.execute('SELECT count(*) FROM '+table).fetchone()[0]
+                               for table in ('tasks','task_events','interpretation_receipts')),
+                         (baseline[0],baseline[1]+1,baseline[2]+1))
+        self.assertTrue(consumer.checkpoints.load_stage(consumer._receipt_key(slot))['payload']['receipt']['applied'])
 
     def test_stale_user_edit_during_model_is_refused_and_candidate_visible(self):
         text='Reflection essay is due 15 October 2026.'

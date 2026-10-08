@@ -5,6 +5,7 @@ Source events have no owner/scope columns: actual source authority is presently
 legacy/shared ONLY. References, text labels and receipt IDs never mint a grant.
 """
 import hashlib
+import json
 from copy import deepcopy
 from datetime import datetime
 
@@ -103,7 +104,66 @@ def _required_targets(effect, args):
     return []
 
 
+def _require_mail_deadline_continuity(conn, task_id, observation, *, owner_ref, scope):
+    """Prove the CURRENT deadline from stored effects, not a mailbox/key claim.
+
+    Only an exact current-version task event linked to a saved successful child
+    and its immutable same-source observation supports a fresh mail revision.
+    Intervening task versions, mixed sources and incomplete lineage stay unknown.
+    Historical observations need not be current: the incoming one already is.
+    """
+    task=tasks._row(conn,task_id)
+    event_rows=conn.execute('SELECT command,args_json FROM task_events WHERE task_id=? AND version=?',
+                            (task_id,task['version'])).fetchall()
+    if len(event_rows)!=1: _abort('mail_deadline_authority_unresolved')
+    command,event_json=event_rows[0]
+    if command not in ('record_task','reschedule_task'): _abort('mail_deadline_authority_unresolved')
+    event_args=json.loads(event_json)
+    # Filter by the actual successful child snapshot; never guess by key prefix
+    # or creation-time origin. No schema extension or adapter/business authority.
+    rows=conn.execute('''SELECT r.request_key,r.source_refs_json,r.effects_json,r.receipt_json,child.value
+        FROM interpretation_receipts r, json_each(r.receipt_json,'$.effects') child
+        WHERE r.owner_ref=? AND r.scope=?
+          AND json_extract(child.value,'$.receipt.applied')=1
+          AND json_extract(child.value,'$.receipt.task.task_id')=?
+          AND json_extract(child.value,'$.receipt.task.version')=?''',
+        (owner_ref,scope,task_id,task['version']))
+    for row in rows:
+        child=json.loads(row['value']);saved=json.loads(row['receipt_json'])
+        effects=json.loads(row['effects_json']);refs=json.loads(row['source_refs_json'])
+        index=child.get('index')
+        if type(index) is not int or not 0<=index<len(effects) or len(refs)!=1: continue
+        effect=effects[index];snapshot=child['receipt']['task'];ref=refs[0]
+        if (saved.get('applied') is not True or saved.get('request_key')!=row['request_key'] or
+            child.get('type')!=command or effect.get('type')!=command or
+            any(snapshot.get(k)!=task[k] for k in ('task_id','version','due_at','due_kind'))): continue
+        business=effect['args']
+        if command=='reschedule_task' and business.get('task_id')!=task_id: continue
+        due=tasks.parse_due(business.get('due'))
+        if due!=(task['due_at'],task['due_kind']) or tasks.parse_due(event_args.get('due'))!=due: continue
+        if event_args.get('request_key')!=c.derived_child_request_key(
+                row['request_key'],index,owner_ref=owner_ref,scope=scope): continue
+        if command=='reschedule_task' and event_args.get('task_id')!=task_id: continue
+        if (ref['source']!=observation['source'] or ref['idempotency_key']!=observation['idempotency_key'] or
+            ref['version']>=observation['version']): continue
+        old=conn.execute('''SELECT e.* FROM source_events e WHERE e.source=? AND e.idempotency_key=?
+            AND e.version=? AND e.content_hash=? AND EXISTS
+            (SELECT 1 FROM receipts r WHERE r.event_id=e.id AND r.idempotency_key=e.idempotency_key
+             AND r.content_hash=e.content_hash)''',
+            (ref['source'],ref['idempotency_key'],ref['version'],ref['content_hash'])).fetchone()
+        if (old is not None and old['kind']=='email_semantic' and
+            old['source_event_id']==observation['source_event_id'] and
+            old['idempotency_key']==c.idempotency_key(old['source'],old['source_event_id']) and
+            old['content_hash']==c.content_hash(json.loads(old['payload_json']))): return
+    _abort('mail_deadline_authority_unresolved')
+
+
 def apply_interpretation(conn, args, now, *, owner_ref, scope):
+    """Generic/Student evaluator; mail alone supplies its finite private guard."""
+    return _apply_interpretation(conn,args,now,owner_ref=owner_ref,scope=scope)
+
+
+def _apply_interpretation(conn, args, now, *, owner_ref, scope, mail_observation=None):
     """D10 exact five-field proposal -> atomic receipt with ordered child receipts.
 
     Successful replay returns the saved original BEFORE mutable source/CAS checks.
@@ -132,6 +192,11 @@ def apply_interpretation(conn, args, now, *, owner_ref, scope):
         if effect['type']=='link_case' and business['object_kind']=='context':
             life=conn.execute('SELECT lifecycle FROM context_items WHERE context_id=?',(business['object_id'],)).fetchone()[0]
             if life in ('historical','withdrawn'): _abort('authority_unavailable')
+    if mail_observation is not None:
+        for effect,business in zip(proposal['effects'],prepared):
+            if effect['type']=='reschedule_task':
+                _require_mail_deadline_continuity(conn,business['task_id'],mail_observation,
+                                                  owner_ref=owner_ref,scope=scope)
     results=[]
     for index,(effect,business) in enumerate(zip(proposal['effects'],prepared)):
         name=effect['type']
@@ -215,7 +280,7 @@ def apply_mail_interpretation(conn, args, now, *, owner_ref, scope):
     proposal={'request_key':key,'proposal_hash':'0'*64,'observation_refs':[ref],
               'expected_versions':args['expected_versions'],'effects':args['effects']}
     proposal['proposal_hash']=c.interpretation_proposal_hash(proposal)
-    return apply_interpretation(conn,proposal,now,owner_ref=owner_ref,scope=scope)
+    return _apply_interpretation(conn,proposal,now,owner_ref=owner_ref,scope=scope,mail_observation=row)
 
 
 def validate_mail_bindings(bindings):
