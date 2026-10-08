@@ -132,7 +132,7 @@ def bind_envelope(envelope, *, account_ref):
         envelope["kind"], envelope["payload"], envelope["observed_at"], occurred_at=envelope["occurred_at"], blob_refs=envelope["blob_refs"])
 
 
-def semantic_observation_envelope(message, thread, observed_at, *, account_ref):
+def semantic_observation_envelope(message, thread, observed_at, *, account_ref, admin_candidate=None):
     """Bind full message/thread identity without storing private full bodies.
 
     Stored MIME/thread hashes cover the exact full content seen by the producer.
@@ -141,5 +141,18 @@ def semantic_observation_envelope(message, thread, observed_at, *, account_ref):
     payload = dict(email_envelope(message, observed_at, account_ref=account_ref)["payload"],
                    body_hash=contracts.content_hash(message.get("payload") or {}),
                    thread_hash=contracts.content_hash(thread))
+    if admin_candidate is not None:
+        coverage = admin_candidate["coverage"]
+        contracts._require(set(coverage) == {"complete", "thread_complete", "attachments_complete", "scope_resolved"}
+                           and all(type(v) is bool for v in coverage.values()), "invalid_admin_envelope_coverage")
+        payload["coverage"] = coverage.copy()
+        payload["coverage_gaps"] = sorted(k for k, complete in coverage.items() if not complete)
+        payload["unresolved"] = list(admin_candidate["unresolved"])
+        fact = admin_candidate["admin_observation"]
+        if fact is not None:
+            contracts._require(not payload["coverage_gaps"] and not payload["unresolved"], "unresolved_admin_fact")
+            contracts._json_structure(fact, reject_authority=True)
+            payload["admin_observation"] = fact.copy()
+        payload["admin_evidence"] = admin_candidate["evidence"]
     return contracts.make_envelope("gmail", source_identity(message["id"], "email_semantic", account_ref=account_ref),
         "email_semantic", payload, observed_at, occurred_at=_when(message))

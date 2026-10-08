@@ -38,6 +38,11 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0  # flight_compare persona tests read a base commit with git show
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install locked Moodle test dependencies
+        run: npm ci --ignore-scripts --no-audit --no-fund --prefix attendance/moodle
       - uses: actions/setup-python@v5
         if: runner.environment != 'self-hosted'
         with:

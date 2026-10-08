@@ -24,7 +24,8 @@ Ops:
 
 Package worker ops research/resources/learning/promotions use
   {scope: host-configured name, operation: allowlisted name, args: object}.
-learning_host, skills_release and subscription_provider_balance require the
+learning_host, skills_release, state_interpretation, student_admin and
+subscription_provider_balance require the
 separate 0600 host socket;
 no generic MCP tool forwards them. Binary resources use bounded base64 chunks.
 
@@ -43,7 +44,7 @@ from assisthub_core import contracts
 
 PROTOCOL_VERSION = "1"
 MAX_LINE_BYTES = 8 * 1024 * 1024
-OPS = ("p34", "ping", "ingest", "record_usage", "report_health", "tool", "travel", "subscriptions", "research", "resources", "learning", "skills_release", "promotions", "learning_host", "subscription_provider_balance", "materials", "memory", "state_interpretation")
+OPS = ("p34", "ping", "ingest", "record_usage", "report_health", "tool", "travel", "subscriptions", "research", "resources", "learning", "skills_release", "promotions", "learning_host", "subscription_provider_balance", "materials", "memory", "state_interpretation", "student_admin")
 ERROR_CODES = ("BAD_REQUEST", "UNKNOWN_OP", "INTERNAL", "SERVICE_REJECTED", "SERVICE_UNAVAILABLE")
 
 

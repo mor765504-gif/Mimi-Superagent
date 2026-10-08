@@ -7,6 +7,8 @@ import os
 import stat
 import tempfile
 import unittest
+from contextlib import ExitStack, redirect_stdout, redirect_stderr
+from io import StringIO
 from pathlib import Path
 from unittest.mock import patch
 
@@ -423,3 +425,392 @@ class ReanalyzeTest(StagedBase):
 
 if __name__ == "__main__":
     unittest.main()
+
+class AdminStageRecoveryTest(StagedBase):
+    """Real authorized Case/source rows; TEST-ONLY absent shared read/host routing.
+
+    Admin effect transport is a recorder, NOT an integrated admin evaluator.
+    """
+    def setUp(self):
+        super().setUp()
+        from assisthub_core import cases,context
+        from datetime import datetime,timezone
+        self.now=datetime(2026,10,8,tzinfo=timezone.utc)
+        self.store=Store(self.path/'core.db',self.path/'blobs');self.addCleanup(self.store.close)
+        with patch.dict(context.COMMANDS,cases.COMMANDS):
+            self.case=self.store.command('record_case',{'kind':'admin','subject':'Visa application','lifecycle':'open','outcome':None,
+                'request_key':'case'},self.now)['case']
+        self.pack={'checkpoint_dir':str(self.path/'student-stages'),'school_grants':{},'deadline_bindings':[],
+          'admin_grants':{'admin':{'owner_ref':'legacy','scope':'shared','operations':['read_admin_case','decide_admin_case',
+                       'set_admin_phase','request_admin_supplement','close_admin_case'],'mail_account_ref':'student@example.edu'}}}
+        self.text='Visa application has been granted.'
+
+    def admin_model(self,**changes):
+        from adapters.google_sources.tests.test_semantic_mail import admin_response
+        raw=admin_response({'case_id':self.case['case_id'],'phase':'decided','outcome':'granted'},
+             {'phase':self.text,'outcome':self.text},event='decision',**changes)
+        return Model(raw)
+
+    def admin_core(self):
+        from assisthub_core import cases,case_persistence,context
+        outer=self
+        class HostRecorder(Core):
+            # Explicit component bridge. Production registry/student_admin absent.
+            down=False;ambiguous=False;read_calls=0
+            def tool(inner,name,args=None):
+                if name=='get_cases':return {'status':'ok','data':{'items':cases.get_cases(outer.store.conn,owner_ref='legacy',scope='shared')}}
+                return super().tool(name,args)
+            def service(inner,domain,operation,args,*,scope):
+                outer.assertEqual((domain,scope),('student_admin','admin'))
+                if operation=='read_admin_case':
+                    inner.read_calls+=1
+                    case=case_persistence.load_case(outer.store.conn,args['case_id'],owner_ref='legacy',scope='shared')
+                    phase=next((row for row in context.get_context(outer.store.conn,owner_ref='legacy',scope='shared')
+                                if row['subject_key']=='case:'+args['case_id']+':admin_phase'),None)
+                    return {'case':case,'phase_context':phase,'steps':[]}
+                inner.applies.append((operation,args.copy()))
+                if inner.down:raise CoreUnavailable('transport offline')
+                if inner.ambiguous:
+                    inner.ambiguous=False
+                    # An ambiguous-response recorder proves retry identity only.
+                    raise CoreUnavailable('effect may have happened; response lost')
+                return {'applied':False,'reason':'admin_runtime_unwired'}
+        core=HostRecorder(self.store);core.applies=[];return core
+
+    def admin_watcher(self,core,model,**changes):
+        api=Api(message('m',self.text,subject='Visa application',received=self.now.isoformat()))
+        return watch.Watcher(api,core,watch.State(self.path/'state.json'),model,now=lambda:self.now,
+          account='student@example.edu',semantic_core=core,student_pack=self.pack,admin_selector='admin',**changes)
+
+    def test_single_final_envelope_real_case_fact_and_unwired_effect_is_visible(self):
+        core=self.admin_core();model=self.admin_model()
+        result=self.admin_watcher(core,model).read_university(['m'])
+        envs=[env for env in core.envelopes if env['kind']=='email_semantic']
+        self.assertEqual(len(envs),1)
+        self.assertEqual(envs[0]['payload']['admin_observation'],{'case_id':self.case['case_id'],'phase':'decided','outcome':'granted'})
+        self.assertTrue(result['review']);self.assertEqual(result['review'][0]['reason'],'admin_runtime_unwired')
+        self.assertEqual(core.applies[0][0],'decide_admin_case')
+        self.assertEqual(set(core.applies[0][1]),{'case_id','expected_case_version','expected_phase_version','receipt_id','outcome'})
+        self.assertIsNone(self.store.conn.execute('SELECT outcome FROM cases WHERE case_id=?',(self.case['case_id'],)).fetchone()[0])
+        self.assertEqual(self.store.conn.execute("SELECT count(*) FROM source_events WHERE kind='email_semantic'").fetchone()[0],1)
+        self.assertEqual(len(model.calls),1)
+
+    def test_core_ingest_outage_retains_model_fact_and_original_envelope(self):
+        core=self.admin_core();normal=core.ingest
+        core.ingest=lambda env:(_ for _ in ()).throw(CoreUnavailable('offline'))
+        self.assertEqual(self.admin_watcher(core,self.admin_model()).read_university(['m'])['core_failed'],1)
+        core.ingest=normal;idle=Model()
+        result=self.admin_watcher(core,idle).read_university(['m'])
+        self.assertEqual(idle.calls,[]);self.assertTrue(result['review']);self.assertEqual(len(core.usage),1)
+        self.assertEqual(len(core.envelopes),1)
+
+    def test_ambiguous_effect_retry_never_refreshes_key_CAS_or_original_proposal(self):
+        from assisthub_core import cases,context
+        core=self.admin_core();core.ambiguous=True
+        first=self.admin_watcher(core,self.admin_model()).read_university(['m'])
+        self.assertEqual(first['core_failed'],1)
+        saved_args=core.applies[0][1].copy()
+        before=list(Path(self.pack['checkpoint_dir']).glob('*.verified.*.json'))
+        checkpoint=json.loads(before[0].read_text())['payload'];original_key=checkpoint['request_key']
+        with patch.dict(context.COMMANDS,cases.COMMANDS):
+            self.store.command('update_case',{'case_id':self.case['case_id'],'expected_version':1,'request_key':'user',
+                'outcome':'rejected'},self.now)
+        idle=Model();self.admin_watcher(core,idle).read_university(['m'])
+        self.assertEqual(idle.calls,[]);self.assertEqual(core.applies[1][1],saved_args);self.assertEqual(core.read_calls,1)
+        after=json.loads(before[0].read_text())['payload'];self.assertEqual(after['request_key'],original_key)
+        self.assertEqual(len(core.envelopes),1)
+
+    def test_partial_body_review_does_not_submit_admin_effect(self):
+        core=self.admin_core();self.text='Visa application result is attached.'
+        result=self.admin_watcher(core,self.admin_model()).read_university(['m'])
+        self.assertTrue(result['review']);self.assertEqual(core.applies,[])
+        self.assertNotIn('admin_observation',core.envelopes[0]['payload'])
+
+    def test_missing_real_case_surface_is_not_silent_fake_success(self):
+        from assisthub_core.core_protocol import CoreError
+        core=self.admin_core();previous=core.tool
+        def absent(name,args=None):
+            if name=='get_cases':raise CoreError('UNKNOWN_OP','get_cases not wired')
+            return previous(name,args)
+        core.tool=absent;model=Model()
+        result=self.admin_watcher(core,model).read_university(['m'])
+        self.assertEqual(result['core_failed'],1);self.assertEqual(model.calls,[]);self.assertEqual(core.envelopes,[])
+
+    def test_original_admin_proposal_uses_explicit_student_checkpoint_directory(self):
+        core=self.admin_core();core.down=True
+        self.admin_watcher(core,self.admin_model()).read_university(['m'])
+        self.assertEqual(len(list(Path(self.pack['checkpoint_dir']).glob('*.verified.*.json'))),1)
+        self.assertEqual(list((self.path/mail_processing.DIR_NAME).glob('*.verified.*.json')),[])
+
+    def test_admin_checkpoint_directory_must_be_distinct_from_mail(self):
+        from assisthub_core.contracts import ContractError
+        self.pack['checkpoint_dir']=str(self.path/mail_processing.DIR_NAME)
+        with self.assertRaises(ContractError):self.admin_watcher(self.admin_core(),Model())
+
+
+class StudentRuntimeEntrypointTest(unittest.TestCase):
+    """S4 CLI/constructor evidence only; all provider/model/IPC calls are synthetic."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        # macOS /var and /tmp aliases are symlinks; the frozen loader rejects traversal.
+        self.root = Path(self.tmp.name).resolve()
+        self.config = self.root / 'runtime.json'
+        self.pack = {'checkpoint_dir': str(self.root / 'student-stages'),
+                     'admin_grants': {'admin': {'owner_ref': 'legacy', 'scope': 'shared',
+                         'operations': ['read_admin_case', 'decide_admin_case'],
+                         'mail_account_ref': ' Student@Example.edu '}}}
+        self.env = {'ASSISTHUB_CORE_SOCKET': str(self.root / 'core.sock'),
+                    'ASSISTHUB_CORE_HOST_SOCKET': str(self.root / 'host.sock'),
+                    'ASSISTHUB_MAIL_STATE': str(self.root / 'state.json')}
+        self.write_config()
+
+    def write_config(self, document=None):
+        document = {'student_pack': self.pack} if document is None else document
+        self.config.write_text(json.dumps(document), encoding='utf-8')
+        self.config.chmod(0o600)
+
+    def args(self):
+        return ['--once', '--semantic-mail', '--student-runtime-config', str(self.config),
+                '--admin-selector', 'admin', '--backfill-days', '1']
+
+    def invoke(self, args=None, profile=None, profile_error=None, env=None):
+        from unittest.mock import Mock
+        self.events, self.constructed = [], []
+        outer, original = self, watch.Watcher
+
+        class SyntheticWatcher(original):
+            def __init__(inner, *values, **kwargs):
+                outer.events.append('constructor')
+                super().__init__(*values, **kwargs)
+                outer.constructed.append(inner)
+
+            def backfill(inner, *values, **kwargs):
+                outer.events.append('backfill')
+                return {'synthetic': True}
+
+            def tick(inner):
+                outer.events.append('tick')
+                return {'synthetic': True}
+
+        def fetch(url):
+            self.events.append('profile')
+            self.assertEqual(url, gmail.API + '/profile')
+            if profile_error:
+                raise profile_error
+            return {'emailAddress': ' STUDENT@example.edu '} if profile is None else profile
+
+        api = Mock()
+        api.fetch.side_effect = fetch
+        ordinary, host, model = Mock(), Mock(), Mock()
+        self.boundaries = {'credentials': Mock(return_value=object()),
+                           'api': Mock(return_value=api),
+                           'core': Mock(side_effect=[ordinary, host]),
+                           'model': Mock(side_effect=lambda: self.events.append('model') or model),
+                           'state': Mock(wraps=watch.State),
+                           'watcher': Mock(wraps=SyntheticWatcher)}
+        self.api, self.ordinary, self.host, self.model = api, ordinary, host, model
+        self.output = StringIO()
+        with ExitStack() as stack:
+            stack.enter_context(patch.dict(os.environ, self.env if env is None else env, clear=True))
+            for attribute, boundary in [('_credentials', 'credentials'), ('GoogleApi', 'api'),
+                    ('CoreClient', 'core'), ('DeepSeek', 'model'), ('State', 'state'), ('Watcher', 'watcher')]:
+                stack.enter_context(patch.object(watch, attribute, self.boundaries[boundary]))
+            stack.enter_context(redirect_stdout(self.output))
+            stack.enter_context(redirect_stderr(self.output))
+            return watch.main(self.args() if args is None else args)
+
+    def assert_no_processing(self, before_credentials=False):
+        for key in ('core', 'model', 'state', 'watcher'):
+            self.boundaries[key].assert_not_called()
+        if before_credentials:
+            self.boundaries['credentials'].assert_not_called()
+            self.boundaries['api'].assert_not_called()
+        self.ordinary.assert_not_called()
+        self.host.assert_not_called()
+        self.assertEqual(self.ordinary.method_calls, [])
+        self.assertEqual(self.host.method_calls, [])
+        self.assertFalse((self.root / 'state.json').exists())
+        self.assertFalse((self.root / 'student-stages').exists())
+
+    def test_loader_extracts_only_student_pack_without_dereferencing_other_fields(self):
+        self.write_config({'student_pack': self.pack, 'provider_env_file': '/not-opened/provider',
+                           'core_turn_key_file': '/not-opened/key', 'credentials': 'PRIVATE_SENTINEL'})
+        loaded = watch.load_student_runtime(str(self.config), 'admin')
+        self.assertEqual(set(loaded), {'checkpoint_dir', 'school_grants', 'admin_grants', 'deadline_bindings'})
+        self.assertEqual(loaded['admin_grants']['admin']['mail_account_ref'], 'student@example.edu')
+        self.assertEqual(loaded['school_grants'], {})
+        self.assertEqual(self.invoke(), 0)
+        self.assertNotIn('PRIVATE_SENTINEL', self.output.getvalue())
+        self.assertNotIn('/not-opened/', self.output.getvalue())
+        self.assertEqual(stat.S_IMODE(self.config.stat().st_mode), 0o600)
+
+    def test_actual_cli_loader_constructor_positive_and_profile_precedes_model(self):
+        self.assertEqual(self.invoke(), 0)
+        self.assertEqual(self.events, ['profile', 'model', 'constructor', 'backfill', 'tick'])
+        constructed, = self.constructed
+        self.assertEqual(constructed.account, 'student@example.edu')
+        self.assertEqual(constructed.admin_selector, 'admin')
+        self.assertEqual(constructed.student_pack, watch.load_student_runtime(str(self.config), 'admin'))
+        self.assertIs(constructed.core, self.ordinary)
+        self.assertIs(constructed.semantic_core, self.host)
+        self.assertIs(constructed.model, self.model)
+        self.assertEqual([call.args[0] for call in self.boundaries['core'].call_args_list],
+                         [self.env['ASSISTHUB_CORE_SOCKET'], self.env['ASSISTHUB_CORE_HOST_SOCKET']])
+        self.assertEqual(self.api.fetch.call_count, 1)
+        self.assertEqual(self.ordinary.method_calls, [])
+        self.assertEqual(self.host.method_calls, [])
+        self.assertFalse((self.root / 'state.json').exists())
+
+    def test_no_new_options_preserves_lazy_ordinary_entrypoint(self):
+        for semantic in (False, True):
+            with self.subTest(semantic=semantic):
+                self.assertEqual(self.invoke(['--once'] + (['--semantic-mail'] if semantic else [])), 0)
+                self.assertEqual(self.events, ['model', 'constructor', 'tick'])
+                constructed, = self.constructed
+                self.assertTrue(callable(constructed.account))
+                self.assertIsNone(constructed.admin_selector)
+                self.assertIs(constructed.semantic_core, self.host if semantic else None)
+                self.api.fetch.assert_not_called()
+                self.assertEqual(self.boundaries['core'].call_count, 2 if semantic else 1)
+
+    def test_static_refusals_precede_all_credentials_and_effects(self):
+        configurations = [
+            (['--once', '--student-runtime-config', str(self.config)], self.env),
+            (['--once', '--admin-selector', 'admin'], self.env),
+            (['--once', '--student-runtime-config', str(self.config), '--admin-selector', 'admin'], self.env),
+            (self.args()[:-3] + ['', '--backfill-days', '1'], self.env),
+            (self.args(), {**self.env, 'ASSISTHUB_CORE_HOST_SOCKET': ''}),
+            (self.args(), {**self.env, 'ASSISTHUB_CORE_HOST_SOCKET': '   '}),
+            (self.args(), {**self.env, 'ASSISTHUB_CORE_HOST_SOCKET': self.env['ASSISTHUB_CORE_SOCKET']}),
+            (self.args(), {**self.env, 'ASSISTHUB_CORE_HOST_SOCKET': str(self.root) + '/./core.sock'}),
+            (self.args() + ['--semantic-selector', ' '], self.env),
+        ]
+        for args, env in configurations:
+            with self.subTest(args=args, env=env):
+                self.assertEqual(self.invoke(args, env=env), 2)
+                self.assert_no_processing(before_credentials=True)
+
+    def test_missing_invalid_grants_and_operations_fail_before_credentials(self):
+        documents = [[], {}, {'student_pack': None}, {'student_pack': {}},
+                     {'student_pack': {'checkpoint_dir': self.pack['checkpoint_dir']}},
+                     {'student_pack': {**self.pack, 'unexpected': 'PRIVATE_SENTINEL'}}]
+        for ops in ([], ['decide_admin_case'], ['read_admin_case', 'unknown'], ['read_admin_case'] * 2):
+            documents.append({'student_pack': {**self.pack, 'admin_grants': {'admin':
+                {**self.pack['admin_grants']['admin'], 'operations': ops}}}})
+        documents.append({'student_pack': {**self.pack, 'checkpoint_dir': str(self.root / mail_processing.DIR_NAME)}})
+        for document in documents:
+            with self.subTest(document=document):
+                self.write_config(document)
+                self.assertEqual(self.invoke(), 2)
+                self.assert_no_processing(before_credentials=True)
+                self.assertNotIn('PRIVATE_SENTINEL', self.output.getvalue())
+        self.write_config()
+        args = self.args()
+        args[args.index('admin')] = 'missing'
+        self.assertEqual(self.invoke(args), 2)
+        self.assert_no_processing(before_credentials=True)
+
+    def test_mailbox_mismatch_absent_and_profile_errors_precede_model_and_effects(self):
+        from adapters.gcal_projection.google import GoogleUnknown
+        profiles = [{'emailAddress': 'other@example.edu'}, {}, {'emailAddress': ' '},
+                    {'emailAddress': ['student@example.edu']}, []]
+        for profile in profiles:
+            with self.subTest(profile=profile):
+                self.assertEqual(self.invoke(profile=profile), 2)
+                self.assertEqual(self.events, ['profile'])
+                self.assert_no_processing()
+                self.assertNotIn('other@example.edu', self.output.getvalue())
+        for error in (GoogleUnknown('PRIVATE_SENTINEL'), OSError('PRIVATE_SENTINEL')):
+            with self.subTest(error=type(error).__name__):
+                self.assertEqual(self.invoke(profile_error=error), 2)
+                self.assert_no_processing()
+                self.assertNotIn('PRIVATE_SENTINEL', self.output.getvalue())
+
+    def test_loader_rejects_unsafe_files_before_read(self):
+        from assisthub_core.contracts import ContractError
+        parent_link = self.root / 'parent-link'
+        parent_link.symlink_to(self.root, target_is_directory=True)
+        link = self.root / 'link.json'
+        link.symlink_to(self.config)
+        fifo = self.root / 'fifo'
+        os.mkfifo(fifo, 0o600)
+        paths = [str(self.root / 'missing'), str(self.root), str(link),
+                 str(parent_link / self.config.name), str(fifo), 'relative.json']
+        for path in paths:
+            with self.subTest(path=path), patch.object(watch.os, 'read') as read:
+                with self.assertRaises(ContractError):
+                    watch.load_student_runtime(path, 'admin')
+                read.assert_not_called()
+        self.config.chmod(0o640)
+        with patch.object(watch.os, 'read') as read:
+            with self.assertRaises(ContractError):
+                watch.load_student_runtime(str(self.config), 'admin')
+            read.assert_not_called()
+
+    def test_missing_unreadable_unsafe_cli_config_is_bounded_unconfigured(self):
+        real_open = os.open
+        def denied(path, flags, *args, **kwargs):
+            if str(path) == self.config.name:
+                raise PermissionError('PRIVATE_SENTINEL')
+            return real_open(path, flags, *args, **kwargs)
+        with patch.object(watch.os, 'open', side_effect=denied):
+            self.assertEqual(self.invoke(), 2)
+        self.assert_no_processing(before_credentials=True)
+        self.assertNotIn('PRIVATE_SENTINEL', self.output.getvalue())
+        self.config.unlink()
+        self.assertEqual(self.invoke(), 2)
+        self.assert_no_processing(before_credentials=True)
+        self.write_config()
+        self.config.chmod(0o644)
+        self.assertEqual(self.invoke(), 2)
+        self.assert_no_processing(before_credentials=True)
+
+    def test_loader_size_bound_including_growth_after_stat_and_invalid_json(self):
+        from assisthub_core.contracts import ContractError
+        self.config.write_bytes(b'x' * (65536 + 1))
+        with patch.object(watch.os, 'read') as read:
+            with self.assertRaises(ContractError):
+                watch.load_student_runtime(str(self.config), 'admin')
+            read.assert_not_called()
+        self.write_config()
+        with patch.object(watch.os, 'read', return_value=b'x' * 65537):
+            with self.assertRaises(ContractError):
+                watch.load_student_runtime(str(self.config), 'admin')
+        self.config.write_bytes(b'{invalid PRIVATE_SENTINEL')
+        self.assertEqual(self.invoke(), 2)
+        self.assert_no_processing(before_credentials=True)
+        self.assertNotIn('PRIVATE_SENTINEL', self.output.getvalue())
+
+    def test_descriptor_owner_check_before_read_and_root_owned_file_is_accepted(self):
+        from assisthub_core.contracts import ContractError
+        real_fstat, real_close = os.fstat, os.close
+        opened = []
+        def descriptor_with_owner(owner):
+            def inspect(fd):
+                opened.append(fd)
+                fields = list(real_fstat(fd))
+                fields[4] = owner
+                return os.stat_result(fields)
+            return inspect
+        with patch.object(watch.os, 'fstat', side_effect=descriptor_with_owner(os.geteuid() + 1)), \
+                patch.object(watch.os, 'read') as read, \
+                patch.object(watch.os, 'close', wraps=real_close) as close:
+            with self.assertRaises(ContractError):
+                watch.load_student_runtime(str(self.config), 'admin')
+            read.assert_not_called()
+            self.assertIn(opened[-1], [call.args[0] for call in close.call_args_list])
+        with patch.object(watch.os, 'fstat', side_effect=descriptor_with_owner(0)):
+            loaded = watch.load_student_runtime(str(self.config), 'admin')
+        self.assertEqual(loaded['admin_grants']['admin']['mail_account_ref'], 'student@example.edu')
+
+    def test_exact_size_limit_and_short_reads_preserve_valid_config(self):
+        content = self.config.read_bytes()
+        self.config.write_bytes(content + b' ' * (65536 - len(content)))
+        loaded = watch.load_student_runtime(str(self.config), 'admin')
+        self.assertEqual(loaded['admin_grants']['admin']['mail_account_ref'], 'student@example.edu')
+        self.write_config()
+        real_read = os.read
+        with patch.object(watch.os, 'read', side_effect=lambda fd, size: real_read(fd, min(size, 7))):
+            self.assertEqual(watch.load_student_runtime(str(self.config), 'admin'), loaded)

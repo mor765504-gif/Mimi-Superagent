@@ -20,10 +20,14 @@ becomes ``occurred_at`` because it is the domain-meaningful event time, while
 from assisthub_core import contracts
 
 
-def map_moodle_assignment(item, observed_at, occurred_at=None):
+def map_moodle_assignment(item, observed_at, occurred_at=None, *, school_ref=None, namespace=None):
     """item: {externalId, courseExternalId, title, url, dueAt, dueText,
     submissionStatus}. Extra keys are ignored."""
     source_event_id = str(item["externalId"])
+    if namespace not in (None,'school/v1'):
+        raise ValueError('unsupported_moodle_producer_namespace')
+    if namespace is not None and school_ref is None:
+        raise ValueError('generic_moodle_identity_required')
     payload = {
         "course_external_id": item.get("courseExternalId"),
         "title": item.get("title"),
@@ -31,6 +35,19 @@ def map_moodle_assignment(item, observed_at, occurred_at=None):
         "due_text": item.get("dueText"),
         "submission_status": item.get("submissionStatus"),
     }
+    if school_ref is not None:
+        from adapters.secretary_school.identity import SchoolObjectRef
+        if not isinstance(school_ref, SchoolObjectRef) or school_ref.kind != 'course_module':
+            raise ValueError('collector_identity_requires_cmid_namespace')
+        if (school_ref.object_id != item['externalId'] or
+                school_ref.course_ref != item.get('courseExternalId')):
+            raise ValueError('collector_school_identity_mismatch')
+        # Opt-in metadata only. Preserve all historical source-event IDs and
+        # the collector's explicitly documented CMID namespace, including type.
+        payload['school_object_ref'] = school_ref.to_dict()
+        if namespace=='school/v1':
+            from adapters.secretary_school.identity import school_source_event_id
+            source_event_id=school_source_event_id(school_ref)
     if occurred_at is None:
         occurred_at = item.get("dueAt")  # null when unparsed; never substitute observed_at
     return contracts.make_envelope(

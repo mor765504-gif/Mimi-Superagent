@@ -522,13 +522,17 @@ class Store:
             return _ledger.record(self.conn, usage)
 
     # ---- task and waiting commands ---------------------------------------
-    def command(self, name, args, now=None, *, owner_ref="legacy", scope="shared"):
+    def command(self, name, args, now=None, *, owner_ref="legacy", scope="shared",
+                school_selector=None, student_pack=None, moodle_identity=None):
         """Run one named state command (tasks/waiting/events/actions/context COMMANDS) in a
         single writer transaction and return its receipt. Input/unexpected errors
         propagate after rollback. CommandAbort carries a typed business refusal:
         all earlier effects roll back before its applied=False receipt returns.
         Ordinary returned receipts preserve existing single-command semantics;
         multi-effect callers must raise CommandAbort on a later refusal."""
+        if name != 'apply_student_deadline' and any(
+                value is not None for value in (school_selector, student_pack, moodle_identity)):
+            raise c.ContractError('student_deadline_parameters_only')
         command = {**_tasks.COMMANDS, **_waiting.COMMANDS, **_events.COMMANDS, **_actions.COMMANDS,
                    **_projections.COMMANDS, **_context.COMMANDS, **_subscriptions.COMMANDS,
                    **_reconcile.COMMANDS, **_cases.COMMANDS, **_interpretation.COMMANDS}[name]
@@ -556,10 +560,31 @@ class Store:
                 if name == "plan_schedule":
                     apply_now = now + timedelta(seconds=time.monotonic() - started)
                     receipt = apply_plan_patch(self.conn, prepared, apply_now)
+                elif name == 'apply_student_deadline':
+                    receipt = command(self.conn, args, now, owner_ref=owner_ref, scope=scope,
+                        school_selector=school_selector, student_pack=student_pack, moodle_identity=moodle_identity)
                 elif name in _context.COMMANDS or name in _cases.COMMANDS or name in _interpretation.COMMANDS:
                     receipt = command(self.conn, args, now, owner_ref=owner_ref, scope=scope)
                 else:
                     receipt = command(self.conn, args, now)
+                self.conn.execute("COMMIT")
+            except c.CommandAbort as exc:
+                self.conn.execute("ROLLBACK")
+                receipt = exc.refusal.to_receipt()
+            except BaseException:
+                self.conn.execute("ROLLBACK")
+                raise
+        return receipt
+
+    def student_admin(self, operation, args, now=None, *, admin_selector, student_pack, verified_event=None):
+        """Finite host admin boundary; no generic transaction or tool registry."""
+        from .admin_cases import execute_admin_operation
+        now = now or datetime.now(timezone.utc)
+        with self._lock:
+            self.conn.execute("BEGIN" if operation == 'read_admin_case' else "BEGIN IMMEDIATE")
+            try:
+                receipt = execute_admin_operation(self.conn, operation, args, now,
+                    admin_selector=admin_selector, student_pack=student_pack, verified_event=verified_event)
                 self.conn.execute("COMMIT")
             except c.CommandAbort as exc:
                 self.conn.execute("ROLLBACK")

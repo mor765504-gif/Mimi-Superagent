@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {synthetic,privateDir,ref,pdf,hash} from './fixtures/cli/synthetic.mjs';
 import {privateFixture,baseUrl} from './fixtures/transport/helpers.mjs';
 import {utimes} from 'node:fs/promises';
+import {readStagedEvidence} from '../files.mjs';
 const req=(operation,params)=>({protocol_version:'moodle-gateway/v1',request_id:'wire-request',operation,params});
 async function call(r,h) {return (await import('../wire_cli.mjs')).handleWireRequest(r,h);}
 test('Python search parameters become a scoped catalog and preserve query resolution',async()=>{
@@ -43,4 +44,47 @@ test('G5 changes reads assignment content with adoption sidecars and only propos
   assert.equal(value.outcome,'ok');assert.ok(value.data.changes.some(c=>c.surface==='assignment'));
   assert.ok(value.data.originals.some(o=>o.sha256===hash(pdf)));
   assert.ok(Object.keys(value.data.proposed_checkpoint).length>0);
+});
+const datedHtml='<div id="region-main"><div class="activity-dates"><strong>Due:</strong> <time datetime="2026-10-15T04:00:00Z">15 October 2026</time></div><p>Verbatim synthetic assignment requirements.</p></div>';
+test('N1 exact CMID and independent instance read retain real dated snapshot byte metadata',async t=>{
+  for(const requested of [ref('course_module',71),ref('assignment',101)]) {
+    const s=synthetic(),exportDir=await privateDir(t);s.object.html=datedHtml;
+    const value=await call(req('read',{object_ref:requested,freshness:'current'}),{...s.host,exportDir});
+    assert.equal(value.outcome,'ok');assert.deepEqual(value.data.object_ref,requested);
+    assert.deepEqual(value.data.content.assignment_ref,ref('assignment',101));
+    const dates=value.data.content.components.find(c=>c.name==='dates');
+    assert.equal(dates.data.due.value,'2026-10-15T04:00:00Z');assert.ok(dates.evidence_refs.length);
+    for(const ev of dates.evidence_refs) {
+      assert.equal(ev.kind,'web_snapshot');assert.equal(ev.mime,'text/html');
+      assert.deepEqual(ev.source_ref,requested);assert.equal(ev.cmid,71);assert.equal(ev.module_instance_id,101);
+      const bytes=await readStagedEvidence(ev),meta=value.data.originals.find(m=>m.sha256===ev.sha256);
+      assert.deepEqual(meta,{staging_ref:ev.blob_ref,sha256:hash(bytes),size:bytes.length});
+      assert.match(bytes.toString(),/2026-10-15T04:00:00Z/);
+    }
+    assert.ok(value.data.originals.some(m=>m.sha256===hash(pdf)&&m.size===pdf.length));
+  }
+});
+test('N1 unknown foreign and type-confused CMID identities refuse without object fetch',async()=>{
+  for(const requested of [ref('course_module',999),ref('course_module',71,42),
+    {...ref('course_module',71),site_ref:'foreign-site'},{...ref('course_module',71),account_ref:'foreign-account'},
+    ref('course_module','71'),ref('course_module',71,'41')]) {
+    const s=synthetic(),value=await call(req('read',{object_ref:requested,freshness:'current'}),s.host);
+    assert.equal(value.outcome,'denied');assert.ok(!s.calls.some(c=>c.route==='object'));
+  }
+});
+test('N1 duplicate CMID catalog identity is refused by existing native parser and unique guard',async()=>{
+  const s=synthetic(),ajax=s.host.transport.ajax;
+  s.host.transport.ajax=async calls=>{
+    const values=await ajax(calls);
+    for(const value of values)if(value.data?.cm)value.data.cm.push({...value.data.cm[0],instance:999});
+    return values;
+  };
+  const value=await call(req('read',{object_ref:ref('course_module',71),freshness:'current'}),s.host);
+  assert.equal(value.outcome,'denied');assert.ok(!s.calls.some(c=>c.route==='object'));
+});
+test('N1 other catalogued G2 modules retain their existing result',async()=>{
+  const s=synthetic({lti:true}),requested=ref('course_module',72);
+  const {handleRequest}=await import('../cli.mjs');
+  const expected=await handleRequest(req('read',{object_ref:requested}),s.host);
+  assert.deepEqual(await call(req('read',{object_ref:requested,freshness:'current'}),s.host),expected);
 });

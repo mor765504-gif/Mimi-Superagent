@@ -264,3 +264,177 @@ class HostConfigurationTest(unittest.TestCase):
             with self.assertRaises((c.ContractError,OSError)): module().load_mail_bindings(alias)
             path.write_text(json.dumps({'mail-reader':{**grant['mail-reader'],'write':'true'}}))
             with self.assertRaises(c.ContractError): module().load_mail_bindings(path)
+
+class StudentDeadlineTest(unittest.TestCase):
+    """D18 real ingest/Store with explicit trusted host deadline parameters."""
+    setUp=InterpretationTest.setUp
+    tearDown=InterpretationTest.tearDown
+
+    def setUp(self):
+        InterpretationTest.setUp(self)
+        from urllib.parse import quote
+        self.target=self.store.command('record_task',{'title':'Essay','due':'2026-10-10'},NOW)['task']
+        self.school={'site_ref':'fixture-moodle','account_ref':'fixture-student','term_ref':'2026-T2',
+                     'course_ref':42,'kind':'course_module','object_id':81,'cohort_ref':'B'}
+        self.pack={'checkpoint_dir':str(self.root/'school-stages'),'school_grants':{'school':{
+            'owner_ref':'legacy','scope':'shared','operations':['submit_student_deadline'],
+            'site_ref':self.school['site_ref'],'account_ref':self.school['account_ref']}},'admin_grants':{},
+            'deadline_bindings':[{'school_selector':'school','school_ref':self.school,'task_id':self.target['task_id'],
+                                  'deadline_authority':'lms','authority_task_version':1}]}
+        self.gateway={k:self.school[k] for k in ('site_ref','account_ref')}
+        ref=dict(self.school,cohort_ref=None)
+        self.env=c.make_envelope('moodle','school/v1/'+quote(c.canonical_json(ref),safe=''),'school_observation',{
+            'school_observation':{'ref':ref,'category':'assignment','source_ref':{
+                'site_ref':ref['site_ref'],'account_ref':ref['account_ref'],'course_id':42,'kind':'course_module','object_id':81},
+                'revision':'1','data':{'due_at':'2026-10-15','deadline_role':'lms','deadline_audience':'global'},
+                'material_refs':[],'evidence_items':[]},'coverage_gaps':[]},NOW.isoformat())
+        self.store.ingest(self.env)
+        self.ref={k:self.env[k] for k in ('source','idempotency_key','content_hash')};self.ref['version']=1
+
+    def proposal(self,*,due='2026-10-15',refs=None,version=1):
+        import hashlib
+        refs=refs or [self.ref]
+        identity={'binding':['legacy','shared'],'observation_refs':sorted(refs,key=c.canonical_json),'task_id':self.target['task_id']}
+        proposal={'request_key':'student-deadline:'+hashlib.sha256(c.canonical_json(identity).encode()).hexdigest(),
+            'proposal_hash':'0'*64,'observation_refs':refs,'expected_versions':[{
+                'object_kind':'task','object_id':self.target['task_id'],'version':version}],
+            'effects':[{'type':'reschedule_task','args':{'task_id':self.target['task_id'],'due':due,'expected_version':version}}]}
+        proposal['proposal_hash']=c.interpretation_proposal_hash(proposal);return proposal
+
+    def apply(self,proposal,**changes):
+        return self.store.command('apply_student_deadline',proposal,NOW,
+            owner_ref=changes.get('owner','legacy'),scope='shared',school_selector='school',
+            student_pack=changes.get('pack',self.pack),moodle_identity=changes.get('gateway',self.gateway))
+
+    def test_apply_replay_before_mutable_authority_version_and_restart(self):
+        proposal=self.proposal();original=self.apply(proposal)
+        self.assertTrue(original['applied']);self.assertEqual(tasks._row(self.store.conn,self.target['task_id'])['version'],2)
+        self.store.close();self.store=Store(self.root/'core.db',self.root/'blobs')
+        self.assertEqual(self.apply(proposal),original)
+        self.store.command('reschedule_task',{'task_id':self.target['task_id'],'due':'2026-10-17'},NOW)
+        self.assertEqual(self.apply(proposal),original)
+        self.assertEqual(tasks._row(self.store.conn,self.target['task_id'])['due_at'],'2026-10-17')
+        from copy import deepcopy
+        revoked=deepcopy(self.pack);revoked['school_grants']['school']['operations']=[]
+        self.assertFalse(self.apply(proposal,pack=revoked)['applied'])
+
+    def test_static_lms_assertion_does_not_survive_user_edit_even_with_fresh_CAS(self):
+        self.store.command('reschedule_task',{'task_id':self.target['task_id'],'due':'2026-10-11'},NOW)
+        receipt=self.apply(self.proposal(version=2))
+        self.assertEqual(receipt['reason'],'deadline_authority_unresolved')
+        self.assertEqual(tasks._row(self.store.conn,self.target['task_id'])['due_at'],'2026-10-11')
+        self.assertEqual(self.store.conn.execute('SELECT count(*) FROM interpretation_receipts').fetchone()[0],0)
+
+    def test_strict_single_business_effect_vector_and_host_key(self):
+        from copy import deepcopy
+        for change in ('extra','two','no_cas','vector','key','wrong_due','null_due'):
+            proposal=deepcopy(self.proposal())
+            if change=='extra':proposal['effects'][0]['args']['notes']='bypass'
+            elif change=='two':proposal['effects']*=2
+            elif change=='no_cas':del proposal['effects'][0]['args']['expected_version']
+            elif change=='vector':proposal['expected_versions']=[]
+            elif change=='key':proposal['request_key']='model-key'
+            elif change=='wrong_due':proposal['effects'][0]['args']['due']='2026-11-01'
+            elif change=='null_due':proposal['effects'][0]['args']['due']=None
+            proposal['proposal_hash']=c.interpretation_proposal_hash(proposal)
+            with self.subTest(change=change):
+                try:receipt=self.apply(proposal)
+                except c.ContractError:pass
+                else:self.assertFalse(receipt['applied'])
+        self.assertEqual(tasks._row(self.store.conn,self.target['task_id'])['version'],1)
+
+    def test_actual_source_freshness_hash_cohort_native_type_and_gateway(self):
+        from copy import deepcopy
+        variants=[]
+        wrong=deepcopy(self.pack);wrong['deadline_bindings'][0]['school_ref']['object_id']='81';variants.append({'pack':wrong})
+        unknown=deepcopy(self.pack);unknown['deadline_bindings'][0]['school_ref']['cohort_ref']=None;variants.append({'pack':unknown})
+        unknown=deepcopy(self.pack);unknown['deadline_bindings'][0]['deadline_authority']='unknown';variants.append({'pack':unknown})
+        variants.extend([{'gateway':dict(self.gateway,account_ref='other')},{'owner':'other'}])
+        for values in variants:
+            with self.subTest(values=values):self.assertFalse(self.apply(self.proposal(),**values)['applied'])
+        payload=deepcopy(self.env['payload']);payload['school_observation']['data']['due_at']='2026-10-16'
+        self.store.ingest(c.make_envelope('moodle',self.env['source_event_id'],'school_observation',payload,NOW.isoformat()))
+        self.assertEqual(self.apply(self.proposal())['reason'],'stale_observation')
+
+    def test_partial_evidence_and_other_source_cannot_gain_moodle_grant(self):
+        from copy import deepcopy
+        payload=deepcopy(self.env['payload']);payload['coverage_gaps']=['dates_partial']
+        partial=c.make_envelope('moodle',self.env['source_event_id'],'school_observation',payload,NOW.isoformat())
+        self.store.ingest(partial);ref={k:partial[k] for k in ('source','idempotency_key','content_hash')};ref['version']=2
+        self.assertFalse(self.apply(self.proposal(refs=[ref]))['applied'])
+        self.assertFalse(self.apply(self.proposal(refs=[InterpretationTest.proposal(self)['observation_refs'][0]]))['applied'])
+
+    def test_configuration_rejects_unknown_keys_operations_and_duplicate_maps(self):
+        from copy import deepcopy
+        self.assertFalse(module().validate_student_pack(None)['school_grants'])
+        for change in ('extra','op','duplicate','bool_version'):
+            config=deepcopy(self.pack)
+            if change=='extra':config['mail_grants']={}
+            elif change=='op':config['school_grants']['school']['operations']=['manual']
+            elif change=='duplicate':config['deadline_bindings']*=2
+            else:config['deadline_bindings'][0]['authority_task_version']=True
+            with self.subTest(change=change),self.assertRaises(c.ContractError):module().validate_student_pack(config)
+
+    def test_duplicate_source_refs_cannot_mint_another_business_identity(self):
+        with self.assertRaises(c.ContractError):self.apply(self.proposal(refs=[self.ref,self.ref]))
+
+    def test_new_revision_replay_and_changed_intent_then_current_grant_revocation(self):
+        proposal=self.proposal();original=self.apply(proposal)
+        from copy import deepcopy
+        payload=deepcopy(self.env['payload']);payload['school_observation']['data']['due_at']='2026-10-16'
+        self.store.ingest(c.make_envelope('moodle',self.env['source_event_id'],'school_observation',payload,NOW.isoformat()))
+        self.assertEqual(self.apply(proposal),original)
+        self.assertEqual(self.apply(self.proposal(version=2))['reason'],'idempotency_conflict')
+        # Current host grant removal refuses even an exact successful replay.
+        self.assertFalse(self.apply(proposal,pack=dict(self.pack,school_grants={},deadline_bindings=[]))['applied'])
+
+    def test_service_routes_only_host_config_and_real_store_component(self):
+        service=module().StudentDeadlineService(self.store,self.pack,self.gateway,clock=lambda:NOW)
+        from assisthub_core.service_host import ServiceRejected
+        with self.assertRaises(ServiceRejected):service.call(self.proposal(),'school')
+        receipt=service.call(self.proposal(),'school',privileged=True);self.assertTrue(receipt['applied'])
+        with self.assertRaises(ServiceRejected):service.call(self.proposal(),'unknown',privileged=True)
+
+    def test_exact_cohort_extension_positive_and_other_cohort_refused(self):
+        from copy import deepcopy
+        from urllib.parse import quote
+        refs=[]
+        for cohort in ('A','B'):
+            payload=deepcopy(self.env['payload']);obs=payload['school_observation'];obs['ref']['cohort_ref']=cohort
+            obs['data']={'due_at':'2026-10-19','deadline_role':'extension','deadline_audience':'cohort'}
+            env=c.make_envelope('moodle','school/v1/'+quote(c.canonical_json(obs['ref']),safe=''),
+                               'school_observation',payload,NOW.isoformat());self.store.ingest(env)
+            ref={k:env[k] for k in ('source','idempotency_key','content_hash')};ref['version']=1;refs.append(ref)
+        self.assertEqual(self.apply(self.proposal(due='2026-10-19',refs=[refs[0]]))['reason'],'school_cohort_unresolved')
+        self.assertTrue(self.apply(self.proposal(due='2026-10-19',refs=[refs[1]]))['applied'])
+        self.assertEqual(tasks._row(self.store.conn,self.target['task_id'])['due_at'],'2026-10-19')
+
+    def test_actual_socket_registered_student_domains_unconfigured_and_public_denied(self):
+        from assisthub_core.server import CoreServer
+        from assisthub_core.core_protocol import CoreClient,CoreError
+        self.store.close()
+        try:
+            with CoreServer(self.root/'core.db',self.root/'blobs',self.root/'core.sock',service_scopes={},
+                            host_socket_path=self.root/'host.sock') as server:
+                host=CoreClient(self.root/'host.sock');public=CoreClient(self.root/'core.sock')
+                before=server.store.conn.total_changes
+                requests=[('state_interpretation','submit_student_deadline',self.proposal(),'school',
+                           'SERVICE_REJECTED','student_deadline_unconfigured'),
+                          ('student_admin','read_admin_case',{'case_id':'fixture'},'admin',
+                           'SERVICE_UNAVAILABLE','student_admin_unconfigured')]
+                for domain,operation,args,selector,code,reason in requests:
+                    with self.subTest(domain=domain,channel='host'):
+                        with self.assertRaises(CoreError) as refusal:
+                            host.service(domain,operation,args,scope=selector)
+                        self.assertEqual(refusal.exception.code,code)
+                        self.assertIn(reason,str(refusal.exception))
+                    with self.subTest(domain=domain,channel='public'):
+                        with self.assertRaises(CoreError) as refusal:
+                            public.service(domain,operation,args,scope=selector)
+                        self.assertEqual(refusal.exception.code,'SERVICE_REJECTED')
+                        self.assertIn('host_channel_required',str(refusal.exception))
+                    self.assertNotIn(operation,c.NAMED_TOOLS)
+                self.assertEqual(server.store.conn.total_changes,before)
+                self.assertFalse(server.store.conn.in_transaction)
+        finally:
+            self.store=Store(self.root/'core.db',self.root/'blobs')
