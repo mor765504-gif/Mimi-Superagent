@@ -1,23 +1,21 @@
-"""Fenced update preparation/Core snapshot; switch needs the installer seam.
+"""Installer-owned updates with declared synthetic Core health only.
 
-Never implement a second installer, publish ownership, migrate or restore data.
-The current finite installer cannot defer its receipt or reuse a held fence.
+Production activation stays blocked; no schema migration or business-data restore.
 """
-import hashlib
 import json
 import os
-from pathlib import Path
 import re
 import sqlite3
 import subprocess
 import sys
+import stat
+import tempfile
+import time
 
-from .config import load_config, projections, revision, safe_path, validate_config
-from .install import unit_plan
-from .payload import payload
-from .uninstall import (_allowed, _inventory, _lock, _owned, _prepare, _root,
-                        _runtime_inactive, _same, _verify_install_projections,
-                        distribution_root)
+from .config import load_config, revision, safe_path, validate_config
+from .install import (install_fence, prepare_install, apply_install, commit_install,
+                      rollback_install, _invalidate_inventory)
+from .uninstall import _lock, _root, _runtime_inactive, distribution_root
 
 
 def _run_installed(root, script, *args, source=None):
@@ -101,101 +99,266 @@ print(json.dumps(dict(integrity=integrity,counts_match=counts,
     return result
 
 
-def update(root, config_path, backup_dir):
-    """Return a non-success result until shared installer/actual health seams exist.
 
-    A Core-only snapshot is not a full D08 domain backup or restore authority.
-    The installed code/config/receipt are never changed by this bounded command.
-    """
-    report = dict(state='failed', phase='prepare', switched=False,
-                  ownership_refreshed=False, migration_attempted=False,
-                  backup={'state':'not_attempted','kind':'core_snapshot_only'},
-                  pending=['installer caller-fence/deferred-ownership switch and rollback',
-                           'actual post-update runtime/auth health',
+
+def _synthetic_declaration(root, config):
+    if not root.is_relative_to(safe_path('/tmp')):
+        raise ValueError('synthetic_core_temporary_root_required')
+    old = validate_config(load_config(root/'config/desired.json'))
+    for value in (old, config):
+        if (value['profile']!='synthetic' or value['model']['provider']!='synthetic'
+                or value['lark']['enabled'] or value['google_accounts']):
+            raise ValueError('synthetic_core_configuration_required')
+        if safe_path(value['model']['credential_ref']['file']).exists():
+            raise ValueError('synthetic_core_credentials_forbidden')
+
+
+def _start_synthetic_core(root, *, timeout=5.0):
+    _runtime_inactive(root)
+    # Core main is never used to attempt a forward migration in this mode.
+    installed_version = _versions(root,root/'app')['schema']
+    with sqlite3.connect((root/'data/core.sqlite3').as_uri()+'?mode=ro',uri=True,timeout=1) as conn:
+        live_version = int(conn.execute("SELECT value FROM schema_meta WHERE key='schema_version'").fetchone()[0])
+    if live_version!=installed_version:
+        raise ValueError('synthetic_core_schema_changed_before_start')
+    home = safe_path(root/'profiles/synthetic')
+    env = dict(PATH='/usr/bin:/bin:/usr/sbin:/sbin', LANG='en_US.UTF-8',
+               HOME=str(home), HERMES_HOME=str(home), PYTHONDONTWRITEBYTECODE='1',
+               PYTHONNOUSERSITE='1', HERMES_ENABLE_PROJECT_PLUGINS='0',
+               PYTHONPATH=os.pathsep.join((str(root/'app/core'),str(root/'app'))),
+               ASSISTHUB_DB_PATH=str(root/'data/core.sqlite3'),
+               ASSISTHUB_BLOB_DIR=str(root/'data/blobs'),
+               ASSISTHUB_CORE_SOCKET=str(root/'run/core.sock'),
+               ASSISTHUB_CORE_HOST_SOCKET=str(root/'run/host.sock'),
+               ASSISTHUB_CORE_MEMORY_CONFIG=str(root/'config/core-memory.json'))
+    log = tempfile.TemporaryFile(dir=root/'run')
+    try:
+        process = subprocess.Popen([sys.executable,'-m','assisthub_core.server'],
+                                   cwd=root/'app',env=env,stdin=subprocess.DEVNULL,
+                                   stdout=log,stderr=log)
+    except BaseException:
+        log.close()
+        raise
+    process.mimi_root,process.mimi_started = root,time.monotonic()
+    process.mimi_log,process.mimi_sockets = log,{}
+    deadline = time.monotonic()+timeout
+    try:
+        while time.monotonic()<deadline:
+            if process.poll() is not None:
+                raise ValueError('synthetic_core_start_failed')
+            own_log = os.pread(log.fileno(),8192,0)
+            if b'start: listening on '+str(root/'run/core.sock').encode() in own_log:
+                sockets = {}
+                for name in ('core.sock','host.sock'):
+                    path = safe_path(root/'run'/name)
+                    if not path.exists():
+                        break
+                    info = path.stat()
+                    if not stat.S_ISSOCK(info.st_mode):
+                        raise ValueError('synthetic_core_socket_invalid')
+                    sockets[path] = (info.st_dev,info.st_ino,info.st_ctime_ns)
+                if len(sockets)==2 and process.poll() is None:
+                    process.mimi_sockets = sockets
+                    return process
+            time.sleep(0.025)
+        raise ValueError('synthetic_core_start_timeout')
+    except BaseException as exc:
+        exc.stop_attempted = True
+        try:
+            _stop_synthetic_core(process,timeout=timeout)
+        except (OSError,ValueError,RuntimeError,subprocess.SubprocessError):
+            exc.stop_failed = True
+        exc.process = process
+        raise
+
+
+def _stop_synthetic_core(process, *, timeout=5.0):
+    failed = False
+    try:
+        if process.poll() is None:
+            process.terminate()
+            try:
+                process.wait(timeout=timeout)
+            except subprocess.TimeoutExpired:
+                failed = True
+                process.kill()
+                process.wait(timeout=timeout)
+        if process.returncode!=0:
+            failed = True
+    finally:
+        if process.poll() is not None:
+            for path,stamp in process.mimi_sockets.items():
+                if path.exists():
+                    info = safe_path(path).stat()
+                    if (info.st_dev,info.st_ino,info.st_ctime_ns)==stamp:
+                        path.unlink()
+            if not process.mimi_log.closed:
+                process.mimi_log.close()
+    if failed:
+        raise ValueError('synthetic_runtime_stop_failed')
+
+
+def observe_update_health(root, *, process, expected_schema, expected_contract, expected_bindings):
+    if (process.poll() is not None or getattr(process,'mimi_root',None)!=root
+            or len(getattr(process,'mimi_sockets',{}))!=2):
+        raise ValueError('new_owned_core_process_required')
+    binding_revision = revision(root/'config/core-memory.json')
+    if load_config(root/'config/core-memory.json')!={'memory_bindings':expected_bindings}:
+        raise ValueError('synthetic_core_binding_drift')
+    facts = _run_installed(root, '''
+import json,sys
+from pathlib import Path
+from assisthub_core.core_protocol import CoreClient
+root=Path(sys.argv[1]); bindings=json.loads(sys.argv[2])
+pings={n:CoreClient(root/'run'/n,timeout=1).ping() for n in ('core.sock','host.sock')}
+identities={}
+for selector,grant in bindings.items():
+    if grant['read']:
+        snapshot=CoreClient(root/'run/host.sock',timeout=1).memory('get_memory_snapshot',selector=selector)
+        identities[selector]=dict(owner_ref=snapshot.get('owner_ref'),scope=snapshot.get('scope'))
+print(json.dumps(dict(pings=pings,identities=identities)))
+''', root,json.dumps(expected_bindings))
+    readable = {k:g for k,g in expected_bindings.items() if g['read']}
+    if not readable or set(facts.get('pings',{}))!={'core.sock','host.sock'}:
+        raise ValueError('synthetic_core_health_incomplete')
+    for ping in facts['pings'].values():
+        if ping.get('schema_version')!=expected_schema or ping.get('contract_version')!=expected_contract:
+            raise ValueError('synthetic_core_ping_incompatible')
+    if set(facts.get('identities',{}))!=set(readable):
+        raise ValueError('synthetic_core_health_incomplete')
+    for selector,grant in readable.items():
+        if facts['identities'][selector]!={'owner_ref':grant['owner_ref'],'scope':grant['scope']}:
+            raise ValueError('synthetic_core_identity_mismatch')
+    doctor = _observe_installed(root)
+    required = ('config','database','bindings','socket','public_socket')
+    if any(doctor.get('checks',{}).get(k,{}).get('state')!='healthy' for k in required):
+        raise ValueError('synthetic_core_observation_failed')
+    if any(doctor['checks'].get('memory:'+selector,{}).get('state')!='healthy' for selector in readable):
+        raise ValueError('synthetic_core_observation_failed')
+    if process.poll() is not None or revision(root/'config/core-memory.json')!=binding_revision:
+        raise ValueError('synthetic_core_generation_or_binding_changed')
+    for path,stamp in process.mimi_sockets.items():
+        info = safe_path(path).stat()
+        if (info.st_dev,info.st_ino,info.st_ctime_ns)!=stamp:
+            raise ValueError('synthetic_core_socket_generation_changed')
+    return dict(accepted=True,scope='synthetic_core',child_pid=process.pid,
+                schema_version=expected_schema,contract_version=expected_contract,
+                binding_revision=binding_revision,new_installed_process=True,
+                private_public_ping=True,readable_selector_count=len(readable),
+                child_command=list(process.args),child_cwd=str(root/'app'),
+                doctor=doctor,process_stopped=False)
+
+
+def update(root, config_path, backup_dir, *, synthetic_core=False):
+    report = dict(state='failed',phase='prepare',switched=False,ownership_refreshed=False,
+                  migration_attempted=False,full_ready=False,runtime_activated=False,
+                  probe_process_stopped=False,backup={'state':'not_attempted','kind':'core_snapshot_only'},
+                  pending=['native Hermes/provider/OAuth/reader readiness',
                            'isolated Linux service acceptance',
                            'D08 domain manifests and current-authority recovery'])
     try:
         root = _root(root)
-        source = safe_path(distribution_root())
-        config_path = safe_path(config_path)
+        if type(synthetic_core) is not bool:
+            raise ValueError('synthetic_core_declaration_invalid')
         destination = safe_path(backup_dir)
+        source = safe_path(distribution_root())
         if (destination.is_relative_to(root) or root.is_relative_to(destination)
                 or destination.is_relative_to(source) or source.is_relative_to(destination)):
             raise ValueError('external_update_backup_required')
         parent = destination.parent
-        if (destination.exists() or not parent.is_dir() or parent.stat().st_uid != os.geteuid()
+        if (destination.exists() or not parent.is_dir() or parent.stat().st_uid!=os.geteuid()
                 or parent.stat().st_mode & 0o077):
             raise ValueError('update_backup_destination_unsafe_or_existing')
-        with _lock(root/'.install.lock'):
-            inventory, receipt, stamp = _inventory(root, root.with_name(root.name+'.ownership.json'))
-            _verify_install_projections(root, inventory)
-            if (root/'rollback-install.json').exists():
-                raise ValueError('partial_install_requires_review')
-            if len(_prepare(root, inventory)) != len(inventory['files']):
-                raise ValueError('owned_install_path_missing')
-            observed = {safe_path(root/name):revision(root/name) for name in inventory['files']}
-            config_stamp = revision(config_path)
-            config = validate_config(load_config(config_path))
-            if config['profile'] != inventory['profile']:
-                raise ValueError('update_profile_change_unsupported')
-            compiled = projections(root, config)
-            packaged = payload(root, config['profile'])
-            packaged[root/'units/mimi-core.service'] = unit_plan(root)
-            names = {str(p.relative_to(root)) for p in packaged}
-            prior_names = {n for n,i in inventory['files'].items() if i['kind']=='bytes'}
-            if not prior_names <= names or not all(_allowed(n, 'bytes', config['profile']) for n in names):
-                raise ValueError('update_payload_path_change_unsupported')
-            installed_source = (source.is_relative_to(root) or source.name == 'app'
-                                or (source.parent/'.install.lock').exists())
-            if installed_source:
-                if source != root/'app' or names != prior_names:
-                    raise ValueError('independent_update_distribution_required')
-                if any(hashlib.sha256(data).hexdigest() != inventory['files'][str(p.relative_to(root))]['revision']
-                       for p,data in packaged.items()):
-                    raise ValueError('installed_source_revision_conflict')
-            changed = [str(p.relative_to(root)) for p,data in packaged.items()
-                       if revision(p) != hashlib.sha256(data).hexdigest()]
-            for path, (patch, replacements) in compiled.items():
-                name = str(path.relative_to(root))
-                wanted = sorted(_owned(patch, replacements), key=lambda item:item['path'])
-                recorded = sorted(inventory['files'][name]['owned'], key=lambda item:item['path'])
-                if not _same(wanted, recorded):
-                    changed.append(name)
-            if revision(config_path) != config_stamp:
-                raise ValueError('update_config_revision_conflict')
-            report['planned_changed_paths'] = sorted(changed)
-            report['phase'] = 'backup'
-            _runtime_inactive(root)
-            with _lock(root/'data/core.sqlite3.lock', 0o644):
-                report['backup'] = dict(state='incomplete', kind='core_snapshot_only', path=str(destination))
-                snapshot = _snapshot(root, destination)
-                report['backup'].update(state='verified', blob_count=snapshot['blob_count'],
-                                        schema_version=snapshot['schema'],
-                                        recorded_schema_version=snapshot['manifest_schema'])
-            report['phase'] = 'compatibility'
-            versions = _versions(root, source)
-            report['compatibility'] = dict(database_schema=snapshot['schema'],
-                                          distribution_schema=versions['schema'],
-                                          contract_version=versions['contract'])
-            if snapshot['schema'] < versions['schema']:
-                report.update(state='recovery_required', reason='forward_migration_requires_owned_recovery_gate')
+        with install_fence(root) as fence:
+            stage = prepare_install(root,config_path,fence=fence,purpose='update',allow_payload_additions=True)
+            if synthetic_core:
+                _synthetic_declaration(root,stage.config)
+            report['planned_changed_paths'] = sorted(str(p.relative_to(root)) for p,r in stage.paths.items()
+                                                     if r['planned_revision']!=r['before_revision'])
+            process,stop_failed,stop_attempted = None,False,False
+            try:
+                report['phase'] = 'backup'
+                _runtime_inactive(root)
+                with _lock(root/'data/core.sqlite3.lock',0o644):
+                    report['backup'] = dict(state='incomplete',kind='core_snapshot_only',path=str(destination))
+                    snapshot = _snapshot(root,destination)
+                    report['backup'].update(state='verified',blob_count=snapshot['blob_count'],
+                                            schema_version=snapshot['schema'],recorded_schema_version=snapshot['manifest_schema'])
+                    report['phase'] = 'compatibility'
+                    versions = _versions(root,stage.source_root)
+                    report['compatibility'] = dict(database_schema=snapshot['schema'],
+                                                  distribution_schema=versions['schema'],contract_version=versions['contract'])
+                    if snapshot['schema']<versions['schema']:
+                        report.update(state='recovery_required',reason='forward_migration_requires_owned_recovery_gate')
+                        return report
+                    if snapshot['schema']>versions['schema']:
+                        raise ValueError('schema_newer_than_distribution')
+                    if snapshot['contract']!=versions['contract'] or snapshot['manifest_schema']!=snapshot['schema']:
+                        raise ValueError('backup_distribution_contract_incompatible')
+                    if synthetic_core:
+                        stage.expected_health = dict(schema_version=versions['schema'],
+                            contract_version=versions['contract'],
+                            binding_revision=stage.paths[root/'config/core-memory.json']['planned_revision'])
+                        report['phase'] = 'switch'
+                        apply_install(stage,fence=fence)
+                        report['switched'] = True
+                if not synthetic_core:
+                    report['phase'] = 'health_observation'
+                    report['observation'] = _observe_installed(root)
+                    report['observation_scope'] = 'unchanged_installed_runtime'
+                    from .install import _recheck_prepared
+                    _recheck_prepared(stage)
+                    report.update(state='blocked',phase='switch',reason='declared_update_health_unavailable')
+                    return report
+                report['phase'] = 'runtime_start'
+                process = _start_synthetic_core(root)
+                stage.health_process = process
+                report['phase'] = 'health'
+                bindings = stage.compiled[root/'config/core-memory.json'][0]['memory_bindings']
+                health = observe_update_health(root,process=process,expected_schema=versions['schema'],
+                                               expected_contract=versions['contract'],expected_bindings=bindings)
+                report['health'] = health
+                report['phase'] = 'runtime_stop'
+                try:
+                    stop_attempted = True
+                    _stop_synthetic_core(process)
+                except (OSError,ValueError,RuntimeError,subprocess.SubprocessError):
+                    stop_failed = True
+                    raise
+                health['process_stopped'],report['probe_process_stopped'] = True,True
+                report['child_exit_code'] = process.returncode
+                report['phase'] = 'receipt'
+                with _lock(root/'data/core.sqlite3.lock',0o644):
+                    result = commit_install(stage,fence=fence,health=health)
+                report.update(result,state='updated_local_core',health_scope='synthetic_core',
+                              ownership_refreshed=True)
                 return report
-            if snapshot['schema'] > versions['schema']:
-                raise ValueError('schema_newer_than_distribution')
-            if snapshot['contract'] != versions['contract'] or snapshot['manifest_schema'] != snapshot['schema']:
-                raise ValueError('backup_distribution_contract_incompatible')
-            if revision(config_path) != config_stamp:
-                raise ValueError('update_config_revision_conflict')
-            if revision(receipt) != stamp or any(revision(p) != rev for p,rev in observed.items()):
-                raise ValueError('update_owned_revision_conflict')
-            report['phase'] = 'health_observation'
-            report['observation'] = _observe_installed(root)
-            report['observation_scope'] = 'unchanged_installed_runtime'
-            if revision(receipt) != stamp or any(revision(p) != rev for p,rev in observed.items()):
-                raise ValueError('update_owned_revision_conflict')
-            report.update(state='blocked', phase='switch', reason='installer_update_transaction_hook_required')
-            return report
-    except (OSError, ValueError, RuntimeError, sqlite3.Error, subprocess.SubprocessError) as exc:
-        reason = str(exc) if isinstance(exc, ValueError) and str(exc).replace('_', '').isalnum() else type(exc).__name__
-        report.update(state='failed', reason=reason)
+            except (OSError,ValueError,RuntimeError,sqlite3.Error,subprocess.SubprocessError) as exc:
+                process = process or getattr(exc,'process',None)
+                stop_failed = stop_failed or getattr(exc,'stop_failed',False)
+                stop_attempted = stop_attempted or getattr(exc,'stop_attempted',False)
+                if process is not None and not stop_attempted:
+                    try:
+                        _stop_synthetic_core(process)
+                        report['probe_process_stopped'] = True
+                    except (OSError,ValueError,RuntimeError,subprocess.SubprocessError):
+                        stop_failed = True
+                if process is not None:
+                    report['probe_process_stopped'] = process.poll() is not None
+                    report['child_exit_code'] = process.returncode
+                if stage.state in ('applying','switched'):
+                    stage.failure_phase = report['phase']
+                    if stop_failed:
+                        result = _invalidate_inventory(stage,'synthetic_runtime_stop_failed')
+                    else:
+                        try:
+                            with _lock(root/'data/core.sqlite3.lock',0o644):
+                                result = rollback_install(stage,fence=fence,reason='update_failure')
+                        except (OSError,ValueError,RuntimeError):
+                            result = _invalidate_inventory(stage,'rollback_writer_fence_unavailable')
+                    report.update(result)
+                report.setdefault('reason',str(exc) if isinstance(exc,ValueError) and str(exc).replace('_','').isalnum() else type(exc).__name__)
+                return report
+    except (OSError,ValueError,RuntimeError,sqlite3.Error,subprocess.SubprocessError) as exc:
+        report.update(state='failed',reason=str(exc) if isinstance(exc,ValueError) and str(exc).replace('_','').isalnum() else type(exc).__name__)
         return report

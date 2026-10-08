@@ -10,10 +10,145 @@ import unittest
 from unittest.mock import patch
 
 REPO = Path(__file__).resolve().parents[3]
-ARTIFACTS = Path('/tmp/assisthub-qle-20261007/resume-20261008/E-capture').resolve()
+ARTIFACTS = Path('/tmp/assisthub-qle-20261007/resume-20261008/E-update/seam-build').resolve()
 
 
 class InstallOwnershipTests(unittest.TestCase):
+    def test_rollback_refuses_concurrent_receipt_symlink_records_recovery(self):
+        from deploy.mimi_cli.install import install_fence,prepare_install,apply_install,rollback_install
+        self.success()
+        original=self.receipt.read_bytes()
+        outside=self.base/'outside-receipt'
+        outside.write_bytes(original)
+        with install_fence(self.root) as fence:
+            stage=prepare_install(self.root,self.config,fence=fence,purpose='update')
+            apply_install(stage,fence=fence)
+            self.receipt.unlink()
+            self.receipt.symlink_to(outside)
+            report=rollback_install(stage,fence=fence,reason='synthetic_receipt_symlink')
+        self.assertEqual(report['state'],'recovery_required')
+        self.assertEqual(report['ownership_state'],'conflict')
+        self.assertEqual(outside.read_bytes(),original)
+        self.assertTrue(self.receipt.is_symlink())
+
+    def test_rollback_never_deletes_concurrently_changed_receipt(self):
+        from deploy.mimi_cli.install import install_fence,prepare_install,apply_install,rollback_install
+        self.success()
+        with install_fence(self.root) as fence:
+            stage = prepare_install(self.root,self.config,fence=fence,purpose='update')
+            apply_install(stage,fence=fence)
+            changed = self.receipt.read_bytes()+b' '
+            self.receipt.write_bytes(changed)
+            report = rollback_install(stage,fence=fence,reason='synthetic_health_failure')
+        self.assertEqual(report['state'],'recovery_required')
+        self.assertEqual(report['ownership_state'],'conflict')
+        self.assertEqual(self.receipt.read_bytes(),changed)
+
+    def test_independent_addition_does_not_adopt_preexisting_unowned_path(self):
+        from deploy.mimi_cli.install import install_fence,prepare_install
+        self.success()
+        value = json.loads(self.receipt.read_text())
+        del value['files']['app/deploy/mimi_cli/update.py']
+        self.receipt.write_text(json.dumps(value))
+        with install_fence(self.root) as fence:
+            with self.assertRaises(ValueError):
+                prepare_install(self.root,self.config,fence=fence,purpose='update',allow_payload_additions=True)
+
+    def test_inactive_or_other_fence_cannot_apply_stage(self):
+        from deploy.mimi_cli.install import install_fence,prepare_install,apply_install,InstallFence
+        self.success()
+        with install_fence(self.root) as fence:
+            stage = prepare_install(self.root,self.config,fence=fence,purpose='update')
+            other = InstallFence(fence.root,fence.descriptor,fence.owner_pid)
+            with self.assertRaises(ValueError):
+                apply_install(stage,fence=other)
+        with self.assertRaises(ValueError):
+            apply_install(stage,fence=fence)
+
+    def test_projection_publication_failure_after_replace_rolls_back(self):
+        from deploy.mimi_cli.install import install_fence,prepare_install,apply_install,rollback_install
+        from deploy.mimi_cli.config import write_projection
+        self.success()
+        original = self.receipt.read_bytes()
+        config = json.loads(self.config.read_text())
+        config['model']['model']='stage-new'
+        self.config.write_text(json.dumps(config))
+        target = self.root/'config/desired.json'
+        def fail(path,*args,**kwargs):
+            result=write_projection(path,*args,**kwargs)
+            if path==target:
+                raise OSError('synthetic_projection_post_replace_failure')
+            return result
+        with install_fence(self.root) as fence:
+            stage=prepare_install(self.root,self.config,fence=fence,purpose='update')
+            with patch('deploy.mimi_cli.install.write_projection',side_effect=fail):
+                with self.assertRaises(OSError):
+                    apply_install(stage,fence=fence)
+            report=rollback_install(stage,fence=fence,reason='synthetic_apply_failure')
+        self.assertEqual(report['state'],'rolled_back')
+        self.assertEqual(self.receipt.read_bytes(),original)
+        self.assertEqual(json.loads(target.read_text())['model']['model'],'synthetic')
+
+    def test_same_fence_deferred_receipt_and_owned_leaf_rollback(self):
+        from deploy.mimi_cli.install import install_fence, prepare_install, apply_install, rollback_install, commit_install
+        self.success()
+        original = self.receipt.read_bytes()
+        config = json.loads(self.config.read_text())
+        config['model']['model'] = 'staged-new'
+        self.config.write_text(json.dumps(config))
+        with install_fence(self.root) as fence:
+            stage = prepare_install(self.root, self.config, fence=fence, purpose='update')
+            result = apply_install(stage, fence=fence)
+            self.assertEqual(result['state'], 'switched')
+            self.assertEqual(self.receipt.read_bytes(), original)
+            with self.assertRaises(ValueError):
+                commit_install(stage, fence=fence)
+            path = self.root/'config/hermes-projection.json'
+            obj = json.loads(path.read_text())
+            obj['model']['runtime_counter'] = 77
+            path.write_text(json.dumps(obj))
+            result = rollback_install(stage, fence=fence, reason='synthetic_health_failure')
+            self.assertEqual(result['state'], 'rolled_back')
+            self.assertEqual(json.loads(path.read_text())['model']['runtime_counter'], 77)
+            self.assertEqual(json.loads(path.read_text())['model']['model'], 'synthetic')
+            self.assertEqual(self.receipt.read_bytes(), original)
+
+    def test_independent_finite_addition_rollback_removes_only_owned_addition(self):
+        from deploy.mimi_cli.install import install_fence, prepare_install, apply_install, rollback_install
+        self.success()
+        path = self.root/'app/deploy/mimi_cli/update.py'
+        obj = json.loads(self.receipt.read_text())
+        del obj['files'][str(path.relative_to(self.root))]
+        self.receipt.write_text(json.dumps(obj))
+        path.unlink()  # Synthetic prior distribution lacking the finite new module.
+        original = self.receipt.read_bytes()
+        with install_fence(self.root) as fence:
+            stage = prepare_install(self.root, self.config, fence=fence, purpose='update', allow_payload_additions=True)
+            apply_install(stage, fence=fence)
+            self.assertTrue(path.exists())
+            result = rollback_install(stage, fence=fence, reason='synthetic_health_failure')
+        self.assertEqual(result['state'], 'rolled_back')
+        self.assertFalse(path.exists())
+        self.assertEqual(self.receipt.read_bytes(), original)
+
+    def test_rollback_conflict_invalidates_receipt(self):
+        from deploy.mimi_cli.install import install_fence, prepare_install, apply_install, rollback_install
+        self.success()
+        config = json.loads(self.config.read_text())
+        config['model']['model'] = 'staged-new'
+        self.config.write_text(json.dumps(config))
+        with install_fence(self.root) as fence:
+            stage = prepare_install(self.root, self.config, fence=fence, purpose='update')
+            apply_install(stage, fence=fence)
+            path = self.root/'config/hermes-projection.json'
+            obj = json.loads(path.read_text())
+            obj['model']['model'] = 'concurrent-owner-edit'
+            path.write_text(json.dumps(obj))
+            result = rollback_install(stage, fence=fence, reason='synthetic_health_failure')
+        self.assertEqual(result['state'], 'recovery_required')
+        self.assertFalse(self.receipt.exists())
+        self.assertEqual(json.loads(path.read_text())['model']['model'], 'concurrent-owner-edit')
+
     def setUp(self):
         ARTIFACTS.mkdir(parents=True, exist_ok=True)
         temp = tempfile.TemporaryDirectory(prefix='capture-', dir=ARTIFACTS)

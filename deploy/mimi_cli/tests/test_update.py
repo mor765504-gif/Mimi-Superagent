@@ -1,4 +1,4 @@
-"""Real synthetic CLI backup/preparation; full switch awaits installer seams."""
+"""Actual installed synthetic Core updates and bounded ownership failure probes."""
 import fcntl
 import hashlib
 import json
@@ -12,10 +12,157 @@ import unittest
 from unittest.mock import patch
 
 REPO = Path(__file__).resolve().parents[3]
-ARTIFACTS = Path('/tmp/assisthub-qle-20261007/resume-20261008/E-update').resolve()
+ARTIFACTS = Path('/tmp/assisthub-qle-20261007/resume-20261008/E-update/seam-build').resolve()
 
 
 class UpdateTests(unittest.TestCase):
+    def test_failed_real_child_health_rolls_back_owned_leaves_retaining_new_db_write(self):
+        from deploy.mimi_cli.update import update, observe_update_health
+        before, receipt = self.owned_bytes(), self.receipt.read_bytes()
+        def lose_child(root, **kwargs):
+            process = kwargs['process']
+            with self.db() as conn:
+                conn.execute("INSERT INTO update_probe VALUES ('after-real-switch')")
+            path = self.root/'config/hermes-projection.json'
+            obj = json.loads(path.read_text())
+            obj['model']['runtime_counter'] = 91
+            path.write_text(json.dumps(obj))
+            process.terminate()
+            process.wait(timeout=5)
+            return observe_update_health(root, **kwargs)  # Real exited child refusal.
+        with patch('deploy.mimi_cli.update.observe_update_health', side_effect=lose_child):
+            report = update(self.root, self.config, self.backup, synthetic_core=True)
+        self.assertEqual(report['state'], 'rolled_back', report)
+        self.assertTrue(report['probe_process_stopped'])
+        self.assertEqual(self.receipt.read_bytes(), receipt)
+        with self.db() as conn:
+            self.assertEqual(conn.execute('SELECT value FROM update_probe').fetchall(), [('before',), ('after-real-switch',)])
+        with sqlite3.connect(self.backup/'core.db') as conn:
+            self.assertEqual(conn.execute('SELECT value FROM update_probe').fetchall(), [('before',)])
+        path = self.root/'config/hermes-projection.json'
+        obj = json.loads(path.read_text())
+        self.assertEqual(obj['model']['runtime_counter'], 91)
+        self.assertEqual(obj['model']['model'], 'old-synthetic')
+        for name,data in before.items():
+            if name != 'config/hermes-projection.json':
+                # Projection JSON key formatting can change while owned leaves restore.
+                if json.loads(receipt)['files'][name]['kind']=='projection':
+                    self.assertEqual(json.loads((self.root/name).read_text()), json.loads(data))
+                else:
+                    self.assertEqual((self.root/name).read_bytes(), data)
+
+    def test_actual_child_health_same_fence_excludes_install_and_uninstall(self):
+        from deploy.mimi_cli.update import update, observe_update_health
+        def probe(root, **kwargs):
+            command = [sys.executable,'-m','deploy.mimi_cli','install','--root',str(root),
+                       '--config',str(root/'config/desired.json')]
+            competitor = subprocess.Popen(command,cwd=REPO,env=self.env,stdin=subprocess.DEVNULL,
+                                          stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True)
+            try:
+                with self.assertRaises(subprocess.TimeoutExpired):
+                    competitor.communicate(timeout=0.3)
+                removal = self.cli('uninstall','--inventory',str(self.receipt),installed=True)
+                self.assertNotEqual(removal.returncode,0)
+                self.assertEqual(json.loads(removal.stdout)['reason'],'runtime_or_install_writer_active')
+                return observe_update_health(root,**kwargs)
+            finally:
+                if competitor.poll() is None:
+                    competitor.terminate()
+                out,err = competitor.communicate(timeout=5)
+                (self.logs/'competing-install.log').write_text('command='+json.dumps(command)+'\n'+out+err+
+                    '\nexpected_fence_wait=true\nactual_exit_code='+str(competitor.returncode)+'\n')
+        with patch('deploy.mimi_cli.update.observe_update_health',side_effect=probe):
+            report = update(self.root,self.config,self.backup,synthetic_core=True)
+        self.assertEqual(report['state'],'updated_local_core',report)
+
+    def test_independent_actual_cli_addition_commits_same_receipt(self):
+        path = self.root/'app/deploy/mimi_cli/update.py'
+        value = json.loads(self.receipt.read_text())
+        del value['files']['app/deploy/mimi_cli/update.py']
+        self.receipt.write_text(json.dumps(value))
+        path.unlink()  # Bounded synthetic legacy installation, source unchanged.
+        result = self.cli('update','--synthetic-core')
+        self.assertEqual(result.returncode,0,result.stdout+result.stderr)
+        self.assertEqual(json.loads(self.receipt.read_text())['files']['app/deploy/mimi_cli/update.py']['revision'],
+                         hashlib.sha256(path.read_bytes()).hexdigest())
+
+    def test_actual_self_source_new_unreceipted_bytes_refuse(self):
+        value = json.loads(self.receipt.read_text())
+        del value['files']['app/deploy/mimi_cli/update.py']
+        self.receipt.write_text(json.dumps(value))
+        original = self.receipt.read_bytes()
+        result = self.cli('update','--synthetic-core',installed=True)
+        self.assertNotEqual(result.returncode,0)
+        self.assertFalse(self.backup.exists())
+        self.assertEqual(self.receipt.read_bytes(),original)
+
+    def test_synthetic_stop_failure_invalidates_instead_of_old_receipt(self):
+        from deploy.mimi_cli.update import update,_stop_synthetic_core
+        def stop(process, **kwargs):
+            _stop_synthetic_core(process,**kwargs)
+            raise ValueError('synthetic_stop_control_failure')
+        with patch('deploy.mimi_cli.update._stop_synthetic_core',side_effect=stop):
+            report = update(self.root,self.config,self.backup,synthetic_core=True)
+        self.assertEqual(report['state'],'recovery_required',report)
+        self.assertEqual(report['ownership_state'],'invalidated')
+        self.assertFalse(self.receipt.exists())
+        self.assertTrue(report['probe_process_stopped'])
+
+    def test_synthetic_commit_fence_failure_invalidates(self):
+        from contextlib import contextmanager
+        from deploy.mimi_cli.update import update,_lock
+        calls = 0
+        @contextmanager
+        def fail(path, *args):
+            nonlocal calls
+            calls += 1
+            if calls>=2:
+                raise ValueError('synthetic_writer_fence_failure')
+            with _lock(path,*args):
+                yield
+        with patch('deploy.mimi_cli.update._lock',side_effect=fail):
+            report = update(self.root,self.config,self.backup,synthetic_core=True)
+        self.assertEqual(report['state'],'recovery_required',report)
+        self.assertFalse(self.receipt.exists())
+
+    def test_update_publication_after_replace_failure_restores_owned_and_prior_receipt(self):
+        from deploy.mimi_cli.update import update
+        from deploy.mimi_cli.config import write_bytes
+        original, before = self.receipt.read_bytes(), self.owned_bytes()
+        fired = False
+        def fail(path,data,**kwargs):
+            nonlocal fired
+            changed = write_bytes(path,data,**kwargs)
+            if path==self.receipt and not fired:
+                fired = True
+                raise OSError('synthetic_post_replace_failure')
+            return changed
+        with patch('deploy.mimi_cli.install.write_bytes',side_effect=fail):
+            report = update(self.root,self.config,self.backup,synthetic_core=True)
+        self.assertTrue(fired)
+        self.assertEqual(report['state'],'rolled_back',report)
+        self.assertEqual(self.receipt.read_bytes(),original)
+        for name,data in before.items():
+            if json.loads(original)['files'][name]['kind']=='projection':
+                self.assertEqual(json.loads((self.root/name).read_text()),json.loads(data))
+            else:
+                self.assertEqual((self.root/name).read_bytes(),data)
+
+    def test_actual_installed_cli_synthetic_core_update(self):
+        original = self.receipt.read_bytes()
+        result = self.cli('update', '--synthetic-core', installed=True)
+        self.assertEqual(result.returncode, 0, result.stdout+result.stderr)
+        report = json.loads(result.stdout)
+        self.assertEqual(report['state'], 'updated_local_core')
+        self.assertTrue(report['health']['accepted'])
+        self.assertFalse(report['full_ready'])
+        self.assertFalse(report['runtime_activated'])
+        self.assertTrue(report['probe_process_stopped'])
+        self.assertNotEqual(self.receipt.read_bytes(), original)
+        self.assertEqual(report['health']['doctor']['checks']['provider']['state'], 'missing')
+        self.assertEqual(json.loads((self.root/'config/desired.json').read_text())['model']['model'], 'new-synthetic')
+        self.assertFalse((self.root/'run/host.sock').exists())
+
     def setUp(self):
         ARTIFACTS.mkdir(parents=True, exist_ok=True)
         temp = tempfile.TemporaryDirectory(prefix='u-', dir=ARTIFACTS)
@@ -103,7 +250,7 @@ class UpdateTests(unittest.TestCase):
         result = self.cli(installed=True)
         self.assertNotEqual(result.returncode, 0)
         report = json.loads(result.stdout)
-        self.assertEqual(report['reason'], 'installer_update_transaction_hook_required')
+        self.assertEqual(report['reason'], 'declared_update_health_unavailable')
         self.assertEqual(report['backup']['state'], 'verified')
 
     def test_actual_observation_missing_auth_and_runtime_not_healthy(self):
@@ -248,7 +395,7 @@ class UpdateTests(unittest.TestCase):
         with patch('deploy.mimi_cli.update._observe_installed', side_effect=observe):
             report = update(self.root, self.config, self.backup)
         self.assertEqual(report['state'], 'failed')
-        self.assertEqual(report['reason'], 'update_owned_revision_conflict')
+        self.assertEqual(report['reason'], 'inventory_revision_conflict')
         self.assertEqual(self.receipt.read_bytes(), receipt+b' ')
 
     def test_existing_installer_blocks_on_callers_install_fence(self):

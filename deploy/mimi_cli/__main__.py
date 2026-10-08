@@ -20,6 +20,7 @@ def main(argv=None):
     successor.add_argument('--root', type=Path, required=True)
     successor.add_argument('--config', type=Path, required=True)
     successor.add_argument('--backup-dir', type=Path, required=True)
+    successor.add_argument('--synthetic-core', action='store_true')
     for command in ('doctor', 'status'):
         commands.add_parser(command).add_argument('--root', type=Path, required=True)
     removal = commands.add_parser('uninstall')
@@ -39,7 +40,7 @@ def main(argv=None):
                              executor=FakeExecutor(args.fake_fail) if args.executor == 'fake' else None)
         elif args.command == 'update':
             from .update import update
-            result = update(args.root, args.config, args.backup_dir)
+            result = update(args.root, args.config, args.backup_dir, synthetic_core=args.synthetic_core)
         elif args.command == 'uninstall':
             from .uninstall import uninstall
             if args.fake_fail and args.executor != 'fake':
@@ -50,6 +51,10 @@ def main(argv=None):
         else:
             result = observe(args.root) if args.command == 'doctor' else status(args.root)
         print(json.dumps(result, sort_keys=True))
+        if (args.command == 'update' and args.synthetic_core
+                and result['state'] == 'updated_local_core' and result.get('full_ready') is False
+                and result.get('health_scope') == 'synthetic_core'):
+            return 0
         return 0 if result['state'] in ('prepared', 'healthy', 'uninstalled') else 1
     except (OSError, ValueError, RuntimeError, ImportError) as exc:
         # Emit finite local reasons only; never dump JSON values, secret paths or remote text.
