@@ -68,8 +68,23 @@ def project_candidates(name, rows, domains):
         if not isinstance(title, str) or not title.strip() or not isinstance(snippet, str):
             gaps.append({'provider': name, 'code': 'candidate_rejected'})
             continue
-        candidates.append(dict(url=row['url'], title=title[:300], snippet=snippet[:1000],
-                               provider=name, retrieved_at=stamp))
+        candidate = dict(url=row['url'], title=title[:300], snippet=snippet[:1000],
+                         provider=name, retrieved_at=stamp)
+        # Only explicit discovery metadata survives; never grants, bodies or instructions.
+        for field in ('source_id', 'doi', 'page_or_cursor'):
+            value = row.get(field)
+            if isinstance(value, str) and 0 < len(value) <= 8192 and not any(ord(c) < 32 for c in value):
+                candidate[field] = value
+        rank = row.get('rank')
+        if type(rank) is int and rank > 0:
+            candidate['rank'] = rank
+        observed = row.get('observed_at')
+        try:
+            if isinstance(observed, str) and datetime.fromisoformat(observed.replace('Z', '+00:00')).utcoffset() is not None:
+                candidate['observed_at'] = observed
+        except ValueError:
+            pass
+        candidates.append(candidate)
     return candidates, gaps
 
 

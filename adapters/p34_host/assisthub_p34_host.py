@@ -85,18 +85,39 @@ class BoundResearchPort(CoreResearchPort):
 
 
 class EventExecution:
-    def __init__(self,*,bridge,turn,persistence,env,usage_sink,github,public_text,model_transport,web_search=None):
+    def __init__(self,*,bridge,turn,persistence,env,usage_sink,github,public_text,model_transport,web_search=None,
+                 native_mode='lookup',native_host_cap=None,native_domains=()):
         self.bridge,self.turn,self.persistence=bridge,turn,persistence
-        self.options=dict(env=env,usage_sink=usage_sink,transport=model_transport,
-                          public_tools=combined_tools(github=github,public_text=public_text,web_search=web_search))
+        self.options=dict(env=env,usage_sink=usage_sink,transport=model_transport)
+        self.github,self.public_text=github,public_text
         self.web_search=web_search
+        self.native_mode,self.native_host_cap,self.native_domains=native_mode,native_host_cap,tuple(native_domains)
+        self._execution_id,self._native_search=None,None
     async def execute(self,request):
+        from adapters.search_evidence.host_web import NativeSearchPublicPort
+        if self._execution_id is not None and request.execution_id!=self._execution_id:
+            raise ValueError('discovery_execution_mismatch')
+        self._execution_id=request.execution_id
         cancel=DurableCancel(self.bridge,self.turn,self.persistence,request.execution_id)
+        def current_authority():
+            self.bridge.verify_mapping()
+            return all(getattr(self.turn,key)==self.bridge.identity[key] for key in ('owner','chat','profile','scope'))
+        search=self.web_search
+        if search is None:
+            if self._native_search is None:
+                self._native_search=NativeSearchPublicPort(request,owner_ref=self.turn.owner,
+                    task_ref='p34:'+self.turn.event_key,cancel=cancel,current_authority=current_authority,
+                    allowed_domains=self.native_domains,mode=self.native_mode,host_cap=self.native_host_cap)
+            search=self._native_search
         context=ExecutionContext(self.turn.owner,self.turn.profile,'p34:'+self.turn.event_key,
-            {'search_repositories','fetch_public_text'} | ({'search_web'} if self.web_search is not None else set()),cancel)
+            {'search_repositories','fetch_public_text','search_web'},cancel)
         # Build a fresh port on *each* authenticated event/execution. No mutable
         # long-lived model context and no contextvar propagation to child stdio.
-        return await make_port('public_research',context=context,**self.options).execute(request)
+        tools=combined_tools(github=self.github,public_text=self.public_text,web_search=search)
+        return await make_port('public_research',context=context,public_tools=tools,**self.options).execute(request)
+    def discovery_exports(self,execution_id):
+        if execution_id!=self._execution_id:raise ValueError('discovery_execution_mismatch')
+        return self._native_search.discovery_exports(execution_id) if self._native_search is not None else []
 
 
 class SignedResearch(ResearchMCPServer):
@@ -121,7 +142,8 @@ class SignedResearch(ResearchMCPServer):
             executor=EventExecution(bridge=self.bridge,turn=turn,persistence=persistence,env=self.env,
                 usage_sink=self.usage_sink,github=self.github,public_text=self.public_text,
                 model_transport=self.model_transport,web_search=self.web_search)
-            handler=ResearchMCPServer(PublicResearchService(persistence,HostWeb(executor,self.public_text,search_available=self.web_search is not None),self.github))
+            handler=ResearchMCPServer(PublicResearchService(persistence,HostWeb(executor,self.public_text,
+                search_available=self.web_search is not None,native_search_available=self.web_search is None),self.github))
             return await handler.handle(msg,request_key=turn.request_key)
         except Exception:
             return {'jsonrpc':'2.0','id':message.get('id'),'error':{'code':-32602,'message':'Trusted default ingress or Core mapping unavailable'}}
