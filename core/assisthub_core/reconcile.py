@@ -275,9 +275,8 @@ def _rows(conn, sql, params=()):
 def reconcile_mail(conn, args, now):
     """Return legacy mail review candidates; heuristics cannot change canonical state.
     ``dry_run`` returns the proposal only.
-    Writes go through tasks.complete_task / waiting.update_waiting with the version
-    read here, so a concurrent user change wins (version_conflict, nothing written)."""
-    from . import tasks as _tasks, waiting as _waiting
+    No heuristic outcome can dispatch a write. Typed interpretation owns writes;
+    dry-run and maybe diagnostics remain available for compatibility."""
     tasks = _rows(conn, "SELECT * FROM tasks WHERE status = 'open'")
     waiting = _rows(conn, "SELECT * FROM waiting WHERE status = 'waiting'")
     # every stored version of a sent thread: a later user reply must not hide an
@@ -289,26 +288,15 @@ def reconcile_mail(conn, args, now):
                         "      WHERE source = 'gmail' AND kind = 'email' GROUP BY idempotency_key) m "
                         "  ON e.idempotency_key = m.idempotency_key AND e.version = m.v")
     proposal = reconcile(now, tasks, waiting, sent, inbox)
-    versions = {t['task_id']: t['version'] for t in tasks}
-    waiting_versions = {w['waiting_id']: w['version'] for w in waiting}
-    result = {'applied': not args.get('dry_run'), 'reason': None, 'completed': [], 'received': [],
-              'skipped': [], 'maybe': proposal['maybe']}
-    if args.get('dry_run'):
-        result.update(completed=proposal['complete_tasks'], received=proposal['waiting_received'])
-        return result
-    for item in proposal['complete_tasks']:
-        receipt = _tasks.complete_task(conn, {'task_id': item['task_id'], 'evidence': item['evidence'],
-                                              'expected_version': versions.get(item['task_id']),
-                                              'by': 'reconcile_mail'}, now)
-        (result['completed'] if receipt.get('applied') else result['skipped']).append(
-            dict(item, reason=receipt.get('reason')))
-    for item in proposal['waiting_received']:
-        receipt = _waiting.update_waiting(conn, {'waiting_id': item['waiting_id'], 'status': 'received',
-                                                 'note': '已收到回信：' + item['evidence'],
-                                                 'expected_version': waiting_versions.get(item['waiting_id'])}, now)
-        (result['received'] if receipt.get('applied') else result['skipped']).append(
-            dict(item, reason=receipt.get('reason')))
-    return result
+    # Review-only even if the legacy heuristic later changes or emits strong
+    # proposals. All canonical writes belong to typed apply_interpretation.
+    maybe = list(proposal['maybe'])
+    if not args.get('dry_run'):
+        maybe += [dict(item, reason='typed_interpretation_required') for item in
+                  proposal['complete_tasks'] + proposal['waiting_received']]
+    return {'applied': False, 'reason': 'review_only', 'completed': proposal['complete_tasks'] if args.get('dry_run') else [],
+            'received': proposal['waiting_received'] if args.get('dry_run') else [],
+            'skipped': [], 'maybe': maybe}
 
 
 COMMANDS = {'reconcile_mail': reconcile_mail}

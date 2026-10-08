@@ -22,7 +22,8 @@ import hashlib
 import json
 import os
 import sys
-from datetime import datetime, timezone
+import time
+from datetime import datetime, timedelta, timezone
 
 from assisthub_core.core_protocol import CoreClient, CoreError, CoreUnavailable
 
@@ -133,6 +134,7 @@ def run_once(core, lark, store, chat_id, now=None):
 
 
 MAX_BRIEF_RECORDS = 14
+BRIEF_RETRY_WINDOW = timedelta(hours=1)
 
 
 def fetch_brief(core):
@@ -142,42 +144,182 @@ def fetch_brief(core):
         return None
 
 
+def _nonblank(value):
+    return isinstance(value, str) and bool(value.strip())
+
+
+def _brief_key(briefs, date, chat_id):
+    """Keep the original date slot while isolating another target's daily receipt."""
+    primary = briefs.get(date)
+    if primary is None or primary.get("chat_id") == chat_id:
+        return date
+    return date + ":" + _uuid("brief-target", chat_id)
+
+
+def _bound_brief(record, chat_id, test):
+    """A retry needs the original complete binding, never a freshly rendered body."""
+    return (isinstance(record, dict) and record.get("chat_id") == chat_id
+            and record.get("test") is test and _nonblank(record.get("uuid"))
+            and isinstance(record.get("card"), dict) and bool(record["card"])
+            and "revision" in record
+            and (record["revision"] is None or _nonblank(record["revision"])))
+
+
+def _brief_reconcile(date, test, reason):
+    # No effect was attempted, so do not manufacture a successful delivery receipt
+    # or overwrite a legacy unknown request with a new body.
+    return {"brief": "unknown", "date": date, "test": test,
+            "core": "unknown", "detail": reason}
+
+
+def _brief_timestamp(value):
+    if not isinstance(value, str):
+        return None
+    try:
+        parsed = datetime.fromisoformat(value)
+    except ValueError:
+        return None
+    return parsed if parsed.utcoffset() is not None else None
+
+
+def _brief_retry_reason(record, now):
+    first = _brief_timestamp(record.get("first_attempt_at"))
+    deadline = _brief_timestamp(record.get("retry_deadline"))
+    last = _brief_timestamp(record.get("at"))
+    if first is None or deadline is None or last is None:
+        return "retry_timing_missing_or_invalid"
+    if not timedelta(0) < deadline - first <= BRIEF_RETRY_WINDOW:
+        return "retry_deadline_invalid"
+    if first > now or last > now or last < first:
+        return "retry_clock_rollback_or_future_skew"
+    if last >= deadline or now >= deadline:
+        return "retry_window_expired"
+    return None
+
+
+def _brief_retry_blocked(date, test, outcome, reason):
+    result = _brief_reconcile(date, test, reason)
+    # A known API rejection remains a rejection; a closed window supplies no
+    # successful receipt and does not turn it into an ambiguous delivery.
+    if outcome == "rejected":
+        result["brief"] = "rejected"
+    return result
+
+
+def _prune_briefs(briefs):
+    for key in sorted(briefs)[:-MAX_BRIEF_RECORDS]:
+        if briefs[key].get("outcome") not in ("pending", "unknown"):
+            del briefs[key]
+
+
 def run_brief(core, lark, store, chat_id, now=None, test=False):
-    """Send the day's brief once per local date. A delivery-unknown send is retried with
-    the same uuid (Lark delivers it at most once); a --test send never counts as the day's."""
+    """One scheduled daily brief per target/date, independent of material revision.
+
+    Persist card/revision/target/UUID and the original one-hour interval before
+    the effect. Unknown/crash recovery replays that binding only inside the
+    original interval. Tests have separate pending state and never
+    advance normal success. Core receives no delivery-state/model arguments.
+    """
+    started = time.monotonic()
     now = now or datetime.now(timezone.utc)
+    if not isinstance(now, datetime) or now.utcoffset() is None:
+        return _brief_reconcile(None, test, "retry_host_time_invalid")
     date = now.astimezone(brief.LOCAL_TZ).date().isoformat()
     with store.locked():
         state = store.load()
-        briefs = state.setdefault("briefs", {})
-        record = briefs.get(date)
-        if not test:
-            if record and record["outcome"] == "ok":
-                return {"brief": "already_sent", "date": date}
-            if not brief.in_send_window(now):
-                if not record:
-                    briefs[date] = {"outcome": "missed_window", "at": now.isoformat(), "uuid": None}
-                    store.save(state)
-                return {"brief": "outside_window", "date": date}
-        uuid = (record or {}).get("uuid") if record and record["outcome"] == "unknown" else None
-        uuid = uuid or _uuid("brief-test" if test else "brief", chat_id, now.isoformat() if test else date)
-        response = fetch_brief(core)
-        card_ = brief.render_brief(response, now, test=test)
+        briefs = state.get("briefs", {}) if test else state.setdefault("briefs", {})
+        if test:
+            records = state.setdefault("brief_tests", {})
+            key = chat_id
+            record = records.get(key)
+        else:
+            primary = briefs.get(date)
+            if primary and primary.get("chat_id") != chat_id:
+                if primary.get("outcome") in ("pending", "unknown"):
+                    return _brief_reconcile(date, test, "pending_target_unbound_or_changed")
+                if not primary.get("chat_id") and primary.get("outcome") == "ok":
+                    return _brief_reconcile(date, test, "legacy_success_target_unbound")
+            records = briefs
+            key = _brief_key(briefs, date, chat_id)
+            record = records.get(key)
+
+        outcome = (record or {}).get("outcome")
+        if outcome in ("pending", "unknown", "rejected"):
+            if not _bound_brief(record, chat_id, test):
+                return _brief_reconcile(date, test, "pending_original_binding_unavailable")
+        elif outcome == "ok":
+            if not _bound_brief(record, chat_id, test) or not _nonblank(record.get("message_id")):
+                return _brief_reconcile(date, test, "success_receipt_unverified")
+            if not test or record["uuid"] == _uuid("brief-test", chat_id, now.isoformat()):
+                return {"brief": "already_sent", "date": date, "test": test}
+            record = None  # a new explicit test invocation, isolated from daily state
+
+        if not test and not brief.in_send_window(now):
+            if record is None:
+                records[key] = {"outcome": "missed_window", "at": now.isoformat(),
+                                "uuid": None, "chat_id": chat_id, "test": False}
+                store.save(state)
+            return {"brief": "outside_window", "date": date}
+
+        if outcome in ("pending", "unknown", "rejected"):
+            reason = _brief_retry_reason(record, now)
+            if reason:
+                return _brief_retry_blocked(date, test, outcome, reason)
+
+        if record is None or outcome not in ("pending", "unknown", "rejected"):
+            response = fetch_brief(core)
+            revision = ((response or {}).get("data") or {}).get("revision")
+            revision = revision if _nonblank(revision) else None
+            last_success = state.get("brief_last_success", {}).get(chat_id) or {}
+            record = {"outcome": "pending", "at": now.isoformat(), "date": date,
+                      "first_attempt_at": now.isoformat(),
+                      "retry_deadline": (now + BRIEF_RETRY_WINDOW).isoformat(),
+                      "uuid": _uuid("brief-test" if test else "brief", chat_id,
+                                    now.isoformat() if test else date),
+                      "chat_id": chat_id, "test": test,
+                      "card": brief.render_brief(response, now, test=test), "revision": revision,
+                      "as_of": (response or {}).get("as_of"),
+                      "core": "ok" if response and response.get("status") != "unavailable" else "unavailable",
+                      "material_change": revision is not None and revision != last_success.get("revision")}
+        # Lock waits, Core reads and rendering consume the original interval.
+        reason = _brief_retry_reason(record, now + timedelta(seconds=time.monotonic() - started))
+        if reason:
+            return _brief_retry_blocked(date, test, outcome, reason)
+        original_record = records.get(key)
+        record = dict(record, outcome="pending", at=now.isoformat())
+        records[key] = record
+        store.save(state)  # durable bound intent BEFORE any network effect
+        reason = _brief_retry_reason(record, now + timedelta(seconds=time.monotonic() - started))
+        if reason:
+            if original_record is not None:
+                records[key] = original_record
+                store.save(state)  # restore the original receipt, without a delivery log entry
+            return _brief_retry_blocked(date, test, outcome, reason)
         kind = "brief_test" if test else "brief"
         try:
-            message_id, outcome, detail = lark.send_card(chat_id, card_, uuid), "ok", None
+            message_id = lark.send_card(record["chat_id"], record["card"], record["uuid"])
+            if not _nonblank(message_id):
+                raise LarkUnknown("send response has no nonblank message_id")
+            outcome, detail = "ok", None
+        except (KeyError, TypeError):
+            # Existing LarkClient indexes code-0 data.message_id. Missing/null data
+            # is uncertain delivery, not success or a safe new UUID/body request.
+            message_id, outcome, detail = None, "unknown", "send response lacks a valid message receipt"
         except LarkUnknown as exc:
             message_id, outcome, detail = None, "unknown", str(exc)
         except LarkRejected as exc:
             message_id, outcome, detail = None, "rejected", str(exc)
-        _record(state, now, kind, outcome, message_id, detail, (response or {}).get("as_of"))
+        _record(state, now, kind, outcome, message_id, detail, record.get("as_of"))
+        record.update(outcome=outcome, at=now.isoformat(), message_id=message_id, detail=detail)
+        if not test and outcome == "ok" and record["revision"] is not None:
+            state.setdefault("brief_last_success", {})[record["chat_id"]] = {
+                "revision": record["revision"], "message_id": message_id,
+                "date": record["date"], "at": now.isoformat()}
         if not test:
-            briefs[date] = {"outcome": outcome, "at": now.isoformat(), "uuid": uuid, "message_id": message_id}
-            for old in sorted(briefs)[:-MAX_BRIEF_RECORDS]:
-                del briefs[old]
+            _prune_briefs(briefs)
         store.save(state)
         return {"brief": outcome, "date": date, "test": test,
-                "core": "ok" if response and response.get("status") != "unavailable" else "unavailable"}
+                "core": record.get("core", "unknown"), "material_change": record.get("material_change")}
 
 
 def _dry_run(snapshot, now, notified=None):

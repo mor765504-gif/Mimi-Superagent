@@ -538,8 +538,10 @@ class OuterCommandAbortTest(unittest.TestCase):
         for name in ("apply_interpretation",):
             with self.subTest(name=name):
                 self.assertNotIn(name, c.NAMED_TOOLS)
-                with self.assertRaises(KeyError):
+                before = self.store.conn.total_changes
+                with self.assertRaisesRegex(c.ContractError, "^proposal fields mismatch$"):
                     self.store.command(name, {}, NOW)
+                self.assertEqual(self.store.conn.total_changes, before)
                 self.assertFalse(self.store.conn.in_transaction)
 
 
