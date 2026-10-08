@@ -13,6 +13,7 @@ subsequently fetches the candidate through its existing SecureFetcher.
 """
 from collections.abc import Mapping
 from datetime import timedelta
+from html.parser import HTMLParser
 import hashlib
 import os
 import re
@@ -27,7 +28,7 @@ from ..contracts import (
     Candidate, LinkResolution, LINK_TTL_SECONDS, SHARE_TTL_SECONDS,
     instant, safe_url,
 )
-from ..fetch import SecureFetcher, FetchError, fingerprint
+from ..fetch import SecureFetcher, FetchError, VerifiedStage, fingerprint
 from ..locators import EphemeralLocators
 
 MAX_PAGE_BYTES = 32 * 1024 * 1024
@@ -178,6 +179,69 @@ def _title(value):
     return title[:4096].rstrip() or None
 
 
+class _OriginalEnvelope(HTMLParser):
+    """Conservative complete HTML envelope and explicit canonical-link evidence.
+
+    The shared payload parser does not check either. A router's internal
+    sharedConversationId is not assumed to be the URL share ID. Missing identity
+    evidence refuses adoption; this is not a claim about current live markup.
+    """
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.html = self.head = self.body = self.script = False
+        self.head_closed = self.body_closed = self.closed = self.bad = False
+        self.canonicals = []
+        self.bad_identity = False
+
+    def handle_starttag(self, tag, attrs):
+        if self.closed:
+            self.bad = True
+        if tag == 'html':
+            if self.html: self.bad = True
+            self.html = True
+        elif tag == 'head':
+            if not self.html or self.head or self.head_closed or self.body: self.bad = True
+            self.head = True
+        elif tag == 'body':
+            if not self.html or not self.head_closed or self.body or self.body_closed: self.bad = True
+            self.body = True
+        elif tag == 'script':
+            if not (self.head or self.body) or self.script: self.bad = True
+            self.script = True
+        elif tag == 'link':
+            rels = [v for k, v in attrs if k == 'rel']
+            if any('canonical' in (v or '').casefold().split() for v in rels):
+                hrefs = [v for k, v in attrs if k == 'href']
+                if not self.head or len(rels) != 1 or len(hrefs) != 1:
+                    self.bad_identity = True
+                self.canonicals.extend(hrefs)
+
+    def handle_startendtag(self, tag, attrs):
+        if tag in ('html', 'head', 'body', 'script'):
+            self.bad = True
+        else:
+            self.handle_starttag(tag, attrs)
+
+    def handle_endtag(self, tag):
+        if tag == 'script':
+            if not self.script: self.bad = True
+            self.script = False
+        elif tag == 'head':
+            if not self.head or self.script: self.bad = True
+            self.head = False
+            self.head_closed = True
+        elif tag == 'body':
+            if not self.body or self.script: self.bad = True
+            self.body = False
+            self.body_closed = True
+        elif tag == 'html':
+            if not self.html or self.head or self.body or not self.body_closed: self.bad = True
+            self.closed = True
+
+    def handle_data(self, data):
+        if self.closed and data.strip(): self.bad = True
+
+
 class ChatGPTProvider:
     def __init__(self, *, fetcher=None, locators=None, clock=None):
         self.fetcher = fetcher
@@ -190,6 +254,55 @@ class ChatGPTProvider:
             return True
         except ChatGPTProviderError:
             return False
+
+    def validate_original(self, resolution: LinkResolution, candidate: Candidate,
+                          stage: VerifiedStage) -> None:
+        """Read only the actual verified original; no refetch or stage cleanup.
+
+        Semantic retention requires the constructor-bound host SecureFetcher.
+        Context-only resolution remains supported, but cannot silently supply a
+        different staging root to this context-free host API.
+        """
+        try:
+            if (type(resolution) is not LinkResolution or type(candidate) is not Candidate
+                    or type(stage) is not VerifiedStage or not isinstance(self.fetcher, SecureFetcher)):
+                raise ProviderResolutionError('unavailable')
+            resolution.validate()
+            candidate.validate()
+            canonical = _canonical(resolution.canonical_url)
+            source_id = canonical.rsplit('/', 1)[1]
+            if (resolution.source != 'chatgpt' or resolution.source_id != source_id
+                    or resolution.canonical_url != canonical or resolution.kind != 'conversation'
+                    or candidate not in resolution.candidates or candidate.candidate_id != 'original_page'
+                    or candidate.kind != 'conversation' or candidate.mime != 'text/html'
+                    or candidate.original_name != source_id + '.html'):
+                raise ProviderResolutionError('unavailable')
+            html = _read_page(self.fetcher, stage)
+            envelope = _OriginalEnvelope()
+            envelope.feed(html)
+            envelope.close()
+            if (envelope.bad or not envelope.closed or not envelope.head_closed
+                    or not envelope.body_closed or envelope.script):
+                raise ProviderResolutionError('unsupported')
+            if envelope.bad_identity or len(envelope.canonicals) != 1:
+                raise ProviderResolutionError('unavailable')
+            identity = envelope.canonicals[0]
+            parsed = safe_url(identity)
+            if parsed.query or _canonical(identity) != canonical:
+                raise ProviderResolutionError('unavailable')
+            # Existing source-grounded Flight / __NEXT_DATA__ parser requires
+            # visible user/assistant content. It does not manufacture exports.
+            parse_share_html(html)
+        except ProviderResolutionError:
+            raise
+        except ShareError as exc:
+            reason = ('unsupported' if exc.reason == 'unsupported_page'
+                      else _share_error_reason(html) if exc.reason in ('private', 'deleted')
+                      else 'unavailable')
+            raise ProviderResolutionError(reason) from None
+        except Exception:
+            raise ProviderResolutionError('unavailable') from None
+        return None
 
     def resolve(self, url, host_ctx):
         canonical = _canonical(url)

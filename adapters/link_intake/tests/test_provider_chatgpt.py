@@ -6,6 +6,10 @@ import os
 from pathlib import Path
 import tempfile
 import unittest
+import http.client
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from threading import Thread
+from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from unittest.mock import patch
 
@@ -20,7 +24,7 @@ from adapters.share_intake.extractor import parse_share_html, to_markdown
 from adapters.tests.share_intake_fixtures import SECRET_MARKERS, conversation, message, share_html
 
 FIXTURES = Path(__file__).parent / 'fixtures' / 'chatgpt'
-SCRATCH = '/tmp/assisthub-qle-20261007/resume-20261008/L-chatgpt/payload-adapt/tmp'
+SCRATCH = tempfile.gettempdir()
 URL = 'https://chatgpt.com/share/abcdefgh-1234'
 
 
@@ -28,10 +32,19 @@ def fixture(name):
     return (FIXTURES / name).read_bytes()
 
 
+def identified(body, url=URL):
+    """Synthetic HTML identity evidence, not a claim about live page markup."""
+    link = ('<link rel="canonical" href="' + url + '">').encode()
+    if b'<head>' in body:
+        return body.replace(b'<head>', b'<head>' + link, 1)
+    return body.replace(b'<html>', b'<html><head>' + link + b'</head>', 1)
+
+
 class Response:
     def __init__(self, body=b'', status=200, headers=None):
         self.status = status
-        self.headers = headers or {}
+        self.headers = ({'content-type': 'text/html; charset=utf-8',
+                         'content-length': str(len(body))} if headers is None else headers)
         self.body = io.BytesIO(body)
         self.closed = False
         self.read_sizes = []
@@ -361,7 +374,7 @@ class ChatGPTTests(unittest.TestCase):
                 retention = Retention(self.root / 'retained', Authority(), existing_records=NoRecords())
                 service = LinkIntakeService(ProviderRegistry({'chatgpt': self.provider}), self.fetcher,
                                            client, retention, self.binding, self.locators, clock=self.clock)
-                body = fixture('modern.html')
+                body = identified(fixture('modern.html'))
                 self.transport.responses = [Response(body), Response(body)]
                 r = service.resolve(URL, {})
                 self.assertEqual(r.status, 'ok')
@@ -392,7 +405,7 @@ class ChatGPTTests(unittest.TestCase):
                 raise AssertionError('no Core writes before adopt')
         service = LinkIntakeService(ProviderRegistry({'chatgpt': self.provider}), self.fetcher,
                                    NoCore(), Authority(), self.binding, self.locators, clock=self.clock)
-        body = fixture('modern.html')
+        body = identified(fixture('modern.html'))
         self.transport.responses = [Response(body), Response(body)]
         receipt = service.resolve(URL, {})
         self.assertEqual(receipt.status, 'ok')
@@ -794,6 +807,329 @@ class PayloadChatGPTTests(unittest.TestCase):
                 self.transport.responses = [response]
                 service = self.service()
                 self.assert_failure(service, service.resolve(URL, {}), 'failed', 'resolution_failed')
+
+
+class _FixtureWireTransport:
+    """Trusted test transport to loopback; SecureFetcher still runs DNS policy.
+
+    This does not test TLS/public-IP pinning or add a production transport path.
+    Real HTTPResponse headers/length/read behavior come from the fixture server.
+    """
+    def __init__(self, server):
+        self.server = server
+        self.calls = []
+
+    def open(self, url, addresses):
+        self.calls.append((url, addresses))
+        connection = http.client.HTTPConnection('127.0.0.1', self.server.server_port, timeout=5)
+        connection.request('GET', '/fixture')
+        response = connection.getresponse()
+        response.headers = {key.lower(): value for key, value in response.getheaders()}
+        close = response.close
+        def closed():
+            close()
+            connection.close()
+        response.close = closed
+        return response
+
+
+class SemanticChatGPTTests(unittest.TestCase):
+    """Real leaf, two frozen host boundaries, local wire HTTP and actual Core."""
+    def setUp(self):
+        from assisthub_core.server import CoreServer
+        from assisthub_core.core_protocol import CoreClient
+        ChatGPTTests.setUp(self)
+        self.staging = self.root / 's'
+        self.staging.mkdir(mode=0o700)
+        self.wire_bodies = []
+        self.wire_headers = []
+        owner = self
+        class Handler(BaseHTTPRequestHandler):
+            def do_GET(inner):
+                owner.wire_headers.append(dict(inner.headers))
+                body, media, status = owner.wire_bodies.pop(0)
+                inner.send_response(status)
+                inner.send_header('Content-Type', media)
+                inner.send_header('Content-Length', str(len(body)))
+                inner.send_header('Set-Cookie', 'COOKIE-SECRET')
+                inner.end_headers()
+                inner.wfile.write(body)
+            def log_message(inner, *args):
+                pass
+        self.wire = ThreadingHTTPServer(('127.0.0.1', 0), Handler)
+        thread = Thread(target=self.wire.serve_forever, daemon=True)
+        thread.start()
+        def stop_wire():
+            self.wire.shutdown()
+            self.wire.server_close()
+            thread.join(5)
+        self.addCleanup(stop_wire)
+        self.transport = _FixtureWireTransport(self.wire)
+        self.fetcher = SecureFetcher(self.staging, resolver=lambda h, p: ('93.184.216.34',),
+                                     transport=self.transport, clock=self.clock)
+        self.provider = ChatGPTProvider(fetcher=self.fetcher, locators=self.locators, clock=self.clock)
+        self.grant = True
+        self.auth_calls = []
+        class Authority:
+            def authorize(inner, selector, **kwargs):
+                owner.auth_calls.append(kwargs['action'])
+                return owner.grant
+        class NoRecords:
+            def find(inner, *args): return None
+            def resolve(inner, *args): return None
+        env = patch.dict(os.environ, {'ASSISTHUB_MATERIAL_STAGING_DIR': str(self.staging)})
+        env.start()
+        self.addCleanup(env.stop)
+        self.core = CoreServer(self.root / 'db', self.root / 'blobs', self.root / 'public.sock',
+                               host_socket_path=self.root / 'host.sock', service_scopes={})
+        self.core.start()
+        self.addCleanup(self.core.stop)
+        self.client = CoreClient(self.root / 'host.sock')
+        self.authority = Authority()
+        self.retention = Retention(self.root / 'retained', self.authority, existing_records=NoRecords())
+        self.registry = ProviderRegistry({'chatgpt': self.provider})
+        self.service = LinkIntakeService(self.registry, self.fetcher, self.client, self.retention,
+                                        self.binding, self.locators, clock=self.clock)
+
+    def queue(self, body, media='text/html; charset=utf-8', status=200):
+        self.wire_bodies.append((body, media, status))
+
+    def resolution(self, body=None):
+        self.queue(fixture('semantic/modern.html') if body is None else body)
+        result = self.service.resolve(URL, {})
+        self.assertEqual(result.status, 'ok', result.reason)
+        return result.result
+
+    def inject(self, resolution, body, media='text/html; charset=utf-8'):
+        # Fixture host state assembles a genuinely verified final fetch to probe
+        # pre-adopt independently. It does not bypass either gate in production.
+        candidate = resolution.candidates[0]
+        self.queue(body, media)
+        stage = self.fetcher.fetch(candidate, self.locators.resolve(candidate.locator, binding=self.binding))
+        token = 'stage:fixture'
+        self.service._staged[token] = dict(stage=stage, resolution=resolution, candidate=candidate,
+                                          state='fetched', material=None, receipt=None)
+        return token, stage
+
+    def refused(self, receipt, status, reason):
+        self.assertEqual((receipt.status, receipt.reason), (status, reason))
+        self.assertIsNone(receipt.result)
+        self.assertIsNone(receipt.original)
+        self.assertNotIn('RAW-SECRET', json.dumps(receipt.to_dict()))
+        self.assertNotIn('COOKIE-SECRET', json.dumps(receipt.to_dict()))
+        self.assertFalse(list(self.staging.iterdir()))
+        self.assertFalse(self.service._staged)
+
+    def test_positive_modern_legacy_actual_core_readback_two_fetches(self):
+        self.assertIn('validate_original', ChatGPTProvider.__dict__)
+        for name in ('modern.html', 'legacy.html'):
+            with self.subTest(format=name):
+                before = len(self.transport.calls)
+                r = self.resolution()
+                # Different, independently parseable original, same identity;
+                # no equality requirement with the inspection page.
+                body = fixture('semantic/' + name) + b'\n<!-- changed since inspection -->'
+                self.queue(body)
+                fetched = self.service.fetch(r, ['original_page'])[0]
+                self.assertEqual(fetched.status, 'ok', fetched.reason)
+                stage = self.service._staged[fetched.result]['stage']
+                self.assertEqual(stage.response_media_type, 'text/html')
+                with patch.object(self.client, 'service', wraps=self.client.service) as calls:
+                    adopted = self.service.adopt(fetched.result)
+                    self.assertEqual(adopted.status, 'ok', adopted.reason)
+                    self.assertEqual(self.service.adopt(fetched.result), adopted)
+                    calls.assert_called_once()
+                self.assertEqual(dict(adopted.original.source_ref), dict(source='chatgpt',
+                                 source_id='abcdefgh-1234', url=URL, access='public'))
+                self.assertEqual(adopted.original.mime, 'text/html')
+                self.assertEqual(adopted.original.sha256, hashlib.sha256(body).hexdigest())
+                self.assertEqual(self.service.read(adopted.result,
+                    lambda m: (self.root / 'blobs' / m.blob_ref).read_bytes()), body)
+                self.assertFalse(list(self.staging.iterdir()))
+                self.assertEqual(len(self.transport.calls) - before, 2)
+                self.assertEqual(datetime.fromisoformat(r.expires_at) - self.now, timedelta(hours=24))
+                self.assertEqual(datetime.fromisoformat(r.candidates[0].expires_at) - self.now, timedelta(minutes=60))
+        self.assertTrue(all(addresses == ('93.184.216.34',) for _, addresses in self.transport.calls))
+        self.assertTrue(all('Cookie' not in h and 'Authorization' not in h for h in self.wire_headers))
+
+    def test_payload_and_identity_negatives_at_both_boundaries_no_core(self):
+        cases = [('private.html', 'needs_authorization', 'private'),
+                 ('deleted.html', 'unavailable', 'deleted'),
+                 ('unknown_error.html', 'unavailable', 'unavailable'),
+                 ('login.html', 'unavailable', 'unsupported'),
+                 ('empty.html', 'unavailable', 'unsupported'),
+                 ('shell.html', 'unavailable', 'unsupported'),
+                 ('malformed.html', 'unavailable', 'unsupported'),
+                 ('truncated.html', 'unavailable', 'unsupported'),
+                 ('wrong_identity.html', 'unavailable', 'unavailable'),
+                 ('missing_identity.html', 'unavailable', 'unavailable'),
+                 ('unsafe_identity.html', 'unavailable', 'unavailable'),
+                 ('duplicate_identity.html', 'unavailable', 'unavailable')]
+        for phase in ('fetch', 'adopt'):
+            for name, status, reason in cases:
+                with self.subTest(phase=phase, fixture=name):
+                    before = len(self.transport.calls)
+                    r = self.resolution()
+                    body = fixture('semantic/' + name)
+                    with patch.object(self.client, 'service', wraps=self.client.service) as calls:
+                        if phase == 'fetch':
+                            self.queue(body)
+                            receipt = self.service.fetch(r, ['original_page'])[0]
+                        else:
+                            token, stage = self.inject(r, body)
+                            receipt = self.service.adopt(token)
+                            self.assertEqual(self.service.adopt(token).reason, 'unknown_staged_ref')
+                        self.refused(receipt, status, reason)
+                        calls.assert_not_called()
+                    self.assertEqual(len(self.transport.calls) - before, 2)
+                    self.assertFalse(list((self.root / 'blobs').iterdir()))
+
+    def test_literal_none_read_only_and_exact_finite_errors(self):
+        r = self.resolution()
+        token, stage = self.inject(r, fixture('semantic/modern.html'))
+        snapshot = (r.to_dict(), r.candidates[0].to_dict(), replace(stage),
+                    (self.staging / stage.name).read_bytes())
+        with patch.object(self.transport, 'open', side_effect=AssertionError('no refetch')), \
+             patch.object(self.fetcher, 'discard', side_effect=AssertionError('no leaf cleanup')):
+            self.assertIsNone(self.provider.validate_original(r, r.candidates[0], stage))
+            self.assertIsNone(self.registry.validate_original(r, r.candidates[0], stage))
+            for bad in (replace(r, source='other'), replace(r, source_id='other-id'),
+                        replace(r, canonical_url='https://chatgpt.com/share/wrongone-1234')):
+                with self.assertRaises(ProviderResolutionError) as cm:
+                    self.provider.validate_original(bad, r.candidates[0], stage)
+                self.assertIs(type(cm.exception), ProviderResolutionError)
+                self.assertEqual(cm.exception.reason, 'unavailable')
+                self.assertEqual(cm.exception.args, ('provider_resolution_failed',))
+                self.assertEqual(vars(cm.exception), {})
+                self.assertIsNone(cm.exception.__cause__)
+            with self.assertRaises(ProviderResolutionError) as cm:
+                ChatGPTProvider().validate_original(r, r.candidates[0], stage)
+            self.assertEqual(cm.exception.reason, 'unavailable')
+        self.assertEqual(snapshot, (r.to_dict(), r.candidates[0].to_dict(), stage,
+                                   (self.staging / stage.name).read_bytes()))
+        self.fetcher.discard(stage)
+        del self.service._staged[token]
+
+    def test_current_authority_gates_fetch_release_and_adopt_retry(self):
+        r = self.resolution()
+        self.queue(fixture('semantic/modern.html'))
+        original = self.authority.authorize
+        def revoke_fetch(selector, **kwargs):
+            if kwargs['action'] == 'fetch' and self.auth_calls.count('fetch') == 1:
+                self.grant = False
+            return original(selector, **kwargs)
+        with patch.object(self.authority, 'authorize', side_effect=revoke_fetch), \
+             patch.object(self.client, 'service', wraps=self.client.service) as calls:
+            self.refused(self.service.fetch(r, ['original_page'])[0],
+                         'needs_authorization', 'current_authority_required')
+            calls.assert_not_called()
+        self.grant = True
+        self.queue(fixture('semantic/modern.html'))
+        fetched = self.service.fetch(r, ['original_page'])[0]
+        self.assertEqual(fetched.status, 'ok', fetched.reason)
+        self.grant = False
+        with patch.object(self.client, 'service', wraps=self.client.service) as calls:
+            denied = self.service.adopt(fetched.result)
+            self.assertEqual((denied.status, denied.reason),
+                             ('needs_authorization', 'current_authority_required'))
+            self.assertEqual(len(list(self.staging.iterdir())), 1)
+            calls.assert_not_called()
+            self.grant = True
+            self.assertEqual(self.service.adopt(fetched.result).status, 'ok')
+            calls.assert_called_once()
+        self.assertEqual(len(self.transport.calls), 3)  # inspection + two independent fetch attempts
+
+    def test_post_parser_adopt_authority_refusal_preserves_stage_then_retry(self):
+        r = self.resolution()
+        self.queue(fixture('semantic/modern.html'))
+        fetched = self.service.fetch(r, ['original_page'])[0]
+        self.assertEqual(fetched.status, 'ok', fetched.reason)
+        original = self.authority.authorize
+        def revoke_after_parser(selector, **kwargs):
+            if kwargs['action'] == 'adopt' and self.auth_calls.count('adopt') == 1:
+                self.grant = False
+            return original(selector, **kwargs)
+        with patch.object(self.authority, 'authorize', side_effect=revoke_after_parser), \
+             patch.object(self.client, 'service', wraps=self.client.service) as calls:
+            receipt = self.service.adopt(fetched.result)
+            self.assertEqual((receipt.status, receipt.reason),
+                             ('needs_authorization', 'current_authority_required'))
+            calls.assert_not_called()
+        self.assertEqual(len(list(self.staging.iterdir())), 1)
+        self.assertEqual(self.service._staged[fetched.result]['state'], 'fetched')
+        self.grant = True
+        self.assertEqual(self.service.adopt(fetched.result).status, 'ok')
+        self.assertFalse(list(self.staging.iterdir()))
+        self.assertEqual(len(self.transport.calls), 2)
+
+    def test_explicit_trusted_private_source_is_not_promoted(self):
+        # Synthetic host authority fixture supplies private metadata; the leaf's
+        # public-only resolve path does not acquire/authenticate private shares.
+        public = self.resolution()
+        private = replace(public, access='private')
+        self.service._resolved.add(private)
+        self.queue(fixture('semantic/modern.html'))
+        fetched = self.service.fetch(private, ['original_page'])[0]
+        self.assertEqual(fetched.status, 'ok', fetched.reason)
+        adopted = self.service.adopt(fetched.result)
+        self.assertEqual(adopted.status, 'ok', adopted.reason)
+        self.assertEqual(adopted.original.source_ref['access'], 'private')
+        self.assertEqual(self.service.read(adopted.result,
+            lambda m: (self.root / 'blobs' / m.blob_ref).read_bytes()), fixture('semantic/modern.html'))
+        self.assertEqual(len(self.transport.calls), 2)
+        self.assertFalse(list(self.staging.iterdir()))
+
+    def test_changed_stage_conflicts_are_generic_preserved_and_never_adopted(self):
+        r = self.resolution()
+        self.queue(fixture('semantic/private.html'))
+        verify = self.fetcher.verify_representation
+        changed = []
+        def external_conflict(stage, mime):
+            verify(stage, mime)
+            path = self.staging / stage.name
+            path.write_bytes(path.read_bytes() + b'changed')
+            changed.append(path)
+        with patch.object(self.fetcher, 'verify_representation', side_effect=external_conflict), \
+             patch.object(self.client, 'service', wraps=self.client.service) as calls:
+            refused = self.service.fetch(r, ['original_page'])[0]
+            self.assertEqual((refused.status, refused.reason), ('failed', 'staging_cleanup_failed'))
+            self.assertIsNone(refused.result)
+            self.assertFalse(self.service._staged)
+            calls.assert_not_called()
+        self.assertEqual(len(changed), 1)
+        self.assertTrue(changed[0].exists())
+        self.assertEqual(len(self.transport.calls), 2)
+        # Test-owned cleanup of quarantined adversarial bytes, never leaf cleanup.
+        changed[0].unlink()
+        r = self.resolution()
+        token, stage = self.inject(r, fixture('semantic/private.html'))
+        path = self.staging / stage.name
+        path.write_bytes(path.read_bytes() + b'changed')
+        with patch.object(self.client, 'service', wraps=self.client.service) as calls:
+            refused = self.service.adopt(token)
+            self.assertEqual((refused.status, refused.reason), ('failed', 'staging_cleanup_failed'))
+            self.assertEqual(self.service.adopt(token).reason, 'staging_cleanup_failed')
+            calls.assert_not_called()
+        self.assertTrue(path.exists())
+        self.assertEqual(self.service._staged[token]['state'], 'rejected')
+        self.assertFalse(list((self.root / 'blobs').iterdir()))
+        self.assertEqual(len(self.transport.calls), 4)  # two independent two-request boundary probes
+
+    def test_representation_refusal_can_precede_semantic_at_fetch(self):
+        # Earlier host representation refusal is now valid; never assume a token
+        # must exist just to test pre-adopt refusal. Pre-adopt is independently armed.
+        for phase in ('fetch', 'adopt'):
+            r = self.resolution()
+            with patch.object(self.client, 'service', wraps=self.client.service) as calls:
+                if phase == 'fetch':
+                    self.queue(b'{"private":"RAW-SECRET"}', 'application/json')
+                    receipt = self.service.fetch(r, ['original_page'])[0]
+                    self.refused(receipt, 'failed', 'representation_mismatch')
+                else:
+                    token, stage = self.inject(r, b'{"private":"RAW-SECRET"}', 'application/json')
+                    receipt = self.service.adopt(token)
+                    self.refused(receipt, 'failed', 'representation_verification_failed')
+                calls.assert_not_called()
 
 
 if __name__ == '__main__':
