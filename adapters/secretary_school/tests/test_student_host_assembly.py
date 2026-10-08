@@ -271,7 +271,17 @@ class AssemblyTests(unittest.TestCase):
         broker=ipc.call_args.args[1]
         self.assertIs(result[0],core);self.assertIs(broker.store,self.store)
         self.assertIsNotNone(broker.student);self.assertEqual(calls[0][0],self.config)
-        self.assertIs(calls[0][1],broker.verifier)
+        self.assertIsNot(calls[0][1],broker.verifier)
+        self.assertTrue(callable(calls[0][1].verify_create_intent))
+        self.assertFalse(hasattr(calls[0][1],'verify'))
+        self.assertIs(broker.student.verifier,broker.verifier)
+        args={'admin_selector':'admin','kind':'exchange','subject':'application'}
+        event={'sender':'owner','chat':'chat','profile':'secretary-school','event_id':'constructor-smoke',
+            'text':'/student case create admin '+json.dumps({'kind':'exchange','subject':'application'})}
+        credential=TurnSigner(b'x'*32,owner='owner',chat='chat').issue(event,'create_admin_case',args)
+        broker.verifier.verify(credential,'create_admin_case',args)
+        # Future Core constructor receives ONLY the frozen ducktype keyword API.
+        self.assertEqual(calls[0][1].verify_create_intent(credential,**args),event)
         self.assertEqual(broker.student.deadlines['school'].grant,self.config['school_grants']['school'])
 
     def test_all_six_admin_shapes_and_finite_grants_no_generic_escape(self):
@@ -293,6 +303,162 @@ class AssemblyTests(unittest.TestCase):
             calls=self.client.service.call_count
             with self.subTest(operation=operation,args=args),self.assertRaises(ValueError):port.command(operation,args)
             self.assertEqual(self.client.service.call_count,calls)
+
+
+
+
+class U3CreateIntentTests(unittest.TestCase):
+    """Real existing HMAC verifier/parser, no Core parser/raw-verify fallback."""
+    def setUp(self):
+        self.key=b'v'*32
+        self.args={'admin_selector':'admin','kind':'exchange','subject':'application'}
+        self.event={'sender':'owner','chat':'chat','profile':'secretary-school','event_id':'stable-event',
+            'text':'/student case create admin '+json.dumps({'kind':'exchange','subject':'application'})}
+        self.signer=TurnSigner(self.key,owner='owner',chat='chat',clock=lambda:2000)
+        self.auth=TurnVerifier(self.key,owner='owner',chat='chat',clock=lambda:2001)
+
+    def wrapper(self):
+        from adapters.secretary_school.core_runtime import StudentCreateIntentVerifier
+        return StudentCreateIntentVerifier(self.auth)
+
+    def test_real_verified_event_after_consumed_nonce_and_stable_renewed_credential(self):
+        credential=self.signer.issue(self.event,'create_admin_case',self.args)
+        self.auth.verify(credential,'create_admin_case',self.args)
+        wrapper=self.wrapper()
+        self.assertIs(wrapper.verify_create_intent(credential,**self.args),credential['claims']['event'])
+        self.assertEqual(wrapper.verify_create_intent(credential,**self.args),self.event)
+        with self.assertRaises(ValueError):self.auth.verify(credential,'create_admin_case',self.args)
+        renewed=self.signer.issue(self.event,'create_admin_case',self.args)
+        self.assertEqual(wrapper.verify_create_intent(renewed,**self.args),self.event)
+        self.assertFalse(hasattr(wrapper,'verify'))
+        self.assertFalse(hasattr(wrapper,'parse_command'))
+
+    def test_wrong_selector_kind_subject_and_signed_valid_text_mismatch(self):
+        credential=self.signer.issue(self.event,'create_admin_case',self.args)
+        for field in ('admin_selector','kind','subject'):
+            with self.subTest(field=field),self.assertRaises(ValueError):
+                self.wrapper().verify_create_intent(credential,**dict(self.args,**{field:'other'}))
+        for text in ('create the case please',
+                '/student case create other '+json.dumps({'kind':'exchange','subject':'application'}),
+                '/student case create admin '+json.dumps({'kind':'other','subject':'application'}),
+                '/student case create admin '+json.dumps({'kind':'exchange','subject':'other'})):
+            signed=self.signer.issue(dict(self.event,text=text),'create_admin_case',self.args)
+            # Valid HMAC and args is insufficient; exact original user intent is required.
+            self.auth.verify(signed,'create_admin_case',self.args,consume=False)
+            with self.subTest(text=text),self.assertRaises(ValueError):
+                self.wrapper().verify_create_intent(signed,**self.args)
+
+    def test_expired_wrong_principal_event_id_and_tampering(self):
+        import hashlib,hmac
+        from adapters.secretary_school.turn_auth import canonical
+        credential=self.signer.issue(self.event,'create_admin_case',self.args)
+        expired=TurnSigner(self.key,owner='owner',chat='chat',clock=lambda:1).issue(self.event,'create_admin_case',self.args)
+        with self.assertRaises(ValueError):self.wrapper().verify_create_intent(expired,**self.args)
+        for patch in ({'sender':'other'},{'chat':'other'},{'profile':'other'},{'event_id':''},{'event_id':7}):
+            signed=copy.deepcopy(credential);signed['claims']['event'].update(patch)
+            # Re-sign with synthetic fixture key to exercise principal/event validation.
+            signed['mac']=hmac.new(self.key,canonical(signed['claims']),hashlib.sha256).hexdigest()
+            with self.subTest(patch=patch),self.assertRaises(ValueError):
+                self.wrapper().verify_create_intent(signed,**self.args)
+        tampered=copy.deepcopy(credential);tampered['claims']['event']['event_id']='changed-without-mac'
+        with self.assertRaises(ValueError):self.wrapper().verify_create_intent(tampered,**self.args)
+
+
+class U3MailBindingsTests(unittest.TestCase):
+    """Actual archived D17 loader + isolated private temp config only."""
+    def setUp(self):
+        self.tmp=tempfile.TemporaryDirectory(prefix='U3-',dir='/tmp');self.addCleanup(self.tmp.cleanup)
+        self.root=Path(self.tmp.name).resolve()
+        self.bindings={'mail-reader':{'owner_ref':'legacy','scope':'shared',
+            'account_ref':' PERSON@EXAMPLE.TEST ','read':True,'write':False}}
+        self.path=self.root/'mail.json';self.path.write_text(json.dumps(self.bindings));self.path.chmod(0o600)
+        from adapters.secretary_school import core_runtime
+        self.config={'source_root':str(Path(core_runtime.__file__).resolve().parents[2]),'school_user':'fixture',
+            'core_turn_key_file':'synthetic-key','owner':'owner','chat':'chat',
+            'release':{'root':str(self.root/'release'),'targets':{},'hermes_python':'fixture','hermes_source':'fixture',
+                       'tools':[],'scenario_command':['fixture']},
+            'core':{'db':str(self.root/'core.db'),'blobs':str(self.root/'blobs'),
+                    'socket':str(self.root/'worker.sock'),'host_socket':str(self.root/'host.sock')},
+            'broker_socket':str(self.root/'broker.sock'),'usage_spool':str(self.root/'usage')}
+
+    def load(self, path):
+        import os
+        from unittest.mock import patch
+        from adapters.secretary_school.core_runtime import load_runtime_mail_bindings
+        env={} if path is None else {'ASSISTHUB_MAIL_BINDINGS_FILE':str(path)}
+        with patch.dict(os.environ,env,clear=True):return load_runtime_mail_bindings(self.config)
+
+    def test_declared_dependency_actual_private_loader_and_absent_behavior(self):
+        from assisthub_core import interpretation
+        self.assertTrue(Path(interpretation.__file__).resolve().is_relative_to(Path('/tmp/assisthub-state-20261007/D17-runtime/core').resolve()))
+        self.assertEqual(self.load(None),{})
+        loaded=self.load(self.path)
+        self.assertEqual(loaded['mail-reader']['account_ref'],'person@example.test')
+        self.assertFalse(loaded['mail-reader']['write'])
+
+    def test_relative_blank_invalid_world_readable_symlink_and_missing_before_key_or_core(self):
+        import os
+        from unittest.mock import patch
+        from adapters.secretary_school import core_runtime
+        invalid=self.root/'invalid.json';invalid.write_text('{broken');invalid.chmod(0o600)
+        public=self.root/'public.json';public.write_text(json.dumps(self.bindings));public.chmod(0o644)
+        link=self.root/'linked.json';link.symlink_to(self.path)
+        bad_grant=self.root/'bad-grant.json';bad_grant.write_text(json.dumps({'reader':{'write':True}}));bad_grant.chmod(0o600)
+        for path in ('mail.json','', ' ',invalid,public,link,self.root/'missing.json',bad_grant):
+            with self.subTest(path=str(path)),patch.dict(os.environ,{'ASSISTHUB_MAIL_BINDINGS_FILE':str(path)},clear=True), \
+                 patch.object(core_runtime,'load_key') as key,patch('assisthub_core.server.CoreServer') as server:
+                with self.assertRaises((ValueError,OSError)):core_runtime.build_runtime(self.config,provider_env={})
+                key.assert_not_called();server.assert_not_called()
+
+    def test_configured_mail_requires_nonempty_distinct_host_socket_before_key_or_core(self):
+        import os
+        from unittest.mock import patch
+        from adapters.secretary_school import core_runtime
+        alias=self.root/'worker-alias';alias.symlink_to(self.config['core']['socket'])
+        for host in (None,'',' ',self.config['core']['socket'],str(alias)):
+            config=copy.deepcopy(self.config);config['core']['host_socket']=host
+            with self.subTest(host=host),patch.dict(os.environ,{'ASSISTHUB_MAIL_BINDINGS_FILE':str(self.path)},clear=True), \
+                 patch.object(core_runtime,'load_key') as key,patch('assisthub_core.server.CoreServer') as server:
+                with self.assertRaises(ValueError):core_runtime.build_runtime(config,provider_env={})
+                key.assert_not_called();server.assert_not_called()
+
+    def test_actual_d17_constructor_receives_mail_only_no_student_inference(self):
+        import os
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        from adapters.secretary_school import core_runtime
+        with patch.dict(os.environ,{'ASSISTHUB_MAIL_BINDINGS_FILE':str(self.path)},clear=True), \
+             patch.object(core_runtime.pwd,'getpwnam',return_value=SimpleNamespace(pw_uid=os.geteuid()+10000)), \
+             patch.object(core_runtime,'load_key',return_value=b'x'*32), \
+             patch.object(core_runtime,'HermesDiscovery'),patch.object(core_runtime,'TrustedScenarioCommand'), \
+             patch.object(core_runtime,'release_factory',return_value=lambda store:SimpleNamespace(store=store)), \
+             patch('assisthub_core.skills_release.runtime.refresh_visibility'):
+            core,ipc=core_runtime.build_runtime(self.config,provider_env={})
+        self.addCleanup(core_runtime.close_unstarted_core,core)
+        def close_ipc():
+            ipc.server.server_close();ipc.path.unlink(missing_ok=True)
+        self.addCleanup(close_ipc)
+        self.assertEqual(core.services.mail_interpretation.bindings['mail-reader']['account_ref'],'person@example.test')
+        self.assertIsNone(ipc.server.broker.student)
+        self.assertIsNone(core._host_thread)
+        self.assertIsNone(ipc.thread)
+
+    def test_cli_rejects_invalid_mail_before_provider_credentials(self):
+        import os
+        from unittest.mock import patch
+        from adapters.secretary_school import core_runtime
+        provider=self.root/'provider.env';provider.write_text('synthetic fixture');provider.chmod(0o600)
+        config=dict(self.config,provider_env_file=str(provider))
+        path=self.root/'runtime.json';path.write_text(json.dumps(config));path.chmod(0o600)
+        original=Path.read_text;reads=[]
+        def track(node,*args,**kwargs):
+            reads.append(node);return original(node,*args,**kwargs)
+        with patch.dict(os.environ,{'ASSISTHUB_MAIL_BINDINGS_FILE':'relative.json'},clear=True), \
+             patch.object(Path,'read_text',track),patch.object(core_runtime,'_env') as env, \
+             patch.object(core_runtime,'load_key') as key,patch('assisthub_core.server.CoreServer') as server:
+            self.assertEqual(core_runtime.main(['--config',str(path)]),78)
+        self.assertIn(path,reads);self.assertNotIn(provider,reads)
+        env.assert_not_called();key.assert_not_called();server.assert_not_called()
 
 
 if __name__=='__main__':unittest.main()
