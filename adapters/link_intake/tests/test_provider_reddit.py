@@ -2,7 +2,9 @@
 from datetime import datetime, timedelta, timezone
 from dataclasses import replace
 import io
+import hashlib
 import json
+import os
 from pathlib import Path
 import tempfile
 import traceback
@@ -19,7 +21,7 @@ from adapters.link_intake.service import LinkIntakeService, ProviderRegistry
 
 
 FIXTURES = Path(__file__).parent / 'fixtures' / 'reddit'
-SCRATCH = Path('/tmp/assisthub-qle-20261007/resume-20261008/L-reddit/payload-adapt/tmp')
+SCRATCH = Path('/private/tmp/ah-qle-resem9/tmp')
 URL = 'https://www.reddit.com/r/synthetic/comments/abc123/a_title/'
 COMMENT_URL = URL + 'def456/'
 NOW = datetime(2026, 10, 7, tzinfo=timezone.utc)
@@ -1054,6 +1056,255 @@ class RedditPayloadAdaptationTests(unittest.TestCase):
                 if name == 'missing_video':
                     self.assertEqual([c.mime for c in receipt.result.candidates], ['application/json', 'image/jpeg'])
                 self.assertFalse(service._staged or self.core_calls or list(self.root.iterdir()))
+
+
+class RedditSemanticTests(unittest.TestCase):
+    """Real leaf, HTTP200 final bytes and actual synthetic Core boundaries."""
+    def setUp(self):
+        from assisthub_core.server import CoreServer
+        from assisthub_core.core_protocol import CoreClient
+        from adapters.link_intake.tests.test_service import Authority, NoDomainRecords
+        self.temp = tempfile.TemporaryDirectory(dir=SCRATCH)
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name)
+        self.stage_root = self.root / 'stage'
+        self.stage_root.mkdir(mode=0o700)
+        env = patch.dict(os.environ, {'ASSISTHUB_MATERIAL_STAGING_DIR': str(self.stage_root)})
+        env.start()
+        self.addCleanup(env.stop)
+        self.server = CoreServer(self.root / 'db', self.root / 'blobs', self.root / 'public.sock',
+                                 host_socket_path=self.root / 'host.sock', service_scopes={})
+        self.server.start()
+        self.addCleanup(self.server.stop)
+        self.client = CoreClient(self.root / 'host.sock')
+        self.authority = Authority()
+        self.binding = HostBinding('synthetic-owner', 'reddit-semantic', 'current-source')
+        self.clock = lambda: NOW
+        self.retention = Retention(self.root / 'retained', self.authority, existing_records=NoDomainRecords())
+        self.transport = Transport()
+        self.dns_calls = []
+
+        def dns(host, port):
+            self.dns_calls.append((host, port))
+            return ['93.184.216.34']
+
+        self.fetcher = SecureFetcher(self.stage_root, resolver=dns, transport=self.transport, clock=self.clock)
+        self.vault = EphemeralLocators(self.binding, clock=self.clock)
+        self.provider = RedditProvider(fetcher=self.fetcher, locators=self.vault, clock=self.clock, page_format='html')
+        self.registry = ProviderRegistry({'reddit': self.provider})
+        self.service = LinkIntakeService(self.registry, self.fetcher, self.client, self.retention,
+                                         self.binding, self.vault, clock=self.clock)
+        self.html = (FIXTURES / 'metadata.html').read_bytes()
+
+    def queue(self, body, mime='text/html', length=None):
+        headers = {'content-type': mime, 'content-length': str(len(body) if length is None else length)}
+        response = Response(body, status=200, headers=headers)
+        self.transport.responses.append(response)
+        return response
+
+    def resolution(self):
+        self.queue(self.html)
+        receipt = self.service.resolve(URL)
+        self.assertEqual(receipt.status, 'ok')
+        self.assertEqual(receipt.result.candidates[0].candidate_id, 'source_html')
+        return receipt.result
+
+    def inject(self, resolution, body):
+        # Owned host staging exercises pre-adopt independently of fetch semantics.
+        candidate = resolution.candidates[0]
+        self.queue(body)
+        stage = self.fetcher.fetch(candidate, self.vault.resolve(candidate.locator, binding=self.binding))
+        self.fetcher.verify_representation(stage, candidate.mime)
+        token = 'stage:reddit-semantic-injected'
+        self.service._staged[token] = {'resolution': resolution, 'candidate': candidate, 'stage': stage,
+                                      'state': 'fetched', 'material': None, 'receipt': None}
+        return token, stage
+
+    def denied(self, receipt, reason='unavailable'):
+        self.assertEqual((receipt.status, receipt.reason),
+                         ('needs_authorization' if reason == 'private' else 'unavailable', reason))
+        self.assertIsNone(receipt.result)
+        self.assertIsNone(receipt.original)
+        self.assertFalse(self.service._staged)
+        self.assertFalse(list(self.stage_root.iterdir()))
+        self.assertFalse(list((self.root / 'blobs').iterdir()))
+        self.assertFalse(list((self.root / 'retained').iterdir()))
+        self.assertNotIn('synthetic-only', str(receipt.to_dict()))
+
+    def test_supported_html_actual_core_adoption_readback_and_both_validations(self):
+        self.assertIn('validate_original', RedditProvider.__dict__)
+        resolution = self.resolution()
+        validator = RedditProvider.validate_original
+        with patch.object(RedditProvider, 'validate_original', autospec=True, side_effect=validator) as validate, \
+                patch.object(self.client, 'service', wraps=self.client.service) as rpc:
+            self.queue(self.html)
+            fetched = self.service.fetch(resolution, ['source_html'])[0]
+            self.assertEqual(fetched.status, 'ok')
+            adopted = self.service.adopt(fetched.result)
+            self.assertEqual(adopted.status, 'ok')
+            self.assertEqual(validate.call_count, 2)
+            self.assertEqual(rpc.call_count, 1)
+            self.assertEqual(self.service.adopt(fetched.result), adopted)
+            self.assertEqual(rpc.call_count, 1)
+        self.assertEqual(adopted.original.mime, 'text/html')
+        self.assertEqual(adopted.original.sha256, hashlib.sha256(self.html).hexdigest())
+        self.assertEqual(adopted.original.source_ref['source_id'], 't3_abc123')
+        self.assertEqual(self.service.read(adopted.result, lambda ref: (self.root / 'blobs' / ref.blob_ref).read_bytes()), self.html)
+        self.assertEqual(len(self.transport.calls), 2)  # inspection + original only
+        self.assertFalse(list(self.stage_root.iterdir()))
+
+    def test_private_readable_html_and_updated_readable_bytes_are_supported(self):
+        self.provider.html_access = 'private'
+        resolution = self.resolution()
+        final = self.html.replace(b'Synthetic readable post.', b'Synthetic updated readable post.')
+        self.queue(final)
+        fetched = self.service.fetch(resolution, ['source_html'])[0]
+        self.assertEqual(fetched.status, 'ok')
+        adopted = self.service.adopt(fetched.result)
+        self.assertEqual(adopted.status, 'ok')
+        self.assertEqual(adopted.original.source_ref['access'], 'private')
+        self.assertEqual(self.service.read(adopted.result, lambda ref: (self.root / 'blobs' / ref.blob_ref).read_bytes()), final)
+
+    def test_wrong_identity_login_empty_shell_malformed_truncated_at_both_boundaries(self):
+        negatives = [self.html.replace(b'abc123', b'fff111'), (FIXTURES / 'login.html').read_bytes(),
+                     b'<html><head></head><body></body></html>',
+                     self.html.replace(b'<article>Synthetic readable post.</article>', b'<script>bootApp()</script>'),
+                     self.html.replace(b'<article>Synthetic readable post.</article>', b''),
+                     self.html.replace(b'</article>', b'</section>'),
+                     self.html.split(b'</article>')[0],
+                     b'<html><head><meta property="og:title" content="incomplete"',
+                     self.html.replace(b'Synthetic readable post.', b'Log in to continue')]
+        for body in negatives:
+            for phase in ('fetch', 'adopt'):
+                with self.subTest(phase=phase, bytes=len(body)):
+                    resolution = self.resolution()
+                    with patch.object(self.client, 'service', wraps=self.client.service) as rpc:
+                        if phase == 'fetch':
+                            self.queue(body)
+                            receipt = self.service.fetch(resolution, ['source_html'])[0]
+                        else:
+                            token, _ = self.inject(resolution, body)
+                            receipt = self.service.adopt(token)
+                        self.denied(receipt)
+                        rpc.assert_not_called()
+
+    def test_known_final_gate_reasons_only_from_existing_parser_evidence(self):
+        for fixture, reason in (('private.html', 'private'), ('deleted.html', 'deleted'),
+                                ('rate_limit.html', 'rate_limited')):
+            for phase in ('fetch', 'adopt'):
+                with self.subTest(fixture=fixture, phase=phase):
+                    resolution = self.resolution()
+                    body = (FIXTURES / fixture).read_bytes()
+                    with patch.object(self.client, 'service', wraps=self.client.service) as rpc:
+                        if phase == 'fetch':
+                            self.queue(body)
+                            receipt = self.service.fetch(resolution, ['source_html'])[0]
+                        else:
+                            token, _ = self.inject(resolution, body)
+                            receipt = self.service.adopt(token)
+                        self.denied(receipt, reason)
+                        rpc.assert_not_called()
+
+    def test_validator_reads_stage_without_network_writes_or_descriptor_mutation(self):
+        resolution = self.resolution()
+        token, stage = self.inject(resolution, self.html)
+        path = self.stage_root / stage.name
+        before = (stage, path.read_bytes(), path.stat().st_mtime_ns, dict(self.vault._entries))
+        with patch.object(self.transport, 'open', side_effect=AssertionError('no network')), \
+                patch.object(self.fetcher, 'fetch', side_effect=AssertionError('no refetch')), \
+                patch.object(self.fetcher, 'discard', side_effect=AssertionError('no delete')):
+            self.assertIs(self.provider.validate_original(resolution, resolution.candidates[0], stage), None)
+            self.assertIs(self.registry.validate_original(resolution, resolution.candidates[0], stage), None)
+        self.assertEqual(before, (stage, path.read_bytes(), path.stat().st_mtime_ns, dict(self.vault._entries)))
+        self.assertEqual(len(self.transport.calls), 2)
+
+    def test_validator_trusted_identity_and_candidate_shape_refuse_unknowns(self):
+        resolution = self.resolution()
+        _, stage = self.inject(resolution, self.html)
+        candidate = resolution.candidates[0]
+        for changed, c in ((replace(resolution, source='other'), candidate),
+                           (replace(resolution, source_id='t3_fff111'), candidate),
+                           (replace(resolution, canonical_url=COMMENT_URL), candidate),
+                           (resolution, replace(candidate, candidate_id='not_original')),
+                           (resolution, replace(candidate, mime='application/json'))):
+            with self.subTest(source=changed.source, source_id=changed.source_id), self.assertRaises(ProviderResolutionError) as caught:
+                self.provider.validate_original(changed, c, stage)
+            self.assertIs(type(caught.exception), ProviderResolutionError)
+            self.assertEqual(caught.exception.reason, 'unavailable')
+            self.assertEqual(str(caught.exception), 'provider_resolution_failed')
+        self.assertEqual(len(self.transport.calls), 2)
+
+    def test_actual_empty_wire_length_mismatch_and_utf8_refuse_earlier_host_gates(self):
+        for body, length in ((b'', 0), (self.html, len(self.html) + 1), (b'<html>\xff</html>', None)):
+            resolution = self.resolution()
+            self.queue(body, length=length)
+            with patch.object(self.client, 'service', wraps=self.client.service) as rpc:
+                receipt = self.service.fetch(resolution, ['source_html'])[0]
+                self.assertEqual(receipt.status, 'failed')
+                self.assertIsNone(receipt.result)
+                self.assertFalse(self.service._staged or list(self.stage_root.iterdir()))
+                rpc.assert_not_called()
+
+    def test_optional_binary_adopts_despite_html_semantic_refusal(self):
+        resolution = self.resolution()
+        self.queue((FIXTURES / 'login.html').read_bytes())
+        png = b'\x89PNG\r\n\x1a\n' + b'synthetic-png'
+        self.queue(png, 'image/png')
+        receipts = self.service.fetch(resolution, ['source_html', 'image_1'])
+        self.assertEqual((receipts[0].status, receipts[0].reason), ('unavailable', 'unavailable'))
+        self.assertEqual(receipts[1].status, 'ok')
+        adopted = self.service.adopt(receipts[1].result)
+        self.assertEqual(adopted.status, 'ok')
+        self.assertEqual(adopted.original.mime, 'image/png')
+        self.assertEqual(self.service.read(adopted.result, lambda ref: (self.root / 'blobs' / ref.blob_ref).read_bytes()), png)
+
+    def test_true_json_remains_unsupported_adoption_without_relabeling(self):
+        self.provider.page_format = 'json'
+        body = (FIXTURES / 'text.json').read_bytes()
+        self.queue(body, 'application/json')
+        resolution = self.service.resolve(URL).result
+        self.assertEqual(resolution.candidates[0].mime, 'application/json')
+        self.queue(body, 'application/json')
+        with patch.object(self.client, 'service', wraps=self.client.service) as rpc:
+            receipt = self.service.fetch(resolution, ['source_json'])[0]
+            self.assertEqual(receipt.status, 'ok')
+            adopted = self.service.adopt(receipt.result)
+            self.assertEqual((adopted.status, adopted.reason), ('failed', 'core_adoption_rejected'))
+            self.assertIsNone(adopted.original)
+            self.assertEqual(rpc.call_count, 1)
+            self.assertEqual(rpc.call_args.args[2]['declared_mime'], 'application/json')
+            self.assertFalse(list((self.root / 'blobs').iterdir()) or list((self.root / 'retained').iterdir()))
+
+    def test_host_context_dependencies_support_actual_html_adoption(self):
+        self.provider = RedditProvider(page_format='html')
+        self.registry = ProviderRegistry({'reddit': self.provider})
+        self.service = LinkIntakeService(self.registry, self.fetcher, self.client, self.retention,
+                                         self.binding, self.vault, clock=self.clock,
+                                         provider_context={'fetcher': self.fetcher, 'locators': self.vault, 'clock': self.clock})
+        resolution = self.resolution()
+        self.queue(self.html)
+        fetched = self.service.fetch(resolution, ['source_html'])[0]
+        self.assertEqual(fetched.status, 'ok')
+        self.assertEqual(self.service.adopt(fetched.result).status, 'ok')
+
+    def test_current_authority_remains_required_after_semantic_success(self):
+        resolution = self.resolution()
+        self.queue(self.html)
+        self.authority.allowed = False
+        count = len(self.transport.calls)
+        receipt = self.service.fetch(resolution, ['source_html'])[0]
+        self.assertEqual((receipt.status, receipt.reason), ('needs_authorization', 'current_authority_required'))
+        self.assertEqual(len(self.transport.calls), count)
+        self.authority.allowed = True
+        fetched = self.service.fetch(resolution, ['source_html'])[0]
+        self.assertEqual(fetched.status, 'ok')
+        self.authority.allowed = False
+        with patch.object(self.client, 'service', wraps=self.client.service) as rpc:
+            receipt = self.service.adopt(fetched.result)
+            self.assertEqual((receipt.status, receipt.reason), ('needs_authorization', 'current_authority_required'))
+            rpc.assert_not_called()
+        self.authority.allowed = True
+        self.assertEqual(self.service.adopt(fetched.result).status, 'ok')
 
 
 if __name__ == '__main__':

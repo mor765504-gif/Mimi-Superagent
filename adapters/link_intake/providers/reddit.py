@@ -28,7 +28,7 @@ from urllib.parse import parse_qsl, urljoin, urlsplit, urlunsplit
 
 from ..contracts import Candidate, ContractError, LinkResolution, safe_url
 from ..contracts import LINK_TTL_SECONDS, SHARE_TTL_SECONDS
-from ..fetch import FetchError, SecureFetcher, fingerprint
+from ..fetch import FetchError, SecureFetcher, VerifiedStage, fingerprint
 from ..locators import EphemeralLocators
 from adapters.link_intake.errors import ProviderResolutionError
 
@@ -241,9 +241,20 @@ class _Metadata(HTMLParser):
         self.canonical = None
         self.visible = []
         self.hidden_depth = 0
+        # Semantic adoption supports complete static HTML with readable article
+        # content. OG metadata alone does not establish an original post page.
+        self.structure = []
+        self.structure_invalid = False
+        self.closed_document = False
+        self.article_text = []
 
     def handle_starttag(self, tag, attrs):
         attrs = dict(attrs)
+        if tag in ('html', 'body', 'article'):
+            expected = {'html': (), 'body': ('html',), 'article': ('html', 'body')}
+            if tuple(self.structure) != expected[tag] or self.closed_document:
+                self.structure_invalid = True
+            self.structure.append(tag)
         if tag in ('script', 'style'):
             self.hidden_depth += 1
         if tag == 'link' and 'canonical' in (attrs.get('rel') or '').lower().split():
@@ -254,12 +265,21 @@ class _Metadata(HTMLParser):
                 self.meta.setdefault(key, []).append(attrs['content'])
 
     def handle_endtag(self, tag):
+        if tag in ('html', 'body', 'article'):
+            if not self.structure or self.structure[-1] != tag:
+                self.structure_invalid = True
+            else:
+                self.structure.pop()
+                if tag == 'html':
+                    self.closed_document = True
         if tag in ('script', 'style'):
             self.hidden_depth = max(0, self.hidden_depth - 1)
 
     def handle_data(self, value):
         if not self.hidden_depth:
             self.visible.append(value)
+            if self.structure == ['html', 'body', 'article']:
+                self.article_text.append(value)
 
     def first(self, *keys):
         for key in keys:
@@ -478,6 +498,7 @@ class RedditProvider:
         self.clock = clock
         self.page_format = page_format
         self.html_access = html_access
+        self._original_fetcher = None
 
     def can_handle(self, url):
         try:
@@ -503,6 +524,42 @@ class RedditProvider:
             raise RedditResolutionError(reason) from None
         except Exception:
             raise RedditResolutionError('reddit_resolution_failed') from None
+
+    def validate_original(self, resolution: LinkResolution, candidate: Candidate,
+                          stage: VerifiedStage) -> None:
+        """Read-only static HTML validation, not permission or completeness.
+
+        Reuse the bounded verified stage reader and identity/gate parser. No
+        network, locator lookup, staging changes or comparison to inspected bytes.
+        Script-rendered/metadata-only and incomplete documents are unsupported.
+        """
+        try:
+            if (type(resolution) is not LinkResolution or type(candidate) is not Candidate
+                    or type(stage) is not VerifiedStage):
+                raise ProviderResolutionError('unavailable')
+            resolution.validate()
+            candidate.validate()
+            target = _target(resolution.canonical_url)
+            if (resolution.source != 'reddit' or target.comment is not None
+                    or resolution.source_id != 't3_' + target.post
+                    or candidate not in resolution.candidates
+                    or candidate.candidate_id != 'source_html' or candidate.mime != 'text/html'):
+                raise ProviderResolutionError('unavailable')
+            fetcher = self.fetcher if self.fetcher is not None else self._original_fetcher
+            if not isinstance(fetcher, SecureFetcher):
+                raise ProviderResolutionError('unavailable')
+            content = _read_page(fetcher, stage).decode('utf-8-sig')
+            page, canonical = _html_metadata(content, target)
+            page.close()
+            if (canonical != target.canonical or page.structure_invalid or page.structure
+                    or not page.closed_document or not _text(' '.join(page.article_text))
+                    or 'log in to continue' in ' '.join(page.visible).lower()):
+                raise ProviderResolutionError('unavailable')
+            return None
+        except ProviderResolutionError:
+            raise
+        except Exception:
+            raise ProviderResolutionError('unavailable') from None
 
     def _resolve(self, url, host_ctx):
         target = _target(url)
@@ -586,6 +643,9 @@ class RedditProvider:
         candidates = tuple(Candidate(cid, ck, mime, name, locators.issue(raw, expiry.isoformat()),
                                      expiry.isoformat())
                            for cid, ck, mime, name, raw, expiry in specs)
+        # Retain only the host's reader dependency when resolve used host_ctx.
+        # validate_original has no context argument and never acquires a page.
+        self._original_fetcher = fetcher
         return LinkResolution('reddit', source_id, canonical, kind, title, author, published,
                               access, now.isoformat(),
                               (now + timedelta(seconds=SHARE_TTL_SECONDS)).isoformat(), candidates)
