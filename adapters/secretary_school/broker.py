@@ -12,6 +12,168 @@ from assisthub_core.core_protocol import MAX_LINE_BYTES
 from .runtime import refused
 
 
+def _validate_student_response(name, args, result):
+    """Finite business receipts on the existing wire, bound to the called intent."""
+    from assisthub_core import contracts as c, cases, case_persistence as p, context, tasks, waiting, events
+
+    def require(condition):
+        if not condition: raise ValueError('invalid_school_response')
+
+    def shape(value, fields):
+        require(isinstance(value, dict) and set(value) == set(fields))
+
+    def row(value, fields, identity):
+        shape(value, fields)
+        c._nonblank(value[identity], identity)
+        c._positive_version(value['version'])
+        for field in ('created_at', 'updated_at'): c._nonblank(value[field], field)
+        return value
+
+    def case(value):
+        row(value, p.CASE_ROW_FIELDS, 'case_id')
+        require(c.validate_case({k:value[k] for k in c.CASE_FIELDS}) == {k:value[k] for k in c.CASE_FIELDS})
+        c.validate_host_binding(value['owner_ref'], value['scope'])
+        if name != 'create_admin_case': require(value['case_id'] == args['case_id'])
+        return value
+
+    def step(kind, value):
+        fields = {'task':tasks.TASK_FIELDS, 'waiting':waiting.FIELDS, 'event':events.EVENT_FIELDS}[kind]
+        row(value, fields, kind+'_id')
+        c._nonblank(value['subject' if kind=='waiting' else 'title'], kind+' title')
+        statuses = {'task':('open','done'), 'waiting':waiting.STATUSES,
+                    'event':('planned','confirmed','cancelled')}
+        require(value['status'] in statuses[kind])
+        return value
+
+    def relations(values, item):
+        require(isinstance(values, list))
+        for relation in values:
+            shape(relation, cases.RELATION_FIELDS)
+            c.validate_case_relation({k:relation[k] for k in ('case_id','object_kind','object_id','relation_type','source_ref')})
+            c._nonblank(relation['relation_id'], 'relation_id')
+            c._nonblank(relation['created_at'], 'created_at')
+            require(relation['case_id'] == item['case_id'])
+
+    def linked(values, kind, identity, relation_type, source_ref=None):
+        require(any(r['object_kind']==kind and r['object_id']==identity and r['relation_type']==relation_type
+                    and (source_ref is None or r['source_ref']==source_ref) for r in values))
+
+    def phase(value, item, values, expected):
+        row(value, context.FIELDS, 'context_id')
+        require(value['summary'] == expected and expected in cases.ADMIN_PHASES)
+        require(value['subject_key']=='case:'+item['case_id']+':admin_phase' and value['domain']=='admin_phase'
+                and value['lifecycle']=='active' and value['source']=='hermes')
+        require((value['owner_ref'],value['scope']) == (item['owner_ref'],item['scope']))
+        c._nonblank(value['source_ref'], 'source_ref')
+        linked(values, 'context', value['context_id'], 'admin_phase', value['source_ref'])
+
+    try:
+        require(isinstance(result, dict) and isinstance(args, dict))
+        if result == refused(): return
+        if result.get('applied') is False:
+            if 'status' in result:
+                shape(result, ('applied','status','reason'))
+                require(result['status']=='unavailable' and result['reason'] in
+                        ('student_pack_unconfigured','student_admin_unconfigured'))
+                return
+            reasons = {
+                'student_intent_mismatch','student_admin_unconfigured','student_grant_denied',
+                'student_dependency_unconfigured','student_input_unresolved','student_interpretation_unconfigured',
+                'task_authority_unavailable','student_deadline_mapping_unresolved','student_host_busy',
+                'student_original_intent_conflict','student_source_unconfigured','student_deadline_authority_stale',
+                'source_coverage_incomplete','student_source_unconfirmed','unresolved','unchanged',
+                'authority_unavailable','admin_source_authority_unavailable','admin_evidence_unresolved',
+                'admin_evidence_mismatch','case_closed','version_conflict','admin_source_not_found',
+                'source_version_conflict','admin_source_hash_mismatch','phase_receipt_mismatch',
+                'case_step_not_linked','task_not_open','waiting_closed','admin_counterparty_mismatch',
+                'admin_waiting_receipt_mismatch','admin_decision_required','student_admin_grant_denied',
+                'not_found','idempotency_conflict','already_recorded','duplicate_within_window',
+                'withdrawn','closed','not_open','effect_refused','observation_not_found','stale_observation',
+                'missing_expected_version','student_deadline_unconfigured','school_source_authority_unavailable',
+                'school_source_identity_mismatch','school_evidence_unresolved','school_source_identity_unavailable',
+                'school_target_identity_mismatch','school_cohort_unresolved','deadline_mapping_unresolved',
+                'deadline_evidence_mismatch','deadline_authority_unresolved','protected_deadline_authority'}
+            require(isinstance(result.get('reason'),str) and result['reason'] in reasons)
+            extra = set(result)-{'applied','reason'}
+            if extra == {'case'}:
+                require(name not in ('submit_student_deadline','create_admin_case') and result['reason']=='version_conflict')
+                case(result['case'])
+            elif extra:
+                require(name=='submit_student_deadline')
+                require(extra in ({'object_kind','object_id'},
+                                  {'object_kind','object_id','expected_version','actual_version'}, {'effect_index'}))
+                if 'effect_index' in extra: require(type(result['effect_index']) is int and result['effect_index']==0)
+                else:
+                    require(result['object_kind']=='task' and result['object_id']==args['task_id'])
+                    for field in extra & {'expected_version','actual_version'}: c._positive_version(result[field])
+            return
+        if name=='submit_student_deadline':
+            shape(result, ('applied','reason','request_key','proposal_hash','effects'))
+            require(result['applied'] is True and result['reason'] is None)
+            c.validate_request_key(result['request_key']);c.validate_proposal_hash(result['proposal_hash'])
+            require(__import__('re').fullmatch(r'student-deadline:[0-9a-f]{64}',result['request_key']) is not None)
+            require(isinstance(result['effects'],list) and len(result['effects'])==1)
+            effect=result['effects'][0];shape(effect, ('index','type','receipt'))
+            require(type(effect['index']) is int and effect['index']==0 and effect['type']=='reschedule_task')
+            receipt=effect['receipt'];shape(receipt, ('applied','reason','task'))
+            require(receipt['applied'] is True and receipt['reason'] is None)
+            task=step('task',receipt['task'])
+            require(task['task_id']==args['task_id'] and task['status']=='open' and task['due_at'] is not None)
+            require(tasks.parse_due(task['due_at'])==(task['due_at'],task['due_kind']) and task['version']>1)
+            return
+        if name=='read_admin_case':
+            shape(result, ('case','phase','phase_context','relations','steps','gaps'))
+            item=case(result['case']);relations(result['relations'],item)
+            require(isinstance(result['gaps'],list) and all(gap in (
+                'admin_phase_unavailable','admin_task_authority_unavailable','admin_waiting_authority_unavailable',
+                'admin_event_authority_unavailable','admin_material_authority_unavailable',
+                'admin_evidence_authority_unavailable') for gap in result['gaps']))
+            if result['phase_context'] is None:
+                require(result['phase'] is None and 'admin_phase_unavailable' in result['gaps'])
+            else:
+                phase(result['phase_context'],item,result['relations'],result['phase'])
+                require('admin_phase_unavailable' not in result['gaps'])
+            require(isinstance(result['steps'],list))
+            for value in result['steps']:
+                shape(value, ('object_kind','item'));kind=value['object_kind']
+                require(kind in ('task','waiting','event'))
+                target=step(kind,value['item'])
+                require(any(r['object_kind']==kind and r['object_id']==target[kind+'_id'] for r in result['relations']))
+            return
+        fields={'applied','reason','case'}
+        if name!='create_admin_case': fields |= {'phase_context','relations'}
+        if name=='request_admin_supplement': fields |= {'task','waiting'}
+        shape(result,fields);require(result['applied'] is True and result['reason'] is None)
+        item=case(result['case'])
+        if name=='create_admin_case':
+            intent=c.validate_case(dict(kind=args['kind'],subject=args['subject'],lifecycle='open',outcome=None))
+            require(all(item[k]==v for k,v in intent.items()) and item['version']==1)
+            return
+        expected={'set_admin_phase':args.get('phase'),'request_admin_supplement':'needs_more',
+                  'decide_admin_case':'decided','close_admin_case':'closed'}[name]
+        if name=='set_admin_phase': require(expected in ('preparing','submitted','acknowledged','processing'))
+        relations(result['relations'],item);phase(result['phase_context'],item,result['relations'],expected)
+        c._positive_version(args['expected_case_version'])
+        require(type(args['expected_phase_version']) is int and args['expected_phase_version']>=0)
+        require(item['version']==args['expected_case_version']+(name in ('decide_admin_case','close_admin_case')))
+        require(result['phase_context']['version'] in (args['expected_phase_version'],args['expected_phase_version']+1))
+        require(item['lifecycle']==('closed' if name=='close_admin_case' else 'open'))
+        if name=='decide_admin_case': require(item['outcome']==args['outcome'] and args['outcome'] in ('granted','rejected'))
+        if name=='close_admin_case': require(item['outcome'] in ('granted','rejected'))
+        require(len(result['relations'])==(3 if name=='request_admin_supplement' else 1))
+        if name=='request_admin_supplement':
+            for kind in ('task','waiting'):
+                target=step(kind,result[kind])
+                require(target['status']==('open' if kind=='task' else 'needs_more'))
+                if kind+'_id' in args:
+                    require(target[kind+'_id']==args[kind+'_id'])
+                    c._positive_version(args['expected_'+kind+'_version'])
+                    require(target['version'] in (args['expected_'+kind+'_version'],args['expected_'+kind+'_version']+1))
+                linked(result['relations'],kind,target[kind+'_id'],'admin_supplement',result['phase_context']['source_ref'])
+    except (ValueError, KeyError, TypeError) as exc:
+        raise ValueError('invalid_school_response') from exc
+
+
 def peer_uid(connection):
     if hasattr(socket,'SO_PEERCRED'):
         return struct.unpack('3i',connection.getsockopt(socket.SOL_SOCKET,socket.SO_PEERCRED,12))[1]
@@ -49,6 +211,10 @@ class BrokerClient:
             if len(raw)>MAX_LINE_BYTES or not raw.endswith(b'\n'):
                 raise ValueError('invalid_school_response')
             result=json.loads(raw)
+            from .school_commands import STUDENT_COMMANDS
+            if name in STUDENT_COMMANDS:
+                _validate_student_response(name,args,result)
+                return result
             if not isinstance(result,dict) or result.get('status') not in ('ok','partial','unknown','failed','empty','unavailable'):
                 raise ValueError('invalid_school_response')
             from .mcp_server import MOODLE_TOOLS

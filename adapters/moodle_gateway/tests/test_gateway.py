@@ -167,6 +167,44 @@ class GatewayTests(unittest.TestCase):
         self.assertFalse(r['data']['complete'])
         self.assertTrue(r['coverage_gaps'])
 
+    def n1_snapshot_read(self):
+        raw = b'<div><time datetime="2026-10-15T04:00:00Z">Due</time></div>'
+        sha = hashlib.sha256(raw).hexdigest()
+        root = Path(self.host['staging_dir']); root.mkdir()
+        staged = root / 'date.html'; staged.write_bytes(raw)
+        ev = dict(evidence(sha, 'staging:date.html'), kind='web_snapshot', mime='text/html', original_name=None)
+        self.core.staged[ev['blob_ref']] = staged
+        content = bundle()
+        content['components'].append(dict(name='dates', status='fetched', data={'due': None}, evidence_refs=[ev]))
+        content['coverage']['items'].append(dict(name='dates', status='fetched'))
+        content['evidence_refs'] = [ev]
+        value = result(dict(object_ref=REF, content=content, originals=[dict(staging_ref=ev['blob_ref'], sha256=sha, size=len(raw))]))
+        value['evidence'] = [ev]
+        self.node.response = value
+        return sha, raw
+
+    def test_n1_snapshot_adoption_keeps_kind_source_and_public_date_evidence(self):
+        sha, raw = self.n1_snapshot_read()
+        r = self.assert_response(self.service.read_moodle(object_ref=REF, freshness='current'), 'ok')
+        dates = next(c for c in r['data']['content']['components'] if c['name'] == 'dates')
+        self.assertTrue(r['data']['complete'])
+        self.assertEqual(dates['evidence_refs'][0]['blob_ref'], 'blob:'+sha)
+        self.assertEqual(dates['evidence_refs'][0]['kind'], 'web_snapshot')
+        self.assertEqual(dates['evidence_refs'][0]['source_ref'], REF)
+        self.assertEqual((Path(self.core.store.blob_dir)/sha).read_bytes(), raw)
+        self.assertNotIn('staging:', json.dumps(r)); self.assertNotIn(str(self.tmp.name), json.dumps(r))
+
+    def test_n1_snapshot_adoption_outage_marks_read_content_incomplete_and_sanitizes(self):
+        self.n1_snapshot_read(); self.core.offline = True
+        r = self.assert_response(self.service.read_moodle(object_ref=REF, freshness='current'), 'unknown')
+        self.assertEqual(r['pending_count'], 1)
+        self.assertFalse(r['data']['complete'])
+        self.assertFalse(r['data']['content']['coverage']['complete_within_scope'])
+        self.assertTrue(any('adoption_pending' in gap for gap in r['coverage_gaps']))
+        dates = next(c for c in r['data']['content']['components'] if c['name'] == 'dates')
+        self.assertEqual(dates['evidence_refs'], [])
+        self.assertNotIn('staging:', json.dumps(r)); self.assertNotIn(str(self.tmp.name), json.dumps(r))
+
     def test_cached_age(self):
         for age, expected in ((30, 'ok'), (90, 'unknown')):
             from datetime import timedelta

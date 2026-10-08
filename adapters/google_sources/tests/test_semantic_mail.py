@@ -250,3 +250,107 @@ class FinalDecisionNegationTest(unittest.TestCase):
             with self.subTest(text=text):
                 effect={'type':'update_case','args':{'case_id':'c',**args}}
                 self.assertIsNone(self.produce(text,response([effect],text,event='decision'))['proposal'])
+
+
+def admin_response(fact,quotes,*,event='status_update',**changes):
+    value={'fact':fact,'event_kind':event,'coverage':{k:True for k in ('complete','thread_complete','attachments_complete','scope_resolved')},
+           'evidence':[{'field':field,'quote':text,'message_id':'m'} for field,text in quotes.items()], 'unresolved':[]}
+    value.update(changes);return value
+
+
+class AdminObservationTest(unittest.TestCase):
+    """Actual finite producer; synthetic model only, no admin fixture as output."""
+    def setUp(self):
+        self.case={'case_id':'c','subject':'Visa application','version':1,'lifecycle':'open','owner_ref':'legacy','scope':'shared'}
+
+    def produce(self,text,fact,quotes,*,event='status_update',candidates=None,thread=None,**fields):
+        observation={'message_id':'m','subject':'Visa application','text':text,'body_complete':True,'attachments':[],**fields}
+        return module().build_admin_observation(observation,thread or {'complete':True,'scope_resolved':True,'case_candidates_complete':True},
+            [self.case] if candidates is None else candidates,Model(admin_response(fact,quotes,event=event)))
+
+    def test_ack_decision_supplement_and_explicit_close_facts(self):
+        examples=[('Visa application has been acknowledged.',{'case_id':'c','phase':'acknowledged'},'acknowledgement'),
+                  ('Visa application has been granted.',{'case_id':'c','phase':'decided','outcome':'granted'},'decision'),
+                  ('Visa application has been rejected.',{'case_id':'c','phase':'decided','outcome':'rejected'},'decision'),
+                  ('Visa application has been closed.',{'case_id':'c','phase':'closed'},'status_update'),
+                  ('Visa application is processing.',{'case_id':'c','phase':'processing'},'status_update'),
+                  ('Visa application has been submitted.',{'case_id':'c','phase':'submitted'},'delivery')]
+        for text,fact,event in examples:
+            quotes={field:text for field in fact if field!='case_id'}
+            with self.subTest(phase=fact):self.assertEqual(self.produce(text,fact,quotes,event=event)['admin_observation'],fact)
+        text='Visa application requires additional Passport scan for Admissions Office.'
+        fact={'case_id':'c','phase':'needs_more','supplement_title':'Passport scan','counterparty':'Admissions Office'}
+        self.assertEqual(self.produce(text,fact,{k:text for k in fact if k!='case_id'},event='needs_more')['admin_observation'],fact)
+        text='Please provide Passport scan for Visa application to Admissions Office.'
+        self.assertEqual(self.produce(text,fact,{k:text for k in fact if k!='case_id'},event='needs_more')['admin_observation'],fact)
+
+    def test_negated_quoted_uncertain_and_attachment_dependent_are_review(self):
+        for text,fields in [('Visa application is not granted.',{}),
+            ('Visa application may possibly be granted.',{}),
+            ('Visa application result is attached.',{}),
+            ('Visa application has been granted.',{'body_complete':False}),
+            ('Visa application is pending.\nOn Monday someone wrote:\n> Visa application has been granted.',{}),
+            ('Visa application has been granted.',{'attachments':[{'filename':'decision.pdf'}]})]:
+            fact={'case_id':'c','phase':'decided','outcome':'granted'}
+            quote='Visa application has been granted.' if 'On Monday' in text else text
+            with self.subTest(text=text,fields=fields):
+                candidate=self.produce(text,fact,{'phase':quote,'outcome':quote},event='decision',**fields)
+                self.assertIsNone(candidate['admin_observation']);self.assertTrue(candidate['unresolved'])
+
+    def test_ack_is_not_decision_approval_is_not_closure_request_is_not_submitted(self):
+        for text,fact,event in [('Visa application has been acknowledged.',{'case_id':'c','phase':'decided','outcome':'granted'},'acknowledgement'),
+            ('Visa application has been granted.',{'case_id':'c','phase':'closed'},'decision'),
+            ('Please submit Visa application.',{'case_id':'c','phase':'submitted'},'delivery')]:
+            with self.subTest(text=text):self.assertIsNone(self.produce(text,fact,{k:text for k in fact if k!='case_id'},event=event)['admin_observation'])
+
+    def test_unknown_duplicate_or_unmentioned_case_and_model_authority_refuse(self):
+        text='Visa application has been acknowledged.';fact={'case_id':'c','phase':'acknowledged'}
+        for candidates in ([],[self.case,dict(self.case,case_id='other')],[dict(self.case,subject='Scholarship')]):
+            self.assertIsNone(self.produce(text,fact,{'phase':text},event='acknowledgement',candidates=candidates)['admin_observation'])
+        self.assertIsNone(self.produce(text,dict(fact,owner_ref='model'),{'phase':text},event='acknowledgement')['admin_observation'])
+
+    def test_incomplete_current_authorized_candidates_and_thread_cannot_be_model_overridden(self):
+        text='Visa application has been granted.';fact={'case_id':'c','phase':'decided','outcome':'granted'}
+        for field in ('complete','scope_resolved','case_candidates_complete'):
+            thread={k:True for k in ('complete','scope_resolved','case_candidates_complete')};thread[field]=False
+            self.assertIsNone(self.produce(text,fact,{'phase':text,'outcome':text},event='decision',thread=thread)['admin_observation'])
+
+    def test_one_final_envelope_and_stable_binding_operation_target_key(self):
+        text='Visa application has been granted.';fact={'case_id':'c','phase':'decided','outcome':'granted'}
+        candidate=self.produce(text,fact,{'phase':text,'outcome':text},event='decision')
+        raw=message('m',text,subject='Visa application')
+        env=gmail.semantic_observation_envelope(raw,{'id':raw['threadId'],'messages':[raw]},NOW.isoformat(),
+              account_ref='student@example.edu',admin_candidate=candidate)
+        self.assertEqual(env['payload']['admin_observation'],fact)
+        self.assertEqual(env['payload']['coverage_gaps'],[]);self.assertEqual(env['payload']['unresolved'],[])
+        key=module().admin_observation_request_key(env,'c','decide_admin_case',owner_ref='legacy',scope='shared')
+        self.assertEqual(key,module().admin_observation_request_key(env,'c','decide_admin_case',owner_ref='legacy',scope='shared'))
+        for target,operation,owner in [('other','decide_admin_case','legacy'),('c','close_admin_case','legacy'),('c','decide_admin_case','other')]:
+            self.assertNotEqual(key,module().admin_observation_request_key(env,target,operation,owner_ref=owner,scope='shared'))
+
+    def test_current_primary_contradiction_or_other_case_quote_cannot_bind_fact(self):
+        for text,quote in [('Visa application is not approved. Visa application has been granted.','Visa application has been granted.'),
+                           ('Scholarship has been granted.','Scholarship has been granted.')]:
+            fact={'case_id':'c','phase':'decided','outcome':'granted'}
+            candidate=self.produce(text,fact,{'phase':quote,'outcome':quote},event='decision')
+            self.assertIsNone(candidate['admin_observation'])
+
+    def test_conditional_question_or_request_cannot_synthesize_closed(self):
+        fact={'case_id':'c','phase':'closed'}
+        for text in ('If Visa application is closed, let us know.',
+                     'Is Visa application closed? Visa application is closed?',
+                     'Please ensure Visa application is closed.'):
+            with self.subTest(text=text):self.assertIsNone(self.produce(text,fact,{'phase':text})['admin_observation'])
+
+    def test_actual_producer_envelope_preserves_exact_U2_full_coverage_contract(self):
+        text='Visa application has been granted.';fact={'case_id':'c','phase':'decided','outcome':'granted'}
+        candidate=self.produce(text,fact,{'phase':text,'outcome':text},event='decision')
+        current=message('m',text,subject='Visa application')
+        envelope=gmail.semantic_observation_envelope(current,{'id':current['threadId'],'messages':[current]},NOW.isoformat(),
+                        account_ref='student@example.edu',admin_candidate=candidate)
+        payload=envelope['payload']
+        self.assertEqual(set(payload['coverage']),{'complete','thread_complete','attachments_complete','scope_resolved'})
+        self.assertTrue(all(value is True for value in payload['coverage'].values()))
+        self.assertEqual(payload['admin_observation'],fact)
+        for field in ('body_hash','thread_hash'):self.assertRegex(payload[field],r'^sha256:[0-9a-f]{64}$')
+        self.assertFalse(payload['coverage_gaps']);self.assertFalse(payload['unresolved'])
