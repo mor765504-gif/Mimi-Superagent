@@ -30,7 +30,7 @@ from adapters.link_intake.service import LinkIntakeService, ProviderRegistry
 from assisthub_core.core_protocol import CoreClient
 from assisthub_core.server import CoreServer
 
-SCRATCH = Path('/private/tmp/ah-qle-wesem9')
+SCRATCH = Path('/private/tmp/ah-qle-weid9')
 FIXTURES = Path(__file__).parent / 'fixtures' / 'wechat'
 ARTICLE_URL = 'https://mp.weixin.qq.com/s/synthetic_article'
 IMAGE_URL = 'https://mmbiz.qpic.cn/mmbiz_png/synthetic/0?wx_fmt=png&from=appmsg'
@@ -199,7 +199,7 @@ class WeChatHTTPTests(unittest.TestCase):
         self.thread = threading.Thread(target=self.server.serve_forever, kwargs={'poll_interval': 0.01}, daemon=True)
         self.thread.start()
         self.addCleanup(self.stop_http)
-        self.routes = {ARTICLE_URL: (200, fixture('article.html'), {'Content-Type': 'text/html'}),
+        self.routes = {ARTICLE_URL: (200, fixture('identity-article.html'), {'Content-Type': 'text/html'}),
                        IMAGE_URL: (200, png(), {'Content-Type': 'image/png'})}
         self.clock = lambda: NOW
         self.transport = LocalTransport(self.server)
@@ -250,14 +250,15 @@ class WeChatHTTPTests(unittest.TestCase):
         self.assertTrue(all(r.original is None for r in receipts))
         self.assertEqual(len(list(self.stage.iterdir())), 2)
         data = [(self.stage / row['stage'].name).read_bytes() for row in self.service._staged.values()]
-        self.assertEqual(data, [fixture('article.html'), png()])
+        self.assertEqual(data, [fixture('identity-article.html'), png()])
         self.assertEqual(self.dns_calls[-2:], [('mp.weixin.qq.com', 443), ('mmbiz.qpic.cn', 443)])
 
     def test_canonical_query_identity_tracking_and_credential_refusal(self):
         url = 'https://mp.weixin.qq.com/s?__biz=synthetic%3D%3D&mid=123&idx=1&sn=abcd&scene=1#wechat_redirect'
         self.assertTrue(self.provider.can_handle(url))
         canonical = 'https://mp.weixin.qq.com/s?__biz=synthetic%3D%3D&mid=123&idx=1&sn=abcd'
-        self.routes[canonical] = self.routes[ARTICLE_URL]
+        self.routes[canonical] = (200, fixture('identity-article.html').replace(ARTICLE_URL.encode(),
+            canonical.replace('&', '&amp;').encode()), {'Content-Type': 'text/html'})
         resolution = self.provider.resolve(url, {})
         self.assertEqual(resolution.canonical_url, canonical)
         self.assertEqual(resolution.source_id, 'synthetic==:123:1:abcd')
@@ -376,7 +377,7 @@ class WeChatHTTPTests(unittest.TestCase):
         self.assertTrue(all(r.original is None for r in fetched))
         self.assertEqual(len(self.service._staged), 1)
         row = self.service._staged[fetched[0].result]
-        self.assertEqual((self.stage / row['stage'].name).read_bytes(), fixture('article.html'))
+        self.assertEqual((self.stage / row['stage'].name).read_bytes(), fixture('identity-article.html'))
 
     def test_optional_locator_capacity_keeps_article_candidate(self):
         self.locators.max_entries = 1
@@ -419,7 +420,7 @@ class WeChatHTTPTests(unittest.TestCase):
                 self.assertEqual(resolved.status, 'ok')
                 self.assertIsNone(resolved.original)
                 fetched = self.service.fetch(resolved.result, ['article', 'image_001'])
-                for receipt, body, mime in zip(fetched, [fixture('article.html'), png()], ['text/html', 'image/png']):
+                for receipt, body, mime in zip(fetched, [fixture('identity-article.html'), png()], ['text/html', 'image/png']):
                     self.assertIsNone(receipt.original)
                     adopted = self.service.adopt(receipt.result)
                     self.assertEqual(adopted.status, 'ok')
@@ -485,14 +486,15 @@ class WeChatSemanticTests(unittest.TestCase):
     def negative_pages(self):
         return [('unknown_private_wording.html', 'unavailable'),
                 ('unknown_rate_wording.html', 'unavailable'),
-                ('verification.html', 'unavailable'), ('deleted.html', 'deleted'),
+                ('verification.html', 'unavailable'), ('deleted.html', 'unavailable'),
+                ('identity-deleted.html', 'deleted'),
                 ('semantic-login.html', 'unavailable'), ('semantic-empty.html', 'unavailable'),
                 ('semantic-shell.html', 'unavailable'), ('semantic-other-identity.html', 'unavailable'),
                 ('semantic-malformed.html', 'unavailable'), ('semantic-truncated.html', 'unavailable'),
                 ('semantic-truncated-deleted.html', 'unavailable')]
 
     def issued(self):
-        self.routes[ARTICLE_URL] = (200, fixture('article.html'), {'Content-Type': 'text/html; charset=utf-8'})
+        self.routes[ARTICLE_URL] = (200, fixture('identity-article.html'), {'Content-Type': 'text/html; charset=utf-8'})
         receipt = self.service.resolve(ARTICLE_URL)
         self.assertEqual(receipt.status, 'ok')
         return receipt.result
@@ -515,7 +517,7 @@ class WeChatSemanticTests(unittest.TestCase):
     def test_supported_changed_article_real_core_both_boundaries_and_readback(self):
         self.start_core()
         resolution = self.issued()
-        changed = fixture('article.html').replace('这是合成的正文。'.encode(), '正文已经更新。'.encode())
+        changed = fixture('identity-article.html').replace('这是合成的正文。'.encode(), '正文已经更新。'.encode())
         self.routes[ARTICLE_URL] = (200, changed, {'Content-Type': 'text/html; charset=utf-8'})
         method = WeChatProvider.validate_original
         with patch.object(WeChatProvider, 'validate_original', autospec=True, side_effect=method) as validator:
@@ -704,6 +706,169 @@ class WeChatSemanticTests(unittest.TestCase):
                 self.assertEqual((receipt.status, receipt.reason), ('unavailable', reason))
                 self.assert_no_stage()
                 self.assert_no_effects()
+                # The same proved/conflicting message category at pre-RPC,
+                # supplied as actual verified bytes by the trusted fixture host.
+                resolution = self.issued()
+                fetched = self.service.fetch(resolution, ['article'])[0]
+                self.assertEqual(fetched.status, 'ok')
+                self.routes[ARTICLE_URL] = (200, body, {'Content-Type': 'text/html'})
+                entry = self.service._staged[fetched.result]
+                final = self.fetcher.fetch(entry['candidate'], ARTICLE_URL)
+                self.fetcher.discard(entry['stage'])
+                entry['stage'] = final
+                receipt = self.service.adopt(fetched.result)
+                self.assertEqual((receipt.status, receipt.reason), ('unavailable', reason))
+                self.assertIsNone(receipt.original)
+                self.assert_no_stage()
+                self.assert_no_effects()
+
+
+class WeChatIdentityTests(unittest.TestCase):
+    """P0 delta only: explicit final HEAD identity, never initial URL proof."""
+    setUp = WeChatSemanticTests.setUp
+    stop_http = WeChatHTTPTests.stop_http
+    assert_no_stage = WeChatHTTPTests.assert_no_stage
+    start_core = WeChatSemanticTests.start_core
+    assert_no_effects = WeChatSemanticTests.assert_no_effects
+    issued = WeChatSemanticTests.issued
+
+    def final_stage(self, token):
+        entry = self.service._staged[token]
+        final = self.fetcher.fetch(entry['candidate'], ARTICLE_URL)
+        self.fetcher.discard(entry['stage'])  # Trusted synthetic host cleanup only.
+        entry['stage'] = final
+
+    def assert_identity_refusal(self, receipt):
+        self.assertEqual((receipt.status, receipt.reason), ('unavailable', 'unavailable'))
+        self.assertIsNone(receipt.result)
+        self.assertIsNone(receipt.original)
+        self.assert_no_stage()
+        self.assert_no_effects()
+
+    def test_original_missing_claim_refuses_fetch_even_if_resolve_inspects(self):
+        self.start_core()
+        self.routes[ARTICLE_URL] = (200, fixture('article.html'), {'Content-Type': 'text/html'})
+        resolved = self.service.resolve(ARTICLE_URL)
+        self.assertEqual(resolved.status, 'ok')  # Inspection is not adoption proof.
+        receipt = self.service.fetch(resolved.result, ['article'])[0]
+        self.assert_identity_refusal(receipt)
+
+    def test_original_missing_claim_refuses_actual_pre_rpc_stage(self):
+        self.start_core()
+        resolution = self.issued()
+        fetched = self.service.fetch(resolution, ['article'])[0]
+        self.assertEqual(fetched.status, 'ok')
+        self.routes[ARTICLE_URL] = (200, fixture('article.html'), {'Content-Type': 'text/html'})
+        self.final_stage(fetched.result)
+        before = len(self.transport.calls)
+        receipt = self.service.adopt(fetched.result)
+        self.assert_identity_refusal(receipt)
+        self.assertEqual(len(self.transport.calls), before)
+
+    def redirect_to_unclaimed_other(self):
+        other = 'https://mp.weixin.qq.com/s/other_article'
+        body = fixture('article.html').replace('这是合成的正文。'.encode(), '另一个文章的正文。'.encode())
+        self.routes[ARTICLE_URL] = (302, b'', {'Location': other})
+        self.routes[other] = (200, body, {'Content-Type': 'text/html; charset=utf-8'})
+        return other
+
+    def test_real_redirect_other_unclaimed_article_refuses_fetch(self):
+        self.start_core()
+        resolution = self.issued()
+        other = self.redirect_to_unclaimed_other()
+        before = len(self.transport.calls)
+        receipt = self.service.fetch(resolution, ['article'])[0]
+        self.assert_identity_refusal(receipt)
+        self.assertEqual([row[0] for row in self.transport.calls[before:]], [ARTICLE_URL, other])
+
+    def test_real_redirect_other_unclaimed_article_refuses_pre_rpc(self):
+        self.start_core()
+        resolution = self.issued()
+        fetched = self.service.fetch(resolution, ['article'])[0]
+        self.assertEqual(fetched.status, 'ok')
+        other = self.redirect_to_unclaimed_other()
+        before = len(self.transport.calls)
+        self.final_stage(fetched.result)
+        self.assertEqual([row[0] for row in self.transport.calls[before:]], [ARTICLE_URL, other])
+        before = len(self.transport.calls)
+        receipt = self.service.adopt(fetched.result)
+        self.assert_identity_refusal(receipt)
+        self.assertEqual(len(self.transport.calls), before)
+
+    def claim_cases(self):
+        good = b'<meta property="og:url" content="' + ARTICLE_URL.encode() + b'">'
+        wrong = b'<link rel="canonical" href="https://mp.weixin.qq.com/s/other">'
+        alias = b'<meta property="og:url" content="https://mp.weixin.qq.com/s?__biz=synthetic%3D%3D&amp;mid=123&amp;idx=1&amp;sn=abcd">'
+        for name, marker in [('empty', b'<meta property="og:url" content="">'),
+                             ('missing-value', b'<link rel="canonical">'),
+                             ('malformed', b'<meta property="og:url" content="not-a-url">'),
+                             ('credential-claim', b'<meta property="og:url" content="https://mp.weixin.qq.com/s/synthetic_article?token=synthetic">'),
+                             ('conflicting', good + wrong), ('other-article', wrong),
+                             ('one-good-one-empty', good + b'<meta property="og:url" content="">'),
+                             ('unprovable-short-full-alias', alias)]:
+            yield name, fixture('article.html').replace(b'</head>', marker + b'</head>')
+        # These are content/echo, not recognized actual HEAD identity claims.
+        yield 'body-echo', fixture('article.html').replace(b'</body>', good + b'</body>')
+
+    def test_empty_malformed_conflicting_alias_and_body_echo_refuse_fetch(self):
+        self.start_core()
+        for name, body in self.claim_cases():
+            with self.subTest(name=name):
+                resolution = self.issued()
+                self.routes[ARTICLE_URL] = (200, body, {'Content-Type': 'text/html'})
+                receipt = self.service.fetch(resolution, ['article'])[0]
+                self.assert_identity_refusal(receipt)
+
+    def test_empty_malformed_conflicting_alias_and_body_echo_refuse_pre_rpc(self):
+        self.start_core()
+        for name, body in self.claim_cases():
+            with self.subTest(name=name):
+                resolution = self.issued()
+                fetched = self.service.fetch(resolution, ['article'])[0]
+                self.assertEqual(fetched.status, 'ok')
+                self.routes[ARTICLE_URL] = (200, body, {'Content-Type': 'text/html'})
+                self.final_stage(fetched.result)
+                before = len(self.transport.calls)
+                receipt = self.service.adopt(fetched.result)
+                self.assert_identity_refusal(receipt)
+                self.assertEqual(len(self.transport.calls), before)
+
+    def test_missing_identity_blocks_deleted_category_at_both_boundaries(self):
+        self.start_core()
+        resolution = self.issued()
+        self.routes[ARTICLE_URL] = (200, fixture('deleted.html'), {'Content-Type': 'text/html'})
+        receipt = self.service.fetch(resolution, ['article'])[0]
+        self.assert_identity_refusal(receipt)
+        resolution = self.issued()
+        fetched = self.service.fetch(resolution, ['article'])[0]
+        self.assertEqual(fetched.status, 'ok')
+        self.routes[ARTICLE_URL] = (200, fixture('deleted.html'), {'Content-Type': 'text/html'})
+        self.final_stage(fetched.result)
+        self.assert_identity_refusal(self.service.adopt(fetched.result))
+
+    def test_all_matching_claims_normalize_changed_body_core_adopt_readback(self):
+        self.start_core()
+        resolution = self.issued()
+        marker = b'<link rel="canonical" href="' + ARTICLE_URL.encode() + b'?scene=7#wechat_redirect">'
+        body = fixture('identity-article.html').replace(b'</head>', marker + b'</head>')
+        body = body.replace('这是合成的正文。'.encode(), '仍是同一声明身份，正文已更新。'.encode())
+        self.routes[ARTICLE_URL] = (200, body, {'Content-Type': 'text/html; charset=utf-8'})
+        method = WeChatProvider.validate_original
+        with patch.object(WeChatProvider, 'validate_original', autospec=True, side_effect=method) as validator:
+            fetched = self.service.fetch(resolution, ['article'])[0]
+            self.assertEqual(fetched.status, 'ok')
+            self.assertIsNone(fetched.original)
+            adopted = self.service.adopt(fetched.result)
+            self.assertEqual(adopted.status, 'ok')
+            self.assertEqual(validator.call_count, 2)
+        self.rpc.assert_called_once()
+        self.retain.assert_called_once()
+        self.assertEqual(adopted.original.source_ref['url'], ARTICLE_URL)
+        self.assertEqual(adopted.original.mime, 'text/html')
+        self.assertEqual(self.service.read(adopted.result,
+            lambda material: (self.root / 'blobs' / material.blob_ref).read_bytes()), body)
+        self.assertEqual(len(self.transport.calls), 2)
+        self.assertEqual(list(self.stage.iterdir()), [])
 
 
 if __name__ == '__main__': unittest.main()

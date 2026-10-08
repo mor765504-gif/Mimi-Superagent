@@ -224,12 +224,14 @@ class _ArticleParser(HTMLParser):
             if frame['role'] in ('title', 'name'): frame['parts'].append(data)
 
 
-def parse_article(body, *, expected_identity=None):
+def parse_article(body, *, expected_identity=None, _strict_identity=False):
     """Parse a bounded UTF-8 HTML shape; scripts only supply decimal public time.
 
     Deletion needs a whole visible-message page without an article container.
     Verification is unavailable, never interpreted as private or rate-limited.
     Unknown status semantics, conflicting shape or malformed body fail closed.
+    The leaf-private strict mode requires actual HEAD identity declarations;
+    only validate_original uses it. Resolve inspection remains weaker.
     """
     if not isinstance(body, bytes) or len(body) > PAGE_LIMIT:
         raise ProviderResolutionError('unavailable')
@@ -248,6 +250,8 @@ def parse_article(body, *, expected_identity=None):
     parser.close()
     if (parser.challenge or parser.malformed or parser.stack
             or parser.html_count != 1 or parser.body_count != 1):
+        raise ProviderResolutionError('unavailable')
+    if _strict_identity and (expected_identity is None or not parser.canonical_urls):
         raise ProviderResolutionError('unavailable')
     if expected_identity is not None:
         canonical, source_id = expected_identity
@@ -320,7 +324,9 @@ class WeChatProvider:
         Pure bounded stage reader + existing parser. Never resolve again, consult
         credentials, change metadata/stage, delete, or grant authority. Unknown
         login/private/rate wording stays unavailable; only the parser's narrow
-        complete deletion-message shape carries deleted.
+        complete deletion-message shape carries deleted AFTER explicit matching
+        HEAD identity proof. Missing declarations never use the initial URL or
+        SSRF-validated redirect as proof of actual final article identity.
         """
         if (resolution.source != 'wechat' or resolution.kind != 'web' or resolution.access != 'public'
                 or candidate.candidate_id != 'article' or candidate.kind != 'web' or candidate.mime != 'text/html'):
@@ -328,7 +334,8 @@ class WeChatProvider:
         try:
             _check_identity(resolution.canonical_url, resolution.source_id)
             parse_article(self._read_stage(stage),
-                          expected_identity=(resolution.canonical_url, resolution.source_id))
+                          expected_identity=(resolution.canonical_url, resolution.source_id),
+                          _strict_identity=True)
         except ProviderResolutionError:
             raise
         except Exception:

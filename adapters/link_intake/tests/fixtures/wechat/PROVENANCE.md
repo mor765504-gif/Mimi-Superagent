@@ -71,3 +71,39 @@ Trusted expected identity is checked before a parsed whole-message deletion
 category is carried: an explicit other canonical cannot declare the requested
 article deleted. This ordering is exercised with matching/conflicting synthetic
 message HEAD claims. Existing no-context parser calls keep their original API.
+
+## P0 strict final-identity repair after fixed 047f (2026-10-09)
+
+The earlier optional-claim statement describes the weaker fixed baseline. P0's
+precision evidence showed that absence of a declaration admitted other-article
+HTML after a redirect under the initial URL. Its old local13 PASS does NOT prove
+the new stronger final-identity gate, and the semantic archive remains unchanged.
+
+validate_original alone now invokes the leaf-private strict parser option:
+nonempty actual HEAD og:url/rel=canonical declarations are required; EVERY claim
+must normalize via existing _identity exactly to resolved canonical/source_id
+BEFORE any deleted category. Absent/empty/malformed/conflicting/other-article/
+unproved short-full alias claims refuse with exact unavailable. Initial locator
+URL and SSRF-safe redirects are not actual final identity proof. No final-URL
+metadata, shared redirect seam, alias resolver, JS ID/token mining or extra HTTP.
+Resolve inspection keeps its prior weaker behavior; its HTML cannot be adopted
+without the strict final-stage validator proof at both host boundaries.
+
+Original article.html and all original HTML fixtures remain byte-identical. Its
+no-claim shape is now a validator negative. NEW identity-article.html adds only a
+clearly synthetic matching HEAD claim; identity-deleted.html similarly supports
+the already-known complete deletion-message category after a matching claim.
+They are a **test-supported subset**, NOT proof that current live WeChat pages emit
+those fields or that such pages are currently available. Existing positive tests
+requiring adoption now use the explicitly claimed synthetic fixture; pure parser
+inspection tests can still use the original fixture. Unknown/private/rate prose
+is unchanged unavailable, not a newly invented platform status.
+
+New delta tests include actual local fixture HTTP redirects to different article
+HTML with absent claims; both fetch and pre-adopt parse the real final staged
+bytes. Trusted fixture host replaces a stage with another genuinely fetched
+VerifiedStage when isolating the pre-RPC boundary; product parser never mutates
+or deletes its stage. Matching claims with legitimate changed content remain
+allowed; there is no exact resolve/fetch byte or full article guarantee.
+No new live source research/auth/production was performed. C1 freeze/fresh Luna
+DELTA remain pending; no whole identity/all-six integration/live success claim.
