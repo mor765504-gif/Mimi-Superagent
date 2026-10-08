@@ -17,7 +17,15 @@ import uuid
 from urllib.parse import urljoin
 from .contracts import Candidate, ContractError, safe_url, instant
 
-class FetchError(ValueError): pass
+class FetchError(ValueError):
+    """Legacy reason/args plus safe HTTP metadata; no response data retained.
+
+    Only literal integers in 100..599 survive. No string/numeric coercion.
+    Existing non-HTTP refusals carry None and keep their legacy text/type.
+    """
+    def __init__(self,*args,http_status=None):
+        super().__init__(*args)
+        self.http_status=http_status if type(http_status) is int and 100<=http_status<=599 else None
 
 def fingerprint(info):
     return (info.st_dev,info.st_ino,info.st_size,info.st_mtime_ns,info.st_ctime_ns)
@@ -124,7 +132,7 @@ class SecureFetcher:
                     self._addresses(next_url)
                     raise FetchError('redirect_downgrade')
                 url=next_url
-            if response.status!=200: raise FetchError('http_failed')
+            if response.status!=200: raise FetchError('http_failed',http_status=response.status)
             if response.headers.get('content-encoding','identity').lower()!='identity':
                 raise FetchError('encoding_unsupported')
             length=response.headers.get('content-length')
