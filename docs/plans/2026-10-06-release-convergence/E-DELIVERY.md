@@ -284,3 +284,37 @@ only after successful writes. Unavailable authoritative backup or health remains
 failure/pending, never simulated acceptance. Full D08 recovery manifest/cutover
 waits actual frozen domain interfaces and current revocation authority; exact D14
 immutable timing/payload/daily identity and quarantine requirements are unchanged.
+
+## 2026-10-09 local installer/update seam checkpoint
+
+Product candidate `e49deb9d663e1cea335d5ecede3aee71eb953237` changes exactly
+install.py, update.py, __main__.py and their two ownership/update test files.
+Worker evidence is 52 distinct focused/affected passes; two Python3.11 repeats
+are retained separately. Fresh Luna session 01a11c46-8d8e-7282-9f86-1ac9bcdc3218
+(gpt-6-luna/high CLI) independently passed 13 distinct targeted cases.
+Initial long macOS AF_UNIX path failures and /tmp versus /private/tmp assertion
+failures are retained: seven cases passed with short paths, then only six affected
+cases were repeated on canonical paths. All frozen source bytes stayed unchanged.
+
+Verified locally: same install fence through prepare/backup/switch/real child
+health/receipt or owned rollback; actual concurrent exclusion; new installed
+Core main process, sockets, identity and nonempty readable selector; child stopped
+before receipt; failed-child rollback preserves a NEW SQLite business write and
+unrelated runtime fields. Owned conflicts invalidate rather than certify the old
+receipt; changed external receipts remain preserved. Finite independent payload
+additions can refresh ownership; self-source cannot bless unreceipted bytes.
+Default production update stays blocked before switch/nonzero. Explicit synthetic
+success is updated_local_core, full_ready=false, runtime_activated=false.
+
+Clean reconciliation with latest observed main951f92c6de9755efd2ddd19e7665ab134f197697
+produced `20fd0fa62819bf97cede8141eb28dd27bf577589`. Its imported delta is only
+P34/search and Q evidence; installer/Core/native-plugin/capability payload inputs
+are unchanged and P34/search are excluded by payload.py. Fixed E acceptance
+remains on e49deb9d; this merge/docs checkpoint is not a product retest.
+
+Whole update, full D08 domain manifest/recovery/current-authority quarantine,
+isolated Linux service, XG4 longjob/delivery, native authentication and production
+activation remain OPEN. Earlier installed Hermes and automatic uninstall receipts
+retain their original fixed baselines. No post-merge full-suite ritual or real
+profile activation occurred. This branch is a scoped local foundation delivery,
+not full E release or public-repository extraction approval.
