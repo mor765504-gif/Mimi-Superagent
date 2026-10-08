@@ -255,3 +255,46 @@ not a full-conversation guarantee. Supported identity/content at fetch is the ga
 exact inspected-byte equality/full-conversation and new hash protocols are excluded.
 Xiaohongshu stays blocked with no retry/substitution. Q extraction/ranking/cache
 write ownership is unchanged; no Core/schema/locator expansion.
+
+
+## 2026-10-09 foundation gate accepted; actual HTML owners resumed
+
+Representation candidate92ddcbfae8dc07f4feea89d1f6f31ef4a6a5fdf9 is independently
+accepted for representation only: fresh Luna session01a11c60-4a71-79e3-afd8-6abdb2483da8
+passed18 focused plus2 actual Claude checks. The old misleading-header JSON RED,
+path/setup deviations and non-counted repeated runs remain preserved. This does
+not establish conversation/content identity.
+
+Semantic foundation candidate769e1a21666f755a9019e3294caf702be2f723cc is frozen,
+pushed and remote verified from92dd. Exact three paths remain service.py,
+providers/__init__.py and tests/test_service.py. Same foundation Sol stopped after
+22 new distinct checks across main/focused runs plus18 selected affected checks
+once. Strict host literal-None and pre-adopt full-membership repairs retain their
+own RED/GREEN evidence; the earlier20 main pass is not a final22-suite retest.
+Fresh Luna/high CLI session01a11c7d-c3fc-7593-9854-ca40caff821c ran13 selected
+final-candidate checks: all PASS, no retries or Git. C1 bound2020 archived source
+files unchanged with no extras. This closes only the explicit API/host gate.
+
+The finite twelve-leaf table above and six required HTML owner write sets remain
+unchanged. C1 explicitly merged769e into clean original Claude/WeChat/Gemini leaf
+branches without altering their retained independent baseline archives:
+
+| Leaf | Clean successor baseline | Existing Sol6.1/high CLI session | Role/state |
+|---|---|---|---|
+| Claude | 235d1bf9643324742900c9d54d544fa5462f55d6 | 01a11c18-0d1e-7c91-a3ce-65e4542877e0 | First real parser consumer, running |
+| WeChat | f987e55bdd63ec47e8faa23684a7c541e7700527 | 01a11c18-0bd6-7d91-8269-0a8614f70e30 | Disjoint actual parser consumer, running |
+| Gemini | 5c91ac905891843fe6b7ff1854d7db1b1e527483 | 01a11c18-0eec-7053-9d93-1874f327953f | Disjoint actual parser consumer, running |
+
+Each writes only its named provider, direct test and own fixtures from the frozen
+table. Actual leaf -> registry -> service -> synthetic Core HTML positive and
+login/other-identity/empty/shell/malformed negatives are required. Validators
+read the actual stage using bounded existing parsers; no refetch, credentials,
+mutation/deletion, shared edits, fake identity closure or full-conversation claim.
+Original JSON-refetch failure is retained while assertions may accept earlier
+fetch refusal. YouTube/Reddit/ChatGPT adaptation remains pending in rolling waves.
+E has one independent canonical selector-order writer: current group4/6 Sol;
+foundation and both foundation Luna reviewers have exited. No Xiaohongshu retry.
+
+All six actual HTML consumer gates are still OPEN at this checkpoint. No merge
+until every supported HTML-producing leaf has accepted positive/negative evidence.
+No new source census, Q write handoff, Core change or runtime activation occurred.
