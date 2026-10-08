@@ -24,6 +24,7 @@ from urllib.parse import parse_qsl, urlencode
 from ..contracts import Candidate, LinkResolution, safe_url, LINK_TTL_SECONDS, SHARE_TTL_SECONDS
 from ..fetch import SecureFetcher, FetchError, fingerprint
 from ..locators import EphemeralLocators
+from adapters.link_intake.errors import ProviderResolutionError
 
 PAGE_LIMIT = 2 * 1024 * 1024
 _BV = re.compile(r'BV[0-9A-Za-z]{10}')
@@ -105,6 +106,9 @@ def _page_payload(content):
             values[match['name']] = value
     risk = values.get('_riskdata_', {})
     if risk.get('v_voucher'):
+        if type(risk['v_voucher']) is str:
+            # A challenge voucher does not prove a rate-limit cause.
+            raise ProviderResolutionError('unavailable')
         raise BilibiliResolutionError('bilibili_rate_limited')
     state = values.get('__INITIAL_STATE__')
     if state is None: raise BilibiliResolutionError('bilibili_payload_unsupported')
@@ -118,14 +122,18 @@ def _check_error(payload):
     else:
         code = payload.get('code')
     if code in (None, 0, 200): return
+    if type(code) is not int:
+        raise BilibiliResolutionError('bilibili_platform_unavailable')
     if code in (-403, -101):
-        raise BilibiliResolutionError('bilibili_private', access='private')
+        # Native auth/forbidden codes do not establish resource privacy.
+        raise ProviderResolutionError('unavailable')
     if code == -404:
         # A platform -404 is not proof of deletion versus region/unavailability.
-        raise BilibiliResolutionError('bilibili_deleted_or_unavailable')
+        raise ProviderResolutionError('unavailable')
     if code in (-412, -352, -401, 429):
-        raise BilibiliResolutionError('bilibili_rate_limited')
-    raise BilibiliResolutionError('bilibili_platform_unavailable')
+        # Native rejection codes are not observed HTTP or proved rate limits.
+        raise ProviderResolutionError('unavailable')
+    raise ProviderResolutionError('unavailable')
 
 
 class _ResolutionTransport:
@@ -359,7 +367,7 @@ class BilibiliProvider:
                                         (now + timedelta(seconds=SHARE_TTL_SECONDS)).isoformat(), candidates)
             resolution.validate()
             return resolution
-        except BilibiliResolutionError: raise
+        except (BilibiliResolutionError, ProviderResolutionError): raise
         except Exception as exc:
             _propagate_http(exc)
             raise BilibiliResolutionError('bilibili_resolution_invalid') from None

@@ -9,13 +9,14 @@ from unittest.mock import patch
 
 from adapters.link_intake.providers.bilibili import BilibiliProvider, BilibiliResolutionError
 from adapters.link_intake.fetch import SecureFetcher, FetchError
+from adapters.link_intake.errors import ProviderResolutionError
 from adapters.link_intake.locators import EphemeralLocators
 from adapters.link_intake.retention import HostBinding, Retention, AuthorizationError
 from adapters.link_intake.service import ProviderRegistry, LinkIntakeService
 
 ROOT = Path(__file__).parent / 'fixtures' / 'bilibili'
 URL = 'https://www.bilibili.com/video/BV1Q541167Qg'
-SCRATCH = '/tmp/assisthub-qle-20261007/resume-20261008/L-bilibili/optional-subtitle'
+SCRATCH = '/tmp/assisthub-qle-20261007/resume-20261008/L-bilibili/payload-adapt/semantic-correction/tmp'
 
 class Response:
     def __init__(self, content=b'x', status=200, headers=None):
@@ -70,11 +71,12 @@ class BilibiliTests(unittest.TestCase):
     def test_private_preview_remains_private(self):
         self.assertEqual(self.resolve('restricted_preview').access,'private')
     def test_deleted_private_rate_risk_fixed_errors(self):
-        for fixture,code,access in [('deleted','bilibili_deleted_or_unavailable',None),('private','bilibili_private','private'),('ratelimited','bilibili_rate_limited',None),('risk','bilibili_rate_limited',None)]:
+        for fixture,reason in [('deleted','unavailable'),('private','unavailable'),('ratelimited','unavailable'),('risk','unavailable')]:
             with self.subTest(fixture=fixture):
                 self.page(fixture)
-                with self.assertRaises(BilibiliResolutionError) as err: self.provider.resolve(URL,{})
-                self.assertEqual(err.exception.code,code); self.assertEqual(err.exception.access,access)
+                with self.assertRaises(ProviderResolutionError) as err: self.provider.resolve(URL,{})
+                self.assertIs(type(err.exception),ProviderResolutionError)
+                self.assertEqual(err.exception.reason,reason)
                 self.assertEqual(list(self.stage.iterdir()),[])
     def test_short_redirect_and_av_canonical(self):
         self.transport.responses=[Response(status=302,headers={'location':URL+'?spm_id_from=333'}),Response((ROOT/'public.html').read_bytes())]
@@ -454,13 +456,14 @@ class BilibiliHTTPTests(unittest.TestCase):
             self.no_stage_or_tokens()
     def test_negative_platform_payloads_do_not_fabricate_http(self):
         service=self.service()
-        for fixture in ('private','deleted','ratelimited','risk'):
+        for fixture,reason in [('private','unavailable'),('deleted','unavailable'),('ratelimited','unavailable'),('risk','unavailable')]:
             with self.subTest(fixture=fixture):
                 self.page(fixture)
-                with self.assertRaises(BilibiliResolutionError) as error: self.provider.resolve(URL,{})
+                with self.assertRaises(ProviderResolutionError) as error: self.provider.resolve(URL,{})
+                self.assertIs(type(error.exception),ProviderResolutionError)
                 self.assertFalse(hasattr(error.exception,'http_status'))
                 self.page(fixture); receipt=service.resolve(URL)
-                self.assertEqual((receipt.status,receipt.reason),('failed','resolution_failed'))
+                self.assertEqual((receipt.status,receipt.reason),('needs_authorization' if reason=='private' else 'unavailable',reason))
                 self.no_stage_or_tokens(service)
     def test_nonhttp_redirect_policy_keeps_legacy_failure(self):
         self.transport.responses=[Response(status=302,headers={'location':'https://127.0.0.1/?cookie=DUMMY'})]
@@ -468,5 +471,152 @@ class BilibiliHTTPTests(unittest.TestCase):
         self.assertEqual((receipt.status,receipt.reason),('failed','resolution_failed'))
         self.assertEqual(len(self.transport.calls),1)
         self.assertNotIn('DUMMY',json.dumps(receipt.to_dict())); self.no_stage_or_tokens()
+
+class BilibiliPayloadTests(unittest.TestCase):
+    """HTTP200 parsing through actual leaf/fetcher/registry/service, no provider mock."""
+    setUp=BilibiliTests.setUp
+    page=BilibiliTests.page
+    service=BilibiliHTTPTests.service
+    no_stage_or_tokens=BilibiliHTTPTests.no_stage_or_tokens
+    def payload(self,code):
+        state={'error':{'code':code,'trueCode':code,'message':'DUMMY_COOKIE https://media/?sign=DUMMY_SIGN'}}
+        return ('<html><script>window.__INITIAL_STATE__='+json.dumps(state)+';</script></html>').encode()
+    def test_existing_http200_payload_categories_exact_type_and_actual_service(self):
+        service=self.service()
+        for fixture,reason in [('private','unavailable'),('deleted','unavailable'),('ratelimited','unavailable'),('risk','unavailable')]:
+            with self.subTest(fixture=fixture):
+                response=Response((ROOT/(fixture+'.html')).read_bytes(),status=200)
+                self.transport.responses=[response]
+                with self.assertRaises(ProviderResolutionError) as error: self.provider.resolve(URL,{})
+                self.assertIs(type(error.exception),ProviderResolutionError)
+                self.assertIs(type(error.exception.reason),str)
+                self.assertEqual(error.exception.reason,reason)
+                self.assertEqual(error.exception.args,('provider_resolution_failed',))
+                self.assertFalse(hasattr(error.exception,'http_status'))
+                self.assertTrue(response.closed); self.no_stage_or_tokens()
+                self.page(fixture); receipt=service.resolve(URL)
+                self.assertEqual((receipt.status,receipt.reason),('needs_authorization' if reason=='private' else 'unavailable',reason))
+                self.assertIsNone(receipt.result); self.assertIsNone(receipt.original)
+                self.no_stage_or_tokens(service)
+    def test_auth_risk_json_codes_do_not_prove_private_or_rate_limit(self):
+        service=self.service()
+        for code in (-403,-101,-412,-352,-401,429):
+            for operation in ('direct','service'):
+                with self.subTest(code=code,operation=operation):
+                    response=Response(self.payload(code),status=200)
+                    self.transport.responses=[response]
+                    if operation=='direct':
+                        with self.assertRaises(ProviderResolutionError) as error: self.provider.resolve(URL,{})
+                        self.assertIs(type(error.exception),ProviderResolutionError)
+                        self.assertEqual(error.exception.reason,'unavailable')
+                        self.assertFalse(hasattr(error.exception,'http_status'))
+                    else:
+                        receipt=service.resolve(URL)
+                        self.assertEqual((receipt.status,receipt.reason),('unavailable','unavailable'))
+                        self.assertIsNone(receipt.result); self.assertIsNone(receipt.original)
+                        self.assertNotIn('DUMMY',json.dumps(receipt.to_dict()))
+                    self.assertTrue(response.closed); self.no_stage_or_tokens(service)
+    def test_risk_voucher_does_not_prove_rate_limiting(self):
+        service=self.service()
+        for voucher in ('DUMMY_VOUCHER','challenge-present'):
+            for operation in ('direct','service'):
+                with self.subTest(voucher=voucher,operation=operation):
+                    content=('<html><script>window._riskdata_='+json.dumps({'v_voucher':voucher})+';</script></html>').encode()
+                    response=Response(content,status=200); self.transport.responses=[response]
+                    if operation=='direct':
+                        with self.assertRaises(ProviderResolutionError) as error: self.provider.resolve(URL,{})
+                        self.assertEqual(error.exception.reason,'unavailable')
+                        self.assertFalse(hasattr(error.exception,'http_status'))
+                    else:
+                        receipt=service.resolve(URL)
+                        self.assertEqual((receipt.status,receipt.reason),('unavailable','unavailable'))
+                        self.assertIsNone(receipt.result); self.assertIsNone(receipt.original)
+                    self.assertTrue(response.closed); self.no_stage_or_tokens(service)
+    def test_unknown_codes_and_ambiguous_deletion_are_generic(self):
+        for code in (-404,123456):
+            with self.subTest(code=code):
+                self.transport.responses=[Response(self.payload(code),status=200)]
+                with self.assertRaises(ProviderResolutionError) as error: self.provider.resolve(URL,{})
+                self.assertEqual(error.exception.reason,'unavailable')
+                self.transport.responses=[Response(self.payload(code),status=200)]
+                receipt=self.service().resolve(URL)
+                self.assertEqual((receipt.status,receipt.reason),('unavailable','unavailable'))
+                self.assertNotIn('DUMMY',json.dumps(receipt.to_dict())); self.no_stage_or_tokens()
+    def test_unproven_marker_and_malformed_code_stay_unclassified(self):
+        contents=[self.payload('-403'),self.payload(-403.0),self.payload(True),
+                  b'<html>private deleted rate_limited unsupported DUMMY_COOKIE</html>',
+                  b'<html><script>window._riskdata_={"v_voucher":{"reason":"private"}};</script></html>',
+                  b'<html><script>window.__INITIAL_STATE__={"error":{"reason":"private"}};</script></html>']
+        for content in contents:
+            with self.subTest(content_kind=contents.index(content)):
+                self.transport.responses=[Response(content,status=200)]
+                receipt=self.service().resolve(URL)
+                self.assertEqual((receipt.status,receipt.reason),('failed','resolution_failed'))
+                self.assertIsNone(receipt.result); self.assertIsNone(receipt.original)
+                self.assertNotIn('DUMMY',json.dumps(receipt.to_dict())); self.no_stage_or_tokens()
+    def test_payload_failure_allows_actual_leaf_success_fallback(self):
+        first=BilibiliProvider(self.fetcher,self.locators,clock=self.clock)
+        second=BilibiliProvider(self.fetcher,self.locators,clock=self.clock)
+        service=self.service({'first':first,'bilibili':second})
+        for fixture in ('private','deleted','ratelimited','risk'):
+            with self.subTest(fixture=fixture):
+                responses=[Response((ROOT/(fixture+'.html')).read_bytes(),status=200),Response((ROOT/'public.html').read_bytes(),status=200)]
+                self.transport.responses=responses.copy()
+                receipt=service.resolve(URL)
+                self.assertEqual((receipt.status,receipt.reason),('ok',None))
+                self.assertEqual(receipt.result.source,'bilibili')
+                self.assertEqual(receipt.result.access,'public')
+                self.assertEqual({c.kind for c in receipt.result.candidates},{'video','audio','image'})
+                self.assertIsNone(receipt.original); self.assertFalse(service._staged)
+                self.assertTrue(all(r.closed for r in responses))
+                self.assertFalse([x for x in self.stage.iterdir() if x.name.startswith('stage-')])
+    def test_conflicting_actual_leaf_payloads_are_safe_generic(self):
+        first=BilibiliProvider(self.fetcher,self.locators,clock=self.clock)
+        second=BilibiliProvider(self.fetcher,self.locators,clock=self.clock)
+        service=self.service({'first':first,'bilibili':second})
+        for pair in [('private','ratelimited'),('ratelimited','private'),('private','deleted')]:
+            with self.subTest(pair=pair):
+                self.transport.responses=[Response((ROOT/(fixture+'.html')).read_bytes(),status=200) for fixture in pair]
+                receipt=service.resolve(URL)
+                self.assertEqual((receipt.status,receipt.reason),('unavailable','unavailable'))
+                self.assertIsNone(receipt.result); self.assertIsNone(receipt.original)
+                self.no_stage_or_tokens(service)
+        for first_content in [self.payload('-403'),b'<html>unsupported DUMMY</html>']:
+            self.transport.responses=[Response(first_content,status=200),Response((ROOT/'private.html').read_bytes(),status=200)]
+            receipt=service.resolve(URL)
+            self.assertEqual((receipt.status,receipt.reason),('unavailable','unavailable'))
+            self.no_stage_or_tokens(service)
+    def test_current_authority_denies_payload_acquisition(self):
+        class Authority:
+            def authorize(inner,*args,**kwargs): return False
+        service=self.service(authority=Authority())
+        self.page('private'); receipt=service.resolve(URL)
+        self.assertEqual((receipt.status,receipt.reason),('needs_authorization','current_authority_required'))
+        self.assertFalse(self.transport.calls); self.no_stage_or_tokens(service)
+    def test_optional_http200_payload_failure_preserves_originals(self):
+        self.provider=BilibiliProvider(self.fetcher,self.locators,clock=self.clock,include_subtitles=True)
+        service=self.service()
+        for code in (-403,-404,-412,123456):
+            with self.subTest(code=code):
+                self.page(extra=[Response(json.dumps({'code':code,'message':'DUMMY_COOKIE'}).encode(),status=200)])
+                receipt=service.resolve(URL)
+                self.assertEqual((receipt.status,receipt.reason),('ok',None))
+                self.assertEqual({c.kind for c in receipt.result.candidates},{'video','audio','image'})
+                self.assertFalse(any(c.mime=='application/json' for c in receipt.result.candidates))
+                self.assertIsNone(receipt.original); self.assertFalse(service._staged)
+                self.assertFalse([x for x in self.stage.iterdir() if x.name.startswith('stage-')])
+    def test_leaf_uses_finite_constructor_without_metadata(self):
+        class StrSubclass(str): pass
+        for reason in ('private','deleted','rate_limited','unavailable','unsupported'):
+            error=ProviderResolutionError(reason)
+            self.assertIs(type(error),ProviderResolutionError); self.assertEqual(error.reason,reason)
+        for reason in (None,True,{},'DUMMY_COOKIE',StrSubclass('private')):
+            with self.assertRaises(ValueError): ProviderResolutionError(reason)
+        for keyword in ('metadata','url','http_status'):
+            with self.assertRaises(TypeError): ProviderResolutionError('private',**{keyword:'DUMMY'})
+        self.page('private')
+        with self.assertRaises(ProviderResolutionError) as error: self.provider.resolve(URL,{})
+        self.assertIs(type(error.exception),ProviderResolutionError)
+        with self.assertRaises(AttributeError): error.exception.reason='deleted'
 
 if __name__ == '__main__': unittest.main()
