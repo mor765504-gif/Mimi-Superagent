@@ -378,3 +378,70 @@ are not permission. MaterialRef v1, source-private marking, adopt-before-durable
 and current authority remain required; unavailable restored authority keeps egress
 blocked. No live platform/full content/exact inspected-byte guarantee, deployment,
 public publication or automatic merge. P0 retains final gates after CI.
+
+
+## 2026-10-09 actual mixed registry gate and partial PR
+
+Fixed mixed9c9ad230ccece53b111e18991303d7d84746f9ea passed53 distinct private
+composition probes, zero failures/skips/not-run in the final run. SAME foundation
+Sol6.1/high CLI01a11598-10a7-7910-9f72-138815ca37a6 exited0 with EMPTY product/test
+write set. C1 verified clean tracked source; executor bound103 scoped imported,
+fixture, provenance and direct-test files unchanged. Origins are the mixed
+worktree, not separate leaf archives. Independent component gates retain their
+original exact source identities; they are not added to these53.
+
+ONE actual ProviderRegistry/LinkIntakeService/SecureFetcher/locator/retention/Core
+composition constructed all six HTML providers with the same fetcher, including
+ChatGPT; Reddit used explicit HTML/private host settings. Six real positive
+originals traversed both real validators, actual Core adoption and service readback.
+Twelve wrong-identity and four missing-claim cases refused at fetch/pre-adopt;
+twelve login/body and six native typed cases preserved safe outcomes. Five genuine
+HTTP header/representation controls, two post-parser authority revocations and six
+read/non-HTML/fallback/unknown-effect controls completed the53. Matching-failure
+resolver is an explicit failure-only test port, never a synthetic successful leaf.
+Pre-adopt negative setup used real fetched VerifiedStage bytes under trusted private
+harness control; no leaf validator network, mutation or bypass was introduced.
+
+Final run:123 local HTTP requests (122 HTTP200, one HTTP403), ten actual
+materials/adopt_original RPC attempts and260 synthetic current-authority calls.
+Eight ordinary successful retained adoptions, one real effect with withheld reply
+and one invalid-MP4 Core refusal; eight unique blobs/eight retained refs after
+deduplication. Unknown reply retry stayed unknown with no second effect. Explicit
+private markers survived YouTube/Reddit originals. No inline bytes/base64 RPC.
+Owned Core/HTTP servers stopped and staging/socket files were empty afterward.
+These synthetic authority ports do not establish live domain permissions.
+
+Raw harness failures remain: initial normalized Reddit URL mapping omitted the
+slug-free URL (1 pass then stop); source manifest initially discovered lazy Core
+imports without changing already bound bytes. Second run used Oct8 after retained
+YouTube signed-media expiry (48 pass then binary control stopped). Only private
+map/import accounting and clock were corrected; retained fixture time is Oct7
+00:00 UTC. Final coherent registry run53 passed; repeats are not accumulated.
+No product repair, eleven-provider suite or component Luna repeat occurred.
+
+After executor exit, clean explicit merge of released
+a06790374a02e97259cbdb2cb87b11062202024b yielded1983196f6df3c6caf5d58f310f9ecd51f81e4f9a.
+Its only incoming paths are secretary_school/admin_cases.py and its direct test,
+which replace adapter conn bodies with finite delegation to unchanged Core.
+Neither path is imported by the measured L composition. L/fixture/Core bytes are
+unchanged; no repeat was justified. Tested composition remains9c9, and final
+merge/note is not a retest. Standard CI and P0 final gates follow the Draft PR;
+there is no automatic merge authority.
+
+Next owner task is separately authorized READ-ONLY DESIGN only, same foundation
+session sequentially: identify actual trusted authority caller for read/derive/
+export, finite call/return types, exact ExistingRecords resolver and writer fence
+owners using the existing retention/HostBinding ports and known direct consumers.
+Return the smallest exact product/test write-set and decisive real consumer gate
+for P0 freeze before any implementation. E recovery depends on those actual
+fences; stored selectors/grants cannot be promoted to current permission. No
+new schema, catalogue, generic authority framework, alwaysTrue grant or census.
+
+Remaining scope is unchanged: eleven implemented leaves only; Xiaohongshu blocked.
+WeChat/ChatGPT explicit HEAD claim positives are conditional supported subsets,
+not live markup availability. Parser completeness, exact inspected-byte equality,
+full conversation, live/auth/provider availability and actual TLS/public-IP path
+are not claimed. Derive/current trusted authority/domain resolvers, native restart
+jobs, compatibility facade, delivery and XG2 remain OPEN. This partial PR preserves
+source-private authority and restore-quarantine limitations rather than closing
+them with fixture success. No production, credentials or public-repo publication.
