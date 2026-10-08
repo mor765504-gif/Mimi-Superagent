@@ -10,6 +10,7 @@ Bodies are not read; the snippet Google already computes is enough for a summary
 """
 from __future__ import annotations
 
+import hashlib
 from datetime import datetime, timezone
 from email.utils import parseaddr
 
@@ -41,7 +42,7 @@ def _person(value):
     return {"name": name or None, "address": address.lower() or None}
 
 
-def email_envelope(message, observed_at):
+def email_envelope(message, observed_at, *, account_ref=None):
     headers = _headers(message)
     payload = {
         "thread_id": message.get("threadId"),
@@ -50,11 +51,11 @@ def email_envelope(message, observed_at):
         "snippet": (message.get("snippet") or "")[:SNIPPET_CHARS],
         "labels": sorted(l for l in message.get("labelIds") or [] if l in KEPT_LABELS),
     }
-    return contracts.make_envelope("gmail", message["id"], "email", payload, observed_at,
-                                   occurred_at=_when(message))
+    return contracts.make_envelope("gmail", source_identity(message["id"], "email", account_ref=account_ref),
+                                   "email", payload, observed_at, occurred_at=_when(message))
 
 
-def sent_thread_envelope(thread, observed_at):
+def sent_thread_envelope(thread, observed_at, *, account_ref=None):
     messages = thread.get("messages") or []
     if not messages:
         return None
@@ -70,8 +71,8 @@ def sent_thread_envelope(thread, observed_at):
         "last_at": _when(last),
         "messages": len(messages),
     }
-    return contracts.make_envelope("gmail", "thread:" + thread["id"], "sent_thread", payload, observed_at,
-                                   occurred_at=payload["last_at"])
+    return contracts.make_envelope("gmail", source_identity(thread["id"], "sent_thread", account_ref=account_ref),
+                                   "sent_thread", payload, observed_at, occurred_at=payload["last_at"])
 
 
 def _metadata(headers):
@@ -83,17 +84,62 @@ def newest_message(thread):
     return max(thread.get("messages") or [], key=lambda m: int(m.get("internalDate") or 0), default=None)
 
 
-def read(api, observed_at):
+def read(api, observed_at, *, account_ref=None):
     """-> envelopes for recent inbox mail and recent threads the user wrote in."""
+    if account_ref is None:
+        # Actual authenticated Gmail profile, never a model/account guess.
+        account_ref = normalize_account(api.fetch(API + "/profile").get("emailAddress"))
     envelopes = []
     listed = api.fetch(API + "/messages", {"q": INBOX_QUERY, "maxResults": INBOX_LIMIT})
     for ref in listed.get("messages") or []:
         message = api.fetch(API + "/messages/" + ref["id"], _metadata(("From", "Subject", "Date")))
-        envelopes.append(email_envelope(message, observed_at))
+        envelopes.append(email_envelope(message, observed_at, account_ref=account_ref))
     listed = api.fetch(API + "/threads", {"q": SENT_QUERY, "maxResults": SENT_LIMIT})
     for ref in listed.get("threads") or []:
         thread = api.fetch(API + "/threads/" + ref["id"], _metadata(("From", "To", "Subject")))
-        envelope = sent_thread_envelope(thread, observed_at)
+        envelope = sent_thread_envelope(thread, observed_at, account_ref=account_ref)
         if envelope is not None:
             envelopes.append(envelope)
     return envelopes
+
+
+def normalize_account(account_ref):
+    contracts._nonblank(account_ref, "host account_ref")
+    return account_ref.strip().lower()
+
+
+def source_identity(native_id, kind, *, account_ref=None):
+    """Account AND kind namespace; omission preserves explicit legacy builders.
+
+    New production read/watch paths always supply the trusted authenticated
+    mailbox. Legacy rows remain readable and are never rewritten in place.
+    """
+    contracts._nonblank(native_id, "Gmail native ID")
+    prefixes = {"email": "message:", "sent_thread": "thread:", "email_extract": "extract:", "email_semantic": "semantic:"}
+    contracts._require(kind in prefixes, "unsupported Gmail observation kind")
+    if account_ref is None:
+        return "thread:" + native_id if kind == "sent_thread" else native_id
+    account = normalize_account(account_ref)
+    namespace = hashlib.sha256(account.encode("utf-8")).hexdigest()
+    return "account:" + namespace + ":" + prefixes[kind] + native_id
+
+
+def bind_envelope(envelope, *, account_ref):
+    """Host-only compatibility wrapper for the existing uni_mail builder."""
+    contracts.validate_envelope(envelope)
+    contracts._require(envelope["source"] == "gmail", "not a Gmail envelope")
+    return contracts.make_envelope("gmail", source_identity(envelope["source_event_id"], envelope["kind"], account_ref=account_ref),
+        envelope["kind"], envelope["payload"], envelope["observed_at"], occurred_at=envelope["occurred_at"], blob_refs=envelope["blob_refs"])
+
+
+def semantic_observation_envelope(message, thread, observed_at, *, account_ref):
+    """Bind full message/thread identity without storing private full bodies.
+
+    Stored MIME/thread hashes cover the exact full content seen by the producer.
+    Evidence/coverage live in its review checkpoint; no speculative new table.
+    """
+    payload = dict(email_envelope(message, observed_at, account_ref=account_ref)["payload"],
+                   body_hash=contracts.content_hash(message.get("payload") or {}),
+                   thread_hash=contracts.content_hash(thread))
+    return contracts.make_envelope("gmail", source_identity(message["id"], "email_semantic", account_ref=account_ref),
+        "email_semantic", payload, observed_at, occurred_at=_when(message))

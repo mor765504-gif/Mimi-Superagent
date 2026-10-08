@@ -47,18 +47,23 @@ class EmailItemsTest(unittest.TestCase):
     def tasks(self):
         return self.store.conn.execute("SELECT title, due_at, origin, status FROM tasks ORDER BY title").fetchall()
 
-    def test_deadline_extension_moves_the_task(self):
-        self.mail("m1", 48, item("deadline", "Reflection essay", due_at=local(3)))
-        first = self.sync()
-        self.assertEqual(first["created"], 1)
-        [(title, due, origin, _)] = self.tasks()
-        self.assertEqual((title, origin), ("MGW3681 Reflection essay", "email"))
-        self.mail("m2", 2, item("deadline", "reflection essay", due_at=local(6)))  # extension, newer mail
-        second = self.sync()
-        self.assertEqual(second["rescheduled"], 1)
+    def test_deadline_extension_is_review_only_with_actual_source_identity(self):
+        self.mail("m1", 3, item("deadline", "reflection essay", due_at=local(3)))
+        self.assertEqual(self.sync()["created"], 1)
+        original = self.store.conn.execute("SELECT task_id,due_at,version FROM tasks").fetchone()
+        self.mail("m2", 2, item("deadline", "reflection essay", due_at=local(6)))
+        result = self.sync()
+        self.assertEqual(result["rescheduled"], 0)
         self.assertEqual(len(self.tasks()), 1)
-        self.assertEqual(self.tasks()[0][1], datetime.fromisoformat(local(6)).astimezone(timezone.utc).isoformat())
-        self.assertEqual(self.sync()["unchanged"], 1)  # a re-run changes nothing
+        self.assertEqual(self.store.conn.execute("SELECT task_id,due_at,version FROM tasks").fetchone()[:], original[:])
+        [candidate] = result["review"]
+        source = self.store.conn.execute("SELECT source,idempotency_key,version,content_hash FROM source_events WHERE source_event_id='m2'").fetchone()
+        self.assertEqual(candidate["observation_ref"], dict(zip(("source", "idempotency_key", "version", "content_hash"), source)))
+        self.assertEqual(candidate["task_id"], original[0])
+        self.assertEqual(candidate["expected_version"], original[2])
+        self.assertEqual(candidate["current_due"], original[1])
+        self.assertEqual(candidate["proposed_due"], datetime.fromisoformat(local(6)).astimezone(timezone.utc).isoformat())
+        self.assertEqual(self.sync()["review"], result["review"])
 
     def test_moodle_is_authoritative_and_weak_items_are_skipped(self):
         moodle = {"title": "Assessment 2: Presentation", "course_external_id": "1",
