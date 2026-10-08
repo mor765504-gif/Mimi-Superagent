@@ -445,3 +445,62 @@ are not claimed. Derive/current trusted authority/domain resolvers, native resta
 jobs, compatibility facade, delivery and XG2 remain OPEN. This partial PR preserves
 source-private authority and restore-quarantine limitations rather than closing
 them with fixture success. No production, credentials or public-repo publication.
+
+
+## 2026-10-09 final E-before-L reconciliation and authority contract missing
+
+Initial Draft PR247 head0ddc91b6d903d00a4d9e71e03932cc465a3560dd completed
+CI37823400724 with all three checks successful. Per P0 integration order, E246
+merged first as21268ccbd68b70e4d34714cb72bd8a1819fae8b9. After the read-only
+design executor exited0 with clean source, explicit merge yieldeda59dbadaab26f1ac45afd53ca1ccba4c87862be4.
+Incoming delta is precisely ten deploy/mimi_cli product/test paths plus E note;
+zero overlap with the103 bound mixed L sources/imports/fixtures/direct tests,
+no L/Core or declared consumer dependency changes. Fixed mixed9c9 53 and component
+independent evidence are reused without retest. This reconciled PR head requires
+fresh standard CI and P0 final binding; initial0ddc is not automatic merge authority.
+
+Same foundation Sol6.1/high CLI session01a11598-10a7-7910-9f72-138815ca37a6
+completed bounded READ-ONLY DESIGN: zero product/test writes and zero tests.
+Outcome CONTRACT_MISSING, not a newly accepted authority implementation. Existing
+L CurrentAuthority.authorize(selector, *, owner, task, resource, action) and
+HostBinding pre/post checks exist; no usable material-level trusted issuer and
+revocation backend was found in the named consumer chain. Q native callback checks
+execution identity/public discovery only. MM persisted owner/full-ref/hash, supplied
+Q scopes and export metadata cannot become current material permission. Native
+Resource activity and School lease/revision checks remain their narrower domains.
+No Q/Core ownership transfer, further census or permission catalogue is proposed.
+
+Smallest prospective first actual consumer is MM
+mcp_server.call_tool('inspect_media', ...) -> intake._load_material -> actual
+production.MaterialRegistry. Proposed owner is Memory/MM; P0 must freeze before
+implementation. Exact prospective paths: adapters/multimodal/production.py,
+adapters/multimodal/intake.py, adapters/multimodal/tests/test_production.py,
+adapters/multimodal/tests/test_intake.py and
+adapters/multimodal/tests/test_mcp_server.py. Proposed in-memory trailing trusted
+HostBinding/CurrentAuthority inputs and before/after read checks add no disk field,
+config authority, schema or catalogue. Missing backend must return unavailable /
+current_authority_unavailable; explicit denial needs_authorization /
+material_access_denied. Literal-True test authority can prove enforcement only,
+not fill the missing production issuer/task/ref/revocation contract.
+
+Decisive requested future gate: actually Core-adopt a supported private original,
+register its unchanged MaterialRef in MM, then exercise the actual MCP local
+inspection/content path. Revoke before/during read and reopen preserved state
+without current authority: no data/result release, provider call, job/budget or
+artifact mutation. Preserve native unknown attempts and sidecars. This is a
+proposed consumer enforcement gate, not implemented tests or full E restore.
+
+Exact resolver gaps remain: Resources metadata lacks complete original MaterialRef
+and L task binding; School units are not original documents; MM rows lack task/
+selector mapping and merge missing/corrupt failures; export manifests have no
+installed current lookup. None-on-unknown or checking MM alone cannot confirm
+universal absence. MM's separate materials/jobs/budget flocks do not drain provider
+work/result publication; L atomic ref publication and export per-file integrity
+are not group snapshot fences. Owners must freeze issuer/revocation/exact record
+resolution and admission/drain boundaries separately. E full recovery and L
+derive/export/delivery/XG2 remain OPEN; no new implementation is authorized here.
+
+Private exact request/result remain in L-authority-design; initial guessed
+component-directory reads failed and were corrected to the known named modules,
+with no runtime failure or broader source search inferred. Active executor exited;
+P0 adjudicates the concrete missing contract before successor construction.
