@@ -1,0 +1,306 @@
+"""Synthetic actual module lifecycle; ownership capture, not native acceptance."""
+import hashlib
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+REPO = Path(__file__).resolve().parents[3]
+ARTIFACTS = Path('/tmp/assisthub-qle-20261007/resume-20261008/E-capture').resolve()
+
+
+class InstallOwnershipTests(unittest.TestCase):
+    def setUp(self):
+        ARTIFACTS.mkdir(parents=True, exist_ok=True)
+        temp = tempfile.TemporaryDirectory(prefix='capture-', dir=ARTIFACTS)
+        self.addCleanup(temp.cleanup)
+        self.base = Path(temp.name)
+        self.root = self.base/'r'
+        self.home = self.base/'home'
+        self.home.mkdir()
+        self.config = self.base/'desired.json'
+        self.receipt = self.base/'r.ownership.json'
+        self.logs = ARTIFACTS/'traces'/self.base.name
+        self.logs.mkdir(parents=True)
+        self.env = dict(PATH='/usr/bin:/bin:/usr/sbin:/sbin', LANG='en_US.UTF-8',
+                        HOME=str(self.home), HERMES_HOME=str(self.home), TMPDIR=str(self.base),
+                        HERMES_ENABLE_PROJECT_PLUGINS='0', PYTHONDONTWRITEBYTECODE='1',
+                        PYTHONNOUSERSITE='1', PYTHONPATH=str(REPO))
+        self.config.write_text(json.dumps(dict(version=1, profile='synthetic', timezone='UTC',
+            model=dict(provider='synthetic', model='synthetic', credential_ref=dict(file=str(self.base/'absent'), key='api_key')),
+            lark=dict(enabled=False), google_accounts=[],
+            memory=dict(owner_ref='synthetic-owner', owner_user_id='synthetic-user', bindings={
+                'opaque':dict(scope='work:synthetic', read=True, write=True)}), search_backend='disabled', packs=[])))
+
+    def cli(self, operation='install', *args, installed=False, root=None):
+        env = dict(self.env)
+        if installed:
+            env['PYTHONPATH'] = os.pathsep.join((str(self.root/'app'), str(self.root/'app/core')))
+        command = [sys.executable, '-m', 'deploy.mimi_cli', operation, '--root', str(root or self.root)]
+        if operation == 'install':
+            command += ['--config', str(self.config)]
+        command += list(args)
+        result = subprocess.run(command, cwd=self.home if installed else REPO, env=env,
+                                stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=30)
+        (self.logs/(str(len(list(self.logs.iterdir())))+'.log')).write_text(
+            'command='+json.dumps(command)+'\n'+result.stdout+result.stderr+'\nactual_exit_code='+str(result.returncode)+'\n')
+        return result
+
+    def success(self, *args, installed=False):
+        result = self.cli('install', *args, installed=installed)
+        self.assertEqual(result.returncode, 0, result.stdout+result.stderr)
+        report = json.loads(result.stdout)
+        self.assertEqual(Path(report['ownership_inventory']), self.receipt)
+        self.assertTrue(self.receipt.is_file())
+        return report
+
+    def snapshot(self):
+        return {str(p.relative_to(self.root)):p.read_bytes() for p in self.root.rglob('*') if p.is_file()}
+
+    def refusal(self, *args, installed=True):
+        before = self.snapshot()
+        result = self.cli('install', *args, installed=installed)
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertEqual(self.snapshot(), before)
+        return result
+
+    def test_actual_install_automatic_receipt_installed_uninstall_preserves_data(self):
+        from deploy.mimi_cli.payload import payload
+        self.success()
+        inventory = json.loads(self.receipt.read_text())
+        expected = payload(self.root, 'synthetic')
+        self.assertEqual({n for n,i in inventory['files'].items() if i['kind']=='bytes'},
+                         {str(p.relative_to(self.root)) for p in expected}|{'units/mimi-core.service'})
+        for name, item in inventory['files'].items():
+            self.assertEqual(item['revision'], hashlib.sha256((self.root/name).read_bytes()).hexdigest())
+        self.assertEqual(self.receipt.stat().st_mode & 0o777, 0o600)
+        values = {'data/core.sqlite3':b'opaque-db', 'data/blobs/blob':b'opaque-blob',
+                  'materials/original':b'original', 'receipts/send':b'unknown', 'spool/pending':b'pending',
+                  'profiles/synthetic/state.json':b'{"first_attempt_at":"original","retry_deadline":"immutable"}'}
+        for name, value in values.items():
+            path = self.root/name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(value)
+        path = self.root/'profiles/synthetic/config.yaml'
+        obj = json.loads(path.read_text())
+        obj['runtime'] = {'counter':7}
+        path.write_text(json.dumps(obj))
+        result = self.cli('uninstall', '--inventory', str(self.receipt), installed=True)
+        self.assertEqual(result.returncode, 0, result.stdout+result.stderr)
+        for name, value in values.items():
+            self.assertEqual((self.root/name).read_bytes(), value)
+        self.assertEqual(json.loads(path.read_text()), {'runtime':{'counter':7}})
+        self.assertFalse((self.root/'app/deploy/mimi_cli/install.py').exists())
+        self.assertTrue(self.receipt.exists())
+        self.assertEqual(list(self.home.iterdir()), [])
+
+    def test_actual_installed_self_reinstall_valid_receipt_idempotent(self):
+        self.success()
+        before, receipt = self.snapshot(), self.receipt.read_bytes()
+        report = self.success(installed=True)
+        self.assertEqual(report['changed_paths'], [])
+        self.assertEqual(self.snapshot(), before)
+        self.assertEqual(self.receipt.read_bytes(), receipt)
+
+    def test_installed_missing_receipt_refuses_before_writes(self):
+        self.success()
+        self.receipt.unlink()
+        self.refusal()
+        self.assertFalse(self.receipt.exists())
+
+    def test_installed_modified_receipt_refuses_before_writes(self):
+        self.success()
+        value = json.loads(self.receipt.read_text())
+        value['files']['app/core/assisthub_core/server.py']['revision'] = '0'*64
+        self.receipt.write_text(json.dumps(value))
+        self.refusal()
+
+    def test_installed_missing_payload_entry_refuses(self):
+        self.success()
+        value = json.loads(self.receipt.read_text())
+        del value['files']['app/core/assisthub_core/server.py']
+        self.receipt.write_text(json.dumps(value))
+        self.refusal()
+
+    def test_installed_modified_source_refuses_even_when_it_can_run(self):
+        self.success()
+        path = self.root/'app/deploy/mimi_cli/status.py'
+        path.write_bytes(path.read_bytes()+b'\n# modified source\n')
+        self.refusal()
+
+    def test_independent_distribution_refuses_modified_owned_target(self):
+        self.success()
+        path = self.root/'app/core/assisthub_core/server.py'
+        path.write_bytes(path.read_bytes()+b'\n# edited target\n')
+        self.refusal(installed=False)
+
+    def test_modified_owned_file_refuses_installed_removal(self):
+        self.success()
+        path = self.root/'units/mimi-core.service'
+        path.write_bytes(path.read_bytes()+b'\n# edited unit\n')
+        before = self.snapshot()
+        result = self.cli('uninstall', '--inventory', str(self.receipt), installed=True)
+        self.assertNotEqual(result.returncode, 0)
+        after = self.snapshot()
+        self.assertEqual({name:after[name] for name in before}, before)
+        self.assertLessEqual(set(after)-set(before), {'data/core.sqlite3.lock'})
+
+    def test_success_refresh_preserves_unknown_fields_and_captures_new_owned_value(self):
+        self.success()
+        path = self.root/'config/hermes-projection.json'
+        value = json.loads(path.read_text())
+        value['model']['runtime_counter'] = 9
+        path.write_text(json.dumps(value))
+        config = json.loads(self.config.read_text())
+        config['model']['model'] = 'new-synthetic'
+        self.config.write_text(json.dumps(config))
+        self.success(installed=True)
+        self.assertEqual(json.loads(path.read_text())['model']['runtime_counter'], 9)
+        owned = json.loads(self.receipt.read_text())['files']['config/hermes-projection.json']['owned']
+        self.assertNotIn('runtime_counter', json.dumps(owned))
+        self.assertEqual(next(i['value'] for i in owned if i['path']==['model','model']), 'new-synthetic')
+
+    def test_first_failure_never_issues_success_receipt(self):
+        result = self.cli('install', '--executor', 'fake', '--fake-fail', 'daemon-reload')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertFalse(self.receipt.exists())
+        self.assertEqual(json.loads((self.root/'rollback-install.json').read_text())['state'], 'partial')
+        self.success()  # Independent distribution can recover the known partial writes.
+
+    def test_failed_reinstall_preserves_previous_receipt(self):
+        self.success()
+        original = self.receipt.read_bytes()
+        config = json.loads(self.config.read_text())
+        config['model']['model'] = 'failed-new-model'
+        self.config.write_text(json.dumps(config))
+        result = self.cli('install', '--executor', 'fake', '--fake-fail', 'daemon-reload', installed=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(self.receipt.read_bytes(), original)
+        self.assertEqual(json.loads((self.root/'rollback-install.json').read_text())['state'], 'partial')
+
+    def test_receipt_root_path_permissions_symlink_and_traversal_refuse(self):
+        self.success()
+        original = self.receipt.read_bytes()
+        for edit in ('root', 'traversal', 'data'):
+            obj = json.loads(original)
+            if edit == 'root':
+                obj['root'] = str(self.base/'other')
+            else:
+                obj['files']['../outside' if edit=='traversal' else 'data/core.sqlite3'] = {'kind':'bytes','revision':'0'*64}
+            self.receipt.write_text(json.dumps(obj))
+            self.refusal()
+        self.receipt.write_bytes(original)
+        self.receipt.chmod(0o666)
+        self.refusal()
+        self.receipt.chmod(0o600)
+        outside = self.base/'outside-receipt'
+        outside.write_bytes(original)
+        self.receipt.unlink()
+        self.receipt.symlink_to(outside)
+        self.refusal()
+        self.assertEqual(outside.read_bytes(), original)
+
+    def test_missing_or_added_installed_source_refuses(self):
+        self.success()
+        path = self.root/'app/core/assisthub_core/added.py'
+        path.write_text('# unrecognized source\n')
+        self.refusal()
+        path.unlink()
+        (self.root/'app/core/assisthub_core/server.py').unlink()
+        self.refusal()
+
+    def test_installed_source_cannot_issue_fresh_receipt_for_other_root(self):
+        self.success()
+        target = self.base/'other'
+        result = self.cli(installed=True, root=target)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertFalse(target.exists())
+
+    def test_concurrent_receipt_change_causes_failure_not_success(self):
+        from deploy.mimi_cli.install import FakeExecutor, install
+        self.success()
+        original = self.receipt.read_bytes()
+        receipt = self.receipt
+        class Change(FakeExecutor):
+            def execute(self, effect):
+                super().execute(effect)
+                if effect == 'enable:mimi-core.service':
+                    receipt.write_bytes(original+b' ')
+        with self.assertRaises(ValueError):
+            install(self.root, self.config, executor=Change())
+        self.assertEqual(self.receipt.read_bytes(), original+b' ')
+
+    def test_receipt_write_failure_preserves_previous_receipt(self):
+        from deploy.mimi_cli.install import install
+        from deploy.mimi_cli.config import write_bytes
+        self.success()
+        original = self.receipt.read_bytes()
+        def fail(path, data, **kwargs):
+            if path == self.receipt:
+                raise OSError('synthetic-receipt-write-failure')
+            return write_bytes(path, data, **kwargs)
+        with patch('deploy.mimi_cli.install.write_bytes', side_effect=fail):
+            with self.assertRaises(OSError):
+                install(self.root, self.config)
+        self.assertEqual(self.receipt.read_bytes(), original)
+        self.assertEqual(json.loads((self.root/'rollback-install.json').read_text())['state'], 'partial')
+
+    def test_missing_projection_receipt_or_owned_leaf_refuses(self):
+        self.success()
+        original = self.receipt.read_bytes()
+        for missing in ('projection', 'leaf'):
+            value = json.loads(original)
+            if missing == 'projection':
+                del value['files']['profiles/synthetic/config.yaml']
+            else:
+                value['files']['profiles/synthetic/config.yaml']['owned'].pop()
+            self.receipt.write_text(json.dumps(value))
+            self.refusal()
+
+    def test_executor_modified_owned_bytes_never_get_receipt(self):
+        from deploy.mimi_cli.install import FakeExecutor, install
+        root = self.root
+        class Change(FakeExecutor):
+            def execute(self, effect):
+                super().execute(effect)
+                if effect == 'enable:mimi-core.service':
+                    path = root/'app/core/assisthub_core/server.py'
+                    path.write_bytes(path.read_bytes()+b'\n# concurrent edit\n')
+        with self.assertRaises(ValueError):
+            install(self.root, self.config, executor=Change())
+        self.assertFalse(self.receipt.exists())
+
+    def test_receipt_publication_exception_revokes_new_receipt(self):
+        from deploy.mimi_cli.install import install
+        from deploy.mimi_cli.config import write_bytes
+        for existing in (False, True):
+            if existing:
+                self.success()
+            original = self.receipt.read_bytes() if self.receipt.exists() else None
+            config = json.loads(self.config.read_text())
+            config['model']['model'] = 'changed-after-publish-'+str(existing)
+            self.config.write_text(json.dumps(config))
+            fired = False
+            def fail(path, data, **kwargs):
+                nonlocal fired
+                changed = write_bytes(path, data, **kwargs)
+                if path == self.receipt and not fired:
+                    fired = True
+                    raise OSError('synthetic-post-replace-fsync-failure')
+                return changed
+            with patch('deploy.mimi_cli.install.write_bytes', side_effect=fail):
+                with self.assertRaises(OSError):
+                    install(self.root, self.config)
+            if original is None:
+                self.assertFalse(self.receipt.exists())
+            else:
+                self.assertEqual(self.receipt.read_bytes(), original)
+
+
+
+if __name__ == '__main__':
+    unittest.main()

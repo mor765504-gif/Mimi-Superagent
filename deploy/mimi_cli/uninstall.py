@@ -69,8 +69,8 @@ def _verify_owned(obj, owned):
 def capture_inventory(root, config):
     """Administrative capture from independent trusted code after successful install.
 
-    Accepted install has no durable success receipt. This helper does not backfill
-    ownership from installed source, adopt edited code, or change install behavior.
+    This helper does not backfill ownership from installed source or adopt edited
+    code. The installer uses the same finite verification after successful writes.
     Save the returned host-owned JSON outside the installed root. No credential
     values or unrelated runtime fields are captured.
     """
@@ -80,15 +80,25 @@ def capture_inventory(root, config):
     config = validate_config(config)
     if (root/'rollback-install.json').exists():
         raise ValueError('partial_install_inventory_unresolved')
-    files = {}
     exact = payload(root, config['profile'])
     exact[root/'units/mimi-core.service'] = unit_plan(root)
+    return _capture_applied(root, config, exact, projections(root, config))
+
+
+def _capture_applied(root, config, exact, compiled):
+    """Verify the installer's authenticated write set, not live source discovery.
+
+    Caller must establish independent distribution or prior-receipt source trust
+    before writes, and hold the install lock. No new authority is inferred here.
+    """
+    root = _root(root)
+    files = {}
     for path, expected in exact.items():
         digest = hashlib.sha256(expected).hexdigest()
         if revision(path) != digest:
             raise ValueError('installed_bytes_not_owned')
         files[str(path.relative_to(root))] = {'kind': 'bytes', 'revision': digest}
-    for path, (patch, replacements) in projections(root, config).items():
+    for path, (patch, replacements) in compiled.items():
         before = revision(path)
         if before is None:
             raise ValueError('installed_projection_missing')
@@ -98,7 +108,33 @@ def capture_inventory(root, config):
         if revision(path) != before:
             raise ValueError('projection_revision_conflict')
         files[str(path.relative_to(root))] = {'kind': 'projection', 'revision': before, 'owned': owned}
+    if any(revision(root/name) != item['revision'] for name, item in files.items()):
+        raise ValueError('inventory_revision_conflict')
     return {'version': 1, 'root': str(root), 'profile': config['profile'], 'files': files}
+
+
+def _verify_install_projections(root, inventory):
+    """Require complete compiler ownership in a prior install receipt."""
+    desired = inventory['files'].get('config/desired.json', {})
+    if desired.get('kind') != 'projection':
+        raise ValueError('install_inventory_projection_mismatch')
+    config = {}
+    for item in desired['owned']:
+        if len(item['path']) != 1:
+            raise ValueError('install_inventory_projection_mismatch')
+        config[item['path'][0]] = item['value']
+    config = validate_config(config)
+    if config['profile'] != inventory['profile']:
+        raise ValueError('install_inventory_profile_conflict')
+    compiled = projections(root, config)
+    names = {str(p.relative_to(root)) for p in compiled}
+    if {n for n, i in inventory['files'].items() if i['kind']=='projection'} != names:
+        raise ValueError('install_inventory_projection_mismatch')
+    for path, (patch, replacements) in compiled.items():
+        owned = inventory['files'][str(path.relative_to(root))]['owned']
+        expected = _owned(patch, replacements)
+        if not _same(sorted(owned, key=lambda i:i['path']), sorted(expected, key=lambda i:i['path'])):
+            raise ValueError('install_inventory_projection_mismatch')
 
 
 def _allowed(name, kind, profile):

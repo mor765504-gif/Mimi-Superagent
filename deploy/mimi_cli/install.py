@@ -1,5 +1,7 @@
 """Create owned directories/config/unit plan; never invoke privileged effects."""
 import fcntl
+import hashlib
+import json
 import os
 from pathlib import Path
 
@@ -43,14 +45,51 @@ def unit_plan(root):
 
 
 def install(root, config_path, *, executor=None):
+    # Lazy import keeps the accepted install/unit-plan and inventory API cycle finite.
+    from .uninstall import (_capture_applied, _inventory, _prepare, _unlink,
+                            _verify_install_projections, distribution_root)
     root = safe_path(root)
     if any(c in str(root) for c in '\n\r\x00'):
         raise ValueError('root_invalid')
-    if root.exists() and (not root.is_dir() or root.stat().st_mode & 0o077):
+    if root.exists() and (not root.is_dir() or root.stat().st_uid != os.geteuid()
+                          or root.stat().st_mode & 0o077):
         raise ValueError('install_root_permissions_unsafe')
     config = validate_config(load_config(config_path))
     compiled = projections(root, config)
     packaged = payload(root, config['profile'])
+    inventory_path = safe_path(root.with_name(root.name+'.ownership.json'))
+    inventory_revision = revision(inventory_path)
+    inventory_before = inventory_path.read_bytes() if inventory_revision is not None else None
+    if inventory_before is not None and hashlib.sha256(inventory_before).hexdigest() != inventory_revision:
+        raise ValueError('inventory_revision_conflict')
+    prior = None
+    if inventory_revision is not None:
+        prior, _, stamp = _inventory(root, inventory_path)
+        if stamp != inventory_revision:
+            raise ValueError('inventory_revision_conflict')
+        if prior['profile'] != config['profile']:
+            raise ValueError('install_inventory_profile_conflict')
+        _verify_install_projections(root, prior)
+        expected_names = {str(p.relative_to(root)) for p in packaged} | {'units/mimi-core.service'}
+        if {name for name, item in prior['files'].items() if item['kind']=='bytes'} != expected_names:
+            raise ValueError('installed_source_inventory_mismatch')
+        # Never overwrite changed owned targets, including config owned leaves.
+        if len(_prepare(root, prior)) != len(prior['files']):
+            raise ValueError('owned_install_path_missing')
+    source = safe_path(distribution_root())
+    installed_source = (source.is_relative_to(root) or source.name == 'app'
+                        or (source.parent/'.install.lock').exists())
+    if installed_source:
+        if source != root/'app':
+            raise ValueError('independent_install_source_required')
+        if prior is None:
+            raise ValueError('trusted_install_inventory_required')
+        # payload() reads this installed distribution. Authenticate every byte
+        # against EXTERNAL prior authority before allowing those bytes to write.
+        for path, data in packaged.items():
+            item = prior['files'][str(path.relative_to(root))]
+            if hashlib.sha256(data).hexdigest() != item['revision']:
+                raise ValueError('installed_source_revision_conflict')
     # Preflight malformed/exact-owner projections before producing any new config.
     revisions = {}
     for path, (projection, _) in compiled.items():
@@ -65,6 +104,10 @@ def install(root, config_path, *, executor=None):
     revisions[unit] = revision(unit)
     for path in packaged:
         revisions[path] = revision(path)
+        if prior is None and revisions[path] is not None and revisions[path] != hashlib.sha256(packaged[path]).hexdigest():
+            raise ValueError('unrecognized_installed_bytes')
+    if prior is None and revisions[unit] is not None and revisions[unit] != hashlib.sha256(unit_plan(root)).hexdigest():
+        raise ValueError('unrecognized_installed_bytes')
     journal = root/'rollback-install.json'
     journal_revision = revision(journal)
     # No runtime/profile discovery and no real HOME/config reads.
@@ -86,8 +129,14 @@ def install(root, config_path, *, executor=None):
         # If another install changed anything since preflight, fail rather than overwrite.
         if any(revision(p) != rev for p, rev in revisions.items()):
             raise ValueError('projection_revision_conflict')
+        if revision(inventory_path) != inventory_revision:
+            raise ValueError('inventory_revision_conflict')
+        if prior is not None:
+            if len(_prepare(root, prior)) != len(prior['files']):
+                raise ValueError('owned_install_path_missing')
         changed = []
         failed_effect = None
+        publication_attempted = False
         try:
             for name in dirs:
                 path = root/name
@@ -111,17 +160,41 @@ def install(root, config_path, *, executor=None):
                     failed_effect = effect
                     executor.execute(effect)
                 failed_effect = None
+            exact = dict(packaged)
+            exact[unit] = unit_plan(root)
+            inventory = _capture_applied(root, config, exact, compiled)
+            inventory_data = (json.dumps(inventory, sort_keys=True, ensure_ascii=False,
+                                         indent=2, allow_nan=False)+'\n').encode()
+            # Verify before retiring failure metadata; receipt publication is the
+            # last write on the successful path. Failed effects never reach it.
+            if revision(inventory_path) != inventory_revision:
+                raise ValueError('inventory_revision_conflict')
             if journal.exists():
                 if revision(journal) != journal_revision:
                     raise ValueError('rollback_manifest_revision_conflict')
                 journal.unlink()
+                journal_revision = None
+            if any(revision(root/name) != item['revision'] for name, item in inventory['files'].items()):
+                raise ValueError('inventory_revision_conflict')
+            publication_attempted = True
+            write_bytes(inventory_path, inventory_data, expected_revision=inventory_revision)
             return {'state': 'prepared', 'effects': 'simulated' if executor else 'planned',
                     'profile_home': str(root/'profiles'/config['profile']),
+                    'ownership_inventory': str(inventory_path),
                     'changed_paths': [c['path'] for c in changed],
                     'pending': ['native session/Core service runtime verification',
                                 'isolated Linux install/service acceptance'],
                     'effect_plan': ['daemon-reload', 'enable:mimi-core.service']}
         except (OSError, ValueError, RuntimeError) as exc:
+            # write_bytes may raise on directory fsync after atomic replacement.
+            # Revoke only our published bytes; never undo a concurrent receipt.
+            if publication_attempted:
+                published = hashlib.sha256(inventory_data).hexdigest()
+                if published != inventory_revision and revision(inventory_path) == published:
+                    if inventory_before is None:
+                        _unlink(inventory_path, published)
+                    else:
+                        write_bytes(inventory_path, inventory_before, expected_revision=published)
             # This is an install failure inventory, not a data backup/recovery manifest.
             write_projection(journal, {'state': 'partial', 'changes': changed,
                              'failed_effect': failed_effect, 'failure_type': type(exc).__name__,
