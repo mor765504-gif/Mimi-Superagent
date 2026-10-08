@@ -203,7 +203,11 @@ class InterpretationTest(unittest.TestCase):
         with self.assertRaises(c.ContractError):
             module().apply_interpretation(self.store.conn,self.proposal(),NOW,owner_ref='legacy',scope='shared')
         self.assertNotIn('apply_interpretation',c.NAMED_TOOLS)
-        with self.assertRaises(KeyError): self.store.command('apply_interpretation',{},NOW)
+        tables=('tasks','task_events','interpretation_receipts')
+        before=tuple(self.count(table) for table in tables)
+        with self.assertRaises(c.ContractError): self.store.command('apply_interpretation',{},NOW)
+        self.assertEqual(tuple(self.count(table) for table in tables),before)
+        self.assertFalse(self.store.conn.in_transaction)
 
 
 if __name__=='__main__': unittest.main()
@@ -232,7 +236,7 @@ class TrustedProducerTest(unittest.TestCase):
         with self.assertRaises(c.ContractError):
             service.call('apply',{**args,'request_key':'model'},'mail-reader',privileged=True)
 
-    def test_actual_socket_explicitly_reports_unwired_producer_domain(self):
+    def test_actual_socket_registered_producer_without_grants_is_unconfigured(self):
         from assisthub_core.server import CoreServer
         from assisthub_core.core_protocol import CoreClient,CoreError
         self.store.close()
@@ -241,7 +245,7 @@ class TrustedProducerTest(unittest.TestCase):
             with self.assertRaises(CoreError) as failed:
                 CoreClient(self.root/'host.sock').service('state_interpretation','basis',
                     {'receipt_id':self.ingest['receipt_id']},scope='mail-reader')
-            self.assertEqual(failed.exception.code,'UNKNOWN_OP')
+            self.assertEqual(failed.exception.code,'SERVICE_UNAVAILABLE')
         self.store=Store(self.root/'core.db',self.root/'blobs')
 
 class HostConfigurationTest(unittest.TestCase):

@@ -365,8 +365,15 @@ class CaseTests(unittest.TestCase):
             self.assertIn(name, c.NAMED_TOOLS)
         for name in ("link_case", "link_case_object", "apply_interpretation"):
             self.assertNotIn(name, c.NAMED_TOOLS)
-            with self.assertRaises(KeyError):
-                self.store.command(name, {}, NOW)
+            if name == "apply_interpretation":
+                before = self.store.conn.total_changes
+                with self.assertRaisesRegex(c.ContractError, "^proposal fields mismatch$"):
+                    self.store.command(name, {}, NOW)
+                self.assertEqual(self.store.conn.total_changes, before)
+                self.assertFalse(self.store.conn.in_transaction)
+            else:
+                with self.assertRaises(KeyError):
+                    self.store.command(name, {}, NOW)
 
 
 if __name__ == "__main__":
