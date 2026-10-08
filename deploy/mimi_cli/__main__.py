@@ -16,6 +16,10 @@ def main(argv=None):
     setup.add_argument('--config', type=Path, required=True)
     setup.add_argument('--executor', choices=('plan', 'fake'), default='plan')
     setup.add_argument('--fake-fail', choices=('daemon-reload', 'enable:mimi-core.service'))
+    successor = commands.add_parser('update')
+    successor.add_argument('--root', type=Path, required=True)
+    successor.add_argument('--config', type=Path, required=True)
+    successor.add_argument('--backup-dir', type=Path, required=True)
     for command in ('doctor', 'status'):
         commands.add_parser(command).add_argument('--root', type=Path, required=True)
     removal = commands.add_parser('uninstall')
@@ -33,6 +37,9 @@ def main(argv=None):
                 raise ValueError('fake_failure_requires_fake_executor')
             result = install(args.root, args.config,
                              executor=FakeExecutor(args.fake_fail) if args.executor == 'fake' else None)
+        elif args.command == 'update':
+            from .update import update
+            result = update(args.root, args.config, args.backup_dir)
         elif args.command == 'uninstall':
             from .uninstall import uninstall
             if args.fake_fail and args.executor != 'fake':
