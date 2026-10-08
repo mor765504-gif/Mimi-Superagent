@@ -386,3 +386,28 @@ class AdmissionOrderingTests(unittest.TestCase):
                 self.assertEqual(client.return_value.call_sync.call_count,1)
                 event.text='确认发布：different sha256:'+'f'*64
                 self.assertEqual(plugin.pre_gateway_dispatch(event=event)['action'],'skip')
+
+
+class StudentGrammarTests(unittest.TestCase):
+    def test_literal_normal_and_retained_slash_all_seven(self):
+        from adapters.secretary_school.school_commands import parse_command
+        forms=[('deadline school task','submit_student_deadline',{'school_selector':'school','task_id':'task'}),
+            ('case read admin case','read_admin_case',{'admin_selector':'admin','case_id':'case'}),
+            ('case create admin {"kind":"visa","subject":"Visa"}','create_admin_case',
+                {'admin_selector':'admin','kind':'visa','subject':'Visa'})]
+        for operation in ('set_admin_phase','request_admin_supplement','decide_admin_case','close_admin_case'):
+            forms.append(('admin '+operation+' admin {"case_id":"case"}',operation,
+                          {'admin_selector':'admin','case_id':'case'}))
+        for suffix,name,args in forms:
+            for prefix in ('student ','/student '):
+                with self.subTest(text=prefix+suffix):self.assertEqual(parse_command(prefix+suffix),(name,args))
+
+    def test_prefix_separator_json_and_unknown_refusals(self):
+        from adapters.secretary_school.school_commands import parse_command
+        for text in ('Student deadline school task',' student deadline school task','student\tdeadline school task',
+            'student  deadline school task','student deadline school task\nstudent deadline school other',
+            'student deadline school task\n','student case create admin {"kind":"v","subject":"a","subject":"b"}',
+            'student case create admin {"kind":"v","subject":"a","owner_ref":"forged"}',
+            'student admin execute admin {}','student admin close_admin_case admin {"scope":"forged"}',
+            'student case read admin','student case read admin case extra','student case create admin NaN'):
+            with self.subTest(text=text):self.assertIsNone(parse_command(text))
