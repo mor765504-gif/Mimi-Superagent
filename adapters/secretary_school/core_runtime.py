@@ -200,6 +200,8 @@ def main(argv=None):
         if path.is_symlink() or path.stat().st_uid!=os.geteuid() or path.stat().st_mode & 0o077:
             raise ValueError('private_core_runtime_config_required')
         config=json.loads(path.read_text())
+        validate_student_pack(config.get('student_pack'),
+                              moodle_gateway=config.get('moodle_gateway'))
         # CLI must reject bad mail config before reading provider credentials.
         # build_runtime repeats the guard for callers that bypass this CLI.
         load_runtime_mail_bindings(config)

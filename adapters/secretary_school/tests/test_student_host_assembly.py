@@ -461,4 +461,65 @@ class U3MailBindingsTests(unittest.TestCase):
         env.assert_not_called();key.assert_not_called();server.assert_not_called()
 
 
+class U4MainBoundaryTests(unittest.TestCase):
+    """Real CLI validation before any synthetic provider-file access."""
+    def setUp(self):
+        self.tmp=tempfile.TemporaryDirectory(prefix='U4-',dir='/tmp');self.addCleanup(self.tmp.cleanup)
+        self.root=Path(self.tmp.name).resolve()
+        self.provider=self.root/'provider.env'
+        self.body='# synthetic U4 fixture\n'
+        self.provider.write_text(self.body);self.provider.chmod(0o600)
+        self.path=self.root/'runtime.json'
+        self.config={'provider_env_file':str(self.provider),'student_pack':configuration(self.root),
+                     'moodle_gateway':{'site_ref':'site','account_ref':'account'}}
+
+    def run_main(self, config, *, forbid_provider):
+        import os
+        from unittest.mock import patch
+        from adapters.secretary_school import core_runtime
+        self.path.write_text(json.dumps(config));self.path.chmod(0o600)
+        original_stat=Path.stat;original_read=Path.read_text;access=[];reads=[]
+        def stat(node,*args,**kwargs):
+            if node==self.provider:
+                access.append('stat')
+                if forbid_provider:raise AssertionError('provider stat forbidden')
+            return original_stat(node,*args,**kwargs)
+        def read(node,*args,**kwargs):
+            reads.append(node)
+            if node==self.provider:
+                access.append('read')
+                if forbid_provider:raise AssertionError('provider read forbidden')
+            return original_read(node,*args,**kwargs)
+        def stop_at_provider(body):
+            access.append('env')
+            raise ValueError('synthetic_stop_at_provider_boundary')
+        with patch.dict(os.environ,{},clear=True),patch.object(Path,'stat',stat), \
+             patch.object(Path,'read_text',read), \
+             patch.object(core_runtime,'_env',side_effect=stop_at_provider) as env:
+            self.assertEqual(core_runtime.main(['--config',str(self.path)]),78)
+        self.assertIn(self.path,reads)
+        if forbid_provider:
+            self.assertEqual(access,[])
+            env.assert_not_called()
+        else:
+            env.assert_called_once_with(self.body)
+            self.assertLess(access.index('stat'),access.index('read'))
+            self.assertEqual(access[-2:],['read','env'])
+
+    def test_invalid_student_pack_precedes_provider_stat_and_read(self):
+        self.config['student_pack']={'unexpected':True}
+        self.run_main(self.config,forbid_provider=True)
+
+    def test_gateway_binding_mismatch_precedes_provider_stat_and_read(self):
+        self.config['moodle_gateway']['account_ref']='other-account'
+        self.run_main(self.config,forbid_provider=True)
+
+    def test_valid_and_absent_student_pack_reach_provider_boundary(self):
+        for present in (True,False):
+            config=copy.deepcopy(self.config)
+            if not present:config.pop('student_pack')
+            with self.subTest(student_pack_present=present):
+                self.run_main(config,forbid_provider=False)
+
+
 if __name__=='__main__':unittest.main()
