@@ -11,7 +11,7 @@ import stat
 
 from .config import load_config, projections, revision, safe_path, validate_config, write_bytes
 from .install import unit_plan
-from .payload import CAPABILITY_FILES, CLI_FILES, CORE_ASSETS, PLUGIN_FILES, payload
+from .payload import CLI_FILES, DISTRIBUTION_FILES, PLUGIN_FILES, payload
 
 EFFECTS = ('stop:mimi-core.service', 'disable:mimi-core.service',
            'remove:mimi-core.service', 'daemon-reload')
@@ -154,10 +154,8 @@ def _allowed(name, kind, profile):
     if name == 'units/mimi-core.service':
         return True
     parts = path.parts
-    if parts[:3] == ('app', 'core', 'assisthub_core') and len(parts) > 3:
-        return path.suffix in ('.py', '.sql') or str(Path(*parts[3:])) in CORE_ASSETS
-    if parts[:-1] == ('app', 'adapters', 'capability_contracts'):
-        return parts[-1] in CAPABILITY_FILES
+    if parts[0] == 'app' and str(Path(*parts[1:])) in DISTRIBUTION_FILES:
+        return True
     if parts[:-1] == ('app', 'deploy', 'mimi_cli'):
         return parts[-1] in CLI_FILES
     return parts[-1] in PLUGIN_FILES and parts[:-1] in (
