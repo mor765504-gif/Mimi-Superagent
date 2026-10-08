@@ -298,3 +298,83 @@ foundation and both foundation Luna reviewers have exited. No Xiaohongshu retry.
 All six actual HTML consumer gates are still OPEN at this checkpoint. No merge
 until every supported HTML-producing leaf has accepted positive/negative evidence.
 No new source census, Q write handoff, Core change or runtime activation occurred.
+
+
+## 2026-10-09 partial L composition: exact source and test ownership freeze
+
+This is a partial foundation/provider package, not whole L completion. Clean
+released base is d4c2d6597b183f04ca024212908efae08080875a, freshly fetched and
+remote verified. Explicit merges preserve all accepted component ancestry and
+blobs; no product conflict or duplicate foundation cherry-pick occurred. The
+pre-note mixed product tree is 570163ec9730daf8990069c43d6f85acc5ac2317.
+Controller note history is also preserved. Composition execution is still pending;
+fixed component evidence below is not a mixed-tree retest.
+
+Foundation owner remains Sol session01a11598-10a7-7910-9f72-138815ca37a6. Its
+accepted769e1a21666f755a9019e3294caf702be2f723cc contains representation92dd
+ancestry and owns the sixteen non-leaf package/test files including providers/__init__.py.
+The constructor-bound composition executor has EMPTY product/test write authority;
+only its private composition harness and receipt may change. No service, registry,
+facade, Q extraction/rank/cache, Core, schema or shared owner transfer.
+
+Exact eleven leaf sources and exclusive module/test/fixture ownership:
+
+| Leaf | Exact source | Module | Direct test | Own fixtures | Output class |
+|---|---|---|---|---|---|
+| youtube | `4d61b3c238a2069c0d832a0a8b38ddddf1224bc6` | `adapters/link_intake/providers/youtube.py` | `adapters/link_intake/tests/test_provider_youtube.py` | `adapters/link_intake/tests/fixtures/youtube/**` | HTML |
+| bilibili | `fd318907d3641038175d2400575f3daf880ad098` | `adapters/link_intake/providers/bilibili.py` | `adapters/link_intake/tests/test_provider_bilibili.py` | `adapters/link_intake/tests/fixtures/bilibili/**` | Non-HTML originals |
+| reddit | `23a356558a2c9fb4d4c069f5e920f50ea97dcabb` | `adapters/link_intake/providers/reddit.py` | `adapters/link_intake/tests/test_provider_reddit.py` | `adapters/link_intake/tests/fixtures/reddit/**` | HTML |
+| chatgpt | `5b5e59cc784fbc9637f540f6d9a0168f90b629b9` | `adapters/link_intake/providers/chatgpt.py` | `adapters/link_intake/tests/test_provider_chatgpt.py` | `adapters/link_intake/tests/fixtures/chatgpt/**` | HTML |
+| douyin | `543d6f22ead633e6891fa0298846ba7ccfd03188` | `adapters/link_intake/providers/douyin.py` | `adapters/link_intake/tests/test_provider_douyin.py` | `adapters/link_intake/tests/fixtures/douyin/**` | Non-HTML originals |
+| x | `6cb4fd50b72680657294b9f2c05d81032f20ea6a` | `adapters/link_intake/providers/x.py` | `adapters/link_intake/tests/test_provider_x.py` | `adapters/link_intake/tests/fixtures/x/**` | Non-HTML originals |
+| instagram | `c6a794920fc762e42ae4ebdb33522b4abaf20dce` | `adapters/link_intake/providers/instagram.py` | `adapters/link_intake/tests/test_provider_instagram.py` | `adapters/link_intake/tests/fixtures/instagram/**` | Non-HTML originals |
+| tiktok | `bb1cf270f1d6f272a441c12495d511fdedfb15de` | `adapters/link_intake/providers/tiktok.py` | `adapters/link_intake/tests/test_provider_tiktok.py` | `adapters/link_intake/tests/fixtures/tiktok/**` | Non-HTML originals |
+| wechat | `25b4ae12644a4c21b115d0a734b92a386148dd73` | `adapters/link_intake/providers/wechat.py` | `adapters/link_intake/tests/test_provider_wechat.py` | `adapters/link_intake/tests/fixtures/wechat/**` | HTML |
+| gemini | `7d153a27474ae5f63a633c5f0787556397131f09` | `adapters/link_intake/providers/gemini.py` | `adapters/link_intake/tests/test_provider_gemini.py` | `adapters/link_intake/tests/fixtures/gemini/**` | HTML |
+| claude | `8c67580de85461c11bef81365d69706cefa07ecd` | `adapters/link_intake/providers/claude.py` | `adapters/link_intake/tests/test_provider_claude.py` | `adapters/link_intake/tests/fixtures/claude/**` | HTML |
+
+Xiaohongshu remains not implemented/capacity blocked; no substitution or retry.
+No twelve-source acceptance claim. Every listed source and foundation blob was
+compared once to the merge result; all preserved. The net scope is link_intake
+plus this existing delivery note, with no Core/Q/P product delta.
+
+Independent fixed semantic deltas: Claude8c67580d nine PASS, Gemini7d153a27 eight
+PASS, Reddit23a35655 eleven PASS, YouTube4d61b3c2 nine PASS, ChatGPT5b5e59cc eight
+PASS. WeChat047f3ea9 thirteen local PASS did NOT close trusted identity: empty
+claims could pass and original resolution URL was not final-stage proof. Its
+strict successor25b4ae12 passed eight new identity checks plus two directly
+affected authority/category checks in fresh Luna01a11ca9-73d5-74f1-907a-347b5aeeacd9;
+2038 archived files unchanged, zero extras/skips. Missing/empty/conflicting HEAD
+claims, body echoes, other-article redirects and unprovable short/full aliases
+refuse. Explicit positive claims are synthetic supported-subset evidence, not a
+claim that live WeChat emits those fields. Existing RED/old13 remain distinct.
+ChatGPT requires a constructor-bound fetcher and explicit safe HEAD canonical;
+old claimless modern/legacy fixtures do not prove adoptable identity. Other leaf
+provenance and native/live/format limits remain in their fixtures and receipts.
+
+Reviewer process deviations are retained: Claude/Gemini/Reddit reviewer prose
+contradicted their role, while CLI and native turn_context recorded gpt-6-luna/high.
+P0 accepted that configured routing evidence, not backend attestation; no blind
+reruns. Claude attempted prohibited read-only Git in archive (exit128), no writes.
+YouTube reviewer initially wrote private artifacts under candidate, then relocated;
+all source bytes remained unchanged and extras were excluded. WeChat earlier
+review scratch/bootstrap deviations and old RED remain; new identity review used
+its separately assigned scratch. Counts are per fixed scope, never summed across
+overlapping reviews.
+
+Next authorized gate: SAME foundation Sol6.1/high CLI, closed stdin, no Git and
+read-only product, private composition harness using actual six HTML constructors
+in ONE ProviderRegistry, real fetch/adopt/Core and selected existing positive plus
+identity-negative paths per leaf at both gates. Minimal non-HTML optional-format
+and failure/fallback controls only; no eleven-suite ritual or repeated component
+Lunas. Constructor/register lookup failure is a product defect returned to owner,
+not a harness bypass. Source/module origins and actual counts must bind the final
+mixed candidate before Draft PR/standard CI. Group cap remains six Sol including E;
+no new worker or model substitution.
+
+Derive/current trusted authority, real domain ExistingRecords, restart-safe jobs,
+ChatGPT compatibility facade, delivery and XG2 remain open. Stored grants/selectors
+are not permission. MaterialRef v1, source-private marking, adopt-before-durable-use
+and current authority remain required; unavailable restored authority keeps egress
+blocked. No live platform/full content/exact inspected-byte guarantee, deployment,
+public publication or automatic merge. P0 retains final gates after CI.
