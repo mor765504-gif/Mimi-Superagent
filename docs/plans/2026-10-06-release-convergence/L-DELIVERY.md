@@ -103,3 +103,62 @@ service positive/negative probes are required. Synthetic fixtures are not live
 platform acceptance; limitations remain explicit. Fresh Luna follows each frozen
 candidate; no whole-L/publication claim. Remaining provider and XG2/XG3/XG4 gates
 remain open. Rollback is scoped leaf reversal before integration; P0 merges.
+
+
+## Rolling local provider evidence and remaining leaf ownership
+
+Clean L checkpoint explicitly incorporates released D17 e900cb81 at `f7d484273f8203c38cdfd23c87f46557380b6bb1`.
+The accepted bed73 typed API and L foundation files are unchanged. No Core edits
+were made by the lane; imported Core remains I0-owned. Subsequent leaves consume
+this composition, with directly affected real local boundary checks.
+
+| Fixed source | Independent local acceptance | Still open |
+|---|---|---|
+| YouTube payload aaa698a192b9da7d6af05ede530c63e8475e2cdc |12 targeted/affected methods PASS; source unchanged after Luna | Live/auth, unsupported formats and full representation coverage |
+| Douyin 543d6f22ead633e6891fa0298846ba7ccfd03188 |17 real local HTTP leaf methods PASS, actual Core byte adoption/readback; source unchanged | HTTP200 rate cause unproven; live/auth and broader formats |
+| X 6cb4fd50b72680657294b9f2c05d81032f20ea6a |Independent local path PASS with14 HTTP requests and actual JPEG/MP4 adoption/readback | HTTP200 private/deleted/rate causes unproven; live token-marker availability, other representations |
+| Instagram c6a794920fc762e42ae4ebdb33522b4abaf20dce |19 real local HTTP leaf methods PASS; actual PNG adopt/read/revocation; source unchanged | HTTP200 deleted/rate causes unproven; live modern-page availability, other formats |
+
+These are bounded layer passes, not a complete12-source or live-platform release.
+Transport401/403/404/410/429 outcomes do not prove native HTTP200 payload causes.
+Unknown markers remain unavailable rather than invented private/deleted/rate facts.
+Synthetic MP4 containers prove signature/transfer/adoption where tested, not codecs
+or playback. Fixture source-provenance notes ship with each leaf. Initial harness
+errors are retained. X reviewer placed four private harness artifacts under archive
+candidate/acceptance contrary to its scratch assignment; all archived product bytes
+were unchanged and those four artifacts are excluded from source binding/publication.
+Instagram test HOME/tmp used its existing private task scratch; no product bytes
+changed. Its first push had a TLS failure; one subsequent push succeeded and remote
+SHA was verified. No failed upload was presented as success.
+
+All implementers were explicit Sol6.1/high CLI and reviewers explicit Luna/high CLI.
+Reviewer sessions: YouTube01a11bf9-b490-73c1-a1c2-037e5995e178,
+Douyin01a11bfb-2d54-7ae1-b26f-f31004025400,
+X01a11c03-0439-7fc3-9961-3c61987df038,
+Instagram01a11c02-ed43-7861-8fbb-32a5f7fdd03c.
+Xiaohongshu Sol01a11bec-c1fd-72e0-a275-e99f4ec21b06 exited on model-capacity
+errors with a clean worktree. It remains blocked: no retry loop or model substitution.
+Bilibili/Reddit/ChatGPT typed adaptations retain prior fixed HTTP evidence and are
+separate pending fresh-Luna candidates. Bilibili's first stronger auth/risk labels
+were rejected during C1 review; corrected native unknown causes are unavailable,
+readable-private access and optional-subtitle originals remain preserved.
+
+Remaining Task5 leaf write sets are recorded before the next rolling dispatch:
+
+| Provider | Sole module | Direct test | Own fixtures |
+|---|---|---|---|
+| TikTok | adapters/link_intake/providers/tiktok.py | adapters/link_intake/tests/test_provider_tiktok.py | adapters/link_intake/tests/fixtures/tiktok/** |
+| WeChat | adapters/link_intake/providers/wechat.py | adapters/link_intake/tests/test_provider_wechat.py | adapters/link_intake/tests/fixtures/wechat/** |
+| Claude | adapters/link_intake/providers/claude.py | adapters/link_intake/tests/test_provider_claude.py | adapters/link_intake/tests/fixtures/claude/** |
+| Gemini | adapters/link_intake/providers/gemini.py | adapters/link_intake/tests/test_provider_gemini.py | adapters/link_intake/tests/fixtures/gemini/** |
+
+One dedicated codex branch/worktree and explicit Sol6.1/high CLI per leaf; initial
+source is the clean composition above. Current private state records actual session,
+runtime, log, write set and exit. At most6 active Sol in the whole group includes E,
+Q, integrations and repairs. No recursive delegation or new shared infrastructure.
+The frozen errors/contracts/service/fetch/registry remain solely L foundation-owned;
+Q extract/ranking/cache authority has NOT transferred. No Core/MIME/schema, auth
+bypass, proxy, credential activation, paid fallback or real sends. Real constructor,
+local HTTP and typed-payload-through-service positive/negative checks are required;
+source-grounding gaps remain explicit. No platform is completed merely because an
+unsupported outcome is returned. Fresh fixed-candidate Luna follows each leaf.
