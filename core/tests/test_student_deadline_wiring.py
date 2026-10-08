@@ -186,3 +186,84 @@ class StudentDeadlineWiringTest(unittest.TestCase):
         ref=self.source(data=dict(due_at='2026-10-15',deadline_role='lms',deadline_audience='global',coverage_gaps=['partial']))
         self.assertEqual(self.submit(self.proposal(ref))['reason'],'school_evidence_unresolved')
         self.assertEqual(tasks._row(self.server.store.conn,self.task['task_id'])['version'],1)
+
+
+class StudentDeadlineEntryCompositionTest(unittest.TestCase):
+    def setUp(self):
+        from core.tests.test_student_admin_wiring import CompositionRuntime
+        temp=tempfile.TemporaryDirectory(prefix='d18-dc-',dir='/tmp');self.addCleanup(temp.cleanup)
+        self.runtime=CompositionRuntime(Path(temp.name)/'r');self.addCleanup(self.runtime.close)
+        runtime=self.runtime
+        with Store(runtime.config['core']['db'],runtime.config['core']['blobs']) as store:
+            self.task=store.command('record_task',dict(title='Essay',due='2026-10-10'),NOW)['task']
+        runtime.pack['school_grants']['school']=dict(owner_ref='legacy',scope='shared',operations=['submit_student_deadline'],
+            **{k:runtime.school[k] for k in ('site_ref','account_ref')})
+        runtime.pack['deadline_bindings']=[dict(school_selector='school',school_ref=runtime.school,task_id=self.task['task_id'],
+                                              deadline_authority='lms',authority_task_version=self.task['version'])]
+        runtime.save_config()
+    def signed_deadline(self,runtime,selector='school',event_id='deadline-entry'):
+        args=dict(school_selector=selector,task_id=self.task['task_id'])
+        credential=runtime.signed('submit_student_deadline',args,'/student deadline '+selector+' '+self.task['task_id'],event_id)
+        return args,credential
+    def test_actual_default_runtime_signed_deadline_has_source_provider(self):
+        with self.runtime as runtime:
+            args,credential=self.signed_deadline(runtime)
+            result=runtime.wire('submit_student_deadline',args,credential)
+            self.assertTrue(result['applied'],result)
+            self.assertEqual(tasks._row(runtime.core.store.conn,self.task['task_id'])['due_at'],'2026-10-15')
+    def test_actual_runtime_broker_deadline_provider_boundary_one_effect_and_denials(self):
+        from adapters.secretary_school import provider
+        from adapters.secretary_school.identity import SchoolObjectRef
+        fixture=self
+        class DeadlineProvider:
+            # Only the remote Moodle observation boundary is synthetic. The
+            # real assembly/ingest/source pin/Core apply path remains intact.
+            def __init__(self,port,**identity):
+                self.port=port
+                fixture.assertEqual((identity['site_ref'],identity['account_ref']),
+                                    (fixture.runtime.school['site_ref'],fixture.runtime.school['account_ref']))
+            def read_deadlines(self,course):
+                fixture.assertEqual(course,42)
+                ref=SchoolObjectRef.from_dict(fixture.runtime.school)
+                obs=provider.SchoolObservation(ref,'assignment',ref.to_moodle_ref(),'1',
+                    dict(due_at='2026-10-15',deadline_role='lms',deadline_audience='cohort'))
+                return provider.SchoolRead('ok',(obs,))
+        with patch.object(provider,'MoodleProvider',DeadlineProvider),self.runtime as runtime:
+            args,credential=self.signed_deadline(runtime)
+            result=runtime.wire('submit_student_deadline',args,credential)
+            self.assertTrue(result['applied'],result)
+            self.assertEqual(tasks._row(runtime.core.store.conn,self.task['task_id'])['due_at'],'2026-10-15')
+            self.assertEqual(runtime.count('interpretation_receipts'),1)
+            # Same signed upstream event with a fresh nonce replays the original
+            # proposal/CAS, despite the now changed task version.
+            args,credential=self.signed_deadline(runtime)
+            self.assertEqual(runtime.wire('submit_student_deadline',args,credential),result)
+            self.assertEqual(runtime.count('interpretation_receipts'),1)
+            before=runtime.count('task_events')
+            args,credential=self.signed_deadline(runtime,selector='missing',event_id='missing')
+            self.assertFalse(runtime.wire('submit_student_deadline',args,credential)['applied'])
+            # Fresh event cannot bypass stale pinned authority.
+            args,credential=self.signed_deadline(runtime,event_id='fresh-stale')
+            self.assertEqual(runtime.wire('submit_student_deadline',args,credential)['reason'],'student_deadline_authority_stale')
+            grant=runtime.broker.server.broker.student.deadlines['school'].grant
+            grant['operations'].remove('submit_student_deadline')
+            args,credential=self.signed_deadline(runtime,event_id='revoked')
+            self.assertEqual(runtime.wire('submit_student_deadline',args,credential)['reason'],'student_grant_denied')
+            self.assertEqual(runtime.count('task_events'),before)
+            self.assertEqual({k:runtime.core.moodle_gateway.host[k] for k in ('site_ref','account_ref')},
+                             {k:runtime.school[k] for k in ('site_ref','account_ref')})
+            # SAME private runtime JSON also drives signed creation and the
+            # actual S CLI. No separately assembled Core/Case/writer is used.
+            from core.tests.test_student_admin_wiring import CompositionGoogle,AdminModel,composition_mail_cli
+            from core.tests.test_mail_interpretation_wiring import message
+            created=runtime.create_wire();self.assertTrue(created['applied'],created)
+            case_id=created['case']['case_id'];text='Visa application has been granted.'
+            msg=message(text,'same-json');msg['payload']['headers'][1]['value']='Visa application'
+            google=CompositionGoogle(msg);self.addCleanup(google.close)
+            model=AdminModel(dict(case_id=case_id,phase='decided',outcome='granted'),dict(phase=text,outcome=text),'decision')
+            code,logs=composition_mail_cli(runtime,google,model)
+            self.assertEqual(code,0,logs)
+            self.assertEqual((logs[0]['backfill']['read'],logs[0]['backfill']['core_failed']),(1,0),logs)
+            self.assertEqual(runtime.view(case_id)['case']['outcome'],'granted')
+            self.assertEqual(runtime.rows("SELECT count(*) AS n FROM source_events WHERE kind='email_semantic'")[0]['n'],1)
+            self.assertEqual(runtime.count('receipts'),2)  # one Moodle + one final mail
