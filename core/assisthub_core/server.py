@@ -252,9 +252,13 @@ class CoreServer:
 
     def __init__(self, db_path, blob_dir, socket_path, *, service_scopes=None, release_factory=None, host_socket_path=None, p34_key=None,
                  tool_owner_ref="legacy", tool_scope="shared", moodle_gateway_factory=None, moodle_gateway_owner_ref=None,
-                 memory_bindings=None, mail_bindings=None):
+                 memory_bindings=None, mail_bindings=None, student_pack=None, student_turn_verifier=None):
         from .memory_service import validate_memory_bindings
         from .interpretation import validate_mail_bindings
+        from .admin_cases import validate_student_config
+        student_pack = validate_student_config(student_pack)
+        if student_pack is not None and (not host_socket_path or not os.fspath(host_socket_path).strip()):
+            raise ValueError('student_pack_need_host_socket')
         memory_bindings = validate_memory_bindings(memory_bindings)
         mail_bindings = validate_mail_bindings(mail_bindings)
         if memory_bindings and (not host_socket_path or not os.fspath(host_socket_path).strip()):
@@ -276,10 +280,15 @@ class CoreServer:
         self._host_thread = None
         self._sock_server = None
         try:
-            self.services = CoreServiceHost(self.store, service_scopes, release_factory, p34_key=p34_key,
-                                            memory_bindings=memory_bindings, mail_bindings=mail_bindings)
             if moodle_gateway_factory is not None:
                 self.moodle_gateway = moodle_gateway_factory(self.store, owner_ref=moodle_gateway_owner_ref or tool_owner_ref, scope=tool_scope)
+            gateway_host = getattr(self.moodle_gateway, 'host', None)
+            moodle_identity = ({key:gateway_host[key] for key in ('site_ref','account_ref')}
+                if isinstance(gateway_host, dict) and all(isinstance(gateway_host.get(key),str) and gateway_host[key].strip()
+                    for key in ('site_ref','account_ref')) else None)
+            self.services = CoreServiceHost(self.store, service_scopes, release_factory, p34_key=p34_key,
+                memory_bindings=memory_bindings, mail_bindings=mail_bindings, student_pack=student_pack,
+                student_turn_verifier=student_turn_verifier, moodle_identity=moodle_identity)
             _prepare_socket_dir(self.socket_path)
             _reap_stale_socket(self.socket_path)
             self._sock_server = _UnixStreamServer(self.socket_path, self.store)

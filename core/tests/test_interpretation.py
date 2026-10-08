@@ -266,7 +266,7 @@ class HostConfigurationTest(unittest.TestCase):
             with self.assertRaises(c.ContractError): module().load_mail_bindings(path)
 
 class StudentDeadlineTest(unittest.TestCase):
-    """D18 real ingest/Store; ONLY missing shared dispatch is TEST-ONLY injected."""
+    """D18 real ingest/Store with explicit trusted host deadline parameters."""
     setUp=InterpretationTest.setUp
     tearDown=InterpretationTest.tearDown
 
@@ -302,11 +302,9 @@ class StudentDeadlineTest(unittest.TestCase):
         proposal['proposal_hash']=c.interpretation_proposal_hash(proposal);return proposal
 
     def apply(self,proposal,**changes):
-        def injected(conn,args,now,*,owner_ref,scope):
-            return module().apply_student_deadline(conn,args,now,owner_ref=owner_ref,scope=scope,
-                school_selector='school',student_pack=changes.get('pack',self.pack),moodle_identity=changes.get('gateway',self.gateway))
-        with patch.dict(context.COMMANDS,{'apply_student_deadline':injected}):
-            return self.store.command('apply_student_deadline',proposal,NOW,owner_ref=changes.get('owner','legacy'),scope='shared')
+        return self.store.command('apply_student_deadline',proposal,NOW,
+            owner_ref=changes.get('owner','legacy'),scope='shared',school_selector='school',
+            student_pack=changes.get('pack',self.pack),moodle_identity=changes.get('gateway',self.gateway))
 
     def test_apply_replay_before_mutable_authority_version_and_restart(self):
         proposal=self.proposal();original=self.apply(proposal)
@@ -391,17 +389,7 @@ class StudentDeadlineTest(unittest.TestCase):
         self.assertFalse(self.apply(proposal,pack=dict(self.pack,school_grants={},deadline_bindings=[]))['applied'])
 
     def test_service_routes_only_host_config_and_real_store_component(self):
-        outer=self
-        class MissingDispatchBridge:
-            # TEST-ONLY missing I0 keyword/config routing, actual Store transaction.
-            def command(inner,name,args,now,**trusted):
-                outer.assertEqual(name,'apply_student_deadline')
-                def injected(conn,business,stamp,*,owner_ref,scope):
-                    return module().apply_student_deadline(conn,business,stamp,owner_ref=owner_ref,scope=scope,
-                        **{k:trusted[k] for k in ('student_pack','school_selector','moodle_identity')})
-                with patch.dict(context.COMMANDS,{name:injected}):
-                    return outer.store.command(name,args,now,owner_ref=trusted['owner_ref'],scope=trusted['scope'])
-        service=module().StudentDeadlineService(MissingDispatchBridge(),self.pack,self.gateway,clock=lambda:NOW)
+        service=module().StudentDeadlineService(self.store,self.pack,self.gateway,clock=lambda:NOW)
         from assisthub_core.service_host import ServiceRejected
         with self.assertRaises(ServiceRejected):service.call(self.proposal(),'school')
         receipt=service.call(self.proposal(),'school',privileged=True);self.assertTrue(receipt['applied'])
@@ -421,16 +409,32 @@ class StudentDeadlineTest(unittest.TestCase):
         self.assertTrue(self.apply(self.proposal(due='2026-10-19',refs=[refs[1]]))['applied'])
         self.assertEqual(tasks._row(self.store.conn,self.target['task_id'])['due_at'],'2026-10-19')
 
-    def test_actual_host_socket_reports_both_new_finite_domains_unwired(self):
+    def test_actual_socket_registered_student_domains_unconfigured_and_public_denied(self):
         from assisthub_core.server import CoreServer
         from assisthub_core.core_protocol import CoreClient,CoreError
         self.store.close()
-        with CoreServer(self.root/'core.db',self.root/'blobs',self.root/'core.sock',service_scopes={},
-                        host_socket_path=self.root/'host.sock'):
-            client=CoreClient(self.root/'host.sock')
-            for domain,operation,args,selector in [('state_interpretation','submit_student_deadline',self.proposal(),'school'),
-                                                   ('student_admin','read_admin_case',{'case_id':'fixture'},'admin')]:
-                with self.subTest(domain=domain),self.assertRaises(CoreError) as refusal:
-                    client.service(domain,operation,args,scope=selector)
-                self.assertEqual(refusal.exception.code,'UNKNOWN_OP')
-        self.store=Store(self.root/'core.db',self.root/'blobs')
+        try:
+            with CoreServer(self.root/'core.db',self.root/'blobs',self.root/'core.sock',service_scopes={},
+                            host_socket_path=self.root/'host.sock') as server:
+                host=CoreClient(self.root/'host.sock');public=CoreClient(self.root/'core.sock')
+                before=server.store.conn.total_changes
+                requests=[('state_interpretation','submit_student_deadline',self.proposal(),'school',
+                           'SERVICE_REJECTED','student_deadline_unconfigured'),
+                          ('student_admin','read_admin_case',{'case_id':'fixture'},'admin',
+                           'SERVICE_UNAVAILABLE','student_admin_unconfigured')]
+                for domain,operation,args,selector,code,reason in requests:
+                    with self.subTest(domain=domain,channel='host'):
+                        with self.assertRaises(CoreError) as refusal:
+                            host.service(domain,operation,args,scope=selector)
+                        self.assertEqual(refusal.exception.code,code)
+                        self.assertIn(reason,str(refusal.exception))
+                    with self.subTest(domain=domain,channel='public'):
+                        with self.assertRaises(CoreError) as refusal:
+                            public.service(domain,operation,args,scope=selector)
+                        self.assertEqual(refusal.exception.code,'SERVICE_REJECTED')
+                        self.assertIn('host_channel_required',str(refusal.exception))
+                    self.assertNotIn(operation,c.NAMED_TOOLS)
+                self.assertEqual(server.store.conn.total_changes,before)
+                self.assertFalse(server.store.conn.in_transaction)
+        finally:
+            self.store=Store(self.root/'core.db',self.root/'blobs')
