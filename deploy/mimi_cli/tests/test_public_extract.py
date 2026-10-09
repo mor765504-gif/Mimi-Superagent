@@ -1,0 +1,173 @@
+"""Finite artifact and actual offline installed lifecycle, with private fixtures."""
+import importlib.util
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+from deploy.mimi_cli.config import safe_path
+from deploy.mimi_cli.payload import CLI_FILES, DISTRIBUTION_FILES, PLUGIN_FILES, payload
+
+REPO = Path(__file__).resolve().parents[3]
+SCRIPT = REPO/'.github/scripts/check_public_extract.py'
+spec = importlib.util.spec_from_file_location('public_extract_check', SCRIPT)
+check = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(check)
+PATHS = tuple(DISTRIBUTION_FILES) + tuple('deploy/mimi_cli/'+n for n in CLI_FILES) + tuple(
+    'deploy/hermes/plugins/mimi_memory/'+n for n in PLUGIN_FILES)
+
+
+class PublicExtractTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory(prefix='public-extract-')
+        self.addCleanup(temp.cleanup)
+        # Resolve only our newly-created fixture directory (Darwin /var alias).
+        self.base = safe_path(Path(temp.name).resolve())
+        self.destination = self.base/'artifact'
+
+    def source_fixture(self):
+        source = self.base/'source'
+        source.mkdir(mode=0o700)
+        for name in PATHS:
+            target = source/name
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(REPO/name, target)
+        return source
+
+    def test_exact_payload_source_layout_and_generated_plugin_mapping(self):
+        result = check.extract_payload(REPO, self.destination, profile='synthetic')
+        self.assertEqual(result['state'], 'extracted', result)
+        self.assertEqual(set(result['relative_paths']), set(PATHS))
+        self.assertEqual({str(p.relative_to(self.destination)) for p in self.destination.rglob('*')
+                          if p.is_file()}, set(PATHS))
+        for name in PATHS:
+            self.assertEqual((self.destination/name).read_bytes(), (REPO/name).read_bytes())
+        self.assertEqual(check.scan_extracted(self.destination, PATHS)['state'], 'scanned')
+        compiled = payload(self.base/'install', 'synthetic')
+        self.assertEqual(len(compiled), len(PATHS)+len(PLUGIN_FILES))
+        for name in PLUGIN_FILES:
+            self.assertEqual(compiled[self.base/'install/profiles/synthetic/plugins/mimi_memory'/name],
+                             (self.destination/'deploy/hermes/plugins/mimi_memory'/name).read_bytes())
+        self.assertFalse(result['full_ready']); self.assertFalse(result['runtime_activated'])
+
+    def test_invalid_traversal_overlap_and_profile_refuse_before_publication(self):
+        for source, target, profile in ((Path('relative'), self.destination, 'synthetic'),
+                (REPO/'..'/REPO.name, self.destination, 'synthetic'),
+                (REPO, REPO/'never-created-extract', 'synthetic'),
+                (REPO, self.destination, '../profile')):
+            with self.subTest(source=source, target=target, profile=profile):
+                result = check.extract_payload(source, target, profile=profile)
+                self.assertEqual(result['state'], 'failed', result)
+                self.assertFalse(self.destination.exists())
+
+    def test_missing_required_source_dependency_refuses(self):
+        source = self.source_fixture()
+        (source/'adapters/capability_contracts/models.py').unlink()
+        result = check.extract_payload(source, self.destination, profile='synthetic')
+        self.assertEqual(result['reason'], 'payload_source_missing')
+        self.assertFalse(self.destination.exists())
+
+    def test_source_symlink_leaf_refuses_before_read(self):
+        source = self.source_fixture()
+        leaf = source/PATHS[0]
+        leaf.unlink(); leaf.symlink_to(REPO/PATHS[0])
+        result = check.extract_payload(source, self.destination, profile='synthetic')
+        self.assertEqual(result['reason'], 'unsafe_path')
+        self.assertFalse(self.destination.exists())
+
+    def test_source_symlink_ancestor_refuses_before_read(self):
+        source = self.source_fixture()
+        shutil.rmtree(source/'core')
+        (source/'core').symlink_to(REPO/'core', target_is_directory=True)
+        result = check.extract_payload(source, self.destination, profile='synthetic')
+        self.assertEqual(result['reason'], 'unsafe_path')
+        self.assertFalse(self.destination.exists())
+
+    def test_scan_injected_private_path_and_secret_content(self):
+        self.destination.mkdir(mode=0o700)
+        leaf = self.destination/'module.py'
+        controls = (b'-----BEGIN PRIVATE KEY-----\nfixture\n',
+                    b'github_token = "ghp_'+b'a'*36+b'"\n',
+                    b'private_root = "/Users/fixture/private-profile"\n')
+        for value in controls:
+            leaf.write_bytes(value)
+            result = check.scan_extracted(self.destination, ('module.py',))
+            self.assertEqual(result['state'], 'failed', result)
+            self.assertNotIn(value.decode(), json.dumps(result))
+        leaf.write_bytes(b'# harmless fixture\n')
+        (self.destination/'.env').write_text('private fixture')
+        self.assertEqual(check.scan_extracted(self.destination, ('module.py',))['state'], 'failed')
+
+    def test_scan_missing_duplicate_traversal_and_symlink_refuse(self):
+        self.destination.mkdir(mode=0o700)
+        leaf = self.destination/'module.py'; leaf.write_text('# fixture\n')
+        for paths in (('module.py', 'missing.py'), ('module.py', 'module.py'), ('../escape',)):
+            self.assertEqual(check.scan_extracted(self.destination, paths)['state'], 'failed')
+        leaf.unlink(); leaf.symlink_to(REPO/'deploy/mimi_cli/config.py')
+        self.assertEqual(check.scan_extracted(self.destination, ('module.py',))['state'], 'failed')
+
+    def test_existing_destination_and_publication_failure_never_success(self):
+        self.destination.mkdir(mode=0o700)
+        (self.destination/'keep').write_bytes(b'user-owned')
+        result = check.extract_payload(REPO, self.destination, profile='synthetic')
+        self.assertEqual(result['state'], 'failed')
+        self.assertEqual((self.destination/'keep').read_bytes(), b'user-owned')
+        target = self.base/'unpublished'
+        with patch.object(check.os, 'rename', side_effect=OSError('synthetic publication failure')):
+            result = check.extract_payload(REPO, target, profile='synthetic')
+        self.assertEqual(result['state'], 'failed', result)
+        self.assertFalse(target.exists())
+        self.assertEqual(set(self.base.iterdir()), {self.destination})
+
+    def test_gate_missing_explicit_host_prerequisite_and_scope_inputs(self):
+        result = check.extract_payload(REPO, self.destination, profile='synthetic')
+        self.assertEqual(result['state'], 'extracted', result)
+        work = self.base/'work'
+        refused = check.run_cli_gate(self.destination, work,
+                                    python_executable=self.base/'absent-python')
+        self.assertEqual(refused['state'], 'failed', refused)
+        self.assertFalse(work.exists())
+        missing = subprocess.run([sys.executable, str(SCRIPT), '--source', str(REPO),
+            '--destination', str(self.base/'not-created'), '--profile', 'synthetic', '--cli-gate'],
+            cwd=self.base, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=10)
+        self.assertEqual(missing.returncode, 2)
+        self.assertFalse((self.base/'not-created').exists())
+        self.assertEqual(missing.stdout, '')
+        self.assertIn('--work-root', missing.stderr)
+
+    def test_actual_extracted_cli_installed_offline_lifecycle(self):
+        command = [sys.executable, str(SCRIPT), '--source', str(REPO),
+            '--destination', str(self.destination), '--profile', 'synthetic', '--cli-gate',
+            '--work-root', str(self.base/'work'), '--python', sys.executable]
+        env = dict(PATH='/usr/bin:/bin', PYTHONDONTWRITEBYTECODE='1', PYTHONNOUSERSITE='1')
+        child = subprocess.run(command, env=env, cwd=self.base, stdin=subprocess.DEVNULL,
+                               capture_output=True, text=True, timeout=120)
+        (self.base/'script.log').write_text(child.stdout+child.stderr+'\nexit='+str(child.returncode))
+        supplied = os.environ.get('MIMI_TEST_ARTIFACTS')
+        if supplied:
+            output = Path(supplied)/self._testMethodName/self.base.name
+            output.mkdir(parents=True, exist_ok=True)
+            if (self.base/'work/logs').exists():
+                shutil.copytree(self.base/'work/logs', output/'children')
+            shutil.copyfile(self.base/'script.log', output/'script.log')
+        self.assertEqual(child.returncode, 0, child.stdout+child.stderr)
+        result = json.loads(child.stdout)
+        self.assertEqual(result['scope'], 'finite_payload_offline_cli')
+        self.assertEqual(result['state'], 'passed_offline_cli', result)
+        self.assertFalse(result['full_ready']); self.assertFalse(result['runtime_activated'])
+        self.assertEqual(result['gate']['doctor']['state'], 'degraded')
+        self.assertEqual(result['gate']['status']['state'], 'degraded')
+        self.assertEqual(result['gate']['doctor']['checks']['provider']['state'], 'missing')
+        self.assertEqual(result['gate']['uninstall']['runtime_stop'], 'not_executed')
+        self.assertTrue(result['gate']['data_preserved'])
+        if supplied:
+            (output/'result.json').write_text(json.dumps(result, indent=2)+'\n')
+
+
+if __name__ == '__main__':
+    unittest.main()
