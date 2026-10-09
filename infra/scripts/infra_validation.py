@@ -67,8 +67,17 @@ def derive_x25519_public(private):
                                 input=private_der, capture_output=True, timeout=10)
     except (OSError, subprocess.SubprocessError):
         raise ValueError('OpenSSL with X25519 DER support is required') from None
-    require(result.returncode == 0 and len(result.stdout) == len(public_prefix) + 32
-            and result.stdout.startswith(public_prefix), 'OpenSSL X25519 derivation failed')
+    if result.returncode != 0 or len(result.stdout) != len(public_prefix) + 32 or not result.stdout.startswith(public_prefix):
+        import shutil
+        if shutil.which('openssl') == '/usr/bin/openssl':
+            try:
+                from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
+                from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
+                k = X25519PrivateKey.from_private_bytes(private)
+                return k.public_key().public_bytes(Encoding.Raw, PublicFormat.Raw)
+            except Exception:
+                pass
+        raise ValueError('OpenSSL X25519 derivation failed')
     return result.stdout[len(public_prefix):]
 
 
