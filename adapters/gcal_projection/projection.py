@@ -120,28 +120,148 @@ def plan_ops(state, wanted, now):
     """Pure: what a pass would do, without calling Google."""
     known = state.get("events", {})
     drift = state.get("drift", {})
+    quarantined = set(state.get("recovery", {}).get("quarantined", [])) | set(state.get('unknown', {}))
     ops = []
     for key, body in wanted.items():
-        if key in drift:
+        if key in quarantined:
+            ops.append(("skip_unknown", key))
+        elif key in drift:
             ops.append(("skip_drift", key))
         elif key not in known:
             ops.append(("create", key))
         elif known[key]["hash"] != content_hash(body):
             ops.append(("update", key))
     for key, record in known.items():
-        if key not in wanted and key not in drift and _removable(record, now):
+        if key not in wanted and key not in drift and key not in quarantined and _removable(record, now):
             ops.append(("delete", key))
     return ops
 
 
-def reconcile(state, wanted, client, now):
+class IncompatibleState(ValueError):
+    """Keep an unreadable/incompatible sidecar intact and disable writes."""
+
+
+def validate_state(state):
+    if not isinstance(state, dict) or state.get('version', 1) != 1:
+        raise IncompatibleState('unsupported state version')
+    for name in ('events', 'drift', 'unknown'):
+        records = state.get(name, {})
+        if not isinstance(records, dict) or any(not isinstance(k, str) or not isinstance(v, dict)
+                                               for k, v in records.items()):
+            raise IncompatibleState('invalid ' + name)
+    for key, record in state.get('events', {}).items():
+        if (not all(isinstance(record.get(k), str) and record[k] for k in ('google_id', 'etag', 'hash', 'start'))
+                or record['google_id'] != google_id(key)):
+            raise IncompatibleState('invalid mapping')
+        try:
+            if _state_start(record).utcoffset() is None:
+                raise ValueError('timezone missing')
+        except (ValueError, TypeError):
+            raise IncompatibleState('invalid mapping start') from None
+    for key, record in state.get('unknown', {}).items():
+        if record.get('op') not in ('create', 'update', 'delete') or record.get('google_id', google_id(key)) != google_id(key):
+            raise IncompatibleState('invalid unknown')
+    recovery = state.get('recovery', {})
+    if (not isinstance(recovery, dict) or not isinstance(recovery.get('quarantined', []), list)
+            or any(not isinstance(k, str) for k in recovery.get('quarantined', []))):
+        raise IncompatibleState('invalid recovery')
+
+
+def recover_state(state, wanted, client, now, adopt=()):
+    """GET-only barrier for a loaded sidecar; no account/host source inference.
+
+    CLI uses this on every load, so copying an already checked backup cannot
+    bypass it. Coverage is exact event GETs, not an incomplete calendar listing.
+    Old unknown keys stay quarantined even after 404 or matching readback.
+    ``recovery`` is an observation, never durable permission to skip the barrier.
+    """
+    known, unknown, drift = state['events'], state.setdefault('unknown', {}), state['drift']
+    quarantined = set(state.get('recovery', {}).get('quarantined', [])) | set(unknown)
+    keys = sorted((set(known) | set(wanted) | quarantined) - (set(drift) - set(adopt) - quarantined))
+    receipt = {'status': 'partial', 'coverage': {'expected': len(keys), 'checked': 0, 'complete': False},
+               'outcomes': {}, 'quarantined': sorted(quarantined), 'at': now.isoformat()}
+    confirmed, new_drift, snapshots = {}, [], {}
+    for key in keys:
+        record = known.get(key)
+        gid = record['google_id'] if record else google_id(key)
+        try:
+            current = client.get(gid)
+        except GoogleNotFound:
+            current = {'status': 'cancelled'}
+        except (GoogleUnknown, GoogleRejected):
+            receipt['outcomes'][key] = 'unavailable'
+            continue
+        if not isinstance(current, dict):
+            receipt['outcomes'][key] = 'unavailable'
+            continue
+        if current.get('status') != 'cancelled' and (
+                current.get('id') != gid or not isinstance(current.get('etag'), str) or not current['etag']
+                or not isinstance(current.get('summary'), str) or not isinstance(current.get('description'), str)
+                or not isinstance(current.get('extendedProperties'), dict)
+                or not isinstance(current['extendedProperties'].get('private'), dict)
+                or not readback_ok(current, current)):
+            receipt['outcomes'][key] = 'unavailable'
+            continue
+        receipt['coverage']['checked'] += 1
+        snapshots[key] = current
+        if key in quarantined:
+            receipt['outcomes'][key] = 'not_found' if current.get('status') == 'cancelled' else 'unknown'
+            continue
+        kind = None
+        if current.get('status') == 'cancelled':
+            receipt['outcomes'][key] = 'not_found'
+            if record:
+                kind = 'deleted_on_google'
+        elif current.get('extendedProperties', {}).get('private', {}).get('assisthub_key') != key:
+            kind = 'id_taken_by_other_event'
+        elif record:
+            if current['etag'] != record['etag']:
+                kind = 'edited_on_google'
+            else:
+                receipt['outcomes'][key] = 'verified'
+        elif key in wanted and readback_ok(wanted[key], current) and content_hash(current) == content_hash(wanted[key]):
+            confirmed[key] = {'google_id': gid, 'etag': current['etag'], 'hash': content_hash(wanted[key]),
+                              'start': wanted[key]['start'].get('dateTime', wanted[key]['start'].get('date'))}
+            receipt['outcomes'][key] = 'confirmed_current'
+        else:
+            # A restored, unmapped old effect is not an insert retry authorization.
+            unknown[key] = {'op': 'create', 'google_id': gid, 'detail': 'restored_unmapped_event', 'at': now.isoformat()}
+            quarantined.add(key)
+            receipt['outcomes'][key] = 'unknown'
+        if kind:
+            receipt['outcomes'][key] = 'drift'
+            drift[key] = {'kind': kind, 'at': now.isoformat()}
+            new_drift.append({'key': key, 'kind': kind})
+    receipt['coverage']['complete'] = receipt['coverage']['checked'] == len(keys)
+    receipt['quarantined'] = sorted(quarantined)
+    if receipt['coverage']['complete']:
+        known.update(confirmed)
+        receipt['status'] = 'quarantined' if quarantined else 'ready'
+    state['recovery'] = receipt
+    return receipt, new_drift, snapshots
+
+
+def reconcile(state, wanted, client, now, *, recovery=False, adopt=()):
     """One pass. Mutates ``state`` and returns a summary of outcomes per op."""
+    # Restored unknowns cannot bypass the guard via the ordinary Python entry.
+    recovery = recovery or bool(state.get('unknown')) or bool(state.get('recovery'))
+    if recovery:
+        validate_state(state)
     state.setdefault("events", {})
     state.setdefault("drift", {})
     summary = {"created": 0, "updated": 0, "deleted": 0, "unchanged": 0, "drift": [], "readback_mismatch": [],
                "unknown": [], "rejected": []}
+    snapshots = {}
+    if recovery:
+        summary['recovery'], summary['drift'], snapshots = recover_state(state, wanted, client, now, adopt)
+        if not summary['recovery']['coverage']['complete']:
+            return summary
+    for key in adopt:
+        if key not in state.get('recovery', {}).get('quarantined', []) and key not in state.get('unknown', {}):
+            state['drift'].pop(key, None)
+            state['events'].pop(key, None)
     ops = plan_ops(state, wanted, now)
-    summary["unchanged"] = len(wanted) - sum(1 for op, _ in ops if op in ("create", "update", "skip_drift"))
+    summary["unchanged"] = len(wanted) - sum(1 for op, _ in ops if op in ("create", "update", "skip_drift", "skip_unknown"))
 
     def remember(key, body, got):
         state["events"][key] = {"google_id": body["id"], "etag": got.get("etag"), "hash": content_hash(body),
@@ -153,7 +273,7 @@ def reconcile(state, wanted, client, now):
 
     for op, key in ops:
         try:
-            if op == "skip_drift":
+            if op in ("skip_drift", "skip_unknown"):
                 continue
             if op == "create":
                 body = wanted[key]
@@ -173,7 +293,7 @@ def reconcile(state, wanted, client, now):
             elif op == "update":
                 body, record = wanted[key], state["events"][key]
                 try:
-                    current = client.get(record["google_id"])
+                    current = snapshots[key] if key in snapshots else client.get(record["google_id"])
                 except GoogleNotFound:
                     current = {"status": "cancelled"}
                 if current.get("status") == "cancelled":  # deleted on the phone
@@ -190,7 +310,7 @@ def reconcile(state, wanted, client, now):
             elif op == "delete":
                 record = state["events"][key]
                 try:
-                    current = client.get(record["google_id"])
+                    current = snapshots[key] if key in snapshots else client.get(record["google_id"])
                 except GoogleNotFound:
                     current = {"status": "cancelled"}
                 if current.get("status") == "cancelled":
@@ -205,11 +325,19 @@ def reconcile(state, wanted, client, now):
         except GooglePreconditionFailed:
             drifted(key, "etag_changed_during_write")
         except GoogleUnknown as exc:
-            summary["unknown"].append({"key": key, "op": op, "detail": str(exc)})
+            outcome = {"key": key, "op": op, "detail": str(exc)}
+            summary["unknown"].append(outcome)
+            state.setdefault('unknown', {})[key] = dict(op=op, google_id=google_id(key), detail=str(exc), at=now.isoformat())
+            if recovery:
+                guard = state['recovery']
+                guard['quarantined'] = sorted(set(guard['quarantined']) | {key})
+                guard['status'] = 'quarantined'
         except GoogleRejected as exc:
             summary["rejected"].append({"key": key, "op": op, "detail": str(exc)})
 
     cutoff = now - HISTORY_KEEP
-    for key in [k for k, r in state["events"].items() if _state_start(r) < cutoff]:
+    for key in [k for k, r in state["events"].items() if _state_start(r) < cutoff
+                and k not in state.get('unknown', {}) and k not in state['drift']
+                and k not in state.get('recovery', {}).get('quarantined', [])]:
         state["events"].pop(key)
     return summary

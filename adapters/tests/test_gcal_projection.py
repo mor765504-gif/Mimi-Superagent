@@ -239,7 +239,7 @@ class ReconcileTest(unittest.TestCase):
             self.assertTrue(event["extendedProperties"]["private"]["assisthub_key"])
             self.assertIn("不会覆盖你的改动", event["description"])
 
-    def test_a_retried_insert_adopts_its_own_event(self):
+    def test_unknown_insert_is_read_back_without_replaying(self):
         s = schedule([commitment()])
         self.google.fail["insert"] = GoogleUnknown("timeout after apply")
         # simulate: Google applied it but the answer was lost
@@ -247,8 +247,12 @@ class ReconcileTest(unittest.TestCase):
         self.google.events[body["id"]] = dict(body, etag='"x"')
         first = self.run_pass(s)
         self.assertEqual(len(first["unknown"]), 1)
+        self.google.calls.clear()
         second = self.run_pass(s)
-        self.assertEqual(second["created"], 1)
+        self.assertEqual(second["created"], 0)
+        self.assertEqual(second['recovery']['status'], 'quarantined')
+        self.assertEqual(self.google.calls, [('get', body['id'])])
+        self.assertIn('event:e1', self.state['unknown'])
         self.assertEqual(len(self.google.events), 1)  # no duplicate
 
     def test_replanning_with_the_same_blocks_causes_no_churn(self):
@@ -433,6 +437,16 @@ class CliTest(unittest.TestCase):
                 if op == 'insert_retry':
                     original['events'].clear()
                     path.write_text(json.dumps(original))
+                    # Collision occurs AFTER the recovery GET found no event;
+                    # an already present old unmapped effect is quarantined.
+                    old_body = dict(http.google.events.pop(projection.google_id('event:e1')))
+                    client = http.client()
+                    original_insert = client.insert
+                    def raced_insert(body):
+                        http.google.events[body['id']] = old_body
+                        return original_insert(body)
+                    client.insert = raced_insert
+                    http.client = lambda: client
                 core.data = schedule() if op == 'delete' else schedule([commitment(title='New title')])
                 http.edit_after_get = True
                 result = apply()
@@ -447,6 +461,257 @@ class CliTest(unittest.TestCase):
                 self.assertEqual(len(http.requests), before)
                 self.assertEqual(http.google.events[projection.google_id('event:e1')]['summary'],
                                  'User changed this after GET')
+
+
+class RestoreGuardTest(unittest.TestCase):
+    """Copied real sidecar -> CLI -> real CalendarClient -> synthetic HTTP."""
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.path = self.tmp / 'restored.json'
+        self.env = {'ASSISTHUB_GCAL_CALENDAR_ID': 'synthetic-calendar',
+                    'ASSISTHUB_GCAL_CREDENTIALS': str(self.tmp / 'creds.json'),
+                    'ASSISTHUB_GCAL_STATE': str(self.path)}
+        self.http = CalendarHttp()
+        self.core = CliTest.Core(schedule([commitment()]))
+        self.state = {'version': 1}
+        projection.reconcile(self.state, projection.desired_events(self.core.data), self.http.client(), NOW)
+        self.record = dict(self.state['events']['event:e1'])
+        self.gid = self.record['google_id']
+        self.http.requests.clear()
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp)
+
+    def restore(self):
+        source = self.tmp / 'backup.json'
+        source.write_text(json.dumps(self.state))
+        shutil.copy2(source, self.path)
+
+    def apply(self, *args):
+        with redirect_stdout(io.StringIO()) as out:
+            code = cli.main(['--apply', *args], env=self.env, core=self.core,
+                            client=self.http.client(), now=NOW)
+        return code, json.loads(out.getvalue())
+
+    def saved(self):
+        return json.loads(self.path.read_text())
+
+    def test_restored_unknown_never_puts_even_with_adopt_or_restart(self):
+        self.state['unknown'] = {'event:e1': {'op': 'update', 'detail': 'lost response'}}
+        self.state['drift']['event:e1'] = {'kind': 'edited_on_google', 'at': NOW.isoformat()}
+        self.restore()
+        self.core.data = schedule([commitment(title='New current title')])
+        for _ in range(2):
+            code, result = self.apply('--adopt', 'event:e1')
+            self.assertEqual(code, 0)
+            self.assertEqual([r[0] for r in self.http.requests], ['GET'])
+            self.assertEqual(self.saved()['events']['event:e1'], self.record)
+            self.assertEqual(self.saved()['unknown'], self.state['unknown'])
+            self.assertEqual(self.saved()['drift'], self.state['drift'])
+            self.assertEqual(result['recovery']['status'], 'quarantined')
+            self.assertEqual((result['created'], result['updated'], result['deleted']), (0, 0, 0))
+            self.http.requests.clear()
+
+    def test_missing_unknown_create_is_not_replayed(self):
+        self.state['events'].clear()
+        self.state['unknown'] = {'event:e1': {'op': 'create', 'google_id': self.gid}}
+        self.http.google.events.clear()
+        self.restore()
+        code, result = self.apply('--adopt', 'event:e1')
+        self.assertEqual(code, 0)
+        self.assertEqual([r[0] for r in self.http.requests], ['GET'])
+        self.assertEqual(result['recovery']['outcomes']['event:e1'], 'not_found')
+        self.assertIn('event:e1', self.saved()['unknown'])
+        self.assertEqual(result['created'], 0)
+
+    def test_unknown_delete_is_not_replayed(self):
+        self.state['unknown'] = {'event:e1': {'op': 'delete'}}
+        self.restore()
+        self.core.data = schedule()
+        self.apply('--adopt', 'event:e1')
+        self.assertEqual([r[0] for r in self.http.requests], ['GET'])
+        self.assertIn(self.gid, self.http.google.events)
+        self.assertEqual(self.saved()['events']['event:e1'], self.record)
+
+    def test_restore_checks_unchanged_mapping_for_phone_drift(self):
+        self.restore()
+        self.http.google.user_edits(self.gid, summary='Phone version')
+        code, result = self.apply()
+        self.assertEqual(code, 0)
+        self.assertEqual([r[0] for r in self.http.requests], ['GET'])
+        self.assertEqual(result['drift'], [{'key': 'event:e1', 'kind': 'edited_on_google'}])
+        self.assertEqual(self.saved()['events']['event:e1'], self.record)
+
+    def test_complete_get_phase_precedes_legitimate_projection_writes(self):
+        self.core.data = schedule([commitment(), commitment('e2')])
+        projection.reconcile(self.state, projection.desired_events(self.core.data), self.http.client(), NOW)
+        self.http.requests.clear()
+        self.restore()
+        self.core.data = schedule([commitment(title='New title'), commitment('e2', title='Second title')])
+        code, result = self.apply()
+        self.assertEqual(code, 0)
+        self.assertEqual([r[0] for r in self.http.requests[:2]], ['GET', 'GET'])
+        self.assertEqual(result['updated'], 2)
+        puts = [r for r in self.http.requests if r[0] == 'PUT']
+        self.assertEqual(len(puts), 2)
+        self.assertEqual(puts[0][2]['If-Match'], self.record['etag'])
+        self.assertEqual(result['recovery']['coverage'], {'expected': 2, 'checked': 2, 'complete': True})
+
+    def test_incomplete_get_coverage_blocks_all_writes_and_retries_readonly(self):
+        self.restore()
+        self.core.data = schedule([commitment(title='New title'), commitment('e2')])
+        original_http = self.http
+        def failed_get(method, url, headers, body, timeout_s):
+            if method == 'GET' and url.endswith(projection.google_id('event:e2')):
+                original_http.requests.append((method, url, headers, body))
+                return 503, b'{}'
+            return original_http(method, url, headers, body, timeout_s)
+        self.http.client = lambda: CalendarClient(
+            {'client_id': 'synthetic', 'client_secret': 'synthetic', 'refresh_token': 'synthetic'},
+            'synthetic-calendar', http=failed_get, clock=lambda: 0.0)
+        for _ in range(2):
+            code, result = self.apply('--adopt', 'event:e1')
+            self.assertEqual(code, 2)
+            self.assertEqual(result['recovery']['status'], 'partial')
+            self.assertFalse(result['recovery']['coverage']['complete'])
+            self.assertTrue(all(r[0] == 'GET' for r in self.http.requests))
+            self.assertEqual(self.saved()['events']['event:e1'], self.record)
+
+    def test_applied_unmapped_current_event_is_confirmed_without_post_or_put(self):
+        self.state['events'].clear()
+        self.restore()
+        code, result = self.apply()
+        self.assertEqual(code, 0)
+        self.assertEqual([r[0] for r in self.http.requests], ['GET'])
+        self.assertEqual(self.saved()['events']['event:e1'], self.record)
+        self.assertEqual(result['recovery']['outcomes']['event:e1'], 'confirmed_current')
+
+    def test_unmapped_old_effect_is_quarantined_instead_of_repaired(self):
+        self.state['events'].clear()
+        self.restore()
+        self.core.data = schedule([commitment(title='New title')])
+        code, result = self.apply('--adopt', 'event:e1')
+        self.assertEqual(code, 0)
+        self.assertEqual([r[0] for r in self.http.requests], ['GET'])
+        self.assertEqual(result['recovery']['status'], 'quarantined')
+        self.assertEqual(self.http.google.events[self.gid]['summary'], 'MGW3681 Tutorial（推断）')
+        self.assertIn('event:e1', self.saved()['unknown'])
+
+    def test_unknown_write_receipt_survives_copy_and_blocks_replay(self):
+        self.restore()
+        self.core.data = schedule([commitment(title='New title')])
+        self.http.write_status = 503
+        code, result = self.apply()
+        self.assertEqual(code, 0)
+        self.assertEqual(len(result['unknown']), 1)
+        self.assertEqual(self.saved().get('unknown', {}).get('event:e1', {}).get('op'), 'update')
+        self.state = self.saved()
+        self.restore()
+        self.http.requests.clear()
+        self.http.write_status = None
+        self.apply('--adopt', 'event:e1')
+        self.assertEqual([r[0] for r in self.http.requests], ['GET'])
+        self.assertEqual(self.http.google.events[self.gid]['summary'], 'MGW3681 Tutorial（推断）')
+
+    def test_incompatible_state_is_preserved_and_blocks_adopt(self):
+        for change in ({'version': 99}, {'unknown': ['event:e1']}, {'events': {'event:e1': {}}}):
+            with self.subTest(change=change):
+                self.state.update(change)
+                self.restore()
+                before = self.path.read_bytes()
+                code, result = self.apply('--adopt', 'event:e1')
+                self.assertEqual(code, 2)
+                self.assertEqual(result['recovery']['status'], 'incompatible')
+                self.assertEqual(self.http.requests, [])
+                self.assertEqual(self.path.read_bytes(), before)
+
+
+    def test_ordinary_projection_entry_cannot_replay_restored_unknown(self):
+        self.state['unknown'] = {'event:e1': {'op': 'update'}}
+        self.restore()
+        loaded = self.saved()
+        wanted = projection.desired_events(schedule([commitment(title='New title')]))
+        result = projection.reconcile(loaded, wanted, self.http.client(), NOW, adopt=['event:e1'])
+        self.assertEqual([r[0] for r in self.http.requests], ['GET'])
+        self.assertEqual(result['updated'], 0)
+        self.assertEqual(loaded['events']['event:e1'], self.record)
+
+    def test_partial_core_schedule_cannot_mean_no_events(self):
+        self.restore()
+        before = self.path.read_bytes()
+        self.core.tool = lambda name, args: c.make_tool_response(name, 'unknown', NOW.isoformat(), data=schedule())
+        with redirect_stdout(io.StringIO()):
+            code = cli.main(['--apply'], env=self.env, core=self.core, client=self.http.client(), now=NOW)
+        self.assertEqual(code, 2)
+        self.assertEqual(self.http.requests, [])
+        self.assertEqual(self.path.read_bytes(), before)
+
+    def test_sparse_get_cannot_be_complete_coverage(self):
+        self.state['events'].clear()
+        self.restore()
+        self.http.google.events[self.gid] = {'id': self.gid}
+        code, result = self.apply()
+        self.assertEqual(code, 2)
+        self.assertEqual(result['recovery']['status'], 'partial')
+        self.assertFalse(result['recovery']['coverage']['complete'])
+        self.assertEqual([r[0] for r in self.http.requests], ['GET'])
+
+    def test_new_unknown_is_immediately_reported_as_quarantined(self):
+        self.restore()
+        self.core.data = schedule([commitment(title='New title')])
+        self.http.write_status = 503
+        code, result = self.apply()
+        self.assertEqual(code, 0)
+        self.assertEqual(result['recovery']['status'], 'quarantined')
+        self.assertEqual(self.saved()['recovery']['quarantined'], ['event:e1'])
+
+    def test_valid_key_continues_while_old_unknown_mapping_and_history_survive(self):
+        self.state['unknown'] = {'event:e1': {'op': 'update'}}
+        self.restore()
+        self.core.data = schedule([commitment('e2')])
+        code, result = self.apply()
+        self.assertEqual(code, 0)
+        self.assertEqual(result['created'], 1)
+        self.assertEqual(self.saved()['events']['event:e1'], self.record)
+        # History retention must not erase a quarantined key's mapping or ETag.
+        loaded = self.saved()
+        projection.reconcile(loaded, {}, self.http.client(), NOW + timedelta(days=40))
+        self.assertEqual(loaded['events']['event:e1'], self.record)
+        self.assertEqual(loaded['unknown'], self.state['unknown'])
+
+    def test_confirmed_current_projection_can_change_on_next_pass(self):
+        self.state['events'].clear()
+        self.restore()
+        self.apply()
+        self.http.requests.clear()
+        self.core.data = schedule([commitment(title='New title')])
+        code, result = self.apply()
+        self.assertEqual(code, 0)
+        self.assertEqual(result['updated'], 1)
+        self.assertEqual([r[0] for r in self.http.requests], ['GET', 'PUT'])
+        self.assertEqual(self.http.requests[-1][2]['If-Match'], self.record['etag'])
+
+    def test_copied_ready_observation_does_not_authorize_skipping_get(self):
+        self.restore()
+        self.apply()
+        self.state = self.saved()
+        self.assertEqual(self.state['recovery']['status'], 'ready')
+        self.restore()
+        self.http.google.user_edits(self.gid, summary='Phone title')
+        self.http.requests.clear()
+        code, result = self.apply()
+        self.assertEqual(code, 0)
+        self.assertEqual([r[0] for r in self.http.requests], ['GET'])
+        self.assertEqual(result['drift'][0]['kind'], 'edited_on_google')
+
+    def test_unreadable_sidecar_remains_intact(self):
+        self.path.write_bytes(b'{broken-json')
+        before = self.path.read_bytes()
+        code, result = self.apply('--adopt', 'event:e1')
+        self.assertEqual(code, 2)
+        self.assertEqual(result['recovery']['status'], 'incompatible')
+        self.assertEqual(self.path.read_bytes(), before)
+        self.assertEqual(self.http.requests, [])
 
 
 class ClientTest(unittest.TestCase):

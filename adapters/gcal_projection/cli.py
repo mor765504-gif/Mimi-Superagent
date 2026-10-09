@@ -13,8 +13,12 @@ Environment:
   ASSISTHUB_GCAL_CREDENTIALS     authorized-user JSON (client_id, client_secret, refresh_token)
   ASSISTHUB_GCAL_STATE           mapping/etag/drift state file (no secrets)
 
-Exit: 0 ok (drift and unknown outcomes are reported, and the next pass retries unknown
-ones), 1 a write was rejected, 2 configuration or Core problem.
+Every apply loads the sidecar behind a GET-only recovery barrier. Old unknown
+effects remain quarantined, including with --adopt; incomplete GET coverage
+blocks the entire write phase. The recovery observation lives in the same file.
+
+Exit: 0 ok (drift/unknown quarantine is reported), 1 a write was rejected,
+2 configuration, Core, incompatible sidecar or incomplete recovery coverage.
 """
 from __future__ import annotations
 
@@ -44,6 +48,9 @@ def locked_state(path):
                 state = json.loads(path.read_text(encoding="utf-8"))
             except FileNotFoundError:
                 state = {"version": 1, "events": {}, "drift": {}}
+            except (ValueError, UnicodeError):
+                raise projection.IncompatibleState('unreadable sidecar') from None
+            projection.validate_state(state)
             yield state
             tmp = path.with_name(path.name + ".tmp")
             tmp.write_text(json.dumps(state, ensure_ascii=False, indent=1, sort_keys=True), encoding="utf-8")
@@ -54,8 +61,8 @@ def locked_state(path):
 
 def fetch_wanted(core):
     response = core.tool("get_schedule", {"days": projection.WINDOW_DAYS})
-    if response["status"] == "unavailable":
-        raise CoreError("get_schedule unavailable: %s" % response.get("error"))
+    if response["status"] != "ok":
+        raise CoreError('incomplete_schedule', "get_schedule incomplete: %s" % response['status'])
     return projection.desired_events(response["data"] or {})
 
 
@@ -103,12 +110,14 @@ def main(argv=None, env=None, core=None, client=None, now=None):
             return 2
     try:
         with locked_state(state_path) as state:
-            for key in args.adopt:
-                state.setdefault("drift", {}).pop(key, None)
-                state.setdefault("events", {}).pop(key, None)  # re-create from Core's version
-            summary = projection.reconcile(state, wanted, client, now)
+            summary = projection.reconcile(state, wanted, client, now, recovery=True, adopt=args.adopt)
+    except projection.IncompatibleState:
+        print(json.dumps({'recovery': {'status': 'incompatible', 'coverage': {'complete': False}}}))
+        return 2
     except (GoogleUnknown, GoogleRejected) as exc:  # token refresh failed before any op
         print("google: %s" % exc, file=sys.stderr)
         return 2
     print(json.dumps(summary, ensure_ascii=False))
+    if not summary['recovery']['coverage']['complete']:
+        return 2
     return 1 if summary["rejected"] else 0
