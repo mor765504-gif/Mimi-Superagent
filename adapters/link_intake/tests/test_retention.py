@@ -67,3 +67,12 @@ class RetentionTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,'domain_ownership_lookup_required'):
             retention.retain(self.ref,self.binding)
         self.assertFalse(list(self.root.iterdir()))
+
+    def test_known_absence_and_unavailable_remain_distinct_without_fallback(self):
+        from adapters.link_intake.retention import DomainReferenceNotFound,DomainReferenceUnavailable
+        with self.assertRaises(DomainReferenceNotFound):self.retention.get('domain:missing',self.binding,'read')
+        class Unavailable:
+            def resolve(self,opaque,binding):raise OSError('private lookup failure')
+        retention=Retention(self.root,self.authority,existing_records=Unavailable())
+        with self.assertRaises(DomainReferenceUnavailable):retention.get('domain:missing',self.binding,'read')
+        self.assertEqual(list(self.root.iterdir()),[])
