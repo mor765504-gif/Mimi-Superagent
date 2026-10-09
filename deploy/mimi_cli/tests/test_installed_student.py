@@ -451,7 +451,9 @@ print(json.dumps(BrokerClient(r/'b.sock').call_sync('submit_student_deadline',a,
         self.assertEqual(len(records), 1)
         record = records[0]
         self.assertEqual(record['node_version'], 'v22.23.3')
-        self.assertEqual(record['node_arch'], 'arm64')
+        expected_arch = os.environ.get('MIMI_TEST_EXPECTED_NODE_ARCH', 'arm64')
+        self.assertIn(expected_arch, ('arm64', 'x64'), 'unsupported expected Node architecture')
+        self.assertEqual(record['node_arch'], expected_arch)
         for name in ('native_entry','native_assignment','native_content'):
             self.assertTrue(Path(record[name]).is_relative_to(self.root/'app'))
         reference = dict(site_ref='synthetic-site', account_ref='synthetic-account', course_id=41, kind='course_module', object_id=71)
