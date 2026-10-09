@@ -209,6 +209,20 @@ def _load_material(material_ref, *, host_ctx, _consume=None):
     if not isinstance(material_ref, MaterialRef):
         raise _IntakeError("material_ref_required")
     material_ref.validate()
+    guard = _host_value(host_ctx, 'material_read_guard')
+    def current():
+        if guard is None:
+            if _host_value(host_ctx, 'material_authority_required', False):
+                raise _IntakeError('current_material_authority_required',status='needs_authorization')
+            return
+        from .production import MaterialAuthorityUnavailable
+        try:
+            guard.check(material_ref)
+        except PermissionError:
+            raise _IntakeError('current_material_authority_required',status='needs_authorization') from None
+        except MaterialAuthorityUnavailable:
+            raise _IntakeError('current_material_authority_unavailable',status='unavailable') from None
+    current()
     if not _safe_ref(material_ref.blob_ref):
         raise _IntakeError("unsafe_blob_ref")
     resolver = _host_value(host_ctx, "resolve_blob")
@@ -255,6 +269,7 @@ def _load_material(material_ref, *, host_ctx, _consume=None):
         after_hash = digest.hexdigest()
         if before_hash != after_hash or identity(before_stat) != identity(after_stat) or identity(after_stat) != identity(path_stat):
             raise _IntakeError("original_changed")
+        current()
     metadata = {"media_type": kind, "mime": _MIMES[kind], "size_bytes": len(data),
                 "max_file_bytes": max_bytes, "sha256_before": before_hash, "sha256_after": after_hash}
     if _consume is not None:

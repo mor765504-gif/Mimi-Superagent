@@ -74,6 +74,14 @@ class _RequestHandler(socketserver.StreamRequestHandler):
     only case that closes the connection (after replying BAD_REQUEST)."""
 
     def handle(self):
+        try:
+            self._handle_requests()
+        finally:
+            host = getattr(self.server, 'owner_server', None)
+            if host is not None:
+                host.services.material_authority.disconnect(self.connection)
+
+    def _handle_requests(self):
         while True:
             try:
                 line = self.rfile.readline(core_protocol.MAX_LINE_BYTES + 1)
@@ -167,7 +175,8 @@ class _RequestHandler(socketserver.StreamRequestHandler):
                     "report_health needs args.observations as a list of objects")
             return {"updated": st.report_health(observations)}
         if op in SERVICE_OPS:
-            return self.server.owner_server.services.call(op, args, privileged=self.server.privileged)
+            return self.server.owner_server.services.call(op, args, privileged=self.server.privileged,
+                connection=getattr(self, "connection", None))
         if op == "subscription_provider_balance":
             if not self.server.privileged:
                 raise ServiceRejected("host_only")
@@ -252,11 +261,13 @@ class CoreServer:
 
     def __init__(self, db_path, blob_dir, socket_path, *, service_scopes=None, release_factory=None, host_socket_path=None, p34_key=None,
                  tool_owner_ref="legacy", tool_scope="shared", moodle_gateway_factory=None, moodle_gateway_owner_ref=None,
-                 memory_bindings=None, mail_bindings=None, student_pack=None, student_turn_verifier=None):
+                 memory_bindings=None, mail_bindings=None, student_pack=None, student_turn_verifier=None, material_turn_verifier=None):
         from .memory_service import validate_memory_bindings
         from .interpretation import validate_mail_bindings
         from .admin_cases import validate_student_config
         student_pack = validate_student_config(student_pack)
+        if material_turn_verifier is not None and not host_socket_path:
+            raise ValueError('material_authority_need_host_socket')
         if student_pack is not None and (not host_socket_path or not os.fspath(host_socket_path).strip()):
             raise ValueError('student_pack_need_host_socket')
         memory_bindings = validate_memory_bindings(memory_bindings)
@@ -288,7 +299,8 @@ class CoreServer:
                     for key in ('site_ref','account_ref')) else None)
             self.services = CoreServiceHost(self.store, service_scopes, release_factory, p34_key=p34_key,
                 memory_bindings=memory_bindings, mail_bindings=mail_bindings, student_pack=student_pack,
-                student_turn_verifier=student_turn_verifier, moodle_identity=moodle_identity)
+                student_turn_verifier=student_turn_verifier, moodle_identity=moodle_identity,
+                material_turn_verifier=material_turn_verifier)
             _prepare_socket_dir(self.socket_path)
             _reap_stale_socket(self.socket_path)
             self._sock_server = _UnixStreamServer(self.socket_path, self.store)
@@ -320,6 +332,7 @@ class CoreServer:
         self._thread.start()
 
     def stop(self):
+        self.services.material_authority.close()
         if self._host_sock_server is not None:
             self._host_sock_server.shutdown()
             self._host_sock_server.server_close()

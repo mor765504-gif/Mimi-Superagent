@@ -25,14 +25,23 @@ def call_tool(name, arguments, *, host_ctx=None):
     if name not in specs:
         raise ValueError('unknown_tool')
     ctx = host.load_host_context() if host_ctx is None else host.load_host_context(env={}, trusted=host_ctx)
-    args = validate_arguments(arguments, specs[name]['inputSchema'], ctx)
+    clean=dict(arguments)
+    envelope=clean.pop('_material_turn',None) if ctx.get('material_authority_required') is True else None
+    args = validate_arguments(clean, specs[name]['inputSchema'], ctx)
     try:
         material = MaterialRef.from_dict(args['material_ref'])
     except (ValueError, TypeError):
         raise ValueError('invalid_material_ref') from None
     if not bound(ctx) or not callable(ctx.get('resolve_blob')) or ctx.get('blob_root') is None:
         return project(unavailable('host_blob_resolver_unconfigured'))
+    from .production import MaterialReadGuard, MaterialAuthorityUnavailable
+    guard=None
     try:
+        if ctx.get('material_authority_required') is True:
+            guard=MaterialReadGuard(ctx['material_authority_broker'],envelope,tool=name,arguments=args,
+                owner=ctx['owner_ref'],chat=ctx['chat_id'])
+            ctx.update(task_ref=guard.binding['task'],material_read_guard=guard,
+                client=None,pdf_ocr_enabled=False)
         registry = ctx.get('material_registry')
         if registry is not None:
             # Host-registered category, never a model-selected data grant.
@@ -51,8 +60,20 @@ def call_tool(name, arguments, *, host_ctx=None):
             result = video.analyze_video(material, args['question'], args.get('options', {}), host_ctx=ctx, client=ctx['client'])
     except PermissionError:
         result = CapabilityResult('needs_authorization', None, (), ('media_access_denied',), (), None)
+    except MaterialAuthorityUnavailable:
+        result = unavailable('current_material_authority_unavailable')
     except Exception:
         result = unavailable('multimodal_host_capability_failed')
+    finally:
+        if guard is not None:
+            # Dispose the invocation even on consumer failure; only a current
+            # release decision may hand result data to the caller.
+            try:
+                guard.release()
+            except PermissionError:
+                result = CapabilityResult('needs_authorization', None, (), ('media_access_denied',), (), None)
+            except MaterialAuthorityUnavailable:
+                result = unavailable('current_material_authority_unavailable')
     return project(result)
 
 

@@ -156,10 +156,12 @@ class GatewayTests(unittest.IsolatedAsyncioTestCase):
         pid = json.loads((await holders[0][0]({'op': 'session_turn', 'prompt': 'x'}))['text'])['pid']
         holders[0][1].close()
         for _ in range(50):
-            if not alive(pid):
+            # Child exit precedes pipe cleanup and release of the session slot.
+            if not alive(pid) and self.fx.gateway.active == 1:
                 break
             await asyncio.sleep(0.1)
         self.assertFalse(alive(pid))
+        self.assertEqual(self.fx.gateway.active, 1)
         self.assertEqual(await ask({'op': 'session_start', 'model': MEDIUM, 'schema': SCHEMA}), {'ok': True})
 
     async def test_socket_is_not_world_accessible(self):

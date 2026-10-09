@@ -31,6 +31,46 @@ CREDENTIAL_REF = 'school:bailian:cn-beijing:default'
 TOOLS = ('inspect_media', 'parse_document', 'transcribe_audio', 'inspect_visual', 'analyze_video')
 
 
+class MaterialAuthorityUnavailable(Exception):
+    pass
+
+
+class MaterialReadGuard:
+    """Real current Core decisions via the existing narrow broker, never a grant cache."""
+    def __init__(self,path,envelope,*,tool,arguments,owner,chat):
+        from adapters.secretary_school.broker import BrokerClient
+        if (not isinstance(envelope,dict) or set(envelope)!={'payload','credential'} or
+                not isinstance(envelope['payload'],dict)):
+            raise PermissionError('native_material_envelope_required')
+        payload=envelope['payload']
+        if (payload.get('tool')!=tool or payload.get('arguments')!=arguments or
+                not isinstance(payload.get('binding'),dict) or
+                payload['binding'].get('owner')!=owner or payload['binding'].get('chat')!=chat):
+            raise PermissionError('native_material_invocation_mismatch')
+        self.client=BrokerClient(path,timeout=2)
+        result=self._call('begin',envelope)
+        self.binding=result['binding']
+        self.query=dict(ticket=result['ticket'],binding=self.binding,
+            material=payload['material'],action=payload['action'])
+
+    def _call(self,operation,args):
+        try:
+            response=self.client.call_sync('material_'+operation,args,{})
+        except Exception:
+            raise MaterialAuthorityUnavailable('current_material_authority_unavailable') from None
+        if response['status']=='unavailable':raise MaterialAuthorityUnavailable('current_material_authority_unavailable')
+        if response['status']!='ok':raise PermissionError('current_material_authority_required')
+        return response['data']
+
+    def check(self,material):
+        if material.to_dict()!=self.query['material'] or self._call('check',self.query).get('allowed') is not True:
+            raise PermissionError('current_material_authority_required')
+
+    def release(self):
+        if self._call('release',self.query).get('allowed') is not True:
+            raise PermissionError('current_material_authority_required')
+
+
 def private_root(root):
     root = Path(root)
     if not root.is_absolute() or root.resolve() != root or not root.is_dir():
@@ -381,6 +421,11 @@ def load_host_context():
     if not all(isinstance(v,str) and v.strip() for v in (owner,chat)): raise ValueError('host_identity_required')
     root = private_root(config['blob_root'])
     registry, sink = MaterialRegistry(root,owner), MonthlyBudget(root)
+    required=config.get('material_authority_required',False)
+    if type(required) is not bool:raise ValueError('material_authority_boolean_required')
+    broker=config.get('material_authority_broker')
+    if required and (not isinstance(broker,str) or not Path(broker).is_absolute()):
+        raise ValueError('material_authority_broker_required')
     from .media import MediaTools
     task, attempt = 'school-media:'+uuid.uuid4().hex, 'school-attempt:'+uuid.uuid4().hex
     def artifact_sink(*, attempt_id, material_ref, content, mime):
@@ -393,6 +438,7 @@ def load_host_context():
             atomic_json(path,json.loads(content))
         return 'blob:'+filename
     return dict(owner_ref=owner,chat_id=chat,task_ref=task,attempt_id=attempt,
+        material_authority_required=required,material_authority_broker=broker,
         blob_root=root,resolve_blob=registry.resolve,material_registry=registry,
         transport=FreeOnlyTransport(confirmed=config.get('free_quota_only_confirmed',False)),
         usage_sink=sink,job_store=JobStore(root),artifact_sink=artifact_sink,
