@@ -2,7 +2,8 @@
 
 Restricts deployment execution to owner-signed approval payloads using OpenSSH
 namespace 'assisthub-release-v1'. Enforces non-root artifact unpacking, safe path
-traversal checks, decompression limit checks, and idempotent replay protection.
+traversal checks, decompression limit checks, time validity windows, and idempotent
+atomic CAS replay protection.
 
 Contracts: ReleaseApprovalV1, ReleasePolicyV1.
 """
@@ -17,6 +18,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import time
 import zipfile
 from typing import Any, Callable, Dict, List, Optional, Tuple, Union
 
@@ -34,6 +36,10 @@ REQUIRED_POLICY_KEYS = {
     "max_artifact_size_bytes",
     "max_extracted_size_bytes",
     "max_file_count",
+}
+
+OPTIONAL_POLICY_KEYS = {
+    "max_validity_seconds",
 }
 
 REQUIRED_PAYLOAD_KEYS = {
@@ -57,7 +63,7 @@ def validate_release_policy(policy: Dict[str, Any]) -> None:
     if not isinstance(policy, dict):
         raise ValueError("release policy must be a dictionary")
 
-    extra = set(policy.keys()) - REQUIRED_POLICY_KEYS
+    extra = set(policy.keys()) - (REQUIRED_POLICY_KEYS | OPTIONAL_POLICY_KEYS)
     if extra:
         raise ValueError(f"unrecognized release policy keys: {sorted(extra)}")
 
@@ -98,6 +104,11 @@ def validate_release_policy(policy: Dict[str, Any]) -> None:
         if not isinstance(val, int) or val <= 0:
             raise ValueError(f"policy limit {key!r} must be a positive non-zero integer")
 
+    if "max_validity_seconds" in policy:
+        mvs = policy["max_validity_seconds"]
+        if not isinstance(mvs, int) or mvs <= 0:
+            raise ValueError("policy limit 'max_validity_seconds' must be a positive non-zero integer")
+
 
 def validate_release_request(
     payload: Dict[str, Any], policy: Dict[str, Any], now: Optional[int] = None
@@ -105,6 +116,7 @@ def validate_release_request(
     """Validate ReleaseApprovalV1 payload against schema and policy.
 
     Returns a clean normalized copy of the payload.
+    Strictly verifies time validity window and expiration.
     """
     validate_release_policy(policy)
 
@@ -161,11 +173,20 @@ def validate_release_request(
     if len(set(service_ids)) != len(service_ids):
         raise ValueError("duplicate service_ids specified in release approval")
 
+    # Time validation: defaults to current epoch seconds if now is None
+    current_time = int(time.time()) if now is None else int(now)
     expires_at = payload["expires_at"]
     if not isinstance(expires_at, int) or expires_at <= 0:
         raise ValueError(f"expires_at must be a positive integer timestamp, got {expires_at!r}")
-    if now is not None and now > expires_at:
-        raise ValueError(f"release approval expired at {expires_at} (current time {now})")
+    if expires_at <= current_time:
+        raise ValueError(f"release approval expired at {expires_at} (current time {current_time})")
+
+    # Guard against excessively long-lived / far-future approvals
+    max_validity = policy.get("max_validity_seconds", 86400)
+    if expires_at - current_time > max_validity:
+        raise ValueError(
+            f"release approval validity window too long: {expires_at - current_time}s exceeds maximum allowed validity of {max_validity}s"
+        )
 
     nonce = payload["nonce"]
     if not isinstance(nonce, str) or not NONCE_RE.match(nonce):
@@ -368,52 +389,119 @@ def verify_and_unpack_artifact(
 
 
 class NonceStore:
-    """Persistent storage for nonces to prevent replay attacks and allow idempotent retries."""
+    """Persistent storage for nonces with Compare-And-Swap (CAS) semantics.
+
+    Prevents replay attacks, rejects concurrent runs on the same nonce,
+    and returns idempotent execution receipts upon identical retries.
+    """
 
     def __init__(self, state_dir: str):
         self.nonces_dir = os.path.join(state_dir, "nonces")
         os.makedirs(self.nonces_dir, exist_ok=True)
 
     def _nonce_file(self, nonce: str) -> str:
-        # Sanitize filename
         safe_name = re.sub(r"[^a-zA-Z0-9_\-]", "_", nonce)
         return os.path.join(self.nonces_dir, f"{safe_name}.json")
 
-    def check_and_record(
+    def lookup(self, nonce: str, payload_hash: str) -> Optional[Dict[str, Any]]:
+        """Look up existing nonce record.
+
+        Returns completed cached receipt if already executed.
+        Raises ValueError if replay attack detected.
+        Raises RuntimeError if concurrent execution is currently in progress.
+        Returns None if nonce is new.
+        """
+        nfile = self._nonce_file(nonce)
+        if not os.path.isfile(nfile):
+            return None
+
+        try:
+            with open(nfile, "r", encoding="utf-8") as f:
+                data = json.load(f)
+        except (json.JSONDecodeError, OSError):
+            return None
+
+        if data.get("payload_hash") != payload_hash:
+            raise ValueError(f"replay attack detected: nonce {nonce!r} was already used with different payload")
+
+        if data.get("status") == "COMPLETED":
+            return data
+
+        if data.get("status") == "IN_PROGRESS":
+            reserved_at = data.get("reserved_at", 0)
+            if int(time.time()) - reserved_at < 300:
+                raise RuntimeError(f"concurrent execution in progress for nonce {nonce!r}")
+            # Stale lock: can be reclaimed
+            return None
+
+        return None
+
+    def reserve(self, nonce: str, payload_hash: str, payload: Dict[str, Any]) -> None:
+        """Atomically reserve nonce prior to executing side-effects (CAS pattern)."""
+        nfile = self._nonce_file(nonce)
+        record = {
+            "nonce": nonce,
+            "payload_hash": payload_hash,
+            "commit_sha": payload["commit_sha"],
+            "actions": payload["actions"],
+            "service_ids": payload["service_ids"],
+            "status": "IN_PROGRESS",
+            "reserved_at": int(time.time()),
+        }
+
+        try:
+            fd = os.open(nfile, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                json.dump(record, f, indent=2)
+        except FileExistsError:
+            with open(nfile, "r", encoding="utf-8") as f:
+                data = json.load(f)
+            if data.get("payload_hash") != payload_hash:
+                raise ValueError(f"replay attack detected: nonce {nonce!r} was already used with different payload")
+            if data.get("status") == "COMPLETED":
+                return
+            reserved_at = data.get("reserved_at", 0)
+            if int(time.time()) - reserved_at < 300:
+                raise RuntimeError(f"concurrent execution in progress for nonce {nonce!r}")
+            # Overwrite stale reservation
+            tmp = f"{nfile}.tmp.{os.getpid()}"
+            with open(tmp, "w", encoding="utf-8") as f:
+                json.dump(record, f, indent=2)
+            os.replace(tmp, nfile)
+
+    def finalize(
         self,
         nonce: str,
         payload_hash: str,
         payload: Dict[str, Any],
-        dry_run: bool = False,
-    ) -> Optional[Dict[str, Any]]:
-        """Check if nonce exists.
+        execution_result: Dict[str, Any],
+    ) -> Dict[str, Any]:
+        """Atomically finalize completed execution receipt for this nonce."""
+        nfile = self._nonce_file(nonce)
+        tmp = f"{nfile}.tmp.{os.getpid()}"
+        receipt = {
+            "nonce": nonce,
+            "payload_hash": payload_hash,
+            "commit_sha": payload["commit_sha"],
+            "actions": payload["actions"],
+            "service_ids": payload["service_ids"],
+            "status": "COMPLETED",
+            "completed_at": int(time.time()),
+            "execution": execution_result,
+        }
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(receipt, f, indent=2)
+        os.replace(tmp, nfile)
+        return receipt
 
-        If exists with same payload_hash, returns cached receipt.
-        If exists with differing payload_hash, raises ValueError (replay attack).
-        If new and not dry_run, atomically saves record.
-        """
+    def release(self, nonce: str, error_msg: str) -> None:
+        """Release reservation upon execution failure so nonces are not poisoned."""
         nfile = self._nonce_file(nonce)
         if os.path.isfile(nfile):
-            with open(nfile, "r", encoding="utf-8") as f:
-                data = json.load(f)
-            if data.get("payload_hash") == payload_hash:
-                return data
-            raise ValueError(f"replay attack detected: nonce {nonce!r} was already used with different payload")
-
-        if not dry_run:
-            record = {
-                "nonce": nonce,
-                "payload_hash": payload_hash,
-                "commit_sha": payload["commit_sha"],
-                "actions": payload["actions"],
-                "service_ids": payload["service_ids"],
-                "status": "RECORDED",
-            }
-            tmp_file = f"{nfile}.tmp.{os.getpid()}"
-            with open(tmp_file, "w", encoding="utf-8") as f:
-                json.dump(record, f, indent=2)
-            os.replace(tmp_file, nfile)
-        return None
+            try:
+                os.unlink(nfile)
+            except OSError:
+                pass
 
 
 def execute_release_action(
@@ -422,12 +510,14 @@ def execute_release_action(
     artifact_path: Optional[str] = None,
     dry_run: bool = True,
     systemctl_runner: Optional[Callable[[List[str]], Tuple[int, str]]] = None,
+    now: Optional[int] = None,
 ) -> Dict[str, Any]:
     """Execute validated release actions strictly within designated bounds.
 
     Pure/mockable systemctl execution with shell=False.
     """
-    normalized = validate_release_request(payload, policy)
+    normalized = validate_release_request(payload, policy, now=now)
+
     commit_sha = normalized["commit_sha"]
     actions = normalized["actions"]
     service_ids = normalized["service_ids"]
@@ -583,42 +673,93 @@ def process_release_guard(
     payload_bytes = canonical_payload_bytes(normalized)
     payload_hash = hashlib.sha256(payload_bytes).hexdigest()
 
-    # Replay check
+    has_side_effects = any(a in ("install", "activate", "rollback") for a in normalized["actions"])
+
+    # Read-only path (e.g. status) does not require nonce reservation or side-effect signatures
+    if not has_side_effects:
+        if signature_input:
+            verify_release_signature(
+                payload_bytes,
+                signature_input,
+                policy["allowed_signers_file"],
+                policy["allowed_principal"],
+            )
+        exec_result = execute_release_action(
+            normalized,
+            policy,
+            artifact_path=artifact_path,
+            dry_run=dry_run,
+            systemctl_runner=systemctl_runner,
+            now=now,
+        )
+
+        return {
+            "status": "SUCCESS",
+            "payload_hash": payload_hash,
+            "execution": exec_result,
+        }
+
+    # Side-effect path (install, activate, rollback)
     nonce_store = NonceStore(policy["state_dir"])
-    cached = nonce_store.check_and_record(
-        normalized["nonce"], payload_hash, normalized, dry_run=dry_run
-    )
+
+    # 1. Check if already completed (idempotent readback)
+    cached = nonce_store.lookup(normalized["nonce"], payload_hash)
     if cached is not None:
         return {
             "status": "IDEMPOTENT_RECEIPT",
             "cached": cached,
         }
 
-    # Verify signature if side-effects are requested (or if signature is provided)
-    has_side_effects = any(a in ("install", "activate", "rollback") for a in normalized["actions"])
-    if has_side_effects or signature_input:
-        if not signature_input:
-            raise ValueError("actions with side-effects require cryptographic owner signature")
-        verify_release_signature(
-            payload_bytes,
-            signature_input,
-            policy["allowed_signers_file"],
-            policy["allowed_principal"],
+    # 2. MUST verify cryptographic signature BEFORE touching disk or reserving nonce
+    if not signature_input:
+        raise ValueError("actions with side-effects require cryptographic owner signature")
+    verify_release_signature(
+        payload_bytes,
+        signature_input,
+        policy["allowed_signers_file"],
+        policy["allowed_principal"],
+    )
+
+    # 3. Dry-run does not mutate nonce or server state
+    if dry_run:
+        exec_result = execute_release_action(
+            normalized,
+            policy,
+            artifact_path=artifact_path,
+            dry_run=True,
+            systemctl_runner=systemctl_runner,
+            now=now,
+        )
+        return {
+            "status": "SUCCESS",
+            "payload_hash": payload_hash,
+            "execution": exec_result,
+        }
+
+    # 4. Atomic reservation & execution (CAS pattern)
+    nonce_store.reserve(normalized["nonce"], payload_hash, normalized)
+    try:
+        exec_result = execute_release_action(
+            normalized,
+            policy,
+            artifact_path=artifact_path,
+            dry_run=False,
+            systemctl_runner=systemctl_runner,
+            now=now,
         )
 
-    # Execute
-    exec_result = execute_release_action(
-        normalized,
-        policy,
-        artifact_path=artifact_path,
-        dry_run=dry_run,
-        systemctl_runner=systemctl_runner,
-    )
-    return {
-        "status": "SUCCESS",
-        "payload_hash": payload_hash,
-        "execution": exec_result,
-    }
+        receipt = nonce_store.finalize(
+            normalized["nonce"], payload_hash, normalized, exec_result
+        )
+        return {
+            "status": "SUCCESS",
+            "payload_hash": payload_hash,
+            "execution": exec_result,
+            "receipt": receipt,
+        }
+    except Exception as exc:
+        nonce_store.release(normalized["nonce"], str(exc))
+        raise
 
 
 def main() -> None:

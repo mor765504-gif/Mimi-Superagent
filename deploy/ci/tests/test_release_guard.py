@@ -1,8 +1,8 @@
 """Unit tests for AssistHub Release Guard (ReleaseApprovalV1).
 
-Tests contract validation, OpenSSH signature verification with synthetic keys,
-safe artifact unpacking (path traversal, symlinks, zip bombs), idempotent nonce replay,
-and bounded execution.
+Tests contract validation, strict time validity windows, OpenSSH signature verification
+with synthetic keys, safe artifact unpacking (path traversal, symlinks, zip bombs),
+atomic CAS nonce lifecycle, replay prevention, and bounded execution.
 """
 import hashlib
 import io
@@ -12,9 +12,9 @@ import shutil
 import subprocess
 import tarfile
 import tempfile
+import time
 from typing import Tuple
 import unittest
-
 import zipfile
 
 from deploy.ci.release_guard import (
@@ -49,10 +49,11 @@ def sample_policy(tmp_dir: str) -> dict:
         "max_artifact_size_bytes": 10 * 1024 * 1024,
         "max_extracted_size_bytes": 20 * 1024 * 1024,
         "max_file_count": 500,
+        "max_validity_seconds": 86400,
     }
 
 
-def sample_approval() -> dict:
+def sample_approval(now: int = 1700000000) -> dict:
     return {
         "version": 1,
         "target_ref": "refs/heads/main",
@@ -60,7 +61,7 @@ def sample_approval() -> dict:
         "artifact_sha256": "b" * 64,
         "actions": ["install", "activate"],
         "service_ids": ["assisthub-core"],
-        "expires_at": 1893456000,
+        "expires_at": now + 3600,
         "nonce": "test-nonce-12345678",
     }
 
@@ -92,67 +93,90 @@ class TestReleasePolicyValidation(unittest.TestCase):
         with self.assertRaises(ValueError):
             validate_release_policy(p)
 
+    def test_reject_invalid_max_validity_seconds(self):
+        for bad in [0, -1, "3600", 1.5]:
+            p = dict(self.policy, max_validity_seconds=bad)
+            with self.assertRaises(ValueError):
+                validate_release_policy(p)
+
 
 class TestReleaseApprovalValidation(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.mkdtemp()
         self.policy = sample_policy(self.tmp)
-        self.approval = sample_approval()
+        self.now = 1700000000
+        self.approval = sample_approval(self.now)
 
     def tearDown(self):
         shutil.rmtree(self.tmp, ignore_errors=True)
 
     def test_valid_approval(self):
-        norm = validate_release_request(self.approval, self.policy, now=1700000000)
+        norm = validate_release_request(self.approval, self.policy, now=self.now)
         self.assertEqual(norm["version"], 1)
         self.assertEqual(norm["commit_sha"], "a" * 40)
+        self.assertEqual(norm["expires_at"], self.now + 3600)
+
+    def test_valid_approval_default_now(self):
+        # When now is omitted, should use current time
+        app = dict(self.approval, expires_at=int(time.time()) + 1800)
+        norm = validate_release_request(app, self.policy)
+        self.assertGreater(norm["expires_at"], int(time.time()))
 
     def test_reject_unsupported_version(self):
         app = dict(self.approval, version=2)
         with self.assertRaises(ValueError):
-            validate_release_request(app, self.policy)
+            validate_release_request(app, self.policy, now=self.now)
 
     def test_reject_disallowed_target_ref(self):
         app = dict(self.approval, target_ref="refs/heads/feature-evil")
         with self.assertRaises(ValueError) as ctx:
-            validate_release_request(app, self.policy)
+            validate_release_request(app, self.policy, now=self.now)
         self.assertIn("does not match any allowed target ref", str(ctx.exception))
 
     def test_reject_invalid_commit_sha(self):
         for bad_sha in ["short", "g" * 40, "a" * 39, "a" * 41]:
             app = dict(self.approval, commit_sha=bad_sha)
             with self.assertRaises(ValueError):
-                validate_release_request(app, self.policy)
+                validate_release_request(app, self.policy, now=self.now)
 
     def test_reject_invalid_artifact_sha(self):
         for bad_sha in ["short", "z" * 64, "b" * 63]:
             app = dict(self.approval, artifact_sha256=bad_sha)
             with self.assertRaises(ValueError):
-                validate_release_request(app, self.policy)
+                validate_release_request(app, self.policy, now=self.now)
 
     def test_reject_unrecognized_action(self):
         for bad_act in ["restart_all", "delete_database", "sudo_sh", "reboot"]:
             app = dict(self.approval, actions=[bad_act])
             with self.assertRaises(ValueError):
-                validate_release_request(app, self.policy)
+                validate_release_request(app, self.policy, now=self.now)
 
     def test_reject_disallowed_service(self):
         app = dict(self.approval, service_ids=["arbitrary-daemon"])
         with self.assertRaises(ValueError) as ctx:
-            validate_release_request(app, self.policy)
+            validate_release_request(app, self.policy, now=self.now)
         self.assertIn("is not allowed by policy", str(ctx.exception))
 
     def test_reject_expired_approval(self):
-        app = dict(self.approval, expires_at=1700000000)
+        # Expiration at or before now
+        for bad_exp in [self.now, self.now - 1, self.now - 3600]:
+            app = dict(self.approval, expires_at=bad_exp)
+            with self.assertRaises(ValueError) as ctx:
+                validate_release_request(app, self.policy, now=self.now)
+            self.assertIn("expired", str(ctx.exception))
+
+    def test_reject_excessive_validity_window(self):
+        # Expiration exceeding max_validity_seconds (86400)
+        app = dict(self.approval, expires_at=self.now + 86401)
         with self.assertRaises(ValueError) as ctx:
-            validate_release_request(app, self.policy, now=1700000001)
-        self.assertIn("expired", str(ctx.exception))
+            validate_release_request(app, self.policy, now=self.now)
+        self.assertIn("validity window too long", str(ctx.exception))
 
     def test_reject_invalid_nonce(self):
         for bad_nonce in ["short", "bad characters!@#$", ""]:
             app = dict(self.approval, nonce=bad_nonce)
             with self.assertRaises(ValueError):
-                validate_release_request(app, self.policy)
+                validate_release_request(app, self.policy, now=self.now)
 
 
 class TestSignatureVerification(unittest.TestCase):
@@ -285,29 +309,51 @@ class TestNonceStoreAndReplay(unittest.TestCase):
     def tearDown(self):
         shutil.rmtree(self.tmp, ignore_errors=True)
 
-    def test_new_nonce_recorded(self):
-        cached = self.store.check_and_record("nonce-001", "hash-abc", self.payload, dry_run=False)
-        self.assertIsNone(cached)
+    def test_lookup_on_new_nonce_returns_none(self):
+        res = self.store.lookup("nonce-001", "hash-abc")
+        self.assertIsNone(res)
 
-    def test_idempotent_retry_returns_cached_receipt(self):
-        self.store.check_and_record("nonce-001", "hash-abc", self.payload, dry_run=False)
-        cached = self.store.check_and_record("nonce-001", "hash-abc", self.payload, dry_run=False)
+    def test_reserve_and_finalize_flow(self):
+        self.store.reserve("nonce-001", "hash-abc", self.payload)
+        receipt = self.store.finalize(
+            "nonce-001", "hash-abc", self.payload, {"status": "SUCCESS", "services": {}}
+        )
+        self.assertEqual(receipt["status"], "COMPLETED")
+        self.assertIn("completed_at", receipt)
+
+        # Idempotent lookup returns completed receipt
+        cached = self.store.lookup("nonce-001", "hash-abc")
         self.assertIsNotNone(cached)
-        self.assertEqual(cached["nonce"], "nonce-001")
-        self.assertEqual(cached["payload_hash"], "hash-abc")
+        self.assertEqual(cached["status"], "COMPLETED")
+        self.assertEqual(cached["execution"]["status"], "SUCCESS")
 
     def test_replay_with_different_payload_rejected(self):
-        self.store.check_and_record("nonce-001", "hash-abc", self.payload, dry_run=False)
+        self.store.reserve("nonce-001", "hash-abc", self.payload)
+        self.store.finalize("nonce-001", "hash-abc", self.payload, {})
         with self.assertRaises(ValueError) as ctx:
-            self.store.check_and_record("nonce-001", "hash-different", self.payload, dry_run=False)
+            self.store.lookup("nonce-001", "hash-different")
         self.assertIn("replay attack detected", str(ctx.exception))
+
+    def test_concurrent_reservation_rejected(self):
+        self.store.reserve("nonce-concurrent", "hash-abc", self.payload)
+        # Immediate second reservation should raise RuntimeError
+        with self.assertRaises(RuntimeError) as ctx:
+            self.store.reserve("nonce-concurrent", "hash-abc", self.payload)
+        self.assertIn("concurrent execution in progress", str(ctx.exception))
+
+    def test_failed_execution_releases_reservation(self):
+        self.store.reserve("nonce-fail", "hash-abc", self.payload)
+        self.store.release("nonce-fail", "execution error")
+        # After release, nonce is clean and can be reserved again
+        self.assertIsNone(self.store.lookup("nonce-fail", "hash-abc"))
 
 
 class TestExecutionWorkflow(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.mkdtemp()
         self.policy = sample_policy(self.tmp)
-        self.approval = sample_approval()
+        self.now = 1700000000
+        self.approval = sample_approval(self.now)
         self.systemctl_calls = []
 
     def tearDown(self):
@@ -319,22 +365,22 @@ class TestExecutionWorkflow(unittest.TestCase):
 
     def test_dry_run_does_not_mutate_or_call_systemctl(self):
         res = execute_release_action(
-            self.approval, self.policy, artifact_path="/tmp/fake.zip", dry_run=True, systemctl_runner=self.fake_systemctl
+            self.approval, self.policy, artifact_path="/tmp/fake.zip", dry_run=True, systemctl_runner=self.fake_systemctl, now=self.now
         )
+
         self.assertTrue(res["dry_run"])
         self.assertEqual(len(self.systemctl_calls), 0)
 
     def test_status_action(self):
         app = dict(self.approval, actions=["status"])
         res = execute_release_action(
-            app, self.policy, dry_run=False, systemctl_runner=self.fake_systemctl
+            app, self.policy, dry_run=False, systemctl_runner=self.fake_systemctl, now=self.now
         )
         self.assertEqual(len(self.systemctl_calls), 1)
         self.assertEqual(self.systemctl_calls[0], ["is-active", "assisthub-core.service"])
         self.assertIn("assisthub-core", res["services"])
 
     def test_install_activate_rollback_flow(self):
-        # 1. Create a dummy artifact
         zip_path = os.path.join(self.tmp, "artifact.zip")
         with zipfile.ZipFile(zip_path, "w") as zf:
             zf.writestr("server.py", b"print('v1')")
@@ -344,7 +390,7 @@ class TestExecutionWorkflow(unittest.TestCase):
         # Phase 1: Install & Activate v1
         app_v1 = dict(self.approval, commit_sha="1" * 40, artifact_sha256=sha, actions=["install", "activate"])
         res_v1 = execute_release_action(
-            app_v1, self.policy, artifact_path=zip_path, dry_run=False, systemctl_runner=self.fake_systemctl
+            app_v1, self.policy, artifact_path=zip_path, dry_run=False, systemctl_runner=self.fake_systemctl, now=self.now
         )
         core_root = self.policy["allowed_services"]["assisthub-core"]["install_root"]
         self.assertTrue(os.path.islink(os.path.join(core_root, "current")))
@@ -358,7 +404,7 @@ class TestExecutionWorkflow(unittest.TestCase):
         self.systemctl_calls.clear()
         app_v2 = dict(self.approval, commit_sha="2" * 40, artifact_sha256=sha, actions=["install", "activate"])
         res_v2 = execute_release_action(
-            app_v2, self.policy, artifact_path=zip_path, dry_run=False, systemctl_runner=self.fake_systemctl
+            app_v2, self.policy, artifact_path=zip_path, dry_run=False, systemctl_runner=self.fake_systemctl, now=self.now
         )
         self.assertEqual(
             os.path.realpath(os.path.join(core_root, "current")),
@@ -369,14 +415,123 @@ class TestExecutionWorkflow(unittest.TestCase):
         self.systemctl_calls.clear()
         app_rb = dict(self.approval, commit_sha="2" * 40, actions=["rollback"])
         res_rb = execute_release_action(
-            app_rb, self.policy, dry_run=False, systemctl_runner=self.fake_systemctl
+            app_rb, self.policy, dry_run=False, systemctl_runner=self.fake_systemctl, now=self.now
         )
-        # Should now point back to v1
         self.assertEqual(
             os.path.realpath(os.path.join(core_root, "current")),
             os.path.realpath(os.path.join(core_root, "releases", "1" * 40)),
         )
         self.assertIn(["restart", "assisthub-core.service"], self.systemctl_calls)
+
+
+
+class TestProcessReleaseGuardEndToEnd(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.policy = sample_policy(self.tmp)
+        self.policy_file = os.path.join(self.tmp, "policy.json")
+        with open(self.policy_file, "w") as f:
+            json.dump(self.policy, f)
+
+        # Setup SSH signing key
+        self.key_path = os.path.join(self.tmp, "id_ed25519")
+        subprocess.run(
+            ["ssh-keygen", "-t", "ed25519", "-N", "", "-f", self.key_path, "-C", "owner"],
+            check=True,
+            capture_output=True,
+        )
+        with open(f"{self.key_path}.pub", "r") as f:
+            pub_key = f.read().strip()
+        with open(self.policy["allowed_signers_file"], "w") as f:
+            f.write(f"owner@assisthub {pub_key}\n")
+
+        self.now = 1700000000
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def _sign(self, data: bytes) -> bytes:
+        doc = os.path.join(self.tmp, "doc.bin")
+        with open(doc, "wb") as f:
+            f.write(data)
+        subprocess.run(
+            ["ssh-keygen", "-Y", "sign", "-f", self.key_path, "-n", "assisthub-release-v1", doc],
+            check=True,
+            capture_output=True,
+        )
+        with open(f"{doc}.sig", "rb") as f:
+            return f.read()
+
+    def test_bad_signature_does_not_consume_nonce(self):
+        app = sample_approval(self.now)
+        app_file = os.path.join(self.tmp, "app.json")
+        with open(app_file, "w") as f:
+            json.dump(app, f)
+
+        bad_sig = b"bad signature data"
+        with self.assertRaises(ValueError):
+            process_release_guard(
+                self.policy_file,
+                app_file,
+                signature_input=bad_sig,
+                dry_run=False,
+                now=self.now,
+            )
+
+        # Nonce store must still have no record for this nonce
+        store = NonceStore(self.policy["state_dir"])
+        nfile = store._nonce_file(app["nonce"])
+        self.assertFalse(os.path.exists(nfile))
+
+    def test_end_to_end_signed_execution_and_idempotent_readback(self):
+        zip_path = os.path.join(self.tmp, "art.zip")
+        with zipfile.ZipFile(zip_path, "w") as zf:
+            zf.writestr("test.txt", b"production")
+        with open(zip_path, "rb") as f:
+            sha = hashlib.sha256(f.read()).hexdigest()
+
+        app = sample_approval(self.now)
+        app["artifact_sha256"] = sha
+        app_file = os.path.join(self.tmp, "app.json")
+        with open(app_file, "w") as f:
+            json.dump(app, f)
+
+        canonical = canonical_payload_bytes(validate_release_request(app, self.policy, now=self.now))
+        sig = self._sign(canonical)
+
+        calls = []
+        def fake_sys(args):
+            calls.append(list(args))
+            return 0, "active"
+
+        # First run: should execute and return SUCCESS
+        res = process_release_guard(
+            self.policy_file,
+            app_file,
+            signature_input=sig,
+            artifact_path=zip_path,
+            dry_run=False,
+            now=self.now,
+            systemctl_runner=fake_sys,
+        )
+        self.assertEqual(res["status"], "SUCCESS")
+        self.assertIn("receipt", res)
+        self.assertEqual(res["receipt"]["status"], "COMPLETED")
+
+        # Second run with same approval & nonce: should return IDEMPOTENT_RECEIPT without re-running systemctl
+        calls.clear()
+        res2 = process_release_guard(
+            self.policy_file,
+            app_file,
+            signature_input=sig,
+            artifact_path=zip_path,
+            dry_run=False,
+            now=self.now,
+            systemctl_runner=fake_sys,
+        )
+        self.assertEqual(res2["status"], "IDEMPOTENT_RECEIPT")
+        self.assertEqual(res2["cached"]["status"], "COMPLETED")
+        self.assertEqual(len(calls), 0)  # No duplicate execution!
 
 
 if __name__ == "__main__":
