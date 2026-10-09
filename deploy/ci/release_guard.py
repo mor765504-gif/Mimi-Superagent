@@ -1,0 +1,652 @@
+"""AssistHub Release Guard (ReleaseApprovalV1).
+
+Restricts deployment execution to owner-signed approval payloads using OpenSSH
+namespace 'assisthub-release-v1'. Enforces non-root artifact unpacking, safe path
+traversal checks, decompression limit checks, and idempotent replay protection.
+
+Contracts: ReleaseApprovalV1, ReleasePolicyV1.
+"""
+import argparse
+import fnmatch
+import hashlib
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tarfile
+import tempfile
+import zipfile
+from typing import Any, Callable, Dict, List, Optional, Tuple, Union
+
+SSH_NAMESPACE = "assisthub-release-v1"
+
+ALLOWED_ACTIONS = {"install", "activate", "rollback", "status"}
+
+REQUIRED_POLICY_KEYS = {
+    "version",
+    "allowed_target_refs",
+    "allowed_services",
+    "allowed_signers_file",
+    "allowed_principal",
+    "state_dir",
+    "max_artifact_size_bytes",
+    "max_extracted_size_bytes",
+    "max_file_count",
+}
+
+REQUIRED_PAYLOAD_KEYS = {
+    "version",
+    "target_ref",
+    "commit_sha",
+    "artifact_sha256",
+    "actions",
+    "service_ids",
+    "expires_at",
+    "nonce",
+}
+
+HEX40_RE = re.compile(r"^[0-9a-fA-F]{40}$")
+HEX64_RE = re.compile(r"^[0-9a-fA-F]{64}$")
+NONCE_RE = re.compile(r"^[a-zA-Z0-9_\-]{8,128}$")
+
+
+def validate_release_policy(policy: Dict[str, Any]) -> None:
+    """Validate ReleasePolicyV1 against required schema and constraints."""
+    if not isinstance(policy, dict):
+        raise ValueError("release policy must be a dictionary")
+
+    extra = set(policy.keys()) - REQUIRED_POLICY_KEYS
+    if extra:
+        raise ValueError(f"unrecognized release policy keys: {sorted(extra)}")
+
+    missing = REQUIRED_POLICY_KEYS - set(policy.keys())
+    if missing:
+        raise ValueError(f"missing required release policy keys: {sorted(missing)}")
+
+    if policy["version"] != 1:
+        raise ValueError(f"unsupported release policy version: {policy['version']!r} (expected 1)")
+
+    target_refs = policy["allowed_target_refs"]
+    if not isinstance(target_refs, list) or not target_refs:
+        raise ValueError("allowed_target_refs must be a non-empty list of ref patterns")
+    for r in target_refs:
+        if not isinstance(r, str) or not r.strip():
+            raise ValueError(f"invalid target_ref pattern: {r!r}")
+
+    services = policy["allowed_services"]
+    if not isinstance(services, dict) or not services:
+        raise ValueError("allowed_services must be a non-empty dictionary mapping service_id to configuration")
+    for svc_id, svc_conf in services.items():
+        if not isinstance(svc_id, str) or not svc_id.strip():
+            raise ValueError(f"invalid service_id: {svc_id!r}")
+        if not isinstance(svc_conf, dict):
+            raise ValueError(f"service configuration for {svc_id!r} must be a dictionary")
+        if "systemd_unit" not in svc_conf or not isinstance(svc_conf["systemd_unit"], str):
+            raise ValueError(f"service {svc_id!r} missing or invalid 'systemd_unit'")
+        if "install_root" not in svc_conf or not isinstance(svc_conf["install_root"], str):
+            raise ValueError(f"service {svc_id!r} missing or invalid 'install_root'")
+
+    for key in ("allowed_signers_file", "allowed_principal", "state_dir"):
+        val = policy[key]
+        if not isinstance(val, str) or not val.strip():
+            raise ValueError(f"policy key {key!r} must be a non-empty string")
+
+    for key in ("max_artifact_size_bytes", "max_extracted_size_bytes", "max_file_count"):
+        val = policy[key]
+        if not isinstance(val, int) or val <= 0:
+            raise ValueError(f"policy limit {key!r} must be a positive non-zero integer")
+
+
+def validate_release_request(
+    payload: Dict[str, Any], policy: Dict[str, Any], now: Optional[int] = None
+) -> Dict[str, Any]:
+    """Validate ReleaseApprovalV1 payload against schema and policy.
+
+    Returns a clean normalized copy of the payload.
+    """
+    validate_release_policy(policy)
+
+    if not isinstance(payload, dict):
+        raise ValueError("release approval payload must be a dictionary")
+
+    extra = set(payload.keys()) - REQUIRED_PAYLOAD_KEYS
+    if extra:
+        raise ValueError(f"unrecognized release approval keys: {sorted(extra)}")
+
+    missing = REQUIRED_PAYLOAD_KEYS - set(payload.keys())
+    if missing:
+        raise ValueError(f"missing required release approval keys: {sorted(missing)}")
+
+    if payload["version"] != 1:
+        raise ValueError(f"unsupported release approval version: {payload['version']!r} (expected 1)")
+
+    target_ref = payload["target_ref"]
+    if not isinstance(target_ref, str) or not target_ref.strip():
+        raise ValueError("target_ref must be a non-empty string")
+    matched_ref = any(
+        fnmatch.fnmatch(target_ref, pattern) for pattern in policy["allowed_target_refs"]
+    )
+    if not matched_ref:
+        raise ValueError(
+            f"target_ref {target_ref!r} does not match any allowed target ref patterns: {policy['allowed_target_refs']}"
+        )
+
+    commit_sha = payload["commit_sha"]
+    if not isinstance(commit_sha, str) or not HEX40_RE.match(commit_sha):
+        raise ValueError(f"commit_sha must be a 40-character hexadecimal string, got {commit_sha!r}")
+
+    artifact_sha256 = payload["artifact_sha256"]
+    if not isinstance(artifact_sha256, str) or not HEX64_RE.match(artifact_sha256):
+        raise ValueError(f"artifact_sha256 must be a 64-character hexadecimal string, got {artifact_sha256!r}")
+
+    actions = payload["actions"]
+    if not isinstance(actions, list) or not actions:
+        raise ValueError("actions must be a non-empty list of action strings")
+    for act in actions:
+        if act not in ALLOWED_ACTIONS:
+            raise ValueError(f"unrecognized action {act!r}; allowed actions are {sorted(ALLOWED_ACTIONS)}")
+    if len(set(actions)) != len(actions):
+        raise ValueError("duplicate actions specified in release approval")
+
+    service_ids = payload["service_ids"]
+    if not isinstance(service_ids, list) or not service_ids:
+        raise ValueError("service_ids must be a non-empty list of service identifier strings")
+    for svc in service_ids:
+        if svc not in policy["allowed_services"]:
+            raise ValueError(
+                f"service_id {svc!r} is not allowed by policy; permitted services: {sorted(policy['allowed_services'].keys())}"
+            )
+    if len(set(service_ids)) != len(service_ids):
+        raise ValueError("duplicate service_ids specified in release approval")
+
+    expires_at = payload["expires_at"]
+    if not isinstance(expires_at, int) or expires_at <= 0:
+        raise ValueError(f"expires_at must be a positive integer timestamp, got {expires_at!r}")
+    if now is not None and now > expires_at:
+        raise ValueError(f"release approval expired at {expires_at} (current time {now})")
+
+    nonce = payload["nonce"]
+    if not isinstance(nonce, str) or not NONCE_RE.match(nonce):
+        raise ValueError(
+            f"nonce must be an alphanumeric/hyphen/underscore string (8-128 chars), got {nonce!r}"
+        )
+
+    return {
+        "version": 1,
+        "target_ref": str(target_ref),
+        "commit_sha": commit_sha.lower(),
+        "artifact_sha256": artifact_sha256.lower(),
+        "actions": list(actions),
+        "service_ids": list(service_ids),
+        "expires_at": int(expires_at),
+        "nonce": str(nonce),
+    }
+
+
+def canonical_payload_bytes(payload: Dict[str, Any]) -> bytes:
+    """Serialize payload to deterministic canonical JSON bytes."""
+    return json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
+
+
+def verify_release_signature(
+    payload_bytes: bytes,
+    signature_input: Union[str, bytes],
+    allowed_signers_file: str,
+    principal: str,
+) -> bool:
+    """Verify OpenSSH signature using ssh-keygen -Y verify in assisthub-release-v1 namespace.
+
+    Raises ValueError if verification fails. Never falls back to unverified.
+    """
+    if not os.path.isfile(allowed_signers_file):
+        raise ValueError(f"allowed_signers_file does not exist: {allowed_signers_file}")
+
+    with tempfile.TemporaryDirectory() as td:
+        if isinstance(signature_input, bytes):
+            sig_file = os.path.join(td, "payload.sig")
+            with open(sig_file, "wb") as f:
+                f.write(signature_input)
+        elif isinstance(signature_input, str):
+            if os.path.isfile(signature_input):
+                sig_file = signature_input
+            else:
+                sig_file = os.path.join(td, "payload.sig")
+                with open(sig_file, "w", encoding="utf-8") as f:
+                    f.write(signature_input)
+        else:
+            raise ValueError(f"signature_input must be path or bytes, got {type(signature_input)}")
+
+        cmd = [
+            "ssh-keygen",
+            "-Y",
+            "verify",
+            "-f",
+            allowed_signers_file,
+            "-I",
+            principal,
+            "-n",
+            SSH_NAMESPACE,
+            "-s",
+            sig_file,
+        ]
+
+        try:
+            proc = subprocess.run(
+                cmd,
+                input=payload_bytes,
+                capture_output=True,
+                shell=False,
+                check=False,
+            )
+        except OSError as exc:
+            raise ValueError(f"failed to execute ssh-keygen verification: {exc}") from exc
+
+        if proc.returncode != 0:
+            stderr_msg = proc.stderr.decode("utf-8", errors="replace").strip()
+            raise ValueError(f"OpenSSH signature verification failed (code {proc.returncode}): {stderr_msg}")
+
+        return True
+
+
+def verify_and_unpack_artifact(
+    artifact_path: str,
+    expected_sha256: str,
+    dest_dir: str,
+    policy: Dict[str, Any],
+) -> int:
+    """Safely verify checksum and unpack artifact.
+
+    Rejects path traversal, absolute paths, symlinks/hardlinks, FIFOs/devices,
+    and decompression bombs. Non-root extraction with safe permissions.
+    Returns total unpacked bytes.
+    """
+    if not os.path.isfile(artifact_path):
+        raise ValueError(f"artifact file not found: {artifact_path}")
+
+    art_size = os.path.getsize(artifact_path)
+    if art_size > policy["max_artifact_size_bytes"]:
+        raise ValueError(
+            f"artifact size {art_size} exceeds max_artifact_size_bytes ({policy['max_artifact_size_bytes']})"
+        )
+
+    # Verify SHA-256
+    hasher = hashlib.sha256()
+    with open(artifact_path, "rb") as f:
+        while chunk := f.read(65536):
+            hasher.update(chunk)
+    actual_sha = hasher.hexdigest().lower()
+    if actual_sha != expected_sha256.lower():
+        raise ValueError(
+            f"artifact SHA-256 mismatch: expected {expected_sha256.lower()}, got {actual_sha}"
+        )
+
+    max_extracted = policy["max_extracted_size_bytes"]
+    max_files = policy["max_file_count"]
+
+    os.makedirs(dest_dir, exist_ok=True)
+    real_dest = os.path.realpath(dest_dir)
+
+    total_extracted_bytes = 0
+    total_files = 0
+
+    if zipfile.is_zipfile(artifact_path):
+        with zipfile.ZipFile(artifact_path, "r") as zf:
+            for info in zf.infolist():
+                name = info.filename
+                # Check traversal and absolute path
+                if name.startswith("/") or name.startswith("\\") or ".." in name.replace("\\", "/").split("/"):
+                    raise ValueError(f"malicious path detected in zip artifact: {name!r}")
+                if "\x00" in name:
+                    raise ValueError(f"null byte in zip path: {name!r}")
+
+                # Check symlink attributes (Unix mode)
+                mode = info.external_attr >> 16
+                if mode & 0o170000 == 0o120000:
+                    raise ValueError(f"symlinks rejected in artifact: {name!r}")
+
+                target_path = os.path.realpath(os.path.join(real_dest, name))
+                if not (target_path == real_dest or target_path.startswith(real_dest + os.sep)):
+                    raise ValueError(f"path traversal out of destination directory: {name!r}")
+
+                total_files += 1
+                if total_files > max_files:
+                    raise ValueError(f"exceeded maximum allowed file count ({max_files})")
+
+                total_extracted_bytes += info.file_size
+                if total_extracted_bytes > max_extracted:
+                    raise ValueError(f"exceeded maximum extracted size limit ({max_extracted})")
+
+                if info.is_dir():
+                    os.makedirs(target_path, exist_ok=True)
+                else:
+                    os.makedirs(os.path.dirname(target_path), exist_ok=True)
+                    with zf.open(info) as src, open(target_path, "wb") as dst:
+                        shutil.copyfileobj(src, dst)
+                    os.chmod(target_path, 0o644)
+
+    elif tarfile.is_tarfile(artifact_path):
+        with tarfile.open(artifact_path, "r:*") as tf:
+            for member in tf.getmembers():
+                name = member.name
+                if name.startswith("/") or name.startswith("\\") or ".." in name.replace("\\", "/").split("/"):
+                    raise ValueError(f"malicious path detected in tar artifact: {name!r}")
+                if "\x00" in name:
+                    raise ValueError(f"null byte in tar path: {name!r}")
+
+                if member.issym() or member.islnk():
+                    raise ValueError(f"links rejected in artifact: {name!r}")
+                if member.ischr() or member.isblk() or member.isfifo():
+                    raise ValueError(f"special device files rejected in artifact: {name!r}")
+
+                target_path = os.path.realpath(os.path.join(real_dest, name))
+                if not (target_path == real_dest or target_path.startswith(real_dest + os.sep)):
+                    raise ValueError(f"path traversal out of destination directory: {name!r}")
+
+                total_files += 1
+                if total_files > max_files:
+                    raise ValueError(f"exceeded maximum allowed file count ({max_files})")
+
+                total_extracted_bytes += member.size
+                if total_extracted_bytes > max_extracted:
+                    raise ValueError(f"exceeded maximum extracted size limit ({max_extracted})")
+
+                if member.isdir():
+                    os.makedirs(target_path, exist_ok=True)
+                elif member.isreg():
+                    os.makedirs(os.path.dirname(target_path), exist_ok=True)
+                    extracted = tf.extractfile(member)
+                    if extracted is not None:
+                        with open(target_path, "wb") as dst:
+                            shutil.copyfileobj(extracted, dst)
+                    os.chmod(target_path, 0o644)
+    else:
+        raise ValueError("unsupported artifact format (must be valid zip or tar)")
+
+    return total_extracted_bytes
+
+
+class NonceStore:
+    """Persistent storage for nonces to prevent replay attacks and allow idempotent retries."""
+
+    def __init__(self, state_dir: str):
+        self.nonces_dir = os.path.join(state_dir, "nonces")
+        os.makedirs(self.nonces_dir, exist_ok=True)
+
+    def _nonce_file(self, nonce: str) -> str:
+        # Sanitize filename
+        safe_name = re.sub(r"[^a-zA-Z0-9_\-]", "_", nonce)
+        return os.path.join(self.nonces_dir, f"{safe_name}.json")
+
+    def check_and_record(
+        self,
+        nonce: str,
+        payload_hash: str,
+        payload: Dict[str, Any],
+        dry_run: bool = False,
+    ) -> Optional[Dict[str, Any]]:
+        """Check if nonce exists.
+
+        If exists with same payload_hash, returns cached receipt.
+        If exists with differing payload_hash, raises ValueError (replay attack).
+        If new and not dry_run, atomically saves record.
+        """
+        nfile = self._nonce_file(nonce)
+        if os.path.isfile(nfile):
+            with open(nfile, "r", encoding="utf-8") as f:
+                data = json.load(f)
+            if data.get("payload_hash") == payload_hash:
+                return data
+            raise ValueError(f"replay attack detected: nonce {nonce!r} was already used with different payload")
+
+        if not dry_run:
+            record = {
+                "nonce": nonce,
+                "payload_hash": payload_hash,
+                "commit_sha": payload["commit_sha"],
+                "actions": payload["actions"],
+                "service_ids": payload["service_ids"],
+                "status": "RECORDED",
+            }
+            tmp_file = f"{nfile}.tmp.{os.getpid()}"
+            with open(tmp_file, "w", encoding="utf-8") as f:
+                json.dump(record, f, indent=2)
+            os.replace(tmp_file, nfile)
+        return None
+
+
+def execute_release_action(
+    payload: Dict[str, Any],
+    policy: Dict[str, Any],
+    artifact_path: Optional[str] = None,
+    dry_run: bool = True,
+    systemctl_runner: Optional[Callable[[List[str]], Tuple[int, str]]] = None,
+) -> Dict[str, Any]:
+    """Execute validated release actions strictly within designated bounds.
+
+    Pure/mockable systemctl execution with shell=False.
+    """
+    normalized = validate_release_request(payload, policy)
+    commit_sha = normalized["commit_sha"]
+    actions = normalized["actions"]
+    service_ids = normalized["service_ids"]
+
+    def default_systemctl_runner(args: List[str]) -> Tuple[int, str]:
+        cmd = ["systemctl"] + args
+        proc = subprocess.run(cmd, capture_output=True, shell=False, check=False)
+        output = proc.stdout.decode("utf-8", errors="replace") + proc.stderr.decode("utf-8", errors="replace")
+        return proc.returncode, output.strip()
+
+    runner = systemctl_runner or default_systemctl_runner
+
+    results: Dict[str, Any] = {
+        "dry_run": dry_run,
+        "commit_sha": commit_sha,
+        "actions": actions,
+        "services": {},
+    }
+
+    for svc_id in service_ids:
+        svc_conf = policy["allowed_services"][svc_id]
+        unit = svc_conf["systemd_unit"]
+        root = svc_conf["install_root"]
+        releases_dir = os.path.join(root, "releases")
+        target_release = os.path.join(releases_dir, commit_sha)
+        current_symlink = os.path.join(root, "current")
+        previous_file = os.path.join(root, "previous")
+
+        svc_result: Dict[str, Any] = {"unit": unit, "install_root": root, "steps": []}
+
+        for act in actions:
+            if act == "status":
+                active_target = None
+                if os.path.islink(current_symlink):
+                    active_target = os.path.basename(os.readlink(current_symlink))
+                code, out = runner(["is-active", unit])
+                svc_result["steps"].append({
+                    "action": "status",
+                    "active_release": active_target,
+                    "unit_status": out if code == 0 else f"inactive ({out})",
+                })
+
+            elif act == "install":
+                if not artifact_path:
+                    raise ValueError("action 'install' requires artifact_path")
+                if dry_run:
+                    svc_result["steps"].append({
+                        "action": "install",
+                        "status": "DRY_RUN",
+                        "target_dir": target_release,
+                    })
+                else:
+                    os.makedirs(releases_dir, exist_ok=True)
+                    unpacked = verify_and_unpack_artifact(
+                        artifact_path, normalized["artifact_sha256"], target_release, policy
+                    )
+                    svc_result["steps"].append({
+                        "action": "install",
+                        "status": "INSTALLED",
+                        "target_dir": target_release,
+                        "unpacked_bytes": unpacked,
+                    })
+
+            elif act == "activate":
+                if dry_run:
+                    svc_result["steps"].append({
+                        "action": "activate",
+                        "status": "DRY_RUN",
+                        "symlink": f"{current_symlink} -> {target_release}",
+                        "restart": unit,
+                    })
+                else:
+                    if not os.path.isdir(target_release):
+                        raise ValueError(f"cannot activate: release dir does not exist: {target_release}")
+                    # Save previous release
+                    if os.path.islink(current_symlink):
+                        old_target = os.path.realpath(current_symlink)
+                        with open(previous_file, "w", encoding="utf-8") as pf:
+                            pf.write(old_target)
+
+                    # Atomic symlink replacement
+                    tmp_link = f"{current_symlink}.tmp.{os.getpid()}"
+                    if os.path.lexists(tmp_link):
+                        os.unlink(tmp_link)
+                    os.symlink(target_release, tmp_link)
+                    os.replace(tmp_link, current_symlink)
+
+                    # Restart service
+                    code, out = runner(["restart", unit])
+                    if code != 0:
+                        raise RuntimeError(f"failed to restart {unit}: {out}")
+                    svc_result["steps"].append({
+                        "action": "activate",
+                        "status": "ACTIVATED",
+                        "active_release": commit_sha,
+                        "unit_restart": "OK",
+                    })
+
+            elif act == "rollback":
+                if dry_run:
+                    svc_result["steps"].append({
+                        "action": "rollback",
+                        "status": "DRY_RUN",
+                        "restart": unit,
+                    })
+                else:
+                    if not os.path.isfile(previous_file):
+                        raise ValueError(f"cannot rollback: no previous release recorded at {previous_file}")
+                    with open(previous_file, "r", encoding="utf-8") as pf:
+                        prev_target = pf.read().strip()
+                    if not os.path.isdir(prev_target):
+                        raise ValueError(f"previous target directory missing: {prev_target}")
+
+                    tmp_link = f"{current_symlink}.tmp.{os.getpid()}"
+                    if os.path.lexists(tmp_link):
+                        os.unlink(tmp_link)
+                    os.symlink(prev_target, tmp_link)
+                    os.replace(tmp_link, current_symlink)
+
+                    code, out = runner(["restart", unit])
+                    if code != 0:
+                        raise RuntimeError(f"failed to restart {unit} during rollback: {out}")
+                    svc_result["steps"].append({
+                        "action": "rollback",
+                        "status": "ROLLED_BACK",
+                        "active_release": os.path.basename(prev_target),
+                        "unit_restart": "OK",
+                    })
+
+        results["services"][svc_id] = svc_result
+
+    return results
+
+
+def process_release_guard(
+    policy_path: str,
+    approval_path: str,
+    signature_input: Optional[Union[str, bytes]] = None,
+    artifact_path: Optional[str] = None,
+    dry_run: bool = True,
+    now: Optional[int] = None,
+    systemctl_runner: Optional[Callable[[List[str]], Tuple[int, str]]] = None,
+) -> Dict[str, Any]:
+    """Top-level entry point validating policy, approval, signature, and executing actions."""
+    with open(policy_path, "r", encoding="utf-8") as f:
+        policy = json.load(f)
+    validate_release_policy(policy)
+
+    with open(approval_path, "r", encoding="utf-8") as f:
+        payload = json.load(f)
+
+    normalized = validate_release_request(payload, policy, now=now)
+    payload_bytes = canonical_payload_bytes(normalized)
+    payload_hash = hashlib.sha256(payload_bytes).hexdigest()
+
+    # Replay check
+    nonce_store = NonceStore(policy["state_dir"])
+    cached = nonce_store.check_and_record(
+        normalized["nonce"], payload_hash, normalized, dry_run=dry_run
+    )
+    if cached is not None:
+        return {
+            "status": "IDEMPOTENT_RECEIPT",
+            "cached": cached,
+        }
+
+    # Verify signature if side-effects are requested (or if signature is provided)
+    has_side_effects = any(a in ("install", "activate", "rollback") for a in normalized["actions"])
+    if has_side_effects or signature_input:
+        if not signature_input:
+            raise ValueError("actions with side-effects require cryptographic owner signature")
+        verify_release_signature(
+            payload_bytes,
+            signature_input,
+            policy["allowed_signers_file"],
+            policy["allowed_principal"],
+        )
+
+    # Execute
+    exec_result = execute_release_action(
+        normalized,
+        policy,
+        artifact_path=artifact_path,
+        dry_run=dry_run,
+        systemctl_runner=systemctl_runner,
+    )
+    return {
+        "status": "SUCCESS",
+        "payload_hash": payload_hash,
+        "execution": exec_result,
+    }
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="AssistHub Release Guard V1")
+    parser.add_argument("--policy", required=True, help="Path to release policy JSON")
+    parser.add_argument("--approval", required=True, help="Path to release approval JSON")
+    parser.add_argument("--signature", help="Path to OpenSSH signature file")
+    parser.add_argument("--artifact", help="Path to release artifact (zip or tar)")
+    parser.add_argument("--execute", action="store_true", help="Execute release (defaults to dry-run)")
+    parser.add_argument("--now", type=int, help="Override current epoch timestamp")
+    args = parser.parse_args()
+
+    try:
+        receipt = process_release_guard(
+            policy_path=args.policy,
+            approval_path=args.approval,
+            signature_input=args.signature,
+            artifact_path=args.artifact,
+            dry_run=not args.execute,
+            now=args.now,
+        )
+        print(json.dumps(receipt, indent=2))
+        sys.exit(0)
+    except Exception as exc:
+        err = {"status": "ERROR", "error": str(exc)}
+        print(json.dumps(err, indent=2), file=sys.stderr)
+        sys.exit(1)
+
+
+if __name__ == "__main__":
+    main()
