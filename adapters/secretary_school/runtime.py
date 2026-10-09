@@ -25,13 +25,14 @@ def refused():
 
 
 class SchoolBroker:
-    def __init__(self, store, verifier, *, provider_env, spool_dir, transport=None, release=None, moodle=None, student=None):
+    def __init__(self, store, verifier, *, provider_env, spool_dir, transport=None, release=None, moodle=None, student=None, material_host_socket=None):
         self.store, self.verifier = store, verifier
         self.provider_env, self.spool_dir, self.transport = provider_env, spool_dir, transport
         self.learning = LearningService(store, verifier.owner)
         self.release = release
         self.moodle = moodle
         self.student = student
+        self.material_host_socket = material_host_socket
         self._tokens = {}; self._lock = threading.Lock()
         self._slots = threading.BoundedSemaphore(2)
 
@@ -131,6 +132,19 @@ class SchoolBroker:
 
 
     async def call(self, name, args, credential):
+        if name in ('material_begin','material_check','material_release'):
+            from assisthub_core.core_protocol import CoreClient, CoreError, CoreUnavailable
+            if self.material_host_socket is None:
+                return {'status':'unavailable','data':None,'error':'material_authority_unconfigured'}
+            try:
+                result = await asyncio.to_thread(CoreClient(self.material_host_socket,timeout=2).material_authority,
+                    name.removeprefix('material_'),args)
+                return {'status':'ok','data':result}
+            except CoreUnavailable:
+                return {'status':'unavailable','data':None,'error':'material_authority_unavailable'}
+            except CoreError as exc:
+                state = 'unavailable' if exc.code == 'SERVICE_UNAVAILABLE' else 'needs_authorization'
+                return {'status':state,'data':None,'error':'current_material_authority_required'}
         executing_host=False
         try:
             event=self.verifier.verify(credential,name,args)

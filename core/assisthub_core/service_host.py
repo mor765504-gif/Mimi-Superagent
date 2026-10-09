@@ -19,8 +19,8 @@ from .travel.contracts import TravelError
 from .memory_service import MemoryService, validate_memory_bindings
 from .interpretation import MailInterpretationService, StudentDeadlineService, validate_mail_bindings
 
-SERVICE_OPS = ('research', 'resources', 'learning', 'skills_release', 'promotions', 'learning_host', 'materials', 'memory', 'state_interpretation', 'student_admin')
-HOST_ONLY_OPS = ('learning_host', 'skills_release', 'materials', 'memory', 'state_interpretation', 'student_admin')
+SERVICE_OPS = ('research', 'resources', 'learning', 'skills_release', 'promotions', 'learning_host', 'materials', 'memory', 'state_interpretation', 'student_admin', 'material_authority')
+HOST_ONLY_OPS = ('learning_host', 'skills_release', 'materials', 'memory', 'state_interpretation', 'student_admin', 'material_authority')
 RESEARCH_OPERATIONS = frozenset(('create_research_request', 'begin_attempt',
     'cancel_research_request', 'attempt_active', 'record_research_result',
     'record_usage_refs', 'read_research_result'))
@@ -60,10 +60,12 @@ def _invoke(service, operation, args):
 
 
 class CoreServiceHost:
-    def __init__(self, store, scopes=None, release_factory=None, clock=None, p34_key=None, memory_bindings=None, mail_bindings=None, student_pack=None, student_turn_verifier=None, moodle_identity=None):
+    def __init__(self, store, scopes=None, release_factory=None, clock=None, p34_key=None, memory_bindings=None, mail_bindings=None, student_pack=None, student_turn_verifier=None, moodle_identity=None, material_turn_verifier=None):
         memory_bindings = validate_memory_bindings(memory_bindings)
         mail_bindings = validate_mail_bindings(mail_bindings)
         self.store = store
+        from .material_authority import MaterialAuthority
+        self.material_authority = MaterialAuthority(material_turn_verifier)
         self.material_staging_dir = os.environ.get('ASSISTHUB_MATERIAL_STAGING_DIR')
         self.material_max_bytes = 100*1024*1024
         if self.material_staging_dir is not None:
@@ -118,9 +120,22 @@ class CoreServiceHost:
         """Host-only: authenticated gateway event, never model-provided identity."""
         return self._scoped(self.learning, scope).trusted_enrollment(**args)
 
-    def call(self, domain, request, *, privileged=False, p34_authenticated=False):
+    def call(self, domain, request, *, privileged=False, p34_authenticated=False, connection=None):
         if domain in HOST_ONLY_OPS and not privileged:
             raise ServiceRejected("host_channel_required")
+        if domain == 'material_authority':
+            if connection is None:
+                raise ServiceRejected('held_material_host_connection_required')
+            if (not isinstance(request,dict) or set(request) != {'operation','args'} or
+                    not isinstance(request['args'],dict)):
+                raise ContractError('invalid_material_authority_request')
+            from .material_authority import AuthorityUnavailable
+            try:
+                return self.material_authority.call(request['operation'],request['args'],connection)
+            except AuthorityUnavailable as exc:
+                raise ServiceUnavailable(str(exc)) from exc
+            except PermissionError as exc:
+                raise ServiceRejected(str(exc)) from exc
         if domain == 'student_admin':
             if (not isinstance(request, dict) or set(request) != {'scope','operation','args'}
                     or not isinstance(request['operation'],str) or not isinstance(request['args'],dict)):

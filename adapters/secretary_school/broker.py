@@ -211,6 +211,11 @@ class BrokerClient:
             if len(raw)>MAX_LINE_BYTES or not raw.endswith(b'\n'):
                 raise ValueError('invalid_school_response')
             result=json.loads(raw)
+            if name in ('material_begin','material_check','material_release'):
+                if (not isinstance(result,dict) or result.get('status') not in
+                        ('ok','needs_authorization','unavailable') or 'data' not in result):
+                    raise ValueError('invalid_material_response')
+                return result
             from .school_commands import STUDENT_COMMANDS
             if name in STUDENT_COMMANDS:
                 _validate_student_response(name,args,result)
@@ -240,10 +245,41 @@ class _Handler(socketserver.StreamRequestHandler):
             if len(raw)>MAX_LINE_BYTES or not raw.endswith(b'\n'): raise ValueError('invalid_request')
             request=json.loads(raw)
             if not isinstance(request,dict) or set(request)!={'tool','arguments','credential'}: raise ValueError('invalid_request')
+            if request == {'tool':'material_source','arguments':{},'credential':{}}:
+                self._material_source()
+                return
             result=asyncio.run(self.server.broker.call(request['tool'],request['arguments'],request['credential']))
         except Exception:
             result=refused()
         self.wfile.write(json.dumps(result,ensure_ascii=False).encode()+b'\n')
+
+    def _material_source(self):
+        from assisthub_core.core_protocol import CoreSession
+        path = self.server.broker.material_host_socket
+        if path is None:
+            self.wfile.write(json.dumps({'status':'unavailable','data':None}).encode()+b'\n')
+            return
+        with self.server.material_sources_lock:
+            self.server.material_sources.add(self.connection)
+        try:
+            # State lives exclusively at the other end of this held Core socket.
+            with CoreSession(path,timeout=2) as source:
+                challenge=source.material_authority('challenge',{})
+                self.wfile.write(json.dumps({'status':'ok','data':challenge}).encode()+b'\n');self.wfile.flush()
+                while True:
+                    raw=self.rfile.readline(MAX_LINE_BYTES+1)
+                    if not raw:return
+                    if len(raw)>MAX_LINE_BYTES or not raw.endswith(b'\n'):raise ValueError('invalid_material_control')
+                    packet=json.loads(raw)
+                    if (not isinstance(packet,dict) or set(packet)!={'tool','arguments','credential'} or
+                            packet['tool'] not in ('material_issue','material_revoke')):
+                        raise ValueError('invalid_material_control')
+                    result=source.material_authority(packet['tool'].removeprefix('material_'),
+                        dict(payload=packet['arguments'],credential=packet['credential']))
+                    self.wfile.write(json.dumps({'status':'ok','data':result}).encode()+b'\n');self.wfile.flush()
+        finally:
+            with self.server.material_sources_lock:
+                self.server.material_sources.discard(self.connection)
 
 
 class BrokerServer:
@@ -254,6 +290,7 @@ class BrokerServer:
         if self.path.exists() or self.path.is_symlink(): raise FileExistsError('broker_socket_exists')
         self.server=_Server(str(self.path),_Handler)
         self.server.broker=broker; self.server.school_uid=school_uid
+        self.server.material_sources=set();self.server.material_sources_lock=threading.Lock()
         os.chmod(self.path,0o600)
         self.thread=None
 
@@ -261,7 +298,54 @@ class BrokerServer:
         self.thread=threading.Thread(target=self.server.serve_forever,daemon=True);self.thread.start()
 
     def stop(self):
+        with self.server.material_sources_lock:
+            for connection in tuple(self.server.material_sources):
+                try:connection.shutdown(socket.SHUT_RDWR)
+                except OSError:pass
         self.server.broker.cancel()
         if self.thread:
             self.server.shutdown(); self.thread.join()
         self.server.server_close();self.path.unlink(missing_ok=True)
+
+
+class MaterialSourceClient:
+    """Native issuer only; one task held by actual gateway->broker->Core EOF."""
+    def __init__(self,path,signer,event,materials):
+        self.signer=signer;self.event=event;self.lock=threading.Lock()
+        self.connection=socket.socket(socket.AF_UNIX,socket.SOCK_STREAM)
+        self.connection.settimeout(2)
+        self.incoming=None
+        try:
+            self.connection.connect(str(path));self.incoming=self.connection.makefile('rb')
+            self._send('material_source',{}, {})
+            challenge=self._receive()
+            payload=dict(challenge=challenge,materials=materials,actions=['read'])
+            self._send('material_issue',payload,signer.issue(event,'material_issue',payload))
+            self.binding=self._receive()
+        except BaseException:
+            self.close();raise
+
+    def _send(self,tool,args,credential):
+        raw=json.dumps(dict(tool=tool,arguments=args,credential=credential),ensure_ascii=False).encode()+b'\n'
+        if len(raw)>MAX_LINE_BYTES:raise ValueError('material_request_too_large')
+        self.connection.sendall(raw)
+
+    def _receive(self):
+        raw=self.incoming.readline(MAX_LINE_BYTES+1)
+        if not raw.endswith(b'\n') or len(raw)>MAX_LINE_BYTES:raise ValueError('material_source_unavailable')
+        result=json.loads(raw)
+        if not isinstance(result,dict) or result.get('status')!='ok':raise ValueError('material_source_refused')
+        return result['data']
+
+    def revoke(self,event):
+        with self.lock:
+            payload={'binding':self.binding}
+            self._send('material_revoke',payload,self.signer.issue(event,'material_revoke',payload))
+            return self._receive()
+
+    def close(self):
+        if getattr(self,'connection',None) is not None:
+            try:self.connection.shutdown(socket.SHUT_RDWR)
+            except OSError:pass
+            if self.incoming is not None:self.incoming.close()
+            self.connection.close();self.connection=None

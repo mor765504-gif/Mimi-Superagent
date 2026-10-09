@@ -80,6 +80,14 @@ BLOCK = V2_BLOCK.replace(V2_MARKER, MARKER).replace(
 
 
 def patched_source(source):
+    if 'assisthub-native-material-authority-v1' in source:
+        import importlib.util
+        reference=Path(__file__).resolve().with_name('patch_hermes_material_authority.py')
+        spec=importlib.util.spec_from_file_location('_material_composition',reference)
+        material=importlib.util.module_from_spec(spec);spec.loader.exec_module(material)
+        plain=material.strip_source(source)
+        return material.patched_source(patched_source(plain))
+
     if MARKER in source:
         if source.count(MARKER) != 1 or source.count(ANCHOR + BLOCK) != 1:
             raise ValueError('school_stop_partial_or_changed_patch')

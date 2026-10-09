@@ -23,7 +23,7 @@ BLOBS={'plugins/platforms/feishu/adapter.py':'05e8d541c79e442188922f8979029b641c
        'gateway/run_turn.py':'a6ded88d346880454ffb258aa2af77fc19d7cb41'}
 HERE=Path(__file__).resolve().parent
 # Callback bytes are audited without importing a second school plugin/registry.
-SCHOOL_PLUGIN_SHA256='bdf1ac424081d07f3ea8b83387d17a51196c75e34579a3e40118f030479afbcf'
+SCHOOL_PLUGIN_SHA256='e96ba0f99742111705e1dc989c8774abd37e80bf21631aeaef34035413d57874'
 BACKUP='.assisthub-student-identity-v1-backup'
 
 FEISHU_HELPERS='''
@@ -359,6 +359,14 @@ def _base_source(relative,source):
 
 
 def patched_source(relative,source):
+    if relative=='gateway/run_inbound.py' and 'assisthub-native-material-authority-v1' in source:
+        import importlib.util
+        reference=Path(__file__).resolve().with_name('patch_hermes_material_authority.py')
+        spec=importlib.util.spec_from_file_location('_material_composition',reference)
+        material=importlib.util.module_from_spec(spec);spec.loader.exec_module(material)
+        plain=material.strip_source(source)
+        return material.patched_source(patched_source(relative,plain))
+
     if relative not in BLOBS:raise ValueError('student_unowned_target')
     # Decode by the exact inverse transformations, not marker stripping or inferred source repair.
     if 'assisthub-student-identity-' in source and source.count(MARKER)!=1:
