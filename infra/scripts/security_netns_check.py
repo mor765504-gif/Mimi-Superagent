@@ -90,7 +90,7 @@ def main() -> int:
         subprocess.run(["ip", "-n", netns, "link", "set", "lo", "up"], check=True, timeout=args.timeout)
         print(f"Isolated netns {netns} active and configured with loopback.")
         # Render and apply guard rules inside netns
-        from egress_guard import render_guard
+        from egress_guard import render_guard, render_unload_guard
         policy = {
             "version": 1,
             "enabled": True,
@@ -119,12 +119,49 @@ def main() -> int:
             print(f"FAILED: nft ruleset rejected: {p.stderr}", file=sys.stderr)
             return 1
         print("Egress guard ruleset successfully applied inside isolated test namespace.")
+
+        # Verify table ruleset in kernel
+        list_proc = subprocess.run(
+            ["ip", "netns", "exec", netns, "nft", "list", "table", "inet", "assisthub_security"],
+            capture_output=True,
+            text=True,
+            check=True,
+            timeout=args.timeout,
+        )
+        if f"meta skuid != {args.uid} accept" not in list_proc.stdout:
+            print(f"FAILED: rendered rule missing skuid check in netns kernel: {list_proc.stdout}", file=sys.stderr)
+            return 1
+        print("Kernel verified: table inet assisthub_security and skuid fast-path active.")
+
+        # Test safe unload (rollback)
+        unload_ruleset = render_unload_guard()
+        unload_proc = subprocess.run(
+            ["ip", "netns", "exec", netns, "nft", "-f", "-"],
+            input=unload_ruleset,
+            text=True,
+            capture_output=True,
+            timeout=args.timeout,
+        )
+        if unload_proc.returncode != 0:
+            print(f"FAILED: unload ruleset rejected: {unload_proc.stderr}", file=sys.stderr)
+            return 1
+        # Check table is gone
+        verify_gone = subprocess.run(
+            ["ip", "netns", "exec", netns, "nft", "list", "table", "inet", "assisthub_security"],
+            capture_output=True,
+            timeout=args.timeout,
+        )
+        if verify_gone.returncode == 0:
+            print("FAILED: table still exists after unload", file=sys.stderr)
+            return 1
+        print("Rollback verified: table inet assisthub_security cleanly deleted without flush ruleset.")
     finally:
         print(f"Cleaning up test namespace {netns}...")
         subprocess.run(["ip", "netns", "del", netns], capture_output=True)
 
     print("PASS: Netns isolation verified and cleanly torn down.")
     return 0
+
 
 
 if __name__ == "__main__":
