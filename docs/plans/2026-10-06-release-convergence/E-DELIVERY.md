@@ -494,3 +494,47 @@ by this report. Full D08 recovery/current authority/effect quarantine, Linux
 installer services, live/native authentication, public extraction and XG4 remain
 OPEN. Legacy incompatible priority receipts and cross-filesystem hard-link limits
 remain explicit. No deployment or automatic merge; P0 retains final PR gates.
+
+
+## Installed Student Linux composition — 2026-10-09
+
+Coordination handoff: prior P0 593b retired with no new in-flight assignment;
+`01a11f68-ba01-7b20-8071-c4dfd873984f` is the sole new P0 and retains final merge
+authority. C1 continues the existing PR256/E branch and sole original E executor;
+no authority/MM/native/L shared ownership is transferred.
+
+- Original component `85b44cf0ac70807e7a7228dcdef0168726be9ddb`, base
+  `4263fe94db4447f35a7c930b759171e5925837d6`: actual Linux run `37890826191`
+  passed five distinct installed tests, zero skips, exit0. Official private
+  Node22.23.3/X64 checksum, npm10.9.9, Python3.11.17, installed-only origins,
+  native date/bytes, Broker replay, memory/mail/refusal and preserved unowned
+  data/dependencies were exercised. The earlier npm duplicate-config failure
+  `37890140008` remains retained; distinct private empty config files fixed it.
+- Released authority main `cabc17e3d85e3dd3a1f1513999365227bde7e91f` was
+  explicitly merged without conflicts into E head
+  `49000bd7e9270979dab6e1e4fda73213d2896e80`. Incoming19 paths do not overlap
+  the E two-file write set, but the added Core material_authority payload and
+  Core/broker/runtime changes are real installed dependencies.
+- Actual composition run `37896711222`, tested PR merge
+  `fa4cc4690c9e02db385929de2215c0f328d745bd` (parents cabc17 + 49000bd7),
+  ran all five tests: four passed, one failed, zero skips, exit1. The inventory
+  test stopped at its obsolete fixed170 assertion; the accepted payload now
+  contains exactly171 unique entries, adding only
+  `core/assisthub_core/material_authority.py`. This failed baseline is not
+  replaced by the earlier component PASS.
+- Same E owner changed only the two fixed counts170 to171. One affected actual
+  install/inventory/origin/preflight/uninstall test reproduced RED171!=170/exit1
+  then passed/exit0 locally, with every declared file's bytes and receipt revision
+  checked and six unowned paths preserved. Architecture checks, finite membership,
+  ownership and all other assertions remain unchanged. No shared product fix or
+  repeat of the four already-green local methods was performed.
+
+This delivery note accompanies that dependency-test repair; it does not retag
+old results. Final Linux/standard-CI results for the committed successor are
+recorded in PR256 and must be accepted by P0 before merge. Source receipts remain
+under the existing E-installed-student-linux private state, including the raw
+failed run and composition-repair RED/GREEN. No separate documentation-only CI
+cycle is requested. The channel is self_hosted_isolated, with synthetic UID and
+lower transport fixtures; full Hermes/real UID/production activation/full D08
+remain unaccepted. Public extraction is a separate accepted finite gate, not a
+full release claim.
