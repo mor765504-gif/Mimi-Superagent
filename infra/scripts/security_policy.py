@@ -178,10 +178,15 @@ def validate_security_policy(policy: Dict[str, Any]) -> None:
             raise ValueError("strict outbound_tag must be non-empty string")
 
 
-def apply_security_overlay(current: Dict[str, Any], policy: Dict[str, Any]) -> Dict[str, Any]:
+def apply_security_overlay(
+    current: Dict[str, Any],
+    policy: Dict[str, Any],
+    strip_metadata: bool = False,
+) -> Dict[str, Any]:
     """Pure function applying SecurityPolicyV1 overlay to sing-box configuration.
 
     Returns a new candidate dictionary. Does not modify disk or current in-place.
+    When strip_metadata=True, removes internal metadata tags for sing-box JSON compatibility.
     """
     validate_security_policy(policy)
 
@@ -280,5 +285,15 @@ def apply_security_overlay(current: Dict[str, Any], policy: Dict[str, Any]) -> D
     existing_rules = [r for r in result['route']['rules'] if not r.get('_security_policy_v1')]
 
     # Insert new rules at the top of the route rules
-    result['route']['rules'] = new_rules + existing_rules
+    all_rules = new_rules + existing_rules
+    if strip_metadata:
+        cleaned_rules = []
+        for r in all_rules:
+            rc = dict(r)
+            rc.pop('_security_policy_v1', None)
+            cleaned_rules.append(rc)
+        result['route']['rules'] = cleaned_rules
+    else:
+        result['route']['rules'] = all_rules
     return result
+
