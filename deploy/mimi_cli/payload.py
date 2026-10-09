@@ -111,6 +111,7 @@ STUDENT_FILES = (
     'core/assisthub_core/learning/repository.py',
     'core/assisthub_core/learning/service.py',
     'core/assisthub_core/memory_service.py',
+    'core/assisthub_core/material_authority.py',
     'core/assisthub_core/p34.py',
     'core/assisthub_core/plan_patch.py',
     'core/assisthub_core/planner_state.py',

@@ -44,7 +44,7 @@ from assisthub_core import contracts
 
 PROTOCOL_VERSION = "1"
 MAX_LINE_BYTES = 8 * 1024 * 1024
-OPS = ("p34", "ping", "ingest", "record_usage", "report_health", "tool", "travel", "subscriptions", "research", "resources", "learning", "skills_release", "promotions", "learning_host", "subscription_provider_balance", "materials", "memory", "state_interpretation", "student_admin")
+OPS = ("p34", "ping", "ingest", "record_usage", "report_health", "tool", "travel", "subscriptions", "research", "resources", "learning", "skills_release", "promotions", "learning_host", "subscription_provider_balance", "materials", "memory", "state_interpretation", "student_admin", "material_authority")
 ERROR_CODES = ("BAD_REQUEST", "UNKNOWN_OP", "INTERNAL", "SERVICE_REJECTED", "SERVICE_UNAVAILABLE")
 
 
@@ -110,6 +110,9 @@ class CoreClient:
             request["scope"] = scope
         return self.call(domain, request)
 
+    def material_authority(self, operation, args=None):
+        return self.service('material_authority', operation, args)
+
     def research(self, operation, args=None, *, scope="secretary"):
         return self.service("research", operation, args, scope=scope)
 
@@ -157,3 +160,38 @@ class CoreClient:
 
     def record_usage(self, usage):
         return self.call("record_usage", {"usage": contracts.validate_usage(usage)})["inserted"]
+
+
+class CoreSession(CoreClient):
+    """Held host connection; its EOF invalidates source-owned material tasks."""
+    def connect(self):
+        self.connection = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        self.connection.settimeout(self.timeout)
+        try:
+            self.connection.connect(self.socket_path)
+            self.incoming = self.connection.makefile('rb')
+        except BaseException:
+            self.connection.close(); raise
+        return self
+
+    def call(self, op, args=None):
+        req_id = uuid.uuid4().hex
+        try:
+            self.connection.sendall(encode(dict(v=PROTOCOL_VERSION,id=req_id,op=op,args=args or {})))
+            raw = self.incoming.readline(MAX_LINE_BYTES+1)
+            if not raw.endswith(b'\n') or len(raw)>MAX_LINE_BYTES: raise CoreUnavailable('host_connection_lost')
+            response = json.loads(raw)
+            if response.get('id') != req_id: raise CoreUnavailable('host_response_mismatch')
+            if not response['ok']: raise CoreError(response['error']['code'],response['error']['message'])
+            return response['result']
+        except (OSError,ValueError,KeyError) as exc:
+            raise CoreUnavailable('host_connection_unavailable') from exc
+
+    def close(self):
+        if getattr(self,'connection',None) is not None:
+            try: self.connection.shutdown(socket.SHUT_RDWR)
+            except OSError: pass
+            self.incoming.close(); self.connection.close(); self.connection=None
+
+    def __enter__(self): return self.connect()
+    def __exit__(self,*_): self.close()

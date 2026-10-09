@@ -85,6 +85,111 @@ import time
 _events={}
 _results={}
 _events_lock=threading.Lock()
+_material_tasks={}
+_material_lock=threading.Lock()
+
+
+def _material_projection():
+    """Optional finite host composition; configuration is never a permission."""
+    from hermes_cli.config import load_config_readonly
+    entry=load_config_readonly().get('mcp_servers',{}).get('multimodal',{})
+    if entry.get('enabled') is False or not entry.get('env',{}).get('ASSISTHUB_MULTIMODAL_HOST'):
+        return None
+    from adapters.multimodal.production import read_json
+    projection=read_json(entry['env']['ASSISTHUB_MULTIMODAL_HOST'])
+    if projection.get('material_authority_required') is not True:return None
+    return projection
+
+
+def _signed_material_event(record):
+    return {k:record[k] for k in ('sender','chat','profile','event_id','text')}
+
+
+def _media_input_binding(paths):
+    import hashlib
+    return hashlib.sha256(json.dumps(list(paths),separators=(',',':')).encode()).hexdigest()
+
+
+class NativeMaterialLease:
+    def __init__(self,key,source):self.key=key;self.source=source
+    def close(self):
+        with _material_lock:
+            if _material_tasks.get(self.key) is self:_material_tasks.pop(self.key)
+        self.source.close()
+
+
+def native_material_begin(event,snapshot,*,stop_allowed=False):
+    """Called ONLY by the audited post-admission native patch, not a model hook.
+
+    Each admitted request's held source connection lives exactly through its
+    native handler. Config/registration alone cannot construct this lease.
+    """
+    source=event.source
+    if _native_profile(source)!='school':return None
+    projection=_material_projection()
+    if projection is None:return None
+    config=binding()
+    if (snapshot['source'] is not source or snapshot['event_id']!=event.message_id or
+            snapshot['text']!=event.text or snapshot['internal'] or getattr(event,'internal',False) or
+            snapshot['control'] is not True or event.allow_gateway_control is not True or
+            source.user_id!=config['SCHOOL_OWNER_ID'] or source.chat_id!=config['SCHOOL_CHAT_ID'] or
+            source.message_id!=event.message_id or _native_profile(source)!='school' or
+            source.platform.value not in ('feishu','lark') or
+            getattr(event,'_hermes_startup_restore_replay',False)):
+        return None  # No native grant; protected MM still refuses this task.
+    who=dict(sender=source.user_id,chat=source.chat_id,profile='secretary-school',
+             event_id=event.message_id,text=event.text or '')
+    if (event.text or '').strip()=='/stop':
+        if stop_allowed:native_material_revoke(event)
+        return None
+    if (not snapshot['paths'] or not (event.text or '').strip() or event.text.lstrip().startswith('/') or
+            event.text.startswith('student ')):
+        return None
+    if (projection.get('owner'),projection.get('chat'))!=(who['sender'],who['chat']):
+        raise ValueError('material_projection_identity_mismatch')
+    key=_event_key(who)
+    with _events_lock:
+        expiry,registered=_events.get(key,(0,None))
+        if (expiry<=time.time() or registered is None or registered['text']!=snapshot['text'] or
+                registered.get('material_input_binding')!=_media_input_binding(snapshot['paths']) or
+                len(registered.get('materials',[]))!=len(snapshot['paths'])):
+            raise ValueError('native_selected_materials_required')
+        refs=registered['materials']
+    from adapters.secretary_school.broker import MaterialSourceClient
+    with _material_lock:
+        if key in _material_tasks:raise ValueError('native_material_task_duplicate')
+        current=MaterialSourceClient(config['SCHOOL_BROKER_SOCKET'],signer(),who,refs)
+        lease=NativeMaterialLease(key,current);_material_tasks[key]=lease
+        return lease
+
+
+def native_material_revoke(event):
+    """Synchronous current revoke before the native stop observer can await."""
+    with _material_lock:
+        if not _material_tasks:return
+    source=event.source;config=binding()
+    if (_native_profile(source)!='school' or source.platform.value not in ('lark','feishu') or
+            source.user_id!=config['SCHOOL_OWNER_ID'] or source.chat_id!=config['SCHOOL_CHAT_ID'] or
+            source.message_id!=event.message_id or getattr(event,'internal',False) or
+            event.allow_gateway_control is not True or (event.text or '').strip()!='/stop'):
+        raise ValueError('native_material_stop_required')
+    stop=dict(sender=source.user_id,chat=source.chat_id,profile='secretary-school',event_id=event.message_id,text=event.text)
+    with _material_lock:
+        leases=[v for k,v in _material_tasks.items() if k[:3]==_event_key(stop)[:3]]
+        for lease in leases:_material_tasks.pop(lease.key,None)
+    failure=None
+    for lease in leases:
+        try:lease.source.revoke(stop)
+        except Exception as exc:
+            # One lost control channel cannot leave the other task grants live.
+            if failure is None:failure=exc
+        finally:lease.source.close()
+    if failure is not None:
+        # Keep native /stop cancellation usable. No successful authority receipt
+        # is invented: reachable tasks were revoked, every held source is closed,
+        # and a lost host/control channel fails current checks or expires on EOF.
+        import logging
+        logging.getLogger(__name__).warning('material stop control unavailable; all source connections closed')
 
 
 @dataclass(frozen=True)
@@ -314,6 +419,8 @@ def pre_gateway_dispatch(event=None, **kwargs):
         if materials:
             record['materials']=materials
             record['media_fetched_at']=fetched_at
+            record['material_input_binding']=(_media_input_binding(paths) if paths else
+                (previous or {}).get('material_input_binding'))
         if len(paths)==1:
             # Only this native event's downloaded file, never a model-chosen path.
             from adapters.secretary_school.turn_auth import MAX_UPLOAD
@@ -335,7 +442,7 @@ def pre_gateway_dispatch(event=None, **kwargs):
                 # Optional registration availability can change on a duplicate
                 # hook. Keep identity/text/upload and existing material binding
                 # immutable, but permit failed registration to recover.
-                media_fields={'materials','media_fetched_at','media_error'}
+                media_fields={'materials','media_fetched_at','media_error','material_input_binding'}
                 before={k:v for k,v in old[1].items() if k not in media_fields}
                 after={k:v for k,v in record.items() if k not in media_fields}
                 old_materials=old[1].get('materials')
@@ -425,6 +532,8 @@ async def pre_command(surface='', command='', native_stop_event=None, native_sto
                 not school_event.message_id or getattr(school_event,'internal',False) or
                 not school_event.allow_gateway_control or (school_event.text or '').strip()!='/stop'):
             raise ValueError('untrusted_school_stop')
+        # Native source revocation must occur before the broker cancellation await.
+        native_material_revoke(school_event)
         who=dict(sender=source.user_id,chat=source.chat_id,profile='secretary-school',event_id=school_event.message_id)
         key=_event_key(who)
         with _events_lock:
@@ -467,7 +576,24 @@ def pre_tool_call(tool_name='', args=None, **kwargs):
     if name is None:
         if tool_name.startswith(('mcp__multimodal__','mcp__moodle-core__')):
             try:
-                _current_event()
+                event=_current_event()
+                if tool_name.startswith('mcp__multimodal__'):
+                    try:projection=_material_projection()
+                    except ImportError:projection=None  # Historical isolated legacy fixtures.
+                    if projection is not None:
+                        from adapters.multimodal.mcp_server import tools_list
+                        from adapters.grounding.mcp_server import validate_arguments
+                        clean=dict(args or {});clean.pop('_material_turn',None)
+                        tool=tool_name.removeprefix('mcp__multimodal__')
+                        specs={s['name']:s for s in tools_list()}
+                        if tool not in ('inspect_media','parse_document'):raise ValueError('material_read_only')
+                        clean=validate_arguments(clean,specs[tool]['inputSchema'])
+                        with _material_lock:lease=_material_tasks.get(_event_key(event))
+                        if lease is None:raise ValueError('admitted_material_task_required')
+                        if clean['material_ref'] not in event.get('materials',[]):raise ValueError('selected_material_required')
+                        payload=dict(binding=lease.source.binding,material=clean['material_ref'],action='read',tool=tool,arguments=clean)
+                        credential=signer().issue(_signed_material_event(event),'material_read',payload)
+                        return {'action':'modify','args':dict(clean,_material_turn=dict(payload=payload,credential=credential))}
                 return None
             except Exception:
                 return {'action':'block','message':'当前学习消息认证失败；未执行。'}

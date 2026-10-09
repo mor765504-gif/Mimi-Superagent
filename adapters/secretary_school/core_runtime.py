@@ -161,6 +161,11 @@ def build_runtime(config, *, provider_env):
     school=pwd.getpwnam(config['school_user'])
     if school.pw_uid in (0,os.geteuid()):raise ValueError('distinct_school_user_required')
     auth=TurnVerifier(load_key(config['core_turn_key_file']),owner=config['owner'],chat=config['chat'])
+    material_enabled=config.get('material_authority',False)
+    if type(material_enabled) is not bool:raise ValueError('material_authority_boolean_required')
+    material={}
+    if material_enabled:
+        material={'material_turn_verifier':TurnVerifier(auth.key,owner=auth.owner,chat=auth.chat)}
     release=config['release']
     def replay_scenario_usage():
         sink=UsageSink(core.store.record_usage,config['usage_spool'])
@@ -195,7 +200,7 @@ def build_runtime(config, *, provider_env):
                               'student_turn_verifier': StudentCreateIntentVerifier(auth)}
     core=CoreServer(config['core']['db'],config['core']['blobs'],config['core']['socket'],
         host_socket_path=config['core']['host_socket'],service_scopes=scopes,release_factory=factory,
-        mail_bindings=mail_bindings,memory_bindings=memory_bindings,**gateway,**student_shared)
+        mail_bindings=mail_bindings,memory_bindings=memory_bindings,**gateway,**student_shared,**material)
     try:
         from assisthub_core.skills_release.runtime import refresh_visibility
         refresh_visibility(core.store,core.services.release,config['owner'])
@@ -206,7 +211,8 @@ def build_runtime(config, *, provider_env):
             from .service import StudentHostAssembly
             student = StudentHostAssembly(core.store, student_pack,
                 host_socket=config['core']['host_socket'], verifier=auth, moodle_port=moodle)
-        broker=SchoolBroker(core.store,auth,provider_env=provider_env,spool_dir=config['usage_spool'],release=core.services.release,moodle=moodle,student=student)
+        broker=SchoolBroker(core.store,auth,provider_env=provider_env,spool_dir=config['usage_spool'],release=core.services.release,moodle=moodle,student=student,
+            material_host_socket=config['core']['host_socket'] if material_enabled else None)
         ipc=BrokerServer(config['broker_socket'],broker,school_uid=school.pw_uid)
         return core,ipc
     except BaseException:
