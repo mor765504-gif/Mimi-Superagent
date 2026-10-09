@@ -99,6 +99,9 @@ def _ai_routes(config, cred, identities, legacy_inbound=True):
     boundary = 0
     while boundary < len(rules):
         rule = rules[boundary]
+        if rule.get('_security_policy_v1'):
+            boundary += 1
+            continue
         if rule.get('action') != 'reject' or 'auth_user' in rule:
             break
         require('outbound' not in rule and rule.get('type', 'default') == 'default',
@@ -122,6 +125,8 @@ def _ai_routes(config, cred, identities, legacy_inbound=True):
                 'ambiguous or mismatched legacy Korea route')
         ordinary = boundary + 1
     for rule in rules[ordinary:]:
+        if rule.get('_security_policy_v1'):
+            continue
         require('auth_user' not in rule and rule.get('type', 'default') == 'default'
                 and rule.get('action', 'route') == 'route'
                 and isinstance(rule.get('outbound'), str) and rule['outbound'] in tags
