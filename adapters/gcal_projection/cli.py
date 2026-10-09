@@ -27,6 +27,7 @@ import fcntl
 import json
 import os
 import sys
+import tempfile
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
@@ -35,6 +36,25 @@ from assisthub_core.core_protocol import CoreClient, CoreError, CoreUnavailable
 
 from . import projection
 from .google import CalendarClient, GoogleRejected, GoogleUnknown
+
+
+def save_state(path, state):
+    """Atomic, durable checkpoint while the caller holds the sidecar lock."""
+    path = Path(path)
+    fd, tmp = tempfile.mkstemp(prefix=path.name + '.', suffix='.tmp', dir=path.parent)
+    try:
+        with os.fdopen(fd, 'w', encoding='utf-8') as stream:
+            json.dump(state, stream, ensure_ascii=False, indent=1, sort_keys=True)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(tmp, path)
+        directory = os.open(path.parent, os.O_RDONLY)
+        try:
+            os.fsync(directory)
+        finally:
+            os.close(directory)
+    finally:
+        Path(tmp).unlink(missing_ok=True)
 
 
 @contextmanager
@@ -52,9 +72,7 @@ def locked_state(path):
                 raise projection.IncompatibleState('unreadable sidecar') from None
             projection.validate_state(state)
             yield state
-            tmp = path.with_name(path.name + ".tmp")
-            tmp.write_text(json.dumps(state, ensure_ascii=False, indent=1, sort_keys=True), encoding="utf-8")
-            os.replace(tmp, path)
+            save_state(path, state)
         finally:
             fcntl.flock(lock, fcntl.LOCK_UN)
 
@@ -110,7 +128,8 @@ def main(argv=None, env=None, core=None, client=None, now=None):
             return 2
     try:
         with locked_state(state_path) as state:
-            summary = projection.reconcile(state, wanted, client, now, recovery=True, adopt=args.adopt)
+            summary = projection.reconcile(state, wanted, client, now, recovery=True, adopt=args.adopt,
+                                           persist=lambda current: save_state(state_path, current))
     except projection.IncompatibleState:
         print(json.dumps({'recovery': {'status': 'incompatible', 'coverage': {'complete': False}}}))
         return 2
