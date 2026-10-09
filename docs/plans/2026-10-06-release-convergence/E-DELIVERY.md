@@ -538,3 +538,110 @@ cycle is requested. The channel is self_hosted_isolated, with synthetic UID and
 lower transport fixtures; full Hermes/real UID/production activation/full D08
 remain unaccepted. Public extraction is a separate accepted finite gate, not a
 full release claim.
+
+## Core+Lark recovery consumer prerequisite — historical BLOCKED (2026-10-09)
+
+On controller-supplied released base `63a55d5a490e6b3b1fca37f6a8a8f0a923beed88`,
+one actual synthetic installed-closure probe failed (one test, exit1, zero skips).
+Actual source CLI installation and installed Core/recovery module-origin checks
+both exited0 from outside the checkout. Installed `StateStore` import and
+`python -m adapters.lark_status --help` each exited1:
+`ModuleNotFoundError: No module named 'adapters.lark_status'`.
+
+The finite payload omits that consumer. The assignment requires stopping at a
+proven installed dependency gap; `payload.py` is outside the ten-path freeze.
+Smallest owner request: finite inclusion of the eight existing Lark status
+modules (`__init__`, `__main__`, `cli`, `state`, `lark`, `brief`, `card`, `views`).
+Existing uninstall membership already follows `DISTRIBUTION_FILES`; no wildcard,
+checkout fallback, receipt blessing or additional uninstall seam is proposed.
+Private commands, raw RED, numeric child exits, installed origins and exact
+request are retained under the assigned `E-lark-recovery` evidence directory.
+
+No product/test code was changed and no GREEN or recovery acceptance is claimed.
+Core-only behavior remains untouched. Core+Lark snapshot/restore, enforced
+quarantine and explicit new-day reauthorization remain unimplemented pending
+this owner seam; full D08 other domains remain open. No credentials, network or
+runtime activation occurred. Rollback is removal of this scoped note only.
+
+
+## Core+Lark recovery consumer — source-ready checkpoint (2026-10-09)
+
+Controller-supplied base `63a55d5a490e6b3b1fca37f6a8a8f0a923beed88`;
+original installed RED above remains historical evidence. P0 released the
+additional finite payload seam: eight `LARK_STATUS_FILES`, without changing
+`STUDENT_FILES`171 or uninstall ownership rules. The installed-only closure
+probe passed (one test/exit0) in the separate implementation evidence directory.
+
+Implemented explicit `backup --core-lark --root ABS --destination ABS
+--lark-state ABS --lark-chat-id TARGET`, `restore --core-lark --offline
+--snapshot ABS --target ABS`, and the post-restore operation
+`restore --core-lark --authorize-new-brief --target ABS --host-config ABS`.
+Core-only APIs/flags remain supported. Install fence -> real StateStore lock ->
+Core writer lock protects snapshot/restore; no recovery-section RPC/network.
+Combined snapshots contain the real Core package and exact opaque Lark state.
+Verified restore uses an exclusive private target and a controlled internal
+receipt; users do not copy restore IDs. No source configuration or credential
+becomes restored authorization, and no service/provider is activated.
+
+The fresh host file is private, external to the restored target, with finite
+fields `version`, `enabled`, `owner_ref`, `chat_id`, `state_path`, `domain`,
+`credential_file`; the referenced private credential source supplies `app_id`
+and `app_secret`. Explicit current-host authorization binds revisions/owner/
+target and permits only NEW normal daily Brief identities under existing policy.
+Consumers recheck those sources before effects. Old current/notification/Brief
+unknowns, bodies, UUIDs, revision and original first-attempt/deadline stay blocked
+and exact; missing legacy bodies are not regenerated. Old-date unknowns do not
+block a distinct authorized new day. Missing/corrupt guards, changed/revoked or
+unavailable sources and clock rollback refuse. Receipt publication failure
+preserves the prior receipt before publication, or explicitly invalidates only
+its own published inode/bytes and requires recovery; concurrent receipts are
+not deleted. This is cooperative trusted-host behavior, not hostile same-UID
+isolation. Retention keeps frozen records and unresolved logs while new completed
+records follow the existing policy; MAX14 remains a soft limit.
+
+Local evidence: focused28/exit0; selected affected18 initially17PASS+one legacy finite-clock
+regression, then repaired; final targeted25/exit0; final installed lifecycle1/
+exit0; strengthened publication controls3/exit0. These overlap: 50 distinct
+source-test methods plus one installed closure method have PASS evidence, zero
+skips. Raw failures remain retained, including the earlier private-parent fixture,
+collection/clock harness errors and the actual directory-sync authorization bug.
+The installed positive runs real Core main/socket consumption and real LarkClient
+through synthetic HTTP, records installed origins, checks all eight packaged
+file bytes/revisions, SQLite/blob readback and uninstall retention of unowned
+data/dependencies. Owned Core children stopped with exit0. No old business/U/
+Core/native full suites were repeated. Private exact commands, phase exits,
+source copies and manifest are under `E-lark-recovery/implementation`.
+
+Scope: only the eleven explicitly authorized source/test/note paths. Source-ready
+for C1 freeze and fresh independent Luna; no self-acceptance, Git or publication.
+Full D08 Google/MM/spool/export/current-authority closure, live Lark/auth, real
+UID/Hermes/Linux/production activation remain OPEN. Core/source/socket/capability
+contracts and config schema are unchanged. Cross-filesystem hard-link failure
+remains non-success, with no fallback. Rollback must keep restored targets offline
+and retain their state/guard; never run an older guardless Lark consumer over them,
+never overwrite live business data or refresh historical TTLs.
+
+## Core+Lark Darwin default-path compatibility repair (2026-10-09)
+
+The earlier source-ready checkpoint did not close ordinary Darwin compatibility:
+`implementation/repair-green.log` failed the legacy D14 timing method because
+native TMPDIR traverses `/var`; the subsequent `/private/tmp` override was
+insufficient evidence. Both that failure and the original result remain retained.
+One native/default-TMPDIR StateStore probe reproduced `recovery_path_unsafe`
+(exit1) before this repair, then passed lock/save/load (exit0) without a TMPDIR
+override. The observed root-owned `/var -> private/var` alias is now validated
+before replacing that exact prefix; arbitrary ancestor/leaf symlinks remain
+denied. No general path resolution or recovery authorization rule was added.
+
+Five targeted methods passed, zero skips/exit0: three new native-path/symlink/
+wrong-alias controls, the formerly failing D14 timing case, and the existing
+missing/corrupt recovered-guard refusal. These overlap earlier phase evidence;
+the original 28/25/18-test phases were not rerun or retagged. Exact commands,
+native path selection, raw RED/GREEN and the three frozen repair files are under
+`E-lark-recovery/darwin-repair`. Changes are limited to `state.py`, its direct
+adapter tests and this note. No production config, sends, network or Git action.
+
+This closes the scoped local Darwin compatibility gap for C1 freeze and fresh
+independent review; it is not final acceptance. Previously listed D08, live-auth,
+Linux/Hermes and activation gates remain open. Rollback of this repair restores
+the prior `/var` refusal; retain restored data/guards and keep targets offline.

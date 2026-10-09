@@ -56,7 +56,7 @@ class CapabilityTests(unittest.TestCase):
         self.assertFalse(rows['Lark']['enabled'])
         self.assertEqual(rows['Lark']['declaration_status'],'blocked')
         self.assertIn('/not-present/state.json',rows['Lark']['state_paths'])
-        self.assertIn('consumer_quarantine_contract_missing',rows['Lark']['blockers'])
+        self.assertIn('current_host_authority_unverified',rows['Lark']['blockers'])
 
     def test_unknown_reference_fields_and_unsafe_lexical_paths_refuse(self):
         for refs in ({'authority':lambda:True},{'lark_state':'relative'}, {'lark_state':'/tmp/../secret'}):
@@ -72,3 +72,13 @@ class CapabilityTests(unittest.TestCase):
         core=self.describe(declared_paths={'ingest_spool':'/explicit/spool'})[0]
         self.assertEqual(core['declaration_status'],'blocked')
         self.assertIn('ingest_spool_writer_contract_missing',core['blockers'])
+
+    def test_enabled_lark_declares_bounded_snapshot_not_runtime_or_effect_authority(self):
+        self.desired['lark']={'enabled':True,'credential_ref':{'file':'/unread/current','key':'key'}}
+        rows={r['capability']:r for r in self.describe(declared_paths={'lark_state':'/explicit/state.json'})}
+        self.assertEqual(rows['Lark']['snapshot_scope'],'core_lark')
+        self.assertEqual(rows['Lark']['declaration_status'],'ready')
+        self.assertTrue(rows['Lark']['current_authority_required'])
+        self.assertEqual(rows['Lark']['activation_status'],'blocked');self.assertFalse(rows['Lark']['full_ready'])
+        for name in ('Google','Memory','Search','Student','Intake'):
+            self.assertEqual(rows[name]['declaration_status'],'blocked')

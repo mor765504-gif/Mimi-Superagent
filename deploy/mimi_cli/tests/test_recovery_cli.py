@@ -16,7 +16,7 @@ REPO = Path(__file__).resolve().parents[3]
 
 class RecoveryCLITests(unittest.TestCase):
     def setUp(self):
-        temporary = tempfile.TemporaryDirectory(prefix='recovery-cli-')
+        temporary = tempfile.TemporaryDirectory(prefix='lr-', dir=os.environ.get('MIMI_TEST_TMP'))
         self.addCleanup(temporary.cleanup)
         self.base = safe_path(temporary.name)
         self.root, self.snapshot, self.target, self.home = (
@@ -55,8 +55,9 @@ print(json.dumps(dict(sha256=sha)))
         self.assertEqual(seed.returncode, 0, seed.stdout+seed.stderr)
         self.sha = json.loads(seed.stdout)['sha256']
 
-    def run_python(self, args, *, installed=True, source=None):
+    def run_python(self, args, *, installed=True, source=None, extra_env=None):
         env = dict(self.env, MIMI_TEST_ROOT=str(self.root))
+        env.update(extra_env or {})
         distribution = REPO if source is None else source
         env['PYTHONPATH'] = os.pathsep.join((str(self.root/'app/core'), str(self.root/'app'))) if installed else (
             os.pathsep.join((str(distribution/'core'), str(distribution))))
@@ -309,6 +310,188 @@ print(json.dumps(dict(probe='synthetic_scoped_exit_fault_controls', controls=len
         self.assertEqual(json.loads(result.stdout)['reason'], 'install_inventory_projection_mismatch')
         self.assertFalse((self.base/'legacy-snapshot').exists())
         self.assertEqual(self.files(root), before); self.assertEqual(receipt.read_bytes(), receipt_bytes)
+
+
+
+    def lark_source(self):
+        from adapters.lark_status.state import StateStore,empty_state
+        state=empty_state();state.update(current={'message_id':'om_unknown'},
+            pending_notification={'uuid':'old_notification','card':{'body':'old'},'as_of':'old'},
+            briefs={'2026-09-23':{'date':'2026-09-23','outcome':'unknown','card':{'original':True},
+                'revision':'old','chat_id':'oc_chat','uuid':'old_uuid',
+                'first_attempt_at':'2026-09-23T00:00:00+00:00','retry_deadline':'2026-09-23T01:00:00+00:00'}})
+        path=self.root/'lark/state.json';store=StateStore(path)
+        with store.locked():store.save(state)
+        return path,state
+
+    def combined_backup(self,path):
+        return self.cli('backup','--core-lark','--root',self.root,'--destination',self.snapshot,
+                        '--lark-state',path,'--lark-chat-id','oc_chat')
+
+    def test_installed_combined_cli_real_socket_new_daily_guard_and_owned_lifecycle(self):
+        import hashlib
+        from deploy.mimi_cli.payload import LARK_STATUS_FILES,STUDENT_FILES
+        self.assertEqual(len(STUDENT_FILES),171);self.assertEqual(len(LARK_STATUS_FILES),8)
+        inventory=json.loads(self.receipt.read_text())
+        for name in LARK_STATUS_FILES:
+            actual=(self.root/'app'/name).read_bytes()
+            self.assertEqual(actual,(REPO/name).read_bytes())
+            self.assertEqual(inventory['files']['app/'+name]['revision'],hashlib.sha256(actual).hexdigest())
+        state_path,original=self.lark_source();receipt=self.receipt.read_bytes()
+        result=self.combined_backup(state_path)
+        self.assertEqual(result.returncode,0,result.stdout+result.stderr)
+        self.assertEqual(json.loads(result.stdout)['state'],'backed_up_core_lark')
+        restore=self.cli('restore','--core-lark','--offline','--snapshot',self.snapshot,'--target',self.target)
+        self.assertEqual(restore.returncode,0,restore.stdout+restore.stderr)
+        report=json.loads(restore.stdout)
+        self.assertEqual(report['state'],'restored_offline_core_lark');self.assertFalse(report['runtime_activated'])
+        self.assertFalse(report['full_ready']);self.assertEqual(report['activation_status'],'blocked')
+        self.assertEqual((self.target/'data/blobs'/self.sha).read_bytes(),b'synthetic CLI retained blob')
+        with sqlite3.connect((self.target/'data/core.sqlite3').as_uri()+'?mode=ro&immutable=1',uri=True) as db:
+            self.assertEqual(db.execute('SELECT value FROM recovery_cli_probe').fetchall(),[('retained CLI row',)])
+        credential=self.base/'fresh-credential.json'
+        credential.write_text(json.dumps(dict(app_id='synthetic-app',app_secret='synthetic-secret')));credential.chmod(0o600)
+        host=self.base/'fresh-current-host.json'
+        host_value=dict(version=1,enabled=True,owner_ref='synthetic-owner',chat_id='oc_chat',
+            state_path=str(self.target/'lark/state.json'),domain='lark',credential_file=str(credential))
+        host.write_text(json.dumps(host_value));host.chmod(0o600)
+        bad=dict(host_value,owner_ref='foreign');host.write_text(json.dumps(bad))
+        authorize=['--core-lark','--authorize-new-brief','--target',self.target,'--host-config',host]
+        refused=self.cli('restore',*authorize);self.assertNotEqual(refused.returncode,0,refused.stdout)
+        host.write_text(json.dumps(host_value));host.chmod(0o600)
+        accepted=self.cli('restore',*authorize)
+        self.assertEqual(accepted.returncode,0,accepted.stdout+accepted.stderr)
+        self.assertEqual(json.loads(accepted.stdout)['authorized_scope'],'new_daily_brief_only')
+        # Installed real Core main child -> real IPC -> installed Lark main with
+        # real LarkClient, synthetic HTTP transport and declared synthetic clock.
+        child=self.run_python(['-c',r"""
+import importlib,json,os,subprocess,sys,time
+from pathlib import Path
+from datetime import datetime,timedelta,timezone
+from unittest.mock import patch
+from assisthub_core.core_protocol import CoreClient
+from adapters.lark_status import cli,brief
+from adapters.lark_status.lark import LarkClient
+from adapters.lark_status.state import StateStore
+root=Path(os.environ['MIMI_TEST_ROOT']);target=root.parent/'restored'
+origins={n:importlib.import_module(n).__file__ for n in ('adapters.lark_status.cli','adapters.lark_status.state',
+ 'adapters.lark_status.lark','assisthub_core.server','deploy.mimi_cli.recovery')}
+assert all(Path(p).is_relative_to(root/'app') for p in origins.values())
+env=dict(os.environ,ASSISTHUB_DB_PATH=str(target/'data/core.sqlite3'),ASSISTHUB_BLOB_DIR=str(target/'data/blobs'),
+ ASSISTHUB_CORE_SOCKET='c.sock',ASSISTHUB_CORE_HOST_SOCKET='h.sock')
+# Short cwd-relative IPC names avoid platform sockaddr path limits without shared fixtures.
+server=subprocess.Popen([sys.executable,'-B','-m','assisthub_core.server'],env=env,stdin=subprocess.DEVNULL,
+ stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True)
+requests=[]
+def http(method,url,headers,body,timeout_s):
+ if '/auth/' in url:return 200,json.dumps(dict(code=0,tenant_access_token='synthetic-token',expire=3600)).encode()
+ requests.append(json.loads(body));return 200,json.dumps(dict(code=0,data=dict(message_id='om_new'))).encode()
+lark=LarkClient('synthetic-app','synthetic-secret',http=http)
+store=StateStore(target/'lark/state.json');before=store.load()
+local=datetime.now(timezone.utc).astimezone(brief.LOCAL_TZ)
+new_now=(local+timedelta(days=1)).replace(hour=8,minute=0,second=0,microsecond=0)
+class Clock(datetime):
+ @classmethod
+ def now(cls,tz=None):return cls.fromtimestamp(new_now.timestamp(),tz) if tz else cls.fromtimestamp(new_now.timestamp())
+try:
+ deadline=time.monotonic()+10
+ client=CoreClient('c.sock')
+ while time.monotonic()<deadline:
+  try:client.ping();break
+  except Exception:
+   if server.poll() is not None:raise AssertionError('owned Core main failed startup')
+   time.sleep(.02)
+ else:raise AssertionError('owned Core main startup timeout')
+ settings=dict(ASSISTHUB_CORE_SOCKET='c.sock',ASSISTHUB_LARK_STATUS_STATE=str(store.path),ASSISTHUB_LARK_STATUS_CHAT_ID='oc_chat')
+ with patch.object(cli,'datetime',Clock):
+  assert cli.main(['--send'],env=settings,lark=lark)==1
+  assert requests==[]
+  assert cli.main(['--brief','--send'],env=settings,lark=lark)==0
+ assert len(requests)==1
+ after=store.load()
+ for key in ('current','pending_notification'):assert after[key]==before[key]
+ for key,record in before['briefs'].items():assert after['briefs'][key]==record
+ assert after['briefs'][new_now.date().isoformat()]['outcome']=='ok'
+ print('INSTALLED_ORIGINS '+json.dumps(origins))
+ print('SYNTHETIC_NEW_DAILY_EFFECTS '+str(len(requests)))
+finally:
+ server.terminate()
+ try:out,err=server.communicate(timeout=10)
+ except subprocess.TimeoutExpired:
+  server.kill();out,err=server.communicate(timeout=5)
+ print('OWNED_CORE_EXIT '+str(server.returncode));print(out);print(err)
+ assert server.returncode==0
+"""])
+        self.assertEqual(child.returncode,0,child.stdout+child.stderr)
+        self.assertIn('INSTALLED_ORIGINS',child.stdout);self.assertIn('OWNED_CORE_EXIT 0',child.stdout)
+        self.assertEqual(self.receipt.read_bytes(),receipt)
+        keep=self.root/'app/adapters/lark_status/user-extension.py';keep.write_bytes(b'unowned extension')
+        unowned=self.root/'data/user';unowned.write_bytes(b'keep user data')
+        deps=self.root/'app/attendance/moodle/node_modules/unowned';deps.parent.mkdir(parents=True);deps.write_bytes(b'host deps')
+        preflight=self.run_python(['-c',"from pathlib import Path;import os;from deploy.mimi_cli.uninstall import _inventory,_prepare,_verify_install_projections;r=Path(os.environ['MIMI_TEST_ROOT']);i,_,_=_inventory(r,r.with_name(r.name+'.ownership.json'));_verify_install_projections(r,i);assert _prepare(r,i)"])
+        self.assertEqual(preflight.returncode,0,preflight.stdout+preflight.stderr)
+        removal=self.cli('uninstall','--root',self.root,'--inventory',self.receipt)
+        self.assertEqual(removal.returncode,0,removal.stdout+removal.stderr)
+        self.assertEqual(keep.read_bytes(),b'unowned extension');self.assertEqual(unowned.read_bytes(),b'keep user data')
+        self.assertEqual(deps.read_bytes(),b'host deps');self.assertEqual(self.receipt.read_bytes(),receipt)
+        for name in LARK_STATUS_FILES:self.assertFalse((self.root/'app'/name).exists())
+
+    def test_combined_cli_missing_flags_corruption_guard_and_contention_nonzero(self):
+        path,_=self.lark_source()
+        before=self.files(self.root)
+        missing=self.cli('backup','--core-lark','--root',self.root,'--destination',self.snapshot)
+        self.assertEqual(missing.returncode,2);self.assertFalse(self.snapshot.exists())
+        self.assertEqual(self.files(self.root),before)
+        for lockpath in (self.root/'.install.lock',Path(str(path)+'.lock'),self.root/'data/core.sqlite3.lock'):
+            with lockpath.open('a+b') as handle:
+                fcntl.flock(handle,fcntl.LOCK_EX|fcntl.LOCK_NB)
+                refused=self.combined_backup(path)
+                self.assertNotEqual(refused.returncode,0,refused.stdout);self.assertFalse(self.snapshot.exists())
+        self.assertEqual(self.combined_backup(path).returncode,0)
+        restored=self.cli('restore','--core-lark','--offline','--snapshot',self.snapshot,'--target',self.target)
+        self.assertEqual(restored.returncode,0,restored.stdout+restored.stderr)
+        guard=self.target/'recovery-restore.json';raw=guard.read_bytes()
+        state=(self.target/'lark/state.json').read_bytes()
+        for edit in ('missing','corrupt'):
+            if edit=='missing':guard.unlink()
+            else:guard.write_text('{}')
+            refused=self.run_python(['-m','adapters.lark_status','--brief','--send'],extra_env=dict(
+                ASSISTHUB_CORE_SOCKET='absent.sock',ASSISTHUB_LARK_STATUS_STATE=str(self.target/'lark/state.json'),
+                ASSISTHUB_LARK_STATUS_CHAT_ID='oc_chat'))
+            self.assertEqual(refused.returncode,2,refused.stdout+refused.stderr)
+            self.assertIn('recovery guard or current authority unavailable',refused.stderr)
+            self.assertEqual((self.target/'lark/state.json').read_bytes(),state)
+            guard.write_bytes(raw);guard.chmod(0o600)
+        (self.snapshot/'lark-state.json').write_text('{}')
+        bad_target=self.base/'bad-target'
+        result=self.cli('restore','--core-lark','--offline','--snapshot',self.snapshot,'--target',bad_target)
+        self.assertNotEqual(result.returncode,0,result.stdout);self.assertFalse(bad_target.exists())
+
+
+    def test_installed_lark_owned_edit_and_missing_self_source_refuse_without_receipt_blessing(self):
+        path,_=self.lark_source()
+        receipt=self.receipt.read_bytes()
+        original=(self.root/'app/adapters/lark_status/state.py').read_bytes()
+        unchanged=self.cli('install','--root',self.root,'--config',self.config)
+        self.assertEqual(unchanged.returncode,0,unchanged.stdout+unchanged.stderr)
+        self.assertEqual(json.loads(unchanged.stdout)['changed_paths'],[])
+        self.assertEqual(self.receipt.read_bytes(),receipt)
+        owned=self.root/'app/adapters/lark_status/state.py'
+        owned.write_bytes(original+b'\n# modified installed source\n')
+        changed=owned.read_bytes()
+        for command,args in (('install',('--root',self.root,'--config',self.config)),
+                ('backup',('--core-lark','--root',self.root,'--destination',self.snapshot,
+                           '--lark-state',path,'--lark-chat-id','oc_chat')),
+                ('uninstall',('--root',self.root,'--inventory',self.receipt))):
+            with self.subTest(command=command):
+                refused=self.cli(command,*args)
+                self.assertNotEqual(refused.returncode,0,refused.stdout)
+                self.assertEqual(owned.read_bytes(),changed);self.assertEqual(self.receipt.read_bytes(),receipt)
+                self.assertFalse(self.snapshot.exists())
+        owned.unlink()
+        refused=self.cli('install','--root',self.root,'--config',self.config)
+        self.assertNotEqual(refused.returncode,0,refused.stdout)
+        self.assertFalse(owned.exists());self.assertEqual(self.receipt.read_bytes(),receipt)
 
 
 if __name__ == '__main__':

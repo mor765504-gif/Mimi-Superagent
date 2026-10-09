@@ -31,16 +31,36 @@ def main(argv=None):
                                                'remove:mimi-core.service', 'daemon-reload'))
     removal.add_argument('--wipe-data', action='store_true')
     removal.add_argument('--confirm-wipe-data', action='store_true')
-    backup = commands.add_parser('backup', help='Offline Core bytes only; no full-product backup.')
-    backup.add_argument('--core-only', action='store_true', required=True)
+    backup = commands.add_parser('backup', help='Offline Core or Core+Lark bytes; no full-product backup.')
+    backup_scope = backup.add_mutually_exclusive_group(required=True)
+    backup_scope.add_argument('--core-only', action='store_true')
+    backup_scope.add_argument('--core-lark', action='store_true')
     backup.add_argument('--root', type=Path, required=True)
     backup.add_argument('--destination', type=Path, required=True)
-    restore = commands.add_parser('restore', help='Restore Core bytes into a new isolated target only.')
-    restore.add_argument('--core-only', action='store_true', required=True)
-    restore.add_argument('--offline', action='store_true', required=True)
-    restore.add_argument('--snapshot', type=Path, required=True)
+    backup.add_argument('--lark-state', type=Path)
+    backup.add_argument('--lark-chat-id')
+    restore = commands.add_parser('restore', help='Isolated offline restore or explicit NEW daily Brief authorization.')
+    restore_scope = restore.add_mutually_exclusive_group(required=True)
+    restore_scope.add_argument('--core-only', action='store_true')
+    restore_scope.add_argument('--core-lark', action='store_true')
+    restore.add_argument('--offline', action='store_true')
+    restore.add_argument('--snapshot', type=Path)
     restore.add_argument('--target', type=Path, required=True)
+    restore.add_argument('--authorize-new-brief', action='store_true',
+                         help='Explicit current-host authorization of NEW daily Briefs only; no effects.')
+    restore.add_argument('--host-config', type=Path)
     args = parser.parse_args(argv)
+    if args.command == 'backup':
+        if args.core_lark and (args.lark_state is None or not args.lark_chat_id):
+            parser.error('--core-lark backup requires --lark-state and --lark-chat-id')
+        if args.core_only and (args.lark_state is not None or args.lark_chat_id is not None):
+            parser.error('--core-only does not accept Lark inputs')
+    if args.command == 'restore':
+        if args.authorize_new_brief:
+            if not args.core_lark or args.host_config is None or args.snapshot is not None or args.offline:
+                parser.error('--authorize-new-brief requires --core-lark --host-config and no --snapshot/--offline')
+        elif not args.offline or args.snapshot is None or args.host_config is not None:
+            parser.error('isolated restore requires --offline --snapshot and no --host-config')
     try:
         if args.command == 'install':
             if args.fake_fail and args.executor != 'fake':
@@ -58,18 +78,25 @@ def main(argv=None):
                                executor=FakeExecutor(args.fake_fail) if args.executor == 'fake' else None,
                                wipe_data=args.wipe_data, confirm_wipe_data=args.confirm_wipe_data)
         elif args.command == 'backup':
-            from .recovery import backup_core
+            from .recovery import backup_core, backup_core_lark
             with install_fence(args.root) as fence:
-                result = backup_core(args.root, args.destination, fence=fence)
+                result = (backup_core(args.root, args.destination, fence=fence) if args.core_only else
+                          backup_core_lark(args.root,args.destination,fence=fence,
+                              lark_state=args.lark_state,lark_chat_id=args.lark_chat_id))
         elif args.command == 'restore':
-            from .recovery import restore_core_isolated
-            result = restore_core_isolated(args.snapshot, args.target)
+            from .recovery import restore_core_isolated, restore_core_lark_isolated, authorize_lark_brief
+            result = (authorize_lark_brief(args.target,args.host_config) if args.authorize_new_brief else
+                      restore_core_isolated(args.snapshot,args.target) if args.core_only else
+                      restore_core_lark_isolated(args.snapshot,args.target))
         else:
             result = observe(args.root) if args.command == 'doctor' else status(args.root)
         print(json.dumps(result, sort_keys=True))
         if args.command in ('backup', 'restore'):
-            expected = 'backed_up_core' if args.command == 'backup' else 'restored_offline_core'
-            return 0 if (result.get('state') == expected and result.get('scope') == 'core_only'
+            expected = ('backed_up_core' if args.command == 'backup' else 'restored_offline_core')
+            if args.core_lark:
+                expected = ('backed_up_core_lark' if args.command == 'backup' else
+                            'authorized_new_daily_brief' if args.authorize_new_brief else 'restored_offline_core_lark')
+            return 0 if (result.get('state') == expected and result.get('scope') == ('core_lark' if args.core_lark else 'core_only')
                          and result.get('full_ready') is False and result.get('runtime_activated') is False
                          and result.get('activation_status') == 'blocked') else 1
         if (args.command == 'update' and args.synthetic_core

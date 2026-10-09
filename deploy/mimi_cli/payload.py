@@ -198,7 +198,10 @@ FOUNDATION_CORE_FILES = (
     'core/assisthub_core/usage/hooks.py',
     'core/assisthub_core/usage/normalize.py',
 )
-DISTRIBUTION_FILES = STUDENT_FILES + FOUNDATION_CORE_FILES
+LARK_STATUS_FILES = tuple('adapters/lark_status/' + name for name in (
+    '__init__.py', '__main__.py', 'cli.py', 'state.py',
+    'lark.py', 'brief.py', 'card.py', 'views.py'))
+DISTRIBUTION_FILES = STUDENT_FILES + FOUNDATION_CORE_FILES + LARK_STATUS_FILES
 
 
 def payload(root, profile):
