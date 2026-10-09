@@ -62,11 +62,13 @@ class BrokerMMTests(unittest.TestCase):
         payload=dict(binding=binding,material=ref,action=action,tool=tool,arguments=args)
         return dict(args,_material_turn=dict(payload=payload,credential=self.signer.issue(self.event,'material_read',payload)))
 
-    def stdio(self,args):
+    def stdio(self,args,*,tool='inspect_media'):
         env=dict(os.environ,PYTHONPATH=str(REPO)+os.pathsep+str(REPO/'core'),PYTHONDONTWRITEBYTECODE='1',
             ASSISTHUB_CAPABILITY_HOST_FACTORY='adapters.multimodal.production:load_host_context',ASSISTHUB_MULTIMODAL_HOST=str(self.config))
-        req=dict(jsonrpc='2.0',id='read',method='tools/call',params=dict(name='inspect_media',arguments=args))
-        done=subprocess.run([sys.executable,'-B','-m','adapters.multimodal.mcp_server'],input=json.dumps(req)+'\n',
+        req=dict(jsonrpc='2.0',id='read',method='tools/call',params=dict(name=tool,arguments=args))
+        runner=getattr(self,'stdio_runner',None)
+        command=[sys.executable,'-B',str(runner)] if runner else [sys.executable,'-B','-m','adapters.multimodal.mcp_server']
+        done=subprocess.run(command,input=json.dumps(req)+'\n',
             capture_output=True,text=True,env=env,cwd=REPO,timeout=15)
         self.assertEqual(done.returncode,0,done.stderr)
         reply=json.loads(done.stdout)

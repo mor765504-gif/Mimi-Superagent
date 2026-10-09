@@ -232,16 +232,36 @@ def _load_material(material_ref, *, host_ctx, _consume=None):
     max_bytes = _limit(host_ctx, "max_file_bytes", DEFAULT_MAX_FILE_BYTES)
     try:
         # Full MaterialRef is passed so the host can check owner/source/revision/scope.
-        path = resolver(material_ref)
+        if _host_value(host_ctx,'material_authority_required',False):
+            from .production import MaterialRegistry
+            registry=_host_value(host_ctx,'material_registry')
+            if type(registry) is not MaterialRegistry:
+                raise PermissionError('canonical_material_owner_required')
+            path=registry.resolve_canonical(material_ref)
+        else:path = resolver(material_ref)
     except PermissionError:
         raise _IntakeError("material_access_denied", status="needs_authorization") from None
     except Exception:
-        raise _IntakeError("blob_resolution_failed") from None
+        status='unavailable' if _host_value(host_ctx,'material_authority_required',False) else 'failed'
+        raise _IntakeError("blob_resolution_failed",status=status) from None
     with _open_controlled(path, root) as (stream, directory_fd, filename):
         before_stat = os.fstat(stream.fileno())
         if before_stat.st_size > max_bytes:
             raise _IntakeError("file_too_large", data={"max_file_bytes": max_bytes, "size_bytes": before_stat.st_size})
-        data = stream.read(max_bytes + 1)
+        if _host_value(host_ctx,'material_authority_required',False):
+            from adapters.link_intake.host import read_mm_original
+            from .production import MaterialAuthorityUnavailable
+            def controlled_reader(exact):
+                if exact!=material_ref:raise PermissionError('material_binding_changed')
+                return stream.read(max_bytes+1)
+            try:data=read_mm_original(material_ref,controlled_reader,host_ctx=host_ctx)
+            except PermissionError:
+                raise _IntakeError('current_material_authority_required',status='needs_authorization') from None
+            except MaterialAuthorityUnavailable:
+                raise _IntakeError('current_material_authority_unavailable',status='unavailable') from None
+            except ValueError:
+                raise _IntakeError('original_bytes_mismatch') from None
+        else:data = stream.read(max_bytes + 1)
         if len(data) > max_bytes:
             raise _IntakeError("file_too_large", data={"max_file_bytes": max_bytes})
         before_hash = hashlib.sha256(data).hexdigest()
