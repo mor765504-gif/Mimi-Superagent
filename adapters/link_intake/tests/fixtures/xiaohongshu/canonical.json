@@ -1,0 +1,18 @@
+[
+  {
+    "input": "https://www.xiaohongshu.com/explore/6411cf99000000001300b6d9",
+    "fetch": "https://www.xiaohongshu.com/explore/6411cf99000000001300b6d9"
+  },
+  {
+    "input": "https://www.xiaohongshu.com/discovery/item/6411cf99000000001300b6d9",
+    "fetch": "https://www.xiaohongshu.com/explore/6411cf99000000001300b6d9"
+  },
+  {
+    "input": "https://WWW.XIAOHONGSHU.COM/explore/6411cf99000000001300b6d9?source=webshare",
+    "fetch": "https://www.xiaohongshu.com/explore/6411cf99000000001300b6d9"
+  },
+  {
+    "input": "http://www.xiaohongshu.com/explore/6411cf99000000001300b6d9/",
+    "fetch": "https://www.xiaohongshu.com/explore/6411cf99000000001300b6d9"
+  }
+]
