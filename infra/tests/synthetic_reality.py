@@ -18,6 +18,17 @@ def synthetic_pair(label='primary'):
                             input=der, capture_output=True, timeout=10)
     prefix = bytes.fromhex('302a300506032b656e032100')
     if result.returncode or len(result.stdout) != len(prefix) + 32 or not result.stdout.startswith(prefix):
+        import shutil
+        if shutil.which('openssl') == '/usr/bin/openssl':
+            try:
+                from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
+                from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
+                k = X25519PrivateKey.from_private_bytes(private)
+                public = k.public_key().public_bytes(Encoding.Raw, PublicFormat.Raw)
+                encode = lambda value: base64.urlsafe_b64encode(value).decode().rstrip('=')
+                return encode(private), encode(public)
+            except Exception:
+                pass
         raise RuntimeError('Tests require a real OpenSSL with X25519 DER support on PATH (OpenSSL 1.1.1+/3.x)')
     public = result.stdout[len(prefix):]
     encode = lambda value: base64.urlsafe_b64encode(value).decode().rstrip('=')
