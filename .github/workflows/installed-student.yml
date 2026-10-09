@@ -1,0 +1,344 @@
+name: installed-student
+
+'on':
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      runner_mode:
+        description: 'Existing Linux agent by default; optional hosted Ubuntu fallback'
+        type: choice
+        options: [self-hosted, github-hosted]
+        default: self-hosted
+
+permissions:
+  contents: read
+
+jobs:
+  installed-linux:
+    name: installed Student (Linux X64 isolated)
+    # Fork PRs cannot execute on persistent agents.
+    runs-on: ${{ fromJSON((inputs.runner_mode == 'github-hosted' || vars.CI_RUNNER_MODE == 'github-hosted' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository)) && '["ubuntu-latest"]' || '["self-hosted", "Linux", "X64", "assisthub-ci"]') }}
+    timeout-minutes: 25
+    defaults:
+      run:
+        shell: bash
+    env:
+      PYTHONDONTWRITEBYTECODE: '1'
+      PYTHONNOUSERSITE: '1'
+    steps:
+      - name: Allocate unique private runtime and short socket fixtures
+        run: |
+          umask 077
+          canonical_temp=$(cd "$RUNNER_TEMP" && pwd -P)
+          task_root=$(mktemp -d "$canonical_temp/installed-student-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-$GITHUB_JOB-XXXXXX")
+          socket_tmp=$(mktemp -d "/tmp/is-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-XXXXXX")
+          socket_tmp=$(cd "$socket_tmp" && pwd -P)
+          mkdir "$task_root/evidence" "$task_root/raw-tests" "$task_root/home" "$task_root/dependency-home" "$task_root/runtime" "$task_root/npm-cache"
+          printf 'IS_ROOT=%s\nIS_SHORT_TMP=%s\n' "$task_root" "$socket_tmp" >> "$GITHUB_ENV"
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+          path: installed-student-${{ github.run_id }}-${{ github.run_attempt }}-linux
+      - uses: actions/setup-python@v5
+        if: runner.environment != 'self-hosted'
+        with:
+          python-version: '3.11'
+      - name: Set up relocatable private Python on the existing agent
+        if: runner.environment == 'self-hosted'
+        uses: astral-sh/setup-uv@94527f2e458b27549849d47d273a16bec83a01e9 # accepted v7 pin
+        env:
+          HOME: ${{ env.IS_ROOT }}/dependency-home
+          UV_PYTHON_INSTALL_DIR: ${{ env.IS_ROOT }}/python
+          UV_CACHE_DIR: ${{ env.IS_ROOT }}/uv-cache
+        with:
+          version: '0.12.23'
+          python-version: '3.11'
+          activate-environment: true
+          venv-path: ${{ env.IS_ROOT }}/venv
+          enable-cache: false
+      - name: Create private venv for hosted fallback
+        if: runner.environment != 'self-hosted'
+        run: python -m venv "$IS_ROOT/venv" < /dev/null
+      - name: Verify explicit clean-environment Linux runtime
+        env:
+          IS_RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: |
+          task_source=$(cd "$GITHUB_WORKSPACE/installed-student-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-linux" && pwd -P)
+          printf 'IS_SOURCE=%s\n' "$task_source" >> "$GITHUB_ENV"
+          set +e
+          env -i IS_ROOT="$IS_ROOT" IS_SHORT_TMP="$IS_SHORT_TMP" IS_RUNNER_ENVIRONMENT="$IS_RUNNER_ENVIRONMENT" \
+            PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1 \
+            "$IS_ROOT/venv/bin/python" - <<'PY' > "$IS_ROOT/evidence/runtime.json" 2> "$IS_ROOT/evidence/runtime.log"
+          import json, os, platform, sys
+          from pathlib import Path
+          assert sys.version_info[:2] == (3, 11), 'Python 3.11 required'
+          assert Path(sys.prefix).resolve() == Path(os.environ['IS_ROOT'])/'venv', 'own venv required'
+          assert platform.system() == 'Linux' and os.uname().machine == 'x86_64', 'Linux X64 required'
+          short = Path(os.environ['IS_SHORT_TMP'])
+          assert short.is_absolute() and short.is_dir() and not short.is_symlink()
+          assert short.stat().st_uid == os.geteuid() and not short.stat().st_mode & 0o077
+          assert len(os.fsencode(short)) <= 48, 'short AF_UNIX fixture base required'
+          environment = os.environ['IS_RUNNER_ENVIRONMENT']
+          assert environment in ('self-hosted', 'github-hosted'), 'unknown runner environment'
+          print(json.dumps(dict(runtime_channel='self_hosted_isolated' if environment=='self-hosted' else 'github_hosted',
+              platform=platform.system(), uname_machine=os.uname().machine, python_version=platform.python_version(),
+              executable=sys.executable, prefix=sys.prefix, short_tmp=str(short), clean_environment=True,
+              fresh_os_claim=False, actual_exit_code=0)))
+          PY
+          runtime_exit=$?
+          set -e
+          printf '{"phase":"clean_runtime","actual_exit_code":%s}\n' "$runtime_exit" > "$IS_ROOT/evidence/runtime-exit.json"
+          if test "$runtime_exit" -ne 0; then cat "$IS_ROOT/evidence/runtime.log"; exit "$runtime_exit"; fi
+          set +e
+          env -i HOME="$IS_ROOT/dependency-home" TMPDIR="$IS_SHORT_TMP" PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1 \
+            "$IS_ROOT/venv/bin/python" -m ensurepip --upgrade > "$IS_ROOT/evidence/ensurepip.log" 2>&1 < /dev/null
+          seed_exit=$?
+          set -e
+          printf '{"phase":"venv_ensurepip","actual_exit_code":%s}\n' "$seed_exit" > "$IS_ROOT/evidence/ensurepip-exit.json"
+          exit "$seed_exit"
+      - name: Install existing pinned Python host requirements
+        run: |
+          set +e
+          env -i PATH="$IS_ROOT/venv/bin:/usr/bin:/bin" HOME="$IS_ROOT/dependency-home" TMPDIR="$IS_SHORT_TMP" \
+            PIP_CONFIG_FILE=/dev/null PYTHONNOUSERSITE=1 PYTHONDONTWRITEBYTECODE=1 \
+            "$IS_ROOT/venv/bin/python" -m pip install --disable-pip-version-check --no-input --no-cache-dir \
+              --retries 0 --index-url https://pypi.org/simple -r "$IS_SOURCE/adapters/secretary_school/requirements.txt" \
+              > "$IS_ROOT/evidence/dependencies.log" 2>&1 < /dev/null
+          dependency_exit=$?
+          set -e
+          printf '{"phase":"host_dependencies","actual_exit_code":%s}\n' "$dependency_exit" > "$IS_ROOT/evidence/dependency-exit.json"
+          exit "$dependency_exit"
+      - name: Verify official Node22 Linux archive once and extract privately
+        run: |
+          cat > "$IS_ROOT/provision-node.py" <<'PY'
+          import hashlib, json, os, platform, posixpath, re, shutil, subprocess, tarfile, traceback
+          from pathlib import Path, PurePosixPath
+          from urllib.request import urlopen
+
+          root = Path(os.environ['IS_ROOT'])
+          runtime, evidence = root/'runtime', root/'evidence'
+          archive_name = 'node-v22.23.3-linux-x64.tar.xz'
+          distribution = 'node-v22.23.3-linux-x64'
+          base = 'https://nodejs.org/dist/v22.23.3/'
+          report = dict(state='failed', actual_exit_code=1, expected_arch='x64', expected_version='v22.23.3')
+          try:
+              assert platform.system()=='Linux' and os.uname().machine=='x86_64', 'host_architecture_mismatch'
+              for name, limit in ((archive_name, 128*1024*1024), ('SHASUMS256.txt', 1024*1024)):
+                  with urlopen(base+name, timeout=60) as response, (runtime/name).open('xb') as output:
+                      assert response.url == base+name, 'unexpected_official_redirect'
+                      size = 0
+                      while chunk := response.read(1024*1024):
+                          size += len(chunk)
+                          assert size <= limit, 'runtime_download_oversized'
+                          output.write(chunk)
+              entries = []
+              for line in (runtime/'SHASUMS256.txt').read_text().splitlines():
+                  match = re.fullmatch(r'([0-9a-f]{64})\s+\*?(.+)', line)
+                  if match and match.group(2)==archive_name:
+                      entries.append(match.group(1))
+              assert len(entries)==1, 'official_checksum_missing_or_ambiguous'
+              digest = hashlib.sha256()
+              with (runtime/archive_name).open('rb') as handle:
+                  while chunk := handle.read(1024*1024):
+                      digest.update(chunk)
+              actual = digest.hexdigest()  # Exactly one archive hash, before extraction.
+              report.update(archive=archive_name, archive_sha256=actual, official_sha256=entries[0], checksum_checks=1)
+              assert actual==entries[0], 'official_checksum_mismatch'
+              stage = runtime/'verified'
+              stage.mkdir(mode=0o700)
+              with tarfile.open(runtime/archive_name, 'r:xz') as archive:
+                  members = archive.getmembers()
+                  assert len(members)<=20000 and sum(m.size for m in members)<=512*1024*1024, 'archive_size_limit'
+                  indexed = {}
+                  for member in members:
+                      name = PurePosixPath(member.name)
+                      assert not name.is_absolute() and '..' not in name.parts and name.parts[0]==distribution, 'archive_path_unsafe'
+                      assert str(name)==member.name.rstrip('/') and str(name) not in indexed, 'archive_path_alias_or_duplicate'
+                      assert member.isdir() or member.isfile() or member.issym() or member.islnk(), 'archive_type_unsafe'
+                      indexed[str(name)] = member
+                  for name, member in indexed.items():
+                      assert all(not indexed[str(p)].issym() and not indexed[str(p)].islnk()
+                                 for p in PurePosixPath(name).parents if str(p) in indexed), 'archive_link_ancestor'
+                      if member.issym() or member.islnk():
+                          assert member.linkname and not PurePosixPath(member.linkname).is_absolute(), 'archive_link_unsafe'
+                          target = posixpath.normpath(posixpath.join(posixpath.dirname(name), member.linkname) if member.issym() else member.linkname)
+                          assert target.startswith(distribution+'/') and target in indexed, 'archive_link_escape_or_missing'
+                  # Regular bytes first, links last: no writes can traverse archive links.
+                  for name, member in indexed.items():
+                      path = stage/name
+                      if member.isdir():
+                          path.mkdir(mode=0o700, parents=True, exist_ok=True)
+                      elif member.isfile():
+                          path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+                          with archive.extractfile(member) as source, path.open('xb') as output:
+                              shutil.copyfileobj(source, output)
+                          path.chmod(member.mode & 0o755)
+                  for name, member in indexed.items():
+                      path = stage/name
+                      if member.issym():
+                          path.symlink_to(member.linkname)
+                      elif member.islnk():
+                          target = stage/posixpath.normpath(member.linkname)
+                          assert target.is_file() and not target.is_symlink(), 'archive_hardlink_target_unsafe'
+                          os.link(target, path)
+              node = stage/distribution/'bin/node'
+              user_config, global_config = runtime/'npm-user-empty.conf', runtime/'npm-global-empty.conf'
+              for config in (user_config, global_config):
+                  config.touch(mode=0o600, exist_ok=False)
+              env = dict(PATH=str(node.parent)+':/usr/bin:/bin', HOME=str(root/'dependency-home'),
+                         TMPDIR=os.environ['IS_SHORT_TMP'], npm_config_cache=str(root/'npm-cache'),
+                         npm_config_userconfig=str(user_config), npm_config_globalconfig=str(global_config),
+                         npm_config_update_notifier='false')
+              def observed(args):
+                  result = subprocess.run(args, env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=20)
+                  command_report = dict(command=args, actual_exit_code=result.returncode)
+                  if result.returncode != 0 and args == [str(node.parent/'npm'), '--version']:
+                      command_report.update(stdout=result.stdout, stderr=result.stderr)
+                  report.setdefault('commands', []).append(command_report)
+                  assert result.returncode==0, 'runtime_command_failed'
+                  return result.stdout.strip()
+              version = observed([str(node), '--version'])
+              arch = observed([str(node), '-p', 'process.arch'])
+              npm = observed([str(node.parent/'npm'), '--version'])
+              assert version=='v22.23.3' and arch=='x64', 'node_version_or_arch_mismatch'
+              assert re.fullmatch(r'\d+\.\d+\.\d+', npm), 'npm_version_unreadable'
+              report.update(state='verified_private_runtime', actual_exit_code=0, node_path=str(node.resolve()),
+                            node_version=version, node_arch=arch, npm_version=npm, uname_machine=os.uname().machine)
+              with open(os.environ['GITHUB_ENV'], 'a') as output:
+                  output.write('IS_NODE='+str(node.resolve())+'\n')
+          except Exception as error:
+              report['error_type'] = type(error).__name__
+              traceback.print_exc()
+          (evidence/'node.json').write_text(json.dumps(report, indent=2)+'\n')
+          raise SystemExit(report['actual_exit_code'])
+          PY
+          set +e
+          env -i PATH=/usr/bin:/bin HOME="$IS_ROOT/dependency-home" IS_ROOT="$IS_ROOT" IS_SHORT_TMP="$IS_SHORT_TMP" \
+            GITHUB_ENV="$GITHUB_ENV" PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1 \
+            "$IS_ROOT/venv/bin/python" "$IS_ROOT/provision-node.py" > "$IS_ROOT/evidence/node.log" 2>&1 < /dev/null
+          provision_exit=$?
+          set -e
+          printf '{"phase":"node_provision","actual_exit_code":%s}\n' "$provision_exit" > "$IS_ROOT/evidence/node-exit.json"
+          exit "$provision_exit"
+      - name: Run exactly five real installed Linux checks
+        run: |
+          cat > "$IS_ROOT/runner.py" <<'PY'
+          import contextlib, json, os, re, sys, traceback, unittest
+          from pathlib import Path
+          root = Path(os.environ['IS_ROOT'])
+          evidence, raw = root/'evidence', root/'raw-tests'
+          prefix = 'deploy.mimi_cli.tests.test_installed_student.InstalledStudentTests.'
+          names = (
+              'test_finite_distribution_inventory_preflight_installed_uninstall_retains_unowned',
+              'test_actual_installed_main_broker_replay_memory_mail_and_denials',
+              'test_installed_main_invalid_memory_mail_student_refuse_before_store',
+              'test_actual_installed_native_bytes_dates_apply_original_replay_and_unowned_deps',
+              'test_actual_installed_native_wrong_identity_and_partial_unknown_coverage_refuse',
+          )
+          expected = [prefix+n for n in names]
+          report = dict(state='failed', scope='installed_student_linux_isolated', expected=expected, collected=[],
+                        tests_run=0, actual_exit_code=1, full_ready=False, runtime_activated=False,
+                        uid_boundary='synthetic_lower_fixture', full_Hermes='UNACCEPTED', full_D08='UNACCEPTED')
+          report.update(runtime=json.loads((evidence/'runtime.json').read_text()),
+                        node=json.loads((evidence/'node.json').read_text()), source_sha=os.environ['IS_SOURCE_SHA'])
+          report['runtime_channel'] = report['runtime']['runtime_channel']
+          def cases(suite):
+              for item in suite:
+                  if isinstance(item, unittest.TestSuite): yield from cases(item)
+                  else: yield item
+          with (root/'private-tests.log').open('w') as log:
+              with contextlib.redirect_stdout(log), contextlib.redirect_stderr(log):
+                  try:
+                      assert sys.version_info[:2]==(3,11)
+                      assert os.environ['MIMI_TEST_EXPECTED_NODE_ARCH']=='x64'
+                      assert 'MIMI_TEST_SKIP_NPM' not in os.environ
+                      suite = unittest.defaultTestLoader.loadTestsFromNames(expected)
+                      collected = [t.id() for t in cases(suite)]
+                      report['collected'] = collected
+                      assert collected==expected and len(collected)==5, 'exact installed collection required'
+                      result = unittest.TextTestRunner(stream=log, verbosity=2).run(suite)
+                      report.update(tests_run=result.testsRun, failures=[t.id() for t,_ in result.failures],
+                          errors=[t.id() for t,_ in result.errors], skipped=[t.id() for t,_ in result.skipped],
+                          expected_failures=[t.id() for t,_ in result.expectedFailures],
+                          unexpected_successes=[t.id() for t in result.unexpectedSuccesses])
+                      report['failure_locations'] = [dict(test=t.id(), frames=[dict(file=f, line=int(n))
+                          for f,n in re.findall(r'File "([^"\n]+)", line (\d+)', detail)])
+                          for t,detail in result.failures+result.errors]
+                      if (result.wasSuccessful() and result.testsRun==5 and not result.skipped
+                              and not result.expectedFailures and not result.unexpectedSuccesses):
+                          report.update(state='passed_installed_linux_isolated', actual_exit_code=0)
+                  except Exception as error:
+                      report['error_type'] = type(error).__name__
+                      traceback.print_exc(file=log)
+          # Raw command snippets contain synthetic signer keys. Keep them private;
+          # upload only selected origins, child exits and native noncredential facts.
+          diagnostics = dict(child_exits=[], native_child_exits=[], installed_origins=[], native_records=[], proofs=[])
+          for directory in sorted(raw.iterdir()):
+              if not directory.is_dir() or directory.is_symlink(): continue
+              for path in sorted(directory.glob('*.log')):
+                  for line in path.read_text().splitlines():
+                      match = re.fullmatch(r'actual_exit_code=(-?\d+)', line)
+                      if match:
+                          diagnostics['child_exits'].append(dict(fixture=directory.name, log=path.name, actual_exit_code=int(match.group(1))))
+                      for marker in ('INSTALLED_ORIGINS ', 'INSTALLED_RUNTIME_ORIGINS '):
+                          if line.startswith(marker):
+                              diagnostics['installed_origins'].append(dict(fixture=directory.name, modules=json.loads(line[len(marker):])))
+              native = directory/'native.jsonl'
+              if native.is_file():
+                  for line in native.read_text().splitlines():
+                      record = json.loads(line)
+                      diagnostics['native_records'].append({k:record[k] for k in
+                          ('node_version','node_arch','native_entry','native_assignment','native_content')})
+              native_process = directory/'native-process.jsonl'
+              if native_process.is_file():
+                  for line in native_process.read_text().splitlines():
+                      record = json.loads(line)
+                      diagnostics['native_child_exits'].append(dict(fixture=directory.name,
+                          actual_exit_code=record['actual_exit_code']))
+              confirmed = directory/'confirmed-native.json'
+              if confirmed.is_file():
+                  proof = json.loads(confirmed.read_text())
+                  diagnostics['proofs'].append(dict(durable_sha256=proof['durable_sha256'],
+                      original_applied=proof['original']['applied'], replay_equal=proof['replay']==proof['original']))
+          (evidence/'diagnostics.json').write_text(json.dumps(diagnostics, indent=2)+'\n')
+          (evidence/'result.json').write_text(json.dumps(report, indent=2)+'\n')
+          (evidence/'tests.log').write_text('exact_selected='+str(len(expected))+'\ntests_run='+str(report['tests_run'])+
+              '\nstate='+report['state']+'\nactual_exit_code='+str(report['actual_exit_code'])+'\n')
+          print(json.dumps(report, sort_keys=True))
+          raise SystemExit(report['actual_exit_code'])
+          PY
+          cd "$IS_ROOT/home"
+          set +e
+          env -i PATH="$IS_ROOT/venv/bin:/usr/bin:/bin" HOME="$IS_ROOT/home" HERMES_HOME="$IS_ROOT/home" \
+            TMPDIR="$IS_SHORT_TMP" MIMI_TEST_TMP="$IS_SHORT_TMP" PYTHONPATH="$IS_SOURCE" \
+            PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1 HERMES_ENABLE_PROJECT_PLUGINS=0 \
+            MIMI_TEST_NODE22="$IS_NODE" MIMI_TEST_EXPECTED_NODE_ARCH=x64 MIMI_TEST_NPM_CACHE="$IS_ROOT/npm-cache" \
+            MIMI_TEST_ARTIFACTS="$IS_ROOT/raw-tests" IS_ROOT="$IS_ROOT" IS_SOURCE_SHA="${{ github.sha }}" \
+            "$IS_ROOT/venv/bin/python" "$IS_ROOT/runner.py" < /dev/null
+          test_exit=$?
+          set -e
+          printf '{"phase":"installed_tests","actual_exit_code":%s}\n' "$test_exit" > "$IS_ROOT/evidence/test-exit.json"
+          exit "$test_exit"
+      - name: Upload only explicit synthetic diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: installed-student-linux-${{ github.run_attempt }}
+          if-no-files-found: warn
+          retention-days: 7
+          path: |
+            ${{ env.IS_ROOT }}/evidence/runtime.json
+            ${{ env.IS_ROOT }}/evidence/runtime.log
+            ${{ env.IS_ROOT }}/evidence/runtime-exit.json
+            ${{ env.IS_ROOT }}/evidence/ensurepip.log
+            ${{ env.IS_ROOT }}/evidence/ensurepip-exit.json
+            ${{ env.IS_ROOT }}/evidence/dependencies.log
+            ${{ env.IS_ROOT }}/evidence/dependency-exit.json
+            ${{ env.IS_ROOT }}/evidence/node.json
+            ${{ env.IS_ROOT }}/evidence/node.log
+            ${{ env.IS_ROOT }}/evidence/node-exit.json
+            ${{ env.IS_ROOT }}/evidence/result.json
+            ${{ env.IS_ROOT }}/evidence/diagnostics.json
+            ${{ env.IS_ROOT }}/evidence/tests.log
+            ${{ env.IS_ROOT }}/evidence/test-exit.json
