@@ -645,3 +645,39 @@ This closes the scoped local Darwin compatibility gap for C1 freeze and fresh
 independent review; it is not final acceptance. Previously listed D08, live-auth,
 Linux/Hermes and activation gates remain open. Rollback of this repair restores
 the prior `/var` refusal; retain restored data/guards and keep targets offline.
+
+## Finite public extraction compatibility repair (2026-10-09)
+
+Controller-supplied baseline `d51c9c1cabc396afcb07b61a00070b83125d1c4e`.
+Retained macOS run37913028217/job113762465873 ran ten tests with six failures;
+its reported merge-checkout source `a18be47532816710c363e0346cf0821e035789be`
+is distinct from this local baseline. Diagnosis proved the trusted static reader
+omitted `LARK_STATUS_FILES`, then rejected its unresolved name before preflight.
+The generator-based declaration also violated the existing literal-only reader.
+Both the original platform log and the private diagnostic traceback are retained.
+
+The dedicated Lark tuple now contains the same eight exact literal paths in the
+same order; the reader recognizes only that additional declaration name.
+`STUDENT_FILES`171 and full distribution membership/order are unchanged. No AST
+evaluation capability, wildcard, runtime manifest authority, workflow, policy,
+receipt or installed behavior changed. The existing exact-payload test adds an
+independent eight-path expectation and a real outside-checkout child importing
+each Lark module from the extracted artifact, with exact origin assertions.
+
+The strengthened method failed before the product fix (exit1); all ten existing
+affected extraction tests then passed once, zero skips/exit0. The actual extracted
+and installed offline CLI lifecycle passed Core backup/verify/isolated restore,
+SQLite/blob readback, existing-target protection, unchanged source/receipt before
+uninstall and retention of unowned data/dependencies/runtime fields. Doctor and
+status correctly remained degraded/exit1 with missing credentials/sockets and
+unverified native runtime; no service was started. This ten-method evidence is
+separate from prior Core+Lark29 acceptance, which was not rerun or retagged.
+
+Scope is exactly `payload.py`, `check_public_extract.py`, the existing direct
+test method and this note. Private raw RED/GREEN, exact commands/child exits,
+origins and four-file freeze are under `E-lark-recovery/extract-ci-repair`.
+Source-ready for controller freeze and fresh narrow independent review; actual
+Actions, live auth, native/Linux activation and full D08 remain open. No Git,
+production config, dependency provisioning or external send occurred. Reverting
+this delta restores the known extraction declaration failure; preserve all
+existing/restored user data and guards, and keep restored targets offline.

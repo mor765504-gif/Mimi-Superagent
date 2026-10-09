@@ -40,13 +40,53 @@ class PublicExtractTests(unittest.TestCase):
         return source
 
     def test_exact_payload_source_layout_and_generated_plugin_mapping(self):
+        expected_lark = (
+            'adapters/lark_status/__init__.py',
+            'adapters/lark_status/__main__.py',
+            'adapters/lark_status/cli.py',
+            'adapters/lark_status/state.py',
+            'adapters/lark_status/lark.py',
+            'adapters/lark_status/brief.py',
+            'adapters/lark_status/card.py',
+            'adapters/lark_status/views.py',
+        )
+        from deploy.mimi_cli.payload import LARK_STATUS_FILES
+        self.assertEqual(LARK_STATUS_FILES, expected_lark)
         result = check.extract_payload(REPO, self.destination, profile='synthetic')
         self.assertEqual(result['state'], 'extracted', result)
+        self.assertEqual(tuple(n for n in result['relative_paths']
+                               if n.startswith('adapters/lark_status/')), expected_lark)
         self.assertEqual(set(result['relative_paths']), set(PATHS))
         self.assertEqual({str(p.relative_to(self.destination)) for p in self.destination.rglob('*')
                           if p.is_file()}, set(PATHS))
         for name in PATHS:
             self.assertEqual((self.destination/name).read_bytes(), (REPO/name).read_bytes())
+        home = self.base/'origin-home'; home.mkdir(mode=0o700)
+        child = subprocess.run([sys.executable, '-B', '-c', '''
+import importlib, json, os
+from pathlib import PurePosixPath
+origins = {}
+for name in json.loads(os.environ['EXTRACT_EXPECTED_LARK']):
+    parts = PurePosixPath(name).with_suffix('').parts
+    module = '.'.join(parts[:-1] if parts[-1] == '__init__' else parts)
+    origins[name] = importlib.import_module(module).__file__
+print(json.dumps(origins, sort_keys=True))
+'''], cwd=home, env=dict(PATH='/usr/bin:/bin', HOME=str(home), HERMES_HOME=str(home),
+            TMPDIR=str(self.base), PYTHONDONTWRITEBYTECODE='1', PYTHONNOUSERSITE='1',
+            PYTHONPATH=os.pathsep.join((str(self.destination/'core'), str(self.destination))),
+            EXTRACT_EXPECTED_LARK=json.dumps(expected_lark)),
+            stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=30)
+        supplied = os.environ.get('MIMI_TEST_ARTIFACTS')
+        if supplied:
+            output = Path(supplied)/self._testMethodName/self.base.name
+            output.mkdir(parents=True, exist_ok=True)
+            (output/'lark-origins.log').write_text(child.stdout+child.stderr+
+                                                 '\nactual_exit_code='+str(child.returncode))
+        self.assertEqual(child.returncode, 0, child.stdout+child.stderr)
+        origins = json.loads(child.stdout)
+        self.assertEqual(set(origins), set(expected_lark))
+        for name, origin in origins.items():
+            self.assertEqual(Path(origin), self.destination/name)
         self.assertEqual(check.scan_extracted(self.destination, PATHS)['state'], 'scanned')
         compiled = payload(self.base/'install', 'synthetic')
         self.assertEqual(len(compiled), len(PATHS)+len(PLUGIN_FILES))

@@ -198,9 +198,16 @@ FOUNDATION_CORE_FILES = (
     'core/assisthub_core/usage/hooks.py',
     'core/assisthub_core/usage/normalize.py',
 )
-LARK_STATUS_FILES = tuple('adapters/lark_status/' + name for name in (
-    '__init__.py', '__main__.py', 'cli.py', 'state.py',
-    'lark.py', 'brief.py', 'card.py', 'views.py'))
+LARK_STATUS_FILES = (
+    'adapters/lark_status/__init__.py',
+    'adapters/lark_status/__main__.py',
+    'adapters/lark_status/cli.py',
+    'adapters/lark_status/state.py',
+    'adapters/lark_status/lark.py',
+    'adapters/lark_status/brief.py',
+    'adapters/lark_status/card.py',
+    'adapters/lark_status/views.py',
+)
 DISTRIBUTION_FILES = STUDENT_FILES + FOUNDATION_CORE_FILES + LARK_STATUS_FILES
 
 
