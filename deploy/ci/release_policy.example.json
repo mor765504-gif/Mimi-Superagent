@@ -1,0 +1,23 @@
+{
+  "version": 1,
+  "allowed_target_refs": [
+    "refs/heads/main",
+    "refs/tags/v*"
+  ],
+  "allowed_services": {
+    "assisthub-core": {
+      "systemd_unit": "assisthub-core.service",
+      "install_root": "/opt/assisthub/core"
+    },
+    "assisthub-lean": {
+      "systemd_unit": "assisthub-lean.service",
+      "install_root": "/opt/assisthub/lean"
+    }
+  },
+  "allowed_signers_file": "/etc/assisthub/release/allowed_signers",
+  "allowed_principal": "owner@assisthub",
+  "state_dir": "/var/lib/assisthub/release_state",
+  "max_artifact_size_bytes": 52428800,
+  "max_extracted_size_bytes": 209715200,
+  "max_file_count": 5000
+}
