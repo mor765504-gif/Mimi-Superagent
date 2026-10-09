@@ -274,6 +274,13 @@ class SecurityPolicyTests(unittest.TestCase):
         second = apply_security_overlay(first, policy)
         self.assertEqual(first, second)
 
+    def test_overlay_strip_metadata_removes_internal_tags(self):
+        current = sample_current_config()
+        policy = sample_policy(enabled=True)
+        stripped = apply_security_overlay(current, policy, strip_metadata=True)
+        for rule in stripped['route']['rules']:
+            self.assertNotIn('_security_policy_v1', rule)
+
     def test_strict_port_collision_rejected(self):
         current = sample_current_config()
         policy = sample_policy(enabled=True)
