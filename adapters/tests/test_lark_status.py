@@ -968,10 +968,9 @@ class D14RetryWindowRepairTest(unittest.TestCase):
 
 
 class DarwinStatePathCompatibilityTest(unittest.TestCase):
-    @unittest.skipUnless(__import__('sys').platform == 'darwin', 'Darwin system alias')
     def test_native_default_temp_state_lock_save_load(self):
         from adapters.lark_status.state import empty_state
-        # Intentionally keep the native tempfile path, including its /var alias.
+        # Use the real native path on every platform, including Darwin's /var alias.
         with tempfile.TemporaryDirectory() as directory:
             store = StateStore(Path(directory) / 'state.json')
             expected = empty_state()
@@ -1009,19 +1008,25 @@ class DarwinStatePathCompatibilityTest(unittest.TestCase):
             self.assertFalse((real / 'state.json.lock').exists())
             self.assertFalse((base / 'leaf.json.lock').exists())
 
-    @unittest.skipUnless(__import__('sys').platform == 'darwin', 'Darwin system alias')
     def test_var_alias_wrong_destination_or_owner_refuses(self):
         import os
+        import stat
         from types import SimpleNamespace
         from adapters.lark_status.state import _safe_recovery_path
-        with patch('adapters.lark_status.state.os.readlink', return_value='private/elsewhere'):
-            with self.assertRaisesRegex(ValueError, 'recovery_path_unsafe'):
-                _safe_recovery_path('/var/synthetic-state.json')
-        info = os.lstat('/var')
-        with patch('adapters.lark_status.state.os.lstat',
-                   return_value=SimpleNamespace(st_mode=info.st_mode, st_uid=1)):
-            with self.assertRaisesRegex(ValueError, 'recovery_path_unsafe'):
-                _safe_recovery_path('/var/synthetic-state.json')
+        native_lstat, native_readlink = os.lstat, os.readlink
+        # Only the OS alias is synthetic; unrelated filesystem checks stay real.
+        for destination, owner in (('private/elsewhere', 0), ('private/var', 1)):
+            with self.subTest(destination=destination, owner=owner):
+                info = SimpleNamespace(st_mode=stat.S_IFLNK | 0o755, st_uid=owner)
+                with patch('adapters.lark_status.state.os.sys.platform', 'darwin'), \
+                     patch('adapters.lark_status.state.os.lstat', side_effect=
+                           lambda path, *args, **kwargs: info if os.fspath(path) == '/var'
+                           else native_lstat(path, *args, **kwargs)), \
+                     patch('adapters.lark_status.state.os.readlink', side_effect=
+                           lambda path, *args, **kwargs: destination if os.fspath(path) == '/var'
+                           else native_readlink(path, *args, **kwargs)):
+                    with self.assertRaisesRegex(ValueError, 'recovery_path_unsafe'):
+                        _safe_recovery_path('/var/synthetic-state.json')
 
 
 if __name__ == "__main__":
