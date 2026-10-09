@@ -35,6 +35,10 @@ class MaterialAuthorityUnavailable(Exception):
     pass
 
 
+class MaterialLookupUnavailable(MaterialAuthorityUnavailable):
+    pass
+
+
 class MaterialReadGuard:
     """Real current Core decisions via the existing narrow broker, never a grant cache."""
     def __init__(self,path,envelope,*,tool,arguments,owner,chat):
@@ -236,8 +240,9 @@ class MaterialRegistry:
     Full capability/v1 ref + owner must match the staged record. The model does
     not choose paths/categories; upstream ingress must register authorized bytes.
     """
-    def __init__(self, root, owner):
+    def __init__(self, root, owner, *, canonical_reads=False):
         self.root, self.owner = private_root(root), owner
+        self.canonical_reads=canonical_reads
         self.state = State(self.root, 'materials.json')
 
     def register(self, ref: MaterialRef, content: bytes, *, category: str):
@@ -262,6 +267,10 @@ class MaterialRegistry:
         return ref
 
     def row(self, ref):
+        if self.canonical_reads:
+            row=self._lookup_row(ref.blob_ref)
+            if row is None or row['material']!=ref.to_dict():raise PermissionError('material_not_registered')
+            return row
         try:
             rows = read_json(self.state.path)
             row = rows[ref.blob_ref]
@@ -273,6 +282,39 @@ class MaterialRegistry:
         except Exception: raise PermissionError('material_not_registered') from None
 
     def resolve(self, ref): return self.root / self.row(ref)['filename']
+
+    def _lookup_row(self, blob_ref):
+        """Known absence requires a readable, valid catalogue owned by this host.
+
+        This restores identity only. It never restores permission or chooses a
+        revision from a content hash, filename or the model's request.
+        """
+        try:
+            private_root(self.root)
+            rows=read_json(self.state.path)
+            if not isinstance(rows,dict):raise ValueError('invalid_material_catalogue')
+            selected=None
+            for key,row in rows.items():
+                if (not isinstance(row,dict) or set(row)!={'owner','material','filename','category'}
+                        or row['owner']!=self.owner or row['category'] not in CATEGORIES):
+                    raise ValueError('invalid_material_catalogue')
+                ref=MaterialRef.from_dict(row['material']);ref.validate()
+                expected='original-'+hashlib.sha256((self.owner+ref.blob_ref).encode()).hexdigest()
+                if key!=ref.blob_ref or row['filename']!=expected:
+                    raise ValueError('invalid_material_catalogue')
+                if key==blob_ref:selected=row
+            return selected
+        except Exception:
+            raise MaterialLookupUnavailable('material_catalogue_unavailable') from None
+
+    def lookup(self,blob_ref):
+        row=self._lookup_row(blob_ref)
+        return None if row is None else MaterialRef.from_dict(row['material'])
+
+    def resolve_canonical(self,ref):
+        exact=self.lookup(ref.blob_ref)
+        if exact is None or exact!=ref:raise PermissionError('material_not_registered')
+        return self.root / ('original-'+hashlib.sha256((self.owner+ref.blob_ref).encode()).hexdigest())
 
     def content(self, ref):
         from .intake import _load_material
@@ -420,12 +462,12 @@ def load_host_context():
     owner, chat = config['owner'], config['chat']
     if not all(isinstance(v,str) and v.strip() for v in (owner,chat)): raise ValueError('host_identity_required')
     root = private_root(config['blob_root'])
-    registry, sink = MaterialRegistry(root,owner), MonthlyBudget(root)
     required=config.get('material_authority_required',False)
     if type(required) is not bool:raise ValueError('material_authority_boolean_required')
     broker=config.get('material_authority_broker')
     if required and (not isinstance(broker,str) or not Path(broker).is_absolute()):
         raise ValueError('material_authority_broker_required')
+    registry, sink = MaterialRegistry(root,owner,canonical_reads=required), MonthlyBudget(root)
     from .media import MediaTools
     task, attempt = 'school-media:'+uuid.uuid4().hex, 'school-attempt:'+uuid.uuid4().hex
     def artifact_sink(*, attempt_id, material_ref, content, mime):

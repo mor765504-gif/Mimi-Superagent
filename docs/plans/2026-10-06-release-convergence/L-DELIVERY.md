@@ -504,3 +504,37 @@ Private exact request/result remain in L-authority-design; initial guessed
 component-directory reads failed and were corrected to the known named modules,
 with no runtime failure or broader source search inferred. Active executor exited;
 P0 adjudicates the concrete missing contract before successor construction.
+
+## 2026-10-09 canonical MM read consumer — locally verified, integration pending
+
+P0 handoff: chat `01a11f68-ba01-7b20-8071-c4dfd873984f` is the sole coordinator;
+the previous 593b P0 confirmed retirement. Construction baseline is
+`cabc17e3d85e3dd3a1f1513999365227bde7e91f` (PR257 integration), not a deployment.
+
+Changed: existing admitted-upload originals now use the MM owner's exact records
+and the invocation's real Core read guard through `LinkIntakeService.read`.
+Its returned bytes are the sole inspection/parser input inside the original
+controlled descriptor. No second catalogue, issuer, permission action or public
+tool was added. Generic retain/adopt/fallback validation remains unchanged;
+unknown owner-catalogue state stays unavailable, with legacy lookup preserved.
+
+Verified: loader bypass reproduced before the change, then passed; 141 focused
+test executions passed. After the final current-host lookup classification change,
+50 affected executions and four native consumer checks passed, plus the corrected
+stdio lookup regression. These counts overlap. Real admitted upload, Core/broker,
+MM stdio, exact Link return-byte consumption by inspect and image parse, read-time
+stop, Core/gateway restart denial and fresh admitted-upload recovery were exercised.
+The image parser truthfully returns a partial no-OCR result. Source/path/identity
+and catalogue failure checks passed; no product code outside the four released
+files changed.
+
+Uncovered: general Link resolve/fetch/adopt authority and producer persistence,
+historical-ref fresh consent, derive/jobs/export/delivery/XG2 and full E restore
+remain open. Full Hermes/account/device/provider-live acceptance and a protected
+native text/PDF-upload parse were not established; native policy/agent leaves are
+the existing isolated fixture. MM capability distribution must include the new
+Link host and its direct dependencies; this is not automatic Mimi activation.
+
+Rollback: revert this scoped code/test/doc package before activation. It writes
+no new durable records, permissions, schema or business effects; do not delete
+existing MM originals, owner sidecars or authority receipts.

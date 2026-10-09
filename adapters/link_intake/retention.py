@@ -16,6 +16,9 @@ from .contracts import bounded_text
 from .fetch import private_root
 
 class AuthorizationError(PermissionError): pass
+class AuthorizationUnavailable(AuthorizationError): pass
+class DomainReferenceUnavailable(AuthorizationError): pass
+class DomainReferenceNotFound(AuthorizationError): pass
 
 @dataclass(frozen=True)
 class HostBinding:
@@ -51,7 +54,7 @@ class Retention:
         try:
             granted=self.authority.authorize(binding.selector,owner=binding.owner,task=binding.task,
                                              resource=resource,action=action)
-        except Exception as exc: raise AuthorizationError('current_authority_unavailable') from exc
+        except Exception as exc: raise AuthorizationUnavailable('current_authority_unavailable') from exc
         if granted is not True: raise AuthorizationError('current_authority_required')
     def _read(self,opaque):
         if not isinstance(opaque,str) or re.fullmatch(r'ref:[0-9a-f]{64}',opaque) is None:
@@ -126,6 +129,8 @@ class Retention:
             try: os.unlink(temp,dir_fd=fd)
             except FileNotFoundError: pass
             os.close(fd)
+    def _validate_domain_material(self,material,opaque,binding,action):
+        self.validate_material(material)
     def get(self,opaque,binding,action):
         if not isinstance(binding,HostBinding) or not isinstance(opaque,str):
             raise AuthorizationError('host_binding_required')
@@ -134,8 +139,11 @@ class Retention:
             if stored!=binding: raise AuthorizationError('host_binding_mismatch')
         elif self.existing is not None:
             try:
-                material=self.existing.resolve(opaque,binding); self.validate_material(material)
-            except Exception as exc: raise AuthorizationError('domain_reference_unavailable') from exc
+                material=self.existing.resolve(opaque,binding)
+                if material is None: raise DomainReferenceNotFound('domain_reference_not_found')
+                self._validate_domain_material(material,opaque,binding,action)
+            except DomainReferenceNotFound: raise
+            except Exception as exc: raise DomainReferenceUnavailable('domain_reference_unavailable') from exc
         else: raise AuthorizationError('unknown_adopted_ref')
         self.authorize(binding,material,action)
         return material

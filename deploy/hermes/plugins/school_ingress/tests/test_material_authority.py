@@ -70,7 +70,7 @@ class NativeMaterialTests(unittest.TestCase):
         self.upload=self.mm.root/'own.png';self.upload.write_bytes(b'\x89PNG\r\n\x1a\nself-authored native test')
         self.event=f.event('request-1','Read this attached image locally',media_urls=[str(self.upload)],media_types=['image'])
 
-    def dispatch(self):
+    def dispatch(self,tool='inspect_media'):
         f=self.fixture
         async def actual_mm(event,*args):
             tokens=f.runner._set_session_env(self.support.SimpleNamespace(source=event.source,session_key='session:chat'))
@@ -79,10 +79,10 @@ class NativeMaterialTests(unittest.TestCase):
                 self.mm.ref=__import__('adapters.capability_contracts',fromlist=['MaterialRef']).MaterialRef.from_dict(refs[0])
                 results=[]
                 for _ in range(2):
-                    decision=f.plugin.pre_tool_call('mcp__multimodal__inspect_media',{'material_ref':refs[0]})
+                    decision=f.plugin.pre_tool_call('mcp__multimodal__'+tool,{'material_ref':refs[0]})
                     self.assertEqual(decision['action'],'modify',decision)
-                    results.append(await asyncio.to_thread(self.mm.stdio,decision['args']))
-                self.old=self.tool_decision()['args']
+                    results.append(await asyncio.to_thread(self.mm.stdio,decision['args'],tool=tool))
+                self.old=self.tool_decision(tool)['args']
                 return results
             finally:f.runner._clear_session_env(tokens)
         f.runner._handle_message_with_agent=actual_mm
@@ -95,10 +95,30 @@ class NativeMaterialTests(unittest.TestCase):
         self.assertEqual(Path(self.fixture.runner._handle_message.__func__.__code__.co_filename),
                          self.fixture.native_root/'gateway/run_inbound.py')
 
-    def tool_decision(self):
+    def tool_decision(self,tool='inspect_media'):
         f=self.fixture
         refs=f.plugin._current_event()['materials']
-        return f.plugin.pre_tool_call('mcp__multimodal__inspect_media',{'material_ref':refs[0]})
+        return f.plugin.pre_tool_call('mcp__multimodal__'+tool,{'material_ref':refs[0]})
+
+    def test_native_canonical_link_read_supplies_actual_stdio_inspect_and_parse_bytes(self):
+        marker=self.mm.root/'canonical-read.jsonl'
+        harness=self.mm.root/'canonical_stdio.py'
+        harness.write_text(CANONICAL_MM.replace('TRACE_PATH',repr(str(marker))))
+        self.mm.stdio_runner=harness
+        self.assertEqual([r['status'] for r in self.dispatch()],['ok','ok'])
+        self.assertIsNone(self.mm.stdio(self.old)['data'])
+        f=self.fixture
+        self.event=f.event('parse-request','Read this attached image locally',media_urls=[str(self.upload)],media_types=['image'])
+        parsed=self.dispatch('parse_document')
+        self.assertEqual([r['capability_outcome'] for r in parsed],['partial','partial'],parsed)
+        self.assertEqual(parsed[0]['data']['capability_result']['data']['parser'],'no_ocr')
+        traces=[json.loads(line) for line in marker.read_text().splitlines()]
+        self.assertEqual(len(traces),4)
+        self.assertEqual([t['consumer'] for t in traces],['inspect','inspect','parse','parse'])
+        for trace in traces:
+            self.assertTrue(trace['opaque'].startswith('mm-original:'))
+            self.assertEqual(trace['read_origin'],str(REPO/'adapters/link_intake/service.py'))
+            self.assertEqual(trace['reader_origin'],str(REPO/'adapters/multimodal/intake.py'))
 
     def test_native_denied_and_control_disabled_never_issue(self):
         f=self.fixture
@@ -117,7 +137,7 @@ class NativeMaterialTests(unittest.TestCase):
     def test_native_stop_during_actual_stdio_read_suppresses_release(self):
         f=self.fixture
         ready=self.mm.root/'ready';resume=self.mm.root/'resume'
-        harness=BUILD/'pause_mm_read.py'
+        harness=self.mm.root/'pause_mm_read.py'
         harness.write_text(PAUSE_MM)
         async def reading(event,*args):
             tokens=f.runner._set_session_env(self.support.SimpleNamespace(source=event.source,session_key='session:chat'))
@@ -281,4 +301,36 @@ def paused(path,root):
         yield Observed(),fd,name
 intake._open_controlled=paused
 mcp_server.main()
+"""
+
+
+CANONICAL_MM = """# Observe real Link read return bytes; never replace Core authority or owner lookup.
+import json
+from pathlib import Path
+from adapters.link_intake.service import LinkIntakeService
+from adapters.multimodal import intake,documents,mcp_server
+original_read=LinkIntakeService.read
+original_detect=intake._detect_type
+original_extract=documents._extract
+class LinkBytes(bytes):pass
+trace={}
+def read(service,opaque,reader):
+    data=original_read(service,opaque,reader)
+    trace.update(opaque=opaque,read_origin=original_read.__code__.co_filename,
+                 reader_origin=reader.__code__.co_filename)
+    return LinkBytes(data)
+def detect(data):
+    if not isinstance(data,LinkBytes):raise AssertionError('business bytes bypassed Link read')
+    trace['consumer']='inspect'
+    return original_detect(data)
+def extract(data,kind):
+    if not isinstance(data,LinkBytes):raise AssertionError('parser bytes bypassed Link read')
+    trace['consumer']='parse'
+    return original_extract(data,kind)
+LinkIntakeService.read=read
+intake._detect_type=detect
+documents._extract=extract
+mcp_server.main()
+if trace:
+    with Path(TRACE_PATH).open('a') as stream:stream.write(json.dumps(trace)+'\\n')
 """
