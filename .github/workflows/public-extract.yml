@@ -1,0 +1,156 @@
+name: public-extract
+
+'on':
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  finite-offline-cli:
+    name: finite offline CLI (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    defaults:
+      run:
+        shell: bash
+    env:
+      PYTHONDONTWRITEBYTECODE: '1'
+      PYTHONNOUSERSITE: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Prepare isolated host test runtime
+        run: |
+          umask 077
+          python - <<'PY'
+          import os
+          from pathlib import Path
+          root = Path(os.environ['RUNNER_TEMP']).resolve()/'public-extract'
+          root.mkdir(mode=0o700)
+          for name in ('evidence', 'tmp', 'home', 'dependency-home'):
+              (root/name).mkdir(mode=0o700)
+          with open(os.environ['GITHUB_ENV'], 'a') as output:
+              output.write('PE_ROOT='+str(root)+'\n')
+          PY
+          python -m venv "$RUNNER_TEMP/public-extract/venv" < /dev/null
+      - name: Install repository-pinned host prerequisites
+        run: |
+          set +e
+          env -i PATH="$PE_ROOT/venv/bin:/usr/bin:/bin" \
+            HOME="$PE_ROOT/dependency-home" TMPDIR="$PE_ROOT/tmp" \
+            PIP_CONFIG_FILE=/dev/null PYTHONNOUSERSITE=1 PYTHONDONTWRITEBYTECODE=1 \
+            "$PE_ROOT/venv/bin/python" -m pip install --disable-pip-version-check \
+              --no-input --no-cache-dir --retries 0 --index-url https://pypi.org/simple \
+              -r "$GITHUB_WORKSPACE/adapters/secretary_school/requirements.txt" \
+              > "$PE_ROOT/evidence/dependencies.log" 2>&1 < /dev/null
+          dependency_exit=$?
+          set -e
+          printf '{"phase":"host_dependencies","actual_exit_code":%s}\n' \
+            "$dependency_exit" > "$PE_ROOT/evidence/dependency-exit.json"
+          cat "$PE_ROOT/evidence/dependencies.log"
+          exit "$dependency_exit"
+      - name: Run exactly ten finite extraction checks, without skips
+        run: |
+          cat > "$PE_ROOT/runner.py" <<'PY'
+          import contextlib
+          import json
+          import os
+          from pathlib import Path
+          import sys
+          import traceback
+          import unittest
+
+          evidence = Path(os.environ['PE_EVIDENCE'])
+          prefix = 'deploy.mimi_cli.tests.test_public_extract.PublicExtractTests.'
+          expected = {
+              prefix+name for name in (
+                  'test_exact_payload_source_layout_and_generated_plugin_mapping',
+                  'test_invalid_traversal_overlap_and_profile_refuse_before_publication',
+                  'test_missing_required_source_dependency_refuses',
+                  'test_source_symlink_leaf_refuses_before_read',
+                  'test_source_symlink_ancestor_refuses_before_read',
+                  'test_scan_injected_private_path_and_secret_content',
+                  'test_scan_missing_duplicate_traversal_and_symlink_refuse',
+                  'test_existing_destination_and_publication_failure_never_success',
+                  'test_gate_missing_explicit_host_prerequisite_and_scope_inputs',
+                  'test_actual_extracted_cli_installed_offline_lifecycle',
+              )
+          }
+          report = dict(state='failed', scope='finite_payload_offline_cli',
+                        full_ready=False, runtime_activated=False, activation_status='blocked',
+                        full_D08='UNACCEPTED', RC='UNACCEPTED', quarantine='UNACCEPTED',
+                        expected=sorted(expected), collected=[], tests_run=0, actual_exit_code=1)
+          def cases(suite):
+              for item in suite:
+                  if isinstance(item, unittest.TestSuite):
+                      yield from cases(item)
+                  else:
+                      yield item
+          with (evidence/'tests.log').open('w') as log:
+              with contextlib.redirect_stdout(log), contextlib.redirect_stderr(log):
+                  try:
+                      assert sys.version_info[:2] == (3, 11), 'host Python must be 3.11'
+                      suite = unittest.defaultTestLoader.loadTestsFromName(prefix.rstrip('.'))
+                      collected = [test.id() for test in cases(suite)]
+                      report['collected'] = collected
+                      if len(collected) != 10 or set(collected) != expected:
+                          raise RuntimeError('finite test collection mismatch')
+                      result = unittest.TextTestRunner(stream=log, verbosity=2).run(suite)
+                      report.update(tests_run=result.testsRun,
+                                    failures=[test.id() for test, _ in result.failures],
+                                    errors=[test.id() for test, _ in result.errors],
+                                    skipped=[test.id() for test, _ in result.skipped],
+                                    expected_failures=[test.id() for test, _ in result.expectedFailures],
+                                    unexpected_successes=[test.id() for test in result.unexpectedSuccesses])
+                      if (result.wasSuccessful() and result.testsRun == 10 and not result.skipped
+                              and not result.expectedFailures and not result.unexpectedSuccesses):
+                          report.update(state='passed_offline_cli', actual_exit_code=0)
+                  except Exception:
+                      traceback.print_exc(file=log)
+              log.write('\nactual_exit_code='+str(report['actual_exit_code'])+'\n')
+          (evidence/'result.json').write_text(json.dumps(report, indent=2)+'\n')
+          print(json.dumps(report, sort_keys=True))
+          raise SystemExit(report['actual_exit_code'])
+          PY
+          cd "$PE_ROOT/home"
+          set +e
+          env -i PATH="$PE_ROOT/venv/bin:/usr/bin:/bin" HOME="$PE_ROOT/home" \
+            HERMES_HOME="$PE_ROOT/home" TMPDIR="$PE_ROOT/tmp" \
+            PYTHONPATH="$GITHUB_WORKSPACE" PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1 \
+            HERMES_ENABLE_PROJECT_PLUGINS=0 PE_EVIDENCE="$PE_ROOT/evidence" \
+            MIMI_TEST_ARTIFACTS="$PE_ROOT/evidence/lifecycle" \
+            "$PE_ROOT/venv/bin/python" "$PE_ROOT/runner.py" < /dev/null
+          test_exit=$?
+          set -e
+          printf '{"phase":"finite_tests","actual_exit_code":%s}\n' \
+            "$test_exit" > "$PE_ROOT/evidence/test-exit.json"
+          if test -f "$PE_ROOT/evidence/tests.log"; then
+            cat "$PE_ROOT/evidence/tests.log"
+          fi
+          exit "$test_exit"
+      - name: Retain only synthetic diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: public-extract-${{ matrix.os }}-${{ github.run_attempt }}
+          if-no-files-found: warn
+          retention-days: 7
+          path: |
+            ${{ env.PE_ROOT }}/evidence/dependencies.log
+            ${{ env.PE_ROOT }}/evidence/dependency-exit.json
+            ${{ env.PE_ROOT }}/evidence/tests.log
+            ${{ env.PE_ROOT }}/evidence/test-exit.json
+            ${{ env.PE_ROOT }}/evidence/result.json
+            ${{ env.PE_ROOT }}/evidence/lifecycle/**/*.log
+            ${{ env.PE_ROOT }}/evidence/lifecycle/**/*.json
