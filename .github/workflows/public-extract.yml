@@ -35,7 +35,6 @@ jobs:
     env:
       PYTHONDONTWRITEBYTECODE: '1'
       PYTHONNOUSERSITE: '1'
-      PE_RUNNER_ENVIRONMENT: ${{ runner.environment }}
     steps:
       - name: Allocate private job/run/attempt directory without ambient Python
         run: |
@@ -70,6 +69,8 @@ jobs:
         if: runner.environment != 'self-hosted'
         run: python -m venv "$PE_ROOT/venv" < /dev/null
       - name: Verify explicit Python with clean environment and seed only its venv
+        env:
+          PE_RUNNER_ENVIRONMENT: ${{ runner.environment }}
         run: |
           task_source=$(cd "$GITHUB_WORKSPACE/public-extract-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-${{ matrix.os }}" && pwd -P)
           printf 'PE_SOURCE=%s\n' "$task_source" >> "$GITHUB_ENV"
