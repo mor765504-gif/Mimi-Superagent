@@ -72,16 +72,19 @@ fi
 
 if [ -n "$UNIT" ]; then
   echo "Found Remote Control unit: $UNIT"
-  as_agy systemctl --user cat "$UNIT" || true
+  as_agy systemctl --user cat "$UNIT" 2>/dev/null | sed -E -e 's/(token|secret|password|key|auth|bearer|cookie|sesskey)[ =:][^ ]*/\1=<redacted>/Ig' -e 's/[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/<redacted-email>/g' || true
   ENV_CURRENT=$(as_agy systemctl --user show "$UNIT" -p Environment --value || true)
-  echo "Current Unit Environment: $ENV_CURRENT"
+  ENV_REDACTED=$(echo "$ENV_CURRENT" | sed -E -e 's/(token|secret|password|key|auth|bearer|cookie|sesskey)[ =:][^ ]*/\1=<redacted>/Ig' -e 's/[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/<redacted-email>/g')
+  echo "Current Unit Environment (redacted): $ENV_REDACTED"
+
+  DROPIN_DIR="$H/.config/systemd/user/$UNIT.d"
+  install -d -o "$U" -g "$U" "$DROPIN_DIR"
+  NEED_RESTART=false
 
   if echo "$ENV_CURRENT" | grep -q "18083"; then
     echo "Unit $UNIT already contains 18083 proxy configuration."
   else
-    echo "Unit $UNIT missing proxy variables; installing systemd drop-in..."
-    DROPIN_DIR="$H/.config/systemd/user/$UNIT.d"
-    install -d -o "$U" -g "$U" "$DROPIN_DIR"
+    echo "Unit $UNIT missing proxy variables; installing systemd proxy drop-in..."
     cat > "$DROPIN_DIR/10-proxy.conf" <<'EOF'
 [Service]
 Environment=HTTPS_PROXY=http://127.0.0.1:18083
@@ -94,12 +97,25 @@ Environment=NO_PROXY=localhost,127.0.0.1,::1
 Environment=no_proxy=localhost,127.0.0.1,::1
 Environment=AGY_CLI_DISABLE_AUTO_UPDATE=true
 EOF
-    chown -R "$U:$U" "$DROPIN_DIR"
     chmod 0644 "$DROPIN_DIR/10-proxy.conf"
+    NEED_RESTART=true
+  fi
 
+  if [ ! -f "$DROPIN_DIR/20-workdir.conf" ]; then
+    echo "Unit $UNIT missing WorkingDirectory drop-in; installing 20-workdir.conf..."
+    cat > "$DROPIN_DIR/20-workdir.conf" <<EOF
+[Service]
+WorkingDirectory=$W
+EOF
+    chmod 0644 "$DROPIN_DIR/20-workdir.conf"
+    NEED_RESTART=true
+  fi
+  chown -R "$U:$U" "$DROPIN_DIR"
+
+  if [ "$NEED_RESTART" = true ]; then
     as_agy systemctl --user daemon-reload
     as_agy systemctl --user restart "$UNIT"
-    echo "Restarted $UNIT with proxy drop-in."
+    echo "Restarted $UNIT with updated drop-ins."
   fi
 
   sec "5. Verify unit state and environment"
