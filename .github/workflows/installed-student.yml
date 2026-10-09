@@ -183,13 +183,19 @@ jobs:
                           assert target.is_file() and not target.is_symlink(), 'archive_hardlink_target_unsafe'
                           os.link(target, path)
               node = stage/distribution/'bin/node'
+              user_config, global_config = runtime/'npm-user-empty.conf', runtime/'npm-global-empty.conf'
+              for config in (user_config, global_config):
+                  config.touch(mode=0o600, exist_ok=False)
               env = dict(PATH=str(node.parent)+':/usr/bin:/bin', HOME=str(root/'dependency-home'),
                          TMPDIR=os.environ['IS_SHORT_TMP'], npm_config_cache=str(root/'npm-cache'),
-                         npm_config_userconfig='/dev/null', npm_config_globalconfig='/dev/null',
+                         npm_config_userconfig=str(user_config), npm_config_globalconfig=str(global_config),
                          npm_config_update_notifier='false')
               def observed(args):
                   result = subprocess.run(args, env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=20)
-                  report.setdefault('commands', []).append(dict(command=args, actual_exit_code=result.returncode))
+                  command_report = dict(command=args, actual_exit_code=result.returncode)
+                  if result.returncode != 0 and args == [str(node.parent/'npm'), '--version']:
+                      command_report.update(stdout=result.stdout, stderr=result.stderr)
+                  report.setdefault('commands', []).append(command_report)
                   assert result.returncode==0, 'runtime_command_failed'
                   return result.stdout.strip()
               version = observed([str(node), '--version'])
