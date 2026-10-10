@@ -13,7 +13,7 @@ from adapters.multimodal.tests.bailian_fakes import FakeHTTP, FakeUsage, binding
 
 class BudgetTests(unittest.TestCase):
     def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory()
+        self.tmp = tempfile.TemporaryDirectory(dir=Path(__file__).parent)
         self.addCleanup(self.tmp.cleanup)
         self.root = Path(self.tmp.name).resolve(); self.root.chmod(0o700)
         self.module = importlib.import_module('adapters.multimodal.production')
@@ -92,7 +92,7 @@ class QuotaTests(unittest.TestCase):
 
 class HostTests(unittest.TestCase):
     def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory(); self.addCleanup(self.tmp.cleanup)
+        self.tmp = tempfile.TemporaryDirectory(dir=Path(__file__).parent); self.addCleanup(self.tmp.cleanup)
         self.root = Path(self.tmp.name).resolve(); self.root.chmod(0o700)
         self.m = importlib.import_module('adapters.multimodal.production')
 
@@ -130,7 +130,7 @@ class HostTests(unittest.TestCase):
 class RecoveryTests(unittest.TestCase):
     def test_quota_latch_survives_new_client_and_month(self):
         from adapters.multimodal.production import MonthlyBudget, BUDGET_REF
-        with tempfile.TemporaryDirectory() as directory:
+        with tempfile.TemporaryDirectory(dir=Path(__file__).parent) as directory:
             root=Path(directory).resolve(); root.chmod(0o700)
             sink=MonthlyBudget(root)
             binding=BailianBinding(**binding_values(budget_ref=BUDGET_REF,
@@ -145,7 +145,7 @@ class RecoveryTests(unittest.TestCase):
 
     def test_repeated_dispatch_of_one_reserved_attempt_is_denied(self):
         from adapters.multimodal.production import MonthlyBudget, BUDGET_REF
-        with tempfile.TemporaryDirectory() as directory:
+        with tempfile.TemporaryDirectory(dir=Path(__file__).parent) as directory:
             root=Path(directory).resolve(); root.chmod(0o700)
             binding=BailianBinding(**binding_values(budget_ref=BUDGET_REF,
                                   data_policy=('image',),allowed_model_ids=('qwen3-vl-flash',)))
@@ -161,7 +161,7 @@ class RecoveryTests(unittest.TestCase):
         from adapters.capability_contracts import MaterialRef
         from adapters.multimodal.production import MaterialRegistry
         media=importlib.import_module('adapters.multimodal.media')
-        with tempfile.TemporaryDirectory() as directory:
+        with tempfile.TemporaryDirectory(dir=Path(__file__).parent) as directory:
             root=Path(directory).resolve(); root.chmod(0o700)
             registry=MaterialRegistry(root,'synthetic')
             raw=b'\x00\x00\x00\x18ftypmp42'+b'\x00'*12
@@ -196,10 +196,14 @@ class IntegrationTests(unittest.TestCase):
         from adapters.capability_contracts import MaterialRef
         from adapters.multimodal import asr, host
         from adapters.multimodal.production import MaterialRegistry, MODELS, BUDGET_REF, CREDENTIAL_REF
-        with tempfile.TemporaryDirectory() as directory:
+        with tempfile.TemporaryDirectory(dir=Path(__file__).parent) as directory:
             root=Path(directory).resolve(); root.chmod(0o700)
+            control=root.parent/(root.name+'-control');control.mkdir(mode=0o700)
+            self.addCleanup(lambda: __import__('shutil').rmtree(control))
+            from adapters.multimodal.production import MMJobStore
+            MMJobStore(root,control_root=control).recovery_guard().initialize_live()
             cfg=root/'host.json'
-            cfg.write_text(json.dumps(dict(owner='synthetic',chat='synthetic',blob_root=str(root))))
+            cfg.write_text(json.dumps(dict(owner='synthetic',chat='synthetic',blob_root=str(root),mm_control_root=str(control))))
             cfg.chmod(0o640)
             env=root/'synthetic.env'
             env.write_text('region=cn-beijing\nallowed_model_ids='+json.dumps(list(MODELS))+
@@ -214,6 +218,8 @@ class IntegrationTests(unittest.TestCase):
             with patch.dict('os.environ',{'ASSISTHUB_MULTIMODAL_HOST':str(cfg)}):
                 ctx=importlib.import_module('adapters.multimodal.production').load_host_context()
             ctx['material_registry'].register(material,raw,category='audio')
+            ctx['mm_recovery_guard'].authorize_attempt(ctx['attempt_id'])
+            ctx['job_store']=ctx['job_store'].for_invocation(material_ref=material,release_result=lambda candidate,**kw:candidate)
             http=FakeHTTP(reply({'transcripts':[{'text':'Synthetic audio'}],'usage':{'total_tokens':10}}))
             ctx['transport']=http.transport; ctx['data_category']='audio'
             ctx=host.load_host_context(env={'ASSISTHUB_BAILIAN_ENV':str(env)},trusted=ctx)
@@ -229,7 +235,7 @@ class IntegrationTests(unittest.TestCase):
 
     def test_unprivileged_true_attestation_is_rejected(self):
         from adapters.multimodal.production import load_host_context
-        with tempfile.TemporaryDirectory() as directory:
+        with tempfile.TemporaryDirectory(dir=Path(__file__).parent) as directory:
             root=Path(directory).resolve(); root.chmod(0o700)
             cfg=root/'host.json'
             cfg.write_text(json.dumps(dict(owner='synthetic',chat='synthetic',blob_root=str(root),
@@ -243,7 +249,7 @@ class CounterSafetyTests(unittest.TestCase):
     def test_concurrent_writers_never_exceed_cap(self):
         from concurrent.futures import ThreadPoolExecutor
         from adapters.multimodal.production import MonthlyBudget,BUDGET_REF
-        with tempfile.TemporaryDirectory() as directory:
+        with tempfile.TemporaryDirectory(dir=Path(__file__).parent) as directory:
             root=Path(directory).resolve(); root.chmod(0o700)
             def reserve(i):
                 try:
@@ -257,7 +263,7 @@ class CounterSafetyTests(unittest.TestCase):
 
     def test_invalid_persisted_counters_and_atomic_write_failure_fail_closed(self):
         from adapters.multimodal.production import MonthlyBudget,BUDGET_REF
-        with tempfile.TemporaryDirectory() as directory:
+        with tempfile.TemporaryDirectory(dir=Path(__file__).parent) as directory:
             root=Path(directory).resolve(); root.chmod(0o700)
             sink=MonthlyBudget(root)
             kw=dict(task_ref='task',attempt_id='a',budget_ref=BUDGET_REF,model_id='qwen3-vl-flash')

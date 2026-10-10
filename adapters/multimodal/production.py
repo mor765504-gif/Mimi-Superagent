@@ -14,14 +14,18 @@ import json
 import math
 import os
 from pathlib import Path
+import shutil
 import stat
 import tempfile
+import threading
+import time
+from dataclasses import dataclass
 import uuid
 import wave
 from zoneinfo import ZoneInfo
 
 import httpx
-from adapters.capability_contracts import MaterialRef, ProviderJob
+from adapters.capability_contracts import CapabilityResult, MaterialRef, ProviderJob
 from .providers.bailian import BailianError
 
 MODELS = ('qwen3-vl-flash', 'qwen3-asr-flash', 'qwen3-asr-flash-filetrans')
@@ -141,8 +145,8 @@ class MonthlyBudget:
     Calendar is cn-beijing (Asia/Shanghai). Retain past buckets so clock rollback
     cannot reset limits. Failed/ambiguous requests consume their reservations.
     """
-    def __init__(self, root, *, clock=None):
-        self.state = State(root, 'budget.json')
+    def __init__(self, root, *, clock=None, recovery_guard=None):
+        self.state = _domain_state(root, 'budget.json', recovery_guard)
         self.clock = clock or (lambda: datetime.now(ZoneInfo('Asia/Shanghai')))
 
     @staticmethod
@@ -213,6 +217,8 @@ class MonthlyBudget:
         return self.reserve(**kwargs)
 
     def claim_dispatch(self, attempt_id):
+        if isinstance(self.state, _MMState):
+            self.state.guard.require_dispatch(attempt_id)
         try:
             with self.state.transaction(self.empty) as value:
                 self.validate_state(value)
@@ -240,10 +246,10 @@ class MaterialRegistry:
     Full capability/v1 ref + owner must match the staged record. The model does
     not choose paths/categories; upstream ingress must register authorized bytes.
     """
-    def __init__(self, root, owner, *, canonical_reads=False):
+    def __init__(self, root, owner, *, canonical_reads=False, recovery_guard=None):
         self.root, self.owner = private_root(root), owner
         self.canonical_reads=canonical_reads
-        self.state = State(self.root, 'materials.json')
+        self.state = _domain_state(self.root, 'materials.json', recovery_guard)
 
     def register(self, ref: MaterialRef, content: bytes, *, category: str):
         ref.validate()
@@ -374,6 +380,731 @@ class JobStore:
             rows[job.attempt_id] = [job.to_dict(),metadata]
 
 
+class MMRecoveryError(Exception):
+    """Host-only fixed gaps; never carries provider content or exception text."""
+    def __init__(self, gap, status='unavailable'):
+        self.gap, self.status = gap, status
+        super().__init__(gap)
+
+
+@dataclass(frozen=True)
+class MMOperation:
+    store_id: str
+    store_epoch: str
+    operation_id: str
+    attempt_id: str
+
+
+@dataclass(eq=False, frozen=True)
+class FenceTicket:
+    store_id: str
+    store_epoch: str
+    recovery_id: str
+    _guard: object
+    _active: bool = True
+
+
+@dataclass(eq=False, frozen=True)
+class RestoreTicket:
+    store_id: str
+    store_epoch: str
+    recovery_id: str
+    _guard: object
+    _files: tuple
+
+
+@dataclass(eq=False, frozen=True)
+class ReadyReceipt:
+    store_id: str
+    store_epoch: str
+    recovery_id: str
+    authority_revision: str
+    _guard: object
+
+
+_local = threading.local()
+
+
+@contextmanager
+def _file_lock(path, exclusive=True, *, wait=True, deadline=None):
+    fd = os.open(path, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+    try:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid():
+            raise MMRecoveryError('mm_control_unavailable')
+        flags = fcntl.LOCK_EX if exclusive else fcntl.LOCK_SH
+        if deadline is None:
+            fcntl.flock(fd, flags if wait else flags | fcntl.LOCK_NB)
+        else:
+            # Always allow an immediate attempt, including fail-closed cleanup
+            # after the deadline. Never block in flock beyond remaining time.
+            while True:
+                try:
+                    fcntl.flock(fd, flags | fcntl.LOCK_NB)
+                    break
+                except BlockingIOError:
+                    remaining=deadline-time.monotonic()
+                    if not wait or remaining<=0:raise MMRecoveryError('mm_snapshot_busy') from None
+                    time.sleep(min(.01,remaining))
+        yield fd
+    finally:
+        os.close(fd)
+
+
+class MMRecoveryGuard:
+    """Explicit host binding outside the restored root.
+
+    control_root must never be copied/restored with root. initialize_live is a
+    host bootstrap for a pristine store only. There is deliberately no adoption
+    of existing/legacy state as its own current authority. All supported writers
+    share lifecycle.lock and writers.lock. Direct filesystem mutation or a
+    generic JobStore pointed at an MM root is not a supported writer.
+    """
+    def __init__(self, root, *, control_root=None):
+        self.root = private_root(root)
+        self.control_root = private_root(control_root) if control_root is not None else None
+        if self.control_root is not None:
+            if self.control_root == self.root or self.root in self.control_root.parents:
+                raise ValueError('mm_control_must_not_be_restored')
+            self.control = State(self.control_root, 'mm-control.json')
+        else:
+            self.control = None
+        self._tickets = set()
+
+    def _identity(self):
+        info = self.root.stat()
+        return [str(self.root), info.st_dev, info.st_ino]
+
+    def _head(self):
+        if self.control is None:
+            raise MMRecoveryError('mm_current_submission_authority_unavailable')
+        try:
+            head = read_json(self.control.path)
+            if (not isinstance(head, dict) or head.get('binding') != self._identity()
+                    or not isinstance(head.get('store_id'),str) or not head['store_id']
+                    or not isinstance(head.get('store_epoch'),str) or not head['store_epoch']
+                    or head.get('state') not in ('READY','QUIESCING','FROZEN','QUARANTINED',
+                                               'RECONCILING','READY_TO_ACTIVATE')
+                    or not isinstance(head.get('attempts'),dict) or not isinstance(head.get('leases'),dict)
+                    or not isinstance(head.get('current_files'),dict)):
+                raise ValueError()
+            pending=head.get('restore_pending',{})
+            if (not isinstance(pending,dict) or any(
+                    not isinstance(name,str) or Path(name).name!=name
+                    or not (name in ('jobs.json','materials.json','budget.json')
+                            or name.startswith(('original-','result-')))
+                    or not isinstance(row,dict) or set(row)!={'sha256','size'}
+                    or not isinstance(row['sha256'],str) or len(row['sha256'])!=64
+                    or any(c not in '0123456789abcdef' for c in row['sha256'])
+                    or type(row['size']) is not int or row['size']<0
+                    for name,row in pending.items()) or pending and head['state']=='READY'):
+                raise ValueError()
+            return head
+        except Exception:
+            raise MMRecoveryError('mm_current_submission_authority_unavailable') from None
+
+    @contextmanager
+    def _control(self, *, deadline=None):
+        if self.control is None:self._head()
+        # MM-specific bounded control admission; generic State is unchanged.
+        with _file_lock(self.control.lock,deadline=deadline):
+            value=self._head()
+            yield value
+            atomic_json(self.control.path,value)
+
+    def _key(self):
+        return str(self.control_root), str(self.root)
+
+    def _current(self):
+        return getattr(_local, 'leases', {}).get(self._key())
+
+    def initialize_live(self):
+        if self.control is None:
+            raise MMRecoveryError('mm_current_submission_authority_unavailable')
+        with _file_lock(self.control_root/'lifecycle.lock'):
+            with self.control.transaction(dict) as head:
+                if head or any((self.root/name).exists() or (self.root/name).is_symlink()
+                               for name in ('jobs.json','budget.json','materials.json','mm-domain.json')):
+                    raise MMRecoveryError('mm_live_bootstrap_requires_pristine_store')
+                if any(self.root.glob('original-*')) or any(self.root.glob('result-*')):
+                    raise MMRecoveryError('mm_live_bootstrap_requires_pristine_store')
+                for name,value in (('jobs.json',{}),('materials.json',{}),('budget.json',MonthlyBudget.empty())):
+                    atomic_json(self.root/name,value)
+                atomic_json(self.root/'mm-domain.json', {'contract':'mm-lifecycle/1'})
+                head.update(binding=self._identity(),store_id=uuid.uuid4().hex,store_epoch=uuid.uuid4().hex,
+                    state='READY',recovery_id=None,attempts={},leases={},current_files=self._files(),
+                    authority_revision=uuid.uuid4().hex,restore_pending={})
+        return self.status()
+
+    @contextmanager
+    def _lease(self, kind, attempt_id=''):
+        if self.control is None: self._head()
+        try:
+            with _file_lock(self.control_root/'lifecycle.lock',exclusive=False,wait=False):
+                operation_id=uuid.uuid4().hex
+                with _file_lock(self.control_root/('lease-'+operation_id+'.lock')):
+                    # Serialize admission validation with all domain writers,
+                    # not with provider RPC. Target files cannot self-certify a
+                    # silently replaced/rolled-back root as current authority.
+                    with _file_lock(self.control_root/'writers.lock'):
+                        problem=None
+                        with self._control() as head:
+                            if head['state']!='READY': raise MMRecoveryError('mm_recovery_quarantined')
+                            epoch=head['store_epoch']
+                        # lifecycle/writers protect the bytes. Slow material
+                        # hashing must not block drain's control transaction.
+                        try:files=self._files()
+                        except MMRecoveryError:problem='mm_snapshot_reference_missing'
+                        with self._control() as head:
+                            if head['store_epoch']!=epoch:raise MMRecoveryError('mm_recovery_fence_changed')
+                            if head['state']!='READY':raise MMRecoveryError('mm_recovery_quarantined')
+                            if not problem and files!=head['current_files']:problem='mm_reconciliation_required'
+                            if problem:
+                                head['state']='QUARANTINED'
+                            else:
+                                op=MMOperation(head['store_id'],head['store_epoch'],operation_id,attempt_id)
+                                head['leases'][operation_id]=dict(epoch=op.store_epoch,kind=kind,provider=False,publication=False)
+                        if problem:raise MMRecoveryError(problem)
+                    leases=getattr(_local,'leases',None)
+                    if leases is None: leases=_local.leases={}
+                    leases[self._key()]=op
+                    try:
+                        yield op
+                    finally:
+                        leases.pop(self._key(),None)
+                        with self._control() as head:
+                            head['leases'].pop(operation_id,None)
+        except BlockingIOError:
+            raise MMRecoveryError('mm_recovery_quarantined') from None
+
+    def assert_epoch(self, epoch, *, ready=False):
+        head=self._head()
+        if head['store_epoch']!=epoch: raise MMRecoveryError('mm_recovery_fence_changed')
+        if head['state'] not in (('READY',) if ready else ('READY','QUIESCING')):
+            raise MMRecoveryError('mm_recovery_quarantined')
+
+    @contextmanager
+    def operation(self, *, attempt_id, kind):
+        if kind not in ('start','resume') or not isinstance(attempt_id,str) or not attempt_id:
+            raise ValueError('invalid_mm_operation')
+        if self._current() is not None: raise MMRecoveryError('mm_nested_operation')
+        with self._lease(kind,attempt_id) as op:
+            name='attempt-'+hashlib.sha256(attempt_id.encode()).hexdigest()+'.lock'
+            with _file_lock(self.control_root/name):
+                self.assert_epoch(op.store_epoch)
+                yield op
+
+    @contextmanager
+    def writer(self):
+        if self._current() is None:
+            with self._lease('writer'):
+                with self.writer(): yield
+            return
+        op=self._current()
+        self.assert_epoch(op.store_epoch)
+        depths=getattr(_local,'writers',None)
+        if depths is None: depths=_local.writers=set()
+        if self._key() in depths:
+            yield
+            return
+        with _file_lock(self.control_root/'writers.lock'):
+            depths.add(self._key())
+            try:
+                self.assert_epoch(op.store_epoch)
+                yield
+                files=self._files()
+                with self._control() as head:
+                    if head['store_epoch']!=op.store_epoch: raise MMRecoveryError('mm_recovery_fence_changed')
+                    if files!=head['current_files']:
+                        head['current_files']=files
+                        head['authority_revision']=uuid.uuid4().hex
+            finally:
+                depths.discard(self._key())
+
+    def authorize_attempt(self, attempt_id):
+        """Host-only durable issuance, never an MCP/model argument."""
+        if not isinstance(attempt_id,str) or not attempt_id:raise ValueError('invalid_attempt')
+        with self.writer():
+            with self._control() as head:
+                if head['state']!='READY':raise MMRecoveryError('mm_recovery_quarantined')
+                head['attempts'].setdefault(attempt_id, {'claimed':False})
+
+    def claim_dispatch(self, attempt_id):
+        op=self._current()
+        if op is None or op.attempt_id!=attempt_id:
+            raise MMRecoveryError('mm_operation_required')
+        with self._control() as head:
+            if head['store_epoch']!=op.store_epoch:raise MMRecoveryError('mm_recovery_fence_changed')
+            row=head['attempts'].get(attempt_id)
+            if row is None:raise MMRecoveryError('mm_host_attempt_required','needs_authorization')
+            if row.get('claimed') is not False:raise MMRecoveryError('submission_unknown','unknown')
+            row['claimed']=True
+
+    def require_dispatch(self, attempt_id):
+        op=self._current()
+        if op is None or op.attempt_id!=attempt_id:
+            raise BailianError('mm_operation_required')
+        self.assert_epoch(op.store_epoch)
+        if self._head()['attempts'].get(attempt_id,{}).get('claimed') is not True:
+            raise BailianError('mm_host_attempt_required','needs_authorization')
+
+    @contextmanager
+    def provider_call(self):
+        op=self._current()
+        if op is None:raise MMRecoveryError('mm_operation_required')
+        with self._control() as head:
+            if head['store_epoch']!=op.store_epoch:raise MMRecoveryError('mm_recovery_fence_changed')
+            if head['state']!='READY':raise MMRecoveryError('mm_recovery_quarantined')
+            head['leases'][op.operation_id]['provider']=True
+        try:yield
+        finally:
+            with self._control() as head:
+                if head['store_epoch']!=op.store_epoch:raise MMRecoveryError('mm_recovery_fence_changed')
+                head['leases'][op.operation_id]['provider']=False
+
+    @contextmanager
+    def publication(self, epoch):
+        op=self._current()
+        if op is None:raise MMRecoveryError('mm_operation_required')
+        with self._control() as head:
+            if head['store_epoch']!=epoch:raise MMRecoveryError('mm_recovery_fence_changed')
+            if head['state']!='READY':raise MMRecoveryError('mm_result_release_quiescing')
+            head['leases'][op.operation_id]['publication']=True
+        try:yield
+        finally:
+            with self._control() as head:
+                if head['store_epoch']!=epoch:raise MMRecoveryError('mm_recovery_fence_changed')
+                head['leases'][op.operation_id]['publication']=False
+
+    def status(self):
+        try:
+            with self._control() as head:
+                for key in list(head['leases']):
+                    try:
+                        with _file_lock(self.control_root/('lease-'+key+'.lock'),wait=False):
+                            head['leases'].pop(key)
+                    except BlockingIOError:pass
+                return dict(domain='multimodal',store_id=head['store_id'],store_epoch=head['store_epoch'],
+                    state=head['state'],recovery_id=head['recovery_id'],authority_state='current',
+                    active_provider_calls=sum(r['provider'] for r in head['leases'].values()),
+                    active_publications=sum(r['publication'] for r in head['leases'].values()),
+                    active_operations=len(head['leases']),
+                    blockers=([] if head['state']=='READY' else ['mm_recovery_quarantined'])+
+                        (['mm_restore_commit_incomplete'] if head.get('restore_pending') else []))
+        except MMRecoveryError:
+            return dict(domain='multimodal',store_id=None,store_epoch=None,state='QUARANTINED',
+                recovery_id=None,authority_state='unavailable',active_provider_calls=None,
+                active_publications=None,active_operations=None,
+                blockers=['mm_current_submission_authority_unavailable'])
+
+    def _files(self):
+        """Bound filenames + byte commitments. No auth/locks/leases in packages."""
+        try:
+            jobs=read_json(self.root/'jobs.json')
+            materials=read_json(self.root/'materials.json')
+            budget=read_json(self.root/'budget.json');MonthlyBudget.validate_state(budget)
+            if not isinstance(jobs,dict) or not isinstance(materials,dict):raise ValueError()
+            names={'jobs.json','materials.json','budget.json'}
+            for row in materials.values():
+                ref=MaterialRef.from_dict(row['material']);ref.validate()
+                name=row['filename']
+                expected='original-'+hashlib.sha256((row['owner']+ref.blob_ref).encode()).hexdigest()
+                if name!=expected:raise ValueError()
+                raw=self._bytes(name)
+                if hashlib.sha256(raw).hexdigest()!=ref.sha256:raise ValueError()
+                names.add(name)
+            for key,row in jobs.items():
+                job=ProviderJob.from_dict(row[0]);job.validate()
+                if key!=job.attempt_id or not isinstance(row[1],dict):raise ValueError()
+                for field in ('material_ref','source_material_ref'):
+                    if row[1].get(field) is not None:
+                        ref=MaterialRef.from_dict(row[1][field]);ref.validate()
+                        if materials.get(ref.blob_ref,{}).get('material')!=ref.to_dict():raise ValueError()
+                for ref in job.artifact_refs:
+                    if not ref.startswith('blob:result-'):raise ValueError()
+                    names.add(ref.removeprefix('blob:'))
+                for ref in job.usage_refs:
+                    if ref!='usage:'+key or key not in budget['usage']:raise ValueError()
+            # ACKed artifacts can precede saving their reference. Keep these
+            # private orphans too; their idempotency must survive recovery.
+            names.update(path.name for path in self.root.glob('result-*'))
+            return {name:dict(sha256=hashlib.sha256(raw).hexdigest(),size=len(raw))
+                    for name in sorted(names) for raw in (self._bytes(name),)}
+        except Exception:
+            raise MMRecoveryError('mm_snapshot_reference_missing') from None
+
+    def _bytes(self, name):
+        if not isinstance(name,str) or Path(name).name!=name or name in ('.','..'):
+            raise ValueError('invalid_snapshot_reference')
+        fd=os.open(self.root/name,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK)
+        with os.fdopen(fd,'rb') as stream:
+            if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):raise ValueError()
+            return stream.read()
+
+    @contextmanager
+    def snapshot_fence(self, *, recovery_id, expected_epoch, mode, deadline):
+        if mode not in ('reject','drain') or not isinstance(recovery_id,str) or not recovery_id:
+            raise ValueError('invalid_snapshot_request')
+        if type(deadline) not in (int,float) or not math.isfinite(deadline):raise ValueError('invalid_deadline')
+        if self._current() is not None:raise MMRecoveryError('mm_snapshot_busy')
+        control_deadline=deadline if mode=='drain' else time.monotonic()
+        with self._control(deadline=control_deadline) as head:
+            if mode=='drain' and time.monotonic()>=deadline:raise MMRecoveryError('mm_snapshot_busy')
+            if head['store_epoch']!=expected_epoch:raise MMRecoveryError('mm_recovery_fence_changed')
+            if head['state']!='READY':raise MMRecoveryError('mm_recovery_quarantined')
+            head.update(state='QUIESCING',recovery_id=recovery_id)
+        ticket=None
+        lock=None
+        acquired=False
+        fence_epoch=expected_epoch
+        try:
+            while True:
+                if mode=='drain' and time.monotonic()>=deadline:
+                    raise MMRecoveryError('mm_snapshot_busy')
+                lock=_file_lock(self.control_root/'lifecycle.lock',wait=False)
+                try:
+                    lock.__enter__();acquired=True;break
+                except BlockingIOError:
+                    if mode=='reject' or time.monotonic()>=deadline:raise MMRecoveryError('mm_snapshot_busy') from None
+                    time.sleep(min(.01,max(0,deadline-time.monotonic())))
+            with self._control(deadline=control_deadline) as head:
+                if mode=='drain' and time.monotonic()>=deadline:raise MMRecoveryError('mm_snapshot_busy')
+                if (head['store_epoch']!=expected_epoch or head['state']!='QUIESCING'
+                        or head['recovery_id']!=recovery_id):
+                    raise MMRecoveryError('mm_recovery_fence_changed')
+                # A process may have crashed without deleting its lease. The
+                # exclusive flock, not persisted counters, proves drain.
+                head['leases'].clear()
+                fence_epoch=uuid.uuid4().hex
+                head.update(state='FROZEN',store_epoch=fence_epoch)
+            ticket=FenceTicket(head['store_id'],fence_epoch,recovery_id,self)
+            self._tickets.add(ticket)
+            yield ticket
+        finally:
+            if ticket is not None:
+                object.__setattr__(ticket,'_active',False);self._tickets.discard(ticket)
+            # Same live epoch only; never remove restore quarantine here.
+            try:
+                with self._control(deadline=control_deadline) as head:
+                    if head['store_epoch']==fence_epoch and head['recovery_id']==recovery_id and head['state'] in ('QUIESCING','FROZEN'):
+                        head.update(state='READY',recovery_id=None)
+            finally:
+                # Cleanup timeout leaves admission closed; a fresh host restore
+                # can take over once the control/lifecycle locks are available.
+                if acquired:lock.__exit__(None,None,None)
+
+    def snapshot_manifest(self, ticket):
+        if not isinstance(ticket,FenceTicket) or ticket not in self._tickets or not ticket._active:
+            raise MMRecoveryError('mm_invalid_fence_ticket')
+        head=self._head()
+        if head['state']!='FROZEN' or head['store_epoch']!=ticket.store_epoch:
+            raise MMRecoveryError('mm_recovery_fence_changed')
+        try:
+            files=self._files()
+            if files!=head['current_files']:raise MMRecoveryError('mm_reconciliation_required')
+        except MMRecoveryError:
+            # A failed copy is reversible; unresolved target corruption is not.
+            # Context exit must not reopen admission for this broken live root.
+            with self._control() as current:
+                if current['store_epoch']==ticket.store_epoch:current['state']='QUARANTINED'
+            raise
+        jobs=read_json(self.root/'jobs.json')
+        return dict(contract='mm-snapshot/1',domain='multimodal',store_id=head['store_id'],
+            store_epoch=head['store_epoch'],files=files,
+            dispatch_claimed_attempts=sorted(k for k,row in head['attempts'].items() if row.get('claimed')),
+            remote_pending_attempts=sorted(k for k,row in jobs.items()
+                if row[0]['provider_job_id'] and row[0]['state'] in ('accepted','running','unknown')))
+
+    def begin_restore(self, *, recovery_id, snapshot_manifest):
+        if self._current() is not None:raise MMRecoveryError('mm_snapshot_busy')
+        if not isinstance(recovery_id,str) or not recovery_id:raise ValueError('invalid_recovery_id')
+        if not isinstance(snapshot_manifest,dict) or snapshot_manifest.get('contract')!='mm-snapshot/1':
+            raise MMRecoveryError('mm_invalid_snapshot_manifest')
+        try:
+            # Copy immutable commitments into the host-only ticket. Later
+            # mutations of the caller's manifest cannot authorize other bytes.
+            files=tuple((name,row['sha256'],row['size']) for name,row in snapshot_manifest['files'].items())
+            if any(not isinstance(name,str) or Path(name).name!=name or name in ('.','..')
+                    or not isinstance(digest,str) or len(digest)!=64
+                    or any(c not in '0123456789abcdef' for c in digest)
+                    or type(size) is not int or size<0 for name,digest,size in files):raise ValueError()
+        except (KeyError,TypeError,AttributeError,ValueError):
+            raise MMRecoveryError('mm_invalid_snapshot_manifest') from None
+        with self._control() as head:
+            if head['state']=='QUIESCING' and head['recovery_id']!=recovery_id:
+                raise MMRecoveryError('mm_recovery_quarantined')
+            if snapshot_manifest.get('store_id')!=head['store_id']:raise MMRecoveryError('mm_authority_binding_mismatch')
+            if head['state']=='READY':head.update(state='QUIESCING',recovery_id=recovery_id)
+            expected=(head['store_id'],head['store_epoch'],head['state'],head['recovery_id'])
+        try:
+            with _file_lock(self.control_root/'lifecycle.lock',wait=False):
+                with self._control() as head:
+                    if expected!=(head['store_id'],head['store_epoch'],head['state'],head['recovery_id']):
+                        raise MMRecoveryError('mm_recovery_fence_changed')
+                    # Current external authority + exclusive fence, never a
+                    # serialized ticket, permits reissuing after crash/abort.
+                    # Do not clear restore_pending: a new epoch/host does not
+                    # complete the old writer's replacement barriers.
+                    head.update(state='QUARANTINED',store_epoch=uuid.uuid4().hex,leases={},recovery_id=recovery_id)
+                    ticket=RestoreTicket(head['store_id'],head['store_epoch'],recovery_id,self,files)
+                self._tickets={ticket}
+                return ticket
+        except BlockingIOError:
+            # An active/unknown writer remains a blocker, never automatic READY.
+            raise MMRecoveryError('mm_snapshot_busy') from None
+
+    def _restore_ticket(self,ticket,states,head=None):
+        if head is None:head=self._head()
+        if (ticket not in self._tickets or ticket._guard is not self
+                or ticket.store_id!=head['store_id'] or ticket.store_epoch!=head['store_epoch']
+                or ticket.recovery_id!=head['recovery_id']
+                or head['state'] not in states):raise MMRecoveryError('mm_invalid_restore_ticket')
+        return head
+
+    def restore_copy(self, ticket, rel_path, src):
+        """Copy one snapshot file under the recovery lifecycle fence.
+
+        Hosts must use this port for every restore write, never unlink/copy
+        directly into root. Ticket admission precedes all source/target opens;
+        the exclusive fence covers copying, fsync, replacement and readback.
+        Before replace, failure preserves the original target. After replace,
+        failure may have changed the target; no rollback is promised. A durable
+        external restore_pending record precedes replace and survives takeover.
+        Retry this port with a valid ticket and verified source to complete all
+        barriers and clear that file's record; reconcile/activate cannot clear it.
+        O_NOFOLLOW protects the source leaf only. Hosts must provide a trusted
+        package path, including its ancestors, for the duration of the copy.
+        No whole-store readiness is implied: reconcile/activate remain required.
+        """
+        if not isinstance(ticket,RestoreTicket):raise MMRecoveryError('mm_invalid_restore_ticket')
+        if self._current() is not None:raise MMRecoveryError('mm_snapshot_busy')
+        if self.control is None:self._head()
+        try:
+            with _file_lock(self.control_root/'lifecycle.lock',wait=False):
+                self._restore_ticket(ticket,('QUARANTINED',))
+                if (not isinstance(rel_path,str) or Path(rel_path).name!=rel_path
+                        or not (rel_path in ('jobs.json','materials.json','budget.json')
+                                or rel_path.startswith(('original-','result-')))):
+                    raise MMRecoveryError('mm_invalid_snapshot_reference')
+                expected=next(((digest,size) for name,digest,size in ticket._files if name==rel_path),None)
+                if expected is None:raise MMRecoveryError('mm_invalid_snapshot_reference')
+                temporary=None
+                try:
+                    source_fd=os.open(src,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK)
+                    with os.fdopen(source_fd,'rb') as source:
+                        if not stat.S_ISREG(os.fstat(source.fileno()).st_mode):raise ValueError()
+                        fd,temporary=tempfile.mkstemp(prefix='.mm-restore-',dir=self.root)
+                        with os.fdopen(fd,'w+b') as target:
+                            shutil.copyfileobj(source,target)
+                            size=target.tell();target.flush();os.fsync(target.fileno());target.seek(0)
+                            digest=hashlib.file_digest(target,'sha256').hexdigest()
+                            if (digest,size)!=expected:raise MMRecoveryError('mm_snapshot_reference_missing')
+                        self._restore_ticket(ticket,('QUARANTINED',))
+                        if (self.root/rel_path).is_symlink():raise ValueError()
+                        # Write-ahead debt, durably outside the restored root.
+                        # A crash immediately after replace must remain visible
+                        # to a new host; recording only in except is too late.
+                        with self._control() as head:
+                            self._restore_ticket(ticket,('QUARANTINED',),head)
+                            head.setdefault('restore_pending',{})[rel_path]=dict(sha256=expected[0],size=expected[1])
+                        os.replace(temporary,self.root/rel_path)
+                        fd=os.open(self.root,os.O_RDONLY|os.O_DIRECTORY)
+                        try:os.fsync(fd)
+                        finally:os.close(fd)
+                        raw=self._bytes(rel_path)
+                        if (hashlib.sha256(raw).hexdigest(),len(raw))!=expected:
+                            raise MMRecoveryError('mm_snapshot_reference_missing')
+                        # Clear only after temporary-file fsync, verification,
+                        # replace, data-directory fsync and target readback.
+                        with self._control() as head:
+                            self._restore_ticket(ticket,('QUARANTINED',),head)
+                            del head['restore_pending'][rel_path]
+                except MMRecoveryError:raise
+                except (OSError,ValueError,TypeError):
+                    raise MMRecoveryError('mm_snapshot_reference_missing') from None
+                finally:
+                    if temporary is not None and os.path.exists(temporary):os.unlink(temporary)
+        except BlockingIOError:
+            raise MMRecoveryError('mm_snapshot_busy') from None
+
+    def reconcile(self, ticket):
+        if not isinstance(ticket,RestoreTicket):raise MMRecoveryError('mm_invalid_restore_ticket')
+        with _file_lock(self.control_root/'lifecycle.lock',wait=False):
+            with self._control() as head:
+                self._restore_ticket(ticket,('QUARANTINED',),head)
+                if head.get('restore_pending'):raise MMRecoveryError('mm_restore_commit_incomplete')
+                head['state']='RECONCILING'
+            try:
+                files=self._files()
+                with self._control() as head:
+                    self._restore_ticket(ticket,('RECONCILING',),head)
+                    if head.get('restore_pending'):raise MMRecoveryError('mm_restore_commit_incomplete')
+                    if files!=head['current_files']:raise MMRecoveryError('mm_reconciliation_required')
+                    head['state']='READY_TO_ACTIVATE'
+                    receipt=ReadyReceipt(head['store_id'],head['store_epoch'],head['recovery_id'],head['authority_revision'],self)
+                self._tickets.add(receipt)
+                return receipt
+            except Exception:
+                with self._control() as head:
+                    # A stale operation must never change a newer recovery.
+                    if (head['store_epoch']==ticket.store_epoch and head['recovery_id']==ticket.recovery_id
+                            and head['state']=='RECONCILING'):head['state']='QUARANTINED'
+                raise
+
+    def activate(self, receipt):
+        if not isinstance(receipt,ReadyReceipt):raise MMRecoveryError('mm_invalid_ready_receipt')
+        with _file_lock(self.control_root/'lifecycle.lock',wait=False):
+            head=self._restore_ticket(receipt,('READY_TO_ACTIVATE',))
+            if head.get('restore_pending'):
+                with self._control() as head:
+                    self._restore_ticket(receipt,('READY_TO_ACTIVATE',),head)
+                    head['state']='QUARANTINED'
+                raise MMRecoveryError('mm_restore_commit_incomplete')
+            try:files=self._files()
+            except MMRecoveryError:
+                with self._control() as head:
+                    self._restore_ticket(receipt,('READY_TO_ACTIVATE',),head)
+                    head['state']='QUARANTINED'
+                raise
+            problem=None
+            with self._control() as head:
+                self._restore_ticket(receipt,('READY_TO_ACTIVATE',),head)
+                if head.get('restore_pending'):problem='mm_restore_commit_incomplete'
+                elif head['authority_revision']!=receipt.authority_revision or files!=head['current_files']:
+                    problem='mm_reconciliation_required'
+                if problem:head['state']='QUARANTINED'
+                else:head.update(state='READY',recovery_id=None)
+            if problem:raise MMRecoveryError(problem)
+            self._tickets={t for t in self._tickets if t.store_epoch!=receipt.store_epoch}
+        return self.status()
+
+    def abort(self, ticket):
+        if not isinstance(ticket,(RestoreTicket,ReadyReceipt,FenceTicket)) or ticket not in self._tickets:
+            raise MMRecoveryError('mm_invalid_restore_ticket')
+        if isinstance(ticket,FenceTicket):
+            head=self._head()
+            if head['store_epoch']!=ticket.store_epoch or head['state']!='FROZEN':
+                raise MMRecoveryError('mm_recovery_fence_changed')
+            object.__setattr__(ticket,'_active',False)
+            self._tickets.discard(ticket)
+            # The context retains the exclusive fence until its exit. No claim,
+            # data or restore isolation is reset by aborting a backup ticket.
+            return self.status()
+        try:
+            with _file_lock(self.control_root/'lifecycle.lock',wait=False):
+                with self._control() as head:
+                    self._restore_ticket(ticket,('QUARANTINED','RECONCILING','READY_TO_ACTIVATE'),head)
+                    head['state']='QUARANTINED'
+                self._tickets={t for t in self._tickets if t.store_epoch!=ticket.store_epoch}
+        except BlockingIOError:
+            raise MMRecoveryError('mm_snapshot_busy') from None
+        return self.status()
+
+
+class _MMState(State):
+    def __init__(self,root,name,guard):
+        super().__init__(root,name)
+        self.guard=guard
+
+    @contextmanager
+    def transaction(self,default):
+        with self.guard.writer():
+            with super().transaction(default) as value:yield value
+
+
+class _LegacyDomainState(State):
+    @contextmanager
+    def transaction(self,default):
+        # Keep compatibility for explicitly unmanaged roots. Recheck at use,
+        # since ingress ports may have been constructed before MM bootstrap.
+        marker=self.root/'mm-domain.json'
+        if marker.exists() or marker.is_symlink():
+            raise MMRecoveryError('mm_recovery_guard_unavailable')
+        with super().transaction(default) as value:yield value
+
+
+class _UnboundMMState(State):
+    @contextmanager
+    def transaction(self,default):
+        raise MMRecoveryError('mm_current_submission_authority_unavailable')
+        yield
+
+
+def _domain_state(root,name,guard):
+    if guard is not None:
+        if guard.root!=private_root(root):raise ValueError('mm_writer_root_mismatch')
+        return _MMState(root,name,guard)
+    # A marker only demands a guard; it is never sufficient authority.
+    if (Path(root)/'mm-domain.json').exists() or (Path(root)/'mm-domain.json').is_symlink():
+        return _UnboundMMState(root,name)
+    return _LegacyDomainState(root,name)
+
+
+class MMJobStore(JobStore):
+    def __init__(self,root,*,control_root=None):
+        self.guard=MMRecoveryGuard(root,control_root=control_root)
+        self.state=_MMState(root,'jobs.json',self.guard)
+
+    def recovery_guard(self):return self.guard
+    def operation(self,*,attempt_id,kind):return self.guard.operation(attempt_id=attempt_id,kind=kind)
+    def claim_dispatch(self,attempt_id):self.guard.claim_dispatch(attempt_id)
+    def provider_call(self):return self.guard.provider_call()
+
+    def for_invocation(self,*,material_ref,release_result):
+        material_ref.validate()
+        if not callable(release_result):raise ValueError('mm_release_callback_required')
+        return BoundMMJobStore(self,material_ref,release_result)
+
+    def artifact_sink(self,*,attempt_id,material_ref,content,mime):
+        with self.guard.writer():
+            material_ref.validate()
+            filename='result-'+hashlib.sha256(attempt_id.encode()).hexdigest()+'.json'
+            path=self.guard.root/filename
+            value=json.loads(content)
+            if path.exists() or path.is_symlink():
+                if read_json(path)!=value:raise ValueError('artifact_changed')
+            else:atomic_json(path,value)
+            return 'blob:'+filename
+
+
+class BoundMMJobStore:
+    """Immutable invocation binding; no shared current-user/current-guard slot."""
+    def __init__(self,store,material_ref,release_result):
+        self._store,self.material_ref,self._release=store,material_ref,release_result
+    def create(self,job,metadata):return self._store.create(job,metadata)
+    def load(self,attempt_id):return self._store.load(attempt_id)
+    def save(self,job,metadata):return self._store.save(job,metadata)
+    @contextmanager
+    def operation(self,*,attempt_id,kind):
+        with self._store.operation(attempt_id=attempt_id,kind=kind) as op:
+            row=self.load(attempt_id)
+            if row is not None:
+                meta=row[1]
+                self.validate_binding(MaterialRef.from_dict(meta['material_ref']),
+                    source_material_ref=meta.get('source_material_ref'))
+            yield op
+
+    def validate_binding(self,material_ref,*,source_material_ref=None):
+        material_ref.validate()
+        if material_ref!=self.material_ref and source_material_ref!=self.material_ref.to_dict():
+            raise PermissionError('current_material_authority_required')
+
+    def result_material_ref(self,attempt_id):
+        row=self.load(attempt_id)
+        return self.material_ref if row is None else MaterialRef.from_dict(row[1]['material_ref'])
+
+    def provider_call(self):return self._store.provider_call()
+    def claim_dispatch(self,attempt_id):return self._store.claim_dispatch(attempt_id)
+    def release_result(self,candidate,*,material_ref,attempt_id,store_epoch):
+        with self._store.guard.publication(store_epoch):
+            row=self.load(attempt_id) if attempt_id is not None else None
+            if row is not None and row[1]['material_ref']!=material_ref.to_dict():
+                raise PermissionError('current_material_authority_required')
+            self.validate_binding(material_ref,source_material_ref=row[1].get('source_material_ref') if row else None)
+            return self._release(candidate,material_ref=material_ref,attempt_id=attempt_id,store_epoch=store_epoch)
+
+
+
 class FreeOnlyTransport:
     """D018 forbids paid spillover. Local request caps cannot prove free billing.
 
@@ -409,7 +1140,8 @@ def load_ingress_registry(host_file, *, owner, chat):
     config = read_json(path)
     if (config.get('owner'),config.get('chat')) != (owner,chat):
         raise PermissionError('ingress_identity_mismatch')
-    return MaterialRegistry(config['blob_root'],owner)
+    jobs=MMJobStore(config['blob_root'],control_root=config.get('mm_control_root'))
+    return MaterialRegistry(config['blob_root'],owner,recovery_guard=jobs.recovery_guard())
 
 
 def is_ingress_outbound_active(host_file, *, owner, chat) -> bool:
@@ -467,23 +1199,17 @@ def load_host_context():
     broker=config.get('material_authority_broker')
     if required and (not isinstance(broker,str) or not Path(broker).is_absolute()):
         raise ValueError('material_authority_broker_required')
-    registry, sink = MaterialRegistry(root,owner,canonical_reads=required), MonthlyBudget(root)
+    jobs=MMJobStore(root,control_root=config.get('mm_control_root'))
+    lifecycle=jobs.recovery_guard()
+    registry = MaterialRegistry(root,owner,canonical_reads=required,recovery_guard=lifecycle)
+    sink = MonthlyBudget(root,recovery_guard=lifecycle)
     from .media import MediaTools
     task, attempt = 'school-media:'+uuid.uuid4().hex, 'school-attempt:'+uuid.uuid4().hex
-    def artifact_sink(*, attempt_id, material_ref, content, mime):
-        filename = 'result-'+hashlib.sha256(attempt_id.encode()).hexdigest()+'.json'
-        path = root/filename
-        if path.exists():
-            if read_json(path) != json.loads(content): raise ValueError('artifact_changed')
-        else:
-            # The client already bounded/parsed these response bytes.
-            atomic_json(path,json.loads(content))
-        return 'blob:'+filename
     return dict(owner_ref=owner,chat_id=chat,task_ref=task,attempt_id=attempt,
         material_authority_required=required,material_authority_broker=broker,
         blob_root=root,resolve_blob=registry.resolve,material_registry=registry,
         transport=FreeOnlyTransport(confirmed=config.get('free_quota_only_confirmed',False)),
-        usage_sink=sink,job_store=JobStore(root),artifact_sink=artifact_sink,
+        usage_sink=sink,job_store=jobs,artifact_sink=jobs.artifact_sink,mm_recovery_guard=lifecycle,
         audio_profile=registry.audio_profile,audio_source=registry.audio_source,audio_upload=registry.audio_upload,
         asr_sync_max_duration_s=60,asr_sync_max_bytes=1024*1024,
         asr_wait_seconds=float(os.environ.get('ASSISTHUB_MM_WAIT_SECONDS','600')),
