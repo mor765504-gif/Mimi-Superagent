@@ -309,7 +309,7 @@ export function createTransport({authStateRef,baseUrl,policy={},fetchImpl=global
     if (typeof host!=='string' || /[\s/\\@%]/.test(host)) fail('denied','asset_host_invalid');
     host=host.replace(/^\[|\]$/g,'').toLowerCase();
     if (host==='localhost' || host.endsWith('.localhost') || host.endsWith('.local') || (!host.includes('.')&&!isIP(host))) fail('denied','asset_host_invalid');
-    const addresses=isIP(host)?[host]:policy.resolveHost?await policy.resolveHost(host):(await lookup(host,{all:true,verbatim:true})).map(item=>item.address);
+    const addresses=isIP(host)?[host]:policy.resolveHost?await policy.resolveHost(host):(await lookup(host,{all:true,verbatim:true})).sort((a,b)=>a.family-b.family).map(item=>item.address);
     if (!Array.isArray(addresses) || !addresses.length || !addresses.every(publicAddress)) fail('denied','asset_private_address');
     return [...new Set(addresses)];
   }
