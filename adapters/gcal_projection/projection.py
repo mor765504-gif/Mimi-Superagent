@@ -89,10 +89,8 @@ def desired_events(schedule):
     return wanted
 
 
-def readback_ok(sent, got):
+def _same_times(sent, got):
     try:
-        if got.get('summary') != sent['summary'] or got.get('status') == 'cancelled':
-            return False
         for boundary in ('start', 'end'):
             if 'date' in sent[boundary]:
                 if got[boundary].get('date') != sent[boundary]['date'] or 'dateTime' in got[boundary]:
@@ -102,6 +100,20 @@ def readback_ok(sent, got):
         return True
     except (KeyError, TypeError, ValueError):
         return False
+
+
+def readback_ok(sent, got):
+    try:
+        return (got.get('summary') == sent['summary'] and got.get('status') != 'cancelled'
+                and _same_times(sent, got))
+    except (KeyError, TypeError):
+        return False
+
+
+def _owned_by(got, key):
+    properties = got.get('extendedProperties', {})
+    private = properties.get('private', {}) if isinstance(properties, dict) else {}
+    return isinstance(private, dict) and private.get('assisthub_key') == key
 
 
 def _current_projection(sent, got):
@@ -208,10 +220,7 @@ def recover_state(state, wanted, client, now, adopt=()):
             continue
         if current.get('status') != 'cancelled' and (
                 current.get('id') != gid or not isinstance(current.get('etag'), str) or not current['etag']
-                or not isinstance(current.get('summary'), str) or not isinstance(current.get('description', ''), str)
-                or not isinstance(current.get('extendedProperties'), dict)
-                or not isinstance(current['extendedProperties'].get('private'), dict)
-                or not readback_ok(current, current)):
+                or not _same_times(current, current)):
             receipt['outcomes'][key] = 'unavailable'
             continue
         receipt['coverage']['checked'] += 1
@@ -224,10 +233,11 @@ def recover_state(state, wanted, client, now, adopt=()):
             receipt['outcomes'][key] = 'not_found'
             if record:
                 kind = 'deleted_on_google'
-        elif current.get('extendedProperties', {}).get('private', {}).get('assisthub_key') != key:
+        elif not _owned_by(current, key):
             kind = 'id_taken_by_other_event'
         elif record:
-            if current['etag'] != record['etag']:
+            if (current['etag'] != record['etag'] or not isinstance(current.get('summary'), str)
+                    or not isinstance(current.get('description', ''), str)):
                 kind = 'edited_on_google'
             else:
                 receipt['outcomes'][key] = 'verified'
@@ -277,16 +287,19 @@ def reconcile(state, wanted, client, now, *, recovery=False, adopt=(), persist=N
         summary['recovery'], summary['drift'], snapshots = recover_state(state, wanted, client, now, adopt)
         if not summary['recovery']['coverage']['complete']:
             return summary
-    for key in adopt:
-        if key not in state.get('recovery', {}).get('quarantined', []) and key not in state.get('unknown', {}):
-            state['drift'].pop(key, None)
-            state['events'].pop(key, None)
-    ops = plan_ops(state, wanted, now)
+    eligible_adopt = set(adopt) - set(state.get('recovery', {}).get('quarantined', [])) - set(state.get('unknown', {}))
+    # Plan takeover as an insert retry, but retain the trusted mapping and drift
+    # in every durable checkpoint until the takeover is confirmed.
+    planning = dict(state, events={k: v for k, v in state['events'].items() if k not in eligible_adopt},
+                    drift={k: v for k, v in state['drift'].items() if k not in eligible_adopt})
+    ops = plan_ops(planning, wanted, now)
     summary["unchanged"] = len(wanted) - sum(1 for op, _ in ops if op in ("create", "update", "skip_drift", "skip_unknown"))
 
     def remember(key, body, got):
         state["events"][key] = {"google_id": body["id"], "etag": got.get("etag"), "hash": content_hash(body),
                                 "start": body["start"].get("dateTime", body["start"].get("date"))}
+        if key in eligible_adopt:
+            state['drift'].pop(key, None)
 
     def drifted(key, kind):
         state["drift"][key] = {"kind": kind, "at": now.isoformat()}
@@ -315,6 +328,7 @@ def reconcile(state, wanted, client, now, *, recovery=False, adopt=(), persist=N
                 continue
             if op == "create":
                 body = wanted[key]
+                confirms = _current_projection if key in mapped_adopt else readback_ok
                 try:
                     begin_write(key, op, body=body)
                     got = client.insert(body)
@@ -331,15 +345,18 @@ def reconcile(state, wanted, client, now, *, recovery=False, adopt=(), persist=N
                             settled = True
                             continue
                         state['recovery']['outcomes'][key] = 'confirmed_current'
-                    elif (got.get("extendedProperties", {}).get("private", {}).get("assisthub_key") != key):
+                    elif not _owned_by(got, key):
                         drifted(key, "id_taken_by_other_event")
                         settled = True
                         continue
-                    if not readback_ok(body, got):
+                    if not confirms(body, got):
                         begin_write(key, 'update', etag=got.get('etag'), body=body)
                         got = client.update(body["id"], body, etag=got.get("etag"))
-                if not readback_ok(body, got):
+                if not confirms(body, got):
                     summary["readback_mismatch"].append(key)
+                    if key in mapped_adopt:
+                        settled = True
+                        continue
                 remember(key, body, got)
                 summary["created"] += 1
             elif op == "update":

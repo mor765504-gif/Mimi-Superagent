@@ -457,7 +457,7 @@ class CliTest(unittest.TestCase):
                 result = apply(*(['--adopt', 'event:e1'] if op == 'mapped_adopt' else []))
                 self.assertEqual(result['drift'], [{'key': 'event:e1', 'kind': 'etag_changed_during_write'}])
                 saved = json.loads(path.read_text())
-                self.assertEqual(saved['events'], {} if op == 'mapped_adopt' else original['events'])
+                self.assertEqual(saved['events'], original['events'])
                 self.assertEqual(saved['drift']['event:e1'],
                                  {'kind': 'etag_changed_during_write', 'at': NOW.isoformat()})
                 before = len(http.requests)
@@ -466,6 +466,24 @@ class CliTest(unittest.TestCase):
                 self.assertEqual(len(http.requests), before)
                 self.assertEqual(http.google.events[projection.google_id('event:e1')]['summary'],
                                  'User changed this after GET')
+                if op == 'mapped_adopt':
+                    # A definite rejection preserves trust, allowing a later
+                    # explicit takeover once the concurrent editor has stopped.
+                    core.data = schedule([commitment(title='New title')])
+                    http.edit_after_get = False
+                    http.client = lambda: client
+                    client.get = original_get
+                    before = len(http.requests)
+                    result = apply('--adopt', 'event:e1')
+                    self.assertEqual(result['created'], 1)
+                    self.assertEqual([r[0] for r in http.requests[before:]], ['GET', 'POST', 'GET', 'PUT'])
+                    saved = json.loads(path.read_text())
+                    remote = http.google.events[projection.google_id('event:e1')]
+                    self.assertEqual(saved['drift'], {})
+                    self.assertEqual(saved.get('unknown', {}), {})
+                    self.assertEqual(saved['events']['event:e1']['etag'], remote['etag'])
+                    self.assertEqual(saved['events']['event:e1']['hash'], projection.content_hash(remote))
+                    self.assertEqual(remote['summary'], 'New title（推断）')
 
 
 class RestoreGuardTest(unittest.TestCase):
@@ -963,6 +981,171 @@ class RestoreGuardTest(unittest.TestCase):
         self.assertEqual(len(writes), 1)
         self.assertEqual(writes[0][2]['If-Match'], '"3"')
         self.assertIn('description', self.http.google.events[self.gid])
+
+    def _assert_description_only_adopt(self, description):
+        self.restore()
+        self.http.google.user_edits(self.gid, description=description)
+        if description is None:
+            self.http.google.events[self.gid].pop('description')
+        expected = projection.desired_events(self.core.data)['event:e1']
+        code, result = self.apply('--adopt', 'event:e1')
+        self.assertEqual(code, 0)
+        self.assertEqual(result['created'], 1)
+        self.assertEqual(result['readback_mismatch'], [])
+        self.assertEqual([r[0] for r in self.http.requests], ['GET', 'POST', 'GET', 'PUT'])
+        remote = self.http.google.events[self.gid]
+        self.assertEqual(remote['description'], expected['description'])
+        self.assertEqual(remote['summary'], expected['summary'])
+        self.assertEqual(remote['start'], expected['start'])
+        self.assertEqual(remote['end'], expected['end'])
+        self.assertEqual(self.saved()['events']['event:e1']['hash'], projection.content_hash(remote))
+        self.assertEqual(self.saved()['events']['event:e1']['etag'], remote['etag'])
+        self.assertEqual(self.saved()['drift'], {})
+        self.http.requests.clear()
+        code, result = self.apply()
+        self.assertEqual(code, 0)
+        self.assertEqual(result['unchanged'], 1)
+        self.assertEqual([r[0] for r in self.http.requests], ['GET'])
+
+    def test_mapped_adopt_restores_deleted_description_only(self):
+        self._assert_description_only_adopt(None)
+
+    def test_mapped_adopt_restores_modified_description_only(self):
+        self._assert_description_only_adopt('Phone note')
+
+    def test_mapped_adopt_write_checkpoints_preserve_mapping_and_drift(self):
+        self.restore()
+        self.http.google.user_edits(self.gid, description='Phone note')
+        self.apply()
+        drift = self.saved()['drift']['event:e1']
+        self.http.requests.clear()
+        checkpoints = []
+
+        def observed_http(method, url, headers, body, timeout_s):
+            if method in ('POST', 'PUT') and url != google_api.TOKEN_URL:
+                saved = self.saved()
+                self.assertEqual(saved['events']['event:e1'], self.record)
+                self.assertEqual(saved['drift']['event:e1'], drift)
+                self.assertEqual(saved['pending']['event:e1']['op'],
+                                 'create' if method == 'POST' else 'update')
+                checkpoints.append(method)
+            return self.http(method, url, headers, body, timeout_s)
+
+        client = CalendarClient({'client_id': 'synthetic', 'client_secret': 'synthetic',
+                                 'refresh_token': 'synthetic'}, 'synthetic-calendar',
+                                http=observed_http, clock=lambda: 0.0)
+        self.http.client = lambda: client
+        code, result = self.apply('--adopt', 'event:e1')
+        self.assertEqual(code, 0)
+        self.assertEqual(result['created'], 1)
+        self.assertEqual(checkpoints, ['POST', 'PUT'])
+        self.assertEqual(self.saved()['drift'], {})
+        self.assertEqual(self.saved().get('pending', {}), {})
+        self.assertEqual(self.saved()['events']['event:e1']['etag'], self.http.google.events[self.gid]['etag'])
+
+    def test_mapped_adopt_description_readback_mismatch_preserves_trust(self):
+        self.restore()
+        self.http.google.user_edits(self.gid, description='Phone note')
+        update = self.http.google.update
+
+        def lossy_update(gid, body, etag=None):
+            got = update(gid, body, etag)
+            self.http.google.events[gid]['description'] = 'Description was not restored'
+            return dict(got, description='Description was not restored')
+
+        self.http.google.update = lossy_update
+        code, result = self.apply('--adopt', 'event:e1')
+        self.assertEqual(code, 0)
+        self.assertEqual(result['readback_mismatch'], ['event:e1'])
+        self.assertEqual(result['created'], 0)
+        self.assertEqual(self.saved()['events']['event:e1'], self.record)
+        self.assertEqual(self.saved()['drift']['event:e1']['kind'], 'edited_on_google')
+        self.assertEqual(self.saved().get('pending', {}), {})
+        self.http.requests.clear()
+        code, result = self.apply()
+        self.assertEqual(code, 0)
+        self.assertEqual(result['unchanged'], 0)
+        self.assertEqual(self.http.requests, [])
+
+    def _assert_missing_optional_field_is_local(self, field, null=False):
+        self.core.data = schedule([commitment(), commitment('e2')])
+        projection.reconcile(self.state, projection.desired_events(self.core.data), self.http.client(), NOW)
+        self.restore()
+        self.http.google.user_edits(self.gid)
+        remote = self.http.google.events[self.gid]
+        if field == 'private':
+            remote['extendedProperties'] = {'shared': {'unrelated': 'preserved'}}
+            if null:
+                remote['extendedProperties']['private'] = None
+        elif null:
+            remote[field] = None
+        else:
+            remote.pop(field)
+        edited = copy.deepcopy(remote)
+        self.core.data = schedule([commitment(), commitment('e2', title='New e2')])
+        self.http.requests.clear()
+        code, result = self.apply()
+        self.assertEqual(code, 0)
+        self.assertTrue(result['recovery']['coverage']['complete'])
+        kind = 'edited_on_google' if field == 'summary' else 'id_taken_by_other_event'
+        self.assertEqual(result['drift'], [{'key': 'event:e1', 'kind': kind}])
+        self.assertEqual(result['updated'], 1)
+        writes = [r for r in self.http.requests if r[0] == 'PUT']
+        self.assertEqual(len(writes), 1)
+        self.assertTrue(writes[0][1].endswith(projection.google_id('event:e2')))
+        self.assertEqual(self.http.google.events[self.gid], edited)
+        self.assertEqual(self.saved()['events']['event:e1'], self.record)
+        self.assertEqual(self.saved().get('unknown', {}), {})
+        self.http.requests.clear()
+        code, result = self.apply('--adopt', 'event:e1')
+        self.assertEqual(code, 0)
+        self.assertTrue(result['recovery']['coverage']['complete'])
+        if field == 'summary':
+            self.assertEqual(result['created'], 1)
+            self.assertEqual(self.http.google.events[self.gid]['summary'],
+                             projection.desired_events(self.core.data)['event:e1']['summary'])
+            self.assertEqual(self.saved()['drift'], {})
+        else:
+            self.assertEqual(result['created'], 0)
+            self.assertTrue(all(r[0] in ('GET', 'POST') for r in self.http.requests))
+            self.assertEqual(self.http.google.events[self.gid], edited)
+            self.assertEqual(self.saved()['drift']['event:e1']['kind'], kind)
+            self.assertEqual(self.saved()['events']['event:e1'], self.record)
+
+    def test_missing_extended_properties_is_local_ownership_drift(self):
+        state, events = copy.deepcopy(self.state), copy.deepcopy(self.http.google.events)
+        for null in (False, True):
+            with self.subTest(null=null):
+                self.state, self.http.google.events = copy.deepcopy(state), copy.deepcopy(events)
+                self._assert_missing_optional_field_is_local('extendedProperties', null)
+
+    def test_missing_private_properties_is_local_ownership_drift(self):
+        state, events = copy.deepcopy(self.state), copy.deepcopy(self.http.google.events)
+        for null in (False, True):
+            with self.subTest(null=null):
+                self.state, self.http.google.events = copy.deepcopy(state), copy.deepcopy(events)
+                self._assert_missing_optional_field_is_local('private', null)
+
+    def test_missing_summary_is_local_drift(self):
+        self._assert_missing_optional_field_is_local('summary')
+
+    def test_missing_required_recovery_fields_blocks_all_writes(self):
+        original = copy.deepcopy(self.http.google.events[self.gid])
+        for field in ('id', 'etag', 'start', 'end'):
+            with self.subTest(field=field):
+                self.restore()
+                remote = copy.deepcopy(original)
+                remote.pop(field)
+                self.http.google.events[self.gid] = remote
+                self.core.data = schedule([commitment(), commitment('e2')])
+                self.http.requests.clear()
+                code, result = self.apply('--adopt', 'event:e1')
+                self.assertEqual(code, 2)
+                self.assertEqual(result['recovery']['status'], 'partial')
+                self.assertFalse(result['recovery']['coverage']['complete'])
+                self.assertEqual(result['recovery']['outcomes']['event:e1'], 'unavailable')
+                self.assertTrue(all(r[0] == 'GET' for r in self.http.requests))
+                self.assertEqual(self.saved()['events']['event:e1'], self.record)
 
     def test_new_unknown_is_immediately_reported_as_quarantined(self):
         self.restore()
