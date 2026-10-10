@@ -141,7 +141,7 @@ class RecoveryTests(unittest.TestCase):
         self.assertEqual({str(p.relative_to(root)):p.read_bytes() for p in root.rglob('*') if p.is_file()}, before)
 
     def setUp(self):
-        self.temp = tempfile.TemporaryDirectory(dir='/tmp/ah-qle-erec9/tmp')
+        self.temp = tempfile.TemporaryDirectory(dir=os.environ.get('MIMI_TEST_TMP'))
         self.base = safe_path(self.temp.name)
         self.root, self.snap, self.target = (self.base/n for n in ('installed','snapshot','restored'))
         desired = json.loads((Path(__file__).resolve().parents[2]/'mimi.example.json').read_text())
@@ -412,3 +412,112 @@ class RecoveryTests(unittest.TestCase):
         self.assertTrue(report['cleanup_required'])
         self.assertEqual((self.snap/'user-data').read_bytes(),b'keep')
         self.assertFalse((self.snap/'manifest.json').exists())
+
+
+class CoreLarkRecoveryTests(unittest.TestCase):
+    setUp = RecoveryTests.setUp
+    tearDown = RecoveryTests.tearDown
+
+    def state_file(self):
+        from adapters.lark_status.state import StateStore, empty_state
+        state = empty_state()
+        state.update(current={'message_id':'om_unknown','unknown':True},
+            pending_notification={'uuid':'original','card':{'body':'opaque'},'as_of':'old'},
+            briefs={'2026-09-23':{'outcome':'unknown','card':{'original':True},'revision':'r',
+                'chat_id':'oc_chat','uuid':'bound','first_attempt_at':'2026-09-23T00:00:00+00:00',
+                'retry_deadline':'2026-09-23T01:00:00+00:00'}},
+            brief_tests={'oc_chat':{'outcome':'unknown'}},
+            brief_last_success={'oc_chat':{'revision':'old','message_id':'om_old'}},
+            extension={'opaque':True})
+        path=self.root/'lark/state.json'
+        store=StateStore(path)
+        with store.locked(): store.save(state)
+        return path,state
+
+    def snapshot_lark(self, path):
+        from deploy.mimi_cli.recovery import backup_core_lark
+        with install_fence(self.root) as fence:
+            return backup_core_lark(self.root,self.snap,fence=fence,lark_state=path,lark_chat_id='oc_chat')
+
+    def test_real_combined_snapshot_exact_state_verify_restore_guard(self):
+        from deploy.mimi_cli.recovery import verify_core_lark_snapshot,restore_core_lark_isolated
+        path,state=self.state_file(); raw=path.read_bytes()
+        report=self.snapshot_lark(path)
+        self.assertEqual(report['state'],'backed_up_core_lark',report)
+        self.assertEqual((self.snap/'lark-state.json').read_bytes(),raw)
+        self.assertEqual(verify_core_lark_snapshot(self.snap)['state'],'verified_core_lark_snapshot')
+        restored=restore_core_lark_isolated(self.snap,self.target)
+        self.assertEqual(restored['state'],'restored_offline_core_lark',restored)
+        result=json.loads((self.target/'lark/state.json').read_text())
+        self.assertEqual({k:v for k,v in result.items() if k!='_recovery_restore'},state)
+        self.assertTrue((self.target/'recovery-restore.json').is_file())
+        self.assertEqual((self.target/'data/blobs'/self.sha).read_bytes(),b'synthetic retained original')
+        self.assertFalse(restored['runtime_activated']);self.assertEqual(restored['activation_status'],'blocked')
+        self.assertEqual(path.read_bytes(),raw)
+
+    def test_state_corruption_and_existing_target_verify_before_create(self):
+        from deploy.mimi_cli.recovery import restore_core_lark_isolated
+        path,_=self.state_file();self.assertEqual(self.snapshot_lark(path)['state'],'backed_up_core_lark')
+        (self.snap/'lark-state.json').write_text('{}')
+        self.assertEqual(restore_core_lark_isolated(self.snap,self.target)['state'],'failed')
+        self.assertFalse(self.target.exists())
+        self.target.mkdir(mode=0o700);(self.target/'user').write_bytes(b'keep')
+        self.assertEqual(restore_core_lark_isolated(self.snap,self.target)['state'],'failed')
+        self.assertEqual((self.target/'user').read_bytes(),b'keep')
+
+    def test_install_state_core_lock_contention_and_no_rpc(self):
+        from deploy.mimi_cli.recovery import backup_core_lark
+        path,_=self.state_file()
+        for lock_path in (Path(str(path)+'.lock'),self.root/'data/core.sqlite3.lock'):
+            with lock_path.open('a+b') as handle:
+                fcntl.flock(handle,fcntl.LOCK_EX|fcntl.LOCK_NB)
+                self.assertEqual(self.snapshot_lark(path)['state'],'failed')
+                self.assertFalse(self.snap.exists())
+        with install_fence(self.root) as fence: pass
+        self.assertEqual(backup_core_lark(self.root,self.snap,fence=fence,lark_state=path,
+            lark_chat_id='oc_chat')['state'],'failed')
+        from assisthub_core.backup import snapshot
+        observed=[]
+        def fenced_snapshot(*args):
+            for lock_path in (self.root/'.install.lock',Path(str(path)+'.lock'),self.root/'data/core.sqlite3.lock'):
+                with lock_path.open('a+b') as fd:
+                    with self.assertRaises(BlockingIOError):fcntl.flock(fd,fcntl.LOCK_EX|fcntl.LOCK_NB)
+                    observed.append(str(lock_path))
+            return snapshot(*args)
+        with patch('assisthub_core.core_protocol.CoreClient.tool',side_effect=AssertionError('RPC under lock')), \
+                patch('assisthub_core.backup.snapshot',side_effect=fenced_snapshot):
+            self.assertEqual(self.snapshot_lark(path)['state'],'backed_up_core_lark')
+        self.assertEqual(len(observed),3)
+
+    def test_failed_combined_publication_no_complete_snapshot(self):
+        path,_=self.state_file();actual=os.link
+        reached=[]
+        def fail(src,dst,*args,**kwargs):
+            if Path(dst)==self.snap/'recovery.json':
+                reached.append(str(dst));raise OSError('synthetic publication failure')
+            return actual(src,dst,*args,**kwargs)
+        with patch('os.link',side_effect=fail):
+            report=self.snapshot_lark(path)
+        self.assertEqual(report['state'],'failed',report);self.assertFalse(self.snap.exists())
+        self.assertEqual(len(reached),1);self.assertEqual(report['reason'],'OSError')
+
+    def test_combined_restore_guard_publication_failure_no_success_preserves_unowned(self):
+        from deploy.mimi_cli.recovery import restore_core_lark_isolated
+        path,_=self.state_file();self.assertEqual(self.snapshot_lark(path)['state'],'backed_up_core_lark')
+        def fail(*args,**kwargs):
+            (self.target/'user-concurrent').write_bytes(b'preserve')
+            raise OSError('synthetic guard publication failure')
+        with patch('adapters.lark_status.state.write_recovery_json',side_effect=fail):
+            result=restore_core_lark_isolated(self.snap,self.target)
+        self.assertEqual(result['state'],'failed',result);self.assertTrue(result['cleanup_required'])
+        self.assertEqual((self.target/'user-concurrent').read_bytes(),b'preserve')
+        self.assertFalse((self.target/'recovery-restore.json').exists())
+        self.assertFalse((self.target/'data/core.sqlite3').exists())
+
+    def test_combined_state_symlink_and_malformed_json_refuse_no_publication(self):
+        path,_=self.state_file();raw=path.read_bytes()
+        other=self.base/'outside';other.write_bytes(raw)
+        path.unlink();path.symlink_to(other)
+        self.assertEqual(self.snapshot_lark(path)['state'],'failed');self.assertFalse(self.snap.exists())
+        path.unlink();path.write_bytes(b'{"version":1,"version":1}')
+        self.assertEqual(self.snapshot_lark(path)['state'],'failed');self.assertFalse(self.snap.exists())

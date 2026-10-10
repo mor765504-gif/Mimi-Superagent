@@ -1,11 +1,11 @@
-"""Offline Core byte recovery only; no consumer activation or restored authority.
+"""Offline Core or Core+Lark recovery; no automatic activation/restored authority.
 
 Uses existing Core snapshot/restore and the actual installer/Core writer locks.
 Finite package cleanup is inode/revision bound; never recursively delete a root.
 Cooperating host writers are the boundary, not hostile same-UID isolation.
 """
-from contextlib import closing
-from datetime import datetime
+from contextlib import closing, nullcontext
+from datetime import datetime, timedelta, timezone
 import hashlib
 import json
 import os
@@ -277,6 +277,10 @@ def _link_package(source, destination, refs, checked, owned):
 
 
 def backup_core(root, destination, *, fence):
+    return _backup_core(root, destination, fence=fence)
+
+
+def _backup_core(root, destination, *, fence, core_locked=False):
     stage_owned, seed_owned, published = {}, {}, {}
     report = _report()
     try:
@@ -286,7 +290,7 @@ def backup_core(root, destination, *, fence):
         distribution = _safe(distribution_root())
         if destination.is_relative_to(distribution) or distribution.is_relative_to(destination):
             raise ValueError('external_backup_destination_required')
-        with _lock(root/'data/core.sqlite3.lock', 0o644):
+        with (nullcontext() if core_locked else _lock(root/'data/core.sqlite3.lock', 0o644)):
             _runtime_inactive(root)
             source, source_hashes = _source(root)
             stage = Path(tempfile.mkdtemp(prefix='.core-backup-', dir=destination.parent))
@@ -384,4 +388,224 @@ def restore_core_isolated(snapshot_dir, target_root):
             report.update(cleanup_required=True, cleanup_paths=unresolved)
             if report['state'] == 'restored_offline_core':
                 report.update(state='failed', reason='unpublished_cleanup_required')
+    return report
+
+
+# Finite Core + one explicit Lark StateStore package; no authority snapshot.
+def _lark_report(state='failed', **facts):
+    return dict(_report(state), scope='core_lark', **facts)
+
+
+def _state_bytes(path):
+    digest, _, raw = _scan(path, limit=MAX_MANIFEST_BYTES, content=True)
+    value = json.loads(raw, object_pairs_hook=_unique)
+    json.dumps(value, allow_nan=False)  # Reject non-JSON timing/body values before publication.
+    if (not isinstance(value,dict) or type(value.get('version')) is not int or value['version']!=1
+            or not {'current','last_as_of','notified','pending_notification','deliveries'}<=set(value)
+            or not isinstance(value['deliveries'],list)
+            or any(not isinstance(value.get(k,{}),dict) for k in ('briefs','brief_tests','brief_last_success'))):
+        raise ValueError('lark_snapshot_state_invalid')
+    return digest,raw,value
+
+
+def _write_bytes(path, raw, owned):
+    path=_safe(path)
+    fd=os.open(path,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o600)
+    try:
+        with os.fdopen(fd,'wb') as stream:
+            stream.write(raw);stream.flush();os.fsync(stream.fileno())
+    finally:
+        _remember(path,owned)
+
+
+def _core_package_owned(root, checked, owned):
+    for path in (root,root/'blobs',*(root/n for n in checked['fingerprint'])):
+        _remember(path,owned)
+
+
+def _inspect_core_lark(snapshot_dir):
+    root=_directory(snapshot_dir)
+    if {p.name for p in root.iterdir()}!= {'core','lark-state.json','recovery.json'}:
+        raise ValueError('lark_snapshot_unrecognized_files')
+    _,_,raw=_scan(root/'recovery.json',limit=MAX_MANIFEST_BYTES,content=True)
+    meta=json.loads(raw,object_pairs_hook=_unique)
+    if (not isinstance(meta,dict) or set(meta)!= {'version','scope','owner_ref','chat_id','state_sha256','core_fingerprint'}
+            or type(meta['version']) is not int or meta['version']!=1 or meta['scope']!='core_lark'
+            or not all(isinstance(meta[k],str) and meta[k] and meta[k]==meta[k].strip()
+                       for k in ('owner_ref','chat_id','state_sha256'))):
+        raise ValueError('lark_snapshot_manifest_invalid')
+    core=_inspect(root/'core')
+    digest,_,_=_state_bytes(root/'lark-state.json')
+    if digest!=meta['state_sha256'] or core['fingerprint']!=meta['core_fingerprint']:
+        raise ValueError('lark_snapshot_revision_mismatch')
+    fingerprints={'lark-state.json':digest,'recovery.json':_scan(root/'recovery.json')[0],
+                  **{'core/'+k:v for k,v in core['fingerprint'].items()}}
+    if any(_scan(root/k)[0]!=v for k,v in fingerprints.items()):
+        raise ValueError('recovery_source_revision_conflict')
+    return _lark_report('verified_core_lark_snapshot',snapshot=str(root),fingerprint=fingerprints,
+        owner_ref=meta['owner_ref'],chat_id=meta['chat_id'],state_sha256=digest,
+        blob_count=core['blob_count'],schema_version=core['schema_version'],row_counts=core['row_counts'])
+
+
+def verify_core_lark_snapshot(snapshot_dir):
+    try: return _inspect_core_lark(snapshot_dir)
+    except (OSError,ValueError,TypeError,KeyError,RuntimeError,sqlite3.Error) as exc:
+        return _lark_report(reason=_reason(exc))
+
+
+def backup_core_lark(root,destination,*,fence,lark_state,lark_chat_id):
+    from adapters.lark_status.state import StateStore
+    owned,published={},{}
+    report=_lark_report()
+    try:
+        root=_root(root); trusted=_trust(root,fence)
+        destination=_destination(destination,root)
+        distribution=_safe(distribution_root())
+        if destination.is_relative_to(distribution) or distribution.is_relative_to(destination):
+            raise ValueError('external_backup_destination_required')
+        path=_safe(lark_state);_directory(path.parent)
+        if not isinstance(lark_chat_id,str) or not lark_chat_id.strip() or any(ord(c)<32 for c in lark_chat_id):
+            raise ValueError('lark_target_required')
+        with StateStore(path).locked(blocking=False):
+            with _lock(root/'data/core.sqlite3.lock',0o644):
+                _runtime_inactive(root)
+                state_sha,raw,_=_state_bytes(path)
+                stage=Path(tempfile.mkdtemp(prefix='.core-lark-backup-',dir=destination.parent));_remember(stage,owned)
+                core=_backup_core(root,stage/'core',fence=fence,core_locked=True)
+                if core['state']!='backed_up_core':raise ValueError(core.get('reason','core_backup_failed'))
+                _core_package_owned(stage/'core',core,owned)
+                _write_bytes(stage/'lark-state.json',raw,owned)
+                meta=dict(version=1,scope='core_lark',owner_ref=load_config(root/'config/desired.json')['memory']['owner_ref'],
+                          chat_id=lark_chat_id,state_sha256=state_sha,core_fingerprint=core['fingerprint'])
+                _write_bytes(stage/'recovery.json',json.dumps(meta,sort_keys=True).encode(),owned)
+                checked=_inspect_core_lark(stage)
+                if _state_bytes(path)[0]!=state_sha or _trust(root,fence)!=trusted:
+                    raise ValueError('recovery_source_revision_conflict')
+                _mkdir(destination,published);_mkdir(destination/'core',published);_mkdir(destination/'core/blobs',published)
+                # Complete manifest last. Only this finite verified set is published.
+                names=[k for k in checked['fingerprint'] if k!='recovery.json']+['recovery.json']
+                for name in names:
+                    if _scan(stage/name)[0]!=checked['fingerprint'][name]:raise ValueError('recovery_source_revision_conflict')
+                    os.link(stage/name,destination/name,follow_symlinks=False);_remember(destination/name,published)
+                for directory in (destination/'core/blobs',destination/'core',destination,destination.parent):_sync(directory)
+                final=_inspect_core_lark(destination)
+                if final['fingerprint']!=checked['fingerprint'] or _state_bytes(path)[0]!=state_sha or _trust(root,fence)!=trusted:
+                    raise ValueError('recovery_source_revision_conflict')
+                report=dict(final,state='backed_up_core_lark')
+    except (OSError,ValueError,TypeError,KeyError,RuntimeError,sqlite3.Error) as exc:
+        report=_lark_report(reason=_reason(exc))
+    finally:
+        unresolved=_cleanup(owned)
+        if report['state']!='backed_up_core_lark':unresolved+=_cleanup(published)
+        if unresolved:report.update(state='failed',cleanup_required=True,cleanup_paths=unresolved)
+    return report
+
+
+def restore_core_lark_isolated(snapshot_dir,target_root):
+    from .install import install_fence
+    from adapters.lark_status.state import (StateStore,RECOVERY_MARKER,RECOVERY_RECEIPT,
+        protected_state,write_recovery_json,_aware)
+    import uuid
+    owned,stage_owned={},{}
+    report=_lark_report()
+    try:
+        checked=_inspect_core_lark(snapshot_dir)  # BEFORE any target creation.
+        snapshot=_directory(snapshot_dir);target=_destination(target_root,snapshot)
+        stage=Path(tempfile.mkdtemp(prefix='.core-lark-restore-',dir=target.parent));_remember(stage,stage_owned)
+        # Copy finite verified package into an unpublished view; no existing data overwritten.
+        _mkdir(target,owned)
+        with install_fence(target) as fence:
+            _remember(target/'.install.lock',owned)
+            _mkdir(target/'lark',owned);_mkdir(target/'data',owned)
+            state_path=target/'lark/state.json';store=StateStore(state_path)
+            with store.locked(blocking=False):
+                _remember(Path(str(state_path)+'.lock'),owned)
+                with _lock(target/'data/core.sqlite3.lock',0o644):
+                    _remember(target/'data/core.sqlite3.lock',owned)
+                    core=restore_core_isolated(snapshot/'core',stage/'restored')
+                    if core['state']!='restored_offline_core':raise ValueError(core.get('reason','core_restore_failed'))
+                    restored=stage/'restored'
+                    refs=[k[11:] for k in checked['fingerprint'] if k.startswith('core/blobs/')]
+                    for p in (restored,restored/'data',restored/'data/blobs',restored/'data/core.sqlite3',
+                              *(restored/'data/blobs'/sha for sha in refs)):_remember(p,stage_owned)
+                    _mkdir(target/'data/blobs',owned)
+                    for name in ('core.sqlite3',*('blobs/'+sha for sha in refs)):
+                        os.link(restored/'data'/name,target/'data'/name,follow_symlinks=False);_remember(target/'data'/name,owned)
+                    digest,_,state=_state_bytes(snapshot/'lark-state.json')
+                    now=datetime.now(timezone.utc)
+                    date=now.astimezone(timezone(timedelta(hours=8))).date().isoformat()
+                    dates=[date]
+                    observed=[now]
+                    for key,record in state.get('briefs',{}).items():
+                        candidate=record.get('date',key.split(':')[0]) if isinstance(record,dict) else ''
+                        try: dates.append(datetime.fromisoformat(candidate).date().isoformat())
+                        except (ValueError,TypeError): pass
+                    records=[state.get('current') or {},*state['deliveries'],
+                             *state.get('briefs',{}).values(),*state.get('brief_tests',{}).values()]
+                    for record in records:
+                        if not isinstance(record,dict): continue
+                        for key in ('at','sent_at','first_attempt_at'):
+                            try: observed.append(_aware(record.get(key)))
+                            except (ValueError,TypeError): pass
+                    restore_id=uuid.uuid4().hex
+                    receipt=dict(version=1,scope='core_lark',id=restore_id,state_path=str(state_path),
+                        owner_ref=checked['owner_ref'],chat_id=checked['chat_id'],restored_at=now.isoformat(),
+                        not_before_date=max(dates),source_state_sha256=digest,protected=protected_state(state),
+                        authority=None,last_observed_at=max(observed).isoformat())
+                    state[RECOVERY_MARKER]=dict(version=1,id=restore_id)
+                    _write_bytes(state_path,json.dumps(state,ensure_ascii=False).encode(),owned)
+                    write_recovery_json(target/RECOVERY_RECEIPT,receipt);_remember(target/RECOVERY_RECEIPT,owned)
+                    if store.restore_receipt(store.load()) is None:raise ValueError('recovery_guard_missing_or_corrupt')
+                    current=_inspect_core_lark(snapshot)
+                    if current['fingerprint']!=checked['fingerprint']:raise ValueError('recovery_source_revision_conflict')
+                    _check_fence(fence,target)
+                    for directory in (target/'data/blobs',target/'data',target/'lark',target,target.parent):_sync(directory)
+                    report=_lark_report('restored_offline_core_lark',target=str(target),lark_state=str(state_path),
+                        blob_count=checked['blob_count'],row_counts=checked['row_counts'],quarantine_enforcement='lark_state_consumer')
+    except (OSError,ValueError,TypeError,KeyError,RuntimeError,sqlite3.Error) as exc:
+        report=_lark_report(reason=_reason(exc))
+    finally:
+        unresolved=_cleanup(stage_owned)
+        if report['state']!='restored_offline_core_lark':unresolved+=_cleanup(owned)
+        if unresolved:report.update(state='failed',cleanup_required=True,cleanup_paths=unresolved)
+    return report
+
+
+def authorize_lark_brief(target_root,host_config):
+    """Explicit post-restore host operation: NEW daily identity only, no sends/RPC."""
+    from .install import install_fence
+    from adapters.lark_status.state import (StateStore,current_host_config,write_recovery_json,_aware)
+    report=_lark_report()
+    try:
+        target=_directory(target_root);config_path=_safe(host_config)
+        if config_path.is_relative_to(target):raise ValueError('fresh_external_host_config_required')
+        with install_fence(target) as fence:
+            _runtime_inactive(target)
+            store=StateStore(target/'lark/state.json')
+            with store.locked(blocking=False):
+                with _lock(target/'data/core.sqlite3.lock',0o644):
+                    found=store.restore_receipt(store.load())
+                    if found is None:raise ValueError('restored_lark_receipt_required')
+                    path,receipt,stamp=found
+                    config,credentials,config_sha,credential_sha=current_host_config(config_path)
+                    if (config['owner_ref']!=receipt['owner_ref'] or config['chat_id']!=receipt['chat_id']
+                            or config['state_path']!=receipt['state_path']
+                            or Path(config['credential_file']).is_relative_to(target)):
+                        raise ValueError('recovery_current_authority_binding_mismatch')
+                    now=datetime.now(timezone.utc)
+                    if now<_aware(receipt['last_observed_at']):raise ValueError('recovery_clock_rollback')
+                    receipt['authority']=dict(config_path=str(config_path),config_sha256=config_sha,
+                        credential_sha256=credential_sha,authorized_at=now.isoformat())
+                    receipt['last_observed_at']=now.isoformat()
+                    _check_fence(fence,target);_runtime_inactive(target)
+                    # Recheck current host sources before receipt CAS; no secrets in receipt.
+                    if current_host_config(config_path)[2:]!=(config_sha,credential_sha):
+                        raise ValueError('recovery_current_authority_changed')
+                    write_recovery_json(path,receipt,expected=stamp)
+                    report=_lark_report('authorized_new_daily_brief',target=str(target),
+                        authorized_scope='new_daily_brief_only',old_effects='unresolved')
+    except (OSError,ValueError,TypeError,KeyError,RuntimeError,sqlite3.Error) as exc:
+        report=_lark_report(reason=_reason(exc))
+        if str(exc) in ('recovery_receipt_invalidated','recovery_receipt_publication_uncertain'):
+            report['recovery_required']=True
     return report

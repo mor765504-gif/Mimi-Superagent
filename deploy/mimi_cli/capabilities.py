@@ -21,7 +21,8 @@ def capability_state_list(root, desired, *, declared_paths=None):
 
     The existing desired config has no accepted pack-to-capability mapping.
     Consequently even a pack called 'student' cannot enable Student by alias.
-    Non-Core snapshots/activation remain blocked regardless of supplied paths.
+    Lark has a bounded Core+StateStore snapshot/consumer guard contract. A path
+    reference does not enable Lark, attest file existence or authorize effects.
     """
     root = Path(_reference(root))
     desired = validate_config(desired)
@@ -61,6 +62,9 @@ def capability_state_list(root, desired, *, declared_paths=None):
         blockers = [] if name == 'Core' else ['current_authority_contract_missing',
                                               'writer_closure_contract_missing',
                                               'consumer_quarantine_contract_missing']
+        if name == 'Lark':
+            blockers = ([] if enabled[name] and 'lark_state' in refs else
+                        ['lark_state_or_enablement_missing', 'current_host_authority_unverified'])
         if name in ('Student', 'Intake'):
             blockers += ['pack_enablement_mapping_missing']
         if name != 'Core':
@@ -70,7 +74,8 @@ def capability_state_list(root, desired, *, declared_paths=None):
         rows.append(dict(capability=name, owner=owners[name], enabled=enabled[name],
                          state_paths=paths[name], dependencies=dependencies[name],
                          declaration_status='blocked' if blockers else 'ready',
-                         blockers=blockers, snapshot_scope='core_only' if name == 'Core' else 'unavailable',
+                         blockers=blockers, snapshot_scope=('core_only' if name == 'Core' else
+                             'core_lark' if name == 'Lark' else 'unavailable'),
                          current_authority_required=name != 'Core',
                          activation_status='blocked', full_ready=False))
     return tuple(rows)

@@ -967,5 +967,379 @@ class D14RetryWindowRepairTest(unittest.TestCase):
         self.assertEqual(self.store.path.read_bytes(), before)
 
 
+class DarwinStatePathCompatibilityTest(unittest.TestCase):
+    def test_native_default_temp_state_lock_save_load(self):
+        from adapters.lark_status.state import empty_state
+        # Use the real native path on every platform, including Darwin's /var alias.
+        with tempfile.TemporaryDirectory() as directory:
+            store = StateStore(Path(directory) / 'state.json')
+            expected = empty_state()
+            expected['pending_notification'] = {
+                'uuid': 'synthetic-original', 'card': {'body': 'original'},
+                'outcome': 'unknown'}
+            with store.locked():
+                self.assertEqual(store.load(), empty_state())
+                store.save(expected)
+                self.assertEqual(store.load(), expected)
+            self.assertEqual(json.loads(store.path.read_text()), expected)
+
+    def test_unknown_ancestor_and_leaf_symlinks_still_refuse(self):
+        from adapters.lark_status.state import empty_state
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            real = base / 'real'
+            real.mkdir()
+            (base / 'alias').symlink_to(real, target_is_directory=True)
+            original = real / 'original.json'
+            original.write_text('{"unchanged": true}')
+            (base / 'leaf.json').symlink_to(original)
+            for path in (base / 'alias' / 'state.json', base / 'leaf.json'):
+                with self.subTest(path=path.name):
+                    store = StateStore(path)
+                    with self.assertRaisesRegex(ValueError, 'recovery_path_unsafe'):
+                        with store.locked():
+                            self.fail('unsafe lock admitted')
+                    with self.assertRaisesRegex(ValueError, 'recovery_path_unsafe'):
+                        store.load()
+                    with self.assertRaisesRegex(ValueError, 'recovery_path_unsafe'):
+                        store.save(empty_state())
+            self.assertEqual(original.read_text(), '{"unchanged": true}')
+            self.assertFalse((real / 'state.json').exists())
+            self.assertFalse((real / 'state.json.lock').exists())
+            self.assertFalse((base / 'leaf.json.lock').exists())
+
+    def test_var_alias_wrong_destination_or_owner_refuses(self):
+        import os
+        import stat
+        from types import SimpleNamespace
+        from adapters.lark_status.state import _safe_recovery_path
+        native_lstat, native_readlink = os.lstat, os.readlink
+        # Only the OS alias is synthetic; unrelated filesystem checks stay real.
+        for destination, owner in (('private/elsewhere', 0), ('private/var', 1)):
+            with self.subTest(destination=destination, owner=owner):
+                info = SimpleNamespace(st_mode=stat.S_IFLNK | 0o755, st_uid=owner)
+                with patch('adapters.lark_status.state.os.sys.platform', 'darwin'), \
+                     patch('adapters.lark_status.state.os.lstat', side_effect=
+                           lambda path, *args, **kwargs: info if os.fspath(path) == '/var'
+                           else native_lstat(path, *args, **kwargs)), \
+                     patch('adapters.lark_status.state.os.readlink', side_effect=
+                           lambda path, *args, **kwargs: destination if os.fspath(path) == '/var'
+                           else native_readlink(path, *args, **kwargs)):
+                    with self.assertRaisesRegex(ValueError, 'recovery_path_unsafe'):
+                        _safe_recovery_path('/var/synthetic-state.json')
+
+
+class RecoveredLarkConsumerTests(unittest.TestCase):
+    """Real StateStore + installed recovery APIs + actual LarkClient synthetic HTTP."""
+    def setUp(self):
+        import os
+        self.temp=tempfile.TemporaryDirectory(dir=os.environ.get('MIMI_TEST_TMP'))
+        self.addCleanup(self.temp.cleanup);self.base=Path(self.temp.name).resolve()
+        from deploy.mimi_cli.install import install,install_fence
+        from assisthub_core.store import Store
+        from deploy.mimi_cli.recovery import backup_core_lark,restore_core_lark_isolated
+        self.root=self.base/'source';self.target=self.base/'target';self.snapshot=self.base/'snapshot'
+        desired=json.loads((Path(__file__).resolve().parents[2]/'deploy/mimi.example.json').read_text())
+        desired['model']['provider']='synthetic'
+        config=self.base/'desired.json';config.write_text(json.dumps(desired))
+        self.assertEqual(install(self.root,config)['state'],'prepared')
+        core=Store(self.root/'data/core.sqlite3',self.root/'data/blobs');core.close()
+        self.old_store=StateStore(self.root/'lark/state.json')
+        self.requests=[]
+        self.response=fixture('brief_sample');self.response['data']['revision']='a'*64
+        local=datetime.now(timezone.utc).astimezone(brief.LOCAL_TZ)
+        self.old_now=(local-timedelta(days=1)).replace(hour=8,minute=0,second=0,microsecond=0)
+        self.new_now=(local+timedelta(days=1)).replace(hour=8,minute=0,second=0,microsecond=0)
+        result=cli.run_brief(FakeCore(self.response),self.client(unknown=True),self.old_store,'oc_chat',self.old_now)
+        self.assertEqual(result['brief'],'unknown')
+        with self.old_store.locked():
+            state=self.old_store.load();state['current']={'message_id':'om_unknown','outcome':'unknown'}
+            state['pending_notification']={'uuid':'old_notification','card':{'original':True},'as_of':'old'}
+            state['brief_tests']={'oc_chat':{'outcome':'unknown'}}
+            state['brief_last_success']={'oc_chat':{'revision':'old','message_id':'om_old'}}
+            self.old_store.save(state)
+        self.original=self.old_store.load()
+        with install_fence(self.root) as fence:
+            self.assertEqual(backup_core_lark(self.root,self.snapshot,fence=fence,
+                lark_state=self.old_store.path,lark_chat_id='oc_chat')['state'],'backed_up_core_lark')
+        restored=restore_core_lark_isolated(self.snapshot,self.target)
+        self.assertEqual(restored['state'],'restored_offline_core_lark',restored)
+        self.store=StateStore(self.target/'lark/state.json')
+        self.credential=self.base/'credentials.json'
+        self.credential.write_text(json.dumps({'app_id':'synthetic-app','app_secret':'synthetic-secret'}));self.credential.chmod(0o600)
+        self.host=self.base/'current-host.json'
+        self.host_value=dict(version=1,enabled=True,owner_ref='synthetic-owner',chat_id='oc_chat',
+            state_path=str(self.store.path),domain='lark',credential_file=str(self.credential))
+        self.write_host();self.requests.clear()
+
+    def client(self,unknown=False):
+        def http(method,url,headers,body,timeout_s):
+            if '/auth/' in url:return 200,json.dumps({'code':0,'tenant_access_token':'synthetic-token','expire':3600}).encode()
+            self.requests.append(json.loads(body))
+            if unknown:return 503,b'{}'
+            return 200,json.dumps({'code':0,'data':{'message_id':'om_new'}}).encode()
+        return LarkClient('synthetic-app','synthetic-secret',http=http)
+
+    def write_host(self):
+        self.host.write_text(json.dumps(self.host_value));self.host.chmod(0o600)
+
+    def authorize(self):
+        from deploy.mimi_cli.recovery import authorize_lark_brief
+        return authorize_lark_brief(self.target,self.host)
+
+    def assert_original(self):
+        after=self.store.load()
+        for key in ('current','pending_notification','brief_tests'):
+            self.assertEqual(after[key],self.original[key])
+        for key,record in self.original['briefs'].items():self.assertEqual(after['briefs'][key],record)
+
+    def test_unknown_zero_effects_before_and_after_authorization_immutable_old_day(self):
+        before=self.store.path.read_bytes()
+        core=FakeCore(AssertionError('restored quarantine must precede RPC'))
+        result=cli.run_once(core,self.client(),self.store,'oc_chat',self.new_now)
+        self.assertTrue(result.get('blocked'),result)
+        result=cli.run_brief(core,self.client(),self.store,'oc_chat',self.new_now)
+        self.assertTrue(result.get('blocked'),result)
+        self.assertEqual(self.store.path.read_bytes(),before);self.assertEqual(self.requests,[])
+        self.assertEqual(self.authorize()['state'],'authorized_new_daily_brief')
+        result=cli.run_brief(core,self.client(),self.store,'oc_chat',self.old_now)
+        self.assertTrue(result.get('blocked'),result)
+        self.assertEqual(self.requests,[]);self.assert_original()
+
+    def test_fresh_current_host_new_day_only_positive_no_old_replay_or_ttl_refresh(self):
+        self.assertEqual(self.authorize()['state'],'authorized_new_daily_brief')
+        result=cli.run_brief(FakeCore(self.response),self.client(),self.store,'oc_chat',self.new_now)
+        self.assertEqual(result['brief'],'ok',result);self.assertEqual(len(self.requests),1)
+        self.assertEqual(self.requests[0]['receive_id'],'oc_chat')
+        old=next(iter(self.original['briefs'].values()))
+        self.assertNotEqual(self.requests[0]['uuid'],old['uuid']);self.assert_original()
+        new=self.store.load()['briefs'][self.new_now.date().isoformat()]
+        self.assertEqual(new['first_attempt_at'],self.new_now.isoformat())
+        self.assertEqual(new['retry_deadline'],(self.new_now+timedelta(hours=1)).isoformat())
+        self.assertEqual(self.store.load()['brief_last_success']['oc_chat']['message_id'],'om_new')
+
+    def test_new_daily_unknown_retry_expiring_during_recovery_receipt_write_preserves_record(self):
+        from adapters.lark_status.state import private_json, write_recovery_json
+        self.assertEqual(self.authorize()['state'], 'authorized_new_daily_brief')
+        with patch('adapters.lark_status.cli.time.monotonic', return_value=0.0):
+            result = cli.run_brief(FakeCore(self.response), self.client(unknown=True),
+                                   self.store, 'oc_chat', self.new_now)
+        self.assertEqual(result['brief'], 'unknown', result)
+        key = self.new_now.date().isoformat()
+        original_record = self.store.load()['briefs'][key]
+        retry_now = datetime.fromisoformat(original_record['retry_deadline']) - timedelta(seconds=1)
+        before = self.store.path.read_bytes()
+        request_count = len(self.requests)
+        elapsed = [0.0]
+        writes = []
+
+        def slow_receipt_write(path, value, **kwargs):
+            write_recovery_json(path, value, **kwargs)  # Includes real file/directory fsync.
+            writes.append(private_json(path)[0]['last_observed_at'])
+            elapsed[0] += 2.0
+
+        client = self.client()
+        with patch('adapters.lark_status.cli.time.monotonic', side_effect=lambda: elapsed[0]), \
+                patch('adapters.lark_status.state.write_recovery_json', side_effect=slow_receipt_write), \
+                patch.object(client, 'send_card', wraps=client.send_card) as send:
+            result = cli.run_brief(FakeCore(AssertionError('retry must reuse the bound card')),
+                                   client, self.store, 'oc_chat', retry_now)
+        self.assertEqual(writes, [retry_now.isoformat()])
+        send.assert_not_called()
+        self.assertEqual(result['brief'], 'unknown', result)
+        self.assertEqual(result['detail'], 'retry_window_expired', result)
+        self.assertEqual(len(self.requests), request_count)
+        self.assertEqual(self.store.load()['briefs'][key], original_record)
+        self.assertEqual(self.store.path.read_bytes(), before)
+        self.assert_original()
+
+    def test_wrong_owner_target_state_config_and_credential_refuse(self):
+        for key,value in (('owner_ref','other'),('chat_id','oc_other'),('state_path',str(self.base/'other-state'))):
+            with self.subTest(key=key):
+                original=self.host_value[key];self.host_value[key]=value;self.write_host()
+                self.assertEqual(self.authorize()['state'],'failed');self.host_value[key]=original
+        self.write_host();self.assertEqual(self.authorize()['state'],'authorized_new_daily_brief')
+        for chat in ('oc_other','oc_chat'):
+            if chat=='oc_chat':self.credential.write_text('{}')
+            result=cli.run_brief(FakeCore(AssertionError('no RPC')),self.client(),self.store,chat,self.new_now)
+            self.assertTrue(result.get('blocked'),result)
+        self.assertEqual(self.requests,[]);self.assert_original()
+
+    def test_revoked_changed_missing_authority_core_unavailable_and_clock_rollback_refuse(self):
+        self.assertEqual(self.authorize()['state'],'authorized_new_daily_brief')
+        result=cli.run_brief(FakeCore(CoreUnavailable('synthetic down')),self.client(),self.store,'oc_chat',self.new_now)
+        self.assertTrue(result.get('blocked'),result);self.assertEqual(self.requests,[])
+        saved=self.host.read_bytes()
+        for change in ('revoke','changed','missing'):
+            if change=='revoke':self.host_value['enabled']=False;self.write_host()
+            elif change=='changed':self.host.write_bytes(saved+b'\n')
+            else:self.host.unlink()
+            result=cli.run_brief(FakeCore(AssertionError('no RPC')),self.client(),self.store,'oc_chat',self.new_now)
+            self.assertTrue(result.get('blocked'),result)
+            self.host.write_bytes(saved);self.host.chmod(0o600)
+        good=cli.run_brief(FakeCore(self.response),self.client(),self.store,'oc_chat',self.new_now)
+        self.assertEqual(good['brief'],'ok')
+        result=cli.run_brief(FakeCore(AssertionError('no RPC')),self.client(),self.store,'oc_chat',self.new_now-timedelta(minutes=1))
+        self.assertTrue(result.get('blocked'),result);self.assertEqual(len(self.requests),1);self.assert_original()
+
+    def test_missing_corrupt_guard_and_removed_marker_refuse_without_effect(self):
+        guard=self.target/'recovery-restore.json';raw=guard.read_bytes()
+        for edit in ('missing','corrupt','marker'):
+            if edit=='missing':guard.unlink()
+            elif edit=='corrupt':guard.write_text('{}')
+            else:
+                with self.store.locked():
+                    state=self.store.load();state.pop('_recovery_restore');self.store.save(state)
+            result=cli.run_brief(FakeCore(AssertionError('no RPC')),self.client(),self.store,'oc_chat',self.new_now)
+            self.assertTrue(result.get('blocked'),result);self.assertEqual(self.requests,[])
+            guard.write_bytes(raw);guard.chmod(0o600)
+
+    def test_ordinary_never_restored_legacy_consumer_remains_compatible(self):
+        legacy=StateStore(self.base/'legacy/state.json')
+        result=cli.run_brief(FakeCore(self.response),self.client(),legacy,'oc_chat',self.new_now)
+        self.assertEqual(result['brief'],'ok',result);self.assertEqual(len(self.requests),1)
+
+    def test_authority_revoked_during_core_read_and_wrong_client_no_effect(self):
+        self.assertEqual(self.authorize()['state'],'authorized_new_daily_brief')
+        wrong=LarkClient('wrong-app','wrong-secret',http=lambda *a: (_ for _ in ()).throw(AssertionError('no HTTP')))
+        denied=cli.run_brief(FakeCore(AssertionError('no RPC')),wrong,self.store,'oc_chat',self.new_now)
+        self.assertTrue(denied.get('blocked'),denied)
+        test=self
+        class RevokingCore:
+            def tool(self,name,args=None):
+                test.host_value['enabled']=False;test.write_host();return test.response
+        denied=cli.run_brief(RevokingCore(),self.client(),self.store,'oc_chat',self.new_now)
+        self.assertTrue(denied.get('blocked'),denied)
+        self.assertEqual(self.requests,[]);self.assert_original()
+
+    def test_failed_authority_cas_publication_preserves_quarantined_receipt(self):
+        import os
+        actual=os.replace;path=self.target/'recovery-restore.json';before=path.read_bytes()
+        reached=[]
+        def fail(src,dst,*args,**kwargs):
+            if Path(dst)==path:
+                reached.append(str(dst));raise OSError('synthetic receipt publication failure')
+            return actual(src,dst,*args,**kwargs)
+        with patch('os.replace',side_effect=fail):self.assertEqual(self.authorize()['state'],'failed')
+        self.assertEqual(len(reached),1)
+        self.assertEqual(path.read_bytes(),before)
+        denied=cli.run_brief(FakeCore(AssertionError('no RPC')),self.client(),self.store,'oc_chat',self.new_now)
+        self.assertTrue(denied.get('blocked'),denied);self.assertEqual(self.requests,[])
+
+    def test_legacy_missing_body_timing_stays_unknown_new_daily_identity_allowed(self):
+        from deploy.mimi_cli.install import install_fence
+        from deploy.mimi_cli.recovery import backup_core_lark,restore_core_lark_isolated
+        with self.old_store.locked():
+            state=self.old_store.load();record=next(iter(state['briefs'].values()))
+            for key in ('card','first_attempt_at','retry_deadline'):record.pop(key)
+            self.old_store.save(state)
+        snap=self.base/'legacy-snapshot';target=self.base/'legacy-target'
+        with install_fence(self.root) as fence:
+            self.assertEqual(backup_core_lark(self.root,snap,fence=fence,lark_state=self.old_store.path,
+                lark_chat_id='oc_chat')['state'],'backed_up_core_lark')
+        self.assertEqual(restore_core_lark_isolated(snap,target)['state'],'restored_offline_core_lark')
+        self.target=target;self.store=StateStore(target/'lark/state.json');self.original=self.old_store.load()
+        self.host_value['state_path']=str(self.store.path);self.write_host()
+        self.assertEqual(self.authorize()['state'],'authorized_new_daily_brief')
+        denied=cli.run_brief(FakeCore(AssertionError('no RPC')),self.client(),self.store,'oc_chat',self.old_now)
+        self.assertTrue(denied.get('blocked'),denied)
+        self.assertEqual(cli.run_brief(FakeCore(self.response),self.client(),self.store,'oc_chat',self.new_now)['brief'],'ok')
+        self.assertEqual(len(self.requests),1);self.assert_original()
+
+    def test_restored_future_source_time_refuses_authorization_without_ttl_repair(self):
+        from deploy.mimi_cli.install import install_fence
+        from deploy.mimi_cli.recovery import backup_core_lark,restore_core_lark_isolated
+        with self.old_store.locked():
+            state=self.old_store.load();record=next(iter(state['briefs'].values()))
+            record['at']=(self.new_now+timedelta(days=5)).isoformat();self.old_store.save(state)
+        snap=self.base/'future-snapshot';target=self.base/'future-target'
+        with install_fence(self.root) as fence:
+            self.assertEqual(backup_core_lark(self.root,snap,fence=fence,lark_state=self.old_store.path,
+                lark_chat_id='oc_chat')['state'],'backed_up_core_lark')
+        self.assertEqual(restore_core_lark_isolated(snap,target)['state'],'restored_offline_core_lark')
+        self.target=target;self.store=StateStore(target/'lark/state.json')
+        self.host_value['state_path']=str(self.store.path);self.write_host()
+        before=self.store.path.read_bytes();denied=self.authorize()
+        self.assertEqual(denied['reason'],'recovery_clock_rollback',denied)
+        self.assertEqual(self.store.path.read_bytes(),before);self.assertEqual(self.requests,[])
+
+    def test_actual_postrestore_install_state_core_contention_preserves_guard_no_rpc(self):
+        import fcntl
+        guard=self.target/'recovery-restore.json';before=guard.read_bytes()
+        for path in (self.target/'.install.lock',Path(str(self.store.path)+'.lock'),self.target/'data/core.sqlite3.lock'):
+            with path.open('a+b') as fd:
+                fcntl.flock(fd,fcntl.LOCK_EX|fcntl.LOCK_NB)
+                with patch('assisthub_core.core_protocol.CoreClient.tool',side_effect=AssertionError('no RPC')):
+                    self.assertEqual(self.authorize()['state'],'failed')
+                self.assertEqual(guard.read_bytes(),before)
+        self.assertEqual(self.requests,[])
+
+    def test_failed_authority_directory_sync_cannot_leave_active_new_permission(self):
+        import os,stat
+        actual=os.fsync
+        def fail_directory(fd):
+            if stat.S_ISDIR(os.fstat(fd).st_mode):raise OSError('synthetic directory sync failure')
+            return actual(fd)
+        with patch('os.fsync',side_effect=fail_directory):
+            result=self.authorize()
+        self.assertEqual(result['state'],'failed',result)
+        self.assertEqual(result['reason'],'recovery_receipt_invalidated',result)
+        self.assertTrue(result['recovery_required']);self.assertFalse((self.target/'recovery-restore.json').exists())
+        denied=cli.run_brief(FakeCore(AssertionError('failed publication must block before RPC')),
+            self.client(),self.store,'oc_chat',self.new_now)
+        self.assertTrue(denied.get('blocked'),denied);self.assertEqual(self.requests,[])
+
+    def test_failed_publication_does_not_delete_concurrent_receipt_inode(self):
+        import os,stat
+        actual=os.fsync;path=self.target/'recovery-restore.json';replacement=self.base/'concurrent-receipt'
+        captured=[]
+        def replace_then_fail(fd):
+            if stat.S_ISDIR(os.fstat(fd).st_mode):
+                raw=path.read_bytes();replacement.write_bytes(raw);replacement.chmod(0o600)
+                os.replace(replacement,path);captured.append(raw)
+                raise OSError('synthetic concurrent receipt and directory failure')
+            return actual(fd)
+        with patch('os.fsync',side_effect=replace_then_fail):result=self.authorize()
+        self.assertEqual(result['reason'],'recovery_receipt_publication_uncertain',result)
+        self.assertTrue(result['recovery_required']);self.assertEqual(path.read_bytes(),captured[0])
+        self.assertEqual(self.requests,[])
+
+    def test_frozen_day_key_blocks_even_if_legacy_date_metadata_is_malformed(self):
+        from deploy.mimi_cli.install import install_fence
+        from deploy.mimi_cli.recovery import backup_core_lark,restore_core_lark_isolated
+        with self.old_store.locked():
+            state=self.old_store.load();old=next(iter(state['briefs'].values()))
+            state['briefs'][self.new_now.date().isoformat()]=dict(old,date='legacy-unbound-date')
+            self.old_store.save(state)
+        snap=self.base/'mixed-snapshot';target=self.base/'mixed-target'
+        with install_fence(self.root) as fence:
+            self.assertEqual(backup_core_lark(self.root,snap,fence=fence,lark_state=self.old_store.path,
+                lark_chat_id='oc_chat')['state'],'backed_up_core_lark')
+        self.assertEqual(restore_core_lark_isolated(snap,target)['state'],'restored_offline_core_lark')
+        self.target=target;self.store=StateStore(target/'lark/state.json')
+        self.host_value['state_path']=str(self.store.path);self.write_host()
+        self.assertEqual(self.authorize()['state'],'authorized_new_daily_brief')
+        denied=cli.run_brief(FakeCore(AssertionError('no old identity RPC')),self.client(),self.store,'oc_chat',self.new_now)
+        self.assertTrue(denied.get('blocked'),denied);self.assertEqual(self.requests,[])
+
+    def test_restored_pruning_preserves_frozen_records_and_unknown_log_without_unbounded_successes(self):
+        self.assertEqual(self.authorize()['state'],'authorized_new_daily_brief')
+        with self.store.locked():
+            state=self.store.load()
+            for i in range(25):
+                state['briefs']['2026-10-%02d'%(i+1)]={'outcome':'ok','synthetic_completed':True}
+            # The protected original date stays exact, and a new completed history
+            # uses existing MAX14 policy; only protected/unknown exceptions survive.
+            state['briefs'].update(self.original['briefs'])
+            protected=self.store.restore_receipt(state)[1]['protected']['briefs']
+            cli._prune_briefs(state['briefs'],protected)
+            state['deliveries']=[{'outcome':'unknown','uuid':'old'}]+[{'outcome':'ok'}]*60
+            self.store.save(state)
+        self.assertEqual(next(iter(self.original['briefs'].values())),self.store.load()['briefs'][next(iter(self.original['briefs']))])
+        self.assertLessEqual(len(self.store.load()['briefs']),len(protected)+14)
+        self.assertEqual(self.store.load()['deliveries'][0],{'outcome':'unknown','uuid':'old'})
+        self.assertEqual(len(self.store.load()['deliveries']),51)
+
+
 if __name__ == "__main__":
     unittest.main()

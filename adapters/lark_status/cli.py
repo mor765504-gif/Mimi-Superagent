@@ -103,6 +103,9 @@ def run_once(core, lark, store, chat_id, now=None):
     now = now or datetime.now(timezone.utc)
     with store.locked():
         state = store.load()
+        reason = store.recovery_check(state, chat_id, now, kind='current', lark=lark)
+        if reason:
+            return {'action':'recovery_blocked','blocked':True,'detail':reason}
         snapshot = fetch_snapshot(core, now)
         if snapshot["available"] and is_older(snapshot["as_of"], state["last_as_of"]):
             return {"action": "stale_skipped", "as_of": snapshot["as_of"], "last_as_of": state["last_as_of"]}
@@ -206,9 +209,9 @@ def _brief_retry_blocked(date, test, outcome, reason):
     return result
 
 
-def _prune_briefs(briefs):
+def _prune_briefs(briefs, protected=()):
     for key in sorted(briefs)[:-MAX_BRIEF_RECORDS]:
-        if briefs[key].get("outcome") not in ("pending", "unknown"):
+        if key not in protected and briefs[key].get("outcome") not in ("pending", "unknown"):
             del briefs[key]
 
 
@@ -227,6 +230,12 @@ def run_brief(core, lark, store, chat_id, now=None, test=False):
     date = now.astimezone(brief.LOCAL_TZ).date().isoformat()
     with store.locked():
         state = store.load()
+        reason = store.recovery_check(state, chat_id, now,
+            kind='brief_test' if test else 'brief', lark=lark)
+        if reason:
+            return dict(_brief_reconcile(date, test, reason), blocked=True)
+        protected = (store.restore_receipt(state)[1]['protected']['briefs']
+                     if '_recovery_restore' in state else ())
         briefs = state.get("briefs", {}) if test else state.setdefault("briefs", {})
         if test:
             records = state.setdefault("brief_tests", {})
@@ -268,6 +277,8 @@ def run_brief(core, lark, store, chat_id, now=None, test=False):
 
         if record is None or outcome not in ("pending", "unknown", "rejected"):
             response = fetch_brief(core)
+            if '_recovery_restore' in state and (not response or response.get('status')=='unavailable'):
+                return dict(_brief_reconcile(date, test, 'recovery_current_core_unavailable'), blocked=True)
             revision = ((response or {}).get("data") or {}).get("revision")
             revision = revision if _nonblank(revision) else None
             last_success = state.get("brief_last_success", {}).get(chat_id) or {}
@@ -285,6 +296,10 @@ def run_brief(core, lark, store, chat_id, now=None, test=False):
         reason = _brief_retry_reason(record, now + timedelta(seconds=time.monotonic() - started))
         if reason:
             return _brief_retry_blocked(date, test, outcome, reason)
+        reason = (store.recovery_check(state, chat_id, now + timedelta(seconds=time.monotonic()-started),
+            kind='brief_test' if test else 'brief', lark=lark) if '_recovery_restore' in state else None)
+        if reason:
+            return dict(_brief_reconcile(date, test, reason), blocked=True)
         original_record = records.get(key)
         record = dict(record, outcome="pending", at=now.isoformat())
         records[key] = record
@@ -296,6 +311,17 @@ def run_brief(core, lark, store, chat_id, now=None, test=False):
                 store.save(state)  # restore the original receipt, without a delivery log entry
             return _brief_retry_blocked(date, test, outcome, reason)
         kind = "brief_test" if test else "brief"
+        reason = (store.recovery_check(state, chat_id, now + timedelta(seconds=time.monotonic()-started),
+            kind='brief_test' if test else 'brief', lark=lark, observe=True) if '_recovery_restore' in state else None)
+        if reason:
+            return dict(_brief_reconcile(date, test, reason), blocked=True)
+        # Recovery receipt fsync also consumes the original retry interval.
+        reason = _brief_retry_reason(record, now + timedelta(seconds=time.monotonic() - started))
+        if reason:
+            if original_record is not None:
+                records[key] = original_record
+                store.save(state)
+            return _brief_retry_blocked(date, test, outcome, reason)
         try:
             message_id = lark.send_card(record["chat_id"], record["card"], record["uuid"])
             if not _nonblank(message_id):
@@ -316,7 +342,7 @@ def run_brief(core, lark, store, chat_id, now=None, test=False):
                 "revision": record["revision"], "message_id": message_id,
                 "date": record["date"], "at": now.isoformat()}
         if not test:
-            _prune_briefs(briefs)
+            _prune_briefs(briefs, protected)
         store.save(state)
         return {"brief": outcome, "date": date, "test": test,
                 "core": record.get("core", "unknown"), "material_change": record.get("material_change")}
@@ -373,17 +399,32 @@ def main(argv=None, env=None, core=None, lark=None):
         print(json.dumps(_dry_run(fetch_snapshot(core, now), now), ensure_ascii=False, indent=1))
         return 0
 
-    required = ("ASSISTHUB_LARK_STATUS_CHAT_ID", "ASSISTHUB_LARK_STATUS_STATE", "FEISHU_APP_ID", "FEISHU_APP_SECRET")
+    required = ("ASSISTHUB_LARK_STATUS_CHAT_ID", "ASSISTHUB_LARK_STATUS_STATE")
     missing = [name for name in required if not env.get(name)]
     if missing:
         print("missing settings: %s" % ", ".join(missing), file=sys.stderr)
         return 2
-    lark = lark or LarkClient(env["FEISHU_APP_ID"], env["FEISHU_APP_SECRET"], env.get("FEISHU_DOMAIN") or "lark")
     store = StateStore(env["ASSISTHUB_LARK_STATUS_STATE"])
+    try:
+        with store.locked():
+            host = store.current_recovery_host(store.load())
+        if host is not None:
+            config, credentials = host
+            if env['ASSISTHUB_LARK_STATUS_CHAT_ID'] != config['chat_id']:
+                raise ValueError('recovery_target_changed')
+            lark = lark or LarkClient(credentials['app_id'], credentials['app_secret'], config['domain'])
+        else:
+            if not all(env.get(k) for k in ('FEISHU_APP_ID','FEISHU_APP_SECRET')):
+                print('missing settings: FEISHU_APP_ID / FEISHU_APP_SECRET', file=sys.stderr)
+                return 2
+            lark = lark or LarkClient(env['FEISHU_APP_ID'],env['FEISHU_APP_SECRET'],env.get('FEISHU_DOMAIN') or 'lark')
+    except (OSError,ValueError,TypeError,KeyError,RuntimeError):
+        print('recovery guard or current authority unavailable', file=sys.stderr)
+        return 2
     if args.brief:
         summary = run_brief(core, lark, store, env["ASSISTHUB_LARK_STATUS_CHAT_ID"], now, test=args.test)
         print(json.dumps(summary, ensure_ascii=False))
-        return 1 if summary.get("brief") == "rejected" else 0
+        return 1 if summary.get('blocked') or summary.get("brief") == "rejected" else 0
     summary = run_once(core, lark, store, env["ASSISTHUB_LARK_STATUS_CHAT_ID"], now)
     print(json.dumps(summary, ensure_ascii=False))
-    return 1 if "rejected" in (summary.get("current"), summary.get("notification")) else 0
+    return 1 if summary.get('blocked') or "rejected" in (summary.get("current"), summary.get("notification")) else 0
