@@ -227,9 +227,9 @@ function relation(object,assignment,assignmentHtml,assignmentUrl) {
   }
   return null;
 }
-function serializableSafe(value) {
+export function serializableSafe(value) {
   if(Array.isArray(value))return value.map(serializableSafe);
-  if(value&&typeof value==='object')return Object.fromEntries(Object.entries(value).map(([k,v])=>[k,serializableSafe(v)]));
+  if(value&&typeof value==='object')return Object.fromEntries(Object.entries(value).map(([k,v])=>[k,k==='site_ref'?v:serializableSafe(v)]));
   if(typeof value==='string'&&/^https?:\/\//i.test(value))return credentialFreeUrl(value);
   return value;
 }

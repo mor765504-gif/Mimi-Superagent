@@ -13,6 +13,7 @@ opaque staging references stay private and are never model arguments/results.
 import copy
 import hashlib
 import json
+import logging
 import re
 import time
 from datetime import datetime, timezone
@@ -25,6 +26,8 @@ from assisthub_core import contracts as core_contracts
 from assisthub_core.core_protocol import CoreUnavailable
 from assisthub_core.tools.moodle_gateway import gateway_envelopes, blob_refs_for
 from . import contract
+
+logger = logging.getLogger(__name__)
 
 _FORBIDDEN = frozenset(('cookie', 'cookies', 'authorization', 'sesskey', 'wstoken', 'token',
     'host', 'base_url', 'url', 'site_ref', 'account_ref', 'owner', 'owner_ref', 'chat',
@@ -149,8 +152,13 @@ class MoodleGatewayService:
     def _identity_check(self, value):
         if isinstance(value, dict):
             if _REF_FIELDS <= set(value):
-                if any(value[k] != self.host[k] for k in ('site_ref', 'account_ref')):
+                if value['account_ref'] != self.host['account_ref']:
                     raise ValueError('Gateway returned cross-account data')
+                # Gateway URL serialization may add a trailing slash to site_ref; same site only.
+                if value['site_ref'] != self.host['site_ref']:
+                    if str(value['site_ref']).rstrip('/') != self.host['site_ref'].rstrip('/'):
+                        raise ValueError('Gateway returned cross-account data')
+                    value['site_ref'] = self.host['site_ref']
             for child in value.values():
                 self._identity_check(child)
         elif isinstance(value, list):
@@ -342,7 +350,8 @@ class MoodleGatewayService:
             return self._read(tool, 'catalog', p)
         except (InvalidArguments, contract.ContractError):
             return self._error(tool, 'invalid_arguments')
-        except Exception:
+        except Exception as exc:
+            logger.warning('%s failed: %s', tool, type(exc).__name__)
             return self._error(tool, 'gateway_unavailable')
 
     def read_moodle(self, object_ref: dict | None = None, freshness: str = 'cached', **extra) -> dict:
@@ -354,7 +363,8 @@ class MoodleGatewayService:
             return self._read(tool, 'read', p, p['object_ref'])
         except (InvalidArguments, contract.ContractError):
             return self._error(tool, 'invalid_arguments')
-        except Exception:
+        except Exception as exc:
+            logger.warning('%s failed: %s', tool, type(exc).__name__)
             return self._error(tool, 'gateway_unavailable')
 
     def _queue_bundle(self, tool, p):
@@ -412,7 +422,8 @@ class MoodleGatewayService:
             return self._read(tool, 'bundle', p, p['object_ref'])
         except (InvalidArguments, contract.ContractError):
             return self._error(tool, 'invalid_arguments')
-        except Exception:
+        except Exception as exc:
+            logger.warning('%s failed: %s', tool, type(exc).__name__)
             return self._error(tool, 'gateway_unavailable')
 
     def get_moodle_changes(self, scope: dict | None = None, freshness: str = 'cached', **extra) -> dict:
@@ -423,7 +434,8 @@ class MoodleGatewayService:
             return self._read(tool, 'changes', p)
         except (InvalidArguments, contract.ContractError):
             return self._error(tool, 'invalid_arguments')
-        except Exception:
+        except Exception as exc:
+            logger.warning('%s failed: %s', tool, type(exc).__name__)
             return self._error(tool, 'gateway_unavailable')
 
     def export_moodle_materials(self, bundle_ref: str | None = None,
