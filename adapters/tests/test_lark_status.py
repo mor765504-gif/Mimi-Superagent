@@ -1029,10 +1029,6 @@ class DarwinStatePathCompatibilityTest(unittest.TestCase):
                         _safe_recovery_path('/var/synthetic-state.json')
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class RecoveredLarkConsumerTests(unittest.TestCase):
     """Real StateStore + installed recovery APIs + actual LarkClient synthetic HTTP."""
     def setUp(self):
@@ -1121,6 +1117,41 @@ class RecoveredLarkConsumerTests(unittest.TestCase):
         self.assertEqual(new['first_attempt_at'],self.new_now.isoformat())
         self.assertEqual(new['retry_deadline'],(self.new_now+timedelta(hours=1)).isoformat())
         self.assertEqual(self.store.load()['brief_last_success']['oc_chat']['message_id'],'om_new')
+
+    def test_new_daily_unknown_retry_expiring_during_recovery_receipt_write_preserves_record(self):
+        from adapters.lark_status.state import private_json, write_recovery_json
+        self.assertEqual(self.authorize()['state'], 'authorized_new_daily_brief')
+        with patch('adapters.lark_status.cli.time.monotonic', return_value=0.0):
+            result = cli.run_brief(FakeCore(self.response), self.client(unknown=True),
+                                   self.store, 'oc_chat', self.new_now)
+        self.assertEqual(result['brief'], 'unknown', result)
+        key = self.new_now.date().isoformat()
+        original_record = self.store.load()['briefs'][key]
+        retry_now = datetime.fromisoformat(original_record['retry_deadline']) - timedelta(seconds=1)
+        before = self.store.path.read_bytes()
+        request_count = len(self.requests)
+        elapsed = [0.0]
+        writes = []
+
+        def slow_receipt_write(path, value, **kwargs):
+            write_recovery_json(path, value, **kwargs)  # Includes real file/directory fsync.
+            writes.append(private_json(path)[0]['last_observed_at'])
+            elapsed[0] += 2.0
+
+        client = self.client()
+        with patch('adapters.lark_status.cli.time.monotonic', side_effect=lambda: elapsed[0]), \
+                patch('adapters.lark_status.state.write_recovery_json', side_effect=slow_receipt_write), \
+                patch.object(client, 'send_card', wraps=client.send_card) as send:
+            result = cli.run_brief(FakeCore(AssertionError('retry must reuse the bound card')),
+                                   client, self.store, 'oc_chat', retry_now)
+        self.assertEqual(writes, [retry_now.isoformat()])
+        send.assert_not_called()
+        self.assertEqual(result['brief'], 'unknown', result)
+        self.assertEqual(result['detail'], 'retry_window_expired', result)
+        self.assertEqual(len(self.requests), request_count)
+        self.assertEqual(self.store.load()['briefs'][key], original_record)
+        self.assertEqual(self.store.path.read_bytes(), before)
+        self.assert_original()
 
     def test_wrong_owner_target_state_config_and_credential_refuse(self):
         for key,value in (('owner_ref','other'),('chat_id','oc_other'),('state_path',str(self.base/'other-state'))):
@@ -1308,3 +1339,7 @@ class RecoveredLarkConsumerTests(unittest.TestCase):
         self.assertLessEqual(len(self.store.load()['briefs']),len(protected)+14)
         self.assertEqual(self.store.load()['deliveries'][0],{'outcome':'unknown','uuid':'old'})
         self.assertEqual(len(self.store.load()['deliveries']),51)
+
+
+if __name__ == "__main__":
+    unittest.main()

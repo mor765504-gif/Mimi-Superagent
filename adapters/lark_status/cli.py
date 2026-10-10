@@ -315,6 +315,13 @@ def run_brief(core, lark, store, chat_id, now=None, test=False):
             kind='brief_test' if test else 'brief', lark=lark, observe=True) if '_recovery_restore' in state else None)
         if reason:
             return dict(_brief_reconcile(date, test, reason), blocked=True)
+        # Recovery receipt fsync also consumes the original retry interval.
+        reason = _brief_retry_reason(record, now + timedelta(seconds=time.monotonic() - started))
+        if reason:
+            if original_record is not None:
+                records[key] = original_record
+                store.save(state)
+            return _brief_retry_blocked(date, test, outcome, reason)
         try:
             message_id = lark.send_card(record["chat_id"], record["card"], record["uuid"])
             if not _nonblank(message_id):
