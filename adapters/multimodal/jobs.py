@@ -17,6 +17,7 @@ from typing import Protocol
 
 from adapters.capability_contracts import CapabilityResult, MaterialRef, ProviderJob, may_resubmit
 from .providers.bailian import BailianError
+from .production import MMRecoveryError, MaterialAuthorityUnavailable
 
 
 class JobStorePort(Protocol):
@@ -50,11 +51,60 @@ class JobRunner:
     def __init__(self, client, store: JobStorePort, artifact_sink):
         self.client, self.store, self.artifact_sink = client, store, artifact_sink
 
+    def _execute(self, attempt_id, kind, action, material_ref=None):
+        # Fail closed for all production and injected ports without an explicit
+        # lifecycle/release binding. A generic Share JobStore stays generic.
+        if not all(callable(getattr(self.store, name, None)) for name in
+                   ('operation', 'provider_call', 'claim_dispatch', 'release_result')):
+            return CapabilityResult('unavailable', None, (), ('mm_recovery_guard_unavailable',), (), attempt_id)
+        try:
+            with self.store.operation(attempt_id=attempt_id, kind=kind) as operation:
+                candidate = action()
+                result_material = getattr(self.store, 'result_material_ref', None)
+                ref = material_ref or (result_material(attempt_id) if callable(result_material)
+                                       else getattr(self.store, 'material_ref', None))
+                if ref is None:
+                    return CapabilityResult('unavailable', None, (), ('mm_release_binding_unavailable',), (), attempt_id)
+                try:
+                    released = self.store.release_result(candidate, material_ref=ref,
+                        attempt_id=attempt_id, store_epoch=operation.store_epoch)
+                    if not isinstance(released, CapabilityResult):
+                        raise MaterialAuthorityUnavailable()
+                    # Rejection cannot accidentally preserve a candidate's text,
+                    # download/artifact refs, temporary URLs or usage refs.
+                    if released.status in ('needs_authorization', 'unavailable'):
+                        return CapabilityResult(released.status, None, (), released.gaps, (), attempt_id)
+                    return released
+                except PermissionError:
+                    return CapabilityResult('needs_authorization', None, (),
+                        ('current_material_authority_required',), (), attempt_id)
+                except MMRecoveryError:
+                    raise
+                except Exception:
+                    return CapabilityResult('unavailable', None, (),
+                        ('current_material_authority_unavailable',), (), attempt_id)
+        except PermissionError:
+            return CapabilityResult('needs_authorization', None, (),
+                ('current_material_authority_required',), (), attempt_id)
+        except MMRecoveryError as error:
+            return CapabilityResult(error.status, None, (), (error.gap,), (), attempt_id)
+
+    def start(self, task, binding, *, material_ref: MaterialRef, track_ids,
+              asynchronous=False, max_result_bytes=8 * 1024 * 1024) -> CapabilityResult:
+        return self._execute(task['attempt_id'], 'start', lambda: self._start(task, binding,
+            material_ref=material_ref, track_ids=track_ids, asynchronous=asynchronous,
+            max_result_bytes=max_result_bytes), material_ref)
+
+    def resume(self, attempt_id: str, *, deadline=None, clock=time.monotonic) -> CapabilityResult:
+        return self._execute(attempt_id, 'resume', lambda: self._resume(attempt_id, deadline=deadline, clock=clock))
+
     def _load(self, attempt_id):
         result = None
         failed = False
         try:
             result = self.store.load(attempt_id)
+        except MMRecoveryError:
+            raise
         except Exception:
             failed = True
         if failed:
@@ -65,6 +115,8 @@ class JobRunner:
         failed = False
         try:
             self.store.save(job, meta)
+        except MMRecoveryError:
+            raise
         except Exception:
             failed = True
         if failed:
@@ -83,6 +135,8 @@ class JobRunner:
         usage_ref = None
         try:
             usage_ref = self.client.usage_sink.record_once(job.attempt_id, record)
+        except MMRecoveryError:
+            raise
         except Exception:
             pass
         if not isinstance(usage_ref, str) or not usage_ref:
@@ -109,11 +163,14 @@ class JobRunner:
             gaps = (*gaps, 'result_needs_refetch')
         return _cap('partial' if gaps else 'ok', job, data=data, gaps=gaps)
 
-    def start(self, task, binding, *, material_ref: MaterialRef, track_ids,
+    def _start(self, task, binding, *, material_ref: MaterialRef, track_ids,
               asynchronous=False, max_result_bytes=8 * 1024 * 1024) -> CapabilityResult:
         """Atomic first submission or recovery. Never retry an existing attempt."""
         job = None
         try:
+            validate_binding = getattr(self.store, 'validate_binding', None)
+            if callable(validate_binding):
+                validate_binding(material_ref, source_material_ref=task.get('source_material_ref'))
             existing = self._load(task['attempt_id'])
             if existing is not None:
                 job, meta = existing
@@ -124,9 +181,9 @@ class JobRunner:
                         or meta['options_fingerprint'] != _options_fingerprint(task)
                         or meta['data_category'] != task['data_category']):
                     return _cap('needs_authorization', job, gaps=('attempt_binding_mismatch',))
-                return self.resume(job.attempt_id)
-            # may_resubmit(None) is only safe after this host's durable, atomic
-            # create confirms this explicit new attempt does not already exist.
+                return self._resume(job.attempt_id)
+            # Target absence is not submission evidence. Before create/RPC the
+            # external current host record must atomically grant the first claim.
             if not may_resubmit(None):
                 return _cap('unknown', gaps=('submission_unknown',))
             job = ProviderJob(task['task_ref'], task['attempt_id'], None, binding.provider,
@@ -141,9 +198,12 @@ class JobRunner:
                             if asynchronous and 'audio_seconds' in task else None)
             if task.get('source_material_ref') is not None:
                 meta.update(source_material_ref=task['source_material_ref'],source_options=task['source_options'])
+            self.store.claim_dispatch(job.attempt_id)
             created = None
             try:
                 created = self.store.create(job, meta)
+            except MMRecoveryError:
+                raise
             except Exception:
                 pass
             if created is None:
@@ -151,10 +211,11 @@ class JobRunner:
             if not created:
                 if self._load(job.attempt_id) is None:
                     return _cap('unknown', job, gaps=('attempt_not_found',))
-                return self.start(task, binding, material_ref=material_ref, track_ids=track_ids,
+                return self._start(task, binding, material_ref=material_ref, track_ids=track_ids,
                                   asynchronous=asynchronous, max_result_bytes=max_result_bytes)
             try:
-                response = (self.client.submit if asynchronous else self.client.request)(task, binding)
+                with self.store.provider_call():
+                    response = (self.client.submit if asynchronous else self.client.request)(task, binding)
             except BailianError as error:
                 meta['sent_attempt'] = error.sent
                 if error.ambiguous:
@@ -195,6 +256,8 @@ class JobRunner:
         try:
             ref = self.artifact_sink(attempt_id=job.attempt_id,
                 material_ref=MaterialRef.from_dict(meta['material_ref']), content=content, mime='application/json')
+        except MMRecoveryError:
+            raise
         except Exception:
             pass
         if not isinstance(ref, str) or not ref or ref.startswith(('http:', 'https:')):
@@ -211,7 +274,7 @@ class JobRunner:
         self._save(job, meta)
         return self._view(job, meta, gaps=(gap,))
 
-    def resume(self, attempt_id: str, *, deadline=None, clock=time.monotonic) -> CapabilityResult:
+    def _resume(self, attempt_id: str, *, deadline=None, clock=time.monotonic) -> CapabilityResult:
         """Recover an attempt. Missing or unknown-without-ID never means retry."""
         job = None
         try:
@@ -236,7 +299,8 @@ class JobRunner:
                 return self._view(job, meta)
             try:
                 bounded = {'deadline':deadline,'clock':clock} if deadline is not None else {}
-                response = self.client.poll(job.provider_job_id, self.client.binding, **bounded)
+                with self.store.provider_call():
+                    response = self.client.poll(job.provider_job_id, self.client.binding, **bounded)
             except BailianError as error:
                 return _cap('unknown', job, gaps=(error.gap,))
             output = response.get('output', {})
@@ -274,8 +338,9 @@ class JobRunner:
                 return self._view(job, meta, gaps=('result_manifest_invalid',))
             result_url = results[0].get('transcription_url')
             try:
-                content = self.client.fetch_result(result_url, self.client.binding,
-                                                   max_bytes=meta['max_result_bytes'], **bounded)
+                with self.store.provider_call():
+                    content = self.client.fetch_result(result_url, self.client.binding,
+                                                       max_bytes=meta['max_result_bytes'], **bounded)
             except BailianError as error:
                 return self._defer(job, meta, error.gap)
             meta['result'] = json.loads(content)

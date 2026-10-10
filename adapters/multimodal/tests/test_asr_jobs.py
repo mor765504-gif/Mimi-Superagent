@@ -1,11 +1,43 @@
 import importlib
 import importlib.util
 import json
+from contextlib import contextmanager
+from types import SimpleNamespace
+import threading
 import unittest
 import httpx
 from adapters.capability_contracts import CapabilityResult, EvidenceItem, ProviderJob, may_resubmit
 from .bailian_fakes import (FakeHTTP, FakeUsage, FakeStore, FakeArtifacts, AudioFixture,
                             binding_values, secret_reader, task, reply, accepted, completed, transcript)
+
+
+class BoundFixtureStore(FakeStore):
+    """Explicit test host ports for old wire fixtures, not production authority.
+
+    Real cross-process/current-authority behavior lives in test_recovery.
+    """
+    def __init__(self):
+        super().__init__()
+        self.lock=threading.Lock()
+        self.claimed=set()
+        self.material_ref=None
+
+    @contextmanager
+    def operation(self, **kw):
+        with self.lock: yield SimpleNamespace(store_epoch='synthetic-epoch')
+
+    @contextmanager
+    def provider_call(self):
+        yield
+
+    def claim_dispatch(self,attempt_id):
+        if attempt_id in self.claimed:
+            from adapters.multimodal.production import MMRecoveryError
+            raise MMRecoveryError('submission_unknown','unknown')
+        self.claimed.add(attempt_id)
+
+    def release_result(self,candidate,**kw):
+        return candidate
 
 
 class ASRJobTests(unittest.TestCase):
@@ -18,9 +50,10 @@ class ASRJobTests(unittest.TestCase):
         self.jobs = importlib.import_module('adapters.multimodal.jobs')
         self.binding = self.api.BailianBinding(**binding_values())
         self.http = FakeHTTP()
-        self.usage, self.store, self.artifacts = FakeUsage(), FakeStore(), FakeArtifacts()
+        self.usage, self.store, self.artifacts = FakeUsage(), BoundFixtureStore(), FakeArtifacts()
         self.audio = AudioFixture()
         self.addCleanup(self.audio.temp.cleanup)
+        self.store.material_ref=self.audio.material
         self.host = self.audio.host(self.binding, self.store, self.artifacts)
         self.client = self.api.BailianClient(self.binding, self.http.transport, secret_reader, self.usage)
         self.addCleanup(self.client.close)
@@ -153,6 +186,7 @@ class ASRJobTests(unittest.TestCase):
                                              (b'123456789', {'content-type': 'application/json'}, 8, 'result_too_large')]:
             with self.subTest(gap=gap):
                 self.store.rows.clear()
+                self.store.claimed.clear()
                 self.audio.duration = 120
                 self.host['max_result_bytes'] = limit
                 self.http.steps = [accepted(), completed(), (200, content, headers)]
@@ -231,6 +265,7 @@ class ASRJobTests(unittest.TestCase):
         for terminal in ('FAILED', 'CANCELED'):
             with self.subTest(terminal=terminal):
                 self.store.rows.clear()
+                self.store.claimed.clear()
                 self.audio.duration = 120
                 self.http.steps = [accepted(), reply({'output': {'task_id': 'synthetic-job', 'task_status': terminal}})]
                 self.transcribe()
