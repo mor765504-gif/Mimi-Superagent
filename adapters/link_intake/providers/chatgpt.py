@@ -28,7 +28,7 @@ from ..contracts import (
     Candidate, LinkResolution, LINK_TTL_SECONDS, SHARE_TTL_SECONDS,
     instant, safe_url,
 )
-from ..fetch import SecureFetcher, FetchError, VerifiedStage, fingerprint
+from ..fetch import SecureFetcher, FetchError, VerifiedStage, fingerprint, open_transport
 from ..locators import EphemeralLocators
 
 MAX_PAGE_BYTES = 32 * 1024 * 1024
@@ -108,7 +108,9 @@ class _PageTransport:
         self.reason = None
         self.final_url = None
 
-    def open(self, url, addresses):
+    def open_with_deadline(self,url,addresses,*,deadline):
+        return self.open(url,addresses,deadline=deadline)
+    def open(self, url, addresses, *, deadline=None):
         try:
             _canonical(url)
         except ChatGPTProviderError:
@@ -117,7 +119,7 @@ class _PageTransport:
                            and parsed.path.startswith(('/auth/', '/login'))
                            else 'unsafe_resolution')
             raise FetchError('page_target_refused') from None
-        response = self.transport.open(url, addresses)
+        response = open_transport(self.transport,url,addresses,deadline)
         self.reason = {401: 'private', 403: 'access_denied', 404: 'deleted',
                        410: 'deleted', 429: 'rate_limited'}.get(response.status)
         if response.status == 200:
@@ -284,9 +286,10 @@ class ChatGPTProvider:
             if (envelope.bad or not envelope.closed or not envelope.head_closed
                     or not envelope.body_closed or envelope.script):
                 raise ProviderResolutionError('unsupported')
-            if envelope.bad_identity or len(envelope.canonicals) != 1:
+            identities = set(envelope.canonicals)
+            if envelope.bad_identity or len(identities) != 1:
                 raise ProviderResolutionError('unavailable')
-            identity = envelope.canonicals[0]
+            identity = next(iter(identities))
             parsed = safe_url(identity)
             if parsed.query or _canonical(identity) != canonical:
                 raise ProviderResolutionError('unavailable')
@@ -336,6 +339,7 @@ class ChatGPTProvider:
                 fetcher.root, resolver=fetcher.resolver, transport=guard, clock=clock,
                 max_bytes=min(fetcher.max_bytes, MAX_PAGE_BYTES),
                 max_redirects=min(fetcher.max_redirects, 3),
+                deadline=fetcher.deadline,
             )
             if page_fetcher.root_identity != fetcher.root_identity:
                 raise FetchError('staging_changed')

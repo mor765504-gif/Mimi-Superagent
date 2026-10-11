@@ -964,7 +964,7 @@ class SemanticChatGPTTests(unittest.TestCase):
                  ('wrong_identity.html', 'unavailable', 'unavailable'),
                  ('missing_identity.html', 'unavailable', 'unavailable'),
                  ('unsafe_identity.html', 'unavailable', 'unavailable'),
-                 ('duplicate_identity.html', 'unavailable', 'unavailable')]
+                 ]
         for phase in ('fetch', 'adopt'):
             for name, status, reason in cases:
                 with self.subTest(phase=phase, fixture=name):
@@ -1009,6 +1009,22 @@ class SemanticChatGPTTests(unittest.TestCase):
                                    (self.staging / stage.name).read_bytes()))
         self.fetcher.discard(stage)
         del self.service._staged[token]
+
+    def test_duplicate_matching_canonical_links_accept_actual_original(self):
+        r = self.resolution()
+        body = fixture('semantic/modern.html')
+        link = ('<link rel="canonical" href="' + URL + '">').encode()
+        body = body.replace(b'</head>', link + b'</head>', 1)
+        self.queue(body)
+        receipt = self.service.fetch(r, ['original_page'])[0]
+        self.assertEqual(receipt.status, 'ok', receipt.to_dict())
+
+    def test_conflicting_second_canonical_link_still_refuses(self):
+        r = self.resolution()
+        body = fixture('semantic/modern.html').replace(b'</head>',
+            b'<link rel="canonical" href="https://chatgpt.com/share/different-1234"></head>', 1)
+        self.queue(body)
+        self.assertEqual(self.service.fetch(r, ['original_page'])[0].status, 'unavailable')
 
     def test_current_authority_gates_fetch_release_and_adopt_retry(self):
         r = self.resolution()

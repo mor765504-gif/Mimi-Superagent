@@ -1,17 +1,40 @@
 ---
 name: share-intake
-description: "The user sent a ChatGPT share link (https://chatgpt.com/share/...): turn it into Markdown and suggest what is worth keeping, then write only what the user confirms."
-version: 1.0.0
+description: "The user sent a link or share text from Bilibili, Douyin, YouTube, X, Reddit, Xiaohongshu, Instagram, TikTok, WeChat, ChatGPT, Claude or Gemini: call the corresponding existing link tool and return its files. ChatGPT shares also support confirmed proposals."
+version: 1.1.0
 metadata:
   hermes:
     tags: [AssistHub, share, ChatGPT, intake]
 ---
 
-# ChatGPT share link → 秘书系统
+# 分享链接 → 平台工具 → 文件
 
-Use this only when the message contains a link that starts with `https://chatgpt.com/share/`
-(or the older `https://chat.openai.com/share/`). Any other link, or a message that just talks
-about links, is ordinary chat.
+For links or share text from the twelve supported platforms, call `link_intake_create`
+with the user's complete text. Chinese share prose and short links are accepted. The host
+selects the existing platform provider. Do not start with generic web fetch or substitute
+discussion of the topic for acquiring the requested file.
+
+## Platform files
+
+- Show every returned file's filename and signed download_url; links expire after one hour.
+- Describe only the acquired representation: HTML is a page original, MP4 is a video,
+  PNG/JPEG is an image. Never describe an HTML page as a downloaded video or transcript.
+- `cards_delivered=true` proves the configured card transport returned receipts. Otherwise
+  give the file links yourself; do not say the user received an attachment.
+- Report a failed/partial phase and its reason accurately. An unavailable parser does not
+  prove the server denied access. Login/challenge restrictions must not be bypassed.
+- Original-only results do not prove transcription, translation, OCR or video analysis.
+- When the user explicitly requests extracted document text, pass
+  `requested_outputs: ["document"]` to the same `link_intake_create` tool. It
+  reuses the existing local document parser and returns a separate derived TXT.
+  Report its derive receipt and coverage gaps; never count retained originals as
+  conversion success. Transcript/OCR have existing native implementations but
+  lack this channel's durable jobs, current release/egress authorization and
+  provider/budget binding. Translation is not implemented and has no target-
+  language input. Other unsupported outputs have no share-host deriver. Report
+  the returned blockers; publication alone does not implement them. Do not borrow the school binding.
+  Those actions still require their existing tools' MaterialRef and authorization.
+- A ChatGPT share returns the existing snapshot/analysis format described below.
 
 ## When a share link arrives
 

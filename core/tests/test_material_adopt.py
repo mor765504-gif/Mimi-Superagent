@@ -182,6 +182,36 @@ class MaterialAdoptTests(unittest.TestCase):
             self.stage(data)
             self.reject('material_signature_unsupported', mime='text/plain')
 
+    def test_json_original_has_strict_syntax_and_exact_byte_readback(self):
+        for data in (b'{"title":"A post","data":[1,true,null]}',
+                     '[{"body":"中文\\n[braces]"}]'.encode(), b'\xef\xbb\xbf{"key":1}'):
+            with self.subTest(data=data):
+                path = self.stage(data)
+                result = self.adopt(mime='application/json')
+                self.assertEqual(result['media_type'], 'application/json')
+                self.assertEqual(result['sha256'], hashlib.sha256(data).hexdigest())
+                self.assertEqual((Path(self.store.blob_dir)/result['blob_ref']).read_bytes(), data)
+                self.assertFalse(path.exists())
+
+    def test_json_malformed_binary_nonfinite_and_excessive_depth_refused(self):
+        for data in (b'{broken', b'{"key":1} trailing', b'{"key":"\xff"}',
+                     b'{"key":"\x00"}', b'{"key":NaN}', b'[Infinity]', b'[1e999]',
+                     b'['*65 + b'0' + b']'*65, b'[' + b'9'*4097 + b']'):
+            with self.subTest(data=data[:50]):
+                path = self.stage(data)
+                self.reject('material_signature_unsupported', mime='application/json')
+                self.assertTrue(path.exists())
+                self.assertFalse(list(Path(self.store.blob_dir).iterdir()))
+                self.assertEqual(self.store.conn.execute('SELECT count(*) FROM blobs').fetchone()[0], 0)
+
+    def test_json_parser_has_independent_two_mib_budget(self):
+        from assisthub_core.store import ORIGINAL_JSON_MAX_BYTES
+        path = self.stage(b'{"text":"' + b'x'*ORIGINAL_JSON_MAX_BYTES + b'"}')
+        with patch('assisthub_core.store.json.loads', side_effect=AssertionError('oversize must not parse')):
+            self.reject('material_signature_unsupported', mime='application/json')
+        self.assertTrue(path.exists())
+        self.assertFalse(list(Path(self.store.blob_dir).iterdir()))
+
     def test_wire_dispatch_requires_host_and_preserves_error_code(self):
         self.stage()
         handler = object.__new__(_RequestHandler)

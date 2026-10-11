@@ -7,6 +7,7 @@ import codecs
 import fcntl
 import hashlib
 import json
+import math
 import os
 import sqlite3
 import stat
@@ -33,6 +34,11 @@ from .usage import ledger as _ledger
 from .subscriptions import service as _subscriptions
 
 SCHEMA_DIR = Path(__file__).resolve().parent
+# Original JSON is parsed only within a smaller budget than binary originals.
+# Two MiB matches the Reddit Listing intake ceiling; nesting is checked before
+# creating Python containers so hostile documents cannot exhaust the call stack.
+ORIGINAL_JSON_MAX_BYTES = 2 * 1024 * 1024
+ORIGINAL_JSON_MAX_DEPTH = 64
 
 
 def _confirmation(payload, observed_at):
@@ -153,9 +159,61 @@ def _original_media_type(path, head, declared_mime):
     prefix = head.lstrip(b'\xef\xbb\xbf \t\r\n').lower()
     if prefix.startswith((b'<!doctype html', b'<html', b'<head', b'<body')):
         return 'text/html'
+    if declared_mime == 'application/json':
+        _validate_original_json(path)
+        return 'application/json'
     if declared_mime in ('text/plain', 'text/markdown', 'text/csv', 'text/html'):
         return declared_mime
     raise MaterialAdoptError('material_signature_unsupported')
+
+
+def _validate_original_json(path):
+    """Strict bounded UTF-8 JSON; bytes are stored unchanged and never executed."""
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        with os.fdopen(fd, 'rb') as stream:
+            info = os.fstat(stream.fileno())
+            if not stat.S_ISREG(info.st_mode) or info.st_size > ORIGINAL_JSON_MAX_BYTES:
+                raise ValueError('JSON size budget')
+            data = stream.read(ORIGINAL_JSON_MAX_BYTES + 1)
+        if len(data) > ORIGINAL_JSON_MAX_BYTES:
+            raise ValueError('JSON size budget')
+        text = data.decode('utf-8-sig', 'strict')
+        depth = 0
+        in_string = escaped = False
+        for char in text:
+            if in_string:
+                if escaped:
+                    escaped = False
+                elif char == '\\':
+                    escaped = True
+                elif char == '"':
+                    in_string = False
+            elif char == '"':
+                in_string = True
+            elif char in '[{':
+                depth += 1
+                if depth > ORIGINAL_JSON_MAX_DEPTH:
+                    raise ValueError('JSON nesting budget')
+            elif char in ']}':
+                depth -= 1
+        def finite_float(value):
+            result = float(value)
+            if not math.isfinite(result):
+                raise ValueError('non-finite JSON number')
+            return result
+        def reject_constant(value):
+            raise ValueError('non-JSON numeric constant')
+        def bounded_int(value):
+            # Python 3.9 has no built-in decimal digit limit. Avoid quadratic
+            # conversion of a multi-megabyte numeric token on that runtime.
+            if len(value.lstrip('-')) > 4096:
+                raise ValueError('JSON integer budget')
+            return int(value)
+        json.loads(text, parse_int=bounded_int, parse_float=finite_float,
+                   parse_constant=reject_constant)
+    except (ValueError, UnicodeError, RecursionError):
+        raise MaterialAdoptError('material_signature_unsupported') from None
 
 
 class SchemaError(Exception):

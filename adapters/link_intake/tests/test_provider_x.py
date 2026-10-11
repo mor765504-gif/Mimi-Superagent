@@ -12,6 +12,7 @@ import tempfile
 import threading
 import unittest
 from unittest.mock import patch
+from urllib.parse import urlencode
 
 from adapters.link_intake.contracts import LinkResolution
 from adapters.link_intake.errors import ProviderResolutionError
@@ -27,6 +28,8 @@ FIXTURES = Path(__file__).parent / 'fixtures' / 'x'
 ID = '1234567890123456789'
 URL = 'https://x.com/fixture/status/' + ID
 PAGE = 'https://cdn.syndication.twimg.com/tweet-result?id=' + ID + '&lang=en&token=0'
+OEMBED = 'https://publish.x.com/oembed?' + urlencode({'url': 'https://x.com/i/status/' + ID,
+                                                     'omit_script': 'true', 'dnt': 'true'})
 PHOTO = 'https://pbs.twimg.com/media/fixture.jpg'
 PNG = 'https://pbs.twimg.com/media/fixture.png'
 VIDEO = 'https://video.twimg.com/ext_tw_video/fixture/pu/vid/320x240/fixture.mp4?tag=12'
@@ -204,6 +207,47 @@ class XTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             XProvider(fetcher, None)
         self.assertFalse(self.http.calls)
+
+    def oembed(self):
+        return dict(url=URL, author_name='Synthetic fixture', author_url='https://x.com/fixture',
+                    type='rich', version='1.0', provider_name='X', provider_url='https://x.com',
+                    html='<blockquote class="twitter-tweet"><p>Public original post</p>'
+                         '<a href="' + URL + '?ref_src=twsrc%5Etfw">October 7, 2026</a></blockquote>')
+
+    def test_public_oembed_json_original_after_legacy_bad_request(self):
+        self.http.put(PAGE, b'', status=400)
+        self.http.put(OEMBED, json.dumps(self.oembed()).encode(), headers={'content-type': 'application/json'})
+        result = self.provider.resolve(URL, {})
+        self.assertEqual((result.kind, result.access, result.canonical_url), ('text', 'public', URL))
+        self.assertEqual(result.title, 'Public original post')
+        candidate = result.candidates[0]
+        self.assertEqual((candidate.mime, candidate.original_name), ('application/json', ID + '-oembed.json'))
+        stage = self.fetcher.fetch(candidate, self.locators.resolve(candidate.locator, binding=self.binding))
+        self.assertIsNone(self.provider.validate_original(result, candidate, stage))
+        self.assertEqual(json.loads((self.stage / stage.name).read_bytes()), self.oembed())
+        self.fetcher.discard(stage)
+
+    def test_oembed_identity_and_public_body_are_rechecked_before_adoption(self):
+        self.http.put(PAGE, b'', status=400)
+        self.http.put(OEMBED, json.dumps(self.oembed()).encode())
+        result = self.provider.resolve(URL, {})
+        for change in ({'url': URL[:-1] + '8'}, {'author_url': 'https://x.com/other'},
+                       {'html': '<blockquote class="twitter-tweet"><p>Login required</p></blockquote>'},
+                       {'html': self.oembed()['html'] + '<script>hidden</script>'}):
+            with self.subTest(change=change):
+                self.http.put(OEMBED, json.dumps(dict(self.oembed(), **change)).encode())
+                candidate = result.candidates[0]
+                stage = self.fetcher.fetch(candidate, self.locators.resolve(candidate.locator, binding=self.binding))
+                with self.assertRaises(ProviderResolutionError):
+                    self.provider.validate_original(result, candidate, stage)
+                self.fetcher.discard(stage)
+
+    def test_access_denial_and_rate_limit_never_fall_back_to_oembed(self):
+        for status in (401, 403, 429):
+            with self.subTest(status=status):
+                self.http.calls.clear(); self.http.put(PAGE, b'', status=status)
+                with self.assertRaises(FetchError): self.provider.resolve(URL, {})
+                self.assertEqual([url for url, _ in self.http.calls], [PAGE])
 
     def test_actual_public_page_registry_service_opaque_candidates(self):
         receipt = self.service.resolve(URL)
@@ -384,7 +428,8 @@ class XTests(unittest.TestCase):
         result = self.service.resolve(URL).result
         self.http.put(VIDEO, b'synthetic-secret', status=403)
         receipts = self.service.fetch(result, [c.candidate_id for c in result.candidates])
-        self.assertEqual([r.status for r in receipts], ['ok', 'failed'])
+        self.assertEqual([r.status for r in receipts], ['ok', 'needs_authorization'])
+        self.assertEqual(receipts[1].reason, 'http_access_denied')
         self.assertTrue(all(r.original is None for r in receipts))
         self.assertEqual(len(list(self.stage.iterdir())), 1)
         stage = self.service._staged[receipts[0].result]['stage']

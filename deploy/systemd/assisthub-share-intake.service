@@ -1,5 +1,5 @@
 [Unit]
-Description=AssistHub Share Intake (ChatGPT share link -> Markdown -> proposals; download endpoint + GC)
+Description=AssistHub Link Intake (platform originals, ChatGPT Markdown/proposals, download endpoint + GC)
 After=assisthub-core.service network-online.target
 Wants=network-online.target
 
@@ -20,12 +20,18 @@ StateDirectoryMode=0700
 RuntimeDirectory=assisthub-share-intake
 RuntimeDirectoryMode=0750
 UMask=0077
-ExecStart=/usr/bin/python3 -m adapters.share_intake serve
+# Reuse the installed runtime with native document parser dependencies.
+# System Python lacks httpx on the current VPS; no new package install.
+ExecStart=/opt/assisthub-lean/closeout-venv/bin/python -B -m adapters.share_intake serve
 Restart=on-failure
 RestartSec=5
 NoNewPrivileges=true
 ProtectSystem=strict
 ProtectHome=true
+# Network daemon keeps its existing UID and StateDirectory ownership.
+# Its private stage lives under StateDirectory; a separate FD-only adoption
+# helper owns access to the unchanged Core 0700 stage / 0600 host socket.
+# No Core staging ReadWritePaths, ownership migration or host-socket grant here.
 PrivateTmp=true
 MemoryMax=256M
 

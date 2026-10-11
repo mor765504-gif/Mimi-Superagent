@@ -16,6 +16,7 @@ import os
 import re
 import secrets
 import shutil
+import stat
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -73,6 +74,60 @@ class SnapshotStore:
             return (self._dir(snapshot_id) / "meta.json").is_file()
         except SnapshotMissing:
             return False
+
+    def create_file(self, source, meta, now, *, expected_sha256=None, max_bytes=100*1024*1024):
+        """Stream a verified Core original into the existing 24-hour download cache."""
+        self.root.mkdir(parents=True, exist_ok=True, mode=0o700)
+        os.chmod(self.root, 0o700)
+        snapshot_id = new_snapshot_id()
+        path = self._dir(snapshot_id)
+        path.mkdir(mode=0o700)
+        digest, total = hashlib.sha256(), 0
+        try:
+            fd = os.open(source, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+            with os.fdopen(fd, 'rb') as stream:
+                before = os.fstat(stream.fileno())
+                if not stat.S_ISREG(before.st_mode) or not 0 < before.st_size <= max_bytes:
+                    raise SnapshotMissing('invalid original file')
+                out_fd = os.open(path / 'original', os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+                with os.fdopen(out_fd, 'wb') as output:
+                    while chunk := stream.read(65536):
+                        total += len(chunk)
+                        if total > max_bytes:
+                            raise SnapshotMissing('original too large')
+                        digest.update(chunk); output.write(chunk)
+                    output.flush(); os.fsync(output.fileno())
+                after = os.fstat(stream.fileno())
+                if (before.st_size, before.st_mtime_ns, before.st_ctime_ns) != (after.st_size, after.st_mtime_ns, after.st_ctime_ns):
+                    raise SnapshotMissing('original changed')
+            if total != before.st_size or expected_sha256 and digest.hexdigest() != expected_sha256:
+                raise SnapshotMissing('original bytes mismatch')
+            meta = dict(meta, schema_version=1, snapshot_id=snapshot_id, payload_filename='original',
+                        content_sha256=digest.hexdigest(), size_bytes=total,
+                        created_at=now.isoformat(), expires_at=(now + SNAPSHOT_TTL).isoformat())
+            self.write_json(snapshot_id, 'meta.json', meta)
+            return meta
+        except Exception:
+            shutil.rmtree(path)
+            raise
+
+    def payload(self, snapshot_id):
+        meta = self.read_json(snapshot_id, 'meta.json')
+        if meta.get('payload_filename') != 'original':
+            return self.markdown(snapshot_id)
+        path = self._dir(snapshot_id) / 'original'
+        try:
+            fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+            with os.fdopen(fd, 'rb') as stream:
+                info = os.fstat(stream.fileno())
+                if not stat.S_ISREG(info.st_mode) or info.st_size != meta['size_bytes'] or info.st_size > 100*1024*1024:
+                    raise SnapshotMissing('invalid cached original')
+                data = stream.read(100*1024*1024 + 1)
+            if sha256_hex(data) != meta['content_sha256']:
+                raise SnapshotMissing('cached original changed')
+            return data, meta
+        except (OSError, KeyError, TypeError):
+            raise SnapshotMissing('cached original missing') from None
 
     def markdown(self, snapshot_id):
         """The snapshot's bytes, checked against the hash recorded when it was written."""

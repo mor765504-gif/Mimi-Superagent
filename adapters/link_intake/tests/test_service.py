@@ -331,6 +331,19 @@ class HTTPStatusResolutionTests(unittest.TestCase):
                 raise AssertionError('non-200 must not resolve')
         return HTTPProvider()
 
+    def test_media_download_http_failure_preserves_safe_classification(self):
+        for code,status,reason in ((401,'needs_authorization','http_access_denied'),
+                (403,'needs_authorization','http_access_denied'),(404,'unavailable','not_found'),
+                (410,'unavailable','not_found'),(429,'unavailable','rate_limited'),(503,'unavailable','http_unavailable')):
+            with self.subTest(code=code):
+                service=self.service({'fixture':Provider(self.locators)})
+                resolved=service.resolve('https://example.org/item',{}).result
+                self.fetcher.transport=Transport([Response(b'synthetic-secret',status=code)])
+                receipt=service.fetch(resolved,['original'])[0]
+                self.assertEqual((receipt.status,receipt.reason),(status,reason))
+                self.assertNotIn('synthetic-secret',json.dumps(receipt.to_dict()))
+                self.assertFalse(service._staged);self.assertFalse(list(self.stage.iterdir()))
+
     def test_actual_registry_and_service_preserve_all_approved_http_classifications(self):
         from adapters.link_intake.fetch import FetchError
         expected={401:('needs_authorization','http_access_denied'),

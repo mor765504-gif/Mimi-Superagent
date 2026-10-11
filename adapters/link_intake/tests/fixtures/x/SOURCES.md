@@ -22,6 +22,21 @@ No source code was copied or dependency added. The X official historical oEmbed
 documentation URL currently redirects to an overview; no native oEmbed/error
 shape was invented from that redirect.
 
+Current compatibility check on 2026-10-11 used the official documentation at
+https://docs.x.com/x-for-websites/oembed-api and normal public assets loaded by
+https://platform.twitter.com/widgets.js. The documented https://publish.x.com/oembed
+endpoint requires no authentication. It returned a matching NASA post URL,
+author and nonempty public blockquote for post 679115718072393729, including when
+requested by the canonical `/i/status/<id>` URL, while the legacy syndication
+request returned HTTP 400. The current widget additionally constructs dynamic
+request fields; these were not simulated to bypass that result.
+
+Only an observed legacy HTTP 400 permits this official oEmbed fallback. HTTP
+401/403/429 never tries it. Its exact JSON response bytes are an application/json
+original, with the public body and matching post/author identity checked again
+before Core adoption. This representation does not establish image or MP4
+acquisition. The added oEmbed test responses remain synthetic.
+
 `public.json` tests mediaDetails photo and progressive MP4 video_info. `photos.json`
 and `video.json` test the other documented top-level shapes. These fixtures omit
 unconsumed optional metadata and do not claim to be full platform captures.

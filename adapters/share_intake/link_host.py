@@ -1,0 +1,305 @@
+"""Trusted single-user Share Intake host for the existing twelve platform leaves.
+
+This facade shares the existing daemon/socket/profile-fixed delivery channels.
+No model-provided owner, path, credentials, delivery target or authorization.
+Only public provider resolutions are acquired. Native multimodal authorization
+and paid/free quota gates are unchanged; this path returns original files.
+"""
+from datetime import datetime, timezone
+import os
+from pathlib import Path
+import re
+import time
+import uuid
+
+from adapters.capability_contracts import MaterialRef
+from adapters.link_intake.fetch import SecureFetcher
+from adapters.link_intake.locators import EphemeralLocators
+from adapters.link_intake.retention import HostBinding, Retention
+from adapters.link_intake.service import LinkIntakeService, ProviderRegistry
+from . import cards, signer
+from .cache import SnapshotMissing
+
+
+def derivation_receipt_data(data):
+    """Release text length or the exact finite diagnosis, never full content."""
+    from .document_deriver import unsupported_outputs_data
+    text = data.get('text')
+    result = dict(parser=data.get('parser') if type(data.get('parser')) is str
+                  and len(data['parser']) <= 64 else None,
+                  text_characters=len(text) if isinstance(text, str) else 0)
+    diagnosis = unsupported_outputs_data(data.get('requested_outputs'))
+    if diagnosis is not None and all(data.get(key) == value for key, value in diagnosis.items()):
+        result.update(diagnosis)
+    return result
+
+
+def extract_url(text):
+    if not isinstance(text, str) or not text.strip() or len(text) > 16384:
+        raise ValueError('invalid_input')
+    # Chinese punctuation adjoining a URL belongs to the share prose. ASCII
+    # query punctuation is preserved; platform leaves still validate the URL.
+    urls = re.findall(r'https?://[^\s<>"\u3000，。！？；：、（）【】]+', text)
+    urls = list(dict.fromkeys(url.rstrip('.,!;:)]}') for url in urls))
+    if len(urls) != 1:
+        raise ValueError('multiple_urls' if urls else 'invalid_url')
+    return urls[0]
+
+
+def provider_registry(fetcher, locators, *, clock=None):
+    from adapters.link_intake.providers.bilibili import BilibiliProvider
+    from adapters.link_intake.providers.douyin import DouyinProvider
+    from adapters.link_intake.providers.youtube import YouTubeProvider
+    from adapters.link_intake.providers.x import XProvider
+    from adapters.link_intake.providers.reddit import RedditProvider
+    from adapters.link_intake.providers.xiaohongshu import XiaohongshuProvider
+    from adapters.link_intake.providers.instagram import InstagramProvider
+    from adapters.link_intake.providers.tiktok import TikTokProvider
+    from adapters.link_intake.providers.wechat import WeChatProvider
+    from adapters.link_intake.providers.chatgpt import ChatGPTProvider
+    from adapters.link_intake.providers.claude import ClaudeProvider
+    from adapters.link_intake.providers.gemini import GeminiProvider
+    classes = dict(bilibili=BilibiliProvider, douyin=DouyinProvider, youtube=YouTubeProvider,
+        x=XProvider, reddit=RedditProvider, xiaohongshu=XiaohongshuProvider,
+        instagram=InstagramProvider, tiktok=TikTokProvider, wechat=WeChatProvider,
+        chatgpt=ChatGPTProvider, claude=ClaudeProvider, gemini=GeminiProvider)
+    return ProviderRegistry({name: cls(fetcher=fetcher, locators=locators, clock=clock)
+                             for name, cls in classes.items()})
+
+
+def supported_url(url):
+    # Discovery needs no network, filesystem, credentials or locator vault.
+    from urllib.parse import urlsplit
+    host = (urlsplit(url).hostname or '').lower()
+    return host in {
+        'bilibili.com', 'www.bilibili.com', 'b23.tv', 'douyin.com', 'www.douyin.com',
+        'iesdouyin.com', 'www.iesdouyin.com', 'v.douyin.com', 'youtube.com', 'www.youtube.com',
+        'm.youtube.com', 'music.youtube.com', 'youtu.be', 'www.youtu.be', 'x.com', 'www.x.com', 'm.x.com', 'mobile.x.com',
+        'twitter.com', 'www.twitter.com', 'm.twitter.com', 'mobile.twitter.com',
+        'reddit.com', 'www.reddit.com', 'old.reddit.com', 'new.reddit.com', 'np.reddit.com', 'm.reddit.com', 'redd.it', 'xiaohongshu.com',
+        'www.xiaohongshu.com', 'xhslink.com', 'instagram.com', 'www.instagram.com',
+        'tiktok.com', 'www.tiktok.com', 'vm.tiktok.com', 'vt.tiktok.com', 'mp.weixin.qq.com',
+        'claude.ai', 'gemini.google.com', 'g.co'}
+
+
+class _InvocationAuthority:
+    """Current fixed-channel request; discarded after this synchronous invocation.
+
+    Socket access and channel targets are the existing single-user Share Intake
+    trust boundary. Persisted references are identity only. An inactive binding
+    or any private resolution cannot grant a read/export on a later invocation.
+    """
+    def __init__(self, binding, deadline):
+        self.binding, self.active = binding, True
+        self.deadline=deadline
+
+    def authorize(self, selector, *, owner, task, resource, action):
+        if not self.active or time.monotonic()>=self.deadline or (selector, owner, task) != (self.binding.selector, self.binding.owner, self.binding.task):
+            return False
+        if not isinstance(resource, dict):
+            return False
+        if action in ('resolve', 'fetch'):
+            return ('url' in resource and len(resource) == 1 or resource.get('access') == 'public')
+        if action == 'adopt' and resource.get('access') == 'public':
+            return True
+        return resource.get('kind') == 'original' and resource.get('source_ref', {}).get('access') == 'public'
+
+
+class _SnapshotRecords:
+    """Consult the actual existing Share Intake snapshot domain before fallback."""
+    def __init__(self, store):
+        self.store = store
+
+    def find(self, material, binding):
+        if not self.store.root.exists():
+            return None
+        for path in self.store.root.iterdir():
+            try:
+                meta = self.store.read_json(path.name, 'meta.json')
+            except SnapshotMissing:
+                continue
+            # Corrupt known domain state is uncertainty, never confirmed absence.
+            if meta.get('host_binding') == vars(binding) and meta.get('material_ref') == material.to_dict():
+                return 'share-original:' + path.name
+        return None
+
+    def resolve(self, opaque, binding):
+        if not opaque.startswith('share-original:'):
+            return None
+        meta = self.store.read_json(opaque.removeprefix('share-original:'), 'meta.json')
+        if meta.get('host_binding') != vars(binding):
+            raise PermissionError('snapshot_binding_mismatch')
+        return MaterialRef.from_dict(meta['material_ref'])
+
+
+MESSAGES = {
+    'http_access_denied': '平台接口拒绝了这次请求；尚不能确定是登录、区域还是平台访问策略。',
+    'http_unavailable': '平台请求返回错误；没有取得对应文件，尚不能确定具体原因。',
+    'request_deadline': '本次处理超过时限，未完成的文件没有标成成功。',
+    'size_limit': '原件超过现有下载大小上限，没有保存为完整文件。',
+    'private': '现有工具报告此内容需要访问权限；没有下载或绕过登录。',
+    'rate_limited': '平台限制了请求频率，请稍后再试。',
+    'deleted': '平台报告此内容已删除或失效。',
+    'not_found': '平台返回内容不存在或链接已失效。',
+    'unsupported_platform': '这个链接尚无对应的平台工具。',
+    'unavailable': '现有平台工具未取得可验证的公开内容；可能是页面结构或访问限制，不能断言服务器拒绝。',
+    'resolution_failed': '现有平台工具解析失败，尚未取得文件。',
+    'current_authority_required': '本次转链接的固定聊天授权不可用。',
+}
+
+
+class LinkHost:
+    def __init__(self, fetcher, core, blob_root, retention_root, *, clock=None):
+        self.fetcher, self.core = fetcher, core
+        self.blob_root, self.retention_root = Path(blob_root), Path(retention_root)
+        self.clock = clock or (lambda: datetime.now(timezone.utc))
+        if not self.blob_root.is_absolute() or not self.blob_root.is_dir() or self.blob_root.resolve() != self.blob_root:
+            raise ValueError('link_blob_root_invalid')
+
+    def create(self, url, channel, share, *, requested_outputs=()):
+        target = share.channels.get(channel)
+        if not target or not target[1]:
+            return dict(status='needs_authorization', reason='channel_unconfigured',
+                        message='本次转链接的固定聊天未配置；尚未调用平台。', files=[], cards_delivered=False)
+        binding = HostBinding('share-channel:' + target[1], 'link-request:' + uuid.uuid4().hex, uuid.uuid4().hex)
+        deadline=time.monotonic()+150  # leaves room for blocked I/O and response before MCP's 240s
+        authority = _InvocationAuthority(binding, deadline)
+        locators = EphemeralLocators(binding, clock=self.clock)
+        fetcher=SecureFetcher(self.fetcher.root, resolver=self.fetcher.resolver, transport=self.fetcher.transport,
+            clock=self.clock,max_bytes=self.fetcher.max_bytes,max_redirects=self.fetcher.max_redirects,deadline=deadline)
+        providers = provider_registry(fetcher, locators, clock=self.clock)
+        retention = Retention(self.retention_root, authority, existing_records=_SnapshotRecords(share.store))
+        from .document_deriver import NativeDocumentDeriver
+        narrow=callable(getattr(self.core,'adopt_staged',None))
+        original_stages={}
+        def resolve_original(material):
+            exact,stage=original_stages[material.sha256]
+            if material!=exact:raise PermissionError('original_identity_mismatch')
+            fetcher.verify(stage)
+            return fetcher.root/stage.name
+        service = LinkIntakeService(providers, fetcher, self.core, retention, binding, locators, clock=self.clock,
+            deriver=NativeDocumentDeriver(fetcher.root if narrow else self.blob_root,binding,target[1],
+                resolve_original=resolve_original if narrow else None))
+        receipts, files, sends = [], [], []
+        derivation_complete=True
+        try:
+            if not any(p.can_handle(url) for p in providers.providers.values()):
+                return dict(status='unavailable', reason='unsupported_platform', message=MESSAGES['unsupported_platform'],
+                            files=[], cards_delivered=False)
+            resolved = service.resolve(url)
+            receipts.append(resolved.to_dict())
+            if resolved.status != 'ok':
+                return dict(status=resolved.status, reason=resolved.reason,
+                            message=MESSAGES.get(resolved.reason, MESSAGES['resolution_failed']),
+                            phases=receipts, files=[], cards_delivered=False)
+            resolution = resolved.result
+            if len(resolution.candidates) > 16:
+                return dict(status='unavailable', reason='candidate_limit', message='文件候选超过单次16个上限。',
+                            phases=receipts, files=[], cards_delivered=False)
+            for candidate in resolution.candidates:
+                if time.monotonic()>=deadline:
+                    receipts.append(dict(phase='fetch',status='unavailable',reason='request_deadline'))
+                    break
+                acquired = service.fetch(resolution, [candidate.candidate_id])[0]
+                receipts.append(acquired.to_dict())
+                if acquired.status != 'ok':
+                    continue
+                adopted = service.adopt(acquired.result)
+                receipts.append(adopted.to_dict())
+                if adopted.status != 'ok':
+                    continue
+                original = retention.get(adopted.result, binding, 'export')
+                stage=service._staged[acquired.result]['stage']
+                if narrow:
+                    original_stages[original.sha256]=(original,stage)
+                    source=resolve_original(original)
+                else:source = self.blob_root / original.blob_ref
+                # Core names originals by SHA256; no model paths or symlinks.
+                if not re.fullmatch('[0-9a-f]{64}', original.blob_ref):
+                    raise ValueError('invalid_core_blob')
+                name = candidate.original_name or candidate.candidate_id + {
+                    'text/html': '.html', 'application/json': '.json', 'video/mp4': '.mp4',
+                    'image/jpeg': '.jpg', 'image/png': '.png', 'image/webp': '.webp',
+                    'audio/mp4': '.m4a', 'audio/mpeg': '.mp3', 'text/plain': '.txt',
+                    'text/vtt': '.vtt'}.get(candidate.mime, '.bin')
+                name = re.sub(r'[\x00-\x1f/\\]', '_', name)[:180]
+                meta = share.store.create_file(source, dict(source_type=resolution.source, title=resolution.title or resolution.source,
+                    display_filename=name, content_type=original.mime, material_ref=original.to_dict(),
+                    host_binding=vars(binding), channel=channel), self.clock(), expected_sha256=original.sha256)
+                retention.get(adopted.result, binding, 'export')
+                link, exp = signer.download_url(share.public_base, share.secret, meta['snapshot_id'], self.clock())
+                card = cards._card('📎 文件已取得', 'blue', '**%s**\n%s\n\n[下载文件](%s)\n\n下载链接1小时后失效。' % (
+                    cards._md(name), cards._size(meta['size_bytes']), link))
+                retention.get(adopted.result, binding, 'export')
+                message_id = share._send(channel, card, 'si-dl-' + meta['snapshot_id'])
+                sends.append(bool(message_id))
+                files.append(dict(snapshot_id=meta['snapshot_id'], filename=name, mime=original.mime,
+                    size_bytes=meta['size_bytes'], download_url=link,
+                    download_expires_at=datetime.fromtimestamp(exp, timezone.utc).isoformat(),
+                    material_ref=original.to_dict(), delivery_message_id=message_id))
+                if requested_outputs:
+                    derived=service.derive(adopted.result,requested_outputs)
+                    # Parser text is saved as a file; never emit the whole text
+                    # in the MCP receipt/context or label it as original bytes.
+                    receipt=derived.to_dict()
+                    data=(receipt.get('result') or {}).get('data') or {}
+                    text=data.get('text')
+                    if isinstance(receipt.get('result'),dict):
+                        result=dict(receipt['result']);result['data']=derivation_receipt_data(data);receipt['result']=result
+                    receipts.append(receipt)
+                    if derived.status not in ('ok','partial') or not isinstance(text,str) or not text.strip():
+                        derivation_complete=False
+                        continue
+                    retention.get(adopted.result,binding,'export')
+                    derived_name=Path(name).stem+'-document.txt'
+                    dm=share.store.create(text.encode('utf-8'),dict(source_type=resolution.source,
+                        title=resolution.title or resolution.source,display_filename=derived_name,
+                        content_type='text/plain',representation='derived_document',
+                        derived_from=original.to_dict(),channel=channel),self.clock())
+                    dl,de=signer.download_url(share.public_base,share.secret,dm['snapshot_id'],self.clock())
+                    dc=cards._card('📄 文本转换文件','blue','**%s**\n由原文件提取文本；状态：%s。\n\n[下载文件](%s)' % (
+                        cards._md(derived_name),derived.status,dl))
+                    retention.get(adopted.result,binding,'export')
+                    did=share._send(channel,dc,'si-dl-'+dm['snapshot_id']);sends.append(bool(did))
+                    files.append(dict(snapshot_id=dm['snapshot_id'],filename=derived_name,mime='text/plain',
+                        size_bytes=dm['size_bytes'],download_url=dl,
+                        download_expires_at=datetime.fromtimestamp(de,timezone.utc).isoformat(),
+                        representation='derived_document',derived_from=original.to_dict(),delivery_message_id=did))
+                    if derived.status!='ok':derivation_complete=False
+            originals=[f for f in files if f.get('representation')!='derived_document']
+            complete = len(originals) == len(resolution.candidates) and bool(originals) and derivation_complete
+            # A watch-page original is a real HTML file, never a video download.
+            message = '已取得%s个原始文件。' % len(originals) if files else '未取得文件，请查看各阶段失败回执。'
+            if len(files)>len(originals):message+=' 另生成%s个派生文本文件。' % (len(files)-len(originals))
+            reason=next((r.get('reason') for r in receipts if r.get('status')!='ok' and r.get('reason')),None)
+            if not files and reason in MESSAGES:message=MESSAGES[reason]
+            if requested_outputs and not derivation_complete:message+=' 所请求的转换未全部完成，请查看转换回执。'
+            return dict(status='ok' if complete else 'partial' if files else 'failed', source=resolution.source,
+                        message=message, reason=reason, representation='originals_and_derivations' if requested_outputs else 'originals', phases=receipts, files=files,
+                        cards_delivered=bool(sends) and all(sends))
+        except Exception:
+            return dict(status='partial' if files else 'failed', reason='file_export_failed',
+                        message='文件导出失败；已取得的原件保留，未确认的投递不会标成成功。',
+                        phases=receipts, files=files, cards_delivered=False)
+        finally:
+            if narrow:
+                for entry in tuple(service._staged.values()):
+                    if entry['state']=='adopted':
+                        try:fetcher.discard(entry['stage'])
+                        except Exception:pass  # never delete a changed/unknown path
+            for token in tuple(service._staged):
+                service.discard_unadopted(token)
+            authority.active = False
+            service.gc()
+
+
+def build_link_host(env, store):
+    required = ('SHARE_INTAKE_ADOPTER_SOCKET', 'ASSISTHUB_BLOB_DIR')
+    if not all(env.get(key) for key in required):
+        return None
+    from .original_adopter import AdoptionClient
+    stage=Path(env.get('SHARE_INTAKE_STAGING_DIR') or str(store.root.parent/'staging'))
+    stage.mkdir(mode=0o700,parents=True,exist_ok=True)
+    return LinkHost(SecureFetcher(stage),
+                    AdoptionClient(env['SHARE_INTAKE_ADOPTER_SOCKET'],stage), env['ASSISTHUB_BLOB_DIR'],
+                    store.root.parent / 'link-retained')

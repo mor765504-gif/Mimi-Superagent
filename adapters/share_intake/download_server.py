@@ -26,7 +26,7 @@ from . import signer
 from .cache import ID_RE, SnapshotMissing
 
 DOWNLOAD_PATH = re.compile(r"^%s(si_[0-9a-f]{16})$" % re.escape(signer.PATH_PREFIX))
-OPS = ("ping", "create", "apply", "dismiss")
+OPS = ("ping", "create", "link_create", "apply", "dismiss")
 CHANNELS = ("secretary", "link")
 GC_INTERVAL_S = 3600
 HEALTH_INTERVAL_S = 60  # well inside Core's 180 s staleness window
@@ -46,23 +46,40 @@ def download_response(store, secret, path_and_query, now):
     if verdict == "expired":
         return 410, {}, "这个下载链接已过期。\n".encode("utf-8")
     try:
-        data, meta = store.markdown(snapshot_id)
+        data, meta = store.payload(snapshot_id)
     except SnapshotMissing:
         return 404, {}, b"not found\n"
     name = meta.get("display_filename") or "conversation.md"
+    binary = meta.get("payload_filename") == "original"
+    document = meta.get('representation')=='derived_document' and meta.get('content_type')=='text/plain'
     return 200, {
-        "Content-Type": "text/markdown; charset=utf-8",
-        "Content-Disposition": "attachment; filename=\"conversation.md\"; filename*=UTF-8''%s" % quote(name),
+        "Content-Type": meta.get("content_type") if binary else 'text/plain' if document else "text/markdown; charset=utf-8",
+        "Content-Disposition": "attachment; filename=\"%s\"; filename*=UTF-8''%s" % ("download" if binary else 'document.txt' if document else "conversation.md", quote(name)),
         "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff",
         "Content-Length": str(len(data))}, data
 
 
 def make_http_handler(store, secret, now=lambda: datetime.now(timezone.utc)):
+    # Hold through write: slow clients retain response bytes until completion.
+    # One bounded 100MiB payload stays within the existing 256MiB service cap.
+    downloads = threading.BoundedSemaphore(1)
     class Handler(BaseHTTPRequestHandler):
         server_version = "share-intake"
         sys_version = ""
 
         def do_GET(self):
+            if not downloads.acquire(blocking=False):
+                self.send_response(503)
+                self.send_header('Retry-After', '1')
+                self.send_header('Content-Length', '0')
+                self.end_headers()
+                return
+            try:
+                self._download()
+            finally:
+                downloads.release()
+
+        def _download(self):
             status, headers, body = download_response(store, secret, self.path, now())
             self.send_response(status)
             for k, v in headers.items():
@@ -89,11 +106,13 @@ def make_http_handler(store, secret, now=lambda: datetime.now(timezone.utc)):
 def handle_op(service, op, args):
     if op == "ping":
         return {"ok": True}
-    if op == "create":
+    if op in ("create", "link_create"):
         channel = args.get("channel") or "secretary"
         if channel not in CHANNELS:
             raise ValueError("unknown channel")
-        return service.create(str(args.get("url") or ""), channel)
+        if op == 'link_create':
+            return service.create(str(args.get('text') or ''),channel,requested_outputs=args.get('requested_outputs'))
+        return service.create(str(args.get('url') or ''),channel)
     if op == "apply":
         return service.apply(str(args.get("snapshot_id") or ""), str(args.get("proposal_set_hash") or ""),
                              args.get("proposal_ids") or None)

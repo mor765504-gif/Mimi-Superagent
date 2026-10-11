@@ -150,7 +150,7 @@ class InstagramProvider:
         self.page_fetcher = SecureFetcher(fetcher.root, resolver=fetcher.resolver,
                                          transport=fetcher.transport, clock=self.clock,
                                          max_bytes=min(_PAGE_LIMIT, fetcher.max_bytes),
-                                         max_redirects=fetcher.max_redirects)
+                                         max_redirects=fetcher.max_redirects,deadline=fetcher.deadline)
 
     @staticmethod
     def canonicalize(url):

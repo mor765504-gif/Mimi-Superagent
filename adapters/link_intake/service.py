@@ -175,7 +175,7 @@ class LinkIntakeService:
                 url=self.locators.resolve(candidate.locator,binding=self.binding)
                 stage=self.fetcher.fetch(candidate,url)
                 self.fetcher.verify_representation(stage,candidate.mime)
-                if candidate.mime=='text/html':
+                if candidate.mime in ('text/html','application/json'):
                     parser_stage=stage; stage=replace(parser_stage)
                     try:
                         if self.providers.validate_original(resolution,candidate,parser_stage) is not None:
@@ -200,9 +200,17 @@ class LinkIntakeService:
                     receipts.append(Receipt('fetch','failed',reason='semantic_validation_failed' if cleaned else 'staging_cleanup_failed'))
             except FetchError as exc:
                 cleaned=stage is None or self._discard_stage(stage)
+                try:code=getattr(exc,'http_status',None)
+                except Exception:code=None
+                if cleaned and type(code) is int and 100<=code<=599:
+                    reason=('http_access_denied' if code in (401,403) else 'not_found' if code in (404,410)
+                            else 'rate_limited' if code==429 else 'http_unavailable')
+                    receipts.append(Receipt('fetch','needs_authorization' if code in (401,403) else 'unavailable',reason=reason))
+                    continue
                 reason='fetch_failed'
                 if (type(exc) is FetchError and len(exc.args)==1 and type(exc.args[0]) is str
-                        and exc.args[0] in ('representation_mismatch','response_media_type_invalid')):
+                        and exc.args[0] in ('representation_mismatch','response_media_type_invalid',
+                                            'unsafe_address','size_limit','request_deadline')):
                     reason=exc.args[0]
                 receipts.append(Receipt('fetch','failed',reason=reason if cleaned else 'staging_cleanup_failed'))
             except Exception:
@@ -216,6 +224,18 @@ class LinkIntakeService:
             return True
         except Exception:
             return False
+    def discard_unadopted(self,staged_ref):
+        """Host teardown for a known no-effect acquisition; unknown adoption stays.
+
+        Only fetched/explicitly rejected Core requests may be disposed before
+        expiry. Never delete adopted originals or uncertain/in-flight stages.
+        """
+        entry=self._staged.get(staged_ref)
+        if entry is None or entry['state']!='fetched' or entry['material'] is not None:
+            return False
+        if not self._discard_stage(entry['stage']):return False
+        del self._staged[staged_ref]
+        return True
     def adopt(self,staged_ref):
         if not isinstance(staged_ref,str) or staged_ref not in self._staged:
             return Receipt('adopt','failed',reason='unknown_staged_ref')
@@ -236,7 +256,7 @@ class LinkIntakeService:
                     self.fetcher.verify_representation(stage,candidate.mime)
                     if resolution not in self._resolved or candidate not in resolution.candidates:
                         raise ProviderResolutionError('unavailable')
-                    if candidate.mime=='text/html':
+                    if candidate.mime in ('text/html','application/json'):
                         parser_stage=stage; stage=replace(parser_stage)
                         try:
                             if self.providers.validate_original(resolution,candidate,parser_stage) is not None:
@@ -264,9 +284,13 @@ class LinkIntakeService:
                         'url':resolution.canonical_url,'access':resolution.access}
                 # Only the existing finite host service; never inline bytes/base64.
                 entry['state']='unknown'
-                result=self.core.service('materials','adopt_original',{
+                args={
                     'staged_name':stage.name,'declared_mime':candidate.mime,
-                    'original_name':candidate.original_name,'source_ref':source})
+                    'original_name':candidate.original_name,'source_ref':source}
+                # A separate narrow host may receive the already-verified FD.
+                # Existing same-UID Core hosts retain their original port.
+                adopter=getattr(self.core,'adopt_staged',None)
+                result=adopter(stage,args) if callable(adopter) else self.core.service('materials','adopt_original',args)
                 if (not isinstance(result,dict) or set(result)!={'sha256','media_type','bytes','blob_ref'}
                         or result['sha256']!=stage.sha256 or result['media_type']!=candidate.mime
                         or type(result['bytes']) is not int or result['bytes']!=stage.bytes

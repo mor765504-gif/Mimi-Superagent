@@ -290,6 +290,7 @@ class YouTubeProvider:
                 fetcher.root, resolver=fetcher.resolver, transport=fetcher.transport,
                 clock=fetcher.clock, max_bytes=min(fetcher.max_bytes, PAGE_MAX_BYTES),
                 max_redirects=fetcher.max_redirects,
+                deadline=fetcher.deadline,
             )
             if bounded.root_identity != fetcher.root_identity:
                 raise FetchError('staging_changed')

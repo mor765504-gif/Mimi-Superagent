@@ -15,6 +15,8 @@ import re
 import socket
 import ssl
 import stat
+import threading
+import time
 import uuid
 from urllib.parse import urljoin
 from .contracts import Candidate, ContractError, safe_url, instant
@@ -88,8 +90,9 @@ def _response_media_type(values):
     return media_type
 
 class _Response:
-    def __init__(self,response,connection):
+    def __init__(self,response,connection,*,socket=None,timer=None):
         self.response=response; self.connection=connection
+        self.socket=socket; self.timer=timer; self.deadline=None
         self.status=response.status
         try:
             headers=response.getheaders()
@@ -101,30 +104,53 @@ class _Response:
         except Exception:
             self.close()
             raise
-    def read(self,size): return self.response.read(size)
+    def set_deadline(self,deadline): self.deadline=deadline
+    def read(self,size):
+        if self.deadline is not None:
+            remaining=self.deadline-time.monotonic()
+            if remaining<=0: raise FetchError('request_deadline')
+            if self.socket is not None:self.socket.settimeout(remaining)
+        # read(n) can wait for n bytes across indefinitely many short recv calls.
+        # read1 returns available bytes after at most one buffered socket read.
+        return self.response.read1(size)
     def close(self):
+        if self.timer is not None:self.timer.cancel()
         try: self.response.close()
         finally: self.connection.close()
 
 class PinnedHTTPTransport:
     def __init__(self,timeout=30): self.timeout=timeout
-    def open(self,url,addresses):
+    def open(self,url,addresses,*,deadline=None):
         parsed=safe_url(url,ephemeral=True)
         host=parsed.hostname.encode('idna').decode('ascii')
         port=parsed.port or (443 if parsed.scheme=='https' else 80)
         # Do not permit http.client to resolve the hostname a second time.
-        connection=http.client.HTTPConnection(host,port,timeout=self.timeout)
-        sock=None
+        timeout=self.timeout if deadline is None else min(self.timeout,deadline-time.monotonic())
+        if timeout<=0:raise FetchError('request_deadline')
+        connection=http.client.HTTPConnection(host,port,timeout=timeout)
+        sock=None;timer=None
         try:
-            sock=socket.create_connection((addresses[0],port),timeout=self.timeout)
+            sock=socket.create_connection((addresses[0],port),timeout=timeout)
             if parsed.scheme=='https':
-                sock=ssl.create_default_context().wrap_socket(sock,server_hostname=host)
+                sock=ssl.create_default_context().wrap_socket(sock,server_hostname=host,do_handshake_on_connect=False)
+            if deadline is not None:
+                remaining=deadline-time.monotonic()
+                if remaining<=0:raise FetchError('request_deadline')
+                # Also bound response-header trickles and blocked body I/O.
+                pinned=sock
+                def interrupt():
+                    try:pinned.shutdown(socket.SHUT_RDWR)
+                    except OSError:pass
+                timer=threading.Timer(remaining,interrupt);timer.daemon=True;timer.start()
+                sock.settimeout(min(self.timeout,remaining))
+            if parsed.scheme=='https':sock.do_handshake()
             connection.sock=sock
             target=parsed.path or '/'
             if parsed.query: target+='?'+parsed.query
             connection.request('GET',target,headers={'Accept-Encoding':'identity','Connection':'close'})
-            return _Response(connection.getresponse(),connection)
+            return _Response(connection.getresponse(),connection,socket=sock,timer=timer)
         except Exception:
+            if timer is not None:timer.cancel()
             connection.close()
             if sock is not None: sock.close()
             raise
@@ -132,9 +158,22 @@ class PinnedHTTPTransport:
 def system_resolver(host,port):
     return tuple({row[4][0] for row in socket.getaddrinfo(host,port,type=socket.SOCK_STREAM)})
 
+def open_transport(transport,url,addresses,deadline=None):
+    """Propagate host deadlines through explicitly supporting policy wrappers.
+
+    Legacy injected transports retain their two-argument privileged port.
+    Never bypass a custom transport's open method to invoke a native base.
+    """
+    bounded=getattr(transport,'open_with_deadline',None)
+    if deadline is not None and callable(bounded):
+        return bounded(url,addresses,deadline=deadline)
+    if getattr(transport.open,'__func__',None) is PinnedHTTPTransport.open:
+        return transport.open(url,addresses,deadline=deadline)
+    return transport.open(url,addresses)
+
 class SecureFetcher:
     def __init__(self,staging_dir,*,resolver=system_resolver,transport=None,clock=None,
-                 max_bytes=100*1024*1024,max_redirects=5):
+                 max_bytes=100*1024*1024,max_redirects=5,deadline=None):
         self.root=Path(staging_dir)
         fd=private_root(self.root); self.root_identity=fingerprint(os.fstat(fd))[:2]; os.close(fd)
         if type(max_bytes) is not int or max_bytes<=0 or type(max_redirects) is not int or not 0<=max_redirects<=10:
@@ -142,6 +181,12 @@ class SecureFetcher:
         self.resolver=resolver; self.transport=transport or PinnedHTTPTransport()
         self.clock=clock or (lambda:datetime.now(timezone.utc))
         self.max_bytes=max_bytes; self.max_redirects=max_redirects
+        if deadline is not None and type(deadline) not in (int,float):
+            raise ValueError('fetch_deadline_invalid')
+        self.deadline=deadline
+    def _check_deadline(self):
+        if self.deadline is not None and time.monotonic()>=self.deadline:
+            raise FetchError('request_deadline')
     def _root_fd(self):
         fd=private_root(self.root)
         if fingerprint(os.fstat(fd))[:2]!=self.root_identity:
@@ -166,13 +211,18 @@ class SecureFetcher:
         except (ContractError,ValueError,OSError,UnicodeError) as exc:
             raise FetchError('unsafe_url_or_dns') from exc
     def fetch(self,candidate,url):
+        self._check_deadline()
         if not isinstance(candidate,Candidate): raise FetchError('candidate_required')
         if self.clock()>=instant(candidate.expires_at): raise FetchError('candidate_expired')
         response=None; root_fd=None; name=None; completed=False
         try:
             for hop in range(self.max_redirects+1):
+                self._check_deadline()
                 addresses=self._addresses(url)
-                response=self.transport.open(url,addresses)
+                self._check_deadline()
+                response=open_transport(self.transport,url,addresses,self.deadline)
+                self._check_deadline()
+                if isinstance(response,_Response):response.set_deadline(self.deadline)
                 if response.status not in (301,302,303,307,308): break
                 location=response.headers.get('location')
                 response.close(); response=None
@@ -204,7 +254,9 @@ class SecureFetcher:
             digest=hashlib.sha256(); total=0
             with os.fdopen(fd,'wb') as output:
                 while True:
+                    self._check_deadline()
                     chunk=response.read(min(65536,self.max_bytes-total+1))
+                    self._check_deadline()
                     if not chunk: break
                     if not isinstance(chunk,bytes): raise FetchError('invalid_stream')
                     total+=len(chunk)
@@ -217,7 +269,9 @@ class SecureFetcher:
             stage=VerifiedStage(name,digest.hexdigest(),total,fingerprint(info),self.clock().isoformat(),response_media_type)
             completed=True; return stage
         except FetchError: raise
-        except Exception as exc: raise FetchError('download_failed') from exc
+        except Exception as exc:
+            self._check_deadline()
+            raise FetchError('download_failed') from exc
         finally:
             if response is not None: response.close()
             if root_fd is not None:

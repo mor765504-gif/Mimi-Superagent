@@ -8,7 +8,8 @@ HTML defaults to public unauthenticated pages; host-owned private page transport
 must set html_access='private'. JSON requires known subreddit_type metadata.
 
 JSON sources are original Listing bytes (application/json), not extracted prose.
-Core JSON adoption is a separate integration gap in the frozen foundation.
+JSON adoption revalidates the final Listing identity and access before Core's
+separate bounded syntax check stores its unchanged original bytes.
 HTML uses canonical/OG metadata; it never executes scripts. Media candidates are
 explicit direct URLs or previews, never invented audio or manifest downloads.
 Video fallback may be video-only: no muxing/audio completeness claim is made.
@@ -527,7 +528,7 @@ class RedditProvider:
 
     def validate_original(self, resolution: LinkResolution, candidate: Candidate,
                           stage: VerifiedStage) -> None:
-        """Read-only static HTML validation, not permission or completeness.
+        """Read-only final JSON/HTML validation, not permission or completeness.
 
         Reuse the bounded verified stage reader and identity/gate parser. No
         network, locator lookup, staging changes or comparison to inspected bytes.
@@ -540,15 +541,24 @@ class RedditProvider:
             resolution.validate()
             candidate.validate()
             target = _target(resolution.canonical_url)
-            if (resolution.source != 'reddit' or target.comment is not None
-                    or resolution.source_id != 't3_' + target.post
-                    or candidate not in resolution.candidates
-                    or candidate.candidate_id != 'source_html' or candidate.mime != 'text/html'):
+            source_id = 't1_' + target.comment if target.comment else 't3_' + target.post
+            if (resolution.source != 'reddit'
+                    or (target.comment is not None and candidate.mime != 'application/json')
+                    or resolution.source_id != source_id or candidate not in resolution.candidates
+                    or (candidate.candidate_id, candidate.mime) not in (
+                        ('source_html', 'text/html'), ('source_json', 'application/json'))):
                 raise ProviderResolutionError('unavailable')
             fetcher = self.fetcher if self.fetcher is not None else self._original_fetcher
             if not isinstance(fetcher, SecureFetcher):
                 raise ProviderResolutionError('unavailable')
             content = _read_page(fetcher, stage).decode('utf-8-sig')
+            if candidate.mime == 'application/json':
+                _, _, canonical, access = _json_post(json.loads(content), target)
+                if canonical != target.canonical:
+                    raise ProviderResolutionError('unavailable')
+                if access != resolution.access:
+                    raise ProviderResolutionError('private' if access == 'private' else 'unavailable')
+                return None
             page, canonical = _html_metadata(content, target)
             page.close()
             if (canonical != target.canonical or page.structure_invalid or page.structure
@@ -578,7 +588,7 @@ class RedditProvider:
         page_fetcher = SecureFetcher(fetcher.root, resolver=fetcher.resolver,
                                      transport=fetcher.transport, clock=fetcher.clock,
                                      max_bytes=min(PAGE_MAX_BYTES, fetcher.max_bytes),
-                                     max_redirects=fetcher.max_redirects)
+                                     max_redirects=fetcher.max_redirects,deadline=fetcher.deadline)
         if page_fetcher.root_identity != fetcher.root_identity:
             raise FetchError('staging_changed')
         page_url = target.canonical

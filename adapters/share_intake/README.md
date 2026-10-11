@@ -1,5 +1,110 @@
 # Share Intake (ChatGPT share link → 秘书系统)
 
+## Platform link host
+
+The same existing MCP/daemon now exposes `link_intake_create(text)` and selects
+the existing twelve leaves: Bilibili, Douyin, YouTube, X, Reddit, Xiaohongshu,
+Instagram, TikTok, WeChat, ChatGPT, Claude and Gemini. Chinese share prose and
+short URLs are accepted; multiple distinct links refuse. ChatGPT retains the
+Markdown/proposal/confirmation path. Other platforms acquire provider candidates
+through SecureFetcher, adopt original bytes through Core, then serve signed
+one-hour downloads from the existing 24-hour snapshot cache. Files are described
+by their actual representation; a page HTML is never claimed as a video.
+
+`link_host.py` is trusted single-user host assembly, not a new downloader. Only
+configured fixed channel targets and public provider resolutions are accepted;
+model input cannot choose owner, credentials, paths, delivery target or grant.
+Current invocation authority expires at teardown. Original retention consults
+the existing snapshot domain before narrow fallback; this grants no native
+multimodal, private-content or paid-model authorization. No analysis/model call
+is added for non-ChatGPT platforms. Unknown adoption stays for reconciliation;
+known no-effect acquisitions are discarded safely at teardown.
+
+An explicit `requested_outputs=["document"]` reuses the existing local native
+document parser and exports a separately marked TXT snapshot. Original files,
+parser gaps and conversion status remain separate. Unsupported requests return
+finite `blockers`, `requirements` and `operations_started=[]` in the conversion
+receipt, without starting any parser/provider job. This host never borrows a
+school multimodal binding.
+
+| Output/path | Present implementation and remaining blocker |
+|---|---|
+| `document` | Local native text/HTML/DOCX/PDF parsing; nontext and OCR gaps remain explicit. |
+| Claude/Gemini conversation | Existing leaf parsers; no controlled rendered-page acquisition wired to this daemon. Initial shell HTML is not conversation success. Claude also needs verified final-page identity when DOM canonical is absent. |
+| `transcript`, `ocr` | Existing native ASR/OCR code; no share-channel egress authorization, durable original registration, bound job/release lifecycle or provider/budget configuration. Not evidence of platform login or a mandatory fee. |
+| `translation` | No translation deriver and no target-language input. Implemented enum does not imply a working converter. An approved model/egress policy would also be needed for a future model implementation. |
+| `summary`, `evidence`, `frames` | No corresponding deriver wired to this share host. ChatGPT proposal analysis is a different existing path. |
+
+The original request is link/share text → existing provider → corresponding
+file → return to the same chat. Video, conversation and derivative targets must
+be assessed separately; downloading shell HTML does not satisfy them. Publishing
+the current patch does not implement the missing paths in this table.
+
+The host requires `SHARE_INTAKE_ADOPTER_SOCKET` and `ASSISTHUB_BLOB_DIR`.
+The network daemon keeps its existing `assisthub` UID and private staging/cache.
+`original_adopter.py` is a separate AF_UNIX-only process using Core's UID. It
+accepts only the configured worker peer UID and one read-only regular file FD,
+verifies bounded bytes and digest, copies into Core's unchanged 0700 staging,
+and invokes only `materials.adopt_original`. Input paths, arbitrary Core
+operations, delivery targets and inline/base64 contents are refused. Core's
+host socket remains 0600; the network daemon receives no host-socket or staging
+permission. Unknown outcomes preserve both stages without automatic resend.
+Core originals remain owner-only: export and local parsing use the worker's
+exact verified staged bytes after a matching Core adoption receipt, then clean
+only confirmed stages at teardown. The daemon needs no Core blob-file read grant.
+The new helper unit and its narrow socket capability require deployment review;
+the template masks Core database, blob paths and configuration secrets. No
+existing directory ownership migration is needed. Missing configuration returns
+`link_host_unconfigured` before platform calls.
+
+Acquisition has a 150-second monotonic budget (within MCP's 240-second timeout);
+busy requests refuse promptly. Actual HTTP downloads are limited to one active
+response through completion, keeping a bounded 100 MiB file within the existing
+256 MiB service cap. Platform login/challenge restrictions remain explicit.
+`cards_delivered` requires transport receipts; local/isolated delivery is not
+proof of real user receipt. A deployment and authorized private-chat canary
+remain separate release steps.
+
+### Isolated Linux permission probe
+
+Linux UID994/995 isolation passed on 2026-10-11 using the existing installed
+runtime and a fresh temporary Core. This does not prove systemd confinement,
+platform acceptance or user delivery. The standalone probe can be repeated after
+explicit authorization:
+
+`deploy/checks/link_intake_linux_probe.py --plan` prints the concrete scope without
+creating files or processes. Optimized Python is refused before probe execution
+so validation assertions cannot be skipped. After explicit approval, run the reviewed script on
+Linux with existing Core/worker IDs and their shared primary group:
+
+```bash
+sudo /opt/assisthub-lean/closeout-venv/bin/python -B /path/to/reviewed-repo/deploy/checks/link_intake_linux_probe.py \
+  --run --repo /path/to/reviewed-repo --core-uid 994 --worker-uid 995 --gid 984
+```
+
+Use the existing installed runtime containing `httpx`; system Python on the VPS
+lacks that dependency. This reuses installed packages without adding software.
+Root is needed only to chown new temporary directories and drop child UIDs/GIDs;
+no account, group, ACL, service or production directory/socket is changed. The
+probe uses a fresh temporary Core DB and local text fixture, checks actual Linux
+peer credentials, FD rejection/adoption, Core 0600 ownership, denied worker Core
+access, snapshot/download bytes and exact-stage native parsing, then removes its
+temporary tree. It makes no external calls or Feishu sends. It does not test the
+systemd sandbox, real platforms, the public download endpoint or user receipt.
+
+Activating the helper is a separate persistent capability change: install the
+reviewed unit and code over the current release while preserving its Moodle
+overlay; verify actual numeric IDs first. The helper runs as Core UID994/GID984,
+creates `/run/assisthub-original-adopter` 0750 and `adopt.sock` 0660, and accepts
+only peer UID995 for bounded `materials.adopt_original`. Keep Core host socket
+0600, Core staging 0700 and Core blobs owner-only; no UID/group migration or Core
+restart. Configure the existing share daemon's adopter socket and its own 0700
+worker staging; start helper, then restart only share/reload its MCP as needed.
+Review effective systemd confinement independently. Rollback removes the added
+share binding and stops/disables the helper; preserve originals/snapshots and
+unknown stages for reconciliation. Real Feishu verification still needs an
+explicit chat target and one-send authorization.
+
 The user sends the secretary a `https://chatgpt.com/share/...` link. The secretary answers with a Markdown download link, then says which parts of the conversation are worth recording, and writes only what the user confirms.
 
 ```text

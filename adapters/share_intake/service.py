@@ -58,7 +58,7 @@ class ShareIntake:
     means no cards are delivered there (Hermes then writes the answer itself)."""
 
     def __init__(self, store, secret, public_base, core, chat=None, channels=None,
-                 fetch=extractor.fetch_share, proxy=None, now=_now):
+                 fetch=extractor.fetch_share, proxy=None, now=_now, link_host=None):
         self.store, self.secret, self.public_base = store, secret, public_base
         self.core, self.chat = core, chat
         self.channels = {k: v for k, v in (channels or {}).items() if v and v[0] and v[1]}
@@ -68,6 +68,8 @@ class ShareIntake:
         # read/validate/Core/persist sequence, including the store's fixed temp
         # filename. Different snapshots also queue; no keyed-lock lifecycle.
         self._apply_lock = threading.Lock()
+        self.link_host = link_host
+        self._link_lock = threading.Lock()
 
     # ---- delivery ---------------------------------------------------------------
     def _send(self, channel, card, uuid):
@@ -111,7 +113,37 @@ class ShareIntake:
                 return meta
         return None
 
-    def create(self, url, channel=DEFAULT_CHANNEL):
+    def create(self, url, channel=DEFAULT_CHANNEL, *, requested_outputs=None):
+        from .link_host import extract_url
+        from adapters.link_intake.service import OUTPUTS
+        if (requested_outputs is not None and (not isinstance(requested_outputs,list)
+                or len(requested_outputs)>7 or any(type(x) is not str or x not in OUTPUTS for x in requested_outputs)
+                or len(set(requested_outputs))!=len(requested_outputs))):
+            return {'status':'failed','reason':'outputs_invalid','message':'转换输出类型无效，尚未调用平台。'}
+        try:
+            url = extract_url(url)
+        except ValueError as exc:
+            return {"status": "failed", "reason": str(exc), "message": "请发送一个链接；多个链接请分别发送。"}
+        try:
+            extractor.check_share_url(url)
+        except extractor.ShareError:
+            from .link_host import supported_url
+            if not supported_url(url):
+                return {"status": "failed", "reason": "invalid_url", "message": "这个链接尚无对应的平台工具。"}
+            if self.link_host is None:
+                return {"status": "unavailable", "reason": "link_host_unconfigured",
+                        "message": "多平台转链接宿主未配置，尚未调用平台。"}
+            if not self._link_lock.acquire(blocking=False):
+                return {"status":"unavailable","reason":"link_busy","message":"另一个链接正在处理，请稍后再试。"}
+            try:
+                if requested_outputs:
+                    return self.link_host.create(url,channel,self,requested_outputs=requested_outputs)
+                return self.link_host.create(url, channel, self)
+            finally:
+                self._link_lock.release()
+        if requested_outputs and requested_outputs!=['document']:
+            return {'status':'needs_authorization','reason':'share_derivation_unconfigured',
+                'message':'现有ChatGPT入口只转换可见对话Markdown；所请求的其他转换未配置，尚未调用模型。'}
         now = self._now()
         channel = channel or DEFAULT_CHANNEL
         try:
@@ -392,5 +424,6 @@ def build(env, core, channels=None):
     chat = None
     if env.get("DEEPSEEK_API_KEY") and env.get("SHARE_INTAKE_MODEL"):
         chat = analyzer.DeepSeekChat(env["DEEPSEEK_API_KEY"], env["SHARE_INTAKE_MODEL"], env.get("DEEPSEEK_BASE_URL"))
+    from .link_host import build_link_host
     return ShareIntake(store, secret, env["SHARE_INTAKE_PUBLIC_BASE"], core, chat=chat, channels=channels,
-                       proxy=env.get("SHARE_INTAKE_HTTPS_PROXY") or None)
+                       proxy=env.get("SHARE_INTAKE_HTTPS_PROXY") or None, link_host=build_link_host(env, store))

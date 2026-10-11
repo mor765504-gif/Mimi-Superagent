@@ -18,10 +18,21 @@ PROTOCOL_VERSION = "2025-03-26"
 CREATE_TIMEOUT_S = 240.0  # fetch 2x20s + 3s, model 2x90s: under this bound
 
 TOOL_SPECS = [
+    {"name": "link_intake_create", "description":
+     "The user sent a link or Chinese share text from Bilibili, Douyin, YouTube, X, Reddit, Xiaohongshu, "
+     "Instagram, TikTok, WeChat, ChatGPT, Claude or Gemini. Selects the existing platform provider, acquires "
+     "original files and returns signed download links and delivery receipts. Do not use generic web fetch "
+     "for these links. Optional requested_outputs=['document'] reuses the native local document parser. "
+     "Transcript/OCR are not wired to this channel's authorized persistent multimodal jobs. Translation is not implemented; "
+     "other unsupported outputs return precise blockers without starting conversion. Original success does not mean conversion success.",
+     "inputSchema": {"type": "object", "properties": {"text": {"type": "string", "maxLength": 16384},
+        "requested_outputs": {"type":"array","maxItems":7,"uniqueItems":True,
+            "items":{"type":"string","enum":["document","transcript","summary","translation","ocr","evidence","frames"]}}},
+                     "required": ["text"], "additionalProperties": False}},
     {"name": "share_intake_create", "description":
      "The user sent a ChatGPT share link (https://chatgpt.com/share/...). Converts it to Markdown, sends the "
      "download card and the suggestions card to the user's Lark chat, and returns the link, the proposals and "
-     "proposal_set_hash. Use it only for such links, never for other URLs. Takes up to a few minutes.",
+     "proposal_set_hash. For other supported platform links use link_intake_create. Takes up to a few minutes.",
      "inputSchema": {"type": "object", "properties": {"url": {"type": "string"}}, "required": ["url"],
                      "additionalProperties": False}},
     {"name": "share_intake_apply", "description":
@@ -36,7 +47,7 @@ TOOL_SPECS = [
          "snapshot_id": {"type": "string"}, "proposal_set_hash": {"type": "string"}},
          "required": ["snapshot_id", "proposal_set_hash"], "additionalProperties": False}},
 ]
-OPS = {"share_intake_create": "create", "share_intake_apply": "apply", "share_intake_dismiss": "dismiss"}
+OPS = {"link_intake_create": "link_create", "share_intake_create": "create", "share_intake_apply": "apply", "share_intake_dismiss": "dismiss"}
 
 
 def _result(msg_id, result):
@@ -55,7 +66,7 @@ def handle_message(msg, client, channel="secretary"):
         if name not in OPS:
             return {"jsonrpc": "2.0", "id": msg_id, "error": {"code": -32602, "message": "unknown tool %r" % (name,)}}
         args = dict(params.get("arguments") or {})
-        if name == "share_intake_create":
+        if name in ("share_intake_create", "link_intake_create"):
             args["channel"] = channel  # which window's bot sends the cards: fixed per Hermes profile
         try:
             out, is_error = client.call(OPS[name], args), False

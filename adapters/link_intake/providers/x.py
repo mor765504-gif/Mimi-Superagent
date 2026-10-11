@@ -1,9 +1,10 @@
-"""Anonymous X embed metadata -> CDN image/progressive MP4 candidates.
+"""Anonymous X embed metadata -> CDN media or official oEmbed JSON originals.
 
 Native source: cdn.syndication.twimg.com/tweet-result. See fixtures/x/SOURCES.md
 for inspected source shapes and limits. No OAuth, guest activation, browser
-cookies, credential fallback or arbitrary HTTP. JSON is resolution diagnostics,
-never a disguised text/HTML original. Empty/TweetTombstone/error payloads cannot
+cookies, credential fallback or arbitrary HTTP. Legacy JSON is diagnostics;
+the documented public oEmbed response can be an application/json original,
+never disguised as text/HTML. Empty/TweetTombstone/error payloads cannot
 prove private/deleted/rate causes; they remain unavailable.
 
 The host supplies existing SecureFetcher/EphemeralLocators and owns authority.
@@ -17,7 +18,8 @@ import json
 import os
 import re
 import stat
-from urllib.parse import parse_qsl
+from html.parser import HTMLParser
+from urllib.parse import parse_qsl, urlencode
 
 from ..contracts import Candidate, LinkResolution, LINK_TTL_SECONDS, SHARE_TTL_SECONDS, instant, safe_url
 from ..errors import ProviderResolutionError
@@ -60,6 +62,70 @@ def _metadata(value):
     return value[:4096]
 
 
+def _oembed_url(source_id):
+    return 'https://publish.x.com/oembed?' + urlencode({
+        'url': 'https://x.com/i/status/' + source_id, 'omit_script': 'true', 'dnt': 'true'})
+
+
+class _EmbedBody(HTMLParser):
+    """Check the anonymous public fallback markup without executing it."""
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.stack, self.text, self.links = [], [], []
+        self.blocks, self.bad = 0, False
+
+    def handle_starttag(self, tag, attrs):
+        values = dict(attrs)
+        if tag not in ('blockquote', 'p', 'a', 'br') or len(values) != len(attrs):
+            self.bad = True
+        if tag == 'blockquote':
+            self.blocks += 1
+            if self.stack or 'twitter-tweet' not in values.get('class', '').split(): self.bad = True
+        elif not self.stack:
+            self.bad = True
+        if tag == 'a': self.links.append(values.get('href'))
+        if tag != 'br': self.stack.append(tag)
+
+    def handle_endtag(self, tag):
+        if tag == 'br': return
+        if not self.stack or self.stack.pop() != tag: self.bad = True
+
+    def handle_data(self, data):
+        if not self.stack and data.strip(): self.bad = True
+        if 'p' in self.stack: self.text.append(data)
+
+
+def _oembed_details(data, source_id):
+    try:
+        if (not isinstance(data, dict) or 'error' in data or 'errors' in data
+                or data.get('type') != 'rich' or data.get('version') != '1.0'
+                or data.get('provider_name') not in ('X', 'Twitter')
+                or data.get('provider_url') not in ('https://x.com', 'https://twitter.com')):
+            raise ValueError
+        post = safe_url(data['url']); author = safe_url(data['author_url'])
+        handle = author.path.removeprefix('/')
+        if (post.scheme != 'https' or author.scheme != 'https'
+                or post.hostname not in _HOSTS or author.hostname not in _HOSTS
+                or post.port is not None or author.port is not None or post.query or author.query
+                or not _HANDLE.fullmatch(handle) or post.path != '/' + handle + '/status/' + source_id):
+            raise ValueError
+        parser = _EmbedBody(); parser.feed(data['html']); parser.close()
+        title = _metadata(''.join(parser.text))
+        matching = []
+        for raw in parser.links:
+            try:
+                parsed = safe_url(raw)
+                if _source_id(raw) != source_id: raise ValueError
+            except (ValueError, TypeError, AttributeError):
+                continue
+            matching.append(parsed.scheme == 'https' and parsed.path == post.path and parsed.port is None)
+        if parser.bad or parser.stack or parser.blocks != 1 or title is None or matching != [True]:
+            raise ValueError
+        return handle, title
+    except (ValueError, KeyError, TypeError, AttributeError, RecursionError):
+        raise ProviderResolutionError('unavailable') from None
+
+
 class XProvider:
     def __init__(self, fetcher, locators, *, clock=None):
         if not isinstance(fetcher, SecureFetcher) or not isinstance(locators, EphemeralLocators):
@@ -83,11 +149,20 @@ class XProvider:
     def _read_page(self, source_id, expires_at):
         page_url = ('https://cdn.syndication.twimg.com/tweet-result?id=' + source_id
                     + '&lang=en&token=0')
+        return self._fetch_json(page_url, expires_at)
+
+    def _fetch_json(self, page_url, expires_at):
         # Internal fetch budget descriptor, never issued as a resolution candidate
-        # or entered in the locator vault. Only returned media use vault tokens.
+        # or entered in the locator vault. Returned originals use vault tokens.
         budget = Candidate('x_resolution_page', 'web', 'application/json', None,
                            'locator:x_resolution_page', expires_at)
         stage = self.fetcher.fetch(budget, page_url)
+        try:
+            return self._stage_json(stage)
+        finally:
+            self.fetcher.discard(stage)
+
+    def _stage_json(self, stage):
         try:
             if stage.bytes > _PAGE_LIMIT:
                 raise ProviderResolutionError('unavailable')
@@ -111,8 +186,18 @@ class XProvider:
             except (ValueError, UnicodeError, RecursionError):
                 raise ProviderResolutionError('unavailable') from None
             return data
-        finally:
-            self.fetcher.discard(stage)
+        except ProviderResolutionError: raise
+
+    def validate_original(self, resolution, candidate, stage):
+        if (resolution.source != 'x' or resolution.access != 'public'
+                or candidate.candidate_id != 'original_oembed' or candidate.mime != 'application/json'
+                or candidate not in resolution.candidates):
+            raise ProviderResolutionError('unavailable')
+        handle, title = _oembed_details(self._stage_json(stage), resolution.source_id)
+        if (resolution.canonical_url != 'https://x.com/' + handle + '/status/' + resolution.source_id
+                or resolution.author != handle or resolution.title != title):
+            raise ProviderResolutionError('unavailable')
+        return None
 
     def _representations(self, data, link_end, omitted):
         representations = []
@@ -242,7 +327,20 @@ class XProvider:
         link_end = min(snapshot_end, now + timedelta(seconds=LINK_TTL_SECONDS))
         if link_end <= now:
             raise ProviderResolutionError('unavailable')
-        data = self._read_page(source_id, link_end.isoformat())
+        try:
+            data = self._read_page(source_id, link_end.isoformat())
+        except FetchError as exc:
+            # The retired request shape gives a bad request, not an access grant.
+            # Only this observed 400 permits the documented anonymous oEmbed API.
+            if exc.http_status != 400: raise
+            raw_url = _oembed_url(source_id)
+            data = self._fetch_json(raw_url, link_end.isoformat())
+            handle, title = _oembed_details(data, source_id)
+            candidate = Candidate('original_oembed', 'text', 'application/json', source_id + '-oembed.json',
+                self.locators.issue(raw_url, link_end.isoformat()), link_end.isoformat())
+            self.unsupported_representations = ('media_unavailable',)
+            return LinkResolution('x', source_id, 'https://x.com/' + handle + '/status/' + source_id,
+                'text', title, handle, None, 'public', now.isoformat(), snapshot_end.isoformat(), (candidate,))
         # The positive proof is a complete matching Tweet returned by the fixed
         # anonymous public-embed source, not the absence of a private boolean.
         if (not isinstance(data, dict) or data.get('__typename') != 'Tweet'

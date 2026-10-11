@@ -1,0 +1,30 @@
+[Unit]
+Description=AssistHub original adoption (FD-only local capability)
+Requires=assisthub-core.service
+After=assisthub-core.service
+
+[Service]
+Type=simple
+User=assisthub-core
+Group=assisthub-core
+WorkingDirectory=/opt/assisthub-lean/current
+Environment=PYTHONPATH=core:.
+# Confirm worker numeric UID from the target host before activation (current VPS: 995).
+ExecStart=/usr/bin/python3 -m adapters.share_intake.original_adopter --socket /run/assisthub-original-adopter/adopt.sock --core-host-socket /run/assisthub-core/host.sock --core-stage /var/lib/assisthub-core/moodle-staging --worker-uid 995
+RuntimeDirectory=assisthub-original-adopter
+RuntimeDirectoryMode=0750
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateNetwork=true
+RestrictAddressFamilies=AF_UNIX
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/assisthub-core/moodle-staging
+InaccessiblePaths=-/var/lib/assisthub-core/core.db -/var/lib/assisthub-core/core.db-wal -/var/lib/assisthub-core/core.db-shm -/var/lib/assisthub-core/blobs -/var/lib/assisthub-share-intake -/etc/assisthub-core -/etc/assisthub-school -/etc/runcaihub -/proc
+MemoryMax=128M
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

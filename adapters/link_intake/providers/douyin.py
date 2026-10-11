@@ -7,7 +7,9 @@ No cookies, signatures/challenge solving, URL rewriting to remove watermarks,
 paid/app API fallback or HTTP implementation lives in this leaf.
 
 Parsed shapes: window._ROUTER_DATA.loaderData['video_*'].videoInfoRes.item_list,
-and native web JSON {status_code: 0, aweme_detail: {...}}. Access needs literal
+and native web JSON {status_code: 0, aweme_detail: {...}}. RENDER_DATA app.pathname
+is only an identity hint for the existing detail fallback, never media/access.
+Access needs literal
 status.is_private and status.is_delete; public also needs private_status=0.
 Unknown/error codes never declare private/deleted/rate_limited.
 
@@ -28,7 +30,7 @@ import json
 import os
 import re
 import stat
-from urllib.parse import parse_qsl, urlsplit
+from urllib.parse import parse_qsl, unquote, urlsplit
 
 from ..contracts import Candidate, LinkResolution, LINK_TTL_SECONDS, SHARE_TTL_SECONDS, safe_url
 from ..errors import ProviderResolutionError
@@ -60,13 +62,19 @@ class _Scripts(HTMLParser):
     def __init__(self):
         super().__init__(convert_charrefs=False)
         self.inside = False; self.scripts = []; self.parts = []
+        self.render_data = []; self.render = False
     def handle_starttag(self, tag, attrs):
-        if tag == 'script': self.inside = True; self.parts = []
+        if tag == 'script':
+            self.inside = True; self.parts = []
+            self.render = dict(attrs).get('id') == 'RENDER_DATA'
     def handle_data(self, data):
         if self.inside: self.parts.append(data)
     def handle_endtag(self, tag):
         if tag == 'script' and self.inside:
-            self.scripts.append(''.join(self.parts)); self.inside = False
+            text = ''.join(self.parts)
+            self.scripts.append(text)
+            if self.render: self.render_data.append(text)
+            self.inside = False
 
 
 def _unique_object(pairs):
@@ -79,6 +87,28 @@ def _unique_object(pairs):
 
 _DECODER = json.JSONDecoder(object_pairs_hook=_unique_object,
                            parse_constant=lambda value: (_ for _ in ()).throw(ValueError('invalid_json')))
+
+
+def _page_identity(text):
+    """A native relative pathname is an ID hint, never a video/access payload.
+
+    Resolve short-page shells through the existing detail endpoint. Do not scan
+    promotional URLs or app configuration for arbitrary numbers/media. Detail
+    identity and literal access checks still have to validate the hinted ID.
+    """
+    parser = _Scripts(); parser.feed(text); parser.close()
+    identities = set()
+    for script in parser.render_data:
+        data = _DECODER.decode(unquote(script, encoding='utf-8', errors='strict'))
+        app = data.get('app') if isinstance(data, dict) else None
+        if not isinstance(app, dict): raise ProviderResolutionError('unavailable')
+        path = app.get('pathname')
+        if path is None: continue
+        match = re.fullmatch('/video/(' + _ID + ')/?', path) if type(path) is str else None
+        if match is None: raise ProviderResolutionError('unavailable')
+        identities.add(match[1])
+    if len(identities) > 1: raise ProviderResolutionError('unavailable')
+    return next(iter(identities), None)
 
 
 def _native_payload(text):
@@ -169,7 +199,8 @@ class DouyinProvider:
                         raise FetchError('staged_file_changed')
                 if len(body) != stage.bytes or hashlib.sha256(body).hexdigest() != stage.sha256:
                     raise FetchError('staged_file_changed')
-                return _native_payload(body.decode('utf-8-sig'))
+                text = body.decode('utf-8-sig')
+                return _native_payload(text), _page_identity(text)
             finally:
                 if fd is not None: os.close(fd)
                 os.close(root_fd)
@@ -214,11 +245,16 @@ class DouyinProvider:
         try:
             now = self.clock()
             page_expiry = (now + timedelta(seconds=LINK_TTL_SECONDS)).isoformat()
-            payload = self._page(url, page_expiry)
+            payload, page_id = self._page(url, page_expiry)
             expected_id = parsed[1]
+            if expected_id and page_id and expected_id != page_id:
+                raise ProviderResolutionError('unavailable')
+            expected_id = expected_id or page_id
             if payload is None and expected_id is not None:
-                payload = self._page('https://www.douyin.com/aweme/v1/web/aweme/detail/?aweme_id=' + expected_id,
-                                     page_expiry)
+                payload, detail_page_id = self._page(
+                    'https://www.douyin.com/aweme/v1/web/aweme/detail/?aweme_id=' + expected_id, page_expiry)
+                if detail_page_id and detail_page_id != expected_id:
+                    raise ProviderResolutionError('unavailable')
             item = _detail(payload)
             source_id = item.get('aweme_id')
             if type(source_id) is not str or not re.fullmatch(_ID, source_id) or (expected_id and source_id != expected_id):

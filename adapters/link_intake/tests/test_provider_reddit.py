@@ -1258,7 +1258,7 @@ class RedditSemanticTests(unittest.TestCase):
         self.assertEqual(adopted.original.mime, 'image/png')
         self.assertEqual(self.service.read(adopted.result, lambda ref: (self.root / 'blobs' / ref.blob_ref).read_bytes()), png)
 
-    def test_true_json_remains_unsupported_adoption_without_relabeling(self):
+    def test_true_json_actual_core_adoption_without_relabeling(self):
         self.provider.page_format = 'json'
         body = (FIXTURES / 'text.json').read_bytes()
         self.queue(body, 'application/json')
@@ -1269,11 +1269,55 @@ class RedditSemanticTests(unittest.TestCase):
             receipt = self.service.fetch(resolution, ['source_json'])[0]
             self.assertEqual(receipt.status, 'ok')
             adopted = self.service.adopt(receipt.result)
-            self.assertEqual((adopted.status, adopted.reason), ('failed', 'core_adoption_rejected'))
-            self.assertIsNone(adopted.original)
+            self.assertEqual(adopted.status, 'ok', adopted)
+            self.assertEqual(adopted.original.mime, 'application/json')
             self.assertEqual(rpc.call_count, 1)
             self.assertEqual(rpc.call_args.args[2]['declared_mime'], 'application/json')
-            self.assertFalse(list((self.root / 'blobs').iterdir()) or list((self.root / 'retained').iterdir()))
+            self.assertEqual(self.service.read(adopted.result,
+                lambda ref: (self.root / 'blobs' / ref.blob_ref).read_bytes()), body)
+            self.assertFalse(list(self.stage_root.iterdir()))
+
+    def test_json_revalidates_identity_access_and_error_at_both_boundaries(self):
+        self.provider.page_format = 'json'
+        body = (FIXTURES / 'text.json').read_bytes()
+        wrong = json.loads(body)
+        wrong[0]['data']['children'][0]['data']['id'] = 'fff111'
+        private = json.loads(body)
+        private[0]['data']['children'][0]['data']['subreddit_type'] = 'private'
+        negatives = [(json.dumps(wrong).encode(), 'unavailable'),
+                     (json.dumps(private).encode(), 'private'),
+                     ((FIXTURES / 'deleted.json').read_bytes(), 'deleted'),
+                     ((FIXTURES / 'private_error.json').read_bytes(), 'private'),
+                     ((FIXTURES / 'rate_limit.json').read_bytes(), 'rate_limited'),
+                     (b'{broken', 'unavailable')]
+        for final, reason in negatives:
+            for phase in ('fetch', 'adopt'):
+                with self.subTest(phase=phase, reason=reason):
+                    self.queue(body, 'application/json')
+                    resolution = self.service.resolve(URL).result
+                    with patch.object(self.client, 'service', wraps=self.client.service) as rpc:
+                        if phase == 'fetch':
+                            self.queue(final, 'application/json')
+                            receipt = self.service.fetch(resolution, ['source_json'])[0]
+                        else:
+                            token, _ = self.inject(resolution, final)
+                            receipt = self.service.adopt(token)
+                        self.denied(receipt, reason)
+                        rpc.assert_not_called()
+
+    def test_comment_json_actual_core_adoption_and_readback(self):
+        self.provider.page_format = 'json'
+        body = (FIXTURES / 'comment.json').read_bytes()
+        self.queue(body, 'application/json')
+        resolution = self.service.resolve(COMMENT_URL).result
+        self.queue(body, 'application/json')
+        receipt = self.service.fetch(resolution, ['source_json'])[0]
+        self.assertEqual(receipt.status, 'ok')
+        adopted = self.service.adopt(receipt.result)
+        self.assertEqual(adopted.status, 'ok')
+        self.assertEqual(adopted.original.source_ref['source_id'], 't1_def456')
+        self.assertEqual(self.service.read(adopted.result,
+            lambda ref: (self.root / 'blobs' / ref.blob_ref).read_bytes()), body)
 
     def test_host_context_dependencies_support_actual_html_adoption(self):
         self.provider = RedditProvider(page_format='html')

@@ -362,8 +362,15 @@ class WeChatHTTPTests(unittest.TestCase):
         self.assert_no_stage()
 
     def test_bounded_page_limit_and_interruption_cleanup(self):
-        self.routes[ARTICLE_URL] = (200, b'x' * (2 * 1024 * 1024 + 1), {})
+        from adapters.link_intake.providers.wechat import PAGE_LIMIT
+        self.routes[ARTICLE_URL] = (200, b'x' * (PAGE_LIMIT + 1), {})
         with self.assertRaisesRegex(FetchError, 'size_limit'): self.provider.resolve(ARTICLE_URL, {})
+        self.assert_no_stage()
+
+    def test_native_article_above_two_mib_is_supported_with_bounded_limit(self):
+        body = fixture('article.html').replace(b'</body>', b'<!--' + b'x'*(3*1024*1024) + b'--></body>')
+        self.routes[ARTICLE_URL] = (200, body, {})
+        self.assertEqual(self.service.resolve(ARTICLE_URL).status, 'ok')
         self.assert_no_stage()
         self.routes[ARTICLE_URL] = (200, fixture('article.html'), {'Content-Length': '9999'})
         with self.assertRaises(FetchError): self.provider.resolve(ARTICLE_URL, {})
@@ -686,7 +693,9 @@ class WeChatSemanticTests(unittest.TestCase):
     def test_actual_refetched_page_limit_refusal_is_readonly_and_host_cleans(self):
         self.start_core()
         resolution = self.issued()
-        body = b'<!doctype html><html><body><div id="js_content">' + b'x' * (2 * 1024 * 1024) + b'</div></body></html>'
+        from adapters.link_intake.providers.wechat import PAGE_LIMIT
+        self.fetcher.max_bytes = PAGE_LIMIT + 1024
+        body = b'<!doctype html><html><body><div id="js_content">' + b'x' * PAGE_LIMIT + b'</div></body></html>'
         self.routes[ARTICLE_URL] = (200, body, {'Content-Type': 'text/html'})
         receipt = self.service.fetch(resolution, ['article'])[0]
         self.assertEqual((receipt.status, receipt.reason), ('unavailable', 'unavailable'))

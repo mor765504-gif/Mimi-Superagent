@@ -22,7 +22,7 @@ from ..errors import ProviderResolutionError
 from ..fetch import SecureFetcher, FetchError, fingerprint, private_root
 from ..locators import EphemeralLocators
 
-PAGE_LIMIT = 2 * 1024 * 1024
+PAGE_LIMIT = 8 * 1024 * 1024
 CANDIDATE_TTL = 600  # Host policy, not a claimed WeChat signed-URL expiry.
 _IMAGE_MIMES = {'png': 'image/png', 'jpeg': 'image/jpeg', 'jpg': 'image/jpeg',
                 'gif': 'image/gif', 'webp': 'image/webp'}
@@ -348,7 +348,7 @@ class WeChatProvider:
         fetcher = SecureFetcher(self.fetcher.root, resolver=self.fetcher.resolver,
                                 transport=self.fetcher.transport, clock=self.clock,
                                 max_bytes=min(PAGE_LIMIT, self.fetcher.max_bytes),
-                                max_redirects=self.fetcher.max_redirects)
+                                max_redirects=self.fetcher.max_redirects,deadline=self.fetcher.deadline)
         if fetcher.root_identity != self.fetcher.root_identity:
             raise FetchError('staging_changed')
         stage = fetcher.fetch(candidate, url)  # Actual FetchError status propagates.

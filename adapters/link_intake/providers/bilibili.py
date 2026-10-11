@@ -22,7 +22,7 @@ import stat
 from urllib.parse import parse_qsl, urlencode
 
 from ..contracts import Candidate, LinkResolution, safe_url, LINK_TTL_SECONDS, SHARE_TTL_SECONDS
-from ..fetch import SecureFetcher, FetchError, fingerprint
+from ..fetch import SecureFetcher, FetchError, fingerprint, open_transport
 from ..locators import EphemeralLocators
 from adapters.link_intake.errors import ProviderResolutionError
 
@@ -143,7 +143,9 @@ class _ResolutionTransport:
         self.api_url = api_url
         self.final_url = None
         self.failure = None
-    def open(self, url, addresses):
+    def open_with_deadline(self,url,addresses,*,deadline):
+        return self.open(url,addresses,deadline=deadline)
+    def open(self, url, addresses, *, deadline=None):
         try:
             if self.api_url is not None:
                 if url != self.api_url: raise ValueError('api_redirect')
@@ -155,7 +157,7 @@ class _ResolutionTransport:
             self.failure = 'bilibili_redirect_unsupported'
             raise BilibiliResolutionError(self.failure) from None
         self.final_url = url
-        response = self.transport.open(url, addresses)
+        response = open_transport(self.transport,url,addresses,deadline)
         if response.status in (404, 410): self.failure = 'bilibili_deleted_or_unavailable'
         elif response.status in (412, 429): self.failure = 'bilibili_rate_limited'
         elif response.status in (401, 403): self.failure = 'bilibili_access_denied'
@@ -220,7 +222,7 @@ class BilibiliProvider:
         wrapper = _ResolutionTransport(fetcher.transport, api_url=url if api else None)
         reader = SecureFetcher(fetcher.root, resolver=fetcher.resolver, transport=wrapper,
                                clock=fetcher.clock, max_bytes=min(fetcher.max_bytes, PAGE_LIMIT),
-                               max_redirects=min(fetcher.max_redirects, 5))
+                               max_redirects=min(fetcher.max_redirects, 5),deadline=fetcher.deadline)
         if reader.root_identity != fetcher.root_identity:
             raise BilibiliResolutionError('bilibili_resolution_fetch_failed')
         probe = Candidate('resolution-page', 'web', 'application/json' if api else 'text/html',

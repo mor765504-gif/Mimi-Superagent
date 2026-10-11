@@ -18,7 +18,7 @@ from urllib.parse import parse_qsl, unquote
 
 from ..contracts import Candidate, LinkResolution, safe_url, instant, LINK_TTL_SECONDS, SHARE_TTL_SECONDS
 from ..errors import ProviderResolutionError
-from ..fetch import SecureFetcher, FetchError, VerifiedStage, fingerprint
+from ..fetch import SecureFetcher, FetchError, VerifiedStage, fingerprint, open_transport
 from ..locators import EphemeralLocators
 
 PAGE_LIMIT = 2 * 1024 * 1024
@@ -59,13 +59,15 @@ class _PageTransport:
     def __init__(self, transport):
         self.transport = transport
         self.final_url = None
-    def open(self, url, addresses):
+    def open_with_deadline(self,url,addresses,*,deadline):
+        return self.open(url,addresses,deadline=deadline)
+    def open(self, url, addresses, *, deadline=None):
         try:
             _input(url, redirect=True)
             if safe_url(url, ephemeral=True).scheme != 'https': raise ValueError
         except ValueError:
             raise FetchError('page_target_refused') from None
-        response = self.transport.open(url, addresses)
+        response = open_transport(self.transport,url,addresses,deadline)
         if response.status == 200: self.final_url = url
         return response
 
@@ -278,7 +280,8 @@ class XiaohongshuProvider:
         if deadline <= start: raise ProviderResolutionError('unavailable')
         guard = _PageTransport(fetcher.transport)
         reader = SecureFetcher(fetcher.root, resolver=fetcher.resolver, transport=guard, clock=clock,
-                               max_bytes=min(fetcher.max_bytes,PAGE_LIMIT), max_redirects=fetcher.max_redirects)
+                               max_bytes=min(fetcher.max_bytes,PAGE_LIMIT), max_redirects=fetcher.max_redirects,
+                               deadline=fetcher.deadline)
         if reader.root_identity != fetcher.root_identity: raise ProviderResolutionError('unavailable')
         inspection = Candidate('inspect_page','web','text/html',None,'locator:inspection',deadline.isoformat())
         stage = None

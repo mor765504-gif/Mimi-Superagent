@@ -14,6 +14,7 @@ from pathlib import Path
 import tempfile
 import threading
 import unittest
+from urllib.parse import quote
 
 from adapters.link_intake.contracts import instant
 from adapters.link_intake.errors import ProviderResolutionError
@@ -188,6 +189,72 @@ class DouyinTests(unittest.TestCase):
         self.assertEqual(self.http.requests, ['/page', '/detail'])
         self.assertTrue(all(c.mime != 'application/json' for c in result.result.candidates))
         self.assertTrue(all(c.mime != 'text/plain' for c in result.result.candidates))
+    def render_shell(self, *paths):
+        return ('<html>' + ''.join('<script id="RENDER_DATA" type="application/json">' +
+            quote(json.dumps({'app': {'pathname': path, 'user': {'isLogin': False,
+                'statusCode': 8}}}), safe='') + '</script>' for path in paths) + '</html>').encode()
+    def test_short_render_path_uses_existing_detail_fallback(self):
+        short = 'https://v.douyin.com/AbC123/'
+        self.transport.map(short, '/short')
+        self.http.put('/short', b'redirect', 302, {'location': URL})
+        self.http.put('/page', self.render_shell('/video/' + ITEM))
+        receipt = self.service.resolve(short)
+        self.assertEqual(receipt.status, 'ok')
+        self.assertEqual(receipt.result.source_id, ITEM)
+        self.assertEqual(self.http.requests, ['/short', '/page', '/detail'])
+        self.assertEqual(list(self.stage.iterdir()), [])
+    def test_render_path_conflicts_or_non_video_identity_refused_before_detail(self):
+        short = 'https://v.douyin.com/AbC123/'
+        self.transport.map(short, '/page')
+        for paths in [('/video/' + ITEM, '/video/123'),
+                      ('https://evil.example/video/' + ITEM,),
+                      ('/user/' + ITEM,), ('/video/' + ITEM + '?id=123',)]:
+            with self.subTest(paths=paths):
+                self.http.requests.clear()
+                self.http.put('/page', self.render_shell(*paths))
+                receipt = self.service.resolve(short)
+                self.assertEqual((receipt.status, receipt.reason), ('unavailable', 'unavailable'))
+                self.assertEqual(self.http.requests, ['/page'])
+                self.assertEqual(list(self.stage.iterdir()), [])
+        self.http.put('/page', self.render_shell('/video/123'))
+        self.http.requests.clear()
+        self.failed('unavailable')
+        self.assertEqual(self.http.requests, ['/page'])
+    def test_render_identity_must_match_native_detail_after_short_fallback(self):
+        short = 'https://v.douyin.com/AbC123/'
+        self.transport.map(short, '/page')
+        self.http.put('/page', self.render_shell('/video/' + ITEM))
+        payload = self.payload('public.json'); payload['aweme_detail']['aweme_id'] = '123'
+        self.http.put('/detail', json.dumps(payload).encode())
+        receipt = self.service.resolve(short)
+        self.assertEqual((receipt.status, receipt.reason), ('unavailable', 'unavailable'))
+        self.assertEqual(self.http.requests, ['/page', '/detail'])
+        self.assertEqual(self.vault._entries, {})
+    def test_render_identity_must_match_existing_router_payload(self):
+        short = 'https://v.douyin.com/AbC123/'
+        self.transport.map(short, '/page')
+        self.http.put('/page', (FIXTURES / 'public.html').read_bytes() +
+            self.render_shell('/video/123'))
+        receipt = self.service.resolve(short)
+        self.assertEqual((receipt.status, receipt.reason), ('unavailable', 'unavailable'))
+        self.assertEqual(self.http.requests, ['/page'])
+        self.assertEqual(self.vault._entries, {})
+    def test_render_duplicate_keys_or_bad_encoding_refuse_and_same_identity_repeats_work(self):
+        short = 'https://v.douyin.com/AbC123/'
+        self.transport.map(short, '/page')
+        for raw in ['{"app":{"pathname":"/video/' + ITEM +
+                    '","pathname":"/video/123"}}', '%FF', '{']:
+            with self.subTest(raw=raw):
+                self.http.requests.clear()
+                self.http.put('/page', ('<script id="RENDER_DATA">' + raw + '</script>').encode())
+                receipt = self.service.resolve(short)
+                self.assertEqual((receipt.status, receipt.reason), ('unavailable', 'unavailable'))
+                self.assertEqual(self.http.requests, ['/page'])
+                self.assertEqual(list(self.stage.iterdir()), [])
+        self.http.put('/page', self.render_shell('/video/' + ITEM, '/video/' + ITEM))
+        self.http.requests.clear()
+        self.assertEqual(self.service.resolve(short).status, 'ok')
+        self.assertEqual(self.http.requests, ['/page', '/detail'])
     def test_http200_actual_leaf_payload_categories_and_sanitized_errors(self):
         for file, reason, status in [('private.json', 'private', 'needs_authorization'),
                 ('deleted.json', 'deleted', 'unavailable'), ('unknown.json', 'unavailable', 'unavailable'),
@@ -282,7 +349,8 @@ class DouyinTests(unittest.TestCase):
         self.http.put('/cover', b'optional failed', 503)
         result = self.service.resolve(URL)
         receipts = self.service.fetch(result.result, ['play', 'cover', 'download'])
-        self.assertEqual([r.status for r in receipts], ['ok', 'failed', 'ok'])
+        self.assertEqual([r.status for r in receipts], ['ok', 'unavailable', 'ok'])
+        self.assertEqual(receipts[1].reason, 'http_unavailable')
         self.assertTrue(all(r.original is None for r in receipts))
         self.assertEqual(len(list(self.stage.iterdir())), 2)
         for r in [receipts[0], receipts[2]]: self.fetcher.discard(self.service._staged[r.result]['stage'])

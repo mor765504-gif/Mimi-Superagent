@@ -146,7 +146,7 @@ class TikTokProvider:
         fetcher = SecureFetcher(self.fetcher.root, resolver=self.fetcher.resolver,
                                 transport=self.fetcher.transport, clock=self.clock,
                                 max_bytes=min(_PAGE_LIMIT, self.fetcher.max_bytes),
-                                max_redirects=self.fetcher.max_redirects)
+                                max_redirects=self.fetcher.max_redirects,deadline=self.fetcher.deadline)
         probe = Candidate('page', 'web', 'text/html', None, 'locator:tiktok_page',
                           (start + timedelta(hours=1)).isoformat())
         stage = fetcher.fetch(probe, url)  # Actual FetchError.http_status propagates.
