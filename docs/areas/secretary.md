@@ -9,7 +9,7 @@
 
 **秘秘（主秘书，default profile）**
 - Hermes v0.21.4，Lark 长连接，私聊配对（1 个已批准用户），模型 `deepseek-flash`。
-- Lark 工具集：`todo memory clarify session_search web mcp-assisthub-core mcp-share-intake`，没有 terminal/file/code/browser。
+- 主窗口工具集：2026-10-11 MTS-1 在 default 的现有飞书显式名单中新增 `terminal`、`file`；`terminal/process_manage/read_file/write_file/patch/search_files` 均走隔离后端 `mimi_sandbox`，其余工具保留。主窗口可用 python3、pdftotext 转换与 ZIP 打包，并由只读交接目录通过 `MEDIA:` 作为飞书文件回传。未新增 code/browser；school 配置、Core 权限、人物卡不变。部署/回滚及审批范围见 [隔离终端说明](../../deploy/hermes/terminal-sandbox/README.md)，实测与残余项见 [MTS-1 报告](../evidence/2026-10-11-mts1-terminal-sandbox.md)。
 - 人设 `deploy/hermes/SOUL.md`，验收记录在 `PERSONA_EVAL.md`。
 - 人设 v2（2026-09-25 00:15 +08 已部署）：三个窗口共用秘秘 `SOUL.md`，各窗口只叠一层角色——维修 `sre/persona/ROLE.md`（area/sre）、转链接 `deploy/hermes/link-intake/ROLE.md`（`deploy.sh` 安装）。写法取自 SillyTavern Character Card V2 + Ali:Chat：示范对话为主、规则压成末尾底线；方向来自与润的苏格拉底式访谈（大姐姐气质、只是秘书且不映照现实关系、反爹味、先有语气再有内容、"润先生"只在收尾、维修=同一人换工装的工科女）。服务器旧版备份 `*.bak-v1-20260925-001539`。以后改任何窗口的人设，默认先改共用 SOUL，再动角色层。任务、成本、健康、执行结果以 Core 工具为准，人设文本不能当事实来源。
 - 酒馆式角色运行时（2026-09-25，#69 架构、本 PR 迁移；方案 `docs/plans/2026-09-25-persona-runtime.md`）：
