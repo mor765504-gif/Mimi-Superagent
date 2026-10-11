@@ -92,3 +92,25 @@ runuser -u assisthub -- /opt/assisthub/intelligence-eval/venv/bin/python \
 
 `attendance_notifications` is a deduplicated outbox. It only records a new verified code for your class this week, a change to an already verified code, or a failure that needs your action.
 AssistHub currently has no outbound push channel (the WhatsApp collector is read-only), so notifications appear in the brief/API and no messages are sent.
+
+## Moodle resource reads
+
+The current Hermes → Core MCP → `adapters/moodle_gateway` → Node gateway path
+uses `read_moodle(object_ref, freshness="current")` for a catalogued `resource`
+module. Its named resource route reuses the controlled pluginfile/CDN binary
+transport, including authentication, DNS/address pinning, redirect allowlists
+and credential-free CDN requests. HTML resource wrappers also fetch their
+published same-origin pluginfile links. Folder/forum reads still enumerate
+attachments; assignment bundles retain their existing download behavior.
+
+Core adopts verified originals before extracting PDF text with the existing
+`pypdf==6.14.2` runtime dependency (`adapters/secretary_school/requirements.txt`).
+`data.text` and `data.extracted_files[].pages` contain text with one-based physical
+page numbers and original evidence. Cached reads preserve that same result.
+Login/403 errors retain the specific cause in the error message. Blank, encrypted,
+malformed or unsupported files and extraction budgets remain explicit partial
+results; no OCR or provider call runs. A credential-free parser process limits
+each PDF to 15 seconds of wall time and 10 CPU seconds (plus 512 MiB of address
+space on production Linux). Output is bounded to 500 pages and 60,000 characters.
+Original download limits remain unchanged. Parser exhaustion retains the
+original and reports `pdf_parse_budget_exceeded`.

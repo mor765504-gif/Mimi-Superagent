@@ -191,6 +191,14 @@ export async function storeWebSnapshot(staging,source,html,limits={}) {
   try { return await persist(Buffer.from(html,'utf8'),{...source,original_name:null},'text/html',staging,limits,{kind:'web_snapshot',fetchedAt:source.fetched_at??new Date().toISOString(),locators:source.locators??[]}); }
   catch (error) { return gap(source,error.status??'inaccessible',error instanceof AssetFailure?error.message:'snapshot storage failed'); }
 }
+// Host-local bytes from the named resource transport, with the same signature,
+// budget, private-storage and EvidenceRef checks as pluginfile downloads.
+export async function storeOriginal(staging,asset,bytes,mime,limits={}) {
+  await binding(staging);ObjectRef(asset.source_ref);sizeLimits(limits);
+  if(unsafeIdentity(asset.source_ref)||!safeName(asset.original_name))return gap(asset,'inaccessible','unsafe original identity or filename');
+  try {return await persist(bytes,asset,mime,staging,limits);}
+  catch(error){return gap(asset,error.status??'inaccessible',error instanceof AssetFailure?error.message:'original storage failed');}
+}
 export async function fetchAsset(transport,assetRef,limits={},staging) {
   await binding(staging); ObjectRef(assetRef.source_ref); sizeLimits(limits);
   if(unsafeIdentity(assetRef.source_ref))return gap({...assetRef,source_ref:null},'inaccessible','credential-bearing source identity refused');
@@ -200,7 +208,7 @@ export async function fetchAsset(transport,assetRef,limits={},staging) {
     for (let hop=0;hop<=5;hop++) {
       const addresses=await publicUrl(transport,url);
       const result=await transport.read('asset',{asset_ref:{...assetRef,url},redirect:'manual',credential_scope:'origin',resolved_addresses:addresses,freshness:'refresh'});
-      if(result.outcome!=='ok')fail(result.outcome==='unavailable'?'external_handoff':'inaccessible','asset transport unavailable or denied');
+      if(result.outcome!=='ok')return {...gap(assetRef,result.outcome==='unavailable'?'external_handoff':'inaccessible','asset transport unavailable or denied'),outcome:result.outcome,code:result.error?.code};
       const data=result.data??{}, headers=headersOf(data.headers);
       if(data.url && new URL(data.url).href!==new URL(url).href)fail('inaccessible','transport followed unvalidated redirect');
       if(data.remote_address && !addresses.includes(data.remote_address))fail('inaccessible','connected address disagrees with DNS policy');

@@ -8,7 +8,7 @@ import { siteURL } from './cookie_jar.mjs';
 import { listCatalog, resolveReference } from './catalog.mjs';
 import { readObject } from './content.mjs';
 import { buildAssignmentBundle, writeBundlePackage } from './assignment.mjs';
-import { bindPrivateStaging, storeWebSnapshot, readStagedEvidence } from './files.mjs';
+import { bindPrivateStaging, storeWebSnapshot, storeOriginal, fetchAsset, readStagedEvidence } from './files.mjs';
 
 const safeRequestId=value=>typeof value==='string' && /^[A-Za-z0-9_.:-]{1,128}$/.test(value)?value:'invalid-request';
 const object=value=>value!==null && typeof value==='object' && !Array.isArray(value);
@@ -143,6 +143,7 @@ export async function handleRequest(input,host={}) {
     // G1 transport needs discovery to translate ObjectRef into a named route.
     let catalog;
     async function discovered() {catalog??=await collectCatalog(transport,scopeWithUrl);return catalog;}
+    let resourceValue;
     const port=host.transport??{
       policy:host.policy,
       resolveHost(hostname) {return transport.resolveHost(hostname);},
@@ -166,13 +167,13 @@ export async function handleRequest(input,host={}) {
         const declared=discussion?['d','page']:name==='book'?['id','chapterid']:['id'];
         if([...url.searchParams.keys()].some(k=>!declared.includes(k))||(!discussion&&String(url.searchParams.get('id'))!==String(item.cmid)))return failure(requestId,'denied','object_route_refused');
         const routeArgs={};for(const [key,value]of url.searchParams){if(Object.hasOwn(routeArgs,key)||!/^\d+$/.test(value))return failure(requestId,'denied','object_route_refused');routeArgs[key]=Number(value);}
-        const value=await transport.read(named,routeArgs);
+        const value=named==='resource'&&resourceValue?resourceValue:await transport.read(named,routeArgs);
         if(value.outcome!=='ok')return value;
         const data={...value.data,url:url.href,cmid:item.cmid,module_instance_id:item.module_instance_id,fetched_at:new Date().toISOString()};
         // G1 HTML alone carries no checked-absence assertions. G3 keeps gaps.
         if(staging && typeof data.html==='string') {
           const proof=await storeWebSnapshot(staging,{source_ref:reference,url:data.url,cmid:data.cmid,module_instance_id:reference.kind==='assignment'?data.module_instance_id:null},data.html);
-          if(proof.sha256)data.blob_ref=proof.blob_ref;
+          if(proof.sha256){data.blob_ref=proof.blob_ref;data.evidence_ref=proof;}
         }
         return result(requestId,data);
       }
@@ -180,6 +181,38 @@ export async function handleRequest(input,host={}) {
     if(operation==='read') {
       if(!host.transport && host.exportDir) {
         try {if(!isAbsolute(host.exportDir))throw Error();staging=await bindPrivateStaging(host.exportDir);}catch{return failure(requestId,'unavailable','export_unavailable');}
+      }
+      if(!host.transport) {
+        const index=await discovered();if(!['ok','partial'].includes(index.outcome))return rebind(index,requestId);
+        const matches=index.data.objects.filter(o=>same(o.object_ref,p.object_ref));
+        if(matches.length===1&&matches[0].module_type==='resource') {
+          if(!staging)return failure(requestId,'unavailable','export_unavailable');
+          const item=matches[0];
+          // Bind to freshly discovered cmid; no model URL/filename enters the
+          // download route. Named transport validates auth and every CDN hop.
+          resourceValue=await transport.read('resource',{id:item.cmid});
+          if(resourceValue.outcome!=='ok')return rebind(resourceValue,requestId);
+          if(resourceValue.data.mime!=='text/html') {
+            const original=await storeOriginal(staging,{source_ref:p.object_ref,original_name:resourceValue.data.filename,
+              url:resourceValue.data.source_url,cmid:item.cmid,module_instance_id:null},resourceValue.data.bytes,resourceValue.data.mime,host.limits);
+            const status=original.sha256?'fetched':original.status;
+            return result(requestId,{object_ref:p.object_ref,module_type:'resource',text:'',files:original.sha256?[{name:original.original_name,status,evidence_ref:original}]:[],
+              coverage:{scope:'selected Moodle resource original',items:[{name:item.name,status}],complete_within_scope:status==='fetched'}},
+              original.sha256?[]:[{name:item.name,status}],original.sha256?[original]:[]);
+          }
+          const value=await readObject(port,p.object_ref);
+          if(!['ok','partial'].includes(value.outcome))return rebind(value,requestId);
+          for(const file of value.data.files) {
+            const original=await fetchAsset(port,{source_ref:file.source_ref,original_name:file.name,url:file.url,cmid:item.cmid,module_instance_id:null},host.limits,staging);
+            if(['login_required','denied'].includes(original.outcome))return failure(requestId,original.outcome,original.code);
+            file.status=original.sha256?'fetched':original.status;
+            value.data.coverage.items.push({name:file.name,status:file.status});
+            if(original.sha256){file.evidence_ref=original;value.evidence.push(original);}
+            else value.coverage_gaps.push({name:file.name,status:file.status});
+          }
+          value.data.coverage.complete_within_scope=value.coverage_gaps.length===0;
+          return result(requestId,value.data,value.coverage_gaps,value.evidence);
+        }
       }
       return rebind(await readObject(port,p.object_ref),requestId);
     }

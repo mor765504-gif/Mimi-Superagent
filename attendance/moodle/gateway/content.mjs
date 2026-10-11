@@ -43,7 +43,7 @@ export function failure(request_id, outcome, code) {
 export function coverage(scope, entries) {
   return {scope,items:entries,complete_within_scope:entries.length > 0 && entries.every(e=>['fetched','explicitly_absent'].includes(e.status))};
 }
-const supported = new Set(['page','book','folder','url','forum']);
+const supported = new Set(['page','book','folder','url','forum','resource']);
 const unknownModuleStatus = type => type==='lti' ? 'external_handoff' : 'not_checked';
 const moduleFrom = url => { try { return new URL(url).pathname.match(/\/mod\/([^/]+)\//)?.[1] ?? null; } catch { return null; } };
 const positive = value => /^\d+$/.test(value ?? '') && Number(value) > 0 ? Number(value) : null;
@@ -54,6 +54,12 @@ function snapshot(payload, object_ref) {
   if (typeof payload.html !== 'string' || !payload.blob_ref || !payload.fetched_at) throw new TypeError('HTML snapshot metadata required');
   const url = safeLink(payload.url);
   if (!url) throw new TypeError('Safe source URL required');
+  if(payload.evidence_ref) {
+    const proof=EvidenceRef(payload.evidence_ref);
+    if(proof.kind!=='web_snapshot'||proof.mime!=='text/html'||proof.sha256!==createHash('sha256').update(payload.html).digest('hex')||proof.url!==url||
+      !['site_ref','account_ref','course_id','kind','object_id'].every(k=>proof.source_ref[k]===object_ref[k]))throw new TypeError('Snapshot evidence mismatch');
+    return proof;
+  }
   return EvidenceRef({source_ref:object_ref,revision:null,sha256:createHash('sha256').update(payload.html).digest('hex'),mime:'text/html',original_name:null,blob_ref:payload.blob_ref,fetched_at:payload.fetched_at,locators:[],kind:'web_snapshot',cmid:object_ref.kind === 'course_module' ? positive(String(object_ref.object_id)) : positive(new URL(url).searchParams.get('id')),module_instance_id:null,url,parser_version:PARSER_VERSION});
 }
 function links(root, url) {
@@ -64,12 +70,25 @@ function owned(root, predicate, ownerPredicate) { return nodes(root,n=>predicate
 function extract(document, type, url) {
   const main=nodes(document,n=>attr(n,'id')==='region-main')[0];
   if (!main) return null;
-  const selectors={page:n=>hasClass(n,'mod_page') || attr(n,'data-region')==='page-content',book:n=>hasClass(n,'book_content'),folder:n=>hasClass(n,'foldertree') || hasClass(n,'filemanager'),url:n=>hasClass(n,'urlworkaround'),forum:n=>hasClass(n,'forumheaderlist') || hasClass(n,'forumpost') || attr(n,'data-region')==='post'};
+  const selectors={page:n=>hasClass(n,'mod_page') || attr(n,'data-region')==='page-content',book:n=>hasClass(n,'book_content'),folder:n=>hasClass(n,'foldertree') || hasClass(n,'filemanager'),url:n=>hasClass(n,'urlworkaround'),forum:n=>hasClass(n,'forumheaderlist') || hasClass(n,'forumpost') || attr(n,'data-region')==='post',resource:n=>hasClass(n,'resourceworkaround') || hasClass(n,'resourcecontent')};
   const roots=nodes(main,selectors[type]);
   if (!roots.length) return null;
   // For forum retain the entire main (all sibling and nested posts).
   const root=type==='forum' ? main : roots[0];
   const parsed={html:serialize(root),text:plainText(root),links:links(root,url),files:[],posts:[],follow:[],gaps:[]};
+  if(type==='resource') {
+    const candidates=[...parsed.links,...nodes(root,n=>['object','embed','iframe'].includes(n.tagName)).map(n=>({url:safeLink(attr(n,'data')??attr(n,'src'),url)}))];
+    for(const link of candidates) {
+      if(!link.url||parsed.files.some(f=>f.url===link.url))continue;
+      const target=new URL(link.url);
+      // Only Moodle's published file routes are downloadable. A resource page
+      // can contain arbitrary links; they do not authorize fetching that host.
+      if(target.origin!==new URL(url).origin||!/\/pluginfile\.php\//.test(target.pathname))continue;
+      let name;try{name=decodeURIComponent(target.pathname.split('/').at(-1));}catch{continue;}
+      parsed.files.push({name,url:link.url,path:[name],status:'not_checked'});
+    }
+    if(!parsed.files.length)parsed.gaps.push({name:'resource:file',status:'not_checked'});
+  }
   if (type==='book') {
     if(!nodes(document,n=>hasClass(n,'book_toc')).length) parsed.gaps.push({name:`${url}:toc`,status:'not_checked'});
     parsed.follow=nodes(document,n=>n.tagName==='a' && ancestor(n,p=>hasClass(p,'book_toc'))).map(n=>safeLink(attr(n,'href'),url)).filter(u=>u && new URL(u).searchParams.has('chapterid'));
@@ -158,7 +177,7 @@ export async function readObject(transport, reference) {
       const target=parsed.links[0];
       const targetType=target ? moduleFrom(target.url):null;
       const targetCmid=target ? positive(new URL(target.url).searchParams.get('id')):null;
-      if(target?.status==='not_checked' && supported.has(targetType) && targetCmid && !visited.has(target.url)) {
+      if(target?.status==='not_checked' && supported.has(targetType) && targetType!=='resource' && targetCmid && !visited.has(target.url)) {
         pending.push({url:target.url,object_ref:ObjectRef({...object_ref,kind:'course_module',object_id:targetCmid}),module_type:targetType,path:[]});
       } else {
         const gap={name:target?.url ?? 'url-target',status:target ? target.status:'parse_failed'}; entries.push(gap); gaps.push(gap);

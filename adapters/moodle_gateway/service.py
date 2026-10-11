@@ -192,7 +192,9 @@ class MoodleGatewayService:
             if code != 'needs_authorization':
                 candidate = result['error']['code']
                 code = candidate if re.fullmatch(r'[a-z][a-z0-9_]{0,80}', candidate) else 'gateway_unavailable'
-            mapped['error'] = {'code': code, 'message': 'Moodle operation unavailable: '+code}
+            reason=result['error']['code']
+            if not re.fullmatch(r'[a-z][a-z0-9_]{0,80}',reason):reason=code
+            mapped['error'] = {'code': code, 'message': 'Moodle operation unavailable: '+reason}
         else:
             mapped['error'] = None
             if status == 'empty' and explicit_ref is not None:
@@ -304,6 +306,31 @@ class MoodleGatewayService:
                 b['coverage']['complete_within_scope'] = False
             envelopes = gateway_envelopes(stored, observed_at=observed_at, attempt_id=attempt)
             return self._spool(stored, envelopes)
+        # A resource read must provide content, not just a filename. Parse only
+        # adopted, host-identity-checked originals; persist the derived text so
+        # cached reads carry the same evidence and honest extraction gaps.
+        if operation=='read' and data.get('module_type')=='resource':
+            from .pdf_text import extract_pdf
+            data['extracted_files']=[]
+            texts=[];seen=set()
+            def extraction_gap(name,status):
+                gap=dict(name=name,status=status)
+                stored['coverage_gaps'].append(gap)
+                data['coverage']['items'].append(dict(gap))
+            for ev in stored['evidence']:
+                if ev['kind']!='original' or ev['sha256'] in seen:continue
+                seen.add(ev['sha256'])
+                if ev['mime']=='application/pdf':
+                    extracted=extract_pdf(self.core,ev)
+                    data['extracted_files'].append(extracted)
+                    texts.extend('PDF page '+str(p['page'])+'\n'+p['text'] for p in extracted['pages'])
+                    if extracted['status']!='fetched':
+                        extraction_gap(extracted['reason']+':'+ev['sha256'],extracted['status'])
+                else:
+                    extraction_gap('resource_text_unsupported:'+ev['sha256'],'not_checked')
+            data['text']='\n\n'.join(texts)
+            if stored['coverage_gaps']:
+                stored['outcome']='partial';data['coverage']['complete_within_scope']=False
         envelopes = gateway_envelopes(stored, observed_at=observed_at, attempt_id=attempt)
         for env in envelopes:
             env['blob_refs'] = refs

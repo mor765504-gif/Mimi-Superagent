@@ -62,8 +62,8 @@ export async function handleWireRequest(input,host={}) {
         const candidates=index.data.objects.filter(item=>['site_ref','account_ref','course_id','kind','object_id']
           .every(key=>item.object_ref?.[key]===p.object_ref[key]));
         if(candidates.length!==1)return response(rid,'denied',null,[],[],'assignment_reference_unresolved');
-        if(candidates[0].module_type!=='assign')return handleRequest(request(r,'read',{object_ref:p.object_ref}),host);
-      }else if(p.object_ref?.kind!=='assignment')return handleRequest(request(r,'read',{object_ref:p.object_ref}),host);
+        if(candidates[0].module_type!=='assign')return adoptionMetadata(await handleRequest(request(r,'read',{object_ref:p.object_ref}),host));
+      }else if(p.object_ref?.kind!=='assignment')return adoptionMetadata(await handleRequest(request(r,'read',{object_ref:p.object_ref}),host));
       // G2 reads pages/books/forums; G3 already owns assignment parsing and
       // excluding personal feedback. Reuse it for the assignment refs returned
       // by search instead of letting G2 report an unsupported module.
