@@ -44,7 +44,9 @@ for name in TOOL_NAMES:
         schema['oneOf'] = [{'required': ['object_ref'], 'not': {'required': ['query']}},
                            {'required': ['query'], 'not': {'required': ['object_ref']}}]
     TOOL_SPECS.append({'name': name, 'inputSchema': schema,
-        'description': ('只读账号内 Moodle 课程资料；缓存、处理中、失败和空结果分别报告。'
+        'description': ('只读已发现的 Moodle 对象。resource 文件模块取得原件并返回 text；PDF 提供 extracted_files.pages（从1开始的物理页码），DOCX 提供 paragraphs（正文段落序号，不伪造页码）；'
+            'freshness=current 重新读取，cached 读取已存结果。登录、权限、下载策略和文本提取缺口分别报告，unknown 不等于没有文件。'
+            if name == 'read_moodle' else '只读账号内 Moodle 课程资料；缓存、处理中、失败和空结果分别报告。'
             if name != 'export_moodle_materials' else '将原件资料包仅发送到宿主绑定的本人目的地；accepted 不等于 delivered。'),
         'annotations': {'readOnlyHint': name != 'export_moodle_materials',
                         'destructiveHint': False, 'openWorldHint': True}})

@@ -341,7 +341,7 @@ export function createTransport({authStateRef,baseUrl,policy={},fetchImpl=global
     })) fail('denied','asset_redirect_host_not_allowed');
     return value;
   }
-  async function readAsset(args) {
+  async function readAsset(args,resourceURL=null) {
     let controller,timer,response,iterator;
     try {
       if(configurationError) throw configurationError;
@@ -350,8 +350,10 @@ export function createTransport({authStateRef,baseUrl,policy={},fetchImpl=global
           (args.redirect!==undefined&&args.redirect!=='manual') ||
           (args.credential_scope!==undefined&&args.credential_scope!=='origin') ||
           (args.freshness!==undefined&&args.freshness!=='refresh') ||
-          (policy.routes&&!policy.routes.includes('asset'))) fail('denied','invalid_asset_args');
-      let url=assetURL(args.url??args.asset_ref?.url);
+          (!resourceURL&&policy.routes&&!policy.routes.includes('asset'))) fail('denied','invalid_asset_args');
+      // resourceURL comes only from routeURL('resource', validated cmid).
+      // Public asset arguments still require the pluginfile allowlist.
+      let url=resourceURL??assetURL(args.url??args.asset_ref?.url);
       const sourceURL=url.href;
       let credentialless=false;
       const limit=policy.maxFileBytes??100*1024**2;
@@ -443,6 +445,13 @@ export function createTransport({authStateRef,baseUrl,policy={},fetchImpl=global
     if(route==='asset') return readAsset(args);
     try {
       if(configurationError) throw configurationError;
+      if(route==='resource') {
+        const value=await readAsset({},routeURL(route,args));
+        if(value.outcome!=='ok'||value.data.mime!=='text/html')return value;
+        const current=await session(),text=value.data.bytes.toString('utf8');
+        checkIdentity(htmlUserid(text),current.state);
+        return envelope('ok',{html:text,mime:'text/html'},null,secrets(current));
+      }
       const url=routeURL(route,args);const current=await session();const reply=await exchange(url,{},current);
       const identity=identityOf(reply.data,reply.isJSON?null:reply.text);checkIdentity(identity,current.state,route==='identity');
       const data=route==='identity'?{userid:Number(identity)}:reply.isJSON?reply.data:{html:reply.text,mime:reply.mime,...(identity!==null?{userid:Number(identity)}:{})};
