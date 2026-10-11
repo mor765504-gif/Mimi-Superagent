@@ -50,10 +50,22 @@ def provider():
 
         def _kill_process(self, proc):
             try:
-                subprocess.run(ssh_args() + ['cancel ' + proc._mts_token],
-                               stdin=subprocess.DEVNULL, capture_output=True, timeout=10,
-                               env={'PATH': '/usr/bin:/bin', 'HOME': '/home/hermes'})
-            finally: super()._kill_process(proc)
+                result = subprocess.run(ssh_args() + ['cancel ' + proc._mts_token],
+                                        stdin=subprocess.DEVNULL, capture_output=True, timeout=10,
+                                        env={'PATH': '/usr/bin:/bin', 'HOME': '/home/hermes'})
+                if result.returncode:
+                    raise RuntimeError('remote cancellation unconfirmed '
+                                       f'(control exit {result.returncode}); remote work may still be running')
+            except (OSError, subprocess.TimeoutExpired) as exc:
+                raise RuntimeError('remote cancellation unconfirmed; remote work may still be running') from exc
+            finally:
+                # BaseEnvironment kills but does not reap. Always collect this
+                # local SSH handle, including control failures/timeouts.
+                try:
+                    super()._kill_process(proc)
+                finally:
+                    proc.kill()
+                    proc.wait(timeout=5)
 
         def fetch_realpath(self, remote_path):
             if not str(remote_path).startswith('/outbox/'): return None
@@ -100,65 +112,107 @@ def _same_input(target, temp):
         return False
 
 
+def _open_directory(root):
+    """Pin the configured cache without following any directory symlink."""
+    root = Path(root)
+    if '..' in root.parts: raise ValueError('parent traversal in cache root')
+    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+    fd = os.open(root.anchor or '.', flags)
+    try:
+        for part in root.parts[1:] if root.anchor else root.parts:
+            next_fd = os.open(part, flags, dir_fd=fd)
+            os.close(fd)
+            fd = next_fd
+        return fd
+    except BaseException:
+        os.close(fd)
+        raise
+
+
+def _open_input(root_fd, relative):
+    """Return a bounded regular-file FD reached only through pinned directories."""
+    if relative.is_absolute() or not relative.parts or '..' in relative.parts:
+        raise ValueError('input must be relative without parent traversal')
+    directory = os.dup(root_fd)
+    try:
+        for part in relative.parts[:-1]:
+            next_fd = os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW,
+                              dir_fd=directory)
+            os.close(directory)
+            directory = next_fd
+        fd = os.open(relative.name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK,
+                     dir_fd=directory)
+        try:
+            info = os.fstat(fd)
+            if not stat.S_ISREG(info.st_mode) or info.st_size > 64 * 1024 * 1024:
+                raise ValueError('input must be a bounded regular file')
+            return fd
+        except BaseException:
+            os.close(fd)
+            raise
+    finally:
+        os.close(directory)
+
+
 def stage_documents(user_message, root, inbox):
     """Copy selected bounded regular inputs; never traverse symlink components."""
     imported = []
     seen = set()
     if not isinstance(user_message, str): return imported
-    canonical_root = root.resolve()
     pattern = re.escape(str(root)) + r"/[^\s\]\)\'\"<>]+"
-    for raw in re.findall(pattern, user_message):
-        path = Path(raw.rstrip('.,;'))
-        try:
-            resolved = path.resolve(strict=True)
-            if not resolved.is_relative_to(canonical_root) or resolved.is_relative_to(canonical_root / 'sandbox'): continue
-            relative = path.relative_to(root)
-            cursor = root
-            has_link = False
-            for part in relative.parts:
-                cursor /= part
-                if cursor.is_symlink(): has_link = True; break
-            if has_link or not resolved.is_file() or resolved.stat().st_size > 64 * 1024 * 1024: continue
-            if resolved in seen: continue
-            seen.add(resolved)
-            temp = inbox / ('.mts-input-' + uuid.uuid4().hex)
+    try:
+        root_fd = _open_directory(root)
+    except (OSError, ValueError):
+        return imported
+    try:
+        for raw in re.findall(pattern, user_message):
+            path = Path(raw.rstrip('.,;'))
             try:
-                source_relative = resolved.relative_to(canonical_root)
-                digest = hashlib.sha256(os.fsencode(str(source_relative)) + b'\0')
-                with resolved.open('rb') as src, temp.open('xb') as dst:
-                    size = 0
-                    while chunk := src.read(1024 * 1024):
-                        size += len(chunk)
-                        if size > 64 * 1024 * 1024: raise ValueError('input exceeds size limit')
-                        digest.update(chunk)
-                        dst.write(chunk)
-                temp.chmod(0o644)
-                # Nested sources always have stable source/content names. A root-level
-                # file may retain its legacy basename, but only if it cannot overwrite.
-                stem, suffix = resolved.stem, resolved.suffix
-                while len(os.fsencode(stem)) > 100: stem = stem[:-1]
-                while len(os.fsencode(suffix)) > 32: suffix = suffix[:-1]
-                unique = stem + '--' + digest.hexdigest()
-                target = inbox / (unique + suffix)
-                if '/inbox/' + target.name in imported or not _same_input(target, temp):
-                    names = [resolved.name] if len(source_relative.parts) == 1 else []
-                    names.append(unique + suffix)
-                    attempt = 0
-                    while True:
-                        name = names[attempt] if attempt < len(names) else (
-                            unique + '--' + str(attempt - len(names) + 1) + suffix)
-                        attempt += 1
-                        target = inbox / name
-                        if '/inbox/' + name in imported: continue
-                        try:
-                            # Atomic create-if-absent: concurrent calls cannot clobber.
-                            os.link(temp, target)
-                            break
-                        except FileExistsError:
-                            if _same_input(target, temp): break
-            finally: temp.unlink(missing_ok=True)
-            imported.append('/inbox/' + target.name)
-        except (OSError, ValueError): continue
+                source_relative = path.relative_to(root)
+                if (not source_relative.parts or '..' in source_relative.parts or
+                        source_relative.parts[0] == 'sandbox'): continue
+                if source_relative in seen: continue
+                temp = inbox / ('.mts-input-' + uuid.uuid4().hex)
+                try:
+                    digest = hashlib.sha256(os.fsencode(str(source_relative)) + b'\0')
+                    fd = _open_input(root_fd, source_relative)
+                    with os.fdopen(fd, 'rb', buffering=0) as src, temp.open('xb') as dst:
+                        seen.add(source_relative)
+                        size = 0
+                        while chunk := src.read(min(1024 * 1024, 64 * 1024 * 1024 - size + 1)):
+                            size += len(chunk)
+                            if size > 64 * 1024 * 1024: raise ValueError('input exceeds size limit')
+                            digest.update(chunk)
+                            dst.write(chunk)
+                    temp.chmod(0o644)
+                    # Nested sources always have stable source/content names. A root-level
+                    # file may retain its legacy basename, but only if it cannot overwrite.
+                    stem, suffix = source_relative.stem, source_relative.suffix
+                    while len(os.fsencode(stem)) > 100: stem = stem[:-1]
+                    while len(os.fsencode(suffix)) > 32: suffix = suffix[:-1]
+                    unique = stem + '--' + digest.hexdigest()
+                    target = inbox / (unique + suffix)
+                    if '/inbox/' + target.name in imported or not _same_input(target, temp):
+                        names = [source_relative.name] if len(source_relative.parts) == 1 else []
+                        names.append(unique + suffix)
+                        attempt = 0
+                        while True:
+                            name = names[attempt] if attempt < len(names) else (
+                                unique + '--' + str(attempt - len(names) + 1) + suffix)
+                            attempt += 1
+                            target = inbox / name
+                            if '/inbox/' + name in imported: continue
+                            try:
+                                # Atomic create-if-absent: concurrent calls cannot clobber.
+                                os.link(temp, target)
+                                break
+                            except FileExistsError:
+                                if _same_input(target, temp): break
+                finally: temp.unlink(missing_ok=True)
+                imported.append('/inbox/' + target.name)
+            except (OSError, ValueError): continue
+    finally:
+        os.close(root_fd)
     return imported
 
 

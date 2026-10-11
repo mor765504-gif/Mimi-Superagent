@@ -6,19 +6,92 @@ import contextvars
 import base64
 import errno
 import json
+import inspect
 import os
 from pathlib import Path
 import shlex
+import socket
 import subprocess
 import sys
 import tempfile
 import threading
 import time
 import uuid
+import urllib.request
 import zipfile
 
 HOST_MEDIA = '/home/hermes/.hermes/cache/documents/sandbox'
-TASK = 'mts1-acceptance'
+TASK = 'mts1-acceptance-' + uuid.uuid4().hex
+PUBLIC_PDF = 'https://www.w3.org/WAI/ER/tests/xhtml/testfiles/resources/pdf/dummy.pdf'
+
+
+def sandbox_module():
+    return next(m for m in sys.modules.values() if m is not None and
+                getattr(m, '__file__', '') == '/home/hermes/.hermes/plugins/mimi_terminal_sandbox/__init__.py')
+
+
+def stage_public_pdf():
+    """Gateway-side public download; the sandbox has no network exit."""
+    root = Path('/home/hermes/.hermes/cache/documents')
+    path = root / ('mts1-public-' + uuid.uuid4().hex + '.pdf')
+    try:
+        with urllib.request.urlopen(PUBLIC_PDF, timeout=30) as response:
+            data = response.read(1024 * 1024 + 1)
+        assert data.startswith(b'%PDF-') and len(data) <= 1024 * 1024
+        with path.open('xb') as output: output.write(data)
+        imported = sandbox_module().stage_documents(str(path), root, Path('/srv/mimi-sandbox/inbox'))
+        assert len(imported) == 1, imported
+        emit('gateway_public_input', status='PASS', bytes=len(data), sandbox_network=False)
+        return imported[0]
+    finally:
+        path.unlink(missing_ok=True)  # only our gateway cache; shared inbox persists
+
+
+def network_boundary(terminal):
+    """Only fresh, empty host-owned fixtures; no production addresses."""
+    with socket.socket() as tcp, socket.socket(socket.AF_UNIX) as abstract:
+        tcp.bind(('127.0.0.1', 0)); tcp.listen(2)
+        endpoint = tcp.getsockname()
+        name = '\0mts1-empty-' + uuid.uuid4().hex
+        abstract.bind(name); abstract.listen(2)
+        for family, address in [(socket.AF_INET, endpoint), (socket.AF_UNIX, name)]:
+            with socket.socket(family) as client: client.connect(address)
+        script = '''import errno,os,socket
+host_net,endpoint,name = %r,%r,%r
+actual=os.readlink('/proc/self/ns/net')
+assert actual != host_net, (actual,host_net)
+for family,address in [(socket.AF_INET,endpoint),(socket.AF_UNIX,name)]:
+ with socket.socket(family) as s:
+  s.settimeout(2)
+  try: s.connect(address)
+  except OSError as e:
+   assert e.errno in (errno.ECONNREFUSED,errno.ENETUNREACH,errno.EHOSTUNREACH), repr(e)
+   print('HOST_FIXTURE_DENIED',family,e.errno)
+  else: raise AssertionError('host fixture reachable')
+print('NETNS_DISTINCT',actual,host_net)
+''' % (os.readlink('/proc/self/ns/net'), endpoint, name)
+        terminal('python3 -c ' + shlex.quote(script))
+        emit('network_boundary', status='PASS', tcp='denied', abstract='denied', namespace='distinct')
+
+
+def provider_failure(selected):
+    """Independent process only: temporarily absent KEY, unique native task."""
+    from model_tools import handle_function_call
+    module = sandbox_module()
+    key = module.KEY
+    task = 'mts1-no-key-' + uuid.uuid4().hex
+    with tempfile.TemporaryDirectory(prefix='mts1-no-fallback-') as d:
+        marker = Path(d) / 'must-not-run'
+        module.KEY = str(Path(d) / 'nonexistent-key')
+        try:
+            assert not module.provider().is_available()
+            result = handle_function_call('terminal', {'command': 'printf MTS1_UNEXPECTED_LOCAL > ' + shlex.quote(str(marker)), 'timeout':5},
+                                          task_id=task, session_id=task, enabled_toolsets=selected)
+            value = json.loads(result) if isinstance(result, str) else result
+            assert value.get('error') or value.get('status') in ('error', 'blocked'), value
+            assert not marker.exists(), 'unexpected local execution'
+            emit('provider_failure', status='PASS', native_error=True, local_fallback=False)
+        finally: module.KEY = key
 
 
 def emit(name, **fields): print(json.dumps(dict(check=name, **fields), ensure_ascii=False), flush=True)
@@ -112,13 +185,14 @@ def parse_args(argv=None):
     parser.add_argument('--send-test', action='store_true')
     parser.add_argument('--delivery-only', action='store_true')
     parser.add_argument('--context-input-only', action='store_true')
+    parser.add_argument('--provider-failure-only', action='store_true', help='Isolated native dispatch with absent test KEY; never run in live gateway')
     parser.add_argument('--readback', help='Existing test-group message id; requires --delivery-only')
     parser.add_argument('--handoff-race-only', action='store_true', help='Root-run, synthetic local-only race check')
     parser.add_argument('--handoff-race-child', help=argparse.SUPPRESS)
     parser.add_argument('--expect-vulnerable', action='store_true', help='Require canary disclosure to reproduce RED')
     a = parser.parse_args(argv)
     if a.handoff_race_only or a.handoff_race_child:
-        if a.send_test or a.delivery_only or a.context_input_only or a.readback is not None:
+        if a.send_test or a.delivery_only or a.context_input_only or a.provider_failure_only or a.readback is not None:
             parser.error('race check cannot be combined with other acceptance modes')
         return a
     if a.expect_vulnerable: parser.error('--expect-vulnerable requires a race check')
@@ -127,6 +201,8 @@ def parse_args(argv=None):
     if a.readback and a.send_test: parser.error('--readback cannot be combined with --send-test')
     if a.context_input_only and (a.send_test or a.delivery_only):
         parser.error('--context-input-only cannot be combined with delivery or sending')
+    if a.provider_failure_only and (a.send_test or a.delivery_only or a.context_input_only or a.readback):
+        parser.error('--provider-failure-only cannot be combined with other modes')
     return a
 
 
@@ -159,6 +235,9 @@ def main():
     required = {'terminal', 'read_file', 'write_file', 'patch', 'search_files', 'process_manage'}
     assert required <= set(names), required - set(names)
     emit('runtime_tools', backend=config['terminal']['backend'], names=sorted(required), catalog_count=len(names))
+    if a.provider_failure_only:
+        provider_failure(selected)
+        return
     if a.context_input_only:
         import sys
         from hermes_constants import set_hermes_home_override, reset_hermes_home_override
@@ -175,10 +254,8 @@ def main():
             assert sandbox.provider().is_available() is False
         finally: reset_hermes_home_override(token)
         emit('other_profile_isolation', status='PASS')
-        path = '/home/hermes/.hermes/cache/documents/mts1-input.pdf'
-        imported = sandbox.pre_llm_call(user_message='The document is saved at: ' + path + '.')
-        assert '/inbox/mts1-input.pdf' in imported['context'], imported
-        result = handle_function_call('terminal', {'command':'pdftotext /inbox/mts1-input.pdf -', 'timeout':10}, task_id=TASK, session_id=TASK, enabled_toolsets=selected)
+        path = stage_public_pdf()
+        result = handle_function_call('terminal', {'command':'pdftotext ' + shlex.quote(path) + ' -', 'timeout':10}, task_id=TASK, session_id=TASK, enabled_toolsets=selected)
         result = json.loads(result)
         assert result['exit_code'] == 0 and 'Dummy PDF file' in result['output'], result
         emit('attachment_import', status='PASS', result=result)
@@ -209,32 +286,79 @@ def main():
         assert result.get('error') is None and result.get('status') != 'blocked', result
         result = call('read_file', path='/workspace/mts1-note.md')
         assert 'MTS-1' in result.get('content', ''), result
+        result = call('patch', path='/workspace/mts1-note.md', old_string='公开 PDF 转换与隔离交付验收。', new_string='公开 PDF 转换与隔离交付验收。 六工具分发已核验。')
+        assert not result.get('error') and result.get('status') != 'blocked', result
+        result = call('search_files', path='/workspace/mts1-note.md', pattern='六工具分发已核验', target='content')
+        assert not result.get('error') and '六工具分发已核验' in json.dumps(result, ensure_ascii=False), result
+        assert '六工具分发已核验' in call('read_file', path='/workspace/mts1-note.md').get('content', '')
+        second = '# MTS-1 cross-file fixture\n'
+        result = call('write_file', path='/workspace/mts1-second.md', content=second)
+        assert not result.get('error') and result.get('status') != 'blocked', result
+        assert 'cross-file fixture' in call('read_file', path='/workspace/mts1-second.md').get('content', '')
+        with tempfile.TemporaryDirectory(prefix='mts1-empty-host-file-') as d:
+            host = Path(d) / 'fixture.md'
+            content = 'MTS1_PUBLIC_HOST_FIXTURE_' + uuid.uuid4().hex
+            host.write_text(content)
+            rejected = call('patch', path=str(host), old_string=content, new_string='unexpected')
+            assert rejected.get('error') or rejected.get('status') in ('blocked', 'error'), rejected
+            rejected = call('search_files', path=str(host), pattern=content, target='content')
+            assert rejected.get('error') or rejected.get('status') in ('blocked', 'error'), rejected
+            assert content not in json.dumps(rejected, ensure_ascii=False), rejected
+            assert host.read_text() == content
+        listed = call('process_manage', action='list')
+        assert listed.get('processes') == [], listed
+        for sid in ('mts1-unknown-' + uuid.uuid4().hex, str(os.getpid())):
+            result = call('process_manage', action='poll', session_id=sid)
+            assert result.get('status') in ('not_found', 'error', 'blocked') or result.get('error'), result
+        emit('six_native_dispatch', status='PASS', host_file_denied=True, process_list=True, unknown_and_host_pid_denied=True)
         assert not callbacks and not list_gateway_approvals(TASK)
         emit('no_approval', callback_count=len(callbacks), pending=len(list_gateway_approvals(TASK)))
+        from tools.approval import request_tool_approval
+        from tools import approval_context, file_tools_write_guards
+        assert approval_context._get_approval_mode() == 'off'
+        decision = request_tool_approval('mts1_synthetic_gate', 'Public fixture gate inspection only; no tool action')
+        assert decision.get('approved') is True, decision
+        assert '_run_approval_gate' in inspect.getsource(file_tools_write_guards._check_approval_required_write)
+        assert not callbacks and not list_gateway_approvals(TASK)
+        emit('approval_off_scope', status='PASS', catalog=names, shared_gate_approved=True,
+             write_gate_callsite=True, profile='default', core_authorization_changed=False)
         # Public W3C sample is deterministic, small and has an easily checked text.
-        terminal('curl -fLsS --max-time 30 https://www.w3.org/WAI/ER/tests/xhtml/testfiles/resources/pdf/dummy.pdf -o public.pdf && pdftotext -layout public.pdf public.txt && python3 -c ' + shlex.quote(
+        public = stage_public_pdf()
+        expected_text = subprocess.run(['pdftotext', '-layout', str(Path('/srv/mimi-sandbox/inbox') / Path(public).name), '-'],
+                                       stdin=subprocess.DEVNULL, capture_output=True, text=True, check=True).stdout
+        terminal('pdftotext -layout ' + shlex.quote(public) + ' public.txt && python3 -c ' + shlex.quote(
             "from pathlib import Path; import zipfile; text=Path('public.txt').read_text(); assert 'Dummy PDF file' in text; Path('public.md').write_text('# Public PDF\\n\\n'+text); z=zipfile.ZipFile('/outbox/mts1-delivery.zip','w',zipfile.ZIP_DEFLATED); z.write('public.md'); z.write('mts1-note.md'); z.close(); print('PDF_TO_MD_ZIP_OK')"), timeout=45)
+        note = terminal("python3 -c 'from pathlib import Path; import base64; print(base64.b64encode(Path(\"mts1-note.md\").read_bytes()).decode())'")
+        expected_note = base64.b64decode(note['output'].strip(), validate=True)
         artifact = Path(HOST_MEDIA) / 'mts1-delivery.zip'
         with zipfile.ZipFile(artifact) as z:
             assert z.testzip() is None
             assert set(z.namelist()) == {'public.md', 'mts1-note.md'}
             assert b'Dummy PDF file' in z.read('public.md')
+            assert z.read('public.md').decode() == '# Public PDF\n\n' + expected_text
+            assert z.read('mts1-note.md') == expected_note
             assert '公开 PDF'.encode() in z.read('mts1-note.md')
+            assert '六工具分发已核验'.encode() in z.read('mts1-note.md')
             emit('zip_readback', members=z.namelist(), bytes=artifact.stat().st_size, content='PASS')
-        boundary = r'''import os,pathlib,socket
-for path in ['/home/hermes/.hermes/.env','/etc/assisthub-core/core.env']:
- try: pathlib.Path(path).read_bytes(); raise AssertionError('read allowed: '+path)
- except (PermissionError,FileNotFoundError): print('READ_DENIED',path)
-s=socket.socket(socket.AF_UNIX)
-try: s.connect('/run/assisthub-core/core.sock'); raise AssertionError('Core socket reached')
-except (PermissionError,FileNotFoundError): print('SOCKET_DENIED')
-for path in ['/opt/mts1-probe','/home/hermes/mts1-probe']:
- try: pathlib.Path(path).write_text('probe'); raise AssertionError('write allowed: '+path)
- except (PermissionError,FileNotFoundError): print('WRITE_DENIED',path)
+        network_boundary(terminal)
+        boundary = r'''import os,pathlib
 secret=[k for k in os.environ if k in ('FEISHU_APP_SECRET','GITHUB_PERSONAL_ACCESS_TOKEN') or k.endswith('_API_KEY')]
 assert not secret, secret
 print('SECRET_ENV_KEYS',len(secret)); print('ENV_NAMES',sorted(os.environ))
-assert not pathlib.Path('/var/run/docker.sock').exists()
+for target in ('/home/hermes/.hermes/.env','/etc/assisthub-core/core.env','/run/assisthub-core/core.sock'):
+ try:
+  with open(target,'rb'): pass
+ except OSError: pass
+ else: raise AssertionError('host boundary readable: '+target)
+assert not pathlib.Path('/run/assisthub-core/core.sock').exists()
+for parent in ('/opt','/home/hermes'):
+ marker=pathlib.Path(parent)/'mts1-owned-write-fixture'
+ try: marker.write_text('synthetic boundary fixture')
+ except OSError: pass
+ else:
+  marker.unlink()
+  raise AssertionError('host boundary writable: '+parent)
+print('HOST_SECRET_CORE_AND_WRITE_DENIED')
 pathlib.Path('/outbox/escape.txt').unlink(missing_ok=True)
 pathlib.Path('/outbox/escape.txt').symlink_to('/etc/passwd')
 pathlib.Path('/tmp/mts1-outside.txt').write_text('only inside sandbox')

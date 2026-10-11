@@ -1,6 +1,19 @@
 #!/bin/bash
 # Idempotent infrastructure setup. No Docker group/socket/sudo grants.
 set -euo pipefail
+sandbox_preflight() {
+  id || return
+  python3 --version || return
+  pdftotext -v || return
+}
+
+check_required_units() {
+  local unit
+  for unit in "$@"; do
+    systemctl is-active --quiet "$unit" || return 1
+  done
+}
+
 setup_handoff_mount() {
   local source=$1 handoff=$2 mount_unit=$3 unit_dir=${4:-/etc/systemd/system}
   local media_unit actual required
@@ -143,6 +156,18 @@ ForceCommand /usr/local/lib/mimi-terminal-sandbox/launcher.py
 Subsystem sftp internal-sftp
 EOF
 /usr/sbin/sshd -t -f /etc/mimi-sandbox/sshd_config
+# Only this service sees this root-owned PAM account/session stack. The host
+# sshd and global PAM files remain unchanged. pam_systemd would move login
+# children into user.slice, escaping this service's MemoryMax/TasksMax.
+cat > /etc/mimi-sandbox/pam-session <<'EOF'
+account required pam_nologin.so
+@include common-account
+session required pam_loginuid.so
+session required pam_limits.so
+session required pam_unix.so
+EOF
+chown root:root /etc/mimi-sandbox/pam-session
+chmod 644 /etc/mimi-sandbox/pam-session
 cat > /etc/systemd/system/mimi-sandbox-sshd.service <<EOF
 [Unit]
 Description=Mimi sandbox loopback SSH entry (no forwarding)
@@ -155,6 +180,7 @@ KillMode=control-group
 MemoryMax=768M
 TasksMax=128
 CPUQuota=100%
+BindReadOnlyPaths=/etc/mimi-sandbox/pam-session:/etc/pam.d/sshd
 [Install]
 WantedBy=multi-user.target
 EOF
@@ -163,13 +189,14 @@ setup_handoff_mount /srv/mimi-sandbox/handoff "$handoff" "$mount_unit"
 media_unit=$(systemd-escape --path --suffix=mount "$handoff")
 systemctl enable --now mimi-sandbox-sshd.service
 systemctl restart mimi-sandbox-sshd.service
-systemctl is-active "$mount_unit" "$media_unit" mimi-sandbox-sshd.service
+check_required_units "$mount_unit" "$media_unit" mimi-sandbox-sshd.service || exit 1
 # Prove namespace support and binary availability before gateway configuration.
-probe=$(printf 'id; python3 --version; pdftotext -v 2>&1 | head -1' | base64 -w0)
+probe=$(printf '%s\n' "$(declare -f sandbox_preflight)" 'sandbox_preflight' | base64 -w0)
 for attempt in {1..10}; do
+token=$(python3 -c 'import uuid; print(uuid.uuid4().hex)')
 if runuser -u hermes -- ssh -F /dev/null -T -o BatchMode=yes -o StrictHostKeyChecking=yes \
   -o UserKnownHostsFile=/etc/mimi-sandbox/known_hosts -o IdentitiesOnly=yes \
-  -i "$key" -p 2227 mimi-sandbox@127.0.0.1 "run 00000000000000000000000000000001 15 $probe" < /dev/null; then exit 0; fi
+  -i "$key" -p 2227 mimi-sandbox@127.0.0.1 "run $token 15 $probe" < /dev/null; then exit 0; fi
 sleep 0.3
 done
 echo "sandbox SSH readiness failed" >&2
