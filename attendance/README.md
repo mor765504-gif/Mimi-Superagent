@@ -114,3 +114,11 @@ each PDF to 15 seconds of wall time and 10 CPU seconds (plus 512 MiB of address
 space on production Linux). Output is bounded to 500 pages and 60,000 characters.
 Original download limits remain unchanged. Parser exhaustion retains the
 original and reports `pdf_parse_budget_exceeded`.
+
+DOCX resources (including some catalogued past assessment files) use the same
+isolated worker and text budget. `extracted_files[].paragraphs` contains body
+and table text with document paragraph numbers; DOCX has no reliable physical
+page numbers without rendering. Main XML is capped at 16 MiB, DTDs are refused,
+and extra header/footer/footnote parts are reported as unextracted. No archive
+is unpacked to disk, no external reference is followed, and no new dependency
+or provider is required.

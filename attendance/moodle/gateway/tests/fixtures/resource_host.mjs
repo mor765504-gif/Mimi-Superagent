@@ -5,7 +5,7 @@ export const resourceRef={site_ref:baseUrl,account_ref:'42',course_id:41,kind:'c
 export const fileURL=`${baseUrl}/pluginfile.php/8/mod_resource/content/1/report.pdf`;
 export const cdnURL='https://files.cloudfront.net/report.pdf?Signature=SYNTHETIC_SIGNED_SECRET';
 export const resourcePDF=Buffer.from('%PDF-1.4\n% synthetic report\n%%EOF\n');
-export function resourceHost({authStateRef,exportDir,mode='redirect',bytes=resourcePDF}={}) {
+export function resourceHost({authStateRef,exportDir,mode='redirect',bytes=resourcePDF,mime='application/pdf'}={}) {
   const seen=[];
   const fetchImpl=async (value,options)=>{
     const url=new URL(value);seen.push({url:value,options});
@@ -27,7 +27,7 @@ export function resourceHost({authStateRef,exportDir,mode='redirect',bytes=resou
       if(mode==='wrapper-login')return new Response(null,{status:303,headers:{location:'/login/index.php'}});
       return new Response(null,{status:302,headers:{location:cdnURL}});
     }
-    if(url.hostname==='files.cloudfront.net')return new Response(bytes,{headers:{'content-type':'application/pdf','content-length':String(bytes.length),'content-disposition':'attachment; filename="report.pdf"'}});
+    if(url.hostname==='files.cloudfront.net')return new Response(bytes,{headers:{'content-type':mime,'content-length':String(bytes.length),'content-disposition':`attachment; filename="report.${mime==='application/pdf'?'pdf':'docx'}"`}});
     throw Error('Unexpected synthetic request');
   };
   const policy={resolveHost:async()=>['93.184.216.34'],expectedUserid:42};

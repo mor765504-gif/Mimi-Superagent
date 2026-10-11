@@ -310,7 +310,7 @@ class MoodleGatewayService:
         # adopted, host-identity-checked originals; persist the derived text so
         # cached reads carry the same evidence and honest extraction gaps.
         if operation=='read' and data.get('module_type')=='resource':
-            from .pdf_text import extract_pdf
+            from .pdf_text import extract_pdf, extract_docx
             data['extracted_files']=[]
             texts=[];seen=set()
             def extraction_gap(name,status):
@@ -320,10 +320,11 @@ class MoodleGatewayService:
             for ev in stored['evidence']:
                 if ev['kind']!='original' or ev['sha256'] in seen:continue
                 seen.add(ev['sha256'])
-                if ev['mime']=='application/pdf':
-                    extracted=extract_pdf(self.core,ev)
+                if ev['mime'] in ('application/pdf','application/vnd.openxmlformats-officedocument.wordprocessingml.document'):
+                    extracted=(extract_pdf if ev['mime']=='application/pdf' else extract_docx)(self.core,ev)
                     data['extracted_files'].append(extracted)
                     texts.extend('PDF page '+str(p['page'])+'\n'+p['text'] for p in extracted['pages'])
+                    texts.extend('DOCX paragraph '+str(p['paragraph'])+'\n'+p['text'] for p in extracted.get('paragraphs',[]))
                     if extracted['status']!='fetched':
                         extraction_gap(extracted['reason']+':'+ev['sha256'],extracted['status'])
                 else:

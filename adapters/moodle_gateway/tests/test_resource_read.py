@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import tempfile
 import unittest
+import zipfile
 
 from adapters.moodle_gateway.node_client import NodeGatewayClient
 from adapters.moodle_gateway.runtime import runtime_factory
@@ -15,6 +16,14 @@ from assisthub_core.tools.registry import ToolContext, call_tool
 
 ROOT=Path(__file__).resolve().parents[3]
 REF=dict(site_ref='https://moodle.example.test',account_ref='42',course_id=41,kind='course_module',object_id=71)
+DOCX='application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+
+def docx_bytes(xml=None):
+    out=io.BytesIO()
+    with zipfile.ZipFile(out,'w',compression=zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr('[Content_Types].xml','<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"/>')
+        archive.writestr('word/document.xml',xml or '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>Synthetic document paragraph one.</w:t></w:r></w:p><w:tbl><w:tr><w:tc><w:p><w:r><w:t>Table paragraph two.</w:t></w:r></w:p></w:tc></w:tr></w:tbl></w:body></w:document>')
+    return out.getvalue()
 
 def pdf_bytes(blank=False,encrypted=False,texts=('Synthetic report page one.','Synthetic report page two.')):
     from pypdf import PdfWriter
@@ -42,8 +51,8 @@ class ResourceReadTests(unittest.TestCase):
         self.env=dict(PATH=os.environ['PATH'],ASSISTHUB_MATERIAL_STAGING_DIR=self.config['staging_dir'],MOODLE_GATEWAY_AUTH_STATE_REF=str(self.auth),MOODLE_GATEWAY_BASE_URL=REF['site_ref'])
         self.store=Store(self.root/'db',self.root/'blobs');self.addCleanup(self.store.close)
 
-    def read(self,raw,mode='redirect',freshness='current'):
-        env=dict(PATH=os.environ['PATH'],SYNTHETIC_AUTH_REF=str(self.auth),SYNTHETIC_EXPORT_DIR=self.config['staging_dir'],SYNTHETIC_RESOURCE_MODE=mode,SYNTHETIC_PDF_B64=base64.b64encode(raw).decode())
+    def read(self,raw,mode='redirect',freshness='current',mime='application/pdf'):
+        env=dict(PATH=os.environ['PATH'],SYNTHETIC_AUTH_REF=str(self.auth),SYNTHETIC_EXPORT_DIR=self.config['staging_dir'],SYNTHETIC_RESOURCE_MODE=mode,SYNTHETIC_PDF_B64=base64.b64encode(raw).decode(),SYNTHETIC_MIME=mime)
         node=NodeGatewayClient(['node',str(ROOT/'attendance/moodle/gateway/tests/fixtures/resource_wire_cli.mjs')],env=env)
         service=runtime_factory(self.config,environ=self.env,node=node)(self.store,owner_ref='synthetic-owner',scope='shared')
         ctx=ToolContext(lambda:open_reader(self.store.db_path),{},owner_ref='synthetic-owner',moodle_gateway=service)
@@ -64,6 +73,49 @@ class ResourceReadTests(unittest.TestCase):
     def test_resource_wrapper_reaches_same_text_path(self):
         response=self.read(pdf_bytes(),mode='wrapper')
         self.assertEqual(response['status'],'ok',response);self.assertIn('page one',response['data']['text'])
+
+    def test_docx_resource_returns_body_and_table_paragraphs_and_cache(self):
+        raw=docx_bytes();value=self.read(raw,mime=DOCX)
+        self.assertEqual(value['status'],'ok',value)
+        parsed=value['data']['extracted_files'][0]
+        self.assertEqual(parsed['pages'],[],'DOCX has no reliable physical page numbers')
+        self.assertEqual([p['paragraph'] for p in parsed['paragraphs']],[1,2])
+        self.assertIn('Table paragraph two.',value['data']['text'])
+        self.assertEqual(self.read(raw,mime=DOCX,freshness='cached')['data'],value['data'])
+        self.assertEqual(value['evidence'][0]['sha256'],hashlib.sha256(raw).hexdigest())
+
+    def test_docx_refuses_dtd_and_limits_decompression_and_text(self):
+        from types import SimpleNamespace
+        from adapters.moodle_gateway.pdf_text import extract_docx
+        from adapters.moodle_gateway.tests.fakes import evidence
+        def parse(raw,**limits):
+            sha=hashlib.sha256(raw).hexdigest();ev=dict(evidence(sha,'blob:'+sha),mime=DOCX)
+            return extract_docx(SimpleNamespace(read_blob=lambda ref:raw),ev,**limits)
+        self.assertEqual(parse(docx_bytes('<!DOCTYPE document [<!ENTITY x "secret">]><document/>'))['reason'],'docx_parse_failed')
+        utf16='<?xml version="1.0" encoding="UTF-16"?><!DOCTYPE w:document [<!ENTITY payload "MUST_NOT_RESOLVE">]><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>&payload;</w:t></w:r></w:p></w:body></w:document>'
+        for encoding in ('utf-16','utf-16-be','utf-16-le'):
+            with self.subTest(encoding=encoding):
+                self.assertEqual(parse(docx_bytes(utf16.replace('UTF-16',encoding.upper()).encode(encoding)))['reason'],'docx_parse_failed')
+        self.assertEqual(parse(docx_bytes('<broken>'))['reason'],'docx_parse_failed')
+        huge=docx_bytes('<document>'+('A'*(16*1024*1024))+'</document>')
+        self.assertLess(len(huge),20000)
+        self.assertEqual(parse(huge)['reason'],'docx_parse_budget_exceeded')
+        bounded=parse(docx_bytes(),max_chars=6)
+        self.assertEqual(bounded['reason'],'docx_text_budget_exceeded')
+        self.assertEqual(sum(len(p['text']) for p in bounded['paragraphs']),6)
+
+    def test_docx_extra_parts_and_blank_body_report_honest_gaps(self):
+        raw=io.BytesIO(docx_bytes())
+        with zipfile.ZipFile(raw,'a') as archive:archive.writestr('word/header1.xml','<header/>')
+        value=self.read(raw.getvalue(),mime=DOCX)
+        self.assertEqual(value['status'],'unknown',value)
+        self.assertEqual(value['data']['extracted_files'][0]['reason'],'docx_additional_parts_not_extracted')
+        self.assertIn('Table paragraph two.',value['data']['text'])
+        blank=docx_bytes('<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p/></w:body></w:document>')
+        value=self.read(blank,mime=DOCX)
+        self.assertEqual(value['status'],'unknown',value)
+        self.assertEqual(value['data']['extracted_files'][0]['reason'],'docx_no_extractable_text')
+        self.assertTrue(value['evidence'])
 
     def test_blank_and_encrypted_pdf_report_extraction_gap_with_original_retained(self):
         for raw,reason in ((pdf_bytes(blank=True),'pdf_no_extractable_text'),(pdf_bytes(encrypted=True),'pdf_encrypted')):
