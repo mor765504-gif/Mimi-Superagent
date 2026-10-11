@@ -1,0 +1,6 @@
+name: mimi_terminal_sandbox
+version: "1.0.0"
+description: "Default-only isolated SSH terminal/file backend and artifact handoff."
+provides_hooks:
+  - pre_llm_call
+  - pre_tool_call

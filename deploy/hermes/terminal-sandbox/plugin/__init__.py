@@ -1,0 +1,134 @@
+"""Default-only isolated SSH provider using Hermes BaseEnvironment/file tools."""
+import base64
+import os
+from pathlib import Path
+import re
+import shlex
+import shutil
+import subprocess
+import uuid
+
+KEY = '/home/hermes/.hermes/mimi-sandbox-key'
+HOST_MEDIA = '/home/hermes/.hermes/cache/documents/sandbox'
+
+
+def ssh_args():
+    return ['ssh', '-T', '-o', 'BatchMode=yes', '-o', 'StrictHostKeyChecking=yes',
+            '-o', 'UserKnownHostsFile=/etc/mimi-sandbox/known_hosts',
+            '-o', 'IdentitiesOnly=yes', '-o', 'ConnectTimeout=5',
+            '-i', KEY, '-p', '2227', 'mimi-sandbox@127.0.0.1']
+
+
+def default_profile():
+    from hermes_constants import get_hermes_home
+    return str(get_hermes_home()) == '/home/hermes/.hermes'
+
+
+def provider():
+    from agent.terminal_env_provider import TerminalEnvironmentProvider
+    from tools.environments.base import BaseEnvironment, FileFetchError
+    from tools.environments.base_output import _popen_bash
+
+    class SandboxEnvironment(BaseEnvironment):
+        def __init__(self, cwd, timeout):
+            if not default_profile(): raise RuntimeError('mimi sandbox is default-only')
+            super().__init__(cwd=cwd, timeout=timeout)
+            self.init_session()
+            if not self._snapshot_ready: raise RuntimeError('sandbox bootstrap failed; refusing local fallback')
+
+        def _run_bash(self, cmd_string, *, login=False, timeout=120, stdin_data=None):
+            token = uuid.uuid4().hex
+            payload = base64.b64encode(cmd_string.encode()).decode()
+            # Never pass gateway env, SendEnv, credential_files, skills or caches.
+            clean = {'PATH': '/usr/bin:/bin', 'HOME': '/home/hermes', 'LANG': 'C.UTF-8'}
+            proc = _popen_bash(ssh_args() + [f'run {token} {min(180, max(1, int(timeout)))} {payload}'],
+                               stdin_data, env=clean)
+            proc._mts_token = token
+            return proc
+
+        def _kill_process(self, proc):
+            try:
+                subprocess.run(ssh_args() + ['cancel ' + proc._mts_token],
+                               stdin=subprocess.DEVNULL, capture_output=True, timeout=10,
+                               env={'PATH': '/usr/bin:/bin', 'HOME': '/home/hermes'})
+            finally: super()._kill_process(proc)
+
+        def fetch_realpath(self, remote_path):
+            if not str(remote_path).startswith('/outbox/'): return None
+            resolved = super().fetch_realpath(remote_path)
+            return resolved if resolved and resolved.startswith('/outbox/') else None
+
+        def fetch_file(self, remote_path, local_dest, *, max_bytes):
+            resolved = self.fetch_realpath(remote_path)
+            if not resolved: raise FileFetchError('only /outbox regular artifacts may leave sandbox')
+            return super().fetch_file(resolved, local_dest, max_bytes=max_bytes)
+
+        def cleanup(self):
+            # No sync-back into HERMES_HOME. Preserve delivered artifacts.
+            proc = self._run_bash('rm -f ' + shlex.quote(self._snapshot_path) + ' ' + shlex.quote(self._cwd_file), timeout=5)
+            self._wait_for_process(proc, timeout=5)
+
+    class SandboxProvider(TerminalEnvironmentProvider):
+        name = 'mimi_sandbox'
+        display_name = 'Mimi isolated SSH'
+        is_remote = True
+        is_container = True
+        skip_container_guards = False  # unconditional hardline floor precedes mode=off
+
+        def is_available(self): return default_profile() and Path(KEY).is_file() and bool(shutil.which('ssh'))
+
+        def create_environment(self, *, cwd, timeout, **kwargs):
+            return SandboxEnvironment(cwd=cwd, timeout=timeout)
+
+    return SandboxProvider()
+
+
+def stage_documents(user_message, root, inbox):
+    """Copy selected bounded regular inputs; never traverse symlink components."""
+    imported = []
+    if not isinstance(user_message, str): return imported
+    canonical_root = root.resolve()
+    pattern = re.escape(str(root)) + r"/[^\s\]\)\'\"<>]+"
+    for raw in re.findall(pattern, user_message):
+        path = Path(raw.rstrip('.,;'))
+        try:
+            resolved = path.resolve(strict=True)
+            if not resolved.is_relative_to(canonical_root) or resolved.is_relative_to(canonical_root / 'sandbox'): continue
+            relative = path.relative_to(root)
+            cursor = root
+            has_link = False
+            for part in relative.parts:
+                cursor /= part
+                if cursor.is_symlink(): has_link = True; break
+            if has_link or not resolved.is_file() or resolved.stat().st_size > 64 * 1024 * 1024: continue
+            target = inbox / resolved.name
+            if target.is_symlink(): continue
+            temp = inbox / ('.mts-input-' + uuid.uuid4().hex)
+            try:
+                with resolved.open('rb') as src, temp.open('xb') as dst: shutil.copyfileobj(src, dst)
+                temp.chmod(0o644)
+                temp.replace(target)
+            finally: temp.unlink(missing_ok=True)
+            imported.append('/inbox/' + target.name)
+        except (OSError, ValueError): continue
+    return imported
+
+
+def pre_llm_call(user_message=None, **kwargs):
+    if not default_profile(): return None
+    imported = stage_documents(user_message, Path('/home/hermes/.hermes/cache/documents'),
+                               Path('/srv/mimi-sandbox/inbox'))
+    return {'context': '本轮隔离工作区已导入：' + ', '.join(imported)} if imported else None
+
+
+def pre_tool_call(tool_name='', args=None, **kwargs):
+    if not default_profile() or tool_name != 'terminal' or not isinstance(args, dict): return None
+    new = dict(args, background=False, force=False)
+    if isinstance(new.get('timeout'), (int, float)): new['timeout'] = min(120, max(1, new['timeout']))
+    return {'action': 'modify', 'args': new}
+
+
+def register(ctx):
+    ctx.register_terminal_environment_provider(provider())
+    ctx.register_hook('pre_llm_call', pre_llm_call)
+    ctx.register_hook('pre_tool_call', pre_tool_call)

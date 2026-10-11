@@ -1,0 +1,18 @@
+# Append to default only, preserving its existing lists/keys; deploy.py does this.
+platform_toolsets:
+  feishu: [terminal, file]
+terminal:
+  backend: mimi_sandbox
+  cwd: /workspace
+  timeout: 120
+  lifetime_seconds: 300
+  env_passthrough: []
+  credential_files: []
+approvals:
+  mode: "off" # floor and deny rules still precede bypass; backend skip guards=False
+plugins:
+  enabled: [mimi_terminal_sandbox]
+gateway:
+  strict: true
+  trust_recent_files: false
+# No added media_delivery_allow_dirs. documents/sandbox is already a trusted root.

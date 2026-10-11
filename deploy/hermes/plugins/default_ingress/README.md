@@ -25,3 +25,5 @@ Core v16 的 service-key authenticated identity/register/authorize 接口已接�
 stop id 先做进程内 bounded claim（128 条、300 秒），重复/并发不会重新选择后续新 turn；idle stop 重放也不取消随后启动的活动。该去重不承诺跨 gateway 重启 exactly-once。IPC 未确认不自动重试；Core timeout 为 2 秒、整个 observer 等待上限 2.5 秒，native stop 继续。Core 已持久取消的 turn 通过业务事务 commit fence 拒绝晚到结果，同时保留 usage/既有发送恢复。
 
 安装需要升级共享 native 补丁到 v2（脚本可从完整 v1 幂等升级、拒绝半补丁），同时更新 default 和 school 的插件代码与 manifest：default 实际注册 pre_llm/pre_tool/pre_command 三项，school 四项。主窗口运行源码必须包含 v2；仅给 school 的独立副本打补丁不能接通主窗口 stop。操作员须另对主窗口实际运行的受保护源码路径安装并重启该 gateway；本包没有修改已安装或生产 Hermes。
+
+2026-10-11 MTS-1：default 且 `terminal.backend=mimi_sandbox` 时，`pre_llm_call` 追加主窗口隔离终端、文件回传和邮件无附件能力说明；文本从本包部署的 `terminal-sandbox-capability.md` 读取。保留可信入口登记、失败拒绝和 stop 逻辑，未改共享人物卡。部署与回滚见 [隔离终端说明](../../terminal-sandbox/README.md)。

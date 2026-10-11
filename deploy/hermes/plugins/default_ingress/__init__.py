@@ -35,12 +35,27 @@ def bridge(*,timeout=10.0):
     return configured_bridge(timeout=timeout)
 
 
+# mts-1-default-terminal-context
+
+def _terminal_sandbox_context():
+    try:
+        from hermes_cli.config import load_config_readonly
+        from hermes_constants import get_hermes_home
+        home = get_hermes_home()
+        if str(home) != '/home/hermes/.hermes': return ''
+        if load_config_readonly().get('terminal', {}).get('backend') != 'mimi_sandbox': return ''
+        return (home / 'terminal-sandbox-capability.md').read_text(encoding='utf-8')
+    except Exception: return ''
+
+
 def pre_llm_call(user_message=None,**kwargs):
+    sandbox_context = ''
     try:
         if session_value('HERMES_SESSION_PROFILE')!='default':return None
+        sandbox_context = _terminal_sandbox_context()
         bridge().register_turn(identity(),user_message if isinstance(user_message,str) else '')
-    except Exception:return {'context':'P3/P4可信入口不可用，不能开始调查、下载或文件发送。'}
-    return None
+    except Exception:return {'context':'P3/P4可信入口不可用，不能开始调查、下载或文件发送。' + sandbox_context}
+    return {'context': sandbox_context} if sandbox_context else None
 
 
 def pre_tool_call(tool_name='',args=None,**kwargs):
