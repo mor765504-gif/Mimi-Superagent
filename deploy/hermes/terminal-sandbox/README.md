@@ -17,6 +17,11 @@
 - `/workspace` 与 `/tmp` 可写；`/inbox` 只读；`/outbox` 可写。来自文档缓存的输入
   只逐个导入当前消息引用的 regular file，拒绝软链、越界和 >64 MiB 文件。
   不自动同步 SSH 后端的 credentials、skills、缓存或 sync-back。
+  嵌套来源采用原文件 stem、来源相对路径与内容的 SHA256、原扩展名组成稳定名称；
+  不同目录的同名附件不会覆盖，重复来源只导入一次。根目录单文件可保留 basename；
+  名称已占用且内容不同则使用唯一名称，以原子 create-if-absent 发布，跨调用也不覆盖。
+  重复导入相同来源和内容复用已有输入；context 列出实际 `/inbox/<名称>`，按该路径读取。
+  SSH 使用 `-F /dev/null`，忽略用户 SSH 配置及其代理设置。
 - 工作区、inbox、tmp、outbox 共用 512 MiB ext4 镜像。单文件上限 128 MiB，
   每进程地址空间 1 GiB、每用户进程限制 96、CPU 时间 120 秒；
   整个沙箱 SSH service 内存限制 768 MiB、TasksMax=128、CPUQuota=100%；前台命令上限 120 秒，
@@ -27,6 +32,15 @@
   `MEDIA:/home/hermes/.hermes/cache/documents/sandbox/<文件名>` 使用原生飞书文档发送链。
   `gateway.strict: true`、`gateway.trust_recent_files: false`；不扩大 allow dirs。
   remote MEDIA fetch 只允许 `/outbox` 内规范路径，软链逃逸拒绝。
+  host bind 还必须实际具有 `ro,nosuid,nodev,noexec,nosymfollow`。Linux 的
+  `nosymfollow` 在 gateway 每次 open 时拒绝文件和父目录软链（`ELOOP`），
+  防止 sandbox 在 Hermes 校验返回路径字符串后、SDK 重新 open 前替换路径。
+  `ro` 本身不能阻止另一个 RW 源视图修改目录；sandbox 的 `/outbox` 仍然可写。
+  setup 对已激活的 bind mount 也显式执行
+  `remount,bind,ro,nosuid,nodev,noexec,nosymfollow`，再用 `findmnt` 检查所有 VFS 选项；
+  kernel 不支持或实际缺少选项时失败退出，不降级。部署前必须在目标 kernel 实测；
+  Ubuntu kernel `6.8.0-31-generic` 已通过真实 mount/open 验证。
+  此保障拒绝 symlink traversal，不冻结文件内容，也不承诺产物内容不可变。
 - default 的 `approvals.mode: "off"` 是 Hermes 现有的 profile 级配置，亦关闭该 profile
   原生可恢复的插件/写入审批；不等同于 Core 业务批准或其它 profile 的审批。
   后端明确 `skip_container_guards=False`，hardline、sudo-stdin floor 与原 deny 规则保持；
@@ -62,6 +76,21 @@ Hermes 升级后必须重跑工具枚举、文件写入、hardline、timeout、i
 本包没有原生 Hermes 补丁；`ingress_patch.py` 仅对 default_ingress 的已知 hook 做定点变换，
 拒绝半补丁/未知形态并保留现有 P34 拒绝措辞与 stop 逻辑。
 
+已部署基础设施的 mount 安全修复可以单独执行，不调用 `deploy.py`，不重启网关或 sshd：
+
+```sh
+# 先用唯一时间戳目录备份原 mount unit 和 /root/mts1-deploy 的对应文件。
+ssh hk-vps 'bash /root/mts1-deploy/setup.sh --handoff-only' < /dev/null
+ssh hk-vps 'findmnt -M /home/hermes/.hermes/cache/documents/sandbox -o TARGET,SOURCE,VFS-OPTIONS,FS-OPTIONS' < /dev/null
+```
+
+仅回滚本次 mount 修复时，将备份 unit 复制回
+`/etc/systemd/system/home-hermes-.hermes-cache-documents-sandbox.mount`，执行
+`systemctl daemon-reload` 后用
+`mount -o remount,bind,ro,nosuid,nodev,noexec,symfollow /home/hermes/.hermes/cache/documents/sandbox`
+恢复旧选项，并恢复备份的部署副本；无需重启 gateway。**旧选项会重新暴露校验/open
+竞态，只应在明确接受该风险时恢复。** 工作文件和 RW 源视图不删除。
+
 ## 验证
 
 ```sh
@@ -69,8 +98,24 @@ PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s deploy/hermes/terminal
 ssh hk-vps 'cd /opt/hermes-agent && runuser -u hermes -- env HERMES_HOME=/home/hermes/.hermes PYTHONPATH=/opt/hermes-agent venv/bin/python /tmp/mts1-acceptance.py' < /dev/null
 ```
 
-`acceptance.py` 直接经 `model_tools.handle_function_call`，不调用模型或向工作聊天发送。
-`--delivery-only` 单独使用配置的测试群（先查询 `chat_mode=group`），走
-`extract_media → filter_media_delivery_paths → _deliver_media_attachments → send_document`；
-无测试群时只报本地路径结果。不得在不明回执后盲目重发。
+`acceptance.py` 直接经 `model_tools.handle_function_call`，不调用模型。
+默认模式和单独 `--delivery-only` 只校验本地产物/媒体路径，均不发消息；
+只有显式 `--send-test` 才允许走既有测试群的文档发送链，先 GET 确认 `chat_mode=group`，
+不会选择私聊/工作群。未发送只记录 `LOCAL_PATH_PASS`，不计真实交付 PASS。
+`--delivery-only --readback <旧回执>` 仅 GET 旧测试群消息与群属性；拒绝组合 `--send-test`。
+`--context-input-only` 禁止组合发送或 delivery 模式；race 模式仍禁止组合其它验收模式。
+本轮生产复验禁止新发送，只读旧回执；不得在不明回执后盲目重发。
+已有安全竞态 RED/GREEN 日志及实际 mount 选项读回支持交接防护，本轮不再执行线上竞态。
+四项 mount 测试在 root 私有 Linux mount namespace 实跑：
+
+```sh
+ssh hk-vps 'unshare --mount --propagation private /opt/hermes-agent/venv/bin/python -B -m unittest discover -s /root/mts1-deploy -p "test_*.py"' < /dev/null
+```
+
+历史竞态检查通过专用 sandbox SSH 创建普通 ZIP，Hermes 身份校验并打开后，在 sandbox
+替换为 canary 文件/父目录绝对软链，再 open 原安全路径：必须得到 `ELOOP`。
+同时检查默认 strict MEDIA 负向策略。canary 和所有本轮临时文件在退出时清理。
+`test_handoff_mount.py` 在独立 Linux mount namespace 使用真实 mount/remount/findmnt/open，
+覆盖首次/已有挂载的幂等、源可写、host 只读、文件与父目录软链拒绝、挂载失败和实际选项断言；
+仅模拟 namespace 外的 systemd 激活。macOS 跳过该 Linux 测试，不能算 kernel 验收。
 实测记录与未覆盖项见 [MTS-1 报告](../../../docs/evidence/2026-10-11-mts1-terminal-sandbox.md)。

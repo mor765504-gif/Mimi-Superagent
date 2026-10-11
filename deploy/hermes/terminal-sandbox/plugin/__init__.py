@@ -1,10 +1,12 @@
 """Default-only isolated SSH provider using Hermes BaseEnvironment/file tools."""
 import base64
+import hashlib
 import os
 from pathlib import Path
 import re
 import shlex
 import shutil
+import stat
 import subprocess
 import uuid
 
@@ -13,7 +15,7 @@ HOST_MEDIA = '/home/hermes/.hermes/cache/documents/sandbox'
 
 
 def ssh_args():
-    return ['ssh', '-T', '-o', 'BatchMode=yes', '-o', 'StrictHostKeyChecking=yes',
+    return ['ssh', '-F', '/dev/null', '-T', '-o', 'BatchMode=yes', '-o', 'StrictHostKeyChecking=yes',
             '-o', 'UserKnownHostsFile=/etc/mimi-sandbox/known_hosts',
             '-o', 'IdentitiesOnly=yes', '-o', 'ConnectTimeout=5',
             '-i', KEY, '-p', '2227', 'mimi-sandbox@127.0.0.1']
@@ -83,9 +85,25 @@ def provider():
     return SandboxProvider()
 
 
+def _same_input(target, temp):
+    """Reuse identical regular inputs without following destination symlinks."""
+    try:
+        fd = os.open(target, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        with os.fdopen(fd, 'rb') as existing, temp.open('rb') as staged:
+            info = os.fstat(existing.fileno())
+            if not stat.S_ISREG(info.st_mode) or info.st_size != temp.stat().st_size: return False
+            while True:
+                chunk = staged.read(1024 * 1024)
+                if existing.read(len(chunk) or 1) != chunk: return False
+                if not chunk: return True
+    except OSError:
+        return False
+
+
 def stage_documents(user_message, root, inbox):
     """Copy selected bounded regular inputs; never traverse symlink components."""
     imported = []
+    seen = set()
     if not isinstance(user_message, str): return imported
     canonical_root = root.resolve()
     pattern = re.escape(str(root)) + r"/[^\s\]\)\'\"<>]+"
@@ -101,13 +119,43 @@ def stage_documents(user_message, root, inbox):
                 cursor /= part
                 if cursor.is_symlink(): has_link = True; break
             if has_link or not resolved.is_file() or resolved.stat().st_size > 64 * 1024 * 1024: continue
-            target = inbox / resolved.name
-            if target.is_symlink(): continue
+            if resolved in seen: continue
+            seen.add(resolved)
             temp = inbox / ('.mts-input-' + uuid.uuid4().hex)
             try:
-                with resolved.open('rb') as src, temp.open('xb') as dst: shutil.copyfileobj(src, dst)
+                source_relative = resolved.relative_to(canonical_root)
+                digest = hashlib.sha256(os.fsencode(str(source_relative)) + b'\0')
+                with resolved.open('rb') as src, temp.open('xb') as dst:
+                    size = 0
+                    while chunk := src.read(1024 * 1024):
+                        size += len(chunk)
+                        if size > 64 * 1024 * 1024: raise ValueError('input exceeds size limit')
+                        digest.update(chunk)
+                        dst.write(chunk)
                 temp.chmod(0o644)
-                temp.replace(target)
+                # Nested sources always have stable source/content names. A root-level
+                # file may retain its legacy basename, but only if it cannot overwrite.
+                stem, suffix = resolved.stem, resolved.suffix
+                while len(os.fsencode(stem)) > 100: stem = stem[:-1]
+                while len(os.fsencode(suffix)) > 32: suffix = suffix[:-1]
+                unique = stem + '--' + digest.hexdigest()
+                target = inbox / (unique + suffix)
+                if '/inbox/' + target.name in imported or not _same_input(target, temp):
+                    names = [resolved.name] if len(source_relative.parts) == 1 else []
+                    names.append(unique + suffix)
+                    attempt = 0
+                    while True:
+                        name = names[attempt] if attempt < len(names) else (
+                            unique + '--' + str(attempt - len(names) + 1) + suffix)
+                        attempt += 1
+                        target = inbox / name
+                        if '/inbox/' + name in imported: continue
+                        try:
+                            # Atomic create-if-absent: concurrent calls cannot clobber.
+                            os.link(temp, target)
+                            break
+                        except FileExistsError:
+                            if _same_input(target, temp): break
             finally: temp.unlink(missing_ok=True)
             imported.append('/inbox/' + target.name)
         except (OSError, ValueError): continue

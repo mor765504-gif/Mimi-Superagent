@@ -1,8 +1,64 @@
 #!/bin/bash
 # Idempotent infrastructure setup. No Docker group/socket/sudo grants.
 set -euo pipefail
+setup_handoff_mount() {
+  local source=$1 handoff=$2 mount_unit=$3 unit_dir=${4:-/etc/systemd/system}
+  local media_unit actual required
+  # Never hide unrelated files or remount an unrelated filesystem.
+  if mountpoint -q "$handoff"; then
+    [ "$(stat -c '%d:%i' "$source")" = "$(stat -c '%d:%i' "$handoff")" ] || {
+      echo 'handoff mount does not match sandbox source' >&2; return 1;
+    }
+  else
+    if [ -d "$handoff" ] && [ -n "$(ls -A "$handoff")" ]; then
+      echo 'handoff target contains unowned files' >&2; return 1
+    fi
+    install -d -m 755 "$handoff"
+  fi
+  media_unit=$(systemd-escape --path --suffix=mount "$handoff")
+  cat > "$unit_dir/$media_unit" <<EOF
+[Unit]
+Description=Mimi artifacts read-only no-symlink view for gateway
+Requires=$mount_unit
+After=$mount_unit
+Before=hermes-gateway-7944f2ae.service
+[Mount]
+What=$source
+Where=$handoff
+Type=none
+Options=bind,ro,nosuid,nodev,noexec,nosymfollow
+[Install]
+WantedBy=multi-user.target
+EOF
+  systemctl daemon-reload
+  systemctl enable --now "$media_unit"
+  # enable --now leaves an already active mount unchanged. Enforce its VFS flags.
+  if ! mount -o remount,bind,ro,nosuid,nodev,noexec,nosymfollow "$handoff"; then
+    echo 'kernel must support nosymfollow; handoff remount failed (no downgrade)' >&2
+    return 1
+  fi
+  actual=$(findmnt -rn -M "$handoff" -o VFS-OPTIONS) || return 1
+  for required in ro nosuid nodev noexec nosymfollow; do
+    case ",$actual," in
+      *",$required,"*) ;;
+      *) echo "handoff missing required mount option $required: $actual" >&2; return 1 ;;
+    esac
+  done
+  printf 'handoff VFS options: %s\n' "$actual"
+}
+
+main() {
 [ "$(id -u)" = 0 ] || { echo 'root required' >&2; exit 1; }
 here=$(cd -- "$(dirname -- "$0")" && pwd)
+# Targeted repair of the existing infrastructure; no SSH or gateway restart.
+if [ "${1:-}" = --handoff-only ]; then
+  [ "$#" = 1 ] || { echo 'usage: setup.sh [--handoff-only]' >&2; exit 1; }
+  mountpoint -q /srv/mimi-sandbox || { echo 'existing sandbox mount required' >&2; exit 1; }
+  setup_handoff_mount /srv/mimi-sandbox/handoff /home/hermes/.hermes/cache/documents/sandbox \
+    "$(systemd-escape --path --suffix=mount /srv/mimi-sandbox)"
+  return
+fi
+[ "$#" = 0 ] || { echo 'usage: setup.sh [--handoff-only]' >&2; exit 1; }
 for cmd in bwrap pdftotext python3 sshd setfacl mkfs.ext4; do
   command -v "$cmd" >/dev/null || { echo "missing OS package/tool: $cmd" >&2; exit 1; }
 done
@@ -103,37 +159,21 @@ CPUQuota=100%
 WantedBy=multi-user.target
 EOF
 handoff=/home/hermes/.hermes/cache/documents/sandbox
-# Fail if an unowned directory already contains files instead of hiding them.
-if ! mountpoint -q "$handoff" && [ -d "$handoff" ] && [ -n "$(ls -A "$handoff")" ]; then
-  echo 'handoff target contains unowned files' >&2; exit 1
-fi
-if ! mountpoint -q "$handoff"; then install -d -m 755 "$handoff"; fi
+setup_handoff_mount /srv/mimi-sandbox/handoff "$handoff" "$mount_unit"
 media_unit=$(systemd-escape --path --suffix=mount "$handoff")
-cat > "/etc/systemd/system/$media_unit" <<EOF
-[Unit]
-Description=Mimi artifacts read-only view for gateway
-Requires=$mount_unit
-After=$mount_unit
-Before=hermes-gateway-7944f2ae.service
-[Mount]
-What=/srv/mimi-sandbox/handoff
-Where=$handoff
-Type=none
-Options=bind,ro,nosuid,nodev,noexec
-[Install]
-WantedBy=multi-user.target
-EOF
-systemctl daemon-reload
-systemctl enable --now "$media_unit" mimi-sandbox-sshd.service
+systemctl enable --now mimi-sandbox-sshd.service
 systemctl restart mimi-sandbox-sshd.service
 systemctl is-active "$mount_unit" "$media_unit" mimi-sandbox-sshd.service
 # Prove namespace support and binary availability before gateway configuration.
 probe=$(printf 'id; python3 --version; pdftotext -v 2>&1 | head -1' | base64 -w0)
 for attempt in {1..10}; do
-if runuser -u hermes -- ssh -T -o BatchMode=yes -o StrictHostKeyChecking=yes \
+if runuser -u hermes -- ssh -F /dev/null -T -o BatchMode=yes -o StrictHostKeyChecking=yes \
   -o UserKnownHostsFile=/etc/mimi-sandbox/known_hosts -o IdentitiesOnly=yes \
   -i "$key" -p 2227 mimi-sandbox@127.0.0.1 "run 00000000000000000000000000000001 15 $probe" < /dev/null; then exit 0; fi
 sleep 0.3
 done
 echo "sandbox SSH readiness failed" >&2
 exit 1
+}
+
+if [ "${BASH_SOURCE[0]}" = "$0" ]; then main "$@"; fi

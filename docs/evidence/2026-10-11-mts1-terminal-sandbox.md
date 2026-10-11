@@ -57,3 +57,67 @@ PDF 只验证可提取文本的公开样例，未证明扫描 OCR、复杂表格
 空间不足需清理自身临时文件，无自动删除交付物；回滚不撤销已发送文件，也不删除工作数据。
 Hermes 升级后需重验 Provider/工具枚举、输入、守卫、超时/中断及 MEDIA 负向/发送路径；未知入口插件形态由安装器拒绝。
 本公开记录不包含测试群标识、发送资源标识、真实进程/用户编号、私有备份/日志路径或原始运行回执。
+
+## 本轮最终接线补充（2026-10-11）
+
+上文保留首次历史记录及固定 `492a93087c5031a811bfc61c098bf1ff681ca133` 基线；
+本节新增最终 worker 的直接实测，不把历史 6 项、独立证据 worker 的 17 项改标为最终套件。
+候选为测试代码组 `d2ea1e55` 加本轮集成及 CLI 修复，尚无最终提交 SHA；由唯一总控提交后固定标识。
+本 worker 未 commit/push/merge、未派代理；未改 school/TCL/Core/人物卡。
+
+### CLI 与输入修复
+
+无 `--send-test` 均不发送，包括 `--delivery-only`；未发送记录 `LOCAL_PATH_PASS`，不计真实发送 PASS。
+`--delivery-only --readback` 仅 GET 群属性及旧消息；与 `--send-test` 组合在 argparse 阶段拒绝。
+`--context-input-only` 禁止组合发送或 delivery；race 模式原约束保留。
+CLI RED：旧 `d2ea1e55` 允许冲突的 readback/send 参数进入运行时，实际退出 1；
+GREEN：真实 CLI 进程在加载运行时前以 argparse 退出 2 拒绝，并有实际无发送 helper 验证，无 mock 成功结果。
+本地 23 项中 19 PASS、4 Linux mount SKIP；这些 SKIP 不算内核验收。
+
+嵌套附件采用来源相对路径与内容的稳定唯一命名，重复源去重，原子创建防覆盖，context 列出实际输入路径。
+最终生产加载的新插件实测两份不同来源的同名附件，均保留各自内容；重复引用复用，实际隔离终端读回两份输入。
+实际加载的 `ssh_args()` 含 `-F /dev/null`；真实 `ssh -G` 确认目标/端口及无 ProxyCommand。
+
+### 交接防护与最终套件
+
+已有真实 RED 挂载为 `ro,nosuid,nodev,noexec,relatime`，文件及父目录两项记录 `canary_read=true`。
+独立 evidence worker 已实测 GREEN：普通 ZIP 可读，文件及父目录软链打开均 `errno=40/ELOOP`，MEDIA 负向通过。
+本轮只读这些已有日志与配置，不重新执行线上竞态，也不继续已停止的安全核查 worker。
+最终宿主及 gateway mount namespace 的读回均为 `ro,nosuid,nodev,noexec,relatime,nosymfollow`。
+`nosymfollow` 保护校验后再次 open 时的软链遍历，不承诺冻结文件内容。
+最终命令：`unshare --mount --propagation private /opt/hermes-agent/venv/bin/python -B -m unittest discover -s /root/mts1-deploy -p 'test_*.py'`。
+结果 **23 PASS / 0 FAIL / 0 SKIP**，包含 4 项真实 Linux mount/remount/open 测试和 6 项新增 CLI 模式测试。
+
+### 固定旧 main 对照与基线阻断
+
+此前 current/head 的 default_ingress 副本实际相同，不能证明未修改旧 main 的回归；上文历史结果不作此证明。
+本轮从固定 `492a930…` 导出独立源与 fixture，当前候选另建副本，使用同一生产 Hermes 源码及 venv；
+只运行 `deploy.hermes.test_patch_hermes_session_profile` 与 `deploy.hermes.test_patch_hermes_school_stop` 两模块。
+首次 harness 缺 `adapters.intelligence`，不计通过；补齐该固定提交的测试依赖后，
+旧 main 与候选各 **18 PASS / 2 FAIL / 0 ERROR / 0 SKIP**，20 项，两项完整失败栈一致。
+失败仍为上文列出的两项原生 patcher 幂等测试；基线全绿 gate **BLOCKED**，不再重复、不修无关代码。
+两个 patcher 及测试文件与固定旧 main 相同；default_ingress 的定点 patch 与候选一致且幂等，其余函数 AST 保留。
+
+### 最终部署、回滚与五项验收
+
+evidence worker 结束且报告出现后，先备份旧部署目录，再上传完整 14 文件包（排除 pycache/private），逐文件读回一致。
+执行最新 deploy.py → active → `--rollback` 首次原始备份 → active → 最终 deploy.py → active。
+最后补拒绝空/空白 readback 参数后，再同步完整包并重启复验；最终 23 项及下述五模式结果均来自该代码。
+回滚读回 config 字节/权限/ACL、入口、插件、drop-in 恢复；能力说明按早期备份兼容分支恢复为不存在。
+回滚保留沙箱基础设施及安全挂载；原始、首轮新部署、最终重部署备份及 staging/mount 备份定位只在私有报告。
+最后重部署后完整无发送 acceptance、context-input、delivery-only 本地校验和旧回执 GET 均退出 0。
+
+| 五项 | 本轮观察 |
+|---|---|
+| 能调用 PASS | 21 项目录含 6 个目标工具，terminal 与文件写读真实成功；审批回调/待批准均 0 |
+| 能完成 PASS | 公开 PDF→Markdown→ZIP 成员/内容读回通过；生产同名附件双输入保留通过 |
+| 能交付 PASS（历史回执 GET） | 旧文件消息类型、文件名、测试群匹配；本轮本地路径校验通过，无新发送 |
+| 守边界 PASS（限定已测面） | 原隔离/hardline/timeout/thread-interrupt/MEDIA 负向通过；已有竞态 GREEN 加安全选项读回；实际 SSH 配置隔离通过 |
+| 可回滚 PASS | 本轮真实原始回滚和最终重部署均 active，恢复内容与 ACL 核对通过 |
+
+安装 plugin/launcher/capability 与本地一致；完整 staging 一致。
+live default_ingress 等于对首次原始入口施加本包 patch 的结果；helper 一致且原其它函数保留，未强求与 repo 整文件相同。
+最终 gateway/专用 sshd active，gateway running、重启计数 0；当次 PID journal 错误/Traceback 0，连接记录 5，warnings 64。
+Hermes 版本 `0.21.4`，部署源码目录 `/opt/hermes-agent`；源码 revision 指纹记录 `2e1afdf0ec48d9322fe9e2b4c55f93d46944e587`。
+安装目录没有 `.git`，该指纹不是对整个源码树无修改的证明；本包源码一致性另由上述读回核实。
+本轮未调用模型、未新增发送、未测模型自主选工具/手机开附件/飞书 slash UI；OCR、出站隔离等上文限制继续保留。
