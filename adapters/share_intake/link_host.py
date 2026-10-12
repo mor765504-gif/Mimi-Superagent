@@ -274,9 +274,11 @@ class LinkHost:
             reason=next((r.get('reason') for r in receipts if r.get('status')!='ok' and r.get('reason')),None)
             if not files and reason in MESSAGES:message=MESSAGES[reason]
             if requested_outputs and not derivation_complete:message+=' 所请求的转换未全部完成，请查看转换回执。'
+            delivered=bool(sends) and all(sends)
+            if delivered:message+=' 下载卡片已发送到当前聊天。'
             return dict(status='ok' if complete else 'partial' if files else 'failed', source=resolution.source,
                         message=message, reason=reason, representation='originals_and_derivations' if requested_outputs else 'originals', phases=receipts, files=files,
-                        cards_delivered=bool(sends) and all(sends))
+                        cards_delivered=delivered)
         except Exception:
             return dict(status='partial' if files else 'failed', reason='file_export_failed',
                         message='文件导出失败；已取得的原件保留，未确认的投递不会标成成功。',

@@ -21,6 +21,10 @@ discussion of the topic for acquiring the requested file.
   PNG/JPEG is an image. Never describe an HTML page as a downloaded video or transcript.
 - `cards_delivered=true` proves the configured card transport returned receipts. Otherwise
   give the file links yourself; do not say the user received an attachment.
+- When that receipt is true, report that the download card has been sent to this chat.
+  Do not download/re-send the file or ask the user for another delivery channel.
+  A text-only oEmbed or HTML file shows what this tool acquired; it does not establish
+  that the source contains no images, video or other unavailable representations.
 - Report a failed/partial phase and its reason accurately. An unavailable parser does not
   prove the server denied access. Login/challenge restrictions must not be bypassed.
 - Original-only results do not prove transcription, translation, OCR or video analysis.

@@ -22,7 +22,10 @@ TOOL_SPECS = [
      "The user sent a link or Chinese share text from Bilibili, Douyin, YouTube, X, Reddit, Xiaohongshu, "
      "Instagram, TikTok, WeChat, ChatGPT, Claude or Gemini. Selects the existing platform provider, acquires "
      "original files and returns signed download links and delivery receipts. Do not use generic web fetch "
-     "for these links. Optional requested_outputs=['document'] reuses the native local document parser. "
+     "for these links. When cards_delivered=true, the download cards were already sent to this chat: "
+     "report that receipt; do not download/re-send the files or ask for another delivery channel. "
+     "An HTML/oEmbed-only result does not prove that the source has no media. "
+     "Optional requested_outputs=['document'] reuses the native local document parser. "
      "Transcript/OCR are not wired to this channel's authorized persistent multimodal jobs. Translation is not implemented; "
      "other unsupported outputs return precise blockers without starting conversion. Original success does not mean conversion success.",
      "inputSchema": {"type": "object", "properties": {"text": {"type": "string", "maxLength": 16384},
