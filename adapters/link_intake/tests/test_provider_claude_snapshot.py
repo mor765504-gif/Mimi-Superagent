@@ -60,3 +60,41 @@ class ClaudeSnapshotTests(unittest.TestCase):
             claude.parse_snapshot(json.dumps(value).encode(), SID)
         raw = snapshot({'type': 'tool_use', 'name': 'future_tool', 'input': {'field': 'value'}})
         self.assertEqual(claude.original_completeness(raw, SID)['text']['status'], 'partial')
+
+    def test_artifact_and_tool_blocks_export_as_nonexecuting_fenced_source(self):
+        source = '  <h1>示例</h1>\n<script>alert("example")</script>\n```\n`````html\n  '
+        value = json.loads(snapshot())
+        blocks = value['chat_messages'][-1]['content']
+        blocks[1]['input']['content'] = source
+        del blocks[2]
+        blocks.append({'type': 'tool_result', 'name': 'example', 'content': [
+            {'text': '<script>example()</script> ``` `````'}]})
+        canonical = claude.parse_snapshot(json.dumps(value).encode(), SID)
+        markdown = claude.to_markdown(canonical)
+        self.assertIn('``````html\n' + source + '\n``````', markdown)
+        self.assertIn('``````json\n' + json.dumps(blocks[1], ensure_ascii=False, indent=2) + '\n``````', markdown)
+        self.assertIn('``````json\n' + json.dumps(blocks[2], ensure_ascii=False, indent=2) + '\n``````', markdown)
+        fence = None
+        outside = []
+        import re
+        for line in markdown.splitlines():
+            if fence is None:
+                match = re.fullmatch(r'(`{3,})([a-z]*)', line)
+                if match:
+                    fence = match[1]
+                else:
+                    outside.append(line)
+            elif line == fence:
+                fence = None
+        self.assertIsNone(fence)
+        self.assertNotIn('<h1>', '\n'.join(outside))
+        self.assertNotIn('<script>', '\n'.join(outside))
+
+    def test_unknown_artifact_mime_cannot_inject_fence_language(self):
+        value = json.loads(snapshot())
+        blocks = value['chat_messages'][-1]['content']
+        blocks[1]['input']['type'] = 'unknown\n<script>example()</script>'
+        blocks[1]['input']['content'] = '<h1>Example</h1>'
+        del blocks[2]
+        markdown = claude.to_markdown(claude.parse_snapshot(json.dumps(value).encode(), SID))
+        self.assertIn('## Artifact source: Demo\n\n```\n<h1>Example</h1>\n```', markdown)

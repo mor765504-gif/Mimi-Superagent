@@ -148,6 +148,25 @@ def parse_snapshot(raw, snapshot_id):
         raise ProviderResolutionError('unavailable') from None
 
 
+_SOURCE_LANGUAGES = {
+    'text/html': 'html',
+    'application/vnd.ant.react': 'jsx',
+    'text/javascript': 'javascript',
+    'application/javascript': 'javascript',
+    'text/css': 'css',
+    'application/json': 'json',
+    'image/svg+xml': 'xml',
+}
+
+
+def _fenced_source(content, language=''):
+    """Keep source verbatim inside a fence longer than any source backtick run."""
+    longest = max((len(run) for run in re.findall(r'`+', content)), default=0)
+    fence = '`' * max(3, longest + 1)
+    # Language is exclusively supplied by a static whitelist, never source MIME.
+    return fence + language + '\n' + content + '\n' + fence
+
+
 def to_markdown(conversation):
     sections = ['# ' + (conversation['title'] or 'Claude shared conversation')]
     for message in conversation['messages']:
@@ -156,12 +175,14 @@ def to_markdown(conversation):
             if block.get('type') == 'text':
                 sections.append(block['text'])
                 if block.get('citations'):
-                    sections.append('Citations:\n\n' + json.dumps(block['citations'], ensure_ascii=False, indent=2))
+                    sections.append('Citations:\n\n' + _fenced_source(
+                        json.dumps(block['citations'], ensure_ascii=False, indent=2), 'json'))
             else:
-                sections.append('Content block (source):\n\n' + json.dumps(block, ensure_ascii=False, indent=2))
+                sections.append('Content block (source):\n\n' + _fenced_source(
+                    json.dumps(block, ensure_ascii=False, indent=2), 'json'))
     for artifact in conversation['artifacts']:
         sections.append('## Artifact source: ' + str(artifact['title'] or artifact['id']))
-        sections.append(artifact['content'])
+        sections.append(_fenced_source(artifact['content'], _SOURCE_LANGUAGES.get(artifact['mime'], '')))
         sections.append('Source status: ' + artifact['status'] + '; rendered: false')
     if conversation['warnings']:
         sections.append('Extraction findings:\n\n' + '\n'.join(conversation['warnings']))
