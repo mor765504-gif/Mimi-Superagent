@@ -2,10 +2,10 @@
 
 The Lark window has no terminal, so it cannot run the skill's scripts. This server
 imports the skill's own google_api.py and calls its command functions, so auth, token
-refresh and output shapes stay Hermes's. The one addition is gmail_bulk_modify
-(preview, then apply) for "mark all read" style requests; it uses the skill's
-build_service. Commands that read or write the server's own files (drive upload,
-download) or widen sharing are not exposed.
+refresh and output shapes stay Hermes's. The additions are gmail_bulk_modify for
+"mark all read" style requests and gmail_trash; both use the skill's build_service.
+Commands that read or write the server's own files (drive upload, download) or widen
+sharing are not exposed.
 Framing is the same newline-delimited JSON-RPC 2.0 as core's mcp_server.
 GWS_SKILL_DIR points at the skill; HERMES_HOME at the directory holding google_token.json
 and google_client_secret.json, so one server process is one Google account. Run one
@@ -50,7 +50,7 @@ SKILL_TOOLS = {
                          _schema(["message_id", "filename"], message_id=S, filename=S), {}),
     "gmail_labels": ("gmail_labels", "All labels with their ids.", _schema([]), {}),
     "gmail_modify": ("gmail_modify", "Change labels on one message. Mark read = remove UNREAD; archive = remove "
-                     "INBOX; star = add STARRED; move to trash = add TRASH.",
+                     "INBOX; star = add STARRED. To delete use gmail_trash.",
                      _schema(["message_id"], message_id=S, add_labels=LABELS, remove_labels=LABELS),
                      {"add_labels": "", "remove_labels": ""}),
     "gmail_send": ("gmail_send", "Send a new email from the user's Gmail. Only after the user confirmed the "
@@ -82,21 +82,35 @@ SKILL_TOOLS = {
 BULK_SPEC = {
     "name": "gmail_bulk_modify",
     "description": "Change labels on every message matching a Gmail query, e.g. mark all unread as read "
-                   "(query is:unread, remove UNREAD), archive (remove INBOX), move to trash (add TRASH). "
-                   "First call without apply to see how many match; call again with apply=true after the user "
-                   "agreed. At most %d messages per call (%d when trashing); if more_remaining, call again."
-                   % (BULK_LIMIT, TRASH_LIMIT),
+                   "(query is:unread, remove UNREAD) or archive (remove INBOX). Without apply it only counts "
+                   "the matches; when the user already asked for the change, call it with apply=true directly. "
+                   "At most %d messages per call; if more_remaining, call again. To delete use gmail_trash."
+                   % BULK_LIMIT,
     "inputSchema": _schema(["query"], query=S, add_labels=LABELS, remove_labels=LABELS, apply=B),
 }
-# Tools that only read. Hermes runs this server with ``trust: untrusted``: every tool
-# without readOnlyHint=true (send, reply, labels, calendar writes, bulk modify) waits for
-# the user's approval card in Lark; these run without asking.
+TRASH_SPEC = {
+    "name": "gmail_trash",
+    "description": "Move every message matching a Gmail query to the trash. The user sees the query on an approval "
+                   "card before it runs, so use gmail_search first when they should see which mails match. At "
+                   "most %d messages per call; if more_remaining, call again." % TRASH_LIMIT,
+    "inputSchema": _schema(["query"], query=S),
+}
+# Hermes runs this server with ``trust: untrusted``: every tool without readOnlyHint=true
+# waits for the user's approval card in Lark. The user's rule is that reading and tidying
+# their own mailbox (read/unread, archive, star, labels) runs without asking; sending,
+# replying, trashing and calendar changes ask. Label changes are reversible and stay inside
+# the mailbox, which is why they carry the hint although they write. The label tools refuse
+# TRASH and SPAM so deleting cannot slip past the card.
+NO_APPROVAL = {"gmail_search", "gmail_get", "gmail_attachment", "gmail_labels", "gmail_modify", "gmail_bulk_modify",
+               "calendar_list", "drive_search", "drive_get", "docs_get", "sheets_get", "contacts_list"}
+# GWS_READ_ONLY=1 serves only these: no label changes either, unlike NO_APPROVAL.
 READ_ONLY = {"gmail_search", "gmail_get", "gmail_attachment", "gmail_labels", "calendar_list", "drive_search",
              "drive_get", "docs_get", "sheets_get", "contacts_list"}
+REMOVING_LABELS = {"TRASH", "SPAM"}
 TOOL_SPECS = [{"name": n, "description": d, "inputSchema": s} for n, (_, d, s, _) in SKILL_TOOLS.items()]
-TOOL_SPECS.append(BULK_SPEC)
+TOOL_SPECS += [BULK_SPEC, TRASH_SPEC]
 for _spec in TOOL_SPECS:
-    _spec["annotations"] = {"readOnlyHint": _spec["name"] in READ_ONLY}
+    _spec["annotations"] = {"readOnlyHint": _spec["name"] in NO_APPROVAL}
 
 
 class ToolError(Exception):
@@ -112,6 +126,7 @@ def run_skill_tool(skill, name, arguments):
     missing = [k for k in schema["required"] if arguments.get(k) in (None, "")]
     if missing:
         raise ToolError("missing required argument(s): %s" % ", ".join(missing))
+    _refuse_removing_labels(arguments)
     args = dict(defaults)
     args.update({k: v for k, v in arguments.items() if k in schema["properties"]})
     for key in ("add_labels", "remove_labels"):
@@ -134,8 +149,25 @@ def run_skill_tool(skill, name, arguments):
         return {"result": text}
 
 
+def _refuse_removing_labels(arguments):
+    add = arguments.get("add_labels") or []
+    add = add.split(",") if isinstance(add, str) else add
+    if not isinstance(add, list) or any(not isinstance(label, str) for label in add):
+        raise ToolError("add_labels must contain only string label ids")
+    if REMOVING_LABELS.intersection(label.strip().upper() for label in add):
+        raise ToolError("TRASH/SPAM are not label changes here; use gmail_trash, which asks the user first")
+
+
 def bulk_modify(skill, arguments):
-    add, remove = list(arguments.get("add_labels") or []), list(arguments.get("remove_labels") or [])
+    _refuse_removing_labels(arguments)
+    return _bulk(skill, arguments, list(arguments.get("add_labels") or []), list(arguments.get("remove_labels") or []))
+
+
+def trash(skill, arguments):
+    return _bulk(skill, dict(arguments, apply=True), ["TRASH"], [])
+
+
+def _bulk(skill, arguments, add, remove):
     if not arguments.get("query"):
         raise ToolError("missing required argument(s): query")
     if not add and not remove:
@@ -188,10 +220,11 @@ def handle_message(msg, skill, account="", read_only=False):
         return _result(msg_id, {"tools": tools})
     if method == "tools/call":
         name, arguments = params.get("name"), dict(params.get("arguments") or {})
-        if (name not in SKILL_TOOLS and name != BULK_SPEC["name"]) or (read_only and name not in READ_ONLY):
+        own = {BULK_SPEC["name"]: bulk_modify, TRASH_SPEC["name"]: trash}
+        if (name not in SKILL_TOOLS and name not in own) or (read_only and name not in READ_ONLY):
             return {"jsonrpc": "2.0", "id": msg_id, "error": {"code": -32602, "message": "unknown tool %r" % (name,)}}
         try:
-            out = bulk_modify(skill, arguments) if name == BULK_SPEC["name"] else run_skill_tool(skill, name, arguments)
+            out = own[name](skill, arguments) if name in own else run_skill_tool(skill, name, arguments)
             is_error = False
         except ToolError as exc:
             out, is_error = {"error": str(exc)}, True

@@ -11,7 +11,7 @@
 | 授权 | 一次授权覆盖 Calendar、Gmail、Drive（#40），走内部 OAuth 客户端，服务器上有独立授权脚本 |
 | 读取器 `google_sources` | 每 15 分钟只读抓取：Gmail 近期来信、等待回复的线程，以及 Drive 上别人改过的文件，写入 Core source events。结果供 `get_inbox` 和早报的 📧/📁 两节使用 |
 | 大学邮件 → 日程 `uni_mail/watch/llm` | 准实时读邮件，由 DeepSeek 抽取成 `email_extract`，再由 tick 里的 `sync_email_items` 写入日程（#46）。**常驻服务已撤回**，改为按需读取；已抽取的数据保留 |
-| Lark 里操作 Google `google_workspace_mcp` | 薄 MCP：直接调用 Hermes google-workspace 技能自己的函数（授权、输出沿用技能），让没有 terminal 的 Lark 窗口也能用。Gmail 搜索/读/附件/标签/单封改标签/发信/回复，`gmail_bulk_modify` 按查询批量改（先预览再 apply；改标签每次 ≤5000，移到垃圾桶 ≤500），日历读写，Drive/Docs/Sheets/联系人只读。不开放 drive upload/download/share/delete（会碰服务器文件或扩大分享）。账号跟随 `HERMES_HOME/google_token.json` |
+| Lark 里操作 Google `google_workspace_mcp` | 薄 MCP：直接调用 Hermes google-workspace 技能自己的函数（授权、输出沿用技能），让没有 terminal 的 Lark 窗口也能用。Gmail 搜索/读/附件/标签/单封改标签/发信/回复，`gmail_bulk_modify` 按查询批量改标签（不带 apply 只数数；每次 ≤5000，拒绝 TRASH/SPAM），`gmail_trash` 按查询移到垃圾桶（每次 ≤500），日历读写，Drive/Docs/Sheets/联系人只读。不开放 drive upload/download/share/delete（会碰服务器文件或扩大分享）。账号跟随 `HERMES_HOME/google_token.json` |
 | Hermes 按需全文 | 用 Hermes 自带的 google-workspace 技能（#47、#48），并打了本地补丁：处理嵌套 MIME 正文、列出附件、PDF 附件经 `pdftotext` 读取。可读 Gmail、Calendar、Drive、Docs、Sheets、Contacts |
 
 ## 运行状态（来源：`docs/SERVER_STATE.md`，2026-09-23 记录，本次未重新观测）
@@ -45,3 +45,4 @@
 
 `PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=core:. python3 -m unittest adapters.tests.test_gcal_projection adapters.tests.test_google_sources`，测试跑在假 Google 上，不连真实服务。本次整理只改文档，未跑测试。
 - **写操作要润点卡（2026-09-28，PR #97）**：两个 Google MCP 在 VPS `config.yaml` 里都是 `trust: untrusted`；只读工具带 `readOnlyHint=true` 直接跑，gmail_send/reply/modify/bulk_modify、calendar_create/delete 先弹飞书审批卡，点 Once 才执行（别点 Always）。飞书后台「Jeon的秘书小姐」已用长连接订阅 `card.action.trigger` 并发布，长连接模式不需要 Card Request URL。配置备份 `config.yaml.bak-trust-*`。
+- **审批范围收窄、卡片改中文（PR #99，2026-10-12 修订，未部署）**：#97 上线后读邮件也弹卡。根因是 Hermes 在 mcp 2.x 下读 `annotations.readOnlyHint` 拿到 None（属性已改名 `read_only_hint`），所有工具都被当成写操作。该判断已由 [Hermes PR #133532](https://github.com/NousResearch/hermes-agent/pull/133532) 于 2026-10-05 修复；`deploy/hermes/patch_hermes_approval.py` 只把卡片改成中文、写明账号/收件人/主题/正文或查询，点完的卡保留这段摘要，兼容旧文案和上游 i18n 锚点。润定的范围：读、标已读/归档/加星/改标签不问；发信、回复、移到垃圾桶（`gmail_trash`）、日历新建/删除要点卡。Hermes 升级会覆盖中文补丁，需重跑；部署时若仍有旧 schema 缓存，应清 `~/.hermes/cache/mcp_schema_cache.json`（旧条目记着 readOnlyHint=False）再重启网关。本 PR 的合并不授权这些部署操作。

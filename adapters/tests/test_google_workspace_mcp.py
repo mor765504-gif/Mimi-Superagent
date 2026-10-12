@@ -162,11 +162,10 @@ class BulkTest(unittest.TestCase):
         self.assertEqual([len(b["ids"]) for b in skill.gmail.batch_modified], [1000, 200])
         self.assertEqual(skill.gmail.batch_modified[0]["removeLabelIds"], ["UNREAD"])
 
-    def test_limit_caps_matches(self):
+    def test_trash_limit_caps_matches(self):
         skill = fake_skill()
         skill.gmail.ids = ["m%d" % i for i in range(9000)]
-        out, _ = call(skill, "gmail_bulk_modify", {"query": "in:inbox", "add_labels": ["TRASH"],
-                                                   "apply": True})
+        out, _ = call(skill, "gmail_trash", {"query": "in:inbox"})
         self.assertEqual(out["changed"], m.TRASH_LIMIT)
         self.assertTrue(out["more_remaining"])
         self.assertEqual(skill.gmail.batch_modified, [])  # TRASH goes through messages.trash
@@ -184,8 +183,48 @@ class BulkTest(unittest.TestCase):
         _, is_error = call(fake_skill(), "gmail_bulk_modify", {"query": "x"})
         self.assertTrue(is_error)
 
+    def test_trash_runs_without_a_preview_round(self):
+        # the approval card is the confirmation; an apply=false preview would cost a second card
+        skill = fake_skill()
+        out, is_error = call(skill, "gmail_trash", {"query": "from:spam"})
+        self.assertFalse(is_error)
+        self.assertEqual((out["changed"], out["applied"]), (5, True))
+        self.assertEqual(skill.gmail.trashed, ["m%d" % i for i in range(5)])
+
+    def test_label_tools_refuse_trash_and_spam(self):
+        skill = fake_skill()
+        for name, args in (("gmail_bulk_modify", {"query": "x", "add_labels": ["TRASH"], "apply": True}),
+                           ("gmail_modify", {"message_id": "m1", "add_labels": ["SPAM"]})):
+            out, is_error = call(skill, name, args)
+            self.assertTrue(is_error)
+            self.assertIn("gmail_trash", out["error"])
+        self.assertEqual((skill.gmail.trashed, skill.gmail.batch_modified, skill.calls), ([], [], []))
+
 
 class ServeTest(unittest.TestCase):
+    def test_non_string_labels_return_errors_and_stdio_keeps_serving(self):
+        import io
+        for name, base in (("gmail_modify", {"message_id": "m1"}),
+                           ("gmail_bulk_modify", {"query": "x", "apply": True})):
+            for label in (None, 42, False, {}, []):
+                with self.subTest(name=name, label=label):
+                    skill, out = fake_skill(), io.StringIO()
+                    requests = [
+                        {"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                         "params": {"name": name, "arguments": dict(base, add_labels=[label])}},
+                        {"jsonrpc": "2.0", "id": 2, "method": "tools/call",
+                         "params": {"name": "gmail_get", "arguments": {"message_id": "m1"}}},
+                    ]
+                    m.serve(skill, io.StringIO("".join(json.dumps(r) + "\n" for r in requests)), out)
+                    responses = [json.loads(line) for line in out.getvalue().splitlines()]
+                    self.assertEqual([r["id"] for r in responses], [1, 2])
+                    self.assertTrue(responses[0]["result"]["isError"])
+                    error = json.loads(responses[0]["result"]["content"][0]["text"])["error"]
+                    self.assertIn("string", error)
+                    self.assertFalse(responses[1]["result"]["isError"])
+                    self.assertEqual(skill.calls, [("gmail_get", {"message_id": "m1"})])
+                    self.assertEqual((skill.gmail.batch_modified, skill.gmail.trashed), ([], []))
+
     def test_skill_prints_do_not_corrupt_protocol_stream(self):
         import io
         out = io.StringIO()
@@ -197,12 +236,17 @@ class ServeTest(unittest.TestCase):
         self.assertEqual(json.loads(lines[0])["id"], 9)
 
 
-class ReadOnlyHintTests(unittest.TestCase):
-    def test_only_reading_tools_are_marked_read_only(self):
+class ApprovalScopeTests(unittest.TestCase):
+    """Hermes runs this server with ``trust: untrusted``: a tool without readOnlyHint=true waits
+    for the user's approval card. The user's rule: reading and tidying their own mailbox runs
+    freely; anything that leaves the mailbox or removes mail asks first."""
+
+    def test_only_outgoing_and_removing_tools_ask(self):
         tools = {t["name"]: t for t in m.handle_message({"id": 1, "method": "tools/list"}, None)["result"]["tools"]}
-        writes = {"gmail_send", "gmail_reply", "gmail_modify", "gmail_bulk_modify", "calendar_create", "calendar_delete"}
-        self.assertEqual({n for n, t in tools.items() if not t["annotations"]["readOnlyHint"]}, writes)
-        self.assertTrue(tools["gmail_search"]["annotations"]["readOnlyHint"])
+        asks = {"gmail_send", "gmail_reply", "gmail_trash", "calendar_create", "calendar_delete"}
+        self.assertEqual({n for n, t in tools.items() if not t["annotations"]["readOnlyHint"]}, asks)
+        for free in ("gmail_search", "gmail_get", "gmail_modify", "gmail_bulk_modify"):
+            self.assertTrue(tools[free]["annotations"]["readOnlyHint"], free)
 
 
 class ReadOnlyModeTests(unittest.TestCase):
@@ -215,7 +259,9 @@ class ReadOnlyModeTests(unittest.TestCase):
     def test_refuses_writes_without_reaching_the_skill(self):
         skill = fake_skill()
         for name, args in (("gmail_send", {"to": "a@b.c", "subject": "S", "body": "B"}),
-                           ("gmail_bulk_modify", {"query": "x", "remove_labels": ["UNREAD"]})):
+                           ("gmail_modify", {"message_id": "m1", "remove_labels": ["UNREAD"]}),
+                           ("gmail_bulk_modify", {"query": "x", "remove_labels": ["UNREAD"]}),
+                           ("gmail_trash", {"query": "x"})):
             response = m.handle_message({"jsonrpc": "2.0", "id": 4, "method": "tools/call",
                                          "params": {"name": name, "arguments": args}}, skill, read_only=True)
             self.assertEqual(response["error"]["code"], -32602)
