@@ -4,7 +4,7 @@
 
 For current work, read:
 1. `README.md`
-2. `docs/architecture/REPOSITORY.md` (repository control model)
+2. `docs/architecture/REPOSITORY.md` (repository control model) and `docs/architecture/PRO_FIRST_ENGINEERING.md` (current routing and run-continuity policy)
 3. `docs/architecture/LEAN_CORE.md`
 4. `docs/program/NEXT.md` and `docs/plans/README.md`
 5. the relevant component README/code
@@ -27,7 +27,7 @@ Do not revive an old architecture merely because its document is detailed.
 - Ordinary small changes default to one main implementer, one focused branch and one focused review. Large projects with independent packages may build in parallel; dependency DAGs and independent write sets determine concurrency, not a fixed worker count.
 - Fix goals, non-goals, interfaces, Build/Acceptance DAGs, path ownership, acceptance and rollback before construction; workers implement the agreed design. Use ports/fakes/fixtures to unblock independent packages.
 - Use deterministic progress checks and process/timer waits; models intervene only on changes, anomalies or semantic decisions. Two failure rounds without new evidence become `BLOCKED`; independent work continues. Close background CLI stdin (`< /dev/null`).
-- Define acceptance packages during design; after RC, run independent nodes in parallel and dependencies in waves. Acceptance workers are read-only by default and never edit product code. Lower-cost models collect evidence/accept/triage; stronger models design, synthesize root causes and implement.
+- Define acceptance packages during design; after RC, run independent nodes in parallel and dependencies in waves. Acceptance workers are read-only by default and never edit product code. Chat Pro and its available native subagents are the preferred implementation and independent-review pool; paid-model routing follows PRO_FIRST_ENGINEERING.md, not historical model-price tiers.
 - Use the standard `PASS`/`FAIL` receipt and failure classes in [REPOSITORY.md](docs/architecture/REPOSITORY.md). Cluster root causes before assigning a Repair Wave; revalidate only affected acceptance nodes and downstream dependencies.
 - Choose the lowest sufficient verification layer (unit → API → protocol → browser → Computer Use → human). Use Computer Use for UI issues and last-mile canaries; keep a risk-proportionate final E2E/canary for product releases and stronger readback/idempotency/rollback for high-risk effects.
 - Make one logical, revertable commit per meaningful change group; do not split work just to create process artifacts.
@@ -39,6 +39,15 @@ Do not revive an old architecture merely because its document is detailed.
 - Do not treat test count, document size, agent count or repeated hashes as progress.
 
 These are the current long-term rules. The historical [2026-09-29 COORDINATION](docs/history/2026-09-29-mimi-upgrade/COORDINATION.md) grants no construction authority; its periodic model supervision is superseded. The one-writer constraint in [2026-10-01 convergence CONTROL](docs/plans/2026-10-01-convergence/CONTROL.md) is local to that convergence project, not a repository-wide concurrency cap. Lean Core's single database writer is a runtime invariant and remains unchanged.
+
+## Pro-first execution policy (2026-10-10)
+
+[PRO_FIRST_ENGINEERING.md](docs/architecture/PRO_FIRST_ENGINEERING.md) is authoritative for model routing, useful native concurrency and run/session continuity. It supersedes the fixed Extra High/Pro 90/10 allocation and any inherited rule limiting ordinary Chat to advisory research. Other REPOSITORY ownership, evidence, safety and product-acceptance rules remain in force.
+
+- Prefer ordinary Chat Pro for complete cognitive/source work packages, including actual patches, tests and independent reviews. Do not require a cheaper-model failure first or reserve Pro for a fixed minority of tasks. Fill genuinely independent ready work up to observed capacity and available allowance; do not invent native concurrency limits or child-model identities.
+- Execute already-decided local commands through deterministic host programs. Call an additionally metered model only for a bounded capability, latency, continuity or explicit model-specific need that Chat and programs cannot reasonably cover; record the reason and budget. Opus remains the existing event-driven controller role, not an additional always-on review layer.
+- Preserve one task state, original owners and one integration authority. Handoffs carry fixed artifacts, evidence and the next unproved action; receivers check relevant assumptions instead of repeating completed investigations.
+- The 24-hour profile in the policy is available for an explicitly authorized run, not activated by this publication. D0.2 remains paused. Current-context thresholds prepare cold succession; they neither spawn a new session nor certify live host integration.
 
 ## Hash/checksum policy
 
