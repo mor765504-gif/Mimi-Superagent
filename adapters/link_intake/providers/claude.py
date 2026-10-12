@@ -1,37 +1,25 @@
-"""Conditional original-HTML support for Claude public share snapshots.
+"""Anonymous public snapshot JSON; no account/browser/challenge fallback.
 
-Only native HTML already containing documented user-message and
-font-claude-response bodies is supported. No hydration, browser, private API,
-auth/proxy fallback, attachment extraction or full-transcript guarantee.
-Selector provenance and synthetic-vs-live limitations: tests/fixtures/claude/
-PROVENANCE.md. Unknown payloads are unavailable, never guessed platform codes.
-
-Host composition (all dependencies are trusted host objects):
-    provider = ClaudeProvider(fetcher, locators, clock=clock)
-    registry = ProviderRegistry({'claude': provider})
-Use the same fetcher/locator vault in LinkIntakeService. The host should set a
-small SecureFetcher.max_bytes for these HTML originals (e.g. 2 MiB). Inspection
-also caps in-memory bytes independently; service re-fetches the original URL.
-Class-declared validate_original reads that actual verified stage at fetch and
-pre-adopt. It requires a matching page canonical and conversation bodies; it
-does not promise inspected-byte equality or complete conversation coverage.
+Schema and Artifact operation semantics follow daohoangson/chat-dl (MIT),
+https://github.com/daohoangson/chat-dl/tree/main/src/providers/claude
+Retrieved 2026-10-12. Independent Python adapter; no copied TypeScript code.
+Only SecureFetcher performs network access. Unknown blocks remain in canonical
+and exact raw bytes. Artifact source is never executed or called rendered.
 """
 from collections.abc import Mapping
 from datetime import datetime, timedelta, timezone
 import hashlib
-from html.parser import HTMLParser
+import json
 import os
 import re
-
-from ..contracts import Candidate, ContractError, LinkResolution, safe_url
+import stat
+from ..contracts import Candidate, LinkResolution, safe_url, SHARE_TTL_SECONDS
 from ..errors import ProviderResolutionError
-from ..fetch import FetchError, SecureFetcher, VerifiedStage, fingerprint, private_root
+from ..fetch import FetchError, SecureFetcher, fingerprint, private_root
 from ..locators import EphemeralLocators
 
 _SHARE_PATH = re.compile(r'/share/([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})/?\Z')
-_VOID = frozenset(('area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input',
-                   'link', 'meta', 'param', 'source', 'track', 'wbr'))
-_INERT = frozenset(('head', 'script', 'style', 'template', 'noscript', 'iframe', 'object'))
+_MAX_BYTES = 4 * 1024 * 1024
 
 
 def _identity(url):
@@ -43,130 +31,171 @@ def _identity(url):
             return None
         source_id = match[1].lower()
         return source_id, 'https://claude.ai/share/' + source_id
-    except (ContractError, ValueError, TypeError, AttributeError):
+    except (ValueError, TypeError):
         return None
 
 
-class _ConversationHTML(HTMLParser):
-    """Recognize documented visible bodies; preserve original bytes elsewhere.
+def snapshot_url(snapshot_id):
+    if _identity('https://claude.ai/share/' + snapshot_id) is None:
+        raise ProviderResolutionError('unsupported')
+    return ('https://claude.ai/api/chat_snapshots/' + snapshot_id
+            + '?rendering_mode=messages&render_all_tools=true')
 
-    Deliberately strict balanced HTML subset. Unknown/malformed markup fails
-    closed. Script strings, templates, generic markdown and headers are not
-    conversation turns. No arbitrary model payload schema is interpreted.
+
+def _pairs(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError('duplicate_key')
+        result[key] = value
+    return result
+
+
+def _constant(value):
+    raise ValueError('invalid_constant')
+
+
+def _artifact(block, state, warnings):
+    operation = block.get('input')
+    if not isinstance(operation, dict) or not isinstance(operation.get('id'), str):
+        warnings.append('artifact_operation_unmapped')
+        return
+    identity = operation['id']
+    command = operation.get('command')
+    if command == 'create' and isinstance(operation.get('content'), str):
+        if identity in state:
+            warnings.append('artifact_duplicate_create:' + identity)
+            state[identity]['status'] = 'partial'
+            return
+        state[identity] = {'id': identity, 'title': operation.get('title'),
+                           'mime': operation.get('type'), 'content': operation['content'],
+                           'status': 'source_captured', 'rendered': False}
+    elif command == 'rewrite' and identity in state and isinstance(operation.get('content'), str):
+        state[identity]['content'] = operation['content']
+        # A full rewrite repairs previous incremental uncertainty.
+        state[identity]['status'] = 'source_captured'
+    elif command == 'update' and identity in state:
+        old, new = operation.get('old_str'), operation.get('new_str')
+        if not isinstance(old, str) or not old or not isinstance(new, str) or state[identity]['content'].count(old) != 1:
+            warnings.append('artifact_update_match_invalid:' + identity)
+            state[identity]['status'] = 'partial'
+        else:
+            state[identity]['content'] = state[identity]['content'].replace(old, new, 1)
+    else:
+        warnings.append('artifact_operation_unmapped:' + identity)
+        if identity in state:
+            state[identity]['status'] = 'partial'
+
+
+def parse_snapshot(raw, snapshot_id):
+    """Supported snapshot schema; identity is public request-bound, never account data.
+
+    The share ID is bound to the checked request path. A generic uuid may
+    identify its conversation; only an explicit snapshot_uuid is share identity.
+    Unknown blocks are retained verbatim and mark extraction partial.
     """
-    def __init__(self):
-        super().__init__(convert_charrefs=True)
-        self.stack = []
-        self.turns = []
-        self.header = []
-        self.canonicals = []
-        self.html = self.body = False
-        self.bad = False
-        self.nodes = 0
+    try:
+        if type(raw) is not bytes or not 0 < len(raw) <= _MAX_BYTES:
+            raise ValueError('size')
+        value = json.loads(raw.decode('utf-8-sig'), object_pairs_hook=_pairs, parse_constant=_constant)
+        if not isinstance(value, dict) or 'error' in value or value.get('type') == 'error':
+            raise ValueError('error')
+        if 'snapshot_uuid' in value and value['snapshot_uuid'] != snapshot_id:
+            raise ValueError('identity')
+        messages = value.get('chat_messages')
+        if not isinstance(messages, list) or not messages or len(messages) > 10000:
+            raise ValueError('messages')
+        normalized, warnings, artifacts = [], [], {}
+        for index, message in enumerate(messages):
+            if not isinstance(message, dict) or message.get('sender') not in ('human', 'assistant'):
+                raise ValueError('role')
+            blocks = message.get('content')
+            if not isinstance(blocks, list) or not blocks or any(not isinstance(b, dict) for b in blocks):
+                raise ValueError('blocks')
+            texts = []
+            for block in blocks:
+                kind = block.get('type')
+                if kind == 'text':
+                    if not isinstance(block.get('text'), str):
+                        raise ValueError('text')
+                    texts.append(block['text'])
+                elif kind == 'tool_use':
+                    if block.get('name') == 'artifacts':
+                        _artifact(block, artifacts, warnings)
+                    else:
+                        warnings.append('tool_use_unmapped:' + str(block.get('name'))[:128])
+                elif kind == 'tool_result':
+                    if not isinstance(block.get('content'), list):
+                        warnings.append('tool_result_content_unmapped')
+                else:
+                    warnings.append('unknown_content_block:' + str(kind)[:128])
+            if message['sender'] == 'human' and not any(t.strip() for t in texts):
+                raise ValueError('empty_human')
+            normalized.append({'id': message.get('uuid'), 'sequence': index,
+                               'role': 'user' if message['sender'] == 'human' else 'assistant',
+                               'text': '\n\n'.join(texts), 'blocks': blocks,
+                               'timestamp': message.get('created_at'),
+                               'provider_metadata': {k: v for k, v in message.items() if k not in ('content', 'sender')}})
+        if {m['role'] for m in normalized} != {'user', 'assistant'}:
+            raise ValueError('roles')
+        title = value.get('name')
+        if not isinstance(title, str) or not title.strip() or len(title) > 4096 or any(ord(c) < 32 for c in title):
+            title = None
+        return {'id': snapshot_id, 'title': title, 'messages': normalized,
+                'artifacts': list(artifacts.values()), 'warnings': list(dict.fromkeys(warnings)),
+                'provider_metadata': {k: v for k, v in value.items() if k != 'chat_messages'}}
+    except (ValueError, TypeError, UnicodeError, RecursionError):
+        raise ProviderResolutionError('unavailable') from None
 
-    def handle_starttag(self, tag, attrs):
-        self.nodes += 1
-        if self.nodes > 100000 or len(self.stack) >= 256:
-            raise ProviderResolutionError('unavailable')
-        attributes = dict(attrs)
-        if len(attributes) != len(attrs):
-            self.bad = True
-        parent_inert = bool(self.stack and self.stack[-1][1])
-        classes = (attributes.get('class') or '').split()
-        hidden_style = re.search(r'(?:^|;)\s*(?:display\s*:\s*none|visibility\s*:\s*hidden)\s*(?:!important\s*)?(?:;|$)',
-                                 attributes.get('style') or '', re.I)
-        inert = (parent_inert or tag in _INERT or 'hidden' in attributes
-                 or (attributes.get('aria-hidden') or '').lower() == 'true'
-                 or 'sr-only' in classes or bool(hidden_style))
-        in_body = any(frame[0] == 'body' for frame in self.stack)
-        if tag == 'html':
-            if self.html or self.stack:
-                self.bad = True
-            self.html = True
-        if tag == 'body':
-            if self.body or not self.html:
-                self.bad = True
-            self.body = True
-        # Canonical identity is metadata, even though head text is inert.
-        if tag == 'link' and 'canonical' in (attributes.get('rel') or '').lower().split():
-            self.canonicals.append(attributes.get('href'))
-        turn = self.stack[-1][2] if self.stack else None
-        header = bool(self.stack and self.stack[-1][3])
-        if not inert and in_body:
-            role = ('user' if attributes.get('data-testid') == 'user-message' else
-                    'assistant' if 'font-claude-response' in classes else None)
-            if role is not None:
-                if turn is not None:
-                    self.bad = True
-                self.turns.append((role, []))
-                turn = self.turns[-1][1]
-            if attributes.get('data-testid') == 'page-header':
-                header = True
-            if tag in ('br', 'p', 'h1', 'h2', 'div') and header:
-                self.header.append('\n')
-        if tag not in _VOID:
-            self.stack.append((tag, inert, turn, header))
 
-    def handle_startendtag(self, tag, attrs):
-        self.handle_starttag(tag, attrs)
-        if tag not in _VOID:
-            self.handle_endtag(tag)
+def to_markdown(conversation):
+    sections = ['# ' + (conversation['title'] or 'Claude shared conversation')]
+    for message in conversation['messages']:
+        sections.append('## ' + message['role'])
+        for block in message['blocks']:
+            if block.get('type') == 'text':
+                sections.append(block['text'])
+                if block.get('citations'):
+                    sections.append('Citations:\n\n' + json.dumps(block['citations'], ensure_ascii=False, indent=2))
+            else:
+                sections.append('Content block (source):\n\n' + json.dumps(block, ensure_ascii=False, indent=2))
+    for artifact in conversation['artifacts']:
+        sections.append('## Artifact source: ' + str(artifact['title'] or artifact['id']))
+        sections.append(artifact['content'])
+        sections.append('Source status: ' + artifact['status'] + '; rendered: false')
+    if conversation['warnings']:
+        sections.append('Extraction findings:\n\n' + '\n'.join(conversation['warnings']))
+    return '\n\n'.join(sections) + '\n'
 
-    def handle_endtag(self, tag):
-        if tag in _VOID:
-            return
-        if not self.stack or self.stack[-1][0] != tag:
-            self.bad = True
-            return
-        self.stack.pop()
 
-    def handle_data(self, data):
-        if not self.stack:
-            # A balanced conversation cannot bless stray document-external text.
-            # Pending incomplete markup is checked separately in finish().
-            if data.strip():
-                self.bad = True
-            return
-        if self.stack[-1][1]:
-            return
-        _, _, turn, header = self.stack[-1]
-        if turn is not None:
-            turn.append(data)
-        if header:
-            self.header.append(data)
-
-    def finish(self, expected):
-        # HTMLParser may silently discard an unfinished comment/tag on close;
-        # unconsumed tokenizer bytes are not a supported complete HTML page.
-        if self.rawdata.strip():
-            self.bad = True
-        self.close()
-        roles = {role for role, text in self.turns if ''.join(text).strip()}
-        if (self.bad or self.stack or not self.html or not self.body
-                or roles != {'user', 'assistant'}
-                or any(_identity(url) != expected for url in self.canonicals)):
-            raise ProviderResolutionError('unavailable')
-        # Header's first nonempty line only; document.title is generally Claude.
-        for line in ''.join(self.header).splitlines():
-            title = ' '.join(line.split())
-            if title:
-                return title if len(title) <= 4096 and all(ord(c) >= 32 for c in title) else None
-        return None
+def original_completeness(raw, snapshot_id):
+    conversation = parse_snapshot(raw, snapshot_id)
+    warnings = conversation['warnings']
+    reasons = list(dict.fromkeys(warning.split(':', 1)[0] for warning in warnings))
+    reasons += ['public_upload_attachments_not_in_share', 'artifact_render_resources_unverified']
+    count = len(conversation['messages'])
+    return {'requested_scope': 'public_shared_conversation',
+            'required': ['text', 'media', 'attachments'],
+            'source_snapshot_sha256': hashlib.sha256(raw).hexdigest(),
+            'text': {'status': 'partial' if warnings else 'complete',
+                     'expected': count, 'observed': count},
+            'media': {'status': 'unknown', 'expected': None, 'observed': 0},
+            'attachments': {'status': 'unavailable', 'expected': None, 'observed': 0},
+            'missing_reasons': reasons}
 
 
 class ClaudeProvider:
-    def __init__(self, fetcher, locators, *, clock=None, max_page_bytes=2*1024*1024,
-                 link_ttl_seconds=60*60):
+    def __init__(self, fetcher, locators, *, clock=None, max_page_bytes=_MAX_BYTES, link_ttl_seconds=3600):
         if not isinstance(fetcher, SecureFetcher) or not isinstance(locators, EphemeralLocators):
             raise ValueError('claude_trusted_host_dependencies_required')
-        if (type(max_page_bytes) is not int or not 1 <= max_page_bytes <= 2*1024*1024
-                or type(link_ttl_seconds) is not int or not 1 <= link_ttl_seconds <= 60*60):
+        if (type(max_page_bytes) is not int or not 0 < max_page_bytes <= _MAX_BYTES
+                or type(link_ttl_seconds) is not int or not 0 < link_ttl_seconds <= 3600):
             raise ValueError('claude_bounds_invalid')
-        self.fetcher = fetcher
-        self.locators = locators
+        if clock is not None and not callable(clock):
+            raise ValueError('claude_clock_invalid')
+        self.fetcher, self.locators = fetcher, locators
         self.clock = clock or (lambda: datetime.now(timezone.utc))
-        self.max_page_bytes = max_page_bytes
-        self.link_ttl_seconds = link_ttl_seconds
+        self.max_page_bytes, self.link_ttl_seconds = max_page_bytes, link_ttl_seconds
 
     def can_handle(self, url):
         return _identity(url) is not None
@@ -181,103 +210,70 @@ class ClaudeProvider:
             if fingerprint(os.fstat(root_fd))[:2] != self.fetcher.root_identity:
                 raise FetchError('staging_changed')
             fd = os.open(stage.name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=root_fd)
-            if fingerprint(os.fstat(fd)) != stage.fingerprint:
+            before = os.fstat(fd)
+            if not stat.S_ISREG(before.st_mode) or fingerprint(before) != stage.fingerprint:
                 raise FetchError('staged_file_changed')
-            chunks = []
-            total = 0
+            chunks, total = [], 0
             while True:
                 chunk = os.read(fd, min(65536, self.max_page_bytes-total+1))
                 if not chunk:
                     break
-                total += len(chunk)
+                chunks.append(chunk); total += len(chunk)
                 if total > self.max_page_bytes:
-                    raise ProviderResolutionError('unavailable')
-                chunks.append(chunk)
-            page = b''.join(chunks)
-            if (total != stage.bytes or hashlib.sha256(page).hexdigest() != stage.sha256
+                    raise FetchError('size_limit')
+            raw = b''.join(chunks)
+            if (total != stage.bytes or hashlib.sha256(raw).hexdigest() != stage.sha256
                     or fingerprint(os.fstat(fd)) != stage.fingerprint):
                 raise FetchError('staged_file_changed')
-            return page
+            self.fetcher.verify(stage)
+            return raw
         finally:
             if fd is not None:
                 os.close(fd)
             os.close(root_fd)
 
-    def _parse_page(self, stage, identity, *, require_canonical=False):
-        page = self._read_page(stage)
-        prefix = page.lstrip(b'\xef\xbb\xbf \t\r\n').lower()
-        if not prefix.startswith((b'<!doctype html', b'<html')):
+    def validate_original(self, resolution, candidate, stage):
+        identity = _identity(resolution.canonical_url)
+        if (resolution.source != 'claude' or identity is None or resolution.source_id != identity[0]
+                or candidate.candidate_id != 'original_json' or candidate.mime != 'application/json'):
             raise ProviderResolutionError('unavailable')
-        parser = _ConversationHTML()
-        parser.feed(page.decode('utf-8-sig', errors='strict'))
-        title = parser.finish(identity)
-        # A later original must carry actual page identity evidence as well as
-        # content. Missing identity is unknown, never a metadata-only success.
-        if require_canonical and not parser.canonicals:
-            raise ProviderResolutionError('unavailable')
-        return title
+        parse_snapshot(self._read_page(stage), identity[0])
 
-    def validate_original(self, resolution: LinkResolution, candidate: Candidate,
-                          stage: VerifiedStage) -> None:
-        """Read-only semantic validation of actual host-verified original bytes.
+    def describe_candidates(self, resolution):
+        return {c.candidate_id: {'asset_id': 'original-snapshot', 'role': 'evidence', 'priority': 100}
+                for c in resolution.candidates}
 
-        Host owns cleanup/current authority, descriptor integrity and Core RPC.
-        No network, resolve retry, locator operation, writes or permission claim.
-        Unknown state/identity/markup yields exact finite unavailable only.
-        """
-        try:
-            if (type(resolution) is not LinkResolution or type(candidate) is not Candidate
-                    or type(stage) is not VerifiedStage):
-                raise ProviderResolutionError('unavailable')
-            resolution.validate()
-            candidate.validate()
-            identity = _identity(resolution.canonical_url)
-            if (resolution.source != 'claude' or identity is None
-                    or resolution.source_id != identity[0]
-                    or resolution.canonical_url != identity[1]
-                    or resolution.kind != 'conversation' or resolution.access != 'public'
-                    or candidate not in resolution.candidates
-                    or candidate.candidate_id != 'original-html'
-                    or candidate.kind != 'conversation' or candidate.mime != 'text/html'):
-                raise ProviderResolutionError('unavailable')
-            self._parse_page(stage, identity, require_canonical=True)
-        except Exception:
-            # No platform payload categories are established for these unknown
-            # states. Do not attach body/URL/error text or fabricate HTTP status.
-            pass
-        else:
-            return None
-        raise ProviderResolutionError('unavailable')
+    def describe_original(self, resolution, candidate, stage):
+        self.validate_original(resolution, candidate, stage)
+        return original_completeness(self._read_page(stage), resolution.source_id)
 
     def resolve(self, url, host_ctx: Mapping):
         identity = _identity(url)
         if identity is None:
             raise ProviderResolutionError('unsupported')
-        # host_ctx is deliberately not a model owner/credential/config channel.
-        start = self.clock()
-        expires = (start + timedelta(seconds=self.link_ttl_seconds)).isoformat()
-        probe = Candidate('inspection', 'conversation', 'text/html', None,
-                          'locator:claude-inspection', expires)
-        stage = None
+        source_id, canonical = identity
+        now = self.clock(); end = now + timedelta(seconds=self.link_ttl_seconds)
+        target = snapshot_url(source_id)
+        inspection = Candidate('claude_snapshot', 'conversation', 'application/json', None,
+                               'locator:claude-inspection', end.isoformat())
+        # Preserve SecureFetcher HTTP 401/403/429 evidence for host classification.
+        stage = self.fetcher.fetch(inspection, target)
+        transferred = False
         try:
-            # All per-hop DNS, pinned transport, redirects and byte limits remain
-            # owned by the supplied SecureFetcher. No separate HTTP client here.
-            stage = self.fetcher.fetch(probe, identity[1])
-            title = self._parse_page(stage, identity)
-            if self.clock() >= start + timedelta(seconds=self.link_ttl_seconds):
-                raise FetchError('candidate_expired')
-        except (FetchError, ProviderResolutionError):
-            raise
-        except (UnicodeError, ValueError, OSError) as exc:
-            raise ProviderResolutionError('unavailable') from exc
+            parsed = parse_snapshot(self._read_page(stage), source_id)
+            if self.clock() >= end:
+                raise ProviderResolutionError('unavailable')
+            candidate = Candidate('original_json', 'conversation', 'application/json',
+                                  'claude-' + source_id + '.snapshot.json',
+                                  self.locators.issue(target, end.isoformat()), end.isoformat())
+            if host_ctx.get('capture_original') is True:
+                bind = getattr(self.fetcher, 'bind_capture', None)
+                if not callable(bind):
+                    raise FetchError('capture_transport_required')
+                bind(candidate, target, stage); transferred = True
+            return LinkResolution('claude', source_id, canonical, 'conversation', parsed['title'],
+                                  None, None, 'public', now.isoformat(),
+                                  (now + timedelta(seconds=SHARE_TTL_SECONDS)).isoformat(), (candidate,))
         finally:
-            if stage is not None:
+            if not transferred:
                 self.fetcher.discard(stage)
-        # One actual supported original HTML representation. No minted hash,
-        # MaterialRef or invented Markdown/video/attachment candidate.
-        candidate = Candidate('original-html', 'conversation', 'text/html',
-                              'claude-' + identity[0] + '.html',
-                              self.locators.issue(identity[1], expires), expires)
-        return LinkResolution('claude', identity[0], identity[1], 'conversation',
-                              title, None, None, 'public', start.isoformat(),
-                              (start + timedelta(hours=24)).isoformat(), (candidate,))
