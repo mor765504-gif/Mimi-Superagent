@@ -18,6 +18,7 @@ import sqlite3
 import subprocess
 import tempfile
 import time
+from datetime import datetime, timezone
 from pathlib import Path
 
 import redact
@@ -175,9 +176,13 @@ def collect_state(salt):
     s['deploy/releases.txt'] = '\n'.join(rel) + '\n'
     s['deploy/hermes-patches.txt'] = hermes_patch_markers(HERMES_AGENT_ROOT)
     declared, declared_why = declared_core_tools(read(os.path.join(CORE_CODE_ROOT, 'assisthub_core/tools/__init__.py')))
-    actual, actual_why = core_tools_list(CORE_CODE_ROOT)
-    s['deploy/core-tools.txt'] = ('# Core MCP surface of %s: declared ALLOWED_TOOLS vs actual tools/list.\n' % CORE_CODE_ROOT
-                                  + tool_surface_report(declared, declared_why, actual, actual_why))
+    offline, offline_why = core_tools_list(CORE_CODE_ROOT)
+    # Timed live receipts belong under live/: putting timestamps under state/
+    # would create permanent configuration drift and suppress alert quiet timers.
+    s['deploy/core-tools.txt'] = ('# Core MCP surfaces of %s; fixture differences are offline only.\n'
+                                  '# Timed live_core receipts: live/core-tools.json.\n' % CORE_CODE_ROOT
+                                  + tool_surface_report(declared, declared_why, offline, offline_why,
+                                                        include_receipts=False))
     s['deploy/runcaihub-modules.txt'] = ''.join('%s %s\n' % (sha(f), os.path.basename(f))
                                               for f in sorted(glob.glob('/usr/local/lib/runcaihub/*.py')))
     s['deploy/hermes.txt'] = (run("sudo -u hermes bash -lc 'hermes --version' 2>/dev/null | head -1")
@@ -293,8 +298,11 @@ def declared_core_tools(init_text):
 
 
 def core_tools_list(core_root, python='/usr/bin/python3'):
-    """Names from the deployed Core MCP server's own tools/list. An empty fixture file stands in
-    for the dispatcher, so this never opens the Core socket or calls a tool."""
+    """Offline_fixture names only (legacy tuple return retained for callers).
+
+    An empty fixture stands in for Core. Optional Moodle tools are gated out;
+    their absence says nothing about live Core or a native Hermes session.
+    """
     with tempfile.TemporaryDirectory() as tmp:
         fixtures = os.path.join(tmp, 'fixtures.json')
         Path(fixtures).write_text('{}')
@@ -313,16 +321,149 @@ def core_tools_list(core_root, python='/usr/bin/python3'):
         return None, 'tools/list failed (exit %d)' % r.returncode
 
 
-def tool_surface_report(declared, declared_why, actual, actual_why):
-    lines = ['declared: ' + (' '.join(sorted(declared)) if declared is not None else 'unknown (%s)' % declared_why),
-             'actual: ' + (' '.join(sorted(actual)) if actual is not None else 'unknown (%s)' % actual_why)]
+# Executed under the requested UID with a clean environment. Only the read-only
+# overview is called; tools/list itself remains the deployed MCP implementation.
+_LIVE_CORE_PROBE = r"""
+import json, os, socket
+from assisthub_core.tools import mcp_server as mcp
+from assisthub_core.core_protocol import CoreUnavailable, CoreError
+
+class RecordingClient:
+    def __init__(self, client):
+        self.client = client
+        self.gates = []
+        self.failure = None
+    def tool(self, name, args):
+        assert name == 'get_system_overview' and args == {}
+        try:
+            response = self.client.tool(name, args)
+        except Exception as exc:
+            self.failure = exc
+            raise
+        gate = response.get('data', {}).get('capabilities', {}).get('moodle_gateway')
+        if response.get('status') not in ('ok', 'unknown') or type(gate) is not bool:
+            raise ValueError('overview_unobservable')
+        self.gates.append(gate)
+        return response
+
+try:
+    dispatcher = mcp.build_dispatcher()
+    if not isinstance(dispatcher, mcp.CoreDispatcher):
+        raise ValueError('fixture_dispatcher')
+    client = RecordingClient(dispatcher.client)
+    dispatcher.client = client
+    client.tool('get_system_overview', {})
+    response = mcp.handle_message({'jsonrpc': '2.0', 'id': 1, 'method': 'tools/list'}, dispatcher)
+    # CoreDispatcher normally swallows gate failures. Never let that turn an
+    # unreachable optional surface into a supposedly complete live list.
+    if client.failure is not None:
+        raise client.failure
+    if len(client.gates) != 2 or client.gates[0] != client.gates[1]:
+        raise ValueError('gate_unobservable_or_changed')
+    print(json.dumps({'tools': [t['name'] for t in response['result']['tools']],
+                      'moodle_gateway': client.gates[-1], 'uid': os.getuid()}))
+except Exception as exc:
+    cause = exc.__cause__ if isinstance(exc, CoreUnavailable) else exc
+    reason = ('permission_denied' if isinstance(cause, PermissionError) else
+              'timeout' if isinstance(cause, socket.timeout) else
+              'socket_unavailable' if isinstance(exc, CoreUnavailable) else
+              'core_error' if isinstance(exc, CoreError) else
+              'probe_failed: ' + type(exc).__name__)
+    print(json.dumps({'reason': reason, 'uid': os.getuid()}))
+"""
+
+
+def probe_receipt(surface, tools=None, reason=None, method=None, **metadata):
+    """Public metadata only; unknown lists use None, never an inferred empty list."""
+    return dict(surface=surface, status='ok' if tools is not None else 'unknown',
+                tools=sorted(set(tools)) if tools is not None else None,
+                reason=reason, method=method,
+                observed_at=datetime.now(timezone.utc).isoformat(), **metadata)
+
+
+def live_core_probe(core_root, socket_path=None, python='/usr/bin/python3', *, user=None, timeout=20):
+    """Read-only overview + deployed MCP list, never an implicit root/fixture probe.
+
+    The caller must bind the gateway's actual socket/interpreter and user. user=None
+    uses the current UID for same-UID invocations and isolated protocol tests.
+    This proves a Core surface, not effective Hermes toolsets or native dispatch.
+    """
+    method = 'Core socket get_system_overview + deployed MCP tools/list'
+    metadata = {'requested_user': user, 'uid': None}
+    def unknown(reason):
+        return probe_receipt('live_core', reason=reason, method=method, **metadata)
+    if not socket_path:
+        return unknown('socket_not_configured')
+    # Ubuntu's runuser lives in /usr/sbin; use only trusted system directories.
+    env = {'PATH': '/usr/bin:/bin:/usr/sbin:/sbin', 'PYTHONPATH': os.path.abspath(core_root),
+           'PYTHONDONTWRITEBYTECODE': '1', 'ASSISTHUB_CORE_SOCKET': str(socket_path)}
+    command = [python, '-c', _LIVE_CORE_PROBE]
+    if user is not None:
+        command = ['runuser', '-u', user, '--'] + command
+    try:
+        result = subprocess.run(command, stdin=subprocess.DEVNULL, capture_output=True,
+                                text=True, env=env, cwd='/', timeout=timeout)
+    except PermissionError:
+        return unknown('permission_denied')
+    except subprocess.TimeoutExpired:
+        return unknown('timeout')
+    except (OSError, subprocess.SubprocessError) as exc:
+        return unknown('probe_failed: ' + type(exc).__name__)
+    if result.returncode != 0:
+        return unknown('probe_exit_%d' % result.returncode)
+    try:
+        data = json.loads(result.stdout)
+        if type(data.get('uid')) is not int or data['uid'] < 0:
+            raise ValueError('uid')
+        metadata['uid'] = data['uid']
+        if 'reason' in data:
+            # No exception messages or stderr can leak environment/session values.
+            reason = data['reason']
+            if reason not in ('permission_denied', 'timeout', 'socket_unavailable', 'core_error'):
+                reason = 'overview_or_gate_unobservable'
+            return unknown(reason)
+        tools = data['tools']
+        if (not isinstance(tools, list) or
+                any(not isinstance(n, str) or not re.fullmatch(r'[A-Za-z0-9_.:-]+', n) for n in tools) or
+                type(data['moodle_gateway']) is not bool):
+            raise ValueError('surface')
+        return probe_receipt('live_core', tools, method=method,
+                             moodle_gateway=data['moodle_gateway'], **metadata)
+    except (ValueError, KeyError, TypeError, AttributeError):
+        return unknown('invalid_probe_response')
+
+
+def tool_surface_report(declared, declared_why, actual, actual_why, *, live=None, include_receipts=True):
+    """Legacy positional 'actual' is always offline_fixture, never live evidence."""
+    def names_or_unknown(names, reason):
+        return ' '.join(sorted(names)) if names is not None else 'unknown (%s)' % reason
+    live = live if live is not None else probe_receipt('live_core', reason='not_probed', method='NOT_RUN')
+    native = probe_receipt('native_session', reason='native_registry_not_observed', method='NOT_RUN')
+    lines = ['declared (code_declared): ' + names_or_unknown(declared, declared_why),
+             'actual (offline_fixture): ' + names_or_unknown(actual, actual_why),
+             'live_core: ' + names_or_unknown(live['tools'], live['reason']),
+             'native_session: unknown (native_registry_not_observed)']
+    # Keep offline comparison useful, but never promote its result to live drift.
     if declared is None or actual is None:
+        lines.append('offline_fixture verdict: unknown')
+    else:
+        left, right = sorted(set(declared) - set(actual)), sorted(set(actual) - set(declared))
+        lines.append('offline_fixture verdict: ' + ('DIFFERENT' if left or right else 'same'))
+        lines.append('only code_declared in offline_fixture: ' + ' '.join(left))
+        lines.append('only offline_fixture: ' + ' '.join(right))
+    if declared is None or live['tools'] is None:
         lines.append('verdict: unknown')
     else:
-        only_declared, only_actual = sorted(set(declared) - set(actual)), sorted(set(actual) - set(declared))
-        lines.append('verdict: ' + ('DIFFERENT' if only_declared or only_actual else 'same'))
-        lines.append('only declared: ' + ' '.join(only_declared))
-        lines.append('only actual: ' + ' '.join(only_actual))
+        left, right = sorted(set(declared) - set(live['tools'])), sorted(set(live['tools']) - set(declared))
+        lines.append('verdict: ' + ('DIFFERENT' if left or right else 'same') + ' (code_declared vs live_core only)')
+        lines.append('only code_declared in live_core: ' + ' '.join(left))
+        lines.append('only live_core: ' + ' '.join(right))
+        lines.append('# Optional tools retain the deployed dynamic Moodle gate; native visibility is unverified.')
+    for receipt in (probe_receipt('code_declared', declared, declared_why, 'AST ALLOWED_TOOLS'),
+                    probe_receipt('offline_fixture', actual, actual_why, 'MCP tools/list with empty fixtures'),
+                    live, native):
+        if include_receipts:
+            lines.append('probe: ' + json.dumps(receipt, sort_keys=True))
     return '\n'.join(lines) + '\n'
 
 
@@ -582,6 +723,13 @@ def collect_live(probe_results=None):
     """Health and metrics. Returns (files, health_summary) where the summary
     decides whether a change is worth an immediate commit."""
     live, problems = {}, []
+    receipt = live_core_probe(CORE_CODE_ROOT, os.environ.get('SRE_CORE_PROBE_SOCKET'),
+                              python=os.environ.get('SRE_CORE_PROBE_PYTHON', '/usr/bin/python3'),
+                              user=os.environ.get('SRE_CORE_PROBE_USER', 'hermes'))
+    live['live/core-tools.json'] = json.dumps({
+        'live_core': receipt,
+        'native_session': probe_receipt('native_session', reason='native_registry_not_observed', method='NOT_RUN'),
+    }, sort_keys=True, indent=2) + '\n'
     load = read('/proc/loadavg') or ''
     mem = run(['free', '-m']).splitlines()
     disk = run(['df', '-h', '/']).splitlines()

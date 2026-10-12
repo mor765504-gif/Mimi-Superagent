@@ -1,6 +1,11 @@
 import sys
 import json
 import sqlite3
+import os
+import subprocess
+import socket
+import shutil
+import threading
 import tempfile
 import unittest
 from pathlib import Path
@@ -287,8 +292,11 @@ class LivePatrolTests(unittest.TestCase):
                                   side_effect=[['core quick_check: malformed page'], []]), \
                 mock.patch.object(collect, 'singbox_counts', return_value=({}, {})), \
                 mock.patch.object(collect, 'cert_expiry', return_value=''):
-            _, problems = collect.collect_live()
+            files, problems = collect.collect_live()
             _, recovered = collect.collect_live()
+        receipt = json.loads(files['live/core-tools.json'])
+        self.assertEqual(receipt['live_core']['surface'], 'live_core')
+        self.assertEqual(receipt['native_session']['status'], 'unknown')
         self.assertEqual(problems, sorted([
             'unit not active: assisthub-drain.service (inactive)',
             'core schema 14 != code 15',
@@ -442,11 +450,13 @@ class ObservationGapTests(unittest.TestCase):
         declared, why = collect.declared_core_tools(init)
         self.assertEqual((declared, why), ({'get_brief', 'get_tasks'}, None))
         out = collect.tool_surface_report(declared, why, ['get_brief', 'find_ebooks'], None)
-        self.assertIn('verdict: DIFFERENT', out)
-        self.assertIn('only declared: get_tasks', out)
-        self.assertIn('only actual: find_ebooks', out)
+        self.assertIn('offline_fixture verdict: DIFFERENT', out)
+        self.assertIn('verdict: unknown', out)
+        self.assertIn('only code_declared in offline_fixture: get_tasks', out)
+        self.assertIn('only offline_fixture: find_ebooks', out)
         same = collect.tool_surface_report({'get_brief'}, None, ['get_brief'], None)
-        self.assertIn('verdict: same', same)
+        self.assertIn('offline_fixture verdict: same', same)
+        self.assertIn('verdict: unknown', same)
 
     def test_unobservable_tool_surface_is_unknown(self):
         declared, why = collect.declared_core_tools(None)
@@ -479,9 +489,168 @@ class ObservationGapTests(unittest.TestCase):
         self.assertEqual(s['apps/school/runtime-keys.txt'], '(missing)\n')
         self.assertIn('(missing: no file matches', s['secrets/env-names/nonexistent_assisthub-mcp.txt'])
         self.assertIn('verdict: unknown', s['deploy/core-tools.txt'])
+        self.assertIn('live/core-tools.json', s['deploy/core-tools.txt'])
+        self.assertNotIn('observed_at', s['deploy/core-tools.txt'])
         statuses = {line.split()[2] for line in s['deploy/hermes-patches.txt'].splitlines()
                     if not line.startswith('#')}
         self.assertEqual(statuses, {'unknown'})
+
+
+
+class SurfaceProbeTests(unittest.TestCase):
+    def test_fixture_surface_is_not_live(self):
+        out = collect.tool_surface_report({'get_brief', 'search_moodle'}, None,
+                                          ['get_brief'], None)
+        self.assertIn('declared (code_declared):', out)
+        self.assertIn('actual (offline_fixture):', out)
+        self.assertIn('live_core: unknown', out)
+        self.assertIn('native_session: unknown', out)
+        self.assertIn('verdict: unknown', out)
+        self.assertNotIn('only live_core:', out)
+
+    def test_unavailable_live_surface_is_unknown(self):
+        core = str(Path(__file__).resolve().parents[2] / 'core')
+        absent = collect.live_core_probe(core)
+        self.assertEqual(absent['status'], 'unknown')
+        self.assertEqual(absent['reason'], 'socket_not_configured')
+        self.assertIsNone(absent['tools'])
+        failures = [(PermissionError('SECRET'), 'permission_denied'),
+                    (subprocess.TimeoutExpired('SECRET', 1), 'timeout'),
+                    (OSError('SECRET'), 'probe_failed: OSError')]
+        for exc, reason in failures:
+            with self.subTest(reason=reason), mock.patch.object(collect.subprocess, 'run', side_effect=exc):
+                receipt = collect.live_core_probe(core, '/fixture/socket')
+                self.assertEqual(receipt['surface'], 'live_core')
+                self.assertEqual(receipt['status'], 'unknown')
+                self.assertIsNone(receipt['tools'])
+                self.assertEqual(receipt['reason'], reason)
+                self.assertNotIn('SECRET', json.dumps(receipt))
+                out = collect.tool_surface_report({'get_brief'}, None, ['get_brief'], None,
+                                                  live=receipt)
+                self.assertIn('verdict: unknown', out)
+                self.assertNotIn('only live_core:', out)
+
+    def test_live_probe_environment_and_uid_are_explicit(self):
+        result = {'tools': ['get_brief'], 'uid': 123, 'moodle_gateway': False}
+        completed = subprocess.CompletedProcess([], 0, json.dumps(result), '')
+        with mock.patch.dict(os.environ, {'ASSISTHUB_MCP_FIXTURES': '/SECRET'}), \
+                mock.patch.object(collect.subprocess, 'run', return_value=completed) as runner:
+            receipt = collect.live_core_probe('/core', '/socket', user='hermes')
+        args, kwargs = runner.call_args
+        self.assertEqual(args[0][:4], ['runuser', '-u', 'hermes', '--'])
+        self.assertNotIn('ASSISTHUB_MCP_FIXTURES', kwargs['env'])
+        self.assertEqual(kwargs['env']['ASSISTHUB_CORE_SOCKET'], '/socket')
+        self.assertEqual(kwargs['stdin'], subprocess.DEVNULL)
+        self.assertEqual(receipt['uid'], 123)
+        self.assertEqual(receipt['moodle_gateway'], False)
+        self.assertEqual(receipt['status'], 'ok')
+        self.assertIn('observed_at', receipt)
+
+    def test_runuser_resolves_from_trusted_sbin_without_inherited_path(self):
+        # Ubuntu installs runuser in /usr/sbin. Model that filesystem while
+        # exercising the actual executable lookup against the wrapper's env.
+        completed = subprocess.CompletedProcess([], 0, json.dumps({
+            'tools': ['get_brief'], 'uid': 123, 'moodle_gateway': False}), '')
+        def launch(command, **kwargs):
+            with mock.patch.object(os.path, 'exists', side_effect=lambda p: p == '/usr/sbin/runuser'), \
+                    mock.patch.object(os, 'access', side_effect=lambda p, mode: p == '/usr/sbin/runuser'), \
+                    mock.patch.object(os.path, 'isdir', return_value=False):
+                executable = shutil.which(command[0], path=kwargs['env']['PATH'])
+            if executable is None:
+                raise FileNotFoundError(command[0])
+            self.assertEqual(executable, '/usr/sbin/runuser')
+            self.assertTrue(set(kwargs['env']['PATH'].split(':')) <=
+                            {'/usr/bin', '/bin', '/usr/sbin', '/sbin'})
+            self.assertNotIn('SECRET_TOKEN', kwargs['env'])
+            return completed
+        with mock.patch.dict(os.environ, {'PATH': '/untrusted/bin', 'SECRET_TOKEN': 'SECRET'}), \
+                mock.patch.object(collect.subprocess, 'run', side_effect=launch):
+            receipt = collect.live_core_probe('/core', '/socket', user='hermes')
+        self.assertEqual(receipt['status'], 'ok', receipt)
+        self.assertEqual(receipt['uid'], 123)
+
+    def test_live_probe_rejects_malformed_and_failed_results(self):
+        for completed in (subprocess.CompletedProcess([], 1, '{"tools": []}', 'SECRET'),
+                          subprocess.CompletedProcess([], 0, '{}', ''),
+                          subprocess.CompletedProcess([], 0, 'not json', ''),
+                          subprocess.CompletedProcess([], 0, '{"tools": [], "uid": 1, "moodle_gateway": null}', '')):
+            with mock.patch.object(collect.subprocess, 'run', return_value=completed):
+                receipt = collect.live_core_probe('/core', '/socket')
+                self.assertEqual(receipt['status'], 'unknown')
+                self.assertIsNone(receipt['tools'])
+                self.assertNotIn('SECRET', json.dumps(receipt))
+
+    def test_missing_socket_is_unknown_through_real_subprocess(self):
+        core = str(Path(__file__).resolve().parents[2] / 'core')
+        with tempfile.TemporaryDirectory() as tmp:
+            receipt = collect.live_core_probe(core, str(Path(tmp, 'missing.sock')), python=sys.executable)
+        self.assertEqual(receipt['status'], 'unknown')
+        self.assertEqual(receipt['reason'], 'socket_unavailable')
+        self.assertIsNone(receipt['tools'])
+        self.assertEqual(receipt['uid'], os.getuid())
+
+    def test_offline_report_remains_stable_for_configuration_mirror(self):
+        first = collect.tool_surface_report({'get_brief'}, None, ['get_brief'], None,
+                                            include_receipts=False)
+        second = collect.tool_surface_report({'get_brief'}, None, ['get_brief'], None,
+                                             include_receipts=False)
+        self.assertEqual(first, second)
+        self.assertNotIn('observed_at', first)
+        self.assertIn('verdict: unknown', first)
+
+    def test_readonly_socket_probe_keeps_dynamic_moodle_gate(self):
+        # Protocol fixture, not production or a Hermes native session.
+        core = str(Path(__file__).resolve().parents[2] / 'core')
+        for gate in (False, True, None, 'unreachable', 'gate_failed', 'gate_changed'):
+            with self.subTest(gate=gate), tempfile.TemporaryDirectory() as tmp:
+                path = str(Path(tmp, 'core.sock'))
+                requests, errors = [], []
+                server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+                server.bind(path)
+                server.listen()
+                server.settimeout(5)
+                def serve():
+                    try:
+                        # The first overview read proves reachability. The second
+                        # is the MCP's own optional tools/list gate.
+                        for index in range(2 if isinstance(gate, bool) or gate in ('gate_failed', 'gate_changed') else 1):
+                            conn, _ = server.accept()
+                            with conn, conn.makefile('rb') as stream:
+                                req = json.loads(stream.readline())
+                                requests.append(req)
+                                if gate == 'unreachable' or (gate == 'gate_failed' and index == 1):
+                                    continue
+                                response = {'tool': 'get_system_overview', 'status': 'ok',
+                                            'as_of': '2026-10-09T00:00:00+00:00',
+                                            'data': {'capabilities': {'moodle_gateway': (index == 0 if gate == 'gate_changed' else
+                                                                                   True if gate == 'gate_failed' else gate)}},
+                                            'coverage_gaps': [], 'error': None, 'contract_version': '1.0',
+                                            'freshness_s': None, 'pending_count': 0, 'evidence': []}
+                                conn.sendall((json.dumps({'v': '1', 'id': req['id'], 'ok': True,
+                                                        'result': response, 'error': None}) + '\n').encode())
+                    except Exception as exc:
+                        errors.append(exc)
+                    finally:
+                        server.close()
+                worker = threading.Thread(target=serve)
+                worker.start()
+                try:
+                    receipt = collect.live_core_probe(core, path, python=sys.executable, timeout=5)
+                finally:
+                    worker.join(6)
+                self.assertFalse(worker.is_alive())
+                self.assertFalse(errors, errors)
+                self.assertTrue(requests)
+                self.assertTrue(all(req['op'] == 'tool' and req['args'] ==
+                                    {'name': 'get_system_overview', 'args': {}} for req in requests))
+                if isinstance(gate, bool):
+                    self.assertEqual(receipt['status'], 'ok', receipt)
+                    self.assertEqual(receipt['uid'], os.getuid())
+                    self.assertEqual('search_moodle' in receipt['tools'], gate)
+                    self.assertIn('get_brief', receipt['tools'])
+                else:
+                    self.assertEqual(receipt['status'], 'unknown')
+                    self.assertIsNone(receipt['tools'])
 
 
 if __name__ == '__main__':
