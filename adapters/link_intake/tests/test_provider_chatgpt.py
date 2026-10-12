@@ -9,6 +9,7 @@ import unittest
 import http.client
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from threading import Thread
+from time import perf_counter
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from unittest.mock import patch
@@ -1147,6 +1148,265 @@ class SemanticChatGPTTests(unittest.TestCase):
                     self.refused(receipt, 'failed', 'representation_verification_failed')
                 calls.assert_not_called()
 
+
+
+class TurboStreamChatGPTTests(unittest.TestCase):
+    """Captured responses; mutations below are explicitly adversarial test inputs."""
+    setUp = ChatGPTTests.setUp
+    SAMPLE = '680b42e5-09b0-8007-b1ba-9425db0caed8'
+    CODE = '77155c53-1a0f-4c66-a5c5-522a09f95c75'
+    LEAN = '66e6ce92-d844-8013-ba02-6907eb708caf'
+
+    def captured(self, sid=None):
+        return fixture('captured/' + (sid or self.SAMPLE) + '.html').decode()
+
+    def leaf(self):
+        from adapters.link_intake.providers import chatgpt
+        return chatgpt
+
+    def parse(self, html):
+        leaf = self.leaf()
+        self.assertTrue(callable(getattr(leaf, 'transcript_receipt', None)),
+                        'leaf must expose an honest transcript receipt')
+        return leaf.transcript_receipt(html).to_dict()
+
+    def decoded(self):
+        # Tests intentionally mutate a decoded REAL capture, never save it as a
+        # fetched fixture. The encoder only makes explicit negative wire inputs.
+        leaf = self.leaf()
+        self.assertTrue(callable(getattr(leaf, 'decode_stream', None)),
+                        'leaf must decode the complete turbo stream')
+        return leaf.find_conversation(leaf.decode_stream(leaf.extract_stream(self.captured()))[0])
+
+    def wire(self, data, *, legacy=False):
+        if legacy:
+            return '<script id="__NEXT_DATA__">' + json.dumps(
+                {'props': {'pageProps': {'serverResponse': {'data': data}}}}) + '</script>'
+        flat = []
+        def add(value):
+            index = len(flat)
+            flat.append(None)
+            if isinstance(value, dict):
+                flat[index] = {'_' + str(add(k)): add(v) for k, v in value.items()}
+            elif isinstance(value, list):
+                flat[index] = [add(v) for v in value]
+            else:
+                flat[index] = value
+            return index
+        add({'loaderData': {'routes/share.$shareId': {'serverResponse': {'data': data}}}})
+        return '<script>window.__reactRouterContext.streamController.enqueue(' + json.dumps(json.dumps(flat) + '\n') + ');</script>'
+
+    def test_captured_stream_roles_order_code_and_explicit_image_receipt(self):
+        for sid, count, roles in ((self.SAMPLE, 20, ['user', 'assistant'] * 10),
+                                  (self.CODE, 7, ['user','assistant','tool','assistant','assistant','tool','assistant']),
+                                  (self.LEAN, 3, ['user','tool','assistant'])):
+            with self.subTest(sid=sid):
+                receipt = self.parse(self.captured(sid)); result = receipt['result']
+                self.assertEqual(len(result['turns']), count)
+                self.assertEqual([t['role'] for t in result['turns']], roles)
+                self.assertEqual(result['issues'], [])
+                self.assertIn(result['turns'][-1]['text'], result['markdown'])
+                if sid == self.SAMPLE:
+                    self.assertEqual(receipt['status'], 'partial')
+                    self.assertFalse(result['multimodal_original'])
+                    self.assertEqual(result['multimodal'], ['image'])
+                    self.assertIn('未包含图片原件', result['markdown'])
+                    self.assertNotIn('file-service://', result['markdown'])
+                else:
+                    self.assertEqual(receipt['status'], 'ok')
+                    self.assertIn('```', result['markdown'])
+        lean = self.parse(self.captured(self.LEAN))['result']
+        self.assertEqual(lean['turns'][0]['text'], 'Create a domain specific language for tic-tac-toe and use Lean 4 to prove termination and confluence.')
+        self.assertIn('```lean', lean['turns'][-1]['text'])
+
+    def test_split_enqueue_in_middle_of_escape_preserves_unicode_and_code(self):
+        leaf = self.leaf(); receipt = self.parse(self.captured(self.CODE))
+        stream = leaf.extract_stream(self.captured(self.CODE))
+        point = stream.index('\\n') + 1
+        chunks = (stream[:point], stream[point:point+3], stream[point+3:])
+        html = ''.join('<script>window.__reactRouterContext.streamController.enqueue(' +
+                       json.dumps(chunk) + ');</script>' for chunk in chunks)
+        self.assertEqual(self.parse(html), receipt)
+
+    def test_8000_stream_chunks_complete_within_time_budget(self):
+        # About 8.6 MB of transport data, with distinct Unicode chunks to check
+        # order and catch repeated copying of the remaining script suffix.
+        chunks = [f'{index:04d}:' + 'x' * 1018 + '😀' for index in range(8000)]
+        html = '<script>' + ''.join(
+            'streamController.enqueue(' + json.dumps(chunk, ensure_ascii=False) + ' \t\n);'
+            for chunk in chunks
+        ) + '</script>'
+        start = perf_counter()
+        result = self.leaf().extract_stream(html)
+        elapsed = perf_counter() - start
+        self.assertEqual(result, ''.join(chunks))
+        # Generous headroom for slower CI runners; quadratic suffix copies
+        # take tens of seconds for this otherwise bounded input.
+        self.assertLess(elapsed, 10.0, f'8000 chunks took {elapsed:.3f}s')
+
+    def test_message_containing_enqueue_source_is_not_parsed_as_another_chunk(self):
+        data = self.decoded()
+        text = 'Example: streamController.enqueue("content, not a transport call")'
+        node = data['linear_conversation'][2]
+        node['message']['content']['parts'] = [text]
+        data['mapping'][node['id']]['message']['content']['parts'] = [text]
+        receipt = self.parse(self.wire(data))
+        self.assertEqual(receipt['result']['turns'][0]['text'], text)
+        self.assertEqual(receipt['result']['issues'], [])
+
+    def test_deferred_conversation_and_malformed_deferred_lines(self):
+        data = self.decoded()
+        # The sub-payload is the captured conversation re-encoded for an
+        # explicit deferred-resolution variant, not a new real-page fixture.
+        subhtml = self.wire(data)
+        leaf = self.leaf(); sub = leaf.extract_stream(subhtml).strip()
+        initial = '[{"_1":2},"deferred",["P",3],null]\n'
+        html = '<script>streamController.enqueue(' + json.dumps(initial + 'P3:' + sub + '\n') + ');</script>'
+        self.assertEqual(len(self.parse(html)['result']['turns']), 20)
+        corrupted = subhtml + '<script>streamController.enqueue("P3:not-json\\n");</script>'
+        result = self.parse(corrupted)
+        self.assertEqual(result['status'], 'partial')
+        self.assertIn('malformed_deferred_data', result['result']['issues'])
+
+    def test_mapping_without_linear_preserves_order(self):
+        data = self.decoded(); data.pop('linear_conversation')
+        receipt = self.parse(self.wire(data))
+        self.assertEqual([t['role'] for t in receipt['result']['turns']], ['user','assistant']*10)
+        self.assertEqual(receipt['result']['issues'], [])
+
+    def test_linear_cannot_silently_drop_visible_mapping_ancestor(self):
+        data = self.decoded()
+        del data['linear_conversation'][2]
+        result = self.parse(self.wire(data))
+        self.assertEqual(result['status'], 'partial')
+        self.assertIn('linear_missing_node', result['result']['issues'])
+
+    def test_parent_cycle_is_detected_even_without_children_links(self):
+        data = self.decoded()
+        nodes = data['linear_conversation']
+        for node in data['mapping'].values():
+            node.pop('children', None)
+        data['mapping'][nodes[2]['id']]['parent'] = nodes[3]['id']
+        data['mapping'][nodes[3]['id']]['parent'] = nodes[2]['id']
+        result = self.parse(self.wire(data))
+        self.assertEqual(result['status'], 'partial')
+        self.assertIn('mapping_cycle', result['result']['issues'])
+
+    def test_unresolved_deferred_data_never_claims_complete(self):
+        leaf = self.leaf()
+        stream = leaf.extract_stream(self.wire(self.decoded())).strip()
+        flat = json.loads(stream)
+        # Explicit mutation: add an unresolved deferred field to a real capture.
+        key = len(flat)
+        flat.extend(['deferred', ['P', key + 2], None])
+        flat[0]['_' + str(key)] = key + 1
+        html = '<script>streamController.enqueue(' + json.dumps(json.dumps(flat) + '\n') + ');</script>'
+        result = self.parse(html)
+        self.assertEqual(result['status'], 'partial')
+        self.assertIn('unresolved_deferred_data', result['result']['issues'])
+
+    def test_code_content_preserves_indentation_and_embedded_fences(self):
+        data = self.decoded()
+        node = data['linear_conversation'][2]
+        code = '    print("```nested```")\n\n'
+        content = {'content_type': 'code', 'language': 'python', 'text': code}
+        node['message']['content'] = content
+        data['mapping'][node['id']]['message']['content'] = content
+        result = self.parse(self.wire(data))['result']
+        self.assertEqual(result['turns'][0]['text'], '````python\n' + code + '````')
+        self.assertIn(result['turns'][0]['text'], result['markdown'])
+        self.assertEqual(result['issues'], [])
+
+    def test_invalid_references_report_partial_and_truncated_enqueue_refuses(self):
+        leaf = self.leaf()
+        flat = json.loads(leaf.extract_stream(self.wire(self.decoded())).strip())
+        flat[0]['broken'] = len(flat) + 1
+        html = '<script>streamController.enqueue(' + json.dumps(json.dumps(flat) + '\n') + ');</script>'
+        result = self.parse(html)
+        self.assertEqual(result['status'], 'partial')
+        self.assertIn('invalid_stream_reference', result['result']['issues'])
+        for suffix in ('', ';'):
+            truncated = '<script>streamController.enqueue(' + json.dumps(json.dumps(flat)) + suffix + '</script>'
+            with self.assertRaises(self.leaf().ShareError):
+                self.parse(truncated)
+
+    def test_mapping_break_cycle_and_missing_linear_message_report_partial(self):
+        for mutation, issue in (('child', 'mapping_broken_link'), ('cycle','mapping_cycle'),
+                                ('missing', 'mapping_missing_node')):
+            data = self.decoded(); nodes = data['linear_conversation']
+            if mutation == 'child': data['mapping'][nodes[-1]['id']]['children'] = ['missing-child']
+            elif mutation == 'cycle': data['mapping'][nodes[-1]['id']]['children'] = [nodes[0]['id']]
+            else: del data['mapping'][nodes[2]['id']]
+            result = self.parse(self.wire(data))
+            self.assertEqual(result['status'], 'partial')
+            self.assertIn(issue, result['result']['issues'])
+
+    def test_empty_message_is_retained_as_placeholder_and_partial(self):
+        for legacy in (False, True):
+            data = self.decoded(); node = data['linear_conversation'][2]
+            node['message']['content'] = {'content_type':'text', 'parts':[]}
+            data['mapping'][node['id']]['message']['content'] = node['message']['content']
+            result = self.parse(self.wire(data, legacy=legacy))
+            self.assertEqual(result['status'], 'partial')
+            self.assertIn('empty_message', result['result']['issues'])
+            self.assertEqual(len(result['result']['turns']), 20)
+            self.assertIn('消息内容为空', result['result']['turns'][0]['text'])
+
+    def test_audio_placeholder_keeps_transcription_but_never_claims_original(self):
+        data = self.decoded(); node = data['linear_conversation'][2]
+        content = {'content_type':'multimodal_text', 'parts':[
+            {'content_type':'audio_transcription','text':'音频转写'},
+            {'content_type':'audio_asset_pointer','asset_pointer':'file-service://PRIVATE'}]}
+        node['message']['content'] = content
+        data['mapping'][node['id']]['message']['content'] = content
+        receipt = self.parse(self.wire(data)); result = receipt['result']
+        self.assertEqual(receipt['status'], 'partial')
+        self.assertIn('audio', result['multimodal'])
+        self.assertFalse(result['multimodal_original'])
+        self.assertIn('音频转写', result['turns'][0]['text'])
+        self.assertIn('未包含音频原件', result['turns'][0]['text'])
+        self.assertNotIn('PRIVATE', result['markdown'])
+
+    def test_legacy_and_old_router_formats_still_parse(self):
+        for name in ('modern.html', 'legacy.html'):
+            result = self.parse(fixture(name).decode())['result']
+            self.assertEqual(result['title'], '测试对话 Test chat')
+            self.assertIn("print('hello')", result['markdown'])
+            self.assertEqual(result['issues'], [])
+        data = self.decoded()
+        direct = '<script>window.__reactRouterContext = ' + json.dumps({'state':{
+            'loaderData':{'routes/share.$shareId':{'serverResponse':{'data':data}}}}}) + ';</script>'
+        self.assertEqual(len(self.parse(direct)['result']['turns']), 20)
+
+    def test_error_page_cannot_fall_back_to_unrelated_conversation(self):
+        data = self.decoded()
+        html = '<script id="__NEXT_DATA__">' + json.dumps({'props':{'pageProps':{
+            'serverResponse':{'type':'error','error':'unknown'}, 'unrelated':data}}}) + '</script>'
+        with self.assertRaises(ProviderResolutionError): self.parse(html)
+
+    def test_original_two_fetches_reject_second_error_and_partial(self):
+        data = self.decoded()
+        data['mapping'][data['linear_conversation'][-1]['id']]['children'] = ['broken']
+        partial = self.wire(data).encode()
+        url = 'https://chatgpt.com/share/' + self.SAMPLE
+        error = fixture('semantic/unknown_error.html').replace(URL.encode(), url.encode())
+        for second in (error, identified(b'<!doctype html><html><head></head><body>' + partial + b'</body></html>', url)):
+            html = self.captured().encode(); self.transport.responses.append(Response(html))
+            r = self.provider.resolve(url, {})
+            self.transport.responses.append(Response(second))
+            c = r.candidates[0]; stage = self.fetcher.fetch(c, url)
+            with self.assertRaises(ProviderResolutionError): self.provider.validate_original(r,c,stage)
+            self.fetcher.discard(stage)
+
+    def test_captured_original_both_boundaries_preserve_secure_fetcher(self):
+        for sid in (self.SAMPLE,self.CODE,self.LEAN):
+            html = self.captured(sid).encode(); url = 'https://chatgpt.com/share/' + sid
+            self.transport.responses.append(Response(html)); r = self.provider.resolve(url,{})
+            self.transport.responses.append(Response(html)); c = r.candidates[0]
+            stage = self.fetcher.fetch(c,self.locators.resolve(c.locator,binding=self.binding))
+            self.assertIsNone(self.provider.validate_original(r,c,stage))
+            self.fetcher.discard(stage)
+        self.assertFalse(list(self.root.iterdir()))
 
 if __name__ == '__main__':
     unittest.main()

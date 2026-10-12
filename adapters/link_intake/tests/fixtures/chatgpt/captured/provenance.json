@@ -1,0 +1,31 @@
+{
+  "captured_at": "2026-10-12T06:10:15.812891+00:00",
+  "fetch": "SecureFetcher + default PinnedHTTPTransport, no cookies/proxy/account",
+  "transform": "Retained response doctype, html/head/body start tags, canonical links and exact enqueue scripts; discarded unrelated UI/assets/scripts; removed nonce attributes and file-service locators. Closing envelope tags preserved as separate lines. Telemetry values may be redacted. No synthesized conversation or wire payload.",
+  "samples": [
+    {
+      "file": "66e6ce92-d844-8013-ba02-6907eb708caf.html",
+      "url": "https://chatgpt.com/share/66e6ce92-d844-8013-ba02-6907eb708caf",
+      "http_status": 200,
+      "raw_bytes": 594960,
+      "raw_sha256": "6852f9754af29b4463675162e93058405f0a26af36781bebb9d3475b1d75b844",
+      "fixture_bytes": 17646
+    },
+    {
+      "file": "680b42e5-09b0-8007-b1ba-9425db0caed8.html",
+      "url": "https://chatgpt.com/share/680b42e5-09b0-8007-b1ba-9425db0caed8",
+      "http_status": 200,
+      "raw_bytes": 612769,
+      "raw_sha256": "da4cd11791de022a6e38c22c616945c44d4700153652ef2893fbed92f1d6bca7",
+      "fixture_bytes": 34898
+    },
+    {
+      "file": "77155c53-1a0f-4c66-a5c5-522a09f95c75.html",
+      "url": "https://chatgpt.com/share/77155c53-1a0f-4c66-a5c5-522a09f95c75",
+      "http_status": 200,
+      "raw_bytes": 522185,
+      "raw_sha256": "912d03497acf5942c576957b3c5e67c5d4bef21a2c8f04595da06f59fc73e59a",
+      "fixture_bytes": 28751
+    }
+  ]
+}

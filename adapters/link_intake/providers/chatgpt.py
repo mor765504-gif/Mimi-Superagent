@@ -1,3 +1,31 @@
+# Turbo-stream parsing adapted from:
+# https://github.com/chickensintrees/chatgpt-share-reader/blob/e23dc9fd617f227dc169ec19f3028d5a4e670f6f/chatgpt_share_reader.py
+# Commit: e23dc9fd617f227dc169ec19f3028d5a4e670f6f; MIT License.
+# Reused: _read_js_string, extract_stream, Decoder, _parse_promise_lines,
+# decode_stream, find_conversation, _ordered_nodes, parts_to_text and rendering.
+# Adaptations enforce complete chunks, bounded graphs and explicit loss receipts.
+# MIT License
+#
+# Copyright (c) 2026 chickensintrees
+#
+# Permission is hereby granted, free of charge, to any person obtaining a copy
+# of this software and associated documentation files (the "Software"), to deal
+# in the Software without restriction, including without limitation the rights
+# to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+# copies of the Software, and to permit persons to whom the Software is
+# furnished to do so, subject to the following conditions:
+#
+# The above copyright notice and this permission notice shall be included in all
+# copies or substantial portions of the Software.
+#
+# THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+# IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+# FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+# AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+# LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+# OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+# SOFTWARE.
+
 """Bounded public ChatGPT shared-conversation leaf.
 
 Host composition: ChatGPTProvider(fetcher=SecureFetcher(...),
@@ -6,7 +34,7 @@ host_ctx. Optional host-known provider_expires_at caps both lifetimes. No accoun
 proxy, cookies, model-supplied identity, API discovery or business writes.
 
 The original representation is the HTML page containing the conversation, not a
-fabricated JSON/Markdown download. Reuse only the existing pure share parser;
+fabricated JSON/Markdown download. The local pure parser reuses the MIT reader;
 Markdown conversion, 24h snapshot persistence and analysis stay with the later
 facade/deriver. Resolve's temporary inspection stage is discarded, and the host
 subsequently fetches the candidate through its existing SecureFetcher.
@@ -15,23 +43,25 @@ from collections.abc import Mapping
 from datetime import timedelta
 from html.parser import HTMLParser
 import hashlib
+import json
 import os
 import re
 import stat
 from urllib.parse import unquote, urlsplit
 
 from adapters.share_intake.extractor import (
-    ALLOWED_HOSTS, SHARE_PATH, ShareError, parse_share_html, flight_payload, decode_flight,
+    ALLOWED_HOSTS, SHARE_PATH, ShareError, decode_flight, _scripts,
 )
 from adapters.link_intake.errors import ProviderResolutionError
 from ..contracts import (
-    Candidate, LinkResolution, LINK_TTL_SECONDS, SHARE_TTL_SECONDS,
+    Candidate, LinkResolution, Receipt, LINK_TTL_SECONDS, SHARE_TTL_SECONDS,
     instant, safe_url,
 )
 from ..fetch import SecureFetcher, FetchError, VerifiedStage, fingerprint, open_transport
 from ..locators import EphemeralLocators
 
 MAX_PAGE_BYTES = 32 * 1024 * 1024
+_ENQUEUE_PATTERN = re.compile(r"streamController\.enqueue\(")
 
 
 class ChatGPTProviderError(ValueError):
@@ -53,6 +83,572 @@ def _typed_http_error(exc):
     return None
 
 
+def _read_js_string(s, start):
+    """Read a double-quoted JS string literal.
+
+    ``start`` indexes the opening quote. Returns ``(raw_escaped_body, end)``
+    where ``end`` is the index just past the closing quote and
+    ``raw_escaped_body`` still contains backslash escapes (so it can be handed
+    back to ``json.loads`` wrapped in quotes).
+    """
+    if start >= len(s) or s[start] != '"':
+        raise ValueError("expected opening quote")
+    i = start + 1
+    out = []
+    while i < len(s):
+        c = s[i]
+        if c == "\\":
+            # Keep the escape pair intact; let json.loads interpret it.
+            out.append(s[i : i + 2])
+            i += 2
+            continue
+        if c == '"':
+            return "".join(out), i + 1
+        out.append(c)
+        i += 1
+    raise ShareError("unsupported_page", "unterminated stream chunk")
+
+
+def extract_stream(html):
+    """Extract and concatenate the turbo-stream payload from page HTML.
+
+    Every ``streamController.enqueue("...")`` argument is JS-unescaped and
+    joined in order. Returns the concatenated payload string (possibly empty if
+    no enqueue calls are present).
+    """
+    chunks = []
+    scripts = "\n".join(text for _attrs, text in _scripts(html))
+    cursor = 0
+    while True:
+        m = _ENQUEUE_PATTERN.search(scripts, cursor)
+        if m is None:
+            break
+        # Consume each complete argument before searching again. A message may
+        # quote enqueue source inside this escaped string; it is not a JS call.
+        start = m.end()
+        j = start
+        # Skip whitespace between '(' and the string literal.
+        while j < len(scripts) and scripts[j] in " \n\t\r":
+            j += 1
+        if j < len(scripts) and scripts[j] == '"':
+            raw, end = _read_js_string(scripts, j)
+            try:
+                closing = end
+                while closing < len(scripts) and scripts[closing].isspace():
+                    closing += 1
+                if closing >= len(scripts) or scripts[closing] != ")":
+                    raise ShareError("unsupported_page", "incomplete enqueue call")
+                chunks.append(json.loads('"' + raw + '"'))
+                cursor = end
+            except json.JSONDecodeError:
+                raise ShareError("unsupported_page", "malformed stream chunk") from None
+        else:
+            raise ShareError("unsupported_page", "unsupported stream chunk")
+    return "".join(chunks)
+
+
+
+class Decoder:
+    """Resolve a positional-flatten ``flat`` array into a real object tree.
+
+    Indices are pointers into ``flat``; ``promises`` maps an index to an
+    already-resolved value (spliced in for deferred promise slots). Results are
+    memoised, and a cycle guard prevents infinite recursion on self-referential
+    graphs.
+    """
+
+    def __init__(self, flat, promises=None):
+        self.flat = flat
+        self.promises = promises or {}
+        self.memo = {}
+        self.inprogress = set()
+        self.issues = set()
+
+    def resolve_edge(self, e):
+        """Resolve a single edge: an index pointer or an inline literal."""
+        # bool is a subclass of int, so check it first.
+        if isinstance(e, bool):
+            return e
+        if isinstance(e, int):
+            if e < 0:
+                return None  # sentinel: undefined / hole
+            if e in self.promises:
+                return self.promises[e]
+            if 0 <= e < len(self.flat):
+                return self.resolve_index(e)
+            self.issues.add("invalid_stream_reference")
+            return None
+        return e  # inline literal (str / float / None)
+
+    def resolve_index(self, i):
+        """Resolve the value living at ``flat[i]`` (recursively, memoised)."""
+        if len(self.inprogress) >= 200:
+            self.issues.add("stream_depth_limit")
+            return None
+        if i in self.memo:
+            return self.memo[i]
+        if i in self.inprogress:
+            return None  # cycle guard
+        self.inprogress.add(i)
+        node = self.flat[i]
+
+        if isinstance(node, bool):
+            val = node
+        elif isinstance(node, dict):
+            val = {}
+            self.memo[i] = val  # publish early so cycles resolve to this dict
+            for k, v in node.items():
+                if isinstance(k, str) and k.startswith("_"):
+                    rest = k[1:]
+                    key = self.resolve_edge(int(rest)) if rest.lstrip("-").isdigit() else k
+                else:
+                    key = k
+                # Object keys must be hashable strings; coerce defensively.
+                if not isinstance(key, str):
+                    key = str(key)
+                val[key] = self.resolve_edge(v)
+        elif isinstance(node, list):
+            val = []
+            self.memo[i] = val
+            if (len(node) == 2 and node[0] == 'P'
+                    and type(node[1]) is int and node[1] not in self.promises):
+                self.issues.add('unresolved_deferred_data')
+            for x in node:
+                val.append(self.resolve_edge(x))
+        else:
+            val = node  # str / float / None
+
+        self.memo[i] = val
+        self.inprogress.discard(i)
+        return val
+
+
+def _parse_promise_lines(lines):
+    """Decode ``P<idx>:<json>`` promise lines into ``{idx: value}``.
+
+    Each promise value is itself a positional-flatten payload (its own ``flat``
+    array), so we recursively decode it. Malformed lines record incompleteness.
+    """
+    promises = {}
+    issues = set()
+    for ln in lines:
+        m = re.match(r"^P(\d+):(.*)$", ln)
+        if not m:
+            if ln.strip(): issues.add("malformed_deferred_data")
+            continue
+        idx = int(m.group(1))
+        body = m.group(2)
+        try:
+            sub_flat = json.loads(body)
+        except json.JSONDecodeError:
+            issues.add("malformed_deferred_data")
+            continue
+        if isinstance(sub_flat, list) and sub_flat:
+            try:
+                sub = Decoder(sub_flat)
+                promises[idx] = sub.resolve_index(0)
+                issues.update(sub.issues)
+            except Exception:
+                issues.add("malformed_deferred_data")
+                promises[idx] = None
+        else:
+            promises[idx] = sub_flat
+    return promises, issues
+
+
+def decode_stream(stream):
+    """Decode a turbo-stream payload string.
+
+    Returns ``(root, decoder)`` where ``root`` is the hydrated object tree
+    (slot 0 fully resolved) and ``decoder`` is the :class:`Decoder` used (handy
+    for resolving other slots). Raises ``ValueError`` if the payload has no
+    parseable first line.
+    """
+    if not stream or not stream.strip():
+        raise ValueError("empty turbo-stream payload")
+    lines = stream.split("\n")
+    try:
+        flat = json.loads(lines[0])
+    except json.JSONDecodeError as exc:
+        raise ValueError(f"first turbo-stream line is not JSON: {exc}") from exc
+    if not isinstance(flat, list) or not flat:
+        raise ValueError("first turbo-stream line is not a JSON array")
+    promises, issues = _parse_promise_lines(lines[1:])
+    dec = Decoder(flat, promises)
+    # Compatibility: historical router streams use null + alternating keys.
+    root = decode_flight(flat) if flat[0] is None else dec.resolve_index(0)
+    dec.issues.update(issues)
+    return root, dec
+
+
+
+def find_conversation(root):
+    """Find the conversation payload inside a hydrated turbo-stream tree.
+
+    Tries the known React Router loader path first, then falls back to a
+    bounded depth-first search for any dict containing ``mapping`` or
+    ``linear_conversation``. Returns the conversation dict, or ``None``.
+    """
+    # Known fast path: React Router loaderData for the share route.
+    try:
+        ld = root["loaderData"]
+        for route_key, route in ld.items():
+            if not isinstance(route, dict):
+                continue
+            server = route.get("serverResponse")
+            if isinstance(server, dict):
+                data = server.get("data")
+                if isinstance(data, dict) and (
+                    "mapping" in data or "linear_conversation" in data
+                ):
+                    return data
+    except Exception:
+        pass
+
+    # Fallback: bounded DFS for a conversation-shaped dict.
+    found = []
+    seen_ids = set()
+
+    def walk(n, depth=0):
+        if depth > 60 or found:
+            return
+        if isinstance(n, dict):
+            if id(n) in seen_ids:
+                return
+            seen_ids.add(id(n))
+            if "mapping" in n or "linear_conversation" in n:
+                found.append(n)
+                return
+            for v in n.values():
+                walk(v, depth + 1)
+        elif isinstance(n, list):
+            if id(n) in seen_ids:
+                return
+            seen_ids.add(id(n))
+            for v in n:
+                walk(v, depth + 1)
+
+    walk(root)
+    return found[0] if found else None
+
+
+
+def _error_reason(root):
+    """Only explicit provider error objects classify a 200 error page."""
+    if not isinstance(root, dict):
+        return None
+    responses = []
+    routes = root.get('loaderData')
+    if isinstance(routes, dict):
+        responses.extend(v.get('serverResponse') for k, v in routes.items()
+                         if isinstance(k, str) and k.startswith('routes/share') and isinstance(v, dict))
+    if 'serverResponse' in root:
+        responses.append(root['serverResponse'])
+    for response in responses:
+        if not isinstance(response, dict) or response.get('type') != 'error':
+            continue
+        words = response.get('error')
+        words = ' '.join(words.split()).casefold() if isinstance(words, str) else ''
+        if words == 'you do not have access':
+            return 'private'
+        if words == 'conversation has been deleted. start a new chat.':
+            return 'deleted'
+        return 'unavailable'
+    if root.get('errors'):
+        return 'unavailable'
+    return None
+
+
+def _page_payload(html):
+    stream = extract_stream(html)
+    if stream:
+        try:
+            root, decoder = decode_stream(stream)
+            return root, decoder.issues
+        except (ValueError, TypeError, IndexError, RecursionError):
+            raise ShareError('unsupported_page', 'invalid turbo stream') from None
+    for attrs, text in _scripts(html):
+        if attrs.get('id') == '__NEXT_DATA__':
+            try:
+                return json.loads(text)['props']['pageProps'], set()
+            except (ValueError, KeyError, TypeError):
+                raise ShareError('unsupported_page', 'invalid legacy payload') from None
+        # Older non-stream router hydration is ordinary JSON, never JavaScript
+        # execution. raw_decode preserves text escapes and cannot invoke code.
+        match = re.search(r'(?:window\.)?__reactRouterContext\s*=\s*', text)
+        if match:
+            try:
+                start = match.end()
+                while start < len(text) and text[start].isspace():
+                    start += 1
+                root, _end = json.JSONDecoder().raw_decode(text, start)
+            except ValueError:
+                continue
+            if isinstance(root, dict):
+                state = root.get('state', root)
+                if isinstance(state, dict) and 'loaderData' in state:
+                    return state, set()
+    raise ShareError('unsupported_page', 'no conversation payload')
+
+
+def _ordered_nodes(conv, issues):
+    """Adapt the reader's linear preference / mapping DFS with loss detection.
+
+    Mapping checks cover all supplied links. Linear order is authoritative for
+    the displayed branch; alternate complete branches are not appended to it.
+    Historical fixtures need not carry parent/children fields.
+    """
+    mapping = conv.get('mapping')
+    if mapping is not None and not isinstance(mapping, dict):
+        issues.add('mapping_invalid')
+        mapping = {}
+    mapping = mapping or {}
+    for nid, node in mapping.items():
+        if not isinstance(node, dict):
+            issues.add('mapping_invalid_node')
+            continue
+        if node.get('id') not in (None, nid):
+            issues.add('mapping_invalid_node')
+        parent = node.get('parent')
+        if parent is not None:
+            if not isinstance(parent, str) or parent not in mapping:
+                issues.add('mapping_broken_link')
+            else:
+                parent_node = mapping[parent]
+                if isinstance(parent_node, dict) and 'children' in parent_node and nid not in (parent_node.get('children') or []):
+                    issues.add('mapping_broken_link')
+        children = node.get('children')
+        if children is not None and not isinstance(children, list):
+            issues.add('mapping_broken_link')
+            continue
+        for child in children or []:
+            if not isinstance(child, str) or child not in mapping:
+                issues.add('mapping_broken_link')
+            elif isinstance(mapping[child], dict) and 'parent' in mapping[child] and mapping[child]['parent'] != nid:
+                issues.add('mapping_broken_link')
+
+    # Parent links can contain a cycle even when child arrays are absent.
+    checked_parents = set()
+    for nid in mapping:
+        path = set()
+        current = nid
+        while isinstance(current, str) and current in mapping and current not in checked_parents:
+            if current in path:
+                issues.add('mapping_cycle')
+                break
+            path.add(current)
+            node = mapping[current]
+            current = node.get('parent') if isinstance(node, dict) else None
+        checked_parents.update(path)
+
+    # Iterative DFS retains upstream child ordering without Python stack limits.
+    roots = [k for k, v in mapping.items() if isinstance(v, dict) and not v.get('parent')]
+    order, colors = [], {}
+    for nid in roots + list(mapping):
+        if colors.get(nid):
+            continue
+        stack = [(nid, False)]
+        while stack:
+            current, leaving = stack.pop()
+            if leaving:
+                colors[current] = 2
+                continue
+            if colors.get(current) == 1:
+                issues.add('mapping_cycle')
+                continue
+            if colors.get(current) == 2:
+                continue
+            colors[current] = 1
+            node = mapping[current]
+            order.append(node)
+            stack.append((current, True))
+            children = node.get('children') if isinstance(node, dict) else None
+            if isinstance(children, list):
+                stack.extend((c, False) for c in reversed(children) if isinstance(c, str) and c in mapping)
+    if mapping and not roots:
+        issues.add('mapping_cycle')
+
+    linear = conv.get('linear_conversation')
+    if linear is not None and not isinstance(linear, list):
+        issues.add('linear_invalid')
+    if isinstance(linear, list) and linear:
+        nodes, seen = [], set()
+        for node in linear:
+            if not isinstance(node, dict):
+                issues.add('linear_invalid_node')
+                nodes.append(None)
+                continue
+            nid = node.get('id')
+            if nid is not None:
+                if not isinstance(nid, str) or nid in seen:
+                    issues.add('linear_invalid_node')
+                else:
+                    seen.add(nid)
+                if isinstance(nid, str) and isinstance(conv.get('mapping'), dict):
+                    if nid not in mapping:
+                        issues.add('mapping_missing_node')
+                    else:
+                        mapped = mapping[nid]
+                        if isinstance(mapped, dict) and 'message' in node and node['message'] != mapped.get('message'):
+                            issues.add('linear_mapping_conflict')
+                        node = mapped
+            elif 'message' not in node:
+                issues.add('linear_invalid_node')
+            nodes.append(node)
+        # A linear list selects one displayed branch, but must not drop visible
+        # ancestors on that branch. Complete alternate branches remain excluded.
+        ancestors = set()
+        for nid in seen:
+            current = mapping.get(nid)
+            parent = current.get('parent') if isinstance(current, dict) else None
+            while isinstance(parent, str) and parent in mapping and parent not in ancestors:
+                ancestors.add(parent)
+                node = mapping[parent]
+                message = node.get('message') if isinstance(node, dict) else None
+                if parent not in seen and isinstance(message, dict) and not _hidden_message(message):
+                    issues.add('linear_missing_node')
+                parent = node.get('parent') if isinstance(node, dict) else None
+        return nodes
+    return order
+
+
+def _fenced_code(text, language):
+    # An embedded fence in code must not close the outer fence prematurely.
+    longest = max((len(m[0]) for m in re.finditer(r'`{3,}', text)), default=2)
+    fence = '`' * (longest + 1)
+    language = language if isinstance(language, str) and re.fullmatch(r'[\w.+-]{0,64}', language) else ''
+    if language == 'unknown':
+        language = ''
+    return fence + language + '\n' + text + ('' if text.endswith('\n') else '\n') + fence
+
+
+def parts_to_text(content, issues, multimodal):
+    """Reader's parts/text/code rendering, with explicit modality placeholders.
+
+    Strings stay byte-for-byte text-equivalent: no citation cleaning, stripping
+    or lossy encoding round-trip. Asset locators are never exported or fetched.
+    """
+    if isinstance(content, str):
+        return content
+    if not isinstance(content, dict):
+        return ''
+    ctype = content.get('content_type') or content.get('type')
+    if ctype == 'code' and isinstance(content.get('text'), str):
+        return _fenced_code(content['text'], content.get('language')) if content['text'].strip() else ''
+    if ctype in ('image_asset_pointer', 'image'):
+        multimodal.add('image')
+        return '[图片占位：未包含图片原件]'
+    if isinstance(ctype, str) and ('audio' in ctype or ctype in ('input_audio', 'output_audio')):
+        multimodal.add('audio')
+        parts = content.get('parts')
+        text = '\n'.join(parts_to_text(p, issues, multimodal) for p in parts) if isinstance(parts, list) else content.get('text', '')
+        return (text + '\n' if isinstance(text, str) and text else '') + '[音频占位：未包含音频原件]'
+    if ctype in ('file', 'file_asset_pointer', 'video', 'video_asset_pointer'):
+        multimodal.add('video' if 'video' in ctype else 'file')
+        return '[附件占位：未包含附件原件]'
+    parts = content.get('parts')
+    if isinstance(parts, list):
+        out = []
+        for part in parts:
+            if isinstance(part, (str, dict)):
+                text = parts_to_text(part, issues, multimodal)
+                if text:
+                    out.append(text)
+                elif isinstance(part, dict):
+                    issues.add('unsupported_content')
+                    out.append('[未解析的消息片段]')
+            else:
+                issues.add('unsupported_content')
+                out.append('[未解析的消息片段]')
+        return '\n'.join(out)
+    if isinstance(content.get('text'), str):
+        return content['text']
+    if ctype in ('tool_response', 'execution_output') and isinstance(content.get('output'), str):
+        return content['output']
+    if ctype not in (None, 'text', 'multimodal_text'):
+        issues.add('unsupported_content')
+    return ''
+
+
+def _hidden_message(message):
+    metadata = message.get('metadata')
+    content = message.get('content')
+    ctype = content.get('content_type') if isinstance(content, dict) else None
+    return ((isinstance(metadata, dict) and metadata.get('is_visually_hidden_from_conversation') is True)
+            or ctype in ('model_editable_context', 'thoughts', 'reasoning_recap'))
+
+
+def parse_share_html(html):
+    """Pure parse: title/ordered turns plus completeness and modality evidence.
+
+    A no-message root and explicitly hidden/internal records are intentional
+    omissions. A visible empty/missing message gets a placeholder and partial;
+    it cannot pass either provider original-validation boundary.
+    """
+    root, decoder_issues = _page_payload(html)
+    reason = _error_reason(root)
+    if reason:
+        raise ProviderResolutionError(reason) from None
+    conv = find_conversation(root)
+    if conv is None:
+        raise ShareError('unsupported_page', 'no conversation payload')
+    issues, multimodal, turns = set(decoder_issues), set(), []
+    omitted = 0
+    for node in _ordered_nodes(conv, issues):
+        message = node.get('message') if isinstance(node, dict) else None
+        if not isinstance(message, dict):
+            if (isinstance(node, dict) and node.get('parent') is None
+                    and node.get('message') is None and isinstance(node.get('children'), list)):
+                continue  # captured structural roots can omit message entirely
+            issues.add('missing_message')
+            turns.append({'role':'unknown', 'text':'[消息缺失：无法恢复角色和正文]'})
+            continue
+        author = message.get('author')
+        role = author.get('role') if isinstance(author, dict) else None
+        content = message.get('content')
+        if _hidden_message(message):
+            omitted += 1
+            continue
+        if role not in ('user', 'assistant', 'tool', 'system'):
+            issues.add('unknown_role')
+            role = 'unknown'
+        text = parts_to_text(content, issues, multimodal)
+        if not text.strip():
+            issues.add('empty_message')
+            text = '[消息内容为空：无法确认完整性]'
+        turns.append({'role':role, 'text':text})
+    if not any(t['role'] in ('user', 'assistant') for t in turns):
+        raise ShareError('unsupported_page', 'no visible conversational messages')
+    return dict(title=conv.get('title') if isinstance(conv.get('title'), str) else '',
+                turns=turns, issues=sorted(issues), multimodal=sorted(multimodal),
+                multimodal_original=False, omitted_internal_messages=omitted)
+
+
+def to_markdown(conversation):
+    """Role-labelled derived text; HTML remains the only acquisition original."""
+    lines = ['# ' + (conversation['title'] or 'ChatGPT 对话'), '']
+    labels = {'user':'User', 'assistant':'ChatGPT', 'tool':'Tool', 'system':'System', 'unknown':'Unknown'}
+    for turn in conversation['turns']:
+        lines.extend(['### ' + labels[turn['role']], '', turn['text'], ''])
+    # Do not strip the message body: code indentation and trailing newlines matter.
+    return '\n'.join(lines)
+
+
+def transcript_receipt(html):
+    """Local derivation receipt, not a resolve/adopt or multimodal-original claim.
+
+    Frozen host resolve/validate_original contracts have no partial metadata
+    channel. The deriver can use this pure helper on authorized original HTML;
+    structural partials are separately refused by resolve/validate_original.
+    """
+    conversation = parse_share_html(html)
+    conversation['markdown'] = to_markdown(conversation)
+    partial = bool(conversation['issues'] or conversation['multimodal'])
+    reason = ('conversation_incomplete' if conversation['issues'] else
+              'multimodal_original_not_acquired' if conversation['multimodal'] else None)
+    return Receipt('derive', 'partial' if partial else 'ok', conversation, reason=reason)
+
+
 def _share_error_reason(html):
     """Refine only a parsed share error, without the legacy private default.
 
@@ -60,21 +656,8 @@ def _share_error_reason(html):
     errors, 'not found', negated deletion and rate/challenge text prove no cause.
     """
     try:
-        flat = flight_payload(html)
-        routes = (decode_flight(flat).get('loaderData') or {}) if flat is not None else {}
-        route = next((value for key, value in routes.items()
-                      if key.startswith('routes/share.') and isinstance(value, dict)), {})
-        response = route.get('serverResponse') or {}
-        if not isinstance(response, dict) or response.get('type') != 'error':
-            return 'unavailable'
-        words = response.get('error')
-        if type(words) is not str:
-            return 'unavailable'
-        words = ' '.join(words.split()).casefold()
-        if words == 'you do not have access':
-            return 'private'
-        if words == 'conversation has been deleted. start a new chat.':
-            return 'deleted'
+        root, _issues = _page_payload(html)
+        return _error_reason(root) or 'unavailable'
     except Exception:
         pass
     return 'unavailable'
@@ -293,9 +876,11 @@ class ChatGPTProvider:
             parsed = safe_url(identity)
             if parsed.query or _canonical(identity) != canonical:
                 raise ProviderResolutionError('unavailable')
-            # Existing source-grounded Flight / __NEXT_DATA__ parser requires
-            # visible user/assistant content. It does not manufacture exports.
-            parse_share_html(html)
+            # The shared pure parser verifies turbo-stream and historical data,
+            # and refuses incomplete message graphs at the original boundary.
+            conversation = parse_share_html(html)
+            if conversation['issues']:
+                raise ProviderResolutionError('unsupported')
         except ProviderResolutionError:
             raise
         except ShareError as exc:
@@ -348,6 +933,8 @@ class ChatGPTProvider:
             stage = page_fetcher.fetch(inspection, canonical)
             html = _read_page(page_fetcher, stage)
             conversation = parse_share_html(html)
+            if conversation['issues']:
+                raise ProviderResolutionError('unsupported')
             resolved = clock()
             if resolved >= deadline:
                 raise ChatGPTProviderError('provider_expired')
