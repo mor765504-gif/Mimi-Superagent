@@ -83,6 +83,176 @@ class FetchTests(unittest.TestCase):
         self.assertEqual(dial.call_args.args[0],('93.184.216.34',443))
         self.assertEqual(context.wrap_socket.call_args.kwargs['server_hostname'],'example.org')
 
+class _PinnedSocket:
+    """Serialized HTTP fixture behind the real http.client adapter, no network."""
+    def __init__(self, status=200, content=b'ok'):
+        self.raw = ('HTTP/1.1 %d Fixture\r\nContent-Length: %d\r\n\r\n' % (status, len(content))).encode()+content
+        self.sent = []; self.closed = False
+    def makefile(self, mode): return io.BytesIO(self.raw)
+    def sendall(self, data): self.sent.append(data)
+    def settimeout(self, timeout): pass
+    def do_handshake(self): pass
+    def close(self): self.closed = True
+
+
+class PinnedRouteFallbackTests(unittest.TestCase):
+    addresses = ('2606:4700:4700::1111', '93.184.216.34')
+
+    def test_empty_ip_batch_cannot_fall_through_to_http_client_dns(self):
+        from unittest.mock import patch
+        with patch('adapters.link_intake.fetch.socket.create_connection',
+                   side_effect=AssertionError('unpinned hostname dial')) as dial:
+            with self.assertRaisesRegex(FetchError, 'unsafe_address'):
+                PinnedHTTPTransport().open('http://example.org/a', ())
+        dial.assert_not_called()
+
+    def test_unreachable_route_or_family_uses_next_validated_ip_and_retains_tls_identity(self):
+        import errno
+        from unittest.mock import patch, MagicMock
+        for code in (errno.ENETUNREACH, errno.EHOSTUNREACH, errno.EAFNOSUPPORT):
+            sock = _PinnedSocket(); context = MagicMock(); context.wrap_socket.return_value = sock
+            with self.subTest(errno=code), \
+                 patch('adapters.link_intake.fetch.socket.create_connection', side_effect=[OSError(code, 'unreachable'), sock]) as dial, \
+                 patch('adapters.link_intake.fetch.ssl.create_default_context', return_value=context):
+                response = PinnedHTTPTransport().open('https://example.org/a', self.addresses)
+                self.assertEqual(response.read(2), b'ok')
+                response.close()
+            self.assertEqual([call.args[0] for call in dial.call_args_list],
+                             [(ip, 443) for ip in self.addresses])
+            self.assertEqual(context.wrap_socket.call_args.kwargs['server_hostname'], 'example.org')
+            self.assertIn(b'Host: example.org', b''.join(sock.sent))
+            self.assertTrue(sock.closed)
+
+    def test_fallback_reuses_remaining_monotonic_deadline(self):
+        import errno
+        from unittest.mock import patch
+        now = [100.0]; attempts = []; sock = _PinnedSocket()
+        def dial(target, timeout):
+            attempts.append((target, timeout))
+            if len(attempts) == 1:
+                now[0] = 103.0
+                raise OSError(errno.ENETUNREACH, 'unreachable')
+            return sock
+        with patch('adapters.link_intake.fetch.time.monotonic', side_effect=lambda: now[0]), \
+             patch('adapters.link_intake.fetch.socket.create_connection', side_effect=dial), \
+             patch('adapters.link_intake.fetch.threading.Timer') as timer:
+            response = PinnedHTTPTransport(timeout=30).open('http://example.org/a', self.addresses, deadline=104.0)
+            self.assertEqual(response.read(2), b'ok'); response.close()
+        self.assertEqual(attempts, [((self.addresses[0], 80), 4.0), ((self.addresses[1], 80), 1.0)])
+        self.assertEqual(timer.call_args.args[0], 1.0)
+
+    def test_expired_budget_stops_before_next_ip(self):
+        import errno
+        from unittest.mock import patch
+        now = [100.0]
+        def dial(target, timeout):
+            now[0] = 105.0
+            raise OSError(errno.EHOSTUNREACH, 'unreachable')
+        with patch('adapters.link_intake.fetch.time.monotonic', side_effect=lambda: now[0]), \
+             patch('adapters.link_intake.fetch.socket.create_connection', side_effect=dial) as connect:
+            with self.assertRaisesRegex(FetchError, 'request_deadline'):
+                PinnedHTTPTransport().open('http://example.org/a', self.addresses, deadline=104.0)
+        self.assertEqual(connect.call_count, 1)
+
+    def test_non_route_tcp_failures_do_not_try_another_ip(self):
+        import errno
+        from unittest.mock import patch
+        for code in (errno.ECONNREFUSED, errno.ETIMEDOUT, errno.EACCES, errno.ECONNRESET):
+            error = OSError(code, 'no retry')
+            with self.subTest(errno=code), \
+                 patch('adapters.link_intake.fetch.socket.create_connection', side_effect=error) as dial:
+                with self.assertRaises(OSError) as caught:
+                    PinnedHTTPTransport().open('http://example.org/a', self.addresses)
+            self.assertIs(caught.exception, error); self.assertEqual(dial.call_count, 1)
+
+    def test_tls_certificate_or_route_shaped_tls_failure_never_retries_tcp(self):
+        import errno, ssl
+        from unittest.mock import patch, MagicMock
+        for error in (ssl.SSLCertVerificationError(1, 'certificate rejected'),
+                      OSError(errno.ENETUNREACH, 'TLS stage is not TCP fallback')):
+            sock = _PinnedSocket(); context = MagicMock(); context.wrap_socket.return_value = sock
+            sock.do_handshake = lambda: (_ for _ in ()).throw(error)
+            with self.subTest(error=type(error).__name__), \
+                 patch('adapters.link_intake.fetch.socket.create_connection', return_value=sock) as dial, \
+                 patch('adapters.link_intake.fetch.ssl.create_default_context', return_value=context):
+                with self.assertRaises(type(error)) as caught:
+                    PinnedHTTPTransport().open('https://example.org/a', self.addresses)
+            self.assertIs(caught.exception, error); self.assertEqual(dial.call_count, 1)
+            self.assertTrue(sock.closed)
+
+    def test_http_rejection_never_dials_other_ip(self):
+        from unittest.mock import patch
+        for status in (403, 429):
+            sock = _PinnedSocket(status)
+            with self.subTest(status=status), \
+                 patch('adapters.link_intake.fetch.socket.create_connection', return_value=sock) as dial:
+                response = PinnedHTTPTransport().open('http://example.org/a', self.addresses)
+                self.assertEqual(response.status, status); response.close()
+            self.assertEqual(dial.call_count, 1)
+
+    def test_all_routes_unreachable_returns_last_tcp_error(self):
+        import errno
+        from unittest.mock import patch
+        errors = [OSError(errno.ENETUNREACH, 'first'), OSError(errno.EHOSTUNREACH, 'last')]
+        with patch('adapters.link_intake.fetch.socket.create_connection', side_effect=errors) as dial:
+            with self.assertRaises(OSError) as caught:
+                PinnedHTTPTransport().open('http://example.org/a', self.addresses)
+        self.assertIs(caught.exception, errors[-1]); self.assertEqual(dial.call_count, 2)
+
+    def test_secure_fetcher_resolves_once_and_streams_from_same_validated_dns_batch(self):
+        import errno
+        from unittest.mock import patch, Mock
+        with tempfile.TemporaryDirectory() as raw:
+            root = Path(raw); resolver = Mock(return_value=self.addresses); sock = _PinnedSocket(content=PDF)
+            fetcher = SecureFetcher(root, resolver=resolver, transport=PinnedHTTPTransport(),
+                clock=lambda: datetime(2026, 10, 7, 0, 1, tzinfo=timezone.utc))
+            with patch('adapters.link_intake.fetch.socket.create_connection',
+                       side_effect=[OSError(errno.EHOSTUNREACH, 'unreachable'), sock]) as dial, \
+                 patch('adapters.link_intake.fetch.ssl.create_default_context') as context:
+                context.return_value.wrap_socket.return_value = sock
+                stage = fetcher.fetch(resolution().candidates[0], 'https://example.org/a')
+            self.assertEqual((root/stage.name).read_bytes(), PDF)
+            resolver.assert_called_once_with('example.org', 443)
+            self.assertEqual([call.args[0] for call in dial.call_args_list],
+                             [(ip, 443) for ip in self.addresses])
+            fetcher.discard(stage)
+
+    def test_real_local_http_after_simulated_ipv6_route_failure(self):
+        import errno, http.server, socket, threading, time
+        from unittest.mock import patch
+        observed = []
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                observed.append((self.path, self.headers['Host']))
+                self.send_response(200); self.send_header('Content-Length', str(len(PDF)))
+                self.end_headers(); self.wfile.write(PDF)
+            def log_message(self, *args): pass
+        server = http.server.HTTPServer(('127.0.0.1', 0), Handler)
+        thread = threading.Thread(target=server.serve_forever, daemon=True); thread.start()
+        port = server.server_port; native_dial = socket.create_connection; attempted = []
+        def dial(target, timeout):
+            attempted.append(target)
+            if target[0] == '2001:db8::1':
+                raise OSError(errno.ENETUNREACH, 'simulated fixture IPv6 route')
+            # Keep the production URL/port policy intact; this test-only dial
+            # routes the loopback attempt to the ephemeral fixture listener.
+            return native_dial((target[0], port), timeout=timeout)
+        try:
+            with patch('adapters.link_intake.fetch.socket.create_connection', side_effect=dial):
+                response = PinnedHTTPTransport().open('http://fixture.invalid/original',
+                    ('2001:db8::1', '127.0.0.1'), deadline=time.monotonic()+2)
+                try:
+                    self.assertEqual(response.status, 200)
+                    body = b''
+                    while chunk := response.read(65536): body += chunk
+                    self.assertEqual(body, PDF)
+                finally: response.close()
+            self.assertEqual(attempted, [('2001:db8::1', 80), ('127.0.0.1', 80)])
+            self.assertEqual(observed, [('/original', 'fixture.invalid')])
+        finally:
+            server.shutdown(); server.server_close(); thread.join(2)
+
+
 class HTTPStatusFetchTests(unittest.TestCase):
     def setUp(self):
         self.temp=tempfile.TemporaryDirectory(dir='/tmp/assisthub-qle-20261007/L/status')

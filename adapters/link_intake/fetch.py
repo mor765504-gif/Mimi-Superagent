@@ -6,6 +6,7 @@ Injected DNS/transport ports are privileged host dependencies, never model JSON.
 from dataclasses import dataclass
 from datetime import datetime, timezone
 import codecs
+import errno
 import hashlib
 import http.client
 import ipaddress
@@ -125,12 +126,27 @@ class PinnedHTTPTransport:
         host=parsed.hostname.encode('idna').decode('ascii')
         port=parsed.port or (443 if parsed.scheme=='https' else 80)
         # Do not permit http.client to resolve the hostname a second time.
-        timeout=self.timeout if deadline is None else min(self.timeout,deadline-time.monotonic())
+        if not addresses:raise FetchError('unsafe_address')
+        dial_deadline=time.monotonic()+self.timeout
+        if deadline is not None:dial_deadline=min(dial_deadline,deadline)
+        timeout=dial_deadline-time.monotonic()
         if timeout<=0:raise FetchError('request_deadline')
         connection=http.client.HTTPConnection(host,port,timeout=timeout)
         sock=None;timer=None
         try:
-            sock=socket.create_connection((addresses[0],port),timeout=timeout)
+            for index,address in enumerate(addresses):
+                timeout=dial_deadline-time.monotonic()
+                if timeout<=0:raise FetchError('request_deadline')
+                try:
+                    sock=socket.create_connection((address,port),timeout=timeout)
+                except OSError as exc:
+                    # Only pre-TLS route/family failures may use another IP
+                    # from this already-validated DNS result. Never re-resolve
+                    # or retry connection refusals/timeouts, TLS or HTTP here.
+                    if (exc.errno not in (errno.ENETUNREACH,errno.EHOSTUNREACH,errno.EAFNOSUPPORT)
+                            or index==len(addresses)-1):raise
+                    continue
+                break
             if parsed.scheme=='https':
                 sock=ssl.create_default_context().wrap_socket(sock,server_hostname=host,do_handshake_on_connect=False)
             if deadline is not None:
