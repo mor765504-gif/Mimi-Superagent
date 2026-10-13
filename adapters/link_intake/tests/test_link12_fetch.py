@@ -168,4 +168,3 @@ class EffectiveUrlTests(CaptureTests):
         f,t=self.redirect_fetcher([WireResponse(b'',302,{'location':'http://gemini.google.com/share/public123'})])
         with self.assertRaisesRegex(FetchError,'redirect_downgrade'):
             f.fetch(self.candidate,'https://share.gemini.google/short',allowed_hosts=self.allowed)
-
