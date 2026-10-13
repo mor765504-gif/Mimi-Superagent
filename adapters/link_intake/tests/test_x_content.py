@@ -118,9 +118,24 @@ class XContentTests(unittest.TestCase):
         p=self.api('parse_original')(attached(atomic_article('MEDIA',{'mediaItems':[{'mediaId':'media1'}]},media)),ID)
         out=self.api('render_offline')(p,{'article_video_1':'assets/video.mp4'})
         self.assertEqual(html.fromstring(out['html']).xpath('.//video/@src'),['assets/video.mp4'])
+        self.assertEqual(out['missing_asset_ids'],[])
+        self.assertEqual(self.api('render_offline')(p,{})['missing_asset_ids'],['article_video_1'])
         p=self.api('parse_original')(attached(atomic_article('TWEET',{'tweetId':'1000000000000000003'})),ID)
         md=self.api('to_markdown')(p)
         self.assertIn('https://twitter.com/i/status/1000000000000000003',md)
+
+    def test_video_container_must_not_hide_a_truly_unknown_source_child(self):
+        from unittest.mock import patch
+        from adapters.link_intake import x_content
+        media=[{'media_id':'media1','media_info':{'__typename':'ApiVideo','variants':[{'url':'https://video.twimg.com/clip/video.mp4'}]}}]
+        p=self.api('parse_original')(attached(atomic_article('MEDIA',{'mediaItems':[{'mediaId':'media1'}]},media)),ID)
+        # Inject malformed renderer output to exercise the real DOM guard.
+        malformed='<video controls><source src="article_video_1"><source src="https://evil.example/a?token=SECRET"></video>'
+        with patch.object(x_content,'render_article',return_value=malformed):
+            out=self.api('render_offline')(p,{'article_video_1':'assets/video.mp4'})
+        self.assertEqual(len(out['missing_asset_ids']),1)
+        self.assertTrue(out['missing_asset_ids'][0].startswith('unresolved_media_'))
+        self.assertNotIn('evil.example',str(out));self.assertNotIn('SECRET',str(out))
 
     def test_empty_article_unknown_entity_and_missing_key_are_partial(self):
         empty={'rest_id':ARTICLE,'title':'Title only','content_state':{'blocks':[],'entityMap':[]},'media_entities':[]}

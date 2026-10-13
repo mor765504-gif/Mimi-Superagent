@@ -173,3 +173,19 @@ video/image/MARKDOWN/TWEET controls. git diff --check passed. This is scoped
 verification, not independent review acceptance. No network, browser, heavy suite,
 Core adoption, download or actual send was performed for this repair. WeChat/XHS,
 Reddit and shared product code remain unchanged.
+
+### Source-less video container correction
+
+The follow-up review found that a valid video container without its own src was
+counted as unresolved even when its source referenced a known asset. Two focused
+tests reproduced the false missing ID and duplicate reporting for a container
+with both a known and unknown source (RED, two failures). The DOM guard now treats
+a source-less video with source children as a container and checks each child
+independently. Adopted video mappings yield no missing IDs; absent mappings yield
+only the logical video asset ID. Unknown children still yield generic unresolved
+IDs without exposing their URL or query. No renderer projection was changed.
+
+The X/Reddit content tests passed: 27 tests, exit 0, 2.990 seconds, including the
+earlier injection, Article completeness and quote truncation regressions.
+git diff --check passed. This repair used no network or heavy test suite and
+does not add live acceptance evidence.

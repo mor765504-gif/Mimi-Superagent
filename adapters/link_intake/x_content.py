@@ -296,6 +296,10 @@ def _body(parsed,*,deadline=None):
     if any(e.level_name=='FATAL' or e.type_name=='ERR_RESOURCE_LIMIT' for e in parser.error_log):raise ValueError('x_render_parser_limit')
     allowed={a['asset_id'] for a in parsed['assets']};unknown=[]
     for index,node in enumerate(tree.xpath('.//img|.//video|.//source'),1):
+        # A source-less video is a container, not another media reference.
+        # Its sources still pass through this loop individually, including
+        # unknown children; offline rendering uses the adopted asset map.
+        if node.tag=='video' and not node.get('src') and node.find('source') is not None:continue
         if node.get('src') in allowed:continue
         missing_id=f'unresolved_media_{index:03d}';unknown.append(missing_id)
         replacement=dom.Element('span');replacement.text='[Unresolved media reference]';replacement.tail=node.tail
