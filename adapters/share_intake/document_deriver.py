@@ -68,6 +68,7 @@ class NativeDocumentDeriver:
             raise ValueError('document_deriver_trusted_host_required')
         self.root, self.binding, self.chat = root, binding, chat
         self.resolve_original = resolve_original
+        self.content_documents={}
         info = root.stat()
         self.root_identity = (info.st_dev, info.st_ino)
 
@@ -155,6 +156,26 @@ class NativeDocumentDeriver:
                     result = _refusal(exc.status, exc.gap)
                 except (ValueError, UnicodeError):
                     result = _refusal('failed', 'chatgpt_snapshot_unparseable')
+            elif material.source_ref.get('source') in ('wechat','xiaohongshu') and material.mime=='text/html':
+                from adapters.multimodal.intake import _load_material,_IntakeError
+                from adapters.link_intake.providers import wechat,xiaohongshu
+                from adapters.link_intake.completeness import validate_completeness,required_complete
+                source=material.source_ref['source'];module=wechat if source=='wechat' else xiaohongshu
+                source_id=material.source_ref['source_id']
+                try:
+                    raw,_,_=_load_material(material,host_ctx=context)
+                    parsed=module.parse_original(raw,source_id)
+                    completeness=validate_completeness(module.original_completeness(raw,source_id),material.sha256)
+                    canonical={k:parsed[k] for k in ('source','source_id','title','author','published_at','note_type') if k in parsed}
+                    canonical['source_snapshot_sha256']=material.sha256
+                    canonical['assets']=[{k:a[k] for k in ('asset_id','candidate_id','position','kind','role') if k in a} for a in parsed['assets']]
+                    self.content_documents[material.sha256]=(module,parsed)
+                    result=CapabilityResult('ok' if required_complete(completeness) else 'partial',
+                        dict(text=module.to_markdown(parsed),canonical=canonical,format='markdown',
+                            parser=source+'_public_content',completeness=completeness),
+                        (),tuple(completeness['missing_reasons']),(),None)
+                except _IntakeError as exc:result=_refusal(exc.status,exc.gap)
+                except (ValueError,UnicodeError):result=_refusal('unavailable',source+'_snapshot_unparseable')
             elif material.source_ref.get('source') in ('gemini','claude'):
                 from adapters.multimodal.intake import _load_material, _IntakeError
                 from adapters.link_intake.errors import ProviderResolutionError

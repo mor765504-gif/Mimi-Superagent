@@ -52,7 +52,7 @@ def download_response(store, secret, path_and_query, now):
     name = meta.get("display_filename") or "conversation.md"
     binary = meta.get("payload_filename") == "original"
     document = meta.get('representation')=='derived_document' and meta.get('content_type')=='text/plain'
-    explicit = meta.get('content_type') if meta.get('content_type') in ('text/markdown','application/json') else None
+    explicit = meta.get('content_type') if meta.get('content_type') in ('text/markdown','application/json','text/html','application/zip') else None
     return 200, {
         "Content-Type": meta.get("content_type") if binary else 'text/plain' if document else explicit or "text/markdown; charset=utf-8",
         "Content-Disposition": "attachment; filename=\"%s\"; filename*=UTF-8''%s" % ("download" if binary else 'document.txt' if document else "conversation.md", quote(name)),

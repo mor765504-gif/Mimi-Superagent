@@ -80,7 +80,7 @@ def supported_url(url):
         'm.youtube.com', 'music.youtube.com', 'youtu.be', 'www.youtu.be', 'x.com', 'www.x.com', 'm.x.com', 'mobile.x.com',
         'twitter.com', 'www.twitter.com', 'm.twitter.com', 'mobile.twitter.com',
         'reddit.com', 'www.reddit.com', 'old.reddit.com', 'new.reddit.com', 'np.reddit.com', 'm.reddit.com', 'redd.it', 'xiaohongshu.com',
-        'www.xiaohongshu.com', 'xhslink.com', 'instagram.com', 'www.instagram.com',
+        'www.xiaohongshu.com', 'xhslink.com', 'xhslink.cn', 'instagram.com', 'www.instagram.com',
         'tiktok.com', 'www.tiktok.com', 'vm.tiktok.com', 'vt.tiktok.com', 'mp.weixin.qq.com',
         'claude.ai', 'gemini.google.com', 'g.co', 'share.gemini.google'}
 
@@ -161,6 +161,14 @@ class LinkHost:
             raise ValueError('link_blob_root_invalid')
 
     def create(self, url, channel, share, *, requested_outputs=(),deadline=None):
+        from .public_input import validate_link_input
+        from adapters.link_intake.contracts import ContractError
+        try:validate_link_input(url)
+        except ContractError as exc:
+            reason='unsupported_query' if exc.args==('unsupported_query',) else 'invalid_url'
+            return dict(status='unavailable' if reason=='unsupported_query' else 'failed',reason=reason,
+                message='源链接查询参数尚不支持。' if reason=='unsupported_query' else '源链接格式无效。',
+                files=[],cards_delivered=False)
         target = share.channels.get(channel)
         if not target or not target[1]:
             return dict(status='needs_authorization', reason='channel_unconfigured',
@@ -177,6 +185,12 @@ class LinkHost:
             from adapters.link_intake.media_backend import MediaStageFetcher
             fetcher=MediaStageFetcher(fetcher)
         providers = provider_registry(fetcher, locators, clock=self.clock)
+        from .content_export import ContentProvider
+        content_sources=('wechat','xiaohongshu')
+        providers=ProviderRegistry({name:ContentProvider(provider,fetcher,
+            ffmpeg=self.media_backend.ffmpeg if self.media_backend else '/usr/bin/ffmpeg',
+            ffprobe=self.media_backend.ffprobe if self.media_backend else '/usr/bin/ffprobe')
+            if name in content_sources else provider for name,provider in providers.providers.items()})
         if self.media_backend is not None:
             from adapters.link_intake.media_backend import EXTRACTORS,MediaProvider
             binary_sources=tuple(name for name in providers.providers if name in EXTRACTORS)
@@ -193,13 +207,15 @@ class LinkHost:
             return fetcher.root/stage.name
         service = LinkIntakeService(providers, fetcher, self.core, retention, binding, locators, clock=self.clock,
             provider_context={'capture_original':True},
-            binary_validation_sources=binary_sources,
+            binary_validation_sources=binary_sources+content_sources,
+            input_validator=validate_link_input,
             deriver=NativeDocumentDeriver(fetcher.root if narrow else self.blob_root,binding,target[1],
                 resolve_original=resolve_original if narrow else None))
         receipts, files, sends = [], [], []
         derivation_complete=True
         completeness=None
         adopted_ids=set()
+        candidate_files={};content_document=None
         try:
             if not any(p.can_handle(url) for p in providers.providers.values()):
                 return dict(status='unavailable', reason='unsupported_platform', message=MESSAGES['unsupported_platform'],
@@ -211,7 +227,7 @@ class LinkHost:
                             message=MESSAGES.get(resolved.reason, MESSAGES['resolution_failed']),
                             phases=receipts, files=[], cards_delivered=False)
             resolution = resolved.result
-            if resolution.source in ('gemini','claude') and not requested_outputs:
+            if resolution.source in ('gemini','claude',*content_sources) and not requested_outputs:
                 requested_outputs=('document',)
             provider=providers.providers[resolution.source]
             describe=getattr(type(provider),'describe_candidates',None)
@@ -282,10 +298,11 @@ class LinkHost:
                     material_ref=original.to_dict(), delivery_message_id=message_id))
                 files[-1]['sha256']=original.sha256
                 files[-1]['asset_role']=plan['roles'][candidate.candidate_id]
+                candidate_files[candidate.candidate_id]=files[-1]
                 if resolution.source in binary_sources and resolution==provider.resolution:
                     files[-1].update(derived=True,representation='selected_media',
                         format_semantics='selected_download_format_may_be_merged')
-                if requested_outputs:
+                if requested_outputs and not (resolution.source in content_sources and candidate.kind in ('image','video','audio')):
                     derived=service.derive(adopted.result,requested_outputs)
                     # Parser text is saved as a file; never emit the whole text
                     # in the MCP receipt/context or label it as original bytes.
@@ -315,9 +332,14 @@ class LinkHost:
                         sha256=dm['content_sha256'],
                         download_expires_at=datetime.fromtimestamp(de,timezone.utc).isoformat(),
                         representation='derived_document',derived_from=original.to_dict(),delivery_message_id=did))
-                    if derived.status!='ok':derivation_complete=False
+                    content_text_complete=(resolution.source in content_sources and data.get('completeness',{}).get('text',{}).get('status')=='complete')
+                    if derived.status!='ok' and not content_text_complete:derivation_complete=False
                     if markdown and isinstance(data.get('canonical'),dict):
+                        previous_missing=completeness['missing_reasons'] if completeness else []
                         completeness=validate_completeness(data['completeness'],original.sha256)
+                        completeness['missing_reasons']=list(dict.fromkeys(completeness['missing_reasons']+previous_missing))
+                        if resolution.source in content_sources:
+                            content_document=service.deriver.content_documents.get(original.sha256)
                         cm=share.store.create(json.dumps(data['canonical'],ensure_ascii=False,indent=2).encode(),
                             dict(source_type=resolution.source,title=resolution.title or resolution.source,
                                 display_filename=Path(name).stem+'-canonical.json',content_type='application/json',
@@ -331,6 +353,31 @@ class LinkHost:
                             size_bytes=cm['size_bytes'],sha256=cm['content_sha256'],download_url=cl,
                             download_expires_at=datetime.fromtimestamp(ce,timezone.utc).isoformat(),
                             representation='derived_canonical',derived_from=original.to_dict(),delivery_message_id=cid))
+            if content_document is not None:
+                from .content_export import assemble_offline
+                module,parsed=content_document
+                try:
+                    html,bundle,completeness=assemble_offline(module,parsed,completeness,provider,
+                        candidate_files,plan['positions'],share.store)
+                    for suffix,raw,mime,representation in (('offline.html',html,'text/html','derived_offline'),
+                            ('offline.zip',bundle,'application/zip','derived_bundle')):
+                        retention.authorize(binding,resolution.to_dict(),'fetch')
+                        filename=resolution.source+'-'+resolution.source_id+'-'+suffix
+                        meta=share.store.create(raw,dict(source_type=resolution.source,title=resolution.title or resolution.source,
+                            display_filename=filename,content_type=mime,representation=representation,derived=True,channel=channel),self.clock())
+                        link,exp=signer.download_url(share.public_base,share.secret,meta['snapshot_id'],self.clock())
+                        retention.authorize(binding,resolution.to_dict(),'fetch')
+                        sent=share._send(channel,cards._card('📄 离线内容文件','blue',
+                            '**%s**\n\n[下载文件](%s)'%(cards._md(filename),link)),'si-dl-'+meta['snapshot_id'])
+                        sends.append(bool(sent))
+                        files.append(dict(snapshot_id=meta['snapshot_id'],filename=filename,mime=mime,
+                            size_bytes=meta['size_bytes'],sha256=meta['content_sha256'],download_url=link,
+                            download_expires_at=datetime.fromtimestamp(exp,timezone.utc).isoformat(),
+                            representation=representation,derived=True,delivery_message_id=sent))
+                except (ValueError,OSError):
+                    derivation_complete=False
+                    completeness['missing_reasons'].append('offline_bundle_failed')
+                    receipts.append(dict(phase='derive',status='partial',reason='offline_bundle_failed'))
             if resolution.source in binary_sources and provider.captured_manifest is not None:
                 from adapters.link_intake.media_validate import completeness as media_completeness
                 manifest=dict(provider.captured_manifest)
