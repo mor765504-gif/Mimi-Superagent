@@ -45,14 +45,54 @@ def redact(text):
     return re.sub(r'[\x00-\x08\x0b-\x1f\x7f]', '', text)[:1500]
 
 
+def _post_id(source,value):
+    if type(value) is not str:raise MediaError('source_binding_invalid')
+    if source=='x' and re.fullmatch(r'[0-9]{1,32}',value):return value
+    if source=='reddit':
+        value=value.removeprefix('t3_')
+        if re.fullmatch(r'[a-z0-9]{1,32}',value):return 't3_'+value
+    raise MediaError('source_binding_invalid')
+
+def _url_post_id(source,url):
+    if source=='x':
+        from .providers.x import _source_id
+        return _post_id(source,_source_id(url))
+    from .providers.reddit import _target
+    target=_target(url)
+    if target.comment is not None:raise MediaError('source_binding_invalid')
+    return _post_id(source,target.post)
+
+def bound_source_identity(metadata,source,source_id,requested_url,*,expected_media_id=None):
+    expected=_post_id(source,source_id)
+    if (_url_post_id(source,requested_url)!=expected
+            or metadata.get('extractor_key')!=('Twitter' if source=='x' else 'Reddit')
+            or _post_id(source,metadata.get('display_id'))!=expected
+            or metadata.get('source_post_id')!=expected):raise MediaError('source_binding_invalid')
+    media_id=metadata.get('media_id')
+    if (type(media_id) is not str or not re.fullmatch(r'[A-Za-z0-9_-]{1,128}',media_id)
+            or media_id!=metadata.get('id') or expected_media_id is not None and media_id!=expected_media_id):
+        raise MediaError('source_binding_invalid')
+    if metadata.get('source_url_post_id') is not None and metadata['source_url_post_id']!=expected:
+        raise MediaError('source_binding_invalid')
+    return dict(source_post_id=expected,media_id=media_id)
+
 def clean_metadata(info, canonical_url):
     safe_url(canonical_url)
     result = {'schema': 'ytdlp-original-metadata-v1', 'canonical_url': canonical_url}
-    for key in ('id', 'extractor_key', 'title', 'description', 'uploader', 'channel',
+    for key in ('id', 'display_id', 'extractor_key', 'title', 'description', 'uploader', 'channel',
                 'upload_date', 'timestamp', 'duration', 'view_count', 'like_count'):
         value = info.get(key)
         if isinstance(value, str): result[key] = redact(value) if key != 'description' else redact_description(value)
         elif type(value) in (int, float) and abs(value) < 10**16: result[key] = value
+    source={'Twitter':'x','Reddit':'reddit'}.get(info.get('extractor_key'))
+    if source is not None:
+        try:result['source_post_id']=_post_id(source,info.get('display_id'))
+        except ValueError:pass
+        if type(info.get('id')) is str and re.fullmatch(r'[A-Za-z0-9_-]{1,128}',info['id']):result['media_id']=info['id']
+        if info.get('webpage_url') is not None:
+            try:result['source_url_post_id']=_url_post_id(source,info['webpage_url'])
+            except ValueError:result['source_url_post_id']='unrecognized'
+        elif info.get('source_url_post_id') is not None:result['source_url_post_id']=info['source_url_post_id']
     return result
 
 
@@ -412,7 +452,7 @@ class MediaProvider:
                 result=self.backend.run(url,self.source,task,deadline=self.fetcher.deadline)
                 self.phases.extend(result['phases'])
                 metadata=json.loads((task/'metadata.json').read_text())
-                if str(metadata.get('id'))!=resolution.source_id:raise MediaError('source_binding_invalid')
+                bound_source_identity(metadata,self.source,resolution.source_id,url,expected_media_id=targets[0].get('media_id'))
                 videos=[a for a in result['captured_manifest']['artifacts'] if a.get('axis')=='media'
                         and a.get('role')=='original' and a.get('kind')=='video' and a.get('decode_status')=='ok']
                 if len(videos)!=1 or result.get('status','ok')!='ok':raise MediaError('media_incomplete')

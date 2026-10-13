@@ -6,7 +6,7 @@ from urllib.parse import urlsplit
 from adapters.tests.test_link12_chatgpt import _IntakeHarness
 from adapters.link_intake.tests.test_provider_chatgpt import Transport,Response
 from adapters.link_intake.tests.test_x_content import tweet,encoded,ID
-from adapters.link_intake.media_backend import MediaBackend,MediaError
+from adapters.link_intake.media_backend import MediaBackend,MediaError,clean_metadata
 
 VIDEO=Path(__file__).parents[1]/'link_intake/tests/fixtures/instagram/original.mp4'
 RAW=encoded(tweet(text='SOURCE_LEAD\n\nSOURCE_TAIL',mediaDetails=[{'type':'video','video_info':{'variants':[{'content_type':'video/mp4','url':'https://video.twimg.com/a.mp4','bitrate':10}]}}]))
@@ -15,7 +15,7 @@ class Backend(MediaBackend):
     def run(self,url,source,task,**kwargs):
         type(self).calls+=1
         data=VIDEO.read_bytes();(task/'media.mp4').write_bytes(data)
-        (task/'metadata.json').write_text(json.dumps({'id':ID,'canonical_url':url}))
+        (task/'metadata.json').write_text(json.dumps(clean_metadata({'extractor_key':'Twitter','id':'643211948184596480','display_id':ID,'webpage_url':url},url)))
         artifact=decoder(task/'media.mp4');artifact.update(axis='media',role='original',filename='media.mp4')
         return dict(phases=[],status='ok',captured_manifest=dict(artifacts=[artifact],expected={'media':1}))
 class SourceTransport(Transport):
@@ -55,7 +55,7 @@ class SocialHostTests(_IntakeHarness):
         class MediaOnly(Backend):
             def run(self,url,source,task,**kwargs):
                 result=super().run(url,source,task,**kwargs)
-                (task/'metadata.json').write_text(json.dumps({'schema':'ytdlp-original-metadata-v1','id':ID,'canonical_url':url}))
+                (task/'metadata.json').write_text(json.dumps(clean_metadata({'extractor_key':'Twitter','id':'643211948184596480','display_id':ID,'webpage_url':url},url)))
                 result['representation']='video';return result
         out,payloads,transport,_=self.exercise(b'unused',url='https://x.com/fixture/status/'+ID,
             transport=Missing(),media_backend_factory=MediaOnly,social_context={'x_content_source':'syndication'})

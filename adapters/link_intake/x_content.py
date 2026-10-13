@@ -63,7 +63,9 @@ def _images(post):
         row=row if isinstance(row,dict) else {}
         kind=row.get('type','photo')
         if kind in ('video','animated_gif'):
-            assets.append(dict(asset_id=f'video_{index}',candidate_id=f'video_{index}',position=index,kind='video',role='content',url=None,mime='video/mp4'))
+            media_id=str(row.get('id_str') or row.get('id') or '')
+            assets.append(dict(asset_id=f'video_{index}',candidate_id=f'video_{index}',position=index,kind='video',role='content',url=None,mime='video/mp4',
+                media_id=media_id if re.fullmatch(r'[0-9]{1,32}',media_id) else None))
             gaps.append('video_backend_required');continue
         if kind!='photo':gaps.append('media_schema_unrecognized');continue
         url,mime=source_image(row.get('media_url_https') or row.get('url'))

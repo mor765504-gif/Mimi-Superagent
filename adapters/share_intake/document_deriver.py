@@ -60,7 +60,7 @@ def _refusal(status, gap):
 
 
 class NativeDocumentDeriver:
-    def __init__(self, blob_root, binding, chat, *, resolve_original=None,deadline=None,article_node=None):
+    def __init__(self, blob_root, binding, chat, *, resolve_original=None,deadline=None,article_node=None,reddit_comment_scope='loaded_snapshot'):
         root = Path(blob_root)
         if (not root.is_absolute() or root.resolve() != root or not root.is_dir()
                 or type(binding) is not HostBinding or not isinstance(chat, str) or not chat.strip()
@@ -71,6 +71,8 @@ class NativeDocumentDeriver:
         self.content_documents={}
         from .article_runtime import configured_node
         self.deadline,self.article_node=deadline,configured_node(article_node)
+        if reddit_comment_scope not in ('none','loaded_snapshot'):raise ValueError('reddit_comment_scope_invalid')
+        self.reddit_comment_scope=reddit_comment_scope
         info = root.stat()
         self.root_identity = (info.st_dev, info.st_ino)
 
@@ -169,7 +171,7 @@ class NativeDocumentDeriver:
                 source_id=material.source_ref['source_id']
                 try:
                     raw,_,_=_load_material(material,host_ctx=context)
-                    parse_args={'deadline':self.deadline} if source=='reddit' else {}
+                    parse_args={'deadline':self.deadline,'comment_scope':self.reddit_comment_scope} if source=='reddit' else {}
                     parsed=module.parse_original(raw,source_id,**parse_args)
                     completeness=validate_completeness(module.original_completeness(raw,source_id,**parse_args),material.sha256)
                     if source=='x' and completeness['media']['expected'] is not None:

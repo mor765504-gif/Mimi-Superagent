@@ -228,6 +228,7 @@ class LinkHost:
             input_validator=validate_link_input,
             deriver=NativeDocumentDeriver(fetcher.root if narrow else self.blob_root,binding,target[1],
                 deadline=deadline,article_node=self.article_node,
+                reddit_comment_scope=self.social_context.get('reddit_comment_scope','loaded_snapshot'),
                 resolve_original=resolve_original if narrow else None))
         receipts, files, sends = [], [], []
         derivation_complete=True
