@@ -200,6 +200,49 @@ def _article(value,status_id,assets,gaps):
     return dict(article_id=article_id or None,carrier_status_id=status_id,title=title,content=content,
         media_entities=projected,media_map=media_map,has_cover=has_cover,complete=content is not None and not local)
 
+def _fx_author(post,source_id):
+    from .providers.x import _source_id
+    ids=[post[k] for k in ('id_str','id') if k in post]
+    if not ids or any(type(value) not in (str,int) or str(value)!=source_id for value in ids):
+        raise ValueError('x_identity_mismatch')
+    user=post.get('author')
+    if (not isinstance(user,dict) or not isinstance(user.get('screen_name'),str)
+        or not re.fullmatch(r'[A-Za-z0-9_]{1,15}',user['screen_name'])
+        or user.get('protected',False) is not False or post.get('__typename') not in (None,'Tweet')
+        or any(k in post for k in ('error','errors'))):
+        raise ValueError('x_source_unavailable')
+    author=user['screen_name']
+    try:
+        permalink=safe_url(post['url'])
+        if (_source_id(post['url'])!=source_id or permalink.scheme!='https' or permalink.query
+            or permalink.fragment or permalink.path!='/'+author+'/status/'+source_id
+            or post.get('provider','twitter')!='twitter'):raise ValueError('x_identity_mismatch')
+    except (KeyError,TypeError,AttributeError):raise ValueError('x_identity_mismatch') from None
+    return author
+
+def _post_text(post,*,fx=False):
+    text=post.get('full_text') if isinstance(post.get('full_text'),str) else post.get('text')
+    gaps=[];complete_note=False
+    if fx:
+        if post.get('is_note_tweet') is True:
+            note=post.get('raw_text')
+            if not isinstance(note,dict) or not isinstance(note.get('text'),str) or not note['text'].strip():
+                gaps.append('long_text_source_missing')
+            else:
+                text=note['text']
+                if note.get('isTruncated',False) is not False:gaps.append('long_text_truncated')
+                else:complete_note=True
+        elif post.get('is_note_tweet') is not False:gaps.append('long_text_completeness_unverified')
+    if 'note_tweet' in post:
+        note=post['note_tweet']
+        result=note.get('note_tweet_results',{}).get('result') if isinstance(note,dict) and isinstance(note.get('note_tweet_results'),dict) else None
+        if isinstance(result,dict) and isinstance(result.get('text'),str) and result['text'].strip():
+            text=result['text']
+            if result.get('isTruncated',False) is not False:gaps.append('long_text_truncated')
+            else:complete_note=True
+        else:gaps.append('long_text_source_missing')
+    return text,gaps,complete_note
+
 def parse_original(raw,source_id):
     from .providers.x import _oembed_details
     if not isinstance(source_id,str) or not _ID.fullmatch(source_id):raise ValueError('x_status_id_required')
@@ -212,35 +255,43 @@ def parse_original(raw,source_id):
         paragraphs=tree.xpath('.//blockquote/p')
         body=''.join(dom.tostring(p,encoding='unicode',with_tail=False) for p in paragraphs)
         text='\n'.join(p.text_content() for p in paragraphs)
-        source_kind='oembed';gaps.append('embed_media_unverified')
+        source_kind='oembed';gaps.extend(('embed_media_unverified','source_text_completeness_unverified'))
     else:
+        fx=isinstance(data,dict) and 'tweet' in data
+        if fx and (type(data.get('code')) is not int or data['code']!=200 or any(k in data for k in ('error','errors'))):
+            raise ValueError('x_source_unavailable')
         post=data.get('tweet') if isinstance(data,dict) and 'tweet' in data else data
         if not isinstance(post,dict) or str(post.get('id_str') or post.get('id'))!=source_id or any(k in post for k in ('error','errors')):raise ValueError('x_identity_mismatch')
         if post.get('__typename') not in (None,'Tweet'):raise ValueError('x_source_unavailable')
         user=post.get('user') or post.get('author')
         if not isinstance(user,dict) or not isinstance(user.get('screen_name'),str) or not re.fullmatch(r'[A-Za-z0-9_]{1,15}',user['screen_name']) or user.get('protected',False) is not False:raise ValueError('x_source_unavailable')
-        author=user['screen_name'];text=post.get('full_text') if isinstance(post.get('full_text'),str) else post.get('text')
-        note=post.get('note_tweet')
-        if note is not None:
-            result=note.get('note_tweet_results',{}).get('result') if isinstance(note,dict) and isinstance(note.get('note_tweet_results'),dict) else None
-            if isinstance(result,dict) and isinstance(result.get('text'),str):text=result['text']
-            else:gaps.append('long_text_source_missing')
+        author=_fx_author(post,source_id) if fx else user['screen_name']
+        text,text_gaps,_=_post_text(post,fx=fx);gaps.extend(text_gaps)
         if not isinstance(text,str):raise ValueError('x_text_schema_unrecognized')
         body='<p>'+escape(text).replace('\n','<br>')+'</p>'
-        source_kind='structured';assets,image_gaps=_images(post);gaps.extend(image_gaps)
+        source_kind='fxembed' if fx else 'structured'
+        # Fx's documented empty media object means no media. Missing fields and
+        # malformed non-empty shapes remain unknown; no raw bytes are rewritten.
+        projection=post
+        if fx and post.get('media')=={} and 'mediaDetails' not in post:projection={**post,'mediaDetails':[]}
+        assets,image_gaps=_images(projection);gaps.extend(image_gaps)
         if 'article' in post:article=_article(post['article'],source_id,assets,gaps)
         quoted=post.get('quoted_tweet') or post.get('quote')
         quote_id=post.get('quoted_tweet_id_str')
         if isinstance(quoted,dict):
-            quote_id=str(quoted.get('id_str') or quoted.get('id') or quote_id or '')
-            full=quoted.get('full_text') if isinstance(quoted.get('full_text'),str) else quoted.get('text')
-            complete_note=False
-            if 'note_tweet' in quoted:
-                n=quoted['note_tweet'];r=n.get('note_tweet_results',{}).get('result') if isinstance(n,dict) and isinstance(n.get('note_tweet_results'),dict) else None
-                full=r.get('text') if isinstance(r,dict) and r.get('isTruncated') is not True else None
-                complete_note=isinstance(full,str) and bool(full.strip())
+            nested_quote_id=str(quoted.get('id_str') or quoted.get('id') or '')
+            # The parent's reference is authoritative; a nested snapshot cannot
+            # replace it or prove its body without a matching identity.
+            quote_id=quote_id or nested_quote_id
+            full,quote_gaps,complete_note=_post_text(quoted,fx=fx)
+            if nested_quote_id!=quote_id:quote_gaps.append('identity_unverified')
+            if fx:
+                try:_fx_author(quoted,quote_id)
+                except ValueError:quote_gaps.append('identity_unverified')
+            if quote_gaps:
+                full=None;gaps.extend('quote_'+reason for reason in quote_gaps)
             if quoted.get('isTruncated') is True and not complete_note:full=None;gaps.append('quote_body_truncated')
-            if _ID.fullmatch(quote_id) and isinstance(full,str) and quoted.get('__typename') not in ('TweetTombstone',):
+            if _ID.fullmatch(quote_id) and isinstance(full,str) and full.strip() and quoted.get('__typename') not in ('TweetTombstone',):
                 quote=dict(status_id=quote_id,text=full,scope='text_snapshot')
                 quote_assets,quote_gaps=_images(quoted);gaps.extend(quote_gaps)
                 for a in quote_assets:a['asset_id']='quote_'+a['asset_id'];a['candidate_id']=a['asset_id'];assets.append(a)

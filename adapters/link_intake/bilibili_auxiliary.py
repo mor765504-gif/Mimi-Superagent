@@ -76,6 +76,9 @@ def parse_subtitle_catalog(payload,*,bvid,cid,max_languages=16):
         raw=row.get('subtitle_url')
         if type(raw) is str and raw.startswith('//'):raw='https:'+raw
         language=row.get('lan')
+        # Native language codes must be scalar strings before dictionary use.
+        # A malformed catalog is unresolved text, never an empty closed catalog.
+        if type(language) is not str:raise ValueError('subtitle_catalog_invalid')
         # ai_type is native catalog evidence; absent is not silently inferred.
         ai=row.get('ai_type');origin=('platform_auto' if ai>0 else 'native') if type(ai) is int and ai>=0 else None
         if origin=='platform_auto' and type(language) is str and language.startswith('ai-'):language=language[3:]

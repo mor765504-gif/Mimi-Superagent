@@ -94,11 +94,13 @@ def original_completeness(raw, share_id):
     return {'requested_scope': 'public_shared_conversation',
             'required': ['text', 'media', 'attachments'],
             'source_snapshot_sha256': hashlib.sha256(raw).hexdigest(),
-            'text': {'status': 'complete', 'expected': count, 'observed': count},
+            'text': {'status': 'partial' if any(w.startswith('canvas_') and w.endswith('unmapped') for w in parsed['warnings']) else 'complete',
+                     'expected': count, 'observed': count},
             'media': {'status': 'unknown', 'expected': None, 'observed': 0},
             'attachments': {'status': 'unknown', 'expected': None, 'observed': 0},
             'missing_reasons': ['unmapped_jspb_fields_retained_in_raw',
-                               'public_media_schema_unmapped', 'canvas_original_unverified',
+                               'public_media_schema_unmapped', ('canvas_version_semantics_unverified' if parsed['canvases'] else 'canvas_original_unverified'),
+                               *[w for w in parsed['warnings'] if w.startswith('canvas_')],
                                'public_attachments_unverified']}
 
 
@@ -212,6 +214,79 @@ def _messages(turn):
     ]
 
 
+def _canvas_sources(turn, turn_index, wire_sha, warnings):
+    """Measured public Canvas slots only; field/version meanings remain unknown.
+
+    A source occurrence is retained even when another occurrence has identical
+    bytes. No referenced resource is fetched and no source is executed.
+    """
+    nodes = _at(turn, 3, 0, 0, 30)
+    if nodes is None or nodes == []:
+        return []
+    if not isinstance(nodes, list) or len(nodes) > 256:
+        warnings.append('canvas_schema_unmapped')
+        return []
+    result = []
+    for node_index, node in enumerate(nodes):
+        if not isinstance(node, list):
+            warnings.append('canvas_schema_unmapped')
+            continue
+        path = [turn_index, 3, 0, 0, 30, node_index]
+        variants = []
+
+        def source(value, suffix, language=None, populated=False):
+            if value is None:
+                if populated:
+                    warnings.append('canvas_source_slot_unmapped')
+                return
+            if not isinstance(value, str):
+                warnings.append('canvas_source_slot_unmapped')
+                return
+            raw = value.encode('utf-8')
+            variants.append(dict(text=value, source_path=path+suffix,
+                                 sha256=hashlib.sha256(raw).hexdigest(), bytes=len(raw),
+                                 format=language if language in ('html', 'javascript', 'python', 'css') else None))
+
+        source(_at(node, 4), [4])
+        groups = _at(node, 8)
+        if groups not in (None, []):
+            if not isinstance(groups, list):
+                warnings.append('canvas_source_slot_unmapped')
+            else:
+                for group_index, group in enumerate(groups):
+                    if not isinstance(group, list):
+                        warnings.append('canvas_source_slot_unmapped')
+                        continue
+                    for item_index, item in enumerate(group):
+                        pair = _at(item, 3)
+                        if not isinstance(pair, list) or not pair:
+                            warnings.append('canvas_source_slot_unmapped')
+                        else:
+                            source(_at(pair, 0), [8, group_index, item_index, 3, 0], _at(pair, 1), populated=True)
+        pair = _at(node, 14)
+        if pair is not None:
+            if not isinstance(pair, list) or not pair:
+                warnings.append('canvas_source_slot_unmapped')
+            else:
+                source(_at(pair, 0), [14, 0], _at(pair, 1), populated=True)
+        if not variants:
+            warnings.append('canvas_source_slot_unmapped')
+        # Opaque values are preserved, without assigning invented semantics.
+        result.append(dict(turn_index=turn_index, node_path=path,
+                           opaque_id=_at(node, 0), opaque_uuid=_at(node, 1),
+                           title=_at(node, 2), filename=_at(node, 9),
+                           variant_semantics='unknown', variants=variants,
+                           source_snapshot_sha256=wire_sha))
+    return result
+
+
+def _source_fence(text, language=None):
+    # Fence length strictly exceeds every backtick run in the inert source.
+    fence = '`' * max(3, 1+max((len(m.group()) for m in re.finditer(r'`+', text)), default=0))
+    language = language if language in ('html', 'javascript', 'python', 'css') else 'html'
+    return fence+language+'\n'+text+'\n'+fence
+
+
 def parse_batchexecute(body, share_id):
     """Decode exact wire bytes using convolvger's JSPB paths, validate identity.
 
@@ -232,9 +307,12 @@ def parse_batchexecute(body, share_id):
         turns = _at(root, 1)
         if not isinstance(turns, list) or not turns or _at(root, 3) != share_id:
             raise ProviderResolutionError('unavailable')
-        messages = []
-        for turn in turns:
+        messages, canvases = [], []
+        warnings = ['unmapped_jspb_fields_retained_in_raw']
+        wire_sha = hashlib.sha256(body).hexdigest()
+        for index, turn in enumerate(turns):
             messages.extend(_messages(turn))
+            canvases.extend(_canvas_sources(turn, index, wire_sha, warnings))
         metadata = {'share_id': share_id}
         model = _at(root, 2, 7, 2)
         if isinstance(model, str):
@@ -251,7 +329,9 @@ def parse_batchexecute(body, share_id):
         return {'id': _at(turns[0], 0, 0), 'title': title, 'messages': messages,
                 'turns': [{'index': index, 'message_indices': [index * 2, index * 2 + 1]}
                           for index in range(len(turns))],
-                'warnings': ['unmapped_jspb_fields_retained_in_raw'],
+                'canvases': canvases,
+                'source_snapshot_sha256': wire_sha,
+                'warnings': list(dict.fromkeys(warnings)),
                 'provider_metadata': metadata}
     except ProviderResolutionError:
         raise
@@ -277,6 +357,11 @@ def to_markdown(conversation):
         if 'search_queries' in metadata:
             sections.append('#### Search queries\n\n' +
                             json.dumps(metadata['search_queries'], ensure_ascii=False, indent=2))
+    for canvas in conversation.get('canvases', []):
+        sections.append('## Canvas source — turn '+str(canvas['turn_index']+1)+'; variant semantics: unknown')
+        for variant in canvas['variants']:
+            sections.append('Source path: '+json.dumps(variant['source_path'])+'; UTF-8 SHA256: '+variant['sha256'])
+            sections.append(_source_fence(variant['text'], variant['format']))
     return '\n\n'.join(sections) + '\n'
 
 

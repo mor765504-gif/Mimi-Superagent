@@ -75,6 +75,8 @@ jobs:
             -r adapters/share_intake/requirements.txt \
             -r adapters/link_intake/requirements-media.txt
       - name: Required suites
+        env:
+          LINK12_NATIVE_CORE: '1'
         run: |
           # Match hosted-runner file modes for synthetic service-permission fixtures.
           umask 0022

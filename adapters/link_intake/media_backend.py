@@ -653,13 +653,14 @@ def secure_ydl_class(fetcher):
                         finally:session.close()
                     adapter.close=close
                     if not 200<=adapter.status<300:raise HTTPError(adapter)
-                    original_read=adapter.read;total=0;catalog_bytes=[]
+                    original_read=adapter.read;total=0;catalog_bytes=[];catalog_recorded=False
+                    catalog_binding=getattr(fetcher,'aux_catalog_binding',None)
                     from urllib.parse import parse_qs
                     query=parse_qs(parsed.query)
                     capture_catalog=(parsed.scheme=='https' and parsed.hostname=='api.bilibili.com'
                         and parsed.path=='/x/player/wbi/v2' and len(query.get('cid',[]))==1)
                     def read(amt=None):
-                        nonlocal total
+                        nonlocal total,catalog_recorded
                         fetcher._check_deadline()
                         blocks=[]
                         while True:
@@ -669,9 +670,14 @@ def secure_ydl_class(fetcher):
                             blocks.append(block)
                             if capture_catalog:
                                 catalog_bytes.append(block)
-                                if total>2*1024*1024:raise FetchError('size_limit')
-                                if not block:
-                                    cid=query['cid'][0];bvid=query.get('bvid',[None])[0]
+                                if total>2*1024*1024:adapter.close();raise FetchError('size_limit')
+                                if not block and not catalog_recorded:
+                                    catalog_recorded=True
+                                    cid=query['cid'][0];bvid=query['bvid'][0] if len(query.get('bvid',[]))==1 else None
+                                    if ('bvid' not in query and catalog_binding is not None
+                                            and query.get('aid')==[str(catalog_binding['aid'])]
+                                            and cid==str(catalog_binding['cid'])):
+                                        bvid=catalog_binding['bvid']
                                     if cid.isdecimal():
                                         fetcher.aux_catalogs.append(dict(cid=int(cid),bvid=bvid,raw=b''.join(catalog_bytes)))
                             fetcher._check_deadline()
@@ -693,7 +699,64 @@ def secure_ydl_class(fetcher):
                 # The library normally converts/fetches SRT during extraction.
                 # Record its selected native arguments, then acquire JSON only
                 # after the selected media is validated and checkpointed.
-                extractor.extract_subtitles=lambda bvid,cid:record_bilibili_selection(fetcher,bvid,cid)
+                if not getattr(extractor,'_link12_aux_capture',False):
+                    extractor._link12_aux_capture=True
+                    native={}
+                    original_search=extractor._search_json
+                    original_extract=extractor._real_extract
+                    original_chapters=extractor._get_chapters
+                    def search(*args,**kwargs):
+                        nonlocal native
+                        result=original_search(*args,**kwargs)
+                        if len(args)>2 and args[2]=='initial state' and isinstance(result,dict):
+                            data=result.get('videoData',result.get('videoInfo'))
+                            native=data if isinstance(data,dict) else {}
+                        return result
+                    def extract(*args,**kwargs):
+                        nonlocal native
+                        native={}
+                        try:return original_extract(*args,**kwargs)
+                        finally:native={}
+                    def selected_part(bvid,cid):
+                        # Return proof and conflict separately: missing optional
+                        # evidence may use an explicit _pN, ambiguity may not.
+                        if native.get('bvid')!=bvid:return None,bool(native)
+                        pages=native.get('pages')
+                        if pages is None or pages==[]:
+                            # Pinned _real_extract uses videoData.cid only for
+                            # an unqualified single-P selection.
+                            if 'cid' not in native:return None,False
+                            return (1,False) if type(native['cid']) is int and native['cid']==cid else (None,True)
+                        if not isinstance(pages,list):return None,True
+                        identities=[];labels=[]
+                        explicit=all(isinstance(row,dict) and 'page' in row for row in pages)
+                        implicit=all(isinstance(row,dict) and 'page' not in row for row in pages)
+                        if not (explicit or implicit):return None,True
+                        for index,row in enumerate(pages,1):
+                            page_cid=row.get('cid');part=row.get('page',index)
+                            if type(page_cid) is not int or page_cid<=0 or type(part) is not int or part<=0:
+                                return None,True
+                            identities.append(page_cid);labels.append(part)
+                        if len(set(identities))!=len(identities) or len(set(labels))!=len(labels):return None,True
+                        if cid not in identities:return None,True
+                        return labels[identities.index(cid)],False
+                    def chapters(aid,cid):
+                        bvid=native.get('bvid');previous=getattr(fetcher,'aux_catalog_binding',None)
+                        binding=(dict(aid=aid,bvid=bvid,cid=cid) if type(aid) is int and aid>0
+                            and type(native.get('aid')) is int and native['aid']==aid
+                            and type(cid) is int and cid>0 and type(bvid) is str
+                            and re.fullmatch(r'BV[A-Za-z0-9]{10}',bvid) and selected_part(bvid,cid)[0] is not None else None)
+                        fetcher.aux_catalog_binding=binding
+                        try:return original_chapters(aid,cid)
+                        finally:fetcher.aux_catalog_binding=previous
+                    extractor._search_json=search
+                    extractor._real_extract=extract
+                    extractor._get_chapters=chapters
+                    def subtitles(bvid,cid):
+                        part,conflict=selected_part(bvid,cid)
+                        return record_bilibili_selection(fetcher,bvid,cid,
+                            selected_part=part,selected_part_conflict=conflict)
+                    extractor.extract_subtitles=subtitles
             if ie_key=='TikTok':
                 def refuse_challenge(*args,**kwargs):raise MediaError('challenge_required')
                 extractor._solve_challenge_and_set_cookies=refuse_challenge
@@ -786,10 +849,12 @@ def _video_worker(url,source,task,max_bytes,deadline,ffmpeg,ffprobe):
             checkpoint=dict(status='partial',representation='video+audio' if audio else 'video',phases=phases,
                 captured_manifest=manifest,auxiliary=None)
             temporary=task/'receipt.tmp';temporary.write_text(json.dumps(checkpoint,ensure_ascii=False));temporary.replace(task/'receipt.json')
-            from .auxiliary_capture import capture_auxiliary
+            from .auxiliary_capture import capture_auxiliary,auxiliary_error_is_recoverable
             try:auxiliary,aux_artifacts=capture_auxiliary(info,url,source,policy,task,catalogs=policy.aux_catalogs,
                 remaining_bytes=max(0,max_bytes-validation['bytes']))
-            except (ValueError,OSError):auxiliary=None;aux_artifacts=[]
+            except ValueError as exc:
+                if not auxiliary_error_is_recoverable(exc):raise
+                auxiliary=None;aux_artifacts=[]
             if auxiliary is not None:
                 manifest['artifacts'].extend(aux_artifacts)
                 manifest['expected']['text']=auxiliary['expected_subtitles']

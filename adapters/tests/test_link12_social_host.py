@@ -7,6 +7,34 @@ from adapters.tests.test_link12_chatgpt import _IntakeHarness
 from adapters.link_intake.tests.test_provider_chatgpt import Transport,Response
 from adapters.link_intake.tests.test_x_content import tweet,encoded,ID
 from adapters.link_intake.media_backend import MediaBackend,MediaError,clean_metadata
+from adapters.share_intake import mcp_server
+from adapters.share_intake.service import ShareIntake
+from adapters.tests.test_link12_chatgpt import LocalSink
+
+
+class _SocialIntakeHarness(_IntakeHarness):
+    """Reuse the real Core/daemon/download helper for both fixed MCP profiles."""
+    def exercise_channel(self, body, *, channel='link', model_arguments=None, **kwargs):
+        if channel not in ('link', 'secretary'):
+            raise ValueError('test_channel_invalid')
+        self.local_sends = []
+        sends = self.local_sends
+        class RecordingSink(LocalSink):
+            def send_card(self, chat, card, key):
+                sends.append((chat, key))
+                return super().send_card(chat, card, key)
+        initialize = ShareIntake.__init__
+        handle = mcp_server.handle_message
+        def configured(share, *args, **options):
+            options['channels'] = {name: (RecordingSink(), 'local-' + name)
+                                   for name in ('secretary', 'link')}
+            initialize(share, *args, **options)
+        def routed(message, client, **options):
+            if model_arguments:
+                message['params']['arguments'].update(model_arguments)
+            return handle(message, client, channel=channel)
+        with patch.object(ShareIntake, '__init__', configured), patch.object(mcp_server, 'handle_message', routed):
+            return super().exercise(body, **kwargs)
 
 VIDEO=Path(__file__).parents[1]/'link_intake/tests/fixtures/instagram/original.mp4'
 RAW=encoded(tweet(text='SOURCE_LEAD\n\nSOURCE_TAIL',mediaDetails=[{'type':'video','video_info':{'variants':[{'content_type':'video/mp4','url':'https://video.twimg.com/a.mp4','bitrate':10}]}}]))

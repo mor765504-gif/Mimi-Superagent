@@ -61,11 +61,13 @@ def provider_registry(fetcher, locators, *, clock=None):
     from adapters.link_intake.providers.wechat import WeChatProvider
     from adapters.link_intake.providers.chatgpt import ChatGPTProvider
     from adapters.link_intake.providers.claude import ClaudeProvider
+    from adapters.link_intake.providers.claude_artifact import ClaudePublishedArtifactProvider
     from adapters.link_intake.providers.gemini import GeminiProvider
     classes = dict(bilibili=BilibiliProvider, douyin=DouyinProvider, youtube=YouTubeProvider,
         x=XProvider, reddit=RedditProvider, xiaohongshu=XiaohongshuProvider,
         instagram=InstagramProvider, tiktok=TikTokProvider, wechat=WeChatProvider,
-        chatgpt=ChatGPTProvider, claude=ClaudeProvider, gemini=GeminiProvider)
+        chatgpt=ChatGPTProvider, claude=ClaudeProvider, gemini=GeminiProvider,
+        claude_artifact=ClaudePublishedArtifactProvider)
     return ProviderRegistry({name: cls(fetcher=fetcher, locators=locators, clock=clock)
                              for name, cls in classes.items()})
 
@@ -82,7 +84,7 @@ def supported_url(url):
         'reddit.com', 'www.reddit.com', 'old.reddit.com', 'new.reddit.com', 'np.reddit.com', 'm.reddit.com', 'redd.it', 'xiaohongshu.com',
         'www.xiaohongshu.com', 'xhslink.com', 'xhslink.cn', 'instagram.com', 'www.instagram.com',
         'tiktok.com', 'www.tiktok.com', 'vm.tiktok.com', 'vt.tiktok.com', 'mp.weixin.qq.com',
-        'claude.ai', 'gemini.google.com', 'g.co', 'share.gemini.google'}
+        'claude.ai', 'claude.site', 'gemini.google.com', 'g.co', 'share.gemini.google'}
 
 
 class _InvocationAuthority:
@@ -161,9 +163,11 @@ class LinkHost:
         self.douyin_backend_factory=douyin_backend_factory
         from .article_runtime import configured_node
         self.article_node=configured_node(article_node)
-        self.social_context=dict(social_context or {})
+        # This trusted host captures native post bytes first. The generic leaf
+        # keeps its public oEmbed default; models cannot choose source/config.
+        self.social_context={'x_content_source':'fxembed',**dict(social_context or {})}
         if (not set(self.social_context)<={'x_content_source','reddit_comment_scope'}
-                or self.social_context.get('x_content_source','oembed') not in ('oembed','syndication')
+                or self.social_context['x_content_source'] not in ('fxembed','oembed','syndication')
                 or self.social_context.get('reddit_comment_scope','loaded_snapshot') not in ('none','loaded_snapshot')):
             raise ValueError('social_host_context_invalid')
         if not self.blob_root.is_absolute() or not self.blob_root.is_dir() or self.blob_root.resolve() != self.blob_root:
@@ -222,6 +226,15 @@ class LinkHost:
             if material!=exact:raise PermissionError('original_identity_mismatch')
             fetcher.verify(stage)
             return fetcher.root/stage.name
+        def resolve_original_endpoint(material):
+            # Only this invocation's semantically validated/adopted stage can
+            # supply endpoint identity. Same-UID Core consumes that stage;
+            # _load_material verifies its adopted blob. The FD path retains
+            # worker bytes, so recheck its stage as well.
+            exact,stage=original_stages[material.sha256]
+            if material!=exact:raise PermissionError('original_identity_mismatch')
+            if narrow:fetcher.verify(stage)
+            return stage.effective_url
         service = LinkIntakeService(providers, fetcher, self.core, retention, binding, locators, clock=self.clock,
             provider_context={'capture_original':True,**self.social_context},
             binary_validation_sources=binary_sources+content_sources,
@@ -229,7 +242,8 @@ class LinkHost:
             deriver=NativeDocumentDeriver(fetcher.root if narrow else self.blob_root,binding,target[1],
                 deadline=deadline,article_node=self.article_node,
                 reddit_comment_scope=self.social_context.get('reddit_comment_scope','loaded_snapshot'),
-                resolve_original=resolve_original if narrow else None))
+                resolve_original=resolve_original if narrow else None,
+                resolve_original_endpoint=resolve_original_endpoint))
         receipts, files, sends = [], [], []
         derivation_complete=True
         completeness=None
@@ -250,7 +264,7 @@ class LinkHost:
                             phases=receipts, files=[], cards_delivered=False)
             resolution = resolved.result
             provider=providers.providers[resolution.source]
-            if (resolution.source in ('gemini','claude',*content_sources) and not requested_outputs
+            if (resolution.source in ('gemini','claude','claude_artifact',*content_sources) and not requested_outputs
                     and (resolution.source!='bilibili' or any(c.candidate_id=='original_page' for c in resolution.candidates))
                     and resolution!=getattr(provider,'resolution',None)):
                 requested_outputs=('document',)
@@ -294,8 +308,8 @@ class LinkHost:
                     completeness=description
                 original = retention.get(adopted.result, binding, 'export')
                 stage=service._staged[acquired.result]['stage']
+                original_stages[original.sha256]=(original,stage)
                 if narrow:
-                    original_stages[original.sha256]=(original,stage)
                     source=resolve_original(original)
                 else:source = self.blob_root / original.blob_ref
                 # Core names originals by SHA256; no model paths or symlinks.
@@ -307,13 +321,18 @@ class LinkHost:
                     'audio/mp4': '.m4a', 'audio/mpeg': '.mp3', 'text/plain': '.txt',
                     'text/vtt': '.vtt'}.get(candidate.mime, '.bin')
                 name = re.sub(r'[\x00-\x1f/\\]', '_', name)[:180]
-                meta = share.store.create_file(source, dict(source_type=resolution.source, title=resolution.title or resolution.source,
+                original_meta=dict(source_type=resolution.source, title=resolution.title or resolution.source,
                     display_filename=name, content_type=original.mime, material_ref=original.to_dict(),
-                    host_binding=vars(binding), channel=channel), self.clock(), expected_sha256=original.sha256)
+                    host_binding=vars(binding), channel=channel)
+                if resolution.source=='claude_artifact':original_meta.update(representation='original_source',rendered=False)
+                meta = share.store.create_file(source, original_meta, self.clock(), expected_sha256=original.sha256)
                 retention.get(adopted.result, binding, 'export')
                 link, exp = signer.download_url(share.public_base, share.secret, meta['snapshot_id'], self.clock())
                 card = cards._card('📎 文件已取得', 'blue', '**%s**\n%s\n\n[下载文件](%s)\n\n下载链接1小时后失效。' % (
                     cards._md(name), cards._size(meta['size_bytes']), link))
+                if resolution.source=='claude_artifact':
+                    card=cards._card('📎 原始来源文件（未渲染）','blue',
+                        '**%s**\n公开 Artifact 的原始来源 HTML；未渲染，外部资源未核实。\n\n[下载原始来源](%s)'%(cards._md(name),link))
                 retention.get(adopted.result, binding, 'export')
                 message_id = share._send(channel, card, 'si-dl-' + meta['snapshot_id'])
                 sends.append(bool(message_id))
@@ -322,6 +341,8 @@ class LinkHost:
                     download_expires_at=datetime.fromtimestamp(exp, timezone.utc).isoformat(),
                     material_ref=original.to_dict(), delivery_message_id=message_id))
                 files[-1]['sha256']=original.sha256
+                if resolution.source=='claude_artifact':
+                    files[-1].update(representation='original_source',rendered=False)
                 files[-1]['asset_role']=plan['roles'][candidate.candidate_id]
                 candidate_files[candidate.candidate_id]=files[-1]
                 if resolution.source in binary_sources and resolution==provider.resolution:
@@ -497,6 +518,7 @@ class LinkHost:
             # A watch-page original is a real HTML file, never a video download.
             message = '已取得%s个内容文件。' % len(originals) if files else '未取得文件，请查看各阶段失败回执。'
             if len(files)>len(originals):message+=' 另生成%s个派生文本文件。' % (len(files)-len(originals))
+            if resolution.source=='claude_artifact':message+=' 公开 Artifact 仅保存原始来源与惰性源码；未渲染，外部资源未核实。'
             reason=next((r.get('reason') for r in receipts if r.get('status')!='ok' and r.get('reason')),None)
             if not files and reason in MESSAGES:message=MESSAGES[reason]
             if requested_outputs and not derivation_complete:message+=' 所请求的转换未全部完成，请查看转换回执。'
@@ -545,4 +567,5 @@ def build_link_host(env, store):
     return LinkHost(SecureFetcher(stage),
                     AdoptionClient(env['SHARE_INTAKE_ADOPTER_SOCKET'],stage), env['ASSISTHUB_BLOB_DIR'],
                     store.root.parent / 'link-retained',media_backend=MediaBackend.from_env(env,stage),
-                    douyin_backend_factory=DouyinBackend if douyin_mode=='public_guest' else None,article_node=article_node)
+                    douyin_backend_factory=DouyinBackend if douyin_mode=='public_guest' else None,article_node=article_node,
+                    social_context={'x_content_source':env.get('SHARE_INTAKE_X_CONTENT_SOURCE','fxembed')})

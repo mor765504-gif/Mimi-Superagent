@@ -60,14 +60,16 @@ def _refusal(status, gap):
 
 
 class NativeDocumentDeriver:
-    def __init__(self, blob_root, binding, chat, *, resolve_original=None,deadline=None,article_node=None,reddit_comment_scope='loaded_snapshot'):
+    def __init__(self, blob_root, binding, chat, *, resolve_original=None,deadline=None,article_node=None,reddit_comment_scope='loaded_snapshot',resolve_original_endpoint=None):
         root = Path(blob_root)
         if (not root.is_absolute() or root.resolve() != root or not root.is_dir()
                 or type(binding) is not HostBinding or not isinstance(chat, str) or not chat.strip()
-                or resolve_original is not None and not callable(resolve_original)):
+                or resolve_original is not None and not callable(resolve_original)
+                or resolve_original_endpoint is not None and not callable(resolve_original_endpoint)):
             raise ValueError('document_deriver_trusted_host_required')
         self.root, self.binding, self.chat = root, binding, chat
         self.resolve_original = resolve_original
+        self.resolve_original_endpoint = resolve_original_endpoint
         self.content_documents={}
         from .article_runtime import configured_node
         self.deadline,self.article_node=deadline,configured_node(article_node)
@@ -189,6 +191,30 @@ class NativeDocumentDeriver:
                         (),tuple(completeness['missing_reasons']),(),None)
                 except _IntakeError as exc:result=_refusal(exc.status,exc.gap)
                 except (ValueError,UnicodeError):result=_refusal('unavailable',source+'_snapshot_unparseable')
+            elif material.source_ref.get('source')=='claude_artifact':
+                from adapters.multimodal.intake import _load_material, _IntakeError
+                from adapters.link_intake.errors import ProviderResolutionError
+                from adapters.link_intake.providers import claude_artifact
+                from adapters.link_intake.completeness import validate_completeness
+                try:
+                    if material.mime!='text/html' or self.resolve_original_endpoint is None:
+                        raise ValueError('artifact_verified_endpoint_required')
+                    identity=claude_artifact._identity(material.source_ref.get('url'))
+                    source_id=material.source_ref.get('source_id')
+                    if identity is None or identity[0]!=source_id:
+                        raise ValueError('artifact_original_identity_invalid')
+                    raw,_,_=_load_material(material,host_ctx=context)
+                    current()
+                    endpoint=self.resolve_original_endpoint(material)
+                    parsed=claude_artifact.parse_published_artifact(raw,source_id,endpoint)
+                    completeness=validate_completeness(claude_artifact.original_completeness(raw,source_id,endpoint),material.sha256)
+                    canonical=dict(parsed,source='claude_artifact',scope='public_published_artifact')
+                    result=CapabilityResult('partial',dict(text=claude_artifact.to_markdown(parsed),canonical=canonical,
+                        parser='claude_published_artifact',format='markdown',completeness=completeness),
+                        (),tuple(completeness['missing_reasons']),(),None)
+                except _IntakeError as exc:result=_refusal(exc.status,exc.gap)
+                except (ProviderResolutionError,ValueError,UnicodeError):
+                    result=_refusal('unavailable','claude_artifact_snapshot_unparseable')
             elif material.source_ref.get('source') in ('gemini','claude'):
                 from adapters.multimodal.intake import _load_material, _IntakeError
                 from adapters.link_intake.errors import ProviderResolutionError

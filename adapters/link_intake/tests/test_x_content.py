@@ -40,6 +40,22 @@ class XContentTests(unittest.TestCase):
         self.assertNotIn('short excerpt',md)
         self.assertEqual(p['status_id'],ID)
 
+    def test_truncated_native_note_is_partial_and_keeps_acquired_excerpt(self):
+        raw=encoded(tweet(note_tweet={'note_tweet_results':{'result':{'text':'NOTE_EXCERPT','isTruncated':True}}}))
+        parsed=self.api('parse_original')(raw,ID)
+        self.assertIn('NOTE_EXCERPT',self.api('to_markdown')(parsed))
+        c=self.api('original_completeness')(raw,ID)
+        self.assertEqual(c['text']['status'],'partial');self.assertIsNone(c['text']['expected'])
+        self.assertIn('long_text_truncated',c['missing_reasons'])
+
+    def test_empty_native_note_cannot_prove_full_text(self):
+        for note in (None,{'note_tweet_results':{'result':{'text':''}}}):
+            with self.subTest(note=note):
+                raw=encoded(tweet(note_tweet=note))
+                c=self.api('original_completeness')(raw,ID)
+                self.assertEqual(c['text']['status'],'partial')
+                self.assertIn('long_text_source_missing',c['missing_reasons'])
+
     def test_article_renderer_keeps_last_block_and_typed_id(self):
         article={'rest_id':ARTICLE,'title':'Article','content_state':{
             'blocks':[{'key':'a','type':'header-one','text':'Heading','data':{},'inlineStyleRanges':[],'entityRanges':[]},
@@ -84,6 +100,61 @@ class XContentTests(unittest.TestCase):
         self.assertIsNone(p['quote'])
         self.assertIn('quote_body_missing',p['missing_reasons'])
         self.assertNotIn('QUOTE_EXCERPT',self.api('to_markdown')(p))
+
+    def quote_snapshot(self,parent_id,nested_id,*,fx=False,text='VERIFIED_QUOTE'):
+        quoted={'text':text,'mediaDetails':[]}
+        if nested_id is not None:quoted['id']=nested_id
+        post=tweet(quoted_tweet=quoted)
+        if parent_id is not None:post['quoted_tweet_id_str']=parent_id
+        if fx:
+            post.update(id=ID,url='https://x.com/fixture/status/'+ID,
+                        author={'screen_name':'fixture'},is_note_tweet=False)
+            quoted.update(url='https://x.com/fixture/status/'+(nested_id or ARTICLE),
+                          author={'screen_name':'fixture'},is_note_tweet=False)
+            post={'code':200,'tweet':post}
+        return encoded(post)
+
+    def test_parent_quote_identity_conflict_keeps_reference_and_partial_snapshot(self):
+        for fx in (False,True):
+            with self.subTest(fx=fx):
+                raw=self.quote_snapshot(ARTICLE,'1000000000000000003',fx=fx,text='WRONG_QUOTE')
+                parsed=self.api('parse_original')(raw,ID)
+                self.assertEqual(parsed['quote_reference'],ARTICLE)
+                self.assertIsNone(parsed['quote'])
+                self.assertIn('quote_identity_unverified',parsed['missing_reasons'])
+                self.assertIn('quote_body_missing',parsed['missing_reasons'])
+                self.assertNotIn('WRONG_QUOTE',self.api('to_markdown')(parsed))
+                self.assertNotIn('WRONG_QUOTE',self.api('render_offline')(parsed,{})['html'])
+                self.assertEqual(parsed['thread_scope'],'single_post')
+                c=self.api('original_completeness')(raw,ID)
+                self.assertEqual(c['text'],{'status':'partial','expected':None,'observed':1})
+
+    def test_matching_parent_quote_identity_exports_verified_body(self):
+        for fx in (False,True):
+            with self.subTest(fx=fx):
+                raw=self.quote_snapshot(ARTICLE,ARTICLE,fx=fx)
+                parsed=self.api('parse_original')(raw,ID)
+                self.assertEqual(parsed['quote_reference'],ARTICLE)
+                self.assertEqual(parsed['quote']['status_id'],ARTICLE)
+                self.assertIn('VERIFIED_QUOTE',self.api('to_markdown')(parsed))
+                self.assertEqual(self.api('original_completeness')(raw,ID)['text'],
+                                 {'status':'complete','expected':2,'observed':2})
+
+    def test_missing_quote_id_keeps_truthful_reference_and_coverage(self):
+        for fx in (False,True):
+            for parent_id,nested_id in ((None,ARTICLE),(ARTICLE,None),(None,None)):
+                with self.subTest(fx=fx,parent_id=parent_id,nested_id=nested_id):
+                    raw=self.quote_snapshot(parent_id,nested_id,fx=fx)
+                    parsed=self.api('parse_original')(raw,ID)
+                    self.assertEqual(parsed['quote_reference'],parent_id or nested_id or '')
+                    c=self.api('original_completeness')(raw,ID)
+                    if nested_id:
+                        self.assertEqual(parsed['quote']['status_id'],nested_id)
+                        self.assertEqual(c['text'],{'status':'complete','expected':2,'observed':2})
+                    else:
+                        self.assertIsNone(parsed['quote'])
+                        self.assertNotIn('VERIFIED_QUOTE',self.api('to_markdown')(parsed))
+                        self.assertEqual(c['text'],{'status':'partial','expected':None,'observed':1})
 
     def test_renderer_honors_expired_host_deadline(self):
         from adapters.link_intake.x_content import render_article

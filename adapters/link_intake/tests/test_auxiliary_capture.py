@@ -68,8 +68,9 @@ class AuxiliaryCaptureTests(unittest.TestCase):
       capture_auxiliary({'id':'BV1bK411W797_p2'},'https://www.bilibili.com/video/BV1bK411W797?p=2','bilibili',f,root)
      self.assertEqual(len(t.calls),1)
     else:
-     plan,artifacts=capture_auxiliary({'id':'BV1bK411W797_p2'},'https://www.bilibili.com/video/BV1bK411W797?p=2','bilibili',f,root)
-     self.assertEqual(t.calls,[]);self.assertEqual(artifacts,[]);self.assertIsNone(plan['expected_subtitles'])
+     with self.assertRaisesRegex(ValueError,'request_deadline'):
+      capture_auxiliary({'id':'BV1bK411W797_p2'},'https://www.bilibili.com/video/BV1bK411W797?p=2','bilibili',f,root)
+     self.assertEqual(t.calls,[])
     self.assertFalse(list(root.glob('stage-*')))
 
 class WorkerCaptureBoundaryTests(unittest.TestCase):
@@ -102,6 +103,65 @@ class WorkerCaptureBoundaryTests(unittest.TestCase):
     raise ValueError('request_deadline')
    with patch.object(media_backend,'secure_ydl_class',return_value=YDL),patch('adapters.link_intake.media_validate.validate_media',return_value=artifact),patch('adapters.link_intake.auxiliary_capture.capture_auxiliary',side_effect=fail_after_media):
     result=media_backend._video_worker('https://www.youtube.com/watch?v=jNQXAC9IVRw','youtube',task,1024,time.monotonic()+20,str(tool),str(tool))
-   self.assertEqual(result['status'],'ok')  # Selected media survived; text remains unproved.
-   self.assertEqual(result['captured_manifest']['missing_reasons']['text'],['subtitle_capture_unavailable'])
+   self.assertEqual(result['status'],'failed');self.assertEqual(result['reason'],'timeout')
+   checkpoint=json.loads((task/'receipt.json').read_bytes())
+   self.assertEqual(checkpoint['status'],'partial')
+   self.assertEqual(checkpoint['captured_manifest']['artifacts'][0]['sha256'],artifact['sha256'])
    self.assertTrue((task/'media.mp4').is_file())
+
+
+class AuxiliaryRepairNegativeTests(unittest.TestCase):
+ def test_ambiguous_or_wrong_selection_cannot_reuse_same_cid_catalog(self):
+  catalog=json.dumps({'code':0,'data':{'cid':123,'subtitle':{'subtitles':[]}}}).encode()
+  selections=[ [('BV1bK411W797',123),('BV1bK411W797',222)],
+   [('BV1fYpn6SEk9',123)], [('BV1bK411W797',222)] ]
+  for calls in selections:
+   with self.subTest(calls=calls),tempfile.TemporaryDirectory() as tmp:
+    root=Path(tmp);root.chmod(0o700);t=Transport()
+    f=SecureFetcher(root,transport=t,deadline=time.monotonic()+20)
+    for bvid,cid in calls:record_bilibili_selection(f,bvid,cid)
+    plan,artifacts=capture_auxiliary({'id':'BV1bK411W797_p1','cid':123},
+     'https://www.bilibili.com/video/BV1bK411W797?p=1','bilibili',f,root,
+     catalogs=[dict(bvid='BV1bK411W797',cid=123,raw=catalog)])
+    self.assertEqual(t.calls,[]);self.assertEqual(artifacts,[]);self.assertIsNone(plan['expected_subtitles'])
+
+ def test_no_native_selection_and_wrong_native_part_never_use_requested_p_to_guess_cid(self):
+  for native_part in (None,1):
+   with self.subTest(native_part=native_part),tempfile.TemporaryDirectory() as tmp:
+    root=Path(tmp);root.chmod(0o700);t=Transport();f=SecureFetcher(root,transport=t,deadline=time.monotonic()+20)
+    if native_part is not None:record_bilibili_selection(f,'BV1bK411W797',123,selected_part=native_part)
+    plan,artifacts=capture_auxiliary({'id':'BV1bK411W797'},
+     'https://www.bilibili.com/video/BV1bK411W797?p=2','bilibili',f,root)
+    self.assertEqual(t.calls,[]);self.assertEqual(artifacts,[]);self.assertIsNone(plan['scope']['cid'])
+
+ def test_stage_integrity_and_network_authority_errors_propagate(self):
+  for reason in ('staged_file_changed','staging_changed','unsafe_address','post_binding_mismatch','request_deadline'):
+   with self.subTest(reason=reason),tempfile.TemporaryDirectory() as tmp:
+    root=Path(tmp);root.chmod(0o700);f=SecureFetcher(root,deadline=time.monotonic()+20)
+    info={'id':'jNQXAC9IVRw','subtitles':{'en':[{'ext':'json3','url':'https://public.example.org/caption'}]}}
+    with patch.object(f,'fetch',side_effect=ValueError(reason)),self.assertRaisesRegex(ValueError,reason):
+     capture_auxiliary(info,'https://www.youtube.com/watch?v=jNQXAC9IVRw','youtube',f,root)
+
+ def test_catalog_depth_node_and_decode_failures_remain_text_gaps(self):
+  bodies=[b'['*65+b'0'+b']'*65,b'['+b'0,'*20000+b'0]',b'{"code":0,"code":0}',b'not-json',b'\xff']
+  for raw in bodies:
+   with self.subTest(body_size=len(raw)),tempfile.TemporaryDirectory() as tmp:
+    root=Path(tmp);root.chmod(0o700);t=Transport();f=SecureFetcher(root,transport=t,deadline=time.monotonic()+20)
+    record_bilibili_selection(f,'BV1bK411W797',123)
+    plan,artifacts=capture_auxiliary({'id':'BV1bK411W797_p1','cid':123},
+     'https://www.bilibili.com/video/BV1bK411W797?p=1','bilibili',f,root,
+     catalogs=[dict(bvid='BV1bK411W797',cid=123,raw=raw)])
+    self.assertEqual(t.calls,[]);self.assertEqual(artifacts,[]);self.assertIsNone(plan['expected_subtitles'])
+    self.assertTrue(set(plan['missing_reasons']) & {'subtitle_catalog_limit','subtitle_catalog_invalid'})
+
+ def test_catalog_quoted_brackets_do_not_consume_depth_and_deadline_still_propagates(self):
+  raw=json.dumps({'code':0,'data':{'cid':123,'subtitle':{'subtitles':[]}},'ignored':'['*100+'\\"'+']'*100}).encode()
+  with tempfile.TemporaryDirectory() as tmp:
+   root=Path(tmp);root.chmod(0o700);f=SecureFetcher(root,deadline=time.monotonic()+20)
+   record_bilibili_selection(f,'BV1bK411W797',123)
+   args=({'id':'BV1bK411W797_p1','cid':123},'https://www.bilibili.com/video/BV1bK411W797?p=1','bilibili',f,root)
+   catalogs=[dict(bvid='BV1bK411W797',cid=123,raw=raw)]
+   plan,artifacts=capture_auxiliary(*args,catalogs=catalogs)
+   self.assertEqual(plan['expected_subtitles'],0);self.assertEqual(len(artifacts),1)
+   with patch.object(f,'_check_deadline',side_effect=ValueError('request_deadline')),self.assertRaisesRegex(ValueError,'request_deadline'):
+    capture_auxiliary(*args,catalogs=catalogs)
