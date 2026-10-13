@@ -432,6 +432,8 @@ class LinkHost:
                         representation=representation,derived=True,delivery_message_id=sent))
                     if representation=='derived_manifest':completeness['manifest_sha256']=meta['content_sha256']
                 receipts.extend({k:p[k] for k in ('backend','phase','status','reason') if k in p} for p in media_phases)
+            elif resolution.source in binary_sources:
+                completeness=provider.describe_fallback(resolution,adopted_ids)
             originals=[f for f in files if f.get('material_ref')]
             acquired_all=len(adopted_ids)==len(plan['selected']) and bool(adopted_ids)
             if completeness is None:completeness=unknown_completeness(resolution,files,plan)

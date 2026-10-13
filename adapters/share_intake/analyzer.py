@@ -113,17 +113,24 @@ def _read_response(resp,deadline):
     try:
         while True:
             remaining=_remaining(deadline)
-            if callable(getattr(resp,'isclosed',None)) and resp.isclosed():break
+            if callable(getattr(resp,'isclosed',None)) and resp.isclosed():
+                _remaining(deadline)
+                if getattr(resp,'length',None) not in (None,0):raise AnalyzerError('analysis_response_incomplete')
+                break
             if sock is not None:sock.settimeout(remaining)
             reader=getattr(resp,'read1',None) or resp.read
             chunk=reader(min(65536,MAX_RESPONSE_BYTES-total+1))
-            if not chunk:break
+            if not chunk:
+                _remaining(deadline)
+                if getattr(resp,'length',None) not in (None,0):raise AnalyzerError('analysis_response_incomplete')
+                break
             total+=len(chunk)
             if total>MAX_RESPONSE_BYTES:raise AnalyzerError('analysis_response_size_limit')
             chunks.append(chunk)
             if time.monotonic()>=deadline:
                 raise AnalyzerError('analysis_deadline',response_bytes=b''.join(chunks),
                                     response_status=getattr(resp,'status',None))
+        _remaining(deadline)
         return b''.join(chunks)
     except (AnalyzerError,OSError,http.client.HTTPException) as exc:
         error=exc if isinstance(exc,AnalyzerError) else AnalyzerError('network: '+type(exc).__name__)

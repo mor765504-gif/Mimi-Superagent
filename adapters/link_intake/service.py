@@ -123,7 +123,8 @@ class LinkIntakeService:
         self.clock=clock or (lambda:datetime.now(timezone.utc))
         self.provider_context=MappingProxyType(dict(provider_context or {}))
         if (type(binary_validation_sources) not in (tuple,frozenset,set)
-                or not set(binary_validation_sources)<=set(providers.providers)):
+                or binary_validation_sources and (not isinstance(providers,ProviderRegistry)
+                    or not set(binary_validation_sources)<=set(providers.providers))):
             raise ValueError('binary_validation_sources_invalid')
         self.binary_validation_sources=frozenset(binary_validation_sources)
         if input_validator is not None and not callable(input_validator):raise ValueError('input_validator_invalid')

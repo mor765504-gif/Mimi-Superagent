@@ -318,6 +318,7 @@ class MediaProvider:
         self.resolution=None;self.representation=None;self.captured_manifest=None;self.fallback_validations={}
         self.generated_metadata=None
         self.backend_status=None
+        self.fallback_resolution=None;self.fallback_descriptions={}
 
     def can_handle(self,url):
         if self.source=='tiktok':
@@ -327,6 +328,7 @@ class MediaProvider:
 
     def resolve(self,url,host_ctx):
         if not self.can_handle(url):raise MediaError('unsupported_platform')
+        self.fallback_resolution=None;self.fallback_validations={};self.fallback_descriptions={}
         try:
             with self.backend.task() as task:
                 result=self.backend.run(url,self.source,task,deadline=self.fetcher.deadline)
@@ -375,6 +377,9 @@ class MediaProvider:
             self.phases.append(dict(backend='provider',phase='fallback',status='failed',reason='provider_resolution_failed'))
             raise
         self.phases.append(dict(backend='provider',phase='fallback',status='ok',mimes=[c.mime for c in fallback.candidates]))
+        fallback.validate()
+        if fallback.source!=self.source:raise MediaError('source_binding_invalid')
+        self.fallback_resolution=fallback
         return fallback
 
     def describe_candidates(self,resolution):
@@ -397,11 +402,18 @@ class MediaProvider:
                 self.fetcher.verify(stage)
                 if artifact['sha256']!=stage.sha256:raise MediaError('staged_file_changed')
                 from .media_validate import completeness
-                return completeness(dict(expected={'media':1},artifacts=[artifact],
-                    source_snapshot_sha256=stage.sha256,audio_expected=artifact.get('audio_expected'),
+                value=completeness(dict(expected={'media':None},artifacts=[artifact],
+                    source_snapshot_sha256=None,audio_expected=artifact.get('audio_expected'),
                     audio_observed=artifact.get('audio_observed')))
+                value['missing_reasons'].append('fallback_source_coverage_unverified')
+                return value
             hook=getattr(type(self.provider),'describe_original',None)
-            if callable(hook):return hook(self.provider,resolution,candidate,stage)
+            if callable(hook):
+                value=hook(self.provider,resolution,candidate,stage)
+                if value is not None:
+                    from .completeness import validate_completeness
+                    self.fallback_descriptions[candidate.candidate_id]=validate_completeness(value,stage.sha256)
+                return value
             self.fetcher.verify(stage)
             return dict(requested_scope='media',required=['media'],source_snapshot_sha256=stage.sha256,
                 missing_reasons=[],**{axis:dict(status='unknown',expected=None,observed=None)
@@ -420,18 +432,57 @@ class MediaProvider:
             audio_expected=artifact.get('audio_expected'),audio_observed=artifact.get('audio_observed'))
         return completeness(manifest)
 
+    def describe_fallback(self,resolution,adopted_ids):
+        """Settle source evidence against adopted assets, never the last file."""
+        if resolution!=self.fallback_resolution:raise MediaError('source_binding_invalid')
+        from copy import deepcopy
+        from .media_validate import completeness
+        hints=self.describe_candidates(resolution)
+        originals={hints.get(cid,{}).get('asset_id',cid):artifact
+            for cid,artifact in self.fallback_validations.items()
+            if cid in adopted_ids and artifact['role']=='original'}
+        observed=len(originals)
+        descriptions=[value for cid,value in self.fallback_descriptions.items() if cid in adopted_ids]
+        value=(deepcopy(descriptions[0]) if len(descriptions)==1 else
+            completeness(dict(expected={'media':None},artifacts=list(originals.values()),source_snapshot_sha256=None)))
+        expected=value['media']['expected']
+        gaps=[g for g in value['missing_reasons'] if g!='media_adoption_pending']
+        if len(descriptions)!=1 or expected is None:
+            gaps.append('fallback_source_coverage_unverified');status='unknown'
+        elif value['media']['status'] in ('unknown','unavailable'):
+            status=value['media']['status']
+        else:
+            status='complete' if observed==expected and not gaps else 'partial'
+            if observed!=expected:gaps.append('fallback_asset_not_adopted')
+        if any(a['kind']=='video' and a.get('audio_observed') is not True and a.get('audio_expected') is not False for a in originals.values()):
+            gaps.append('source_audio_unknown');status='unknown' if status=='complete' else status
+        value['media']=dict(status=status,expected=expected,observed=observed)
+        value['missing_reasons']=list(dict.fromkeys(gaps))
+        return value
+
     def validate_original(self,resolution,candidate,stage):
         if resolution!=self.resolution:
-            hook=getattr(self.provider,'validate_original',None)
-            if callable(hook):hook(resolution,candidate,stage)
+            if (resolution!=self.fallback_resolution or resolution.source!=self.source
+                    or candidate not in resolution.candidates):raise MediaError('source_binding_invalid')
+            resolution.validate();candidate.validate();self.fetcher.verify(stage)
+            if candidate.mime in ('text/html','application/json','text/plain'):
+                hook=getattr(type(self.provider),'validate_original',None)
+                if not callable(hook) or hook(self.provider,resolution,candidate,stage) is not None:
+                    raise MediaError('original_identity_invalid')
+                self.fetcher.verify(stage)
+                return None
             if candidate.kind in ('video','audio','image'):
                 from .media_validate import validate_media
                 artifact=validate_media(self.fetcher.root/stage.name,kind=candidate.kind,
                     deadline=self.fetcher.deadline,ffmpeg=self.backend.ffmpeg,ffprobe=self.backend.ffprobe)
-                if artifact['mime']!=candidate.mime:raise MediaError('representation_mismatch')
-                artifact.update(axis='media',role='cover' if candidate.candidate_id=='cover' else 'original')
+                self.fetcher.verify(stage)
+                if (artifact['mime']!=candidate.mime or artifact['sha256']!=stage.sha256
+                        or artifact['bytes']!=stage.bytes):raise MediaError('representation_mismatch')
+                role=self.describe_candidates(resolution).get(candidate.candidate_id,{}).get('role')
+                artifact.update(axis='media',role='cover' if role=='cover' or candidate.candidate_id=='cover' else 'original')
                 self.fallback_validations[candidate.candidate_id]=artifact
-            return None
+                return None
+            raise MediaError('representation_mismatch')
         self.fetcher.verify(stage)
         artifact=next((a for a in self.captured_manifest['artifacts']
                        if a.get('candidate_id')==candidate.candidate_id),None)

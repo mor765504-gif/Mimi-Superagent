@@ -165,3 +165,39 @@ class AnalysisDeadlineTests(unittest.TestCase):
             except TypeError as exc:self.fail('bounded production post reader missing: '+str(exc))
             self.assertLess(time.monotonic()-start,1)
         finally:stopped.set();server.shutdown();server.server_close();thread.join(2)
+
+class ReaderEOFBoundaryTests(unittest.TestCase):
+    def test_deadline_crossing_inside_eof_or_closed_is_refused(self):
+        for mode in ('eof','closed'):
+            now=[1000.]
+            class Response:
+                status=200
+                def isclosed(self):
+                    if mode=='closed':now[0]=1006;return True
+                    return False
+                def read1(self,n):now[0]=1006;return b''
+            with self.subTest(mode=mode),patch('time.monotonic',side_effect=lambda:now[0]),\
+                 self.assertRaisesRegex(analyzer.AnalyzerError,'analysis_deadline'):
+                analyzer._read_response(Response(),1005)
+    def test_premature_content_length_eof_is_not_a_successful_partial_200(self):
+        class Response:
+            status=200;length=3
+            def read1(self,n):return b''
+        with self.assertRaisesRegex(analyzer.AnalyzerError,'analysis_response_incomplete'):
+            analyzer._read_response(Response(),time.monotonic()+10)
+    def test_complete_json_before_late_eof_keeps_usage_exactly_once(self):
+        for full in (True,False):
+            now=[1000.];usage=[]
+            class Response:
+                status=200;reads=0
+                def __enter__(self):return self
+                def __exit__(self,*a):pass
+                def read1(self,n):
+                    self.reads+=1
+                    if self.reads==1:return reply() if full else reply()[:20]
+                    now[0]=1006;return b''
+            chat=analyzer.DeepSeekChat('test-key','test-model')
+            with patch('time.monotonic',side_effect=lambda:now[0]),patch.object(analyzer,'_deadline_open',return_value=Response()),\
+                 self.assertRaises(analyzer.AnalyzerError):
+                analyzer.analyze(chat,b'# local test','si_0123456789abcdef','0'*64,'2026-10-13',usage.append,deadline=1005)
+            self.assertEqual(len(usage),1 if full else 0)
