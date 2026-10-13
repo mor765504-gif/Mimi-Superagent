@@ -3,9 +3,10 @@
 Supported native page data: legacy window._sharedData PostPage.graphql and
 RelayPrefetchedStreamCache __bbox.result.data.xig_polaris_media's non-gated
 product. No API session/token bootstrap, cookies, login or OpenGraph access
-inference. Missing/ambiguous access or gated pages remain unavailable. Direct
-JPEG/PNG/MP4 representations only; WEBP, DASH, captions/comments as materials,
-stories, profiles, short share links and newly changed schemas are unsupported.
+inference. Missing/ambiguous access or gated pages remain unavailable. Native
+caption snapshots and ordered JPEG/PNG/WEBP/GIF/MP4 originals are supported;
+video previews are covers. DASH-only, comments, stories, profiles, short share
+links and newly changed schemas remain unresolved, with conservative receipts.
 See the synthetic fixture provenance for primary source references and limits.
 """
 from collections.abc import Mapping
@@ -22,7 +23,7 @@ from urllib.parse import parse_qsl
 
 from ..contracts import Candidate, LinkResolution, LINK_TTL_SECONDS, SHARE_TTL_SECONDS, safe_url
 from ..errors import ProviderResolutionError
-from ..fetch import SecureFetcher, fingerprint
+from ..fetch import SecureFetcher, FetchError, fingerprint
 from ..locators import EphemeralLocators
 
 _PAGE_LIMIT = 2 * 1024 * 1024
@@ -36,7 +37,8 @@ def _unique_object(pairs):
 
 
 _MIMES = {'.jpg': ('image', 'image/jpeg'), '.jpeg': ('image', 'image/jpeg'),
-          '.png': ('image', 'image/png'), '.mp4': ('video', 'video/mp4')}
+          '.png': ('image', 'image/png'), '.webp': ('image','image/webp'),
+          '.gif': ('image','image/gif'), '.mp4': ('video', 'video/mp4')}
 
 
 class _Scripts(HTMLParser):
@@ -151,6 +153,9 @@ class InstagramProvider:
                                          transport=fetcher.transport, clock=self.clock,
                                          max_bytes=min(_PAGE_LIMIT, fetcher.max_bytes),
                                          max_redirects=fetcher.max_redirects,deadline=fetcher.deadline)
+        self.page_fetcher.root_identity=fetcher.root_identity
+        os.close(self.page_fetcher._root_fd())
+        self._pending_page=None;self._capture_requested=False;self._last_page_bytes=None;self._resolved_content=None
 
     @staticmethod
     def canonicalize(url):
@@ -172,6 +177,7 @@ class InstagramProvider:
             return False
 
     def _page(self, url, now):
+        self.page_fetcher.deadline=self.fetcher.deadline
         candidate = Candidate('page', 'web', 'text/html', None, 'locator:instagram-page',
                               (now + timedelta(seconds=LINK_TTL_SECONDS)).isoformat())
         stage = self.page_fetcher.fetch(candidate, url)
@@ -196,12 +202,16 @@ class InstagramProvider:
             if digest.hexdigest() != stage.sha256 or fingerprint(os.fstat(fd)) != stage.fingerprint:
                 raise ProviderResolutionError('unavailable')
             self.page_fetcher.verify(stage)
-            try: return b''.join(chunks).decode('utf-8-sig')
+            self._last_page_bytes=b''.join(chunks)
+            try:
+                text=self._last_page_bytes.decode('utf-8-sig')
+                if self._capture_requested:self._pending_page=stage
+                return text
             except UnicodeError: raise ProviderResolutionError('unavailable') from None
         finally:
             if fd is not None: os.close(fd)
             if root_fd is not None: os.close(root_fd)
-            self.page_fetcher.discard(stage)
+            if self._pending_page is not stage:self.page_fetcher.discard(stage)
 
     def _representation(self, url, expected_kind, now):
         if not isinstance(url, str): return None, 'unavailable'
@@ -229,87 +239,96 @@ class InstagramProvider:
 
     def resolve(self, url, host_ctx):
         if not isinstance(host_ctx, Mapping): raise ValueError('instagram_host_context_required')
+        from ..instagram_content import parse_original
         canonical, shortcode = self.canonicalize(url)
-        now = self.clock()
-        schema, media = _payload(self._page(canonical, now))
-        identity = media.get('shortcode' if schema == 'legacy' else 'code')
-        if type(identity) is not str or identity != shortcode:
-            raise ProviderResolutionError('unavailable')
-        account = media.get('owner' if schema == 'legacy' else 'user')
-        private = _get(account, 'is_private')
-        if private is True: raise ProviderResolutionError('private')
-        if private is not False: raise ProviderResolutionError('unavailable')
-        specs, seen = [], set()
-        omissions = set()
-        def add(raw, kind):
-            spec, reason = self._representation(raw, kind, now)
-            if spec is None:
-                omissions.add(reason)
-                return
-            if spec[0] not in seen:
-                seen.add(spec[0])
-                specs.append(spec)
-        if schema == 'legacy':
-            nodes = [media]
-            if media.get('__typename') == 'GraphSidecar':
-                edges = _get(media, 'edge_sidecar_to_children', 'edges')
-                if not isinstance(edges, list): raise ProviderResolutionError('unsupported')
-                nodes = [_get(edge, 'node') for edge in edges]
-            for node in nodes:
-                if not isinstance(node, dict):
-                    omissions.add('unsupported')
-                    continue
-                child_private = _get(node, 'owner', 'is_private')
-                if child_private is not None and child_private is not False:
-                    raise ProviderResolutionError('unavailable')
-                typename = node.get('__typename')
-                if typename == 'GraphVideo':
-                    add(node.get('video_url'), 'video')
-                    add(node.get('display_url'), 'image')
-                elif typename == 'GraphImage': add(node.get('display_url'), 'image')
-                else: omissions.add('unsupported')
-            caption_edges = _get(media, 'edge_media_to_caption', 'edges')
-            title = _text(_get(caption_edges[0], 'node', 'text')) if isinstance(caption_edges, list) and caption_edges else None
-        else:
-            nodes = media.get('carousel_media') if media.get('media_type') == 8 else [media]
-            if not isinstance(nodes, list): raise ProviderResolutionError('unsupported')
-            for node in nodes:
-                if not isinstance(node, dict) or type(node.get('media_type')) is not int or node['media_type'] not in (1, 2):
-                    omissions.add('unsupported')
-                    continue
-                child_private = _get(node, 'user', 'is_private')
-                if child_private is not None and child_private is not False:
-                    raise ProviderResolutionError('unavailable')
-                if node['media_type'] == 2:
-                    versions = node.get('video_versions')
-                    if isinstance(versions, list):
-                        for row in versions: add(_get(row, 'url'), 'video')
-                    if node.get('video_dash_manifest'): omissions.add('unsupported')
-                images = _get(node, 'image_versions2', 'candidates')
-                if isinstance(images, list):
-                    for row in images: add(_get(row, 'url'), 'image')
-            title = _text(_get(media, 'caption', 'text'))
-        if not specs:
-            # Expired/unsafe/missing locators do not prove deletion or denial.
-            if omissions == {'unsupported'}:
-                raise ProviderResolutionError('unsupported')
-            raise ProviderResolutionError('unavailable')
-        if len(specs) > 64: raise ProviderResolutionError('unsupported')
-        published = None
-        timestamp = media.get('taken_at_timestamp' if schema == 'legacy' else 'taken_at')
-        if type(timestamp) is int:
-            try: published = datetime.fromtimestamp(timestamp, timezone.utc).isoformat()
-            except (ValueError, OverflowError, OSError): pass
-        # Validate everything before issuing vault locators. Resolution never
-        # contains raw media URLs, byte digests, credentials or a MaterialRef.
-        candidates = tuple(Candidate(f'media-{index}', kind, mime, f'{shortcode}-{index}{suffix}',
-                                     f'locator:instagram-{index}', end)
-                           for index, (_, kind, mime, suffix, end) in enumerate(specs, 1))
-        resolution = LinkResolution('instagram', shortcode, canonical,
-                                    'video' if any(c.kind == 'video' for c in candidates) else 'image',
-                                    title, _text(_get(account, 'username')), published, 'public',
-                                    now.isoformat(), (now + timedelta(seconds=SHARE_TTL_SECONDS)).isoformat(), candidates)
-        resolution.validate()
-        issued = tuple(replace(candidate, locator=self.locators.issue(spec[0], candidate.expires_at))
-                       for candidate, spec in zip(candidates, specs))
-        return replace(resolution, candidates=issued)
+        now = self.clock();self._capture_requested=host_ctx.get('capture_original') is True
+        self._pending_page=None;self._last_page_bytes=None;self._resolved_content=None
+        try:
+            self._page(canonical,now)
+            plan=parse_original(self._last_page_bytes,shortcode)
+            self.fetcher._check_deadline()
+            specs=[];gaps=[]
+            # Source positions remain distinct even for identical URL/bytes.
+            for asset in sorted(plan['assets'],key=lambda a:a['role']=='cover'):
+                spec,reason=self._representation(asset['url'],asset['kind'],now)
+                if spec is None:gaps.append('original_media_unavailable' if asset['role']=='content' else 'cover_unavailable');continue
+                if len(specs)>=(63 if self._capture_requested else 64):
+                    gaps.append('candidate_contract_limit');continue
+                raw,kind,mime,suffix,end=spec
+                candidate=Candidate(asset['candidate_id'],kind,mime,shortcode+'-'+asset['asset_id']+suffix,'locator:pending',end)
+                specs.append((candidate,raw))
+            if self._capture_requested:
+                end=(now+timedelta(seconds=LINK_TTL_SECONDS)).isoformat()
+                source=Candidate('original_page','web','text/html',shortcode+'-original_page.html','locator:pending',end)
+                specs.insert(0,(source,canonical))
+            if not specs:raise ProviderResolutionError('unsupported' if 'unsupported_original_mime' in plan['missing_reasons'] else 'unavailable')
+            published=None
+            if type(plan['published_at']) is int:
+                try:published=datetime.fromtimestamp(plan['published_at'],timezone.utc).isoformat()
+                except (ValueError,OverflowError,OSError):pass
+            resolution=LinkResolution('instagram',shortcode,canonical,'web' if self._capture_requested else
+                'video' if any(c.kind=='video' for c,_ in specs) else 'image',_text(plan['caption']),_text(plan['author']),
+                published,'public',now.isoformat(),(now+timedelta(seconds=SHARE_TTL_SECONDS)).isoformat(),tuple(c for c,_ in specs))
+            resolution.validate()
+            self.fetcher._check_deadline()
+            issued=tuple(replace(c,locator=self.locators.issue(raw,c.expires_at)) for c,raw in specs)
+            resolution=replace(resolution,candidates=issued)
+            if self._capture_requested:
+                self.fetcher.bind_capture(issued[0],canonical,self._pending_page);self._pending_page=None
+            plan['missing_reasons']=list(dict.fromkeys(plan['missing_reasons']+gaps))
+            self._resolved_content=(resolution,plan)
+            return resolution
+        except (ProviderResolutionError,FetchError):raise
+        except (ValueError,TypeError,KeyError):raise ProviderResolutionError('unavailable') from None
+        finally:
+            if self._pending_page is not None:self.page_fetcher.discard(self._pending_page);self._pending_page=None
+            self._capture_requested=False
+
+    def _original_bytes(self,stage):
+        self.fetcher.verify(stage);root_fd=self.fetcher._root_fd()
+        try:
+            fd=os.open(stage.name,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK,dir_fd=root_fd)
+            with os.fdopen(fd,'rb') as stream:
+                before=os.fstat(stream.fileno())
+                if not stat.S_ISREG(before.st_mode) or fingerprint(before)!=stage.fingerprint:raise ValueError('staged_file_changed')
+                body=stream.read(_PAGE_LIMIT+1)
+                if fingerprint(os.fstat(stream.fileno()))!=stage.fingerprint:raise ValueError('staged_file_changed')
+            if len(body)!=stage.bytes or len(body)>_PAGE_LIMIT or hashlib.sha256(body).hexdigest()!=stage.sha256:raise ValueError('staged_file_changed')
+            self.fetcher.verify(stage);return body
+        finally:os.close(root_fd)
+
+    def describe_candidates(self,resolution):
+        plan=self.content_plan(resolution)
+        roles={a['candidate_id']:a['role'] for a in plan['assets']} if plan else {}
+        return {c.candidate_id:dict(asset_id=c.candidate_id,role='evidence' if c.candidate_id=='original_page' else roles.get(c.candidate_id,'content'),priority=100)
+                for c in resolution.candidates}
+
+    def content_plan(self,resolution):
+        import copy
+        return copy.deepcopy(self._resolved_content[1]) if self._resolved_content and self._resolved_content[0]==resolution else None
+
+    def describe_auxiliary(self,info,requested_url):
+        from ..instagram_content import describe
+        return describe(info,requested_url)
+
+    def original_expectations(self,resolution,candidate):
+        plan=self.content_plan(resolution)
+        asset=next((a for a in plan['assets'] if a['candidate_id']==candidate.candidate_id),None) if plan else None
+        if asset is None:return None
+        return dict(audio_expected=asset.get('audio_expected'),expected_duration=asset.get('duration'),
+            expected_width=asset.get('width'),expected_height=asset.get('height'))
+
+    def describe_original(self,resolution,candidate,stage):
+        if candidate.candidate_id!='original_page':return None
+        if candidate not in resolution.candidates or resolution.source!='instagram':raise ValueError('instagram_original_binding_invalid')
+        from ..instagram_content import original_completeness
+        description=original_completeness(self._original_bytes(stage),resolution.source_id)
+        captured=self.content_plan(resolution)
+        if captured and captured['source_snapshot_sha256']==stage.sha256:
+            description['missing_reasons']=list(dict.fromkeys(description['missing_reasons']+captured['missing_reasons']))
+        return description
+
+    def validate_original(self,resolution,candidate,stage):
+        if candidate.candidate_id!='original_page':return None
+        self.describe_original(resolution,candidate,stage)
+        return None
