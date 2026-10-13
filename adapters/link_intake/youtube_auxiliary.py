@@ -166,7 +166,15 @@ def derive_subtitle(raw,source,*,output='srt'):
     for cue in result['cues']:
         if cue['end_ms'] is None:continue
         index=str(len(blocks)+1)+'\n' if output=='srt' else ''
-        blocks.append(index+stamp(cue['start_ms'])+' --> '+stamp(cue['end_ms'])+'\n'+cue['text'])
+        import html
+        # Both cue formats use blank lines as block delimiters. Preserve each
+        # logical blank line as an invisible nonempty WORD JOINER line; retain
+        # exact native text alongside the derived rendering for readback.
+        payload=html.escape(cue['text'].replace('\r\n','\n').replace('\r','\n'),quote=False)
+        payload='\n'.join(line if line.strip() else '\u2060'+line for line in payload.split('\n'))
+        blocks.append(index+stamp(cue['start_ms'])+' --> '+stamp(cue['end_ms'])+'\n'+payload)
     return dict(text=('WEBVTT\n\n' if output=='vtt' else '')+'\n\n'.join(blocks)+('\n' if blocks else ''),
         derived=True,representation='derived_subtitle',format=output,mime='text/vtt' if output=='vtt' else 'application/x-subrip',
-        source_sha256=result['source_sha256'],status=result['status'],missing_reasons=result['missing_reasons'])
+        source_sha256=result['source_sha256'],source_cues=result['cues'],
+        text_policy=['literal_markup_html_escaped','cue_blank_lines_encoded','line_endings_normalized_lf'],
+        status=result['status'],missing_reasons=result['missing_reasons'])

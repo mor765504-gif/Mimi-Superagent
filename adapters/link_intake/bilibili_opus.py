@@ -96,7 +96,8 @@ def parse_original(raw,source_id):
                 if rich.get('jump_url') and url is None:missing(node,'rich_link_unresolved')
                 result.append(dict(text=label,url=url,bold=False,font=0))
             elif formula:
-                result.append(dict(text='$'+_text(formula.get('latex_content'))+'$',url=None,bold=False,font=0,formula=True))
+                if type(formula.get('latex_content')) is not str:missing(node,'formula_unknown')
+                result.append(dict(text=_text(formula.get('latex_content')),url=None,bold=False,font=0,formula=True))
             elif word:
                 style=_mapping(word.get('style'));font=word.get('font_size')
                 result.append(dict(text=_text(word.get('words')),url=None,bold=style.get('bold') is True,font=font if type(font) is int else 0))
@@ -129,7 +130,10 @@ def parse_original(raw,source_id):
         if code:return dict(kind='code',text=_text(code.get('content')),language=_text(code.get('lang')))
         if listing:
             items=[]
-            for item in listing.get('items',[]) if isinstance(listing.get('items'),list) else []:
+            if not isinstance(listing.get('items'),list):
+                missing(para,'list_items_unknown');return dict(kind='unknown')
+            if set(listing)-{'style','items'}:missing(listing,'list_fields_unknown')
+            for item in listing['items']:
                 if not isinstance(item,dict):missing(item,'list_item_unknown');continue
                 items.append(dict(nodes=nodes(item.get('nodes')),level=item.get('level',1),order=item.get('order',1)))
             return dict(kind='list',ordered=listing.get('style')==1,items=items)
@@ -175,6 +179,9 @@ def parse_original(raw,source_id):
             top=_mapping(module.get('module_top'));album=_mapping(_mapping(top.get('display')).get('album'))
             if isinstance(album.get('pics'),list):blocks.append(dict(kind='image',assets=images(album['pics'])))
             content=_mapping(module.get('module_content'))
+            if 'module_content' in module or module.get('module_type')=='MODULE_TYPE_CONTENT':
+                if 'paragraphs' not in content or set(content)-{'paragraphs'}:
+                    missing(module.get('module_content',module),'content_unknown')
             if 'paragraphs' in content:
                 if isinstance(content['paragraphs'],list):blocks.extend(paragraph(p) for p in content['paragraphs']);body_known=True
                 else:missing(content,'content_unknown')
@@ -197,7 +204,10 @@ def render_markdown(plan,asset_paths=None):
     def inline(rows):
         values=[]
         for row in rows:
-            value=row['text'] if row.get('formula') else _escape(row['text'])
+            # Formula source is displayed as inert literal LaTeX, not an
+            # executable HTML/math fragment. No dollar/backtick delimiters.
+            value=('<code class="source-latex">'+html.escape(row['text'],quote=False)
+                .replace('$','&#36;').replace('`','&#96;').replace('\n','&#10;')+'</code>') if row.get('formula') else _escape(row['text'])
             if row.get('bold'):value='**'+value+'**'
             if row.get('url'):value='['+value+'](<'+row['url']+'>)'
             values.append(value)

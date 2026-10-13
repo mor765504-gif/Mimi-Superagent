@@ -321,11 +321,12 @@ class InstagramProvider:
     def describe_original(self,resolution,candidate,stage):
         if candidate.candidate_id!='original_page':return None
         if candidate not in resolution.candidates or resolution.source!='instagram':raise ValueError('instagram_original_binding_invalid')
+        captured=self.content_plan(resolution)
+        if captured is None or captured['source_snapshot_sha256']!=stage.sha256:
+            raise ValueError('instagram_original_binding_invalid')
         from ..instagram_content import original_completeness
         description=original_completeness(self._original_bytes(stage),resolution.source_id)
-        captured=self.content_plan(resolution)
-        if captured and captured['source_snapshot_sha256']==stage.sha256:
-            description['missing_reasons']=list(dict.fromkeys(description['missing_reasons']+captured['missing_reasons']))
+        description['missing_reasons']=list(dict.fromkeys(description['missing_reasons']+captured['missing_reasons']))
         return description
 
     def validate_original(self,resolution,candidate,stage):

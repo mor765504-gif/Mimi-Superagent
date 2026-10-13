@@ -26,11 +26,29 @@ def describe(info,requested_url,*,subtitle_query_status=None,max_languages=16):
     if type(count) is not int or count<1:
         count=len(info['pages']) if isinstance(info.get('pages'),list) and info['pages'] else None
     if count is not None and part>count:raise ValueError('selected_part_mismatch')
+    verified=match[2] is not None
+    pages=info.get('pages')
+    if isinstance(pages,list) and pages:
+        if all(isinstance(row,dict) and 'page' in row for row in pages):
+            matches=[row for row in pages if type(row['page']) is int and row['page']==part]
+            if len(matches)!=1:raise ValueError('selected_part_mismatch')
+            page=matches[0]
+        elif all(isinstance(row,dict) and 'page' not in row for row in pages):
+            if part>len(pages):raise ValueError('selected_part_mismatch')
+            page=pages[part-1]
+        else:page={}
+        page_cid=page.get('cid')
+        if type(page_cid) is int and page_cid>0:
+            if cid is not None and cid!=page_cid:raise ValueError('selected_part_cid_mismatch')
+            cid=page_cid;verified=True
+    if not verified:cid=None
     plan=_subtitle_plan(info,source='bilibili',source_id=raw_id,duration=info.get('duration'),
         subtitle_query_status=subtitle_query_status,max_languages=max_languages)
     plan.update(schema='link12-auxiliary-private-v1',source='bilibili',source_id=raw_id,
-        scope=dict(bvid=bvid,cid=cid,selected_part=part,part_count=count,expand_playlist=False),
+        scope=dict(bvid=bvid,cid=cid,selected_part=part if verified else None,part_count=count,expand_playlist=False),
+        requested_part=part,
         selected_audio=selected_audio(info))
+    if not verified:plan['missing_reasons'].append('selected_part_unconfirmed')
     return plan
 
 def parse_subtitle_catalog(payload,*,bvid,cid,max_languages=16):
