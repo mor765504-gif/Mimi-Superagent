@@ -99,6 +99,7 @@ class _Response:
         self.status=response.status
         try:
             headers=response.getheaders()
+            self.header_fields=tuple(headers)  # host-private; preserve repeated Set-Cookie
             # Redirect/error representation metadata cannot replace final evidence
             # or mask an observed HTTP failure with a header parsing failure.
             self.response_media_type=(_response_media_type(v for k,v in headers if k.lower()=='content-type')
@@ -123,12 +124,31 @@ class _Response:
 
 class PinnedHTTPTransport:
     def __init__(self,timeout=30): self.timeout=timeout
+    def request_headers(self,url):
+        """Trusted per-invocation host hook. Model/API inputs never supply headers."""
+        return {}
+    def _request_headers(self,url):
+        extra=self.request_headers(url)
+        if not isinstance(extra,dict) or len(extra)>32:raise FetchError('request_headers_invalid')
+        forbidden=frozenset(('host','connection','content-length','transfer-encoding','te','trailer',
+            'upgrade','keep-alive','proxy-authorization','proxy-connection','accept-encoding','content-type'))
+        normalized=set();total=0
+        for name,value in extra.items():
+            if (type(name) is not str or re.fullmatch(_TOKEN,name,re.ASCII) is None
+                    or name.lower() in forbidden or name.lower() in normalized
+                    or type(value) is not str or not value.isascii() or len(value)>8192
+                    or any(ord(c)<32 or ord(c)==127 for c in value)):
+                raise FetchError('request_headers_invalid')
+            normalized.add(name.lower());total+=len(name)+len(value)
+        if total>16384:raise FetchError('request_headers_invalid')
+        return dict(extra)
     def open(self,url,addresses,*,deadline=None):
         return self._open(url,addresses,deadline=deadline)
     def open_post(self,url,addresses,*,body,content_type,deadline=None):
         return self._open(url,addresses,deadline=deadline,body=body,content_type=content_type)
     def _open(self,url,addresses,*,deadline=None,body=None,content_type=None):
         parsed=safe_url(url,ephemeral=True)
+        additional=self._request_headers(url)
         host=parsed.hostname.encode('idna').decode('ascii')
         port=parsed.port or (443 if parsed.scheme=='https' else 80)
         # Do not permit http.client to resolve the hostname a second time.
@@ -171,6 +191,7 @@ class PinnedHTTPTransport:
             if parsed.query: target+='?'+parsed.query
             headers={'Accept-Encoding':'identity','Connection':'close'}
             if body is not None:headers['Content-Type']=content_type
+            headers.update(additional)
             connection.request('POST' if body is not None else 'GET',target,body=body,headers=headers)
             return _Response(connection.getresponse(),connection,socket=sock,timer=timer)
         except Exception:
