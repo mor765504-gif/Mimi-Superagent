@@ -7,6 +7,7 @@ https://github.com/mikf/gallery-dl/blob/v1.32.16/gallery_dl/extractor/tiktok.py
 import copy
 import hashlib
 import json
+import math
 from pathlib import Path
 import re
 import sys
@@ -79,6 +80,11 @@ def acquire(url, task, policy, *, ffmpeg, ffprobe):
                 return {'photos':True,'audio':True,'videos':False,'covers':False,
                         'subtitles':False,'tiktok-range':''}.get(key,default)
             def request(self,url,method='GET',**kwargs):return request(url,method,**kwargs)
+            def _extract_audio(self,post):
+                # Explicit null declares no music. Other malformed fields still
+                # reach the upstream extractor and retain its partial error.
+                if 'music' in post and post['music'] is None:return None
+                return super()._extract_audio(post)
             def _solve_challenge(self,html):raise MediaError('challenge_required')
             def sleep(self,*args):raise MediaError('retry_not_allowed')
             def _check_status_code(self,detail,url,type_of_url):
@@ -156,7 +162,10 @@ def acquire(url, task, policy, *, ffmpeg, ffprobe):
                         total+=len(block)
                         if total>policy.max_bytes:raise MediaError('media_too_large')
                         stream.write(block)
-                artifact=validate_media(path,kind=kind,deadline=policy.deadline,
+                source_duration=data.get('duration') if kind=='audio' else None
+                expected_duration=(source_duration if type(source_duration) in (int,float)
+                    and math.isfinite(source_duration) and source_duration>0 else None)
+                artifact=validate_media(path,kind=kind,deadline=policy.deadline,expected_duration=expected_duration,
                     ffmpeg=ffmpeg,ffprobe=ffprobe,max_bytes=policy.max_bytes)
                 suffix={'image/png':'.png','image/jpeg':'.jpg','image/webp':'.webp','image/gif':'.gif',
                         'audio/mpeg':'.mp3','audio/mp4':'.m4a'}[artifact['mime']]
