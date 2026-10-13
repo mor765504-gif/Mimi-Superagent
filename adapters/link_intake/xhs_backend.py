@@ -64,6 +64,21 @@ def media_mime(url):
     path=urlsplit(url).path.lower()
     return next((mime for ext,mime in _MIMES.items() if path.endswith(ext)),None)
 
+def media_schema_issues(note):
+    """Absent/unrecognized schema is not affirmative evidence of no media.
+
+    The supported text-only shape explicitly declares a normal note and an
+    empty image list. Missing/null lists or future types keep counts unknown.
+    """
+    issues=[]
+    if 'imageList' not in note:issues.append('image_list_schema_missing')
+    elif note['imageList'] is None:issues.append('image_list_schema_null')
+    elif not isinstance(note['imageList'],list):issues.append('image_list_schema_unrecognized')
+    if note.get('type') not in ('normal','video'):issues.append('post_type_unrecognized')
+    if 'video' in note and note['video'] is not None and not isinstance(note['video'],dict):
+        issues.append('video_schema_unrecognized')
+    return issues
+
 def media_assets(note):
     """One logical image per source position; preserve missing and LivePhoto rows."""
     result=[];images=note.get('imageList') if isinstance(note.get('imageList'),list) else []
@@ -119,7 +134,7 @@ def parse_original(raw,source_id):
         except (ValueError,OverflowError,OSError):pass
     return dict(source='xiaohongshu',source_id=source_id,title=note.get('title') if isinstance(note.get('title'),str) else None,
         description=note.get('desc') if isinstance(note.get('desc'),str) else '',author=user.get('nickname') or user.get('nickName'),
-        published_at=published,note_type=note.get('type'),assets=media_assets(note),
+        published_at=published,note_type=note.get('type'),assets=media_assets(note),media_schema_issues=media_schema_issues(note),
         source_snapshot_sha256=hashlib.sha256(raw).hexdigest(),reference_commit=REFERENCE_COMMIT)
 
 def to_markdown(parsed):
@@ -129,20 +144,23 @@ def to_markdown(parsed):
     for asset in parsed['assets']:
         if asset['kind']=='image':parts.append('![Image %d](%s)'%(asset['position'],asset['asset_id']))
         else:parts.append('[Video %d](%s)'%(asset['position'],asset['asset_id']))
+    if parsed.get('media_schema_issues'):parts.append('[Media completeness unverified]')
     return '\n\n'.join(parts).rstrip()+'\n'
 
 def original_completeness(raw,source_id):
-    p=parse_original(raw,source_id);assets=[a for a in p['assets'] if a['role']=='content'];gaps=[]
+    p=parse_original(raw,source_id);assets=[a for a in p['assets'] if a['role']=='content'];schema=p['media_schema_issues'];gaps=list(schema)
     if assets:gaps.append('media_adoption_pending')
     if any(not a['url'] for a in assets):gaps.append('media_source_unresolved')
     if p['note_type']=='video' and not any(a['kind']=='video' and a['url'] for a in assets):gaps.append('video_original_missing')
     if len(p['assets'])>63:gaps.append('candidate_contract_limit')
-    return dict(requested_scope='single_public_note_snapshot',required=['text']+(['media'] if assets else []),
-        text=dict(status='complete',expected=1,observed=1),media=dict(status='partial' if assets else 'unknown',expected=len(assets) or None,observed=None),
+    return dict(requested_scope='single_public_note_snapshot',required=['text']+(['media'] if assets or schema else []),
+        text=dict(status='complete',expected=1,observed=1),media=dict(status='partial' if assets or schema else 'unknown',expected=None if schema else len(assets) or None,observed=None),
         attachments=dict(status='unknown',expected=None,observed=None),source_snapshot_sha256=p['source_snapshot_sha256'],missing_reasons=gaps)
 
 def render_offline(parsed,asset_paths):
     validate_asset_paths(asset_paths);missing=[];items=[]
+    if parsed.get('media_schema_issues'):
+        missing.append('media-schema');items.append('<p>[Missing media resources: completeness unverified]</p>')
     for a in parsed['assets']:
         asset_id=a['asset_id'];path=asset_paths.get(asset_id)
         if path is None:missing.append(asset_id);items.append('<p>[missing '+escape(asset_id)+']</p>')

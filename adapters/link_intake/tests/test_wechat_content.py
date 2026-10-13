@@ -87,6 +87,18 @@ class WeChatContentTests(unittest.TestCase):
         self.assertIn('<table>',md)
         self.assertTrue(md.rstrip().endswith('END_SENTINEL'))
 
+    def test_lxml_depth_recovery_cannot_turn_truncated_text_into_complete(self):
+        deep=page('LEAD'+('<section>'*254)+'INNER_SENTINEL'+('</section>'*254)+'TAIL_SENTINEL')
+        with self.assertRaisesRegex(ValueError,'wechat_parser_resource_limit'):
+            self.api('parse_original')(deep,SOURCE)
+        with self.assertRaises(ValueError):self.api('original_completeness')(deep,SOURCE)
+        ordinary=page('LEAD'+('<section>'*20)+'INNER_SENTINEL'+('</section>'*20)+'TAIL_SENTINEL')
+        markdown=self.api('to_markdown')(self.api('parse_original')(ordinary,SOURCE))
+        self.assertIn('INNER_SENTINEL',markdown)
+        self.assertIn('TAIL_SENTINEL',markdown)
+        optional=page('<ul><li>one<li>two</ul><p>before<p>TAIL_SENTINEL')
+        self.assertIn('TAIL_SENTINEL',self.api('to_markdown')(self.api('parse_original')(optional,SOURCE)))
+
     def test_capture_retains_exact_html_and_more_than_32_candidates(self):
         raw=page(''.join('<img src="https://mmbiz.qpic.cn/mmbiz_png/i%d/0?wx_fmt=png">'%i for i in range(40))+'<p>END_SENTINEL</p>')
         now=datetime(2026,10,13,tzinfo=timezone.utc)

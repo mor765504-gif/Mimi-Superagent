@@ -65,7 +65,15 @@ def parse_original(raw,source_id):
         text=raw.decode('utf-8-sig')
         if not re.match(r'\s*(?:<!doctype\s+html\b|<html\b)',text,re.I) or not re.search(r'</body\s*>\s*</html\s*>\s*$',text,re.I):raise ValueError('wechat_snapshot_truncated')
         if len(re.findall(r'<body(?:\s[^>]*)?>',text,re.I))!=1 or len(re.findall(r'<html(?:\s[^>]*)?>',text,re.I))!=1:raise ValueError('wechat_snapshot_ambiguous')
-        tree=dom.document_fromstring(text,parser=dom.HTMLParser(no_network=True,remove_comments=True))
+        parser=dom.HTMLParser(no_network=True,remove_comments=True)
+        tree=dom.document_fromstring(text,parser=parser)
+        # HTML recovery is useful for optional closing tags, but libxml2 can
+        # also return a truncated tree after hitting its resource/depth limit.
+        # Keep the original wire bytes at the host; never label this tree full.
+        if any(error.type_name=='ERR_RESOURCE_LIMIT' for error in parser.error_log):
+            raise ValueError('wechat_parser_resource_limit')
+        if any(error.level_name=='FATAL' for error in parser.error_log):
+            raise ValueError('wechat_parser_fatal_error')
         if tree.xpath('//*[@id="js_verify"]|//*[starts-with(@class,"weui-msg")]'):raise ValueError('wechat_challenge')
         bodies=tree.xpath('//body//*[@id="js_content"]')
         if len(bodies)!=1:raise ValueError('wechat_body_missing')

@@ -100,7 +100,8 @@ already acquired files and known-format proposals remain available.
 RED: ten pure content tests failed on missing APIs, then capture tests failed
 on discarded HTML and unrecognized extensionless originals; nested-title test
 failed on lost title text. GREEN: scoped parser/capture/XHS provider tests were
-run with the bundled Python runtime and `PYTHONPATH=core:.`: final scoped run
+run with the bundled Python runtime and `PYTHONPATH=core:.`: initial package
+`f27c0086daf252b33d2c02c8ca1bea709c1631af` scoped run
 45 tests, exit 0, 37.615 seconds; `git diff --check` also passed. Command:
 `python3 -m unittest adapters.link_intake.tests.test_wechat_content adapters.link_intake.tests.test_xhs_backend adapters.link_intake.tests.test_provider_wechat.ParserTests adapters.link_intake.tests.test_provider_xiaohongshu -q`.
 The `python3` used was the bundled workspace Python, not macOS system Python 3.9.
@@ -117,6 +118,27 @@ the parser, Core adoption and delivery were not reached. Primary received the
 exact evidence and owns the EOF fix. Raw/private evidence stays outside Git.
 This is FAIL / PRODUCT_DEFECT on that old shared transport, not a platform-private
 classification or a content parser PASS. No retry, login or challenge bypass.
+
+## Focused fixes after initial package review
+
+The actual lxml 6.1.1 experiment returned a truncated DOM for 254 nested sections,
+dropping the inner and trailing sentinels while logging FATAL ERR_RESOURCE_LIMIT;
+20 nested sections and ordinary optional p/li closing remained intact. Parsing
+now inspects the actual parser error log and refuses resource limits or fatal
+recovery errors before producing any completeness descriptor. It does not
+disable normal optional-tag recovery or modify the caller's original bytes.
+
+XHS non-list, null or absent imageList and absent/unknown post type now record
+explicit media schema gaps. Text can remain readable, but media stays required,
+partial and expected=null; Markdown/offline renderers display an unverified-media
+marker. Only an explicitly normal note with a known empty image list can take
+the supported text-only path. An invalid video field also remains a schema gap.
+
+The two targeted reproductions were RED (seven assertion failures including the
+six schema subcases), then 25 pure content/parser tests were GREEN (exit 0).
+No additional live request, browser, heavy suite or shared-file change was made
+for these fixes. The initial 45-test receipt retains its original package baseline;
+this follow-up is a focused parser verification, not independent review acceptance.
 
 Still unverified: live XHS current anonymous/token/LivePhoto shapes; WeChat
 real long articles, forwarded article boundaries, original image dimensions,

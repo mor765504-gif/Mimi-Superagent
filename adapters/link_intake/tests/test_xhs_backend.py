@@ -73,6 +73,26 @@ class XHSBackendTests(unittest.TestCase):
         for invalid in (share+'&cookie=x',share+'&token=x',share+'&xsec_token=duplicate',share.replace('xiaohongshu.com','evil.example'),share+'&xsec_source=a%0ab'):
             with self.subTest(url='redacted'),self.assertRaises(ValueError):xhs._input(invalid)
 
+    def test_unknown_media_schema_and_post_type_cannot_become_text_only_complete(self):
+        unknown=[({'type':'normal','imageList':{'0':{'urlDefault':'https://example.org/a.jpg'}}},'image_list_schema_unrecognized'),
+                 ({'type':'normal','imageList':None},'image_list_schema_null'),
+                 ({'type':'normal'},'image_list_schema_missing'),
+                 ({'imageList':[]},'post_type_unrecognized'),
+                 ({'type':None,'imageList':[]},'post_type_unrecognized'),
+                 ({'type':'future-format','imageList':[]},'post_type_unrecognized')]
+        for note,reason in unknown:
+            with self.subTest(reason=reason):
+                raw=page({'desc':'caption',**note})
+                c=self.api('original_completeness')(raw,ID)
+                self.assertIn('media',c['required'])
+                self.assertNotEqual(c['media']['status'],'complete')
+                self.assertIsNone(c['media']['expected'])
+                self.assertIn(reason,c['missing_reasons'])
+        known=page({'desc':'caption','type':'normal','imageList':[]})
+        c=self.api('original_completeness')(known,ID)
+        self.assertEqual(c['required'],['text'])
+        self.assertEqual(c['missing_reasons'],[])
+
     def test_original_webp_is_sniffed_once_and_captured_without_transport_mutation(self):
         raw=page({'desc':'END_SENTINEL','type':'normal','imageList':[image('original')]})
         original=b'RIFF'+bytes([20,0,0,0])+b'WEBPVP8 '+b'x'*16
