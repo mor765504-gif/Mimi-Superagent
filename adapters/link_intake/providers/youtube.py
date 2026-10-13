@@ -281,6 +281,10 @@ class YouTubeProvider:
         except YouTubeError:
             return False
 
+    def describe_auxiliary(self,info,requested_url,**kwargs):
+        from ..youtube_auxiliary import describe
+        return describe(info,requested_url,**kwargs)
+
     def _page(self, fetcher, url, expires_at):
         # Reuse the actual foundation path and identical host resolver/transport,
         # with an independent small page budget, never an unguarded HTTP client.
