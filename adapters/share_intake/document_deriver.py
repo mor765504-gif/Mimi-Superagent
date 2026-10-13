@@ -162,12 +162,14 @@ class NativeDocumentDeriver:
                     result = _refusal('failed', 'chatgpt_snapshot_unparseable')
             elif (material.source_ref.get('source') in ('wechat','xiaohongshu') and material.mime=='text/html'
                   or material.source_ref.get('source')=='douyin' and material.mime in ('text/html','application/json')
-                  or material.source_ref.get('source') in ('x','reddit') and material.mime=='application/json'):
+                  or material.source_ref.get('source') in ('x','reddit') and material.mime=='application/json'
+                  or material.source_ref.get('source') in ('instagram','bilibili') and material.mime in ('text/html','application/json')):
                 from adapters.multimodal.intake import _load_material,_IntakeError
                 from adapters.link_intake.providers import wechat,xiaohongshu,x,reddit
                 from . import douyin_host
+                from .av_content import InstagramDocument,OpusDocument
                 from adapters.link_intake.completeness import validate_completeness,required_complete
-                source=material.source_ref['source'];module={'wechat':wechat,'xiaohongshu':xiaohongshu,'douyin':douyin_host,'x':x,'reddit':reddit}[source]
+                source=material.source_ref['source'];module={'wechat':wechat,'xiaohongshu':xiaohongshu,'douyin':douyin_host,'x':x,'reddit':reddit,'instagram':InstagramDocument,'bilibili':OpusDocument}[source]
                 source_id=material.source_ref['source_id']
                 try:
                     raw,_,_=_load_material(material,host_ctx=context)

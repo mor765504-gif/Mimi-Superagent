@@ -375,6 +375,11 @@ class MediaProvider:
         self.fallback_resolution=None;self.fallback_validations={};self.fallback_descriptions={}
         source_error=None
         self.supplemented_assets=set();self.source_content_missing=False
+        if self.source=='bilibili':
+            from .bilibili_opus import select_url
+            if select_url(url) is not None:
+                fallback=self.provider.resolve(url,host_ctx);fallback.validate()
+                self.fallback_resolution=fallback;return fallback
         if self.prefer_source_content:
             try:
                 fallback=self.provider.resolve(url,host_ctx);fallback.validate()
@@ -635,7 +640,11 @@ def secure_ydl_class(fetcher):
                         finally:session.close()
                     adapter.close=close
                     if not 200<=adapter.status<300:raise HTTPError(adapter)
-                    original_read=adapter.read;total=0
+                    original_read=adapter.read;total=0;catalog_bytes=[]
+                    from urllib.parse import parse_qs
+                    query=parse_qs(parsed.query)
+                    capture_catalog=(parsed.scheme=='https' and parsed.hostname=='api.bilibili.com'
+                        and parsed.path=='/x/player/wbi/v2' and len(query.get('cid',[]))==1)
                     def read(amt=None):
                         nonlocal total
                         fetcher._check_deadline()
@@ -645,6 +654,13 @@ def secure_ydl_class(fetcher):
                             total+=len(block)
                             if total>fetcher.max_bytes:adapter.close();raise FetchError('size_limit')
                             blocks.append(block)
+                            if capture_catalog:
+                                catalog_bytes.append(block)
+                                if total>2*1024*1024:raise FetchError('size_limit')
+                                if not block:
+                                    cid=query['cid'][0];bvid=query.get('bvid',[None])[0]
+                                    if cid.isdecimal():
+                                        fetcher.aux_catalogs.append(dict(cid=int(cid),bvid=bvid,raw=b''.join(catalog_bytes)))
                             fetcher._check_deadline()
                             if amt is not None or not block:break
                         return b''.join(blocks)
@@ -709,6 +725,7 @@ def _video_worker(url,source,task,max_bytes,deadline,ffmpeg,ffprobe):
         if not Path(ffmpeg).is_file() or not Path(ffprobe).is_file():raise MediaError('media_tools_missing')
         policy=SecureFetcher(task,max_bytes=max_bytes,deadline=deadline)
         policy.media_events=[]
+        policy.aux_catalogs=[]
         YDL=secure_ydl_class(policy)
         opts=ydl_options(task,source,max_bytes,ffmpeg)
         from yt_dlp.networking.impersonate import ImpersonateTarget
@@ -744,11 +761,19 @@ def _video_worker(url,source,task,max_bytes,deadline,ffmpeg,ffprobe):
                 deadline=deadline,expected_duration=info.get('duration'),ffmpeg=ffmpeg,ffprobe=ffprobe,max_bytes=max_bytes)
             streams=validation['streams'];audio=validation['audio_observed']
             phase('validate','ok',validation=validation)
+            from .auxiliary_capture import capture_auxiliary
+            try:auxiliary,aux_artifacts=capture_auxiliary(info,url,source,policy,task,catalogs=policy.aux_catalogs)
+            except (ValueError,OSError):auxiliary=None;aux_artifacts=[]
             (task/'metadata.json').write_text(json.dumps(clean_metadata(info,url),ensure_ascii=False,allow_nan=False))
+            manifest=video_manifest(validation,task)
+            if auxiliary is not None:
+                manifest['artifacts'].extend(aux_artifacts)
+                manifest['expected']['text']=auxiliary['expected_subtitles']
+                manifest.setdefault('missing_reasons',{})['text']=auxiliary['missing_reasons']
         return dict(status='ok',representation='video+audio' if audio else 'video',phases=phases,
                     bytes=validation['bytes'],sha256=validation['sha256'],duration=validation['duration'],
                     streams=streams,audio_expected=validation['audio_expected'],audio_observed=audio,
-                    validation=validation,captured_manifest=video_manifest(validation,task))
+                    validation=validation,captured_manifest=manifest,auxiliary=auxiliary)
     except Exception as exc:
         reason=exc.reason if isinstance(exc,MediaError) else (str(exc) if exc.__class__.__name__=='MediaValidationError' else failure_reason(exc))
         phase(current,'failed',reason=reason,http=getattr(locals().get('policy'),'media_events',[]))

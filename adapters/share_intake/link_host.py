@@ -195,7 +195,7 @@ class LinkHost:
             fetcher=MediaStageFetcher(fetcher)
         providers = provider_registry(fetcher, locators, clock=self.clock)
         from .content_export import ContentProvider
-        content_sources=('wechat','xiaohongshu','x','reddit')
+        content_sources=('wechat','xiaohongshu','x','reddit','instagram','bilibili')
         providers=ProviderRegistry({name:ContentProvider(provider,fetcher,
             ffmpeg=self.media_backend.ffmpeg if self.media_backend else '/usr/bin/ffmpeg',
             ffprobe=self.media_backend.ffprobe if self.media_backend else '/usr/bin/ffprobe')
@@ -211,7 +211,7 @@ class LinkHost:
             from adapters.link_intake.media_backend import EXTRACTORS,MediaProvider
             binary_sources=tuple(name for name in providers.providers if name in EXTRACTORS)
             providers=ProviderRegistry({name:MediaProvider(name,provider,self.media_backend,fetcher,locators,media_phases,
-                prefer_source_content=name in ('x','reddit'))
+                prefer_source_content=name in ('x','reddit','instagram'))
                 if name in binary_sources else provider for name,provider in providers.providers.items()})
         retention = Retention(self.retention_root, authority, existing_records=_SnapshotRecords(share.store))
         from .document_deriver import NativeDocumentDeriver
