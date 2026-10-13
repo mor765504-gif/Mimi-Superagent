@@ -104,20 +104,23 @@ def inspect_page(body,source_id):
 class DouyinGuest:
     """Normal response-only allowlisted cookies; never constructed from user input."""
     def __init__(self):
-        self._cookies={};self._signed_url=None;self._signed_headers={};self._observations=[]
+        self._cookies={};self._signed_url=None;self._signed_headers={};self._observations=[];self._sequence=0
     def __repr__(self):return 'DouyinGuest(values=private)'
     def __enter__(self):return self
     def __exit__(self,*args):self.clear()
     def clear(self):
-        self._cookies.clear();self._signed_url=None;self._signed_headers.clear();self._observations.clear()
-    def presence(self):return sorted(self._cookies)
+        self._cookies.clear();self._signed_url=None;self._signed_headers.clear();self._observations.clear();self._sequence=0
+    def presence(self):return sorted({key[2] for key in self._cookies})
     def observations(self):return [dict(item) for item in self._observations]
     def observations_for(self,url):
-        result=self.observations();active=self.cookie_values_for(url)
-        for name,(_,_,_,expires) in self._cookies.items():
-            if name not in active:
+        result=self.observations();active={item[0] for item in self._selected_for(url).values()}
+        for identity,(_,_,expires,_) in self._cookies.items():
+            domain,path,name=identity
+            if identity not in active:
                 reason=('origin_not_allowed' if not _origin(url) else
-                        'expired' if expires is not None and expires<=time.time() else 'path_scope_mismatch')
+                        'expired' if expires is not None and expires<=time.time() else
+                        'path_scope_mismatch' if not self._path_matches(urlsplit(url).path or '/',path) else
+                        'less_specific_instance')
                 result.append(dict(name=name,decision='not_sent',reason=reason))
         return result
     def _record(self,name,decision,reason):
@@ -152,16 +155,14 @@ class DouyinGuest:
                 path=morsel['path']
                 if not path.startswith('/') or any(ord(c)<32 or ord(c)==127 for c in path):
                     self._record(name,'rejected','path_invalid');continue
-                val=morsel.value
-                if not val or not val.isascii() or any(ord(c)<32 or ord(c)==127 for c in val):
-                    self._record(name,'rejected','value_invalid');continue
+                identity=(domain,path,name)
                 expires=None
                 if morsel['max-age']:
                     try:age=int(morsel['max-age'])
                     except ValueError:
                         self._record(name,'rejected','expiry_invalid');continue
                     if age<=0:
-                        self._cookies.pop(name,None);self._record(name,'rejected','expired');continue
+                        self._cookies.pop(identity,None);self._record(name,'rejected','expired');continue
                     try:expires=time.time()+age
                     except OverflowError:
                         self._record(name,'rejected','expiry_invalid');continue
@@ -170,19 +171,43 @@ class DouyinGuest:
                     except (ValueError,TypeError,OverflowError):
                         self._record(name,'rejected','expiry_invalid');continue
                     if expires<=time.time():
-                        self._cookies.pop(name,None);self._record(name,'rejected','expired');continue
+                        self._cookies.pop(identity,None);self._record(name,'rejected','expired');continue
+                # Empty values are valid expiry/deletion instructions. Only a
+                # surviving, non-deletion identity needs a usable value.
+                val=morsel.value
+                if not val or not val.isascii() or any(ord(c)<32 or ord(c)==127 for c in val):
+                    self._record(name,'rejected','value_invalid');continue
                 if len(val)>4096:raise DouyinError('cookie_too_large')
-                self._cookies[name]=(val,morsel.coded_value,path,expires)
+                previous=self._cookies.get(identity)
+                order=previous[3] if previous is not None else self._sequence
+                self._sequence+=1
+                self._cookies[identity]=(val,morsel.coded_value,expires,order)
                 self._record(name,'accepted','native_cookie_valid')
         if not present:self._record(None,'absent','set_cookie_not_present')
-    def cookie_values_for(self,url):
+    @staticmethod
+    def _path_matches(request_path,cookie_path):
+        return request_path==cookie_path or (request_path.startswith(cookie_path)
+            and (cookie_path.endswith('/') or request_path[len(cookie_path):].startswith('/')))
+    def _selected_for(self,url):
+        """One instance/name: longest RFC-matching path, then specific domain.
+
+        Same-key replacement preserves creation order. Domain specificity and
+        earliest creation break ties, avoiding duplicate ambiguous name values.
+        Both Cookie serialization and native signing consume this selection.
+        """
         if not _origin(url):return {}
         path=urlsplit(url).path or '/';result={}
-        for name,(val,coded,cookie_path,expires) in self._cookies.items():
+        for identity,data in self._cookies.items():
+            domain,cookie_path,name=identity;val,coded,expires,order=data
             if expires is not None and expires<=time.time():continue
-            if path!=cookie_path and not path.startswith(cookie_path if cookie_path.endswith('/') else cookie_path+'/'):continue
-            result[name]=val
+            if not self._path_matches(path,cookie_path):continue
+            previous=result.get(name)
+            rank=(len(cookie_path),len(domain),-order)
+            if previous is None or rank>(len(previous[0][1]),len(previous[0][0]),-previous[1][3]):
+                result[name]=(identity,data)
         return result
+    def cookie_values_for(self,url):
+        return {name:item[1][0] for name,item in self._selected_for(url).items()}
     def bind_signed(self,url,headers):
         if not _origin(url) or urlsplit(url).path!=urlsplit(DETAIL_URL).path:
             raise DouyinError('signed_origin_invalid')
@@ -190,10 +215,14 @@ class DouyinGuest:
     def request_headers(self,url):
         if not _origin(url):return {}
         result={'User-Agent':USER_AGENT}
-        active=self.cookie_values_for(url)
+        active=self._selected_for(url)
         if active:
-            result['Cookie']='; '.join(name+'='+self._cookies[name][1] for name in sorted(active))
-        if url==self._signed_url:result.update(self._signed_headers)
+            result['Cookie']='; '.join(name+'='+active[name][1][1] for name in sorted(active))
+        if url==self._signed_url:
+            selected=active.get('UIFID_TEMP')
+            if selected is None or self._signed_headers.get('uifid')!=selected[1][0]:
+                raise DouyinError('guest_signature_mismatch')
+            result.update(self._signed_headers)
         return result
 
 
@@ -265,10 +294,16 @@ class DouyinBackend:
         if self.transport_factory is DouyinGuestTransport and type(self.fetcher.transport) is not PinnedHTTPTransport:
             raise DouyinError('custom_transport_requires_host_factory')
         with DouyinGuest() as guest:
+            import os
+            os.close(self.fetcher._root_fd())
             transport=self.transport_factory(guest)
             page_fetcher=SecureFetcher(self.fetcher.root,resolver=self.fetcher.resolver,transport=transport,
                 clock=self.fetcher.clock,max_bytes=min(self.fetcher.max_bytes,2*1024*1024),
                 max_redirects=self.fetcher.max_redirects,deadline=self.fetcher.deadline)
+            # Cloning policy must not turn a replaced pathname into a newly
+            # trusted directory. Every child read/write retains the host inode.
+            page_fetcher.root_identity=self.fetcher.root_identity
+            os.close(page_fetcher._root_fd())
             body,digest=self._body(page_fetcher,url,'text/html')
             if source_id is None:
                 final=source_url(getattr(transport,'last_url',None))

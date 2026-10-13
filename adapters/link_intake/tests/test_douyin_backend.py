@@ -91,6 +91,63 @@ class GuestJarTests(unittest.TestCase):
           ('Set-Cookie','UIFID_TEMP=refused; Domain=.douyin.com; Path=/; Secure')],403))
         self.assertNotIn('UIFID_TEMP',guest.presence())
 
+    def set_cookie(self,guest,*headers):
+        guest.observe('https://www.douyin.com/video/123',self.response([('Set-Cookie',h) for h in headers]))
+
+    def test_empty_expiry_removes_an_existing_root_cookie(self):
+        media=self.module()
+        for expiry in ('Max-Age=0','Expires=Thu, 01 Jan 1970 00:00:00 GMT'):
+            with self.subTest(expiry=expiry):
+                guest=media.DouyinGuest()
+                self.set_cookie(guest,'UIFID_TEMP=old-synthetic; Domain=.douyin.com; Path=/; Secure')
+                self.set_cookie(guest,'UIFID_TEMP=; Domain=.douyin.com; Path=/; Secure; '+expiry)
+                self.assertEqual(guest.cookie_values_for(media.DETAIL_URL),{})
+                self.assertNotIn('Cookie',guest.request_headers(media.DETAIL_URL))
+
+    def test_empty_deletion_value_removes_only_its_domain_path_identity(self):
+        media=self.module()
+        for expiry in ('Max-Age=0','Expires=Thu, 01 Jan 1970 00:00:00 GMT'):
+            with self.subTest(expiry=expiry):
+                guest=media.DouyinGuest()
+                self.set_cookie(guest,'UIFID_TEMP=root-synthetic; Domain=.douyin.com; Path=/; Secure',
+                    'UIFID_TEMP=video-synthetic; Domain=.douyin.com; Path=/video/; Secure')
+                self.set_cookie(guest,'UIFID_TEMP=; Domain=.douyin.com; Path=/video/; Secure; '+expiry)
+                self.assertEqual(guest.cookie_values_for(media.DETAIL_URL),{'UIFID_TEMP':'root-synthetic'})
+                self.assertEqual(guest.cookie_values_for('https://www.douyin.com/video/123'),{'UIFID_TEMP':'root-synthetic'})
+                self.set_cookie(guest,'UIFID_TEMP=; Domain=.douyin.com; Path=/; Secure; '+expiry)
+                self.assertEqual(guest.cookie_values_for(media.DETAIL_URL),{})
+                self.assertNotIn('Cookie',guest.request_headers(media.DETAIL_URL))
+
+    def test_same_name_specific_path_does_not_replace_root_cookie(self):
+        media=self.module();guest=media.DouyinGuest()
+        self.set_cookie(guest,'UIFID_TEMP=root-synthetic; Domain=.douyin.com; Path=/; Secure',
+            'UIFID_TEMP=video-synthetic; Domain=.douyin.com; Path=/video; Secure')
+        self.assertEqual(guest.cookie_values_for(media.DETAIL_URL),{'UIFID_TEMP':'root-synthetic'})
+        self.assertEqual(guest.cookie_values_for('https://www.douyin.com/video/123'),{'UIFID_TEMP':'video-synthetic'})
+        self.assertEqual(guest.cookie_values_for('https://www.douyin.com/videos'),{'UIFID_TEMP':'root-synthetic'})
+
+    def test_domain_specific_cookie_deletion_preserves_other_identity(self):
+        media=self.module();guest=media.DouyinGuest()
+        self.set_cookie(guest,'UIFID_TEMP=domain-synthetic; Domain=.douyin.com; Path=/; Secure',
+            'UIFID_TEMP=host-synthetic; Domain=www.douyin.com; Path=/; Secure')
+        self.assertEqual(guest.cookie_values_for(media.DETAIL_URL),{'UIFID_TEMP':'host-synthetic'})
+        self.set_cookie(guest,'UIFID_TEMP=; Domain=www.douyin.com; Path=/; Secure; Max-Age=0')
+        self.assertEqual(guest.cookie_values_for(media.DETAIL_URL),{'UIFID_TEMP':'domain-synthetic'})
+
+    def test_detail_cookie_and_signature_use_same_selected_instance(self):
+        media=self.module();guest=media.DouyinGuest()
+        self.set_cookie(guest,'UIFID_TEMP=root-synthetic; Domain=.douyin.com; Path=/; Secure',
+            'UIFID_TEMP=api-synthetic; Domain=.douyin.com; Path=/aweme/; Secure')
+        query,headers=media.sign_detail('123',guest.cookie_values_for(media.DETAIL_URL),timestamp=1700000000)
+        signed=media.DETAIL_URL+'?'+query;guest.bind_signed(signed,headers)
+        outgoing=guest.request_headers(signed)
+        self.assertEqual(outgoing['uifid'],'api-synthetic')
+        self.assertEqual(outgoing['Cookie'],'UIFID_TEMP=api-synthetic')
+        self.assertEqual(parse_qs(urlsplit(signed).query)['uifid'],['api-synthetic'])
+        self.set_cookie(guest,'UIFID_TEMP=; Domain=.douyin.com; Path=/aweme/; Secure; Max-Age=0')
+        with self.assertRaisesRegex(media.DouyinError,'guest_signature_mismatch'):
+            guest.request_headers(signed)
+
 class SigningTests(unittest.TestCase):
     def module(self):
         self.assertIsNotNone(importlib.util.find_spec('adapters.link_intake.douyin_signing'),
@@ -181,6 +238,31 @@ class InvocationTests(unittest.TestCase):
                 backend.resolve('https://www.douyin.com/video/6961737553342991651')
         self.assertEqual(len(calls),1);self.assertEqual(holder[0].presence(),[])
 
+    def test_replaced_staging_inode_is_not_retrusted_by_child_fetcher(self):
+        from adapters.link_intake.fetch import FetchError
+        import os,shutil
+        backend,calls,holder=self.backend('inline');path=backend.fetcher.root
+        saved=path.with_name(path.name+'-original');path.rename(saved);path.mkdir(mode=0o700)
+        self.addCleanup(shutil.rmtree,saved)
+        with self.assertRaisesRegex(FetchError,'staging_changed'):
+            os.close(backend.fetcher._root_fd())
+        with self.assertRaisesRegex(FetchError,'staging_changed'):
+            backend.resolve('https://www.douyin.com/video/6961737553342991651')
+        self.assertEqual(calls,[])
+
+    def test_inode_swap_during_child_construction_retains_host_identity(self):
+        from adapters.link_intake.fetch import FetchError
+        import shutil
+        backend,calls,holder=self.backend('inline');path=backend.fetcher.root
+        original_factory=backend.transport_factory;saved=path.with_name(path.name+'-original')
+        def swapping_factory(guest):
+            path.rename(saved);path.mkdir(mode=0o700);self.addCleanup(shutil.rmtree,saved)
+            return original_factory(guest)
+        backend.transport_factory=swapping_factory
+        with self.assertRaisesRegex(FetchError,'staging_changed'):
+            backend.resolve('https://www.douyin.com/video/6961737553342991651')
+        self.assertEqual(calls,[]);self.assertEqual(holder[0].presence(),[])
+
 class ShortLinkTests(unittest.TestCase):
     def test_checked_redirect_is_an_identity_hint_not_a_second_page_fetch(self):
         from adapters.link_intake import douyin_backend as media
@@ -232,6 +314,8 @@ class GuestObservationTests(unittest.TestCase):
     def test_signing_headers_never_cross_origin_or_bind_another_query(self):
         from adapters.link_intake import douyin_backend as media
         guest=media.DouyinGuest();url=media.DETAIL_URL+'?aweme_id=123'
+        guest.observe('https://www.douyin.com/video/123',SimpleNamespace(status=200,header_fields=(
+            ('Set-Cookie','UIFID_TEMP=synthetic-signing-id; Domain=.douyin.com; Path=/; Secure'),)))
         guest.bind_signed(url,{'uifid':'synthetic-signing-id','x-secsdk-web-signature':'synthetic-signature'})
         self.assertIn('uifid',guest.request_headers(url))
         self.assertNotIn('uifid',guest.request_headers(media.DETAIL_URL+'?aweme_id=124'))
