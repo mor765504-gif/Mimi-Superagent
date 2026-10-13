@@ -68,7 +68,7 @@ def read_adopted_snapshot(store,file,*,deadline=None):
         os.close(rfd)
 
 
-def assemble_offline(module,parsed,completeness,provider,candidate_files,positions,store):
+def assemble_offline(module,parsed,completeness,provider,candidate_files,positions,store,*,article_node=None):
     paths={};resources={};valid=[]
     deadline=provider.fetcher.deadline
     _deadline(deadline)
@@ -84,17 +84,24 @@ def assemble_offline(module,parsed,completeness,provider,candidate_files,positio
         name='assets/'+aid+'.'+ext
         resources[name]=read_adopted_snapshot(store,file,deadline=deadline);paths[aid]=name
         if asset['role']=='content':valid.append(asset)
-    rendered=module.render_offline(parsed,paths)
+    render_args={'deadline':deadline,'node_binary':article_node} if parsed.get('source')=='x' else {}
+    rendered=module.render_offline(parsed,paths,**render_args)
     _deadline(deadline)
     result={k:(dict(v) if isinstance(v,dict) else list(v) if isinstance(v,list) else v)
             for k,v in completeness.items()}
     gaps=list(result['missing_reasons']);gaps=[g for g in gaps if g!='media_adoption_pending']
+    acquired_ids={a['asset_id'] for a in valid}
+    supplemental=getattr(provider,'supplemented_assets',set())
+    if supplemental and supplemental<=acquired_ids:
+        gaps=[g for g in gaps if g!='video_backend_required']
+        if all(a['url'] and a['mime'] or a['asset_id'] in acquired_ids for a in parsed['assets']):
+            gaps=[g for g in gaps if g!='media_source_unresolved']
     if rendered['missing_asset_ids']:gaps+=['offline_asset_missing:'+aid for aid in rendered['missing_asset_ids']]
     observed=len(valid);expected=result['media']['expected']
     source_audio_unknown=any(a['kind']=='video' and provider.validated_assets[positions.get(a['candidate_id'],a['candidate_id'])].get('audio_observed') is not True for a in valid)
     if source_audio_unknown:gaps.append('source_audio_unknown')
     if 'media' in result['required']:
-        unresolved=[g for g in gaps if g!='media_adoption_pending']
+        unresolved=[g for g in gaps if g!='media_adoption_pending' and not g.startswith(('body_','comment','article_body','quote_body','long_text_','source_text_'))]
         result['media']=dict(status='unknown' if expected is None or source_audio_unknown else
             'complete' if observed==expected and not unresolved else 'partial',expected=expected,observed=observed)
     result['missing_reasons']=list(dict.fromkeys(gaps))

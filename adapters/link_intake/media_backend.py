@@ -312,13 +312,17 @@ class MediaStageFetcher(SecureFetcher):
 
 class MediaProvider:
     """Try the library first, preserve the existing platform leaf on failure."""
-    def __init__(self,source,provider,backend,fetcher,locators,phases):
+    def __init__(self,source,provider,backend,fetcher,locators,phases,*,prefer_source_content=False):
         self.source,self.provider,self.backend=source,provider,backend
         self.fetcher,self.locators,self.phases=fetcher,locators,phases
         self.resolution=None;self.representation=None;self.captured_manifest=None;self.fallback_validations={}
         self.generated_metadata=None
         self.backend_status=None
         self.fallback_resolution=None;self.fallback_descriptions={}
+        self.prefer_source_content=prefer_source_content;self.source_content_missing=False
+
+    @property
+    def validated_assets(self):return self.fallback_validations
 
     def can_handle(self,url):
         if self.source=='tiktok':
@@ -329,6 +333,16 @@ class MediaProvider:
     def resolve(self,url,host_ctx):
         if not self.can_handle(url):raise MediaError('unsupported_platform')
         self.fallback_resolution=None;self.fallback_validations={};self.fallback_descriptions={}
+        source_error=None
+        self.supplemented_assets=set();self.source_content_missing=False
+        if self.prefer_source_content:
+            try:
+                fallback=self.provider.resolve(url,host_ctx);fallback.validate()
+                if fallback.source!=self.source:raise MediaError('source_binding_invalid')
+                self.fallback_resolution=fallback
+                return self._supplement_source_video(url,fallback)
+            except Exception as exc:
+                source_error=exc;self.source_content_missing=True
         try:
             with self.backend.task() as task:
                 result=self.backend.run(url,self.source,task,deadline=self.fetcher.deadline)
@@ -371,6 +385,7 @@ class MediaProvider:
             self.phases.extend(exc.phases)
             if not exc.phases:self.phases.append(dict(backend='ytdlp',phase='extract',status='failed',reason=exc.reason))
             self.phases.append(dict(backend='ytdlp',phase='fallback',status='running',reason=exc.reason,detail=exc.detail))
+        if source_error is not None:raise source_error
         try:
             fallback=self.provider.resolve(url,host_ctx)
         except Exception:
@@ -381,6 +396,42 @@ class MediaProvider:
         if fallback.source!=self.source:raise MediaError('source_binding_invalid')
         self.fallback_resolution=fallback
         return fallback
+
+    def _supplement_source_video(self,url,resolution):
+        """Keep the source capture; supplement one identified primary video."""
+        from dataclasses import replace
+        leaf=getattr(self.provider,'provider',self.provider)
+        captured=getattr(leaf,'_resolved_content',(None,None))
+        if captured[0]!=resolution:return resolution
+        parsed=captured[1]
+        targets=[a for a in parsed['assets'] if a['kind']=='video' and not a['url']
+                 and not a['asset_id'].startswith(('quote_','article_'))]
+        if len(targets)!=1:return resolution
+        try:
+            with self.backend.task() as task:
+                result=self.backend.run(url,self.source,task,deadline=self.fetcher.deadline)
+                self.phases.extend(result['phases'])
+                metadata=json.loads((task/'metadata.json').read_text())
+                if str(metadata.get('id'))!=resolution.source_id:raise MediaError('source_binding_invalid')
+                videos=[a for a in result['captured_manifest']['artifacts'] if a.get('axis')=='media'
+                        and a.get('role')=='original' and a.get('kind')=='video' and a.get('decode_status')=='ok']
+                if len(videos)!=1 or result.get('status','ok')!='ok':raise MediaError('media_incomplete')
+                artifact=videos[0];asset=targets[0]
+                if Path(artifact['filename']).name!=artifact['filename']:raise MediaError('output_invalid')
+                self.backend.check_output(task/artifact['filename'],task)
+                if len(resolution.candidates)>=64:raise MediaError('candidate_contract_limit')
+                end=resolution.candidates[0].expires_at
+                candidate=Candidate(asset['candidate_id'],'video',artifact['mime'],asset['asset_id']+'.mp4',
+                    self.locators.issue(url,end),end)
+                stage=self.fetcher.register(candidate,task/artifact['filename'])
+                if stage.sha256!=artifact['sha256'] or stage.bytes!=artifact['bytes']:raise MediaError('staged_file_changed')
+                resolution=replace(resolution,candidates=(*resolution.candidates,candidate));resolution.validate()
+                self.supplemented_assets={asset['asset_id']}
+                self.fallback_resolution=resolution;leaf._resolved_content=(resolution,parsed)
+                return resolution
+        except Exception as exc:
+            self.phases.append(dict(backend='ytdlp',phase='source_video',status='unavailable',reason=failure_reason(exc)))
+            return resolution
 
     def describe_candidates(self,resolution):
         if resolution!=self.resolution:

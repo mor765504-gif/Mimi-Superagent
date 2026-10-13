@@ -159,23 +159,28 @@ class NativeDocumentDeriver:
                 except (ValueError, UnicodeError):
                     result = _refusal('failed', 'chatgpt_snapshot_unparseable')
             elif (material.source_ref.get('source') in ('wechat','xiaohongshu') and material.mime=='text/html'
-                  or material.source_ref.get('source')=='douyin' and material.mime in ('text/html','application/json')):
+                  or material.source_ref.get('source')=='douyin' and material.mime in ('text/html','application/json')
+                  or material.source_ref.get('source') in ('x','reddit') and material.mime=='application/json'):
                 from adapters.multimodal.intake import _load_material,_IntakeError
-                from adapters.link_intake.providers import wechat,xiaohongshu
+                from adapters.link_intake.providers import wechat,xiaohongshu,x,reddit
                 from . import douyin_host
                 from adapters.link_intake.completeness import validate_completeness,required_complete
-                source=material.source_ref['source'];module={'wechat':wechat,'xiaohongshu':xiaohongshu,'douyin':douyin_host}[source]
+                source=material.source_ref['source'];module={'wechat':wechat,'xiaohongshu':xiaohongshu,'douyin':douyin_host,'x':x,'reddit':reddit}[source]
                 source_id=material.source_ref['source_id']
                 try:
                     raw,_,_=_load_material(material,host_ctx=context)
-                    parsed=module.parse_original(raw,source_id)
-                    completeness=validate_completeness(module.original_completeness(raw,source_id),material.sha256)
-                    canonical={k:parsed[k] for k in ('source','source_id','title','author','published_at','note_type') if k in parsed}
+                    parse_args={'deadline':self.deadline} if source=='reddit' else {}
+                    parsed=module.parse_original(raw,source_id,**parse_args)
+                    completeness=validate_completeness(module.original_completeness(raw,source_id,**parse_args),material.sha256)
+                    if source=='x' and completeness['media']['expected'] is not None:
+                        completeness['media']['expected']=sum(a['role']=='content' for a in parsed['assets'])
+                    canonical={k:parsed[k] for k in ('source','source_id','title','author','published_at','note_type','status_id','thread_scope','comment_scope','comments_complete','observed_comment_ids','more_ranges') if k in parsed}
                     canonical['source_snapshot_sha256']=material.sha256
                     canonical['assets']=[{k:a[k] for k in ('asset_id','candidate_id','position','kind','role') if k in a} for a in parsed['assets']]
                     self.content_documents[material.sha256]=(module,parsed)
+                    render_args={'deadline':self.deadline,'node_binary':self.article_node} if source=='x' else {}
                     result=CapabilityResult('ok' if required_complete(completeness) else 'partial',
-                        dict(text=module.to_markdown(parsed),canonical=canonical,format='markdown',
+                        dict(text=module.to_markdown(parsed,**render_args),canonical=canonical,format='markdown',
                             parser=source+'_public_content',completeness=completeness),
                         (),tuple(completeness['missing_reasons']),(),None)
                 except _IntakeError as exc:result=_refusal(exc.status,exc.gap)

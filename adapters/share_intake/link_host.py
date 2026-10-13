@@ -152,7 +152,7 @@ MESSAGES = {
 
 
 class LinkHost:
-    def __init__(self, fetcher, core, blob_root, retention_root, *, clock=None,media_backend=None,douyin_backend_factory=None,article_node=None):
+    def __init__(self, fetcher, core, blob_root, retention_root, *, clock=None,media_backend=None,douyin_backend_factory=None,article_node=None,social_context=None):
         self.fetcher, self.core = fetcher, core
         self.blob_root, self.retention_root = Path(blob_root), Path(retention_root)
         self.clock = clock or (lambda: datetime.now(timezone.utc))
@@ -161,6 +161,11 @@ class LinkHost:
         self.douyin_backend_factory=douyin_backend_factory
         from .article_runtime import configured_node
         self.article_node=configured_node(article_node)
+        self.social_context=dict(social_context or {})
+        if (not set(self.social_context)<={'x_content_source','reddit_comment_scope'}
+                or self.social_context.get('x_content_source','oembed') not in ('oembed','syndication')
+                or self.social_context.get('reddit_comment_scope','loaded_snapshot') not in ('none','loaded_snapshot')):
+            raise ValueError('social_host_context_invalid')
         if not self.blob_root.is_absolute() or not self.blob_root.is_dir() or self.blob_root.resolve() != self.blob_root:
             raise ValueError('link_blob_root_invalid')
 
@@ -190,7 +195,7 @@ class LinkHost:
             fetcher=MediaStageFetcher(fetcher)
         providers = provider_registry(fetcher, locators, clock=self.clock)
         from .content_export import ContentProvider
-        content_sources=('wechat','xiaohongshu')
+        content_sources=('wechat','xiaohongshu','x','reddit')
         providers=ProviderRegistry({name:ContentProvider(provider,fetcher,
             ffmpeg=self.media_backend.ffmpeg if self.media_backend else '/usr/bin/ffmpeg',
             ffprobe=self.media_backend.ffprobe if self.media_backend else '/usr/bin/ffprobe')
@@ -205,7 +210,8 @@ class LinkHost:
         if self.media_backend is not None:
             from adapters.link_intake.media_backend import EXTRACTORS,MediaProvider
             binary_sources=tuple(name for name in providers.providers if name in EXTRACTORS)
-            providers=ProviderRegistry({name:MediaProvider(name,provider,self.media_backend,fetcher,locators,media_phases)
+            providers=ProviderRegistry({name:MediaProvider(name,provider,self.media_backend,fetcher,locators,media_phases,
+                prefer_source_content=name in ('x','reddit'))
                 if name in binary_sources else provider for name,provider in providers.providers.items()})
         retention = Retention(self.retention_root, authority, existing_records=_SnapshotRecords(share.store))
         from .document_deriver import NativeDocumentDeriver
@@ -217,7 +223,7 @@ class LinkHost:
             fetcher.verify(stage)
             return fetcher.root/stage.name
         service = LinkIntakeService(providers, fetcher, self.core, retention, binding, locators, clock=self.clock,
-            provider_context={'capture_original':True},
+            provider_context={'capture_original':True,**self.social_context},
             binary_validation_sources=binary_sources+content_sources,
             input_validator=validate_link_input,
             deriver=NativeDocumentDeriver(fetcher.root if narrow else self.blob_root,binding,target[1],
@@ -281,7 +287,8 @@ class LinkHost:
                 if adopted.status != 'ok':
                     continue
                 adopted_ids.add(candidate.candidate_id)
-                if description is not None:completeness=description
+                if description is not None and not (resolution.source in content_sources and candidate.kind in ('image','video','audio')):
+                    completeness=description
                 original = retention.get(adopted.result, binding, 'export')
                 stage=service._staged[acquired.result]['stage']
                 if narrow:
@@ -373,7 +380,7 @@ class LinkHost:
                 module,parsed=content_document
                 try:
                     html,bundle,completeness=assemble_offline(module,parsed,completeness,provider,
-                        candidate_files,plan['positions'],share.store)
+                        candidate_files,plan['positions'],share.store,article_node=self.article_node)
                     exports=[('offline.zip',bundle,'application/zip','derived_bundle')]
                     # Resource-bearing HTML is an index inside the ZIP. Sending
                     # it alone would leave relative image/video paths broken.
@@ -404,6 +411,10 @@ class LinkHost:
                 manifest['source_snapshot_sha256']=None
                 manifest['artifacts']=[a for a in manifest['artifacts'] if a.get('candidate_id') in adopted_ids]
                 completeness=validate_completeness(media_completeness(manifest),None)
+                if resolution.source in ('x','reddit'):
+                    completeness['required']=list(dict.fromkeys(['text',*completeness['required']]))
+                    completeness['text']=dict(status='unknown',expected=None,observed=None)
+                    completeness['missing_reasons'].append('social_source_content_unavailable')
                 if provider.backend_status!='ok' or any(p.get('status') in ('failed','partial') for p in media_phases):
                     completeness['missing_reasons'].append('media_backend_incomplete')
                     if completeness['media']['status']=='complete':completeness['media']['status']='partial'
@@ -436,7 +447,12 @@ class LinkHost:
                     if representation=='derived_manifest':completeness['manifest_sha256']=meta['content_sha256']
                 receipts.extend({k:p[k] for k in ('backend','phase','status','reason') if k in p} for p in media_phases)
             elif resolution.source in binary_sources:
-                completeness=provider.describe_fallback(resolution,adopted_ids)
+                if content_document is None:completeness=provider.describe_fallback(resolution,adopted_ids)
+            if resolution.source in ('x','reddit') and content_document is None:
+                if completeness is None:completeness=unknown_completeness(resolution,files,plan)
+                completeness['required']=list(dict.fromkeys(['text',*completeness['required']]))
+                completeness['text']=dict(status='unknown',expected=None,observed=None)
+                completeness['missing_reasons'].append('social_source_content_unavailable');derivation_complete=False
             originals=[f for f in files if f.get('material_ref')]
             acquired_all=len(adopted_ids)==len(plan['selected']) and bool(adopted_ids)
             if completeness is None:completeness=unknown_completeness(resolution,files,plan)

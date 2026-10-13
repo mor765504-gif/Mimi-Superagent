@@ -38,7 +38,7 @@ def fixture_resolver(*args):
 
 class _IntakeHarness(unittest.TestCase):
     def exercise(self, body, tool='link_intake_create', transport=None, chat=None, url=URL,
-                 resolver=fixture_resolver,live=False,media_backend_factory=None,douyin_backend_factory=None):
+                 resolver=fixture_resolver,live=False,media_backend_factory=None,douyin_backend_factory=None,social_context=None,article_node=None):
         if live:
             self.assertIsNot(resolver,fixture_resolver,'live must use an explicit real DNS resolver')
             self.assertTrue(callable(resolver))
@@ -56,7 +56,7 @@ class _IntakeHarness(unittest.TestCase):
         fetcher = SecureFetcher(stage, resolver=resolver, transport=transport)
         host = LinkHost(fetcher, CoreClient(root/'h.sock'), root/'blobs', root/'refs',
                         media_backend=media_backend_factory(stage) if media_backend_factory else None,
-                        douyin_backend_factory=douyin_backend_factory)
+                        douyin_backend_factory=douyin_backend_factory,social_context=social_context,article_node=article_node)
         share = ShareIntake(SnapshotStore(root/'cache'), SECRET, 'http://127.0.0.1',
             CoreClient(root/'p.sock'), channels={'link': (LocalSink(), 'local-test')}, link_host=host, chat=chat)
         self.share=share
