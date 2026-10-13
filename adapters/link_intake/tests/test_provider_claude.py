@@ -119,3 +119,33 @@ class ClaudeTests(unittest.TestCase):
         c, url, s = f.capture
         with self.assertRaises(ProviderResolutionError):
             p.validate_original(r, replace(c, mime='text/html'), s)
+
+    def test_redirected_foreign_cross_snapshot_and_non_api_bytes_never_claim_requested_id(self):
+        other='22222222-2222-2222-2222-222222222222'
+        value=json.loads(snapshot());value.pop('snapshot_uuid',None)
+        raw=json.dumps(value).encode()
+        class Redirect(Transport):
+            def __init__(self,target):super().__init__();self.target=target
+            def open(self,url,addresses):
+                self.calls.append(url)
+                return Response(b'',302,{'location':self.target}) if len(self.calls)==1 else Response(raw)
+        for target in ('https://example.org/unrelated.json',snapshot_url(other),URL):
+            for capture in (True,False):
+                p,f,_=self.host();f.transport=Redirect(target)
+                with self.subTest(target=target,capture=capture),self.assertRaises((ProviderResolutionError,FetchError)):
+                    p.resolve(URL,{'capture_original':capture})
+                self.assertEqual(list(f.root.iterdir()),[])
+
+    def test_noncapture_refetch_final_identity_is_revalidated(self):
+        p,f,t=self.host();r=p.resolve(URL,{})
+        c=r.candidates[0]
+        stage=f.fetch(c,p.locators.resolve(c.locator,binding=p.locators.binding))
+        bad=replace(stage,effective_url='https://example.org/unrelated.json')
+        with self.assertRaises(ProviderResolutionError):p.validate_original(r,c,bad)
+
+    def test_expected_api_url_without_snapshot_uuid_and_reordered_query_is_valid(self):
+        p,f,t=self.host();value=json.loads(snapshot());value.pop('snapshot_uuid',None)
+        t.raw=json.dumps(value).encode()
+        r=p.resolve(URL,{'capture_original':True});c,url,stage=f.capture
+        expected='https://claude.ai/api/chat_snapshots/'+SID+'?render_all_tools=true&rendering_mode=messages'
+        p.validate_original(r,c,replace(stage,effective_url=expected))

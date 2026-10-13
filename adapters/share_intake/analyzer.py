@@ -83,7 +83,10 @@ def _attempt_id(response_id):
 
 
 class AnalyzerError(Exception):
-    pass
+    def __init__(self,message,*,usage=None,response_bytes=None,response_status=None):
+        super().__init__(message)
+        # Private in-process accounting only; never stringify the response body.
+        self.usage=usage;self.response_bytes=response_bytes;self.response_status=response_status
 
 
 MAX_RESPONSE_BYTES=4*1024*1024
@@ -114,11 +117,13 @@ def _read_response(resp,deadline):
             if sock is not None:sock.settimeout(remaining)
             reader=getattr(resp,'read1',None) or resp.read
             chunk=reader(min(65536,MAX_RESPONSE_BYTES-total+1))
-            _remaining(deadline)
             if not chunk:break
             total+=len(chunk)
             if total>MAX_RESPONSE_BYTES:raise AnalyzerError('analysis_response_size_limit')
             chunks.append(chunk)
+            if time.monotonic()>=deadline:
+                raise AnalyzerError('analysis_deadline',response_bytes=b''.join(chunks),
+                                    response_status=getattr(resp,'status',None))
         return b''.join(chunks)
     finally:timer.cancel()
 
@@ -186,20 +191,36 @@ class DeepSeekChat:
                            "messages": messages, **self._route}).encode("utf-8")
         timeout=min(self._timeout_s,_remaining(deadline)) if deadline is not None else self._timeout_s
         args=(self.base+'/chat/completions',{'Authorization':'Bearer '+self.api_key,'Content-Type':'application/json'},body,timeout)
-        status,raw=(self._post(*args,deadline=deadline) if self._post is urllib_post else self._post(*args))
-        if deadline is not None:_remaining(deadline)
+        try:status,raw=(self._post(*args,deadline=deadline) if self._post is urllib_post else self._post(*args))
+        except AnalyzerError as exc:
+            if exc.response_status==200 and isinstance(exc.response_bytes,bytes):
+                try:
+                    data=json.loads(exc.response_bytes)
+                    if isinstance(data,dict):exc.usage=self._usage(data,started_at)
+                except (ValueError,TypeError):pass
+            raise
         if status != 200:
             raise AnalyzerError("deepseek http %d" % status)  # the body is not echoed
         try:
             data = json.loads(raw)
-            content = data["choices"][0]["message"]["content"]
+            if not isinstance(data,dict):raise ValueError()
         except (ValueError, KeyError, IndexError, TypeError):
             raise AnalyzerError("deepseek returned an unreadable response") from None
-        usage = _pricing.price(_normalize.from_deepseek_usage(
+        usage=self._usage(data,started_at)
+        if deadline is not None and time.monotonic()>=deadline:
+            raise AnalyzerError('analysis_deadline',usage=usage)
+        try:
+            content=data['choices'][0]['message']['content']
+            if not isinstance(content,str):raise ValueError()
+        except (ValueError,KeyError,IndexError,TypeError):
+            raise AnalyzerError('deepseek returned an unreadable response',usage=usage) from None
+        return content, usage
+
+    def _usage(self,data,started_at):
+        return _pricing.price(_normalize.from_deepseek_usage(
             data.get("usage"), attempt_id=_attempt_id(data.get("id")), subsystem=SUBSYSTEM,
             provider=self.provider, requested_model=self.model, response_model=data.get("model"), request_id=data.get("id") or None,
             started_at=started_at))
-        return content, usage
 
 
 def _user_message(markdown, today):
@@ -224,18 +245,20 @@ def analyze(chat, markdown_bytes, snapshot_id, content_sha256, today, record_usa
     messages = [{"role": "system", "content": SYSTEM_PROMPT}, {"role": "user", "content": user}]
     def complete(messages):
         if deadline is not None:_remaining(deadline)
-        result=(chat.complete(messages,deadline=deadline) if isinstance(chat,DeepSeekChat) else chat.complete(messages))
+        try:result=(chat.complete(messages,deadline=deadline) if isinstance(chat,DeepSeekChat) else chat.complete(messages))
+        except AnalyzerError as exc:
+            if exc.usage is not None:record_usage(exc.usage)
+            raise
+        record_usage(result[1])
         if deadline is not None:_remaining(deadline)
         return result
     content, usage = complete(messages)
-    record_usage(usage)
     try:
         result = _parse(content, snapshot_id, content_sha256)
     except contracts.ProposalSchemaError as first:
         repair = messages + [{"role": "assistant", "content": content},
                              {"role": "user", "content": REPAIR_PROMPT % (first, str(content)[:4000])}]
         content, usage = complete(repair)
-        record_usage(usage)
         try:
             result = _parse(content, snapshot_id, content_sha256)
         except contracts.ProposalSchemaError as second:

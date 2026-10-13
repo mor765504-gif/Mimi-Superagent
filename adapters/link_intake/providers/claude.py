@@ -13,6 +13,7 @@ import json
 import os
 import re
 import stat
+from urllib.parse import parse_qsl
 from ..contracts import Candidate, LinkResolution, safe_url, SHARE_TTL_SECONDS
 from ..errors import ProviderResolutionError
 from ..fetch import FetchError, SecureFetcher, fingerprint, private_root
@@ -40,6 +41,20 @@ def snapshot_url(snapshot_id):
         raise ProviderResolutionError('unsupported')
     return ('https://claude.ai/api/chat_snapshots/' + snapshot_id
             + '?rendering_mode=messages&render_all_tools=true')
+
+def _snapshot_identity(url,snapshot_id):
+    """Bind JSON without snapshot_uuid to verified final transport identity."""
+    try:
+        parsed=safe_url(url)
+        prefix='/api/chat_snapshots/'
+        if (parsed.scheme!='https' or parsed.hostname!='claude.ai' or parsed.port not in (None,443)
+                or not parsed.path.startswith(prefix)):
+            return False
+        identity=_identity('https://claude.ai/share/'+parsed.path[len(prefix):])
+        pairs=parse_qsl(parsed.query,keep_blank_values=True)
+        return (identity is not None and identity[0]==snapshot_id.lower()
+                and len(pairs)==2 and dict(pairs)=={'rendering_mode':'messages','render_all_tools':'true'})
+    except (TypeError,ValueError):return False
 
 
 def _pairs(pairs):
@@ -256,7 +271,9 @@ class ClaudeProvider:
     def validate_original(self, resolution, candidate, stage):
         identity = _identity(resolution.canonical_url)
         if (resolution.source != 'claude' or identity is None or resolution.source_id != identity[0]
-                or candidate.candidate_id != 'original_json' or candidate.mime != 'application/json'):
+                or resolution.canonical_url!=identity[1] or candidate not in resolution.candidates
+                or candidate.candidate_id != 'original_json' or candidate.mime != 'application/json'
+                or not _snapshot_identity(stage.effective_url,identity[0])):
             raise ProviderResolutionError('unavailable')
         parse_snapshot(self._read_page(stage), identity[0])
 
@@ -278,9 +295,11 @@ class ClaudeProvider:
         inspection = Candidate('claude_snapshot', 'conversation', 'application/json', None,
                                'locator:claude-inspection', end.isoformat())
         # Preserve SecureFetcher HTTP 401/403/429 evidence for host classification.
-        stage = self.fetcher.fetch(inspection, target)
+        stage = self.fetcher.fetch(inspection,target,allowed_hosts=frozenset(('claude.ai',)))
         transferred = False
         try:
+            if not _snapshot_identity(stage.effective_url,source_id):
+                raise ProviderResolutionError('unavailable')
             parsed = parse_snapshot(self._read_page(stage), source_id)
             if self.clock() >= end:
                 raise ProviderResolutionError('unavailable')

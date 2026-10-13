@@ -172,4 +172,3 @@ class GeminiIntakeTests(_IntakeHarness):
         self.assertEqual(out['completeness']['text'],{'status':'complete','expected':4,'observed':4})
         self.assertEqual(out['completeness']['source_snapshot_sha256'],hashlib.sha256(RAW).hexdigest())
         self.assertEqual(len(transport.calls),1)
-

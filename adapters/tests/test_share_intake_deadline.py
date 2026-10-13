@@ -51,6 +51,52 @@ class AnalysisDeadlineTests(unittest.TestCase):
         self.assertEqual(sorted(calls),[2,7])
         self.assertEqual(chat._timeout_s,90)
 
+    def test_late_complete_response_records_usage_once_without_repair(self):
+        for content in ('{"proposals": []}','not proposal JSON'):
+            now=[1000.];calls=[];usage=[]
+            def post(*args):calls.append(args);now[0]=1006;return 200,reply(content)
+            chat=analyzer.DeepSeekChat('test-key','test-model',post=post)
+            with patch('time.monotonic',side_effect=lambda:now[0]),self.assertRaises(analyzer.AnalyzerError):
+                self.analyze(chat,1005,usage.append)
+            self.assertEqual(len(calls),1)
+            self.assertEqual(len(usage),1,'a received provider usage record was lost')
+            self.assertEqual(usage[0]['input_tokens'],1)
+
+    def test_invalid_envelope_with_available_usage_still_records_once_and_redacts_body(self):
+        usage=[]
+        raw=json.dumps({'id':'local-test','model':'test-model','usage':{'prompt_tokens':7,'completion_tokens':2},
+            'private':'RESPONSE-SECRET','choices':[]}).encode()
+        chat=analyzer.DeepSeekChat('test-key','test-model',post=lambda *a:(200,raw))
+        with self.assertRaises(analyzer.AnalyzerError) as got:
+            self.analyze(chat,time.monotonic()+10,usage.append)
+        self.assertEqual(len(usage),1)
+        self.assertEqual(usage[0]['input_tokens'],7)
+        self.assertNotIn('RESPONSE-SECRET',str(got.exception))
+
+    def test_late_injected_chat_usage_is_recorded_before_deadline_refusal(self):
+        now=[1000.];usage=[]
+        class Chat:
+            def complete(self,messages):now[0]=1006;return '{"proposals": []}',{'attempt_id':'local-late'}
+        with patch('time.monotonic',side_effect=lambda:now[0]),self.assertRaises(analyzer.AnalyzerError):
+            self.analyze(Chat(),1005,usage.append)
+        self.assertEqual(usage,[{'attempt_id':'local-late'}])
+
+    def test_native_post_reader_late_json_retains_private_usage_for_accounting(self):
+        now=[1000.];usage=[]
+        class Response:
+            status=200
+            def __enter__(self):return self
+            def __exit__(self,*a):pass
+            def read1(self,n):now[0]=1006;return reply()
+        chat=analyzer.DeepSeekChat('test-key','test-model')
+        with patch('time.monotonic',side_effect=lambda:now[0]),\
+             patch.object(analyzer,'_deadline_open',return_value=Response()),\
+             self.assertRaises(analyzer.AnalyzerError) as got:
+            self.analyze(chat,1005,usage.append)
+        self.assertEqual(len(usage),1)
+        self.assertEqual(usage[0]['input_tokens'],1)
+        self.assertEqual(str(got.exception),'analysis_deadline')
+
     def test_socket_body_drips_cannot_extend_absolute_deadline(self):
         self.drip('body')
 
