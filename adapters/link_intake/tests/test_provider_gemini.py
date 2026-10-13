@@ -108,7 +108,59 @@ class GeminiTests(unittest.TestCase):
         self.assertTrue(provider.can_handle('https://share.gemini.google/test-token'))
         with self.assertRaises(ProviderResolutionError):
             provider.resolve('https://share.gemini.google/test-token', {'capture_original': True})
-        self.assertEqual(t.calls, [])
+        self.assertEqual(t.calls, ['https://share.gemini.google/test-token'])
+        self.assertEqual(list(f.root.iterdir()), [])
+
+    def test_shortener_uses_private_effective_url_then_captures_rpc_wire(self):
+        import io
+        class R:
+            def __init__(self,raw=b'',status=200,headers=None):
+                self.status=status;self.headers=headers or {};self.raw=io.BytesIO(raw)
+            def read(self,n):return self.raw.read(n)
+            def close(self):pass
+        class T:
+            def __init__(self,location):self.location=location;self.calls=[]
+            def open(self,url,addresses):
+                self.calls.append(url)
+                if url.startswith('https://share.gemini.google/'):
+                    return R(status=302,headers={'location':self.location})
+                return R(b'<html>routing only</html>')
+            def open_post(self,url,addresses,**kw):self.calls.append(url);return R(RAW)
+        provider,f,_=self.host()
+        # Use the real shared capture/post port, not CaptureFetcher's fixture port.
+        f=SecureFetcher(f.root,clock=lambda:NOW,resolver=lambda *_:('93.184.216.34',),transport=T(URL))
+        provider=gemini.GeminiProvider(f,provider.locators,clock=lambda:NOW)
+        r=provider.resolve('https://share.gemini.google/test-token',{'capture_original':True})
+        self.assertEqual(r.canonical_url,URL)
+        c=r.candidates[0]
+        stage=f.fetch(c,provider.locators.resolve(c.locator,binding=provider.locators.binding))
+        self.assertEqual((f.root/stage.name).read_bytes(),RAW)
+        self.assertEqual(len(f.transport.calls),3)
+        f.discard(stage)
+        self.assertEqual(list(f.root.iterdir()),[])
+
+    def test_shortener_rejects_nonshare_path_and_foreign_redirect_before_rpc(self):
+        import io
+        class R:
+            status=302
+            def __init__(self,url):self.headers={'location':url}
+            def read(self,n):return b''
+            def close(self):pass
+        class T:
+            def __init__(self,target):self.target=target;self.calls=[]
+            def open(self,url,addresses):
+                self.calls.append(url)
+                if len(self.calls)==1:return R(self.target)
+                return Response(b'public page')
+            def open_post(self,*a,**kw):raise AssertionError('non-share reached RPC')
+        for target in ('https://gemini.google.com/app/private','https://evil.example/share/'+SID):
+            provider,f,_=self.host()
+            t=T(target);f=SecureFetcher(f.root,clock=lambda:NOW,resolver=lambda *_:('93.184.216.34',),transport=t)
+            provider=gemini.GeminiProvider(f,provider.locators,clock=lambda:NOW)
+            with self.assertRaises((ProviderResolutionError,FetchError)):
+                provider.resolve('https://share.gemini.google/test-token',{'capture_original':True})
+            self.assertLessEqual(len(t.calls),2)
+            self.assertEqual(list(f.root.iterdir()),[])
 
     def test_canonical_turns_preserve_message_indices(self):
         p = gemini.parse_batchexecute(RAW, SID)

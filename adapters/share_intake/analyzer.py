@@ -11,10 +11,14 @@ The model id comes from SHARE_INTAKE_MODEL; nothing here guesses a name.
 from __future__ import annotations
 
 import json
+import http.client
+import socket
+import threading
+import time
 import uuid
 from datetime import datetime, timezone
 from urllib.error import HTTPError, URLError
-from urllib.request import Request, urlopen
+from urllib.request import Request, urlopen,build_opener,HTTPHandler,HTTPSHandler
 
 from assisthub_core.usage import normalize as _normalize
 from assisthub_core.usage import pricing as _pricing
@@ -82,13 +86,83 @@ class AnalyzerError(Exception):
     pass
 
 
-def urllib_post(url, headers, body, timeout_s):
+MAX_RESPONSE_BYTES=4*1024*1024
+
+def _remaining(deadline):
+    remaining=deadline-time.monotonic()
+    if remaining<=0:raise AnalyzerError('analysis_deadline')
+    return remaining
+
+def _interrupt(sock):
+    if sock is not None:
+        try:sock.shutdown(socket.SHUT_RDWR)
+        except OSError:pass
+
+def _read_response(resp,deadline):
+    # HTTPResponse can detach Connection: close sockets before returning it;
+    # keep the actual response socket, not only HTTPConnection.sock.
+    fp=getattr(resp,'fp',None)
+    if hasattr(fp,'fp'):fp=fp.fp
+    sock=getattr(getattr(fp,'raw',None),'_sock',None)
+    timer=threading.Timer(_remaining(deadline),_interrupt,args=(sock,))
+    timer.daemon=True;timer.start()
     try:
-        with urlopen(Request(url, data=body, headers=headers, method="POST"), timeout=timeout_s) as resp:
-            return resp.status, resp.read()
+        chunks=[];total=0
+        while True:
+            remaining=_remaining(deadline)
+            if callable(getattr(resp,'isclosed',None)) and resp.isclosed():break
+            if sock is not None:sock.settimeout(remaining)
+            reader=getattr(resp,'read1',None) or resp.read
+            chunk=reader(min(65536,MAX_RESPONSE_BYTES-total+1))
+            _remaining(deadline)
+            if not chunk:break
+            total+=len(chunk)
+            if total>MAX_RESPONSE_BYTES:raise AnalyzerError('analysis_response_size_limit')
+            chunks.append(chunk)
+        return b''.join(chunks)
+    finally:timer.cancel()
+
+def _deadline_open(request,timeout,deadline):
+    """Interrupt header/body sockets; retain urllib's configured proxy policy.
+
+    OS getaddrinfo cannot be interrupted by this Python port. It is rechecked
+    before a post can be sent, but is an explicit remaining hard-wall limitation.
+    """
+    connections=[]
+    class HTTP(http.client.HTTPConnection):
+        def connect(self):
+            _remaining(deadline);super().connect()
+            self.sock.settimeout(_remaining(deadline))
+    class HTTPS(http.client.HTTPSConnection):
+        def connect(self):
+            _remaining(deadline)
+            http.client.HTTPConnection.connect(self)
+            server_hostname=self._tunnel_host or self.host
+            self.sock=self._context.wrap_socket(self.sock,server_hostname=server_hostname,do_handshake_on_connect=False)
+            self.sock.settimeout(_remaining(deadline));self.sock.do_handshake()
+            _remaining(deadline)
+    def factory(cls):
+        def create(*args,**kw):
+            connection=cls(*args,**kw);connections.append(connection);return connection
+        return create
+    class HTTPPort(HTTPHandler):
+        def http_open(self,req):return self.do_open(factory(HTTP),req)
+    class HTTPSPort(HTTPSHandler):
+        def https_open(self,req):return self.do_open(factory(HTTPS),req,context=self._context)
+    def interrupt():
+        for connection in tuple(connections):_interrupt(connection.sock)
+    timer=threading.Timer(_remaining(deadline),interrupt);timer.daemon=True;timer.start()
+    try:return build_opener(HTTPPort(),HTTPSPort()).open(request,timeout=min(timeout,_remaining(deadline)))
+    finally:timer.cancel()
+
+def urllib_post(url, headers, body, timeout_s,*,deadline=None):
+    deadline=min(deadline,time.monotonic()+timeout_s) if deadline is not None else time.monotonic()+timeout_s
+    try:
+        with _deadline_open(Request(url,data=body,headers=headers,method='POST'),timeout_s,deadline) as resp:
+            return resp.status,_read_response(resp,deadline)
     except HTTPError as exc:
-        return exc.code, exc.read()
-    except (URLError, TimeoutError, OSError) as exc:
+        with exc:return exc.code,_read_response(exc,deadline)
+    except (URLError, TimeoutError, OSError,http.client.HTTPException) as exc:
         raise AnalyzerError("network: %s" % type(exc).__name__) from None
 
 
@@ -105,14 +179,15 @@ class DeepSeekChat:
         self.provider, self._route = _normalize.openai_compatible_route(self.base)
         self._post, self._timeout_s = post, timeout_s
 
-    def complete(self, messages):
+    def complete(self, messages,*,deadline=None):
         """-> (content text, usage record)."""
         started_at = datetime.now(timezone.utc).isoformat()
         body = json.dumps({"model": self.model, "temperature": 0, "response_format": {"type": "json_object"},
                            "messages": messages, **self._route}).encode("utf-8")
-        status, raw = self._post(self.base + "/chat/completions",
-                                 {"Authorization": "Bearer " + self.api_key, "Content-Type": "application/json"},
-                                 body, self._timeout_s)
+        timeout=min(self._timeout_s,_remaining(deadline)) if deadline is not None else self._timeout_s
+        args=(self.base+'/chat/completions',{'Authorization':'Bearer '+self.api_key,'Content-Type':'application/json'},body,timeout)
+        status,raw=(self._post(*args,deadline=deadline) if self._post is urllib_post else self._post(*args))
+        if deadline is not None:_remaining(deadline)
         if status != 200:
             raise AnalyzerError("deepseek http %d" % status)  # the body is not echoed
         try:
@@ -142,19 +217,24 @@ def _parse(content, snapshot_id, content_sha256):
     return contracts.normalize(raw, snapshot_id, content_sha256)
 
 
-def analyze(chat, markdown_bytes, snapshot_id, content_sha256, today, record_usage=lambda usage: None):
+def analyze(chat, markdown_bytes, snapshot_id, content_sha256, today, record_usage=lambda usage: None,*,deadline=None):
     """-> proposal set (contracts.normalize), with "analysis_truncated". Usage records are
     handed to record_usage as they happen, so a failed repair still counts its cost."""
     user, truncated = _user_message(markdown_bytes.decode("utf-8"), today)
     messages = [{"role": "system", "content": SYSTEM_PROMPT}, {"role": "user", "content": user}]
-    content, usage = chat.complete(messages)
+    def complete(messages):
+        if deadline is not None:_remaining(deadline)
+        result=(chat.complete(messages,deadline=deadline) if isinstance(chat,DeepSeekChat) else chat.complete(messages))
+        if deadline is not None:_remaining(deadline)
+        return result
+    content, usage = complete(messages)
     record_usage(usage)
     try:
         result = _parse(content, snapshot_id, content_sha256)
     except contracts.ProposalSchemaError as first:
         repair = messages + [{"role": "assistant", "content": content},
                              {"role": "user", "content": REPAIR_PROMPT % (first, str(content)[:4000])}]
-        content, usage = chat.complete(repair)
+        content, usage = complete(repair)
         record_usage(usage)
         try:
             result = _parse(content, snapshot_id, content_sha256)

@@ -175,7 +175,7 @@ class LinkIntakeService:
                 url=self.locators.resolve(candidate.locator,binding=self.binding)
                 stage=self.fetcher.fetch(candidate,url)
                 self.fetcher.verify_representation(stage,candidate.mime)
-                if candidate.mime in ('text/html','application/json'):
+                if candidate.mime in ('text/html','application/json','text/plain'):
                     parser_stage=stage; stage=replace(parser_stage)
                     try:
                         if self.providers.validate_original(resolution,candidate,parser_stage) is not None:
@@ -256,7 +256,7 @@ class LinkIntakeService:
                     self.fetcher.verify_representation(stage,candidate.mime)
                     if resolution not in self._resolved or candidate not in resolution.candidates:
                         raise ProviderResolutionError('unavailable')
-                    if candidate.mime in ('text/html','application/json'):
+                    if candidate.mime in ('text/html','application/json','text/plain'):
                         parser_stage=stage; stage=replace(parser_stage)
                         try:
                             if self.providers.validate_original(resolution,candidate,parser_stage) is not None:

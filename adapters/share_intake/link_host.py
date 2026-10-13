@@ -6,6 +6,7 @@ Only public provider resolutions are acquired. Native multimodal authorization
 and paid/free quota gates are unchanged; this path returns original files.
 """
 from datetime import datetime, timezone
+import json
 import os
 from pathlib import Path
 import re
@@ -17,6 +18,8 @@ from adapters.link_intake.fetch import SecureFetcher
 from adapters.link_intake.locators import EphemeralLocators
 from adapters.link_intake.retention import HostBinding, Retention
 from adapters.link_intake.service import LinkIntakeService, ProviderRegistry
+from adapters.link_intake.completeness import (plan_candidates,unknown_completeness,
+    validate_completeness,required_complete,MAX_TOTAL_BYTES)
 from . import cards, signer
 from .cache import SnapshotMissing
 
@@ -79,7 +82,7 @@ def supported_url(url):
         'reddit.com', 'www.reddit.com', 'old.reddit.com', 'new.reddit.com', 'np.reddit.com', 'm.reddit.com', 'redd.it', 'xiaohongshu.com',
         'www.xiaohongshu.com', 'xhslink.com', 'instagram.com', 'www.instagram.com',
         'tiktok.com', 'www.tiktok.com', 'vm.tiktok.com', 'vt.tiktok.com', 'mp.weixin.qq.com',
-        'claude.ai', 'gemini.google.com', 'g.co'}
+        'claude.ai', 'gemini.google.com', 'g.co', 'share.gemini.google'}
 
 
 class _InvocationAuthority:
@@ -156,13 +159,13 @@ class LinkHost:
         if not self.blob_root.is_absolute() or not self.blob_root.is_dir() or self.blob_root.resolve() != self.blob_root:
             raise ValueError('link_blob_root_invalid')
 
-    def create(self, url, channel, share, *, requested_outputs=()):
+    def create(self, url, channel, share, *, requested_outputs=(),deadline=None):
         target = share.channels.get(channel)
         if not target or not target[1]:
             return dict(status='needs_authorization', reason='channel_unconfigured',
                         message='本次转链接的固定聊天未配置；尚未调用平台。', files=[], cards_delivered=False)
         binding = HostBinding('share-channel:' + target[1], 'link-request:' + uuid.uuid4().hex, uuid.uuid4().hex)
-        deadline=time.monotonic()+150  # leaves room for blocked I/O and response before MCP's 240s
+        deadline=min(time.monotonic()+150,deadline) if deadline is not None else time.monotonic()+150
         authority = _InvocationAuthority(binding, deadline)
         locators = EphemeralLocators(binding, clock=self.clock)
         fetcher=SecureFetcher(self.fetcher.root, resolver=self.fetcher.resolver, transport=self.fetcher.transport,
@@ -178,10 +181,12 @@ class LinkHost:
             fetcher.verify(stage)
             return fetcher.root/stage.name
         service = LinkIntakeService(providers, fetcher, self.core, retention, binding, locators, clock=self.clock,
+            provider_context={'capture_original':True},
             deriver=NativeDocumentDeriver(fetcher.root if narrow else self.blob_root,binding,target[1],
                 resolve_original=resolve_original if narrow else None))
         receipts, files, sends = [], [], []
         derivation_complete=True
+        completeness=None
         try:
             if not any(p.can_handle(url) for p in providers.providers.values()):
                 return dict(status='unavailable', reason='unsupported_platform', message=MESSAGES['unsupported_platform'],
@@ -193,21 +198,41 @@ class LinkHost:
                             message=MESSAGES.get(resolved.reason, MESSAGES['resolution_failed']),
                             phases=receipts, files=[], cards_delivered=False)
             resolution = resolved.result
-            if len(resolution.candidates) > 16:
-                return dict(status='unavailable', reason='candidate_limit', message='文件候选超过单次16个上限。',
-                            phases=receipts, files=[], cards_delivered=False)
-            for candidate in resolution.candidates:
+            if resolution.source in ('gemini','claude') and not requested_outputs:
+                requested_outputs=('document',)
+            provider=providers.providers[resolution.source]
+            describe=getattr(type(provider),'describe_candidates',None)
+            hints=describe(provider,resolution) if callable(describe) else None
+            plan=plan_candidates(resolution,locators,binding,hints=hints)
+            total_bytes=0
+            for candidate in plan['selected']:
                 if time.monotonic()>=deadline:
                     receipts.append(dict(phase='fetch',status='unavailable',reason='request_deadline'))
                     break
-                acquired = service.fetch(resolution, [candidate.candidate_id])[0]
+                remaining=MAX_TOTAL_BYTES-total_bytes
+                if remaining<=0:
+                    plan['missing_reasons'].append('total_bytes_limit');break
+                per_file_limit=fetcher.max_bytes
+                fetcher.max_bytes=min(per_file_limit,remaining)
+                try:acquired = service.fetch(resolution, [candidate.candidate_id])[0]
+                finally:fetcher.max_bytes=per_file_limit
                 receipts.append(acquired.to_dict())
                 if acquired.status != 'ok':
                     continue
+                stage=service._staged[acquired.result]['stage']
+                total_bytes+=stage.bytes
+                describe_original=getattr(type(provider),'describe_original',None)
+                description=None
+                if callable(describe_original):
+                    retention.authorize(binding,resolution.to_dict(),'fetch')
+                    proposed=describe_original(provider,resolution,candidate,stage)
+                    if proposed is not None:description=validate_completeness(proposed,stage.sha256)
+                    fetcher.verify(stage)
                 adopted = service.adopt(acquired.result)
                 receipts.append(adopted.to_dict())
                 if adopted.status != 'ok':
                     continue
+                if description is not None:completeness=description
                 original = retention.get(adopted.result, binding, 'export')
                 stage=service._staged[acquired.result]['stage']
                 if narrow:
@@ -237,6 +262,8 @@ class LinkHost:
                     size_bytes=meta['size_bytes'], download_url=link,
                     download_expires_at=datetime.fromtimestamp(exp, timezone.utc).isoformat(),
                     material_ref=original.to_dict(), delivery_message_id=message_id))
+                files[-1]['sha256']=original.sha256
+                files[-1]['asset_role']=plan['roles'][candidate.candidate_id]
                 if requested_outputs:
                     derived=service.derive(adopted.result,requested_outputs)
                     # Parser text is saved as a file; never emit the whole text
@@ -251,23 +278,46 @@ class LinkHost:
                         derivation_complete=False
                         continue
                     retention.get(adopted.result,binding,'export')
-                    derived_name=Path(name).stem+'-document.txt'
+                    markdown=data.get('format')=='markdown'
+                    derived_name=Path(name).stem+('.md' if markdown else '-document.txt')
                     dm=share.store.create(text.encode('utf-8'),dict(source_type=resolution.source,
                         title=resolution.title or resolution.source,display_filename=derived_name,
-                        content_type='text/plain',representation='derived_document',
+                        content_type='text/markdown' if markdown else 'text/plain',representation='derived_document',
                         derived_from=original.to_dict(),channel=channel),self.clock())
                     dl,de=signer.download_url(share.public_base,share.secret,dm['snapshot_id'],self.clock())
                     dc=cards._card('📄 文本转换文件','blue','**%s**\n由原文件提取文本；状态：%s。\n\n[下载文件](%s)' % (
                         cards._md(derived_name),derived.status,dl))
                     retention.get(adopted.result,binding,'export')
                     did=share._send(channel,dc,'si-dl-'+dm['snapshot_id']);sends.append(bool(did))
-                    files.append(dict(snapshot_id=dm['snapshot_id'],filename=derived_name,mime='text/plain',
+                    files.append(dict(snapshot_id=dm['snapshot_id'],filename=derived_name,mime=dm['content_type'],
                         size_bytes=dm['size_bytes'],download_url=dl,
+                        sha256=dm['content_sha256'],
                         download_expires_at=datetime.fromtimestamp(de,timezone.utc).isoformat(),
                         representation='derived_document',derived_from=original.to_dict(),delivery_message_id=did))
                     if derived.status!='ok':derivation_complete=False
-            originals=[f for f in files if f.get('representation')!='derived_document']
-            complete = len(originals) == len(resolution.candidates) and bool(originals) and derivation_complete
+                    if markdown and isinstance(data.get('canonical'),dict):
+                        completeness=validate_completeness(data['completeness'],original.sha256)
+                        cm=share.store.create(json.dumps(data['canonical'],ensure_ascii=False,indent=2).encode(),
+                            dict(source_type=resolution.source,title=resolution.title or resolution.source,
+                                display_filename=Path(name).stem+'-canonical.json',content_type='application/json',
+                                representation='derived_canonical',derived_from=original.to_dict(),channel=channel),self.clock())
+                        retention.get(adopted.result,binding,'export')
+                        cl,ce=signer.download_url(share.public_base,share.secret,cm['snapshot_id'],self.clock())
+                        cid=share._send(channel,cards._card('📄 对话结构文件','blue',
+                            '**%s**\n\n[下载文件](%s)'%(cards._md(cm['display_filename']),cl)),'si-dl-'+cm['snapshot_id'])
+                        sends.append(bool(cid))
+                        files.append(dict(snapshot_id=cm['snapshot_id'],filename=cm['display_filename'],mime='application/json',
+                            size_bytes=cm['size_bytes'],sha256=cm['content_sha256'],download_url=cl,
+                            download_expires_at=datetime.fromtimestamp(ce,timezone.utc).isoformat(),
+                            representation='derived_canonical',derived_from=original.to_dict(),delivery_message_id=cid))
+            originals=[f for f in files if not f.get('representation')]
+            acquired_all=len(originals)==len(plan['selected']) and bool(originals)
+            if completeness is None:completeness=unknown_completeness(resolution,files,plan)
+            completeness['missing_reasons']=list(dict.fromkeys(completeness['missing_reasons']+plan['missing_reasons']))
+            completeness['asset_positions']=plan['positions']
+            completeness['omitted_candidates']=plan['omitted']
+            completeness['candidate_budget']=dict(expected=plan['expected_counts'],selected=plan['logical_counts'])
+            complete=acquired_all and derivation_complete and not plan['omitted'] and not plan['missing_reasons'] and required_complete(completeness)
             # A watch-page original is a real HTML file, never a video download.
             message = '已取得%s个原始文件。' % len(originals) if files else '未取得文件，请查看各阶段失败回执。'
             if len(files)>len(originals):message+=' 另生成%s个派生文本文件。' % (len(files)-len(originals))
@@ -276,9 +326,13 @@ class LinkHost:
             if requested_outputs and not derivation_complete:message+=' 所请求的转换未全部完成，请查看转换回执。'
             delivered=bool(sends) and all(sends)
             if delivered:message+=' 下载卡片已发送到当前聊天。'
-            return dict(status='ok' if complete else 'partial' if files else 'failed', source=resolution.source,
+            out=dict(status='ok' if complete else 'partial' if files else 'failed', source=resolution.source,
                         message=message, reason=reason, representation='originals_and_derivations' if requested_outputs else 'originals', phases=receipts, files=files,
                         cards_delivered=delivered)
+            if completeness is not None:
+                completeness['artifacts']=[{k:f[k] for k in ('filename','mime','sha256','size_bytes','representation') if k in f} for f in files]
+                out['completeness']=completeness
+            return out
         except Exception:
             return dict(status='partial' if files else 'failed', reason='file_export_failed',
                         message='文件导出失败；已取得的原件保留，未确认的投递不会标成成功。',
@@ -291,6 +345,7 @@ class LinkHost:
                         except Exception:pass  # never delete a changed/unknown path
             for token in tuple(service._staged):
                 service.discard_unadopted(token)
+            fetcher.discard_captures()
             authority.active = False
             service.gc()
 

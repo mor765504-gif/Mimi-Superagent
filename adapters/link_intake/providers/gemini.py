@@ -52,6 +52,7 @@ _PREFIX = ")]}'"
 _TRAILERS = frozenset(('di', 'af.httprm', 'e'))
 _ID = re.compile(r'[A-Za-z0-9_-]{1,128}')
 _MAX_BYTES = 4 * 1024 * 1024
+_PUBLIC_SHARE_HOSTS=frozenset(('share.gemini.google','g.co','gemini.google.com'))
 
 
 def _share_url(url):
@@ -355,10 +356,15 @@ class GeminiProvider:
         identity = _share_url(url)
         if identity is None:
             if _short_url(url):
-                # No final URL/header port exists in the frozen secure fetcher.
-                # Recognize the route without silently inventing its share ID.
-                raise ProviderResolutionError('unavailable')
-            raise ProviderResolutionError('unsupported')
+                end=(self.clock()+timedelta(seconds=self.link_ttl_seconds)).isoformat()
+                routing=Candidate('gemini_short','web','text/html',None,'locator:gemini-routing',end)
+                stage=self.fetcher.fetch(routing,url,allowed_hosts=_PUBLIC_SHARE_HOSTS)
+                try:
+                    self.fetcher.verify(stage)
+                    identity=_share_url(stage.effective_url)
+                    if identity is None:raise ProviderResolutionError('unavailable')
+                finally:self.fetcher.discard(stage)
+            else:raise ProviderResolutionError('unsupported')
         share_id, canonical, _ = identity
         now = self.clock()
         end = now + timedelta(seconds=self.link_ttl_seconds)

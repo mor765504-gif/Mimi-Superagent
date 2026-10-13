@@ -7,6 +7,7 @@ No school grants, provider config, credentials, network, OCR or model fallback.
 The caller owns output snapshots; parser text/evidence remain derived data.
 """
 from pathlib import Path
+import hashlib
 import re
 
 from adapters.capability_contracts import CapabilityResult, MaterialRef
@@ -126,7 +127,55 @@ class NativeDocumentDeriver:
             context = dict(owner_ref=binding.owner, task_ref=binding.task, chat_id=self.chat,
                            blob_root=self.root, resolve_blob=resolve_blob, client=None,
                            pdf_ocr_enabled=False, pdf_reader=host.load_pdf_reader()[0])
-            result = host.parse_document(material, {}, host_ctx=context)
+            if material.source_ref.get('source') == 'chatgpt' and material.mime == 'text/html':
+                from adapters.multimodal.intake import _load_material, _IntakeError
+                from adapters.link_intake.providers.chatgpt import transcript_receipt
+                try:
+                    raw, _, _ = _load_material(material, host_ctx=context)
+                    parsed = transcript_receipt(raw.decode('utf-8-sig'))
+                    conversation = dict(parsed.result)
+                    count = len(conversation['turns'])
+                    media_missing = bool(conversation['multimodal'])
+                    missing = list(conversation['issues'])
+                    if media_missing: missing.append('multimodal_original_not_acquired')
+                    completeness = dict(requested_scope='public_share_snapshot',
+                        required=['text'] + (['media'] if media_missing else []),
+                        text=dict(status='partial' if conversation['issues'] else 'complete',
+                                  expected=None if conversation['issues'] else count, observed=count),
+                        media=dict(status='partial' if media_missing else 'unknown', expected=None,
+                                   observed=0 if media_missing else None),
+                        attachments=dict(status='unknown', expected=None, observed=None),
+                        source_snapshot_sha256=hashlib.sha256(raw).hexdigest(),
+                        missing_reasons=missing)
+                    markdown = conversation.pop('markdown')
+                    result = CapabilityResult(parsed.status, dict(text=markdown, canonical=conversation,
+                        parser='chatgpt_turbo_stream', format='markdown', completeness=completeness),
+                        (), tuple(missing), (), None)
+                except _IntakeError as exc:
+                    result = _refusal(exc.status, exc.gap)
+                except (ValueError, UnicodeError):
+                    result = _refusal('failed', 'chatgpt_snapshot_unparseable')
+            elif material.source_ref.get('source') in ('gemini','claude'):
+                from adapters.multimodal.intake import _load_material, _IntakeError
+                from adapters.link_intake.errors import ProviderResolutionError
+                from adapters.link_intake.completeness import validate_completeness,required_complete
+                from adapters.link_intake.providers import gemini,claude
+                source=material.source_ref['source'];module=gemini if source=='gemini' else claude
+                source_id=material.source_ref['source_id']
+                try:
+                    raw,_,_=_load_material(material,host_ctx=context)
+                    conversation=(module.parse_batchexecute(raw,source_id) if source=='gemini'
+                                  else module.parse_snapshot(raw,source_id))
+                    completeness=validate_completeness(module.original_completeness(raw,source_id),material.sha256)
+                    result=CapabilityResult('ok' if required_complete(completeness) else 'partial',
+                        dict(text=module.to_markdown(conversation),canonical=conversation,
+                             parser=source+'_public_snapshot',format='markdown',completeness=completeness),
+                        (),tuple(completeness['missing_reasons']),(),None)
+                except _IntakeError as exc:result=_refusal(exc.status,exc.gap)
+                except (ProviderResolutionError,ValueError,UnicodeError):
+                    result=_refusal('unavailable',source+'_snapshot_unparseable')
+            else:
+                result = host.parse_document(material, {}, host_ctx=context)
             # Never release even successful text/evidence after current auth ends.
             current()
             return result
