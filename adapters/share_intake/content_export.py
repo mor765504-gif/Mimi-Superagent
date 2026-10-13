@@ -98,6 +98,7 @@ def assemble_offline(module,parsed,completeness,provider,candidate_files,positio
         result['media']=dict(status='unknown' if expected is None or source_audio_unknown else
             'complete' if observed==expected and not unresolved else 'partial',expected=expected,observed=observed)
     result['missing_reasons']=list(dict.fromkeys(gaps))
+    result['offline_resource_count']=len(resources)
     html=rendered['html'].encode();buffer=io.BytesIO()
     with zipfile.ZipFile(buffer,'w',compression=zipfile.ZIP_STORED) as archive:
         archive.writestr('index.html',html)

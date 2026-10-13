@@ -359,8 +359,12 @@ class LinkHost:
                 try:
                     html,bundle,completeness=assemble_offline(module,parsed,completeness,provider,
                         candidate_files,plan['positions'],share.store)
-                    for suffix,raw,mime,representation in (('offline.html',html,'text/html','derived_offline'),
-                            ('offline.zip',bundle,'application/zip','derived_bundle')):
+                    exports=[('offline.zip',bundle,'application/zip','derived_bundle')]
+                    # Resource-bearing HTML is an index inside the ZIP. Sending
+                    # it alone would leave relative image/video paths broken.
+                    if completeness['offline_resource_count']==0:
+                        exports.insert(0,('offline.html',html,'text/html','derived_offline'))
+                    for suffix,raw,mime,representation in exports:
                         retention.authorize(binding,resolution.to_dict(),'fetch')
                         filename=resolution.source+'-'+resolution.source_id+'-'+suffix
                         meta=share.store.create(raw,dict(source_type=resolution.source,title=resolution.title or resolution.source,

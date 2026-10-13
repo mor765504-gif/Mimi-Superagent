@@ -46,6 +46,7 @@ class ContentIntakeTests(_IntakeHarness):
         self.assertEqual(out['status'],'ok')
         self.assertEqual(out['completeness']['media'],dict(status='complete',expected=2,observed=2))
         self.assertNotIn('media_adoption_pending',out['completeness']['missing_reasons'])
+        self.assertFalse(any(f.get('representation')=='derived_offline' for f in out['files']))
         bundle=next(v for k,v in self.payload_by_filename.items() if k.endswith('.zip'))
         with zipfile.ZipFile(io.BytesIO(bundle)) as archive:
             html=archive.read('index.html').decode()
@@ -53,6 +54,13 @@ class ContentIntakeTests(_IntakeHarness):
             self.assertNotIn('src="https:',html)
             self.assertEqual(len([n for n in archive.namelist() if n.startswith('assets/')]),2)
             self.assertTrue(all(archive.read(n)==PNG for n in archive.namelist() if n.startswith('assets/')))
+            import tempfile,re
+            with tempfile.TemporaryDirectory() as tmp:
+                archive.extractall(tmp)  # Names above are the host's fixed safe entries.
+                index=Path(tmp)/'index.html'
+                for relative in re.findall(r'src="([^"]+)"',index.read_text()):
+                    self.assertTrue((index.parent/relative).is_file())
+                    self.assertEqual((index.parent/relative).read_bytes(),PNG)
     def test_xhs_functional_share_token_stays_private_and_unknown_query_is_exact(self):
         raw=note_page({'desc':'LEAD\nTAIL','type':'normal','imageList':[image('asset-one')]})
         url='https://www.xiaohongshu.com/explore/'+NOTE_ID+'?xsec_token=synthetic-public&xsec_source=pc_share'
@@ -74,6 +82,14 @@ class ContentIntakeTests(_IntakeHarness):
             html=archive.read('index.html').decode()
             self.assertIn('[missing image_002]',html);self.assertIn('TAIL',html)
             self.assertEqual(len(archive.namelist()),2)
+
+    def test_pure_text_html_is_self_contained_and_can_be_delivered_alone(self):
+        raw=article_page('<p>LEAD</p><p>TAIL</p>')
+        out,_,_,_=self.exercise(b'unused',url=ARTICLE_URL,transport=ContentTransport(raw))
+        self.assertEqual(out['status'],'ok')
+        html=next(f for f in out['files'] if f.get('representation')=='derived_offline')
+        self.assertNotIn('src=',self.payload_by_filename[html['filename']].decode())
+        self.assertEqual(out['completeness']['offline_resource_count'],0)
 
 class OfflineSnapshotSafetyTests(unittest.TestCase):
     def test_only_pinned_adopted_bytes_are_read_and_symlinks_tamper_deadline_fail(self):
