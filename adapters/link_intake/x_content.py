@@ -274,7 +274,7 @@ def render_article(article,assets,*,deadline=None,node_binary=None):
         return output['html']
     except (OSError,subprocess.TimeoutExpired,UnicodeError,json.JSONDecodeError) as exc:raise ValueError('article_renderer_failed') from exc
 
-def _body(parsed,*,deadline=None):
+def _body(parsed,*,deadline=None,node_binary=None):
     body=parsed['body_html']
     if parsed['quote']:
         body+='<blockquote>'+escape(parsed['quote']['text']).replace('\n','<br>')
@@ -285,7 +285,7 @@ def _body(parsed,*,deadline=None):
     if parsed['article']:
         body+='<h2>'+escape(parsed['article']['title'] or 'Article')+'</h2>'
         if parsed['article'].get('has_cover'):body+='<img src="article_cover" alt="Article cover">'
-        body+=render_article(parsed['article'],parsed['assets'],deadline=deadline) if parsed['article']['content'] else '<p>[Article body not acquired]</p>'
+        body+=render_article(parsed['article'],parsed['assets'],deadline=deadline,node_binary=node_binary) if parsed['article']['content'] else '<p>[Article body not acquired]</p>'
         if not parsed['article'].get('complete'):body+='<p>[Article content incomplete]</p>'
     # Post photos are not inserted by the article renderer; preserve their order.
     for a in parsed['assets']:
@@ -307,9 +307,9 @@ def _body(parsed,*,deadline=None):
     _clean_body(tree)
     return tree,unknown
 
-def to_markdown(parsed,*,deadline=None):
+def to_markdown(parsed,*,deadline=None,node_binary=None):
     converter=HTML2Text();converter.body_width=0;converter.unicode_snob=True
-    tree,_=_body(parsed,deadline=deadline)
+    tree,_=_body(parsed,deadline=deadline,node_binary=node_binary)
     md=converter.handle(dom.tostring(tree,encoding='unicode'))
     return re.sub(r'<(?=[/!?A-Za-z])','&lt;',md)
 
@@ -327,8 +327,8 @@ def original_completeness(raw,source_id):
         media=dict(status='partial' if assets or unknown_media else 'unknown',expected=None if unknown_media else len(assets) or None,observed=None),
         attachments=dict(status='unknown',expected=None,observed=None),source_snapshot_sha256=p['source_snapshot_sha256'],missing_reasons=list(dict.fromkeys(gaps)))
 
-def render_offline(parsed,asset_paths,*,deadline=None):
-    validate_asset_paths(asset_paths);tree,unknown=_body(parsed,deadline=deadline);missing=list(unknown);represented=set()
+def render_offline(parsed,asset_paths,*,deadline=None,node_binary=None):
+    validate_asset_paths(asset_paths);tree,unknown=_body(parsed,deadline=deadline,node_binary=node_binary);missing=list(unknown);represented=set()
     for image in tree.xpath('.//img'):
         asset_id=image.get('src');path=asset_paths.get(asset_id)
         represented.add(asset_id)

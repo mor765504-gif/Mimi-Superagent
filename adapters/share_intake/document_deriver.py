@@ -60,7 +60,7 @@ def _refusal(status, gap):
 
 
 class NativeDocumentDeriver:
-    def __init__(self, blob_root, binding, chat, *, resolve_original=None):
+    def __init__(self, blob_root, binding, chat, *, resolve_original=None,deadline=None,article_node=None):
         root = Path(blob_root)
         if (not root.is_absolute() or root.resolve() != root or not root.is_dir()
                 or type(binding) is not HostBinding or not isinstance(chat, str) or not chat.strip()
@@ -69,6 +69,8 @@ class NativeDocumentDeriver:
         self.root, self.binding, self.chat = root, binding, chat
         self.resolve_original = resolve_original
         self.content_documents={}
+        from .article_runtime import configured_node
+        self.deadline,self.article_node=deadline,configured_node(article_node)
         info = root.stat()
         self.root_identity = (info.st_dev, info.st_ino)
 

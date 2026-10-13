@@ -152,13 +152,15 @@ MESSAGES = {
 
 
 class LinkHost:
-    def __init__(self, fetcher, core, blob_root, retention_root, *, clock=None,media_backend=None,douyin_backend_factory=None):
+    def __init__(self, fetcher, core, blob_root, retention_root, *, clock=None,media_backend=None,douyin_backend_factory=None,article_node=None):
         self.fetcher, self.core = fetcher, core
         self.blob_root, self.retention_root = Path(blob_root), Path(retention_root)
         self.clock = clock or (lambda: datetime.now(timezone.utc))
         self.media_backend=media_backend
         if douyin_backend_factory is not None and not callable(douyin_backend_factory):raise ValueError('douyin_backend_factory_invalid')
         self.douyin_backend_factory=douyin_backend_factory
+        from .article_runtime import configured_node
+        self.article_node=configured_node(article_node)
         if not self.blob_root.is_absolute() or not self.blob_root.is_dir() or self.blob_root.resolve() != self.blob_root:
             raise ValueError('link_blob_root_invalid')
 
@@ -219,6 +221,7 @@ class LinkHost:
             binary_validation_sources=binary_sources+content_sources,
             input_validator=validate_link_input,
             deriver=NativeDocumentDeriver(fetcher.root if narrow else self.blob_root,binding,target[1],
+                deadline=deadline,article_node=self.article_node,
                 resolve_original=resolve_original if narrow else None))
         receipts, files, sends = [], [], []
         derivation_complete=True
@@ -487,7 +490,10 @@ def build_link_host(env, store):
     douyin_mode=env.get('SHARE_INTAKE_DOUYIN_BACKEND','off')
     if douyin_mode not in ('','off','public_guest'):raise ValueError('douyin_backend_invalid')
     from adapters.link_intake.douyin_backend import DouyinBackend
+    from .article_runtime import configured_node,probe_node
+    article_node=configured_node(env.get('SHARE_INTAKE_ARTICLE_NODE'))
+    if article_node is not None:probe_node(article_node)
     return LinkHost(SecureFetcher(stage),
                     AdoptionClient(env['SHARE_INTAKE_ADOPTER_SOCKET'],stage), env['ASSISTHUB_BLOB_DIR'],
                     store.root.parent / 'link-retained',media_backend=MediaBackend.from_env(env,stage),
-                    douyin_backend_factory=DouyinBackend if douyin_mode=='public_guest' else None)
+                    douyin_backend_factory=DouyinBackend if douyin_mode=='public_guest' else None,article_node=article_node)
