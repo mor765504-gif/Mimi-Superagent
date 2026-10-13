@@ -140,3 +140,36 @@ or quote/media coverage, real Reddit access/current schemas, actual original-ima
 dimensions, video/audio validation, integrated deriver/ZIP/download and real return.
 Rollback is the one scoped social-content commit; earlier approved content and
 MEDIA packages remain independent.
+
+## Focused repair after 0cdf04da review rejection
+
+The initial 18-test result belongs to `0cdf04da`, which was not accepted for
+integration: actual variant-URL and TWEET-ID interpolation payloads released
+an external image/credential query into Markdown or missing_asset_ids; empty
+Article blocks/unsupported entities and an explicitly truncated quote also
+received complete descriptors. Four new targeted reproductions were RED.
+
+The parser now constructs a restricted projection of all non-text renderer input:
+known entity types, existing numeric reference keys, valid UTF16 ranges, validated
+link/mention fields, and finite media IDs. Image/video metadata passed to Node
+contains only asset-ID src placeholders; variants/video_info/fallback/image URLs
+and opaque metadata stay outside that projection. Node independently enforces
+that media-map IDs belong to the finite host asset set. A final DOM check removes
+any unknown media src with a generic missing marker, without echoing its URL.
+No source URL/query may become a missing ID or an unresolved-media display label.
+Title remains typed, escaped text; link/entity attributes are separately checked.
+
+Empty blocks, empty atomic bodies, unknown entity types, missing keys, unsupported
+styles or unresolved MEDIA/TWEET fields add explicit gaps. Incomplete Article
+components do not increase observed complete text-section counts; the carrier
+post remains available. Valid embedded TWEET IDs render reference-only links and
+remain a gap until their content is actually acquired. Quote isTruncated requires
+a populated non-truncated note text; otherwise it is reference-only/partial.
+
+Final targeted verification: 26 tests, exit 0, 6.685 seconds, including all initial
+18 tests plus the actual PoCs, alternative video_info/fallback/image URL sinks,
+TWEET/unknown-entity/missing-key/empty-body cases, quote truncation and normal
+video/image/MARKDOWN/TWEET controls. git diff --check passed. This is scoped
+verification, not independent review acceptance. No network, browser, heavy suite,
+Core adoption, download or actual send was performed for this repair. WeChat/XHS,
+Reddit and shared product code remain unchanged.

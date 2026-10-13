@@ -19,5 +19,10 @@ It shields source text and MARKDOWN data with collision-free, equal-UTF16-length
 markers before calling upstream, then restores HTML entities. This prevents the
 upstream styled-segment HTML path from interpreting user text as active markup
 without shifting source style offsets or modifying the upstream module.
+The wrapper receives only validated entity/link fields and projected media
+metadata. Image/video src values are finite host asset IDs; source variant,
+fallback and image URLs are never interpolated into upstream templates. Tweet
+entity IDs are decimal status references. The host checks every output media src
+again and uses generic finite missing IDs, never raw URLs, for unknown nodes.
 Runtime uses no maxLength (no default Discord 10000-character cap), fullRenderer
 and an asset mapping callback. Caller retains wasTruncated and completeness gates.

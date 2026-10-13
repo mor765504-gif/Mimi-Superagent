@@ -19,6 +19,21 @@ MAX_OUTPUT=4*1024*1024
 _ID=re.compile(r'[1-9][0-9]{0,19}\Z')
 _IMAGE={'jpg':'image/jpeg','jpeg':'image/jpeg','png':'image/png','gif':'image/gif','webp':'image/webp'}
 _BLOCKS={'header-one','header-two','blockquote','ordered-list-item','unordered-list-item','unstyled','atomic'}
+_ASSET_ID=re.compile(r'[A-Za-z0-9_-]{1,128}\Z')
+
+def _safe_link(value):
+    if not isinstance(value,str):return None
+    try:
+        p=safe_url(value)
+        return value if p.scheme=='https' else None
+    except ValueError:return None
+
+def _safe_video(value):
+    if not isinstance(value,str):return False
+    try:
+        p=safe_url(value,ephemeral=True)
+        return p.scheme=='https' and p.hostname=='video.twimg.com' and p.port in (None,443)
+    except ValueError:return False
 
 def _json(raw):
     from .providers.x import _unique_object
@@ -65,38 +80,123 @@ def _images(post):
     return assets,gaps
 
 def _article(value,status_id,assets,gaps):
+    local=[]
+    def gap(reason):local.append(reason)
     if not isinstance(value,dict):gaps.append('article_schema_unrecognized');return None
     result=value.get('article_results',{}).get('result') if isinstance(value.get('article_results'),dict) else value
     if not isinstance(result,dict):gaps.append('article_body_missing');return None
     article_id=str(result.get('rest_id') or result.get('id') or '')
-    if not _ID.fullmatch(article_id):gaps.append('article_identity_unverified')
+    if not _ID.fullmatch(article_id):gap('article_identity_unverified')
+    title=result.get('title')
+    if title is not None and not isinstance(title,str):title=None;gap('article_title_unrecognized')
     content=result.get('content_state') or result.get('content')
     if not isinstance(content,dict) or not isinstance(content.get('blocks'),list) or not isinstance(content.get('entityMap'),list):
-        gaps.append('article_body_missing');content=None
+        gap('article_body_missing');content=None
     elif len(content['blocks'])>4096:
         raise ValueError('article_structure_limit')
     else:
+        content=deepcopy(content)
+        if not content['blocks']:gap('article_body_empty')
         for block in content['blocks']:
             if not isinstance(block,dict) or not isinstance(block.get('text'),str) or not isinstance(block.get('data',{}),dict):raise ValueError('article_block_invalid')
             block.setdefault('data',{});block.setdefault('inlineStyleRanges',[]);block.setdefault('entityRanges',[])
             if any(not isinstance(block[name],list) for name in ('inlineStyleRanges','entityRanges')):raise ValueError('article_ranges_invalid')
-            if block.get('type') not in _BLOCKS:gaps.append('article_block_type_unrecognized')
+            if block.get('type') not in _BLOCKS:gap('article_block_type_unrecognized')
         if sum(len(b['entityRanges'])+len(b['inlineStyleRanges']) for b in content['blocks'])>10000:raise ValueError('article_structure_limit')
     media=result.get('media_entities',[])
-    if not isinstance(media,list):gaps.append('article_media_schema_unrecognized');media=[]
+    if not isinstance(media,list):gap('article_media_schema_unrecognized');media=[]
+    projected=[];media_ids=set();media_map={}
     for index,row in enumerate(media,1):
         info=row.get('media_info') if isinstance(row,dict) else None
+        raw_media_id=row.get('media_id') if isinstance(row,dict) else None
+        media_id=str(raw_media_id) if type(raw_media_id) in (str,int) else ''
+        valid_id=bool(_ASSET_ID.fullmatch(media_id)) and media_id not in media_ids
+        if not valid_id:gap('article_media_schema_unrecognized')
+        if not isinstance(info,dict) or info.get('__typename') not in ('ApiImage','ApiVideo'):gap('article_media_schema_unrecognized')
         if isinstance(info,dict) and info.get('__typename')=='ApiVideo':
-            assets.append(dict(asset_id=f'article_video_{index}',candidate_id=f'article_video_{index}',position=index,kind='video',role='content',url=None,mime='video/mp4'))
-            gaps.append('video_backend_required');continue
-        url,mime=source_image(info.get('original_img_url') if isinstance(info,dict) else None)
-        assets.append(dict(asset_id=f'article_image_{index}',candidate_id=f'article_image_{index}',position=index,kind='image',role='content',url=url,mime=mime))
+            asset_id=f'article_video_{index}'
+            assets.append(dict(asset_id=asset_id,candidate_id=asset_id,position=index,kind='video',role='content',url=None,mime='video/mp4'))
+            variants=info.get('variants')
+            if variants is None and isinstance(info.get('video_info'),dict):variants=info['video_info'].get('variants')
+            urls=[v.get('url') for v in variants if isinstance(v,dict)] if isinstance(variants,list) else []
+            if info.get('media_url_https') is not None:urls.append(info['media_url_https'])
+            if not urls or any(not _safe_video(u) for u in urls):gap('article_media_source_unresolved')
+            gaps.append('video_backend_required')
+            projection={'__typename':'ApiVideo','variants':[{'url':asset_id}],'media_url_https':asset_id}
+        else:
+            asset_id=f'article_image_{index}'
+            url,mime=source_image(info.get('original_img_url') if isinstance(info,dict) else None)
+            assets.append(dict(asset_id=asset_id,candidate_id=asset_id,position=index,kind='image',role='content',url=url,mime=mime))
+            if not url or not mime:gap('article_media_source_unresolved')
+            projection={'__typename':'ApiImage','original_img_url':asset_id}
+        if valid_id:
+            media_ids.add(media_id);media_map[media_id]=asset_id
+            projected.append({'media_id':media_id,'media_info':projection})
+    if content is not None:
+        entities={};safe_entities=[]
+        for entry in content['entityMap']:
+            key=str(entry.get('key','')) if isinstance(entry,dict) else ''
+            entity=entry.get('value') if isinstance(entry,dict) else None
+            if not re.fullmatch(r'[0-9]{1,8}',key) or key in entities or not isinstance(entity,dict) or not isinstance(entity.get('data'),dict):
+                gap('article_entity_schema_unrecognized');continue
+            kind=entity.get('type');data=entity['data'];clean=None
+            if kind=='MEDIA':
+                items=data.get('mediaItems')
+                if isinstance(items,list) and len(items)==1 and isinstance(items[0],dict) and type(items[0].get('mediaId')) in (str,int) and str(items[0].get('mediaId','')) in media_ids:
+                    clean={'type':kind,'data':{'mediaItems':[{'mediaId':str(items[0]['mediaId'])}]}}
+                else:gap('article_entity_media_unresolved')
+            elif kind=='TWEET':
+                tweet_id=data.get('tweetId')
+                if isinstance(tweet_id,str) and _ID.fullmatch(tweet_id):
+                    clean={'type':kind,'data':{'tweetId':tweet_id}};gap('article_embedded_tweet_reference_only')
+                else:gap('article_entity_reference_invalid')
+            elif kind=='MARKDOWN':
+                if isinstance(data.get('markdown'),str) and data['markdown'].strip():clean={'type':kind,'data':{'markdown':data['markdown']}}
+                else:gap('article_entity_body_empty')
+            else:gap('article_entity_unsupported')
+            if clean is not None:entities[key]=clean;safe_entities.append({'key':key,'value':clean})
+        content['entityMap']=safe_entities
+        for block in content['blocks']:
+            length=len(block['text'].encode('utf-16-le'))//2;safe_ranges=[]
+            for reference in block['entityRanges']:
+                if not isinstance(reference,dict) or str(reference.get('key','')) not in entities:
+                    gap('article_entity_reference_missing');continue
+                if any(type(reference.get(name)) is not int for name in ('offset','length')) or reference['offset']<0 or reference['length']<=0 or reference['offset']+reference['length']>length:
+                    gap('article_entity_range_invalid');continue
+                safe_ranges.append({'key':int(reference['key']),'offset':reference['offset'],'length':reference['length']})
+            if block['type']=='atomic' and not safe_ranges:gap('article_atomic_body_unresolved')
+            block['entityRanges']=safe_ranges
+            styles=[]
+            for style in block['inlineStyleRanges']:
+                if not isinstance(style,dict) or style.get('style') not in ('Bold','Italic','Strikethrough') or any(type(style.get(n)) is not int for n in ('offset','length')) or style['offset']<0 or style['length']<0 or style['offset']+style['length']>length:
+                    gap('article_style_unrecognized');continue
+                styles.append({k:style[k] for k in ('offset','length','style')})
+            block['inlineStyleRanges']=styles
+            clean_data={}
+            for field in ('mentions','urls','hashtags','cashtags'):
+                if field not in block['data']:continue
+                rows=block['data'][field];safe_rows=[]
+                if not isinstance(rows,list):gap('article_link_schema_unrecognized');continue
+                for item in rows:
+                    if not isinstance(item,dict) or any(type(item.get(n)) is not int for n in ('fromIndex','toIndex')) or not 0<=item['fromIndex']<=item['toIndex']<=length:
+                        gap('article_link_schema_unrecognized');continue
+                    text=item.get('text');valid=isinstance(text,str)
+                    if field=='urls':valid=bool(_safe_link(text))
+                    elif field=='mentions':valid=valid and bool(re.fullmatch(r'[A-Za-z0-9_]{1,15}',text))
+                    else:valid=valid and 0<len(text)<=128 and all(c.isalnum() or c=='_' for c in text)
+                    if not valid:gap('article_link_unrecognized');continue
+                    safe_rows.append({k:item[k] for k in ('text','fromIndex','toIndex')})
+                clean_data[field]=safe_rows
+            block['data']=clean_data
+        if not any(b['text'].strip() or b['entityRanges'] for b in content['blocks']):gap('article_body_empty')
     cover=result.get('cover_media');has_cover=cover is not None
     if has_cover:
         info=cover.get('media_info') if isinstance(cover,dict) else None
         url,mime=source_image(info.get('original_img_url') if isinstance(info,dict) else None)
         assets.append(dict(asset_id='article_cover',candidate_id='article_cover',position=0,kind='image',role='cover',url=url,mime=mime))
-    return dict(article_id=article_id or None,carrier_status_id=status_id,title=result.get('title'),content=content,media_entities=media,has_cover=has_cover)
+    gaps.extend(local)
+    return dict(article_id=article_id or None,carrier_status_id=status_id,title=title,content=content,
+        media_entities=projected,media_map=media_map,has_cover=has_cover,complete=content is not None and not local)
 
 def parse_original(raw,source_id):
     from .providers.x import _oembed_details
@@ -132,9 +232,12 @@ def parse_original(raw,source_id):
         if isinstance(quoted,dict):
             quote_id=str(quoted.get('id_str') or quoted.get('id') or quote_id or '')
             full=quoted.get('full_text') if isinstance(quoted.get('full_text'),str) else quoted.get('text')
+            complete_note=False
             if 'note_tweet' in quoted:
                 n=quoted['note_tweet'];r=n.get('note_tweet_results',{}).get('result') if isinstance(n,dict) and isinstance(n.get('note_tweet_results'),dict) else None
-                full=r.get('text') if isinstance(r,dict) else None
+                full=r.get('text') if isinstance(r,dict) and r.get('isTruncated') is not True else None
+                complete_note=isinstance(full,str) and bool(full.strip())
+            if quoted.get('isTruncated') is True and not complete_note:full=None;gaps.append('quote_body_truncated')
             if _ID.fullmatch(quote_id) and isinstance(full,str) and quoted.get('__typename') not in ('TweetTombstone',):
                 quote=dict(status_id=quote_id,text=full,scope='text_snapshot')
                 quote_assets,quote_gaps=_images(quoted);gaps.extend(quote_gaps)
@@ -156,8 +259,11 @@ def render_article(article,assets,*,deadline=None,node_binary=None):
     if timeout<=0:raise ValueError('article_renderer_deadline')
     executable=node_binary or shutil.which('node')
     if not executable:raise ValueError('article_renderer_unavailable')
-    photo_map={a['url']:a['asset_id'] for a in assets if a['url'] and a['kind']=='image'}
-    payload=json.dumps(dict(content=article['content'],media_entities=article['media_entities'],photo_map=photo_map)).encode()
+    ids=[a['asset_id'] for a in assets]
+    if any(not isinstance(value,str) or not _ASSET_ID.fullmatch(value) for value in ids):raise ValueError('article_asset_id_invalid')
+    photo_map={value:value for value in ids}
+    payload=json.dumps(dict(content=article['content'],media_entities=article['media_entities'],photo_map=photo_map,
+        media_map=article.get('media_map',{}),allowed_asset_ids=ids)).encode()
     if len(payload)>MAX_INPUT:raise ValueError('article_input_limit')
     try:
         result=subprocess.run([executable,'--max-old-space-size=64',str(Path(__file__).parent/'vendor/x/driver.mjs')],input=payload,
@@ -180,6 +286,7 @@ def _body(parsed,*,deadline=None):
         body+='<h2>'+escape(parsed['article']['title'] or 'Article')+'</h2>'
         if parsed['article'].get('has_cover'):body+='<img src="article_cover" alt="Article cover">'
         body+=render_article(parsed['article'],parsed['assets'],deadline=deadline) if parsed['article']['content'] else '<p>[Article body not acquired]</p>'
+        if not parsed['article'].get('complete'):body+='<p>[Article content incomplete]</p>'
     # Post photos are not inserted by the article renderer; preserve their order.
     for a in parsed['assets']:
         if not a['asset_id'].startswith(('article_','quote_')):body+=('<img src="'+a['asset_id']+'" alt="'+a['asset_id']+'">') if a['kind']=='image' else '<p>[Video requires media backend]</p>'
@@ -187,12 +294,19 @@ def _body(parsed,*,deadline=None):
     parser=dom.HTMLParser(no_network=True,remove_comments=True)
     tree=dom.fragment_fromstring(body,create_parent='div',parser=parser)
     if any(e.level_name=='FATAL' or e.type_name=='ERR_RESOURCE_LIMIT' for e in parser.error_log):raise ValueError('x_render_parser_limit')
+    allowed={a['asset_id'] for a in parsed['assets']};unknown=[]
+    for index,node in enumerate(tree.xpath('.//img|.//video|.//source'),1):
+        if node.get('src') in allowed:continue
+        missing_id=f'unresolved_media_{index:03d}';unknown.append(missing_id)
+        replacement=dom.Element('span');replacement.text='[Unresolved media reference]';replacement.tail=node.tail
+        if node.getparent() is not None:node.getparent().replace(node,replacement)
     _clean_body(tree)
-    return tree
+    return tree,unknown
 
 def to_markdown(parsed,*,deadline=None):
     converter=HTML2Text();converter.body_width=0;converter.unicode_snob=True
-    md=converter.handle(dom.tostring(_body(parsed,deadline=deadline),encoding='unicode'))
+    tree,_=_body(parsed,deadline=deadline)
+    md=converter.handle(dom.tostring(tree,encoding='unicode'))
     return re.sub(r'<(?=[/!?A-Za-z])','&lt;',md)
 
 def original_completeness(raw,source_id):
@@ -202,7 +316,7 @@ def original_completeness(raw,source_id):
     if len(assets)>63:gaps.append('candidate_contract_limit')
     text_gaps=[s for s in gaps if s.startswith(('article_','quote_','long_text_','source_text_'))]
     unknown_media=p['source_kind']=='oembed' or any('schema' in s for s in gaps)
-    observed=1+int(bool(p['quote']))+int(bool(p['article'] and p['article']['content']))
+    observed=1+int(bool(p['quote']))+int(bool(p['article'] and p['article'].get('complete')))
     return dict(requested_scope='single_public_embed_snapshot' if p['source_kind']=='oembed' else 'single_public_post_snapshot',
         required=['text']+(['media'] if assets or unknown_media else []),
         text=dict(status='partial' if text_gaps else 'complete',expected=None if text_gaps else observed,observed=observed),
@@ -210,7 +324,7 @@ def original_completeness(raw,source_id):
         attachments=dict(status='unknown',expected=None,observed=None),source_snapshot_sha256=p['source_snapshot_sha256'],missing_reasons=list(dict.fromkeys(gaps)))
 
 def render_offline(parsed,asset_paths,*,deadline=None):
-    validate_asset_paths(asset_paths);tree=_body(parsed,deadline=deadline);missing=[];represented=set()
+    validate_asset_paths(asset_paths);tree,unknown=_body(parsed,deadline=deadline);missing=list(unknown);represented=set()
     for image in tree.xpath('.//img'):
         asset_id=image.get('src');path=asset_paths.get(asset_id)
         represented.add(asset_id)
