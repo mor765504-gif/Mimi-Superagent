@@ -109,8 +109,8 @@ def _read_response(resp,deadline):
     sock=getattr(getattr(fp,'raw',None),'_sock',None)
     timer=threading.Timer(_remaining(deadline),_interrupt,args=(sock,))
     timer.daemon=True;timer.start()
+    chunks=[];total=0
     try:
-        chunks=[];total=0
         while True:
             remaining=_remaining(deadline)
             if callable(getattr(resp,'isclosed',None)) and resp.isclosed():break
@@ -125,6 +125,13 @@ def _read_response(resp,deadline):
                 raise AnalyzerError('analysis_deadline',response_bytes=b''.join(chunks),
                                     response_status=getattr(resp,'status',None))
         return b''.join(chunks)
+    except (AnalyzerError,OSError,http.client.HTTPException) as exc:
+        error=exc if isinstance(exc,AnalyzerError) else AnalyzerError('network: '+type(exc).__name__)
+        # Any exit can race an already-received complete JSON object. Only the
+        # private caller parses it for usage; partial JSON cannot mint a record.
+        error.response_bytes=b''.join(chunks)
+        error.response_status=getattr(resp,'status',None)
+        raise error from None
     finally:timer.cancel()
 
 def _deadline_open(request,timeout,deadline):

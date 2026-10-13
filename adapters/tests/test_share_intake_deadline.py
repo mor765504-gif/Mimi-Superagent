@@ -97,6 +97,39 @@ class AnalysisDeadlineTests(unittest.TestCase):
         self.assertEqual(usage[0]['input_tokens'],1)
         self.assertEqual(str(got.exception),'analysis_deadline')
 
+    def test_loop_top_deadline_after_complete_json_keeps_usage_once(self):
+        phase=[0];usage=[]
+        def clock():
+            if phase[0]==0:return 1000
+            if phase[0]==1:phase[0]=2;return 1004
+            return 1006
+        class Response:
+            status=200
+            def __enter__(self):return self
+            def __exit__(self,*a):pass
+            def read1(self,n):phase[0]=1;return reply()
+        chat=analyzer.DeepSeekChat('test-key','test-model')
+        with patch('time.monotonic',side_effect=clock),patch.object(analyzer,'_deadline_open',return_value=Response()),\
+             self.assertRaises(analyzer.AnalyzerError):self.analyze(chat,1005,usage.append)
+        self.assertEqual(len(usage),1)
+
+    def test_reader_failure_after_json_preserves_only_complete_parseable_usage(self):
+        for complete in (True,False):
+            usage=[]
+            class Response:
+                status=200;reads=0
+                def __enter__(self):return self
+                def __exit__(self,*a):pass
+                def read1(self,n):
+                    self.reads+=1
+                    if self.reads==1:return reply() if complete else reply()[:20]
+                    raise OSError('RESPONSE-SECRET')
+            chat=analyzer.DeepSeekChat('test-key','test-model')
+            with patch.object(analyzer,'_deadline_open',return_value=Response()),\
+                 self.assertRaises(analyzer.AnalyzerError) as got:self.analyze(chat,time.monotonic()+10,usage.append)
+            self.assertEqual(len(usage),1 if complete else 0)
+            self.assertNotIn('RESPONSE-SECRET',str(got.exception))
+
     def test_socket_body_drips_cannot_extend_absolute_deadline(self):
         self.drip('body')
 
