@@ -13,7 +13,7 @@ import time
 from urllib.parse import unquote,urlsplit
 
 from .contracts import safe_url
-from .fetch import PinnedHTTPTransport
+from .fetch import PinnedHTTPTransport,VerifiedStage,FetchError
 from .douyin_signing import USER_AGENT,DETAIL_URL,sign_detail
 
 _GUEST_NAMES=frozenset(('ttwid','UIFID_TEMP','s_v_web_id'))
@@ -248,15 +248,27 @@ class DouyinRecord:
     snapshot_sha256: str
     source_stage: str
     detail: object=field(repr=False)
+    capture: VerifiedStage | None=field(default=None,repr=False)
 
 
 class DouyinBackend:
     """Existing SecureFetcher ports, one normal guest, one optional detail GET."""
-    def __init__(self,fetcher,*,transport_factory=DouyinGuestTransport):
+    def __init__(self,fetcher,*,transport_factory=DouyinGuestTransport,retain_capture=False):
         from .fetch import SecureFetcher
         if not isinstance(fetcher,SecureFetcher):raise ValueError('douyin_fetcher_required')
+        if type(retain_capture) is not bool:raise ValueError('douyin_capture_option_invalid')
         self.fetcher=fetcher;self.transport_factory=transport_factory;self.phases=[]
         self.last_record=None
+        self.retain_capture=retain_capture;self._pending=[];self._latest_capture=None
+    def cancel_captures(self):
+        for stage in tuple(self._pending):
+            try:self.fetcher.discard(stage)
+            except FetchError:continue  # Never delete changed or uncertain files.
+            self._pending.remove(stage)
+    def transfer_capture(self,stage):
+        if stage not in self._pending:raise DouyinError('capture_not_owned')
+        self.fetcher._check_deadline();self.fetcher.verify(stage)
+        self._pending.remove(stage)
     def _body(self,fetcher,url,mime):
         from .contracts import Candidate
         from datetime import timedelta
@@ -264,7 +276,9 @@ class DouyinBackend:
             raise DouyinError('request_deadline')
         candidate=Candidate('douyin-internal','web',mime,None,'locator:douyin-internal',
             (fetcher.clock()+timedelta(minutes=30)).isoformat())
-        stage=fetcher.fetch(candidate,url)
+        stage=fetcher.fetch(candidate,url,allowed_hosts={'www.douyin.com','douyin.com',
+            'v.douyin.com','iesdouyin.com','www.iesdouyin.com'})
+        retained=False
         try:
             fetcher.verify(stage)
             root_fd=fetcher._root_fd()
@@ -282,10 +296,19 @@ class DouyinBackend:
                 if len(body)!=stage.bytes or len(body)>2*1024*1024 or hashlib.sha256(body).hexdigest()!=stage.sha256:
                     raise DouyinError('staged_file_changed')
                 fetcher.verify(stage)
+                if self.retain_capture:
+                    self._pending.append(stage);self._latest_capture=stage;retained=True
                 return body,stage.sha256
             finally:os.close(root_fd)
-        finally:fetcher.discard(stage)
+        finally:
+            if not retained:fetcher.discard(stage)
     def resolve(self,url):
+        self.cancel_captures()
+        if self._pending:raise DouyinError('capture_cleanup_uncertain')
+        try:return self._resolve(url)
+        except BaseException:
+            self.cancel_captures();raise
+    def _resolve(self,url):
         from .fetch import SecureFetcher
         self.phases=[];self.last_record=None
         selected=source_url(url)
@@ -314,6 +337,10 @@ class DouyinBackend:
                     except (ValueError,UnicodeError):raise DouyinError('source_id_unknown') from None
                 if source_id is None:raise DouyinError('source_id_unknown')
             page=inspect_page(body,source_id)
+            if self.retain_capture:
+                final=source_url(self._latest_capture.effective_url)
+                if final is None or final[1] is not None and final[1]!=source_id:
+                    raise DouyinError('source_id_mismatch')
             self.fetcher._check_deadline()
             self.phases.append(dict(backend='douyin',phase='page',status='ok',bytes=len(body),sha256=digest,
                                     detail_present=page.detail is not None))
@@ -335,10 +362,21 @@ class DouyinBackend:
                 if isinstance(payload,dict) and (payload.get('captcha') or payload.get('verify_page') or payload.get('verify_center_decision_conf')):
                     raise DouyinError('challenge_required')
                 detail=confirm_public_detail(payload,source_id);source_stage='detail'
+                if self.retain_capture:
+                    from urllib.parse import parse_qs
+                    final=safe_url(self._latest_capture.effective_url,ephemeral=True)
+                    if (not _origin(self._latest_capture.effective_url)
+                            or final.path.rstrip('/')!=urlsplit(DETAIL_URL).path.rstrip('/')
+                            or parse_qs(final.query).get('aweme_id')!=[source_id]):
+                        raise DouyinError('source_id_mismatch')
                 self.fetcher._check_deadline()
                 self.phases.append(dict(backend='douyin',phase='detail',status='ok',bytes=len(body),sha256=digest,
                                         source_id_match=True))
             kind='note' if isinstance(detail.get('images'),list) and detail['images'] else 'video'
             self.fetcher._check_deadline()
-            self.last_record=DouyinRecord(source_id,f'https://www.douyin.com/{kind}/{source_id}',digest,source_stage,detail)
+            capture=self._latest_capture if self.retain_capture else None
+            for stage in tuple(self._pending):
+                if stage!=capture:
+                    self.fetcher.discard(stage);self._pending.remove(stage)
+            self.last_record=DouyinRecord(source_id,f'https://www.douyin.com/{kind}/{source_id}',digest,source_stage,detail,capture)
             return self.last_record
