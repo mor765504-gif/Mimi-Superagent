@@ -66,21 +66,35 @@ def run_daily(fetch_raw, lark, store, chat_id, now=None, test=False):
         if issue is None:
             return {"issue": "not_published_yet", "date": date,
                     "newest": issues[0]["date"] if issues else None}
-        uuid = record.get("uuid") if record and record["outcome"] == "unknown" else None
-        uuid = uuid or _uuid("ai-daily-test" if test else "ai-daily", chat_id, now.isoformat() if test else date)
-        try:
-            message_id, outcome, detail = lark.send_card(chat_id, card.render_issue(issue, test=test), uuid), "ok", None
-        except LarkUnknown as exc:
-            message_id, outcome, detail = None, "unknown", str(exc)
-        except LarkRejected as exc:
-            message_id, outcome, detail = None, "rejected", str(exc)
-        _record(state, now, "test" if test else "issue", outcome, issue["date"], message_id, detail)
+        target_chats = [c.strip() for c in (chat_id.split(",") if isinstance(chat_id, str) else chat_id) if c.strip()]
+        outcomes = []
+        message_ids = []
+        rendered = card.render_issue(issue, test=test)
+        for cid in target_chats:
+            u = record.get("uuid") if (record and record.get("outcome") == "unknown") else None
+            u = u or _uuid("ai-daily-test" if test else "ai-daily", cid, now.isoformat() if test else date)
+            try:
+                mid = lark.send_card(cid, rendered, u)
+                outcomes.append("ok")
+                message_ids.append(mid)
+                _record(state, now, "test" if test else "issue", "ok", issue["date"], mid, None)
+            except LarkUnknown as exc:
+                outcomes.append("unknown")
+                _record(state, now, "test" if test else "issue", "unknown", issue["date"], None, str(exc))
+            except LarkRejected as exc:
+                outcomes.append("rejected")
+                _record(state, now, "test" if test else "issue", "rejected", issue["date"], None, str(exc))
+
+        final_outcome = "ok" if "ok" in outcomes else ("unknown" if "unknown" in outcomes else "rejected")
+        primary_msg_id = message_ids[0] if message_ids else None
         if not test:
-            days[date] = {"outcome": outcome, "at": now.isoformat(), "uuid": uuid, "message_id": message_id}
+            days[date] = {"outcome": final_outcome, "at": now.isoformat(),
+                          "uuid": _uuid("ai-daily", target_chats[0] if target_chats else "", date),
+                          "message_id": primary_msg_id}
             for old in sorted(days)[:-MAX_ISSUE_RECORDS]:
                 del days[old]
         store.save(state)
-        return {"issue": outcome, "date": issue["date"], "test": test,
+        return {"issue": final_outcome, "date": issue["date"], "test": test,
                 "items": sum(len(s["items"]) for s in issue["sections"])}
 
 
