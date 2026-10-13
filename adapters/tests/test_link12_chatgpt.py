@@ -42,6 +42,8 @@ class _IntakeHarness(unittest.TestCase):
         if live:
             self.assertIsNot(resolver,fixture_resolver,'live must use an explicit real DNS resolver')
             self.assertTrue(callable(resolver))
+            # Runtime dependencies must load before a real request is attempted.
+            from adapters.share_intake.document_deriver import NativeDocumentDeriver
         temp = tempfile.TemporaryDirectory(dir='/tmp', prefix='l12-')
         self.addCleanup(temp.cleanup)
         root = Path(temp.name).resolve()
@@ -74,6 +76,9 @@ class _IntakeHarness(unittest.TestCase):
             'name': tool, 'arguments': {'text' if tool=='link_intake_create' else 'url': url}}},
             CoreClient(sock, timeout=mcp_server.CREATE_TIMEOUT_S), channel='link')
         result = json.loads(response['result']['content'][0]['text'])
+        if live:
+            self.assertFalse(response['result'].get('isError'),
+                             'live MCP daemon failed before a usable platform receipt')
         payloads = {}
         self.payload_by_filename={}
         for file in result.get('files', []):
