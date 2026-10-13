@@ -92,6 +92,29 @@ access, snapshot/download bytes and exact-stage native parsing, then removes its
 temporary tree. It makes no external calls or Feishu sends. It does not test the
 systemd sandbox, real platforms, the public download endpoint or user receipt.
 
+For a new LINK12 candidate runtime, install the pinned host requirements into
+its own virtual environment. A borrowed package directory used by one local
+canary is not a deployment configuration:
+
+```bash
+python3.11 -m venv venv
+venv/bin/python -m pip install -r adapters/share_intake/requirements.txt
+# Optional host-owned media backend (also requires reviewed ffmpeg/ffprobe paths):
+venv/bin/python -m pip install -r adapters/link_intake/requirements-media.txt
+venv/bin/python -m pip check
+```
+
+The entry requirements include existing httpx/native document dependencies and
+content lxml/Pillow dependencies at fixed versions. The existing convergence CI
+installation also includes these files. `SHARE_INTAKE_MEDIA_BACKEND=ytdlp`
+enables the configured backend; the default remains off. Its generated metadata
+and manifest are explicitly derived downloads, separate from Core original
+adoption. Selected media may be merged into a chosen format; no raw source
+snapshot hash is asserted without an actual source capture. Global completeness
+uses source expectations and successfully adopted validated media, including
+missing music/images, backend failures and candidate limits. Local integration
+does not establish production installation or real playback acceptance.
+
 Activating the helper is a separate persistent capability change: install the
 reviewed unit and code over the current release while preserving its Moodle
 overlay; verify actual numeric IDs first. The helper runs as Core UID994/GID984,

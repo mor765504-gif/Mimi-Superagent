@@ -251,16 +251,20 @@ class MediaStageFetcher(SecureFetcher):
     def __init__(self, fetcher):
         super().__init__(fetcher.root,resolver=fetcher.resolver,transport=fetcher.transport,
             clock=fetcher.clock,max_bytes=fetcher.max_bytes,max_redirects=fetcher.max_redirects,deadline=fetcher.deadline)
+        self.root_identity=fetcher.root_identity
+        self._captures=fetcher._captures
+        self._post_bindings=fetcher._post_bindings
         self.local={}
 
     def register(self, candidate, path):
+        root_fd=self._root_fd()
         name='stage-'+uuid.uuid4().hex
-        target=self.root/name
         digest=hashlib.sha256();total=0
-        src=os.open(path,os.O_RDONLY|os.O_NOFOLLOW)
+        src=None
         try:
+            src=os.open(path,os.O_RDONLY|os.O_NOFOLLOW)
             if not stat.S_ISREG(os.fstat(src).st_mode):raise MediaError('output_invalid')
-            with os.fdopen(os.open(target,os.O_CREAT|os.O_EXCL|os.O_WRONLY|os.O_NOFOLLOW,0o600),'wb') as out:
+            with os.fdopen(os.open(name,os.O_CREAT|os.O_EXCL|os.O_WRONLY|os.O_NOFOLLOW,0o600,dir_fd=root_fd),'wb') as out:
                 while True:
                     self._check_deadline()
                     block=os.read(src,65536)
@@ -273,16 +277,25 @@ class MediaStageFetcher(SecureFetcher):
             self.verify(stage);self.local[candidate.locator]=(candidate,stage)
             return stage
         except Exception:
-            target.unlink(missing_ok=True);raise
-        finally:os.close(src)
+            try:os.unlink(name,dir_fd=root_fd)
+            except FileNotFoundError:pass
+            raise
+        finally:
+            if src is not None:os.close(src)
+            os.close(root_fd)
 
-    def fetch(self,candidate,url):
-        if candidate.locator not in self.local:return super().fetch(candidate,url)
+    def fetch(self,candidate,url,*,allowed_hosts=None):
+        if candidate.locator not in self.local:
+            return super().fetch(candidate,url,allowed_hosts=allowed_hosts)
         self._check_deadline()
+        allowed_hosts=self._allowed_hosts(allowed_hosts)
+        self._check_host(url,allowed_hosts)
         from .contracts import instant
         if self.clock()>=instant(candidate.expires_at):raise FetchError('candidate_expired')
         expected,stage=self.local[candidate.locator]
         if candidate!=expected:raise FetchError('local_candidate_mismatch')
+        self._check_host(stage.effective_url or url,allowed_hosts)
+        if stage.bytes>self.max_bytes:raise FetchError('size_limit')
         self.verify(stage);return stage
 
     def cleanup_local(self,protected_stages=()):
@@ -291,7 +304,9 @@ class MediaStageFetcher(SecureFetcher):
         protected={stage.name for stage in protected_stages}
         for locator,(_,stage) in tuple(self.local.items()):
             if stage.name in protected:continue
-            if (self.root/stage.name).exists():self.discard(stage)
+            if (self.root/stage.name).exists():
+                try:self.discard(stage)
+                except FetchError:continue  # Changed/unknown bytes remain owned.
             del self.local[locator]
 
 
@@ -301,6 +316,8 @@ class MediaProvider:
         self.source,self.provider,self.backend=source,provider,backend
         self.fetcher,self.locators,self.phases=fetcher,locators,phases
         self.resolution=None;self.representation=None;self.captured_manifest=None;self.fallback_validations={}
+        self.generated_metadata=None
+        self.backend_status=None
 
     def can_handle(self,url):
         if self.source=='tiktok':
@@ -316,10 +333,24 @@ class MediaProvider:
                 self.phases.extend(result['phases'])
                 now=self.fetcher.clock();end=(now+timedelta(minutes=30)).isoformat()
                 manifest=result['captured_manifest']
+                # This normalized JSON is generated evidence, never source wire.
+                metadata_raw=(task/'metadata.json').read_bytes()
+                if len(metadata_raw)>128*1024:raise MediaError('metadata_invalid')
+                metadata=json.loads(metadata_raw)
+                if metadata!=clean_metadata(metadata,metadata.get('canonical_url')):
+                    raise MediaError('metadata_invalid')
+                for artifact in manifest['artifacts']:
+                    if artifact['filename']=='metadata.json':
+                        if (artifact['sha256']!=hashlib.sha256(metadata_raw).hexdigest()
+                                or artifact['bytes']!=len(metadata_raw)):
+                            raise MediaError('staged_file_changed')
+                        artifact.update(role='derived',derived=True)
+                content=[a for a in manifest['artifacts'] if a['filename']!='metadata.json']
+                if not content:raise MediaError('media_unavailable')
                 candidates=tuple(Candidate('artifact-'+str(index),artifact['kind'],artifact['mime'],
                     artifact['filename'],self.locators.issue(url,end),end)
-                    for index,artifact in enumerate(manifest['artifacts']))
-                for candidate,artifact in zip(candidates,manifest['artifacts']):
+                    for index,artifact in enumerate(content))
+                for candidate,artifact in zip(candidates,content):
                     artifact['candidate_id']=candidate.candidate_id
                     self.fetcher._check_deadline()
                     stage=self.fetcher.register(candidate,task/candidate.original_name)
@@ -327,7 +358,8 @@ class MediaProvider:
                     if stage.sha256!=artifact['sha256'] or stage.bytes!=artifact['bytes']:
                         raise MediaError('staged_file_changed')
                 self.captured_manifest=manifest
-                metadata=json.loads((task/'metadata.json').read_text())
+                self.generated_metadata=metadata
+                self.backend_status=result.get('status','ok')
                 self.resolution=LinkResolution(self.source,str(metadata.get('id') or uuid.uuid4().hex),metadata.get('canonical_url',url),'image' if result['representation'].startswith('images') else 'video',
                     ' '.join((metadata.get('title') or '').split()) or None,' '.join((metadata.get('uploader') or '').split()) or None,None,'public',now.isoformat(),end,candidates)
                 self.resolution.validate();self.representation=result['representation']
@@ -384,7 +416,7 @@ class MediaProvider:
             return dict(requested_scope='media',required=['media'],source_snapshot_sha256=stage.sha256,
                 missing_reasons=[],**{axis:dict(status='unknown',expected=None,observed=None)
                     for axis in ('text','media','attachments')})
-        manifest=dict(expected={'media':1},artifacts=[artifact],source_snapshot_sha256=stage.sha256,
+        manifest=dict(expected={'media':1},artifacts=[artifact],source_snapshot_sha256=None,
             audio_expected=artifact.get('audio_expected'),audio_observed=artifact.get('audio_observed'))
         return completeness(manifest)
 
@@ -401,9 +433,12 @@ class MediaProvider:
                 self.fallback_validations[candidate.candidate_id]=artifact
             return None
         self.fetcher.verify(stage)
-        if candidate.original_name=='metadata.json':
-            value=json.loads((self.fetcher.root/stage.name).read_text())
-            if value!=clean_metadata(value,resolution.canonical_url):raise MediaError('metadata_invalid')
+        artifact=next((a for a in self.captured_manifest['artifacts']
+                       if a.get('candidate_id')==candidate.candidate_id),None)
+        if (candidate not in resolution.candidates or artifact is None
+                or artifact['sha256']!=stage.sha256 or artifact['bytes']!=stage.bytes
+                or artifact['mime']!=candidate.mime or artifact.get('decode_status')!='ok'):
+            raise MediaError('staged_file_changed')
         return None
 
 

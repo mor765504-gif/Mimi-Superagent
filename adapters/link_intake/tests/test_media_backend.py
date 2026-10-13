@@ -301,8 +301,13 @@ class ManifestBindingTests(unittest.TestCase):
                     value=media.clean_metadata({'id':'123','extractor_key':'TikTok','title':'title'},canonical)
                     (root/'metadata.json').write_text(json.dumps(value))
                     data=(root/'metadata.json').read_bytes()
+                    image=(Path(__file__).parent/'fixtures/instagram/original.png').read_bytes()
+                    (root/'image.png').write_bytes(image)
                     return {'representation':'images','phases':[], 'captured_manifest':{'expected':{'media':1},
-                        'artifacts':[{'filename':'metadata.json','kind':'text','mime':'application/json',
+                        'artifacts':[{'filename':'image.png','kind':'image','mime':'image/png',
+                                      'axis':'media','role':'original','decode_status':'ok',
+                                      'bytes':len(image),'sha256':media.hashlib.sha256(image).hexdigest()},
+                                     {'filename':'metadata.json','kind':'text','mime':'application/json',
                                       'bytes':len(data),'sha256':media.hashlib.sha256(data).hexdigest()}]}}
             provider=media.MediaProvider('tiktok',TikTokProvider(fetcher=fetcher,locators=locators),Backend(),fetcher,locators,[])
             resolution=provider.resolve('https://vm.tiktok.com/abc/',{})
@@ -310,13 +315,15 @@ class ManifestBindingTests(unittest.TestCase):
             self.assertEqual(resolution.kind,'image')
             self.assertTrue(callable(getattr(provider,'describe_candidates',None)), 'logical asset hook missing')
             mapping=provider.describe_candidates(resolution)
-            self.assertEqual(mapping[resolution.candidates[0].candidate_id]['role'],'evidence')
+            self.assertEqual(mapping[resolution.candidates[0].candidate_id]['role'],'content')
+            self.assertEqual(provider.generated_metadata['canonical_url'],canonical)
+            self.assertFalse(any(c.original_name=='metadata.json' for c in resolution.candidates))
             candidate=resolution.candidates[0]
             stage=fetcher.fetch(candidate,canonical)
             self.assertIsNone(provider.validate_original(resolution,candidate,stage))
             description=provider.describe_original(resolution,candidate,stage)
-            self.assertEqual(description['source_snapshot_sha256'],stage.sha256)
-            self.assertEqual(description['media'],{'status':'unknown','expected':None,'observed':None})
+            self.assertIsNone(description['source_snapshot_sha256'])
+            self.assertEqual(description['media'],{'status':'complete','expected':1,'observed':1})
 
 class StartupBudgetTests(unittest.TestCase):
     def test_launch_time_is_included_without_starting_a_fresh_deadline(self):

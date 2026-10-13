@@ -152,10 +152,11 @@ MESSAGES = {
 
 
 class LinkHost:
-    def __init__(self, fetcher, core, blob_root, retention_root, *, clock=None):
+    def __init__(self, fetcher, core, blob_root, retention_root, *, clock=None,media_backend=None):
         self.fetcher, self.core = fetcher, core
         self.blob_root, self.retention_root = Path(blob_root), Path(retention_root)
         self.clock = clock or (lambda: datetime.now(timezone.utc))
+        self.media_backend=media_backend
         if not self.blob_root.is_absolute() or not self.blob_root.is_dir() or self.blob_root.resolve() != self.blob_root:
             raise ValueError('link_blob_root_invalid')
 
@@ -170,7 +171,17 @@ class LinkHost:
         locators = EphemeralLocators(binding, clock=self.clock)
         fetcher=SecureFetcher(self.fetcher.root, resolver=self.fetcher.resolver, transport=self.fetcher.transport,
             clock=self.clock,max_bytes=self.fetcher.max_bytes,max_redirects=self.fetcher.max_redirects,deadline=deadline)
+        fetcher.root_identity=self.fetcher.root_identity
+        media_phases=[];binary_sources=()
+        if self.media_backend is not None:
+            from adapters.link_intake.media_backend import MediaStageFetcher
+            fetcher=MediaStageFetcher(fetcher)
         providers = provider_registry(fetcher, locators, clock=self.clock)
+        if self.media_backend is not None:
+            from adapters.link_intake.media_backend import EXTRACTORS,MediaProvider
+            binary_sources=tuple(name for name in providers.providers if name in EXTRACTORS)
+            providers=ProviderRegistry({name:MediaProvider(name,provider,self.media_backend,fetcher,locators,media_phases)
+                if name in binary_sources else provider for name,provider in providers.providers.items()})
         retention = Retention(self.retention_root, authority, existing_records=_SnapshotRecords(share.store))
         from .document_deriver import NativeDocumentDeriver
         narrow=callable(getattr(self.core,'adopt_staged',None))
@@ -182,11 +193,13 @@ class LinkHost:
             return fetcher.root/stage.name
         service = LinkIntakeService(providers, fetcher, self.core, retention, binding, locators, clock=self.clock,
             provider_context={'capture_original':True},
+            binary_validation_sources=binary_sources,
             deriver=NativeDocumentDeriver(fetcher.root if narrow else self.blob_root,binding,target[1],
                 resolve_original=resolve_original if narrow else None))
         receipts, files, sends = [], [], []
         derivation_complete=True
         completeness=None
+        adopted_ids=set()
         try:
             if not any(p.can_handle(url) for p in providers.providers.values()):
                 return dict(status='unavailable', reason='unsupported_platform', message=MESSAGES['unsupported_platform'],
@@ -226,12 +239,17 @@ class LinkHost:
                 if callable(describe_original):
                     retention.authorize(binding,resolution.to_dict(),'fetch')
                     proposed=describe_original(provider,resolution,candidate,stage)
-                    if proposed is not None:description=validate_completeness(proposed,stage.sha256)
+                    if proposed is not None:
+                        expected_hash=stage.sha256
+                        if resolution.source in binary_sources and proposed.get('source_snapshot_sha256') is None:
+                            expected_hash=None
+                        description=validate_completeness(proposed,expected_hash)
                     fetcher.verify(stage)
                 adopted = service.adopt(acquired.result)
                 receipts.append(adopted.to_dict())
                 if adopted.status != 'ok':
                     continue
+                adopted_ids.add(candidate.candidate_id)
                 if description is not None:completeness=description
                 original = retention.get(adopted.result, binding, 'export')
                 stage=service._staged[acquired.result]['stage']
@@ -264,6 +282,9 @@ class LinkHost:
                     material_ref=original.to_dict(), delivery_message_id=message_id))
                 files[-1]['sha256']=original.sha256
                 files[-1]['asset_role']=plan['roles'][candidate.candidate_id]
+                if resolution.source in binary_sources and resolution==provider.resolution:
+                    files[-1].update(derived=True,representation='selected_media',
+                        format_semantics='selected_download_format_may_be_merged')
                 if requested_outputs:
                     derived=service.derive(adopted.result,requested_outputs)
                     # Parser text is saved as a file; never emit the whole text
@@ -310,8 +331,45 @@ class LinkHost:
                             size_bytes=cm['size_bytes'],sha256=cm['content_sha256'],download_url=cl,
                             download_expires_at=datetime.fromtimestamp(ce,timezone.utc).isoformat(),
                             representation='derived_canonical',derived_from=original.to_dict(),delivery_message_id=cid))
-            originals=[f for f in files if not f.get('representation')]
-            acquired_all=len(originals)==len(plan['selected']) and bool(originals)
+            if resolution.source in binary_sources and provider.captured_manifest is not None:
+                from adapters.link_intake.media_validate import completeness as media_completeness
+                manifest=dict(provider.captured_manifest)
+                manifest['source_snapshot_sha256']=None
+                manifest['artifacts']=[a for a in manifest['artifacts'] if a.get('candidate_id') in adopted_ids]
+                completeness=validate_completeness(media_completeness(manifest),None)
+                if provider.backend_status!='ok' or any(p.get('status') in ('failed','partial') for p in media_phases):
+                    completeness['missing_reasons'].append('media_backend_incomplete')
+                    if completeness['media']['status']=='complete':completeness['media']['status']='partial'
+                # Only finite artifact fields are released; backend locators/headers
+                # never enter the downloadable generated manifest.
+                public_manifest=dict(schema='host-derived-media-manifest-v1',derived=True,
+                    source=resolution.source,source_snapshot_sha256=None,
+                    expected=manifest.get('expected'),completeness=completeness,
+                    artifacts=[{k:a[k] for k in ('candidate_id','filename','axis','role','kind','mime','bytes',
+                        'sha256','decode_status','duration','expected_duration','streams','width','height',
+                        'audio_expected','audio_observed') if k in a}
+                        for a in manifest['artifacts']])
+                for filename,value,representation in (
+                        ('metadata.json',provider.generated_metadata,'derived_metadata'),
+                        ('manifest.json',public_manifest,'derived_manifest')):
+                    retention.authorize(binding,resolution.to_dict(),'fetch')
+                    raw=json.dumps(value,ensure_ascii=False,indent=2,allow_nan=False).encode()
+                    meta=share.store.create(raw,dict(source_type=resolution.source,title=resolution.title or resolution.source,
+                        display_filename=filename,content_type='application/json',derived=True,
+                        representation=representation,channel=channel),self.clock())
+                    link,exp=signer.download_url(share.public_base,share.secret,meta['snapshot_id'],self.clock())
+                    retention.authorize(binding,resolution.to_dict(),'fetch')
+                    sent=share._send(channel,cards._card('📄 派生记录文件','blue',
+                        '**%s**\n\n[下载文件](%s)'%(filename,link)),'si-dl-'+meta['snapshot_id'])
+                    sends.append(bool(sent))
+                    files.append(dict(snapshot_id=meta['snapshot_id'],filename=filename,mime='application/json',
+                        size_bytes=meta['size_bytes'],sha256=meta['content_sha256'],download_url=link,
+                        download_expires_at=datetime.fromtimestamp(exp,timezone.utc).isoformat(),
+                        representation=representation,derived=True,delivery_message_id=sent))
+                    if representation=='derived_manifest':completeness['manifest_sha256']=meta['content_sha256']
+                receipts.extend({k:p[k] for k in ('backend','phase','status','reason') if k in p} for p in media_phases)
+            originals=[f for f in files if f.get('material_ref')]
+            acquired_all=len(adopted_ids)==len(plan['selected']) and bool(adopted_ids)
             if completeness is None:completeness=unknown_completeness(resolution,files,plan)
             completeness['missing_reasons']=list(dict.fromkeys(completeness['missing_reasons']+plan['missing_reasons']))
             completeness['asset_positions']=plan['positions']
@@ -319,7 +377,7 @@ class LinkHost:
             completeness['candidate_budget']=dict(expected=plan['expected_counts'],selected=plan['logical_counts'])
             complete=acquired_all and derivation_complete and not plan['omitted'] and not plan['missing_reasons'] and required_complete(completeness)
             # A watch-page original is a real HTML file, never a video download.
-            message = '已取得%s个原始文件。' % len(originals) if files else '未取得文件，请查看各阶段失败回执。'
+            message = '已取得%s个内容文件。' % len(originals) if files else '未取得文件，请查看各阶段失败回执。'
             if len(files)>len(originals):message+=' 另生成%s个派生文本文件。' % (len(files)-len(originals))
             reason=next((r.get('reason') for r in receipts if r.get('status')!='ok' and r.get('reason')),None)
             if not files and reason in MESSAGES:message=MESSAGES[reason]
@@ -346,6 +404,8 @@ class LinkHost:
             for token in tuple(service._staged):
                 service.discard_unadopted(token)
             fetcher.discard_captures()
+            if self.media_backend is not None:
+                fetcher.cleanup_local(entry['stage'] for entry in service._staged.values())
             authority.active = False
             service.gc()
 
@@ -357,6 +417,7 @@ def build_link_host(env, store):
     from .original_adopter import AdoptionClient
     stage=Path(env.get('SHARE_INTAKE_STAGING_DIR') or str(store.root.parent/'staging'))
     stage.mkdir(mode=0o700,parents=True,exist_ok=True)
+    from adapters.link_intake.media_backend import MediaBackend
     return LinkHost(SecureFetcher(stage),
                     AdoptionClient(env['SHARE_INTAKE_ADOPTER_SOCKET'],stage), env['ASSISTHUB_BLOB_DIR'],
-                    store.root.parent / 'link-retained')
+                    store.root.parent / 'link-retained',media_backend=MediaBackend.from_env(env,stage))

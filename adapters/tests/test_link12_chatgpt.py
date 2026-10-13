@@ -38,7 +38,7 @@ def fixture_resolver(*args):
 
 class _IntakeHarness(unittest.TestCase):
     def exercise(self, body, tool='link_intake_create', transport=None, chat=None, url=URL,
-                 resolver=fixture_resolver,live=False):
+                 resolver=fixture_resolver,live=False,media_backend_factory=None):
         if live:
             self.assertIsNot(resolver,fixture_resolver,'live must use an explicit real DNS resolver')
             self.assertTrue(callable(resolver))
@@ -54,7 +54,8 @@ class _IntakeHarness(unittest.TestCase):
             server = CoreServer(root/'db', root/'blobs', root/'p.sock', host_socket_path=root/'h.sock')
         server.start(); self.addCleanup(server.stop)
         fetcher = SecureFetcher(stage, resolver=resolver, transport=transport)
-        host = LinkHost(fetcher, CoreClient(root/'h.sock'), root/'blobs', root/'refs')
+        host = LinkHost(fetcher, CoreClient(root/'h.sock'), root/'blobs', root/'refs',
+                        media_backend=media_backend_factory(stage) if media_backend_factory else None)
         share = ShareIntake(SnapshotStore(root/'cache'), SECRET, 'http://127.0.0.1',
             CoreClient(root/'p.sock'), channels={'link': (LocalSink(), 'local-test')}, link_host=host, chat=chat)
         self.share=share
@@ -83,9 +84,14 @@ class _IntakeHarness(unittest.TestCase):
         self.payload_by_filename={}
         for file in result.get('files', []):
             parts = urlsplit(file['download_url'])
-            conn = HTTPConnection('127.0.0.1', port, timeout=5)
-            conn.request('GET', parts.path+'?'+parts.query)
-            reply = conn.getresponse(); payload = reply.read(); conn.close()
+            for attempt in range(3):
+                conn = HTTPConnection('127.0.0.1', port, timeout=5)
+                conn.request('GET', parts.path+'?'+parts.query)
+                reply = conn.getresponse(); payload = reply.read(); conn.close()
+                if reply.status!=503 or reply.getheader('Retry-After')!='1' or attempt==2:break
+                # The receiver can finish reading before the previous handler
+                # releases its single-download slot. Honor its explicit bound.
+                time.sleep(1)
             self.assertEqual(reply.status, 200)
             self.assertEqual(hashlib.sha256(payload).hexdigest(), file['sha256'])
             self.assertEqual(len(payload), file['size_bytes'])

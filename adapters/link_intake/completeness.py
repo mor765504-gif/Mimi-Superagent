@@ -55,7 +55,8 @@ def validate_completeness(value,snapshot_sha256):
     if (type(value) is not dict or type(value.get('requested_scope')) is not str
             or not 0<len(value['requested_scope'])<=128
             or value.get('source_snapshot_sha256')!=snapshot_sha256
-            or not re.fullmatch('[0-9a-f]{64}',snapshot_sha256)
+            or snapshot_sha256 is not None and (type(snapshot_sha256) is not str
+                or not re.fullmatch('[0-9a-f]{64}',snapshot_sha256))
             or type(value.get('required')) not in (list,tuple) or not value['required']
             or not set(value['required'])<=set(DIMENSIONS)
             or type(value.get('missing_reasons')) not in (list,tuple)

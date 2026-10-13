@@ -71,7 +71,9 @@ jobs:
           python -m ensurepip --upgrade
           python -m pip install --disable-pip-version-check \
             -r adapters/secretary_school/requirements.txt \
-            -r adapters/ebook_acquire/requirements.txt
+            -r adapters/ebook_acquire/requirements.txt \
+            -r adapters/share_intake/requirements.txt \
+            -r adapters/link_intake/requirements-media.txt
       - name: Required suites
         run: |
           # Match hosted-runner file modes for synthetic service-permission fixtures.
