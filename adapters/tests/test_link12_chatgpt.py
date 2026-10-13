@@ -16,7 +16,7 @@ from urllib.parse import urlsplit
 
 from assisthub_core.core_protocol import CoreClient, CoreUnavailable
 from assisthub_core.server import CoreServer
-from adapters.link_intake.fetch import SecureFetcher
+from adapters.link_intake.fetch import SecureFetcher,system_resolver
 from adapters.link_intake.tests.test_provider_chatgpt import Response, Transport, FIXTURES
 from adapters.share_intake import download_server, mcp_server
 from adapters.share_intake.cache import SnapshotStore
@@ -32,9 +32,16 @@ class LocalSink:
     def send_card(self, chat, card, key):
         return 'local-only:' + key
 
+def fixture_resolver(*args):
+    return ('93.184.216.34',)
+
 
 class _IntakeHarness(unittest.TestCase):
-    def exercise(self, body, tool='link_intake_create', transport=None, chat=None, url=URL):
+    def exercise(self, body, tool='link_intake_create', transport=None, chat=None, url=URL,
+                 resolver=fixture_resolver,live=False):
+        if live:
+            self.assertIsNot(resolver,fixture_resolver,'live must use an explicit real DNS resolver')
+            self.assertTrue(callable(resolver))
         temp = tempfile.TemporaryDirectory(dir='/tmp', prefix='l12-')
         self.addCleanup(temp.cleanup)
         root = Path(temp.name).resolve()
@@ -44,7 +51,7 @@ class _IntakeHarness(unittest.TestCase):
         with patch.dict(os.environ, {'ASSISTHUB_MATERIAL_STAGING_DIR': str(stage)}):
             server = CoreServer(root/'db', root/'blobs', root/'p.sock', host_socket_path=root/'h.sock')
         server.start(); self.addCleanup(server.stop)
-        fetcher = SecureFetcher(stage, resolver=lambda *args: ('93.184.216.34',), transport=transport)
+        fetcher = SecureFetcher(stage, resolver=resolver, transport=transport)
         host = LinkHost(fetcher, CoreClient(root/'h.sock'), root/'blobs', root/'refs')
         share = ShareIntake(SnapshotStore(root/'cache'), SECRET, 'http://127.0.0.1',
             CoreClient(root/'p.sock'), channels={'link': (LocalSink(), 'local-test')}, link_host=host, chat=chat)
@@ -82,6 +89,9 @@ class _IntakeHarness(unittest.TestCase):
         return result, payloads, transport, root
 
 class ChatGPTIntakeTests(_IntakeHarness):
+    def test_live_mode_rejects_fixture_dns_before_core_or_network(self):
+        with self.assertRaisesRegex(AssertionError,'real DNS resolver'):
+            self.exercise(b'not fetched',live=True)
     def test_both_mcp_tools_use_one_captured_snapshot_for_original_and_markdown(self):
         body = (FIXTURES/'captured'/(SHARE_ID+'.html')).read_bytes()
         for tool in ('link_intake_create', 'share_intake_create'):
