@@ -357,6 +357,7 @@ class MediaProvider:
         self.fetcher,self.locators,self.phases=fetcher,locators,phases
         self.resolution=None;self.representation=None;self.captured_manifest=None;self.fallback_validations={}
         self.generated_metadata=None
+        self.auxiliary=None
         self.backend_status=None
         self.fallback_resolution=None;self.fallback_descriptions={}
         self.prefer_source_content=prefer_source_content;self.source_content_missing=False
@@ -419,6 +420,7 @@ class MediaProvider:
                     if stage.sha256!=artifact['sha256'] or stage.bytes!=artifact['bytes']:
                         raise MediaError('staged_file_changed')
                 self.captured_manifest=manifest
+                self.auxiliary=result.get('auxiliary')
                 self.generated_metadata=metadata
                 self.backend_status=result.get('status','ok')
                 self.resolution=LinkResolution(self.source,str(metadata.get('id') or uuid.uuid4().hex),metadata.get('canonical_url',url),'image' if result['representation'].startswith('images') else 'video',
@@ -488,7 +490,7 @@ class MediaProvider:
                     for candidate in resolution.candidates}
             return {}
         return {candidate.candidate_id:dict(asset_id=Path(candidate.original_name).stem,
-            role='evidence' if candidate.original_name=='metadata.json' else 'content',priority=100)
+            role='evidence' if next(a for a in self.captured_manifest['artifacts'] if a.get('candidate_id')==candidate.candidate_id).get('axis')=='evidence' else 'content',priority=100)
             for candidate in resolution.candidates}
 
     def describe_original(self,resolution,candidate,stage):
@@ -569,8 +571,13 @@ class MediaProvider:
                 return None
             if candidate.kind in ('video','audio','image'):
                 from .media_validate import validate_media
+                hook=getattr(self.provider,'original_expectations',None)
+                expectations=(hook(resolution,candidate) if callable(hook) else None) or {}
                 artifact=validate_media(self.fetcher.root/stage.name,kind=candidate.kind,
+                    audio_expected=expectations.get('audio_expected'),expected_duration=expectations.get('expected_duration'),
                     deadline=self.fetcher.deadline,ffmpeg=self.backend.ffmpeg,ffprobe=self.backend.ffprobe)
+                from .media_validate import validate_source_dimensions
+                validate_source_dimensions(artifact,expectations)
                 self.fetcher.verify(stage)
                 if (artifact['mime']!=candidate.mime or artifact['sha256']!=stage.sha256
                         or artifact['bytes']!=stage.bytes):raise MediaError('representation_mismatch')
@@ -586,6 +593,12 @@ class MediaProvider:
                 or artifact['sha256']!=stage.sha256 or artifact['bytes']!=stage.bytes
                 or artifact['mime']!=candidate.mime or artifact.get('decode_status')!='ok'):
             raise MediaError('staged_file_changed')
+        if artifact.get('content_kind')=='native_subtitle':
+            from .youtube_auxiliary import validate_subtitle
+            if artifact.get('source')!=resolution.source or artifact.get('source_id')!=resolution.source_id:
+                raise MediaError('source_binding_invalid')
+            validate_subtitle((self.fetcher.root/stage.name).read_bytes(),resolution.source)
+            self.fetcher.verify(stage)
         return None
 
 
@@ -675,6 +688,12 @@ def secure_ydl_class(fetcher):
             # guard that path as well as the default extractor registry.
             if ie_key!=self.params['_media_extractor_key']:raise MediaError('extractor_not_allowed')
             extractor=super().get_info_extractor(ie_key)
+            if ie_key=='BiliBili':
+                from .auxiliary_capture import record_bilibili_selection
+                # The library normally converts/fetches SRT during extraction.
+                # Record its selected native arguments, then acquire JSON only
+                # after the selected media is validated and checkpointed.
+                extractor.extract_subtitles=lambda bvid,cid:record_bilibili_selection(fetcher,bvid,cid)
             if ie_key=='TikTok':
                 def refuse_challenge(*args,**kwargs):raise MediaError('challenge_required')
                 extractor._solve_challenge_and_set_cookies=refuse_challenge
@@ -761,15 +780,22 @@ def _video_worker(url,source,task,max_bytes,deadline,ffmpeg,ffprobe):
                 deadline=deadline,expected_duration=info.get('duration'),ffmpeg=ffmpeg,ffprobe=ffprobe,max_bytes=max_bytes)
             streams=validation['streams'];audio=validation['audio_observed']
             phase('validate','ok',validation=validation)
-            from .auxiliary_capture import capture_auxiliary
-            try:auxiliary,aux_artifacts=capture_auxiliary(info,url,source,policy,task,catalogs=policy.aux_catalogs)
-            except (ValueError,OSError):auxiliary=None;aux_artifacts=[]
             (task/'metadata.json').write_text(json.dumps(clean_metadata(info,url),ensure_ascii=False,allow_nan=False))
             manifest=video_manifest(validation,task)
+            manifest['missing_reasons']={'text':['subtitle_capture_unavailable']}
+            checkpoint=dict(status='partial',representation='video+audio' if audio else 'video',phases=phases,
+                captured_manifest=manifest,auxiliary=None)
+            temporary=task/'receipt.tmp';temporary.write_text(json.dumps(checkpoint,ensure_ascii=False));temporary.replace(task/'receipt.json')
+            from .auxiliary_capture import capture_auxiliary
+            try:auxiliary,aux_artifacts=capture_auxiliary(info,url,source,policy,task,catalogs=policy.aux_catalogs,
+                remaining_bytes=max(0,max_bytes-validation['bytes']))
+            except (ValueError,OSError):auxiliary=None;aux_artifacts=[]
             if auxiliary is not None:
                 manifest['artifacts'].extend(aux_artifacts)
                 manifest['expected']['text']=auxiliary['expected_subtitles']
                 manifest.setdefault('missing_reasons',{})['text']=auxiliary['missing_reasons']
+                auxiliary={k:auxiliary[k] for k in ('source','source_id','scope','requested_part','selected_audio',
+                    'expected_subtitles','subtitle_query_status','missing_reasons') if k in auxiliary}
         return dict(status='ok',representation='video+audio' if audio else 'video',phases=phases,
                     bytes=validation['bytes'],sha256=validation['sha256'],duration=validation['duration'],
                     streams=streams,audio_expected=validation['audio_expected'],audio_observed=audio,

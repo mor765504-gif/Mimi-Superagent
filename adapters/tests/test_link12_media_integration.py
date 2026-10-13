@@ -64,7 +64,8 @@ class MediaIntegrationTests(_IntakeHarness):
     def test_media_manifest_does_not_adopt_generated_metadata_as_original(self):
         out,payloads,_,_=self.exercise(b'unused',url='https://www.instagram.com/p/123/',
             media_backend_factory=FixtureBackend)
-        self.assertEqual(out['status'],'ok')
+        self.assertEqual(out['status'],'partial')  # Native caption remains unproved.
+        self.assertEqual(out['completeness']['text']['status'],'unknown')
         self.assertEqual(out['completeness']['media'],dict(status='complete',expected=2,observed=2))
         self.assertIsNone(out['completeness']['source_snapshot_sha256'])
         metadata=[f for f in out['files'] if f.get('representation')=='derived_metadata']

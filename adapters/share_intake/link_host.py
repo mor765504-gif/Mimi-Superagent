@@ -249,9 +249,11 @@ class LinkHost:
                             message=MESSAGES.get(resolved.reason, MESSAGES['resolution_failed']),
                             phases=receipts, files=[], cards_delivered=False)
             resolution = resolved.result
-            if resolution.source in ('gemini','claude',*content_sources) and not requested_outputs:
-                requested_outputs=('document',)
             provider=providers.providers[resolution.source]
+            if (resolution.source in ('gemini','claude',*content_sources) and not requested_outputs
+                    and (resolution.source!='bilibili' or any(c.candidate_id=='original_page' for c in resolution.candidates))
+                    and resolution!=getattr(provider,'resolution',None)):
+                requested_outputs=('document',)
             describe=getattr(type(provider),'describe_candidates',None)
             hints=describe(provider,resolution) if callable(describe) else None
             plan=plan_candidates(resolution,locators,binding,hints=hints)
@@ -323,9 +325,34 @@ class LinkHost:
                 files[-1]['asset_role']=plan['roles'][candidate.candidate_id]
                 candidate_files[candidate.candidate_id]=files[-1]
                 if resolution.source in binary_sources and resolution==provider.resolution:
-                    files[-1].update(derived=True,representation='selected_media',
-                        format_semantics='selected_download_format_may_be_merged')
-                if requested_outputs and not (resolution.source in content_sources and candidate.kind in ('image','video','audio')):
+                    artifact=next(a for a in provider.captured_manifest['artifacts'] if a.get('candidate_id')==candidate.candidate_id)
+                    if candidate.kind in ('video','audio','image'):
+                        files[-1].update(derived=True,representation='selected_media',
+                            format_semantics='selected_download_format_may_be_merged')
+                    elif artifact.get('content_kind')=='native_subtitle':
+                        from .content_export import adopted_subtitles
+                        try:
+                            subtitles=adopted_subtitles(share.store,files[-1],resolution.source,deadline=deadline)
+                            for subtitle in subtitles:
+                                retention.get(adopted.result,binding,'export')
+                                filename=Path(name).stem+'.'+subtitle['format']
+                                dm=share.store.create(subtitle['text'].encode('utf-8'),dict(source_type=resolution.source,
+                                    title=resolution.title or resolution.source,display_filename=filename,content_type=subtitle['mime'],
+                                    representation='derived_subtitle',derived=True,derived_from=original.to_dict(),channel=channel),self.clock())
+                                dl,de=signer.download_url(share.public_base,share.secret,dm['snapshot_id'],self.clock())
+                                retention.get(adopted.result,binding,'export')
+                                sent=share._send(channel,cards._card('📄 字幕转换文件','blue',
+                                    '**%s**\n由原字幕转换；状态：%s。\n\n[下载文件](%s)'%(cards._md(filename),subtitle['status'],dl)),'si-dl-'+dm['snapshot_id'])
+                                sends.append(bool(sent))
+                                files.append(dict(snapshot_id=dm['snapshot_id'],filename=filename,mime=subtitle['mime'],
+                                    size_bytes=dm['size_bytes'],sha256=dm['content_sha256'],download_url=dl,
+                                    download_expires_at=datetime.fromtimestamp(de,timezone.utc).isoformat(),representation='derived_subtitle',
+                                    derived=True,derived_from=original.to_dict(),delivery_message_id=sent))
+                        except (ValueError,OSError):
+                            derivation_complete=False
+                            receipts.append(dict(phase='derive',status='partial',reason='subtitle_derivation_failed'))
+                if requested_outputs and not (resolution.source in content_sources and candidate.kind in ('image','video','audio')) and not (
+                        resolution.source in binary_sources and resolution==provider.resolution and candidate.mime=='application/json'):
                     derived=service.derive(adopted.result,requested_outputs)
                     # Parser text is saved as a file; never emit the whole text
                     # in the MCP receipt/context or label it as original bytes.
@@ -412,7 +439,11 @@ class LinkHost:
                 manifest['source_snapshot_sha256']=None
                 manifest['artifacts']=[a for a in manifest['artifacts'] if a.get('candidate_id') in adopted_ids]
                 completeness=validate_completeness(media_completeness(manifest),None)
-                if resolution.source in ('x','reddit'):
+                if provider.auxiliary is not None or resolution.source in ('youtube','bilibili'):
+                    completeness['required']=list(dict.fromkeys(['text',*completeness['required']]))
+                    completeness['requested_scope']='selected_public_video'
+                    if provider.auxiliary is None:completeness['missing_reasons'].append('subtitle_capture_unavailable')
+                if resolution.source in ('x','reddit','instagram'):
                     completeness['required']=list(dict.fromkeys(['text',*completeness['required']]))
                     completeness['text']=dict(status='unknown',expected=None,observed=None)
                     completeness['missing_reasons'].append('social_source_content_unavailable')
@@ -426,8 +457,9 @@ class LinkHost:
                     expected=manifest.get('expected'),completeness=completeness,
                     artifacts=[{k:a[k] for k in ('candidate_id','filename','axis','role','kind','mime','bytes',
                         'sha256','decode_status','duration','expected_duration','streams','width','height',
-                        'audio_expected','audio_observed') if k in a}
+                        'audio_expected','audio_observed','content_kind','language','origin','source','source_id','cue_count') if k in a}
                         for a in manifest['artifacts']])
+                if provider.auxiliary is not None:public_manifest['auxiliary']=provider.auxiliary
                 for filename,value,representation in (
                         ('metadata.json',provider.generated_metadata,'derived_metadata'),
                         ('manifest.json',public_manifest,'derived_manifest')):
@@ -449,7 +481,7 @@ class LinkHost:
                 receipts.extend({k:p[k] for k in ('backend','phase','status','reason') if k in p} for p in media_phases)
             elif resolution.source in binary_sources:
                 if content_document is None:completeness=provider.describe_fallback(resolution,adopted_ids)
-            if resolution.source in ('x','reddit') and content_document is None:
+            if resolution.source in ('x','reddit','instagram') and content_document is None:
                 if completeness is None:completeness=unknown_completeness(resolution,files,plan)
                 completeness['required']=list(dict.fromkeys(['text',*completeness['required']]))
                 completeness['text']=dict(status='unknown',expected=None,observed=None)

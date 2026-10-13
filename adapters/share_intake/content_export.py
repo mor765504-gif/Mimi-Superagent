@@ -8,7 +8,7 @@ import time
 import zipfile
 from adapters.link_intake.completeness import MAX_TOTAL_BYTES
 from adapters.link_intake.fetch import fingerprint,FetchError
-from adapters.link_intake.media_validate import validate_media
+from adapters.link_intake.media_validate import validate_media,validate_source_dimensions
 from .cache import ID_RE
 
 class ContentProvider:
@@ -20,16 +20,35 @@ class ContentProvider:
     def resolve(self,url,host_ctx):return self.provider.resolve(url,host_ctx)
     def describe_candidates(self,resolution):return self.provider.describe_candidates(resolution)
     def describe_original(self,resolution,candidate,stage):return self.provider.describe_original(resolution,candidate,stage)
+    def original_expectations(self,resolution,candidate):
+        hook=getattr(self.provider,'original_expectations',None)
+        return hook(resolution,candidate) if callable(hook) else None
     def validate_original(self,resolution,candidate,stage):
         if candidate.mime in ('text/html','application/json','text/plain'):
             return self.provider.validate_original(resolution,candidate,stage)
+        expectations=self.original_expectations(resolution,candidate) or {}
         artifact=validate_media(self.fetcher.root/stage.name,kind=candidate.kind,deadline=self.fetcher.deadline,
+            audio_expected=expectations.get('audio_expected'),expected_duration=expectations.get('expected_duration'),
             ffmpeg=self.ffmpeg,ffprobe=self.ffprobe,max_bytes=self.fetcher.max_bytes)
+        validate_source_dimensions(artifact,expectations)
         self.fetcher.verify(stage)
         if artifact['mime']!=candidate.mime or artifact['sha256']!=stage.sha256 or artifact['bytes']!=stage.bytes:
             raise FetchError('representation_mismatch')
         self.validated_assets[candidate.candidate_id]=artifact
         return None
+
+
+def adopted_subtitles(store,file,source,*,deadline=None):
+    """Derive only from the pinned exact adopted native JSON original."""
+    from adapters.link_intake.youtube_auxiliary import derive_subtitle
+    raw=read_adopted_snapshot(store,file,deadline=deadline)
+    results=[]
+    for output in ('srt','vtt'):
+        _deadline(deadline)
+        result=derive_subtitle(raw,source,output=output)
+        if result['source_sha256']!=file['sha256']:raise ValueError('subtitle_original_binding_invalid')
+        if result['text'].strip() and (output!='vtt' or result['text'].strip()!='WEBVTT'):results.append(result)
+    return results
 
 
 def _deadline(deadline):
@@ -98,7 +117,8 @@ def assemble_offline(module,parsed,completeness,provider,candidate_files,positio
             gaps=[g for g in gaps if g!='media_source_unresolved']
     if rendered['missing_asset_ids']:gaps+=['offline_asset_missing:'+aid for aid in rendered['missing_asset_ids']]
     observed=len(valid);expected=result['media']['expected']
-    source_audio_unknown=any(a['kind']=='video' and provider.validated_assets[positions.get(a['candidate_id'],a['candidate_id'])].get('audio_observed') is not True for a in valid)
+    source_audio_unknown=any(a['kind']=='video' and provider.validated_assets[positions.get(a['candidate_id'],a['candidate_id'])].get('audio_observed') is not True
+        and provider.validated_assets[positions.get(a['candidate_id'],a['candidate_id'])].get('audio_expected') is not False for a in valid)
     if source_audio_unknown:gaps.append('source_audio_unknown')
     if 'media' in result['required']:
         unresolved=[g for g in gaps if g!='media_adoption_pending' and not g.startswith(('body_','comment','article_body','quote_body','long_text_','source_text_'))]

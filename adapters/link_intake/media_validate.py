@@ -17,6 +17,14 @@ class MediaValidationError(ValueError):
     pass
 
 
+def validate_source_dimensions(artifact,expectations):
+    if artifact['kind']!='image':return
+    for dimension in ('width','height'):
+        expected=expectations.get('expected_'+dimension)
+        if expected is not None and artifact.get(dimension)!=expected:
+            raise MediaValidationError('image_dimensions_mismatch')
+
+
 def remaining(deadline):
     value = deadline - time.monotonic()
     if value <= 0:
