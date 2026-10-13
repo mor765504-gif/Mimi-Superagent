@@ -115,6 +115,14 @@ uses source expectations and successfully adopted validated media, including
 missing music/images, backend failures and candidate limits. Local integration
 does not establish production installation or real playback acceptance.
 
+`SHARE_INTAKE_DOUYIN_BACKEND=public_guest` selects the separate reviewed native
+Douyin host wrapper; it defaults off. It uses one invocation-local original
+guest, transfers the actual validated page/detail wire, and only issues media
+from that confirmed detail. Missing guest context or shell-only pages issue no
+content success. The existing observed guest_context_missing live gate remains
+blocked; local fixtures do not establish real Douyin support. No browser or guest
+refresh fallback is enabled by this option.
+
 Activating the helper is a separate persistent capability change: install the
 reviewed unit and code over the current release while preserving its Moodle
 overlay; verify actual numeric IDs first. The helper runs as Core UID994/GID984,

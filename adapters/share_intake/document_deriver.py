@@ -156,11 +156,13 @@ class NativeDocumentDeriver:
                     result = _refusal(exc.status, exc.gap)
                 except (ValueError, UnicodeError):
                     result = _refusal('failed', 'chatgpt_snapshot_unparseable')
-            elif material.source_ref.get('source') in ('wechat','xiaohongshu') and material.mime=='text/html':
+            elif (material.source_ref.get('source') in ('wechat','xiaohongshu') and material.mime=='text/html'
+                  or material.source_ref.get('source')=='douyin' and material.mime in ('text/html','application/json')):
                 from adapters.multimodal.intake import _load_material,_IntakeError
                 from adapters.link_intake.providers import wechat,xiaohongshu
+                from . import douyin_host
                 from adapters.link_intake.completeness import validate_completeness,required_complete
-                source=material.source_ref['source'];module=wechat if source=='wechat' else xiaohongshu
+                source=material.source_ref['source'];module={'wechat':wechat,'xiaohongshu':xiaohongshu,'douyin':douyin_host}[source]
                 source_id=material.source_ref['source_id']
                 try:
                     raw,_,_=_load_material(material,host_ctx=context)

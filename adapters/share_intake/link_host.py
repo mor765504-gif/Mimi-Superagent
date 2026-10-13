@@ -152,11 +152,13 @@ MESSAGES = {
 
 
 class LinkHost:
-    def __init__(self, fetcher, core, blob_root, retention_root, *, clock=None,media_backend=None):
+    def __init__(self, fetcher, core, blob_root, retention_root, *, clock=None,media_backend=None,douyin_backend_factory=None):
         self.fetcher, self.core = fetcher, core
         self.blob_root, self.retention_root = Path(blob_root), Path(retention_root)
         self.clock = clock or (lambda: datetime.now(timezone.utc))
         self.media_backend=media_backend
+        if douyin_backend_factory is not None and not callable(douyin_backend_factory):raise ValueError('douyin_backend_factory_invalid')
+        self.douyin_backend_factory=douyin_backend_factory
         if not self.blob_root.is_absolute() or not self.blob_root.is_dir() or self.blob_root.resolve() != self.blob_root:
             raise ValueError('link_blob_root_invalid')
 
@@ -191,6 +193,13 @@ class LinkHost:
             ffmpeg=self.media_backend.ffmpeg if self.media_backend else '/usr/bin/ffmpeg',
             ffprobe=self.media_backend.ffprobe if self.media_backend else '/usr/bin/ffprobe')
             if name in content_sources else provider for name,provider in providers.providers.items()})
+        if self.douyin_backend_factory is not None:
+            from .douyin_host import NativeDouyinProvider
+            entries=dict(providers.providers)
+            entries['douyin']=NativeDouyinProvider(fetcher,locators,backend_factory=self.douyin_backend_factory,
+                ffmpeg=self.media_backend.ffmpeg if self.media_backend else '/usr/bin/ffmpeg',
+                ffprobe=self.media_backend.ffprobe if self.media_backend else '/usr/bin/ffprobe')
+            providers=ProviderRegistry(entries);content_sources+=('douyin',)
         if self.media_backend is not None:
             from adapters.link_intake.media_backend import EXTRACTORS,MediaProvider
             binary_sources=tuple(name for name in providers.providers if name in EXTRACTORS)
@@ -223,6 +232,9 @@ class LinkHost:
             resolved = service.resolve(url)
             receipts.append(resolved.to_dict())
             if resolved.status != 'ok':
+                for p in providers.providers.values():
+                    if p.can_handle(url) and isinstance(getattr(p,'phases',None),list):
+                        receipts.extend({k:phase[k] for k in ('backend','phase','status','reason') if k in phase} for phase in p.phases)
                 return dict(status=resolved.status, reason=resolved.reason,
                             message=MESSAGES.get(resolved.reason, MESSAGES['resolution_failed']),
                             phases=receipts, files=[], cards_delivered=False)
@@ -382,6 +394,7 @@ class LinkHost:
                     derivation_complete=False
                     completeness['missing_reasons'].append('offline_bundle_failed')
                     receipts.append(dict(phase='derive',status='partial',reason='offline_bundle_failed'))
+            if resolution.source=='douyin' and isinstance(getattr(provider,'phases',None),list):receipts.extend(provider.phases)
             if resolution.source in binary_sources and provider.captured_manifest is not None:
                 from adapters.link_intake.media_validate import completeness as media_completeness
                 manifest=dict(provider.captured_manifest)
@@ -469,6 +482,10 @@ def build_link_host(env, store):
     stage=Path(env.get('SHARE_INTAKE_STAGING_DIR') or str(store.root.parent/'staging'))
     stage.mkdir(mode=0o700,parents=True,exist_ok=True)
     from adapters.link_intake.media_backend import MediaBackend
+    douyin_mode=env.get('SHARE_INTAKE_DOUYIN_BACKEND','off')
+    if douyin_mode not in ('','off','public_guest'):raise ValueError('douyin_backend_invalid')
+    from adapters.link_intake.douyin_backend import DouyinBackend
     return LinkHost(SecureFetcher(stage),
                     AdoptionClient(env['SHARE_INTAKE_ADOPTER_SOCKET'],stage), env['ASSISTHUB_BLOB_DIR'],
-                    store.root.parent / 'link-retained',media_backend=MediaBackend.from_env(env,stage))
+                    store.root.parent / 'link-retained',media_backend=MediaBackend.from_env(env,stage),
+                    douyin_backend_factory=DouyinBackend if douyin_mode=='public_guest' else None)
