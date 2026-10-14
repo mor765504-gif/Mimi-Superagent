@@ -141,7 +141,7 @@ def extract_pdf(raw, options, ctx):
                 content.extend([{'type':'text', 'text':f'PDF page {p}'},
                     {'type':'image_url','image_url':{'url':'data:image/png;base64,'+base64.b64encode(image).decode('ascii')}}])
             task = dict(task_ref=ctx.get('task_ref'), attempt_id=str(ctx.get('attempt_id'))+':pdf:'+str(start),
-                model_id='qwen3-vl-flash', data_category=ctx.get('data_category'),
+                model_id='qwen3-vl-plus', data_category=ctx.get('data_category'),
                 payload={'messages':[
                     {'role':'system','content':'OCR these pages verbatim. Return JSON {"pages":[{"page":integer,"text":string}]}. '
                      'Use only supplied page labels. Illegible pages: omit or return empty text. '

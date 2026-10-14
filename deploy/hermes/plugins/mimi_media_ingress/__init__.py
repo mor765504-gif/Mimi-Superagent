@@ -33,6 +33,41 @@ _MEDIA_TYPES = {
 }
 
 
+def _sniff(content):
+    """Best-effort (mime, category) from magic bytes.
+
+    Lark downloads arrive under a generic extension, so the suffix cannot be
+    trusted. The registry stores this value and the MCP re-derives the real type
+    from the same bytes, so a suffix-derived MIME produces media_type_mismatch.
+    """
+    head = content[:16]
+    if head[:8] == b'\x89PNG\r\n\x1a\n':
+        return 'image/png', 'image'
+    if head[:3] == b'\xff\xd8\xff':
+        return 'image/jpeg', 'image'
+    if head[:6] in (b'GIF87a', b'GIF89a'):
+        return 'image/gif', 'image'
+    if head[:4] == b'RIFF':
+        if head[8:12] == b'WEBP':
+            return 'image/webp', 'image'
+        if head[8:12] == b'WAVE':
+            return 'audio/wav', 'audio'
+    if head[:3] == b'ID3' or head[:2] in (b'\xff\xfb', b'\xff\xf3', b'\xff\xf2', b'\xff\xfa'):
+        return 'audio/mpeg', 'audio'
+    if head[:4] == b'OggS':
+        return 'audio/ogg', 'audio'
+    if head[4:8] == b'ftyp':
+        brand = head[8:12]
+        if brand[:3] in (b'M4A', b'M4B') or brand in (b'mp42', b'mp41', b'isom', b'iso2', b'avc1'):
+            return 'audio/mp4', 'audio'
+        return 'video/mp4', 'video'
+    if head[4:8] in (b'moov', b'mdat', b'wide', b'free'):
+        return 'video/quicktime', 'video'
+    if head[:4] == b'\x1aE\xdf\xa3':
+        return 'video/webm', 'video'
+    return None
+
+
 def _entry():
     from hermes_cli.config import load_config_readonly
     entry = (load_config_readonly().get('mcp_servers') or {}).get('multimodal') or {}
@@ -104,14 +139,15 @@ def _register_media(paths, who, entry, host, fetched_at):
         if not content or len(content) > _MAX_MEDIA:
             raise ValueError('invalid_media_upload')
         digest = hashlib.sha256(content).hexdigest()
+        mime, category = _sniff(content) or media
         identity = json.dumps([who['sender'], who['chat'], who['event_id'], index, digest],
                               separators=(',', ':'))
         ref = MaterialRef(source_ref={'surface': 'mimi-lark', 'event_id': who['event_id']},
-                          revision=who['event_id'], sha256=digest, mime=media[0],
+                          revision=who['event_id'], sha256=digest, mime=mime,
                           original_name=None,
                           blob_ref='blob:mimi-media/' + hashlib.sha256(identity.encode()).hexdigest(),
                           fetched_at=fetched_at, locators=(), kind='original')
-        materials.append(registry.register(ref, content, category=media[1]).to_dict())
+        materials.append(registry.register(ref, content, category=category).to_dict())
     return materials
 
 
@@ -173,7 +209,13 @@ def pre_llm_call(user_message=None, **kwargs):
             materials = list(event.get('materials') or [])
         if not materials:
             return None
-        return {'context': '本消息已登记素材 MaterialRef：' + json.dumps(materials, ensure_ascii=False)}
+        return {'context': (
+            '本消息的附件已登记为受控素材（MaterialRef）。这些是 capability/v1 引用，不是文件路径，'
+            'terminal / file 工具读不到它们，不要尝试用 terminal 打开或 cat 这些 blob。'
+            '要查看内容必须调用多模态工具，material_ref 参数直接传下面 JSON 里的对象：'
+            '图片→mcp__multimodal__inspect_visual；音频→mcp__multimodal__transcribe_audio；'
+            '文档→mcp__multimodal__parse_document；视频→mcp__multimodal__analyze_video。\n'
+            '素材：' + json.dumps(materials, ensure_ascii=False))}
     except Exception:
         return None
 
