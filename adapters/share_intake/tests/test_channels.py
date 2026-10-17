@@ -1,6 +1,7 @@
 import os
 import tempfile
 import unittest
+import unittest.mock
 
 from adapters.notify.factory import is_wecom
 from adapters.lark_status.lark import LarkClient

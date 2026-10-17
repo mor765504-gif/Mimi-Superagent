@@ -5,8 +5,9 @@ from .outbox import Notifier, WecomOutboxNotifier
 
 def backend_name(environ=None):
     env = os.environ if environ is None else environ
-    name = env.get('ASSISTHUB_NOTIFY_BACKEND', 'lark')
-    if name not in ('wecom', 'lark'): raise ValueError('unknown_notify_backend')
+    name = env.get('ASSISTHUB_NOTIFY_BACKEND', 'lark').strip().lower()
+    if name not in ('wecom', 'lark'):
+        raise ValueError(f'unknown_notify_backend: {name!r}; allowed values: wecom|lark')
     return name
 
 

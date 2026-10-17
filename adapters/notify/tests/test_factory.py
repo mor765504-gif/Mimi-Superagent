@@ -18,14 +18,15 @@ class FactoryTests(unittest.TestCase):
     def test_wecom_ignores_lark_and_writes_envelope(self):
         from adapters.notify.factory import get_notifier
         with tempfile.TemporaryDirectory() as td:
-            n=get_notifier(environ={'ASSISTHUB_NOTIFY_BACKEND':'wecom','ASSISTHUB_WECOM_OUTBOX':td},source='test')
+            n=get_notifier(environ={'ASSISTHUB_NOTIFY_BACKEND':' WeCom ','ASSISTHUB_WECOM_OUTBOX':td},source='test')
             mid=n.send_markdown('hi',dedupe_key='same')
             body=json.loads((Path(td)/'new'/f'{mid}.json').read_text())
             self.assertEqual((body['source'],body['kind'],body['to'],body['dedupe_key']),('test','markdown','owner','same'))
 
     def test_unknown_backend_fails_closed(self):
         from adapters.notify.factory import get_notifier
-        with self.assertRaises(ValueError):get_notifier(environ={'ASSISTHUB_NOTIFY_BACKEND':'other'})
+        with self.assertRaisesRegex(ValueError, r'unknown_notify_backend.*wecom\|lark'):
+            get_notifier(environ={'ASSISTHUB_NOTIFY_BACKEND':'other'})
 
     def test_receipt_pending_sent_failed_and_path_validation(self):
         from adapters.notify.receipts import read_receipt
