@@ -6,9 +6,11 @@
 
 | 编号 | 决策 |
 |---|---|
-| D-W1 | 企业微信里只有一个智能机器人：**秘书小姐**（Hermes default profile），是唯一入口 |
-| D-W2 | 其余秘秘（ai-daily、frugal、link-intake、maint、school）退到后台，由秘书小姐委派；它们的推送也以秘书小姐身份发出 |
-| D-W3 | 分两块：**润的私聊**（全部能力）和**群聊**（群里有别人；只做公开内容和群内事务，私人工具一律不开） |
+| D-W1 | ~~只开一个机器人~~ → **两个机器人、两个 profile**（10-17 第二轮修订）：**私人秘秘**（default，个人 profile）只在润私聊；**秘书小姐**（新建企业 profile `wecom-office`）只在群里 |
+| D-W2 | 其余秘秘（ai-daily、frugal、link-intake、maint、school）退到后台，由私人秘秘委派；它们的私人推送以私人秘秘身份发出 |
+| D-W3 | 私聊 = 全部能力；群聊 = 群里有别人，只做公开内容和群内事务。私人工具不装进企业 profile（结构隔离），群聊守卫作第二道防线 |
+| D-W6 | AI 日报继续推送到群里：经企业微信「消息推送」群机器人（webhook），不占两个智能机器人的长连接 |
+| D-W7 | 推理链条里不显示工具调用：两个机器人都设 `display.platforms.wecom.tool_progress: off`，工具信息只留在后台日志 |
 | D-W4 | **一次性切换**：不双发。飞书应用和配置只停用不删，保留 14 天作回滚 |
 | D-W5 | 企业微信企业是润自建的个人企业，润是管理员 |
 
@@ -28,7 +30,7 @@
 | 群里只有 @ 机器人的消息才推送 | 官方文档 | 群里必须 @ 秘书小姐；group_claim 语义认领在企业微信上不再需要（D-W1 只有一个机器人） |
 | 图片、语音、文件、视频只在单聊里收得到 | 官方文档 | 群里只处理文字；资料类任务引导到私聊 |
 | 主动推送前提：用户先在该会话发过消息；文档**没写有效期** | 官方文档 | 上线第一步润先私聊发一句；有效期列为验收项 A6 |
-| Hermes 适配器注释：群里不能主动推送（`adapter.py:150`） | Hermes 源码 | 推送只走润的私聊；群里只做被动回复 |
+| Hermes 适配器在群里只做被动回复：没有缓存的 req_id 就直接拒发（`adapter.py:613`）；官方文档其实允许 `aibot_send_msg` 发到群 | Hermes 源码 | 私人推送走私聊；群里定时内容（AI 日报）走 webhook 群机器人（D-W6） |
 | 每会话合计 30 条/分钟、1000 条/小时 | 官方文档 | 出站发件箱统一限流 |
 | 同一机器人只能有一条有效长连接，新连接会踢掉旧连接 | 官方文档 | 后台服务**不能**各自连；所有出站必须经过网关里那一条连接（见 §3） |
 | 模板卡片按钮事件要在 5 秒内 `aibot_respond_update_msg` | 官方文档 | 审批卡先立即更新成"处理中"，再异步执行 |
@@ -39,9 +41,11 @@
 
 ```
 润（企业微信）
- ├─ 私聊 ── 秘书小姐（default, platform wecom）── 全部工具 + 委派
- └─ 群聊 ── @秘书小姐 ─────────────────────── 只开公开工具（群聊守卫）
-                    │
+ ├─ 私聊 ── 私人秘秘（default，机器人 A）── 全部工具 + 委派
+ ├─ 群聊 ── @秘书小姐（wecom-office，机器人 B）── 只有公开工具，独立人设与记忆，dm_policy: disabled
+ └─ 群聊 ◄── AI 日报 webhook 群机器人（只发不收）
+
+私人秘秘
                     ├─ ask_<专员> MCP ──► 后台专员 profile（ai-daily / frugal / link-intake / maint）
                     │                     的 api_server，只监听本机，不连任何 IM
                     └─ school broker ───► assisthub-school（保持隔离，平台关闭，只经签名 broker 调用）
@@ -60,9 +64,15 @@
 - maint 的写操作仍需 6 位审批码；审批码由 sre-agent 守护进程经发件箱发到润私聊，模型看不到。
 - school 不进主网关、也不开 api_server 端口：`ask_school` 经现有签名 broker 转发，隔离边界不变。
 
-### 2.2 群聊守卫（D-W3）
+### 2.2 群聊：企业 profile + 守卫（D-W3）
 
-- `platforms.wecom.extra.group_policy: allowlist`，只放行润指定的群。
+- 新 profile `wecom-office`，跑在同一个多路网关里，连机器人 B。`toolsets` 只有 web 搜索、公开资料类工具；**不装** terminal、文件、Core、Gmail/Drive、binance、sre、school、Moodle、mimi-desk。
+- 人设：从秘秘 SOUL 派生一份对外版（群里有别人，不提润的私事），记忆库与 default 分开。
+- `dm_policy: disabled`，这样别人私聊机器人 B 也拿不到任何东西；`group_policy: allowlist`。
+
+以下守卫是第二道防线（装在两个 profile）：
+
+- 私人秘秘 `group_policy: disabled`，只接润私聊；`dm_policy: allowlist`（只有润的 userid）。
 - 新插件 `wecom_chat_guard`，挂在 `pre_tool_call`：会话 `chat_type == group` 时，只放行公开工具白名单（web 搜索、公开资料、群内待办等）。Gmail/Drive、Core 私人数据、binance、sre、school、Moodle、记忆写入一律拒绝，并提示"这个去私聊问我"。
 - Core 守卫 `core/assisthub_core/tools/feishu.py` 现在只认飞书 `p2p`，要加上企业微信单聊（`chat_type == dm`）+ 润的 userid 白名单，群聊继续拒绝。
 - 人设里补一段群聊口吻：群里有别人，不提润的私事。
@@ -89,7 +99,7 @@
 | 发送方 | 现在 | 迁移后 |
 |---|---|---|
 | `adapters/lark_status` | 私聊卡片 + PATCH 更新 | Notifier；"原地更新"改为发新消息 |
-| `adapters/ai_daily` | 早报卡片 | Notifier（markdown/卡片） |
+| `adapters/ai_daily` | 早报卡片 | **群 webhook**（markdown / news / text_notice 卡片，D-W6）；webhook key 放 `/etc/assisthub-core/wecom-webhook.env` |
 | `adapters/flight_compare` | 监控通知 | Notifier |
 | `adapters/share_intake` | 带按钮卡片 | Notifier + 模板卡片按钮（§2.3） |
 | `sre/agent/daemon.py` | 审批码 text、交互消息，硬编码 open.larksuite.com | Notifier（daemon 只写 spool） |
@@ -100,8 +110,9 @@
 ## 4. 身份与配置改动
 
 - ingress 插件（default/school/frugal、`patch_hermes_student_identity`）：身份字段从 `ou_`/`oc_` 换成企业微信 `userid` / `chatid`；`frugal_ingress` 放行 `wecom` 平台；`adapters/secretary_school/preflight.py` 的前缀校验同步更新。
-- `platform_toolsets.wecom` 照搬 default 现在的 `platform_toolsets.feishu`，`feishu_doc/feishu_drive` 等飞书专用工具去掉。
-- 凭据：`/etc/assisthub-core/wecom.env`（`WECOM_BOT_ID`、`WECOM_SECRET`），root 600 + 网关用户可读。**由润自己放上服务器**，总控和 worker 都不经手。
+- 私人秘秘 `platform_toolsets.wecom` 照搬 default 现在的 `platform_toolsets.feishu`，`feishu_doc/feishu_drive` 等飞书专用工具去掉。
+- 两个 profile 都设 `display.platforms.wecom.tool_progress: off`（D-W7）；思考气泡与流式正文保留。现网飞书是 `tool_progress: all`。
+- 凭据：`/etc/assisthub-core/wecom.env`（机器人 A）、`wecom-office.env`（机器人 B）、`wecom-webhook.env`（AI 日报群机器人），root 600 + 网关用户可读。**由润自己放上服务器**，总控和 worker 都不经手。
 - 代理：`openws.work.weixin.qq.com`、`*.weixin.qq.com`、`*.qpic.cn` 直连（香港 → 腾讯），不走 KR 出口；`infra/scripts/subs.py` 补规则。
 - `group_claim` 目前只在 VPS 上、不在仓库里：切换时从 default 等 profile 的 `plugins.enabled` 移除；源码先拉回仓库归档。
 
@@ -112,21 +123,23 @@
 | 包 | 内容 | 写路径（独占） | 依赖 |
 |---|---|---|---|
 | B1 | `adapters/notify/` Notifier + spool 格式 + `wecom_outbox` 插件 | `adapters/notify/**`、`deploy/hermes/plugins/wecom_outbox/**` | — |
+| B8 | 企业 profile `wecom-office`：config、对外人设、toolsets 白名单 | `deploy/hermes/wecom-office/**` | — |
+| B9 | AI 日报群 webhook 发送端 | `adapters/ai_daily/**`、`adapters/notify/webhook.py`（B1 之后） | B1 |
 | B2 | `wecom_chat_guard` 插件 + Core 守卫支持企业微信单聊 | `deploy/hermes/plugins/wecom_chat_guard/**`、`core/assisthub_core/tools/feishu.py`→改名 `im_guard.py`、`core/assisthub_core/contracts.py` | — |
 | B3 | 模板卡片：审批卡、结果/选择卡、`/card button` 回流（Hermes 补丁） | `deploy/hermes/patch_hermes_wecom_cards.py`、`deploy/hermes/wecom_cards.py` | — |
 | B4 | 专员后台化：`mimi-desk` MCP + 各专员 api_server 配置模板 + school broker 转发 | `adapters/mimi_desk/**`、`deploy/hermes/{ai-daily,frugal,link-intake}/`、`sre/persona/` | — |
-| B5 | 8 个发送方改用 Notifier | 表 §3 所列各目录 | B1 |
+| B5 | 其余 7 个发送方改用 Notifier（ai_daily 归 B9） | 表 §3 所列各目录（除 `adapters/ai_daily`） | B1 |
 | B6 | ingress 身份迁移 + school preflight | `deploy/hermes/plugins/{default,school,frugal}_ingress/**`、`deploy/hermes/patch_hermes_student_identity.py`、`adapters/secretary_school/preflight.py` | — |
-| B7 | 部署脚本 + 配置片段 + 回滚脚本（`deploy/gha/mimi-wecom-cutover.sh`、`mimi-wecom-rollback.sh`） | `deploy/gha/mimi-wecom-*`、`deploy/hermes/wecom/**` | B1–B6 |
+| B7 | 部署脚本 + 配置片段 + 回滚脚本（`deploy/gha/mimi-wecom-cutover.sh`、`mimi-wecom-rollback.sh`） | `deploy/gha/mimi-wecom-*`、`deploy/hermes/wecom/**` | B1–B6、B8、B9 |
 
 每包交付标准：新增单测 + 受影响模块原有测试通过（本机用 hermes venv python3.11 unittest）；回放企业微信入站 JSON（单聊文字、单聊文件、群 @、卡片点击）。
 
 ## 6. 切换步骤（一次性，D-W4）
 
-1. 润在管理后台：智能机器人 → 创建「秘书小姐」→ API 模式 → **长连接**，拿 BotID/Secret 放进 `/etc/assisthub-core/wecom.env`；建一个测试群并把机器人拉进去。
+1. 润在管理后台：智能机器人 → 创建「私人秘秘」和「秘书小姐」两个 → 各自 API 模式 → **长连接**，BotID/Secret 分别放进 `wecom.env` / `wecom-office.env`；把秘书小姐拉进群；群里添加「消息推送」群机器人，webhook 地址放进 `wecom-webhook.env`。
 2. 部署前确认没有其他会话在部署（Lark UI 线、Codex 线）。备份全部 profile config 和 systemd 单元。
 3. 部署 B1–B7；default 开 `wecom` 平台，**同时**在全部 profile 关闭 `feishu` 平台（配置保留，只是 `enabled: false`）；专员切到 api_server；school 平台关闭。
-4. 润先在企业微信私聊秘书小姐发一句（打开主动推送前提）。
+4. 润先在企业微信私聊私人秘秘发一句（打开主动推送前提）。
 5. 跑验收（§7）。任一 P0 不过 → 运行 `mimi-wecom-rollback.sh`：恢复备份 config、重启网关，飞书在几分钟内恢复。
 6. 14 天后润确认，再删除飞书应用和 `lark.env`。
 
@@ -136,7 +149,9 @@ Wave 1（离线，可并行）：A1 回放入站事件；A2 群聊守卫拒绝�
 Wave 2（上线后，真实客户端，测试群 + 润私聊）：
 - A5 私聊：文字、图片、PDF、语音各一条，秘书小姐能读
 - A6 主动推送：早报按时到达；**润静默超过 24 小时后**推送仍能到达（验证官方未写明的有效期）
-- A7 群聊：不 @ 不回；@ 后回答公开问题；问"我的邮件"被引导去私聊
+- A7 群聊：不 @ 不回；@ 秘书小姐后回答公开问题；问"我的邮件"被引导去私聊；别人私聊机器人 B 无响应；私人秘秘在群里不响应
+- A7b AI 日报按时出现在群里（webhook）
+- A7c 两个机器人回复里都不出现工具调用信息，后台日志里有
 - A8 委派：ask_frugal、ask_maint（含审批码到私聊）、ask_school 各一次
 - A9 审批卡：binance 模拟单（实盘仍关）点击确认后执行
 - A10 大文件：Moodle 原件包 >20MB 自动分包
