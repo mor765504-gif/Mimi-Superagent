@@ -9,6 +9,7 @@
 | D-W1 | ~~只开一个机器人~~ → **两个机器人、两个 profile**（10-17 第二轮修订）：**私人秘秘**（default，个人 profile）只在润私聊；**秘书小姐**（新建企业 profile `wecom-office`）只在群里 |
 | D-W2 | 其余秘秘（ai-daily、frugal、link-intake、maint、school）退到后台，由私人秘秘委派；它们的私人推送以私人秘秘身份发出 |
 | D-W3 | 私聊 = 全部能力；群聊 = 群里有别人，只做公开内容和群内事务。私人工具不装进企业 profile（结构隔离），群聊守卫作第二道防线 |
+| D-W8 | **读博秘秘单独开第三个机器人**（10-17 第四轮）：`assisthub-school` 自己连机器人 C，只接润私聊、不进群；隔离与签名 broker 不变。私人秘秘的 `ask_school` 只保留只读查资料 |
 | D-W6 | AI 日报继续推送到群里：经企业微信「消息推送」群机器人（webhook），不占两个智能机器人的长连接 |
 | D-W7 | 推理链条里不显示工具调用：两个机器人都设 `display.platforms.wecom.tool_progress: off`，工具信息只留在后台日志 |
 | D-W4 | **一次性切换**：不双发。飞书应用和配置只停用不删，保留 14 天作回滚 |
@@ -42,6 +43,7 @@
 ```
 润（企业微信）
  ├─ 私聊 ── 私人秘秘（default，机器人 A）── 全部工具 + 委派
+ ├─ 私聊 ── 读博秘秘（assisthub-school，机器人 C，独立用户与隔离不变）
  ├─ 群聊 ── @秘书小姐（wecom-office，机器人 B）── 只有公开工具，独立人设与记忆，dm_policy: disabled
  └─ 群聊 ◄── AI 日报 webhook 群机器人（只发不收）
 
@@ -62,7 +64,7 @@
 - 秘书小姐新增一个本机 MCP 服务 `mimi-desk`，提供 `ask_ai_daily`、`ask_frugal`、`ask_link_intake`、`ask_maint`、`ask_school` 等工具：转发一句任务，带上会话 id 和"来自私聊还是群聊"，取回结果。
 - 专员的人设、技能、cron 都保留，只是不再直接面对 IM。它们的 cron 推送改走发件箱（§3）。
 - maint 的写操作仍需 6 位审批码；审批码由 sre-agent 守护进程经发件箱发到润私聊，模型看不到。
-- school 不进主网关、也不开 api_server 端口：`ask_school` 经现有签名 broker 转发，隔离边界不变。
+- school 不进主网关、也不开 api_server 端口；它有自己的机器人 C（D-W8），润直接私聊。`ask_school` 只经现有签名 broker 做只读查资料，broker 不扩权。
 
 ### 2.2 群聊：企业 profile + 守卫（D-W3）
 
@@ -171,9 +173,9 @@
 
 ## 6. 切换步骤（一次性，D-W4）
 
-1. 润在管理后台：智能机器人 → 创建「私人秘秘」和「秘书小姐」两个 → 各自 API 模式 → **长连接**，BotID/Secret 分别放进 `wecom.env` / `wecom-office.env`；把秘书小姐拉进群；群里添加「消息推送」群机器人，webhook 地址放进 `wecom-webhook.env`。
+1. 润在管理后台：智能机器人 → 创建「私人秘秘」「秘书小姐」「读博秘秘」三个 → 各自 API 模式 → **长连接**，BotID/Secret 分别放进 `wecom.env` / `wecom-office.env`；把秘书小姐拉进群；群里添加「消息推送」群机器人，webhook 地址放进 `wecom-webhook.env`。
 2. 部署前确认没有其他会话在部署（Lark UI 线、Codex 线）。备份全部 profile config 和 systemd 单元。
-3. 部署 B1–B7；default 开 `wecom` 平台，**同时**在全部 profile 关闭 `feishu` 平台（配置保留，只是 `enabled: false`）；专员切到 api_server；school 平台关闭。
+3. 部署 B1–B7；default 开 `wecom` 平台（机器人 A），wecom-office 开机器人 B，school 开机器人 C（凭据 `/etc/assisthub-school/wecom.env`，属主 assisthub-school）；**同时**在全部 profile 关闭 `feishu` 平台（配置保留，只是 `enabled: false`）；专员切到 api_server。
 4. 润先在企业微信私聊私人秘秘发一句（打开主动推送前提）。
 5. 跑验收（§7）。任一 P0 不过 → 运行 `mimi-wecom-rollback.sh`：恢复备份 config、重启网关，飞书在几分钟内恢复。
 6. 14 天后润确认，再删除飞书应用和 `lark.env`。
@@ -187,7 +189,8 @@ Wave 2（上线后，真实客户端，测试群 + 润私聊）：
 - A7 群聊：不 @ 不回；@ 秘书小姐后回答公开问题；问"我的邮件"被引导去私聊；别人私聊机器人 B 无响应；私人秘秘在群里不响应
 - A7b AI 日报按时出现在群里（webhook）
 - A7c 两个机器人回复里都不出现工具调用信息，后台日志里有
-- A8 委派：ask_frugal、ask_maint（含审批码到私聊）、ask_school 各一次
+- A8 委派：ask_frugal、ask_maint（含审批码到私聊）、ask_school（只读查资料）各一次
+- A8b 读博秘秘私聊：文字、PDF、录音各一条；别人私聊它无响应；它不出现在群里
 - A9 审批卡：binance 模拟单（实盘仍关）点击确认后执行
 - A10 大文件：Moodle 原件包 >20MB 自动分包
 - A11 回滚演练：在测试时间窗执行一次 rollback 再切回
