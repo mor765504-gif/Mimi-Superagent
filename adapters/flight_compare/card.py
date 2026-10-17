@@ -57,3 +57,17 @@ def render_comparison(snapshot,actions=None,notification=None):
     if remaining>0:md(f'另外保留 {remaining} 个报价；询问“全部结果”查看。')
     if q.get('unsearched_combinations'):md(f"日期/机场预算外组合 {len(q['unsearched_combinations'])} 组，未查询。")
     return {'config':{'wide_screen_mode':True},'header':{'title':{'tag':'plain_text','content':'勤俭持家的秘秘 · '+('待确认机会' if notification and notification.get('notification_kind')=='conditional_opportunity' else '机票比价')},'template':'blue'},'elements':elements}
+
+
+def render_wecom_decision(snapshot, actions, notification=None, *, builder=None):
+    """B3 integration port: builder(snapshot, actions, notification) -> template_card.
+
+    CONTRACT r1 freezes module/key encoding but not a builder function name.
+    The controller wires the reviewed B3 pure function here after integration.
+    Until then no synthetic actionable button is advertised.
+    """
+    if builder is not None:
+        return builder(snapshot, actions, notification)
+    return {'card_type':'text_notice',
+            'main_title':{'title':'机票比价 · 待确认', 'desc':'请在私聊中确认条件后继续'},
+            'sub_title_text':'本次候选需要你拍板。交互按钮待接线；请在私聊中询问机票比价结果。'}
