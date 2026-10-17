@@ -84,7 +84,29 @@ sys.stdout.write(Path(os.environ['FIXTURE_ACL']).read_text())
     stream.write(json.dumps(sys.argv[1:]) + '\\n')
 if os.environ['FIXTURE_SET_ERROR'] == '1':
     sys.exit(1)
-Path(os.environ['FIXTURE_ACL']).write_text('user::rw-\\nuser:assisthub-core:r--\\ngroup::r--\\nmask::r--\\nother::---\\n')
+args = sys.argv[1:]
+no_recalculate = args[0] == '-n'
+if no_recalculate:
+    args = args[1:]
+assert args[0] == '-m' and args[2:] == ['--', os.environ['FIXTURE_TARGET']]
+path = Path(os.environ['FIXTURE_ACL'])
+entries = {}
+for line in path.read_text().splitlines():
+    kind, name, permissions = line.split(':', 2)
+    entries[kind, name] = permissions.split()[0]
+for entry in args[1].split(','):
+    kind, name, permissions = entry.split(':')
+    kind = {'u': 'user', 'm': 'mask'}.get(kind, kind)
+    entries[kind, name] = 'r--' if permissions == 'r' else permissions
+if not no_recalculate:
+    bits = 0
+    for (kind, name), permissions in entries.items():
+        if kind == 'group' or (kind == 'user' and name):
+            bits |= sum(bit for char, bit in zip(permissions, (4, 2, 1)) if char != '-')
+    entries['mask', ''] = ''.join(char if bits & bit else '-'
+                                for char, bit in zip('rwx', (4, 2, 1)))
+path.write_text(''.join(f'{kind}:{name}:{permissions}\\n'
+                        for (kind, name), permissions in entries.items()))
 """)
 
     def fake(self, name, body):
@@ -108,15 +130,41 @@ Path(os.environ['FIXTURE_ACL']).write_text('user::rw-\\nuser:assisthub-core:r--\
     def assert_refused(self, result, exit_code=65):
         self.assertEqual(result.returncode, exit_code, result.stderr)
         self.assertNotIn("synthetic-config-content", result.stdout + result.stderr)
+        for line in self.acl.read_text().splitlines():
+            self.assertNotIn(line, result.stdout + result.stderr)
         self.assertEqual(self.call_list(), [])
 
-    def test_plain_file_exact_grant_once_and_repeat_noop(self):
+    def expected_call(self, mask="r--"):
+        return ["-n", "-m", f"u:assisthub-core:r,m::{mask}", "--", str(self.target)]
+
+    def acl_entries(self):
+        return {tuple(line.split(':', 2)[:2]): line.split(':', 2)[2].split()[0]
+                for line in self.acl.read_text().splitlines()}
+
+    def test_mode_640_plain_file_exact_grant_once_and_repeat_noop(self):
         before = self.snapshot()
         for _ in range(2):
             result = self.run_script(self.target)
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertNotIn("synthetic-config-content", result.stdout + result.stderr)
-        self.assertEqual(self.call_list(), [["-m", "u:assisthub-core:r", "--", str(self.target)]])
+        self.assertEqual(self.call_list(), [self.expected_call()])
+        entries = self.acl_entries()
+        self.assertEqual(entries['user', 'assisthub-core'], 'r--')
+        self.assertEqual(entries['group', ''], 'r--')
+        self.assertEqual(entries['mask', ''], 'r--')
+        self.assertEqual(self.snapshot(), before)
+
+    def test_mode_600_without_extended_acl_succeeds(self):
+        self.target.chmod(0o600)
+        self.acl.write_text("user::rw-\ngroup::---\nother::---\n")
+        before = self.snapshot()
+        result = self.run_script(self.target)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.call_list(), [self.expected_call()])
+        self.assertEqual(self.acl_entries(), {('user', ''): 'rw-',
+                                             ('user', 'assisthub-core'): 'r--',
+                                             ('group', ''): '---', ('mask', ''): 'r--',
+                                             ('other', ''): '---'})
         self.assertEqual(self.snapshot(), before)
 
     def test_symlink_refused_and_target_unchanged(self):
@@ -141,10 +189,12 @@ Path(os.environ['FIXTURE_ACL']).write_text('user::rw-\\nuser:assisthub-core:r--\
     def test_existing_exact_acl_noop(self):
         self.acl.write_text("user::rw-\nuser:assisthub-core:r--\ngroup::r--\nmask::r--\nother::---\n")
         before = self.snapshot()
+        before_acl = self.acl.read_text()
         result = self.run_script(self.target)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.call_list(), [])
         self.assertEqual(self.snapshot(), before)
+        self.assertEqual(self.acl.read_text(), before_acl)
 
     def test_acl_lookup_failure_closed(self):
         self.env["FIXTURE_ACL_ERROR"] = "1"
@@ -158,18 +208,56 @@ Path(os.environ['FIXTURE_ACL']).write_text('user::rw-\\nuser:assisthub-core:r--\
     def test_extra_arguments_refused(self):
         self.assert_refused(self.run_script(self.target, self.target), exit_code=64)
 
-    def test_group_mode_would_change_refused(self):
-        for acl in ("user::rw-\ngroup::---\nother::---\n",
-                    "user::rw-\nuser:synthetic-other:rw-\ngroup::r--\nmask::r--\nother::---\n"):
+    def test_unmasking_existing_read_permissions_refused(self):
+        for entry in ('group::r--', 'user:foo:r--', 'group:foo:r--'):
+            acl = "user::rw-\n" + ("" if entry.startswith('group::') else "group::---\n")
+            acl += entry + "\t#effective:---\nmask::---\nother::---\n"
+            with self.subTest(acl=acl):
+                self.acl.write_text(acl)
+                before = self.snapshot()
+                result = self.run_script(self.target)
+                self.assert_refused(result)
+                self.assertIn('effective permissions', result.stderr)
+                self.assertEqual(self.acl.read_text(), acl)
+                self.assertEqual(self.snapshot(), before)
+
+    def test_masked_write_permissions_remain_masked(self):
+        for entry in ('group::rw-', 'user:foo:rw-', 'group:foo:rw-'):
+            with self.subTest(entry=entry):
+                self.calls.unlink(missing_ok=True)
+                acl = "user::rw-\n" + ("" if entry.startswith('group::') else "group::r--\n")
+                self.acl.write_text(acl + entry + "\t#effective:r--\nmask::r--\nother::---\n")
+                result = self.run_script(self.target)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(self.call_list(), [self.expected_call()])
+                entries = self.acl_entries()
+                self.assertEqual(entries['mask', ''], 'r--')
+                self.assertEqual(entries[tuple(entry.split(':')[:2])], 'rw-')
+
+    def test_existing_core_rw_grant_replaced_and_old_mask_bits_preserved(self):
+        self.acl.write_text("user::rw-\nuser:assisthub-core:rw-\ngroup::-wx\nmask::-wx\nother::---\n")
+        result = self.run_script(self.target)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.call_list(), [self.expected_call('rwx')])
+        entries = self.acl_entries()
+        self.assertEqual(entries['user', 'assisthub-core'], 'r--')
+        self.assertEqual(entries['group', ''], '-wx')
+        self.assertEqual(entries['mask', ''], 'rwx')
+
+    def test_missing_group_and_invalid_permissions_refused(self):
+        for acl in ("user::rw-\nother::---\n", "user::rw-\ngroup::bad\nother::---\n",
+                    "user::rw-\ngroup::---\nuser:foo:bad\nother::---\n",
+                    "user::rw-\ngroup::---\nmask::bad\nother::---\n"):
             with self.subTest(acl=acl):
                 self.acl.write_text(acl)
                 self.assert_refused(self.run_script(self.target))
+                self.assertEqual(self.acl.read_text(), acl)
 
     def test_setfacl_failure_is_reported(self):
         self.env["FIXTURE_SET_ERROR"] = "1"
         result = self.run_script(self.target)
         self.assertNotEqual(result.returncode, 0)
-        self.assertEqual(self.call_list(), [["-m", "u:assisthub-core:r", "--", str(self.target)]])
+        self.assertEqual(self.call_list(), [self.expected_call()])
 
 
 if __name__ == "__main__":

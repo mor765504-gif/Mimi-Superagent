@@ -12,8 +12,8 @@ target=${1-/home/hermes/.hermes/config.yaml}
 }
 acl=$(getfacl -cp -- "$target")
 
-# setfacl recalculates the group-class mask by default. Refuse a repair that
-# would change the existing group mode bits, including masked unrelated grants.
+# Preserve every unrelated group-class entry's effective permissions. Adding
+# read to the mask must not unmask any existing read grants.
 permission_bits() {
     case "$1" in
         ---) bits=0 ;; --x) bits=1 ;; -w-) bits=2 ;; -wx) bits=3 ;;
@@ -21,7 +21,7 @@ permission_bits() {
         *) printf '%s\n' 'Invalid ACL permissions' >&2; exit 65 ;;
     esac
 }
-new_mask=4
+group_class_bits=()
 old_mask=
 group_bits=
 has_grant=no
@@ -35,12 +35,12 @@ while IFS=: read -r kind name permissions; do
         user:*)
             if [ -n "$name" ]; then
                 permission_bits "$permissions"
-                new_mask=$((new_mask | bits))
+                group_class_bits+=("$bits")
             fi
             ;;
         group:*)
             permission_bits "$permissions"
-            new_mask=$((new_mask | bits))
+            group_class_bits+=("$bits")
             [ -n "$name" ] || group_bits=$bits
             ;;
         mask:)
@@ -52,8 +52,13 @@ done <<< "$acl"
 [ "$has_grant" != yes ] || exit 0
 [ -n "$group_bits" ] || { printf '%s\n' 'Missing group ACL' >&2; exit 65; }
 old_mask=${old_mask:-$group_bits}
-[ "$new_mask" -eq "$old_mask" ] || {
-    printf '%s\n' 'Refusing ACL repair that changes group mode bits' >&2
-    exit 65
-}
-setfacl -m u:assisthub-core:r -- "$target"
+new_mask=$((old_mask | 4))
+for entry_bits in "${group_class_bits[@]}"; do
+    [ "$((entry_bits & new_mask))" -eq "$((entry_bits & old_mask))" ] || {
+        printf '%s\n' 'Refusing ACL repair that changes effective permissions' >&2
+        exit 65
+    }
+done
+mask_permissions=(--- --x -w- -wx r-- r-x rw- rwx)
+# Set exactly the checked mask; never let setfacl recalculate it from raw grants.
+setfacl -n -m "u:assisthub-core:r,m::${mask_permissions[new_mask]}" -- "$target"
