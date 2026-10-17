@@ -167,3 +167,73 @@ def share_card(pset) -> CompanionCard:
     task_id = hashlib.sha256(json.dumps(value, sort_keys=True).encode()).hexdigest()
     card = selection_card('我看完了', subtitle, buttons, task_id=task_id)
     return companion, card
+
+
+def frugal_decision_card(snapshot, actions, notification=None) -> Card | CompanionCard:
+    """Build a WeCom decision card using the existing frugal action references.
+
+    Long decision context is returned as complete comparison Markdown before
+    the card, matching ``share_card``'s ``(companion, card)`` convention.
+    """
+    import hashlib
+    from assisthub_core.travel.contracts import CURRENCY_DIGITS
+
+    def amount(value, currency):
+        if value is None:
+            return '待确认'
+        if currency not in CURRENCY_DIGITS:
+            raise ValueError('unknown_currency')
+        return f"{currency} {value / (10 ** CURRENCY_DIGITS[currency]):f}"
+
+    action_labels = {'verify': '核一下这张', 'promotions': '看优惠条件',
+                     'watch_prompt': '低于此价提醒'}
+    offers = {o['offer_id']: o for o in snapshot.get('offers', [])}
+    buttons = []
+    for offer_id, offer_actions in actions.items():
+        if offer_id not in offers:
+            raise ValueError('action_offer_missing')
+        for item in offer_actions:
+            action = item.get('action')
+            if action not in action_labels:
+                raise ValueError('unknown_frugal_action')
+            buttons.append({'text': action_labels[action],
+                'key': encode_button_key('frugal', action,
+                    {'frugal_action_ref': _identifier(item.get('action_ref'), 1024, 'action_ref')})})
+    if not buttons or len(buttons) > 6:
+        raise ValueError('button_count_1_to_6_required')
+
+    q = snapshot.get('parsed_query', {})
+    route = ' → '.join((('/'.join(q.get('origin_airports', [])) or '出发地'),
+                        ('/'.join(q.get('destination_airports', [])) or '目的地')))
+    dates = '、'.join(q.get('outbound_dates', []))
+    kind = (notification or {}).get('notification_kind')
+    title = '比价待你确认' if kind != 'conditional_opportunity' else '优惠条件待确认'
+    details = [f'{route} · {dates}' if dates else route]
+    if kind == 'conditional_opportunity':
+        currency = notification.get('currency', '')
+        price = notification.get('price')
+        shown = amount(price, currency)
+        details.append(f"条件估算 {shown}；需先核实资格与价格")
+    for offer_id in actions:
+        offer = offers[offer_id]
+        currency = offer.get('currency', '')
+        price = offer.get('cash_due_now_estimate')
+        shown = amount(price, currency)
+        details.append(f"报价 {offer_id} · {offer.get('seller') or '销售商待确认'} · {shown}")
+    context = '\n'.join(details)
+    companion = ''
+    if len(context) > 112:
+        # Preserve all comparison details in the companion; never slice an
+        # over-budget card field or silently omit an offer/action.
+        from adapters.flight_compare.card import render_comparison
+        rendered = render_comparison(snapshot, actions, notification)
+        companion = '\n\n'.join(e['content'] for e in rendered['elements']
+                                if e.get('tag') == 'markdown')
+        if len(companion) > 4000:
+            raise ValueError('frugal_decision_companion_over_4000_characters')
+        context = '完整比价详情见上一条'
+    task_id = hashlib.sha256(json.dumps(
+        [snapshot.get('comparison_id'), snapshot.get('revision')],
+        ensure_ascii=True, separators=(',', ':')).encode()).hexdigest()
+    card = selection_card(title, context, buttons, task_id=task_id)
+    return (companion, card) if companion else card

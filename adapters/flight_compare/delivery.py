@@ -12,20 +12,31 @@ def deliver(client,lark,snapshot,candidate=None):
     try:
         actions=client.travel('create_actions',{'comparison_id':snapshot['comparison_id'],'revision':snapshot['revision']})
         card=render_comparison(snapshot,actions,notification=claim.get('notification'))
+        needs_decision = bool(snapshot.get('requires_decision') or
+            (claim.get('notification') or {}).get('notification_kind') == 'conditional_opportunity')
+        decision=None
+        if is_wecom(lark) and needs_decision:
+            decision=render_wecom_decision(snapshot,actions,claim.get('notification'))
         client.travel('check_delivery',{'delivery_id':did})
         mid=claim.get('previous_message_id')
-        send_started=True
         if is_wecom(lark):
-            needs_decision = bool(snapshot.get('requires_decision') or
-                (claim.get('notification') or {}).get('notification_kind') == 'conditional_opportunity')
             if needs_decision:
-                mid=lark.send_card(render_wecom_decision(snapshot,actions,claim.get('notification')),dedupe_key=did)
+                after=None
+                if isinstance(decision,tuple):
+                    companion, decision=decision
+                    if companion:
+                        send_started=True
+                        after=lark.send_markdown(companion,dedupe_key=did+':details')
+                send_started=True
+                mid=lark.send_card(decision,dedupe_key=did,after=after)
             else:
                 text='\n'.join(e.get('content','') for e in card.get('elements',[]) if e.get('tag')=='markdown')
+                send_started=True
                 mid=lark.send_markdown(text[:4000],dedupe_key=did)
             # Core has no queued delivery state. Preserve the fence as unknown
             # until the outbox receipt is reconciled, never claim remote sent.
             return client.travel('record_delivery',{'delivery_id':did,'status':'unknown','message_id':mid})
+        send_started=True
         if mid:lark.update_card(mid,card)
         else:mid=lark.send_card(card,to='chat:'+claim['target_chat'],dedupe_key=did)
         return client.travel('record_delivery',{'delivery_id':did,'status':'sent','message_id':mid})

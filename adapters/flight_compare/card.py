@@ -60,14 +60,8 @@ def render_comparison(snapshot,actions=None,notification=None):
 
 
 def render_wecom_decision(snapshot, actions, notification=None, *, builder=None):
-    """B3 integration port: builder(snapshot, actions, notification) -> template_card.
-
-    CONTRACT r1 freezes module/key encoding but not a builder function name.
-    The controller wires the reviewed B3 pure function here after integration.
-    Until then no synthetic actionable button is advertised.
-    """
-    if builder is not None:
-        return builder(snapshot, actions, notification)
-    return {'card_type':'text_notice',
-            'main_title':{'title':'机票比价 · 待确认', 'desc':'请在私聊中确认条件后继续'},
-            'sub_title_text':'本次候选需要你拍板。交互按钮待接线；请在私聊中询问机票比价结果。'}
+    """Build the B3 WeCom card, with an override retained for callers/tests."""
+    if builder is None:
+        from deploy.hermes.wecom_cards import frugal_decision_card
+        builder = frugal_decision_card
+    return builder(snapshot, actions, notification)

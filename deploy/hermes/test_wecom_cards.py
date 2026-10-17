@@ -5,6 +5,7 @@ import importlib
 import importlib.util
 import json
 import unittest
+from adapters.flight_compare.card import render_wecom_decision
 
 
 class CardTests(unittest.TestCase):
@@ -162,6 +163,45 @@ class CardTests(unittest.TestCase):
             for i in range(4)]}
         with self.assertRaisesRegex(ValueError, 'over_4000'):
             self.c.share_card(pset)
+
+    def test_frugal_decision_card_preserves_lark_values_and_complete_context(self):
+        snapshot = {'comparison_id': 'comparison-1', 'revision': 7,
+            'parsed_query': {'origin_airports': ['PEK'], 'destination_airports': ['KIX'],
+                'outbound_dates': ['2026-11-01'], 'return_dates': [], 'adults': 1,
+                'children_ages': [], 'infants': 0, 'cabin': 'economy'},
+            'offers': [{'offer_id': 'offer-1', 'segments': [], 'currency': 'CNY',
+                'cash_due_now_estimate': 10000}]}
+        actions = {'offer-1': [
+            {'action': 'verify', 'action_ref': 'opaque-verify'},
+            {'action': 'promotions', 'action_ref': 'opaque-promotions'},
+            {'action': 'watch_prompt', 'action_ref': 'opaque-watch'}]}
+        built = render_wecom_decision(snapshot, actions)
+        card = built[1] if isinstance(built, tuple) else built
+        self.assertEqual(card['card_type'], 'button_interaction')
+        self.assertEqual([self.c.parse_button_key(b['key'])[2] for b in card['button_list']], [
+            {'frugal_action_ref': 'opaque-verify'},
+            {'frugal_action_ref': 'opaque-promotions'},
+            {'frugal_action_ref': 'opaque-watch'}])
+        self.assertLessEqual(len(card['button_list']), 6)
+        self.assertTrue(all(len(b['text']) <= 10 for b in card['button_list']))
+        self.assertIn('PEK', str(built))
+
+    def test_frugal_decision_card_refuses_action_overflow_without_dropping_buttons(self):
+        snapshot = {'comparison_id': 'comparison-1', 'revision': 7,
+            'parsed_query': {}, 'offers': [{'offer_id': f'offer-{i}'} for i in range(7)]}
+        actions = {f'offer-{i}': [{'action': 'verify', 'action_ref': f'ref{i}'}]
+                   for i in range(7)}
+        with self.assertRaisesRegex(ValueError, 'button_count_1_to_6_required'):
+            render_wecom_decision(snapshot, actions)
+
+    def test_frugal_decision_card_rejects_unknown_currency(self):
+        for currency in ('', 'XYZ'):
+            snapshot = {'comparison_id': 'comparison-1', 'revision': 7,
+                'parsed_query': {}, 'offers': [{'offer_id': 'offer-1', 'currency': currency,
+                    'cash_due_now_estimate': 100}]}
+            actions = {'offer-1': [{'action': 'verify', 'action_ref': 'ref1'}]}
+            with self.subTest(currency=currency), self.assertRaisesRegex(ValueError, '^unknown_currency$'):
+                render_wecom_decision(snapshot, actions)
 
     def test_overlong_titles_and_button_labels_are_rejected(self):
         with self.assertRaises(ValueError):

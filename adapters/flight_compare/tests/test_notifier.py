@@ -19,9 +19,16 @@ class FlightNotifierTests(unittest.TestCase):
         from adapters.notify.factory import get_notifier
         with tempfile.TemporaryDirectory() as td:
             n=get_notifier(environ={'ASSISTHUB_NOTIFY_BACKEND':'wecom','ASSISTHUB_WECOM_OUTBOX':td},source='flight_compare')
+            snapshot={'comparison_id':'c','revision':1,'requires_decision':True,
+                'parsed_query':{'origin_airports':['PEK'],'destination_airports':['KIX'],
+                    'outbound_dates':['2026-11-01']},
+                'offers':[{'offer_id':'offer','seller':'seller','currency':'CNY',
+                    'cash_due_now_estimate':10000}]}
+            self.client_actions={'offer':[{'action':'verify','action_ref':'ref'}]}
             for decision in (False,True):
                 with patch('adapters.flight_compare.delivery.render_comparison',return_value={'elements':[{'tag':'markdown','content':'price changed'}]}):
-                    result=deliver(self.client('old-message'),n,{'comparison_id':'c','revision':1,'requires_decision':decision})
+                    with patch('adapters.flight_compare.delivery.render_wecom_decision',return_value={'card_type':'button_interaction','task_id':'t','main_title':{'title':'title'},'sub_title_text':'body','button_list':[]}):
+                        result=deliver(self.client('old-message'),n,dict(snapshot,requires_decision=decision))
                     self.assertEqual(result['status'],'unknown')
             messages=[json.loads(p.read_text()) for p in (Path(td)/'new').glob('*.json')]
             self.assertEqual({m['kind'] for m in messages},{'markdown','template_card'})
@@ -35,6 +42,24 @@ class FlightNotifierTests(unittest.TestCase):
             deliver(self.client('old'),n,{'comparison_id':'c','revision':1})
         fake.send_card.assert_called_once_with('oc_old',{'elements':[]},'delivery')
         fake.update_card.assert_called_once_with('old',{'elements':[]})
+
+    def test_wecom_companion_precedes_card_with_after_dependency(self):
+        from adapters.notify.factory import get_notifier
+        with tempfile.TemporaryDirectory() as td:
+            notifier=get_notifier(environ={'ASSISTHUB_NOTIFY_BACKEND':'wecom',
+                'ASSISTHUB_WECOM_OUTBOX':td},source='flight_compare')
+            card={'card_type':'button_interaction','task_id':'t','main_title':{'title':'待确认'},
+                  'sub_title_text':'详情见上一条','button_list':[]}
+            with patch('adapters.flight_compare.delivery.render_comparison',return_value={'elements':[]}), \
+                 patch('adapters.flight_compare.delivery.render_wecom_decision',return_value=('完整详情',card)):
+                result=deliver(self.client(),notifier,{'comparison_id':'c','revision':1,'requires_decision':True})
+            self.assertEqual(result['status'],'unknown')
+            messages=[json.loads(p.read_text()) for p in (Path(td)/'new').glob('*.json')]
+            companion=next(m for m in messages if m['kind']=='markdown')
+            decision=next(m for m in messages if m['kind']=='template_card')
+            self.assertEqual(companion['body']['content'],'完整详情')
+            self.assertEqual(decision['after'],companion['id'])
+            self.assertEqual(decision['dedupe_key'],'delivery')
 
     def test_gateway_sent_receipt_reconciles_but_uncertain_receipt_does_not(self):
         from adapters.notify.factory import get_notifier
