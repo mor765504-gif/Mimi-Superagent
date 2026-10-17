@@ -68,6 +68,34 @@ class RedactTests(unittest.TestCase):
 
 
 class GuardTests(unittest.TestCase):
+    def test_credential_pool_label_is_not_a_secret_but_access_token_is(self):
+        token = 'Zx9Qk2Lm8Np4Rs7Tv1Wy6Ba3Cf5Dh0Ej'
+        guard = redact.SecretGuard()
+        guard.add_json({'credential_pool': {'custom:dsh-free': [
+            {'label': 'dsh-free', 'access_token': token}]}}, secret=True)
+        self.assertEqual(guard.find('After=dsh-free-model.service'), [])
+        self.assertTrue(guard.find('access_token=' + token))
+
+    def test_exact_display_keys_skip_even_high_entropy_strings(self):
+        value = 'Zx9Qk2Lm8Np4Rs7Tv1Wy6Ba3Cf5Dh0Ej'
+        for key in ('label', 'name', 'LaBeL', 'NAME'):
+            for secret in (False, True):
+                with self.subTest(key=key, secret=secret):
+                    guard = redact.SecretGuard()
+                    guard.add_json({key: value}, secret=secret)
+                    self.assertEqual(guard.find(value), [])
+        # Similar names and secret-looking keys keep all existing detection rules.
+        for key in ('label_token', 'secret_name', 'display_name', 'labels'):
+            with self.subTest(key=key):
+                guard = redact.SecretGuard()
+                guard.add_json({key: value})
+                self.assertTrue(guard.find(value))
+        # Excluding a display value does not disable independent key-material checks.
+        material = 'ghp_' + 'a' * 36
+        guard = redact.SecretGuard()
+        guard.add_json({'label': material}, secret=True)
+        self.assertTrue(guard.find(material))
+
     def test_guard_collects_secret_values_and_finds_them(self):
         guard = redact.SecretGuard()
         guard.add_env_text('A_TOKEN=tok_1234567890abcdef\nMODEL=deepseek-flash\nFEISHU_DOMAIN=lark\n')

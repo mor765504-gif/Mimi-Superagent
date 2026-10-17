@@ -164,6 +164,11 @@ class SecretGuard:
     def add_json(self, node, secret=False):
         if isinstance(node, dict):
             for k, v in node.items():
+                # Display names are not credentials, even in secret files or
+                # when high-entropy. Secret-looking keys retain priority.
+                if (isinstance(v, str) and str(k).lower() in ('label', 'name')
+                        and not SECRET_KEY.search(str(k))):
+                    continue
                 if (not secret and isinstance(v, str) and SETTING_NAME.search(str(k))
                         and not SECRET_KEY.search(str(k))):
                     if '://' in v:
