@@ -6,10 +6,10 @@ Reads (L0) answer directly and cover the whole machine: any unit, any file or
 directory, and a fixed set of read-only commands (argv, no shell). Anything that
 changes the machine (L1) -- restarting any unit, writing any file, running any
 shell command as root -- goes through request_action -> a six-digit code sent to
-the user's Lark DM together with the exact command or diff (never returned to
+the user's private DM together with the exact command or diff (never returned to
 the caller) -> confirm_action with that code, once, within ten minutes.
 Every response is scrubbed: each secret value from the server becomes <secret>.
-Also pushes a Lark message when the state mirror's health changes.
+Also enqueues a notification when the state mirror's health changes.
 """
 import datetime
 import difflib
@@ -22,7 +22,6 @@ import subprocess
 import sys
 import threading
 import time
-import urllib.request
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -34,7 +33,6 @@ import nodeprobe  # noqa: E402
 SOCKET = '/run/sre-agent/agent.sock'
 DATA = Path('/var/lib/sre-agent')
 STATE_REPO = Path('/var/lib/sre-state/repo')
-PROFILE = Path('/home/hermes/.hermes/profiles/maint')
 APPROVAL_SECONDS = 600
 MAX_TRIES = 3
 UNIT = re.compile(r'^[\w@:.-]+\.(service|timer|socket|path|mount|target|scope|slice)$')
@@ -251,13 +249,18 @@ class Ops:
         pid = secrets.token_hex(3)
         text = ('【维修利亚的秘秘 · 待批准】%s\n审批码 %s （10 分钟内有效，只能用一次）\n'
                 '同意就把这 6 位数字发给我；不同意就不用理会。' % (summary, code))
-        if not self.notifier or not self.notifier.send(text):
-            raise ValueError('approval channel unavailable: cannot reach the user on Lark, so nothing will run')
+        try:
+            # TODO(wecom-integration): sensitive=True
+            queued = self.notifier and self.notifier.send_markdown(text, to='owner', dedupe_key=None)
+        except Exception:
+            queued = False
+        if not queued:
+            raise ValueError('approval channel unavailable: cannot notify the owner, so nothing will run')
         with self.lock:
             self.pending[pid] = {'action': action, 'params': params, 'summary': summary, 'code': code,
                                  'expires': self.clock() + APPROVAL_SECONDS, 'tries': 0}
         return {'pending_id': pid, 'status': 'awaiting_approval',
-                'note': '审批码只发到了用户的飞书私聊，你拿不到；等用户把码发回来再调用 confirm_action。'}
+                'note': '审批码只发往用户的私聊，你拿不到；等用户把码发回来再调用 confirm_action。'}
 
     def op_confirm_action(self, args):
         pid, code = str(args.get('pending_id', '')), str(args.get('code', '')).strip()
@@ -340,89 +343,6 @@ class Ops:
         return {'ok': True, 'result': self.scrub(text)}
 
 
-class LarkNotifier:
-    """Sends a text DM to the paired user(s) of the maint profile via its own app."""
-
-    def __init__(self, profile=PROFILE):
-        self.profile = profile
-
-    def _env(self):
-        env = {}
-        for line in (self.profile / '.env').read_text().splitlines():
-            if '=' in line and not line.startswith('#'):
-                k, v = line.split('=', 1)
-                env[k.strip()] = v.strip()
-        return env
-
-    def _targets(self):
-        """(receive_id_type, id) pairs. The private chat id (oc_) works without
-        extra scopes; it appears in the profile's session store after the first
-        exchange and is cached. Hermes pairs users by tenant user_id, which the
-        send API only accepts with a contact scope, so that is not used."""
-        cache = DATA / 'chat_id'
-        try:
-            cached = cache.read_text().strip()
-            if cached.startswith('oc_'):
-                return [('chat_id', cached)]
-        except OSError:
-            pass
-        ids = set()
-        try:
-            import sqlite3
-            con = sqlite3.connect('file:%s?mode=ro' % (self.profile / 'state.db'), uri=True, timeout=5)
-            for (name,) in con.execute("select name from sqlite_master where type='table'"):
-                try:
-                    for row in con.execute('select * from "%s" limit 500' % name):
-                        for v in row:
-                            if isinstance(v, str):
-                                ids |= set(re.findall(r'oc_[0-9a-f]{20,}', v))
-                except sqlite3.Error:
-                    continue
-            con.close()
-        except Exception:  # noqa: BLE001
-            pass
-        if len(ids) == 1:
-            chat = ids.pop()
-            try:
-                DATA.mkdir(mode=0o700, parents=True, exist_ok=True)
-                cache.write_text(chat)
-            except OSError:
-                pass
-            return [('chat_id', chat)]
-        return []
-
-    def _post(self, url, body, token=None):
-        headers = {'Content-Type': 'application/json; charset=utf-8'}
-        if token:
-            headers['Authorization'] = 'Bearer ' + token
-        req = urllib.request.Request(url, data=json.dumps(body).encode(), headers=headers)
-        with urllib.request.urlopen(req, timeout=15) as r:
-            return json.loads(r.read().decode())
-
-    def send(self, text):
-        return self._send('text', {'text': text})
-
-    def send_card(self, card):
-        return self._send('interactive', card)
-
-    def _send(self, msg_type, content):
-        try:
-            env, targets = self._env(), self._targets()
-            if not targets or not env.get('FEISHU_APP_ID'):
-                return False
-            base = 'https://open.larksuite.com/open-apis'
-            tok = self._post(base + '/auth/v3/tenant_access_token/internal',
-                             {'app_id': env['FEISHU_APP_ID'], 'app_secret': env['FEISHU_APP_SECRET']})['tenant_access_token']
-            ok = False
-            for kind, rid in targets:
-                r = self._post(base + '/im/v1/messages?receive_id_type=' + kind,
-                               {'receive_id': rid, 'msg_type': msg_type,
-                                'content': json.dumps(content, ensure_ascii=False)}, tok)
-                ok = ok or r.get('code') == 0
-            return ok
-        except Exception:  # noqa: BLE001 - a failed notification must never crash the daemon
-            return False
-
 
 def last_state_change(repo=STATE_REPO):
     """Time of the newest configuration commit (state/, not chats/ or live/), or None."""
@@ -432,6 +352,30 @@ def last_state_change(repo=STATE_REPO):
         return datetime.datetime.fromisoformat(r.stdout.strip()) if r.returncode == 0 and r.stdout.strip() else None
     except ValueError:
         return None
+
+
+def notify_alert(notifier, card):
+    # Preserve the old alert channel's failure isolation: an unavailable
+    # transport must not terminate the daemon's background alert thread.
+    try:return _notify_alert(notifier, card)
+    except Exception:return False
+
+
+def _notify_alert(notifier, card):
+    from adapters.notify.factory import is_wecom
+    if not is_wecom(notifier):
+        return notifier.send_card(card, to='owner')
+    texts = []
+    def visit(node):
+        if isinstance(node, dict):
+            if node.get('tag') in ('markdown','plain_text','lark_md'):
+                texts.append(node.get('content',''))
+            else:
+                for child in node.values(): visit(child)
+        elif isinstance(node, list):
+            for child in node: visit(child)
+    visit(card)
+    return notifier.send_markdown('\n'.join(texts)[:4000], to='owner')
 
 
 def alert_loop(notifier, interval=60):
@@ -456,7 +400,7 @@ def alert_loop(notifier, interval=60):
             # A card that fails to send is not retried: the state already counts it as
             # pushed, which is better than repeating it every minute while Lark is down.
             for card in cards:
-                notifier.send_card(card)
+                notify_alert(notifier, card)
             DATA.mkdir(mode=0o700, parents=True, exist_ok=True)
             seen_path.write_text(json.dumps(state, ensure_ascii=False))
         except (OSError, ValueError):
@@ -496,7 +440,13 @@ def _client(ops, conn):
 
 
 def main():
-    notifier = LarkNotifier()
+    from adapters.notify.factory import get_notifier
+    try:
+        notifier = get_notifier(source='sre-agent')
+    except Exception:
+        # L0 stays available; approval requests fail closed without a channel.
+        notifier = None
+        print('notification channel unavailable; approval writes disabled', file=sys.stderr)
     threading.Thread(target=alert_loop, args=(notifier,), daemon=True).start()
     serve(Ops(notifier=notifier))
 

@@ -88,3 +88,13 @@ not socket acceptance. Native Hermes tests require its installed interpreter and
 PYTHONPATH. Sandbox bind EPERM must be reported for outside-sandbox rerun, never
 converted to a passing socket test. Rollback: revert the INT-3a commit and leave
 `FRUGAL_PROMOTION_FIND_ENABLED` unset; no schema or deployment rollback is needed.
+
+Backend selection for background notifications uses `adapters.notify.factory`:
+`ASSISTHUB_NOTIFY_BACKEND=lark` (default/rollback) retains card send/PATCH;
+`wecom` writes owner-DM markdown to `ASSISTHUB_WECOM_OUTBOX`. The existing
+`FRUGAL_LARK_DELIVERY_ENABLED=true` opt-in still works; its platform-neutral
+alias is `FRUGAL_NOTIFY_DELIVERY_ENABLED=true`. WeCom enqueue is recorded as
+unknown until the next worker pass reconciles a bound gateway `sent` receipt;
+failed/uncertain receipts stay fenced. Enqueue is not a remote acknowledgement.
+Decision notices use a minimal `text_notice` until the controller wires the B3
+pure builder into `render_wecom_decision` (including its reviewed button keys).
