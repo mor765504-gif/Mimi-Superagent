@@ -38,6 +38,33 @@ excludes adapter handles (`hermes_cli/plugins.py:178`).
 
 ## Delivery and durable state
 
+- Optional `after` gates delivery on a predecessor's `sent` acknowledgement.
+  A deduplicated predecessor resolves through `duplicate_of` to an actual sent
+  delivery; an uncertain original cannot unlock a successor. Pending entries
+  return immediately without attempts or rate usage, allowing other queue items
+  to progress. Pending after chains are walked to detect self references and
+  cycles; cycle members fail with `status: failed`, `reason: predecessor_failed`,
+  and one body-free reminder is queued for the whole cycle. A known queued
+  predecessor keeps waiting regardless of age, including across long gateway
+  outages. Failed/rejected/uncertain predecessors fail successors with the same
+  reason. An absent predecessor expires after 24 hours from the successor's
+  `created_at`. Lookups use the id journal or direct receipt paths, never a
+  historical archive scan.
+- Before publishing that failure receipt, the consumer atomically queues a
+  short body-free markdown reminder to the successor's target. A deterministic
+  UUID per failure-chain head or cycle and the existing permanent delivery
+  journal prevent repeated reminders across descendants, restarts, dedupe expiry
+  and retention. Failed children retain the chain-head identity for descendants.
+  The reminder drains on a later tick through the ordinary rate limit, durable
+  intent, retry, acknowledgement and crash-recovery paths. Failed or uncertain
+  reminders retain those same delivery limitations; they are not blindly resent.
+- Producers can mark an envelope with `sensitive: true`. The consumer sends the
+  original body, then archives only `{"redacted": true, "length": N}` in
+  `sent/` or `failed/`; no hash or other body-derived value is retained. Receipts
+  and the durable send journal contain no body.
+  This also applies when recovery moves a `sending` envelope to
+  `delivery_unknown`. SRE approval codes must always be sent with
+  `sensitive=True` through `adapters.notify`.
 - `owner` resolves at drain time to `ASSISTHUB_WECOM_OWNER_USERID`;
   `chat:<chatid>` strips the `chat:` prefix. Missing owner configuration queues
   without spending attempts. The consumer logs one warning per instance naming

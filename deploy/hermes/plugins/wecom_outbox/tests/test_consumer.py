@@ -1,5 +1,6 @@
 import asyncio
 import fcntl
+import hashlib
 import json
 from pathlib import Path
 import tempfile
@@ -204,6 +205,63 @@ class ConsumerTests(unittest.IsolatedAsyncioTestCase):
         await self.consumer.process_once()
         self.assertEqual(self.receipt(mid)['status'], 'sent')
         self.assertEqual(self.receipt('broken','failed')['status'], 'rejected')
+
+    async def test_sensitive_success_redacts_archived_envelope_and_receipt(self):
+        mid = self.writer.send_markdown('123456', sensitive=True)
+        await self.consumer.process_once()
+        archived = json.loads((self.root/'sent'/f'{mid}.json').read_text())
+        self.assertEqual(archived['body'], {'redacted':True, 'length':6})
+        receipt = self.receipt(mid)
+        self.assertNotIn('body', receipt)
+        self.assert_sensitive_material_absent(mid, 'sent')
+
+    async def test_sensitive_retry_exhaustion_redacts_failed_envelope(self):
+        mid = self.writer.send_markdown('123456', sensitive=True)
+        self.adapter.fail = True
+        for _ in range(4):
+            await self.consumer.process_once()
+            self.now += 60
+        archived = json.loads((self.root/'failed'/f'{mid}.json').read_text())
+        self.assertEqual(archived['body'], {'redacted':True, 'length':6})
+        receipt = self.receipt(mid, 'failed')
+        self.assertNotIn('body', receipt)
+        self.assert_sensitive_material_absent(mid, 'failed')
+
+    async def test_sensitive_crash_recovery_redacts_delivery_unknown_archive(self):
+        mid = self.writer.send_markdown('123456', sensitive=True)
+        entered = asyncio.Event()
+        async def interrupted(chat, content):
+            self.adapter.record('markdown', chat, content)
+            entered.set()
+            await asyncio.Event().wait()
+        with patch.object(self.adapter, '_send_proactive_markdown', side_effect=interrupted):
+            task = asyncio.create_task(self.consumer.process_once())
+            await asyncio.wait_for(entered.wait(), 3)
+            task.cancel()
+            with self.assertRaises(asyncio.CancelledError):
+                await task
+        self.consumer = self.make_consumer()
+        await self.consumer.process_once()
+        archived = json.loads((self.root/'failed'/f'{mid}.json').read_text())
+        self.assertEqual(archived['body'], {'redacted':True, 'length':6})
+        receipt = self.receipt(mid, 'failed')
+        self.assertEqual(receipt['status'], 'delivery_unknown')
+        self.assert_sensitive_material_absent(mid, 'failed')
+
+    def assert_sensitive_material_absent(self, mid, folder):
+        secret = '123456'
+        candidate_hashes = {
+            hashlib.sha256(secret.encode()).hexdigest(),
+            hashlib.sha256(json.dumps({'content':secret}, ensure_ascii=False, sort_keys=True,
+                                      separators=(',', ':')).encode()).hexdigest(),
+        }
+        paths = list((self.root/folder).iterdir()) + [
+            self.root/'.consumer-index.sqlite3', self.root/'.consumer-state.json']
+        for path in paths:
+            content = path.read_bytes()
+            self.assertNotIn(secret.encode(), content, str(path))
+            for digest in candidate_hashes:
+                self.assertNotIn(digest.encode(), content, str(path))
 
 
 class WiringTests(unittest.TestCase):
