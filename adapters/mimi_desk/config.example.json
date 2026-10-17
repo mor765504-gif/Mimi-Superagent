@@ -1,10 +1,11 @@
 {
   "timeout": 180,
+  "listener": {"host": "127.0.0.1", "port": 8642},
   "profiles": {
-    "ai-daily": {"url": "http://127.0.0.1:18941", "key_file": "/etc/assisthub-core/mimi-desk/ai-daily.key"},
-    "frugal": {"url": "http://127.0.0.1:18942", "key_file": "/etc/assisthub-core/mimi-desk/frugal.key"},
-    "link-intake": {"url": "http://127.0.0.1:18943", "key_file": "/etc/assisthub-core/mimi-desk/link-intake.key"},
-    "maint": {"url": "http://127.0.0.1:18944", "key_file": "/etc/assisthub-core/mimi-desk/maint.key"}
+    "ai-daily": {"key_file": "/etc/assisthub-core/mimi-desk/ai-daily.key"},
+    "frugal": {"key_file": "/etc/assisthub-core/mimi-desk/frugal.key"},
+    "link-intake": {"key_file": "/etc/assisthub-core/mimi-desk/link-intake.key"},
+    "maint": {"key_file": "/etc/assisthub-core/mimi-desk/maint.key"}
   },
   "school": {"socket": "/run/assisthub-school/broker.sock"}
 }

@@ -71,6 +71,12 @@ class DeskTests(unittest.TestCase):
         self.key = self.root / 'api.key'
         self.key.write_text('local-test-api-key-only')
         self.key.chmod(0o600)
+        self.keys = {'frugal': self.key}
+        for profile in ('ai-daily', 'link-intake', 'maint'):
+            key = self.root / (profile + '.key')
+            key.write_text(profile + '-scoped-test-key')
+            key.chmod(0o600)
+            self.keys[profile] = key
         # No bind permission is needed for AF_UNIX socketpair. Only connection
         # establishment is replaced; HTTP parsing, bytes, timeout and broker
         # framing/signature verification all run against actual local sockets.
@@ -98,9 +104,9 @@ class DeskTests(unittest.TestCase):
         else:
             patch('http.client.HTTPConnection.connect', connect).start()
             url = 'http://127.0.0.1:18941'
-        endpoint = {'url': url, 'key_file': str(self.key)}
-        self.config = {'timeout': 0.15, 'profiles': {p: dict(endpoint) for p in
-                       ('ai-daily', 'frugal', 'link-intake', 'maint')}}
+        listener = {'host': '127.0.0.1', 'port': int(url.rsplit(':', 1)[1])}
+        self.config = {'timeout': 0.15, 'listener': listener,
+                       'profiles': {p: {'key_file': str(key)} for p, key in self.keys.items()}}
         self.session = {'chat_type': 'dm', 'chat_id': 'synthetic-dm', 'session_id': 'synthetic-session',
                         'user_id': 'synthetic-owner', 'message_id': 'synthetic-event',
                         'profile': 'default', 'platform': 'wecom'}
@@ -130,8 +136,12 @@ class DeskTests(unittest.TestCase):
             self.assertEqual(result['status'], 'ok')
             self.assertEqual(result['data']['text'], 'specialist answer')
             path, headers, body = self.server.calls[-1]
-            self.assertEqual(path, '/v1/chat/completions')
-            self.assertEqual(headers['Authorization'], 'Bearer local-test-api-key-only')
+            self.assertEqual(path, '/p/%s/v1/chat/completions' % {
+                'ask_ai_daily': 'ai-daily', 'ask_frugal': 'frugal',
+                'ask_link_intake': 'link-intake', 'ask_maint': 'maint'}[name])
+            profile = {'ask_ai_daily': 'ai-daily', 'ask_frugal': 'frugal',
+                       'ask_link_intake': 'link-intake', 'ask_maint': 'maint'}[name]
+            self.assertEqual(headers['Authorization'], 'Bearer ' + self.keys[profile].read_text())
             self.assertFalse(body['stream'])
             self.assertNotIn('model', body)  # Preserve profile routing.
             self.assertEqual(body['messages'][-1]['role'], 'user')
@@ -181,8 +191,11 @@ class DeskTests(unittest.TestCase):
     def test_nonloopback_endpoints_rejected_without_request(self):
         for url in ('http://example.invalid', 'http://0.0.0.0:1234', 'http://127.0.0.1@evil.invalid',
                     'http://localhost:1234', 'http://127.0.0.1:1234/other', 'file:///tmp/socket'):
-            self.config['profiles']['frugal']['url'] = url
+            self.config['listener']['host'] = '0.0.0.0' if '0.0.0.0' in url else 'example.invalid'
             self.assertEqual(self.call()['error']['code'], 'configuration_error')
+        self.config['listener']['host'] = '127.0.0.1'
+        self.config['listener']['port'] = 0
+        self.assertEqual(self.call()['error']['code'], 'configuration_error')
         self.assertEqual(self.server.calls, [])
 
     def test_key_missing_insecure_or_symlink_fails_without_io(self):

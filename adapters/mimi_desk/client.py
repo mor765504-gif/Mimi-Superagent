@@ -5,7 +5,6 @@ import json
 import os
 import stat
 import time
-from urllib.parse import urlsplit
 
 MAX_RESPONSE = 2 * 1024 * 1024
 
@@ -32,14 +31,17 @@ def read_api_key(path):
 
 
 class ApiClient:
-    def __init__(self, endpoint, *, timeout):
+    def __init__(self, endpoint, *, profile, timeout):
         try:
-            url = urlsplit(endpoint['url'])
-            if (url.scheme != 'http' or not ipaddress.ip_address(url.hostname).is_loopback or
-                    url.username is not None or url.password is not None or url.path not in ('', '/') or
-                    url.query or url.fragment):
+            host = endpoint['host']
+            if not ipaddress.ip_address(host).is_loopback:
                 raise ValueError('loopback_required')
-            self.host, self.port = url.hostname, url.port or 80
+            self.port = endpoint['port']
+            if type(self.port) is not int or not 1 <= self.port <= 65535:
+                raise ValueError('invalid_port')
+            if profile not in ('ai-daily', 'frugal', 'link-intake', 'maint'):
+                raise ValueError('invalid_profile')
+            self.host, self.profile = host, profile
             self.key = read_api_key(endpoint['key_file'])
         except (KeyError, ValueError, TypeError, AttributeError):
             raise DeskError('configuration_error', 'unavailable') from None
@@ -57,7 +59,8 @@ class ApiClient:
         deadline = time.monotonic() + self.timeout
         connection = http.client.HTTPConnection(self.host, self.port, timeout=self.timeout)
         try:
-            connection.request('POST', '/v1/chat/completions', json.dumps(payload).encode(),
+            connection.request('POST', '/p/%s/v1/chat/completions' % self.profile,
+                               json.dumps(payload).encode(),
                                {'Authorization': 'Bearer ' + self.key, 'Content-Type': 'application/json'})
             connection.sock.settimeout(max(0.001, deadline - time.monotonic()))
             response = connection.getresponse()

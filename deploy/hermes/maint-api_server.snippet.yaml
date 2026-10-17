@@ -1,11 +1,10 @@
-# Merge into the maint profile; run as a separate single-profile gateway.
-# These ports are NOT honored for multiplexed secondary profiles (shared listener).
-# API_SERVER_KEY in this profile's .env must equal the raw key in
-# /etc/assisthub-core/mimi-desk/maint.key (0600, owned/readable by the MCP UID).
-# 未配置 key 时必须失败关闭；只从此 profile 的 .env 读取 scoped API_SERVER_KEY。
+# Merge into the maint profile in the default gateway multiplexer.
+# api_server is mirrored on the default listener at /p/maint/v1; this profile binds no port.
+# The file value must equal this profile's .env API_SERVER_KEY; store it at
+# /etc/assisthub-core/mimi-desk/maint.key (0600, MCP UID-owned). Missing or invalid keys fail closed.
 # No key is created, copied, or read by this fragment. Preserve all other config.
 # Disable any additional dynamically installed platform too before starting.
-# API_SERVER_HOST/PORT must be unset or match this loopback bind.
+# The default listener is loopback-only; this mirror inherits its listener and port.
 platforms:
   local: {enabled: false}
   telegram: {enabled: false}
@@ -32,8 +31,6 @@ platforms:
   relay: {enabled: false}
   api_server:
     enabled: true
-    host: 127.0.0.1
-    port: 18944
 platform_toolsets:
   api_server: [memory, clarify, session_search, web, mcp-sre-agent, mcp-assisthub-core, mcp-github]
 # Keep the existing sre-agent daemon and six-digit approval-code flow unchanged.

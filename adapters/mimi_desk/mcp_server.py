@@ -73,10 +73,13 @@ class Desk:
             profile = PROFILES[name]
             if profile == 'school':
                 return self._school(clean, source, credential, timeout)
-            endpoint = self.config.get('profiles', {}).get(profile)
-            if not isinstance(endpoint, dict):
+            listener = self.config.get('listener')
+            profile_config = self.config.get('profiles', {}).get(profile)
+            if not isinstance(listener, dict) or not isinstance(profile_config, dict):
                 raise DeskError('configuration_error', 'unavailable')
-            text = ApiClient(endpoint, timeout=timeout).ask(clean, source)
+            endpoint = dict(listener)
+            endpoint['key_file'] = profile_config.get('key_file')
+            text = ApiClient(endpoint, profile=profile, timeout=timeout).ask(clean, source)
             return {'status': 'ok', 'data': {'text': text}, 'error': None}
         except DeskError as exc:
             return failure(exc.status, exc.code, **exc.details)

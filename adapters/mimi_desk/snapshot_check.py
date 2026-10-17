@@ -31,7 +31,8 @@ class SnapshotCompatibility(unittest.TestCase):
                      root / 'deploy/hermes/maint-api_server.snippet.yaml']:
             cfg = PlatformConfig.from_dict(yaml.safe_load(path.read_text())['platforms']['api_server'])
             self.assertTrue(cfg.enabled)
-            self.assertEqual(cfg.extra['host'], '127.0.0.1')
+            self.assertIn(cfg.extra.get('host'), (None, '127.0.0.1'))
+            self.assertNotIn('port', cfg.extra)
             self.assertNotIn('key', cfg.extra)
 
     def test_native_event_context_to_existing_school_signature(self):

@@ -4,8 +4,10 @@ Default 私人秘秘的 stdio MCP：`ask_ai_daily`、`ask_frugal`、`ask_link_in
 `ask_maint`、`ask_school`。公开参数只有非空 `task` 和可选文字 `context`。
 不连接 IM，不发送通知，不启动 profile，不部署，不改变模型配置。
 
-四个专员使用单次 `POST /v1/chat/completions`，`stream: false`，不指定模型；
-Bearer key 每次从配置的 0600 文件读取。只接受字面 loopback HTTP 地址，
+四个专员使用默认 profile 的 loopback listener，单次请求
+`POST /p/<profile>/v1/chat/completions`，`stream: false`，不指定模型；
+Bearer key 每次从配置的 0600 文件读取，必须是 URL 指定专员 profile 的 scoped
+`API_SERVER_KEY`，不会复用 default key。只接受字面 loopback IP，
 不跟随重定向、不使用代理、不自动重试。任务附带来源会话信息；metadata 和
 用户消息中的来源都只是上下文，**不会变成专员端可信身份或权限**。
 不带会续读历史的 `X-Hermes-Session-Id`，也不设置永久 session key。
@@ -15,13 +17,13 @@ Bearer key 每次从配置的 0600 文件读取。只接受字面 loopback HTTP 
 ## 离线配置片段
 
 1. 保留现有 profile 人设、技能、cron 和模型配置，将本包的 api_server 片段按键合并。
-   每个专员按**独立单 profile 网关进程**启动，端口 18941–18944；本包不启动进程。
-   快照的多 profile 模式将次级 api_server 镜像到共享监听器，不能将这些独立端口片段
-   直接用于 multiplexed secondary profiles。所有已安装的动态平台也必须关闭。
-2. 每个 profile 私有环境中的 `API_SERVER_KEY` 与 `config.example.json` 中对应
+   default 的 api_server 在 `127.0.0.1:8642` 监听；四个专员只声明 `api_server.enabled`，
+   由多路复用挂载到 `/p/<profile>/v1`，不会各自绑定端口。所有已安装的动态平台也必须关闭。
+2. 每个 profile 的 scoped `API_SERVER_KEY` 与 `config.example.json` 中对应
    `key_file` 的纯文本值保持一致；文件 0600、归 MCP 进程 UID 所有、非符号链接。
-   片段不设置 `api_server.extra.key`，只依赖 profile `.env` 的 scoped key；**未配置 key 时必须失败关闭**。
-   Hermes 会拒绝缺失或无效的 scoped key 并拒绝启动 API server。`API_SERVER_HOST/PORT` 不得覆盖为其他监听地址。
+   片段不设置 `api_server.extra.key`；**未配置 scoped key 时请求必须失败关闭**。
+   default key 只授权未加前缀的 default API；共享路由对每个次级 profile 使用该 profile
+   自己的 scoped key。
 3. 审核 JSON 示例的端口、实际 broker socket 和部署根目录，安装成
    `/etc/assisthub-core/mimi-desk.json`。示例不含密钥。
 4. 将 `ingress/` 安装到 default 的插件目录 `~/.hermes/plugins/mimi_desk_ingress/`；
