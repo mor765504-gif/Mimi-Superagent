@@ -2,6 +2,10 @@
 
 这里只放**还没有落地**的东西：已经提出或批准、但代码还没写完、还没部署或还在等决定的规划。已经生效的内容写在 `docs/architecture/`、`docs/program/NEXT.md` 和各组件 README；被取代或已执行完的方案移到 `docs/history/`。施工中的快照和草稿留在对应板块的 worktree，不放这里。
 
+## D0.2 disposition correction (2026-10-18)
+
+D0.2 was retired by the user on 2026-10-12. The [current disposition and preserved evidence](../program/NEXT.md#d02-disposition-2026-10-18) take precedence over the initial audit/not-started and later paused/resumed labels below. Those entries retain their original dates as history; they are not a current dispatch queue or a claim that no implementation was merged. Existing successors keep their own scope and acceptance.
+
 ## 新增验证准备（2026-10-06）
 
 | 规划 | 状态 | 板块 | 详情 |
