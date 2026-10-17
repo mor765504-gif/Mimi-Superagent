@@ -1,0 +1,6 @@
+name: mimi_desk_ingress
+version: "1.0.0"
+description: "Bind mimi-desk calls to the native private WeCom session."
+provides_hooks:
+  - pre_gateway_dispatch
+  - pre_tool_call

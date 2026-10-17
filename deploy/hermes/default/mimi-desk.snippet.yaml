@@ -1,0 +1,21 @@
+# ADD these entries to the existing default profile. Append list items; never
+# replace its existing plugin/toolset lists. Do not install in wecom-office.
+# Install adapters/mimi_desk/ingress/ as ~/.hermes/plugins/mimi_desk_ingress/.
+# Copy config.example.json to /etc/assisthub-core/mimi-desk.json and review paths.
+# The gateway (not the MCP child's environment) needs the existing scoped
+# ASSISTHUB_WECOM_OWNER_USERID. For ask_school it additionally needs
+# SCHOOL_OWNER_ID, SCHOOL_CHAT_ID, SCHOOL_TURN_KEY_FILE; these must match the
+# broker's existing verifier binding and actual current DM. Do not invent ids,
+# copy signing keys, broaden broker peer permissions, or bypass a mismatch.
+plugins:
+  enabled: [mimi_desk_ingress]
+mcp_servers:
+  mimi-desk:
+    command: /usr/bin/python3
+    args: ["-m", "adapters.mimi_desk.mcp_server", "--config", "/etc/assisthub-core/mimi-desk.json"]
+    timeout: 190
+    env:
+      PYTHONPATH: /opt/assisthub-lean/current/core:/opt/assisthub-lean/current
+      PYTHONDONTWRITEBYTECODE: "1"
+platform_toolsets:
+  wecom: [mcp-mimi-desk]

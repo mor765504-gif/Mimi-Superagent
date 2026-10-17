@@ -1,0 +1,38 @@
+# Merge into the ai-daily profile; run as a separate single-profile gateway.
+# These ports are NOT honored for multiplexed secondary profiles (shared listener).
+# API_SERVER_KEY in this profile's .env must equal the raw key in
+# /etc/assisthub-core/mimi-desk/ai-daily.key (0600, owned/readable by the MCP UID).
+# 未配置 key 时必须失败关闭；只从此 profile 的 .env 读取 scoped API_SERVER_KEY。
+# No key is created, copied, or read by this fragment. Preserve all other config.
+# Disable any additional dynamically installed platform too before starting.
+# API_SERVER_HOST/PORT must be unset or match this loopback bind.
+platforms:
+  local: {enabled: false}
+  telegram: {enabled: false}
+  discord: {enabled: false}
+  whatsapp: {enabled: false}
+  whatsapp_cloud: {enabled: false}
+  slack: {enabled: false}
+  signal: {enabled: false}
+  mattermost: {enabled: false}
+  matrix: {enabled: false}
+  homeassistant: {enabled: false}
+  email: {enabled: false}
+  sms: {enabled: false}
+  dingtalk: {enabled: false}
+  webhook: {enabled: false}
+  msgraph_webhook: {enabled: false}
+  feishu: {enabled: false}
+  wecom: {enabled: false}
+  wecom_callback: {enabled: false}
+  weixin: {enabled: false}
+  bluebubbles: {enabled: false}
+  qqbot: {enabled: false}
+  yuanbao: {enabled: false}
+  relay: {enabled: false}
+  api_server:
+    enabled: true
+    host: 127.0.0.1
+    port: 18941
+platform_toolsets:
+  api_server: [mcp-ai-daily, clarify]
