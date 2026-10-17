@@ -54,7 +54,7 @@ class PDFTests(MaterialCase):
 
     def test_scans_batched_with_page_locators_and_one_reservation_each(self):
         self.setup_pdf(['', '', '', '', 'tiny'])
-        self.http.steps = [reply(response({'pages': [{'page': p, 'text': 'page '+str(p)} for p in pages]}, model='qwen3-vl-flash')) for pages in ([1,2,3],[4,5])]
+        self.http.steps = [reply(response({'pages': [{'page': p, 'text': 'page '+str(p)} for p in pages]}, model='qwen3-vl-plus')) for pages in ([1,2,3],[4,5])]
         result = self.parse()
         self.assertEqual([i['locator']['page'] for i in result.data['items']], [1,2,3,4,5])
         self.assertTrue(all(i['evidence_kind']=='ocr' for i in result.data['items']))
@@ -66,7 +66,7 @@ class PDFTests(MaterialCase):
 
     def test_page_cap_and_missing_page_are_explicit(self):
         self.setup_pdf([''] * 32)
-        self.http.steps = [reply(response({'pages':[{'page':p,'text':'ok'} for p in range(start,start+3) if p!=2]}, model='qwen3-vl-flash')) for start in range(1,31,3)]
+        self.http.steps = [reply(response({'pages':[{'page':p,'text':'ok'} for p in range(start,start+3) if p!=2]}, model='qwen3-vl-plus')) for start in range(1,31,3)]
         result = self.parse()
         self.assertIn('ocr_page_failed:2', result.gaps)
         self.assertIn('pdf_page_cap:31-32', result.gaps)
@@ -83,7 +83,7 @@ class PDFTests(MaterialCase):
 
     def test_mixed_pdf_never_uploads_native_pages(self):
         self.setup_pdf(['Local native text ' * 10,'','Native page three ' * 10])
-        self.http.steps=[reply(response({'pages':[{'page':2,'text':'scanned second page'}]},model='qwen3-vl-flash'))]
+        self.http.steps=[reply(response({'pages':[{'page':2,'text':'scanned second page'}]},model='qwen3-vl-plus'))]
         result=self.parse()
         self.assertEqual(result.status,'ok')
         self.assertEqual([p for p,_ in self.renders],[2])
@@ -99,7 +99,7 @@ class PDFTests(MaterialCase):
         registry=MaterialRegistry(self.root,'synthetic')
         registry.register(self.ref,(self.root/self.ref.blob_ref).read_bytes(),category='image')
         self.host.update(owner_ref='synthetic',material_registry=registry,resolve_blob=registry.resolve)
-        self.http.steps=[reply(response({'pages':[{'page':1,'text':'scanned page'}]},model='qwen3-vl-flash'))]
+        self.http.steps=[reply(response({'pages':[{'page':1,'text':'scanned page'}]},model='qwen3-vl-plus'))]
         result=call_tool('parse_document',{'material_ref':self.ref.to_dict()},host_ctx=self.host)
         self.assertEqual(result['status'],'ok')
         self.assertEqual(result['data']['capability_result']['data']['items'][0]['locator']['page'],1)
@@ -110,7 +110,7 @@ class PDFTests(MaterialCase):
             if page==2: raise ValueError('synthetic raster failure')
             return png()
         self.host['pdf_rasterizer']=raster
-        self.http.steps=[reply(response({'pages':[{'page':p,'text':'read'} for p in (1,3)]},model='qwen3-vl-flash'))]
+        self.http.steps=[reply(response({'pages':[{'page':p,'text':'read'} for p in (1,3)]},model='qwen3-vl-plus'))]
         result=self.parse()
         self.assertIn('ocr_page_failed:2',result.gaps)
         self.assertEqual([i['locator']['page'] for i in result.data['items']],[1,3])
