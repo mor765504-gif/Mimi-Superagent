@@ -11,6 +11,8 @@ import unittest
 from contextlib import redirect_stdout
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from unittest.mock import patch
+from urllib.parse import unquote
 
 from adapters.gcal_projection import cli, google as google_api, projection
 from adapters.gcal_projection.google import (CalendarClient, GoogleConflict, GoogleNotFound, GoogleRejected,
@@ -18,6 +20,37 @@ from adapters.gcal_projection.google import (CalendarClient, GoogleConflict, Goo
 from assisthub_core import contracts as c
 
 NOW = datetime(2026, 9, 23, 1, 0, tzinfo=timezone.utc)
+
+
+def setUpModule():
+    global _no_live_google
+    _no_live_google = patch.object(google_api, 'urlopen', side_effect=AssertionError('live Google I/O forbidden'))
+    _no_live_google.start()
+
+
+def tearDownModule():
+    _no_live_google.stop()
+
+
+SYNTHETIC_BINDING = {'host_ref': 'synthetic-host', 'account_ref': 'synthetic-account',
+                     'calendar_id': 'synthetic-calendar'}
+
+
+def synthetic_identity(client):
+    # A test host authority, independent of operation labels and restored state.
+    return dict(SYNTHETIC_BINDING)
+
+
+def bound_state():
+    return projection.new_state(SYNTHETIC_BINDING)
+
+
+def reconcile_bound(*args, **kwargs):
+    return projection.reconcile(*args, identity_provider=synthetic_identity, **kwargs)
+
+
+def run_bound_cli(*args, **kwargs):
+    return cli.main(*args, identity_provider=synthetic_identity, **kwargs)
 
 
 def iso(hours):
@@ -45,6 +78,7 @@ def block(task_id="t1", title="写论文", start=5, hours=1, status="planned"):
 
 class FakeGoogle:
     def __init__(self):
+        self.calendar_id = 'synthetic-calendar'
         self.events, self.calls, self.n = {}, [], 0
         self.fail = {}  # op -> exception to raise once
 
@@ -88,33 +122,38 @@ class CalendarHttp:
     """HTTP boundary with server-side revisions, including edits after a GET snapshot."""
     def __init__(self):
         self.google = FakeGoogle()
+        self.calendars = {'synthetic-calendar': self.google}
         self.requests = []
+        self.all_requests = []
         self.edit_after_get = False
         self.write_status = None
 
     def __call__(self, method, url, headers, body, timeout_s):
+        self.all_requests.append((method, url))
         if url == google_api.TOKEN_URL:
             return 200, b'{"access_token": "synthetic", "expires_in": 3600}'
         self.requests.append((method, url, dict(headers), body))
+        calendar_id = unquote(url.split('/calendars/', 1)[1].split('/events', 1)[0])
+        google = self.calendars.setdefault(calendar_id, FakeGoogle())
         event_id = url.rsplit('/', 1)[-1]
         try:
             if method == 'POST':
-                got = self.google.insert(json.loads(body))
+                got = google.insert(json.loads(body))
             elif method == 'GET':
-                got = self.google.get(event_id)
+                got = google.get(event_id)
                 if self.edit_after_get:
                     self.edit_after_get = False
-                    self.google.user_edits(event_id, summary='User changed this after GET')
+                    google.user_edits(event_id, summary='User changed this after GET')
             else:
                 if self.write_status is not None:
                     return self.write_status, b'{"error": {"message": "synthetic failure"}}'
                 expected = headers.get('If-Match')
-                if expected is not None and expected != self.google.events[event_id]['etag']:
+                if expected is not None and expected != google.events[event_id]['etag']:
                     return 412, b'{"error": {"message": "revision changed"}}'
                 if method == 'PUT':
-                    got = self.google.update(event_id, json.loads(body))
+                    got = google.update(event_id, json.loads(body))
                 elif method == 'DELETE':
-                    self.google.delete(event_id)
+                    google.delete(event_id)
                     return 204, b''
                 else:
                     raise AssertionError('unexpected method: ' + method)
@@ -124,9 +163,9 @@ class CalendarHttp:
             return 404, b'{}'
         return 200, json.dumps(got).encode()
 
-    def client(self):
+    def client(self, calendar_id='synthetic-calendar'):
         return CalendarClient({'client_id': 'synthetic', 'client_secret': 'synthetic',
-                               'refresh_token': 'synthetic'}, 'synthetic-calendar',
+                               'refresh_token': 'synthetic'}, calendar_id,
                               http=self, clock=lambda: 0.0)
 
 
@@ -134,17 +173,17 @@ class ConditionalReconcileTest(unittest.TestCase):
     def test_concurrent_edit_protects_update_delete_and_insert_retry(self):
         for op in ('update', 'delete', 'insert_retry'):
             with self.subTest(op=op):
-                http, state = CalendarHttp(), {}
+                http, state = CalendarHttp(), bound_state()
                 client = http.client()
                 original = projection.desired_events(schedule([commitment()]))
-                projection.reconcile(state, original, client, NOW)
+                reconcile_bound(state, original, client, NOW)
                 record = dict(state['events']['event:e1'])
                 if op == 'insert_retry':
                     state['events'].clear()  # applied insert whose local receipt was lost
                 wanted = {} if op == 'delete' else projection.desired_events(
                     schedule([commitment(title='Core changed title')]))
                 http.edit_after_get = True
-                result = projection.reconcile(state, wanted, client, NOW)
+                result = reconcile_bound(state, wanted, client, NOW)
                 gid = projection.google_id('event:e1')
                 self.assertIn(gid, http.google.events)
                 self.assertEqual(http.google.events[gid]['summary'], 'User changed this after GET')
@@ -156,37 +195,37 @@ class ConditionalReconcileTest(unittest.TestCase):
                 self.assertEqual(len(writes), 1)
                 self.assertEqual(writes[0][2]['If-Match'], record['etag'])
                 before = len(http.requests)
-                projection.reconcile(state, wanted, client, NOW)
+                reconcile_bound(state, wanted, client, NOW)
                 self.assertEqual(len(http.requests), before)  # drift never rereads and retries
 
     def test_unchanged_revision_update_and_delete_succeed(self):
-        http, state = CalendarHttp(), {}
+        http, state = CalendarHttp(), bound_state()
         client = http.client()
         original = projection.desired_events(schedule([commitment()]))
-        self.assertEqual(projection.reconcile(state, original, client, NOW)['created'], 1)
+        self.assertEqual(reconcile_bound(state, original, client, NOW)['created'], 1)
         first_etag = state['events']['event:e1']['etag']
         changed = projection.desired_events(schedule([commitment(title='New title')]))
-        result = projection.reconcile(state, changed, client, NOW)
+        result = reconcile_bound(state, changed, client, NOW)
         self.assertEqual(result['updated'], 1)
         self.assertEqual(result['readback_mismatch'], [])
         self.assertEqual(http.requests[-1][2]['If-Match'], first_etag)
         second_etag = state['events']['event:e1']['etag']
         self.assertNotEqual(first_etag, second_etag)
         before = len(http.requests)
-        self.assertEqual(projection.reconcile(state, changed, client, NOW)['unchanged'], 1)
+        self.assertEqual(reconcile_bound(state, changed, client, NOW)['unchanged'], 1)
         self.assertEqual(len(http.requests), before)
-        self.assertEqual(projection.reconcile(state, {}, client, NOW)['deleted'], 1)
+        self.assertEqual(reconcile_bound(state, {}, client, NOW)['deleted'], 1)
         self.assertEqual(http.requests[-1][2]['If-Match'], second_etag)
         self.assertEqual((state['events'], state['drift'], http.google.events), ({}, {}, {}))
 
     def test_insert_retry_repairs_own_event_with_current_revision(self):
-        http, state = CalendarHttp(), {}
+        http, state = CalendarHttp(), bound_state()
         client = http.client()
-        projection.reconcile(state, projection.desired_events(schedule([commitment()])), client, NOW)
+        reconcile_bound(state, projection.desired_events(schedule([commitment()])), client, NOW)
         expected = state['events']['event:e1']['etag']
         state['events'].clear()
         wanted = projection.desired_events(schedule([commitment(title='Changed before retry')]))
-        result = projection.reconcile(state, wanted, client, NOW)
+        result = reconcile_bound(state, wanted, client, NOW)
         self.assertEqual(result['created'], 1)
         self.assertEqual(result['drift'], [])
         self.assertEqual(http.requests[-1][2]['If-Match'], expected)
@@ -197,8 +236,8 @@ class ConditionalReconcileTest(unittest.TestCase):
         wanted = projection.desired_events(schedule([commitment()]))
         body = wanted['event:e1']
         http.google.insert(dict(body, extendedProperties={'private': {'assisthub_key': 'other'}}))
-        state = {}
-        result = projection.reconcile(state, wanted, http.client(), NOW)
+        state = bound_state()
+        result = reconcile_bound(state, wanted, http.client(), NOW)
         self.assertEqual(result['drift'], [{'key': 'event:e1', 'kind': 'id_taken_by_other_event'}])
         self.assertEqual(state['events'], {})
         self.assertEqual([r[0] for r in http.requests], ['POST', 'GET'])
@@ -207,14 +246,14 @@ class ConditionalReconcileTest(unittest.TestCase):
         for op in ('update', 'delete'):
             for status, bucket in ((503, 'unknown'), (429, 'unknown'), (403, 'rejected')):
                 with self.subTest(op=op, status=status):
-                    http, state = CalendarHttp(), {}
+                    http, state = CalendarHttp(), bound_state()
                     client = http.client()
-                    projection.reconcile(state, projection.desired_events(schedule([commitment()])), client, NOW)
+                    reconcile_bound(state, projection.desired_events(schedule([commitment()])), client, NOW)
                     record = dict(state['events']['event:e1'])
                     wanted = {} if op == 'delete' else projection.desired_events(
                         schedule([commitment(title='New title')]))
                     http.write_status = status
-                    result = projection.reconcile(state, wanted, client, NOW)
+                    result = reconcile_bound(state, wanted, client, NOW)
                     self.assertEqual(len(result[bucket]), 1)
                     self.assertEqual(result[bucket][0]['op'], op)
                     self.assertEqual(state['events']['event:e1'], record)
@@ -225,10 +264,10 @@ class ConditionalReconcileTest(unittest.TestCase):
 class ReconcileTest(unittest.TestCase):
     def setUp(self):
         self.google = FakeGoogle()
-        self.state = {}
+        self.state = bound_state()
 
     def run_pass(self, sched, hours=0):
-        return projection.reconcile(self.state, projection.desired_events(sched), self.google,
+        return reconcile_bound(self.state, projection.desired_events(sched), self.google,
                                     NOW + timedelta(hours=hours))
 
     def test_create_then_nothing_to_do(self):
@@ -288,10 +327,10 @@ class ReconcileTest(unittest.TestCase):
     def test_work_blocks_are_ignored_and_legacy_future_blocks_cleaned(self):
         key = 'block:t1:' + iso(5) + ':' + iso(6)
         body = projection._body(key, 'old block', iso(5), iso(6), projection.MANAGED_NOTE)
-        projection.reconcile(self.state, {key: body}, self.google, NOW)
+        reconcile_bound(self.state, {key: body}, self.google, NOW)
         wanted = projection.desired_events({'work_blocks': [{'title': 'old block'}]})
         self.assertEqual(wanted, {})
-        self.assertEqual(projection.reconcile(self.state, wanted, self.google, NOW)['deleted'], 1)
+        self.assertEqual(reconcile_bound(self.state, wanted, self.google, NOW)['deleted'], 1)
 
     def test_multiple_pieces_aggregate_and_closed_pieces_are_ignored(self):
         data = schedule(blocks=[block(hours=1), block(hours=0.5), block(hours=2,status='moved'),
@@ -383,7 +422,7 @@ class CliTest(unittest.TestCase):
 
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp())
-        self.env = {"ASSISTHUB_CORE_SOCKET": "x", "ASSISTHUB_GCAL_CALENDAR_ID": "cal@group.calendar.google.com",
+        self.env = {"ASSISTHUB_CORE_SOCKET": "x", "ASSISTHUB_GCAL_CALENDAR_ID": "synthetic-calendar",
                     "ASSISTHUB_GCAL_CREDENTIALS": str(self.tmp / "creds.json"),
                     "ASSISTHUB_GCAL_STATE": str(self.tmp / "state.json")}
 
@@ -393,7 +432,7 @@ class CliTest(unittest.TestCase):
     def test_dry_run_touches_nothing(self):
         google = FakeGoogle()
         with redirect_stdout(io.StringIO()) as out:
-            code = cli.main([], env=self.env, core=self.Core(schedule([commitment()])), client=google, now=NOW)
+            code = run_bound_cli([], env=self.env, core=self.Core(schedule([commitment()])), client=google, now=NOW)
         self.assertEqual(code, 0)
         self.assertEqual(google.calls, [])
         self.assertFalse((self.tmp / "state.json").exists())
@@ -403,15 +442,15 @@ class CliTest(unittest.TestCase):
         google = FakeGoogle()
         core = self.Core(schedule([commitment()]))
         with redirect_stdout(io.StringIO()):
-            cli.main(["--apply"], env=self.env, core=core, client=google, now=NOW)
+            run_bound_cli(["--apply"], env=self.env, core=core, client=google, now=NOW)
         gid = projection.google_id("event:e1")
         google.user_edits(gid, summary="手机上改的")
         core.data = schedule([commitment(title="秘书的新版本")])
         with redirect_stdout(io.StringIO()):
-            cli.main(["--apply"], env=self.env, core=core, client=google, now=NOW)
+            run_bound_cli(["--apply"], env=self.env, core=core, client=google, now=NOW)
         self.assertEqual(google.events[gid]["summary"], "手机上改的")
         with redirect_stdout(io.StringIO()):
-            cli.main(["--apply", "--adopt", "event:e1"], env=self.env, core=core, client=google, now=NOW)
+            run_bound_cli(["--apply", "--adopt", "event:e1"], env=self.env, core=core, client=google, now=NOW)
         self.assertEqual(google.events[gid]["summary"], "秘书的新版本（推断）")
         state = json.loads((self.tmp / "state.json").read_text())
         self.assertEqual(state["drift"], {})
@@ -419,7 +458,7 @@ class CliTest(unittest.TestCase):
     def test_apply_needs_settings(self):
         env = {"ASSISTHUB_CORE_SOCKET": "x"}
         with redirect_stdout(io.StringIO()):
-            self.assertEqual(cli.main(["--apply"], env=env, core=self.Core(schedule()), now=NOW), 2)
+            self.assertEqual(run_bound_cli(["--apply"], env=env, core=self.Core(schedule()), now=NOW), 2)
 
     def test_conditional_conflict_is_persisted_and_blocks_later_passes(self):
         for op in ('update', 'delete', 'mapped_adopt'):
@@ -431,7 +470,7 @@ class CliTest(unittest.TestCase):
 
                 def apply(*args):
                     with redirect_stdout(io.StringIO()) as out:
-                        code = cli.main(['--apply', *args], env=env, core=core, client=http.client(), now=NOW)
+                        code = run_bound_cli(['--apply', *args], env=env, core=core, client=http.client(), now=NOW)
                     self.assertEqual(code, 0)
                     return json.loads(out.getvalue())
 
@@ -496,8 +535,8 @@ class RestoreGuardTest(unittest.TestCase):
                     'ASSISTHUB_GCAL_STATE': str(self.path)}
         self.http = CalendarHttp()
         self.core = CliTest.Core(schedule([commitment()]))
-        self.state = {'version': 1}
-        projection.reconcile(self.state, projection.desired_events(self.core.data), self.http.client(), NOW)
+        self.state = bound_state()
+        reconcile_bound(self.state, projection.desired_events(self.core.data), self.http.client(), NOW)
         self.record = dict(self.state['events']['event:e1'])
         self.gid = self.record['google_id']
         self.http.requests.clear()
@@ -512,7 +551,7 @@ class RestoreGuardTest(unittest.TestCase):
 
     def apply(self, *args):
         with redirect_stdout(io.StringIO()) as out:
-            code = cli.main(['--apply', *args], env=self.env, core=self.core,
+            code = run_bound_cli(['--apply', *args], env=self.env, core=self.core,
                             client=self.http.client(), now=NOW)
         return code, json.loads(out.getvalue())
 
@@ -567,7 +606,7 @@ class RestoreGuardTest(unittest.TestCase):
 
     def test_complete_get_phase_precedes_legitimate_projection_writes(self):
         self.core.data = schedule([commitment(), commitment('e2')])
-        projection.reconcile(self.state, projection.desired_events(self.core.data), self.http.client(), NOW)
+        reconcile_bound(self.state, projection.desired_events(self.core.data), self.http.client(), NOW)
         self.http.requests.clear()
         self.restore()
         self.core.data = schedule([commitment(title='New title'), commitment('e2', title='Second title')])
@@ -755,8 +794,8 @@ class RestoreGuardTest(unittest.TestCase):
                 with self.subTest(op=op, phase=phase):
                     self.http = CalendarHttp()
                     self.core.data = schedule([commitment()])
-                    self.state = {'version': 1}
-                    projection.reconcile(self.state, projection.desired_events(self.core.data), self.http.client(), NOW)
+                    self.state = bound_state()
+                    reconcile_bound(self.state, projection.desired_events(self.core.data), self.http.client(), NOW)
                     self.record = dict(self.state['events']['event:e1'])
                     if op == 'create':
                         self.state['events'].clear()
@@ -778,15 +817,17 @@ class RestoreGuardTest(unittest.TestCase):
                                              'refresh_token': 'synthetic'}, 'synthetic-calendar',
                                             http=interrupted_http, clock=lambda: 0.0)
                     with self.assertRaises(KeyboardInterrupt), redirect_stdout(io.StringIO()):
-                        cli.main(['--apply'], env=self.env, core=self.core, client=client, now=NOW)
+                        run_bound_cli(['--apply'], env=self.env, core=self.core, client=client, now=NOW)
                     self.assertEqual(durable_at_request[0].get('event:e1', {}).get('op'), op)
                     self.assertEqual(self.saved()['pending']['event:e1']['op'], op)
+                    attempted = self.saved()['pending']['event:e1']
                     self.http.requests.clear()
                     code, result = self.apply('--adopt', 'event:e1')
                     self.assertEqual(code, 0)
                     self.assertEqual([r[0] for r in self.http.requests], ['GET'])
                     self.assertEqual(result['recovery']['status'], 'quarantined')
                     self.assertEqual(self.saved()['unknown']['event:e1']['op'], op)
+                    self.assertEqual(self.saved()['unknown']['event:e1'], dict(attempted, detail='interrupted_pending'))
                     self.assertEqual(self.saved().get('pending', {}), {})
 
     def test_unknown_is_saved_before_a_later_event_crashes(self):
@@ -803,7 +844,7 @@ class RestoreGuardTest(unittest.TestCase):
                                  'refresh_token': 'synthetic'}, 'synthetic-calendar',
                                 http=interrupted_http, clock=lambda: 0.0)
         with self.assertRaises(RuntimeError), redirect_stdout(io.StringIO()):
-            cli.main(['--apply'], env=self.env, core=self.core, client=client, now=NOW)
+            run_bound_cli(['--apply'], env=self.env, core=self.core, client=client, now=NOW)
         self.assertEqual(self.saved().get('unknown', {}).get('event:e1', {}).get('op'), 'update')
         self.http.requests.clear()
         self.http.write_status = None
@@ -841,7 +882,7 @@ class RestoreGuardTest(unittest.TestCase):
                                 http=observed_http, clock=lambda: 0.0)
         with patch.object(cli.os, 'fsync', synced), patch.object(cli.os, 'replace', replaced):
             with redirect_stdout(io.StringIO()):
-                self.assertEqual(cli.main(['--apply'], env=self.env, core=self.core, client=client, now=NOW), 0)
+                self.assertEqual(run_bound_cli(['--apply'], env=self.env, core=self.core, client=client, now=NOW), 0)
         self.assertEqual(events[-3:], ['file', 'replace', 'directory'])
         self.assertEqual(self.saved().get('pending', {}), {})
         self.assertEqual(self.saved()['events']['event:e1']['etag'], '"2"')
@@ -931,7 +972,7 @@ class RestoreGuardTest(unittest.TestCase):
         self.restore()
         loaded = self.saved()
         wanted = projection.desired_events(schedule([commitment(title='New title')]))
-        result = projection.reconcile(loaded, wanted, self.http.client(), NOW, adopt=['event:e1'])
+        result = reconcile_bound(loaded, wanted, self.http.client(), NOW, adopt=['event:e1'])
         self.assertEqual([r[0] for r in self.http.requests], ['GET'])
         self.assertEqual(result['updated'], 0)
         self.assertEqual(loaded['events']['event:e1'], self.record)
@@ -941,7 +982,7 @@ class RestoreGuardTest(unittest.TestCase):
         before = self.path.read_bytes()
         self.core.tool = lambda name, args: c.make_tool_response(name, 'unknown', NOW.isoformat(), data=schedule())
         with redirect_stdout(io.StringIO()):
-            code = cli.main(['--apply'], env=self.env, core=self.core, client=self.http.client(), now=NOW)
+            code = run_bound_cli(['--apply'], env=self.env, core=self.core, client=self.http.client(), now=NOW)
         self.assertEqual(code, 2)
         self.assertEqual(self.http.requests, [])
         self.assertEqual(self.path.read_bytes(), before)
@@ -958,7 +999,7 @@ class RestoreGuardTest(unittest.TestCase):
 
     def test_missing_optional_description_is_local_drift_not_partial(self):
         self.core.data = schedule([commitment(), commitment('e2')])
-        projection.reconcile(self.state, projection.desired_events(self.core.data), self.http.client(), NOW)
+        reconcile_bound(self.state, projection.desired_events(self.core.data), self.http.client(), NOW)
         self.restore()
         self.http.google.user_edits(self.gid)
         self.http.google.events[self.gid].pop('description')
@@ -1069,7 +1110,7 @@ class RestoreGuardTest(unittest.TestCase):
 
     def _assert_missing_optional_field_is_local(self, field, null=False):
         self.core.data = schedule([commitment(), commitment('e2')])
-        projection.reconcile(self.state, projection.desired_events(self.core.data), self.http.client(), NOW)
+        reconcile_bound(self.state, projection.desired_events(self.core.data), self.http.client(), NOW)
         self.restore()
         self.http.google.user_edits(self.gid)
         remote = self.http.google.events[self.gid]
@@ -1166,7 +1207,7 @@ class RestoreGuardTest(unittest.TestCase):
         self.assertEqual(self.saved()['events']['event:e1'], self.record)
         # History retention must not erase a quarantined key's mapping or ETag.
         loaded = self.saved()
-        projection.reconcile(loaded, {}, self.http.client(), NOW + timedelta(days=40))
+        reconcile_bound(loaded, {}, self.http.client(), NOW + timedelta(days=40))
         self.assertEqual(loaded['events']['event:e1'], self.record)
         self.assertEqual(loaded['unknown'], self.state['unknown'])
 
@@ -1282,6 +1323,357 @@ class ClientTest(unittest.TestCase):
 
 
 
+class HostBindingTest(unittest.TestCase):
+    """Default executable host-file port -> selected client -> isolated Calendar HTTP."""
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.host = self.tmp / 'host-config'
+        self.host.mkdir(mode=0o700)
+        self.path = self.tmp / 'sidecars' / 'state.json'
+        self.path.parent.mkdir()
+        self.identity = self.host / 'identity.json'
+        self.credentials = self.host / 'credentials.json'
+        self.http = CalendarHttp()
+        self.client = self.http.client()
+        self.credentials.write_text(json.dumps(self.client._creds))
+        self.credentials.chmod(0o600)
+        self.env = {'ASSISTHUB_GCAL_CALENDAR_ID': 'synthetic-calendar',
+                    'ASSISTHUB_GCAL_CREDENTIALS': str(self.credentials),
+                    'ASSISTHUB_GCAL_IDENTITY': str(self.identity),
+                    'ASSISTHUB_GCAL_STATE': str(self.path)}
+        self.core = CliTest.Core(schedule([commitment()]))
+        self.provision()
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp)
+
+    def provision(self, binding=None):
+        metadata = {'version': 1, 'binding': dict(SYNTHETIC_BINDING if binding is None else binding),
+                    'credentials_path': str(self.credentials.resolve()),
+                    'credentials_sha256': cli.credential_fingerprint(self.client)}
+        self.identity.write_text(json.dumps(metadata))
+        self.identity.chmod(0o600)
+
+    def invoke(self, args=('--apply',), **kwargs):
+        options = dict(env=self.env, core=self.core, client=self.client, now=NOW)
+        options.update(kwargs)
+        with redirect_stdout(io.StringIO()) as out:
+            code = cli.main(list(args), **options)
+        return code, json.loads(out.getvalue())
+
+    def saved(self):
+        return json.loads(self.path.read_bytes())
+
+    def assert_blocked(self, status, args=('--apply',), **kwargs):
+        before = self.path.read_bytes() if self.path.exists() else None
+        self.http.requests.clear()
+        self.http.all_requests.clear()
+        code, result = self.invoke(args, **kwargs)
+        self.assertEqual((code, result['binding']['status']), (2, status))
+        self.assertIn('--adopt-binding', result['binding']['action'])
+        self.assertEqual(self.http.all_requests, [])  # includes token refresh
+        self.assertEqual(self.path.read_bytes() if self.path.exists() else None, before)
+
+    def test_fresh_bound_apply_and_restart_get_idempotency(self):
+        original_http = self.client._http
+        def observing(method, url, headers, body, timeout_s):
+            if method == 'POST' and url != google_api.TOKEN_URL:
+                saved = self.saved()
+                self.assertEqual(saved['version'], 2)
+                self.assertEqual(saved['binding'], SYNTHETIC_BINDING)
+                self.assertIn('event:e1', saved['pending'])
+            return original_http(method, url, headers, body, timeout_s)
+        self.client._http = observing
+        self.assertEqual(self.invoke()[1]['created'], 1)
+        self.http.requests.clear()
+        code, result = self.invoke(client=self.http.client())
+        self.assertEqual((code, result['created'], result['updated'], result['unchanged']), (0, 0, 0, 1))
+        self.assertTrue(result['recovery']['coverage']['complete'])
+        self.assertEqual([r[0] for r in self.http.requests], ['GET'])
+        self.assertEqual(len(self.http.google.events), 1)
+
+    def test_sidecar_A_to_target_B_blocks_the_original_red_case(self):
+        self.invoke()
+        self.core.data = schedule([commitment(), commitment('e2')])
+        binding = dict(SYNTHETIC_BINDING, calendar_id='calendar-B')
+        self.provision(binding)
+        other = self.http.client('calendar-B')
+        env = dict(self.env, ASSISTHUB_GCAL_CALENDAR_ID='calendar-B')
+        self.assert_blocked('mismatch', client=other, env=env)
+        self.assertNotIn('calendar-B', self.http.calendars)
+        self.assertEqual(len(self.http.google.events), 1)
+
+    def test_account_or_host_change_and_adoption_cannot_rebind_v2(self):
+        self.invoke()
+        for field in ('account_ref', 'host_ref'):
+            self.provision(dict(SYNTHETIC_BINDING, **{field: 'different-current-identity'}))
+            for args in (('--apply',), ('--apply', '--adopt', 'event:e1'), ('--adopt-binding',)):
+                with self.subTest(field=field, args=args):
+                    self.assert_blocked('mismatch', args)
+        self.assertFalse(Path(str(self.path) + '.pre-binding-v1').exists())
+
+    def test_actual_client_target_must_match_config_and_identity(self):
+        self.invoke()
+        calls = []
+        def provider(selected):
+            calls.append(selected)
+            return dict(SYNTHETIC_BINDING)
+        self.assert_blocked('mismatch', client=self.http.client('calendar-B'), identity_provider=provider)
+        self.assertEqual(calls, [])
+        # Even when config selects B, the host identity must attest B as well.
+        self.assert_blocked('mismatch', client=self.http.client('calendar-B'),
+                            env=dict(self.env, ASSISTHUB_GCAL_CALENDAR_ID='calendar-B'))
+
+    def test_missing_metadata_cannot_be_supplied_by_ready_snapshot(self):
+        self.invoke()
+        self.assertEqual(self.saved()['recovery']['status'], 'ready')
+        self.identity.unlink()
+        self.assert_blocked('unavailable')
+        self.assert_blocked('unavailable', ('--adopt-binding',))
+
+    def test_host_source_permissions_location_and_shape(self):
+        self.invoke()
+        for mode in (0o644, 0o660, 0o700):
+            with self.subTest(mode=mode):
+                self.identity.chmod(mode)
+                self.assert_blocked('unavailable')
+        self.identity.chmod(0o640)  # root/service-owned, read-only service group is supported
+        self.assertEqual(self.invoke()[0], 0)
+        with patch.object(cli.os, 'fstat', return_value=type('Stat', (), {
+                'st_mode': stat.S_IFREG | 0o600, 'st_uid': os.geteuid() + 10001})()):
+            self.assert_blocked('unavailable')
+        snapshot = self.path.parent / 'copied-identity.json'
+        shutil.copy2(self.identity, snapshot)
+        self.assert_blocked('unavailable', env=dict(self.env, ASSISTHUB_GCAL_IDENTITY=str(snapshot)))
+        link = self.host / 'identity-link.json'
+        link.symlink_to(self.identity)
+        self.assert_blocked('unavailable', env=dict(self.env, ASSISTHUB_GCAL_IDENTITY=str(link)))
+        for metadata in ('{bad-json', '[]', json.dumps({'version': 1, 'binding': SYNTHETIC_BINDING})):
+            self.identity.write_text(metadata)
+            self.assert_blocked('unavailable')
+        self.provision({k: v for k, v in SYNTHETIC_BINDING.items() if k != 'account_ref'})
+        self.assert_blocked('unavailable')
+
+    def test_identity_metadata_is_tied_to_selected_credentials_and_path(self):
+        self.invoke()
+        other = self.http.client()
+        other._creds = dict(other._creds, refresh_token='different-synthetic-credential')
+        self.assert_blocked('unavailable', client=other)
+        alternate = self.host / 'other-credentials.json'
+        shutil.copy2(self.credentials, alternate)
+        self.assert_blocked('unavailable', env=dict(self.env, ASSISTHUB_GCAL_CREDENTIALS=str(alternate)))
+        self.credentials.write_text(json.dumps(other._creds))
+        # Exercise CLI credential construction, not only an injected client.
+        self.assert_blocked('unavailable', client=None)
+
+    def test_injected_host_provider_receives_actual_selected_client(self):
+        seen = []
+        def provider(selected):
+            seen.append(selected)
+            return dict(SYNTHETIC_BINDING)
+        self.identity.unlink()  # executable injection is an alternative host port
+        self.assertEqual(self.invoke(identity_provider=provider)[0], 0)
+        self.assertEqual(seen, [self.client])
+
+    def test_legacy_adoption_preserves_original_and_all_effect_evidence(self):
+        self.invoke()
+        legacy = self.saved()
+        legacy.pop('binding')
+        legacy['version'] = 1
+        record = legacy['events']['event:e1']
+        intent = {'op': 'update', 'google_id': record['google_id'], 'etag': record['etag'],
+                  'hash': 'original-attempt-hash', 'at': NOW.isoformat()}
+        legacy.update(pending={'event:e1': intent},
+                      unknown={'event:e2': {'op': 'create', 'google_id': projection.google_id('event:e2'),
+                                             'hash': 'older-attempt', 'at': NOW.isoformat()}},
+                      drift={'event:e1': {'kind': 'edited_on_google', 'at': NOW.isoformat()}},
+                      effect_receipts={'preserve': 'opaque-existing-receipt'})
+        raw = json.dumps(legacy, indent=2).encode()
+        self.path.write_bytes(raw)
+        self.assert_blocked('unbound')
+        self.http.all_requests.clear()
+        with patch.object(self.core, 'tool', side_effect=AssertionError('adoption must not call Core')):
+            # Default CalendarClient construction and host-file route; no provider I/O.
+            code, result = self.invoke(('--adopt-binding',), client=None)
+        self.assertEqual((code, result), (0, {'binding': {'status': 'bound'}, 'calendar_writes': 0}))
+        self.assertEqual(self.http.all_requests, [])
+        adopted = self.saved()
+        self.assertEqual(adopted.pop('binding'), SYNTHETIC_BINDING)
+        self.assertEqual(adopted.pop('version'), 2)
+        self.assertEqual(adopted, {k: v for k, v in legacy.items() if k != 'version'})
+        backup = Path(str(self.path) + '.pre-binding-v1')
+        self.assertEqual(backup.read_bytes(), raw)
+        self.assertEqual(stat.S_IMODE(backup.stat().st_mode), 0o600)
+        self.assertEqual(self.invoke(('--adopt-binding',))[0], 0)  # idempotent host operation
+        self.assertEqual(backup.read_bytes(), raw)
+        self.core.data = schedule([commitment(title='Changed today'), commitment('e3')])
+        code, result = self.invoke(('--apply', '--adopt', 'event:e1', 'event:e2'))
+        self.assertEqual((code, result['created']), (0, 1))
+        self.assertEqual(result['recovery']['status'], 'quarantined')
+        self.assertEqual(self.saved()['unknown']['event:e1']['hash'], intent['hash'])
+        self.assertEqual(self.saved()['unknown']['event:e1']['etag'], intent['etag'])
+        self.assertEqual(self.saved()['unknown']['event:e2'], legacy['unknown']['event:e2'])
+        self.assertEqual(self.saved()['events']['event:e1'], record)
+        self.assertEqual(self.saved()['drift'], legacy['drift'])
+
+    def test_first_use_onboarding_requires_no_core_or_calendar(self):
+        import runpy
+        with patch.dict(os.environ, self.env, clear=True), \
+                patch('sys.argv', ['adapters.gcal_projection', '--adopt-binding']), \
+                redirect_stdout(io.StringIO()) as out, self.assertRaises(SystemExit) as exc:
+            runpy.run_module('adapters.gcal_projection', run_name='__main__')
+        self.assertEqual(exc.exception.code, 0)
+        self.assertEqual(json.loads(out.getvalue())['binding']['status'], 'bound')
+        self.assertEqual(self.saved(), bound_state())
+        self.assertEqual(self.http.all_requests, [])
+        self.assertEqual(self.invoke()[1]['created'], 1)
+
+    def test_legacy_migration_failure_keeps_sidecar_and_original_backup(self):
+        raw = b'{"version":1,"events":{},"drift":{},"opaque":"keep"}'
+        self.path.write_bytes(raw)
+        with patch.object(cli.os, 'replace', side_effect=OSError('synthetic replace failure')):
+            with self.assertRaises(OSError):
+                self.invoke(('--adopt-binding',))
+        self.assertEqual(self.path.read_bytes(), raw)
+        backup = Path(str(self.path) + '.pre-binding-v1')
+        self.assertEqual(backup.read_bytes(), raw)
+        self.assertEqual(self.http.all_requests, [])
+        self.assertEqual(self.invoke(('--adopt-binding',))[0], 0)
+        self.assertEqual(self.saved()['opaque'], 'keep')
+        self.assertEqual(backup.read_bytes(), raw)
+
+    def test_legacy_backup_fsync_failure_prevents_sidecar_migration(self):
+        raw = b'{"version":1,"events":{},"drift":{}}'
+        for failure_at in (1, 2):  # original-byte file, then its directory
+            with self.subTest(failure_at=failure_at):
+                self.path.write_bytes(raw)
+                calls = []
+                fsync = cli.os.fsync
+                def fail(fd):
+                    calls.append(fd)
+                    if len(calls) == failure_at:
+                        raise OSError('synthetic backup fsync failure')
+                    return fsync(fd)
+                with patch.object(cli.os, 'fsync', fail), self.assertRaises(OSError):
+                    self.invoke(('--adopt-binding',))
+                self.assertEqual(self.path.read_bytes(), raw)
+                self.assertEqual(self.http.all_requests, [])
+        self.assertEqual(self.invoke(('--adopt-binding',))[0], 0)
+
+    def test_legacy_backup_collision_and_invalid_state_do_not_migrate(self):
+        raw = b'{"events":{},"drift":{}}'  # version-less legacy is supported
+        self.path.write_bytes(raw)
+        backup = Path(str(self.path) + '.pre-binding-v1')
+        backup.write_bytes(b'different original, never overwrite')
+        with self.assertRaises(OSError):
+            self.invoke(('--adopt-binding',))
+        self.assertEqual(self.path.read_bytes(), raw)
+        self.assertEqual(backup.read_bytes(), b'different original, never overwrite')
+        backup.unlink()
+        self.path.write_text(json.dumps({'version': 1, 'binding': SYNTHETIC_BINDING}))
+        before = self.path.read_bytes()
+        code, result = self.invoke(('--adopt-binding',))
+        self.assertEqual((code, result['recovery']['status']), (2, 'incompatible'))
+        self.assertEqual(self.path.read_bytes(), before)
+        self.assertFalse(backup.exists())
+        self.assertEqual(self.http.all_requests, [])
+        self.path.write_bytes(raw)
+        self.assertEqual(self.invoke(('--adopt-binding',))[0], 0)
+
+    def test_binding_adoption_cannot_be_combined_with_calendar_operations(self):
+        for args in (('--adopt-binding', '--apply'), ('--adopt-binding', '--adopt', 'event:e1')):
+            with self.subTest(args=args), patch('sys.stderr', new=io.StringIO()):
+                with self.assertRaises(SystemExit) as exc:
+                    self.invoke(args)
+                self.assertEqual(exc.exception.code, 2)
+        self.assertFalse(self.path.exists())
+        self.assertEqual(self.http.all_requests, [])
+
+    def test_python_entries_check_binding_before_get_or_pending_conversion(self):
+        state = bound_state()
+        state['pending'] = {'event:e1': {'op': 'create', 'google_id': projection.google_id('event:e1'),
+                                         'hash': 'attempt', 'at': NOW.isoformat(), 'etag': None}}
+        for entry in (projection.reconcile, projection.recover_state):
+            for provider, status in ((None, 'unavailable'),
+                                     (lambda selected: dict(SYNTHETIC_BINDING, host_ref='wrong'), 'mismatch')):
+                with self.subTest(entry=entry.__name__, status=status):
+                    before = copy.deepcopy(state)
+                    with self.assertRaises(projection.BindingError) as exc:
+                        entry(state, {}, self.client, NOW, identity_provider=provider)
+                    self.assertEqual(exc.exception.status, status)
+                    self.assertEqual(state, before)
+                    self.assertEqual(self.http.all_requests, [])
+
+    def test_unknown_timeout_preserves_original_intent_before_and_after_effect(self):
+        for op in ('create', 'update', 'delete'):
+            for phase in ('before', 'after'):
+                with self.subTest(op=op, phase=phase):
+                    self.http = CalendarHttp()
+                    self.client = self.http.client()
+                    self.provision()
+                    self.path.unlink(missing_ok=True)
+                    self.core.data = schedule([commitment()])
+                    if op != 'create':
+                        self.assertEqual(self.invoke()[1]['created'], 1)
+                    old = self.saved()['events'] if self.path.exists() else {}
+                    self.core.data = schedule() if op == 'delete' else schedule([commitment(title='Attempted title')])
+                    desired = projection.desired_events(self.core.data)
+                    method = {'create': 'POST', 'update': 'PUT', 'delete': 'DELETE'}[op]
+                    http = self.http
+                    def lost_response(verb, url, headers, body, timeout_s):
+                        if verb == method and url != google_api.TOKEN_URL:
+                            if phase == 'after':
+                                http(verb, url, headers, body, timeout_s)
+                            raise GoogleUnknown('synthetic lost response')
+                        return http(verb, url, headers, body, timeout_s)
+                    self.client._http = lost_response
+                    code, result = self.invoke()
+                    self.assertEqual((code, len(result['unknown'])), (0, 1))
+                    intent = self.saved()['unknown']['event:e1']
+                    self.assertEqual(intent['op'], op)
+                    self.assertEqual(intent['etag'], old.get('event:e1', {}).get('etag'))
+                    if op != 'delete':
+                        self.assertEqual(intent['hash'], projection.content_hash(desired['event:e1']))
+                    self.assertEqual(self.saved()['events'], old)
+                    self.http.requests.clear()
+                    self.client = self.http.client()
+                    self.core.data = schedule([commitment(title='Different schedule after restart')])
+                    code, result = self.invoke(('--apply', '--adopt', 'event:e1'))
+                    self.assertEqual((code, result['recovery']['status']), (0, 'quarantined'))
+                    self.assertEqual(self.saved()['unknown']['event:e1'], intent)
+                    self.assertEqual(self.saved()['events'], old)
+                    self.assertEqual(self.saved().get('pending', {}), {})
+                    self.assertTrue(all(r[0] == 'GET' for r in self.http.requests))
+
+    def test_get_only_recovery_port_covers_pending_outside_current_schedule(self):
+        state = bound_state()
+        key = 'event:e1'
+        body = projection.desired_events(self.core.data)[key]
+        intent = {'op': 'create', 'google_id': body['id'], 'etag': None,
+                  'hash': projection.content_hash(body), 'at': NOW.isoformat()}
+        state['pending'] = {key: dict(intent)}
+        for applied in (False, True):
+            with self.subTest(applied=applied):
+                if applied:
+                    self.http.google.insert(body)
+                self.http.requests.clear()
+                receipt, drift, snapshots = projection.recover_state(
+                    state, {}, self.client, NOW, identity_provider=synthetic_identity)
+                self.assertEqual(receipt['status'], 'quarantined')
+                self.assertEqual(receipt['coverage'], {'expected': 1, 'checked': 1, 'complete': True})
+                self.assertEqual(receipt['outcomes'][key], 'unknown' if applied else 'not_found')
+                self.assertEqual([r[0] for r in self.http.requests], ['GET'])
+                self.assertEqual(state['pending'], {key: intent})
+                self.assertEqual(drift, [])
+                self.assertIn(key, snapshots)
+        self.http.requests.clear()
+        result = reconcile_bound(state, {}, self.client, NOW, adopt=[key])
+        self.assertEqual(result['recovery']['status'], 'quarantined')
+        self.assertEqual(state['unknown'][key], dict(intent, detail='interrupted_pending'))
+        self.assertTrue(all(r[0] == 'GET' for r in self.http.requests))
+
+
 class AuthTest(unittest.TestCase):
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp())
@@ -1347,7 +1739,7 @@ class StablePlannerCalendarTransportTest(unittest.TestCase):
         self.store=st.Store(self.tmp/'core.db',self.tmp/'blobs')
         self.http=CalendarHttp()
         self.client=self.http.client()
-        self.state={}
+        self.state=bound_state()
         self.work=self.store.command('record_task',{'title':'Synthetic long work'},NOW)['task']['task_id']
         self.store.conn.execute('UPDATE tasks SET estimate_minutes=1200 WHERE task_id=?',(self.work,))
         self.store.conn.commit()
@@ -1359,7 +1751,7 @@ class StablePlannerCalendarTransportTest(unittest.TestCase):
     def project(self):
         from assisthub_core.events import get_schedule
         wanted=projection.desired_events(get_schedule(self.store.conn,NOW,14))
-        return wanted,projection.reconcile(self.state,wanted,self.client,NOW)
+        return wanted,reconcile_bound(self.state,wanted,self.client,NOW)
 
     def test_actual_create_repeat_noop_and_minimal_update_readback(self):
         first=self.store.command('plan_schedule',{},NOW)
@@ -1427,7 +1819,7 @@ class StablePlannerCalendarTransportTest(unittest.TestCase):
         key=result['drift'][0]['key']
         self.assertEqual(self.http.google.events[changed[key]['id']]['summary'],'User changed this after GET')
         self.assertEqual(before,list(self.store.conn.iterdump()))
-        self.assertEqual(projection.reconcile(self.state,changed,self.client,NOW)['updated'],0)
+        self.assertEqual(reconcile_bound(self.state,changed,self.client,NOW)['updated'],0)
 
 
 if __name__ == "__main__":

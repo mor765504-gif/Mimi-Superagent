@@ -6,12 +6,33 @@ be created, updated or deleted. Nothing is sent to Google.
   --apply          call Google and update the state file
   --adopt KEY ...  take ownership back of events marked as drift (the user said the
                    phone edit can be overwritten); combine with --apply
+  --adopt-binding  one-time host onboarding of unbound v1 state; no Core/Calendar calls
 
 Environment:
   ASSISTHUB_CORE_SOCKET          Core socket (get_schedule)
   ASSISTHUB_GCAL_CALENDAR_ID     the dedicated calendar (never the primary one by default)
   ASSISTHUB_GCAL_CREDENTIALS     authorized-user JSON (client_id, client_secret, refresh_token)
   ASSISTHUB_GCAL_STATE           mapping/etag/drift state file (no secrets)
+  ASSISTHUB_GCAL_IDENTITY        private current host configuration, outside state/backup
+
+The host (not a model or restored snapshot) provisions IDENTITY as a regular file
+owned by root or the service uid, mode 0600 or 0640, outside the state directory:
+  {"version": 1, "binding": {"host_ref": "installation-id", "account_ref": "subject-id",
+    "calendar_id": "concrete-secondary-calendar-id"},
+   "credentials_path": "/etc/assisthub-core/gcal-credentials.json",
+   "credentials_sha256": "<sha256 of canonical credential JSON>"}
+Canonical JSON is json.dumps(credentials, sort_keys=True, separators=(',', ':')).
+The account assertion must describe the credentials actually selected; the digest
+only verifies that selection, never infers an account. Host credential replacement
+requires the host to update this metadata. No new Google grant or identity API is used.
+This current host configuration must be provisioned independently of recovery
+snapshots; a different installation must receive its own host_ref from the host.
+
+First use creates v2 state from current host context. An existing v1 file requires
+`python -m adapters.gcal_projection --adopt-binding` with the same environment.
+It durably preserves original bytes at STATE.pre-binding-v1 before adding binding
+and version; events, drift, pending and unknown are untouched. Then run --apply.
+Neither --adopt-binding nor --adopt can rebind a mismatched v2 file.
 
 Every apply loads the sidecar behind a GET-only recovery barrier. Old unknown
 effects remain quarantined, including with --adopt; incomplete GET coverage
@@ -24,8 +45,10 @@ from __future__ import annotations
 
 import argparse
 import fcntl
+import hashlib
 import json
 import os
+import stat
 import sys
 import tempfile
 from contextlib import contextmanager
@@ -36,6 +59,62 @@ from assisthub_core.core_protocol import CoreClient, CoreError, CoreUnavailable
 
 from . import projection
 from .google import CalendarClient, GoogleRejected, GoogleUnknown
+
+
+def credential_fingerprint(client):
+    """Private host selection check; never use this digest as account identity."""
+    credentials = getattr(client, '_creds', None)
+    if not isinstance(credentials, dict):
+        raise projection.BindingError('unavailable')
+    return hashlib.sha256(json.dumps(credentials, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
+
+
+def read_host_identity(path, client, *, credentials_path, state_path):
+    """Executable trusted-host port; never loads metadata out of recovery state."""
+    if not path:
+        raise projection.BindingError('unavailable')
+    source = Path(path).absolute()
+    state_dir = Path(state_path).resolve().parent
+    if source.resolve().is_relative_to(state_dir) or source.resolve() == Path(credentials_path).resolve():
+        raise projection.BindingError('unavailable')
+    # O_NOFOLLOW plus fstat checks the file actually read, not a preceding stat.
+    fd = os.open(source, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    with os.fdopen(fd, 'r', encoding='utf-8') as stream:
+        info = os.fstat(stream.fileno())
+        if (not stat.S_ISREG(info.st_mode) or info.st_uid not in (0, os.geteuid())
+                or stat.S_IMODE(info.st_mode) not in (0o400, 0o440, 0o600, 0o640)):
+            raise projection.BindingError('unavailable')
+        metadata = json.load(stream)
+    if (not isinstance(metadata, dict) or type(metadata.get('version')) is not int or metadata['version'] != 1
+            or not isinstance(metadata.get('credentials_path'), str)
+            or Path(metadata['credentials_path']).resolve() != Path(credentials_path).resolve()
+            or metadata.get('credentials_sha256') != credential_fingerprint(client)):
+        raise projection.BindingError('unavailable')
+    return metadata.get('binding')
+
+
+def preserve_legacy(path, raw):
+    """Durable, exclusive original-byte backup. Never replace an older backup."""
+    backup = Path(str(path) + '.pre-binding-v1')
+    try:
+        fd = os.open(backup, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        created = True
+    except FileExistsError:
+        if backup.is_symlink() or backup.read_bytes() != raw:
+            raise OSError('legacy backup already exists with different contents') from None
+        # A previous attempt may have stopped before directory durability.
+        fd = os.open(backup, os.O_RDONLY | os.O_NOFOLLOW)
+        created = False
+    with os.fdopen(fd, 'wb' if created else 'rb') as stream:
+        if created:
+            stream.write(raw)
+            stream.flush()
+        os.fsync(stream.fileno())
+    directory = os.open(backup.parent, os.O_RDONLY)
+    try:
+        os.fsync(directory)
+    finally:
+        os.close(directory)
 
 
 def save_state(path, state):
@@ -58,19 +137,24 @@ def save_state(path, state):
 
 
 @contextmanager
-def locked_state(path):
+def locked_state(path, *, binding, adopt_binding=False):
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     with open(str(path) + ".lock", "a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         try:
             try:
-                state = json.loads(path.read_text(encoding="utf-8"))
+                raw = path.read_bytes()
+                state = json.loads(raw)
             except FileNotFoundError:
-                state = {"version": 1, "events": {}, "drift": {}}
+                state = projection.new_state(binding)
             except (ValueError, UnicodeError):
                 raise projection.IncompatibleState('unreadable sidecar') from None
             projection.validate_state(state)
+            if state.get('version', 1) == 1 and adopt_binding:
+                preserve_legacy(path, raw)
+                state.update(version=2, binding=dict(binding))
+            projection.require_binding(state, binding)
             yield state
             save_state(path, state)
         finally:
@@ -84,27 +168,32 @@ def fetch_wanted(core):
     return projection.desired_events(response["data"] or {})
 
 
-def main(argv=None, env=None, core=None, client=None, now=None):
+def main(argv=None, env=None, core=None, client=None, now=None, *, identity_provider=None):
     env = os.environ if env is None else env
-    parser = argparse.ArgumentParser(prog="python -m adapters.gcal_projection")
+    parser = argparse.ArgumentParser(prog="python -m adapters.gcal_projection", description=__doc__,
+                                     formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--apply", action="store_true")
     parser.add_argument("--adopt", nargs="*", default=[])
+    parser.add_argument("--adopt-binding", action="store_true")
     args = parser.parse_args(argv)
+    if args.adopt_binding and (args.apply or args.adopt):
+        parser.error('--adopt-binding is a separate host operation; do not combine with --apply/--adopt')
     now = now or datetime.now(timezone.utc)
 
-    if core is None:
-        if not env.get("ASSISTHUB_CORE_SOCKET"):
-            print("ASSISTHUB_CORE_SOCKET is not set", file=sys.stderr)
-            return 2
-        core = CoreClient(env["ASSISTHUB_CORE_SOCKET"])
     state_path = env.get("ASSISTHUB_GCAL_STATE")
-    try:
-        wanted = fetch_wanted(core)
-    except (CoreUnavailable, CoreError) as exc:
-        print("core: %s" % exc, file=sys.stderr)
-        return 2
+    if not args.adopt_binding:
+        if core is None:
+            if not env.get("ASSISTHUB_CORE_SOCKET"):
+                print("ASSISTHUB_CORE_SOCKET is not set", file=sys.stderr)
+                return 2
+            core = CoreClient(env["ASSISTHUB_CORE_SOCKET"])
+        try:
+            wanted = fetch_wanted(core)
+        except (CoreUnavailable, CoreError) as exc:
+            print("core: %s" % exc, file=sys.stderr)
+            return 2
 
-    if not args.apply:
+    if not args.apply and not args.adopt_binding:
         state = {"events": {}, "drift": {}}
         if state_path and Path(state_path).exists():
             state = json.loads(Path(state_path).read_text(encoding="utf-8"))
@@ -127,9 +216,32 @@ def main(argv=None, env=None, core=None, client=None, now=None):
             print("credentials: %s" % type(exc).__name__, file=sys.stderr)  # never print the file
             return 2
     try:
-        with locked_state(state_path) as state:
-            summary = projection.reconcile(state, wanted, client, now, recovery=True, adopt=args.adopt,
-                                           persist=lambda current: save_state(state_path, current))
+        if getattr(client, 'calendar_id', None) != env['ASSISTHUB_GCAL_CALENDAR_ID']:
+            raise projection.BindingError('mismatch')
+        if identity_provider is None:
+            identity_provider = lambda selected: read_host_identity(
+                env.get('ASSISTHUB_GCAL_IDENTITY'), selected,
+                credentials_path=env['ASSISTHUB_GCAL_CREDENTIALS'], state_path=state_path)
+        try:
+            binding = projection.current_identity(client, identity_provider)
+        except projection.BindingError:
+            raise
+        except (OSError, ValueError):
+            raise projection.BindingError('unavailable') from None
+        with locked_state(state_path, binding=binding, adopt_binding=args.adopt_binding) as state:
+            if args.adopt_binding:
+                summary = {'binding': {'status': 'bound'}, 'calendar_writes': 0}
+            else:
+                summary = projection.reconcile(
+                    state, wanted, client, now, recovery=True, adopt=args.adopt,
+                    identity_provider=lambda selected: binding,
+                    persist=lambda current: save_state(state_path, current))
+    except projection.BindingError as exc:
+        action = ('configure ASSISTHUB_GCAL_IDENTITY with current private host/credential metadata; '
+                  'for unbound v1 state run --adopt-binding separately, then --apply; '
+                  'a v2 mismatch requires the matching host/account/target, never rebinding')
+        print(json.dumps({'binding': {'status': exc.status, 'action': action}}))
+        return 2
     except projection.IncompatibleState:
         print(json.dumps({'recovery': {'status': 'incompatible', 'coverage': {'complete': False}}}))
         return 2
@@ -137,6 +249,8 @@ def main(argv=None, env=None, core=None, client=None, now=None):
         print("google: %s" % exc, file=sys.stderr)
         return 2
     print(json.dumps(summary, ensure_ascii=False))
+    if args.adopt_binding:
+        return 0
     if not summary['recovery']['coverage']['complete']:
         return 2
     return 1 if summary["rejected"] else 0
