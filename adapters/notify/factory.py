@@ -1,6 +1,6 @@
 """Single backend selection point. WeCom never evaluates Lark credentials."""
 import os
-from .outbox import WecomOutboxNotifier
+from .outbox import Notifier, WecomOutboxNotifier
 
 
 def backend_name(environ=None):
@@ -14,7 +14,13 @@ def is_wecom(notifier):
     return isinstance(notifier, WecomOutboxNotifier)
 
 
-def get_notifier(*, source='assisthub', environ=None, client=None, chat_id=None, file_sender=None):
+def get_notifier(*, source='assisthub', environ=None, client=None, chat_id=None, file_sender=None) -> Notifier:
+    """Build either backend behind the shared Notifier protocol.
+
+    Both implementations accept ``after`` and ``sensitive``. Lark sends in
+    synchronous call order and retains no local message body; WeCom carries
+    those options in its durable outbox contract.
+    """
     env = os.environ if environ is None else environ
     if backend_name(env) == 'wecom':
         return WecomOutboxNotifier(env.get('ASSISTHUB_WECOM_OUTBOX'), source=source)

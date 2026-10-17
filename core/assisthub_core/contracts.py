@@ -55,6 +55,12 @@ CONFIG_KEYS = {
     "ASSISTHUB_GCAL_STATE": "Google Calendar projection state file (mapping, etags, drift; no secrets).",
     "ASSISTHUB_LARK_STATUS_CHAT_ID": "Lark chat_id of the private chat that receives status cards.",
     "ASSISTHUB_LARK_STATUS_STATE": "Lark status adapter state file (current-card reference, delivery log; no secrets).",
+    "ASSISTHUB_NOTIFY_BACKEND": "Notification backend selector: lark or wecom; does not contain credentials.",
+    "ASSISTHUB_NOTIFY_LARK_OWNER_CHAT_ID": "Lark owner chat_id for the shared notification factory.",
+    "ASSISTHUB_WECOM_OUTBOX": "Local WeCom notification outbox spool root; never contains bot credentials.",
+    "ASSISTHUB_WECOM_GROUP_WEBHOOK_URL": "Private WeCom group webhook URL (secret; value stays outside Git).",
+    "ASSISTHUB_AI_DAILY_BACKEND": "AI daily notification backend selector: lark or wecom.",
+    "ASSISTHUB_AI_DAILY_WECOM_FORMAT": "AI daily WeCom payload format selector; contains no credentials.",
 }
 
 # ---- sources ---------------------------------------------------------------

@@ -11,26 +11,40 @@ from . import extractor, service
 
 
 def _channels():
-    """Choose the sender backend; Lark remains the default rollback path."""
+    """Build Share Intake senders through the shared notification factory."""
     env = os.environ
-    backend = env.get("ASSISTHUB_NOTIFY_BACKEND", "lark").strip().lower()
-    if backend == "wecom":
-        from adapters.notify import WecomOutboxNotifier
-        sender = WecomOutboxNotifier(source="share_intake")
-        # Both WeCom intake routes are private messages to the same owner bot.
-        return {"secretary": (sender, "owner"), "link": (sender, "owner")}
-    if backend != "lark":
-        raise ValueError("ASSISTHUB_NOTIFY_BACKEND must be 'lark' or 'wecom'")
+    from adapters.notify.factory import backend_name, get_notifier, is_wecom
 
-    from adapters.lark_status.lark import LarkClient
-    domain = os.environ.get("FEISHU_DOMAIN") or "lark"
+    # Validate even when neither Lark channel has credentials configured.
+    backend = backend_name(env)
+
+    def notifier_for(app_id, app_secret, chat_id):
+        channel_env = dict(env)
+        channel_env.update({
+            "FEISHU_APP_ID": app_id,
+            "FEISHU_APP_SECRET": app_secret,
+            "SHARE_INTAKE_LARK_CHAT_ID": chat_id or "",
+        })
+        notifier = get_notifier(source="share_intake", environ=channel_env)
+        if is_wecom(notifier):
+            return notifier, "owner"
+        # ShareIntake's established Lark transport contract takes a raw client
+        # plus a per-channel target; preserve that while factory owns routing.
+        return notifier.client, chat_id
+
+    if backend == "wecom":
+        sender, target = notifier_for(None, None, None)
+        # Both WeCom intake routes are private messages to the same owner bot.
+        return {"secretary": (sender, target), "link": (sender, target)}
+
     out = {}
     if env.get("FEISHU_APP_ID") and env.get("FEISHU_APP_SECRET"):
-        out["secretary"] = (LarkClient(env["FEISHU_APP_ID"], env["FEISHU_APP_SECRET"], domain),
-                            env.get("SHARE_INTAKE_LARK_CHAT_ID") or env.get("ASSISTHUB_LARK_STATUS_CHAT_ID"))
+        target = env.get("SHARE_INTAKE_LARK_CHAT_ID") or env.get("ASSISTHUB_LARK_STATUS_CHAT_ID")
+        out["secretary"] = notifier_for(env["FEISHU_APP_ID"], env["FEISHU_APP_SECRET"], target)
     if env.get("SHARE_INTAKE_LINK_APP_ID") and env.get("SHARE_INTAKE_LINK_APP_SECRET"):
-        out["link"] = (LarkClient(env["SHARE_INTAKE_LINK_APP_ID"], env["SHARE_INTAKE_LINK_APP_SECRET"], domain),
-                       env.get("SHARE_INTAKE_LINK_CHAT_ID"))
+        out["link"] = notifier_for(env["SHARE_INTAKE_LINK_APP_ID"],
+                                   env["SHARE_INTAKE_LINK_APP_SECRET"],
+                                   env.get("SHARE_INTAKE_LINK_CHAT_ID"))
     return out
 
 

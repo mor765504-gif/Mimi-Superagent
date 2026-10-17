@@ -250,8 +250,8 @@ class Ops:
         text = ('【维修利亚的秘秘 · 待批准】%s\n审批码 %s （10 分钟内有效，只能用一次）\n'
                 '同意就把这 6 位数字发给我；不同意就不用理会。' % (summary, code))
         try:
-            # TODO(wecom-integration): sensitive=True
-            queued = self.notifier and self.notifier.send_markdown(text, to='owner', dedupe_key=None)
+            queued = self.notifier and self.notifier.send_markdown(
+                text, to='owner', dedupe_key=None, sensitive=True)
         except Exception:
             queued = False
         if not queued:

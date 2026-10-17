@@ -17,7 +17,8 @@ class DaemonNotifierTests(unittest.TestCase):
             result=ops.op_request_action({'action':'restart_service','unit':'caddy.service'})
             body=json.loads(next((Path(td)/'new').glob('*.json')).read_text())
             self.assertEqual(body['to'],'owner');self.assertIsNone(body['dedupe_key'])
-            self.assertIn('审批码',body['body']['content']);self.assertNotIn('code',result)
+            self.assertIn('审批码',body['body']['content']);self.assertTrue(body['sensitive'])
+            self.assertNotIn('code',result)
 
     def test_lark_approval_uses_old_text_wire(self):
         from adapters.notify.factory import get_notifier
@@ -69,3 +70,39 @@ class DaemonNotifierTests(unittest.TestCase):
         with patch.dict('os.environ',{'ASSISTHUB_NOTIFY_BACKEND':'lark'},clear=True), patch.object(daemon,'serve',side_effect=serve), patch.object(daemon.threading,'Thread'):
             daemon.main()
         self.assertEqual(len(captured),1)
+
+
+class SensitiveApprovalArchiveTests(unittest.IsolatedAsyncioTestCase):
+    async def test_approval_code_is_redacted_from_wecom_sent_spool(self):
+        from deploy.hermes.plugins.wecom_outbox.consumer import OutboxConsumer
+        from adapters.notify.factory import get_notifier
+        from unittest.mock import patch
+        import re
+
+        class Adapter:
+            is_connected = True
+            _ws = type('Socket', (), {'closed': False})()
+
+            async def _send_proactive_markdown(self, chat, content):
+                self.content = content
+                return {'errcode': 0}
+
+        with tempfile.TemporaryDirectory() as td, patch.dict('os.environ', {
+                'ASSISTHUB_WECOM_OWNER_USERID': 'owner-id'}):
+            notifier = get_notifier(environ={
+                'ASSISTHUB_NOTIFY_BACKEND': 'wecom', 'ASSISTHUB_WECOM_OUTBOX': td,
+            }, source='sre-agent')
+            daemon.Ops(notifier=notifier).op_request_action(
+                {'action': 'restart_service', 'unit': 'caddy.service'})
+            queued = next((Path(td) / 'new').glob('*.json'))
+            message = json.loads(queued.read_text())
+            approval_code = re.search(r'审批码 (\d{6})', message['body']['content']).group(1)
+
+            adapter = Adapter()
+            await OutboxConsumer(td, lambda: adapter).process_once()
+
+            archived = (Path(td) / 'sent' / queued.name).read_text()
+            self.assertNotIn(approval_code, archived)
+            stored = json.loads(archived)
+            self.assertEqual(stored['body'], {'redacted': True, 'length': len(message['body']['content'])})
+            self.assertIn(approval_code, adapter.content)
