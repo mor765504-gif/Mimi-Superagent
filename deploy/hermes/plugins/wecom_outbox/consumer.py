@@ -1,0 +1,355 @@
+"""Single-consumer durable spool drain, running on the gateway's event loop."""
+from __future__ import annotations
+
+import asyncio
+import fcntl
+import json
+import logging
+import os
+from pathlib import Path
+import sqlite3
+import time
+
+from adapters.notify.outbox import (
+    DEFAULT_SPOOL, MAX_ENVELOPE_BYTES, atomic_json, media_path, prepare_spool, validate_message,
+)
+
+log = logging.getLogger(__name__)
+DEDUPE_SECONDS = 86400
+RETENTION_SECONDS = 30 * 86400
+MAINTENANCE_SECONDS = 3600
+RATE_LIMIT = 25
+MAX_ATTEMPTS = 4  # initial send plus three retries
+RETRY_DELAYS = (5, 15, 30)
+PERSIST_ATTEMPTS = 3
+
+
+def connected(adapter) -> bool:
+    return (adapter is not None and bool(adapter.is_connected) and
+            getattr(adapter, '_ws', None) is not None and not adapter._ws.closed)
+
+
+def checked(response):
+    if not isinstance(response, dict) or response.get('errcode', 0) != 0:
+        raise RuntimeError('WeCom rejected outbound message')
+    return response
+
+
+async def disk(function, *args, **kwargs):
+    """Finish disk work before propagating cancellation/releasing the spool lock."""
+    task = asyncio.create_task(asyncio.to_thread(function, *args, **kwargs))
+    try:
+        return await asyncio.shield(task)
+    except asyncio.CancelledError:
+        await task
+        raise
+
+
+class OutboxConsumer:
+    def __init__(self, spool_dir=None, adapter_provider=None, *, clock=time.time):
+        self.root = Path(spool_dir or os.environ.get('ASSISTHUB_WECOM_OUTBOX') or DEFAULT_SPOOL)
+        self.adapter_provider = adapter_provider
+        self.clock = clock
+        # Known acknowledgements survive failed writes for the lifetime of this consumer.
+        # The pre-send journal independently protects against resend after a restart.
+        self._completed = {}
+        self._owner_warning = False
+        self._blocked_reason = None
+        self._next_maintenance = 0
+
+    def status(self):
+        """Nonblocking status for host probes; never includes a body or credentials."""
+        return {'blocked_reason':self._blocked_reason,
+                'receipt_pending':len(self._completed)}
+
+    def _index(self):
+        connection = sqlite3.connect(self.root/'.consumer-index.sqlite3')
+        try:
+            connection.execute('PRAGMA synchronous=FULL')
+            connection.executescript('''
+                CREATE TABLE IF NOT EXISTS dedupe (
+                    target TEXT NOT NULL, key TEXT NOT NULL, at REAL NOT NULL,
+                    id TEXT NOT NULL, expires REAL NOT NULL, PRIMARY KEY(target, key));
+                CREATE INDEX IF NOT EXISTS dedupe_expiry ON dedupe(expires);
+                CREATE TABLE IF NOT EXISTS deliveries (
+                    id TEXT PRIMARY KEY, phase TEXT NOT NULL, receipt TEXT NOT NULL);
+            ''')
+        except BaseException:
+            connection.close()
+            raise
+        return connection
+
+    def _load_state(self):
+        path = self.root/'.consumer-state.json'
+        state = json.loads(path.read_text()) if path.exists() else {'rate':{}, 'pending':{}}
+        now = self.clock()
+        state['rate'] = {chat:[t for t in times if t > now-60]
+                         for chat,times in state['rate'].items() if any(t > now-60 for t in times)}
+        # One-time compatibility import of the previous JSON index. Old records did
+        # not carry a target: scope those to owner, never suppress an unrelated chat.
+        connection = self._index()
+        try:
+            with connection:
+                connection.execute('DELETE FROM dedupe WHERE expires <= ?', (now,))
+                for key, value in state.pop('dedupe', {}).items():
+                    if value['at'] > now-DEDUPE_SECONDS:
+                        connection.execute('INSERT OR IGNORE INTO dedupe VALUES (?,?,?,?,?)',
+                                           ('owner', key, value['at'], value['id'], value['at']+DEDUPE_SECONDS))
+        finally:
+            connection.close()
+        return state
+
+    def _save(self, state):
+        atomic_json(self.root, self.root/'.consumer-state.json', state)
+
+    def _journal(self, mid):
+        connection = self._index()
+        try:
+            row = connection.execute('SELECT phase, receipt FROM deliveries WHERE id=?', (mid,)).fetchone()
+            return (row[0], json.loads(row[1])) if row else None
+        finally:
+            connection.close()
+
+    def _duplicate(self, message):
+        if not message.get('dedupe_key'):
+            return None
+        connection = self._index()
+        try:
+            row = connection.execute('SELECT id FROM dedupe WHERE target=? AND key=? AND expires>?',
+                                     (message['to'], message['dedupe_key'], self.clock())).fetchone()
+            return row[0] if row else None
+        finally:
+            connection.close()
+
+    def _receipt(self, path, message, status, *, attempts=0, chat=None, duplicate_of=None):
+        receipt = {'v':1, 'id':path.stem, 'status':status, 'at':self.clock(),
+                   'attempts':attempts, 'chat_id':chat, 'to':message.get('to'),
+                   'dedupe_key':message.get('dedupe_key'), 'source':message.get('source')}
+        if duplicate_of:
+            receipt['duplicate_of'] = duplicate_of
+        return receipt
+
+    def _begin_send(self, receipt):
+        # This FULL-synchronous transaction MUST commit before adapter I/O. A
+        # leftover sending row is an uncertain external effect, never a retry.
+        connection = self._index()
+        try:
+            with connection:
+                connection.execute('INSERT INTO deliveries VALUES (?,?,?)',
+                                   (receipt['id'], 'sending', json.dumps(receipt)))
+        finally:
+            connection.close()
+
+    def _forget_failed_send(self, mid):
+        connection = self._index()
+        try:
+            with connection:
+                connection.execute('DELETE FROM deliveries WHERE id=? AND phase=?', (mid, 'sending'))
+        finally:
+            connection.close()
+
+    def _finish(self, path, receipt, state):
+        status = receipt['status']
+        folder = 'sent' if status in ('sent', 'deduplicated') else 'failed'
+        # Commit acknowledgement and its dedupe entry together, BEFORE publishing
+        # the receipt/moving the envelope. No historical sent/ scan is needed.
+        connection = self._index()
+        try:
+            with connection:
+                connection.execute('INSERT OR REPLACE INTO deliveries VALUES (?,?,?)',
+                                   (path.stem, status, json.dumps(receipt)))
+                if status in ('sent', 'delivery_unknown') and receipt.get('dedupe_key') and receipt.get('to'):
+                    connection.execute('''INSERT INTO dedupe VALUES (?,?,?,?,?)
+                        ON CONFLICT(target,key) DO UPDATE SET at=excluded.at,
+                        id=excluded.id, expires=excluded.expires WHERE excluded.at >= dedupe.at''',
+                        (receipt['to'], receipt['dedupe_key'], receipt['at'], path.stem,
+                         receipt['at']+DEDUPE_SECONDS))
+        finally:
+            connection.close()
+        destination = self.root/folder/path.name
+        atomic_json(self.root, destination.with_suffix('.receipt.json'), receipt)
+        if path.exists() or path.is_symlink():
+            os.replace(path, destination)
+        state['pending'].pop(path.stem, None)
+        self._save(state)
+
+    async def _complete(self, path, receipt, state):
+        self._completed[path.stem] = receipt
+        for _ in range(PERSIST_ATTEMPTS):
+            try:
+                await disk(self._finish, path, receipt, state)
+            except (OSError, sqlite3.Error):
+                continue
+            self._completed.pop(path.stem, None)
+            return
+        log.error('WeCom outbox receipt pending id=%s status=%s; send suppressed', path.stem, receipt['status'])
+
+    def _read_message(self, path):
+        message = {}
+        try:
+            if path.is_symlink() or path.stat().st_size > MAX_ENVELOPE_BYTES:
+                raise ValueError('invalid spool file')
+            with path.open('rb') as stream:
+                message = json.loads(stream.read(MAX_ENVELOPE_BYTES+1))
+            validate_message(message)
+            if message['id'] != path.stem:
+                raise ValueError('message id does not match filename')
+        except (ValueError, OSError, TypeError, KeyError):
+            return None, message if isinstance(message, dict) else {}
+        return message, message
+
+    @staticmethod
+    def _read_media(body, kind):
+        path = media_path(body, kind)
+        limit = (20 if kind == 'file' else 10)*1024*1024
+        with path.open('rb') as stream:
+            data = stream.read(limit+1)
+        if len(data) > limit:
+            raise ValueError('media grew beyond size limit')
+        return data
+
+    async def _send(self, adapter, message, chat):
+        kind, body = message['kind'], message['body']
+        if kind == 'markdown':
+            checked(await adapter._send_proactive_markdown(chat, body['content']))
+        elif kind == 'template_card':
+            checked(await adapter._send_request('aibot_send_msg', {
+                'chatid':chat, 'msgtype':'template_card', 'template_card':body['template_card']}))
+        else:
+            data = await disk(self._read_media, body, kind)
+            upload = await adapter._upload_media_bytes(data, kind, body['filename'])
+            if not isinstance(upload, dict) or not upload.get('media_id'):
+                raise RuntimeError('upload returned no media id')
+            checked(await adapter._send_media_message(chat, kind, upload['media_id']))
+
+    def _acquire(self):
+        prepare_spool(self.root)
+        lock = (self.root/'.consumer.lock').open('a')
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            lock.close()
+            return None
+        except BaseException:
+            lock.close()
+            raise
+        return lock
+
+    @staticmethod
+    def _release(lock):
+        try:
+            fcntl.flock(lock, fcntl.LOCK_UN)
+        finally:
+            lock.close()
+
+    def _paths(self):
+        return sorted((self.root/'new').glob('*.json'), key=lambda p:(p.lstat().st_mtime_ns, p.name))
+
+    def _cleanup(self):
+        # Hourly maintenance only. mtime is the local receipt publication time;
+        # do not deserialize or recover dedupe from the historical archive.
+        cutoff = self.clock()-RETENTION_SECONDS
+        for folder in ('sent', 'failed'):
+            for path in (self.root/folder).glob('*.receipt.json'):
+                if path.stat().st_mtime < cutoff:
+                    (path.parent/(path.name[:-len('.receipt.json')]+'.json')).unlink(missing_ok=True)
+                    path.unlink(missing_ok=True)
+        # Compact id tombstones intentionally remain: retention must not permit replay.
+
+    async def process_once(self):
+        acquisition = asyncio.create_task(asyncio.to_thread(self._acquire))
+        try:
+            lock = await asyncio.shield(acquisition)
+        except asyncio.CancelledError:
+            lock = await acquisition
+            if lock is not None:
+                await disk(self._release, lock)
+            raise
+        if lock is None:
+            return
+        try:
+            if self.clock() >= self._next_maintenance:
+                await disk(self._cleanup)
+                self._next_maintenance = self.clock()+MAINTENANCE_SECONDS
+            paths = await disk(self._paths)
+            if not paths and not self._completed:
+                return  # Idle ticks never load state or the dedupe index.
+            state = await disk(self._load_state)
+            repaired = set(self._completed)
+            for mid, receipt in list(self._completed.items()):
+                await self._complete(self.root/'new'/f'{mid}.json', receipt, state)
+            self._blocked_reason = None
+            for path in paths:
+                if path.stem not in repaired:
+                    await self._process(path, state)
+        finally:
+            await disk(self._release, lock)
+
+    def _recover(self, path):
+        journal = self._journal(path.stem)
+        if journal:
+            phase, receipt = journal
+            if phase == 'sending':
+                receipt['status'] = 'delivery_unknown'
+            return receipt
+        # Compatibility: bounded, direct lookup for THIS id, never scan sent/.
+        for folder in ('sent', 'failed'):
+            receipt_path = self.root/folder/path.with_suffix('.receipt.json').name
+            if receipt_path.exists():
+                return json.loads(receipt_path.read_text())
+        return None
+
+    async def _process(self, path, state):
+        receipt = await disk(self._recover, path)
+        if receipt:
+            await self._complete(path, receipt, state)
+            return
+        message, invalid = await disk(self._read_message, path)
+        if message is None:
+            await self._complete(path, self._receipt(path, invalid, 'rejected'), state)
+            return
+        duplicate = await disk(self._duplicate, message)
+        if duplicate:
+            await self._complete(path, self._receipt(path, message, 'deduplicated', duplicate_of=duplicate), state)
+            return
+        chat = (os.environ.get('ASSISTHUB_WECOM_OWNER_USERID', '').strip()
+                if message['to'] == 'owner' else message['to'][5:])
+        if not chat:
+            self._blocked_reason = 'owner_unconfigured'
+            if not self._owner_warning:
+                log.warning('WeCom outbox blocked: ASSISTHUB_WECOM_OWNER_USERID is unconfigured; owner items queued')
+                self._owner_warning = True
+            return
+        adapter = self.adapter_provider()
+        if not connected(adapter):
+            return
+        pending = state['pending'].get(path.stem, {'attempts':0, 'next_at':0})
+        if pending['attempts'] >= MAX_ATTEMPTS:
+            await self._complete(path, self._receipt(path, message, 'failed', attempts=pending['attempts'], chat=chat), state)
+            return
+        now = self.clock()
+        rate = state['rate'].setdefault(chat, [])
+        rate[:] = [t for t in rate if t > now-60]
+        if pending['next_at'] > now or len(rate) >= RATE_LIMIT:
+            return
+        pending['attempts'] += 1
+        pending['next_at'] = now+RETRY_DELAYS[min(pending['attempts']-1, 2)]
+        state['pending'][path.stem] = pending
+        rate.append(now)
+        await disk(self._save, state)
+        receipt = self._receipt(path, message, 'sent', attempts=pending['attempts'], chat=chat)
+        await disk(self._begin_send, receipt)
+        try:
+            await self._send(adapter, message, chat)
+        except Exception:
+            # An adapter failure follows the existing retry contract. A failure
+            # to clear the journal stops retries conservatively, never blindly sends.
+            await disk(self._forget_failed_send, path.stem)
+            if pending['attempts'] >= MAX_ATTEMPTS:
+                receipt['status'] = 'failed'
+                await self._complete(path, receipt, state)
+            else:
+                log.warning('WeCom outbox attempt failed for %s (attempt %s)', path.stem, pending['attempts'])
+            return
+        # No await between successful acknowledgement and the in-memory guard.
+        await self._complete(path, receipt, state)
