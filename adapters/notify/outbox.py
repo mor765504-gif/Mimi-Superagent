@@ -85,6 +85,14 @@ def validate_message(message: dict) -> None:
     key = message.get('dedupe_key')
     if key is not None and (not isinstance(key, str) or not key):
         raise ValueError('dedupe_key must be a non-empty string or null')
+    after = message.get('after')
+    if after is not None:
+        if not isinstance(after, str):
+            raise ValueError('after must be a UUID or null')
+        uuid.UUID(after)
+    sensitive = message.get('sensitive', False)
+    if not isinstance(sensitive, bool):
+        raise ValueError('sensitive must be a boolean')
     kind, body = message.get('kind'), message.get('body')
     if not isinstance(body, dict):
         raise ValueError('body must be an object')
@@ -104,10 +112,10 @@ def validate_message(message: dict) -> None:
 
 @runtime_checkable
 class Notifier(Protocol):
-    def send_markdown(self, content: str, *, to: str = 'owner', dedupe_key: str | None = None) -> str: ...
-    def send_card(self, template_card: dict, *, to: str = 'owner', dedupe_key: str | None = None) -> str: ...
-    def send_file(self, path: str | Path, filename: str | None = None, *, to: str = 'owner', dedupe_key: str | None = None) -> str: ...
-    def send_image(self, path: str | Path, filename: str | None = None, *, to: str = 'owner', dedupe_key: str | None = None) -> str: ...
+    def send_markdown(self, content: str, *, to: str = 'owner', dedupe_key: str | None = None, after: str | None = None, sensitive: bool = False) -> str: ...
+    def send_card(self, template_card: dict, *, to: str = 'owner', dedupe_key: str | None = None, after: str | None = None, sensitive: bool = False) -> str: ...
+    def send_file(self, path: str | Path, filename: str | None = None, *, to: str = 'owner', dedupe_key: str | None = None, after: str | None = None, sensitive: bool = False) -> str: ...
+    def send_image(self, path: str | Path, filename: str | None = None, *, to: str = 'owner', dedupe_key: str | None = None, after: str | None = None, sensitive: bool = False) -> str: ...
 
 
 class WecomOutboxNotifier:
@@ -116,23 +124,30 @@ class WecomOutboxNotifier:
         self.source = source
         prepare_spool(self.spool_dir)
 
-    def _enqueue(self, kind: str, body: dict, to: str, dedupe_key: str | None) -> str:
+    def _enqueue(self, kind: str, body: dict, to: str, dedupe_key: str | None,
+                 after: str | None, sensitive: bool) -> str:
+        if not isinstance(sensitive, bool):
+            raise ValueError('sensitive must be a boolean')
         message: dict[str, Any] = {
             'v':1, 'id':str(uuid.uuid4()), 'created_at':datetime.now(timezone.utc).isoformat(),
             'kind':kind, 'to':to, 'dedupe_key':dedupe_key, 'body':body, 'source':self.source,
         }
+        if after is not None:
+            message['after'] = after
+        if sensitive:
+            message['sensitive'] = True
         validate_message(message)
         atomic_json(self.spool_dir, self.spool_dir / 'new' / f"{message['id']}.json", message)
         return message['id']
 
-    def send_markdown(self, content, *, to='owner', dedupe_key=None):
-        return self._enqueue('markdown', {'content':content}, to, dedupe_key)
+    def send_markdown(self, content, *, to='owner', dedupe_key=None, after=None, sensitive=False):
+        return self._enqueue('markdown', {'content':content}, to, dedupe_key, after, sensitive)
 
-    def send_card(self, template_card, *, to='owner', dedupe_key=None):
-        return self._enqueue('template_card', {'template_card':template_card}, to, dedupe_key)
+    def send_card(self, template_card, *, to='owner', dedupe_key=None, after=None, sensitive=False):
+        return self._enqueue('template_card', {'template_card':template_card}, to, dedupe_key, after, sensitive)
 
-    def send_file(self, path, filename=None, *, to='owner', dedupe_key=None):
-        return self._enqueue('file', {'path':str(path), 'filename':filename or Path(path).name}, to, dedupe_key)
+    def send_file(self, path, filename=None, *, to='owner', dedupe_key=None, after=None, sensitive=False):
+        return self._enqueue('file', {'path':str(path), 'filename':filename or Path(path).name}, to, dedupe_key, after, sensitive)
 
-    def send_image(self, path, filename=None, *, to='owner', dedupe_key=None):
-        return self._enqueue('image', {'path':str(path), 'filename':filename or Path(path).name}, to, dedupe_key)
+    def send_image(self, path, filename=None, *, to='owner', dedupe_key=None, after=None, sensitive=False):
+        return self._enqueue('image', {'path':str(path), 'filename':filename or Path(path).name}, to, dedupe_key, after, sensitive)

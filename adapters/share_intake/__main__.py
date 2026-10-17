@@ -11,9 +11,19 @@ from . import extractor, service
 
 
 def _channels():
-    """secretary: 秘秘's app and private chat (lark.env); link: the 「转链接」 app, when configured."""
+    """Choose the sender backend; Lark remains the default rollback path."""
+    env = os.environ
+    backend = env.get("ASSISTHUB_NOTIFY_BACKEND", "lark").strip().lower()
+    if backend == "wecom":
+        from adapters.notify import WecomOutboxNotifier
+        sender = WecomOutboxNotifier(source="share_intake")
+        # Both WeCom intake routes are private messages to the same owner bot.
+        return {"secretary": (sender, "owner"), "link": (sender, "owner")}
+    if backend != "lark":
+        raise ValueError("ASSISTHUB_NOTIFY_BACKEND must be 'lark' or 'wecom'")
+
     from adapters.lark_status.lark import LarkClient
-    env, domain = os.environ, os.environ.get("FEISHU_DOMAIN") or "lark"
+    domain = os.environ.get("FEISHU_DOMAIN") or "lark"
     out = {}
     if env.get("FEISHU_APP_ID") and env.get("FEISHU_APP_SECRET"):
         out["secretary"] = (LarkClient(env["FEISHU_APP_ID"], env["FEISHU_APP_SECRET"], domain),
@@ -47,4 +57,5 @@ def main(argv=None):
     return 2
 
 
-sys.exit(main())
+if __name__ == "__main__":
+    sys.exit(main())

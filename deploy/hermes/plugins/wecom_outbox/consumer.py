@@ -2,13 +2,16 @@
 from __future__ import annotations
 
 import asyncio
+from datetime import datetime, timezone
 import fcntl
+import hashlib
 import json
 import logging
 import os
 from pathlib import Path
 import sqlite3
 import time
+import uuid
 
 from adapters.notify.outbox import (
     DEFAULT_SPOOL, MAX_ENVELOPE_BYTES, atomic_json, media_path, prepare_spool, validate_message,
@@ -22,6 +25,8 @@ RATE_LIMIT = 25
 MAX_ATTEMPTS = 4  # initial send plus three retries
 RETRY_DELAYS = (5, 15, 30)
 PERSIST_ATTEMPTS = 3
+PREDECESSOR_TIMEOUT = 86400
+PREDECESSOR_ALERT = '有一条消息没能发出，请到私聊找我重发。'
 
 
 def connected(adapter) -> bool:
@@ -33,6 +38,17 @@ def checked(response):
     if not isinstance(response, dict) or response.get('errcode', 0) != 0:
         raise RuntimeError('WeCom rejected outbound message')
     return response
+
+
+def body_length(value):
+    """Count characters in JSON text values without retaining a derived secret."""
+    if isinstance(value, str):
+        return len(value)
+    if isinstance(value, dict):
+        return sum(body_length(item) for item in value.values())
+    if isinstance(value, list):
+        return sum(body_length(item) for item in value)
+    return 0
 
 
 async def disk(function, *args, **kwargs):
@@ -168,7 +184,18 @@ class OutboxConsumer:
             connection.close()
         destination = self.root/folder/path.name
         atomic_json(self.root, destination.with_suffix('.receipt.json'), receipt)
-        if path.exists() or path.is_symlink():
+        if path.exists() and not path.is_symlink():
+            try:
+                envelope = json.loads(path.read_text())
+            except (OSError, ValueError):
+                envelope = None
+            if isinstance(envelope, dict) and envelope.get('sensitive') is True:
+                envelope['body'] = {'redacted':True, 'length':body_length(envelope.get('body'))}
+                atomic_json(self.root, destination, envelope)
+                path.unlink()
+            else:
+                os.replace(path, destination)
+        elif path.is_symlink():
             os.replace(path, destination)
         state['pending'].pop(path.stem, None)
         self._save(state)
@@ -299,6 +326,56 @@ class OutboxConsumer:
                 return json.loads(receipt_path.read_text())
         return None
 
+    def _predecessor_status(self, mid, current_id=None):
+        """Resolve dependencies and dedupe aliases, rejecting any after-chain cycle."""
+        chain = [current_id] if current_id else []
+        positions = {current_id:0} if current_id else {}
+        pending = False
+        while mid not in positions:
+            positions[mid] = len(chain)
+            chain.append(mid)
+            receipt = self._recover(self.root/'new'/f'{mid}.json')
+            if receipt is None:
+                new_path = self.root/'new'/f'{mid}.json'
+                if not new_path.exists():
+                    return ('waiting' if pending else 'missing'), None
+                pending = True
+                message, _ = self._read_message(new_path)
+                if message is None or not message.get('after'):
+                    return 'waiting', None
+                mid = message['after']
+                continue
+            status = receipt['status']
+            if status == 'deduplicated':
+                mid = receipt.get('duplicate_of')
+                if not isinstance(mid, str):
+                    return 'failed', None
+                # Legacy receipts are untrusted filesystem input too.
+                uuid.UUID(mid)
+                continue
+            if status != 'sent':
+                chain_head = (receipt.get('predecessor_chain_head') or
+                              receipt.get('predecessor_cycle') or mid)
+                return 'failed', chain_head
+            return ('waiting' if pending else 'sent'), None
+        cycle = chain[positions[mid]:]
+        cycle_key = 'cycle:' + hashlib.sha256('\0'.join(sorted(cycle)).encode()).hexdigest()
+        return 'failed', cycle_key
+
+    def _queue_predecessor_alert(self, message, identity=None):
+        # One permanent id per predecessor or cycle, independent of the 24h
+        # logical-dedupe window. Publish before the child's terminal receipt so a crash cannot
+        # lose the alert; replay checks the ordinary durable id journal.
+        identity = identity or message['after']
+        mid = str(uuid.uuid5(uuid.NAMESPACE_URL, 'assisthub:wecom:predecessor-alert:' + identity))
+        path = self.root/'new'/f'{mid}.json'
+        if path.exists() or self._recover(path):
+            return
+        alert = {'v':1, 'id':mid, 'created_at':datetime.fromtimestamp(self.clock(), timezone.utc).isoformat(),
+                 'kind':'markdown', 'to':message['to'], 'dedupe_key':None,
+                 'body':{'content':PREDECESSOR_ALERT}, 'source':'wecom_outbox'}
+        atomic_json(self.root, path, alert)
+
     async def _process(self, path, state):
         receipt = await disk(self._recover, path)
         if receipt:
@@ -308,6 +385,21 @@ class OutboxConsumer:
         if message is None:
             await self._complete(path, self._receipt(path, invalid, 'rejected'), state)
             return
+        if message.get('after'):
+            predecessor, cycle_key = await disk(self._predecessor_status, message['after'], path.stem)
+            if predecessor == 'missing':
+                age = self.clock()-datetime.fromisoformat(message['created_at']).timestamp()
+                predecessor = 'failed' if age >= PREDECESSOR_TIMEOUT else 'waiting'
+            if predecessor == 'waiting':
+                return
+            if predecessor == 'failed':
+                chain_head = cycle_key or message['after']
+                await disk(self._queue_predecessor_alert, message, chain_head)
+                receipt = self._receipt(path, message, 'failed')
+                receipt['reason'] = 'predecessor_failed'
+                receipt['predecessor_chain_head'] = chain_head
+                await self._complete(path, receipt, state)
+                return
         duplicate = await disk(self._duplicate, message)
         if duplicate:
             await self._complete(path, self._receipt(path, message, 'deduplicated', duplicate_of=duplicate), state)

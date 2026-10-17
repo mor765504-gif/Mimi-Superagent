@@ -49,6 +49,43 @@ class WriterTests(unittest.TestCase):
         self.assertEqual(messages[0]['to'], 'chat:abc')
         self.assertEqual(messages[1]['body'], {'path':str(media), 'filename':'report.pdf'})
 
+    def test_after_is_published_for_every_kind(self):
+        predecessor = self.notifier.send_markdown('first')
+        media = self.root/'file.bin'
+        media.write_bytes(b'data')
+        for method, value in [(self.notifier.send_markdown, 'second'),
+                              (self.notifier.send_card, {'card_type':'text_notice'}),
+                              (self.notifier.send_file, media), (self.notifier.send_image, media)]:
+            with self.subTest(method=method.__name__):
+                mid = method(value, after=predecessor)
+                message = json.loads((self.spool/'new'/f'{mid}.json').read_text())
+                self.assertEqual(message['after'], predecessor)
+
+    def test_invalid_after_is_rejected_without_publishing(self):
+        for predecessor in ['', '../outside', 1, [], 'not-a-uuid']:
+            with self.subTest(after=predecessor), self.assertRaises(ValueError):
+                self.notifier.send_markdown('second', after=predecessor)
+        self.assertEqual(list((self.spool/'new').iterdir()), [])
+
+    def test_sensitive_flag_is_optional_and_written_for_all_kinds(self):
+        media = self.root/'sensitive.bin'
+        media.write_bytes(b'data')
+        cases = [(self.notifier.send_markdown, 'approval code 123456'),
+                 (self.notifier.send_card, {'card_type':'text_notice'}),
+                 (self.notifier.send_file, media), (self.notifier.send_image, media)]
+        for method, value in cases:
+            with self.subTest(method=method.__name__):
+                mid = method(value, sensitive=True)
+                message = json.loads((self.spool/'new'/f'{mid}.json').read_text())
+                self.assertTrue(message['sensitive'])
+        ordinary = self.notifier.send_markdown('ordinary')
+        self.assertNotIn('sensitive', json.loads((self.spool/'new'/f'{ordinary}.json').read_text()))
+
+    def test_sensitive_flag_must_be_boolean(self):
+        with self.assertRaises(ValueError):
+            self.notifier.send_markdown('secret', sensitive='yes')
+        self.assertEqual(list((self.spool/'new').iterdir()), [])
+
     def test_invalid_rejected_before_publish(self):
         for call in [lambda: self.notifier.send_markdown('x'*4001),
                      lambda: self.notifier.send_markdown('x', to='abc'),
