@@ -40,6 +40,7 @@ CONFIG_KEYS = {
     "ASSISTHUB_SPOOL_DIR": "Adapter durable spool root; one subdirectory per source.",
     "ASSISTHUB_CORE_SOCKET": "Unix socket of the single-writer Core process.",
     "ASSISTHUB_FEISHU_ALLOWLIST": "Comma-separated Feishu open_ids allowed to DM the bot.",
+    "ASSISTHUB_WECOM_OWNER_USERID": "Single host-configured WeCom owner userid allowed in dm only; empty denies all; group chats always denied. Never model/caller authority.",
     "ASSISTHUB_LEGACY_API_BASE": "Transition only: existing assisthub-api base URL for read-through tools.",
     "ASSISTHUB_LEGACY_API_TOKEN": "Transition only: bearer token for the legacy API (secret; never in Git).",
     "ASSISTHUB_MCP_FIXTURES": "Tests/offline only: canned tool responses; must never be set in production.",
