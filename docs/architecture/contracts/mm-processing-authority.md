@@ -128,13 +128,13 @@ payload = {
   consent: {
     kind: explicit_processing_approval,
     event_id: <actual native approval event>,
-    action: transcribe_audio
+    action: <exact binding.operation>
   }
 }
 signature purpose = processing_issue
 ```
 
-This client checks the shape, exact binding, ASR operation, consent shape and
+This client checks the shape, exact binding, frozen operation, consent shape and
 non-widening action subset; it forwards the signed credential unchanged. It does
 not sign, verify a MAC, establish that an event actually happened or issue a
 recovery dispatch claim. B07 owns native signing and authenticated event provenance;
@@ -199,3 +199,107 @@ response branch does not fully support these routes. T1 owns real host socket
 verification. Local tests use mocked BrokerClient responses and synthetic providers;
 no socket bind, real native signature, real issuer, provider call or deployment is
 claimed by this package.
+
+
+## 第①步：冻结的 operation 与绑定对象（2026-10-19）
+
+唯一授权端口是 `service.ProcessingAuthority`，宿主 broker client 是
+`production.ProcessingBrokerAuthority`。binding 顶层字段**精确**为
+`{contract, principal, material_ref, operation, arguments_sha256, attempt_id, store_epoch}`；
+`principal` 精确为 `{owner,chat,profile,host,task}`，`contract='MM-PROCESS/1'`。
+完整 MaterialRef 为 `{source_ref,revision,sha256,mime,original_name,blob_ref,fetched_at,locators,kind}`。
+grant 仍精确为 `{ticket,binding,allowed_actions}`，decision 仍精确为 `{allowed:true}`。
+PID、deadline 不增加到这些结构中。read/upload 票据不能签发 processing 权限。
+
+operation 仅接受以下三个完整工具名，不接受 asr/ocr 别名、前缀或通配符。
+`consent.action` 必须逐字等于本次 `binding.operation`，ASR 票据不可转用于其他操作。
+下表是签发及未来调用方必须遵守的范围，不表示三条 provider 调用方已全部接通。
+
+| operation | 独立宿主明确签发的 allowed_actions | 必须绑定的对象 |
+|---|---|---|
+| `transcribe_audio` | start 为 dispatch+release，需轮询时另加 resume；续接为 resume+release | 原始音频、完整规范化 MCP 参数、既有精确 attempt；ASR 原有行为不变 |
+| `inspect_visual` | start 为 dispatch+release；恢复缓存为 resume+release，禁止重发 | 原始图像、question/options、精确 attempt；同步 UNKNOWN 无远端 ID 只能对账 |
+| `parse_document` | PDF OCR 每批 start 为 dispatch+release；恢复为 resume+release；父汇总仅 release | 原始 PDF、精确派生页批次、独立 child attempt；父授权不自动下放 |
+
+`parse_document` 的 processing operation **只指 PDF provider OCR 分支**；原生本地解析不需要
+processing grant。vision/PDF 接线留在第②③步，MCP 继续关闭它们的 provider 分支；原生
+PDF 解析保持可用。第①步只扩展 binding/consent 校验及合同，未加入 vision task 校验器、
+PDF 批次签发器或新的 provider 入口。
+
+ASR/vision 的 `arguments_sha256` 是完整规范化 MCP 参数的 canonical JSON 摘要。
+PDF 子 grant 的规范参数固定为：
+
+```text
+{
+  mcp_arguments: <完整规范化 MCP 参数，包括 material_ref/options>,
+  processing_input: {
+    parent_attempt_id: <可信父 attempt>,
+    batch_index: <精确批次序号>,
+    pages: [{page: <页号>, sha256: <实际发送 PNG 字节的 SHA256>}],
+    raster: {dpi: <实际 DPI>, max_pixels: <实际像素上限>}
+  }
+}
+```
+
+整个对象进入既有 `arguments_sha256`，顶层 `material_ref` 始终保留完整原始 PDF。
+不得伪造 `kind=derived`。宿主须为每批签发精确 child attempt/envelope，在现有 job metadata
+保存不可变父子关系与页清单；字符串拼接 child ID 不构成授权。页号、PNG 摘要、批次、
+父 attempt、raster 或 MCP 参数变化都需独立精确 grant。第③步须把此规则同时接到
+签发端与真实调用验证端；本步测试仅证明摘要绑定和替换拒绝，不证明实际 PDF 栅格/发送。
+逐批独立 operation 顺序执行，汇总前 fresh 父 release；不得打开任意嵌套 operation。
+
+## Invocation 的 PID、期限与一次领取
+
+可信宿主配置 `processing_grant_ttl_s`，缺省 **600 秒**；仅接受有限的正 int/float，
+上限 3600 秒，bool/字符串/null/非有限值/非正值均拒绝。配置来自宿主 JSON 或可信 ctx，
+不从模型参数、信封或 grant 提取。`_processing_host_ports` 将配置注入 broker 与 ctx。
+
+`production.ProcessingBrokerAuthority._Lifetime` 在创建时记录 PID 和 `time.monotonic()+ttl`。
+`ProcessingBrokerAuthority` 记录宿主 client 的期限；`ProcessingAuthority` 同时保护
+包括合成/注入端口在内的 invocation。每次 begin/check/release 的 RPC **前后**均检查：
+跨 PID 或 `now >= deadline` 拒绝；等待 issuer 导致到期也不能接受返回值。两者同时存在时
+以较早到期者为界，包装 client 不会延长宿主期限。这些值只驻内存、不落盘、不跨进程传递。
+重启须 fresh begin；本地期限不替代独立 issuer 对期限、撤销、签发证明的当前校验。
+
+`ProcessingJobStore.claim_dispatch` 在底层 claim 调用**之前**置
+`_dispatch_consumed=True`，异常也不清除；同 invocation 再次 claim 明确拒绝。
+只有底层 claim 正常返回后才置 `_dispatch_claimed=True`；不确定时 provider scope 拒绝发送，
+交现有恢复流程。`check(dispatch)` 可重复调用，不消费资格或计作发送。
+
+持久顺序保持原有 **claim_dispatch → unknown/phase=submitting → provider_call → request/submit**。
+不增加第二账本，也不修改 MMRecoveryGuard。claim 与 job create 是两次既有提交；
+中间进程退出或丢失 acknowledgement 后，原控制记录仍阻止重启重发。
+missing/UNKNOWN 无远端 ID 只对账。领取后撤销会阻断 provider，领取资格不回退。
+running/UNKNOWN 可在当前 release 允许时发布真实进度；进度不能冒充完成产物。
+缓存/完成状态也必须通过当前 resume/release，不能绕过撤销。
+
+## 与 #322 的合并依据
+
+吸收 #322 的逐维身份/材料/operation/attempt/epoch 绑定、read 不晋升 processing、
+当前撤销、进程绑定、期限、一次预留、预留异常不重试、预留后撤销、UNKNOWN 只对账与
+完成结果仍需当前授权的语义。A 的完整 principal/material、参数摘要和合同版本更精确，
+不新增 B 的 task/source/hash 顶层别名。PID/期限属于 invocation 有效性，不属于业务 binding。
+
+不保留独立四回调模块：授权职责已由唯一 ProcessingAuthority/broker client 承接，
+持久 reserve/status 已由 MMJobStore/现有恢复机制承接；再保留一份会形成双端口和第二账本。
+旧的“UNKNOWN 一律不能 release”断言按批准设计替换为“合法进度可发布，但不能冒充完成产物”。
+原测试名称未实际覆盖 changed attempt，本次补入；另补 claim 已落盘后真实进程退出、
+新磁盘 store 零发送，以及 claim 异常后同 invocation 拒绝再尝试/发送。
+
+下表旧名及新名均省略 `test_` 前缀；新名统一加 `egress_` 保留可追溯性。
+A=`adapters/multimodal/tests/test_processing_authority.py`，
+H=`adapters/multimodal/tests/test_processing_host.py`，R=`adapters/multimodal/tests/test_recovery.py`。
+
+| #322 原测试 | 去向 | 新测试 |
+|---|---|---|
+| one_durable_dispatch_then_read_only_reconciliation_and_bound_release | A | egress_one_durable_dispatch_then_read_only_reconciliation_and_bound_release |
+| read_ticket_does_not_grant_egress_and_no_reservation_occurs | A | egress_read_ticket_does_not_grant_egress_and_no_reservation_occurs |
+| exact_identity_operation_and_store_epoch_are_bound | A | egress_exact_identity_operation_and_store_epoch_are_bound |
+| current_revocation_denies_resume_and_result_release | A | egress_current_revocation_denies_resume_and_result_release |
+| old_attempt_and_expired_or_revoked_ticket_refuse | H | egress_old_attempt_and_expired_or_revoked_ticket_refuse |
+| revocation_during_durable_reservation_denies_provider_dispatch | R | egress_revocation_during_durable_reservation_denies_provider_dispatch |
+| unknown_reservation_failure_not_retried | R | egress_unknown_reservation_failure_not_retried |
+| forked_process_and_invalid_claims_fail_closed | H | egress_forked_process_and_invalid_claims_fail_closed |
+
+以上是离线合成授权/provider 加真实磁盘生命周期的覆盖；不证明 native 签名、Core issuer、
+真实 broker socket、真实 provider、部署或用户验收。原合同的剩余真实 gate 继续有效。

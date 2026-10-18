@@ -1295,3 +1295,115 @@ class ShareCompatibilityTests(unittest.TestCase):
                 store.save(ProviderJob('missing','missing',None,'local','x','unknown',(),()),{})
             self.assertIsNone(store.load('absent'))
             self.assertFalse((root/'mm-domain.json').exists())
+
+
+def process_processing_claim_crash(root, control, ref_dict, identity):
+    """Exit after the real claim, before a job row/provider effect exists."""
+    import os
+    from .test_processing_authority import Authority
+    from adapters.multimodal.job_store import ProcessingJobStore
+    ref = MaterialRef.from_dict(ref_dict)
+    ctx = dict(identity, job_store=p.MMJobStore(root, control_root=control),
+               processing_authority=Authority())
+    store = ProcessingJobStore(ctx, ref, 'transcribe_audio',
+        dict(material_ref=ref_dict, options={}), {'synthetic': True})
+    with store.invocation(), store.operation(attempt_id=store.attempt_id, kind='start'):
+        store.claim_dispatch(store.attempt_id)
+        os._exit(0)
+
+
+class ProcessingClaimRecoveryTests(unittest.TestCase):
+    from . import test_processing_authority as fixtures
+    setUp = fixtures.ProcessingTests.setUp
+    call = fixtures.ProcessingTests.call
+    cap = fixtures.ProcessingTests.cap
+    assert_denied = fixtures.ProcessingTests.assert_denied
+
+    def processing_store(self):
+        from adapters.multimodal.job_store import ProcessingJobStore
+        return ProcessingJobStore(self.ctx, self.ref, 'transcribe_audio',
+            dict(material_ref=self.ref.to_dict(), options={}), {'synthetic': True})
+
+    def test_egress_unknown_reservation_failure_not_retried(self):
+        # Both failure before commit and lost acknowledgement after a durable
+        # commit must consume this invocation, never retry the lower claim.
+        for committed in (False, True):
+            attempt = self.ctx['attempt_id']
+            if committed:
+                attempt += '-committed'; self.ctx['attempt_id'] = attempt
+                self.store.guard.authorize_attempt(attempt)
+            store = self.processing_store()
+            claim = self.store.claim_dispatch
+            def fail(attempt_id):
+                if committed: claim(attempt_id)
+                raise OSError('indeterminate')
+            with store.invocation(), store.operation(attempt_id=attempt, kind='start'):
+                with patch.object(self.store, 'claim_dispatch', side_effect=fail) as lower:
+                    with self.assertRaises(OSError): store.claim_dispatch(attempt)
+                    with self.assertRaisesRegex(PermissionError, 'consumed'): store.claim_dispatch(attempt)
+                    with self.assertRaisesRegex(PermissionError, 'claim_unknown'):
+                        with store.provider_call(): self.provider.calls += 1
+                    self.assertEqual(lower.call_count, 1)
+            self.assertEqual(self.provider.calls, 0)
+        # A new real disk-store instance cannot resend an attempt whose claim
+        # committed but whose acknowledgement (and job row) were lost.
+        self.assertIsNone(self.store.load(attempt))
+        restarted = p.MMJobStore(self.root, control_root=self.control)
+        result = self.call(job_store=restarted)
+        self.assertIn(result['status'], ('unknown', 'unavailable', 'needs_authorization'))
+        resumed = self.call({'job_ref': attempt}, job_store=restarted)
+        self.assertEqual(self.cap(resumed)['status'], 'unknown', resumed)
+        self.assertEqual((self.provider.calls, self.provider.polls), (0, 0))
+
+    def test_egress_revocation_during_durable_reservation_denies_provider_dispatch(self):
+        original = self.store.claim_dispatch
+        def revoke(attempt):
+            original(attempt)
+            self.authority.revoked = True
+        with patch.object(self.store, 'claim_dispatch', side_effect=revoke) as claim:
+            self.assert_denied(self.call())
+            self.assertEqual(claim.call_count, 1)
+        self.assertEqual(self.provider.calls, 0)
+        row = self.store.load(self.ctx['attempt_id'])
+        self.assertEqual((row[0].state, row[1]['phase']), ('unknown', 'submitting'))
+        self.authority.revoked = False
+        restarted = p.MMJobStore(self.root, control_root=self.control)
+        for options in ({}, {'job_ref': self.ctx['attempt_id']}):
+            result = self.call(options, job_store=restarted)
+            self.assertEqual(self.cap(result)['status'], 'unknown', result)
+        self.assertEqual((self.provider.calls, self.provider.polls), (0, 0))
+
+    def test_claim_checks_are_repeatable_and_only_one_successful_claim(self):
+        store = self.processing_store()
+        with store.invocation(), store.operation(attempt_id=store.attempt_id, kind='start'):
+            with patch.object(self.store, 'claim_dispatch', wraps=self.store.claim_dispatch) as claim:
+                store._check('dispatch'); store._check('dispatch')
+                store.claim_dispatch(store.attempt_id)
+                store._check('dispatch'); store._check('dispatch')
+                with self.assertRaisesRegex(PermissionError, 'consumed'):
+                    store.claim_dispatch(store.attempt_id)
+                self.assertEqual(claim.call_count, 1)
+
+    def test_claim_after_process_crash_restarts_with_zero_resends(self):
+        identity = {key: self.ctx[key] for key in (
+            'owner_ref', 'chat_id', 'profile_ref', 'host_ref', 'task_ref', 'attempt_id')}
+        ctx = multiprocessing.get_context('spawn')
+        process = ctx.Process(target=process_processing_claim_crash,
+            args=(str(self.root), str(self.control), self.ref.to_dict(), identity))
+        process.start(); process.join(8)
+        if process.is_alive():
+            process.terminate(); process.join(3)
+            self.fail('claim crash child did not exit')
+        self.assertEqual(process.exitcode, 0)
+        self.assertIsNone(self.store.load(self.ctx['attempt_id']))
+        restarted = p.MMJobStore(self.root, control_root=self.control)
+        with patch.object(restarted, 'claim_dispatch', wraps=restarted.claim_dispatch) as claim:
+            first = self.call(job_store=restarted)
+            self.assertIn(first['status'], ('unknown', 'unavailable', 'needs_authorization'))
+            # The existing control record, not a new ledger or memory flag,
+            # rejects the restarted first-send claim.
+            self.assertEqual(claim.call_count, 1)
+            resumed = self.call({'job_ref': self.ctx['attempt_id']}, job_store=restarted)
+            self.assertEqual(self.cap(resumed)['status'], 'unknown', resumed)
+            self.assertEqual(claim.call_count, 1)
+        self.assertEqual((self.provider.calls, self.provider.polls), (0, 0))

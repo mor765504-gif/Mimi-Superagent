@@ -35,6 +35,8 @@ class ProcessingJobStore:
         self.attempt_id = self._resume or ctx.get('attempt_id')
         self._op = None
         self._runner_action = None
+        self._dispatch_consumed = False
+        self._dispatch_claimed = False
         self._bound = source.for_invocation(material_ref=material_ref, release_result=self._release)
 
     @contextmanager
@@ -52,8 +54,9 @@ class ProcessingJobStore:
                 self._origin = processing_binding(self._ctx, self.material_ref, self._tool,
                     origin_arguments, self.attempt_id, op.store_epoch)
                 row = self.load(self.attempt_id)
-                self._authority = ProcessingAuthority(self._ctx.get('processing_authority'),
-                                                     self._envelope, binding)
+                self._authority = ProcessingAuthority(
+                    self._ctx.get('processing_authority'), self._envelope, binding,
+                    grant_ttl_s=self._ctx.get('processing_grant_ttl_s', 600))
                 self._authority.require('release')
                 self._check('resume' if self._resume or row is not None else 'dispatch')
                 yield self
@@ -139,8 +142,16 @@ class ProcessingJobStore:
         self._active(attempt_id)
         if self._runner_action != 'dispatch' or self._resume:
             raise PermissionError('processing_dispatch_denied')
+        if self._dispatch_consumed:
+            raise PermissionError('processing_dispatch_consumed')
         self._check('dispatch')
-        return self._bound.claim_dispatch(attempt_id)
+        # Consume BEFORE calling the durable claim: an exception may mean the
+        # commit succeeded but its acknowledgement was lost. Never clear this
+        # marker, retry the claim or send from this invocation on uncertainty.
+        self._dispatch_consumed = True
+        result = self._bound.claim_dispatch(attempt_id)
+        self._dispatch_claimed = True
+        return result
 
     @contextmanager
     def provider_call(self):
@@ -151,6 +162,8 @@ class ProcessingJobStore:
     def check_provider(self, action=None):
         if self._runner_action is None or action is not None and action != self._runner_action:
             raise PermissionError('processing_provider_scope_required')
+        if self._runner_action == 'dispatch' and not self._dispatch_claimed:
+            raise PermissionError('processing_dispatch_claim_unknown')
         self._check(self._runner_action)
 
     def result_material_ref(self, attempt_id):

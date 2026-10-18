@@ -606,6 +606,99 @@ class ProcessingTests(unittest.TestCase):
         self.assertEqual(self.provider.calls, 0)
         self.assertNotIn('SYNTHETIC PRIVATE', json.dumps(result))
 
+    def test_egress_one_durable_dispatch_then_read_only_reconciliation_and_bound_release(self):
+        self.provider.ambiguous = True
+        with patch.object(self.store, 'claim_dispatch', wraps=self.store.claim_dispatch) as claim:
+            first = self.call()
+            self.assertEqual(self.cap(first)['status'], 'unknown', first)
+            self.assertFalse(self.cap(first).get('evidence_refs'))
+            self.assertIsNone(self.cap(first)['data']['provider_result'])
+            self.assertNotIn('transcript_clean', self.cap(first)['data'])
+            row = self.store.load(self.ctx['attempt_id'])
+            self.assertEqual(row[0].state, 'unknown')
+            self.assertIsNone(row[0].provider_job_id)
+            self.provider.ambiguous = False
+            again = self.call({'job_ref': self.ctx['attempt_id']},
+                job_store=p.MMJobStore(self.root, control_root=self.control))
+            self.assertEqual(self.cap(again)['status'], 'unknown', again)
+            self.assertFalse(self.cap(again).get('evidence_refs'))
+            self.assertIsNone(self.cap(again)['data'].get('provider_result'))
+            self.assertNotIn('transcript_clean', self.cap(again)['data'])
+            self.assertFalse(self.cap(again)['data']['job']['artifact_refs'])
+            self.assertFalse(self.store.load(self.ctx['attempt_id'])[0].artifact_refs)
+            self.assertEqual((self.provider.calls, self.provider.polls, claim.call_count), (1, 0, 1))
+        # A different, explicitly issued attempt may complete; UNKNOWN is never
+        # upgraded to a finished artifact by a current release decision alone.
+        self.store.guard.authorize_attempt('fresh-completion')
+        complete = self.call(attempt_id='fresh-completion')
+        self.assertEqual(complete['status'], 'ok', complete)
+        self.assertTrue(self.cap(complete)['evidence_refs'])
+        self.authority.revoked = True
+        self.assert_denied(self.call({'job_ref': 'fresh-completion'}))
+        self.assertEqual(self.provider.calls, 2)
+
+    def test_egress_read_ticket_does_not_grant_egress_and_no_reservation_occurs(self):
+        with patch.object(self.store, 'claim_dispatch', wraps=self.store.claim_dispatch) as claim:
+            for envelope in (None, {}):
+                result = m.call_tool('transcribe_audio', dict(material_ref=self.ref.to_dict(),
+                    _processing_turn=envelope), host_ctx=self.ctx)
+                self.assert_denied(result)
+            self.authority.actions = ['read']
+            self.assert_denied(self.call())
+            self.assert_denied(self.call(processing_authority=None))
+            self.assertEqual((claim.call_count, self.provider.calls), (0, 0))
+
+    def test_egress_exact_identity_operation_and_store_epoch_are_bound(self):
+        from adapters.multimodal.service import ProcessingAuthority, processing_binding
+        args = dict(material_ref=self.ref.to_dict(), options={})
+        binding = processing_binding(self.ctx, self.ref, 'transcribe_audio', args,
+            self.ctx['attempt_id'], self.store.guard.status()['store_epoch'])
+        variants = []
+        for key in ('owner', 'chat', 'profile', 'host', 'task'):
+            value = deepcopy(binding); value['principal'][key] = 'other'; variants.append(value)
+        for key, other in (('source_ref', {'source_id': 'other'}), ('sha256', 'b'*64)):
+            value = deepcopy(binding); value['material_ref'][key] = other; variants.append(value)
+        for key in ('operation', 'attempt_id', 'store_epoch', 'arguments_sha256'):
+            value = deepcopy(binding); value[key] = 'other'; variants.append(value)
+        with patch.object(self.store, 'claim_dispatch', wraps=self.store.claim_dispatch) as claim:
+            for value in variants:
+                self.authority.mutate = lambda b, v=value: v
+                self.assert_denied(self.call())
+            self.assertEqual((claim.call_count, self.provider.calls), (0, 0))
+        # PDF child identity remains in the canonical arguments digest; no
+        # derived MaterialRef or additional top-level binding field is invented.
+        pdf = replace(self.ref, mime='application/pdf', original_name='original.pdf')
+        params = dict(mcp_arguments=dict(material_ref=pdf.to_dict(), options={}),
+            processing_input=dict(parent_attempt_id='parent', batch_index=0,
+                pages=[dict(page=1, sha256='a'*64)], raster=dict(dpi=100, max_pixels=1000000)))
+        original = processing_binding(self.ctx, pdf, 'parse_document', params, 'child', 'epoch')
+        self.authority.mutate = lambda b: original
+        for field, other in (('parent_attempt_id', 'other'), ('batch_index', 1),
+                ('pages', [dict(page=2, sha256='a'*64)]),
+                ('pages', [dict(page=1, sha256='b'*64)]),
+                ('raster', dict(dpi=101, max_pixels=1000000))):
+            changed = deepcopy(params); changed['processing_input'][field] = other
+            requested = processing_binding(self.ctx, pdf, 'parse_document', changed, 'child', 'epoch')
+            self.assertNotEqual(original['arguments_sha256'], requested['arguments_sha256'])
+            with self.assertRaises(PermissionError):
+                ProcessingAuthority(self.authority, {'synthetic': True}, requested)
+        self.assertEqual(self.provider.calls, 0)
+
+    def test_egress_current_revocation_denies_resume_and_result_release(self):
+        from adapters.multimodal.service import ProcessingAuthority, processing_binding
+        first = self.call()
+        self.assertEqual(first['status'], 'ok', first)
+        binding = processing_binding(self.ctx, self.ref, 'transcribe_audio',
+            dict(material_ref=self.ref.to_dict(), options={}), self.ctx['attempt_id'],
+            self.store.guard.status()['store_epoch'])
+        guard = ProcessingAuthority(self.authority, {'synthetic': True}, binding)
+        self.authority.revoked = True
+        for action in ('dispatch', 'resume', 'release'):
+            with self.subTest(action=action), self.assertRaises(PermissionError): guard.check(action)
+        with self.assertRaises(PermissionError): guard.release()
+        self.assert_denied(self.call({'job_ref': self.ctx['attempt_id']}))
+        self.assertEqual(self.provider.calls, 1)
+
 
 if __name__ == '__main__':
     unittest.main()

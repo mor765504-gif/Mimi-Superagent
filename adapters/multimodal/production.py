@@ -109,11 +109,28 @@ class ProcessingHostContext:
 
 class ProcessingBrokerAuthority:
     """Frozen D-MM1 processing routes; no issuer/signing or ambient read grant."""
-    def __init__(self, path):
+
+    class _Lifetime:
+        """Host/invocation-local validity; never serialized or sent to the broker."""
+        def __init__(self, ttl_s=600):
+            if (type(ttl_s) not in (int, float) or not math.isfinite(ttl_s)
+                    or not 0 < ttl_s <= 3600):
+                raise ValueError('processing_grant_ttl_s_invalid')
+            self._pid = os.getpid()
+            self._deadline = time.monotonic() + ttl_s
+
+        def check(self):
+            if os.getpid() != self._pid:
+                raise PermissionError('processing_process_changed')
+            if time.monotonic() >= self._deadline:
+                raise PermissionError('processing_grant_expired')
+
+    def __init__(self, path, *, grant_ttl_s=600):
         from adapters.secretary_school.broker import BrokerClient
         if (not isinstance(path, str) or not path or not Path(path).is_absolute()
                 or '..' in Path(path).parts or '\x00' in path):
             raise ValueError('processing_authority_broker_required')
+        self._lifetime = self._Lifetime(grant_ttl_s)
         self.client = BrokerClient(path, timeout=2)
 
     @staticmethod
@@ -122,7 +139,7 @@ class ProcessingBrokerAuthority:
                 'contract', 'principal', 'material_ref', 'operation',
                 'arguments_sha256', 'attempt_id', 'store_epoch'}
                 or binding['contract'] != 'MM-PROCESS/1'
-                or binding['operation'] != 'transcribe_audio'
+                or binding['operation'] not in ('transcribe_audio', 'inspect_visual', 'parse_document')
                 or not isinstance(binding['principal'], dict)
                 or set(binding['principal']) != {'owner', 'chat', 'profile', 'host', 'task'}
                 or not all(isinstance(v, str) and v.strip() for v in (
@@ -131,15 +148,20 @@ class ProcessingBrokerAuthority:
                 or len(binding['arguments_sha256']) != 64
                 or any(c not in '0123456789abcdef' for c in binding['arguments_sha256'])):
             raise PermissionError('processing_binding_required')
-        MaterialRef.from_dict(binding['material_ref']).validate()
+        try:
+            MaterialRef.from_dict(binding['material_ref']).validate()
+        except (TypeError, ValueError, KeyError):
+            raise PermissionError('processing_binding_required') from None
 
     def _call(self, operation, args):
+        self._lifetime.check()
         try:
             # Frozen by T1: separate routes and an empty OUTER credential.
             # The native signed processing_issue credential is in envelope.
             response = self.client.call_sync('processing_' + operation, args, {})
         except Exception:
             raise MaterialAuthorityUnavailable('current_processing_authority_unavailable') from None
+        self._lifetime.check()
         if not isinstance(response, dict) or 'data' not in response:
             raise MaterialAuthorityUnavailable('invalid_processing_authority_response')
         if response.get('status') == 'needs_authorization':
@@ -166,7 +188,7 @@ class ProcessingBrokerAuthority:
                 or len(actions) != len(set(actions))
                 or not isinstance(consent, dict) or set(consent) != {'kind', 'event_id', 'action'}
                 or consent['kind'] != 'explicit_processing_approval'
-                or consent['action'] != 'transcribe_audio'
+                or consent['action'] != binding['operation']
                 or not isinstance(consent['event_id'], str) or not consent['event_id'].strip()):
             raise PermissionError('processing_envelope_binding_mismatch')
         # Shape/equality checks do not verify the credential or actual event.
@@ -208,7 +230,10 @@ def _processing_host_ports(config, context):
         raise PermissionError('processing_host_identity_mismatch')
     if config.get('task_ref') is not None and config['task_ref'] != context.task_ref:
         raise PermissionError('processing_host_task_mismatch')
-    return dict(values, processing_authority=ProcessingBrokerAuthority(config.get('processing_authority_broker')),
+    ttl = config.get('processing_grant_ttl_s', 600)
+    return dict(values, processing_grant_ttl_s=ttl,
+                processing_authority=ProcessingBrokerAuthority(
+                    config.get('processing_authority_broker'), grant_ttl_s=ttl),
                 processing_gate='broker_client_wired_native_issuer_unverified')
 
 

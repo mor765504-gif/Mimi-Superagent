@@ -3,7 +3,7 @@ from copy import deepcopy
 import hashlib
 import json
 
-from .production import MaterialAuthorityUnavailable
+from .production import MaterialAuthorityUnavailable, ProcessingBrokerAuthority
 
 
 class ProcessingAuthorityUnavailable(MaterialAuthorityUnavailable):
@@ -20,7 +20,7 @@ def arguments_sha256(arguments):
 
 
 def processing_binding(ctx, material_ref, tool, arguments, attempt_id, store_epoch):
-    if tool != 'transcribe_audio':
+    if tool not in ('transcribe_audio', 'inspect_visual', 'parse_document'):
         raise PermissionError('processing_operation_unsupported')
     principal = {name: ctx.get(key) for name, key in (
         ('owner', 'owner_ref'), ('chat', 'chat_id'), ('profile', 'profile_ref'),
@@ -37,7 +37,9 @@ def processing_binding(ctx, material_ref, tool, arguments, attempt_id, store_epo
 
 class ProcessingAuthority:
     """One invocation's immutable exact grant; every effect uses a fresh decision."""
-    def __init__(self, port, envelope, binding):
+    def __init__(self, port, envelope, binding, *, grant_ttl_s=600):
+        self._lifetime = ProcessingBrokerAuthority._Lifetime(grant_ttl_s)
+        ProcessingBrokerAuthority._binding(binding)
         if not all(callable(getattr(port, name, None)) for name in ('begin', 'check', 'release')):
             raise ProcessingAuthorityUnavailable('processing_authority_unconfigured')
         if not isinstance(envelope, dict) or not envelope:
@@ -60,12 +62,15 @@ class ProcessingAuthority:
         return json.loads(self._binding_json)
 
     def _call(self, method, *args, **kwargs):
+        self._lifetime.check()
         try:
-            return getattr(self._port, method)(*args, **kwargs)
+            result = getattr(self._port, method)(*args, **kwargs)
         except PermissionError:
             raise
         except Exception:
             raise ProcessingAuthorityUnavailable('current_processing_authority_unavailable') from None
+        self._lifetime.check()
+        return result
 
     def require(self, action):
         if action not in self._actions:

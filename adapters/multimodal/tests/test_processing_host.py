@@ -192,6 +192,87 @@ class ProcessingHostTests(unittest.TestCase):
             with self.assertRaises(PermissionError): self.broker().begin(unsigned, binding=self.binding)
         self.assertEqual(self.calls, [])
 
+    def test_egress_old_attempt_and_expired_or_revoked_ticket_refuse(self):
+        with patch('adapters.secretary_school.broker.BrokerClient.call_sync', side_effect=self.reply):
+            with patch.object(p.time, 'monotonic', return_value=1000):
+                broker = self.broker()
+                guard = ProcessingAuthority(broker, self.envelope, self.binding)
+            changed = dict(self.binding, attempt_id='changed-attempt')
+            with self.assertRaises(PermissionError): broker.begin(self.envelope, binding=changed)
+            before = len(self.calls)
+            with patch.object(p.time, 'monotonic', return_value=1600):
+                for use in (lambda: broker.begin(self.envelope, binding=self.binding),
+                            lambda: guard.check('dispatch'), lambda: guard.check('resume'), guard.release):
+                    with self.assertRaisesRegex(PermissionError, 'expired'): use()
+            self.assertEqual(len(self.calls), before)
+            # Fresh invocation still asks the independent issuer; revocation is
+            # never replaced by the local deadline check.
+            fresh = ProcessingAuthority(self.broker(), self.envelope, self.binding)
+        with patch('adapters.secretary_school.broker.BrokerClient.call_sync',
+                   return_value=dict(status='needs_authorization', data=None)):
+            for action in ('dispatch', 'resume', 'release'):
+                with self.assertRaises(PermissionError): fresh.check(action)
+            with self.assertRaises(PermissionError): fresh.release()
+
+    def test_egress_forked_process_and_invalid_claims_fail_closed(self):
+        with patch('adapters.secretary_school.broker.BrokerClient.call_sync', side_effect=self.reply):
+            broker = self.broker()
+            guard = ProcessingAuthority(broker, self.envelope, self.binding)
+            before = len(self.calls)
+            with patch.object(p.os, 'getpid', return_value=-1):
+                for use in (lambda: broker.begin(self.envelope, binding=self.binding),
+                            lambda: broker.check(ticket='t', binding=self.binding, action='resume'),
+                            lambda: broker.release(ticket='t', binding=self.binding),
+                            lambda: guard.check('dispatch'), guard.release):
+                    with self.assertRaisesRegex(PermissionError, 'process_changed'): use()
+            self.assertEqual(len(self.calls), before)
+            for bad in (dict(self.binding, operation='read'), dict(self.binding, extra='x'),
+                        dict(self.binding, principal={'owner': 'owner'})):
+                with self.assertRaises(PermissionError):
+                    ProcessingAuthority(broker, self.envelope, bad)
+            self.assertEqual(len(self.calls), before)
+
+    def test_operation_specific_consent_and_frozen_actions(self):
+        with patch('adapters.secretary_school.broker.BrokerClient.call_sync', side_effect=self.reply):
+            for operation in ('transcribe_audio', 'inspect_visual', 'parse_document'):
+                binding = dict(self.binding, operation=operation)
+                envelope = deepcopy(self.envelope)
+                envelope['payload'].update(binding=binding, allowed_actions=['dispatch', 'release'])
+                envelope['payload']['consent']['action'] = operation
+                guard = ProcessingAuthority(self.broker(), envelope, binding)
+                guard.check('dispatch'); guard.release()
+                for other in {'transcribe_audio', 'inspect_visual', 'parse_document', 'read'} - {operation}:
+                    envelope['payload']['consent']['action'] = other
+                    before = len(self.calls)
+                    with self.assertRaises(PermissionError): self.broker().begin(envelope, binding=binding)
+                    self.assertEqual(len(self.calls), before)
+
+    def test_host_config_deadline_and_invalid_ttl_fail_closed(self):
+        for ttl in (None, True, 0, -1, float('inf'), float('nan'), '600', 3601):
+            self.cfg.write_text(json.dumps(dict(self.config, processing_grant_ttl_s=ttl)))
+            with self.subTest(ttl=ttl), self.assertRaises(ValueError): self.host(self.identity_object())
+        self.cfg.write_text(json.dumps(dict(self.config, processing_grant_ttl_s=2)))
+        with patch.object(p.time, 'monotonic', return_value=10): ctx = self.host(self.identity_object())
+        self.assertEqual(ctx['processing_grant_ttl_s'], 2)
+        with patch.object(p.time, 'monotonic', return_value=12), \
+             patch('adapters.secretary_school.broker.BrokerClient.call_sync') as rpc:
+            with self.assertRaisesRegex(PermissionError, 'expired'):
+                ctx['processing_authority'].begin(self.envelope, binding=self.binding)
+            rpc.assert_not_called()
+
+    def test_invocation_adapter_lifetime_applies_to_injected_ports(self):
+        from .test_processing_authority import Authority
+        port = Authority()
+        with patch.object(p.time, 'monotonic', return_value=10):
+            guard = ProcessingAuthority(port, {'synthetic': True}, self.binding, grant_ttl_s=2)
+        before = len(port.events)
+        with patch.object(p.time, 'monotonic', return_value=12):
+            for use in (lambda: guard.check('dispatch'), guard.release):
+                with self.assertRaisesRegex(PermissionError, 'expired'): use()
+        with patch.object(p.os, 'getpid', return_value=-1):
+            with self.assertRaisesRegex(PermissionError, 'process_changed'): guard.check('resume')
+        self.assertEqual(len(port.events), before)
+
 
 if __name__ == '__main__':
     unittest.main()
