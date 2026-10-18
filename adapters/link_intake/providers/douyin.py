@@ -104,7 +104,7 @@ def _page_identity(text):
         if not isinstance(app, dict): raise ProviderResolutionError('unavailable')
         path = app.get('pathname')
         if path is None: continue
-        match = re.fullmatch('/video/(' + _ID + ')/?', path) if type(path) is str else None
+        match = re.fullmatch('/(?:video|note)/(' + _ID + ')/?', path) if type(path) is str else None
         if match is None: raise ProviderResolutionError('unavailable')
         identities.add(match[1])
     if len(identities) > 1: raise ProviderResolutionError('unavailable')

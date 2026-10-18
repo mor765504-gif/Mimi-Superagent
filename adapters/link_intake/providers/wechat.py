@@ -1,4 +1,4 @@
-"""Public mp.weixin.qq.com article HTML and body-image candidates only.
+"""Public WeChat wire originals plus pure full-body/offline derivation helpers.
 
 Host constructs WeChatProvider(secure_fetcher, bound_locators, clock=clock), then
 ProviderRegistry({'wechat': provider}); no registry/export edit is needed.
@@ -6,8 +6,10 @@ Shape references and synthetic/live distinctions: tests/fixtures/wechat/PROVENAN
 No account/API/signature mining, JS execution, proxy or alternative HTTP client.
 HTML is the full fetched original, not a generated text/JSON representation.
 Images are optional hints, verified only after service fetch/Core adoption.
-Audio/video/cover/forwarded-original extraction and HTTP200 private/rate semantics
-are OPEN. Unknown and verification pages fail conservatively as unavailable.
+The host-only capture path uses a per-hop identity-bound page reader and transfers
+the real stage via bind_capture; the legacy refetch path retains its strict gate.
+Audio/video/forwarded originals and HTTP200 private/rate semantics remain OPEN.
+Unknown and verification pages fail conservatively as unavailable.
 """
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
@@ -19,8 +21,10 @@ from urllib.parse import parse_qsl, urlencode, urlsplit
 
 from ..contracts import Candidate, LinkResolution, safe_url, SHARE_TTL_SECONDS
 from ..errors import ProviderResolutionError
-from ..fetch import SecureFetcher, FetchError, fingerprint, private_root
+from ..fetch import SecureFetcher, FetchError, fingerprint, private_root, open_transport
 from ..locators import EphemeralLocators
+from ..wechat_content import parse_original, to_markdown, original_completeness, render_offline
+from ..xhs_backend import probe_image
 
 PAGE_LIMIT = 8 * 1024 * 1024
 CANDIDATE_TTL = 600  # Host policy, not a claimed WeChat signed-URL expiry.
@@ -31,6 +35,16 @@ _VOID = frozenset(('area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input',
 _INERT = frozenset(('script', 'style', 'noscript', 'template'))
 _CONTROLS = frozenset(('form', 'button', 'select', 'textarea'))
 _TIME = re.compile(r'\bvar\s+(?:create_time|ct)\s*=\s*([\'"]?)([0-9]{1,12})\1\s*;')
+
+class _ContentTransport:
+    """Capture identity binds every public redirect to the requested article."""
+    def __init__(self,transport,expected):self.transport=transport;self.expected=expected
+    def open_with_deadline(self,url,addresses,*,deadline):return self.open(url,addresses,deadline=deadline)
+    def open(self,url,addresses,*,deadline=None):
+        try:
+            if _identity(url)!=self.expected:raise ValueError()
+        except ValueError:raise FetchError('page_target_refused') from None
+        return open_transport(self.transport,url,addresses,deadline)
 
 
 def _identity(url):
@@ -333,6 +347,13 @@ class WeChatProvider:
             raise ProviderResolutionError('unavailable')
         try:
             _check_identity(resolution.canonical_url, resolution.source_id)
+            captured=getattr(self,'_resolved_content',(None,None))
+            if captured[0]==resolution and captured[1]['source_snapshot_sha256']==stage.sha256:
+                # Exact once-captured wire snapshot has per-hop request identity
+                # binding. Explicit HEAD declarations must still agree; ordinary
+                # HTML optional end tags are parsed by the content dependency.
+                parse_original(self._read_stage(stage),resolution.source_id)
+                return None
             parse_article(self._read_stage(stage),
                           expected_identity=(resolution.canonical_url, resolution.source_id),
                           _strict_identity=True)
@@ -373,6 +394,10 @@ class WeChatProvider:
         # or material. The frozen vault has no per-token revoke operation.
         page_request = Candidate('article', 'web', 'text/html', 'wechat-article.html',
                                  self.locators.issue(canonical, expires), expires)
+        capture=host_ctx.get('capture_original') is True
+        # Binding follows semantic validation, so an invalid page is never a
+        # claimed capture. Use a bounded reader below for this host-only path.
+        if capture:return self._resolve_content(page_request,canonical,source_id,now,expires)
         article = parse_article(self._page_bytes(page_request, canonical), expected_identity=(canonical, source_id))
         if self.clock() >= now + timedelta(seconds=CANDIDATE_TTL):
             raise ProviderResolutionError('unavailable')
@@ -390,3 +415,59 @@ class WeChatProvider:
         return LinkResolution('wechat', source_id, canonical, 'web', article.title, article.author,
                               article.published_at, 'public', now.isoformat(),
                               (now + timedelta(seconds=SHARE_TTL_SECONDS)).isoformat(), tuple(candidates))
+
+    def _resolve_content(self,page_request,canonical,source_id,now,expires):
+        reader=SecureFetcher(self.fetcher.root,resolver=self.fetcher.resolver,transport=_ContentTransport(self.fetcher.transport,(canonical,source_id)),
+            clock=self.clock,max_bytes=min(PAGE_LIMIT,self.fetcher.max_bytes),max_redirects=self.fetcher.max_redirects,deadline=self.fetcher.deadline)
+        stage=reader.fetch(page_request,canonical)
+        try:
+            raw=self._read_stage(stage);reader.verify(stage);parsed=parse_original(raw,source_id)
+            candidates=[page_request]
+            probe_count=0;probe_remaining=100*1024*1024-stage.bytes;acquisition_gaps=[];probe_blocked=False
+            # LinkResolution wire format itself is capped at 64; full snapshot
+            # expected counts remain uncapped in describe_original.
+            for asset in parsed['assets'][:63]:
+                if not asset['url']:continue
+                mime=asset['mime'];probe=None
+                if mime is None:
+                    if probe_blocked:acquisition_gaps.append('image_probe_budget_unknown');continue
+                    if probe_count>=32:acquisition_gaps.append('content_asset_limit');continue
+                    if probe_remaining<=0:acquisition_gaps.append('total_bytes_limit');continue
+                    probe_count+=1
+                    try:
+                        mime,probe_reader,probe=probe_image(self.fetcher,asset['url'],expires,max_bytes=probe_remaining)
+                        probe_remaining-=probe.bytes
+                    except (FetchError,ValueError):acquisition_gaps.append('image_acquisition_failed');probe_blocked=True;continue
+                extension=mime.split('/')[1]
+                try:
+                    candidate=Candidate(asset['candidate_id'],'image',mime,'wechat-'+asset['asset_id']+'.'+extension,
+                        self.locators.issue(asset['url'],expires),expires)
+                    candidate.validate()
+                    if probe is not None:
+                        self.fetcher.bind_capture(candidate,asset['url'],probe);probe=None
+                    candidates.append(candidate)
+                finally:
+                    if probe is not None:probe_reader.discard(probe)
+            resolution=LinkResolution('wechat',source_id,canonical,'web',parsed['title'],parsed['author'],parsed['published_at'],
+                'public',now.isoformat(),(now+timedelta(seconds=SHARE_TTL_SECONDS)).isoformat(),tuple(candidates))
+            resolution.validate()
+            self.fetcher.bind_capture(page_request,canonical,stage);stage=None
+            parsed['acquisition_gaps']=list(dict.fromkeys(acquisition_gaps))
+            self._resolved_content=(resolution,parsed)
+            return resolution
+        finally:
+            if stage is not None:reader.discard(stage)
+
+    def describe_candidates(self,resolution):
+        hints={c.candidate_id:dict(asset_id=c.candidate_id,role='evidence' if c.candidate_id=='article' else 'content',priority=100)
+            for c in resolution.candidates}
+        return hints
+
+    def describe_original(self,resolution,candidate,stage):
+        if candidate.candidate_id!='article':return None
+        if candidate not in resolution.candidates or resolution.source!='wechat':raise ValueError('wechat_original_binding_invalid')
+        description=original_completeness(self._read_stage(stage),resolution.source_id)
+        captured=getattr(self,'_resolved_content',(None,None))
+        if captured[0]==resolution and captured[1]['source_snapshot_sha256']==stage.sha256:
+            description['missing_reasons']+=captured[1].get('acquisition_gaps',[])
+        return description

@@ -944,13 +944,14 @@ class ChatGPTProvider:
             snapshot_end = resolved + timedelta(seconds=SHARE_TTL_SECONDS)
             if provider_end is not None:
                 snapshot_end = min(snapshot_end, provider_end)
-            # Discard only our verified inspection stage before issuing a locator.
-            # The original is fetched/adopted by the host, never by this leaf.
-            page_fetcher.discard(stage)
-            stage = None
             candidate = Candidate('original_page', 'conversation', 'text/html',
                                   source_id + '.html', locators.issue(final_url, deadline.isoformat()),
                                   deadline.isoformat())
+            if host_ctx.get('capture_original') is True:
+                fetcher.bind_capture(candidate, final_url, stage)
+            else:
+                page_fetcher.discard(stage)
+            stage = None  # exact capture ownership has moved to the host
             return LinkResolution('chatgpt', source_id, canonical, 'conversation',
                                   _title(conversation['title']), None, None, 'public',
                                   resolved.isoformat(), snapshot_end.isoformat(), (candidate,))
