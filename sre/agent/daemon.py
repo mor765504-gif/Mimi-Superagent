@@ -247,8 +247,12 @@ class Ops:
         summary = WRITE_ACTIONS[action].format(**dict(params, **shown))
         code = '%06d' % secrets.randbelow(1000000)
         pid = secrets.token_hex(3)
+        # Keep command/file secrets out of the durable WeCom spool. The approval
+        # code itself must reach the owner; sensitive=True redacts terminal archives.
+        from adapters.notify.factory import is_wecom
+        approval_summary = self.scrub(summary) if is_wecom(self.notifier) else summary
         text = ('【维修利亚的秘秘 · 待批准】%s\n审批码 %s （10 分钟内有效，只能用一次）\n'
-                '同意就把这 6 位数字发给我；不同意就不用理会。' % (summary, code))
+                '同意就把这 6 位数字发给我；不同意就不用理会。' % (approval_summary, code))
         try:
             queued = self.notifier and self.notifier.send_markdown(
                 text, to='owner', dedupe_key=None, sensitive=True)
