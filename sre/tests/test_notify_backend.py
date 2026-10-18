@@ -9,10 +9,12 @@ import daemon
 
 
 class DaemonNotifierTests(unittest.TestCase):
-    def test_approval_owner_null_dedupe_and_no_credentials(self):
+    def test_approval_owner_null_dedupe_without_feishu_environment(self):
         from adapters.notify.factory import get_notifier
         with tempfile.TemporaryDirectory() as td:
             n=get_notifier(environ={'ASSISTHUB_NOTIFY_BACKEND':'wecom','ASSISTHUB_WECOM_OUTBOX':td},source='sre-agent')
+            # No FEISHU_* environment is needed for WeCom; the real guard
+            # still reads profile .env secret values to redact approvals.
             ops=daemon.Ops(notifier=n)
             result=ops.op_request_action({'action':'restart_service','unit':'caddy.service'})
             body=json.loads(next((Path(td)/'new').glob('*.json')).read_text())
