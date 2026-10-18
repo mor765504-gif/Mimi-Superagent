@@ -123,6 +123,10 @@ class EgressAuthority:
                     raise EgressDenied('egress_dispatch_reservation_unknown') from None
                 if reserved is not True:
                     raise EgressDenied('egress_dispatch_reservation_unknown')
+                # Recheck after atomic reservation, immediately before allowing
+                # one provider send. A revoked attempt stays UNKNOWN, not replayable.
+                if not self._current_claim(bound):
+                    raise EgressDenied('egress_current_authority_required')
                 return 'dispatch_once'
             if stage == 'resume':
                 if status in ('UNKNOWN', 'PENDING', 'COMPLETED'):
