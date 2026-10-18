@@ -36,7 +36,11 @@ class NativeDouyinHostTests(_IntakeHarness):
         create,raw=factory('detail')
         out,payloads,_,_=self.exercise(b'unused',url='https://www.douyin.com/note/'+SID,
             transport=AssetTransport(),douyin_backend_factory=create)
-        self.assertEqual(out['status'],'ok')
+        self.assertEqual(out['status'],'ok', {
+            'completeness': out.get('completeness'),
+            'phases': [(p.get('phase'), p.get('status'), p.get('reason'))
+                       for p in out.get('phases', [])],
+        })
         wire=self.payload_by_filename['douyin-'+SID+'-source.json'];self.assertEqual(wire,raw)
         self.assertEqual(out['completeness']['source_snapshot_sha256'],hashlib.sha256(raw).hexdigest())
         self.assertEqual(out['completeness']['media'],dict(status='complete',expected=1,observed=1))
