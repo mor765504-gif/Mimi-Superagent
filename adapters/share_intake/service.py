@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import hashlib
 import threading
+import time
 from datetime import datetime, timezone
 
 from assisthub_core.core_protocol import CoreError, CoreUnavailable
@@ -70,6 +71,15 @@ class ShareIntake:
         self._apply_lock = threading.Lock()
         self.link_host = link_host
         self._link_lock = threading.Lock()
+
+    def manual_selection(self, selection, *, authority=None):
+        """Host-only typed evidence selection; no import, publication or send.
+
+        The caller supplies its dedicated current manual-authority adapter.
+        This is intentionally separate from legacy proposal apply/read paths.
+        """
+        from .manual_selection import select_manual_evidence
+        return select_manual_evidence(selection, authority=authority)
 
     # ---- delivery ---------------------------------------------------------------
     def _send(self, channel, card, uuid):
@@ -144,6 +154,13 @@ class ShareIntake:
         if requested_outputs and requested_outputs!=['document']:
             return {'status':'needs_authorization','reason':'share_derivation_unconfigured',
                 'message':'现有ChatGPT入口只转换可见对话Markdown；所请求的其他转换未配置，尚未调用模型。'}
+        if self.link_host is not None:
+            if not self._link_lock.acquire(blocking=False):
+                return {'status':'unavailable','reason':'link_busy','message':'另一个链接正在处理，请稍后再试。'}
+            try:
+                return self._create_captured_share(url,channel or DEFAULT_CHANNEL)
+            finally:
+                self._link_lock.release()
         now = self._now()
         channel = channel or DEFAULT_CHANNEL
         try:
@@ -188,6 +205,45 @@ class ShareIntake:
                                       analysis_error=error, download_message_id=download_msg,
                                       proposals_message_id=proposals_msg)
         return self._result(meta, pset, now, link=link, exp=exp)
+
+    def _create_captured_share(self,url,channel):
+        """Keep proposal/apply semantics over the exact Markdown returned by LinkHost."""
+        deadline=time.monotonic()+210
+        out=self.link_host.create(url,channel,self,requested_outputs=('document',),deadline=deadline)
+        document=next((f for f in out.get('files',()) if f.get('mime')=='text/markdown'),None)
+        if document is None:return out
+        now=self._now()
+        sid=document['snapshot_id']
+        markdown,meta=self.store.markdown(sid)
+        canonical=next((f.get('material_ref',{}).get('source_ref',{}).get('url')
+                        for f in out['files'] if f.get('material_ref')),url) or url
+        existing=self._live_duplicate(url_hash(canonical),meta['content_sha256'],now)
+        if existing is not None:
+            reused=self._result(dict(existing,channel=channel),
+                self.store.read_json(existing['snapshot_id'],'proposals.json'),now,reused=True)
+            out.update({k:v for k,v in reused.items() if k not in ('status','cards_delivered')})
+            out['cards_delivered']=out.get('cards_delivered',False) and reused['cards_delivered']
+            return out
+        meta=self.store.update_meta(sid,source_type='chatgpt_share',source_url=canonical,source_url_hash=url_hash(canonical),
+            turns=out.get('completeness',{}).get('text',{}).get('observed'),
+            analysis_status='pending',download_message_id=document.get('delivery_message_id'))
+        pset,error=None,None
+        if self.chat is None:error='analyzer not configured'
+        else:
+            try:
+                pset=analyzer.analyze(self.chat,markdown,sid,meta['content_sha256'],
+                    now.astimezone(cards.LOCAL_TZ).date().isoformat(),self._record_usage,deadline=deadline)
+            except (analyzer.AnalyzerError,SnapshotMissing,ValueError) as exc:error=str(exc)
+        if pset is not None:self.store.write_json(sid,'proposals.json',pset)
+        card=cards.proposals_card(pset) if pset else cards.analysis_failed_card()
+        message_id=self._send(channel,card,'si-pr-'+sid)
+        meta=self.store.update_meta(sid,analysis_status='ready' if pset else 'failed',
+            analysis_error=error,proposals_message_id=message_id)
+        result=self._result(meta,pset,now,link=document['download_url'],
+            exp=int(datetime.fromisoformat(document['download_expires_at']).timestamp()))
+        out.update({k:v for k,v in result.items() if k not in ('status','cards_delivered')})
+        out['cards_delivered']=out.get('cards_delivered',False) and bool(message_id)
+        return out
 
     def _result(self, meta, pset, now, link=None, exp=None, reused=False):
         channel = meta.get("channel") or DEFAULT_CHANNEL

@@ -1,0 +1,5 @@
+# Selected DTK signing slices and the public-page backend use Python 3.12 stdlib.
+# No whole DTK/F2 package, browser, database, console or new network client.
+# Requires the host's D013 pinned-transport header hook; see delivery note.
+# Media acquisition/validation, once a real detail is available, uses the
+# separately reviewed LINK12 MEDIA runtime and requirements-media.txt.

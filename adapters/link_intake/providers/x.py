@@ -23,8 +23,9 @@ from urllib.parse import parse_qsl, urlencode
 
 from ..contracts import Candidate, LinkResolution, LINK_TTL_SECONDS, SHARE_TTL_SECONDS, instant, safe_url
 from ..errors import ProviderResolutionError
-from ..fetch import FetchError, SecureFetcher, fingerprint
+from ..fetch import FetchError, SecureFetcher, fingerprint,open_transport
 from ..locators import EphemeralLocators
+from ..x_content import parse_original,to_markdown,original_completeness,render_offline
 
 _HOSTS = frozenset(('x.com', 'www.x.com', 'm.x.com', 'mobile.x.com',
                     'twitter.com', 'www.twitter.com', 'm.twitter.com', 'mobile.twitter.com'))
@@ -65,6 +66,26 @@ def _metadata(value):
 def _oembed_url(source_id):
     return 'https://publish.x.com/oembed?' + urlencode({
         'url': 'https://x.com/i/status/' + source_id, 'omit_script': 'true', 'dnt': 'true'})
+
+class _ContentTransport:
+    def __init__(self,transport,source_id,mode=None):self.transport=transport;self.source_id=source_id;self.mode=mode;self.final_url=None
+    def open_with_deadline(self,url,addresses,*,deadline):return self.open(url,addresses,deadline=deadline)
+    def check_target(self,url):
+        try:
+            p=safe_url(url,ephemeral=True);q=dict(parse_qsl(p.query))
+            fx_path=re.fullmatch(r'/(?:[A-Za-z0-9_]{1,15}/)?status/([1-9][0-9]{0,19})',p.path)
+            fx=(p.hostname=='api.fxtwitter.com' and p.port is None and not p.query and not p.fragment
+                and fx_path is not None and fx_path[1]==self.source_id)
+            syndication=p.hostname=='cdn.syndication.twimg.com' and p.path=='/tweet-result' and q.get('id')==self.source_id
+            oembed=p.hostname in ('publish.x.com','publish.twitter.com') and p.path=='/oembed' and _source_id(q.get('url'))==self.source_id
+            okay=fx if self.mode=='fxembed' else oembed if self.mode=='oembed' else syndication if self.mode=='syndication' else syndication or oembed
+            if p.scheme!='https' or not okay:raise ValueError()
+        except ValueError:raise FetchError('page_target_refused') from None
+    def open(self,url,addresses,*,deadline=None):
+        self.check_target(url)
+        response=open_transport(self.transport,url,addresses,deadline)
+        if response.status==200:self.final_url=url
+        return response
 
 
 class _EmbedBody(HTMLParser):
@@ -162,7 +183,7 @@ class XProvider:
         finally:
             self.fetcher.discard(stage)
 
-    def _stage_json(self, stage):
+    def _stage_json(self, stage, *, raw=False):
         try:
             if stage.bytes > _PAGE_LIMIT:
                 raise ProviderResolutionError('unavailable')
@@ -180,6 +201,7 @@ class XProvider:
                 if (len(body) != stage.bytes or hashlib.sha256(body).hexdigest() != stage.sha256
                         or fingerprint(os.fstat(stream.fileno())) != stage.fingerprint):
                     raise FetchError('staged_file_changed')
+            if raw:return body
             try:
                 data = json.loads(body.decode('utf-8'), object_pairs_hook=_unique_object,
                                   parse_constant=lambda value: (_ for _ in ()).throw(ValueError('invalid_json')))
@@ -189,10 +211,24 @@ class XProvider:
         except ProviderResolutionError: raise
 
     def validate_original(self, resolution, candidate, stage):
+        if candidate.candidate_id in ('original_syndication','original_fxembed'):
+            if resolution.source!='x' or resolution.access!='public' or candidate not in resolution.candidates or candidate.mime!='application/json':raise ProviderResolutionError('unavailable')
+            try:
+                if candidate.candidate_id=='original_fxembed':
+                    _ContentTransport(None,resolution.source_id,'fxembed').check_target(stage.effective_url)
+                parsed=parse_original(self._stage_json(stage,raw=True),resolution.source_id)
+                if candidate.candidate_id=='original_fxembed' and (parsed['source_kind']!='fxembed'
+                    or parsed['author']!=resolution.author
+                    or resolution.canonical_url!='https://x.com/'+parsed['author']+'/status/'+resolution.source_id):
+                    raise ValueError('x_original_binding_invalid')
+            except FetchError:raise
+            except ValueError:raise ProviderResolutionError('unavailable') from None
+            return None
         if (resolution.source != 'x' or resolution.access != 'public'
                 or candidate.candidate_id != 'original_oembed' or candidate.mime != 'application/json'
                 or candidate not in resolution.candidates):
             raise ProviderResolutionError('unavailable')
+        _ContentTransport(None,resolution.source_id,'oembed').check_target(stage.effective_url)
         handle, title = _oembed_details(self._stage_json(stage), resolution.source_id)
         if (resolution.canonical_url != 'https://x.com/' + handle + '/status/' + resolution.source_id
                 or resolution.author != handle or resolution.title != title):
@@ -313,6 +349,7 @@ class XProvider:
         self.unsupported_representations = ()
         if not isinstance(host_ctx, Mapping):
             raise ValueError('x_host_context_required')
+        if host_ctx.get('capture_original') is True:return self._resolve_content(url,host_ctx)
         try:
             source_id = _source_id(url)
         except (ValueError, TypeError, AttributeError):
@@ -377,3 +414,61 @@ class XProvider:
                               'video' if any(c.kind == 'video' for c in candidates) else 'image',
                               _metadata(data['text']), user['screen_name'], published_at, 'public',
                               now.isoformat(), snapshot_end.isoformat(), candidates)
+
+    def _resolve_content(self,url,host_ctx):
+        try:source_id=_source_id(url)
+        except ValueError:raise ProviderResolutionError('unsupported') from None
+        mode=host_ctx.get('x_content_source','oembed')
+        if mode not in ('oembed','syndication','fxembed'):raise ValueError('x_content_source_invalid')
+        now=self.clock();end=now+timedelta(seconds=SHARE_TTL_SECONDS)
+        if host_ctx.get('x_expires_at') is not None:end=min(end,instant(host_ctx['x_expires_at']))
+        link_end=min(end,now+timedelta(seconds=LINK_TTL_SECONDS))
+        if link_end<=now:raise ProviderResolutionError('unavailable')
+        target=(_oembed_url(source_id) if mode=='oembed' else 'https://api.fxtwitter.com/status/'+source_id
+            if mode=='fxembed' else 'https://cdn.syndication.twimg.com/tweet-result?id='+source_id+'&lang=en&token=0')
+        def inspect(target,mode):
+            guard=_ContentTransport(self.fetcher.transport,source_id,mode)
+            reader=SecureFetcher(self.fetcher.root,resolver=self.fetcher.resolver,transport=guard,clock=self.clock,
+                max_bytes=min(_PAGE_LIMIT,self.fetcher.max_bytes),max_redirects=self.fetcher.max_redirects,deadline=self.fetcher.deadline)
+            if reader.root_identity!=self.fetcher.root_identity:raise FetchError('staging_changed')
+            stage=reader.fetch(Candidate('inspect_x','web','application/json',None,'locator:inspection',link_end.isoformat()),target)
+            return reader,guard,stage
+        try:reader,guard,stage=inspect(target,mode)
+        except FetchError as exc:
+            # Invalid/not-found structured endpoint permits one independent public
+            # embed snapshot, never another Fx call or an access/challenge retry.
+            if mode!='fxembed' or exc.http_status not in (400,404):raise
+            mode='oembed';target=_oembed_url(source_id);reader,guard,stage=inspect(target,mode)
+        try:
+            raw=self._stage_json(stage,raw=True);parsed=parse_original(raw,source_id)
+            if (mode=='fxembed' and parsed['source_kind']!='fxembed'
+                or mode=='oembed' and parsed['source_kind']!='oembed'):
+                raise ValueError('x_source_shape_mismatch')
+            final=guard.final_url or target;cid='original_'+mode
+            candidate=Candidate(cid,'text','application/json',source_id+'-'+cid+'.json',self.locators.issue(final,link_end.isoformat()),link_end.isoformat())
+            candidates=[candidate]
+            for asset in parsed['assets'][:63]:
+                if asset['kind']!='image' or not asset['url'] or not asset['mime']:continue
+                candidates.append(Candidate(asset['candidate_id'],'image',asset['mime'],source_id+'-'+asset['asset_id']+'.'+asset['mime'].split('/')[1],
+                    self.locators.issue(asset['url'],link_end.isoformat()),link_end.isoformat()))
+            title=(_oembed_details(json.loads(raw),source_id)[1] if mode=='oembed' else _metadata(parsed['text']));published=None
+            resolution=LinkResolution('x',source_id,'https://x.com/'+parsed['author']+'/status/'+source_id,
+                'web' if len(candidates)>1 else 'text',title,parsed['author'],published,'public',now.isoformat(),end.isoformat(),tuple(candidates))
+            resolution.validate();self.fetcher.bind_capture(candidate,final,stage);stage=None
+            self._resolved_content=(resolution,parsed)
+            self.unsupported_representations=tuple(parsed['missing_reasons'])
+            return resolution
+        except FetchError:raise
+        except ValueError:raise ProviderResolutionError('unavailable') from None
+        finally:
+            if stage is not None:reader.discard(stage)
+
+    def describe_candidates(self,resolution):
+        roles={}
+        if getattr(self,'_resolved_content',(None,))[0]==resolution:roles={a['candidate_id']:a['role'] for a in self._resolved_content[1]['assets']}
+        return {c.candidate_id:dict(asset_id=c.candidate_id,role='evidence' if c.mime=='application/json' else roles.get(c.candidate_id,'content'),priority=100) for c in resolution.candidates}
+
+    def describe_original(self,resolution,candidate,stage):
+        if candidate.candidate_id not in ('original_oembed','original_syndication','original_fxembed'):return None
+        self.validate_original(resolution,candidate,stage)
+        return original_completeness(self._stage_json(stage,raw=True),resolution.source_id)

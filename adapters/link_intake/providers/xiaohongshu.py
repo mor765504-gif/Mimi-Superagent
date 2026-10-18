@@ -1,10 +1,11 @@
-"""Anonymous Xiaohongshu SSR note subset, using only the host SecureFetcher.
+"""Anonymous XHS SSR notes and pinned upstream pure media selection.
 
 Grammar evidence and synthetic-fixture limits: ../tests/fixtures/xiaohongshu/README.md.
 No signed API, cookies, account lookup, JS execution or inferred error codes.
-The HTML original is fetched independently and semantically checked by the host
-at fetch and pre-adopt. Recognizable direct media URLs are optional candidates;
-Core alone verifies their MIME/signatures. No generated text/JSON exports.
+The host-only capture path transfers actual HTML/image inspection stages; all
+originals remain subject to host gates and Core binary verification. Pure content
+helpers export derived Markdown/offline HTML, never manufactured remote originals.
+Pinned XHS-Downloader Image/Video/Namespace code runs without its network module.
 """
 from collections.abc import Mapping
 from datetime import datetime, timedelta, timezone
@@ -14,12 +15,13 @@ import json
 import os
 import re
 import stat
-from urllib.parse import parse_qsl, unquote
+from urllib.parse import parse_qsl, unquote, urlsplit
 
 from ..contracts import Candidate, LinkResolution, safe_url, instant, LINK_TTL_SECONDS, SHARE_TTL_SECONDS
 from ..errors import ProviderResolutionError
 from ..fetch import SecureFetcher, FetchError, VerifiedStage, fingerprint, open_transport
 from ..locators import EphemeralLocators
+from ..xhs_backend import parse_original, to_markdown, original_completeness, render_offline, media_assets, probe_image
 
 PAGE_LIMIT = 2 * 1024 * 1024
 _ID = r'[0-9a-f]{24}'
@@ -35,7 +37,19 @@ def _input(url, *, redirect=False):
     # short-link redirect may carry xsec_token only inside private fetch/locators.
     if not isinstance(url, str) or any(c.isspace() or ord(c) < 32 for c in unquote(url)):
         raise ValueError('xiaohongshu_url_invalid')
-    parsed = safe_url(url, ephemeral=redirect)
+    raw=urlsplit(url)
+    pairs=parse_qsl(raw.query,keep_blank_values=True,max_num_fields=64)
+    share_keys={'xsec_token','xsec_source'}
+    has_share=any(k in share_keys for k,v in pairs)
+    if has_share and not redirect:
+        # Public share access token, confined to the source request and locator.
+        # Shared service input policy separately owns this exact exception.
+        if raw.hostname not in _HOSTS or any(k in share_keys and (not v or len(v)>2048 or not re.fullmatch(r'[A-Za-z0-9._~+/=-]+',v)) for k,v in pairs):
+            raise ValueError('xiaohongshu_share_query_invalid')
+        if any(sum(k==name for k,v in pairs)>1 for name in share_keys):raise ValueError('xiaohongshu_share_query_invalid')
+        clean_query='&'.join(p for p in raw.query.split('&') if p.split('=',1)[0] not in share_keys)
+        safe_url(raw._replace(query=clean_query).geturl())
+    parsed = safe_url(url, ephemeral=redirect or has_share)
     if parsed.port not in (None, 80 if parsed.scheme == 'http' else 443):
         raise ValueError('xiaohongshu_url_invalid')
     host = parsed.hostname.lower()
@@ -45,13 +59,13 @@ def _input(url, *, redirect=False):
         if match is None: raise ValueError('xiaohongshu_url_invalid')
         identifier = match[1]
         canonical = 'https://www.xiaohongshu.com/explore/' + identifier
-    elif host == 'xhslink.com' and re.fullmatch(r'/(?:[am]/)?[A-Za-z0-9]{1,64}/?', parsed.path):
-        canonical = 'https://xhslink.com' + parsed.path.rstrip('/')
+    elif host in ('xhslink.com','xhslink.cn') and re.fullmatch(r'/(?:[amo]/)?[A-Za-z0-9]{1,64}/?', parsed.path):
+        canonical = 'https://' + host + parsed.path.rstrip('/')
     else:
         raise ValueError('xiaohongshu_url_invalid')
     # Keep actual redirect parameters for acquisition; never expose them in
     # canonical_url. Public input tracking parameters are dropped before fetch.
-    fetch_url = url if redirect else canonical
+    fetch_url = url if redirect or has_share else canonical
     return canonical, identifier, fetch_url
 
 
@@ -96,6 +110,8 @@ def _undefined_json(text):
             index += 1
         elif c == '"':
             quoted = True; out.append(c); index += 1
+        elif text.startswith('new Map([])',index) and (index==0 or text[index-1] in ':,[ \t\r\n') and (index+11==len(text) or text[index+11] in ',}] \t\r\n'):
+            out.append('[]');index+=11
         elif text.startswith('undefined', index) and (index == 0 or text[index-1] in ':,[ \t\r\n') and (index+9 == len(text) or text[index+9] in ',}] \t\r\n'):
             out.append('null'); index += 9
         else:
@@ -174,7 +190,7 @@ def _note(content, expected_id):
         if not any(isinstance(note.get(k), str) and note[k].strip() for k in ('desc',)):
             # A populated known representation is affirmative readable content;
             # a title/ID/empty shell by itself never proves public access.
-            if not _media_urls(note): raise ProviderResolutionError('unavailable')
+            if not any(a['url'] for a in media_assets(note)): raise ProviderResolutionError('unavailable')
         return note
     except ProviderResolutionError: raise
     except (ValueError, UnicodeError, RecursionError):
@@ -291,6 +307,10 @@ class XiaohongshuProvider:
             if final_id is None or (requested_id is not None and requested_id != final_id):
                 raise ProviderResolutionError('unavailable')
             note = _note(_read(reader,stage),final_id)
+            if host_ctx.get('capture_original') is True:
+                result=self._content_resolution(note,stage,reader,final_url,final_id,final_canonical,start,deadline,snapshot,fetcher,locators)
+                stage=None
+                return result
             current = clock()
             if current >= deadline: raise ProviderResolutionError('unavailable')
             rows = [('original_page','web','text/html',final_url,'html',deadline)]
@@ -313,6 +333,58 @@ class XiaohongshuProvider:
             raise ProviderResolutionError('unsupported') from None
         finally:
             if stage is not None: reader.discard(stage)
+
+    def _content_resolution(self,note,stage,reader,final_url,final_id,canonical,start,deadline,snapshot,fetcher,locators):
+        raw=_read(reader,stage);parsed=parse_original(raw,final_id)
+        candidates=[Candidate('original_page','web','text/html',final_id+'-original_page.html',locators.issue(final_url,deadline.isoformat()),deadline.isoformat())]
+        probe_counts={'content':0,'cover':0};probe_limits={'content':32,'cover':2}
+        probe_remaining=100*1024*1024-stage.bytes;acquisition_gaps=[];probe_blocked=False
+        for asset in parsed['assets'][:63]:
+            if not asset['url']:continue
+            end=_expiry(asset['url'],fetcher.clock(),deadline)
+            if end is None:continue
+            mime=asset['mime'];probe=None
+            if asset['kind']=='image' and mime is None:
+                role=asset['role']
+                if probe_blocked:acquisition_gaps.append('image_probe_budget_unknown');continue
+                if probe_counts[role]>=probe_limits[role]:acquisition_gaps.append(role+'_asset_limit');continue
+                if probe_remaining<=0:acquisition_gaps.append('total_bytes_limit');continue
+                probe_counts[role]+=1
+                try:
+                    mime,probe_reader,probe=probe_image(fetcher,asset['url'],end.isoformat(),max_bytes=probe_remaining)
+                    probe_remaining-=probe.bytes
+                except (FetchError,ValueError):acquisition_gaps.append('image_acquisition_failed');probe_blocked=True;continue
+            if mime is None:continue
+            try:
+                candidate=Candidate(asset['candidate_id'],asset['kind'],mime,final_id+'-'+asset['asset_id']+'.'+mime.split('/')[1],
+                    locators.issue(asset['url'],end.isoformat()),end.isoformat())
+                candidate.validate()
+                if probe is not None:fetcher.bind_capture(candidate,asset['url'],probe);probe=None
+                candidates.append(candidate)
+            finally:
+                if probe is not None:probe_reader.discard(probe)
+        result=LinkResolution('xiaohongshu',final_id,canonical,'web',_title(parsed['title']),_title(parsed['author']),parsed['published_at'],
+            'public',start.isoformat(),snapshot.isoformat(),tuple(candidates))
+        result.validate();fetcher.bind_capture(candidates[0],final_url,stage)
+        parsed['acquisition_gaps']=list(dict.fromkeys(acquisition_gaps))
+        self._resolved_content=(result,parsed)
+        return result
+
+    def describe_candidates(self,resolution):
+        if getattr(self,'_resolved_content',(None,))[0]==resolution:
+            roles={a['candidate_id']:a['role'] for a in self._resolved_content[1]['assets']}
+        else:roles={}
+        return {c.candidate_id:dict(asset_id=c.candidate_id,role='evidence' if c.candidate_id=='original_page' else roles.get(c.candidate_id,'content'),priority=100)
+            for c in resolution.candidates}
+
+    def describe_original(self,resolution,candidate,stage):
+        if candidate.candidate_id!='original_page':return None
+        if candidate not in resolution.candidates or resolution.source!='xiaohongshu':raise ValueError('xhs_original_binding_invalid')
+        description=original_completeness(_read(self.fetcher,stage),resolution.source_id)
+        captured=getattr(self,'_resolved_content',(None,None))
+        if captured[0]==resolution and captured[1]['source_snapshot_sha256']==stage.sha256:
+            description['missing_reasons']+=captured[1].get('acquisition_gaps',[])
+        return description
 
     def validate_original(self, resolution, candidate, stage):
         """Bounded read-only parse of actual final HTML; no refetch or mutation."""
