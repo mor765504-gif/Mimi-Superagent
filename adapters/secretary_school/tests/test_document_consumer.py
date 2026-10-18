@@ -113,6 +113,11 @@ class DocumentConsumerTests(unittest.TestCase):
                 {'status': 'complete', 'scope': 'course:1'}, (), object()))
             with self.subTest(mime=mime):
                 result = f.consume(material_ref=mat)
+                if kind == 'ocr':
+                    self.assertEqual(result.status, 'unknown', result)
+                    self.assertIn('document_processing_authority_unknown', result.gaps)
+                    f.school.publish_current.assert_not_called()
+                    continue
                 self.assertEqual(result.status, 'ok', result)
                 self.assertEqual(result.read.observations[0].material_refs, (mat,))
                 self.assertEqual(result.read.observations[0].evidence_items, (ev,))
@@ -195,7 +200,7 @@ class DocumentConsumerTests(unittest.TestCase):
 
     def test_pdf_page_gaps_and_evidence_coverage_are_preserved(self):
         mat = replace(MATERIAL, mime='application/pdf')
-        ev = item(mat, locator={'kind': 'page', 'page': 1}, evidence_kind='ocr')
+        ev = item(mat, locator={'kind': 'page', 'page': 1}, evidence_kind='derived')
         f = FixturePorts(capability(mat, (ev,), status='partial', gaps=('ocr_page_failed:2',)),
             dc.BoundDocumentEvidence((ev,), {'status': 'partial', 'scope': None},
                 ('provider_output_truncated',), object()))

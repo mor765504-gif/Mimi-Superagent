@@ -9,11 +9,65 @@ from dataclasses import dataclass
 from typing import Protocol
 
 from adapters.capability_contracts import CapabilityResult, EvidenceItem, MaterialRef
+from adapters.multimodal.production import ProcessingBrokerAuthority, ProcessingHostContext
+from adapters.multimodal.service import ProcessingAuthority, canonical, processing_binding
+from adapters.share_intake.manual_selection import ManualSelection, select_manual_evidence
 from assisthub_core import contracts as c
 from .identity import SchoolObjectRef
 from .provider import SchoolObservation, SchoolRead
 
 CONSUMER_VERSION = 'school-document/1'
+
+
+@dataclass(frozen=True)
+class DocumentProcessingInvocation:
+    """Trusted host injection for a PDF OCR aggregate's release, never dispatch.
+
+    The producer owns exact child grants/page batches and existing job recovery.
+    This leaf cannot open the currently disabled MCP PDF provider branch. The
+    epoch must come from the producer's current real MM operation, not its grant.
+    Native local parsing supplies None and needs no processing permission.
+    """
+    port: ProcessingBrokerAuthority
+    envelope: dict
+    context: ProcessingHostContext
+    store_epoch: str
+    grant_ttl_s: float = 600
+
+    def begin(self, material, options):
+        _require(type(self.context) is ProcessingHostContext)
+        _require(type(self.port) is ProcessingBrokerAuthority)
+        _require(material.mime.split(';')[0].strip().lower() == 'application/pdf')
+        binding = processing_binding(self.context.to_dict(), material, 'parse_document',
+            {'material_ref': material.to_dict(), 'options': dict(options)},
+            self.context.attempt_id, self.store_epoch)
+        return ProcessingAuthority(self.port, self.envelope, binding,
+            grant_ttl_s=self.grant_ttl_s)
+
+
+class B10DocumentEvidencePort:
+    """Consume B10's actual typed selection; never infer School identity.
+
+    Selection and purpose-specific authority are injected by the trusted host.
+    No filename/excerpt produces a course, term, deadline or business decision.
+    The same current selection is checked again at publication by the host gate.
+    """
+    def __init__(self, selection: ManualSelection, authority, *, coverage):
+        self.selection, self.authority = selection, authority
+        self.coverage = deepcopy(coverage)
+
+    def bind_document(self, *, invocation_ref, released):
+        _require(type(self.selection) is ManualSelection and
+                 self.selection.evidence_status == released.result.status)
+        selected = select_manual_evidence(self.selection, authority=self.authority)
+        if selected.status != 'ok':
+            raise PermissionError('current_manual_selection_required')
+        data = selected.data
+        _require(data['official'] is False and data['official_compliance'] is False)
+        items = data['evidence_items']
+        _require(canonical([e.to_dict() for e in items]) ==
+                 canonical(released.result.to_dict()['data']['items']))
+        return BoundDocumentEvidence(items, deepcopy(self.coverage), selected.gaps, self)
 
 
 @dataclass(frozen=True)
@@ -246,7 +300,7 @@ class DocumentConsumer:
     def __init__(self, mm_port, evidence_port, school_port):
         self.mm_port, self.evidence_port, self.school_port = mm_port, evidence_port, school_port
 
-    def consume(self, *, invocation_ref, school_ref, material_ref, options):
+    def consume(self, *, invocation_ref, school_ref, material_ref, options, processing=None):
         """One pass only. Publication uncertainty requires HOST reconciliation.
 
         The leaf holds no permission or result cache across calls/restarts. B07
@@ -259,6 +313,14 @@ class DocumentConsumer:
         except (ValueError, TypeError):
             return _no_content('unknown', ('document_input_unresolved',))
         result = None
+        authority = None
+        if processing is not None:
+            try:
+                _require(type(processing) is DocumentProcessingInvocation)
+                authority = processing.begin(material_ref, options)
+                authority.check('release')
+            except Exception:
+                return _no_content('unknown', ('document_processing_authority_unknown',))
         try:
             released = self.mm_port.read_document(invocation_ref=invocation_ref,
                 material_ref=material_ref, options=dict(options))
@@ -273,7 +335,16 @@ class DocumentConsumer:
             items = _items(result, material_ref)
             if not items:
                 return _no_content('unknown', (*result.gaps, 'document_evidence_missing'), capability=result)
+            # OCR cannot be smuggled through the native/no-grant path. Image
+            # provider processing belongs to inspect_visual, outside this leaf.
+            if any(e.evidence_kind == 'ocr' for e in items) and authority is None:
+                return _no_content('unknown', ('document_processing_authority_unknown',), capability=result)
             bound = self.evidence_port.bind_document(invocation_ref=invocation_ref, released=released)
+            if authority is not None:
+                _require(type(self.evidence_port) is B10DocumentEvidencePort)
+                selection = self.evidence_port.selection
+                principal = authority.binding['principal']
+                _require(selection.owner == principal['owner'] and selection.task == principal['task'])
             observation, gaps = _observation(school_ref, material_ref, result, items, bound)
         except PermissionError:
             return _no_content('needs_authorization', ('document_current_authority_required',), capability=result)
@@ -281,17 +352,33 @@ class DocumentConsumer:
             return _no_content('unknown', ('document_port_contract_invalid',), capability=result)
         except Exception:
             return _no_content('unavailable', ('document_dependency_unavailable',), capability=result)
+        if authority is not None:
+            try:
+                # B05 release itself performs the fresh pre-release check. A
+                # second current check suppresses revocation during release.
+                authority.release()
+                authority.check('release')
+            except Exception:
+                return _no_content('unknown', (*gaps, 'document_processing_authority_unknown'), capability=result)
         try:
             original_observation = c.canonical_json(observation.to_dict())
             publication = self.school_port.publish_current(invocation_ref=invocation_ref,
-                observation=observation, gaps=gaps, release_ref=released.release_ref,
+                observation=observation, gaps=gaps,
+                release_ref=authority if authority is not None else released.release_ref,
                 evidence_ref=bound.evidence_ref)
             _require(c.canonical_json(observation.to_dict()) == original_observation)
             _require(type(publication) is PublicationResult)
             _require(publication.status in ('released', 'needs_authorization', 'unavailable', 'unknown'))
             receipt = _receipt(publication.receipt, observation, gaps) if publication.receipt is not None else None
+            if authority is not None:
+                try:
+                    authority.check('release')
+                except Exception:
+                    return _no_content('unknown', (*gaps, 'document_processing_authority_unknown',
+                        'document_submission_unknown'), capability=result, receipt=receipt)
             if publication.status != 'released':
-                return _no_content(publication.status, (*gaps, 'school_document_release_denied',
+                state = 'unknown' if authority is not None else publication.status
+                return _no_content(state, (*gaps, 'school_document_release_denied',
                     'document_submission_unknown') if receipt is None else (*gaps, 'school_document_release_denied'),
                     capability=result, receipt=receipt)
             if receipt is None:
@@ -302,7 +389,8 @@ class DocumentConsumer:
             return DocumentConsumeResult(SchoolRead('partial' if gaps else 'ok', (observation,), gaps),
                 receipt, result.usage_refs, result.job_ref)
         except PermissionError:
-            return _no_content('needs_authorization', (*gaps, 'school_document_consent_required',
+            return _no_content('unknown' if authority is not None else 'needs_authorization',
+                (*gaps, 'school_document_consent_required',
                 'document_submission_unknown'), capability=result)
         except Exception:
             # Includes EOF/timeout AFTER a possible commit. No retry and no
