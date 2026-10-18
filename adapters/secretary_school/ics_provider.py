@@ -19,6 +19,41 @@ _MAX_DAYS = 36600
 _MAX_OCCURRENCES = 1000
 
 
+def validate_ics_structure(text):
+    """Opt-in fail-closed content-line and component validation.
+
+    The compatibility parser intentionally ignores non-VEVENT components. Native
+    intake must validate those too before an ignored component can mean empty.
+    This is structural validation, not a claim to support every RFC property.
+    """
+    import re
+    lines=[]
+    for line in text.replace('\r\n','\n').replace('\r','\n').split('\n'):
+        if line.startswith((' ','\t')):
+            if not lines: raise ValueError('ics_bad_folding')
+            lines[-1]+=line[1:]
+        elif line: lines.append(line)
+    stack=[]
+    for index,line in enumerate(lines):
+        name,sep,value=line.partition(':')
+        if (not sep or any(ord(c)<32 and c!='\t' for c in line) or
+                not re.fullmatch(r'[A-Za-z0-9-]+(?:;[A-Za-z0-9-]+=(?:"[^"\r\n]*"|[^;:"\r\n]+))*',name)):
+            raise ValueError('ics_property_required')
+        if name=='BEGIN':
+            if not re.fullmatch(r'[A-Za-z0-9-]+',value): raise ValueError('ics_bad_component')
+            if not stack:
+                if index!=0 or value!='VCALENDAR': raise ValueError('ics_calendar_required')
+            elif value=='VCALENDAR' or (value=='VEVENT' and stack!=['VCALENDAR']):
+                raise ValueError('ics_nested_event')
+            stack.append(value)
+        elif name=='END':
+            if not stack or stack.pop()!=value: raise ValueError('ics_unbalanced_component')
+            if not stack and index!=len(lines)-1: raise ValueError('ics_calendar_required')
+        elif not stack:
+            raise ValueError('ics_calendar_required')
+    if not lines or stack or lines[-1]!='END:VCALENDAR': raise ValueError('ics_unclosed_component')
+
+
 def _parse(text):
     lines=[]
     for line in text.replace('\r\n','\n').replace('\r','\n').split('\n'):
@@ -162,7 +197,8 @@ def _rule_dates(start, event, window_start, window_end, zone):
 
 class ICSProvider:
     def __init__(self, text, *, site_ref, account_ref, term_ref, course_ref,
-                 cohort_ref=None, window_start=None, window_end=None, timezone_ref=None):
+                 cohort_ref=None, window_start=None, window_end=None, timezone_ref=None,
+                 strict_structure=False, observation_guard=None):
         SchoolObjectRef(site_ref,account_ref,term_ref,course_ref,'ics_event','config',cohort_ref)
         if not isinstance(text,str): raise ValueError('ics_text_required')
         self.text=text
@@ -173,12 +209,18 @@ class ICSProvider:
         if self.start and self.end and self.end<=self.start: raise ValueError('ics_window_reversed')
         if timezone_ref: ZoneInfo(timezone_ref)
         self.zone=timezone_ref
+        self.strict_structure=strict_structure
+        # Optional host budget: called before constructing/copying each observation.
+        # False aborts the WHOLE read immediately, including prior series.
+        self.observation_guard=observation_guard
 
     def read_timetable(self, course_ref=None):
         if course_ref is not None and course_ref!=self.binding['course_ref']:
             return SchoolRead('unavailable',gaps=('ics_course_not_supplied',))
         gaps=[]; grouped=defaultdict(dict); conflicted=set()
-        try: events=_parse(self.text)
+        try:
+            if self.strict_structure: validate_ics_structure(self.text)
+            events=_parse(self.text)
         except ValueError as exc: return SchoolRead('partial',gaps=(str(exc),))
         for event in events:
             uid=None
@@ -262,6 +304,8 @@ class ICSProvider:
                         start_at=_stamp(actual),end_at=_stamp(end) if end is not None else None,
                         all_day=None if actual is None else not isinstance(actual,datetime),status=status.lower(),sequence=version[0],
                         modified_at=version[1] or None,summary=summary,official_compliance=False)
+                    if self.observation_guard is not None and not self.observation_guard(ref,source,digest,data):
+                        return SchoolRead('partial',gaps=('ics_expansion_budget',))
                     observations.append(SchoolObservation(ref,'timetable',source,digest,data))
             except (ValueError,TypeError,KeyError) as exc:
                 # An incomplete series cannot emit a misleading partial set.

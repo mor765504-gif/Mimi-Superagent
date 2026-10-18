@@ -6,6 +6,14 @@ Architecture: [../architecture/LEAN_CORE.md](../architecture/LEAN_CORE.md)
 
 This is the only default construction queue. The old v4 work-package ordering is historical. AH-001…AH-112 remains the full product scope in `docs/architecture/CAPABILITY_COVERAGE.md`; absence from this file never means a requirement was dropped.
 
+## D0.2 disposition (2026-10-18)
+
+**RETIRED by user decision dated 2026-10-12.** The recorded decision is in the closure comments on [PR #269](https://github.com/mor765504-gif/assisthub/pull/269#issuecomment-6120624034) and [PR #284](https://github.com/mor765504-gif/assisthub/pull/284#issuecomment-6120622495). Both closed without merging. [Issue #275](https://github.com/mor765504-gif/assisthub/issues/275) still contains earlier paused/resumed text; those dated entries do not override the later retirement.
+
+Keep merged components and unique unmerged assets. Retirement is not a successful RC or a code rollback. The original scope and evidence remain available in the [fixed 34-item closeout matrix](https://github.com/mor765504-gif/assisthub/blob/bd776c4cfe7812e1a8e31aafdf3a6f052ba0d7df/docs/plans/2026-10-06-release-convergence/closeout-20261009/CONTROL.md). The initial D0.2 `CANDIDATE` / `PRODUCT CODE NOT STARTED` labels describe the earlier planning stage, not present implementation progress.
+
+For any newly assigned work, reconcile its current consumer, owner, source/artifact/environment baseline and acceptance evidence against existing successors, including [LINK12 #298](https://github.com/mor765504-gif/assisthub/pull/298). Do not restart the old R1-R7/I0 queue from its initial index, reopen retired PRs automatically, or infer full `RC_ACCEPTED` / `PRODUCTION_ACCEPTED` from component merges. This dated correction does not dispatch workers, start a timed run, merge product code or change production.
+
 ## Current known state
 
 Reconciled on 2026-09-26 from dated records in [../SERVER_STATE.md](../SERVER_STATE.md) and the area docs linked below; this is not a fresh live probe:

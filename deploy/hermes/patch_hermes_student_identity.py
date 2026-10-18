@@ -23,7 +23,7 @@ BLOBS={'plugins/platforms/feishu/adapter.py':'05e8d541c79e442188922f8979029b641c
        'gateway/run_turn.py':'a6ded88d346880454ffb258aa2af77fc19d7cb41'}
 HERE=Path(__file__).resolve().parent
 # Callback bytes are audited without importing a second school plugin/registry.
-SCHOOL_PLUGIN_SHA256='e96ba0f99742111705e1dc989c8774abd37e80bf21631aeaef34035413d57874'
+SCHOOL_PLUGIN_SHA256='edcb726bd3a33cfe47a32997a8dc11e91bc50aec4b23ee8677e373db06afcc78'
 BACKUP='.assisthub-student-identity-v1-backup'
 
 
@@ -150,10 +150,10 @@ INBOUND_HELPERS='''
         import sys
         from pathlib import Path
         from types import SimpleNamespace
-        from adapters.secretary_school.school_commands import parse_command, STUDENT_COMMANDS
+        from adapters.secretary_school.school_commands import parse_command, STUDENT_NATIVE_COMMANDS
         from adapters.secretary_school.turn_auth import canonical
         parsed = parse_command(event.text)
-        if (parsed is None or parsed[0] not in STUDENT_COMMANDS or
+        if (parsed is None or parsed[0] not in STUDENT_NATIVE_COMMANDS or
                 not self._hm_student_arguments_valid(parsed[0], parsed[1])):
             return self._hm_student_reply("refused"), "refused"
         try:
