@@ -1,5 +1,6 @@
 """Snapshot storage, GC and the signed download endpoint."""
 import os
+import io
 import shutil
 import stat
 import tempfile
@@ -12,9 +13,19 @@ from pathlib import Path
 
 from adapters.share_intake import download_server, signer
 from adapters.share_intake.cache import SNAPSHOT_TTL, SnapshotMissing, SnapshotStore
+from adapters.share_intake.delivery_recovery import ReleaseBinding, snapshot_material
 
 NOW = datetime(2026, 9, 23, 4, 0, tzinfo=timezone.utc)
 SECRET = bytes(range(32))
+
+
+class DownloadAuthority:
+    """Explicit current host fixture. Signing a locator does not grant access."""
+    def __init__(self, binding):
+        self.binding = binding
+
+    def authorize(self, binding):
+        return binding == self.binding
 
 
 class StoreTest(unittest.TestCase):
@@ -67,12 +78,17 @@ class DownloadTest(unittest.TestCase):
         self.store = SnapshotStore(self.tmp)
         self.meta = self.store.create("# 对话\n".encode(), {"title": "对话", "display_filename": "对话.md"}, NOW)
         self.sid = self.meta["snapshot_id"]
+        self.binding = ReleaseBinding(material_ref=snapshot_material(self.meta), principal='fixture-owner',
+            operation='download', epoch='fixture-current-epoch', snapshot_id=self.sid,
+            content_sha256=self.meta['content_sha256'])
+        self.authority = DownloadAuthority(self.binding)
 
     def tearDown(self):
         shutil.rmtree(self.tmp)
 
     def get(self, path, at=NOW):
-        return download_response(self.store, path, at)
+        return download_server.download_response(self.store, SECRET, path, at,
+            binding=self.binding, authority=self.authority)
 
     def link(self, sid=None, at=NOW):
         url, _ = signer.download_url("https://h.example", SECRET, sid or self.sid, at)
@@ -103,9 +119,46 @@ class DownloadTest(unittest.TestCase):
                      "/share-intake/download/si_zz"):
             self.assertEqual(self.get(path)[0], 404, path)
 
+    def test_signature_alone_duplicate_fields_and_expired_snapshot_refuse(self):
+        self.assertEqual(download_server.download_response(self.store, SECRET, self.link(), NOW)[0], 403)
+        for field in ('exp', 'sig'):
+            self.assertEqual(self.get(self.link() + '&' + field + '=other')[0], 403)
+        later = NOW + SNAPSHOT_TTL + timedelta(minutes=1)
+        self.assertEqual(self.get(self.link(at=later), later)[0], 410)
+
+    def test_missing_or_failed_http_context_is_closed(self):
+        for context in (None, lambda handler: (_ for _ in ()).throw(OSError('host unavailable'))):
+            response = self.memory_http('GET', self.link(), context=context)
+            self.assertIn(b' 403 ', response.split(b'\r\n', 1)[0])
+            self.assertTrue(response.endswith(b'forbidden\n'))
+
+    def memory_http(self, method, path, *, context):
+        """Actual handler/framing on an in-memory connection; no TCP claim."""
+        class Connection:
+            def __init__(self):
+                self.output = io.BytesIO()
+            def makefile(self, *a, **k):
+                return io.BytesIO((method+' '+path+' HTTP/1.0\r\nHost: fixture.invalid\r\n\r\n').encode())
+            def sendall(self, value): self.output.write(value)
+        connection = Connection()
+        handler = download_server.make_http_handler(self.store, SECRET, now=lambda: NOW,
+            download_context=context)
+        handler(connection, ('127.0.0.1', 1234), object())
+        return connection.output.getvalue()
+
+    def test_http_handler_memory_request_preserves_get_post_and_current_context(self):
+        context = lambda handler: (self.binding, self.authority)
+        response = self.memory_http('GET', self.link(), context=context)
+        self.assertIn(b' 200 ', response.split(b'\r\n', 1)[0])
+        self.assertTrue(response.endswith('# 对话\n'.encode()))
+        self.assertIn(b'Cache-Control: no-store', response)
+        self.assertIn(b' 405 ', self.memory_http('POST', self.link(), context=context).split(b'\r\n', 1)[0])
+        self.assertIn(b' 404 ', self.memory_http('GET', '/', context=context).split(b'\r\n', 1)[0])
+
     def test_http_server_only_answers_get(self):
         server = ThreadingHTTPServer(("127.0.0.1", 0), download_server.make_http_handler(
-            self.store, SECRET, now=lambda: NOW))
+            self.store, SECRET, now=lambda: NOW,
+            download_context=lambda handler: (self.binding, self.authority)))
         threading.Thread(target=server.serve_forever, daemon=True).start()
         try:
             conn = HTTPConnection("127.0.0.1", server.server_address[1], timeout=5)
@@ -121,12 +174,9 @@ class DownloadTest(unittest.TestCase):
             resp.read()
             self.assertEqual(resp.status, 404)
         finally:
+            conn.close()
             server.shutdown()
             server.server_close()
-
-
-def download_response(store, path, now):
-    return download_server.download_response(store, SECRET, path, now)
 
 
 if __name__ == "__main__":

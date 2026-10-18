@@ -10,6 +10,7 @@ from adapters.link_intake.completeness import MAX_TOTAL_BYTES
 from adapters.link_intake.fetch import fingerprint,FetchError
 from adapters.link_intake.media_validate import validate_media,validate_source_dimensions
 from .cache import ID_RE
+from .delivery_recovery import manual_provenance, require_current
 
 class ContentProvider:
     def __init__(self,provider,fetcher,*,ffmpeg='/usr/bin/ffmpeg',ffprobe='/usr/bin/ffprobe'):
@@ -38,24 +39,33 @@ class ContentProvider:
         return None
 
 
-def adopted_subtitles(store,file,source,*,deadline=None):
+def adopted_subtitles(store,file,source,*,deadline=None,binding=None,authority=None):
     """Derive only from the pinned exact adopted native JSON original."""
     from adapters.link_intake.youtube_auxiliary import derive_subtitle
-    raw=read_adopted_snapshot(store,file,deadline=deadline)
+    raw=read_adopted_snapshot(store,file,deadline=deadline,binding=binding,authority=authority)
     results=[]
     for output in ('srt','vtt'):
         _deadline(deadline)
         result=derive_subtitle(raw,source,output=output)
         if result['source_sha256']!=file['sha256']:raise ValueError('subtitle_original_binding_invalid')
         if result['text'].strip() and (output!='vtt' or result['text'].strip()!='WEBVTT'):results.append(result)
+    require_current(authority,binding,operation='export',snapshot_id=file['snapshot_id'],
+        content_sha256=file['sha256'],material_ref=file['material_ref'])
+    for result in results:result.update(manual_provenance(binding.material_ref))
     return results
 
 
 def _deadline(deadline):
     if deadline is not None and time.monotonic()>=deadline:raise FetchError('request_deadline')
 
-def read_adopted_snapshot(store,file,*,deadline=None):
-    """Open only an issued adopted snapshot under pinned no-follow descriptors."""
+def read_adopted_snapshot(store,file,*,deadline=None,binding=None,authority=None):
+    """Current export permission + pinned exact bytes. Adoption is not consent.
+
+    Returns unchanged original bytes. Consumers must retain manual provenance
+    from the binding when describing or publishing those bytes.
+    """
+    require_current(authority,binding,operation='export',snapshot_id=file['snapshot_id'],
+        content_sha256=file['sha256'],material_ref=file.get('material_ref'))
     sid=file['snapshot_id'];material=file.get('material_ref')
     if (not ID_RE.fullmatch(sid) or not material or material.get('sha256')!=file['sha256']
             or material.get('kind')!='original'):
@@ -80,6 +90,8 @@ def read_adopted_snapshot(store,file,*,deadline=None):
         raw=b''.join(blocks)
         if (fingerprint(before)!=fingerprint(os.fstat(fd)) or total!=file['size_bytes']
                 or hashlib.sha256(raw).hexdigest()!=file['sha256']):raise ValueError('offline_material_changed')
+        require_current(authority,binding,operation='export',snapshot_id=sid,
+            content_sha256=file['sha256'],material_ref=material)
         return raw
     finally:
         if fd is not None:os.close(fd)
@@ -87,7 +99,16 @@ def read_adopted_snapshot(store,file,*,deadline=None):
         os.close(rfd)
 
 
-def assemble_offline(module,parsed,completeness,provider,candidate_files,positions,store,*,article_node=None):
+def assemble_offline(module,parsed,completeness,provider,candidate_files,positions,store,*,article_node=None,
+                     binding=None,authority=None,asset_bindings=None):
+    # Source context is mandatory even for text-only bundles. A resource's
+    # export permission never implicitly authorizes the body or other assets.
+    require_current(authority,binding,operation='export')
+    source_sha=parsed.get('source_snapshot_sha256')
+    if (source_sha!=binding.content_sha256 or binding.material_ref.get('sha256')!=source_sha):
+        raise PermissionError('offline_source_binding_mismatch')
+    asset_bindings=asset_bindings or {}
+    used_bindings=[binding]
     paths={};resources={};valid=[]
     deadline=provider.fetcher.deadline
     _deadline(deadline)
@@ -101,7 +122,10 @@ def assemble_offline(module,parsed,completeness,provider,candidate_files,positio
              'video/mp4':'mp4','audio/mp4':'m4a','audio/mpeg':'mp3'}.get(file['mime'])
         if ext is None:continue
         name='assets/'+aid+'.'+ext
-        resources[name]=read_adopted_snapshot(store,file,deadline=deadline);paths[aid]=name
+        asset_binding=asset_bindings.get(cid)
+        resources[name]=read_adopted_snapshot(store,file,deadline=deadline,
+            binding=asset_binding,authority=authority);paths[aid]=name
+        used_bindings.append(asset_binding)
         if asset['role']=='content':valid.append(asset)
     render_args={'deadline':deadline,'node_binary':article_node} if parsed.get('source')=='x' else {}
     rendered=module.render_offline(parsed,paths,**render_args)
@@ -126,7 +150,11 @@ def assemble_offline(module,parsed,completeness,provider,candidate_files,positio
             'complete' if observed==expected and not unresolved else 'partial',expected=expected,observed=observed)
     result['missing_reasons']=list(dict.fromkeys(gaps))
     result['offline_resource_count']=len(resources)
-    html=rendered['html'].encode();buffer=io.BytesIO()
+    provenance=manual_provenance(*(context.material_ref for context in used_bindings))
+    result.update(provenance)
+    html=rendered['html'].encode()
+    if provenance:html=('<p>'+provenance['provenance_label']+'</p>\n').encode()+html
+    buffer=io.BytesIO()
     with zipfile.ZipFile(buffer,'w',compression=zipfile.ZIP_STORED) as archive:
         archive.writestr('index.html',html)
         for name,raw in resources.items():
@@ -136,4 +164,5 @@ def assemble_offline(module,parsed,completeness,provider,candidate_files,positio
             _deadline(deadline)
     bundle=buffer.getvalue()
     if len(bundle)>MAX_TOTAL_BYTES:raise ValueError('offline_bundle_size_limit')
+    for context in used_bindings:require_current(authority,context,operation='export')
     return html,bundle,result
