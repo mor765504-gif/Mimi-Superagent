@@ -1034,16 +1034,26 @@ def restore_full_isolated(snapshot_dir, target_root, *, ports, deadline=None):
     failure after admission, target/control outputs are retained for reconciliation,
     never recursively removed or silently retried with a different identity.
     """
-    values, blockers = _host_ports(ports)
-    if blockers: return _full_report(domain_blockers=blockers, reason='full_ports_required')
+    values, blockers = {}, {}
     owned, tickets, ready, controls, restoring = {}, {}, {}, [], {}
     activated = []
     ingress = target = None
     active_domain = None
     domain_outputs = []
     report = _full_report()
+    rollback_errors = []
+
+    def rollback_error(operation, exc, domain=None):
+        rollback_errors.append(dict(domain=domain, operation=operation, reason=_reason(exc),
+                                    exception_type=type(exc).__name__, message=str(exc)))
+        report['cleanup_required'] = True
+
     def rollback():
-        rollback_errors, unrevertable = [], []
+        unrevertable = []
+        report.update(state='failed', full_ready=False, runtime_activated=False, activation_status='blocked',
+                      recovery_required=report.get('recovery_required', False) or bool(tickets),
+                      control_outputs=controls, activated_unrevertable=unrevertable, rollback_errors=rollback_errors)
+        report.pop('completion', None)
         # Roll back activation attempts in reverse activation order, then
         # abort the original RestoreTickets of domains never activated.
         for name in [*reversed(activated), *(n for n in reversed(tuple(tickets)) if n not in activated)]:
@@ -1059,28 +1069,41 @@ def restore_full_isolated(snapshot_dir, target_root, *, ports, deadline=None):
                     action, token = values[name].abort, tickets[name]
                 action(token)
             except Exception as exc:
-                rollback_errors.append(dict(domain=name, operation=operation, reason=_reason(exc)))
+                rollback_error(operation, exc, name)
                 report.setdefault('domain_blockers', {}).setdefault(name, []).append(operation+'_requires_host_reconciliation')
-        report.update(state='failed', full_ready=False, runtime_activated=False, activation_status='blocked',
-                      recovery_required=report.get('recovery_required', False) or bool(tickets),
-                      control_outputs=controls, activated_unrevertable=unrevertable, rollback_errors=rollback_errors)
-        report.pop('completion', None)
-        if target is not None and target.exists():
-            report.update(target=str(target), retained_paths=[str(p) for p in owned], cleanup_required=True,
-                          retained_domain_roots={n:str(values[n].data_root) for n in FULL_DOMAINS})
-            # Remove only our exact completion inode; keep intent/data/guards.
+        if target is None:
+            return
+        target_exists = False
+        try:
+            target_exists = target.exists()
+        except Exception as exc:
+            rollback_error('target_exists', exc)
+        try:
+            if target_exists or owned:
+                report.update(target=str(target), retained_paths=[str(p) for p in owned], cleanup_required=True,
+                              retained_domain_roots={n:str(values[n].data_root) for n in FULL_DOMAINS})
+        except Exception as exc:
+            rollback_error('retain_target', exc)
+        # Independent of the target check: remove only our exact completion
+        # inode/revision. Keep intent/data/guards, including replaced leaves.
+        try:
             complete = target/'recovery-complete.json'
-            if complete in owned:
-                try:
-                    unresolved = _cleanup({complete: owned[complete]})
-                    if unresolved:
-                        report['cleanup_paths'] = unresolved
-                        rollback_errors.append(dict(operation='remove_completion', reason='cleanup_revision_conflict'))
-                except Exception as exc:
-                    rollback_errors.append(dict(operation='remove_completion', reason=_reason(exc)))
-                    report['cleanup_paths'] = [str(complete)]
+            if complete in owned and (complete.exists() or complete.is_symlink()):
+                info = _safe(complete).stat()
+                current = (info.st_dev, info.st_ino,
+                           None if stat.S_ISDIR(info.st_mode) else (info.st_mtime_ns, info.st_size))
+                if current != owned[complete]:
+                    raise ValueError('cleanup_revision_conflict')
+                complete.unlink()
+        except Exception as exc:
+            rollback_error('remove_completion', exc)
+            report['cleanup_paths'] = [str(target/'recovery-complete.json')]
 
     try:
+        values, blockers = _host_ports(ports)
+        if blockers:
+            report = _full_report(domain_blockers=blockers, reason='full_ports_required')
+            return report
         deadline = _limits('reject', deadline)
         checked = _inspect_full(snapshot_dir)
         snapshot = _directory(snapshot_dir); target = _destination(target_root, snapshot)
@@ -1193,23 +1216,31 @@ def restore_full_isolated(snapshot_dir, target_root, *, ports, deadline=None):
                               control_outputs=controls, authority_restored=False,
                               data_outputs=core['data_outputs'],domain_outputs=domain_outputs,
                               completion=str(target/'recovery-complete.json'), integration_acceptance='pending_real_ports')
-        report.update(full_ready=True, activation_status='ready_for_host')
+        contract_domains = [name for name in FULL_DOMAINS
+                            if not any(type(values[name]) is cls for cls in _REAL_RECOVERY_PORTS[name])]
+        report.update(full_ready=not contract_domains, contract_only=bool(contract_domains),
+                      contract_domains=contract_domains,
+                      activation_status='blocked' if contract_domains else 'ready_for_host')
     except Exception as exc:
         if active_domain is not None:blockers.setdefault(active_domain,[_reason(exc)])
         report = _full_report(reason=_reason(exc), domain_blockers=blockers or {'package': [_reason(exc)]},
                               recovery_required=bool(tickets), control_outputs=controls)
     finally:
         failed_before_exit = report['state'] != 'restored_full_local'
-        if failed_before_exit: rollback()
-        if ingress is not None:
-            try: ingress.__exit__(None,None,None)
-            except Exception as exc:
-                report.update(state='failed', full_ready=False, runtime_activated=False, activation_status='blocked',
-                              recovery_required=True, host_process_exit_required=True,
-                              reason='ingress_fence_cleanup_uncertain', ingress_exit_error=_reason(exc))
-                for name in ('mail', 'spool'):
-                    report.setdefault('domain_blockers', {}).setdefault(name, []).append('ingress_fence_cleanup_uncertain')
-                if not failed_before_exit: rollback()
+        try:
+            if failed_before_exit: rollback()
+        finally:
+            if ingress is not None:
+                try: ingress.__exit__(None,None,None)
+                except Exception as exc:
+                    report.update(state='failed', full_ready=False, runtime_activated=False, activation_status='blocked',
+                                  recovery_required=True, host_process_exit_required=True, cleanup_required=True,
+                                  cleanup_reason='ingress_fence_cleanup_uncertain', ingress_exit_error=_reason(exc),
+                                  ingress_cleanup_error=dict(exception_type=type(exc).__name__, message=str(exc)))
+                    report.setdefault('reason', 'ingress_fence_cleanup_uncertain')
+                    for name in ('mail', 'spool'):
+                        report.setdefault('domain_blockers', {}).setdefault(name, []).append('ingress_fence_cleanup_uncertain')
+                    if not failed_before_exit: rollback()
     return report
 
 
@@ -1345,6 +1376,20 @@ class MultimodalRecoveryPort:
         self.guard.activate(receipt)
         return self.status()
     def abort(self, ticket): return self.guard.abort(ticket)
+
+
+# Explicit host adapter identities, never port claims or duck typing. The B04
+# bridge and B01 binding still need the full lifecycle preflight; registration
+# alone supplies no missing methods. B06 has only a GET leaf, no lifecycle port.
+_REAL_RECOVERY_PORTS = {
+    'memory': (CoreMemoryContract,),
+    'multimodal': (MultimodalRecoveryPort,),
+    'mail': (MailRecoveryPort,),
+    'calendar': (),
+    'spool': (),
+    'product': (),
+    'delivery': (),
+}
 
 
 def reconcile_calendar(state, wanted, client, now, *, identity_provider):
