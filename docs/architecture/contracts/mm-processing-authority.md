@@ -8,7 +8,8 @@ This is an adapter contract; the real Core issuer/revocation/release gate is
 The trusted host supplies `processing_authority.begin(envelope, binding=...)`
 returning `{ticket, binding, allowed_actions}`; `check(ticket=..., binding=...,
 action=...)` and `release(ticket=..., binding=..., action='release')` must return
-`{allowed: true}` explicitly. Missing ports/fields, mismatched grants or denial
+`{allowed: true}` explicitly. The decision must contain only the `allowed` key.
+Missing ports/fields, mismatched grants or denial
 fail closed, independently of MaterialReadGuard. `_processing_turn` is separate
 from `_material_turn` and is never a principal or attempt source.
 

@@ -420,6 +420,26 @@ class ProcessingTests(unittest.TestCase):
             self.assertNotIn('PRIVATE RPC ERROR', json.dumps(result))
         self.assertEqual(self.provider.calls, 0)
 
+    def test_check_decisions_with_extra_fields_cannot_dispatch(self):
+        for response in ({'allowed': True, 'action': 'read'},
+                         {'allowed': True, 'unexpected': 1}):
+            with self.subTest(response=response):
+                with patch.object(self.authority, 'check', return_value=response):
+                    self.assert_denied(self.call())
+                self.assertEqual(self.provider.calls, 0)
+
+    def test_release_decisions_with_extra_fields_cannot_release_cached_result(self):
+        first = self.call()
+        self.assertEqual(first['status'], 'ok', first)
+        self.assertEqual(self.provider.calls, 1)
+        job_ref = self.cap(first)['job_ref']
+        for response in ({'allowed': True, 'action': 'read'},
+                         {'allowed': True, 'unexpected': 1}):
+            with self.subTest(response=response):
+                with patch.object(self.authority, 'release', return_value=response):
+                    self.assert_denied(self.call({'job_ref': job_ref}))
+                self.assertEqual(self.provider.calls, 1)
+
     def test_resume_only_grant_can_resume_but_cannot_start(self):
         self.authority.actions = ['resume', 'release']
         self.assert_denied(self.call())

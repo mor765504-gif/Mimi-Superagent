@@ -74,11 +74,13 @@ class ProcessingAuthority:
     def check(self, action):
         self.require(action)
         decision = self._call('check', ticket=self._ticket, binding=self.binding, action=action)
-        if not isinstance(decision, dict) or decision.get('allowed') is not True:
+        if (not isinstance(decision, dict) or set(decision) != {'allowed'}
+                or decision['allowed'] is not True):
             raise PermissionError('current_processing_authority_required')
 
     def release(self):
         self.check('release')
         decision = self._call('release', ticket=self._ticket, binding=self.binding, action='release')
-        if not isinstance(decision, dict) or decision.get('allowed') is not True:
+        if (not isinstance(decision, dict) or set(decision) != {'allowed'}
+                or decision['allowed'] is not True):
             raise PermissionError('current_processing_authority_required')
