@@ -297,11 +297,15 @@ def _wire_shape(operation, args):
         c._require(args['outcome'] in ('granted','rejected'),'explicit_admin_outcome_required')
 
 
-def _verified_principal(event, grant):
+def _verified_event_shape(event):
     c._require(isinstance(event,dict),'verified_student_event_required')
     for field in ('sender','chat','profile','event_id'):
         c._nonblank(event.get(field),field,256)
     c._require(event['profile']=='secretary-school','verified_student_profile_required')
+
+
+def _verified_principal(event, grant):
+    _verified_event_shape(event)
     # Explicit legacy/shared is the accepted compatibility authority. Other
     # bindings must match the actual signed owner, never a wire owner or selector.
     if (grant['owner_ref'],grant['scope'])!=('legacy','shared') and event['sender']!=grant['owner_ref']:
@@ -400,6 +404,9 @@ class StudentAdminService:
                 event = method(args['credential'],admin_selector=selector,kind=args['kind'],subject=args['subject'])
             except (ValueError,TypeError,KeyError,PermissionError) as exc:
                 raise ServiceRejected('invalid_school_credential') from exc
+            # Validate the returned event before any guard/control or data I/O.
+            # Binding authority is still checked inside the guarded transaction.
+            _verified_event_shape(event)
         guard = self.memory_guard
         if guard is None:
             raise ServiceUnavailable('memory_current_authority_unavailable')

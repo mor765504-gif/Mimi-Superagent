@@ -85,6 +85,55 @@ class MemoryHostTests(unittest.TestCase):
             host = self.host()
         self.assertEqual(self.port(host)('get_context', {})[0]['summary'], 'original')
 
+    def test_original_store_close_after_host_retirement_is_idempotent(self):
+        original = store.Store(self.root/'db', self.root/'blobs')
+        original.close()
+        with patch.dict(os.environ, ASSISTHUB_MEMORY_ADOPT_CURRENT='1'):
+            host = self.host()
+        # The old descriptor number may already belong to the live host.
+        original.close()
+        with self.assertRaises(store.WriterLockError):
+            store.Store(self.root/'db', self.root/'blobs')
+        host.start(); host.stop()
+        original.close()
+        successor = self.host()
+        self.assertTrue(self.port(successor)('upsert_context', dict(subject_key='s',summary='legal'))['applied'])
+        with self.assertRaises(ServiceUnavailable): self.port(host)('get_context', {})
+
+    def test_invalid_verified_event_precedes_guard_and_data_io(self):
+        host = self.admin_host()
+        service = host.services.student_admin
+        event = dict(sender='owner',chat='chat',profile='secretary-school',event_id='event')
+        invalid = [None, dict(event,profile='other')]
+        invalid.extend({k:v for k,v in event.items() if k != field} for field in event)
+        args = dict(kind='admin',subject='test application',credential={})
+        handler = object.__new__(_RequestHandler)
+        handler.server = SimpleNamespace(owner_server=host,store=host.store,privileged=True)
+        replies = []
+        handler._respond = replies.append
+        request = json.dumps(dict(v='1',id='invalid-event',op='student_admin',
+            args=dict(operation='create_admin_case',args=args,scope='admin'))).encode()
+        for guard in (None, host.memory_guard):
+            service.memory_guard = guard
+            for broken in invalid:
+                with self.subTest(guard=guard is not None,event=broken), \
+                     patch.object(service.verifier,'verify_create_intent',return_value=broken), \
+                     patch.object(host.memory_guard,'scope_fence',side_effect=AssertionError('guard accessed')), \
+                     patch.object(host.store,'student_admin',side_effect=AssertionError('data IO')):
+                    with self.assertRaises(contracts.ContractError):
+                        service.call('create_admin_case',args,'admin')
+                    handler._dispatch(request)
+                    self.assertEqual(replies[-1]['error']['code'], 'BAD_REQUEST')
+        grant = service.student_pack['admin_grants']['admin']
+        grant.update(owner_ref='other',scope='private')
+        self.assertEqual(service.call('create_admin_case',args,'admin')['reason'], 'authority_unavailable')
+        grant.update(owner_ref='legacy',scope='shared')
+        service.memory_guard = None
+        with self.assertRaises(ServiceUnavailable): service.call('create_admin_case',args,'admin')
+        service.memory_guard = host.memory_guard
+        host.memory_guard.retire()
+        with self.assertRaises(ServiceUnavailable): service.call('create_admin_case',args,'admin')
+
     def test_parallel_writer_refused_without_touching_other_socket(self):
         host = self.host()
         sentinel = self.root/'second'

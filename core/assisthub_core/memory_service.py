@@ -229,8 +229,8 @@ def _writer_fence(store):
 class _WriterLifetime:
     """Per-instance revocation, installed before the host exposes the writer.
 
-    Store.close does not clear its fd in this baseline. Wrap that instance's
-    close under its original writer mutex and revoke BEFORE releasing the fd.
+    Wrap that instance's close under its original writer mutex and revoke
+    BEFORE releasing the fd, including when a captured Store.close was used.
     Repeated close must not unlock a replacement writer's reused descriptor.
     """
     def __init__(self, store):

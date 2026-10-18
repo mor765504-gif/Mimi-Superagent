@@ -85,6 +85,27 @@ quarantine marker, revoked control, or stale continuity. Remove the flag after
 adoption. Stop revokes the exact writer lifetime before draining sockets; old
 service/decision references cannot revive when the database is reopened.
 
+The school runtime (`adapters.secretary_school.core_runtime`) constructs this
+same `CoreServer`; it has no separate legacy exemption. For rollout of an
+original school database created before these controls existed:
+
+1. Stop the prior runtime and keep the database/blobs offline. Verify these are
+   the original trusted current bytes, not a restored copy, and neither control
+   leaf exists. Preserve the database/blobs and any existing external controls.
+2. Set `ASSISTHUB_MEMORY_ADOPT_CURRENT=1` in the trusted runtime process
+   environment for its first startup. Keep the existing school configuration;
+   adoption is not a caller argument, grant, or provider environment-file value.
+3. Verify startup succeeds and both host-owned control leaves exist with matching
+   authority/store bindings and READY state. Stop, remove the flag from the
+   process environment, then restart and verify continuity without adoption.
+
+An existing school DB without controls otherwise refuses construction with
+`memory_trusted_adoption_required`; the CLI wraps setup errors as exit 78
+`runtime_setup_unavailable`. A genuinely absent database is provisioned by the
+host without the flag. A missing peer, quarantine, or invalid continuity must
+be investigated through the recovery contract, never by deleting controls or
+using adoption to bypass them. No deployment was performed for this change.
+
 For a legitimately reconciled/handoff-activated successor at a different DB
 path, retain the **original external authority file**. The trusted Python
 constructor accepts `memory_authority_path=...`; the executable accepts the
