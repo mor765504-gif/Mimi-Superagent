@@ -26,6 +26,17 @@ HERE=Path(__file__).resolve().parent
 SCHOOL_PLUGIN_SHA256='e96ba0f99742111705e1dc989c8774abd37e80bf21631aeaef34035413d57874'
 BACKUP='.assisthub-student-identity-v1-backup'
 
+
+def audit_school_plugin(distribution):
+    """Bind this patch to exactly audited plugin bytes, never infer a new hash.
+
+    B07 owns the plugin. Its final delta requires a deliberate B15 hash update
+    and installed callback acceptance; old bytes are not a final vNext receipt.
+    """
+    path = _path(Path(distribution), 'plugins/school_ingress/__init__.py')
+    if hashlib.sha256(path.read_bytes()).hexdigest() != SCHOOL_PLUGIN_SHA256:
+        raise ValueError('student_school_plugin_audit_mismatch')
+
 FEISHU_HELPERS='''
     # assisthub-student-identity-v1: one gate owns enqueue, timer pop and barrier dispatch.
     def _student_text_gate(self, key):
@@ -93,6 +104,27 @@ INBOUND_HELPERS='''
                 "unknown": "Student unknown; original claim retained; no automatic retry.",
                 "queued": "Student queued as the original event; not completed."}[state]
 
+    @staticmethod
+    def _hm_student_arguments_valid(operation, args):
+        if operation != "import_student_ics":
+            return True  # Existing broker validator owns the other exact schemas.
+        import re
+        return (isinstance(args, dict) and set(args) == {"input_selector"} and
+                isinstance(args["input_selector"], str) and
+                re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}", args["input_selector"]) is not None)
+
+    @staticmethod
+    def _hm_student_receipt_state(receipt):
+        if not isinstance(receipt, dict):
+            raise ValueError("student_terminal_receipt_invalid")
+        status = receipt.get("status")
+        # A partial receipt can contain durable effects, even if applied is false.
+        if status in ("partial", "unknown", "failed", "unavailable"):
+            return "unknown"
+        if status not in (None, "ok", "unchanged", "stale"):
+            raise ValueError("student_terminal_status_unsupported")
+        return "refused" if receipt.get("applied") is False else "completed"
+
     def _hm_student_blocked(self, event, source, key):
         from gateway.run import _AGENT_PENDING_SENTINEL
         if (getattr(event, "internal", False) or event.allow_gateway_control is not True or
@@ -121,7 +153,8 @@ INBOUND_HELPERS='''
         from adapters.secretary_school.school_commands import parse_command, STUDENT_COMMANDS
         from adapters.secretary_school.turn_auth import canonical
         parsed = parse_command(event.text)
-        if parsed is None or parsed[0] not in STUDENT_COMMANDS:
+        if (parsed is None or parsed[0] not in STUDENT_COMMANDS or
+                not self._hm_student_arguments_valid(parsed[0], parsed[1])):
             return self._hm_student_reply("refused"), "refused"
         try:
             from hermes_cli.plugins import iter_hook_callbacks
@@ -163,8 +196,7 @@ INBOUND_HELPERS='''
             if outcome.receipt is not None:
                 from adapters.secretary_school.broker import _validate_student_response
                 _validate_student_response(parsed[0], parsed[1], outcome.receipt)
-                expected = ("unknown" if outcome.receipt.get("status") in ("failed", "unavailable") else
-                            "refused" if outcome.receipt.get("applied") is False else "completed")
+                expected = self._hm_student_receipt_state(outcome.receipt)
                 if outcome.state != expected:
                     raise ValueError("student_terminal_receipt_mismatch")
             elif outcome.state == "completed":
@@ -427,6 +459,7 @@ def _replace(path,data):
 
 
 def install(root,*,check=False):
+    audit_school_plugin(HERE)
     root=Path(root).absolute()
     paths={relative:_path(root,relative) for relative in BLOBS}
     original={relative:path.read_bytes() for relative,path in paths.items()}

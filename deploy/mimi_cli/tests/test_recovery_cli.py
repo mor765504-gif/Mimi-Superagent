@@ -331,7 +331,8 @@ print(json.dumps(dict(probe='synthetic_scoped_exit_fault_controls', controls=len
     def test_installed_combined_cli_real_socket_new_daily_guard_and_owned_lifecycle(self):
         import hashlib
         from deploy.mimi_cli.payload import LARK_STATUS_FILES,STUDENT_FILES
-        self.assertEqual(len(STUDENT_FILES),171);self.assertEqual(len(LARK_STATUS_FILES),8)
+        # STUDENT_FILES adds B07 ics_provider.py and the B11 manual_provider.py preset.
+        self.assertEqual(len(STUDENT_FILES),173);self.assertEqual(len(LARK_STATUS_FILES),8)
         inventory=json.loads(self.receipt.read_text())
         for name in LARK_STATUS_FILES:
             actual=(self.root/'app'/name).read_bytes()

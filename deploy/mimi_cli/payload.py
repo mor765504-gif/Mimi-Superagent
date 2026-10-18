@@ -70,6 +70,8 @@ STUDENT_FILES = (
     'adapters/secretary_school/deadline_mapping.py',
     'adapters/secretary_school/discovery.py',
     'adapters/secretary_school/identity.py',
+    'adapters/secretary_school/ics_provider.py',
+    'adapters/secretary_school/manual_provider.py',
     'adapters/secretary_school/mcp_server.py',
     'adapters/secretary_school/notes.py',
     'adapters/secretary_school/preflight.py',
@@ -208,7 +210,13 @@ LARK_STATUS_FILES = (
     'adapters/lark_status/card.py',
     'adapters/lark_status/views.py',
 )
-DISTRIBUTION_FILES = STUDENT_FILES + FOUNDATION_CORE_FILES + LARK_STATUS_FILES
+DISTRIBUTION_FILES = STUDENT_FILES + FOUNDATION_CORE_FILES + LARK_STATUS_FILES + (
+    'deploy/hermes/plugins/school_ingress/__init__.py',
+    'deploy/hermes/plugins/school_ingress/plugin.yaml',
+    'deploy/hermes/patch_hermes_student_identity.py',
+    'deploy/hermes/patch_hermes_school_stop.py',
+    'deploy/hermes/patch_hermes_material_authority.py',
+)
 
 
 def payload(root, profile):
@@ -249,4 +257,7 @@ def payload(root, profile):
         source = distribution/'deploy/hermes/plugins/mimi_memory'/name
         include(source, root/'app/deploy/hermes/plugins/mimi_memory'/name)
         include(source, root/'profiles'/profile/'plugins/mimi_memory'/name)
+    for name in ('__init__.py', 'plugin.yaml'):
+        include(distribution/'deploy/hermes/plugins/school_ingress'/name,
+                root/'profiles'/profile/'plugins/school_ingress'/name)
     return result

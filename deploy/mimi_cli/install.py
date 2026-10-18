@@ -475,18 +475,34 @@ def rollback_install(stage, *, fence, reason):
 def install(root, config_path, *, executor=None):
     # Preserve config preflight before creating a previously absent root.
     validate_config(load_config(config_path))
+    root = safe_path(root)
+    if not root.exists():
+        from .uninstall import distribution_root
+        source = safe_path(distribution_root())
+        if source.name == 'app' or (source.parent/'.install.lock').exists():
+            raise ValueError('trusted_install_inventory_required')
     with install_fence(root,create=True) as fence:
         stage = prepare_install(root,config_path,fence=fence)
         try:
             apply_install(stage,fence=fence,executor=executor)
             commit_install(stage,fence=fence)
+            stage.failure_phase = 'coverage'
+            from .capabilities import capability_state_list
+            capabilities = capability_state_list(stage.root, stage.config,
+                                                 ownership_inventory=_receipt(stage))
             return dict(state='prepared',effects='simulated' if executor else 'planned',
+                        full_ready=False, runtime_activated=False, activation_status='blocked',
+                        capabilities=capabilities,
                         profile_home=str(stage.root/'profiles'/stage.config['profile']),
                         ownership_inventory=str(_receipt(stage)),changed_paths=[c['path'] for c in stage.changes],
                         pending=['native session/Core service runtime verification','isolated Linux install/service acceptance'],
                         effect_plan=['daemon-reload','enable:mimi-core.service'])
         except (OSError,ValueError,RuntimeError):
-            if stage.prior_inventory is not None:
+            if stage.state == 'committed':
+                # Published bytes cannot be rolled back through an uncommitted
+                # stage. Revoke the receipt and retain code and all user data.
+                _invalidate_inventory(stage,'install_coverage_unverified')
+            elif stage.prior_inventory is not None:
                 result = rollback_install(stage,fence=fence,reason='install_failure')
                 _journal(stage,ownership_state=result['ownership_state'],rollback_state=result['rollback_state'])
             else:

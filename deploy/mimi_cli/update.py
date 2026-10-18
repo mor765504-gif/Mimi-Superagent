@@ -1,4 +1,4 @@
-"""Installer-owned updates with declared synthetic Core health only.
+"""Installer-owned updates; product updates require verified full recovery.
 
 Production activation stays blocked; no schema migration or business-data restore.
 """
@@ -58,7 +58,7 @@ def _versions(root, source):
     return value
 
 
-def _snapshot(root, destination):
+def _snapshot_core(root, destination):
     db = safe_path(root/'data/core.sqlite3')
     blobs = safe_path(root/'data/blobs')
     if not db.is_file() or not blobs.is_dir():
@@ -97,6 +97,37 @@ print(json.dumps(dict(integrity=integrity,counts_match=counts,
     if type(result.get('schema')) is not int or type(result.get('manifest_schema')) is not int:
         raise ValueError('core_backup_schema_invalid')
     return result
+
+
+def _snapshot(root, destination, *, fence, ports=None, domain_bindings=None):
+    """B14-owned full closure, outside the Core lock acquired by that port.
+
+    B14 adapters normalize their verified Core metadata into ``core``; neither
+    the five-field Core manifest nor its three-member package is changed here.
+    A missing port/outer inventory is not a Core-only compatibility fallback.
+    """
+    from .capabilities import recovery_operation, full_operation_succeeded
+    backed = recovery_operation('backup', ports=ports, root=root,
+        destination=destination, fence=fence, domain_bindings=domain_bindings)
+    if not full_operation_succeeded(backed, 'backup'):
+        return backed
+    checked = recovery_operation('verify', ports=ports, snapshot_dir=destination)
+    if not full_operation_succeeded(checked, 'verify'):
+        return checked
+    # The full owner, not a scan of existing directories, declares the inventory.
+    inventory = checked.get('inventory')
+    core = checked.get('core')
+    if (not isinstance(inventory, dict) or not inventory
+            or not isinstance(core, dict)
+            or set(core) != {'schema','manifest_schema','contract','blob_count'}
+            or type(core['schema']) is not int or core['schema'] < 1
+            or type(core['manifest_schema']) is not int
+            or type(core['blob_count']) is not int or core['blob_count'] < 0
+            or not isinstance(core['contract'], str)):
+        return dict(state='blocked', scope='full', full_ready=False,
+                    runtime_activated=False, activation_status='blocked',
+                    reason='full_recovery_inventory_or_core_metadata_missing')
+    return dict(checked, **core)
 
 
 
@@ -249,10 +280,12 @@ print(json.dumps(dict(pings=pings,identities=identities)))
                 doctor=doctor,process_stopped=False)
 
 
-def update(root, config_path, backup_dir, *, synthetic_core=False):
+def update(root, config_path, backup_dir, *, synthetic_core=False,
+           recovery_ports=None, domain_bindings=None):
     report = dict(state='failed',phase='prepare',switched=False,ownership_refreshed=False,
                   migration_attempted=False,full_ready=False,runtime_activated=False,
-                  probe_process_stopped=False,backup={'state':'not_attempted','kind':'core_snapshot_only'},
+                  probe_process_stopped=False,backup={'state':'not_attempted',
+                      'kind':'core_snapshot_only' if synthetic_core else 'full_snapshot'},
                   pending=['native Hermes/provider/OAuth/reader readiness',
                            'isolated Linux service acceptance',
                            'D08 domain manifests and current-authority recovery'])
@@ -279,9 +312,26 @@ def update(root, config_path, backup_dir, *, synthetic_core=False):
             try:
                 report['phase'] = 'backup'
                 _runtime_inactive(root)
+                # Full recovery owns its writer fences. Do not recursively take
+                # the Core flock held by the narrow synthetic backup below.
+                if not synthetic_core:
+                    full_snapshot = _snapshot(root, destination, fence=fence,
+                        ports=recovery_ports, domain_bindings=domain_bindings)
+                    from .install import _recheck_prepared
+                    _recheck_prepared(stage)
+                    report['backup'] = dict(full_snapshot, kind='full_snapshot', path=str(destination))
+                    if full_snapshot.get('state') != 'verified_full_snapshot':
+                        report.update(state='blocked', reason=full_snapshot.get('reason',
+                                      'full_recovery_closure_unverified'))
+                        return report
                 with _lock(root/'data/core.sqlite3.lock',0o644):
-                    report['backup'] = dict(state='incomplete',kind='core_snapshot_only',path=str(destination))
-                    snapshot = _snapshot(root,destination)
+                    if synthetic_core:
+                        report['backup'] = dict(state='incomplete',kind='core_snapshot_only',path=str(destination))
+                        snapshot = _snapshot_core(root,destination)
+                    else:
+                        # No switch yet: the declared product health/authority
+                        # port must also be integrated before enabling this path.
+                        snapshot = full_snapshot
                     report['backup'].update(state='verified',blob_count=snapshot['blob_count'],
                                             schema_version=snapshot['schema'],recorded_schema_version=snapshot['manifest_schema'])
                     report['phase'] = 'compatibility'

@@ -89,7 +89,24 @@ print(json.dumps(origins, sort_keys=True))
             self.assertEqual(Path(origin), self.destination/name)
         self.assertEqual(check.scan_extracted(self.destination, PATHS)['state'], 'scanned')
         compiled = payload(self.base/'install', 'synthetic')
-        self.assertEqual(len(compiled), len(PATHS)+len(PLUGIN_FILES))
+        # payload() also copies the B07 school_ingress plugin to the profile.
+        # PATHS already includes STUDENT_FILES: B07 ICS and B11 manual preset.
+        profile_members=(
+            ('mimi_memory', '__init__.py'),
+            ('mimi_memory', 'core_port.py'),
+            ('mimi_memory', 'provider.py'),
+            ('mimi_memory', 'plugin.yaml'),
+            ('school_ingress', '__init__.py'),
+            ('school_ingress', 'plugin.yaml'),
+        )
+        expected_compiled={self.base/'install/app'/name:(self.destination/name).read_bytes()
+                           for name in PATHS}
+        expected_compiled.update({
+            self.base/'install/profiles/synthetic/plugins'/plugin/name:
+                (self.destination/'deploy/hermes/plugins'/plugin/name).read_bytes()
+            for plugin,name in profile_members})
+        self.assertEqual(len(compiled), 216)
+        self.assertEqual(compiled, expected_compiled)
         for name in PLUGIN_FILES:
             self.assertEqual(compiled[self.base/'install/profiles/synthetic/plugins/mimi_memory'/name],
                              (self.destination/'deploy/hermes/plugins/mimi_memory'/name).read_bytes())

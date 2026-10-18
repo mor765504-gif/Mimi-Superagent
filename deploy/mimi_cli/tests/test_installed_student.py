@@ -70,8 +70,10 @@ class InstalledStudentTests(unittest.TestCase):
         entry = self.root/'app/adapters/secretary_school/core_runtime.py'
         self.assertTrue(entry.is_file(), 'accepted canonical Student entry missing from actual installation')
         from deploy.mimi_cli.payload import STUDENT_FILES
-        self.assertEqual(len(STUDENT_FILES), 171)
-        self.assertEqual(len(set(STUDENT_FILES)), 171)
+        self.assertEqual(len(STUDENT_FILES), 173)
+        self.assertEqual(len(set(STUDENT_FILES)), 173)
+        self.assertIn('adapters/secretary_school/ics_provider.py', STUDENT_FILES)
+        self.assertIn('adapters/secretary_school/manual_provider.py', STUDENT_FILES)
         for name in STUDENT_FILES:
             path = self.root/'app'/name
             self.assertEqual(path.read_bytes(), (REPO/name).read_bytes())
