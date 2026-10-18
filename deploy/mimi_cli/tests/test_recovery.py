@@ -8,6 +8,7 @@ import socket
 import sqlite3
 import tempfile
 import unittest
+from contextlib import contextmanager
 from unittest.mock import patch
 
 from deploy.mimi_cli.config import safe_path
@@ -187,7 +188,11 @@ class RecoveryTests(unittest.TestCase):
 
     def test_actual_backup_verify_restore_readonly_no_activation(self):
         receipt = self.receipt.read_bytes()
+        db = self.root/'data/core.sqlite3'
+        source_bytes = db.read_bytes()
         self.snapshot()
+        self.assertEqual(db.read_bytes(), source_bytes)
+        self.assertFalse(any(Path(str(db)+s).exists() for s in ('-wal','-shm','-journal')))
         with patch('subprocess.Popen',side_effect=AssertionError('activation')), \
                 patch('assisthub_core.store.Store',side_effect=AssertionError('migration')):
             self.assertEqual(self.verify()['state'],'verified_core_snapshot')
@@ -201,6 +206,80 @@ class RecoveryTests(unittest.TestCase):
         self.assertEqual((self.target/'data/blobs'/self.sha).read_bytes(),b'synthetic retained original')
         self.assertEqual(self.receipt.read_bytes(),receipt)
         self.assertEqual(set(p.name for p in self.target.iterdir()),{'data'})
+        from deploy.mimi_cli.recovery import _memory_contract
+        contract = _memory_contract()
+        if contract is not None:
+            from assisthub_core.memory_service import preflight_host_memory
+            restored_db = self.target/'data/core.sqlite3'
+            self.assertEqual(report['control_outputs'], contract.outputs(restored_db))
+            # Successful offline byte restoration cannot admit a live host.
+            with self.assertRaisesRegex(ValueError, 'memory_continuity_missing'):
+                preflight_host_memory(restored_db, self.target/'data/blobs', adopt=True)
+
+    def test_offline_memory_controls_refuse_before_seed_in_both_scopes(self):
+        from deploy.mimi_cli import recovery
+        from assisthub_core import backup
+        from adapters.lark_status.state import StateStore, empty_state
+        state = self.root/'lark/state.json'
+        store = StateStore(state)
+        with store.locked(): store.save(empty_state())
+        contract = recovery._memory_contract()
+        db = self.root/'data/core.sqlite3'
+        controls = (contract.paths(db) if contract is not None else
+                    tuple(Path(str(db)+s) for s in ('.memory-authority.json','.memory-control.json')))
+        before = db.read_bytes()
+        for control in controls:
+            for dangling in (False, True):
+                with self.subTest(control=control.name, dangling=dangling):
+                    if dangling: control.symlink_to(self.base/'absent-control')
+                    else: control.write_bytes(b'current host control')
+                    try:
+                        for scope in ('core_only', 'core_lark'):
+                            with install_fence(self.root) as fence, patch.object(backup,'snapshot') as snapshot:
+                                report = (recovery.backup_core(self.root,self.snap,fence=fence) if scope=='core_only' else
+                                    recovery.backup_core_lark(self.root,self.snap,fence=fence,
+                                        lark_state=state,lark_chat_id='oc_chat'))
+                            snapshot.assert_not_called()
+                            self.assertEqual(report['state'],'failed',report)
+                            self.assertEqual(report['reason'], 'memory_current_authority_unavailable'
+                                if contract is not None else 'memory_current_authority_contract_missing',report)
+                            self.assertFalse(self.snap.exists())
+                            self.assertEqual(db.read_bytes(),before)
+                            self.assertEqual(control.is_symlink(),dangling)
+                            if not dangling:self.assertEqual(control.read_bytes(),b'current host control')
+                    finally:control.unlink()
+        self.assertEqual(set(self.base.glob('.core*backup-*')),set())
+
+    def test_offline_memory_control_appearing_during_snapshot_refuses_publication(self):
+        from deploy.mimi_cli import recovery
+        from assisthub_core import backup
+        from adapters.lark_status.state import StateStore, empty_state
+        state = self.root/'lark/state.json'
+        store = StateStore(state)
+        with store.locked(): store.save(empty_state())
+        db = self.root/'data/core.sqlite3'
+        control = Path(str(db)+'.memory-control.json')
+        actual = backup.snapshot
+        observed = []
+        def race(*args, **kwargs):
+            result = actual(*args, **kwargs)
+            observed.append(args[0])
+            control.write_bytes(b'concurrent host control')
+            return result
+        for scope in ('core_only','core_lark'):
+            with self.subTest(scope=scope):
+                try:
+                    with install_fence(self.root) as fence, patch.object(backup,'snapshot',side_effect=race):
+                        report = (recovery.backup_core(self.root,self.snap,fence=fence) if scope=='core_only' else
+                            recovery.backup_core_lark(self.root,self.snap,fence=fence,
+                                lark_state=state,lark_chat_id='oc_chat'))
+                    self.assertEqual(report['state'],'failed',report)
+                    self.assertEqual(report['reason'], 'memory_current_authority_unavailable'
+                        if recovery._memory_contract() is not None else 'memory_current_authority_contract_missing',report)
+                    self.assertFalse(self.snap.exists())
+                    self.assertEqual(control.read_bytes(),b'concurrent host control')
+                finally:control.unlink(missing_ok=True)
+        self.assertEqual(len(observed),2)
 
     def test_missing_and_corrupt_blob_backup_no_published_success(self):
         path = self.root/'data/blobs'/self.sha
@@ -439,6 +518,111 @@ class CoreLarkRecoveryTests(unittest.TestCase):
         with install_fence(self.root) as fence:
             return backup_core_lark(self.root,self.snap,fence=fence,lark_state=path,lark_chat_id='oc_chat')
 
+    def test_final_core_publication_requires_durable_lark_guard_first(self):
+        from deploy.mimi_cli.recovery import restore_core_lark_isolated
+        from adapters.lark_status.state import StateStore
+        from assisthub_core import backup
+        path,_=self.state_file();self.snapshot_lark(path)
+        actual=backup.restore
+        observed=[]
+        def guarded(snapshot,db,blobs):
+            if Path(db)==self.target/'data/core.sqlite3':
+                store=StateStore(self.target/'lark/state.json')
+                self.assertIsNotNone(store.restore_receipt(store.load()))
+                self.assertFalse((self.target/'recovery-complete.json').exists())
+                observed.append(str(db))
+            return actual(snapshot,db,blobs)
+        with patch.object(backup,'restore',side_effect=guarded):
+            result=restore_core_lark_isolated(self.snap,self.target)
+        self.assertEqual(result['state'],'restored_offline_core_lark',result)
+        self.assertEqual(observed,[str(self.target/'data/core.sqlite3')])
+        self.assertTrue((self.target/'recovery-complete.json').is_file())
+
+    def test_lark_guard_data_completion_failures_never_publish_success(self):
+        from datetime import datetime, timezone
+        from deploy.mimi_cli import recovery
+        from assisthub_core import backup
+        from adapters.lark_status.state import StateStore, RECOVERY_MARKER, RECOVERY_RECEIPT
+        path,_=self.state_file()
+        self.assertEqual(self.snapshot_lark(path)['state'],'backed_up_core_lark')
+        base_target=self.target
+        for phase in ('before_state','before_data','after_data','before_completion','after_completion'):
+            with self.subTest(phase=phase):
+                self.target=base_target.with_name(base_target.name+'-'+phase)
+                write,sync,restore=recovery._write_bytes,recovery._sync,backup.restore
+                unlink=Path.unlink
+                injected=[]
+                def assert_guarded():
+                    if not (self.target/'data/core.sqlite3').exists():return
+                    contract=recovery._memory_contract()
+                    if contract is not None:
+                        # Every visible B04 DB must retain its final-path fence.
+                        self.assertEqual(len(contract.outputs(self.target/'data/core.sqlite3')),1)
+                    self.assertTrue((self.target/RECOVERY_RECEIPT).is_file())
+                    store=StateStore(self.target/'lark/state.json');state=store.load()
+                    if RECOVERY_MARKER in state:
+                        self.assertIsNotNone(store.restore_receipt(state))
+                    else:
+                        # Data cleanup may remove state while an unclaimed Core
+                        # DB remains. The retained receipt must fail closed.
+                        self.assertFalse(store.path.exists())
+                        with self.assertRaisesRegex(ValueError,'^recovery_guard_missing_or_corrupt$'):
+                            store.restore_receipt(state)
+                    self.assertIn(store.recovery_check(state,'oc_chat',datetime.now(timezone.utc),kind='refresh'),
+                        ('recovery_old_effects_unresolved','recovery_guard_or_current_authority_unavailable'))
+                def fail(reason):
+                    injected.append(phase)
+                    raise OSError(reason)
+                def failing_write(p,raw,owned):
+                    if phase=='before_state' and Path(p)==self.target/'lark/state.json':fail('state_failure')
+                    if phase=='before_completion' and Path(p)==self.target/'recovery-complete.json':fail('completion_failure')
+                    return write(p,raw,owned)
+                def failing_restore(snapshot,db,blobs):
+                    self.assertEqual(Path(db),self.target/'data/core.sqlite3')
+                    store=StateStore(self.target/'lark/state.json')
+                    self.assertIsNotNone(store.restore_receipt(store.load()))
+                    self.assertFalse((self.target/'recovery-complete.json').exists())
+                    if phase=='before_data':fail('data_failure')
+                    result=restore(snapshot,db,blobs)
+                    self.assertIs(result,True)
+                    assert_guarded()
+                    if phase=='after_data':fail('post_data_failure')
+                    return result
+                def failing_sync(p):
+                    sync(p)
+                    if phase=='after_completion' and (self.target/'recovery-complete.json').exists():
+                        (self.target/'concurrent-user').write_bytes(b'keep')
+                        fail('post_completion_failure')
+                def guarded_unlink(p,*args,**kwargs):
+                    watched=p.is_relative_to(self.target)
+                    if watched:assert_guarded()
+                    result=unlink(p,*args,**kwargs)
+                    if watched:assert_guarded()
+                    return result
+                cleanup=recovery._cleanup
+                def guarded_cleanup(owned):
+                    self.assertFalse(any(str(p).endswith(('.memory-authority.json','.memory-control.json')) for p in owned))
+                    return cleanup(owned)
+                with patch.object(recovery,'_write_bytes',side_effect=failing_write),\
+                     patch.object(recovery,'_sync',side_effect=failing_sync),\
+                     patch.object(recovery,'_cleanup',side_effect=guarded_cleanup),\
+                     patch.object(backup,'restore',side_effect=failing_restore),\
+                     patch.object(Path,'unlink',guarded_unlink):
+                    report=recovery.restore_core_lark_isolated(self.snap,self.target)
+                self.assertEqual(injected,[phase])
+                self.assertEqual(report['state'],'failed',report)
+                self.assertFalse(report['full_ready']);self.assertFalse(report['runtime_activated'])
+                self.assertEqual(report['activation_status'],'blocked')
+                self.assertFalse((self.target/'recovery-complete.json').exists())
+                assert_guarded()
+                if phase=='after_data':
+                    self.assertTrue((self.target/'data/core.sqlite3').is_file())
+                    self.assertFalse((self.target/'lark/state.json').exists())
+                    self.assertTrue(report['cleanup_required'])
+                    self.assertEqual(report['retained_guard_paths'],[str(self.target/RECOVERY_RECEIPT)])
+                if phase=='after_completion':self.assertEqual((self.target/'concurrent-user').read_bytes(),b'keep')
+        self.target=base_target
+
     def test_real_combined_snapshot_exact_state_verify_restore_guard(self):
         from deploy.mimi_cli.recovery import verify_core_lark_snapshot,restore_core_lark_isolated
         path,state=self.state_file(); raw=path.read_bytes()
@@ -521,3 +705,313 @@ class CoreLarkRecoveryTests(unittest.TestCase):
         self.assertEqual(self.snapshot_lark(path)['state'],'failed');self.assertFalse(self.snap.exists())
         path.unlink();path.write_bytes(b'{"version":1,"version":1}')
         self.assertEqual(self.snapshot_lark(path)['state'],'failed');self.assertFalse(self.snap.exists())
+
+
+class ContractMemoryFake:
+    """Explicit B04 contract fake; never production default resolution."""
+    def snapshot(self, db, blobs, destination):
+        from assisthub_core import backup
+        # This offline fake isolates readonly WAL sidecars. Live production
+        # snapshots use B04's original-path-bound guard, never this alias.
+        with tempfile.TemporaryDirectory(dir=Path(destination).parent) as tmp:
+            seed=Path(tmp)/'seed.db';os.link(db,seed)
+            return backup.snapshot(seed, blobs, destination)
+
+    def restore(self, snapshot, db, blobs):
+        from assisthub_core import backup
+        from deploy.mimi_cli.recovery import _write_bytes, _memory_contract
+        # B04 owns exclusive marker publication BEFORE its DB link and refuses
+        # every pre-existing continuity leaf. Only the legacy Core needs a fake.
+        if _memory_contract() is None:
+            marker=Path(str(db)+'.memory-control.json')
+            _write_bytes(marker,json.dumps(dict(store_id=str(db),store_epoch='a'*32,
+                recovery_id='b'*32,state='QUARANTINED')).encode(),{})
+        return backup.restore(snapshot, db, blobs)
+
+    def outputs(self, db):
+        from deploy.mimi_cli.recovery import CoreMemoryContract
+        return CoreMemoryContract(lambda p:(Path(str(p)+'.memory-authority.json'),
+            Path(str(p)+'.memory-control.json')),lambda p:None).outputs(db)
+
+
+class DomainContractFake:
+    """Seven explicitly injected local contracts, not real domain acceptance."""
+    def __init__(self, name, data_root, control_root, *, core_contract=None):
+        self.name,self.data_root,self.control_root=name,data_root,control_root
+        self.core_contract=core_contract
+        self.epoch='old-'+name;self.state='READY';self.authority='current'
+        self.proofs={k:True for k in ('coverage_complete','uncertain_effects_preserved',
+                                     'withdrawals_preserved','eligible_new_operation')}
+        self.events=[];self.activated=False;self.stale=False;self.admission_failure=False
+
+    def status(self):
+        return dict(store_id='store-'+self.name,store_epoch=self.epoch,state=self.state,
+                    authority_state=self.authority if self.state!='QUARANTINED' else 'current',blockers=[],**self.proofs)
+
+    @contextmanager
+    def snapshot_fence(self, *, recovery_id, expected_epoch, mode, deadline):
+        if expected_epoch!=self.epoch:raise ValueError('stale_epoch')
+        with (self.control_root/'writer.lock').open('a+b') as stream:
+            fcntl.flock(stream,fcntl.LOCK_EX|fcntl.LOCK_NB)
+            yield object()
+
+    def snapshot_manifest(self,ticket):
+        files={p.name:dict(sha256=hashlib.sha256(p.read_bytes()).hexdigest(),size=p.stat().st_size)
+               for p in self.data_root.iterdir() if p.is_file()}
+        return dict(contract='b14-domain/1',domain=self.name,store_id='store-'+self.name,
+                    store_epoch=self.epoch,files=files,uncertain_attempts=['attempt-UNKNOWN'])
+
+    def begin_restore(self, *, recovery_id, snapshot_manifest):
+        if self.admission_failure:raise ValueError('host_binding_revoked')
+        self.state='QUARANTINED';self.epoch='new-'+self.name
+        self.events.append('quarantine')
+        return object()
+
+    def restore_copy(self,ticket,logical_name,source_path):
+        from deploy.mimi_cli.recovery import _write_bytes
+        self.events.append('copy')
+        _write_bytes(self.data_root/logical_name,Path(source_path).read_bytes(),{})
+
+    def reconcile(self,ticket):
+        self.state='READY_TO_ACTIVATE';self.events.append('reconcile')
+        return object()
+
+    def activate(self,ticket):
+        self.events.append('eligible_new_operation');self.state='READY';self.activated=True
+        result=self.status()
+        if self.stale:self.epoch+='-changed'
+        return result
+
+    def abort(self,ticket):
+        self.state='QUARANTINED';self.events.append('abort')
+
+
+class IngressContractFake:
+    """Explicit host ingress fake; no B01/B02 acceptance claimed."""
+    @contextmanager
+    def hold(self,*,deadline):yield
+
+
+class FullRecoveryTests(unittest.TestCase):
+    setUp=RecoveryTests.setUp
+    tearDown=RecoveryTests.tearDown
+
+    def ports(self, *, restored=False):
+        from deploy.mimi_cli.recovery import FULL_DOMAINS
+        ports={}
+        for name in FULL_DOMAINS:
+            control=self.base/('control-'+('restore-' if restored else 'source-')+name)
+            control.mkdir(mode=0o700)
+            data=(self.target/'domains'/name if restored else self.root/'domains'/name)
+            if not restored:
+                data.mkdir(mode=0o700,parents=True)
+                data.chmod(0o700);data.parent.chmod(0o700)
+                (data/'receipts.json').write_text(json.dumps(dict(payload='original',event_id='event-1',
+                    attempt_id='attempt-UNKNOWN',outcome='UNKNOWN',withdrawn=True,order=[2,1],epoch='original')))
+                (data/'receipts.json').chmod(0o600)
+            ports[name]=DomainContractFake(name,data,control,core_contract=ContractMemoryFake() if name=='memory' else None)
+        ports['mail'].ingress_fence=ports['spool'].ingress_fence=IngressContractFake()
+        return ports
+
+    def snapshot_full(self):
+        from deploy.mimi_cli.recovery import backup_full
+        ports=self.ports()
+        with install_fence(self.root) as fence:
+            result=backup_full(self.root,self.snap,ports=ports,fence=fence)
+        self.assertEqual(result['state'],'backed_up_full',result)
+        self.assertFalse(result['full_ready'])
+        return ports
+
+    def test_full_positive_seven_contract_ports_preserve_unknown_and_allow_new(self):
+        from deploy.mimi_cli.recovery import restore_full_isolated,verify_full_snapshot
+        source=self.snapshot_full()
+        verified=verify_full_snapshot(self.snap)
+        self.assertEqual(verified['state'],'verified_full_snapshot',verified)
+        self.assertFalse(verified['full_ready'])
+        ports=self.ports(restored=True)
+        result=restore_full_isolated(self.snap,self.target,ports=ports)
+        self.assertEqual(result['state'],'restored_full_local',result)
+        self.assertTrue(result['full_ready']);self.assertFalse(result['runtime_activated'])
+        self.assertEqual(len(result['control_outputs']),1)
+        self.assertFalse(Path(str(self.target/'data/core.sqlite3')+'.memory-authority.json').exists())
+        for name,port in ports.items():
+            self.assertEqual((port.data_root/'receipts.json').read_bytes(),(source[name].data_root/'receipts.json').read_bytes())
+            self.assertIn('eligible_new_operation',port.events)
+            self.assertLess(port.events.index('quarantine'),port.events.index('copy'))
+        self.assertEqual(set(p.name for p in (self.snap/'core').iterdir()),{'core.db','manifest.json','blobs'})
+        self.assertEqual(set(json.loads((self.snap/'core/manifest.json').read_text())),
+                         {'contract_version','schema_version','created_at','blobs','row_counts'})
+        before={p:p.read_bytes() for p in self.target.rglob('*') if p.is_file()}
+        retry=restore_full_isolated(self.snap,self.target,ports=ports)
+        self.assertEqual(retry['state'],'failed')
+        self.assertEqual({p:p.read_bytes() for p in before},before)
+
+    def test_missing_port_refuses_before_creating_target(self):
+        from deploy.mimi_cli.recovery import restore_full_isolated
+        self.snapshot_full();ports=self.ports(restored=True);del ports['spool']
+        result=restore_full_isolated(self.snap,self.target,ports=ports)
+        self.assertIn('spool',result['domain_blockers']);self.assertFalse(self.target.exists())
+
+    def test_unknown_authority_withdrawal_and_no_positive_proof_refuse_ready(self):
+        from deploy.mimi_cli.recovery import restore_full_isolated
+        self.snapshot_full();ports=self.ports(restored=True)
+        ports['calendar'].authority='unknown'
+        ports['delivery'].proofs['withdrawals_preserved']=False
+        ports['product'].proofs['eligible_new_operation']=False
+        result=restore_full_isolated(self.snap,self.target,ports=ports)
+        self.assertFalse(result['full_ready']);self.assertEqual(set(result['domain_blockers']),{'calendar','delivery','product'})
+        self.assertTrue(all(not p.activated for p in ports.values()))
+        self.assertFalse((self.target/'recovery-complete.json').exists())
+        self.assertEqual(json.loads((ports['delivery'].data_root/'receipts.json').read_text())['outcome'],'UNKNOWN')
+
+    def test_stale_epoch_after_activation_refuses_and_retains_data(self):
+        from deploy.mimi_cli.recovery import restore_full_isolated
+        self.snapshot_full();ports=self.ports(restored=True);ports['multimodal'].stale=True
+        result=restore_full_isolated(self.snap,self.target,ports=ports)
+        self.assertFalse(result['full_ready']);self.assertIn('store_epoch_changed',result['domain_blockers']['multimodal'])
+        self.assertTrue((ports['multimodal'].data_root/'receipts.json').exists())
+
+    def test_corrupt_or_extra_inventory_refuses_before_target(self):
+        from deploy.mimi_cli.recovery import restore_full_isolated,verify_full_snapshot
+        self.snapshot_full();ports=self.ports(restored=True)
+        leaf=self.snap/'domains/mail/receipts.json';leaf.write_bytes(b'corrupt')
+        self.assertEqual(verify_full_snapshot(self.snap)['state'],'failed')
+        self.assertEqual(restore_full_isolated(self.snap,self.target,ports=ports)['state'],'failed')
+        self.assertFalse(self.target.exists())
+
+    def test_full_contention_and_current_host_binding_fail_closed(self):
+        from deploy.mimi_cli.recovery import backup_full,restore_full_isolated
+        source=self.ports()
+        with (source['mail'].control_root/'writer.lock').open('a+b') as lock,install_fence(self.root) as fence:
+            fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+            result=backup_full(self.root,self.snap,ports=source,fence=fence)
+        self.assertEqual(result['state'],'failed');self.assertFalse(self.snap.exists())
+        with install_fence(self.root) as fence:
+            self.assertEqual(backup_full(self.root,self.snap,ports=source,fence=fence)['state'],'backed_up_full')
+        ports=self.ports(restored=True);ports['calendar'].data_root=self.base/'wrong-host-root'
+        result=restore_full_isolated(self.snap,self.target,ports=ports)
+        self.assertEqual(result['reason'],'domain_restore_binding_mismatch');self.assertFalse(self.target.exists())
+
+    def test_completion_failure_preserves_unowned_assets_and_quarantine(self):
+        from deploy.mimi_cli import recovery
+        self.snapshot_full();ports=self.ports(restored=True);actual=recovery._write_bytes
+        def fail(path,raw,owned):
+            if Path(path)==self.target/'recovery-complete.json':
+                (self.target/'concurrent-user').write_bytes(b'keep')
+                raise OSError('completion_failure')
+            return actual(path,raw,owned)
+        with patch.object(recovery,'_write_bytes',side_effect=fail):
+            result=recovery.restore_full_isolated(self.snap,self.target,ports=ports)
+        self.assertFalse(result['full_ready']);self.assertTrue(result['recovery_required'])
+        self.assertEqual((self.target/'concurrent-user').read_bytes(),b'keep')
+        self.assertTrue(all(p.state=='QUARANTINED' for p in ports.values()))
+        self.assertTrue((self.target/'recovery-pending.json').exists())
+
+    def test_final_path_memory_sibling_is_retained_on_core_publication_failure(self):
+        from deploy.mimi_cli import recovery
+        self.snapshot_full();actual=os.link;reached=[]
+        db=self.target/'data/core.sqlite3'
+        marker=Path(str(db)+'.memory-control.json')
+        cleanup=recovery._cleanup
+        def guarded_cleanup(owned):
+            self.assertNotIn(marker,owned)
+            self.assertNotIn(Path(str(db)+'.memory-authority.json'),owned)
+            return cleanup(owned)
+        def fail(src,dst,*a,**kw):
+            if Path(dst)==db:
+                reached.append(dst)
+                # The durable sibling must already bind the FINAL database path.
+                self.assertEqual(json.loads(marker.read_text())['store_id'],str(db))
+                raise OSError('db_publication_failure')
+            return actual(src,dst,*a,**kw)
+        with patch('os.link',side_effect=fail),patch.object(recovery,'_cleanup',side_effect=guarded_cleanup):
+            result=recovery.restore_core_isolated(self.snap/'core',self.target,memory_contract=ContractMemoryFake())
+        self.assertEqual(result['state'],'failed')
+        self.assertEqual(reached,[db])
+        self.assertEqual(json.loads(marker.read_text())['store_id'],str(db))
+        self.assertFalse(db.exists())
+        contract=recovery._memory_contract()
+        if contract is not None:
+            before=marker.read_bytes()
+            from assisthub_core import backup
+            # A retry cannot erase a failed publication's fence or adopt it.
+            self.assertIs(backup.restore(self.snap/'core',db,self.target/'data/blobs'),False)
+            with self.assertRaisesRegex(ValueError,'memory_continuity_exists'):
+                contract.restore(self.snap/'core',db,self.target/'data/blobs')
+            self.assertEqual(marker.read_bytes(),before)
+            self.assertFalse(db.exists())
+
+    def test_bound_memory_snapshot_uses_original_source_and_existing_writer_fence(self):
+        from deploy.mimi_cli import recovery
+        from assisthub_core import backup
+        from assisthub_core.store import Store
+        from assisthub_core import memory_service
+        from types import SimpleNamespace
+        db=self.root/'data/core.sqlite3';blobs=self.root/'data/blobs'
+        store=Store(db,blobs)
+        guard=SimpleNamespace(store=store,status=lambda:dict(store_id=str(db),store_epoch='live',
+                              state='READY',authority_state='current'))
+        contract=recovery.CoreMemoryContract(lambda p:(Path(str(p)+'.memory-authority.json'),
+            Path(str(p)+'.memory-control.json')),lambda p:guard if Path(p)==db else None)
+        real_guard=callable(getattr(memory_service,'bind_host_memory',None))
+        if real_guard:
+            guard=memory_service.bind_host_memory(store,provision=True)
+            contract=recovery._memory_contract()
+        actual=backup.snapshot;observed=[]
+        def snapshot(source,blob_dir,destination,*,recovery_guard):
+            self.assertEqual(Path(source),db);self.assertEqual(Path(blob_dir),blobs)
+            self.assertIs(recovery_guard,guard);observed.append(source)
+            return (actual(source,blob_dir,destination,recovery_guard=recovery_guard) if real_guard else
+                    actual(source,blob_dir,destination))
+        try:
+            with patch.object(backup,'snapshot',side_effect=snapshot),install_fence(self.root) as fence:
+                result=recovery._backup_core(self.root,self.snap,fence=fence,memory_contract=contract)
+            self.assertEqual(result['state'],'backed_up_core',result)
+            self.assertEqual(observed,[db])
+        finally:store.close()
+
+    def test_cleanup_never_adopts_concurrently_replaced_output_inode(self):
+        from deploy.mimi_cli import recovery
+        destination=self.base/'owned-output';replacement=self.base/'replacement'
+        replacement.write_bytes(b'concurrent-user');owned={};actual=os.fsync
+        def replace(fd):
+            actual(fd)
+            os.replace(replacement,destination)
+        with patch('os.fsync',side_effect=replace):recovery._write_bytes(destination,b'ours',owned)
+        self.assertEqual(recovery._cleanup(owned),[str(destination)])
+        self.assertEqual(destination.read_bytes(),b'concurrent-user')
+
+    def test_forged_authority_sibling_and_wrong_marker_binding_refuse(self):
+        from deploy.mimi_cli import recovery
+        db=self.base/'isolated.db';contract=ContractMemoryFake()
+        marker=Path(str(db)+'.memory-control.json')
+        marker.write_text(json.dumps(dict(store_id='wrong-host',store_epoch='a'*32,recovery_id='b'*32,state='QUARANTINED')))
+        marker.chmod(0o600)
+        with self.assertRaises(ValueError):contract.outputs(db)
+        Path(str(db)+'.memory-authority.json').write_bytes(b'never-adopt-this')
+        with self.assertRaisesRegex(ValueError,'memory_authority_must_not_be_restored'):contract.outputs(db)
+        self.assertEqual(Path(str(db)+'.memory-authority.json').read_bytes(),b'never-adopt-this')
+
+
+class RealMultimodalPortTests(unittest.TestCase):
+    def test_real_guard_snapshot_restore_epoch_and_uncertified_processing_gate(self):
+        import importlib.util
+        if importlib.util.find_spec('httpx') is None:
+            self.skipTest('ENVIRONMENT: prescribed runtime lacks httpx; real B05 smoke NOT RUN')
+        from deploy.mimi_cli.recovery import MultimodalRecoveryPort
+        with tempfile.TemporaryDirectory(dir='/private/tmp') as tmp:
+            data,control=(Path(tmp)/n for n in ('data','external-control'))
+            data.mkdir(mode=0o700);control.mkdir(mode=0o700)
+            port=MultimodalRecoveryPort(data,control_root=control)
+            port.guard.initialize_live();old=port.status()['store_epoch']
+            with port.snapshot_fence(recovery_id='local-snapshot',expected_epoch=old,mode='reject',deadline=__import__('time').monotonic()+2) as ticket:
+                manifest=port.snapshot_manifest(ticket)
+            copy=Path(tmp)/'package';copy.mkdir(mode=0o700)
+            for logical in manifest['files']:(copy/logical).write_bytes((data/logical).read_bytes())
+            restore=port.begin_restore(recovery_id='local-restore',snapshot_manifest=manifest)
+            for logical in manifest['files']:port.restore_copy(restore,logical,copy/logical)
+            receipt=port.reconcile(restore);result=port.activate(receipt)
+            self.assertEqual(result['state'],'READY')
+            self.assertNotEqual(old,result['store_epoch'])
+            self.assertIn('mm_processing_authority_uncertified',result['blockers'])
+            with self.assertRaises(Exception):port.guard.assert_epoch(old)

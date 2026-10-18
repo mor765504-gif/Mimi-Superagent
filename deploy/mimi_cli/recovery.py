@@ -1,13 +1,15 @@
-"""Offline Core or Core+Lark recovery; no automatic activation/restored authority.
+"""Bounded offline recovery; explicit host ports for full consumer readiness.
 
 Uses existing Core snapshot/restore and the actual installer/Core writer locks.
 Finite package cleanup is inode/revision bound; never recursively delete a root.
 Cooperating host writers are the boundary, not hostile same-UID isolation.
 """
-from contextlib import closing, nullcontext
+from contextlib import ExitStack, closing, contextmanager, nullcontext
+from collections.abc import Mapping
 from datetime import datetime, timedelta, timezone
 import hashlib
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -15,6 +17,7 @@ import sqlite3
 import stat
 import tempfile
 import time
+import uuid
 
 from assisthub_core import backup, contracts
 
@@ -28,6 +31,7 @@ MAX_FILE_BYTES = 2 * 1024**3
 MAX_PACKAGE_BYTES = 4 * 1024**3
 MAX_BLOBS = 10000
 MAX_TABLES = 256
+FULL_DOMAINS = ('mail', 'spool', 'memory', 'multimodal', 'calendar', 'product', 'delivery')
 _SHA = re.compile(r'[0-9a-f]{64}')
 _TABLE = re.compile(r'[A-Za-z_][A-Za-z0-9_]{0,127}')
 
@@ -280,7 +284,18 @@ def backup_core(root, destination, *, fence):
     return _backup_core(root, destination, fence=fence)
 
 
-def _backup_core(root, destination, *, fence, core_locked=False):
+def _offline_memory_check(contract, db):
+    paths = getattr(contract, 'paths', None)
+    controls = (paths(db) if callable(paths) else
+                (Path(str(db)+'.memory-authority.json'), Path(str(db)+'.memory-control.json')))
+    # Check the ORIGINAL host path before making a seed. An alias without
+    # controls cannot certify a different process's live Memory authority.
+    if any(Path(p).exists() or Path(p).is_symlink() for p in controls):
+        raise ValueError('memory_current_authority_unavailable' if contract is not None
+                         else 'memory_current_authority_contract_missing')
+
+
+def _backup_core(root, destination, *, fence, core_locked=False, memory_contract=None):
     stage_owned, seed_owned, published = {}, {}, {}
     report = _report()
     try:
@@ -290,30 +305,60 @@ def _backup_core(root, destination, *, fence, core_locked=False):
         distribution = _safe(distribution_root())
         if destination.is_relative_to(distribution) or distribution.is_relative_to(destination):
             raise ValueError('external_backup_destination_required')
-        with (nullcontext() if core_locked else _lock(root/'data/core.sqlite3.lock', 0o644)):
+        memory_contract = memory_contract or _memory_contract()
+        bound = (memory_contract.source_guard(root/'data/core.sqlite3', root/'data/blobs')
+                 if callable(getattr(memory_contract, 'source_guard', None)) else None)
+        # A supplied live B04 Store already owns Core's lifetime flock. Its
+        # snapshot method holds the actual writer/currentness boundary; a second
+        # flock/Store would reject the legitimate owner instead of fencing it.
+        with (nullcontext() if core_locked or bound is not None else _lock(root/'data/core.sqlite3.lock', 0o644)):
             _runtime_inactive(root)
-            source, source_hashes = _source(root)
+            if bound is None:
+                _offline_memory_check(memory_contract, root/'data/core.sqlite3')
+                source, source_hashes = _source(root)
+            else:
+                source, source_hashes = None, None
+                bound_status = bound.status()
             stage = Path(tempfile.mkdtemp(prefix='.core-backup-', dir=destination.parent))
             _remember(stage, stage_owned)
             # Core's mode=ro connection can create WAL/SHM beside a WAL-mode DB.
             # A private hard-link read view of the SAME fenced, journal-free inode
             # confines those temporary SQLite files; this is not a raw DB backup.
-            _mkdir(stage/'input', seed_owned)
-            seed = stage/'input/core.sqlite3'
-            os.link(root/'data/core.sqlite3', seed, follow_symlinks=False)
-            _remember(seed, seed_owned)
+            seed = None
+            if bound is None:
+                # B04 reserves even absent control siblings outside the package.
+                # Keep the read view beside, rather than inside, the output root.
+                seed_root = Path(tempfile.mkdtemp(prefix='.core-backup-input-', dir=destination.parent))
+                _remember(seed_root, seed_owned)
+                seed = seed_root/'core.sqlite3'
+                os.link(root/'data/core.sqlite3', seed, follow_symlinks=False)
+                _remember(seed, seed_owned)
             try:
-                backup.snapshot(seed, root/'data/blobs', stage)
+                if bound is None:
+                    backup.snapshot(seed, root/'data/blobs', stage)
+                else:
+                    # The guard is bound to the ORIGINAL DB, never the hard-link seed.
+                    memory_contract.snapshot(root/'data/core.sqlite3', root/'data/blobs', stage)
             finally:
+                _outputs(stage, source['blobs'] if source is not None else [], stage_owned)
+                if seed is not None:_sqlite_sidecars(seed, seed_owned)
+            if source is None:
+                manifest, _, _ = _manifest(stage/'manifest.json')
+                source = dict(blobs=manifest['blobs'])
                 _outputs(stage, source['blobs'], stage_owned)
-                _sqlite_sidecars(seed, seed_owned)
             if _cleanup(seed_owned):
                 raise ValueError('unpublished_cleanup_required')
             os.chmod(stage/'blobs', 0o700)
             for path in (stage/'core.db', stage/'manifest.json', *(stage/'blobs'/s for s in source['blobs'])):
                 os.chmod(_safe(path), 0o600)
             checked = _inspect(stage)
-            if _source(root) != (source, source_hashes) or _trust(root, fence) != trusted:
+            def unchanged():
+                if bound is None:
+                    _offline_memory_check(memory_contract, root/'data/core.sqlite3')
+                    return _source(root) == (source, source_hashes)
+                status = bound.status()
+                return all(status.get(k) == bound_status.get(k) for k in ('store_id','store_epoch','state','authority_state'))
+            if not unchanged() or _trust(root, fence) != trusted:
                 raise ValueError('recovery_source_revision_conflict')
             _mkdir(destination, published)
             # Exclusive hard links, with manifest LAST; never rename over a target.
@@ -321,7 +366,7 @@ def _backup_core(root, destination, *, fence, core_locked=False):
             _sync(destination/'blobs'); _sync(destination); _sync(destination.parent)
             final = _inspect(destination)
             if (final['fingerprint'] != checked['fingerprint'] or _trust(root, fence) != trusted
-                    or _source(root) != (source, source_hashes)):
+                    or not unchanged()):
                 raise ValueError('recovery_source_revision_conflict')
             report = dict(final, state='backed_up_core', snapshot=str(destination))
     except (OSError, ValueError, TypeError, RuntimeError, sqlite3.Error) as exc:
@@ -337,7 +382,11 @@ def _backup_core(root, destination, *, fence, core_locked=False):
     return report
 
 
-def restore_core_isolated(snapshot_dir, target_root):
+def restore_core_isolated(snapshot_dir, target_root, *, memory_contract=None):
+    return _restore_core_isolated(snapshot_dir, target_root, memory_contract=memory_contract)
+
+
+def _restore_core_isolated(snapshot_dir, target_root, *, memory_contract=None, prepared=False):
     owned, stage_owned = {}, {}
     report = _report()
     try:
@@ -345,7 +394,7 @@ def restore_core_isolated(snapshot_dir, target_root):
         if checked['state'] != 'verified_core_snapshot':
             return checked
         snapshot = _directory(snapshot_dir)
-        target = _destination(target_root, snapshot)
+        target = _directory(target_root) if prepared else _destination(target_root, snapshot)
         refs = sorted(n.split('/', 1)[1] for n in checked['fingerprint'] if n.startswith('blobs/'))
         # Reuse Core restore unmodified, confining its readonly SQLite sidecars to
         # an owned temporary hard-link view rather than mutating the snapshot.
@@ -353,14 +402,21 @@ def restore_core_isolated(snapshot_dir, target_root):
         _remember(stage, stage_owned)
         _link_package(snapshot, stage, refs, checked, stage_owned)
         _inspect(stage)
-        _mkdir(target, owned)
-        _mkdir(target/'data', owned)
+        if not prepared:
+            _mkdir(target, owned)
+            _mkdir(target/'data', owned)
+        else:
+            _directory(target/'data')
         try:
-            restored = backup.restore(stage, target/'data/core.sqlite3', target/'data/blobs')
+            memory_contract = memory_contract or _memory_contract()
+            restored = (backup.restore(stage, target/'data/core.sqlite3', target/'data/blobs')
+                        if memory_contract is None else
+                        memory_contract.restore(stage, target/'data/core.sqlite3', target/'data/blobs'))
         finally:
             _sqlite_sidecars(stage/'core.db', stage_owned)
         if restored is not True:
             raise ValueError('core_restore_failed')
+        controls = _memory_outputs(memory_contract, target/'data/core.sqlite3')
         # A False/raised Core restore does not attest ownership of a target another
         # writer created. Core already cleans its own failed copies; preserve all
         # remaining unclaimed targets instead of adopting them during cleanup.
@@ -377,9 +433,14 @@ def restore_core_isolated(snapshot_dir, target_root):
         _sync(target/'data/blobs'); _sync(target/'data'); _sync(target); _sync(target.parent)
         report = _report('restored_offline_core', target=str(target), blob_count=len(refs),
                          schema_version=data['schema_version'], contract_version=contracts.CONTRACT_VERSION,
-                         row_counts=data['row_counts'])
+                         row_counts=data['row_counts'], control_outputs=controls, authority_restored=False,
+                         data_outputs=[dict(path=str(p),identity=list(stamp[:2]),revision=revision(p))
+                                       for p,stamp in owned.items() if p.is_file()])
     except (OSError, ValueError, TypeError, RuntimeError, sqlite3.Error) as exc:
         report = _report(reason=_reason(exc))
+        if memory_contract is not None and 'target' in locals():
+            try: report['control_outputs'] = _memory_outputs(memory_contract, target/'data/core.sqlite3')
+            except (OSError, ValueError, TypeError): pass
     finally:
         unresolved = _cleanup(stage_owned)
         if report['state'] != 'restored_offline_core':
@@ -389,6 +450,71 @@ def restore_core_isolated(snapshot_dir, target_root):
             if report['state'] == 'restored_offline_core':
                 report.update(state='failed', reason='unpublished_cleanup_required')
     return report
+
+
+class CoreMemoryContract:
+    """B04 bridge: host-supplied functions, no authority adoption or marker copying.
+
+    Construct explicitly for contract tests. Automatic resolution requires B04's
+    actual exported host_memory_paths/bound_snapshot_guard functions. Neither
+    lookup opens Store nor provisions current authority.
+    """
+    def __init__(self, paths, bound_guard):
+        self.paths, self.bound_guard = paths, bound_guard
+
+    def snapshot(self, db, blobs, destination):
+        guard = self.bound_guard(db)
+        return backup.snapshot(db, blobs, destination, recovery_guard=guard)
+
+    def source_guard(self, db, blobs):
+        guard = self.bound_guard(db)
+        if guard is not None:
+            status = guard.status()
+            if (_safe(guard.store.db_path) != _safe(db) or _safe(guard.store.blob_dir) != _safe(blobs)
+                    or status.get('state') != 'READY' or status.get('authority_state') != 'current'):
+                raise ValueError('memory_snapshot_binding_mismatch')
+        return guard
+
+    def restore(self, snapshot, db, blobs):
+        authority, marker = map(_safe, self.paths(db))
+        if any(p.exists() for p in (authority, marker)):
+            raise ValueError('memory_continuity_exists')
+        return backup.restore(snapshot, db, blobs)
+
+    def outputs(self, db):
+        authority, marker = map(_safe, self.paths(db))
+        if authority.exists():
+            raise ValueError('memory_authority_must_not_be_restored')
+        _, _, raw = _scan(marker, limit=MAX_MANIFEST_BYTES, content=True)
+        value = json.loads(raw, object_pairs_hook=_unique)
+        if (not isinstance(value, dict) or value.get('state') != 'QUARANTINED'
+                or value.get('store_id') != str(_safe(db))
+                or set(value) != {'store_id','store_epoch','recovery_id','state'}
+                or not all(isinstance(value.get(k), str) and re.fullmatch('[0-9a-f]{32}',value[k])
+                           for k in ('store_epoch', 'recovery_id'))
+                or stat.S_IMODE(marker.stat().st_mode) != 0o600):
+            raise ValueError('memory_quarantine_output_invalid')
+        return [dict(path=str(marker), revision=revision(marker), identity=list(_stamp(marker)[:2]),
+                     state='QUARANTINED', retained=True)]
+
+
+def _memory_contract():
+    from assisthub_core import memory_service
+    paths = getattr(memory_service, 'host_memory_paths', None)
+    guard = getattr(memory_service, 'bound_snapshot_guard', None)
+    return CoreMemoryContract(paths, guard) if callable(paths) and callable(guard) else None
+
+
+def _memory_outputs(contract, db):
+    # These controls are NEVER adopted into _cleanup. B04 deliberately retains
+    # quarantine after a failed DB publication; a retry must not erase that fence.
+    if contract is None:return []
+    outputs=contract.outputs(db)
+    # A host hook's claim is not a substitute for B04's actual final-path leaf.
+    required=CoreMemoryContract(lambda p:(Path(str(p)+'.memory-authority.json'),
+        Path(str(p)+'.memory-control.json')),None).outputs(db)
+    if outputs != required:raise ValueError('memory_output_ownership_mismatch')
+    return outputs
 
 
 # Finite Core + one explicit Lark StateStore package; no authority snapshot.
@@ -411,11 +537,37 @@ def _state_bytes(path):
 def _write_bytes(path, raw, owned):
     path=_safe(path)
     fd=os.open(path,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o600)
-    try:
-        with os.fdopen(fd,'wb') as stream:
+    with os.fdopen(fd,'wb') as stream:
+        try:
             stream.write(raw);stream.flush();os.fsync(stream.fileno())
-    finally:
-        _remember(path,owned)
+        finally:
+            info=os.fstat(stream.fileno())
+            owned.setdefault(path,(info.st_dev,info.st_ino,(info.st_mtime_ns,info.st_size)))
+
+
+def _copy_committed(source, destination, row, owned):
+    """Bounded streaming copy; cleanup tracks our fd, not a replacement inode."""
+    source, destination = _safe(source), _safe(destination)
+    before = _stamp(source)
+    fd = os.open(source, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    with os.fdopen(fd, 'rb') as incoming:
+        info = os.fstat(incoming.fileno())
+        if not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid() or info.st_size != row['size']:
+            raise ValueError('domain_file_revision_mismatch')
+        fd = os.open(destination, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+        with os.fdopen(fd, 'wb') as outgoing:
+            digest, size = hashlib.sha256(), 0
+            try:
+                while chunk := incoming.read(1024 * 1024):
+                    size += len(chunk)
+                    if size > row['size']: raise ValueError('domain_file_revision_mismatch')
+                    digest.update(chunk); outgoing.write(chunk)
+                outgoing.flush(); os.fsync(outgoing.fileno())
+                if (digest.hexdigest(), size) != (row['sha256'], row['size']) or _stamp(source) != before:
+                    raise ValueError('domain_file_revision_mismatch')
+            finally:
+                info = os.fstat(outgoing.fileno())
+                owned[destination] = info.st_dev, info.st_ino, (info.st_mtime_ns, info.st_size)
 
 
 def _core_package_owned(root, checked, owned):
@@ -467,11 +619,14 @@ def backup_core_lark(root,destination,*,fence,lark_state,lark_chat_id):
         if not isinstance(lark_chat_id,str) or not lark_chat_id.strip() or any(ord(c)<32 for c in lark_chat_id):
             raise ValueError('lark_target_required')
         with StateStore(path).locked(blocking=False):
-            with _lock(root/'data/core.sqlite3.lock',0o644):
+            memory_contract=_memory_contract()
+            bound=(memory_contract.source_guard(root/'data/core.sqlite3',root/'data/blobs')
+                   if memory_contract is not None else None)
+            with (nullcontext() if bound is not None else _lock(root/'data/core.sqlite3.lock',0o644)):
                 _runtime_inactive(root)
                 state_sha,raw,_=_state_bytes(path)
                 stage=Path(tempfile.mkdtemp(prefix='.core-lark-backup-',dir=destination.parent));_remember(stage,owned)
-                core=_backup_core(root,stage/'core',fence=fence,core_locked=True)
+                core=_backup_core(root,stage/'core',fence=fence,core_locked=True,memory_contract=memory_contract)
                 if core['state']!='backed_up_core':raise ValueError(core.get('reason','core_backup_failed'))
                 _core_package_owned(stage/'core',core,owned)
                 _write_bytes(stage/'lark-state.json',raw,owned)
@@ -506,7 +661,7 @@ def restore_core_lark_isolated(snapshot_dir,target_root):
     from adapters.lark_status.state import (StateStore,RECOVERY_MARKER,RECOVERY_RECEIPT,
         protected_state,write_recovery_json,_aware)
     import uuid
-    owned,stage_owned={},{}
+    owned,stage_owned,guard_owned={},{},{}
     report=_lark_report()
     try:
         checked=_inspect_core_lark(snapshot_dir)  # BEFORE any target creation.
@@ -522,15 +677,7 @@ def restore_core_lark_isolated(snapshot_dir,target_root):
                 _remember(Path(str(state_path)+'.lock'),owned)
                 with _lock(target/'data/core.sqlite3.lock',0o644):
                     _remember(target/'data/core.sqlite3.lock',owned)
-                    core=restore_core_isolated(snapshot/'core',stage/'restored')
-                    if core['state']!='restored_offline_core':raise ValueError(core.get('reason','core_restore_failed'))
-                    restored=stage/'restored'
                     refs=[k[11:] for k in checked['fingerprint'] if k.startswith('core/blobs/')]
-                    for p in (restored,restored/'data',restored/'data/blobs',restored/'data/core.sqlite3',
-                              *(restored/'data/blobs'/sha for sha in refs)):_remember(p,stage_owned)
-                    _mkdir(target/'data/blobs',owned)
-                    for name in ('core.sqlite3',*('blobs/'+sha for sha in refs)):
-                        os.link(restored/'data'/name,target/'data'/name,follow_symlinks=False);_remember(target/'data'/name,owned)
                     digest,_,state=_state_bytes(snapshot/'lark-state.json')
                     now=datetime.now(timezone.utc)
                     date=now.astimezone(timezone(timedelta(hours=8))).date().isoformat()
@@ -553,20 +700,35 @@ def restore_core_lark_isolated(snapshot_dir,target_root):
                         not_before_date=max(dates),source_state_sha256=digest,protected=protected_state(state),
                         authority=None,last_observed_at=max(observed).isoformat())
                     state[RECOVERY_MARKER]=dict(version=1,id=restore_id)
+                    # Receipt FIRST: absent/missing marker then fails closed in the
+                    # real consumer. No Core or Lark data is visible before it.
+                    write_recovery_json(target/RECOVERY_RECEIPT,receipt);_remember(target/RECOVERY_RECEIPT,guard_owned)
                     _write_bytes(state_path,json.dumps(state,ensure_ascii=False).encode(),owned)
-                    write_recovery_json(target/RECOVERY_RECEIPT,receipt);_remember(target/RECOVERY_RECEIPT,owned)
                     if store.restore_receipt(store.load()) is None:raise ValueError('recovery_guard_missing_or_corrupt')
+                    # B04 must create its control for THIS final DB path before
+                    # publication. Never restore elsewhere and hard-link the DB.
+                    core=_restore_core_isolated(snapshot/'core',target,prepared=True)
+                    if core['state']!='restored_offline_core':raise ValueError(core.get('reason','core_restore_failed'))
+                    _outputs(target/'data',refs,owned,db='core.sqlite3',manifest=False)
                     current=_inspect_core_lark(snapshot)
                     if current['fingerprint']!=checked['fingerprint']:raise ValueError('recovery_source_revision_conflict')
                     _check_fence(fence,target)
                     for directory in (target/'data/blobs',target/'data',target/'lark',target,target.parent):_sync(directory)
+                    _write_bytes(target/'recovery-complete.json',json.dumps(dict(
+                        version=1,scope='core_lark',id=restore_id)).encode(),owned)
+                    _sync(target)
                     report=_lark_report('restored_offline_core_lark',target=str(target),lark_state=str(state_path),
-                        blob_count=checked['blob_count'],row_counts=checked['row_counts'],quarantine_enforcement='lark_state_consumer')
+                        blob_count=checked['blob_count'],row_counts=checked['row_counts'],
+                        control_outputs=core['control_outputs'],authority_restored=False,
+                        completion=str(target/'recovery-complete.json'),quarantine_enforcement='lark_state_consumer')
     except (OSError,ValueError,TypeError,KeyError,RuntimeError,sqlite3.Error) as exc:
         report=_lark_report(reason=_reason(exc))
     finally:
         unresolved=_cleanup(stage_owned)
-        if report['state']!='restored_offline_core_lark':unresolved+=_cleanup(owned)
+        if report['state']!='restored_offline_core_lark':
+            unresolved+=_cleanup(owned)
+            if not unresolved:unresolved+=_cleanup(guard_owned)
+            elif guard_owned:report['retained_guard_paths']=[str(p) for p in guard_owned]
         if unresolved:report.update(state='failed',cleanup_required=True,cleanup_paths=unresolved)
     return report
 
@@ -609,3 +771,476 @@ def authorize_lark_brief(target_root,host_config):
         if str(exc) in ('recovery_receipt_invalidated','recovery_receipt_publication_uncertain'):
             report['recovery_required']=True
     return report
+
+
+# Full-package contract is finite, host injected, and intentionally independent
+# of config labels/capability discovery. A port has data_root/control_root and
+# status, snapshot_fence, snapshot_manifest, begin_restore, restore_copy,
+# reconcile, activate, abort (the MM lifecycle signatures). snapshot_manifest
+# returns b14-domain/1 below; restore_copy alone owns domain writes/cleanup.
+# Memory additionally has core_contract.snapshot/restore/outputs. A port's
+# status must attest the five positive assertions in _domain_blockers. These
+# are host attestations, never fields taken from the archived manifest.
+_PORT_METHODS = ('status', 'snapshot_fence', 'snapshot_manifest', 'begin_restore',
+                 'restore_copy', 'reconcile', 'activate', 'abort')
+_PROOFS = ('coverage_complete', 'uncertain_effects_preserved', 'withdrawals_preserved',
+           'eligible_new_operation')
+
+
+def _full_report(state='failed', **facts):
+    return dict(scope='full', state=state, full_ready=False, runtime_activated=False,
+                activation_status='blocked', **facts)
+
+
+def _host_ports(ports):
+    values = dict(ports) if isinstance(ports, Mapping) else vars(ports) if hasattr(ports, '__dict__') else {}
+    blockers = {name: ['host_port_missing'] for name in FULL_DOMAINS if name not in values}
+    if set(values) - set(FULL_DOMAINS):
+        blockers['package'] = ['host_port_keys_invalid']
+    for name, port in values.items():
+        if name not in FULL_DOMAINS:
+            continue
+        missing = [method for method in _PORT_METHODS if not callable(getattr(port, method, None))]
+        if missing or not all(hasattr(port, key) for key in ('data_root', 'control_root')):
+            blockers[name] = ['host_port_contract_incomplete']
+    if 'memory' in values and not all(callable(getattr(getattr(values['memory'], 'core_contract', None), key, None))
+                                      for key in ('snapshot', 'restore', 'outputs')):
+        blockers.setdefault('memory', []).append('core_memory_contract_missing')
+    ingress = getattr(values.get('mail'), 'ingress_fence', None)
+    if (ingress is None or ingress is not getattr(values.get('spool'), 'ingress_fence', None)
+            or not callable(getattr(ingress, 'hold', None))):
+        for name in ('mail','spool'):blockers.setdefault(name, []).append('shared_ingress_fence_required')
+    return values, blockers
+
+
+def _limits(mode, deadline):
+    if mode not in ('reject', 'drain'):
+        raise ValueError('recovery_mode_invalid')
+    deadline = time.monotonic() + 30 if deadline is None else deadline
+    if type(deadline) not in (int, float) or not math.isfinite(deadline):
+        raise ValueError('recovery_deadline_invalid')
+    _before_deadline(deadline)
+    return deadline
+
+
+def _before_deadline(deadline):
+    if time.monotonic() >= deadline:
+        raise ValueError('recovery_deadline_exceeded')
+
+
+def _text(value):
+    return isinstance(value, str) and 0 < len(value) <= 1024 and not any(ord(c) < 32 for c in value)
+
+
+def _domain_manifest(value, domain):
+    if (not isinstance(value, dict) or set(value) != {'contract', 'domain', 'store_id', 'store_epoch', 'files', 'uncertain_attempts'}
+            or value['contract'] != 'b14-domain/1' or value['domain'] != domain
+            or not all(_text(value[k]) for k in ('store_id', 'store_epoch'))
+            or not isinstance(value['files'], dict) or len(value['files']) > MAX_BLOBS
+            or not isinstance(value['uncertain_attempts'], list) or len(value['uncertain_attempts']) > MAX_BLOBS
+            or not all(_text(k) for k in value['uncertain_attempts'])
+            or len(set(value['uncertain_attempts'])) != len(value['uncertain_attempts'])):
+        raise ValueError('domain_manifest_invalid')
+    for name, row in value['files'].items():
+        if (not _text(name) or Path(name).name != name or name in ('.', '..') or name.startswith('.')
+                or not isinstance(row, dict) or set(row) != {'sha256', 'size'}
+                or not isinstance(row['sha256'], str) or not _SHA.fullmatch(row['sha256'])
+                or type(row['size']) is not int or not 0 <= row['size'] <= MAX_FILE_BYTES):
+            raise ValueError('domain_file_commitment_invalid')
+    # Round-trip severs mutable references owned by an injected port.
+    return json.loads(json.dumps(value, allow_nan=False))
+
+
+def _domain_blockers(value, *, epoch=None, store_id=None, preactivation=False):
+    if not isinstance(value, dict):
+        return ['host_status_invalid']
+    blockers = []
+    if value.get('authority_state') != 'current': blockers.append('current_authority_required')
+    states = ('READY', 'READY_TO_ACTIVATE') if preactivation else ('READY',)
+    if value.get('state') not in states: blockers.append('domain_not_ready')
+    if not _text(value.get('store_epoch')) or epoch is not None and value.get('store_epoch') != epoch:
+        blockers.append('store_epoch_changed')
+    if not _text(value.get('store_id')) or store_id is not None and value.get('store_id') != store_id:
+        blockers.append('store_identity_changed')
+    for key in _PROOFS:
+        if value.get(key) is not True: blockers.append(key + '_unproved')
+    if value.get('blockers'):
+        blockers.append('host_domain_blocked')
+    return blockers
+
+
+def _port_paths(port, package, *, target=None, domain=None):
+    data, control = _safe(port.data_root), _directory(port.control_root)
+    if control.is_relative_to(data) or data.is_relative_to(control):
+        raise ValueError('external_domain_control_required')
+    if control.is_relative_to(package) or package.is_relative_to(control):
+        raise ValueError('domain_control_inside_package')
+    if target is not None:
+        if data != target/'domains'/domain or control.is_relative_to(target) or target.is_relative_to(control):
+            raise ValueError('domain_restore_binding_mismatch')
+    else:
+        _directory(data)
+        if data.is_relative_to(package) or package.is_relative_to(data):
+            raise ValueError('isolated_destination_required')
+    return data, control
+
+
+def _inspect_full(snapshot_dir):
+    root = _directory(snapshot_dir)
+    identity = _stamp(root)[:2]
+    if {p.name for p in root.iterdir()} != {'core', 'domains', 'recovery.json'}:
+        raise ValueError('full_snapshot_unrecognized_files')
+    _, size, raw = _scan(root/'recovery.json', limit=MAX_MANIFEST_BYTES, content=True)
+    meta = json.loads(raw, object_pairs_hook=_unique)
+    if (not isinstance(meta, dict) or set(meta) != {'version', 'scope', 'core_fingerprint', 'domains'}
+            or type(meta['version']) is not int or meta['version'] != 1 or meta['scope'] != 'full'
+            or not isinstance(meta['domains'], dict) or set(meta['domains']) != set(FULL_DOMAINS)):
+        raise ValueError('full_snapshot_manifest_invalid')
+    core = _inspect(root/'core')  # Frozen five-field / three-member subpackage.
+    if core['fingerprint'] != meta['core_fingerprint']:
+        raise ValueError('full_core_revision_mismatch')
+    domains = _directory(root/'domains')
+    if {p.name for p in domains.iterdir()} != set(FULL_DOMAINS):
+        raise ValueError('full_domain_set_invalid')
+    fingerprints = {'recovery.json': hashlib.sha256(raw).hexdigest(),
+                    **{'core/'+k: v for k, v in core['fingerprint'].items()}}
+    total, count = core['bytes'] + size, 0
+    directory_ids = {}
+    for name in FULL_DOMAINS:
+        descriptor = _domain_manifest(meta['domains'][name], name)
+        directory = _directory(domains/name)
+        directory_ids[name] = _stamp(directory)[:2]
+        if {p.name for p in directory.iterdir()} != set(descriptor['files']):
+            raise ValueError('domain_file_set_mismatch')
+        for logical, row in descriptor['files'].items():
+            digest, size, _ = _scan(directory/logical)
+            if (digest, size) != (row['sha256'], row['size']):
+                raise ValueError('domain_file_revision_mismatch')
+            total += size; count += 1
+            if total > MAX_PACKAGE_BYTES or count > MAX_BLOBS:
+                raise ValueError('full_snapshot_size_limit')
+            fingerprints['domains/'+name+'/'+logical] = digest
+    if total > MAX_PACKAGE_BYTES:
+        raise ValueError('full_snapshot_size_limit')
+    for name, digest in fingerprints.items():
+        if _scan(root/name)[0] != digest:
+            raise ValueError('recovery_source_revision_conflict')
+    if (identity != _stamp(root)[:2] or {p.name for p in root.iterdir()} != {'core','domains','recovery.json'}
+            or {p.name for p in domains.iterdir()} != set(FULL_DOMAINS)
+            or any(directory_ids[n] != _stamp(domains/n)[:2]
+                   or {p.name for p in (domains/n).iterdir()} != set(meta['domains'][n]['files']) for n in FULL_DOMAINS)):
+        raise ValueError('recovery_source_revision_conflict')
+    return _full_report('verified_full_snapshot', snapshot=str(root), fingerprint=fingerprints,
+                        domains=meta['domains'], bytes=total, row_counts=core['row_counts'])
+
+
+def verify_full_snapshot(snapshot_dir):
+    """Verify bytes only. No port, account continuity or readiness is inferred."""
+    try:
+        return _inspect_full(snapshot_dir)
+    except (OSError, ValueError, TypeError, KeyError, RuntimeError, sqlite3.Error) as exc:
+        return _full_report(reason=_reason(exc))
+
+
+def backup_full(root, destination, *, ports, fence, mode='reject', deadline=None):
+    """Host-only seven-port snapshot. No implicit ports or automatic activation."""
+    owned, published = {}, {}
+    report = _full_report()
+    active_domain = None
+    values, blockers = _host_ports(ports)
+    if blockers: return _full_report(domain_blockers=blockers, reason='full_ports_required')
+    try:
+        deadline = _limits(mode, deadline)
+        root = _root(root); trusted = _trust(root, fence)
+        destination = _destination(destination, root)
+        data_roots = {name: _port_paths(values[name], destination)[0] for name in FULL_DOMAINS}
+        recovery_id = uuid.uuid4().hex
+        with ExitStack() as stack:
+            # Stop/join + outer-release, mail roots, spool EX, .drain.lock FIRST.
+            # Only then may the memory source lazily open its Core writer.
+            stack.enter_context(values['mail'].ingress_fence.hold(deadline=deadline))
+            tickets, descriptors = {}, {}
+            for name in FULL_DOMAINS:
+                active_domain = name
+                _before_deadline(deadline)
+                status = values[name].status()
+                if not isinstance(status, dict) or status.get('authority_state') != 'current' or status.get('state') != 'READY':
+                    blockers[name] = ['current_snapshot_authority_required']
+                    raise ValueError('full_snapshot_domain_blocked')
+                tickets[name] = stack.enter_context(values[name].snapshot_fence(
+                    recovery_id=recovery_id, expected_epoch=status['store_epoch'], mode=mode, deadline=deadline))
+                descriptors[name] = _domain_manifest(values[name].snapshot_manifest(tickets[name]), name)
+                if descriptors[name]['store_id'] != status.get('store_id'):
+                    raise ValueError('domain_snapshot_identity_changed')
+            active_domain = None
+            stage = Path(tempfile.mkdtemp(prefix='.full-backup-', dir=destination.parent)); _remember(stage, owned)
+            core = _backup_core(root, stage/'core', fence=fence, memory_contract=values['memory'].core_contract)
+            if core['state'] != 'backed_up_core': raise ValueError(core.get('reason', 'core_backup_failed'))
+            _core_package_owned(stage/'core', core, owned)
+            _mkdir(stage/'domains', owned)
+            total, count = core['bytes'], 0
+            for name in FULL_DOMAINS:
+                active_domain = name
+                _mkdir(stage/'domains'/name, owned)
+                for logical, row in descriptors[name]['files'].items():
+                    _before_deadline(deadline)
+                    total += row['size']; count += 1
+                    if total > MAX_PACKAGE_BYTES or count > MAX_BLOBS: raise ValueError('full_snapshot_size_limit')
+                    source = (values[name].snapshot_source(tickets[name],logical)
+                              if callable(getattr(values[name],'snapshot_source',None)) else data_roots[name]/logical)
+                    source = _safe(source)
+                    if source.is_relative_to(_safe(values[name].control_root)):
+                        raise ValueError('domain_control_inside_snapshot')
+                    _copy_committed(source, stage/'domains'/name/logical, row, owned)
+                if _domain_manifest(values[name].snapshot_manifest(tickets[name]), name) != descriptors[name]:
+                    raise ValueError('domain_snapshot_revision_changed')
+            active_domain = None
+            meta = dict(version=1, scope='full', core_fingerprint=core['fingerprint'], domains=descriptors)
+            raw = json.dumps(meta, sort_keys=True, allow_nan=False).encode()
+            if len(raw) > MAX_MANIFEST_BYTES: raise ValueError('full_manifest_size_limit')
+            _write_bytes(stage/'recovery.json', raw, owned)
+            checked = _inspect_full(stage)
+            if _trust(root, fence) != trusted: raise ValueError('recovery_source_revision_conflict')
+            _mkdir(destination, published)
+            for directory in ('core', 'core/blobs', 'domains', *('domains/'+n for n in FULL_DOMAINS)):
+                _mkdir(destination/directory, published)
+            for name in [k for k in checked['fingerprint'] if k != 'recovery.json'] + ['recovery.json']:
+                _before_deadline(deadline)
+                if _scan(stage/name)[0] != checked['fingerprint'][name]: raise ValueError('recovery_source_revision_conflict')
+                os.link(stage/name, destination/name, follow_symlinks=False); _remember(destination/name, published)
+            for path in sorted((p for p in published if p.is_dir()), key=lambda p: len(p.parts), reverse=True): _sync(path)
+            _sync(destination.parent)
+            final = _inspect_full(destination)
+            if final['fingerprint'] != checked['fingerprint']: raise ValueError('recovery_source_revision_conflict')
+            report = dict(final, state='backed_up_full', snapshot=str(destination), domain_blockers={})
+    except Exception as exc:
+        if active_domain is not None:blockers.setdefault(active_domain,[_reason(exc)])
+        report = _full_report(reason=_reason(exc), domain_blockers=blockers or {'package': [_reason(exc)]})
+    finally:
+        unresolved = _cleanup(owned)
+        if report['state'] != 'backed_up_full': unresolved += _cleanup(published)
+        if unresolved: report.update(state='failed', full_ready=False, cleanup_required=True, cleanup_paths=unresolved)
+    return report
+
+
+def restore_full_isolated(snapshot_dir, target_root, *, ports, deadline=None):
+    """Restore bytes under all host guards, then prove positive current eligibility.
+
+    Ports own their restore effects; abort must preserve quarantine/data. On any
+    failure after admission, target/control outputs are retained for reconciliation,
+    never recursively removed or silently retried with a different identity.
+    """
+    values, blockers = _host_ports(ports)
+    if blockers: return _full_report(domain_blockers=blockers, reason='full_ports_required')
+    owned, tickets, ready, controls, restoring = {}, {}, {}, [], {}
+    ingress = None
+    active_domain = None
+    domain_outputs = []
+    report = _full_report()
+    try:
+        deadline = _limits('reject', deadline)
+        checked = _inspect_full(snapshot_dir)
+        snapshot = _directory(snapshot_dir); target = _destination(target_root, snapshot)
+        for name in FULL_DOMAINS: _port_paths(values[name], snapshot, target=target, domain=name)
+        _mkdir(target, owned); _mkdir(target/'domains', owned); _mkdir(target/'data', owned)
+        recovery_id = uuid.uuid4().hex
+        # Durable incomplete intent precedes EVERY domain/data publication.
+        _write_bytes(target/'recovery-pending.json', json.dumps(dict(
+            version=1, scope='full', id=recovery_id, state='QUARANTINED')).encode(), owned)
+        _sync(target); _sync(target.parent)
+        for name in FULL_DOMAINS:_mkdir(target/'domains'/name, owned)
+        candidate = values['mail'].ingress_fence.hold(deadline=deadline)
+        candidate.__enter__()
+        ingress = candidate
+        for name in FULL_DOMAINS:
+            active_domain = name
+            _before_deadline(deadline)
+            tickets[name] = values[name].begin_restore(recovery_id=recovery_id,
+                snapshot_manifest=_domain_manifest(checked['domains'][name], name))
+            status = values[name].status()
+            if (not isinstance(status, dict) or status.get('state') != 'QUARANTINED'
+                    or status.get('authority_state') != 'current'
+                    or not all(_text(status.get(k)) for k in ('store_id', 'store_epoch'))):
+                blockers[name] = ['current_restore_quarantine_required']
+            restoring[name] = status
+        if blockers: raise ValueError('full_restore_admission_blocked')
+        for name in FULL_DOMAINS:
+            active_domain = name
+            for logical in checked['domains'][name]['files']:
+                _before_deadline(deadline)
+                values[name].restore_copy(tickets[name], logical, snapshot/'domains'/name/logical)
+        active_domain = 'memory'
+        core = _restore_core_isolated(snapshot/'core', target, prepared=True, memory_contract=values['memory'].core_contract)
+        controls = core.get('control_outputs',[])
+        if core['state'] != 'restored_offline_core': raise ValueError(core.get('reason', 'core_restore_failed'))
+        controls = core['control_outputs']
+        for name in FULL_DOMAINS:
+            active_domain = name
+            _before_deadline(deadline)
+            ready[name] = (values[name].reconcile(tickets[name]),None)
+            status = values[name].status()
+            issues = _domain_blockers(status, epoch=restoring[name]['store_epoch'],
+                                      store_id=restoring[name]['store_id'], preactivation=True)
+            if issues: blockers[name] = issues
+            ready[name] = (ready[name][0], status.get('store_epoch') if isinstance(status, dict) else None)
+        if blockers: raise ValueError('full_recovery_domains_blocked')
+        for name in FULL_DOMAINS:
+            active_domain = name
+            _before_deadline(deadline)
+            receipt, epoch = ready[name]
+            issues = _domain_blockers(values[name].status(), epoch=epoch,
+                                      store_id=restoring[name]['store_id'], preactivation=True)
+            if not issues:
+                issues = _domain_blockers(values[name].activate(receipt), epoch=epoch,
+                                          store_id=restoring[name]['store_id'])
+            if issues:
+                blockers[name] = issues
+                raise ValueError('full_recovery_activation_blocked')
+        for name in FULL_DOMAINS:
+            active_domain = name
+            status = values[name].status()
+            issues = _domain_blockers(status, epoch=ready[name][1], store_id=restoring[name]['store_id'])
+            if issues: blockers[name] = issues
+            # Verify the exact restored bytes even if a port returned a false success.
+            for logical, row in checked['domains'][name]['files'].items():
+                digest, size, _ = _scan(target/'domains'/name/logical)
+                if (digest, size) != (row['sha256'], row['size']):
+                    blockers.setdefault(name, []).append('restored_content_changed')
+                domain_outputs.append(dict(domain=name,path=str(target/'domains'/name/logical),
+                    identity=list(_stamp(target/'domains'/name/logical)[:2]),revision=digest,cleanup_owner='domain_port'))
+        if blockers: raise ValueError('full_recovery_readback_blocked')
+        active_domain = None
+        if _inspect_full(snapshot)['fingerprint'] != checked['fingerprint']: raise ValueError('recovery_source_revision_conflict')
+        _before_deadline(deadline)
+        _write_bytes(target/'recovery-complete.json', json.dumps(dict(
+            version=1, scope='full', id=recovery_id, epochs={n: ready[n][1] for n in FULL_DOMAINS})).encode(), owned)
+        _sync(target); _sync(target.parent)
+        report = _full_report('restored_full_local', target=str(target), domain_blockers={},
+                              control_outputs=controls, authority_restored=False,
+                              data_outputs=core['data_outputs'],domain_outputs=domain_outputs,
+                              completion=str(target/'recovery-complete.json'), integration_acceptance='pending_real_ports')
+        report.update(full_ready=True, activation_status='ready_for_host')
+    except Exception as exc:
+        if active_domain is not None:blockers.setdefault(active_domain,[_reason(exc)])
+        for name in reversed(tuple(tickets)):
+            try: values[name].abort(ready[name][0] if name in ready else tickets[name])
+            except Exception: blockers.setdefault(name, []).append('abort_requires_host_reconciliation')
+        report = _full_report(reason=_reason(exc), domain_blockers=blockers or {'package': [_reason(exc)]},
+                              recovery_required=bool(tickets), control_outputs=controls)
+        if 'target' in locals() and target.exists():
+            report.update(target=str(target), retained_paths=[str(p) for p in owned], cleanup_required=True,
+                          retained_domain_roots={n:str(values[n].data_root) for n in FULL_DOMAINS})
+            # Remove only our exact completion inode; keep intent/data/guards.
+            complete = target/'recovery-complete.json'
+            if complete in owned:
+                unresolved = _cleanup({complete: owned[complete]})
+                if unresolved: report['cleanup_paths'] = unresolved
+    finally:
+        if ingress is not None:
+            try: ingress.__exit__(None,None,None)
+            except Exception:
+                report.update(state='failed',full_ready=False,activation_status='blocked',
+                              recovery_required=True,host_process_exit_required=True,
+                              reason='ingress_fence_cleanup_uncertain')
+                report.setdefault('domain_blockers',{}).update(mail=['ingress_fence_cleanup_uncertain'],
+                                                               spool=['ingress_fence_cleanup_uncertain'])
+                completion = target/'recovery-complete.json'
+                if completion in owned:
+                    unresolved = _cleanup({completion:owned[completion]})
+                    if unresolved:report['cleanup_paths']=unresolved
+    return report
+
+
+class IngressRecoveryFence:
+    """Real B01/B02 host fencing; deliberately NO authority/epoch fabrication.
+
+    writers is the complete host inventory (watchers, producers, extractor and
+    daemon controllers): stop(), join(timeout)->literal True. outer_released()
+    is an explicit host assertion that every caller-owned outer lease exited.
+    Node/daemon controllers must translate confirmed exit to True themselves.
+    The host supplies B02's real manager; missing new APIs refuse, never fake.
+    """
+    def __init__(self, mail_roots, spool_root, *, writers, outer_released,
+                 spool_manager, exclusive_roots=None):
+        self.mail_roots=tuple(_safe(p) for p in mail_roots)
+        self.spool_root=_safe(spool_root)
+        self.writers=tuple(writers)
+        self.outer_released=outer_released
+        self.spool_manager=spool_manager
+        self.exclusive_roots=exclusive_roots
+
+    @contextmanager
+    def hold(self, *, deadline):
+        for writer in self.writers:writer.stop()
+        for writer in self.writers:
+            _before_deadline(deadline)
+            if writer.join(max(0,deadline-time.monotonic())) is not True:
+                raise ValueError('ingress_writer_not_drained')
+        if self.outer_released() is not True:
+            raise ValueError('ingress_outer_lease_not_released')
+        exclusive=self.exclusive_roots
+        if exclusive is None:
+            from adapters.google_sources.mail_processing import exclusive_roots
+            exclusive=exclusive_roots
+        if not callable(getattr(self.spool_manager,'recovery',None)):
+            raise ValueError('spool_recovery_contract_unavailable')
+        with exclusive(self.mail_roots) as tokens:
+            if tokens is None:raise ValueError('mail_recovery_busy')
+            with self.spool_manager.recovery():
+                with _lock(self.spool_root/'.drain.lock',0o600):
+                    _before_deadline(deadline)
+                    yield
+
+
+class MultimodalRecoveryPort:
+    """Real B05 lifecycle adapter. No processing issuer/authority is invented.
+
+    A trusted host may provide eligibility(guard_status)->proof dict once it has
+    actually certified MM-PROCESS/1. Without it restore stays explicitly blocked.
+    Caller prepares the private data/control roots and current host authority.
+    """
+    def __init__(self, data_root, *, control_root, eligibility=None):
+        from adapters.multimodal.production import MMJobStore
+        self.data_root, self.control_root = _directory(data_root), _directory(control_root)
+        self.guard = MMJobStore(self.data_root, control_root=self.control_root).recovery_guard()
+        self.eligibility = eligibility
+
+    def status(self):
+        status = self.guard.status()
+        if self.eligibility is None:
+            return dict(status, blockers=[*status.get('blockers', []), 'mm_processing_authority_uncertified'])
+        proof = self.eligibility(dict(status))
+        return dict(status, **{k: proof.get(k) for k in _PROOFS})
+
+    def snapshot_fence(self, **kwargs): return self.guard.snapshot_fence(**kwargs)
+
+    def snapshot_manifest(self, ticket):
+        value = self.guard.snapshot_manifest(ticket)
+        return dict(contract='b14-domain/1', domain='multimodal', store_id=value['store_id'],
+                    store_epoch=value['store_epoch'], files=value['files'],
+                    uncertain_attempts=sorted(set(value['dispatch_claimed_attempts']) | set(value['remote_pending_attempts'])))
+
+    def begin_restore(self, *, recovery_id, snapshot_manifest):
+        value = _domain_manifest(snapshot_manifest, 'multimodal')
+        return self.guard.begin_restore(recovery_id=recovery_id, snapshot_manifest=dict(
+            contract='mm-snapshot/1', domain='multimodal', store_id=value['store_id'],
+            store_epoch=value['store_epoch'], files=value['files']))
+
+    def restore_copy(self, ticket, logical_name, source_path): return self.guard.restore_copy(ticket, logical_name, source_path)
+    def reconcile(self, ticket): return self.guard.reconcile(ticket)
+    def activate(self, receipt):
+        self.guard.activate(receipt)
+        return self.status()
+    def abort(self, ticket): return self.guard.abort(ticket)
+
+
+def reconcile_calendar(state, wanted, client, now, *, identity_provider):
+    """Real B06 GET-only leaf, not a lifecycle wrapper or transport receipt.
+
+    identity_provider is independently host supplied. It is never synthesized
+    from the archived state's binding. Older unbound implementations refuse.
+    """
+    from adapters.gcal_projection import projection
+    if not all(callable(getattr(projection,k,None)) for k in ('current_identity','require_binding','new_state')):
+        raise ValueError('calendar_bound_recovery_port_unavailable')
+    return projection.recover_state(state,wanted,client,now,identity_provider=identity_provider)
