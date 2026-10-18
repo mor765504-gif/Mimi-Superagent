@@ -24,7 +24,7 @@ from .ingress import IngressBridge
 from .private import directory, read_secure, load_json
 from .http import PublicHTTP, PublicTextPort, GitHubHTTP, MetadataHTTP
 from .sources import sources as legal_sources
-from .documents import LarkDocuments
+from adapters.notify.factory import get_documents
 
 CONFIG_PATH=Path('/etc/assisthub-mcp/p34-host.json')
 
@@ -180,7 +180,7 @@ class SignedEbooks(EbookMCPServer):
             core=BoundResourcePort(self.socket_path,self.bridge,turn)
             documents=None
             if params['name']=='deliver_ebook':
-                documents=LarkDocuments(chat=turn.chat,credential_file=self.document_env,state_dir=self.root/'deliveries',
+                documents=get_documents(chat=turn.chat,credential_file=self.document_env,state_dir=self.root/'deliveries',
                     transport=self.document_transport,cancelled=DurableCancel(self.bridge,turn).is_set)
             service=EbookService(core,self.sources,transport=self.download_transport,resolver=self.resolver,
                                  temp_dir=self.temp_dir,documents=documents,cancelled=DurableCancel(self.bridge,turn).is_set)

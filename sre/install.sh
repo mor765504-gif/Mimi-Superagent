@@ -1,5 +1,5 @@
 #!/bin/sh
-# Install or update the VPS state mirror. Run as root from a copy of sre/.
+# Install or update the VPS state mirror. Run as root from a repository source tree.
 #   sh install.sh          install code + units, clone state/vps once, enable timer
 set -eu
 SRC=$(cd "$(dirname "$0")" && pwd)
@@ -11,6 +11,14 @@ REMOTE=git@github.com:mor765504-gif/assisthub.git
 install -d -m 0755 "$LIB/state" "$LIB/agent"
 install -m 0644 "$SRC"/state/*.py "$LIB/state/"
 install -m 0644 "$SRC"/agent/*.py "$LIB/agent/"
+# daemon.py is launched by filename: its own directory is the import root.
+# Ship both notifier backends so Feishu rollback remains usable too.
+REPO_SRC=$(cd "$SRC/.." && pwd)
+install -d -m 0755 "$LIB/agent/adapters/notify" "$LIB/agent/adapters/lark_status" "$LIB/agent/deploy/hermes"
+install -m 0644 "$REPO_SRC/adapters/__init__.py" "$LIB/agent/adapters/"
+install -m 0644 "$REPO_SRC"/adapters/notify/*.py "$LIB/agent/adapters/notify/"
+install -m 0644 "$REPO_SRC"/adapters/lark_status/*.py "$LIB/agent/adapters/lark_status/"
+install -m 0644 "$REPO_SRC/deploy/hermes/wecom_cards.py" "$LIB/agent/deploy/hermes/"
 install -m 0644 "$SRC/systemd/sre-state.service" "$SRC/systemd/sre-state.timer" "$SRC/systemd/sre-agent.service" /etc/systemd/system/
 install -d -m 0700 "$HOME_DIR"
 

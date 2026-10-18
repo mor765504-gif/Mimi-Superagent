@@ -11,16 +11,40 @@ from . import extractor, service
 
 
 def _channels():
-    """secretary: 秘秘's app and private chat (lark.env); link: the 「转链接」 app, when configured."""
-    from adapters.lark_status.lark import LarkClient
-    env, domain = os.environ, os.environ.get("FEISHU_DOMAIN") or "lark"
+    """Build Share Intake senders through the shared notification factory."""
+    env = os.environ
+    from adapters.notify.factory import backend_name, get_notifier, is_wecom
+
+    # Validate even when neither Lark channel has credentials configured.
+    backend = backend_name(env)
+
+    def notifier_for(app_id, app_secret, chat_id):
+        channel_env = dict(env)
+        channel_env.update({
+            "FEISHU_APP_ID": app_id,
+            "FEISHU_APP_SECRET": app_secret,
+            "SHARE_INTAKE_LARK_CHAT_ID": chat_id or "",
+        })
+        notifier = get_notifier(source="share_intake", environ=channel_env)
+        if is_wecom(notifier):
+            return notifier, "owner"
+        # ShareIntake's established Lark transport contract takes a raw client
+        # plus a per-channel target; preserve that while factory owns routing.
+        return notifier.client, chat_id
+
+    if backend == "wecom":
+        sender, target = notifier_for(None, None, None)
+        # Both WeCom intake routes are private messages to the same owner bot.
+        return {"secretary": (sender, target), "link": (sender, target)}
+
     out = {}
     if env.get("FEISHU_APP_ID") and env.get("FEISHU_APP_SECRET"):
-        out["secretary"] = (LarkClient(env["FEISHU_APP_ID"], env["FEISHU_APP_SECRET"], domain),
-                            env.get("SHARE_INTAKE_LARK_CHAT_ID") or env.get("ASSISTHUB_LARK_STATUS_CHAT_ID"))
+        target = env.get("SHARE_INTAKE_LARK_CHAT_ID") or env.get("ASSISTHUB_LARK_STATUS_CHAT_ID")
+        out["secretary"] = notifier_for(env["FEISHU_APP_ID"], env["FEISHU_APP_SECRET"], target)
     if env.get("SHARE_INTAKE_LINK_APP_ID") and env.get("SHARE_INTAKE_LINK_APP_SECRET"):
-        out["link"] = (LarkClient(env["SHARE_INTAKE_LINK_APP_ID"], env["SHARE_INTAKE_LINK_APP_SECRET"], domain),
-                       env.get("SHARE_INTAKE_LINK_CHAT_ID"))
+        out["link"] = notifier_for(env["SHARE_INTAKE_LINK_APP_ID"],
+                                   env["SHARE_INTAKE_LINK_APP_SECRET"],
+                                   env.get("SHARE_INTAKE_LINK_CHAT_ID"))
     return out
 
 
@@ -47,4 +71,5 @@ def main(argv=None):
     return 2
 
 
-sys.exit(main())
+if __name__ == "__main__":
+    sys.exit(main())

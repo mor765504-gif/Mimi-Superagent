@@ -24,7 +24,7 @@ class FakeNotifier:
     def __init__(self):
         self.sent = []
 
-    def send(self, text):
+    def send_markdown(self, text, **kwargs):
         self.sent.append(text)
         return True
 
@@ -112,7 +112,7 @@ class AgentOpsTests(unittest.TestCase):
                      {'action': 'write_file', 'path': 'rel/x', 'content': 'a'}):
             self.assertFalse(ops.handle({'op': 'request_action', 'args': args})['ok'], args)
         self.assertEqual(notifier.sent, [])
-        notifier.send = lambda text: False
+        notifier.send_markdown = lambda text, **kwargs: False
         self.assertFalse(ops.handle({'op': 'request_action', 'args': {'action': 'run_healthcheck'}})['ok'])
 
     def _approve(self, ops, notifier, args):

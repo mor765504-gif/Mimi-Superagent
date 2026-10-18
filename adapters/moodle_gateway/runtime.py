@@ -115,6 +115,8 @@ class RuntimeNodeClient(NodeGatewayClient):
 def publisher_status(*, environ=None):
     """Configuration only; no token request, filesystem read or external send."""
     env = os.environ if environ is None else environ
+    from adapters.notify.factory import backend_name
+    if backend_name(env)=='wecom':return 'configured'
     domain = env.get('FEISHU_DOMAIN')
     if domain and domain.strip() and domain != 'lark':
         raise ValueError('lark_domain_required')
@@ -144,6 +146,7 @@ def read_original_package(staging_dir, package_ref):
     if len(data) != info.st_size or hashlib.sha256(data).hexdigest() != sha:
         raise ValueError('package_integrity_failed')
     name = 'moodle-originals.zip'
+    part = {'number':1,'total':1}
     # Generated ZIP metadata labels multipart uploads; opaque legacy packages
     # keep their existing filename. Content hash verification above is required.
     import io, zipfile
@@ -157,7 +160,7 @@ def read_original_package(staging_dir, package_ref):
         number, total = part.get('number'), part.get('total')
         if type(number) is int and type(total) is int and 1 <= number <= total and total > 1:
             name = f'moodle-originals-part-{number}-of-{total}.zip'
-    return {'media_type': 'application/zip', 'content': data, 'original_name': name}
+    return {'media_type': 'application/zip', 'content': data, 'original_name': name, 'part':part}
 
 
 def runtime_factory(config, *, environ=None, node=None):
@@ -174,7 +177,8 @@ def runtime_factory(config, *, environ=None, node=None):
             MOODLE_GATEWAY_SITE_REF=config['site_ref'],MOODLE_GATEWAY_ACCOUNT_REF=config['account_ref'])
         service.node=node or RuntimeNodeClient(['node',str(ports.ROOT/'attendance/moodle/gateway/wire_cli.mjs')],
             core=port,env=node_env,timeout_s=config['limits'].get('gateway_timeout_s',120))
-        service.packager=OriginalPackager(port.read_blob,max_file_bytes=port.max_bytes,
+        from adapters.notify.factory import backend_name
+        service.packager=OriginalPackager(port.read_blob,max_file_bytes=port.max_bytes,wecom=backend_name(env)=='wecom',
             max_bundle_bytes=config['limits'].get('max_bundle_bytes',512*1024*1024))
         if state == 'configured':
             binding = config.get('delivery_binding')
