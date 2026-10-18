@@ -15,6 +15,8 @@ import json
 import os
 from pathlib import Path
 import sqlite3
+import stat
+import weakref
 import tempfile
 import threading
 import time
@@ -120,9 +122,47 @@ def _store_id(store):
     return str(Path(store.db_path).resolve())
 
 
+def _safe_control_path(path):
+    """Host-owned sibling leaves; reject aliases, special files and writable peers."""
+    path = Path(path)
+    parent = path.parent.resolve()
+    while not parent.exists():
+        parent = parent.parent
+    while True:
+        info = parent.stat()
+        if (info.st_uid not in (0, os.geteuid()) or
+                (info.st_mode & 0o022 and not info.st_mode & stat.S_ISVTX)):
+            raise ValueError('memory_control_unsafe_parent')
+        if parent == parent.parent:
+            break
+        parent = parent.parent
+    try:
+        info = path.lstat()
+    except FileNotFoundError:
+        return
+    if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid()
+            or info.st_mode & 0o022 or info.st_nlink != 1):
+        raise ValueError('memory_control_unsafe_file')
+
+
 def _read_control(path):
     try:
-        result = json.loads(path.read_text(encoding='utf-8'))
+        _safe_control_path(path)
+        before = path.lstat()
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        with os.fdopen(fd, 'r', encoding='utf-8') as stream:
+            after = os.fstat(stream.fileno())
+            if (before.st_dev, before.st_ino, before.st_mode, before.st_uid, before.st_nlink) != (
+                    after.st_dev, after.st_ino, after.st_mode, after.st_uid, after.st_nlink):
+                return None
+            def unique(pairs):
+                result = {}
+                for key, value in pairs:
+                    if key in result:
+                        raise ValueError('duplicate_control_key')
+                    result[key] = value
+                return result
+            result = json.load(stream, object_pairs_hook=unique)
         return result if isinstance(result, dict) else None
     except (OSError, ValueError):
         return None
@@ -130,6 +170,7 @@ def _read_control(path):
 
 def _write_control(path, record):
     """Atomic host record; no texts, tickets or snapshot-supplied permissions."""
+    _safe_control_path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     fd, staged = tempfile.mkstemp(prefix='.memory-control-', dir=path.parent)
     try:
@@ -342,7 +383,9 @@ class MemoryAuthorityPort:
         with self.fence():
             self._assert_writer()
             record = _read_control(self.control_path)
-            if (not record or not _text(record.get('authority_id')) or
+            if (not record or set(record) not in ({'store_id','authority_id','authority_epoch'},
+                    {'store_id','authority_id','authority_epoch','handoff_epoch'}) or
+                    not _text(record.get('authority_id')) or
                     not _text(record.get('authority_epoch'))):
                 _unavailable('memory_current_authority_unavailable')
             if record.get('store_id') != _store_id(self.store):
@@ -462,7 +505,9 @@ class MemoryRecoveryGuard:
 
     def _control(self):
         record = _read_control(self.control_path)
-        if not record:
+        if (not record or set(record) not in (
+                {'store_id','store_epoch','state','recovery_id'},
+                {'store_id','store_epoch','state','recovery_id','authority_id','authority_epoch'})):
             _unavailable('memory_recovery_quarantined')
         if record.get('store_id') != _store_id(self.store):
             _binding_mismatch()
@@ -595,6 +640,11 @@ class MemoryRecoveryGuard:
         finally:
             reader.close()
 
+    def retire(self):
+        """Host shutdown revokes every issued/live reference before socket drain."""
+        with self._target_mutex:
+            self._target_lifetime.closed = True
+
     def status(self):
         record, state, blockers = {}, 'QUARANTINED', []
         authority_state = 'current'
@@ -663,6 +713,9 @@ class MemoryRecoveryGuard:
                     if record.get('state') != 'READY':
                         _unavailable('memory_recovery_quarantined')
                     identity = self.authority.identity()
+                    if (record.get('authority_id'), record.get('authority_epoch')) != (
+                            identity['authority_id'], identity['authority_epoch']):
+                        _unavailable('memory_recovery_fence_changed')
                     quiescing = dict(record, state='QUIESCING', recovery_id=recovery_id)
                     pending = (quiescing, self.store, self.authority, identity)
                     self._quiescing = pending
@@ -741,13 +794,18 @@ class MemoryRecoveryGuard:
                 or time.monotonic() >= self._snapshot[3]):
             _unavailable('memory_recovery_fence_changed')
         record = self._control()
+        identity = self.authority.identity()
+        if (record.get('authority_id'), record.get('authority_epoch')) != (
+                identity['authority_id'], identity['authority_epoch']):
+            _unavailable('memory_recovery_fence_changed')
         if record['store_epoch'] != ticket.store_epoch or self._full_proof() != self._snapshot[1]:
             _unavailable('memory_recovery_fence_changed')
-        if time.monotonic() >= self._snapshot[3]:
+        if (self._control() != record or self.authority.identity() != identity
+                or time.monotonic() >= self._snapshot[3]):
             _unavailable('memory_recovery_fence_changed')
         return dict(domain='memory', store_id=ticket.store_id, store_epoch=ticket.store_epoch,
                     recovery_id=ticket.recovery_id, memory_commitment=self._snapshot[1],
-                    authority_epoch=self.authority.identity()['authority_epoch'])
+                    authority_epoch=identity['authority_epoch'])
 
     def begin_restore(self, *, recovery_id, snapshot_manifest):
         if not _text(recovery_id) or not isinstance(snapshot_manifest, dict):
@@ -829,6 +887,90 @@ class MemoryRecoveryGuard:
             return self.status()
 
 
+# No connection discovery or alternate authority: only the actual host registers.
+_LIVE_GUARDS = weakref.WeakValueDictionary()
+
+
+def host_memory_paths(db_path):
+    db = Path(db_path)
+    return Path(str(db) + '.memory-authority.json'), Path(str(db) + '.memory-control.json')
+
+
+def preflight_host_memory(db_path, blob_dir, *, adopt=False, authority_path=None):
+    """Run before Store construction; refusals preserve database/control bytes."""
+    db = Path(db_path)
+    default_authority, control_path = host_memory_paths(db)
+    if authority_path is not None and not Path(authority_path).is_absolute():
+        raise ValueError('memory_authority_path_must_be_absolute')
+    authority_path = default_authority if authority_path is None else Path(authority_path)
+    reserved = {Path(str(db) + suffix).resolve() for suffix in ('', '.lock', '-wal', '-shm')}
+    if authority_path.resolve() == control_path.resolve():
+        raise ValueError('memory_controls_must_be_separate')
+    for path in (authority_path, control_path):
+        _safe_control_path(path)
+        if path.resolve() in reserved or Path(blob_dir).resolve() in (path.resolve(), *path.resolve().parents):
+            raise ValueError('memory_control_inside_snapshot_target')
+    if db.is_symlink():
+        raise ValueError('memory_database_alias_refused')
+    present = [path.exists() for path in (authority_path, control_path)]
+    if not any(present):
+        if db.exists() and not adopt:
+            raise ValueError('memory_trusted_adoption_required')
+        return True
+    if not all(present) or not db.is_file():
+        raise ValueError('memory_continuity_missing')
+    authority, control = _read_control(authority_path), _read_control(control_path)
+    if (not authority or set(authority) not in ({'store_id','authority_id','authority_epoch'},
+            {'store_id','authority_id','authority_epoch','handoff_epoch'}) or not control
+            or set(control) != {'store_id','store_epoch','state','recovery_id','authority_id','authority_epoch'}
+            or control.get('state') != 'READY' or not _text(control.get('store_epoch'))
+            or control.get('recovery_id') is not None
+            or authority.get('store_id') != str(db.resolve())
+            or control.get('store_id') != str(db.resolve())
+            or any(not _text(authority.get(k)) or authority.get(k) != control.get(k)
+                   for k in ('authority_id','authority_epoch'))):
+        raise ValueError('memory_continuity_refused')
+    return False
+
+
+def bind_host_memory(store, *, provision=False, authority_path=None):
+    default_authority, control_path = host_memory_paths(store.db_path)
+    authority_path = default_authority if authority_path is None else Path(authority_path)
+    authority = MemoryAuthorityPort(store, control_path=authority_path)
+    guard = MemoryRecoveryGuard(store, authority=authority, control_path=control_path)
+    if provision:
+        if authority_path.exists() or control_path.exists():
+            raise ValueError('memory_continuity_exists')
+        authority.establish_current(authority_id=uuid.uuid4().hex, authority_epoch=uuid.uuid4().hex)
+        guard.initialize_live()
+    if guard.status()['state'] != 'READY':
+        raise ValueError('memory_continuity_refused')
+    store._memory_recovery_guard = guard
+    _LIVE_GUARDS[_store_id(store)] = guard
+    return guard
+
+
+def bound_snapshot_guard(db_path):
+    guard = _LIVE_GUARDS.get(str(Path(db_path).resolve()))
+    if guard is not None:
+        return guard
+    # A hard-link read view must not silently downgrade an in-process live
+    # host to the offline API. Returning its guard makes binding checks refuse
+    # the alias; no new Store/connection or alternate mutex is constructed.
+    try:
+        source = Path(db_path).stat()
+    except OSError:
+        return None
+    for candidate in list(_LIVE_GUARDS.values()):
+        try:
+            bound = Path(candidate.store.db_path).stat()
+        except OSError:
+            continue
+        if (source.st_dev, source.st_ino) == (bound.st_dev, bound.st_ino):
+            return candidate
+    return None
+
+
 class MemoryService:
     def __init__(self, store, bindings, clock, *, recovery_guard=None):
         self.store = store
@@ -846,54 +988,73 @@ class MemoryService:
         if not grant['read' if operation in READ_OPERATIONS else 'write']:
             raise ServiceRejected('memory_grant_denied')
         _validate_arguments(operation, args)
-        binding = {'owner_ref': grant['owner_ref'], 'scope': grant['scope']}
+        return self.call_bound(operation, args, owner_ref=grant['owner_ref'], scope=grant['scope'])
+
+    def bound_port(self, *, owner_ref, scope):
+        """Host-only closure: operation JSON can never select owner or scope."""
+        if not _text(owner_ref) or not _text(scope):
+            raise ValueError('memory_host_binding_required')
+        return lambda operation, args: self.call_bound(operation, args, owner_ref=owner_ref, scope=scope)
+
+    def call_bound(self, operation, args, *, owner_ref, scope):
+        from .service_host import ServiceRejected, ServiceUnavailable
+        if operation not in OPERATIONS:
+            raise ContractError('unknown_memory_operation')
+        _validate_arguments(operation, args)
+        binding = {'owner_ref': owner_ref, 'scope': scope}
         guard = self.recovery_guard
         if guard is None:
             raise ServiceUnavailable('memory_current_authority_unavailable')
-        with guard.scope_fence(store=self.store, **binding) as decision:
-            now = self.clock()
-            if operation in WRITE_OPERATIONS:
-                if guard.authority.store is not self.store:
-                    raise ServiceUnavailable('memory_current_authority_unavailable')
-                command_args = dict(args)
-                expected = command_args.pop('expected_scope_revision', None)
-                if expected is not None and expected != decision.scope_revision:
+        receipt = None
+        try:
+            with guard.scope_fence(store=self.store, **binding) as decision:
+                now = self.clock()
+                if operation in WRITE_OPERATIONS:
+                    if guard.authority.store is not self.store:
+                        raise ServiceUnavailable('memory_current_authority_unavailable')
+                    command_args = dict(args)
+                    expected = command_args.pop('expected_scope_revision', None)
+                    if expected is not None and expected != decision.scope_revision:
+                        guard.assert_current(decision)
+                        return {'applied': False, 'reason': 'version_conflict', 'context': None}
                     guard.assert_current(decision)
-                    return {'applied': False, 'reason': 'version_conflict', 'context': None}
-                guard.assert_current(decision)
-                receipt = self.store.command(operation, command_args, now, **binding)
+                    receipt = self.store.command(operation, command_args, now, **binding)
+                    try:
+                        # Re-issue a decision for our committed scope revision while
+                        # STILL holding the original authority/Store boundary.
+                        with guard.scope_fence(store=self.store, **binding) as current:
+                            if (current.store_epoch, current.authority_epoch) != (decision.store_epoch, decision.authority_epoch):
+                                raise ServiceUnavailable('memory_recovery_fence_changed')
+                            item = receipt.get('context')
+                            if receipt.get('reason') == 'version_conflict' or (item and item.get('lifecycle') == 'withdrawn'):
+                                receipt = dict(receipt, context=None)
+                            elif item:
+                                guard.verify_records(current, [item])
+                            guard.assert_current(current)
+                    except (ServiceUnavailable, ServiceRejected, OSError, ValueError, sqlite3.Error):
+                        # Commit already happened. Never misreport it as unapplied.
+                        receipt = dict(receipt, context=None, revision=None)
+                    return receipt
+                reader = open_reader(self.store.db_path)
                 try:
-                    # Re-issue a decision for our committed scope revision while
-                    # STILL holding the original authority/Store boundary.
-                    with guard.scope_fence(store=self.store, **binding) as current:
-                        if (current.store_epoch, current.authority_epoch) != (decision.store_epoch, decision.authority_epoch):
+                    if operation == 'get_memory_snapshot':
+                        result = context.get_memory_snapshot(reader, now=now, **binding)
+                        if (result['owner_ref'], result['scope']) != (decision.owner_ref, decision.scope):
+                            _binding_mismatch()
+                        guard.verify_records(decision, result['facts'], result['tombstones'])
+                        if result['scope_revision'] != decision.scope_revision:
                             raise ServiceUnavailable('memory_recovery_fence_changed')
-                        item = receipt.get('context')
-                        if receipt.get('reason') == 'version_conflict' or (item and item.get('lifecycle') == 'withdrawn'):
-                            receipt = dict(receipt, context=None)
-                        elif item:
-                            guard.verify_records(current, [item])
-                        guard.assert_current(current)
-                except (ServiceUnavailable, ServiceRejected, OSError, ValueError, sqlite3.Error):
-                    # Commit already happened. Never misreport it as unapplied.
-                    receipt = dict(receipt, context=None, revision=None)
-                return receipt
-            reader = open_reader(self.store.db_path)
-            try:
-                if operation == 'get_memory_snapshot':
-                    result = context.get_memory_snapshot(reader, now=now, **binding)
-                    if (result['owner_ref'], result['scope']) != (decision.owner_ref, decision.scope):
-                        _binding_mismatch()
-                    guard.verify_records(decision, result['facts'], result['tombstones'])
-                    if result['scope_revision'] != decision.scope_revision:
-                        raise ServiceUnavailable('memory_recovery_fence_changed')
-                    result['recovery_guard'] = {'contract': 'memory-read-guard/1', 'state': 'ready',
-                        'store_epoch': decision.store_epoch, 'authority_epoch': decision.authority_epoch,
-                        'scope_revision': decision.scope_revision}
-                else:
-                    result = context.get_context(reader, args.get('include_historical', False), **binding)
-                    guard.verify_records(decision, result)
-                guard.assert_current(decision)
-                return result
-            finally:
-                reader.close()
+                        result['recovery_guard'] = {'contract': 'memory-read-guard/1', 'state': 'ready',
+                            'store_epoch': decision.store_epoch, 'authority_epoch': decision.authority_epoch,
+                            'scope_revision': decision.scope_revision}
+                    else:
+                        result = context.get_context(reader, args.get('include_historical', False), **binding)
+                        guard.verify_records(decision, result)
+                    guard.assert_current(decision)
+                    return result
+                finally:
+                    reader.close()
+        except Exception:
+            if operation in WRITE_OPERATIONS and receipt is not None:
+                return dict(receipt, context=None, revision=None)
+            raise

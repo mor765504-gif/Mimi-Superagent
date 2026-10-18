@@ -60,7 +60,7 @@ def _invoke(service, operation, args):
 
 
 class CoreServiceHost:
-    def __init__(self, store, scopes=None, release_factory=None, clock=None, p34_key=None, memory_bindings=None, mail_bindings=None, student_pack=None, student_turn_verifier=None, moodle_identity=None, material_turn_verifier=None):
+    def __init__(self, store, scopes=None, release_factory=None, clock=None, p34_key=None, memory_bindings=None, mail_bindings=None, student_pack=None, student_turn_verifier=None, moodle_identity=None, material_turn_verifier=None, memory_guard=None):
         memory_bindings = validate_memory_bindings(memory_bindings)
         mail_bindings = validate_mail_bindings(mail_bindings)
         self.store = store
@@ -79,11 +79,11 @@ class CoreServiceHost:
                 raise ValueError('material_size_limit_config')
 
         self.clock = clock or (lambda: datetime.now(timezone.utc))
-        self.memory = MemoryService(store, memory_bindings, self.clock)
+        self.memory = MemoryService(store, memory_bindings, self.clock, recovery_guard=memory_guard)
         self.mail_interpretation = MailInterpretationService(store, mail_bindings, self.clock)
         from .admin_cases import StudentAdminService
         self.student_deadline = StudentDeadlineService(store, student_pack, moodle_identity, self.clock)
-        self.student_admin = StudentAdminService(store, student_pack, student_turn_verifier, self.clock)
+        self.student_admin = StudentAdminService(store, student_pack, student_turn_verifier, self.clock, memory_guard=memory_guard)
         self.scopes = environment_scopes() if scopes is None else scopes
         self.research, self.resources, self.learning, self.promotions = {}, {}, {}, {}
         for key, identity in self.scopes.items():

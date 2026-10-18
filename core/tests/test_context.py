@@ -80,8 +80,12 @@ class ContextTest(unittest.TestCase):
             self.cmd("upsert_context", subject_key="x", summary="长" * 501)
 
     def test_tools_through_the_registry(self):
+        from assisthub_core.memory_service import bind_host_memory, MemoryService
+        service = MemoryService(self.store, {}, lambda: NOW,
+                                recovery_guard=bind_host_memory(self.store, provision=True))
         ctx = registry.ToolContext(reader=lambda: st.open_reader(self.tmp / "core.db"), env={},
-                                   now=lambda: NOW, command=self.store.command)
+                                   now=lambda: NOW, command=self.store.command,
+                                   memory=service.bound_port(owner_ref='legacy', scope='shared'))
         self.assertEqual(registry.call_tool("get_context", {}, ctx)["status"], "empty")
         resp = registry.call_tool("upsert_context", {"subject_key": "plan", "summary": "转向博士申请",
                                                      "lifecycle": "stable", "importance": "high"}, ctx)
@@ -92,7 +96,7 @@ class ContextTest(unittest.TestCase):
         got = registry.call_tool("get_context", {}, ctx)
         self.assertEqual([i["subject_key"] for i in got["data"]["items"]], ["plan", "misc"])  # high first
         self.assertIn(registry.call_tool("upsert_context", {"subject_key": "x", "summary": ""}, ctx)["error"],
-                      ("bad_request: summary is required",))
+                      ("bad_request: invalid_memory_summary",))
 
     def test_v6_database_with_data_migrates_to_v7_intact(self):
         tmp = Path(tempfile.mkdtemp())

@@ -17,11 +17,7 @@ from assisthub_core.service_host import ServiceUnavailable, ServiceRejected
 
 
 def _socket_tempdir():
-    # Stay in the worktree and keep AF_UNIX addresses below macOS's 104-byte
-    # limit, even when TMPDIR is the long absolute worktree/.tmp-m1 path.
-    root = Path('.tmp-m1')
-    root.mkdir(exist_ok=True)
-    return tempfile.TemporaryDirectory(prefix='m1-', dir=str(root))
+    return tempfile.TemporaryDirectory(prefix='m1-', dir='/tmp')
 
 
 class MemoryRecoveryTests(unittest.TestCase):
@@ -471,6 +467,102 @@ class MemoryRecoveryTests(unittest.TestCase):
         self.assertEqual(status['authority_state'], 'incomplete')
         self.assertIn('memory_authority_incomplete', status['blockers'])
 
+    def _assert_snapshot_authority_change_refused(self, *, authority_id, authority_epoch):
+        import time
+        from assisthub_core import backup
+        service = self.guarded()
+        self.put(service)
+        guard = service.recovery_guard
+        original_control = guard.control_path.read_bytes()
+        epoch = guard._control()['store_epoch']
+        mutex, lock_fd = self.live._lock, self.live._lock_fd
+        lifetime = guard._target_lifetime
+        changes = self.live.conn.total_changes
+        self.authority.establish_current(authority_id=authority_id, authority_epoch=authority_epoch)
+        authority_control = self.authority.control_path.read_bytes()
+        status = guard.status()
+        self.assertEqual(status['state'], 'QUARANTINED')
+        self.assertEqual(status['store_epoch'], epoch)
+        published = []
+        for mode in ('reject', 'drain'):
+            def snapshot():
+                with guard.snapshot_fence(recovery_id='stale-'+mode, expected_epoch=epoch,
+                        mode=mode, deadline=time.monotonic()+2) as ticket:
+                    published.append(guard.snapshot_manifest(ticket))
+            self.assert_reason('memory_recovery_fence_changed', snapshot)
+        self.assertEqual(published, [])
+        self.assertIsNone(guard._snapshot)
+        self.assertIsNone(guard._quiescing)
+        self.assertEqual(guard.control_path.read_bytes(), original_control)
+        self.assertEqual(self.authority.control_path.read_bytes(), authority_control)
+        destination = self.root/'stale-package'
+        self.assert_reason('memory_recovery_fence_changed', lambda: backup.snapshot(
+            self.live.db_path, self.live.blob_dir, destination, recovery_guard=guard))
+        self.assertFalse(destination.exists())
+        self.assertEqual(guard.control_path.read_bytes(), original_control)
+        # Read refusal may persist quarantine; it must never rebind stale control.
+        self.assert_reason('memory_recovery_fence_changed', lambda: self.call(service, 'get_context'))
+        saved = guard._control()
+        self.assertEqual(saved['state'], 'QUARANTINED')
+        self.assertEqual((saved['authority_id'], saved['authority_epoch']), ('host-writer', 'continuity-1'))
+        self.assertEqual(self.live.conn.total_changes, changes)
+        self.assertFalse(self.live.conn.in_transaction)
+        self.assertIs(self.live._lock, mutex)
+        self.assertEqual(self.live._lock_fd, lock_fd)
+        self.assertFalse(lifetime.closed)
+        self.assertFalse(lifetime.resources_released)
+        progress = []
+        def original_writer():
+            acquired = mutex.acquire(timeout=1)
+            try:
+                if acquired:
+                    progress.append(self.live.conn.execute('SELECT 1').fetchone()[0])
+            finally:
+                if acquired: mutex.release()
+        worker = threading.Thread(target=original_writer)
+        worker.start(); worker.join(2)
+        self.assertFalse(worker.is_alive())
+        self.assertEqual(progress, [1])
+        self.assertEqual(guard.status()['state'], 'QUARANTINED')
+
+    def test_snapshot_refuses_changed_authority_epoch_without_quiescing(self):
+        self._assert_snapshot_authority_change_refused(
+            authority_id='host-writer', authority_epoch='continuity-2')
+
+    def test_snapshot_refuses_changed_authority_id_without_quiescing(self):
+        self._assert_snapshot_authority_change_refused(
+            authority_id='replacement-writer', authority_epoch='continuity-1')
+
+    def test_snapshot_manifest_rechecks_persistent_authority_binding(self):
+        import time
+        from assisthub_core.memory_service import MemoryAuthorityPort, MemoryRecoveryGuard, _write_control
+        for field in ('authority_id', 'authority_epoch'):
+            with self.subTest(field=field):
+                live = Store(self.root/(field+'.db'), self.root/(field+'-blobs'))
+                authority = MemoryAuthorityPort(live, control_path=self.root/(field+'-authority.json'))
+                guard = MemoryRecoveryGuard(live, authority=authority,
+                                            control_path=self.root/(field+'-control.json'))
+                self.addCleanup(lambda live=live:live.close())
+                authority.establish_current(authority_id='current-id', authority_epoch='current-epoch')
+                guard.initialize_live()
+                changes, mutex, lock_fd = live.conn.total_changes, live._lock, live._lock_fd
+                published = []
+                with self.assertRaisesRegex(ServiceUnavailable, 'memory_recovery_fence_changed'):
+                    with guard.snapshot_fence(recovery_id='publication', expected_epoch=guard.status()['store_epoch'],
+                            mode='reject', deadline=time.monotonic()+2) as ticket:
+                        record = guard._control()
+                        _write_control(guard.control_path, dict(record, **{field:'stale-binding'}))
+                        self.assert_reason('memory_recovery_fence_changed',
+                            lambda: published.append(guard.snapshot_manifest(ticket)))
+                self.assertEqual(published, [])
+                self.assertIsNone(guard._snapshot)
+                self.assertEqual(guard._control()[field], 'stale-binding')
+                self.assertEqual(guard.status()['state'], 'QUARANTINED')
+                self.assertEqual(live.conn.total_changes, changes)
+                self.assertIs(live._lock, mutex)
+                self.assertEqual(live._lock_fd, lock_fd)
+                self.assertFalse(guard._target_lifetime.closed)
+
     def test_status_checks_control_authority_epoch(self):
         guard = self.guarded().recovery_guard
         self.authority.establish_current(authority_id='host-writer', authority_epoch='continuity-2')
@@ -894,18 +986,10 @@ class MemoryTransportTests(unittest.TestCase):
         # macOS AF_UNIX paths must fit 104 bytes; cwd stays in the worktree.
         temp = _socket_tempdir()
         self.addCleanup(temp.cleanup)
-        self.root = Path(os.path.relpath(temp.name))
+        self.root = Path(temp.name)
         self.server = CoreServer(self.root / 'db', self.root / 'blobs', self.root / 'public.sock',
                                  host_socket_path=self.root / 'host.sock', service_scopes={},
                                  memory_bindings=GRANTS)
-        # Explicit test-host wiring only. Production service_host.py:82 remains
-        # unconfigured until its L owner wires this trusted dependency.
-        from assisthub_core.memory_service import MemoryAuthorityPort, MemoryRecoveryGuard
-        authority = MemoryAuthorityPort(self.server.store, control_path=self.root/'authority.json')
-        authority.establish_current(authority_id='test-host', authority_epoch='live-1')
-        guard = MemoryRecoveryGuard(self.server.store, authority=authority, control_path=self.root/'memory-control.json')
-        guard.initialize_live()
-        self.server.services.memory.recovery_guard = guard
         self.server.start()
         self.addCleanup(self.server.stop)
         self.host = CoreClient(self.root / 'host.sock')
@@ -921,6 +1005,22 @@ class MemoryTransportTests(unittest.TestCase):
         with self.assertRaises(CoreError) as caught:
             self.call(operation, args, selector, client)
         self.assertEqual(caught.exception.code, code)
+
+    def test_real_socket_named_tools_and_control_refusal_use_same_host_guard(self):
+        self.server.tool_owner_ref = 'owner-a'
+        self.server.tool_scope = 'shared:preferences'
+        first = self.public.tool('upsert_context', dict(subject_key='named',summary='legal named'))
+        self.assertTrue(first['data']['applied'])
+        self.assertEqual(self.call('get_context')[0]['summary'], 'legal named')
+        self.server.memory_guard.control_path.unlink()
+        self.denied('get_context', code='SERVICE_UNAVAILABLE')
+        self.denied('upsert_context', dict(subject_key='denied',summary='denied'), code='SERVICE_UNAVAILABLE')
+        for name in ('get_context','upsert_context','close_context','withdraw_context'):
+            args = dict(subject_key='named',expected_version=1)
+            if name=='get_context':args={}
+            if name=='upsert_context':args['summary']='denied'
+            self.assertEqual(self.public.tool(name,args)['status'],'unavailable')
+        self.assertEqual(self.server.store.conn.execute('SELECT COUNT(*) FROM context_items').fetchone()[0],1)
 
     def test_real_socket_snapshot_clock_and_single_writer(self):
         self.assertEqual(stat.S_IMODE((self.root / 'host.sock').stat().st_mode), 0o600)
@@ -962,7 +1062,7 @@ class MemoryTransportTests(unittest.TestCase):
             self.denied(op, args, code='SERVICE_UNAVAILABLE')
         with self.assertRaisesRegex(ServiceUnavailable, 'memory_reconciliation_required'):
             target_guard.reconcile(ticket)
-        backup.snapshot(live.db_path, live.blob_dir, self.root/'current-package')
+        backup.snapshot(live.db_path, live.blob_dir, self.root/'current-package', recovery_guard=current_guard)
         source = sqlite3.connect(self.root/'current-package'/'core.db')
         try:
             with self.server.store._lock:
@@ -1070,18 +1170,18 @@ class MemoryConfigurationTests(unittest.TestCase):
 
     def test_unconfigured_memory_is_rejected_over_actual_transport(self):
         with _socket_tempdir() as temp:
-            root = Path(os.path.relpath(temp))
+            root = Path(temp)
             with CoreServer(root/'db', root/'blobs', root/'public', host_socket_path=root/'host', service_scopes={}):
                 with self.assertRaises(CoreError) as caught:
                     CoreClient(root/'host').call('memory', {'selector': 'missing', 'operation': 'get_memory_snapshot', 'args': {}})
                 self.assertEqual(caught.exception.code, 'SERVICE_UNAVAILABLE')
 
-    def test_configured_production_constructor_without_guard_fails_closed(self):
+    def test_configured_production_constructor_binds_guard_before_socket(self):
         with _socket_tempdir() as temp:
-            root = Path(os.path.relpath(temp))
+            root = Path(temp)
             with CoreServer(root/'db', root/'blobs', root/'public', host_socket_path=root/'host',
-                            service_scopes={}, memory_bindings=GRANTS):
-                with self.assertRaises(CoreError) as caught:
-                    CoreClient(root/'host').memory('get_memory_snapshot', {}, selector='opaque-a')
-                self.assertEqual(caught.exception.code, 'SERVICE_UNAVAILABLE')
-                self.assertIn('memory_current_authority_unavailable', str(caught.exception))
+                            service_scopes={}, memory_bindings=GRANTS) as host:
+                snapshot = CoreClient(root/'host').memory('get_memory_snapshot', {}, selector='opaque-a')
+                self.assertEqual(snapshot['facts'], [])
+                self.assertEqual(snapshot['recovery_guard']['state'], 'ready')
+                self.assertIs(host.services.student_admin.memory_guard, host.services.memory.recovery_guard)

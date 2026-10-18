@@ -51,13 +51,15 @@ class StartupCase(unittest.TestCase):
     def load(self, path=None):
         return server.load_startup_memory_bindings(self.config if path is None else path)
 
-    def spawn(self, *, config=None, host=True):
+    def spawn(self, *, config=None, host=True, adopt=False):
         env = {
             'HOME': str(self.home), 'PATH': os.environ.get('PATH', '/usr/bin:/bin'),
             'PYTHONPATH': os.pathsep.join((str(ROOT), str(ROOT / 'core'))),
             'PYTHONDONTWRITEBYTECODE': '1', 'ASSISTHUB_DB_PATH': str(self.db),
             'ASSISTHUB_BLOB_DIR': str(self.blobs), 'ASSISTHUB_CORE_SOCKET': str(self.public_path),
         }
+        if adopt:
+            env["ASSISTHUB_MEMORY_ADOPT_CURRENT"] = "1"
         if config is not None:
             env['ASSISTHUB_CORE_MEMORY_CONFIG'] = str(config)
         if host is True:
@@ -249,6 +251,18 @@ class StartupLoaderTests(StartupCase):
             with self.assertRaises(OSError):
                 real_fstat(descriptor[0])
 
+    def test_main_passes_trusted_external_authority_path_to_host(self):
+        self.write_config()
+        authority=str(self.root/'continuity.json')
+        env={'ASSISTHUB_DB_PATH':str(self.db),'ASSISTHUB_BLOB_DIR':str(self.blobs),
+             'ASSISTHUB_CORE_SOCKET':str(self.public_path),'ASSISTHUB_CORE_HOST_SOCKET':str(self.host_path),
+             'ASSISTHUB_CORE_MEMORY_CONFIG':str(self.config),'ASSISTHUB_MEMORY_AUTHORITY_PATH':authority}
+        with patch.dict(os.environ,env,clear=True), patch.object(server,'serve') as serve:
+            server.main()
+        self.assertEqual(serve.call_args.kwargs['memory_authority_path'],authority)
+        self.assertEqual(serve.call_args.kwargs['memory_bindings'],GRANTS)
+        self.assertFalse(self.runtime.exists())
+
     def test_constructor_requires_host_before_store_for_configured_bindings(self):
         with patch.object(server.store, 'Store', side_effect=AssertionError('Store opened')) as store:
             for host in (None, '', ' ', self.public_path):
@@ -307,6 +321,29 @@ class StartupCLITests(StartupCase):
         self.assertEqual(public.tool('get_context')['data']['items'], [])
         self.assertEqual(stat.S_IMODE(self.host_path.stat().st_mode), 0o600)
         self.assertEqual(stat.S_IMODE(self.public_path.stat().st_mode), 0o660)
+
+    def test_existing_original_cli_adoption_and_persistent_restart(self):
+        from assisthub_core.store import Store
+        with Store(self.db,self.blobs) as original:
+            original.command('upsert_context',dict(subject_key='original',summary='legal original'),
+                             owner_ref='synthetic-owner',scope='work:synthetic')
+        self.write_config()
+        rejected=self.spawn(config=self.config)
+        stdout,stderr=rejected.communicate(timeout=5)
+        self.assertEqual(rejected.returncode,2)
+        self.assertFalse(self.public_path.exists());self.assertFalse(self.host_path.exists())
+        process=self.spawn(config=self.config,adopt=True)
+        self.ready(process)
+        self.assertEqual(CoreClient(self.host_path).memory('get_context',selector='opaque-read')[0]['summary'],
+                         'legal original')
+        control=Path(str(self.db)+'.memory-control.json')
+        before=control.read_bytes()
+        self.close_process(process)
+        successor=self.spawn(config=self.config)
+        self.ready(successor)
+        self.assertEqual(control.read_bytes(),before)
+        self.assertEqual(CoreClient(self.host_path).memory('get_context',selector='opaque-read')[0]['summary'],
+                         'legal original')
 
     def test_empty_config_env_rejects_before_store(self):
         self.rejected_cli('')

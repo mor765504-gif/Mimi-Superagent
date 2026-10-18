@@ -218,6 +218,8 @@ class _RequestHandler(socketserver.StreamRequestHandler):
             owner_ref=gateway_owner or getattr(host, 'tool_owner_ref', 'legacy'),
             scope=getattr(host, 'tool_scope', 'shared'),
             moodle_gateway=getattr(host, 'moodle_gateway', None),
+            memory=(host.services.memory.bound_port(owner_ref=host.tool_owner_ref, scope=host.tool_scope)
+                    if host is not None and hasattr(host, 'services') else None),
         )
         try:
             result = registry.call_tool(name, tool_args, ctx)
@@ -261,7 +263,7 @@ class CoreServer:
 
     def __init__(self, db_path, blob_dir, socket_path, *, service_scopes=None, release_factory=None, host_socket_path=None, p34_key=None,
                  tool_owner_ref="legacy", tool_scope="shared", moodle_gateway_factory=None, moodle_gateway_owner_ref=None,
-                 memory_bindings=None, mail_bindings=None, student_pack=None, student_turn_verifier=None, material_turn_verifier=None):
+                 memory_bindings=None, mail_bindings=None, student_pack=None, student_turn_verifier=None, material_turn_verifier=None, memory_authority_path=None):
         from .memory_service import validate_memory_bindings
         from .interpretation import validate_mail_bindings
         from .admin_cases import validate_student_config
@@ -286,11 +288,15 @@ class CoreServer:
         self.moodle_gateway = None
         if host_socket_path is not None and os.path.realpath(host_socket_path) == os.path.realpath(socket_path):
             raise ValueError("host_socket_must_be_separate")
+        from .memory_service import preflight_host_memory, bind_host_memory
+        provision_memory = preflight_host_memory(db_path, blob_dir,
+            adopt=os.environ.get('ASSISTHUB_MEMORY_ADOPT_CURRENT') == '1', authority_path=memory_authority_path)
         self.store = store.Store(db_path, blob_dir)
         self._host_sock_server = None
         self._host_thread = None
         self._sock_server = None
         try:
+            self.memory_guard = bind_host_memory(self.store, provision=provision_memory, authority_path=memory_authority_path)
             if moodle_gateway_factory is not None:
                 self.moodle_gateway = moodle_gateway_factory(self.store, owner_ref=moodle_gateway_owner_ref or tool_owner_ref, scope=tool_scope)
             gateway_host = getattr(self.moodle_gateway, 'host', None)
@@ -300,7 +306,7 @@ class CoreServer:
             self.services = CoreServiceHost(self.store, service_scopes, release_factory, p34_key=p34_key,
                 memory_bindings=memory_bindings, mail_bindings=mail_bindings, student_pack=student_pack,
                 student_turn_verifier=student_turn_verifier, moodle_identity=moodle_identity,
-                material_turn_verifier=material_turn_verifier)
+                material_turn_verifier=material_turn_verifier, memory_guard=self.memory_guard)
             _prepare_socket_dir(self.socket_path)
             _reap_stale_socket(self.socket_path)
             self._sock_server = _UnixStreamServer(self.socket_path, self.store)
@@ -332,6 +338,8 @@ class CoreServer:
         self._thread.start()
 
     def stop(self):
+        # Retire before draining sockets: queued/old references cannot publish.
+        self.memory_guard.retire()
         self.services.material_authority.close()
         if self._host_sock_server is not None:
             self._host_sock_server.shutdown()
@@ -340,7 +348,8 @@ class CoreServer:
                 os.unlink(self._host_sock_server.server_address)
             except FileNotFoundError:
                 pass
-            self._host_thread.join(timeout=5)
+            if self._host_thread is not None:
+                self._host_thread.join(timeout=5)
         self._sock_server.shutdown()
         self._sock_server.server_close()
         self.store.close()
@@ -360,12 +369,12 @@ class CoreServer:
         self.stop()
 
 
-def serve(db_path, blob_dir, socket_path, *, host_socket_path=None, memory_bindings=None, mail_bindings=None):
+def serve(db_path, blob_dir, socket_path, *, host_socket_path=None, memory_bindings=None, mail_bindings=None, memory_authority_path=None):
     """Blocking: run a CoreServer until SIGTERM/SIGINT, then shut down
     cleanly (socket unlinked, Store closed, writer lock released). Only
     installs signal handlers, so it must run on a process's main thread."""
     server = CoreServer(db_path, blob_dir, socket_path, host_socket_path=host_socket_path,
-                        memory_bindings=memory_bindings, mail_bindings=mail_bindings)
+                        memory_bindings=memory_bindings, mail_bindings=mail_bindings, memory_authority_path=memory_authority_path)
     server.start()
 
     stop_event = threading.Event()
@@ -455,7 +464,8 @@ def main():
             bindings = load_startup_memory_bindings(os.environ['ASSISTHUB_CORE_MEMORY_CONFIG'])
         serve(db_path, blob_dir, socket_path,
               host_socket_path=os.environ.get("ASSISTHUB_CORE_HOST_SOCKET"),
-              memory_bindings=bindings, mail_bindings=mail_bindings)
+              memory_bindings=bindings, mail_bindings=mail_bindings,
+              memory_authority_path=os.environ.get("ASSISTHUB_MEMORY_AUTHORITY_PATH"))
     except (store.WriterLockError, SocketInUseError) as exc:
         _log("error: %s" % exc)
         sys.exit(1)

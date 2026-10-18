@@ -51,3 +51,111 @@ concurrent writer exclusion, recovery quarantine, withdrawal, old-epoch refusal,
 and a legal successor. B03 direct-component and test-host-wired socket results
 alone do not certify B04 or production. Rollback preserves data and all external
 controls; never run guardless code against a recovered target.
+
+## B04 trusted host lifecycle
+
+B04 construction starts at `42d0b6aa3fb091e4596bf76d4232c2b5ed80838f`; the
+B03 source/test baselines above remain historical evidence, not retested labels.
+
+`CoreServer` validates continuity before constructing a Store, then binds
+`MemoryAuthorityPort` and `MemoryRecoveryGuard` before constructing either socket.
+It passes the same guard to `CoreServiceHost.memory` and `StudentAdminService`.
+Server `ToolContext.memory` is a host-bound operation closure on that same
+MemoryService; named Context operations never use `reader`/`command` as a
+fallback. Standalone ToolContext and StudentAdminService instances without this
+port/guard refuse Context access. Owner/scope stay in trusted host bindings.
+Admin composite effects still use one Store transaction; failed later links
+roll back Context too. If a write commits and publication proof subsequently
+fails, its receipt retains the actual applied/reason fields and suppresses
+unproved Context (`context` or `phase_context`, with `revision=None`).
+
+Default external leaves are `<db>.memory-authority.json` and
+`<db>.memory-control.json`. They are outside blob/package targets, regular
+host-owned files, without symlink/hardlink aliases or group/other write access.
+Unsafe parents/leaves, missing peers, malformed/unknown control shapes, revoked
+states and mismatched epochs refuse startup without rewriting data/control.
+These checks protect the cooperating host boundary, not hostile same-UID code.
+
+A new database is provisioned automatically. Restart reuses the existing identity
+and store epoch; it does not rewrite controls. For an **original, trusted**
+existing database with neither control leaf, the executable host adoption route
+is `ASSISTHUB_MEMORY_ADOPT_CURRENT=1`. This is an operator assertion of currentness,
+not a restore repair flag. It never replaces one missing/corrupt peer, a
+quarantine marker, revoked control, or stale continuity. Remove the flag after
+adoption. Stop revokes the exact writer lifetime before draining sockets; old
+service/decision references cannot revive when the database is reopened.
+
+For a legitimately reconciled/handoff-activated successor at a different DB
+path, retain the **original external authority file**. The trusted Python
+constructor accepts `memory_authority_path=...`; the executable accepts the
+absolute `ASSISTHUB_MEMORY_AUTHORITY_PATH`. The successor's target control stays
+its own default sibling. These paths do not come from operation JSON or a
+manifest. Startup still requires matching READY control and authority binding;
+this option does not activate/quarantine-repair a target. Handoff rewrites the
+original external authority's store binding only after retiring the old writer,
+so the old source cannot restart as current.
+
+## Backup and B14 handoff
+
+`backup.snapshot` automatically finds the actual in-process host guard and holds
+its `snapshot_fence` across database/blob copying and publication proof. A trusted
+caller may pass `recovery_guard=...`; source database/blob bindings are checked.
+It refuses to include either control in the destination. A directly named
+controlled database with no bound guard refuses this snapshot entry point.
+An inode alias of an in-process live source is also refused, never downgraded to
+the offline API. B14's separate inactive-runtime/exclusive-lock seed-view offline
+backup path was not executed here; it remains a lower-level offline consumer,
+not a cross-process live guard port. Uncontrolled lower-level offline snapshots
+remain supported. Do not remove B14's offline runtime/lock checks.
+
+The package is still exactly `{core.db, manifest.json, blobs}` and the manifest
+still has exactly `{contract_version, schema_version, created_at, blobs,
+row_counts}`. No Memory metadata is added. Snapshot output uses standalone
+journal mode; restore reads the immutable package without creating WAL/SHM files.
+A snapshot exception never certifies a package; failed/partial output must not be
+promoted by its mere presence. The actual B14 `_inspect` consumer is exercised by
+a host-snapshot compatibility test; this is not CLI restore/activation wiring.
+
+Before publishing restored SQLite data, `backup.restore` exclusively publishes
+and fsyncs this **target DB sibling**, never a package member:
+
+- Filename: `<target_db_path>.memory-control.json` (append the suffix to the full
+  database filename, e.g. `core.db.memory-control.json`).
+- JSON exact initial shape: `{"store_id":"<absolute resolved target DB path>",
+  "store_epoch":"<fresh uuid4 hex>","recovery_id":"<fresh uuid4 hex>",
+  "state":"QUARANTINED"}`. Both identifiers are host-generated, not manifest
+  permissions. The file is owned by the restoring UID with mode `0600`.
+- Publication order: verify staged DB/blobs → exclusive marker link → marker
+  directory fsync → exclusive DB link → DB directory fsync. Existing database,
+  blob target, authority/control leaf, or concurrent marker is never overwritten.
+- Failure before marker publication cleans only this attempt's staging/blob
+  files. Once published, the marker is retained even if directory fsync or DB
+  publication fails. Thus a crash may leave a marker with no database, or a
+  database with its quarantine marker; neither permits adoption/startup.
+  A DB already published remains a successful restore if later fsync/staging
+  cleanup fails; success means restored bytes, **not** current/live Memory.
+- B14 inventory/uninstall/rollback must recognize the sibling as control owned
+  by this restore, preserve it with any published target, and never delete a
+  concurrent/pre-existing marker. Cleanup of a failed attempt's retained marker
+  requires exclusive offline ownership, proof that no DB was published and
+  identity/inode verification. Blind retry or recursive cleanup is unsafe.
+- Only a trusted host's `begin_restore` ticket, complete current-authority
+  reconciliation, exclusive `authority.handoff`, then exact issued receipt
+  `activate` can make the restored target writable/current. Preserve withdrawal
+  tombstones and all external controls. B14 has not yet adopted these ownership,
+  cleanup or activation responsibilities merely because the package passes its
+  existing inspector. In particular, `restore_core_lark_isolated` currently
+  relinks the staged DB into a second final root. B14 must publish/fsync a
+  quarantine sibling bound to that FINAL database path **before** that relink
+  (or restore directly to the final path). Moving only SQLite/blobs drops the
+  marker and would permit a trusted-adoption flag to misclassify those bytes.
+  Inventory both stage/final controls with separate ownership; do not simply
+  copy a marker whose `store_id` still names the stage. This consumer gap is
+  outside B04's allowed writes and blocks claiming end-to-end CLI protection.
+
+B04's real AF_UNIX/CLI acceptance must be rerun where socket bind is permitted.
+Socket construction doubles in `test_memory_host.py` prove host ordering and
+actual Store/guard/tool/admin/backup integration only, not transport acceptance.
+Rollback reverts code through integration authority, preserves data and external
+controls, and leaves every restored target offline. Never run guardless release
+code against restored data.
