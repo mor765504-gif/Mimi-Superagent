@@ -4,6 +4,8 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
+import syncFs from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import { appendEnvelope, canonicalJson, contentHash, makeEnvelope } from "./lean_spool.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -21,7 +23,7 @@ test("appendEnvelope writes one canonical JSON file under <spool>/<source>/ and 
   try {
     const env = makeEnvelope({ source: "moodle", sourceEventId: 1, kind: "assignment", payload: { b: 1, a: "x" }, observedAt: "2026-09-22T00:00:00Z" });
     const written = await appendEnvelope(dir, "moodle", env);
-    assert.equal(path.dirname(written), path.join(dir, "moodle"));
+    assert.equal(path.dirname(written), path.join(syncFs.realpathSync(dir), "moodle"));
     assert.match(path.basename(written), /^\d{20}-\d{6}\.json$/);
     assert.equal(await fs.readFile(written, "utf8"), canonicalJson(env));
     const entries = (await fs.readdir(path.join(dir, "moodle"))).sort();
@@ -30,3 +32,137 @@ test("appendEnvelope writes one canonical JSON file under <spool>/<source>/ and 
     await fs.rm(dir, { recursive: true, force: true });
   }
 });
+
+// Exercise the hand-maintained writer and its Docker-build copy independently.
+for (const [label, moduleURL] of [
+  ["moodle", new URL("./lean_spool.mjs", import.meta.url)],
+  ["adapter", new URL("../../adapters/spool-node/spool.mjs", import.meta.url)],
+]) {
+  const api = await import(moduleURL.href);
+  const envelope = () => api.makeEnvelope({source: "moodle", sourceEventId: "recovery", kind: "assignment",
+    payload: {text: "恢复 中文 🚀", pending_usage: {status: "unknown"}}, observedAt: "2026-09-22T00:00:00Z"});
+  const temporary = async fn => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "spool-fence-"));
+    try { await fn(root); } finally { await fs.rm(root, {recursive: true, force: true}); }
+  };
+
+  test(`${label}: unsafe or mismatched source is rejected before filesystem writes`, async () => temporary(async root => {
+    for (const source of ["../escape", "/tmp/escape", ".", "..", "moodle/../../escape", "moodle\\escape",
+      "moodle\n", "", null, 42, "gmail", "unknown-source"]) {
+      await assert.rejects(api.appendEnvelope(root, source, envelope()), api.ContractError);
+      assert.deepEqual(await fs.readdir(root), []);
+    }
+  }));
+
+  for (const stage of ["writeFile", "sync", "rename"]) {
+    test(`${label}: ${stage} failure removes uncommitted temp and permits retry`, async () => temporary(async root => {
+      const open = fs.open, rename = fs.rename;
+      const failure = new Error(`injected ${stage} failure`);
+      fs.open = async (...args) => {
+        const handle = await open(...args);
+        if (String(args[0]).endsWith(".tmp") && stage !== "rename") {
+          handle[stage] = async () => { throw failure; };
+        }
+        return handle;
+      };
+      if (stage === "rename") fs.rename = async () => { throw failure; };
+      try {
+        await assert.rejects(api.appendEnvelope(root, "moodle", envelope()), error => error === failure);
+      } finally {
+        fs.open = open;
+        fs.rename = rename;
+      }
+      assert.deepEqual(await fs.readdir(path.join(root, "moodle")), ["dead-letter"]);
+      assert.equal(await api.spoolManager(root).join(0), true);
+      const written = await api.appendEnvelope(root, "moodle", envelope());
+      assert.deepEqual(JSON.parse(await fs.readFile(written, "utf8")), envelope());
+    }));
+  }
+
+  test(`${label}: recovery excludes writers and preserves bytes on repeated recovery`, async () => temporary(async root => {
+    const written = await api.appendEnvelope(root, "moodle", envelope());
+    const original = await fs.readFile(written);
+    const manager = api.spoolManager(root);
+    for (let i = 0; i < 2; i++) {
+      await manager.withRecovery(async () => {
+        assert.deepEqual(await fs.readFile(written), original);
+        await assert.rejects(api.appendEnvelope(root, "moodle", envelope()), api.InvalidLockToken);
+      });
+    }
+    assert.equal((await fs.readdir(path.dirname(written))).filter(p => p.endsWith(".json")).length, 1);
+  }));
+
+  test(`${label}: stop drains admitted append, join retains the outer writer, stale token refused`, async () => temporary(async root => {
+    const manager = api.spoolManager(root);
+    let stale;
+    await manager.withWriter(async token => {
+      stale = token;
+      manager.stop();
+      await api.appendEnvelope(root, "moodle", envelope(), {token});
+      assert.equal(await manager.join(0), true);
+      // A separate async ownership scope cannot borrow this live token.
+      const other = api.spoolManager(await fs.mkdtemp(path.join(root, "other-")));
+      await assert.rejects(other.withWriter(() => {}, {token}), api.InvalidLockToken);
+    });
+    await assert.rejects(api.appendEnvelope(root, "moodle", envelope(), {token: stale}), api.InvalidLockToken);
+    await assert.rejects(api.appendEnvelope(root, "moodle", envelope()), api.SpoolStopped);
+    assert.equal(await manager.join(0), true);
+    await manager.withRecovery(async () => {
+      assert.equal((await fs.readdir(path.join(root, "moodle"))).filter(p => p.endsWith(".json")).length, 1);
+    });
+  }));
+
+  test(`${label}: join waits for admitted async work and cannot join itself`, async () => temporary(async root => {
+    const manager = api.spoolManager(root);
+    await manager.withWriter(() => {});
+    let release, entered;
+    const ready = new Promise(resolve => { entered = resolve; });
+    const gate = new Promise(resolve => { release = resolve; });
+    const operation = manager.operation(async () => {
+      entered();
+      await assert.rejects(manager.join(0), /spool_join_inside_operation/);
+      await gate;
+      return api.appendEnvelope(root, "moodle", envelope());
+    });
+    await ready;
+    manager.stop();
+    assert.equal(await manager.join(0), false);
+    release();
+    await operation;
+    assert.equal(await manager.join(1000), true);
+    await assert.rejects(api.appendEnvelope(root, "moodle", envelope()), api.SpoolStopped);
+  }));
+
+  test(`${label}: escaped admitted work keeps the owner lease until completion`, async () => temporary(async root => {
+    const manager = api.spoolManager(root);
+    await manager.withWriter(() => {});
+    let release, child;
+    const gate = new Promise(resolve => { release = resolve; });
+    let exited = false;
+    const outer = manager.withWriter(() => {
+      child = manager.operation(async () => { await gate; });
+    }).then(() => { exited = true; });
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(exited, false);
+    assert.equal(await manager.join(0), false);
+    release();
+    await Promise.all([outer, child]);
+    assert.equal(exited, true);
+    assert.equal(await manager.join(0), true);
+  }));
+
+  test(`${label}: unknown close outcome poisons lifecycle and is never retried`, async () => temporary(async root => {
+    const manager = api.spoolManager(root);
+    const close = syncFs.closeSync;
+    let attempts = 0;
+    syncFs.closeSync = fd => { attempts++; close(fd); throw new Error("injected unknown close"); };
+    syncBuiltinESMExports();
+    try {
+      await assert.rejects(manager.withWriter(() => {}), api.LockCleanupError);
+    } finally { syncFs.closeSync = close; syncBuiltinESMExports(); }
+    assert.equal(attempts, 1);
+    await assert.rejects(manager.join(0), api.LockCleanupError);
+    await assert.rejects(api.appendEnvelope(root, "moodle", envelope()), api.LockCleanupError);
+    assert.equal(attempts, 1);
+  }));
+}
