@@ -30,8 +30,8 @@ class UnwiredReleaseTests(unittest.TestCase):
             meta = store.create(RAW, {}, NOW)
             url, _ = signer.download_url('https://fixture.invalid', SECRET, meta['snapshot_id'], NOW)
             parts = urlsplit(url)
-            status, _, body = download_server.download_response(
-                SnapshotStore(tmp), SECRET, parts.path + '?' + parts.query, NOW)
+            status, _, body = download_server.download_response_guarded(
+                SnapshotStore(tmp), SECRET, parts.path + '?' + parts.query, NOW, binding=None, authority=None)
             self.assertEqual(status, 403)
             self.assertNotIn(RAW, body)
 
@@ -43,7 +43,7 @@ class UnwiredReleaseTests(unittest.TestCase):
             file = dict(snapshot_id=meta['snapshot_id'], material_ref=MATERIAL,
                         sha256=SHA, size_bytes=len(RAW))
             with self.assertRaises(PermissionError):
-                content_export.read_adopted_snapshot(store, file)
+                content_export.read_adopted_snapshot_guarded(store, file, binding=None, authority=None)
 
 
 class FixtureAuthority:
@@ -127,11 +127,11 @@ class ReleaseTests(unittest.TestCase):
             epoch='e1', snapshot_id=self.meta['snapshot_id'], content_sha256=SHA, **fields)
 
     def get(self, binding=None, authority=None, path=None):
-        return download_server.download_response(self.store, SECRET, path or self.path, NOW,
+        return download_server.download_response_guarded(self.store, SECRET, path or self.path, NOW,
             binding=binding or self.download, authority=authority or self.authority)
 
     def read(self, binding=None, authority=None):
-        return content_export.read_adopted_snapshot(self.store, self.file,
+        return content_export.read_adopted_snapshot_guarded(self.store, self.file,
             binding=binding or self.export, authority=authority or FixtureAuthority(self.export))
 
     def test_current_download_and_export_preserve_bytes_type_and_attachment(self):
@@ -141,6 +141,34 @@ class ReleaseTests(unittest.TestCase):
         self.assertEqual(headers['Cache-Control'], 'no-store')
         self.assertEqual(len(self.authority.calls), 2)
         self.assertEqual(self.read(), RAW)
+
+    def test_guarded_entrypoints_require_explicit_binding_and_authority_before_payload(self):
+        parsed = dict(assets=[], source='fixture', source_snapshot_sha256=SHA)
+        complete = dict(required=['text'], missing_reasons=[], media=dict(expected=0))
+        provider = SimpleNamespace(fetcher=SimpleNamespace(deadline=None), validated_assets={})
+        module = SimpleNamespace(render_offline=lambda *a, **k: dict(html='body', missing_asset_ids=[]))
+        calls = [
+            (download_server.download_response_guarded, (self.store, SECRET, self.path, NOW), self.download),
+            (content_export.read_adopted_snapshot_guarded, (self.store, self.file), self.export),
+            (content_export.adopted_subtitles_guarded, (self.store, self.file, 'youtube'), self.export),
+            (content_export.assemble_offline_guarded,
+                (module, parsed, complete, provider, {}, {}, self.store), self.export),
+        ]
+        with patch.object(self.store, 'payload') as payload, patch.object(content_export.os, 'read') as read:
+            for function, args, binding in calls:
+                with self.subTest(entrypoint=function.__name__):
+                    for context in ({}, {'binding': binding}, {'authority': FixtureAuthority(binding)}):
+                        with self.assertRaises(TypeError): function(*args, **context)
+                    for context in (dict(binding=None, authority=FixtureAuthority(binding)),
+                                    dict(binding=binding, authority=None)):
+                        if function is download_server.download_response_guarded:
+                            status, _, body = function(*args, **context)
+                            self.assertEqual(status, 403)
+                            self.assertNotIn(RAW, body)
+                        else:
+                            with self.assertRaises(PermissionError): function(*args, **context)
+            payload.assert_not_called()
+            read.assert_not_called()
 
     def test_binding_is_immutable_and_detached_from_material_input(self):
         material = deepcopy(MATERIAL)
@@ -248,7 +276,7 @@ class ReleaseTests(unittest.TestCase):
         with self.assertRaises(PermissionError):
             self.read(authority=SimpleNamespace(authorize=unavailable))
         with self.assertRaises(PermissionError):
-            content_export.read_adopted_snapshot(self.store, self.file, binding=self.export)
+            content_export.read_adopted_snapshot_guarded(self.store, self.file, binding=self.export, authority=None)
 
     def test_revocation_during_payload_read_blocks_download_and_export(self):
         original = self.store.payload
@@ -282,7 +310,7 @@ class ReleaseTests(unittest.TestCase):
     def test_current_export_keeps_nofollow_digest_and_deadline_guards(self):
         import time
         with self.assertRaisesRegex(ValueError, 'request_deadline'):
-            content_export.read_adopted_snapshot(self.store, self.file, binding=self.export,
+            content_export.read_adopted_snapshot_guarded(self.store, self.file, binding=self.export,
                 authority=FixtureAuthority(self.export), deadline=time.monotonic()-1)
         path = self.store.root / self.meta['snapshot_id'] / 'original'
         path.unlink(); path.symlink_to(Path(self.tmp.name) / 'source')
@@ -306,16 +334,43 @@ class ReleaseTests(unittest.TestCase):
         provider = SimpleNamespace(fetcher=SimpleNamespace(deadline=None), validated_assets={})
         module = SimpleNamespace(render_offline=lambda *a, **k: dict(html='<p>body</p>', missing_asset_ids=[]))
         args = (module, parsed, complete, provider, {}, {}, self.store)
-        with self.assertRaises(PermissionError): content_export.assemble_offline(*args)
+        with self.assertRaises(PermissionError): content_export.assemble_offline_guarded(*args, binding=None, authority=None)
         material = deepcopy(MATERIAL); material['source_ref']['provenance'] = 'manual_selected'
         binding = self.export.with_changes(material_ref=material)
-        html, bundle, result = content_export.assemble_offline(*args,
+        html, bundle, result = content_export.assemble_offline_guarded(*args,
             binding=binding, authority=FixtureAuthority(binding))
         self.assertIn(b'not an official source', html)
         self.assertEqual(result['provenance'], 'manual_selected')
         self.assertIs(result['official'], False)
         with zipfile.ZipFile(io.BytesIO(bundle)) as archive:
             self.assertEqual(archive.read('index.html'), html)
+
+    def test_bundle_keeps_asset_file_manual_provenance_when_bindings_are_unmarked(self):
+        asset = dict(candidate_id='c1', asset_id='image1', role='content', kind='image')
+        parsed = dict(assets=[asset], source='fixture', source_snapshot_sha256=SHA)
+        complete = dict(required=['media'], missing_reasons=[], media=dict(expected=1))
+        provider = SimpleNamespace(fetcher=SimpleNamespace(deadline=None),
+            validated_assets={'c1': dict(sha256=SHA)})
+        module = SimpleNamespace(render_offline=lambda *a, **k:
+            dict(html='<img src="assets/image1.png">', missing_asset_ids=[]))
+        material = dict(deepcopy(MATERIAL), provenance='manual_selected')
+        file = dict(self.file, mime='image/png', material_ref=material)
+        # Isolate label aggregation from the separately tested exact-identity reader.
+        # Neither the source nor the asset binding carries the file's marker.
+        authority = FixtureAuthority(self.export)
+        with patch.object(content_export, 'read_adopted_snapshot_guarded', return_value=RAW) as reader:
+            html, bundle, result = content_export.assemble_offline_guarded(
+                module, parsed, complete, provider, {'c1': file}, {}, self.store,
+                binding=self.export, authority=authority,
+                asset_bindings={'c1': self.export})
+        reader.assert_called_once_with(self.store, file, deadline=None,
+            binding=self.export, authority=authority)
+        self.assertEqual(result.get('provenance'), 'manual_selected')
+        self.assertIs(result.get('official'), False)
+        self.assertIn(b'not an official source', html)
+        with zipfile.ZipFile(io.BytesIO(bundle)) as archive:
+            self.assertEqual(archive.read('index.html'), html)
+            self.assertEqual(archive.read('assets/image1.png'), RAW)
 
     def test_bundle_checks_source_and_each_asset_again_at_final_release(self):
         asset = dict(candidate_id='c1', asset_id='image1', role='content', kind='image')
@@ -329,15 +384,15 @@ class ReleaseTests(unittest.TestCase):
         args = (module, parsed, complete, provider, {'c1': file}, {}, self.store)
         authority = FixtureAuthority(self.export)
         with self.assertRaises(PermissionError):
-            content_export.assemble_offline(*args, binding=self.export, authority=authority)
-        html, bundle, result = content_export.assemble_offline(*args, binding=self.export,
+            content_export.assemble_offline_guarded(*args, binding=self.export, authority=authority)
+        html, bundle, result = content_export.assemble_offline_guarded(*args, binding=self.export,
             authority=authority, asset_bindings={'c1': self.export})
         with zipfile.ZipFile(io.BytesIO(bundle)) as archive:
             self.assertEqual(archive.read('assets/image1.png'), RAW)
         self.assertEqual(result['media']['status'], 'complete')
         parsed['source_snapshot_sha256'] = '0'*64
         with self.assertRaises(PermissionError):
-            content_export.assemble_offline(*args, binding=self.export,
+            content_export.assemble_offline_guarded(*args, binding=self.export,
                 authority=authority, asset_bindings={'c1': self.export})
         parsed['source_snapshot_sha256'] = SHA
         def revoke_after_render(*a, **k):
@@ -345,7 +400,7 @@ class ReleaseTests(unittest.TestCase):
             return dict(html='body', missing_asset_ids=[])
         module.render_offline = revoke_after_render
         with self.assertRaises(PermissionError):
-            content_export.assemble_offline(*args, binding=self.export,
+            content_export.assemble_offline_guarded(*args, binding=self.export,
                 authority=authority, asset_bindings={'c1': self.export})
 
     def test_subtitle_export_checks_original_and_permission_after_derivation(self):
@@ -360,7 +415,7 @@ class ReleaseTests(unittest.TestCase):
                     sha256=sha, size_bytes=len(raw))
         binding = self.export.with_changes(material_ref=material, snapshot_id=meta['snapshot_id'], content_sha256=sha)
         authority = FixtureAuthority(binding)
-        out = content_export.adopted_subtitles(self.store, file, 'youtube', binding=binding, authority=authority)
+        out = content_export.adopted_subtitles_guarded(self.store, file, 'youtube', binding=binding, authority=authority)
         self.assertEqual([row['format'] for row in out], ['srt', 'vtt'])
         self.assertIn('native subtitle', out[0]['text'])
         self.assertEqual(out[0]['source_sha256'], sha)
@@ -369,7 +424,7 @@ class ReleaseTests(unittest.TestCase):
             result = derive_subtitle(*a, **k); authority.allowed = False; return result
         with patch('adapters.link_intake.youtube_auxiliary.derive_subtitle', side_effect=revoke):
             with self.assertRaises(PermissionError):
-                content_export.adopted_subtitles(self.store, file, 'youtube', binding=binding, authority=authority)
+                content_export.adopted_subtitles_guarded(self.store, file, 'youtube', binding=binding, authority=authority)
 
     def test_current_legacy_and_derived_snapshot_formats_keep_their_legal_behavior(self):
         from adapters.share_intake.delivery_recovery import snapshot_material

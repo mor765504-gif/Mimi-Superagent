@@ -6,6 +6,7 @@ import stat
 import tempfile
 import threading
 import unittest
+from unittest.mock import patch
 from datetime import datetime, timedelta, timezone
 from http.client import HTTPConnection
 from http.server import ThreadingHTTPServer
@@ -87,7 +88,10 @@ class DownloadTest(unittest.TestCase):
         shutil.rmtree(self.tmp)
 
     def get(self, path, at=NOW):
-        return download_server.download_response(self.store, SECRET, path, at,
+        return download_server.download_response(self.store, SECRET, path, at)
+
+    def get_guarded(self, path, at=NOW):
+        return download_server.download_response_guarded(self.store, SECRET, path, at,
             binding=self.binding, authority=self.authority)
 
     def link(self, sid=None, at=NOW):
@@ -120,17 +124,51 @@ class DownloadTest(unittest.TestCase):
             self.assertEqual(self.get(path)[0], 404, path)
 
     def test_signature_alone_duplicate_fields_and_expired_snapshot_refuse(self):
-        self.assertEqual(download_server.download_response(self.store, SECRET, self.link(), NOW)[0], 403)
+        self.assertEqual(download_server.download_response_guarded(self.store, SECRET, self.link(), NOW, binding=None, authority=None)[0], 403)
         for field in ('exp', 'sig'):
-            self.assertEqual(self.get(self.link() + '&' + field + '=other')[0], 403)
+            self.assertEqual(self.get_guarded(self.link() + '&' + field + '=other')[0], 403)
         later = NOW + SNAPSHOT_TTL + timedelta(minutes=1)
-        self.assertEqual(self.get(self.link(at=later), later)[0], 410)
+        self.assertEqual(self.get_guarded(self.link(at=later), later)[0], 410)
 
     def test_missing_or_failed_http_context_is_closed(self):
-        for context in (None, lambda handler: (_ for _ in ()).throw(OSError('host unavailable'))):
+        for context in (lambda handler: (None, None), lambda handler: None,
+                lambda handler: (self.binding, None), lambda handler: (None, self.authority),
+                lambda handler: (_ for _ in ()).throw(OSError('host unavailable'))):
             response = self.memory_http('GET', self.link(), context=context)
             self.assertIn(b' 403 ', response.split(b'\r\n', 1)[0])
             self.assertTrue(response.endswith(b'forbidden\n'))
+
+    def test_guarded_payload_errors_return_http_denial_without_legacy_fallback(self):
+        context = lambda handler: (self.binding, self.authority)
+        for error, status, body in ((RuntimeError('store unavailable'), 404, b'not found\n'),
+                (PermissionError('read denied'), 403, b'forbidden\n')):
+            with self.subTest(error=type(error).__name__):
+                with patch.object(self.store, 'payload', side_effect=error) as payload, \
+                        patch.object(download_server, 'download_response',
+                            side_effect=AssertionError('legacy fallback forbidden')) as legacy:
+                    response = self.memory_http('GET', self.link(), context=context)
+                self.assertIn((' %s ' % status).encode(), response.split(b'\r\n', 1)[0])
+                self.assertTrue(response.endswith(body))
+                self.assertNotIn('# 对话\n'.encode(), response)
+                payload.assert_called_once_with(self.sid)
+                legacy.assert_not_called()
+
+    def test_legacy_response_cases_do_not_enter_guarded_path(self):
+        path = self.link()
+        with patch.object(download_server, 'download_response_guarded',
+                side_effect=AssertionError('legacy cases must exercise download_response')), \
+                patch.object(download_server, 'download_response',
+                    wraps=download_server.download_response) as legacy:
+            self.assertEqual(self.get(path)[0], 200)
+        legacy.assert_called_once_with(self.store, SECRET, path, NOW)
+
+    def test_legacy_download_without_context_keeps_baseline_200(self):
+        status, headers, body = download_server.download_response(self.store, SECRET, self.link(), NOW)
+        self.assertEqual((status, body), (200, '# 对话\n'.encode()))
+        self.assertEqual(headers['Content-Type'], 'text/markdown; charset=utf-8')
+        response = self.memory_http('GET', self.link(), context=None)
+        self.assertIn(b' 200 ', response.split(b'\r\n', 1)[0])
+        self.assertTrue(response.endswith(body))
 
     def memory_http(self, method, path, *, context):
         """Actual handler/framing on an in-memory connection; no TCP claim."""

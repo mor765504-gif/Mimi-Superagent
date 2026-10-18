@@ -33,7 +33,35 @@ GC_INTERVAL_S = 3600
 HEALTH_INTERVAL_S = 60  # well inside Core's 180 s staleness window
 
 
-def download_response(store, secret, path_and_query, now, *, binding=None, authority=None):
+def download_response(store, secret, path_and_query, now):
+    """-> (status, headers, body). Pure: the HTTP handler only writes what this returns."""
+    parts = urlsplit(path_and_query)
+    match = DOWNLOAD_PATH.match(parts.path)
+    if not match:
+        return 404, {}, b"not found\n"
+    snapshot_id = match.group(1)
+    query = parse_qs(parts.query)
+    verdict = signer.verify(secret, snapshot_id, (query.get("exp") or [None])[0], (query.get("sig") or [None])[0], now)
+    if verdict == "forbidden":
+        return 403, {}, b"forbidden\n"
+    if verdict == "expired":
+        return 410, {}, "这个下载链接已过期。\n".encode("utf-8")
+    try:
+        data, meta = store.payload(snapshot_id)
+    except SnapshotMissing:
+        return 404, {}, b"not found\n"
+    name = meta.get("display_filename") or "conversation.md"
+    binary = meta.get("payload_filename") == "original"
+    document = meta.get('representation')=='derived_document' and meta.get('content_type')=='text/plain'
+    explicit = meta.get('content_type') if meta.get('content_type') in ('text/markdown','application/json','text/html','application/zip') else None
+    return 200, {
+        "Content-Type": meta.get("content_type") if binary else 'text/plain' if document else explicit or "text/markdown; charset=utf-8",
+        "Content-Disposition": "attachment; filename=\"%s\"; filename*=UTF-8''%s" % ("download" if binary else 'document.txt' if document else "conversation.md", quote(name)),
+        "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff",
+        "Content-Length": str(len(data))}, data
+
+
+def download_response_guarded(store, secret, path_and_query, now, *, binding, authority):
     """Signed locator AND fresh host authority -> (status, headers, body).
 
     Neither a signature nor restored metadata is a permission. Missing host
@@ -65,7 +93,7 @@ def download_response(store, secret, path_and_query, now, *, binding=None, autho
                         content_sha256=meta['content_sha256'], material_ref=snapshot_material(meta))
     except PermissionError:
         return 403, {}, b"forbidden\n"
-    except (SnapshotMissing, OSError, ValueError, KeyError, TypeError, AttributeError):
+    except Exception:
         return 404, {}, b"not found\n"
     name = meta.get("display_filename") or "conversation.md"
     provenance = manual_provenance(meta, binding.material_ref)
@@ -107,14 +135,17 @@ def make_http_handler(store, secret, now=lambda: datetime.now(timezone.utc), *, 
                 downloads.release()
 
         def _download(self):
-            binding = authority = None
-            if download_context is not None:
+            if download_context is None:
+                # Transitional baseline path, removed after B08 migrates callers.
+                status, headers, body = download_response(store, secret, self.path, now())
+            else:
+                binding = authority = None
                 try:
                     binding, authority = download_context(self)
                 except Exception:
-                    pass  # unavailable authentication/host context fails closed
-            status, headers, body = download_response(store, secret, self.path, now(),
-                                                     binding=binding, authority=authority)
+                    pass  # configured context failures never fall back to legacy
+                status, headers, body = download_response_guarded(store, secret, self.path, now(),
+                                                                 binding=binding, authority=authority)
             self.send_response(status)
             for k, v in headers.items():
                 self.send_header(k, v)

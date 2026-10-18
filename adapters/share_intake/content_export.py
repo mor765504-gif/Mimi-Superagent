@@ -39,33 +39,24 @@ class ContentProvider:
         return None
 
 
-def adopted_subtitles(store,file,source,*,deadline=None,binding=None,authority=None):
+def adopted_subtitles(store,file,source,*,deadline=None):
     """Derive only from the pinned exact adopted native JSON original."""
     from adapters.link_intake.youtube_auxiliary import derive_subtitle
-    raw=read_adopted_snapshot(store,file,deadline=deadline,binding=binding,authority=authority)
+    raw=read_adopted_snapshot(store,file,deadline=deadline)
     results=[]
     for output in ('srt','vtt'):
         _deadline(deadline)
         result=derive_subtitle(raw,source,output=output)
         if result['source_sha256']!=file['sha256']:raise ValueError('subtitle_original_binding_invalid')
         if result['text'].strip() and (output!='vtt' or result['text'].strip()!='WEBVTT'):results.append(result)
-    require_current(authority,binding,operation='export',snapshot_id=file['snapshot_id'],
-        content_sha256=file['sha256'],material_ref=file['material_ref'])
-    for result in results:result.update(manual_provenance(binding.material_ref))
     return results
 
 
 def _deadline(deadline):
     if deadline is not None and time.monotonic()>=deadline:raise FetchError('request_deadline')
 
-def read_adopted_snapshot(store,file,*,deadline=None,binding=None,authority=None):
-    """Current export permission + pinned exact bytes. Adoption is not consent.
-
-    Returns unchanged original bytes. Consumers must retain manual provenance
-    from the binding when describing or publishing those bytes.
-    """
-    require_current(authority,binding,operation='export',snapshot_id=file['snapshot_id'],
-        content_sha256=file['sha256'],material_ref=file.get('material_ref'))
+def read_adopted_snapshot(store,file,*,deadline=None):
+    """Open only an issued adopted snapshot under pinned no-follow descriptors."""
     sid=file['snapshot_id'];material=file.get('material_ref')
     if (not ID_RE.fullmatch(sid) or not material or material.get('sha256')!=file['sha256']
             or material.get('kind')!='original'):
@@ -90,8 +81,6 @@ def read_adopted_snapshot(store,file,*,deadline=None,binding=None,authority=None
         raw=b''.join(blocks)
         if (fingerprint(before)!=fingerprint(os.fstat(fd)) or total!=file['size_bytes']
                 or hashlib.sha256(raw).hexdigest()!=file['sha256']):raise ValueError('offline_material_changed')
-        require_current(authority,binding,operation='export',snapshot_id=sid,
-            content_sha256=file['sha256'],material_ref=material)
         return raw
     finally:
         if fd is not None:os.close(fd)
@@ -99,16 +88,69 @@ def read_adopted_snapshot(store,file,*,deadline=None,binding=None,authority=None
         os.close(rfd)
 
 
-def assemble_offline(module,parsed,completeness,provider,candidate_files,positions,store,*,article_node=None,
-                     binding=None,authority=None,asset_bindings=None):
-    # Source context is mandatory even for text-only bundles. A resource's
-    # export permission never implicitly authorizes the body or other assets.
+def read_adopted_snapshot_guarded(store,file,*,binding,authority,deadline=None):
+    """Require current export authority before reading and before releasing bytes."""
+    require_current(authority,binding,operation='export',snapshot_id=file['snapshot_id'],
+        content_sha256=file['sha256'],material_ref=file.get('material_ref'))
+    raw=read_adopted_snapshot(store,file,deadline=deadline)
+    require_current(authority,binding,operation='export',snapshot_id=file['snapshot_id'],
+        content_sha256=file['sha256'],material_ref=file.get('material_ref'))
+    return raw
+
+
+def adopted_subtitles_guarded(store,file,source,*,binding,authority,deadline=None):
+    """Derive only from the pinned exact adopted native JSON original."""
+    from adapters.link_intake.youtube_auxiliary import derive_subtitle
+    raw=read_adopted_snapshot_guarded(store,file,deadline=deadline,binding=binding,authority=authority)
+    results=[]
+    for output in ('srt','vtt'):
+        _deadline(deadline)
+        result=derive_subtitle(raw,source,output=output)
+        if result['source_sha256']!=file['sha256']:raise ValueError('subtitle_original_binding_invalid')
+        if result['text'].strip() and (output!='vtt' or result['text'].strip()!='WEBVTT'):results.append(result)
+    require_current(authority,binding,operation='export',snapshot_id=file['snapshot_id'],
+        content_sha256=file['sha256'],material_ref=file['material_ref'])
+    for result in results:result.update(manual_provenance(binding.material_ref))
+    return results
+
+
+def assemble_offline(module,parsed,completeness,provider,candidate_files,positions,store,*,article_node=None):
+    """Transitional legacy API; retains baseline behavior until host migration."""
+    return _assemble_offline(module,parsed,completeness,provider,candidate_files,positions,
+        article_node=article_node,
+        read_snapshot=lambda cid,file,deadline: read_adopted_snapshot(store,file,deadline=deadline),
+        provenance=lambda: {},final_check=lambda: None)
+
+
+def assemble_offline_guarded(module,parsed,completeness,provider,candidate_files,positions,store,*,
+                             binding,authority,asset_bindings=None,article_node=None):
+    """Authorize the source and each included asset; recheck all before release."""
     require_current(authority,binding,operation='export')
     source_sha=parsed.get('source_snapshot_sha256')
     if (source_sha!=binding.content_sha256 or binding.material_ref.get('sha256')!=source_sha):
         raise PermissionError('offline_source_binding_mismatch')
     asset_bindings=asset_bindings or {}
     used_bindings=[binding]
+    used_materials=[binding.material_ref]
+
+    def read_snapshot(cid,file,deadline):
+        context=asset_bindings.get(cid)
+        raw=read_adopted_snapshot_guarded(store,file,deadline=deadline,binding=context,authority=authority)
+        used_bindings.append(context)
+        used_materials.extend((context.material_ref,file.get('material_ref')))
+        return raw
+
+    def final_check():
+        for context in used_bindings:require_current(authority,context,operation='export')
+
+    return _assemble_offline(module,parsed,completeness,provider,candidate_files,positions,
+        article_node=article_node,read_snapshot=read_snapshot,
+        provenance=lambda: manual_provenance(*used_materials),
+        final_check=final_check)
+
+
+def _assemble_offline(module,parsed,completeness,provider,candidate_files,positions,*,
+                      article_node,read_snapshot,provenance,final_check):
     paths={};resources={};valid=[]
     deadline=provider.fetcher.deadline
     _deadline(deadline)
@@ -122,10 +164,7 @@ def assemble_offline(module,parsed,completeness,provider,candidate_files,positio
              'video/mp4':'mp4','audio/mp4':'m4a','audio/mpeg':'mp3'}.get(file['mime'])
         if ext is None:continue
         name='assets/'+aid+'.'+ext
-        asset_binding=asset_bindings.get(cid)
-        resources[name]=read_adopted_snapshot(store,file,deadline=deadline,
-            binding=asset_binding,authority=authority);paths[aid]=name
-        used_bindings.append(asset_binding)
+        resources[name]=read_snapshot(cid,file,deadline);paths[aid]=name
         if asset['role']=='content':valid.append(asset)
     render_args={'deadline':deadline,'node_binary':article_node} if parsed.get('source')=='x' else {}
     rendered=module.render_offline(parsed,paths,**render_args)
@@ -150,10 +189,10 @@ def assemble_offline(module,parsed,completeness,provider,candidate_files,positio
             'complete' if observed==expected and not unresolved else 'partial',expected=expected,observed=observed)
     result['missing_reasons']=list(dict.fromkeys(gaps))
     result['offline_resource_count']=len(resources)
-    provenance=manual_provenance(*(context.material_ref for context in used_bindings))
-    result.update(provenance)
+    labels=provenance()
+    result.update(labels)
     html=rendered['html'].encode()
-    if provenance:html=('<p>'+provenance['provenance_label']+'</p>\n').encode()+html
+    if labels:html=('<p>'+labels['provenance_label']+'</p>\n').encode()+html
     buffer=io.BytesIO()
     with zipfile.ZipFile(buffer,'w',compression=zipfile.ZIP_STORED) as archive:
         archive.writestr('index.html',html)
@@ -164,5 +203,5 @@ def assemble_offline(module,parsed,completeness,provider,candidate_files,positio
             _deadline(deadline)
     bundle=buffer.getvalue()
     if len(bundle)>MAX_TOTAL_BYTES:raise ValueError('offline_bundle_size_limit')
-    for context in used_bindings:require_current(authority,context,operation='export')
+    final_check()
     return html,bundle,result
