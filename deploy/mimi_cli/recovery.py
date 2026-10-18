@@ -776,7 +776,8 @@ def authorize_lark_brief(target_root,host_config):
 # Full-package contract is finite, host injected, and intentionally independent
 # of config labels/capability discovery. A port has data_root/control_root and
 # status, snapshot_fence, snapshot_manifest, begin_restore, restore_copy,
-# reconcile, activate, abort (the MM lifecycle signatures). snapshot_manifest
+# reconcile, activate, abort (the MM lifecycle signatures). Optional
+# quarantine(receipt) declares that activation is reversible. snapshot_manifest
 # returns b14-domain/1 below; restore_copy alone owns domain writes/cleanup.
 # Memory additionally has core_contract.snapshot/restore/outputs. A port's
 # status must attest the five positive assertions in _domain_blockers. These
@@ -1026,17 +1027,57 @@ def backup_full(root, destination, *, ports, fence, mode='reject', deadline=None
 def restore_full_isolated(snapshot_dir, target_root, *, ports, deadline=None):
     """Restore bytes under all host guards, then prove positive current eligibility.
 
-    Ports own their restore effects; abort must preserve quarantine/data. On any
+    Ports own restore effects; abort(ticket) preserves preactivation quarantine/data.
+    Only callable quarantine(receipt) promises postactivation rollback. On any
     failure after admission, target/control outputs are retained for reconciliation,
     never recursively removed or silently retried with a different identity.
     """
     values, blockers = _host_ports(ports)
     if blockers: return _full_report(domain_blockers=blockers, reason='full_ports_required')
     owned, tickets, ready, controls, restoring = {}, {}, {}, [], {}
-    ingress = None
+    activated = []
+    ingress = target = None
     active_domain = None
     domain_outputs = []
     report = _full_report()
+    def rollback():
+        rollback_errors, unrevertable = [], []
+        # Roll back activation attempts in reverse activation order, then
+        # abort the original RestoreTickets of domains never activated.
+        for name in [*reversed(activated), *(n for n in reversed(tuple(tickets)) if n not in activated)]:
+            operation = 'quarantine' if name in activated else 'abort'
+            try:
+                if name in activated:
+                    action = getattr(values[name], 'quarantine', None)
+                    if not callable(action):
+                        unrevertable.append(name)
+                        continue
+                    token = ready[name][0]
+                else:
+                    action, token = values[name].abort, tickets[name]
+                action(token)
+            except Exception as exc:
+                rollback_errors.append(dict(domain=name, operation=operation, reason=_reason(exc)))
+                report.setdefault('domain_blockers', {}).setdefault(name, []).append(operation+'_requires_host_reconciliation')
+        report.update(state='failed', full_ready=False, runtime_activated=False, activation_status='blocked',
+                      recovery_required=report.get('recovery_required', False) or bool(tickets),
+                      control_outputs=controls, activated_unrevertable=unrevertable, rollback_errors=rollback_errors)
+        report.pop('completion', None)
+        if target is not None and target.exists():
+            report.update(target=str(target), retained_paths=[str(p) for p in owned], cleanup_required=True,
+                          retained_domain_roots={n:str(values[n].data_root) for n in FULL_DOMAINS})
+            # Remove only our exact completion inode; keep intent/data/guards.
+            complete = target/'recovery-complete.json'
+            if complete in owned:
+                try:
+                    unresolved = _cleanup({complete: owned[complete]})
+                    if unresolved:
+                        report['cleanup_paths'] = unresolved
+                        rollback_errors.append(dict(operation='remove_completion', reason='cleanup_revision_conflict'))
+                except Exception as exc:
+                    rollback_errors.append(dict(operation='remove_completion', reason=_reason(exc)))
+                    report['cleanup_paths'] = [str(complete)]
+
     try:
         deadline = _limits('reject', deadline)
         checked = _inspect_full(snapshot_dir)
@@ -1048,7 +1089,11 @@ def restore_full_isolated(snapshot_dir, target_root, *, ports, deadline=None):
         _write_bytes(target/'recovery-pending.json', json.dumps(dict(
             version=1, scope='full', id=recovery_id, state='QUARANTINED')).encode(), owned)
         _sync(target); _sync(target.parent)
-        for name in FULL_DOMAINS:_mkdir(target/'domains'/name, owned)
+        for name in FULL_DOMAINS:
+            if isinstance(values[name], MultimodalRecoveryPort):
+                values[name].prepare_restore(target, owned=owned)
+            else:
+                _mkdir(target/'domains'/name, owned)
         candidate = values['mail'].ingress_fence.hold(deadline=deadline)
         candidate.__enter__()
         ingress = candidate
@@ -1084,30 +1129,55 @@ def restore_full_isolated(snapshot_dir, target_root, *, ports, deadline=None):
             if issues: blockers[name] = issues
             ready[name] = (ready[name][0], status.get('store_epoch') if isinstance(status, dict) else None)
         if blockers: raise ValueError('full_recovery_domains_blocked')
+        # Complete all-domain eligibility/content/source readback BEFORE the
+        # first activation; a later domain must never fail its first check after
+        # an irreversible domain has already committed.
         for name in FULL_DOMAINS:
             active_domain = name
             _before_deadline(deadline)
-            receipt, epoch = ready[name]
-            issues = _domain_blockers(values[name].status(), epoch=epoch,
+            issues = _domain_blockers(values[name].status(), epoch=ready[name][1],
                                       store_id=restoring[name]['store_id'], preactivation=True)
-            if not issues:
-                issues = _domain_blockers(values[name].activate(receipt), epoch=epoch,
-                                          store_id=restoring[name]['store_id'])
+            if issues: blockers[name] = issues
+            for logical, row in checked['domains'][name]['files'].items():
+                path = target/'domains'/name/logical
+                digest, size, _ = _scan(path)
+                if (digest, size) != (row['sha256'], row['size']):
+                    blockers.setdefault(name, []).append('restored_content_changed')
+        if blockers: raise ValueError('full_recovery_readback_blocked')
+        active_domain = None
+        if _inspect_full(snapshot)['fingerprint'] != checked['fingerprint']: raise ValueError('recovery_source_revision_conflict')
+        ingress_ready = getattr(values['mail'].ingress_fence, 'check_ready', None)
+        if callable(ingress_ready): ingress_ready(deadline=deadline)
+        _before_deadline(deadline)
+        # Stable partition: all ports promising quarantine(receipt) go first.
+        activation_order = sorted(FULL_DOMAINS,
+            key=lambda n: not callable(getattr(values[n], 'quarantine', None)))
+        for name in activation_order:
+            active_domain = name
+            _before_deadline(deadline)
+            receipt, epoch = ready[name]
+            # An exception may follow the commit (including activate's own
+            # status readback). Treat an attempted activation conservatively.
+            activated.append(name)
+            issues = _domain_blockers(values[name].activate(receipt), epoch=epoch,
+                                      store_id=restoring[name]['store_id'])
             if issues:
                 blockers[name] = issues
                 raise ValueError('full_recovery_activation_blocked')
+        # Retain postactivation readback too: concurrent drift/false-success
+        # ports must still fail closed through the same rollback path.
         for name in FULL_DOMAINS:
             active_domain = name
-            status = values[name].status()
-            issues = _domain_blockers(status, epoch=ready[name][1], store_id=restoring[name]['store_id'])
+            issues = _domain_blockers(values[name].status(), epoch=ready[name][1],
+                                      store_id=restoring[name]['store_id'])
             if issues: blockers[name] = issues
-            # Verify the exact restored bytes even if a port returned a false success.
             for logical, row in checked['domains'][name]['files'].items():
-                digest, size, _ = _scan(target/'domains'/name/logical)
+                path = target/'domains'/name/logical
+                digest, size, _ = _scan(path)
                 if (digest, size) != (row['sha256'], row['size']):
                     blockers.setdefault(name, []).append('restored_content_changed')
-                domain_outputs.append(dict(domain=name,path=str(target/'domains'/name/logical),
-                    identity=list(_stamp(target/'domains'/name/logical)[:2]),revision=digest,cleanup_owner='domain_port'))
+                domain_outputs.append(dict(domain=name, path=str(path), identity=list(_stamp(path)[:2]),
+                                           revision=digest, cleanup_owner='domain_port'))
         if blockers: raise ValueError('full_recovery_readback_blocked')
         active_domain = None
         if _inspect_full(snapshot)['fingerprint'] != checked['fingerprint']: raise ValueError('recovery_source_revision_conflict')
@@ -1122,32 +1192,20 @@ def restore_full_isolated(snapshot_dir, target_root, *, ports, deadline=None):
         report.update(full_ready=True, activation_status='ready_for_host')
     except Exception as exc:
         if active_domain is not None:blockers.setdefault(active_domain,[_reason(exc)])
-        for name in reversed(tuple(tickets)):
-            try: values[name].abort(ready[name][0] if name in ready else tickets[name])
-            except Exception: blockers.setdefault(name, []).append('abort_requires_host_reconciliation')
         report = _full_report(reason=_reason(exc), domain_blockers=blockers or {'package': [_reason(exc)]},
                               recovery_required=bool(tickets), control_outputs=controls)
-        if 'target' in locals() and target.exists():
-            report.update(target=str(target), retained_paths=[str(p) for p in owned], cleanup_required=True,
-                          retained_domain_roots={n:str(values[n].data_root) for n in FULL_DOMAINS})
-            # Remove only our exact completion inode; keep intent/data/guards.
-            complete = target/'recovery-complete.json'
-            if complete in owned:
-                unresolved = _cleanup({complete: owned[complete]})
-                if unresolved: report['cleanup_paths'] = unresolved
     finally:
+        failed_before_exit = report['state'] != 'restored_full_local'
+        if failed_before_exit: rollback()
         if ingress is not None:
             try: ingress.__exit__(None,None,None)
-            except Exception:
-                report.update(state='failed',full_ready=False,activation_status='blocked',
-                              recovery_required=True,host_process_exit_required=True,
-                              reason='ingress_fence_cleanup_uncertain')
-                report.setdefault('domain_blockers',{}).update(mail=['ingress_fence_cleanup_uncertain'],
-                                                               spool=['ingress_fence_cleanup_uncertain'])
-                completion = target/'recovery-complete.json'
-                if completion in owned:
-                    unresolved = _cleanup({completion:owned[completion]})
-                    if unresolved:report['cleanup_paths']=unresolved
+            except Exception as exc:
+                report.update(state='failed', full_ready=False, runtime_activated=False, activation_status='blocked',
+                              recovery_required=True, host_process_exit_required=True,
+                              reason='ingress_fence_cleanup_uncertain', ingress_exit_error=_reason(exc))
+                for name in ('mail', 'spool'):
+                    report.setdefault('domain_blockers', {}).setdefault(name, []).append('ingress_fence_cleanup_uncertain')
+                if not failed_before_exit: rollback()
     return report
 
 
@@ -1168,6 +1226,13 @@ class IngressRecoveryFence:
         self.outer_released=outer_released
         self.spool_manager=spool_manager
         self.exclusive_roots=exclusive_roots
+
+    def check_ready(self, *, deadline):
+        _before_deadline(deadline)
+        if any(writer.join(0) is not True for writer in self.writers):
+            raise ValueError('ingress_writer_not_drained')
+        if self.outer_released() is not True:
+            raise ValueError('ingress_outer_lease_not_released')
 
     @contextmanager
     def hold(self, *, deadline):
@@ -1197,13 +1262,28 @@ class MultimodalRecoveryPort:
 
     A trusted host may provide eligibility(guard_status)->proof dict once it has
     actually certified MM-PROCESS/1. Without it restore stays explicitly blocked.
-    Caller prepares the private data/control roots and current host authority.
+    Caller supplies private control root/current host authority. The isolated
+    restore prepares the data directory only after exclusive target creation.
     """
     def __init__(self, data_root, *, control_root, eligibility=None):
-        from adapters.multimodal.production import MMJobStore
-        self.data_root, self.control_root = _directory(data_root), _directory(control_root)
-        self.guard = MMJobStore(self.data_root, control_root=self.control_root).recovery_guard()
+        self.data_root, self.control_root = _safe(data_root), _safe(control_root)
+        self._guard = None
         self.eligibility = eligibility
+
+    @property
+    def guard(self):
+        if self._guard is None:
+            from adapters.multimodal.production import MMJobStore
+            self._guard = MMJobStore(_directory(self.data_root),
+                control_root=_directory(self.control_root)).recovery_guard()
+        return self._guard
+
+    def prepare_restore(self, target, *, owned):
+        target = _directory(target)
+        if self.data_root != target/'domains'/'multimodal':
+            raise ValueError('domain_restore_binding_mismatch')
+        _directory(target/'domains')
+        _mkdir(self.data_root, owned)
 
     def status(self):
         status = self.guard.status()

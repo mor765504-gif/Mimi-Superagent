@@ -765,7 +765,8 @@ class DomainContractFake:
         if self.admission_failure:raise ValueError('host_binding_revoked')
         self.state='QUARANTINED';self.epoch='new-'+self.name
         self.events.append('quarantine')
-        return object()
+        self.ticket=object()
+        return self.ticket
 
     def restore_copy(self,ticket,logical_name,source_path):
         from deploy.mimi_cli.recovery import _write_bytes
@@ -774,29 +775,48 @@ class DomainContractFake:
 
     def reconcile(self,ticket):
         self.state='READY_TO_ACTIVATE';self.events.append('reconcile')
-        return object()
+        self.receipt=object()
+        return self.receipt
 
     def activate(self,ticket):
+        if ticket is not self.receipt:raise ValueError('mm_invalid_ready_receipt')
         self.events.append('eligible_new_operation');self.state='READY';self.activated=True
         result=self.status()
         if self.stale:self.epoch+='-changed'
         return result
 
     def abort(self,ticket):
+        # B05 invalidates restore admission on activation; a ready receipt is
+        # never a substitute for a live RestoreTicket in this contract fake.
+        if ticket is not self.ticket or self.activated:raise ValueError('mm_invalid_restore_ticket')
         self.state='QUARANTINED';self.events.append('abort')
+
+
+class RevertibleDomainContractFake(DomainContractFake):
+    def quarantine(self,receipt):
+        if receipt is not self.receipt:raise ValueError('invalid_quarantine_receipt')
+        self.state='QUARANTINED';self.events.append('postactivation_quarantine')
 
 
 class IngressContractFake:
     """Explicit host ingress fake; no B01/B02 acceptance claimed."""
+    def __init__(self, *, fail_exit=False, fail_ready=False):
+        self.fail_exit,self.fail_ready=fail_exit,fail_ready
+
+    def check_ready(self, *, deadline):
+        if self.fail_ready:raise ValueError('ingress_not_ready')
+
     @contextmanager
-    def hold(self,*,deadline):yield
+    def hold(self,*,deadline):
+        yield
+        if self.fail_exit:raise ValueError('ingress_exit_failed')
 
 
 class FullRecoveryTests(unittest.TestCase):
     setUp=RecoveryTests.setUp
     tearDown=RecoveryTests.tearDown
 
-    def ports(self, *, restored=False):
+    def ports(self, *, restored=False, multimodal_reversible=False):
         from deploy.mimi_cli.recovery import FULL_DOMAINS
         ports={}
         for name in FULL_DOMAINS:
@@ -809,7 +829,8 @@ class FullRecoveryTests(unittest.TestCase):
                 (data/'receipts.json').write_text(json.dumps(dict(payload='original',event_id='event-1',
                     attempt_id='attempt-UNKNOWN',outcome='UNKNOWN',withdrawn=True,order=[2,1],epoch='original')))
                 (data/'receipts.json').chmod(0o600)
-            ports[name]=DomainContractFake(name,data,control,core_contract=ContractMemoryFake() if name=='memory' else None)
+            fake=(DomainContractFake if name=='multimodal' and not multimodal_reversible else RevertibleDomainContractFake)
+            ports[name]=fake(name,data,control,core_contract=ContractMemoryFake() if name=='memory' else None)
         ports['mail'].ingress_fence=ports['spool'].ingress_fence=IngressContractFake()
         return ports
 
@@ -894,7 +915,7 @@ class FullRecoveryTests(unittest.TestCase):
 
     def test_completion_failure_preserves_unowned_assets_and_quarantine(self):
         from deploy.mimi_cli import recovery
-        self.snapshot_full();ports=self.ports(restored=True);actual=recovery._write_bytes
+        self.snapshot_full();ports=self.ports(restored=True,multimodal_reversible=True);actual=recovery._write_bytes
         def fail(path,raw,owned):
             if Path(path)==self.target/'recovery-complete.json':
                 (self.target/'concurrent-user').write_bytes(b'keep')
@@ -906,6 +927,227 @@ class FullRecoveryTests(unittest.TestCase):
         self.assertEqual((self.target/'concurrent-user').read_bytes(),b'keep')
         self.assertTrue(all(p.state=='QUARANTINED' for p in ports.values()))
         self.assertTrue((self.target/'recovery-pending.json').exists())
+
+    def assert_failed_recovery(self, result):
+        self.assertEqual(result['state'],'failed',result)
+        self.assertFalse(result['full_ready']);self.assertFalse(result['runtime_activated'])
+        self.assertTrue(result['recovery_required'])
+        self.assertEqual(result['activation_status'],'blocked')
+        self.assertNotIn('completion',result)
+        self.assertFalse((self.target/'recovery-complete.json').exists())
+
+    def assert_postactivation_rollback(self, result, ports):
+        self.assert_failed_recovery(result)
+        self.assertEqual(result['activated_unrevertable'],['multimodal'])
+        self.assertEqual(ports['multimodal'].state,'READY')
+        self.assertNotIn('abort',ports['multimodal'].events)
+        for name,port in ports.items():
+            if name!='multimodal':
+                self.assertEqual(port.state,'QUARANTINED')
+                self.assertIn('postactivation_quarantine',port.events)
+        self.assertTrue((self.target/'recovery-pending.json').exists())
+
+    def test_unrevertable_domain_activates_last_and_is_not_activated_after_prior_failure(self):
+        from deploy.mimi_cli.recovery import restore_full_isolated,FULL_DOMAINS
+        self.snapshot_full();ports=self.ports(restored=True);order=[]
+        for name,port in ports.items():
+            activate=port.activate
+            def record(receipt,name=name,activate=activate):
+                order.append(name)
+                if name=='delivery':raise ValueError('activation_failed')
+                return activate(receipt)
+            port.activate=record
+        result=restore_full_isolated(self.snap,self.target,ports=ports)
+        self.assert_failed_recovery(result)
+        self.assertEqual(order,[n for n in FULL_DOMAINS if n!='multimodal'])
+        self.assertFalse(ports['multimodal'].activated)
+        self.assertEqual(ports['multimodal'].state,'QUARANTINED')
+        self.assertIn('abort',ports['multimodal'].events)
+        self.assertEqual(result['activated_unrevertable'],[])
+        self.assertEqual(result['rollback_errors'],[])
+
+    def test_all_domain_preactivation_readback_precedes_any_activation(self):
+        from deploy.mimi_cli.recovery import restore_full_isolated
+        self.snapshot_full();ports=self.ports(restored=True)
+        reconcile=ports['delivery'].reconcile
+        def corrupt(ticket):
+            receipt=reconcile(ticket)
+            (ports['mail'].data_root/'receipts.json').write_bytes(b'changed-after-mail-reconcile')
+            return receipt
+        ports['delivery'].reconcile=corrupt
+        result=restore_full_isolated(self.snap,self.target,ports=ports)
+        self.assert_failed_recovery(result)
+        self.assertIn('restored_content_changed',result['domain_blockers']['mail'])
+        self.assertTrue(all(not p.activated and 'abort' in p.events for p in ports.values()))
+        self.assertEqual(result['rollback_errors'],[])
+
+    def test_ingress_readiness_failure_precedes_any_activation(self):
+        from deploy.mimi_cli.recovery import restore_full_isolated
+        self.snapshot_full();ports=self.ports(restored=True)
+        ports['mail'].ingress_fence=ports['spool'].ingress_fence=IngressContractFake(fail_ready=True)
+        result=restore_full_isolated(self.snap,self.target,ports=ports)
+        self.assert_failed_recovery(result)
+        self.assertEqual(result['reason'],'ingress_not_ready')
+        self.assertTrue(all(not p.activated and 'abort' in p.events for p in ports.values()))
+        self.assertEqual(result['rollback_errors'],[])
+
+    def test_ingress_exit_failure_quarantines_revertible_and_reports_unrevertable(self):
+        from deploy.mimi_cli.recovery import restore_full_isolated
+        self.snapshot_full();ports=self.ports(restored=True)
+        ports['mail'].ingress_fence=ports['spool'].ingress_fence=IngressContractFake(fail_exit=True)
+        result=restore_full_isolated(self.snap,self.target,ports=ports)
+        self.assert_postactivation_rollback(result,ports)
+        self.assertTrue(all(p.activated for p in ports.values()))
+        self.assertEqual(result['rollback_errors'],[])
+        self.assertTrue(result['host_process_exit_required'])
+        self.assertEqual(result['ingress_exit_error'],'ingress_exit_failed')
+
+    def test_completion_failure_reports_unrevertable_without_invalid_abort(self):
+        from deploy.mimi_cli import recovery
+        self.snapshot_full();ports=self.ports(restored=True);actual=recovery._write_bytes
+        def fail(path,raw,owned):
+            if Path(path)==self.target/'recovery-complete.json':
+                # Also prove removal if publication succeeded before the error.
+                actual(path,raw,owned)
+                raise OSError('completion_failure')
+            return actual(path,raw,owned)
+        with patch.object(recovery,'_write_bytes',side_effect=fail):
+            result=recovery.restore_full_isolated(self.snap,self.target,ports=ports)
+        self.assert_postactivation_rollback(result,ports)
+        self.assertEqual(result['rollback_errors'],[])
+
+    def test_quarantine_error_does_not_interrupt_remaining_rollback(self):
+        from deploy.mimi_cli.recovery import restore_full_isolated
+        self.snapshot_full();ports=self.ports(restored=True)
+        ports['mail'].ingress_fence=ports['spool'].ingress_fence=IngressContractFake(fail_exit=True)
+        def fail(receipt):raise ValueError('quarantine_failed')
+        ports['delivery'].quarantine=fail
+        result=restore_full_isolated(self.snap,self.target,ports=ports)
+        self.assert_failed_recovery(result)
+        self.assertEqual(result['activated_unrevertable'],['multimodal'])
+        self.assertEqual(result['rollback_errors'],[dict(domain='delivery',operation='quarantine',reason='quarantine_failed')])
+        self.assertEqual(ports['delivery'].state,'READY')
+        for name,port in ports.items():
+            if name not in ('multimodal','delivery'):
+                self.assertEqual(port.state,'QUARANTINED')
+                self.assertIn('postactivation_quarantine',port.events)
+
+    def test_unactivated_abort_error_does_not_interrupt_remaining_rollback(self):
+        from deploy.mimi_cli.recovery import restore_full_isolated
+        self.snapshot_full();ports=self.ports(restored=True)
+        ports['calendar'].proofs['eligible_new_operation']=False
+        def fail(ticket):raise ValueError('abort_failed')
+        ports['delivery'].abort=fail
+        result=restore_full_isolated(self.snap,self.target,ports=ports)
+        self.assert_failed_recovery(result)
+        self.assertEqual(result['rollback_errors'],[dict(domain='delivery',operation='abort',reason='abort_failed')])
+        self.assertTrue(all('abort' in p.events for n,p in ports.items() if n!='delivery'))
+
+    def test_activation_commit_then_exception_reports_unrevertable(self):
+        from deploy.mimi_cli.recovery import restore_full_isolated
+        self.snapshot_full();ports=self.ports(restored=True);activate=ports['multimodal'].activate
+        def fail(receipt):
+            activate(receipt)
+            raise ValueError('activation_readback_failed')
+        ports['multimodal'].activate=fail
+        result=restore_full_isolated(self.snap,self.target,ports=ports)
+        self.assert_postactivation_rollback(result,ports)
+        self.assertEqual(result['rollback_errors'],[])
+
+    def test_final_readback_failure_reports_unrevertable(self):
+        from deploy.mimi_cli.recovery import restore_full_isolated
+        self.snapshot_full();ports=self.ports(restored=True);ports['multimodal'].stale=True
+        result=restore_full_isolated(self.snap,self.target,ports=ports)
+        self.assert_postactivation_rollback(result,ports)
+        self.assertIn('store_epoch_changed',result['domain_blockers']['multimodal'])
+        self.assertEqual(result['rollback_errors'],[])
+
+    def test_real_b05_full_absent_target_begin_copy_reconcile_chain(self):
+        import importlib.util
+        import sys
+        if importlib.util.find_spec('httpx') is None:
+            self.skipTest('ENVIRONMENT: prescribed runtime lacks httpx; real B05 Full smoke NOT RUN')
+        from deploy.mimi_cli import recovery
+        repo=Path(__file__).resolve().parents[3]
+        candidates=[Path(entry)/'adapters/multimodal/production.py'
+                    for entry in os.environ.get('PYTHONPATH','').split(os.pathsep)
+                    if entry and Path(entry).resolve()!=repo]
+        source=next((p for p in candidates if p.is_file()),None)
+        if source is None:
+            self.skipTest('ENVIRONMENT: add the read-only B05 checkout to PYTHONPATH; real B05 Full smoke NOT RUN')
+        # Load B05's actual class even though -m unittest puts this worktree
+        # first on sys.path. No source or dependency installation is performed.
+        alias='adapters.multimodal.b14_real_b05_smoke'
+        spec=importlib.util.spec_from_file_location(alias,source)
+        module=importlib.util.module_from_spec(spec)
+        with patch.dict(sys.modules,{alias:module}):
+            spec.loader.exec_module(module)
+            with patch('adapters.multimodal.production.MMJobStore',module.MMJobStore):
+                source_ports=self.ports()
+                data=source_ports['multimodal'].data_root
+                (data/'receipts.json').unlink()
+                live=recovery.MultimodalRecoveryPort(data,control_root=source_ports['multimodal'].control_root)
+                live.guard.initialize_live()
+                # Independent synthetic CURRENT host identity, read before the
+                # snapshot. Neither target authority nor processing eligibility
+                # is recovered from the archived descriptor.
+                trusted_store_id=live.status()['store_id']
+                source_ports['multimodal']=live
+                with install_fence(self.root) as fence:
+                    backed=recovery.backup_full(self.root,self.snap,ports=source_ports,fence=fence)
+                self.assertEqual(backed['state'],'backed_up_full',backed)
+                ports=self.ports(restored=True)
+                restore=recovery.MultimodalRecoveryPort(ports['multimodal'].data_root,
+                    control_root=ports['multimodal'].control_root)
+                ports['multimodal']=restore
+                self.assertFalse(self.target.exists());self.assertIsNone(restore._guard)
+                prepare=restore.prepare_restore;observed=[]
+                def host_fixture(target,*,owned):
+                    prepare(target,owned=owned)
+                    self.assertIn(restore.data_root,owned)
+                    self.assertEqual(restore.data_root.stat().st_mode & 0o777,0o700)
+                    # Synthetic external host provisioning for the new path/inode
+                    # (B05 provides no portable authority-adoption API). This is
+                    # test setup, never an archived authority or production claim.
+                    restore.guard.initialize_live()
+                    with restore.guard._control() as head:head['store_id']=trusted_store_id
+                reconcile=restore.reconcile
+                def readback(ticket):
+                    receipt=reconcile(ticket)
+                    observed.append(restore.guard.status()['state'])
+                    return receipt
+                with patch.object(restore,'prepare_restore',side_effect=host_fixture), \
+                     patch.object(restore,'begin_restore',wraps=restore.begin_restore) as begin, \
+                     patch.object(restore,'restore_copy',wraps=restore.restore_copy) as copy, \
+                     patch.object(restore,'reconcile',side_effect=readback) as reconciled:
+                    result=recovery.restore_full_isolated(self.snap,self.target,ports=ports)
+                begin.assert_called_once();reconciled.assert_called_once()
+                self.assertEqual(copy.call_count,len(backed['domains']['multimodal']['files']))
+                self.assertEqual(observed,['READY_TO_ACTIVATE'])
+                # Lifecycle chain proven; MM-PROCESS/1 remains uncertified and
+                # the other six domains remain contract fakes.
+                self.assert_failed_recovery(result)
+                self.assertEqual(result['reason'],'full_recovery_domains_blocked')
+                self.assertIn('multimodal',result['domain_blockers'])
+                self.assertEqual(result['rollback_errors'],[])
+                self.assertEqual(restore.guard.status()['state'],'QUARANTINED')
+                for logical in backed['domains']['multimodal']['files']:
+                    self.assertEqual((restore.data_root/logical).read_bytes(),(self.snap/'domains/multimodal'/logical).read_bytes())
+
+    def test_multimodal_constructor_is_lazy_and_preparation_is_owned_and_bounded(self):
+        from deploy.mimi_cli.recovery import MultimodalRecoveryPort
+        control=self.base/'mm-control';control.mkdir(mode=0o700)
+        port=MultimodalRecoveryPort(self.target/'domains/multimodal',control_root=control)
+        self.assertIsNone(port._guard);self.assertFalse(self.target.exists())
+        self.target.mkdir(mode=0o700);(self.target/'domains').mkdir(mode=0o700)
+        owned={};port.prepare_restore(self.target,owned=owned)
+        self.assertEqual(port.data_root.stat().st_mode & 0o777,0o700)
+        self.assertIn(port.data_root,owned)
+        outside=self.base/'outside-mm'
+        bad=MultimodalRecoveryPort(outside,control_root=control)
+        with self.assertRaisesRegex(ValueError,'domain_restore_binding_mismatch'):
+            bad.prepare_restore(self.target,owned=owned)
+        self.assertFalse(outside.exists())
 
     def test_final_path_memory_sibling_is_retained_on_core_publication_failure(self):
         from deploy.mimi_cli import recovery
