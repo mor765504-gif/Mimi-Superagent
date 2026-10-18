@@ -173,7 +173,9 @@ class FiletransTests(unittest.TestCase):
         self.assertEqual(len(self.sink.snapshot()['attempts']),1)
         self.assertEqual(len(self.http.requests),5)
 
-    def test_actual_mcp_boundary_restarts_and_returns_timestamped_evidence(self):
+    def test_actual_mcp_boundary_rejects_generic_store_without_processing_authority(self):
+        # The full real-MMStore/synthetic upload+restart path is exercised by
+        # test_processing_authority; a generic JobStore is never authority.
         from adapters.multimodal.production import MaterialRegistry
         from adapters.multimodal.mcp_server import call_tool
         from dataclasses import replace
@@ -185,17 +187,11 @@ class FiletransTests(unittest.TestCase):
                         resolve_blob=registry.resolve,client=self.client)
         self.flow()
         args={'material_ref':self.audio.material.to_dict(),'options':{'language':'en'}}
-        first=call_tool('transcribe_audio',args,host_ctx=self.ctx)['data']['capability_result']
-        self.assertEqual(first['status'],'running')
-        self.ctx['task_ref']='new-task'; self.ctx['attempt_id']='new-attempt'
-        self.ctx['job_store']=JobStore(self.root)
-        registry.resolve(self.audio.material).unlink()
-        args['options']['job_ref']=first['job_ref']
-        result=call_tool('transcribe_audio',args,host_ctx=self.ctx)['data']['capability_result']
-        self.assertEqual(result['status'],'ok')
-        self.assertEqual(result['data']['items'][2]['locator']['start_s'],1)
-        self.assertEqual(len(self.sink.snapshot()['attempts']),1)
-        self.assertEqual(len(self.http.requests),5)
+        result=call_tool('transcribe_audio',args,host_ctx=self.ctx)
+        self.assertEqual(result['status'],'unavailable')
+        self.assertIsNone(result['data'])
+        self.assertEqual(self.http.requests,[])
+        self.assertEqual(self.reader_calls,[])
 
     def test_resume_job_ref_wrong_material_or_options_is_denied(self):
         from dataclasses import replace

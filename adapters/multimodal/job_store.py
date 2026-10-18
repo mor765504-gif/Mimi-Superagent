@@ -1,0 +1,223 @@
+"""Invocation adapter over the existing disk MM store, never a second ledger."""
+from contextlib import contextmanager
+from copy import deepcopy
+
+from .production import MMJobStore, BoundMMJobStore, MMRecoveryError
+from .service import (ProcessingAuthority, ProcessingAuthorityUnavailable,
+                      canonical, processing_binding)
+
+
+class ProcessingJobStore:
+    """One real operation spans ASR conversion and final fenced publication.
+
+    Runner operation scopes reuse that lease; no nested production operation.
+    Only existing job metadata carries the immutable origin binding. No ticket,
+    envelope or authorization decision is persisted.
+    """
+    def __init__(self, ctx, material_ref, tool, arguments, envelope):
+        if material_ref.kind != 'original':
+            raise PermissionError('processing_derived_material_unsupported')
+        source = ctx.get('job_store')
+        if isinstance(source, BoundMMJobStore):
+            if source.material_ref != material_ref:
+                raise PermissionError('processing_material_mismatch')
+            source = source._store
+        if not isinstance(source, MMJobStore):
+            raise ProcessingAuthorityUnavailable('processing_mm_store_unconfigured')
+        self._raw = source
+        self._ctx = ctx
+        self.material_ref = material_ref
+        self._tool = tool
+        self._arguments = deepcopy(arguments)
+        self._envelope = envelope
+        options = arguments.get('options', {})
+        self._resume = options.get('job_ref')
+        self.attempt_id = self._resume or ctx.get('attempt_id')
+        self._op = None
+        self._runner_action = None
+        self._bound = source.for_invocation(material_ref=material_ref, release_result=self._release)
+
+    @contextmanager
+    def invocation(self):
+        if not isinstance(self.attempt_id, str) or not self.attempt_id.strip():
+            raise PermissionError('trusted_processing_attempt_required')
+        with self._bound.operation(attempt_id=self.attempt_id,
+                                   kind='resume' if self._resume else 'start') as op:
+            self._op = op
+            try:
+                binding = processing_binding(self._ctx, self.material_ref, self._tool,
+                    self._arguments, self.attempt_id, op.store_epoch)
+                origin_arguments = deepcopy(self._arguments)
+                origin_arguments['options'].pop('job_ref', None)
+                self._origin = processing_binding(self._ctx, self.material_ref, self._tool,
+                    origin_arguments, self.attempt_id, op.store_epoch)
+                row = self.load(self.attempt_id)
+                self._authority = ProcessingAuthority(self._ctx.get('processing_authority'),
+                                                     self._envelope, binding)
+                self._authority.require('release')
+                self._check('resume' if self._resume or row is not None else 'dispatch')
+                yield self
+            finally:
+                self._op = None
+                self._runner_action = None
+
+    def _active(self, attempt_id=None):
+        if self._op is None:
+            raise MMRecoveryError('mm_operation_required')
+        if attempt_id is not None and attempt_id != self.attempt_id:
+            raise PermissionError('processing_attempt_mismatch')
+        self._raw.guard.assert_epoch(self._op.store_epoch, ready=True)
+
+    def _check(self, action):
+        self._active()
+        self._authority.check(action)
+        self._active()
+
+    def _validate_row(self, row):
+        if row is None:
+            return
+        job, meta = row
+        origin = meta.get('processing_binding')
+        # The saved issuance epoch is provenance, not the epoch of a fresh
+        # authorization to resume this same job after a legitimate fence.
+        if (not isinstance(origin, dict) or set(origin) != set(self._origin)
+                or not isinstance(origin.get('store_epoch'), str) or not origin['store_epoch'].strip()
+                or canonical({k:v for k,v in origin.items() if k != 'store_epoch'})
+                   != canonical({k:v for k,v in self._origin.items() if k != 'store_epoch'})):
+            raise PermissionError('processing_disk_binding_mismatch')
+        if (job.attempt_id != self.attempt_id or job.task_ref != self._ctx['task_ref']
+                or meta.get('material_ref') != self.material_ref.to_dict()
+                or meta.get('source_material_ref') is not None):
+            raise PermissionError('processing_disk_binding_mismatch')
+
+    def load(self, attempt_id):
+        self._active(attempt_id)
+        row = self._bound.load(attempt_id)
+        self._validate_row(row)
+        return row
+
+    def create(self, job, metadata):
+        self._active(job.attempt_id)
+        metadata = dict(metadata, processing_binding=deepcopy(self._origin))
+        self._validate_row((job, metadata))
+        return self._bound.create(job, metadata)
+
+    def save(self, job, metadata):
+        self._active(job.attempt_id)
+        # JobRunner keeps its original metadata object after create. Recover the
+        # immutable field from the existing row, never from a caller's rewrite.
+        prior = self.load(job.attempt_id)
+        if prior is None:
+            raise PermissionError('processing_origin_missing')
+        if 'processing_binding' in metadata and canonical(metadata['processing_binding']) != canonical(prior[1]['processing_binding']):
+            raise PermissionError('processing_origin_changed')
+        metadata = dict(metadata, processing_binding=deepcopy(prior[1]['processing_binding']))
+        self._validate_row((job, metadata))
+        return self._bound.save(job, metadata)
+
+    def validate_binding(self, material_ref, *, source_material_ref=None):
+        self._active()
+        if material_ref != self.material_ref or source_material_ref is not None:
+            raise PermissionError('processing_derived_material_unsupported')
+        self._bound.validate_binding(material_ref)
+
+    @contextmanager
+    def operation(self, *, attempt_id, kind):
+        self._active(attempt_id)
+        if kind not in ('start', 'resume') or self._runner_action is not None:
+            raise MMRecoveryError('mm_nested_operation')
+        row = self.load(attempt_id)
+        action = 'resume' if kind == 'resume' or row is not None else 'dispatch'
+        self._check(action)
+        self._runner_action = action
+        try:
+            yield self._op
+        finally:
+            self._runner_action = None
+
+    def claim_dispatch(self, attempt_id):
+        self._active(attempt_id)
+        if self._runner_action != 'dispatch' or self._resume:
+            raise PermissionError('processing_dispatch_denied')
+        self._check('dispatch')
+        return self._bound.claim_dispatch(attempt_id)
+
+    @contextmanager
+    def provider_call(self):
+        self.check_provider()
+        with self._bound.provider_call():
+            yield
+
+    def check_provider(self, action=None):
+        if self._runner_action is None or action is not None and action != self._runner_action:
+            raise PermissionError('processing_provider_scope_required')
+        self._check(self._runner_action)
+
+    def result_material_ref(self, attempt_id):
+        self._active(attempt_id)
+        return self.material_ref
+
+    def release_result(self, candidate, *, material_ref, attempt_id, store_epoch):
+        self._active(attempt_id)
+        if store_epoch != self._op.store_epoch:
+            raise PermissionError('processing_epoch_mismatch')
+        self.validate_binding(material_ref)
+        self.load(attempt_id)  # Recheck immutable disk origin before cached/final release.
+        return self._bound.release_result(candidate, material_ref=material_ref,
+            attempt_id=attempt_id, store_epoch=store_epoch)
+
+    def _release(self, candidate, *, material_ref, attempt_id, store_epoch):
+        # Called inside production publication(epoch), without a JSON transaction.
+        self._active(attempt_id)
+        self._authority.release()
+        self._active(attempt_id)
+        return candidate
+
+    def release_final(self, candidate):
+        return self.release_result(candidate, material_ref=self.material_ref,
+            attempt_id=self.attempt_id, store_epoch=self._op.store_epoch)
+
+
+class ProcessingClient:
+    """Explicit provider methods only; no direct request fallback or child IDs."""
+    def __init__(self, client, store):
+        self._client, self._store = client, store
+        self.binding, self.usage_sink = client.binding, client.usage_sink
+
+    def validate(self, task, binding, **kwargs):
+        self._task(task, binding)
+        return self._client.validate(task, binding, **kwargs)
+
+    def _task(self, task, binding):
+        if task.get('attempt_id') != self._store.attempt_id:
+            raise PermissionError('processing_attempt_mismatch')
+        self._store._active(task['attempt_id'])
+        if (task.get('task_ref') != self._store._ctx['task_ref'] or binding != self.binding
+                or task.get('model_id') not in ('qwen3-asr-flash', 'qwen3-asr-flash-filetrans')
+                or task.get('source_material_ref') is not None
+                or task.get('data_category') != self._store._ctx.get('data_category')
+                or canonical(task.get('options', {})) != canonical(self._store._arguments['options'])):
+            raise PermissionError('processing_provider_binding_mismatch')
+
+    def request(self, task, binding):
+        self._task(task, binding)
+        self._store.check_provider('dispatch')
+        return self._client.request(task, binding)
+
+    def submit(self, task, binding):
+        self._task(task, binding)
+        self._store.check_provider('dispatch')
+        return self._client.submit(task, binding)
+
+    def poll(self, job_id, binding, **kwargs):
+        self._store.check_provider('resume')
+        row = self._store.load(self._store.attempt_id)
+        if row is None or row[0].provider_job_id != job_id or binding != self.binding:
+            raise PermissionError('processing_provider_job_mismatch')
+        return self._client.poll(job_id, binding, **kwargs)
+
+    def fetch_result(self, url, binding, **kwargs):
+        self._store.check_provider('resume')
+        if binding != self.binding:
+            raise PermissionError('processing_provider_binding_mismatch')
+        return self._client.fetch_result(url, binding, **kwargs)

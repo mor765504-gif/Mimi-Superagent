@@ -84,6 +84,134 @@ class MaterialReadGuard:
             raise PermissionError('current_material_authority_required')
 
 
+@dataclass(frozen=True)
+class ProcessingHostContext:
+    """Trusted native caller identity, NOT a grant or an envelope parser.
+
+    B07's host factory constructs this only from an authenticated/verified native
+    invocation. No API here derives it from model arguments or unsigned payloads.
+    """
+    owner_ref: str
+    chat_id: str
+    profile_ref: str
+    host_ref: str
+    task_ref: str
+    attempt_id: str
+
+    def __post_init__(self):
+        if not all(isinstance(value, str) and value.strip() for value in self.to_dict().values()):
+            raise ValueError('trusted_processing_context_required')
+
+    def to_dict(self):
+        return {name: getattr(self, name) for name in (
+            'owner_ref', 'chat_id', 'profile_ref', 'host_ref', 'task_ref', 'attempt_id')}
+
+
+class ProcessingBrokerAuthority:
+    """Frozen D-MM1 processing routes; no issuer/signing or ambient read grant."""
+    def __init__(self, path):
+        from adapters.secretary_school.broker import BrokerClient
+        if (not isinstance(path, str) or not path or not Path(path).is_absolute()
+                or '..' in Path(path).parts or '\x00' in path):
+            raise ValueError('processing_authority_broker_required')
+        self.client = BrokerClient(path, timeout=2)
+
+    @staticmethod
+    def _binding(binding):
+        if (not isinstance(binding, dict) or set(binding) != {
+                'contract', 'principal', 'material_ref', 'operation',
+                'arguments_sha256', 'attempt_id', 'store_epoch'}
+                or binding['contract'] != 'MM-PROCESS/1'
+                or binding['operation'] != 'transcribe_audio'
+                or not isinstance(binding['principal'], dict)
+                or set(binding['principal']) != {'owner', 'chat', 'profile', 'host', 'task'}
+                or not all(isinstance(v, str) and v.strip() for v in (
+                    *binding['principal'].values(), binding['attempt_id'], binding['store_epoch']))
+                or not isinstance(binding['arguments_sha256'], str)
+                or len(binding['arguments_sha256']) != 64
+                or any(c not in '0123456789abcdef' for c in binding['arguments_sha256'])):
+            raise PermissionError('processing_binding_required')
+        MaterialRef.from_dict(binding['material_ref']).validate()
+
+    def _call(self, operation, args):
+        try:
+            # Frozen by T1: separate routes and an empty OUTER credential.
+            # The native signed processing_issue credential is in envelope.
+            response = self.client.call_sync('processing_' + operation, args, {})
+        except Exception:
+            raise MaterialAuthorityUnavailable('current_processing_authority_unavailable') from None
+        if not isinstance(response, dict) or 'data' not in response:
+            raise MaterialAuthorityUnavailable('invalid_processing_authority_response')
+        if response.get('status') == 'needs_authorization':
+            raise PermissionError('current_processing_authority_required')
+        if response.get('status') != 'ok' or not isinstance(response['data'], dict):
+            raise MaterialAuthorityUnavailable('current_processing_authority_unavailable')
+        return response['data']
+
+    def begin(self, envelope, *, binding):
+        from copy import deepcopy
+        from .service import canonical
+        self._binding(binding)
+        if (not isinstance(envelope, dict) or set(envelope) != {'payload', 'credential'}
+                or not isinstance(envelope['credential'], dict) or not envelope['credential']
+                or not isinstance(envelope['payload'], dict)
+                or set(envelope['payload']) != {'binding', 'allowed_actions', 'consent'}):
+            raise PermissionError('signed_processing_envelope_required')
+        payload = envelope['payload']
+        actions = payload['allowed_actions']
+        consent = payload['consent']
+        if (canonical(payload['binding']) != canonical(binding)
+                or not isinstance(actions, list)
+                or any(action not in ('dispatch', 'resume', 'release') for action in actions)
+                or len(actions) != len(set(actions))
+                or not isinstance(consent, dict) or set(consent) != {'kind', 'event_id', 'action'}
+                or consent['kind'] != 'explicit_processing_approval'
+                or consent['action'] != 'transcribe_audio'
+                or not isinstance(consent['event_id'], str) or not consent['event_id'].strip()):
+            raise PermissionError('processing_envelope_binding_mismatch')
+        # Shape/equality checks do not verify the credential or actual event.
+        # Only the independent Core issuer may verify purpose=processing_issue.
+        grant = self._call('begin', deepcopy(dict(envelope=envelope, binding=binding)))
+        granted = grant.get('allowed_actions')
+        if (not isinstance(granted, (list, tuple))
+                or any(action not in actions for action in granted)):
+            raise PermissionError('processing_consent_actions_widened')
+        return grant
+
+    def _decision(self, operation, *, ticket, binding, action):
+        from copy import deepcopy
+        self._binding(binding)
+        if (not isinstance(ticket, str) or not ticket.strip()
+                or action not in ('dispatch', 'resume', 'release')
+                or operation == 'release' and action != 'release'):
+            raise PermissionError('processing_action_denied')
+        return self._call(operation, deepcopy(dict(ticket=ticket, binding=binding, action=action)))
+
+    def check(self, *, ticket, binding, action):
+        return self._decision('check', ticket=ticket, binding=binding, action=action)
+
+    def release(self, *, ticket, binding, action='release'):
+        return self._decision('release', ticket=ticket, binding=binding, action=action)
+
+
+def _processing_host_ports(config, context):
+    if context is None:
+        return dict(processing_authority=None,
+                    processing_gate='trusted_native_processing_context_unconfigured')
+    if type(context) is not ProcessingHostContext:
+        raise ValueError('trusted_processing_context_required')
+    values = context.to_dict()
+    expected = dict(owner_ref=config['owner'], chat_id=config['chat'],
+                    profile_ref=config.get('profile_ref'), host_ref=config.get('host_ref'))
+    if (not all(isinstance(value, str) and value.strip() for value in expected.values())
+            or any(values[key] != value for key, value in expected.items())):
+        raise PermissionError('processing_host_identity_mismatch')
+    if config.get('task_ref') is not None and config['task_ref'] != context.task_ref:
+        raise PermissionError('processing_host_task_mismatch')
+    return dict(values, processing_authority=ProcessingBrokerAuthority(config.get('processing_authority_broker')),
+                processing_gate='broker_client_wired_native_issuer_unverified')
+
+
 def private_root(root):
     root = Path(root)
     if not root.is_absolute() or root.resolve() != root or not root.is_dir():
@@ -1180,7 +1308,7 @@ def is_ingress_outbound_active(host_file, *, owner, chat) -> bool:
         return False
 
 
-def load_host_context():
+def load_host_context(*, processing_context=None):
     path = Path(os.environ['ASSISTHUB_MULTIMODAL_HOST'])
     if path.resolve() != path: raise ValueError('host_config_symlink')
     info = path.stat()
@@ -1198,6 +1326,7 @@ def load_host_context():
             raise ValueError('free_quota_attestation_untrusted')
     owner, chat = config['owner'], config['chat']
     if not all(isinstance(v,str) and v.strip() for v in (owner,chat)): raise ValueError('host_identity_required')
+    processing_ports = _processing_host_ports(config, processing_context)
     root = private_root(config['blob_root'])
     required=config.get('material_authority_required',False)
     if type(required) is not bool:raise ValueError('material_authority_boolean_required')
@@ -1210,7 +1339,7 @@ def load_host_context():
     sink = MonthlyBudget(root,recovery_guard=lifecycle)
     from .media import MediaTools
     task, attempt = 'school-media:'+uuid.uuid4().hex, 'school-attempt:'+uuid.uuid4().hex
-    return dict(owner_ref=owner,chat_id=chat,task_ref=task,attempt_id=attempt,
+    ctx = dict(owner_ref=owner,chat_id=chat,task_ref=task,attempt_id=attempt,
         material_authority_required=required,material_authority_broker=broker,
         blob_root=root,resolve_blob=registry.resolve,material_registry=registry,
         transport=FreeOnlyTransport(confirmed=config.get('free_quota_only_confirmed',False)),
@@ -1224,3 +1353,5 @@ def load_host_context():
             max_image_bytes=1024*1024,max_pixels=1024*1024,max_output_tokens=1024)},
         media_tools=MediaTools(registry),frame_budget=4,
         data_category='image',audio_data_category='audio',video_data_category='video')
+    ctx.update(processing_ports)
+    return ctx
