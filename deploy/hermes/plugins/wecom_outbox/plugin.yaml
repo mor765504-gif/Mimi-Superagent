@@ -1,0 +1,3 @@
+name: wecom_outbox
+version: "1.0.0"
+description: "Default-profile durable outbox using the live WeCom gateway connection."
