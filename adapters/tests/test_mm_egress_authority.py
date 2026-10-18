@@ -77,6 +77,22 @@ class EgressAuthorityTests(unittest.TestCase):
         with self.assertRaisesRegex(EgressDenied,'ticket_invalid'):
             self.guard.require(fresh, claims=CLAIMS, stage='release')
 
+    def test_revocation_during_durable_reservation_denies_provider_dispatch(self):
+        ticket = self.guard.issue('trusted-source')
+        def revoke_after_reserve(claims):
+            self.state = 'UNKNOWN'
+            self.allowed = False
+            self.reservations += 1
+            return True
+        with patch.object(self.guard, '_reserve', side_effect=revoke_after_reserve):
+            with self.assertRaisesRegex(EgressDenied, 'current_authority_required'):
+                self.guard.require(ticket, claims=CLAIMS, stage='dispatch')
+        self.assertEqual(self.reservations, 1)
+        self.assertEqual(self.state, 'UNKNOWN')
+        self.allowed = True
+        with self.assertRaisesRegex(EgressDenied, 'not_replayable'):
+            self.guard.require(ticket, claims=CLAIMS, stage='dispatch')
+
     def test_unknown_reservation_failure_not_retried(self):
         ticket = self.guard.issue('trusted-source')
         with patch.object(self.guard, '_reserve', side_effect=OSError('indeterminate')):
