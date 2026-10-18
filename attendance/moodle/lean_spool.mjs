@@ -281,6 +281,25 @@ export class ContractError extends Error {}
 function requireContract(condition, message) {
   if (!condition) throw new ContractError(message);
 }
+function validateNumbers(value) {
+  if (typeof value === "number") {
+    requireContract(Number.isFinite(value), "non-finite number in envelope");
+    // Keep canonicalJson/contentHash frozen; reject incompatible wire values.
+    // JS uses exponents below 1e-6 (e.g. 1e-7) and from 1e21; Python
+    // float repr switches below 1e-4 and from 1e16, padding small exponents
+    // (1e-07). Reject the whole nonzero |x| < 1e-4 range as required,
+    // including subnormals even when an individual representation agrees.
+    // Remaining nonintegers use the same shortest fixed decimal. At |x| >=
+    // 1e16 every double is integral (already so from 2**52): below 1e21 JS
+    // writes integer digits, which Python reads back as int, avoiding repr's
+    // earlier exponent switch. From 1e21 both use the same shortest exponent
+    // form, with sign and >=2 exponent digits. Zero/-0 serialize as integer 0.
+    requireContract(Number.isInteger(value) || Math.abs(value) >= 1e-4,
+      "python/js number formatting mismatch: non-integer 0 < |x| < 1e-4");
+  } else if (value !== null && typeof value === "object") {
+    for (const child of Object.values(value)) validateNumbers(child);
+  }
+}
 function isObject(value) {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }
@@ -335,6 +354,9 @@ function isAwareIso(value) {
 export function validateEnvelope(env) {
   requireContract(isObject(env), "envelope must be an object");
   requireContract(exactFields(env, ENVELOPE_FIELDS), "envelope fields mismatch");
+  // Walk the whole envelope, including nested payload arrays and blob refs,
+  // before hashing or committing any file; JSON would turn NaN/Infinity into null.
+  validateNumbers(env);
   requireContract(env.contract_version === CONTRACT_VERSION, "unsupported contract_version");
   requireContract(SOURCES.includes(env.source), "unknown source");
   requireContract(typeof env.source_event_id === "string" && env.source_event_id.length > 0, "source_event_id required");

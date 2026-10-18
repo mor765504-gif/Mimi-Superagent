@@ -10,6 +10,17 @@ import { appendEnvelope, canonicalJson, contentHash, makeEnvelope } from "./lean
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 
+test("Docker spool copy after its seven-line header is byte-identical to the source", async () => {
+  const source = await fs.readFile(path.join(here, "../../adapters/spool-node/spool.mjs"));
+  const copy = await fs.readFile(path.join(here, "lean_spool.mjs"));
+  let body = 0;
+  for (let line = 0; line < 7; line++) {
+    body = copy.indexOf(0x0a, body) + 1;
+    assert.ok(body > 0, "missing copy header line");
+  }
+  assert.deepEqual(copy.subarray(body), source);
+});
+
 test("contentHash matches the cross-language hash fixture (drift guard for the copied writer)", async () => {
   const cases = JSON.parse(await fs.readFile(path.join(here, "fixtures", "hash_fixture.json"), "utf8"));
   assert.ok(cases.length >= 8);
@@ -45,6 +56,21 @@ for (const [label, moduleURL] of [
     const root = await fs.mkdtemp(path.join(os.tmpdir(), "spool-fence-"));
     try { await fn(root); } finally { await fs.rm(root, {recursive: true, force: true}); }
   };
+
+  test(`${label}: unsafe numbers in nested payloads and blob refs fail before filesystem writes`, async () => temporary(async root => {
+    for (const value of [NaN, Infinity, -Infinity, 0.00001, 1e-7, -3e-5, Number.MIN_VALUE]) {
+      const payload = {nested: [{value}]};
+      const badPayload = {...envelope(), payload, content_hash: api.contentHash(payload)};
+      const badRef = {...envelope(), blob_refs: [{sha256: {nested: [value]}, media_type: "test", bytes: 0}]};
+      const badBytes = {...envelope(), blob_refs: [{sha256: "test", media_type: "test", bytes: value}]};
+      for (const env of [badPayload, badRef, badBytes]) {
+        assert.throws(() => api.validateEnvelope(env), error => error instanceof api.ContractError &&
+          /non-finite number|python\/js number formatting mismatch/.test(error.message));
+        await assert.rejects(api.appendEnvelope(root, "moodle", env), api.ContractError);
+        assert.deepEqual(await fs.readdir(root), []);
+      }
+    }
+  }));
 
   test(`${label}: unsafe or mismatched source is rejected before filesystem writes`, async () => temporary(async root => {
     for (const source of ["../escape", "/tmp/escape", ".", "..", "moodle/../../escape", "moodle\\escape",

@@ -165,10 +165,16 @@ const results = [];
 for (const [i, c] of cases.entries()) {
   const root = path.join(process.argv[3], String(i));
   await fs.mkdir(root);
-  let validated = false, appended = false;
-  try { api.validateEnvelope(c.envelope); validated = true; } catch {}
-  try { await api.appendEnvelope(root, c.envelope?.source ?? "moodle", c.envelope); appended = true; } catch {}
-  results.push({validated, appended, files: await fs.readdir(root)});
+  let validated = false, appended = false, validationError, onDisk;
+  try { api.validateEnvelope(c.envelope); validated = true; }
+  catch (error) { validationError = {contract: error instanceof api.ContractError, message: error.message}; }
+  try {
+    const written = await api.appendEnvelope(root, c.envelope?.source ?? "moodle", c.envelope);
+    appended = true;
+    onDisk = JSON.parse(await fs.readFile(written, "utf8"));
+  } catch {}
+  results.push({validated, appended, validationError, onDisk, files: await fs.readdir(root),
+    nodeHash: c.number_parity ? api.contentHash(c.envelope.payload) : null});
 }
 console.log(JSON.stringify(results));
 '''
@@ -186,6 +192,17 @@ console.log(JSON.stringify(results));
                         self.assertEqual(outcome["appended"], case["valid"])
                         if not case["valid"]:
                             self.assertEqual(outcome["files"], [])
+                        if case.get("number_parity"):
+                            # Invalid numeric cases carry the correct NODE hash:
+                            # rejection must come from the number guard, not a
+                            # stale hash. Valid cases prove actual wire readback.
+                            self.assertEqual(outcome["nodeHash"], case["envelope"]["content_hash"])
+                            if case["valid"]:
+                                c.validate_envelope(outcome["onDisk"])
+                                self.assertEqual(c.content_hash(outcome["onDisk"]["payload"]), outcome["nodeHash"])
+                            else:
+                                self.assertTrue(outcome["validationError"]["contract"])
+                                self.assertIn("python/js number formatting mismatch", outcome["validationError"]["message"])
 
     def test_rejected_node_poison_cannot_block_later_python_drain(self):
         if self.node is None:
@@ -198,6 +215,11 @@ const root = process.argv[2];
 const envelope = api.makeEnvelope({source: "moodle", sourceEventId: "first", kind: "assignment",
   payload: {pending_usage: {status: "unknown"}}, observedAt: "2026-10-18T00:00:00Z"});
 await assert.rejects(api.appendEnvelope(root, "moodle", {...envelope, content_hash: "wrong"}), api.ContractError);
+for (const value of [0.00001, 1e-7, -3e-5, NaN, Infinity, -Infinity]) {
+  const payload = {nested: [{value}]};
+  await assert.rejects(api.appendEnvelope(root, "moodle", {...envelope, payload,
+    content_hash: api.contentHash(payload)}), api.ContractError);
+}
 assert.deepEqual(await fs.readdir(root), []);
 await api.appendEnvelope(root, "moodle", envelope);
 await api.appendEnvelope(root, "moodle", {...envelope, source_event_id: "second", idempotency_key: "moodle:second"});
