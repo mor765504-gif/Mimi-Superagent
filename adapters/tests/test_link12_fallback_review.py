@@ -60,7 +60,7 @@ class FallbackReviewTests(_IntakeHarness):
         self.assertIsNotNone(transport.native_source_bytes)
         self.assertEqual(out['completeness']['source_snapshot_sha256'],
                          hashlib.sha256(transport.native_source_bytes).hexdigest())
-        self.assertIn('fallback_asset_not_adopted',out['completeness']['missing_reasons'])
+        self.assertIn('offline_asset_missing:item-02',out['completeness']['missing_reasons'])
 
 class FallbackSourceProofTests(unittest.TestCase):
     def test_source_descriptor_counts_only_adopted_content_and_preserves_binding(self):
