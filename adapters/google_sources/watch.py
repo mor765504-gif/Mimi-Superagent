@@ -27,10 +27,13 @@ import argparse
 import json
 import os
 import re
+import selectors
+import signal
 import stat
 import sys
 import threading
 import time
+from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from email.utils import parseaddr
 from pathlib import Path
@@ -53,13 +56,30 @@ def _log(**fields):
           flush=True)
 
 
+class StateConflict(RuntimeError):
+    """A stale state snapshot must be refreshed inside its writer fence."""
+
+
 class State:
     def __init__(self, path):
         self.path = Path(path)
+        self.refresh()
+
+    def _persisted(self):
         try:
-            data = json.loads(self.path.read_text(encoding="utf-8"))
+            return self.path.read_bytes()
         except FileNotFoundError:
-            data = {}
+            return None
+
+    def refresh(self, *, preserve_unchanged=False):
+        """Reload once after outer-pass lock acquisition, before account binding."""
+        content = self._persisted()
+        if preserve_unchanged and content == self._saved_content:
+            # Preserve caller initialization/unsaved work only when the on-disk
+            # version is unchanged. A predecessor's changes always win.
+            return
+        data = json.loads(content) if content is not None else {}
+        self._saved_content = content
         self.account_ref = data.get("account_ref")
         self.accounts = dict(data.get("accounts") or {})
         self.legacy_unbound = data.get("legacy_unbound")
@@ -90,21 +110,94 @@ class State:
         self.pending_ids = set(selected.get("pending_ids") or [])
         self.account_ref = account_ref
 
-    def save(self):
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        snapshot = self._snapshot()
-        if self.account_ref is not None:
-            self.accounts[self.account_ref] = snapshot
-        tmp = self.path.with_name(self.path.name + ".tmp")
-        tmp.write_text(json.dumps(dict(snapshot, account_ref=self.account_ref, accounts=self.accounts,
-                                       legacy_unbound=self.legacy_unbound)), encoding="utf-8")
-        os.replace(tmp, self.path)
+    def save(self, *, token=None):
+        checkpoints = mail_processing.Checkpoints(self.path.parent / mail_processing.DIR_NAME)
+        with checkpoints.exclusive(token=token) as owned:
+            if owned is None:
+                raise mail_processing.MailWriterBusy("mail_writer_busy")
+            # Compare the persisted version under the same lock as replacement.
+            # A live lock alone does not authorize overwriting an older snapshot.
+            if self._persisted() != self._saved_content:
+                raise StateConflict("mail_state_conflict")
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            snapshot = self._snapshot()
+            if self.account_ref is not None:
+                self.accounts[self.account_ref] = snapshot
+            tmp = self.path.with_name(self.path.name + ".tmp")
+            content = json.dumps(dict(snapshot, account_ref=self.account_ref, accounts=self.accounts,
+                                      legacy_unbound=self.legacy_unbound)).encode("utf-8")
+            tmp.write_bytes(content)
+            os.replace(tmp, self.path)
+            self._saved_content = content
+
+
+class SignalCleanupError(OSError):
+    """Signal ownership teardown attempted every resource and still failed."""
+    def __init__(self, errors):
+        self.errors = tuple(errors)
+        super().__init__('mail_signal_cleanup_failed: ' + '; '.join(map(str, self.errors)))
+
+
+class CLIStopState:
+    """Shared pre-initialization stop flag; handlers never take Python locks."""
+    def __init__(self):
+        self.stopped = False
+        self.wakeup_writer = None
+
+    def request_signal_stop(self, signum, frame):
+        self.stopped = True
+
+
+@contextmanager
+def stop_signals(state, *, handler=None):
+    """CLI signal ownership from before first manager use through final release.
+
+    The nonthrowing handler (not the wakeup fd) prevents asynchronous exceptions.
+    Embedded callers must arrange the same host contract before constructing any
+    Checkpoints/Watcher; cancel_event alone is not a signal barrier. Non-main CLI
+    calls fail before lease admission. No handler reenters the lease manager.
+    """
+    if threading.current_thread() is not threading.main_thread():
+        raise RuntimeError('mail_cli_signals_require_main_thread')
+    reader = writer = None
+    previous = {}
+    previous_fd = None
+    try:
+        reader, writer = os.pipe()
+        os.set_blocking(reader, False)
+        os.set_blocking(writer, False)
+        previous_fd = signal.set_wakeup_fd(writer)
+        state.wakeup_writer = writer
+        for sig in (signal.SIGINT, signal.SIGTERM):
+            previous[sig] = signal.signal(sig, handler or state.request_signal_stop)
+        yield reader
+    finally:
+        state.wakeup_writer = None
+        errors = []
+        if previous_fd is not None:
+            try:
+                signal.set_wakeup_fd(previous_fd)
+            except BaseException as exc:
+                errors.append(exc)
+        for sig, callback in previous.items():
+            try:
+                signal.signal(sig, callback)
+            except BaseException as exc:
+                errors.append(exc)
+        for fd in (reader, writer):
+            if fd is not None:
+                try:
+                    os.close(fd)
+                except BaseException as exc:
+                    errors.append(exc)
+        if errors:
+            raise SignalCleanupError(errors) from errors[0]
 
 
 class Watcher:
     def __init__(self, api, core, state, model=None, now=lambda: datetime.now(timezone.utc),
                  account="default", checkpoints=None, *, semantic_core=None, semantic_selector="mail-reader",
-                 student_pack=None, admin_selector=None):
+                 student_pack=None, admin_selector=None, cancel_event=None, signal_state=None):
         self.api, self.core, self.state, self.model, self.now = api, core, state, model, now
         # account scope of the checkpoints: a string, or a callable resolved on first use
         self.account = account
@@ -120,14 +213,137 @@ class Watcher:
         if semantic_core is not None:
             contracts._nonblank(semantic_selector, "trusted mail producer selector")
         self._semantic_reviews = []
-        self.checkpoints = checkpoints or mail_processing.Checkpoints(
-            Path(state.path).parent / mail_processing.DIR_NAME)
+        self.state_checkpoints = mail_processing.Checkpoints(Path(state.path).parent / mail_processing.DIR_NAME)
+        self.checkpoints = checkpoints or self.state_checkpoints
         if self.admin_checkpoints is not None:
             contracts._require(self.admin_checkpoints.root.resolve() != self.checkpoints.root.resolve(),
                                "student_checkpoints_must_be_separate_from_mail")
-        self.cancelled = threading.Event()  # set -> no further model call or Core write
+        self.cancelled = threading.Event()  # instance-owned stop/wakeup only
+        self._host_cancel_event = cancel_event  # input only; never set by this watcher
+        self._admission = threading.Condition()
+        self._accepting = True
+        self._signal_state = signal_state if signal_state is not None else CLIStopState()
+        self._passes = {}  # owning thread -> nested admitted contexts
+        self._cleanup_error = None
         self._classes, self._classes_at, self._classes_ok = None, 0.0, False
         self._context, self._context_at, self._context_ok = None, 0.0, False
+
+    @property
+    def stopped(self):
+        return (self._signal_stopped or not self._accepting or self.cancelled.is_set()
+                or (self._host_cancel_event is not None and self._host_cancel_event.is_set()))
+
+    @property
+    def _signal_stopped(self):
+        return self._signal_state.stopped
+
+    @property
+    def _wakeup_writer(self):
+        return self._signal_state.wakeup_writer
+
+    def request_signal_stop(self, signum, frame):
+        self._signal_state.request_signal_stop(signum, frame)
+
+    @contextmanager
+    def stop_signals(self):
+        """Reuse the CLI context; hosts own signals for embedded interfaces.
+
+        Installing this after construction does not protect earlier manager use.
+        CLI entry points instead share a context installed before initialization.
+        """
+        with stop_signals(self._signal_state, handler=self.request_signal_stop) as reader:
+            yield reader
+
+    def wait_for_poll(self, timeout, wakeup_reader):
+        if self.stopped:
+            return
+        if wakeup_reader is None:
+            self.cancelled.wait(timeout)
+        else:
+            with selectors.DefaultSelector() as ready:
+                ready.register(wakeup_reader, selectors.EVENT_READ)
+                if ready.select(timeout):
+                    try:
+                        while os.read(wakeup_reader, 4096):
+                            pass
+                    except BlockingIOError:
+                        pass
+
+    def stop(self):
+        """Close admission permanently; admitted work drains under its existing locks."""
+        mail_processing.assert_writer_process()
+        with self._admission:
+            self._accepting = False
+            self.cancelled.set()
+            if self._wakeup_writer is not None:
+                try:
+                    os.write(self._wakeup_writer, b'\0')
+                except BlockingIOError:
+                    pass  # an already-readable pipe still wakes the poller
+
+    def join(self, timeout=None):
+        """Wait for admitted passes AND their lock releases; False means still draining.
+
+        A caller-supplied lock set remains caller-owned and must also be released by
+        that caller before a successor/restore. Never join from inside an active pass.
+        """
+        mail_processing.assert_writer_process()
+        with self._admission:
+            if self._passes.get(threading.get_ident()):
+                raise RuntimeError("cannot_join_active_mail_pass")
+            drained = self._admission.wait_for(lambda: not self._passes, timeout)
+            if drained and self._cleanup_error is not None:
+                raise self._cleanup_error
+            return drained
+
+    @contextmanager
+    def writer_fence(self, *, locks=None):
+        """Admit a finite pass and acquire all roots before effects.
+
+        After stop, only nested calls with the admitted thread's explicit tokens can
+        finish. Direct cancellation also closes admission. Tokens stay caller-owned.
+        """
+        mail_processing.assert_writer_process()
+        thread = threading.get_ident()
+        with self._admission:
+            outer = not self._passes.get(thread)
+            refused = self.stopped and not (locks is not None and self._passes.get(thread))
+            if not refused:
+                self._passes[thread] = self._passes.get(thread, 0) + 1
+        if refused:
+            yield None
+            return
+        roots = [self.state_checkpoints.root, self.checkpoints.root]
+        if self.admin_checkpoints is not None:
+            roots.append(self.admin_checkpoints.root)
+        try:
+            with mail_processing.exclusive_roots(roots, tokens=locks) as held:
+                if held is not None and outer:
+                    self.state.refresh(preserve_unchanged=True)
+                    self._account_scope()
+                yield held
+        except (mail_processing.LockCleanupError, MemoryError) as exc:
+            with self._admission:
+                self._cleanup_error = exc
+                self._accepting = False
+            raise
+        finally:
+            with self._admission:
+                self._passes[thread] -= 1
+                if not self._passes[thread]:
+                    del self._passes[thread]
+                self._admission.notify_all()
+
+    def _validate_locks(self, locks):
+        if locks is None:
+            raise mail_processing.InvalidLockToken("missing_mail_pass_ownership")
+        mail_processing.assert_writer_process()
+        with self._admission:
+            if not self._passes.get(threading.get_ident()):
+                raise mail_processing.InvalidLockToken("missing_mail_pass_admission")
+        with self.writer_fence(locks=locks) as held:
+            if held is None:
+                raise mail_processing.InvalidLockToken("stopped_mail_pass")
 
     # ---- Gmail -----------------------------------------------------------
     def _changed_ids(self):
@@ -149,50 +365,57 @@ class Watcher:
             if not token:
                 return changed, added, page.get("historyId")
 
-    def _store(self, envelopes):
+    def _store(self, envelopes, *, locks=None):
+        self._validate_locks(locks)
         for envelope in envelopes:
             self.core.ingest(envelope)
 
-    def full_sync(self):
-        profile = self.api.fetch(gmail.API + "/profile")
-        observed = self.now().isoformat()
-        self._store(gmail.read(self.api, observed, account_ref=self._account_scope()))
-        self.state.history_id = profile["historyId"]
-        return {"full_sync": True}
+    def full_sync(self, *, locks=None):
+        with self.writer_fence(locks=locks) as locks:
+            if locks is None:
+                return {"stopped": True} if self.stopped else {"busy": 1}
+            profile = self.api.fetch(gmail.API + "/profile")
+            observed = self.now().isoformat()
+            self._store(gmail.read(self.api, observed, account_ref=self._account_scope()), locks=locks)
+            self.state.history_id = profile["historyId"]
+            return {"full_sync": True}
 
-    def incremental(self):
-        self._account_scope()
-        try:
-            changed, added, latest = self._changed_ids()
-        except GoogleNotFound:  # the history id expired: start over from a full read
-            self.state.history_id = None
-            return self.full_sync()
-        observed = self.now().isoformat()
-        threads, fresh_uni = set(), []
-        for message_id in changed:
+    def incremental(self, *, locks=None):
+        with self.writer_fence(locks=locks) as locks:
+            if locks is None:
+                return {"stopped": True} if self.stopped else {"busy": 1}
+            self._account_scope()
             try:
-                message = self.api.fetch(gmail.API + "/messages/" + message_id,
-                                         gmail._metadata(("From", "Subject", "Date")))
-            except GoogleNotFound:
-                continue  # deleted in the meantime
-            labels = set(message.get("labelIds") or [])
-            if "INBOX" in labels or "SENT" not in labels:  # an archived mail is stored too, so it drops out
-                self._store([gmail.email_envelope(message, observed, account_ref=self._account_scope())])
-            if "SENT" in labels or "INBOX" in labels:
-                threads.add(message.get("threadId"))
-            if message_id in added and "SENT" not in labels:
-                fresh_uni.append(message)
-        for thread_id in filter(None, threads):
-            thread = self.api.fetch(gmail.API + "/threads/" + thread_id, gmail._metadata(("From", "To", "Subject")))
-            envelope = gmail.sent_thread_envelope(thread, observed, account_ref=self._account_scope())
-            if envelope is not None:
-                self._store([envelope])
-        if latest:
-            self.state.history_id = latest
-        self.state.pending_ids.update(m["id"] for m in fresh_uni if uni_mail.is_university(
-            parseaddr(gmail._headers(m).get("from", ""))[1]))
-        read = self.read_university(self.state.pending_ids)
-        return {"changed": len(changed), "added": len(added), **read}
+                changed, added, latest = self._changed_ids()
+            except GoogleNotFound:  # the history id expired: start over from a full read
+                self.state.history_id = None
+                return self.full_sync(locks=locks)
+            observed = self.now().isoformat()
+            threads, fresh_uni = set(), []
+            for message_id in changed:
+                try:
+                    message = self.api.fetch(gmail.API + "/messages/" + message_id,
+                                             gmail._metadata(("From", "Subject", "Date")))
+                except GoogleNotFound:
+                    continue  # deleted in the meantime
+                labels = set(message.get("labelIds") or [])
+                if "INBOX" in labels or "SENT" not in labels:  # an archived mail is stored too, so it drops out
+                    self._store([gmail.email_envelope(message, observed, account_ref=self._account_scope())], locks=locks)
+                if "SENT" in labels or "INBOX" in labels:
+                    threads.add(message.get("threadId"))
+                if message_id in added and "SENT" not in labels:
+                    fresh_uni.append(message)
+            for thread_id in filter(None, threads):
+                thread = self.api.fetch(gmail.API + "/threads/" + thread_id, gmail._metadata(("From", "To", "Subject")))
+                envelope = gmail.sent_thread_envelope(thread, observed, account_ref=self._account_scope())
+                if envelope is not None:
+                    self._store([envelope], locks=locks)
+            if latest:
+                self.state.history_id = latest
+            self.state.pending_ids.update(m["id"] for m in fresh_uni if uni_mail.is_university(
+                parseaddr(gmail._headers(m).get("from", ""))[1]))
+            read = self.read_university(self.state.pending_ids, locks=locks)
+            return {"changed": len(changed), "added": len(added), **read}
 
     # ---- reading university mail -----------------------------------------
     def _current_context(self):
@@ -265,36 +488,39 @@ class Watcher:
         failure = self.checkpoints.load_stage(self._failure_key(slot))
         return bool(failure and failure["payload"].get("parked"))
 
-    def _note_failure(self, slot, message_id, stage, reason, park=None):
+    def _note_failure(self, slot, message_id, stage, reason, park=None, *, locks=None):
         """Explicit failure list: attempts are counted, a message is parked after
         MAX_ATTEMPTS so it is neither silently dropped nor retried forever."""
+        self._validate_locks(locks)
         key = self._failure_key(slot)
         previous = self.checkpoints.load_stage(key)
         attempts = (previous["payload"].get("attempts", 0) if previous else 0) + 1
         parked = attempts >= MAX_ATTEMPTS if park is None else park
         self.checkpoints.save_stage(key, "failed", {
             "message_id": message_id, "stage": stage, "reason": reason, "attempts": attempts,
-            "parked": parked, "rule_version": uni_mail.RULE_VERSION, "at": self.now().isoformat()})
+            "parked": parked, "rule_version": uni_mail.RULE_VERSION, "at": self.now().isoformat()}, token=locks[self.checkpoints.root])
         return parked
 
-    def _flush_usage(self, key, record, *, checkpoints=None):
+    def _flush_usage(self, key, record, *, checkpoints=None, locks=None):
         """Send the usage records saved but not yet in Core's ledger (idempotent by attempt_id)."""
+        self._validate_locks(locks)
         payload = record["payload"]
         if not payload.get("pending_usage"):
             return
         for usage in payload["pending_usage"]:
             self.core.record_usage(usage)
         payload["pending_usage"] = []
-        (checkpoints or self.checkpoints).save_stage(key, record.get("stage") or key.split(".")[1], payload)
+        (checkpoints or self.checkpoints).save_stage(key, record.get("stage") or key.split(".")[1], payload, token=locks[(checkpoints or self.checkpoints).root])
 
-    def _discard(self, slot, stages=mail_processing.TEMPORARY):
+    def _discard(self, slot, stages=mail_processing.TEMPORARY, *, locks=None):
         """Remove a slot's temporary stages, first sending any usage they still hold."""
+        self._validate_locks(locks)
         for key in self.checkpoints.keys(slot, mail_processing.TEMPORARY):
             if key.split(".")[1] in stages:
                 record = self.checkpoints.load_stage(key)
                 if record is not None:
-                    self._flush_usage(key, record)
-        return self.checkpoints.discard(slot, stages)
+                    self._flush_usage(key, record, locks=locks)
+        return self.checkpoints.discard(slot, stages, token=locks[self.checkpoints.root])
 
     def _withdrawn(self, message_id):
         """Withdrawn = no longer retrievable from Gmail (deleted); labels do not count."""
@@ -304,14 +530,15 @@ class Watcher:
             return True
         return False
 
-    def _process(self, message, thread_id, latest_id, meta, reason=None):
+    def _process(self, message, thread_id, latest_id, meta, reason=None, *, locks=None):
         """One message through the staged path -> (outcome, items written, stale stages redone).
 
         extracted -> verified -> Core write -> core_written receipt. Each model result is
         saved before the next step, so a failed check or an unreachable Core never makes
         an earlier model call again. ModelError, CoreError and CoreUnavailable propagate."""
+        self._validate_locks(locks)
         if self.semantic_core is not None:
-            return self._process_semantic(message, thread_id, latest_id, meta, reason)
+            return self._process_semantic(message, thread_id, latest_id, meta, reason, locks=locks)
         cp = self.checkpoints
         slot = mail_processing.slot_of(self._account_scope(), thread_id, latest_id)
         receipt = cp.load_stage(self._receipt_key(slot))
@@ -332,8 +559,8 @@ class Watcher:
                     # Core could not say what the student context is now: neither apply the
                     # saved result under unknown conditions nor pay to redo it blind.
                     return "deferred", 0, 0
-                stale = self._discard(slot)  # saved under other inputs: never applied, redone
-            if self.cancelled.is_set():
+                stale = self._discard(slot, locks=locks)  # saved under other inputs: never applied, redone
+            if self.stopped:
                 return "cancelled", 0, stale
             raw, usage = self.model.json_chat(uni_mail.SYSTEM, uni_mail.prompt(meta, text, classes, context),
                                               SUBSYSTEM)
@@ -341,13 +568,13 @@ class Watcher:
                 "input_digest": fixed["inputs"], "model": self.model.model, "usage": [usage],
                 "pending_usage": [usage],
                 "items": uni_mail.clean_items(raw, text=text, received_at=meta["received_at"])}}
-            cp.save_stage(ext_key, "extracted", extracted["payload"])
+            cp.save_stage(ext_key, "extracted", extracted["payload"], token=locks[cp.root])
         if verified is None:
-            self._flush_usage(ext_key, extracted)
+            self._flush_usage(ext_key, extracted, locks=locks)
             found = extracted["payload"]["items"]
             usage = []
             if found:
-                if self.cancelled.is_set():
+                if self.stopped:
                     return "cancelled", 0, stale
                 checked, check_usage = self.model.json_chat(uni_mail.CHECK_SYSTEM, uni_mail.check_prompt(
                     meta, text, classes, context, found), SUBSYSTEM + ":check")
@@ -358,49 +585,50 @@ class Watcher:
                     # keep this attempt's usage with the extraction until Core has it
                     extracted["payload"]["usage"].append(check_usage)
                     extracted["payload"].setdefault("pending_usage", []).append(check_usage)
-                    cp.save_stage(ext_key, "extracted", extracted["payload"])
-                    self._flush_usage(ext_key, extracted)
+                    cp.save_stage(ext_key, "extracted", extracted["payload"], token=locks[cp.root])
+                    self._flush_usage(ext_key, extracted, locks=locks)
                     raise
             verified = {"stage": "verified", "payload": {
                 "input_digest": fixed["inputs"], "model": extracted["payload"]["model"], "items": found,
                 "usage": usage, "pending_usage": list(usage)}}
-            cp.save_stage(ver_key, "verified", verified["payload"])
-        self._flush_usage(ver_key, verified)
-        if self.cancelled.is_set():
+            cp.save_stage(ver_key, "verified", verified["payload"], token=locks[cp.root])
+        self._flush_usage(ver_key, verified, locks=locks)
+        if self.stopped:
             return "cancelled", 0, stale
         if self._withdrawn(latest_id):
-            self._discard(slot)
-            self._note_failure(slot, latest_id, "core_write", "withdrawn", park=False)
+            self._discard(slot, locks=locks)
+            self._note_failure(slot, latest_id, "core_write", "withdrawn", park=False, locks=locks)
             return "withdrawn", 0, stale
         items = verified["payload"]["items"]
         envelope = uni_mail.extract_envelope(message, meta, items, verified["payload"]["model"], self.now().isoformat())
         receipt = self.core.ingest(gmail.bind_envelope(envelope, account_ref=self._account_scope()))
         status = receipt.get("status") if isinstance(receipt, dict) else None
         if status not in contracts.SPOOL_RELEASABLE:
-            self._note_failure(slot, latest_id, "core_write", "core_%s" % (status or "no_receipt"), park=True)
+            self._note_failure(slot, latest_id, "core_write", "core_%s" % (status or "no_receipt"), park=True, locks=locks)
             return "rejected", 0, stale
         cp.save_stage(self._receipt_key(slot), "core_written", {
             "message_id": latest_id, "status": status, "receipt_id": receipt.get("receipt_id"),
             "idempotency_key": receipt.get("idempotency_key"), "content_hash": receipt.get("content_hash"),
             "rule_version": uni_mail.RULE_VERSION, "items": len(items), "reason": reason,
-            "at": self.now().isoformat()})
-        self._discard(slot, mail_processing.TEMPORARY + ("failed",))
+            "at": self.now().isoformat()}, token=locks[cp.root])
+        self._discard(slot, mail_processing.TEMPORARY + ("failed",), locks=locks)
         return "written", len(items), stale
 
-    def _process_semantic(self, message, thread_id, latest_id, meta, reason=None):
+    def _process_semantic(self, message, thread_id, latest_id, meta, reason=None, *, locks=None):
         """Real producer/consumer route, using the existing host CoreClient.service.
 
         I0 must register its finite privileged state_interpretation basis/apply
         operations. No tool(name=apply_interpretation), caller binding or key.
         Saved candidate+usage precedes apply, so Core outage retries no model.
         """
+        self._validate_locks(locks)
         from assisthub_core.tools.email_thread import shape_message, TOTAL_CHARS
         cp = self.checkpoints
         slot = mail_processing.slot_of(self._account_scope(), thread_id, latest_id)
         written = cp.load_stage(self._receipt_key(slot))
         if written is not None:
             return "written", int(written["payload"].get("items") or 0), 0
-        if self.cancelled.is_set():
+        if self.stopped:
             return "cancelled", 0, 0
         # Same authenticated Gmail API/account, GET-only full thread. Attachment
         # names are metadata, never a claim their contents were read/resolved.
@@ -418,16 +646,16 @@ class Watcher:
         thread_complete = (bool(thread_id) and not thread.get("nextPageToken") and
                            not any(row["body_truncated"] for row in shaped))
         if self.admin_selector is not None:
-            with self.admin_checkpoints.exclusive() as owned:
+            with self.admin_checkpoints.exclusive(token=locks[self.admin_checkpoints.root]) as owned:
                 if not owned:
                     return "deferred", 0, 0
-                admin_result = self._process_admin_semantic(message, thread, current, shaped, thread_complete, slot)
+                admin_result = self._process_admin_semantic(message, thread, current, shaped, thread_complete, slot, locks=locks)
             if admin_result is not None:
                 return admin_result
         source = gmail.semantic_observation_envelope(message, thread, self.now().isoformat(), account_ref=self._account_scope())
         ingest = self.core.ingest(source)
         if ingest.get("status") not in contracts.SPOOL_RELEASABLE or not ingest.get("receipt_id"):
-            self._note_failure(slot, latest_id, "semantic_observation", "source_not_accepted", park=True)
+            self._note_failure(slot, latest_id, "semantic_observation", "source_not_accepted", park=True, locks=locks)
             return "rejected", 0, 0
         ver_key = mail_processing.stage_key(slot, "verified", rule_version=semantic_mail.RULE_VERSION)
         verified = cp.load_stage(ver_key)
@@ -461,29 +689,29 @@ class Watcher:
                            "body_complete": not current["body_truncated"] and not quote_unsupported, "attachments": current["attachments"]}
             thread_context = {"complete": thread_complete, "scope_resolved": scope_ok,
                               "messages": shaped, "classes": classes, "context": context}
-            if self.cancelled.is_set():
+            if self.stopped:
                 return "cancelled", 0, 0
             candidate = semantic_mail.build_proposal(observation, thread_context, basis["subject_candidates"], self.model,
                                                      request_key=basis["request_key"])
             verified = {"stage": "verified", "payload": {"candidate": candidate, "receipt_id": ingest["receipt_id"],
                 "pending_usage": list(candidate["usage"]), "source_hash": source["content_hash"]}}
-            cp.save_stage(ver_key, "verified", verified["payload"])
-        self._flush_usage(ver_key, verified)
+            cp.save_stage(ver_key, "verified", verified["payload"], token=locks[cp.root])
+        self._flush_usage(ver_key, verified, locks=locks)
         candidate = verified["payload"]["candidate"]
         proposal = candidate["proposal"]
-        if self.cancelled.is_set():
+        if self.stopped:
             return "cancelled", 0, 0
         if self._withdrawn(latest_id):
-            self._note_failure(slot, latest_id, "semantic_apply", "withdrawn", park=False)
+            self._note_failure(slot, latest_id, "semantic_apply", "withdrawn", park=False, locks=locks)
             return "withdrawn", 0, 0
         if proposal is None:
             why = ",".join(candidate["unresolved"]) or "no_material_change"
             if not candidate["unresolved"] and not candidate["effects"]:
                 cp.save_stage(self._receipt_key(slot), "core_written", {"message_id": latest_id, "items": 0,
-                    "reason": "no_material_change", "at": self.now().isoformat()})
-                self._discard(slot, mail_processing.TEMPORARY + ("failed",))
+                    "reason": "no_material_change", "at": self.now().isoformat()}, token=locks[cp.root])
+                self._discard(slot, mail_processing.TEMPORARY + ("failed",), locks=locks)
                 return "written", 0, 0
-            self._note_failure(slot, latest_id, "semantic_review", why, park=True)
+            self._note_failure(slot, latest_id, "semantic_review", why, park=True, locks=locks)
             self._semantic_reviews.append({"message_id": latest_id, "reason": why, "candidate": candidate})
             return "review_pending", 0, 0
         # The Core host reconstructs source/key/hash from this REAL receipt.
@@ -493,25 +721,26 @@ class Watcher:
             "effects": proposal["effects"]}, scope=self.semantic_selector)
         if receipt.get("applied") is not True:
             why = receipt.get("reason") or "interpretation_refused"
-            self._note_failure(slot, latest_id, "semantic_review", why, park=True)
+            self._note_failure(slot, latest_id, "semantic_review", why, park=True, locks=locks)
             self._semantic_reviews.append({"message_id": latest_id, "reason": why, "candidate": candidate})
             return "review_pending", 0, 0
         cp.save_stage(self._receipt_key(slot), "core_written", {"message_id": latest_id, "items": len(proposal["effects"]),
             "request_key": receipt["request_key"], "proposal_hash": receipt["proposal_hash"], "receipt": receipt,
-            "rule_version": semantic_mail.RULE_VERSION, "at": self.now().isoformat()})
-        self._discard(slot, mail_processing.TEMPORARY + ("failed",))
+            "rule_version": semantic_mail.RULE_VERSION, "at": self.now().isoformat()}, token=locks[cp.root])
+        self._discard(slot, mail_processing.TEMPORARY + ("failed",), locks=locks)
         if self.admin_checkpoints is not None:
-            with self.admin_checkpoints.exclusive() as owned:
+            with self.admin_checkpoints.exclusive(token=locks[self.admin_checkpoints.root]) as owned:
                 if owned:
-                    self.admin_checkpoints.discard(slot, mail_processing.TEMPORARY)
+                    self.admin_checkpoints.discard(slot, mail_processing.TEMPORARY, token=locks[self.admin_checkpoints.root])
         return "written", len(proposal["effects"]), 0
 
-    def _admin_review(self, slot, message_id, why, candidate):
-        self._note_failure(slot, message_id, 'admin_review', why, park=True)
+    def _admin_review(self, slot, message_id, why, candidate, *, locks=None):
+        self._validate_locks(locks)
+        self._note_failure(slot, message_id, 'admin_review', why, park=True, locks=locks)
         self._semantic_reviews.append({'message_id':message_id,'reason':why,'candidate':candidate})
         return 'review_pending',0,0
 
-    def _process_admin_semantic(self, message, thread, current, shaped, thread_complete, slot):
+    def _process_admin_semantic(self, message, thread, current, shaped, thread_complete, slot, *, locks=None):
         """D18 actual authorized Case read -> producer -> ONE final source envelope.
 
         Original fact/envelope/operation/CAS/key survive network or ambiguous
@@ -519,13 +748,14 @@ class Watcher:
         socket route is explicit; unavailable shared routing remains a blocker.
         Non-admin output falls through to the unchanged S2 mail basis/apply route.
         """
+        self._validate_locks(locks)
         from assisthub_core.interpretation import validate_student_pack
         config=validate_student_pack(self.student_pack)
         grant=config['admin_grants'].get(self.admin_selector)
         if grant is None or 'read_admin_case' not in grant['operations']:
-            return self._admin_review(slot,message['id'],'admin_read_grant_unavailable',None)
+            return self._admin_review(slot,message['id'],'admin_read_grant_unavailable',None, locks=locks)
         if grant['mail_account_ref']!=self._account_scope():
-            return self._admin_review(slot,message['id'],'admin_mailbox_authority_unavailable',None)
+            return self._admin_review(slot,message['id'],'admin_mailbox_authority_unavailable',None, locks=locks)
         binding={k:grant[k] for k in ('owner_ref','scope')}
         cp=self.admin_checkpoints
         key=mail_processing.stage_key(slot,'verified',rule_version=semantic_mail.ADMIN_RULE_VERSION)
@@ -561,7 +791,7 @@ class Watcher:
                          'attachments':current['attachments']}
             thread_context={'complete':thread_complete,'scope_resolved':scope_ok,'case_candidates_complete':len(rows)<=128,
                             'messages':shaped,'classes':classes}
-            if self.cancelled.is_set():return 'cancelled',0,0
+            if self.stopped:return 'cancelled',0,0
             candidate=semantic_mail.build_admin_observation(observation,thread_context,rows[:128],self.model)
             source=gmail.semantic_observation_envelope(message,thread,self.now().isoformat(),
                        account_ref=self._account_scope(),admin_candidate=candidate)
@@ -574,40 +804,40 @@ class Watcher:
                     fact['phase'],'set_admin_phase')
                 original.update(operation=operation,expected_case_version=target['version'],
                     request_key=semantic_mail.admin_observation_request_key(source,fact['case_id'],operation,**binding))
-            cp.save_stage(key,'verified',original);record={'stage':'verified','payload':original}
+            cp.save_stage(key,'verified',original, token=locks[cp.root]);record={'stage':'verified','payload':original}
         original=record['payload'];candidate=original['candidate'];source=original['source']
         if original['binding']!=binding:
-            return self._admin_review(slot,message['id'],'admin_original_binding_changed',candidate)
+            return self._admin_review(slot,message['id'],'admin_original_binding_changed',candidate, locks=locks)
         # Never reingest a saved old envelope to manufacture a current revision.
         if (source['payload']['body_hash']!=contracts.content_hash(message.get('payload') or {}) or
             source['payload']['thread_hash']!=contracts.content_hash(thread)):
-            return self._admin_review(slot,message['id'],'admin_source_changed',candidate)
-        self._flush_usage(key,record,checkpoints=cp)
+            return self._admin_review(slot,message['id'],'admin_source_changed',candidate, locks=locks)
+        self._flush_usage(key,record,checkpoints=cp, locks=locks)
         fact=candidate['admin_observation']
         if fact is None and not candidate['unresolved']:
             return None  # explicit non-admin; original S2 consumer remains intact
-        if self.cancelled.is_set():return 'cancelled',0,0
+        if self.stopped:return 'cancelled',0,0
         if self._withdrawn(message['id']):return 'withdrawn',0,0
         if 'ingest' not in original:
             ingest=self.core.ingest(source)
             if ingest.get('status') not in contracts.SPOOL_RELEASABLE or not ingest.get('receipt_id'):
-                return self._admin_review(slot,message['id'],'admin_source_not_accepted',candidate)
-            original['ingest']=ingest;cp.save_stage(key,'verified',original)
+                return self._admin_review(slot,message['id'],'admin_source_not_accepted',candidate, locks=locks)
+            original['ingest']=ingest;cp.save_stage(key,'verified',original, token=locks[cp.root])
         if fact is None:
-            return self._admin_review(slot,message['id'],','.join(candidate['unresolved']) or 'admin_unresolved',candidate)
+            return self._admin_review(slot,message['id'],','.join(candidate['unresolved']) or 'admin_unresolved',candidate, locks=locks)
         operation=original['operation']
         if operation not in grant['operations']:
-            return self._admin_review(slot,message['id'],'admin_operation_grant_unavailable',candidate)
+            return self._admin_review(slot,message['id'],'admin_operation_grant_unavailable',candidate, locks=locks)
         if 'proposal' not in original:
             snapshot=self.semantic_core.service('student_admin','read_admin_case',{'case_id':fact['case_id']},scope=self.admin_selector)
             case=snapshot.get('case') or {}
             if (case.get('case_id')!=fact['case_id'] or case.get('version')!=original['expected_case_version'] or
                 case.get('lifecycle')!='open' or any(case.get(k)!=v for k,v in binding.items())):
-                return self._admin_review(slot,message['id'],'admin_target_changed',candidate)
+                return self._admin_review(slot,message['id'],'admin_target_changed',candidate, locks=locks)
             phase=snapshot.get('phase_context')
             phase_version=0 if phase is None else phase.get('version')
             if type(phase_version) is not int or phase_version<0 or (phase is not None and phase_version==0):
-                return self._admin_review(slot,message['id'],'admin_phase_CAS_unavailable',candidate)
+                return self._admin_review(slot,message['id'],'admin_phase_CAS_unavailable',candidate, locks=locks)
             args={'case_id':fact['case_id'],'expected_case_version':original['expected_case_version'],
                   'expected_phase_version':phase_version,'receipt_id':original['ingest']['receipt_id']}
             if operation=='set_admin_phase':args['phase']=fact['phase']
@@ -619,36 +849,38 @@ class Watcher:
                 for kind,field,wanted in (('task','title',fact['supplement_title']),('waiting','counterparty',fact['counterparty'])):
                     items=[step['item'] for step in snapshot['steps'] if step.get('object_kind')==kind and
                            step.get('item',{}).get(field)==wanted]
-                    if len(items)!=1:return self._admin_review(slot,message['id'],'admin_supplement_mapping_unresolved',candidate)
+                    if len(items)!=1:return self._admin_review(slot,message['id'],'admin_supplement_mapping_unresolved',candidate, locks=locks)
                     item=items[0];matches[kind+'_id']=item[kind+'_id'];matches['expected_'+kind+'_version']=item['version']
                 args.update(matches)
             original['proposal']={'domain':'student_admin','operation':operation,'args':args,'selector':self.admin_selector}
-            cp.save_stage(key,'verified',original)  # ORIGINAL CAS/operation before any effect
+            cp.save_stage(key,'verified',original, token=locks[cp.root])  # ORIGINAL CAS/operation before any effect
         proposal=original['proposal']
         receipt=self.semantic_core.service(proposal['domain'],proposal['operation'],proposal['args'],scope=proposal['selector'])
         if receipt.get('applied') is not True:
-            return self._admin_review(slot,message['id'],receipt.get('reason') or 'admin_effect_refused',candidate)
+            return self._admin_review(slot,message['id'],receipt.get('reason') or 'admin_effect_refused',candidate, locks=locks)
         self.checkpoints.save_stage(self._receipt_key(slot),'core_written',{'message_id':message['id'],'items':1,
-            'request_key':original['request_key'],'receipt':receipt,'rule_version':semantic_mail.ADMIN_RULE_VERSION,'at':self.now().isoformat()})
-        self._discard(slot,mail_processing.TEMPORARY+('failed',))
-        cp.discard(slot,mail_processing.TEMPORARY)
+            'request_key':original['request_key'],'receipt':receipt,'rule_version':semantic_mail.ADMIN_RULE_VERSION,'at':self.now().isoformat()}, token=locks[self.checkpoints.root])
+        self._discard(slot,mail_processing.TEMPORARY+('failed',), locks=locks)
+        cp.discard(slot,mail_processing.TEMPORARY, token=locks[cp.root])
         return 'written',1,0
 
-    def read_university(self, message_ids, since=None, reanalysis=None):
+    def read_university(self, message_ids, since=None, reanalysis=None, *, locks=None):
         """Read university mail through the staged path. ``reanalysis`` (a reason) is the
         explicit reanalysis CLI: read marks are ignored for selection and state.json is
         neither consulted for skipping nor written."""
-        ids = sorted(set(message_ids))
-        if not ids:
-            return {"read": 0}
-        if self.model is None:
-            return {"read": 0, "reading_skipped": len(ids), "reason": "no model key"}
-        with self.checkpoints.exclusive() as owned:
-            if not owned:
-                return {"read": 0, "busy": len(ids)}
-            return self._read_locked(ids, since, reanalysis)
+        with self.writer_fence(locks=locks) as locks:
+            if locks is None:
+                return ({"read": 0, "stopped": True} if self.stopped
+                        else {"read": 0, "busy": len(set(message_ids)) or 1})
+            ids = sorted(set(message_ids))
+            if not ids:
+                return {"read": 0}
+            if self.model is None:
+                return {"read": 0, "reading_skipped": len(ids), "reason": "no model key"}
+            return self._read_locked(ids, since, reanalysis, locks=locks)
 
-    def _read_locked(self, ids, since, reanalysis):
+    def _read_locked(self, ids, since, reanalysis, *, locks=None):
+        self._validate_locks(locks)
         self._account_scope()
         self._semantic_reviews = []
         persist = reanalysis is None
@@ -656,12 +888,12 @@ class Watcher:
             # Save retries before advancing history or doing model/ingest work. A failed
             # second pass must remain pending even if the history no longer mentions it.
             self.state.pending_ids.update(ids)
-            self.state.save()
+            self.state.save(token=locks[self.state_checkpoints.root])
         counts = dict.fromkeys(("read", "read_failed", "items", "stale", "deferred", "withdrawn", "cancelled",
                                 "parked", "rejected", "core_failed", "review_pending"), 0)
         seen_threads, retry_ids = set(), set()
         for message_id in ids:
-            if self.cancelled.is_set():
+            if self.stopped:
                 break
             try:
                 ref, thread_id = self._latest(message_id, seen_threads)
@@ -690,10 +922,10 @@ class Watcher:
             meta = {"subject": headers.get("subject") or "", "from": headers.get("from") or "",
                     "received_at": gmail._when(message)}
             try:
-                outcome, written, stale = self._process(message, thread_id, latest_id, meta, reanalysis)
+                outcome, written, stale = self._process(message, thread_id, latest_id, meta, reanalysis, locks=locks)
             except ModelError as exc:
                 counts["read_failed"] += 1
-                parked = self._note_failure(slot, latest_id, "model", str(exc)[:120])
+                parked = self._note_failure(slot, latest_id, "model", str(exc)[:120], locks=locks)
                 # Replace older refs by the latest id so a later pass cannot lose
                 # this retry while skipping another message in the same thread.
                 self.state.pending_ids.discard(message_id)
@@ -717,14 +949,14 @@ class Watcher:
                         self.state.read_threads[thread_id] = latest_id
                     self.state.pending_ids.discard(message_id)
                     self.state.pending_ids.discard(latest_id)
-                    self.state.save()
+                    self.state.save(token=locks[self.state_checkpoints.root])
                 continue
             counts[outcome] += 1
             if outcome in ("withdrawn", "rejected", "review_pending"):
                 self.state.pending_ids.discard(message_id)
                 self.state.pending_ids.discard(latest_id)
         if persist:
-            self.state.save()
+            self.state.save(token=locks[self.state_checkpoints.root])
         applied = None
         if counts["items"] and self.semantic_core is None:
             applied = self.core.tool("sync_email_items").get("data")
@@ -773,17 +1005,23 @@ class Watcher:
         found.sort(key=lambda c: (c["received_at"] or "", c["message_id"]))
         return {"candidates": found, "already_current": current, "excluded": excluded, "not_found": missing}
 
-    def backfill(self, days=None, since=None):
-        ids = self._list_university(days, since)
-        return dict(self.read_university(ids, since=since), found=len(ids))
+    def backfill(self, days=None, since=None, *, locks=None):
+        with self.writer_fence(locks=locks) as locks:
+            if locks is None:
+                return {"stopped": True} if self.stopped else {"busy": 1}
+            ids = self._list_university(days, since)
+            return dict(self.read_university(ids, since=since, locks=locks), found=len(ids))
 
-    def tick(self):
-        self._account_scope()
-        result = self.full_sync() if not self.state.history_id else self.incremental()
-        if result.get("full_sync") and self.state.pending_ids:
-            result.update(self.read_university(self.state.pending_ids))
-        self.state.save()
-        return result
+    def tick(self, *, locks=None):
+        with self.writer_fence(locks=locks) as locks:
+            if locks is None:
+                return {"stopped": True} if self.stopped else {"busy": 1}
+            self._account_scope()
+            result = self.full_sync(locks=locks) if not self.state.history_id else self.incremental(locks=locks)
+            if result.get("full_sync") and self.state.pending_ids:
+                result.update(self.read_university(self.state.pending_ids, locks=locks))
+            self.state.save(token=locks[self.state_checkpoints.root])
+            return result
 
 
 def account_scope(api):
@@ -854,6 +1092,20 @@ def main(argv=None):
     bounds.add_argument("--backfill-days", type=int)
     bounds.add_argument("--backfill-since", type=lambda value: uni_mail.since_date(value).isoformat())
     args = parser.parse_args(argv)
+    stop_state = CLIStopState()
+    final_result = {}
+    try:
+        with stop_signals(stop_state) as wakeup_reader:
+            code = _main_with_signals(args, stop_state, wakeup_reader, final_result)
+    except (GoogleError, GoogleUnknown, CoreError, CoreUnavailable, OSError) as exc:
+        _log(ok=False, error=str(exc)[:200])
+        return 1
+    if final_result:
+        _log(**final_result)
+    return code
+
+
+def _main_with_signals(args, stop_state, wakeup_reader, final_result):
     student_pack = None
     admin_enabled = args.student_runtime_config is not None or args.admin_selector is not None
     ordinary_socket = os.environ.get("ASSISTHUB_CORE_SOCKET", "/run/assisthub-core/core.sock")
@@ -875,50 +1127,80 @@ def main(argv=None):
         except (OSError, ValueError, TypeError, RuntimeError):
             _log(ok=False, error="student_runtime_unconfigured")
             return 2
-    try:
-        api = GoogleApi(_credentials())
-        if admin_enabled:
-            try:
-                account = gmail.normalize_account(account_scope(api))
-                contracts._require(account == student_pack['admin_grants'][args.admin_selector]['mail_account_ref'],
-                                   "student_runtime_mailbox_unverified")
-            except (GoogleError, GoogleUnknown, OSError, ValueError, TypeError, AttributeError):
-                _log(ok=False, error="student_runtime_mailbox_unverified")
-                return 2
-        else:
-            account = lambda: account_scope(api)
-        core = CoreClient(ordinary_socket)
-        state = State(state_path)
-    except (OSError, ValueError) as exc:
-        _log(ok=False, error=str(exc)[:200])
+    roots = [Path(state_path).parent / mail_processing.DIR_NAME]
+    if student_pack is not None:
+        roots.append(student_pack['checkpoint_dir'])
+    if stop_state.stopped:
+        _log(ok=False, error="mail_writer_cancelled")
         return 2
-    try:
-        model = DeepSeek()
-    except ValueError:
-        model = None
-    semantic_core = None
-    if args.semantic_mail:
-        if not host_socket:
-            _log(ok=False, error="semantic_mail_host_socket_unconfigured")
+    with mail_processing.exclusive_roots(roots) as locks:
+        if stop_state.stopped:
+            _log(ok=False, error="mail_writer_cancelled")
             return 2
-        semantic_core = CoreClient(host_socket)
-    watcher = Watcher(api, core, state, model, account=account,
-                      semantic_core=semantic_core, semantic_selector=args.semantic_selector,
-                      student_pack=student_pack, admin_selector=args.admin_selector)
-    if args.backfill_days is not None or args.backfill_since is not None:
-        _log(backfill=watcher.backfill(args.backfill_days, since=args.backfill_since))
-    while True:
+        if locks is None:
+            _log(ok=False, error="mail_writer_busy")
+            return 2
         try:
-            result = watcher.tick()
-            if args.once or result.get("changed") or result.get("full_sync"):
-                _log(ok=True, **result)
-        except (GoogleError, GoogleUnknown, CoreError, CoreUnavailable, OSError) as exc:
+            api = GoogleApi(_credentials())
+            if admin_enabled:
+                try:
+                    account = gmail.normalize_account(account_scope(api))
+                    contracts._require(account == student_pack['admin_grants'][args.admin_selector]['mail_account_ref'],
+                                       "student_runtime_mailbox_unverified")
+                except (GoogleError, GoogleUnknown, OSError, ValueError, TypeError, AttributeError):
+                    _log(ok=False, error="student_runtime_mailbox_unverified")
+                    return 2
+            else:
+                account = lambda: account_scope(api)
+            core = CoreClient(ordinary_socket)
+            state = State(state_path)
+        except (OSError, ValueError) as exc:
             _log(ok=False, error=str(exc)[:200])
+            return 2
+        try:
+            model = DeepSeek()
+        except ValueError:
+            model = None
+        semantic_core = None
+        if args.semantic_mail:
+            if not host_socket:
+                _log(ok=False, error="semantic_mail_host_socket_unconfigured")
+                return 2
+            semantic_core = CoreClient(host_socket)
+        watcher = Watcher(api, core, state, model, account=account,
+                          semantic_core=semantic_core, semantic_selector=args.semantic_selector,
+                          student_pack=student_pack, admin_selector=args.admin_selector, signal_state=stop_state)
+    try:
+        if watcher.stopped:
+            _log(ok=False, error="mail_writer_cancelled")
+            return 2
+        if args.backfill_days is not None or args.backfill_since is not None:
+            backfill = watcher.backfill(args.backfill_days, since=args.backfill_since)
+            _log(backfill=backfill)
+            if backfill.get('busy'):
+                return 2
+        while not watcher.stopped:
+            try:
+                result = watcher.tick()
+                if args.once:
+                    # Final success follows pass drain, outer release and signal
+                    # restoration. Continuous-mode records remain progress logs.
+                    final_result.update(dict(result, ok=not bool(result.get("busy"))))
+                elif result.get("changed") or result.get("full_sync") or result.get("busy"):
+                    _log(ok=not bool(result.get("busy")), **result)
+                if args.once and result.get('busy'):
+                    return 2
+            except (GoogleError, GoogleUnknown, CoreError, CoreUnavailable, OSError) as exc:
+                _log(ok=False, error=str(exc)[:200])
+                if args.once:
+                    return 1
             if args.once:
-                return 1
-        if args.once:
-            return 0
-        time.sleep(POLL_S)
+                return 0
+            watcher.wait_for_poll(POLL_S, wakeup_reader)
+        return 0
+    finally:
+        watcher.stop()
+        watcher.join()
 
 
 if __name__ == "__main__":
