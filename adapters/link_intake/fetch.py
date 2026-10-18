@@ -9,6 +9,9 @@ import codecs
 import errno
 import hashlib
 import http.client
+import json
+import subprocess
+import sys
 import ipaddress
 import os
 from pathlib import Path
@@ -200,8 +203,40 @@ class PinnedHTTPTransport:
             if sock is not None: sock.close()
             raise
 
-def system_resolver(host,port):
-    return tuple({row[4][0] for row in socket.getaddrinfo(host,port,type=socket.SOCK_STREAM)})
+def system_resolver(host,port,*,deadline=None):
+    """Bound the production stdlib DNS worker to the *same* absolute deadline.
+
+    A process, unlike a timed Python resolver thread, can be terminated on a
+    stuck libc getaddrinfo. No shell, credentials, custom resolver or host
+    header crosses this boundary. The parent still validates every resulting IP.
+    """
+    if deadline is None:
+        return tuple({row[4][0] for row in socket.getaddrinfo(host,port,type=socket.SOCK_STREAM)})
+    remaining=deadline-time.monotonic()
+    if remaining<=0:raise FetchError('request_deadline')
+    command=("import json,socket,sys\n"
+             "host,port=json.load(sys.stdin)\n"
+             "json.dump(sorted({r[4][0] for r in socket.getaddrinfo("
+             "host,port,type=socket.SOCK_STREAM)}),sys.stdout)\n")
+    try:
+        result=subprocess.run([sys.executable,'-I','-c',command],
+            input=json.dumps((host,port)),encoding='utf-8',stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,timeout=remaining,check=False)
+    except subprocess.TimeoutExpired:
+        raise FetchError('request_deadline') from None
+    except OSError:
+        raise FetchError('unsafe_url_or_dns') from None
+    if time.monotonic()>=deadline:raise FetchError('request_deadline')
+    if result.returncode!=0 or len(result.stdout)>8192:
+        raise FetchError('unsafe_url_or_dns')
+    try:
+        addresses=json.loads(result.stdout)
+        if (type(addresses) is not list or not addresses
+                or len(addresses)>64 or any(type(a) is not str for a in addresses)):
+            raise ValueError()
+        return tuple(addresses)
+    except (ValueError,TypeError):
+        raise FetchError('unsafe_url_or_dns') from None
 
 def open_transport(transport,url,addresses,deadline=None):
     """Propagate host deadlines through explicitly supporting policy wrappers.
@@ -262,12 +297,24 @@ class SecureFetcher:
             os.close(fd); raise FetchError('staging_changed')
         return fd
     def _addresses(self,url):
+        self._check_deadline()
         try:
             parsed=safe_url(url,ephemeral=True)
             host=parsed.hostname.encode('idna').decode('ascii')
             port=parsed.port or (443 if parsed.scheme=='https' else 80)
             try: ipaddress.ip_address(host); addresses=(host,)
-            except ValueError: addresses=tuple(self.resolver(host,port))
+            except ValueError:
+                if self.resolver is system_resolver and self.deadline is not None:
+                    addresses=tuple(system_resolver(host,port,deadline=self.deadline))
+                else:
+                    bounded=getattr(self.resolver,'resolve_with_deadline',None)
+                    if self.deadline is not None and callable(bounded):
+                        addresses=tuple(bounded(host,port,deadline=self.deadline))
+                    else:
+                        # Legacy host-injected resolvers keep their old ABI.
+                        # Their runtime is NOT a proven strict DNS time bound.
+                        addresses=tuple(self.resolver(host,port))
+            self._check_deadline()
             if not addresses: raise FetchError('unsafe_address')
             for value in addresses:
                 ip=ipaddress.ip_address(value)
