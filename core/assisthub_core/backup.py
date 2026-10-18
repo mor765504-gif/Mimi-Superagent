@@ -52,7 +52,12 @@ def snapshot(db_path, blob_dir, dest_dir, *, recovery_guard=None):
     controls = host_memory_paths(db_path)
     if guard is not None:
         controls += (guard.control_path, guard.authority.control_path)
-    if any(Path(dest_dir).resolve() == p.resolve() or Path(dest_dir).resolve() in p.resolve().parents
+    destination = Path(dest_dir).resolve()
+    # An offline seed may live inside staging without any continuity controls.
+    # Check leaf location as well as target, including dangling control links.
+    if any((p.exists() or p.is_symlink()) and any(
+            destination == location or destination in location.parents
+            for location in (p.parent.resolve() / p.name, p.resolve()))
            for p in controls):
         raise ValueError('memory_control_inside_snapshot_target')
     if guard is None:

@@ -121,11 +121,14 @@ so the old source cannot restart as current.
 `backup.snapshot` automatically finds the actual in-process host guard and holds
 its `snapshot_fence` across database/blob copying and publication proof. A trusted
 caller may pass `recovery_guard=...`; source database/blob bindings are checked.
-It refuses to include either control in the destination. A directly named
+It refuses existing controls (including symlink leaves) located in the
+destination, including custom guard authority/control paths. A temporary offline
+seed under the destination with neither control leaf is allowed; no control
+is copied into the package. A directly named
 controlled database with no bound guard refuses this snapshot entry point.
 An inode alias of an in-process live source is also refused, never downgraded to
 the offline API. B14's separate inactive-runtime/exclusive-lock seed-view offline
-backup path was not executed here; it remains a lower-level offline consumer,
+backup path remains a lower-level offline consumer,
 not a cross-process live guard port. Uncontrolled lower-level offline snapshots
 remain supported. Do not remove B14's offline runtime/lock checks.
 
@@ -168,7 +171,9 @@ and fsyncs this **target DB sibling**, never a package member:
   existing inspector. In particular, `restore_core_lark_isolated` currently
   relinks the staged DB into a second final root. B14 must publish/fsync a
   quarantine sibling bound to that FINAL database path **before** that relink
-  (or restore directly to the final path). Moving only SQLite/blobs drops the
+  (or restore directly to the final path). Its stage ownership list also omits
+  the new sibling: cleanup leaves the stage marker behind and reports
+  `cleanup_required`. Moving only SQLite/blobs drops the
   marker and would permit a trusted-adoption flag to misclassify those bytes.
   Inventory both stage/final controls with separate ownership; do not simply
   copy a marker whose `store_id` still names the stage. This consumer gap is

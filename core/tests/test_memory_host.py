@@ -324,6 +324,64 @@ class MemoryHostTests(unittest.TestCase):
         self.assertFalse(report['full_ready'])
         self.assertFalse(report['runtime_activated'])
 
+    def test_offline_seed_inside_package_without_controls_keeps_package_contract(self):
+        package = self.root/'package'
+        seed = package/'input/core.sqlite3'
+        source = self.root/'source.db'
+        with store.Store(source, self.root/'blobs'):
+            pass
+        seed.parent.mkdir(parents=True)
+        os.link(source, seed)
+        manifest = backup.snapshot(seed, self.root/'blobs', package)
+        self.assertEqual(set(manifest), {'contract_version', 'schema_version', 'created_at',
+                                        'blobs', 'row_counts'})
+        # The caller owns the temporary input; snapshot adds only the frozen set.
+        import shutil
+        shutil.rmtree(package/'input')
+        self.assertEqual({p.name for p in package.iterdir()}, {'core.db', 'manifest.json', 'blobs'})
+
+    def test_offline_seed_inside_package_refuses_existing_or_symlink_controls(self):
+        for index, kind in enumerate(('authority', 'control', 'dangling-link', 'outside-link')):
+            with self.subTest(kind=kind):
+                package = self.root/str(index)
+                seed = package/'input/core.sqlite3'
+                with store.Store(seed, self.root/(str(index)+'-blobs')):
+                    pass
+                authority, control = host_memory_paths(seed)
+                if kind == 'authority':
+                    authority.write_text('{}')
+                elif kind == 'control':
+                    control.write_text('{}')
+                else:
+                    control.symlink_to(self.root/'outside-control')
+                    if kind == 'outside-link':
+                        (self.root/'outside-control').write_text('{}')
+                with self.assertRaisesRegex(ValueError, 'memory_control_inside_snapshot_target'):
+                    backup.snapshot(seed, self.root/(str(index)+'-blobs'), package)
+                self.assertFalse((package/'manifest.json').exists())
+
+    def test_offline_control_beside_source_still_requires_current_authority(self):
+        source = self.root/'source.db'
+        with store.Store(source, self.root/'blobs'):
+            pass
+        authority, control = host_memory_paths(source)
+        for path in (authority, control):
+            with self.subTest(path=path.name):
+                path.write_text('{}')
+                with self.assertRaisesRegex(ServiceUnavailable, 'memory_current_authority_unavailable'):
+                    backup.snapshot(source, self.root/'blobs', self.root/'package')
+                path.unlink()
+        self.assertFalse((self.root/'package').exists())
+
+    def test_snapshot_refuses_existing_guard_controls_inside_destination(self):
+        package = self.root/'package'
+        host = self.host(memory_authority_path=package/'external-authority.json')
+        with self.assertRaisesRegex(ValueError, 'memory_control_inside_snapshot_target'):
+            backup.snapshot(host.store.db_path, host.store.blob_dir, package)
+        with self.assertRaisesRegex(ValueError, 'memory_control_inside_snapshot_target'):
+            backup.snapshot(host.store.db_path, host.store.blob_dir, self.root)
+        self.assertFalse((package/'manifest.json').exists())
+
     def test_restore_quarantine_adoption_refusal_and_exclusive_reconciled_successor(self):
         host=self.host();port=self.port(host)
         port('upsert_context',dict(subject_key='secret',summary='withdraw me'))
