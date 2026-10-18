@@ -1,0 +1,5 @@
+name: wecom_chat_guard
+version: "1.0.0"
+description: "Deny private tools in WeCom groups using trusted per-turn chat context."
+provides_hooks:
+  - pre_tool_call

@@ -140,6 +140,12 @@ fi
 
 sec sre collector
 install -m 0644 "$NEW"/sre/state/*.py /usr/local/lib/sre/state/
+# The separately installed agent imports notifications from its script directory.
+install -d -m 0755 /usr/local/lib/sre/agent/adapters/notify /usr/local/lib/sre/agent/adapters/lark_status /usr/local/lib/sre/agent/deploy/hermes
+install -m 0644 "$NEW/adapters/__init__.py" /usr/local/lib/sre/agent/adapters/
+install -m 0644 "$NEW"/adapters/notify/*.py /usr/local/lib/sre/agent/adapters/notify/
+install -m 0644 "$NEW"/adapters/lark_status/*.py /usr/local/lib/sre/agent/adapters/lark_status/
+install -m 0644 "$NEW/deploy/hermes/wecom_cards.py" /usr/local/lib/sre/agent/deploy/hermes/
 for f in /usr/local/lib/sre/state/*.py; do cmp -s "$f" "$NEW/sre/state/$(basename "$f")" || echo "sre mismatch: $f"; done
 systemctl start sre-state.service; echo "sre-state run: $?"
 

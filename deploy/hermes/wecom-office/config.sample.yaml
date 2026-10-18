@@ -1,0 +1,35 @@
+# New isolated profile, never an overlay on default's private config.
+# Bot B credentials are host-provided through wecom-office.env; no secrets here.
+toolsets: [web]
+platform_toolsets:
+  wecom: [web]
+mcp_servers: {}
+context:
+  engine: compressor
+memory:
+  memory_enabled: false
+  user_profile_enabled: false
+  provider: ""
+plugins:
+  enabled: [wecom_chat_guard]
+  entries:
+    wecom_chat_guard:
+      settings:
+        public_tools: [web_search, web_extract]
+        require_wecom_context: true
+platforms:
+  wecom:
+    enabled: true
+    dm_policy: disabled
+    group_policy: allowlist
+    # Template only: render_config.py reads this env and emits a concrete list.
+    # The snapshot gateway loader does NOT expand ${VAR} in platform settings.
+    group_allow_from: "${ASSISTHUB_WECOM_GROUP_CHAT_IDS}"
+display:
+  platforms:
+    wecom:
+      tool_progress: "off"
+streaming:
+  enabled: true
+onboarding:
+  profile_build: "off"

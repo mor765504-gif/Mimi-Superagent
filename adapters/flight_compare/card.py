@@ -57,3 +57,11 @@ def render_comparison(snapshot,actions=None,notification=None):
     if remaining>0:md(f'另外保留 {remaining} 个报价；询问“全部结果”查看。')
     if q.get('unsearched_combinations'):md(f"日期/机场预算外组合 {len(q['unsearched_combinations'])} 组，未查询。")
     return {'config':{'wide_screen_mode':True},'header':{'title':{'tag':'plain_text','content':'勤俭持家的秘秘 · '+('待确认机会' if notification and notification.get('notification_kind')=='conditional_opportunity' else '机票比价')},'template':'blue'},'elements':elements}
+
+
+def render_wecom_decision(snapshot, actions, notification=None, *, builder=None):
+    """Build the B3 WeCom card, with an override retained for callers/tests."""
+    if builder is None:
+        from deploy.hermes.wecom_cards import frugal_decision_card
+        builder = frugal_decision_card
+    return builder(snapshot, actions, notification)

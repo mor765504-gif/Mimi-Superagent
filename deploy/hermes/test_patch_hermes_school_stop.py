@@ -33,7 +33,9 @@ class SchoolStopTests(unittest.TestCase):
     def setUpClass(cls):
         cls.source_path = Path(os.environ['HERMES_STOP_SOURCE_FILE'])
         cls.deployed_source = cls.source_path.read_text(encoding='utf-8')
-        cls.source = cls.deployed_source.replace(patcher.ANCHOR + patcher.V2_BLOCK, patcher.ANCHOR, 1)
+        cls.source = cls.deployed_source
+        for block in (patcher.BLOCK, patcher.V3_BLOCK, patcher.V2_BLOCK):
+            cls.source = cls.source.replace(patcher.ANCHOR + block, patcher.ANCHOR, 1)
         sys.path.insert(0, os.environ['HERMES_SOURCE_ROOT'])
         from gateway.config import Platform
         from gateway.platforms.base import MessageType
@@ -166,7 +168,7 @@ class SchoolStopTests(unittest.TestCase):
             patcher.patched_source(self.source.replace(patcher.ANCHOR,patcher.ANCHOR+patcher.LEGACY_BLOCK,1).replace('timeout=2.5','timeout=25'))
 
     def test_cli_writes_only_disposable_copy_and_check_does_not_write(self):
-        private = REPO/'.private'; private.mkdir(exist_ok=True)
+        private = HERE/'plugins/school_ingress/tests'
         with tempfile.TemporaryDirectory(dir=private) as temp:
             root = Path(temp); (root/'gateway').mkdir()
             target = root/'gateway/run_inbound.py'; target.write_text(self.source); target.chmod(0o640)
@@ -395,6 +397,50 @@ class SchoolStopTests(unittest.TestCase):
             self.assertFalse(self.default_bridge.cancelled(key))
         with self.default_core.store._lock:
             self.assertEqual(self.default_core.store.conn.execute('SELECT count(*) FROM p34_turns WHERE cancelled=1').fetchone()[0],0)
+
+
+
+class WecomStopWiringTests(unittest.TestCase):
+    """Execute the installed observer block; no socket/provider support fixtures."""
+    def test_wecom_stop_owner_profiles_and_admission_guards(self):
+        async def run(**changes):
+            source = SimpleNamespace(profile='school', platform=SimpleNamespace(value='wecom'))
+            event = SimpleNamespace(text='/stop', allow_gateway_control=True)
+            values = dict(is_internal=False)
+            values.update(changes)
+            source.profile = values.pop('profile', 'school')
+            source.platform.value = values.pop('platform', 'wecom')
+            event.allow_gateway_control = values.pop('control', True)
+            calls = []
+            async def invoke(*args, **kwargs): calls.append(kwargs)
+            runner = SimpleNamespace(_check_slash_access=lambda *a: values.get('denied'),
+                _session_key_for_source=lambda s: 'key', _is_session_running=lambda k: False)
+            lifecycle = ModuleType('hermes_cli.lifecycle'); lifecycle.ainvoke_hook = invoke
+            identity = ModuleType('gateway.session_identity')
+            identity.identity_of = lambda s: SimpleNamespace(runtime_profile=s.profile)
+            namespace = dict(asyncio=asyncio, logger=logging.getLogger(__name__))
+            exec('async def observe(self, event, source, is_internal):\n' + patcher.BLOCK, namespace)
+            with patch.dict(sys.modules, {'hermes_cli.lifecycle': lifecycle, 'gateway.session_identity': identity}):
+                await namespace['observe'](runner, event, source, values['is_internal'])
+            return calls, event
+        for profile in ('school', 'default'):
+            calls, event = asyncio.run(run(profile=profile))
+            self.assertEqual(len(calls), 1)
+            self.assertIs(calls[0]['native_stop_event'], event)
+            self.assertTrue(calls[0]['native_stop_admitted'])
+            self.assertEqual(calls[0]['platform'], 'wecom')
+        for change in ({'is_internal': True}, {'control': False}, {'denied': 'denied'},
+                       {'profile': 'wecom-office'}, {'platform': 'telegram'}):
+            self.assertEqual(asyncio.run(run(**change))[0], [])
+
+    def test_snapshot_v3_upgrade_idempotence_and_drift_refusal(self):
+        snapshot = Path.home() / 'Documents/Workspace/control-plane/refs/hermes-agent-hk-20261017'
+        source = (snapshot / 'gateway/run_inbound.py').read_text()
+        installed = patcher.patched_source(source)
+        self.assertIn('("feishu", "lark", "wecom")', installed)
+        self.assertEqual(patcher.patched_source(installed), installed)
+        with self.assertRaises(ValueError):
+            patcher.patched_source(installed.replace('timeout=2.5', 'timeout=25'))
 
 
 if __name__ == '__main__':

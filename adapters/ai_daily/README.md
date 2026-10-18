@@ -18,12 +18,13 @@ PYTHONPATH=core:. python3 -m adapters.ai_daily --feed-file saved.xml
 ... python3 -m adapters.ai_daily --send [--test]
 ```
 
-`--send` needs `ASSISTHUB_AI_DAILY_CHAT_ID`, `ASSISTHUB_AI_DAILY_STATE`, and `FEISHU_APP_ID` / `FEISHU_APP_SECRET` / `FEISHU_DOMAIN` (default `lark`) for the **AI日报 app**. Template: [deploy/systemd/ai-daily.env.example](../../deploy/systemd/ai-daily.env.example).
+`--send` defaults to the Lark backend and needs `ASSISTHUB_AI_DAILY_CHAT_ID`, `ASSISTHUB_AI_DAILY_STATE`, and `FEISHU_APP_ID` / `FEISHU_APP_SECRET` / `FEISHU_DOMAIN` (default `lark`) for the **AI日报 app**. Set `ASSISTHUB_AI_DAILY_BACKEND=wecom_webhook` to send to a WeCom group webhook instead; that path needs `ASSISTHUB_AI_DAILY_STATE` and `ASSISTHUB_WECOM_GROUP_WEBHOOK_URL`. `ASSISTHUB_AI_DAILY_WECOM_FORMAT` selects `markdown` (default) or `news`. The webhook URL is never printed or included in returned errors. The default invocation without `--send` remains a dry-run preview. Template: [deploy/systemd/ai-daily.env.example](../../deploy/systemd/ai-daily.env.example).
 
 ## Delivery rules
 
 - The issue usually lands about 09:45 UTC+8. The timer ticks at :20 and :50 from 09:50 to 13:50. Each tick before the issue appears is a quiet `not_published_yet`, and after 14:00 nothing is sent.
-- One card per local date. A send whose outcome is unknown (network, 5xx, rate limit) is retried on the next tick with the same Lark `uuid`, so it arrives at most once. A rejected send exits 1 and is not retried that day.
+- One delivery per local date. On Lark, a send whose outcome is unknown (network, 5xx, rate limit) is retried on the next tick with the same Lark `uuid`. For WeCom, an unknown outcome is recorded and is not resent automatically because the webhook has no idempotency key. A rejected send exits 1 and is not retried that day.
+- The WeCom sender limits requests to 20 per rolling minute and splits markdown below 4096 UTF-8 bytes at paragraph/line boundaries where possible, preserving links and inline code and re-fencing split code blocks. News is sent in batches of up to eight articles; titles and descriptions are truncated within their UTF-8 byte limits.
 - An unreadable feed is `feed_unavailable`, never an empty issue. An issue whose overview cannot be parsed (a changed page layout) is still sent: the card is orange and says to read the full text.
 - The Lark client and state store are shared with `adapters/lark_status`. The state file holds only delivery records.
 

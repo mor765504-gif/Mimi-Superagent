@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
-"""Real Hermes dispatch acceptance. No model calls; sends only with --send-test."""
+"""飞书历史验收脚本。
+
+Real Hermes dispatch acceptance. No model calls; sends only with --send-test."""
 import argparse
 import asyncio
 import contextvars
