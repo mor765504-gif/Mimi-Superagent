@@ -12,8 +12,7 @@ class IngressTests(unittest.TestCase):
         self.source = {'chat_type': 'dm', 'chat_id': 'synthetic-dm', 'session_id': 'synthetic-session',
                        'user_id': 'synthetic-owner', 'message_id': 'synthetic-event',
                        'profile': 'default', 'platform': 'wecom'}
-        self.binding = {'owner': 'synthetic-owner', 'school_owner': 'synthetic-owner',
-                        'school_chat': 'synthetic-dm', 'school_key_file': '/unused-test-key'}
+        self.binding = {'owner': 'synthetic-owner'}
         self.addCleanup(patch.stopall)
         patch.object(self.module, 'session_identity', side_effect=lambda: dict(self.source)).start()
         patch.object(self.module, 'binding', return_value=self.binding).start()
@@ -32,20 +31,10 @@ class IngressTests(unittest.TestCase):
             self.source = source
             self.assertEqual(self.module.pre_tool_call('mcp__mimi_desk__ask_frugal', {'task': 'x'})['action'], 'block')
 
-    def test_school_uses_existing_signer_and_payload_binding(self):
-        from adapters.secretary_school.turn_auth import TurnSigner, TurnVerifier
-        signer = TurnSigner(b's' * 32, owner='synthetic-owner', chat='synthetic-dm')
-        event = {'sender': 'synthetic-owner', 'chat': 'synthetic-dm', 'event_id': 'synthetic-event',
-                 'profile': 'secretary-school', 'text': 'original native text'}
-        with patch.object(self.module, 'current_event', return_value=event), \
-                patch.object(self.module, 'school_signer', return_value=signer):
-            result = self.module.pre_tool_call('mcp__mimi_desk__ask_school', {'task': 'learned facts', 'context': 'book one'})
-        self.assertEqual(result['action'], 'modify')
-        query = {'query': 'learned facts\n\nContext:\nbook one'}
-        verifier = TurnVerifier(b's' * 32, owner=event['sender'], chat=event['chat'])
-        self.assertEqual(verifier.verify(result['args']['_school_turn'], 'query_learned_material', query), event)
-        self.binding['school_chat'] = 'other-chat'
-        self.assertEqual(self.module.pre_tool_call('ask_school', {'task': 'x'})['action'], 'block')
+    def test_school_is_blocked_even_with_old_credentials(self):
+        for name in ('ask_school', 'mcp__mimi_desk__ask_school'):
+            result = self.module.pre_tool_call(name, {'task': 'query', '_school_turn': {'old': True}})
+            self.assertEqual(result['action'], 'block')
 
     def test_source_reads_contextvars_never_ambient_environment(self):
         # Mirrors the read-only snapshot's ContextVar API, no Hermes installation
@@ -65,5 +54,8 @@ class IngressTests(unittest.TestCase):
 
     def test_register_declares_supported_hooks(self):
         calls = []
-        self.module.register(SimpleNamespace(register_hook=lambda name, callback: calls.append(name)))
-        self.assertEqual(set(calls), {'pre_gateway_dispatch', 'pre_tool_call'})
+        factories = []
+        self.module.register(SimpleNamespace(register_hook=lambda name, callback: calls.append(name),
+            register_platform_handler=lambda name, callback: factories.append(name)))
+        self.assertEqual(set(calls), {'pre_tool_call'})
+        self.assertEqual(factories, ['api_server'])

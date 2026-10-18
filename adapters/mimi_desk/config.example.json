@@ -6,6 +6,5 @@
     "frugal": {"key_file": "/etc/assisthub-core/mimi-desk/frugal.key"},
     "link-intake": {"key_file": "/etc/assisthub-core/mimi-desk/link-intake.key"},
     "maint": {"key_file": "/etc/assisthub-core/mimi-desk/maint.key"}
-  },
-  "school": {"socket": "/run/assisthub-school/broker.sock"}
+  }
 }

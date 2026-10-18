@@ -4,7 +4,6 @@ import io
 import json
 import os
 from pathlib import Path
-import socketserver
 import socket
 import subprocess
 import sys
@@ -37,34 +36,10 @@ class HTTPHandler(BaseHTTPRequestHandler):
             self.wfile.write(response)
 
 
-class UnixHandler(socketserver.StreamRequestHandler):
-    def handle(self):
-        raw = self.rfile.readline()
-        if not raw:
-            return
-        request = json.loads(raw)
-        self.server.calls.append(request)
-        self.server.verifier.verify(request['credential'], request['tool'], request['arguments'])
-        time.sleep(self.server.delay)
-        with contextlib.suppress(BrokenPipeError):
-            self.wfile.write(json.dumps(self.server.response).encode() + b'\n')
-
-
-class ConnectedSocket(socket.socket):
-    """Exercise BrokerClient's real Unix wire over a preconnected local pair."""
-    def connect(self, address):
-        self.connected_address = address
-
-
-class BoundUnixServer(socketserver.ThreadingUnixStreamServer):
-    daemon_threads = True
-
-
 class DeskTests(unittest.TestCase):
     def setUp(self):
         self.module = importlib.import_module('adapters.mimi_desk.mcp_server')
         self.threads = []
-        self.broker_connection = None
         self.tmp = tempfile.TemporaryDirectory(prefix='b4-', dir='/tmp')
         self.addCleanup(self.tmp.cleanup)
         self.root = Path(self.tmp.name)
@@ -78,8 +53,8 @@ class DeskTests(unittest.TestCase):
             key.chmod(0o600)
             self.keys[profile] = key
         # No bind permission is needed for AF_UNIX socketpair. Only connection
-        # establishment is replaced; HTTP parsing, bytes, timeout and broker
-        # framing/signature verification all run against actual local sockets.
+        # establishment is replaced; HTTP parsing, bytes and timeout all run
+        # against actual local sockets.
         self.server = SimpleNamespace(calls=[], delay=0, status=200, response={
             'choices': [{'message': {'content': 'specialist answer'}, 'finish_reason': 'stop'}]})
         def connect(connection):
@@ -112,8 +87,6 @@ class DeskTests(unittest.TestCase):
                         'profile': 'default', 'platform': 'wecom'}
 
     def tearDown(self):
-        if self.broker_connection is not None:
-            self.broker_connection.close()
         for thread in self.threads:
             thread.join(timeout=1)
 
@@ -146,7 +119,6 @@ class DeskTests(unittest.TestCase):
             self.assertNotIn('model', body)  # Preserve profile routing.
             self.assertEqual(body['messages'][-1]['role'], 'user')
             self.assertIn('two adults', body['messages'][-1]['content'])
-            self.assertIn(self.session['session_id'], body['messages'][-1]['content'])
             self.assertEqual(body['metadata']['mimi_desk_source'], self.session)
             self.assertNotIn('X-Hermes-Session-Id', headers)  # No persisted cross-profile history.
 
@@ -213,67 +185,13 @@ class DeskTests(unittest.TestCase):
         self.assertEqual(self.call()['error']['code'], 'configuration_error')
         self.assertEqual(self.server.calls, [])
 
-    def school(self):
-        from adapters.secretary_school.turn_auth import TurnSigner, TurnVerifier
-        server = SimpleNamespace(calls=[], delay=0, server_address=str(self.root / 'b.sock'),
-                                 response={'status': 'ok', 'data': {'records': ['learned material']}})
-        server.verifier = TurnVerifier(b's' * 32, owner=self.session['user_id'], chat=self.session['chat_id'])
-        if self.bound_mode:
-            bound = BoundUnixServer(server.server_address, UnixHandler)
-            for key, value in vars(server).items():
-                setattr(bound, key, value)
-            server = bound
-            self.start_server(server)
-        else:
-            client, peer = socket.socketpair()
-            connected = ConnectedSocket(fileno=client.detach())
-            self.broker_connection = connected
-            self.addCleanup(connected.close)
-            def run():
-                with peer:
-                    UnixHandler(peer, ('local-socketpair', 0), server)
-            thread = threading.Thread(target=run, daemon=True)
-            self.threads.append(thread)
-            thread.start()
-            self.addCleanup(peer.close)
-            patch('adapters.secretary_school.broker.socket.socket', return_value=connected).start()
-        self.config['school'] = {'socket': server.server_address}
-        args = {'query': 'compare fares'}
-        event = {'sender': self.session['user_id'], 'chat': self.session['chat_id'],
-                 'profile': 'secretary-school', 'event_id': self.session['message_id'], 'text': 'original user query'}
-        credential = TurnSigner(b's' * 32, owner=event['sender'], chat=event['chat']).issue(
-            event, 'query_learned_material', args)
-        return server, credential
-
-    def test_school_uses_existing_signed_unix_broker_not_http(self):
-        server, credential = self.school()
-        result = self.call('ask_school', _school_turn=credential)
-        self.assertEqual(result['status'], 'ok')
-        self.assertEqual(result['data'], server.response)
-        request = server.calls[0]
-        self.assertEqual(request, {'tool': 'query_learned_material', 'arguments': {'query': 'compare fares'},
-                                   'credential': credential})
-        self.assertEqual(self.server.calls, [])
-
-    def test_school_requires_bound_credential_and_broker(self):
-        server, credential = self.school()
-        self.assertEqual(self.call('ask_school')['status'], 'refused')
-        self.assertEqual(self.call('ask_school', _school_turn=credential, task='changed')['status'], 'refused')
-        self.assertEqual(server.calls, [])
-
-    def test_school_timeout_is_structured_without_http_fallback(self):
-        server, credential = self.school()
-        server.delay = 0.4
-        result = self.call('ask_school', _school_turn=credential)
-        self.assertEqual(result['error']['code'], 'timeout')
-        self.assertEqual(self.server.calls, [])
-        self.assertEqual(len(server.calls), 1)
-
-    def test_broker_failed_receipt_is_not_success(self):
-        server, credential = self.school()
-        server.response = {'status': 'failed', 'data': None, 'error': 'denied'}
-        self.assertEqual(self.call('ask_school', _school_turn=credential)['error']['code'],
-                         'broker_refused_or_unavailable')
+    def test_school_is_not_discovered_and_stale_rpc_is_rejected(self):
+        desk = self.module.Desk(self.config)
+        names = {t['name'] for t in desk.handle({'id': 1, 'method': 'tools/list'})['result']['tools']}
+        self.assertNotIn('ask_school', names)
+        result = desk.handle({'id': 2, 'method': 'tools/call',
+                              'params': {'name': 'ask_school', 'arguments': {'task': 'query'}}})
+        self.assertEqual(result['error']['code'], -32602)
         self.assertEqual(self.server.calls, [])
 
     def test_mcp_discovery_protocol_and_invalid_requests(self):
@@ -311,4 +229,23 @@ class DeskTests(unittest.TestCase):
                                '--config', str(config)], input=json.dumps({'id': 1, 'method': 'tools/list'})+'\n',
                               text=True, capture_output=True, timeout=5, cwd=ROOT)
         self.assertEqual(proc.returncode, 0, proc.stderr)
-        self.assertEqual(len(json.loads(proc.stdout)['result']['tools']), 5)
+        self.assertEqual(len(json.loads(proc.stdout)['result']['tools']), 4)
+
+    def test_school_refused_before_any_transport_even_with_old_valid_credential(self):
+        from adapters.secretary_school.turn_auth import TurnSigner
+        event = {'sender': self.session['user_id'], 'chat': self.session['chat_id'],
+                 'profile': 'secretary-school', 'event_id': self.session['message_id'], 'text': 'original query'}
+        credential = TurnSigner(b's' * 32, owner=event['sender'], chat=event['chat']).issue(
+            event, 'query_learned_material', {'query': 'compare fares'})
+        with patch('adapters.secretary_school.broker.BrokerClient.call_sync', side_effect=AssertionError('broker attempted')):
+            result = self.call('ask_school', _school_turn=credential)
+        self.assertEqual(result['status'], 'refused')
+        self.assertEqual(result['error']['code'], 'school_direct_bot_required')
+        self.assertEqual(self.server.calls, [])
+
+    def test_card_payload_preserved_for_core_command_parser(self):
+        task = '/card button {"frugal_action_ref":"test-only"}'
+        self.assertEqual(self.call(task=task)['status'], 'ok')
+        body = self.server.calls[-1][2]
+        self.assertEqual(body['messages'][-1]['content'], task)
+        self.assertEqual(body['messages'][0]['role'], 'system')
