@@ -62,7 +62,8 @@ function processRegistry() {
 export function spoolManager(root) {
   processRegistry();
   // Lock-only initialization. Preserve existing host setgid/group permissions.
-  syncFs.mkdirSync(root, {recursive: true, mode: 0o2770});
+  // New directories use the process umask, without special bits.
+  syncFs.mkdirSync(root, {recursive: true});
   const resolved = syncFs.realpathSync(root);
   if (!managers.has(resolved)) managers.set(resolved, new SpoolManager(resolved));
   return managers.get(resolved);

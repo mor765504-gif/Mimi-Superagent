@@ -1,4 +1,7 @@
+import errno
+import importlib.util
 import os
+import stat
 import shutil
 import tempfile
 import time
@@ -162,6 +165,50 @@ if __name__ == "__main__":
 
 
 class SpoolFileModeTest(unittest.TestCase):
+    def test_hardened_mkdir_allows_both_python_writers_and_drain(self):
+        repo = Path(__file__).resolve().parents[2]
+        spec = importlib.util.spec_from_file_location(
+            "hardened_lean_spool", repo / "attendance/extractor/attendance/lean_spool.py")
+        standalone = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(standalone)
+        mkdir = os.mkdir
+
+        def hardened_mkdir(path, mode=0o777, *, dir_fd=None):
+            if mode & 0o6000:
+                raise PermissionError(errno.EPERM, "RestrictSUIDSGID", path)
+            return mkdir(path, mode, dir_fd=dir_fd)
+
+        for writer in ("adapter", "standalone"):
+            for existing in (False, True):
+                with self.subTest(writer=writer, existing=existing), tempfile.TemporaryDirectory() as tmp:
+                    root = Path(tmp) / "parent" / "spool"
+                    if existing:
+                        root.mkdir(parents=True)
+                        root.chmod(0o710)
+                        before = root.stat()
+                    old_umask = os.umask(0o027)
+                    try:
+                        with mock.patch.object(os, "mkdir", side_effect=hardened_mkdir) as calls:
+                            envelope = env("hardened")
+                            if writer == "standalone":
+                                standalone.append_envelope(root, "whatsapp", envelope)
+                                spool = FileSpool(root, "whatsapp")
+                            else:
+                                spool = FileSpool(root, "whatsapp")
+                                spool.append(envelope)
+                            core = FakeCore()
+                            self.assertEqual(spool.drain(core.submit), 1)
+                            self.assertEqual(spool.status()["queued"], 0)
+                            self.assertEqual(core.calls, [envelope])
+                            self.assertGreater(calls.call_count, 0)
+                        after = root.stat()
+                        self.assertEqual(stat.S_IMODE(after.st_mode),
+                                         stat.S_IMODE(before.st_mode) if existing else 0o750)
+                        if existing:
+                            self.assertEqual(after.st_gid, before.st_gid)
+                    finally:
+                        os.umask(old_umask)
+
     def test_spool_files_are_group_readable_for_the_drain(self):
         import stat, tempfile
         from adapters.spool.spool import FileSpool

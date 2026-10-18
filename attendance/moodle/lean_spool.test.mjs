@@ -57,6 +57,44 @@ for (const [label, moduleURL] of [
     try { await fn(root); } finally { await fs.rm(root, {recursive: true, force: true}); }
   };
 
+  test(`${label}: hardened mkdir permits append and preserves existing root permissions`, async () => temporary(async tmp => {
+    for (const existing of [false, true]) {
+      const root = path.join(tmp, existing ? "existing" : "parent/new");
+      if (existing) {
+        await fs.mkdir(root);
+        await fs.chmod(root, 0o710);
+      }
+      const before = existing ? await fs.stat(root) : null;
+      const mkdir = syncFs.mkdirSync;
+      let calls = 0;
+      syncFs.mkdirSync = (dir, options) => {
+        const mode = typeof options === "number" ? options : (options?.mode ?? 0o777);
+        if (mode & 0o6000) {
+          const error = new Error("RestrictSUIDSGID");
+          error.code = "EPERM";
+          throw error;
+        }
+        calls++;
+        return mkdir(dir, options);
+      };
+      syncBuiltinESMExports();
+      try {
+        const env = envelope();
+        const written = await api.appendEnvelope(root, "moodle", env);
+        await api.spoolManager(root).withRecovery(async () => {
+          assert.equal(await fs.readFile(written, "utf8"), api.canonicalJson(env));
+        });
+        assert.ok(calls > 0);
+        const after = await fs.stat(root);
+        assert.equal(after.mode & 0o7777, before ? before.mode & 0o7777 : 0o777 & ~process.umask());
+        if (before) assert.equal(after.gid, before.gid);
+      } finally {
+        syncFs.mkdirSync = mkdir;
+        syncBuiltinESMExports();
+      }
+    }
+  }));
+
   test(`${label}: unsafe numbers in nested payloads and blob refs fail before filesystem writes`, async () => temporary(async root => {
     for (const value of [NaN, Infinity, -Infinity, 0.00001, 1e-7, -3e-5, Number.MIN_VALUE]) {
       const payload = {nested: [{value}]};

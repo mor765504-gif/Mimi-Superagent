@@ -168,7 +168,8 @@ class _SpoolManager:
                     raise SpoolStopped("spool_stopped")
                 # Only lock initialization precedes acquisition. Never chmod an
                 # existing spool root: it may be a host-owned setgid directory.
-                self.root.mkdir(parents=True, exist_ok=True, mode=0o2770)
+                # New directories use the process umask, without special bits.
+                self.root.mkdir(parents=True, exist_ok=True)
                 lock = self.root / ".spool.lock"
                 flags = getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0)
                 created = False
