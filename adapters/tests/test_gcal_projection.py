@@ -1467,6 +1467,130 @@ class HostBindingTest(unittest.TestCase):
         # Exercise CLI credential construction, not only an injected client.
         self.assert_blocked('unavailable', client=None)
 
+    def test_identity_parent_symlink_into_state_directory_is_rejected(self):
+        self.path.write_text(json.dumps(bound_state()))
+        shutil.copy2(self.identity, self.path.parent / self.identity.name)
+        alias = self.tmp / 'identity-parent'
+        alias.symlink_to(self.path.parent, target_is_directory=True)
+        self.assert_blocked('unavailable', env=dict(
+            self.env, ASSISTHUB_GCAL_IDENTITY=str(alias / self.identity.name)))
+
+    def test_identity_parent_symlink_switched_before_open_is_rejected(self):
+        self.path.write_text(json.dumps(bound_state()))
+        shutil.copy2(self.identity, self.path.parent / self.identity.name)
+        alias = self.tmp / 'identity-parent'
+        alias.symlink_to(self.host, target_is_directory=True)
+        original_open = os.open
+        switched = []
+
+        def switch_parent(path, flags, *args, **kwargs):
+            if not switched:
+                alias.unlink()
+                alias.symlink_to(self.path.parent, target_is_directory=True)
+                switched.append(True)
+            return original_open(path, flags, *args, **kwargs)
+
+        with patch.object(cli.os, 'open', switch_parent):
+            self.assert_blocked('unavailable', env=dict(
+                self.env, ASSISTHUB_GCAL_IDENTITY=str(alias / self.identity.name)))
+        self.assertEqual(switched, [True])
+
+    def test_identity_resolved_parent_replaced_before_open_is_rejected(self):
+        self.path.write_text(json.dumps(bound_state()))
+        shutil.copy2(self.identity, self.path.parent / self.identity.name)
+        original_open = os.open
+        moved = self.tmp / 'original-host'
+        switched = []
+
+        def switch_parent(path, flags, *args, **kwargs):
+            if not switched:
+                self.host.rename(moved)
+                self.host.symlink_to(self.path.parent, target_is_directory=True)
+                switched.append(True)
+            return original_open(path, flags, *args, **kwargs)
+
+        with patch.object(cli.os, 'open', switch_parent):
+            self.assert_blocked('unavailable')
+        self.assertEqual(switched, [True])
+
+    def test_identity_inode_replaced_after_open_is_rejected(self):
+        self.path.write_text(json.dumps(bound_state()))
+        replacement = self.host / 'replacement.json'
+        shutil.copy2(self.identity, replacement)
+        original_open = os.open
+        replaced = []
+
+        def replace_identity(path, flags, *args, **kwargs):
+            fd = original_open(path, flags, *args, **kwargs)
+            if Path(path).name == self.identity.name and not replaced:
+                os.replace(replacement, self.identity)
+                replaced.append(True)
+            return fd
+
+        with patch.object(cli.os, 'open', replace_identity):
+            self.assert_blocked('unavailable')
+        self.assertEqual(replaced, [True])
+
+    def test_dry_run_binding_mismatch_is_rejected_without_http_or_state_write(self):
+        self.path.write_text(json.dumps(bound_state()))
+        self.provision(dict(SYNTHETIC_BINDING, host_ref='other-host'))
+        self.assert_blocked('mismatch', ())
+
+    def test_dry_run_missing_identity_is_rejected_without_http_or_state_write(self):
+        self.path.write_text(json.dumps(bound_state()))
+        self.identity.unlink()
+        self.assert_blocked('unavailable', ())
+
+    def test_dry_run_primary_is_rejected_without_http_or_state_write(self):
+        self.path.write_text(json.dumps(bound_state()))
+        self.provision(dict(SYNTHETIC_BINDING, calendar_id='primary'))
+        self.assert_blocked('unavailable', (), client=self.http.client('primary'), env=dict(
+            self.env, ASSISTHUB_GCAL_CALENDAR_ID='primary'))
+
+    def test_dry_run_client_target_mismatch_is_rejected_without_http_or_state_write(self):
+        self.path.write_text(json.dumps(bound_state()))
+        self.assert_blocked('mismatch', (), client=self.http.client('calendar-B'))
+
+    def test_dry_run_unbound_v1_requires_adoption_without_http_or_state_write(self):
+        for raw in (b'{"version":1,"events":{},"drift":{}}', b'{"events":{},"drift":{}}'):
+            with self.subTest(raw=raw):
+                self.path.write_bytes(raw)
+                self.assert_blocked('unbound', ())
+                self.assertFalse(Path(str(self.path) + '.pre-binding-v1').exists())
+
+    def test_dry_run_matching_binding_constructs_client_without_http_or_state_write(self):
+        self.path.write_text(json.dumps(bound_state(), indent=2))
+        before = self.path.read_bytes()
+        with patch.object(cli, 'CalendarClient', side_effect=lambda credentials, calendar_id:
+                          CalendarClient(credentials, calendar_id, http=self.http)) as constructor:
+            code, result = self.invoke((), client=None)
+        constructor.assert_called_once_with(self.client._creds, 'synthetic-calendar')
+        self.assertEqual(code, 0)
+        self.assertEqual(result, {'dry_run': True, 'desired': 1, 'ops': [
+            {'op': 'create', 'key': 'event:e1', 'summary': 'MGW3681 Tutorial（推断）'}]})
+        self.assertEqual(self.http.all_requests, [])
+        self.assertEqual(self.path.read_bytes(), before)
+        self.assertFalse(Path(str(self.path) + '.lock').exists())
+
+    def test_dry_run_invalid_state_is_rejected_without_http_or_state_write(self):
+        for raw in (b'{bad-json', b'{"version":99}', b'{"version":2,"binding":{}}'):
+            with self.subTest(raw=raw):
+                self.path.write_bytes(raw)
+                code, result = self.invoke(())
+                self.assertEqual((code, result['recovery']['status']), (2, 'incompatible'))
+                self.assertEqual(self.http.all_requests, [])
+                self.assertEqual(self.path.read_bytes(), raw)
+
+    def test_missing_state_directory_allows_valid_dry_run_and_first_use_adoption(self):
+        self.path.parent.rmdir()
+        code, result = self.invoke(())
+        self.assertEqual(code, 0)
+        self.assertTrue(result['dry_run'])
+        self.assertFalse(self.path.parent.exists())
+        self.assertEqual(self.invoke(('--adopt-binding',))[0], 0)
+        self.assertEqual(self.saved(), bound_state())
+        self.assertEqual(self.http.all_requests, [])
+
     def test_injected_host_provider_receives_actual_selected_client(self):
         seen = []
         def provider(selected):
@@ -1580,6 +1704,80 @@ class HostBindingTest(unittest.TestCase):
         self.assertEqual(self.http.all_requests, [])
         self.path.write_bytes(raw)
         self.assertEqual(self.invoke(('--adopt-binding',))[0], 0)
+
+    def test_legacy_backup_interrupted_write_can_retry_without_truncated_final(self):
+        raw = b'{"version":1,"events":{},"drift":{},"opaque":"preserve original bytes"}'
+        self.path.write_bytes(raw)
+        backup = Path(str(self.path) + '.pre-binding-v1')
+        original_fdopen = os.fdopen
+
+        class InterruptedWrite:
+            def __init__(self, stream):
+                self.stream = stream
+
+            def __enter__(self):
+                self.stream.__enter__()
+                return self
+
+            def __exit__(self, *args):
+                return self.stream.__exit__(*args)
+
+            def write(self, data):
+                self.stream.write(data[:len(data) // 2])
+                self.stream.flush()
+                raise OSError('synthetic interrupted backup write')
+
+        def interrupt(fd, mode, *args, **kwargs):
+            stream = original_fdopen(fd, mode, *args, **kwargs)
+            return InterruptedWrite(stream) if mode == 'wb' else stream
+
+        with patch.object(cli.os, 'fdopen', interrupt), self.assertRaises(OSError):
+            self.invoke(('--adopt-binding',))
+        self.assertEqual(self.path.read_bytes(), raw)
+        self.assertFalse(backup.exists())
+        self.assertEqual(self.http.all_requests, [])
+        self.assertEqual(self.invoke(('--adopt-binding',))[0], 0)
+        self.assertEqual(backup.read_bytes(), raw)
+        self.assertEqual(stat.S_IMODE(backup.stat().st_mode), 0o600)
+        self.assertEqual(self.saved()['opaque'], 'preserve original bytes')
+        self.assertEqual(list(self.path.parent.glob('*.tmp')), [])
+
+    def test_legacy_backup_is_linked_only_after_file_fsync_then_directory_fsync(self):
+        raw = b'{"version":1,"events":{},"drift":{}}'
+        backup = Path(str(self.path) + '.pre-binding-v1')
+        events = []
+        original_link, original_fsync = os.link, os.fsync
+
+        def synced(fd):
+            events.append('directory' if stat.S_ISDIR(os.fstat(fd).st_mode) else 'file')
+            return original_fsync(fd)
+
+        def linked(source, target, *args, **kwargs):
+            self.assertEqual(events, ['file'])
+            self.assertFalse(backup.exists())
+            self.assertEqual(Path(source).parent, backup.parent)
+            self.assertEqual(Path(source).read_bytes(), raw)
+            self.assertEqual(stat.S_IMODE(Path(source).stat().st_mode), 0o600)
+            events.append('link')
+            return original_link(source, target, *args, **kwargs)
+
+        with patch.object(cli.os, 'link', linked), patch.object(cli.os, 'fsync', synced):
+            cli.preserve_legacy(self.path, raw)
+        self.assertEqual(events, ['file', 'link', 'directory'])
+        self.assertEqual(backup.read_bytes(), raw)
+        self.assertEqual(list(self.path.parent.glob('*.tmp')), [])
+
+    def test_legacy_backup_retry_ignores_orphan_temp_and_preserves_matching_final(self):
+        raw = b'{"version":1,"events":{},"drift":{}}'
+        backup = Path(str(self.path) + '.pre-binding-v1')
+        orphan = backup.with_name(backup.name + '.orphan.tmp')
+        orphan.write_bytes(raw[:8])
+        cli.preserve_legacy(self.path, raw)
+        inode = backup.stat().st_ino
+        cli.preserve_legacy(self.path, raw)
+        self.assertEqual(backup.read_bytes(), raw)
+        self.assertEqual(backup.stat().st_ino, inode)
+        self.assertEqual(orphan.read_bytes(), raw[:8])
 
     def test_binding_adoption_cannot_be_combined_with_calendar_operations(self):
         for args in (('--adopt-binding', '--apply'), ('--adopt-binding', '--adopt', 'event:e1')):
