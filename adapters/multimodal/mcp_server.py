@@ -5,7 +5,7 @@ from dataclasses import replace
 from adapters.capability_contracts import CapabilityResult, MaterialRef
 from adapters.grounding.mcp_server import (
     _reply, bound, project, serve, tool, unavailable, validate_arguments)
-from . import host, intake, asr
+from . import host, intake, asr, vision
 from .service import ProcessingAuthorityUnavailable
 from .job_store import ProcessingJobStore, ProcessingClient
 
@@ -19,7 +19,7 @@ def tools_list():
                  {'material_ref': material, 'options': options}, ['material_ref']),
             tool('transcribe_audio', 'Transcribe original wav/mp3/flac/ogg audio with current MM-PROCESS/1 authority and durable host ports. Extracted m4a/aac/video tracks require a separate processing contract. Long jobs wait up to the host limit (default 600 s); retain job_ref and resume with the same material/options.',
                  {'material_ref': material, 'options': options}, ['material_ref']),
-            tool('inspect_visual', 'Image processing is unavailable until a separate exact processing contract is wired.',
+            tool('inspect_visual', 'Inspect an original image with current MM-PROCESS/1 authority and durable host ports. Retain job_ref to resume the same question/options without resending. Derived images and video frames are unsupported.',
                  {'material_ref': material, 'question': {'type': 'string'}, 'options': options}, ['material_ref', 'question']),
             tool('analyze_video', 'Video processing is unavailable until separate exact child-attempt processing contracts are wired.',
                  {'material_ref': material, 'question': {'type': 'string'}, 'options': options}, ['material_ref', 'question'])]
@@ -32,7 +32,7 @@ def call_tool(name, arguments, *, host_ctx=None):
     ctx = host.load_host_context() if host_ctx is None else host.load_host_context(env={}, trusted=host_ctx)
     clean=dict(arguments)
     processing_envelope=clean.pop('_processing_turn',None)
-    envelope=clean.pop('_material_turn',None) if ctx.get('material_authority_required') is True else None
+    envelope=clean.pop('_material_turn',None)
     args = validate_arguments(deepcopy(clean), specs[name]['inputSchema'], ctx)
     try:
         material = MaterialRef.from_dict(args['material_ref'])
@@ -48,14 +48,14 @@ def call_tool(name, arguments, *, host_ctx=None):
                 owner=ctx['owner_ref'],chat=ctx['chat_id'])
             # A read ticket never supplies the processing principal or task.
             ctx['material_read_guard']=guard
-            if name == 'transcribe_audio':
+            if name in ('transcribe_audio', 'inspect_visual'):
                 if guard.binding.get('task') != ctx.get('task_ref'):
                     raise PermissionError('processing_read_task_mismatch')
             else:
                 ctx['task_ref']=guard.binding['task']
-        # Native parsing remains local. PDF OCR, visual/video and derived child
+        # Native parsing remains local. PDF OCR, video and derived child
         # attempts need separately specified exact grants; never expose client.
-        if name != 'transcribe_audio':
+        if name not in ('transcribe_audio', 'inspect_visual'):
             ctx.update(client=None,pdf_ocr_enabled=False)
         registry = ctx.get('material_registry')
         if registry is not None:
@@ -70,18 +70,22 @@ def call_tool(name, arguments, *, host_ctx=None):
                 # OCR is unsupported here, a definite gap rather than an
                 # uncertain external outcome (the shared partial projection).
                 result = replace(result, status='unavailable')
-        elif name in ('inspect_visual', 'analyze_video'):
+        elif name == 'analyze_video':
             result = unavailable('processing_derived_attempts_unsupported')
         elif ctx.get('client') is None or ctx.get('binding', ctx.get('bailian_binding')) is None:
             result = unavailable('bailian_host_binding_unconfigured')
-        elif name == 'transcribe_audio':
+        elif name in ('transcribe_audio', 'inspect_visual'):
             normalized = deepcopy(dict(args, options=args.get('options', {})))
             store = ProcessingJobStore(ctx, material, name, normalized, processing_envelope)
             with store.invocation():
                 processing_ctx = dict(ctx, job_store=store, processing_job_store=store)
                 client = ProcessingClient(ctx['client'], store)
-                result = asr.transcribe_audio(material, normalized['options'],
-                    host_ctx=processing_ctx, client=client)
+                if name == 'transcribe_audio':
+                    result = asr.transcribe_audio(material, normalized['options'],
+                        host_ctx=processing_ctx, client=client)
+                else:
+                    result = vision.inspect_visual(material, normalized['question'], normalized['options'],
+                        host_ctx=processing_ctx, client=client)
                 # Includes evidence produced AFTER JobRunner's release callback.
                 result = store.release_final(result)
     except PermissionError:

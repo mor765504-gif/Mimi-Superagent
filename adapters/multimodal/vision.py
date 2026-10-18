@@ -4,6 +4,7 @@ Only M1 opens controlled originals. Provider I/O and usage go through the M2
 client and its injected sink. No model/endpoint fallback or image transforms.
 """
 import base64
+from dataclasses import replace
 from collections.abc import Mapping
 from datetime import date, datetime
 from decimal import Decimal, InvalidOperation
@@ -371,6 +372,20 @@ def _parse_result(response, *, material_ref, mode, protocol, model, metadata, di
 
 
 def _inspect(material_ref, question, options, *, host_ctx, client, mode):
+    processing_store = _host_value(host_ctx, 'processing_job_store')
+    job_ref = None
+    if processing_store is not None:
+        from .job_store import ProcessingClient
+        if (mode != 'vision' or not isinstance(client, ProcessingClient)
+                or client._store is not processing_store or processing_store._tool != 'inspect_visual'):
+            return _cap('unavailable', gaps=('processing_client_required',))
+        if not isinstance(options, Mapping):
+            return _cap('failed', gaps=('invalid_options',))
+        if 'job_ref' in options:
+            job_ref = options['job_ref']
+            if not isinstance(job_ref, str) or not job_ref.strip():
+                return _cap('failed', gaps=('invalid_options',))
+            options = {key: value for key, value in options.items() if key != 'job_ref'}
     if not _options_valid(options):
         return _cap('failed', gaps=('invalid_options',))
     if not isinstance(question, str) or not question.strip() or len(question) > 2000:
@@ -418,6 +433,8 @@ def _inspect(material_ref, question, options, *, host_ctx, client, mode):
     if not isinstance(binding, BailianBinding):
         return _cap('unavailable', metadata, ('invalid_provider_binding',))
     task_ref, attempt_id = (_host_value(host_ctx, key) for key in ('task_ref', 'attempt_id'))
+    if processing_store is not None:
+        attempt_id = processing_store.attempt_id
     if not all(isinstance(value, str) and value.strip() for value in (task_ref, attempt_id)):
         return _cap('needs_authorization', metadata, ('trusted_task_binding_required',))
     inline = 'data:' + metadata['mime'] + ';base64,' + base64.b64encode(image).decode('ascii')
@@ -434,6 +451,37 @@ def _inspect(material_ref, question, options, *, host_ctx, client, mode):
             'max_output_tokens': capability['max_output_tokens'], 'text': {'format': {'type': 'json_object'}}}
     task = dict(task_ref=task_ref, attempt_id=attempt_id, model_id=model,
                 data_category=_host_value(host_ctx, 'data_category', 'image'), payload=payload)
+    if processing_store is not None:
+        from .jobs import JobRunner, _fingerprint, _options_fingerprint
+        sink = _host_value(host_ctx, 'artifact_sink')
+        limit = _host_value(host_ctx, 'max_result_bytes', 8 * 1024 * 1024)
+        if not callable(sink) or type(limit) is not int or limit < 1:
+            return _cap('unavailable', gaps=('visual_host_capability_unavailable',))
+        task['options'] = dict(options)
+        client.validate(task, binding, asynchronous=False)
+        runner = JobRunner(client, processing_store, sink)
+        row = processing_store.load(attempt_id)
+        if row is not None:
+            job, meta = row
+            if (job.model != model or job.task_ref != task_ref or job.provider_job_id is not None
+                    or meta.get('asynchronous') is not False
+                    or meta.get('binding_fingerprint') != _fingerprint(binding)
+                    or meta.get('options_fingerprint') != _options_fingerprint(task)
+                    or meta.get('data_category') != task['data_category']):
+                raise PermissionError('processing_provider_binding_mismatch')
+        result = (runner.resume(attempt_id) if job_ref else runner.start(task, binding,
+            material_ref=material_ref, track_ids=[], asynchronous=False, max_result_bytes=limit))
+        # UNKNOWN, missing and denied jobs never reach conversion. JobRunner owns
+        # usage/artifact idempotency; do not run the standalone usage recorder.
+        if (result.status not in ('ok', 'partial') or not isinstance(result.data, Mapping)
+                or result.data.get('job', {}).get('state') != 'succeeded'
+                or not isinstance(result.data.get('provider_result'), Mapping)):
+            return result
+        converted = _parse_result(result.to_dict()['data']['provider_result'], material_ref=material_ref,
+            mode=mode, protocol=protocol, model=model, metadata=metadata, dimensions=dimensions,
+            threshold=threshold, options=options, max_tokens=capability['max_output_tokens'],
+            gaps=[*gaps, *result.gaps], usage_refs=result.usage_refs)
+        return replace(converted, job_ref=attempt_id)
     try:
         response = client.request(task, binding)
     except BailianError as error:

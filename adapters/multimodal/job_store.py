@@ -8,7 +8,7 @@ from .service import (ProcessingAuthority, ProcessingAuthorityUnavailable,
 
 
 class ProcessingJobStore:
-    """One real operation spans ASR conversion and final fenced publication.
+    """One real operation spans media conversion and final fenced publication.
 
     Runner operation scopes reuse that lease; no nested production operation.
     Only existing job metadata carries the immutable origin binding. No ticket,
@@ -205,11 +205,51 @@ class ProcessingClient:
         if task.get('attempt_id') != self._store.attempt_id:
             raise PermissionError('processing_attempt_mismatch')
         self._store._active(task['attempt_id'])
+        if self._store._tool == 'inspect_visual':
+            self._visual_task(task, binding)
+            return
+        if self._store._tool != 'transcribe_audio':
+            raise PermissionError('processing_operation_unsupported')
         if (task.get('task_ref') != self._store._ctx['task_ref'] or binding != self.binding
                 or task.get('model_id') not in ('qwen3-asr-flash', 'qwen3-asr-flash-filetrans')
                 or task.get('source_material_ref') is not None
                 or task.get('data_category') != self._store._ctx.get('data_category')
                 or canonical(task.get('options', {})) != canonical(self._store._arguments['options'])):
+            raise PermissionError('processing_provider_binding_mismatch')
+
+    def _visual_task(self, task, binding):
+        # This is deliberately a vision-specific exact payload validator. Do not
+        # widen ASR validation, accept arbitrary task attributes, or allow URLs /
+        # derived frames. Re-read the controlled original, including its digest.
+        import base64
+        import json
+        from .intake import _load_material
+        from .vision import _INSTRUCTIONS
+        store = self._store
+        ctx = store._ctx
+        model = ctx.get('visual_model_id')
+        capability = ctx.get('provider_capabilities', {}).get(model, {})
+        if (binding != self.binding or binding != ctx.get('bailian_binding')
+                or capability.get('protocol') != 'openai_chat'
+                or 'image' not in capability.get('input_modalities', ())):
+            raise PermissionError('processing_provider_binding_mismatch')
+        image, metadata, gaps = _load_material(store.material_ref, host_ctx=ctx)
+        if gaps or metadata['media_type'] not in ('png', 'jpeg', 'gif', 'tiff', 'webp'):
+            raise PermissionError('processing_material_mismatch')
+        options = deepcopy(store._arguments['options'])
+        options.pop('job_ref', None)
+        inline = 'data:' + metadata['mime'] + ';base64,' + base64.b64encode(image).decode('ascii')
+        expected = dict(task_ref=ctx['task_ref'], attempt_id=store.attempt_id,
+            model_id=model, data_category=ctx.get('data_category', 'image'), options=options,
+            payload={'messages': [
+                {'role': 'system', 'content': _INSTRUCTIONS + '\nCapability: vision. Options: '
+                    + json.dumps(options, ensure_ascii=False)},
+                {'role': 'user', 'content': [
+                    {'type': 'text', 'text': store._arguments['question']},
+                    {'type': 'image_url', 'image_url': {'url': inline}}]}],
+                'max_tokens': capability.get('max_output_tokens'),
+                'response_format': {'type': 'json_object'}})
+        if canonical(task) != canonical(expected):
             raise PermissionError('processing_provider_binding_mismatch')
 
     def request(self, task, binding):
@@ -218,11 +258,15 @@ class ProcessingClient:
         return self._client.request(task, binding)
 
     def submit(self, task, binding):
+        if self._store._tool != 'transcribe_audio':
+            raise PermissionError('processing_operation_unsupported')
         self._task(task, binding)
         self._store.check_provider('dispatch')
         return self._client.submit(task, binding)
 
     def poll(self, job_id, binding, **kwargs):
+        if self._store._tool != 'transcribe_audio':
+            raise PermissionError('processing_operation_unsupported')
         self._store.check_provider('resume')
         row = self._store.load(self._store.attempt_id)
         if row is None or row[0].provider_job_id != job_id or binding != self.binding:
@@ -230,6 +274,8 @@ class ProcessingClient:
         return self._client.poll(job_id, binding, **kwargs)
 
     def fetch_result(self, url, binding, **kwargs):
+        if self._store._tool != 'transcribe_audio':
+            raise PermissionError('processing_operation_unsupported')
         self._store.check_provider('resume')
         if binding != self.binding:
             raise PermissionError('processing_provider_binding_mismatch')

@@ -75,6 +75,19 @@ class Provider:
         return json.dumps({'transcripts': [{'text': 'SYNTHETIC PRIVATE TRANSCRIPT'}]}).encode()
 
 
+class VisualProvider(Provider):
+    def request(self, task, binding):
+        from .visual_fakes import response
+        self.calls += 1
+        self.usage_sink.reserve(task_ref=task['task_ref'], attempt_id=task['attempt_id'],
+            budget_ref=p.BUDGET_REF, model_id=task['model_id'])
+        self.usage_sink.claim_dispatch(task['attempt_id'])
+        self.after_request()
+        if self.ambiguous:
+            raise BailianError('provider_timeout', ambiguous=True, sent=True)
+        return response(model=task['model_id'])
+
+
 class ProcessingTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory(dir=Path(__file__).parent, prefix='processing-')
@@ -698,6 +711,278 @@ class ProcessingTests(unittest.TestCase):
         with self.assertRaises(PermissionError): guard.release()
         self.assert_denied(self.call({'job_ref': self.ctx['attempt_id']}))
         self.assertEqual(self.provider.calls, 1)
+
+
+class VisionProcessingTests(unittest.TestCase):
+    cap = ProcessingTests.cap
+    assert_denied = ProcessingTests.assert_denied
+
+    def setUp(self):
+        from .visual_fakes import png
+        import hashlib
+        ProcessingTests.setUp(self)
+        image = png()
+        self.ref = replace(self.ref, sha256=hashlib.sha256(image).hexdigest(),
+            mime='image/png', original_name='image.png', blob_ref='visual-image')
+        self.registry.register(self.ref, image, category='image')
+        self.provider = VisualProvider(self.budget)
+        self.provider.binding = replace(self.provider.binding,
+            allowed_model_ids=('qwen3-vl-plus', 'qwen3-vl-flash'), data_policy=('image',))
+        self.ctx.update(client=self.provider, binding=self.provider.binding,
+            bailian_binding=self.provider.binding, job_store=self.store,
+            visual_model_id='qwen3-vl-plus', provider_capabilities={
+                model: dict(input_modalities=['image'], protocol='openai_chat',
+                    max_image_bytes=100000, max_pixels=10000, max_output_tokens=1000)
+                for model in self.provider.binding.allowed_model_ids})
+
+    def call(self, options=None, *, question='Explain the second row.', **ctx):
+        return m.call_tool('inspect_visual', dict(material_ref=self.ref.to_dict(),
+            question=question, options=options or {}, _processing_turn={'synthetic': True}),
+            host_ctx=dict(self.ctx, **ctx))
+
+    def test_vision_mcp_disk_once_and_fresh_store_cached_resume(self):
+        self.authority.actions = ['dispatch', 'release']
+        with patch.object(self.store, 'claim_dispatch', wraps=self.store.claim_dispatch) as claim:
+            first = self.call()
+        self.assertEqual(claim.call_count, 1)
+        self.assertEqual(first['status'], 'ok', first)
+        cap = self.cap(first)
+        self.assertTrue(cap['evidence_refs'])
+        self.assertEqual(cap['data']['fields'][0]['text'], 'USD 12.50')
+        self.assertEqual(cap['job_ref'], self.ctx['attempt_id'])
+        job, meta = self.store.load(cap['job_ref'])
+        self.assertEqual(job.state, 'succeeded')
+        self.assertEqual(meta['processing_binding']['operation'], 'inspect_visual')
+        self.assertEqual(meta['material_ref'], self.ref.to_dict())
+        self.assertEqual(meta['processing_binding'], self.authority.events[0][1])
+        self.authority.actions = ['resume', 'release']
+        again = self.call({'job_ref': cap['job_ref']}, attempt_id='fresh-invocation',
+            job_store=p.MMJobStore(self.root, control_root=self.control))
+        self.assertEqual(again['status'], 'ok', again)
+        self.assertEqual(self.cap(again)['evidence_refs'], cap['evidence_refs'])
+        # Reusing the host attempt without an explicit selector is recovery too.
+        self.assertEqual(self.call()['status'], 'ok')
+        self.assertEqual((self.provider.calls, self.provider.polls, self.provider.fetches), (1, 0, 0))
+        self.assertEqual(len(self.budget.snapshot()['usage']), 1)
+        self.assertEqual(len(list(self.root.glob('result-*'))), 1)
+
+    def test_vision_unknown_missing_and_lost_row_never_resend(self):
+        self.provider.ambiguous = True
+        first = self.call()
+        self.assertEqual(first['status'], 'unknown', first)
+        attempt = self.ctx['attempt_id']
+        job, meta = self.store.load(attempt)
+        self.assertEqual(job.state, 'unknown')
+        self.assertIsNone(job.provider_job_id)
+        self.assertEqual(self.call()['capability_outcome'], 'unknown')
+        for selector in (attempt, 'missing'):
+            result = self.call({'job_ref': selector},
+                job_store=p.MMJobStore(self.root, control_root=self.control))
+            self.assertEqual(result['capability_outcome'], 'unknown', result)
+            self.assertFalse(self.cap(result).get('evidence_refs'))
+        # Simulate a lost job file: durable control claim still forbids replay.
+        with self.store.guard.writer():
+            with self.store.state.transaction(dict) as rows: rows.clear()
+        result = self.call(job_store=p.MMJobStore(self.root, control_root=self.control))
+        self.assertIn(result['status'], ('unavailable', 'unknown', 'needs_authorization'))
+        self.assertEqual((self.provider.calls, self.provider.polls, self.provider.fetches), (1, 0, 0))
+
+    def test_vision_changed_question_model_material_options_or_attempt_denied(self):
+        first = self.call()
+        self.assertEqual(first['status'], 'ok', first)
+        options = {'job_ref': self.ctx['attempt_id']}
+        self.assert_denied(self.call(options, question='A different question'))
+        self.assert_denied(self.call(options, visual_model_id='qwen3-vl-flash'))
+        self.assert_denied(self.call(dict(options, table_mode=True)))
+        ref = self.ref
+        self.ref = replace(ref, revision='different')
+        self.assert_denied(self.call(options))
+        self.ref = ref
+        self.authority.mutate = lambda b: dict(b, attempt_id='different')
+        self.assert_denied(self.call(options))
+        self.assertEqual(self.provider.calls, 1)
+
+    def test_vision_stale_epoch_grant_and_cached_revocation_denied(self):
+        first = self.call()
+        self.assertEqual(first['status'], 'ok', first)
+        options = {'job_ref': self.ctx['attempt_id']}
+        self.authority.mutate = lambda b: dict(b, store_epoch='stale-epoch')
+        self.assert_denied(self.call(options))
+        self.authority.mutate = lambda b: b
+        self.authority.revoked = True
+        self.assert_denied(self.call(options))
+        self.assertEqual(self.provider.calls, 1)
+
+    def test_vision_actual_epoch_rotation_requires_fresh_grant_without_rewrite(self):
+        first = self.call()
+        self.assertEqual(first['status'], 'ok', first)
+        attempt = self.ctx['attempt_id']
+        origin = deepcopy(self.store.load(attempt)[1]['processing_binding'])
+        old_epoch = origin['store_epoch']
+        with self.store.guard.snapshot_fence(recovery_id='vision-rotate', expected_epoch=old_epoch,
+                mode='reject', deadline=time.monotonic()+2): pass
+        options = {'job_ref': attempt}
+        self.authority.mutate = lambda b: dict(b, store_epoch=old_epoch)
+        self.assert_denied(self.call(options))
+        fresh = Authority()
+        fresh.actions = ['resume', 'release']
+        result = self.call(options, processing_authority=fresh,
+            job_store=p.MMJobStore(self.root, control_root=self.control))
+        self.assertEqual(result['status'], 'ok', result)
+        self.assertNotEqual(fresh.events[0][1]['store_epoch'], old_epoch)
+        self.assertEqual(self.store.load(attempt)[1]['processing_binding'], origin)
+        self.assertEqual(self.provider.calls, 1)
+
+    def test_vision_missing_port_envelope_read_only_and_asr_grant_zero_io(self):
+        self.assert_denied(self.call(processing_authority=None))
+        self.assert_denied(self.call(job_store=None))
+        self.assert_denied(m.call_tool('inspect_visual', dict(material_ref=self.ref.to_dict(),
+            question='q', _material_turn={'read': True}), host_ctx=self.ctx))
+        self.authority.actions = ['read']
+        self.assert_denied(self.call())
+        self.authority.actions = ['dispatch', 'release']
+        self.authority.mutate = lambda b: dict(b, operation='transcribe_audio')
+        self.assert_denied(self.call())
+        self.assertEqual(self.provider.calls, 0)
+        self.assertIsNone(self.store.load(self.ctx['attempt_id']))
+
+    def test_vision_revocation_after_conversion_suppresses_all_output(self):
+        from adapters.multimodal import vision
+        parse = vision._parse_result
+        converted = []
+        def revoke(*args, **kwargs):
+            result = parse(*args, **kwargs)
+            converted.append(result)
+            self.authority.revoked = True
+            return result
+        with patch.object(vision, '_parse_result', side_effect=revoke):
+            result = self.call()
+        self.assertEqual(self.provider.calls, 1)
+        self.assertEqual(len(converted), 1)
+        self.assertTrue(converted[0].evidence_refs)
+        self.assert_denied(result)
+        self.assertNotIn('USD 12.50', json.dumps(result))
+
+    def test_vision_mcp_always_injects_processing_client(self):
+        from adapters.multimodal import vision
+        from adapters.multimodal.job_store import ProcessingClient, ProcessingJobStore
+        real = vision.inspect_visual
+        observed = []
+        def inspect(*args, **kwargs):
+            self.assertIsInstance(kwargs['client'], ProcessingClient)
+            self.assertIsInstance(kwargs['host_ctx']['job_store'], ProcessingJobStore)
+            observed.append(True)
+            return real(*args, **kwargs)
+        with patch.object(vision, 'inspect_visual', side_effect=inspect):
+            result = self.call()
+        self.assertEqual(result['status'], 'ok', result)
+        self.assertEqual(observed, [True])
+        observed.clear()
+        with patch.object(vision, 'inspect_visual', side_effect=inspect):
+            result = m.call_tool('inspect_visual', dict(material_ref=self.ref.to_dict(),
+                question='q'), host_ctx=self.ctx)
+        self.assert_denied(result)
+        self.assertEqual(observed, [])
+        self.assertEqual(self.provider.calls, 1)
+
+    def test_vision_exact_task_validator_rejects_mutations_before_io(self):
+        from adapters.multimodal.job_store import ProcessingClient
+        request = ProcessingClient.request
+        for field in ('task_ref', 'attempt_id', 'model_id', 'data_category', 'question',
+                      'options', 'image', 'max_tokens', 'instructions', 'extra'):
+            with self.subTest(field=field):
+                observed = []
+                def mutate(client, task, binding):
+                    observed.append(True)
+                    task = deepcopy(task)
+                    if field in ('task_ref', 'attempt_id', 'model_id', 'data_category'):
+                        task[field] = 'other'
+                    elif field == 'question':
+                        task['payload']['messages'][1]['content'][0]['text'] = 'other'
+                    elif field == 'options': task['options'] = {'table_mode': True}
+                    elif field == 'image':
+                        task['payload']['messages'][1]['content'][1]['image_url']['url'] = 'data:image/png;base64,YQ=='
+                    elif field == 'max_tokens': task['payload']['max_tokens'] += 1
+                    elif field == 'instructions': task['payload']['messages'][0]['content'] = 'other'
+                    else: task['source_material_ref'] = self.ref.to_dict()
+                    return request(client, task, binding)
+                # Each denied send consumed its durable claim. Use fresh host attempts.
+                attempt = 'mutated-' + field
+                self.store.guard.authorize_attempt(attempt)
+                with patch.object(ProcessingClient, 'request', new=mutate):
+                    self.assert_denied(self.call(attempt_id=attempt))
+                self.assertEqual(observed, [True])
+                self.assertEqual(self.provider.calls, 0)
+
+    def test_vision_nonoriginal_material_and_video_remain_denied(self):
+        from .visual_fakes import png
+        ref = self.ref
+        self.ref = replace(ref, kind='web_snapshot', blob_ref='snapshot-image')
+        self.registry.register(self.ref, png(), category='image')
+        self.assert_denied(self.call())
+        self.ref = ref
+        # Video is never handed a provider-capable processing context.
+        result = m.call_tool('analyze_video', dict(material_ref=self.ref.to_dict(),
+            question='q', _processing_turn={'synthetic': True}), host_ctx=self.ctx)
+        self.assertEqual(result['status'], 'unavailable')
+        self.assertEqual(self.provider.calls, 0)
+
+    def test_vision_read_guard_cannot_supply_processing_task_or_permission(self):
+        case = self
+        class ReadGuard:
+            task = self.ctx['task_ref']
+            def __init__(self, *args, **kwargs):
+                self.binding = dict(owner='owner', chat='chat', task=self.task, selector='s')
+                self.query = dict(material=case.ref.to_dict(), action='read')
+            def check(self, material):
+                if material != case.ref: raise PermissionError()
+            def release(self): pass
+        with patch.object(p, 'MaterialReadGuard', ReadGuard):
+            self.assert_denied(self.call(material_authority_required=True,
+                material_authority_broker='synthetic', processing_authority=None))
+            self.assertEqual(self.provider.calls, 0)
+            ReadGuard.task = 'different-read-task'
+            self.assert_denied(self.call(material_authority_required=True,
+                material_authority_broker='synthetic'))
+            self.assertEqual(self.provider.calls, 0)
+            ReadGuard.task = self.ctx['task_ref']
+            self.assertEqual(self.call(material_authority_required=True,
+                material_authority_broker='synthetic')['status'], 'ok')
+            self.assertEqual(self.provider.calls, 1)
+
+    def test_vision_claim_then_revocation_blocks_send_without_reclaim(self):
+        claim = self.store.claim_dispatch
+        def revoke(attempt):
+            claim(attempt)
+            self.authority.revoked = True
+        with patch.object(self.store, 'claim_dispatch', side_effect=revoke) as called:
+            self.assert_denied(self.call())
+        self.assertEqual(called.call_count, 1)
+        self.assertEqual(self.provider.calls, 0)
+        self.authority.revoked = False
+        result = self.call(job_store=p.MMJobStore(self.root, control_root=self.control))
+        self.assertEqual(result['capability_outcome'], 'unknown', result)
+        self.assertEqual(self.provider.calls, 0)
+
+    def test_vision_proxy_rejects_child_async_poll_fetch_and_raw_client(self):
+        from adapters.multimodal import vision
+        from adapters.multimodal.job_store import ProcessingJobStore, ProcessingClient
+        args = dict(material_ref=self.ref.to_dict(), question='q', options={})
+        store = ProcessingJobStore(self.ctx, self.ref, 'inspect_visual', args, {'synthetic': True})
+        with store.invocation():
+            client = ProcessingClient(self.provider, store)
+            result = vision.inspect_visual(self.ref, 'q', {},
+                host_ctx=dict(self.ctx, processing_job_store=store), client=self.provider)
+            self.assertEqual(result.status, 'unavailable')
+            with self.assertRaises(PermissionError):
+                client.request(dict(attempt_id=store.attempt_id + ':frame'), client.binding)
+            with self.assertRaises(PermissionError): client.submit({}, client.binding)
+            with self.assertRaises(PermissionError): client.poll('remote', client.binding)
+            with self.assertRaises(PermissionError): client.fetch_result('url', client.binding)
+            with self.assertRaises(p.MMRecoveryError):
+                with store.operation(attempt_id=store.attempt_id, kind='start'):
+                    with store.operation(attempt_id=store.attempt_id, kind='start'): pass
+        self.assertEqual((self.provider.calls, self.provider.polls, self.provider.fetches), (0, 0, 0))
 
 
 if __name__ == '__main__':
