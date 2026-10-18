@@ -101,8 +101,11 @@ class PDFTests(MaterialCase):
         self.host.update(owner_ref='synthetic',material_registry=registry,resolve_blob=registry.resolve)
         self.http.steps=[reply(response({'pages':[{'page':1,'text':'scanned page'}]},model='qwen3-vl-plus'))]
         result=call_tool('parse_document',{'material_ref':self.ref.to_dict()},host_ctx=self.host)
-        self.assertEqual(result['status'],'ok')
-        self.assertEqual(result['data']['capability_result']['data']['items'][0]['locator']['page'],1)
+        self.assertEqual(result['status'],'unavailable')
+        self.assertEqual(result['capability_outcome'],'unavailable')
+        self.assertIn('needs_ocr',result['coverage_gaps'])
+        self.assertEqual(self.http.requests,[])
+        self.assertEqual(self.renders,[])
 
     def test_raster_failure_has_page_gap_and_other_pages_survive(self):
         self.setup_pdf(['','',''])

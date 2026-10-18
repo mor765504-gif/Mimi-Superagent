@@ -1,8 +1,13 @@
 """Native material parsing and explicitly host-authorized media capabilities."""
+from copy import deepcopy
+from dataclasses import replace
+
 from adapters.capability_contracts import CapabilityResult, MaterialRef
 from adapters.grounding.mcp_server import (
     _reply, bound, project, serve, tool, unavailable, validate_arguments)
-from . import host, intake, asr, vision, video
+from . import host, intake, asr
+from .service import ProcessingAuthorityUnavailable
+from .job_store import ProcessingJobStore, ProcessingClient
 
 
 def tools_list():
@@ -10,13 +15,13 @@ def tools_list():
     options = {'type': 'object'}
     return [tool('inspect_media', 'Inspect controlled original bytes, detected media type and integrity.',
                  {'material_ref': material}, ['material_ref']),
-            tool('parse_document', 'Parse native text locally with locators. Sparse/scanned PDF pages use bounded OCR (3 pages/request, 30 pages/call) when the host authorizes Bailian. ' + host.load_pdf_reader()[1],
+            tool('parse_document', 'Parse native text locally with locators. Scanned pages report an OCR gap; provider OCR requires a separate processing contract. ' + host.load_pdf_reader()[1],
                  {'material_ref': material, 'options': options}, ['material_ref']),
-            tool('transcribe_audio', 'Transcribe authorized audio, including m4a/aac/video tracks when ffmpeg is installed. Long jobs wait internally up to the host limit (default 600 s) and return full text; on timeout retain job_ref and resume with the same material/options. Requires a configured provider and durable host ports.',
+            tool('transcribe_audio', 'Transcribe original wav/mp3/flac/ogg audio with current MM-PROCESS/1 authority and durable host ports. Extracted m4a/aac/video tracks require a separate processing contract. Long jobs wait up to the host limit (default 600 s); retain job_ref and resume with the same material/options.',
                  {'material_ref': material, 'options': options}, ['material_ref']),
-            tool('inspect_visual', 'Inspect an authorized image for a question and retain located evidence and uncertainty; requires a configured provider.',
+            tool('inspect_visual', 'Image processing is unavailable until a separate exact processing contract is wired.',
                  {'material_ref': material, 'question': {'type': 'string'}, 'options': options}, ['material_ref', 'question']),
-            tool('analyze_video', 'Analyze authorized subtitles, audio and sampled frames with explicit coverage gaps; requires configured media and provider ports.',
+            tool('analyze_video', 'Video processing is unavailable until separate exact child-attempt processing contracts are wired.',
                  {'material_ref': material, 'question': {'type': 'string'}, 'options': options}, ['material_ref', 'question'])]
 
 
@@ -26,8 +31,9 @@ def call_tool(name, arguments, *, host_ctx=None):
         raise ValueError('unknown_tool')
     ctx = host.load_host_context() if host_ctx is None else host.load_host_context(env={}, trusted=host_ctx)
     clean=dict(arguments)
+    processing_envelope=clean.pop('_processing_turn',None)
     envelope=clean.pop('_material_turn',None) if ctx.get('material_authority_required') is True else None
-    args = validate_arguments(clean, specs[name]['inputSchema'], ctx)
+    args = validate_arguments(deepcopy(clean), specs[name]['inputSchema'], ctx)
     try:
         material = MaterialRef.from_dict(args['material_ref'])
     except (ValueError, TypeError):
@@ -40,8 +46,17 @@ def call_tool(name, arguments, *, host_ctx=None):
         if ctx.get('material_authority_required') is True:
             guard=MaterialReadGuard(ctx['material_authority_broker'],envelope,tool=name,arguments=args,
                 owner=ctx['owner_ref'],chat=ctx['chat_id'])
-            ctx.update(task_ref=guard.binding['task'],material_read_guard=guard,
-                client=None,pdf_ocr_enabled=False)
+            # A read ticket never supplies the processing principal or task.
+            ctx['material_read_guard']=guard
+            if name == 'transcribe_audio':
+                if guard.binding.get('task') != ctx.get('task_ref'):
+                    raise PermissionError('processing_read_task_mismatch')
+            else:
+                ctx['task_ref']=guard.binding['task']
+        # Native parsing remains local. PDF OCR, visual/video and derived child
+        # attempts need separately specified exact grants; never expose client.
+        if name != 'transcribe_audio':
+            ctx.update(client=None,pdf_ocr_enabled=False)
         registry = ctx.get('material_registry')
         if registry is not None:
             # Host-registered category, never a model-selected data grant.
@@ -50,20 +65,36 @@ def call_tool(name, arguments, *, host_ctx=None):
             result = intake.inspect_media(material, host_ctx=ctx)
         elif name == 'parse_document':
             result = host.parse_document(material, args.get('options', {}), host_ctx=ctx)
+            if (result.status == 'partial' and 'needs_ocr' in result.gaps
+                    and result.data.get('media_type') == 'pdf' and not result.evidence_refs):
+                # OCR is unsupported here, a definite gap rather than an
+                # uncertain external outcome (the shared partial projection).
+                result = replace(result, status='unavailable')
+        elif name in ('inspect_visual', 'analyze_video'):
+            result = unavailable('processing_derived_attempts_unsupported')
         elif ctx.get('client') is None or ctx.get('binding', ctx.get('bailian_binding')) is None:
             result = unavailable('bailian_host_binding_unconfigured')
         elif name == 'transcribe_audio':
-            result = asr.transcribe_audio(material, args.get('options', {}), host_ctx=ctx, client=ctx['client'])
-        elif name == 'inspect_visual':
-            result = vision.inspect_visual(material, args['question'], args.get('options', {}), host_ctx=ctx, client=ctx['client'])
-        else:
-            result = video.analyze_video(material, args['question'], args.get('options', {}), host_ctx=ctx, client=ctx['client'])
+            normalized = deepcopy(dict(args, options=args.get('options', {})))
+            store = ProcessingJobStore(ctx, material, name, normalized, processing_envelope)
+            with store.invocation():
+                processing_ctx = dict(ctx, job_store=store, processing_job_store=store)
+                client = ProcessingClient(ctx['client'], store)
+                result = asr.transcribe_audio(material, normalized['options'],
+                    host_ctx=processing_ctx, client=client)
+                # Includes evidence produced AFTER JobRunner's release callback.
+                result = store.release_final(result)
     except PermissionError:
         result = CapabilityResult('needs_authorization', None, (), ('media_access_denied',), (), None)
+    except ProcessingAuthorityUnavailable:
+        result = unavailable('current_processing_authority_unavailable')
     except MaterialAuthorityUnavailable:
         result = unavailable('current_material_authority_unavailable')
-    except Exception:
-        result = unavailable('multimodal_host_capability_failed')
+    except Exception as error:
+        from .production import MMRecoveryError
+        result = (CapabilityResult(error.status,None,(),(error.gap,),(),None)
+                  if isinstance(error,MMRecoveryError)
+                  else unavailable('multimodal_host_capability_failed'))
     finally:
         if guard is not None:
             # Dispose the invocation even on consumer failure; only a current
