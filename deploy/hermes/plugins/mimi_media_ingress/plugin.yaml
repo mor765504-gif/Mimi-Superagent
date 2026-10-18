@@ -1,0 +1,7 @@
+name: mimi_media_ingress
+version: "1.0.0"
+description: "Register Lark image/audio/video attachments for the multimodal MCP."
+provides_hooks:
+  - pre_gateway_dispatch
+  - pre_llm_call
+  - pre_tool_call

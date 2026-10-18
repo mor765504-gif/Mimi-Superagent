@@ -1,3 +1,9 @@
+> **SUPERSEDED (2026-10-15): school multimodal is permanently retired and the
+> default (mimi) profile owns Bailian multimodal.** The model allowlist, budget
+> semantics and OCR/ASR limits documented below still apply; the ownership,
+> isolation and ingress sections no longer describe production. See
+> [`../MULTIMODAL-OWNERSHIP.md`](../MULTIMODAL-OWNERSHIP.md).
+
 # WIRE-MM implementation handoff (2026-10-04)
 
 WIRE-I0 update: school optional allowlist/toolsets, authenticated prefix gate and

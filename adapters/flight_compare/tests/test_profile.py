@@ -1,4 +1,5 @@
 import importlib.util
+import copy
 import json
 import subprocess
 import unittest
@@ -7,19 +8,28 @@ from types import SimpleNamespace
 from pathlib import Path
 ROOT=Path(__file__).resolve().parents[3]
 BASE="fec9ddf1b6a53ca6cf792c28f905cc15eec14c4b"
+FRUGAL_ENTRIES = {'frugal-mode', 'frugal-price-example', 'frugal-choice-example'}
 
 class Profile(unittest.TestCase):
-    def test_old_persona_profiles_unchanged(self):
+    def test_legacy_profile_overlays_and_frugal_entry_scope(self):
         old=json.loads(subprocess.check_output(['git','show',f'{BASE}:deploy/hermes/persona/profiles.json'],cwd=ROOT));new=json.loads((ROOT/'deploy/hermes/persona/profiles.json').read_text())
         for key,value in old['profiles'].items():self.assertEqual(new['profiles'][key],value)
         self.assertEqual(new['profiles']['frugal']['character_id'],'mimi');self.assertFalse(new['profiles']['frugal']['planner_enabled'])
-        before=json.loads(subprocess.check_output(['git','show',f'{BASE}:deploy/hermes/persona/card.json'],cwd=ROOT));after=json.loads((ROOT/'deploy/hermes/persona/card.json').read_text())
-        entries=after['data']['character_book']['entries'];after['data']['character_book']['entries']=[e for e in entries if not str(e['id']).startswith('frugal-')]
-        for example in after['data']['extensions']['assisthub']['examples']:
+        # This is a frugal isolation contract, not a freeze of the shared persona.
+        # The Mimi/team persona changes (77f879ad..0ba47fe5) are independent of it.
+        card=json.loads((ROOT/'deploy/hermes/persona/card.json').read_text())
+        entries={e['id']:e for e in card['data']['character_book']['entries']}
+        self.assertEqual({key for key in entries if str(key).startswith('frugal-')},FRUGAL_ENTRIES)
+        self.assertEqual(set(new['profiles']['frugal']['include_entry_ids']),
+                         set(new['profiles']['default']['include_entry_ids']) | FRUGAL_ENTRIES)
+        for entry_id in FRUGAL_ENTRIES:
+            self.assertEqual(entries[entry_id]['extensions']['assisthub']['profiles'],['frugal'])
+        for profile,overlay in new['profiles'].items():
+            if profile != 'frugal':
+                self.assertTrue(FRUGAL_ENTRIES.isdisjoint(overlay['include_entry_ids']),profile)
+        for example in card['data']['extensions']['assisthub']['examples']:
             if example['id'] in ['soul-v2-ex%02d'%i for i in range(1,9)]:
                 self.assertEqual(example['profiles'],['default','maint','link-intake','frugal'])
-                example['profiles'].remove('frugal')
-        self.assertEqual(before,after)
     def test_missing_secret_does_not_enable_gateway(self):
         env=(ROOT/'deploy/hermes/frugal/.env.example').read_text();self.assertNotIn('=true',env.lower())
         config=(ROOT/'deploy/hermes/frugal/config.sample.yaml').read_text();self.assertIn('mimi_tavern',config)
@@ -52,21 +62,37 @@ class Profile(unittest.TestCase):
 
 
 class PersonaBuild(unittest.TestCase):
-    def test_actual_four_profile_build_and_legacy_behavior(self):
+    def test_frugal_build_preserves_other_profile_behavior(self):
         import tempfile,sys
         with tempfile.TemporaryDirectory(prefix='frugal-build-') as td:
             td=Path(td);src=td/'base';src.mkdir()
-            for name in ('card.json','profiles.json','runtime.yaml'):
-                (src/name).write_bytes(subprocess.check_output(['git','show',f'{BASE}:deploy/hermes/persona/{name}'],cwd=ROOT))
+            # Hold the current shared persona constant on both sides. Remove only
+            # the frugal overlay/entries and its shared-example membership in the
+            # control source; later approved persona edits must reach every window.
+            source=ROOT/'deploy/hermes/persona'
+            card=json.loads((source/'card.json').read_text())
+            profiles=json.loads((source/'profiles.json').read_text())
+            baseline_card=copy.deepcopy(card);baseline_profiles=copy.deepcopy(profiles)
+            del baseline_profiles['profiles']['frugal']
+            baseline_card['data']['character_book']['entries']=[
+                e for e in baseline_card['data']['character_book']['entries'] if e['id'] not in FRUGAL_ENTRIES]
+            for example in baseline_card['data']['extensions']['assisthub']['examples']:
+                example['profiles']=[p for p in example.get('profiles',[]) if p != 'frugal']
+            (src/'card.json').write_text(json.dumps(baseline_card),encoding='utf-8')
+            (src/'profiles.json').write_text(json.dumps(baseline_profiles),encoding='utf-8')
+            (src/'runtime.yaml').write_bytes((source/'runtime.yaml').read_bytes())
             build=ROOT/'deploy/hermes/persona/build.py'
-            for source,out,profiles in ((src,td/'old',['default','maint','link-intake']),(ROOT/'deploy/hermes/persona',td/'new',['default','maint','link-intake','frugal'])):
-                subprocess.run([sys.executable,str(build),'build','--source',str(source),'--profiles',*profiles,'--output',str(out)],check=True,capture_output=True)
-            for profile in ('default','maint','link-intake'):
+            for build_source,out,profile_ids in ((src,td/'old',list(baseline_profiles['profiles'])),(source,td/'new',list(profiles['profiles']))):
+                subprocess.run([sys.executable,str(build),'build','--source',str(build_source),'--profiles',*profile_ids,'--output',str(out)],check=True,capture_output=True)
+            for profile in baseline_profiles['profiles']:
                 self.assertEqual((td/'old'/profile/'SOUL.md').read_text(),(td/'new'/profile/'SOUL.md').read_text())
+                soul=(td/'new'/profile/'SOUL.md').read_text()
+                self.assertIn('# '+card['data']['name']+'\n',soul)
+                self.assertIn(card['data']['description'].strip(),soul)
                 old=json.loads((td/'old'/profile/'bundle.json').read_text());new=json.loads((td/'new'/profile/'bundle.json').read_text())
                 for key in ('overlay','runtime','examples_header'):self.assertEqual(old[key],new[key])
                 # Exercise selection/compiler behavior, not only bundle metadata.
-                for text in ('在吗','好烦啊睡不着','去查一下今天任务','帮我收一下这个链接'):
+                for text in ('在吗','好烦啊睡不着','去查一下今天任务','帮我收一下这个链接','帮我查机票价格，直飞这张就好'):
                     fixture=td/'turn.json';fixture.write_text(json.dumps({'clock':'2026-09-27T20:00:00+08:00','messages':[{'role':'system','content':'SOUL'},{'role':'user','content':text}]}))
                     outputs=[]
                     for variant in ('old','new'):
@@ -74,3 +100,6 @@ class PersonaBuild(unittest.TestCase):
                         outputs.append(json.loads(output)['messages'])
                     self.assertEqual(*outputs)
             frugal=json.loads((td/'new/frugal/bundle.json').read_text());self.assertEqual(frugal['overlay']['mode_id'],'frugal')
+            selected=json.loads(subprocess.check_output([sys.executable,str(build),'inspect','--bundle',str(td/'new/frugal/bundle.json'),'--fixture',str(fixture)]))
+            self.assertIsNotNone(selected['messages'])
+            self.assertIn('frugal-mode',sum(selected['report']['slots'].values(),[]))

@@ -266,7 +266,7 @@ class LinkHost:
             provider=providers.providers[resolution.source]
             if (resolution.source in ('gemini','claude','claude_artifact',*content_sources) and not requested_outputs
                     and (resolution.source!='bilibili' or any(c.candidate_id=='original_page' for c in resolution.candidates))
-                    and resolution!=getattr(provider,'resolution',None)):
+                    and (resolution.source not in binary_sources or resolution!=getattr(provider,'resolution',None))):
                 requested_outputs=('document',)
             describe=getattr(type(provider),'describe_candidates',None)
             hints=describe(provider,resolution) if callable(describe) else None

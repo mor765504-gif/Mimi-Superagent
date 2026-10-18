@@ -140,6 +140,9 @@ class NativeDouyinProvider(ContentProvider):
             backend.cancel_captures()
     def describe_candidates(self,resolution):
         return {c.candidate_id:dict(asset_id=c.candidate_id,role='evidence' if c.candidate_id=='original_page' else 'content',priority=100) for c in resolution.candidates}
+    def original_expectations(self,resolution,candidate):
+        if resolution!=self.resolution or candidate not in resolution.candidates:raise ValueError('native_candidate_binding_invalid')
+        return None
     def validate_original(self,resolution,candidate,stage):
         if resolution!=self.resolution or candidate not in resolution.candidates:raise ValueError('native_candidate_binding_invalid')
         if candidate.candidate_id!='original_page':return super().validate_original(resolution,candidate,stage)

@@ -7,7 +7,8 @@ from unittest.mock import patch
 from urllib.parse import urlsplit
 from adapters.tests.test_link12_chatgpt import _IntakeHarness
 from adapters.link_intake.tests.test_provider_chatgpt import Transport,Response
-from adapters.link_intake.media_backend import MediaBackend,MediaError
+from adapters.link_intake.media_backend import MediaBackend,MediaError,MediaStageFetcher
+from adapters.link_intake.fetch import FetchError
 from adapters.link_intake.media_validate import validate_media
 from adapters.link_intake.providers.reddit import RedditProvider
 
@@ -61,6 +62,25 @@ class FallbackReviewTests(_IntakeHarness):
         self.assertEqual(out['completeness']['source_snapshot_sha256'],
                          hashlib.sha256(transport.native_source_bytes).hexdigest())
         self.assertIn('offline_asset_missing:item-02',out['completeness']['missing_reasons'])
+    def test_unadoptable_ig_source_page_keeps_media_coverage_unknown(self):
+        url='https://www.instagram.com/p/Leaf_1/'
+        original_fetch=MediaStageFetcher.fetch;blocked=[]
+        def missing_source(fetcher,candidate,source_url,*,allowed_hosts=None):
+            # Resolution may inspect the page, but this invocation cannot adopt it.
+            if candidate.candidate_id=='original_page' and source_url==url:
+                blocked.append(candidate.candidate_id)
+                raise FetchError('http_failed',http_status=404)
+            return original_fetch(fetcher,candidate,source_url,allowed_hosts=allowed_hosts)
+        with patch.object(MediaStageFetcher,'fetch',missing_source):
+            out,_,_,_=self.exercise(b'unused',url=url,
+                transport=Routes('instagram'),media_backend_factory=FailedBackend)
+        self.assertEqual(len([f for f in out['files'] if f['mime']=='image/png']),1)
+        self.assertEqual(out['status'],'partial')
+        self.assertEqual(out['completeness']['media'],dict(status='unknown',expected=None,observed=1))
+        self.assertIn('fallback_source_coverage_unverified',out['completeness']['missing_reasons'])
+        self.assertIsNone(out['completeness']['source_snapshot_sha256'])
+        self.assertEqual(blocked,['original_page'])
+        self.assertFalse(any(f['filename']=='Leaf_1-original_page.html' for f in out['files']))
 
 class FallbackSourceProofTests(unittest.TestCase):
     def test_source_descriptor_counts_only_adopted_content_and_preserves_binding(self):
