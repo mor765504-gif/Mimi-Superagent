@@ -1,5 +1,6 @@
 """Fallback source boundaries through the actual local MCP/Core/HTTP path."""
 import json
+import hashlib
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -14,7 +15,7 @@ BASE=Path(__file__).parents[1]/'link_intake/tests/fixtures'
 class FailedBackend(MediaBackend):
     def run(self,*args,**kwargs):raise MediaError('unavailable')
 class Routes(Transport):
-    def __init__(self,source):super().__init__();self.source=source
+    def __init__(self,source):super().__init__();self.source=source;self.native_source_bytes=None
     def open(self,url,addresses):
         self.calls.append((url,addresses));p=urlsplit(url)
         if p.hostname.endswith('reddit.com'):
@@ -29,7 +30,8 @@ class Routes(Transport):
             value=json.loads(text[start:text.rindex(';')])
             edges=value['entry_data']['PostPage'][0]['graphql']['shortcode_media']['edge_sidecar_to_children']['edges']
             edges[:]=[edges[0],edges[2]]
-            return Response(('<html><script>window._sharedData = '+json.dumps(value)+';</script></html>').encode())
+            self.native_source_bytes=('<html><script>window._sharedData = '+json.dumps(value)+';</script></html>').encode()
+            return Response(self.native_source_bytes)
         return Response((BASE/'instagram/original.png').read_bytes(),headers={'content-type':'image/png'})
 
 class FallbackReviewTests(_IntakeHarness):
@@ -46,13 +48,19 @@ class FallbackReviewTests(_IntakeHarness):
         self.assertTrue(any(f['mime']=='image/jpeg' for f in out['files']))
         self.assertEqual(out['status'],'partial')
     def test_one_decoded_ig_candidate_does_not_prove_missing_webp_source_complete(self):
+        transport=Routes('instagram')
         out,_,_,_=self.exercise(b'unused',url='https://www.instagram.com/p/Leaf_1/',
-            transport=Routes('instagram'),media_backend_factory=FailedBackend)
+            transport=transport,media_backend_factory=FailedBackend)
         self.assertEqual(len([f for f in out['files'] if f['mime']=='image/png']),1)
         self.assertEqual(out['status'],'partial')
-        self.assertEqual(out['completeness']['media'],dict(status='unknown',expected=None,observed=1))
-        self.assertIn('fallback_source_coverage_unverified',out['completeness']['missing_reasons'])
-        self.assertIsNone(out['completeness']['source_snapshot_sha256'])
+        # The captured native source explicitly enumerates two carousel nodes.
+        # A decoded first image does not complete the second, unsupported WEBP.
+        # Preserve the source-backed count and hash instead of labelling it unknown.
+        self.assertEqual(out['completeness']['media'],dict(status='partial',expected=2,observed=1))
+        self.assertIsNotNone(transport.native_source_bytes)
+        self.assertEqual(out['completeness']['source_snapshot_sha256'],
+                         hashlib.sha256(transport.native_source_bytes).hexdigest())
+        self.assertIn('fallback_asset_not_adopted',out['completeness']['missing_reasons'])
 
 class FallbackSourceProofTests(unittest.TestCase):
     def test_source_descriptor_counts_only_adopted_content_and_preserves_binding(self):
