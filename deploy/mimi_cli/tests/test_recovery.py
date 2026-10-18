@@ -7,6 +7,8 @@ from pathlib import Path
 import socket
 import sqlite3
 import tempfile
+import threading
+import time
 import unittest
 from contextlib import contextmanager
 from unittest.mock import patch
@@ -812,6 +814,19 @@ class IngressContractFake:
         if self.fail_exit:raise ValueError('ingress_exit_failed')
 
 
+class SpoolRecoveryContractFake:
+    """B02 is unmerged: only model its context lifetime, never its exclusion."""
+    def __init__(self):
+        self.active=False
+        self.entries=0
+
+    @contextmanager
+    def recovery(self):
+        self.active=True;self.entries+=1
+        try:yield
+        finally:self.active=False
+
+
 class FullRecoveryTests(unittest.TestCase):
     setUp=RecoveryTests.setUp
     tearDown=RecoveryTests.tearDown
@@ -842,6 +857,186 @@ class FullRecoveryTests(unittest.TestCase):
         self.assertEqual(result['state'],'backed_up_full',result)
         self.assertFalse(result['full_ready'])
         return ports
+
+    def real_mail_ingress(self, *, outer_released=lambda: True):
+        from adapters.google_sources.mail_processing import Checkpoints
+        from adapters.google_sources.watch import State, Watcher
+        from deploy.mimi_cli.recovery import IngressRecoveryFence
+        state=State(self.base/'mail-host'/'state.json')
+        watcher=Watcher(None,None,state,None,account='default',
+                        checkpoints=Checkpoints(self.base/'mail-checkpoints'))
+        spool=self.base/'spool-host';spool.mkdir(mode=0o700)
+        manager=SpoolRecoveryContractFake()
+        fence=IngressRecoveryFence([watcher.checkpoints.root],spool,writers=[watcher],
+                                  outer_released=outer_released,spool_manager=manager)
+        return fence,watcher,manager
+
+    def test_real_b01_fence_rejects_old_writes_and_allows_fresh_writer_after_release(self):
+        from adapters.google_sources import mail_processing as mail
+        from adapters.google_sources.watch import State, Watcher
+        fence,old,spool=self.real_mail_ingress()
+        key=mail.stage_key('a'*32,'failed',attempt='retained')
+        with old.writer_fence() as previous:
+            old.checkpoints.save_stage(key,'failed',{'outcome':'UNKNOWN'},
+                                       token=previous[old.checkpoints.root])
+        stale_token=previous[old.checkpoints.root]
+        lock_path=old.checkpoints.root/'.lock';inode=lock_path.stat().st_ino
+        fresh=Watcher(None,None,State(old.state.path),None,account='default',
+                      checkpoints=mail.Checkpoints(old.checkpoints.root))
+        try:
+            with fence.hold(deadline=time.monotonic()+5):
+                self.assertTrue(old.stopped);self.assertTrue(old.join(0));self.assertTrue(spool.active)
+                self.assertIn(old.state_checkpoints.root,fence.mail_roots)
+                with old.writer_fence() as refused:self.assertIsNone(refused)
+                with fresh.writer_fence() as refused:self.assertIsNone(refused)
+                for cp in (old.state_checkpoints,old.checkpoints):
+                    with self.assertRaises(mail.MailWriterBusy):
+                        cp.save_stage(key,'failed',{'must_not_write':True})
+                with self.assertRaises(mail.MailWriterBusy):old.state.save()
+                with self.assertRaises(mail.InvalidLockToken):
+                    old.checkpoints.save_stage(key,'failed',{},token=stale_token)
+                self.assertEqual(old.checkpoints.load_stage(key)['payload'],{'outcome':'UNKNOWN'})
+                fence.check_ready(deadline=time.monotonic()+5)
+            self.assertFalse(spool.active)
+            self.assertEqual(lock_path.stat().st_ino,inode)
+            with fresh.writer_fence() as held:
+                self.assertIsNotNone(held)
+                fresh.checkpoints.save_stage(key,'failed',{'new_writer':True},
+                                             token=held[fresh.checkpoints.root])
+                fresh.state.read_ids.add('new-message')
+                fresh.state.save(token=held[fresh.state_checkpoints.root])
+            self.assertEqual(fresh.checkpoints.load_stage(key)['payload'],{'new_writer':True})
+            self.assertIn('new-message',State(old.state.path).read_ids)
+            with old.writer_fence() as refused:self.assertIsNone(refused)
+        finally:
+            fresh.stop();self.assertTrue(fresh.join(0))
+
+    def test_real_b01_busy_fence_fails_full_before_any_target_write(self):
+        from adapters.google_sources.mail_processing import Checkpoints
+        from deploy.mimi_cli import recovery
+        self.snapshot_full();ports=self.ports(restored=True)
+        fence,old,spool=self.real_mail_ingress()
+        ports['mail'].ingress_fence=ports['spool'].ingress_fence=fence
+        with Checkpoints(old.checkpoints.root).exclusive() as held:
+            self.assertIsNotNone(held)
+            with patch.object(recovery,'_write_bytes',wraps=recovery._write_bytes) as write:
+                result=recovery.restore_full_isolated(self.snap,self.target,ports=ports)
+            write.assert_not_called()
+        self.assertEqual(result['state'],'failed',result)
+        self.assertEqual(result['reason'],'mail_recovery_busy')
+        self.assertFalse(result['full_ready']);self.assertFalse(self.target.exists())
+        self.assertEqual(spool.entries,0);self.assertTrue(old.stopped)
+        self.assertTrue(all(not port.events for port in ports.values()))
+        # Partial state-root acquisition must also have been released.
+        with Checkpoints(old.state_checkpoints.root).exclusive() as held:self.assertIsNotNone(held)
+
+    def test_real_b01_caller_lease_must_exit_after_join_before_recovery(self):
+        from adapters.google_sources import mail_processing as mail
+        released=False
+        fence,old,spool=self.real_mail_ingress(outer_released=lambda: released)
+        with mail.exclusive_roots(fence.mail_roots) as outer:
+            with old.writer_fence(locks=outer) as held:self.assertIs(held,outer)
+            old.stop();self.assertTrue(old.join(0))
+            with self.assertRaisesRegex(ValueError,'ingress_outer_lease_not_released'):
+                with fence.hold(deadline=time.monotonic()+5):self.fail('admitted before caller release')
+            for root,token in outer.items():mail.Checkpoints(root).validate_token(token)
+            self.assertEqual(spool.entries,0)
+        released=True
+        with fence.hold(deadline=time.monotonic()+5):
+            for root,token in outer.items():
+                with self.assertRaises(mail.InvalidLockToken):mail.Checkpoints(root).validate_token(token)
+
+    def test_real_b01_undrained_pass_blocks_full_before_target_write(self):
+        from deploy.mimi_cli import recovery
+        self.snapshot_full();ports=self.ports(restored=True)
+        fence,old,spool=self.real_mail_ingress()
+        ports['mail'].ingress_fence=ports['spool'].ingress_fence=fence
+        entered=threading.Event();finish=threading.Event();errors=[]
+        def admitted():
+            try:
+                with old.writer_fence() as held:
+                    if held is None:raise AssertionError('initial pass refused')
+                    entered.set()
+                    if not finish.wait(5):raise AssertionError('test did not release pass')
+                    # B01 allows the admitted pass to finish a durable boundary
+                    # after stop, under its explicit existing token map.
+                    old.state.save(token=held[old.state_checkpoints.root])
+            except BaseException as exc:errors.append(exc)
+        thread=threading.Thread(target=admitted)
+        thread.start()
+        try:
+            self.assertTrue(entered.wait(2),errors)
+            with patch.object(recovery,'_write_bytes',wraps=recovery._write_bytes) as write:
+                result=recovery.restore_full_isolated(self.snap,self.target,ports=ports,
+                                                      deadline=time.monotonic()+0.1)
+            write.assert_not_called()
+            self.assertEqual(result['state'],'failed',result)
+            self.assertEqual(result['reason'],'ingress_writer_not_drained')
+            self.assertFalse(result['full_ready']);self.assertFalse(self.target.exists())
+            self.assertEqual(spool.entries,0);self.assertTrue(old.stopped)
+        finally:
+            finish.set();thread.join(2)
+        self.assertFalse(thread.is_alive());self.assertEqual(errors,[])
+        self.assertTrue(old.join(0))
+        with fence.hold(deadline=time.monotonic()+5):self.assertTrue(spool.active)
+
+    def test_full_contract_lifecycle_holds_real_b01_through_core_writer_boundary(self):
+        from adapters.google_sources import mail_processing as mail
+        from deploy.mimi_cli import recovery
+        self.snapshot_full();ports=self.ports(restored=True)
+        fence,old,spool=self.real_mail_ingress()
+        ports['mail'].ingress_fence=ports['spool'].ingress_fence=fence
+        restore=recovery._restore_core_isolated
+        observed=[]
+        def guarded(*args,**kwargs):
+            self.assertTrue(spool.active);self.assertTrue(old.stopped)
+            with old.writer_fence() as refused:self.assertIsNone(refused)
+            with self.assertRaises(mail.MailWriterBusy):old.state.save()
+            for root in fence.mail_roots:
+                with mail.Checkpoints(root).exclusive() as held:self.assertIsNone(held)
+            with self.assertRaisesRegex(ValueError,'runtime_or_install_writer_active'):
+                with recovery._lock(fence.spool_root/'.drain.lock'):self.fail('drain lock not held')
+            observed.append('Core boundary inside B01/spool-contract/drain')
+            return restore(*args,**kwargs)
+        with patch.object(recovery,'_restore_core_isolated',side_effect=guarded):
+            result=recovery.restore_full_isolated(self.snap,self.target,ports=ports)
+        self.assertEqual(result['state'],'restored_full_local',result)
+        self.assertEqual(len(observed),1);self.assertFalse(spool.active)
+        for root in fence.mail_roots:
+            with mail.Checkpoints(root).exclusive() as held:self.assertIsNotNone(held)
+        with recovery._lock(fence.spool_root/'.drain.lock'):pass
+
+    def test_real_mail_port_reports_every_missing_lifecycle_without_full_ready(self):
+        from deploy.mimi_cli import recovery
+        self.snapshot_full();ports=self.ports(restored=True)
+        fence,old,spool=self.real_mail_ingress()
+        fake=ports['mail']
+        ports['mail']=recovery.MailRecoveryPort(fake.data_root,control_root=fake.control_root,
+                                              ingress_fence=fence)
+        ports['spool'].ingress_fence=fence
+        expected={'mail':['domain_port_missing:mail:'+method for method in recovery._PORT_METHODS]}
+        result=recovery.restore_full_isolated(self.snap,self.target,ports=ports)
+        self.assertEqual(result['state'],'failed');self.assertFalse(result['full_ready'])
+        self.assertEqual(result['domain_blockers'],expected)
+        self.assertFalse(self.target.exists());self.assertEqual(spool.entries,0)
+        self.assertFalse(old.stopped)  # Missing-port preflight precedes stop and effects.
+        with install_fence(self.root) as install_guard:
+            result=recovery.backup_full(self.root,self.base/'blocked-full',ports=ports,fence=install_guard)
+        self.assertEqual(result['domain_blockers'],expected)
+        self.assertFalse((self.base/'blocked-full').exists())
+
+    def test_missing_mail_method_blocker_is_exact_for_each_full_method(self):
+        from deploy.mimi_cli import recovery
+        self.snapshot_full();ports=self.ports(restored=True)
+        for method in recovery._PORT_METHODS:
+            with self.subTest(method=method):
+                original=getattr(ports['mail'],method)
+                setattr(ports['mail'],method,None)
+                try:result=recovery.restore_full_isolated(self.snap,self.target,ports=ports)
+                finally:setattr(ports['mail'],method,original)
+                self.assertEqual(result['domain_blockers'],{'mail':['domain_port_missing:mail:'+method]})
+                self.assertEqual(result['state'],'failed');self.assertFalse(result['full_ready'])
+                self.assertFalse(self.target.exists())
 
     def test_full_positive_seven_contract_ports_preserve_unknown_and_allow_new(self):
         from deploy.mimi_cli.recovery import restore_full_isolated,verify_full_snapshot

@@ -802,8 +802,10 @@ def _host_ports(ports):
         if name not in FULL_DOMAINS:
             continue
         missing = [method for method in _PORT_METHODS if not callable(getattr(port, method, None))]
-        if missing or not all(hasattr(port, key) for key in ('data_root', 'control_root')):
-            blockers[name] = ['host_port_contract_incomplete']
+        if missing:
+            blockers[name] = ['domain_port_missing:'+name+':'+method for method in missing]
+        if not all(hasattr(port, key) for key in ('data_root', 'control_root')):
+            blockers.setdefault(name, []).append('host_port_contract_incomplete')
     if 'memory' in values and not all(callable(getattr(getattr(values['memory'], 'core_contract', None), key, None))
                                       for key in ('snapshot', 'restore', 'outputs')):
         blockers.setdefault('memory', []).append('core_memory_contract_missing')
@@ -1083,6 +1085,11 @@ def restore_full_isolated(snapshot_dir, target_root, *, ports, deadline=None):
         checked = _inspect_full(snapshot_dir)
         snapshot = _directory(snapshot_dir); target = _destination(target_root, snapshot)
         for name in FULL_DOMAINS: _port_paths(values[name], snapshot, target=target, domain=name)
+        # Admission must succeed before even the target intent/directories are
+        # written. B01 contention/failed drain leaves the target untouched.
+        candidate = values['mail'].ingress_fence.hold(deadline=deadline)
+        candidate.__enter__()
+        ingress = candidate
         _mkdir(target, owned); _mkdir(target/'domains', owned); _mkdir(target/'data', owned)
         recovery_id = uuid.uuid4().hex
         # Durable incomplete intent precedes EVERY domain/data publication.
@@ -1094,9 +1101,6 @@ def restore_full_isolated(snapshot_dir, target_root, *, ports, deadline=None):
                 values[name].prepare_restore(target, owned=owned)
             else:
                 _mkdir(target/'domains'/name, owned)
-        candidate = values['mail'].ingress_fence.hold(deadline=deadline)
-        candidate.__enter__()
-        ingress = candidate
         for name in FULL_DOMAINS:
             active_domain = name
             _before_deadline(deadline)
@@ -1210,22 +1214,33 @@ def restore_full_isolated(snapshot_dir, target_root, *, ports, deadline=None):
 
 
 class IngressRecoveryFence:
-    """Real B01/B02 host fencing; deliberately NO authority/epoch fabrication.
+    """B01 mail fence plus the still host-injected B02 spool contract.
 
     writers is the complete host inventory (watchers, producers, extractor and
     daemon controllers): stop(), join(timeout)->literal True. outer_released()
     is an explicit host assertion that every caller-owned outer lease exited.
     Node/daemon controllers must translate confirmed exit to True themselves.
-    The host supplies B02's real manager; missing new APIs refuse, never fake.
+    outer_released is a host assertion, NOT a B01 release API: the owning
+    callers must exit their own contexts before this assertion can be True.
+    B02 recovery is not supplied by B01; its real integration remains unproved.
     """
     def __init__(self, mail_roots, spool_root, *, writers, outer_released,
-                 spool_manager, exclusive_roots=None):
-        self.mail_roots=tuple(_safe(p) for p in mail_roots)
-        self.spool_root=_safe(spool_root)
+                 spool_manager):
+        from adapters.google_sources.watch import Watcher
         self.writers=tuple(writers)
+        roots=list(mail_roots)
+        # A Watcher also owns state and optionally distinct mail/admin roots.
+        # Include all of them even if the host listed only its main checkpoint.
+        for writer in self.writers:
+            if isinstance(writer, Watcher):
+                roots.extend(cp.root for cp in (writer.state_checkpoints,
+                             writer.checkpoints, writer.admin_checkpoints) if cp is not None)
+        self.mail_roots=tuple(sorted({_safe(p).resolve() for p in roots}))
+        if not self.mail_roots:
+            raise ValueError('mail_recovery_roots_required')
+        self.spool_root=_safe(spool_root)
         self.outer_released=outer_released
         self.spool_manager=spool_manager
-        self.exclusive_roots=exclusive_roots
 
     def check_ready(self, *, deadline):
         _before_deadline(deadline)
@@ -1236,6 +1251,8 @@ class IngressRecoveryFence:
 
     @contextmanager
     def hold(self, *, deadline):
+        from adapters.google_sources.mail_processing import exclusive_roots
+        _before_deadline(deadline)
         for writer in self.writers:writer.stop()
         for writer in self.writers:
             _before_deadline(deadline)
@@ -1243,18 +1260,34 @@ class IngressRecoveryFence:
                 raise ValueError('ingress_writer_not_drained')
         if self.outer_released() is not True:
             raise ValueError('ingress_outer_lease_not_released')
-        exclusive=self.exclusive_roots
-        if exclusive is None:
-            from adapters.google_sources.mail_processing import exclusive_roots
-            exclusive=exclusive_roots
         if not callable(getattr(self.spool_manager,'recovery',None)):
             raise ValueError('spool_recovery_contract_unavailable')
-        with exclusive(self.mail_roots) as tokens:
+        with exclusive_roots(self.mail_roots) as tokens:
             if tokens is None:raise ValueError('mail_recovery_busy')
             with self.spool_manager.recovery():
                 with _lock(self.spool_root/'.drain.lock',0o600):
                     _before_deadline(deadline)
                     yield
+
+
+class MailRecoveryPort:
+    """B01 host binding, intentionally incomplete for Full recovery.
+
+    B01 supplies cooperative ingress exclusion and permanent Watcher shutdown.
+    It does not supply MM lifecycle tickets, store epochs, snapshot inventory,
+    reconciliation or authority/activation proofs. None must be synthesized
+    from a lock token or a successful join. _host_ports reports each missing
+    method before backup/restore writes anything.
+    """
+    status = snapshot_fence = snapshot_manifest = begin_restore = None
+    restore_copy = reconcile = activate = abort = None
+
+    def __init__(self, data_root, *, control_root, ingress_fence):
+        if not isinstance(ingress_fence, IngressRecoveryFence):
+            raise ValueError('mail_recovery_fence_required')
+        self.data_root=_safe(data_root)
+        self.control_root=_safe(control_root)
+        self.ingress_fence=ingress_fence
 
 
 class MultimodalRecoveryPort:
