@@ -1109,7 +1109,39 @@ class MMRecoveryGuard:
                 else:head.update(state='READY',recovery_id=None)
             if problem:raise MMRecoveryError(problem)
             self._tickets={t for t in self._tickets if t.store_epoch!=receipt.store_epoch}
+            self._activated_receipt=(receipt,None)
         return self.status()
+
+    def quarantine(self, receipt):
+        """Revoke this guard's latest activation; retries keep its revoked epoch.
+
+        Receipt identity and the resulting quarantine epoch live only in this
+        guard. Restarting requires a fresh restore/reconcile/activate cycle.
+        Keep this separate from _tickets so activation still revokes abort and
+        restore authority exactly as before; no persistent head fields change.
+        """
+        if (not isinstance(receipt,ReadyReceipt) or receipt._guard is not self
+                or getattr(self,'_activated_receipt',(None,None))[0] is not receipt):
+            raise MMRecoveryError('mm_invalid_quarantine_receipt')
+        if self._current() is not None:raise MMRecoveryError('mm_snapshot_busy')
+        try:
+            with _file_lock(self.control_root/'lifecycle.lock',wait=False):
+                active,quarantined_epoch=getattr(self,'_activated_receipt',(None,None))
+                if active is not receipt:raise MMRecoveryError('mm_invalid_quarantine_receipt')
+                with self._control() as head:
+                    if head['store_id']!=receipt.store_id:
+                        raise MMRecoveryError('mm_invalid_quarantine_receipt')
+                    if head['store_epoch']!=(quarantined_epoch or receipt.store_epoch):
+                        raise MMRecoveryError('mm_quarantine_epoch_changed')
+                    if head['state']!=('QUARANTINED' if quarantined_epoch else 'READY'):
+                        raise MMRecoveryError('mm_invalid_quarantine_receipt')
+                    if quarantined_epoch is None:
+                        quarantined_epoch=uuid.uuid4().hex
+                        head.update(state='QUARANTINED',store_epoch=quarantined_epoch,leases={})
+                self._activated_receipt=(receipt,quarantined_epoch)
+                return self.status()
+        except BlockingIOError:
+            raise MMRecoveryError('mm_snapshot_busy') from None
 
     def abort(self, ticket):
         if not isinstance(ticket,(RestoreTicket,ReadyReceipt,FenceTicket)) or ticket not in self._tickets:
