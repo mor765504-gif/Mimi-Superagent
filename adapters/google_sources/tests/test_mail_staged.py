@@ -4,6 +4,11 @@ Offline only: fake Gmail, a fake model that counts calls and a fake (or real, lo
 Core. No network, credentials or private mail."""
 import json
 import os
+import selectors
+import signal
+import subprocess
+import sys
+import threading
 import stat
 import tempfile
 import unittest
@@ -120,10 +125,10 @@ class StageRecoveryTest(StagedBase):
         api, core = Api(message("m", TEXT)), Core(store)
         real_save = mail_processing.Checkpoints.save_stage
 
-        def crash_on_receipt(self, key, stage, payload):
+        def crash_on_receipt(self, key, stage, payload, **kwargs):
             if stage == "core_written":
                 raise KeyboardInterrupt("simulated crash")
-            return real_save(self, key, stage, payload)
+            return real_save(self, key, stage, payload, **kwargs)
 
         with patch.object(mail_processing.Checkpoints, "save_stage", crash_on_receipt):
             with self.assertRaises(KeyboardInterrupt):
@@ -547,6 +552,29 @@ class AdminStageRecoveryTest(StagedBase):
         self.pack['checkpoint_dir']=str(self.path/mail_processing.DIR_NAME)
         with self.assertRaises(ContractError):self.admin_watcher(self.admin_core(),Model())
 
+    def test_both_mail_roots_remain_held_during_admin_model_usage_and_core(self):
+        core, model = self.admin_core(), self.admin_model()
+        instance = self.admin_watcher(core, model)
+        phases = []
+        def fenced(phase, target):
+            def call(*args, **kwargs):
+                for checkpoint in (instance.checkpoints, instance.admin_checkpoints):
+                    with checkpoint.exclusive() as competing:
+                        self.assertIsNone(competing, phase)
+                phases.append(phase)
+                return target(*args, **kwargs)
+            return call
+        model.json_chat = fenced('model', model.json_chat)
+        core.ingest = fenced('ingest', core.ingest)
+        core.record_usage = fenced('usage', core.record_usage)
+        core.service = fenced('admin_service', core.service)
+        result = instance.read_university(['m'])
+        self.assertEqual(result['review_pending'], 1)  # existing unwired effect recorder
+        self.assertTrue({'model','ingest','usage','admin_service'} <= set(phases), phases)
+        for checkpoint in (instance.checkpoints, instance.admin_checkpoints):
+            with checkpoint.exclusive() as released:
+                self.assertTrue(released)
+
 
 class StudentRuntimeEntrypointTest(unittest.TestCase):
     """S4 CLI/constructor evidence only; all provider/model/IPC calls are synthetic."""
@@ -632,7 +660,16 @@ class StudentRuntimeEntrypointTest(unittest.TestCase):
         self.assertEqual(self.ordinary.method_calls, [])
         self.assertEqual(self.host.method_calls, [])
         self.assertFalse((self.root / 'state.json').exists())
-        self.assertFalse((self.root / 'student-stages').exists())
+        # Lock-only initialization may precede mailbox verification. No business
+        # checkpoint/state, private content or held lock may survive refusal.
+        root = self.root / 'student-stages'
+        if root.exists():
+            self.assertEqual(sorted(p.name for p in root.iterdir()), ['.lock'])
+            self.assertTrue(stat.S_ISREG((root / '.lock').stat().st_mode))
+            self.assertEqual(stat.S_IMODE((root / '.lock').stat().st_mode), 0o600)
+            self.assertEqual(stat.S_IMODE(root.stat().st_mode), 0o700)
+            with mail_processing.Checkpoints(root).exclusive() as token:
+                self.assertTrue(token)
 
     def test_loader_extracts_only_student_pack_without_dereferencing_other_fields(self):
         self.write_config({'student_pack': self.pack, 'provider_env_file': '/not-opened/provider',
@@ -814,3 +851,575 @@ class StudentRuntimeEntrypointTest(unittest.TestCase):
         real_read = os.read
         with patch.object(watch.os, 'read', side_effect=lambda fd, size: real_read(fd, min(size, 7))):
             self.assertEqual(watch.load_student_runtime(str(self.config), 'admin'), loaded)
+
+
+class MailWriterFenceTest(StagedBase):
+    """Real flock/process ownership; synthetic API/Core/model ports only."""
+    def setUp(self):
+        super().setUp()
+        self.path = self.path.resolve()
+        self.cp = mail_processing.Checkpoints(self.path / 'mail-stages')
+        self.state = watch.State(self.path / 'state.json')
+        self.state.account_ref = 'student@example.edu'
+        self.state.history_id = 'before'
+        self.state.save()
+        self.slot = mail_processing.slot_of('student@example.edu', 'thread', 'message')
+        self.key = mail_processing.stage_key(self.slot, 'verified', rule='original')
+        self.payload = {'outcome': 'unknown', 'pending_usage': [{'attempt_id': 'original'}],
+                        'proposal': {'expected_case_version': 7, 'expected_phase_version': 3},
+                        'request_key': 'original-CAS-key'}
+        self.cp.save_stage(self.key, 'verified', self.payload)
+
+    def snapshot(self):
+        return (self.state.path.read_bytes(), sorted((p.name, p.read_bytes()) for p in self.cp.root.glob('*.json')))
+
+    def ports(self):
+        from unittest.mock import Mock
+        api, core, model = Mock(), Mock(), Mock()
+        def fetch(url, *args, **kwargs):
+            if url.endswith('/profile'):return {'emailAddress':'student@example.edu', 'historyId':'after'}
+            if url.endswith('/history'):return {'history':[], 'historyId':'after'}
+            if url.endswith('/messages'):return {'messages':[]}
+            if url.endswith('/threads'):return {'threads':[]}
+            raise AssertionError('unexpected synthetic API request '+url)
+        api.fetch.side_effect = fetch
+        return api, core, model
+
+    def held_process(self, root):
+        from contextlib import contextmanager
+        @contextmanager
+        def held():
+            code = ("import sys,signal;"
+                    "from adapters.google_sources.mail_processing import Checkpoints;"
+                    "ctx=Checkpoints(sys.argv[1]).exclusive();token=ctx.__enter__();"
+                    "assert token;print('held',flush=True);signal.pause()")
+            argv = [sys.executable, '-B', '-c', code, str(root)]
+            print(json.dumps({'probe_command':argv, 'stdin':'DEVNULL', 'source':str(Path(watch.__file__).resolve())}), flush=True)
+            child = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+            try:
+                with selectors.DefaultSelector() as ready:
+                    ready.register(child.stdout, selectors.EVENT_READ)
+                    self.assertTrue(ready.select(timeout=5), 'real lock holder failed readiness')
+                    self.assertEqual(child.stdout.readline(), 'held\n')
+                yield
+            finally:
+                if child.poll() is None:child.terminate()
+                out, err = child.communicate(timeout=3)
+                print(json.dumps({'holder_exit':child.returncode,'stdout':out,'stderr':err}), flush=True)
+        return held()
+
+    def test_same_instance_legacy_exclusive_save_and_discard_keep_competitors_out(self):
+        with self.cp.exclusive() as token:
+            with self.cp.exclusive() as nested:
+                self.assertIs(nested, token)
+                self.cp.save_stage(self.key, 'verified', self.payload)
+            competing = mail_processing.Checkpoints(self.cp.root)
+            with self.assertRaises(mail_processing.MailWriterBusy):
+                competing.save_stage(self.key, 'verified', {})
+            self.assertEqual(self.cp.load_stage(self.key)['payload'], self.payload)
+            self.assertEqual(self.cp.discard(self.slot), 1)
+            self.cp.save_stage(self.key, 'verified', self.payload)
+            with competing.exclusive() as refused:
+                self.assertIsNone(refused)  # nested exit must not release the outer lock
+        competing.save_stage(self.key, 'verified', {'successor': True})
+        self.assertEqual(self.cp.load_stage(self.key)['payload'], {'successor': True})
+
+    def test_cancelled_watcher_admits_no_new_pass_or_account_switch(self):
+        before = self.snapshot()
+        api, core, model = self.ports()
+        instance = watch.Watcher(api, core, self.state, model, account='other@example.edu')
+        instance.cancelled.set()
+        for name, args in [('tick', ()), ('full_sync', ()), ('incremental', ()),
+                           ('backfill', (30,)), ('read_university', (['m'],))]:
+            with self.subTest(entry=name):
+                self.assertTrue(getattr(instance, name)(*args).get('stopped'))
+                self.assertEqual(self.snapshot(), before)
+                self.assertEqual(instance.state.account_ref, 'student@example.edu')
+        self.assertEqual((api.method_calls, core.method_calls, model.method_calls), ([], [], []))
+
+    def test_stopped_private_phases_refuse_even_live_caller_owned_tokens(self):
+        api, core, model = self.ports()
+        instance = watch.Watcher(api, core, self.state, model, account='student@example.edu')
+        with mail_processing.exclusive_roots([self.cp.root]) as locks:
+            instance.stop()
+            self.assertTrue(instance.join(timeout=0))  # external locks remain caller-owned
+            before = self.snapshot()
+            for operation in (lambda: instance._store([{}], locks=locks),
+                              lambda: instance._flush_usage(self.key, self.cp.load_stage(self.key), locks=locks),
+                              lambda: instance._note_failure(self.slot, 'm', 'model', 'late', locks=locks)):
+                with self.subTest(operation=operation):
+                    with self.assertRaises(mail_processing.InvalidLockToken):
+                        operation()
+                    self.assertEqual(self.snapshot(), before)
+            self.assertEqual((api.method_calls, core.method_calls, model.method_calls), ([], [], []))
+
+    def test_stop_cannot_be_reopened_by_clearing_legacy_cancellation_event(self):
+        api, core, model = self.ports()
+        instance = watch.Watcher(api, core, self.state, model, account='other@example.edu')
+        instance.stop()
+        self.assertTrue(instance.join(timeout=0))
+        instance.cancelled.clear()
+        before = self.snapshot()
+        self.assertTrue(instance.tick().get('stopped'))
+        self.assertEqual(self.snapshot(), before)
+        self.assertEqual(instance.state.account_ref, 'student@example.edu')
+        self.assertEqual((api.method_calls, core.method_calls, model.method_calls), ([], [], []))
+
+    def test_stop_join_drains_blocked_model_and_allows_receipt_successor(self):
+        api, core = Api(message('m', TEXT)), Core()
+        entered, release, finished = threading.Event(), threading.Event(), threading.Event()
+        model = Model({'items': [item()]})
+        original = model.json_chat
+        def blocked(*args, **kwargs):
+            entered.set()
+            if not release.wait(5):
+                raise AssertionError('model barrier not released')
+            return original(*args, **kwargs)
+        model.json_chat = blocked
+        instance = self.watcher(api, model, core)
+        results, failures = [], []
+        def process():
+            try:
+                results.append(instance.read_university(['m']))
+            except BaseException as exc:
+                failures.append(exc)
+            finally:
+                finished.set()
+        worker = threading.Thread(target=process)
+        worker.start()
+        try:
+            self.assertTrue(entered.wait(5))
+            before = self.snapshot()
+            with self.assertRaises(mail_processing.MailWriterBusy):
+                self.cp.save_stage(self.key, 'verified', {})
+            instance.stop()
+            instance.stop()  # idempotent
+            self.assertFalse(instance.join(timeout=0))
+            self.assertTrue(instance.tick().get('stopped'))
+            self.assertEqual(self.snapshot(), before)
+            release.set()
+            self.assertTrue(instance.join(timeout=5))
+            self.assertTrue(finished.wait(5))
+            worker.join(5)
+            self.assertFalse(worker.is_alive())
+            self.assertEqual(failures, [])
+            self.assertEqual(results[0]['cancelled'], 1)
+            drained = self.snapshot()
+            self.assertEqual(len(model.calls), 1)
+            self.assertEqual(core.envelopes, [])
+            # Late calls on the drained instance cannot overwrite a successor.
+            self.cp.save_stage(self.key, 'verified', self.payload)
+            successor_before = self.snapshot()
+            self.assertTrue(instance.read_university(['m']).get('stopped'))
+            self.assertEqual(self.snapshot(), successor_before)
+            self.assertNotIn('m', watch.State(self.state.path).read_ids)
+            self.assertIn('m', watch.State(self.state.path).pending_ids)
+            successor_model = Model(keep([item()]))
+            successor = self.watcher(api, successor_model, core)
+            self.assertEqual(successor.read_university(['m'])['read'], 1)
+            self.assertEqual(self.extract_calls(successor_model), 0)
+            self.assertEqual(self.check_calls(successor_model), 1)
+            self.assertNotEqual(self.snapshot(), drained)
+        finally:
+            release.set()
+            worker.join(5)
+
+    def test_stop_join_waits_for_core_receipt_state_and_lock_release(self):
+        api, core = Api(message('m', TEXT)), Core()
+        entered, release = threading.Event(), threading.Event()
+        original = core.ingest
+        def blocked(envelope):
+            entered.set()
+            if not release.wait(5):
+                raise AssertionError('Core receipt barrier not released')
+            return original(envelope)
+        core.ingest = blocked
+        instance = self.watcher(api, Model({'items': [item()]}, keep([item()])), core)
+        results, failures = [], []
+        def process():
+            try:
+                results.append(instance.read_university(['m']))
+            except BaseException as exc:
+                failures.append(exc)
+        worker = threading.Thread(target=process)
+        worker.start()
+        try:
+            self.assertTrue(entered.wait(5))
+            instance.stop()
+            self.assertFalse(instance.join(timeout=0))
+            with self.assertRaises(mail_processing.MailWriterBusy):
+                self.state.save()
+            # Different account cannot bind state while the old receipt drains.
+            other_model = Model({'items': [item()]}, keep([item()]))
+            other = self.watcher(api, other_model, core, account='other@example.edu')
+            self.assertTrue(other.read_university(['m']).get('busy'))
+            self.assertEqual(other.state.account_ref, 'student@example.edu')
+            release.set()
+            self.assertTrue(instance.join(timeout=5))
+            worker.join(5)
+            self.assertFalse(worker.is_alive())
+            self.assertEqual(failures, [])
+            self.assertEqual(results[0]['read'], 1)
+            self.assertIn('m', watch.State(self.state.path).read_ids)
+            receipt_before = self.snapshot()
+            idle = Model()
+            successor = self.watcher(api, idle, core)
+            self.assertEqual(successor.read_university(['m'])['read'], 0)
+            self.assertEqual(idle.calls, [])
+            # B's same message must be processed using B's own account slot.
+            other = self.watcher(api, other_model, core, account='other@example.edu')
+            self.assertEqual(other.read_university(['m'])['read'], 1)
+            self.assertEqual(len(other_model.calls), 2)
+            stored = watch.State(self.state.path)
+            self.assertEqual(stored.account_ref, 'other@example.edu')
+            self.assertEqual(stored.accounts['student@example.edu']['read_ids'], ['m'])
+            successor_before = self.snapshot()
+            self.assertTrue(instance.tick().get('stopped'))
+            self.assertEqual(self.snapshot(), successor_before)
+            self.assertNotEqual(successor_before, receipt_before)
+        finally:
+            release.set()
+            worker.join(5)
+
+    def test_watch_main_sigterm_drains_current_pass_and_restores_handlers(self):
+        api, core, _ = self.ports()
+        original = api.fetch.side_effect
+        seen = []
+        previous = {sig: signal.getsignal(sig) for sig in (signal.SIGINT, signal.SIGTERM)}
+        def stop_on_history(url, *args, **kwargs):
+            if url.endswith('/history'):
+                handler = signal.getsignal(signal.SIGTERM)
+                self.assertTrue(callable(handler), 'watch CLI needs graceful SIGTERM admission stop')
+                handler(signal.SIGTERM, None)
+                seen.append('SIGTERM')
+            return original(url, *args, **kwargs)
+        api.fetch.side_effect = stop_on_history
+        with patch.dict(os.environ, {'ASSISTHUB_MAIL_STATE': str(self.state.path)}), \
+             patch.object(watch, '_credentials', return_value=object()), \
+             patch.object(watch, 'GoogleApi', return_value=api), \
+             patch.object(watch, 'CoreClient', return_value=core), \
+             patch.object(watch, 'DeepSeek', side_effect=ValueError('no model')), \
+             redirect_stdout(StringIO()):
+            self.assertEqual(watch.main(['--once']), 0)
+        self.assertEqual(seen, ['SIGTERM'])
+        self.assertEqual(watch.State(self.state.path).history_id, 'after')
+        for sig, handler in previous.items():
+            self.assertIs(signal.getsignal(sig), handler)
+        with self.cp.exclusive() as released:
+            self.assertTrue(released)
+
+    def test_external_process_blocks_tick_full_sync_incremental_backfill_and_read_before_effect(self):
+        before = self.snapshot()
+        with self.held_process(self.cp.root):
+            for name, args in [('tick',()), ('full_sync',()), ('incremental',()), ('backfill',()), ('read_university',(['m'],))]:
+                with self.subTest(method=name):
+                    api, core, model = self.ports()
+                    instance = watch.Watcher(api,core,watch.State(self.state.path),model,account='student@example.edu')
+                    result = getattr(instance,name)(*args)
+                    self.assertTrue(result.get('busy'),result)
+                    self.assertEqual((api.method_calls,core.method_calls,model.method_calls),([],[],[]))
+                    self.assertEqual(instance.state.history_id,'before')
+                    self.assertEqual(self.snapshot(),before)
+
+    def test_direct_stage_save_discard_state_save_block_real_holder_and_preserve_unknown(self):
+        before = self.snapshot()
+        with self.held_process(self.cp.root):
+            for operation in (lambda:self.cp.save_stage(self.key,'verified',{}),
+                              lambda:self.cp.discard(self.slot), lambda:self.state.save()):
+                with self.subTest(operation=operation):
+                    with self.assertRaises(mail_processing.MailWriterBusy):operation()
+                    self.assertEqual(self.snapshot(),before)
+        self.assertEqual(self.cp.load_stage(self.key)['payload'],self.payload)
+
+    def test_explicit_token_allows_nested_direct_saves_and_whole_pass_without_reentry(self):
+        api, core, model = self.ports()
+        instance = watch.Watcher(api,core,self.state,model,account='student@example.edu')
+        with instance.writer_fence() as locks:
+            self.assertIsNotNone(locks)
+            token = locks[self.cp.root.resolve()]
+            with self.cp.exclusive(token=token) as nested:self.assertIs(nested,token)
+            self.cp.save_stage(self.key,'verified',self.payload,token=token)
+            self.state.save(token=token)
+            result = instance.tick(locks=locks)
+            self.assertEqual(result,{'changed':0,'added':0,'read':0})
+            self.assertEqual(instance.state.history_id,'after')
+            self.assertEqual(core.method_calls,[])
+        self.assertEqual(self.cp.load_stage(self.key)['payload'],self.payload)
+
+    def test_single_instance_actual_staged_positive_uses_existing_usage_and_receipt(self):
+        api, core, model = Api(message('m',TEXT)), Core(), Model({'items':[item()]},keep([item()]))
+        instance = watch.Watcher(api,core,watch.State(self.path/'positive.json'),model,now=lambda:NOW,account='student@example.edu')
+        self.assertEqual(instance.read_university(['m'])['read'],1)
+        self.assertEqual(len(model.calls),2)
+        self.assertEqual(len([e for e in core.envelopes if e['kind']=='email_extract']),1)
+        self.assertTrue(instance.state.path.exists())
+
+    def test_invalid_boolean_foreign_root_and_released_tokens_refuse_without_writes(self):
+        before = self.snapshot()
+        with self.cp.exclusive() as token:
+            other = mail_processing.Checkpoints(self.path/'other')
+            for bad, target in [(True,self.cp),(False,self.cp),({},self.cp),(token,other)]:
+                with self.subTest(token=type(bad).__name__,root=str(target.root)):
+                    with self.assertRaises(mail_processing.InvalidLockToken):
+                        target.save_stage(self.key,'verified',{},token=bad)
+            api,core,model=self.ports()
+            instance=watch.Watcher(api,core,self.state,model,account='student@example.edu')
+            with self.assertRaises(mail_processing.InvalidLockToken):instance.tick(locks={self.cp.root.resolve():True})
+            self.assertEqual((api.method_calls,core.method_calls,model.method_calls),([],[],[]))
+        for op in (lambda:self.cp.save_stage(self.key,'verified',{},token=token),
+                   lambda:self.state.save(token=token),lambda:self.cp.discard(self.slot,token=token)):
+            with self.assertRaises(mail_processing.InvalidLockToken):op()
+        self.assertEqual(self.snapshot(),before)
+
+    def test_token_wrong_thread_and_active_fork_refuse_without_parent_unlock(self):
+        before = self.snapshot()
+        api, core, model = self.ports()
+        instance = watch.Watcher(api, core, self.state, model, account='student@example.edu')
+        with self.cp.exclusive() as token:
+            failures = []
+            def use_wrong_thread():
+                try:
+                    self.cp.save_stage(self.key, 'verified', {}, token=token)
+                except mail_processing.InvalidLockToken:
+                    failures.append('refused')
+            thread = threading.Thread(target=use_wrong_thread)
+            thread.start(); thread.join(3)
+            self.assertFalse(thread.is_alive())
+            self.assertEqual(failures, ['refused'])
+            pid = os.fork()
+            if pid == 0:
+                try:
+                    for operation in (
+                        lambda: self.cp.save_stage(self.key, 'verified', {}, token=token),
+                        lambda: self.cp.save_stage(self.key, 'verified', {}),
+                        lambda: mail_processing.Checkpoints(self.path / 'child-root'),
+                        lambda: instance.tick(),
+                        lambda: instance.stop(),
+                    ):
+                        try:
+                            operation()
+                        except mail_processing.InvalidLockToken as exc:
+                            if str(exc) != 'mail_fork_with_active_writer':
+                                os._exit(2)
+                        else:
+                            os._exit(3)
+                    os._exit(0)
+                except BaseException:
+                    os._exit(4)
+            _, status = os.waitpid(pid, 0)
+            self.assertEqual(os.waitstatus_to_exitcode(status), 0)
+            # Refusal in the child must not unlock the parent's open description.
+            self.assertIs(self.cp.validate_token(token), token)
+            with mail_processing.Checkpoints(self.cp.root).exclusive() as competitor:
+                self.assertIsNone(competitor)
+        self.assertEqual(self.snapshot(), before)
+        self.assertFalse((self.path / 'child-root').exists())
+
+    def test_quiescent_fork_after_stop_drain_and_outer_release_can_write(self):
+        api, core, model = self.ports()
+        instance = watch.Watcher(api, core, self.state, model, account='student@example.edu')
+        with instance.writer_fence() as locks:
+            self.assertTrue(locks)
+        instance.stop()
+        self.assertTrue(instance.join(timeout=0))
+        pid = os.fork()
+        if pid == 0:
+            try:
+                cp = mail_processing.Checkpoints(self.cp.root)
+                cp.save_stage(self.key, 'verified', {'quiescent_child': True})
+                os._exit(0)
+            except BaseException:
+                os._exit(2)
+        _, status = os.waitpid(pid, 0)
+        self.assertEqual(os.waitstatus_to_exitcode(status), 0)
+        self.assertEqual(self.cp.load_stage(self.key)['payload'], {'quiescent_child': True})
+        with self.cp.exclusive() as token:
+            self.assertTrue(token)
+
+    def test_replaced_lock_inode_and_copied_token_refuse(self):
+        import copy
+        before=self.snapshot()
+        with self.cp.exclusive() as token:
+            with self.assertRaises(mail_processing.InvalidLockToken):self.state.save(token=copy.copy(token))
+            (self.cp.root/'.lock').unlink()
+            (self.cp.root/'.lock').touch(mode=0o600)
+            with self.assertRaises(mail_processing.InvalidLockToken):self.state.save(token=token)
+        self.assertEqual(self.snapshot(),before)
+
+    def test_partial_admin_contention_releases_first_root_with_zero_effects(self):
+        from unittest.mock import Mock
+        admin = mail_processing.Checkpoints(self.path/'z-admin')
+        pack={'checkpoint_dir':str(admin.root),'admin_grants':{'admin':{'owner_ref':'legacy','scope':'shared',
+              'operations':['read_admin_case'],'mail_account_ref':'student@example.edu'}}}
+        api,core,model=self.ports()
+        instance=watch.Watcher(api,core,self.state,model,account='student@example.edu',semantic_core=Mock(),student_pack=pack,admin_selector='admin')
+        admin.save_stage(self.key, 'verified', self.payload)
+        admin_before = admin._path(self.key).read_bytes()
+        before=self.snapshot()
+        with self.held_process(admin.root):
+            self.assertTrue(instance.tick().get('busy'))
+            self.assertEqual((api.method_calls,core.method_calls,model.method_calls),([],[],[]))
+            self.assertEqual(self.snapshot(),before)
+            with self.cp.exclusive() as token:self.assertTrue(token)
+        self.assertEqual([p.name for p in admin.root.glob('*.json')],[self.key+'.json'])
+        self.assertEqual(admin._path(self.key).read_bytes(), admin_before)
+
+    def test_all_root_order_is_canonical_absolute_and_aliases_share_token(self):
+        admin=mail_processing.Checkpoints(self.path/'a-admin')
+        pack={'checkpoint_dir':str(admin.root),'admin_grants':{'admin':{'owner_ref':'legacy','scope':'shared',
+              'operations':['read_admin_case'],'mail_account_ref':'student@example.edu'}}}
+        api,core,model=self.ports()
+        instance=watch.Watcher(api,core,self.state,model,account='student@example.edu',semantic_core=core,student_pack=pack,admin_selector='admin')
+        seen=[]; original=mail_processing.Checkpoints.exclusive
+        def traced(cp,*args,**kwargs):
+            if kwargs.get('token') is None:seen.append(cp.root.resolve())
+            return original(cp,*args,**kwargs)
+        with patch.object(mail_processing.Checkpoints,'exclusive',traced):
+            with instance.writer_fence() as locks:
+                self.assertEqual(list(locks),sorted([admin.root.resolve(),self.cp.root.resolve()]))
+                alias=mail_processing.Checkpoints(str(self.cp.root)+'/../mail-stages')
+                with alias.exclusive(token=locks[self.cp.root.resolve()]) as token:self.assertTrue(token)
+        self.assertEqual(seen,sorted([admin.root.resolve(),self.cp.root.resolve()]))
+
+    def test_reanalysis_apply_run_refuses_before_candidate_api_and_core(self):
+        api,core,model=self.ports()
+        args=reanalyze.parse_args(['--message-id','m','--rule-version',uni_mail.RULE_VERSION,'--reason','probe','--limit','1','--apply'])
+        before=self.snapshot()
+        with self.held_process(self.cp.root):
+            result=reanalyze.run(args,api,core,model,self.state.path,'student@example.edu',now=lambda:NOW)
+            self.assertEqual(result.get('error'),'mail_writer_busy')
+            self.assertEqual((api.method_calls,core.method_calls,model.method_calls),([],[],[]))
+        self.assertEqual(self.snapshot(),before)
+
+    def test_reanalysis_apply_main_and_watcher_main_busy_have_nonzero_cli_return(self):
+        from unittest.mock import Mock
+        args=['--message-id','m','--rule-version',uni_mail.RULE_VERSION,'--reason','probe','--limit','1','--apply']
+        with self.held_process(self.cp.root), patch.dict(os.environ,{'ASSISTHUB_MAIL_STATE':str(self.state.path)}):
+            for module,argv in [(reanalyze,args),(watch,['--once'])]:
+                with self.subTest(entry=module.__name__), patch.object(module,'_credentials') as credentials, \
+                     patch.object(module,'GoogleApi') as api,patch.object(module,'DeepSeek') as model,redirect_stdout(StringIO()):
+                    self.assertEqual(module.main(argv),2)
+                    credentials.assert_not_called();api.assert_not_called();model.assert_not_called()
+
+    def test_actual_cli_processes_exit_two_under_external_lock(self):
+        source = str(Path(watch.__file__).resolve().parents[2])
+        environment = dict(os.environ, ASSISTHUB_MAIL_STATE=str(self.state.path),
+                           PYTHONDONTWRITEBYTECODE='1', PYTHONPATH=source+':'+str(Path(source)/'core'))
+        before = self.snapshot()
+        with self.held_process(self.cp.root):
+            for module, args in [('watch', ['--once']), ('reanalyze', ['--message-id','m','--rule-version',
+                    uni_mail.RULE_VERSION,'--reason','probe','--limit','1','--apply'])]:
+                argv = [sys.executable,'-B','-m','adapters.google_sources.'+module] + args
+                result = subprocess.run(argv,cwd=source,env=environment,stdin=subprocess.DEVNULL,
+                                        capture_output=True,text=True,timeout=5)
+                print(json.dumps({'cli_command':argv,'cli_exit':result.returncode,'stdout':result.stdout,
+                                  'stderr':result.stderr,'cwd':source,'stdin':'DEVNULL'}),flush=True)
+                self.assertEqual(result.returncode,2)
+                self.assertEqual(json.loads(result.stdout)['error'],'mail_writer_busy')
+                self.assertEqual(result.stderr,'')
+                self.assertEqual(self.snapshot(),before)
+
+    def test_internal_usage_and_core_phases_refuse_missing_or_stale_tokens(self):
+        api,core,model=self.ports()
+        instance=watch.Watcher(api,core,self.state,model,account='student@example.edu')
+        before=self.snapshot()
+        with instance.writer_fence() as released:pass
+        for locks in (None,released):
+            record=self.cp.load_stage(self.key)
+            with self.assertRaises(mail_processing.InvalidLockToken):
+                instance._flush_usage(self.key,record,locks=locks)
+            with self.assertRaises(mail_processing.InvalidLockToken):
+                instance._store([{}],locks=locks)
+            self.assertEqual(record['payload'],self.payload)
+            self.assertEqual((api.method_calls,core.method_calls,model.method_calls),([],[],[]))
+            self.assertEqual(self.snapshot(),before)
+
+
+    def test_import_does_not_install_fork_hooks_wrappers_or_signal_handlers(self):
+        code = """
+import os, signal, random, threading
+native = os.fork
+handlers = {sig: signal.getsignal(sig) for sig in (signal.SIGINT, signal.SIGTERM)}
+def forbidden(*args, **kwargs):
+    raise AssertionError('unexpected global at-fork registration')
+os.register_at_fork = forbidden
+from adapters.google_sources import mail_processing, watch, reanalyze
+assert os.fork is native
+assert all(signal.getsignal(sig) is value for sig, value in handlers.items())
+"""
+        result = subprocess.run([sys.executable, '-B', '-c', code], stdin=subprocess.DEVNULL,
+                                capture_output=True, text=True, timeout=5)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_stale_state_save_refuses_then_next_pass_refreshes_predecessor_receipt(self):
+        stale = watch.State(self.state.path)
+        self.state.read_ids.add('predecessor')
+        self.state.pending_ids.add('pending-predecessor')
+        self.state.save()
+        before = self.state.path.read_bytes()
+        with self.assertRaises(watch.StateConflict):
+            stale.save()
+        self.assertEqual(self.state.path.read_bytes(), before)
+        api, core, model = self.ports()
+        instance = watch.Watcher(api, core, stale, model, account='student@example.edu')
+        with instance.writer_fence() as held:
+            self.assertTrue(held)
+            self.assertIn('predecessor', stale.read_ids)
+            self.assertIn('pending-predecessor', stale.pending_ids)
+
+    def test_real_sigint_and_sigterm_stop_and_wakeup_then_restore_host(self):
+        for sig in (signal.SIGINT, signal.SIGTERM):
+            with self.subTest(signal=sig):
+                previous = signal.getsignal(sig)
+                state = watch.CLIStopState()
+                with watch.stop_signals(state) as reader:
+                    os.kill(os.getpid(), sig)
+                    self.assertTrue(state.stopped)
+                    with selectors.DefaultSelector() as ready:
+                        ready.register(reader, selectors.EVENT_READ)
+                        self.assertTrue(ready.select(timeout=1))
+                    api, core, model = self.ports()
+                    instance = watch.Watcher(api, core, self.state, model,
+                                             account='student@example.edu', signal_state=state)
+                    self.assertTrue(instance.tick().get('stopped'))
+                    instance.stop()
+                    self.assertTrue(instance.join(timeout=0))
+                    self.assertEqual((api.method_calls, core.method_calls, model.method_calls), ([], [], []))
+                self.assertIs(signal.getsignal(sig), previous)
+
+    def test_lock_close_failure_prevents_successful_join_and_retries_no_descriptor(self):
+        # A failed close has unknown outcome: revoke operation rights before the
+        # syscall and retain only diagnostics. This test isolates module state.
+        code = """
+import os, tempfile
+from pathlib import Path
+from unittest.mock import patch
+from adapters.google_sources import mail_processing as m, watch
+with tempfile.TemporaryDirectory() as root:
+    instance = watch.Watcher(None, None, watch.State(Path(root)/'state.json'))
+    real_close = os.close
+    seen = []
+    def failing_close(fd):
+        seen.append(fd)
+        real_close(fd)
+        raise OSError('uncertain close fixture')
+    try:
+        with patch.object(m.os, 'close', side_effect=failing_close):
+            with instance.writer_fence() as held:
+                assert held
+    except m.LockCleanupError:
+        pass
+    else:
+        raise AssertionError('cleanup failure escaped reporting')
+    instance.stop()
+    try:
+        instance.join(timeout=0)
+    except m.LockCleanupError:
+        pass
+    else:
+        raise AssertionError('failed cleanup reported drained')
+    assert len(seen) == 1
+"""
+        result = subprocess.run([sys.executable, '-B', '-c', code], stdin=subprocess.DEVNULL,
+                                capture_output=True, text=True, timeout=5)
+        self.assertEqual(result.returncode, 0, result.stderr)
