@@ -72,6 +72,15 @@ class ShareIntake:
         self.link_host = link_host
         self._link_lock = threading.Lock()
 
+    def manual_selection(self, selection, *, authority=None):
+        """Host-only typed evidence selection; no import, publication or send.
+
+        The caller supplies its dedicated current manual-authority adapter.
+        This is intentionally separate from legacy proposal apply/read paths.
+        """
+        from .manual_selection import select_manual_evidence
+        return select_manual_evidence(selection, authority=authority)
+
     # ---- delivery ---------------------------------------------------------------
     def _send(self, channel, card, uuid):
         lark, chat_id = self.channels.get(channel, (None, None))
