@@ -76,7 +76,7 @@ class InputFixture:
         self.setup_broker()
 
     def setup_core(self):
-        self.store=Store(self.root/'core.db',self.root/'blobs');self.addCleanup(self.store.close)
+        self.store=Store(self.root/'core.db',self.root/'blobs');self.addCleanup(lambda:self.store.close())
         self.core_client=InProcessClient(self.store)
 
     def setup_broker(self): pass
@@ -176,12 +176,182 @@ class ConsumerAssertions:
 
 
 class InProcessTests(InputFixture, ConsumerAssertions, unittest.TestCase):
+    def cold_restart(self):
+        from adapters.secretary_school.service import StudentInputConsumer
+        loader=self.consumer.bindings_loader
+        self.store.close()
+        self.store=Store(self.root/'core.db',self.root/'blobs')
+        self.core_client=InProcessClient(self.store)
+        self.consumer=StudentInputConsumer(self.store,bindings_loader=loader,
+            verifier=self.verifier,client=self.core_client)
+        self.broker=SchoolBroker(self.store,self.verifier,provider_env={},spool_dir=self.root/'usage',
+            student_inputs=self.consumer)
+
+    def test_non_emitting_ancient_series_stop_at_shared_scan_budget(self):
+        from adapters.secretary_school import ics_provider as ics
+        # Input size does not buy a separate 36,600-step allowance per series.
+        for start in ('19000101','20260101'):
+            with self.subTest(start=start):
+                text=calendar(*(f'UID:u{i:03d}\r\nDTSTART:{start}T040000Z\r\nRRULE:FREQ=YEARLY' for i in range(50)))
+                self.write_ics(text)
+                budgets=[];step=ics._RecurrenceBudget.step
+                def counted(budget):
+                    budgets.append(budget);return step(budget)
+                with patch.object(ics._RecurrenceBudget,'step',counted), \
+                        patch.object(ics,'_rule_dates',wraps=ics._rule_dates) as expand, \
+                        patch.object(self.core_client,'ingest',side_effect=AssertionError('scan-budget ingest')) as ingest:
+                    result=self.call('scan-'+start)
+                self.assertEqual(result['status'],'failed',result)
+                self.assertEqual(len(budgets),ics._STRICT_MAX_SCAN_STEPS+1)
+                self.assertEqual(len({id(b) for b in budgets}),1)
+                self.assertEqual(budgets[0].used,ics._STRICT_MAX_SCAN_STEPS)
+                self.assertLess(expand.call_count,50)
+                if start=='19000101':self.assertEqual(expand.call_count,1)
+                else:self.assertGreater(expand.call_count,1)
+                ingest.assert_not_called();self.assertEqual(self.counts(),(0,0,0,0,0))
+
+    def test_strict_first_gap_discards_batch_and_stops_next_series(self):
+        from adapters.secretary_school import ics_provider as ics
+        text=calendar('UID:a\r\nDTSTART:20261007T040000Z',
+            'UID:b\r\nDTSTART:20261007T040000Z\r\nRRULE:FREQ=HOURLY',
+            'UID:c\r\nDTSTART:20261007T040000Z')
+        with patch.object(ics,'_rule_dates',wraps=ics._rule_dates) as expand:
+            result=ics.ICSProvider(text,**self.binding['school'],strict_structure=True).read_timetable()
+        self.assertEqual(result.status,'partial');self.assertEqual(result.observations,())
+        self.assertEqual(result.gaps,('ics_rrule_unsupported',));self.assertEqual(expand.call_count,2)
+        legacy=ics.ICSProvider(text,**self.binding['school']).read_timetable()
+        self.assertEqual(legacy.status,'partial');self.assertEqual(len(legacy.observations),2)
+        # The legacy per-series scan cap also stops strict intake at its first gap.
+        ancient=calendar(*(f'UID:u{i}\r\nDTSTART:19000101T040000Z\r\nRRULE:FREQ=YEARLY' for i in range(3)))
+        with patch.object(ics,'_MAX_DAYS',3),patch.object(ics,'_rule_dates',wraps=ics._rule_dates) as expand:
+            result=ics.ICSProvider(ancient,**self.binding['school'],strict_structure=True,
+                window_start='2026-10-07',window_end='2026-10-12').read_timetable()
+        self.assertEqual(result.gaps,('ics_recurrence_scan_bound',))
+        self.assertEqual(result.observations,());self.assertEqual(expand.call_count,1)
+
+    def test_strict_quoted_colons_are_parameter_data(self):
+        from adapters.secretary_school.ics_provider import validate_ics_structure,_parse
+        attendee=calendar('UID:quoted\r\nDTSTART;TZID="UTC":20261007T040000\r\nATTENDEE;CN="Doe: John; Esq":mailto:j@example.com')
+        validate_ics_structure(attendee)
+        parsed=_parse(attendee,strict_structure=True)[0]
+        self.assertEqual(parsed['ATTENDEE'],[({'CN':'Doe: John; Esq'},'mailto:j@example.com')])
+        self.write_ics(attendee);result=self.call('quoted-attendee')
+        self.assertEqual(result['status'],'ok',result);self.assert_receipts(result)
+        # Unknown timezone resolution is separate from valid content-line syntax.
+        quoted=calendar('UID:tz\r\nDTSTART;TZID="Foo:Bar":20261007T040000')
+        validate_ics_structure(quoted)
+        self.assertEqual(_parse(quoted,strict_structure=True)[0]['DTSTART'],
+            [({'TZID':'Foo:Bar'},'20261007T040000')])
+        self.assertEqual(_parse(quoted)[0]['DTSTART'],[({'TZID':'Foo'},'Bar":20261007T040000')])
+
+    def test_single_count1001_refuses_before_effect(self):
+        from adapters.secretary_school import ics_provider
+        self.binding['window_end']='2030-01-01';self.save_bindings()
+        self.write_ics(calendar('UID:one\r\nDTSTART:20261007T040000Z\r\nRRULE:FREQ=DAILY;COUNT=1001'))
+        manifest=self.consumer._event_checkpoints().root/'.migration-manifest'
+        before=manifest.read_bytes()
+        with patch.object(ics_provider,'SchoolObservation',wraps=ics_provider.SchoolObservation) as observation, \
+                patch.object(self.core_client,'ingest',side_effect=AssertionError('count1001 ingest')) as ingest:
+            result=self.call('count1001')
+        self.assertEqual(result['status'],'failed',result)
+        self.assertEqual(result['gaps'],['student_input_observation_limit'])
+        observation.assert_not_called()
+        ingest.assert_not_called();self.assertEqual(self.counts(),(0,0,0,0,0))
+        self.assertEqual(manifest.read_bytes(),before)
+        for cp in (self.consumer._event_checkpoints(),self.consumer._checkpoints(self.binding)):
+            self.assertEqual(list(cp.root.glob('*.json')),[])
+
+    def test_maximum_count_batch_is_durable_and_cold_replay_is_idempotent(self):
+        from adapters.secretary_school.service import _STUDENT_ICS_MAX_OBSERVATIONS
+        maximum=_STUDENT_ICS_MAX_OBSERVATIONS
+        self.binding['window_end']='2030-01-01';self.save_bindings()
+        self.write_ics(calendar('UID:max\r\nDTSTART:20261007T040000Z\r\nRRULE:FREQ=DAILY;COUNT='+str(maximum)))
+        with patch.object(self.consumer,'_save',wraps=self.consumer._save) as save:
+            result=self.call('max')
+        self.assertEqual(result['status'],'ok',result);self.assert_receipts(result)
+        self.assertEqual(self.counts(),(maximum,maximum,0,0,0))
+        self.assertEqual(save.call_count,3)  # registration, batch progress, result
+        self.cold_restart()
+        self.assertEqual(self.call('max'),result)
+        self.assertEqual(self.counts(),(maximum,maximum,0,0,0))
+
+    def test_progress_replace_failure_preserves_intent_and_readback_recovers(self):
+        save=self.consumer._save_progress;injected=[]
+        def failing(cp,key,record):
+            if not injected and any(item['disposition']=='ingested' for item in record['items']):
+                injected.append(True)
+                original=cp._path(key).read_bytes()
+                with patch('os.replace',side_effect=OSError('injected progress replacement failure')):
+                    try:save(cp,key,record)
+                    finally:
+                        self.assertEqual(cp._path(key).read_bytes(),original)
+                        self.assertEqual(list(cp.root.glob('.progress-*')),[])
+            return save(cp,key,record)
+        with patch.object(self.consumer,'_save_progress',side_effect=failing):
+            result=self.call('save-failure')
+        self.assertEqual(result['status'],'partial',result);self.assert_receipts(result)
+        # Failure is now at the batch boundary: both effects have committed,
+        # while both checkpoint copies still contain the original pending intent.
+        self.assertEqual(injected,[True]);self.assertEqual(self.counts(),(2,2,0,0,0))
+        receipts={r['receipt_id'] for r in result['data']['receipts']}
+        self.cold_restart()
+        result=self.call('save-failure')
+        self.assertEqual(result['status'],'ok',result);self.assert_receipts(result)
+        self.assertEqual({r['receipt_id'] for r in result['data']['receipts']},receipts)
+        self.assertEqual(self.counts(),(2,2,0,0,0))
+        for cp in (self.consumer._event_checkpoints(),self.consumer._checkpoints(self.binding)):
+            for path in cp.root.glob('*.json'):self.assertEqual(path.stat().st_mode & 0o777,0o600)
+
+    def test_mid_batch_crash_cold_replay_recovers_uncheckpointed_effects(self):
+        class Crash(BaseException): pass
+        self.write_ics(calendar(master().replace('COUNT=2','COUNT=3')))
+        ingest=self.core_client.ingest;committed=[]
+        def crash(envelope):
+            receipt=ingest(envelope);committed.append(receipt['receipt_id'])
+            if len(committed)==2:raise Crash()
+            return receipt
+        with patch.object(self.core_client,'ingest',side_effect=crash),self.assertRaises(Crash):
+            self.call('crash')
+        self.assertEqual(self.counts(),(2,2,0,0,0))
+        for cp in (self.consumer._event_checkpoints(),self.consumer._checkpoints(self.binding)):
+            record=json.loads(next(cp.root.glob('*.json')).read_text())['payload']
+            self.assertEqual([item['disposition'] for item in record['items']],['pending']*3)
+        self.write_ics(calendar(master(9)))  # cold recovery must use registered input
+        self.cold_restart()
+        with patch.object(self.core_client,'ingest',wraps=self.core_client.ingest) as retried:
+            result=self.call('crash')
+        self.assertEqual(result['status'],'ok',result);self.assert_receipts(result)
+        self.assertEqual(retried.call_count,1);self.assertEqual(self.counts(),(3,3,0,0,0))
+        self.assertTrue(set(committed)<={r['receipt_id'] for r in result['data']['receipts']})
+        self.assertEqual(self.call('crash'),result)
+
+    def test_crashed_batch_preserves_receipt_after_later_source_update(self):
+        class Crash(BaseException): pass
+        ingest=self.core_client.ingest;committed=[]
+        def crash(envelope):
+            receipt=ingest(envelope);committed.append(receipt)
+            raise Crash()
+        with patch.object(self.core_client,'ingest',side_effect=crash),self.assertRaises(Crash):
+            self.call('before-update')
+        self.write_ics(calendar(master(9)))
+        self.assertEqual(self.call('later-update')['status'],'ok')
+        self.assertEqual(self.counts(),(3,3,0,0,0))
+        self.cold_restart()
+        with patch.object(self.core_client,'ingest',side_effect=AssertionError('historical replay ingest')):
+            result=self.call('before-update')
+        self.assertEqual(result['status'],'ok',result);self.assert_receipts(result)
+        self.assertEqual(result['data']['receipts'],committed)
+        self.assertEqual(result['data']['stale'],1)  # the second item never committed
+        self.assertEqual(self.counts(),(3,3,0,0,0))
+
     def test_global_expansion_count_budget_stops_before_observation_allocation(self):
         from adapters.secretary_school import ics_provider,service
         # Two small series, each individually legal; no short date window hiding
         # the amplification. Count real constructors, not a post-read list length.
         text=calendar(*(f'UID:u{i}\r\nDTSTART:20261007T040000Z\r\nRRULE:FREQ=DAILY;COUNT=1000' for i in range(2)))
         self.binding['window_end']='2030-01-01';self.save_bindings();self.write_ics(text)
+        manifest=self.consumer._event_checkpoints().root/'.migration-manifest'
+        before=manifest.read_bytes()
         built=[];actual=ics_provider.SchoolObservation
         def observation(*args,**kwargs):
             result=actual(*args,**kwargs);built.append(result);return result
@@ -189,8 +359,12 @@ class InProcessTests(InputFixture, ConsumerAssertions, unittest.TestCase):
                 patch.object(self.core_client,'ingest',side_effect=AssertionError('over-budget ingest')) as ingest:
             result=self.call('global-count')
         self.assertEqual(result['status'],'failed',result)
+        self.assertEqual(result['gaps'],['student_input_observation_limit'])
         self.assertEqual(len(built),service._STUDENT_ICS_MAX_OBSERVATIONS)
         ingest.assert_not_called();self.assertEqual(self.counts(),(0,0,0,0,0))
+        self.assertEqual(manifest.read_bytes(),before)
+        for cp in (self.consumer._event_checkpoints(),self.consumer._checkpoints(self.binding)):
+            self.assertEqual(list(cp.root.glob('*.json')),[])
 
     def test_expansion_envelope_byte_budget_includes_master_revision(self):
         from adapters.secretary_school import ics_provider,service
@@ -198,6 +372,8 @@ class InProcessTests(InputFixture, ConsumerAssertions, unittest.TestCase):
         text=calendar('UID:long\r\nDTSTART:20261007T040000Z\r\nRRULE:FREQ=DAILY;COUNT=1000\r\nSUMMARY:'+'x'*9000)
         self.assertLess(len(text.encode()),10_000)
         self.binding['window_end']='2030-01-01';self.save_bindings();self.write_ics(text)
+        manifest=self.consumer._event_checkpoints().root/'.migration-manifest'
+        before=manifest.read_bytes()
         actual=ics_provider.SchoolObservation;built=[];sizes=[]
         def observation(*args,**kwargs):
             result=actual(*args,**kwargs);built.append(result);return result
@@ -211,12 +387,16 @@ class InProcessTests(InputFixture, ConsumerAssertions, unittest.TestCase):
                 patch.object(self.core_client,'ingest',side_effect=AssertionError('over-budget ingest')) as ingest:
             result=self.call('global-bytes')
         self.assertEqual(result['status'],'failed',result)
+        self.assertEqual(result['gaps'],['student_input_envelope_bytes_limit'])
         self.assertGreater(len(built),0);self.assertLess(len(built),1000)
         # Exactly one candidate is estimated then refused BEFORE construction.
         self.assertEqual(len(sizes),len(built)+1)
         self.assertLessEqual(sum(sizes[:-1]),service._STUDENT_ICS_MAX_ENVELOPE_BYTES)
         self.assertGreater(sum(sizes),service._STUDENT_ICS_MAX_ENVELOPE_BYTES)
         ingest.assert_not_called();self.assertEqual(self.counts(),(0,0,0,0,0))
+        self.assertEqual(manifest.read_bytes(),before)
+        for cp in (self.consumer._event_checkpoints(),self.consumer._checkpoints(self.binding)):
+            self.assertEqual(list(cp.root.glob('*.json')),[])
 
     def test_malformed_calendar_structure_never_empty_or_ok(self):
         samples=(

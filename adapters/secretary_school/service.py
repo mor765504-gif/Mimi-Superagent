@@ -293,11 +293,11 @@ class StudentInputConsumer:
             records[key]=original
         return records
 
-    def _anchor_legacy_checkpoints(self, cp, durable):
+    def _anchor_legacy_checkpoints(self, cp, durable, *, manifest=None):
         import os
         from contextlib import ExitStack
         from .core_runtime import _student_input_open
-        manifest=self._migration_manifest(durable)
+        if manifest is None:manifest=self._migration_manifest(durable)
         records=self._checkpoint_records(cp)
         fixed=records if os.path.samefile(cp.root,durable.root) else self._checkpoint_records(durable)
         required=manifest['required']
@@ -358,8 +358,33 @@ class StudentInputConsumer:
             manifest['snapshots'][key]=copy.deepcopy(record)
             self._save_migration_manifest(durable,manifest)
         elif manifest['required'][key]!=intent:raise ValueError('student_input_invalid')
-        durable.save_stage(key,'verified',record)
-        if not os.path.samefile(cp.root,durable.root):cp.save_stage(key,'verified',record)
+        self._save_progress(durable,key,record)
+        if not os.path.samefile(cp.root,durable.root):self._save_progress(cp,key,record)
+
+    @staticmethod
+    def _save_progress(cp, key, record):
+        """Same checkpoint format/durability, one C-encoder pass and one write.
+
+        json.dump streams millions of tiny writes for a full expanded batch.
+        Registration precedes effects; batch progress/result use atomic replace.
+        """
+        import json
+        import os
+        import tempfile
+        from datetime import datetime,timezone
+        path=cp._path(key)
+        encoded=json.dumps(dict(stage='verified',saved_at=datetime.now(timezone.utc).isoformat(),
+            payload=record),ensure_ascii=False,sort_keys=True)
+        with tempfile.NamedTemporaryFile(mode='w',encoding='utf-8',dir=cp.root,prefix='.progress-',delete=False) as handle:
+            temporary=handle.name
+            try:
+                handle.write(encoded);handle.flush();os.fsync(handle.fileno())
+                os.replace(temporary,path)
+                fd=os.open(cp.root,os.O_RDONLY)
+                try:os.fsync(fd)
+                finally:os.close(fd)
+            finally:
+                if os.path.exists(temporary):os.unlink(temporary)
 
     def _load(self, key, event, args, binding, *, fixed, records):
         found=[]
@@ -405,7 +430,7 @@ class StudentInputConsumer:
         from .ics_provider import _parse,_one,_time,_stamp
         from assisthub_core.contracts import canonical_json,content_hash
         masters={}
-        for event in _parse(text):
+        for event in _parse(text,strict_structure=True):
             if _one(event,'RECURRENCE-ID') is not None:continue
             uid=_one(event,'UID')[1]
             modified=_one(event,'LAST-MODIFIED') or _one(event,'DTSTAMP')
@@ -464,6 +489,28 @@ class StudentInputConsumer:
         finally:
             if owned:reader.close()
 
+    def _recover_receipt(self, envelope):
+        """Recover a committed effect whose batch progress was not saved.
+
+        Bind to the registered observation time as well as key/content. The
+        latest version may have advanced since the crash; its disposition must
+        not hide this batch's already committed historical receipt.
+        """
+        from assisthub_core.store import open_reader
+        reader=open_reader(self.store.db_path)
+        try:
+            reader.execute('BEGIN')
+            row=reader.execute('SELECT r.* FROM source_events e JOIN receipts r ON r.event_id=e.id '
+                'WHERE e.idempotency_key=? AND e.content_hash=? AND e.observed_at=? '
+                'ORDER BY r.recorded_at,r.receipt_id LIMIT 1',
+                (envelope['idempotency_key'],envelope['content_hash'],envelope['observed_at'])).fetchone()
+            if row is None:return None
+            receipt={k:row[k] for k in ('receipt_id','idempotency_key','status','content_hash','recorded_at')}
+            receipt['detail']=None
+            self._verify_receipt(envelope,receipt,current=False,reader=reader)
+            return receipt
+        finally:reader.close()
+
     def _disposition(self, envelope, reader=None):
         from assisthub_core.contracts import canonical_json
         payload,receipt=self._current(envelope,reader)
@@ -496,7 +543,7 @@ class StudentInputConsumer:
         validate_ics_structure(text)
         masters=self._master_revisions(text,binding['timezone_ref'])
         observed=datetime.now(timezone.utc).isoformat()
-        count=0;output_bytes=0
+        count=0;output_bytes=0;budget_gap=None
         def bind_master(obs):
             master=masters.get(obs['data']['uid'])
             if master is not None and obs['data']['recurrence_id'] is not None:
@@ -505,8 +552,9 @@ class StudentInputConsumer:
                     revision=revision,instance_revision=obs['revision'])
                 obs['revision']=content_hash(obs['data']['ics_master_revision'])
         def within_budget(ref,source,revision,data):
-            nonlocal count,output_bytes
-            if count>=_STUDENT_ICS_MAX_OBSERVATIONS:return False
+            nonlocal count,output_bytes,budget_gap
+            if count>=_STUDENT_ICS_MAX_OBSERVATIONS:
+                budget_gap='student_input_observation_limit';return False
             # Estimate the exact enriched envelope before SchoolObservation's
             # copies and before any checkpoint, HMAC, readback or ingest.
             obs=dict(ref=ref.to_dict(),category='timetable',source_ref=source,
@@ -515,7 +563,8 @@ class StudentInputConsumer:
             envelope=make_envelope('calendar',school_source_event_id(ref),'school_observation',
                 dict(school_observation=obs,coverage_gaps=[]),observed)
             size=len(canonical_json(envelope).encode('utf-8'))
-            if output_bytes+size>_STUDENT_ICS_MAX_ENVELOPE_BYTES:return False
+            if output_bytes+size>_STUDENT_ICS_MAX_ENVELOPE_BYTES:
+                budget_gap='student_input_envelope_bytes_limit';return False
             count+=1;output_bytes+=size
             return True
         read=ICSProvider(text,**binding['school'],
@@ -523,7 +572,8 @@ class StudentInputConsumer:
             strict_structure=True,observation_guard=within_budget).read_timetable(binding['school']['course_ref'])
         # All series share the expansion budget; any gap refuses the whole batch.
         if read.status not in ('ok','empty') or read.gaps:
-            raise ValueError('student_input_invalid')
+            if 'ics_recurrence_bound' in read.gaps:budget_gap='student_input_observation_limit'
+            raise ValueError(budget_gap or 'student_input_invalid')
         # A UID-only series cancellation is not permission to infer missing
         # recurrence instances. Existing explicit recurrence tombstones suffice.
         uid_cancels={o.data['uid'] for o in read.observations if o.data['status']=='cancelled' and o.data['recurrence_id'] is None}
@@ -567,10 +617,17 @@ class StudentInputConsumer:
                 if not locks.enter_context(durable.exclusive()):raise ValueError('student_input_denied')
                 if not os.path.samefile(durable.root,cp.root):
                     if not locks.enter_context(cp.exclusive()):raise ValueError('student_input_denied')
-                fixed,records,manifest=self._anchor_legacy_checkpoints(cp,durable)
+                manifest=self._migration_manifest(durable)
+                # A rejected new batch must not even activate/mutate the
+                # migration manifest or register a checkpoint. Replays keep
+                # using their registered envelopes, regardless of today's file.
+                items=self._observations(binding) if key not in manifest['required'] else None
+                fixed,records,manifest=self._anchor_legacy_checkpoints(cp,durable,manifest=manifest)
                 record=self._load(key,event,args,binding,fixed=fixed,records=records)
+                resuming=record is not None
                 if record is None:
-                    record={'event':event,'args':args,'binding':binding,'items':self._observations(binding)}
+                    record={'event':event,'args':args,'binding':binding,
+                        'items':self._observations(binding) if items is None else items}
                     record['write_intent']=['INTENDED' if item['disposition']=='pending' else 'NOT_INTENDED' for item in record['items']]
                     self._binding(args,event,binding)
                     self._save(cp,key,record,durable=durable,manifest=manifest)
@@ -586,6 +643,11 @@ class StudentInputConsumer:
                         verified.append(item.copy())
                         continue
                     self._binding(args,event,binding)
+                    receipt=self._recover_receipt(item['envelope']) if resuming else None
+                    if receipt is not None:
+                        item.update(disposition='ingested',receipt=receipt)
+                        verified.append(item.copy())
+                        continue
                     disposition,receipt=self._disposition(item['envelope'])
                     if disposition=='pending':
                         self._binding(args,event,binding)
@@ -594,12 +656,16 @@ class StudentInputConsumer:
                         # rows may be exposed or saved as durable progress.
                         self._verify_receipt(item['envelope'],receipt,current=False)
                         item.update(disposition='ingested',receipt=receipt)
-                        self._save(cp,key,record,durable=durable,manifest=manifest)
                         self._verify_receipt(item['envelope'],receipt)
                         disposition='ingested'
                     item.update(disposition=disposition,receipt=receipt)
                     verified.append(item.copy())
-                    self._save(cp,key,record,durable=durable,manifest=manifest)
+                # Save the entire record only at batch boundaries, never once
+                # per item. The registered immutable envelopes survive a crash
+                # anywhere in the loop. Canonical readback recovers original
+                # receipts before retrying, so committed items
+                # missing from this checkpoint are recovered without ingest.
+                self._save(cp,key,record,durable=durable,manifest=manifest)
                 self._binding(args,event,binding)
                 result=self._result('ok' if record['items'] else 'empty',verified)
                 record['result']=result;self._save(cp,key,record,durable=durable,manifest=manifest)
@@ -610,7 +676,8 @@ class StudentInputConsumer:
             gap='student_input_core_unavailable';status='unavailable'
         except (ValueError,KeyError,TypeError,OSError,RecursionError) as exc:
             gap=str(exc) if str(exc) in ('student_input_denied','student_input_revision_conflict','student_input_source_mismatch',
-                'student_input_migration_incomplete') else 'student_input_invalid'
+                'student_input_migration_incomplete','student_input_observation_limit',
+                'student_input_envelope_bytes_limit') else 'student_input_invalid'
             status='failed'
         durable=[x for x in verified if x['receipt'] is not None]
         return self._result('partial' if durable else status,verified,gaps=(gap,))
