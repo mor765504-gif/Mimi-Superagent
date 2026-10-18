@@ -1,0 +1,21 @@
+# Merge into default's existing config; append the plugin without replacing its
+# other enabled plugins. This fragment does not change default's private tools.
+# Render the owner placeholder using wecom-office/render_config.py --profile default.
+plugins:
+  enabled: [wecom_chat_guard]
+  entries:
+    wecom_chat_guard:
+      settings:
+        public_tools: [web_search, web_extract]
+        # This fragment is applied only when default has a WeCom platform.
+        # Missing context then blocks; an explicit non-WeCom platform still passes.
+        require_wecom_context: true
+platforms:
+  wecom:
+    dm_policy: allowlist
+    allow_from: "${ASSISTHUB_WECOM_OWNER_USERID}"
+    group_policy: disabled
+display:
+  platforms:
+    wecom:
+      tool_progress: "off"

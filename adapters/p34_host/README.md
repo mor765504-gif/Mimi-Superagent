@@ -68,3 +68,13 @@ PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=core:. python3 -m unittest discover -s adap
 测试保留 TCP/DNS tripwires 和假模型/Lark/metadata/download；`test_actual_socket.ActualHostSocketTests` 使用真实 CoreServer AF_UNIX，另验 configured factory 与真实 Hermes ContextVars/helper。真实 socket 不等于生产 Linux UID/ACL 或用户设备验收。原始 fixture 仍单独保留。
 
 回退先移除 default 新 MCP toolsets/插件，再停止其侧车进程。保留 usage spool、Core resource/research结果、artifact、delivery receipts和取消状态。不要删除未决发送记录、改变网络或扩大凭据组。v16 是新增迁移；旧 v15 writer 不能直接打开 v16 DB。回退先禁用 P34 入口，保留支持 v16 的 Core；只有尚无新写入且获批准时才可恢复迁移前一致备份。
+
+文件后端由 `adapters.notify.factory.get_documents` 选择：
+`ASSISTHUB_NOTIFY_BACKEND=lark`（默认/回滚）保留独立凭据、上传、发送记录和 GET
+回读；`wecom` 不读取该凭据文件，改为写发件箱并读终态回执。入队期间保持 unknown。
+共享文件存于 `$ASSISTHUB_WECOM_OUTBOX/media/`，目录组与 spool 相同且为 0770、文件
+0660；B7 需保证所有祖先目录及组权限，终态前不可清理。私有发送记录继续为 0700/0600，并放在原 state_dir 的 `wecom/` 子目录，避免回滚时复用其他平台的 file key。
+企业微信下载资源入口 `OutboxDocuments.download_resource(path)` 只读取 host 通过
+`get_documents(media_paths=...)` 明确绑定的 Hermes 入站 `media_urls` 本地路径；拒绝
+URL、未绑定路径及 symlink，不扫描缓存。当前 ebook 发送入口不消费入站附件；新增
+附件消费者时必须由可信事件 host 传入该列表，不能接受模型提供的任意路径。

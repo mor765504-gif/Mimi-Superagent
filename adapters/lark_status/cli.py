@@ -28,7 +28,8 @@ from datetime import datetime, timedelta, timezone
 from assisthub_core.core_protocol import CoreClient, CoreError, CoreUnavailable
 
 from . import brief, card, views
-from .lark import LarkClient, LarkRejected, LarkUnknown
+from .lark import LarkRejected, LarkUnknown
+from adapters.notify.factory import get_notifier, as_notifier, is_wecom, backend_name
 from .state import StateStore, detect_transitions, is_older
 
 
@@ -73,7 +74,7 @@ def _deliver_current(state, lark, chat_id, current_card, as_of, now):
                 return "rejected"
     kind = "current_replace" if ref else "current_send"
     try:
-        message_id = lark.send_card(chat_id, current_card, _uuid(kind, chat_id, as_of or ""))
+        message_id = lark.send_card(current_card, to="chat:"+chat_id, dedupe_key=_uuid(kind, chat_id, as_of or ""))
     except LarkUnknown as exc:
         _record(state, now, kind, "unknown", None, str(exc), as_of)
         return "unknown"
@@ -87,7 +88,7 @@ def _deliver_current(state, lark, chat_id, current_card, as_of, now):
 
 def _deliver_notification(state, lark, chat_id, pending, now):
     try:
-        message_id = lark.send_card(chat_id, pending["card"], pending["uuid"])
+        message_id = lark.send_card(pending["card"], to="chat:"+chat_id, dedupe_key=pending["uuid"])
     except LarkUnknown as exc:
         _record(state, now, "notify", "unknown", None, str(exc), pending["as_of"])
         return "unknown"
@@ -100,6 +101,9 @@ def _deliver_notification(state, lark, chat_id, pending, now):
 
 def run_once(core, lark, store, chat_id, now=None):
     """One serialized refresh. Returns a summary dict (no card bodies, no secrets)."""
+    lark = as_notifier(lark, chat_id=chat_id)
+    if is_wecom(lark):
+        return _run_wecom_status(core, lark, store, now)
     now = now or datetime.now(timezone.utc)
     with store.locked():
         state = store.load()
@@ -134,6 +138,53 @@ def run_once(core, lark, store, chat_id, now=None):
             state["notified"] = dict(state["notified"] or {}, **colours)
         store.save(state)
         return summary
+
+
+def _card_markdown(value):
+    """Plain notification text; never enqueue Lark card JSON as a WeCom card."""
+    lines = []
+    def visit(node):
+        if isinstance(node, dict):
+            if node.get('tag') in ('markdown', 'plain_text', 'lark_md'):
+                lines.append(node.get('content', ''))
+            else:
+                for child in node.values(): visit(child)
+        elif isinstance(node, list):
+            for child in node: visit(child)
+    visit(value)
+    return '\n'.join(lines)[:4000]
+
+
+def _run_wecom_status(core, notifier, store, now):
+    now = now or datetime.now(timezone.utc)
+    with store.locked():
+        state = store.load()
+        if store.restore_receipt(state) is not None:
+            return {'action':'recovery_blocked', 'blocked':True, 'detail':'recovery_old_effects_unresolved'}
+        snapshot = fetch_snapshot(core, now)
+        if snapshot['available'] and is_older(snapshot['as_of'], state.get('wecom_last_as_of')):
+            return {'action':'stale_skipped'}
+        items = views.notifiable_items(snapshot)
+        previous = state.get('wecom_notified')
+        colours = {item['key']:item['color'] for item in items}
+        events = state.setdefault('wecom_events', {})
+        changed = []
+        if previous is not None:
+            for item in items:
+                key, colour = item['key'], item['color']
+                if colour not in ('green','yellow','red') or previous.get(key) == colour: continue
+                sequence = events.get(key, 0) + 1
+                # A retry, including one with a fresher snapshot, reuses the event id.
+                dedupe = 'status:%s:%s' % (key, sequence)
+                text = '%s：%s → %s\n%s' % (item['label'], previous.get(key, 'unknown'), colour, item.get('reason') or '')
+                notifier.send_markdown(text[:4000], dedupe_key=dedupe)
+                events[key] = sequence
+                changed.append(key)
+        state['wecom_notified'] = (colours if snapshot['available'] else
+                                   dict(previous or {}, **{'core': colours['core']}))
+        if snapshot['available']: state['wecom_last_as_of'] = snapshot['as_of']
+        store.save(state)
+        return {'action':'enqueued' if changed else 'unchanged', 'changes':changed, 'current':'unchanged'}
 
 
 MAX_BRIEF_RECORDS = 14
@@ -223,6 +274,7 @@ def run_brief(core, lark, store, chat_id, now=None, test=False):
     original interval. Tests have separate pending state and never
     advance normal success. Core receives no delivery-state/model arguments.
     """
+    lark = as_notifier(lark, chat_id=chat_id)
     started = time.monotonic()
     now = now or datetime.now(timezone.utc)
     if not isinstance(now, datetime) or now.utcoffset() is None:
@@ -323,10 +375,11 @@ def run_brief(core, lark, store, chat_id, now=None, test=False):
                 store.save(state)
             return _brief_retry_blocked(date, test, outcome, reason)
         try:
-            message_id = lark.send_card(record["chat_id"], record["card"], record["uuid"])
+            message_id = (lark.send_markdown(_card_markdown(record["card"]), dedupe_key=record["uuid"])
+                          if is_wecom(lark) else lark.send_card(record["card"], to="chat:"+record["chat_id"], dedupe_key=record["uuid"]))
             if not _nonblank(message_id):
                 raise LarkUnknown("send response has no nonblank message_id")
-            outcome, detail = "ok", None
+            outcome, detail = "ok", "outbox_enqueued" if is_wecom(lark) else None
         except (KeyError, TypeError):
             # Existing LarkClient indexes code-0 data.message_id. Missing/null data
             # is uncertain delivery, not success or a safe new UUID/body request.
@@ -399,7 +452,10 @@ def main(argv=None, env=None, core=None, lark=None):
         print(json.dumps(_dry_run(fetch_snapshot(core, now), now), ensure_ascii=False, indent=1))
         return 0
 
-    required = ("ASSISTHUB_LARK_STATUS_CHAT_ID", "ASSISTHUB_LARK_STATUS_STATE")
+    wecom = backend_name(env) == "wecom"
+    required = (("ASSISTHUB_LARK_STATUS_STATE",) if wecom else
+                ("ASSISTHUB_LARK_STATUS_CHAT_ID", "ASSISTHUB_LARK_STATUS_STATE"))
+    chat_id = "owner" if wecom else env.get("ASSISTHUB_LARK_STATUS_CHAT_ID")
     missing = [name for name in required if not env.get(name)]
     if missing:
         print("missing settings: %s" % ", ".join(missing), file=sys.stderr)
@@ -407,24 +463,26 @@ def main(argv=None, env=None, core=None, lark=None):
     store = StateStore(env["ASSISTHUB_LARK_STATUS_STATE"])
     try:
         with store.locked():
-            host = store.current_recovery_host(store.load())
-        if host is not None:
+            host = None if wecom else store.current_recovery_host(store.load())
+        if wecom:
+            lark = lark or get_notifier(source='lark_status', environ=env)
+        elif host is not None:
             config, credentials = host
             if env['ASSISTHUB_LARK_STATUS_CHAT_ID'] != config['chat_id']:
                 raise ValueError('recovery_target_changed')
-            lark = lark or LarkClient(credentials['app_id'], credentials['app_secret'], config['domain'])
+            lark = lark or get_notifier(source='lark_status', environ={'FEISHU_APP_ID':credentials['app_id'], 'FEISHU_APP_SECRET':credentials['app_secret'], 'FEISHU_DOMAIN':config['domain']}, chat_id=chat_id)
         else:
             if not all(env.get(k) for k in ('FEISHU_APP_ID','FEISHU_APP_SECRET')):
                 print('missing settings: FEISHU_APP_ID / FEISHU_APP_SECRET', file=sys.stderr)
                 return 2
-            lark = lark or LarkClient(env['FEISHU_APP_ID'],env['FEISHU_APP_SECRET'],env.get('FEISHU_DOMAIN') or 'lark')
+            lark = lark or get_notifier(source='lark_status', environ=env, chat_id=chat_id)
     except (OSError,ValueError,TypeError,KeyError,RuntimeError):
         print('recovery guard or current authority unavailable', file=sys.stderr)
         return 2
     if args.brief:
-        summary = run_brief(core, lark, store, env["ASSISTHUB_LARK_STATUS_CHAT_ID"], now, test=args.test)
+        summary = run_brief(core, lark, store, chat_id, now, test=args.test)
         print(json.dumps(summary, ensure_ascii=False))
         return 1 if summary.get('blocked') or summary.get("brief") == "rejected" else 0
-    summary = run_once(core, lark, store, env["ASSISTHUB_LARK_STATUS_CHAT_ID"], now)
+    summary = run_once(core, lark, store, chat_id, now)
     print(json.dumps(summary, ensure_ascii=False))
     return 1 if summary.get('blocked') or "rejected" in (summary.get("current"), summary.get("notification")) else 0
