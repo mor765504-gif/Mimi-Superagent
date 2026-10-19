@@ -43,6 +43,10 @@ jobs:
           node-version: '22'
       - name: Install locked Moodle test dependencies
         run: npm ci --ignore-scripts --no-audit --no-fund --prefix attendance/moodle
+      # The spool writer fence uses the pinned native fs-ext flock binding;
+      # its install script must run to build it (VN18-C0-025).
+      - name: Install locked spool-node dependencies
+        run: npm ci --no-audit --no-fund --prefix adapters/spool-node
       - uses: actions/setup-python@v5
         if: runner.environment != 'self-hosted'
         with:
