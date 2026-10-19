@@ -211,6 +211,12 @@ class LinkIntakeService:
                     receipts.append(Receipt('fetch','failed',reason='semantic_validation_failed' if cleaned else 'staging_cleanup_failed'))
             except FetchError as exc:
                 cleaned=stage is None or self._discard_stage(stage)
+                if type(exc) is FetchError and exc.args==('request_cancelled',):
+                    # Cancellation is terminal for this request, not a failed
+                    # acquisition to retry or a reason to fetch another candidate.
+                    receipts.append(Receipt('fetch','unavailable' if cleaned else 'failed',
+                        reason='request_cancelled' if cleaned else 'staging_cleanup_failed'))
+                    break
                 try:code=getattr(exc,'http_status',None)
                 except Exception:code=None
                 if cleaned and type(code) is int and 100<=code<=599:

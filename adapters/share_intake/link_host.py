@@ -192,6 +192,7 @@ class LinkHost:
         locators = EphemeralLocators(binding, clock=self.clock)
         fetcher=SecureFetcher(self.fetcher.root, resolver=self.fetcher.resolver, transport=self.fetcher.transport,
             clock=self.clock,max_bytes=self.fetcher.max_bytes,max_redirects=self.fetcher.max_redirects,deadline=deadline)
+        fetcher.cancel_event=getattr(self.fetcher,'cancel_event',None)
         fetcher.root_identity=self.fetcher.root_identity
         media_phases=[];binary_sources=()
         if self.media_backend is not None:
