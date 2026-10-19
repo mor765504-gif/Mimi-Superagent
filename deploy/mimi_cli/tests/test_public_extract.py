@@ -51,7 +51,10 @@ class PublicExtractTests(unittest.TestCase):
             'adapters/lark_status/views.py',
             'adapters/lark_status/wecom_markdown.py',
         )
-        from deploy.mimi_cli.payload import LARK_STATUS_FILES, NOTIFY_FILES, WECOM_CARD_FILES
+        from deploy.mimi_cli.payload import (
+            FOUNDATION_CORE_FILES, LARK_STATUS_FILES, NOTIFY_FILES, WECOM_CARD_FILES,
+        )
+        self.assertIn('core/assisthub_core/manual_authority.py', FOUNDATION_CORE_FILES)
         self.assertEqual(LARK_STATUS_FILES, expected_lark)
         expected_dependencies = (
             'adapters/notify/__init__.py', 'adapters/notify/factory.py',
