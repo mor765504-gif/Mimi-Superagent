@@ -21,6 +21,7 @@ from assisthub_core.tools import registry
 
 from adapters.share_intake import cards, contracts, download_server, extractor, mcp_server, service
 from adapters.share_intake.cache import SNAPSHOT_TTL, SnapshotStore
+from adapters.share_intake.release_authority import ShareAuthorityState, ShareReleaseAuthority
 from adapters.tests import share_intake_fixtures as f
 from adapters.tests.test_share_intake_analyzer import FIXTURE_REPLY, FakeChat
 
@@ -28,6 +29,14 @@ NOW = datetime(2026, 9, 23, 4, 0, tzinfo=timezone.utc)
 SECRET = bytes(range(32))
 URL = "https://chatgpt.com/share/68d1c492-1540-8006-aa29-ee2e0a831385"
 PAGE = f.share_html(f.MIXED)
+
+
+def share_intake(store, *args, **kwargs):
+    """Direct callers supply the same real issuance authority as the daemon."""
+    state = ShareAuthorityState(store.root.parent / 'authority', principal='test-owner')
+    authority = ShareReleaseAuthority(state, store=store, channels={
+        key: value[1] for key, value in kwargs.get('channels', {}).items()})
+    return service.ShareIntake(store, *args, authority=authority, **kwargs)
 
 
 class LocalCore:
@@ -72,10 +81,10 @@ class FakeLark:
 
 class ApplyTest(unittest.TestCase):
     def setUp(self):
-        self.tmp = Path(tempfile.mkdtemp())
+        self.tmp = Path(tempfile.mkdtemp()).resolve()
         self.core, self.lark, self.clock = LocalCore(self.tmp), FakeLark(), [NOW]
         self.chat = FakeChat(FIXTURE_REPLY)
-        self.svc = service.ShareIntake(SnapshotStore(self.tmp / "si"), SECRET, "https://h.example", self.core,
+        self.svc = share_intake(SnapshotStore(self.tmp / "si"), SECRET, "https://h.example", self.core,
                                        chat=self.chat, channels={"secretary": (self.lark, "oc_x")},
                                        fetch=lambda url, proxy: PAGE, now=lambda: self.clock[0])
 
@@ -131,7 +140,7 @@ class ApplyTest(unittest.TestCase):
         self.assertIs(out["cards_delivered"], False)
 
         # Notification failure cannot erase a persisted proposal or permit duplicate writes.
-        self.svc = service.ShareIntake(SnapshotStore(self.tmp / "si"), SECRET, "https://h.example", self.core,
+        self.svc = share_intake(SnapshotStore(self.tmp / "si"), SECRET, "https://h.example", self.core,
                                        channels={"secretary": (self.lark, "oc_x")}, now=lambda: self.clock[0])
         sid, h = out["snapshot"]["snapshot_id"], out["analysis"]["proposal_set_hash"]
         self.assertEqual([r["outcome"] for r in self.svc.apply(sid, h)["results"]], ["created"] * 4)
@@ -152,6 +161,7 @@ class ApplyTest(unittest.TestCase):
         for index, receipts in enumerate(cases):
             with self.subTest(receipts=receipts):
                 self.svc.store = SnapshotStore(self.tmp / ("missing-%d" % index))
+                self.svc.authority.store = self.svc.store
                 self.svc.chat = FakeChat(FIXTURE_REPLY)
                 self.svc.channels = {"secretary": (FakeLark(*receipts), "oc_x")}
                 out = self.create()
@@ -178,7 +188,7 @@ class ApplyTest(unittest.TestCase):
         for download, proposals, delivered in cases:
             with self.subTest(download=download, proposals=proposals):
                 self.lark = FakeLark(download, proposals)
-                self.svc = service.ShareIntake(SnapshotStore(self.tmp / "si"), SECRET, "https://h.example", self.core,
+                self.svc = share_intake(SnapshotStore(self.tmp / "si"), SECRET, "https://h.example", self.core,
                                                chat=self.chat, channels={"secretary": (self.lark, "oc_x")},
                                                fetch=lambda url, proxy: PAGE, now=lambda: self.clock[0])
                 out = self.create()
@@ -343,7 +353,7 @@ class ApplyTest(unittest.TestCase):
         before = list(self.core.store.conn.iterdump())
         for restart in (False, True):
             if restart:
-                self.svc = service.ShareIntake(SnapshotStore(self.tmp / "si"), SECRET, "https://h.example",
+                self.svc = share_intake(SnapshotStore(self.tmp / "si"), SECRET, "https://h.example",
                                                self.core, now=lambda: self.clock[0])
             with patch.object(self.core, "tool", wraps=self.core.tool) as calls:
                 retry = self.svc.apply(sid, h)
@@ -677,9 +687,9 @@ class ChannelTest(unittest.TestCase):
     """The dedicated 「转链接」 window and 秘秘's window share one service and one Core."""
 
     def setUp(self):
-        self.tmp = Path(tempfile.mkdtemp())
+        self.tmp = Path(tempfile.mkdtemp()).resolve()
         self.core, self.secretary, self.link = LocalCore(self.tmp), FakeLark(), FakeLark()
-        self.svc = service.ShareIntake(SnapshotStore(self.tmp / "si"), SECRET, "https://h.example", self.core,
+        self.svc = share_intake(SnapshotStore(self.tmp / "si"), SECRET, "https://h.example", self.core,
                                        chat=FakeChat(FIXTURE_REPLY, FIXTURE_REPLY),
                                        channels={"secretary": (self.secretary, "oc_sec"), "link": (self.link, "oc_link")},
                                        fetch=lambda url, proxy: PAGE, now=lambda: NOW)
@@ -724,11 +734,11 @@ class CrossBoundarySmoke(unittest.TestCase):
     """Real Core server socket <- daemon <- unix socket <- MCP proxy; download over HTTP."""
 
     def test_share_link_to_core_through_every_socket(self):
-        tmp = Path(tempfile.mkdtemp(dir="/tmp"))  # AF_UNIX paths must stay short
+        tmp = Path(tempfile.mkdtemp(dir="/tmp")).resolve()  # AF_UNIX paths must stay short
         try:
             core_sock, si_sock = str(tmp / "core.sock"), str(tmp / "si.sock")
             with CoreServer(tmp / "core.db", tmp / "blobs", core_sock):
-                svc = service.ShareIntake(SnapshotStore(tmp / "si"), SECRET, "http://127.0.0.1", CoreClient(core_sock),
+                svc = share_intake(SnapshotStore(tmp / "si"), SECRET, "http://127.0.0.1", CoreClient(core_sock),
                                           chat=FakeChat(FIXTURE_REPLY), fetch=lambda url, proxy: PAGE)
                 stop = threading.Event()
                 port = _free_port()

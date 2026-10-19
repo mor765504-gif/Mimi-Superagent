@@ -59,12 +59,14 @@ class ShareIntake:
     means no cards are delivered there (Hermes then writes the answer itself)."""
 
     def __init__(self, store, secret, public_base, core, chat=None, channels=None,
-                 fetch=extractor.fetch_share, proxy=None, now=_now, link_host=None, *, revocation_query=None):
+                 fetch=extractor.fetch_share, proxy=None, now=_now, link_host=None, *, revocation_query=None,
+                 authority=None):
         self.store, self.secret, self.public_base = store, secret, public_base
         self.core, self.chat = core, chat
         self.channels = {k: v for k, v in (channels or {}).items() if v and v[0] and v[1]}
         self._fetch, self._proxy, self._now = fetch, proxy, now
         self.revocation_query = revocation_query
+        self.authority = authority
         self._health = ("healthy", "no_gc_yet", "running, first gc pending")
         # The threaded daemon shares this instance. Serialize the entire apply
         # read/validate/Core/persist sequence, including the store's fixed temp
@@ -174,7 +176,11 @@ class ShareIntake:
             "title": conversation["title"], "display_filename": extractor.filename_for(conversation["title"]),
             "turns": len(conversation["turns"]), "analysis_status": "pending", "channel": channel}, now)
         snapshot_id = meta["snapshot_id"]
-        link, exp = signer.download_url(self.public_base, self.secret, snapshot_id, now)
+        try:
+            link, exp = self._download_url(snapshot_id, now)
+        except Exception:
+            return {"status": "refused", "reason": "current_release_authority_unavailable",
+                    "message": "当前下载授权无法确认，暂时无法提供下载。", "cards_delivered": False}
         download_msg = self._send(channel, cards.download_card(meta, link, exp), "si-dl-" + snapshot_id)
 
         pset, error = None, None
@@ -237,11 +243,27 @@ class ShareIntake:
         out['cards_delivered']=out.get('cards_delivered',False) and bool(message_id)
         return out
 
+    def _download_url(self, snapshot_id, now):
+        from copy import copy
+
+        if self.authority is None:
+            raise PermissionError('current_release_authority_unavailable')
+        # Register and sign at the caller's single instant without changing the
+        # shared authority clock used by concurrent HTTP requests.
+        authority = copy(self.authority)
+        authority.clock = lambda: now.timestamp()
+        authority.binding_for(snapshot_id, operation='download')
+        return signer.download_url(self.public_base, self.secret, snapshot_id, now)
+
     def _result(self, meta, pset, now, link=None, exp=None, reused=False):
         channel = meta.get("channel") or DEFAULT_CHANNEL
         receipts = [meta.get("download_message_id"), meta.get("proposals_message_id")]
         if link is None:  # a reused snapshot gets a fresh link and its cards again, in this window
-            link, exp = signer.download_url(self.public_base, self.secret, meta["snapshot_id"], now)
+            try:
+                link, exp = self._download_url(meta["snapshot_id"], now)
+            except Exception:
+                return {"status": "refused", "reason": "current_release_authority_unavailable",
+                        "message": "当前下载授权无法确认，暂时无法提供下载。", "cards_delivered": False}
             receipts = [self._send(channel, cards.download_card(meta, link, exp),
                                    "si-dl-%s-%d" % (meta["snapshot_id"], exp))]
             if pset is not None:

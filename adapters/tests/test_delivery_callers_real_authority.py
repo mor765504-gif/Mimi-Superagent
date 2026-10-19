@@ -215,6 +215,108 @@ class RealDownloadTests(RealAuthorityFixture):
         self.assert_http(path, 404)
 
 
+class RealShareIntakeIssuanceTests(RealAuthorityFixture):
+    def setUp(self):
+        super().setUp()
+        from adapters.tests import share_intake_fixtures as fixtures
+        from adapters.tests.test_share_intake_analyzer import FIXTURE_REPLY, FakeChat
+
+        self.url = 'https://chatgpt.com/share/68d1c492-1540-8006-aa29-ee2e0a831385'
+        self.share = ShareIntake(self.store, SECRET, 'https://fixture.invalid', None,
+            channels={'link': (object(), TARGET)}, now=lambda: self.now,
+            chat=FakeChat(FIXTURE_REPLY), fetch=lambda *_: fixtures.share_html(fixtures.MIXED),
+            authority=self.authority)
+        self.share._send = Mock(return_value='transport-receipt')
+
+    def prepare(self, reused):
+        if reused:
+            first = self.share.create(self.url, 'link')
+            self.assertEqual(first['status'], 'ok', first)
+            self.now += timedelta(seconds=1)
+        self.share._send.reset_mock()
+
+    def path(self, out):
+        self.assertEqual(out['status'], 'ok', out)
+        parts = urlsplit(out['snapshot']['download_url'])
+        self.assertIn(out['snapshot']['download_url'],
+                      json.dumps(self.share._send.call_args_list[0].args[1]))
+        return parts.path + '?' + parts.query
+
+    def check_download(self, reused):
+        self.prepare(reused)
+        out = self.share.create(self.url, 'link')
+        self.assertIs(out['reused_earlier_snapshot'], reused)
+        path = self.path(out)
+        response = self.http(path)
+        self.assertEqual(int(response.split(b' ', 2)[1]), 200, response)
+        payload = self.store.markdown(out['snapshot']['snapshot_id'])[0]
+        self.assertEqual(response.split(b'\r\n\r\n', 1)[1], payload)
+        self.state.revoke(out['snapshot']['snapshot_id'], reason='owner request')
+        self.assertEqual(int(self.http(path).split(b' ', 2)[1]), 403)
+
+    def test_first_issuance_real_handler_200_then_same_url_revoked_403(self):
+        self.check_download(False)
+
+    def test_reused_issuance_real_handler_200_then_same_url_revoked_403(self):
+        self.check_download(True)
+
+    def check_refused(self, reused, *, missing=False):
+        self.prepare(reused)
+        if missing:
+            self.share.authority = None
+        else:
+            self.corrupt_state()
+        with patch.object(signer, 'download_url', wraps=signer.download_url) as sign:
+            out = self.share.create(self.url, 'link')
+        self.assertEqual(out['status'], 'refused', out)
+        self.assertFalse(out['cards_delivered'])
+        self.assertNotIn('download_url', json.dumps(out))
+        sign.assert_not_called()
+        self.share._send.assert_not_called()
+
+    def test_first_without_authority_issues_zero_links_and_sends_nothing(self):
+        self.check_refused(False, missing=True)
+
+    def test_reused_without_authority_issues_zero_links_and_sends_nothing(self):
+        self.check_refused(True, missing=True)
+
+    def test_first_binding_error_issues_zero_links_and_sends_nothing(self):
+        self.check_refused(False)
+
+    def test_reused_binding_error_issues_zero_links_and_sends_nothing(self):
+        self.check_refused(True)
+
+    def check_clock_and_order(self, reused):
+        self.prepare(reused)
+        self.now = self.now.replace(microsecond=999999)
+        self.share._now = Mock(side_effect=[self.now, self.now + timedelta(seconds=1)])
+        original_clock = Mock(return_value=(self.now + timedelta(seconds=1)).timestamp())
+        self.authority.clock = original_clock
+        sign = signer.download_url
+
+        def check_registered(*args):
+            url, exp = sign(*args)
+            parts = urlsplit(url)
+            response = self.http(parts.path + '?' + parts.query)
+            self.assertEqual(int(response.split(b' ', 2)[1]), 200, response)
+            self.assertIs(self.authority.clock, original_clock)
+            return url, exp
+
+        with patch.object(signer, 'download_url', side_effect=check_registered) as signing:
+            out = self.share.create(self.url, 'link')
+        self.assertEqual(out['status'], 'ok', out)
+        self.share._now.assert_called_once_with()
+        signing.assert_called_once()
+        self.assertIs(signing.call_args.args[-1], self.now)
+        self.assertIs(self.authority.clock, original_clock)
+
+    def test_first_issuance_one_instant_registers_before_signing(self):
+        self.check_clock_and_order(False)
+
+    def test_reused_issuance_one_instant_registers_before_signing(self):
+        self.check_clock_and_order(True)
+
+
 class RealLinkHostIssuanceTests(RealAuthorityFixture):
     def create(self, *, media=False, missing_authority=False):
         from assisthub_core.store import Store
