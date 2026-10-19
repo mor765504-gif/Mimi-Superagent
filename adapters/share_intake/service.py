@@ -104,6 +104,8 @@ class ShareIntake:
                 return sender.send_markdown("方案太长，无法做成卡片，请回复 确认/调整/忽略",
                                             to=target, dedupe_key=uuid + ":text")
             companion_id = sender.send_markdown(companion, to=target, dedupe_key=uuid + ":companion")
+            if not isinstance(companion_id, str) or not companion_id.strip():
+                return None
             return sender.send_card(card, to=target, dedupe_key=uuid + ":card", after=companion_id)
         except Exception:  # noqa: BLE001 - notification failure does not undo saved analysis
             return None
@@ -118,6 +120,42 @@ class ShareIntake:
             return sender.send_card(target, card, uuid)
         except Exception:  # noqa: BLE001 - a card that did not go out is reported, not fatal
             return None
+
+    def _publish(self, channel, card, snapshot_id, request_uuid, *, pset=None):
+        """Use LinkHost's canonical dispatch with the service's exact authority.
+
+        Standalone intake opens the same canonical journal path as daemon
+        assembly. A composed intake must share that assembly's authority and
+        journal. No receipt or metadata field can grant dispatch permission.
+        """
+        from types import SimpleNamespace
+        from .link_host import LinkHost
+        from .release_authority import ShareReceiptJournal, ShareReleaseAuthority
+
+        try:
+            if (self.authority is None or self.authority.store is not self.store
+                    or self.authority.channels[channel] != self.channels[channel][1]):
+                raise PermissionError('current_release_authority_unavailable')
+            if self.link_host is not None:
+                if self.link_host.release_authority is not self.authority:
+                    raise PermissionError('delivery_authority_mismatch')
+                journal = self.link_host.receipt_journal
+            else:
+                if not isinstance(self.authority, ShareReleaseAuthority):
+                    raise PermissionError('canonical_receipt_journal_required')
+                journal = ShareReceiptJournal(self.store.root.parent / 'receipts')
+            ports = SimpleNamespace(release_authority=self.authority, receipt_journal=journal)
+            # Bind only trusted local values; model/query input cannot provide
+            # a callback, destination or request key.
+            dispatch = (None if pset is None else
+                        lambda: self._send_proposals(channel, pset, request_uuid))
+            plan = LinkHost._deliver(ports, self, channel, card, snapshot_id,
+                                     request_uuid, dispatch=dispatch)
+            if plan['action'] == 'report_confirmed':
+                return plan['receipt']['receipt_id']
+        except Exception:
+            pass  # No fallback send: missing/unknown authority or journal closes publication.
+        return None
 
     def _replace(self, channel, message_id, card):
         sender, target = self.channels.get(channel, (None, None))
@@ -220,7 +258,8 @@ class ShareIntake:
         except Exception:
             return {"status": "refused", "reason": "current_release_authority_unavailable",
                     "message": "当前下载授权无法确认，暂时无法提供下载。", "cards_delivered": False}
-        download_msg = self._send(channel, cards.download_card(meta, link, exp), "si-dl-" + snapshot_id)
+        download_msg = self._publish(channel, cards.download_card(meta, link, exp),
+                                     snapshot_id, "si-dl-" + snapshot_id)
 
         pset, error = None, None
         if self.chat is None:
@@ -237,8 +276,7 @@ class ShareIntake:
             card = cards.proposals_card(pset)
         else:
             card = cards.analysis_failed_card()
-        proposals_msg = (self._send_proposals(channel, pset, "si-pr-" + snapshot_id)
-                         if pset is not None else self._send(channel, card, "si-pr-" + snapshot_id))
+        proposals_msg = self._publish(channel, card, snapshot_id, "si-pr-" + snapshot_id, pset=pset)
         meta = self.store.update_meta(snapshot_id, analysis_status="ready" if pset else "failed",
                                       analysis_error=error, download_message_id=download_msg,
                                       proposals_message_id=proposals_msg)
@@ -274,7 +312,7 @@ class ShareIntake:
             except (analyzer.AnalyzerError,SnapshotMissing,ValueError) as exc:error=str(exc)
         if pset is not None:self.store.write_json(sid,'proposals.json',pset)
         card=cards.proposals_card(pset) if pset else cards.analysis_failed_card()
-        message_id=self._send(channel,card,'si-pr-'+sid)
+        message_id=self._publish(channel,card,sid,'si-pr-'+sid,pset=pset)
         meta=self.store.update_meta(sid,analysis_status='ready' if pset else 'failed',
             analysis_error=error,proposals_message_id=message_id)
         result=self._result(meta,pset,now,link=document['download_url'],
@@ -292,23 +330,29 @@ class ShareIntake:
         # shared authority clock used by concurrent HTTP requests.
         authority = copy(self.authority)
         authority.clock = lambda: now.timestamp()
-        authority.binding_for(snapshot_id, operation='download')
+        binding = authority.binding_for(snapshot_id, operation='download')
+        from .delivery_recovery import require_current
+        # Binding/signing establish identity only. Use the live authority clock
+        # for permission, while registration and signing share the fixed instant.
+        if authority.store is not self.store:
+            raise PermissionError('download_authority_store_mismatch')
+        require_current(self.authority, binding, operation='download', snapshot_id=snapshot_id)
         return signer.download_url(self.public_base, self.secret, snapshot_id, now)
 
     def _result(self, meta, pset, now, link=None, exp=None, reused=False):
         channel = meta.get("channel") or DEFAULT_CHANNEL
         receipts = [meta.get("download_message_id"), meta.get("proposals_message_id")]
-        if link is None:  # a reused snapshot gets a fresh link and its cards again, in this window
+        if link is None:  # Reuse has its existing exp-bound intents in this window.
             try:
                 link, exp = self._download_url(meta["snapshot_id"], now)
             except Exception:
                 return {"status": "refused", "reason": "current_release_authority_unavailable",
                         "message": "当前下载授权无法确认，暂时无法提供下载。", "cards_delivered": False}
-            receipts = [self._send(channel, cards.download_card(meta, link, exp),
-                                   "si-dl-%s-%d" % (meta["snapshot_id"], exp))]
+            receipts = [self._publish(channel, cards.download_card(meta, link, exp), meta["snapshot_id"],
+                                      "si-dl-%s-%d" % (meta["snapshot_id"], exp))]
             if pset is not None:
-                message_id = self._send_proposals(channel, pset,
-                                                  "si-pr-%s-%d" % (meta["snapshot_id"], exp))
+                message_id = self._publish(channel, cards.proposals_card(pset), meta["snapshot_id"],
+                                           "si-pr-%s-%d" % (meta["snapshot_id"], exp), pset=pset)
                 receipts.append(message_id)
                 if message_id:
                     self.store.update_meta(meta["snapshot_id"], proposals_message_id=message_id, channel=channel)

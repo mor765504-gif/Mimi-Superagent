@@ -210,12 +210,16 @@ class LinkHost:
         authority.binding_for(snapshot_id, operation='download')
         return signer.download_url(share.public_base, share.secret, snapshot_id, now)
 
-    def _deliver(self, share, channel, card, snapshot_id, request_uuid):
+    def _deliver(self, share, channel, card, snapshot_id, request_uuid, *, dispatch=None):
         """One canonical intent, one dispatch attempt; uncertainty is lookup-only."""
         authority, journal = self.release_authority, self.receipt_journal
         try:
+            destination = share.channels[channel][1]
             binding = authority.binding_for(snapshot_id, operation='deliver',
-                destination=share.channels[channel][1], idempotency_key=request_uuid)
+                destination=destination, idempotency_key=request_uuid)
+            if (binding.operation != 'deliver' or binding.snapshot_id != snapshot_id
+                    or binding.destination != destination or binding.idempotency_key != request_uuid):
+                raise PermissionError('delivery_intent_mismatch')
         except Exception:
             return dict(action='refused', reason='current_release_authority_unavailable',
                         dispatched=False, receipt=None)
@@ -225,9 +229,15 @@ class LinkHost:
         dispatched = False
         try:
             journal.begin(binding)
-            require_current(authority, binding, operation='deliver')
+            require_current(authority, binding, operation='deliver', snapshot_id=snapshot_id)
+            if share.channels[channel][1] != binding.destination:
+                raise PermissionError('delivery_destination_changed')
             dispatched = True
-            receipt_id = share._send(channel, card, request_uuid)
+            # Only trusted ShareIntake assembly supplies this callback, for the
+            # same configured channel/key. It shares this one logical receipt
+            # even when the transport needs a companion plus an action card.
+            receipt_id = (dispatch() if dispatch is not None
+                          else share._send(channel, card, request_uuid))
             if not isinstance(receipt_id, str) or not receipt_id.strip():
                 raise RuntimeError('delivery_outcome_unknown')
             journal.confirm(binding, receipt_id)

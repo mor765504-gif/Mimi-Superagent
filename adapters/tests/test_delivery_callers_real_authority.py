@@ -368,6 +368,24 @@ class RealShareIntakeIssuanceTests(RealAuthorityFixture):
         self.state.revoke(out['snapshot']['snapshot_id'], reason='owner request')
         self.assertEqual(int(self.http(path).split(b' ', 2)[1]), 403)
 
+    def test_revoked_public_reuse_refuses_new_publication_with_zero_sends(self):
+        first = self.share.create(self.url, 'link')
+        sid = first['snapshot']['snapshot_id']
+        self.state.revoke(sid, reason='bounded B13W revocation regression')
+        binding = self.authority.binding_for(sid, operation='deliver',
+            destination=TARGET, idempotency_key='revoked-regression')
+        self.assertIs(self.authority.authorize(binding), False)
+        self.assertEqual(recovery_plan(binding, receipts=self.journal,
+                                      authority=self.authority)['action'], 'refused')
+        self.share._send.reset_mock()
+        with patch.object(signer, 'download_url', wraps=signer.download_url) as sign:
+            second = self.share.create(self.url, 'link')
+        self.share._send.assert_not_called()
+        sign.assert_not_called()
+        self.assertEqual(second['status'], 'refused', second)
+        self.assertFalse(second['cards_delivered'])
+        self.assertNotIn('download_url', json.dumps(second))
+
     def test_first_issuance_real_handler_200_then_same_url_revoked_403(self):
         self.check_download(False)
 
@@ -429,6 +447,287 @@ class RealShareIntakeIssuanceTests(RealAuthorityFixture):
 
     def test_reused_issuance_one_instant_registers_before_signing(self):
         self.check_clock_and_order(True)
+
+
+class RealSharePublicationTests(RealAuthorityFixture):
+    """Actual persistent authority/journal; synthetic content and local senders."""
+
+    def setUp(self):
+        super().setUp()
+        from adapters.tests import share_intake_fixtures as fixtures
+        from adapters.tests.test_share_intake_analyzer import FIXTURE_REPLY, FakeChat
+        self.url = 'https://chatgpt.com/share/68d1c492-1540-8006-aa29-ee2e0a831385'
+        self.share = ShareIntake(self.store, SECRET, 'https://fixture.invalid', None,
+            channels={'link': (object(), TARGET)}, now=lambda: self.now,
+            chat=FakeChat(FIXTURE_REPLY), fetch=lambda *_: fixtures.share_html(fixtures.MIXED),
+            authority=self.authority)
+        self.share._send = Mock(return_value='transport-receipt')
+
+    def ready(self):
+        first = self.share.create(self.url, 'link')
+        sid = first['snapshot']['snapshot_id']
+        return self.store.read_json(sid, 'meta.json'), self.store.read_json(sid, 'proposals.json')
+
+    def test_download_authorization_false_none_error_or_expired_never_signs(self):
+        for outcome in (False, None, OSError('unreadable')):
+            with self.subTest(outcome=outcome):
+                kwargs = ({'side_effect': outcome} if isinstance(outcome, Exception)
+                          else {'return_value': outcome})
+                self.share._send.reset_mock()
+                with patch.object(self.authority, 'authorize', **kwargs), \
+                        patch.object(signer, 'download_url', wraps=signer.download_url) as sign:
+                    out = self.share.create(self.url, 'link')
+                self.assertEqual(out['status'], 'refused')
+                sign.assert_not_called()
+                self.share._send.assert_not_called()
+        meta, _ = self.ready()
+        self.now += SNAPSHOT_TTL
+        self.share._send.reset_mock()
+        with patch.object(signer, 'download_url', wraps=signer.download_url) as sign:
+            with self.assertRaises(PermissionError):
+                self.share._download_url(meta['snapshot_id'], self.now)
+        sign.assert_not_called()
+        self.share._send.assert_not_called()
+
+    def test_download_rejects_wrong_snapshot_principal_epoch_and_foreign_store(self):
+        original = self.authority.binding_for
+        for field, value in (('snapshot_id', self.sid), ('principal', 'other-owner'), ('epoch', 'foreign')):
+            with self.subTest(field=field):
+                def wrong(*args, **kwargs):
+                    return original(*args, **kwargs).with_changes(**{field: value})
+                with patch.object(self.authority, 'binding_for', side_effect=wrong), \
+                        patch.object(signer, 'download_url', wraps=signer.download_url) as sign:
+                    out = self.share.create(self.url, 'link')
+                self.assertEqual(out['status'], 'refused')
+                sign.assert_not_called()
+        other = SnapshotStore(self.root / 'other')
+        self.share.authority = ShareReleaseAuthority(self.state, store=other,
+            channels={'link': TARGET}, clock=lambda: self.now.timestamp())
+        with patch.object(signer, 'download_url', wraps=signer.download_url) as sign:
+            out = self.share.create(self.url, 'link')
+        self.assertEqual(out['status'], 'refused')
+        sign.assert_not_called()
+        self.share._send.assert_not_called()
+
+    def test_first_and_reused_publication_persist_exact_keys_destination_and_both_receipts(self):
+        first = self.share.create(self.url, 'link')
+        sid = first['snapshot']['snapshot_id']
+        first_keys = ['si-dl-' + sid, 'si-pr-' + sid]
+        self.assertTrue(first['cards_delivered'])
+        self.assertEqual([c.args[2] for c in self.share._send.call_args_list], first_keys)
+        self.share._send.reset_mock()
+        self.now += timedelta(seconds=1)
+        reused = self.share.create(self.url, 'link')
+        self.assertTrue(reused['cards_delivered'])
+        exp = int(datetime.fromisoformat(reused['snapshot']['download_expires_at']).timestamp())
+        keys = ['si-dl-%s-%d' % (sid, exp), 'si-pr-%s-%d' % (sid, exp)]
+        self.assertEqual([c.args[2] for c in self.share._send.call_args_list], keys)
+        for key in first_keys + keys:
+            binding = self.authority.binding_for(sid, operation='deliver',
+                destination=TARGET, idempotency_key=key)
+            row = ShareReceiptJournal(self.journal.root).lookup(binding)
+            self.assertEqual(row['status'], 'confirmed')
+            self.assertEqual(row['binding'], binding.to_dict())
+        self.share._send.reset_mock()
+        again = self.share.create(self.url, 'link')  # Same exp: same two intents.
+        self.assertTrue(again['cards_delivered'])
+        self.share._send.assert_not_called()
+
+    def test_unknown_reused_intents_reconcile_without_resend_but_new_authorized_intents_work(self):
+        self.ready()
+        self.now += timedelta(seconds=1)
+        self.share._send.reset_mock()
+        self.share._send.return_value = None
+        out = self.share.create(self.url, 'link')
+        self.assertFalse(out['cards_delivered'])
+        sid = out['snapshot']['snapshot_id']
+        calls = self.share._send.call_args_list[:]
+        self.assertEqual(len(calls), 2)
+        self.share._send.reset_mock()
+        self.share._send.return_value = 'later-transport-receipt'
+        self.assertFalse(self.share.create(self.url, 'link')['cards_delivered'])
+        self.share._send.assert_not_called()
+        for call in calls:
+            binding = self.authority.binding_for(sid, operation='deliver',
+                destination=TARGET, idempotency_key=call.args[2])
+            self.assertEqual(self.journal.lookup(binding)['status'], 'unknown')
+        self.now += timedelta(seconds=1)  # Existing protocol's new exp-bound intents.
+        self.assertTrue(self.share.create(self.url, 'link')['cards_delivered'])
+        self.assertEqual(self.share._send.call_count, 2)
+
+    def test_proposal_dispatch_rechecks_after_begin_and_refuses_destination_changes(self):
+        meta, pset = self.ready()
+        sid = meta['snapshot_id']
+        self.share._send.reset_mock()
+        begin = ShareReceiptJournal.begin
+        for mode in ('revoke', 'destination'):
+            with self.subTest(mode=mode):
+                key = 'proposal-race-' + mode
+                def change(journal, binding):
+                    begin(journal, binding)
+                    if mode == 'revoke':
+                        self.state.revoke(sid, reason='between begin and proposal send')
+                    else:
+                        self.share.channels['link'] = (object(), 'wrong-chat')
+                # Use a separate currently authorized snapshot for destination case.
+                if mode == 'destination':
+                    self.share.channels['link'] = (object(), TARGET)
+                    sid = self.sid
+                with patch.object(ShareReceiptJournal, 'begin', new=change):
+                    receipt = self.share._publish('link', {}, sid, key, pset=pset)
+                self.assertIsNone(receipt)
+                binding = self.authority.binding_for(sid, operation='deliver',
+                    destination=TARGET, idempotency_key=key)
+                self.assertEqual(self.journal.lookup(binding)['status'], 'unknown')
+        self.share._send.assert_not_called()
+
+    def test_delivery_false_none_error_expired_and_wrong_intents_have_zero_sends(self):
+        meta, pset = self.ready()
+        sid = meta['snapshot_id']
+        self.share._send.reset_mock()
+        for outcome in (False, None, OSError('cannot read permission')):
+            kwargs = ({'side_effect': outcome} if isinstance(outcome, Exception)
+                      else {'return_value': outcome})
+            with self.subTest(outcome=outcome), patch.object(self.authority, 'authorize', **kwargs):
+                self.assertIsNone(self.share._publish('link', {}, sid, 'denied', pset=pset))
+        original = self.authority.binding_for
+        for field, value in (('destination', 'wrong-chat'), ('idempotency_key', 'wrong-key'),
+                             ('snapshot_id', self.sid), ('principal', 'wrong-owner'), ('epoch', 'wrong-epoch')):
+            with self.subTest(field=field):
+                def wrong(*args, **kwargs):
+                    return original(*args, **kwargs).with_changes(**{field: value})
+                with patch.object(self.authority, 'binding_for', side_effect=wrong):
+                    self.assertIsNone(self.share._publish('link', {}, sid, 'exact-intent', pset=pset))
+        self.now += SNAPSHOT_TTL
+        self.assertIsNone(self.share._publish('link', {}, sid, 'expired', pset=pset))
+        self.share._send.assert_not_called()
+
+    def test_confirmed_proposal_callback_lookup_survives_revoke_and_rotation(self):
+        meta, pset = self.ready()
+        sid = meta['snapshot_id']
+        self.share._send.reset_mock()
+        key = 'confirmed-proposal'
+        self.assertEqual(self.share._publish('link', {}, sid, key, pset=pset), 'transport-receipt')
+        self.state.rotate_epoch(reason='bounded recovery')
+        self.state.revoke(sid, reason='revoked after confirmation')
+        self.assertEqual(self.share._publish('link', {}, sid, key, pset=pset), 'transport-receipt')
+        self.share._send.assert_called_once()
+
+    def test_local_wecom_outbox_smoke_retains_companion_action_card_and_exact_journal(self):
+        from adapters.notify import WecomOutboxNotifier
+        from deploy.hermes.wecom_cards import parse_button_key
+        # Real notifier and durable outbox, never a gateway/external sender.
+        notifier = WecomOutboxNotifier(self.root / 'synthetic-outbox', source='b13w-local')
+        self.share.channels = {'link': (notifier, 'owner')}
+        self.authority.channels = {'link': 'owner'}
+        del self.share._send  # Exercise real ShareIntake -> notifier -> local spool.
+        out = self.share.create(self.url, 'link')
+        self.assertTrue(out['cards_delivered'], out)
+        sid = out['snapshot']['snapshot_id']
+        rows = [json.loads(p.read_text()) for p in (notifier.spool_dir / 'new').glob('*.json')]
+        self.assertEqual(len(rows), 3)
+        by_key = {r['dedupe_key']: r for r in rows}
+        companion = by_key['si-pr-' + sid + ':companion']
+        card = by_key['si-pr-' + sid + ':card']
+        self.assertEqual(companion['kind'], 'markdown')
+        self.assertEqual(card['kind'], 'template_card')
+        self.assertEqual(card['after'], companion['id'])
+        self.assertTrue(companion['body']['content'])
+        self.assertTrue(all(r['to'] == 'owner' for r in rows))
+        buttons = card['body']['template_card']['button_list']
+        self.assertEqual(parse_button_key(buttons[0]['key'])[2]['snapshot_id'], sid)
+        binding = self.authority.binding_for(sid, operation='deliver', destination='owner',
+                                             idempotency_key='si-pr-' + sid)
+        self.assertEqual(self.journal.lookup(binding)['receipt_id'], card['id'])
+        self.assertEqual(self.http(urlsplit(out['snapshot']['download_url']).path + '?' +
+                                   urlsplit(out['snapshot']['download_url']).query).split(b' ')[1], b'200')
+        self.state.revoke(sid, reason='local smoke completed')
+        refused = self.share.create(self.url, 'link')
+        self.assertEqual(refused['status'], 'refused')
+        self.assertEqual(len(list((notifier.spool_dir / 'new').glob('*.json'))), 3)
+
+    def test_partial_wecom_proposal_is_one_unknown_intent_and_never_blindly_retried(self):
+        from adapters.notify import WecomOutboxNotifier
+        meta, pset = self.ready()
+        sid = meta['snapshot_id']
+        notifier = WecomOutboxNotifier(self.root / 'partial-outbox', source='b13w-local')
+        self.share.channels = {'link': (notifier, 'owner')}
+        self.authority.channels = {'link': 'owner'}
+        key = 'partial-proposal'
+        with patch.object(notifier, 'send_card', side_effect=OSError('card result unknown')) as send:
+            self.assertIsNone(self.share._publish('link', {}, sid, key, pset=pset))
+            self.assertIsNone(self.share._publish('link', {}, sid, key, pset=pset))
+        send.assert_called_once()
+        rows = list((notifier.spool_dir / 'new').glob('*.json'))
+        self.assertEqual(len(rows), 1)  # Companion is preserved; no second enqueue.
+        binding = self.authority.binding_for(sid, operation='deliver', destination='owner', idempotency_key=key)
+        self.assertEqual(self.journal.lookup(binding)['status'], 'unknown')
+        self.assertIsNone(self.share._publish('link', {}, sid, key, pset=pset))
+        self.assertEqual(len(list((notifier.spool_dir / 'new').glob('*.json'))), 1)
+
+    def test_unreadable_journal_and_other_configured_channel_destination_fail_closed(self):
+        meta, pset = self.ready()
+        sid = meta['snapshot_id']
+        self.share._send.reset_mock()
+        for result in (None, OSError('journal unreadable')):
+            kwargs = ({'side_effect': result} if isinstance(result, Exception)
+                      else {'return_value': result})
+            with self.subTest(result=result), patch.object(ShareReceiptJournal, 'lookup', **kwargs):
+                self.assertIsNone(self.share._publish('link', {}, sid, 'journal-unknown', pset=pset))
+        self.authority.channels['secretary'] = 'another-authorized-chat'
+        self.share.channels['link'] = (object(), 'another-authorized-chat')
+        self.assertIsNone(self.share._publish('link', {}, sid, 'wrong-configured-route', pset=pset))
+        self.share._send.assert_not_called()
+
+    def test_first_download_and_proposal_each_recheck_current_authority_at_dispatch(self):
+        begin = ShareReceiptJournal.begin
+        for kind in ('dl', 'pr'):
+            with self.subTest(kind=kind):
+                self.share._send.reset_mock()
+                from adapters.tests.test_share_intake_analyzer import FIXTURE_REPLY, FakeChat
+                self.share.chat = FakeChat(FIXTURE_REPLY)
+                # New content yields a fresh snapshot and new legitimate intents.
+                from adapters.tests import share_intake_fixtures as fixtures
+                self.share._fetch = lambda *_: fixtures.share_html(dict(fixtures.MIXED, title=kind))
+                def revoke(journal, binding):
+                    begin(journal, binding)
+                    if binding.idempotency_key.startswith('si-' + kind + '-'):
+                        self.state.revoke(binding.snapshot_id, reason='fresh boundary check')
+                with patch.object(ShareReceiptJournal, 'begin', new=revoke):
+                    out = self.share.create(self.url, 'link')
+                self.assertFalse(out['cards_delivered'])
+                self.assertEqual(self.share._send.call_count, 0 if kind == 'dl' else 1)
+                if kind == 'pr':
+                    self.assertTrue(self.share._send.call_args.args[2].startswith('si-dl-'))
+
+    def test_wecom_oversized_fallback_still_uses_canonical_logical_receipt(self):
+        from adapters.notify import WecomOutboxNotifier
+        meta, pset = self.ready()
+        sid = meta['snapshot_id']
+        notifier = WecomOutboxNotifier(self.root / 'fallback-outbox', source='b13w-local')
+        self.share.channels = {'link': (notifier, 'owner')}
+        self.authority.channels = {'link': 'owner'}
+        key = 'oversized-proposal'
+        with patch('deploy.hermes.wecom_cards.share_card', side_effect=ValueError('oversized')):
+            receipt = self.share._publish('link', {}, sid, key, pset=pset)
+            self.assertEqual(self.share._publish('link', {}, sid, key, pset=pset), receipt)
+        rows = [json.loads(p.read_text()) for p in (notifier.spool_dir / 'new').glob('*.json')]
+        self.assertEqual(len(rows), 1)
+        self.assertEqual((rows[0]['kind'], rows[0]['dedupe_key']), ('markdown', key + ':text'))
+        binding = self.authority.binding_for(sid, operation='deliver', destination='owner', idempotency_key=key)
+        self.assertEqual(self.journal.lookup(binding)['receipt_id'], rows[0]['id'])
+
+    def test_missing_companion_result_does_not_dispatch_action_card(self):
+        from adapters.notify import WecomOutboxNotifier
+        meta, pset = self.ready()
+        notifier = WecomOutboxNotifier(self.root / 'missing-companion', source='b13w-local')
+        self.share.channels = {'link': (notifier, 'owner')}
+        self.authority.channels = {'link': 'owner'}
+        with patch.object(notifier, 'send_markdown', return_value=None) as companion, \
+                patch.object(notifier, 'send_card') as card:
+            self.assertIsNone(self.share._publish('link', {}, meta['snapshot_id'], 'no-companion', pset=pset))
+        companion.assert_called_once()
+        card.assert_not_called()
 
 
 class RealLinkHostIssuanceTests(RealAuthorityFixture):
