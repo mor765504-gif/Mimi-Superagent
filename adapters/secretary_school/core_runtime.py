@@ -395,7 +395,15 @@ def close_unstarted_core(core):
 
 def build_runtime(config, *, provider_env, student_selection_loader=None,
         student_selection_authority=None, student_manual_consent=None,
-        student_document_consent=None, student_document_context=None):
+        student_document_consent=None, student_document_context=None,
+        native_source_loader=None):
+    """Build the existing privileged writer and private broker.
+
+    native_source_loader is a host-only callable resolving CURRENT held native
+    sources. It is never loaded from model arguments or a persisted manifest.
+    Absence preserves the established no-issuer refusal; it cannot enable a
+    reconstructed, snapshot or generic-read source as import authority.
+    """
     from assisthub_core.server import CoreServer
     student_pack = validate_student_pack(config.get('student_pack'), moodle_gateway=config.get('moodle_gateway'))
     load_student_input_bindings(config)
@@ -469,8 +477,16 @@ def build_runtime(config, *, provider_env, student_selection_loader=None,
             selection_loader=student_selection_loader,selection_authority=student_selection_authority,
             manual_consent=student_manual_consent,document_consent=student_document_consent,
             document_context=student_document_context)
+        native_authority=None
+        if native_source_loader is not None:
+            if not material_enabled:
+                raise ValueError('native_assembly_material_authority_required')
+            from .native_authority import NativeAuthorityAssembly
+            native_authority=NativeAuthorityAssembly(core.store,auth,config,
+                source_loader=native_source_loader)
         broker=SchoolBroker(core.store,auth,provider_env=provider_env,spool_dir=config['usage_spool'],release=core.services.release,moodle=moodle,student=student,student_inputs=inputs,
             student_manual=student_manual,student_document=student_document,
+            native_authority=native_authority,
             material_host_socket=config['core']['host_socket'] if material_enabled else None)
         ipc=BrokerServer(config['broker_socket'],broker,school_uid=school.pw_uid)
         return core,ipc

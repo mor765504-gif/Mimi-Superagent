@@ -25,7 +25,7 @@ def refused():
 
 
 class SchoolBroker:
-    def __init__(self, store, verifier, *, provider_env, spool_dir, transport=None, release=None, moodle=None, student=None, material_host_socket=None, student_inputs=None, student_manual=None, student_document=None):
+    def __init__(self, store, verifier, *, provider_env, spool_dir, transport=None, release=None, moodle=None, student=None, material_host_socket=None, student_inputs=None, student_manual=None, student_document=None, native_authority=None):
         self.store, self.verifier = store, verifier
         self.provider_env, self.spool_dir, self.transport = provider_env, spool_dir, transport
         self.learning = LearningService(store, verifier.owner)
@@ -34,6 +34,7 @@ class SchoolBroker:
         self.student = student
         self.student_inputs = student_inputs
         self.student_manual, self.student_document = student_manual, student_document
+        self.native_authority = native_authority
         self.material_host_socket = material_host_socket
         self._tokens = {}; self._lock = threading.Lock()
         self._slots = threading.BoundedSemaphore(2)
@@ -203,6 +204,8 @@ class SchoolBroker:
             from .school_commands import STUDENT_COMMANDS, STUDENT_INPUT_COMMANDS, parse_command
             if name in ('import_student_manual','import_student_document'):
                 if parse_command(event['text']) != (name,args): return refused()
+                if self.native_authority is not None:
+                    return await asyncio.to_thread(self.native_authority.invoke, name, args, credential, event)
                 consumer = self.student_manual if name=='import_student_manual' else self.student_document
                 if consumer is None: return refused()
                 return await asyncio.to_thread(consumer, name, args, credential, event)
