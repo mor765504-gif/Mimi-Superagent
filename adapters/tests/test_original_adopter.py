@@ -11,7 +11,26 @@ from assisthub_core.core_protocol import CoreClient, CoreError, CoreUnavailable
 from adapters.link_intake.fetch import SecureFetcher
 from adapters.link_intake.tests.test_fetch import Response, Transport, PDF
 from adapters.link_intake.tests.test_contracts import resolution
-from adapters.share_intake.original_adopter import AdoptionBroker, AdoptionServer, AdoptionClient
+from adapters.share_intake.original_adopter import AdoptionBroker, AdoptionServer, AdoptionClient, _request
+
+
+class PublishedArtifactRequestTests(unittest.TestCase):
+    def request(self):
+        from adapters.link_intake.tests.test_provider_claude_artifact import SID, URL
+        return dict(sha256='a'*64,bytes=1,declared_mime='text/html',original_name='source.html',
+            source_ref=dict(source='claude_artifact',source_id=SID,url=URL,access='public'))
+    def test_public_published_artifact_is_a_finite_adopter_source(self):
+        request=self.request()
+        self.assertEqual(_request(request),request)
+    def test_unknown_source_private_access_and_config_still_refuse(self):
+        request=self.request()
+        for source in ('arbitrary', 'claude_artifact_fake'):
+            with self.subTest(source=source),self.assertRaisesRegex(ValueError,'public_source_required'):
+                _request({**request,'source_ref':{**request['source_ref'],'source':source}})
+        with self.assertRaisesRegex(ValueError,'public_source_required'):
+            _request({**request,'source_ref':{**request['source_ref'],'access':'private'}})
+        with self.assertRaisesRegex(ValueError,'invalid_request'):
+            _request({**request,'endpoint':'https://evil.example'})
 
 
 class OriginalAdopterTests(unittest.TestCase):
@@ -42,6 +61,32 @@ class OriginalAdopterTests(unittest.TestCase):
         self.assertEqual(self.worker.stat().st_uid,os.getuid())
         self.assertEqual(self.worker.stat().st_mode&0o777,0o700)
         self.fetcher.verify(self.stage);self.fetcher.discard(self.stage)
+        self.assertFalse(list(self.worker.iterdir()))
+
+    def test_published_artifact_fd_adoption_preserves_exact_source_and_scope(self):
+        from adapters.link_intake.tests.test_provider_claude_artifact import SID, URL, EMBED, page
+        from adapters.link_intake.tests.test_provider_chatgpt import Transport, Response
+        from adapters.link_intake.providers.claude_artifact import ClaudePublishedArtifactProvider
+        from adapters.link_intake.locators import EphemeralLocators
+        from adapters.link_intake.retention import HostBinding
+        self.fetcher.discard(self.stage)
+        transport=Transport();transport.responses.append(Response(page()))
+        fetcher=SecureFetcher(self.worker,clock=self.clock,resolver=lambda *a:('93.184.216.34',),transport=transport)
+        self.addCleanup(fetcher.discard_captures)
+        provider=ClaudePublishedArtifactProvider(fetcher,
+            EphemeralLocators(HostBinding('owner','artifact','selector'),clock=self.clock),clock=self.clock)
+        resolution=provider.resolve(URL,{'capture_original':True});candidate=resolution.candidates[0]
+        stage=fetcher.fetch(candidate,EMBED)
+        source=dict(source='claude_artifact',source_id=SID,url=URL,access='public')
+        result=self.client.adopt_staged(stage,dict(staged_name=stage.name,declared_mime='text/html',
+            original_name=candidate.original_name,source_ref=source))
+        self.assertEqual(result['sha256'],stage.sha256)
+        self.assertEqual(result['media_type'],'text/html')
+        self.assertEqual((self.root/'blobs'/result['blob_ref']).read_bytes(),page())
+        self.assertEqual((self.worker/stage.name).read_bytes(),page())
+        self.assertFalse(list(self.core_stage.iterdir()))
+        self.assertEqual([call[0] for call in transport.calls],[EMBED])
+        fetcher.verify(stage);fetcher.discard(stage)
         self.assertFalse(list(self.worker.iterdir()))
 
     def test_wrong_peer_uid_refuses_before_core(self):
