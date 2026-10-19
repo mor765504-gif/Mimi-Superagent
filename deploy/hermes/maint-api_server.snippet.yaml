@@ -1,34 +1,13 @@
 # Merge into the maint profile in the default gateway multiplexer.
+# sre/persona/deploy_maint.sh applies this on full install; --persona-only skips it.
 # api_server is mirrored on the default listener at /p/maint/v1; this profile binds no port.
 # The file value must equal this profile's .env API_SERVER_KEY; store it at
 # /etc/assisthub-core/mimi-desk/maint.key (0600, MCP UID-owned). Missing or invalid keys fail closed.
 # No key is created, copied, or read by this fragment. Preserve all other config.
-# Disable any additional dynamically installed platform too before starting.
+# Maint keeps its existing Feishu maintenance entry and every other platform.
+# Deep-merge only platforms.api_server and platform_toolsets.api_server.
 # The default listener is loopback-only; this mirror inherits its listener and port.
 platforms:
-  local: {enabled: false}
-  telegram: {enabled: false}
-  discord: {enabled: false}
-  whatsapp: {enabled: false}
-  whatsapp_cloud: {enabled: false}
-  slack: {enabled: false}
-  signal: {enabled: false}
-  mattermost: {enabled: false}
-  matrix: {enabled: false}
-  homeassistant: {enabled: false}
-  email: {enabled: false}
-  sms: {enabled: false}
-  dingtalk: {enabled: false}
-  webhook: {enabled: false}
-  msgraph_webhook: {enabled: false}
-  feishu: {enabled: false}
-  wecom: {enabled: false}
-  wecom_callback: {enabled: false}
-  weixin: {enabled: false}
-  bluebubbles: {enabled: false}
-  qqbot: {enabled: false}
-  yuanbao: {enabled: false}
-  relay: {enabled: false}
   api_server:
     enabled: true
 platform_toolsets:

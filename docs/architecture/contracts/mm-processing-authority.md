@@ -21,17 +21,18 @@ from the current real MM operation. Allowed actions are an explicit subset of
 `dispatch/resume/release`; no read-to-processing promotion or prefix grants.
 
 Build: service authority adapter -> invocation wrapper of existing
-`MMJobStore.for_invocation` -> MCP/ASR. Keep claim-once, unknown reconciliation,
+`MMJobStore.for_invocation` -> MCP/ASR/vision. Keep claim-once, unknown reconciliation,
 usage/artifact idempotency and recovery publication fences. Add immutable origin
 binding to existing job metadata; never add another durable job/authority ledger.
-Authority RPC runs outside JSON transactions. The real operation spans final ASR
+Authority RPC runs outside JSON transactions. The real operation spans final ASR/vision
 conversion/release; every dispatch, poll and release checks current authority.
 
-Acceptance: causal negative tests first; then real MCP -> real ASR -> disk store
+Acceptance: causal negative tests first; then real MCP -> real ASR/vision -> disk store
 with synthetic ports: one dispatch, same-job restart, missing/unknown no redispatch,
 wrong bindings/actions denied, revoked cached/final results suppressed, epoch fence.
-Direct vision/PDF/video and derived audio attempts are unsupported in this bounded
-package and safely denied at MCP; there is no generic unguarded client fallback.
+Video and arbitrary derived audio/image attempts remain unsupported at MCP.
+PDF OCR uses only the exact host-issued sequential batch scopes in step ③;
+there is no generic unguarded client fallback.
 Rollback: remove this package's patch; preserve existing disk jobs/control state.
 
 ## Local adapter contract
@@ -70,20 +71,22 @@ material-bound `BoundMMJobStore` composition, installs its own release callback
 through `for_invocation`, and opens a real operation before admission. An old
 bound store's permissive callback cannot bypass the new check. The unchanged
 `JobRunner` still rejects raw stores used directly. The adapter reuses the open
-operation for runner start/resume scopes and rejects nested/child attempts.
+operation for runner start/resume scopes and rejects arbitrary nested/child attempts.
+The step ③ PDF parent closes before each independently issued child operation.
 Every current dispatch/claim and resume/poll/fetch is rechecked, including cached
 resume. The narrow `ProcessingClient` has no generic attribute fallback; request
-and submit require the exact ASR task/attempt/options/category/model scope, and
-poll requires the existing provider job ID. Material extraction to a child is
+and submit require the exact ASR task/attempt/options/category/model scope.
+Vision and PDF OCR requests have separate exact validators (steps ②/③);
+their submit/poll/fetch methods are denied. ASR poll requires the existing provider job ID. Material extraction to a child is
 rejected before media tooling. Original wav/mp3/flac/ogg ASR is supported;
-m4a/aac/video extraction, vision/video and provider PDF OCR are not supported
-through this MCP contract. Native document reading remains available with OCR
-turned off and no provider client. Direct standalone vision/PDF APIs are unchanged
-and are not processing-authority entry points delivered by this package.
+m4a/aac/video extraction and video remain unsupported through this MCP contract.
+Native document reading remains local and requires no processing grant. Standalone
+vision remains outside this entry point. PDF has no direct provider fallback: an
+explicit PDFProcessing scope is required even when pdf_ocr_enabled is true.
 
 `release_result` delegates to the existing production publication fence inside
 the real operation. Current `check(action='release')` and `release` both must allow;
-the final converted ASR result is checked again before MCP projection. The release
+the final converted ASR/vision/PDF result is checked again before MCP projection. The release
 port must tolerate repeated checks/releases of this invocation (runner results,
 polls and final conversion); release is a current publication decision, not a
 one-shot lease disposal. JSON state transactions are closed before any authority
@@ -222,7 +225,7 @@ operation 仅接受以下三个完整工具名，不接受 asr/ocr 别名、前�
 | `parse_document` | PDF OCR 每批 start 为 dispatch+release；恢复为 resume+release；父汇总仅 release | 原始 PDF、精确派生页批次、独立 child attempt；父授权不自动下放 |
 
 `parse_document` 的 processing operation **只指 PDF provider OCR 分支**；原生本地解析不需要
-processing grant。vision/PDF 接线留在第②③步，MCP 继续关闭它们的 provider 分支；原生
+processing grant。vision/PDF 接线分属第②③步；第②步接通 vision 后，MCP 仍关闭 PDF provider 分支；原生
 PDF 解析保持可用。第①步只扩展 binding/consent 校验及合同，未加入 vision task 校验器、
 PDF 批次签发器或新的 provider 入口。
 
@@ -247,6 +250,35 @@ PDF 子 grant 的规范参数固定为：
 父 attempt、raster 或 MCP 参数变化都需独立精确 grant。第③步须把此规则同时接到
 签发端与真实调用验证端；本步测试仅证明摘要绑定和替换拒绝，不证明实际 PDF 栅格/发送。
 逐批独立 operation 顺序执行，汇总前 fresh 父 release；不得打开任意嵌套 operation。
+
+## 第②步：inspect_visual 同步生命周期（2026-10-19）
+
+MCP `inspect_visual` 与 ASR 共用唯一 `ProcessingAuthority`、独立
+`_processing_turn` 和真实 `ProcessingJobStore(..., 'inspect_visual', ...)` operation。
+read guard 的 task 必须与可信 processing task 相同，不能从 read binding 补齐或覆盖。
+缺端口、缺 processing envelope、ASR grant、read-only actions 或精确绑定不匹配时
+零 provider I/O，返回 unavailable/needs_authorization。
+
+`ProcessingClient._task` 按 operation 分派；vision 只接受精确 task 字段
+`{task_ref,attempt_id,model_id,data_category,options,payload}`。model 必须等于
+宿主 `visual_model_id`，binding 必须等于宿主配置；options 去除恢复选择器 `job_ref`
+后逐值匹配。payload 精确匹配 system 指令/options、user question、受控原始图像的
+inline MIME/base64 字节、宿主 `max_output_tokens` 和 JSON response_format。
+验证器重新受控读取原图并校验摘要；不接受任意 URL、额外属性、子 attempt 或异步方法。
+ASR 验证器不用于 vision，也不增加通用属性转发。
+
+真实 vision 经既有 `JobRunner` 同步 start/resume：一次 durable claim，发送前持久
+UNKNOWN/submitting，usage/artifact 仍由原 runner/store 幂等写入。缺失或 UNKNOWN
+无远端 ID 只对账，不重发；vision 不 poll/fetch。恢复仍需同一材料、question/options、
+principal/attempt、当前 epoch 的 fresh grant，并核对磁盘 model/provider/category/options。
+`options.job_ref` 仅用于选择已有 job，不传入 provider options。未提供该选择器但同 attempt
+已存在时也恢复已有行，不能第二次 claim。转换后的最终 CapabilityResult 由 MCP 再经
+`release_final` 检查当前授权与 production publication fence，撤权时不发布 data、
+evidence/usage refs。已有私有磁盘 job/artifact 保留供恢复，不因拒绝发布而删除。
+
+Standalone vision API 保留原行为；它不是 MCP 授权入口。MCP 不存在绕过 ProcessingClient
+而直接调用 vision 的分支。视频帧/派生图像及 `analyze_video` 仍不可用；本步不接 PDF OCR，
+不证明真实 native 签发、Core、broker socket、provider 或部署。
 
 ## Invocation 的 PID、期限与一次领取
 
@@ -303,3 +335,51 @@ H=`adapters/multimodal/tests/test_processing_host.py`，R=`adapters/multimodal/t
 
 以上是离线合成授权/provider 加真实磁盘生命周期的覆盖；不证明 native 签名、Core issuer、
 真实 broker socket、真实 provider、部署或用户验收。原合同的剩余真实 gate 继续有效。
+
+
+## 第③步：parse_document 的 PDF OCR 批次生命周期（2026-10-19）
+
+MCP 先走既有原生解析；仅发现 PDF `needs_ocr` 才进入 `PDFProcessing`。
+任何非空原生文本页（包括短文本）均不栅格化、不发送。纯原生解析不 begin
+processing，也不以 processing principal/task 替换 read task。OCR 入口另检查
+read task 与可信 processing task 一致。缺端口、信封、父 grant、签发回调或必要
+宿主持久端口时，在栅格化前拒绝；扫描页保留 unavailable + needs_ocr。
+
+宿主注入的 **签发回调** 为 `processing_pdf_batch_issuer(**kwargs)`；它不是第二个
+授权检查端口，返回值仍须经同一个 `service.ProcessingAuthority` begin/check/release：
+
+```text
+kwargs = {
+  material_ref: <完整原始 PDF>, arguments: <上文冻结的 PDF 子规范参数>,
+  parent_attempt_id: <可信父 attempt>, batch_index: <从 0 起的精确批次>,
+  attempt_id: <已有 manifest 的 child ID；首次为 null>,
+  store_epoch: <真实当前 parent operation epoch>
+}
+return = {attempt_id: <可信宿主签发的非空 child ID>, envelope: <独立 signed envelope>}
+```
+
+宿主负责既有 recovery `authorize_attempt` 及独立 processing 签发，不能只返回拼接
+字符串；未签 recovery claim 或未获精确 child grant 都零发送。恢复回调必须返回同一
+child ID 与当前完整参数的 fresh envelope；不得替换 ID、复用父 ID或复用另一批 ID。
+回调自行基于既有 job/claim 状态签发 dispatch+release 或 resume+release；父仅需 release。
+适配器不实现 native 签名、Core issuer 或宿主回调的生产安装。
+
+首次发送前，在既有 MMJobStore 的父 job metadata 冻结 `pdf_batches`，每项精确为
+`{attempt_id, processing_input}`；child job 同时保存不可变 `processing_input` 和
+`processing_binding`。其中 `processing_input` 就是上文的 parent_attempt_id、batch_index、
+页号/实际 PNG SHA256 和 raster；所有 metadata 的 material_ref 仍为原始 PDF。
+不保存 envelope/ticket，不新增文件账本。栅格失败页以显式 gap 保留；整批栅格失败
+记录空 pages/空 child ID，不会发送；重启若栅格结果或清单变化则拒绝，需新授权尝试。
+
+每批最多三页，按 batch_index 顺序执行，parent scope 与 child scope 不嵌套。
+每批使用原 JobRunner：dispatch claim → UNKNOWN/submitting 持久预留 → 一次 request →
+usage/artifact 幂等归档。ProcessingClient 在请求前受控重读原 PDF，并精确校验页标签、
+实际出站 PNG 字节摘要、固定 qwen3-vl-plus model、完整 prompt/options/max_tokens/format。
+异步方法拒绝。恢复时规范参数包含本次 MCP job_ref，磁盘 origin 比较仅移除该选择器；
+完整已完成批只读缓存，UNKNOWN/丢失 receipt 无论如何不重发且不越过该不确定批。
+
+文档结果含父 job_ref；未覆盖页、栅格/输出/归档/usage gap 均使 complete=false/partial，
+不把进度当成完成。完成转换及 EvidenceItem 构造后重新 begin 父 grant，以当前 release
+和现有 production publication epoch fence 检查汇总。撤权时不向 MCP 发布 data、
+evidence_refs 或 usage_refs；既有私有子批缓存/归档保留供恢复，拒绝发布不删除它们。
+这里的合成测试不证明 native 签发、真实 Core/broker/provider 或部署验收。

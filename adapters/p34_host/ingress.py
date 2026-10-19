@@ -10,6 +10,7 @@ from datetime import datetime, timezone
 import hashlib
 import hmac
 import json
+import os
 import time
 from assisthub_core.contracts import make_envelope
 from assisthub_core.p34 import operation_key
@@ -46,16 +47,36 @@ class TrustedTurn:
     request_key: str
     tool: str = ""
     platform: str = "lark"
+    source_sender: str = ""
+    source_chat: str = ""
+
+
+def normalize_platform(value):
+    if value=='feishu':return 'lark'
+    if value not in ('lark','wecom'):raise ValueError('host_platform_required')
+    return value
 
 
 class IngressBridge:
-    def __init__(self, core, *, identity, key, state_dir, ttl=300, clock=time.time, max_events=10000, scope_verifier=None):
+    def __init__(self, core, *, identity, key, state_dir, ttl=300, clock=time.time, max_events=10000, scope_verifier=None, bindings=None):
         if set(identity)-{'owner','chat','profile','scope','platform'} or not {'owner','chat','profile','scope'} <= set(identity) or not all(isinstance(v,str) and v for v in identity.values()):
             raise ValueError('host_identity_required')
         if identity['profile']!='default' or identity['scope']!='default':raise ValueError('default_mapping_required')
         if not isinstance(key,bytes) or len(key)<32 or not 0<ttl<=900:raise ValueError('host_key_or_ttl_invalid')
-        self.platform=identity.get('platform','lark')
-        if self.platform not in ('lark','feishu','wecom'):raise ValueError('host_platform_required')
+        self.platform=normalize_platform(identity.get('platform','lark'))
+        if bindings is None:
+            bindings=[dict(platform=self.platform,sender_id=identity['owner'],chat_id=identity['chat'])]
+        if not isinstance(bindings,(list,tuple)):raise ValueError('host_bindings_required')
+        checked=[]
+        for binding in bindings:
+            if (not isinstance(binding,dict) or set(binding)!={'platform','sender_id','chat_id'}
+                or any(not isinstance(v,str) or not v.strip() for v in binding.values())):
+                raise ValueError('host_binding_required')
+            checked.append(dict(binding,platform=normalize_platform(binding['platform'])))
+        owner=os.environ.get('ASSISTHUB_WECOM_OWNER_USERID','').strip()
+        if any(b['platform']=='wecom' and (not owner or b['sender_id']!=owner) for b in checked):
+            raise ValueError('wecom_owner_binding_required')
+        self.bindings=tuple(checked)
         self.core,self.identity,self.key=core,{k:identity[k] for k in ('owner','chat','profile','scope')},key
         from assisthub_core.p34 import SignedP34Client
         self.turn_port=SignedP34Client(core,key)
@@ -68,19 +89,27 @@ class IngressBridge:
         expected={k:self.identity[k] for k in ("owner","profile","chat")}
         if actual!=expected:raise ValueError("core_scope_mapping_mismatch")
 
-    def event(self, who):
-        if (not isinstance(who,dict) or who.get('platform') != self.platform or who.get('profile')!=self.identity['profile']
-            or who.get('sender_id')!=self.identity['owner'] or who.get('chat_id')!=self.identity['chat']
+    def binding(self, who):
+        if (not isinstance(who,dict) or who.get('profile')!='default'
+            or who.get('chat_type') not in ('dm','p2p','private')
             or not isinstance(who.get('message_id'),str) or not 0<len(who['message_id'])<=512):
             raise ValueError('trusted_gateway_identity_required')
-        if self.platform=='lark' and who['message_id'].startswith('p34-platform:'):
+        try:platform=normalize_platform(who.get('platform'))
+        except ValueError:raise ValueError('trusted_gateway_identity_required') from None
+        binding=dict(platform=platform,sender_id=who.get('sender_id'),chat_id=who.get('chat_id'))
+        if binding not in self.bindings or (platform=='lark' and who['message_id'].startswith('p34-platform:')):
             raise ValueError('trusted_gateway_identity_required')
+        return binding
+
+    def event(self, who):
+        self.binding(who)
         return digest([self.identity,self._message_id(who)])
 
     def _message_id(self,who):
-        # Preserve legacy Lark keys and the existing Core identity protocol.
-        if self.platform=='lark':return who['message_id']
-        return 'p34-platform:'+self.platform+':'+digest(who['message_id'])
+        # Lark occupies the legacy namespace; its reserved prefix is rejected.
+        platform=normalize_platform(who['platform'])
+        if platform=='lark':return who['message_id']
+        return 'p34-platform:'+platform+':'+digest(who['message_id'])
 
     def _receipt(self,envelope):
         r=self.core.ingest(envelope)
@@ -126,7 +155,8 @@ class IngressBridge:
             op_payload=dict(self.identity,event=event,tool=tool,arguments_hash=payload_hash)
             op_env=make_envelope('hermes','p34:ingress:'+operation,'p34_authenticated_ingress',op_payload,state['envelope']['observed_at'])
             self._receipt(op_env)
-            claims=dict(self.identity,platform=self.platform,event=event,operation=operation,tool=tool,arguments_hash=payload_hash,
+            binding=self.binding(who)
+            claims=dict(self.identity,platform=binding['platform'],binding=binding,event=event,operation=operation,tool=tool,arguments_hash=payload_hash,
                         expires=self.clock()+self.ttl,envelope=state['envelope'],operation_envelope=op_env)
             return dict(claims,signature=hmac.new(self.key,encoded(claims),hashlib.sha256).hexdigest())
 
@@ -136,7 +166,13 @@ class IngressBridge:
             if not isinstance(capsule,dict) or len(encoded(capsule))>32768:raise ValueError()
             claims=dict(capsule); signature=claims.pop('signature')
             if not isinstance(signature,str) or not hmac.compare_digest(signature,hmac.new(self.key,encoded(claims),hashlib.sha256).hexdigest()):raise ValueError()
-            if any(claims[k]!=v for k,v in self.identity.items()) or claims.get('platform','lark')!=self.platform:raise ValueError()
+            if any(claims[k]!=v for k,v in self.identity.items()):raise ValueError()
+            platform=normalize_platform(claims.get('platform','lark'))
+            binding=claims.get('binding',dict(platform=platform,sender_id=self.identity['owner'],chat_id=self.identity['chat']))
+            if binding not in self.bindings or binding['platform']!=platform:raise ValueError()
+            message_id=claims['envelope']['payload']['message_id']
+            if platform=='lark' and message_id.startswith('p34-platform:'):raise ValueError()
+            if platform=='wecom' and not message_id.startswith('p34-platform:wecom:'):raise ValueError()
             if (claims['tool']!=tool or tool not in TOOLS or claims['arguments_hash']!=digest(args)
                 or not self.clock()<claims['expires']<=self.clock()+self.ttl+1):raise ValueError()
             event=claims['event']
@@ -149,7 +185,8 @@ class IngressBridge:
             authorized=self.turn_port.call('authorize',{'event_key':event,'tool':tool,'arguments_hash':claims['arguments_hash']})
             if authorized.get('request_key')!=claims['operation']:raise ValueError()
             self._receipt(claims['envelope']); self._receipt(claims['operation_envelope'])
-            return TrustedTurn(**self.identity,platform=self.platform,event_key=event,request_key=claims['operation'],tool=tool)
+            return TrustedTurn(**self.identity,platform=platform,source_sender=binding['sender_id'],source_chat=binding['chat_id'],
+                               event_key=event,request_key=claims['operation'],tool=tool)
         except Exception:
             raise ValueError('trusted_ingress_rejected') from None
 

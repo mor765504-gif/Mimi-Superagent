@@ -27,7 +27,7 @@ def identity():
     # Deliberately no os.environ fallback; MCP children cannot use this API.
     who={'profile':session_value('HERMES_SESSION_PROFILE'),'platform':session_value('HERMES_SESSION_PLATFORM'),
             'sender_id':session_value('HERMES_SESSION_USER_ID'),'chat_id':session_value('HERMES_SESSION_CHAT_ID'),
-            'message_id':session_value('HERMES_SESSION_MESSAGE_ID')}
+            'message_id':session_value('HERMES_SESSION_MESSAGE_ID'),'chat_type':session_value('HERMES_SESSION_CHAT_TYPE')}
     if who['platform']=='wecom':
         _wecom_owner_dm(who['sender_id'],session_value('HERMES_SESSION_CHAT_TYPE'))
         if not who['chat_id'] or not who['message_id']:raise ValueError('trusted_gateway_context_missing')
@@ -91,7 +91,7 @@ def _native_identity(event):
     if source.platform.value=='wecom':
         _wecom_owner_dm(source.user_id,getattr(source,'chat_type',None))
     return dict(profile=native.runtime_profile,platform=source.platform.value,sender_id=source.user_id,
-                chat_id=source.chat_id,message_id=event.message_id)
+                chat_id=source.chat_id,message_id=event.message_id,chat_type=getattr(source,'chat_type',None))
 
 
 async def pre_command(surface='',command='',native_stop_event=None,native_stop_admitted=False,

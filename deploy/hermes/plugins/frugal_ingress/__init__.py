@@ -18,6 +18,9 @@ def client():
 def identity():
     if session_value('HERMES_SESSION_PROFILE')!='frugal':return None
     platform=session_value('HERMES_SESSION_PLATFORM')
+    if platform=='api_server':
+        from adapters.mimi_desk.api_ingress import current_identity
+        return current_identity()
     if platform not in ('feishu','lark','wecom'):raise ValueError('frugal_requires_gateway')
     a={'sender_id':session_value('HERMES_SESSION_USER_ID'),'chat_id':session_value('HERMES_SESSION_CHAT_ID'),'message_id':session_value('HERMES_SESSION_MESSAGE_ID')}
     if not all(a.values()):raise ValueError('trusted_gateway_context_missing')

@@ -86,7 +86,7 @@ class MultimodalMCPTests(unittest.TestCase):
                 result = self.m.call_tool('parse_document', {'material_ref': self.ref.to_dict()}, host_ctx=ctx)
             self.assertEqual(result['status'], 'unavailable')
 
-    def test_visual_dispatch_requires_a_separate_processing_contract(self):
+    def test_visual_dispatch_without_processing_authority_never_sends(self):
         from adapters.multimodal.tests.visual_fakes import VisualCase
         fixture = VisualCase()
         fixture.setUp()
@@ -96,7 +96,8 @@ class MultimodalMCPTests(unittest.TestCase):
         result = self.m.call_tool('inspect_visual', {'material_ref': fixture.ref.to_dict(),
             'question': 'Synthetic amount?'}, host_ctx=ctx)
         self.assertEqual(result['status'], 'unavailable')
-        self.assertIn('processing_derived_attempts_unsupported', result['coverage_gaps'])
+        # A provider client and binding alone are not processing permission.
+        self.assertIn('current_processing_authority_unavailable', result['coverage_gaps'])
         self.assertEqual(fixture.http.requests, [])
 
     def test_disguised_option_path_is_rejected(self):

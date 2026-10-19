@@ -33,5 +33,5 @@ platforms:
     enabled: true
 platform_toolsets:
   api_server: [mcp-flight-compare, clarify]
-# Existing frugal_ingress rejects api_server-origin calls. B6 must preserve its
-# trusted identity/write checks while adding delegated API ingress; do not disable it.
+# Keep frugal_ingress enabled. default's mimi_desk_ingress installs the authenticated
+# loopback bridge; both profiles need adapters/mimi_desk on their Python path.

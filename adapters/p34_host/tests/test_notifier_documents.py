@@ -7,6 +7,11 @@ from adapters.p34_host.documents import LarkDocuments
 
 
 class NotifierDocumentTests(unittest.TestCase):
+    def setUp(self):
+        owner=patch.dict('os.environ',{'ASSISTHUB_WECOM_OWNER_USERID':'u'})
+        owner.start()
+        self.addCleanup(owner.stop)
+
     def test_wecom_file_is_queued_and_receipt_read_not_lark_resources(self):
         from adapters.notify.factory import get_documents
         with tempfile.TemporaryDirectory() as td:
@@ -19,7 +24,11 @@ class NotifierDocumentTests(unittest.TestCase):
             self.assertEqual((body['kind'],body['to']),('file','chat:userid'))
             self.assertEqual(Path(body['body']['path']).read_bytes(),b'pdf')
             docs.send_document(key,'userid','d');self.assertEqual(len(list((root/'spool/new').glob('*.json'))),1)
-            (root/'spool/sent'/f"{body['id']}.receipt.json").write_text(json.dumps(dict(v=1,id=body['id'],status='sent',chat_id='userid',to='chat:userid',source='p34_host',dedupe_key='d')))
+            from deploy.hermes.plugins.wecom_outbox.consumer import OutboxConsumer
+            # consumer.py:407-408 resolves chat:userid to userid; :140-146
+            # supplies the complete real receipt format, including at/attempts.
+            sent=OutboxConsumer(root/'spool')._receipt(p,body,'sent',attempts=1,chat='userid')
+            (root/'spool/sent'/f"{body['id']}.receipt.json").write_text(json.dumps(sent))
             self.assertEqual(docs.readback('d','userid')['status'],'sent')
 
     def test_wecom_cached_inbound_media_only_within_host_binding(self):
@@ -63,7 +72,7 @@ class NotifierDocumentTests(unittest.TestCase):
         from adapters.p34_host.ingress import IngressBridge
         with tempfile.TemporaryDirectory() as td:
             b=IngressBridge(None,identity=dict(owner='u',chat='chat',profile='default',scope='default',platform='wecom'),key=b'x'*32,state_dir=Path(td).resolve()/'ingress')
-            who=dict(platform='wecom',profile='default',sender_id='u',chat_id='chat',message_id='m')
+            who=dict(platform='wecom',chat_type='dm',profile='default',sender_id='u',chat_id='chat',message_id='m')
             self.assertTrue(b.event(who))
             for changed in (dict(who,sender_id='other'),dict(who,chat_id='other'),dict(who,platform='other')):
                 with self.assertRaises(ValueError):b.event(changed)
@@ -96,7 +105,7 @@ class NotifierDocumentTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             root=Path(td).resolve();identity=dict(owner='u',chat='chat',profile='default',scope='default')
             lark=IngressBridge(None,identity=identity,key=b'x'*32,state_dir=root/'lark',scope_verifier=lambda scope:{k:identity[k] for k in ('owner','chat','profile')})
-            who=dict(platform='lark',profile='default',sender_id='u',chat_id='chat',message_id='same')
+            who=dict(platform='lark',chat_type='dm',profile='default',sender_id='u',chat_id='chat',message_id='same')
             with self.assertRaisesRegex(ValueError,'trusted_gateway_identity_required'):
                 lark.event(dict(who,platform='wecom'))
             wecom=IngressBridge(None,identity=dict(identity,platform='wecom'),key=b'x'*32,state_dir=root/'wecom',scope_verifier=lambda scope:{k:identity[k] for k in ('owner','chat','profile')})
