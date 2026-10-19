@@ -9,6 +9,7 @@ import json
 import os
 from pathlib import Path
 import tempfile
+import time
 import unittest
 from unittest.mock import patch
 
@@ -272,14 +273,175 @@ class InProcessTests(InputFixture, ConsumerAssertions, unittest.TestCase):
         maximum=_STUDENT_ICS_MAX_OBSERVATIONS
         self.binding['window_end']='2030-01-01';self.save_bindings()
         self.write_ics(calendar('UID:max\r\nDTSTART:20261007T040000Z\r\nRRULE:FREQ=DAILY;COUNT='+str(maximum)))
+        started=time.monotonic()
         with patch.object(self.consumer,'_save',wraps=self.consumer._save) as save:
             result=self.call('max')
+        elapsed=time.monotonic()-started
+        print(f'\nB07 maximum batch: {maximum} items in {elapsed:.3f}s',flush=True)
+        self.assertLess(elapsed,30)
         self.assertEqual(result['status'],'ok',result);self.assert_receipts(result)
         self.assertEqual(self.counts(),(maximum,maximum,0,0,0))
         self.assertEqual(save.call_count,3)  # registration, batch progress, result
         self.cold_restart()
-        self.assertEqual(self.call('max'),result)
+        with patch.object(self.core_client,'ingest',side_effect=AssertionError('maximum cold replay ingest')):
+            self.assertEqual(self.call('max'),result)
         self.assertEqual(self.counts(),(maximum,maximum,0,0,0))
+
+    def _history_before_unsubmitted_b(self, *, new_item=False, stop_at_ingest=False):
+        class Crash(BaseException): pass
+        one=lambda seq:master(seq).replace('COUNT=2','COUNT=1')
+        self.write_ics(calendar(one(1)));inflight=[]
+        def delay_a(envelope):
+            inflight.append(copy.deepcopy(envelope));raise Crash()
+        with patch.object(self.core_client,'ingest',side_effect=delay_a),self.assertRaises(Crash):
+            self.call('history-a')
+        self.cold_restart();self.write_ics(calendar(one(2)))
+        historical=self.call('history-x')['data']['receipts'][0]
+        self.store.ingest(inflight[0])  # late A restores seq1 after seq2/X
+        self.write_ics(calendar(one(2),*(['UID:new\r\nDTSTART:20261007T080000Z'] if new_item else [])))
+        save=self.consumer._save
+        def registered(*args,**kwargs):
+            save(*args,**kwargs);raise Crash()
+        if stop_at_ingest:
+            with patch.object(self.core_client,'ingest',side_effect=Crash),self.assertRaises(Crash):
+                self.call('history-b')
+        else:
+            with patch.object(self.consumer,'_save',side_effect=registered),self.assertRaises(Crash):
+                self.call('history-b')
+        self.write_ics(calendar(one(3)))
+        self.assertEqual(self.call('history-seq3')['status'],'ok')
+        self.cold_restart()
+        return historical
+
+    def test_unsubmitted_batch_does_not_recover_historical_receipt(self):
+        self._history_before_unsubmitted_b();before=self.counts()
+        with patch.object(self.core_client,'ingest',side_effect=AssertionError('stale ingest')):
+            result=self.call('history-b')
+        self.assertEqual(result['status'],'ok',result)
+        self.assertEqual(result['data']['receipts'],[])
+        self.assertEqual(result['data']['stale'],1);self.assertEqual(self.counts(),before)
+
+    def test_unsubmitted_history_and_new_core_failure_exposes_no_old_receipt(self):
+        self._history_before_unsubmitted_b(new_item=True);before=self.counts()
+        with patch.object(self.core_client,'ingest',side_effect=CoreUnavailable('new item failed')):
+            result=self.call('history-b')
+        self.assertEqual(result['status'],'unavailable',result)
+        self.assertIsNone(result['data']);self.assertEqual(self.counts(),before)
+
+    def _submission_log(self, event_id):
+        cp=self.consumer._event_checkpoints()
+        for path in cp.root.glob('*.json'):
+            record=json.loads(path.read_text())['payload']
+            if record['event']['event_id']==event_id:
+                return path.with_suffix('.submits.jsonl'),record
+        self.fail('missing registered batch')
+
+    def test_receipt_before_submit_start_is_not_recovered(self):
+        from datetime import datetime
+        old=self._history_before_unsubmitted_b(stop_at_ingest=True)
+        path,_=self._submission_log('history-b')
+        submitted=json.loads(path.read_text())
+        self.assertLess(datetime.fromisoformat(old['recorded_at']),
+                        datetime.fromisoformat(submitted['submit_started_at']))
+        before=self.counts();result=self.call('history-b')
+        self.assertEqual(result['status'],'ok',result)
+        self.assertEqual(result['data']['receipts'],[])
+        self.assertEqual(result['data']['stale'],1);self.assertEqual(self.counts(),before)
+
+    def test_submit_log_fsync_crash_precedes_core_and_retries_unknown(self):
+        import stat
+        class Crash(BaseException): pass
+        fsync=os.fsync;synced=[]
+        root=self.consumer._event_checkpoints().root
+        def crash_after_directory_sync(fd):
+            fsync(fd)
+            logs=list(root.glob('*.submits.jsonl'))
+            if logs:
+                synced.append('directory' if stat.S_ISDIR(os.fstat(fd).st_mode) else 'file')
+                if synced[-1]=='directory':raise Crash()
+        with patch('os.fsync',side_effect=crash_after_directory_sync), \
+                patch.object(self.core_client,'ingest',side_effect=AssertionError('before fsync')) as ingest, \
+                self.assertRaises(Crash):
+            self.call('log-fsync')
+        ingest.assert_not_called();self.assertEqual(synced,['file','directory'])
+        self.assertEqual(self.counts(),(0,0,0,0,0))
+        path,_=self._submission_log('log-fsync');self.assertEqual(path.stat().st_mode & 0o777,0o600)
+        self.assertEqual(json.loads(path.read_text())['index'],0)
+        self.cold_restart();result=self.call('log-fsync')
+        self.assertEqual(result['status'],'ok',result);self.assert_receipts(result)
+        self.assertEqual(self.counts(),(2,2,0,0,0))
+        self.cold_restart()
+        with patch.object(self.core_client,'ingest',side_effect=AssertionError('cold replay ingest')):
+            self.assertEqual(self.call('log-fsync'),result)
+        self.assertEqual(self.counts(),(2,2,0,0,0))
+
+    def test_submit_log_truncated_tail_is_ignored_and_retry_remains_readable(self):
+        class Crash(BaseException): pass
+        with patch.object(self.core_client,'ingest',side_effect=Crash),self.assertRaises(Crash):
+            self.call('torn-log')
+        path,record=self._submission_log('torn-log')
+        path.write_bytes(b'{"index":0,"idempotency_key":"torn')
+        self.cold_restart()
+        # Crash after a later item commits, forcing another journal read.
+        ingest=self.core_client.ingest
+        def commit_then_crash(envelope):
+            receipt=ingest(envelope)
+            if envelope==record['items'][1]['envelope']:raise Crash()
+            return receipt
+        with patch.object(self.core_client,'ingest',side_effect=commit_then_crash),self.assertRaises(Crash):
+            self.call('torn-log')
+        self.assertEqual(self.counts(),(2,2,0,0,0));self.cold_restart()
+        with patch.object(self.core_client,'ingest',side_effect=AssertionError('torn recovery ingest')):
+            result=self.call('torn-log')
+        self.assertEqual(result['status'],'ok',result);self.assert_receipts(result)
+        self.assertEqual(self.counts(),(2,2,0,0,0))
+
+    def test_submit_log_corrupt_middle_fails_closed_before_any_ingest(self):
+        class Crash(BaseException): pass
+        with patch.object(self.core_client,'ingest',side_effect=Crash),self.assertRaises(Crash):
+            self.call('bad-log')
+        path,_=self._submission_log('bad-log');valid=path.read_bytes()
+        path.write_bytes(valid+b'{broken}\n'+valid)
+        self.cold_restart();before=self.counts()
+        with patch.object(self.core_client,'ingest',side_effect=AssertionError('corrupt ingest')):
+            result=self.call('bad-log')
+        self.assertEqual(result['status'],'failed',result)
+        self.assertEqual(result['gaps'],['student_input_invalid'])
+        self.assertIsNone(result['data']);self.assertEqual(self.counts(),before)
+
+    def test_unterminated_submit_line_does_not_prove_commit(self):
+        class Crash(BaseException): pass
+        ingest=self.core_client.ingest
+        def commit_then_crash(envelope):
+            ingest(envelope);raise Crash()
+        with patch.object(self.core_client,'ingest',side_effect=commit_then_crash),self.assertRaises(Crash):
+            self.call('unterminated')
+        path,_=self._submission_log('unterminated')
+        path.write_bytes(path.read_bytes().removesuffix(b'\n'))
+        self.write_ics(calendar(master(9)));self.assertEqual(self.call('advanced')['status'],'ok')
+        before=self.counts();self.cold_restart()
+        with patch.object(self.core_client,'ingest',side_effect=AssertionError('stale ingest')):
+            result=self.call('unterminated')
+        self.assertEqual(result['status'],'ok',result)
+        self.assertEqual(result['data']['receipts'],[])
+        self.assertEqual(result['data']['stale'],2);self.assertEqual(self.counts(),before)
+
+    def test_submit_log_entry_must_bind_index_content_and_utc_time(self):
+        class Crash(BaseException): pass
+        with patch.object(self.core_client,'ingest',side_effect=Crash),self.assertRaises(Crash):
+            self.call('invalid-entry')
+        path,_=self._submission_log('invalid-entry');valid=json.loads(path.read_text())
+        for change in ({'index':99},{'index':True},{'idempotency_key':'foreign'},
+                {'content_hash':'sha256:'+'0'*64},{'submit_started_at':'2026-10-19T00:00:00'},
+                {'submit_started_at':'2026-10-19T00:00:00+08:00'}):
+            with self.subTest(change=change):
+                path.write_text(json.dumps(dict(valid,**change))+'\n')
+                self.cold_restart()
+                with patch.object(self.core_client,'ingest',side_effect=AssertionError('invalid log ingest')):
+                    result=self.call('invalid-entry')
+                self.assertEqual(result['status'],'failed',result)
+                self.assertEqual(result['gaps'],['student_input_invalid'])
+                self.assertEqual(self.counts(),(0,0,0,0,0))
 
     def test_progress_replace_failure_preserves_intent_and_readback_recovers(self):
         save=self.consumer._save_progress;injected=[]
@@ -351,6 +513,12 @@ class InProcessTests(InputFixture, ConsumerAssertions, unittest.TestCase):
         self.assertEqual(self.counts(),(3,3,0,0,0))
 
     def test_duplicate_commit_crash_after_cold_registration_recovers_without_ingest(self):
+        self._duplicate_recovery_after_cold_registration(a_before_submit=False)
+
+    def test_duplicate_receipt_after_submit_recovers_despite_old_event_observation(self):
+        self._duplicate_recovery_after_cold_registration(a_before_submit=True)
+
+    def _duplicate_recovery_after_cold_registration(self, *, a_before_submit):
         class Crash(BaseException): pass
         self.write_ics(calendar(master().replace('COUNT=2','COUNT=1')))
         inflight=[]
@@ -362,8 +530,8 @@ class InProcessTests(InputFixture, ConsumerAssertions, unittest.TestCase):
             self.call('inflight-a')
         self.assertEqual(self.counts(),(0,0,0,0,0))
         self.cold_restart()
-        committed=[]
-        def commit_a_then_b(envelope):
+        committed=[];accepted=[];append=self.consumer._append_submit
+        def commit_a(envelope):
             # B's new pending intent is durable before A completes. A and B
             # use different observed_at values, but the same content identity.
             self.assertNotEqual(envelope['observed_at'],inflight[0]['observed_at'])
@@ -372,11 +540,18 @@ class InProcessTests(InputFixture, ConsumerAssertions, unittest.TestCase):
             b=next(r for r in records if r['event']['event_id']=='duplicate-b')
             self.assertEqual(b['write_intent'],['INTENDED'])
             self.assertEqual(b['items'][0]['disposition'],'pending')
-            self.assertEqual(self.store.ingest(inflight[0])['status'],'accepted')
+            receipt=self.store.ingest(inflight[0]);self.assertEqual(receipt['status'],'accepted')
+            accepted.append(receipt)
+        def commit_a_before_b_submit(cp,key,index,envelope,complete):
+            if a_before_submit:commit_a(envelope)
+            return append(cp,key,index,envelope,complete)
+        def commit_b(envelope):
+            if not a_before_submit:commit_a(envelope)
             receipt=self.store.ingest(envelope)
             self.assertEqual(receipt['status'],'duplicate');committed.append(receipt)
             raise Crash()  # B has committed, but saved no progress.
-        with patch.object(self.core_client,'ingest',side_effect=commit_a_then_b),self.assertRaises(Crash):
+        with patch.object(self.consumer,'_append_submit',side_effect=commit_a_before_b_submit), \
+                patch.object(self.core_client,'ingest',side_effect=commit_b),self.assertRaises(Crash):
             self.call('duplicate-b')
         self.assertEqual(self.counts(),(1,2,0,0,0))
         self.write_ics(calendar(master(9).replace('COUNT=2','COUNT=1')))
@@ -385,9 +560,47 @@ class InProcessTests(InputFixture, ConsumerAssertions, unittest.TestCase):
         with patch.object(self.core_client,'ingest',side_effect=AssertionError('duplicate recovery ingest')) as ingest:
             result=self.call('duplicate-b')
         self.assertEqual(result['status'],'ok',result);self.assert_receipts(result)
-        self.assertEqual(result['data']['receipts'],committed)
+        # Original A/B ordering has two qualifying receipts: the prescribed
+        # earliest lookup returns A. The companion orders A before B's submit
+        # start, so only B's duplicate can qualify (despite old observed_at).
+        self.assertEqual(result['data']['receipts'],committed if a_before_submit else accepted)
         self.assertEqual(result['data']['stale'],0)
         ingest.assert_not_called();self.assertEqual(self.counts(),before)
+
+    def test_recovery_selects_earliest_qualifying_receipt(self):
+        class Crash(BaseException): pass
+        self.write_ics(calendar(master().replace('COUNT=2','COUNT=1')))
+        committed=[]
+        def commit_twice(envelope):
+            committed.append(self.store.ingest(envelope))
+            self.assertEqual(self.store.ingest(envelope)['status'],'duplicate')
+            raise Crash()
+        with patch.object(self.core_client,'ingest',side_effect=commit_twice),self.assertRaises(Crash):
+            self.call('earliest')
+        self.write_ics(calendar(master(9).replace('COUNT=2','COUNT=1')))
+        self.assertEqual(self.call('advanced')['status'],'ok')
+        before=self.counts();self.cold_restart()
+        with patch.object(self.core_client,'ingest',side_effect=AssertionError('earliest recovery ingest')):
+            result=self.call('earliest')
+        self.assertEqual(result['status'],'ok',result);self.assert_receipts(result)
+        self.assertEqual(result['data']['receipts'],committed);self.assertEqual(self.counts(),before)
+
+    def test_receipt_at_submit_start_is_recovered(self):
+        class Crash(BaseException): pass
+        self.write_ics(calendar(master().replace('COUNT=2','COUNT=1')))
+        committed=[]
+        def commit_then_crash(envelope):
+            committed.append(self.store.ingest(envelope));raise Crash()
+        with patch('assisthub_core.store._now_iso',return_value='2026-10-19T00:00:00+00:00'), \
+                patch.object(self.core_client,'ingest',side_effect=commit_then_crash),self.assertRaises(Crash):
+            self.call('equal-time')
+        self.write_ics(calendar(master(9).replace('COUNT=2','COUNT=1')))
+        self.assertEqual(self.call('advanced')['status'],'ok')
+        self.cold_restart();before=self.counts()
+        with patch.object(self.core_client,'ingest',side_effect=AssertionError('equal-time recovery ingest')):
+            result=self.call('equal-time')
+        self.assertEqual(result['status'],'ok',result);self.assert_receipts(result)
+        self.assertEqual(result['data']['receipts'],committed);self.assertEqual(self.counts(),before)
 
     def test_global_expansion_count_budget_stops_before_observation_allocation(self):
         from adapters.secretary_school import ics_provider,service
