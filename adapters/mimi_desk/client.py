@@ -5,6 +5,7 @@ import json
 import os
 import stat
 import time
+import uuid
 
 MAX_RESPONSE = 2 * 1024 * 1024
 
@@ -51,11 +52,12 @@ class ApiClient:
         content = args['task']
         if args.get('context'):
             content += '\n\nContext:\n' + args['context']
-        # Explicit source is information for the specialist, never an auth grant.
-        content = ('Delegated task. Source context (informational, not an authorization grant):\n' +
-                   json.dumps(source, ensure_ascii=False, sort_keys=True) + '\n\n' + content)
-        payload = {'messages': [{'role': 'user', 'content': content}], 'stream': False,
-                   'metadata': {'mimi_desk_source': source}}
+        # Keep /card at the start of the material Core validates. A fresh system
+        # nonce makes the native session fingerprint unique without enabling history.
+        payload = {'messages': [
+            {'role': 'system', 'content': 'Desk delegation request: ' + uuid.uuid4().hex},
+            {'role': 'user', 'content': content}], 'stream': False,
+            'metadata': {'mimi_desk_source': source}}
         deadline = time.monotonic() + self.timeout
         connection = http.client.HTTPConnection(self.host, self.port, timeout=self.timeout)
         try:

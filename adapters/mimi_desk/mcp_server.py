@@ -1,12 +1,10 @@
 """Newline JSON-RPC MCP server; host hook supplies per-call origin, never env.
 
-Private `_desk_session` / `_school_turn` fields are installed by the ingress
-hook and intentionally absent from discovery. The MCP transport and hook share
-the gateway UID trust boundary, like the existing school ingress. This is not
-a sandbox against arbitrary code running as that UID.
+Private `_desk_session` is installed by the ingress hook and absent from
+discovery. The MCP transport and hook share the gateway UID trust boundary;
+this is not a sandbox against arbitrary code running as that UID.
 """
 import argparse
-import hashlib
 import json
 import math
 import sys
@@ -14,7 +12,7 @@ import sys
 from .client import ApiClient, DeskError
 
 PROFILES = {'ask_ai_daily': 'ai-daily', 'ask_frugal': 'frugal',
-            'ask_link_intake': 'link-intake', 'ask_maint': 'maint', 'ask_school': 'school'}
+            'ask_link_intake': 'link-intake', 'ask_maint': 'maint'}
 TOOL_NAMES = tuple(PROFILES)
 SESSION_FIELDS = {'chat_type', 'chat_id', 'session_id', 'user_id', 'message_id', 'profile', 'platform'}
 
@@ -29,17 +27,6 @@ def clean_arguments(args):
             ('context' in args and (not isinstance(args['context'], str) or len(args['context']) > 8000))):
         raise ValueError('invalid_arguments')
     return dict(args)
-
-
-def school_arguments(args):
-    # The existing broker has no general chat operation. Never turn arbitrary
-    # prose into enrollment, study, management, approval or write commands.
-    query = args['task']
-    if args.get('context'):
-        query += '\n\nContext:\n' + args['context']
-    if len(query) > 2000:
-        raise ValueError('school_query_too_long')
-    return {'query': query}
 
 
 def validate_session(source):
@@ -59,20 +46,20 @@ class Desk:
         self.config = config
 
     def call_tool(self, name, args):
+        if name == 'ask_school':
+            return failure('refused', 'school_direct_bot_required')
         try:
             if name not in PROFILES or not isinstance(args, dict):
                 raise ValueError('invalid_arguments')
             source = validate_session(args.get('_desk_session'))
             clean = dict(args)
             clean.pop('_desk_session', None)
-            credential = clean.pop('_school_turn', None)
+            clean.pop('_school_turn', None)
             clean = clean_arguments(clean)
             timeout = self.config.get('timeout', 180)
             if type(timeout) not in (int, float) or not math.isfinite(timeout) or not 0 < timeout <= 300:
                 raise DeskError('configuration_error', 'unavailable')
             profile = PROFILES[name]
-            if profile == 'school':
-                return self._school(clean, source, credential, timeout)
             listener = self.config.get('listener')
             profile_config = self.config.get('profiles', {}).get(profile)
             if not isinstance(listener, dict) or not isinstance(profile_config, dict):
@@ -87,36 +74,6 @@ class Desk:
             return failure('refused', 'group_forbidden' if isinstance(args, dict) and
                            isinstance(args.get('_desk_session'), dict) and
                            args['_desk_session'].get('chat_type') == 'group' else 'invalid_arguments_or_source')
-
-    def _school(self, args, source, credential, timeout):
-        from adapters.secretary_school.turn_auth import canonical
-        query = school_arguments(args)
-        # Early binding check only. The existing broker performs authoritative
-        # signature/expiry/replay verification, with no new key or signer here.
-        try:
-            claims = credential['claims']
-            event = claims['event']
-            if (claims['tool'] != 'query_learned_material' or
-                    claims['arguments_hash'] != hashlib.sha256(canonical(query)).hexdigest() or
-                    event['sender'] != source['user_id'] or event['chat'] != source['chat_id'] or
-                    event['event_id'] != source['message_id']):
-                raise ValueError('school_credential_required')
-        except (KeyError, TypeError):
-            raise ValueError('school_credential_required') from None
-        setting = self.config.get('school', {})
-        path = setting.get('socket')
-        if not isinstance(path, str) or not path.startswith('/'):
-            raise DeskError('configuration_error', 'unavailable')
-        from adapters.secretary_school.broker import BrokerClient
-        try:
-            result = BrokerClient(path, timeout=timeout).call_sync('query_learned_material', query, credential)
-        except TimeoutError:
-            raise DeskError('timeout', 'unknown') from None
-        except (ValueError, OSError):
-            raise DeskError('broker_error', 'unknown') from None
-        if result['status'] not in ('ok', 'partial'):
-            return failure('unknown', 'broker_refused_or_unavailable')
-        return {'status': 'ok' if result['status'] == 'ok' else 'partial', 'data': result, 'error': None}
 
     def handle(self, message):
         if not isinstance(message, dict):
@@ -137,10 +94,9 @@ class Desk:
             result = {}
         elif method == 'tools/list':
             result = {'tools': [{'name': name, 'description': (
-                'Query already learned school material via signed broker (no chat/write/enrollment).'
-                if name == 'ask_school' else 'Delegate a task to the local %s specialist.' % profile),
+                'Delegate a task to the local %s specialist.' % profile),
                 'inputSchema': {'type': 'object', 'properties': {
-                    'task': {'type': 'string', 'minLength': 1, 'maxLength': 2000 if name == 'ask_school' else 24000},
+                    'task': {'type': 'string', 'minLength': 1, 'maxLength': 24000},
                     'context': {'type': 'string', 'maxLength': 8000}},
                     'required': ['task'], 'additionalProperties': False}}
                 for name, profile in PROFILES.items()]}

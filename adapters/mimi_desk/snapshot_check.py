@@ -1,13 +1,10 @@
 """Explicit offline compatibility check; run with the read-only snapshot on PYTHONPATH."""
 from pathlib import Path
-from types import SimpleNamespace
 import unittest
-from unittest.mock import patch
 
 import yaml
 from gateway import session_context
 from gateway.config import PlatformConfig
-from gateway.session_identity import RoutingIdentity
 from tools.mcp_tool_schema import mcp_prefixed_tool_name
 
 from . import ingress
@@ -35,30 +32,11 @@ class SnapshotCompatibility(unittest.TestCase):
             self.assertNotIn('port', cfg.extra)
             self.assertNotIn('key', cfg.extra)
 
-    def test_native_event_context_to_existing_school_signature(self):
-        from adapters.secretary_school.turn_auth import TurnSigner, TurnVerifier
-        config = {'owner': 'synthetic-owner', 'school_owner': 'synthetic-owner',
-                  'school_chat': 'synthetic-dm', 'school_key_file': '/unused-test-key'}
-        source = SimpleNamespace(platform=SimpleNamespace(value='wecom'), chat_type='dm',
-                                 user_id='synthetic-owner', chat_id='synthetic-dm', message_id='snapshot-event',
-                                 _identity=RoutingIdentity('default', 'default', Path('/unused'), Path('/unused')))
-        event = SimpleNamespace(source=source, message_id='snapshot-event', text='native original question', internal=False)
-        signer = TurnSigner(b's' * 32, owner=config['owner'], chat=config['school_chat'])
-        tokens = session_context.set_session_vars(platform='wecom', chat_id=source.chat_id, chat_type='dm',
-            user_id=source.user_id, session_id='synthetic-session', message_id=event.message_id, profile='default')
+    def test_school_rejected_in_real_native_session(self):
+        tokens = session_context.set_session_vars(platform='wecom', chat_id='test-dm', chat_type='dm',
+            user_id='test-owner', session_id='test-session', message_id='test-event', profile='default')
         try:
-            with patch.object(ingress, 'binding', return_value=config), patch.object(ingress, 'school_signer', return_value=signer):
-                ingress.pre_gateway_dispatch(event)
-                receipt = ingress.pre_tool_call(mcp_prefixed_tool_name('mimi-desk', 'ask_school'), {'task': 'query'})
-            self.assertEqual(receipt['action'], 'modify')
-            signed = receipt['args']['_school_turn']
-            verifier = TurnVerifier(b's' * 32, owner=config['owner'], chat=config['school_chat'])
-            self.assertEqual(verifier.verify(signed, 'query_learned_material', {'query': 'query'})['text'], event.text)
-            source.chat_type = 'group'
-            source.message_id = event.message_id = 'group-event'
-            with patch.object(ingress, 'binding', return_value=config):
-                ingress.pre_gateway_dispatch(event)
-            with self.assertRaises(ValueError):
-                ingress.current_event({'user_id': source.user_id, 'chat_id': source.chat_id, 'message_id': 'group-event'})
+            receipt = ingress.pre_tool_call(mcp_prefixed_tool_name('mimi-desk', 'ask_school'), {'task': 'query'})
+            self.assertEqual(receipt['action'], 'block')
         finally:
             session_context.clear_session_vars(tokens)
