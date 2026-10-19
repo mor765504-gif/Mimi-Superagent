@@ -1125,6 +1125,151 @@ class MMRecoveryTests(unittest.TestCase):
         self.assertEqual(self.guard.status()['authority_state'],'unavailable')
 
 
+class MMQuarantineTests(unittest.TestCase):
+    setUp = MMRecoveryTests.setUp
+    fence = MMRecoveryTests.fence
+
+    def ready_receipt(self, recovery_id='quarantine-test'):
+        with self.fence() as ticket:
+            manifest=self.guard.snapshot_manifest(ticket)
+        restore=self.guard.begin_restore(recovery_id=recovery_id,snapshot_manifest=manifest)
+        receipt=self.guard.reconcile(restore)
+        return receipt,manifest
+
+    def activated_receipt(self):
+        receipt,manifest=self.ready_receipt()
+        self.guard.activate(receipt)
+        return receipt,manifest
+
+    def test_quarantine_rotates_epoch_clears_leases_and_denies_operations(self):
+        receipt,_=self.activated_receipt()
+        with self.store.operation(attempt_id='before',kind='resume') as op:
+            self.assertEqual(op.store_epoch,receipt.store_epoch)
+        # Like begin_restore, the exclusive lifecycle fence permits clearing
+        # dead process leases, without trusting persisted operation counters.
+        with self.guard._control() as head:
+            head['leases']['dead']={'epoch':op.store_epoch,'kind':'resume',
+                                   'provider':False,'publication':False}
+        status=self.guard.quarantine(receipt)
+        self.assertEqual(status,self.guard.status())
+        self.assertEqual(status['state'],'QUARANTINED')
+        self.assertNotEqual(status['store_epoch'],receipt.store_epoch)
+        self.assertEqual(self.guard._head()['leases'],{})
+        with self.assertRaisesRegex(p.MMRecoveryError,'^mm_recovery_fence_changed$'):
+            self.guard.assert_epoch(op.store_epoch)
+        with self.assertRaisesRegex(p.MMRecoveryError,'^mm_recovery_quarantined$'):
+            with self.store.operation(attempt_id='after',kind='resume'):
+                self.fail('quarantine admitted an operation')
+
+    def test_quarantine_is_idempotent_without_another_epoch_rotation(self):
+        receipt,_=self.activated_receipt()
+        first=self.guard.quarantine(receipt)
+        with patch.object(p.uuid,'uuid4',side_effect=AssertionError('second epoch rotation')):
+            self.assertEqual(self.guard.quarantine(receipt),first)
+        self.assertEqual(self.guard.status(),first)
+
+    def test_quarantine_rejects_foreign_value(self):
+        self.activated_receipt()
+        before=self.guard.status()
+        with self.assertRaisesRegex(p.MMRecoveryError,'^mm_invalid_quarantine_receipt$'):
+            self.guard.quarantine({'ready':True})
+        self.assertEqual(self.guard.status(),before)
+
+    def test_quarantine_rejects_forged_equal_receipt(self):
+        receipt,_=self.activated_receipt()
+        before=self.guard.status()
+        with self.assertRaisesRegex(p.MMRecoveryError,'^mm_invalid_quarantine_receipt$'):
+            self.guard.quarantine(replace(receipt))
+        self.assertEqual(self.guard.status(),before)
+
+    def test_quarantine_rejects_unactivated_receipt(self):
+        receipt,_=self.ready_receipt()
+        before=self.guard.status()
+        with self.assertRaisesRegex(p.MMRecoveryError,'^mm_invalid_quarantine_receipt$'):
+            self.guard.quarantine(receipt)
+        self.assertEqual(self.guard.status(),before)
+
+    def test_quarantine_rejects_another_guards_receipt(self):
+        with self.fence() as ticket:
+            manifest=self.guard.snapshot_manifest(ticket)
+        other=p.MMRecoveryGuard(self.root,control_root=self.control)
+        restore=other.begin_restore(recovery_id='other',snapshot_manifest=manifest)
+        receipt=other.reconcile(restore)
+        other.activate(receipt)
+        before=self.guard.status()
+        for candidate in (receipt,replace(receipt,_guard=self.guard)):
+            with self.subTest(candidate=candidate):
+                with self.assertRaisesRegex(p.MMRecoveryError,'^mm_invalid_quarantine_receipt$'):
+                    self.guard.quarantine(candidate)
+        self.assertEqual(self.guard.status(),before)
+
+    def test_quarantine_rejects_epoch_changed_by_snapshot_fence(self):
+        receipt,_=self.activated_receipt()
+        with self.fence():pass
+        before=self.guard.status()
+        with self.assertRaisesRegex(p.MMRecoveryError,'^mm_quarantine_epoch_changed$'):
+            self.guard.quarantine(receipt)
+        self.assertEqual(self.guard.status(),before)
+
+    def test_quarantine_rejects_epoch_changed_by_new_restore(self):
+        receipt,manifest=self.activated_receipt()
+        self.guard.begin_restore(recovery_id='replacement',snapshot_manifest=manifest)
+        before=self.guard.status()
+        with self.assertRaisesRegex(p.MMRecoveryError,'^mm_quarantine_epoch_changed$'):
+            self.guard.quarantine(receipt)
+        self.assertEqual(self.guard.status(),before)
+
+    def test_quarantine_rejects_receipt_superseded_by_activation(self):
+        old,manifest=self.activated_receipt()
+        restore=self.guard.begin_restore(recovery_id='replacement',snapshot_manifest=manifest)
+        current=self.guard.reconcile(restore)
+        self.guard.activate(current)
+        before=self.guard.status()
+        with self.assertRaisesRegex(p.MMRecoveryError,'^mm_invalid_quarantine_receipt$'):
+            self.guard.quarantine(old)
+        self.assertEqual(self.guard.status(),before)
+        self.assertEqual(self.guard.quarantine(current)['state'],'QUARANTINED')
+
+    def test_quarantine_allows_another_complete_restore(self):
+        receipt,manifest=self.activated_receipt()
+        quarantined=self.guard.quarantine(receipt)
+        restore=self.guard.begin_restore(recovery_id='retry',snapshot_manifest=manifest)
+        ready=self.guard.reconcile(restore)
+        status=self.guard.activate(ready)
+        self.assertEqual(status['state'],'READY')
+        self.assertNotEqual(status['store_epoch'],quarantined['store_epoch'])
+        self.guard.assert_epoch(status['store_epoch'],ready=True)
+        with self.store.operation(attempt_id='restored',kind='resume'):pass
+        with self.assertRaisesRegex(p.MMRecoveryError,'^mm_invalid_quarantine_receipt$'):
+            self.guard.quarantine(receipt)
+
+    def test_quarantine_rejects_old_receipt_after_guard_restart(self):
+        receipt,_=self.activated_receipt()
+        restarted=p.MMRecoveryGuard(self.root,control_root=self.control)
+        before=restarted.status()
+        with self.assertRaisesRegex(p.MMRecoveryError,'^mm_invalid_quarantine_receipt$'):
+            restarted.quarantine(receipt)
+        self.assertEqual(restarted.status(),before)
+
+    def test_quarantine_retry_cannot_override_a_later_restore(self):
+        receipt,manifest=self.activated_receipt()
+        self.guard.quarantine(receipt)
+        self.guard.begin_restore(recovery_id='retry',snapshot_manifest=manifest)
+        before=self.guard.status()
+        with self.assertRaisesRegex(p.MMRecoveryError,'^mm_quarantine_epoch_changed$'):
+            self.guard.quarantine(receipt)
+        self.assertEqual(self.guard.status(),before)
+
+    def test_quarantine_refuses_active_operations_without_changing_state(self):
+        receipt,_=self.activated_receipt()
+        with self.store.operation(attempt_id='active',kind='resume'):
+            before=self.guard.status()
+            with self.assertRaisesRegex(p.MMRecoveryError,'^mm_snapshot_busy$'):
+                self.guard.quarantine(receipt)
+            self.assertEqual(self.guard.status(),before)
+        self.assertEqual(self.guard.quarantine(receipt)['state'],'QUARANTINED')
+
+
 class ShareCompatibilityTests(unittest.TestCase):
     def test_generic_mapping_preserves_two_stages_and_manual_receipts(self):
         with tempfile.TemporaryDirectory(dir=Path(__file__).parent) as tmp:
@@ -1150,3 +1295,115 @@ class ShareCompatibilityTests(unittest.TestCase):
                 store.save(ProviderJob('missing','missing',None,'local','x','unknown',(),()),{})
             self.assertIsNone(store.load('absent'))
             self.assertFalse((root/'mm-domain.json').exists())
+
+
+def process_processing_claim_crash(root, control, ref_dict, identity):
+    """Exit after the real claim, before a job row/provider effect exists."""
+    import os
+    from .test_processing_authority import Authority
+    from adapters.multimodal.job_store import ProcessingJobStore
+    ref = MaterialRef.from_dict(ref_dict)
+    ctx = dict(identity, job_store=p.MMJobStore(root, control_root=control),
+               processing_authority=Authority())
+    store = ProcessingJobStore(ctx, ref, 'transcribe_audio',
+        dict(material_ref=ref_dict, options={}), {'synthetic': True})
+    with store.invocation(), store.operation(attempt_id=store.attempt_id, kind='start'):
+        store.claim_dispatch(store.attempt_id)
+        os._exit(0)
+
+
+class ProcessingClaimRecoveryTests(unittest.TestCase):
+    from . import test_processing_authority as fixtures
+    setUp = fixtures.ProcessingTests.setUp
+    call = fixtures.ProcessingTests.call
+    cap = fixtures.ProcessingTests.cap
+    assert_denied = fixtures.ProcessingTests.assert_denied
+
+    def processing_store(self):
+        from adapters.multimodal.job_store import ProcessingJobStore
+        return ProcessingJobStore(self.ctx, self.ref, 'transcribe_audio',
+            dict(material_ref=self.ref.to_dict(), options={}), {'synthetic': True})
+
+    def test_egress_unknown_reservation_failure_not_retried(self):
+        # Both failure before commit and lost acknowledgement after a durable
+        # commit must consume this invocation, never retry the lower claim.
+        for committed in (False, True):
+            attempt = self.ctx['attempt_id']
+            if committed:
+                attempt += '-committed'; self.ctx['attempt_id'] = attempt
+                self.store.guard.authorize_attempt(attempt)
+            store = self.processing_store()
+            claim = self.store.claim_dispatch
+            def fail(attempt_id):
+                if committed: claim(attempt_id)
+                raise OSError('indeterminate')
+            with store.invocation(), store.operation(attempt_id=attempt, kind='start'):
+                with patch.object(self.store, 'claim_dispatch', side_effect=fail) as lower:
+                    with self.assertRaises(OSError): store.claim_dispatch(attempt)
+                    with self.assertRaisesRegex(PermissionError, 'consumed'): store.claim_dispatch(attempt)
+                    with self.assertRaisesRegex(PermissionError, 'claim_unknown'):
+                        with store.provider_call(): self.provider.calls += 1
+                    self.assertEqual(lower.call_count, 1)
+            self.assertEqual(self.provider.calls, 0)
+        # A new real disk-store instance cannot resend an attempt whose claim
+        # committed but whose acknowledgement (and job row) were lost.
+        self.assertIsNone(self.store.load(attempt))
+        restarted = p.MMJobStore(self.root, control_root=self.control)
+        result = self.call(job_store=restarted)
+        self.assertIn(result['status'], ('unknown', 'unavailable', 'needs_authorization'))
+        resumed = self.call({'job_ref': attempt}, job_store=restarted)
+        self.assertEqual(self.cap(resumed)['status'], 'unknown', resumed)
+        self.assertEqual((self.provider.calls, self.provider.polls), (0, 0))
+
+    def test_egress_revocation_during_durable_reservation_denies_provider_dispatch(self):
+        original = self.store.claim_dispatch
+        def revoke(attempt):
+            original(attempt)
+            self.authority.revoked = True
+        with patch.object(self.store, 'claim_dispatch', side_effect=revoke) as claim:
+            self.assert_denied(self.call())
+            self.assertEqual(claim.call_count, 1)
+        self.assertEqual(self.provider.calls, 0)
+        row = self.store.load(self.ctx['attempt_id'])
+        self.assertEqual((row[0].state, row[1]['phase']), ('unknown', 'submitting'))
+        self.authority.revoked = False
+        restarted = p.MMJobStore(self.root, control_root=self.control)
+        for options in ({}, {'job_ref': self.ctx['attempt_id']}):
+            result = self.call(options, job_store=restarted)
+            self.assertEqual(self.cap(result)['status'], 'unknown', result)
+        self.assertEqual((self.provider.calls, self.provider.polls), (0, 0))
+
+    def test_claim_checks_are_repeatable_and_only_one_successful_claim(self):
+        store = self.processing_store()
+        with store.invocation(), store.operation(attempt_id=store.attempt_id, kind='start'):
+            with patch.object(self.store, 'claim_dispatch', wraps=self.store.claim_dispatch) as claim:
+                store._check('dispatch'); store._check('dispatch')
+                store.claim_dispatch(store.attempt_id)
+                store._check('dispatch'); store._check('dispatch')
+                with self.assertRaisesRegex(PermissionError, 'consumed'):
+                    store.claim_dispatch(store.attempt_id)
+                self.assertEqual(claim.call_count, 1)
+
+    def test_claim_after_process_crash_restarts_with_zero_resends(self):
+        identity = {key: self.ctx[key] for key in (
+            'owner_ref', 'chat_id', 'profile_ref', 'host_ref', 'task_ref', 'attempt_id')}
+        ctx = multiprocessing.get_context('spawn')
+        process = ctx.Process(target=process_processing_claim_crash,
+            args=(str(self.root), str(self.control), self.ref.to_dict(), identity))
+        process.start(); process.join(8)
+        if process.is_alive():
+            process.terminate(); process.join(3)
+            self.fail('claim crash child did not exit')
+        self.assertEqual(process.exitcode, 0)
+        self.assertIsNone(self.store.load(self.ctx['attempt_id']))
+        restarted = p.MMJobStore(self.root, control_root=self.control)
+        with patch.object(restarted, 'claim_dispatch', wraps=restarted.claim_dispatch) as claim:
+            first = self.call(job_store=restarted)
+            self.assertIn(first['status'], ('unknown', 'unavailable', 'needs_authorization'))
+            # The existing control record, not a new ledger or memory flag,
+            # rejects the restarted first-send claim.
+            self.assertEqual(claim.call_count, 1)
+            resumed = self.call({'job_ref': self.ctx['attempt_id']}, job_store=restarted)
+            self.assertEqual(self.cap(resumed)['status'], 'unknown', resumed)
+            self.assertEqual(claim.call_count, 1)
+        self.assertEqual((self.provider.calls, self.provider.polls), (0, 0))

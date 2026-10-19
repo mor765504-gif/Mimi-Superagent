@@ -1,4 +1,6 @@
-"""C0-only synthetic U5 sender. Importing/rendering never sends anything.
+"""飞书历史验收脚本。
+
+C0-only synthetic U5 sender. Importing/rendering never sends anything.
 
 Run from the repository root with PYTHONPATH=core:.; supply the chat only via
 stdin. Dry-run needs no credentials, creates no state and performs no API I/O.

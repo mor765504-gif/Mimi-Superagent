@@ -260,6 +260,7 @@ class LinkHost:
         locators = EphemeralLocators(binding, clock=self.clock)
         fetcher=SecureFetcher(self.fetcher.root, resolver=self.fetcher.resolver, transport=self.fetcher.transport,
             clock=self.clock,max_bytes=self.fetcher.max_bytes,max_redirects=self.fetcher.max_redirects,deadline=deadline)
+        fetcher.cancel_event=getattr(self.fetcher,'cancel_event',None)
         fetcher.root_identity=self.fetcher.root_identity
         media_phases=[];binary_sources=()
         if self.media_backend is not None:
@@ -335,7 +336,8 @@ class LinkHost:
                     if p.can_handle(url) and isinstance(getattr(p,'phases',None),list):
                         receipts.extend({k:phase[k] for k in ('backend','phase','status','reason') if k in phase} for phase in p.phases)
                 return dict(status=resolved.status, reason=resolved.reason,
-                            message=MESSAGES.get(resolved.reason, MESSAGES['resolution_failed']),
+                            message=('本次请求已取消，未继续处理。' if resolved.reason=='request_cancelled'
+                                     else MESSAGES.get(resolved.reason, MESSAGES['resolution_failed'])),
                             phases=receipts, files=[], cards_delivered=False)
             resolution = resolved.result
             provider=providers.providers[resolution.source]
@@ -346,8 +348,17 @@ class LinkHost:
             describe=getattr(type(provider),'describe_candidates',None)
             hints=describe(provider,resolution) if callable(describe) else None
             plan=plan_candidates(resolution,locators,binding,hints=hints)
+            cancel_event=getattr(self.fetcher,'cancel_event',None)
+            def cancelled_result():
+                if not (receipts[-1].get('status')=='unavailable' and receipts[-1].get('reason')=='request_cancelled'):
+                    receipts.append(dict(phase='fetch',status='unavailable',reason='request_cancelled'))
+                return dict(status='unavailable',reason='request_cancelled',source=resolution.source,
+                    message='本次请求已取消，未继续处理。',phases=receipts,files=files,
+                    cards_delivered=bool(sends) and all(sends))
             total_bytes=0
             for candidate in plan['selected']:
+                if cancel_event is not None and cancel_event.is_set():
+                    return cancelled_result()
                 if time.monotonic()>=deadline:
                     receipts.append(dict(phase='fetch',status='unavailable',reason='request_deadline'))
                     break
@@ -358,6 +369,12 @@ class LinkHost:
                 fetcher.max_bytes=min(per_file_limit,remaining)
                 try:acquired = service.fetch(resolution, [candidate.candidate_id])[0]
                 finally:fetcher.max_bytes=per_file_limit
+                if (acquired.reason=='request_cancelled'
+                        or cancel_event is not None and cancel_event.is_set()):
+                    # Stop before another candidate, adoption, derivation or send.
+                    # A cancelled transport interruption is not fetch_failed evidence.
+                    if acquired.reason!='fetch_failed':receipts.append(acquired.to_dict())
+                    return cancelled_result()
                 receipts.append(acquired.to_dict())
                 if acquired.status != 'ok':
                     continue

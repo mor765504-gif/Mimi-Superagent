@@ -926,6 +926,7 @@ class ChatGPTProvider:
                 max_redirects=min(fetcher.max_redirects, 3),
                 deadline=fetcher.deadline,
             )
+            page_fetcher.cancel_event = getattr(fetcher, 'cancel_event', None)
             if page_fetcher.root_identity != fetcher.root_identity:
                 raise FetchError('staging_changed')
             inspection = Candidate('inspect_page', 'conversation', 'text/html', None,

@@ -185,6 +185,11 @@ class MoodleGatewayService:
         mapped['evidence'] = self._safe(result['evidence'])
         mapped['coverage_gaps'] = [g['name']+':'+g['status'] for g in result['coverage_gaps']] + list(gaps)
         mapped['pending_count'] = max(mapped['pending_count'], pending)
+        reconcile = getattr(self.publisher, 'reconcile', None)
+        updates = reconcile() if callable(reconcile) else []
+        if updates:
+            mapped['data'] = dict(mapped['data'] or {}, delivery_updates=self._safe(updates))
+            mapped['coverage_gaps'].extend('delivery_'+u['detail'] for u in updates if u['status'] in ('unknown','failed'))
         if status == 'unavailable':
             # Keep needs_authorization from F0. Do not return a nested raw error
             # or capability payload which might contain transport credentials.
@@ -499,7 +504,8 @@ class MoodleGatewayService:
                 verified = receipt.get('sha256') == part['sha256'] and receipt.get('bytes') == part['bytes']
                 if not verified:
                     status = 'unknown'; gaps.append(f'part_{number}:delivery_integrity_unverified')
-                if status not in ('accepted', 'delivered', 'unknown'): status = 'unknown'
+                if status not in ('accepted', 'delivered', 'failed', 'unknown'): status = 'unknown'
+                if receipt.get('detail') == 'receipt_missing_24h': gaps.append(f'part_{number}:receipt_missing_24h')
                 if status == 'delivered': confirmed.append(number)
                 else: gaps.append(f'part_{number}:delivery_'+status)
                 if receipt.get('status') == 'unavailable': gaps.append('delivery_unavailable')
@@ -511,7 +517,8 @@ class MoodleGatewayService:
             if all(r['status'] == 'accepted' for r in receipts):
                 status = 'accepted'
             else:
-                status = 'delivered' if len(confirmed) == len(parts) else 'unknown'
+                status = ('delivered' if len(confirmed) == len(parts) else
+                          'failed' if any(r['status']=='failed' for r in receipts) else 'unknown')
             if status != 'delivered': gaps.append('delivery_'+status)
             handoffs = package.get('external_handoff', [])
             gaps.extend('original:'+g['sha256']+':external_handoff' for g in handoffs)

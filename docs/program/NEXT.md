@@ -1,6 +1,6 @@
 # AssistHub — current execution queue
 
-Date: 2026-10-01
+Date: 2026-10-01; last corrected 2026-10-19
 
 Architecture: [../architecture/LEAN_CORE.md](../architecture/LEAN_CORE.md)
 
@@ -8,11 +8,17 @@ This is the only default construction queue. The old v4 work-package ordering is
 
 ## D0.2 disposition (2026-10-18)
 
-**RETIRED by user decision dated 2026-10-12.** The recorded decision is in the closure comments on [PR #269](https://github.com/mor765504-gif/assisthub/pull/269#issuecomment-6120624034) and [PR #284](https://github.com/mor765504-gif/assisthub/pull/284#issuecomment-6120622495). Both closed without merging. [Issue #275](https://github.com/mor765504-gif/assisthub/issues/275) still contains earlier paused/resumed text; those dated entries do not override the later retirement.
+**2026-10-19 用户更正：原 D0.2 的 R1–R7/I0 队列于 2026-10-12 退役；2026-10-18 起，以 vNext18 实质重启 D0.2 尚未完成的能力并进行修复。** 原退役记录见 [PR #269](https://github.com/mor765504-gif/assisthub/pull/269#issuecomment-6120624034) 和 [PR #284](https://github.com/mor765504-gif/assisthub/pull/284#issuecomment-6120622495) 的关闭说明；[Issue #275](https://github.com/mor765504-gif/assisthub/issues/275) 正文的旧暂停/恢复及窗口限额已过时，不覆盖本次决定。
 
-Keep merged components and unique unmerged assets. Retirement is not a successful RC or a code rollback. The original scope and evidence remain available in the [fixed 34-item closeout matrix](https://github.com/mor765504-gif/assisthub/blob/bd776c4cfe7812e1a8e31aafdf3a6f052ba0d7df/docs/plans/2026-10-06-release-convergence/closeout-20261009/CONTROL.md). The initial D0.2 `CANDIDATE` / `PRODUCT CODE NOT STARTED` labels describe the earlier planning stage, not present implementation progress.
+验收仍以[固定 34 项原始矩阵](https://github.com/mor765504-gif/assisthub/blob/bd776c4cfe7812e1a8e31aafdf3a6f052ba0d7df/docs/plans/2026-10-06-release-convergence/closeout-20261009/CONTROL.md)为准。已合入成果和独有未合入资产保留；旧 `CANDIDATE` / `PRODUCT CODE NOT STARTED` 只描述原日期的阶段，不代表当前进度，也不证明 RC 已通过。
 
-For any newly assigned work, reconcile its current consumer, owner, source/artifact/environment baseline and acceptance evidence against existing successors, including [LINK12 #298](https://github.com/mor765504-gif/assisthub/pull/298). Do not restart the old R1-R7/I0 queue from its initial index, reopen retired PRs automatically, or infer full `RC_ACCEPTED` / `PRODUCTION_ACCEPTED` from component merges. This dated correction does not dispatch workers, start a timed run, merge product code or change production.
+Do not restart the old R1-R7/I0 queue from its initial index. vNext18 是新的 run，按当前消费者、owner、工件/环境基线及证据接续并修复，不自动重开退役 PR，不回滚已合入成果。`CODE_INTEGRATED`、`RC_ACCEPTED`、`PRODUCTION_ACCEPTED` 互不替代；本次文档更正不额外授权部署或真实外发。
+
+## vNext18 (2026-10-18 起)
+
+vNext18 承接 D0.2 尚未完成的能力，按 18 个 PR 级工作包和两条 DAG 推进实质重启与修复；稳定范围、依赖、验收和截至 2026-10-19 的 PR 映射见 [vNext18 CONTROL](../plans/2026-10-18-vnext18/CONTROL.md)。本文件仍是唯一当前入口，CONTROL 是稳定计划页。
+
+运行时账本为分支 `codex/vnext18-c0-20261018` 的 `work/vnext18/STATE.json`，由 C0 维护；不在计划页复制易变状态。截至 2026-10-19，S01 [#316](https://github.com/mor765504-gif/assisthub/pull/316)、S02 [#318](https://github.com/mor765504-gif/assisthub/pull/318)、B01 [#319](https://github.com/mor765504-gif/assisthub/pull/319) 已合入当前基线 `cf2780a65`；这三项合入不等于整轮 CODE_INTEGRATED 或后续验收通过。
 
 ## Current known state
 
@@ -35,9 +41,11 @@ Persona runtime deployment (2026-09-25), context configuration (2026-09-26) and 
 
 Re-observe before changing production.
 
-## 并行工程工作流 vNext（设计批准，尚未施工）
+## 并行工程工作流 vNext（2026-10-03 工程工具）
 
-入口：[总控指导](../plans/2026-10-03-parallel-workflow-vnext/CONTROL.md)。本次只发布已批准设计、P0–P9施工计划、接口、18项故障验收与启动提示词，不替代下方产品工作流。旧工程继续按AGENTS/REPOSITORY执行；新控制器、热换班与目标侧锁通过对应验收后才启用。模型对照、本人CLI试行和生产操作按指导分别确认授权。
+2026-10-19 按代码历史、[组件 README](../../engineering/parallel_control/README.md) 与[交付记录](../plans/2026-10-03-parallel-workflow-vnext/DELIVERY.md#final-code-delivery-p2p9--2026-10-04-c0-handed-to-claude-code)更正：P0–P9 已合入仓库范围（P1–P7 库、P8 CLI/入口、P9 合成故障验收与 dry-run），并非“未施工”。历史 `dd7a6131` 的 207/207 属于原基线，不能改标为当前实测。未绑定宿主时仍是 OBSERVE_ONLY；真实 launcher、原生多会话生命周期、生产入口强制接线及 pilot/生产启用未由这些提交证明。
+
+[稳定工具计划](../plans/2026-10-03-parallel-workflow-vnext/CONTROL.md)仅覆盖开发侧工程工具，与 vNext18 产品修复 run 区分；当前任务仍从本文件进入。模型对照、真实宿主试行和生产操作保留各自授权与验收边界。
 
 ## Current work streams
 

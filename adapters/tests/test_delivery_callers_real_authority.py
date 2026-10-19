@@ -167,6 +167,120 @@ class RealMainAssemblyTests(RealAuthorityFixture):
                     self.share._send.assert_not_called()
 
 
+class RealFactoryMainCompositionTests(RealAuthorityFixture):
+    """Keep main, factory, service build and release configuration composed."""
+
+    def run_composed(self, backend=None, *, principal=OWNER):
+        from adapters.notify import factory, lark
+
+        (self.root / 'blobs').mkdir(mode=0o700)
+        env = {
+            'ASSISTHUB_CORE_SOCKET': str(self.root / 'core.sock'),
+            'SHARE_INTAKE_SOCKET': str(self.root / 'share.sock'),
+            'SHARE_INTAKE_ROOT': str(self.root),
+            'SHARE_INTAKE_SIGNING_SECRET': SECRET.hex(),
+            'SHARE_INTAKE_PUBLIC_BASE': 'https://fixture.invalid',
+            'SHARE_INTAKE_ADOPTER_SOCKET': str(self.root / 'adopter.sock'),
+            'ASSISTHUB_BLOB_DIR': str(self.root / 'blobs'),
+            'ASSISTHUB_WECOM_OUTBOX': str(self.root / 'outbox'),
+        }
+        if principal is not None:
+            env['SHARE_INTAKE_PRINCIPAL'] = principal
+        if backend is not None:
+            env['ASSISTHUB_NOTIFY_BACKEND'] = backend
+        if backend != 'wecom':
+            env.update(FEISHU_APP_ID='fixture-secretary-app',
+                       FEISHU_APP_SECRET='fixture-secretary-secret',
+                       ASSISTHUB_LARK_STATUS_CHAT_ID='secretary-target',
+                       SHARE_INTAKE_LINK_APP_ID='fixture-link-app',
+                       SHARE_INTAKE_LINK_APP_SECRET='fixture-link-secret',
+                       SHARE_INTAKE_LINK_CHAT_ID=TARGET)
+        # Only the Lark transport constructor and listener are substituted.
+        # Neither notifier selection nor service/release assembly is mocked.
+        clients = [Mock(), Mock()]
+
+        def ready(svc, *args, download_context):
+            self.assertIs(svc.authority, svc.link_host.release_authority)
+            self.assertIsInstance(svc.link_host.receipt_journal, ShareReceiptJournal)
+            self.assertEqual(svc.revocation_query, svc.authority.state.revocation)
+            self.assertTrue(callable(download_context))
+
+        with patch.dict(daemon.os.environ, env, clear=True), \
+                patch.object(lark, 'LarkClient', side_effect=clients) as transport, \
+                patch.object(factory, 'get_notifier', wraps=factory.get_notifier) as factory_call, \
+                patch.object(daemon.CoreClient, 'call', side_effect=AssertionError('Core I/O')), \
+                patch.object(download_server, 'serve', side_effect=ready) as serve, \
+                patch('sys.stderr', new_callable=io.StringIO) as stderr:
+            result = daemon.main(['serve'])
+        for client in clients:
+            self.assertEqual(client.mock_calls, [])
+        return result, serve, factory_call, transport, clients, stderr.getvalue()
+
+    def assert_configured_download(self, serve):
+        serve.assert_called_once()
+        svc = serve.call_args.args[0]
+        self.assertIsInstance(svc, ShareIntake)
+        self.assertIsInstance(svc.link_host, LinkHost)
+        self.assertIsInstance(svc.authority, ShareReleaseAuthority)
+        self.assertIsInstance(svc.authority.state, ShareAuthorityState)
+        self.assertEqual(svc.authority.channels,
+                         {key: value[1] for key, value in svc.channels.items()})
+        url, _ = svc._download_url(self.sid, self.now)
+        parts = urlsplit(url)
+        path = parts.path + '?' + parts.query
+        context = serve.call_args.kwargs['download_context']
+        self.assert_http(path, 200, context=context)
+        svc.authority.state.revoke(self.sid, reason='configured caller test')
+        self.assert_http(path, 403, context=context)
+        return svc
+
+    def test_default_lark_factory_routes_both_channels_with_real_configured_download(self):
+        result, serve, factory_call, transport, clients, stderr = self.run_composed()
+        self.assertEqual((result, stderr), (0, ''))
+        self.assertEqual(factory_call.call_count, 2)
+        self.assertEqual([call.kwargs['source'] for call in factory_call.call_args_list],
+                         ['share_intake', 'share_intake'])
+        self.assertEqual([call.args for call in transport.call_args_list], [
+            ('fixture-secretary-app', 'fixture-secretary-secret', 'lark'),
+            ('fixture-link-app', 'fixture-link-secret', 'lark')])
+        svc = self.assert_configured_download(serve)
+        self.assertEqual(svc.channels, {'secretary': (clients[0], 'secretary-target'),
+                                        'link': (clients[1], TARGET)})
+
+    def test_wecom_factory_without_lark_configuration_has_real_configured_download(self):
+        from adapters.notify.outbox import WecomOutboxNotifier
+
+        result, serve, factory_call, transport, _, stderr = self.run_composed('wecom')
+        self.assertEqual((result, stderr), (0, ''))
+        factory_call.assert_called_once()
+        self.assertEqual(factory_call.call_args.kwargs['source'], 'share_intake')
+        transport.assert_not_called()
+        svc = self.assert_configured_download(serve)
+        sender, target = svc.channels['link']
+        self.assertIsInstance(sender, WecomOutboxNotifier)
+        self.assertEqual((sender.source, target), ('share_intake', 'owner'))
+        self.assertEqual(svc.channels['secretary'], (sender, target))
+        self.assertEqual(sender.spool_dir, self.root / 'outbox')
+        self.assertEqual(list((sender.spool_dir / 'new').iterdir()), [])
+
+    def test_factory_composition_without_principal_never_serves_or_sends(self):
+        result, serve, factory_call, _, _, stderr = self.run_composed(principal=None)
+        self.assertEqual(result, 1)
+        self.assertIn('release_authority_unavailable: KeyError', stderr)
+        self.assertEqual(factory_call.call_count, 2)
+        serve.assert_not_called()
+
+    def test_unknown_backend_fails_before_service_build_or_listener(self):
+        with patch.dict(daemon.os.environ, {'ASSISTHUB_CORE_SOCKET': 'unused',
+                                          'ASSISTHUB_NOTIFY_BACKEND': 'unsupported'}, clear=True), \
+                patch.object(daemon.service, 'build') as build, \
+                patch.object(download_server, 'serve') as serve:
+            with self.assertRaisesRegex(ValueError, 'unknown_notify_backend'):
+                daemon.main(['serve'])
+        build.assert_not_called()
+        serve.assert_not_called()
+
+
 class RealDownloadTests(RealAuthorityFixture):
     def test_authorized_snapshot_via_real_context_and_handler_is_200(self):
         self.assert_http(self.issue_path(), 200)

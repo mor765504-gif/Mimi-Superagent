@@ -153,6 +153,7 @@ class InstagramProvider:
                                          transport=fetcher.transport, clock=self.clock,
                                          max_bytes=min(_PAGE_LIMIT, fetcher.max_bytes),
                                          max_redirects=fetcher.max_redirects,deadline=fetcher.deadline)
+        self.page_fetcher.cancel_event = getattr(fetcher, 'cancel_event', None)
         self.page_fetcher.root_identity=fetcher.root_identity
         os.close(self.page_fetcher._root_fd())
         self._pending_page=None;self._capture_requested=False;self._last_page_bytes=None;self._resolved_content=None

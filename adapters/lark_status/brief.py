@@ -110,20 +110,33 @@ def _clock(ts):
     return dt.astimezone(LOCAL_TZ).strftime("%H:%M") if dt else "??:??"
 
 
-def _schedule_md(section):
+def _schedule_md(section, brief_date=None):
     if section["status"] == "unavailable":
         return _unavailable(section, "日程")
     lines = []
-    for e in section.get("items") or []:
+    commitments = section.get("today_commitments", section.get("items")) or []
+    for e in commitments:
+        if brief_date is not None:
+            start = _dt(e.get("starts_at"))
+            if start is None or start.astimezone(LOCAL_TZ).date().isoformat() != brief_date:
+                continue
         mark = "" if e.get("status") == "confirmed" else "（待确认）"
         lines.append("%s–%s　%s%s%s" % (_clock(e.get("starts_at")), _clock(e.get("ends_at")), e.get("title"),
                                        KIND_WORDS.get(e.get("kind"), ""), mark))
-    if not lines:
-        lines.append("今天没有安排")
+    for work in section.get("today_work") or []:
+        due = _dt(work.get("due_at"))
+        deadline = "　<font color='grey'>截止 %s</font>" % due.astimezone(LOCAL_TZ).strftime("%m-%d") if due else ""
+        lines.append("工作　%s　%d 分钟%s" % (work.get("title"), work.get("minutes") or 0, deadline))
+    unfinished = section.get("unfinished_yesterday") or []
+    if unfinished:
+        lines.append("<font color='orange'>昨天没做完 %d 项：%s</font>" % (
+            len(unfinished), "、".join(w.get("title") or "（无标题）" for w in unfinished)))
     for u in section.get("unplaced") or []:
         lines.append("<font color='red'>排不下</font>　%s　<font color='grey'>还差 %d 分钟%s</font>" % (
             u.get("title"), u.get("missing_minutes") or 0,
             "，截止 %s" % u["due_at"][:10] if u.get("due_at") else ""))
+    if not lines:
+        lines.append("今天没有安排")
     lines.append("<font color='grey'>每 15 分钟同步到 Google 日历「秘书（AssistHub）」</font>")
     return "\n".join(lines)
 
@@ -298,7 +311,7 @@ def render_brief(response, now, test=False):
             or bool((d.get("schedule") or {}).get("unplaced"))
         template = "orange" if overdue else "blue"
         body = [
-            "**📅 日程**\n" + _schedule_md(d["schedule"]),
+            "**📅 日程**\n" + _schedule_md(d["schedule"], d.get("date") or local.date().isoformat()),
         ]
         if d.get("tasks"):  # older Core builds have no tasks section
             body.append("**📌 待办**\n" + _tasks_md(d["tasks"], now))

@@ -165,6 +165,17 @@ Two windows, one service: 秘秘 (channel `secretary`) and the dedicated 「转�
 
 Hermes skills: [deploy/hermes/skills/share-intake](../../deploy/hermes/skills/share-intake/SKILL.md) and [card](../../deploy/hermes/skills/card/SKILL.md). Card button clicks reach Hermes as `/card button {value}`, and the `card` skill is what picks them up. Every card also accepts a plain reply (「确认」「只加 1 和 3」「忽略」).
 
+With the WeCom outbox backend, delivery methods return after durable local
+enqueue, without waiting for receipts under the apply/link locks. The complete
+proposal companion is queued first, and its card carries `after=<companion id>`;
+the gateway enforces acknowledgement ordering and reports predecessor failures.
+If the WeCom card builder rejects an oversized proposal set, a short markdown
+message asks the user to reply 「确认/调整/忽略」 instead. Those replies use the same
+existing Hermes confirmation/adjustment/dismissal path and saved proposal hash;
+the fallback never writes Core automatically. For this backend the legacy
+`cards_delivered` field means all requested notifications were locally queued,
+including a text fallback, rather than remote acknowledgement or client delivery.
+
 ## Rules that hold whatever the model says
 
 - Nothing is written before the user confirms. A proposal never writes Core by itself.
