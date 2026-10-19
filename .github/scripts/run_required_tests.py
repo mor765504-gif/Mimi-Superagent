@@ -27,6 +27,10 @@ REQUIRED += ['adapters/link_intake/tests/' + name + '.py' for name in (
     'test_provider_claude_artifact', 'test_provider_gemini_canvas',
     'test_x_acquisition', 'test_x_content', 'test_auxiliary_capture',
     'test_av_review_regressions', 'test_av_auxiliary')]
+REQUIRED += ['deploy/gha/tests/test_wecom_finalize.py',
+             'adapters/lark_status/tests/test_wecom_brief_render.py',
+             'deploy/mimi_cli/tests/test_public_extract.py',
+             'deploy/mimi_cli/tests/test_wecom_brief_payload.py']
 
 # OPTIONAL (live / private / real Hermes install): may skip in CI, but only with this reason.
 # (test id prefix, reason substring)
@@ -40,6 +44,7 @@ OPTIONAL = [
     ('adapters.secretary_school.tests.test_native_discovery.NativeDiscoveryTests.', 'P56_NATIVE_PYTHON/HERMES_SOURCE_ROOT not provided'),
     ('adapters.secretary_school.tests.test_runtime.RuntimeTests.test_official_four_page_pdf_cache_text_only_acceptance', 'private official material'),
     ('test_actual_socket.ActualHostSocketTests.test_configured_factory_and_actual_hermes_session_to_core', _HERMES),
+    ('test_gateway_session_snapshot.GatewaySessionSnapshotTests.', _HERMES),
     ('adapters.flight_compare.tests.test_native_local.NativeLocal.', 'requires installed Hermes interpreter'),
     ('adapters.flight_compare.tests.test_hermes_boundary.HermesBoundary.', 'installed Hermes PYTHONPATH'),
 ]

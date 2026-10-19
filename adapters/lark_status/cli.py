@@ -141,18 +141,9 @@ def run_once(core, lark, store, chat_id, now=None):
 
 
 def _card_markdown(value):
-    """Plain notification text; never enqueue Lark card JSON as a WeCom card."""
-    lines = []
-    def visit(node):
-        if isinstance(node, dict):
-            if node.get('tag') in ('markdown', 'plain_text', 'lark_md'):
-                lines.append(node.get('content', ''))
-            else:
-                for child in node.values(): visit(child)
-        elif isinstance(node, list):
-            for child in node: visit(child)
-    visit(value)
-    return '\n'.join(lines)[:4000]
+    """WeCom presentation only; preserve the original card for Lark delivery."""
+    from .wecom_markdown import card_markdown
+    return card_markdown(value)
 
 
 def _run_wecom_status(core, notifier, store, now):
