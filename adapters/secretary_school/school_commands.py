@@ -4,6 +4,8 @@ import json
 
 STUDENT_COMMANDS = frozenset(('submit_student_deadline', 'read_admin_case', 'create_admin_case',
     'set_admin_phase', 'request_admin_supplement', 'decide_admin_case', 'close_admin_case'))
+STUDENT_INPUT_COMMANDS = frozenset(('import_student_ics',))
+STUDENT_NATIVE_COMMANDS = STUDENT_COMMANDS | STUDENT_INPUT_COMMANDS
 
 
 def is_student_boundary(text):
@@ -15,6 +17,9 @@ def parse_command(text):
     if not isinstance(text, str):
         return None
     token = r'([A-Za-z0-9_.:-]{1,128})'
+    match = re.fullmatch(r'(?:/student|student) input ics '+token, text)
+    if match:
+        return 'import_student_ics', dict(input_selector=match[1])
     match = re.fullmatch(r'(?:/student|student) deadline '+token+' '+token, text)
     if match:
         return 'submit_student_deadline', dict(school_selector=match[1], task_id=match[2])

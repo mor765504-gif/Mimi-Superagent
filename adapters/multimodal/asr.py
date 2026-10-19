@@ -225,6 +225,8 @@ def transcribe_audio(material_ref: MaterialRef, options, *, host_ctx, client) ->
     except _IntakeError as error:
         return _failure(error)
     if media['media_type'] in ('m4a','aac','mp4','webm') and not intake_gaps:
+        if _host_value(host_ctx, 'processing_job_store') is not None:
+            return _failure_result('processing_derived_attempts_unsupported')
         tools = _host_value(host_ctx, 'media_tools')
         if tools is None:
             return _failure_result('audio_extraction_unavailable')

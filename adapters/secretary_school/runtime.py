@@ -25,13 +25,14 @@ def refused():
 
 
 class SchoolBroker:
-    def __init__(self, store, verifier, *, provider_env, spool_dir, transport=None, release=None, moodle=None, student=None, material_host_socket=None):
+    def __init__(self, store, verifier, *, provider_env, spool_dir, transport=None, release=None, moodle=None, student=None, material_host_socket=None, student_inputs=None):
         self.store, self.verifier = store, verifier
         self.provider_env, self.spool_dir, self.transport = provider_env, spool_dir, transport
         self.learning = LearningService(store, verifier.owner)
         self.release = release
         self.moodle = moodle
         self.student = student
+        self.student_inputs = student_inputs
         self.material_host_socket = material_host_socket
         self._tokens = {}; self._lock = threading.Lock()
         self._slots = threading.BoundedSemaphore(2)
@@ -148,7 +149,12 @@ class SchoolBroker:
         executing_host=False
         try:
             event=self.verifier.verify(credential,name,args)
-            from .school_commands import STUDENT_COMMANDS, parse_command
+            from .school_commands import STUDENT_COMMANDS, STUDENT_INPUT_COMMANDS, parse_command
+            if name in STUDENT_INPUT_COMMANDS:
+                if parse_command(event['text']) != (name,args): return refused()
+                if self.student_inputs is None:
+                    return {'status':'unavailable','data':None,'gaps':['student_inputs_unconfigured']}
+                return await asyncio.to_thread(self.student_inputs.call, name, args, credential, event)
             if name in STUDENT_COMMANDS:
                 if parse_command(event['text']) != (name,args): return refused()
                 if self.student is None:

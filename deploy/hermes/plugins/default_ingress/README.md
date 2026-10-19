@@ -13,9 +13,17 @@ capability。Core 落库 receipt 只证明证据接收，不能替代授权。
 让 gateway 能 import 审查后的完整侧车 package，按实际 Hermes 版本安装并
 在 default 的 PluginManager 配置中启用本插件；仅复制目录不代表已启用。
 `ASSISTHUB_CORE_SOCKET` 是 gateway 使用的受信安装路径，不能提供当前事件身份。
-MCP launcher 仍不继承 gateway env，子进程从启动参数取得 socket 路径。
+MCP launcher 仅透传宿主 README 所列的四个选路变量，不继承 session 身份环境；子进程从启动参数取得 socket 路径。
 
-Core v16 的 service-key authenticated identity/register/authorize 接口已接入。仅当前绑定 ContextVars 有效；ambient session env 不提供身份。生产需实际 default owner/chat、匹配 Core/host key 和侧车安装；未配置保持拒绝。身份形态不一致保留 `BLOCKED_ID_MAPPING`，不静默映射其他 profile。
+企业微信 owner 在本插件由 `agent.secret_scope.get_secret('ASSISTHUB_WECOM_OWNER_USERID')`
+取得，在宿主/侧车与 outbox consumer 由各进程 `os.environ` 取得；三处必须为同一 userid。
+secret scope 与宿主环境不一致时，两层 sender 绑定检查无法同时通过，保持 fail closed，
+不登记 turn、不签发 capability；G2 边界测试覆盖两个方向的不一致与缺值，以及一致时正常通行。
+企业微信 DM chatid 必须另外显式配置为宿主 JSON `wecom_chat_id`、环境
+`ASSISTHUB_WECOM_CHAT_ID` 或显式 binding 的 `chat_id`；总控从线上日志提供准确值，
+不能用 owner userid 猜测或自动回退。详见宿主 README。
+
+Core v16 的 service-key authenticated identity/register/authorize 接口已接入。仅当前绑定 ContextVars 有效；ambient session env 不提供身份。生产需实际 default owner/chat、匹配 Core/host key 和侧车安装；未配置保持拒绝。宿主按受信渠道绑定校验平台、sender、chat、default profile 与私聊类型，再映射至唯一 Core default 身份；Core 不接收企业微信身份字段。停止飞书时移除其渠道绑定，保留 Core 规范映射。
 本地测试使用假 Hermes session/helper 与真实 Core 协议 fixture；另有实际 Hermes 源码 session/helper 与真实 AF_UNIX 测试；仍未验证生产 PluginManager、入站 admission 或手机收件。
 后续验收须检查插件确实启用、本轮入站身份绑定、跨 owner/chat/profile 拒绝、
 跨进程 capability 核验及取消；不会因为目录和离线测试通过就标为 live。
