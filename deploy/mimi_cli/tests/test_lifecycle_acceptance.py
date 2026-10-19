@@ -317,6 +317,120 @@ print(json.dumps(dict(native_sha_guard='verified',origin=p.__file__)))
         self.assertEqual(json.loads(target.read_text())['model']['default'], 'user-edit-after-failure')
         self.assert_assets(assets)
 
+    def assert_pending_retry_refused(self, target):
+        value = json.loads(target.read_text())
+        value.setdefault('model', {})['default'] = 'user-edit-after-journal-failure'
+        target.write_text(json.dumps(value))
+        before, receipt = self.files(self.root), self.receipt.read_bytes() if self.receipt.exists() else None
+        result = self.run_python(['-m', 'deploy.mimi_cli', 'install', '--root', str(self.root),
+                                  '--config', str(self.config)], installed=False)
+        self.assertEqual(result.returncode, 2, result.stdout+result.stderr)
+        self.assertIn('install_recovery_required', result.stdout+result.stderr)
+        self.assertEqual(self.files(self.root), before)
+        self.assertEqual(self.receipt.read_bytes() if self.receipt.exists() else None, receipt)
+        self.assertEqual(json.loads(target.read_text())['model']['default'],
+                         'user-edit-after-journal-failure')
+
+    def test_reinstall_journal_oserror_keeps_pending_and_refuses_edited_retry(self):
+        from deploy.mimi_cli import install as installer
+        from deploy.mimi_cli.uninstall import uninstall
+        assets = self.retained_assets()
+        self.assertEqual(uninstall(self.root, self.receipt)['state'], 'uninstalled')
+        receipt = self.receipt.read_bytes()
+        journal = self.root/'rollback-install.json'
+        write = installer.write_projection
+        def fail_journal(path, *args, **kwargs):
+            if path == journal:
+                raise OSError('fixture failure journal unavailable')
+            return write(path, *args, **kwargs)
+        executor = installer.FakeExecutor('daemon-reload')
+        with patch.object(installer, 'write_projection', side_effect=fail_journal):
+            with self.assertRaisesRegex(RuntimeError, 'fake_executor_failure'):
+                installer.install(self.root, self.config, executor=executor)
+        self.assertEqual(executor.calls, ['daemon-reload'])
+        self.assertEqual(self.receipt.read_bytes(), receipt)
+        self.assertEqual(json.loads(journal.read_text())['state'], 'pending')
+        profile = json.loads(self.config.read_text())['profile']
+        self.assert_pending_retry_refused(self.root/'profiles'/profile/'config.yaml')
+        self.assert_assets(assets)
+
+    def test_reinstall_pending_fsync_failure_prevents_projection_writes(self):
+        from deploy.mimi_cli import install as installer
+        from deploy.mimi_cli.uninstall import uninstall
+        self.assertEqual(uninstall(self.root, self.receipt)['state'], 'uninstalled')
+        before, receipt = self.files(self.root), self.receipt.read_bytes()
+        with patch.object(installer.os, 'fsync', side_effect=OSError('fixture pending fsync failure')):
+            with patch.object(installer, 'write_projection', wraps=installer.write_projection) as write:
+                with self.assertRaisesRegex(OSError, 'fixture pending fsync failure'):
+                    installer.install(self.root, self.config)
+        write.assert_not_called()
+        after = self.files(self.root)
+        # A failed write may create only its private cooperating lock sidecar.
+        if '.rollback-install.json.lock' not in before:
+            after.pop('.rollback-install.json.lock', None)
+        self.assertEqual(after, before)
+        self.assertEqual(self.receipt.read_bytes(), receipt)
+
+    def test_reinstall_pending_directory_fsync_failure_is_fail_closed(self):
+        from deploy.mimi_cli import install as installer
+        from deploy.mimi_cli.uninstall import uninstall
+        self.assertEqual(uninstall(self.root, self.receipt)['state'], 'uninstalled')
+        receipt = self.receipt.read_bytes()
+        profile = json.loads(self.config.read_text())['profile']
+        target = self.root/'profiles'/profile/'config.yaml'
+        target.write_text('{"runtime":{"counter":9}}')
+        fsync, calls = installer.os.fsync, []
+        def fail_directory(descriptor):
+            calls.append(descriptor)
+            if len(calls) == 2:
+                raise OSError('fixture pending directory fsync failure')
+            return fsync(descriptor)
+        with patch.object(installer.os, 'fsync', side_effect=fail_directory):
+            with patch.object(installer, 'write_projection', wraps=installer.write_projection) as write:
+                with self.assertRaisesRegex(OSError, 'fixture pending directory fsync failure'):
+                    installer.install(self.root, self.config)
+        self.assertEqual(len(calls), 2)
+        write.assert_not_called()
+        self.assertEqual(self.receipt.read_bytes(), receipt)
+        self.assertEqual(json.loads(target.read_text()), {'runtime': {'counter': 9}})
+        self.assertEqual(json.loads((self.root/'rollback-install.json').read_text())['state'], 'pending')
+        self.assert_pending_retry_refused(target)
+
+    def test_reinstall_failed_rollback_is_fail_closed_even_if_journal_write_fails(self):
+        from deploy.mimi_cli import install as installer
+        from deploy.mimi_cli import uninstall as removal
+        self.assertEqual(removal.uninstall(self.root, self.receipt)['state'], 'uninstalled')
+        receipt = self.receipt.read_bytes()
+        profile = json.loads(self.config.read_text())['profile']
+        target = self.root/'profiles'/profile/'config.yaml'
+        for journal_failure in (False, True):
+            with self.subTest(journal_failure=journal_failure):
+                # Each wave starts from the same removed state. The second wave
+                # explicitly restores the fixture after checking fail-closed.
+                with installer.install_fence(self.root) as fence:
+                    stage = installer.prepare_install(self.root, self.config, fence=fence)
+                    installer.apply_install(stage, fence=fence)
+                    unlink = removal._unlink
+                    def fail_rollback(path, expected):
+                        if path == target:
+                            raise OSError('fixture rollback unavailable')
+                        return unlink(path, expected)
+                    with patch.object(removal, '_unlink', side_effect=fail_rollback):
+                        if journal_failure:
+                            with patch.object(installer, '_journal', side_effect=OSError('fixture journal unavailable')):
+                                report = installer.rollback_install(stage, fence=fence, reason='fixture_failure')
+                        else:
+                            report = installer.rollback_install(stage, fence=fence, reason='fixture_failure')
+                self.assertEqual(report['state'], 'recovery_required')
+                if journal_failure:
+                    self.assertIn('failure_inventory_write_failed', report['errors'])
+                    self.assertEqual(self.receipt.read_bytes(), receipt)
+                self.assert_pending_retry_refused(target)
+                # Test-only cleanup of this failed attempt, never a recovery path.
+                target.unlink()
+                (self.root/'rollback-install.json').unlink()
+                self.receipt.write_bytes(receipt)
+
     def test_backup_publication_interrupt_then_retry_has_no_partial_package(self):
         import os
         from deploy.mimi_cli.install import install_fence
