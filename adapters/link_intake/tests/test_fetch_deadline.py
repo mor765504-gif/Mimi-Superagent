@@ -365,8 +365,12 @@ class DeadlineTests(unittest.TestCase):
                             ('127.0.0.2', '127.0.0.1'), deadline=time.monotonic()+1, cancel_event=event)
                 if code is None:self.assertEqual(str(caught.exception), 'request_cancelled')
                 else:self.assertEqual(caught.exception.errno, code)
-                self.assertEqual(dial.call_count, 1); self.assertEqual(sockets.call_count, 1)
-                sock.close.assert_called_once()
+                if code is None:
+                    dial.assert_not_called(); sockets.assert_not_called()
+                    sock.close.assert_not_called()
+                else:
+                    self.assertEqual(dial.call_count, 1); self.assertEqual(sockets.call_count, 1)
+                    sock.close.assert_called_once()
 
     def test_numeric_tcp_expired_route_budget_stops_before_next_ip(self):
         now = [100.0]; sock = MagicMock()
@@ -685,6 +689,15 @@ def assert_sensitive_output_absent(exc, secrets, capfd, caplog):
         'traceback': ''.join(traceback.format_exception(exc)),
         'logger.exception': caplog.text, 'stdout': stdout, 'stderr': stderr,
     }
+    # Inspect even suppressed contexts: logging alone cannot prove detachment.
+    pending = [exc]; seen = set()
+    while pending:
+        error = pending.pop()
+        if id(error) in seen:continue
+        seen.add(id(error))
+        visible[f'chain-{len(seen)}'] = str(error)+' '+repr(error)
+        pending.extend(link for link in (error.__context__, error.__cause__) if link is not None)
+    assert exc.__context__ is None and exc.__cause__ is None
     assert len(caplog.records) == 1 and caplog.records[0].exc_info is not None
     for channel, text in visible.items():
         for secret in secrets:assert secret not in text, channel
@@ -794,6 +807,108 @@ def test_sensitive_lower_level_conversions(tmp_path, capfd, caplog, site, error_
             raise
     assert_sensitive_output_absent(caught.value, secrets, capfd, caplog)
     assert str(caught.value) == reason
-    assert caught.value.__cause__ is None and caught.value.__suppress_context__
+    assert caught.value.__context__ is None and caught.value.__cause__ is None
     if stage is not None:f.discard(stage)
     assert list(tmp_path.iterdir()) == []
+
+
+@pytest.mark.parametrize('method', ['fetch', 'post'])
+def test_precancelled_get_and_post_make_zero_requests(tmp_path, method):
+    resolver = MagicMock(return_value=('93.184.216.34',))
+    transport = MagicMock()
+    f = SecureFetcher(tmp_path, resolver=resolver, transport=transport)
+    f.cancel()
+    with pytest.raises(FetchError, match='^request_cancelled$'):
+        getattr(f, method)(resolution().candidates[0], 'https://fixture.invalid/a',
+                           *([b'a=1'] if method == 'post' else []))
+    resolver.assert_not_called()
+    transport.open.assert_not_called(); transport.open_post.assert_not_called()
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_cancel_between_redirect_hops_prevents_next_dns_and_request(tmp_path):
+    resolver = MagicMock(return_value=('93.184.216.34',))
+    response = Response(status=302, headers={'location': 'https://redirect.invalid/b'})
+    transport = Transport([response, Response()])
+    f = SecureFetcher(tmp_path, resolver=resolver, transport=transport,
+        clock=lambda: datetime(2026, 10, 7, 0, 1, tzinfo=timezone.utc))
+    close = response.close
+    def cancel_on_close():
+        close(); f.cancel()
+    response.close = cancel_on_close
+    with pytest.raises(FetchError, match='^request_cancelled$'):
+        f.fetch(resolution().candidates[0], 'https://fixture.invalid/a')
+    assert resolver.call_count == 1 and len(transport.calls) == 1
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_cancel_during_url_validation_prevents_dns(tmp_path):
+    resolver = MagicMock(return_value=('93.184.216.34',))
+    f = SecureFetcher(tmp_path, resolver=resolver)
+    safe_url = fetch_module.safe_url
+    def validate(*args, **kwargs):
+        result = safe_url(*args, **kwargs); f.cancel(); return result
+    with patch.object(fetch_module, 'safe_url', side_effect=validate):
+        with pytest.raises(FetchError, match='^request_cancelled$'):
+            f._addresses('https://fixture.invalid/a')
+    resolver.assert_not_called()
+
+
+def test_cancel_during_post_hook_lookup_prevents_dispatch(tmp_path):
+    calls = []
+    class PostTransport:
+        @property
+        def open_post(self):
+            f.cancel()
+            def send(*args, **kwargs):
+                calls.append(args); return Response()
+            return send
+    f = SecureFetcher(tmp_path, resolver=lambda *_: ('93.184.216.34',), transport=PostTransport(),
+        clock=lambda: datetime(2026, 10, 7, 0, 1, tzinfo=timezone.utc))
+    with pytest.raises(FetchError, match='^request_cancelled$'):
+        f.post(resolution().candidates[0], 'https://fixture.invalid/a', b'a=1')
+    assert calls == [] and list(tmp_path.iterdir()) == []
+
+
+def test_cancel_after_route_failure_prevents_next_ip_dial():
+    event = threading.Event()
+    def dial(*args, **kwargs):
+        event.set()
+        raise OSError(errno.EHOSTUNREACH, 'fixture route unavailable')
+    with patch.object(fetch_module, '_connect_numeric', side_effect=dial) as connect:
+        with pytest.raises(FetchError, match='^request_cancelled$'):
+            PinnedHTTPTransport().open('http://fixture.invalid/a',
+                ('93.184.216.34', '93.184.216.35'), cancel_event=event)
+    assert connect.call_count == 1
+
+
+@pytest.mark.parametrize('injected', [False, True])
+def test_cancel_event_public_port_matches_checked_event(tmp_path, injected):
+    event = threading.Event()
+    f = SecureFetcher(tmp_path, **({'cancel_event': event} if injected else {}))
+    if injected:assert f.cancel_event is event
+    else:
+        assert f.cancel_event is f._cancel
+        f.cancel_event = event
+    f.cancel()
+    assert event.is_set() and f.cancel_event is f._cancel is event
+    with pytest.raises(FetchError, match='^request_cancelled$'):
+        f._addresses('https://fixture.invalid/a')
+
+
+@pytest.mark.parametrize('hook', ['open', 'open_with_deadline'])
+def test_cancel_during_get_hook_lookup_prevents_dispatch(tmp_path, hook):
+    calls = []
+    class GetTransport:
+        def __getattribute__(self, name):
+            if name == hook:
+                f.cancel()
+                def send(*args, **kwargs):
+                    calls.append(args); return Response()
+                return send
+            return object.__getattribute__(self, name)
+    f = SecureFetcher(tmp_path, resolver=lambda *_: ('93.184.216.34',), transport=GetTransport(),
+        clock=lambda: datetime(2026, 10, 7, 0, 1, tzinfo=timezone.utc), deadline=time.monotonic()+5)
+    with pytest.raises(FetchError, match='^request_cancelled$'):
+        f.fetch(resolution().candidates[0], 'https://fixture.invalid/a')
+    assert calls == [] and list(tmp_path.iterdir()) == []

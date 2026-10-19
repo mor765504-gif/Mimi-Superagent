@@ -208,6 +208,7 @@ class PinnedHTTPTransport:
         return self._open(url,addresses,deadline=deadline,body=body,content_type=content_type,cancel_event=cancel_event)
     def _open(self,url,addresses,*,deadline=None,body=None,content_type=None,cancel_event=None):
         if cancel_event is None:cancel_event=_request_cancel.get()
+        if cancel_event is not None and cancel_event.is_set():raise FetchError('request_cancelled')
         parsed=safe_url(url,ephemeral=True)
         additional=self._request_headers(url)
         host=parsed.hostname.encode('idna').decode('ascii')
@@ -222,6 +223,7 @@ class PinnedHTTPTransport:
         sock=None;timer=None;cancellation=None
         try:
             for index,address in enumerate(addresses):
+                if cancel_event is not None and cancel_event.is_set():raise FetchError('request_cancelled')
                 timeout=dial_deadline-time.monotonic()
                 if timeout<=0:raise FetchError('request_deadline')
                 try:
@@ -287,19 +289,21 @@ def system_resolver(host,port,*,deadline=None,cancel_event=None):
     No injected Python resolver runs in a forked host or detached thread.
     """
     def check():
-        # Also called while handling an exec error; never expose that context.
         if cancel_event is not None and cancel_event.is_set():
-            raise FetchError('request_cancelled') from None
+            raise FetchError('request_cancelled')
         if deadline is not None and time.monotonic()>=deadline:
-            raise FetchError('request_deadline') from None
+            raise FetchError('request_deadline')
     check()
+    process=None
     try:
         process=subprocess.Popen([sys.executable,'-I','-S','-c',_SYSTEM_RESOLVE,host,str(port)],
             stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,
             start_new_session=True)
     except OSError:
+        pass
+    if process is None:
         check()
-        raise FetchError('unsafe_url_or_dns') from None
+        raise FetchError('unsafe_url_or_dns')
     try:
         while True:
             check()
@@ -314,7 +318,8 @@ def system_resolver(host,port,*,deadline=None,cancel_event=None):
                         or any(type(v) is not str or len(v)>128 for v in values)):
                     raise ValueError()
                 return tuple(values)
-            except (ValueError,UnicodeError):raise FetchError('unsafe_url_or_dns') from None
+            except (ValueError,UnicodeError):pass
+            raise FetchError('unsafe_url_or_dns')
     finally:
         # Kill the isolated group even if its leader already exited: a descendant
         # may still own stdout. All cleanup waits share a 100 ms ceiling.
@@ -334,14 +339,18 @@ def open_transport(transport,url,addresses,deadline=None,cancel_event=None):
     Never bypass a custom transport's open method to invoke a native base.
     """
     if cancel_event is None:cancel_event=_request_cancel.get()
+    if cancel_event is not None and cancel_event.is_set():raise FetchError('request_cancelled')
     token=_request_cancel.set(cancel_event)
     try:
         bounded=getattr(transport,'open_with_deadline',None)
+        if cancel_event is not None and cancel_event.is_set():raise FetchError('request_cancelled')
         if deadline is not None and callable(bounded):
             return bounded(url,addresses,deadline=deadline)
-        if getattr(transport.open,'__func__',None) is PinnedHTTPTransport.open:
-            return transport.open(url,addresses,deadline=deadline,cancel_event=cancel_event)
-        return transport.open(url,addresses)
+        opener=transport.open
+        if cancel_event is not None and cancel_event.is_set():raise FetchError('request_cancelled')
+        if getattr(opener,'__func__',None) is PinnedHTTPTransport.open:
+            return opener(url,addresses,deadline=deadline,cancel_event=cancel_event)
+        return opener(url,addresses)
     finally:_request_cancel.reset(token)
 
 class SecureFetcher:
@@ -382,13 +391,20 @@ class SecureFetcher:
             try:self.discard(stage)
             except FetchError:continue
             del self._captures[token]
+    @property
+    def cancel_event(self):
+        # Host/provider clones use this public port; keep one checked event.
+        return self._cancel
+    @cancel_event.setter
+    def cancel_event(self,event):
+        self._cancel=event if event is not None else threading.Event()
     def cancel(self):
         self._cancel.set()
     def _check_deadline(self):
-        # Error conversion calls this with potentially sensitive DNS/wire context.
-        if self._cancel.is_set():raise FetchError('request_cancelled') from None
+        # Call only outside exception handlers, so no sensitive context attaches.
+        if self._cancel.is_set():raise FetchError('request_cancelled')
         if self.deadline is not None and time.monotonic()>=self.deadline:
-            raise FetchError('request_deadline') from None
+            raise FetchError('request_deadline')
     def _root_fd(self):
         fd=private_root(self.root)
         if fingerprint(os.fstat(fd))[:2]!=self.root_identity:
@@ -400,12 +416,18 @@ class SecureFetcher:
             parsed=safe_url(url,ephemeral=True)
             host=parsed.hostname.encode('idna').decode('ascii')
             port=parsed.port or (443 if parsed.scheme=='https' else 80)
-            try: ipaddress.ip_address(host); addresses=(host,)
-            except ValueError:
+            numeric=False
+            try: ipaddress.ip_address(host); numeric=True
+            except ValueError:pass
+            if numeric:
+                addresses=(host,)
+            else:
+                self._check_deadline()
                 if self.resolver is system_resolver:
                     addresses=system_resolver(host,port,deadline=self.deadline,cancel_event=self._cancel)
                 else:
                     bounded=getattr(self.resolver,'resolve_with_deadline',None)
+                    self._check_deadline()
                     if self.deadline is not None and callable(bounded):
                         addresses=tuple(bounded(host,port,deadline=self.deadline))
                     else:
@@ -423,8 +445,9 @@ class SecureFetcher:
             return addresses
         except FetchError: raise
         except (ContractError,ValueError,OSError,UnicodeError):
-            self._check_deadline()
-            raise FetchError('unsafe_url_or_dns') from None
+            pass
+        self._check_deadline()
+        raise FetchError('unsafe_url_or_dns')
     def _validate_post(self,candidate,url,body):
         self._check_deadline()
         candidate.validate();safe_url(url,ephemeral=True)
@@ -453,12 +476,14 @@ class SecureFetcher:
                        or any(c in host for c in '/:@?#') for host in allowed_hosts)):
             raise FetchError('allowed_hosts_invalid')
         try:return frozenset(host.rstrip('.').encode('idna').decode('ascii').lower() for host in allowed_hosts)
-        except UnicodeError:raise FetchError('allowed_hosts_invalid') from None
+        except UnicodeError:pass
+        raise FetchError('allowed_hosts_invalid')
 
     def _check_host(self,url,allowed_hosts):
         if allowed_hosts is None:return
+        host=None
         try:host=safe_url(url,ephemeral=True).hostname.rstrip('.').encode('idna').decode('ascii').lower()
-        except (ValueError,UnicodeError):raise FetchError('redirect_host_refused') from None
+        except (ValueError,UnicodeError):pass
         if host not in allowed_hosts:raise FetchError('redirect_host_refused')
 
     def fetch(self,candidate,url,*,allowed_hosts=None):
@@ -514,6 +539,7 @@ class SecureFetcher:
                         post_options['cancel_event']=self._cancel
                     token=_request_cancel.set(self._cancel)
                     try:
+                        self._check_deadline()
                         response=open_post(url,addresses,body=body,
                             content_type='application/x-www-form-urlencoded;charset=UTF-8',**post_options)
                     finally:_request_cancel.reset(token)
@@ -569,14 +595,15 @@ class SecureFetcher:
             completed=True; return stage
         except FetchError: raise
         except Exception:
-            self._check_deadline()
-            raise FetchError('download_failed') from None
+            pass
         finally:
             if response is not None: response.close()
             if root_fd is not None:
                 try:
                     if name is not None and not completed: os.unlink(name,dir_fd=root_fd)
                 finally: os.close(root_fd)
+        self._check_deadline()
+        raise FetchError('download_failed')
     def verify(self,stage):
         self._verify(stage)
     def verify_representation(self,stage,expected_mime):
@@ -603,7 +630,7 @@ class SecureFetcher:
                 or type(stage.name) is not str or re.fullmatch(r'stage-[a-f0-9]{32}',stage.name) is None
                 or type(stage.sha256) is not str or re.fullmatch(r'[a-f0-9]{64}',stage.sha256) is None):
             raise FetchError('staged_file_changed')
-        root_fd=self._root_fd(); fd=None
+        root_fd=self._root_fd(); fd=None; failure=None
         try:
             fd=os.open(stage.name,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK,dir_fd=root_fd)
             before=os.fstat(fd)
@@ -632,18 +659,20 @@ class SecureFetcher:
                 if _HTML_START.match(head.lstrip(b' \t\r\n\f')) is None:
                     raise FetchError('representation_mismatch')
         except UnicodeError:
-            raise FetchError('representation_mismatch') from None
-        except OSError: raise FetchError('staged_file_changed') from None
+            failure='representation_mismatch'
+        except OSError: failure='staged_file_changed'
         finally:
             if fd is not None: os.close(fd)
             os.close(root_fd)
+        if failure is not None:raise FetchError(failure)
     def discard(self,stage):
         self.verify(stage)
-        fd=self._root_fd()
+        fd=self._root_fd(); failed=False
         try:
             if fingerprint(os.stat(stage.name,dir_fd=fd,follow_symlinks=False))!=stage.fingerprint:
                 raise FetchError('staged_file_changed')
             os.unlink(stage.name,dir_fd=fd)
         except OSError:
-            raise FetchError('staged_file_changed') from None
+            failed=True
         finally: os.close(fd)
+        if failed:raise FetchError('staged_file_changed')

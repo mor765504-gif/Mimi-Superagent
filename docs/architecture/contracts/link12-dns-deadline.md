@@ -82,3 +82,13 @@ without bind permission.
 
 Rollback this source/test change only after stopping active fetches; staged
 originals, receipts, UNKNOWN attempts and usage records are not overwritten.
+
+2026-10-19 review correction: the public `cancel_event` port aliases the event
+checked by `SecureFetcher`, so host/ChatGPT/Instagram clones retain cancellation.
+Checks run before DNS, every redirect-hop request, POST dispatch, each candidate
+IP dial and native HTTP dispatch. Once cancellation is observed, no subsequent
+request is dispatched. Cancellation and deadline checks during error conversion
+run only after leaving the exception handler. DNS/wire/file conversion errors
+retain neither `__context__` nor `__cause__`; tests inspect both links recursively
+as well as rendered tracebacks/logs. Receipt semantics are defined in
+[LINK12 receipt](link12-receipt.md).
