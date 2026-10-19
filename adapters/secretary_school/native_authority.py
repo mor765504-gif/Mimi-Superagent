@@ -43,6 +43,9 @@ class NativeMaterialSource:
         # One call-scoped native intent/ticket per held source. This is not a
         # recovery ledger; durable original intent remains in B11/B12 checkpoints.
         self.invocation = None
+        self.hold_read = False
+        self.held_read_guard = None
+        self.held_read_arguments = None
 
     def read_document(self, *, invocation_ref, material_ref, options):
         """Execute the actual B05 parser under its real current read guard."""
@@ -52,12 +55,21 @@ class NativeMaterialSource:
         if invocation_ref is not self or canonical(material_ref.to_dict()) != canonical(self.material.to_dict()):
             raise PermissionError('native_document_invocation_mismatch')
         args = dict(material_ref=material_ref.to_dict(), options=dict(options))
-        payload = dict(binding=self.binding, material=material_ref.to_dict(),
-            action='read', tool='parse_document', arguments=args)
-        envelope = dict(payload=payload,
-            credential=self.signer.issue(self.event, 'material_read', payload))
-        guard = MaterialReadGuard(self.broker_socket, envelope, tool='parse_document',
-            arguments=args, owner=self.signer.owner, chat=self.signer.chat)
+        if self.held_read_guard is not None:
+            if canonical(args)!=self.held_read_arguments:
+                raise PermissionError('native_suspended_read_scope_changed')
+            guard = self.held_read_guard
+            guard.check(material_ref)
+        else:
+            payload = dict(binding=self.binding, material=material_ref.to_dict(),
+                action='read', tool='parse_document', arguments=args)
+            envelope = dict(payload=payload,
+                credential=self.signer.issue(self.event, 'material_read', payload))
+            guard = MaterialReadGuard(self.broker_socket, envelope, tool='parse_document',
+                arguments=args, owner=self.signer.owner, chat=self.signer.chat)
+            if self.hold_read:
+                self.held_read_guard = guard
+                self.held_read_arguments = canonical(args)
         # This leaf is native extraction. OCR/provider dispatch needs its own
         # actual B05 processing invocation; never inherit an ambient client or
         # pdf_processing callback from a generic source/read host context.
@@ -68,9 +80,30 @@ class NativeMaterialSource:
             result = parse_document(material_ref, options, host_ctx=context)
             guard.check(material_ref)
         finally:
-            guard.release()
+            if not self.hold_read:guard.release()
         # This opaque handle is THIS actual parser invocation, not a JSON grant.
+        signatures = getattr(self, 'selected_signatures', None)
+        if signatures is not None:
+            from dataclasses import replace
+            from .native_selection import evidence_signature
+            data = result.to_dict()['data']
+            chosen = [i for i in data['items'] if evidence_signature(i) in signatures]
+            if (len(chosen) != len(signatures) or
+                    [evidence_signature(i) for i in chosen] != list(signatures)):
+                raise PermissionError('native_selected_evidence_changed')
+            data['items'] = chosen
+            data['text'] = '\n\n'.join(i['excerpt'] for i in chosen)
+            result = replace(result, data=data, evidence_refs=tuple(i['evidence_id'] for i in chosen))
         return ReleasedDocument(result, self)
+
+
+    def finish_read(self):
+        """Dispose this invocation's pre-existing A read ticket, never renew it."""
+        guard,self.held_read_guard=self.held_read_guard,None
+        self.held_read_arguments=None
+        if guard is not None:
+            try:guard.release()
+            except Exception:pass  # Source EOF/revoke already invalidated its ticket.
 
 
 class NativeProcessingOperation:
@@ -114,12 +147,12 @@ class NativeProcessingOperation:
                 'parse_document', dict(material_ref=self.source.material.to_dict(), options=dict(options)),
                 operation.attempt_id, operation.store_epoch)
             # Never obtain epoch/attempt/host from the returned signed envelope.
-            envelope = self.approval(deepcopy(binding))
-            store.guard.assert_epoch(operation.store_epoch, ready=True)
             if self.operation is not None:
                 raise PermissionError('native_processing_nested_operation')
             self.operation = operation
             try:
+                envelope = self.approval(deepcopy(binding))
+                store.guard.assert_epoch(operation.store_epoch, ready=True)
                 self.require_current()
                 yield DocumentProcessingInvocation(ProcessingBrokerAuthority(self.source.broker_socket),
                     envelope, self.context, operation.store_epoch)
@@ -165,6 +198,7 @@ class _NativeInvocation:
             credential=source.signer.issue(event, 'manual_issue', payload)))
         self.authority = CoreManualAuthority(client=CoreClient(source.session.socket_path),
             source=source.session, ticket=grant['ticket'])
+        self.expires_at = grant['expires_at']
         self.finished = False
         self.processing = None
 
@@ -176,6 +210,12 @@ class _NativeInvocation:
     def _intent(self):
         from .school_commands import parse_command
         name = 'import_student_'+self.kind
+        proof = getattr(self.source, 'native_confirmation', None)
+        if proof is not None and (self.source.signer.clock() >= proof['request']['expires'] or
+                self.source.event != proof['raw_event'] or
+                self.event['event_id'] != proof['raw_event']['event_id'] or
+                proof['request']['operation'] != name):
+            raise PermissionError('native_confirmation_not_current')
         # Do not normalize a slash event into a fabricated non-slash consent.
         if (parse_command(self.event['text']) != (name,self.args) or self.event['text'].startswith('/') or
                 canonical(self.verifier.verify(self.credential,name,self.args,consume=False)) != canonical(self.event)):

@@ -488,6 +488,9 @@ def build_runtime(config, *, provider_env, student_selection_loader=None,
             student_manual=student_manual,student_document=student_document,
             native_authority=native_authority,
             material_host_socket=config['core']['host_socket'] if material_enabled else None)
+        if material_enabled and 'student_inputs_file' in config:
+            from .native_selection import NativeSelectionProducer
+            broker.native_selection_producer = NativeSelectionProducer(core.store, auth, config)
         ipc=BrokerServer(config['broker_socket'],broker,school_uid=school.pw_uid)
         return core,ipc
     except BaseException:

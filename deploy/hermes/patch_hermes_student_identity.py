@@ -50,7 +50,7 @@ FEISHU_HELPERS='''
 
     @staticmethod
     def _student_text_boundary(event):
-        return isinstance(event.text, str) and event.text.startswith(("student ", "/student "))
+        return isinstance(event.text, str) and event.text.startswith(("student ", "/student ", "school select ", "school cancel ", "school process "))
 
     async def _student_flush_text_locked(self, key):
         event = self._pop_text_batch(key)
