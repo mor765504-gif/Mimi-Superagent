@@ -8,7 +8,6 @@ from assisthub_core import core_protocol as p
 from assisthub_core.server import CoreServer
 from adapters.secretary_school.turn_auth import TurnSigner, TurnVerifier
 
-BUILD = Path('/private/tmp')
 KEY = b'x' * 32
 
 
@@ -25,8 +24,8 @@ def material(message='request-1'):
 
 class AuthorityWireTests(unittest.TestCase):
     def setUp(self):
-        BUILD.mkdir(parents=True, exist_ok=True)
-        self.tmp = tempfile.TemporaryDirectory(prefix='c-', dir=BUILD)
+        # Keep AF_UNIX paths short on both macOS and Linux.
+        self.tmp = tempfile.TemporaryDirectory(prefix='c-', dir='/tmp')
         self.addCleanup(self.tmp.cleanup)
         self.root = Path(self.tmp.name)
         self.signer = TurnSigner(KEY, owner='owner', chat='chat')
