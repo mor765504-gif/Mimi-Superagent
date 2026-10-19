@@ -52,15 +52,15 @@ def _validate_student_selection_response(result):
     def require(value):
         if not value: raise ValueError('invalid_school_response')
     require(isinstance(result,dict) and set(result)=={'status','data','gaps'})
-    require(result['status'] in ('ok','unknown','unavailable','failed'))
+    require(result['status'] in ('ok','partial','unknown','unavailable','failed'))
     require(isinstance(result['gaps'],list) and all(
         isinstance(x,str) and x.strip() and len(x)<=128 for x in result['gaps']))
     data=result['data']
-    if result['status']!='ok':
+    if result['status'] not in ('ok','partial'):
         require(data is None)
         if result['status']=='unknown': require(bool(result['gaps']))
         return
-    require(result['gaps']==[])
+    require(bool(result['gaps']) if result['status']=='partial' else result['gaps']==[])
     require(isinstance(data,dict) and set(data)=={'receipts','unchanged'})
     require(type(data['unchanged']) is bool)
     require(isinstance(data['receipts'],list) and len(data['receipts'])==1)
@@ -68,6 +68,8 @@ def _validate_student_selection_response(result):
     require(isinstance(receipt,dict))
     c.validate_receipt(receipt)
     require(isinstance(receipt['receipt_id'],str) and 0<len(receipt['receipt_id'].strip())<=256)
+    # A revised manual re-import is stored by Core as a new version with a
+    # conflict receipt; it is a legitimate committed observation, including ok.
     require(receipt['status'] in c.SPOOL_RELEASABLE and receipt['detail'] is None)
     require(isinstance(receipt['idempotency_key'],str) and
         receipt['idempotency_key'].startswith(('manual:school/v1/','manual:school-document/1/')))

@@ -19,6 +19,7 @@ from adapters.secretary_school import core_runtime as cr
 from adapters.secretary_school.broker import (
     BrokerClient, _validate_student_response, _validate_student_selection_response)
 from adapters.secretary_school.document_consumer import ReleasedDocument
+from adapters.secretary_school.identity import SchoolObjectRef
 from adapters.secretary_school.runtime import SchoolBroker, refused
 from adapters.secretary_school.school_commands import parse_command, STUDENT_INPUT_COMMANDS
 from adapters.secretary_school.tests.test_document_port import inputs, InProcessClient
@@ -67,12 +68,19 @@ def valid_response():
     return dict(status='ok', data=dict(receipts=[receipt], unchanged=False), gaps=[])
 
 
+def partial_response():
+    result=valid_response()
+    result.update(status='partial',gaps=['document_coverage_partial'])
+    return result
+
+
 class ResponseTests(unittest.TestCase):
     def test_legal_matrix_and_exact_arguments(self):
-        values=[refused(), valid_response(), dict(status='unknown', data=None, gaps=['uncertain']),
+        values=[refused(), valid_response(), partial_response(), dict(status='unknown', data=None, gaps=['uncertain']),
             dict(status='unavailable', data=None, gaps=[]), dict(status='failed', data=None, gaps=['denied'])]
         duplicate=valid_response();duplicate['data']['receipts'][0]['status']='duplicate'
         duplicate['data']['unchanged']=True;values.append(duplicate)
+        conflict=valid_response();conflict['data']['receipts'][0]['status']='conflict';values.append(conflict)
         for kind in KINDS:
             for value in values:
                 _validate_student_response('import_student_'+kind,
@@ -102,9 +110,23 @@ class ResponseTests(unittest.TestCase):
             with self.subTest(value=value), self.assertRaises(ValueError):
                 _validate_student_selection_response(value)
 
+    def test_partial_requires_gaps_one_valid_receipt_and_boolean_unchanged(self):
+        for unchanged in (False,True):
+            result=partial_response();result['data']['unchanged']=unchanged
+            _validate_student_selection_response(result)
+        values=[]
+        result=partial_response();result['gaps']=[];values.append(result)
+        for receipts in ([],valid_response()['data']['receipts']*2,[{}]):
+            result=partial_response();result['data']['receipts']=receipts;values.append(result)
+        for unchanged in (0,1,None):
+            result=partial_response();result['data']['unchanged']=unchanged;values.append(result)
+        for result in values:
+            with self.subTest(result=result),self.assertRaises(ValueError):
+                _validate_student_selection_response(result)
+
     def test_broker_client_dispatches_operation_specific_validator(self):
         for kind in KINDS:
-            for result in (valid_response(),dict(status='unknown',data=None,gaps=['uncertain'])):
+            for result in (valid_response(),partial_response(),dict(status='unknown',data=None,gaps=['uncertain'])):
                 connection=MagicMock()
                 connection.__enter__.return_value=connection
                 incoming=connection.makefile.return_value.__enter__.return_value
@@ -120,6 +142,11 @@ class WiringFixture:
         self.addCleanup(temp.cleanup)
         self.root=Path(temp.name).resolve();self.root.chmod(0o700)
         self.selection, old_binding, _, self.cap=inputs(self.root)
+        # Explicit host fixture supplies evidence scope; native extraction alone
+        # leaves it unknown. Partial coverage is exercised separately below.
+        items=tuple(replace(e,scope='course:1') for e in self.selection.evidence_items)
+        self.selection=replace(self.selection,evidence_items=items)
+        self.cap=replace(self.cap,data=dict(self.cap.data,items=[e.to_dict() for e in items]))
         self.store=Store(self.root/'core.db', self.root/'blobs');self.addCleanup(self.store.close)
         self.client=InProcessClient(self.store)
         self.signer=TurnSigner(b'w'*32, owner='owner', chat='chat')
@@ -127,10 +154,13 @@ class WiringFixture:
         self.config=dict(owner='owner',chat='chat',student_inputs_file=str(self.root/'inputs.json'),
             core=dict(socket=str(self.root/'worker.sock'),host_socket=str(self.root/'host.sock')))
         self.entries={kind:dict(kind=kind,principal=dict(sender='owner',chat='chat',profile='secretary-school'),
-            school=old_binding['school_ref'].to_dict(),checkpoint_dir=str(self.root/(kind+'-cp'))) for kind in KINDS}
+            school={k:getattr(old_binding['school_ref'],k) for k in
+                ('site_ref','account_ref','term_ref','course_ref','cohort_ref')},
+            checkpoint_dir=str(self.root/(kind+'-cp'))) for kind in KINDS}
         self.events={kind:dict(sender='owner',chat='chat',profile='secretary-school',event_id=kind+'-event',
             text=f'student input {kind} {kind} selected') for kind in KINDS}
-        self.bindings={kind:dict(old_binding,operation='import_student_'+kind,school_selector=kind) for kind in KINDS}
+        self.bindings={kind:dict(old_binding,operation='import_student_'+kind,school_selector=kind,
+            school_ref=SchoolObjectRef(**self.entries[kind]['school'],kind=kind,object_id='binding')) for kind in KINDS}
         self.save_bindings()
         self.authority=CurrentManualAuthority(self.selection)
         self.loader=Mock(side_effect=lambda kind,args,event:self.selection)
@@ -185,9 +215,9 @@ class SchoolBrokerTests(WiringFixture, unittest.TestCase):
             self.assertEqual(self.call(kind,args=dict(school_selector=kind,selector='other')),refused())
         self.loader.assert_not_called()
 
-    def test_ok_and_unknown_passthrough_to_correct_handler(self):
+    def test_ok_partial_and_unknown_passthrough_to_correct_handler(self):
         for kind in KINDS:
-            for result in (valid_response(),dict(status='unknown',data=None,gaps=['lost'])):
+            for result in (valid_response(),partial_response(),dict(status='unknown',data=None,gaps=['lost'])):
                 callback=Mock(return_value=result)
                 setattr(self.broker,'student_'+kind,callback)
                 self.assertEqual(self.call(kind),result)
@@ -208,10 +238,34 @@ class RuntimeWiringTests(WiringFixture, unittest.TestCase):
                 self.assertEqual((row['idempotency_key'],row['content_hash'],row['receipt_status']),
                     (receipt['idempotency_key'],receipt['content_hash'],receipt['status']))
                 payload=json.loads(row['payload_json'])['school_observation']
-                self.assertEqual(payload['ref'],self.entries[kind]['school'])
+                self.assertEqual(payload['ref'],self.bindings[kind]['school_ref'].to_dict())
                 self.assertFalse(payload['data']['official']);self.assertFalse(payload['data']['official_compliance'])
                 self.assertFalse(result['data']['unchanged'])
         self.assertEqual(self.counts(),(2,2,0,0,0))
+
+    def test_document_partial_retains_committed_receipt_and_gaps(self):
+        self.context.side_effect=lambda selected,**kw:dict(mm_port=self.mm,invocation_ref=object(),
+            coverage={'status':'partial','scope':'course:1'},options={},processing=None)
+        result=self.call('document')
+        self.assertEqual(result['status'],'partial',result)
+        self.assertEqual(result['gaps'],['document_coverage_partial'])
+        _validate_student_selection_response(result)
+        self.assertFalse(result['data']['unchanged'])
+        receipt=result['data']['receipts'][0]
+        row=self.store.conn.execute('SELECT e.payload_json,r.receipt_id FROM source_events e '
+            'JOIN receipts r ON r.event_id=e.id WHERE r.receipt_id=?',(receipt['receipt_id'],)).fetchone()
+        self.assertEqual(json.loads(row['payload_json'])['coverage_gaps'],result['gaps'])
+        self.assertEqual(self.counts(),(1,1,0,0,0))
+
+    def test_manual_partial_selection_is_unknown_without_submission(self):
+        # ManualSchoolConsumer only releases ok: non-ok selections (including
+        # partial), non-ok port responses and release failures become unknown.
+        self.selection=replace(self.selection,evidence_status='partial')
+        self.authority.expected=self.selection
+        result=self.call('manual')
+        self.assertEqual(result['status'],'unknown');self.assertIsNone(result['data'])
+        self.assertIn('manual_selection_not_ready',result['gaps'])
+        self.assertEqual(self.counts(),(0,0,0,0,0))
 
     def test_absent_real_dependencies_fail_closed(self):
         for dependency in ('selection_loader','selection_authority','manual_consent',
@@ -327,7 +381,7 @@ class RuntimeWiringTests(WiringFixture, unittest.TestCase):
             self.assertEqual(self.call(kind)['status'],'ok')
         self.assertEqual(self.counts(),(2,2,0,0,0))
 
-    def test_bindings_require_exact_full_school_ref_principal_and_private_path(self):
+    def test_ics_shaped_manual_document_bindings_require_exact_scope_principal_and_private_path(self):
         loaded=cr.load_student_input_bindings(self.config)
         self.assertEqual(loaded,self.entries)
         original=deepcopy(self.entries)
@@ -337,6 +391,8 @@ class RuntimeWiringTests(WiringFixture, unittest.TestCase):
                 changed=deepcopy(original);del changed[kind]['school'][field];variants.append(changed)
             for field in ('term_ref','cohort_ref'):
                 changed=deepcopy(original);changed[kind]['school'][field]=None;variants.append(changed)
+            for field,value in (('kind','document'),('object_id',2),('extra',True)):
+                changed=deepcopy(original);changed[kind]['school'][field]=value;variants.append(changed)
             for field,value in (('principal',dict(sender='other',chat='chat',profile='secretary-school')),
                     ('extra',True),('checkpoint_dir','relative')):
                 changed=deepcopy(original);changed[kind][field]=value;variants.append(changed)

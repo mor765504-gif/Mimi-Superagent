@@ -116,16 +116,16 @@ def load_student_input_bindings(config):
         if binding['principal']!={'sender':config.get('owner'),'chat':config.get('chat'),'profile':'secretary-school'}:
             raise ValueError('student_input_denied')
         school=binding['school']
+        if not isinstance(school,dict) or set(school)!={'site_ref','account_ref','term_ref','course_ref','cohort_ref'}:
+            raise ValueError('student_input_invalid')
         if kind=='ics':
-            if not isinstance(school,dict) or set(school)!={'site_ref','account_ref','term_ref','course_ref','cohort_ref'}:
-                raise ValueError('student_input_invalid')
             ref=SchoolObjectRef(**school,kind='ics_event',object_id='binding')
             if ref.term_ref is None:raise ValueError('student_input_invalid')
             if date.fromisoformat(binding['window_end'])<=date.fromisoformat(binding['window_start']):raise ValueError('student_input_invalid')
             if binding['timezone_ref'] is not None:ZoneInfo(binding['timezone_ref'])
             binding['file']=_read_student_input_file(binding['file'],read=False)
         else:
-            ref=SchoolObjectRef.from_dict(school)
+            ref=SchoolObjectRef(**school,kind=kind,object_id='binding')
             if ref.term_ref is None or ref.cohort_ref is None:raise ValueError('student_input_invalid')
         cp=_student_input_path(binding['checkpoint_dir'])
         if cp.exists():
@@ -203,7 +203,8 @@ def build_student_selection_handlers(store, verifier, config, *, client=None,
                 binding={k:getattr(selection,k) for k in
                     ('owner','task','selector','epoch','selection_revision','material_ref')}
                 binding.update(chat=event['chat'],profile=event['profile'],operation=name,
-                    school_selector=args['school_selector'],school_ref=SchoolObjectRef.from_dict(configured['school']))
+                    school_selector=args['school_selector'],
+                    school_ref=SchoolObjectRef(**configured['school'],kind=kind,object_id='binding'))
                 snapshot=c.canonical_json(configured)
 
                 def current_binding():
@@ -247,8 +248,8 @@ def build_student_selection_handlers(store, verifier, config, *, client=None,
                     options=context['options'],processing=processing,binding=binding,event=event,
                     credential=credential,observed_at=observed_at)
                 if result.status in ('ok','partial') and result.read.observations and result.receipt is not None:
-                    return {'status':'ok','data':{'receipts':[result.receipt],
-                        'unchanged':result.unchanged},'gaps':[]}
+                    return {'status':result.status,'data':{'receipts':[result.receipt],
+                        'unchanged':result.unchanged},'gaps':list(result.gaps) if result.status=='partial' else []}
                 return {'status':'unknown','data':None,
                     'gaps':list(result.gaps) or ['document_submission_unknown']}
             except Exception:
