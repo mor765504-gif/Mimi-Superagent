@@ -48,6 +48,9 @@ class ProviderRegistry:
                 if matched and reason is not None: payload_failures.append(reason)
                 else: unknown_failure=True
             except FetchError as exc:
+                if type(exc) is FetchError and exc.args==('request_cancelled',):
+                    # Cancellation ends resolution, including provider fallback.
+                    raise
                 # Only typed failure from a matching resolver counts. Never keep
                 # exception text, causes, response objects or arbitrary metadata.
                 try: code=getattr(exc,'http_status',None)
@@ -151,6 +154,8 @@ class LinkIntakeService:
             if reason is None: return Receipt('resolve','failed',reason='resolution_failed')
             return Receipt('resolve','needs_authorization' if reason=='private' else 'unavailable',reason=reason)
         except FetchError as exc:
+            if type(exc) is FetchError and exc.args==('request_cancelled',):
+                return Receipt('resolve','unavailable',reason='request_cancelled')
             try: code=getattr(exc,'http_status',None)
             except Exception: code=None
             if type(code) is not int or not 100<=code<=599:
