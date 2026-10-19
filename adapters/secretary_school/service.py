@@ -489,27 +489,103 @@ class StudentInputConsumer:
         finally:
             if owned:reader.close()
 
-    def _recover_receipt(self, envelope):
-        """Recover a committed effect whose batch progress was not saved.
+    @staticmethod
+    def _read_submits(cp, key, items):
+        """Validate the whole journal before effects; ignore only a torn tail.
 
-        An INTENDED item needs evidence that its exact content was committed,
-        not attribution to one attempt. Duplicate receipts reference an older
-        event and retain that event's observed_at; filtering by it loses commits.
-        Any canonically verified key/content match proves this intended effect,
-        even if another attempt committed it or the latest version has advanced.
-        Choose the newest receipt, breaking timestamp ties by receipt_id, so
-        repeated readback of the same canonical state is deterministic. Preserve
-        conflict receipts too: Core uses them for committed source updates.
+        The fixed event namespace is authoritative, like its checkpoint. Keep
+        completed journals as evidence; compatibility copies need no journal.
+        Return the earliest attempt per index and the complete byte boundary.
+        """
+        import json
+        import os
+        from datetime import datetime,timedelta
+        from .core_runtime import _student_input_open
+        path=cp._path(key).with_suffix('.submits.jsonl')
+        try:_,fd=_student_input_open(str(path))
+        except FileNotFoundError:return {},0
+        attempts={};complete=0
+        try:
+            with os.fdopen(fd,'rb',closefd=False) as stream:
+                for raw in stream:
+                    if not raw.endswith(b'\n'):break
+                    row=json.loads(raw)
+                    if (not isinstance(row,dict) or set(row)!={'index','idempotency_key','content_hash','submit_started_at'} or
+                            type(row['index']) is not int or not 0<=row['index']<len(items)):
+                        raise ValueError('student_input_invalid')
+                    index=row['index'];envelope=items[index]['envelope']
+                    if (row['idempotency_key']!=envelope['idempotency_key'] or
+                            row['content_hash']!=envelope['content_hash'] or not isinstance(row['submit_started_at'],str)):
+                        raise ValueError('student_input_invalid')
+                    stamp=datetime.fromisoformat(row['submit_started_at'])
+                    if stamp.tzinfo is None or stamp.utcoffset()!=timedelta(0):
+                        raise ValueError('student_input_invalid')
+                    # Normalize to Core's UTC aware ISO representation for SQL
+                    # ordering, including journals whose offset used Z.
+                    started=stamp.isoformat()
+                    if index not in attempts or started<attempts[index]:attempts[index]=started
+                    complete+=len(raw)
+        finally:os.close(fd)
+        return attempts,complete
+
+    @staticmethod
+    def _append_submit(cp, key, index, envelope, complete):
+        """Append one small fsynced intent before Core; no batch rewrite.
+
+        Complete lines are immutable. Discard only an uncommitted torn suffix
+        before appending, so a second crash cannot turn it into corrupt middle
+        data. Caller holds the existing exclusive checkpoint lock throughout.
+        """
+        import json
+        import os
+        import stat
+        from assisthub_core.store import _now_iso
+        from .core_runtime import _student_input_open
+        _,directory=_student_input_open(str(cp.root),directory=True)
+        fd=None
+        try:
+            name=cp._path(key).with_suffix('.submits.jsonl').name
+            flags=os.O_RDWR|os.O_APPEND|os.O_NOFOLLOW|os.O_NONBLOCK
+            try:fd=os.open(name,flags,dir_fd=directory)
+            except FileNotFoundError:fd=os.open(name,flags|os.O_CREAT|os.O_EXCL,0o600,dir_fd=directory)
+            info=os.fstat(fd)
+            if not stat.S_ISREG(info.st_mode) or info.st_uid!=os.geteuid() or stat.S_IMODE(info.st_mode)!=0o600:
+                raise ValueError('student_input_invalid')
+            if info.st_size<complete:raise ValueError('student_input_invalid')
+            if info.st_size!=complete:os.ftruncate(fd,complete)
+            row=dict(index=index,idempotency_key=envelope['idempotency_key'],content_hash=envelope['content_hash'],
+                submit_started_at=_now_iso())  # same wall clock/format as Core receipts
+            raw=(json.dumps(row,separators=(',',':'))+'\n').encode('utf-8')
+            pending=memoryview(raw)
+            while pending:
+                written=os.write(fd,pending)
+                if written<=0:raise OSError('student_input_submit_write_failed')
+                pending=pending[written:]
+            os.fsync(fd)
+            # Also sync on retries: creation may have crashed before its dir
+            # sync. This is constant work per entry and covers first creation.
+            os.fsync(directory)
+            return complete+len(raw)
+        finally:
+            if fd is not None:os.close(fd)
+            os.close(directory)
+
+    def _recover_receipt(self, envelope, submit_started_at):
+        """Recover only after this batch item's durable submit intent.
+
+        Receipt time, unlike source observed_at, covers duplicate commits that
+        reference an older source event. Select the earliest qualifying receipt
+        deterministically and verify its canonical payload even after updates.
         """
         from assisthub_core.store import open_reader
         reader=open_reader(self.store.db_path)
         try:
             reader.execute('BEGIN')
             row=reader.execute('SELECT r.* FROM source_events e JOIN receipts r ON r.event_id=e.id '
-                'WHERE e.idempotency_key=? AND e.content_hash=? '
+                'WHERE r.idempotency_key=? AND r.content_hash=? AND r.recorded_at>=? '
                 "AND r.status IN ('accepted','duplicate','conflict') "
-                'ORDER BY r.recorded_at DESC,r.receipt_id DESC LIMIT 1',
-                (envelope['idempotency_key'],envelope['content_hash'])).fetchone()
+                'ORDER BY r.recorded_at ASC,r.receipt_id ASC LIMIT 1',
+                (envelope['idempotency_key'],envelope['content_hash'],submit_started_at)).fetchone()
             if row is None:return None
             receipt={k:row[k] for k in ('receipt_id','idempotency_key','status','content_hash','recorded_at')}
             receipt['detail']=None
@@ -638,19 +714,21 @@ class StudentInputConsumer:
                     record['write_intent']=['INTENDED' if item['disposition']=='pending' else 'NOT_INTENDED' for item in record['items']]
                     self._binding(args,event,binding)
                     self._save(cp,key,record,durable=durable,manifest=manifest)
+                submissions,submit_bytes=self._read_submits(durable,key,record['items'])
                 if 'result' in record:
                     self._binding(args,event,binding)
                     for item in record['items']:
                         if item['receipt'] is not None:self._verify_receipt(item['envelope'],item['receipt'],current=False)
                         verified.append(item.copy())
                     return self._result('ok' if record['items'] else 'empty',verified)
-                for item in record['items']:
+                for index,item in enumerate(record['items']):
                     if item['disposition']!='pending':
                         if item['receipt'] is not None:self._verify_receipt(item['envelope'],item['receipt'],current=False)
                         verified.append(item.copy())
                         continue
                     self._binding(args,event,binding)
-                    receipt=self._recover_receipt(item['envelope']) if resuming else None
+                    receipt=(self._recover_receipt(item['envelope'],submissions[index])
+                        if resuming and index in submissions else None)
                     if receipt is not None:
                         item.update(disposition='ingested',receipt=receipt)
                         verified.append(item.copy())
@@ -658,6 +736,7 @@ class StudentInputConsumer:
                     disposition,receipt=self._disposition(item['envelope'])
                     if disposition=='pending':
                         self._binding(args,event,binding)
+                        submit_bytes=self._append_submit(durable,key,index,item['envelope'],submit_bytes)
                         receipt=self.client.ingest(item['envelope'])
                         # Only a receipt verified against actual canonical
                         # rows may be exposed or saved as durable progress.
@@ -669,8 +748,8 @@ class StudentInputConsumer:
                     verified.append(item.copy())
                 # Save the entire record only at batch boundaries, never once
                 # per item. The registered immutable envelopes survive a crash
-                # anywhere in the loop. Canonical readback recovers original
-                # receipts before retrying, so committed items
+                # anywhere in the loop. Per-item submit intent plus canonical
+                # readback recovers original receipts, so committed items
                 # missing from this checkpoint are recovered without ingest.
                 self._save(cp,key,record,durable=durable,manifest=manifest)
                 self._binding(args,event,binding)
