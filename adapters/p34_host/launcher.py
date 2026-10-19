@@ -19,6 +19,8 @@ def main(argv=None):
         root=Path(__file__).resolve().parents[2]
         paths=[str(root/'core'),str(root)]
         if args.host_path:paths.append(str(Path(args.host_path).resolve()))
+        for name in ('ASSISTHUB_NOTIFY_BACKEND','ASSISTHUB_WECOM_OUTBOX','ASSISTHUB_WECOM_OWNER_USERID','ASSISTHUB_WECOM_CHAT_ID'):
+            if name in os.environ:env[name]=os.environ[name]
         env.update(PATH=os.defpath,PYTHONPATH=os.pathsep.join(paths),PYTHONDONTWRITEBYTECODE='1',PYTHONUNBUFFERED='1')
         os.execve(sys.executable,[sys.executable,'-m',SERVERS[args.server],'--bootstrap',args.bootstrap,'--socket',args.socket,'--scope',args.scope],env)
         return 0

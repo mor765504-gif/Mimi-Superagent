@@ -9,17 +9,19 @@ from assisthub_core.travel.contracts import normalize_query,QueryContext
 from .orchestrator import run_comparison,WorkerDeps
 from .providers.registry import registry
 from .providers.base import ProviderContext
-from .delivery import deliver
+from .delivery import deliver, reconcile_outbox
 
 def lark_from_env():
-    if os.environ.get('FRUGAL_LARK_DELIVERY_ENABLED')!='true':return None
-    from adapters.lark_status.lark import LarkClient
-    app=os.environ.get('FEISHU_APP_ID');secret=os.environ.get('FEISHU_APP_SECRET')
-    if not app or not secret:raise ValueError('frugal_lark_credentials_missing')
-    return LarkClient(app,secret,domain=os.environ.get('FEISHU_DOMAIN','lark'))
+    if os.environ.get('FRUGAL_NOTIFY_DELIVERY_ENABLED',os.environ.get('FRUGAL_LARK_DELIVERY_ENABLED'))!='true':return None
+    from adapters.notify.factory import get_notifier
+    return get_notifier(source='flight_compare')
 
 async def run_due(max_jobs=1,client=None,providers=None,lark=None):
     client=client or CoreClient(os.environ['ASSISTHUB_CORE_SOCKET'])
+    if lark:
+        from adapters.notify.factory import as_notifier
+        lark=as_notifier(lark)
+        reconcile_outbox(client,lark)
     comparisons=client.travel('due_watches',{'max_jobs':max_jobs})
     # Also recover a queued/expired job left by an earlier invocation.
     recover=client.travel('pending_comparisons',{'max_jobs':max_jobs})

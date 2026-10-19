@@ -9,6 +9,8 @@ import hashlib
 import json
 import os
 import re
+import time
+import logging
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -186,6 +188,9 @@ class MoodleLarkFiles(LarkDocuments):
     def from_environment(cls, *, chat, state_dir, environ, transport=None):
         """Core's systemd-injected credentials stay in memory, never in state."""
         from adapters.p34_host.private import directory
+        from adapters.notify.factory import backend_name, get_documents
+        if backend_name(environ)=='wecom':
+            return get_documents(chat=chat,state_dir=state_dir,environ=environ,source='moodle_gateway')
         if environ.get('FEISHU_DOMAIN') != 'lark':
             raise ValueError('lark_domain_required')
         values = {target: environ.get(source) for source, target in (
@@ -260,6 +265,8 @@ class DocumentPublisher:
         if not generic and media_type not in ('application/pdf','application/epub+zip'):
             return {'status':'unavailable'}
         name = package.get('original_name') or ('moodle-originals'+MoodleLarkFiles.TYPES.get(media_type,'.bin'))
+        if getattr(self.documents,'backend',None)=='wecom':
+            return self._publish_wecom(package_ref,content,media_type,name,package.get('part'))
         MoodleLarkFiles.validate_file(content,media_type,name)
         sha = hashlib.sha256(content).hexdigest()
         delivery_id = 'moodle:'+hashlib.sha256(json.dumps(
@@ -286,6 +293,77 @@ class DocumentPublisher:
                 ('message_chat_file_content_sha256_matched','content_sha256')))
         return {'status':'delivered' if confirmed else 'unknown', 'sha256':sha,
                 'bytes':len(content), 'delivery_ref':receipt.get('message_id') if isinstance(receipt,dict) else None}
+
+    def _publish_wecom(self, package_ref, content, media_type, name, volume=None):
+        from .volumes import zip_volumes
+        if media_type not in MoodleLarkFiles.TYPES:raise ValueError('unsupported_original_type')
+        if not isinstance(content,bytes) or not content:raise ValueError('original_file_limit')
+        # Keep legacy name validation without applying the Lark size cap.
+        MoodleLarkFiles.validate_file(b'x',media_type,name)
+        sha=hashlib.sha256(content).hexdigest()
+        did='moodle:'+hashlib.sha256(json.dumps({'package_ref':package_ref,'binding':self.binding},sort_keys=True,separators=(',',':')).encode()).hexdigest()
+        parts=zip_volumes(content,name)
+        from adapters.p34_host.private import directory, locked, load_json, write_json
+        root=directory(self.documents.root/'moodle-deliveries')
+        path=root/(did.split(':',1)[1]+'.json')
+        with locked(root):
+            if path.exists():
+                return self._reconcile_one(path,load_json(path))
+            part_ids=[did if len(parts)==1 else did+':part:'+str(i) for i in range(1,len(parts)+1)]
+            state=dict(binding=self.binding,created_at=time.time(),part_ids=part_ids,
+                       status='unknown',sha256=sha,bytes=len(content),delivery_ref=None)
+            # Persist the fence before effects. Later runs only read receipts.
+            write_json(path,state)
+            for i,((filename,data,mime),part_id) in enumerate(zip(parts,part_ids),1):
+                try:
+                    key=self.documents.upload_file(data,mime or media_type,filename,part_id)
+                    number,total=(i,len(parts)) if len(parts)>1 else ((volume or {}).get('number',1),(volume or {}).get('total',1))
+                    if total>1:
+                        self.documents.notifier.send_markdown('Moodle 原件：第 %d/%d 卷' % (number,total),
+                            to='chat:'+self.binding['chat_ref'],dedupe_key=part_id+':label')
+                    self.documents.send_document(key,self.binding['chat_ref'],part_id)
+                except Exception:
+                    break  # An ambiguous publish is never replayed.
+            return self._reconcile_one(path,state)
+
+    def _reconcile_one(self,path,state):
+        from adapters.p34_host.private import write_json
+        if state['binding']!=self.binding:raise ValueError('host_delivery_binding_mismatch')
+        if state['status'] in ('delivered','failed'):
+            return {k:state[k] for k in ('status','sha256','bytes','delivery_ref','detail')}
+        results=[]
+        for part_id in state['part_ids']:
+            try:
+                receipt=self.documents.readback(part_id,self.binding['chat_ref'])
+            except (ValueError,OSError):
+                receipt={'status':'unknown'}
+            results.append(receipt)
+        confirmed=all(r.get('status')=='sent' and
+                      (r.get('evidence') or {}).get('readback')=='outbox_receipt' for r in results)
+        state['status']=('delivered' if confirmed else
+                         'failed' if any(r.get('status')=='failed' for r in results) else 'unknown')
+        state['detail']=('receipt_confirmed' if confirmed else 'receipt_failed' if state['status']=='failed' else
+                         'receipt_missing_24h' if time.time()-state['created_at']>86400 else 'receipt_pending')
+        state['delivery_ref']=results[0].get('message_id') if len(results)==1 else None
+        write_json(path,state)
+        return {k:state[k] for k in ('status','sha256','bytes','delivery_ref','detail')}
+
+    def reconcile(self):
+        """Read durable export fences on subsequent calls; never enqueue a retry."""
+        if getattr(self.documents,'backend',None)!='wecom':return []
+        from adapters.p34_host.private import directory, locked, load_json
+        root=directory(self.documents.root/'moodle-deliveries')
+        updates=[];skipped=0
+        with locked(root):
+            for path in sorted(root.glob('*.json')):
+                try:
+                    state=load_json(path)
+                    if state['binding']!=self.binding:continue
+                    updates.append(self._reconcile_one(path,state))
+                except (ValueError,OSError):
+                    skipped+=1
+                    logging.getLogger(__name__).warning('receipt_skipped file=%s count=%d',path.name,skipped)
+        return updates
 
 
 class UnavailablePackager:

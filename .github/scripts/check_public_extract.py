@@ -88,7 +88,8 @@ def _allowlist():
     # Neither source_root nor an artifact supplies an ownership manifest.
     compiler = _path(Path(__file__).absolute().parents[2]/'deploy/mimi_cli/payload.py')
     tree = ast.parse(_read(compiler), filename='payload.py')
-    wanted = {'CLI_FILES', 'PLUGIN_FILES', 'STUDENT_FILES', 'FOUNDATION_CORE_FILES', 'LARK_STATUS_FILES', 'DISTRIBUTION_FILES'}
+    wanted = {'CLI_FILES', 'PLUGIN_FILES', 'STUDENT_FILES', 'FOUNDATION_CORE_FILES',
+              'LARK_STATUS_FILES', 'NOTIFY_FILES', 'WECOM_CARD_FILES', 'DISTRIBUTION_FILES'}
     values = {}
     def literal(node):
         if isinstance(node, ast.Name) and node.id in values:

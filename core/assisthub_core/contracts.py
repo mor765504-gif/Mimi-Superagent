@@ -40,6 +40,8 @@ CONFIG_KEYS = {
     "ASSISTHUB_SPOOL_DIR": "Adapter durable spool root; one subdirectory per source.",
     "ASSISTHUB_CORE_SOCKET": "Unix socket of the single-writer Core process.",
     "ASSISTHUB_FEISHU_ALLOWLIST": "Comma-separated Feishu open_ids allowed to DM the bot.",
+    "ASSISTHUB_WECOM_OWNER_USERID": "Single host-configured WeCom owner userid allowed in dm only; empty denies all; group chats always denied. Never model/caller authority.",
+    "ASSISTHUB_WECOM_CHAT_ID": "Host-configured WeCom DM chat id for the owner's trusted p34 binding; required when ASSISTHUB_WECOM_OWNER_USERID is set. Never model/caller authority.",
     "ASSISTHUB_LEGACY_API_BASE": "Transition only: existing assisthub-api base URL for read-through tools.",
     "ASSISTHUB_LEGACY_API_TOKEN": "Transition only: bearer token for the legacy API (secret; never in Git).",
     "ASSISTHUB_MCP_FIXTURES": "Tests/offline only: canned tool responses; must never be set in production.",
@@ -54,6 +56,12 @@ CONFIG_KEYS = {
     "ASSISTHUB_GCAL_STATE": "Google Calendar projection state file (mapping, etags, drift; no secrets).",
     "ASSISTHUB_LARK_STATUS_CHAT_ID": "Lark chat_id of the private chat that receives status cards.",
     "ASSISTHUB_LARK_STATUS_STATE": "Lark status adapter state file (current-card reference, delivery log; no secrets).",
+    "ASSISTHUB_NOTIFY_BACKEND": "Notification backend selector: lark or wecom; does not contain credentials.",
+    "ASSISTHUB_NOTIFY_LARK_OWNER_CHAT_ID": "Lark owner chat_id for the shared notification factory.",
+    "ASSISTHUB_WECOM_OUTBOX": "Local WeCom notification outbox spool root; never contains bot credentials.",
+    "ASSISTHUB_WECOM_GROUP_WEBHOOK_URL": "Private WeCom group webhook URL (secret; value stays outside Git).",
+    "ASSISTHUB_AI_DAILY_BACKEND": "AI daily notification backend selector: lark or wecom.",
+    "ASSISTHUB_AI_DAILY_WECOM_FORMAT": "AI daily WeCom payload format selector; contains no credentials.",
 }
 
 # ---- sources ---------------------------------------------------------------
