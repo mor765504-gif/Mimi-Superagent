@@ -11,7 +11,8 @@ import os
 from pathlib import Path
 import tempfile
 
-MARKER = 'assisthub-native-stop-v3'
+MARKER = 'assisthub-native-stop-v4'
+V3_MARKER = 'assisthub-native-stop-v3'
 V2_MARKER = 'assisthub-native-stop-v2'
 LEGACY_MARKER = 'assisthub-school-stop-v1'
 ANCHOR = '''        _admitted = await self._hm_admit_event(event)
@@ -68,7 +69,7 @@ V2_BLOCK = '''        # assisthub-native-stop-v2: fixed profiles; observer canno
 '''
 
 
-BLOCK = V2_BLOCK.replace(V2_MARKER, MARKER).replace(
+V3_BLOCK = V2_BLOCK.replace(V2_MARKER, V3_MARKER).replace(
     '        if (\n',
     '        from gateway.session_identity import identity_of as _stop_identity_of\n'
     '        _stop_identity = _stop_identity_of(source)\n'
@@ -77,6 +78,10 @@ BLOCK = V2_BLOCK.replace(V2_MARKER, MARKER).replace(
 ).replace('getattr(source, "profile", None) in ("school", "default")',
           '_stop_profile in ("school", "default")').replace(
     'if source.profile == "default"', 'if _stop_profile == "default"')
+
+
+BLOCK = V3_BLOCK.replace(V3_MARKER, MARKER).replace(
+    '("feishu", "lark")', '("feishu", "lark", "wecom")')
 
 
 def patched_source(source):
@@ -92,6 +97,10 @@ def patched_source(source):
         if source.count(MARKER) != 1 or source.count(ANCHOR + BLOCK) != 1:
             raise ValueError('school_stop_partial_or_changed_patch')
         original = source.replace(ANCHOR + BLOCK, ANCHOR, 1)
+    elif V3_MARKER in source:
+        if source.count(V3_MARKER) != 1 or source.count(ANCHOR + V3_BLOCK) != 1:
+            raise ValueError('school_stop_partial_or_changed_v3_patch')
+        original = source.replace(ANCHOR + V3_BLOCK, ANCHOR, 1)
     elif V2_MARKER in source:
         if source.count(V2_MARKER) != 1 or source.count(ANCHOR + V2_BLOCK) != 1:
             raise ValueError('school_stop_partial_or_changed_v2_patch')
@@ -102,7 +111,7 @@ def patched_source(source):
         original = source.replace(ANCHOR + LEGACY_BLOCK, ANCHOR, 1)
     else:
         original = source
-    if MARKER in original or V2_MARKER in original or LEGACY_MARKER in original:
+    if any(marker in original for marker in (MARKER, V3_MARKER, V2_MARKER, LEGACY_MARKER)):
         raise ValueError('native_stop_mixed_patch_markers')
     tree = ast.parse(original)
     classes = [n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == 'GatewayInboundMixin']

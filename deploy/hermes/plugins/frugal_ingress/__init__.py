@@ -17,9 +17,25 @@ def client():
 
 def identity():
     if session_value('HERMES_SESSION_PROFILE')!='frugal':return None
-    if session_value('HERMES_SESSION_PLATFORM') not in ('feishu','lark'):raise ValueError('frugal_requires_gateway')
+    platform=session_value('HERMES_SESSION_PLATFORM')
+    if platform=='api_server':
+        from adapters.mimi_desk.api_ingress import current_identity
+        return current_identity()
+    if platform not in ('feishu','lark','wecom'):raise ValueError('frugal_requires_gateway')
     a={'sender_id':session_value('HERMES_SESSION_USER_ID'),'chat_id':session_value('HERMES_SESSION_CHAT_ID'),'message_id':session_value('HERMES_SESSION_MESSAGE_ID')}
     if not all(a.values()):raise ValueError('trusted_gateway_context_missing')
+    if platform=='wecom':
+        # Current task only: ambient session variables cannot mint an ingress.
+        from gateway import session_context
+        from agent.secret_scope import get_secret
+        if not session_context.session_context_engaged():raise ValueError('actual_session_required')
+        for name in ('PLATFORM','PROFILE','USER_ID','CHAT_ID','MESSAGE_ID','CHAT_TYPE'):
+            value=session_context._VAR_MAP['HERMES_SESSION_'+name].get()
+            if value is session_context._UNSET or not value:raise ValueError('task_session_required')
+        owner=get_secret('ASSISTHUB_WECOM_OWNER_USERID')
+        if not owner or a['sender_id']!=owner or session_value('HERMES_SESSION_CHAT_TYPE')!='dm':
+            raise ValueError('wecom_owner_dm_required')
+        return a
     # The same verified Feishu sender can arrive as user_id in text and open_id
     # in a card callback. Only the operator-bound, profile-scoped pair may alias.
     from agent.secret_scope import current_secret_scope
@@ -95,26 +111,32 @@ def pre_gateway_dispatch(event=None, **kwargs):
     # envelope, while command session binding reads source.message_id.
     source = getattr(event, 'source', None)
     platform = getattr(getattr(source, 'platform', None), 'value', None)
-    if (getattr(source, 'profile', None) == 'frugal' and platform in ('feishu', 'lark')
+    if (getattr(source, 'profile', None) == 'frugal' and platform in ('feishu', 'lark', 'wecom')
             and not getattr(event, 'internal', False)
             and str(getattr(event, 'text', '')).startswith('/card button ')
             and isinstance(getattr(event, 'message_id', None), str) and event.message_id):
         try:
             from agent.secret_scope import current_secret_scope
             binding = current_secret_scope() or {}
-            owner = binding.get('FRUGAL_OWNER_ID', '')
-            chat = binding.get('FRUGAL_CHAT_ID', '')
             sender = getattr(source, 'user_id', None)
-            alias = binding.get('FRUGAL_GATEWAY_USER_ID', '')
-            if not owner or not chat or getattr(source, 'chat_id', None) != chat:
-                return None
-            if sender != owner and not (alias and owner.startswith('ou_') and sender == alias):
-                return None
+            if platform=='wecom':
+                from agent.secret_scope import get_secret
+                owner=get_secret('ASSISTHUB_WECOM_OWNER_USERID')
+                if not owner or sender!=owner or getattr(source,'chat_type',None)!='dm' or not source.chat_id:
+                    return None
+            else:
+                owner = binding.get('FRUGAL_OWNER_ID', '')
+                chat = binding.get('FRUGAL_CHAT_ID', '')
+                alias = binding.get('FRUGAL_GATEWAY_USER_ID', '')
+                if not owner or not chat or getattr(source, 'chat_id', None) != chat:
+                    return None
+                if sender != owner and not (alias and owner.startswith('ou_') and sender == alias):
+                    return None
         except Exception:
             return None
         if not getattr(source, 'message_id', None):
             source.message_id = event.message_id
-        if not event.message_id.startswith('om_'):
+        if platform in ('feishu','lark') and not event.message_id.startswith('om_'):
             # Hermes replies from event.message_id, independently of source.
             # Empty override means a new chat message in Feishu; preserve the
             # synthetic event/source id for Core turn identity and deduplication.

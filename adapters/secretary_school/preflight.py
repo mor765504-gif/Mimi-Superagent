@@ -19,7 +19,9 @@ import os
 from pathlib import Path
 import pwd
 import re
+import shlex
 import stat
+import subprocess
 import sys
 
 REQUIRED_ENV = (
@@ -50,6 +52,210 @@ def school_toolsets(servers, *, staged_multimodal=False):
                                (name == 'multimodal' and staged_multimodal)]
 
 
+WECOM_ENV_FILE = Path('/etc/assisthub-school/wecom.env')
+LARK_ENV_FILE = Path('/etc/assisthub-core/school-lark.env')
+
+
+def _wecom_selected(config):
+    return _get(config, 'platforms', 'wecom', 'enabled', default=False) is not False
+
+
+def _exclusive_platform(config, selected):
+    platforms = _get(config, 'platforms', default={})
+    return (isinstance(platforms, dict) and selected in platforms and
+            all(isinstance(entry, dict) and
+                (entry.get('enabled') is True if name == selected else entry.get('enabled') is False)
+                for name, entry in platforms.items()))
+
+
+def _wecom_private(config, env):
+    extra = _get(config, 'platforms', 'wecom', 'extra', default={})
+    owner = env.get('ASSISTHUB_WECOM_OWNER_USERID')
+    return (_present(owner) and owner not in ('*',) and '*' not in owner and
+            owner == env.get('SCHOOL_OWNER_ID') and _present(env.get('SCHOOL_CHAT_ID')) and
+            _get(extra, 'dm_policy') == 'allowlist' and _get(extra, 'allow_from') == [owner] and
+            _get(extra, 'group_policy') == 'disabled' and
+            _allow_all_clear(config, env))
+
+
+_ALLOW_ALL_ENV_KEYS = ('GATEWAY_ALLOW_ALL_USERS', 'WECOM_ALLOW_ALL_USERS')
+SYSTEMD_DROPIN_DIRS = (
+    Path('/etc/systemd/system'),
+    Path('/run/systemd/system'),
+    Path('/usr/lib/systemd/system'),
+)
+SCHOOL_SYSTEMD_UNIT = Path('/etc/systemd/system/assisthub-school.service')
+
+
+def _opt_in(value):
+    return str(value).strip().lower() in ('true', '1', 'yes')
+
+
+def _allow_all_clear(config, env):
+    return (not any(_opt_in(value) for value in (
+                _get(config, 'allow_all_users'),
+                _get(config, 'gateway', 'allow_all_users'),
+                _get(config, 'platforms', 'wecom', 'allow_all_users')))
+            and not any(_opt_in(env.get(key)) for key in _ALLOW_ALL_ENV_KEYS))
+
+
+def _allow_all_env_file_clear(path):
+    """Inspect only allow-all variable assignments; never retain unrelated env values."""
+    found_open = False
+    with Path(path).open(encoding='utf-8') as source:
+        for line in source:
+            match = re.match(r'^\s*(GATEWAY_ALLOW_ALL_USERS|WECOM_ALLOW_ALL_USERS)\s*=\s*(.*?)\s*$', line)
+            if match:
+                value = match.group(2)
+                if len(value) >= 2 and value[0] == value[-1] and value[0] in ('"', "'"):
+                    value = value[1:-1]
+                found_open = found_open or _opt_in(value)
+    return not found_open
+
+
+def _environment_assignments(value):
+    try:
+        return shlex.split(value)
+    except ValueError:
+        return None
+
+
+def _unit_allow_all_clear(unit_text):
+    for line in unit_text.splitlines():
+        if not line.startswith('Environment='):
+            continue
+        assignments = _environment_assignments(line[len('Environment='):])
+        if assignments is None:
+            return False
+        for assignment in assignments:
+            key, sep, value = assignment.partition('=')
+            if sep and key in _ALLOW_ALL_ENV_KEYS and _opt_in(value):
+                return False
+    return True
+
+
+def _parse_systemd_dropin(text):
+    """Parse the unit-file structure needed by preflight; reject malformed syntax."""
+    section = None
+    directives = []
+    for raw in text.splitlines():
+        line = raw.strip()
+        if not line or line.startswith(('#', ';')):
+            continue
+        if line.startswith('[') and line.endswith(']'):
+            section = line[1:-1]
+            if not section or not re.fullmatch(r'[A-Za-z0-9]+', section):
+                return None
+            continue
+        if section is None or '=' not in line:
+            return None
+        key, value = line.split('=', 1)
+        if not re.fullmatch(r'[A-Za-z][A-Za-z0-9]*', key):
+            return None
+        if key in ('Environment', 'EnvironmentFile'):
+            directives.append((key, value))
+    return directives
+
+
+def _wecom_unit_sources_clear(unit_text, profile, dropins=()):
+    sources = re.findall(r'^EnvironmentFile=(.*)$', unit_text, re.M)
+    environment_texts = [unit_text]
+    for dropin_text in dropins:
+        directives = _parse_systemd_dropin(dropin_text)
+        if directives is None:
+            return False
+        environment_texts.append('\n'.join(key + '=' + value for key, value in directives
+                                          if key == 'Environment'))
+        for key, value in directives:
+            if key == 'EnvironmentFile':
+                if value == '':
+                    sources = []
+                else:
+                    try:
+                        sources.extend(shlex.split(value))
+                    except ValueError:
+                        return False
+    expected = {str(profile / '.env'), str(LARK_ENV_FILE), str(WECOM_ENV_FILE)}
+    if (len(sources) != len(expected) or set(sources) != expected or
+            not all(_unit_allow_all_clear(text) for text in environment_texts)):
+        return False
+    try:
+        return all(_allow_all_env_file_clear(source) for source in expected)
+    except (OSError, UnicodeError):
+        return False
+
+
+def _systemctl_wecom_sources_clear(profile, runner):
+    try:
+        completed = runner(['systemctl', 'show', 'assisthub-school.service', '-p',
+                            'Environment', '-p', 'EnvironmentFiles', '--no-pager'],
+                           capture_output=True, text=True, check=False)
+        if completed.returncode != 0:
+            return False
+        properties = {}
+        for line in completed.stdout.splitlines():
+            key, sep, value = line.partition('=')
+            if sep and key in ('Environment', 'EnvironmentFiles'):
+                properties[key] = value
+        if set(properties) != {'Environment', 'EnvironmentFiles'}:
+            return False
+        assignments = _environment_assignments(properties['Environment'])
+        if assignments is None:
+            return False
+        for assignment in assignments:
+            key, sep, value = assignment.partition('=')
+            if sep and key in _ALLOW_ALL_ENV_KEYS and _opt_in(value):
+                return False
+        raw_sources = properties['EnvironmentFiles'].strip()
+        source_pattern = re.compile(r'([^\s]+)\s+\(ignore_errors=(?:yes|no)\)')
+        sources = []
+        position = 0
+        while position < len(raw_sources):
+            match = source_pattern.match(raw_sources, position)
+            if match is None:
+                return False
+            sources.append(match.group(1))
+            position = match.end()
+            while position < len(raw_sources) and raw_sources[position].isspace():
+                position += 1
+        if len(sources) != len(set(sources)):
+            return False
+        expected = {str(profile / '.env'), str(LARK_ENV_FILE), str(WECOM_ENV_FILE)}
+        if len(sources) != len(expected) or set(sources) != expected:
+            return False
+        try:
+            return all(_allow_all_env_file_clear(source) for source in expected)
+        except (OSError, UnicodeError):
+            return False
+    except Exception:
+        return False
+
+
+def _systemd_dropins(unit_path):
+    """Return sorted matching drop-in text; absent directories are ordinary offline fixtures."""
+    result = []
+    for root in SYSTEMD_DROPIN_DIRS:
+        directory = Path(root) / (Path(unit_path).name + '.d')
+        try:
+            paths = sorted(path for path in directory.iterdir() if path.name.endswith('.conf'))
+        except FileNotFoundError:
+            continue
+        except OSError:
+            return None
+        for path in paths:
+            try:
+                if path.is_symlink() or not path.is_file():
+                    return None
+                result.append(path.read_text(encoding='utf-8'))
+            except (OSError, UnicodeError):
+                return None
+    return result
+
+
+def _wecom_progress_off(config):
+    return _get(config, 'display', 'platforms', 'wecom', 'tool_progress') == 'off'
+
+
 def school_mcp_allowlist(config):
     servers = _get(config, 'mcp_servers', default={})
     if not isinstance(servers, dict): return False
@@ -78,7 +284,8 @@ def school_mcp_allowlist(config):
             if _get(entry,'args') != ['-m','adapters.multimodal.mcp_server']: return False
     expected = school_toolsets(servers)
     staged = school_toolsets(servers, staged_multimodal=True)
-    actual = [_get(config,'platform_toolsets',surface) for surface in ('feishu','cli')]
+    surfaces = ('cli','wecom') if _wecom_selected(config) else ('feishu','cli')
+    actual = [_get(config,'platform_toolsets',surface) for surface in surfaces]
     return actual == [expected, expected] or actual == [staged, staged]
 
 
@@ -308,32 +515,52 @@ def inspect_profile(profile, *, env_file=None, protected_roots=(), lark_env_file
             env.update(values)
             return all(_present(v) for v in values.values())
         check('env.lark_service_file',merge_lark)
-    for key in REQUIRED_ENV:
-        check('env.' + key, lambda key=key: _present(env.get(key)))
     try:
         config, parsed, yaml_available = _config(_read_file(profile / 'config.yaml'))
     except Exception:
         config, parsed, yaml_available = {}, False, True
     check('dependency.yaml', lambda: yaml_available)
     check('config.parse', lambda: parsed)
+    wecom = _wecom_selected(config)
+    required = tuple(k for k in REQUIRED_ENV if not wecom or not k.startswith('FEISHU_'))
+    if wecom:
+        required += ('ASSISTHUB_WECOM_OWNER_USERID', 'SCHOOL_BROKER_SOCKET', 'SCHOOL_TURN_KEY_FILE')
+    for key in required:
+        check('env.' + key, lambda key=key: _present(env.get(key)))
     check('binding.core_declaration', lambda: _present(env.get('SCHOOL_OWNER_ID')) and
           _present(env.get('SCHOOL_CHAT_ID')))
-    check('binding.gateway_owner_chat', lambda:
+    check('binding.gateway_owner_chat', lambda: (
+          _present(env.get('ASSISTHUB_WECOM_OWNER_USERID')) and
+          env.get('SCHOOL_OWNER_ID') == env.get('ASSISTHUB_WECOM_OWNER_USERID') and
+          _present(env.get('SCHOOL_CHAT_ID'))) if wecom else (
           env.get('SCHOOL_OWNER_ID', '').startswith('ou_') and
           env.get('SCHOOL_CHAT_ID', '').startswith('oc_') and
           env.get('FEISHU_ALLOWED_USERS') == env.get('SCHOOL_OWNER_ID') and
-          env.get('FEISHU_HOME_CHANNEL') == env.get('SCHOOL_CHAT_ID'))
-    check('gateway.lark_transport', lambda: env.get('FEISHU_DOMAIN') == 'lark' and
-          env.get('FEISHU_CONNECTION_MODE') == 'websocket')
+          env.get('FEISHU_HOME_CHANNEL') == env.get('SCHOOL_CHAT_ID')))
+    if not wecom:
+        check('gateway.lark_transport', lambda: env.get('FEISHU_DOMAIN') == 'lark' and
+              env.get('FEISHU_CONNECTION_MODE') == 'websocket')
     extra = _get(config, 'platforms', 'feishu', 'extra', default={})
-    check('gateway.private_chat_only', lambda: env.get('FEISHU_GROUP_POLICY') == 'disabled' and
+    if wecom:
+        check('gateway.wecom_platform', lambda: _exclusive_platform(config, 'wecom'))
+        check('gateway.private_chat_only', lambda: _wecom_private(config, env))
+        check('gateway.tool_progress', lambda: _wecom_progress_off(config))
+        check('gateway.signed_broker', lambda:
+              _get(config, 'mcp_servers', 'secretary-school', 'args') ==
+              ['-m', 'adapters.secretary_school.mcp_runtime'] and all(
+                  _present(env.get(k)) and _get(config, 'mcp_servers', 'secretary-school', 'env', k) == env[k]
+                  for k in ('SCHOOL_OWNER_ID','SCHOOL_CHAT_ID','SCHOOL_BROKER_SOCKET','SCHOOL_TURN_KEY_FILE')))
+    else:
+        check('gateway.private_chat_only', lambda: env.get('FEISHU_GROUP_POLICY') == 'disabled' and
           env.get('FEISHU_REACTIONS') == 'false' and
           env.get('FEISHU_ALLOW_BOTS') == 'none' and
           _get(extra, 'default_group_policy') == 'disabled' and
           _get(config, 'platforms', 'feishu', 'allow_all_users', default=False) is False and
           not _get(extra, 'group_rules') and
           env.get('FEISHU_ALLOW_ALL_USERS', 'false').lower() in ('false', '0', ''))
-    check('gateway.disabled_until_wired', lambda: _get(config, 'platforms', 'feishu', 'enabled') is False)
+        check('gateway.disabled_until_wired', lambda: _get(config, 'platforms', 'feishu', 'enabled') is False and
+              all(isinstance(entry, dict) and entry.get('enabled') is False
+                  for entry in _get(config, 'platforms', default={}).values()))
 
     def slash_safe():
         for prefix in ('', 'group_'):
@@ -345,7 +572,7 @@ def inspect_profile(profile, *, env_file=None, protected_roots=(), lark_env_file
                 return False
         return True
 
-    check('gateway.slash_policy', slash_safe)
+    if not wecom: check('gateway.slash_policy', slash_safe)
     check('config.no_background_writers', lambda:
           _get(config, 'onboarding', 'profile_build') == 'off' and
           _get(config, 'auxiliary', 'background_review', 'enabled') is False and
@@ -451,7 +678,7 @@ def _owned_by(path, uid):
     return Path(path).stat().st_uid == uid
 
 
-def runtime_checks(profile, env, config):
+def runtime_checks(profile, env, config, *, systemctl_runner=None, online=None):
     """Pure static, per-dependency fail-closed checks. No imports/execution/network.
 
     Runtime config is the exact Core wrapper input, not a ready flag. Operator
@@ -459,6 +686,10 @@ def runtime_checks(profile, env, config):
     ACL effectiveness and peer uid remain deployment tests, never inferred here.
     """
     result={name:False for name in RUNTIME_BLOCKERS}
+    if _wecom_selected(config):
+        result['runtime.wecom_environment_file'] = False
+    if systemctl_runner is None:
+        systemctl_runner = subprocess.run
     try:
         raw=env['SCHOOL_RUNTIME_CONFIG']; runtime_path=Path(raw)
         if not _absolute(raw) or runtime_path.is_symlink() or runtime_path.stat().st_mode & 0o077:
@@ -540,9 +771,29 @@ def runtime_checks(profile, env, config):
                     overlay['role_source']=='deploy/hermes/secretary-school/ROLE.md' and
                     'school' in _read_file(root/'deploy/hermes/persona/build.py'))
         assign('runtime.persona_school_mapping',persona)
+        if _wecom_selected(config):
+            # Executable on-host metadata check; never read or print bot credentials.
+            # Offline tests substitute WECOM_ENV_FILE and account ownership metadata.
+            assign('runtime.wecom_environment_file', lambda:
+                   private(WECOM_ENV_FILE) and
+                   stat.S_IMODE(WECOM_ENV_FILE.stat().st_mode) == 0o600 and
+                   _owned_by(WECOM_ENV_FILE, school_account.pw_uid))
         def units():
-            gateway=_read_file(Path(runtime['school_unit']));core=_read_file(Path(runtime['core_unit']))
+            gateway_path = Path(runtime['school_unit'])
+            gateway=_read_file(gateway_path);core=_read_file(Path(runtime['core_unit']))
             acl=_read_file(root/'deploy/systemd/assisthub-school-acl.sh')
+            use_live_systemd = (gateway_path == SCHOOL_SYSTEMD_UNIT) if online is None else bool(online)
+            dropins = None if use_live_systemd else _systemd_dropins(gateway_path)
+            transport_safe=(
+                _exclusive_platform(config, 'wecom') and _wecom_private(config, env) and
+                _wecom_progress_off(config) and
+                (_systemctl_wecom_sources_clear(Path(profile), systemctl_runner)
+                 if use_live_systemd else
+                 dropins is not None and _wecom_unit_sources_clear(gateway, Path(profile), dropins))
+                if _wecom_selected(config) else
+                'EnvironmentFile=/etc/assisthub-core/school-lark.env' in gateway and
+                all(isinstance(entry, dict) and entry.get('enabled') is False
+                    for entry in _get(config, 'platforms', default={}).values()))
             def same_source(text):
                 values=re.findall(r'^Environment=PYTHONPATH=(.*)$',text,re.M)
                 return len(values)==1 and set(Path(p).resolve() for p in values[0].split(os.pathsep))=={root,root/'core'}
@@ -551,7 +802,7 @@ def runtime_checks(profile, env, config):
                     'User=assisthub-school' in gateway and 'NoNewPrivileges=true' in gateway and 'UMask=0077' in gateway and
                     'HERMES_HOME='+str(profile) in gateway and '--profile school gateway run' in gateway and
                     'SCHOOL_BROKER_SOCKET='+runtime['broker_socket'] in gateway and
-                    'EnvironmentFile=/etc/assisthub-core/school-lark.env' in gateway and
+                    transport_safe and
                     'InaccessiblePaths=' in gateway and '-/etc/assisthub-core' in gateway and '-/run/assisthub-core' in gateway and
                     'SupplementaryGroups=assisthub-core' not in gateway and
                     'User=assisthub-core' in core and 'adapters.secretary_school.core_runtime --config '+str(runtime_path) in core and

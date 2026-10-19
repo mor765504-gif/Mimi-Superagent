@@ -192,6 +192,7 @@ class LinkHost:
         locators = EphemeralLocators(binding, clock=self.clock)
         fetcher=SecureFetcher(self.fetcher.root, resolver=self.fetcher.resolver, transport=self.fetcher.transport,
             clock=self.clock,max_bytes=self.fetcher.max_bytes,max_redirects=self.fetcher.max_redirects,deadline=deadline)
+        fetcher.cancel_event=getattr(self.fetcher,'cancel_event',None)
         fetcher.root_identity=self.fetcher.root_identity
         media_phases=[];binary_sources=()
         if self.media_backend is not None:
@@ -266,7 +267,7 @@ class LinkHost:
             provider=providers.providers[resolution.source]
             if (resolution.source in ('gemini','claude','claude_artifact',*content_sources) and not requested_outputs
                     and (resolution.source!='bilibili' or any(c.candidate_id=='original_page' for c in resolution.candidates))
-                    and resolution!=getattr(provider,'resolution',None)):
+                    and (resolution.source not in binary_sources or resolution!=getattr(provider,'resolution',None))):
                 requested_outputs=('document',)
             describe=getattr(type(provider),'describe_candidates',None)
             hints=describe(provider,resolution) if callable(describe) else None

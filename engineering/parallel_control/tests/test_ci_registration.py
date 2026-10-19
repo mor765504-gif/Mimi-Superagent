@@ -35,7 +35,18 @@ class CIRegistrationTests(unittest.TestCase):
             'adapters/web_search/tests', 'adapters/flight_compare/tests',
             'adapters/secretary_school/tests', 'sre/tests',
         ]
-        self.assertEqual(runner.REQUIRED, legacy + [SUITE])
+        baseline = legacy + [SUITE]
+        # Keep the original suites and their order without forbidding additions.
+        self.assertEqual(runner.REQUIRED[:len(baseline)], baseline)
+        self.assertEqual(len(runner.REQUIRED), len(set(runner.REQUIRED)))
+        for name in (
+            'test_provider_claude_artifact', 'test_provider_gemini_canvas',
+            'test_x_acquisition', 'test_x_content', 'test_auxiliary_capture',
+            'test_av_review_regressions', 'test_av_auxiliary',
+        ):
+            with self.subTest(link12_module=name):
+                self.assertIn('adapters/link_intake/tests/' + name + '.py',
+                              runner.REQUIRED)
 
     def test_registered_suite_collects_real_tests(self):
         tests = unittest.TestLoader().discover(str(ROOT / SUITE))

@@ -12,8 +12,8 @@ Environment (--send):
                                    the AI日报 bot's own Lark app, not the secretary's;
                                    FEISHU_DOMAIN defaults to lark. Never printed.
 
-Exit codes: 0 ok, nothing to do yet, or delivery unknown (the next run retries with the
-same uuid); 1 the delivery was rejected; 2 bad configuration.
+Exit codes: 0 ok, nothing to do yet, or delivery unknown (Lark retries with the same uuid;
+WeCom records unknown and does not resend); 1 the delivery was rejected; 2 bad configuration.
 """
 from __future__ import annotations
 
@@ -26,6 +26,7 @@ from datetime import datetime, time, timedelta, timezone
 
 from adapters.lark_status.lark import LarkClient, LarkRejected, LarkUnknown
 from adapters.lark_status.state import StateStore
+from adapters.notify.webhook import WecomGroupWebhook
 
 from . import card, feed
 
@@ -43,7 +44,66 @@ def _record(state, now, kind, outcome, date, message_id=None, detail=None):
                                 "date": date, "message_id": message_id, "detail": detail})
 
 
-def run_daily(fetch_raw, lark, store, chat_id, now=None, test=False):
+def render_markdown(issue, test=False):
+    """Render the existing issue selection (followed stories with summaries)."""
+    title = "AI 早报 · %s" % issue["date"]
+    if test:
+        title = "【测试】" + title
+    focus, others = [], []
+    for section in issue["sections"]:
+        for item in section["items"]:
+            if card.families(item):
+                focus.append((section["name"], item))
+            else:
+                others.append((section["name"], item))
+    lines = ["# %s" % title, ""]
+    if not focus and not others:
+        lines.append("这期的目录没能解析出来（网页结构可能变了），请直接看全文。")
+    else:
+        lines.append("## 你关注的")
+        if focus:
+            for section, item in focus:
+                lines.append("- [%s](%s) · %s" % (item["title"], item.get("url") or issue["link"], section))
+                if item.get("summary"):
+                    lines.append("  %s" % item["summary"])
+        else:
+            lines.append("今天没有 Grok、Claude、GPT、DeepSeek、Gemini 的消息。")
+        if others:
+            lines.extend(["", "## 其他 %d 条" % len(others)])
+            for section, item in others:
+                lines.append("- [%s](%s) · %s" % (item["title"], item.get("url") or issue["link"], section))
+    lines.extend(["", "---", "[阅读全文](%s) · 来源：橘鸦AI早报" % issue["link"]])
+    return "\n".join(lines)
+
+
+def render_news(issue, test=False):
+    """Render stories as WeCom news articles, retaining the issue link as fallback."""
+    prefix = "【测试】" if test else ""
+    articles = []
+    for section in issue["sections"]:
+        for item in section["items"]:
+            title = prefix + item["title"]
+            description = _truncate_utf8(item.get("summary") or section["name"], 512)
+            articles.append({"title": _truncate_utf8(title, 128), "description": description,
+                             "url": item.get("url") or issue["link"]})
+    if not articles:
+        articles = [{"title": prefix + "AI 早报 · " + issue["date"],
+                     "description": "目录解析失败，请查看全文。", "url": issue["link"]}]
+    return articles
+
+
+def _truncate_utf8(value, limit):
+    """Truncate to a UTF-8 byte budget, reserving room for a visible ellipsis."""
+    encoded = value.encode("utf-8")
+    if len(encoded) <= limit:
+        return value
+    suffix = "…"
+    prefix = encoded[:limit - len(suffix.encode("utf-8"))].decode("utf-8", errors="ignore")
+    return prefix + suffix
+
+
+def run_daily(fetch_raw, lark, store, chat_id, now=None, test=False,
+              backend="lark", wecom_format="markdown"):
     """One timer tick. A --test send posts the newest issue now and never counts as the day's."""
     now = now or datetime.now(timezone.utc)
     local = now.astimezone(LOCAL_TZ)
@@ -56,6 +116,8 @@ def run_daily(fetch_raw, lark, store, chat_id, now=None, test=False):
         if not test:
             if record and record["outcome"] == "ok":
                 return {"issue": "already_sent", "date": date}
+            if backend == "wecom_webhook" and record and record["outcome"] == "unknown":
+                return {"issue": "unknown", "date": date, "detail": "prior delivery outcome unknown"}
             if not SEND_FROM <= local.time() < SEND_UNTIL:
                 return {"issue": "outside_window", "date": date}
         try:
@@ -66,21 +128,48 @@ def run_daily(fetch_raw, lark, store, chat_id, now=None, test=False):
         if issue is None:
             return {"issue": "not_published_yet", "date": date,
                     "newest": issues[0]["date"] if issues else None}
-        uuid = record.get("uuid") if record and record["outcome"] == "unknown" else None
-        uuid = uuid or _uuid("ai-daily-test" if test else "ai-daily", chat_id, now.isoformat() if test else date)
-        try:
-            message_id, outcome, detail = lark.send_card(chat_id, card.render_issue(issue, test=test), uuid), "ok", None
-        except LarkUnknown as exc:
-            message_id, outcome, detail = None, "unknown", str(exc)
-        except LarkRejected as exc:
-            message_id, outcome, detail = None, "rejected", str(exc)
-        _record(state, now, "test" if test else "issue", outcome, issue["date"], message_id, detail)
+        target_chats = ([c.strip() for c in (chat_id.split(",") if isinstance(chat_id, str) else chat_id) if c.strip()]
+                        if backend == "lark" else [None])
+        outcomes = []
+        message_ids = []
+        rendered = card.render_issue(issue, test=test) if backend == "lark" else None
+        for cid in target_chats:
+            u = record.get("uuid") if (backend == "lark" and record and record.get("outcome") == "unknown") else None
+            u = u or _uuid("ai-daily-test" if test else "ai-daily",
+                           cid if cid is not None else "wecom_webhook", now.isoformat() if test else date)
+            try:
+                if backend == "lark":
+                    mid = lark.send_card(cid, rendered, u)
+                    outcome, detail = "ok", None
+                    message_ids.append(mid)
+                else:
+                    result = (lark.send_news(render_news(issue, test=test)) if wecom_format == "news"
+                              else lark.send_markdown(render_markdown(issue, test=test)))
+                    outcome, detail = result.outcome, {"http_status": result.http_status,
+                                                        "errcode": result.errcode, "errmsg": result.errmsg}
+                    mid = None
+                outcomes.append(outcome)
+                _record(state, now, "test" if test else "issue", outcome, issue["date"], mid, detail)
+            except LarkUnknown as exc:
+                outcomes.append("unknown")
+                _record(state, now, "test" if test else "issue", "unknown", issue["date"], None, str(exc))
+            except LarkRejected as exc:
+                outcomes.append("rejected")
+                _record(state, now, "test" if test else "issue", "rejected", issue["date"], None, str(exc))
+
+        final_outcome = "ok" if "ok" in outcomes else ("unknown" if "unknown" in outcomes else "rejected")
+        primary_msg_id = message_ids[0] if message_ids else None
         if not test:
-            days[date] = {"outcome": outcome, "at": now.isoformat(), "uuid": uuid, "message_id": message_id}
+            uuid_target = target_chats[0] if target_chats else ""
+            if uuid_target is None:
+                uuid_target = "wecom_webhook"
+            days[date] = {"outcome": final_outcome, "at": now.isoformat(),
+                          "uuid": _uuid("ai-daily", uuid_target, date),
+                          "message_id": primary_msg_id}
             for old in sorted(days)[:-MAX_ISSUE_RECORDS]:
                 del days[old]
         store.save(state)
-        return {"issue": outcome, "date": issue["date"], "test": test,
+        return {"issue": final_outcome, "date": issue["date"], "test": test,
                 "items": sum(len(s["items"]) for s in issue["sections"])}
 
 
@@ -111,13 +200,28 @@ def main(argv=None, env=None, fetch_raw=None, lark=None):
         print(json.dumps(card.render_issue(issues[0]) if issues else None, ensure_ascii=False, indent=1))
         return 0
 
-    required = ("ASSISTHUB_AI_DAILY_CHAT_ID", "ASSISTHUB_AI_DAILY_STATE", "FEISHU_APP_ID", "FEISHU_APP_SECRET")
+    backend = env.get("ASSISTHUB_AI_DAILY_BACKEND", "lark")
+    if backend not in ("lark", "wecom_webhook"):
+        print("ASSISTHUB_AI_DAILY_BACKEND must be lark or wecom_webhook", file=sys.stderr)
+        return 2
+    wecom_format = env.get("ASSISTHUB_AI_DAILY_WECOM_FORMAT", "markdown")
+    if wecom_format not in ("markdown", "news"):
+        print("ASSISTHUB_AI_DAILY_WECOM_FORMAT must be markdown or news", file=sys.stderr)
+        return 2
+    required = (("ASSISTHUB_AI_DAILY_STATE", "ASSISTHUB_WECOM_GROUP_WEBHOOK_URL")
+                if backend == "wecom_webhook" else
+                ("ASSISTHUB_AI_DAILY_CHAT_ID", "ASSISTHUB_AI_DAILY_STATE", "FEISHU_APP_ID", "FEISHU_APP_SECRET"))
     missing = [name for name in required if not env.get(name)]
     if missing:
         print("missing settings: %s" % ", ".join(missing), file=sys.stderr)
         return 2
-    lark = lark or LarkClient(env["FEISHU_APP_ID"], env["FEISHU_APP_SECRET"], env.get("FEISHU_DOMAIN") or "lark")
+    if backend == "lark":
+        lark = lark or LarkClient(env["FEISHU_APP_ID"], env["FEISHU_APP_SECRET"], env.get("FEISHU_DOMAIN") or "lark")
+        chat_id = env["ASSISTHUB_AI_DAILY_CHAT_ID"]
+    else:
+        lark = lark or WecomGroupWebhook(env["ASSISTHUB_WECOM_GROUP_WEBHOOK_URL"])
+        chat_id = None
     summary = run_daily(fetch_raw, lark, StateStore(env["ASSISTHUB_AI_DAILY_STATE"]),
-                        env["ASSISTHUB_AI_DAILY_CHAT_ID"], test=args.test)
+                        chat_id, test=args.test, backend=backend, wecom_format=wecom_format)
     print(json.dumps(summary, ensure_ascii=False))
     return 1 if summary.get("issue") == "rejected" else 0

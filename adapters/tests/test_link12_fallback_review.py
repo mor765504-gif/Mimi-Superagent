@@ -1,12 +1,14 @@
 """Fallback source boundaries through the actual local MCP/Core/HTTP path."""
 import json
+import hashlib
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 from urllib.parse import urlsplit
 from adapters.tests.test_link12_chatgpt import _IntakeHarness
 from adapters.link_intake.tests.test_provider_chatgpt import Transport,Response
-from adapters.link_intake.media_backend import MediaBackend,MediaError
+from adapters.link_intake.media_backend import MediaBackend,MediaError,MediaStageFetcher
+from adapters.link_intake.fetch import FetchError
 from adapters.link_intake.media_validate import validate_media
 from adapters.link_intake.providers.reddit import RedditProvider
 
@@ -14,7 +16,7 @@ BASE=Path(__file__).parents[1]/'link_intake/tests/fixtures'
 class FailedBackend(MediaBackend):
     def run(self,*args,**kwargs):raise MediaError('unavailable')
 class Routes(Transport):
-    def __init__(self,source):super().__init__();self.source=source
+    def __init__(self,source):super().__init__();self.source=source;self.native_source_bytes=None
     def open(self,url,addresses):
         self.calls.append((url,addresses));p=urlsplit(url)
         if p.hostname.endswith('reddit.com'):
@@ -29,7 +31,8 @@ class Routes(Transport):
             value=json.loads(text[start:text.rindex(';')])
             edges=value['entry_data']['PostPage'][0]['graphql']['shortcode_media']['edge_sidecar_to_children']['edges']
             edges[:]=[edges[0],edges[2]]
-            return Response(('<html><script>window._sharedData = '+json.dumps(value)+';</script></html>').encode())
+            self.native_source_bytes=('<html><script>window._sharedData = '+json.dumps(value)+';</script></html>').encode()
+            return Response(self.native_source_bytes)
         return Response((BASE/'instagram/original.png').read_bytes(),headers={'content-type':'image/png'})
 
 class FallbackReviewTests(_IntakeHarness):
@@ -46,13 +49,38 @@ class FallbackReviewTests(_IntakeHarness):
         self.assertTrue(any(f['mime']=='image/jpeg' for f in out['files']))
         self.assertEqual(out['status'],'partial')
     def test_one_decoded_ig_candidate_does_not_prove_missing_webp_source_complete(self):
+        transport=Routes('instagram')
         out,_,_,_=self.exercise(b'unused',url='https://www.instagram.com/p/Leaf_1/',
-            transport=Routes('instagram'),media_backend_factory=FailedBackend)
+            transport=transport,media_backend_factory=FailedBackend)
+        self.assertEqual(len([f for f in out['files'] if f['mime']=='image/png']),1)
+        self.assertEqual(out['status'],'partial')
+        # The captured native source explicitly enumerates two carousel nodes.
+        # A decoded first image does not complete the second, unsupported WEBP.
+        # Preserve the source-backed count and hash instead of labelling it unknown.
+        self.assertEqual(out['completeness']['media'],dict(status='partial',expected=2,observed=1))
+        self.assertIsNotNone(transport.native_source_bytes)
+        self.assertEqual(out['completeness']['source_snapshot_sha256'],
+                         hashlib.sha256(transport.native_source_bytes).hexdigest())
+        self.assertIn('offline_asset_missing:item-02',out['completeness']['missing_reasons'])
+    def test_unadoptable_ig_source_page_keeps_media_coverage_unknown(self):
+        url='https://www.instagram.com/p/Leaf_1/'
+        original_fetch=MediaStageFetcher.fetch;blocked=[]
+        def missing_source(fetcher,candidate,source_url,*,allowed_hosts=None):
+            # Resolution may inspect the page, but this invocation cannot adopt it.
+            if candidate.candidate_id=='original_page' and source_url==url:
+                blocked.append(candidate.candidate_id)
+                raise FetchError('http_failed',http_status=404)
+            return original_fetch(fetcher,candidate,source_url,allowed_hosts=allowed_hosts)
+        with patch.object(MediaStageFetcher,'fetch',missing_source):
+            out,_,_,_=self.exercise(b'unused',url=url,
+                transport=Routes('instagram'),media_backend_factory=FailedBackend)
         self.assertEqual(len([f for f in out['files'] if f['mime']=='image/png']),1)
         self.assertEqual(out['status'],'partial')
         self.assertEqual(out['completeness']['media'],dict(status='unknown',expected=None,observed=1))
         self.assertIn('fallback_source_coverage_unverified',out['completeness']['missing_reasons'])
         self.assertIsNone(out['completeness']['source_snapshot_sha256'])
+        self.assertEqual(blocked,['original_page'])
+        self.assertFalse(any(f['filename']=='Leaf_1-original_page.html' for f in out['files']))
 
 class FallbackSourceProofTests(unittest.TestCase):
     def test_source_descriptor_counts_only_adopted_content_and_preserves_binding(self):

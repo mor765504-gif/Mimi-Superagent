@@ -22,7 +22,7 @@ def asr_response():
 
 
 def visual_response():
-    return reply({'model': 'qwen3-vl-flash', 'usage': {'prompt_tokens': 5, 'completion_tokens': 3},
+    return reply({'model': 'qwen3-vl-plus', 'usage': {'prompt_tokens': 5, 'completion_tokens': 3},
         'choices': [{'message': {'content': json.dumps({'fields': [
             {'name': 'label', 'type': 'text', 'text': 'synthetic frame',
              'value': 'synthetic frame', 'legible': True, 'confidence': 1}], 'tables': []})},
@@ -91,7 +91,7 @@ class VideoFixture:
             audio_source=lambda ref, track_id, asynchronous: ('https://audio.example.org/synthetic.wav'
                 if asynchronous else 'data:audio/wav;base64,' + base64.b64encode(self.audio_bytes).decode()),
             asr_sync_max_duration_s=60, asr_sync_max_bytes=100000, asr_wait_seconds=0,
-            visual_model_id='qwen3-vl-flash', provider_capabilities={'qwen3-vl-flash': {
+            visual_model_id='qwen3-vl-plus', provider_capabilities={'qwen3-vl-plus': {
                 'input_modalities': ['image'], 'protocol': 'openai_chat', 'max_image_bytes': 100000,
                 'max_pixels': 100000, 'max_output_tokens': 1024}})
 

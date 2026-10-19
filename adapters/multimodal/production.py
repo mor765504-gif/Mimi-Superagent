@@ -28,7 +28,12 @@ import httpx
 from adapters.capability_contracts import CapabilityResult, MaterialRef, ProviderJob
 from .providers.bailian import BailianError
 
-MODELS = ('qwen3-vl-flash', 'qwen3-asr-flash', 'qwen3-asr-flash-filetrans')
+# Append-only: MonthlyBudget.validate_state rejects a ledger row whose model_id
+# is absent here, so a retired id must stay listed even after it stops being
+# selected. qwen3-vl-flash was retired upstream (HTTP 404 "Model not exist") and
+# is superseded by qwen3-vl-plus, which PROVIDERS_AUTH.md already named as the
+# account-provided alternative. qwen3-asr-flash / -filetrans are still served.
+MODELS = ('qwen3-vl-flash', 'qwen3-vl-plus', 'qwen3-asr-flash', 'qwen3-asr-flash-filetrans')
 CATEGORIES = ('image', 'video', 'audio')
 BUDGET_REF = 'school:bailian:free-only:200-requests:10800-audio-seconds:v1'
 CREDENTIAL_REF = 'school:bailian:cn-beijing:default'
@@ -1214,8 +1219,8 @@ def load_host_context():
         asr_sync_max_duration_s=60,asr_sync_max_bytes=1024*1024,
         asr_wait_seconds=float(os.environ.get('ASSISTHUB_MM_WAIT_SECONDS','600')),
         asr_poll_interval_s=5,pdf_ocr_enabled=True,
-        visual_model_id='qwen3-vl-flash',ocr_model_id='qwen3-vl-flash',
-        provider_capabilities={'qwen3-vl-flash':dict(input_modalities=['image'],protocol='openai_chat',
+        visual_model_id='qwen3-vl-plus',ocr_model_id='qwen3-vl-plus',
+        provider_capabilities={'qwen3-vl-plus':dict(input_modalities=['image'],protocol='openai_chat',
             max_image_bytes=1024*1024,max_pixels=1024*1024,max_output_tokens=1024)},
         media_tools=MediaTools(registry),frame_budget=4,
         data_category='image',audio_data_category='audio',video_data_category='video')

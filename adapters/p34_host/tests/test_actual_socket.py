@@ -35,7 +35,7 @@ class ActualHostSocketTests(fixture_module.HostTests):
         patcher=patch.object(CoreClient,'__init__',initialize);patcher.start();self.addCleanup(patcher.stop)
         self.bridge=IngressBridge(CoreClient(self.root/'core.sock'),identity={'owner':'owner','chat':'chat','profile':'default','scope':'default'},
             key=b'x'*32,state_dir=self.root/'ingress')
-        self.who={'sender_id':'owner','chat_id':'chat','message_id':'event-1','profile':'default','platform':'lark'}
+        self.who={'sender_id':'owner','chat_id':'chat','message_id':'event-1','profile':'default','platform':'lark','chat_type':'dm'}
 
     async def test_cancel_after_p34_check_before_business_transaction_rejects_commit(self):
         from adapters.p34_host.assisthub_p34_host import BoundResearchPort
@@ -93,7 +93,7 @@ class ActualHostSocketTests(fixture_module.HostTests):
             with patch.dict(os.environ,HERMES_SESSION_PROFILE='default',HERMES_SESSION_USER_ID='owner'):
                 self.assertEqual(plugin.pre_tool_call(tool_name='unbound',args={})['action'],'block')
             tokens=session_context.set_session_vars(platform='lark',profile='default',user_id='owner',
-                chat_id='chat',message_id='native-message')
+                chat_id='chat',message_id='native-message',chat_type='dm')
             try:
                 self.assertIsNone(plugin.pre_llm_call(user_message='authenticated native text'))
                 gate=plugin.pre_tool_call(tool_name=mcp_prefixed_tool_name('public-research','inspect_github'),args={'repo':'org/project'})

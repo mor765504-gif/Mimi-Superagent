@@ -1,3 +1,5 @@
+> 2026-10-19 更正：本文为历史记录，状态标签停留在原日期。当前入口见 [docs/program/NEXT.md](../../../program/NEXT.md) 和 [docs/plans/2026-10-18-vnext18/CONTROL.md](../../2026-10-18-vnext18/CONTROL.md)。
+
 # D0.2 Implementation Plan Index
 
 状态：**PLAN_READY — PRODUCT CODE NOT STARTED**
