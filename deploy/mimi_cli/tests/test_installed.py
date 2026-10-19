@@ -455,7 +455,15 @@ class InstalledConsumerTests(unittest.TestCase):
             'adapters/lark_status/brief.py',
             'adapters/lark_status/card.py',
             'adapters/lark_status/views.py',
-            # DISTRIBUTION_FILES Hermes entries (5)
+            # Shared notification closure merged from main (7).
+            'adapters/notify/__init__.py',
+            'adapters/notify/factory.py',
+            'adapters/notify/lark.py',
+            'adapters/notify/outbox.py',
+            'adapters/notify/receipts.py',
+            'adapters/notify/webhook.py',
+            'deploy/hermes/wecom_cards.py',
+            # DISTRIBUTION_FILES B15 Hermes entries (5)
             'deploy/hermes/plugins/school_ingress/__init__.py',
             'deploy/hermes/plugins/school_ingress/plugin.yaml',
             'deploy/hermes/patch_hermes_student_identity.py',

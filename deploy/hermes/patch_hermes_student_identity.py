@@ -531,6 +531,25 @@ def install(root,*,check=False,platform='feishu'):
     return 'installed; four replacements non-atomic; activation HOLD'
 
 
+def _historical_inbound_source(installed):
+    """Undo exactly B15's validation delta for historical rollback comparison.
+
+    This never installs old code or changes current plugin admission. Historical
+    output must still match one complete template and its hash/command pair.
+    """
+    start=INBOUND_HELPERS.index('    @staticmethod\n    def _hm_student_arguments_valid')
+    end=INBOUND_HELPERS.index('    def _hm_student_blocked',start)
+    candidate=_once(installed,INBOUND_HELPERS[start:end],'')
+    candidate=_once(candidate,
+        '        if (parsed is None or parsed[0] not in STUDENT_NATIVE_COMMANDS or\n'
+        '                not self._hm_student_arguments_valid(parsed[0], parsed[1])):\n',
+        '        if parsed is None or parsed[0] not in STUDENT_NATIVE_COMMANDS:\n')
+    return _once(candidate,
+        '                expected = self._hm_student_receipt_state(outcome.receipt)\n',
+        '                expected = ("unknown" if outcome.receipt.get("status") in ("failed", "unavailable") else\n'
+        '                            "refused" if outcome.receipt.get("applied") is False else "completed")\n')
+
+
 def rollback(root,*,check=False):
     root=Path(root).absolute();backup=root/BACKUP
     manifest=json.loads(_path(root,BACKUP+'/manifest.json').read_text())
@@ -547,8 +566,9 @@ def rollback(root,*,check=False):
         # Current output is accepted above; historical output must match one
         # installer version's exact callback hash AND command gate together.
         if relative=='gateway/run_inbound.py' and installed.count(SCHOOL_PLUGIN_SHA256)==1:
+            historical_source=_historical_inbound_source(installed)
             for historical,commands in HISTORICAL_SCHOOL_PLUGIN_SHA256:
-                candidate=installed.replace(SCHOOL_PLUGIN_SHA256,historical,1)
+                candidate=historical_source.replace(SCHOOL_PLUGIN_SHA256,historical,1)
                 candidate=candidate.replace('STUDENT_NATIVE_COMMANDS',commands)
                 accepted.add(_digest(candidate.encode()))
         if record['installed'] not in accepted:

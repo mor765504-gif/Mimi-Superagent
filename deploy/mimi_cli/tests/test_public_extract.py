@@ -115,7 +115,9 @@ print(json.dumps(origins, sort_keys=True))
             self.base/'install/profiles/synthetic/plugins'/plugin/name:
                 (self.destination/'deploy/hermes/plugins'/plugin/name).read_bytes()
             for plugin,name in profile_members})
-        self.assertEqual(len(compiled), 216)
+        self.assertEqual(len(PATHS), 217)
+        self.assertEqual(len(set(PATHS)), len(PATHS))
+        self.assertEqual(len(compiled), 223)
         self.assertEqual(compiled, expected_compiled)
         for name in PLUGIN_FILES:
             self.assertEqual(compiled[self.base/'install/profiles/synthetic/plugins/mimi_memory'/name],
