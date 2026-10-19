@@ -54,6 +54,11 @@ def configured_bridge(*,socket_path=None,scope_verifier=None,timeout=10.0):
     owner=os.environ.get('ASSISTHUB_WECOM_OWNER_USERID','').strip()
     if owner and not any(b.get('platform')=='wecom' for b in bindings):
         chat=cfg.get('wecom_chat_id') or os.environ.get('ASSISTHUB_WECOM_CHAT_ID')
+        # WeComAdapter._on_message uses the sender as chat_id for owner DMs
+        # without chatid. The gateway hook builds this bridge too; the MCP
+        # launcher's chat env is not present in the gateway process. Derive only
+        # the same owner DM binding from operator config, never from message text.
+        if chat is None:chat=owner
         if not isinstance(chat,str) or not chat.strip():raise ValueError('wecom_chat_id_required')
         binding=dict(platform='wecom',sender_id=owner,chat_id=chat)
         if binding not in bindings:bindings.append(binding)
