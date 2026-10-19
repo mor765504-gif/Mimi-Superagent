@@ -26,6 +26,7 @@ from assisthub_core.service_host import SERVICE_OPS, HOST_ONLY_OPS
 from adapters.secretary_school.turn_auth import TurnSigner, TurnVerifier
 from adapters.secretary_school.school_commands import parse_command
 from adapters.secretary_school.core_port import student_create_request_key
+from adapters.secretary_school.tests.trusted_probe_fixture import system_probe_command
 from adapters.google_sources import gmail, watch, mail_processing, semantic_mail
 from core.tests.test_mail_interpretation_wiring import NOW, ACCOUNT, SyntheticGoogle, message
 from assisthub_core.usage.normalize import from_generic_usage
@@ -405,7 +406,7 @@ class CompositionRuntime:
             core_turn_key_file=str(self.root/'turn.key'),owner='owner',chat='chat',student_pack=self.pack,
             provider_env_file=str(self.root/'provider.env'),
             release=dict(root=str(self.root/'release'),targets={},hermes_python=sys.executable,
-                         hermes_source=str(self.root/'unused-hermes'),tools=[],scenario_command=['/usr/bin/true']),
+                         hermes_source=str(self.root/'unused-hermes'),tools=[],scenario_command=system_probe_command('true')),
             core=dict(db=str(self.root/'db'),blobs=str(self.root/'blobs'),socket=str(self.root/'c.sock'),host_socket=str(self.root/'h.sock')),
             moodle_gateway=dict(owner_ref='owner',chat_ref='chat',site_ref=self.school['site_ref'],account_ref=self.school['account_ref'],
                 delivery_binding=None,spool_dir=str(self.root/'spool'),limits={'max_file_bytes':1024}),
