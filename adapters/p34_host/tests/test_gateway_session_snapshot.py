@@ -1,7 +1,7 @@
 """Offline regression through the real Hermes 0.21.4 adapter/session boundary.
 
-Run with the read-only snapshot first on PYTHONPATH. Core and persistence are
-real; only the Core socket transport and operator file locations are replaced.
+Set HERMES_SOURCE_ROOT to the read-only snapshot. Core and persistence are real;
+only the Core socket transport and operator file locations are replaced.
 """
 import asyncio
 import contextvars
@@ -14,14 +14,15 @@ from unittest.mock import patch
 
 from adapters.p34_host.tests import test_g2_identity_boundary as g2_tests
 
-SNAPSHOT = Path.home() / 'Documents/Workspace/control-plane/refs/hermes-agent-hk-20261017'
+SNAPSHOT = Path(os.environ['HERMES_SOURCE_ROOT']).expanduser() if os.environ.get('HERMES_SOURCE_ROOT') else None
 
 
-@unittest.skipUnless((SNAPSHOT / 'gateway/run.py').is_file(), 'Hermes snapshot unavailable')
+@unittest.skipUnless(SNAPSHOT, 'HERMES_SOURCE_ROOT not provided; needs the real Hermes gateway source')
 class GatewaySessionSnapshotTests(unittest.TestCase):
     setUp = g2_tests.G2IdentityBoundaryTests.setUp
 
     def prepare(self, *, gateway_chat=False):
+        self.assertTrue((SNAPSHOT / 'gateway/run.py').is_file(), 'HERMES_SOURCE_ROOT must contain gateway/run.py')
         sys.path.insert(0, str(SNAPSHOT))
         self.addCleanup(sys.path.remove, str(SNAPSHOT))
         from gateway.config import GatewayConfig, Platform, PlatformConfig
