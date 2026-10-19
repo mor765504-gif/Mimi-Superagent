@@ -800,6 +800,34 @@ class RevertibleDomainContractFake(DomainContractFake):
         self.state='QUARANTINED';self.events.append('postactivation_quarantine')
 
 
+class QuarantinableMMGuardFake(DomainContractFake):
+    """B05 receipt identity, epoch revocation and idempotency; no real MM proof."""
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.latest=None;self.revoked_epoch=None;self.leases={};self.busy=False
+        self.quarantine_calls=0
+
+    def activate(self, receipt):
+        result=super().activate(receipt)
+        self.latest=receipt;self.active_epoch=self.epoch;self.revoked_epoch=None
+        self.leases={'synthetic-lease':object()}
+        return result
+
+    def quarantine(self, receipt):
+        self.quarantine_calls+=1
+        if receipt is not self.latest or self.latest is None:
+            raise ValueError('mm_invalid_quarantine_receipt')
+        if self.busy:raise ValueError('mm_snapshot_busy')
+        if self.epoch!=(self.revoked_epoch or self.active_epoch):
+            raise ValueError('mm_quarantine_epoch_changed')
+        if self.state!=('QUARANTINED' if self.revoked_epoch else 'READY'):
+            raise ValueError('mm_invalid_quarantine_receipt')
+        if self.revoked_epoch is None:
+            self.revoked_epoch=self.epoch+'-revoked';self.epoch=self.revoked_epoch
+            self.state='QUARANTINED';self.leases.clear()
+        return self.status()
+
+
 class IngressContractFake:
     """Explicit host ingress fake; no B01/B02 acceptance claimed."""
     def __init__(self, *, fail_exit=False, fail_ready=False):
@@ -1518,7 +1546,7 @@ class FullRecoveryTests(unittest.TestCase):
         ports['delivery'].quarantine=fail
         result=restore_full_isolated(self.snap,self.target,ports=ports)
         self.assert_failed_recovery(result)
-        self.assertEqual(result['activated_unrevertable'],['multimodal'])
+        self.assertEqual(result['activated_unrevertable'],['multimodal','delivery'])
         self.assertEqual(result['rollback_errors'],[dict(domain='delivery',operation='quarantine',reason='quarantine_failed',
             exception_type='ValueError',message='quarantine_failed')])
         self.assertEqual(ports['delivery'].state,'READY')
@@ -1557,6 +1585,293 @@ class FullRecoveryTests(unittest.TestCase):
         self.assert_postactivation_rollback(result,ports)
         self.assertIn('store_epoch_changed',result['domain_blockers']['multimodal'])
         self.assertEqual(result['rollback_errors'],[])
+
+    def mm_port_with_fake_guard(self, ports, *, reversible=True):
+        from deploy.mimi_cli.recovery import MultimodalRecoveryPort
+        original=ports['multimodal']
+        guard=(QuarantinableMMGuardFake('multimodal',original.data_root,original.control_root)
+               if reversible else original)
+        port=MultimodalRecoveryPort(original.data_root,control_root=original.control_root,
+                                    eligibility=lambda status:dict(guard.proofs))
+        port._guard=guard
+        ports['multimodal']=port
+        return port,guard
+
+    def check_mm_quarantine_rollback(self, phase, *, error=None, reversible=True):
+        from deploy.mimi_cli import recovery
+        self.snapshot_full();ports=self.ports(restored=True)
+        port,guard=self.mm_port_with_fake_guard(ports,reversible=reversible)
+        order=[]
+        for name,p in ports.items():
+            activate=p.activate
+            def record(receipt,name=name,activate=activate):
+                order.append(name)
+                result=activate(receipt)
+                if name=='multimodal':
+                    if error=='mm_invalid_quarantine_receipt':guard.latest=object()
+                    elif error=='mm_quarantine_epoch_changed':guard.epoch+='-foreign'
+                    elif error=='mm_snapshot_busy':guard.busy=True
+                    if phase=='activation':raise ValueError('mm_activation_readback_failed')
+                return result
+            p.activate=record
+        status=ports['delivery'].status
+        def fail_readback():
+            if guard.activated:raise ValueError('delivery_final_readback_failed')
+            return status()
+        write=recovery._write_bytes
+        def fail_completion(path,raw,owned):
+            if Path(path)==self.target/'recovery-complete.json':
+                raise OSError('completion_failure')
+            return write(path,raw,owned)
+        if phase=='readback':ports['delivery'].status=fail_readback
+        if phase=='ingress':
+            ports['mail'].ingress_fence=ports['spool'].ingress_fence=IngressContractFake(fail_exit=True)
+        with patch.object(recovery,'_write_bytes',side_effect=fail_completion if phase=='completion' else write):
+            result=recovery.restore_full_isolated(self.snap,self.target,ports=ports)
+        self.assert_failed_recovery(result)
+        self.assertEqual(order,[n for n in recovery.FULL_DOMAINS if n!='multimodal']+['multimodal'])
+        self.assertTrue(guard.activated);self.assertNotIn('abort',guard.events)
+        if reversible:
+            self.assertTrue(callable(getattr(port,'quarantine',None)))
+            self.assertEqual(guard.quarantine_calls,1)
+            if error:
+                self.assertEqual(result['activated_unrevertable'],['multimodal'])
+                self.assertEqual(result['rollback_errors'],[dict(domain='multimodal',operation='quarantine',
+                    reason=error,exception_type='ValueError',message=error)])
+                self.assertEqual(guard.state,'READY')
+            else:
+                self.assertEqual(result['activated_unrevertable'],[])
+                self.assertEqual(result['rollback_errors'],[])
+                self.assertEqual(guard.state,'QUARANTINED');self.assertEqual(guard.leases,{})
+                self.assertNotEqual(guard.epoch,guard.active_epoch)
+                # The same exact ReadyReceipt remains idempotent after revocation.
+                epoch=guard.epoch
+                self.assertEqual(port.quarantine(guard.latest)['store_epoch'],epoch)
+        else:
+            self.assertIsNone(getattr(port,'quarantine',None))
+            self.assertEqual(result['activated_unrevertable'],['multimodal'])
+            self.assertEqual(result['rollback_errors'],[]);self.assertEqual(guard.state,'READY')
+        for name,p in ports.items():
+            if name!='multimodal':
+                self.assertEqual(p.state,'QUARANTINED')
+                self.assertIn('postactivation_quarantine',p.events)
+
+    def test_mm_quarantine_after_other_domain_final_readback_failure(self):
+        self.check_mm_quarantine_rollback('readback')
+
+    def test_mm_quarantine_after_activation_commit_readback_failure(self):
+        self.check_mm_quarantine_rollback('activation')
+
+    def test_mm_quarantine_after_completion_failure(self):
+        self.check_mm_quarantine_rollback('completion')
+
+    def test_mm_quarantine_after_ingress_exit_failure(self):
+        self.check_mm_quarantine_rollback('ingress')
+
+    def test_mm_quarantine_invalid_receipt_reports_unrevertable(self):
+        self.check_mm_quarantine_rollback('completion',error='mm_invalid_quarantine_receipt')
+
+    def test_mm_quarantine_changed_epoch_reports_unrevertable(self):
+        self.check_mm_quarantine_rollback('completion',error='mm_quarantine_epoch_changed')
+
+    def test_mm_quarantine_snapshot_busy_reports_unrevertable(self):
+        self.check_mm_quarantine_rollback('completion',error='mm_snapshot_busy')
+
+    def test_mm_quarantine_unexpected_exception_reports_unrevertable(self):
+        from deploy.mimi_cli import recovery
+        self.snapshot_full();ports=self.ports(restored=True)
+        port,guard=self.mm_port_with_fake_guard(ports)
+        ports['mail'].ingress_fence=ports['spool'].ingress_fence=IngressContractFake(fail_exit=True)
+        with patch.object(guard,'quarantine',side_effect=RuntimeError('unexpected_quarantine_failure')) as action:
+            result=recovery.restore_full_isolated(self.snap,self.target,ports=ports)
+        self.assert_failed_recovery(result);action.assert_called_once_with(guard.latest)
+        self.assertEqual(result['activated_unrevertable'],['multimodal'])
+        self.assertEqual(result['rollback_errors'],[dict(domain='multimodal',operation='quarantine',
+            reason='RuntimeError',exception_type='RuntimeError',message='unexpected_quarantine_failure')])
+        self.assertEqual(guard.state,'READY')
+        self.assertTrue(all(p.state=='QUARANTINED' for n,p in ports.items() if n!='multimodal'))
+
+    def test_mm_port_without_quarantine_activates_last_and_reports_unrevertable(self):
+        self.check_mm_quarantine_rollback('completion',reversible=False)
+
+    def test_mm_port_noncallable_quarantine_is_not_exposed(self):
+        ports=self.ports(restored=True)
+        port,guard=self.mm_port_with_fake_guard(ports)
+        guard.quarantine='unsupported'
+        self.assertIsNone(getattr(port,'quarantine',None))
+
+    def check_mm_preactivation(self, *, extra_blocker=False, changed=None, final_blocker=False):
+        from deploy.mimi_cli import recovery
+        self.snapshot_full();ports=self.ports(restored=True)
+        port,guard=self.mm_port_with_fake_guard(ports)
+        status=port.status;ready_reads=0
+        def readback():
+            nonlocal ready_reads
+            value=status()
+            if value['state']=='READY_TO_ACTIVATE':
+                value['blockers']=['mm_recovery_quarantined']
+                if extra_blocker:value['blockers'].append('mm_restore_commit_incomplete')
+                if changed:value[changed]+='-foreign'
+            elif value['state']=='READY':
+                ready_reads+=1
+                if final_blocker and ready_reads>=2:value['blockers']=['mm_recovery_quarantined']
+            return value
+        port.status=readback
+        result=recovery.restore_full_isolated(self.snap,self.target,ports=ports)
+        if extra_blocker or changed:
+            self.assert_failed_recovery(result)
+            self.assertEqual(result['reason'],'full_recovery_domains_blocked')
+            self.assertIn('host_domain_blocked',result['domain_blockers']['multimodal'])
+            if changed:
+                issue='store_epoch_changed' if changed=='store_epoch' else 'store_identity_changed'
+                self.assertIn(issue,result['domain_blockers']['multimodal'])
+            self.assertTrue(all(not getattr(p,'activated',guard.activated) for p in ports.values()))
+            self.assertIn('abort',guard.events);self.assertEqual(guard.quarantine_calls,0)
+        elif final_blocker:
+            self.assert_failed_recovery(result)
+            self.assertEqual(result['reason'],'full_recovery_readback_blocked')
+            self.assertEqual(result['domain_blockers']['multimodal'],['host_domain_blocked'])
+            self.assertTrue(guard.activated);self.assertEqual(guard.quarantine_calls,1)
+            self.assertTrue(all(p.state=='QUARANTINED' for n,p in ports.items() if n!='multimodal'))
+        else:
+            self.assertEqual(result['state'],'restored_full_local',result)
+            self.assertTrue(guard.activated);self.assertEqual(guard.state,'READY')
+            self.assertGreaterEqual(ready_reads,2);self.assertEqual(guard.quarantine_calls,0)
+        if extra_blocker or changed or final_blocker:
+            self.assertEqual(guard.state,'QUARANTINED')
+            self.assertEqual(result['activated_unrevertable'],[])
+            self.assertEqual(result['rollback_errors'],[])
+
+    def test_mm_preactivation_only_quarantined_blocker_allows_activation(self):
+        self.check_mm_preactivation()
+
+    def test_mm_preactivation_extra_blocker_prevents_activation(self):
+        self.check_mm_preactivation(extra_blocker=True)
+
+    def test_mm_preactivation_changed_epoch_prevents_activation(self):
+        self.check_mm_preactivation(changed='store_epoch')
+
+    def test_mm_preactivation_changed_store_id_prevents_activation(self):
+        self.check_mm_preactivation(changed='store_id')
+
+    def test_mm_final_quarantined_blocker_rolls_back_activation(self):
+        self.check_mm_preactivation(final_blocker=True)
+
+    def test_mm_quarantined_blocker_exception_is_domain_state_and_binding_specific(self):
+        from deploy.mimi_cli import recovery
+        value=dict(state='READY_TO_ACTIVATE',store_id='store',store_epoch='epoch',
+                   authority_state='current',blockers=['mm_recovery_quarantined'],
+                   **{key:True for key in recovery._PROOFS})
+        cases=[dict(domain=name) for name in recovery.FULL_DOMAINS if name!='multimodal']
+        cases += [dict(domain='multimodal',state=state) for state in ('QUARANTINED','RECONCILING','READY')]
+        cases += [dict(domain='multimodal',epoch=None),dict(domain='multimodal',store_id=None),
+                  dict(domain='multimodal',preactivation=False)]
+        for case in cases:
+            with self.subTest(**case):
+                status=dict(value,state=case.get('state',value['state']))
+                options=dict(domain='multimodal',epoch='epoch',store_id='store',preactivation=True)
+                options.update({k:v for k,v in case.items() if k!='state'})
+                self.assertIn('host_domain_blocked',recovery._domain_blockers(status,**options))
+
+    @contextmanager
+    def selected_real_mm(self):
+        """Use the explicit B05 PYTHONPATH source, otherwise this checkout's baseline."""
+        import importlib.util
+        import sys
+        import adapters.multimodal.production as baseline
+        repo=Path(__file__).resolve().parents[3]
+        candidates=[Path(entry)/'adapters/multimodal/production.py'
+                    for entry in os.environ.get('PYTHONPATH','').split(os.pathsep)
+                    if entry and Path(entry).resolve()!=repo]
+        source=next((p for p in candidates if p.is_file()),None)
+        if source is None:
+            yield baseline
+            return
+        alias='adapters.multimodal.b14_quarantine_b05'
+        spec=importlib.util.spec_from_file_location(alias,source)
+        module=importlib.util.module_from_spec(spec)
+        with patch.dict(sys.modules,{alias:module}):
+            spec.loader.exec_module(module)
+            with patch.object(baseline,'MMJobStore',module.MMJobStore):yield module
+
+    def check_real_mm_completion_failure(self, *, capability, epoch_changed=False):
+        from deploy.mimi_cli import recovery
+        with self.selected_real_mm() as module:
+            supported=callable(getattr(module.MMRecoveryGuard,'quarantine',None))
+            if supported!=capability:
+                self.skipTest('CAPABILITY: selected B05 guard '+('has quarantine; baseline-only case'
+                    if supported else 'has no quarantine; requires B05 #322 API'))
+            source_ports=self.ports();data=source_ports['multimodal'].data_root
+            (data/'receipts.json').unlink()
+            live=recovery.MultimodalRecoveryPort(data,control_root=source_ports['multimodal'].control_root)
+            live.guard.initialize_live();trusted_store_id=live.guard.status()['store_id']
+            source_ports['multimodal']=live
+            with install_fence(self.root) as fence:
+                backed=recovery.backup_full(self.root,self.snap,ports=source_ports,fence=fence)
+            self.assertEqual(backed['state'],'backed_up_full',backed)
+            ports=self.ports(restored=True)
+            port=recovery.MultimodalRecoveryPort(ports['multimodal'].data_root,
+                control_root=ports['multimodal'].control_root,
+                eligibility=lambda status:{k:True for k in recovery._PROOFS})
+            ports['multimodal']=port
+            prepare=port.prepare_restore;write=recovery._write_bytes
+            observed={};order=[]
+            def host_fixture(target,*,owned):
+                prepare(target,owned=owned)
+                # Synthetic current-host provisioning, never archived authority.
+                port.guard.initialize_live()
+                with port.guard._control() as head:head['store_id']=trusted_store_id
+            for name,p in ports.items():
+                action=p.activate
+                def record(receipt,name=name,action=action):
+                    order.append(name)
+                    result=action(receipt)
+                    if name=='multimodal':
+                        observed.update(receipt=receipt,epoch=port.guard.status()['store_epoch'])
+                    return result
+                p.activate=record
+            def fail(path,raw,owned):
+                if Path(path)==self.target/'recovery-complete.json':
+                    self.assertEqual(port.guard.status()['state'],'READY')
+                    if epoch_changed:
+                        with port.guard._control() as head:head['store_epoch']='f'*32
+                    raise OSError('completion_failure')
+                return write(path,raw,owned)
+            with patch.object(port,'prepare_restore',side_effect=host_fixture), \
+                 patch.object(recovery,'_write_bytes',side_effect=fail):
+                result=recovery.restore_full_isolated(self.snap,self.target,ports=ports)
+            self.assert_failed_recovery(result)
+            self.assertEqual(result['reason'],'OSError')
+            self.assertEqual(order,[n for n in recovery.FULL_DOMAINS if n!='multimodal']+['multimodal'])
+            status=port.guard.status()
+            if capability and not epoch_changed:
+                self.assertEqual(status['state'],'QUARANTINED')
+                self.assertNotEqual(status['store_epoch'],observed['epoch'])
+                self.assertEqual(result['activated_unrevertable'],[])
+                self.assertEqual(result['rollback_errors'],[])
+                with port.guard._control() as head:self.assertEqual(head['leases'],{})
+                self.assertEqual(port.quarantine(observed['receipt'])['store_epoch'],status['store_epoch'])
+            else:
+                self.assertEqual(status['state'],'READY')
+                self.assertEqual(result['activated_unrevertable'],['multimodal'])
+                if epoch_changed:
+                    self.assertEqual(status['store_epoch'],'f'*32)
+                    self.assertEqual(result['rollback_errors'],[dict(domain='multimodal',operation='quarantine',
+                        reason='MMRecoveryError',exception_type='MMRecoveryError',
+                        message='mm_quarantine_epoch_changed')])
+                else:
+                    self.assertIsNone(getattr(port,'quarantine',None))
+                    self.assertEqual(result['rollback_errors'],[])
+            self.assertTrue(all(p.state=='QUARANTINED' for n,p in ports.items() if n!='multimodal'))
+
+    def test_real_b05_quarantine_completion_failure_rotates_epoch(self):
+        self.check_real_mm_completion_failure(capability=True)
+
+    def test_real_b05_quarantine_rejects_changed_epoch(self):
+        self.check_real_mm_completion_failure(capability=True,epoch_changed=True)
+
+    def test_real_baseline_mm_without_quarantine_reports_unrevertable(self):
+        self.check_real_mm_completion_failure(capability=False)
 
     def test_real_b05_full_absent_target_begin_copy_reconcile_chain(self):
         import importlib.util

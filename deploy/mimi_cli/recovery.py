@@ -864,7 +864,7 @@ def _domain_manifest(value, domain):
     return json.loads(json.dumps(value, allow_nan=False))
 
 
-def _domain_blockers(value, *, epoch=None, store_id=None, preactivation=False):
+def _domain_blockers(value, *, domain=None, epoch=None, store_id=None, preactivation=False):
     if not isinstance(value, dict):
         return ['host_status_invalid']
     blockers = []
@@ -877,7 +877,17 @@ def _domain_blockers(value, *, epoch=None, store_id=None, preactivation=False):
         blockers.append('store_identity_changed')
     for key in _PROOFS:
         if value.get(key) is not True: blockers.append(key + '_unproved')
-    if value.get('blockers'):
+    host_blockers = value.get('blockers')
+    # B05 status() reports mm_recovery_quarantined for every non-READY state
+    # (adapters/multimodal/production.py:850), including READY_TO_ACTIVATE.
+    # Only this bound MM preactivation state can waive that sole blocker.
+    pending_mm_activation = (preactivation and domain == 'multimodal'
+        and value.get('state') == 'READY_TO_ACTIVATE'
+        and _text(epoch) and value.get('store_epoch') == epoch
+        and _text(store_id) and value.get('store_id') == store_id
+        and isinstance(host_blockers, (list, tuple, set, frozenset))
+        and bool(host_blockers) and all(code == 'mm_recovery_quarantined' for code in host_blockers))
+    if host_blockers and not pending_mm_activation:
         blockers.append('host_domain_blocked')
     return blockers
 
@@ -1080,6 +1090,8 @@ def restore_full_isolated(snapshot_dir, target_root, *, ports, deadline=None):
                     action, token = values[name].abort, tickets[name]
                 action(token)
             except Exception as exc:
+                if name in activated:
+                    unrevertable.append(name)
                 rollback_error(operation, exc, name)
                 report.setdefault('domain_blockers', {}).setdefault(name, []).append(operation+'_requires_host_reconciliation')
         if target is None:
@@ -1162,7 +1174,7 @@ def restore_full_isolated(snapshot_dir, target_root, *, ports, deadline=None):
             _before_deadline(deadline)
             ready[name] = (values[name].reconcile(tickets[name]),None)
             status = values[name].status()
-            issues = _domain_blockers(status, epoch=restoring[name]['store_epoch'],
+            issues = _domain_blockers(status, domain=name, epoch=restoring[name]['store_epoch'],
                                       store_id=restoring[name]['store_id'], preactivation=True)
             if issues: blockers[name] = issues
             ready[name] = (ready[name][0], status.get('store_epoch') if isinstance(status, dict) else None)
@@ -1173,7 +1185,7 @@ def restore_full_isolated(snapshot_dir, target_root, *, ports, deadline=None):
         for name in FULL_DOMAINS:
             active_domain = name
             _before_deadline(deadline)
-            issues = _domain_blockers(values[name].status(), epoch=ready[name][1],
+            issues = _domain_blockers(values[name].status(), domain=name, epoch=ready[name][1],
                                       store_id=restoring[name]['store_id'], preactivation=True)
             if issues: blockers[name] = issues
             for logical, row in checked['domains'][name]['files'].items():
@@ -1187,9 +1199,10 @@ def restore_full_isolated(snapshot_dir, target_root, *, ports, deadline=None):
         ingress_ready = getattr(values['mail'].ingress_fence, 'check_ready', None)
         if callable(ingress_ready): ingress_ready(deadline=deadline)
         _before_deadline(deadline)
-        # Stable partition: all ports promising quarantine(receipt) go first.
+        # Keep MM last even when a newer B05 guard can quarantine activation.
+        # Other domains retain their stable reversible-first partition.
         activation_order = sorted(FULL_DOMAINS,
-            key=lambda n: not callable(getattr(values[n], 'quarantine', None)))
+            key=lambda n: (n == 'multimodal', not callable(getattr(values[n], 'quarantine', None))))
         for name in activation_order:
             active_domain = name
             _before_deadline(deadline)
@@ -1197,7 +1210,7 @@ def restore_full_isolated(snapshot_dir, target_root, *, ports, deadline=None):
             # An exception may follow the commit (including activate's own
             # status readback). Treat an attempted activation conservatively.
             activated.append(name)
-            issues = _domain_blockers(values[name].activate(receipt), epoch=epoch,
+            issues = _domain_blockers(values[name].activate(receipt), domain=name, epoch=epoch,
                                       store_id=restoring[name]['store_id'])
             if issues:
                 blockers[name] = issues
@@ -1206,7 +1219,7 @@ def restore_full_isolated(snapshot_dir, target_root, *, ports, deadline=None):
         # ports must still fail closed through the same rollback path.
         for name in FULL_DOMAINS:
             active_domain = name
-            issues = _domain_blockers(values[name].status(), epoch=ready[name][1],
+            issues = _domain_blockers(values[name].status(), domain=name, epoch=ready[name][1],
                                       store_id=restoring[name]['store_id'])
             if issues: blockers[name] = issues
             for logical, row in checked['domains'][name]['files'].items():
@@ -1356,6 +1369,13 @@ class MultimodalRecoveryPort:
             self._guard = MMJobStore(_directory(self.data_root),
                 control_root=_directory(self.control_root)).recovery_guard()
         return self._guard
+
+    @property
+    def quarantine(self):
+        # B14 can land before B05's reversible activation API. Do not advertise
+        # a rollback promise for baseline guards; preserve receipt identity.
+        action = getattr(self.guard, 'quarantine', None)
+        return action if callable(action) else None
 
     def prepare_restore(self, target, *, owned):
         target = _directory(target)
