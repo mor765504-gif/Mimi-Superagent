@@ -13,6 +13,7 @@ import fcntl
 import hashlib
 import http.server
 import json
+import math
 import os
 import pathlib
 import stat
@@ -22,6 +23,16 @@ import uuid
 from .cache import ID_RE, SNAPSHOT_TTL, SnapshotStore
 from .delivery_recovery import ReleaseBinding, _canonical, _text, snapshot_material
 from .signer import LINK_TTL
+
+
+_LOCATOR_RETENTION_SECONDS = 24 * 60 * 60
+
+
+def _observed_time(value):
+    if (isinstance(value, bool) or not isinstance(value, (int, float))
+            or not math.isfinite(value) or value < 0):
+        raise ValueError('authority_observed_time_invalid')
+    return value
 
 
 @contextmanager
@@ -143,7 +154,8 @@ class ShareAuthorityState:
                 _atomic_json(dfd, '.initialized', dict(version=1), absent=True)
                 epoch = uuid.uuid4().hex
                 _atomic_json(dfd, 'state.json', dict(version=2, principal=principal,
-                    epoch=epoch, used_epochs=[epoch], locator_epochs={}, revocations={}), absent=True)
+                    epoch=epoch, used_epochs=[epoch], locator_epochs={}, revocations={},
+                    max_observed_time=0), absent=True)
 
     def _read(self, dfd):
         row = _read_json(dfd, 'state.json')
@@ -152,6 +164,8 @@ class ShareAuthorityState:
             raise ValueError('authority_state_identity_invalid')
         if _read_json(dfd, '.initialized') != dict(version=1):
             raise ValueError('authority_initialization_invalid')
+        # Existing version-2 states gain the high-water mark on their next write.
+        _observed_time(row.setdefault('max_observed_time', 0))
         epochs = row.get('used_epochs')
         if (not isinstance(epochs, list) or not epochs
                 or any(not isinstance(e, str) or len(e) != 32
@@ -178,6 +192,21 @@ class ShareAuthorityState:
                 raise ValueError('authority_revocation_invalid')
         return row
 
+    def _write(self, dfd, row, *, now):
+        # Caller holds the same flock used for registration, rotation and revoke.
+        now = _observed_time(now)
+        maximum = row['max_observed_time']
+        if now >= maximum:
+            cutoff = now - _LOCATOR_RETENTION_SECONDS
+            for sid, issued in list(row['locator_epochs'].items()):
+                retained = {exp: epoch for exp, epoch in issued.items() if int(exp) >= cutoff}
+                if retained:
+                    row['locator_epochs'][sid] = retained
+                else:
+                    del row['locator_epochs'][sid]
+        row['max_observed_time'] = max(maximum, now)
+        _atomic_json(dfd, 'state.json', row)
+
     def current_epoch(self) -> str:
         with _locked(self.root) as dfd:
             return self._read(dfd)['epoch']
@@ -193,7 +222,7 @@ class ShareAuthorityState:
             row['epoch'] = epoch
             row['used_epochs'].append(epoch)
             row['rotation_reason'] = reason
-            _atomic_json(dfd, 'state.json', row)
+            self._write(dfd, row, now=time.time())
             return epoch
 
     def revoke(self, snapshot_id: str, *, reason: str) -> None:
@@ -204,7 +233,7 @@ class ShareAuthorityState:
             row = self._read(dfd)
             if snapshot_id not in row['revocations']:
                 row['revocations'][snapshot_id] = dict(reason=reason)
-                _atomic_json(dfd, 'state.json', row)
+            self._write(dfd, row, now=time.time())
 
     def revocation(self, snapshot_id: str, material_ref: dict | None = None) -> bool | None:
         try:
@@ -250,14 +279,19 @@ class ShareReleaseAuthority:
             if operation == 'download':
                 # The trusted signer must use this same clock instant and the
                 # standard LINK_TTL. Never register a locator in the callback.
-                at = datetime.fromtimestamp(self.clock(), timezone.utc)
+                now = _observed_time(self.clock())
+                at = datetime.fromtimestamp(now, timezone.utc)
                 exp = str(int((at + LINK_TTL).timestamp()))
                 issued = row['locator_epochs'].setdefault(snapshot_id, {})
                 if exp in issued and issued[exp] != row['epoch']:
                     raise PermissionError('locator_exp_already_used')
-                if exp not in issued:
-                    issued[exp] = row['epoch']
-                    _atomic_json(dfd, 'state.json', row)
+                # Once collected, an exp must never be reintroduced after a
+                # large clock rollback: its prior epoch can no longer be known.
+                if (exp not in issued
+                        and int(exp) < row['max_observed_time'] - _LOCATOR_RETENTION_SECONDS):
+                    raise PermissionError('locator_exp_already_used')
+                issued[exp] = row['epoch']
+                self.state._write(dfd, row, now=now)
             return binding
 
     def _binding(self, meta, epoch, *, operation, content_sha256=None,

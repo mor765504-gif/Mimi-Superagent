@@ -135,10 +135,26 @@ def make_download_context(store: SnapshotStore, authority: ShareReleaseAuthority
   恢复完成必须调用 `rotate_epoch(reason='restore')`；不要把恢复目录当成新 store 启动。
 - 旧 URL 格式不携带 epoch。签发记录存于 `authority/state.json`（schema version 2）
   的 `locator_epochs[snapshot_id][str(exp)] = epoch`，与 epoch/撤权共用锁及耐久写入；
-  不写快照 meta，不改 `cache.py`。轮换保留旧记录，旧 URL 的记录 epoch 与当前 epoch
+  不写快照 meta，不改 `cache.py`。轮换保留尚不满足下述清理条件的旧记录，旧 URL 的记录 epoch 与当前 epoch
   不同，HTTP 回调拒绝。记录缺失/损坏同样拒绝，接收 URL 不自动补登记。
   本轮早期 version 1 时间屏障状态不自动升级或清空；构造端口时显式报错，需宿主受控
   迁移并保留 epoch 历史/撤权，不能删除状态重建。初始化标记继续用 version 1。
+- 签发记录保留宽限固定为 `_LOCATOR_RETENTION_SECONDS = 24 * 60 * 60`（24 小时）。
+  签发登记（含重复登记）、轮换和 revoke（含幂等重复调用）在同一 flock 内执行清理及
+  原子状态写入：仅删除 `exp < now - 86400` 的记录，等于边界、宽限内已过期及未过期
+  的记录保留；空的 snapshot 映射一并移除，不清理 epoch 历史、撤权或规范回执。
+  `now` 在签发时取本次固定的 `authority.clock()`，轮换和 revoke 时取 `time.time()`；
+  宿主应提供一致的可信时钟基准。只读查询及下载回调不触发清理。
+  schema version 2 新增 `max_observed_time`，记录上述状态写入观察到的最大 Unix 秒数，
+  以 `max(历史最大值, now)` 持久化；初始值为 0。既有 version 2 缺此字段时按 0 读取，
+  下一次状态写入补存，不清空记录；显式非法值（非有限、负数、bool 或非数值）拒绝。
+  当 `now < max_observed_time` 时不清理任何条目，最大值不回退；时钟恢复到最大值或更大
+  后才允许再次清理。为防止清理后大幅回退重新签发同一 locator，缺失记录的
+  `exp < max_observed_time - 86400` 同样抛 `PermissionError('locator_exp_already_used')`，
+  不补登记。保留的记录仍禁止跨 epoch 同 sid/exp 重用。
+  已清理旧 URL 在正常时钟下由签名期限检查先行拒绝；现有下载入口的过期状态码是
+  **410**，不进入授权回调。回退后即使签名期限重新满足，缺少当前 epoch 登记仍为 403。
+  同 sid 可登记新的 exp；能否下载仍须满足快照本身的有效期限及实时授权。
 - `authorize` 每次实时核对主体/epoch、no-follow 快照元数据、24 小时及声明期限、
   `revocation(...) is False`、精确 JSON material 身份；download 摘要必须等于元数据摘要，
   export 摘要由调用方绑定输出。操作仅限四种 release；publish/deliver 还必须匹配

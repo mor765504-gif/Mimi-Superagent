@@ -179,6 +179,105 @@ def test_resigning_cannot_reuse_old_epoch_exp(host):
     assert status(http(host, old_link)) == 403
 
 
+@pytest.mark.parametrize('write', ['issue', 'rotate', 'revoke', 'repeat_revoke'])
+def test_locator_retention_on_every_locked_state_write(host, write):
+    start = host.now.replace(microsecond=0)
+    for seconds in range(100):
+        host.now = start + timedelta(seconds=seconds)
+        binding(host)
+    path = host.root / 'authority' / 'state.json'
+    assert len(json.loads(path.read_text())['locator_epochs'][host.sid]) == 100
+    old_sid = host.sid
+    future = start + timedelta(hours=48)
+    # A separate sid tests removing empty per-snapshot maps as well as entries.
+    host.meta = host.store.create(RAW, {}, future)
+    host.sid = host.meta['snapshot_id']
+    keep = {}
+    row = json.loads(path.read_text())
+    for age in (timedelta(hours=24), timedelta(hours=24, seconds=-1), timedelta(seconds=-3600)):
+        keep[str(int((future - age).timestamp()))] = row['epoch']
+    # A pre-maintenance version-2 fixture includes newer issuance alongside the
+    # 100 genuinely registered old entries; setup must not itself trigger GC.
+    row['locator_epochs'][host.sid] = keep
+    path.write_text(json.dumps(row))
+    if write == 'repeat_revoke':
+        # Pre-existing revocation must still allow maintenance on the next call.
+        with patch('adapters.share_intake.release_authority.time.time', return_value=start.timestamp()):
+            host.state.revoke(old_sid, reason='fixture')
+    host.now = future
+    with patch('adapters.share_intake.release_authority.time.time', return_value=future.timestamp()):
+        if write == 'issue':
+            binding(host)  # idempotent registration of the unexpired exp
+        elif write == 'rotate':
+            host.state.rotate_epoch(reason='restore')
+        else:
+            host.state.revoke(old_sid, reason='fixture')
+    row = json.loads(path.read_text())
+    assert old_sid not in row['locator_epochs']
+    assert row['locator_epochs'] == {host.sid: keep}
+    assert row['max_observed_time'] == future.timestamp()
+    reopened = host.State(host.root / 'authority', principal='owner')
+    assert reopened.current_epoch() == row['epoch']
+
+
+@pytest.mark.parametrize('write', ['issue', 'rotate', 'revoke'])
+def test_locator_retention_does_not_prune_during_clock_rollback(host, write):
+    binding(host)
+    path = host.root / 'authority' / 'state.json'
+    row = json.loads(path.read_text())
+    # Persisted high-water state containing retained records (e.g. migration).
+    maximum = (host.now + timedelta(hours=49)).timestamp()
+    row['max_observed_time'] = maximum
+    path.write_text(json.dumps(row))
+    before = row['locator_epochs']
+    host.now += timedelta(hours=48)
+    with patch('adapters.share_intake.release_authority.time.time', return_value=host.now.timestamp()):
+        if write == 'issue':
+            binding(host)
+        elif write == 'rotate':
+            host.state.rotate_epoch(reason='clock rollback')
+        else:
+            host.state.revoke(host.sid, reason='clock rollback')
+    row = json.loads(path.read_text())
+    assert row['max_observed_time'] == maximum
+    assert all(row['locator_epochs'][sid].get(exp) == epoch
+               for sid, issued in before.items() for exp, epoch in issued.items())
+    # Even after reopen, another lower observation must not lower the maximum.
+    reopened = host.State(host.root / 'authority', principal='owner')
+    with patch('adapters.share_intake.release_authority.time.time', return_value=host.now.timestamp() - 1):
+        reopened.revoke(host.sid, reason='still rolled back')
+    assert json.loads(path.read_text())['max_observed_time'] == maximum
+
+
+def test_pruned_locator_expiry_and_new_exp_for_same_sid(host):
+    start = host.now
+    old_url = link(host)
+    path = host.root / 'authority' / 'state.json'
+    host.now += timedelta(hours=48)
+    with patch('adapters.share_intake.release_authority.time.time', return_value=host.now.timestamp()):
+        host.state.rotate_epoch(reason='restore')
+    assert json.loads(path.read_text())['locator_epochs'] == {}
+    # Signature expiry rejects before the authority callback (existing HTTP 410).
+    def forbidden_context(handler):
+        pytest.fail('expired URL must not reach authority context')
+    assert status(http(host, old_url, forbidden_context)) == 410
+    # Synthetic restored cache metadata gives the same sid a valid snapshot;
+    # issuance then uses a new exp, rather than reviving the old URL.
+    host.store.update_meta(host.sid, created_at=host.now.isoformat(),
+                           expires_at=(host.now + SNAPSHOT_TTL).isoformat())
+    fresh_url = link(host)
+    assert fresh_url != old_url and status(http(host, fresh_url)) == 200
+    assert status(http(host, old_url, forbidden_context)) == 410
+    host.state = host.State(host.root / 'authority', principal='owner')
+    host.authority = host.Authority(host.state, store=host.store,
+        channels={'link': 'chat-fixed'}, clock=lambda: host.now.timestamp())
+    host.now = start
+    # A large rollback must not re-register a collected exp in the new epoch.
+    with pytest.raises(PermissionError, match='locator_exp_already_used'):
+        binding(host)
+    assert status(http(host, old_url)) == 403
+
+
 def test_authorize_has_no_rotation_time_or_locator_registration_gate(host):
     old = binding(host)
     epoch = host.state.rotate_epoch(reason='restore')
