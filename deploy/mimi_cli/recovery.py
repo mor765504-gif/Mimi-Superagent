@@ -41,8 +41,18 @@ def _report(state='failed', **facts):
                 runtime_activated=False, activation_status='blocked', **facts)
 
 
-def _reason(exc):
-    text = str(exc)
+def _safe_text(exc):
+    try:
+        text = str(exc)
+    except BaseException:
+        # Diagnostics must never interrupt rollback, even for a broken __str__.
+        text = f'<unprintable {type(exc).__name__}>'
+    return text[:4096]
+
+
+def _reason(exc, *, text=None):
+    if text is None:
+        text = _safe_text(exc)
     return text if isinstance(exc, ValueError) and text.replace('_', '').isalnum() else type(exc).__name__
 
 
@@ -1044,8 +1054,9 @@ def restore_full_isolated(snapshot_dir, target_root, *, ports, deadline=None):
     rollback_errors = []
 
     def rollback_error(operation, exc, domain=None):
-        rollback_errors.append(dict(domain=domain, operation=operation, reason=_reason(exc),
-                                    exception_type=type(exc).__name__, message=str(exc)))
+        text = _safe_text(exc)
+        rollback_errors.append(dict(domain=domain, operation=operation, reason=_reason(exc, text=text),
+                                    exception_type=type(exc).__name__, message=text))
         report['cleanup_required'] = True
 
     def rollback():
@@ -1222,8 +1233,9 @@ def restore_full_isolated(snapshot_dir, target_root, *, ports, deadline=None):
                       contract_domains=contract_domains,
                       activation_status='blocked' if contract_domains else 'ready_for_host')
     except Exception as exc:
-        if active_domain is not None:blockers.setdefault(active_domain,[_reason(exc)])
-        report = _full_report(reason=_reason(exc), domain_blockers=blockers or {'package': [_reason(exc)]},
+        reason = _reason(exc)
+        if active_domain is not None:blockers.setdefault(active_domain,[reason])
+        report = _full_report(reason=reason, domain_blockers=blockers or {'package': [reason]},
                               recovery_required=bool(tickets), control_outputs=controls)
     finally:
         failed_before_exit = report['state'] != 'restored_full_local'
@@ -1235,9 +1247,12 @@ def restore_full_isolated(snapshot_dir, target_root, *, ports, deadline=None):
                 except Exception as exc:
                     report.update(state='failed', full_ready=False, runtime_activated=False, activation_status='blocked',
                                   recovery_required=True, host_process_exit_required=True, cleanup_required=True,
-                                  cleanup_reason='ingress_fence_cleanup_uncertain', ingress_exit_error=_reason(exc),
-                                  ingress_cleanup_error=dict(exception_type=type(exc).__name__, message=str(exc)))
+                                  cleanup_reason='ingress_fence_cleanup_uncertain')
+                    report.pop('completion', None)
                     report.setdefault('reason', 'ingress_fence_cleanup_uncertain')
+                    text = _safe_text(exc)
+                    report.update(ingress_exit_error=_reason(exc, text=text),
+                                  ingress_cleanup_error=dict(exception_type=type(exc).__name__, message=text))
                     for name in ('mail', 'spool'):
                         report.setdefault('domain_blockers', {}).setdefault(name, []).append('ingress_fence_cleanup_uncertain')
                     if not failed_before_exit: rollback()

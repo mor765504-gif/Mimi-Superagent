@@ -827,6 +827,26 @@ class SpoolRecoveryContractFake:
         finally:self.active=False
 
 
+class FirstStrFailure(ValueError):
+    def __init__(self):
+        self.str_calls = 0
+
+    def __str__(self):
+        self.str_calls += 1
+        raise RuntimeError('exception_text_failed')
+
+
+class SecondStrFailure(ValueError):
+    def __init__(self):
+        self.str_calls = 0
+
+    def __str__(self):
+        self.str_calls += 1
+        if self.str_calls > 1:
+            raise RuntimeError('exception_text_failed')
+        return 'injected_failure'
+
+
 class FullRecoveryTests(unittest.TestCase):
     setUp=RecoveryTests.setUp
     tearDown=RecoveryTests.tearDown
@@ -1264,6 +1284,132 @@ class FullRecoveryTests(unittest.TestCase):
         with fence.hold(deadline=time.monotonic()+5):
             self.assertTrue(spool.active)
         self.assertFalse(spool.active)
+
+    def check_unprintable_abort(self, exception_type):
+        from deploy.mimi_cli import recovery
+        self.snapshot_full();ports=self.ports(restored=True)
+        fence,_,spool=self.real_mail_ingress()
+        ports['mail'].ingress_fence=ports['spool'].ingress_fence=fence
+        ports['calendar'].proofs['eligible_new_operation']=False
+        exc=exception_type()
+        def fail(ticket):raise exc
+        ports['delivery'].abort=fail
+        result=recovery.restore_full_isolated(self.snap,self.target,ports=ports)
+        self.assert_real_ingress_released(fence,spool)
+        self.assert_failed_recovery(result)
+        self.assertTrue(all('abort' in p.events and p.state=='QUARANTINED'
+                            for n,p in ports.items() if n!='delivery'))
+        self.assertEqual(exc.str_calls,1)
+        message=('<unprintable FirstStrFailure>' if exception_type is FirstStrFailure else 'injected_failure')
+        reason=('FirstStrFailure' if exception_type is FirstStrFailure else 'injected_failure')
+        self.assertEqual(result['rollback_errors'],[dict(domain='delivery',operation='abort',
+            reason=reason,exception_type=exception_type.__name__,message=message)])
+
+    def test_abort_first_str_failure_continues_rollback(self):
+        self.check_unprintable_abort(FirstStrFailure)
+
+    def test_abort_second_str_failure_formats_once(self):
+        self.check_unprintable_abort(SecondStrFailure)
+
+    def check_unprintable_completion_cleanup(self, exception_type):
+        from deploy.mimi_cli import recovery
+        self.snapshot_full();ports=self.ports(restored=True,multimodal_reversible=True)
+        fence,_,spool=self.real_mail_ingress()
+        ports['mail'].ingress_fence=ports['spool'].ingress_fence=fence
+        complete=self.target/'recovery-complete.json'
+        write,unlink=recovery._write_bytes,Path.unlink
+        exc=exception_type()
+        def fail_after_write(path,raw,owned):
+            write(path,raw,owned)
+            if path==complete:raise ValueError('completion_publication_failed')
+        def fail_unlink(path,*args,**kwargs):
+            if path==complete:raise exc
+            return unlink(path,*args,**kwargs)
+        with patch.object(recovery,'_write_bytes',side_effect=fail_after_write), \
+             patch.object(Path,'unlink',fail_unlink):
+            result=recovery.restore_full_isolated(self.snap,self.target,ports=ports)
+        self.assert_real_ingress_released(fence,spool)
+        self.assertEqual(result['state'],'failed',result)
+        self.assertFalse(result['full_ready']);self.assertFalse(result['runtime_activated'])
+        self.assertEqual(result['activation_status'],'blocked');self.assertNotIn('completion',result)
+        self.assertEqual(result['reason'],'completion_publication_failed')
+        self.assertEqual(result['cleanup_paths'],[str(complete)])
+        self.assertTrue(result['cleanup_required']);self.assertTrue(complete.exists())
+        self.assertTrue(all('postactivation_quarantine' in p.events and p.state=='QUARANTINED'
+                            for p in ports.values()))
+        self.assertEqual(exc.str_calls,1)
+        self.assertEqual(result['rollback_errors'][0]['operation'],'remove_completion')
+        self.assertEqual(result['rollback_errors'][0]['message'],
+            '<unprintable FirstStrFailure>' if exception_type is FirstStrFailure else 'injected_failure')
+
+    def test_completion_cleanup_first_str_failure_retains_cleanup_path(self):
+        self.check_unprintable_completion_cleanup(FirstStrFailure)
+
+    def test_completion_cleanup_second_str_failure_formats_once(self):
+        self.check_unprintable_completion_cleanup(SecondStrFailure)
+
+    def check_unprintable_ingress_exit(self, exception_type):
+        from deploy.mimi_cli import recovery
+        self.snapshot_full();ports=self.ports(restored=True,multimodal_reversible=True)
+        fence,_,spool=self.real_mail_ingress()
+        exc=exception_type()
+        class FailAfterRelease:
+            @contextmanager
+            def hold(inner,*,deadline):
+                with fence.hold(deadline=deadline):yield
+                raise exc
+        ports['mail'].ingress_fence=ports['spool'].ingress_fence=FailAfterRelease()
+        result=recovery.restore_full_isolated(self.snap,self.target,ports=ports)
+        self.assert_real_ingress_released(fence,spool)
+        self.assert_failed_recovery(result)
+        self.assertTrue(all(p.activated and 'postactivation_quarantine' in p.events
+                            and p.state=='QUARANTINED' for p in ports.values()))
+        self.assertEqual(result['activated_unrevertable'],[])
+        self.assertTrue(result['host_process_exit_required'])
+        self.assertEqual(result['reason'],'ingress_fence_cleanup_uncertain')
+        self.assertEqual(exc.str_calls,1)
+        self.assertEqual(result['ingress_exit_error'],
+            'FirstStrFailure' if exception_type is FirstStrFailure else 'injected_failure')
+        self.assertEqual(result['ingress_cleanup_error']['message'],
+            '<unprintable FirstStrFailure>' if exception_type is FirstStrFailure else 'injected_failure')
+
+    def test_ingress_exit_first_str_failure_rolls_back_success(self):
+        self.check_unprintable_ingress_exit(FirstStrFailure)
+
+    def test_ingress_exit_second_str_failure_rolls_back_success(self):
+        self.check_unprintable_ingress_exit(SecondStrFailure)
+
+    def check_unprintable_primary_failure(self, exception_type):
+        from deploy.mimi_cli import recovery
+        self.snapshot_full();ports=self.ports(restored=True)
+        fence,_,spool=self.real_mail_ingress()
+        ports['mail'].ingress_fence=ports['spool'].ingress_fence=fence
+        exc=exception_type()
+        def fail(ticket):raise exc
+        ports['delivery'].reconcile=fail
+        result=recovery.restore_full_isolated(self.snap,self.target,ports=ports)
+        self.assert_real_ingress_released(fence,spool)
+        self.assert_failed_recovery(result)
+        self.assertTrue(all('abort' in p.events and p.state=='QUARANTINED' for p in ports.values()))
+        self.assertEqual(exc.str_calls,1)
+        self.assertEqual(result['reason'],
+            'FirstStrFailure' if exception_type is FirstStrFailure else 'injected_failure')
+        self.assertEqual(result['domain_blockers']['delivery'],[result['reason']])
+
+    def test_primary_first_str_failure_returns_failed_report(self):
+        self.check_unprintable_primary_failure(FirstStrFailure)
+
+    def test_primary_second_str_failure_formats_once(self):
+        self.check_unprintable_primary_failure(SecondStrFailure)
+
+    def test_safe_text_bounds_diagnostics_and_catches_base_exception(self):
+        from deploy.mimi_cli.recovery import _safe_text
+        class InterruptedText(Exception):
+            def __str__(self):raise KeyboardInterrupt()
+        self.assertEqual(_safe_text(InterruptedText()),'<unprintable InterruptedText>')
+        text=_safe_text(ValueError('x'*100000))
+        self.assertTrue(text.startswith('x'))
+        self.assertLessEqual(len(text),4096)
 
     def test_rollback_target_exists_error_reports_failure_and_releases_real_b01(self):
         from deploy.mimi_cli import recovery
