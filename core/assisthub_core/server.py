@@ -11,7 +11,11 @@ the `signal` module, which only works in a process's main thread.
 stdlib only, Python >= 3.9.
 """
 import json
+import fcntl
 import os
+from contextlib import contextmanager
+from pathlib import Path
+from types import SimpleNamespace
 import signal
 import socket
 import socketserver
@@ -34,6 +38,107 @@ _REQUIRED_ARGS = {"ingest": "envelope", "record_usage": "usage"}
 
 class SocketInUseError(Exception):
     """Raised when a live server already answers on the target socket path."""
+
+
+def _preflight_recovery_target(db_path, authority_path):
+    """Recognize only explicit recovery records, never repair missing continuity.
+
+    Called after the normal preflight has checked path safety. A restore marker
+    may legitimately have no authority yet; an existing authority must still be
+    well formed and any identity carried by the marker must match it.
+    """
+    from .memory_service import host_memory_paths, _read_control, _text
+    default_authority, control_path = host_memory_paths(db_path)
+    explicit_authority = authority_path is not None
+    authority_path = default_authority if authority_path is None else Path(authority_path)
+    control = _read_control(control_path)
+    base = {'store_id', 'store_epoch', 'state', 'recovery_id'}
+    identity = {'authority_id', 'authority_epoch'}
+    if (not Path(db_path).is_file() or not control
+            or set(control) not in (base, base | identity)
+            or control.get('state') not in ('QUARANTINED', 'RECONCILING', 'READY_TO_ACTIVATE')
+            or control.get('store_id') != str(Path(db_path).resolve())
+            or any(not _text(control.get(k)) for k in ('store_epoch', 'recovery_id'))):
+        raise ValueError('memory_continuity_refused')
+    authority = _read_control(authority_path) if authority_path.exists() else None
+    if explicit_authority and authority is None:
+        raise ValueError('memory_continuity_missing')
+    if authority_path.exists() and (not authority or set(authority) not in (
+            {'store_id', *identity}, {'store_id', 'handoff_epoch', *identity})
+            or authority.get('store_id') != str(Path(db_path).resolve())
+            or any(not _text(authority.get(k)) for k in identity)
+            or ('handoff_epoch' in authority and not _text(authority['handoff_epoch']))):
+        raise ValueError('memory_continuity_refused')
+    if (identity & set(control) or control['state'] == 'READY_TO_ACTIVATE') and (
+            not authority or any(not _text(control.get(k)) or control[k] != authority[k] for k in identity)):
+        raise ValueError('memory_continuity_refused')
+    return control
+
+
+class _RecoveryTargetStore(store.Store):
+    """Keep restored DB bytes intact at startup: no journal conversion/migration.
+
+    Other domains retain the Store API and single-writer lock. Memory access is
+    blocked by the host guard; startup requires the exact supported schema.
+    """
+    def __init__(self, db_path, blob_dir):
+        self.db_path, self.blob_dir = str(db_path), str(blob_dir)
+        self._lock = threading.Lock()
+        self._lock_path = self.db_path + '.lock'
+        self._lock_fd = os.open(self._lock_path, os.O_CREAT | os.O_RDWR, 0o644)
+        self.conn = None
+        try:
+            try:
+                fcntl.flock(self._lock_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except OSError as exc:
+                raise store.WriterLockError('another writer already holds %s' % self._lock_path) from exc
+            self.conn = sqlite3.connect(Path(db_path).resolve().as_uri() + '?mode=rw',
+                                       uri=True, timeout=5, check_same_thread=False)
+            self.conn.isolation_level = None
+            self.conn.row_factory = sqlite3.Row
+            self.conn.execute('PRAGMA foreign_keys=ON')
+            store._check_schema_version(self.conn, readonly=True)
+            version = self.conn.execute("SELECT value FROM schema_meta WHERE key='schema_version'").fetchone()[0]
+            if int(version) != contracts.SCHEMA_VERSION:
+                raise store.SchemaError('recovery target requires current schema without migration')
+        except BaseException:
+            if self.conn is not None:
+                self.conn.close()
+            os.close(self._lock_fd)
+            self._lock_fd = -1
+            raise
+
+
+class _QuarantinedMemoryGuard:
+    """Host quarantine latch. Only a separately completed successor can lift it.
+
+    No authority is manufactured and no control or Memory data is written, even
+    if external control changes while this Core instance remains alive.
+    """
+    recovery_quarantined = True
+
+    def __init__(self, st, record, authority_path):
+        self.store, self.record = st, dict(record)
+        from .memory_service import host_memory_paths
+        default_authority, self.control_path = host_memory_paths(st.db_path)
+        # Path metadata for backup's containment check, never an authority port.
+        self.authority = SimpleNamespace(control_path=(default_authority if authority_path is None
+                                                     else Path(authority_path)))
+
+    @contextmanager
+    def scope_fence(self, **kwargs):
+        raise ServiceUnavailable('memory_recovery_quarantined')
+        yield  # pragma: no cover - context manager never grants a decision
+
+    snapshot_fence = scope_fence
+
+    def retire(self):
+        pass  # latch is already permanently closed for this instance
+
+    def status(self):
+        return dict(self.record, domain='memory', authority_state='unavailable',
+                    active_provider_calls=None, active_publications=None,
+                    counts_applicable=False, blockers=['memory_recovery_quarantined'])
 
 
 def _log(message):
@@ -161,6 +266,7 @@ class _RequestHandler(socketserver.StreamRequestHandler):
                 "schema_version": contracts.SCHEMA_VERSION,
                 "sqlite_version": sqlite3.sqlite_version,
                 "contract_version": contracts.CONTRACT_VERSION,
+                "memory": self.server.owner_server.memory_guard.status(),
             }
         if op == "ingest":
             return st.ingest(args["envelope"])
@@ -223,6 +329,14 @@ class _RequestHandler(socketserver.StreamRequestHandler):
         )
         try:
             result = registry.call_tool(name, tool_args, ctx)
+            if name in ('get_system_overview', 'get_source_health'):
+                memory_status = host.memory_guard.status()
+                if memory_status['blockers']:
+                    result['coverage_gaps'].extend(memory_status['blockers'])
+                    if isinstance(result.get('data'), dict):
+                        result['data']['memory'] = memory_status
+                    if result['status'] in ('ok', 'empty'):
+                        result['status'] = 'unknown'
             contracts.validate_tool_response(result)
         except Exception as exc:  # noqa: BLE001 - a broken tool must read as unavailable
             result = contracts.make_tool_response(
@@ -289,14 +403,28 @@ class CoreServer:
         if host_socket_path is not None and os.path.realpath(host_socket_path) == os.path.realpath(socket_path):
             raise ValueError("host_socket_must_be_separate")
         from .memory_service import preflight_host_memory, bind_host_memory
-        provision_memory = preflight_host_memory(db_path, blob_dir,
-            adopt=os.environ.get('ASSISTHUB_MEMORY_ADOPT_CURRENT') == '1', authority_path=memory_authority_path)
-        self.store = store.Store(db_path, blob_dir)
+        recovery_record = None
+        try:
+            provision_memory = preflight_host_memory(db_path, blob_dir,
+                adopt=os.environ.get('ASSISTHUB_MEMORY_ADOPT_CURRENT') == '1', authority_path=memory_authority_path)
+        except ValueError as exc:
+            if str(exc) not in ('memory_continuity_missing', 'memory_continuity_refused'):
+                raise
+            recovery_record = _preflight_recovery_target(db_path, memory_authority_path)
+            provision_memory = False
+        self.store = (_RecoveryTargetStore(db_path, blob_dir) if recovery_record is not None
+                      else store.Store(db_path, blob_dir))
         self._host_sock_server = None
         self._host_thread = None
         self._sock_server = None
         try:
-            self.memory_guard = bind_host_memory(self.store, provision=provision_memory, authority_path=memory_authority_path)
+            if recovery_record is not None:
+                from .memory_service import _LIVE_GUARDS
+                self.memory_guard = _QuarantinedMemoryGuard(self.store, recovery_record, memory_authority_path)
+                self.store._memory_recovery_guard = self.memory_guard
+                _LIVE_GUARDS[str(Path(db_path).resolve())] = self.memory_guard
+            else:
+                self.memory_guard = bind_host_memory(self.store, provision=provision_memory, authority_path=memory_authority_path)
             if moodle_gateway_factory is not None:
                 self.moodle_gateway = moodle_gateway_factory(self.store, owner_ref=moodle_gateway_owner_ref or tool_owner_ref, scope=tool_scope)
             gateway_host = getattr(self.moodle_gateway, 'host', None)

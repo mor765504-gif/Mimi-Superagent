@@ -72,9 +72,39 @@ unproved Context (`context` or `phase_context`, with `revision=None`).
 Default external leaves are `<db>.memory-authority.json` and
 `<db>.memory-control.json`. They are outside blob/package targets, regular
 host-owned files, without symlink/hardlink aliases or group/other write access.
-Unsafe parents/leaves, missing peers, malformed/unknown control shapes, revoked
+Unsafe parents/leaves, missing peers outside the recovery exception below, malformed/unknown control shapes, revoked
 states and mismatched epochs refuse startup without rewriting data/control.
 These checks protect the cooperating host boundary, not hostile same-UID code.
+
+### Recovery-target availability (option B, 2026-10-19)
+
+A valid target control in `QUARANTINED`, `RECONCILING`, or
+`READY_TO_ACTIVATE` permits **Core** startup and both configured sockets. It
+does not permit Memory activation. Every supported Memory read/write and named
+Context read/write fails closed with `memory_recovery_quarantined`: Memory IPC
+returns `SERVICE_UNAVAILABLE`, and named Context tools return structured
+`status=unavailable` with that error, never an empty successful result. Public
+Memory IPC retains its host-channel restriction. Admin Context accesses use the
+same closed guard. Ping includes Memory status; source-health/system-overview
+outputs include the blocker in coverage gaps. Other domains remain available.
+
+This exception requires the exact target store binding, nonempty recovery ID
+and store epoch, and a recognized recovery-control shape. A four-field initial
+restore marker legitimately has no authority peer yet. An explicitly selected
+authority must exist; any existing authority must retain its valid shape and
+target binding, and any authority identity in the control must match it.
+`READY_TO_ACTIVATE` requires that matching identity. Missing target control,
+illegal states/shapes, unsafe paths, authority mismatch and schema rejection
+still refuse startup. Recovery startup requires the current schema and never
+migrates or converts the database journal mode.
+
+The recovery host neither adopts nor rewrites the DB, marker or authority at
+startup, Memory/Context requests, or shutdown. Its guard remains closed for the
+entire instance lifetime, even if control files change. Only completion of the
+trusted restore/reconcile/exclusive-handoff/activate sequence followed by a
+legal successor startup can serve current Memory. The adoption environment flag
+does not lift this quarantine. Other-domain writes retain their normal Store
+semantics; they are not permission to write Memory/Context or control files.
 
 A new database is provisioned automatically. Restart reuses the existing identity
 and store epoch; it does not rewrite controls. For an **original, trusted**
@@ -102,7 +132,7 @@ original school database created before these controls existed:
 An existing school DB without controls otherwise refuses construction with
 `memory_trusted_adoption_required`; the CLI wraps setup errors as exit 78
 `runtime_setup_unavailable`. A genuinely absent database is provisioned by the
-host without the flag. A missing peer, quarantine, or invalid continuity must
+host without the flag. A missing peer outside the recovery exception, or invalid continuity must
 be investigated through the recovery contract, never by deleting controls or
 using adoption to bypass them. No deployment was performed for this change.
 
@@ -111,7 +141,7 @@ path, retain the **original external authority file**. The trusted Python
 constructor accepts `memory_authority_path=...`; the executable accepts the
 absolute `ASSISTHUB_MEMORY_AUTHORITY_PATH`. The successor's target control stays
 its own default sibling. These paths do not come from operation JSON or a
-manifest. Startup still requires matching READY control and authority binding;
+manifest. Active Memory startup still requires matching READY control and authority binding;
 this option does not activate/quarantine-repair a target. Handoff rewrites the
 original external authority's store binding only after retiring the old writer,
 so the old source cannot restart as current.
@@ -155,7 +185,8 @@ and fsyncs this **target DB sibling**, never a package member:
 - Failure before marker publication cleans only this attempt's staging/blob
   files. Once published, the marker is retained even if directory fsync or DB
   publication fails. Thus a crash may leave a marker with no database, or a
-  database with its quarantine marker; neither permits adoption/startup.
+  database with its quarantine marker; neither permits adoption or active Memory.
+  A valid published target may start Core with Memory/Context fail-closed as above.
   A DB already published remains a successful restore if later fsync/staging
   cleanup fails; success means restored bytes, **not** current/live Memory.
 - B14 inventory/uninstall/rollback must recognize the sibling as control owned
@@ -183,5 +214,5 @@ B04's real AF_UNIX/CLI acceptance must be rerun where socket bind is permitted.
 Socket construction doubles in `test_memory_host.py` prove host ordering and
 actual Store/guard/tool/admin/backup integration only, not transport acceptance.
 Rollback reverts code through integration authority, preserves data and external
-controls, and leaves every restored target offline. Never run guardless release
+controls, and leaves restored Memory quarantined until a legal successor. Never run guardless release
 code against restored data.

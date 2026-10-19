@@ -153,6 +153,8 @@ class CoreServiceHost:
             if (not isinstance(request, dict) or set(request) != {'selector', 'operation', 'args'}
                     or not isinstance(request['operation'], str) or not isinstance(request['args'], dict)):
                 raise ContractError('invalid_memory_request')
+            if getattr(self.memory.recovery_guard, 'recovery_quarantined', False):
+                raise ServiceUnavailable('memory_recovery_quarantined')
             try:
                 return self.memory.call(request['operation'], request['args'], request['selector'])
             except ContractError:

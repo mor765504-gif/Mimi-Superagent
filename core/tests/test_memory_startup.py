@@ -345,6 +345,109 @@ class StartupCLITests(StartupCase):
         self.assertEqual(CoreClient(self.host_path).memory('get_context',selector='opaque-read')[0]['summary'],
                          'legal original')
 
+    def recovery_fixture(self, state, *, with_authority=True):
+        from assisthub_core.store import Store
+        from assisthub_core.memory_service import bind_host_memory, host_memory_paths
+        with Store(self.db, self.blobs) as st:
+            st.command('upsert_context', dict(subject_key='retained', summary='private retained fact'),
+                       owner_ref='synthetic-owner', scope='work:synthetic')
+            guard = bind_host_memory(st, provision=True)
+            identity = guard.authority.identity()
+            guard.begin_restore(recovery_id='fixture-restore', snapshot_manifest={})
+        authority, control = host_memory_paths(self.db)
+        record = json.loads(control.read_text())
+        record['state'] = state
+        if state == 'READY_TO_ACTIVATE':
+            record.update({k:identity[k] for k in ('authority_id', 'authority_epoch')})
+        control.write_text(json.dumps(record))
+        if not with_authority:
+            authority.unlink()
+        # Snapshot packages use DELETE even when the current runtime prefers WAL.
+        # Startup must preserve this header instead of silently converting it.
+        import sqlite3
+        with sqlite3.connect(self.db) as db:
+            db.execute('PRAGMA journal_mode=DELETE')
+        self.write_config()
+        return [self.db, control] + ([authority] if with_authority else [])
+
+    def assert_recovery_socket_closed(self, state, *, with_authority=True):
+        paths = self.recovery_fixture(state, with_authority=with_authority)
+        before = {p:p.read_bytes() for p in paths}
+        process = self.spawn(config=self.config, adopt=True)
+        self.ready(process)
+        self.assertEqual({p:p.read_bytes() for p in paths}, before)
+        public, host = CoreClient(self.public_path), CoreClient(self.host_path)
+        self.assertIn('memory_recovery_quarantined', public.ping()['memory']['blockers'])
+        for operation, args in (
+                ('get_context', {}), ('get_memory_snapshot', {}),
+                ('upsert_context', dict(subject_key='new', summary='must not write')),
+                ('close_context', dict(subject_key='retained', expected_version=1)),
+                ('withdraw_context', dict(subject_key='retained', expected_version=1))):
+            with self.subTest(operation=operation):
+                with self.assertRaises(CoreError) as caught:
+                    host.memory(operation, args, selector='opaque-rw')
+                self.assertEqual(caught.exception.code, 'SERVICE_UNAVAILABLE')
+                self.assertIn('memory_recovery_quarantined', str(caught.exception))
+                if operation != 'get_memory_snapshot':
+                    result = public.tool(operation, args)
+                    self.assertEqual(result['status'], 'unavailable')
+                    self.assertEqual(result['error'], 'memory_recovery_quarantined')
+        # No configured selector is necessary to surface the domain blocker.
+        with self.assertRaises(CoreError) as caught:
+            host.memory('get_context', selector='missing')
+        self.assertEqual(caught.exception.code, 'SERVICE_UNAVAILABLE')
+        self.assertIn('memory_recovery_quarantined', str(caught.exception))
+        self.assertNotEqual(public.tool('get_tasks')['status'], 'unavailable')
+        for name in ('get_system_overview', 'get_source_health'):
+            result = public.tool(name)
+            self.assertIn('memory_recovery_quarantined', result['coverage_gaps'])
+        self.assertEqual({p:p.read_bytes() for p in paths}, before)
+        self.close_process(process)
+        self.assertEqual(process.returncode, 0)
+        self.assertEqual({p:p.read_bytes() for p in paths}, before)
+        if not with_authority:
+            self.assertFalse(Path(str(self.db)+'.memory-authority.json').exists())
+
+    def test_quarantined_core_real_socket_memory_context_closed_bytes_unchanged(self):
+        self.assert_recovery_socket_closed('QUARANTINED', with_authority=False)
+
+    def test_reconciling_core_real_socket_memory_context_closed_bytes_unchanged(self):
+        self.assert_recovery_socket_closed('RECONCILING')
+
+    def test_ready_to_activate_core_real_socket_memory_context_closed_bytes_unchanged(self):
+        self.assert_recovery_socket_closed('READY_TO_ACTIVATE')
+
+    def test_recovery_invalid_control_still_refuses_startup_without_writes(self):
+        paths = self.recovery_fixture('QUARANTINED')
+        control = paths[1]
+        original = json.loads(control.read_text())
+        for changes in ({'state':'INVALID'}, {'store_id':'/foreign/db'}, {'recovery_id':None},
+                        {'authority_id':'foreign', 'authority_epoch':'foreign'},
+                        {'state':'READY_TO_ACTIVATE'}):
+            with self.subTest(changes=changes):
+                control.write_text(json.dumps(dict(original, **changes)))
+                before = {p:p.read_bytes() for p in paths}
+                process = self.spawn(config=self.config, adopt=True)
+                process.communicate(timeout=5)
+                self.assertEqual(process.returncode, 2)
+                self.assertFalse(self.public_path.exists())
+                self.assertFalse(self.host_path.exists())
+                self.assertEqual({p:p.read_bytes() for p in paths}, before)
+
+    def test_recovery_newer_schema_still_refuses_startup_without_writes(self):
+        import sqlite3
+        paths = self.recovery_fixture('QUARANTINED', with_authority=False)
+        with sqlite3.connect(self.db) as db:
+            db.execute("UPDATE schema_meta SET value=? WHERE key='schema_version'",
+                       (str(contracts.SCHEMA_VERSION+1),))
+        before = {p:p.read_bytes() for p in paths}
+        process = self.spawn(config=self.config)
+        _, stderr = process.communicate(timeout=5)
+        self.assertNotEqual(process.returncode, 0)
+        self.assertIn(b'newer than supported', stderr)
+        self.assertFalse(self.public_path.exists())
+        self.assertEqual({p:p.read_bytes() for p in paths}, before)
+
     def test_empty_config_env_rejects_before_store(self):
         self.rejected_cli('')
 

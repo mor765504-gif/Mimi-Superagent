@@ -38,6 +38,12 @@ class SocketBoundary:
     def server_close(self): pass
 
 
+class QuarantinedSocketBoundary(SocketBoundary):
+    def __init__(self, path, st, **kwargs):
+        assert st._memory_recovery_guard.status()['blockers'] == ['memory_recovery_quarantined']
+        self.server_address = str(path)
+
+
 class MemoryHostTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory(dir='/tmp', prefix='b04-')
@@ -166,6 +172,72 @@ class MemoryHostTests(unittest.TestCase):
                      patch('assisthub_core.server.store.Store', side_effect=AssertionError('opened')):
                     with self.assertRaises(ValueError): self.host(root)
                 self.assertEqual({p:p.read_bytes() for p in before}, before)
+
+    def test_recovery_host_all_states_closed_before_socket_and_preserve_bytes(self):
+        for state in ('QUARANTINED', 'RECONCILING', 'READY_TO_ACTIVATE'):
+            with self.subTest(state=state):
+                root = self.root/state
+                original = self.host(root)
+                self.port(original)('upsert_context', dict(subject_key='s',summary='retained'))
+                identity = original.memory_guard.authority.identity()
+                original.memory_guard.begin_restore(recovery_id='host-fixture',snapshot_manifest={})
+                original.store.close()
+                authority, control = host_memory_paths(root/'db')
+                record = json.loads(control.read_text())
+                record['state'] = state
+                if state == 'READY_TO_ACTIVATE':
+                    record.update({k:identity[k] for k in ('authority_id','authority_epoch')})
+                control.write_text(json.dumps(record))
+                before = {p:p.read_bytes() for p in (root/'db',authority,control)}
+                with patch('assisthub_core.server._UnixStreamServer', QuarantinedSocketBoundary):
+                    host = CoreServer(root/'db',root/'blobs',root/'public',host_socket_path=root/'host',
+                                      memory_bindings=GRANTS)
+                self.addCleanup(host.store.close)
+                handler = object.__new__(_RequestHandler)
+                handler.server = SimpleNamespace(owner_server=host, store=host.store, privileged=True)
+                for operation, args in (
+                        ('get_context', {}), ('get_memory_snapshot', {}),
+                        ('upsert_context',dict(subject_key='bad',summary='bad')),
+                        ('close_context',dict(subject_key='s',expected_version=1)),
+                        ('withdraw_context',dict(subject_key='s',expected_version=1))):
+                    with self.assertRaisesRegex(ServiceUnavailable,'memory_recovery_quarantined'):
+                        host.services.call('memory',dict(selector='rw',operation=operation,args=args),privileged=True)
+                    if operation != 'get_memory_snapshot':
+                        result = handler._call_tool(host.store,dict(name=operation,args=args))
+                        self.assertEqual(result['status'],'unavailable')
+                        self.assertEqual(result['error'],'memory_recovery_quarantined')
+                self.assertEqual(handler._call_op('ping',{})['memory']['blockers'],
+                                 ['memory_recovery_quarantined'])
+                self.assertNotEqual(handler._call_tool(host.store,dict(name='get_tasks'))['status'],'unavailable')
+                for name in ('get_system_overview','get_source_health'):
+                    result = handler._call_tool(host.store,dict(name=name))
+                    self.assertIn('memory_recovery_quarantined',result['coverage_gaps'])
+                with self.assertRaisesRegex(ServiceUnavailable,'memory_recovery_quarantined'):
+                    backup.snapshot(host.store.db_path,host.store.blob_dir,root/'denied-backup')
+                self.assertFalse((root/'denied-backup').exists())
+                self.assertEqual({p:p.read_bytes() for p in before},before)
+                host.start();host.stop()
+                self.assertEqual({p:p.read_bytes() for p in before},before)
+
+    def test_recovery_host_does_not_activate_when_control_changes_to_ready(self):
+        original = self.host()
+        original.memory_guard.begin_restore(recovery_id='latched',snapshot_manifest={})
+        original.store.close()
+        authority, control = host_memory_paths(self.root/'db')
+        with patch('assisthub_core.server._UnixStreamServer', QuarantinedSocketBoundary):
+            host = CoreServer(self.root/'db',self.root/'blobs',self.root/'public')
+        self.addCleanup(host.store.close)
+        record = json.loads(control.read_text())
+        identity = json.loads(authority.read_text())
+        record.update(state='READY',recovery_id=None,
+                      **{k:identity[k] for k in ('authority_id','authority_epoch')})
+        control.write_text(json.dumps(record))
+        before = {p:p.read_bytes() for p in (self.root/'db',authority,control)}
+        with self.assertRaisesRegex(ServiceUnavailable,'memory_recovery_quarantined'):
+            self.port(host)('get_context',{})
+        self.assertEqual(host.memory_guard.status()['state'],'QUARANTINED')
+        host.store.close()
+        self.assertEqual({p:p.read_bytes() for p in before},before)
 
     def test_controls_refuse_alias_unsafe_mode_hardlink_and_blob_containment(self):
         for kind in ('symlink','mode','hardlink'):
@@ -396,7 +468,11 @@ class MemoryHostTests(unittest.TestCase):
         self.assertEqual(quarantined['state'],'QUARANTINED')
         before=target_db.read_bytes(),marker.read_bytes()
         with patch.dict(os.environ, ASSISTHUB_MEMORY_ADOPT_CURRENT='1'):
-            with self.assertRaises(ValueError):self.host(target)
+            with patch('assisthub_core.server._UnixStreamServer', QuarantinedSocketBoundary):
+                quarantined_host=CoreServer(target_db,target_blobs,target/'public')
+            with self.assertRaisesRegex(ServiceUnavailable, 'memory_recovery_quarantined'):
+                self.port(quarantined_host)('get_context', {})
+            quarantined_host.store.close()
         self.assertEqual((target_db.read_bytes(),marker.read_bytes()),before)
         restored=store.Store(target_db,target_blobs);self.addCleanup(lambda:restored.close())
         authority=host.memory_guard.authority
