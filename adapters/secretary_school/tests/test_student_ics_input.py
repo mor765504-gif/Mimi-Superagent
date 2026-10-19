@@ -17,6 +17,7 @@ from assisthub_core.store import Store
 from assisthub_core.core_protocol import CoreUnavailable
 from adapters.secretary_school.turn_auth import TurnSigner, TurnVerifier
 from adapters.secretary_school.runtime import SchoolBroker
+from adapters.secretary_school.tests.trusted_probe_fixture import system_probe_command
 
 
 def calendar(*events):
@@ -988,7 +989,7 @@ class HostRuntimeTests(unittest.TestCase):
                     broker_socket=str(root/'b.sock'),core=dict(db=str(root/'db'),blobs=str(root/'blobs'),
                     socket=str(root/'c.sock'),host_socket=str(root/'h.sock')),
                     release=dict(root=str(root/'release'),targets={},hermes_python='unused',hermes_source='unused',
-                    tools=[],scenario_command=['/usr/bin/true']))
+                    tools=[],scenario_command=system_probe_command('true')))
                 if configured:config['student_inputs_file']=str(mapping)
                 # Only the distinct account lookup/peer UID are declared metadata
                 # fixtures; constructor, runtime, auth, IPC and receipts are real.

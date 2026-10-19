@@ -111,6 +111,8 @@ jobs:
             -r adapters/share_intake/requirements.txt \
             -r adapters/link_intake/requirements-media.txt \
             -r .github/requirements-ci.txt
+      - name: Record finite system probe trust metadata
+        run: PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=core:. python -B adapters/secretary_school/tests/trusted_probe_fixture.py
       - name: Required suites
         env:
           LINK12_NATIVE_CORE: '1'
