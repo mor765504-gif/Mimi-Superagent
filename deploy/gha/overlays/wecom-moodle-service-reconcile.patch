@@ -1,0 +1,14 @@
+--- a/adapters/moodle_gateway/service.py
++++ b/adapters/moodle_gateway/service.py
+@@ -181,6 +181,11 @@
+         mapped['evidence'] = self._safe(result['evidence'])
+         mapped['coverage_gaps'] = [g['name']+':'+g['status'] for g in result['coverage_gaps']] + list(gaps)
+         mapped['pending_count'] = pending
++        reconcile = getattr(self.publisher, 'reconcile', None)
++        updates = reconcile() if callable(reconcile) else []
++        if updates:
++            mapped['data'] = dict(mapped['data'] or {}, delivery_updates=self._safe(updates))
++            mapped['coverage_gaps'].extend('delivery_'+u['detail'] for u in updates if u['status'] in ('unknown','failed'))
+         if status == 'unavailable':
+             # Keep needs_authorization from F0. Do not return a nested raw error
+             # or capability payload which might contain transport credentials.
