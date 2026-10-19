@@ -492,18 +492,24 @@ class StudentInputConsumer:
     def _recover_receipt(self, envelope):
         """Recover a committed effect whose batch progress was not saved.
 
-        Bind to the registered observation time as well as key/content. The
-        latest version may have advanced since the crash; its disposition must
-        not hide this batch's already committed historical receipt.
+        An INTENDED item needs evidence that its exact content was committed,
+        not attribution to one attempt. Duplicate receipts reference an older
+        event and retain that event's observed_at; filtering by it loses commits.
+        Any canonically verified key/content match proves this intended effect,
+        even if another attempt committed it or the latest version has advanced.
+        Choose the newest receipt, breaking timestamp ties by receipt_id, so
+        repeated readback of the same canonical state is deterministic. Preserve
+        conflict receipts too: Core uses them for committed source updates.
         """
         from assisthub_core.store import open_reader
         reader=open_reader(self.store.db_path)
         try:
             reader.execute('BEGIN')
             row=reader.execute('SELECT r.* FROM source_events e JOIN receipts r ON r.event_id=e.id '
-                'WHERE e.idempotency_key=? AND e.content_hash=? AND e.observed_at=? '
-                'ORDER BY r.recorded_at,r.receipt_id LIMIT 1',
-                (envelope['idempotency_key'],envelope['content_hash'],envelope['observed_at'])).fetchone()
+                'WHERE e.idempotency_key=? AND e.content_hash=? '
+                "AND r.status IN ('accepted','duplicate','conflict') "
+                'ORDER BY r.recorded_at DESC,r.receipt_id DESC LIMIT 1',
+                (envelope['idempotency_key'],envelope['content_hash'])).fetchone()
             if row is None:return None
             receipt={k:row[k] for k in ('receipt_id','idempotency_key','status','content_hash','recorded_at')}
             receipt['detail']=None
@@ -573,6 +579,7 @@ class StudentInputConsumer:
         # All series share the expansion budget; any gap refuses the whole batch.
         if read.status not in ('ok','empty') or read.gaps:
             if 'ics_recurrence_bound' in read.gaps:budget_gap='student_input_observation_limit'
+            if 'ics_recurrence_scan_budget' in read.gaps:budget_gap='student_input_recurrence_scan_limit'
             raise ValueError(budget_gap or 'student_input_invalid')
         # A UID-only series cancellation is not permission to infer missing
         # recurrence instances. Existing explicit recurrence tombstones suffice.
@@ -677,7 +684,7 @@ class StudentInputConsumer:
         except (ValueError,KeyError,TypeError,OSError,RecursionError) as exc:
             gap=str(exc) if str(exc) in ('student_input_denied','student_input_revision_conflict','student_input_source_mismatch',
                 'student_input_migration_incomplete','student_input_observation_limit',
-                'student_input_envelope_bytes_limit') else 'student_input_invalid'
+                'student_input_envelope_bytes_limit','student_input_recurrence_scan_limit') else 'student_input_invalid'
             status='failed'
         durable=[x for x in verified if x['receipt'] is not None]
         return self._result('partial' if durable else status,verified,gaps=(gap,))
