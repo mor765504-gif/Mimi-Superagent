@@ -107,18 +107,26 @@ def load_student_input_bindings(config):
     identity=set();paths=set();checkpoints=set()
     for selector,binding in bindings.items():
         if not re.fullmatch('[A-Za-z0-9_.:-]{1,128}',selector):raise ValueError('student_input_invalid')
-        if not isinstance(binding,dict) or set(binding)!={'kind','principal','school','file','window_start','window_end','timezone_ref','checkpoint_dir'}:
+        if not isinstance(binding,dict):raise ValueError('student_input_invalid')
+        kind=binding.get('kind')
+        fields={'kind','principal','school','checkpoint_dir'}
+        if kind=='ics':fields|={'file','window_start','window_end','timezone_ref'}
+        if kind not in ('ics','manual','document') or set(binding)!=fields:
             raise ValueError('student_input_invalid')
-        if binding['kind']!='ics' or binding['principal']!={'sender':config.get('owner'),'chat':config.get('chat'),'profile':'secretary-school'}:
+        if binding['principal']!={'sender':config.get('owner'),'chat':config.get('chat'),'profile':'secretary-school'}:
             raise ValueError('student_input_denied')
         school=binding['school']
-        if not isinstance(school,dict) or set(school)!={'site_ref','account_ref','term_ref','course_ref','cohort_ref'}:
-            raise ValueError('student_input_invalid')
-        ref=SchoolObjectRef(**school,kind='ics_event',object_id='binding')
-        if ref.term_ref is None:raise ValueError('student_input_invalid')
-        if date.fromisoformat(binding['window_end'])<=date.fromisoformat(binding['window_start']):raise ValueError('student_input_invalid')
-        if binding['timezone_ref'] is not None:ZoneInfo(binding['timezone_ref'])
-        binding['file']=_read_student_input_file(binding['file'],read=False)
+        if kind=='ics':
+            if not isinstance(school,dict) or set(school)!={'site_ref','account_ref','term_ref','course_ref','cohort_ref'}:
+                raise ValueError('student_input_invalid')
+            ref=SchoolObjectRef(**school,kind='ics_event',object_id='binding')
+            if ref.term_ref is None:raise ValueError('student_input_invalid')
+            if date.fromisoformat(binding['window_end'])<=date.fromisoformat(binding['window_start']):raise ValueError('student_input_invalid')
+            if binding['timezone_ref'] is not None:ZoneInfo(binding['timezone_ref'])
+            binding['file']=_read_student_input_file(binding['file'],read=False)
+        else:
+            ref=SchoolObjectRef.from_dict(school)
+            if ref.term_ref is None or ref.cohort_ref is None:raise ValueError('student_input_invalid')
         cp=_student_input_path(binding['checkpoint_dir'])
         if cp.exists():
             _,fd=_student_input_open(str(cp),directory=True);os.close(fd)
@@ -126,9 +134,13 @@ def load_student_input_bindings(config):
             # Validate its actual parent now; creation belongs to authorized intake.
             parent,fd=_student_input_open(str(cp.parent),directory=True);os.close(fd)
         binding['checkpoint_dir']=str(cp)
-        if Path(binding['file']).is_relative_to(cp):raise ValueError('student_input_invalid')
-        if ref.identity_key in identity or binding['file'] in paths:raise ValueError('student_input_invalid')
-        identity.add(ref.identity_key);paths.add(binding['file']);checkpoints.add(str(cp))
+        key=(kind,ref.identity_key)
+        if key in identity:raise ValueError('student_input_invalid')
+        identity.add(key)
+        if kind=='ics':
+            if Path(binding['file']).is_relative_to(cp):raise ValueError('student_input_invalid')
+            if binding['file'] in paths:raise ValueError('student_input_invalid')
+            paths.add(binding['file']);checkpoints.add(str(cp))
     if len(checkpoints)>1:raise ValueError('student_input_invalid')
     core=config.get('core',{})
     if (not isinstance(core.get('host_socket'),str) or not core['host_socket'].strip() or
@@ -136,6 +148,114 @@ def load_student_input_bindings(config):
             os.path.realpath(core['socket'])==os.path.realpath(core['host_socket'])):
         raise ValueError('student_input_invalid')
     return bindings
+
+
+def build_student_selection_handlers(store, verifier, config, *, client=None,
+        selection_loader=None, selection_authority=None, manual_consent=None,
+        document_consent=None, document_context=None):
+    """Host-only dependencies; absent real B10/consent/B05 ports grant nothing.
+
+    selection_loader(kind, args, event) returns the CURRENT typed ManualSelection
+    from the host's task/selector/epoch/revision/material query. check_manual on
+    selection_authority must refresh its issuer on every check. consent callbacks
+    use the frozen port signature (selection, *, binding, event).
+
+    document_context(selection, *, binding, event) returns exactly mm_port,
+    invocation_ref, coverage, options and processing. The host owns native read
+    release or PDF OCR dispatch and injects DocumentProcessingInvocation for OCR;
+    no provider/grant is inferred from config, a selection or a generic read.
+    None processing is valid only for native extraction (consumer also checks).
+    Call-scoped handles are never cached; private bindings are reloaded at every
+    consent/selection boundary, including durable recovery and output release.
+    """
+    from datetime import datetime, timezone
+    from assisthub_core import contracts as c
+    from assisthub_core.core_protocol import CoreClient
+    from adapters.share_intake.manual_selection import ManualSelection
+    from .identity import SchoolObjectRef
+    from .manual_consumer import ManualSchoolConsumer
+    from .manual_port import ManualObservationPort
+    from .document_consumer import B10DocumentEvidencePort, DocumentConsumer, DocumentProcessingInvocation
+    from .document_port import DocumentObservationPort
+    from .runtime import refused
+    client=client if client is not None else CoreClient(config['core']['host_socket'])
+
+    def handler(kind, consent):
+        def invoke(name, args, credential, event):
+            try:
+                from .school_commands import parse_command
+                if name!='import_student_'+kind or parse_command(event['text'])!=(name,args):return refused()
+                configured=load_student_input_bindings(config).get(args['school_selector'])
+                if (configured is None or configured['kind']!=kind or
+                        configured['principal']!={k:event[k] for k in ('sender','chat','profile')}):
+                    return refused()
+                if (not callable(selection_loader) or not callable(consent) or
+                        not callable(getattr(selection_authority,'check_manual',None)) or
+                        (kind=='document' and not callable(document_context))):
+                    return refused()
+                # Verify before asking the host to resolve protected selection.
+                verified=verifier.verify(credential,name,args,consume=False)
+                if c.canonical_json(verified)!=c.canonical_json(event):return refused()
+                selection=selection_loader(kind,dict(args),dict(event))
+                if (type(selection) is not ManualSelection or selection.owner!=event['sender']
+                        or selection.selector!=args['selector']):
+                    raise ValueError('student_selection_unresolved')
+                binding={k:getattr(selection,k) for k in
+                    ('owner','task','selector','epoch','selection_revision','material_ref')}
+                binding.update(chat=event['chat'],profile=event['profile'],operation=name,
+                    school_selector=args['school_selector'],school_ref=SchoolObjectRef.from_dict(configured['school']))
+                snapshot=c.canonical_json(configured)
+
+                def current_binding():
+                    current=load_student_input_bindings(config).get(args['school_selector'])
+                    if c.canonical_json(current)!=snapshot:
+                        raise PermissionError('student_input_binding_changed')
+
+                def selection_current(selected):
+                    current_binding()
+                    return selection_authority.check_manual(selected)
+
+                def consent_current(selected, *, binding, event):
+                    current_binding()
+                    return consent(selected,binding=binding,event=event)
+
+                class CurrentSelectionAuthority:
+                    check_manual=staticmethod(selection_current)
+
+                observed_at=datetime.now(timezone.utc).isoformat()
+                common=dict(verifier=verifier,client=client,
+                    checkpoint_dir=configured['checkpoint_dir'],
+                    selection_current=selection_current,consent_current=consent_current)
+                if kind=='manual':
+                    consumer=ManualSchoolConsumer(ManualObservationPort(store,**common),
+                        selection_authority=CurrentSelectionAuthority())
+                    return consumer.consume(selection,binding=binding,event=event,
+                        credential=credential,observed_at=observed_at)
+                context=document_context(selection,binding=binding,event=event)
+                if not isinstance(context,dict) or set(context)!={
+                        'mm_port','invocation_ref','coverage','options','processing'}:
+                    raise ValueError('student_document_context_required')
+                processing=context['processing']
+                if ((processing is not None and type(processing) is not DocumentProcessingInvocation) or
+                        (any(e.evidence_kind=='ocr' for e in selection.evidence_items) and processing is None)):
+                    raise ValueError('student_document_processing_required')
+                consumer=DocumentConsumer(context['mm_port'],
+                    B10DocumentEvidencePort(selection,CurrentSelectionAuthority(),coverage=context['coverage']),
+                    DocumentObservationPort(store,**common))
+                result=consumer.consume(invocation_ref=context['invocation_ref'],
+                    school_ref=binding['school_ref'],material_ref=selection.material_ref,
+                    options=context['options'],processing=processing,binding=binding,event=event,
+                    credential=credential,observed_at=observed_at)
+                if result.status in ('ok','partial') and result.read.observations and result.receipt is not None:
+                    return {'status':'ok','data':{'receipts':[result.receipt],
+                        'unchanged':result.unchanged},'gaps':[]}
+                return {'status':'unknown','data':None,
+                    'gaps':list(result.gaps) or ['document_submission_unknown']}
+            except Exception:
+                # No retry, including loss after a possible Core commit.
+                return {'status':'unknown','data':None,'gaps':[kind+'_submission_unknown']}
+        return invoke
+    return handler('manual',manual_consent),handler('document',document_consent)
 
 
 class StudentCreateIntentVerifier:
@@ -270,7 +390,9 @@ def close_unstarted_core(core):
     core.store.close()
 
 
-def build_runtime(config, *, provider_env):
+def build_runtime(config, *, provider_env, student_selection_loader=None,
+        student_selection_authority=None, student_manual_consent=None,
+        student_document_consent=None, student_document_context=None):
     from assisthub_core.server import CoreServer
     student_pack = validate_student_pack(config.get('student_pack'), moodle_gateway=config.get('moodle_gateway'))
     load_student_input_bindings(config)
@@ -335,9 +457,15 @@ def build_runtime(config, *, provider_env):
         if 'student_inputs_file' in config:
             from .service import StudentInputConsumer
             from assisthub_core.core_protocol import CoreClient
-            inputs=StudentInputConsumer(core.store,bindings_loader=lambda:load_student_input_bindings(config),
+            inputs=StudentInputConsumer(core.store,bindings_loader=lambda:{k:b for k,b in
+                load_student_input_bindings(config).items() if b['kind']=='ics'},
                 verifier=auth,client=CoreClient(config['core']['host_socket']))
+        student_manual,student_document=build_student_selection_handlers(core.store,auth,config,
+            selection_loader=student_selection_loader,selection_authority=student_selection_authority,
+            manual_consent=student_manual_consent,document_consent=student_document_consent,
+            document_context=student_document_context)
         broker=SchoolBroker(core.store,auth,provider_env=provider_env,spool_dir=config['usage_spool'],release=core.services.release,moodle=moodle,student=student,student_inputs=inputs,
+            student_manual=student_manual,student_document=student_document,
             material_host_socket=config['core']['host_socket'] if material_enabled else None)
         ipc=BrokerServer(config['broker_socket'],broker,school_uid=school.pw_uid)
         return core,ipc

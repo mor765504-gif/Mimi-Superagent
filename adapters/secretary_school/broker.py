@@ -44,9 +44,44 @@ def _validate_student_input_response(result):
     if result['status']=='partial': require(bool(result['gaps']) and bool(data['receipts']))
 
 
+def _validate_student_selection_response(result):
+    """One canonically read observation receipt, or no released data."""
+    from assisthub_core import contracts as c
+    import re
+    if result == refused(): return
+    def require(value):
+        if not value: raise ValueError('invalid_school_response')
+    require(isinstance(result,dict) and set(result)=={'status','data','gaps'})
+    require(result['status'] in ('ok','unknown','unavailable','failed'))
+    require(isinstance(result['gaps'],list) and all(
+        isinstance(x,str) and x.strip() and len(x)<=128 for x in result['gaps']))
+    data=result['data']
+    if result['status']!='ok':
+        require(data is None)
+        if result['status']=='unknown': require(bool(result['gaps']))
+        return
+    require(result['gaps']==[])
+    require(isinstance(data,dict) and set(data)=={'receipts','unchanged'})
+    require(type(data['unchanged']) is bool)
+    require(isinstance(data['receipts'],list) and len(data['receipts'])==1)
+    receipt=data['receipts'][0]
+    require(isinstance(receipt,dict))
+    c.validate_receipt(receipt)
+    require(isinstance(receipt['receipt_id'],str) and 0<len(receipt['receipt_id'].strip())<=256)
+    require(receipt['status'] in c.SPOOL_RELEASABLE and receipt['detail'] is None)
+    require(isinstance(receipt['idempotency_key'],str) and
+        receipt['idempotency_key'].startswith(('manual:school/v1/','manual:school-document/1/')))
+    require(isinstance(receipt['content_hash'],str) and re.fullmatch('sha256:[a-f0-9]{64}',receipt['content_hash']))
+    require(c._is_aware_iso(receipt['recorded_at']))
+
+
 def _validate_student_response(name, args, result):
     """Finite native response, using the called operation's receipt contract."""
     from .school_commands import STUDENT_INPUT_COMMANDS
+    if name in ('import_student_manual','import_student_document'):
+        if not isinstance(args,dict) or set(args)!={'school_selector','selector'}:
+            raise ValueError('invalid_school_response')
+        return _validate_student_selection_response(result)
     if name in STUDENT_INPUT_COMMANDS:
         if not isinstance(args,dict) or set(args)!={'input_selector'}:
             raise ValueError('invalid_school_response')
@@ -255,7 +290,7 @@ class BrokerClient:
                 return result
             from .school_commands import STUDENT_COMMANDS, STUDENT_INPUT_COMMANDS
             if name in STUDENT_INPUT_COMMANDS:
-                _validate_student_input_response(result)
+                _validate_student_response(name,args,result)
                 return result
             if name in STUDENT_COMMANDS:
                 _validate_student_response(name,args,result)

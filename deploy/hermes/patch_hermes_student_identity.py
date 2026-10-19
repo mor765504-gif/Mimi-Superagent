@@ -29,7 +29,7 @@ WECOM_BLOB='98a1a753f6077b9b2d48d0173a70dd2d76e5a62d'
 SNAPSHOT_TURN_BLOB='23eb0d3eb5c2b50ae5aa05e7595d222a9984a4a4'
 HERE=Path(__file__).resolve().parent
 # Callback bytes are audited without importing a second school plugin/registry.
-SCHOOL_PLUGIN_SHA256='be88bcc94c17ca1ea2705ca2f0673e23cbbcdbc8b5061bb765c02e2d5c392da4'
+SCHOOL_PLUGIN_SHA256='f641db60af2402de201890438b7da31e29bd7e00e7a15d595c44378d6ed85585'
 LEGACY_SCHOOL_PLUGIN_SHA256='e96ba0f99742111705e1dc989c8774abd37e80bf21631aeaef34035413d57874'
 # Exact callback hashes emitted by earlier installers (pre-B6 Feishu, #301 WeCom).
 HISTORICAL_SCHOOL_PLUGIN_SHA256=(LEGACY_SCHOOL_PLUGIN_SHA256,

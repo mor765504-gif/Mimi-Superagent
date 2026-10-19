@@ -276,7 +276,7 @@ async def _student_terminal(native_event):
             return unknown
         # Partial intake has verified durable observations but unresolved work.
         # Retain its receipts while preserving the native no-retry claim.
-        state=('unknown' if operation in STUDENT_INPUT_COMMANDS and receipt.get('status')=='partial' else
+        state=('unknown' if operation in STUDENT_INPUT_COMMANDS and receipt.get('status') in ('partial','unknown') else
                'refused' if receipt.get('applied') is False else 'completed')
         terminal=StudentTerminalOutcome(state,operation,args_json,event_binding,receipt)
         with _events_lock:
