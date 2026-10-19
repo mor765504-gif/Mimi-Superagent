@@ -887,6 +887,9 @@ def _domain_blockers(value, *, domain=None, epoch=None, store_id=None, preactiva
         and _text(store_id) and value.get('store_id') == store_id
         and isinstance(host_blockers, (list, tuple, set, frozenset))
         and bool(host_blockers) and all(code == 'mm_recovery_quarantined' for code in host_blockers))
+    if (preactivation and domain == 'multimodal' and value.get('state') == 'READY_TO_ACTIVATE'
+            and not pending_mm_activation):
+        blockers.append('mm_preactivation_status_unexpected')
     if host_blockers and not pending_mm_activation:
         blockers.append('host_domain_blocked')
     return blockers

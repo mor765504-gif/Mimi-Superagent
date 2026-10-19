@@ -10,7 +10,7 @@ import tempfile
 import threading
 import time
 import unittest
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from unittest.mock import patch
 
 from deploy.mimi_cli.config import safe_path
@@ -747,8 +747,10 @@ class DomainContractFake:
         self.events=[];self.activated=False;self.stale=False;self.admission_failure=False
 
     def status(self):
+        blockers=(['mm_recovery_quarantined']
+                  if self.name=='multimodal' and self.state=='READY_TO_ACTIVATE' else [])
         return dict(store_id='store-'+self.name,store_epoch=self.epoch,state=self.state,
-                    authority_state=self.authority if self.state!='QUARANTINED' else 'current',blockers=[],**self.proofs)
+                    authority_state=self.authority if self.state!='QUARANTINED' else 'current',blockers=blockers,**self.proofs)
 
     @contextmanager
     def snapshot_fence(self, *, recovery_id, expected_epoch, mode, deadline):
@@ -1700,7 +1702,8 @@ class FullRecoveryTests(unittest.TestCase):
         guard.quarantine='unsupported'
         self.assertIsNone(getattr(port,'quarantine',None))
 
-    def check_mm_preactivation(self, *, extra_blocker=False, changed=None, final_blocker=False):
+    def check_mm_preactivation(self, *, extra_blocker=False, changed=None, final_blocker=False,
+                             missing_blockers=False, null_blockers=False):
         from deploy.mimi_cli import recovery
         self.snapshot_full();ports=self.ports(restored=True)
         port,guard=self.mm_port_with_fake_guard(ports)
@@ -1711,20 +1714,29 @@ class FullRecoveryTests(unittest.TestCase):
             if value['state']=='READY_TO_ACTIVATE':
                 value['blockers']=['mm_recovery_quarantined']
                 if extra_blocker:value['blockers'].append('mm_restore_commit_incomplete')
+                if missing_blockers:value['blockers']=[]
+                if null_blockers:value['blockers']=None
                 if changed:value[changed]+='-foreign'
             elif value['state']=='READY':
                 ready_reads+=1
                 if final_blocker and ready_reads>=2:value['blockers']=['mm_recovery_quarantined']
             return value
         port.status=readback
-        result=recovery.restore_full_isolated(self.snap,self.target,ports=ports)
-        if extra_blocker or changed:
+        with ExitStack() as stack:
+            activations=[stack.enter_context(patch.object(p,'activate',wraps=p.activate))
+                         for p in ports.values()]
+            result=recovery.restore_full_isolated(self.snap,self.target,ports=ports)
+        preactivation_blocked=extra_blocker or changed or missing_blockers or null_blockers
+        if preactivation_blocked:
             self.assert_failed_recovery(result)
             self.assertEqual(result['reason'],'full_recovery_domains_blocked')
-            self.assertIn('host_domain_blocked',result['domain_blockers']['multimodal'])
+            self.assertIn('mm_preactivation_status_unexpected',result['domain_blockers']['multimodal'])
+            if extra_blocker or changed:
+                self.assertIn('host_domain_blocked',result['domain_blockers']['multimodal'])
             if changed:
                 issue='store_epoch_changed' if changed=='store_epoch' else 'store_identity_changed'
                 self.assertIn(issue,result['domain_blockers']['multimodal'])
+            for activate in activations:activate.assert_not_called()
             self.assertTrue(all(not getattr(p,'activated',guard.activated) for p in ports.values()))
             self.assertIn('abort',guard.events);self.assertEqual(guard.quarantine_calls,0)
         elif final_blocker:
@@ -1737,13 +1749,19 @@ class FullRecoveryTests(unittest.TestCase):
             self.assertEqual(result['state'],'restored_full_local',result)
             self.assertTrue(guard.activated);self.assertEqual(guard.state,'READY')
             self.assertGreaterEqual(ready_reads,2);self.assertEqual(guard.quarantine_calls,0)
-        if extra_blocker or changed or final_blocker:
+        if preactivation_blocked or final_blocker:
             self.assertEqual(guard.state,'QUARANTINED')
             self.assertEqual(result['activated_unrevertable'],[])
             self.assertEqual(result['rollback_errors'],[])
 
     def test_mm_preactivation_only_quarantined_blocker_allows_activation(self):
         self.check_mm_preactivation()
+
+    def test_mm_preactivation_empty_blockers_prevents_activation(self):
+        self.check_mm_preactivation(missing_blockers=True)
+
+    def test_mm_preactivation_null_blockers_prevents_activation(self):
+        self.check_mm_preactivation(null_blockers=True)
 
     def test_mm_preactivation_extra_blocker_prevents_activation(self):
         self.check_mm_preactivation(extra_blocker=True)
