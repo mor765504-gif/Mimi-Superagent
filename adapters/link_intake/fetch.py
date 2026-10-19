@@ -287,10 +287,11 @@ def system_resolver(host,port,*,deadline=None,cancel_event=None):
     No injected Python resolver runs in a forked host or detached thread.
     """
     def check():
+        # Also called while handling an exec error; never expose that context.
         if cancel_event is not None and cancel_event.is_set():
-            raise FetchError('request_cancelled')
+            raise FetchError('request_cancelled') from None
         if deadline is not None and time.monotonic()>=deadline:
-            raise FetchError('request_deadline')
+            raise FetchError('request_deadline') from None
     check()
     try:
         process=subprocess.Popen([sys.executable,'-I','-S','-c',_SYSTEM_RESOLVE,host,str(port)],
@@ -384,9 +385,10 @@ class SecureFetcher:
     def cancel(self):
         self._cancel.set()
     def _check_deadline(self):
-        if self._cancel.is_set():raise FetchError('request_cancelled')
+        # Error conversion calls this with potentially sensitive DNS/wire context.
+        if self._cancel.is_set():raise FetchError('request_cancelled') from None
         if self.deadline is not None and time.monotonic()>=self.deadline:
-            raise FetchError('request_deadline')
+            raise FetchError('request_deadline') from None
     def _root_fd(self):
         fd=private_root(self.root)
         if fingerprint(os.fstat(fd))[:2]!=self.root_identity:
@@ -420,9 +422,9 @@ class SecureFetcher:
                     raise FetchError('unsafe_address')
             return addresses
         except FetchError: raise
-        except (ContractError,ValueError,OSError,UnicodeError) as exc:
+        except (ContractError,ValueError,OSError,UnicodeError):
             self._check_deadline()
-            raise FetchError('unsafe_url_or_dns') from exc
+            raise FetchError('unsafe_url_or_dns') from None
     def _validate_post(self,candidate,url,body):
         self._check_deadline()
         candidate.validate();safe_url(url,ephemeral=True)
@@ -566,9 +568,9 @@ class SecureFetcher:
             self._check_deadline()
             completed=True; return stage
         except FetchError: raise
-        except Exception as exc:
+        except Exception:
             self._check_deadline()
-            raise FetchError('download_failed') from exc
+            raise FetchError('download_failed') from None
         finally:
             if response is not None: response.close()
             if root_fd is not None:
@@ -631,7 +633,7 @@ class SecureFetcher:
                     raise FetchError('representation_mismatch')
         except UnicodeError:
             raise FetchError('representation_mismatch') from None
-        except OSError as exc: raise FetchError('staged_file_changed') from exc
+        except OSError: raise FetchError('staged_file_changed') from None
         finally:
             if fd is not None: os.close(fd)
             os.close(root_fd)

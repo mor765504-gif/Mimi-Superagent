@@ -3,6 +3,7 @@ from contextlib import contextmanager
 from datetime import datetime, timezone
 import errno
 import http.client
+import logging
 import select
 import stat
 
@@ -11,9 +12,11 @@ import subprocess
 import os
 from pathlib import Path
 import socket
+import ssl
 import tempfile
 import threading
 import time
+import traceback
 import unittest
 from unittest.mock import patch, MagicMock
 
@@ -675,6 +678,18 @@ class DeadlineTests(unittest.TestCase):
 if __name__ == '__main__': unittest.main()
 
 
+def assert_sensitive_output_absent(exc, secrets, capfd, caplog):
+    stdout, stderr = capfd.readouterr()
+    visible = {
+        'str': str(exc), 'repr': repr(exc),
+        'traceback': ''.join(traceback.format_exception(exc)),
+        'logger.exception': caplog.text, 'stdout': stdout, 'stderr': stderr,
+    }
+    assert len(caplog.records) == 1 and caplog.records[0].exc_info is not None
+    for channel, text in visible.items():
+        for secret in secrets:assert secret not in text, channel
+
+
 @pytest.mark.parametrize('failure', ['dns', 'redirect', 'timeout', 'cancel'])
 @pytest.mark.parametrize('userinfo', [False, True])
 def test_sensitive_urls_never_escape_fetch_errors_or_logs(tmp_path, capfd, caplog, failure, userinfo):
@@ -699,16 +714,18 @@ def test_sensitive_urls_never_escape_fetch_errors_or_logs(tmp_path, capfd, caplo
             if len(read_calls) == 1:return original_read(size)  # partial stage exists
             if failure == 'cancel':f.cancel()
             else:f.deadline = time.monotonic()
-            return original_read(size)
+            raise OSError('wire failed for '+url)
         response.read = read
     caplog.set_level('DEBUG')
-    with pytest.raises(FetchError) as caught:f.fetch(resolution().candidates[0], url)
+    with pytest.raises(FetchError) as caught:
+        try:f.fetch(resolution().candidates[0], url)
+        except FetchError:
+            logging.getLogger(__name__).exception('bounded fetch failed')
+            raise
     reason = ('unsafe_url_or_dns' if userinfo or failure == 'dns' else
               'download_failed' if failure == 'redirect' else
               'request_deadline' if failure == 'timeout' else 'request_cancelled')
-    stdout, stderr = capfd.readouterr()
-    visible = '\n'.join((str(caught.value), repr(caught.value), caplog.text, stdout, stderr))
-    for secret in secrets:assert secret not in visible
+    assert_sensitive_output_absent(caught.value, secrets, capfd, caplog)
     assert str(caught.value) == reason
     if userinfo:
         assert calls == [] and transport.calls == []  # policy refuses before DNS
@@ -717,4 +734,66 @@ def test_sensitive_urls_never_escape_fetch_errors_or_logs(tmp_path, capfd, caplo
         assert len(transport.calls) == (0 if failure == 'dns' else 1)
         if failure in ('timeout', 'cancel'):assert len(read_calls) == 2
         if failure != 'dns':assert response.closed
+    assert list(tmp_path.iterdir()) == []
+
+
+@pytest.mark.parametrize('site,error_type,reason', [
+    ('dns', socket.gaierror, 'unsafe_url_or_dns'),
+    ('dns-timeout', OSError, 'request_deadline'),
+    ('dns-cancel', OSError, 'request_cancelled'),
+    ('wire', ssl.SSLError, 'download_failed'),
+    ('wire', http.client.HTTPException, 'download_failed'),
+    ('wire', subprocess.SubprocessError, 'download_failed'),
+    ('verify', OSError, 'staged_file_changed'),
+    ('discard', OSError, 'staged_file_changed'),
+    ('resolver-start', OSError, 'unsafe_url_or_dns'),
+    ('resolver-start-timeout', OSError, 'request_deadline'),
+    ('resolver-start-cancel', OSError, 'request_cancelled'),
+])
+def test_sensitive_lower_level_conversions(tmp_path, capfd, caplog, site, error_type, reason):
+    secrets = ('synthetic-user-b09', 'synthetic-password-b09', 'synthetic-token-b09',
+               'synthetic-host-b09.invalid')
+    diagnostic = f'https://{secrets[0]}:{secrets[1]}@{secrets[3]}/a?token={secrets[2]}'
+    f = SecureFetcher(tmp_path, resolver=lambda *a: ('93.184.216.34',),
+        transport=Transport([Response(PDF)]),
+        clock=lambda: datetime(2026, 10, 7, 0, 1, tzinfo=timezone.utc), deadline=time.monotonic()+5)
+    url = 'https://fixture.invalid/a'
+    candidate = resolution().candidates[0]
+    stage = f.fetch(candidate, url) if site in ('verify', 'discard') else None
+    def fail(*args, **kwargs):
+        if site.endswith('-timeout'):f.deadline = time.monotonic()
+        if site.endswith('-cancel'):f.cancel()
+        raise error_type(diagnostic)
+    if site.startswith('dns'):
+        operation = lambda: f.fetch(candidate, url)
+        interception = patch.object(f, 'resolver', fail)
+    elif site == 'wire':
+        operation = lambda: f.fetch(candidate, url)
+        interception = patch.object(f.transport, 'open', fail)
+    elif site in ('verify', 'discard'):
+        operation = lambda: getattr(f, site)(stage)
+        interception = patch.object(fetch_module.os, 'read' if site == 'verify' else 'unlink', fail)
+    else:
+        # No process is launched: exercise the exec-start error conversion,
+        # including the deadline/cancellation check inside its except block.
+        operation = lambda: system_resolver(secrets[3], 443,
+            deadline=1, cancel_event=f._cancel)
+        @contextmanager
+        def intercept_start():
+            with patch.object(fetch_module.time, 'monotonic', return_value=0) as clock:
+                def failed_start(*args, **kwargs):
+                    if site.endswith('-timeout'):clock.return_value = 2
+                    return fail(*args, **kwargs)
+                with patch.object(fetch_module.subprocess, 'Popen', failed_start):yield
+        interception = intercept_start()
+    caplog.set_level('DEBUG')
+    with interception, pytest.raises(FetchError) as caught:
+        try:operation()
+        except FetchError:
+            logging.getLogger(__name__).exception('bounded fetch failed')
+            raise
+    assert_sensitive_output_absent(caught.value, secrets, capfd, caplog)
+    assert str(caught.value) == reason
+    assert caught.value.__cause__ is None and caught.value.__suppress_context__
+    if stage is not None:f.discard(stage)
     assert list(tmp_path.iterdir()) == []
