@@ -418,6 +418,8 @@ process.stdout.write(JSON.stringify(response)+'\n');
 '''.replace('ROOT',json.dumps(str(self.root/'app'))).replace('FIXTURE',json.dumps(fixture.as_uri()))
             .replace('MODE',json.dumps(str(self.native_mode))).replace('LOG',json.dumps(str(self.native_log))))
         self.native_entry = entry
+        # This fixture seeds an original DB before the installed host starts.
+        self.runtime_env['ASSISTHUB_MEMORY_ADOPT_CURRENT'] = '1'
         self.start_runtime(native=entry, node=self.node)
 
     def deadline(self, event_id='native-original'):
