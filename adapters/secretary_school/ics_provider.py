@@ -17,9 +17,73 @@ from .provider import SchoolObservation, SchoolRead
 _WEEKDAYS = dict(MO=0,TU=1,WE=2,TH=3,FR=4,SA=5,SU=6)
 _MAX_DAYS = 36600
 _MAX_OCCURRENCES = 1000
+# Strict host intake scans at most ~27 calendar years across ALL series. This
+# permits ordinary term timetables while bounding non-emitting ancient rules.
+_STRICT_MAX_SCAN_STEPS = 10_000
 
 
-def _parse(text):
+class _RecurrenceBudget:
+    def __init__(self): self.used=0
+
+    def step(self):
+        if self.used>=_STRICT_MAX_SCAN_STEPS:
+            raise ValueError('ics_recurrence_scan_budget')
+        self.used+=1
+
+
+def _split_unquoted(text, separator, maxsplit=-1):
+    """RFC content-line separators inside quoted parameter values are data."""
+    parts=[];start=0;quoted=False
+    for index,char in enumerate(text):
+        if char=='"': quoted=not quoted
+        elif char==separator and not quoted:
+            parts.append(text[start:index]);start=index+1
+            if len(parts)==maxsplit: break
+    parts.append(text[start:])
+    return parts
+
+
+def _content_line(line):
+    parts=_split_unquoted(line,':',1)
+    return (parts[0],':',parts[1]) if len(parts)==2 else (line,'','')
+
+
+def validate_ics_structure(text):
+    """Opt-in fail-closed content-line and component validation.
+
+    The compatibility parser intentionally ignores non-VEVENT components. Native
+    intake must validate those too before an ignored component can mean empty.
+    This is structural validation, not a claim to support every RFC property.
+    """
+    import re
+    lines=[]
+    for line in text.replace('\r\n','\n').replace('\r','\n').split('\n'):
+        if line.startswith((' ','\t')):
+            if not lines: raise ValueError('ics_bad_folding')
+            lines[-1]+=line[1:]
+        elif line: lines.append(line)
+    stack=[]
+    for index,line in enumerate(lines):
+        name,sep,value=_content_line(line)
+        if (not sep or any(ord(c)<32 and c!='\t' for c in line) or
+                not re.fullmatch(r'[A-Za-z0-9-]+(?:;[A-Za-z0-9-]+=(?:"[^"\r\n]*"|[^;:"\r\n]+))*',name)):
+            raise ValueError('ics_property_required')
+        if name=='BEGIN':
+            if not re.fullmatch(r'[A-Za-z0-9-]+',value): raise ValueError('ics_bad_component')
+            if not stack:
+                if index!=0 or value!='VCALENDAR': raise ValueError('ics_calendar_required')
+            elif value=='VCALENDAR' or (value=='VEVENT' and stack!=['VCALENDAR']):
+                raise ValueError('ics_nested_event')
+            stack.append(value)
+        elif name=='END':
+            if not stack or stack.pop()!=value: raise ValueError('ics_unbalanced_component')
+            if not stack and index!=len(lines)-1: raise ValueError('ics_calendar_required')
+        elif not stack:
+            raise ValueError('ics_calendar_required')
+    if not lines or stack or lines[-1]!='END:VCALENDAR': raise ValueError('ics_unclosed_component')
+
+
+def _parse(text, *, strict_structure=False):
     lines=[]
     for line in text.replace('\r\n','\n').replace('\r','\n').split('\n'):
         if line.startswith((' ','\t')):
@@ -43,9 +107,10 @@ def _parse(text):
             if nested<0: raise ValueError('ics_unbalanced_component')
             continue
         if nested: continue  # VALARM is not a school commitment.
-        name,sep,value=line.partition(':')
+        name,sep,value=_content_line(line) if strict_structure else line.partition(':')
         if not sep: raise ValueError('ics_property_required')
-        parts=name.split(';'); key=parts[0].upper(); params={}
+        parts=_split_unquoted(name,';') if strict_structure else name.split(';')
+        key=parts[0].upper(); params={}
         for part in parts[1:]:
             k,eq,v=part.partition('=')
             if not eq or k.upper() in params: raise ValueError('ics_bad_parameter')
@@ -86,7 +151,7 @@ def _stamp(value):
 def _day(value): return value.date() if isinstance(value,datetime) else value
 
 
-def _rule_dates(start, event, window_start, window_end, zone):
+def _rule_dates(start, event, window_start, window_end, zone, budget=None):
     rule=_one(event,'RRULE')
     if not rule:
         values=[start]
@@ -121,6 +186,7 @@ def _rule_dates(start, event, window_start, window_end, zone):
         values=[]; emitted=0; current=start
         anchor=_day(start)-timedelta(days=(_day(start).weekday()-_WEEKDAYS[wkst])%7)
         for elapsed in range(_MAX_DAYS):
+            if budget is not None: budget.step()
             if until is not None and current>until: break
             if window_end is not None and _day(current)>=window_end: break
             day=_day(current); month_delta=(day.year-_day(start).year)*12+day.month-_day(start).month
@@ -162,7 +228,8 @@ def _rule_dates(start, event, window_start, window_end, zone):
 
 class ICSProvider:
     def __init__(self, text, *, site_ref, account_ref, term_ref, course_ref,
-                 cohort_ref=None, window_start=None, window_end=None, timezone_ref=None):
+                 cohort_ref=None, window_start=None, window_end=None, timezone_ref=None,
+                 strict_structure=False, observation_guard=None):
         SchoolObjectRef(site_ref,account_ref,term_ref,course_ref,'ics_event','config',cohort_ref)
         if not isinstance(text,str): raise ValueError('ics_text_required')
         self.text=text
@@ -173,12 +240,18 @@ class ICSProvider:
         if self.start and self.end and self.end<=self.start: raise ValueError('ics_window_reversed')
         if timezone_ref: ZoneInfo(timezone_ref)
         self.zone=timezone_ref
+        self.strict_structure=strict_structure
+        # Optional host budget: called before constructing/copying each observation.
+        # False aborts the WHOLE read immediately, including prior series.
+        self.observation_guard=observation_guard
 
     def read_timetable(self, course_ref=None):
         if course_ref is not None and course_ref!=self.binding['course_ref']:
             return SchoolRead('unavailable',gaps=('ics_course_not_supplied',))
         gaps=[]; grouped=defaultdict(dict); conflicted=set()
-        try: events=_parse(self.text)
+        try:
+            if self.strict_structure: validate_ics_structure(self.text)
+            events=_parse(self.text,strict_structure=self.strict_structure)
         except ValueError as exc: return SchoolRead('partial',gaps=(str(exc),))
         for event in events:
             uid=None
@@ -201,11 +274,15 @@ class ICSProvider:
                     conflicted.discard((uid,rec_key))
                 elif version==prior[0] and digest!=prior[1]: conflicted.add((uid,rec_key))
             except (ValueError,TypeError,KeyError) as exc:
-                gaps.append(str(exc) if isinstance(exc,ValueError) else 'ics_identity_unresolved')
+                gap=str(exc) if isinstance(exc,ValueError) else 'ics_identity_unresolved'
+                if self.strict_structure: return SchoolRead('partial',gaps=(gap,))
+                gaps.append(gap)
                 if uid: conflicted.add((uid,None))
         observations=[]
+        budget=_RecurrenceBudget() if self.strict_structure else None
         for uid, entries in sorted(grouped.items()):
             if any(key[0]==uid for key in conflicted):
+                if self.strict_structure: return SchoolRead('partial',gaps=('ics_revision_conflict:'+uid,))
                 gaps.append('ics_revision_conflict:'+uid);continue
             try:
                 master=entries.get(None)
@@ -219,7 +296,7 @@ class ICSProvider:
                         start=None;starts={None:None}
                     else:
                         start=_time(dtstart,self.zone)
-                        starts,excluded=_rule_dates(start,event,self.start,self.end,self.zone)
+                        starts,excluded=_rule_dates(start,event,self.start,self.end,self.zone,budget)
                     recurring=bool(_one(event,'RRULE') or event.get('RDATE') or event.get('EXDATE') or len(entries)>1)
                     originals={key:(value,master) for key,value in starts.items()}
                 else:
@@ -262,8 +339,12 @@ class ICSProvider:
                         start_at=_stamp(actual),end_at=_stamp(end) if end is not None else None,
                         all_day=None if actual is None else not isinstance(actual,datetime),status=status.lower(),sequence=version[0],
                         modified_at=version[1] or None,summary=summary,official_compliance=False)
+                    if self.observation_guard is not None and not self.observation_guard(ref,source,digest,data):
+                        return SchoolRead('partial',gaps=('ics_expansion_budget',))
                     observations.append(SchoolObservation(ref,'timetable',source,digest,data))
             except (ValueError,TypeError,KeyError) as exc:
+                gap=str(exc) if isinstance(exc,ValueError) else 'ics_event_unresolved'
+                if self.strict_structure: return SchoolRead('partial',gaps=(gap,))
                 # An incomplete series cannot emit a misleading partial set.
                 observations=[o for o in observations if o.data['uid']!=uid]
                 gaps.append(str(exc) if isinstance(exc,ValueError) else 'ics_event_unresolved')

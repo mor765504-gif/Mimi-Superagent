@@ -19,6 +19,125 @@ from adapters.intelligence.usage import UsageSink
 from assisthub_core.skills_release.runtime import BoundConfirmations, TrustedScenarioCommand, release_factory
 
 
+def _student_input_path(value):
+    """Normalize only root-owned Darwin OS aliases, never an unknown link."""
+    import stat
+    import sys
+    if (not isinstance(value,str) or not value or not value.startswith('/') or
+            any(part in ('.','..') for part in value.split('/'))):
+        raise ValueError('student_input_invalid')
+    path=Path(value)
+    if sys.platform=='darwin' and path.parts[1:2] in (('tmp',),('var',)):
+        alias=Path('/')/path.parts[1]
+        info=alias.lstat()
+        if stat.S_ISLNK(info.st_mode):
+            expected='/private/'+path.parts[1]
+            target=os.readlink(alias)
+            if info.st_uid!=0 or target not in (expected,expected.lstrip('/')):
+                raise ValueError('student_input_invalid')
+            path=Path(expected).joinpath(*path.parts[2:])
+    return path
+
+
+def _student_input_open(value, *, directory=False, create=False):
+    """Walk actual descriptors with NOFOLLOW; reject unsafe ancestors and leaves."""
+    import stat
+    path=_student_input_path(value)
+    fd=os.open('/',os.O_RDONLY|os.O_DIRECTORY)
+    try:
+        for part in path.parts[1:-1]:
+            child=os.open(part,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW,dir_fd=fd)
+            os.close(fd);fd=child
+            info=os.fstat(fd)
+            if info.st_uid not in (0,os.geteuid()) or (info.st_mode & 0o022 and
+                    not (info.st_uid==0 and info.st_mode & stat.S_ISVTX)):
+                raise ValueError('student_input_invalid')
+        if len(path.parts)<2: raise ValueError('student_input_invalid')
+        if create:
+            try:os.mkdir(path.name,0o700,dir_fd=fd)
+            except FileExistsError:pass
+        flags=os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK
+        if directory:flags|=os.O_DIRECTORY
+        leaf=os.open(path.name,flags,dir_fd=fd)
+        try:
+            info=os.fstat(leaf)
+            mode=0o700 if directory else 0o600
+            regular=stat.S_ISDIR if directory else stat.S_ISREG
+            if not regular(info.st_mode) or info.st_uid!=os.geteuid() or stat.S_IMODE(info.st_mode)!=mode:
+                raise ValueError('student_input_invalid')
+        except BaseException:
+            os.close(leaf);raise
+        return path,leaf
+    finally:os.close(fd)
+
+
+def _read_student_input_file(value, *, read=True):
+    path,fd=_student_input_open(value)
+    try:
+        before=os.fstat(fd)
+        if before.st_size>1024*1024: raise ValueError('student_input_invalid')
+        if not read:return str(path)
+        with os.fdopen(fd,'rb',closefd=False) as stream:raw=stream.read(1024*1024+1)
+        after=os.fstat(fd)
+        if len(raw)>1024*1024 or (before.st_dev,before.st_ino,before.st_size,before.st_mtime_ns,before.st_ctime_ns)!=(
+                after.st_dev,after.st_ino,after.st_size,after.st_mtime_ns,after.st_ctime_ns):
+            raise ValueError('student_input_invalid')
+        return raw.decode('utf-8')
+    finally:os.close(fd)
+
+
+def load_student_input_bindings(config):
+    """Optional operator mapping, refreshed on every intake and effect/replay."""
+    import re
+    from datetime import date
+    from zoneinfo import ZoneInfo
+    from .identity import SchoolObjectRef
+    if 'student_inputs_file' not in config:return {}
+    def unique(pairs):
+        result={}
+        for key,value in pairs:
+            if key in result:raise ValueError('student_input_invalid')
+            result[key]=value
+        return result
+    value=json.loads(_read_student_input_file(config['student_inputs_file']),object_pairs_hook=unique)
+    if not isinstance(value,dict) or set(value)!={'version','bindings'} or type(value['version']) is not int or value['version']!=1:
+        raise ValueError('student_input_invalid')
+    bindings=value['bindings']
+    if not isinstance(bindings,dict) or len(bindings)>128:raise ValueError('student_input_invalid')
+    identity=set();paths=set();checkpoints=set()
+    for selector,binding in bindings.items():
+        if not re.fullmatch('[A-Za-z0-9_.:-]{1,128}',selector):raise ValueError('student_input_invalid')
+        if not isinstance(binding,dict) or set(binding)!={'kind','principal','school','file','window_start','window_end','timezone_ref','checkpoint_dir'}:
+            raise ValueError('student_input_invalid')
+        if binding['kind']!='ics' or binding['principal']!={'sender':config.get('owner'),'chat':config.get('chat'),'profile':'secretary-school'}:
+            raise ValueError('student_input_denied')
+        school=binding['school']
+        if not isinstance(school,dict) or set(school)!={'site_ref','account_ref','term_ref','course_ref','cohort_ref'}:
+            raise ValueError('student_input_invalid')
+        ref=SchoolObjectRef(**school,kind='ics_event',object_id='binding')
+        if ref.term_ref is None:raise ValueError('student_input_invalid')
+        if date.fromisoformat(binding['window_end'])<=date.fromisoformat(binding['window_start']):raise ValueError('student_input_invalid')
+        if binding['timezone_ref'] is not None:ZoneInfo(binding['timezone_ref'])
+        binding['file']=_read_student_input_file(binding['file'],read=False)
+        cp=_student_input_path(binding['checkpoint_dir'])
+        if cp.exists():
+            _,fd=_student_input_open(str(cp),directory=True);os.close(fd)
+        else:
+            # Validate its actual parent now; creation belongs to authorized intake.
+            parent,fd=_student_input_open(str(cp.parent),directory=True);os.close(fd)
+        binding['checkpoint_dir']=str(cp)
+        if Path(binding['file']).is_relative_to(cp):raise ValueError('student_input_invalid')
+        if ref.identity_key in identity or binding['file'] in paths:raise ValueError('student_input_invalid')
+        identity.add(ref.identity_key);paths.add(binding['file']);checkpoints.add(str(cp))
+    if len(checkpoints)>1:raise ValueError('student_input_invalid')
+    core=config.get('core',{})
+    if (not isinstance(core.get('host_socket'),str) or not core['host_socket'].strip() or
+            not isinstance(core.get('socket'),str) or not core['socket'].strip() or
+            os.path.realpath(core['socket'])==os.path.realpath(core['host_socket'])):
+        raise ValueError('student_input_invalid')
+    return bindings
+
+
 class StudentCreateIntentVerifier:
     """Core-injected finite API; Core never imports this adapter or its parser.
 
@@ -154,6 +273,7 @@ def close_unstarted_core(core):
 def build_runtime(config, *, provider_env):
     from assisthub_core.server import CoreServer
     student_pack = validate_student_pack(config.get('student_pack'), moodle_gateway=config.get('moodle_gateway'))
+    load_student_input_bindings(config)
     mail_bindings = load_runtime_mail_bindings(config)
     memory_bindings = load_runtime_memory_bindings(config)
     if Path(config['source_root']).resolve()!=Path(__file__).resolve().parents[2]:
@@ -211,7 +331,13 @@ def build_runtime(config, *, provider_env):
             from .service import StudentHostAssembly
             student = StudentHostAssembly(core.store, student_pack,
                 host_socket=config['core']['host_socket'], verifier=auth, moodle_port=moodle)
-        broker=SchoolBroker(core.store,auth,provider_env=provider_env,spool_dir=config['usage_spool'],release=core.services.release,moodle=moodle,student=student,
+        inputs=None
+        if 'student_inputs_file' in config:
+            from .service import StudentInputConsumer
+            from assisthub_core.core_protocol import CoreClient
+            inputs=StudentInputConsumer(core.store,bindings_loader=lambda:load_student_input_bindings(config),
+                verifier=auth,client=CoreClient(config['core']['host_socket']))
+        broker=SchoolBroker(core.store,auth,provider_env=provider_env,spool_dir=config['usage_spool'],release=core.services.release,moodle=moodle,student=student,student_inputs=inputs,
             material_host_socket=config['core']['host_socket'] if material_enabled else None)
         ipc=BrokerServer(config['broker_socket'],broker,school_uid=school.pw_uid)
         return core,ipc
@@ -232,6 +358,7 @@ def main(argv=None):
         # build_runtime repeats the guard for callers that bypass this CLI.
         load_runtime_mail_bindings(config)
         load_runtime_memory_bindings(config)
+        load_student_input_bindings(config)
         provider_path=Path(config['provider_env_file'])
         if provider_path.is_symlink() or provider_path.stat().st_uid!=os.geteuid() or provider_path.stat().st_mode & 0o077:
             raise ValueError('private_provider_env_required')

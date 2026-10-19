@@ -56,7 +56,7 @@ case "$VERSION_OUT" in *1.2.17*) ;; *) echo "SKIP: agy is not 1.2.17; gateway wo
 T=$(mktemp -d /var/tmp/agy-probe.XXXXXX)
 trap 'rm -rf "$T"' EXIT
 mkdir "$T/src" "$T/work" "$T/schemas"
-tar -xzf "$SRC_TGZ" --no-same-owner -C "$T/src" adapters core
+tar -xzf "$SRC_TGZ" --no-same-owner -C "$T/src" adapters core deploy/hermes/wecom_cards.py
 cat > "$T/gateway.json" <<JSON
 {"binary": "$AGY", "expected_version": "1.2.17",
  "argv": ["--model", "{model}", "--input-format", "stream-json", "--output-format", "stream-json",

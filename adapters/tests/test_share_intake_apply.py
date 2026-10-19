@@ -3,6 +3,7 @@ smoke across the real sockets: Core server, the Share Intake daemon socket, its 
 download endpoint and the MCP proxy."""
 import io
 import json
+import os
 import shutil
 import tempfile
 import threading
@@ -109,6 +110,191 @@ class ApplyTest(unittest.TestCase):
         status, _, body = download_server.download_response(self.svc.store, SECRET, path.path + "?" + path.query, NOW)
         self.assertEqual(status, 200)
         self.assertIn(body.decode("utf-8"), self.chat.calls[0][1]["content"])
+
+    def test_wecom_uses_companion_before_template_card_and_preserves_button_values(self):
+        from adapters.notify import WecomOutboxNotifier
+        from deploy.hermes.wecom_cards import parse_button_key
+
+        calls = []
+
+        class ReceiptNotifier(WecomOutboxNotifier):
+            def send_markdown(notifier, content, *, to="owner", dedupe_key=None, after=None):
+                mid = super().send_markdown(content, to=to, dedupe_key=dedupe_key, after=after)
+                calls.append(("markdown", mid, to))
+                return mid
+
+            def send_card(notifier, template_card, *, to="owner", dedupe_key=None, after=None):
+                mid = super().send_card(template_card, to=to, dedupe_key=dedupe_key, after=after)
+                calls.append(("card", mid, to))
+                return mid
+
+        notifier = ReceiptNotifier(self.tmp / "outbox", source="share_intake-test")
+        self.svc.channels = {"secretary": (notifier, "owner")}
+        original_read = Path.read_text
+        def no_receipt_poll(path, *args, **kwargs):
+            if path.name.endswith(".receipt.json"):
+                raise AssertionError("producer must not wait for consumer receipts")
+            return original_read(path, *args, **kwargs)
+        with patch.object(Path, "read_text", no_receipt_poll):
+            out = self.create()
+
+        self.assertIs(out["cards_delivered"], True)
+        self.assertEqual([kind for kind, _mid, _to in calls], ["markdown", "markdown", "card"])
+        self.assertEqual([to for _kind, _mid, to in calls], ["owner"] * 3)
+        companion_id, card_id = calls[1][1], calls[2][1]
+        companion = json.loads((notifier.spool_dir / "new" / f"{companion_id}.json").read_text())
+        card_envelope = json.loads((notifier.spool_dir / "new" / f"{card_id}.json").read_text())
+        self.assertEqual(companion["kind"], "markdown")
+        self.assertEqual(card_envelope["kind"], "template_card")
+        self.assertEqual(companion["to"], card_envelope["to"])
+        self.assertEqual(card_envelope["after"], companion_id)
+        legacy = cards.proposals_card(self.svc.store.read_json(out["snapshot"]["snapshot_id"], "proposals.json"))
+        proposals = self.svc.store.read_json(out["snapshot"]["snapshot_id"], "proposals.json")["proposals"]
+        self.assertEqual(companion["body"]["content"], "\n".join(
+            f"- {proposal['title']} (ID: {proposal['proposal_id']})" for proposal in proposals))
+        legacy_values = [button["value"] for button in legacy["elements"][-1]["actions"]]
+        wecom_buttons = card_envelope["body"]["template_card"]["button_list"]
+        decoded_values = [parse_button_key(button["key"])[2] for button in wecom_buttons]
+        self.assertEqual(decoded_values, legacy_values)
+
+    def test_wecom_create_reuse_apply_and_dismiss_never_poll_receipts(self):
+        from adapters.notify import WecomOutboxNotifier
+        notifier = WecomOutboxNotifier(self.tmp / "outbox", source="share_intake-test")
+        self.svc.channels = {"secretary": (notifier, "owner")}
+        original_read = Path.read_text
+        def no_receipt_poll(path, *args, **kwargs):
+            if path.name.endswith(".receipt.json"):
+                raise AssertionError("receipt polling blocks the caller")
+            return original_read(path, *args, **kwargs)
+        with patch.object(Path, "read_text", no_receipt_poll):
+            first = self.create()
+            reused = self.create()
+            sid, h = first["snapshot"]["snapshot_id"], first["analysis"]["proposal_set_hash"]
+            self.assertTrue(self.svc._replace("secretary", "some-message", cards.dismissed_card()))
+            self.assertEqual(self.svc.apply(sid, h)["status"], "ok")
+            self.assertEqual(self.svc.dismiss(sid, h)["status"], "ok")
+        self.assertTrue(first["cards_delivered"])
+        self.assertTrue(reused["cards_delivered"])
+        self.assertTrue(reused["reused_earlier_snapshot"])
+        envelopes = [json.loads(p.read_text()) for p in (notifier.spool_dir/"new").glob("*.json")]
+        self.assertEqual(len(envelopes), 9)
+        self.assertEqual(sum(m["kind"] == "template_card" for m in envelopes), 2)
+        self.assertEqual(self.core.count("tasks"), 1)
+
+    def test_wecom_link_host_returns_without_delivery_and_releases_link_lock(self):
+        from adapters.notify import WecomOutboxNotifier
+        notifier = WecomOutboxNotifier(self.tmp / "outbox")
+        self.svc.channels = {"secretary": (notifier, "owner")}
+        class Host:
+            def create(host, url, channel, share):
+                mid = share._send(channel, cards.dismissed_card(), "link-test")
+                return {"status":"ok", "cards_delivered":bool(mid)}
+        self.svc.link_host = Host()
+        original_read = Path.read_text
+        def no_receipt_poll(path, *args, **kwargs):
+            if path.name.endswith(".receipt.json"):
+                raise AssertionError("receipt polling under link lock")
+            return original_read(path, *args, **kwargs)
+        with patch.object(Path, "read_text", no_receipt_poll):
+            for _ in range(2):
+                result = self.svc.create("https://youtu.be/offline-fixture")
+                self.assertEqual(result, {"status":"ok", "cards_delivered":True})
+        self.assertFalse(self.svc._link_lock.locked())
+
+    def test_wecom_card_value_error_falls_back_to_text_and_confirmation_still_applies(self):
+        from adapters.notify import WecomOutboxNotifier
+        notifier = WecomOutboxNotifier(self.tmp / "outbox")
+        self.svc.channels = {"secretary": (notifier, "owner")}
+        with patch("deploy.hermes.wecom_cards.share_card", side_effect=ValueError("too long")):
+            out = self.create()
+        self.assertTrue(out["cards_delivered"])
+        sid, h = out["snapshot"]["snapshot_id"], out["analysis"]["proposal_set_hash"]
+        meta = self.svc.store.read_json(sid, "meta.json")
+        fallback = json.loads((notifier.spool_dir/"new"/f'{meta["proposals_message_id"]}.json').read_text())
+        self.assertEqual(fallback["kind"], "markdown")
+        self.assertIn("方案太长，无法做成卡片，请回复 确认/调整/忽略", fallback["body"]["content"])
+        self.assertEqual(self.core.count("tasks"), 0)
+        self.assertEqual(self.svc.apply(sid, h, ["p1"])["results"][0]["outcome"], "created")
+        self.assertEqual(self.svc.dismiss(sid, h)["status"], "ok")
+
+    def test_wecom_real_oversized_companion_uses_text_fallback(self):
+        from adapters.notify import WecomOutboxNotifier
+        out = self.create()
+        pset = self.svc.store.read_json(out["snapshot"]["snapshot_id"], "proposals.json")
+        pset["proposals"][0]["title"] = "长" * 4001
+        notifier = WecomOutboxNotifier(self.tmp / "outbox")
+        self.svc.channels = {"secretary": (notifier, "owner")}
+        mid = self.svc._send_proposals("secretary", pset, "oversized")
+        fallback = json.loads((notifier.spool_dir/"new"/f"{mid}.json").read_text())
+        self.assertIn("确认/调整/忽略", fallback["body"]["content"])
+        self.assertEqual(len(list((notifier.spool_dir/"new").glob("*.json"))), 1)
+
+    def test_wecom_share_envelopes_drain_in_order_or_fail_card_with_one_reminder(self):
+        import asyncio
+        from types import SimpleNamespace
+        from adapters.notify import WecomOutboxNotifier
+        from deploy.hermes.plugins.wecom_outbox.consumer import OutboxConsumer
+
+        for fail_companion in (False, True):
+            with self.subTest(fail_companion=fail_companion):
+                notifier = WecomOutboxNotifier(self.tmp / str(fail_companion))
+                self.svc.channels = {"secretary": (notifier, "owner")}
+                out = self.create()
+                meta = self.svc.store.read_json(out["snapshot"]["snapshot_id"], "meta.json")
+                card_id = meta["proposals_message_id"]
+                card = json.loads((notifier.spool_dir/"new"/f"{card_id}.json").read_text())
+                companion_id = card["after"]
+                companion = json.loads((notifier.spool_dir/"new"/f"{companion_id}.json").read_text())
+                content = companion["body"]["content"]
+                calls, clock = [], [NOW.timestamp()]
+
+                class Adapter:
+                    is_connected = True
+                    _ws = SimpleNamespace(closed=False)
+                    async def _send_proactive_markdown(adapter, chat, text):
+                        calls.append(("markdown", chat, text))
+                        return {"errcode":500 if fail_companion and text == content else 0}
+                    async def _send_request(adapter, command, body):
+                        calls.append(("card", body["chatid"], body["template_card"]))
+                        return {"errcode":0}
+
+                consumer = OutboxConsumer(notifier.spool_dir, Adapter, clock=lambda:clock[0])
+                async def drain():
+                    for _ in range(5):
+                        await consumer.process_once()
+                        clock[0] += 60
+                with patch.dict(os.environ, {"ASSISTHUB_WECOM_OWNER_USERID":"test-owner"}):
+                    asyncio.run(drain())
+                folder = "failed" if fail_companion else "sent"
+                receipt = json.loads((notifier.spool_dir/folder/f"{card_id}.receipt.json").read_text())
+                self.assertEqual(receipt["status"], "failed" if fail_companion else "sent")
+                if fail_companion:
+                    self.assertEqual(receipt["reason"], "predecessor_failed")
+                    self.assertTrue(all(kind == "markdown" for kind, _, _ in calls))
+                    self.assertEqual(sum("重发" in text for _, _, text in calls), 1)
+                else:
+                    self.assertEqual([kind for kind, _, _ in calls], ["markdown", "markdown", "card"])
+                    self.assertEqual(calls[1][2], content)
+                self.assertTrue(all(chat == "test-owner" for _, chat, _ in calls))
+
+    def test_wecom_channel_selection_uses_owner_for_both_private_routes(self):
+        from adapters.share_intake.__main__ import _channels
+        from adapters.notify import WecomOutboxNotifier
+        with patch.dict(os.environ, {"ASSISTHUB_NOTIFY_BACKEND": "wecom",
+                                    "ASSISTHUB_WECOM_OUTBOX": str(self.tmp / "selected-outbox")}, clear=True):
+            channels = _channels()
+        self.assertEqual(set(channels), {"secretary", "link"})
+        self.assertIsInstance(channels["secretary"][0], WecomOutboxNotifier)
+        self.assertIs(channels["secretary"][0], channels["link"][0])
+        self.assertEqual((channels["secretary"][1], channels["link"][1]), ("owner", "owner"))
+
+    def test_lark_backend_keeps_existing_send_card_and_update_calls(self):
+        out = self.create()
+        self.assertEqual(len(self.lark.sent), 2)
+        self.assertEqual(self.lark.sent[0]["header"]["title"]["content"], "📄 已转换为 Markdown")
+        self.assertEqual(self.lark.sent[1]["header"]["title"]["content"], "🧠 我看完了")
+        self.svc.apply(out["snapshot"]["snapshot_id"], out["analysis"]["proposal_set_hash"])
+        self.assertEqual(self.lark.updated[-1][0], "om_2")
 
     def assert_snapshot_ready_without_writes(self, out):
         self.assertEqual((out["status"], out["analysis"]["status"]), ("ok", "ok"))

@@ -12,8 +12,45 @@ from assisthub_core.core_protocol import MAX_LINE_BYTES
 from .runtime import refused
 
 
+def _validate_student_input_response(result):
+    """Observation receipts only; no business-effect or invented batch receipt."""
+    from assisthub_core import contracts as c
+    import re
+    if result == refused(): return
+    def require(value):
+        if not value: raise ValueError('invalid_school_response')
+    require(isinstance(result,dict) and set(result)=={'status','data','gaps'})
+    require(result['status'] in ('ok','empty','partial','unavailable','failed'))
+    require(isinstance(result['gaps'],list) and all(isinstance(x,str) and 0<len(x)<=128 for x in result['gaps']))
+    data=result['data']
+    if result['status'] in ('unavailable','failed'):
+        require(data is None);return
+    require(isinstance(data,dict) and set(data)=={'receipts','unchanged','stale'})
+    require(all(type(data[k]) is int and data[k]>=0 for k in ('unchanged','stale')))
+    require(isinstance(data['receipts'],list) and len(data['receipts'])<=1000)
+    seen=set()
+    for receipt in data['receipts']:
+        require(isinstance(receipt,dict))
+        c.validate_receipt(receipt)
+        require(isinstance(receipt['receipt_id'],str) and 0<len(receipt['receipt_id'])<=256)
+        require(receipt['status'] in ('accepted','duplicate','conflict') and receipt['detail'] is None)
+        require(isinstance(receipt['idempotency_key'],str) and receipt['idempotency_key'].startswith('calendar:school/v1/'))
+        require(isinstance(receipt['content_hash'],str) and re.fullmatch('sha256:[a-f0-9]{64}',receipt['content_hash']))
+        require(isinstance(receipt['recorded_at'],str) and bool(receipt['recorded_at']))
+        require(receipt['idempotency_key'] not in seen)
+        seen.add(receipt['idempotency_key'])
+    if result['status']=='empty': require(data=={'receipts':[],'unchanged':0,'stale':0})
+    if result['status'] in ('ok','empty'): require(not result['gaps'])
+    if result['status']=='partial': require(bool(result['gaps']) and bool(data['receipts']))
+
+
 def _validate_student_response(name, args, result):
-    """Finite business receipts on the existing wire, bound to the called intent."""
+    """Finite native response, using the called operation's receipt contract."""
+    from .school_commands import STUDENT_INPUT_COMMANDS
+    if name in STUDENT_INPUT_COMMANDS:
+        if not isinstance(args,dict) or set(args)!={'input_selector'}:
+            raise ValueError('invalid_school_response')
+        return _validate_student_input_response(result)
     from assisthub_core import contracts as c, cases, case_persistence as p, context, tasks, waiting, events
 
     def require(condition):
@@ -216,7 +253,10 @@ class BrokerClient:
                         ('ok','needs_authorization','unavailable') or 'data' not in result):
                     raise ValueError('invalid_material_response')
                 return result
-            from .school_commands import STUDENT_COMMANDS
+            from .school_commands import STUDENT_COMMANDS, STUDENT_INPUT_COMMANDS
+            if name in STUDENT_INPUT_COMMANDS:
+                _validate_student_input_response(result)
+                return result
             if name in STUDENT_COMMANDS:
                 _validate_student_response(name,args,result)
                 return result
