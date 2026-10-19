@@ -221,6 +221,12 @@ jobs:
           set -e
           printf '{"phase":"node_provision","actual_exit_code":%s}\n' "$provision_exit" > "$IS_ROOT/evidence/node-exit.json"
           exit "$provision_exit"
+      - name: Record finite system probe trust metadata
+        run: |
+          env -i PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1 PYTHONPATH="$IS_SOURCE/core:$IS_SOURCE" \
+            "$IS_ROOT/venv/bin/python" -B "$IS_SOURCE/adapters/secretary_school/tests/trusted_probe_fixture.py" \
+            > "$IS_ROOT/evidence/system-probes.json"
+          cat "$IS_ROOT/evidence/system-probes.json"
       - name: Run exactly five real installed Linux checks
         run: |
           cat > "$IS_ROOT/runner.py" <<'PY'
