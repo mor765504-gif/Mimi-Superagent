@@ -225,7 +225,7 @@ def _register_student_event(event,record):
 
 
 async def _student_terminal(native_event):
-    from adapters.secretary_school.school_commands import parse_command,STUDENT_COMMANDS
+    from adapters.secretary_school.school_commands import parse_command,STUDENT_NATIVE_COMMANDS,STUDENT_INPUT_COMMANDS
     from adapters.secretary_school.turn_auth import canonical
     import asyncio
     parsed=parse_command(getattr(native_event,'text',None))
@@ -236,7 +236,7 @@ async def _student_terminal(native_event):
         config=binding();source=native_event.source
         event_binding=_student_binding(native_event)
         who=session_identity()
-        if (parsed is None or operation not in STUDENT_COMMANDS or
+        if (parsed is None or operation not in STUDENT_NATIVE_COMMANDS or
                 not native_event.text.startswith('student ') or getattr(native_event,'internal',False) or
                 native_event.allow_gateway_control is not True or
                 not _native_platform_allowed(source,config) or event_binding[7]!='school' or
@@ -274,7 +274,10 @@ async def _student_terminal(native_event):
         # or actual success receipts establish a confirmed result after claim.
         if receipt.get('status') in ('failed','unavailable'):
             return unknown
-        state='refused' if receipt.get('applied') is False else 'completed'
+        # Partial intake has verified durable observations but unresolved work.
+        # Retain its receipts while preserving the native no-retry claim.
+        state=('unknown' if operation in STUDENT_INPUT_COMMANDS and receipt.get('status')=='partial' else
+               'refused' if receipt.get('applied') is False else 'completed')
         terminal=StudentTerminalOutcome(state,operation,args_json,event_binding,receipt)
         with _events_lock:
             if _results.get(key) is unknown:_results[key]=terminal
@@ -495,9 +498,9 @@ def _current_event():
 def _learning_context(**kwargs):
     try:
         event=_current_event()
-        from adapters.secretary_school.school_commands import parse_command,STUDENT_COMMANDS
+        from adapters.secretary_school.school_commands import parse_command,STUDENT_NATIVE_COMMANDS
         command=parse_command(event['text'])
-        if command is not None and command[0] in STUDENT_COMMANDS:
+        if command is not None and command[0] in STUDENT_NATIVE_COMMANDS:
             return {'context':'Student commands require the admitted native terminal; no pre-LLM effect.'}
         key=_event_key(event)
         with _events_lock:
