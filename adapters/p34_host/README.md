@@ -162,6 +162,34 @@ PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=core:. ~/.hermes/hermes-agent/venv/bin/pyth
   -m unittest adapters.p34_host.tests.test_g2_identity_boundary -v
 ```
 
+2026-10-19 受信私聊修复：`configured_bridge()` 同时运行在 default 网关 hook 和 MCP
+侧车里，侧车的 `ASSISTHUB_WECOM_CHAT_ID` 不会传回网关。若两处 chat 配置均未提供，
+现按真实 WeCom adapter 的无 chatid 私聊规则，以 operator 配置的 owner userid 生成
+唯一 owner DM 绑定；显式 binding、`wecom_chat_id`、环境 chat 配置仍优先，空白或错误
+显式 chat 不会被匹配其它会话。会话身份仍只取 task-local ContextVars，群聊和非 owner
+继续拒绝。default 两个 hook 与 mimi-desk hook 的拒绝日志仅含异常类型和固定 reason 码，
+不打印原始异常、正文、参数或密钥。下述 G2 r2 的“显式 chat 必需”是修复前规则的历史记录。
+
+真实快照离线回归（真实 `_dispatch_payload`、`build_source`、canonical identity、
+`build_session_context`、`_set_session_env`、ContextVars、Core v18 登记/签名/持久化；
+Core socket transport 替换为同进程调用，无 provider 或生产消息）：
+
+```sh
+PYTHONDONTWRITEBYTECODE=1 \
+HERMES_SOURCE_ROOT="$HOME/Documents/Workspace/control-plane/refs/hermes-agent-hk-20261017" \
+PYTHONPATH=core:. \
+  ~/.hermes/hermes-agent/venv/bin/python -m unittest \
+  adapters.p34_host.tests.test_gateway_session_snapshot -v
+```
+
+飞书使用相同 binder，同样将 ID 置空，但 P34 不读取 ID；mimi-desk 按产品契约仅允许
+WeCom。req_id 存在不会修复上述 bridge 配置或空 ID 问题；测试覆盖有 msgid 的帧和
+仅 req_id 的帧。该离线复现不证明生产 default 网关当时缺 chat 配置或实际使用了空 ID，
+生产精确归因仍须新拒绝日志确认。叠加部署需同时更新
+`deploy/hermes/plugins/default_ingress/__init__.py`、`adapters/p34_host/assisthub_p34_host.py`、
+`adapters/mimi_desk/ingress/__init__.py`，后者也须同步到已安装的 `mimi_desk_ingress/` 插件副本。
+无需修改 Hermes、Core 或 schema。回退恢复这三个源文件及已安装插件副本，保留全部 state。
+
 G2 r2 共 20 项通过，覆盖显式 chat 必需、构造器 owner 不变量、精确 import 错误分类、
 secret scope/环境 owner 不一致时拒绝，以及 schema 18 数据库上的真实 signed ebook 查询、
 EPUB 验证/收存、outbox 入队、真实 consumer 生成回执、Core reconcile 和不重发。

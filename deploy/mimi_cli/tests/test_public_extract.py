@@ -49,6 +49,7 @@ class PublicExtractTests(unittest.TestCase):
             'adapters/lark_status/brief.py',
             'adapters/lark_status/card.py',
             'adapters/lark_status/views.py',
+            'adapters/lark_status/wecom_markdown.py',
         )
         from deploy.mimi_cli.payload import LARK_STATUS_FILES, NOTIFY_FILES, WECOM_CARD_FILES
         self.assertEqual(LARK_STATUS_FILES, expected_lark)

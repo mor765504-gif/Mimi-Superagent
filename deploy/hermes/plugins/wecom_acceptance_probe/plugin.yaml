@@ -1,0 +1,3 @@
+name: wecom_acceptance_probe
+version: "0.1.0"
+description: "Temporary opt-in default-profile owner-DM approval simulation; no executor."
