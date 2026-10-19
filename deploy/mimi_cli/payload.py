@@ -220,8 +220,28 @@ NOTIFY_FILES = (
     'adapters/notify/webhook.py',
 )
 WECOM_CARD_FILES = ('deploy/hermes/wecom_cards.py',)
+# Keep the fixed Student baseline above. These exact public leaves close only
+# configured B11/B12 handler imports: shared B10 selection, manual observation,
+# and document observation/processing guards. The latter import Bailian error
+# types through production -> providers -> intake; they construct no provider.
+# Inline literal membership keeps the trusted static extractor finite without
+# teaching it to accept arbitrary package discovery or a source-owned manifest.
 DISTRIBUTION_FILES = (STUDENT_FILES + FOUNDATION_CORE_FILES + LARK_STATUS_FILES
-                      + NOTIFY_FILES + WECOM_CARD_FILES)
+                      + NOTIFY_FILES + WECOM_CARD_FILES + (
+    'adapters/share_intake/__init__.py',
+    'adapters/share_intake/manual_selection.py',
+    'adapters/secretary_school/manual_consumer.py',
+    'adapters/secretary_school/manual_port.py',
+    'adapters/secretary_school/manual_provider.py',
+    'adapters/secretary_school/document_consumer.py',
+    'adapters/secretary_school/document_port.py',
+    'adapters/multimodal/__init__.py',
+    'adapters/multimodal/intake.py',
+    'adapters/multimodal/production.py',
+    'adapters/multimodal/providers/__init__.py',
+    'adapters/multimodal/providers/bailian.py',
+    'adapters/multimodal/service.py',
+))
 
 
 def payload(root, profile):
