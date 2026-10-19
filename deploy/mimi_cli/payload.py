@@ -188,6 +188,7 @@ STUDENT_FILES = (
 
 # Already shipped foundation files outside the Student entry import closure.
 FOUNDATION_CORE_FILES = (
+    'core/assisthub_core/manual_authority.py',
     'core/assisthub_core/backup.py',
     'core/assisthub_core/reconcile_assess.py',
     'core/assisthub_core/reconcile_replay.py',

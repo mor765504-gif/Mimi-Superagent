@@ -8,7 +8,6 @@ from assisthub_core import core_protocol as p
 from assisthub_core.server import CoreServer
 from adapters.secretary_school.turn_auth import TurnSigner, TurnVerifier
 
-BUILD = Path('/tmp/assisthub-d02-resume-20261009/authority-build')
 KEY = b'x' * 32
 
 
@@ -25,8 +24,8 @@ def material(message='request-1'):
 
 class AuthorityWireTests(unittest.TestCase):
     def setUp(self):
-        BUILD.mkdir(parents=True, exist_ok=True)
-        self.tmp = tempfile.TemporaryDirectory(prefix='c-', dir=BUILD)
+        # Keep AF_UNIX paths short on both macOS and Linux.
+        self.tmp = tempfile.TemporaryDirectory(prefix='c-', dir='/tmp')
         self.addCleanup(self.tmp.cleanup)
         self.root = Path(self.tmp.name)
         self.signer = TurnSigner(KEY, owner='owner', chat='chat')
@@ -84,7 +83,9 @@ class AuthorityWireTests(unittest.TestCase):
         host = p.CoreClient(self.root/'h.sock')
         wrong = dict(material(), revision='different')
         for packet in (self.begin(dict(binding, task='other')), self.begin(binding, wrong),
-                       self.begin(binding, action='export')):
+                       self.begin(binding, action='export'),
+                       self.begin(dict(binding, generation=True)),
+                       self.begin(dict(binding, selector=[]))):
             with self.assertRaises(p.CoreError): host.material_authority('begin', packet)
         packet = self.begin(binding)
         packet['credential']['claims']['event']['sender'] = 'other'
