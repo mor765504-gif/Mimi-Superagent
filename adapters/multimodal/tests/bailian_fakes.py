@@ -17,7 +17,8 @@ def binding_values(**overrides):
     values = dict(provider='bailian', region='ap-southeast-1', workspace_id='synthetic-workspace',
                   openai_base_url='https://dashscope-intl.aliyuncs.com/compatible-mode/v1',
                   dashscope_base_url='https://dashscope-intl.aliyuncs.com',
-                  allowed_model_ids=('qwen3-asr-flash', 'qwen3-asr-flash-filetrans', 'qwen3-vl-flash'),
+                  allowed_model_ids=('qwen3-asr-flash', 'qwen3-asr-flash-filetrans',
+                                     'qwen3-vl-flash', 'qwen3-vl-plus'),
                   credential_ref='synthetic-credential', data_policy=('synthetic_audio',),
                   budget_ref='synthetic-budget')
     values.update(overrides)

@@ -28,7 +28,12 @@ import httpx
 from adapters.capability_contracts import CapabilityResult, MaterialRef, ProviderJob
 from .providers.bailian import BailianError
 
-MODELS = ('qwen3-vl-flash', 'qwen3-asr-flash', 'qwen3-asr-flash-filetrans')
+# Append-only: MonthlyBudget.validate_state rejects a ledger row whose model_id
+# is absent here, so a retired id must stay listed even after it stops being
+# selected. qwen3-vl-flash was retired upstream (HTTP 404 "Model not exist") and
+# is superseded by qwen3-vl-plus, which PROVIDERS_AUTH.md already named as the
+# account-provided alternative. qwen3-asr-flash / -filetrans are still served.
+MODELS = ('qwen3-vl-flash', 'qwen3-vl-plus', 'qwen3-asr-flash', 'qwen3-asr-flash-filetrans')
 CATEGORIES = ('image', 'video', 'audio')
 BUDGET_REF = 'school:bailian:free-only:200-requests:10800-audio-seconds:v1'
 CREDENTIAL_REF = 'school:bailian:cn-beijing:default'
@@ -77,6 +82,159 @@ class MaterialReadGuard:
     def release(self):
         if self._call('release',self.query).get('allowed') is not True:
             raise PermissionError('current_material_authority_required')
+
+
+@dataclass(frozen=True)
+class ProcessingHostContext:
+    """Trusted native caller identity, NOT a grant or an envelope parser.
+
+    B07's host factory constructs this only from an authenticated/verified native
+    invocation. No API here derives it from model arguments or unsigned payloads.
+    """
+    owner_ref: str
+    chat_id: str
+    profile_ref: str
+    host_ref: str
+    task_ref: str
+    attempt_id: str
+
+    def __post_init__(self):
+        if not all(isinstance(value, str) and value.strip() for value in self.to_dict().values()):
+            raise ValueError('trusted_processing_context_required')
+
+    def to_dict(self):
+        return {name: getattr(self, name) for name in (
+            'owner_ref', 'chat_id', 'profile_ref', 'host_ref', 'task_ref', 'attempt_id')}
+
+
+class ProcessingBrokerAuthority:
+    """Frozen D-MM1 processing routes; no issuer/signing or ambient read grant."""
+
+    class _Lifetime:
+        """Host/invocation-local validity; never serialized or sent to the broker."""
+        def __init__(self, ttl_s=600):
+            if (type(ttl_s) not in (int, float) or not math.isfinite(ttl_s)
+                    or not 0 < ttl_s <= 3600):
+                raise ValueError('processing_grant_ttl_s_invalid')
+            self._pid = os.getpid()
+            self._deadline = time.monotonic() + ttl_s
+
+        def check(self):
+            if os.getpid() != self._pid:
+                raise PermissionError('processing_process_changed')
+            if time.monotonic() >= self._deadline:
+                raise PermissionError('processing_grant_expired')
+
+    def __init__(self, path, *, grant_ttl_s=600):
+        from adapters.secretary_school.broker import BrokerClient
+        if (not isinstance(path, str) or not path or not Path(path).is_absolute()
+                or '..' in Path(path).parts or '\x00' in path):
+            raise ValueError('processing_authority_broker_required')
+        self._lifetime = self._Lifetime(grant_ttl_s)
+        self.client = BrokerClient(path, timeout=2)
+
+    @staticmethod
+    def _binding(binding):
+        if (not isinstance(binding, dict) or set(binding) != {
+                'contract', 'principal', 'material_ref', 'operation',
+                'arguments_sha256', 'attempt_id', 'store_epoch'}
+                or binding['contract'] != 'MM-PROCESS/1'
+                or binding['operation'] not in ('transcribe_audio', 'inspect_visual', 'parse_document')
+                or not isinstance(binding['principal'], dict)
+                or set(binding['principal']) != {'owner', 'chat', 'profile', 'host', 'task'}
+                or not all(isinstance(v, str) and v.strip() for v in (
+                    *binding['principal'].values(), binding['attempt_id'], binding['store_epoch']))
+                or not isinstance(binding['arguments_sha256'], str)
+                or len(binding['arguments_sha256']) != 64
+                or any(c not in '0123456789abcdef' for c in binding['arguments_sha256'])):
+            raise PermissionError('processing_binding_required')
+        try:
+            MaterialRef.from_dict(binding['material_ref']).validate()
+        except (TypeError, ValueError, KeyError):
+            raise PermissionError('processing_binding_required') from None
+
+    def _call(self, operation, args):
+        self._lifetime.check()
+        try:
+            # Frozen by T1: separate routes and an empty OUTER credential.
+            # The native signed processing_issue credential is in envelope.
+            response = self.client.call_sync('processing_' + operation, args, {})
+        except Exception:
+            raise MaterialAuthorityUnavailable('current_processing_authority_unavailable') from None
+        self._lifetime.check()
+        if not isinstance(response, dict) or 'data' not in response:
+            raise MaterialAuthorityUnavailable('invalid_processing_authority_response')
+        if response.get('status') == 'needs_authorization':
+            raise PermissionError('current_processing_authority_required')
+        if response.get('status') != 'ok' or not isinstance(response['data'], dict):
+            raise MaterialAuthorityUnavailable('current_processing_authority_unavailable')
+        return response['data']
+
+    def begin(self, envelope, *, binding):
+        from copy import deepcopy
+        from .service import canonical
+        self._binding(binding)
+        if (not isinstance(envelope, dict) or set(envelope) != {'payload', 'credential'}
+                or not isinstance(envelope['credential'], dict) or not envelope['credential']
+                or not isinstance(envelope['payload'], dict)
+                or set(envelope['payload']) != {'binding', 'allowed_actions', 'consent'}):
+            raise PermissionError('signed_processing_envelope_required')
+        payload = envelope['payload']
+        actions = payload['allowed_actions']
+        consent = payload['consent']
+        if (canonical(payload['binding']) != canonical(binding)
+                or not isinstance(actions, list)
+                or any(action not in ('dispatch', 'resume', 'release') for action in actions)
+                or len(actions) != len(set(actions))
+                or not isinstance(consent, dict) or set(consent) != {'kind', 'event_id', 'action'}
+                or consent['kind'] != 'explicit_processing_approval'
+                or consent['action'] != binding['operation']
+                or not isinstance(consent['event_id'], str) or not consent['event_id'].strip()):
+            raise PermissionError('processing_envelope_binding_mismatch')
+        # Shape/equality checks do not verify the credential or actual event.
+        # Only the independent Core issuer may verify purpose=processing_issue.
+        grant = self._call('begin', deepcopy(dict(envelope=envelope, binding=binding)))
+        granted = grant.get('allowed_actions')
+        if (not isinstance(granted, (list, tuple))
+                or any(action not in actions for action in granted)):
+            raise PermissionError('processing_consent_actions_widened')
+        return grant
+
+    def _decision(self, operation, *, ticket, binding, action):
+        from copy import deepcopy
+        self._binding(binding)
+        if (not isinstance(ticket, str) or not ticket.strip()
+                or action not in ('dispatch', 'resume', 'release')
+                or operation == 'release' and action != 'release'):
+            raise PermissionError('processing_action_denied')
+        return self._call(operation, deepcopy(dict(ticket=ticket, binding=binding, action=action)))
+
+    def check(self, *, ticket, binding, action):
+        return self._decision('check', ticket=ticket, binding=binding, action=action)
+
+    def release(self, *, ticket, binding, action='release'):
+        return self._decision('release', ticket=ticket, binding=binding, action=action)
+
+
+def _processing_host_ports(config, context):
+    if context is None:
+        return dict(processing_authority=None,
+                    processing_gate='trusted_native_processing_context_unconfigured')
+    if type(context) is not ProcessingHostContext:
+        raise ValueError('trusted_processing_context_required')
+    values = context.to_dict()
+    expected = dict(owner_ref=config['owner'], chat_id=config['chat'],
+                    profile_ref=config.get('profile_ref'), host_ref=config.get('host_ref'))
+    if (not all(isinstance(value, str) and value.strip() for value in expected.values())
+            or any(values[key] != value for key, value in expected.items())):
+        raise PermissionError('processing_host_identity_mismatch')
+    if config.get('task_ref') is not None and config['task_ref'] != context.task_ref:
+        raise PermissionError('processing_host_task_mismatch')
+    ttl = config.get('processing_grant_ttl_s', 600)
+    return dict(values, processing_grant_ttl_s=ttl,
+                processing_authority=ProcessingBrokerAuthority(
+                    config.get('processing_authority_broker'), grant_ttl_s=ttl),
+                processing_gate='broker_client_wired_native_issuer_unverified')
 
 
 def private_root(root):
@@ -976,7 +1134,39 @@ class MMRecoveryGuard:
                 else:head.update(state='READY',recovery_id=None)
             if problem:raise MMRecoveryError(problem)
             self._tickets={t for t in self._tickets if t.store_epoch!=receipt.store_epoch}
+            self._activated_receipt=(receipt,None)
         return self.status()
+
+    def quarantine(self, receipt):
+        """Revoke this guard's latest activation; retries keep its revoked epoch.
+
+        Receipt identity and the resulting quarantine epoch live only in this
+        guard. Restarting requires a fresh restore/reconcile/activate cycle.
+        Keep this separate from _tickets so activation still revokes abort and
+        restore authority exactly as before; no persistent head fields change.
+        """
+        if (not isinstance(receipt,ReadyReceipt) or receipt._guard is not self
+                or getattr(self,'_activated_receipt',(None,None))[0] is not receipt):
+            raise MMRecoveryError('mm_invalid_quarantine_receipt')
+        if self._current() is not None:raise MMRecoveryError('mm_snapshot_busy')
+        try:
+            with _file_lock(self.control_root/'lifecycle.lock',wait=False):
+                active,quarantined_epoch=getattr(self,'_activated_receipt',(None,None))
+                if active is not receipt:raise MMRecoveryError('mm_invalid_quarantine_receipt')
+                with self._control() as head:
+                    if head['store_id']!=receipt.store_id:
+                        raise MMRecoveryError('mm_invalid_quarantine_receipt')
+                    if head['store_epoch']!=(quarantined_epoch or receipt.store_epoch):
+                        raise MMRecoveryError('mm_quarantine_epoch_changed')
+                    if head['state']!=('QUARANTINED' if quarantined_epoch else 'READY'):
+                        raise MMRecoveryError('mm_invalid_quarantine_receipt')
+                    if quarantined_epoch is None:
+                        quarantined_epoch=uuid.uuid4().hex
+                        head.update(state='QUARANTINED',store_epoch=quarantined_epoch,leases={})
+                self._activated_receipt=(receipt,quarantined_epoch)
+                return self.status()
+        except BlockingIOError:
+            raise MMRecoveryError('mm_snapshot_busy') from None
 
     def abort(self, ticket):
         if not isinstance(ticket,(RestoreTicket,ReadyReceipt,FenceTicket)) or ticket not in self._tickets:
@@ -1175,7 +1365,7 @@ def is_ingress_outbound_active(host_file, *, owner, chat) -> bool:
         return False
 
 
-def load_host_context():
+def load_host_context(*, processing_context=None):
     path = Path(os.environ['ASSISTHUB_MULTIMODAL_HOST'])
     if path.resolve() != path: raise ValueError('host_config_symlink')
     info = path.stat()
@@ -1193,6 +1383,7 @@ def load_host_context():
             raise ValueError('free_quota_attestation_untrusted')
     owner, chat = config['owner'], config['chat']
     if not all(isinstance(v,str) and v.strip() for v in (owner,chat)): raise ValueError('host_identity_required')
+    processing_ports = _processing_host_ports(config, processing_context)
     root = private_root(config['blob_root'])
     required=config.get('material_authority_required',False)
     if type(required) is not bool:raise ValueError('material_authority_boolean_required')
@@ -1205,7 +1396,7 @@ def load_host_context():
     sink = MonthlyBudget(root,recovery_guard=lifecycle)
     from .media import MediaTools
     task, attempt = 'school-media:'+uuid.uuid4().hex, 'school-attempt:'+uuid.uuid4().hex
-    return dict(owner_ref=owner,chat_id=chat,task_ref=task,attempt_id=attempt,
+    ctx = dict(owner_ref=owner,chat_id=chat,task_ref=task,attempt_id=attempt,
         material_authority_required=required,material_authority_broker=broker,
         blob_root=root,resolve_blob=registry.resolve,material_registry=registry,
         transport=FreeOnlyTransport(confirmed=config.get('free_quota_only_confirmed',False)),
@@ -1214,8 +1405,10 @@ def load_host_context():
         asr_sync_max_duration_s=60,asr_sync_max_bytes=1024*1024,
         asr_wait_seconds=float(os.environ.get('ASSISTHUB_MM_WAIT_SECONDS','600')),
         asr_poll_interval_s=5,pdf_ocr_enabled=True,
-        visual_model_id='qwen3-vl-flash',ocr_model_id='qwen3-vl-flash',
-        provider_capabilities={'qwen3-vl-flash':dict(input_modalities=['image'],protocol='openai_chat',
+        visual_model_id='qwen3-vl-plus',ocr_model_id='qwen3-vl-plus',
+        provider_capabilities={'qwen3-vl-plus':dict(input_modalities=['image'],protocol='openai_chat',
             max_image_bytes=1024*1024,max_pixels=1024*1024,max_output_tokens=1024)},
         media_tools=MediaTools(registry),frame_budget=4,
         data_category='image',audio_data_category='audio',video_data_category='video')
+    ctx.update(processing_ports)
+    return ctx

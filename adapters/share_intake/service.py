@@ -55,8 +55,8 @@ def url_hash(url):
 
 
 class ShareIntake:
-    """channels: {name: (lark client, chat_id)}; a missing or unconfigured channel just
-    means no cards are delivered there (Hermes then writes the answer itself)."""
+    """channels: {name: (Lark client or Notifier, target)}; a missing channel means
+    no cards are delivered there (Hermes then writes the answer itself)."""
 
     def __init__(self, store, secret, public_base, core, chat=None, channels=None,
                  fetch=extractor.fetch_share, proxy=None, now=_now, link_host=None):
@@ -82,21 +82,60 @@ class ShareIntake:
         return select_manual_evidence(selection, authority=authority)
 
     # ---- delivery ---------------------------------------------------------------
+    @staticmethod
+    def _is_wecom(sender):
+        from adapters.notify import WecomOutboxNotifier
+        return isinstance(sender, WecomOutboxNotifier)
+
+    @staticmethod
+    def _card_markdown(card):
+        title = card.get("header", {}).get("title", {}).get("content", "")
+        lines = [title] if title else []
+        for element in card.get("elements", []):
+            if element.get("tag") == "markdown" and element.get("content"):
+                lines.append(element["content"])
+        return "\n\n".join(lines)
+
+    def _send_proposals(self, channel, pset, uuid):
+        sender, target = self.channels.get(channel, (None, None))
+        if not sender:
+            return None
+        if not self._is_wecom(sender):
+            return self._send(channel, cards.proposals_card(pset), uuid)
+        from deploy.hermes.wecom_cards import share_card
+        try:
+            try:
+                companion, card = share_card(pset)
+            except ValueError:
+                return sender.send_markdown("方案太长，无法做成卡片，请回复 确认/调整/忽略",
+                                            to=target, dedupe_key=uuid + ":text")
+            companion_id = sender.send_markdown(companion, to=target, dedupe_key=uuid + ":companion")
+            return sender.send_card(card, to=target, dedupe_key=uuid + ":card", after=companion_id)
+        except Exception:  # noqa: BLE001 - notification failure does not undo saved analysis
+            return None
+
     def _send(self, channel, card, uuid):
-        lark, chat_id = self.channels.get(channel, (None, None))
-        if not lark:
+        sender, target = self.channels.get(channel, (None, None))
+        if not sender:
             return None
         try:
-            return lark.send_card(chat_id, card, uuid)
+            if self._is_wecom(sender):
+                return sender.send_markdown(self._card_markdown(card), to=target, dedupe_key=uuid)
+            return sender.send_card(target, card, uuid)
         except Exception:  # noqa: BLE001 - a card that did not go out is reported, not fatal
             return None
 
     def _replace(self, channel, message_id, card):
-        lark, _ = self.channels.get(channel, (None, None))
-        if not (lark and message_id):
+        sender, target = self.channels.get(channel, (None, None))
+        if not (sender and message_id):
             return False
         try:
-            lark.update_card(message_id, card)
+            if self._is_wecom(sender):
+                if not sender.send_markdown(self._card_markdown(card), to=target,
+                                            dedupe_key="si-update-" + message_id):
+                    return False
+            else:
+                sender.update_card(message_id, card)
             return True
         except Exception:  # noqa: BLE001
             return False
@@ -200,7 +239,8 @@ class ShareIntake:
             card = cards.proposals_card(pset)
         else:
             card = cards.analysis_failed_card()
-        proposals_msg = self._send(channel, card, "si-pr-" + snapshot_id)
+        proposals_msg = (self._send_proposals(channel, pset, "si-pr-" + snapshot_id)
+                         if pset is not None else self._send(channel, card, "si-pr-" + snapshot_id))
         meta = self.store.update_meta(snapshot_id, analysis_status="ready" if pset else "failed",
                                       analysis_error=error, download_message_id=download_msg,
                                       proposals_message_id=proposals_msg)
@@ -253,8 +293,8 @@ class ShareIntake:
             receipts = [self._send(channel, cards.download_card(meta, link, exp),
                                    "si-dl-%s-%d" % (meta["snapshot_id"], exp))]
             if pset is not None:
-                message_id = self._send(channel, cards.proposals_card(pset),
-                                        "si-pr-%s-%d" % (meta["snapshot_id"], exp))
+                message_id = self._send_proposals(channel, pset,
+                                                  "si-pr-%s-%d" % (meta["snapshot_id"], exp))
                 receipts.append(message_id)
                 if message_id:
                     self.store.update_meta(meta["snapshot_id"], proposals_message_id=message_id, channel=channel)

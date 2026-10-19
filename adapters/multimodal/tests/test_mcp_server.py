@@ -86,20 +86,19 @@ class MultimodalMCPTests(unittest.TestCase):
                 result = self.m.call_tool('parse_document', {'material_ref': self.ref.to_dict()}, host_ctx=ctx)
             self.assertEqual(result['status'], 'unavailable')
 
-    def test_real_fake_visual_dispatch_keeps_host_fields_out_of_payload(self):
+    def test_visual_dispatch_without_processing_authority_never_sends(self):
         from adapters.multimodal.tests.visual_fakes import VisualCase
         fixture = VisualCase()
         fixture.setUp()
         self.addCleanup(fixture.doCleanups)
         ctx = dict(fixture.host, owner_ref='synthetic')
         ctx.update(binding=fixture.binding, client=fixture.client)
-        result = self.m.call_tool('inspect_visual', {'material_ref': fixture.ref.to_dict(), 'question': 'Synthetic amount?'}, host_ctx=ctx)
-        self.assertEqual(result['status'], 'ok')
-        payload = fixture.http.requests[0].read().decode()
-        for marker in ('NEVER_OWNER', 'NEVER_CHAT', 'synthetic-key-not-a-credential'):
-            self.assertNotIn(marker, payload)
-            self.assertNotIn(marker, json.dumps(result))
-        self.assertEqual(len(fixture.http.requests), 1)
+        result = self.m.call_tool('inspect_visual', {'material_ref': fixture.ref.to_dict(),
+            'question': 'Synthetic amount?'}, host_ctx=ctx)
+        self.assertEqual(result['status'], 'unavailable')
+        # A provider client and binding alone are not processing permission.
+        self.assertIn('current_processing_authority_unavailable', result['coverage_gaps'])
+        self.assertEqual(fixture.http.requests, [])
 
     def test_disguised_option_path_is_rejected(self):
         with self.assertRaises(ValueError):

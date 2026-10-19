@@ -2,13 +2,17 @@
 
 这里只放**还没有落地**的东西：已经提出或批准、但代码还没写完、还没部署或还在等决定的规划。已经生效的内容写在 `docs/architecture/`、`docs/program/NEXT.md` 和各组件 README；被取代或已执行完的方案移到 `docs/history/`。施工中的快照和草稿留在对应板块的 worktree，不放这里。
 
+## D0.2 disposition correction (2026-10-18; corrected 2026-10-19)
+
+唯一当前入口为 [NEXT](../program/NEXT.md)。用户 2026-10-19 决定：原 D0.2 R1–R7/I0 队列于 2026-10-12 退役；2026-10-18 起，以 vNext18 实质重启并修复尚未完成的 D0.2 能力，仍以 NEXT 链接的固定 34 项原始矩阵验收。vNext18 是新 run，不从旧初始索引机械重启，保留已合入成果。下方旧 audit/not-started、paused/resumed 标签仅保留原日期历史；稳定计划见 [vNext18 CONTROL](2026-10-18-vnext18/CONTROL.md)，运行态只由 C0 的原账本维护。
+
 ## 新增验证准备（2026-10-06）
 
 | 规划 | 状态 | 板块 | 详情 |
 |---|---|---|---|
-| 首发收敛：完整耦合设计D0.1与Flash并行反证 | AUDIT_PREPARED；73模块、26耦合边、10契约、24不变量、48场景/8包；全部NOT_RUN；不是产品施工授权 | program / core / adapters / secretary / release | [唯一总控入口](2026-10-06-release-convergence/CONTROL.md) |
+| 首发收敛：完整耦合设计D0.1与Flash并行反证 | 历史（原 2026-10-06 AUDIT_PREPARED）；当前能力修复由 vNext18 承接 | program / core / adapters / secretary / release | [历史计划](2026-10-06-release-convergence/CONTROL.md) |
 
-本次只新增上述GitHub工作入口；下方历史条目的状态没有在本次发布中重新复核。先在主仓反证设计和修订，再经用户审阅进入实施，不另起public产品施工仓。
+上述条目保留 2026-10-06 的设计/反证来源，不作为现行施工前置或第二个队列；当前任务与验收依据见 NEXT 和 vNext18 计划。不另起 public 产品施工仓。
 
 ## 状态
 
@@ -23,7 +27,8 @@
 
 | 规划 | 状态 | 板块 | 详情 |
 |---|---|---|---|
-| 并行工程工作流 vNext：可换班主控、资源协调、连续调度与证据验收 | 已批准未施工（P0–P9；18项故障验收；本次仅前置指导） | program / engineering（计划） | [总控入口](2026-10-03-parallel-workflow-vnext/CONTROL.md) |
+| vNext18：D0.2 未完成能力的实质重启与修复（2026-10-18 起） | 施工中；截至 2026-10-19，S01 #316 / S02 #318 / B01 #319 已合入；整体里程碑独立验收 | program / core / MM / ingest / release | [稳定计划](2026-10-18-vnext18/CONTROL.md) |
+| 并行工程工作流 vNext（2026-10-03 工程工具）：可换班主控、资源协调、连续调度与证据验收 | 2026-10-19 更正：P0–P9 已合入仓库范围；P9 为合成/dry-run，真实宿主/生产启用仍未证明 | program / engineering | [工具计划](2026-10-03-parallel-workflow-vnext/CONTROL.md)、[组件现状](../../engineering/parallel_control/README.md) |
 | 秘秘能力扩张：Moodle融合、可信搜索、百炼多模态、原生上下文、资料包、交付与可选WorkBuddy | DESIGN_READY（文档前置；七交付面、25节点；未实施本轮扩张） | program / attendance / core / secretary / adapters | [总控入口](2026-10-03-mimi-expansion/CONTROL.md) |
 | Moodle Gateway：完整课程原始资料、作业包/rubric、共享教学日历及考勤消费者 | DESIGN_READY（2026-10-03；指导已发布，未施工，Monash live gate 待核） | attendance / core / ingest | [总控入口](2026-10-03-moodle-gateway/CONTROL.md) |
 | 秘秘 Lark UI：结果卡、工具进度卡、普通回复和系统提示 | CODE_VERIFIED（2026-10-03；PR #161，VPSfc5476ae/68项通过；交互/动态更新/恢复/禁用文字通过；来源导航与错误进度有缺口，手机延期） | secretary | [总控入口](2026-10-02-lark-ui/CONTROL.md) |

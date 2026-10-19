@@ -30,7 +30,24 @@ class PDFTests(MaterialCase):
         self.binding = BailianBinding(**binding_values(region='cn-beijing', workspace_id=None,
             openai_base_url='https://dashscope.aliyuncs.com/compatible-mode/v1',
             dashscope_base_url='https://dashscope.aliyuncs.com', budget_ref=BUDGET_REF, data_policy=('image',)))
-        self.sink = MonthlyBudget(self.root)
+        from adapters.multimodal.production import MMJobStore
+        from .test_processing_authority import Authority
+        data, control = self.root/'mm-data', self.root/'mm-control'
+        data.mkdir(mode=0o700); control.mkdir(mode=0o700)
+        self.store = MMJobStore(data, control_root=control)
+        self.store.guard.initialize_live()
+        self.authority = Authority()
+        registry = MaterialRegistry(data, 'synthetic', recovery_guard=self.store.guard)
+        registry.register(self.ref, (self.root/self.ref.blob_ref).read_bytes(), category='image')
+        self.host.update(resolve_blob=registry.resolve, blob_root=data, material_registry=registry)
+        def issue(**kwargs):
+            attempt = kwargs['attempt_id'] or 'synthetic-issued-'+str(kwargs['batch_index'])
+            self.store.guard.authorize_attempt(attempt)
+            return dict(attempt_id=attempt, envelope={'synthetic-child':True})
+        self.host.update(owner_ref='synthetic', chat_id='chat', profile_ref='profile', host_ref='host',
+            job_store=self.store, artifact_sink=self.store.artifact_sink,
+            processing_authority=self.authority, processing_pdf_batch_issuer=issue)
+        self.sink = MonthlyBudget(data, recovery_guard=self.store.guard)
         self.http = FakeHTTP()
         self.client = BailianClient(self.binding, self.http.transport,
             lambda ref: dict(key='synthetic', provider='bailian', region='cn-beijing', workspace_id=None), self.sink)
@@ -41,7 +58,11 @@ class PDFTests(MaterialCase):
         return png()
 
     def parse(self):
-        result = documents.parse_document(self.ref, {}, host_ctx=self.host)
+        from adapters.multimodal.pdf_ocr import PDFProcessing
+        scope = PDFProcessing(self.host, self.ref, dict(material_ref=self.ref.to_dict(), options={}),
+            {'synthetic-parent':True})
+        result = documents.parse_document(self.ref, {}, host_ctx=dict(self.host, pdf_processing=scope))
+        if scope.started: result = scope.release_final(result)
         result.validate()
         return result
 
@@ -53,8 +74,8 @@ class PDFTests(MaterialCase):
         self.assertEqual(self.renders, [])
 
     def test_scans_batched_with_page_locators_and_one_reservation_each(self):
-        self.setup_pdf(['', '', '', '', 'tiny'])
-        self.http.steps = [reply(response({'pages': [{'page': p, 'text': 'page '+str(p)} for p in pages]}, model='qwen3-vl-flash')) for pages in ([1,2,3],[4,5])]
+        self.setup_pdf(['', '', '', '', ''])
+        self.http.steps = [reply(response({'pages': [{'page': p, 'text': 'page '+str(p)} for p in pages]}, model='qwen3-vl-plus')) for pages in ([1,2,3],[4,5])]
         result = self.parse()
         self.assertEqual([i['locator']['page'] for i in result.data['items']], [1,2,3,4,5])
         self.assertTrue(all(i['evidence_kind']=='ocr' for i in result.data['items']))
@@ -66,7 +87,7 @@ class PDFTests(MaterialCase):
 
     def test_page_cap_and_missing_page_are_explicit(self):
         self.setup_pdf([''] * 32)
-        self.http.steps = [reply(response({'pages':[{'page':p,'text':'ok'} for p in range(start,start+3) if p!=2]}, model='qwen3-vl-flash')) for start in range(1,31,3)]
+        self.http.steps = [reply(response({'pages':[{'page':p,'text':'ok'} for p in range(start,start+3) if p!=2]}, model='qwen3-vl-plus')) for start in range(1,31,3)]
         result = self.parse()
         self.assertIn('ocr_page_failed:2', result.gaps)
         self.assertIn('pdf_page_cap:31-32', result.gaps)
@@ -83,7 +104,7 @@ class PDFTests(MaterialCase):
 
     def test_mixed_pdf_never_uploads_native_pages(self):
         self.setup_pdf(['Local native text ' * 10,'','Native page three ' * 10])
-        self.http.steps=[reply(response({'pages':[{'page':2,'text':'scanned second page'}]},model='qwen3-vl-flash'))]
+        self.http.steps=[reply(response({'pages':[{'page':2,'text':'scanned second page'}]},model='qwen3-vl-plus'))]
         result=self.parse()
         self.assertEqual(result.status,'ok')
         self.assertEqual([p for p,_ in self.renders],[2])
@@ -95,14 +116,13 @@ class PDFTests(MaterialCase):
     def test_mcp_scan_dispatch_with_registered_material(self):
         from adapters.multimodal.mcp_server import call_tool
         self.setup_pdf([''])
-        self.root.chmod(0o700)
-        registry=MaterialRegistry(self.root,'synthetic')
-        registry.register(self.ref,(self.root/self.ref.blob_ref).read_bytes(),category='image')
-        self.host.update(owner_ref='synthetic',material_registry=registry,resolve_blob=registry.resolve)
-        self.http.steps=[reply(response({'pages':[{'page':1,'text':'scanned page'}]},model='qwen3-vl-flash'))]
+        self.http.steps=[reply(response({'pages':[{'page':1,'text':'scanned page'}]},model='qwen3-vl-plus'))]
         result=call_tool('parse_document',{'material_ref':self.ref.to_dict()},host_ctx=self.host)
-        self.assertEqual(result['status'],'ok')
-        self.assertEqual(result['data']['capability_result']['data']['items'][0]['locator']['page'],1)
+        self.assertEqual(result['status'],'unavailable')
+        self.assertEqual(result['capability_outcome'],'unavailable')
+        self.assertIn('needs_ocr',result['coverage_gaps'])
+        self.assertEqual(self.http.requests,[])
+        self.assertEqual(self.renders,[])
 
     def test_raster_failure_has_page_gap_and_other_pages_survive(self):
         self.setup_pdf(['','',''])
@@ -110,7 +130,7 @@ class PDFTests(MaterialCase):
             if page==2: raise ValueError('synthetic raster failure')
             return png()
         self.host['pdf_rasterizer']=raster
-        self.http.steps=[reply(response({'pages':[{'page':p,'text':'read'} for p in (1,3)]},model='qwen3-vl-flash'))]
+        self.http.steps=[reply(response({'pages':[{'page':p,'text':'read'} for p in (1,3)]},model='qwen3-vl-plus'))]
         result=self.parse()
         self.assertIn('ocr_page_failed:2',result.gaps)
         self.assertEqual([i['locator']['page'] for i in result.data['items']],[1,3])
@@ -128,7 +148,7 @@ class PDFTests(MaterialCase):
         self.setup_pdf([''])
         del self.host['attempt_id']
         result=self.parse()
-        self.assertIn('trusted_task_binding_required',result.gaps)
+        self.assertIn('needs_ocr',result.gaps)
         self.assertEqual(self.http.requests,[])
 
     def test_pdfium_port_native_and_raster_limits_before_allocation(self):

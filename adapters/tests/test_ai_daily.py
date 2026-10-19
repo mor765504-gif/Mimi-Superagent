@@ -114,6 +114,14 @@ class DeliveryTest(unittest.TestCase):
         self.assertEqual(len(lark.calls), 1)
         self.assertEqual(self.store.load()["issues"]["2026-09-23"]["message_id"], "om_1")
 
+    def test_delivers_to_multiple_chats(self):
+        lark = FakeLark()
+        res = cli.run_daily(lambda: SAMPLE, lark, self.store, "oc_chat1, oc_chat2", MORNING)
+        self.assertEqual(res["issue"], "ok")
+        self.assertEqual(len(lark.calls), 2)
+        self.assertEqual(lark.calls[0][0], "oc_chat1")
+        self.assertEqual(lark.calls[1][0], "oc_chat2")
+
     def test_waits_quietly_until_todays_issue_appears(self):
         lark = FakeLark()
         tomorrow = datetime(2026, 9, 24, 2, 0, tzinfo=timezone.utc)
