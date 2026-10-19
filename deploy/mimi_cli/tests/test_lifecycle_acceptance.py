@@ -488,28 +488,35 @@ class FullRecoveryAdapterBoundaryTests(unittest.TestCase):
 
     @staticmethod
     def report(operation):
-        from deploy.mimi_cli.capabilities import FULL_DOMAINS
-        return dict(state={'backup':'backed_up_full', 'restore':'restored_offline_full',
+        from deploy.mimi_cli.capabilities import LIFECYCLE_DOMAINS
+        return dict(state={'backup':'backed_up_full', 'restore':'restored_full_local',
                            'verify':'verified_full_snapshot'}[operation], scope='full',
                     full_ready=False, runtime_activated=False, activation_status='blocked',
-                    domains={name: {'state': 'verified'} for name in FULL_DOMAINS})
+                    contract_only=True, fingerprint={'recovery.json': 'contract_only:adapter-fixture'},
+                    domains={name:dict(contract='b14-domain/1', domain=name,
+                        store_id='contract-only:'+name, store_epoch='contract-only', files={},
+                        uncertain_attempts=['attempt-UNKNOWN']) for name in LIFECYCLE_DOMAINS})
 
     def test_adapter_boundary_only_full_cli_dispatch_fence_restore_and_exit(self):
         from deploy.mimi_cli import capabilities
         from deploy.mimi_cli.__main__ import main
         from deploy.mimi_cli.install import _check_fence
+        from deploy.mimi_cli.tests.test_b15_composition import boundary_ports, evidence
         seen = []
-        def backup(**kwargs):
+        def backup(root, destination, **kwargs):
             _check_fence(kwargs['fence'], self.root)
-            seen.append(('backup', kwargs))
+            self.assertEqual(root, self.root)
+            seen.append(('backup', dict(destination=destination, **kwargs)))
             return self.report('backup')
-        def restore(**kwargs):
-            seen.append(('restore', kwargs))
+        def restore(snapshot_dir, target_root, **kwargs):
+            seen.append(('restore', dict(snapshot_dir=snapshot_dir, target_root=target_root, **kwargs)))
             return self.report('restore')
-        ports = capabilities.RecoveryPorts(backup, restore, lambda **kw: self.report('verify'))
+        operations = capabilities.RecoveryOperations(backup, restore, lambda path: self.report('verify'))
+        ports = boundary_ports()
+        inputs = dict(operations=operations, lifecycle_ports=ports, composition_evidence=evidence())
         actual = capabilities.recovery_operation
         def injected(operation, **kwargs):
-            return actual(operation, ports=ports, **kwargs)
+            return actual(operation, **inputs, **kwargs)
         with patch.object(capabilities, 'recovery_operation', side_effect=injected):
             for operation, args in (
                 ('backup', ['--root', str(self.root), '--destination', str(self.snapshot)]),
@@ -517,26 +524,70 @@ class FullRecoveryAdapterBoundaryTests(unittest.TestCase):
                 out = StringIO()
                 with redirect_stdout(out):
                     code = main([operation, '--full', *args])
-                self.assertEqual(code, 0, out.getvalue())
-                self.assertEqual(json.loads(out.getvalue()), self.report(operation))
+                if operation == 'backup':
+                    self.assertEqual(code, 0, out.getvalue())
+                    self.assertEqual(json.loads(out.getvalue()),
+                                     dict(self.report(operation), composition_evidence=evidence()))
+                else:
+                    self.assertEqual(code, 1, out.getvalue())
+                    self.assertEqual(json.loads(out.getvalue()), dict(state='blocked', scope='full',
+                        reason='offline_restore_unavailable', full_ready=False, runtime_activated=False,
+                        activation_status='blocked'))
+                    self.assertEqual(len(seen), 1)  # Offline must not call guarded restore.
         self.assertFalse(seen[0][1]['fence'].active)
         self.assertEqual(seen[0][1]['destination'], self.snapshot)
-        self.assertEqual(seen[1][1], dict(snapshot_dir=self.snapshot, target_root=self.target))
+        self.assertIs(seen[0][1]['ports'], ports)
+        result = actual('restore', snapshot_dir=self.snapshot, target_root=self.target, **inputs)
+        self.assertEqual(result, dict(self.report('restore'), composition_evidence=evidence()))
+        self.assertEqual(seen[1][1], dict(snapshot_dir=self.snapshot, target_root=self.target,
+                                        ports=ports, deadline=None))
         self.assertFalse(self.snapshot.exists()); self.assertFalse(self.target.exists())
 
     def test_adapter_boundary_only_each_domain_failure_blocks_all_full_operations(self):
-        from deploy.mimi_cli.capabilities import FULL_DOMAINS, RecoveryPorts, recovery_operation
+        from deploy.mimi_cli.capabilities import (FULL_DOMAINS, LIFECYCLE_DOMAINS,
+                                                RecoveryOperations, recovery_operation)
+        from deploy.mimi_cli.tests.test_b15_composition import boundary_ports, evidence
         for operation in ('backup', 'verify', 'restore'):
-            for domain in FULL_DOMAINS:
+            for domain in LIFECYCLE_DOMAINS:
                 for failure in ('missing', 'unknown', 'corrupt'):
                     with self.subTest(operation=operation, domain=domain, failure=failure):
                         result = copy.deepcopy(self.report(operation))
-                        if failure == 'missing':
-                            del result['domains'][domain]
+                        ports = boundary_ports()
+                        if operation == 'verify':
+                            if failure == 'missing':
+                                del result['domains'][domain]
+                            else:
+                                result['domains'][domain]['contract'] = failure
                         else:
-                            result['domains'][domain]['state'] = failure
-                        port = lambda **kw: result
-                        report = recovery_operation(operation, ports=RecoveryPorts(port, port, port))
+                            if failure == 'missing':
+                                del ports[domain]
+                            elif failure == 'unknown':
+                                ports[domain] = object()
+                            else:
+                                ports[domain].snapshot_manifest = None
+                        seen = []
+                        def port(*args, **kwargs):
+                            seen.append(operation)
+                            return result
+                        report = recovery_operation(operation,
+                            operations=RecoveryOperations(port, port, port),
+                            lifecycle_ports=ports, composition_evidence=evidence())
                         self.assertEqual(report['state'], 'blocked')
-                        self.assertEqual(report['reason'], 'full_recovery_closure_unverified')
+                        self.assertEqual(report['reason'], 'full_recovery_closure_unverified'
+                                         if operation == 'verify' else 'full_ports_required')
                         self.assertFalse(report['runtime_activated'])
+                        self.assertFalse(report['full_ready'])
+                        self.assertEqual(seen, ['verify'] if operation == 'verify' else [])
+            if operation == 'verify':
+                continue  # Byte verification has no host composition-evidence input.
+            for capability in FULL_DOMAINS:
+                with self.subTest(operation=operation, missing_coverage=capability):
+                    coverage = evidence(); del coverage['capabilities'][capability]
+                    def forbidden(*args, **kwargs):
+                        self.fail('incomplete capability coverage reached B14')
+                    report = recovery_operation(operation,
+                        operations=RecoveryOperations(forbidden, forbidden, forbidden),
+                        lifecycle_ports=boundary_ports(), composition_evidence=coverage)
+                    self.assertEqual(report['reason'], 'full_capability_coverage_required')
+                    self.assertFalse(report['full_ready'])
+                    self.assertFalse(report['runtime_activated'])

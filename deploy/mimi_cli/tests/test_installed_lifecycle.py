@@ -49,7 +49,8 @@ class FullScopeContractTests(unittest.TestCase):
                     report = json.loads(result.stdout)
                     self.assertEqual(report['state'], 'blocked')
                     self.assertEqual(report['scope'], 'full')
-                    self.assertEqual(report['reason'], 'full_recovery_port_unavailable')
+                    self.assertEqual(report['reason'], ('offline_restore_unavailable'
+                        if operation == 'restore' else 'full_recovery_port_unavailable'))
                     self.assertFalse(report['full_ready'])
                     self.assertFalse(report['runtime_activated'])
             self.assertFalse((base/'snapshot').exists())
@@ -73,12 +74,14 @@ class FullScopeContractTests(unittest.TestCase):
                 self.assertFalse(report['runtime_activated'])
 
     def test_incompatible_full_ports_block_without_leaking_port_errors(self):
-        from deploy.mimi_cli.capabilities import RecoveryPorts, recovery_operation
-        def missing_dependency(**kwargs):
+        from deploy.mimi_cli.capabilities import RecoveryOperations, recovery_operation
+        from deploy.mimi_cli.tests.test_b15_composition import boundary_ports, evidence
+        def missing_dependency(*args, **kwargs):
             raise ImportError('private domain path or value')
-        for ports in (object(), RecoveryPorts(lambda: {}, None, None),
-                      RecoveryPorts(missing_dependency, None, None)):
-            report = recovery_operation('backup', ports=ports, root=Path('/explicit'))
+        for operations in (object(), RecoveryOperations(lambda: {}, None, None),
+                           RecoveryOperations(missing_dependency, lambda: {}, lambda: {})):
+            report = recovery_operation('backup', operations=operations, root=Path('/explicit'),
+                lifecycle_ports=boundary_ports(), composition_evidence=evidence())
             self.assertEqual(report['state'], 'blocked')
             self.assertEqual(report['scope'], 'full')
             self.assertFalse(report['full_ready'])
@@ -103,22 +106,42 @@ class FullScopeContractTests(unittest.TestCase):
             self.assertFalse(full_operation_succeeded(report, 'backup'))
 
     def test_injected_full_port_requires_all_seven_verified_domains(self):
-        from deploy.mimi_cli.capabilities import (FULL_DOMAINS, RecoveryPorts,
+        from deploy.mimi_cli.capabilities import (FULL_DOMAINS, LIFECYCLE_DOMAINS, RecoveryOperations,
             recovery_operation, full_operation_succeeded)
+        from deploy.mimi_cli.tests.test_b15_composition import boundary_ports, evidence
         report = dict(state='backed_up_full', scope='full', full_ready=False,
-            runtime_activated=False, activation_status='blocked',
-            domains={name:{'state':'verified'} for name in FULL_DOMAINS})
+            runtime_activated=False, activation_status='blocked', contract_only=True,
+            fingerprint={'recovery.json': 'contract_only:adapter-fixture'},
+            domains={name:dict(contract='b14-domain/1', domain=name,
+                store_id='contract-only:'+name, store_epoch='contract-only', files={},
+                uncertain_attempts=['attempt-UNKNOWN']) for name in LIFECYCLE_DOMAINS})
         seen = []
-        def backup(**kwargs):
+        def backup(root, destination, **kwargs):
             seen.append(kwargs)
             return copy.deepcopy(report)
-        ports = RecoveryPorts(backup=backup, restore=lambda **kw: {}, verify=lambda **kw: {})
-        result = recovery_operation('backup', ports=ports, root=Path('/explicit'),
-            destination=Path('/snapshot'), fence='same-fence', domain_bindings=None)
+        operations = RecoveryOperations(backup=backup, restore=lambda *a, **kw: {},
+                                        verify=lambda *a, **kw: {})
+        ports = boundary_ports()
+        inputs = dict(operations=operations, lifecycle_ports=ports, composition_evidence=evidence())
+        result = recovery_operation('backup', root=Path('/explicit'),
+            destination=Path('/snapshot'), fence='same-fence', **inputs)
         self.assertTrue(full_operation_succeeded(result, 'backup'))
         self.assertEqual(seen[0]['fence'], 'same-fence')
-        del report['domains']['Student']
-        self.assertFalse(full_operation_succeeded(recovery_operation('backup', ports=ports), 'backup'))
+        self.assertIs(seen[0]['ports'], ports)
+        self.assertNotIn('domain_bindings', seen[0])
+        for domain in LIFECYCLE_DOMAINS:
+            with self.subTest(missing_lifecycle_domain=domain):
+                row = report['domains'].pop(domain)
+                self.assertFalse(full_operation_succeeded(recovery_operation('backup', **inputs), 'backup'))
+                report['domains'][domain] = row
+        calls = len(seen)
+        for capability in FULL_DOMAINS:
+            with self.subTest(missing_capability_coverage=capability):
+                coverage = evidence(); del coverage['capabilities'][capability]
+                refused = recovery_operation('backup', **dict(inputs, composition_evidence=coverage))
+                self.assertEqual(refused['reason'], 'full_capability_coverage_required')
+                self.assertFalse(full_operation_succeeded(refused, 'backup'))
+        self.assertEqual(len(seen), calls)
 
     def test_full_cli_missing_port_is_nonzero_and_keeps_full_scope(self):
         from contextlib import redirect_stdout
@@ -144,7 +167,11 @@ class FullScopeContractTests(unittest.TestCase):
             code = main(['restore','--full','--offline','--snapshot','/absent-snapshot',
                          '--target','/absent-target'])
         self.assertNotEqual(code, 0)
-        self.assertEqual(json.loads(output.getvalue())['activation_status'], 'blocked')
+        report = json.loads(output.getvalue())
+        self.assertEqual(report['activation_status'], 'blocked')
+        self.assertEqual(report['reason'], 'offline_restore_unavailable')
+        self.assertFalse(report['full_ready'])
+        self.assertFalse(report['runtime_activated'])
 
 
 class InstalledOwnershipContractTests(unittest.TestCase):

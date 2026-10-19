@@ -2,7 +2,7 @@
 
 These fixtures establish composition, not real seven-domain recovery authority.
 """
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from dataclasses import replace
 import copy
 import hashlib
@@ -26,12 +26,34 @@ def evidence():
             evidence='contract_only:explicit-fixture:'+name) for name in caps.FULL_DOMAINS})
 
 
+def boundary_ports():
+    """Preflight-only contract fakes; their paths are never opened by adapters."""
+    ports = {name: recovery_fixture.RevertibleDomainContractFake(name,
+        Path('/explicit/data')/name, Path('/explicit/control')/name,
+        core_contract=recovery_fixture.ContractMemoryFake() if name == 'memory' else None)
+        for name in caps.LIFECYCLE_DOMAINS}
+    ports['mail'].ingress_fence = ports['spool'].ingress_fence = recovery_fixture.IngressContractFake()
+    return ports
+
+
 class CompositionTests(unittest.TestCase):
     setUp = update_fixture.UpdateTests.setUp
     cli = update_fixture.UpdateTests.cli
     process = update_fixture.UpdateTests.process
-    db = update_fixture.UpdateTests.db
     owned_bytes = update_fixture.UpdateTests.owned_bytes
+
+    @contextmanager
+    def db(self):
+        # sqlite3.Connection.__exit__ commits, but does not close its WAL writer.
+        # This fixture exclusively owns an inactive synthetic source; close the
+        # seeded connection under both real fences before any installed child.
+        with install_fence(self.root), recovery._lock(self.root/'data/core.sqlite3.lock', 0o644):
+            recovery._runtime_inactive(self.root)
+            with closing(update_fixture.UpdateTests.db(self)) as conn:
+                with conn:
+                    yield conn
+            self.assertFalse(any(Path(str(self.root/'data/core.sqlite3')+suffix).exists()
+                                 for suffix in ('-wal', '-shm', '-journal')))
 
     def inputs(self):
         self.target = self.base/'restored'
@@ -214,7 +236,8 @@ class CompositionTests(unittest.TestCase):
     def test_installed_real_b14_callable_composition_smoke_contract_only(self):
         # Explicit fixture script only: all product imports resolve from installed app.
         script = r'''
-import json, os, runpy
+from contextlib import closing
+import json, os, runpy, sqlite3
 from pathlib import Path
 from types import SimpleNamespace
 from deploy.mimi_cli import capabilities as caps, recovery, update
@@ -248,7 +271,15 @@ restored = caps.recovery_operation('restore',operations=ops,snapshot_dir=snapsho
 assert restored['state']=='restored_full_local',restored
 assert restored['contract_only'] is True and restored['full_ready'] is False
 assert restored['activation_status']=='blocked'
+with closing(sqlite3.connect((f.target/'data/core.sqlite3').as_uri()+'?mode=ro&immutable=1',uri=True)) as db:
+ assert db.execute('SELECT value FROM update_probe').fetchall()==[('before',)]
+ for sha, in db.execute('SELECT sha256 FROM blobs'):
+  assert (f.target/'data/blobs'/sha).read_bytes()==(root/'data/blobs'/sha).read_bytes()
+for name in caps.LIFECYCLE_DOMAINS:
+ assert (f.target/'domains'/name/'receipts.json').read_bytes()==(root/'domains'/name/'receipts.json').read_bytes()
+assert (f.target/'recovery-complete.json').is_file()
 print(json.dumps(dict(state='PASS',contract_only=True,real_seven_domain_claim=False,
+ restore_readback=True,
  origins={m.__name__:m.__file__ for m in (caps,recovery,update)})))
 '''
         env = dict(self.env, MIMI_TEST_ROOT=str(self.root),
@@ -256,6 +287,8 @@ print(json.dumps(dict(state='PASS',contract_only=True,real_seven_domain_claim=Fa
             PYTHONPATH=os.pathsep.join((str(self.root/'app/core'), str(self.root/'app'))))
         result = subprocess.run([sys.executable, '-B', '-c', script], env=env, cwd=self.home,
             stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=45)
+        (self.logs/'installed-composition.log').write_text(
+            result.stdout+result.stderr+'\nactual_exit_code='+str(result.returncode)+'\n')
         self.assertEqual(result.returncode, 0, result.stdout+result.stderr)
         self.assertTrue(json.loads(result.stdout)['contract_only'])
 
