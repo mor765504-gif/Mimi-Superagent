@@ -1,3 +1,5 @@
+> 2026-10-19 更正：本文为历史记录，状态标签停留在原日期。当前入口见 [docs/program/NEXT.md](../../program/NEXT.md) 和 [docs/plans/2026-10-18-vnext18/CONTROL.md](../2026-10-18-vnext18/CONTROL.md)。
+
 # AssistHub Release Convergence：唯一总控入口
 
 日期：2026-10-06。阶段：`AUDIT_PREPARED`。设计：D0.1候选。产品测试：`NOT_RUN`。
