@@ -167,16 +167,13 @@ def build_student_selection_handlers(store, verifier, config, *, client=None,
     None processing is valid only for native extraction (consumer also checks).
     Call-scoped handles are never cached; private bindings are reloaded at every
     consent/selection boundary, including durable recovery and output release.
+    Optional selection/consumer leaves load only for an authenticated invocation
+    with configured host ports. The default finite installation omits them.
     """
     from datetime import datetime, timezone
     from assisthub_core import contracts as c
     from assisthub_core.core_protocol import CoreClient
-    from adapters.share_intake.manual_selection import ManualSelection
     from .identity import SchoolObjectRef
-    from .manual_consumer import ManualSchoolConsumer
-    from .manual_port import ManualObservationPort
-    from .document_consumer import B10DocumentEvidencePort, DocumentConsumer, DocumentProcessingInvocation
-    from .document_port import DocumentObservationPort
     from .runtime import refused
     client=client if client is not None else CoreClient(config['core']['host_socket'])
 
@@ -196,6 +193,7 @@ def build_student_selection_handlers(store, verifier, config, *, client=None,
                 # Verify before asking the host to resolve protected selection.
                 verified=verifier.verify(credential,name,args,consume=False)
                 if c.canonical_json(verified)!=c.canonical_json(event):return refused()
+                from adapters.share_intake.manual_selection import ManualSelection
                 selection=selection_loader(kind,dict(args),dict(event))
                 if (type(selection) is not ManualSelection or selection.owner!=event['sender']
                         or selection.selector!=args['selector']):
@@ -228,10 +226,14 @@ def build_student_selection_handlers(store, verifier, config, *, client=None,
                     checkpoint_dir=configured['checkpoint_dir'],
                     selection_current=selection_current,consent_current=consent_current)
                 if kind=='manual':
+                    from .manual_consumer import ManualSchoolConsumer
+                    from .manual_port import ManualObservationPort
                     consumer=ManualSchoolConsumer(ManualObservationPort(store,**common),
                         selection_authority=CurrentSelectionAuthority())
                     return consumer.consume(selection,binding=binding,event=event,
                         credential=credential,observed_at=observed_at)
+                from .document_consumer import B10DocumentEvidencePort, DocumentConsumer, DocumentProcessingInvocation
+                from .document_port import DocumentObservationPort
                 context=document_context(selection,binding=binding,event=event)
                 if not isinstance(context,dict) or set(context)!={
                         'mm_port','invocation_ref','coverage','options','processing'}:
