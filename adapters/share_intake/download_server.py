@@ -140,10 +140,26 @@ def make_http_handler(store, secret, now=lambda: datetime.now(timezone.utc), *, 
                 status, headers, body = download_response(store, secret, self.path, now())
             else:
                 binding = authority = None
+                at = now()
+                # Expose only a signature-verified locator to the trusted host
+                # callback. The guarded response still checks it independently.
+                self.snapshot_id = None
+                self.snapshot_exp = None
                 try:
-                    binding, authority = download_context(self)
+                    parts = urlsplit(self.path)
+                    match = DOWNLOAD_PATH.match(parts.path)
+                    query = parse_qs(parts.query, keep_blank_values=True)
+                    if (match and all(len(query.get(key, [])) == 1 for key in ('exp', 'sig'))
+                            and signer.verify(secret, match.group(1), query['exp'][0],
+                                              query['sig'][0], at) == 'ok'):
+                        self.snapshot_id = match.group(1)
+                        self.snapshot_exp = int(query['exp'][0])
+                        binding, authority = download_context(self)
                 except Exception:
                     pass  # configured context failures never fall back to legacy
+                finally:
+                    del self.snapshot_id
+                    del self.snapshot_exp
                 status, headers, body = download_response_guarded(store, secret, self.path, now(),
                                                                  binding=binding, authority=authority)
             self.send_response(status)
