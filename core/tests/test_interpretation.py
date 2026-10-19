@@ -196,7 +196,8 @@ class InterpretationTest(unittest.TestCase):
         task=self.task()
         basis=module().mail_interpretation_basis(self.store.conn,self.ingest['receipt_id'],owner_ref='legacy',scope='shared')
         self.assertEqual(basis['observation_ref'],self.ref)
-        self.assertIn({'object_kind':'task','object_id':task['task_id'],'version':1,'item':task},basis['subject_candidates'])
+        # A manual target has no durable mail origin; owner/scope is insufficient.
+        self.assertNotIn(task['task_id'],[r['object_id'] for r in basis['subject_candidates']])
         with self.assertRaises(c.CommandAbort):
             module().mail_interpretation_basis(self.store.conn,self.ingest['receipt_id'],owner_ref='alice',scope='private')
 

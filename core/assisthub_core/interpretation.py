@@ -6,6 +6,7 @@ legacy/shared ONLY. References, text labels and receipt IDs never mint a grant.
 """
 import hashlib
 import json
+import re
 from copy import deepcopy
 from datetime import datetime
 
@@ -104,6 +105,114 @@ def _required_targets(effect, args):
     return []
 
 
+def _mail_binding(row):
+    """Identity from the persisted adapter envelope, never effect/model text."""
+    if row['source']!='gmail' or row['kind']!='email_semantic': return None
+    match=re.fullmatch(r'account:([0-9a-f]{64}):semantic:.+',row['source_event_id'])
+    payload=json.loads(row['payload_json']);thread=payload.get('thread_id')
+    if (match is None or not isinstance(thread,str) or not thread.strip() or
+        row['idempotency_key']!=c.idempotency_key(row['source'],row['source_event_id']) or
+        row['content_hash']!=c.content_hash(payload)): return None
+    return match[1],thread
+
+
+def _mail_provenance_binding(conn, ref):
+    """An ingested exact origin AND its current confirmation must agree.
+
+    An old source snapshot alone cannot authorize the current target. Content
+    revisions may retain identity, but thread changes/removal revoke the proof.
+    """
+    old=conn.execute('''SELECT e.* FROM source_events e JOIN receipts r ON r.event_id=e.id
+        AND r.idempotency_key=e.idempotency_key AND r.content_hash=e.content_hash
+        WHERE e.source=? AND e.idempotency_key=? AND e.version=? AND e.content_hash=?''',
+        (ref['source'],ref['idempotency_key'],ref['version'],ref['content_hash'])).fetchone()
+    if old is None: return None
+    current=conn.execute('SELECT * FROM source_event_latest WHERE source=? AND idempotency_key=?',
+                         (ref['source'],ref['idempotency_key'])).fetchone()
+    binding=_mail_binding(old)
+    return binding if current is not None and binding==_mail_binding(current) else None
+
+
+def _mail_context_binding(conn, item):
+    if item is None or item['lifecycle']!='active' or not item['source_ref']: return None
+    match=re.fullmatch(r'(.+)@([1-9][0-9]*)#(sha256:[0-9a-f]{64})',item['source_ref'])
+    if match is None: return None
+    ref=dict(source='gmail',idempotency_key=match[1],version=int(match[2]),content_hash=match[3])
+    current=conn.execute('SELECT version,content_hash FROM source_event_latest WHERE source=? AND idempotency_key=?',
+                         (ref['source'],ref['idempotency_key'])).fetchone()
+    if current is None or tuple(current)!=(ref['version'],ref['content_hash']): return None
+    return _mail_provenance_binding(conn,ref)
+
+
+def _mail_phase_binding(conn, case_id, *, owner_ref, scope):
+    """Use the existing current business Context API; relations alone grant nothing."""
+    from .admin_cases import read_admin_case
+    view=read_admin_case(conn,case_id,owner_ref=owner_ref,scope=scope)
+    return _mail_context_binding(conn,view['phase_context'])
+
+
+def _mail_target_binding(conn, kind, object_id, *, owner_ref, scope):
+    """Recover existing durable origin, without a new ledger or inferred grant.
+
+    Creation must be the actual successful mail child matching the target's
+    stored creation key. Current admin phase/step provenance is the other
+    existing business seam. Arbitrary link source_ref, title and origin labels
+    cannot establish authority.
+    """
+    if kind=='case': return _mail_phase_binding(conn,object_id,owner_ref=owner_ref,scope=scope)
+    if kind=='context':
+        item=conn.execute('SELECT * FROM context_items WHERE context_id=? AND owner_ref=? AND scope=?',
+                          (object_id,owner_ref,scope)).fetchone()
+        return _mail_context_binding(conn,item)
+    if kind not in ('task','waiting','event'): return None
+    table,key=_TABLES[kind]
+    target=conn.execute('SELECT request_key FROM '+table+' WHERE '+key+'=?',(object_id,)).fetchone()
+    if target is None: return None
+    command={'task':'record_task','waiting':'record_waiting','event':'record_event'}[kind]
+    path='$.receipt.'+kind+'.'+key
+    rows=conn.execute('''SELECT r.*,child.value FROM interpretation_receipts r,
+        json_each(r.receipt_json,'$.effects') child WHERE r.owner_ref=? AND r.scope=?
+        AND json_extract(child.value,?)=? AND json_extract(child.value,'$.type')=?''',
+        (owner_ref,scope,path,object_id,command))
+    proofs=[]
+    for row in rows:
+        child=json.loads(row['value']);saved=json.loads(row['receipt_json'])
+        refs=json.loads(row['source_refs_json']);effects=json.loads(row['effects_json']);index=child.get('index')
+        if (saved.get('applied') is not True or child['receipt'].get('applied') is not True or
+            type(index) is not int or not 0<=index<len(effects) or len(refs)!=1 or
+            effects[index]['type']!=command or child['receipt'][kind]['version']!=1): continue
+        ref=refs[0]
+        identity={'binding':[owner_ref,scope],'observation_ref':ref}
+        parent='semantic-mail:'+hashlib.sha256(c.canonical_json(identity).encode()).hexdigest()
+        if (row['request_key']!=parent or target['request_key']!=c.derived_child_request_key(
+                parent,index,owner_ref=owner_ref,scope=scope)): continue
+        proofs.append(_mail_provenance_binding(conn,ref))
+    # An unavailable/conflicting creation proof cannot be replaced by a link.
+    if len(proofs)>1 or (proofs and proofs[0] is None): return None
+    relations=conn.execute('''SELECT DISTINCT r.case_id FROM case_relations r JOIN cases k USING(case_id)
+        WHERE r.object_kind=? AND r.object_id=? AND r.relation_type='admin_supplement'
+        AND k.owner_ref=? AND k.scope=?''',(kind,object_id,owner_ref,scope)).fetchall()
+    for relation in relations:
+        from .admin_cases import read_admin_case
+        view=read_admin_case(conn,relation['case_id'],owner_ref=owner_ref,scope=scope)
+        phase=view['phase_context']
+        # A plain provenance link to a signed but not yet source-bound Case
+        # neither grants nor replaces the step's existing creation authority.
+        if proofs and not any(r['relation_type']=='admin_phase' for r in view['relations']): continue
+        if phase is None: return None
+        if not any(r['object_kind']==kind and r['object_id']==object_id and
+                   r['relation_type']=='admin_supplement' and r['source_ref']==phase['source_ref']
+                   for r in view['relations']): return None
+        proofs.append(_mail_phase_binding(conn,relation['case_id'],owner_ref=owner_ref,scope=scope))
+    return proofs[0] if proofs and proofs[0] is not None and all(p==proofs[0] for p in proofs) else None
+
+
+def _require_mail_target(conn, kind, object_id, observation, *, owner_ref, scope):
+    binding=_mail_binding(observation)
+    if binding is None or binding!=_mail_target_binding(conn,kind,object_id,owner_ref=owner_ref,scope=scope):
+        _abort('mail_target_authority_unresolved',object_kind=kind,object_id=object_id)
+
+
 def _require_mail_deadline_continuity(conn, task_id, observation, *, owner_ref, scope):
     """Prove the CURRENT deadline from stored effects, not a mailbox/key claim.
 
@@ -197,6 +306,12 @@ def _apply_interpretation(conn, args, now, *, owner_ref, scope, mail_observation
             if effect['type']=='reschedule_task':
                 _require_mail_deadline_continuity(conn,business['task_id'],mail_observation,
                                                   owner_ref=owner_ref,scope=scope)
+            targets=_required_targets(effect['type'],business)
+            # Linking records provenance; it does not change the Case business
+            # state or grant mail authority to the Case. Its step must be bound.
+            if effect['type']=='link_case': targets=targets[1:]
+            for kind,object_id in targets:
+                _require_mail_target(conn,kind,object_id,mail_observation,owner_ref=owner_ref,scope=scope)
     results=[]
     for index,(effect,business) in enumerate(zip(proposal['effects'],prepared)):
         name=effect['type']
@@ -234,20 +349,23 @@ def mail_interpretation_basis(conn, receipt_id, *, owner_ref, scope):
     if row is None: _abort('observation_not_found')
     ref={k:row[k] for k in ('source','idempotency_key','version','content_hash')}
     resolve_observation(conn,ref,owner_ref=owner_ref,scope=scope)
-    candidates=[]
+    candidates=[];scanned=0
     for kind,fields,table,key in (('task',tasks.TASK_FIELDS,'tasks','task_id'),('waiting',waiting.FIELDS,'waiting','waiting_id'),
                                  ('event',events.EVENT_FIELDS,'events','event_id'),('case',p.CASE_ROW_FIELDS,'cases','case_id')):
         where=' WHERE owner_ref=? AND scope=?' if kind=='case' else ''
         params=(owner_ref,scope) if kind=='case' else ()
         for item_row in conn.execute('SELECT '+','.join(fields)+' FROM '+table+where+' ORDER BY '+key+' LIMIT 129',params):
+            scanned+=1
+            if scanned>128: break
             item=dict(zip(fields,item_row))
+            binding=_mail_binding(row)
+            if binding is None or binding!=_mail_target_binding(conn,kind,item[key],owner_ref=owner_ref,scope=scope): continue
             candidates.append({'object_kind':kind,'object_id':item[key],'version':item['version'],'item':item})
-            if len(candidates)>128: break
-        if len(candidates)>128: break
+        if scanned>128: break
     identity={'binding':[owner_ref,scope],'observation_ref':ref}
     key='semantic-mail:'+hashlib.sha256(c.canonical_json(identity).encode()).hexdigest()
     return {'observation_ref':ref,'request_key':key,'subject_candidates':candidates[:128],
-            'coverage':{'complete':len(candidates)<=128,'gaps':[] if len(candidates)<=128 else ['candidate_limit']}}
+            'coverage':{'complete':scanned<=128,'gaps':[] if scanned<=128 else ['candidate_limit']}}
 
 
 COMMANDS={'apply_interpretation':apply_interpretation}
