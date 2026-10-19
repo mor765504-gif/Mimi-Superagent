@@ -17,6 +17,7 @@ from assisthub_core import contracts, actions
 from assisthub_core.core_protocol import CoreClient, CoreError
 from assisthub_core.server import _RequestHandler, CoreServer
 from assisthub_core.service_host import CoreServiceHost, MAX_INLINE_BYTES
+from assisthub_core.memory_service import bind_host_memory
 from assisthub_core.store import Store, WriterLockError
 from assisthub_core.travel.service import TravelService
 from .test_travel_contracts import query, NOW
@@ -48,11 +49,13 @@ class ServiceHostTests(unittest.TestCase):
         self.root = Path(self.temp.name)
         self.store = Store(self.root/'core.db', self.root/'blobs')
         self.addCleanup(lambda: self.store.close())
-        self.host = CoreServiceHost(self.store, SCOPES, clock=lambda:NOW)
+        self.memory_guard = bind_host_memory(self.store, provision=True)
+        self.host = CoreServiceHost(self.store, SCOPES, clock=lambda:NOW, memory_guard=self.memory_guard)
         self.travel = TravelService(self.store, 'owner','chat', clock=lambda:NOW)
         self.handler = object.__new__(_RequestHandler)
         self.handler.server = SimpleNamespace(store=self.store, privileged=False,
-            owner_server=SimpleNamespace(services=self.host, travel_service=self.travel))
+            owner_server=SimpleNamespace(services=self.host, travel_service=self.travel,
+                                         memory_guard=self.memory_guard))
         self.client = CoreClient('offline-json-loopback')
         self.socket_patch = patch('assisthub_core.core_protocol.socket.socket', side_effect=lambda *a,**kw:LoopbackSocket(self.handler))
         self.socket_patch.start()
@@ -78,8 +81,10 @@ class ServiceHostTests(unittest.TestCase):
         self.assertEqual(self.client.research('read_research_result', {'execution_id':eid}),result)
         self.store.close()
         self.store = Store(self.root/'core.db',self.root/'blobs')
-        self.host = CoreServiceHost(self.store,SCOPES)
+        self.memory_guard = bind_host_memory(self.store)
+        self.host = CoreServiceHost(self.store,SCOPES, memory_guard=self.memory_guard)
         self.handler.server.owner_server.services = self.host
+        self.handler.server.owner_server.memory_guard = self.memory_guard
         self.handler.server.store = self.store
         self.assertEqual(self.client.research('read_research_result', {'execution_id':eid}),result)
         with self.assertRaises(WriterLockError): Store(self.root/'core.db',self.root/'blobs')
@@ -194,6 +199,46 @@ class ServiceHostTests(unittest.TestCase):
             self.rejected(lambda:self.client.call('research',dict(scope='secretary',**request)),code='BAD_REQUEST')
         self.rejected(lambda:self.client.research('begin_attempt',{}),code='BAD_REQUEST')
         self.assertEqual(self.client.ping()['schema_version'],contracts.SCHEMA_VERSION)
+
+    def test_memory_missing_guard_and_malformed_controls_fail_closed(self):
+        self.handler.server.privileged = True
+        self.host.memory.bindings = {'fixture': dict(owner_ref='owner', scope='secretary', read=True, write=True)}
+        # A real current guard must serve the same valid selector before faults.
+        snapshot = self.client.memory('get_memory_snapshot', {}, selector='fixture')
+        self.assertEqual(snapshot['facts'], [])
+        self.assertEqual(snapshot['recovery_guard']['state'], 'ready')
+        operations = (
+            ('get_context', {}), ('get_memory_snapshot', {}),
+            ('upsert_context', dict(subject_key='blocked', summary='must not persist')),
+            ('close_context', dict(subject_key='blocked', expected_version=1)),
+            ('withdraw_context', dict(subject_key='blocked', expected_version=1)),
+        )
+        for fault, path, reason in (
+                ('absent_guard', None, 'memory_current_authority_unavailable'),
+                ('malformed_control', self.memory_guard.control_path, 'memory_recovery_quarantined'),
+                ('malformed_authority', self.memory_guard.authority.control_path, 'memory_current_authority_unavailable')):
+            with self.subTest(fault=fault):
+                original = path.read_bytes() if path is not None else None
+                if path is not None:
+                    path.write_text('{')
+                try:
+                    with patch.object(self.host.memory, 'recovery_guard',
+                                      None if path is None else self.memory_guard), \
+                         patch.object(self.store, 'command', side_effect=AssertionError('Memory write I/O')) as command, \
+                         patch('assisthub_core.memory_service.open_reader', side_effect=AssertionError('Memory read I/O')) as reader:
+                        for operation, args in operations:
+                            with self.subTest(operation=operation):
+                                self.rejected(lambda:self.client.memory(operation, args, selector='fixture'),
+                                              code='SERVICE_UNAVAILABLE', message=reason)
+                        command.assert_not_called()
+                        reader.assert_not_called()
+                        self.assertTrue(self.start_research())
+                        self.assertEqual(self.client.ping()['schema_version'], contracts.SCHEMA_VERSION)
+                finally:
+                    if path is not None:
+                        path.write_bytes(original)
+        self.assertEqual(self.store.conn.execute('SELECT count(*) FROM context_items').fetchone()[0], 0)
+        self.assertEqual(self.client.memory('get_memory_snapshot', {}, selector='fixture')['recovery_guard']['state'], 'ready')
 
     def test_release_service_validates_confirmation_and_io_boundary(self):
         from assisthub_core.skills_release import SkillReleaseService
