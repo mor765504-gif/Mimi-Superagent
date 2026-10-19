@@ -3,8 +3,11 @@
 
 Four file replacements are NOT atomic. All sources are validated first and verified
 backups precede writes. Any partial failure leaves activation HOLD; --rollback is
-explicit and refuses drift. --check writes nothing. Only c075 or exact stop-v3
+explicit and refuses drift. --check writes nothing. Only c075 or exact stop-v3/v4
 composition is accepted. This release is for private copied test roots only.
+WeCom adapter input is separately pinned to the 2026-10-17 read-only snapshot;
+--platform wecom selects it instead of Feishu. The exact snapshot's Feishu UI
+composition in run_turn is also accepted and preserved; other drift is refused.
 """
 import argparse
 import ast
@@ -21,9 +24,13 @@ BLOBS={'plugins/platforms/feishu/adapter.py':'05e8d541c79e442188922f8979029b641c
        'gateway/run_inbound.py':'614434de50bc56ef799280468c7143d55101386a',
        'gateway/run_busy.py':'aecd7b234727802389771c82c5eb7bbcb7d76ffd',
        'gateway/run_turn.py':'a6ded88d346880454ffb258aa2af77fc19d7cb41'}
+WECOM_TARGET='plugins/platforms/wecom/adapter.py'
+WECOM_BLOB='98a1a753f6077b9b2d48d0173a70dd2d76e5a62d'
+SNAPSHOT_TURN_BLOB='23eb0d3eb5c2b50ae5aa05e7595d222a9984a4a4'
 HERE=Path(__file__).resolve().parent
 # Callback bytes are audited without importing a second school plugin/registry.
-SCHOOL_PLUGIN_SHA256='e96ba0f99742111705e1dc989c8774abd37e80bf21631aeaef34035413d57874'
+SCHOOL_PLUGIN_SHA256='631444ee9df75ea394b74ff18b41dcae1a69ee83c3801d3c818a0b034105927a'
+LEGACY_SCHOOL_PLUGIN_SHA256='e96ba0f99742111705e1dc989c8774abd37e80bf21631aeaef34035413d57874'
 BACKUP='.assisthub-student-identity-v1-backup'
 
 FEISHU_HELPERS='''
@@ -79,6 +86,11 @@ FEISHU_HELPERS='''
                 self._pending_text_batch_tasks.pop(key, None)
 
 '''
+
+# WeCom delegates ordinary batching to the synchronous base implementation and
+# dispatches through handle_message (it has no Feishu per-chat guard wrapper).
+WECOM_HELPERS=FEISHU_HELPERS.replace('await self._handle_message_with_guards(event)',
+                                    'await self.handle_message(event)')
 
 INBOUND_HELPERS='''
     # assisthub-student-identity-v1: admitted terminal, never a model or generic hook fallback.
@@ -304,6 +316,14 @@ def _method(source,class_name,name):
 
 
 def _edits(relative,original):
+    if relative==WECOM_TARGET:
+        enqueue=_method(original,'WeComAdapter','_enqueue_text_event')
+        moved=enqueue.replace('def _enqueue_text_event(', 'async def _student_enqueue_text_locked(',1)
+        cls='class WeComAdapter(WeComStreamMixin, WeComMediaMixin, ChatSendQueueMixin, OwnAccessPolicyMixin, BasePlatformAdapter):\n'
+        anchor='        # Only plain text is batched, EXCEPT attachment-only messages, which are held so the\n'
+        return [(cls,cls+WECOM_HELPERS),(enqueue,moved),
+                ('            self._enqueue_text_event(event)\n','            await self._enqueue_text_event(event)\n'),
+                (anchor,'        if self._student_text_boundary(event):\n            await self._enqueue_text_event(event)\n            return\n'+anchor)]
     if relative=='plugins/platforms/feishu/adapter.py':
         enqueue=_method(original,'FeishuAdapter','_enqueue_text_event')
         moved=enqueue.replace('async def _enqueue_text_event(', 'async def _student_enqueue_text_locked(',1).replace(
@@ -348,13 +368,16 @@ def _base_source(relative,source):
     stop=None
     if relative=='gateway/run_inbound.py':
         stop=_stop_reference()
-        if stop.MARKER in original:
-            original=_once(original,stop.ANCHOR+stop.BLOCK,stop.ANCHOR)
-        if any(marker in original for marker in (stop.MARKER,stop.V2_MARKER,stop.LEGACY_MARKER)):
+        for marker, block in ((stop.MARKER, stop.BLOCK), (stop.V3_MARKER, stop.V3_BLOCK)):
+            if marker in original:
+                original=_once(original,stop.ANCHOR+block,stop.ANCHOR)
+        if any(marker in original for marker in (stop.MARKER,stop.V3_MARKER,stop.V2_MARKER,stop.LEGACY_MARKER)):
             raise ValueError('student_stop_composition_drift')
     data=original.encode()
     blob=hashlib.sha1(b'blob '+str(len(data)).encode()+b'\0'+data).hexdigest()
-    if blob!=BLOBS[relative]:raise ValueError('student_pin_or_function_body_drift:'+relative)
+    expected={WECOM_BLOB} if relative==WECOM_TARGET else {BLOBS[relative]}
+    if relative=='gateway/run_turn.py':expected.add(SNAPSHOT_TURN_BLOB)
+    if blob not in expected:raise ValueError('student_pin_or_function_body_drift:'+relative)
     return original
 
 
@@ -367,14 +390,23 @@ def patched_source(relative,source):
         plain=material.strip_source(source)
         return material.patched_source(patched_source(relative,plain))
 
-    if relative not in BLOBS:raise ValueError('student_unowned_target')
+    if relative not in BLOBS and relative!=WECOM_TARGET:raise ValueError('student_unowned_target')
     # Decode by the exact inverse transformations, not marker stripping or inferred source repair.
     if 'assisthub-student-identity-' in source and source.count(MARKER)!=1:
         raise ValueError('student_unknown_or_partial_patch')
     if MARKER in source:
         # Moved Feishu method supplies its original body for exact inverse validation.
         plain=source
-        if relative==next(iter(BLOBS)):
+        if relative==WECOM_TARGET:
+            moved=_method(source,'WeComAdapter','_student_enqueue_text_locked')
+            prior=moved.replace('async def _student_enqueue_text_locked(', 'def _enqueue_text_event(',1)
+            plain=_once(plain,moved,prior)
+            cls='class WeComAdapter(WeComStreamMixin, WeComMediaMixin, ChatSendQueueMixin, OwnAccessPolicyMixin, BasePlatformAdapter):\n'
+            plain=_once(plain,cls+WECOM_HELPERS,cls)
+            anchor='        # Only plain text is batched, EXCEPT attachment-only messages, which are held so the\n'
+            plain=_once(plain,'        if self._student_text_boundary(event):\n            await self._enqueue_text_event(event)\n            return\n'+anchor,anchor)
+            plain=_once(plain,'            await self._enqueue_text_event(event)\n','            self._enqueue_text_event(event)\n')
+        elif relative==next(iter(BLOBS)):
             moved=_method(source,'FeishuAdapter','_student_enqueue_text_locked')
             prior=moved.replace('async def _student_enqueue_text_locked(', 'async def _enqueue_text_event(',1).replace(
                 'await self._student_flush_text_locked(key)','await self._flush_text_batch_now(key)')
@@ -426,9 +458,15 @@ def _replace(path,data):
         if os.path.exists(temporary):os.unlink(temporary)
 
 
-def install(root,*,check=False):
+def _targets(platform):
+    if platform=='feishu':return tuple(BLOBS)
+    if platform=='wecom':return (WECOM_TARGET,*tuple(BLOBS)[1:])
+    raise ValueError('student_unsupported_platform')
+
+
+def install(root,*,check=False,platform='feishu'):
     root=Path(root).absolute()
-    paths={relative:_path(root,relative) for relative in BLOBS}
+    paths={relative:_path(root,relative) for relative in _targets(platform)}
     original={relative:path.read_bytes() for relative,path in paths.items()}
     marked=[MARKER.encode() in data for data in original.values()]
     if any(marked) and not all(marked):raise ValueError('student_partial_install_activation_HOLD')
@@ -457,14 +495,21 @@ def install(root,*,check=False):
 def rollback(root,*,check=False):
     root=Path(root).absolute();backup=root/BACKUP
     manifest=json.loads(_path(root,BACKUP+'/manifest.json').read_text())
-    if set(manifest)!={'pin','marker','files'} or manifest['pin']!=PIN or manifest['marker']!=MARKER or set(manifest['files'])!=set(BLOBS):
+    if (set(manifest)!={'pin','marker','files'} or manifest['pin']!=PIN or manifest['marker']!=MARKER or
+            set(manifest['files']) not in (set(_targets('feishu')),set(_targets('wecom')))):
         raise ValueError('student_backup_manifest_invalid')
     images={};paths={}
     for relative,record in manifest['files'].items():
         path=_path(root,relative);saved=_path(root,BACKUP+'/'+relative).read_bytes()
         if set(record)!={'before','installed'} or _digest(saved)!=record['before']:
             raise ValueError('student_backup_integrity_invalid')
-        if _digest(patched_source(relative,saved.decode()).encode())!=record['installed']:
+        installed=patched_source(relative,saved.decode())
+        accepted={_digest(installed.encode())}
+        # Updating the audited callback must not strand a verified pre-B6
+        # Feishu backup. Accept only the exact historical generated bytes.
+        if relative=='gateway/run_inbound.py' and installed.count(SCHOOL_PLUGIN_SHA256)==1:
+            accepted.add(_digest(installed.replace(SCHOOL_PLUGIN_SHA256,LEGACY_SCHOOL_PLUGIN_SHA256,1).encode()))
+        if record['installed'] not in accepted:
             raise ValueError('student_backup_install_binding_invalid')
         if _digest(path.read_bytes()) not in (record['before'],record['installed']):
             raise ValueError('student_rollback_current_drift_activation_HOLD')
@@ -481,8 +526,9 @@ def rollback(root,*,check=False):
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('source_root',type=Path);parser.add_argument('--check',action='store_true');parser.add_argument('--rollback',action='store_true')
+    parser.add_argument('--platform',choices=('feishu','wecom'),default='feishu')
     args=parser.parse_args()
-    print(rollback(args.source_root,check=args.check) if args.rollback else install(args.source_root,check=args.check))
+    print(rollback(args.source_root,check=args.check) if args.rollback else install(args.source_root,check=args.check,platform=args.platform))
 
 
 if __name__=='__main__':main()

@@ -210,6 +210,106 @@ class PreflightTests(unittest.TestCase):
     def checks(self, **kwargs):
         return dict(self.checker.inspect_profile(self.profile, protected_roots=[self.protected], **kwargs))
 
+    def wecom_broker_only(self):
+        self.env = {k: v for k, v in self.env.items() if not k.startswith('FEISHU_')}
+        self.env.update(ASSISTHUB_WECOM_OWNER_USERID='run-user', SCHOOL_OWNER_ID='run-user',
+                        SCHOOL_CHAT_ID='private-chat', SCHOOL_BROKER_SOCKET='/run/school.sock',
+                        SCHOOL_TURN_KEY_FILE='/run/school.key')
+        self.config['platforms']['wecom'] = {'enabled': False}
+        self.config['platform_toolsets']['wecom'] = self.config['platform_toolsets']['feishu']
+        self.config['mcp_servers']['secretary-school']['args'] = ['-m', 'adapters.secretary_school.mcp_runtime']
+        self.config['mcp_servers']['secretary-school']['env'] = {
+            k: self.env[k] for k in ('SCHOOL_OWNER_ID', 'SCHOOL_CHAT_ID', 'SCHOOL_BROKER_SOCKET',
+                                     'SCHOOL_TURN_KEY_FILE', 'PYTHONDONTWRITEBYTECODE')}
+        self.config['mcp_servers']['secretary-school']['env']['PYTHONPATH'] = str(self.release) + ':' + str(self.release / 'core')
+        self.save()
+
+    def test_wecom_owner_bot_needs_no_feishu_credentials(self):
+        self.wecom_bot()
+        checks = self.checks()
+        self.assertEqual([k for k, v in checks.items() if not v],
+                         RUNTIME + ['runtime.wecom_environment_file'])
+        self.assertNotIn('env.FEISHU_APP_SECRET', checks)
+        self.assertTrue(checks['binding.gateway_owner_chat'])
+
+    def test_wecom_rejects_owner_mismatch_or_other_enabled_platform(self):
+        self.wecom_bot()
+        self.env['SCHOOL_OWNER_ID'] = 'someone'; self.save()
+        self.assertFalse(self.checks()['binding.gateway_owner_chat'])
+        self.env['SCHOOL_OWNER_ID'] = 'run-user'
+        for platform in ('feishu', 'api_server'):
+            with self.subTest(platform=platform):
+                self.config['platforms'][platform] = {'enabled': True}; self.save()
+                self.assertFalse(self.checks()['gateway.wecom_platform'])
+                self.config['platforms'][platform] = {'enabled': False}
+
+    def test_wecom_requires_signed_broker_runtime_and_exact_toolsets(self):
+        self.wecom_bot()
+        self.config['mcp_servers']['secretary-school']['args'] = ['-m', 'adapters.secretary_school.mcp_server']
+        self.save()
+        self.assertFalse(self.checks()['gateway.signed_broker'])
+        self.wecom_bot()
+        self.config['platform_toolsets']['wecom'] = ['terminal']; self.save()
+        self.assertFalse(self.checks()['mcp.tool_allowlist'])
+
+    def wecom_bot(self):
+        self.wecom_broker_only()
+        self.config['platforms']['wecom'] = {'enabled': True, 'extra': {
+            'dm_policy': 'allowlist', 'allow_from': ['run-user'], 'group_policy': 'disabled'}}
+        self.config['display'] = {'platforms': {'wecom': {'tool_progress': 'off'}}}
+        self.save()
+
+    def test_dw8_owner_dm_bot(self):
+        self.wecom_bot()
+        checks = self.checks()
+        self.assertTrue(all(v for k, v in checks.items() if not k.startswith('runtime.')), checks)
+        # A disabled migration entry must not prevent the old Feishu preflight.
+
+    def test_dw8_disabled_wecom_accepts_feishu_rollback_shape(self):
+        self.config['platforms']['wecom'] = {'enabled': False}
+        self.save()
+        checks = self.checks()
+        self.assertEqual([k for k, v in checks.items() if not v], RUNTIME)
+
+    def test_dw8_rejects_other_platforms_and_unsafe_wecom_policy(self):
+        for platform in ('feishu', 'lark', 'api_server', 'telegram'):
+            with self.subTest(platform=platform):
+                self.wecom_bot()
+                self.config['platforms'][platform] = {'enabled': True}
+                self.save()
+                self.assertFalse(self.checks()['gateway.wecom_platform'])
+        for field, value in (('dm_policy', 'open'), ('allow_from', ['*']),
+                             ('allow_from', ['run-user', 'other']), ('allow_from', []),
+                             ('group_policy', 'allowlist'), ('group_policy', 'open')):
+            with self.subTest(field=field, value=value):
+                self.wecom_bot()
+                self.config['platforms']['wecom']['extra'][field] = value
+                self.save()
+                self.assertFalse(self.checks()['gateway.private_chat_only'])
+        for value in ('on', True, False, None):
+            self.wecom_bot()
+            self.config['display']['platforms']['wecom']['tool_progress'] = value
+            self.save()
+            self.assertFalse(self.checks()['gateway.tool_progress'])
+
+    def test_wecom_rejects_all_users_config_and_profile_environment_grants(self):
+        for path in (('allow_all_users',), ('gateway', 'allow_all_users'),
+                     ('platforms', 'wecom', 'allow_all_users')):
+            with self.subTest(path=path):
+                self.wecom_bot()
+                target = self.config
+                for key in path[:-1]:
+                    target = target.setdefault(key, {})
+                target[path[-1]] = True
+                self.save()
+                self.assertFalse(self.checks()['gateway.private_chat_only'])
+        for key in ('GATEWAY_ALLOW_ALL_USERS', 'WECOM_ALLOW_ALL_USERS'):
+            with self.subTest(key=key):
+                self.wecom_bot()
+                self.env[key] = 'yes'
+                self.save()
+                self.assertFalse(self.checks()['gateway.private_chat_only'])
+
     def test_separate_systemd_lark_file_without_school_file_acl(self):
         del self.env['FEISHU_APP_ID'];del self.env['FEISHU_APP_SECRET'];self.save()
         path=self.base/'systemd-lark.env'

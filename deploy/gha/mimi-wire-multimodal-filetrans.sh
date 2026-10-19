@@ -65,7 +65,7 @@ if [[ -z "$SOURCE" ]]; then
   SOURCE="/opt/assisthub-school/releases/$SRC_REV-wire-filetrans"
   [[ ! -e "$SOURCE" && ! -e "$SOURCE.tmp" ]]
   install -d -m 0755 "$SOURCE.tmp"
-  tar -xzf "$SRC_TGZ" --no-same-owner -C "$SOURCE.tmp" adapters core
+  tar -xzf "$SRC_TGZ" --no-same-owner -C "$SOURCE.tmp" adapters core deploy/hermes/wecom_cards.py
   chown -R root:root "$SOURCE.tmp"; chmod -R u=rwX,go=rX "$SOURCE.tmp"
   mv "$SOURCE.tmp" "$SOURCE"
 fi
