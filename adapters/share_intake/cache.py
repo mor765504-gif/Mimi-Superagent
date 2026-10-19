@@ -29,6 +29,15 @@ class SnapshotMissing(Exception):
     pass
 
 
+class SnapshotGCResult(tuple):
+    """Keep (deleted, failed) callers compatible; expose coverage gaps separately."""
+
+    def __new__(cls, deleted, failed, coverage_gaps):
+        result = super().__new__(cls, (deleted, failed))
+        result.coverage_gaps = coverage_gaps
+        return result
+
+
 def new_snapshot_id():
     return "si_" + secrets.token_hex(8)
 
@@ -157,14 +166,15 @@ class SnapshotStore:
         return now >= datetime.fromisoformat(meta["expires_at"])
 
     def gc(self, now, *, revocation_query):
-        """Delete revoked or expired snapshots; unknown revocation keeps the bytes.
+        """Delete expired snapshots first; only explicit revocation deletes early.
 
-        Without a query, retain the expiry policy but report the coverage gap.
+        Unknown or unavailable revocation retains unexpired bytes with a coverage gap.
         Unreadable metadata uses directory mtime only for the expiry decision.
         """
         deleted, failed = 0, []
+        coverage_gaps = ["revocation_query_missing"] if revocation_query is None else []
         if not self.root.is_dir():
-            return deleted, failed
+            return SnapshotGCResult(deleted, failed, coverage_gaps)
         for path in self.root.iterdir():
             try:
                 meta = None
@@ -173,10 +183,10 @@ class SnapshotStore:
                     created = datetime.fromisoformat(meta["created_at"])
                 except (OSError, ValueError, KeyError, TypeError):
                     created = datetime.fromtimestamp(path.stat().st_mtime, timezone.utc)
-                revoked = False
-                if revocation_query is None:
-                    failed.append("%s: revocation_query_missing" % path.name)
-                else:
+                expired = now - created >= SNAPSHOT_TTL
+                if not expired:
+                    if revocation_query is None:
+                        continue
                     from .delivery_recovery import snapshot_material
                     try:
                         material = snapshot_material(meta) if isinstance(meta, dict) else None
@@ -185,14 +195,15 @@ class SnapshotStore:
                     try:
                         revoked = revocation_query(path.name, material)
                     except Exception as exc:
-                        failed.append("%s: revocation_query_%s" % (path.name, type(exc).__name__))
+                        coverage_gaps.append("%s: revocation_query_%s" % (path.name, type(exc).__name__))
                         continue
                     if revoked is not True and revoked is not False:
-                        failed.append("%s: revocation_unknown" % path.name)
+                        coverage_gaps.append("%s: revocation_unknown" % path.name)
                         continue
-                if revoked is True or now - created >= SNAPSHOT_TTL:
-                    shutil.rmtree(path) if path.is_dir() else path.unlink()
-                    deleted += 1
+                    if revoked is not True:
+                        continue
+                shutil.rmtree(path) if path.is_dir() else path.unlink()
+                deleted += 1
             except OSError as exc:
                 failed.append("%s: %s" % (path.name, type(exc).__name__))
-        return deleted, failed
+        return SnapshotGCResult(deleted, failed, coverage_gaps)

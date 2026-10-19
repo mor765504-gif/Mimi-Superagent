@@ -444,8 +444,9 @@ class ShareIntake:
         """Delete expired snapshots; a deletion that fails degrades this adapter's health
         (an optional component), it never turns Core red."""
         now = self._now()
-        deleted, failed = self.store.gc(now, revocation_query=self.revocation_query)
-        self._health = (("degraded", "gc_failed", "could not delete %d expired snapshot(s)" % len(failed)) if failed
+        deleted, failed = result = self.store.gc(now, revocation_query=self.revocation_query)
+        self._health = (("degraded", "gc_failed", "could not delete %d snapshot(s)" % len(failed)) if failed
+                        else ("healthy", "gc_coverage_gap", "gc ok, %d deleted; %d revocation coverage gap(s): %s" % (deleted, len(result.coverage_gaps), "; ".join(result.coverage_gaps))) if getattr(result, "coverage_gaps", ())
                         else ("healthy", "ok", "gc ok, %d deleted" % deleted))
         self._report_health(now)
         return {"deleted": deleted, "failed": failed}

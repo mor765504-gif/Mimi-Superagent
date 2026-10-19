@@ -495,17 +495,31 @@ class RealRevocationGCTests(RealAuthorityFixture):
         self.assertEqual(self.deliver()['action'], 'refused')
         self.share._send.assert_not_called()
 
-    def test_real_unknown_revocation_retains_even_expired_bytes_but_cannot_send(self):
+    def test_real_unknown_revocation_deletes_expired_retains_unexpired_but_cannot_send(self):
         path = self.issue_path()
         old = self.store.create(b'expired fixture', {}, self.now - SNAPSHOT_TTL)
         self.corrupt_state()
-        deleted, failed = self.store.gc(self.now, revocation_query=self.state.revocation)
-        self.assertEqual(deleted, 0)
-        self.assertEqual(set(failed), {sid + ': revocation_unknown'
-                                      for sid in (self.sid, old['snapshot_id'])})
+        result = self.store.gc(self.now, revocation_query=self.state.revocation)
+        self.assertEqual(result, (1, []))
+        self.assertEqual(result.coverage_gaps, [self.sid + ': revocation_unknown'])
         self.assertTrue(self.store.exists(self.sid))
-        self.assertTrue(self.store.exists(old['snapshot_id']))
+        self.assertFalse(self.store.exists(old['snapshot_id']))
         self.assertEqual(self.store.payload(self.sid)[0], self.raw)
+        self.assert_http(path, 403)
+        self.assertEqual(self.deliver()['action'], 'refused')
+        self.share._send.assert_not_called()
+
+    def test_revocation_exception_deletes_expired_retains_unexpired_but_cannot_send(self):
+        path = self.issue_path()
+        old = self.store.create(b'expired fixture', {}, self.now - SNAPSHOT_TTL)
+        self.corrupt_state()
+        with patch.object(self.state, 'revocation', side_effect=OSError('authority unreadable')) as query:
+            result = self.store.gc(self.now, revocation_query=self.state.revocation)
+        self.assertEqual(result, (1, []))
+        self.assertEqual(result.coverage_gaps, [self.sid + ': revocation_query_OSError'])
+        query.assert_called_once_with(self.sid, self.source['material_ref'])
+        self.assertTrue(self.store.exists(self.sid))
+        self.assertFalse(self.store.exists(old['snapshot_id']))
         self.assert_http(path, 403)
         self.assertEqual(self.deliver()['action'], 'refused')
         self.share._send.assert_not_called()
