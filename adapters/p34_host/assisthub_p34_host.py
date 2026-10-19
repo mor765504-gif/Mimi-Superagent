@@ -5,6 +5,7 @@ Missing identity/key/Core mapping always fails closed, including saved reads.
 """
 import asyncio
 import copy
+import os
 from pathlib import Path
 from threading import Event
 from assisthub_core.core_protocol import CoreClient
@@ -24,14 +25,14 @@ from .ingress import IngressBridge
 from .private import directory, read_secure, load_json
 from .http import PublicHTTP, PublicTextPort, GitHubHTTP, MetadataHTTP
 from .sources import sources as legal_sources
-from .documents import LarkDocuments
+from adapters.notify.factory import get_documents
 
 CONFIG_PATH=Path('/etc/assisthub-mcp/p34-host.json')
 
 
 def config():
     value=load_json(CONFIG_PATH)
-    if set(value)-{'identity','key_file','state_dir','document_env','archive_allowlist'}:raise ValueError('unknown_host_config')
+    if set(value)-{'identity','key_file','state_dir','document_env','archive_allowlist','bindings','wecom_chat_id'}:raise ValueError('unknown_host_config')
     for key in ('key_file','state_dir','document_env'):
         if not isinstance(value.get(key),str) or not Path(value[key]).is_absolute():raise ValueError('absolute_host_path_required')
     return value
@@ -42,10 +43,57 @@ def configured_bridge(*,socket_path=None,scope_verifier=None,timeout=10.0):
     # Core socket is an installation path, not current-turn authority. The plugin
     # reads the same configured socket from its trusted host config/environment.
     if socket_path is None:
-        import os
         socket_path=os.environ['ASSISTHUB_CORE_SOCKET']
+    bindings=cfg.get('bindings')
+    if bindings is None:
+        identity=cfg['identity']
+        bindings=[dict(platform=identity.get('platform','lark'),sender_id=identity['owner'],chat_id=identity['chat'])]
+    else:
+        if not isinstance(bindings,list) or any(not isinstance(b,dict) for b in bindings):raise ValueError('host_bindings_required')
+        bindings=copy.deepcopy(bindings)
+    owner=os.environ.get('ASSISTHUB_WECOM_OWNER_USERID','').strip()
+    if owner and not any(b.get('platform')=='wecom' for b in bindings):
+        chat=cfg.get('wecom_chat_id') or os.environ.get('ASSISTHUB_WECOM_CHAT_ID')
+        # WeComAdapter._on_message uses the sender as chat_id for owner DMs
+        # without chatid. The gateway hook builds this bridge too; the MCP
+        # launcher's chat env is not present in the gateway process. Derive only
+        # the same owner DM binding from operator config, never from message text.
+        if chat is None:chat=owner
+        if not isinstance(chat,str) or not chat.strip():raise ValueError('wecom_chat_id_required')
+        binding=dict(platform='wecom',sender_id=owner,chat_id=chat)
+        if binding not in bindings:bindings.append(binding)
     return IngressBridge(CoreClient(socket_path,timeout=timeout),identity=cfg['identity'],key=read_secure(cfg['key_file']),
-                         state_dir=Path(cfg['state_dir'])/'ingress',scope_verifier=scope_verifier)
+                         state_dir=Path(cfg['state_dir'])/'ingress',scope_verifier=scope_verifier,bindings=bindings)
+
+
+class SearchEvidenceUnavailable(RuntimeError):
+    pass
+
+
+def native_search_port():
+    try:
+        from adapters.search_evidence.host_web import NativeSearchPublicPort
+        return NativeSearchPublicPort
+    except ModuleNotFoundError as e:
+        if e.name in ('adapters','adapters.search_evidence','adapters.search_evidence.host_web'):
+            raise SearchEvidenceUnavailable('search_evidence_unavailable') from None
+        raise
+
+
+def turn_documents(turn, *, state_dir, credential_file=None, transport=None, cancelled=lambda:False, environ=None):
+    # Routing authority is the verified capsule, never the process backend.
+    env=dict(os.environ if environ is None else environ)
+    env['ASSISTHUB_NOTIFY_BACKEND']=turn.platform
+    if turn.platform=='wecom':
+        from adapters.notify.factory import get_notifier
+        from .documents import OutboxDocuments
+        return OutboxDocuments(chat=turn.chat,state_dir=state_dir,
+            notifier=get_notifier(source='p34_host',environ=env),cancelled=cancelled,
+            # consumer.py:407-408 resolves to=owner to its environment userid;
+            # :140-146 / :432 persist that userid as chat_id, not source_chat.
+            recipient='owner',receipt_chat=turn.source_sender)
+    return get_documents(chat=turn.chat,state_dir=state_dir,environ=env,
+        credential_file=credential_file,transport=transport,cancelled=cancelled)
 
 
 class DurableCancel(Event):
@@ -94,7 +142,6 @@ class EventExecution:
         self.native_mode,self.native_host_cap,self.native_domains=native_mode,native_host_cap,tuple(native_domains)
         self._execution_id,self._native_search=None,None
     async def execute(self,request):
-        from adapters.search_evidence.host_web import NativeSearchPublicPort
         if self._execution_id is not None and request.execution_id!=self._execution_id:
             raise ValueError('discovery_execution_mismatch')
         self._execution_id=request.execution_id
@@ -105,7 +152,8 @@ class EventExecution:
         search=self.web_search
         if search is None:
             if self._native_search is None:
-                self._native_search=NativeSearchPublicPort(request,owner_ref=self.turn.owner,
+                port=native_search_port()
+                self._native_search=port(request,owner_ref=self.turn.owner,
                     task_ref='p34:'+self.turn.event_key,cancel=cancel,current_authority=current_authority,
                     allowed_domains=self.native_domains,mode=self.native_mode,host_cap=self.native_host_cap)
             search=self._native_search
@@ -137,6 +185,7 @@ class SignedResearch(ResearchMCPServer):
             if not isinstance(args,dict):raise ValueError()
             capsule=args.pop('_host_ingress',None)
             turn=self.bridge.verify(capsule,params['name'],args)
+            if params['name']=='research_public' and self.web_search is None:native_search_port()
             self.usage_sink.replay()
             persistence=BoundResearchPort(self.socket_path,self.bridge,turn)
             executor=EventExecution(bridge=self.bridge,turn=turn,persistence=persistence,env=self.env,
@@ -145,6 +194,9 @@ class SignedResearch(ResearchMCPServer):
             handler=ResearchMCPServer(PublicResearchService(persistence,HostWeb(executor,self.public_text,
                 search_available=self.web_search is not None,native_search_available=self.web_search is None),self.github))
             return await handler.handle(msg,request_key=turn.request_key)
+        except SearchEvidenceUnavailable:
+            return {'jsonrpc':'2.0','id':message.get('id'),'error':{'code':-32000,
+                'message':'search_evidence_unavailable','data':{'code':'search_evidence_unavailable'}}}
         except Exception:
             return {'jsonrpc':'2.0','id':message.get('id'),'error':{'code':-32602,'message':'Trusted default ingress or Core mapping unavailable'}}
 
@@ -180,7 +232,7 @@ class SignedEbooks(EbookMCPServer):
             core=BoundResourcePort(self.socket_path,self.bridge,turn)
             documents=None
             if params['name']=='deliver_ebook':
-                documents=LarkDocuments(chat=turn.chat,credential_file=self.document_env,state_dir=self.root/'deliveries',
+                documents=turn_documents(turn,credential_file=self.document_env,state_dir=self.root/'deliveries',
                     transport=self.document_transport,cancelled=DurableCancel(self.bridge,turn).is_set)
             service=EbookService(core,self.sources,transport=self.download_transport,resolver=self.resolver,
                                  temp_dir=self.temp_dir,documents=documents,cancelled=DurableCancel(self.bridge,turn).is_set)

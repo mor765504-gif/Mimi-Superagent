@@ -59,3 +59,13 @@ Delivery rules:
 Deployment units:
 - `deploy/systemd/assisthub-lark-{brief,status}.{service,timer}`
 - `deploy/systemd/lark.env.example`
+
+`ASSISTHUB_NOTIFY_BACKEND=wecom` selects the credential-free outbox through the
+shared factory. Current-state polling then sends markdown only on an item's
+colour change, using a stable item/event dedupe key. The first poll establishes
+a silent baseline. WeCom colours/event counters are stored separately from the
+Lark card reference and notification state, so selecting `lark` again retains
+the existing send/PATCH path. `--brief` enqueues markdown with the existing daily
+identity; `outbox_enqueued` in the local receipt means local publication only.
+The WeCom backend requires `ASSISTHUB_LARK_STATUS_STATE` and the outbox directory,
+without Lark chat/credentials. Restored-state quarantine remains enforced.

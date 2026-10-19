@@ -205,7 +205,10 @@ class BilibiliProvider:
         self.locators = locators
         self.clock = clock
         self.include_subtitles = include_subtitles
+        self._opus_adapter=None;self._video_scope=None
     def can_handle(self, url):
+        from ..bilibili_opus import select_url
+        if select_url(url) is not None:return True
         try: _input(url); return True
         except Exception: return False
     def _dependencies(self, ctx):
@@ -218,7 +221,7 @@ class BilibiliProvider:
         clock = clock if clock is not None else fetcher.clock
         if not callable(clock): raise BilibiliResolutionError('bilibili_host_configuration_required')
         return fetcher, locators, clock
-    def _read(self, url, fetcher, now, *, api=False):
+    def _read(self, url, fetcher, now, *, api=False, capture=False):
         wrapper = _ResolutionTransport(fetcher.transport, api_url=url if api else None)
         reader = SecureFetcher(fetcher.root, resolver=fetcher.resolver, transport=wrapper,
                                clock=fetcher.clock, max_bytes=min(fetcher.max_bytes, PAGE_LIMIT),
@@ -244,6 +247,9 @@ class BilibiliProvider:
                         raise ValueError('stage_changed')
             finally: os.close(root_fd)
             reader.verify(stage)
+            if capture:
+                captured=stage;stage=None
+                return content,wrapper.final_url,captured
             return content, wrapper.final_url
         except Exception as exc:
             _propagate_http(exc)
@@ -251,6 +257,11 @@ class BilibiliProvider:
         finally:
             if stage is not None: reader.discard(stage)
     def resolve(self, url, host_ctx):
+        from ..bilibili_opus import select_url,OpusLeaf
+        if select_url(url) is not None:
+            fetcher,locators,clock=self._dependencies(host_ctx)
+            self._opus_adapter=OpusLeaf(fetcher,locators,clock)
+            return self._opus_adapter.resolve(url,host_ctx)
         try:
             fetcher, locators, clock = self._dependencies(host_ctx)
             clean, requested_id, part, explicit_part = _input(url)
@@ -368,8 +379,54 @@ class BilibiliProvider:
                                         author, _timestamp(video.get('pubdate')), access, now.isoformat(),
                                         (now + timedelta(seconds=SHARE_TTL_SECONDS)).isoformat(), candidates)
             resolution.validate()
+            self._video_scope=(resolution,dict(bvid=bvid,cid=cid if type(cid) is int and cid>0 else None,
+                selected_part=part,part_count=len(pages) if isinstance(pages,list) and pages else None,expand_playlist=False))
             return resolution
         except (BilibiliResolutionError, ProviderResolutionError): raise
         except Exception as exc:
             _propagate_http(exc)
             raise BilibiliResolutionError('bilibili_resolution_invalid') from None
+
+    def describe_auxiliary(self,info,requested_url,**kwargs):
+        from ..bilibili_auxiliary import describe
+        return describe(info,requested_url,**kwargs)
+
+    def read_subtitle_catalog(self,*,bvid,cid):
+        """Host-private one normal exact-endpoint GET; caller owns returned stage.
+
+        Invoke only for a confirmed selected CID, and only if no already captured
+        native response exists. No signing, cookie bootstrap, refresh or retry.
+        """
+        from ..bilibili_auxiliary import parse_subtitle_catalog
+        if type(bvid) is not str or _BV.fullmatch(bvid) is None or type(cid) is not int or cid<=0:raise ValueError('bilibili_identity_invalid')
+        if not isinstance(self.fetcher,SecureFetcher):raise ValueError('bilibili_host_configuration_required')
+        now=(self.clock or self.fetcher.clock)()
+        url='https://api.bilibili.com/x/player/wbi/v2?'+urlencode({'bvid':bvid,'cid':cid})
+        raw,_,stage=self._read(url,self.fetcher,now,api=True,capture=True)
+        try:
+            from ..bilibili_opus import _DECODER
+            payload=_DECODER.decode(raw.decode('utf-8-sig'))
+            plan=parse_subtitle_catalog(payload,bvid=bvid,cid=cid)
+            self.fetcher._check_deadline()
+            return dict(raw=raw,stage=stage,locator=url,plan=plan)
+        except Exception:
+            self.fetcher.discard(stage);raise
+
+    def content_plan(self,resolution):
+        import copy
+        if self._opus_adapter and self._opus_adapter.resolution==resolution:return copy.deepcopy(self._opus_adapter.plan)
+        if self._video_scope and self._video_scope[0]==resolution:return dict(scope=dict(self._video_scope[1]))
+        return None
+
+    def describe_candidates(self,resolution):
+        if self._opus_adapter and self._opus_adapter.resolution==resolution:return self._opus_adapter.describe_candidates(resolution)
+        return {c.candidate_id:dict(asset_id=c.candidate_id,role='cover' if c.kind=='image' else 'content',priority=100)
+            for c in resolution.candidates}
+
+    def describe_original(self,resolution,candidate,stage):
+        if self._opus_adapter and self._opus_adapter.resolution==resolution:return self._opus_adapter.describe_original(resolution,candidate,stage)
+        return None
+
+    def validate_original(self,resolution,candidate,stage):
+        if candidate.candidate_id=='original_page':self.describe_original(resolution,candidate,stage)
+        return None

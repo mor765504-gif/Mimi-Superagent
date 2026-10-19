@@ -1,0 +1,15 @@
+# Merge into the maint profile in the default gateway multiplexer.
+# sre/persona/deploy_maint.sh applies this on full install; --persona-only skips it.
+# api_server is mirrored on the default listener at /p/maint/v1; this profile binds no port.
+# The file value must equal this profile's .env API_SERVER_KEY; store it at
+# /etc/assisthub-core/mimi-desk/maint.key (0600, MCP UID-owned). Missing or invalid keys fail closed.
+# No key is created, copied, or read by this fragment. Preserve all other config.
+# Maint keeps its existing Feishu maintenance entry and every other platform.
+# Deep-merge only platforms.api_server and platform_toolsets.api_server.
+# The default listener is loopback-only; this mirror inherits its listener and port.
+platforms:
+  api_server:
+    enabled: true
+platform_toolsets:
+  api_server: [memory, clarify, session_search, web, mcp-sre-agent, mcp-assisthub-core, mcp-github]
+# Keep the existing sre-agent daemon and six-digit approval-code flow unchanged.

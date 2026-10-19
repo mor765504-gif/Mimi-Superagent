@@ -159,9 +159,60 @@ class IncompatibleState(ValueError):
     """Keep an unreadable/incompatible sidecar intact and disable writes."""
 
 
+class BindingError(ValueError):
+    """A host identity is unavailable, unbound or different; no provider I/O."""
+
+    def __init__(self, status):
+        super().__init__(status)
+        self.status = status
+
+
+def _valid_binding(binding):
+    return (isinstance(binding, dict) and set(binding) == {'host_ref', 'account_ref', 'calendar_id'}
+            and all(isinstance(value, str) and value.strip() == value and value
+                    for value in binding.values()) and binding['calendar_id'] != 'primary')
+
+
+def current_identity(client, identity_provider):
+    """Host-only port, called with the actual selected client, never operation args.
+
+    The provider must attest current host/account metadata tied to that client's
+    credentials. The CLI implements this using an external private host file.
+    A stored binding, OAuth client id or an event marker is not such a provider.
+    """
+    if identity_provider is None:
+        raise BindingError('unavailable')
+    binding = identity_provider(client)
+    if not _valid_binding(binding):
+        raise BindingError('unavailable')
+    if binding['calendar_id'] != getattr(client, 'calendar_id', None):
+        raise BindingError('mismatch')
+    return dict(binding)
+
+
+def new_state(binding):
+    if not _valid_binding(binding):
+        raise BindingError('unavailable')
+    return {'version': 2, 'binding': dict(binding), 'events': {}, 'drift': {}}
+
+
+def require_binding(state, binding):
+    validate_state(state)
+    if state.get('version', 1) == 1:
+        raise BindingError('unbound')
+    if state['binding'] != binding:
+        raise BindingError('mismatch')
+
+
 def validate_state(state):
-    if not isinstance(state, dict) or state.get('version', 1) != 1:
+    if (not isinstance(state, dict) or type(state.get('version', 1)) is not int
+            or state.get('version', 1) not in (1, 2)):
         raise IncompatibleState('unsupported state version')
+    if state.get('version', 1) == 2:
+        if not _valid_binding(state.get('binding')):
+            raise IncompatibleState('invalid binding')
+    elif 'binding' in state:
+        raise IncompatibleState('legacy state contains a binding')
     for name in ('events', 'drift', 'unknown', 'pending'):
         records = state.get(name, {})
         if not isinstance(records, dict) or any(not isinstance(k, str) or not isinstance(v, dict)
@@ -191,16 +242,20 @@ def validate_state(state):
         raise IncompatibleState('invalid recovery')
 
 
-def recover_state(state, wanted, client, now, adopt=()):
+def recover_state(state, wanted, client, now, adopt=(), *, identity_provider=None):
     """GET-only barrier for a loaded sidecar; no account/host source inference.
 
     CLI uses this on every load, so copying an already checked backup cannot
     bypass it. Coverage is exact event GETs, not an incomplete calendar listing.
     Old unknown keys stay quarantined even after 404 or matching readback.
     ``recovery`` is an observation, never durable permission to skip the barrier.
+    Standalone recovery callers may supply pending-only state: it is covered by
+    GET and quarantined without settling or discarding the original intent.
     """
-    known, unknown, drift = state['events'], state.setdefault('unknown', {}), state['drift']
-    quarantined = set(state.get('recovery', {}).get('quarantined', [])) | set(unknown)
+    require_binding(state, current_identity(client, identity_provider))
+    known, unknown, drift = state.setdefault('events', {}), state.setdefault('unknown', {}), state.setdefault('drift', {})
+    quarantined = (set(state.get('recovery', {}).get('quarantined', [])) | set(unknown)
+                   | set(state.get('pending', {})))
     keys = sorted((set(known) | set(wanted) | quarantined) - (set(drift) - set(adopt) - quarantined))
     receipt = {'status': 'partial', 'coverage': {'expected': len(keys), 'checked': 0, 'complete': False},
                'outcomes': {}, 'quarantined': sorted(quarantined), 'at': now.isoformat()}
@@ -263,12 +318,15 @@ def recover_state(state, wanted, client, now, adopt=()):
     return receipt, new_drift, snapshots
 
 
-def reconcile(state, wanted, client, now, *, recovery=False, adopt=(), persist=None):
+def reconcile(state, wanted, client, now, *, identity_provider=None, recovery=False, adopt=(), persist=None):
     """One pass; ``persist(state)`` checkpoints intent before each external write.
 
     File-backed callers must supply an atomic, durable callback, as CLI does.
     In-memory callers retain pending on interruption for their next pass.
     """
+    # Check before even converting pending: a wrong target cannot rewrite receipts.
+    binding = current_identity(client, identity_provider)
+    require_binding(state, binding)
     # Restored unknowns cannot bypass the guard via the ordinary Python entry.
     recovery = recovery or bool(state.get('unknown')) or bool(state.get('recovery')) or bool(state.get('pending'))
     if recovery:
@@ -284,7 +342,8 @@ def reconcile(state, wanted, client, now, *, recovery=False, adopt=(), persist=N
                "unknown": [], "rejected": []}
     snapshots = {}
     if recovery:
-        summary['recovery'], summary['drift'], snapshots = recover_state(state, wanted, client, now, adopt)
+        summary['recovery'], summary['drift'], snapshots = recover_state(
+            state, wanted, client, now, adopt, identity_provider=lambda selected: binding)
         if not summary['recovery']['coverage']['complete']:
             return summary
     eligible_adopt = set(adopt) - set(state.get('recovery', {}).get('quarantined', [])) - set(state.get('unknown', {}))
@@ -306,7 +365,11 @@ def reconcile(state, wanted, client, now, *, recovery=False, adopt=(), persist=N
         summary["drift"].append({"key": key, "kind": kind})
 
     def quarantine(key, op, detail):
-        state.setdefault('unknown', {})[key] = dict(op=op, google_id=google_id(key), detail=detail, at=now.isoformat())
+        # Keep the attempted hash/etag/time, not the next pass's desired schedule.
+        intent = dict(state.get('pending', {}).get(key, {}))
+        intent.update(op=op, google_id=google_id(key), detail=detail)
+        intent.setdefault('at', now.isoformat())
+        state.setdefault('unknown', {})[key] = intent
         summary['unknown'].append({'key': key, 'op': op, 'detail': detail})
         if recovery:
             guard = state['recovery']

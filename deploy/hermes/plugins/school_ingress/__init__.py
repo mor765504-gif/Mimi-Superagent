@@ -134,7 +134,7 @@ def native_material_begin(event,snapshot,*,stop_allowed=False):
             snapshot['control'] is not True or event.allow_gateway_control is not True or
             source.user_id!=config['SCHOOL_OWNER_ID'] or source.chat_id!=config['SCHOOL_CHAT_ID'] or
             source.message_id!=event.message_id or _native_profile(source)!='school' or
-            source.platform.value not in ('feishu','lark') or
+            not _native_platform_allowed(source,config) or
             getattr(event,'_hermes_startup_restore_replay',False)):
         return None  # No native grant; protected MM still refuses this task.
     who=dict(sender=source.user_id,chat=source.chat_id,profile='secretary-school',
@@ -168,7 +168,7 @@ def native_material_revoke(event):
     with _material_lock:
         if not _material_tasks:return
     source=event.source;config=binding()
-    if (_native_profile(source)!='school' or source.platform.value not in ('lark','feishu') or
+    if (_native_profile(source)!='school' or not _native_platform_allowed(source,config) or
             source.user_id!=config['SCHOOL_OWNER_ID'] or source.chat_id!=config['SCHOOL_CHAT_ID'] or
             source.message_id!=event.message_id or getattr(event,'internal',False) or
             event.allow_gateway_control is not True or (event.text or '').strip()!='/stop'):
@@ -225,7 +225,7 @@ def _register_student_event(event,record):
 
 
 async def _student_terminal(native_event):
-    from adapters.secretary_school.school_commands import parse_command,STUDENT_COMMANDS
+    from adapters.secretary_school.school_commands import parse_command,STUDENT_NATIVE_COMMANDS,STUDENT_INPUT_COMMANDS
     from adapters.secretary_school.turn_auth import canonical
     import asyncio
     parsed=parse_command(getattr(native_event,'text',None))
@@ -236,10 +236,10 @@ async def _student_terminal(native_event):
         config=binding();source=native_event.source
         event_binding=_student_binding(native_event)
         who=session_identity()
-        if (parsed is None or operation not in STUDENT_COMMANDS or
+        if (parsed is None or operation not in STUDENT_NATIVE_COMMANDS or
                 not native_event.text.startswith('student ') or getattr(native_event,'internal',False) or
                 native_event.allow_gateway_control is not True or
-                event_binding[5] not in ('feishu','lark') or event_binding[7]!='school' or
+                not _native_platform_allowed(source,config) or event_binding[7]!='school' or
                 source.profile!='school' or source.user_id!=config['SCHOOL_OWNER_ID'] or
                 source.chat_id!=config['SCHOOL_CHAT_ID'] or not isinstance(native_event.message_id,str) or
                 not native_event.message_id or source.message_id!=native_event.message_id or
@@ -274,7 +274,10 @@ async def _student_terminal(native_event):
         # or actual success receipts establish a confirmed result after claim.
         if receipt.get('status') in ('failed','unavailable'):
             return unknown
-        state='refused' if receipt.get('applied') is False else 'completed'
+        # Partial intake has verified durable observations but unresolved work.
+        # Retain its receipts while preserving the native no-retry claim.
+        state=('unknown' if operation in STUDENT_INPUT_COMMANDS and receipt.get('status')=='partial' else
+               'refused' if receipt.get('applied') is False else 'completed')
         terminal=StudentTerminalOutcome(state,operation,args_json,event_binding,receipt)
         with _events_lock:
             if _results.get(key) is unknown:_results[key]=terminal
@@ -292,6 +295,21 @@ def binding():
     return {key:get_secret(key) for key in ('SCHOOL_OWNER_ID','SCHOOL_CHAT_ID','SCHOOL_TURN_KEY_FILE','SCHOOL_BROKER_SOCKET')}
 
 
+def _wecom_owner_dm(sender,chat,chat_type,config):
+    from agent.secret_scope import get_secret
+    owner=get_secret('ASSISTHUB_WECOM_OWNER_USERID')
+    if (not owner or sender!=owner or config['SCHOOL_OWNER_ID']!=owner or
+            not chat or chat!=config['SCHOOL_CHAT_ID'] or chat_type!='dm'):
+        raise ValueError('wecom_school_owner_dm_required')
+
+
+def _native_platform_allowed(source,config):
+    platform=getattr(getattr(source,'platform',None),'value',None)
+    if platform=='wecom':
+        _wecom_owner_dm(source.user_id,source.chat_id,getattr(source,'chat_type',None),config)
+    return platform in ('feishu','lark','wecom')
+
+
 def session_identity():
     # get_session_env has ambient fallback: require an engaged session first.
     from gateway import session_context
@@ -302,8 +320,12 @@ def session_identity():
         value=session_context._VAR_MAP[name].get()
         if value is session_context._UNSET: raise ValueError('task_session_required')
         return value
-    if get('HERMES_SESSION_PLATFORM') not in ('feishu','lark') or get('HERMES_SESSION_PROFILE')!='school':
+    platform=get('HERMES_SESSION_PLATFORM')
+    if platform not in ('feishu','lark','wecom') or get('HERMES_SESSION_PROFILE')!='school':
         raise ValueError('school_gateway_required')
+    if platform=='wecom':
+        _wecom_owner_dm(get('HERMES_SESSION_USER_ID'),get('HERMES_SESSION_CHAT_ID'),
+                        get('HERMES_SESSION_CHAT_TYPE'),binding())
     return dict(sender=get('HERMES_SESSION_USER_ID'),chat=get('HERMES_SESSION_CHAT_ID'),
                 profile='secretary-school',event_id=get('HERMES_SESSION_MESSAGE_ID'))
 
@@ -391,7 +413,7 @@ def pre_gateway_dispatch(event=None, **kwargs):
         config=binding()
         if _native_profile(source)!='school': raise ValueError('dedicated_school_profile_required')
         who=dict(sender=source.user_id,chat=source.chat_id,profile='secretary-school',event_id=event.message_id)
-        if (getattr(source.platform,'value',None) not in ('feishu','lark') or
+        if (not _native_platform_allowed(source,config) or
                 who['sender']!=config['SCHOOL_OWNER_ID'] or who['chat']!=config['SCHOOL_CHAT_ID'] or
                 who['profile']!='secretary-school' or not who['event_id'] or getattr(event,'internal',False)):
             raise ValueError('untrusted_gateway')
@@ -476,9 +498,9 @@ def _current_event():
 def _learning_context(**kwargs):
     try:
         event=_current_event()
-        from adapters.secretary_school.school_commands import parse_command,STUDENT_COMMANDS
+        from adapters.secretary_school.school_commands import parse_command,STUDENT_NATIVE_COMMANDS
         command=parse_command(event['text'])
-        if command is not None and command[0] in STUDENT_COMMANDS:
+        if command is not None and command[0] in STUDENT_NATIVE_COMMANDS:
             return {'context':'Student commands require the admitted native terminal; no pre-LLM effect.'}
         key=_event_key(event)
         with _events_lock:
@@ -527,7 +549,7 @@ async def pre_command(surface='', command='', native_stop_event=None, native_sto
     try:
         school_event=native_stop_event
         source=school_event.source; config=binding()
-        if (_native_profile(source)!='school' or getattr(source.platform,'value',None) not in ('feishu','lark') or
+        if (_native_profile(source)!='school' or not _native_platform_allowed(source,config) or
                 source.user_id!=config['SCHOOL_OWNER_ID'] or source.chat_id!=config['SCHOOL_CHAT_ID'] or
                 not school_event.message_id or getattr(school_event,'internal',False) or
                 not school_event.allow_gateway_control or (school_event.text or '').strip()!='/stop'):

@@ -15,6 +15,11 @@ if [ "${1:-}" = --persona-only ]; then PERSONA_ONLY=1; shift; fi
 ART=$1
 P=/home/hermes/.hermes/profiles/maint
 [ -d "$P" ] || { echo "profile maint missing"; exit 1; }
+# Read as root before any install/activation. Hermes need not be able to traverse
+# this checkout; only the fragment content is passed across the UID boundary.
+if [ "$PERSONA_ONLY" = 0 ]; then
+  FRAGMENT=$(cat "$HERE/../../deploy/hermes/maint-api_server.snippet.yaml")
+fi
 sh "$HERE/../../deploy/hermes/persona/deploy_persona.sh" --artifact "$ART" --profiles maint \
   --backup-dir "${PERSONA_BACKUP_DIR:-/root/persona-backups/maint-$(date +%Y%m%d-%H%M%S)}" --activate
 [ "$PERSONA_ONLY" = 1 ] && exit 0
@@ -24,10 +29,21 @@ for d in "$HERE"/skills/sre/*/; do
   install -o hermes -g hermes -m 0640 "$d/SKILL.md" "$P/skills/sre/$n/SKILL.md"
 done
 cp -p "$P/config.yaml" "$P/config.yaml.bak-sre-$(date +%Y%m%d-%H%M%S)"
-sudo -u hermes /home/hermes/.hermes/hermes-agent/venv/bin/python - "$P/config.yaml" <<'PY'
+CONFIG_PROGRAM=$(cat <<'PY'
 import sys, yaml
 path = sys.argv[1]
 cfg = yaml.safe_load(open(path))
+# Only the two API subtrees belong to this overlay. Never apply platform disables
+# or replace a whole platform mapping (including its existing extra credentials).
+fragment = yaml.safe_load(sys.stdin)
+def merge(target, overlay):
+    for key, value in overlay.items():
+        if isinstance(value, dict) and isinstance(target.get(key), dict):
+            merge(target[key], value)
+        else:
+            target[key] = value
+for section in ('platforms', 'platform_toolsets'):
+    merge(cfg.setdefault(section, {}), {'api_server': fragment[section]['api_server']})
 mcp = cfg.setdefault('mcp_servers', {})
 mcp.pop('share-intake', None)
 mcp['sre-agent'] = {'command': '/usr/bin/python3', 'args': ['/usr/local/lib/sre/agent/mcp_server.py'],
@@ -39,4 +55,6 @@ if 'cron' in pt:
 yaml.safe_dump(cfg, open(path, 'w'), allow_unicode=True, sort_keys=False)
 print('config updated: feishu toolsets =', pt['feishu'])
 PY
+)
+printf '%s\n' "$FRAGMENT" | sudo -u hermes /home/hermes/.hermes/hermes-agent/venv/bin/python -c "$CONFIG_PROGRAM" "$P/config.yaml"
 echo "SOUL: $(wc -c < "$P/SOUL.md") bytes; skills: $(ls "$P/skills/sre" | tr '\n' ' ')"
