@@ -435,6 +435,116 @@ class FullUpdateContractTests(unittest.TestCase):
     db = UpdateTests.db
     owned_bytes = UpdateTests.owned_bytes
 
+    def full_ports(self, *, verify_change=None):
+        """Adapter boundary only: declared fixture, no seven-domain I/O."""
+        from assisthub_core import contracts
+        from deploy.mimi_cli.capabilities import FULL_DOMAINS, RecoveryPorts
+        from deploy.mimi_cli.install import _check_fence
+        def report(state):
+            return dict(state=state, scope='full', full_ready=False, runtime_activated=False,
+                        activation_status='blocked',
+                        domains={name:dict(state='verified') for name in FULL_DOMAINS})
+        def backup(**kwargs):
+            _check_fence(kwargs['fence'], self.root)
+            self.assertEqual(kwargs['destination'], self.backup)
+            self.assertEqual(kwargs['domain_bindings'], {'fixture': 'boundary-only'})
+            return report('backed_up_full')
+        def verify(**kwargs):
+            self.assertEqual(kwargs, {'snapshot_dir': self.backup})
+            value = dict(report('verified_full_snapshot'),
+                inventory={'fixture-only': {'sha256': '0'*64}},
+                core=dict(schema=contracts.SCHEMA_VERSION, manifest_schema=contracts.SCHEMA_VERSION,
+                          contract=contracts.CONTRACT_VERSION, blob_count=1))
+            if verify_change:
+                verify_change(value)
+            return value
+        return RecoveryPorts(backup, None, verify)
+
+    def test_adapter_boundary_only_verified_full_backup_still_requires_product_health(self):
+        from deploy.mimi_cli.update import update
+        before, receipt = self.owned_bytes(), self.receipt.read_bytes()
+        with patch('deploy.mimi_cli.update.apply_install', side_effect=AssertionError('unsafe switch')):
+            report = update(self.root, self.config, self.backup, recovery_ports=self.full_ports(),
+                            domain_bindings={'fixture': 'boundary-only'})
+        self.assertEqual(report['state'], 'blocked', report)
+        self.assertEqual(report['reason'], 'declared_update_health_unavailable')
+        self.assertEqual(report['backup']['state'], 'verified')
+        self.assertFalse(report['switched'])
+        self.assertFalse(report['runtime_activated'])
+        self.assertEqual(self.owned_bytes(), before)
+        self.assertEqual(self.receipt.read_bytes(), receipt)
+
+    def test_adapter_boundary_only_full_verify_corruption_or_missing_inventory_blocks_update(self):
+        from deploy.mimi_cli.update import update
+        before, receipt = self.owned_bytes(), self.receipt.read_bytes()
+        for change, reason in (
+            (lambda v: v['domains']['Student'].update(state='corrupt'), 'full_recovery_closure_unverified'),
+            (lambda v: v.pop('inventory'), 'full_recovery_inventory_or_core_metadata_missing'),
+            (lambda v: v['core'].pop('contract'), 'full_recovery_inventory_or_core_metadata_missing')):
+            with self.subTest(reason=reason):
+                with patch('deploy.mimi_cli.update.apply_install', side_effect=AssertionError('unsafe switch')):
+                    report = update(self.root, self.config, self.backup,
+                        recovery_ports=self.full_ports(verify_change=change),
+                        domain_bindings={'fixture': 'boundary-only'})
+                self.assertEqual(report['state'], 'blocked', report)
+                self.assertEqual(report['reason'], reason)
+                self.assertFalse(report['switched'])
+                self.assertEqual(self.owned_bytes(), before)
+                self.assertEqual(self.receipt.read_bytes(), receipt)
+
+    def test_partial_update_switch_failure_rolls_back_code_preserves_usage_and_can_retry(self):
+        from deploy.mimi_cli import install as installer
+        from deploy.mimi_cli.update import update
+        before, receipt = self.owned_bytes(), self.receipt.read_bytes()
+        target = self.root/'app/deploy/mimi_cli/status.py'
+        actual_payload = installer.payload
+        usage = self.root/'data/update-usage.json'
+        usage.write_bytes(b'{"tokens":0}')
+        def changed_payload(root, profile):
+            value = actual_payload(root, profile)
+            value[target] += b'\n# fixture release B\n'
+            return value
+        actual_write = installer.write_bytes
+        def interrupt(path, data, **kwargs):
+            changed = actual_write(path, data, **kwargs)
+            if path == target and data.endswith(b'# fixture release B\n'):
+                with self.db() as db:
+                    db.execute("INSERT INTO update_probe VALUES ('during-partial-switch')")
+                usage.write_bytes(b'{"tokens":29}')
+                raise OSError('fixture post-write interruption')
+            return changed
+        with patch.object(installer, 'payload', side_effect=changed_payload), \
+                patch.object(installer, 'write_bytes', side_effect=interrupt):
+            report = update(self.root, self.config, self.backup, synthetic_core=True)
+        self.assertEqual(report['state'], 'rolled_back', report)
+        self.assertEqual(report['phase'], 'switch')
+        self.assertEqual(self.receipt.read_bytes(), receipt)
+        for name, data in before.items():
+            if json.loads(receipt)['files'][name]['kind'] == 'projection':
+                self.assertEqual(json.loads((self.root/name).read_text()), json.loads(data))
+            else:
+                self.assertEqual((self.root/name).read_bytes(), data)
+        self.assertEqual(usage.read_bytes(), b'{"tokens":29}')
+        with self.db() as db:
+            self.assertEqual(db.execute('SELECT value FROM update_probe').fetchall(),
+                             [('before',), ('during-partial-switch',)])
+        # A fresh backup destination is required; the verified pre-switch backup remains.
+        with sqlite3.connect(self.backup/'core.db') as db:
+            self.assertEqual(db.execute('SELECT value FROM update_probe').fetchall(), [('before',)])
+        # Deterministic retry reaches the runtime boundary after a new snapshot;
+        # real child health/success belongs to UpdateTests' socket acceptance.
+        with patch('deploy.mimi_cli.update._start_synthetic_core',
+                   side_effect=ValueError('fixture_stop_at_runtime_boundary')):
+            retried = update(self.root, self.config, self.base/'retry-backup', synthetic_core=True)
+        self.assertEqual(retried['state'], 'rolled_back', retried)
+        self.assertEqual(retried['phase'], 'runtime_start')
+        self.assertEqual(retried['reason'], 'fixture_stop_at_runtime_boundary')
+        self.assertEqual(self.receipt.read_bytes(), receipt)
+        self.assertEqual(usage.read_bytes(), b'{"tokens":29}')
+        with self.db() as db:
+            self.assertEqual(db.execute('SELECT value FROM update_probe').fetchall(),
+                             [('before',), ('during-partial-switch',)])
+
     def test_default_update_never_uses_core_only_snapshot_when_full_ports_missing(self):
         from deploy.mimi_cli.update import update
         before = self.owned_bytes()

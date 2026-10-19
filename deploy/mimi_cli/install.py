@@ -139,6 +139,32 @@ def _json_bytes(value):
     return (json.dumps(value, sort_keys=True, ensure_ascii=False, indent=2, allow_nan=False)+'\n').encode()
 
 
+def _fully_removed(root, inventory):
+    """Recognize a completed removal without deleting its historical receipt.
+
+    Only an independent install may use this state. Every captured byte and
+    owned projection leaf must be absent; partial removal is still a conflict.
+    Unowned runtime fields and business state are never adopted or removed.
+    """
+    from .uninstall import _value
+    for name, item in inventory['files'].items():
+        path = safe_path(root/name)
+        if revision(path) is None:
+            continue
+        if item['kind'] == 'bytes':
+            return False
+        obj = load_config(path)
+        if not isinstance(obj, dict):
+            return False
+        for owned in item['owned']:
+            try:
+                _value(obj, owned['path'])
+            except ValueError:
+                continue
+            return False
+    return True
+
+
 def prepare_install(root, config_path, *, fence, purpose='install', allow_payload_additions=False):
     from .uninstall import (_inventory, _prepare, _verify_install_projections,
                             _allowed, _owned, _value, distribution_root)
@@ -173,6 +199,11 @@ def prepare_install(root, config_path, *, fence, purpose='install', allow_payloa
         if prior['profile'] != config['profile']:
             raise ValueError('install_inventory_profile_conflict')
         _verify_install_projections(root, prior)
+        if purpose == 'install' and not is_installed and _fully_removed(root, prior):
+            # Keep before/stamp for receipt CAS. Removed code is supplied anew by
+            # the independent distribution; a stale receipt grants no authority.
+            prior = None
+    if prior is not None:
         if len(_prepare(root, prior)) != len(prior['files']):
             raise ValueError('owned_install_path_missing')
         prior_names = {n for n,i in prior['files'].items() if i['kind']=='bytes'}
@@ -505,6 +536,10 @@ def install(root, config_path, *, executor=None):
             elif stage.prior_inventory is not None:
                 result = rollback_install(stage,fence=fence,reason='install_failure')
                 _journal(stage,ownership_state=result['ownership_state'],rollback_state=result['rollback_state'])
+            elif stage.prior_inventory_revision is not None:
+                # A completed uninstall retained its old receipt. A failed new
+                # install must revoke that stale authority before a trusted retry.
+                _invalidate_inventory(stage,'reinstall_incomplete')
             else:
                 from .uninstall import _unlink
                 if stage.published_revision is not None and revision(_receipt(stage))==stage.published_revision:
