@@ -15,7 +15,7 @@ def tools_list():
     options = {'type': 'object'}
     return [tool('inspect_media', 'Inspect controlled original bytes, detected media type and integrity.',
                  {'material_ref': material}, ['material_ref']),
-            tool('parse_document', 'Parse native text locally with locators. Scanned pages report an OCR gap; provider OCR requires a separate processing contract. ' + host.load_pdf_reader()[1],
+            tool('parse_document', 'Parse native text locally with locators. Scanned pages report an OCR gap; provider OCR requires independent MM-PROCESS/1 parent and exact batch grants. Retain job_ref to resume the same PDF/options. ' + host.load_pdf_reader()[1],
                  {'material_ref': material, 'options': options}, ['material_ref']),
             tool('transcribe_audio', 'Transcribe original wav/mp3/flac/ogg audio with current MM-PROCESS/1 authority and durable host ports. Extracted m4a/aac/video tracks require a separate processing contract. Long jobs wait up to the host limit (default 600 s); retain job_ref and resume with the same material/options.',
                  {'material_ref': material, 'options': options}, ['material_ref']),
@@ -51,11 +51,11 @@ def call_tool(name, arguments, *, host_ctx=None):
             if name in ('transcribe_audio', 'inspect_visual'):
                 if guard.binding.get('task') != ctx.get('task_ref'):
                     raise PermissionError('processing_read_task_mismatch')
-            else:
+            elif name != 'parse_document':
                 ctx['task_ref']=guard.binding['task']
-        # Native parsing remains local. PDF OCR, video and derived child
-        # attempts need separately specified exact grants; never expose client.
-        if name not in ('transcribe_audio', 'inspect_visual'):
+        # Native parsing is local. Provider paths receive only exact processing
+        # scopes; video and arbitrary derived attempts remain unsupported.
+        if name not in ('transcribe_audio', 'inspect_visual', 'parse_document'):
             ctx.update(client=None,pdf_ocr_enabled=False)
         registry = ctx.get('material_registry')
         if registry is not None:
@@ -64,10 +64,25 @@ def call_tool(name, arguments, *, host_ctx=None):
         if name == 'inspect_media':
             result = intake.inspect_media(material, host_ctx=ctx)
         elif name == 'parse_document':
-            result = host.parse_document(material, args.get('options', {}), host_ctx=ctx)
+            # Preserve native parsing (including short text and read-only tasks)
+            # before considering the independently authorized OCR branch.
+            native_ctx = dict(ctx, client=None, pdf_ocr_enabled=False)
+            if guard is not None:
+                native_ctx['task_ref'] = guard.binding['task']
+            result = host.parse_document(material, args.get('options', {}), host_ctx=native_ctx)
+            if ((guard is None or guard.binding.get('task') == ctx.get('task_ref'))
+                    and 'needs_ocr' in result.gaps and result.data is not None
+                    and result.data.get('media_type') == 'pdf'):
+                from .pdf_ocr import PDFProcessing
+                normalized = deepcopy(dict(args, options=args.get('options', {})))
+                processing = PDFProcessing(ctx, material, normalized, processing_envelope)
+                processing_ctx = dict(ctx, pdf_ocr_enabled=True, pdf_processing=processing)
+                result = host.parse_document(material, normalized['options'], host_ctx=processing_ctx)
+                if processing.started:
+                    result = processing.release_final(result)
             if (result.status == 'partial' and 'needs_ocr' in result.gaps
                     and result.data.get('media_type') == 'pdf' and not result.evidence_refs):
-                # OCR is unsupported here, a definite gap rather than an
+                # OCR admission failed, a definite gap rather than an
                 # uncertain external outcome (the shared partial projection).
                 result = replace(result, status='unavailable')
         elif name == 'analyze_video':

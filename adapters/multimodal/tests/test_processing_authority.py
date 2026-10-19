@@ -987,3 +987,354 @@ class VisionProcessingTests(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class PDFProcessingTests(unittest.TestCase):
+    """MCP -> PDF batches -> unchanged runner -> real disk; synthetic ports only."""
+    setUp = ProcessingTests.setUp
+    cap = ProcessingTests.cap
+    assert_denied = ProcessingTests.assert_denied
+
+    def pdf(self, texts=None):
+        import hashlib
+        from types import SimpleNamespace
+        from .test_documents import pdf_fixture
+        from .visual_fakes import png
+        raw = pdf_fixture('')
+        self.ref = replace(self.ref, mime='application/pdf', original_name='scan.pdf', blob_ref='scan',
+            sha256=hashlib.sha256(raw).hexdigest())
+        self.registry.register(self.ref, raw, category='image')
+        texts = [''] * 7 if texts is None else texts
+        self.renders, self.sent, self.issued = [], [], []
+        self.crash_after = None
+        def raster(raw, page, **limits):
+            self.renders.append(page)
+            return png() + bytes([page])
+        def request(task, binding):
+            self.provider.calls += 1
+            self.sent.append(deepcopy(task))
+            self.budget.reserve(task_ref=task['task_ref'], attempt_id=task['attempt_id'],
+                budget_ref=p.BUDGET_REF, model_id=task['model_id'])
+            self.budget.claim_dispatch(task['attempt_id'])
+            self.provider.after_request()
+            if self.crash_after == self.provider.calls:
+                raise SystemExit('synthetic process death')
+            if self.provider.ambiguous:
+                raise BailianError('provider_timeout', ambiguous=True, sent=True)
+            pages = [int(item['text'].split()[-1]) for item in task['payload']['messages'][1]['content']
+                     if item['type'] == 'text']
+            return {'choices': [{'message': {'content': json.dumps({'pages':[
+                {'page': page, 'text': 'SYNTHETIC PRIVATE page '+str(page)} for page in pages]})}}],
+                'usage': {'output_tokens': 10}}
+        self.provider = VisualProvider(self.budget)
+        self.provider.request = request
+        self.provider.binding = replace(self.provider.binding, data_policy=('image',))
+        def issue(**kwargs):
+            self.issued.append(deepcopy(kwargs))
+            attempt = kwargs['attempt_id'] or 'host-issued-opaque-'+str(kwargs['batch_index'])
+            self.store.guard.authorize_attempt(attempt)
+            return {'attempt_id': attempt, 'envelope': {'synthetic-child': True}}
+        self.ctx.update(client=self.provider, binding=self.provider.binding, bailian_binding=self.provider.binding,
+            job_store=self.store, artifact_sink=self.store.artifact_sink,
+            pdf_reader=lambda stream: SimpleNamespace(is_encrypted=False,
+                pages=[SimpleNamespace(extract_text=lambda t=t: t) for t in texts]),
+            pdf_rasterizer=raster, processing_pdf_batch_issuer=issue)
+
+    def call_pdf(self, options=None, envelope=True, **ctx):
+        args = dict(material_ref=self.ref.to_dict(), options=options or {})
+        if envelope: args['_processing_turn'] = {'synthetic-parent': True}
+        return m.call_tool('parse_document', args, host_ctx=dict(self.ctx, **ctx))
+
+    def test_pdf_multibatch_once_binding_and_restart(self):
+        from adapters.multimodal.service import arguments_sha256
+        self.pdf()
+        first = self.call_pdf()
+        self.assertEqual(first['status'], 'ok', first)
+        self.assertEqual(self.provider.calls, 3)
+        self.assertEqual([i['locator']['page'] for i in self.cap(first)['data']['items']], list(range(1,8)))
+        parent = self.ctx['attempt_id']
+        row = self.store.load(parent)
+        manifest = row[1]['pdf_batches']
+        self.assertEqual(len(manifest), 3)
+        for index, entry in enumerate(manifest):
+            job, meta = self.store.load(entry['attempt_id'])
+            self.assertEqual(meta['processing_input'], entry['processing_input'])
+            self.assertEqual(meta['processing_input']['parent_attempt_id'], parent)
+            self.assertEqual(meta['processing_input']['batch_index'], index)
+            self.assertEqual(meta['material_ref'], self.ref.to_dict())
+            params = dict(mcp_arguments=dict(material_ref=self.ref.to_dict(), options={}),
+                processing_input=entry['processing_input'])
+            self.assertEqual(meta['processing_binding']['arguments_sha256'], arguments_sha256(params))
+            self.assertEqual(job.state, 'succeeded')
+        again = self.call_pdf({'job_ref':parent}, attempt_id='fresh-host',
+            job_store=p.MMJobStore(self.root, control_root=self.control))
+        self.assertEqual(again['status'], 'ok', again)
+        self.assertEqual(self.provider.calls, 3)
+        self.assertEqual(self.cap(again)['job_ref'], parent)
+        self.assertEqual(len(self.budget.snapshot()['usage']), 3)
+
+    def test_pdf_crash_after_second_batch_recovers_original_without_resend(self):
+        self.pdf()
+        self.crash_after = 2
+        with self.assertRaises(SystemExit): self.call_pdf()
+        parent = self.ctx['attempt_id']
+        manifest = self.store.load(parent)[1]['pdf_batches']
+        self.assertEqual(self.store.load(manifest[0]['attempt_id'])[0].state, 'succeeded')
+        self.assertEqual(self.store.load(manifest[1]['attempt_id'])[0].state, 'unknown')
+        self.crash_after = None
+        result = self.call_pdf({'job_ref':parent}, job_store=p.MMJobStore(self.root, control_root=self.control))
+        self.assertEqual(self.cap(result)['status'], 'partial', result)
+        self.assertEqual(self.provider.calls, 2)
+        self.assertFalse(self.cap(result)['data']['complete'])
+        self.assertEqual([i['locator']['page'] for i in self.cap(result)['data']['items']], [1,2,3])
+
+    def test_pdf_crash_between_completed_batches_resumes_only_remaining_batch(self):
+        from adapters.multimodal.job_store import ProcessingJobStore
+        self.pdf()
+        original = ProcessingJobStore.release_final
+        def release(store, result):
+            value = original(store, result)
+            if store._arguments.get('processing_input', {}).get('batch_index') == 1:
+                raise SystemExit('after durable batch two')
+            return value
+        with patch.object(ProcessingJobStore, 'release_final', release):
+            with self.assertRaises(SystemExit): self.call_pdf()
+        result = self.call_pdf({'job_ref':self.ctx['attempt_id']})
+        self.assertEqual(result['status'], 'ok', result)
+        self.assertEqual(self.provider.calls, 3)
+        self.assertEqual([t['attempt_id'] for t in self.sent], ['host-issued-opaque-'+str(i) for i in range(3)])
+
+    def test_pdf_missing_read_or_other_operation_grant_zero_raster_and_send(self):
+        self.pdf()
+        for overrides in ({'processing_authority':None}, {'processing_pdf_batch_issuer':None}):
+            result = self.call_pdf(**overrides)
+            self.assertEqual(result['status'], 'unavailable', result)
+            self.assertIn('needs_ocr', result['coverage_gaps'])
+        self.assertEqual(self.call_pdf(envelope=False)['status'], 'unavailable')
+        for operation in ('transcribe_audio', 'inspect_visual'):
+            self.authority.mutate = lambda b, op=operation: dict(b, operation=op)
+            result = self.call_pdf()
+            self.assertEqual(result['status'], 'unavailable', result)
+        self.authority.mutate = lambda b:b
+        self.authority.actions = ['read']
+        self.assertEqual(self.call_pdf()['status'], 'unavailable')
+        self.assertEqual((self.renders, self.provider.calls), ([],0))
+
+    def test_pdf_native_pages_need_no_processing_and_never_send(self):
+        self.pdf(['native '*20, '', 'local '*20])
+        result = self.call_pdf()
+        self.assertEqual(result['status'], 'ok', result)
+        self.assertEqual(self.renders, [2])
+        self.assertEqual(self.provider.calls, 1)
+        self.assertNotIn('native ', json.dumps(self.sent))
+        self.pdf(['native '*20])
+        result = self.call_pdf(envelope=False, processing_authority=None)
+        self.assertEqual(result['status'], 'ok', result)
+        self.assertEqual((self.renders,self.provider.calls), ([],0))
+
+    def test_pdf_parent_release_revoked_after_batches_zero_public_artifacts(self):
+        self.pdf(['']*4)
+        def revoke():
+            if self.provider.calls == 2: self.authority.revoked = True
+        # Revoke only on the fresh parent begin, after both child publications.
+        original = self.authority.begin
+        def begin(envelope, *, binding):
+            if binding['attempt_id'] == self.ctx['attempt_id']: revoke()
+            return original(envelope, binding=binding)
+        self.authority.begin = begin
+        result = self.call_pdf()
+        self.assert_denied(result)
+        self.assertEqual(self.provider.calls, 2)
+
+    def test_pdf_child_grant_substitution_rejected(self):
+        self.pdf(['']*4)
+        original = self.authority.mutate
+        for field in ('operation', 'attempt_id', 'arguments_sha256'):
+            def mutate(binding, field=field):
+                if binding['attempt_id'] != self.ctx['attempt_id']: binding[field] = 'other'
+                return binding
+            self.authority.mutate = mutate
+            self.assert_denied(self.call_pdf())
+            self.assertEqual(self.provider.calls, 0)
+        self.authority.mutate = original
+
+    def test_pdf_exact_sent_pages_hash_prompt_model_options_reject_substitution(self):
+        from adapters.multimodal.job_store import ProcessingClient
+        from adapters.multimodal.service import canonical
+        self.pdf(['']*4)
+        validate = ProcessingClient._task
+        mutations = [lambda t:t['payload']['messages'][1]['content'][0].update(text='PDF page 99'),
+            lambda t:t['payload']['messages'][1]['content'][1]['image_url'].update(url='data:image/png;base64,eA=='),
+            lambda t:t.update(model_id='qwen3-asr-flash'), lambda t:t.update(options={'language':'fr'}),
+            lambda t:t['payload']['messages'][0].update(content='new prompt'),
+            lambda t:t.update(attempt_id='wrong-child')]
+        for mutate in mutations:
+            observed = []
+            def check(client, task, binding):
+                if client._store._tool == 'parse_document':
+                    changed = deepcopy(task); mutate(changed)
+                    self.assertNotEqual(canonical(task), canonical(changed))
+                    with self.assertRaises(PermissionError): validate(client, changed, binding)
+                    observed.append(True)
+                return validate(client, task, binding)
+            with patch.object(ProcessingClient, '_task', check):
+                result = self.call_pdf()
+            self.assertEqual(result['status'], 'ok', result)
+            self.assertTrue(observed)
+        self.assertEqual(self.provider.calls, 2)
+
+    def test_pdf_manifest_and_png_changes_rejected_without_redispatch(self):
+        self.pdf(['']*4)
+        self.assertEqual(self.call_pdf()['status'], 'ok')
+        parent = self.ctx['attempt_id']
+        _, meta = self.store.load(parent)
+        manifest = deepcopy(meta['pdf_batches'])
+        for key, value in (('parent_attempt_id','other'), ('batch_index',9),
+                ('pages',[{'page':99,'sha256':'a'*64}])):
+            job, changed = self.store.load(parent)
+            changed['pdf_batches'][0]['processing_input'][key] = value
+            self.store.save(job, changed)
+            self.assert_denied(self.call_pdf({'job_ref':parent}))
+            changed['pdf_batches'] = deepcopy(manifest); self.store.save(job, changed)
+        raster = self.ctx['pdf_rasterizer']
+        self.ctx['pdf_rasterizer'] = lambda *a, **kw: raster(*a, **kw)+b'changed'
+        self.assert_denied(self.call_pdf({'job_ref':parent}))
+        self.assertEqual(self.provider.calls, 2)
+
+    def test_pdf_parent_release_only_and_children_exact_action_scopes(self):
+        self.pdf(['']*4)
+        original = self.authority.begin
+        def begin(envelope, *, binding):
+            grant = original(envelope, binding=binding)
+            if binding['attempt_id'] == self.ctx['attempt_id']:
+                grant['allowed_actions'] = ['release']
+            elif self.store.load(binding['attempt_id']) is None:
+                grant['allowed_actions'] = ['dispatch','release']
+            else:
+                grant['allowed_actions'] = ['resume','release']
+            return grant
+        self.authority.begin = begin
+        self.assertEqual(self.call_pdf()['status'], 'ok')
+        self.assertEqual(self.call_pdf({'job_ref':self.ctx['attempt_id']})['status'], 'ok')
+        self.assertEqual(self.provider.calls, 2)
+        for action, binding in self.authority.events:
+            if binding['attempt_id'] == self.ctx['attempt_id']:
+                self.assertNotIn(action, ('dispatch', 'resume'))
+
+    def test_pdf_changed_child_identity_and_metadata_or_missing_row_never_resend(self):
+        self.pdf(['']*4)
+        self.assertEqual(self.call_pdf()['status'], 'ok')
+        parent = self.ctx['attempt_id']
+        manifest = self.store.load(parent)[1]['pdf_batches']
+        child = manifest[0]['attempt_id']
+        original_issue = self.ctx['processing_pdf_batch_issuer']
+        def wrong_child(**kwargs):
+            result = original_issue(**kwargs)
+            result['attempt_id'] = 'substituted-attempt'
+            return result
+        self.assert_denied(self.call_pdf({'job_ref':parent}, processing_pdf_batch_issuer=wrong_child))
+        job, original_meta = self.store.load(child)
+        for field, value in (('parent_attempt_id','other'), ('batch_index',1),
+                ('pages',[{'page':1,'sha256':'f'*64}])):
+            meta = deepcopy(original_meta); meta['processing_input'][field] = value
+            self.store.save(job, meta)
+            self.assert_denied(self.call_pdf({'job_ref':parent}))
+            self.store.save(job, original_meta)
+        # Lose the local receipt after a real durable claim: never infer permission
+        # to resend from a missing row, even if the synthetic issuer allows dispatch.
+        with self.store.state.transaction(dict) as rows: del rows[child]
+        result = self.call_pdf({'job_ref':parent})
+        self.assertNotEqual(result['status'], 'ok')
+        self.assertEqual(self.provider.calls, 2)
+
+    def test_pdf_no_child_grant_or_recovery_issuance_means_zero_send(self):
+        self.pdf(['']*4)
+        def issue_without_recovery(**kwargs):
+            return dict(attempt_id='unissued-'+str(kwargs['batch_index']), envelope={'synthetic':True})
+        self.assert_denied(self.call_pdf(processing_pdf_batch_issuer=issue_without_recovery))
+        self.assertEqual(self.provider.calls, 0)
+
+    def test_pdf_short_native_text_and_read_only_native_task_stay_local(self):
+        self.pdf(['tiny'])
+        case = self
+        class ReadGuard:
+            binding = dict(owner='owner', chat='chat', task='separate-read-task', selector='s')
+            def __init__(self, *a, **kw):
+                self.query = dict(material=case.ref.to_dict(), action='read')
+            def check(self, ref): pass
+            def release(self): pass
+        with patch.object(p, 'MaterialReadGuard', ReadGuard):
+            result = self.call_pdf(envelope=False, processing_authority=None,
+                material_authority_required=True, material_authority_broker=object(), task_ref='native-read-call')
+        self.assertEqual(result['status'], 'ok', result)
+        self.assertEqual(self.cap(result)['data']['text'], 'tiny')
+        self.assertEqual((self.renders, self.provider.calls), ([],0))
+        self.pdf([''])
+        with patch.object(p, 'MaterialReadGuard', ReadGuard):
+            result = self.call_pdf(material_authority_required=True, material_authority_broker=object())
+        self.assertEqual(result['status'], 'unavailable', result)
+        self.assertIn('needs_ocr', result['coverage_gaps'])
+        self.assertEqual((self.renders, self.provider.calls), ([],0))
+
+    def test_pdf_partial_pages_are_not_complete_or_resent(self):
+        self.pdf(['']*4)
+        original = self.provider.request
+        def partial(task, binding):
+            result = original(task, binding)
+            value = json.loads(result['choices'][0]['message']['content'])
+            value['pages'] = value['pages'][:-1]
+            result['choices'][0]['message']['content'] = json.dumps(value)
+            return result
+        self.provider.request = partial
+        first = self.call_pdf()
+        self.assertEqual(self.cap(first)['status'], 'partial', first)
+        self.assertFalse(self.cap(first)['data']['complete'])
+        self.assertIn('ocr_page_failed:3', first['coverage_gaps'])
+        self.assertIn('ocr_page_failed:4', first['coverage_gaps'])
+        again = self.call_pdf({'job_ref':self.ctx['attempt_id']})
+        self.assertEqual(self.cap(again)['status'], 'partial', again)
+        self.assertEqual(self.provider.calls, 2)
+
+    def test_pdf_authority_issuer_and_provider_run_outside_json_locks(self):
+        import fcntl
+        import os
+        self.pdf(['']*4)
+        def unlocked(*args, **kwargs):
+            for path in (self.root/'jobs.json.lock', self.control/'mm-control.json.lock'):
+                fd = os.open(path, os.O_CREAT | os.O_RDWR, 0o600)
+                try: fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                finally: os.close(fd)
+        self.authority.on_check = unlocked
+        self.authority.on_release = unlocked
+        self.provider.after_request = unlocked
+        issue = self.ctx['processing_pdf_batch_issuer']
+        def checked_issue(**kwargs):
+            unlocked()
+            return issue(**kwargs)
+        self.assertEqual(self.call_pdf(processing_pdf_batch_issuer=checked_issue)['status'], 'ok')
+        self.assertEqual(self.provider.calls, 2)
+
+    def test_pdf_revocation_after_claim_prevents_send_and_reclaim(self):
+        self.pdf(['']*4)
+        claim = self.store.claim_dispatch
+        def revoke(attempt):
+            claim(attempt)
+            self.authority.revoked = True
+        with patch.object(self.store, 'claim_dispatch', revoke):
+            self.assert_denied(self.call_pdf())
+        self.assertEqual(self.provider.calls, 0)
+        self.authority.revoked = False
+        again = self.call_pdf({'job_ref':self.ctx['attempt_id']})
+        self.assertEqual(self.cap(again)['status'], 'partial', again)
+        self.assertEqual(self.provider.calls, 0)
+
+    def test_pdf_parent_manifest_missing_at_summary_denies_all_output(self):
+        from adapters.multimodal.pdf_ocr import PDFProcessing
+        self.pdf(['']*4)
+        release = PDFProcessing.release_final
+        def lose_parent(scope, result):
+            with self.store.state.transaction(dict) as rows: del rows[scope.parent]
+            return release(scope, result)
+        with patch.object(PDFProcessing, 'release_final', lose_parent):
+            self.assert_denied(self.call_pdf())
+        self.assertEqual(self.provider.calls, 2)
