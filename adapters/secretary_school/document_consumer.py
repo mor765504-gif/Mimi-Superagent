@@ -116,6 +116,7 @@ class DocumentConsumeResult:
     receipt: dict | None = None
     usage_refs: tuple = ()
     job_ref: str | None = None
+    unchanged: bool | None = None
 
     @property
     def status(self):
@@ -147,6 +148,17 @@ class SchoolPort(Protocol):
     """
     def publish_current(self, *, invocation_ref, observation, gaps,
                         release_ref, evidence_ref) -> PublicationResult: ...
+
+
+class DocumentObservationPort(Protocol):
+    """ING-D006 host port. for_publication binds ephemeral B05/B10 handles.
+
+    Its scoped result implements the two frozen check/submit signatures. Only
+    sealed original intent is durable; these handles are never serialized.
+    """
+    def for_publication(self, *, observation, gaps, release_ref, evidence_ref): ...
+    def check_document_import(self, selection, *, binding, event, credential) -> bool: ...
+    def submit_document(self, observation, *, binding, event, credential, observed_at) -> dict: ...
 
 
 def _require(condition):
@@ -300,7 +312,8 @@ class DocumentConsumer:
     def __init__(self, mm_port, evidence_port, school_port):
         self.mm_port, self.evidence_port, self.school_port = mm_port, evidence_port, school_port
 
-    def consume(self, *, invocation_ref, school_ref, material_ref, options, processing=None):
+    def consume(self, *, invocation_ref, school_ref, material_ref, options, processing=None,
+                binding=None, event=None, credential=None, observed_at=None):
         """One pass only. Publication uncertainty requires HOST reconciliation.
 
         The leaf holds no permission or result cache across calls/restarts. B07
@@ -308,6 +321,10 @@ class DocumentConsumer:
         Unknown fields stay gaps; non-authoritative partial observations may be
         stored only if the final School-purpose gate independently permits it.
         """
+        frozen_import = any(value is not None for value in (binding, event, credential, observed_at))
+        if frozen_import and (any(value is None for value in (binding, event, credential, observed_at))
+                or type(self.evidence_port) is not B10DocumentEvidencePort):
+            return _no_content('unknown', ('document_import_binding_required',))
         try:
             _input(invocation_ref, school_ref, material_ref, options)
         except (ValueError, TypeError):
@@ -347,11 +364,13 @@ class DocumentConsumer:
                 _require(selection.owner == principal['owner'] and selection.task == principal['task'])
             observation, gaps = _observation(school_ref, material_ref, result, items, bound)
         except PermissionError:
-            return _no_content('needs_authorization', ('document_current_authority_required',), capability=result)
+            return _no_content('unknown' if frozen_import else 'needs_authorization',
+                ('document_current_authority_required',), capability=result)
         except (ValueError, TypeError, KeyError):
             return _no_content('unknown', ('document_port_contract_invalid',), capability=result)
         except Exception:
-            return _no_content('unavailable', ('document_dependency_unavailable',), capability=result)
+            return _no_content('unknown' if frozen_import else 'unavailable',
+                ('document_dependency_unavailable',), capability=result)
         if authority is not None:
             try:
                 # B05 release itself performs the fresh pre-release check. A
@@ -362,10 +381,34 @@ class DocumentConsumer:
                 return _no_content('unknown', (*gaps, 'document_processing_authority_unknown'), capability=result)
         try:
             original_observation = c.canonical_json(observation.to_dict())
-            publication = self.school_port.publish_current(invocation_ref=invocation_ref,
-                observation=observation, gaps=gaps,
-                release_ref=authority if authority is not None else released.release_ref,
-                evidence_ref=bound.evidence_ref)
+            release_ref = authority if authority is not None else released.release_ref
+            unchanged = None
+            if frozen_import:
+                port = self.school_port.for_publication(observation=observation,
+                    gaps=gaps, release_ref=release_ref, evidence_ref=bound.evidence_ref)
+                selection = self.evidence_port.selection
+                _require(port.check_document_import(selection, binding=binding,
+                    event=event, credential=credential) is True)
+                response = port.submit_document(observation, binding=binding,
+                    event=event, credential=credential, observed_at=observed_at)
+                _require(type(response) is dict and set(response) == {'status', 'data', 'gaps'}
+                    and response['status'] == 'ok' and response['gaps'] == [])
+                data = response['data']
+                _require(type(data) is dict and set(data) == {'receipts', 'unchanged'}
+                    and type(data['unchanged']) is bool and type(data['receipts']) is list
+                    and len(data['receipts']) == 1)
+                _require(port.check_document_import(selection, binding=binding,
+                    event=event, credential=credential) is True)
+                publication = PublicationResult('released', data['receipts'][0])
+                unchanged = data['unchanged']
+            else:
+                # Stage-A injected publication ports retain their existing
+                # contract. Native ING-D006 assembly always supplies the four
+                # explicit host import arguments above; there is no fallback
+                # to this branch after a frozen-port failure.
+                publication = self.school_port.publish_current(invocation_ref=invocation_ref,
+                    observation=observation, gaps=gaps, release_ref=release_ref,
+                    evidence_ref=bound.evidence_ref)
             _require(c.canonical_json(observation.to_dict()) == original_observation)
             _require(type(publication) is PublicationResult)
             _require(publication.status in ('released', 'needs_authorization', 'unavailable', 'unknown'))
@@ -387,9 +430,9 @@ class DocumentConsumer:
                 return _no_content('unknown', (*gaps, 'document_publication_' + receipt['status']),
                     capability=result, receipt=receipt)
             return DocumentConsumeResult(SchoolRead('partial' if gaps else 'ok', (observation,), gaps),
-                receipt, result.usage_refs, result.job_ref)
+                receipt, result.usage_refs, result.job_ref, unchanged)
         except PermissionError:
-            return _no_content('unknown' if authority is not None else 'needs_authorization',
+            return _no_content('unknown' if frozen_import or authority is not None else 'needs_authorization',
                 (*gaps, 'school_document_consent_required',
                 'document_submission_unknown'), capability=result)
         except Exception:
