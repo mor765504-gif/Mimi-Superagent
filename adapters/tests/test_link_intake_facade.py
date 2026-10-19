@@ -151,7 +151,10 @@ class LinkHostIntegrationTests(unittest.TestCase):
             svc = ShareIntake(SnapshotStore(root/'cache'), b'x'*32, 'https://example.org', None,
                               channels={'secretary': (sink, 'isolated-chat')}, link_host=host)
             out = svc.create('复制 '+URL+' 打开抖音')
-            self.assertEqual(out['status'], 'ok', out)
+            # A 60-byte signature fixture proves acquisition/adoption, not a
+            # decodable complete video. Keep it usable without inventing that gate.
+            self.assertEqual(out['status'], 'partial', out)
+            self.assertEqual(out['completeness']['media']['status'],'unknown')
             self.assertEqual(out['source'], 'douyin')
             self.assertTrue(out['cards_delivered'])
             self.assertEqual(len(out['files']), 2)

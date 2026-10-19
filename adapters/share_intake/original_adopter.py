@@ -27,7 +27,7 @@ from adapters.link_intake.fetch import fingerprint, private_root
 MAX_REQUEST=8192
 MAX_FILE=100*1024*1024
 SOURCES=frozenset(('bilibili','douyin','youtube','x','reddit','xiaohongshu',
-                   'instagram','tiktok','wechat','chatgpt','claude','gemini'))
+                   'instagram','tiktok','wechat','chatgpt','claude','gemini','claude_artifact'))
 
 
 def peer_uid(conn):

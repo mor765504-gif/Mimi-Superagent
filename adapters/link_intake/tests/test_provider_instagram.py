@@ -103,7 +103,7 @@ class InstagramTests(unittest.TestCase):
         self.authority = Authority()
         self.retention = Retention(self.root / 'retained', self.authority, existing_records=NoRecords())
         routes = {URL: '/page'}
-        for name in ('original.png', 'poster.jpg', 'original.mp4'):
+        for name in ('original.png', 'poster.jpg', 'original.mp4', 'original.webp'):
             routes[CDN + name] = '/' + name
             self.server.payloads['/' + name] = (200, (FIXTURES / name).read_bytes(), {})
         for query in ('oe=00000001', 'oe=' + format(int((NOW + timedelta(minutes=10)).timestamp()), 'x')):
@@ -228,13 +228,14 @@ class InstagramTests(unittest.TestCase):
         return candidates
     def test_png_jpeg_mp4_carousel_and_modern_real_byte_streams(self):
         for fixture, mimes in [('public.html', ['image/png']), ('video.html', ['video/mp4', 'image/jpeg']),
-                               ('carousel.html', ['image/png', 'video/mp4', 'image/jpeg']),
+                               ('carousel.html', ['image/png', 'video/mp4', 'image/webp', 'image/jpeg']),
+                               ('webp.html', ['image/webp']),
                                ('modern.html', ['image/png', 'video/mp4', 'image/jpeg'])]:
             with self.subTest(fixture=fixture):
                 candidates = self.fetch_all(fixture)
                 self.assertEqual([c.mime for c in candidates], mimes)
                 self.assertEqual(len({c.candidate_id for c in candidates}), len(candidates))
-                # The unsupported WEBP/DASH entries never become JSON/text materials.
+                # Supported images are originals; DASH/unknown nodes are not relabelled JSON/text.
                 self.assertTrue(all(c.kind in ('image', 'video') for c in candidates))
     def test_optional_poster_fetch_failure_preserves_video_original(self):
         self.page('video.html')
@@ -242,7 +243,7 @@ class InstagramTests(unittest.TestCase):
         service = self.service()
         resolution = service.resolve(URL, {}).result
         receipts = service.fetch(resolution, [c.candidate_id for c in resolution.candidates])
-        self.assertEqual([r.status for r in receipts], ['ok', 'failed'])
+        self.assertEqual([r.status for r in receipts], ['ok', 'needs_authorization'])
         self.assertIsNone(receipts[1].original)
         stage = service._staged[receipts[0].result]['stage']
         self.assertEqual((self.stage / stage.name).read_bytes(), (FIXTURES / 'original.mp4').read_bytes())
@@ -253,7 +254,7 @@ class InstagramTests(unittest.TestCase):
         resolution = service.resolve(URL, {}).result
         self.server.payloads['/original.png'] = (429, b'refused synthetic-secret', {})
         receipt = service.fetch(resolution, [resolution.candidates[0].candidate_id])[0]
-        self.assertEqual(receipt.status, 'failed')
+        self.assertEqual((receipt.status,receipt.reason), ('unavailable','rate_limited'))
         self.assertIsNone(receipt.original)
         self.assertFalse(service._staged)
         self.assertFalse(list(self.stage.iterdir()))

@@ -1,0 +1,13 @@
+Upstream: KaiHuaDou/BBDownNext
+Commit: 581cc986e0385da190eb6bf2a322af2e7611b485 (2026-10-11)
+License: MIT (included LICENSE)
+Source: BBDown.Core/Opus/OpusFetcher.Parse.cs, OpusFetcher.Paragraph.cs,
+        OpusMarkdownRenderer.cs (unaltered originals included for traceability).
+Python port: adapters/link_intake/bilibili_opus.py; runs selected pure structural
+parsing/rendering rules, not BBDownNext/.NET/FetchAsync/service/HTTP clients.
+Changes: exact identity and bounded JSON; unknown raw structure preserved with
+partial; local image paths; secret/locator fields redacted only in rendered unknown
+summaries, with raw retained in the source snapshot; no silent unknown-node drop.
+Legacy HTML/Quill retained as explicit best effort, never complete.
+Tests are synthetic projected upstream parser cases with explicit test identity;
+not live platform captures or media/decode proof.

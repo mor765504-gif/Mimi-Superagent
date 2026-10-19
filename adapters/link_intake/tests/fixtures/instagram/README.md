@@ -6,3 +6,10 @@ Deleted-page wording is ambiguous (broken link or removed); classification is un
 original.png and poster.jpg are valid tiny synthetic images. original.mp4 is an ISO-BMFF container/signature fixture with no playable codec claim. JPEG generated once using existing Pillow; product/tests require stdlib only. MP4 stream byte identity, not audiovisual decoding, is tested.
 Optional WEBP/DASH representations are deliberately present to check that supported originals survive. No JSON/HTML page is relabelled as a text material.
 Privacy field reference: https://github.com/subzeroid/instagrapi/blob/master/instagrapi/types.py (native user is_private fields; this provider requires an explicit bool rather than borrowing upstream default values). Public primary source snapshots are private evidence only, not shipped/copied code. The leaf caps oe hex timestamp expiry where supplied; other CDN expiry/signing schemes and earlier server invalidation remain uncovered.
+
+2026-10-13 D016 update: WEBP is now supported. `webp.html` preserves the old
+unsupported-WEBP synthetic case, `original.webp` is a valid generated 2x2 lossless
+image (no live provenance), and unsupported.html uses SVG instead. Carousel now
+retains its third native WEBP position, followed by a cover-role video preview;
+there is no URL-based collapse of different logical positions. These source/Core
+byte fixtures still do not prove live Instagram access or audiovisual decode.

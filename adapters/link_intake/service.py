@@ -48,6 +48,9 @@ class ProviderRegistry:
                 if matched and reason is not None: payload_failures.append(reason)
                 else: unknown_failure=True
             except FetchError as exc:
+                if type(exc) is FetchError and exc.args==('request_cancelled',):
+                    # Cancellation ends resolution, including provider fallback.
+                    raise
                 # Only typed failure from a matching resolver counts. Never keep
                 # exception text, causes, response objects or arbitrary metadata.
                 try: code=getattr(exc,'http_status',None)
@@ -116,18 +119,28 @@ class ProviderRegistry:
 
 class LinkIntakeService:
     def __init__(self,providers,fetcher,core,retention,binding,locators,*,clock=None,
-                 provider_context=None,deriver=None,publisher=None):
+                 provider_context=None,deriver=None,publisher=None,binary_validation_sources=(),input_validator=None):
         if not isinstance(binding,HostBinding): raise ValueError('host_binding_required')
         self.providers=providers; self.fetcher=fetcher; self.core=core
         self.retention=retention; self.binding=binding; self.locators=locators
         self.clock=clock or (lambda:datetime.now(timezone.utc))
         self.provider_context=MappingProxyType(dict(provider_context or {}))
+        if (type(binary_validation_sources) not in (tuple,frozenset,set)
+                or binary_validation_sources and (not isinstance(providers,ProviderRegistry)
+                    or not set(binary_validation_sources)<=set(providers.providers))):
+            raise ValueError('binary_validation_sources_invalid')
+        self.binary_validation_sources=frozenset(binary_validation_sources)
+        if input_validator is not None and not callable(input_validator):raise ValueError('input_validator_invalid')
+        self.input_validator=input_validator or safe_url
         self.deriver=deriver; self.publisher=publisher; self._staged={}; self._jobs={}; self._deliveries={}; self._delivery_intents={}; self._resolved=set()
     def resolve(self,url,options=None):
         try:
             if options is not None and (not isinstance(options,Mapping) or options):
                 raise ContractError('unknown_resolve_options')
-            safe_url(url)
+            try:self.input_validator(url)
+            except ContractError as exc:
+                if exc.args==('unsupported_query',):return Receipt('resolve','unavailable',reason='unsupported_query')
+                raise
             self.retention.authorize(self.binding,{'url':url},'resolve')
             resolution=self.providers.resolve(url,self.provider_context)
             if self.clock()<instant(resolution.resolved_at) or self.clock()>=instant(resolution.expires_at):
@@ -141,6 +154,8 @@ class LinkIntakeService:
             if reason is None: return Receipt('resolve','failed',reason='resolution_failed')
             return Receipt('resolve','needs_authorization' if reason=='private' else 'unavailable',reason=reason)
         except FetchError as exc:
+            if type(exc) is FetchError and exc.args==('request_cancelled',):
+                return Receipt('resolve','unavailable',reason='request_cancelled')
             try: code=getattr(exc,'http_status',None)
             except Exception: code=None
             if type(code) is not int or not 100<=code<=599:
@@ -175,7 +190,8 @@ class LinkIntakeService:
                 url=self.locators.resolve(candidate.locator,binding=self.binding)
                 stage=self.fetcher.fetch(candidate,url)
                 self.fetcher.verify_representation(stage,candidate.mime)
-                if candidate.mime in ('text/html','application/json'):
+                if (candidate.mime in ('text/html','application/json','text/plain')
+                        or resolution.source in self.binary_validation_sources):
                     parser_stage=stage; stage=replace(parser_stage)
                     try:
                         if self.providers.validate_original(resolution,candidate,parser_stage) is not None:
@@ -200,6 +216,12 @@ class LinkIntakeService:
                     receipts.append(Receipt('fetch','failed',reason='semantic_validation_failed' if cleaned else 'staging_cleanup_failed'))
             except FetchError as exc:
                 cleaned=stage is None or self._discard_stage(stage)
+                if type(exc) is FetchError and exc.args==('request_cancelled',):
+                    # Cancellation is terminal for this request, not a failed
+                    # acquisition to retry or a reason to fetch another candidate.
+                    receipts.append(Receipt('fetch','unavailable' if cleaned else 'failed',
+                        reason='request_cancelled' if cleaned else 'staging_cleanup_failed'))
+                    break
                 try:code=getattr(exc,'http_status',None)
                 except Exception:code=None
                 if cleaned and type(code) is int and 100<=code<=599:
@@ -256,7 +278,8 @@ class LinkIntakeService:
                     self.fetcher.verify_representation(stage,candidate.mime)
                     if resolution not in self._resolved or candidate not in resolution.candidates:
                         raise ProviderResolutionError('unavailable')
-                    if candidate.mime in ('text/html','application/json'):
+                    if (candidate.mime in ('text/html','application/json','text/plain')
+                            or resolution.source in self.binary_validation_sources):
                         parser_stage=stage; stage=replace(parser_stage)
                         try:
                             if self.providers.validate_original(resolution,candidate,parser_stage) is not None:
