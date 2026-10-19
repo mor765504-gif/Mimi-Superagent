@@ -18,6 +18,7 @@ from assisthub_core.store import Store
 from adapters.secretary_school.identity import SchoolObjectRef
 from adapters.secretary_school.provider import SchoolObservation, SchoolRead
 from adapters.secretary_school.turn_auth import TurnSigner, TurnVerifier
+from adapters.secretary_school.tests.trusted_probe_fixture import system_probe_command
 
 NOW = '2026-10-08T04:00:00Z'
 
@@ -825,7 +826,7 @@ class UMemoryStartupTests(unittest.TestCase):
             'owner':'owner','chat':'chat','provider_env_file':str(self.provider),
             'release':{'root':str(self.root/'release'),'targets':{},
                 'hermes_python':'unavailable','hermes_source':'unavailable',
-                'tools':[],'scenario_command':['/usr/bin/true']},
+                'tools':[],'scenario_command':system_probe_command('true')},
             'core':{'db':str(self.root/'core.db'),'blobs':str(self.root/'blobs'),
                 'socket':str(self.root/'worker.sock'),'host_socket':str(self.root/'host.sock')},
             'broker_socket':str(self.root/'broker.sock'),'usage_spool':str(self.root/'usage')}

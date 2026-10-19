@@ -4,8 +4,12 @@
   "private": true,
   "type": "module",
   "dependencies": {
+    "fs-ext": "2.1.1",
     "parse5": "8.0.1",
     "pg": "8.13.1",
     "playwright": "1.55.0"
+  },
+  "overrides": {
+    "nan": "2.29.0"
   }
 }

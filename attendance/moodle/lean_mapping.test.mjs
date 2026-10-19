@@ -3,8 +3,8 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { createAssignmentSpooler, moodleAssignmentEnvelopeArgs } from "./lean_mapping.mjs";
-import { makeEnvelope } from "./lean_spool.mjs";
+import { createAssignmentSpooler, moodleAssignmentEnvelopeArgs, moodleChangeEnvelopeArgs } from "./lean_mapping.mjs";
+import { makeEnvelope, validateEnvelope } from "./lean_spool.mjs";
 
 const OBSERVED = "2026-09-22T01:02:03.000Z";
 const ITEMS = [
@@ -133,4 +133,32 @@ test('G5 changes use object/catalog kinds while assignment bytes remain unchange
   const change = {object_ref:{site_ref:'s',account_ref:'a',course_id:41,kind:'forum',object_id:1},sha256:'a'.repeat(64),scope_key:'s:a:41:forum'};
   assert.equal(moodleChangeEnvelopeArgs(change,'2026-10-03T03:00:00Z').kind,'moodle_object');
   assert.equal(moodleChangeEnvelopeArgs({...change,surface:'catalog'},'2026-10-03T03:00:00Z').kind,'moodle_catalog');
+});
+
+test("G5 snapshot hashes satisfy the spool/Core contract without changing attempt or previous hashes", () => {
+  const hash = "a".repeat(64);
+  const previous = "b".repeat(64);
+  for (const surface of ["object", "catalog"]) {
+    for (const sha256 of [hash, `sha256:${hash}`]) {
+      const change = { surface, object_ref: { site_ref: "s", account_ref: "a", course_id: 41, kind: "forum", object_id: 1 },
+        sha256, previous_sha256: previous };
+      const envelope = makeEnvelope(moodleChangeEnvelopeArgs(change, OBSERVED));
+      assert.equal(envelope.payload.snapshot_hash, `sha256:${hash}`);
+      assert.match(envelope.payload.snapshot_hash, /^sha256:[0-9a-f]{64}$/);
+      assert.equal(envelope.payload.attempt_id, `${String(Date.parse(OBSERVED)).padStart(20, "0")}:${sha256}`);
+      assert.equal(envelope.payload.previous_sha256, previous);
+      assert.equal(validateEnvelope(envelope), envelope);
+      const explicit = makeEnvelope(moodleChangeEnvelopeArgs({ ...change, attempt_id: "original-attempt" }, OBSERVED));
+      assert.equal(explicit.payload.attempt_id, "original-attempt");
+      assert.equal(validateEnvelope(explicit), explicit);
+    }
+  }
+});
+
+test("G5 rejects invalid hashes instead of manufacturing a snapshot hash", () => {
+  const object_ref = { site_ref: "s", account_ref: "a", course_id: 41, kind: "forum", object_id: 1 };
+  for (const sha256 of [null, undefined, 123, "", "a".repeat(63), "a".repeat(65), "g".repeat(64), "A".repeat(64),
+    `sha256:${"a".repeat(63)}`, `sha256:sha256:${"a".repeat(64)}`, `${"a".repeat(64)}\n`, `sha256:${"a".repeat(64)}\n`]) {
+    assert.throws(() => moodleChangeEnvelopeArgs({ object_ref, sha256 }, OBSERVED), TypeError);
+  }
 });
