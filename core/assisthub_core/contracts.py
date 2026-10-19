@@ -46,6 +46,7 @@ CONFIG_KEYS = {
     "ASSISTHUB_LEGACY_API_TOKEN": "Transition only: bearer token for the legacy API (secret; never in Git).",
     "ASSISTHUB_MCP_FIXTURES": "Tests/offline only: canned tool responses; must never be set in production.",
     "ASSISTHUB_GCAL_CALENDAR_ID": "Google Calendar id of the dedicated secretary calendar (projection target).",
+    "ASSISTHUB_GCAL_IDENTITY": "Optional private host-owned JSON identity declaration bound to current Google credentials, account, calendar and restore target; never recovered from backup state or model input.",
     "ASSISTHUB_GCAL_CREDENTIALS": "Path to the Google authorized-user JSON for the projection (secret file; never in Git).",
     "ASSISTHUB_AI_DAILY_CHAT_ID": "Lark chat the AI日报 app posts the daily AI digest to.",
     "ASSISTHUB_AI_DAILY_STATE": "AI日报 state file (what was already sent; no secrets).",
