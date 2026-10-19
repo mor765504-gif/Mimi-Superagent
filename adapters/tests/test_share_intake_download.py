@@ -68,7 +68,7 @@ class StoreTest(unittest.TestCase):
         stray = self.tmp / "snapshots" / "si_ffffffffffffffff"
         stray.mkdir()
         os.utime(stray, (0, 0))  # no meta.json: judged by mtime
-        self.assertEqual(self.store.gc(NOW), (2, []))
+        self.assertEqual(self.store.gc(NOW, revocation_query=lambda sid, material_ref=None: False), (2, []))
         self.assertFalse(self.store.exists(old["snapshot_id"]))
         self.assertTrue(self.store.exists(young["snapshot_id"]))
 

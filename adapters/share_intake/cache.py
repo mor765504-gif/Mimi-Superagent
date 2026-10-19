@@ -17,6 +17,7 @@ import re
 import secrets
 import shutil
 import stat
+from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -27,6 +28,43 @@ MARKDOWN = "conversation.md"
 
 class SnapshotMissing(Exception):
     pass
+
+
+@dataclass(frozen=True, slots=True)
+class SnapshotGCResult:
+    """Fixed result fields; iteration and tuple comparison retain the legacy pair."""
+
+    deleted: int
+    failed: list[str]
+    coverage_gaps: list[str]
+    revocation_unwired: bool
+    coverage_gap_counts: dict[str, int]
+
+    def __iter__(self):
+        yield self.deleted
+        yield self.failed
+
+    def __eq__(self, other):
+        if isinstance(other, SnapshotGCResult):
+            return (self.deleted, self.failed, self.coverage_gaps, self.revocation_unwired,
+                    self.coverage_gap_counts) == (other.deleted, other.failed, other.coverage_gaps,
+                                                 other.revocation_unwired, other.coverage_gap_counts)
+        if isinstance(other, tuple):
+            return (self.deleted, self.failed) == other
+        return NotImplemented
+
+    @property
+    def coverage_summary(self):
+        """Health gets reason counts and at most three IDs, never the full details."""
+        summary = "gc ok, %d deleted; revocation coverage gaps: unknown=%d, query_error=%d" % (
+            self.deleted, self.coverage_gap_counts['unknown'], self.coverage_gap_counts['query_error'])
+        samples = [gap.split(':', 1)[0] for gap in self.coverage_gaps[:3]]
+        if samples:
+            summary += "; samples: " + ", ".join(samples)
+        remaining = len(self.coverage_gaps) - len(samples)
+        if remaining:
+            summary += "; +%d more" % remaining
+        return summary
 
 
 def new_snapshot_id():
@@ -156,22 +194,49 @@ class SnapshotStore:
     def expired(self, meta, now):
         return now >= datetime.fromisoformat(meta["expires_at"])
 
-    def gc(self, now):
-        """Delete snapshots older than SNAPSHOT_TTL. -> (deleted, failed). A snapshot whose
-        meta cannot be read is judged by its directory's mtime instead of being kept forever."""
+    def gc(self, now, *, revocation_query):
+        """Delete expired snapshots first; only explicit revocation deletes early.
+
+        Unknown or unavailable revocation retains unexpired bytes with a coverage gap.
+        Unreadable metadata uses directory mtime only for the expiry decision.
+        """
         deleted, failed = 0, []
+        revocation_unwired = revocation_query is None
+        coverage_gaps = ["revocation_query_missing"] if revocation_unwired else []
+        coverage_gap_counts = {'unknown': 0, 'query_error': 0}
         if not self.root.is_dir():
-            return deleted, failed
+            return SnapshotGCResult(deleted, failed, coverage_gaps, revocation_unwired, coverage_gap_counts)
         for path in self.root.iterdir():
             try:
+                meta = None
                 try:
                     meta = json.loads((path / "meta.json").read_text(encoding="utf-8"))
                     created = datetime.fromisoformat(meta["created_at"])
-                except (OSError, ValueError, KeyError):
+                except (OSError, ValueError, KeyError, TypeError):
                     created = datetime.fromtimestamp(path.stat().st_mtime, timezone.utc)
-                if now - created >= SNAPSHOT_TTL:
-                    shutil.rmtree(path) if path.is_dir() else path.unlink()
-                    deleted += 1
+                expired = now - created >= SNAPSHOT_TTL
+                if not expired:
+                    if revocation_query is None:
+                        continue
+                    from .delivery_recovery import snapshot_material
+                    try:
+                        material = snapshot_material(meta) if isinstance(meta, dict) else None
+                    except (KeyError, TypeError, ValueError, PermissionError):
+                        material = None  # state can still revoke by snapshot ID
+                    try:
+                        revoked = revocation_query(path.name, material)
+                    except Exception as exc:
+                        coverage_gaps.append("%s: revocation_query_%s" % (path.name, type(exc).__name__))
+                        coverage_gap_counts['query_error'] += 1
+                        continue
+                    if revoked is not True and revoked is not False:
+                        coverage_gaps.append("%s: revocation_unknown" % path.name)
+                        coverage_gap_counts['unknown'] += 1
+                        continue
+                    if revoked is not True:
+                        continue
+                shutil.rmtree(path) if path.is_dir() else path.unlink()
+                deleted += 1
             except OSError as exc:
                 failed.append("%s: %s" % (path.name, type(exc).__name__))
-        return deleted, failed
+        return SnapshotGCResult(deleted, failed, coverage_gaps, revocation_unwired, coverage_gap_counts)
