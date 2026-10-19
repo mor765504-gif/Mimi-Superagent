@@ -410,6 +410,8 @@ def build_runtime(config, *, provider_env, student_selection_loader=None,
     if type(material_enabled) is not bool:raise ValueError('material_authority_boolean_required')
     material={}
     if material_enabled:
+        # The same private service verifies independent processing_issue proofs;
+        # enabling this route does not promote material-read or import consent.
         material={'material_turn_verifier':TurnVerifier(auth.key,owner=auth.owner,chat=auth.chat)}
     release=config['release']
     def replay_scenario_usage():
