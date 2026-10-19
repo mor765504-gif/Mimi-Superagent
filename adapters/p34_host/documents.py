@@ -215,11 +215,14 @@ class OutboxDocuments:
     """
     backend = 'wecom'
 
-    def __init__(self, *, chat, state_dir, notifier, cancelled=lambda:False, media_paths=()):
+    def __init__(self, *, chat, state_dir, notifier, cancelled=lambda:False, media_paths=(), recipient=None, receipt_chat=None):
         if not isinstance(chat,str) or not chat: raise ValueError('current_chat_required')
         from pathlib import Path
         self.chat, self.root, self.notifier = chat, directory(Path(state_dir)/'wecom'), notifier
         self.cancelled = cancelled
+        self.recipient = recipient or 'chat:'+chat
+        self.receipt_chat = receipt_chat or chat
+        if self.recipient not in ('owner','chat:'+chat):raise ValueError('current_chat_only')
         self.media_paths = frozenset(str(p) for p in media_paths)
 
     _path = LarkDocuments._path
@@ -282,11 +285,14 @@ class OutboxDocuments:
         with locked(self.root):
             if path.exists():
                 state=load_json(path)
-                if state['sha']!=sha or state['chat']!=self.chat or state['filename']!=name:
+                if (state['sha']!=sha or state['chat']!=self.chat or state['filename']!=name
+                    or state.get('recipient','chat:'+self.chat)!=self.recipient
+                    or state.get('receipt_chat',self.chat)!=self.receipt_chat):
                     raise ValueError('upload_payload_conflict')
                 return state['file_key']
             local=self._store_media(content,name)
-            write_json(path,dict(chat=self.chat,sha=sha,file_key=local,filename=name,status='uploaded',message_id=None))
+            write_json(path,dict(chat=self.chat,sha=sha,file_key=local,filename=name,status='uploaded',message_id=None,
+                                  recipient=self.recipient,receipt_chat=self.receipt_chat))
             return local
 
     def send_document(self, file_id, chat, delivery_id):
@@ -294,7 +300,9 @@ class OutboxDocuments:
         self._check()
         with locked(self.root):
             path=self._path(delivery_id);state=load_json(path)
-            if state['chat']!=chat or state['file_key']!=file_id:raise ValueError('delivery_payload_conflict')
+            if (state['chat']!=chat or state['file_key']!=file_id
+                or state.get('recipient','chat:'+chat)!=self.recipient
+                or state.get('receipt_chat',chat)!=self.receipt_chat):raise ValueError('delivery_payload_conflict')
             if state['status']=='uploaded':
                 # Claim before enqueue. An uncertain local publish is never
                 # automatically replayed (same as the legacy remote fence).
@@ -303,7 +311,7 @@ class OutboxDocuments:
                 from pathlib import Path
                 if hashlib.sha256(Path(file_id).read_bytes()).hexdigest()!=state['sha']:
                     raise ValueError('staged_file_integrity_failed')
-                state['message_id']=self.notifier.send_file(file_id,state['filename'],to='chat:'+chat,dedupe_key=delivery_id)
+                state['message_id']=self.notifier.send_file(file_id,state['filename'],to=self.recipient,dedupe_key=delivery_id)
                 write_json(path,state)
         return self.readback(delivery_id,chat)
 
@@ -312,21 +320,24 @@ class OutboxDocuments:
         if chat!=self.chat:raise ValueError('current_chat_only')
         with locked(self.root):
             path=self._path(delivery_id);state=load_json(path)
-            if state['chat']!=chat:raise ValueError('readback_chat_mismatch')
+            if (state['chat']!=chat or state.get('recipient','chat:'+chat)!=self.recipient
+                or state.get('receipt_chat',chat)!=self.receipt_chat):raise ValueError('readback_chat_mismatch')
             mid=state['message_id']
             if not mid:return {'status':'unknown','message_id':None}
             receipt=read_receipt(mid,self.notifier.spool_dir)
-            if receipt and (receipt.get('to')!='chat:'+chat or receipt.get('dedupe_key')!=delivery_id
+            if receipt and (receipt.get('to')!=self.recipient or receipt.get('dedupe_key')!=delivery_id
                             or receipt.get('source')!=self.notifier.source):
                 raise ValueError('receipt_binding_mismatch')
             if receipt and receipt['status']=='deduplicated':
                 receipt=read_receipt(receipt.get('duplicate_of'),self.notifier.spool_dir)
-                if not receipt or receipt.get('to')!='chat:'+chat or receipt.get('dedupe_key')!=delivery_id or receipt.get('source')!=self.notifier.source:
+                if not receipt or receipt.get('to')!=self.recipient or receipt.get('dedupe_key')!=delivery_id or receipt.get('source')!=self.notifier.source:
                     return {'status':'unknown','message_id':mid}
             if receipt and receipt['status'] in ('failed','rejected'):
                 state['status']='failed';write_json(path,state)
                 return {'status':'failed','message_id':mid}
-            if not receipt or receipt['status']!='sent' or receipt.get('chat_id')!=chat:
+            # wecom_outbox/consumer.py:140-146,407-408,432: to retains "owner",
+            # while chat_id is the resolved owner userid (not inbound DM chatid).
+            if not receipt or receipt['status']!='sent' or receipt.get('chat_id')!=self.receipt_chat:
                 return {'status':'unknown','message_id':mid}
             state['status']='sent';write_json(path,state)
             return {'status':'sent','message_id':mid,'evidence':dict(delivery_id=delivery_id,chat_id=chat,
