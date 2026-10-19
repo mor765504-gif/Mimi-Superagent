@@ -11,6 +11,8 @@ import os
 import shutil
 import sqlite3
 import tempfile
+import time
+import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -39,7 +41,41 @@ def integrity_check(conn):
     return conn.execute("PRAGMA integrity_check").fetchone()[0]
 
 
-def snapshot(db_path, blob_dir, dest_dir):
+def snapshot(db_path, blob_dir, dest_dir, *, recovery_guard=None):
+    """A live host snapshot shares its exact writer/currentness fence.
+
+    The optional port is host-only, never manifest-supplied. Cross-process live
+    controls cannot be certified by this offline API. Package shape is frozen.
+    """
+    from .memory_service import bound_snapshot_guard, host_memory_paths, _unavailable
+    guard = recovery_guard or bound_snapshot_guard(db_path)
+    controls = host_memory_paths(db_path)
+    if guard is not None:
+        controls += (guard.control_path, guard.authority.control_path)
+    destination = Path(dest_dir).resolve()
+    # An offline seed may live inside staging without any continuity controls.
+    # Check leaf location as well as target, including dangling control links.
+    if any((p.exists() or p.is_symlink()) and any(
+            destination == location or destination in location.parents
+            for location in (p.parent.resolve() / p.name, p.resolve()))
+           for p in controls):
+        raise ValueError('memory_control_inside_snapshot_target')
+    if guard is None:
+        if any(p.exists() or p.is_symlink() for p in controls):
+            _unavailable('memory_current_authority_unavailable')
+        return _snapshot(db_path, blob_dir, dest_dir)
+    if (Path(guard.store.db_path).resolve() != Path(db_path).resolve() or
+            Path(guard.store.blob_dir).resolve() != Path(blob_dir).resolve()):
+        raise ValueError('memory_snapshot_binding_mismatch')
+    epoch = guard.status()['store_epoch']
+    with guard.snapshot_fence(recovery_id=uuid.uuid4().hex, expected_epoch=epoch,
+                              mode='drain', deadline=time.monotonic() + 30) as ticket:
+        manifest = _snapshot(db_path, blob_dir, dest_dir)
+        guard.snapshot_manifest(ticket)
+    return manifest
+
+
+def _snapshot(db_path, blob_dir, dest_dir):
     """Back up db_path (via sqlite3 backup API) and every blob it
     references into dest_dir. Returns the manifest dict."""
     dest_dir = Path(dest_dir)
@@ -51,6 +87,8 @@ def snapshot(db_path, blob_dir, dest_dir):
     try:
         src.backup(dst)
         dst.commit()
+        # A standalone package must not create WAL/SHM siblings when inspected.
+        dst.execute('PRAGMA journal_mode=DELETE')
         shas = [row[0] for row in dst.execute("SELECT sha256 FROM blobs").fetchall()]
         counts = row_counts(dst)
     finally:
@@ -112,6 +150,16 @@ def restore(snapshot_dir, target_db_path, target_blob_dir):
             or target_blob_dir.exists() or target_blob_dir.is_symlink()):
         return False
 
+    from .memory_service import host_memory_paths, _safe_control_path
+    authority_path, marker = host_memory_paths(target_db_path)
+    # Any existing continuity leaf belongs to its prior owner, including a
+    # marker left by a failed/crashed publication. Never overwrite it on retry.
+    if any(p.exists() or p.is_symlink() for p in (authority_path, marker)):
+        return False
+    if (target_blob_dir.resolve() in marker.resolve().parents or
+            target_blob_dir.resolve() == marker.resolve()):
+        return False
+
     created_blob_dir = False
     created_blobs = []
     published = False
@@ -123,7 +171,7 @@ def restore(snapshot_dir, target_db_path, target_blob_dir):
         target_db_path.parent.mkdir(parents=True, exist_ok=True)
         with tempfile.TemporaryDirectory(prefix=".core-restore-", dir=target_db_path.parent) as tmp:
             staged_db = Path(tmp) / DB_FILENAME
-            src = sqlite3.connect((snapshot_dir / DB_FILENAME).resolve().as_uri() + "?mode=ro",
+            src = sqlite3.connect((snapshot_dir / DB_FILENAME).resolve().as_uri() + "?mode=ro&immutable=1",
                                   uri=True)
             try:
                 dst = sqlite3.connect(str(staged_db))
@@ -150,8 +198,31 @@ def restore(snapshot_dir, target_db_path, target_blob_dir):
                 return False
             # A hard link publishes the complete DB atomically and refuses a target
             # created concurrently. The staging file is on the same filesystem.
+            _safe_control_path(marker)
+            record = {'store_id':str(target_db_path.resolve()), 'store_epoch':uuid.uuid4().hex,
+                      'recovery_id':uuid.uuid4().hex, 'state':'QUARANTINED'}
+            staged_marker = Path(tmp) / 'memory-control.json'
+            with staged_marker.open('x', encoding='utf-8') as stream:
+                os.chmod(staged_marker, 0o600)
+                json.dump(record, stream, sort_keys=True)
+                stream.flush()
+                os.fsync(stream.fileno())
+            # Exclusive publication; never replace a concurrent owner's leaf.
+            os.link(staged_marker, marker)
+            staged_marker.unlink()
+            directory = os.open(marker.parent, os.O_RDONLY)
+            try:
+                os.fsync(directory)  # Marker durable BEFORE database publication.
+            finally:
+                os.close(directory)
+            # Once published, retain the marker even if DB link/cleanup fails.
             os.link(staged_db, target_db_path)
             published = True
+            directory = os.open(target_db_path.parent, os.O_RDONLY)
+            try:
+                os.fsync(directory)
+            finally:
+                os.close(directory)
         return True
     except (OSError, ValueError, sqlite3.DatabaseError):
         # Staging cleanup may fail after the verified DB has been published.

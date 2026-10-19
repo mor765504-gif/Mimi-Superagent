@@ -226,7 +226,8 @@ class BackupRestoreTest(unittest.TestCase):
         link = os.link
 
         def competing_target(src, dst):
-            Path(dst).write_bytes(b"concurrent owner's database")
+            if Path(dst) == Path(self.restore_db):
+                Path(dst).write_bytes(b"concurrent owner's database")
             return link(src, dst)
 
         with mock.patch.object(b.os, "link", side_effect=competing_target):
@@ -255,6 +256,73 @@ class BackupRestoreTest(unittest.TestCase):
             self.assertEqual(restored.conn.execute("SELECT COUNT(*) FROM source_events").fetchone()[0], 1)
         self.assertEqual((Path(self.restore_blob_dir) / self.blob_sha).read_bytes(),
                          b"important bytes")
+
+    def test_marker_is_durable_sibling_before_database_publication(self):
+        from assisthub_core.memory_service import host_memory_paths
+        b.snapshot(self.db_path, self.blob_dir, self.snap_dir)
+        marker = host_memory_paths(self.restore_db)[1]
+        link = os.link
+        seen = []
+        def publication(src, dst):
+            if Path(dst) == Path(self.restore_db):
+                record = json.loads(marker.read_text())
+                self.assertEqual(record['state'], 'QUARANTINED')
+                self.assertEqual(record['store_id'], str(Path(dst).resolve()))
+                self.assertEqual(set(record), {'store_id','store_epoch','state','recovery_id'})
+                self.assertEqual(marker.stat().st_mode & 0o777, 0o600)
+                self.assertFalse(Path(dst).exists())
+                seen.append(record)
+            return link(src, dst)
+        with mock.patch.object(b.os, 'link', side_effect=publication):
+            self.assertTrue(b.restore(self.snap_dir, self.restore_db, self.restore_blob_dir))
+        self.assertEqual(len(seen), 1)
+        self.assertEqual({p.name for p in Path(self.snap_dir).iterdir()}, {'core.db','manifest.json','blobs'})
+
+    def test_database_publication_failure_retains_marker_and_blocks_retry(self):
+        from assisthub_core.memory_service import host_memory_paths
+        b.snapshot(self.db_path, self.blob_dir, self.snap_dir)
+        marker = host_memory_paths(self.restore_db)[1]
+        link = os.link
+        def publication(src, dst):
+            if Path(dst) == Path(self.restore_db):
+                raise OSError('DB publication refused after quarantine publication')
+            return link(src, dst)
+        with mock.patch.object(b.os, 'link', side_effect=publication):
+            self.assertFalse(b.restore(self.snap_dir, self.restore_db, self.restore_blob_dir))
+        self.assert_no_restored_targets()
+        retained = marker.read_bytes()
+        self.assertEqual(json.loads(retained)['state'], 'QUARANTINED')
+        self.assertFalse(b.restore(self.snap_dir, self.restore_db, self.restore_blob_dir))
+        self.assertEqual(marker.read_bytes(), retained)
+
+    def test_marker_directory_sync_failure_cannot_publish_database(self):
+        from assisthub_core.memory_service import host_memory_paths
+        import stat
+        b.snapshot(self.db_path, self.blob_dir, self.snap_dir)
+        marker = host_memory_paths(self.restore_db)[1]
+        sync = os.fsync
+        def fsync(fd):
+            if stat.S_ISDIR(os.fstat(fd).st_mode):
+                raise OSError('marker directory fsync failed')
+            return sync(fd)
+        with mock.patch.object(b.os, 'fsync', side_effect=fsync):
+            self.assertFalse(b.restore(self.snap_dir, self.restore_db, self.restore_blob_dir))
+        self.assert_no_restored_targets()
+        self.assertEqual(json.loads(marker.read_text())['state'], 'QUARANTINED')
+
+    def test_competing_marker_is_not_overwritten_or_cleaned(self):
+        from assisthub_core.memory_service import host_memory_paths
+        b.snapshot(self.db_path, self.blob_dir, self.snap_dir)
+        marker = host_memory_paths(self.restore_db)[1]
+        link = os.link
+        def publication(src, dst):
+            if Path(dst) == marker:
+                marker.write_text('concurrent control owner')
+            return link(src, dst)
+        with mock.patch.object(b.os, 'link', side_effect=publication):
+            self.assertFalse(b.restore(self.snap_dir, self.restore_db, self.restore_blob_dir))
+        self.assert_no_restored_targets()
+        self.assertEqual(marker.read_text(), 'concurrent control owner')
 
 
 if __name__ == "__main__":

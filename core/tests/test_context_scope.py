@@ -247,20 +247,25 @@ class ContextScopeTests(unittest.TestCase):
         self.assertEqual(self.read(), [])
 
     def test_registry_uses_trusted_context(self):
+        from assisthub_core.memory_service import bind_host_memory, MemoryService
+        memory = MemoryService(self.store, {}, lambda:NOW,
+                               recovery_guard=bind_host_memory(self.store, provision=True))
         ctx = ToolContext(lambda:open_reader(self.store.db_path), {}, lambda:NOW,
-                          self.store.command, owner_ref='alice', scope='working:t')
+                          self.store.command, owner_ref='alice', scope='working:t',
+                          memory=memory.bound_port(owner_ref='alice', scope='working:t'))
         r = call_tool('upsert_context', {'subject_key':'s', 'summary':'fixture'}, ctx)
         self.assertTrue(r['data']['applied'])
         self.assertEqual(len(call_tool('get_context', {}, ctx)['data']['items']), 1)
         self.assertEqual(self.read(), [])
 
-    def test_legacy_registry_writer_callback_keeps_three_argument_contract(self):
+    def test_legacy_registry_writer_callback_cannot_bypass_memory_guard(self):
         def legacy_command(name, args, now):
             return self.store.command(name, args, now)
         ctx = ToolContext(lambda:open_reader(self.store.db_path), {}, lambda:NOW, legacy_command)
         response = call_tool('upsert_context', {'subject_key':'old', 'summary':'fixture'}, ctx)
-        self.assertTrue(response['data']['applied'])
-        self.assertEqual(context.get_context(self.store.conn)[0]['scope'], 'shared')
+        self.assertEqual(response['status'], 'unavailable')
+        self.assertEqual(response['error'], 'memory_current_authority_unavailable')
+        self.assertEqual(context.get_context(self.store.conn), [])
 
     def test_empty_database_reaches_v18(self):
         from assisthub_core import contracts
@@ -552,8 +557,12 @@ class ContextWithdrawalTests(unittest.TestCase):
         from assisthub_core.contracts import NAMED_TOOLS
         self.assertEqual(NAMED_TOOLS.get('withdraw_context'), 'P1')
         self.write()
+        from assisthub_core.memory_service import bind_host_memory, MemoryService
+        memory = MemoryService(self.store, {}, lambda:NOW,
+                               recovery_guard=bind_host_memory(self.store, provision=True))
         ctx = ToolContext(lambda:open_reader(self.store.db_path), {}, lambda:NOW,
-                          self.store.command, owner_ref='alice')
+                          self.store.command, owner_ref='alice',
+                          memory=memory.bound_port(owner_ref='alice', scope='shared'))
         for field in ('owner_ref', 'scope'):
             response = call_tool('withdraw_context', {'subject_key':'subject',field:'bob'}, ctx)
             self.assertEqual(response['error'], 'host_bound_context')
