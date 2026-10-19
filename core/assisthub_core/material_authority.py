@@ -34,10 +34,13 @@ class MaterialAuthority:
         self.lock = threading.RLock()
         self.sources = {}; self.grants = {}; self.tickets = {}
         self.closed = False
+        from .manual_authority import ManualAuthority
+        self.manual = ManualAuthority(self)
 
     def disconnect(self, connection):
         with self.lock:
             self.sources.pop(connection, None)
+            self.manual.disconnect(connection)
             for grant in self.grants.values():
                 if grant['connection'] is connection:
                     grant['active'] = False; grant['generation'] += 1
@@ -49,6 +52,7 @@ class MaterialAuthority:
     def close(self):
         with self.lock:
             self.closed = True
+            self.manual.close()
             self.sources.clear(); self.grants.clear(); self.tickets.clear()
 
     @staticmethod
@@ -70,6 +74,10 @@ class MaterialAuthority:
 
     def _grant(self, binding):
         fields(binding, ('selector','owner','chat','profile','event_id','task','epoch','generation'))
+        if (any(type(binding[k]) is not str or not binding[k].strip() or
+                binding[k] != binding[k].strip() for k in binding if k != 'generation') or
+                type(binding['generation']) is not int or binding['epoch'] != self.epoch):
+            raise PermissionError('current_material_authority_required')
         row = self.grants.get(binding['selector'])
         if (row is None or row['binding'] != binding or not row['active'] or
                 row['generation'] != binding['generation'] or not self._alive(row['connection'])):
@@ -80,6 +88,8 @@ class MaterialAuthority:
         with self.lock:
             if self.closed or self.verifier is None:
                 raise AuthorityUnavailable('material_authority_unavailable')
+            if operation in ('manual_issue', 'manual_check', 'manual_release', 'manual_revoke'):
+                return self.manual.call(operation, args, connection)
             if operation == 'challenge':
                 fields(args, ())
                 if connection not in self.sources:
