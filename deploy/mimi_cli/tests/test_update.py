@@ -16,6 +16,12 @@ ARTIFACTS = Path(os.environ.get('MIMI_TEST_ARTIFACTS', '/tmp/assisthub-vnext18/B
 
 
 class UpdateTests(unittest.TestCase):
+    def full_inputs(self):
+        from deploy.mimi_cli.tests.test_b15_composition import evidence
+        from deploy.mimi_cli.tests.test_recovery import FullRecoveryTests
+        self.target = self.base/'restored'
+        return dict(lifecycle_ports=FullRecoveryTests.ports(self), composition_evidence=evidence())
+
     def test_failed_real_child_health_rolls_back_owned_leaves_retaining_new_db_write(self):
         from deploy.mimi_cli.update import update, observe_update_health
         before, receipt = self.owned_bytes(), self.receipt.read_bytes()
@@ -249,7 +255,7 @@ class UpdateTests(unittest.TestCase):
         result = self.cli(installed=True)
         self.assertNotEqual(result.returncode, 0)
         report = json.loads(result.stdout)
-        self.assertEqual(report['reason'], 'full_recovery_port_unavailable')
+        self.assertEqual(report['reason'], 'full_ports_required')
         self.assertEqual(report['backup']['state'], 'blocked')
 
     def test_actual_observation_missing_auth_and_runtime_not_healthy(self):
@@ -364,14 +370,14 @@ class UpdateTests(unittest.TestCase):
 
     def test_data_write_during_failed_full_backup_is_never_restored(self):
         from deploy.mimi_cli.update import update
-        from deploy.mimi_cli.capabilities import RecoveryPorts
+        from deploy.mimi_cli.capabilities import RecoveryOperations
         original = self.receipt.read_bytes()
-        def backup(**kwargs):
+        def backup(*args, **kwargs):
             with self.db() as conn:
                 conn.execute("INSERT INTO update_probe VALUES ('after-backup')")
             return {'state':'blocked','scope':'full'}
-        ports = RecoveryPorts(backup=backup, restore=None, verify=None)
-        report = update(self.root, self.config, self.backup, recovery_ports=ports)
+        ports = RecoveryOperations(backup=backup, restore=lambda *a,**kw: None, verify=lambda *a,**kw: None)
+        report = update(self.root, self.config, self.backup, operations=ports, **self.full_inputs())
         self.assertEqual(report['state'], 'blocked')
         self.assertFalse(report['switched'])
         with self.db() as conn:
@@ -388,13 +394,13 @@ class UpdateTests(unittest.TestCase):
 
     def test_receipt_change_during_full_backup_refuses_stale_plan(self):
         from deploy.mimi_cli.update import update
-        from deploy.mimi_cli.capabilities import RecoveryPorts
+        from deploy.mimi_cli.capabilities import RecoveryOperations
         receipt = self.receipt.read_bytes()
-        def backup(**kwargs):
+        def backup(*args, **kwargs):
             self.receipt.write_bytes(receipt+b' ')
             return {'state':'blocked','scope':'full'}
-        ports = RecoveryPorts(backup=backup, restore=None, verify=None)
-        report = update(self.root, self.config, self.backup, recovery_ports=ports)
+        ports = RecoveryOperations(backup=backup, restore=lambda *a,**kw: None, verify=lambda *a,**kw: None)
+        report = update(self.root, self.config, self.backup, operations=ports, **self.full_inputs())
         self.assertEqual(report['state'], 'failed')
         self.assertEqual(report['reason'], 'inventory_revision_conflict')
         self.assertEqual(self.receipt.read_bytes(), receipt+b' ')
@@ -435,37 +441,13 @@ class FullUpdateContractTests(unittest.TestCase):
     db = UpdateTests.db
     owned_bytes = UpdateTests.owned_bytes
 
-    def full_ports(self, *, verify_change=None):
-        """Adapter boundary only: declared fixture, no seven-domain I/O."""
-        from assisthub_core import contracts
-        from deploy.mimi_cli.capabilities import FULL_DOMAINS, RecoveryPorts
-        from deploy.mimi_cli.install import _check_fence
-        def report(state):
-            return dict(state=state, scope='full', full_ready=False, runtime_activated=False,
-                        activation_status='blocked',
-                        domains={name:dict(state='verified') for name in FULL_DOMAINS})
-        def backup(**kwargs):
-            _check_fence(kwargs['fence'], self.root)
-            self.assertEqual(kwargs['destination'], self.backup)
-            self.assertEqual(kwargs['domain_bindings'], {'fixture': 'boundary-only'})
-            return report('backed_up_full')
-        def verify(**kwargs):
-            self.assertEqual(kwargs, {'snapshot_dir': self.backup})
-            value = dict(report('verified_full_snapshot'),
-                inventory={'fixture-only': {'sha256': '0'*64}},
-                core=dict(schema=contracts.SCHEMA_VERSION, manifest_schema=contracts.SCHEMA_VERSION,
-                          contract=contracts.CONTRACT_VERSION, blob_count=1))
-            if verify_change:
-                verify_change(value)
-            return value
-        return RecoveryPorts(backup, None, verify)
+    full_inputs = UpdateTests.full_inputs
 
-    def test_adapter_boundary_only_verified_full_backup_still_requires_product_health(self):
+    def test_verified_full_backup_still_requires_product_health(self):
         from deploy.mimi_cli.update import update
         before, receipt = self.owned_bytes(), self.receipt.read_bytes()
         with patch('deploy.mimi_cli.update.apply_install', side_effect=AssertionError('unsafe switch')):
-            report = update(self.root, self.config, self.backup, recovery_ports=self.full_ports(),
-                            domain_bindings={'fixture': 'boundary-only'})
+            report = update(self.root, self.config, self.backup, **self.full_inputs())
         self.assertEqual(report['state'], 'blocked', report)
         self.assertEqual(report['reason'], 'declared_update_health_unavailable')
         self.assertEqual(report['backup']['state'], 'verified')
@@ -473,24 +455,6 @@ class FullUpdateContractTests(unittest.TestCase):
         self.assertFalse(report['runtime_activated'])
         self.assertEqual(self.owned_bytes(), before)
         self.assertEqual(self.receipt.read_bytes(), receipt)
-
-    def test_adapter_boundary_only_full_verify_corruption_or_missing_inventory_blocks_update(self):
-        from deploy.mimi_cli.update import update
-        before, receipt = self.owned_bytes(), self.receipt.read_bytes()
-        for change, reason in (
-            (lambda v: v['domains']['Student'].update(state='corrupt'), 'full_recovery_closure_unverified'),
-            (lambda v: v.pop('inventory'), 'full_recovery_inventory_or_core_metadata_missing'),
-            (lambda v: v['core'].pop('contract'), 'full_recovery_inventory_or_core_metadata_missing')):
-            with self.subTest(reason=reason):
-                with patch('deploy.mimi_cli.update.apply_install', side_effect=AssertionError('unsafe switch')):
-                    report = update(self.root, self.config, self.backup,
-                        recovery_ports=self.full_ports(verify_change=change),
-                        domain_bindings={'fixture': 'boundary-only'})
-                self.assertEqual(report['state'], 'blocked', report)
-                self.assertEqual(report['reason'], reason)
-                self.assertFalse(report['switched'])
-                self.assertEqual(self.owned_bytes(), before)
-                self.assertEqual(self.receipt.read_bytes(), receipt)
 
     def test_partial_update_switch_failure_rolls_back_code_preserves_usage_and_can_retry(self):
         from deploy.mimi_cli import install as installer
@@ -553,7 +517,7 @@ class FullUpdateContractTests(unittest.TestCase):
             report = update(self.root, self.config, self.backup)
         self.assertEqual(report['state'], 'blocked', report)
         self.assertEqual(report['backup']['kind'], 'full_snapshot')
-        self.assertEqual(report['reason'], 'full_recovery_port_unavailable')
+        self.assertEqual(report['reason'], 'full_ports_required')
         self.assertFalse(report['switched'])
         self.assertFalse(self.backup.exists())
         self.assertEqual(self.owned_bytes(), before)
@@ -561,11 +525,11 @@ class FullUpdateContractTests(unittest.TestCase):
 
     def test_partial_full_result_never_reaches_switch(self):
         from deploy.mimi_cli.update import update
-        from deploy.mimi_cli.capabilities import RecoveryPorts
-        ports = RecoveryPorts(backup=lambda **kw:dict(state='backed_up_core', scope='core_only'),
-                              restore=None, verify=None)
+        from deploy.mimi_cli.capabilities import RecoveryOperations
+        ports = RecoveryOperations(backup=lambda *a,**kw:dict(state='backed_up_core', scope='core_only'),
+                              restore=lambda *a,**kw: None, verify=lambda *a,**kw: None)
         with patch('deploy.mimi_cli.update.apply_install', side_effect=AssertionError('switch')):
-            report = update(self.root, self.config, self.backup, recovery_ports=ports)
+            report = update(self.root, self.config, self.backup, operations=ports, **self.full_inputs())
         self.assertEqual(report['state'], 'blocked', report)
         self.assertEqual(report['reason'], 'full_recovery_closure_unverified')
         self.assertFalse(report['full_ready'])

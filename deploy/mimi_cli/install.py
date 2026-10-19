@@ -88,6 +88,7 @@ class InstallStage:
     switched_at: object = None
     health_process: object = None
     expected_health: object = None
+    full_snapshot_bindings: dict = field(default_factory=dict)
 
 
 @contextmanager
@@ -135,6 +136,31 @@ def _check_stage(stage, fence):
 
 def _receipt(stage):
     return safe_path(stage.root.with_name(stage.root.name+'.ownership.json'))
+
+
+def authenticate_prior_install(stage, *, fence):
+    """Reverify a previously authenticated receipt; never capture installed hashes.
+
+    Must run before snapshot binding production AND consumption, while the same
+    installation fence is held. A new install cannot backfill this authority.
+    """
+    from .uninstall import _inventory, _prepare, _verify_install_projections
+    _check_stage(stage, fence)
+    if stage.state != 'prepared' or stage.prior_inventory is None:
+        raise ValueError('prior_authenticated_receipt_required')
+    inventory, path, stamp = _inventory(stage.root, _receipt(stage))
+    if (stamp != stage.prior_inventory_revision or inventory != stage.prior_inventory
+            or path.read_bytes() != stage.prior_inventory_bytes):
+        raise ValueError('inventory_revision_conflict')
+    if inventory['profile'] != stage.config['profile']:
+        raise ValueError('install_inventory_profile_conflict')
+    _verify_install_projections(stage.root, inventory)
+    if len(_prepare(stage.root, inventory)) != len(inventory['files']):
+        raise ValueError('owned_install_path_missing')
+    if revision(path) != stamp:
+        raise ValueError('inventory_revision_conflict')
+    _check_stage(stage, fence)
+    return inventory
 
 
 def _json_bytes(value):

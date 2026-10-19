@@ -72,6 +72,19 @@ print(json.dumps(dict(sha256=sha)))
     def cli(self, command, *args):
         return self.run_python(['-m', 'deploy.mimi_cli', command, *map(str, args)])
 
+    def test_installed_full_offline_restore_is_unavailable_without_target_or_source_effects(self):
+        before, receipt = self.files(self.root), self.receipt.read_bytes()
+        result = self.cli('restore', '--full', '--offline', '--snapshot', self.snapshot,
+                          '--target', self.target)
+        self.assertEqual(result.returncode, 1, result.stdout+result.stderr)
+        report = json.loads(result.stdout)
+        self.assertEqual(report, dict(state='blocked', scope='full', reason='offline_restore_unavailable',
+            full_ready=False, runtime_activated=False, activation_status='blocked'))
+        self.assertFalse(self.target.exists())
+        self.assertFalse(self.snapshot.exists())
+        self.assertEqual(self.files(self.root), before)
+        self.assertEqual(self.receipt.read_bytes(), receipt)
+
     def backup(self):
         return self.cli('backup', '--core-only', '--root', self.root, '--destination', self.snapshot)
 

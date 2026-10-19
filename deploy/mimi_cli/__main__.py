@@ -92,8 +92,8 @@ def main(argv=None):
                               lark_state=args.lark_state,lark_chat_id=args.lark_chat_id))
         elif args.command == 'restore':
             if args.full:
-                from .capabilities import recovery_operation
-                result = recovery_operation('restore', snapshot_dir=args.snapshot, target_root=args.target)
+                result = dict(state='blocked', scope='full', reason='offline_restore_unavailable',
+                              full_ready=False, runtime_activated=False, activation_status='blocked')
             else:
                 from .recovery import restore_core_isolated, restore_core_lark_isolated, authorize_lark_brief
                 result = (authorize_lark_brief(args.target,args.host_config) if args.authorize_new_brief else

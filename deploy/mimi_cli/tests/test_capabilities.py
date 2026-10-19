@@ -82,3 +82,32 @@ class CapabilityTests(unittest.TestCase):
         self.assertEqual(rows['Lark']['activation_status'],'blocked');self.assertFalse(rows['Lark']['full_ready'])
         for name in ('Google','Memory','Search','Student','Intake'):
             self.assertEqual(rows[name]['declaration_status'],'blocked')
+
+
+    def test_composition_missing_dependency_is_structured_without_narrow_fallback(self):
+        import builtins
+        from deploy.mimi_cli.capabilities import recovery_operation
+        actual = builtins.__import__
+        def missing(name, globals=None, locals=None, fromlist=(), level=0):
+            if level == 1 and 'recovery' in fromlist:
+                raise ImportError('private host values must stay private')
+            return actual(name, globals, locals, fromlist, level)
+        with patch('builtins.__import__', side_effect=missing):
+            for operation in ('backup', 'restore', 'verify'):
+                result = recovery_operation(operation)
+                self.assertEqual(result['reason'], 'full_recovery_port_unavailable')
+                self.assertNotIn('private host', json.dumps(result))
+
+    def test_composition_requires_callable_trio_and_exact_coverage(self):
+        from deploy.mimi_cli.capabilities import RecoveryOperations, recovery_operation, coverage_evidence
+        for operations in (object(), RecoveryOperations(lambda: {}, None, lambda: {})):
+            result = recovery_operation('backup', operations=operations)
+            self.assertEqual(result['reason'], 'full_recovery_operations_invalid')
+        from deploy.mimi_cli.tests.test_b15_composition import evidence
+        for name in ('Core','Lark','Google','Memory','Search','Student','Intake'):
+            value = evidence(); value['capabilities'].pop(name)
+            with self.assertRaisesRegex(ValueError, 'full_capability_coverage_required'):
+                coverage_evidence(value)
+        value = evidence(); value['capabilities']['mail'] = value['capabilities'].pop('Core')
+        with self.assertRaisesRegex(ValueError, 'full_capability_coverage_required'):
+            coverage_evidence(value)
