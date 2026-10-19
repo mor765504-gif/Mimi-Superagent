@@ -77,6 +77,8 @@ class InstallStage:
     paths: dict
     directories: list
     journal_revision: object
+    removal_revisions: dict = field(default_factory=dict)
+    retry_revisions: dict = field(default_factory=dict)
     state: str = 'prepared'
     changes: list = field(default_factory=list)
     pending_inventory: object = None
@@ -139,6 +141,23 @@ def _json_bytes(value):
     return (json.dumps(value, sort_keys=True, ensure_ascii=False, indent=2, allow_nan=False)+'\n').encode()
 
 
+def _install_value(obj, path):
+    """Missing keys are absent; a nonobject parent is never ours to replace."""
+    current = obj
+    for key in path:
+        if not isinstance(current, dict):
+            raise ValueError('install_projection_parent_conflict')
+        if key not in current:
+            raise KeyError(key)
+        current = current[key]
+    return current
+
+
+def _check_revisions(observed, error='projection_revision_conflict'):
+    if any(revision(path) != stamp for path, stamp in observed.items()):
+        raise ValueError(error)
+
+
 def _fully_removed(root, inventory):
     """Recognize a completed removal without deleting its historical receipt.
 
@@ -146,28 +165,46 @@ def _fully_removed(root, inventory):
     owned projection leaf must be absent; partial removal is still a conflict.
     Unowned runtime fields and business state are never adopted or removed.
     """
-    from .uninstall import _value
+    observed = {}
     for name, item in inventory['files'].items():
         path = safe_path(root/name)
-        if revision(path) is None:
+        observed[path] = revision(path)
+        if observed[path] is None:
             continue
         if item['kind'] == 'bytes':
-            return False
+            return None
         obj = load_config(path)
         if not isinstance(obj, dict):
-            return False
+            raise ValueError('install_projection_parent_conflict')
         for owned in item['owned']:
             try:
-                _value(obj, owned['path'])
-            except ValueError:
+                _install_value(obj, owned['path'])
+            except KeyError:
                 continue
-            return False
-    return True
+            return None
+    _check_revisions(observed)
+    return observed
+
+
+def _retry_revisions(root, journal, stamp, names):
+    """A failure journal may veto a retry, never certify successful ownership."""
+    record = load_config(journal)
+    if revision(journal) != stamp:
+        raise ValueError('rollback_manifest_revision_conflict')
+    revisions = record.get('retry_revisions') if isinstance(record, dict) else None
+    if (not isinstance(revisions, dict) or set(revisions) != names
+            or any(value is not None and (not isinstance(value, str) or len(value) != 64
+                   or any(c not in '0123456789abcdef' for c in value))
+                   for value in revisions.values())):
+        raise ValueError('install_recovery_record_invalid')
+    observed = {safe_path(root/name): value for name, value in revisions.items()}
+    _check_revisions(observed, 'install_recovery_revision_conflict')
+    return observed
 
 
 def prepare_install(root, config_path, *, fence, purpose='install', allow_payload_additions=False):
     from .uninstall import (_inventory, _prepare, _verify_install_projections,
-                            _allowed, _owned, _value, distribution_root)
+                            _allowed, _owned, distribution_root)
     root = safe_path(root)
     _check_fence(fence, root)
     if purpose not in ('install', 'update') or type(allow_payload_additions) is not bool:
@@ -191,6 +228,7 @@ def prepare_install(root, config_path, *, fence, purpose='install', allow_payloa
     if before is not None and hashlib.sha256(before).hexdigest() != stamp:
         raise ValueError('inventory_revision_conflict')
     prior = None
+    removal_revisions = {}
     names = {str(p.relative_to(root)) for p in packaged}
     if stamp is not None:
         prior, _, checked = _inventory(root, inventory_path)
@@ -199,10 +237,12 @@ def prepare_install(root, config_path, *, fence, purpose='install', allow_payloa
         if prior['profile'] != config['profile']:
             raise ValueError('install_inventory_profile_conflict')
         _verify_install_projections(root, prior)
-        if purpose == 'install' and not is_installed and _fully_removed(root, prior):
-            # Keep before/stamp for receipt CAS. Removed code is supplied anew by
-            # the independent distribution; a stale receipt grants no authority.
-            prior = None
+        if purpose == 'install' and not is_installed:
+            removed = _fully_removed(root, prior)
+            if removed is not None:
+                # Keep both receipt CAS and the removal observation. A later
+                # path snapshot must not adopt fields restored by another writer.
+                removal_revisions, prior = removed, None
     if prior is not None:
         if len(_prepare(root, prior)) != len(prior['files']):
             raise ValueError('owned_install_path_missing')
@@ -225,11 +265,21 @@ def prepare_install(root, config_path, *, fence, purpose='install', allow_payloa
                for p,data in packaged.items()):
             raise ValueError('installed_source_revision_conflict')
     journal = root/'rollback-install.json'
-    if purpose=='update' and journal.exists():
+    journal_revision = revision(journal)
+    if purpose=='update' and journal_revision is not None:
         raise ValueError('partial_install_requires_review')
+    retry_revisions = {}
+    if prior is None and journal_revision is not None:
+        retry_revisions = _retry_revisions(root, journal, journal_revision,
+                                          names | {str(p.relative_to(root)) for p in compiled})
+    _check_revisions(removal_revisions)
     paths = {}
     for path,data in packaged.items():
         before_revision = revision(path)
+        if path in removal_revisions and before_revision != removal_revisions[path]:
+            raise ValueError('projection_revision_conflict')
+        if path in retry_revisions and before_revision != retry_revisions[path]:
+            raise ValueError('install_recovery_revision_conflict')
         if prior is None and before_revision is not None and before_revision != hashlib.sha256(data).hexdigest():
             raise ValueError('unrecognized_installed_bytes')
         before_bytes = path.read_bytes() if before_revision else None
@@ -241,6 +291,10 @@ def prepare_install(root, config_path, *, fence, purpose='install', allow_payloa
                            after_revision=None, attempted=False, applied=False)
     for path,(patch,replacements) in compiled.items():
         before_revision = revision(path)
+        if path in removal_revisions and before_revision != removal_revisions[path]:
+            raise ValueError('projection_revision_conflict')
+        if path in retry_revisions and before_revision != retry_revisions[path]:
+            raise ValueError('install_recovery_revision_conflict')
         obj = load_config(path) if before_revision is not None else {}
         if not isinstance(obj, dict):
             raise ValueError('projection_object_required')
@@ -250,9 +304,9 @@ def prepare_install(root, config_path, *, fence, purpose='install', allow_payloa
         before_owned = []
         for owned in after_owned:
             try:
-                value = copy.deepcopy(_value(obj, owned['path']))
+                value = copy.deepcopy(_install_value(obj, owned['path']))
                 present = True
-            except ValueError:
+            except KeyError:
                 value, present = None, False
             before_owned.append(dict(path=owned['path'], value=value, present=present))
         planned = _json_bytes(_merge(obj, patch, replacements))
@@ -273,7 +327,8 @@ def prepare_install(root, config_path, *, fence, purpose='install', allow_payloa
         safe_path(path)
     stage = InstallStage(root, fence, purpose, config, config_path, config_revision, source,
                          'installed' if is_installed else 'independent', prior, before, stamp,
-                         compiled, packaged, unit_bytes, paths, dirs, revision(journal))
+                         compiled, packaged, unit_bytes, paths, dirs, journal_revision,
+                         removal_revisions=removal_revisions, retry_revisions=retry_revisions)
     _recheck_prepared(stage)
     return stage
 
@@ -283,6 +338,10 @@ def _recheck_prepared(stage):
         raise ValueError('update_config_revision_conflict')
     if revision(_receipt(stage)) != stage.prior_inventory_revision:
         raise ValueError('inventory_revision_conflict')
+    if revision(stage.root/'rollback-install.json') != stage.journal_revision:
+        raise ValueError('rollback_manifest_revision_conflict')
+    _check_revisions(stage.removal_revisions)
+    _check_revisions(stage.retry_revisions, 'install_recovery_revision_conflict')
     if any(revision(p) != rec['before_revision'] for p,rec in stage.paths.items()):
         raise ValueError('projection_revision_conflict')
     actual = payload(stage.root,stage.config['profile'])
@@ -334,8 +393,16 @@ def apply_install(stage, *, fence, executor=None):
 
 def _journal(stage, **facts):
     journal = stage.root/'rollback-install.json'
+    # Bind to what this attempt wrote (or its untouched preimage), never to a
+    # fresh read after failure: that could legitimize a concurrent user's edit.
+    # Prior-owned rollback/recovery remains a separate, explicitly reviewed path.
+    retry_revisions = ({str(path.relative_to(stage.root)):
+                        rec['planned_revision'] if rec['applied'] else rec['before_revision']
+                        for path, rec in stage.paths.items()}
+                       if stage.prior_inventory is None else None)
     write_projection(journal,dict(state='partial',changes=stage.changes,
                      failed_effect=stage.failed_effect,failure_type='InstallFailure',
+                     retry_revisions=retry_revisions,
                      rollback='Review owned code/config only; never replace business data.',**facts),
                      expected_revision=stage.journal_revision)
     stage.journal_revision = revision(journal)

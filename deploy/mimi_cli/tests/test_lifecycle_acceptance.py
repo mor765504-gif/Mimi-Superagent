@@ -238,6 +238,85 @@ print(json.dumps(dict(native_sha_guard='verified',origin=p.__file__)))
         self.assertFalse((self.root/'rollback-install.json').exists())
         self.assert_assets(assets)
 
+    def test_reinstall_rejects_nonobject_projection_parents_without_writes(self):
+        from deploy.mimi_cli.install import install
+        from deploy.mimi_cli.uninstall import uninstall
+        self.assertEqual(uninstall(self.root, self.receipt)['state'], 'uninstalled')
+        profile = json.loads(self.config.read_text())['profile']
+        target = self.root/'profiles'/profile/'config.yaml'
+        for parents in ({'model': 'foreign runtime state', 'memory': ['foreign value']},
+                        {'model': 'foreign runtime state'}, {'memory': ['foreign value']}):
+            with self.subTest(parents=parents):
+                target.write_text(json.dumps(dict(parents, runtime={'counter': 9})))
+                before, receipt = self.files(self.root), self.receipt.read_bytes()
+                with self.assertRaisesRegex(ValueError, '^install_projection_parent_conflict$'):
+                    install(self.root, self.config)
+                self.assertEqual(self.files(self.root), before)
+                self.assertEqual(self.receipt.read_bytes(), receipt)
+
+    def test_reinstall_removal_snapshot_rejects_write_before_prepare_read(self):
+        from deploy.mimi_cli import install as installer
+        from deploy.mimi_cli.uninstall import uninstall
+        self.assertEqual(uninstall(self.root, self.receipt)['state'], 'uninstalled')
+        profile = json.loads(self.config.read_text())['profile']
+        target = self.root/'profiles'/profile/'config.yaml'
+        target.write_text('{"runtime":{"counter":9}}')
+        fully_removed = installer._fully_removed
+        snapshots = []
+        def write_after_removal_check(*args, **kwargs):
+            removed = fully_removed(*args, **kwargs)
+            self.assertTrue(removed)
+            target.write_text('{"runtime":{"counter":9},"model":{"default":"foreign"}}')
+            snapshots.append(self.files(self.root))
+            return removed
+        receipt = self.receipt.read_bytes()
+        with installer.install_fence(self.root) as fence:
+            with patch.object(installer, '_fully_removed', side_effect=write_after_removal_check):
+                with self.assertRaisesRegex(ValueError, '^projection_revision_conflict$'):
+                    installer.prepare_install(self.root, self.config, fence=fence)
+        self.assertEqual(len(snapshots), 1)
+        self.assertEqual(self.files(self.root), snapshots[0])
+        self.assertEqual(self.receipt.read_bytes(), receipt)
+
+    def test_reinstall_removal_snapshot_rejects_write_before_apply(self):
+        from deploy.mimi_cli.install import apply_install, install_fence, prepare_install
+        from deploy.mimi_cli.uninstall import uninstall
+        self.assertEqual(uninstall(self.root, self.receipt)['state'], 'uninstalled')
+        profile = json.loads(self.config.read_text())['profile']
+        target = self.root/'profiles'/profile/'config.yaml'
+        with install_fence(self.root) as fence:
+            stage = prepare_install(self.root, self.config, fence=fence)
+            target.write_text('{"model":{"default":"foreign"}}')
+            before, receipt = self.files(self.root), self.receipt.read_bytes()
+            with self.assertRaisesRegex(ValueError, '^projection_revision_conflict$'):
+                apply_install(stage, fence=fence)
+        self.assertEqual(self.files(self.root), before)
+        self.assertEqual(self.receipt.read_bytes(), receipt)
+
+    def test_failed_reinstall_retry_rejects_user_edit_without_receipt_or_writes(self):
+        from deploy.mimi_cli.install import FakeExecutor, install
+        from deploy.mimi_cli.uninstall import uninstall
+        assets = self.retained_assets()
+        self.assertEqual(uninstall(self.root, self.receipt)['state'], 'uninstalled')
+        with self.assertRaises(RuntimeError):
+            install(self.root, self.config, executor=FakeExecutor('daemon-reload'))
+        self.assertFalse(self.receipt.exists())
+        profile = json.loads(self.config.read_text())['profile']
+        target = self.root/'profiles'/profile/'config.yaml'
+        value = json.loads(target.read_text())
+        value['model']['default'] = 'user-edit-after-failure'
+        target.write_text(json.dumps(value))
+        before = self.files(self.root)
+        # Actual independent CLI retry, not a recovery adapter or live service.
+        result = self.run_python(['-m', 'deploy.mimi_cli', 'install', '--root', str(self.root),
+                                  '--config', str(self.config)], installed=False)
+        self.assertNotEqual(result.returncode, 0, result.stdout+result.stderr)
+        self.assertIn('install_recovery_revision_conflict', result.stdout+result.stderr)
+        self.assertFalse(self.receipt.exists())
+        self.assertEqual(self.files(self.root), before)
+        self.assertEqual(json.loads(target.read_text())['model']['default'], 'user-edit-after-failure')
+        self.assert_assets(assets)
+
     def test_backup_publication_interrupt_then_retry_has_no_partial_package(self):
         import os
         from deploy.mimi_cli.install import install_fence
