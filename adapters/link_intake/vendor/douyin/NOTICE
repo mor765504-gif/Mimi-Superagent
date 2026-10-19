@@ -1,0 +1,6 @@
+Source: Evil0ctal/Douyin_TikTok_Download_API v5.1.3
+Commit: 31d56df1462e99f24621eb2c6f060af183bf24fd
+License: Apache-2.0 (included LICENSE)
+Files: src/dtk/signing/native/{abogus.py,sm3.py,websign.py}
+Modification: abogus.py SM3 import points to this local package; algorithms unchanged.
+No DTK API/database/console/browser stack is included.

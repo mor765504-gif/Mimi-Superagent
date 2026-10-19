@@ -71,8 +71,12 @@ jobs:
           python -m ensurepip --upgrade
           python -m pip install --disable-pip-version-check \
             -r adapters/secretary_school/requirements.txt \
-            -r adapters/ebook_acquire/requirements.txt
+            -r adapters/ebook_acquire/requirements.txt \
+            -r adapters/share_intake/requirements.txt \
+            -r adapters/link_intake/requirements-media.txt
       - name: Required suites
+        env:
+          LINK12_NATIVE_CORE: '1'
         run: |
           # Match hosted-runner file modes for synthetic service-permission fixtures.
           umask 0022

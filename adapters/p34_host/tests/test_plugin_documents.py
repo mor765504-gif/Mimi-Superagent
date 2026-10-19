@@ -10,6 +10,24 @@ from unittest.mock import patch
 
 
 class PluginDocumentsTests(unittest.TestCase):
+    def test_hook_warnings_keep_reason_and_type_without_exception_details(self):
+        plugin=importlib.import_module('deploy.hermes.plugins.default_ingress')
+        for error,reason in ((ValueError('wecom_chat_id_required'),'wecom_chat_id_required'),
+                             (RuntimeError('secret=do-not-log'),'ingress_failure')):
+            with patch.object(plugin,'session_value',return_value='default'), \
+                 patch.object(plugin,'identity',side_effect=error), \
+                 patch.object(plugin,'tool_names',return_value={'fixture':'research_public'}), \
+                 self.assertLogs(plugin.logger,level='WARNING') as logs:
+                self.assertIn('可信入口不可用',plugin.pre_llm_call('private text')['context'])
+                self.assertEqual(plugin.pre_tool_call('fixture',{})['action'],'block')
+            self.assertEqual(len(logs.output),2)
+            for hook,record in zip(('pre_llm_call','pre_tool_call'),logs.output):
+                self.assertIn(hook,record)
+                self.assertIn('exception='+type(error).__name__,record)
+                self.assertIn('reason='+reason,record)
+                self.assertNotIn('secret=',record)
+                self.assertNotIn('private text',record)
+
     def setUp(self):
         for p in (patch.object(socket.socket,'connect',side_effect=AssertionError('network forbidden')),
                   patch.object(socket,'getaddrinfo',side_effect=AssertionError('DNS forbidden'))):

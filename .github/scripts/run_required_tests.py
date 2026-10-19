@@ -21,6 +21,12 @@ REQUIRED = ['core/tests', 'adapters/tests', 'adapters/intelligence/tests', 'adap
             'adapters/resources/tests', 'adapters/subscriptions/tests', 'adapters/web_search/tests',
             'adapters/flight_compare/tests', 'adapters/secretary_school/tests', 'sre/tests',
             'engineering/parallel_control/tests']
+# Reviewed LINK12 leaves live outside adapters/tests. Select their affected
+# modules explicitly rather than silently expanding to unrelated leaf suites.
+REQUIRED += ['adapters/link_intake/tests/' + name + '.py' for name in (
+    'test_provider_claude_artifact', 'test_provider_gemini_canvas',
+    'test_x_acquisition', 'test_x_content', 'test_auxiliary_capture',
+    'test_av_review_regressions', 'test_av_auxiliary')]
 
 # OPTIONAL (live / private / real Hermes install): may skip in CI, but only with this reason.
 # (test id prefix, reason substring)
@@ -39,11 +45,24 @@ OPTIONAL = [
 ]
 
 
+def required_environment():
+    return dict(os.environ, PYTHONPATH=os.pathsep.join([str(ROOT), str(ROOT / 'core')]),
+                PYTHONDONTWRITEBYTECODE='1', LINK12_NATIVE_CORE='1')
+
+
+def discover_suite(suite):
+    # skipUnless is evaluated at import time, including direct --child calls.
+    os.environ['LINK12_NATIVE_CORE']='1'
+    path = ROOT / suite
+    pattern = path.name if path.is_file() else 'test*.py'
+    if path.is_file(): path = path.parent
+    top = str(ROOT) if (path / '__init__.py').exists() else None
+    return unittest.TestLoader().discover(str(path), pattern=pattern, top_level_dir=top)
+
+
 def _run_one(suite, out):
     """Child mode: discover and run one suite, write counts and skips as JSON."""
-    path = ROOT / suite
-    top = str(ROOT) if (path / '__init__.py').exists() else None
-    tests = unittest.TestLoader().discover(str(path), top_level_dir=top)
+    tests = discover_suite(suite)
     result = unittest.TextTestRunner(stream=sys.stderr, verbosity=1).run(tests)
     Path(out).write_text(json.dumps({
         'collected': tests.countTestCases(), 'run': result.testsRun,
@@ -56,7 +75,7 @@ def _allowed(test_id, reason):
 
 
 def main(suites):
-    env = dict(os.environ, PYTHONPATH=os.pathsep.join([str(ROOT), str(ROOT / 'core')]), PYTHONDONTWRITEBYTECODE='1')
+    env = required_environment()
     rows, bad = [], []
     for suite in suites:
         with tempfile.TemporaryDirectory() as tmp:
