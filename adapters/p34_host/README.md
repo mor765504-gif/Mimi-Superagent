@@ -176,7 +176,8 @@ Core socket transport 替换为同进程调用，无 provider 或生产消息）
 
 ```sh
 PYTHONDONTWRITEBYTECODE=1 \
-PYTHONPATH="$HOME/Documents/Workspace/control-plane/refs/hermes-agent-hk-20261017:core:." \
+HERMES_SOURCE_ROOT="$HOME/Documents/Workspace/control-plane/refs/hermes-agent-hk-20261017" \
+PYTHONPATH=core:. \
   ~/.hermes/hermes-agent/venv/bin/python -m unittest \
   adapters.p34_host.tests.test_gateway_session_snapshot -v
 ```
