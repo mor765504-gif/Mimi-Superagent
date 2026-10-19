@@ -27,6 +27,8 @@ REQUIRED += ['adapters/link_intake/tests/' + name + '.py' for name in (
     'test_provider_claude_artifact', 'test_provider_gemini_canvas',
     'test_x_acquisition', 'test_x_content', 'test_auxiliary_capture',
     'test_av_review_regressions', 'test_av_auxiliary')]
+REQUIRED += ['deploy/gha/tests/test_wecom_finalize.py',
+             'adapters/lark_status/tests/test_wecom_brief_render.py']
 
 # OPTIONAL (live / private / real Hermes install): may skip in CI, but only with this reason.
 # (test id prefix, reason substring)
