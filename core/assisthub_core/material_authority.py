@@ -36,11 +36,14 @@ class MaterialAuthority:
         self.closed = False
         from .manual_authority import ManualAuthority
         self.manual = ManualAuthority(self)
+        from .processing_authority import ProcessingAuthority
+        self.processing = ProcessingAuthority(self)
 
     def disconnect(self, connection):
         with self.lock:
             self.sources.pop(connection, None)
             self.manual.disconnect(connection)
+            self.processing.disconnect(connection)
             for grant in self.grants.values():
                 if grant['connection'] is connection:
                     grant['active'] = False; grant['generation'] += 1
@@ -53,6 +56,7 @@ class MaterialAuthority:
         with self.lock:
             self.closed = True
             self.manual.close()
+            self.processing.close()
             self.sources.clear(); self.grants.clear(); self.tickets.clear()
 
     @staticmethod
@@ -90,6 +94,8 @@ class MaterialAuthority:
                 raise AuthorityUnavailable('material_authority_unavailable')
             if operation in ('manual_issue', 'manual_check', 'manual_release', 'manual_revoke'):
                 return self.manual.call(operation, args, connection)
+            if operation in ('processing_begin', 'processing_check', 'processing_release', 'processing_revoke'):
+                return self.processing.call(operation, args, connection)
             if operation == 'challenge':
                 fields(args, ())
                 if connection not in self.sources:
