@@ -1,0 +1,378 @@
+"""B13 real persistent ports across daemon, HTTP, export, delivery and GC.
+
+Only the transport/build boundary is substituted. No fake authority/journal,
+public listener, Core write or external send is used.
+"""
+from datetime import datetime, timezone
+import hashlib
+import io
+import json
+from pathlib import Path
+import tempfile
+from types import SimpleNamespace
+import unittest
+from unittest.mock import Mock, patch
+from urllib.parse import urlsplit
+import zipfile
+
+from adapters.share_intake import __main__ as daemon, download_server, signer
+from adapters.share_intake.cache import SNAPSHOT_TTL, SnapshotStore
+from adapters.share_intake.delivery_recovery import recovery_plan, require_current
+from adapters.share_intake.link_host import LinkHost
+from adapters.share_intake.release_authority import (
+    ShareAuthorityState, ShareReleaseAuthority, ShareReceiptJournal, make_download_context)
+from adapters.share_intake.service import ShareIntake
+
+
+SECRET = b'local-real-authority-fixture-only'
+OWNER = 'configured-owner'
+TARGET = 'fixed-chat'
+REQUEST = 'original-request-uuid'
+
+
+class RealAuthorityFixture(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        # macOS /var is a symlink: the real module deliberately uses O_NOFOLLOW.
+        self.root = Path(temporary.name).resolve()
+        self.now = datetime.now(timezone.utc)
+        self.store = SnapshotStore(self.root)
+        self.raw = json.dumps({'events': [{'tStartMs': 1000, 'dDurationMs': 2000,
+                                          'segs': [{'utf8': 'Real B13 subtitle'}]}]}).encode()
+        self.source = self.file(self.raw, 'application/json')
+        self.sid = self.source['snapshot_id']
+        self.state = ShareAuthorityState(self.root / 'authority', principal=OWNER)
+        self.authority = ShareReleaseAuthority(self.state, store=self.store,
+            channels={'link': TARGET}, clock=lambda: self.now.timestamp())
+        self.journal = ShareReceiptJournal(self.root / 'receipts')
+        self.host = LinkHost.__new__(LinkHost)
+        self.host.release_authority = self.authority
+        self.host.receipt_journal = self.journal
+        self.host.article_node = None
+        self.share = SimpleNamespace(channels={'link': (object(), TARGET)},
+                                     _send=Mock(return_value='transport-receipt'))
+
+    def file(self, raw, mime):
+        digest = hashlib.sha256(raw).hexdigest()
+        material = dict(kind='original', sha256=digest, source_ref={'access': 'public'})
+        path = self.root / digest
+        path.write_bytes(raw)
+        meta = self.store.create_file(path, dict(material_ref=material, content_type=mime), self.now)
+        return dict(snapshot_id=meta['snapshot_id'], sha256=digest, size_bytes=len(raw),
+                    mime=mime, material_ref=material)
+
+    def delivery_binding(self):
+        return self.authority.binding_for(self.sid, operation='deliver',
+            destination=TARGET, idempotency_key=REQUEST)
+
+    def deliver(self):
+        return self.host._deliver(self.share, 'link', {'card': 'fixture'}, self.sid, REQUEST)
+
+    def issue_path(self):
+        # Trusted issuance and signer share one clock instant. The request
+        # callback may only consume this registry entry, never create a grant.
+        self.download_binding = self.authority.binding_for(self.sid, operation='download')
+        url, _ = signer.download_url('https://fixture.invalid', SECRET, self.sid, self.now)
+        parts = urlsplit(url)
+        return parts.path + '?' + parts.query
+
+    def http(self, path, *, context=None):
+        class Connection:
+            def __init__(self):
+                self.output = io.BytesIO()
+
+            def makefile(self, *args, **kwargs):
+                return io.BytesIO(('GET ' + path + ' HTTP/1.0\r\n'
+                                   'Host: fixture.invalid\r\n\r\n').encode())
+
+            def sendall(self, data):
+                self.output.write(data)
+
+        connection = Connection()
+        handler = download_server.make_http_handler(self.store, SECRET, now=lambda: self.now,
+            download_context=context or make_download_context(self.store, self.authority))
+        # Exercise actual request parsing, Handler.path and HTTP serialization,
+        # without requiring sockets in the worker sandbox.
+        with patch.object(download_server, 'download_response',
+                          side_effect=AssertionError('legacy fallback')):
+            handler(connection, ('127.0.0.1', 1234), object())
+        return connection.output.getvalue()
+
+    def assert_http(self, path, status, *, context=None):
+        response = self.http(path, context=context)
+        self.assertEqual(int(response.split(b' ', 2)[1]), status, response)
+        body = response.split(b'\r\n\r\n', 1)[1]
+        if status == 200:
+            self.assertEqual(body, self.raw)
+        else:
+            self.assertNotIn(self.raw, body)
+
+    def corrupt_state(self):
+        # A real on-disk read failure makes revocation() return None; do not
+        # mock revocation or replace its tri-state semantics.
+        (self.state.root / 'state.json').write_text('{unreadable-json', encoding='utf-8')
+        self.assertIsNone(self.state.revocation(self.sid, self.source['material_ref']))
+
+
+class RealMainAssemblyTests(RealAuthorityFixture):
+    def run_main(self, principal=OWNER, command='serve'):
+        core = Mock()
+        svc = ShareIntake(self.store, SECRET, 'https://fixture.invalid', core,
+                          channels=self.share.channels, now=lambda: self.now)
+        svc.link_host = LinkHost.__new__(LinkHost)
+        env = {'ASSISTHUB_CORE_SOCKET': str(self.root / 'core.sock'),
+               'SHARE_INTAKE_SOCKET': str(self.root / 'share.sock')}
+        if principal is not None:
+            env['SHARE_INTAKE_PRINCIPAL'] = principal
+        with patch.dict(daemon.os.environ, env, clear=True), \
+                patch.object(daemon.service, 'build', return_value=svc), \
+                patch.object(daemon, '_channels', return_value=self.share.channels), \
+                patch.object(download_server, 'serve') as serve, \
+                patch('sys.stderr', new_callable=io.StringIO) as stderr:
+            result = daemon.main([command])
+        return result, svc, serve, stderr.getvalue()
+
+    def test_main_assembles_real_state_authority_journal_and_download_context(self):
+        result, svc, serve, stderr = self.run_main()
+        self.assertEqual((result, stderr), (0, ''))
+        authority, journal = svc.link_host.release_authority, svc.link_host.receipt_journal
+        self.assertIsInstance(authority, ShareReleaseAuthority)
+        self.assertIsInstance(authority.state, ShareAuthorityState)
+        self.assertIsInstance(journal, ShareReceiptJournal)
+        self.assertEqual(authority.state.root, self.root / 'authority')
+        self.assertEqual(journal.root, self.root / 'receipts')
+        self.assertEqual(authority.state.principal, OWNER)
+        self.assertEqual(authority.channels, {'link': TARGET})
+        self.assertIs(authority.store, self.store)
+        self.assertEqual(svc.revocation_query, authority.state.revocation)
+        self.assertEqual(ShareAuthorityState(authority.state.root, principal=OWNER).current_epoch(),
+                         authority.state.current_epoch())
+        serve.assert_called_once()
+        self.assertEqual(serve.call_args.args, (svc, str(self.root / 'share.sock'), 8791))
+        authority.clock = lambda: self.now.timestamp()
+        self.authority = authority
+        self.assert_http(self.issue_path(), 200, context=serve.call_args.kwargs['download_context'])
+
+    def test_missing_or_empty_principal_fails_closed_for_serve_and_gc(self):
+        for command in ('serve', 'gc'):
+            for principal in (None, '', ' '):
+                with self.subTest(command=command, principal=principal):
+                    result, svc, serve, stderr = self.run_main(principal, command)
+                    self.assertEqual(result, 1)
+                    self.assertIn('release_authority_unavailable', stderr)
+                    serve.assert_not_called()
+                    svc.core.report_health.assert_not_called()
+                    self.share._send.assert_not_called()
+
+
+class RealDownloadTests(RealAuthorityFixture):
+    def test_authorized_snapshot_via_real_context_and_handler_is_200(self):
+        self.assert_http(self.issue_path(), 200)
+
+    def test_signed_but_unissued_locator_is_403(self):
+        url, _ = signer.download_url('https://fixture.invalid', SECRET, self.sid, self.now)
+        parts = urlsplit(url)
+        self.assert_http(parts.path + '?' + parts.query, 403)
+
+    def test_revoked_snapshot_is_403(self):
+        path = self.issue_path()
+        self.state.revoke(self.sid, reason='owner request')
+        self.assertIs(self.state.revocation(self.sid, self.source['material_ref']), True)
+        self.assert_http(path, 403)
+
+    def test_unknown_real_revocation_is_403(self):
+        path = self.issue_path()
+        self.corrupt_state()
+        self.assert_http(path, 403)
+
+    def test_rotated_epoch_invalidates_old_locator_and_binding(self):
+        path = self.issue_path()
+        old = self.download_binding
+        self.assertNotEqual(self.state.rotate_epoch(reason='restore'), old.epoch)
+        self.assertFalse(self.authority.authorize(old))
+        self.assert_http(path, 403)
+
+    def test_wrong_principal_binding_is_403(self):
+        path = self.issue_path()
+        real_context = make_download_context(self.store, self.authority)
+
+        def wrong_principal(handler):
+            binding, authority = real_context(handler)
+            return binding.with_changes(principal='other-owner'), authority
+
+        self.assert_http(path, 403, context=wrong_principal)
+
+    def test_unreadable_snapshot_payload_is_404(self):
+        path = self.issue_path()
+        (self.store.root / self.sid / 'original').unlink()
+        self.assert_http(path, 404)
+
+    def test_unreadable_snapshot_metadata_is_404(self):
+        path = self.issue_path()
+        (self.store.root / self.sid / 'meta.json').unlink()
+        self.assert_http(path, 404)
+
+
+class RealExportTests(RealAuthorityFixture):
+    def subtitles(self):
+        return self.host._export_subtitles(self.store, self.source, 'youtube')
+
+    def offline(self, asset):
+        module = SimpleNamespace(render_offline=Mock(return_value=dict(
+            html='<p>source</p><img src="assets/asset1.png">', missing_asset_ids=[])))
+        parsed = dict(source='fixture', source_snapshot_sha256=self.source['sha256'],
+            assets=[dict(candidate_id='image1', asset_id='asset1', role='content', kind='image')])
+        provider = SimpleNamespace(fetcher=SimpleNamespace(deadline=None),
+            validated_assets={'mapped-image': dict(sha256=asset['sha256'])})
+        complete = dict(required=['media'], missing_reasons=[], media=dict(expected=1))
+        return self.host._assemble_offline(module, parsed, complete, provider,
+            {'mapped-image': asset}, {'image1': 'mapped-image'}, self.store, self.source)
+
+    def test_real_binding_subtitles_guarded_success_then_revocation_refuses(self):
+        results = self.subtitles()
+        self.assertEqual({r['format'] for r in results}, {'srt', 'vtt'})
+        self.assertTrue(all('Real B13 subtitle' in r['text'] for r in results))
+        self.state.revoke(self.sid, reason='owner request')
+        with self.assertRaises(PermissionError):
+            self.subtitles()
+
+    def test_real_source_and_asset_bindings_offline_guarded_success(self):
+        asset = self.file(b'image fixture', 'image/png')
+        html, bundle, complete = self.offline(asset)
+        self.assertIn(b'<p>source</p>', html)
+        self.assertEqual(complete['offline_resource_count'], 1)
+        with zipfile.ZipFile(io.BytesIO(bundle)) as archive:
+            self.assertEqual(archive.read('assets/asset1.png'), b'image fixture')
+            self.assertEqual(archive.read('index.html'), html)
+
+    def test_offline_source_revocation_refuses(self):
+        asset = self.file(b'image fixture', 'image/png')
+        self.state.revoke(self.sid, reason='source removed')
+        with self.assertRaises(PermissionError):
+            self.offline(asset)
+
+    def test_offline_asset_revocation_refuses(self):
+        asset = self.file(b'image fixture', 'image/png')
+        self.state.revoke(asset['snapshot_id'], reason='asset removed')
+        with self.assertRaises(PermissionError):
+            self.offline(asset)
+
+
+class RealDeliveryTests(RealAuthorityFixture):
+    def test_real_ready_begin_require_send_confirm_in_order(self):
+        binding = self.delivery_binding()
+        self.assertEqual(recovery_plan(binding, receipts=self.journal,
+                                      authority=self.authority)['action'], 'ready')
+        self.assertEqual(self.journal.lookup(binding)['status'], 'absent')
+        events = []
+        begin, confirm = self.journal.begin, self.journal.confirm
+
+        def observe_begin(bound):
+            begin(bound)
+            self.assertEqual(self.journal.lookup(bound)['status'], 'pending')
+            events.append('begin')
+
+        def observe_require(authority, bound, **kwargs):
+            self.assertEqual(events, ['begin'])
+            require_current(authority, bound, **kwargs)
+            events.append('require_current')
+
+        def send(*args):
+            self.assertEqual(events, ['begin', 'require_current'])
+            events.append('send')
+            return 'transport-receipt'
+
+        def observe_confirm(bound, receipt_id):
+            self.assertEqual(events, ['begin', 'require_current', 'send'])
+            confirm(bound, receipt_id)
+            events.append('confirm')
+
+        self.share._send.side_effect = send
+        with patch.object(self.journal, 'begin', side_effect=observe_begin), \
+                patch('adapters.share_intake.link_host.require_current', side_effect=observe_require), \
+                patch.object(self.journal, 'confirm', side_effect=observe_confirm):
+            plan = self.deliver()
+        self.assertEqual(events, ['begin', 'require_current', 'send', 'confirm'])
+        self.assertEqual((plan['action'], plan['dispatched']), ('report_confirmed', True))
+        self.share._send.assert_called_once_with('link', {'card': 'fixture'}, REQUEST)
+        # Re-open the canonical journal to prove the receipt is persisted.
+        row = ShareReceiptJournal(self.journal.root).lookup(binding)
+        self.assertEqual(row, dict(status='confirmed', binding=binding.to_dict(),
+                                   receipt_id='transport-receipt'))
+
+    def test_same_key_confirmed_replay_never_resends_even_after_rotation_and_revoke(self):
+        self.assertEqual(self.deliver()['action'], 'report_confirmed')
+        original = self.journal.lookup(self.delivery_binding())
+        for rotate in (False, True):
+            if rotate:
+                self.state.rotate_epoch(reason='restore')
+                self.state.revoke(self.sid, reason='owner request')
+            plan = self.deliver()
+            self.assertEqual((plan['action'], plan['dispatched']), ('report_confirmed', False))
+            self.assertEqual(plan['receipt'], original)
+        self.share._send.assert_called_once()
+
+    def test_send_exception_persists_unknown_and_replay_only_reconciles(self):
+        self.share._send.side_effect = OSError('transport outcome uncertain')
+        binding = self.delivery_binding()
+        plan = self.deliver()
+        self.assertEqual((plan['action'], plan['dispatched']), ('reconcile', True))
+        row = ShareReceiptJournal(self.journal.root).lookup(binding)
+        self.assertEqual(row['status'], 'unknown')
+        self.assertEqual(row['binding'], binding.to_dict())
+        self.state.rotate_epoch(reason='restart')
+        plan = self.deliver()
+        self.assertEqual((plan['action'], plan['dispatched']), ('reconcile', False))
+        self.share._send.assert_called_once()
+
+    def test_epoch_rotation_after_begin_persists_unknown_with_zero_sends(self):
+        binding = self.delivery_binding()
+        begin = self.journal.begin
+
+        def rotate_after_begin(bound):
+            begin(bound)
+            self.assertEqual(self.journal.lookup(bound)['status'], 'pending')
+            self.state.rotate_epoch(reason='restore during delivery')
+
+        with patch.object(self.journal, 'begin', side_effect=rotate_after_begin):
+            plan = self.deliver()
+        self.assertEqual((plan['action'], plan['dispatched']), ('reconcile', False))
+        row = ShareReceiptJournal(self.journal.root).lookup(binding)
+        self.assertEqual((row['status'], row['reason']), ('unknown', 'PermissionError'))
+        self.assertEqual(row['binding'], binding.to_dict())
+        self.assertEqual(self.deliver()['action'], 'reconcile')
+        self.share._send.assert_not_called()
+
+
+class RealRevocationGCTests(RealAuthorityFixture):
+    def test_real_revocation_deletes_snapshot_and_preserves_state_and_receipts(self):
+        binding = self.delivery_binding()
+        self.journal.begin(binding)
+        self.state.revoke(self.sid, reason='owner request')
+        self.assertIs(self.state.revocation(self.sid, binding.material_ref), True)
+        self.assertEqual(self.store.gc(self.now, revocation_query=self.state.revocation), (1, []))
+        self.assertFalse(self.store.exists(self.sid))
+        self.assertIs(self.state.revocation(self.sid), True)
+        self.assertEqual(self.journal.lookup(binding)['status'], 'pending')
+        self.assertEqual(self.deliver()['action'], 'refused')
+        self.share._send.assert_not_called()
+
+    def test_real_unknown_revocation_retains_even_expired_bytes_but_cannot_send(self):
+        path = self.issue_path()
+        old = self.store.create(b'expired fixture', {}, self.now - SNAPSHOT_TTL)
+        self.corrupt_state()
+        deleted, failed = self.store.gc(self.now, revocation_query=self.state.revocation)
+        self.assertEqual(deleted, 0)
+        self.assertEqual(set(failed), {sid + ': revocation_unknown'
+                                      for sid in (self.sid, old['snapshot_id'])})
+        self.assertTrue(self.store.exists(self.sid))
+        self.assertTrue(self.store.exists(old['snapshot_id']))
+        self.assertEqual(self.store.payload(self.sid)[0], self.raw)
+        self.assert_http(path, 403)
+        self.assertEqual(self.deliver()['action'], 'refused')
+        self.share._send.assert_not_called()
+
+
+if __name__ == '__main__':
+    unittest.main()
