@@ -1,17 +1,19 @@
-"""Contract-only B10 consumer composition; NOT real Core issuer/RC evidence.
+"""Consumer unit/contract tests; NOT native consent or installed RC evidence.
 
-The dedicated issuer implementation/wire is absent from this worktree. The
-fixture below implements only the already frozen check_manual(selection) port;
-it must never be installed as a product authority or cited as native consent.
-No provider, external send, shared service assembly or Core ticket release.
+The contract-only fixture must never be installed as product authority. Transport
+unit tests mock replies; actual Core wire coverage is in the integration module.
 """
 from dataclasses import replace
 import json
+from unittest.mock import patch
 
 import pytest
 
+from assisthub_core.core_protocol import CoreClient, CoreSession
 from adapters.capability_contracts import EvidenceItem, MaterialRef
-from adapters.share_intake.core_manual_consumer import CoreManualConsumer
+from adapters.share_intake.core_manual_consumer import (
+    CoreManualAuthority, CoreManualConsumer, manual_selection_payload,
+)
 from adapters.share_intake.manual_selection import ManualSelection
 
 
@@ -177,3 +179,69 @@ def test_current_contract_authority_never_promotes_non_ok_producer(selected, sta
     candidate = replace(selected, evidence_status=status)
     issuer = ContractOnlyManualIssuer(candidate)
     assert_refused(CoreManualConsumer(authority=issuer).select_manual(candidate))
+
+
+@pytest.mark.parametrize('method,operation', [
+    ('check_manual', 'manual_check'), ('release_manual', 'manual_release')])
+@pytest.mark.parametrize('reply,expected', [
+    ({'allowed': True}, True), ({'allowed': False}, False),
+    ({'allowed': 1}, False), ({'allowed': 'true'}, False),
+    ({'allowed': {'allowed': True}}, False), ({}, False), (None, False)])
+def test_transport_exact_wire_and_boolean_only(selected, method, operation, reply, expected):
+    client = CoreClient('/unused-unit-socket')
+    source = CoreSession('/unused-unit-socket')
+    # Unit-only connection sentinel; this is not a live authority fixture.
+    source.connection = object()
+    authority = CoreManualAuthority(client=client, source=source, ticket='host-ticket')
+    with patch.object(client, 'material_authority', return_value=reply) as call:
+        assert getattr(authority, method)(selected) is expected
+    call.assert_called_once_with(operation, {
+        'ticket': 'host-ticket', 'selection': json.loads(identity(selected))})
+
+
+def test_transport_errors_are_redacted_and_closed_source_does_not_reconnect(selected):
+    client = CoreClient('/unused-unit-socket')
+    source = CoreSession('/unused-unit-socket')
+    source.connection = object()
+    authority = CoreManualAuthority(client=client, source=source, ticket='host-ticket')
+    with patch.object(client, 'material_authority', side_effect=EOFError('PRIVATE_DETAIL')):
+        for method in (authority.check_manual, authority.release_manual):
+            assert method(selected) is False
+    source.connection = None
+    with patch.object(client, 'material_authority') as call:
+        assert authority.check_manual(selected) is False
+        assert authority.release_manual(selected) is False
+        call.assert_not_called()
+
+
+@pytest.mark.parametrize('release', [False, 1, 'true', None, EOFError('PRIVATE_DETAIL')])
+def test_explicit_release_failure_never_returns_checked_payload(selected, release):
+    issuer = ContractOnlyManualIssuer(selected)
+    with patch.object(issuer, 'release_manual', create=True) as final:
+        if isinstance(release, Exception):
+            final.side_effect = release
+        else:
+            final.return_value = release
+        result = CoreManualConsumer(authority=issuer).select_manual_and_release(selected)
+        assert_refused(result)
+        assert 'PRIVATE_DETAIL' not in repr(result.to_dict())
+        final.assert_called_once_with(selected)
+    assert len(issuer.seen) == 2
+
+
+def test_pure_check_contract_stays_non_consuming_and_release_requires_port(selected):
+    issuer = ContractOnlyManualIssuer(selected)
+    consumer = CoreManualConsumer(authority=issuer)
+    assert consumer.select_manual(selected).status == 'ok'
+    assert_refused(consumer.select_manual_and_release(selected))
+    assert manual_selection_payload(selected) == json.loads(identity(selected))
+
+
+def test_invalid_selection_and_non_ok_result_do_not_release(selected):
+    issuer = ContractOnlyManualIssuer(selected)
+    with patch.object(issuer, 'release_manual', create=True) as final:
+        consumer = CoreManualConsumer(authority=issuer)
+        assert_refused(consumer.select_manual_and_release({'allowed': True}))
+        assert_refused(consumer.select_manual_and_release(
+            replace(selected, evidence_status='partial')))
+        final.assert_not_called()
