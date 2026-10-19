@@ -23,7 +23,8 @@ from assisthub_core.memory_service import MemoryService, bind_host_memory
 
 from adapters.share_intake import cards, contracts, download_server, extractor, mcp_server, service
 from adapters.share_intake.cache import SNAPSHOT_TTL, SnapshotStore
-from adapters.share_intake.release_authority import ShareAuthorityState, ShareReleaseAuthority
+from adapters.share_intake.release_authority import (
+    ShareAuthorityState, ShareReleaseAuthority, ShareReceiptJournal, make_download_context)
 from adapters.tests import share_intake_fixtures as f
 from adapters.tests.test_share_intake_analyzer import FIXTURE_REPLY, FakeChat
 
@@ -34,10 +35,12 @@ PAGE = f.share_html(f.MIXED)
 
 
 def share_intake(store, *args, **kwargs):
-    """Direct callers supply the same real issuance authority as the daemon."""
+    """Local contract fixture: real authority/journal, synthetic clock and senders."""
     state = ShareAuthorityState(store.root.parent / 'authority', principal='test-owner')
+    now = kwargs.get('now', service._now)
     authority = ShareReleaseAuthority(state, store=store, channels={
-        key: value[1] for key, value in kwargs.get('channels', {}).items()})
+        key: value[1] for key, value in kwargs.get('channels', {}).items()},
+        clock=lambda: now().timestamp())
     return service.ShareIntake(store, *args, authority=authority, **kwargs)
 
 
@@ -103,6 +106,70 @@ class ApplyTest(unittest.TestCase):
         self.assertEqual(out["status"], "ok")
         return out
 
+    def configure_channels(self, channels):
+        # Trusted test-host reconfiguration must update both consumers of the
+        # fixed destinations; changing the sender alone grants no permission.
+        self.svc.channels = channels
+        self.svc.authority.channels = {name: target for name, (_, target) in channels.items()}
+
+    def test_fixture_clock_mismatch_refuses_before_signing_or_sending(self):
+        self.svc.authority.clock = lambda: (NOW + SNAPSHOT_TTL).timestamp()
+        with patch('adapters.share_intake.signer.download_url') as sign:
+            out = self.svc.create(URL)
+        self.assertEqual((out['status'], out['reason']),
+                         ('refused', 'current_release_authority_unavailable'))
+        sign.assert_not_called()
+        self.assertEqual(self.lark.sent, [])
+        self.assertEqual(self.chat.calls, [])
+
+    def test_fixture_sender_change_does_not_grant_a_new_destination(self):
+        # Deliberately change only the consumer, leaving the host grant fixed.
+        self.svc.channels = {'secretary': (self.lark, 'unconfigured-target')}
+        out = self.create()
+        self.assertIs(out['cards_delivered'], False)
+        self.assertEqual(self.lark.sent, [])
+        self.assertEqual(list((self.tmp / 'si' / 'receipts').glob('*.json')), [])
+        self.configure_channels({'secretary': (self.lark, 'oc_x')})
+        self.assertIs(self.create()['cards_delivered'], True)
+        self.assertEqual(len(self.lark.sent), 2)
+
+    def test_fixture_restart_retains_unknown_and_confirmed_canonical_intents(self):
+        self.lark = FakeLark(None, 'om_proposals')
+        self.configure_channels({'secretary': (self.lark, 'oc_x')})
+        out = self.create()
+        self.assertIs(out['cards_delivered'], False)
+        sid = out['snapshot']['snapshot_id']
+        journal = ShareReceiptJournal(self.tmp / 'si' / 'receipts')
+        bindings = [self.svc.authority.binding_for(sid, operation='deliver',
+            destination='oc_x', idempotency_key=prefix + sid) for prefix in ('si-dl-', 'si-pr-')]
+        self.assertEqual([journal.lookup(b)['status'] for b in bindings], ['unknown', 'confirmed'])
+        self.svc = share_intake(SnapshotStore(self.tmp / 'si'), SECRET, 'https://h.example', self.core,
+            channels={'secretary': (self.lark, 'oc_x')}, now=lambda: self.clock[0])
+        with patch.object(self.svc, '_send', wraps=self.svc._send) as send:
+            self.assertIsNone(self.svc._publish('secretary', cards.dismissed_card(), sid, 'si-dl-' + sid))
+            self.assertEqual(self.svc._publish('secretary', cards.dismissed_card(), sid, 'si-pr-' + sid),
+                             'om_proposals')
+        send.assert_not_called()
+        self.assertEqual(len(self.lark.sent), 2)
+        self.assertEqual([journal.lookup(b)['status'] for b in bindings], ['unknown', 'confirmed'])
+
+    def test_fixture_composition_requires_identical_authority_and_available_journal(self):
+        from types import SimpleNamespace
+        out = self.create()
+        sid = out['snapshot']['snapshot_id']
+        authority = self.svc.authority
+        other = ShareReleaseAuthority(authority.state, store=self.svc.store,
+            channels=authority.channels, clock=authority.clock)
+        journal = ShareReceiptJournal(self.tmp / 'si' / 'receipts')
+        self.svc.link_host = SimpleNamespace(release_authority=other, receipt_journal=journal)
+        with patch.object(self.svc, '_send', wraps=self.svc._send) as send:
+            self.assertIsNone(self.svc._publish('secretary', cards.dismissed_card(), sid, 'foreign-authority'))
+            self.svc.link_host.release_authority = authority
+            self.svc.link_host.receipt_journal = None
+            self.assertIsNone(self.svc._publish('secretary', cards.dismissed_card(), sid, 'missing-journal'))
+        send.assert_not_called()
+        self.assertEqual(len(self.lark.sent), 2)
+
     def test_create_gives_link_first_then_proposals_and_writes_nothing(self):
         out = self.create()
         self.assertIs(out["cards_delivered"], True)
@@ -138,7 +205,7 @@ class ApplyTest(unittest.TestCase):
                 return mid
 
         notifier = ReceiptNotifier(self.tmp / "outbox", source="share_intake-test")
-        self.svc.channels = {"secretary": (notifier, "owner")}
+        self.configure_channels({"secretary": (notifier, "owner")})
         original_read = Path.read_text
         def no_receipt_poll(path, *args, **kwargs):
             if path.name.endswith(".receipt.json"):
@@ -169,7 +236,7 @@ class ApplyTest(unittest.TestCase):
     def test_wecom_create_reuse_apply_and_dismiss_never_poll_receipts(self):
         from adapters.notify import WecomOutboxNotifier
         notifier = WecomOutboxNotifier(self.tmp / "outbox", source="share_intake-test")
-        self.svc.channels = {"secretary": (notifier, "owner")}
+        self.configure_channels({"secretary": (notifier, "owner")})
         original_read = Path.read_text
         def no_receipt_poll(path, *args, **kwargs):
             if path.name.endswith(".receipt.json"):
@@ -193,7 +260,7 @@ class ApplyTest(unittest.TestCase):
     def test_wecom_link_host_returns_without_delivery_and_releases_link_lock(self):
         from adapters.notify import WecomOutboxNotifier
         notifier = WecomOutboxNotifier(self.tmp / "outbox")
-        self.svc.channels = {"secretary": (notifier, "owner")}
+        self.configure_channels({"secretary": (notifier, "owner")})
         class Host:
             def create(host, url, channel, share):
                 mid = share._send(channel, cards.dismissed_card(), "link-test")
@@ -213,7 +280,7 @@ class ApplyTest(unittest.TestCase):
     def test_wecom_card_value_error_falls_back_to_text_and_confirmation_still_applies(self):
         from adapters.notify import WecomOutboxNotifier
         notifier = WecomOutboxNotifier(self.tmp / "outbox")
-        self.svc.channels = {"secretary": (notifier, "owner")}
+        self.configure_channels({"secretary": (notifier, "owner")})
         with patch("deploy.hermes.wecom_cards.share_card", side_effect=ValueError("too long")):
             out = self.create()
         self.assertTrue(out["cards_delivered"])
@@ -232,7 +299,7 @@ class ApplyTest(unittest.TestCase):
         pset = self.svc.store.read_json(out["snapshot"]["snapshot_id"], "proposals.json")
         pset["proposals"][0]["title"] = "长" * 4001
         notifier = WecomOutboxNotifier(self.tmp / "outbox")
-        self.svc.channels = {"secretary": (notifier, "owner")}
+        self.configure_channels({"secretary": (notifier, "owner")})
         mid = self.svc._send_proposals("secretary", pset, "oversized")
         fallback = json.loads((notifier.spool_dir/"new"/f"{mid}.json").read_text())
         self.assertIn("确认/调整/忽略", fallback["body"]["content"])
@@ -247,7 +314,7 @@ class ApplyTest(unittest.TestCase):
         for fail_companion in (False, True):
             with self.subTest(fail_companion=fail_companion):
                 notifier = WecomOutboxNotifier(self.tmp / str(fail_companion))
-                self.svc.channels = {"secretary": (notifier, "owner")}
+                self.configure_channels({"secretary": (notifier, "owner")})
                 out = self.create()
                 meta = self.svc.store.read_json(out["snapshot"]["snapshot_id"], "meta.json")
                 card_id = meta["proposals_message_id"]
@@ -324,7 +391,7 @@ class ApplyTest(unittest.TestCase):
 
     def test_download_card_failure_keeps_snapshot_and_confirmations_working(self):
         self.lark = FakeLark(RuntimeError("send failed"), "om_proposals")
-        self.svc.channels = {"secretary": (self.lark, "oc_x")}
+        self.configure_channels({"secretary": (self.lark, "oc_x")})
         out = self.create()
         meta = self.assert_snapshot_ready_without_writes(out)
         self.assertEqual((meta["download_message_id"], meta["proposals_message_id"]), (None, "om_proposals"))
@@ -341,7 +408,7 @@ class ApplyTest(unittest.TestCase):
 
     def test_proposals_card_failure_does_not_claim_complete_delivery(self):
         self.lark = FakeLark("om_download", RuntimeError("send failed"))
-        self.svc.channels = {"secretary": (self.lark, "oc_x")}
+        self.configure_channels({"secretary": (self.lark, "oc_x")})
         out = self.create()
         meta = self.assert_snapshot_ready_without_writes(out)
         self.assertEqual((meta["download_message_id"], meta["proposals_message_id"]), ("om_download", None))
@@ -354,13 +421,13 @@ class ApplyTest(unittest.TestCase):
                 self.svc.store = SnapshotStore(self.tmp / ("missing-%d" % index))
                 self.svc.authority.store = self.svc.store
                 self.svc.chat = FakeChat(FIXTURE_REPLY)
-                self.svc.channels = {"secretary": (FakeLark(*receipts), "oc_x")}
+                self.configure_channels({"secretary": (FakeLark(*receipts), "oc_x")})
                 out = self.create()
                 self.assert_snapshot_ready_without_writes(out)
                 self.assertIs(out["cards_delivered"], False)
 
     def test_no_channel_keeps_snapshot_and_analysis_success(self):
-        self.svc.channels = {}
+        self.configure_channels({})
         out = self.create()
         meta = self.assert_snapshot_ready_without_writes(out)
         self.assertEqual((meta["download_message_id"], meta["proposals_message_id"]), (None, None))
@@ -376,10 +443,17 @@ class ApplyTest(unittest.TestCase):
                  (None, "om_new_proposals", False), ("om_new_download", "", False),
                  ("om_new_download", "om_new_proposals", True))
         self.clock[0] = NOW + timedelta(minutes=1)
-        for download, proposals, delivered in cases:
+        baseline = self.tmp / 'restart-baseline'
+        shutil.copytree(self.tmp / 'si', baseline)
+        for index, (download, proposals, delivered) in enumerate(cases):
             with self.subTest(download=download, proposals=proposals):
+                # Independent restart scenarios retain the original authority,
+                # snapshots AND canonical receipts. UNKNOWN from one scenario
+                # must not be treated as authoritative absence by the next.
+                scenario = self.tmp / ('restart-%d' % index)
+                shutil.copytree(baseline, scenario)
                 self.lark = FakeLark(download, proposals)
-                self.svc = share_intake(SnapshotStore(self.tmp / "si"), SECRET, "https://h.example", self.core,
+                self.svc = share_intake(SnapshotStore(scenario), SECRET, "https://h.example", self.core,
                                                chat=self.chat, channels={"secretary": (self.lark, "oc_x")},
                                                fetch=lambda url, proxy: PAGE, now=lambda: self.clock[0])
                 out = self.create()
@@ -819,7 +893,7 @@ class ApplyTest(unittest.TestCase):
     def test_analysis_failure_card_send_failure_keeps_download_readable(self):
         self.svc.chat = FakeChat("nope", "still nope")
         self.lark = FakeLark("om_download", RuntimeError("send failed"))
-        self.svc.channels = {"secretary": (self.lark, "oc_x")}
+        self.configure_channels({"secretary": (self.lark, "oc_x")})
         out = self.create()
         self.assertEqual(out["analysis"]["status"], "failed")
         path = urlsplit(out["snapshot"]["download_url"])
@@ -933,7 +1007,8 @@ class CrossBoundarySmoke(unittest.TestCase):
                                           chat=FakeChat(FIXTURE_REPLY), fetch=lambda url, proxy: PAGE)
                 stop = threading.Event()
                 port = _free_port()
-                runner = threading.Thread(target=download_server.serve, args=(svc, si_sock, port, stop), daemon=True)
+                runner = threading.Thread(target=download_server.serve, args=(svc, si_sock, port, stop),
+                    kwargs={'download_context': make_download_context(svc.store, svc.authority)}, daemon=True)
                 runner.start()
                 _wait_for(si_sock)
 
