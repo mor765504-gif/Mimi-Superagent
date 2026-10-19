@@ -12,6 +12,8 @@ import sys
 import tempfile
 import unittest
 
+from adapters.secretary_school.tests.trusted_probe_fixture import system_probe_command
+
 REPO = Path(__file__).resolve().parents[3]
 
 
@@ -154,7 +156,7 @@ assert is_wecom(get_notifier(environ=wecom))
             core_turn_key_file=str(self.runtime/'turn.key'), owner='legacy', chat='chat',
             provider_env_file=str(self.runtime/'provider.env'),
             release=dict(root=str(self.runtime/'release'), targets={}, hermes_python='unavailable',
-                hermes_source='unavailable', tools=[], scenario_command=['/usr/bin/false']),
+                hermes_source='unavailable', tools=[], scenario_command=system_probe_command('false')),
             core=dict(db=str(self.root/'data/core.sqlite3'), blobs=str(self.root/'data/blobs'),
                 socket=str(self.runtime/'c.sock'), host_socket=str(self.runtime/'h.sock')),
             broker_socket=str(self.runtime/'b.sock'), usage_spool=str(self.runtime/'usage'),
