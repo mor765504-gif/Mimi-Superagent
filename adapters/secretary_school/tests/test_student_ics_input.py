@@ -425,6 +425,36 @@ class InProcessTests(InputFixture, ConsumerAssertions, unittest.TestCase):
                 self.assertEqual(result['gaps'],['student_input_recovery_evidence_invalid'])
                 ingest.assert_not_called();self.assertEqual(self.counts(),(0,0,0,0,0))
 
+    def test_receipt_rowid_regression_after_tail_deletion_fails_closed(self):
+        class Crash(BaseException): pass
+        self.assertEqual(self.call('rowid-seed')['status'],'ok')
+        self.write_ics(calendar(master(2)))
+        committed=[]
+        def commit_then_crash(envelope):
+            committed.append(self.store.ingest(envelope))
+            raise Crash()
+        with patch.object(self.core_client,'ingest',side_effect=commit_then_crash),self.assertRaises(Crash):
+            self.call('rowid-regression')
+        self.assertEqual(len(committed),1)
+        path,_=self._submission_log('rowid-regression');original=path.read_bytes()
+        submitted=json.loads(original);hw=submitted['receipt_rowid_hw']
+        self.assertGreaterEqual(hw,2)
+        with self.store._lock:
+            maximum=self.store.conn.execute('SELECT max(rowid) FROM receipts').fetchone()[0]
+            self.assertGreater(maximum,hw)
+            deleted=self.store.conn.execute('DELETE FROM receipts WHERE rowid>=?',(hw,)).rowcount
+            self.store.conn.commit()
+            self.assertGreaterEqual(deleted,2)
+            maximum=self.store.conn.execute('SELECT coalesce(max(rowid),0) FROM receipts').fetchone()[0]
+        self.assertLess(maximum,hw)  # Real DB regression; the durable journal is unchanged.
+        self.cold_restart();before=self.counts()
+        with patch.object(self.core_client,'ingest',side_effect=AssertionError('rowid regression ingest')) as ingest:
+            result=self.call('rowid-regression')
+        self.assertEqual(result['status'],'failed',result);self.assertIsNone(result['data'])
+        self.assertEqual(result['gaps'],['student_input_recovery_evidence_invalid'])
+        ingest.assert_not_called();self.assertEqual(self.counts(),before)
+        self.assertEqual(path.read_bytes(),original)
+
     def test_submit_log_fsync_crash_precedes_core_and_retries_unknown(self):
         import stat
         class Crash(BaseException): pass
