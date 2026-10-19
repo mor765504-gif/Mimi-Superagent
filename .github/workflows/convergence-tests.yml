@@ -73,7 +73,8 @@ jobs:
             -r adapters/secretary_school/requirements.txt \
             -r adapters/ebook_acquire/requirements.txt \
             -r adapters/share_intake/requirements.txt \
-            -r adapters/link_intake/requirements-media.txt
+            -r adapters/link_intake/requirements-media.txt \
+            -r .github/requirements-ci.txt
       - name: Required suites
         env:
           LINK12_NATIVE_CORE: '1'
