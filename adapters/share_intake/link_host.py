@@ -22,6 +22,7 @@ from adapters.link_intake.completeness import (plan_candidates,unknown_completen
     validate_completeness,required_complete,MAX_TOTAL_BYTES)
 from . import cards, signer
 from .cache import SnapshotMissing
+from .delivery_recovery import recovery_plan, require_current
 
 
 def derivation_receipt_data(data):
@@ -154,11 +155,12 @@ MESSAGES = {
 
 
 class LinkHost:
-    def __init__(self, fetcher, core, blob_root, retention_root, *, clock=None,media_backend=None,douyin_backend_factory=None,article_node=None,social_context=None):
+    def __init__(self, fetcher, core, blob_root, retention_root, *, clock=None,media_backend=None,douyin_backend_factory=None,article_node=None,social_context=None,release_authority=None,receipt_journal=None):
         self.fetcher, self.core = fetcher, core
         self.blob_root, self.retention_root = Path(blob_root), Path(retention_root)
         self.clock = clock or (lambda: datetime.now(timezone.utc))
         self.media_backend=media_backend
+        self.release_authority, self.receipt_journal = release_authority, receipt_journal
         if douyin_backend_factory is not None and not callable(douyin_backend_factory):raise ValueError('douyin_backend_factory_invalid')
         self.douyin_backend_factory=douyin_backend_factory
         from .article_runtime import configured_node
@@ -172,6 +174,59 @@ class LinkHost:
             raise ValueError('social_host_context_invalid')
         if not self.blob_root.is_absolute() or not self.blob_root.is_dir() or self.blob_root.resolve() != self.blob_root:
             raise ValueError('link_blob_root_invalid')
+
+    def _export_subtitles(self, store, file, source, *, deadline=None):
+        from .content_export import adopted_subtitles_guarded
+        if self.release_authority is None:
+            raise PermissionError('current_release_authority_unavailable')
+        binding = self.release_authority.binding_for(file['snapshot_id'], operation='export',
+                                                      content_sha256=file['sha256'])
+        return adopted_subtitles_guarded(store, file, source, deadline=deadline,
+                                         binding=binding, authority=self.release_authority)
+
+    def _assemble_offline(self, module, parsed, completeness, provider, candidate_files,
+                          positions, store, source):
+        from .content_export import assemble_offline_guarded
+        if self.release_authority is None:
+            raise PermissionError('current_release_authority_unavailable')
+        binding = self.release_authority.binding_for(source['snapshot_id'], operation='export',
+                                                      content_sha256=source['sha256'])
+        asset_bindings = {cid: self.release_authority.binding_for(file['snapshot_id'], operation='export')
+                          for cid, file in candidate_files.items()}
+        return assemble_offline_guarded(module, parsed, completeness, provider, candidate_files,
+            positions, store, binding=binding, authority=self.release_authority,
+            asset_bindings=asset_bindings, article_node=self.article_node)
+
+    def _deliver(self, share, channel, card, snapshot_id, request_uuid):
+        """One canonical intent, one dispatch attempt; uncertainty is lookup-only."""
+        authority, journal = self.release_authority, self.receipt_journal
+        try:
+            binding = authority.binding_for(snapshot_id, operation='deliver',
+                destination=share.channels[channel][1], idempotency_key=request_uuid)
+        except Exception:
+            return dict(action='refused', reason='current_release_authority_unavailable',
+                        dispatched=False, receipt=None)
+        plan = recovery_plan(binding, receipts=journal, authority=authority)
+        if plan['action'] != 'ready':
+            return plan
+        dispatched = False
+        try:
+            journal.begin(binding)
+            require_current(authority, binding, operation='deliver')
+            dispatched = True
+            receipt_id = share._send(channel, card, request_uuid)
+            if not isinstance(receipt_id, str) or not receipt_id.strip():
+                raise RuntimeError('delivery_outcome_unknown')
+            journal.confirm(binding, receipt_id)
+        except Exception as exc:
+            reason = type(exc).__name__
+            try:
+                journal.mark_unknown(binding, reason=reason)
+            except Exception:
+                reason = 'receipt_journal_unavailable'
+            return dict(action='reconcile', reason=reason, dispatched=dispatched, receipt=None)
+        return dict(action='report_confirmed', reason=None, dispatched=True,
+                    receipt=dict(receipt_id=receipt_id, binding=binding.to_dict(), status='confirmed'))
 
     def create(self, url, channel, share, *, requested_outputs=(),deadline=None):
         from .public_input import validate_link_input
@@ -245,10 +300,17 @@ class LinkHost:
                 resolve_original=resolve_original if narrow else None,
                 resolve_original_endpoint=resolve_original_endpoint))
         receipts, files, sends = [], [], []
+        def deliver(card, snapshot_id):
+            # Preserve the original transport UUID for the exact snapshot intent.
+            plan = self._deliver(share, channel, card, snapshot_id, 'si-dl-' + snapshot_id)
+            confirmed = plan['action'] == 'report_confirmed'
+            receipts.append(dict(phase='deliver', status='ok' if confirmed else 'unavailable',
+                                 snapshot_id=snapshot_id, **plan))
+            return plan['receipt']['receipt_id'] if confirmed else None
         derivation_complete=True
         completeness=None
         adopted_ids=set()
-        candidate_files={};content_document=None
+        candidate_files={};content_document=None;content_source=None
         try:
             if not any(p.can_handle(url) for p in providers.providers.values()):
                 return dict(status='unavailable', reason='unsupported_platform', message=MESSAGES['unsupported_platform'],
@@ -334,7 +396,7 @@ class LinkHost:
                     card=cards._card('📎 原始来源文件（未渲染）','blue',
                         '**%s**\n公开 Artifact 的原始来源 HTML；未渲染，外部资源未核实。\n\n[下载原始来源](%s)'%(cards._md(name),link))
                 retention.get(adopted.result, binding, 'export')
-                message_id = share._send(channel, card, 'si-dl-' + meta['snapshot_id'])
+                message_id = deliver(card, meta['snapshot_id'])
                 sends.append(bool(message_id))
                 files.append(dict(snapshot_id=meta['snapshot_id'], filename=name, mime=original.mime,
                     size_bytes=meta['size_bytes'], download_url=link,
@@ -351,9 +413,8 @@ class LinkHost:
                         files[-1].update(derived=True,representation='selected_media',
                             format_semantics='selected_download_format_may_be_merged')
                     elif artifact.get('content_kind')=='native_subtitle':
-                        from .content_export import adopted_subtitles
                         try:
-                            subtitles=adopted_subtitles(share.store,files[-1],resolution.source,deadline=deadline)
+                            subtitles=self._export_subtitles(share.store,files[-1],resolution.source,deadline=deadline)
                             for subtitle in subtitles:
                                 retention.get(adopted.result,binding,'export')
                                 filename=Path(name).stem+'.'+subtitle['format']
@@ -362,8 +423,8 @@ class LinkHost:
                                     representation='derived_subtitle',derived=True,derived_from=original.to_dict(),channel=channel),self.clock())
                                 dl,de=signer.download_url(share.public_base,share.secret,dm['snapshot_id'],self.clock())
                                 retention.get(adopted.result,binding,'export')
-                                sent=share._send(channel,cards._card('📄 字幕转换文件','blue',
-                                    '**%s**\n由原字幕转换；状态：%s。\n\n[下载文件](%s)'%(cards._md(filename),subtitle['status'],dl)),'si-dl-'+dm['snapshot_id'])
+                                sent=deliver(cards._card('📄 字幕转换文件','blue',
+                                    '**%s**\n由原字幕转换；状态：%s。\n\n[下载文件](%s)'%(cards._md(filename),subtitle['status'],dl)),dm['snapshot_id'])
                                 sends.append(bool(sent))
                                 files.append(dict(snapshot_id=dm['snapshot_id'],filename=filename,mime=subtitle['mime'],
                                     size_bytes=dm['size_bytes'],sha256=dm['content_sha256'],download_url=dl,
@@ -397,7 +458,7 @@ class LinkHost:
                     dc=cards._card('📄 文本转换文件','blue','**%s**\n由原文件提取文本；状态：%s。\n\n[下载文件](%s)' % (
                         cards._md(derived_name),derived.status,dl))
                     retention.get(adopted.result,binding,'export')
-                    did=share._send(channel,dc,'si-dl-'+dm['snapshot_id']);sends.append(bool(did))
+                    did=deliver(dc,dm['snapshot_id']);sends.append(bool(did))
                     files.append(dict(snapshot_id=dm['snapshot_id'],filename=derived_name,mime=dm['content_type'],
                         size_bytes=dm['size_bytes'],download_url=dl,
                         sha256=dm['content_sha256'],
@@ -411,25 +472,25 @@ class LinkHost:
                         completeness['missing_reasons']=list(dict.fromkeys(completeness['missing_reasons']+previous_missing))
                         if resolution.source in content_sources:
                             content_document=service.deriver.content_documents.get(original.sha256)
+                            content_source=candidate_files[candidate.candidate_id]
                         cm=share.store.create(json.dumps(data['canonical'],ensure_ascii=False,indent=2).encode(),
                             dict(source_type=resolution.source,title=resolution.title or resolution.source,
                                 display_filename=Path(name).stem+'-canonical.json',content_type='application/json',
                                 representation='derived_canonical',derived_from=original.to_dict(),channel=channel),self.clock())
                         retention.get(adopted.result,binding,'export')
                         cl,ce=signer.download_url(share.public_base,share.secret,cm['snapshot_id'],self.clock())
-                        cid=share._send(channel,cards._card('📄 对话结构文件','blue',
-                            '**%s**\n\n[下载文件](%s)'%(cards._md(cm['display_filename']),cl)),'si-dl-'+cm['snapshot_id'])
+                        cid=deliver(cards._card('📄 对话结构文件','blue',
+                            '**%s**\n\n[下载文件](%s)'%(cards._md(cm['display_filename']),cl)),cm['snapshot_id'])
                         sends.append(bool(cid))
                         files.append(dict(snapshot_id=cm['snapshot_id'],filename=cm['display_filename'],mime='application/json',
                             size_bytes=cm['size_bytes'],sha256=cm['content_sha256'],download_url=cl,
                             download_expires_at=datetime.fromtimestamp(ce,timezone.utc).isoformat(),
                             representation='derived_canonical',derived_from=original.to_dict(),delivery_message_id=cid))
             if content_document is not None:
-                from .content_export import assemble_offline
                 module,parsed=content_document
                 try:
-                    html,bundle,completeness=assemble_offline(module,parsed,completeness,provider,
-                        candidate_files,plan['positions'],share.store,article_node=self.article_node)
+                    html,bundle,completeness=self._assemble_offline(module,parsed,completeness,provider,
+                        candidate_files,plan['positions'],share.store,content_source)
                     exports=[('offline.zip',bundle,'application/zip','derived_bundle')]
                     # Resource-bearing HTML is an index inside the ZIP. Sending
                     # it alone would leave relative image/video paths broken.
@@ -439,11 +500,12 @@ class LinkHost:
                         retention.authorize(binding,resolution.to_dict(),'fetch')
                         filename=resolution.source+'-'+resolution.source_id+'-'+suffix
                         meta=share.store.create(raw,dict(source_type=resolution.source,title=resolution.title or resolution.source,
-                            display_filename=filename,content_type=mime,representation=representation,derived=True,channel=channel),self.clock())
+                            display_filename=filename,content_type=mime,representation=representation,derived=True,
+                            derived_from=content_source['material_ref'],channel=channel),self.clock())
                         link,exp=signer.download_url(share.public_base,share.secret,meta['snapshot_id'],self.clock())
                         retention.authorize(binding,resolution.to_dict(),'fetch')
-                        sent=share._send(channel,cards._card('📄 离线内容文件','blue',
-                            '**%s**\n\n[下载文件](%s)'%(cards._md(filename),link)),'si-dl-'+meta['snapshot_id'])
+                        sent=deliver(cards._card('📄 离线内容文件','blue',
+                            '**%s**\n\n[下载文件](%s)'%(cards._md(filename),link)),meta['snapshot_id'])
                         sends.append(bool(sent))
                         files.append(dict(snapshot_id=meta['snapshot_id'],filename=filename,mime=mime,
                             size_bytes=meta['size_bytes'],sha256=meta['content_sha256'],download_url=link,
@@ -491,8 +553,8 @@ class LinkHost:
                         representation=representation,channel=channel),self.clock())
                     link,exp=signer.download_url(share.public_base,share.secret,meta['snapshot_id'],self.clock())
                     retention.authorize(binding,resolution.to_dict(),'fetch')
-                    sent=share._send(channel,cards._card('📄 派生记录文件','blue',
-                        '**%s**\n\n[下载文件](%s)'%(filename,link)),'si-dl-'+meta['snapshot_id'])
+                    sent=deliver(cards._card('📄 派生记录文件','blue',
+                        '**%s**\n\n[下载文件](%s)'%(filename,link)),meta['snapshot_id'])
                     sends.append(bool(sent))
                     files.append(dict(snapshot_id=meta['snapshot_id'],filename=filename,mime='application/json',
                         size_bytes=meta['size_bytes'],sha256=meta['content_sha256'],download_url=link,

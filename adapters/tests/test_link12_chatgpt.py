@@ -22,6 +22,7 @@ from adapters.share_intake import download_server, mcp_server
 from adapters.share_intake.cache import SnapshotStore
 from adapters.share_intake.link_host import LinkHost
 from adapters.share_intake.service import ShareIntake
+from adapters.tests.share_authority_fakes import StoreShareAuthority, FakeReceipts, fake_http_download_context
 
 SECRET = b'x' * 32
 SHARE_ID = '680b42e5-09b0-8007-b1ba-9425db0caed8'
@@ -54,18 +55,22 @@ class _IntakeHarness(unittest.TestCase):
             server = CoreServer(root/'db', root/'blobs', root/'p.sock', host_socket_path=root/'h.sock')
         server.start(); self.addCleanup(server.stop)
         fetcher = SecureFetcher(stage, resolver=resolver, transport=transport)
+        snapshots = SnapshotStore(root/'cache')
+        authority = StoreShareAuthority(snapshots)
         host = LinkHost(fetcher, CoreClient(root/'h.sock'), root/'blobs', root/'refs',
                         media_backend=media_backend_factory(stage) if media_backend_factory else None,
-                        douyin_backend_factory=douyin_backend_factory,social_context=social_context,article_node=article_node)
-        share = ShareIntake(SnapshotStore(root/'cache'), SECRET, 'http://127.0.0.1',
-            CoreClient(root/'p.sock'), channels={'link': (LocalSink(), 'local-test')}, link_host=host, chat=chat)
+                        douyin_backend_factory=douyin_backend_factory,social_context=social_context,article_node=article_node,
+                        release_authority=authority,receipt_journal=FakeReceipts())
+        share = ShareIntake(snapshots, SECRET, 'http://127.0.0.1',
+            CoreClient(root/'p.sock'), channels={'link': (LocalSink(), 'local-test')}, link_host=host, chat=chat, revocation_query=lambda sid, ref=None: False)
         self.share=share
         # A configured canonical path must not call the legacy fetcher.
         share._fetch = lambda *args: (_ for _ in ()).throw(AssertionError('legacy path bypass'))
         listener = socket.socket(); listener.bind(('127.0.0.1', 0))
         port = listener.getsockname()[1]; listener.close()
         stop = threading.Event(); sock = root/'si.sock'
-        runner = threading.Thread(target=download_server.serve, args=(share, str(sock), port, stop), daemon=True)
+        runner = threading.Thread(target=download_server.serve, args=(share, str(sock), port, stop),
+            kwargs={'download_context': fake_http_download_context(authority)}, daemon=True)
         runner.start()
         self.addCleanup(lambda: (stop.set(), runner.join(5)))
         for _ in range(100):

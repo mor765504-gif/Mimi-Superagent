@@ -156,20 +156,41 @@ class SnapshotStore:
     def expired(self, meta, now):
         return now >= datetime.fromisoformat(meta["expires_at"])
 
-    def gc(self, now):
-        """Delete snapshots older than SNAPSHOT_TTL. -> (deleted, failed). A snapshot whose
-        meta cannot be read is judged by its directory's mtime instead of being kept forever."""
+    def gc(self, now, *, revocation_query):
+        """Delete revoked or expired snapshots; unknown revocation keeps the bytes.
+
+        Without a query, retain the expiry policy but report the coverage gap.
+        Unreadable metadata uses directory mtime only for the expiry decision.
+        """
         deleted, failed = 0, []
         if not self.root.is_dir():
             return deleted, failed
         for path in self.root.iterdir():
             try:
+                meta = None
                 try:
                     meta = json.loads((path / "meta.json").read_text(encoding="utf-8"))
                     created = datetime.fromisoformat(meta["created_at"])
-                except (OSError, ValueError, KeyError):
+                except (OSError, ValueError, KeyError, TypeError):
                     created = datetime.fromtimestamp(path.stat().st_mtime, timezone.utc)
-                if now - created >= SNAPSHOT_TTL:
+                revoked = False
+                if revocation_query is None:
+                    failed.append("%s: revocation_query_missing" % path.name)
+                else:
+                    from .delivery_recovery import snapshot_material
+                    try:
+                        material = snapshot_material(meta) if isinstance(meta, dict) else None
+                    except (KeyError, TypeError, ValueError, PermissionError):
+                        material = None  # state can still revoke by snapshot ID
+                    try:
+                        revoked = revocation_query(path.name, material)
+                    except Exception as exc:
+                        failed.append("%s: revocation_query_%s" % (path.name, type(exc).__name__))
+                        continue
+                    if revoked is not True and revoked is not False:
+                        failed.append("%s: revocation_unknown" % path.name)
+                        continue
+                if revoked is True or now - created >= SNAPSHOT_TTL:
                     shutil.rmtree(path) if path.is_dir() else path.unlink()
                     deleted += 1
             except OSError as exc:

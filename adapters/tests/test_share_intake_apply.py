@@ -553,6 +553,7 @@ class ApplyTest(unittest.TestCase):
         sid, h = out["snapshot"]["snapshot_id"], out["analysis"]["proposal_set_hash"]
         self.clock[0] = NOW + SNAPSHOT_TTL
         self.assertEqual(self.svc.apply(sid, h)["reason"], "expired")
+        self.svc.revocation_query = lambda sid, material_ref=None: False
         self.assertEqual(self.svc.gc()["deleted"], 1)
         self.assertEqual(self.svc.apply(sid, h)["reason"], "expired")
         self.assertEqual(self.core.health[-1]["health"], "healthy")
@@ -562,7 +563,7 @@ class ApplyTest(unittest.TestCase):
         self.svc.heartbeat()
         self.assertEqual((self.core.health[-1]["health"], self.core.health[-1]["reason_code"]),
                          ("healthy", "no_gc_yet"))
-        self.svc.store.gc = lambda now: (0, ["si_0000000000000000"])
+        self.svc.store.gc = lambda now, *, revocation_query: (0, ["si_0000000000000000"])
         self.svc.gc()
         self.clock[0] = NOW + timedelta(minutes=5)
         self.svc.heartbeat()

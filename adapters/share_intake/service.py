@@ -59,11 +59,12 @@ class ShareIntake:
     means no cards are delivered there (Hermes then writes the answer itself)."""
 
     def __init__(self, store, secret, public_base, core, chat=None, channels=None,
-                 fetch=extractor.fetch_share, proxy=None, now=_now, link_host=None):
+                 fetch=extractor.fetch_share, proxy=None, now=_now, link_host=None, *, revocation_query=None):
         self.store, self.secret, self.public_base = store, secret, public_base
         self.core, self.chat = core, chat
         self.channels = {k: v for k, v in (channels or {}).items() if v and v[0] and v[1]}
         self._fetch, self._proxy, self._now = fetch, proxy, now
+        self.revocation_query = revocation_query
         self._health = ("healthy", "no_gc_yet", "running, first gc pending")
         # The threaded daemon shares this instance. Serialize the entire apply
         # read/validate/Core/persist sequence, including the store's fixed temp
@@ -443,7 +444,7 @@ class ShareIntake:
         """Delete expired snapshots; a deletion that fails degrades this adapter's health
         (an optional component), it never turns Core red."""
         now = self._now()
-        deleted, failed = self.store.gc(now)
+        deleted, failed = self.store.gc(now, revocation_query=self.revocation_query)
         self._health = (("degraded", "gc_failed", "could not delete %d expired snapshot(s)" % len(failed)) if failed
                         else ("healthy", "ok", "gc ok, %d deleted" % deleted))
         self._report_health(now)
