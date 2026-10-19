@@ -92,9 +92,30 @@ class Platform(Enum):
 
 
 class StudentNativeIdentityTests(unittest.TestCase):
+    def prepare_pin(self):
+        # The historical /tmp fixture is incomplete on fresh hosts. Reconstruct
+        # the exact pin offline from local Git objects, never from live sources.
+        global PIN
+        previous_pin = PIN
+        self.pin_temp = tempfile.TemporaryDirectory(prefix='.b6-pin-', dir=HERE/'plugins/school_ingress/tests')
+        self.addCleanup(self.pin_temp.cleanup)
+        self.addCleanup(lambda: globals().__setitem__('PIN', previous_pin))
+        PIN = Path(self.pin_temp.name)
+        repository = Path.home() / '.hermes/hermes-agent'
+        for relative in TARGETS + ('gateway/platforms/event.py', 'gateway/session_identity.py',
+                'gateway/session_context.py', 'hermes_cli/commands.py', 'gateway/platforms/base.py', 'gateway/run.py'):
+            result = subprocess.run(['git', '-C', str(repository), 'show',
+                'c07501ec411b5364e5b12b7258c25a6a4c758545:' + relative],
+                stdin=subprocess.DEVNULL, capture_output=True, check=True)
+            target = PIN / relative; target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(result.stdout)
+
     def setUp(self):
-        self.tmp=tempfile.TemporaryDirectory(prefix='U-native-terminal-',dir=STATE)
+        self.prepare_pin()
+        self.tmp=tempfile.TemporaryDirectory(prefix='U-native-terminal-',dir=STATE if STATE.is_dir() else '/tmp')
         self.addCleanup(self.tmp.cleanup);self.root=Path(self.tmp.name).resolve()
+        self.code_temp=tempfile.TemporaryDirectory(prefix='.b6-native-',dir=HERE/'plugins/school_ingress/tests')
+        self.addCleanup(self.code_temp.cleanup);self.code_root=Path(self.code_temp.name)
         self.trace=[];self.effects=[];self.sent=[];self.agent_calls=[]
         modules={name:ModuleType(name) for name in ('gateway','gateway.session','gateway.platforms',
             'gateway.platforms.base','gateway.run','hermes_cli','hermes_cli.plugins','hermes_cli.lifecycle',
@@ -254,6 +275,8 @@ class StudentNativeIdentityTests(unittest.TestCase):
             if event.text.startswith('student ') or event.text.startswith('/'):return await self.runner._handle_message(event)
         self.feishu_adapter._handle_message_with_guards=native_entry
         self.namespace=namespace
+        # Installer assertions need source fixtures, not a listening Core/broker.
+        if self._testMethodName.startswith('test_installer_'):return
         from assisthub_core import admin_cases,server,store
         for module in (admin_cases,server,store):
             self.assertEqual(Path(module.__file__).resolve(),REPO/'core/assisthub_core'/(module.__name__.rsplit('.',1)[-1]+'.py'))
@@ -648,7 +671,7 @@ class StudentNativeIdentityTests(unittest.TestCase):
         self.assertEqual(len(self.cases()),1);self.assertEqual(self.agent_calls,[])
 
     def copied_pin(self):
-        root=self.root/('native-'+str(len(list(self.root.glob('native-*')))))
+        root=self.code_root/('native-'+str(len(list(self.code_root.glob('native-*')))))
         for relative in TARGETS:
             target=root/relative;target.parent.mkdir(parents=True,exist_ok=True);shutil.copyfile(PIN/relative,target)
         return root
@@ -663,6 +686,7 @@ class StudentNativeIdentityTests(unittest.TestCase):
         (root/TARGETS[3]).write_text((root/TARGETS[3]).read_text()+'\n# drift\n')
         with self.assertRaises(ValueError):self.patcher.install(root)
         self.assertEqual((root/TARGETS[0]).read_bytes(),original[TARGETS[0]])
+
 
     def test_installer_rollback_refuses_current_or_backup_drift(self):
         root=self.copied_pin();self.patcher.install(root)
@@ -712,6 +736,281 @@ class StudentNativeIdentityTests(unittest.TestCase):
         with self.assertRaises(ValueError):self.patcher.patched_source(TARGETS[1],patched.replace('student-identity-v1','student-identity-v99'))
         root=self.copied_pin();(root/TARGETS[0]).write_text(self.patcher.patched_source(TARGETS[0],(root/TARGETS[0]).read_text()))
         with self.assertRaises(ValueError):self.patcher.install(root,check=True)
+
+
+
+
+class WecomAdapterIdentityTests(unittest.TestCase):
+    SNAPSHOT = Path.home() / 'Documents/Workspace/control-plane/refs/hermes-agent-hk-20261017'
+    TARGET = 'plugins/platforms/wecom/adapter.py'
+
+    def setUp(self):
+        self.patcher = load(HERE / 'patch_hermes_student_identity.py', 'b6_wecom_patcher')
+        self.source = (self.SNAPSHOT / self.TARGET).read_text()
+
+    def test_snapshot_patch_idempotence_and_body_drift_refusal(self):
+        result = self.patcher.patched_source(self.TARGET, self.source)
+        self.assertEqual(self.patcher.patched_source(self.TARGET, result), result)
+        self.assertIn('async def _student_enqueue_text_locked(', result)
+        with self.assertRaises(ValueError):
+            self.patcher.patched_source(self.TARGET, self.source + '\n# drift\n')
+        with self.assertRaises(ValueError):
+            self.patcher.patched_source(self.TARGET, result.replace('await self.handle_message(event)', 'pass', 1))
+
+    def adapter(self, arrivals):
+        namespace = dict(asyncio=asyncio, logger=logging.getLogger('b6-wecom'),
+                         MessageType=SimpleNamespace(TEXT='text', PHOTO='photo', DOCUMENT='document', VOICE='voice'), MessageEvent=SimpleNamespace,
+                         datetime=datetime, timezone=__import__('datetime').timezone, re=__import__('re'))
+        leaf = [n for n in ast.parse(self.source).body if isinstance(n, ast.FunctionDef) and
+                n.name in ('_dict_or_empty', '_content_of')]
+        exec(compile(ast.fix_missing_locations(ast.Module(body=[ast.ImportFrom(module='__future__',
+            names=[ast.alias(name='annotations')], level=0), *leaf], type_ignores=[])), '<native-wecom-leaf>', 'exec'), namespace)
+        base_source = (self.SNAPSHOT / 'gateway/platforms/base.py').read_text()
+        append = next(n for n in ast.parse(base_source).body if isinstance(n, ast.FunctionDef) and n.name == '_append_text')
+        exec(compile(ast.fix_missing_locations(ast.Module(body=[ast.ImportFrom(module='__future__',
+            names=[ast.alias(name='annotations')], level=0), append], type_ignores=[])), '<native-append>', 'exec'), namespace)
+        base = selected(base_source, 'BasePlatformAdapter', {'_enqueue_text_event', '_text_batch_delay_for',
+                        '_pop_text_batch', '_dispatch_text_batch'}, '<native-base>', namespace)
+        namespace['BatchBase'] = base
+        tree = ast.parse(self.patcher.patched_source(self.TARGET, self.source))
+        cls = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == 'WeComAdapter')
+        cls.bases = [ast.Name(id='BatchBase', ctx=ast.Load())]
+        names = {'_enqueue_text_event', '_flush_text_batch_now', '_flush_text_batch', '_text_batch_delay_for',
+                 '_on_message', '_extract_text', '_derive_message_type'}
+        cls.body = [n for n in cls.body if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and
+                    (n.name in names or n.name.startswith('_student_'))]
+        tree = ast.Module(body=[ast.ImportFrom(module='__future__', names=[ast.alias(name='annotations')], level=0), cls], type_ignores=[])
+        exec(compile(ast.fix_missing_locations(tree), '<patched-native-wecom>', 'exec'), namespace)
+        adapter = namespace['WeComAdapter']()
+        adapter._pending_text_batches = {}; adapter._pending_text_batch_tasks = {}
+        adapter._text_batch_delay_seconds = adapter._text_batch_split_delay_seconds = 3600
+        adapter._attachment_text_merge_delay_seconds = 3600; adapter._SPLIT_THRESHOLD = 99999
+        adapter._text_batch_key = lambda event: event.source.chat_id
+        adapter._drop_unresolved = lambda event: False
+        adapter.name = 'offline'
+        async def handle(event): arrivals.append((event, event.text, event.message_id))
+        adapter.handle_message = handle
+        return adapter
+
+    @staticmethod
+    def event(message_id, text, media=False):
+        return SimpleNamespace(text=text, message_id=message_id, source=SimpleNamespace(chat_id='private-chat'),
+            message_type='photo' if media else 'text', media_urls=['native.png'] if media else [],
+            media_types=['image/png'] if media else [], reply_to_text=None, reply_to_message_id=None)
+
+    def test_plain_student_plain_barrier_preserves_originals(self):
+        async def run():
+            arrivals = []; adapter = self.adapter(arrivals)
+            events = [self.event('one', 'before'), self.event('two', 'student case list admin {}'),
+                      self.event('three', 'after')]
+            for event in events: await adapter._enqueue_text_event(event)
+            await adapter._flush_text_batch_now('private-chat')
+            self.assertEqual([r[0] for r in arrivals], events)
+            self.assertEqual([r[2] for r in arrivals], ['one', 'two', 'three'])
+            for task in adapter._pending_text_batch_tasks.values(): task.cancel()
+        asyncio.run(run())
+
+    def test_attachment_student_slash_barriers_and_ordinary_merge(self):
+        async def run():
+            arrivals = []; adapter = self.adapter(arrivals)
+            photo = self.event('photo', '', media=True)
+            command = self.event('student', '/student case list admin {}')
+            await adapter._enqueue_text_event(photo); await adapter._enqueue_text_event(command)
+            self.assertEqual([r[0] for r in arrivals], [photo, command])
+            first = self.event('first', 'hello'); second = self.event('second', 'world')
+            await adapter._enqueue_text_event(first); await adapter._enqueue_text_event(second)
+            await adapter._flush_text_batch_now('private-chat')
+            self.assertEqual(len(arrivals), 3); self.assertIs(arrivals[-1][0], first)
+            self.assertIn('hello', arrivals[-1][1]); self.assertIn('world', arrivals[-1][1])
+            for task in adapter._pending_text_batch_tasks.values(): task.cancel()
+        asyncio.run(run())
+
+    def test_replayed_wecom_json_routes_unbatched_student_originals(self):
+        async def run():
+            arrivals=[];adapter=self.adapter(arrivals)
+            adapter._text_batch_delay_seconds=0
+            adapter._payload_req_id=lambda payload: ''
+            adapter._dedup=SimpleNamespace(is_duplicate=lambda msg_id:False)
+            adapter._admit_inbound=lambda *args:True  # Native intake policy is a separate boundary.
+            adapter._remember_chat_req_id=lambda *args:None
+            async def media(body):return body.get('media_urls',[]),body.get('media_types',[])
+            adapter._extract_media=media
+            adapter.build_source=lambda **kwargs:SimpleNamespace(platform=SimpleNamespace(value='wecom'),**kwargs)
+            for index,chat_type in enumerate(('single','group')):
+                payload={'body':{'msgid':'msg-'+str(index),'from':{'userid':'run-user'},
+                    'chatid':'private-chat','chattype':chat_type,'msgtype':'text',
+                    'text':{'content':('@Bot ' if chat_type=='group' else '')+'student case list admin {}'}}}
+                await adapter._on_message(payload)
+            self.assertEqual(len(arrivals),2)
+            self.assertEqual([r[0].source.chat_type for r in arrivals],['dm','group'])
+            self.assertEqual([r[0].source.user_id for r in arrivals],['run-user','run-user'])
+            self.assertEqual([r[0].source.message_id for r in arrivals],['msg-0','msg-1'])
+            self.assertTrue(all(r[1]=='student case list admin {}' for r in arrivals))
+        asyncio.run(run())
+
+    def test_timer_barrier_race_does_not_cancel_inflight_dispatch(self):
+        async def run():
+            arrivals=[];adapter=self.adapter(arrivals)
+            adapter._text_batch_delay_seconds=0
+            entered=asyncio.Event();release=asyncio.Event()
+            async def dispatch(event):
+                entered.set();await release.wait();arrivals.append(event.message_id)
+            adapter.handle_message=dispatch
+            await adapter._enqueue_text_event(self.event('first','before'))
+            await entered.wait()
+            boundary=asyncio.create_task(adapter._enqueue_text_event(self.event('second','student case list admin {}')))
+            await asyncio.sleep(0);self.assertFalse(boundary.done())
+            release.set();await boundary
+            self.assertEqual(arrivals,['first','second'])
+        asyncio.run(run())
+
+    def test_wecom_installer_check_idempotence_and_rollback(self):
+        temporary=tempfile.TemporaryDirectory(prefix='.b6-install-',dir=HERE/'plugins/school_ingress/tests')
+        self.addCleanup(temporary.cleanup);root=Path(temporary.name)
+        snapshot=self.SNAPSHOT
+        for name in TARGETS:
+            data=(snapshot/name).read_bytes()
+            target=root/name;target.parent.mkdir(parents=True,exist_ok=True);target.write_bytes(data)
+        relative='plugins/platforms/wecom/adapter.py'
+        path=root/relative;path.parent.mkdir(parents=True);path.write_bytes((snapshot/relative).read_bytes())
+        original={name:p.read_bytes() for name,p in ((name,root/name) for name in TARGETS+(relative,))}
+        self.patcher.install(root,platform='wecom',check=True)
+        self.assertFalse((root/self.patcher.BACKUP).exists())
+        self.patcher.install(root,platform='wecom')
+        self.assertEqual((root/TARGETS[0]).read_bytes(),original[TARGETS[0]])
+        installed=path.read_bytes();self.patcher.install(root,platform='wecom')
+        self.assertEqual(path.read_bytes(),installed)
+        self.patcher.rollback(root)
+        self.assertEqual({name:(root/name).read_bytes() for name in original},original)
+
+    def test_wecom_student_composes_new_stop_and_upgrades_old_stop(self):
+        stop = self.patcher._stop_reference()
+        snapshot = (self.SNAPSHOT / 'gateway/run_inbound.py').read_text()
+        upgraded = stop.patched_source(snapshot)
+        self.assertIn('("feishu", "lark", "wecom")', upgraded)
+        installed = self.patcher.patched_source('gateway/run_inbound.py', upgraded)
+        self.assertEqual(self.patcher.patched_source('gateway/run_inbound.py', installed), installed)
+        self.assertIn(stop.BLOCK, installed)
+        # The deployed v3 source must remain accepted by the Student installer.
+        prior = self.patcher.patched_source('gateway/run_inbound.py', snapshot)
+        self.assertEqual(self.patcher.patched_source('gateway/run_inbound.py', prior), prior)
+        self.assertEqual(stop.patched_source(prior), installed)
+
+    def test_installed_wecom_native_callback_signs_original_dm_once(self):
+        from deploy.hermes.plugins.school_ingress.tests.test_wecom_identity import WecomIdentityTests
+        from adapters.secretary_school.turn_auth import TurnSigner, TurnVerifier
+        from adapters.secretary_school.broker import BrokerClient
+        support = WecomIdentityTests()
+        support.setUp(); self.addCleanup(support.doCleanups)
+        plugin = support.plugins['school']
+        support.scope['SCHOOL_BROKER_SOCKET'] = '/synthetic/school.sock'
+        registry = ModuleType('hermes_cli.plugins')
+        registry.iter_hook_callbacks = lambda name: (plugin.pre_command,) if name == 'pre_command' else ()
+        namespace = dict(asyncio=asyncio, suppress=suppress)
+        source = self.patcher.patched_source('gateway/run_inbound.py',
+                         (self.SNAPSHOT / 'gateway/run_inbound.py').read_text())
+        native = selected(source, 'GatewayInboundMixin', set(), '<installed-wecom-inbound>', namespace)
+        runner = native()
+        runner._set_session_env = lambda ctx: support.session('school',
+            user_id=ctx.source.user_id, chat_id=ctx.source.chat_id, chat_type=ctx.source.chat_type,
+            message_id=ctx.source.message_id)
+        runner._clear_session_env = lambda tokens: None
+        calls = []
+        verifier = TurnVerifier(b'k' * 32, owner='run-user', chat='private-chat')
+        async def broker(client, operation, args, credential):
+            # The transport is a fixture. HMAC verification and original binding are real.
+            verified = verifier.verify(credential, operation, args)
+            calls.append((operation, args, verified))
+            return {'applied': False, 'reason': 'student_admin_grant_denied'}
+        event = support.event()
+        event.text = 'student case read admin fixture-case'
+        self.assertIsNone(plugin.pre_gateway_dispatch(event=event))
+        with patch.dict(sys.modules, {'hermes_cli.plugins': registry}), \
+             patch.object(plugin, 'signer', return_value=TurnSigner(b'k' * 32,
+                          owner='run-user', chat='private-chat')), \
+             patch.object(BrokerClient, 'call', broker):
+            for _ in range(2):
+                reply, state = asyncio.run(runner._hm_student_bound_callback(event, event.source, 'key'))
+                self.assertEqual(state, 'refused')
+            self.assertEqual(len(calls), 1)
+            self.assertEqual(calls[0][2], dict(sender='run-user', chat='private-chat',
+                profile='secretary-school', event_id='msg-1', text=event.text))
+            event.source.chat_type = 'group'
+            reply, state = asyncio.run(runner._hm_student_bound_callback(event, event.source, 'key'))
+            self.assertEqual(state, 'refused')
+            self.assertEqual(len(calls), 1)
+
+    def test_pre_b6_feishu_manifest_remains_rollbackable(self):
+        temporary=tempfile.TemporaryDirectory(prefix='.b6-legacy-',dir=HERE/'plugins/school_ingress/tests')
+        self.addCleanup(temporary.cleanup);root=Path(temporary.name)
+        repository=Path.home()/'.hermes/hermes-agent'
+        for name in TARGETS:
+            data=subprocess.run(['git','-C',str(repository),'show',self.patcher.PIN+':'+name],
+                stdin=subprocess.DEVNULL,capture_output=True,check=True).stdout
+            target=root/name;target.parent.mkdir(parents=True,exist_ok=True);target.write_bytes(data)
+        original={name:(root/name).read_bytes() for name in TARGETS}
+        # Produce the actual previous installer output, not an invented manifest.
+        old_source=subprocess.run(['git','-C',str(REPO),'show','955bae89a77dc8d0dd9a2ab16bfdfbc8eb506458:deploy/hermes/patch_hermes_student_identity.py'],
+            stdin=subprocess.DEVNULL,capture_output=True,text=True,check=True).stdout
+        old={'__file__':str(HERE/'patch_hermes_student_identity.py'),'__name__':'b6_previous_installer'}
+        exec(compile(old_source,old['__file__'],'exec'),old)
+        old['install'](root)
+        self.patcher.rollback(root)
+        self.assertEqual({name:(root/name).read_bytes() for name in TARGETS},original)
+
+    def test_exact_historical_installer_outputs_remain_rollbackable(self):
+        for revision,platform in (('955bae89a','feishu'),('52f126077','feishu'),
+                ('f89cb0d6e','feishu'),('52f126077','wecom')):
+            with self.subTest(revision=revision,platform=platform):
+                temporary=tempfile.TemporaryDirectory(prefix='b07-history-')
+                self.addCleanup(temporary.cleanup);root=Path(temporary.name)
+                names=TARGETS if platform=='feishu' else (self.TARGET,*TARGETS[1:])
+                for name in names:
+                    if platform=='wecom':data=(self.SNAPSHOT/name).read_bytes()
+                    else:
+                        data=subprocess.run(['git','-C',str(Path.home()/'.hermes/hermes-agent'),
+                            'show',self.patcher.PIN+':'+name],stdin=subprocess.DEVNULL,
+                            capture_output=True,check=True).stdout
+                    target=root/name;target.parent.mkdir(parents=True,exist_ok=True);target.write_bytes(data)
+                original={name:(root/name).read_bytes() for name in names}
+                source=subprocess.run(['git','-C',str(REPO),'show',
+                    revision+':deploy/hermes/patch_hermes_student_identity.py'],
+                    stdin=subprocess.DEVNULL,capture_output=True,text=True,check=True).stdout
+                old={'__file__':str(HERE/'patch_hermes_student_identity.py'),'__name__':'b07_historical_installer'}
+                exec(compile(source,old['__file__'],'exec'),old)
+                if platform=='feishu':old['install'](root)
+                else:old['install'](root,platform=platform)
+                installed={name:(root/name).read_bytes() for name in names}
+                self.patcher.rollback(root,check=True)
+                for name in names:self.assertTrue((root/name).read_bytes()==installed[name],name)
+                self.patcher.rollback(root)
+                for name in names:self.assertTrue((root/name).read_bytes()==original[name],name)
+
+    def test_rollback_rejects_mixed_historical_hash_and_native_commands(self):
+        temporary=tempfile.TemporaryDirectory(prefix='b07-mixed-history-')
+        self.addCleanup(temporary.cleanup);root=Path(temporary.name)
+        for name in TARGETS:
+            data=subprocess.run(['git','-C',str(Path.home()/'.hermes/hermes-agent'),
+                'show',self.patcher.PIN+':'+name],stdin=subprocess.DEVNULL,
+                capture_output=True,check=True).stdout
+            target=root/name;target.parent.mkdir(parents=True,exist_ok=True);target.write_bytes(data)
+        self.patcher.install(root)
+        path=root/'gateway/run_inbound.py'
+        mixed=path.read_text().replace(self.patcher.SCHOOL_PLUGIN_SHA256,
+            'e96ba0f99742111705e1dc989c8774abd37e80bf21631aeaef34035413d57874')
+        self.assertIn('STUDENT_NATIVE_COMMANDS',mixed);path.write_text(mixed)
+        manifest_path=root/self.patcher.BACKUP/'manifest.json'
+        manifest=json.loads(manifest_path.read_text())
+        manifest['files']['gateway/run_inbound.py']['installed']=hashlib.sha256(path.read_bytes()).hexdigest()
+        manifest_path.write_text(json.dumps(manifest))
+        before={str(p.relative_to(root)):p.read_bytes() for p in root.rglob('*') if p.is_file()}
+        for check in (True,False):
+            with self.subTest(check=check),self.assertRaisesRegex(ValueError,'student_backup_install_binding_invalid'):
+                self.patcher.rollback(root,check=check)
+            after={str(p.relative_to(root)):p.read_bytes() for p in root.rglob('*') if p.is_file()}
+            self.assertEqual(set(after),set(before))
+            for name in before:self.assertTrue(after[name]==before[name],name)
+
 
 
 if __name__=='__main__':unittest.main()

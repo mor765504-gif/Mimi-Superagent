@@ -210,13 +210,25 @@ LARK_STATUS_FILES = (
     'adapters/lark_status/card.py',
     'adapters/lark_status/views.py',
 )
-DISTRIBUTION_FILES = STUDENT_FILES + FOUNDATION_CORE_FILES + LARK_STATUS_FILES + (
+# Shared notification dependencies of both the Student gateway and status CLI.
+# Keep these separate from the fixed, previously accepted Student source baseline.
+NOTIFY_FILES = (
+    'adapters/notify/__init__.py',
+    'adapters/notify/factory.py',
+    'adapters/notify/lark.py',
+    'adapters/notify/outbox.py',
+    'adapters/notify/receipts.py',
+    'adapters/notify/webhook.py',
+)
+WECOM_CARD_FILES = ('deploy/hermes/wecom_cards.py',)
+DISTRIBUTION_FILES = (STUDENT_FILES + FOUNDATION_CORE_FILES + LARK_STATUS_FILES
+                      + NOTIFY_FILES + WECOM_CARD_FILES + (
     'deploy/hermes/plugins/school_ingress/__init__.py',
     'deploy/hermes/plugins/school_ingress/plugin.yaml',
     'deploy/hermes/patch_hermes_student_identity.py',
     'deploy/hermes/patch_hermes_school_stop.py',
     'deploy/hermes/patch_hermes_material_authority.py',
-)
+))
 
 
 def payload(root, profile):

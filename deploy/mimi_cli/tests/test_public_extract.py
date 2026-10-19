@@ -50,8 +50,15 @@ class PublicExtractTests(unittest.TestCase):
             'adapters/lark_status/card.py',
             'adapters/lark_status/views.py',
         )
-        from deploy.mimi_cli.payload import LARK_STATUS_FILES
+        from deploy.mimi_cli.payload import LARK_STATUS_FILES, NOTIFY_FILES, WECOM_CARD_FILES
         self.assertEqual(LARK_STATUS_FILES, expected_lark)
+        expected_dependencies = (
+            'adapters/notify/__init__.py', 'adapters/notify/factory.py',
+            'adapters/notify/lark.py', 'adapters/notify/outbox.py',
+            'adapters/notify/receipts.py', 'adapters/notify/webhook.py',
+            'deploy/hermes/wecom_cards.py',
+        )
+        self.assertEqual(NOTIFY_FILES + WECOM_CARD_FILES, expected_dependencies)
         result = check.extract_payload(REPO, self.destination, profile='synthetic')
         self.assertEqual(result['state'], 'extracted', result)
         self.assertEqual(tuple(n for n in result['relative_paths']
@@ -66,15 +73,18 @@ class PublicExtractTests(unittest.TestCase):
 import importlib, json, os
 from pathlib import PurePosixPath
 origins = {}
-for name in json.loads(os.environ['EXTRACT_EXPECTED_LARK']):
+for name in json.loads(os.environ['EXTRACT_EXPECTED_IMPORTS']):
     parts = PurePosixPath(name).with_suffix('').parts
     module = '.'.join(parts[:-1] if parts[-1] == '__init__' else parts)
     origins[name] = importlib.import_module(module).__file__
+from adapters.moodle_gateway.runtime import publisher_status
+assert publisher_status(environ={}) == 'unavailable'
+assert publisher_status(environ={'ASSISTHUB_NOTIFY_BACKEND': 'wecom'}) == 'configured'
 print(json.dumps(origins, sort_keys=True))
 '''], cwd=home, env=dict(PATH='/usr/bin:/bin', HOME=str(home), HERMES_HOME=str(home),
             TMPDIR=str(self.base), PYTHONDONTWRITEBYTECODE='1', PYTHONNOUSERSITE='1',
             PYTHONPATH=os.pathsep.join((str(self.destination/'core'), str(self.destination))),
-            EXTRACT_EXPECTED_LARK=json.dumps(expected_lark)),
+            EXTRACT_EXPECTED_IMPORTS=json.dumps(expected_lark + expected_dependencies)),
             stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=30)
         supplied = os.environ.get('MIMI_TEST_ARTIFACTS')
         if supplied:
@@ -84,7 +94,7 @@ print(json.dumps(origins, sort_keys=True))
                                                  '\nactual_exit_code='+str(child.returncode))
         self.assertEqual(child.returncode, 0, child.stdout+child.stderr)
         origins = json.loads(child.stdout)
-        self.assertEqual(set(origins), set(expected_lark))
+        self.assertEqual(set(origins), set(expected_lark + expected_dependencies))
         for name, origin in origins.items():
             self.assertEqual(Path(origin), self.destination/name)
         self.assertEqual(check.scan_extracted(self.destination, PATHS)['state'], 'scanned')

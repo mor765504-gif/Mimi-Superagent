@@ -92,6 +92,37 @@ access, snapshot/download bytes and exact-stage native parsing, then removes its
 temporary tree. It makes no external calls or Feishu sends. It does not test the
 systemd sandbox, real platforms, the public download endpoint or user receipt.
 
+For a new LINK12 candidate runtime, install the pinned host requirements into
+its own virtual environment. A borrowed package directory used by one local
+canary is not a deployment configuration:
+
+```bash
+python3.11 -m venv venv
+venv/bin/python -m pip install -r adapters/share_intake/requirements.txt
+# Optional host-owned media backend (also requires reviewed ffmpeg/ffprobe paths):
+venv/bin/python -m pip install -r adapters/link_intake/requirements-media.txt
+venv/bin/python -m pip check
+```
+
+The entry requirements include existing httpx/native document dependencies and
+content lxml/Pillow dependencies at fixed versions. The existing convergence CI
+installation also includes these files. `SHARE_INTAKE_MEDIA_BACKEND=ytdlp`
+enables the configured backend; the default remains off. Its generated metadata
+and manifest are explicitly derived downloads, separate from Core original
+adoption. Selected media may be merged into a chosen format; no raw source
+snapshot hash is asserted without an actual source capture. Global completeness
+uses source expectations and successfully adopted validated media, including
+missing music/images, backend failures and candidate limits. Local integration
+does not establish production installation or real playback acceptance.
+
+`SHARE_INTAKE_DOUYIN_BACKEND=public_guest` selects the separate reviewed native
+Douyin host wrapper; it defaults off. It uses one invocation-local original
+guest, transfers the actual validated page/detail wire, and only issues media
+from that confirmed detail. Missing guest context or shell-only pages issue no
+content success. The existing observed guest_context_missing live gate remains
+blocked; local fixtures do not establish real Douyin support. No browser or guest
+refresh fallback is enabled by this option.
+
 Activating the helper is a separate persistent capability change: install the
 reviewed unit and code over the current release while preserving its Moodle
 overlay; verify actual numeric IDs first. The helper runs as Core UID994/GID984,
@@ -134,6 +165,17 @@ Two windows, one service: 秘秘 (channel `secretary`) and the dedicated 「转�
 
 Hermes skills: [deploy/hermes/skills/share-intake](../../deploy/hermes/skills/share-intake/SKILL.md) and [card](../../deploy/hermes/skills/card/SKILL.md). Card button clicks reach Hermes as `/card button {value}`, and the `card` skill is what picks them up. Every card also accepts a plain reply (「确认」「只加 1 和 3」「忽略」).
 
+With the WeCom outbox backend, delivery methods return after durable local
+enqueue, without waiting for receipts under the apply/link locks. The complete
+proposal companion is queued first, and its card carries `after=<companion id>`;
+the gateway enforces acknowledgement ordering and reports predecessor failures.
+If the WeCom card builder rejects an oversized proposal set, a short markdown
+message asks the user to reply 「确认/调整/忽略」 instead. Those replies use the same
+existing Hermes confirmation/adjustment/dismissal path and saved proposal hash;
+the fallback never writes Core automatically. For this backend the legacy
+`cards_delivered` field means all requested notifications were locally queued,
+including a text fallback, rather than remote acknowledgement or client delivery.
+
 ## Rules that hold whatever the model says
 
 - Nothing is written before the user confirms. A proposal never writes Core by itself.
@@ -145,7 +187,33 @@ Hermes skills: [deploy/hermes/skills/share-intake](../../deploy/hermes/skills/sh
 - Hermes only receives metadata, the link, proposal summaries with a short evidence quote (≤ 200 characters), and receipts. The full Markdown goes nowhere else: not into Hermes memory, not into Core context.
 - Only a hash of the share URL is kept beyond the snapshot. The URL itself lives only in `meta.json` for the snapshot's 24 h.
 
-## Conversion
+## Configured canonical intake (LINK12)
+
+With `LinkHost` configured, both ChatGPT MCP create tools use the #295
+turbo-stream parser through the existing fetch/adopt path. Discovery and adoption
+use the same verified HTML capture; Markdown and canonical JSON are derived from
+that original. Public Gemini/Claude snapshots use the same original/derivation
+boundary. Signed downloads preserve the declared Markdown/JSON content types.
+Hidden/internal content is handled by the platform parser; an exposed tool record
+is distinct from an internal model instruction. Full parser text stays out of MCP
+phase receipts.
+
+Completeness reports text/media/attachments separately, nullable expected/observed
+counts, the source snapshot hash, final artifacts and missing reasons. Wire/cover
+files alone do not prove complete content. The host budgets 32 logical content
+assets, two wire evidence assets and two covers, with exact-URL deduplication or
+explicit provider rendition/position hints. Overflow preserves acquired files and
+names omissions. Generic signature-only media remains unknown/partial until a
+real content/media validator proves the requested scope.
+
+ChatGPT's optional analysis and one repair share a 210-second create budget;
+acquisition consumes at most its existing 150-second phase allowance. Per-request
+remaining time does not mutate the shared model configuration. HTTP headers/body
+are bounded and socket-interrupted on deadline; OS DNS resolution is still an
+explicit unclosed hard-wall limit. An analysis failure leaves downloads available.
+Publication, production deployment and real Lark/device receipt are separate gates.
+
+## Legacy standalone conversion
 
 The page's embedded React Flight payload (or the older `__NEXT_DATA__`) is decoded and each visible user/assistant message becomes a `### User` / `### ChatGPT` section. Tables and code blocks are kept. Images and attachments are named, not downloaded. The following are never exported and cannot be switched on:
 - internal reasoning (`thoughts`, `reasoning_recap`)
@@ -155,14 +223,16 @@ The page's embedded React Flight payload (or the older `__NEXT_DATA__`) is decod
 
 The format knowledge follows [vl3c/ChatPeek](https://github.com/vl3c/ChatPeek) (checked at `661984c`). Its README says MIT, but the repository ships no LICENSE file or copyright line, so nothing is vendored. `extractor.py` is an independent stdlib implementation, and the test fixtures are synthetic pages built by `adapters/tests/share_intake_fixtures.py`.
 
-## Fetch safety
+## Legacy standalone fetch
 
 - `https` only, on an allowlisted host, with a `/share/<id>` path; credentials and ports in the link are refused.
 - The host must resolve only to public addresses.
 - Redirects are followed by hand, at most 3, and each target is re-checked.
-- Timeouts are 20 s, the page may be at most 8 MB, and there is one retry, only on 429, 5xx or network errors.
+- Timeouts are 20 s, the page may be at most 32 MB, and there is one retry, only on 429, 5xx or network errors.
 
-**chatgpt.com returns 403 to the VPS (Hong Kong).** Set `SHARE_INTAKE_HTTPS_PROXY` to an HTTP proxy in a supported region.
+Historical VPS access observations do not prove current reachability. Canonical
+intake uses `SecureFetcher` with per-hop public-address checks, numeric IP pinning
+and TLS verification, and does not add a proxy fallback for access failures.
 
 ## Failure semantics
 

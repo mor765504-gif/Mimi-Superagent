@@ -29,8 +29,9 @@ from urllib.parse import parse_qsl, urljoin, urlsplit, urlunsplit
 
 from ..contracts import Candidate, ContractError, LinkResolution, safe_url
 from ..contracts import LINK_TTL_SECONDS, SHARE_TTL_SECONDS
-from ..fetch import FetchError, SecureFetcher, VerifiedStage, fingerprint
+from ..fetch import FetchError, SecureFetcher, VerifiedStage, fingerprint,open_transport
 from ..locators import EphemeralLocators
+from ..reddit_content import parse_original,to_markdown,original_completeness,render_offline
 from adapters.link_intake.errors import ProviderResolutionError
 
 
@@ -572,6 +573,8 @@ class RedditProvider:
             raise ProviderResolutionError('unavailable') from None
 
     def _resolve(self, url, host_ctx):
+        if isinstance(host_ctx,Mapping) and host_ctx.get('capture_original') is True and self.page_format=='json':
+            return self._resolve_content(url,host_ctx)
         target = _target(url)
         if not isinstance(host_ctx, Mapping):
             raise RedditResolutionError('reddit_host_dependencies_required')
@@ -659,3 +662,45 @@ class RedditProvider:
         return LinkResolution('reddit', source_id, canonical, kind, title, author, published,
                               access, now.isoformat(),
                               (now + timedelta(seconds=SHARE_TTL_SECONDS)).isoformat(), candidates)
+
+    def _resolve_content(self,url,host_ctx):
+        target=_target(url);fetcher=self.fetcher or host_ctx.get('fetcher');locators=self.locators or host_ctx.get('locators')
+        if not isinstance(fetcher,SecureFetcher) or not isinstance(locators,EphemeralLocators):raise ValueError('reddit_host_dependencies_required')
+        clock=self.clock or host_ctx.get('clock') or fetcher.clock;now=_now(clock);end=now+timedelta(seconds=LINK_TTL_SECONDS)
+        source_id='t1_'+target.comment if target.comment else 't3_'+target.post
+        scope=host_ctx.get('reddit_comment_scope','loaded_snapshot')
+        page_url=target.canonical.rstrip('/')+'.json?raw_json=1&limit=100&depth=10'
+        reader=SecureFetcher(fetcher.root,resolver=fetcher.resolver,transport=fetcher.transport,clock=clock,
+            max_bytes=min(PAGE_MAX_BYTES,fetcher.max_bytes),max_redirects=fetcher.max_redirects,deadline=fetcher.deadline)
+        if reader.root_identity!=fetcher.root_identity:raise FetchError('staging_changed')
+        stage=reader.fetch(Candidate('inspect_reddit','web','application/json',None,'locator:inspection',end.isoformat()),page_url)
+        try:
+            raw=_read_page(reader,stage);parsed=parse_original(raw,source_id,comment_scope=scope,deadline=fetcher.deadline)
+            candidate=Candidate('source_json','text','application/json','source_json.json',locators.issue(page_url,end.isoformat()),end.isoformat())
+            candidates=[candidate];seen=set()
+            for asset in parsed['assets']:
+                if asset['asset_id'] in seen:continue
+                seen.add(asset['asset_id'])
+                if len(candidates)>=64:break
+                if not asset['url'] or not asset['mime']:continue
+                checked=_media_url(asset['url'],now)
+                if checked is None:continue
+                raw_url,expiry=checked
+                candidates.append(Candidate(asset['candidate_id'],asset['kind'],asset['mime'],asset['candidate_id']+'.'+asset['mime'].split('/')[1],
+                    locators.issue(raw_url,expiry.isoformat()),expiry.isoformat()))
+            resolution=LinkResolution('reddit',source_id,parsed['canonical_url'],'text' if len(candidates)==1 else 'web',_text(parsed['title']),_text(parsed['author']),None,
+                parsed['access'],now.isoformat(),(now+timedelta(seconds=SHARE_TTL_SECONDS)).isoformat(),tuple(candidates))
+            resolution.validate();fetcher.bind_capture(candidate,page_url,stage);stage=None
+            self._original_fetcher=fetcher;self._comment_scope=scope;self._resolved_content=(resolution,parsed)
+            return resolution
+        finally:
+            if stage is not None:reader.discard(stage)
+
+    def describe_candidates(self,resolution):
+        return {c.candidate_id:dict(asset_id=c.candidate_id,role='evidence' if c.candidate_id in ('source_json','source_html') else 'content',priority=100) for c in resolution.candidates}
+
+    def describe_original(self,resolution,candidate,stage):
+        if candidate.candidate_id!='source_json':return None
+        if resolution.source!='reddit' or candidate not in resolution.candidates:raise ValueError('reddit_original_binding_invalid')
+        return original_completeness(_read_page(self._original_fetcher or self.fetcher,stage),resolution.source_id,
+            comment_scope=getattr(self,'_comment_scope','loaded_snapshot'),deadline=(self._original_fetcher or self.fetcher).deadline)

@@ -47,7 +47,7 @@ class HostTests(unittest.IsolatedAsyncioTestCase):
         from assisthub_core.core_protocol import CoreClient
         self.bridge = IngressBridge(CoreClient('/unused'), identity={'owner':'owner','chat':'chat','profile':'default','scope':'default'},
                                     key=b'x'*32, state_dir=self.root/'ingress', scope_verifier=lambda scope:dict(self.services.scopes[scope]))
-        self.who = {'sender_id':'owner','chat_id':'chat','message_id':'event-1','profile':'default','platform':'lark'}
+        self.who = {'sender_id':'owner','chat_id':'chat','message_id':'event-1','profile':'default','platform':'lark','chat_type':'dm'}
 
     def envelope(self, tool, args, who=None):
         who=who or self.who

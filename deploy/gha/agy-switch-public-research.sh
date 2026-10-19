@@ -1,6 +1,6 @@
 # PR B: switch the public-research MCP (Hermes research_public) from codex/gpt-6-luna to agy
 # (Google AI Pro, gemini-3.8-flash-medium) with the existing DeepSeek fallback.
-# Order: backup -> new p34 release (only adapters/intelligence replaced, adapters/agy_gateway added) -> intelligence tests as the
+# Order: backup -> new p34 release (intelligence/gateway plus notification dependencies) -> intelligence tests as the
 # MCP user -> live agy call as the MCP user with the new env -> switch env + p34-code -> restart the
 # Hermes gateway (group membership is read at process start). Nothing is switched before the live call
 # passes; a failed restart restores env, pointer and gateway. Rollback later: agy-switch-rollback.sh.
@@ -19,7 +19,8 @@ echo "$BK"; grep -E '^LUNA_(PROVIDER|MODEL|REASONING_EFFORT|FALLBACK_MODEL)=' "$
 
 sec release
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
-tar -xzf "$SRC_TGZ" --no-same-owner -C "$T" adapters/intelligence adapters/agy_gateway
+tar -xzf "$SRC_TGZ" --no-same-owner -C "$T" adapters/intelligence adapters/agy_gateway \
+  adapters/notify adapters/lark_status deploy/hermes/wecom_cards.py
 for d in "$(dirname "$OLD")"/*-p34-agy; do   # unused releases from earlier aborted runs
   [ -d "$d" ] && [ "$d" != "$OLD" ] && [ "$d" != "$NEW" ] && { echo "remove unused $d"; rm -rf "$d"; }
 done
@@ -28,7 +29,10 @@ diff -rq "$OLD/adapters/intelligence" "$T/adapters/intelligence" | sed 's|'"$T"'
 echo "(differences above are the deployed intelligence change)"
 rm -rf "$NEW.tmp/adapters/intelligence" "$NEW.tmp/adapters/agy_gateway"
 cp -a "$T/adapters/intelligence" "$T/adapters/agy_gateway" "$NEW.tmp/adapters/"   # agy_gateway: test_agy fixtures
-chown -R --reference="$OLD" "$NEW.tmp"; chmod -R a+rX,go-w "$NEW.tmp/adapters/intelligence" "$NEW.tmp/adapters/agy_gateway"
+cp -a "$T/adapters/notify" "$T/adapters/lark_status" "$NEW.tmp/adapters/"
+install -d -m 0755 "$NEW.tmp/deploy/hermes"
+install -m 0644 "$T/deploy/hermes/wecom_cards.py" "$NEW.tmp/deploy/hermes/"
+chown -R --reference="$OLD" "$NEW.tmp"; chmod -R a+rX,go-w "$NEW.tmp/adapters/intelligence" "$NEW.tmp/adapters/agy_gateway" "$NEW.tmp/adapters/notify" "$NEW.tmp/adapters/lark_status" "$NEW.tmp/deploy/hermes/wecom_cards.py"
 rm -rf "$NEW"; mv -T "$NEW.tmp" "$NEW"
 
 sec "intelligence tests as $HUSER (production interpreter)"

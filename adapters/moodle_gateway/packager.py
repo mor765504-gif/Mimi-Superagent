@@ -14,7 +14,8 @@ from .limits import ORIGINAL_PART_MAX_BYTES
 
 class OriginalPackager:
     def __init__(self, material_reader, *, max_file_bytes=100*1024*1024,
-                 max_bundle_bytes=512*1024*1024, max_part_bytes=ORIGINAL_PART_MAX_BYTES):
+                 max_bundle_bytes=512*1024*1024, max_part_bytes=ORIGINAL_PART_MAX_BYTES, wecom=False):
+        self.wecom = wecom
         self.reader = material_reader
         self.file_limit, self.bundle_limit = max_file_bytes, max_bundle_bytes
         if type(max_part_bytes) is not int or not 0 < max_part_bytes <= ORIGINAL_PART_MAX_BYTES:
@@ -42,10 +43,12 @@ class OriginalPackager:
                 raise ValueError('Unsafe original name')
             seen.add(material.sha256)
             entry = (f'originals/{len(seen)}-{name}', data, material, ev)
-            if len(data) > self.part_limit:
+            if len(data) > self.part_limit and not self.wecom:
                 handoffs.append(self._handoff(entry, 'original_exceeds_upload_limit'))
             else:
                 originals.append(entry)
+        if self.wecom:
+            return self._build_wecom(bundle,originals,root)
         # Reserve the worst-case part counters before choosing file groups.
         # Manifest + ZIP headers are included in each size check, even if a
         # single intact original fits the raw limit but its archive does not.
@@ -108,6 +111,31 @@ class OriginalPackager:
             package = dict(package_ref='packages:'+sha, sha256=sha, bytes=sum(p['bytes'] for p in parts),
                            manifest={'external_handoff':handoffs})
         return dict(package, parts=parts, external_handoff=handoffs)
+
+    def _build_wecom(self,bundle,originals,root):
+        from .volumes import zip_volumes
+        # Keep every adopted original intact inside one recoverable archive.
+        # Oversized archives travel as independently readable chunk ZIPs rather
+        # than silently omitting a large original as on the legacy backend.
+        data, manifest=self._zip(bundle,originals,[],1,1)
+        volumes=zip_volumes(data,'moodle-originals.zip')
+        parts=[]
+        for number,(name,content,mime) in enumerate(volumes,1):
+            sha=hashlib.sha256(content).hexdigest()
+            fd,tmp=tempfile.mkstemp(prefix='.moodle-package-',dir=root)
+            try:
+                with os.fdopen(fd,'wb') as f:
+                    f.write(content);f.flush();os.fsync(f.fileno())
+                os.replace(tmp,root/('package-'+sha+'.zip'))
+            finally:
+                if os.path.exists(tmp):os.unlink(tmp)
+            parts.append(dict(package_ref='package:'+sha,sha256=sha,bytes=len(content),
+                number=number,total=len(volumes),manifest=manifest))
+        if len(parts)==1:package=dict(parts[0])
+        else:
+            sha=hashlib.sha256(json.dumps([(p['sha256'],p['bytes']) for p in parts],separators=(',',':')).encode()).hexdigest()
+            package=dict(package_ref='packages:'+sha,sha256=sha,bytes=sum(p['bytes'] for p in parts),manifest=manifest)
+        return dict(package,parts=parts,external_handoff=[])
 
     @staticmethod
     def _handoff(entry, reason):

@@ -157,7 +157,7 @@ if [[ -z "${WIRE_MM_SOURCE:-}" && -n "${SRC_TGZ:-}" ]]; then
   else
     [[ ! -e "$SOURCE" && ! -e "$SOURCE.tmp" ]]
     install -d -m 0755 "$SOURCE.tmp"
-    tar -xzf "$SRC_TGZ" --no-same-owner -C "$SOURCE.tmp" adapters core
+    tar -xzf "$SRC_TGZ" --no-same-owner -C "$SOURCE.tmp" adapters core deploy/hermes/wecom_cards.py
     printf '%s\n' "$SRC_REV" > "$SOURCE.tmp/.wire-rev"
     chown -R root:root "$SOURCE.tmp"
     chmod -R u=rwX,go=rX "$SOURCE.tmp"

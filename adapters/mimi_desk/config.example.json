@@ -1,0 +1,10 @@
+{
+  "timeout": 180,
+  "listener": {"host": "127.0.0.1", "port": 8642},
+  "profiles": {
+    "ai-daily": {"key_file": "/etc/assisthub-core/mimi-desk/ai-daily.key"},
+    "frugal": {"key_file": "/etc/assisthub-core/mimi-desk/frugal.key"},
+    "link-intake": {"key_file": "/etc/assisthub-core/mimi-desk/link-intake.key"},
+    "maint": {"key_file": "/etc/assisthub-core/mimi-desk/maint.key"}
+  }
+}

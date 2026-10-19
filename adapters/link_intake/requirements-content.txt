@@ -1,0 +1,2 @@
+# Pure parsing only. html2text 2025.4.15 and XHS modules are vendored with notices.
+lxml==6.1.1

@@ -109,6 +109,30 @@ print('INSTALLED_ORIGINS '+json.dumps(origins))
         self.assertFalse((self.root/'app/attendance/moodle/gateway/wire_cli.mjs').exists())
         self.assertEqual(self.receipt.read_bytes(), receipt_before)
 
+    def test_installed_gateway_notification_dependencies(self):
+        self.install()
+        self.installed_script('''
+import importlib
+from pathlib import Path
+import sys
+from adapters.moodle_gateway.runtime import publisher_status, runtime_factory
+from adapters.notify.factory import get_notifier, is_wecom
+app = Path(sys.argv[1])/'app'
+for name in ('adapters.notify.factory', 'adapters.notify.lark',
+             'adapters.notify.outbox', 'adapters.notify.receipts',
+             'adapters.notify.webhook', 'deploy.hermes.wecom_cards'):
+    assert Path(importlib.import_module(name).__file__).is_relative_to(app)
+assert publisher_status(environ={}) == 'unavailable'
+lark = dict(FEISHU_DOMAIN='lark', FEISHU_APP_ID='synthetic', FEISHU_APP_SECRET='synthetic')
+wecom = dict(ASSISTHUB_NOTIFY_BACKEND='wecom', ASSISTHUB_WECOM_OUTBOX='outbox')
+config = dict(core_socket='public.sock', core_host_socket='host.sock')
+for env in ({}, lark, wecom):
+    assert callable(runtime_factory(config, environ=env))
+assert publisher_status(environ=lark) == publisher_status(environ=wecom) == 'configured'
+assert get_notifier(environ={}, client=object(), chat_id='chat').backend == 'lark'
+assert is_wecom(get_notifier(environ=wecom))
+''', self.root)
+
     def runtime_inputs(self):
         self.install()
         self.runtime = self.base/'runtime'

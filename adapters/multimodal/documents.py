@@ -281,10 +281,12 @@ def _extract(data, kind):
 def parse_document(material_ref: MaterialRef, options, *, host_ctx) -> CapabilityResult:
     """Read native text first, returning derived EvidenceItem JSON in data.items.
 
-    Options may contain only language (nonblank string or null). Paths, parser
+    Options contain language (nonblank string or null) and an optional PDF
+    job_ref resume selector. Paths, parser
     callbacks, permissions and budgets belong exclusively to the trusted host.
     """
-    if (not isinstance(options, Mapping) or set(options) - {"language"}
+    if (not isinstance(options, Mapping) or set(options) - {"language", "job_ref"}
+            or ("job_ref" in options and (not isinstance(options["job_ref"], str) or not options["job_ref"].strip()))
             or (options.get("language") is not None and
                 (not isinstance(options["language"], str) or not options["language"].strip()))):
         return _result("failed", gaps=("invalid_document_options",))
@@ -320,6 +322,7 @@ def parse_document(material_ref: MaterialRef, options, *, host_ctx) -> Capabilit
             items.append(item)
         data = {**metadata, "parser": parser, "text": text, "items": [item.to_dict() for item in items]}
         if parser == 'pdf_native_and_ocr':
+            data['complete'] = not bool(gaps)
             data['ocr_pages_per_request'] = 3
         status = override_status or ("partial" if gaps else "ok")
         return CapabilityResult(status, data, tuple(item.evidence_id for item in items),

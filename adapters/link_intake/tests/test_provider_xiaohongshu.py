@@ -158,7 +158,7 @@ class XiaohongshuTests(unittest.TestCase):
         for value in (None, 7, '', URL.replace('xiaohongshu.com','xiaohongshu.com.evil.test'),
                       URL.replace('/explore/', '/user/profile/'), URL+'%2fsecret', URL+'?token=x',
                       URL.replace('https://','https://u:p@'), URL.replace('.com/', '.com:444/'),
-                      URL+'?xsec_token=RAW-SECRET', URL+'#view', URL+'?x=%0aheader'):
+                      URL+'?xsec_token=synthetic-public&token=forbidden', URL+'#view', URL+'?x=%0aheader'):
             with self.subTest(value=value):
                 self.assertIs(self.provider.can_handle(value), False)
         self.assertFalse(self.transport.calls)
@@ -230,7 +230,8 @@ class XiaohongshuTests(unittest.TestCase):
     def test_undefined_is_lexical_strings_unchanged_other_js_refused(self):
         body = state_page({'title':'undefined', 'desc':'Note'}).replace(b'"note": {', b'"unused":undefined,"note": {')
         self.assertEqual(self.resolution(body).title, 'undefined')
-        self.queue(body.replace(b'undefined,"note"', b'new Map([]),"note"'))
+        self.assertEqual(self.resolution(body.replace(b'undefined,"note"', b'new Map([]),"note"')).title, 'undefined')
+        self.queue(body.replace(b'undefined,"note"', b'new Map([[1,2]]),"note"'))
         self.failed(self.service.resolve(URL), 'unavailable', 'unsupported')
 
     def test_200_ambiguous_private_deleted_rate_login_fixtures(self):
@@ -304,7 +305,7 @@ class XiaohongshuTests(unittest.TestCase):
             self.assertEqual(self.service.read(adopted.result,lambda m:(self.root/'blobs'/m.blob_ref).read_bytes()),body)
         self.queue(b'fail',status=503)
         failed=self.service.fetch(r,[r.candidates[1].candidate_id])[0]
-        self.assertEqual(failed.status,'failed'); self.assertIsNone(failed.original)
+        self.assertEqual((failed.status,failed.reason),('unavailable','http_unavailable')); self.assertIsNone(failed.original)
         self.queue()
         fetched=self.service.fetch(r,['original_page'])[0]
         self.assertEqual(fetched.status,'ok')
