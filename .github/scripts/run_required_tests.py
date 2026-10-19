@@ -40,6 +40,7 @@ OPTIONAL = [
     ('adapters.secretary_school.tests.test_native_discovery.NativeDiscoveryTests.', 'P56_NATIVE_PYTHON/HERMES_SOURCE_ROOT not provided'),
     ('adapters.secretary_school.tests.test_runtime.RuntimeTests.test_official_four_page_pdf_cache_text_only_acceptance', 'private official material'),
     ('test_actual_socket.ActualHostSocketTests.test_configured_factory_and_actual_hermes_session_to_core', _HERMES),
+    ('test_gateway_session_snapshot.GatewaySessionSnapshotTests.', _HERMES),
     ('adapters.flight_compare.tests.test_native_local.NativeLocal.', 'requires installed Hermes interpreter'),
     ('adapters.flight_compare.tests.test_hermes_boundary.HermesBoundary.', 'installed Hermes PYTHONPATH'),
 ]
