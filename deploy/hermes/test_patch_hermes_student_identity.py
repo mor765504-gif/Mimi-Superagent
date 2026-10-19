@@ -922,6 +922,59 @@ class WecomAdapterIdentityTests(unittest.TestCase):
         self.patcher.rollback(root)
         self.assertEqual({name:(root/name).read_bytes() for name in TARGETS},original)
 
+    def test_exact_historical_installer_outputs_remain_rollbackable(self):
+        for revision,platform in (('955bae89a','feishu'),('52f126077','feishu'),
+                ('f89cb0d6e','feishu'),('52f126077','wecom')):
+            with self.subTest(revision=revision,platform=platform):
+                temporary=tempfile.TemporaryDirectory(prefix='b07-history-')
+                self.addCleanup(temporary.cleanup);root=Path(temporary.name)
+                names=TARGETS if platform=='feishu' else (self.TARGET,*TARGETS[1:])
+                for name in names:
+                    if platform=='wecom':data=(self.SNAPSHOT/name).read_bytes()
+                    else:
+                        data=subprocess.run(['git','-C',str(Path.home()/'.hermes/hermes-agent'),
+                            'show',self.patcher.PIN+':'+name],stdin=subprocess.DEVNULL,
+                            capture_output=True,check=True).stdout
+                    target=root/name;target.parent.mkdir(parents=True,exist_ok=True);target.write_bytes(data)
+                original={name:(root/name).read_bytes() for name in names}
+                source=subprocess.run(['git','-C',str(REPO),'show',
+                    revision+':deploy/hermes/patch_hermes_student_identity.py'],
+                    stdin=subprocess.DEVNULL,capture_output=True,text=True,check=True).stdout
+                old={'__file__':str(HERE/'patch_hermes_student_identity.py'),'__name__':'b07_historical_installer'}
+                exec(compile(source,old['__file__'],'exec'),old)
+                if platform=='feishu':old['install'](root)
+                else:old['install'](root,platform=platform)
+                installed={name:(root/name).read_bytes() for name in names}
+                self.patcher.rollback(root,check=True)
+                for name in names:self.assertTrue((root/name).read_bytes()==installed[name],name)
+                self.patcher.rollback(root)
+                for name in names:self.assertTrue((root/name).read_bytes()==original[name],name)
+
+    def test_rollback_rejects_mixed_historical_hash_and_native_commands(self):
+        temporary=tempfile.TemporaryDirectory(prefix='b07-mixed-history-')
+        self.addCleanup(temporary.cleanup);root=Path(temporary.name)
+        for name in TARGETS:
+            data=subprocess.run(['git','-C',str(Path.home()/'.hermes/hermes-agent'),
+                'show',self.patcher.PIN+':'+name],stdin=subprocess.DEVNULL,
+                capture_output=True,check=True).stdout
+            target=root/name;target.parent.mkdir(parents=True,exist_ok=True);target.write_bytes(data)
+        self.patcher.install(root)
+        path=root/'gateway/run_inbound.py'
+        mixed=path.read_text().replace(self.patcher.SCHOOL_PLUGIN_SHA256,
+            'e96ba0f99742111705e1dc989c8774abd37e80bf21631aeaef34035413d57874')
+        self.assertIn('STUDENT_NATIVE_COMMANDS',mixed);path.write_text(mixed)
+        manifest_path=root/self.patcher.BACKUP/'manifest.json'
+        manifest=json.loads(manifest_path.read_text())
+        manifest['files']['gateway/run_inbound.py']['installed']=hashlib.sha256(path.read_bytes()).hexdigest()
+        manifest_path.write_text(json.dumps(manifest))
+        before={str(p.relative_to(root)):p.read_bytes() for p in root.rglob('*') if p.is_file()}
+        for check in (True,False):
+            with self.subTest(check=check),self.assertRaisesRegex(ValueError,'student_backup_install_binding_invalid'):
+                self.patcher.rollback(root,check=check)
+            after={str(p.relative_to(root)):p.read_bytes() for p in root.rglob('*') if p.is_file()}
+            self.assertEqual(set(after),set(before))
+            for name in before:self.assertTrue(after[name]==before[name],name)
+
 
 
 if __name__=='__main__':unittest.main()
