@@ -10,6 +10,26 @@ from assisthub_core.core_protocol import CoreClient
 from . import extractor, service
 
 
+def _configure_release(svc, env):
+    # Missing implementation/configuration must never select legacy downloads.
+    from .release_authority import (ShareAuthorityState, ShareReleaseAuthority,
+                                    ShareReceiptJournal, make_download_context)
+    state = ShareAuthorityState(svc.store.root.parent / 'authority',
+                                principal=env['SHARE_INTAKE_PRINCIPAL'])
+    authority = ShareReleaseAuthority(state, store=svc.store,
+                                      channels={key: value[1] for key, value in svc.channels.items()})
+    journal = ShareReceiptJournal(svc.store.root.parent / 'receipts')
+    svc.authority = authority
+    svc.revocation_query = state.revocation
+    if svc.link_host is not None:
+        svc.link_host.release_authority = authority
+        svc.link_host.receipt_journal = journal
+    context = make_download_context(svc.store, authority)
+    if not callable(context):
+        raise ValueError('download_context_required')
+    return context
+
+
 def _channels():
     """Build Share Intake senders through the shared notification factory."""
     env = os.environ
@@ -61,11 +81,17 @@ def main(argv=None):
         return 0
     if command in ("serve", "gc"):
         svc = service.build(os.environ, CoreClient(os.environ["ASSISTHUB_CORE_SOCKET"]), channels=_channels())
+        try:
+            download_context = _configure_release(svc, os.environ)
+        except (ImportError, KeyError, ValueError, OSError) as exc:
+            print('release_authority_unavailable: %s' % type(exc).__name__, file=sys.stderr)
+            return 1
         if command == "gc":
             print(svc.gc())
             return 0
         from .download_server import serve
-        serve(svc, os.environ["SHARE_INTAKE_SOCKET"], int(os.environ.get("SHARE_INTAKE_HTTP_PORT") or 8791))
+        serve(svc, os.environ["SHARE_INTAKE_SOCKET"], int(os.environ.get("SHARE_INTAKE_HTTP_PORT") or 8791),
+              download_context=download_context)
         return 0
     print(__doc__, file=sys.stderr)
     return 2

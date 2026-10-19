@@ -22,6 +22,8 @@ from adapters.share_intake import download_server, mcp_server
 from adapters.share_intake.cache import SnapshotStore
 from adapters.share_intake.link_host import LinkHost
 from adapters.share_intake.service import ShareIntake
+from adapters.share_intake.release_authority import (
+    ShareAuthorityState, ShareReleaseAuthority, ShareReceiptJournal, make_download_context)
 
 SECRET = b'x' * 32
 SHARE_ID = '680b42e5-09b0-8007-b1ba-9425db0caed8'
@@ -37,6 +39,13 @@ def fixture_resolver(*args):
 
 
 class _IntakeHarness(unittest.TestCase):
+    def setUp(self):
+        # Keep every fixture under caller-owned scratch while AF_UNIX names
+        # stay below macOS's limit. Cleanup runs after all local servers stop.
+        previous = Path.cwd()
+        os.chdir(os.environ.get('TMPDIR', previous))
+        self.addCleanup(os.chdir, previous)
+
     def exercise(self, body, tool='link_intake_create', transport=None, chat=None, url=URL,
                  resolver=fixture_resolver,live=False,media_backend_factory=None,douyin_backend_factory=None,social_context=None,article_node=None):
         if live:
@@ -44,28 +53,35 @@ class _IntakeHarness(unittest.TestCase):
             self.assertTrue(callable(resolver))
             # Runtime dependencies must load before a real request is attempted.
             from adapters.share_intake.document_deriver import NativeDocumentDeriver
-        temp = tempfile.TemporaryDirectory(dir='/tmp', prefix='l12-')
+        temp = tempfile.TemporaryDirectory(prefix='l12-')
         self.addCleanup(temp.cleanup)
         root = Path(temp.name).resolve()
+        socket_root = Path(os.path.relpath(root))
         stage = root / 'stage'; stage.mkdir(mode=0o700)
         transport = transport or Transport()
         transport.responses.append(Response(body))
         with patch.dict(os.environ, {'ASSISTHUB_MATERIAL_STAGING_DIR': str(stage)}):
-            server = CoreServer(root/'db', root/'blobs', root/'p.sock', host_socket_path=root/'h.sock')
+            server = CoreServer(root/'db', root/'blobs', socket_root/'p.sock', host_socket_path=socket_root/'h.sock')
         server.start(); self.addCleanup(server.stop)
         fetcher = SecureFetcher(stage, resolver=resolver, transport=transport)
-        host = LinkHost(fetcher, CoreClient(root/'h.sock'), root/'blobs', root/'refs',
+        snapshots = SnapshotStore(root/'cache')
+        state = ShareAuthorityState(root/'authority', principal='local-test-owner')
+        authority = ShareReleaseAuthority(state, store=snapshots, channels={'link': 'local-test'})
+        journal = ShareReceiptJournal(root/'receipts')
+        host = LinkHost(fetcher, CoreClient(socket_root/'h.sock'), root/'blobs', root/'refs',
                         media_backend=media_backend_factory(stage) if media_backend_factory else None,
-                        douyin_backend_factory=douyin_backend_factory,social_context=social_context,article_node=article_node)
-        share = ShareIntake(SnapshotStore(root/'cache'), SECRET, 'http://127.0.0.1',
-            CoreClient(root/'p.sock'), channels={'link': (LocalSink(), 'local-test')}, link_host=host, chat=chat)
+                        douyin_backend_factory=douyin_backend_factory,social_context=social_context,article_node=article_node,
+                        release_authority=authority,receipt_journal=journal)
+        share = ShareIntake(snapshots, SECRET, 'http://127.0.0.1',
+            CoreClient(socket_root/'p.sock'), channels={'link': (LocalSink(), 'local-test')}, link_host=host, chat=chat, revocation_query=state.revocation, authority=authority)
         self.share=share
         # A configured canonical path must not call the legacy fetcher.
         share._fetch = lambda *args: (_ for _ in ()).throw(AssertionError('legacy path bypass'))
         listener = socket.socket(); listener.bind(('127.0.0.1', 0))
         port = listener.getsockname()[1]; listener.close()
-        stop = threading.Event(); sock = root/'si.sock'
-        runner = threading.Thread(target=download_server.serve, args=(share, str(sock), port, stop), daemon=True)
+        stop = threading.Event(); sock = socket_root/'si.sock'
+        runner = threading.Thread(target=download_server.serve, args=(share, str(sock), port, stop),
+            kwargs={'download_context': make_download_context(snapshots, authority)}, daemon=True)
         runner.start()
         self.addCleanup(lambda: (stop.set(), runner.join(5)))
         for _ in range(100):

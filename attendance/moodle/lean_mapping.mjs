@@ -72,7 +72,8 @@ export function createAssignmentSpooler({ spoolDir, importSpool, log = console.e
 export function moodleChangeEnvelopeArgs(change, observedAt) {
   const ref = change.object_ref;
   const kind = change.surface === "catalog" ? "moodle_catalog" : "moodle_object";
-  if (!ref || !Number.isFinite(Date.parse(observedAt)) || !/^[a-f0-9]{64}$/.test(change.sha256)) throw new TypeError("Identified Moodle change required");
+  const snapshotHash = typeof change.sha256 === "string" && /^[a-f0-9]{64}$/.test(change.sha256) ? `sha256:${change.sha256}` : change.sha256;
+  if (!ref || !Number.isFinite(Date.parse(observedAt)) || typeof snapshotHash !== "string" || snapshotHash.length !== 71 || !/^sha256:[a-f0-9]{64}$/.test(snapshotHash)) throw new TypeError("Identified Moodle change required");
   const namespace = { course_module: "cmid", assignment: "module_instance_id" }[ref.kind] || ref.kind;
   const quote = value => encodeURIComponent(String(value)).replace(/[!'()*]/g, char => `%${char.charCodeAt(0).toString(16).toUpperCase()}`);
   const identity = "gateway/" + [kind, ref.site_ref, ref.account_ref, ref.course_id, namespace, ref.object_id].map(quote).join("/");
@@ -83,7 +84,7 @@ export function moodleChangeEnvelopeArgs(change, observedAt) {
     source: "moodle", sourceEventId: identity, kind,
     payload: { content, scope_key: change.scope_key ?? null, previous_sha256: change.previous_sha256 ?? null,
       observed_at: observedAt, attempt_id: change.attempt_id ?? `${String(Date.parse(observedAt)).padStart(20, "0")}:${change.sha256}`,
-      snapshot_hash: change.sha256, parser_version: "g5/v1", coverage_gaps: change.coverage_gaps ?? [], evidence: change.evidence ?? [] },
+      snapshot_hash: snapshotHash, parser_version: "g5/v1", coverage_gaps: change.coverage_gaps ?? [], evidence: change.evidence ?? [] },
     observedAt, occurredAt: null,
   };
 }

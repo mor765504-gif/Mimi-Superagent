@@ -23,6 +23,7 @@ from adapters.link_intake.tests.test_provider_chatgpt import Transport, Response
 from adapters.share_intake.link_host import LinkHost, provider_registry, supported_url, _InvocationAuthority
 from adapters.share_intake.document_deriver import NativeDocumentDeriver
 from adapters.tests.test_link12_social_host import _SocialIntakeHarness
+from adapters.tests.share_authority_fakes import StoreShareAuthority, FakeReceipts
 
 
 class RichSourceContractTests(unittest.TestCase):
@@ -86,9 +87,11 @@ class RichSourceContractTests(unittest.TestCase):
                 self.assertEqual((domain, operation), ('materials', 'adopt_original'))
                 return store.adopt_original(stage, **args)
         core = StorePort(); transport = Transport(); transport.responses.append(Response(page()))
+        snapshots = SnapshotStore(self.root / 'cache')
         host = LinkHost(SecureFetcher(stage, resolver=lambda *a: ('93.184.216.34',), transport=transport),
-                        core, self.root / 'blobs', self.root / 'refs')
-        share = ShareIntake(SnapshotStore(self.root / 'cache'), b'x'*32, 'http://127.0.0.1',
+                        core, self.root / 'blobs', self.root / 'refs',
+                        release_authority=StoreShareAuthority(snapshots), receipt_journal=FakeReceipts())
+        share = ShareIntake(snapshots, b'x'*32, 'http://127.0.0.1',
             core, channels={'link': (LocalSink(), 'local-link')}, link_host=host)
         out = share.create(URL, 'link')
         markdown = next(file for file in out['files'] if file.get('representation') == 'derived_document')
