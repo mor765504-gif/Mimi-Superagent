@@ -3,10 +3,11 @@
 Only the transport/build boundary is substituted. No fake authority/journal,
 public listener, Core write or external send is used.
 """
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import hashlib
 import io
 import json
+import re
 from pathlib import Path
 import tempfile
 from types import SimpleNamespace
@@ -212,6 +213,142 @@ class RealDownloadTests(RealAuthorityFixture):
         path = self.issue_path()
         (self.store.root / self.sid / 'meta.json').unlink()
         self.assert_http(path, 404)
+
+
+class RealLinkHostIssuanceTests(RealAuthorityFixture):
+    def create(self, *, media=False, missing_authority=False):
+        from assisthub_core.store import Store
+        from adapters.link_intake.fetch import SecureFetcher
+        from adapters.link_intake.media_backend import MediaBackend, clean_metadata
+        from adapters.link_intake.tests.test_provider_chatgpt import Transport, Response
+        from adapters.link_intake.tests.test_x_acquisition import raw, ID
+
+        stage = self.root / 'stage'
+        stage.mkdir(mode=0o700)
+        core_store = Store(self.root / 'db', self.root / 'blobs')
+        self.addCleanup(core_store.close)
+        case = self
+
+        class CorePort:
+            def service(self, domain, operation, args):
+                case.assertEqual((domain, operation), ('materials', 'adopt_original'))
+                return core_store.adopt_original(stage, **args)
+
+        class SubtitleBackend(MediaBackend):
+            def run(self, url, source, task, *, deadline=None):
+                (task / 'subtitle.json').write_bytes(case.raw)
+                (task / 'metadata.json').write_text(json.dumps(clean_metadata(
+                    {'id': 'jNQXAC9IVRw', 'title': 'Fixture'}, url)))
+                return dict(phases=[], status='ok', representation='subtitles', captured_manifest=dict(
+                    source_snapshot_sha256=None, expected={'text': 1, 'media': 0, 'attachments': None},
+                    artifacts=[dict(axis='text', role='original', kind='text', mime='application/json',
+                        filename='subtitle.json', bytes=len(case.raw), sha256=hashlib.sha256(case.raw).hexdigest(),
+                        decode_status='ok', content_kind='native_subtitle', source='youtube',
+                        source_id='jNQXAC9IVRw', language='en', origin='native', cue_count=1)]))
+
+        transport = Transport()
+        transport.responses.append(Response(raw(), headers={'content-type': 'application/json'}))
+        self.host = LinkHost(SecureFetcher(stage, resolver=lambda *a: ('93.184.216.34',),
+            transport=transport), CorePort(), self.root / 'blobs', self.root / 'refs',
+            clock=lambda: self.now, release_authority=None if missing_authority else self.authority,
+            receipt_journal=self.journal, media_backend=SubtitleBackend(stage) if media else None)
+        self.share = ShareIntake(self.store, SECRET, 'https://fixture.invalid', None,
+            channels={'link': (object(), TARGET)}, link_host=self.host, now=lambda: self.now)
+        self.share._send = Mock(return_value='transport-receipt')
+        url = ('https://www.youtube.com/watch?v=jNQXAC9IVRw' if media
+               else 'https://x.com/fixture/status/' + ID)
+        return self.host.create(url, 'link', self.share)
+
+    def sent_paths(self, out):
+        self.assertTrue(out['cards_delivered'], out)
+        self.assertEqual(self.share._send.call_count, len(out['files']))
+        paths = {}
+        for call in self.share._send.call_args_list:
+            urls = re.findall(r'https://fixture\.invalid/share-intake/download/[^)\s"]+',
+                              json.dumps(call.args[1]))
+            self.assertEqual(len(urls), 1, call)
+            parts = urlsplit(urls[0])
+            paths[parts.path.rsplit('/', 1)[-1]] = parts.path + '?' + parts.query
+        self.assertEqual(set(paths), {f['snapshot_id'] for f in out['files']})
+        for file in out['files']:
+            self.assertTrue(file['download_url'].endswith(paths[file['snapshot_id']]))
+        return paths
+
+    def assert_sent_downloads(self, paths, status):
+        for sid, path in paths.items():
+            with self.subTest(snapshot_id=sid):
+                response = self.http(path)
+                self.assertEqual(int(response.split(b' ', 2)[1]), status, response)
+                body = response.split(b'\r\n\r\n', 1)[1]
+                raw = self.store.payload(sid)[0]
+                if status == 200:
+                    self.assertEqual(body, raw)
+                else:
+                    self.assertNotIn(raw, body)
+
+    def test_create_sent_original_document_canonical_and_offline_urls_download_200(self):
+        out = self.create()
+        self.assertTrue({'derived_document', 'derived_canonical', 'derived_offline', 'derived_bundle'}
+                        <= {f.get('representation') for f in out['files']}, out)
+        self.assert_sent_downloads(self.sent_paths(out), 200)
+
+    def test_create_sent_subtitle_metadata_and_manifest_urls_download_200(self):
+        out = self.create(media=True)
+        self.assertTrue({'derived_subtitle', 'derived_metadata', 'derived_manifest'}
+                        <= {f.get('representation') for f in out['files']}, out)
+        self.assert_sent_downloads(self.sent_paths(out), 200)
+
+    def test_create_sent_urls_are_403_after_revocation(self):
+        paths = self.sent_paths(self.create())
+        self.assert_sent_downloads(paths, 200)
+        for sid in paths:
+            self.state.revoke(sid, reason='owner request')
+        self.assert_sent_downloads(paths, 403)
+
+    def test_create_sent_urls_are_403_after_epoch_rotation(self):
+        paths = self.sent_paths(self.create())
+        self.assert_sent_downloads(paths, 200)
+        self.state.rotate_epoch(reason='restore')
+        self.assert_sent_downloads(paths, 403)
+
+    def test_create_without_authority_issues_zero_links_and_sends_nothing(self):
+        with patch.object(signer, 'download_url', wraps=signer.download_url) as sign:
+            out = self.create(missing_authority=True)
+        self.assertEqual(out['files'], [], out)
+        self.assertFalse(out['cards_delivered'])
+        sign.assert_not_called()
+        self.share._send.assert_not_called()
+
+    def test_registration_failure_issues_zero_links_and_sends_nothing(self):
+        self.corrupt_state()
+        with patch.object(signer, 'download_url', wraps=signer.download_url) as sign:
+            out = self.create()
+        self.assertEqual(out['files'], [], out)
+        self.assertFalse(out['cards_delivered'])
+        sign.assert_not_called()
+        self.share._send.assert_not_called()
+
+    def test_issuance_freezes_one_instant_and_registers_before_signing(self):
+        self.now = self.now.replace(microsecond=999999)
+        self.host.clock = Mock(side_effect=[self.now, self.now + timedelta(seconds=1)])
+        original_clock = Mock(return_value=(self.now + timedelta(seconds=1)).timestamp())
+        self.authority.clock = original_clock
+        self.share.public_base, self.share.secret = 'https://fixture.invalid', SECRET
+        sign = signer.download_url
+
+        def check_registered(*args):
+            # Real HTTP consumes the registration while signing has not run yet.
+            url, exp = sign(*args)
+            parts = urlsplit(url)
+            self.assert_http(parts.path + '?' + parts.query, 200)
+            self.assertIs(self.authority.clock, original_clock)
+            return url, exp
+
+        with patch.object(signer, 'download_url', side_effect=check_registered) as signing:
+            self.host._download_url(self.share, self.sid)
+        self.host.clock.assert_called_once_with()
+        self.assertIs(signing.call_args.args[-1], self.now)
+        self.assertIs(self.authority.clock, original_clock)
 
 
 class RealExportTests(RealAuthorityFixture):

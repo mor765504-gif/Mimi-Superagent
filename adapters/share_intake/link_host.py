@@ -5,6 +5,7 @@ No model-provided owner, path, credentials, delivery target or authorization.
 Only public provider resolutions are acquired. Native multimodal authorization
 and paid/free quota gates are unchanged; this path returns original files.
 """
+from copy import copy
 from datetime import datetime, timezone
 import json
 import os
@@ -196,6 +197,18 @@ class LinkHost:
         return assemble_offline_guarded(module, parsed, completeness, provider, candidate_files,
             positions, store, binding=binding, authority=self.release_authority,
             asset_bindings=asset_bindings, article_node=self.article_node)
+
+    def _download_url(self, share, snapshot_id):
+        if self.release_authority is None:
+            raise PermissionError('current_release_authority_unavailable')
+        now = self.clock()
+        # Registration computes the locator expiry from authority.clock. Freeze
+        # it to the signer's instant without mutating the shared HTTP authority.
+        # The shallow copy retains the same persistent state/store and locks.
+        authority = copy(self.release_authority)
+        authority.clock = lambda: now.timestamp()
+        authority.binding_for(snapshot_id, operation='download')
+        return signer.download_url(share.public_base, share.secret, snapshot_id, now)
 
     def _deliver(self, share, channel, card, snapshot_id, request_uuid):
         """One canonical intent, one dispatch attempt; uncertainty is lookup-only."""
@@ -389,7 +402,7 @@ class LinkHost:
                 if resolution.source=='claude_artifact':original_meta.update(representation='original_source',rendered=False)
                 meta = share.store.create_file(source, original_meta, self.clock(), expected_sha256=original.sha256)
                 retention.get(adopted.result, binding, 'export')
-                link, exp = signer.download_url(share.public_base, share.secret, meta['snapshot_id'], self.clock())
+                link, exp = self._download_url(share, meta['snapshot_id'])
                 card = cards._card('📎 文件已取得', 'blue', '**%s**\n%s\n\n[下载文件](%s)\n\n下载链接1小时后失效。' % (
                     cards._md(name), cards._size(meta['size_bytes']), link))
                 if resolution.source=='claude_artifact':
@@ -421,7 +434,7 @@ class LinkHost:
                                 dm=share.store.create(subtitle['text'].encode('utf-8'),dict(source_type=resolution.source,
                                     title=resolution.title or resolution.source,display_filename=filename,content_type=subtitle['mime'],
                                     representation='derived_subtitle',derived=True,derived_from=original.to_dict(),channel=channel),self.clock())
-                                dl,de=signer.download_url(share.public_base,share.secret,dm['snapshot_id'],self.clock())
+                                dl,de=self._download_url(share,dm['snapshot_id'])
                                 retention.get(adopted.result,binding,'export')
                                 sent=deliver(cards._card('📄 字幕转换文件','blue',
                                     '**%s**\n由原字幕转换；状态：%s。\n\n[下载文件](%s)'%(cards._md(filename),subtitle['status'],dl)),dm['snapshot_id'])
@@ -454,7 +467,7 @@ class LinkHost:
                         title=resolution.title or resolution.source,display_filename=derived_name,
                         content_type='text/markdown' if markdown else 'text/plain',representation='derived_document',
                         derived_from=original.to_dict(),channel=channel),self.clock())
-                    dl,de=signer.download_url(share.public_base,share.secret,dm['snapshot_id'],self.clock())
+                    dl,de=self._download_url(share,dm['snapshot_id'])
                     dc=cards._card('📄 文本转换文件','blue','**%s**\n由原文件提取文本；状态：%s。\n\n[下载文件](%s)' % (
                         cards._md(derived_name),derived.status,dl))
                     retention.get(adopted.result,binding,'export')
@@ -478,7 +491,7 @@ class LinkHost:
                                 display_filename=Path(name).stem+'-canonical.json',content_type='application/json',
                                 representation='derived_canonical',derived_from=original.to_dict(),channel=channel),self.clock())
                         retention.get(adopted.result,binding,'export')
-                        cl,ce=signer.download_url(share.public_base,share.secret,cm['snapshot_id'],self.clock())
+                        cl,ce=self._download_url(share,cm['snapshot_id'])
                         cid=deliver(cards._card('📄 对话结构文件','blue',
                             '**%s**\n\n[下载文件](%s)'%(cards._md(cm['display_filename']),cl)),cm['snapshot_id'])
                         sends.append(bool(cid))
@@ -502,7 +515,7 @@ class LinkHost:
                         meta=share.store.create(raw,dict(source_type=resolution.source,title=resolution.title or resolution.source,
                             display_filename=filename,content_type=mime,representation=representation,derived=True,
                             derived_from=content_source['material_ref'],channel=channel),self.clock())
-                        link,exp=signer.download_url(share.public_base,share.secret,meta['snapshot_id'],self.clock())
+                        link,exp=self._download_url(share,meta['snapshot_id'])
                         retention.authorize(binding,resolution.to_dict(),'fetch')
                         sent=deliver(cards._card('📄 离线内容文件','blue',
                             '**%s**\n\n[下载文件](%s)'%(cards._md(filename),link)),meta['snapshot_id'])
@@ -551,7 +564,7 @@ class LinkHost:
                     meta=share.store.create(raw,dict(source_type=resolution.source,title=resolution.title or resolution.source,
                         display_filename=filename,content_type='application/json',derived=True,
                         representation=representation,channel=channel),self.clock())
-                    link,exp=signer.download_url(share.public_base,share.secret,meta['snapshot_id'],self.clock())
+                    link,exp=self._download_url(share,meta['snapshot_id'])
                     retention.authorize(binding,resolution.to_dict(),'fetch')
                     sent=deliver(cards._card('📄 派生记录文件','blue',
                         '**%s**\n\n[下载文件](%s)'%(filename,link)),meta['snapshot_id'])
