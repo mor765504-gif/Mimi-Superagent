@@ -331,7 +331,8 @@ print(json.dumps(dict(probe='synthetic_scoped_exit_fault_controls', controls=len
     def test_installed_combined_cli_real_socket_new_daily_guard_and_owned_lifecycle(self):
         import hashlib
         from deploy.mimi_cli.payload import LARK_STATUS_FILES,STUDENT_FILES
-        self.assertEqual(len(STUDENT_FILES),171);self.assertEqual(len(LARK_STATUS_FILES),8)
+        self.assertEqual(len(STUDENT_FILES),171);self.assertEqual(len(LARK_STATUS_FILES),9)
+        self.assertIn('adapters/lark_status/wecom_markdown.py',LARK_STATUS_FILES)
         inventory=json.loads(self.receipt.read_text())
         for name in LARK_STATUS_FILES:
             actual=(self.root/'app'/name).read_bytes()

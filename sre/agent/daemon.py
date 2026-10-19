@@ -3,7 +3,8 @@
 
 Runs as root and listens on a unix socket that only the hermes group can open.
 Reads (L0) answer directly and cover the whole machine: any unit, any file or
-directory, and a fixed set of read-only commands (argv, no shell). Anything that
+directory except private notification payloads, and a fixed set of read-only
+commands (argv, no shell). Anything that
 changes the machine (L1) -- restarting any unit, writing any file, running any
 shell command as root -- goes through request_action -> a six-digit code sent to
 the user's private DM together with the exact command or diff (never returned to
@@ -97,6 +98,14 @@ class Ops:
         self.run, self.notifier, self.guard, self.clock, self.repo = runner, notifier, guard, clock, state_repo
         self.pending = {}
         self.lock = threading.Lock()
+        # Host configuration, never tool arguments. Treat the whole outbox as
+        # private: tmp/new may contain partial or not-yet-archived sensitive JSON.
+        # Do not open envelopes to decide whether a particular byte read is safe.
+        from adapters.notify.outbox import DEFAULT_SPOOL, WecomOutboxNotifier
+        roots = [Path(os.environ.get('ASSISTHUB_WECOM_OUTBOX') or DEFAULT_SPOOL)]
+        if isinstance(notifier, WecomOutboxNotifier):
+            roots.append(notifier.spool_dir)
+        self.private_outboxes = tuple({q for p in roots for q in (p.absolute(), p.resolve())})
 
     # ---- helpers
     def scrub(self, text):
@@ -115,7 +124,192 @@ class Ops:
             raise ValueError('path must be absolute')
         return path
 
+    def check_content_path(self, path, recursive=False):
+        """Reject private payloads before any content/partial read, including aliases.
+
+        Recursive readers must also refuse ancestors and trees containing symlink
+        aliases. The walk reads directory metadata only, follows aliases with inode
+        cycle detection, and never opens a payload or changes shared spool modes.
+        """
+        roots = {p.resolve() for p in self.private_outboxes}
+
+        def check(candidate):
+            try:
+                resolved = candidate.resolve()
+            except RuntimeError:
+                raise ValueError('cannot resolve content path safely') from None
+            if any(resolved == root or root in resolved.parents or
+                   (recursive and resolved in root.parents) for root in roots):
+                raise ValueError('private notification outbox content is not model-readable')
+            return resolved
+
+        target = check(Path(path))
+        if not recursive or not target.is_dir():
+            return
+        stack, seen = [target], set()
+        while stack:
+            directory = stack.pop()
+            info = directory.stat()
+            identity = (info.st_dev, info.st_ino)
+            if identity in seen:
+                continue
+            seen.add(identity)
+            with os.scandir(directory) as entries:
+                for entry in entries:
+                    child = Path(entry.path)
+                    if entry.is_symlink():
+                        child = check(child)
+                    if child.is_dir():
+                        stack.append(child)
+
+    def check_file_inputs(self, argv, base):
+        # file has its own getopt grammar. In -NcmPATH, m consumes PATH;
+        # neither the whole cluster nor arg[2:] identifies the input correctly.
+        values = {'magic-file': 'm', 'files-from': 'f', 'separator': 'F',
+                  'exclude': 'e', 'exclude-quiet': 'e', 'parameter': 'P'}
+        switches = {'help', 'version', 'uncompress', 'uncompress-noreport', 'brief',
+                    'checking-printout', 'mime', 'mime-type', 'mime-encoding',
+                    'extension', 'apple', 'keep-going', 'list', 'dereference',
+                    'no-dereference', 'no-buffer', 'no-pad', 'print0',
+                    'preserve-date', 'raw', 'special-files', 'no-sandbox',
+                    'compile', 'debug', 'error'}
+
+        def input_option(flag, value=None):
+            if flag == 'f':
+                # Even a public list can select protected targets, and custom
+                # public magic can print their bytes. Do not open/expand lists.
+                raise ValueError('file --files-from indirect input is unsupported by inspect')
+            if flag == 'C':
+                raise ValueError('file --compile is unsupported by read-only inspect')
+            if flag == 'm':
+                for path in value.split(':'):
+                    if not path or path == '-':
+                        raise ValueError('file magic input must be an explicit path, not stdin or empty')
+                    self.check_content_path(base / path, recursive=True)
+                    # libmagic can prefer the implicit compiled counterpart.
+                    self.check_content_path(base / (path + '.mgc'), recursive=True)
+
+        options = True
+        rest = iter(argv[1:])
+        for arg in rest:
+            if options and arg == '--':
+                options = False
+            elif options and arg.startswith('--'):
+                name, equals, value = arg[2:].partition('=')
+                known = switches | values.keys()
+                matches = [name] if name in known else [k for k in known if k.startswith(name)]
+                if len(matches) != 1:
+                    raise ValueError('unsupported or ambiguous file option')
+                name = matches[0]
+                flag = values.get(name, 'C' if name == 'compile' else '')
+                if name in values:
+                    if not equals:
+                        value = next(rest, None)
+                    if value is None:
+                        raise ValueError('file option requires a value')
+                elif equals:
+                    raise ValueError('file option does not accept a value')
+                input_option(flag, value)
+            elif options and arg.startswith('-') and arg != '-':
+                for i, flag in enumerate(arg[1:], 2):
+                    if flag in 'fmMFeP':
+                        value = arg[i:] or next(rest, None)
+                        if value is None:
+                            raise ValueError('file option requires a value')
+                        input_option('m' if flag == 'M' else flag, value)
+                        break
+                    if flag not in '0bcdDEhiIklLnNprSsSvzZC':
+                        raise ValueError('unsupported file option')
+                    input_option(flag)
+            else:
+                if arg == '-':
+                    raise ValueError('file stdin content is unsupported by inspect')
+                self.check_content_path(base / arg)
+
+    def check_inspect_paths(self, argv):
+        # Content readers accept paths both as operands and as --option=path /
+        # -fpath. Resolve relative operands in the command's effective directory.
+        base = Path.cwd()
+        if argv[0] == 'file':
+            self.check_file_inputs(argv, base)
+            return
+        if argv[0] in {'md5sum', 'sha256sum', 'wc'}:
+            # These modes open files named INSIDE an input, bypassing direct
+            # operand checks. Checksums expose a guess/match oracle; wc can
+            # echo a private list's contents as filenames in diagnostics.
+            for arg in argv[1:]:
+                if arg == '--':
+                    break
+                option = arg.partition('=')[0]
+                indirect = (argv[0] == 'wc' and option.startswith('--') and
+                            '--files0-from'.startswith(option))
+                if argv[0] != 'wc':
+                    indirect = ((option.startswith('--') and '--check'.startswith(option)) or
+                                (arg.startswith('-') and not arg.startswith('--') and 'c' in arg[1:]))
+                if indirect:
+                    raise ValueError('%s indirect input mode is unsupported by inspect' % argv[0])
+        if argv[0] == 'git':
+            for i, arg in enumerate(argv[1:], 1):
+                if arg == '-C' and i + 1 < len(argv):
+                    base = (base / argv[i + 1]).resolve()
+                elif arg.startswith('-C') and len(arg) > 2:
+                    base = (base / arg[2:]).resolve()
+            if '--no-index' not in argv:
+                self.check_content_path(base, recursive=True)
+        if argv[0] == 'grep':
+            # Parse patterns separately: searching for '/' in a public file is
+            # not a request to traverse root. -f (including clusters) is a read.
+            positional, paths, pattern, options = [], [], False, True
+            takes_value = {'--regexp', '--file', '--max-count', '--after-context',
+                           '--before-context', '--context', '--directories', '--devices',
+                           '--exclude', '--exclude-dir', '--exclude-from', '--include', '--label'}
+            rest = iter(argv[1:])
+            for arg in rest:
+                if options and arg == '--':
+                    options = False
+                elif options and arg.startswith('--'):
+                    option, equals, value = arg.partition('=')
+                    # getopt permits unambiguous long-option abbreviations.
+                    matches = [name for name in takes_value if name.startswith(option)]
+                    if len(matches) == 1:
+                        option = matches[0]
+                        if not equals:
+                            value = next(rest, '')
+                        if option in {'--file', '--exclude-from'}:
+                            paths.append(value)
+                        pattern |= option in {'--regexp', '--file'}
+                elif options and arg.startswith('-') and arg != '-':
+                    for i, flag in enumerate(arg[1:], 2):
+                        if flag in 'efmABCdD':
+                            value = arg[i:] or next(rest, '')
+                            if flag == 'f':
+                                paths.append(value)
+                            pattern |= flag in 'ef'
+                            break
+                else:
+                    positional.append(arg)
+            operands = positional if pattern else positional[1:]
+            for path in paths:
+                if path:
+                    self.check_content_path(base / path)
+            for path in operands or ['.']:
+                self.check_content_path(base / path, recursive=True)
+            return
+        recursive = argv[0] in {'diff', 'git'}
+        for arg in argv[1:]:
+            candidates = [arg]
+            if arg.startswith('--') and '=' in arg:
+                candidates.append(arg.split('=', 1)[1])
+            elif arg.startswith('-') and not arg.startswith('--') and len(arg) > 2:
+                candidates.append(arg[2:])
+            if argv[0] == 'git' and ':' in arg:
+                candidates.append(arg.split(':', 1)[1])
+            for candidate in candidates:
+                if candidate:
+                    self.check_content_path(base / candidate, recursive=recursive)
+
     def read_repo(self, name, limit=20000):
+        self.check_content_path(self.repo / name)
         try:
             return (self.repo / name).read_text()[:limit]
         except OSError:
@@ -123,7 +317,7 @@ class Ops:
 
     # ---- L0 reads
     def op_overview(self, args):
-        live = ''.join('\n\n## %s\n%s' % (p.name, p.read_text()[:3000])
+        live = ''.join('\n\n## %s\n%s' % (p.name, self.read_repo(p.relative_to(self.repo), 3000))
                        for p in sorted((self.repo / 'live').glob('*.txt'))) if (self.repo / 'live').is_dir() else ''
         return self.read_repo('STATUS.md') + live
 
@@ -155,6 +349,7 @@ class Ops:
 
     def op_changes(self, args):
         hours = max(1, min(int(args.get('hours', 24)), 24 * 14))
+        self.check_content_path(self.repo)
         _, out = self.run(['git', '-C', str(self.repo), 'log', '--since=%d hours ago' % hours,
                            '--format=%h %ad %s', '--date=format:%m-%d %H:%M', '--', 'state/'])
         return out or '(no configuration change in that window)'
@@ -170,6 +365,7 @@ class Ops:
 
     def op_read_file(self, args):
         path = self.path(args)
+        self.check_content_path(path)
         if os.path.isdir(path):
             raise ValueError('%s is a directory; use list_dir' % path)
         start = max(1, int(args.get('start_line', 1)))
@@ -210,6 +406,7 @@ class Ops:
             if any(f and (a == f or a.startswith(f + '=') or (f.startswith('--') and a.startswith(f)))
                    for f in forbidden):
                 raise ValueError('%s %s would change something; use request_action run_command' % (argv[0], a))
+        self.check_inspect_paths(argv)
         rc, out = self.run(argv, timeout=60)
         return ('exit %d\n' % rc) + out if rc else out
 
@@ -235,6 +432,7 @@ class Ops:
             path, content = self.path(args), args.get('content')
             if not isinstance(content, str):
                 raise ValueError('write_file needs content (the whole new file)')
+            self.check_content_path(path)  # the approval diff reads old content
             try:
                 old = Path(path).read_text()
             except OSError:
