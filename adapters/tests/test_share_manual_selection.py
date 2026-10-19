@@ -4,9 +4,9 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
-from adapters.capability_contracts import EvidenceItem, MaterialRef
+from adapters.capability_contracts import EvidenceItem, MaterialRef, to_core_semantics
 from adapters.link_intake.retention import HostBinding
 from adapters.share_intake.document_deriver import NativeDocumentDeriver
 from adapters.share_intake.manual_selection import ManualSelection, select_manual_evidence
@@ -129,6 +129,149 @@ class ManualSelectionTests(unittest.TestCase):
         fresh = replace(self.selection, epoch='epoch:2')
         self.assert_denied(self.select(fresh))
         self.assertEqual(self.select(fresh, CurrentManualAuthority(fresh)).status, 'ok')
+
+    def sensitive_selection(self):
+        # Synthetic only. Both source_ref and valid dom_path locators carry
+        # secrets; even individual userinfo/token/path components must not leak.
+        secrets = ('B10_SYNTH_TOKEN', 'B10_SYNTH_USER', 'B10_SYNTH_PASSWORD',
+                   '/private/B10_SYNTH_PRIVATE/manual.pdf')
+        token, user, password, private_path = secrets
+        url = f'https://{user}:{password}@fixture.invalid/manual?token={token}'
+        material = replace(self.material,
+            source_ref={'source': 'historical-fixture', 'url': url,
+                        'private': {'path': private_path, 'token': token}},
+            locators=({'kind': 'dom_path', 'path': f'/a[@href="{url}"]'},
+                      {'kind': 'dom_path', 'path': private_path}))
+        item = replace(self.item, material_ref=material, locator=material.locators[0])
+        selected = replace(self.selection, material_ref=material, evidence_items=(item,))
+        for secret in secrets:
+            self.assertIn(secret, repr(selected))
+        return selected, secrets
+
+    def assert_sensitive_denied(self, call, secrets):
+        try:
+            result = call()
+        except Exception as error:
+            for secret in secrets:
+                self.assertNotIn(secret, str(error))
+                self.assertNotIn(secret, repr(error))
+            self.fail('manual selection raised instead of returning a refusal')
+        self.assert_denied(result)
+        # to_dict is internal serialization, not a redacted/public API. There
+        # is no public/redacted contract projection; inspect the existing Core
+        # mapping on refusals only, including error.capability_result and gaps.
+        surfaces = (str(result), repr(result), str(result.gaps), repr(result.gaps),
+                    identity(result.to_dict()), identity(to_core_semantics(result)))
+        for surface in surfaces:
+            for secret in secrets:
+                self.assertNotIn(secret, surface)
+        return result
+
+    def test_sensitive_locators_preserve_full_identity_on_internal_success(self):
+        selected, secrets = self.sensitive_selection()
+        result = self.select(selected, CurrentManualAuthority(selected))
+        self.assertEqual(result.status, 'ok')
+        self.assertIs(result.data['material_ref'], selected.material_ref)
+        self.assertIs(result.data['evidence_items'][0], selected.evidence_items[0])
+        self.assertEqual(result.to_dict()['data']['material_ref'], selected.material_ref.to_dict())
+        self.assertEqual(result.to_dict()['data']['evidence_items'],
+                         [item.to_dict() for item in selected.evidence_items])
+        for secret in secrets:
+            self.assertIn(secret, identity(result.to_dict()))
+
+    def test_sensitive_locators_never_leak_from_any_refusal_branch(self):
+        selected, secrets = self.sensitive_selection()
+        item = selected.evidence_items[0]
+        material = selected.material_ref
+        allow = Mock(check_manual=Mock(return_value=True))
+        cases = [('untyped_selection', vars(selected), allow),
+                 ('missing_authority', selected, None),
+                 ('generic_read', selected, Mock(spec=['authorize'])),
+                 ('denied', selected, Mock(check_manual=Mock(return_value=False))),
+                 ('truthy_reply', selected, Mock(check_manual=Mock(return_value=1)))]
+        for name in ('owner', 'task', 'selector', 'epoch', 'selection_revision', 'operation'):
+            cases.append((name, replace(selected, **{name: ''}), allow))
+        for status in ('partial', 'unknown', 'failed', 'unavailable', 'needs_authorization',
+                       'running', 'empty', 'bogus', None):
+            cases.append((f'status_{status}', replace(selected, evidence_status=status), allow))
+        cases.extend([
+            ('untyped_material', replace(selected, material_ref=material.to_dict()), allow),
+            ('snapshot', replace(selected, material_ref=replace(material, kind='web_snapshot')), allow),
+            ('empty_items', replace(selected, evidence_items=()), allow),
+            ('list_items', replace(selected, evidence_items=[item]), allow),
+            ('untyped_item', replace(selected, evidence_items=(item.to_dict(),)), allow),
+            ('provenance', replace(selected, evidence_items=(replace(item,
+                material_ref=replace(material, revision='other')),)), allow),
+            ('original_as_derived', replace(selected,
+                evidence_items=(replace(item, evidence_kind='original'),)), allow),
+            ('no_derivation', replace(selected,
+                evidence_items=(replace(item, derivation_refs=()),)), allow),
+            ('duplicate', replace(selected, evidence_items=(item, item)), allow),
+        ])
+        final_denial = CurrentManualAuthority(selected)
+        final_denial.deny_on = 2
+        cases.append(('final_denial', selected, final_denial))
+        for error_type in (EOFError, PermissionError, OSError, RuntimeError):
+            for phase in ('initial', 'final'):
+                error = error_type(' '.join(secrets))
+                answers = [True, error] if phase == 'final' else [error]
+                cases.append((f'{phase}_{error_type.__name__}', selected,
+                              Mock(check_manual=Mock(side_effect=answers))))
+        for name, candidate, authority in cases:
+            with self.subTest(case=name):
+                self.assert_sensitive_denied(
+                    lambda: select_manual_evidence(candidate, authority=authority), secrets)
+        self.assertEqual(final_denial.calls, 2)
+
+    def test_sensitive_validation_exception_text_is_not_released(self):
+        selected, secrets = self.sensitive_selection()
+        allow = Mock(check_manual=Mock(return_value=True))
+        for error_type in (ValueError, TypeError, KeyError, RecursionError):
+            with self.subTest(error=error_type.__name__):
+                with patch.object(EvidenceItem, 'validate', side_effect=error_type(' '.join(secrets))):
+                    self.assert_sensitive_denied(
+                        lambda: select_manual_evidence(selected, authority=allow), secrets)
+
+    def test_historical_material_requires_fresh_consent_for_each_epoch(self):
+        selected, _ = self.sensitive_selection()
+        e1_authority = CurrentManualAuthority(selected)
+        old_result = self.select(selected, e1_authority)
+        self.assertEqual(old_result.status, 'ok')
+        fresh = replace(selected, epoch='epoch:2')
+        self.assertIs(fresh.material_ref, selected.material_ref)
+        self.assertIs(fresh.evidence_items, selected.evidence_items)
+        for _ in range(2):
+            denied = self.select(fresh, e1_authority)
+            self.assert_denied(denied)
+            self.assertEqual(denied.status, 'needs_authorization')
+        e2_authority = CurrentManualAuthority(fresh)
+        result = self.select(fresh, e2_authority)
+        self.assertEqual(result.status, 'ok')
+        self.assertEqual(result.data['epoch'], 'epoch:2')
+        self.assertIs(result.data['material_ref'], old_result.data['material_ref'])
+        self.assertEqual(result.evidence_refs, old_result.evidence_refs)
+        self.assertEqual(e2_authority.calls, 2)
+        self.assertEqual(old_result.data['epoch'], 'epoch:1')
+        self.assert_denied(self.select(selected, e2_authority))
+
+    def test_old_success_cannot_be_resubmitted_as_new_epoch_selection(self):
+        selected, secrets = self.sensitive_selection()
+        old_result = self.select(selected, CurrentManualAuthority(selected))
+        self.assertEqual(old_result.status, 'ok')
+        fresh = replace(selected, epoch='epoch:2')
+        authority = CurrentManualAuthority(fresh)
+        service = ShareIntake(Mock(), b'fixture-only', 'https://download.example', Mock())
+        # The available leaf and thin host entry accept ManualSelection only;
+        # neither a stored result nor an epoch-restamped payload is a consent.
+        restamped = replace(old_result, data={**old_result.data, 'epoch': fresh.epoch})
+        for entry in (select_manual_evidence, service.manual_selection):
+            for payload in (old_result, old_result.data, old_result.to_dict(),
+                            restamped, restamped.data, restamped.to_dict()):
+                with self.subTest(entry=entry.__name__, payload_type=type(payload).__name__):
+                    self.assert_sensitive_denied(lambda: entry(payload, authority=authority), secrets)
+        self.assertEqual(authority.calls, 0)
+        self.assertEqual(old_result.data['epoch'], 'epoch:1')
+        self.assertEqual(service.manual_selection(fresh, authority=authority).status, 'ok')
 
     def test_authority_exception_and_truthy_non_boolean_fail_closed(self):
         for value in (1, 'yes', {'allowed': True}, None):
