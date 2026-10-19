@@ -279,6 +279,12 @@ def replace_flag(raw, logical, desired):
             node = matches[0]
         if not isinstance(node, ScalarNode) or node.tag != 'tag:yaml.org,2002:bool':
             raise ValueError()
+        # Marks include explicit tags/anchors and any intervening comments.
+        # Replacing such a span would discard bytes unrelated to the switch.
+        span = text[node.start_mark.index:node.end_mark.index]
+        if node.style is not None or not re.fullmatch(
+                r'true|false|yes|no|on|off', span, flags=re.IGNORECASE):
+            raise ValueError()
         changed = (text[:node.start_mark.index] + ('true' if desired else 'false')
                    + text[node.end_mark.index:]).encode('utf-8')
         _, actual, flag = parse_config(changed, logical)

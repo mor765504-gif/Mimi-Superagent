@@ -29,6 +29,11 @@ MAIN_STATE = '/home/hermes/.hermes/gateway_state.json'
 SCHOOL_STATE = '/var/lib/assisthub-school/.hermes/profiles/school/gateway_state.json'
 NOW = datetime(2026, 10, 19, 12, tzinfo=timezone.utc)
 SECRET = 'fixture-only-secret-never-report'
+UNSAFE_FLAG_CONFIGS = tuple(
+    b'platforms:\n  feishu:\n    enabled: ' + scalar + b'\nother: retained\n'
+    for scalar in (b'!!bool # retain-this-comment\n      true',
+                   b'!!bool true', b'&flag true',
+                   b'&flag # retain-this-comment\n      true'))
 
 
 class FinalizeTests(unittest.TestCase):
@@ -398,6 +403,40 @@ class FinalizeTests(unittest.TestCase):
         self.put(MAIN, 'platforms:\n  feishu: {enabled: &flag true}\n'
                        '  wecom: {enabled: *flag}\n')
         self.assert_rejected_unchanged()
+
+    def test_replace_flag_rejects_non_plain_boolean_spans(self):
+        for raw in UNSAFE_FLAG_CONFIGS:
+            for desired in (False, True):
+                original = raw if not desired else raw.replace(b'true', b'false')
+                with self.subTest(raw=original, desired=desired):
+                    with self.assertRaises(wf.FinalizeError) as caught:
+                        wf.replace_flag(original, MAIN, desired)
+                    self.assertEqual(caught.exception.code, 'ambiguous_flag')
+                    self.assertEqual(caught.exception.path, MAIN)
+
+    def test_apply_unsafe_scalar_never_writes_or_creates_deployment_state(self):
+        self.put(wf.LOCK, b'fixture-existing-deploy-lock\n')
+        lock = self.p(wf.LOCK)
+        for raw in UNSAFE_FLAG_CONFIGS:
+            with self.subTest(raw=raw):
+                # MAIN and PROFILE are valid earlier targets: none may be
+                # written before the unsafe SCHOOL scalar is rejected.
+                self.put(SCHOOL, raw)
+                before = self.snapshot()
+                paths_before = set(self.root.rglob('*'))
+                lock_before = (lock.read_bytes(), lock.stat().st_mtime_ns)
+                with mock.patch.object(wf, 'write_in_place', wraps=wf.write_in_place) as write:
+                    with self.assertRaises(wf.FinalizeError) as caught:
+                        self.tool.run('apply-config')
+                    self.assertEqual(caught.exception.code, 'ambiguous_flag')
+                    self.assertEqual(caught.exception.path, SCHOOL)
+                    self.assertIsNone(caught.exception.backup_dir)
+                    self.assertFalse(caught.exception.reload_required)
+                    write.assert_not_called()
+                self.assertEqual(self.snapshot(), before)
+                self.assertEqual(set(self.root.rglob('*')), paths_before)
+                self.assertEqual((lock.read_bytes(), lock.stat().st_mtime_ns), lock_before)
+                self.assertFalse(self.p(wf.BACKUPS).exists())
 
     def test_unicode_crlf_flow_style_and_no_feishu_node(self):
         self.put(PROFILE, ('# 中文\r\nplatforms: {feishu: {enabled: TRUE, token: '
