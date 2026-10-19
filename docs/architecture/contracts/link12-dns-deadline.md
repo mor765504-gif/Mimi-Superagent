@@ -44,8 +44,13 @@ not receive a cancellation argument, so an injected port's in-call cancellation
 latency remains the host's responsibility.
 
 The native transport uses nonblocking numeric TCP with the same remaining budget
-and cancellation checks. A joined socket watcher interrupts cancellation during
-TLS/headers/body. The existing absolute socket timer bounds header/body trickles;
+and cancellation checks. All IP attempts in one hop share the same absolute
+`min(request_deadline, connect_start + transport_timeout)`; fallback recomputes
+only its remaining duration. Only pre-TLS `ENETUNREACH`, `EHOSTUNREACH` and
+`EAFNOSUPPORT` permit another validated IP. Refusal, timeout, cancellation,
+permission errors, TLS and HTTP failures do not permit fallback. A joined socket
+watcher interrupts cancellation during TLS/headers/body. The existing absolute
+socket timer bounds header/body trickles;
 `_Response.set_deadline` and `read1` keep body reads within the remaining budget.
 Policy transport wrappers, including POST overrides calling `super().open_post`,
 retain context-local cancellation without a second dispatch. The context is reset
@@ -60,6 +65,20 @@ make no publisher requests. The cleanup checks use `waitpid` for spawned childre
 and reject remaining `link-fetch-*` threads. Installed resolver identity,
 production cancellation, provider-owned transports and actual platform consumers
 remain unverified; no deployment or external requests are authorized here.
+
+Resolver descendant fixtures assert process-group disappearance with
+`killpg(pgid, 0)` raising `ProcessLookupError` in teardown, before temporary
+directory removal. They send no cleanup signals themselves. Their blocked leader
+also has a 1.5 s emergency syscall timeout so a deliberately removed production
+kill cannot leave an indefinite orphan. A separate host node uses `ps` to reject
+any live command containing that test's unique temporary directory, including
+untracked/escaped descendants; it explicitly skips if sandbox process inventory
+is denied. Native TCP integration nodes similarly require host loopback bind.
+The multi-IP integration fixture injects the allowed first route error explicitly
+and uses a real saturated TCP connection for the second attempt; it makes no
+platform-specific assumption that `127.0.0.2` immediately refuses. Deterministic
+native-path tests also cover the shared budget, exhaustion and fallback whitelist
+without bind permission.
 
 Rollback this source/test change only after stopping active fetches; staged
 originals, receipts, UNKNOWN attempts and usage records are not overwritten.

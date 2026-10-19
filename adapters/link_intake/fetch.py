@@ -471,7 +471,13 @@ class SecureFetcher:
             self._check_host(entry[2].effective_url or url,allowed_hosts)
             if entry[2].bytes>self.max_bytes:raise FetchError('size_limit')
             self.verify_representation(entry[2],candidate.mime)
-            self._check_deadline()
+            try:self._check_deadline()
+            except FetchError:
+                # The capture is still fetcher-owned; an aborted claim must
+                # not leave its verified temporary file or binding behind.
+                self.discard(entry[2])
+                del self._captures[candidate.locator]
+                raise
             del self._captures[candidate.locator]
             return entry[2]
         post=self._post_bindings.get(candidate.locator)

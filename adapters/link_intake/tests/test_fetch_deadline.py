@@ -2,10 +2,14 @@
 from contextlib import contextmanager
 from datetime import datetime, timezone
 import errno
+import http.client
+import select
+import stat
+
+import pytest
 import subprocess
 import os
 from pathlib import Path
-import signal
 import socket
 import tempfile
 import threading
@@ -25,6 +29,46 @@ class DeadlineTests(unittest.TestCase):
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
         self.candidate = resolution().candidates[0]
+        self.dns_processes = []
+        self.scan_fixture_processes = False
+
+    def fixture_processes(self):
+        try:
+            result = subprocess.run(['ps', '-axww', '-o', 'pid=,stat=,command='],
+                                    capture_output=True, text=True, timeout=2)
+        except PermissionError as exc:
+            if exc.errno == errno.EPERM:
+                self.skipTest('EPERM: sandbox denies process inventory; rerun host process-scan node')
+            raise
+        if result.returncode:
+            if 'Operation not permitted' in result.stderr:
+                self.skipTest('EPERM: sandbox denies process inventory; rerun host process-scan node')
+            self.fail('process inventory failed: '+result.stderr)
+        # The fixture directory is unique and is embedded in both interpreters'
+        # -c argument. Zombies are not live processes, but group disappearance
+        # below is deliberately stricter and does not accept zombies either.
+        return [row for row in result.stdout.splitlines()
+                if str(self.root) in row and not row.split()[1].startswith('Z')]
+
+    def tearDown(self):
+        try:
+            for process in self.dns_processes:
+                until = time.monotonic()+.5
+                while time.monotonic()<until:
+                    try:os.killpg(process.pid, 0)
+                    except ProcessLookupError:break
+                    time.sleep(.005)
+                with self.assertRaises(ProcessLookupError,
+                        msg='isolated resolver group survived production cleanup'):
+                    os.killpg(process.pid, 0)
+                with self.assertRaises(ChildProcessError):os.waitpid(process.pid, os.WNOHANG)
+            if self.scan_fixture_processes:
+                self.assertEqual(self.fixture_processes(), [],
+                    'live process still has this fixture directory in its arguments')
+        finally:
+            # No test-side kill/killpg: only production sends signals. Even a
+            # no-kill mutation cannot orphan this self-limiting fixture forever.
+            for process in self.dns_processes:process.wait(timeout=2)
 
     def fetcher(self, **kw):
         return SecureFetcher(self.root, clock=lambda: datetime(2026, 10, 7, 0, 1, tzinfo=timezone.utc), **kw)
@@ -178,29 +222,70 @@ class DeadlineTests(unittest.TestCase):
                 with self.assertRaises(ChildProcessError):os.waitpid(processes[-1].pid, os.WNOHANG)
 
     def test_resolver_grandchild_holding_stdout_cannot_extend_deadline(self):
+        self.resolver_with_stdout_descendant()
+
+    def test_host_resolver_cleanup_leaves_no_fixture_process_arguments(self):
+        self.fixture_processes()  # Skip before spawning when ps is sandbox-denied.
+        self.scan_fixture_processes = True
+        self.resolver_with_stdout_descendant()
+
+    def resolver_with_stdout_descendant(self):
         native_popen = subprocess.Popen
-        processes = []
+        processes = []; probes = []
         marker = self.root/'grandchild.pid'
+        late = self.root/'late-output'
+        grandchild = ('import os,pathlib,time; time.sleep(.8); '
+                      f'pathlib.Path({str(late)!r}).write_text("late"); '
+                      'os.write(1,b"late stdout\\n")')
         def start(*args, **kwargs):
-            process = native_popen(*args, **kwargs); processes.append(process); return process
-        script = ('import pathlib,socket,subprocess,sys\n'
-                  'child=subprocess.Popen([sys.executable,"-I","-S","-c","import time; time.sleep(2)"])\n'
-                  f'pathlib.Path({str(marker)!r}).write_text(str(child.pid))\n'
-                  'a,b=socket.socketpair(); a.recv(1)')
+            process = native_popen(*args, **kwargs); processes.append(process)
+            self.dns_processes.append(process)
+            probe = os.dup(process.stdout.fileno()); os.set_blocking(probe, False); probes.append(probe)
+            return process
+        script = ('import os,pathlib,socket,subprocess,sys\n'
+                  f'child=subprocess.Popen([sys.executable,"-I","-S","-c",{grandchild!r}])\n'
+                  f'pathlib.Path({str(marker)!r}).write_text(str(child.pid)+":"+str(os.getpgid(child.pid)))\n'
+                  # The timeout is longer than all production/acceptance bounds;
+                  # it only protects failed mutation runs from leaking a leader.
+                  'a,b=socket.socketpair(); a.settimeout(1.5)\n'
+                  'try:a.recv(1)\n'
+                  'except TimeoutError:pass\n'
+                  'child.wait(timeout=.2)')
         try:
             with patch('adapters.link_intake.fetch._SYSTEM_RESOLVE', script), \
                  patch('adapters.link_intake.fetch.subprocess.Popen', side_effect=start):
                 started = time.monotonic()
                 with self.assertRaisesRegex(FetchError, 'request_deadline'):
-                    system_resolver('fixture.invalid', 443, deadline=started+0.2)
-                self.assertLess(time.monotonic()-started, 0.65)
+                    system_resolver('fixture.invalid', 443, deadline=started+0.3)
+                returned = time.monotonic()
+                self.assertLess(returned-started, 0.65)
             self.assertTrue(marker.exists(), 'grandchild must have inherited stdout before timeout')
+            pid, pgid = map(int, marker.read_text().split(':'))
+            self.assertEqual(pgid, processes[-1].pid, 'descendant must share isolated DNS group')
             with self.assertRaises(ChildProcessError):os.waitpid(processes[-1].pid, os.WNOHANG)
+            # SIGKILL delivery/reparenting is asynchronous. Linux may retain a
+            # dead zombie; on macOS verify actual PID disappearance with kill(0).
+            def exited():
+                try:os.kill(pid, 0)
+                except ProcessLookupError:return True
+                proc = Path(f'/proc/{pid}/stat')
+                try:return proc.read_text().split(') ', 1)[1].startswith('Z')
+                except FileNotFoundError:return False
+            until = returned+0.35
+            while not exited() and time.monotonic()<until:time.sleep(.005)
+            self.assertTrue(exited(), 'DNS grandchild still alive after resolver returned')
+            if not Path('/proc').exists():
+                with self.assertRaises(ProcessLookupError):os.kill(pid, 0)
+            # Wait beyond the child's scheduled stdout/file emission, then
+            # check both its side effect and the real inherited pipe's EOF.
+            time.sleep(max(0, started+.95-time.monotonic()))
+            self.assertFalse(late.exists(), 'descendant emitted output after return')
+            self.assertEqual(os.read(probes[-1], 4096), b'')
         finally:
+            for probe in probes:os.close(probe)
             if marker.exists():
-                try:os.kill(int(marker.read_text()), signal.SIGKILL)
-                except ProcessLookupError:pass
                 marker.unlink()
+            if late.exists():late.unlink()
         self.assert_clean()
 
     def test_numeric_tcp_wait_uses_absolute_budget_and_closes_on_cancel(self):
@@ -231,6 +316,68 @@ class DeadlineTests(unittest.TestCase):
         for value in (float('nan'), float('inf'), float('-inf'), True):
             with self.assertRaisesRegex(ValueError, 'fetch_deadline_invalid'):
                 self.fetcher(deadline=value)
+
+    def test_numeric_tcp_route_fallback_shares_deadline_without_bind(self):
+        for code in (errno.ENETUNREACH, errno.EHOSTUNREACH, errno.EAFNOSUPPORT):
+            with self.subTest(errno=code):
+                now = [100.0]; first = MagicMock(); second = MagicMock(); attempts = []
+                def unreachable(target):
+                    now[0] += .08
+                    return code
+                first.connect_ex.side_effect = unreachable
+                second.connect_ex.return_value = errno.EINPROGRESS
+                def not_ready(readers, writers, errors, timeout):
+                    now[0] += timeout
+                    return [], [], []
+                def dial(target, **kwargs):
+                    attempts.append((target, kwargs.copy()))
+                    return _connect_numeric(target, **kwargs)
+                with patch('adapters.link_intake.fetch.time.monotonic', side_effect=lambda: now[0]), \
+                     patch('adapters.link_intake.fetch.socket.socket', side_effect=[first, second]), \
+                     patch('adapters.link_intake.fetch.select.select', side_effect=not_ready), \
+                     patch('adapters.link_intake.fetch._connect_numeric', side_effect=dial), \
+                     patch('http.client.HTTPConnection.request') as request:
+                    with self.assertRaisesRegex(TimeoutError, '^TCP deadline$'):
+                        PinnedHTTPTransport(timeout=5).open('http://fixture.invalid/a',
+                            ('127.0.0.2', '127.0.0.1'), deadline=100.24,
+                            cancel_event=threading.Event())
+                self.assertEqual([a[0][0] for a in attempts], ['127.0.0.2', '127.0.0.1'])
+                self.assertEqual([a[1]['deadline'] for a in attempts], [100.24, 100.24])
+                self.assertAlmostEqual(attempts[0][1]['timeout'], .24)
+                self.assertAlmostEqual(attempts[1][1]['timeout'], .16)
+                self.assertAlmostEqual(now[0], 100.24)
+                first.close.assert_called_once(); second.close.assert_called_once()
+                request.assert_not_called()
+
+    def test_numeric_tcp_non_route_failures_and_cancel_never_fallback(self):
+        for code in (errno.ECONNREFUSED, errno.ETIMEDOUT, errno.EACCES, errno.ECONNRESET, None):
+            with self.subTest(errno=code):
+                event = threading.Event(); sock = MagicMock()
+                if code is None:event.set()
+                else:sock.connect_ex.return_value = code
+                with patch('adapters.link_intake.fetch.socket.socket', return_value=sock) as sockets, \
+                     patch('adapters.link_intake.fetch._connect_numeric', wraps=_connect_numeric) as dial:
+                    with self.assertRaises(FetchError if code is None else OSError) as caught:
+                        PinnedHTTPTransport().open('http://fixture.invalid/a',
+                            ('127.0.0.2', '127.0.0.1'), deadline=time.monotonic()+1, cancel_event=event)
+                if code is None:self.assertEqual(str(caught.exception), 'request_cancelled')
+                else:self.assertEqual(caught.exception.errno, code)
+                self.assertEqual(dial.call_count, 1); self.assertEqual(sockets.call_count, 1)
+                sock.close.assert_called_once()
+
+    def test_numeric_tcp_expired_route_budget_stops_before_next_ip(self):
+        now = [100.0]; sock = MagicMock()
+        def unreachable(target):
+            now[0] = 100.24
+            return errno.EHOSTUNREACH
+        sock.connect_ex.side_effect = unreachable
+        with patch('adapters.link_intake.fetch.time.monotonic', side_effect=lambda: now[0]), \
+             patch('adapters.link_intake.fetch.socket.socket', return_value=sock), \
+             patch('adapters.link_intake.fetch._connect_numeric', wraps=_connect_numeric) as dial:
+            with self.assertRaisesRegex(FetchError, '^request_deadline$'):
+                PinnedHTTPTransport().open('http://fixture.invalid/a',
+                    ('127.0.0.2', '127.0.0.1'), deadline=100.24, cancel_event=threading.Event())
+        self.assertEqual(dial.call_count, 1); sock.close.assert_called_once()
 
     @contextmanager
     def wire(self, mode):
@@ -356,6 +503,166 @@ class DeadlineTests(unittest.TestCase):
             self.assertLess(time.monotonic()-started, 0.7)
         self.assert_clean()
 
+    def test_capture_validation_boundary_refuses_deadline_and_cancel_and_cleans(self):
+        for cancelled in (False, True):
+            with self.subTest(cancelled=cancelled):
+                f = self.fetcher(resolver=lambda *a: ('93.184.216.34',),
+                                 transport=Transport([Response()]), deadline=time.monotonic()+10)
+                url = 'https://fixture.invalid/a'
+                stage = f.fetch(self.candidate, url)
+                f.bind_capture(self.candidate, url, stage)
+                verify = f.verify_representation
+                now = [100.0]
+                f.deadline = 101.0
+                def validated(*args):
+                    verify(*args)
+                    if cancelled:f.cancel()
+                    else:now[0] = f.deadline  # equality must expire, not only >
+                with patch.object(f, 'verify_representation', side_effect=validated) as checked, \
+                     patch('adapters.link_intake.fetch.time.monotonic', side_effect=lambda: now[0]):
+                    with self.assertRaisesRegex(FetchError,
+                            '^request_cancelled$' if cancelled else '^request_deadline$'):
+                        f.fetch(self.candidate, url)
+                    checked.assert_called_once_with(stage, self.candidate.mime)
+                self.assertNotIn(self.candidate.locator, f._captures)
+                self.assert_clean()
+
+    def test_final_fsync_boundary_refuses_deadline_and_cancel_and_cleans(self):
+        native_fsync = os.fsync
+        for cancelled in (False, True):
+            with self.subTest(cancelled=cancelled):
+                response = Response()
+                f = self.fetcher(resolver=lambda *a: ('93.184.216.34',),
+                                 transport=Transport([response]), deadline=101.0)
+                now = [100.0]; boundaries = []
+                def fsync(fd):
+                    native_fsync(fd)
+                    boundaries.append('root' if stat.S_ISDIR(os.fstat(fd).st_mode) else 'file')
+                    if boundaries[-1] == 'root':
+                        if cancelled:f.cancel()
+                        else:now[0] = f.deadline
+                with patch('adapters.link_intake.fetch.os.fsync', side_effect=fsync), \
+                     patch('adapters.link_intake.fetch.time.monotonic', side_effect=lambda: now[0]):
+                    with self.assertRaisesRegex(FetchError,
+                            '^request_cancelled$' if cancelled else '^request_deadline$'):
+                        f.fetch(self.candidate, 'https://fixture.invalid/a')
+                self.assertEqual(boundaries, ['file', 'root'])
+                self.assertTrue(response.closed)
+                self.assert_clean()
+
+    @contextmanager
+    def tcp_listener(self, backlog=1):
+        listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        try:
+            try:listener.bind(('127.0.0.1', 0))
+            except OSError as exc:
+                if exc.errno == errno.EPERM:self.skipTest('EPERM: sandbox denies local TCP bind; rerun on host')
+                raise
+            listener.listen(backlog)
+            yield listener
+        finally:listener.close()
+
+    @contextmanager
+    def saturated_tcp(self):
+        # Hold completed and pending connections without ever accepting them.
+        # A pending real connect proves the platform's accept queue is full.
+        with self.tcp_listener() as listener:
+            fillers = []
+            try:
+                for _ in range(128):
+                    sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+                    fillers.append(sock); sock.setblocking(False)
+                    code = sock.connect_ex(listener.getsockname())
+                    self.assertIn(code, (0, errno.EINPROGRESS, errno.EWOULDBLOCK))
+                    _, ready, errors = select.select([], [sock], [sock], .03)
+                    if not ready and not errors:break
+                    self.assertEqual(sock.getsockopt(socket.SOL_SOCKET, socket.SO_ERROR), 0)
+                else:self.skipTest('host TCP accept queue could not be saturated without accept')
+                yield listener.getsockname()
+            finally:
+                for sock in fillers:sock.close()
+
+    def test_real_numeric_tcp_completes_http_exchange(self):
+        with self.tcp_listener() as listener:
+            listener.settimeout(1)
+            requests = []; errors = []
+            def serve():
+                try:
+                    conn, _ = listener.accept()
+                    with conn:
+                        conn.settimeout(1); request = b''
+                        while b'\r\n\r\n' not in request:
+                            block = conn.recv(4096)
+                            if not block:break
+                            request += block
+                        requests.append(request)
+                        conn.sendall(b'HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok')
+                except BaseException as exc:errors.append(exc)
+            worker = threading.Thread(target=serve, name='b09-local-tcp')
+            worker.start()
+            connection = http.client.HTTPConnection('fixture.invalid')
+            try:
+                connection.sock = _connect_numeric(listener.getsockname(), timeout=5,
+                    deadline=time.monotonic()+.7, cancel_event=threading.Event())
+                connection.request('GET', '/fixture')
+                response = connection.getresponse()
+                self.assertEqual(response.status, 200)
+                self.assertEqual(response.read(), b'ok')
+                response.close()
+            finally:connection.close(); worker.join(2)
+            self.assertFalse(worker.is_alive()); self.assertEqual(errors, [])
+            self.assertEqual(len(requests), 1)
+            self.assertTrue(requests[0].startswith(b'GET /fixture HTTP/1.1\r\n'))
+
+    def test_real_numeric_tcp_full_backlog_obeys_absolute_deadline(self):
+        with self.saturated_tcp() as address:
+            started = time.monotonic(); deadline = started+.15
+            with self.assertRaisesRegex(TimeoutError, 'TCP deadline'):
+                _connect_numeric(address, timeout=5, deadline=deadline, cancel_event=threading.Event())
+            elapsed = time.monotonic()-started
+            self.assertGreaterEqual(elapsed, .13)
+            self.assertLess(elapsed, .4)  # absolute deadline plus scheduler tolerance
+
+    def test_real_numeric_tcp_cancel_during_pending_connect(self):
+        with self.saturated_tcp() as address:
+            event = threading.Event(); waits = []; native_select = select.select
+            def waiting(*args):
+                waits.append(args)
+                event.set()  # cancel only once the real connect is pending
+                return native_select(*args)
+            started = time.monotonic()
+            with patch('adapters.link_intake.fetch.select.select', side_effect=waiting):
+                with self.assertRaisesRegex(FetchError, '^request_cancelled$'):
+                    _connect_numeric(address, timeout=5, deadline=started+3, cancel_event=event)
+            self.assertTrue(waits)
+            self.assertLess(time.monotonic()-started, .3)
+
+    def test_real_numeric_tcp_multi_ip_fallback_has_only_remaining_budget(self):
+        # Inject a permitted route failure explicitly. 127.0.0.2 is not a
+        # portable refusal fixture: its connect can consume the whole deadline,
+        # which the outer TimeoutError assertion used to swallow before fallback.
+        # The second attempt still exercises the real nonblocking TCP wait.
+        with self.saturated_tcp() as address:
+            native_connect = _connect_numeric
+            attempts = []
+            def dial(target, **kwargs):
+                attempts.append((target, kwargs.copy(), time.monotonic()))
+                if len(attempts) == 1:
+                    time.sleep(.08)
+                    raise OSError(errno.EHOSTUNREACH, 'fixture route unavailable')
+                return native_connect((target[0], address[1]), **kwargs)
+            started = time.monotonic(); deadline = started+.24
+            with patch('adapters.link_intake.fetch._connect_numeric', side_effect=dial):
+                with self.assertRaisesRegex(TimeoutError, 'TCP deadline'):
+                    PinnedHTTPTransport(timeout=5).open(
+                        'http://fixture.invalid/a', ('127.0.0.2', '127.0.0.1'),
+                        deadline=deadline, cancel_event=threading.Event())
+            self.assertEqual([row[0][0] for row in attempts], ['127.0.0.2', '127.0.0.1'])
+            self.assertEqual([row[1]['deadline'] for row in attempts], [deadline, deadline])
+            self.assertLess(attempts[1][1]['timeout'], attempts[0][1]['timeout']-.07)
+            self.assertLessEqual(attempts[1][1]['timeout'], deadline-attempts[1][2]+.005)
+            self.assertLess(time.monotonic()-started, .5)
+
     def test_successful_bounded_dns_pins_and_preserves_bytes(self):
         transport = Transport([Response(PDF)])
         f = self.fetcher(resolver=lambda *a: ('93.184.216.34',), transport=transport, deadline=time.monotonic()+2)
@@ -366,3 +673,48 @@ class DeadlineTests(unittest.TestCase):
 
 
 if __name__ == '__main__': unittest.main()
+
+
+@pytest.mark.parametrize('failure', ['dns', 'redirect', 'timeout', 'cancel'])
+@pytest.mark.parametrize('userinfo', [False, True])
+def test_sensitive_urls_never_escape_fetch_errors_or_logs(tmp_path, capfd, caplog, failure, userinfo):
+    secrets = ('synthetic-user-b09', 'synthetic-password-b09', 'synthetic-token-b09')
+    authority = f'{secrets[0]}:{secrets[1]}@' if userinfo else ''
+    url = f'https://{authority}fixture.invalid/a?token={secrets[2]}'
+    target = f'https://{secrets[0]}:{secrets[1]}@redirect.invalid/b?token={secrets[2]}'
+    calls = []
+    def resolver(host, port):
+        calls.append(host)
+        if failure == 'dns':raise OSError('DNS failed for '+url)
+        return ('93.184.216.34',)
+    response = Response(status=302, headers={'location': target}) if failure == 'redirect' else Response()
+    transport = Transport([response])
+    f = SecureFetcher(tmp_path, resolver=resolver, transport=transport,
+        clock=lambda: datetime(2026, 10, 7, 0, 1, tzinfo=timezone.utc), deadline=time.monotonic()+5)
+    read_calls = []
+    if failure in ('timeout', 'cancel'):
+        original_read = response.read
+        def read(size):
+            read_calls.append(size)
+            if len(read_calls) == 1:return original_read(size)  # partial stage exists
+            if failure == 'cancel':f.cancel()
+            else:f.deadline = time.monotonic()
+            return original_read(size)
+        response.read = read
+    caplog.set_level('DEBUG')
+    with pytest.raises(FetchError) as caught:f.fetch(resolution().candidates[0], url)
+    reason = ('unsafe_url_or_dns' if userinfo or failure == 'dns' else
+              'download_failed' if failure == 'redirect' else
+              'request_deadline' if failure == 'timeout' else 'request_cancelled')
+    stdout, stderr = capfd.readouterr()
+    visible = '\n'.join((str(caught.value), repr(caught.value), caplog.text, stdout, stderr))
+    for secret in secrets:assert secret not in visible
+    assert str(caught.value) == reason
+    if userinfo:
+        assert calls == [] and transport.calls == []  # policy refuses before DNS
+    else:
+        assert calls == ['fixture.invalid']
+        assert len(transport.calls) == (0 if failure == 'dns' else 1)
+        if failure in ('timeout', 'cancel'):assert len(read_calls) == 2
+        if failure != 'dns':assert response.closed
+    assert list(tmp_path.iterdir()) == []
