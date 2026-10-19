@@ -206,7 +206,7 @@ class PinnedRouteFallbackTests(unittest.TestCase):
             root = Path(raw); resolver = Mock(return_value=self.addresses); sock = _PinnedSocket(content=PDF)
             fetcher = SecureFetcher(root, resolver=resolver, transport=PinnedHTTPTransport(),
                 clock=lambda: datetime(2026, 10, 7, 0, 1, tzinfo=timezone.utc))
-            with patch('adapters.link_intake.fetch.socket.create_connection',
+            with patch('adapters.link_intake.fetch._connect_numeric',
                        side_effect=[OSError(errno.EHOSTUNREACH, 'unreachable'), sock]) as dial, \
                  patch('adapters.link_intake.fetch.ssl.create_default_context') as context:
                 context.return_value.wrap_socket.return_value = sock

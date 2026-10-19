@@ -19,6 +19,7 @@ from assisthub_core import store as st
 from assisthub_core.core_protocol import CoreClient, CoreUnavailable
 from assisthub_core.server import CoreServer
 from assisthub_core.tools import registry
+from assisthub_core.memory_service import MemoryService, bind_host_memory
 
 from adapters.share_intake import cards, contracts, download_server, extractor, mcp_server, service
 from adapters.share_intake.cache import SNAPSHOT_TTL, SnapshotStore
@@ -45,13 +46,17 @@ class LocalCore:
 
     def __init__(self, tmp):
         self.store = st.Store(tmp / "core.db", tmp / "blobs")
+        # Explicit host provisioning of this newly-created current fixture.
+        self.memory_guard = bind_host_memory(self.store, provision=True)
+        self.memory = MemoryService(self.store, {}, lambda: NOW, recovery_guard=self.memory_guard)
         self.db, self.down, self.usage, self.health = tmp / "core.db", False, [], []
 
     def tool(self, name, args):
         if self.down:
             raise CoreUnavailable("down")
         ctx = registry.ToolContext(reader=lambda: st.open_reader(self.db), env={}, now=lambda: NOW,
-                                   command=self.store.command)
+                                   command=self.store.command,
+                                   memory=self.memory.bound_port(owner_ref='legacy', scope='shared'))
         return registry.call_tool(name, args, ctx)
 
     def record_usage(self, usage):
