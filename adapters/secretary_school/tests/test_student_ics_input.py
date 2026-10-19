@@ -277,7 +277,7 @@ class InProcessTests(InputFixture, ConsumerAssertions, unittest.TestCase):
         with patch.object(self.consumer,'_save',wraps=self.consumer._save) as save:
             result=self.call('max')
         elapsed=time.monotonic()-started
-        print(f'\nB07 maximum batch: {maximum} items in {elapsed:.3f}s',flush=True)
+        print(f'\nB07 maximum batch: {maximum} items in {elapsed:.3f}s; checkpoint saves={save.call_count}',flush=True)
         self.assertLess(elapsed,30)
         self.assertEqual(result['status'],'ok',result);self.assert_receipts(result)
         self.assertEqual(self.counts(),(maximum,maximum,0,0,0))
@@ -287,7 +287,8 @@ class InProcessTests(InputFixture, ConsumerAssertions, unittest.TestCase):
             self.assertEqual(self.call('max'),result)
         self.assertEqual(self.counts(),(maximum,maximum,0,0,0))
 
-    def _history_before_unsubmitted_b(self, *, new_item=False, stop_at_ingest=False):
+    def _history_before_unsubmitted_b(self, *, new_item=False, stop_at_ingest=False, clock_times=None):
+        from contextlib import nullcontext
         class Crash(BaseException): pass
         one=lambda seq:master(seq).replace('COUNT=2','COUNT=1')
         self.write_ics(calendar(one(1)));inflight=[]
@@ -296,14 +297,16 @@ class InProcessTests(InputFixture, ConsumerAssertions, unittest.TestCase):
         with patch.object(self.core_client,'ingest',side_effect=delay_a),self.assertRaises(Crash):
             self.call('history-a')
         self.cold_restart();self.write_ics(calendar(one(2)))
-        historical=self.call('history-x')['data']['receipts'][0]
+        with patch('assisthub_core.store._now_iso',return_value=clock_times[0]) if clock_times else nullcontext():
+            historical=self.call('history-x')['data']['receipts'][0]
         self.store.ingest(inflight[0])  # late A restores seq1 after seq2/X
         self.write_ics(calendar(one(2),*(['UID:new\r\nDTSTART:20261007T080000Z'] if new_item else [])))
         save=self.consumer._save
         def registered(*args,**kwargs):
             save(*args,**kwargs);raise Crash()
         if stop_at_ingest:
-            with patch.object(self.core_client,'ingest',side_effect=Crash),self.assertRaises(Crash):
+            with patch('assisthub_core.store._now_iso',return_value=clock_times[1]) if clock_times else nullcontext(), \
+                    patch.object(self.core_client,'ingest',side_effect=Crash),self.assertRaises(Crash):
                 self.call('history-b')
         else:
             with patch.object(self.consumer,'_save',side_effect=registered),self.assertRaises(Crash):
@@ -348,6 +351,80 @@ class InProcessTests(InputFixture, ConsumerAssertions, unittest.TestCase):
         self.assertEqual(result['data']['receipts'],[])
         self.assertEqual(result['data']['stale'],1);self.assertEqual(self.counts(),before)
 
+    def _clock_history_recovery(self, historical_time, submit_time, *, new_item=False):
+        old=self._history_before_unsubmitted_b(stop_at_ingest=True,new_item=new_item,
+            clock_times=(historical_time,submit_time))
+        path,_=self._submission_log('history-b');submitted=json.loads(path.read_text())
+        self.assertEqual(old['recorded_at'],historical_time)
+        self.assertEqual(submitted['submit_started_at'],submit_time)
+        old_rowid=self.store.conn.execute('SELECT rowid FROM receipts WHERE receipt_id=?',
+            (old['receipt_id'],)).fetchone()[0]
+        self.assertLessEqual(old_rowid,submitted['receipt_rowid_hw'])
+        before=self.counts()
+        with patch.object(self.core_client,'ingest',side_effect=CoreUnavailable('new item failed')) as ingest:
+            result=self.call('history-b')
+        if new_item:
+            self.assertEqual(result['status'],'unavailable',result);self.assertIsNone(result['data'])
+            self.assertEqual(result['gaps'],['student_input_core_unavailable']);self.assertEqual(ingest.call_count,1)
+        else:
+            self.assertEqual(result['status'],'ok',result)
+            self.assertEqual(result['data']['receipts'],[]);self.assertEqual(result['data']['stale'],1)
+            ingest.assert_not_called()
+        self.assertEqual(self.counts(),before)
+
+    def test_equal_time_historical_receipt_is_not_recovered(self):
+        self._clock_history_recovery('2026-10-19T00:00:01+00:00','2026-10-19T00:00:01+00:00')
+
+    def test_clock_rollback_historical_receipt_is_not_recovered(self):
+        self._clock_history_recovery('2026-10-19T00:00:02+00:00','2026-10-19T00:00:01+00:00')
+
+    def test_clock_rollback_history_and_new_core_failure_exposes_no_old_receipt(self):
+        self._clock_history_recovery('2026-10-19T00:00:02+00:00','2026-10-19T00:00:01+00:00',new_item=True)
+
+    def test_clock_rollback_real_commit_is_recovered_after_update(self):
+        class Crash(BaseException): pass
+        self.write_ics(calendar(master().replace('COUNT=2','COUNT=1')))
+        committed=[]
+        def commit_then_crash(envelope):
+            with patch('assisthub_core.store._now_iso',return_value='2026-10-19T00:00:00+00:00'):
+                committed.append(self.store.ingest(envelope))
+            raise Crash()
+        with patch('assisthub_core.store._now_iso',return_value='2026-10-19T00:00:01+00:00'), \
+                patch.object(self.core_client,'ingest',side_effect=commit_then_crash),self.assertRaises(Crash):
+            self.call('rollback-commit')
+        path,_=self._submission_log('rollback-commit');submitted=json.loads(path.read_text())
+        self.assertEqual(submitted['submit_started_at'],'2026-10-19T00:00:01+00:00')
+        self.assertEqual(committed[0]['recorded_at'],'2026-10-19T00:00:00+00:00')
+        self.write_ics(calendar(master(3).replace('COUNT=2','COUNT=1')))
+        self.assertEqual(self.call('rollback-advanced')['status'],'ok')
+        self.cold_restart();before=self.counts()
+        with patch.object(self.core_client,'ingest',side_effect=AssertionError('rollback recovery ingest')) as ingest:
+            result=self.call('rollback-commit')
+        self.assertEqual(result['status'],'ok',result);self.assert_receipts(result)
+        self.assertEqual(result['data']['receipts'],committed);self.assertEqual(result['data']['stale'],0)
+        ingest.assert_not_called();self.assertEqual(self.counts(),before)
+
+    def test_submit_high_water_above_current_max_fails_closed_for_every_line(self):
+        class Crash(BaseException): pass
+        with patch.object(self.core_client,'ingest',side_effect=Crash),self.assertRaises(Crash):
+            self.call('invalid-hw')
+        path,record=self._submission_log('invalid-hw');valid=json.loads(path.read_text())
+        self.assertEqual(valid['receipt_rowid_hw'],0)
+        later=record['items'][1]['envelope']
+        # Include a later item and a later retry of the SAME item: checking
+        # only the first/minimum mark would incorrectly permit an ingest.
+        for rows in ([dict(valid,receipt_rowid_hw=1)],
+                [valid,dict(valid,index=1,idempotency_key=later['idempotency_key'],
+                    content_hash=later['content_hash'],receipt_rowid_hw=1)],
+                [valid,dict(valid,receipt_rowid_hw=1)]):
+            with self.subTest(rows=rows):
+                path.write_text(''.join(json.dumps(row)+'\n' for row in rows));self.cold_restart()
+                with patch.object(self.core_client,'ingest',side_effect=AssertionError('invalid hw ingest')) as ingest:
+                    result=self.call('invalid-hw')
+                self.assertEqual(result['status'],'failed',result);self.assertIsNone(result['data'])
+                self.assertEqual(result['gaps'],['student_input_recovery_evidence_invalid'])
+                ingest.assert_not_called();self.assertEqual(self.counts(),(0,0,0,0,0))
+
     def test_submit_log_fsync_crash_precedes_core_and_retries_unknown(self):
         import stat
         class Crash(BaseException): pass
@@ -366,7 +443,8 @@ class InProcessTests(InputFixture, ConsumerAssertions, unittest.TestCase):
         ingest.assert_not_called();self.assertEqual(synced,['file','directory'])
         self.assertEqual(self.counts(),(0,0,0,0,0))
         path,_=self._submission_log('log-fsync');self.assertEqual(path.stat().st_mode & 0o777,0o600)
-        self.assertEqual(json.loads(path.read_text())['index'],0)
+        submitted=json.loads(path.read_text())
+        self.assertEqual(submitted['index'],0);self.assertEqual(submitted['receipt_rowid_hw'],0)
         self.cold_restart();result=self.call('log-fsync')
         self.assertEqual(result['status'],'ok',result);self.assert_receipts(result)
         self.assertEqual(self.counts(),(2,2,0,0,0))
@@ -433,7 +511,9 @@ class InProcessTests(InputFixture, ConsumerAssertions, unittest.TestCase):
         path,_=self._submission_log('invalid-entry');valid=json.loads(path.read_text())
         for change in ({'index':99},{'index':True},{'idempotency_key':'foreign'},
                 {'content_hash':'sha256:'+'0'*64},{'submit_started_at':'2026-10-19T00:00:00'},
-                {'submit_started_at':'2026-10-19T00:00:00+08:00'}):
+                {'submit_started_at':'2026-10-19T00:00:00+08:00'},
+                {'receipt_rowid_hw':-1},{'receipt_rowid_hw':True},{'receipt_rowid_hw':'0'},
+                {'receipt_rowid_hw':None}):
             with self.subTest(change=change):
                 path.write_text(json.dumps(dict(valid,**change))+'\n')
                 self.cold_restart()
@@ -561,8 +641,8 @@ class InProcessTests(InputFixture, ConsumerAssertions, unittest.TestCase):
             result=self.call('duplicate-b')
         self.assertEqual(result['status'],'ok',result);self.assert_receipts(result)
         # Original A/B ordering has two qualifying receipts: the prescribed
-        # earliest lookup returns A. The companion orders A before B's submit
-        # start, so only B's duplicate can qualify (despite old observed_at).
+        # lowest rowid returns A. The companion commits A before B samples its
+        # high-water mark, so only B's duplicate can qualify.
         self.assertEqual(result['data']['receipts'],committed if a_before_submit else accepted)
         self.assertEqual(result['data']['stale'],0)
         ingest.assert_not_called();self.assertEqual(self.counts(),before)
@@ -572,8 +652,10 @@ class InProcessTests(InputFixture, ConsumerAssertions, unittest.TestCase):
         self.write_ics(calendar(master().replace('COUNT=2','COUNT=1')))
         committed=[]
         def commit_twice(envelope):
-            committed.append(self.store.ingest(envelope))
-            self.assertEqual(self.store.ingest(envelope)['status'],'duplicate')
+            with patch('assisthub_core.store._now_iso',return_value='2026-10-19T00:00:02+00:00'):
+                committed.append(self.store.ingest(envelope))
+            with patch('assisthub_core.store._now_iso',return_value='2026-10-19T00:00:00+00:00'):
+                self.assertEqual(self.store.ingest(envelope)['status'],'duplicate')
             raise Crash()
         with patch.object(self.core_client,'ingest',side_effect=commit_twice),self.assertRaises(Crash):
             self.call('earliest')

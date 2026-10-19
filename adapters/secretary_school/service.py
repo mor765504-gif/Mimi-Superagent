@@ -489,13 +489,20 @@ class StudentInputConsumer:
         finally:
             if owned:reader.close()
 
-    @staticmethod
-    def _read_submits(cp, key, items):
+    def _receipt_rowid_hw(self, reader=None):
+        from assisthub_core.store import open_reader
+        owned=reader is None
+        if owned:reader=open_reader(self.store.db_path)
+        try:return reader.execute('SELECT coalesce(max(rowid),0) FROM receipts').fetchone()[0]
+        finally:
+            if owned:reader.close()
+
+    def _read_submits(self, cp, key, items):
         """Validate the whole journal before effects; ignore only a torn tail.
 
         The fixed event namespace is authoritative, like its checkpoint. Keep
         completed journals as evidence; compatibility copies need no journal.
-        Return the earliest attempt per index and the complete byte boundary.
+        Return the lowest high-water mark per index and complete byte boundary.
         """
         import json
         import os
@@ -504,32 +511,36 @@ class StudentInputConsumer:
         path=cp._path(key).with_suffix('.submits.jsonl')
         try:_,fd=_student_input_open(str(path))
         except FileNotFoundError:return {},0
-        attempts={};complete=0
+        attempts={};complete=0;highest_hw=0
         try:
             with os.fdopen(fd,'rb',closefd=False) as stream:
                 for raw in stream:
                     if not raw.endswith(b'\n'):break
                     row=json.loads(raw)
-                    if (not isinstance(row,dict) or set(row)!={'index','idempotency_key','content_hash','submit_started_at'} or
+                    if (not isinstance(row,dict) or set(row)!={'index','idempotency_key','content_hash','submit_started_at','receipt_rowid_hw'} or
                             type(row['index']) is not int or not 0<=row['index']<len(items)):
                         raise ValueError('student_input_invalid')
                     index=row['index'];envelope=items[index]['envelope']
                     if (row['idempotency_key']!=envelope['idempotency_key'] or
-                            row['content_hash']!=envelope['content_hash'] or not isinstance(row['submit_started_at'],str)):
+                            row['content_hash']!=envelope['content_hash'] or not isinstance(row['submit_started_at'],str) or
+                            type(row['receipt_rowid_hw']) is not int or row['receipt_rowid_hw']<0):
                         raise ValueError('student_input_invalid')
                     stamp=datetime.fromisoformat(row['submit_started_at'])
                     if stamp.tzinfo is None or stamp.utcoffset()!=timedelta(0):
                         raise ValueError('student_input_invalid')
-                    # Normalize to Core's UTC aware ISO representation for SQL
-                    # ordering, including journals whose offset used Z.
-                    started=stamp.isoformat()
-                    if index not in attempts or started<attempts[index]:attempts[index]=started
+                    # Time is diagnostic only. Core never deletes receipts or
+                    # VACUUMs this rowid table; its rowid is the recovery fence.
+                    hw=row['receipt_rowid_hw'];highest_hw=max(highest_hw,hw)
+                    if index not in attempts or hw<attempts[index]:attempts[index]=hw
                     complete+=len(raw)
         finally:os.close(fd)
+        # Check EVERY complete line, including later retries of the same item,
+        # before the consumer can expose progress or call Core for any item.
+        if self._receipt_rowid_hw()<highest_hw:
+            raise ValueError('student_input_recovery_evidence_invalid')
         return attempts,complete
 
-    @staticmethod
-    def _append_submit(cp, key, index, envelope, complete):
+    def _append_submit(self, cp, key, index, envelope, complete):
         """Append one small fsynced intent before Core; no batch rewrite.
 
         Complete lines are immutable. Discard only an uncommitted torn suffix
@@ -554,7 +565,7 @@ class StudentInputConsumer:
             if info.st_size<complete:raise ValueError('student_input_invalid')
             if info.st_size!=complete:os.ftruncate(fd,complete)
             row=dict(index=index,idempotency_key=envelope['idempotency_key'],content_hash=envelope['content_hash'],
-                submit_started_at=_now_iso())  # same wall clock/format as Core receipts
+                receipt_rowid_hw=self._receipt_rowid_hw(),submit_started_at=_now_iso())
             raw=(json.dumps(row,separators=(',',':'))+'\n').encode('utf-8')
             pending=memoryview(raw)
             while pending:
@@ -570,22 +581,25 @@ class StudentInputConsumer:
             if fd is not None:os.close(fd)
             os.close(directory)
 
-    def _recover_receipt(self, envelope, submit_started_at):
+    def _recover_receipt(self, envelope, receipt_rowid_hw):
         """Recover only after this batch item's durable submit intent.
 
-        Receipt time, unlike source observed_at, covers duplicate commits that
-        reference an older source event. Select the earliest qualifying receipt
-        deterministically and verify its canonical payload even after updates.
+        Select the lowest receipt rowid beyond the durable high-water mark and
+        verify its canonical payload even after updates. Another batch's later
+        same-content receipt also proves the intended content effect committed;
+        this does not establish that the receipt belongs to this batch.
         """
         from assisthub_core.store import open_reader
         reader=open_reader(self.store.db_path)
         try:
             reader.execute('BEGIN')
+            if self._receipt_rowid_hw(reader)<receipt_rowid_hw:
+                raise ValueError('student_input_recovery_evidence_invalid')
             row=reader.execute('SELECT r.* FROM source_events e JOIN receipts r ON r.event_id=e.id '
-                'WHERE r.idempotency_key=? AND r.content_hash=? AND r.recorded_at>=? '
+                'WHERE r.idempotency_key=? AND r.content_hash=? AND r.rowid>? '
                 "AND r.status IN ('accepted','duplicate','conflict') "
-                'ORDER BY r.recorded_at ASC,r.receipt_id ASC LIMIT 1',
-                (envelope['idempotency_key'],envelope['content_hash'],submit_started_at)).fetchone()
+                'ORDER BY r.rowid ASC LIMIT 1',
+                (envelope['idempotency_key'],envelope['content_hash'],receipt_rowid_hw)).fetchone()
             if row is None:return None
             receipt={k:row[k] for k in ('receipt_id','idempotency_key','status','content_hash','recorded_at')}
             receipt['detail']=None
@@ -763,7 +777,8 @@ class StudentInputConsumer:
         except (ValueError,KeyError,TypeError,OSError,RecursionError) as exc:
             gap=str(exc) if str(exc) in ('student_input_denied','student_input_revision_conflict','student_input_source_mismatch',
                 'student_input_migration_incomplete','student_input_observation_limit',
-                'student_input_envelope_bytes_limit','student_input_recurrence_scan_limit') else 'student_input_invalid'
+                'student_input_envelope_bytes_limit','student_input_recurrence_scan_limit',
+                'student_input_recovery_evidence_invalid') else 'student_input_invalid'
             status='failed'
         durable=[x for x in verified if x['receipt'] is not None]
         return self._result('partial' if durable else status,verified,gaps=(gap,))
