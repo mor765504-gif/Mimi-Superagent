@@ -389,13 +389,19 @@ class Store:
         _check_schema_version(self.conn, readonly=False)
 
     def close(self):
-        try:
-            self.conn.close()
-        finally:
+        with self._lock:
+            if self._lock_fd < 0:
+                return
+            # Forget ownership before releasing a descriptor that may be reused
+            # by a successor host. Captured/repeated close must not unlock it.
+            lock_fd, self._lock_fd = self._lock_fd, -1
             try:
-                fcntl.flock(self._lock_fd, fcntl.LOCK_UN)
+                self.conn.close()
             finally:
-                os.close(self._lock_fd)
+                try:
+                    fcntl.flock(lock_fd, fcntl.LOCK_UN)
+                finally:
+                    os.close(lock_fd)
 
     def __enter__(self):
         return self

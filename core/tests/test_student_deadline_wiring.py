@@ -1,5 +1,6 @@
 """D18 Core-owned Student wiring; synthetic sources and real AF_UNIX."""
 import copy
+import os
 import tempfile
 import unittest
 from pathlib import Path
@@ -22,6 +23,9 @@ class StudentDeadlineWiringTest(unittest.TestCase):
         self.db, self.blobs = self.root/'db', self.root/'blobs'
         with Store(self.db, self.blobs) as store:
             self.task = store.command('record_task', {'title':'Essay', 'due':'2026-10-10'}, NOW)['task']
+        # This fixture deliberately seeds an original DB before host startup.
+        adoption = patch.dict(os.environ, ASSISTHUB_MEMORY_ADOPT_CURRENT='1')
+        adoption.start(); self.addCleanup(adoption.stop)
         self.school = dict(site_ref='fixture-site', account_ref='fixture-student', term_ref='T2',
                            course_ref=42, kind='course_module', object_id=81, cohort_ref='B')
         self.identity = {k:self.school[k] for k in ('site_ref','account_ref')}
@@ -194,6 +198,8 @@ class StudentDeadlineEntryCompositionTest(unittest.TestCase):
         temp=tempfile.TemporaryDirectory(prefix='d18-dc-',dir='/tmp');self.addCleanup(temp.cleanup)
         self.runtime=CompositionRuntime(Path(temp.name)/'r');self.addCleanup(self.runtime.close)
         runtime=self.runtime;runtime.configure_native()
+        # Both in-process and subprocess entries adopt this fixture's seeded DB.
+        runtime.environ['ASSISTHUB_MEMORY_ADOPT_CURRENT']='1'
         with Store(runtime.config['core']['db'],runtime.config['core']['blobs']) as store:
             self.task=store.command('record_task',dict(title='Essay',due='2026-10-10'),NOW)['task']
         runtime.pack['school_grants']['school']=dict(owner_ref='legacy',scope='shared',operations=['submit_student_deadline'],

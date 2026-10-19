@@ -24,6 +24,7 @@ from assisthub_core import core_protocol
 
 from . import signer
 from .cache import ID_RE, SnapshotMissing
+from .delivery_recovery import manual_provenance, require_current, snapshot_material
 
 DOWNLOAD_PATH = re.compile(r"^%s(si_[0-9a-f]{16})$" % re.escape(signer.PATH_PREFIX))
 OPS = ("ping", "create", "link_create", "apply", "dismiss")
@@ -60,7 +61,60 @@ def download_response(store, secret, path_and_query, now):
         "Content-Length": str(len(data))}, data
 
 
-def make_http_handler(store, secret, now=lambda: datetime.now(timezone.utc)):
+def download_response_guarded(store, secret, path_and_query, now, *, binding, authority):
+    """Signed locator AND fresh host authority -> (status, headers, body).
+
+    Neither a signature nor restored metadata is a permission. Missing host
+    context fails closed; the query never supplies principal or authority.
+    """
+    parts = urlsplit(path_and_query)
+    match = DOWNLOAD_PATH.match(parts.path)
+    if not match:
+        return 404, {}, b"not found\n"
+    snapshot_id = match.group(1)
+    query = parse_qs(parts.query, keep_blank_values=True)
+    if any(len(query.get(key, [])) != 1 for key in ('exp', 'sig')):
+        return 403, {}, b"forbidden\n"
+    verdict = signer.verify(secret, snapshot_id, (query.get("exp") or [None])[0], (query.get("sig") or [None])[0], now)
+    if verdict == "forbidden":
+        return 403, {}, b"forbidden\n"
+    if verdict == "expired":
+        return 410, {}, "这个下载链接已过期。\n".encode("utf-8")
+    try:
+        meta = store.read_json(snapshot_id, 'meta.json')
+        if meta.get('snapshot_id') != snapshot_id:
+            return 404, {}, b"not found\n"
+        if now >= datetime.fromisoformat(meta['expires_at']):
+            return 410, {}, b"snapshot expired\n"
+        require_current(authority, binding, operation='download', snapshot_id=snapshot_id,
+                        content_sha256=meta['content_sha256'], material_ref=snapshot_material(meta))
+        data, meta = store.payload(snapshot_id)
+        require_current(authority, binding, operation='download', snapshot_id=meta['snapshot_id'],
+                        content_sha256=meta['content_sha256'], material_ref=snapshot_material(meta))
+    except PermissionError:
+        return 403, {}, b"forbidden\n"
+    except Exception:
+        return 404, {}, b"not found\n"
+    name = meta.get("display_filename") or "conversation.md"
+    provenance = manual_provenance(meta, binding.material_ref)
+    if provenance:
+        name = 'manual-selected-' + name
+    binary = meta.get("payload_filename") == "original"
+    document = meta.get('representation')=='derived_document' and meta.get('content_type')=='text/plain'
+    explicit = meta.get('content_type') if meta.get('content_type') in ('text/markdown','application/json','text/html','application/zip') else None
+    headers = {
+        "Content-Type": meta.get("content_type") if binary else 'text/plain' if document else explicit or "text/markdown; charset=utf-8",
+        "Content-Disposition": "attachment; filename=\"%s\"; filename*=UTF-8''%s" % ("download" if binary else 'document.txt' if document else "conversation.md", quote(name)),
+        "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff",
+        "Content-Length": str(len(data))}
+    if provenance:
+        headers.update({'X-Content-Provenance': 'manual_selected', 'X-Content-Official': 'false'})
+    return 200, headers, data
+
+
+def make_http_handler(store, secret, now=lambda: datetime.now(timezone.utc), *, download_context=None):
+    # Trusted host callback(handler) -> (binding, authority), authenticated per
+    # request. Never derive authority from a signed URL or a restored snapshot.
     # Hold through write: slow clients retain response bytes until completion.
     # One bounded 100MiB payload stays within the existing 256MiB service cap.
     downloads = threading.BoundedSemaphore(1)
@@ -81,7 +135,33 @@ def make_http_handler(store, secret, now=lambda: datetime.now(timezone.utc)):
                 downloads.release()
 
         def _download(self):
-            status, headers, body = download_response(store, secret, self.path, now())
+            if download_context is None:
+                # Transitional baseline path, removed after B08 migrates callers.
+                status, headers, body = download_response(store, secret, self.path, now())
+            else:
+                binding = authority = None
+                at = now()
+                # Expose only a signature-verified locator to the trusted host
+                # callback. The guarded response still checks it independently.
+                self.snapshot_id = None
+                self.snapshot_exp = None
+                try:
+                    parts = urlsplit(self.path)
+                    match = DOWNLOAD_PATH.match(parts.path)
+                    query = parse_qs(parts.query, keep_blank_values=True)
+                    if (match and all(len(query.get(key, [])) == 1 for key in ('exp', 'sig'))
+                            and signer.verify(secret, match.group(1), query['exp'][0],
+                                              query['sig'][0], at) == 'ok'):
+                        self.snapshot_id = match.group(1)
+                        self.snapshot_exp = int(query['exp'][0])
+                        binding, authority = download_context(self)
+                except Exception:
+                    pass  # configured context failures never fall back to legacy
+                finally:
+                    del self.snapshot_id
+                    del self.snapshot_exp
+                status, headers, body = download_response_guarded(store, secret, self.path, now(),
+                                                                 binding=binding, authority=authority)
             self.send_response(status)
             for k, v in headers.items():
                 self.send_header(k, v)
@@ -162,13 +242,14 @@ def upkeep_loop(service, stop, monotonic=time.monotonic):
         stop.wait(HEALTH_INTERVAL_S)
 
 
-def serve(service, socket_path, http_port, stop=None):
+def serve(service, socket_path, http_port, stop=None, *, download_context=None):
     stop = stop or threading.Event()
     if os.path.exists(socket_path):
         os.unlink(socket_path)
     unix = _UnixServer(socket_path, make_socket_handler(service))
     os.chmod(socket_path, 0o660)
-    http = ThreadingHTTPServer(("127.0.0.1", http_port), make_http_handler(service.store, service.secret))
+    http = ThreadingHTTPServer(("127.0.0.1", http_port), make_http_handler(
+        service.store, service.secret, download_context=download_context))
     http.daemon_threads = True
     threads = [threading.Thread(target=s.serve_forever, daemon=True) for s in (unix, http)]
     for t in threads:
