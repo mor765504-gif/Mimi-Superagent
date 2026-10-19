@@ -36,6 +36,18 @@ class IngressTests(unittest.TestCase):
             result = self.module.pre_tool_call(name, {'task': 'query', '_school_turn': {'old': True}})
             self.assertEqual(result['action'], 'block')
 
+    def test_warning_has_safe_reason_and_type_without_raw_details(self):
+        for error, reason in ((ValueError('actual_session_required'), 'actual_session_required'),
+                              (RuntimeError('secret=do-not-log'), 'ingress_failure')):
+            with patch.object(self.module, 'session_identity', side_effect=error), \
+                    self.assertLogs(self.module.logger, level='WARNING') as logs:
+                self.assertEqual(self.module.pre_tool_call('ask_frugal', {'task': 'private text'})['action'], 'block')
+            self.assertEqual(len(logs.output), 1)
+            self.assertIn('exception=' + type(error).__name__, logs.output[0])
+            self.assertIn('reason=' + reason, logs.output[0])
+            self.assertNotIn('secret=', logs.output[0])
+            self.assertNotIn('private text', logs.output[0])
+
     def test_source_reads_contextvars_never_ambient_environment(self):
         # Mirrors the read-only snapshot's ContextVar API, no Hermes installation
         # required to run this suite on a different machine.

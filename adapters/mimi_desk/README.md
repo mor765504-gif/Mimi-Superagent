@@ -60,6 +60,12 @@ maint 超时不能据此认定写操作未执行或自动再试，审批码仍�
 清除模型提交的 `_desk_session`/`_school_turn`，再注入真实来源。
 MCP 自身拒绝 group、缺失来源与 school。
 
+Hermes 0.21.4 的 gateway `_set_session_env` 绑定 session key，但将 session ID
+留空；fresh agent 初始化可能补 ID，复用 agent 的 turn 不保证补写。hook 优先使用
+本任务非空的 ID；仅当 ID 已绑定为空时，使用同任务 ContextVar session key 的
+SHA-256，带 `gateway-key:` 前缀，作为来源路由标识（不是 SessionDB durable ID）。
+ID 未绑定、key 缺失、错误 profile/platform、群聊和非 owner 仍拒绝；不读取 ambient env。
+
 `api_ingress.install` 通过 Hermes 0.21.4 的 `register_platform_handler`，在
 **default 的多路复用 HTTP listener** 安装 middleware，不修改 Hermes 源码或 adapter。
 原生 profile prefix middleware 先选中 frugal 并进入其 secret scope；桥接再次调用
