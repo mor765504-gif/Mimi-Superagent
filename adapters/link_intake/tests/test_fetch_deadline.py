@@ -912,3 +912,92 @@ def test_cancel_during_get_hook_lookup_prevents_dispatch(tmp_path, hook):
     with pytest.raises(FetchError, match='^request_cancelled$'):
         f.fetch(resolution().candidates[0], 'https://fixture.invalid/a')
     assert calls == [] and list(tmp_path.iterdir()) == []
+
+
+@pytest.mark.parametrize('native', [False, True])
+def test_cancel_during_get_opener_classification_prevents_dispatch(tmp_path, native):
+    calls = []; classifications = []
+    class Opener:
+        @property
+        def __func__(self):
+            classifications.append('cancel'); f.cancel()
+            return PinnedHTTPTransport.open if native else None
+        def __call__(self, *args, **kwargs):
+            calls.append((args, kwargs)); return Response()
+    class GetTransport:
+        open = Opener()
+    f = SecureFetcher(tmp_path, resolver=lambda *_: ('93.184.216.34',), transport=GetTransport(),
+        clock=lambda: datetime(2026, 10, 7, 0, 1, tzinfo=timezone.utc))
+    with pytest.raises(FetchError, match='^request_cancelled$') as caught:
+        f.fetch(resolution().candidates[0], 'https://fixture.invalid/a')
+    assert classifications == ['cancel']
+    assert caught.value.__cause__ is None and caught.value.__context__ is None
+    assert calls == [] and list(tmp_path.iterdir()) == []
+
+
+@pytest.mark.parametrize('hook', ['open_post', 'open', 'open_with_deadline'])
+def test_cancel_during_post_policy_lookup_precedes_rejection(tmp_path, hook):
+    calls = []; lookups = []
+    def send(*args, **kwargs):
+        calls.append((args, kwargs)); return Response()
+    class PostTransport(PinnedHTTPTransport):
+        @property
+        def open_post(self):
+            if hook == 'open_post':
+                lookups.append(hook); f.cancel(); return None
+            return super().open_post
+        @property
+        def open(self):
+            if hook == 'open':
+                lookups.append(hook); f.cancel(); return send
+            return super().open
+        @property
+        def open_with_deadline(self):
+            if hook == 'open_with_deadline':
+                lookups.append(hook); f.cancel(); return send
+            return None
+        _open = staticmethod(send)
+    f = SecureFetcher(tmp_path, resolver=lambda *_: ('93.184.216.34',), transport=PostTransport(),
+        clock=lambda: datetime(2026, 10, 7, 0, 1, tzinfo=timezone.utc))
+    with pytest.raises(FetchError, match='^request_cancelled$') as caught:
+        f.post(resolution().candidates[0], 'https://fixture.invalid/a', b'a=1')
+    assert lookups == [hook]
+    assert caught.value.__cause__ is None and caught.value.__context__ is None
+    assert calls == [] and list(tmp_path.iterdir()) == []
+
+
+@pytest.mark.parametrize('wire_state,reason', [
+    ('active', 'download_failed'),
+    ('deadline', 'request_deadline'),
+    ('cancel', 'request_cancelled'),
+])
+def test_wire_error_reason_is_fixed_before_response_cleanup(tmp_path, capfd, caplog, wire_state, reason):
+    now = [100.0]; phases = []
+    secrets = ('synthetic-wire-token-b09',)
+    response = Response()
+    transport = Transport([response])
+    f = SecureFetcher(tmp_path, resolver=lambda *_: ('93.184.216.34',), transport=transport,
+        clock=lambda: datetime(2026, 10, 7, 0, 1, tzinfo=timezone.utc), deadline=101.0)
+    def read(size):
+        if not phases:
+            phases.append('partial'); return PDF
+        phases.append('wire-error')
+        if wire_state == 'deadline':now[0] = 101.0
+        if wire_state == 'cancel':f.cancel()
+        raise OSError('wire diagnostic '+secrets[0])
+    def close():
+        phases.append('close'); response.closed = True
+        now[0] = 102.0  # Only cleanup crosses the deadline in the active case.
+    response.read = read; response.close = close
+    caplog.set_level('DEBUG')
+    with patch.object(fetch_module.time, 'monotonic', side_effect=lambda: now[0]):
+        with pytest.raises(FetchError) as caught:
+            try:f.fetch(resolution().candidates[0], 'https://fixture.invalid/a')
+            except FetchError:
+                logging.getLogger(__name__).exception('bounded fetch failed')
+                raise
+    assert phases == ['partial', 'wire-error', 'close']
+    assert response.closed and len(transport.calls) == 1
+    assert list(tmp_path.iterdir()) == []
+    assert_sensitive_output_absent(caught.value, secrets, capfd, caplog)
+    assert str(caught.value) == reason

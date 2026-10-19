@@ -103,6 +103,12 @@ def _response_media_type(values):
 _request_cancel = contextvars.ContextVar('link_fetch_cancel',default=None)
 
 
+def _dispatch_request(cancel_event,opener,/,*args,**kwargs):
+    """Check after all hook/property/policy lookups, immediately before dispatch."""
+    if cancel_event is not None and cancel_event.is_set():raise FetchError('request_cancelled')
+    return opener(*args,**kwargs)
+
+
 def _connect_numeric(target,*,timeout,cancel_event,deadline=None):
     """One nonblocking TCP attempt; numeric sockaddr never re-enters DNS."""
     address,port=target
@@ -259,7 +265,8 @@ class PinnedHTTPTransport:
             headers.update(additional)
             if cancel_event is not None and cancel_event.is_set():raise FetchError('request_cancelled')
             if deadline is not None and time.monotonic()>=deadline:raise FetchError('request_deadline')
-            connection.request('POST' if body is not None else 'GET',target,body=body,headers=headers)
+            _dispatch_request(cancel_event,connection.request,
+                'POST' if body is not None else 'GET',target,body=body,headers=headers)
             return _Response(connection.getresponse(),connection,socket=sock,timer=timer,cancellation=cancellation)
         except BaseException:
             _stop_timer(timer)
@@ -345,12 +352,12 @@ def open_transport(transport,url,addresses,deadline=None,cancel_event=None):
         bounded=getattr(transport,'open_with_deadline',None)
         if cancel_event is not None and cancel_event.is_set():raise FetchError('request_cancelled')
         if deadline is not None and callable(bounded):
-            return bounded(url,addresses,deadline=deadline)
+            return _dispatch_request(cancel_event,bounded,url,addresses,deadline=deadline)
         opener=transport.open
         if cancel_event is not None and cancel_event.is_set():raise FetchError('request_cancelled')
         if getattr(opener,'__func__',None) is PinnedHTTPTransport.open:
-            return opener(url,addresses,deadline=deadline,cancel_event=cancel_event)
-        return opener(url,addresses)
+            return _dispatch_request(cancel_event,opener,url,addresses,deadline=deadline,cancel_event=cancel_event)
+        return _dispatch_request(cancel_event,opener,url,addresses)
     finally:_request_cancel.reset(token)
 
 class SecureFetcher:
@@ -518,7 +525,7 @@ class SecureFetcher:
         self._check_deadline()
         if not isinstance(candidate,Candidate):raise FetchError('candidate_required')
         if self.clock()>=instant(candidate.expires_at):raise FetchError('candidate_expired')
-        response=None; root_fd=None; name=None; completed=False
+        response=None; root_fd=None; name=None; completed=False; failure=None
         try:
             for hop in range(self.max_redirects+1):
                 self._check_deadline()
@@ -529,18 +536,22 @@ class SecureFetcher:
                     response=open_transport(self.transport,url,addresses,self.deadline,self._cancel)
                 else:
                     open_post=getattr(self.transport,'open_post',None)
-                    if not callable(open_post):raise FetchError('post_transport_required')
-                    if (getattr(open_post,'__func__',None) is PinnedHTTPTransport.open_post
+                    if not callable(open_post):
+                        self._check_deadline()
+                        raise FetchError('post_transport_required')
+                    native_post=getattr(open_post,'__func__',None) is PinnedHTTPTransport.open_post
+                    if (native_post
                             and (getattr(self.transport.open,'__func__',None) is not PinnedHTTPTransport.open
                                  or callable(getattr(self.transport,'open_with_deadline',None)))):
+                        self._check_deadline()
                         raise FetchError('post_transport_required')
                     post_options={'deadline':self.deadline}
-                    if getattr(open_post,'__func__',None) is PinnedHTTPTransport.open_post:
+                    if native_post:
                         post_options['cancel_event']=self._cancel
                     token=_request_cancel.set(self._cancel)
                     try:
                         self._check_deadline()
-                        response=open_post(url,addresses,body=body,
+                        response=_dispatch_request(self._cancel,open_post,url,addresses,body=body,
                             content_type='application/x-www-form-urlencoded;charset=UTF-8',**post_options)
                     finally:_request_cancel.reset(token)
                 self._check_deadline()
@@ -595,15 +606,20 @@ class SecureFetcher:
             completed=True; return stage
         except FetchError: raise
         except Exception:
-            pass
+            # Freeze classification before cleanup can advance the clock or
+            # cancellation state. Raise only after leaving this handler so the
+            # lower-level exception cannot attach as sensitive context.
+            failure='download_failed'
+            if self._cancel.is_set():failure='request_cancelled'
+            elif self.deadline is not None and time.monotonic()>=self.deadline:
+                failure='request_deadline'
         finally:
             if response is not None: response.close()
             if root_fd is not None:
                 try:
                     if name is not None and not completed: os.unlink(name,dir_fd=root_fd)
                 finally: os.close(root_fd)
-        self._check_deadline()
-        raise FetchError('download_failed')
+        raise FetchError(failure)
     def verify(self,stage):
         self._verify(stage)
     def verify_representation(self,stage,expected_mime):
