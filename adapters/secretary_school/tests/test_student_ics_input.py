@@ -189,6 +189,8 @@ class InProcessTests(InputFixture, ConsumerAssertions, unittest.TestCase):
 
     def test_non_emitting_ancient_series_stop_at_shared_scan_budget(self):
         from adapters.secretary_school import ics_provider as ics
+        manifest=self.consumer._event_checkpoints().root/'.migration-manifest'
+        before=manifest.read_bytes()
         # Input size does not buy a separate 36,600-step allowance per series.
         for start in ('19000101','20260101'):
             with self.subTest(start=start):
@@ -202,6 +204,7 @@ class InProcessTests(InputFixture, ConsumerAssertions, unittest.TestCase):
                         patch.object(self.core_client,'ingest',side_effect=AssertionError('scan-budget ingest')) as ingest:
                     result=self.call('scan-'+start)
                 self.assertEqual(result['status'],'failed',result)
+                self.assertEqual(result['gaps'],['student_input_recurrence_scan_limit'])
                 self.assertEqual(len(budgets),ics._STRICT_MAX_SCAN_STEPS+1)
                 self.assertEqual(len({id(b) for b in budgets}),1)
                 self.assertEqual(budgets[0].used,ics._STRICT_MAX_SCAN_STEPS)
@@ -209,6 +212,9 @@ class InProcessTests(InputFixture, ConsumerAssertions, unittest.TestCase):
                 if start=='19000101':self.assertEqual(expand.call_count,1)
                 else:self.assertGreater(expand.call_count,1)
                 ingest.assert_not_called();self.assertEqual(self.counts(),(0,0,0,0,0))
+                self.assertEqual(manifest.read_bytes(),before)
+                for cp in (self.consumer._event_checkpoints(),self.consumer._checkpoints(self.binding)):
+                    self.assertEqual(list(cp.root.glob('*.json')),[])
 
     def test_strict_first_gap_discards_batch_and_stops_next_series(self):
         from adapters.secretary_school import ics_provider as ics
@@ -343,6 +349,45 @@ class InProcessTests(InputFixture, ConsumerAssertions, unittest.TestCase):
         self.assertEqual(result['data']['receipts'],committed)
         self.assertEqual(result['data']['stale'],1)  # the second item never committed
         self.assertEqual(self.counts(),(3,3,0,0,0))
+
+    def test_duplicate_commit_crash_after_cold_registration_recovers_without_ingest(self):
+        class Crash(BaseException): pass
+        self.write_ics(calendar(master().replace('COUNT=2','COUNT=1')))
+        inflight=[]
+        def delay_a(envelope):
+            inflight.append(copy.deepcopy(envelope))
+            raise Crash()
+        # A has registered and sent an envelope, but Core has not committed it.
+        with patch.object(self.core_client,'ingest',side_effect=delay_a),self.assertRaises(Crash):
+            self.call('inflight-a')
+        self.assertEqual(self.counts(),(0,0,0,0,0))
+        self.cold_restart()
+        committed=[]
+        def commit_a_then_b(envelope):
+            # B's new pending intent is durable before A completes. A and B
+            # use different observed_at values, but the same content identity.
+            self.assertNotEqual(envelope['observed_at'],inflight[0]['observed_at'])
+            records=[json.loads(p.read_text())['payload']
+                for p in self.consumer._event_checkpoints().root.glob('*.json')]
+            b=next(r for r in records if r['event']['event_id']=='duplicate-b')
+            self.assertEqual(b['write_intent'],['INTENDED'])
+            self.assertEqual(b['items'][0]['disposition'],'pending')
+            self.assertEqual(self.store.ingest(inflight[0])['status'],'accepted')
+            receipt=self.store.ingest(envelope)
+            self.assertEqual(receipt['status'],'duplicate');committed.append(receipt)
+            raise Crash()  # B has committed, but saved no progress.
+        with patch.object(self.core_client,'ingest',side_effect=commit_a_then_b),self.assertRaises(Crash):
+            self.call('duplicate-b')
+        self.assertEqual(self.counts(),(1,2,0,0,0))
+        self.write_ics(calendar(master(9).replace('COUNT=2','COUNT=1')))
+        self.assertEqual(self.call('new-version')['status'],'ok')
+        before=self.counts();self.cold_restart()
+        with patch.object(self.core_client,'ingest',side_effect=AssertionError('duplicate recovery ingest')) as ingest:
+            result=self.call('duplicate-b')
+        self.assertEqual(result['status'],'ok',result);self.assert_receipts(result)
+        self.assertEqual(result['data']['receipts'],committed)
+        self.assertEqual(result['data']['stale'],0)
+        ingest.assert_not_called();self.assertEqual(self.counts(),before)
 
     def test_global_expansion_count_budget_stops_before_observation_allocation(self):
         from adapters.secretary_school import ics_provider,service
