@@ -585,6 +585,25 @@ class RealDeliveryTests(RealAuthorityFixture):
 
 
 class RealRevocationGCTests(RealAuthorityFixture):
+    def test_configure_release_first_service_link_downloads_200_and_gc_is_wired(self):
+        from adapters.tests import share_intake_fixtures as fixtures
+
+        svc = ShareIntake(self.store, SECRET, 'https://fixture.invalid', Mock(),
+                          fetch=lambda *args: fixtures.share_html(fixtures.MIXED),
+                          now=lambda: self.now)
+        self.assertIsNone(svc.authority)
+        context = daemon._configure_release(svc, {'SHARE_INTAKE_PRINCIPAL': OWNER})
+        result = svc.create('https://chatgpt.com/share/68d1c492-1540-8006-aa29-ee2e0a831385')
+        self.assertEqual(result['status'], 'ok', result)
+        parts = urlsplit(result['snapshot']['download_url'])
+        response = self.http(parts.path + '?' + parts.query, context=context)
+        self.assertEqual(int(response.split(b' ', 2)[1]), 200, response)
+        markdown, _ = self.store.markdown(result['snapshot']['snapshot_id'])
+        self.assertEqual(response.split(b'\r\n\r\n', 1)[1], markdown)
+        svc.gc()
+        health = svc.core.report_health.call_args.args[0][0]
+        self.assertEqual((health['health'], health['reason_code']), ('healthy', 'ok'))
+
     def test_real_revocation_deletes_snapshot_and_preserves_state_and_receipts(self):
         binding = self.delivery_binding()
         self.journal.begin(binding)

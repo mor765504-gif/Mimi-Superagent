@@ -17,6 +17,7 @@ import re
 import secrets
 import shutil
 import stat
+from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -29,13 +30,41 @@ class SnapshotMissing(Exception):
     pass
 
 
-class SnapshotGCResult(tuple):
-    """Keep (deleted, failed) callers compatible; expose coverage gaps separately."""
+@dataclass(frozen=True, slots=True)
+class SnapshotGCResult:
+    """Fixed result fields; iteration and tuple comparison retain the legacy pair."""
 
-    def __new__(cls, deleted, failed, coverage_gaps):
-        result = super().__new__(cls, (deleted, failed))
-        result.coverage_gaps = coverage_gaps
-        return result
+    deleted: int
+    failed: list[str]
+    coverage_gaps: list[str]
+    revocation_unwired: bool
+    coverage_gap_counts: dict[str, int]
+
+    def __iter__(self):
+        yield self.deleted
+        yield self.failed
+
+    def __eq__(self, other):
+        if isinstance(other, SnapshotGCResult):
+            return (self.deleted, self.failed, self.coverage_gaps, self.revocation_unwired,
+                    self.coverage_gap_counts) == (other.deleted, other.failed, other.coverage_gaps,
+                                                 other.revocation_unwired, other.coverage_gap_counts)
+        if isinstance(other, tuple):
+            return (self.deleted, self.failed) == other
+        return NotImplemented
+
+    @property
+    def coverage_summary(self):
+        """Health gets reason counts and at most three IDs, never the full details."""
+        summary = "gc ok, %d deleted; revocation coverage gaps: unknown=%d, query_error=%d" % (
+            self.deleted, self.coverage_gap_counts['unknown'], self.coverage_gap_counts['query_error'])
+        samples = [gap.split(':', 1)[0] for gap in self.coverage_gaps[:3]]
+        if samples:
+            summary += "; samples: " + ", ".join(samples)
+        remaining = len(self.coverage_gaps) - len(samples)
+        if remaining:
+            summary += "; +%d more" % remaining
+        return summary
 
 
 def new_snapshot_id():
@@ -172,9 +201,11 @@ class SnapshotStore:
         Unreadable metadata uses directory mtime only for the expiry decision.
         """
         deleted, failed = 0, []
-        coverage_gaps = ["revocation_query_missing"] if revocation_query is None else []
+        revocation_unwired = revocation_query is None
+        coverage_gaps = ["revocation_query_missing"] if revocation_unwired else []
+        coverage_gap_counts = {'unknown': 0, 'query_error': 0}
         if not self.root.is_dir():
-            return SnapshotGCResult(deleted, failed, coverage_gaps)
+            return SnapshotGCResult(deleted, failed, coverage_gaps, revocation_unwired, coverage_gap_counts)
         for path in self.root.iterdir():
             try:
                 meta = None
@@ -196,9 +227,11 @@ class SnapshotStore:
                         revoked = revocation_query(path.name, material)
                     except Exception as exc:
                         coverage_gaps.append("%s: revocation_query_%s" % (path.name, type(exc).__name__))
+                        coverage_gap_counts['query_error'] += 1
                         continue
                     if revoked is not True and revoked is not False:
                         coverage_gaps.append("%s: revocation_unknown" % path.name)
+                        coverage_gap_counts['unknown'] += 1
                         continue
                     if revoked is not True:
                         continue
@@ -206,4 +239,4 @@ class SnapshotStore:
                 deleted += 1
             except OSError as exc:
                 failed.append("%s: %s" % (path.name, type(exc).__name__))
-        return SnapshotGCResult(deleted, failed, coverage_gaps)
+        return SnapshotGCResult(deleted, failed, coverage_gaps, revocation_unwired, coverage_gap_counts)

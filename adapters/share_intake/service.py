@@ -467,9 +467,15 @@ class ShareIntake:
         (an optional component), it never turns Core red."""
         now = self._now()
         deleted, failed = result = self.store.gc(now, revocation_query=self.revocation_query)
-        self._health = (("degraded", "gc_failed", "could not delete %d snapshot(s)" % len(failed)) if failed
-                        else ("healthy", "gc_coverage_gap", "gc ok, %d deleted; %d revocation coverage gap(s): %s" % (deleted, len(result.coverage_gaps), "; ".join(result.coverage_gaps))) if getattr(result, "coverage_gaps", ())
-                        else ("healthy", "ok", "gc ok, %d deleted" % deleted))
+        if failed:
+            self._health = ("degraded", "gc_failed", "could not delete %d snapshot(s)" % len(failed))
+        elif result.revocation_unwired:
+            self._health = ("degraded", "gc_revocation_unwired",
+                            "gc ok, %d deleted; revocation_query_missing=1" % deleted)
+        elif result.coverage_gaps:
+            self._health = ("healthy", "gc_coverage_gap", result.coverage_summary)
+        else:
+            self._health = ("healthy", "ok", "gc ok, %d deleted" % deleted)
         self._report_health(now)
         return {"deleted": deleted, "failed": failed}
 

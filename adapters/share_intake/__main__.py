@@ -19,6 +19,7 @@ def _configure_release(svc, env):
     authority = ShareReleaseAuthority(state, store=svc.store,
                                       channels={key: value[1] for key, value in svc.channels.items()})
     journal = ShareReceiptJournal(svc.store.root.parent / 'receipts')
+    svc.authority = authority
     svc.revocation_query = state.revocation
     if svc.link_host is not None:
         svc.link_host.release_authority = authority
