@@ -10,7 +10,7 @@ import subprocess
 import hashlib
 from datetime import datetime, timezone
 from pathlib import Path
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 from assisthub_core import contracts as c
 from assisthub_core.server import CoreServer
@@ -624,10 +624,13 @@ process.stdout.write(JSON.stringify(value)+'\\n');
         def gateway(store,**kwargs):
             return MoodleGatewayService(self.node,StorePort(store,host,{'ASSISTHUB_MATERIAL_STAGING_DIR':str(staging)}),
                 host_ctx=host,publisher=None,packager=None,clock=lambda:datetime.now(timezone.utc))
-        self.core=CoreServer(self.root/'core.db',self.root/'blobs',self.root/'worker.sock',
-            host_socket_path=self.root/'host.sock',service_scopes={},student_pack=self.config,
-            student_turn_verifier=StudentCreateIntentVerifier(self.verifier),
-            moodle_gateway_factory=gateway,moodle_gateway_owner_ref='legacy')
+        # The task above was seeded into an original trusted fixture database.
+        # Scope explicit adoption to this fixture's host construction.
+        with patch.dict(os.environ, ASSISTHUB_MEMORY_ADOPT_CURRENT='1'):
+            self.core=CoreServer(self.root/'core.db',self.root/'blobs',self.root/'worker.sock',
+                host_socket_path=self.root/'host.sock',service_scopes={},student_pack=self.config,
+                student_turn_verifier=StudentCreateIntentVerifier(self.verifier),
+                moodle_gateway_factory=gateway,moodle_gateway_owner_ref='legacy')
         self.core.start();self.addCleanup(self.core.stop)
         fixture=self
         class RecordingClient(CoreClient):
