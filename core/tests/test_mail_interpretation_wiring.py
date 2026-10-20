@@ -13,7 +13,7 @@ from urllib.parse import parse_qs, urlsplit
 from unittest.mock import patch
 
 from assisthub_core import contracts as c, tasks
-from assisthub_core.core_protocol import CoreClient, CoreError, OPS, PROTOCOL_VERSION
+from assisthub_core.core_protocol import CoreClient, CoreError, CoreUnavailable, OPS, PROTOCOL_VERSION
 from assisthub_core.server import CoreServer
 from assisthub_core.service_host import HOST_ONLY_OPS, SERVICE_OPS
 from adapters.gcal_projection.google import GoogleApi
@@ -247,8 +247,8 @@ class MailWiringTest(unittest.TestCase):
         # The caller counts only successful writes as read; review is separate.
         self.assertEqual((result['read'], result['items'], result['review_pending'], result['core_failed']), (0, 0, 1, 0))
         self.assertNotIn('authority-review', watcher.state.read_ids)
-        self.assertEqual(watcher._semantic_reviews[0]['reason'], 'mail_deadline_authority_unresolved')
-        self.assertIsNotNone(watcher._semantic_reviews[0]['candidate']['proposal'])
+        self.assertEqual(watcher._semantic_reviews[0]['reason'], 'unknown_target')
+        self.assertIsNone(watcher._semantic_reviews[0]['candidate']['proposal'])
         self.assertEqual(tuple(self.count(t) for t in ('tasks', 'task_events', 'interpretation_receipts')), before)
         current = tasks._row(self.server.store.conn, task['task_id'])
         self.assertEqual((current['due_at'], current['version']), ('2026-10-20', 4))
@@ -256,7 +256,7 @@ class MailWiringTest(unittest.TestCase):
         self.assertIsNone(watcher.checkpoints.load_stage(watcher._receipt_key(slot)))
         actual = self.server.store.conn.execute("SELECT r.receipt_id FROM receipts r JOIN source_events e ON e.id=r.event_id WHERE e.kind='email_semantic' AND e.source_event_id LIKE ?", ('%:semantic:authority-review',)).fetchone()
         self.assertIsNotNone(actual)
-        self.assertEqual(self.service('basis', {'receipt_id': actual[0]})['subject_candidates'][0]['version'], 4)
+        self.assertEqual(self.service('basis', {'receipt_id': actual[0]})['subject_candidates'], [])
         self.assertIn(('POST', '/token'), fixture.calls)
 
     def test_actual_watcher_can_create_genuine_new_deadline(self):
@@ -368,7 +368,12 @@ class MailWiringTest(unittest.TestCase):
         self.assertEqual(tasks._row(self.server.store.conn, task['task_id'])['due_at'], '2026-10-16')
 
     def test_later_child_refusal_rolls_back_rows_events_and_parent_receipt(self):
-        task = self.task()
+        # Keep the late-child rollback test behind genuine existing mail proof.
+        prior=self.public.ingest(envelope(mid='late-origin'))
+        created=self.service('apply',dict(receipt_id=prior['receipt_id'],expected_versions=[],
+            effects=[dict(type='record_task',args=dict(title='Reflection essay'))]))
+        self.assertTrue(created['applied'])
+        task=created['effects'][0]['receipt']['task']
         self.public.tool('complete_task', {'task_id': task['task_id']})
         task = tasks._row(self.server.store.conn, task['task_id'])
         args = {**self.args, 'expected_versions': [self.version(task)], 'effects': [
@@ -381,6 +386,48 @@ class MailWiringTest(unittest.TestCase):
         self.assertEqual((result['applied'], result['reason'], result['effect_index']), (False, 'already_done', 2))
         self.assertEqual(tuple(self.count(t) for t in tables), before)
         self.assertFalse(self.server.store.conn.in_transaction)
+
+    def test_bound_delivery_lost_apply_reply_restarts_and_replays_without_new_effects(self):
+        prior=self.public.ingest(envelope(mid='delivery-origin'))
+        created=self.service('apply',dict(receipt_id=prior['receipt_id'],expected_versions=[],
+            effects=[dict(type='record_task',args=dict(title='Reflection essay'))]))
+        self.assertTrue(created['applied'])
+        task=created['effects'][0]['receipt']['task']
+        class DeliveryModel(SyntheticModel):
+            def json_chat(self,*args):
+                answer,usage=super().json_chat(*args)
+                answer['event_kind']='delivery'
+                return answer,usage
+        model=DeliveryModel(dict(type='complete_task',args=dict(task_id=task['task_id'])))
+        test=self
+        class LoseFirstReply:
+            dropped=False
+            def service(self,domain,op,args,**kw):
+                result=test.host.service(domain,op,args,**kw)
+                if op=='apply' and not self.dropped:
+                    self.dropped=True
+                    raise CoreUnavailable('synthetic response loss after actual socket commit')
+                return result
+        host=LoseFirstReply()
+        fixture=SyntheticGoogle(message('Reflection essay was delivered.',mid='delivery'))
+        self.addCleanup(fixture.close)
+        watcher=watch.Watcher(fixture.api,self.public,watch.State(self.root/'delivery-state.json'),model,
+            now=lambda:NOW,account=lambda:watch.account_scope(fixture.api),semantic_core=host,semantic_selector='mail-reader')
+        tables=('tasks','task_events','waiting','waiting_events','cases','case_events','case_relations','interpretation_receipts')
+        def snapshot():
+            return {t:[tuple(r) for r in self.server.store.conn.execute('SELECT * FROM '+t+' ORDER BY rowid')] for t in tables}
+        with patch.object(gmail,'API',fixture.base+'/gmail/v1/users/me'):
+            first=watcher.read_university(['delivery'])
+            self.assertTrue(host.dropped)
+            self.assertEqual(first['core_failed'],1)
+            self.assertEqual(tasks._row(self.server.store.conn,task['task_id'])['status'],'done')
+            before=snapshot()
+            self.close_server();self.start_server()
+            second=watcher.read_university(['delivery'])
+        self.assertEqual(second['items'],1,second)
+        self.assertEqual(len(model.calls),1)
+        self.assertEqual(snapshot(),before)
+        self.assertTrue(watcher.checkpoints.load_stage(watcher._receipt_key(mail_processing.slot_of(ACCOUNT,'t','delivery'))))
 
     def test_finite_protocol_and_no_public_interpretation_tools(self):
         self.assertEqual(PROTOCOL_VERSION, '1')
