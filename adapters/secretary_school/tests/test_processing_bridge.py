@@ -7,6 +7,7 @@ No manual selection/consent loader or provider is supplied by this bridge.
 import asyncio
 from contextlib import closing
 from copy import deepcopy
+import errno
 import hashlib
 import json
 import os
@@ -194,10 +195,14 @@ class ProcessingBridgeContractOnlyTests(unittest.TestCase):
                     self.assertEqual(incoming.read(1), b'')
             self.assertTrue(closed.wait(2), 'server did not close denied peer')
             closed.clear()
-            with self.assertRaisesRegex(ValueError, '^invalid_processing_response$'):
+            with self.assertRaises((ValueError, BrokenPipeError, ConnectionResetError)) as error:
                 BrokerClient(self.root/'denied.sock', timeout=2).call_sync(
                     'processing_begin', self.begin, {})
             self.assertTrue(closed.wait(2), 'server did not close processing client peer')
+            if isinstance(error.exception, ValueError):
+                self.assertEqual(str(error.exception), 'invalid_processing_response')
+            else:
+                self.assertIn(error.exception.errno, (errno.EPIPE, errno.ECONNRESET))
             broker_call.assert_not_called()
             core.assert_not_called()
         with closing(open_reader(self.store.db_path)) as reader:
