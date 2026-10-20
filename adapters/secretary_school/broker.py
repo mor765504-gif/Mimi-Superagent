@@ -7,6 +7,7 @@ import socket
 import socketserver
 import struct
 import threading
+import time
 
 from assisthub_core.core_protocol import MAX_LINE_BYTES
 from .runtime import refused
@@ -44,9 +45,46 @@ def _validate_student_input_response(result):
     if result['status']=='partial': require(bool(result['gaps']) and bool(data['receipts']))
 
 
+def _validate_student_selection_response(result):
+    """One canonically read observation receipt, or no released data."""
+    from assisthub_core import contracts as c
+    import re
+    if result == refused(): return
+    def require(value):
+        if not value: raise ValueError('invalid_school_response')
+    require(isinstance(result,dict) and set(result)=={'status','data','gaps'})
+    require(result['status'] in ('ok','partial','unknown','unavailable','failed'))
+    require(isinstance(result['gaps'],list) and all(
+        isinstance(x,str) and x.strip() and len(x)<=128 for x in result['gaps']))
+    data=result['data']
+    if result['status'] not in ('ok','partial'):
+        require(data is None)
+        if result['status']=='unknown': require(bool(result['gaps']))
+        return
+    require(bool(result['gaps']) if result['status']=='partial' else result['gaps']==[])
+    require(isinstance(data,dict) and set(data)=={'receipts','unchanged'})
+    require(type(data['unchanged']) is bool)
+    require(isinstance(data['receipts'],list) and len(data['receipts'])==1)
+    receipt=data['receipts'][0]
+    require(isinstance(receipt,dict))
+    c.validate_receipt(receipt)
+    require(isinstance(receipt['receipt_id'],str) and 0<len(receipt['receipt_id'].strip())<=256)
+    # A revised manual re-import is stored by Core as a new version with a
+    # conflict receipt; it is a legitimate committed observation, including ok.
+    require(receipt['status'] in c.SPOOL_RELEASABLE and receipt['detail'] is None)
+    require(isinstance(receipt['idempotency_key'],str) and
+        receipt['idempotency_key'].startswith(('manual:school/v1/','manual:school-document/1/')))
+    require(isinstance(receipt['content_hash'],str) and re.fullmatch('sha256:[a-f0-9]{64}',receipt['content_hash']))
+    require(c._is_aware_iso(receipt['recorded_at']))
+
+
 def _validate_student_response(name, args, result):
     """Finite native response, using the called operation's receipt contract."""
     from .school_commands import STUDENT_INPUT_COMMANDS
+    if name in ('import_student_manual','import_student_document'):
+        if not isinstance(args,dict) or set(args)!={'school_selector','selector'}:
+            raise ValueError('invalid_school_response')
+        return _validate_student_selection_response(result)
     if name in STUDENT_INPUT_COMMANDS:
         if not isinstance(args,dict) or set(args)!={'input_selector'}:
             raise ValueError('invalid_school_response')
@@ -229,6 +267,38 @@ def peer_uid(connection):
     raise PermissionError('peer_identity_unavailable')
 
 
+def _validate_processing_response(name, args, result):
+    """Frozen processing replies only; denial must never carry released data."""
+    def require(value):
+        if not value: raise ValueError('invalid_processing_response')
+    require(isinstance(result, dict))
+    state = result.get('status')
+    if state in ('needs_authorization', 'unavailable'):
+        require(set(result) == {'status', 'data', 'error'} and result['data'] is None)
+        errors = ('current_processing_authority_required',) if state == 'needs_authorization' else (
+            'processing_authority_unconfigured', 'current_processing_authority_required',
+            'processing_authority_unavailable', 'invalid_processing_authority_response')
+        require(result['error'] in errors)
+        return
+    require(state == 'ok' and set(result) == {'status', 'data'})
+    data = result['data']
+    require(isinstance(data, dict) and isinstance(args, dict))
+    if name == 'processing_begin':
+        from .turn_auth import canonical
+        require(set(data) == {'ticket', 'binding', 'allowed_actions'})
+        require(isinstance(data['ticket'], str) and bool(data['ticket'].strip()))
+        require(isinstance(data['binding'], dict) and
+            canonical(data['binding']) == canonical(args.get('binding')))
+        actions = data['allowed_actions']
+        requested = args.get('envelope', {}).get('payload', {}).get('allowed_actions')
+        require(isinstance(actions, list) and isinstance(requested, list))
+        require(all(isinstance(a, str) and a in ('dispatch', 'resume', 'release') and
+            a in requested for a in actions))
+        require(len(actions) == len(set(actions)))
+    else:
+        require(set(data) == {'allowed'} and data['allowed'] is True)
+
+
 class BrokerClient:
     def __init__(self, path, *, timeout=300):
         self.path=str(path)
@@ -248,6 +318,9 @@ class BrokerClient:
             if len(raw)>MAX_LINE_BYTES or not raw.endswith(b'\n'):
                 raise ValueError('invalid_school_response')
             result=json.loads(raw)
+            if name in ('processing_begin','processing_check','processing_release'):
+                _validate_processing_response(name,args,result)
+                return result
             if name in ('material_begin','material_check','material_release'):
                 if (not isinstance(result,dict) or result.get('status') not in
                         ('ok','needs_authorization','unavailable') or 'data' not in result):
@@ -255,7 +328,7 @@ class BrokerClient:
                 return result
             from .school_commands import STUDENT_COMMANDS, STUDENT_INPUT_COMMANDS
             if name in STUDENT_INPUT_COMMANDS:
-                _validate_student_input_response(result)
+                _validate_student_response(name,args,result)
                 return result
             if name in STUDENT_COMMANDS:
                 _validate_student_response(name,args,result)
@@ -291,7 +364,8 @@ class _Handler(socketserver.StreamRequestHandler):
             result=asyncio.run(self.server.broker.call(request['tool'],request['arguments'],request['credential']))
         except Exception:
             result=refused()
-        self.wfile.write(json.dumps(result,ensure_ascii=False).encode()+b'\n')
+        try:self.wfile.write(json.dumps(result,ensure_ascii=False).encode()+b'\n')
+        except (BrokenPipeError, ConnectionResetError):pass  # Caller EOF already revoked its source.
 
     def _material_source(self):
         from assisthub_core.core_protocol import CoreSession
@@ -304,19 +378,81 @@ class _Handler(socketserver.StreamRequestHandler):
         try:
             # State lives exclusively at the other end of this held Core socket.
             with CoreSession(path,timeout=2) as source:
+                source_event = refs = None
+                suspended = None
+                source_expires = None
                 challenge=source.material_authority('challenge',{})
                 self.wfile.write(json.dumps({'status':'ok','data':challenge}).encode()+b'\n');self.wfile.flush()
-                while True:
-                    raw=self.rfile.readline(MAX_LINE_BYTES+1)
-                    if not raw:return
-                    if len(raw)>MAX_LINE_BYTES or not raw.endswith(b'\n'):raise ValueError('invalid_material_control')
-                    packet=json.loads(raw)
-                    if (not isinstance(packet,dict) or set(packet)!={'tool','arguments','credential'} or
-                            packet['tool'] not in ('material_issue','material_revoke')):
-                        raise ValueError('invalid_material_control')
-                    result=source.material_authority(packet['tool'].removeprefix('material_'),
-                        dict(payload=packet['arguments'],credential=packet['credential']))
-                    self.wfile.write(json.dumps({'status':'ok','data':result}).encode()+b'\n');self.wfile.flush()
+                try:
+                    while True:
+                        if suspended is not None:
+                            suspended.current()
+                            self.connection.settimeout(max(.001,suspended.deadline-time.monotonic()))
+                        raw=self.rfile.readline(MAX_LINE_BYTES+1)
+                        if not raw:return
+                        if len(raw)>MAX_LINE_BYTES or not raw.endswith(b'\n'):raise ValueError('invalid_material_control')
+                        packet=json.loads(raw)
+                        if (not isinstance(packet,dict) or set(packet)!={'tool','arguments','credential'} or
+                                packet['tool'] not in ('material_issue','material_revoke','manual_issue','native_selection_import','native_processing_resume')):
+                            raise ValueError('invalid_material_control')
+                        if packet['tool']=='material_issue' and source_event is not None:
+                            raise PermissionError('native_source_cannot_be_renewed')
+                        if suspended is not None and packet['tool'] != 'native_processing_resume':
+                            raise PermissionError('native_continuation_only_resume_or_close')
+                        if packet['tool'] in ('native_selection_import','native_processing_resume'):
+                            producer = getattr(self.server.broker, 'native_selection_producer', None)
+                            if producer is None or source_event is None:
+                                raise PermissionError('native_selection_producer_unconfigured')
+                            # A native import runs on this same CoreSession. Observe
+                            # gateway EOF concurrently while that finite call waits,
+                            # so stop/process exit cannot leave the Core source alive
+                            # until the import handler eventually returns.
+                            ended = threading.Event()
+                            def watch_source_eof():
+                                import select
+                                while not ended.is_set():
+                                    try:
+                                        readable, _, _ = select.select([self.connection], [], [], .02)
+                                        if readable:
+                                            # No pipelining is permitted during this
+                                            # invocation; EOF or unexpected input
+                                            # invalidates its source immediately.
+                                            if suspended is not None:suspended.close()
+                                            else:source.close()
+                                            return
+                                    except (OSError, ValueError):
+                                        if suspended is not None:suspended.close()
+                                        else:source.close()
+                                        return
+                            watcher = threading.Thread(target=watch_source_eof, name='native-source-eof')
+                            watcher.start()
+                            try:
+                                if packet['tool'] == 'native_processing_resume':
+                                    if suspended is None:raise PermissionError('native_continuation_required')
+                                    result = suspended.resume(packet['arguments'],packet['credential'])
+                                elif packet['arguments']['confirmation']['processing_actions']:
+                                    from .native_selection import SuspendedNativeInvocation
+                                    suspended = SuspendedNativeInvocation(producer, source, source_expires,
+                                        (challenge,source_event,refs,packet['arguments'],packet['credential'],
+                                         self.server.server_address))
+                                    result = {'native_processing_pending':suspended.preparation()}
+                                else:
+                                    result = producer.invoke(source, challenge, source_event, refs,
+                                        packet['arguments'], packet['credential'], self.server.server_address)
+                            finally:
+                                ended.set()
+                                watcher.join()
+                        else:
+                            result=source.material_authority(packet['tool'].removeprefix('material_'),
+                                dict(payload=packet['arguments'],credential=packet['credential']))
+                            if packet['tool'] == 'material_issue':
+                                source_event = packet['credential']['claims']['event']
+                                refs = packet['arguments']['materials']
+                                source_expires = packet['credential']['claims']['expires']
+                        self.wfile.write(json.dumps({'status':'ok','data':result}).encode()+b'\n');self.wfile.flush()
+                        if packet['tool']=='native_processing_resume':return
+                finally:
+                    if suspended is not None:suspended.close()
         finally:
             with self.server.material_sources_lock:
                 self.server.material_sources.discard(self.connection)
@@ -351,7 +487,7 @@ class BrokerServer:
 class MaterialSourceClient:
     """Native issuer only; one task held by actual gateway->broker->Core EOF."""
     def __init__(self,path,signer,event,materials):
-        self.signer=signer;self.event=event;self.lock=threading.Lock()
+        self.signer=signer;self.event=event;self.lock=threading.Lock();self.close_lock=threading.Lock()
         self.connection=socket.socket(socket.AF_UNIX,socket.SOCK_STREAM)
         self.connection.settimeout(2)
         self.incoming=None
@@ -359,8 +495,11 @@ class MaterialSourceClient:
             self.connection.connect(str(path));self.incoming=self.connection.makefile('rb')
             self._send('material_source',{}, {})
             challenge=self._receive()
+            self.challenge=challenge
             payload=dict(challenge=challenge,materials=materials,actions=['read'])
-            self._send('material_issue',payload,signer.issue(event,'material_issue',payload))
+            credential=signer.issue(event,'material_issue',payload)
+            self.expires_at=credential['claims']['expires']
+            self._send('material_issue',payload,credential)
             self.binding=self._receive()
         except BaseException:
             self.close();raise
@@ -383,9 +522,61 @@ class MaterialSourceClient:
             self._send('material_revoke',payload,self.signer.issue(event,'material_revoke',payload))
             return self._receive()
 
+    def manual_issue(self, payload, credential):
+        """Forward native signed INPUT unchanged on this source's held session.
+
+        No signing/default consent here. The caller must already have the exact
+        authenticated intent and selected evidence; Core verifies both binding
+        and source-connection ownership. An uncertain reply is never replayed.
+        """
+        if (not isinstance(payload,dict) or set(payload)!={'challenge','binding','selection'} or
+                payload['challenge']!=self.challenge or payload['binding']!=self.binding or
+                not isinstance(credential,dict) or not credential):
+            raise PermissionError('current_native_manual_input_required')
+        with self.lock:
+            self._send('manual_issue',payload,credential)
+            result=self._receive()
+            if (not isinstance(result,dict) or set(result)!={'ticket','expires_at'} or
+                    not isinstance(result['ticket'],str) or not result['ticket'].strip() or
+                    type(result['expires_at']) is not int):
+                raise ValueError('invalid_manual_source_response')
+            return result
+
+    def import_selection(self, confirmation, registry_root, *, processing_host=None):
+        # Host-only control on this held source. No public/model schema change.
+        packet = dict(confirmation=confirmation, registry_root=str(registry_root), binding=self.binding)
+        if processing_host is not None:packet['processing_host']=processing_host
+        credential = self.signer.issue(self.event, 'native_selection_import', packet)
+        with self.lock:
+            self._send('native_selection_import', packet, credential)
+            result = self._receive()
+        if confirmation['processing_actions']:
+            if set(result)!={'native_processing_pending'}:raise ValueError('native_processing_preparation_failed')
+            return result
+        name = confirmation['request']['operation']
+        args = dict(school_selector=confirmation['request']['school_selector'], selector=self.binding['selector'])
+        _validate_student_response(name, args, result)
+        return result
+
+    def resume_processing(self, approval, event):
+        packet=dict(approval=approval,raw_event=event)
+        credential=self.signer.issue(event,'native_processing_resume',packet)
+        try:
+            with self.lock:
+                self._send('native_processing_resume',packet,credential)
+                result=self._receive()
+            name=approval['operation']
+            args=dict(school_selector=None,selector=self.binding['selector'])
+            _validate_student_response(name,args,result)
+            return result
+        finally:self.close()  # One completion, including denial/UNKNOWN; never reopen.
+
     def close(self):
-        if getattr(self,'connection',None) is not None:
-            try:self.connection.shutdown(socket.SHUT_RDWR)
-            except OSError:pass
-            if self.incoming is not None:self.incoming.close()
-            self.connection.close();self.connection=None
+        with self.close_lock:
+            connection=getattr(self,'connection',None)
+            if connection is not None:
+                self.connection=None
+                try:connection.shutdown(socket.SHUT_RDWR)
+                except OSError:pass
+                if self.incoming is not None:self.incoming.close()
+                connection.close()

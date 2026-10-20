@@ -968,7 +968,7 @@ class WecomAdapterIdentityTests(unittest.TestCase):
 
     def test_exact_historical_installer_outputs_remain_rollbackable(self):
         for revision,platform in (('955bae89a','feishu'),('52f126077','feishu'),
-                ('f89cb0d6e','feishu'),('52f126077','wecom')):
+                ('f89cb0d6e','feishu'),('52f126077','wecom'),('7e3d588','feishu'),('7e3d588','wecom')):
             with self.subTest(revision=revision,platform=platform):
                 temporary=tempfile.TemporaryDirectory(prefix='b07-history-')
                 self.addCleanup(temporary.cleanup);root=Path(temporary.name)

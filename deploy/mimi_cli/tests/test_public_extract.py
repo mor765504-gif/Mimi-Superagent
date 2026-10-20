@@ -119,10 +119,10 @@ print(json.dumps(origins, sort_keys=True))
             self.base/'install/profiles/synthetic/plugins'/plugin/name:
                 (self.destination/'deploy/hermes/plugins'/plugin/name).read_bytes()
             for plugin,name in profile_members})
-        # Main adds the manual authority and WeCom status renderer dependencies.
-        self.assertEqual(len(PATHS), 219)
+        # B15 plus the 24 School leaves not already in its Student baseline.
+        self.assertEqual(len(PATHS), 243)
         self.assertEqual(len(set(PATHS)), len(PATHS))
-        self.assertEqual(len(compiled), 225)
+        self.assertEqual(len(compiled), 249)
         self.assertEqual(compiled, expected_compiled)
         for name in PLUGIN_FILES:
             self.assertEqual(compiled[self.base/'install/profiles/synthetic/plugins/mimi_memory'/name],

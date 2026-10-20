@@ -29,14 +29,15 @@ WECOM_BLOB='98a1a753f6077b9b2d48d0173a70dd2d76e5a62d'
 SNAPSHOT_TURN_BLOB='23eb0d3eb5c2b50ae5aa05e7595d222a9984a4a4'
 HERE=Path(__file__).resolve().parent
 # Callback bytes are audited without importing a second school plugin/registry.
-SCHOOL_PLUGIN_SHA256='be88bcc94c17ca1ea2705ca2f0673e23cbbcdbc8b5061bb765c02e2d5c392da4'
+SCHOOL_PLUGIN_SHA256='90a2218cbd4c29230840da91cd93f5935a18094cb3cd507c31286a6261101bef'
 LEGACY_SCHOOL_PLUGIN_SHA256='e96ba0f99742111705e1dc989c8774abd37e80bf21631aeaef34035413d57874'
 # Exact (callback hash, command gate) pairs emitted by historical installers.
 # Each pair is one version's output, never a hash x command-set combination.
 HISTORICAL_SCHOOL_PLUGIN_SHA256=(
     (LEGACY_SCHOOL_PLUGIN_SHA256,'STUDENT_COMMANDS'),  # 955bae89a, pre-B6
     ('631444ee9df75ea394b74ff18b41dcae1a69ee83c3801d3c818a0b034105927a','STUDENT_COMMANDS'),  # 52f126077, #301
-    ('edcb726bd3a33cfe47a32997a8dc11e91bc50aec4b23ee8677e373db06afcc78','STUDENT_NATIVE_COMMANDS'))  # f89cb0d6e, B07
+    ('edcb726bd3a33cfe47a32997a8dc11e91bc50aec4b23ee8677e373db06afcc78','STUDENT_NATIVE_COMMANDS'),  # f89cb0d6e, B07
+    ('be88bcc94c17ca1ea2705ca2f0673e23cbbcdbc8b5061bb765c02e2d5c392da4','STUDENT_NATIVE_COMMANDS'))  # 7e3d588, main after #326
 BACKUP='.assisthub-student-identity-v1-backup'
 
 
@@ -60,7 +61,7 @@ FEISHU_HELPERS='''
 
     @staticmethod
     def _student_text_boundary(event):
-        return isinstance(event.text, str) and event.text.startswith(("student ", "/student "))
+        return isinstance(event.text, str) and event.text.startswith(("student ", "/student ", "school select ", "school cancel ", "school process "))
 
     async def _student_flush_text_locked(self, key):
         event = self._pop_text_batch(key)

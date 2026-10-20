@@ -163,10 +163,310 @@ def native_material_begin(event,snapshot,*,stop_allowed=False):
         return lease
 
 
+async def native_selection_dispatch(event, snapshot, *, native_lifecycle=None):
+    """Post-admission native capture + existing slash_confirm one-shot lifecycle.
+
+    No model/tool arguments enter here. Pending confirmation retains no source
+    lease/signature, except an explicitly suspended PROCESSING invocation. A
+    selection reply must carry one selected original again.
+    """
+    from adapters.secretary_school.school_commands import parse_command
+    parsed=parse_command(event.text)
+    initial=parsed is not None and parsed[0] in ('import_student_manual','import_student_document')
+    answering=(event.text or '').startswith(('school select ','school cancel ','school process '))
+    if not initial and not answering:return None
+    if _material_projection() is None:return None
+    import asyncio
+    import socket
+    from gateway.session_identity import identity_of
+    from tools import slash_confirm
+    _native_pending_cleanup(slash_confirm)
+    from adapters.capability_contracts import MaterialRef
+    from adapters.secretary_school.broker import MaterialSourceClient
+    from adapters.secretary_school import native_selection as bridge
+    config=binding();source=event.source;identity=identity_of(source)
+    if (snapshot['source'] is not source or snapshot['event_id']!=event.message_id or
+            snapshot['text']!=event.text or snapshot['internal'] or getattr(event,'internal',False) or
+            snapshot['control'] is not True or event.allow_gateway_control is not True or
+            identity is None or identity.runtime_profile!='school' or source.profile!='school' or
+            source.user_id!=config['SCHOOL_OWNER_ID'] or source.chat_id!=config['SCHOOL_CHAT_ID'] or
+            source.message_id!=event.message_id or not _native_platform_allowed(source,config) or
+            getattr(event,'_hermes_startup_restore_replay',False)):
+        return 'Student refused; current native selection required.'
+    native_binding=(source.user_id,source.chat_id,identity.runtime_profile,
+        identity.transport_profile,source.platform.value)
+    # Single canonical native identity owns pending requests, including transport.
+    key='school-selection:'+json.dumps(native_binding,separators=(',',':'))
+    host=socket.gethostname()
+    who=dict(sender=source.user_id,chat=source.chat_id,profile='secretary-school',
+        event_id=event.message_id,text=event.text)
+    with _material_lock:
+        active=any(getattr(lease,'native_only',False) and
+            getattr(lease,'native_binding',None)==native_binding and
+            not getattr(lease,'suspended',False) for lease in _material_tasks.values())
+    if active:
+        native_selection_invalidate(event)
+        return 'Student refused; native invocation is busy or requires reconciliation.'
+    if answering:
+        pending=slash_confirm.get_pending(key)
+        if pending is None:return 'Student refused; no current selection request.'
+        nonce=pending['confirm_id']
+        if event.text=='school cancel '+nonce:
+            slash_confirm.clear(key)
+            if isinstance(pending['handler'],NativeProcessingPending):pending['handler'].close()
+            return 'Student selection cancelled.'
+        prefix='school process ' if pending['command']=='school-processing' else 'school select '
+        if not event.text.startswith(prefix+nonce+' '):
+            return 'Student refused; selection request mismatch.'
+        # Resolve supplies the exact raw event ONLY through this admitted capture.
+        # Generic /approve, chat yes, model booleans and direct card callbacks do
+        # not carry this capture and cannot authorize the handler.
+        token=_native_selection_capture.set((event,snapshot,native_binding,host,who))
+        try:
+            result=await slash_confirm.resolve(key,nonce,
+                'native-processing' if pending['command']=='school-processing' else 'native-selected-original')
+            return result or 'Student refused; expired or already answered.'
+        finally:_native_selection_capture.reset(token)
+    native_selection_invalidate(event)
+    if len(snapshot['paths'])!=1:
+        return 'Student needs_authorization; attach exactly one original and request selection.'
+    if event.text.startswith('/'):
+        return 'Student refused; explicit native Student intent required.'
+    try:
+        registry=_material_registry(config)
+        with _events_lock:
+            registered=_events.get(_event_key(who),(0,{}))[1]
+            fetched_at=registered.get('media_fetched_at')
+        fetched_at=fetched_at or __import__('datetime').datetime.now(__import__('datetime').timezone.utc).isoformat()
+        refs=_register_media(snapshot['paths'],who,config,fetched_at)
+        if len(refs)!=1:raise PermissionError('one_original_required')
+        material=MaterialRef.from_dict(refs[0])
+        current=MaterialSourceClient(config['SCHOOL_BROKER_SOCKET'],signer(),who,refs)
+        lease=NativeMaterialLease(_event_key(who),current)
+        lease.native_only=True
+        lease.native_binding=native_binding
+        with _material_lock:
+            if lease.key in _material_tasks:
+                current.close()
+                raise PermissionError('duplicate_native_selection')
+            _material_tasks[lease.key]=lease
+        try:items=await asyncio.to_thread(bridge.read_current,current,material,registry,config['SCHOOL_BROKER_SOCKET'])
+        finally:lease.close()
+        pending=bridge.request(event=who,material=material,items=items,operation=parsed[0],
+            school_selector=parsed[1]['school_selector'],native_binding=native_binding,host=host)
+    except Exception:
+        return 'Student needs_authorization; current locally readable original required.'
+    async def confirmed(choice):
+        capture=_native_selection_capture.get()
+        if choice!='native-selected-original' or capture is None:
+            return 'Student refused; authenticated native selection reply required.'
+        reply_event,reply_snapshot,reply_binding,reply_host,reply_who=capture
+        if len(reply_snapshot['paths'])!=1:
+            return 'Student needs_authorization; reattach the selected original.'
+        lease=None
+        transferred=False
+        try:
+            # Current native attachment registration, NEVER a prior turn/lease.
+            with _events_lock:
+                expires,registered=_events.get(_event_key(reply_who),(0,None))
+                if (expires<=time.time() or registered is None or
+                        registered.get('material_input_binding')!=_media_input_binding(reply_snapshot['paths'])):
+                    raise PermissionError('current_native_attachment_required')
+                fetched_at=registered['media_fetched_at']
+            refs=_register_media(reply_snapshot['paths'],reply_who,config,fetched_at)
+            if len(refs)!=1:raise PermissionError('one_original_required')
+            material=MaterialRef.from_dict(refs[0])
+            current=MaterialSourceClient(config['SCHOOL_BROKER_SOCKET'],signer(),reply_who,refs)
+            lease=NativeMaterialLease(_event_key(reply_who),current)
+            lease.native_only=True
+            lease.native_binding=reply_binding
+            with _material_lock:
+                if lease.key in _material_tasks:raise PermissionError('duplicate_native_selection')
+                _material_tasks[lease.key]=lease
+            items=await asyncio.to_thread(bridge.read_current,current,material,registry,config['SCHOOL_BROKER_SOCKET'])
+            proof=bridge.reply(pending,event=reply_who,material=material,items=items,
+                native_binding=reply_binding,host=reply_host)
+            # Claim is already removed by native resolve before any effect. A
+            # timeout/cancel/EOF after this point is UNKNOWN, never auto-retried.
+            lease.in_import=True
+            try:
+                if proof['processing_actions']:
+                    projection=_material_projection()
+                    if not projection.get('mm_control_root'):
+                        raise PermissionError('native_processing_lifecycle_unconfigured')
+                    prepared=await asyncio.to_thread(current.import_selection,proof,registry.root,
+                        processing_host={'mm_control_root':projection['mm_control_root']})
+                    approval=prepared['native_processing_pending']
+                    owned=NativeProcessingPending(key,lease,approval,reply_who,native_lifecycle)
+                    lease.suspended=True
+                    slash_confirm.register(key,approval['nonce'],'school-processing',owned)
+                    owned.arm()
+                    transferred=True
+                    return owned.prompt()
+                projection=_material_projection()
+                if projection.get('mm_control_root'):
+                    receipt=await asyncio.to_thread(current.import_selection,proof,registry.root,
+                        processing_host={'mm_control_root':projection['mm_control_root']})
+                else:receipt=await asyncio.to_thread(current.import_selection,proof,registry.root)
+            except Exception:return 'Student unknown; reconcile original intent; no automatic retry.'
+            return json.dumps(dict(native_reply=reply_who,request_nonce=pending['request_nonce'],
+                receipt=receipt),ensure_ascii=False)
+        except Exception:
+            return 'Student refused; selected source or confirmation changed.'
+        finally:
+            if lease is not None and not transferred:lease.close()
+    slash_confirm.register(key,pending['request_nonce'],'school-selection',confirmed)
+    return bridge.prompt(pending)
+
+
+def _native_pending_cleanup(manager):
+    """Attach disposal to the existing manager's actual removal lifecycle."""
+    if getattr(manager,'_school_processing_cleanup',False):return
+    register,clear,stale,resolve=manager.register,manager.clear,manager.clear_if_stale,manager.resolve
+    def owned(entry):
+        handler=entry and entry['handler']
+        return handler if isinstance(handler,NativeProcessingPending) else None
+    def register_owned(key,*args,**kwargs):
+        with manager._lock:
+            previous=owned(manager.get_pending(key))
+            result=register(key,*args,**kwargs)
+        if previous is not None:previous.close()
+        return result
+    def clear_owned(key):
+        with manager._lock:
+            previous=owned(manager.get_pending(key))
+            result=clear(key)
+        if previous is not None:previous.close()
+        return result
+    def stale_owned(key,*args,**kwargs):
+        with manager._lock:
+            previous=owned(manager.get_pending(key))
+            result=stale(key,*args,**kwargs)
+        if result and previous is not None:previous.close()
+        return result
+    async def resolve_owned(key,*args,**kwargs):
+        previous=owned(manager.get_pending(key))
+        try:return await resolve(key,*args,**kwargs)
+        finally:
+            if previous is not None and owned(manager.get_pending(key)) is not previous:previous.close()
+    manager.register,manager.clear=register_owned,clear_owned
+    manager.clear_if_stale,manager.resolve=stale_owned,resolve_owned
+    manager._school_processing_cleanup=True
+
+
+class NativeProcessingPending:
+    """Existing native pending manager owns this one private live continuation.
+
+    No state serializer, model schema, snapshot restoration or alternate ledger.
+    Dropping/replacing the native handler closes its source, including stale
+    resolve and framework clear paths which never call the handler.
+    """
+    def __init__(self,key,lease,approval,source_event,lifecycle):
+        self.key,self.lease,self.approval,self.source_event=key,lease,approval,source_event
+        self.timer=None
+        self.closed=False
+        self.ended=threading.Event()
+        self.lifecycle=lifecycle
+        if not callable(lifecycle):raise PermissionError('native_invocation_lifecycle_required')
+        self.deadline=time.monotonic()+max(0,min(approval['expires'],lease.source.expires_at)-time.time())
+
+    def close(self):
+        if not self.closed:
+            self.closed=True
+            self.ended.set()
+            self.lease.close()
+
+    def __del__(self):
+        self.close()
+
+    def arm(self):
+        import weakref
+        ref=weakref.ref(self)
+        def observe_lifetime():
+            # Finite observer of THIS owned pending invocation, not a service or
+            # a model monitor. It exits on manager removal, completion or TTL.
+            from tools import slash_confirm
+            while True:
+                owned=ref()
+                if owned is None:return
+                remaining=owned.deadline-time.monotonic()
+                try:
+                    current=(not owned.closed and remaining>0 and time.time()<owned.approval['expires'] and
+                        owned.lease.source.connection is not None and owned.lifecycle() is True)
+                except Exception:current=False
+                if not current:
+                    pending=slash_confirm.get_pending(owned.key)
+                    if pending is not None and pending['handler'] is owned:slash_confirm.clear(owned.key)
+                    owned.close()
+                    return
+                ended=owned.ended
+                del owned
+                if ended.wait(min(.05,remaining)):return
+        self.timer=threading.Thread(target=observe_lifetime,name='native-pending-lifetime',daemon=True)
+        self.timer.start()
+
+    def prompt(self):
+        return ('PROCESSING pending: 同一次原生调用已暂停，尚未导入。\n'+
+            json.dumps(self.approval,ensure_ascii=False,sort_keys=True)+'\n'+
+            '只批准以上来源、已选证据、操作、options 与 actions；不批准 OCR 或外部发送。\n'+
+            '回复 school process '+self.approval['nonce']+' '+','.join(self.approval['allowed_actions'])+
+            '；取消 school cancel '+self.approval['nonce']+'。到期自动关闭，不延长原来源/票据。')
+
+    async def __call__(self,choice):
+        import asyncio
+        try:
+            capture=_native_selection_capture.get()
+            if choice!='native-processing' or capture is None:
+                return 'Student refused; authenticated native processing reply required.'
+            event,snapshot,native_binding,host,who=capture
+            approval=self.approval
+            if (self.closed or time.time()>=min(approval['expires'],self.lease.source.expires_at) or
+                    time.monotonic()>=self.deadline or snapshot['paths'] or
+                    list(native_binding)!=approval['native_binding'] or host!=approval['host'] or
+                    who['event_id']==self.source_event['event_id'] or
+                    any(who[k]!=self.source_event[k] for k in ('sender','chat','profile')) or
+                    who['text']!='school process '+approval['nonce']+' '+','.join(approval['allowed_actions'])):
+                return 'Student refused; processing approval changed or expired.'
+            with _events_lock:
+                expires,registered=_events.get(_event_key(who),(0,None))
+                if expires<=time.time() or registered is None or registered['text']!=who['text']:
+                    return 'Student refused; current native processing capture required.'
+            self.lease.suspended=False
+            self.lease.in_import=True
+            try:receipt=await asyncio.to_thread(self.lease.source.resume_processing,approval,who)
+            except Exception:return 'Student unknown; reconcile original intent; no automatic retry.'
+            if receipt.get('status')=='unknown':
+                return 'Student unknown; reconcile original intent; no automatic retry.'
+            return json.dumps(dict(native_reply=who,source_reply=self.source_event,
+                request_nonce=approval['nonce'],receipt=receipt),ensure_ascii=False)
+        finally:self.close()
+
+
+def native_selection_invalidate(event):
+    """Close only the matching native identity's suspended request on gates."""
+    from gateway.session_identity import identity_of
+    from tools import slash_confirm
+    identity=identity_of(event.source)
+    if identity is None:return
+    source=event.source
+    native_binding=(source.user_id,source.chat_id,identity.runtime_profile,identity.transport_profile,source.platform.value)
+    key='school-selection:'+json.dumps(native_binding,separators=(',',':'))
+    pending=slash_confirm.get_pending(key)
+    if pending is not None:
+        handler=pending['handler']
+        slash_confirm.clear(key)
+        if isinstance(handler,NativeProcessingPending):handler.close()
+    with _material_lock:
+        leases=[lease for lease in _material_tasks.values() if
+            getattr(lease,'native_only',False) and getattr(lease,'native_binding',None)==native_binding]
+    for lease in leases:lease.close()
+
+
+_native_selection_capture=ContextVar('school_native_selection_capture',default=None)
+
+
 def native_material_revoke(event):
     """Synchronous current revoke before the native stop observer can await."""
-    with _material_lock:
-        if not _material_tasks:return
     source=event.source;config=binding()
     if (_native_profile(source)!='school' or not _native_platform_allowed(source,config) or
             source.user_id!=config['SCHOOL_OWNER_ID'] or source.chat_id!=config['SCHOOL_CHAT_ID'] or
@@ -174,12 +474,22 @@ def native_material_revoke(event):
             event.allow_gateway_control is not True or (event.text or '').strip()!='/stop'):
         raise ValueError('native_material_stop_required')
     stop=dict(sender=source.user_id,chat=source.chat_id,profile='secretary-school',event_id=event.message_id,text=event.text)
+    try:
+        from gateway.session_identity import identity_of
+        from tools import slash_confirm
+        identity=identity_of(source)
+        pending_key='school-selection:'+json.dumps((source.user_id,source.chat_id,
+            identity.runtime_profile,identity.transport_profile,source.platform.value),separators=(',',':'))
+        slash_confirm.clear(pending_key)
+    except ImportError:pass
     with _material_lock:
         leases=[v for k,v in _material_tasks.items() if k[:3]==_event_key(stop)[:3]]
         for lease in leases:_material_tasks.pop(lease.key,None)
     failure=None
     for lease in leases:
-        try:lease.source.revoke(stop)
+        try:
+            if getattr(lease,'in_import',False):lease.source.close()
+            else:lease.source.revoke(stop)
         except Exception as exc:
             # One lost control channel cannot leave the other task grants live.
             if failure is None:failure=exc
@@ -214,6 +524,13 @@ def _register_student_event(event,record):
     key=_event_key(record);now=time.time()
     record=dict(record,student_binding=_student_binding(event),
                 student_media=bool(event.media_urls or getattr(event,'media_types',None)))
+    from adapters.secretary_school.school_commands import parse_command
+    parsed=parse_command(event.text)
+    if parsed and parsed[0] in ('import_student_manual','import_student_document'):
+        # c075 MessageEvent has paths/raw metadata, but no authenticated CURRENT
+        # selected-source handle. These are diagnostics, never model authority.
+        # A selector in the canonical text cannot recover a previous task lease.
+        record['student_capability_gap']='native_current_selected_source_unavailable'
     with _events_lock:
         for old_key,(expiry,_) in list(_events.items()):
             if expiry<=now and not isinstance(_results.get(old_key),StudentTerminalOutcome):
@@ -257,6 +574,12 @@ async def _student_terminal(native_event):
                 if (type(previous) is StudentTerminalOutcome and previous.event_binding==event_binding and
                         previous.operation==operation and previous.args_json==args_json):return previous
                 raise ValueError('student_claim_conflict')
+            if registered.get('student_capability_gap'):
+                # No broker invocation has occurred: this is a definite refusal,
+                # unlike transport loss after a claimed effect. No receipt/data.
+                terminal=StudentTerminalOutcome('refused',operation,args_json,event_binding)
+                _results[key]=terminal
+                return terminal
             # Claim synchronously before signing/awaiting. Timeout/cancellation keeps it unknown.
             unknown=StudentTerminalOutcome('unknown',operation,args_json,event_binding)
             _results[key]=unknown
@@ -276,7 +599,7 @@ async def _student_terminal(native_event):
             return unknown
         # Partial intake has verified durable observations but unresolved work.
         # Retain its receipts while preserving the native no-retry claim.
-        state=('unknown' if operation in STUDENT_INPUT_COMMANDS and receipt.get('status')=='partial' else
+        state=('unknown' if operation in STUDENT_INPUT_COMMANDS and receipt.get('status') in ('partial','unknown') else
                'refused' if receipt.get('applied') is False else 'completed')
         terminal=StudentTerminalOutcome(state,operation,args_json,event_binding,receipt)
         with _events_lock:
@@ -375,7 +698,8 @@ _MEDIA_TYPES = {'.png':('image/png','image'),'.jpg':('image/jpeg','image'),'.jpe
     '.webp':('image/webp','image'),'.gif':('image/gif','image'),'.wav':('audio/wav','audio'),
     '.mp3':('audio/mpeg','audio'),'.m4a':('audio/mp4','audio'),'.ogg':('audio/ogg','audio'),
     '.opus':('audio/ogg','audio'),'.mp4':('video/mp4','video'),'.mov':('video/quicktime','video'),
-    '.webm':('video/webm','video')}
+    '.webm':('video/webm','video'),'.txt':('text/plain','image'),
+    '.pdf':('application/pdf','image')}
 _MAX_MEDIA = 100*1024*1024
 
 
@@ -611,7 +935,7 @@ def pre_tool_call(tool_name='', args=None, **kwargs):
                         if tool not in ('inspect_media','parse_document'):raise ValueError('material_read_only')
                         clean=validate_arguments(clean,specs[tool]['inputSchema'])
                         with _material_lock:lease=_material_tasks.get(_event_key(event))
-                        if lease is None:raise ValueError('admitted_material_task_required')
+                        if lease is None or getattr(lease,'native_only',False):raise ValueError('admitted_material_task_required')
                         if clean['material_ref'] not in event.get('materials',[]):raise ValueError('selected_material_required')
                         payload=dict(binding=lease.source.binding,material=clean['material_ref'],action='read',tool=tool,arguments=clean)
                         credential=signer().issue(_signed_material_event(event),'material_read',payload)
