@@ -12,6 +12,8 @@ import sys
 import tempfile
 import unittest
 
+from adapters.secretary_school.tests.trusted_probe_fixture import system_probe_command
+
 REPO = Path(__file__).resolve().parents[3]
 
 
@@ -93,6 +95,78 @@ assert r/'app/adapters/secretary_school/core_runtime.py' in actions
 print('INSTALLED_ORIGINS '+json.dumps(origins))
 ''', self.root, self.receipt)
         self.assertEqual(self.receipt.read_bytes(), receipt_before)
+        self.installed_script('''
+import importlib, json, tempfile, sys
+from pathlib import Path
+from assisthub_core import core_protocol, manual_authority, material_authority, server
+from adapters.capability_contracts import EvidenceItem, MaterialRef
+from adapters.secretary_school import turn_auth
+app = Path(sys.argv[1])/'app'
+modules = (core_protocol, manual_authority, material_authority, server, turn_auth,
+           importlib.import_module('adapters.capability_contracts.models'))
+origins = {m.__name__: m.__file__ for m in modules}
+assert Path(manual_authority.__file__) == app/'core/assisthub_core/manual_authority.py'
+assert all(Path(p).is_relative_to(app) for p in origins.values())
+# Exercise the enabled installed authority and its real protocol consumer.
+# No checkout test fixture, Share adapter, provider or operating-system service.
+key = b'i' * 32
+clock = lambda: 1800000000.0
+signer = turn_auth.TurnSigner(key, owner='owner', chat='chat', clock=clock)
+def signed(payload, purpose, event_id, text):
+    event = dict(sender='owner', chat='chat', profile='secretary-school',
+                 event_id=event_id, text=text)
+    return dict(payload=payload, credential=signer.issue(event, purpose, payload))
+with tempfile.TemporaryDirectory(prefix='im-', dir=Path('/tmp').resolve()) as tmp:
+    root = Path(tmp)
+    host = server.CoreServer(root/'db', root/'blobs', root/'p.sock',
+        host_socket_path=root/'h.sock', material_turn_verifier=turn_auth.TurnVerifier(
+            key, owner='owner', chat='chat', clock=clock))
+    host.start()
+    try:
+        assert isinstance(host.services.material_authority, material_authority.MaterialAuthority)
+        assert isinstance(host.services.material_authority.manual, manual_authority.ManualAuthority)
+        with core_protocol.CoreSession(root/'h.sock') as source:
+            challenge = source.material_authority('challenge', {})
+            ref = MaterialRef({'surface': 'school-lark', 'event_id': 'original'},
+                'original', 'a'*64, 'application/pdf', 'fixture.pdf', 'blob:'+'a'*64,
+                '2026-10-19T00:00:00Z', ({'kind': 'page', 'page': 2},), 'original')
+            evidence = EvidenceItem('installed-evidence', ref, {'kind': 'page', 'page': 2},
+                'Synthetic installed excerpt.', 'derived', 'en', 'selected-page', None, None,
+                ref.fetched_at, ('synthetic-installed-job', ref.blob_ref))
+            payload = dict(challenge=challenge, materials=[ref.to_dict()], actions=['read'])
+            binding = source.material_authority('issue',
+                signed(payload, 'material_issue', 'original', 'Read synthetic original'))
+            selection = {k: binding[k] for k in ('owner', 'task', 'selector', 'epoch')}
+            selection.update(selection_revision='selection:1', operation='select_manual',
+                material_ref=ref.to_dict(), evidence_items=[evidence.to_dict()], evidence_status='ok')
+            payload = dict(challenge=challenge, binding=binding, selection=selection)
+            grant = source.material_authority('manual_issue',
+                signed(payload, 'manual_issue', 'consent', 'Select this exact synthetic evidence'))
+            assert set(grant) == {'ticket', 'expires_at'}
+            args = dict(ticket=grant['ticket'], selection=selection)
+            client = core_protocol.CoreClient(root/'h.sock')
+            for _ in range(2):
+                assert client.material_authority('manual_check', args) == {'allowed': True}
+            assert client.material_authority('manual_release', args) == {'allowed': True}
+            assert client.material_authority('manual_check', args) == {'allowed': False}
+            assert client.material_authority('manual_release', args) == {'allowed': False}
+    finally:
+        host.stop()
+from deploy.mimi_cli.payload import payload as compile_payload
+unexpected = app/'core/assisthub_core/unrecognized_manual_sibling.py'
+unexpected.write_text('# synthetic unrecognized source')
+try:
+    try:
+        compile_payload(Path(sys.argv[1]), 'synthetic')
+    except ValueError as error:
+        assert str(error) == 'payload_core_source_unrecognized'
+    else:
+        raise AssertionError('unrecognized Core source must still refuse')
+finally:
+    unexpected.unlink()
+print('INSTALLED_MANUAL_ORIGINS '+json.dumps(origins, sort_keys=True))
+print('INSTALLED_MANUAL_WIRE issue/check/check/release/deny/deny PASS')
+''', self.root)
         retained = {'app/attendance/moodle/node_modules/parse5/unowned':b'host dependency',
             'data/business':b'opaque business', 'data/blobs/user':b'blob', 'receipts/unknown':b'unknown',
             'spool/pending':b'pending', 'app/adapters/secretary_school/local.py':b'unowned extension'}
@@ -156,7 +230,7 @@ assert is_wecom(get_notifier(environ=wecom))
             core_turn_key_file=str(self.runtime/'turn.key'), owner='legacy', chat='chat',
             provider_env_file=str(self.runtime/'provider.env'),
             release=dict(root=str(self.runtime/'release'), targets={}, hermes_python='unavailable',
-                hermes_source='unavailable', tools=[], scenario_command=['/usr/bin/false']),
+                hermes_source='unavailable', tools=[], scenario_command=system_probe_command('false')),
             core=dict(db=str(self.root/'data/core.sqlite3'), blobs=str(self.root/'data/blobs'),
                 socket=str(self.runtime/'c.sock'), host_socket=str(self.runtime/'h.sock')),
             broker_socket=str(self.runtime/'b.sock'), usage_spool=str(self.runtime/'usage'),
@@ -444,6 +518,8 @@ process.stdout.write(JSON.stringify(response)+'\n');
 '''.replace('ROOT',json.dumps(str(self.root/'app'))).replace('FIXTURE',json.dumps(fixture.as_uri()))
             .replace('MODE',json.dumps(str(self.native_mode))).replace('LOG',json.dumps(str(self.native_log))))
         self.native_entry = entry
+        # This fixture seeds an original DB before the installed host starts.
+        self.runtime_env['ASSISTHUB_MEMORY_ADOPT_CURRENT'] = '1'
         self.start_runtime(native=entry, node=self.node)
 
     def deadline(self, event_id='native-original'):

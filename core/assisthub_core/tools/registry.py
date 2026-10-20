@@ -9,6 +9,7 @@ ctx attributes:
   ctx.now()     -> tz-aware UTC datetime
   ctx.env       -> mapping of registered config keys (contracts.CONFIG_KEYS)
   ctx.owner_ref / ctx.scope -> authenticated host context binding; never tool args
+  ctx.memory(operation, args) -> host-bound guarded Context execution; no reader fallback
 """
 import json
 from datetime import datetime, timedelta, timezone
@@ -53,13 +54,14 @@ class ToolContext:
     """``command(name, args, now)`` runs a task command through the single writer; only
     Core's server provides it, so read-only callers (tests, fixtures) cannot write."""
 
-    def __init__(self, reader, env, now=None, command=None, *, owner_ref="legacy", scope="shared", moodle_gateway=None):
+    def __init__(self, reader, env, now=None, command=None, *, owner_ref="legacy", scope="shared", moodle_gateway=None, memory=None):
         self.reader = reader
         self.env = env
         self.now = now or (lambda: datetime.now(timezone.utc))
         self.command = command
         self.owner_ref = owner_ref
         self.scope = scope
+        self.memory = memory
         self.moodle_gateway = moodle_gateway
 
 
@@ -211,12 +213,10 @@ def _dispatch_get_actions(args, ctx):
 
 def _dispatch_get_context(args, ctx):
     now = ctx.now()
-    conn = ctx.reader()
-    try:
-        rows = _context.get_context(conn, bool((args or {}).get("include_historical")),
-                                    owner_ref=ctx.owner_ref, scope=ctx.scope)
-    finally:
-        conn.close()
+    if ctx.memory is None:
+        return make_tool_response('get_context', 'unavailable', now.isoformat(),
+                                  error='memory_current_authority_unavailable')
+    rows = ctx.memory('get_context', args or {})
     return make_tool_response("get_context", "ok" if rows else "empty", now.isoformat(),
                               data={"items": rows}, freshness_s=0)
 
@@ -243,10 +243,16 @@ def _command_dispatcher(name):
         if name not in NAMED_TOOLS:
             raise ContractError("unregistered tool %r" % name)
         now = ctx.now()
+        if name in _context.COMMANDS:
+            if ctx.memory is None:
+                return make_tool_response(name, 'unavailable', now.isoformat(),
+                                          error='memory_current_authority_unavailable')
+            receipt = ctx.memory(name, args or {})
+            return make_tool_response(name, 'ok', now.isoformat(), data=receipt, freshness_s=0)
         if ctx.command is None:
             return make_tool_response(name, "unavailable", now.isoformat(), error="no_writer_in_this_context")
         try:
-            if name in _cases.COMMANDS or (name in _context.COMMANDS and (ctx.owner_ref, ctx.scope) != ("legacy", "shared")):
+            if name in _cases.COMMANDS:
                 receipt = ctx.command(name, args or {}, now, owner_ref=ctx.owner_ref, scope=ctx.scope)
             else:
                 receipt = ctx.command(name, args or {}, now)
@@ -410,4 +416,14 @@ def call_tool(name, args, ctx):
     handler = _DISPATCH.get(name)
     if handler is None:
         return make_tool_response(name, "unavailable", ctx.now().isoformat(), error="not_implemented")
-    return handler(args, ctx)
+    if name not in (*_context.COMMANDS, 'get_context'):
+        return handler(args, ctx)
+    try:
+        return handler(args, ctx)
+    except ContractError as exc:
+        return make_tool_response(name, 'unavailable', ctx.now().isoformat(), error='bad_request: %s' % exc)
+    except Exception as exc:
+        from ..service_host import ServiceRejected, ServiceUnavailable
+        if isinstance(exc, (ServiceRejected, ServiceUnavailable)):
+            return make_tool_response(name, 'unavailable', ctx.now().isoformat(), error=str(exc))
+        raise

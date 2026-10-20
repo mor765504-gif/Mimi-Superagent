@@ -12,6 +12,7 @@ client calls. CommandAbort on any later refusal lets Store roll back all effects
 Context's conservative replay remains unchanged (no invented composite ledger).
 """
 import json
+import sqlite3
 from . import cases, context, tasks, waiting, events, contracts as c, case_persistence as p
 
 _BASE={'case_id','expected_case_version','expected_phase_version','observation_ref','request_key'}
@@ -296,11 +297,15 @@ def _wire_shape(operation, args):
         c._require(args['outcome'] in ('granted','rejected'),'explicit_admin_outcome_required')
 
 
-def _verified_principal(event, grant):
+def _verified_event_shape(event):
     c._require(isinstance(event,dict),'verified_student_event_required')
     for field in ('sender','chat','profile','event_id'):
         c._nonblank(event.get(field),field,256)
     c._require(event['profile']=='secretary-school','verified_student_profile_required')
+
+
+def _verified_principal(event, grant):
+    _verified_event_shape(event)
     # Explicit legacy/shared is the accepted compatibility authority. Other
     # bindings must match the actual signed owner, never a wire owner or selector.
     if (grant['owner_ref'],grant['scope'])!=('legacy','shared') and event['sender']!=grant['owner_ref']:
@@ -377,16 +382,17 @@ def execute_admin_operation(conn, operation, args, now, *, admin_selector, stude
 
 
 class StudentAdminService:
-    def __init__(self, store, student_pack=None, verifier=None, clock=None):
+    def __init__(self, store, student_pack=None, verifier=None, clock=None, *, memory_guard=None):
         from datetime import datetime, timezone
         self.store, self.student_pack = store, validate_student_config(student_pack)
+        self.memory_guard = memory_guard
         self.verifier = verifier
         self.clock = clock or (lambda:datetime.now(timezone.utc))
 
     def call(self, operation, args, selector):
         from .service_host import ServiceRejected, ServiceUnavailable
         _wire_shape(operation,args)
-        try: _grant(self.student_pack,selector,operation)
+        try: grant = _grant(self.student_pack,selector,operation)
         except c.CommandAbort as exc:
             error = ServiceUnavailable if exc.refusal.reason=='student_admin_unconfigured' else ServiceRejected
             raise error(exc.refusal.reason) from exc
@@ -398,10 +404,36 @@ class StudentAdminService:
                 event = method(args['credential'],admin_selector=selector,kind=args['kind'],subject=args['subject'])
             except (ValueError,TypeError,KeyError,PermissionError) as exc:
                 raise ServiceRejected('invalid_school_credential') from exc
+            # Validate the returned event before any guard/control or data I/O.
+            # Binding authority is still checked inside the guarded transaction.
+            _verified_event_shape(event)
+        guard = self.memory_guard
+        if guard is None:
+            raise ServiceUnavailable('memory_current_authority_unavailable')
+        binding = {k:grant[k] for k in ('owner_ref','scope')}
+        receipt = None
         try:
-            return self.store.student_admin(operation,args,self.clock(),admin_selector=selector,
-                                            student_pack=self.student_pack,verified_event=event)
-        except c.ContractError:
+            with guard.scope_fence(store=self.store, **binding) as decision:
+                if operation != 'read_admin_case' and guard.authority.store is not self.store:
+                    raise ServiceUnavailable('memory_current_authority_unavailable')
+                guard.assert_current(decision)
+                # Preserve Store's single transaction, including all composite effects.
+                receipt = self.store.student_admin(operation,args,self.clock(),admin_selector=selector,
+                                                  student_pack=self.student_pack,verified_event=event)
+                with guard.scope_fence(store=self.store, **binding) as current:
+                    if (current.store_epoch, current.authority_epoch) != (decision.store_epoch, decision.authority_epoch):
+                        raise ServiceUnavailable('memory_recovery_fence_changed')
+                    item = receipt.get('phase_context')
+                    if item:
+                        guard.verify_records(current, [item])
+                    guard.assert_current(current)
+                return receipt
+        except Exception as exc:
+            if operation != 'read_admin_case' and receipt is not None:
+                # Already committed; suppress unproved Context without falsifying effects.
+                return dict(receipt, phase_context=None, phase=None, revision=None)
+            if isinstance(exc, (c.ContractError, ServiceUnavailable, ServiceRejected)):
+                raise
+            if isinstance(exc, (ValueError, TypeError, LookupError, OSError, sqlite3.Error)):
+                raise ServiceRejected(str(exc)) from exc
             raise
-        except (ValueError, TypeError, LookupError, PermissionError) as exc:
-            raise ServiceRejected(str(exc)) from exc

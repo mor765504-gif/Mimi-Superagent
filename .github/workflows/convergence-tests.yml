@@ -43,6 +43,42 @@ jobs:
           node-version: '22'
       - name: Install locked Moodle test dependencies
         run: npm ci --ignore-scripts --no-audit --no-fund --prefix attendance/moodle
+      # Build only Moodle's locked fs-ext; keep unrelated lifecycle scripts disabled.
+      # Self-hosted runners must supply the native build toolchain.
+      - name: Build Moodle native spool dependency
+        run: npm rebuild fs-ext --ignore-scripts=false --no-audit --no-fund --prefix attendance/moodle
+      # The spool writer fence uses the pinned native fs-ext flock binding;
+      # its install script must run to build it (VN18-C0-025).
+      - name: Install locked spool-node dependencies
+        run: npm ci --no-audit --no-fund --prefix adapters/spool-node
+      - name: Verify native flock readiness for both spool copies
+        timeout-minutes: 1
+        run: |
+          node --input-type=commonjs <<'NODE'
+          const fs = require('node:fs');
+          const os = require('node:os');
+          const path = require('node:path');
+          const { createRequire } = require('node:module');
+          const temporary = fs.mkdtempSync(path.join(process.env.RUNNER_TEMP || os.tmpdir(), 'spool-fs-ext-'));
+          try {
+            for (const source of ['adapters/spool-node/spool.mjs', 'attendance/moodle/lean_spool.mjs']) {
+              const spoolRequire = createRequire(path.resolve(source));
+              const resolved = spoolRequire.resolve('fs-ext');
+              console.log(`Checking ${source}: ${resolved}`);
+              const { flockSync } = spoolRequire('fs-ext');
+              const fd = fs.openSync(path.join(temporary, 'readiness.lock'), 'w');
+              try {
+                flockSync(fd, 'exnb');
+                flockSync(fd, 'un');
+              } finally {
+                fs.closeSync(fd);
+              }
+              console.log(`Ready ${source}: require/flockSync lock/unlock passed`);
+            }
+          } finally {
+            fs.rmSync(temporary, { recursive: true, force: true });
+          }
+          NODE
       - uses: actions/setup-python@v5
         if: runner.environment != 'self-hosted'
         with:
@@ -75,6 +111,8 @@ jobs:
             -r adapters/share_intake/requirements.txt \
             -r adapters/link_intake/requirements-media.txt \
             -r .github/requirements-ci.txt
+      - name: Record finite system probe trust metadata
+        run: PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=core:. python -B adapters/secretary_school/tests/trusted_probe_fixture.py
       - name: Required suites
         env:
           LINK12_NATIVE_CORE: '1'

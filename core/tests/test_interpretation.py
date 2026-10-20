@@ -1,6 +1,7 @@
 """S2 through real Store transactions with clearly TEST-ONLY dispatch injection."""
 import importlib
 import json
+import os
 import tempfile
 import unittest
 from datetime import datetime, timedelta, timezone
@@ -195,7 +196,8 @@ class InterpretationTest(unittest.TestCase):
         task=self.task()
         basis=module().mail_interpretation_basis(self.store.conn,self.ingest['receipt_id'],owner_ref='legacy',scope='shared')
         self.assertEqual(basis['observation_ref'],self.ref)
-        self.assertIn({'object_kind':'task','object_id':task['task_id'],'version':1,'item':task},basis['subject_candidates'])
+        # A manual target has no durable mail origin; owner/scope is insufficient.
+        self.assertNotIn(task['task_id'],[r['object_id'] for r in basis['subject_candidates']])
         with self.assertRaises(c.CommandAbort):
             module().mail_interpretation_basis(self.store.conn,self.ingest['receipt_id'],owner_ref='alice',scope='private')
 
@@ -240,7 +242,8 @@ class TrustedProducerTest(unittest.TestCase):
         from assisthub_core.server import CoreServer
         from assisthub_core.core_protocol import CoreClient,CoreError
         self.store.close()
-        with CoreServer(self.root/'core.db',self.root/'blobs',self.root/'core.sock',service_scopes={},
+        with patch.dict(os.environ, ASSISTHUB_MEMORY_ADOPT_CURRENT='1'), \
+             CoreServer(self.root/'core.db',self.root/'blobs',self.root/'core.sock',service_scopes={},
                         host_socket_path=self.root/'host.sock') as server:
             with self.assertRaises(CoreError) as failed:
                 CoreClient(self.root/'host.sock').service('state_interpretation','basis',
@@ -414,7 +417,8 @@ class StudentDeadlineTest(unittest.TestCase):
         from assisthub_core.core_protocol import CoreClient,CoreError
         self.store.close()
         try:
-            with CoreServer(self.root/'core.db',self.root/'blobs',self.root/'core.sock',service_scopes={},
+            with patch.dict(os.environ, ASSISTHUB_MEMORY_ADOPT_CURRENT='1'), \
+                 CoreServer(self.root/'core.db',self.root/'blobs',self.root/'core.sock',service_scopes={},
                             host_socket_path=self.root/'host.sock') as server:
                 host=CoreClient(self.root/'host.sock');public=CoreClient(self.root/'core.sock')
                 before=server.store.conn.total_changes

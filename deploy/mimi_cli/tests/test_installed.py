@@ -436,7 +436,8 @@ class InstalledConsumerTests(unittest.TestCase):
             'attendance/moodle/package.json',
             'attendance/moodle/package-lock.json',
             'adapters/secretary_school/requirements.txt',
-            # FOUNDATION_CORE_FILES (9)
+            # FOUNDATION_CORE_FILES (10)
+            'core/assisthub_core/manual_authority.py',
             'core/assisthub_core/backup.py',
             'core/assisthub_core/reconcile_assess.py',
             'core/assisthub_core/reconcile_replay.py',
@@ -446,7 +447,7 @@ class InstalledConsumerTests(unittest.TestCase):
             'core/assisthub_core/usage/deepseek_adapter.py',
             'core/assisthub_core/usage/hooks.py',
             'core/assisthub_core/usage/normalize.py',
-            # LARK_STATUS_FILES (8)
+            # LARK_STATUS_FILES (9)
             'adapters/lark_status/__init__.py',
             'adapters/lark_status/__main__.py',
             'adapters/lark_status/cli.py',
@@ -455,6 +456,7 @@ class InstalledConsumerTests(unittest.TestCase):
             'adapters/lark_status/brief.py',
             'adapters/lark_status/card.py',
             'adapters/lark_status/views.py',
+            'adapters/lark_status/wecom_markdown.py',
             # Shared notification closure merged from main (7).
             'adapters/notify/__init__.py',
             'adapters/notify/factory.py',

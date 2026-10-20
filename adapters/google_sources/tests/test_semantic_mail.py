@@ -211,19 +211,53 @@ class WatcherConsumerTest(unittest.TestCase):
         self.assertTrue(consumer.checkpoints.load_stage(consumer._receipt_key(slot))['payload']['receipt']['applied'])
 
     def test_stale_user_edit_during_model_is_refused_and_candidate_visible(self):
+        core,baseline,_=self._mail_deadline_fixture()
         text='Reflection essay is due 15 October 2026.'
         effect={'type':'reschedule_task','args':{'task_id':self.task['task_id'],'due':'2026-10-15'}}
         base=Model(response([effect],text))
+        tables=('tasks','task_events','interpretation_receipts')
+        def snapshot():
+            return {table:[tuple(row) for row in self.store.conn.execute('SELECT * FROM '+table+' ORDER BY rowid')]
+                    for table in tables}
+        after_edit=[]
         class EditingModel:
             model='offline-editing'
             def json_chat(inner,*args):
-                self.store.command('reschedule_task',{'task_id':self.task['task_id'],'due':'2026-10-11'},NOW)
+                edited=self.store.command('reschedule_task',{'task_id':self.task['task_id'],'due':'2026-10-11'},NOW)
+                self.assertTrue(edited['applied'])
+                after_edit.append(snapshot())
                 return base.json_chat(*args)
-        result=self.watcher(self.core(),EditingModel(),text).read_university(['m'])
+        result=self.watcher(core,EditingModel(),text).read_university(['m'])
         self.assertEqual(tasks._row(self.store.conn,self.task['task_id'])['due_at'],'2026-10-11')
         self.assertTrue(result['review'])
         self.assertEqual(result['review'][0]['reason'],'version_conflict')
-        self.assertEqual(self.store.conn.execute('SELECT count(*) FROM interpretation_receipts').fetchone()[0],0)
+        candidate=result['review'][0]['candidate']
+        self.assertEqual(candidate['unresolved'],[])
+        self.assertEqual(candidate['proposal']['effects'],[effect])
+        expected=[{'object_kind':'task','object_id':self.task['task_id'],'version':self.task['version']}]
+        self.assertEqual(candidate['proposal']['expected_versions'],expected)
+        applied_args=next(call[2] for call in core.service_calls if call[1]=='apply')
+        self.assertEqual(applied_args['expected_versions'],expected)
+        self.assertEqual(len(base.calls),1)
+        self.assertEqual(len(after_edit),1)
+        final=snapshot()
+        self.assertEqual(final,after_edit[0])
+        self.assertEqual(tuple(len(final[table]) for table in tables),(baseline[0],baseline[1]+1,baseline[2]))
+
+    def test_unbound_manual_task_remains_unknown_target_without_apply(self):
+        # setUp's explicit public creation is intentionally NOT mail-bound.
+        text='Reflection essay is due 15 October 2026.'
+        effect={'type':'reschedule_task','args':{'task_id':self.task['task_id'],'due':'2026-10-15'}}
+        tables=('tasks','task_events','interpretation_receipts')
+        def snapshot():
+            return {table:[tuple(row) for row in self.store.conn.execute('SELECT * FROM '+table+' ORDER BY rowid')]
+                    for table in tables}
+        before=snapshot();core=self.core()
+        result=self.watcher(core,Model(response([effect],text)),text).read_university(['m'])
+        self.assertEqual(result['review'][0]['reason'],'unknown_target')
+        self.assertIsNone(result['review'][0]['candidate']['proposal'])
+        self.assertFalse(any(call[1]=='apply' for call in core.service_calls))
+        self.assertEqual(snapshot(),before)
 
     def test_missing_attachment_review_is_visible_and_never_canonical(self):
         text='Reflection essay is attached.'

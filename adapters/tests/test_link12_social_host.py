@@ -28,7 +28,14 @@ class _SocialIntakeHarness(_IntakeHarness):
         def configured(share, *args, **options):
             options['channels'] = {name: (RecordingSink(), 'local-' + name)
                                    for name in ('secretary', 'link')}
+            # The parent harness already assembled one real authority, journal
+            # and HTTP context. Configure its fixed destinations for these two
+            # local recording sinks without substituting any of those ports.
+            authority = options['authority']
+            authority.channels = {name: target for name, (_, target) in options['channels'].items()}
             initialize(share, *args, **options)
+            self.assertIs(share.authority, share.link_host.release_authority)
+            self.assertIs(share.store, authority.store)
         def routed(message, client, **options):
             if model_arguments:
                 message['params']['arguments'].update(model_arguments)

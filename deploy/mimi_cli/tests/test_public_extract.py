@@ -51,7 +51,10 @@ class PublicExtractTests(unittest.TestCase):
             'adapters/lark_status/views.py',
             'adapters/lark_status/wecom_markdown.py',
         )
-        from deploy.mimi_cli.payload import LARK_STATUS_FILES, NOTIFY_FILES, WECOM_CARD_FILES
+        from deploy.mimi_cli.payload import (
+            FOUNDATION_CORE_FILES, LARK_STATUS_FILES, NOTIFY_FILES, WECOM_CARD_FILES,
+        )
+        self.assertIn('core/assisthub_core/manual_authority.py', FOUNDATION_CORE_FILES)
         self.assertEqual(LARK_STATUS_FILES, expected_lark)
         expected_dependencies = (
             'adapters/notify/__init__.py', 'adapters/notify/factory.py',
@@ -116,9 +119,10 @@ print(json.dumps(origins, sort_keys=True))
             self.base/'install/profiles/synthetic/plugins'/plugin/name:
                 (self.destination/'deploy/hermes/plugins'/plugin/name).read_bytes()
             for plugin,name in profile_members})
-        self.assertEqual(len(PATHS), 217)
+        # Main adds the manual authority and WeCom status renderer dependencies.
+        self.assertEqual(len(PATHS), 219)
         self.assertEqual(len(set(PATHS)), len(PATHS))
-        self.assertEqual(len(compiled), 223)
+        self.assertEqual(len(compiled), 225)
         self.assertEqual(compiled, expected_compiled)
         for name in PLUGIN_FILES:
             self.assertEqual(compiled[self.base/'install/profiles/synthetic/plugins/mimi_memory'/name],
