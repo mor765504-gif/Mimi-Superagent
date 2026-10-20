@@ -51,9 +51,10 @@ class ProcessingInputs:
 class ProcessingAuthorityWireTests(ProcessingInputs, unittest.TestCase):
     def setUp(self):
         self.inputs()
-        self.tmp = tempfile.TemporaryDirectory(prefix='proc-', dir='/private/tmp')
+        # Short POSIX temp base; resolve macOS's /tmp alias before strict path checks.
+        self.tmp = tempfile.TemporaryDirectory(prefix='proc-', dir=Path('/tmp').resolve())
         self.addCleanup(self.tmp.cleanup)
-        self.root = Path(self.tmp.name)
+        self.root = Path(self.tmp.name).resolve()
         self.server = None
         self.start()
         self.addCleanup(self.stop)

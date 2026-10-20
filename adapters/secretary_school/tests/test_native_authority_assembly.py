@@ -26,9 +26,31 @@ from assisthub_core.server import CoreServer
 from assisthub_core.store import open_reader
 
 
+def _pdf_bytes(text=None):
+    """Real single-page PDF, with an optional extractable Helvetica text layer."""
+    import io
+    from pypdf import PdfWriter
+    from pypdf.generic import DecodedStreamObject, DictionaryObject, NameObject
+
+    writer = PdfWriter()
+    page = writer.add_blank_page(width=612, height=792)
+    if text is not None:
+        font = DictionaryObject({NameObject('/Type'): NameObject('/Font'),
+            NameObject('/Subtype'): NameObject('/Type1'),
+            NameObject('/BaseFont'): NameObject('/Helvetica')})
+        page[NameObject('/Resources')] = DictionaryObject({NameObject('/Font'):
+            DictionaryObject({NameObject('/F1'): writer._add_object(font)})})
+        stream = DecodedStreamObject()
+        stream.set_data(('BT /F1 12 Tf 40 700 Td ('+text+') Tj ET').encode('ascii'))
+        page[NameObject('/Contents')] = writer._add_object(stream)
+    output = io.BytesIO()
+    writer.write(output)
+    return output.getvalue()
+
+
 class NativeAssemblyFixture:
     def setUp(self):
-        self.temp = tempfile.TemporaryDirectory(prefix='native-assembly-', dir='/private/tmp')
+        self.temp = tempfile.TemporaryDirectory(prefix='native-assembly-', dir=Path('/tmp').resolve())
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name).resolve()
         self.root.chmod(0o700)
@@ -322,7 +344,6 @@ class NativeProcessingTests(NativeAssemblyFixture, unittest.TestCase):
 
     def test_wrong_epoch_hash_host_attempt_and_read_purpose_denied(self):
         from adapters.multimodal.service import ProcessingAuthority
-        from adapters.multimodal.service import ProcessingAuthorityUnavailable
         import asyncio
         operation = self.operation()
         with operation.publication({}) as invocation:
@@ -334,24 +355,23 @@ class NativeProcessingTests(NativeAssemblyFixture, unittest.TestCase):
             packet = deepcopy(invocation.envelope)
             packet['credential'] = self.signer.issue(dict(self.source.event,event_id='read-only'),
                 'material_read',packet['payload'])
-            # Core/SchoolBroker return the precise authorization denial. The
-            # existing BrokerClient omits processing needs_authorization from
-            # its response allowlist, so B05 conservatively reports unavailable.
+            # The strict client accepts this typed authorization denial; it
+            # must remain a permission failure at the processing consumer.
             reply = asyncio.run(self.broker.call('processing_begin',dict(envelope=packet,binding=binding),{}))
             self.assertEqual(reply,dict(status='needs_authorization',data=None,
                 error='current_processing_authority_required'))
-            with self.assertRaises(ProcessingAuthorityUnavailable):
+            with self.assertRaisesRegex(PermissionError, '^current_processing_authority_required$'):
                 ProcessingAuthority(invocation.port,packet,binding)
             self.assertEqual(self.rows(),(0,0,0,0,0,0,0))
 
     def test_pdf_native_document_and_processing_issuer_reach_persistent_school_receipt(self):
         import io
-        from reportlab.pdfgen.canvas import Canvas
-        output = io.BytesIO()
-        canvas = Canvas(output)
-        canvas.drawString(40,700,'Synthetic native PDF paragraph with readable text. No official school decision.')
-        canvas.save()
-        self.source = self.make_source(output.getvalue(),'application/pdf','synthetic.pdf')
+        from pypdf import PdfReader
+        paragraph = 'Synthetic native PDF paragraph with readable text. No official school decision.'
+        raw = _pdf_bytes(paragraph)
+        self.assertTrue(raw.startswith(b'%PDF-'))
+        self.assertEqual(PdfReader(io.BytesIO(raw)).pages[0].extract_text().strip(),paragraph)
+        self.source = self.make_source(raw,'application/pdf','synthetic.pdf')
         self.operation()
         result = self.call('document')
         self.assertEqual(result['status'],'partial',result)
@@ -379,10 +399,11 @@ class NativeProcessingTests(NativeAssemblyFixture, unittest.TestCase):
 
     def test_native_read_does_not_enable_an_ambient_ocr_callback(self):
         import io
-        from reportlab.pdfgen.canvas import Canvas
-        output = io.BytesIO()
-        canvas = Canvas(output);canvas.showPage();canvas.save()
-        self.source = self.make_source(output.getvalue(),'application/pdf','scan.pdf')
+        from pypdf import PdfReader
+        raw = _pdf_bytes()
+        self.assertTrue(raw.startswith(b'%PDF-'))
+        self.assertEqual(PdfReader(io.BytesIO(raw)).pages[0].extract_text(),'')
+        self.source = self.make_source(raw,'application/pdf','scan.pdf')
         self.provider_calls = 0
         self.source.context.update(pdf_ocr_enabled=True,pdf_processing=self,client=self)
         result = self.call('document')
@@ -401,7 +422,7 @@ class InstalledNativeAssemblyTests(unittest.TestCase):
         import shutil
         from deploy.mimi_cli.payload import payload, DISTRIBUTION_FILES, STUDENT_FILES
         repo = Path(__file__).resolve().parents[3]
-        with tempfile.TemporaryDirectory(prefix='installed-native-',dir='/private/tmp') as directory:
+        with tempfile.TemporaryDirectory(prefix='installed-native-',dir=Path('/tmp').resolve()) as directory:
             root = Path(directory).resolve()
             files = payload(root,'school')
             for target,content in files.items():

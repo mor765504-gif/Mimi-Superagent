@@ -15,7 +15,9 @@ import os
 from pathlib import Path
 import sys
 import tempfile
+import threading
 import unittest
+from unittest.mock import patch
 
 from adapters.capability_contracts import EvidenceItem, MaterialRef
 from adapters.multimodal.documents import parse_document
@@ -124,12 +126,36 @@ class RealInputCompositionAvailabilityTests(unittest.TestCase):
         # Availability probes only, NOT signed processing begin/check/release.
         # There is no native processing_issue producer from which to obtain a
         # legitimate envelope/ticket; do not manufacture one in this test.
-        for name in ('processing_begin', 'processing_check', 'processing_release'):
-            with self.subTest(route=name):
-                self.assertEqual(self.client.call_sync(name, {}, {}), refused())
-                with self.assertRaises(CoreError) as error:
-                    self.host.call(name, {})
-                self.assertEqual(error.exception.code, 'UNKNOWN_OP')
+        with closing(open_reader(self.core.store.db_path)) as reader:
+            before = tuple(reader.iterdump())
+        closed = threading.Event()
+        shutdown_request = self.ipc.server.shutdown_request
+
+        def close_peer(request):
+            shutdown_request(request)
+            closed.set()
+
+        with patch.object(self.ipc.server, 'shutdown_request', side_effect=close_peer), \
+                patch.object(self.broker, 'call', wraps=self.broker.call) as broker_call, patch(
+                'assisthub_core.core_protocol.CoreClient.material_authority', autospec=True,
+                side_effect=CoreClient.material_authority) as core:
+            for count, name in enumerate(('processing_begin', 'processing_check', 'processing_release'), 1):
+                with self.subTest(route=name):
+                    closed.clear()
+                    # Malformed requests reach the real broker, which refuses
+                    # before Core; generic refusal is not a typed processing reply.
+                    with self.assertRaisesRegex(ValueError, '^invalid_processing_response$'):
+                        self.client.call_sync(name, {}, {})
+                    self.assertTrue(closed.wait(2), 'server did not close malformed processing peer')
+                    self.assertEqual(broker_call.call_count, count)
+                    self.assertEqual(broker_call.call_args.args, (name, {}, {}))
+                    core.assert_not_called()
+                    with self.assertRaises(CoreError) as error:
+                        self.host.call(name, {})
+                    self.assertEqual(error.exception.code, 'UNKNOWN_OP')
+                    with closing(open_reader(self.core.store.db_path)) as reader:
+                        self.assertEqual(tuple(reader.iterdump()), before)
+                    self.assert_no_school_effect()
         self.assert_no_school_effect()
 
     def test_real_native_material_read_and_revocation_do_not_grant_manual_selection(self):
