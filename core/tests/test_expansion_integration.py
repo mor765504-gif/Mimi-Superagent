@@ -44,11 +44,15 @@ class ExpansionIntegrationTests(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         self.root = Path(self.tmp.name)
         self.store = Store(self.root/'db', self.root/'blobs')
-        self.addCleanup(self.store.close)
+        self.addCleanup(lambda:self.store.close())
+        from assisthub_core.memory_service import bind_host_memory, MemoryService
+        self.memory = MemoryService(self.store, {}, clock,
+                                    recovery_guard=bind_host_memory(self.store, provision=True))
 
     def ctx(self, owner='alice', scope='working:one', service=None):
         return ToolContext(lambda:open_reader(self.store.db_path), {}, clock, self.store.command,
-                           owner_ref=owner, scope=scope, moodle_gateway=service)
+                           owner_ref=owner, scope=scope, moodle_gateway=service,
+                           memory=self.memory.bound_port(owner_ref=owner, scope=scope))
 
     def service(self, owner, scope, account, object_id=3001, publisher=None):
         ref = dict(REF, account_ref=account, object_id=object_id)
@@ -159,7 +163,7 @@ class ExpansionIntegrationTests(unittest.TestCase):
         self.store.ingest(e)
         handler = object.__new__(_RequestHandler)
         handler.server = SimpleNamespace(owner_server=SimpleNamespace(
-            tool_owner_ref='alice', tool_scope='working:one', moodle_gateway=ctx.moodle_gateway))
+            tool_owner_ref='alice', tool_scope='working:one', moodle_gateway=ctx.moodle_gateway, services=SimpleNamespace(memory=self.memory)))
         with patch.dict('os.environ', {}, clear=True):
             r = handler._call_tool(self.store, {'name':'read_moodle','args':{'object_ref':ref}})
             self.assertEqual(r['data']['text'], 'bound-cache')
@@ -176,7 +180,6 @@ class ExpansionIntegrationTests(unittest.TestCase):
             r = handler._call_tool(self.store, {'name':'withdraw_context','args':{
                 'subject_key':'bound','expected_version':context['version']}})
             self.assertTrue(r['data']['applied'])
-            self.assertEqual((r['data']['context']['owner_ref'], r['data']['context']['scope']),
-                             ('alice', 'working:one'))
-            self.assertEqual(r['data']['context']['lifecycle'], 'withdrawn')
-            self.assertEqual(r['data']['context']['version'], context['version'] + 1)
+            self.assertIsNone(r['data']['context'])
+            self.assertEqual(self.memory.call_bound('get_memory_snapshot', {}, owner_ref='alice',
+                scope='working:one')['tombstones'][0]['version'], context['version'] + 1)

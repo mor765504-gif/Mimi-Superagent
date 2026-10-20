@@ -30,6 +30,18 @@ CLOSURE_FILES = (
     'adapters/multimodal/providers/__init__.py',
     'adapters/multimodal/providers/bailian.py',
     'adapters/multimodal/service.py',
+    'adapters/share_intake/core_manual_consumer.py',
+    'adapters/secretary_school/native_authority.py',
+    'core/assisthub_core/processing_authority.py',
+    'adapters/multimodal/documents.py',
+    'adapters/link_intake/__init__.py',
+    'adapters/link_intake/contracts.py',
+    'adapters/link_intake/errors.py',
+    'adapters/link_intake/fetch.py',
+    'adapters/link_intake/host.py',
+    'adapters/link_intake/locators.py',
+    'adapters/link_intake/retention.py',
+    'adapters/link_intake/service.py',
 )
 
 

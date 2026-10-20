@@ -59,7 +59,7 @@ class CaptureTests(unittest.TestCase):
                 if inner.fd_closed:raise OSError(errno.EBADF,'closed descriptor')
         sock=Sock(content=b'actual body');context=MagicMock();context.wrap_socket.return_value=sock
         f=SecureFetcher(self.root,resolver=lambda *a:('93.184.216.34',),clock=lambda:self.now,deadline=time.monotonic()+10)
-        with patch('adapters.link_intake.fetch.socket.create_connection',return_value=sock),\
+        with patch('adapters.link_intake.fetch._connect_numeric',return_value=sock),\
              patch('adapters.link_intake.fetch.ssl.create_default_context',return_value=context):
             try:stage=f.fetch(self.candidate,'https://example.org/wire')
             except FetchError as exc:self.fail('response EOF must not become download failure: '+str(exc))

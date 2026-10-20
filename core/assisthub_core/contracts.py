@@ -21,6 +21,8 @@ CONFIG_KEYS = {
     "DEFAULT_P34_KEY_FILE": "Private default host service-key file; not model input.",
     "ASSISTHUB_CORE_HOST_SOCKET": "Optional owner-only socket for trusted learning ingestion and skill releases.",
     "ASSISTHUB_CORE_MEMORY_CONFIG": "Optional absolute host-owned JSON file of trusted memory selector grants; never model input.",
+    "ASSISTHUB_MEMORY_ADOPT_CURRENT": "Host-only explicit adoption of an original trusted existing database without Memory controls; set to 1 for adoption, then remove; never a restore repair flag.",
+    "ASSISTHUB_MEMORY_AUTHORITY_PATH": "Optional absolute host-owned external Memory authority file for a reconciled successor; never model input or snapshot authority.",
     "ASSISTHUB_BAILIAN_ENV": "Host-owned Bailian binding/credential file path; secret contents never enter model arguments or Git.",
     "ASSISTHUB_MULTIMODAL_HOST": "Root-managed multimodal host projection (owner, chat, blob root, free-quota attestation); no secrets.",
     "ASSISTHUB_MM_WAIT_SECONDS": "Host-set in-call wait (seconds) for long-audio transcription before returning job_ref; no secrets.",

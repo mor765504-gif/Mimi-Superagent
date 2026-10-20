@@ -132,7 +132,7 @@ LINK12 按固定计划保留十二来源 × `main` / `link` 两类宿主，共 2
 
 ## PR 映射（截至 2026-10-19）
 
-本表只记录 C0 给定的映射及已确认的三个合入项，其余条目不宣称当前 CI、审查或实时合并状态。
+本表只记录 C0 给定及 2026-10-19 经 GitHub 元数据补核的映射。MERGED 仅表示对应 PR 的代码合入，不代表包级、RC 或生产验收；未标注条目不宣称当前 CI、审查或实时合并状态。
 
 | 包 | PR 映射 |
 |---|---|
@@ -148,10 +148,10 @@ LINK12 按固定计划保留十二来源 × `main` / `link` 两类宿主，共 2
 | B08 | [#298](https://github.com/mor765504-gif/assisthub/pull/298)；[#321](https://github.com/mor765504-gif/assisthub/pull/321) 已并入 #298 |
 | B09 | [#325](https://github.com/mor765504-gif/assisthub/pull/325) |
 | B10 | [#324](https://github.com/mor765504-gif/assisthub/pull/324) |
-| B11 | 未建 |
-| B12 | 未建 |
-| B13 | [#330](https://github.com/mor765504-gif/assisthub/pull/330) |
-| B14 | 未建 |
+| B11 | [#338](https://github.com/mor765504-gif/assisthub/pull/338)，与 B12 共用 Student 输入接线 PR；验收状态以 C0 账本为准 |
+| B12 | [#338](https://github.com/mor765504-gif/assisthub/pull/338)，与 B11 共用 Student 输入接线 PR；验收状态以 C0 账本为准 |
+| B13 | [#330](https://github.com/mor765504-gif/assisthub/pull/330)；消费者接线 [#339](https://github.com/mor765504-gif/assisthub/pull/339) 以 #330 分支为 base，保留依赖顺序 |
+| B14 | [#332](https://github.com/mor765504-gif/assisthub/pull/332)，2026-10-19 已 MERGED；完整跨域恢复验收仍独立判定 |
 | B15 | [#329](https://github.com/mor765504-gif/assisthub/pull/329) |
 
 ## 验证边界与回滚

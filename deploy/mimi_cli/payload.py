@@ -188,6 +188,7 @@ STUDENT_FILES = (
 
 # Already shipped foundation files outside the Student entry import closure.
 FOUNDATION_CORE_FILES = (
+    'core/assisthub_core/manual_authority.py',
     'core/assisthub_core/backup.py',
     'core/assisthub_core/reconcile_assess.py',
     'core/assisthub_core/reconcile_replay.py',
@@ -235,7 +236,6 @@ DISTRIBUTION_FILES = (STUDENT_FILES + FOUNDATION_CORE_FILES + LARK_STATUS_FILES
     'adapters/share_intake/manual_selection.py',
     'adapters/share_intake/core_manual_consumer.py',
     'adapters/secretary_school/native_authority.py',
-    'core/assisthub_core/manual_authority.py',
     'core/assisthub_core/processing_authority.py',
     'adapters/secretary_school/manual_consumer.py',
     'adapters/secretary_school/manual_port.py',

@@ -11,6 +11,7 @@ from adapters.share_intake.service import ShareIntake
 from adapters.share_intake.cache import SnapshotStore
 from adapters.share_intake.download_server import download_response
 from adapters.share_intake.mcp_server import handle_message
+from adapters.tests.share_authority_fakes import StoreShareAuthority, FakeReceipts
 
 
 class FacadeTests(unittest.TestCase):
@@ -142,13 +143,15 @@ class LinkHostIntegrationTests(unittest.TestCase):
                 core_client,core_stage,allowed_uid=os.getuid()))
             threading.Thread(target=adopter.serve_forever,daemon=True).start()
             self.addCleanup(adopter.server_close);self.addCleanup(adopter.shutdown)
-            host = LinkHost(fetcher, AdoptionClient(root/'adopt.sock',stage), root/'blobs', root/'retained')
+            snapshots = SnapshotStore(root/'cache')
+            host = LinkHost(fetcher, AdoptionClient(root/'adopt.sock',stage), root/'blobs', root/'retained',
+                            release_authority=StoreShareAuthority(snapshots), receipt_journal=FakeReceipts())
             class Delivery:
                 calls = []
                 def send_card(self, target, card, key):
                     self.calls.append((target, card, key)); return 'isolated-' + str(len(self.calls))
             sink = Delivery()
-            svc = ShareIntake(SnapshotStore(root/'cache'), b'x'*32, 'https://example.org', None,
+            svc = ShareIntake(snapshots, b'x'*32, 'https://example.org', None,
                               channels={'secretary': (sink, 'isolated-chat')}, link_host=host)
             out = svc.create('复制 '+URL+' 打开抖音')
             # A 60-byte signature fixture proves acquisition/adoption, not a

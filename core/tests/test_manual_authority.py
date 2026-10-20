@@ -27,7 +27,8 @@ def selection(binding):
 
 class ManualAuthorityWireTests(unittest.TestCase):
     def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory(prefix='m-', dir='/private/tmp')
+        # Keep AF_UNIX paths short on both macOS and Linux.
+        self.tmp = tempfile.TemporaryDirectory(prefix='m-', dir='/tmp')
         self.addCleanup(self.tmp.cleanup)
         self.root = Path(self.tmp.name)
         self.now = [1800000000.0]

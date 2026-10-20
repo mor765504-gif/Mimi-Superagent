@@ -26,6 +26,7 @@ from assisthub_core.service_host import SERVICE_OPS, HOST_ONLY_OPS
 from adapters.secretary_school.turn_auth import TurnSigner, TurnVerifier
 from adapters.secretary_school.school_commands import parse_command
 from adapters.secretary_school.core_port import student_create_request_key
+from adapters.secretary_school.tests.trusted_probe_fixture import system_probe_command
 from adapters.google_sources import gmail, watch, mail_processing, semantic_mail
 from core.tests.test_mail_interpretation_wiring import NOW, ACCOUNT, SyntheticGoogle, message
 from assisthub_core.usage.normalize import from_generic_usage
@@ -128,6 +129,54 @@ class StudentAdminWiringTest(unittest.TestCase):
             result=watcher.read_university([mid])
         self.last_watcher,self.last_model,self.last_fixture=watcher,model,fixture
         return result
+    def test_generic_mail_targets_require_current_admin_context_source_binding(self):
+        from assisthub_core import interpretation
+        from core.tests.test_mail_interpretation_wiring import GRANT,envelope
+        self.assertEqual(self.produce('needs_more')['items'],1)
+        view=self.view();item=view['case']
+        host=interpretation.MailInterpretationService(self.server.store,{'mail':dict(GRANT)},clock=lambda:NOW)
+        def snapshot():
+            return {t:[tuple(r) for r in self.server.store.conn.execute('SELECT * FROM '+t+' ORDER BY rowid')]
+                for t in ('cases','case_events','tasks','task_events','waiting','waiting_events',
+                          'context_items','context_events','case_relations','interpretation_receipts')}
+        def apply(rid,kind,target,effect):
+            return host.call('apply',dict(receipt_id=rid,expected_versions=[dict(object_kind=kind,
+                object_id=target[kind+'_id'],version=target['version'])],effects=[effect]),'mail',privileged=True)
+        case_effect=dict(type='update_case',args=dict(case_id=item['case_id'],outcome='granted'))
+        wrong=message('Visa application has been granted.','cross-context');wrong['threadId']='other'
+        rid=self.public.ingest(gmail.semantic_observation_envelope(wrong,dict(id='other',messages=[wrong]),
+            NOW.isoformat(),account_ref=ACCOUNT))['receipt_id']
+        before=snapshot()
+        self.assertEqual(apply(rid,'case',item,case_effect)['reason'],'mail_target_authority_unresolved')
+        self.assertEqual(snapshot(),before)
+        rid=self.public.ingest(envelope('Visa application has been granted.',mid='context-good'))['receipt_id']
+        ctx=view['phase_context']
+        linked=host.call('apply',dict(receipt_id=rid,expected_versions=[
+            dict(object_kind=kind,object_id=target[kind+'_id'],version=target['version'])
+            for kind,target in (('case',item),('context',ctx))],effects=[dict(type='link_case',args=dict(
+                case_id=item['case_id'],object_kind='context',object_id=ctx['context_id'],
+                relation_type='support',source_ref=ctx['source_ref']))]),'mail',privileged=True)
+        self.assertTrue(linked['applied'],linked)
+        # A separate source gives the decision its own immutable intent/key.
+        rid=self.public.ingest(envelope('Visa application has been granted.',mid='case-good'))['receipt_id']
+        self.assertTrue(apply(rid,'case',item,case_effect)['applied'])
+        # The admin-created Task has no interpretation creation receipt. Its
+        # actual current phase/step provenance must survive a Core restart.
+        step=next(s['item'] for s in view['steps'] if s['object_kind']=='task')
+        self.close();self.start()
+        host=interpretation.MailInterpretationService(self.server.store,{'mail':dict(GRANT)},clock=lambda:NOW)
+        rid=self.public.ingest(envelope('Passport scan delivered.',mid='step-good'))['receipt_id']
+        self.assertTrue(apply(rid,'task',step,dict(type='complete_task',args=dict(task_id=step['task_id'])))['applied'])
+        wait=next(s['item'] for s in view['steps'] if s['object_kind']=='waiting')
+        ctx=view['phase_context']
+        result=self.server.store.command('close_context',dict(subject_key=ctx['subject_key'],expected_version=ctx['version']),NOW)
+        self.assertTrue(result['applied'])
+        rid=self.public.ingest(envelope('Visa application completed.',mid='archived-phase'))['receipt_id']
+        before=snapshot()
+        effect=dict(type='update_waiting',args=dict(waiting_id=wait['waiting_id'],status='done'))
+        self.assertEqual(apply(rid,'waiting',wait,effect)['reason'],'mail_target_authority_unresolved')
+        self.assertEqual(snapshot(),before)
+
     def test_real_signed_create_stable_event_replay_and_expiry(self):
         event,credential=self.credential()
         # Existing broker consumed nonce already; Core must not consume twice.
@@ -405,7 +454,7 @@ class CompositionRuntime:
             core_turn_key_file=str(self.root/'turn.key'),owner='owner',chat='chat',student_pack=self.pack,
             provider_env_file=str(self.root/'provider.env'),
             release=dict(root=str(self.root/'release'),targets={},hermes_python=sys.executable,
-                         hermes_source=str(self.root/'unused-hermes'),tools=[],scenario_command=['/usr/bin/true']),
+                         hermes_source=str(self.root/'unused-hermes'),tools=[],scenario_command=system_probe_command('true')),
             core=dict(db=str(self.root/'db'),blobs=str(self.root/'blobs'),socket=str(self.root/'c.sock'),host_socket=str(self.root/'h.sock')),
             moodle_gateway=dict(owner_ref='owner',chat_ref='chat',site_ref=self.school['site_ref'],account_ref=self.school['account_ref'],
                 delivery_binding=None,spool_dir=str(self.root/'spool'),limits={'max_file_bytes':1024}),
