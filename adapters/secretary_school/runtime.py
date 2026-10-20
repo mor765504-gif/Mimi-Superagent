@@ -25,7 +25,7 @@ def refused():
 
 
 class SchoolBroker:
-    def __init__(self, store, verifier, *, provider_env, spool_dir, transport=None, release=None, moodle=None, student=None, material_host_socket=None, student_inputs=None):
+    def __init__(self, store, verifier, *, provider_env, spool_dir, transport=None, release=None, moodle=None, student=None, material_host_socket=None, student_inputs=None, student_manual=None, student_document=None, native_authority=None):
         self.store, self.verifier = store, verifier
         self.provider_env, self.spool_dir, self.transport = provider_env, spool_dir, transport
         self.learning = LearningService(store, verifier.owner)
@@ -33,6 +33,8 @@ class SchoolBroker:
         self.moodle = moodle
         self.student = student
         self.student_inputs = student_inputs
+        self.student_manual, self.student_document = student_manual, student_document
+        self.native_authority = native_authority
         self.material_host_socket = material_host_socket
         self._tokens = {}; self._lock = threading.Lock()
         self._slots = threading.BoundedSemaphore(2)
@@ -132,7 +134,57 @@ class SchoolBroker:
         return refused()
 
 
+    async def _processing_call(self, name, args, credential):
+        """Forward the frozen inner proof to Core; never issue authority here."""
+        from assisthub_core.core_protocol import CoreClient, CoreError, CoreUnavailable
+        if credential != {} or not isinstance(args, dict):
+            return refused()
+        if name == 'processing_begin':
+            if (set(args) != {'envelope','binding'} or not isinstance(args['binding'],dict) or
+                    not isinstance(args['envelope'],dict) or
+                    set(args['envelope']) != {'payload','credential'} or
+                    not isinstance(args['envelope']['payload'],dict) or
+                    not isinstance(args['envelope']['credential'],dict) or
+                    not args['envelope']['credential']):
+                return refused()
+        elif (set(args) != {'ticket','binding','action'} or not isinstance(args['binding'],dict) or
+                not isinstance(args['ticket'],str) or not args['ticket'].strip() or
+                args['action'] not in ('dispatch','resume','release') or
+                name == 'processing_release' and args['action'] != 'release'):
+            return refused()
+        if self.material_host_socket is None:
+            return {'status':'unavailable','data':None,'error':'processing_authority_unconfigured'}
+        try:
+            # Keep processing_* intact inside the existing private service. Core
+            # verifies purpose=processing_issue, native consent and current ticket.
+            result = await asyncio.to_thread(CoreClient(self.material_host_socket,timeout=2).material_authority,
+                name,args)
+        except CoreError as exc:
+            state = 'needs_authorization' if exc.code in ('SERVICE_REJECTED','BAD_REQUEST') else 'unavailable'
+            return {'status':state,'data':None,'error':'current_processing_authority_required'}
+        except (CoreUnavailable, ValueError, TypeError, KeyError, OSError):
+            # Unknown transport/result outcomes never trigger a second begin.
+            return {'status':'unavailable','data':None,'error':'processing_authority_unavailable'}
+        if name == 'processing_begin':
+            payload=args['envelope']['payload']
+            actions=result.get('allowed_actions') if isinstance(result,dict) else None
+            requested=payload.get('allowed_actions')
+            if (not isinstance(result,dict) or set(result) != {'ticket','binding','allowed_actions'} or
+                    not isinstance(result['ticket'],str) or not result['ticket'].strip() or
+                    result['binding'] != args['binding'] or not isinstance(actions,list) or
+                    not isinstance(requested,list) or
+                    any(action not in ('dispatch','resume','release') or action not in requested for action in actions) or
+                    len(set(actions)) != len(actions)):
+                return {'status':'unavailable','data':None,'error':'invalid_processing_authority_response'}
+        elif not isinstance(result,dict) or set(result) != {'allowed'} or type(result['allowed']) is not bool:
+            return {'status':'unavailable','data':None,'error':'invalid_processing_authority_response'}
+        elif result['allowed'] is not True:
+            return {'status':'needs_authorization','data':None,'error':'current_processing_authority_required'}
+        return {'status':'ok','data':result}
+
     async def call(self, name, args, credential):
+        if name in ('processing_begin','processing_check','processing_release'):
+            return await self._processing_call(name,args,credential)
         if name in ('material_begin','material_check','material_release'):
             from assisthub_core.core_protocol import CoreClient, CoreError, CoreUnavailable
             if self.material_host_socket is None:
@@ -150,6 +202,13 @@ class SchoolBroker:
         try:
             event=self.verifier.verify(credential,name,args)
             from .school_commands import STUDENT_COMMANDS, STUDENT_INPUT_COMMANDS, parse_command
+            if name in ('import_student_manual','import_student_document'):
+                if parse_command(event['text']) != (name,args): return refused()
+                if self.native_authority is not None:
+                    return await asyncio.to_thread(self.native_authority.invoke, name, args, credential, event)
+                consumer = self.student_manual if name=='import_student_manual' else self.student_document
+                if consumer is None: return refused()
+                return await asyncio.to_thread(consumer, name, args, credential, event)
             if name in STUDENT_INPUT_COMMANDS:
                 if parse_command(event['text']) != (name,args): return refused()
                 if self.student_inputs is None:
