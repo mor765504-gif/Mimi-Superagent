@@ -5,11 +5,15 @@ issuer. C0 must compose the exact committed Core producer before real acceptance
 No manual selection/consent loader or provider is supplied by this bridge.
 """
 import asyncio
+from contextlib import closing
 from copy import deepcopy
 import hashlib
+import json
 import os
 from pathlib import Path
+import socket
 import tempfile
+import threading
 import unittest
 from unittest.mock import patch
 
@@ -17,8 +21,8 @@ from adapters.multimodal.production import ProcessingBrokerAuthority
 from adapters.secretary_school.broker import BrokerServer
 from adapters.secretary_school.runtime import SchoolBroker, refused
 from adapters.secretary_school.turn_auth import TurnSigner, TurnVerifier
-from assisthub_core.core_protocol import CoreError, CoreUnavailable
-from assisthub_core.store import Store
+from assisthub_core.core_protocol import CoreClient, CoreError, CoreUnavailable
+from assisthub_core.store import Store, open_reader
 
 
 class ProcessingBridgeContractOnlyTests(unittest.TestCase):
@@ -167,10 +171,41 @@ class ProcessingBridgeContractOnlyTests(unittest.TestCase):
         from adapters.secretary_school.broker import BrokerClient
         server = BrokerServer(self.root/'denied.sock', self.broker, school_uid=os.geteuid()+10000)
         server.start(); self.addCleanup(server.stop)
-        with patch('assisthub_core.core_protocol.CoreClient.material_authority') as core:
-            self.assertEqual(BrokerClient(self.root/'denied.sock').call_sync(
-                'processing_begin', self.begin, {}), refused())
-        core.assert_not_called()
+        closed = threading.Event()
+        shutdown_request = server.server.shutdown_request
+
+        def close_peer(request):
+            shutdown_request(request)
+            closed.set()
+
+        with closing(open_reader(self.store.db_path)) as reader:
+            before = tuple(reader.iterdump())
+        with patch.object(server.server, 'shutdown_request', side_effect=close_peer), \
+                patch.object(self.broker, 'call', wraps=self.broker.call) as broker_call, patch(
+                    'assisthub_core.core_protocol.CoreClient.material_authority', autospec=True,
+                    side_effect=CoreClient.material_authority) as core:
+            # No request is sent: the real UID check refuses and closes the
+            # accepted peer before request parsing or any typed response.
+            with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as peer:
+                peer.settimeout(2)
+                peer.connect(str(self.root/'denied.sock'))
+                with peer.makefile('rb') as incoming:
+                    self.assertEqual(json.loads(incoming.readline()), refused())
+                    self.assertEqual(incoming.read(1), b'')
+            self.assertTrue(closed.wait(2), 'server did not close denied peer')
+            closed.clear()
+            with self.assertRaisesRegex(ValueError, '^invalid_processing_response$'):
+                BrokerClient(self.root/'denied.sock', timeout=2).call_sync(
+                    'processing_begin', self.begin, {})
+            self.assertTrue(closed.wait(2), 'server did not close processing client peer')
+            broker_call.assert_not_called()
+            core.assert_not_called()
+        with closing(open_reader(self.store.db_path)) as reader:
+            self.assertEqual(tuple(reader.iterdump()), before)
+            for table in ('source_events', 'receipts', 'tasks', 'events', 'cases',
+                          'waiting', 'action_requests'):
+                self.assertEqual(reader.execute('SELECT count(*) FROM '+table).fetchone()[0], 0, table)
+        self.assertFalse((self.root/'usage').exists())
 
 
 if __name__ == '__main__':
