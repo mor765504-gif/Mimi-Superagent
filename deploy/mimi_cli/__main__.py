@@ -35,6 +35,7 @@ def main(argv=None):
     backup_scope = backup.add_mutually_exclusive_group(required=True)
     backup_scope.add_argument('--core-only', action='store_true')
     backup_scope.add_argument('--core-lark', action='store_true')
+    backup_scope.add_argument('--full', action='store_true')
     backup.add_argument('--root', type=Path, required=True)
     backup.add_argument('--destination', type=Path, required=True)
     backup.add_argument('--lark-state', type=Path)
@@ -43,6 +44,7 @@ def main(argv=None):
     restore_scope = restore.add_mutually_exclusive_group(required=True)
     restore_scope.add_argument('--core-only', action='store_true')
     restore_scope.add_argument('--core-lark', action='store_true')
+    restore_scope.add_argument('--full', action='store_true')
     restore.add_argument('--offline', action='store_true')
     restore.add_argument('--snapshot', type=Path)
     restore.add_argument('--target', type=Path, required=True)
@@ -53,8 +55,8 @@ def main(argv=None):
     if args.command == 'backup':
         if args.core_lark and (args.lark_state is None or not args.lark_chat_id):
             parser.error('--core-lark backup requires --lark-state and --lark-chat-id')
-        if args.core_only and (args.lark_state is not None or args.lark_chat_id is not None):
-            parser.error('--core-only does not accept Lark inputs')
+        if not args.core_lark and (args.lark_state is not None or args.lark_chat_id is not None):
+            parser.error('Lark inputs require --core-lark')
     if args.command == 'restore':
         if args.authorize_new_brief:
             if not args.core_lark or args.host_config is None or args.snapshot is not None or args.offline:
@@ -78,20 +80,32 @@ def main(argv=None):
                                executor=FakeExecutor(args.fake_fail) if args.executor == 'fake' else None,
                                wipe_data=args.wipe_data, confirm_wipe_data=args.confirm_wipe_data)
         elif args.command == 'backup':
-            from .recovery import backup_core, backup_core_lark
             with install_fence(args.root) as fence:
-                result = (backup_core(args.root, args.destination, fence=fence) if args.core_only else
+                if args.full:
+                    from .capabilities import recovery_operation
+                    result = recovery_operation('backup', root=args.root,
+                                                destination=args.destination, fence=fence)
+                else:
+                    from .recovery import backup_core, backup_core_lark
+                    result = (backup_core(args.root, args.destination, fence=fence) if args.core_only else
                           backup_core_lark(args.root,args.destination,fence=fence,
                               lark_state=args.lark_state,lark_chat_id=args.lark_chat_id))
         elif args.command == 'restore':
-            from .recovery import restore_core_isolated, restore_core_lark_isolated, authorize_lark_brief
-            result = (authorize_lark_brief(args.target,args.host_config) if args.authorize_new_brief else
+            if args.full:
+                result = dict(state='blocked', scope='full', reason='offline_restore_unavailable',
+                              full_ready=False, runtime_activated=False, activation_status='blocked')
+            else:
+                from .recovery import restore_core_isolated, restore_core_lark_isolated, authorize_lark_brief
+                result = (authorize_lark_brief(args.target,args.host_config) if args.authorize_new_brief else
                       restore_core_isolated(args.snapshot,args.target) if args.core_only else
                       restore_core_lark_isolated(args.snapshot,args.target))
         else:
             result = observe(args.root) if args.command == 'doctor' else status(args.root)
         print(json.dumps(result, sort_keys=True))
         if args.command in ('backup', 'restore'):
+            if args.full:
+                from .capabilities import full_operation_succeeded
+                return 0 if full_operation_succeeded(result, args.command) else 1
             expected = ('backed_up_core' if args.command == 'backup' else 'restored_offline_core')
             if args.core_lark:
                 expected = ('backed_up_core_lark' if args.command == 'backup' else

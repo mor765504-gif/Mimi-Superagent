@@ -72,6 +72,19 @@ print(json.dumps(dict(sha256=sha)))
     def cli(self, command, *args):
         return self.run_python(['-m', 'deploy.mimi_cli', command, *map(str, args)])
 
+    def test_installed_full_offline_restore_is_unavailable_without_target_or_source_effects(self):
+        before, receipt = self.files(self.root), self.receipt.read_bytes()
+        result = self.cli('restore', '--full', '--offline', '--snapshot', self.snapshot,
+                          '--target', self.target)
+        self.assertEqual(result.returncode, 1, result.stdout+result.stderr)
+        report = json.loads(result.stdout)
+        self.assertEqual(report, dict(state='blocked', scope='full', reason='offline_restore_unavailable',
+            full_ready=False, runtime_activated=False, activation_status='blocked'))
+        self.assertFalse(self.target.exists())
+        self.assertFalse(self.snapshot.exists())
+        self.assertEqual(self.files(self.root), before)
+        self.assertEqual(self.receipt.read_bytes(), receipt)
+
     def backup(self):
         return self.cli('backup', '--core-only', '--root', self.root, '--destination', self.snapshot)
 
@@ -331,7 +344,8 @@ print(json.dumps(dict(probe='synthetic_scoped_exit_fault_controls', controls=len
     def test_installed_combined_cli_real_socket_new_daily_guard_and_owned_lifecycle(self):
         import hashlib
         from deploy.mimi_cli.payload import LARK_STATUS_FILES,STUDENT_FILES
-        self.assertEqual(len(STUDENT_FILES),171);self.assertEqual(len(LARK_STATUS_FILES),9)
+        # Preserve B07/B11 Student additions and main's WeCom Lark payload.
+        self.assertEqual(len(STUDENT_FILES),173);self.assertEqual(len(LARK_STATUS_FILES),9)
         self.assertIn('adapters/lark_status/wecom_markdown.py',LARK_STATUS_FILES)
         inventory=json.loads(self.receipt.read_text())
         for name in LARK_STATUS_FILES:

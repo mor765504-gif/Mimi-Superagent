@@ -33,6 +33,50 @@ STATE=Path('/tmp/assisthub-state-20261007')
 TARGETS=('plugins/platforms/feishu/adapter.py','gateway/run_inbound.py','gateway/run_busy.py','gateway/run_turn.py')
 
 
+class StudentPatchContractTests(unittest.TestCase):
+    """Pure patch contracts, not native/session/socket acceptance."""
+    def setUp(self):
+        self.patcher = load(HERE/'patch_hermes_student_identity.py', 'b15_patch_contract')
+        self.addCleanup(lambda:sys.modules.pop('b15_patch_contract', None))
+        namespace = {}
+        exec('class Bound:\n'+self.patcher.INBOUND_HELPERS, namespace)
+        self.bound = namespace['Bound']
+
+    def test_partial_failed_and_unknown_can_never_be_completed_or_refused(self):
+        for status in ('partial', 'unknown', 'failed', 'unavailable'):
+            self.assertEqual(self.bound._hm_student_receipt_state(
+                {'status':status, 'applied':False}), 'unknown')
+        self.assertEqual(self.bound._hm_student_receipt_state({'applied':False}), 'refused')
+        self.assertEqual(self.bound._hm_student_receipt_state({'status':'ok'}), 'completed')
+        with self.assertRaises(ValueError):
+            self.bound._hm_student_receipt_state({'status':'invented-success'})
+
+    def test_ics_arguments_are_exact_and_do_not_admit_paths_or_other_inputs(self):
+        self.assertTrue(self.bound._hm_student_arguments_valid(
+            'import_student_ics', {'input_selector':'school'}))
+        for args in ({}, {'input_selector':'/tmp/input.ics'},
+                     {'input_selector':'school', 'owner':'foreign'}, {'input_selector':True}):
+            self.assertFalse(self.bound._hm_student_arguments_valid('import_student_ics', args))
+
+    def test_exact_plugin_audit_refuses_changed_bytes_without_writes(self):
+        self.patcher.audit_school_plugin(HERE)
+        with tempfile.TemporaryDirectory(prefix='b15-plugin-', dir='/tmp') as tmp:
+            root = Path(tmp).resolve()
+            path = root/'plugins/school_ingress/__init__.py'
+            path.parent.mkdir(parents=True)
+            path.write_bytes((HERE/'plugins/school_ingress/__init__.py').read_bytes()+b'\n# changed\n')
+            with self.assertRaisesRegex(ValueError, 'student_school_plugin_audit_mismatch'):
+                self.patcher.audit_school_plugin(root)
+            before=path.read_bytes()
+            with patch.object(self.patcher, 'HERE', root):
+                for check in (True, False):
+                    with self.subTest(check=check), self.assertRaisesRegex(
+                            ValueError, 'student_school_plugin_audit_mismatch'):
+                        self.patcher.install(root/'uncreated', check=check)
+            self.assertEqual(path.read_bytes(), before)
+            self.assertFalse((root/'uncreated').exists())
+
+
 def load(path,name):
     spec=importlib.util.spec_from_file_location(name,path)
     module=importlib.util.module_from_spec(spec)
@@ -960,20 +1004,29 @@ class WecomAdapterIdentityTests(unittest.TestCase):
             target=root/name;target.parent.mkdir(parents=True,exist_ok=True);target.write_bytes(data)
         self.patcher.install(root)
         path=root/'gateway/run_inbound.py'
-        mixed=path.read_text().replace(self.patcher.SCHOOL_PLUGIN_SHA256,
-            'e96ba0f99742111705e1dc989c8774abd37e80bf21631aeaef34035413d57874')
-        self.assertIn('STUDENT_NATIVE_COMMANDS',mixed);path.write_text(mixed)
+        current=path.read_text()
         manifest_path=root/self.patcher.BACKUP/'manifest.json'
         manifest=json.loads(manifest_path.read_text())
-        manifest['files']['gateway/run_inbound.py']['installed']=hashlib.sha256(path.read_bytes()).hexdigest()
-        manifest_path.write_text(json.dumps(manifest))
-        before={str(p.relative_to(root)):p.read_bytes() for p in root.rglob('*') if p.is_file()}
-        for check in (True,False):
-            with self.subTest(check=check),self.assertRaisesRegex(ValueError,'student_backup_install_binding_invalid'):
-                self.patcher.rollback(root,check=check)
-            after={str(p.relative_to(root)):p.read_bytes() for p in root.rglob('*') if p.is_file()}
-            self.assertEqual(set(after),set(before))
-            for name in before:self.assertTrue(after[name]==before[name],name)
+        # Current B15 helpers combined with even an otherwise valid historical
+        # hash/command pair were never emitted by any accepted installer.
+        combinations=(
+            (self.patcher.LEGACY_SCHOOL_PLUGIN_SHA256, 'STUDENT_NATIVE_COMMANDS'),
+            *self.patcher.HISTORICAL_SCHOOL_PLUGIN_SHA256,
+        )
+        for historical,commands in combinations:
+            mixed=current.replace(self.patcher.SCHOOL_PLUGIN_SHA256,historical,1)
+            mixed=mixed.replace('STUDENT_NATIVE_COMMANDS',commands)
+            path.write_text(mixed)
+            manifest['files']['gateway/run_inbound.py']['installed']=hashlib.sha256(path.read_bytes()).hexdigest()
+            manifest_path.write_text(json.dumps(manifest))
+            before={str(p.relative_to(root)):p.read_bytes() for p in root.rglob('*') if p.is_file()}
+            for check in (True,False):
+                with self.subTest(historical=historical,commands=commands,check=check),self.assertRaisesRegex(
+                        ValueError,'student_backup_install_binding_invalid'):
+                    self.patcher.rollback(root,check=check)
+                after={str(p.relative_to(root)):p.read_bytes() for p in root.rglob('*') if p.is_file()}
+                self.assertEqual(set(after),set(before))
+                for name in before:self.assertTrue(after[name]==before[name],name)
 
 
 

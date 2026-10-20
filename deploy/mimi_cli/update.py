@@ -1,4 +1,4 @@
-"""Installer-owned updates with declared synthetic Core health only.
+"""Installer-owned updates; product updates require verified full recovery.
 
 Production activation stays blocked; no schema migration or business-data restore.
 """
@@ -58,7 +58,7 @@ def _versions(root, source):
     return value
 
 
-def _snapshot(root, destination):
+def _snapshot_core(root, destination):
     db = safe_path(root/'data/core.sqlite3')
     blobs = safe_path(root/'data/blobs')
     if not db.is_file() or not blobs.is_dir():
@@ -99,6 +99,117 @@ print(json.dumps(dict(integrity=integrity,counts_match=counts,
     return result
 
 
+def _verified_full_core(destination, *, operations):
+    """Metadata belongs only to the exact verified S/core package, never live DB."""
+    from .capabilities import recovery_operation, full_operation_succeeded
+    from .recovery import verify_core_snapshot
+    checked = recovery_operation('verify', operations=operations, snapshot_dir=destination)
+    if not full_operation_succeeded(checked, 'verify'):
+        raise ValueError('full_recovery_closure_unverified')
+    core_dir = safe_path(destination/'core')
+    core = verify_core_snapshot(core_dir)
+    subset = {k[5:]: v for k, v in checked['fingerprint'].items() if k.startswith('core/')}
+    if core.get('state') != 'verified_core_snapshot' or core.get('fingerprint') != subset:
+        raise ValueError('full_core_snapshot_mismatch')
+    manifest = load_config(core_dir/'manifest.json')
+    if (revision(core_dir/'manifest.json') != subset.get('manifest.json')
+            or set(manifest) != {'schema_version','contract_version','created_at','blobs','row_counts'}
+            or manifest['schema_version'] != core['schema_version']
+            or manifest['contract_version'] != core['contract_version']
+            or len(manifest['blobs']) != core['blob_count']):
+        raise ValueError('full_core_manifest_mismatch')
+    metadata = dict(schema=manifest['schema_version'], manifest_schema=manifest['schema_version'],
+                    contract=manifest['contract_version'], blob_count=len(manifest['blobs']))
+    again = verify_core_snapshot(core_dir)
+    full_again = recovery_operation('verify', operations=operations, snapshot_dir=destination)
+    if (again.get('state') != 'verified_core_snapshot' or again.get('fingerprint') != subset
+            or not full_operation_succeeded(full_again, 'verify')
+            or full_again['fingerprint'] != checked['fingerprint']):
+        raise ValueError('recovery_source_revision_conflict')
+    return checked, subset, metadata
+
+
+from dataclasses import dataclass
+
+
+@dataclass(frozen=True)
+class FullSnapshotBinding:
+    """Issued in one fenced install stage; a file cannot attest its own origin."""
+    stage: object
+    path: object
+    revision: str
+
+
+def bind_full_snapshot(stage, destination, *, fence, operations, composition_evidence):
+    from .install import authenticate_prior_install, _json_bytes
+    from .capabilities import coverage_evidence
+    from .config import write_bytes
+    inventory = authenticate_prior_install(stage, fence=fence)
+    evidence = coverage_evidence(composition_evidence)
+    checked, core_fingerprint, _ = _verified_full_core(destination, operations=operations)
+    # The snapshot never claims ownership of installed distribution bytes.
+    record = dict(version=1, root=str(stage.root), profile=inventory['profile'],
+        prior_receipt_revision=stage.prior_inventory_revision,
+        snapshot=str(safe_path(destination)), fingerprint=checked['fingerprint'],
+        core_fingerprint=core_fingerprint, coverage_contract=evidence['version'],
+        composition_evidence=evidence,
+        installed_bytes='trusted_distribution_and_authenticated_receipt_reinstall')
+    authenticate_prior_install(stage, fence=fence)
+    path = safe_path(destination.with_name(destination.name+'.host-binding.json'))
+    if path.is_relative_to(stage.root) or path.is_relative_to(destination):
+        raise ValueError('external_host_binding_required')
+    raw = _json_bytes(record)
+    write_bytes(path, raw, expected_revision=None)
+    import hashlib
+    binding = FullSnapshotBinding(stage, path, hashlib.sha256(raw).hexdigest())
+    stage.full_snapshot_bindings[path] = binding
+    return binding
+
+
+def consume_full_snapshot(stage, binding, destination, *, fence, operations,
+                          composition_evidence):
+    from .install import authenticate_prior_install
+    from .capabilities import coverage_evidence
+    if (not isinstance(binding, FullSnapshotBinding) or binding.stage is not stage
+            or stage.full_snapshot_bindings.get(binding.path) is not binding):
+        raise ValueError('host_binding_origin_mismatch')
+    # Independently authenticate BEFORE reading or trusting the binding record.
+    inventory = authenticate_prior_install(stage, fence=fence)
+    evidence = coverage_evidence(composition_evidence)
+    if revision(binding.path) != binding.revision:
+        raise ValueError('host_binding_revision_conflict')
+    record = load_config(binding.path)
+    checked, core_fingerprint, metadata = _verified_full_core(destination, operations=operations)
+    expected = dict(version=1, root=str(stage.root), profile=inventory['profile'],
+        prior_receipt_revision=stage.prior_inventory_revision,
+        snapshot=str(safe_path(destination)), fingerprint=checked['fingerprint'],
+        core_fingerprint=core_fingerprint, coverage_contract=evidence['version'],
+        composition_evidence=evidence,
+        installed_bytes='trusted_distribution_and_authenticated_receipt_reinstall')
+    if record != expected:
+        raise ValueError('host_binding_snapshot_or_receipt_mismatch')
+    authenticate_prior_install(stage, fence=fence)
+    if revision(binding.path) != binding.revision:
+        raise ValueError('host_binding_revision_conflict')
+    return dict(checked, **metadata, composition_evidence=evidence,
+                host_binding=str(binding.path), host_binding_revision=binding.revision,
+                installed_bytes=record['installed_bytes'])
+
+
+def _snapshot(root, destination, *, stage, fence, operations=None,
+              lifecycle_ports=None, composition_evidence=None, mode='reject', deadline=None):
+    from .capabilities import recovery_operation, full_operation_succeeded
+    from .install import authenticate_prior_install
+    authenticate_prior_install(stage, fence=fence)
+    backed = recovery_operation('backup', operations=operations, lifecycle_ports=lifecycle_ports,
+        composition_evidence=composition_evidence, root=root, destination=destination,
+        fence=fence, mode=mode, deadline=deadline)
+    if not full_operation_succeeded(backed, 'backup'):
+        return backed
+    binding = bind_full_snapshot(stage, destination, fence=fence, operations=operations,
+                                 composition_evidence=composition_evidence)
+    return consume_full_snapshot(stage, binding, destination, fence=fence, operations=operations,
+                                 composition_evidence=composition_evidence)
 
 
 def _synthetic_declaration(root, config):
@@ -249,10 +360,12 @@ print(json.dumps(dict(pings=pings,identities=identities)))
                 doctor=doctor,process_stopped=False)
 
 
-def update(root, config_path, backup_dir, *, synthetic_core=False):
+def update(root, config_path, backup_dir, *, synthetic_core=False,
+           operations=None, lifecycle_ports=None, composition_evidence=None):
     report = dict(state='failed',phase='prepare',switched=False,ownership_refreshed=False,
                   migration_attempted=False,full_ready=False,runtime_activated=False,
-                  probe_process_stopped=False,backup={'state':'not_attempted','kind':'core_snapshot_only'},
+                  probe_process_stopped=False,backup={'state':'not_attempted',
+                      'kind':'core_snapshot_only' if synthetic_core else 'full_snapshot'},
                   pending=['native Hermes/provider/OAuth/reader readiness',
                            'isolated Linux service acceptance',
                            'D08 domain manifests and current-authority recovery'])
@@ -279,9 +392,27 @@ def update(root, config_path, backup_dir, *, synthetic_core=False):
             try:
                 report['phase'] = 'backup'
                 _runtime_inactive(root)
+                # Full recovery owns its writer fences. Do not recursively take
+                # the Core flock held by the narrow synthetic backup below.
+                if not synthetic_core:
+                    full_snapshot = _snapshot(root, destination, fence=fence,
+                        stage=stage, operations=operations, lifecycle_ports=lifecycle_ports,
+                        composition_evidence=composition_evidence)
+                    from .install import _recheck_prepared
+                    _recheck_prepared(stage)
+                    report['backup'] = dict(full_snapshot, kind='full_snapshot', path=str(destination))
+                    if full_snapshot.get('state') != 'verified_full_snapshot':
+                        report.update(state='blocked', reason=full_snapshot.get('reason',
+                                      'full_recovery_closure_unverified'))
+                        return report
                 with _lock(root/'data/core.sqlite3.lock',0o644):
-                    report['backup'] = dict(state='incomplete',kind='core_snapshot_only',path=str(destination))
-                    snapshot = _snapshot(root,destination)
+                    if synthetic_core:
+                        report['backup'] = dict(state='incomplete',kind='core_snapshot_only',path=str(destination))
+                        snapshot = _snapshot_core(root,destination)
+                    else:
+                        # No switch yet: the declared product health/authority
+                        # port must also be integrated before enabling this path.
+                        snapshot = full_snapshot
                     report['backup'].update(state='verified',blob_count=snapshot['blob_count'],
                                             schema_version=snapshot['schema'],recorded_schema_version=snapshot['manifest_schema'])
                     report['phase'] = 'compatibility'

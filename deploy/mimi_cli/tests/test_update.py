@@ -12,10 +12,16 @@ import unittest
 from unittest.mock import patch
 
 REPO = Path(__file__).resolve().parents[3]
-ARTIFACTS = Path('/tmp/assisthub-qle-20261007/resume-20261008/E-update/seam-build').resolve()
+ARTIFACTS = Path(os.environ.get('MIMI_TEST_ARTIFACTS', '/tmp/assisthub-vnext18/B15/update')).resolve()
 
 
 class UpdateTests(unittest.TestCase):
+    def full_inputs(self):
+        from deploy.mimi_cli.tests.test_b15_composition import evidence
+        from deploy.mimi_cli.tests.test_recovery import FullRecoveryTests
+        self.target = self.base/'restored'
+        return dict(lifecycle_ports=FullRecoveryTests.ports(self), composition_evidence=evidence())
+
     def test_failed_real_child_health_rolls_back_owned_leaves_retaining_new_db_write(self):
         from deploy.mimi_cli.update import update, observe_update_health
         before, receipt = self.owned_bytes(), self.receipt.read_bytes()
@@ -229,18 +235,17 @@ class UpdateTests(unittest.TestCase):
         inventory = json.loads(self.receipt.read_text())
         return {name:(self.root/name).read_bytes() for name in inventory['files']}
 
-    def test_actual_cli_verified_backup_blocked_before_switch(self):
+    def test_actual_cli_full_backup_missing_blocks_before_switch(self):
         before, receipt = self.owned_bytes(), self.receipt.read_bytes()
         result = self.cli()
         self.assertNotEqual(result.returncode, 0)
         report = json.loads(result.stdout)
         self.assertEqual(report['state'], 'blocked')
-        self.assertEqual(report['phase'], 'switch')
+        self.assertEqual(report['phase'], 'backup')
         self.assertFalse(report['switched'])
-        self.assertEqual(report['backup']['state'], 'verified')
-        self.assertEqual((self.backup/'blobs'/self.sha).read_bytes(), self.blob)
-        with sqlite3.connect(self.backup/'core.db') as conn:
-            self.assertEqual(conn.execute('SELECT value FROM update_probe').fetchall(), [('before',)])
+        self.assertEqual(report['backup']['kind'], 'full_snapshot')
+        self.assertEqual(report['backup']['reason'], 'full_recovery_port_unavailable')
+        self.assertFalse(self.backup.exists())
         self.assertEqual(self.owned_bytes(), before)
         self.assertEqual(self.receipt.read_bytes(), receipt)
         self.assertEqual(list(self.home.iterdir()), [])
@@ -250,15 +255,16 @@ class UpdateTests(unittest.TestCase):
         result = self.cli(installed=True)
         self.assertNotEqual(result.returncode, 0)
         report = json.loads(result.stdout)
-        self.assertEqual(report['reason'], 'declared_update_health_unavailable')
-        self.assertEqual(report['backup']['state'], 'verified')
+        self.assertEqual(report['reason'], 'full_ports_required')
+        self.assertEqual(report['backup']['state'], 'blocked')
 
     def test_actual_observation_missing_auth_and_runtime_not_healthy(self):
-        report = json.loads(self.cli().stdout)
-        self.assertEqual(report['observation']['state'], 'degraded')
-        self.assertEqual(report['observation']['checks']['provider']['state'], 'missing')
-        self.assertEqual(report['observation']['checks']['socket']['state'], 'missing')
-        self.assertEqual(report['observation_scope'], 'unchanged_installed_runtime')
+        from deploy.mimi_cli.update import _observe_installed
+        report = _observe_installed(self.root)
+        self.assertEqual(report['state'], 'degraded')
+        self.assertEqual(report['checks']['provider']['state'], 'missing')
+        self.assertEqual(report['checks']['socket']['state'], 'missing')
+        self.assertFalse(json.loads(self.cli().stdout)['switched'])
 
     def test_modified_owned_code_refuses_before_backup(self):
         path = self.root/'app/deploy/mimi_cli/status.py'
@@ -292,7 +298,7 @@ class UpdateTests(unittest.TestCase):
             outside.write_bytes(original)
             path.unlink()
             path.symlink_to(outside)
-            result = self.cli()
+            result = self.cli('update', '--synthetic-core')
             self.assertNotEqual(result.returncode, 0)
             self.assertFalse(self.backup.exists())
             self.assertEqual(outside.read_bytes(), original)
@@ -306,13 +312,13 @@ class UpdateTests(unittest.TestCase):
         for path in (self.root/'.install.lock', self.root/'data/core.sqlite3.lock'):
             with path.open('a+b') as handle:
                 fcntl.flock(handle, fcntl.LOCK_EX|fcntl.LOCK_NB)
-                self.assertNotEqual(self.cli().returncode, 0)
+                self.assertNotEqual(self.cli('update', '--synthetic-core').returncode, 0)
                 self.assertFalse(self.backup.exists())
 
     def test_missing_blob_backup_failure_no_success_receipt_or_switch(self):
         receipt, before = self.receipt.read_bytes(), self.owned_bytes()
         (self.root/'data/blobs'/self.sha).unlink()
-        result = self.cli()
+        result = self.cli('update', '--synthetic-core')
         self.assertNotEqual(result.returncode, 0)
         report = json.loads(result.stdout)
         self.assertEqual(report['phase'], 'backup')
@@ -323,7 +329,7 @@ class UpdateTests(unittest.TestCase):
     def test_invalid_blob_reference_never_escapes_backup_root(self):
         with self.db() as conn:
             conn.execute('UPDATE blobs SET sha256=?', ('../../outside',))
-        result = self.cli()
+        result = self.cli('update', '--synthetic-core')
         self.assertNotEqual(result.returncode, 0)
         self.assertFalse(self.backup.exists())
 
@@ -331,7 +337,7 @@ class UpdateTests(unittest.TestCase):
         from assisthub_core import contracts
         with self.db() as conn:
             conn.execute("UPDATE schema_meta SET value=? WHERE key='schema_version'", (str(contracts.SCHEMA_VERSION-1),))
-        result = self.cli()
+        result = self.cli('update', '--synthetic-core')
         self.assertNotEqual(result.returncode, 0)
         report = json.loads(result.stdout)
         self.assertEqual(report['state'], 'recovery_required')
@@ -344,7 +350,7 @@ class UpdateTests(unittest.TestCase):
         from assisthub_core import contracts
         with self.db() as conn:
             conn.execute("UPDATE schema_meta SET value=? WHERE key='schema_version'", (str(contracts.SCHEMA_VERSION+1),))
-        result = self.cli()
+        result = self.cli('update', '--synthetic-core')
         self.assertNotEqual(result.returncode, 0)
         self.assertEqual(json.loads(result.stdout)['reason'], 'schema_newer_than_distribution')
 
@@ -358,25 +364,25 @@ class UpdateTests(unittest.TestCase):
         before = path.read_bytes(), state.read_bytes(), self.receipt.read_bytes()
         result = self.cli()
         self.assertNotEqual(result.returncode, 0)
-        self.assertEqual(json.loads(result.stdout)['backup']['kind'], 'core_snapshot_only')
+        self.assertEqual(json.loads(result.stdout)['backup']['kind'], 'full_snapshot')
         self.assertEqual((path.read_bytes(), state.read_bytes(), self.receipt.read_bytes()), before)
         self.assertFalse((self.backup/'profiles').exists())
 
-    def test_data_write_during_degraded_observation_is_never_restored(self):
-        from deploy.mimi_cli.update import update, _observe_installed
+    def test_data_write_during_failed_full_backup_is_never_restored(self):
+        from deploy.mimi_cli.update import update
+        from deploy.mimi_cli.capabilities import RecoveryOperations
         original = self.receipt.read_bytes()
-        def observe(root):
+        def backup(*args, **kwargs):
             with self.db() as conn:
                 conn.execute("INSERT INTO update_probe VALUES ('after-backup')")
-            return _observe_installed(root)
-        with patch('deploy.mimi_cli.update._observe_installed', side_effect=observe):
-            report = update(self.root, self.config, self.backup)
+            return {'state':'blocked','scope':'full'}
+        ports = RecoveryOperations(backup=backup, restore=lambda *a,**kw: None, verify=lambda *a,**kw: None)
+        report = update(self.root, self.config, self.backup, operations=ports, **self.full_inputs())
         self.assertEqual(report['state'], 'blocked')
-        self.assertEqual(report['observation']['state'], 'degraded')
+        self.assertFalse(report['switched'])
         with self.db() as conn:
             self.assertEqual(conn.execute('SELECT value FROM update_probe').fetchall(), [('before',), ('after-backup',)])
-        with sqlite3.connect(self.backup/'core.db') as conn:
-            self.assertEqual(conn.execute('SELECT value FROM update_probe').fetchall(), [('before',)])
+        self.assertFalse(self.backup.exists())
         self.assertEqual(self.receipt.read_bytes(), original)
 
     def test_injected_healthy_observation_cannot_forge_update_success(self):
@@ -386,14 +392,15 @@ class UpdateTests(unittest.TestCase):
         self.assertEqual(report['state'], 'blocked')
         self.assertFalse(report['switched'])
 
-    def test_receipt_change_during_observation_refuses_stale_plan(self):
-        from deploy.mimi_cli.update import update, _observe_installed
+    def test_receipt_change_during_full_backup_refuses_stale_plan(self):
+        from deploy.mimi_cli.update import update
+        from deploy.mimi_cli.capabilities import RecoveryOperations
         receipt = self.receipt.read_bytes()
-        def observe(root):
+        def backup(*args, **kwargs):
             self.receipt.write_bytes(receipt+b' ')
-            return _observe_installed(root)
-        with patch('deploy.mimi_cli.update._observe_installed', side_effect=observe):
-            report = update(self.root, self.config, self.backup)
+            return {'state':'blocked','scope':'full'}
+        ports = RecoveryOperations(backup=backup, restore=lambda *a,**kw: None, verify=lambda *a,**kw: None)
+        report = update(self.root, self.config, self.backup, operations=ports, **self.full_inputs())
         self.assertEqual(report['state'], 'failed')
         self.assertEqual(report['reason'], 'inventory_revision_conflict')
         self.assertEqual(self.receipt.read_bytes(), receipt+b' ')
@@ -424,6 +431,108 @@ class UpdateTests(unittest.TestCase):
         result = self.cli()
         self.assertNotEqual(result.returncode, 0)
         self.assertEqual(json.loads(result.stdout)['planned_changed_paths'], [])
+
+
+class FullUpdateContractTests(unittest.TestCase):
+    """No AF_UNIX: explicit full closure is required before a product switch."""
+    setUp = UpdateTests.setUp
+    cli = UpdateTests.cli
+    process = UpdateTests.process
+    db = UpdateTests.db
+    owned_bytes = UpdateTests.owned_bytes
+
+    full_inputs = UpdateTests.full_inputs
+
+    def test_verified_full_backup_still_requires_product_health(self):
+        from deploy.mimi_cli.update import update
+        before, receipt = self.owned_bytes(), self.receipt.read_bytes()
+        with patch('deploy.mimi_cli.update.apply_install', side_effect=AssertionError('unsafe switch')):
+            report = update(self.root, self.config, self.backup, **self.full_inputs())
+        self.assertEqual(report['state'], 'blocked', report)
+        self.assertEqual(report['reason'], 'declared_update_health_unavailable')
+        self.assertEqual(report['backup']['state'], 'verified')
+        self.assertFalse(report['switched'])
+        self.assertFalse(report['runtime_activated'])
+        self.assertEqual(self.owned_bytes(), before)
+        self.assertEqual(self.receipt.read_bytes(), receipt)
+
+    def test_partial_update_switch_failure_rolls_back_code_preserves_usage_and_can_retry(self):
+        from deploy.mimi_cli import install as installer
+        from deploy.mimi_cli.update import update
+        before, receipt = self.owned_bytes(), self.receipt.read_bytes()
+        target = self.root/'app/deploy/mimi_cli/status.py'
+        actual_payload = installer.payload
+        usage = self.root/'data/update-usage.json'
+        usage.write_bytes(b'{"tokens":0}')
+        def changed_payload(root, profile):
+            value = actual_payload(root, profile)
+            value[target] += b'\n# fixture release B\n'
+            return value
+        actual_write = installer.write_bytes
+        def interrupt(path, data, **kwargs):
+            changed = actual_write(path, data, **kwargs)
+            if path == target and data.endswith(b'# fixture release B\n'):
+                with self.db() as db:
+                    db.execute("INSERT INTO update_probe VALUES ('during-partial-switch')")
+                usage.write_bytes(b'{"tokens":29}')
+                raise OSError('fixture post-write interruption')
+            return changed
+        with patch.object(installer, 'payload', side_effect=changed_payload), \
+                patch.object(installer, 'write_bytes', side_effect=interrupt):
+            report = update(self.root, self.config, self.backup, synthetic_core=True)
+        self.assertEqual(report['state'], 'rolled_back', report)
+        self.assertEqual(report['phase'], 'switch')
+        self.assertEqual(self.receipt.read_bytes(), receipt)
+        for name, data in before.items():
+            if json.loads(receipt)['files'][name]['kind'] == 'projection':
+                self.assertEqual(json.loads((self.root/name).read_text()), json.loads(data))
+            else:
+                self.assertEqual((self.root/name).read_bytes(), data)
+        self.assertEqual(usage.read_bytes(), b'{"tokens":29}')
+        with self.db() as db:
+            self.assertEqual(db.execute('SELECT value FROM update_probe').fetchall(),
+                             [('before',), ('during-partial-switch',)])
+        # A fresh backup destination is required; the verified pre-switch backup remains.
+        with sqlite3.connect(self.backup/'core.db') as db:
+            self.assertEqual(db.execute('SELECT value FROM update_probe').fetchall(), [('before',)])
+        # Deterministic retry reaches the runtime boundary after a new snapshot;
+        # real child health/success belongs to UpdateTests' socket acceptance.
+        with patch('deploy.mimi_cli.update._start_synthetic_core',
+                   side_effect=ValueError('fixture_stop_at_runtime_boundary')):
+            retried = update(self.root, self.config, self.base/'retry-backup', synthetic_core=True)
+        self.assertEqual(retried['state'], 'rolled_back', retried)
+        self.assertEqual(retried['phase'], 'runtime_start')
+        self.assertEqual(retried['reason'], 'fixture_stop_at_runtime_boundary')
+        self.assertEqual(self.receipt.read_bytes(), receipt)
+        self.assertEqual(usage.read_bytes(), b'{"tokens":29}')
+        with self.db() as db:
+            self.assertEqual(db.execute('SELECT value FROM update_probe').fetchall(),
+                             [('before',), ('during-partial-switch',)])
+
+    def test_default_update_never_uses_core_only_snapshot_when_full_ports_missing(self):
+        from deploy.mimi_cli.update import update
+        before = self.owned_bytes()
+        receipt = self.receipt.read_bytes()
+        with patch('deploy.mimi_cli.update._snapshot_core', side_effect=AssertionError('narrow fallback')):
+            report = update(self.root, self.config, self.backup)
+        self.assertEqual(report['state'], 'blocked', report)
+        self.assertEqual(report['backup']['kind'], 'full_snapshot')
+        self.assertEqual(report['reason'], 'full_ports_required')
+        self.assertFalse(report['switched'])
+        self.assertFalse(self.backup.exists())
+        self.assertEqual(self.owned_bytes(), before)
+        self.assertEqual(self.receipt.read_bytes(), receipt)
+
+    def test_partial_full_result_never_reaches_switch(self):
+        from deploy.mimi_cli.update import update
+        from deploy.mimi_cli.capabilities import RecoveryOperations
+        ports = RecoveryOperations(backup=lambda *a,**kw:dict(state='backed_up_core', scope='core_only'),
+                              restore=lambda *a,**kw: None, verify=lambda *a,**kw: None)
+        with patch('deploy.mimi_cli.update.apply_install', side_effect=AssertionError('switch')):
+            report = update(self.root, self.config, self.backup, operations=ports, **self.full_inputs())
+        self.assertEqual(report['state'], 'blocked', report)
+        self.assertEqual(report['reason'], 'full_recovery_closure_unverified')
+        self.assertFalse(report['full_ready'])
 
 
 if __name__ == '__main__':

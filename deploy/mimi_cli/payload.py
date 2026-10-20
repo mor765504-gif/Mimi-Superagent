@@ -70,6 +70,8 @@ STUDENT_FILES = (
     'adapters/secretary_school/deadline_mapping.py',
     'adapters/secretary_school/discovery.py',
     'adapters/secretary_school/identity.py',
+    'adapters/secretary_school/ics_provider.py',
+    'adapters/secretary_school/manual_provider.py',
     'adapters/secretary_school/mcp_server.py',
     'adapters/secretary_school/notes.py',
     'adapters/secretary_school/preflight.py',
@@ -232,6 +234,11 @@ WECOM_CARD_FILES = ('deploy/hermes/wecom_cards.py',)
 # teaching it to accept arbitrary package discovery or a source-owned manifest.
 DISTRIBUTION_FILES = (STUDENT_FILES + FOUNDATION_CORE_FILES + LARK_STATUS_FILES
                       + NOTIFY_FILES + WECOM_CARD_FILES + (
+    'deploy/hermes/plugins/school_ingress/__init__.py',
+    'deploy/hermes/plugins/school_ingress/plugin.yaml',
+    'deploy/hermes/patch_hermes_student_identity.py',
+    'deploy/hermes/patch_hermes_school_stop.py',
+    'deploy/hermes/patch_hermes_material_authority.py',
     'adapters/share_intake/__init__.py',
     'adapters/share_intake/manual_selection.py',
     'adapters/share_intake/core_manual_consumer.py',
@@ -239,7 +246,6 @@ DISTRIBUTION_FILES = (STUDENT_FILES + FOUNDATION_CORE_FILES + LARK_STATUS_FILES
     'core/assisthub_core/processing_authority.py',
     'adapters/secretary_school/manual_consumer.py',
     'adapters/secretary_school/manual_port.py',
-    'adapters/secretary_school/manual_provider.py',
     'adapters/secretary_school/document_consumer.py',
     'adapters/secretary_school/document_port.py',
     'adapters/multimodal/__init__.py',
@@ -298,4 +304,7 @@ def payload(root, profile):
         source = distribution/'deploy/hermes/plugins/mimi_memory'/name
         include(source, root/'app/deploy/hermes/plugins/mimi_memory'/name)
         include(source, root/'profiles'/profile/'plugins/mimi_memory'/name)
+    for name in ('__init__.py', 'plugin.yaml'):
+        include(distribution/'deploy/hermes/plugins/school_ingress'/name,
+                root/'profiles'/profile/'plugins/school_ingress'/name)
     return result

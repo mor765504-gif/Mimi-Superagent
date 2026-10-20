@@ -158,6 +158,8 @@ def _allowed(name, kind, profile):
         return True
     if parts[:-1] == ('app', 'deploy', 'mimi_cli'):
         return parts[-1] in CLI_FILES
+    if parts[:-1] == ('profiles', profile, 'plugins', 'school_ingress'):
+        return parts[-1] in ('__init__.py', 'plugin.yaml')
     return parts[-1] in PLUGIN_FILES and parts[:-1] in (
         ('app', 'deploy', 'hermes', 'plugins', 'mimi_memory'),
         ('profiles', profile, 'plugins', 'mimi_memory'))

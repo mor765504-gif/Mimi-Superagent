@@ -19,7 +19,7 @@ REPO = Path(__file__).resolve().parents[3]
 CLOSURE_FILES = (
     'adapters/secretary_school/manual_consumer.py',
     'adapters/secretary_school/manual_port.py',
-    'adapters/secretary_school/manual_provider.py',
+    # B15 already carries manual_provider in its 173-member Student baseline.
     'adapters/share_intake/__init__.py',
     'adapters/share_intake/manual_selection.py',
     'adapters/secretary_school/document_consumer.py',
@@ -397,8 +397,14 @@ class SchoolInputClosureTests(unittest.TestCase):
                 LARK_STATUS_FILES, NOTIFY_FILES, WECOM_CARD_FILES, CLI_FILES, PLUGIN_FILES)
             baseline = (STUDENT_FILES + FOUNDATION_CORE_FILES + LARK_STATUS_FILES +
                 NOTIFY_FILES + WECOM_CARD_FILES + tuple('deploy/mimi_cli/'+n for n in CLI_FILES) +
-                tuple('deploy/hermes/plugins/mimi_memory/'+n for n in PLUGIN_FILES))
-            self.assertEqual(len(STUDENT_FILES),171)
+                tuple('deploy/hermes/plugins/mimi_memory/'+n for n in PLUGIN_FILES) + (
+                    'deploy/hermes/plugins/school_ingress/__init__.py',
+                    'deploy/hermes/plugins/school_ingress/plugin.yaml',
+                    'deploy/hermes/patch_hermes_student_identity.py',
+                    'deploy/hermes/patch_hermes_school_stop.py',
+                    'deploy/hermes/patch_hermes_material_authority.py',
+                ))
+            self.assertEqual(len(STUDENT_FILES),173)
             self.assertEqual(set(paths)-set(baseline),set(CLOSURE_FILES))
             self.assertEqual({p.relative_to(extracted).as_posix() for p in extracted.rglob('*')
                 if p.is_file()},set(paths))

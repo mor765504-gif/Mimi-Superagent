@@ -29,7 +29,7 @@ WECOM_BLOB='98a1a753f6077b9b2d48d0173a70dd2d76e5a62d'
 SNAPSHOT_TURN_BLOB='23eb0d3eb5c2b50ae5aa05e7595d222a9984a4a4'
 HERE=Path(__file__).resolve().parent
 # Callback bytes are audited without importing a second school plugin/registry.
-SCHOOL_PLUGIN_SHA256='f641db60af2402de201890438b7da31e29bd7e00e7a15d595c44378d6ed85585'
+SCHOOL_PLUGIN_SHA256='90a2218cbd4c29230840da91cd93f5935a18094cb3cd507c31286a6261101bef'
 LEGACY_SCHOOL_PLUGIN_SHA256='e96ba0f99742111705e1dc989c8774abd37e80bf21631aeaef34035413d57874'
 # Exact (callback hash, command gate) pairs emitted by historical installers.
 # Each pair is one version's output, never a hash x command-set combination.
@@ -39,6 +39,17 @@ HISTORICAL_SCHOOL_PLUGIN_SHA256=(
     ('edcb726bd3a33cfe47a32997a8dc11e91bc50aec4b23ee8677e373db06afcc78','STUDENT_NATIVE_COMMANDS'),  # f89cb0d6e, B07
     ('be88bcc94c17ca1ea2705ca2f0673e23cbbcdbc8b5061bb765c02e2d5c392da4','STUDENT_NATIVE_COMMANDS'))  # 7e3d588, main after #326
 BACKUP='.assisthub-student-identity-v1-backup'
+
+
+def audit_school_plugin(distribution):
+    """Bind this patch to exactly audited plugin bytes, never infer a new hash.
+
+    B07 owns the plugin. Its final delta requires a deliberate B15 hash update
+    and installed callback acceptance; old bytes are not a final vNext receipt.
+    """
+    path = _path(Path(distribution), 'plugins/school_ingress/__init__.py')
+    if hashlib.sha256(path.read_bytes()).hexdigest() != SCHOOL_PLUGIN_SHA256:
+        raise ValueError('student_school_plugin_audit_mismatch')
 
 FEISHU_HELPERS='''
     # assisthub-student-identity-v1: one gate owns enqueue, timer pop and barrier dispatch.
@@ -112,6 +123,27 @@ INBOUND_HELPERS='''
                 "unknown": "Student unknown; original claim retained; no automatic retry.",
                 "queued": "Student queued as the original event; not completed."}[state]
 
+    @staticmethod
+    def _hm_student_arguments_valid(operation, args):
+        if operation != "import_student_ics":
+            return True  # Existing broker validator owns the other exact schemas.
+        import re
+        return (isinstance(args, dict) and set(args) == {"input_selector"} and
+                isinstance(args["input_selector"], str) and
+                re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}", args["input_selector"]) is not None)
+
+    @staticmethod
+    def _hm_student_receipt_state(receipt):
+        if not isinstance(receipt, dict):
+            raise ValueError("student_terminal_receipt_invalid")
+        status = receipt.get("status")
+        # A partial receipt can contain durable effects, even if applied is false.
+        if status in ("partial", "unknown", "failed", "unavailable"):
+            return "unknown"
+        if status not in (None, "ok", "unchanged", "stale"):
+            raise ValueError("student_terminal_status_unsupported")
+        return "refused" if receipt.get("applied") is False else "completed"
+
     def _hm_student_blocked(self, event, source, key):
         from gateway.run import _AGENT_PENDING_SENTINEL
         if (getattr(event, "internal", False) or event.allow_gateway_control is not True or
@@ -140,7 +172,8 @@ INBOUND_HELPERS='''
         from adapters.secretary_school.school_commands import parse_command, STUDENT_NATIVE_COMMANDS
         from adapters.secretary_school.turn_auth import canonical
         parsed = parse_command(event.text)
-        if parsed is None or parsed[0] not in STUDENT_NATIVE_COMMANDS:
+        if (parsed is None or parsed[0] not in STUDENT_NATIVE_COMMANDS or
+                not self._hm_student_arguments_valid(parsed[0], parsed[1])):
             return self._hm_student_reply("refused"), "refused"
         try:
             from hermes_cli.plugins import iter_hook_callbacks
@@ -182,8 +215,7 @@ INBOUND_HELPERS='''
             if outcome.receipt is not None:
                 from adapters.secretary_school.broker import _validate_student_response
                 _validate_student_response(parsed[0], parsed[1], outcome.receipt)
-                expected = ("unknown" if outcome.receipt.get("status") in ("failed", "unavailable") else
-                            "refused" if outcome.receipt.get("applied") is False else "completed")
+                expected = self._hm_student_receipt_state(outcome.receipt)
                 if outcome.state != expected:
                     raise ValueError("student_terminal_receipt_mismatch")
             elif outcome.state == "completed":
@@ -472,6 +504,7 @@ def _targets(platform):
 
 
 def install(root,*,check=False,platform='feishu'):
+    audit_school_plugin(HERE)
     root=Path(root).absolute()
     paths={relative:_path(root,relative) for relative in _targets(platform)}
     original={relative:path.read_bytes() for relative,path in paths.items()}
@@ -499,6 +532,25 @@ def install(root,*,check=False,platform='feishu'):
     return 'installed; four replacements non-atomic; activation HOLD'
 
 
+def _historical_inbound_source(installed):
+    """Undo exactly B15's validation delta for historical rollback comparison.
+
+    This never installs old code or changes current plugin admission. Historical
+    output must still match one complete template and its hash/command pair.
+    """
+    start=INBOUND_HELPERS.index('    @staticmethod\n    def _hm_student_arguments_valid')
+    end=INBOUND_HELPERS.index('    def _hm_student_blocked',start)
+    candidate=_once(installed,INBOUND_HELPERS[start:end],'')
+    candidate=_once(candidate,
+        '        if (parsed is None or parsed[0] not in STUDENT_NATIVE_COMMANDS or\n'
+        '                not self._hm_student_arguments_valid(parsed[0], parsed[1])):\n',
+        '        if parsed is None or parsed[0] not in STUDENT_NATIVE_COMMANDS:\n')
+    return _once(candidate,
+        '                expected = self._hm_student_receipt_state(outcome.receipt)\n',
+        '                expected = ("unknown" if outcome.receipt.get("status") in ("failed", "unavailable") else\n'
+        '                            "refused" if outcome.receipt.get("applied") is False else "completed")\n')
+
+
 def rollback(root,*,check=False):
     root=Path(root).absolute();backup=root/BACKUP
     manifest=json.loads(_path(root,BACKUP+'/manifest.json').read_text())
@@ -515,8 +567,9 @@ def rollback(root,*,check=False):
         # Current output is accepted above; historical output must match one
         # installer version's exact callback hash AND command gate together.
         if relative=='gateway/run_inbound.py' and installed.count(SCHOOL_PLUGIN_SHA256)==1:
+            historical_source=_historical_inbound_source(installed)
             for historical,commands in HISTORICAL_SCHOOL_PLUGIN_SHA256:
-                candidate=installed.replace(SCHOOL_PLUGIN_SHA256,historical,1)
+                candidate=historical_source.replace(SCHOOL_PLUGIN_SHA256,historical,1)
                 candidate=candidate.replace('STUDENT_NATIVE_COMMANDS',commands)
                 accepted.add(_digest(candidate.encode()))
         if record['installed'] not in accepted:
