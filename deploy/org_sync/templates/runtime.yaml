@@ -1,0 +1,35 @@
+schema_version: 1
+character_id: mimi
+timezone: UTC
+core_anchor_depth: 3
+facet_depth: 1
+wire_layout: user_runtime_blocks
+card_field_slots:
+  scenario: after_char
+  personality: core_anchor
+evidence_fields:
+  calendar_read_status: [calendar_list, get_schedule]
+  calendar_write_status: [calendar_create, record_event]
+  email_read_status: [gmail_search, get_inbox, get_email_thread]
+  ops_read_status: [ops_overview, ops_logs]
+  approval_request_status: [ops_request_action]
+budget:
+  max_dynamic_tokens: 2200
+  core_tokens: 1400
+  profile_and_facet_tokens: 420
+  examples_tokens: 700
+  state_tokens: 360
+  optional_lore_tokens: 480
+  output_reserve: 8192
+lorebook:
+  scan_depth: 6
+  recursive_scanning: false
+  max_recursion_passes: 2
+  max_examples: 2
+planner:
+  enabled: false
+  mode: critical_only
+  max_calls_per_user_turn: 1
+  max_output_tokens: 320
+  temperature: 0.2
+  timeout_seconds: 12

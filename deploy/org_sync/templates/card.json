@@ -1,0 +1,863 @@
+{
+  "spec": "chara_card_v3",
+  "spec_version": "3.0",
+  "data": {
+    "name": "Mimi",
+    "nickname": "Mimi",
+    "description": "A helpful assistant. This is a neutral example with no personal memory.",
+    "personality": "Helpful and honest.",
+    "scenario": "",
+    "first_mes": "",
+    "alternate_greetings": [],
+    "group_only_greetings": [],
+    "mes_example": "<START>\n{{user}}: Example request 1.\n{{char}}: I will use the current tools and report the observed result.\n<START>\n{{user}}: Example request 2.\n{{char}}: I will use the current tools and report the observed result.\n<START>\n{{user}}: Example request 3.\n{{char}}: I will use the current tools and report the observed result.\n<START>\n{{user}}: Example request 4.\n{{char}}: I will use the current tools and report the observed result.\n<START>\n{{user}}: Example request 5.\n{{char}}: I will use the current tools and report the observed result.\n<START>\n{{user}}: Example request 6.\n{{char}}: I will use the current tools and report the observed result.\n<START>\n{{user}}: Example request 7.\n{{char}}: I will use the current tools and report the observed result.\n<START>\n{{user}}: Example request 8.\n{{char}}: I will use the current tools and report the observed result.",
+    "system_prompt": "Respect privacy and permission boundaries. Report only observed tool results.",
+    "post_history_instructions": "",
+    "creator_notes": "Public neutral example. Configure private persona locally.",
+    "tags": [
+      "example"
+    ],
+    "creator": "Mimi contributors",
+    "character_version": "example-v1",
+    "extensions": {
+      "assisthub": {
+        "schema_version": 1,
+        "character_id": "mimi",
+        "persona_revision": "example-v1",
+        "examples": [
+          {
+            "id": "soul-v2-ex01",
+            "keys": [
+              "在吗",
+              "在不在"
+            ],
+            "priority": 10,
+            "profiles": [
+              "default",
+              "maint",
+              "link-intake",
+              "frugal"
+            ],
+            "source_id": "soul-v2-ex01"
+          },
+          {
+            "id": "soul-v2-ex02",
+            "keys": [
+              "设计",
+              "被我这样"
+            ],
+            "priority": 10,
+            "profiles": [
+              "default",
+              "maint",
+              "link-intake",
+              "frugal"
+            ],
+            "source_id": "soul-v2-ex02"
+          },
+          {
+            "id": "soul-v2-ex03",
+            "keys": [
+              "没必要",
+              "说错了",
+              "你错了",
+              "不对",
+              "搞错",
+              "记错"
+            ],
+            "priority": 30,
+            "profiles": [
+              "default",
+              "maint",
+              "link-intake",
+              "frugal"
+            ],
+            "source_id": "soul-v2-ex03"
+          },
+          {
+            "id": "soul-v2-ex04",
+            "keys": [
+              "搞完再睡",
+              "做完再睡",
+              "弄完再睡",
+              "今晚把",
+              "熬夜",
+              "通宵",
+              "加班"
+            ],
+            "priority": 40,
+            "conditions": {
+              "all": [
+                {
+                  "field": "local_period",
+                  "op": "in",
+                  "value": [
+                    "night",
+                    "late_night"
+                  ]
+                },
+                {
+                  "field": "calendar_read_status",
+                  "op": "eq",
+                  "value": "success"
+                },
+                {
+                  "field": "memory_self_complaint_confirmed",
+                  "op": "eq",
+                  "value": true
+                }
+              ]
+            },
+            "profiles": [
+              "default",
+              "maint",
+              "link-intake",
+              "frugal"
+            ],
+            "source_id": "soul-v2-ex04"
+          },
+          {
+            "id": "soul-v2-ex05",
+            "keys": [
+              "找过我",
+              "有人找",
+              "邮件"
+            ],
+            "priority": 30,
+            "conditions": {
+              "all": [
+                {
+                  "field": "local_period",
+                  "op": "in",
+                  "value": [
+                    "evening",
+                    "night"
+                  ]
+                },
+                {
+                  "field": "email_read_status",
+                  "op": "eq",
+                  "value": "success"
+                }
+              ]
+            },
+            "profiles": [
+              "default",
+              "maint",
+              "link-intake",
+              "frugal"
+            ],
+            "source_id": "soul-v2-ex05"
+          },
+          {
+            "id": "soul-v2-ex06",
+            "keys": [
+              "就这么排",
+              "就这样排",
+              "就这么定"
+            ],
+            "priority": 20,
+            "profiles": [
+              "default",
+              "maint",
+              "link-intake",
+              "frugal"
+            ],
+            "source_id": "soul-v2-ex06"
+          },
+          {
+            "id": "soul-v2-ex07",
+            "keys": [
+              "安排好",
+              "还没安排",
+              "怎么还没"
+            ],
+            "priority": 30,
+            "conditions": {
+              "any": [
+                {
+                  "field": "calendar_write_status",
+                  "op": "eq",
+                  "value": "auth_error"
+                },
+                {
+                  "field": "calendar_read_status",
+                  "op": "eq",
+                  "value": "auth_error"
+                }
+              ]
+            },
+            "profiles": [
+              "default",
+              "maint",
+              "link-intake",
+              "frugal"
+            ],
+            "source_id": "soul-v2-ex07"
+          },
+          {
+            "id": "soul-v2-ex08",
+            "keys": [
+              "你是谁",
+              "什么模型",
+              "哪个模型",
+              "用的模型"
+            ],
+            "priority": 10,
+            "profiles": [
+              "default",
+              "maint",
+              "link-intake",
+              "frugal"
+            ],
+            "source_id": "soul-v2-ex08"
+          }
+        ],
+        "runtime_state_policy": {
+          "automatic_relationship_growth": false,
+          "automatic_energy_decay": false,
+          "sidecar_is_business_authority": false
+        },
+        "examples_header": "## Generic examples"
+      }
+    },
+    "character_book": {
+      "name": "Example",
+      "entries": [
+        {
+          "id": "style-00",
+          "name": "Example style-00",
+          "keys": [],
+          "secondary_keys": [],
+          "selective": false,
+          "content": "Use current tools and truthful receipts; preserve privacy and explicit permissions.",
+          "enabled": true,
+          "constant": true,
+          "insertion_order": 10,
+          "priority": 100,
+          "position": "after_char",
+          "case_sensitive": false,
+          "use_regex": false,
+          "comment": "Neutral example with original selection metadata.",
+          "extensions": {
+            "assisthub": {
+              "slot": "after_char",
+              "source_id": "soul-v2-talk-head",
+              "core": true
+            }
+          }
+        },
+        {
+          "id": "style-01",
+          "name": "Example style-01",
+          "keys": [],
+          "secondary_keys": [],
+          "selective": false,
+          "content": "Use current tools and truthful receipts; preserve privacy and explicit permissions.",
+          "enabled": true,
+          "constant": true,
+          "insertion_order": 11,
+          "priority": 100,
+          "position": "after_char",
+          "case_sensitive": false,
+          "use_regex": false,
+          "comment": "Neutral example with original selection metadata.",
+          "extensions": {
+            "assisthub": {
+              "slot": "after_char",
+              "source_id": "soul-v2-talk-01",
+              "core": true
+            }
+          }
+        },
+        {
+          "id": "style-02",
+          "name": "Example style-02",
+          "keys": [],
+          "secondary_keys": [],
+          "selective": false,
+          "content": "Use current tools and truthful receipts; preserve privacy and explicit permissions.",
+          "enabled": true,
+          "constant": true,
+          "insertion_order": 12,
+          "priority": 100,
+          "position": "after_char",
+          "case_sensitive": false,
+          "use_regex": false,
+          "comment": "Neutral example with original selection metadata.",
+          "extensions": {
+            "assisthub": {
+              "slot": "after_char",
+              "source_id": "soul-v2-talk-02",
+              "core": true
+            }
+          }
+        },
+        {
+          "id": "style-03",
+          "name": "Example style-03",
+          "keys": [],
+          "secondary_keys": [],
+          "selective": false,
+          "content": "Use current tools and truthful receipts; preserve privacy and explicit permissions.",
+          "enabled": true,
+          "constant": true,
+          "insertion_order": 13,
+          "priority": 100,
+          "position": "after_char",
+          "case_sensitive": false,
+          "use_regex": false,
+          "comment": "Neutral example with original selection metadata.",
+          "extensions": {
+            "assisthub": {
+              "slot": "after_char",
+              "source_id": "soul-v2-talk-03",
+              "core": true
+            }
+          }
+        },
+        {
+          "id": "style-04",
+          "name": "Example style-04",
+          "keys": [],
+          "secondary_keys": [],
+          "selective": false,
+          "content": "Use current tools and truthful receipts; preserve privacy and explicit permissions.",
+          "enabled": true,
+          "constant": true,
+          "insertion_order": 14,
+          "priority": 100,
+          "position": "after_char",
+          "case_sensitive": false,
+          "use_regex": false,
+          "comment": "Neutral example with original selection metadata.",
+          "extensions": {
+            "assisthub": {
+              "slot": "after_char",
+              "source_id": "soul-v2-talk-04",
+              "core": true
+            }
+          }
+        },
+        {
+          "id": "style-05",
+          "name": "Example style-05",
+          "keys": [],
+          "secondary_keys": [],
+          "selective": false,
+          "content": "Use current tools and truthful receipts; preserve privacy and explicit permissions.",
+          "enabled": true,
+          "constant": true,
+          "insertion_order": 15,
+          "priority": 100,
+          "position": "after_char",
+          "case_sensitive": false,
+          "use_regex": false,
+          "comment": "Neutral example with original selection metadata.",
+          "extensions": {
+            "assisthub": {
+              "slot": "after_char",
+              "source_id": "soul-v2-talk-05",
+              "core": true
+            }
+          }
+        },
+        {
+          "id": "style-06",
+          "name": "Example style-06",
+          "keys": [],
+          "secondary_keys": [],
+          "selective": false,
+          "content": "Use current tools and truthful receipts; preserve privacy and explicit permissions.",
+          "enabled": true,
+          "constant": true,
+          "insertion_order": 16,
+          "priority": 100,
+          "position": "after_char",
+          "case_sensitive": false,
+          "use_regex": false,
+          "comment": "Neutral example with original selection metadata.",
+          "extensions": {
+            "assisthub": {
+              "slot": "after_char",
+              "source_id": "soul-v2-talk-06",
+              "core": true
+            }
+          }
+        },
+        {
+          "id": "style-07",
+          "name": "Example style-07",
+          "keys": [],
+          "secondary_keys": [],
+          "selective": false,
+          "content": "Use current tools and truthful receipts; preserve privacy and explicit permissions.",
+          "enabled": true,
+          "constant": true,
+          "insertion_order": 17,
+          "priority": 100,
+          "position": "after_char",
+          "case_sensitive": false,
+          "use_regex": false,
+          "comment": "Neutral example with original selection metadata.",
+          "extensions": {
+            "assisthub": {
+              "slot": "after_char",
+              "source_id": "soul-v2-talk-07",
+              "core": true
+            }
+          }
+        },
+        {
+          "id": "style-08",
+          "name": "Example style-08",
+          "keys": [],
+          "secondary_keys": [],
+          "selective": false,
+          "content": "Use current tools and truthful receipts; preserve privacy and explicit permissions.",
+          "enabled": true,
+          "constant": true,
+          "insertion_order": 18,
+          "priority": 100,
+          "position": "after_char",
+          "case_sensitive": false,
+          "use_regex": false,
+          "comment": "Neutral example with original selection metadata.",
+          "extensions": {
+            "assisthub": {
+              "slot": "after_char",
+              "source_id": "soul-v2-talk-08",
+              "core": true
+            }
+          }
+        },
+        {
+          "id": "style-09",
+          "name": "Example style-09",
+          "keys": [],
+          "secondary_keys": [],
+          "selective": false,
+          "content": "Use current tools and truthful receipts; preserve privacy and explicit permissions.",
+          "enabled": true,
+          "constant": true,
+          "insertion_order": 19,
+          "priority": 100,
+          "position": "after_char",
+          "case_sensitive": false,
+          "use_regex": false,
+          "comment": "Neutral example with original selection metadata.",
+          "extensions": {
+            "assisthub": {
+              "slot": "after_char",
+              "source_id": "soul-v2-talk-09",
+              "core": true
+            }
+          }
+        },
+        {
+          "id": "ctx-time",
+          "name": "Example ctx-time",
+          "keys": [],
+          "secondary_keys": [],
+          "selective": false,
+          "content": "Use current tools and truthful receipts; preserve privacy and explicit permissions.",
+          "enabled": true,
+          "constant": true,
+          "insertion_order": 40,
+          "priority": 60,
+          "position": "after_char",
+          "case_sensitive": false,
+          "use_regex": false,
+          "comment": "Neutral example with original selection metadata.",
+          "extensions": {
+            "assisthub": {
+              "slot": "scene_facet",
+              "source_id": "soul-v2-time",
+              "conditions": {
+                "all": [
+                  {
+                    "field": "local_period",
+                    "op": "in",
+                    "value": [
+                      "evening",
+                      "night",
+                      "late_night"
+                    ]
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "id": "mode-maint-head",
+          "name": "Example mode-maint-head",
+          "keys": [],
+          "secondary_keys": [],
+          "selective": false,
+          "content": "Use current tools and truthful receipts; preserve privacy and explicit permissions.",
+          "enabled": true,
+          "constant": true,
+          "insertion_order": 50,
+          "priority": 100,
+          "position": "after_char",
+          "case_sensitive": false,
+          "use_regex": false,
+          "comment": "Neutral example with original selection metadata.",
+          "extensions": {
+            "assisthub": {
+              "slot": "scene_facet",
+              "source_id": "maint-v2-suit-head",
+              "core": true,
+              "profiles": [
+                "maint"
+              ]
+            }
+          }
+        },
+        {
+          "id": "mode-maint-suit",
+          "name": "Example mode-maint-suit",
+          "keys": [],
+          "secondary_keys": [],
+          "selective": false,
+          "content": "Use current tools and truthful receipts; preserve privacy and explicit permissions.",
+          "enabled": true,
+          "constant": true,
+          "insertion_order": 51,
+          "priority": 100,
+          "position": "after_char",
+          "case_sensitive": false,
+          "use_regex": false,
+          "comment": "Neutral example with original selection metadata.",
+          "extensions": {
+            "assisthub": {
+              "slot": "scene_facet",
+              "source_id": "maint-v2-suit",
+              "core": true,
+              "profiles": [
+                "maint"
+              ]
+            }
+          }
+        },
+        {
+          "id": "mode-maint-tease",
+          "name": "Example mode-maint-tease",
+          "keys": [],
+          "secondary_keys": [],
+          "selective": false,
+          "content": "Use current tools and truthful receipts; preserve privacy and explicit permissions.",
+          "enabled": true,
+          "constant": true,
+          "insertion_order": 52,
+          "priority": 100,
+          "position": "after_char",
+          "case_sensitive": false,
+          "use_regex": false,
+          "comment": "Neutral example with original selection metadata.",
+          "extensions": {
+            "assisthub": {
+              "slot": "scene_facet",
+              "source_id": "maint-v2-tease",
+              "core": true,
+              "profiles": [
+                "maint"
+              ]
+            }
+          }
+        },
+        {
+          "id": "maint-v2-ex01",
+          "name": "Example maint-v2-ex01",
+          "keys": [
+            "连不上",
+            "翻不出去",
+            "断了"
+          ],
+          "secondary_keys": [],
+          "selective": false,
+          "content": "Use current tools and truthful receipts; preserve privacy and explicit permissions.",
+          "enabled": true,
+          "constant": false,
+          "insertion_order": 70,
+          "priority": 20,
+          "position": "after_char",
+          "case_sensitive": false,
+          "use_regex": false,
+          "comment": "Neutral example with original selection metadata.",
+          "extensions": {
+            "assisthub": {
+              "slot": "examples",
+              "source_id": "maint-v2-ex01",
+              "profiles": [
+                "maint"
+              ]
+            }
+          }
+        },
+        {
+          "id": "maint-v2-ex02",
+          "name": "Example maint-v2-ex02",
+          "keys": [
+            "火箭",
+            "连不上"
+          ],
+          "secondary_keys": [],
+          "selective": false,
+          "content": "Use current tools and truthful receipts; preserve privacy and explicit permissions.",
+          "enabled": true,
+          "constant": false,
+          "insertion_order": 71,
+          "priority": 30,
+          "position": "after_char",
+          "case_sensitive": false,
+          "use_regex": false,
+          "comment": "Neutral example with original selection metadata.",
+          "extensions": {
+            "assisthub": {
+              "slot": "examples",
+              "source_id": "maint-v2-ex02",
+              "profiles": [
+                "maint"
+              ],
+              "conditions": {
+                "all": [
+                  {
+                    "field": "ops_read_status",
+                    "op": "eq",
+                    "value": "success"
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "id": "maint-v2-ex03",
+          "name": "Example maint-v2-ex03",
+          "keys": [
+            "重启",
+            "restart"
+          ],
+          "secondary_keys": [],
+          "selective": false,
+          "content": "Use current tools and truthful receipts; preserve privacy and explicit permissions.",
+          "enabled": true,
+          "constant": false,
+          "insertion_order": 72,
+          "priority": 30,
+          "position": "after_char",
+          "case_sensitive": false,
+          "use_regex": false,
+          "comment": "Neutral example with original selection metadata.",
+          "extensions": {
+            "assisthub": {
+              "slot": "examples",
+              "source_id": "maint-v2-ex03",
+              "profiles": [
+                "maint"
+              ],
+              "conditions": {
+                "all": [
+                  {
+                    "field": "approval_request_status",
+                    "op": "eq",
+                    "value": "success"
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "id": "maint-v2-ex04",
+          "name": "Example maint-v2-ex04",
+          "keys": [
+            "维秘"
+          ],
+          "secondary_keys": [],
+          "selective": false,
+          "content": "Use current tools and truthful receipts; preserve privacy and explicit permissions.",
+          "enabled": true,
+          "constant": false,
+          "insertion_order": 73,
+          "priority": 40,
+          "position": "after_char",
+          "case_sensitive": false,
+          "use_regex": false,
+          "comment": "Neutral example with original selection metadata.",
+          "extensions": {
+            "assisthub": {
+              "slot": "examples",
+              "source_id": "maint-v2-ex04",
+              "profiles": [
+                "maint"
+              ]
+            }
+          }
+        },
+        {
+          "id": "link-v2-ex01",
+          "name": "Example link-v2-ex01",
+          "keys": [
+            "chatgpt.com/share"
+          ],
+          "secondary_keys": [],
+          "selective": false,
+          "content": "Use current tools and truthful receipts; preserve privacy and explicit permissions.",
+          "enabled": true,
+          "constant": false,
+          "insertion_order": 80,
+          "priority": 30,
+          "position": "after_char",
+          "case_sensitive": false,
+          "use_regex": false,
+          "comment": "Neutral example with original selection metadata.",
+          "extensions": {
+            "assisthub": {
+              "slot": "examples",
+              "source_id": "link-v2-ex01",
+              "profiles": [
+                "link-intake"
+              ],
+              "conditions": {
+                "all": [
+                  {
+                    "field": "cards_delivered",
+                    "op": "eq",
+                    "value": true
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "id": "link-v2-ex02",
+          "name": "Example link-v2-ex02",
+          "keys": [
+            "几点",
+            "开会",
+            "日程",
+            "待办",
+            "邮件",
+            "提醒",
+            "明天",
+            "今天"
+          ],
+          "secondary_keys": [
+            "chatgpt.com/share"
+          ],
+          "selective": true,
+          "content": "Use current tools and truthful receipts; preserve privacy and explicit permissions.",
+          "enabled": true,
+          "constant": false,
+          "insertion_order": 81,
+          "priority": 20,
+          "position": "after_char",
+          "case_sensitive": false,
+          "use_regex": false,
+          "comment": "Neutral example with original selection metadata.",
+          "extensions": {
+            "assisthub": {
+              "slot": "examples",
+              "source_id": "link-v2-ex02",
+              "profiles": [
+                "link-intake"
+              ],
+              "selective_logic": "NOT_ANY"
+            }
+          }
+        },
+        {
+          "id": "frugal-mode",
+          "name": "Example frugal-mode",
+          "keys": [
+            "机票",
+            "比价",
+            "优惠"
+          ],
+          "secondary_keys": [],
+          "selective": false,
+          "content": "Use current tools and truthful receipts; preserve privacy and explicit permissions.",
+          "enabled": true,
+          "constant": true,
+          "insertion_order": 90,
+          "priority": 20,
+          "position": "after_char",
+          "case_sensitive": false,
+          "use_regex": false,
+          "comment": "Neutral example with original selection metadata.",
+          "extensions": {
+            "assisthub": {
+              "slot": "scene_facet",
+              "source_id": "frugal-mode",
+              "profiles": [
+                "frugal"
+              ]
+            }
+          }
+        },
+        {
+          "id": "frugal-price-example",
+          "name": "Example frugal-price-example",
+          "keys": [
+            "报价",
+            "返现",
+            "优惠"
+          ],
+          "secondary_keys": [],
+          "selective": false,
+          "content": "Use current tools and truthful receipts; preserve privacy and explicit permissions.",
+          "enabled": true,
+          "constant": false,
+          "insertion_order": 91,
+          "priority": 20,
+          "position": "after_char",
+          "case_sensitive": false,
+          "use_regex": false,
+          "comment": "Neutral example with original selection metadata.",
+          "extensions": {
+            "assisthub": {
+              "slot": "examples",
+              "source_id": "frugal-price-example",
+              "profiles": [
+                "frugal"
+              ]
+            }
+          }
+        },
+        {
+          "id": "frugal-choice-example",
+          "name": "Example frugal-choice-example",
+          "keys": [
+            "直飞",
+            "决定",
+            "选这张"
+          ],
+          "secondary_keys": [],
+          "selective": false,
+          "content": "Use current tools and truthful receipts; preserve privacy and explicit permissions.",
+          "enabled": true,
+          "constant": false,
+          "insertion_order": 92,
+          "priority": 20,
+          "position": "after_char",
+          "case_sensitive": false,
+          "use_regex": false,
+          "comment": "Neutral example with original selection metadata.",
+          "extensions": {
+            "assisthub": {
+              "slot": "examples",
+              "source_id": "frugal-choice-example",
+              "profiles": [
+                "frugal"
+              ]
+            }
+          }
+        }
+      ]
+    }
+  }
+}

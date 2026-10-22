@@ -1,0 +1,110 @@
+name: Sanitized Mimi organization sync
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+  schedule:
+    - cron: "17 * * * *"
+permissions:
+  contents: read
+  pull-requests: read
+concurrency:
+  group: mimi-organization-snapshot-sync
+  cancel-in-progress: false
+jobs:
+  snapshot-pr:
+    runs-on: [self-hosted, macOS, ARM64, assisthub-ci]
+    timeout-minutes: 15
+    env:
+      TARGET_REPOSITORY: Mimi-personal-agent/assisthub
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - name: Check target token configuration
+        env:
+          TARGET_TOKEN: ${{ secrets.MIMI_ORG_SYNC_TOKEN }}
+        run: |
+          if [ -z "$TARGET_TOKEN" ]; then
+            echo '::error::Set MIMI_ORG_SYNC_TOKEN in source Actions secrets. Use a target-only fine-grained token with Contents and Pull requests write. No Workflows permission is needed.'
+            exit 1
+          fi
+      - name: Check out source main (no private history copied to export)
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: main
+          path: source
+          persist-credentials: false
+      - name: Install job-local pinned GitHub CLI
+        run: |
+          gh_root="$(mktemp -d "$RUNNER_TEMP/org-sync-gh.XXXXXX")"
+          curl --fail --location --silent --show-error --retry 3 \
+            https://github.com/cli/cli/releases/download/v2.103.0/gh_2.103.0_macOS_arm64.zip \
+            --output "$gh_root/gh.zip"
+          printf '%s  %s\n' 54be566e9f614bea5de8021e95b9ad33dfee3b9d2ea120c9c294c00defaa5014 "$gh_root/gh.zip" | shasum -a 256 --check -
+          unzip -q "$gh_root/gh.zip" -d "$gh_root"
+          echo "$gh_root/gh_2.103.0_macOS_arm64/bin" >> "$GITHUB_PATH"
+      - name: Check out organization target
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          repository: ${{ env.TARGET_REPOSITORY }}
+          ref: main
+          path: target
+          fetch-depth: 0
+          token: ${{ secrets.MIMI_ORG_SYNC_TOKEN }}
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@94527f2e458b27549849d47d273a16bec83a01e9 # v7
+        env:
+          UV_PYTHON_INSTALL_DIR: ${{ runner.temp }}/org-sync-python
+          UV_CACHE_DIR: ${{ runner.temp }}/org-sync-uv-cache
+        with:
+          version: '0.12.23'
+          python-version: '3.12'
+          activate-environment: true
+          venv-path: ${{ runner.temp }}/org-sync-venv
+          enable-cache: false
+      - name: Test and parse source-side tools
+        run: |
+          python3 -B -m unittest discover -s source/deploy/org_sync/tests -v
+          python3 -B - <<'PY'
+          import ast
+          from pathlib import Path
+          for p in Path('source/deploy/org_sync').rglob('*.py'):
+              ast.parse(p.read_text())
+          PY
+      - name: Collect source main and PR metadata
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_REPOSITORY: ${{ github.repository }}
+        run: |
+          gh pr list --repo "$SOURCE_REPOSITORY" --base main --state all --limit 1000 --json number,title,state,url,mergedAt > "$RUNNER_TEMP/prs.json"
+          python3 -B - <<'PY'
+          import json, os, subprocess
+          from pathlib import Path
+          def git(*args):
+              return subprocess.check_output(['git', '-C', 'source', *args], text=True).strip()
+          data = {'source_sha': git('rev-parse', 'HEAD'), 'source_main_commit_date': git('show', '-s', '--format=%cI', 'HEAD'),
+                  'pull_requests': json.loads((Path(os.environ['RUNNER_TEMP'])/'prs.json').read_text())}
+          (Path(os.environ['RUNNER_TEMP'])/'progress.json').write_text(json.dumps(data))
+          PY
+      - name: Export and validate sanitized snapshot
+        run: |
+          SOURCE_SHA="$(git -C source rev-parse HEAD)"
+          python3 -B source/deploy/org_sync/export.py --source source --destination "$RUNNER_TEMP/export" --source-sha "$SOURCE_SHA" --progress-json "$RUNNER_TEMP/progress.json"
+      - name: Install pinned gitleaks release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir "$RUNNER_TEMP/gitleaks"
+          gh release download v8.30.1 --repo gitleaks/gitleaks --pattern 'gitleaks_8.30.1_darwin_arm64.tar.gz' --pattern 'gitleaks_8.30.1_checksums.txt' --dir "$RUNNER_TEMP/gitleaks"
+          cd "$RUNNER_TEMP/gitleaks"
+          awk '$2 == "gitleaks_8.30.1_darwin_arm64.tar.gz"' gitleaks_8.30.1_checksums.txt > selected-checksum.txt
+          test -s selected-checksum.txt
+          shasum -a 256 --check selected-checksum.txt
+          tar -xzf gitleaks_8.30.1_darwin_arm64.tar.gz gitleaks
+          echo "$RUNNER_TEMP/gitleaks" >> "$GITHUB_PATH"
+      - name: Scan export with redacted findings
+        run: gitleaks dir "$RUNNER_TEMP/export" --redact --no-banner --config source/deploy/org_sync/gitleaks.toml
+      - name: Update one sync branch and PR (normal commits, no automatic merge)
+        env:
+          MIMI_ORG_SYNC_TOKEN: ${{ secrets.MIMI_ORG_SYNC_TOKEN }}
+        run: |
+          python3 -B source/deploy/org_sync/publish.py --target target --export "$RUNNER_TEMP/export" --repository "$TARGET_REPOSITORY"
