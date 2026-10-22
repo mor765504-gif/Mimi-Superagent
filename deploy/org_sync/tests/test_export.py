@@ -161,6 +161,16 @@ class ExportTests(FixtureCase):
         card = json.loads((ex.HERE/'templates/card.json').read_text())['data']
         self.assertEqual(card['mes_example'].count('<START>'), len(card['extensions']['assisthub']['examples']))
 
+    def test_private_deployment_address_is_not_a_public_fixture_exception(self):
+        policy = json.loads((ex.HERE/'private-policy.json').read_text())
+        address = '23.27.96.243'
+        self.assertNotIn(address, policy['public_network_addresses'])
+        privacy = ex.Privacy(policy)
+        result = privacy.sanitize('Historical server: '+address)
+        self.assertNotIn(address, result)
+        with self.assertRaises(ex.Refusal):
+            privacy.scan('Historical server: '+address)
+
     def test_placeholder_credentials_preserved(self):
         self.put('core/config.py', 'api_key = "${API_KEY}"\npassword = "example-password"\n')
         self.run_export()
