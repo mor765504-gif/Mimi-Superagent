@@ -1,0 +1,93 @@
+name: Sanitized Mimi organization sync
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+  schedule:
+    - cron: "17 * * * *"
+permissions:
+  contents: read
+  pull-requests: read
+concurrency:
+  group: mimi-organization-snapshot-sync
+  cancel-in-progress: false
+jobs:
+  snapshot-pr:
+    runs-on: ubuntu-latest
+    env:
+      TARGET_REPOSITORY: Mimi-personal-agent/assisthub
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - name: Check target token configuration
+        env:
+          TARGET_TOKEN: ${{ secrets.MIMI_ORG_SYNC_TOKEN }}
+        run: |
+          if [ -z "$TARGET_TOKEN" ]; then
+            echo '::error::Set MIMI_ORG_SYNC_TOKEN in source Actions secrets. Use a target-only fine-grained token with Contents and Pull requests write. No Workflows permission is needed.'
+            exit 1
+          fi
+      - name: Check out source main (no private history copied to export)
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: main
+          path: source
+          persist-credentials: false
+      - name: Check out organization target
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          repository: ${{ env.TARGET_REPOSITORY }}
+          ref: main
+          path: target
+          fetch-depth: 0
+          token: ${{ secrets.MIMI_ORG_SYNC_TOKEN }}
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: '3.12'
+      - name: Test and parse source-side tools
+        run: |
+          python3 -B -m unittest discover -s source/deploy/org_sync/tests -v
+          python3 -B - <<'PY'
+          import ast
+          from pathlib import Path
+          for p in Path('source/deploy/org_sync').rglob('*.py'):
+              ast.parse(p.read_text())
+          PY
+      - name: Collect source main and PR metadata
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_REPOSITORY: ${{ github.repository }}
+        run: |
+          gh pr list --repo "$SOURCE_REPOSITORY" --base main --state all --limit 1000 --json number,title,state,url,mergedAt > "$RUNNER_TEMP/prs.json"
+          python3 -B - <<'PY'
+          import json, os, subprocess
+          from pathlib import Path
+          def git(*args):
+              return subprocess.check_output(['git', '-C', 'source', *args], text=True).strip()
+          data = {'source_sha': git('rev-parse', 'HEAD'), 'source_main_commit_date': git('show', '-s', '--format=%cI', 'HEAD'),
+                  'pull_requests': json.loads((Path(os.environ['RUNNER_TEMP'])/'prs.json').read_text())}
+          (Path(os.environ['RUNNER_TEMP'])/'progress.json').write_text(json.dumps(data))
+          PY
+      - name: Export and validate sanitized snapshot
+        run: |
+          SOURCE_SHA="$(git -C source rev-parse HEAD)"
+          python3 -B source/deploy/org_sync/export.py --source source --destination "$RUNNER_TEMP/export" --source-sha "$SOURCE_SHA" --progress-json "$RUNNER_TEMP/progress.json"
+      - name: Install pinned gitleaks release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir "$RUNNER_TEMP/gitleaks"
+          gh release download v8.30.1 --repo gitleaks/gitleaks --pattern 'gitleaks_8.30.1_linux_x64.tar.gz' --pattern 'gitleaks_8.30.1_checksums.txt' --dir "$RUNNER_TEMP/gitleaks"
+          cd "$RUNNER_TEMP/gitleaks"
+          awk '$2 == "gitleaks_8.30.1_linux_x64.tar.gz"' gitleaks_8.30.1_checksums.txt > selected-checksum.txt
+          test -s selected-checksum.txt
+          sha256sum --check selected-checksum.txt
+          tar -xzf gitleaks_8.30.1_linux_x64.tar.gz gitleaks
+          echo "$RUNNER_TEMP/gitleaks" >> "$GITHUB_PATH"
+      - name: Scan export with redacted findings
+        run: gitleaks dir "$RUNNER_TEMP/export" --redact --no-banner --config source/deploy/org_sync/gitleaks.toml
+      - name: Update one sync branch and PR (normal commits, no automatic merge)
+        env:
+          MIMI_ORG_SYNC_TOKEN: ${{ secrets.MIMI_ORG_SYNC_TOKEN }}
+        run: |
+          python3 -B source/deploy/org_sync/publish.py --target target --export "$RUNNER_TEMP/export" --repository "$TARGET_REPOSITORY"

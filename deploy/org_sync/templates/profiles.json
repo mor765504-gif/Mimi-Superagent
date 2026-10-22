@@ -1,0 +1,45 @@
+{
+  "schema_version": 1,
+  "profiles": {
+    "default": {
+      "character_id": "mimi",
+      "mode_id": "secretary",
+      "include_entry_ids": [],
+      "role_source": null,
+      "capability_contract_ref": "local configuration required",
+      "planner_enabled": false
+    },
+    "maint": {
+      "character_id": "mimi",
+      "mode_id": "maintenance",
+      "include_entry_ids": [],
+      "role_source": null,
+      "capability_contract_ref": "local configuration required",
+      "planner_enabled": false
+    },
+    "link-intake": {
+      "character_id": "mimi",
+      "mode_id": "link_intake",
+      "include_entry_ids": [],
+      "role_source": null,
+      "capability_contract_ref": "local configuration required",
+      "planner_enabled": false
+    },
+    "frugal": {
+      "character_id": "mimi",
+      "mode_id": "frugal",
+      "include_entry_ids": [],
+      "role_source": null,
+      "capability_contract_ref": "local configuration required",
+      "planner_enabled": false
+    },
+    "school": {
+      "character_id": "mimi",
+      "mode_id": "school",
+      "include_entry_ids": [],
+      "role_source": null,
+      "capability_contract_ref": "local configuration required",
+      "planner_enabled": false
+    }
+  }
+}

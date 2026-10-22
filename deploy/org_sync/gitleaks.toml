@@ -1,0 +1,80 @@
+title = "Mimi reviewed synthetic fixture exceptions"
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Reviewed synthetic fixture or non-secret code expression"
+condition = "AND"
+paths = ["(?:^|/)adapters/secretary_school/core_runtime\\.py$"]
+regexTarget = "line"
+regexes = ["^\\s*'provider_env_invalid',\\ 'private_turn_key_required',\\ 'turn_key_must_be_32_raw_bytes',\\s*$"]
+
+[[allowlists]]
+description = "Reviewed synthetic fixture or non-secret code expression"
+condition = "AND"
+paths = ["(?:^|/)core/assisthub_core/travel/airport_timezones\\.json$"]
+regexTarget = "match"
+regexes = ["API[\"']\\s*:\\s*[\"']Australia/Brisbane"]
+
+[[allowlists]]
+description = "Reviewed synthetic fixture or non-secret code expression"
+condition = "AND"
+paths = ["(?:^|/)finance/binance/agent/daemon\\.py$"]
+regexTarget = "line"
+regexes = ["^\\s*agent\\.log\\(op='start',\\ reader=reader\\.key_masked,\\ executor=executor\\.key_masked\\ if\\ executor\\ else\\ None,\\ live=live\\)\\s*$"]
+
+[[allowlists]]
+description = "Reviewed synthetic fixture or non-secret code expression"
+condition = "AND"
+paths = ["(?:^|/)finance/binance/tests/test_binance\\.py$"]
+regexTarget = "line"
+regexes = ["^\\s*secret\\ =\\ 'NhqPtmdSJYdKjVHjA7PZj4Mge3R5YNiP1e3UZjInClVN65XAbvqqM6A7H5fATj0j'\\s*$"]
+
+[[allowlists]]
+description = "Reviewed synthetic fixture or non-secret code expression"
+condition = "AND"
+paths = ["(?:^|/)sre/tests/test_redact\\.py$"]
+regexTarget = "line"
+regexes = ["^\\s*text\\ =\\ '\\[Service\\]\\\\nEnvironment=MODE=live\\\\nEnvironment=\"API_TOKEN=abcdef123456789\"\\\\nExecStart=/usr/bin/x\\\\n'\\s*$"]
+
+[[allowlists]]
+description = "Reviewed synthetic fixture or non-secret code expression"
+condition = "AND"
+paths = ["(?:^|/)sre/tests/test_redact\\.py$"]
+regexTarget = "line"
+regexes = ["^\\s*'refresh_tokens:\\ rt\\-abcdef123456\\\\napi_key:\\ 12345678\\\\n'\\s*$"]
+
+[[allowlists]]
+description = "Reviewed synthetic fixture or non-secret code expression"
+condition = "AND"
+paths = ["(?:^|/)sre/tests/test_redact\\.py$"]
+regexTarget = "line"
+regexes = ["^\\s*token\\ =\\ 'Zx9Qk2Lm8Np4Rs7Tv1Wy6Ba3Cf5Dh0Ej'\\s*$"]
+
+[[allowlists]]
+description = "Reviewed synthetic fixture or non-secret code expression"
+condition = "AND"
+paths = ["(?:^|/)sre/tests/test_redact\\.py$"]
+regexTarget = "line"
+regexes = ["^\\s*guard\\.add_env_text\\('A_TOKEN=tok_1234567890abcdef\\\\nMODEL=deepseek\\-flash\\\\nFEISHU_DOMAIN=lark\\\\n'\\)\\s*$"]
+
+[[allowlists]]
+description = "Reviewed synthetic fixture or non-secret code expression"
+condition = "AND"
+paths = ["(?:^|/)sre/tests/test_redact\\.py$"]
+regexTarget = "line"
+regexes = ["^\\s*guard\\.add_json\\(\\{'obfs':\\ \\{'type':\\ 'salamander',\\ 'password':\\ 'obfs\\-pass\\-0123456789'\\}\\},\\ secret=True\\)\\s*$"]
+
+[[allowlists]]
+description = "Reviewed synthetic fixture or non-secret code expression"
+condition = "AND"
+paths = ["(?:^|/)sre/tests/test_redact\\.py$"]
+regexTarget = "line"
+regexes = ["^\\s*guard\\.add_json\\(\\{'scenario':\\ \\{'model':\\ 'deepseek/deepseek\\-v4\\-flash',\\ 'api_key':\\ 'Kq8vT2mN5pR7wX1z'\\}\\}\\)\\s*$"]
+
+[[allowlists]]
+description = "Reviewed synthetic fixture or non-secret code expression"
+condition = "AND"
+paths = ["(?:^|/)sre/tests/test_collect\\.py$"]
+regexTarget = "line"
+regexes = ["^\\s*text\\ =\\ json\\.dumps\\(\\{'gateway':\\ \\{'token':\\ 'tok\\-abcdef\\-123456',\\ 'port':\\ 8080\\},\\s*$"]

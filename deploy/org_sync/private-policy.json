@@ -1,0 +1,222 @@
+{
+  "allowed_homes": [
+    "/Users/Shared",
+    "/Users/runner",
+    "/Users/fixture",
+    "/home/mimi",
+    "/home/fixture"
+  ],
+  "exclude_patterns": [
+    "docs/plans/2026-09-25-persona-runtime.md",
+    "docs/plans/hosthatch-migration-assets/installed-source-drift.redacted.patch"
+  ],
+  "forbidden_patterns": [
+    "(?i)\\b(?:MacBook|iPad|Mac-mini|MacStudio)[- ][A-Za-z0-9_-]{4,}",
+    "(?i)\\b[\\w-]+\\.[\\w-]+\\.ts\\.net\\b",
+    "(?<![利湿浸滋圆温光丰红])润(?![色滑泽])"
+  ],
+  "forbidden_values": [],
+  "public_attribution_emails": [
+    "alireza.savand@gmail.com",
+    "mike@borsetti.com",
+    "noreply@anthropic.com"
+  ],
+  "public_binary_fixtures": {
+    "adapters/link_intake/tests/fixtures/douyin/cover.jpg": "9b616590a4eb0c185c040e13289ebfbb006ed4721453dbc3f030f965d53c366e",
+    "adapters/link_intake/tests/fixtures/douyin/cover.png": "b1ff9c8ea3a780bad09b346c423d2d0e46815926879b18e841d928376a946640",
+    "adapters/link_intake/tests/fixtures/douyin/cover.webp": "5511cad2c0368f8d1d157c6853df1a371b70dae9a5c1c2efdfc4d88282b6a5af",
+    "adapters/link_intake/tests/fixtures/douyin/video.mp4": "0540e3b900bd0a5d53b7390376d0c0ffb025cdfcb652738f487fdae0a0ed3d70",
+    "adapters/link_intake/tests/fixtures/instagram/original.mp4": "e9ed6d3da55af9882ee983c0fcfe6ec6d5eebd68bdc04b5457c0d86218c634fd",
+    "adapters/link_intake/tests/fixtures/instagram/original.png": "b1ff9c8ea3a780bad09b346c423d2d0e46815926879b18e841d928376a946640",
+    "adapters/link_intake/tests/fixtures/instagram/original.webp": "716d9ebcac138dfac8389f98f5e7e6f3357875bc18cb83489e228abcc6a25ba3",
+    "adapters/link_intake/tests/fixtures/instagram/poster.jpg": "9b616590a4eb0c185c040e13289ebfbb006ed4721453dbc3f030f965d53c366e",
+    "adapters/link_intake/tests/fixtures/tiktok/cover.png": "4ff6ab670a58c14270e034e2090d9a432caa263a14e0a25785386b0c12f880b5",
+    "adapters/link_intake/tests/fixtures/x/image.gif": "9ddd6cd4df6924e2286d38c98d55bff40aa81e6698056310e2d6653158594247",
+    "adapters/link_intake/tests/fixtures/x/image.jpg": "bfe3bc81bcc86cd7b17e374295d7995580cfebc248808c24abe30e6b5a6625e5",
+    "adapters/link_intake/tests/fixtures/x/image.png": "2444d265fcdf21ee2cfad139226f02ec4e43e114ae977ad6e3550563baebe6b7",
+    "adapters/link_intake/tests/fixtures/x/image.webp": "7aec7fa3582c774a2c00468694194a3a709f5b2a49a7228b2cf95e5e36171241",
+    "adapters/link_intake/tests/fixtures/x/video.mp4": "b8ec3fd7089905c433de679bf860abc1037aff2881f7b8321ef71511c5177ffe",
+    "deploy/hermes/feishu_icons/binance.png": "5f5e16b619ee77eb5c1a59be9e4aa48de6fc6d771a74de24aab3a27f328fb7d4",
+    "deploy/hermes/feishu_icons/github.png": "7a219019ca9990c7407134b3150edf97c5b89260edafad403b8cbd416aecefdf",
+    "deploy/hermes/feishu_icons/gmail.png": "ee2f486ebce2de06571a8cd8183d3c8a0897448f35f4e19a1ebcc58ae415edbb",
+    "deploy/hermes/feishu_icons/google-calendar.png": "2f6af33e539a2768ef96ad5244161a6554dcbc9a4c1b279b69bd70c89117cda3",
+    "deploy/hermes/feishu_icons/google-drive.png": "f03414ae934eab6550921396d0958a9e6a01ba7951d36335ff385dad7884b5ec",
+    "deploy/hermes/feishu_icons/moodle.png": "68b4e360ccdd3ecec0e31b70ee144033e818a6b3921150c143be5610f22b5ff9",
+    "infra/data/gfw.list": "72d5f97cb3adedd7ef632962effda4aa3b9953da20427cd6050d55d1184de5ea"
+  },
+  "public_network_addresses": [
+    "1.1.1.1",
+    "1.0.0.1",
+    "8.8.8.8",
+    "8.8.4.4",
+    "9.9.9.9",
+    "149.112.112.112",
+    "223.5.5.5",
+    "223.6.6.6",
+    "119.29.29.29",
+    "208.67.222.222",
+    "208.67.220.220"
+  ],
+  "replacement_patterns": [
+    {
+      "pattern": "(?<![利湿浸滋圆温光丰红])润(?![色滑泽])",
+      "replacement": "用户"
+    }
+  ],
+  "replacements": {
+    "/Users/run176504": "/home/mimi",
+    "Jeon": "user",
+    "Jeon 的秘书小姐": "Mimi assistant",
+    "cli_aa36035dfcf8de14": "cli_example_1",
+    "cli_aa3f913129219e15": "cli_example_2",
+    "cli_version_unavailable": "cli_example_3",
+    "mor765504": "source-user",
+    "mor765504-gif": "source-owner",
+    "mor765504@gmail.com": "user@example.invalid",
+    "on_demand_service": "on_example_4",
+    "on_memory_write": "on_example_5",
+    "on_pre_compress": "on_example_6",
+    "on_session_reset": "on_example_7",
+    "on_session_start": "on_example_8",
+    "on_session_switch": "on_example_9",
+    "on_turn_complete": "on_example_10",
+    "run176504": "local-user",
+    "runcaihub.com": "mimi.example.invalid",
+    "www-form-urlencoded": "wwexample_11",
+    "「润」": "「用户」",
+    "一哲": "partner",
+    "润。": "用户。",
+    "润先生": "user",
+    "润本人": "the user",
+    "润的": "用户的",
+    "润，": "用户，",
+    "润：": "用户："
+  },
+  "reviewed_synthetic_literals": {
+    "adapters/capability_contracts/mapping.py": [
+      "unavailable"
+    ],
+    "adapters/capability_contracts/tests/test_contracts.py": [
+      "unavailable"
+    ],
+    "adapters/intelligence/tests/test_azure.py": [
+      "synthetic\\rkey"
+    ],
+    "adapters/intelligence/tests/test_codex.py": [
+      "refresh-1"
+    ],
+    "adapters/intelligence/tests/test_stdio_env.py": [
+      "ambient-secret"
+    ],
+    "adapters/intelligence/tests/test_transport.py": [
+      "Bearer synthetic-secret"
+    ],
+    "adapters/mimi_desk/test_delegated_ingress.py": [
+      "default-profile-test-key"
+    ],
+    "adapters/mimi_desk/test_snapshot_route.py": [
+      "default-key-only"
+    ],
+    "adapters/multimodal/tests/test_filetrans.py": [
+      "Bearer synthetic",
+      "ss://temporary/synthetic/"
+    ],
+    "adapters/p34_host/tests/test_document_readback.py": [
+      "Bearer dedicated-token",
+      "dedicated-token"
+    ],
+    "adapters/resources/tests/test_stdio_startup.py": [
+      "must-not-leak"
+    ],
+    "adapters/secretary_school/tests/test_preflight.py": [
+      "secret-openrouter-marker"
+    ],
+    "adapters/tests/test_gcal_projection.py": [
+      "different-synthetic-credential"
+    ],
+    "adapters/workbuddy/tests/test_auth.py": [
+      "new-synthetic-access",
+      "new-synthetic-refresh"
+    ],
+    "attendance/extractor/tests/test_database.py": [
+      "postgresql://u:p@",
+      "postgresql://u:user@"
+    ],
+    "bridge/test_bridge.py": [
+      "unused-by-bridge"
+    ],
+    "core/assisthub_core/tools/attendance.py": [
+      "Bearer %s"
+    ],
+    "core/tests/test_travel_contracts.py": [
+      "Bearer private"
+    ],
+    "db/README.md": [
+      "postgresql://assisthub_owner:...@"
+    ],
+    "db/migrate.py": [
+      "postgresql://assisthub_owner:...@"
+    ],
+    "db/tests/test_core_schema.py": [
+      "postgresql://assisthub_owner:...@"
+    ],
+    "deploy/gha/tests/test_mimi_wire_multimodal.py": [
+      "+self.secret+"
+    ],
+    "deploy/hermes/secretary-school/WIRE-MULTIMODAL.md": [
+      "ss://`"
+    ],
+    "deploy/mimi_cli/tests/test_public_extract.py": [
+      "-----BEGIN PRIVATE KEY-----"
+    ],
+    "docs/history/superpowers-specs/2026-09-16-local-postgres-migration-design.md": [
+      "postgresql://<role>:<pw>@"
+    ],
+    "docs/plans/2026-10-17-wecom-migration/PLAN.md": [
+      "ss://openws.work.weixin.qq.com`，凭证是"
+    ],
+    "infra/scripts/subs.py": [
+      "hysteria2://{quote(identity[",
+      "ss://{b64(",
+      "vless://{uuid}@{host}:8445?encryption=none&security=reality"
+    ],
+    "infra/tests/fixtures/legacy_subs_baseline.py": [
+      "hysteria2://{quote(u[",
+      "ss://{b64(",
+      "vless://{uuid}@{host}:8445?encryption=none&security=reality"
+    ],
+    "infra/tests/fixtures/stage_one_subs_baseline.py": [
+      "hysteria2://{quote(u[",
+      "ss://{b64(",
+      "vless://{uuid}@{host}:8445?encryption=none&security=reality"
+    ],
+    "infra/tests/test_security_policy.py": [
+      "pass-u1-long"
+    ],
+    "infra/tests/test_v2_transport.py": [
+      "DUMMY bad\\nSECRET"
+    ],
+    "ops/tests/test_collect.py": [
+      "postgresql://user:secret@"
+    ],
+    "sre/tests/test_collect.py": [
+      "hysteria2://pw%2Fx@h.example:443/?sni=h.example#HK-HY2",
+      "hysteria2://pw@h.example:443/?sni=h.example&obfs=salamander&obfs-password=OB%2FFS#HK-HY2",
+      "vless://11111111-1111-4111-8111-111111111111@1.2.3.4:8445?encryption=none&security=reality",
+      "vless://11111111-1111-4111-8111-111111111111@192.0.2.10:8445?encryption=none&security=reality"
+    ],
+    "sre/tests/test_redact.py": [
+      "-----BEGIN OPENSSH PRIVATE KEY-----",
+      "/etc/assisthub-core/core.env",
+      "GOCSPX-abcdefghijkl",
+      "HY2PASSWORDHY2",
+      "Kq8vT2mN5pR7wX1z",
+      "UPSTREAMPW123",
+      "obfs-pass-0123456789",
+      "postgres://app:Pg-pass-2026@",
+      "sk-abcdefghijklmnopqrstuvwx"
+    ]
+  },
+  "source_repository": "mor765504-gif/assisthub",
+  "version": 1
+}
