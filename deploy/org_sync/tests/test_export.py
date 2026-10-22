@@ -171,6 +171,14 @@ class ExportTests(FixtureCase):
         with self.assertRaises(ex.Refusal):
             privacy.scan('Historical server: '+address)
 
+    def test_private_deployment_address_regex_form_is_also_redacted(self):
+        policy = json.loads((ex.HERE/'private-policy.json').read_text())
+        private = r'23\.27\.96\.243'
+        privacy = ex.Privacy(policy)
+        self.assertEqual(privacy.sanitize(private), r'192\.0\.2\.10')
+        with self.assertRaises(ex.Refusal):
+            privacy.scan(private)
+
     def test_placeholder_credentials_preserved(self):
         self.put('core/config.py', 'api_key = "${API_KEY}"\npassword = "example-password"\n')
         self.run_export()
