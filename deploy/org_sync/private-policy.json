@@ -213,6 +213,7 @@
   "replacements": {
     "/Users/run176504": "/home/mimi",
     "23.27.96.243": "192.0.2.10",
+    "23\\.27\\.96\\.243": "192\\.0\\.2\\.10",
     "Jeon": "user",
     "Jeon 的秘书小姐": "Mimi assistant",
     "cli_aa36035dfcf8de14": "cli_example_1",
