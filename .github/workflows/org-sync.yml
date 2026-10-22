@@ -33,6 +33,15 @@ jobs:
           ref: main
           path: source
           persist-credentials: false
+      - name: Install job-local pinned GitHub CLI
+        run: |
+          gh_root="$(mktemp -d "$RUNNER_TEMP/org-sync-gh.XXXXXX")"
+          curl --fail --location --silent --show-error --retry 3 \
+            https://github.com/cli/cli/releases/download/v2.103.0/gh_2.103.0_macOS_arm64.zip \
+            --output "$gh_root/gh.zip"
+          printf '%s  %s\n' 54be566e9f614bea5de8021e95b9ad33dfee3b9d2ea120c9c294c00defaa5014 "$gh_root/gh.zip" | shasum -a 256 --check -
+          unzip -q "$gh_root/gh.zip" -d "$gh_root"
+          echo "$gh_root/gh_2.103.0_macOS_arm64/bin" >> "$GITHUB_PATH"
       - name: Check out organization target
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
