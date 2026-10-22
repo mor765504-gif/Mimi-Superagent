@@ -147,7 +147,7 @@ class Privacy:
             raise Refusal('invalid source repository')
 
     def email_public(self, value):
-        return email_example(value) or value in self.policy.get('public_attribution_emails', [])
+        return email_example(value) or value in self.policy.get('public_attribution_emails', []) or value in self.policy.get('public_example_emails', [])
 
     def ip_public(self, value):
         return public_ip(value) or value in self.policy.get('public_network_addresses', [])
@@ -224,6 +224,8 @@ def excluded(name, policy):
     # Keep generic tests/templates and session/evidence/profile implementation code.
     if name in REPLACED:
         return True
+    if name in policy.get('public_binary_fixtures', {}):
+        return False
     patterns = EXCLUDES + tuple(policy.get('exclude_patterns', []))
     if PurePosixPath(name).name in ('.env.example', '.env.sample', '.env.template'):
         patterns = tuple(p for p in patterns if p != '**/.env.*')
