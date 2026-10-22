@@ -29,6 +29,8 @@
     "adapters/link_intake/tests/fixtures/douyin/cover.jpg": "9b616590a4eb0c185c040e13289ebfbb006ed4721453dbc3f030f965d53c366e",
     "adapters/link_intake/tests/fixtures/douyin/cover.png": "b1ff9c8ea3a780bad09b346c423d2d0e46815926879b18e841d928376a946640",
     "adapters/link_intake/tests/fixtures/douyin/cover.webp": "5511cad2c0368f8d1d157c6853df1a371b70dae9a5c1c2efdfc4d88282b6a5af",
+    "adapters/link_intake/tests/fixtures/douyin/public-shell-20261013-source.json": "d776ba61bd4dacd03feccead22a8dc17995efbb5939ed8feb68bdb2ed3507958",
+    "adapters/link_intake/tests/fixtures/douyin/public-shell-20261013.html": "10f9aa746ee405c2b71b15fc97e2a9dd3ae508cc8e2cddd94e7069e1c65d459e",
     "adapters/link_intake/tests/fixtures/douyin/video.mp4": "0540e3b900bd0a5d53b7390376d0c0ffb025cdfcb652738f487fdae0a0ed3d70",
     "adapters/link_intake/tests/fixtures/instagram/original.mp4": "e9ed6d3da55af9882ee983c0fcfe6ec6d5eebd68bdc04b5457c0d86218c634fd",
     "adapters/link_intake/tests/fixtures/instagram/original.png": "b1ff9c8ea3a780bad09b346c423d2d0e46815926879b18e841d928376a946640",

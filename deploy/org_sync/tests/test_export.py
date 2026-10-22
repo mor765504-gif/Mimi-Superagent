@@ -157,6 +157,10 @@ class ExportTests(FixtureCase):
         with self.assertRaises(ex.Refusal):
             privacy.scan(privacy.sanitize(secret_url))
 
+    def test_neutral_card_preserves_example_cardinality(self):
+        card = json.loads((ex.HERE/'templates/card.json').read_text())['data']
+        self.assertEqual(card['mes_example'].count('<START>'), len(card['extensions']['assisthub']['examples']))
+
     def test_placeholder_credentials_preserved(self):
         self.put('core/config.py', 'api_key = "${API_KEY}"\npassword = "example-password"\n')
         self.run_export()

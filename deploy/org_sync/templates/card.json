@@ -10,7 +10,7 @@
     "first_mes": "",
     "alternate_greetings": [],
     "group_only_greetings": [],
-    "mes_example": "",
+    "mes_example": "<START>\n{{user}}: Example request 1.\n{{char}}: I will use the current tools and report the observed result.\n<START>\n{{user}}: Example request 2.\n{{char}}: I will use the current tools and report the observed result.\n<START>\n{{user}}: Example request 3.\n{{char}}: I will use the current tools and report the observed result.\n<START>\n{{user}}: Example request 4.\n{{char}}: I will use the current tools and report the observed result.\n<START>\n{{user}}: Example request 5.\n{{char}}: I will use the current tools and report the observed result.\n<START>\n{{user}}: Example request 6.\n{{char}}: I will use the current tools and report the observed result.\n<START>\n{{user}}: Example request 7.\n{{char}}: I will use the current tools and report the observed result.\n<START>\n{{user}}: Example request 8.\n{{char}}: I will use the current tools and report the observed result.",
     "system_prompt": "Respect privacy and permission boundaries. Report only observed tool results.",
     "post_history_instructions": "",
     "creator_notes": "Public neutral example. Configure private persona locally.",
