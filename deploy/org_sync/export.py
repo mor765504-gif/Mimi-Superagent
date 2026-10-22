@@ -47,6 +47,8 @@ EXCLUDES = (
 )
 REPLACED = {
     'README.md': 'README.md',
+    '.org-sync-fixtures/legacy-persona-profiles.json': 'legacy-profiles.json',
+    'docs/release/ORG_SYNC.md': 'ORG_SYNC.md',
     'deploy/hermes/persona/card.json': 'card.json',
     'deploy/hermes/persona/profiles.json': 'profiles.json',
     'deploy/hermes/persona/runtime.yaml': 'runtime.yaml',
@@ -154,7 +156,7 @@ class Privacy:
         if not self.source_repo:
             return text
         # Owner login is allowed exclusively within exact source GitHub URLs.
-        pattern = r'https://github\.com/' + re.escape(self.source_repo) + r'(?:/[A-Za-z0-9_./?#=&%+~:-]*)?(?![\w.-])'
+        pattern = r'https://github\.com/' + re.escape(self.source_repo) + r'(?=$|[/#?\s<>"\x27`\\)\]])'
         return re.sub(pattern, 'https://github.com/source/project', text)
 
     def sanitize(self, text):
@@ -163,10 +165,11 @@ class Privacy:
         def protect(m):
             value = m.group()
             if self.source_repo and (value == 'https://github.com/'+self.source_repo or
-                                     value.startswith('https://github.com/'+self.source_repo+'/')):
+                                     any(value.startswith('https://github.com/'+self.source_repo+suffix) for suffix in ('/', '?', '#', ')', ']'))):
                 marker = '\x01PROVENANCE' + str(len(urls)) + '\x02'
-                urls[marker] = value
-                return marker
+                prefix = 'https://github.com/' + self.source_repo
+                urls[marker] = prefix
+                return marker + value[len(prefix):]
             return value
         text = URL.sub(protect, text)
         for old in sorted(self.replacements, key=lambda s: (-len(s), s)):
@@ -368,6 +371,11 @@ def export(source, destination, sha, progress, policy, names=None, source_date=N
                     if not any(x in match.group().lower() for x in ('example.', '.invalid', '${', '<')):
                         raise Refusal('subscription URL')
                 text = privacy.sanitize(raw)
+                if name == 'adapters/flight_compare/tests/test_profile.py':
+                    historical = "subprocess.check_output(['git','show',f'{BASE}:deploy/hermes/persona/profiles.json'],cwd=ROOT)"
+                    if historical not in text:
+                        raise Refusal('legacy profile test needs explicit portable review')
+                    text = text.replace(historical, "(ROOT/'.org-sync-fixtures/legacy-persona-profiles.json').read_bytes()")
                 privacy.scan(text, name)
                 counts['sanitized'] += int(text != raw)
                 data = text.encode('utf-8')

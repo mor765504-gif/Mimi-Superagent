@@ -1,45 +1,139 @@
 {
-  "schema_version": 1,
-  "profiles": {
-    "default": {
-      "character_id": "mimi",
-      "mode_id": "secretary",
-      "include_entry_ids": [],
-      "role_source": null,
-      "capability_contract_ref": "local configuration required",
-      "planner_enabled": false
-    },
-    "maint": {
-      "character_id": "mimi",
-      "mode_id": "maintenance",
-      "include_entry_ids": [],
-      "role_source": null,
-      "capability_contract_ref": "local configuration required",
-      "planner_enabled": false
-    },
-    "link-intake": {
-      "character_id": "mimi",
-      "mode_id": "link_intake",
-      "include_entry_ids": [],
-      "role_source": null,
-      "capability_contract_ref": "local configuration required",
-      "planner_enabled": false
-    },
-    "frugal": {
-      "character_id": "mimi",
-      "mode_id": "frugal",
-      "include_entry_ids": [],
-      "role_source": null,
-      "capability_contract_ref": "local configuration required",
-      "planner_enabled": false
-    },
-    "school": {
-      "character_id": "mimi",
-      "mode_id": "school",
-      "include_entry_ids": [],
-      "role_source": null,
-      "capability_contract_ref": "local configuration required",
-      "planner_enabled": false
-    }
+ "schema_version": 1,
+ "profiles": {
+  "default": {
+   "character_id": "mimi",
+   "mode_id": "secretary",
+   "include_entry_ids": [
+    "style-00",
+    "style-01",
+    "style-02",
+    "style-03",
+    "style-04",
+    "style-05",
+    "style-06",
+    "style-07",
+    "style-08",
+    "style-09",
+    "ctx-time",
+    "soul-v2-ex01",
+    "soul-v2-ex02",
+    "soul-v2-ex03",
+    "soul-v2-ex04",
+    "soul-v2-ex05",
+    "soul-v2-ex06",
+    "soul-v2-ex07",
+    "soul-v2-ex08"
+   ],
+   "role_source": null,
+   "capability_contract_ref": "state/vps:state/apps/hermes/default/config.yaml",
+   "planner_enabled": false
+  },
+  "maint": {
+   "character_id": "mimi",
+   "mode_id": "maintenance",
+   "include_entry_ids": [
+    "style-00",
+    "style-01",
+    "style-02",
+    "style-03",
+    "style-04",
+    "style-05",
+    "style-06",
+    "style-07",
+    "style-08",
+    "style-09",
+    "ctx-time",
+    "soul-v2-ex01",
+    "soul-v2-ex02",
+    "soul-v2-ex03",
+    "soul-v2-ex04",
+    "soul-v2-ex05",
+    "soul-v2-ex06",
+    "soul-v2-ex07",
+    "soul-v2-ex08",
+    "mode-maint-head",
+    "mode-maint-suit",
+    "mode-maint-tease",
+    "maint-v2-ex01",
+    "maint-v2-ex02",
+    "maint-v2-ex03",
+    "maint-v2-ex04"
+   ],
+   "role_source": "sre/persona/ROLE.md",
+   "capability_contract_ref": "sre/persona/ROLE.md",
+   "examples_header": "## 说话方式示范\n\n同样只示范语气，不是真实记录。括号里的\"前提\"必须真的成立。",
+   "planner_enabled": false
+  },
+  "link-intake": {
+   "character_id": "mimi",
+   "mode_id": "link_intake",
+   "include_entry_ids": [
+    "style-00",
+    "style-01",
+    "style-02",
+    "style-03",
+    "style-04",
+    "style-05",
+    "style-06",
+    "style-07",
+    "style-08",
+    "style-09",
+    "ctx-time",
+    "soul-v2-ex01",
+    "soul-v2-ex02",
+    "soul-v2-ex03",
+    "soul-v2-ex04",
+    "soul-v2-ex05",
+    "soul-v2-ex06",
+    "soul-v2-ex07",
+    "soul-v2-ex08",
+    "link-v2-ex01",
+    "link-v2-ex02"
+   ],
+   "role_source": "deploy/hermes/link-intake/ROLE.md",
+   "capability_contract_ref": "deploy/hermes/link-intake/ROLE.md",
+   "examples_header": "## 说话方式示范\n\n同样只示范语气，不是真实记录。括号里的\"前提\"必须真的成立。",
+   "planner_enabled": false
+  },
+  "frugal": {
+   "character_id": "mimi",
+   "mode_id": "frugal",
+   "include_entry_ids": [
+    "style-00",
+    "style-01",
+    "style-02",
+    "style-03",
+    "style-04",
+    "style-05",
+    "style-06",
+    "style-07",
+    "style-08",
+    "style-09",
+    "ctx-time",
+    "soul-v2-ex01",
+    "soul-v2-ex02",
+    "soul-v2-ex03",
+    "soul-v2-ex04",
+    "soul-v2-ex05",
+    "soul-v2-ex06",
+    "soul-v2-ex07",
+    "soul-v2-ex08",
+    "frugal-mode",
+    "frugal-price-example",
+    "frugal-choice-example"
+   ],
+   "role_source": "deploy/hermes/frugal/ROLE.md",
+   "capability_contract_ref": "deploy/hermes/frugal/ROLE.md",
+   "planner_enabled": false
+  },
+  "school": {
+   "character_id": "mimi",
+   "mode_id": "school",
+   "include_entry_ids": [],
+   "role_source": "deploy/hermes/secretary-school/ROLE.md",
+   "capability_contract_ref": "deploy/hermes/secretary-school/config.sample.yaml",
+   "planner_enabled": false
   }
+ }
 }

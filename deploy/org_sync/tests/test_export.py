@@ -145,6 +145,18 @@ class ExportTests(FixtureCase):
         with self.assertRaises(ex.Refusal):
             self.run_export('new-secret', policy=policy)
 
+    def test_source_provenance_only_exempts_repository_prefix(self):
+        value = 'https://github.com/private-owner/project/blob/main/alice-machine.md?name=Alice Private'
+        privacy = ex.Privacy(POLICY)
+        cleaned = privacy.sanitize(value)
+        self.assertIn('https://github.com/private-owner/project/', cleaned)
+        self.assertNotIn('alice-machine', cleaned)
+        self.assertNotIn('Alice Private', cleaned)
+        privacy.scan(cleaned)
+        secret_url = 'https://github.com/private-owner/project?token=gh' + 'p_' + 'a1B2'*10
+        with self.assertRaises(ex.Refusal):
+            privacy.scan(privacy.sanitize(secret_url))
+
     def test_placeholder_credentials_preserved(self):
         self.put('core/config.py', 'api_key = "${API_KEY}"\npassword = "example-password"\n')
         self.run_export()
