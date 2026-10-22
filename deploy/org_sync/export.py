@@ -323,6 +323,13 @@ def export(source, destination, sha, progress, policy, names=None, source_date=N
     if parent == source or source in parent.parents:
         raise Refusal('destination inside source')
     privacy = Privacy(policy)
+    if names is None:
+        actual = subprocess.check_output(['git', '-C', str(source), 'rev-parse', 'HEAD'], text=True).strip()
+        if actual != sha:
+            raise Refusal('source checkout does not match declared SHA')
+        for args in (['diff', '--quiet'], ['diff', '--cached', '--quiet']):
+            if subprocess.run(['git', '-C', str(source), *args], capture_output=True).returncode:
+                raise Refusal('source tracked files are not clean')
     paths = tracked_paths(source, names)
     if source_date is None and isinstance(progress, list) and names is None:
         source_date = subprocess.check_output(['git', '-C', str(source), 'show', '-s', '--format=%cI', sha], text=True).strip()
