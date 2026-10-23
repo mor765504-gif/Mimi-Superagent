@@ -12,7 +12,7 @@ Environment:
                                    the existing Lark app (same names Hermes uses);
                                    FEISHU_DOMAIN defaults to lark. Never printed.
 
-Exit codes: 0 ok (including delivery-unknown, which the next run retries); 1 a delivery
+Exit codes: 0 ok (including delivery-unknown; WeCom recovery only reconciles); 1 a delivery
 was rejected; 2 bad configuration.
 """
 from __future__ import annotations
@@ -253,16 +253,53 @@ def _brief_retry_blocked(date, test, outcome, reason):
 
 def _prune_briefs(briefs, protected=()):
     for key in sorted(briefs)[:-MAX_BRIEF_RECORDS]:
-        if key not in protected and briefs[key].get("outcome") not in ("pending", "unknown"):
+        if key not in protected and briefs[key].get("outcome") not in ("pending", "queued", "unknown"):
             del briefs[key]
+
+
+def _reconcile_wecom_brief(state, record, lark, now, test):
+    from adapters.notify.receipts import iter_receipts, read_receipt, successful_receipt
+    mid = record.get('outbox_id') or record.get('message_id')
+    outcome, detail, remote = 'unknown', 'outbox_receipt_unverified', None
+    try:
+        if mid is None:
+            # A crash after enqueue but before saving its UUID still retains
+            # the original logical key. Only reconcile one exact terminal row.
+            matches = [row for row in iter_receipts(lark.spool_dir, source=lark.source)
+                       if row.get('to') == 'owner' and row.get('dedupe_key') == record['uuid']]
+            if len(matches) != 1:
+                raise ValueError('outbox_locator_unknown')
+            mid = matches[0]['id']
+        row = read_receipt(mid, lark.spool_dir)
+        ack = successful_receipt(mid, lark.spool_dir,
+            expected={'to':'owner', 'source':lark.source, 'dedupe_key':record['uuid']})
+        if ack is not None:
+            outcome, detail, remote = 'ok', None, ack['remote_receipt_id']
+        elif row is None:
+            outcome, detail = 'queued', 'outbox_pending'
+        elif row['status'] in ('failed', 'rejected'):
+            outcome, detail = 'rejected', 'outbox_' + row['status']
+        else:
+            outcome, detail = 'unknown', 'outbox_delivery_unknown'
+    except (ValueError, OSError, TypeError):
+        pass
+    record.update(outcome=outcome, at=now.isoformat(), detail=detail,
+                  outbox_id=mid, message_id=remote)
+    if not test and outcome == 'ok' and record['revision'] is not None:
+        state.setdefault('brief_last_success', {})[record['chat_id']] = {
+            'revision':record['revision'], 'message_id':remote,
+            'date':record['date'], 'at':now.isoformat()}
+    _record(state, now, 'brief_test' if test else 'brief', outcome, remote, detail, record.get('as_of'))
+    return {'brief':outcome, 'date':record['date'], 'test':test,
+            'core':record.get('core', 'unknown'), 'material_change':record.get('material_change')}
 
 
 def run_brief(core, lark, store, chat_id, now=None, test=False):
     """One scheduled daily brief per target/date, independent of material revision.
 
     Persist card/revision/target/UUID and the original one-hour interval before
-    the effect. Unknown/crash recovery replays that binding only inside the
-    original interval. Tests have separate pending state and never
+    the effect. Lark unknown/crash recovery replays that binding only inside the
+    original interval; WeCom only looks up its queued intent. Tests have separate pending state and never
     advance normal success. Core receives no delivery-state/model arguments.
     """
     lark = as_notifier(lark, chat_id=chat_id)
@@ -287,7 +324,7 @@ def run_brief(core, lark, store, chat_id, now=None, test=False):
         else:
             primary = briefs.get(date)
             if primary and primary.get("chat_id") != chat_id:
-                if primary.get("outcome") in ("pending", "unknown"):
+                if primary.get("outcome") in ("pending", "queued", "unknown"):
                     return _brief_reconcile(date, test, "pending_target_unbound_or_changed")
                 if not primary.get("chat_id") and primary.get("outcome") == "ok":
                     return _brief_reconcile(date, test, "legacy_success_target_unbound")
@@ -296,6 +333,21 @@ def run_brief(core, lark, store, chat_id, now=None, test=False):
             record = records.get(key)
 
         outcome = (record or {}).get("outcome")
+        if is_wecom(lark) and record:
+            # Upgrade legacy "ok/outbox_enqueued" without retaining its false
+            # success revision. Queue ids are only locators for reconciliation.
+            if record.get('detail') == 'outbox_enqueued':
+                record['outbox_id'] = record.get('outbox_id') or record.get('message_id')
+                outcome = record['outcome'] = 'queued'
+                previous = state.get('brief_last_success', {}).get(chat_id, {})
+                if previous.get('message_id') == record['outbox_id']:
+                    state['brief_last_success'].pop(chat_id, None)
+            if outcome in ('queued', 'pending', 'unknown', 'rejected'):
+                if not _bound_brief(record, chat_id, test):
+                    return _brief_reconcile(date, test, 'pending_original_binding_unavailable')
+                result = _reconcile_wecom_brief(state, record, lark, now, test)
+                store.save(state)
+                return result
         if outcome in ("pending", "unknown", "rejected"):
             if not _bound_brief(record, chat_id, test):
                 return _brief_reconcile(date, test, "pending_original_binding_unavailable")
@@ -370,7 +422,7 @@ def run_brief(core, lark, store, chat_id, now=None, test=False):
                           if is_wecom(lark) else lark.send_card(record["card"], to="chat:"+record["chat_id"], dedupe_key=record["uuid"]))
             if not _nonblank(message_id):
                 raise LarkUnknown("send response has no nonblank message_id")
-            outcome, detail = "ok", "outbox_enqueued" if is_wecom(lark) else None
+            outcome, detail = ("queued", "outbox_enqueued") if is_wecom(lark) else ("ok", None)
         except (KeyError, TypeError):
             # Existing LarkClient indexes code-0 data.message_id. Missing/null data
             # is uncertain delivery, not success or a safe new UUID/body request.
@@ -381,6 +433,9 @@ def run_brief(core, lark, store, chat_id, now=None, test=False):
             message_id, outcome, detail = None, "rejected", str(exc)
         _record(state, now, kind, outcome, message_id, detail, record.get("as_of"))
         record.update(outcome=outcome, at=now.isoformat(), message_id=message_id, detail=detail)
+        if is_wecom(lark):
+            record['outbox_id'] = message_id
+            record['message_id'] = None
         if not test and outcome == "ok" and record["revision"] is not None:
             state.setdefault("brief_last_success", {})[record["chat_id"]] = {
                 "revision": record["revision"], "message_id": message_id,

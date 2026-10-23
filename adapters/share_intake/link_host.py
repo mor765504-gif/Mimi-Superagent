@@ -224,7 +224,36 @@ class LinkHost:
             return dict(action='refused', reason='current_release_authority_unavailable',
                         dispatched=False, receipt=None)
         plan = recovery_plan(binding, receipts=journal, authority=authority)
+        from adapters.notify.outbox import WecomOutboxNotifier
+        sender = share.channels[channel][0]
+        queued = isinstance(sender, WecomOutboxNotifier)
+
+        def reconcile(dispatched=False):
+            from adapters.notify.receipts import successful_receipt
+            try:
+                row = journal.lookup(binding)
+                if not row.get('outbox_complete') or not row.get('outbox'):
+                    raise ValueError('outbox_dispatch_incomplete')
+                acknowledgements = [successful_receipt(item['id'], sender.spool_dir,
+                    expected={'to': destination, 'source': sender.source,
+                              'envelope_sha256': item['sha256']}) for item in row['outbox']]
+                if not all(acknowledgements):
+                    return dict(action='reconcile', reason='outbox_pending_or_unknown',
+                                dispatched=dispatched, receipt=None)
+                receipt_id = acknowledgements[-1]['remote_receipt_id']
+                journal.confirm(binding, receipt_id, outbox=row['outbox'], outbox_complete=True)
+                return dict(action='report_confirmed', reason=None, dispatched=dispatched,
+                            receipt=journal.lookup(binding))
+            except Exception:
+                return dict(action='reconcile', reason='outbox_receipt_unverified',
+                            dispatched=dispatched, receipt=None)
+
         if plan['action'] != 'ready':
+            if queued and (plan['action'] == 'reconcile' or
+                    plan['action'] == 'report_confirmed' and not plan['receipt'].get('outbox_complete')):
+                # Legacy journals confirmed the queue UUID. Without the bound
+                # terminal ACK evidence they remain lookup-only, never success.
+                return reconcile()
             return plan
         dispatched = False
         try:
@@ -236,10 +265,14 @@ class LinkHost:
             # Only trusted ShareIntake assembly supplies this callback, for the
             # same configured channel/key. It shares this one logical receipt
             # even when the transport needs a companion plus an action card.
-            receipt_id = (dispatch() if dispatch is not None
-                          else share._send(channel, card, request_uuid))
+            kwargs = {'release': (binding, journal)} if queued else {}
+            receipt_id = (dispatch(**kwargs) if dispatch is not None
+                          else share._send(channel, card, request_uuid, **kwargs))
             if not isinstance(receipt_id, str) or not receipt_id.strip():
                 raise RuntimeError('delivery_outcome_unknown')
+            if queued:
+                journal.seal_outbox(binding, receipt_id)
+                return reconcile(dispatched=True)
             journal.confirm(binding, receipt_id)
         except Exception as exc:
             reason = type(exc).__name__
