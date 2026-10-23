@@ -74,6 +74,7 @@ MIGRATIONS = [
     (17, SCHEMA_DIR / "schema_v17.sql"),
     (18, SCHEMA_DIR / "schema_v18.sql"),
     (19, SCHEMA_DIR / "schema_v19.sql"),
+    (20, SCHEMA_DIR / "schema_v20.sql"),
 ]
 
 

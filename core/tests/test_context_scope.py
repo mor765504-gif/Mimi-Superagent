@@ -123,8 +123,8 @@ class ContextScopeTests(unittest.TestCase):
         self.assertEqual(self.read(), [updated['context']])
         self.assertEqual(self.store.conn.execute('SELECT COUNT(*) FROM context_events').fetchone()[0], 2)
 
-    def test_unlogged_nondefault_payload_fails_closed_even_on_exact_replay(self):
-        # Events omit these fields: the current item is not evidence of the original request.
+    def test_nondefault_payload_exact_replay_is_already_recorded(self):
+        # Every field is committed from the request, independently of the current row.
         for field, value in (('domain', 'study'), ('importance', 'high'),
                              ('valid_until', '2026-10-10'), ('source', 'hermes:mimi_memory'),
                              ('source_ref', 'synthetic-ref')):
@@ -134,7 +134,7 @@ class ContextScopeTests(unittest.TestCase):
                 self.assertTrue(first['applied'])
                 events = self.store.conn.execute('SELECT * FROM context_events').fetchall()
                 replay = self.write(**args)
-                self.assertEqual((replay['applied'], replay['reason']), (False, 'idempotency_conflict'))
+                self.assertEqual((replay['applied'], replay['reason']), (False, 'already_recorded'))
                 self.assertEqual(replay['context'], first['context'])
                 self.assertEqual(self.store.conn.execute('SELECT * FROM context_events').fetchall(), events)
 
@@ -273,6 +273,78 @@ class ContextScopeTests(unittest.TestCase):
         self.assertEqual(self.store.conn.execute('PRAGMA foreign_key_check').fetchall(), [])
 
 
+class ContextReplayCommitmentTests(unittest.TestCase):
+    setUp = ContextScopeTests.setUp
+    write = ContextScopeTests.write
+    def state(self):
+        return ([tuple(r) for r in self.store.conn.execute('SELECT * FROM context_items ORDER BY context_id')],
+                [tuple(r) for r in self.store.conn.execute('SELECT * FROM context_events ORDER BY id')],
+                context.get_memory_snapshot(self.store.conn, owner_ref='alice', scope='shared', now=NOW))
+
+    def test_complete_original_payload_survives_restart_later_update_and_withdrawal(self):
+        args = dict(subject_key='subject', summary=' original  fact ', domain='study', importance='high',
+                    lifecycle='stable', valid_until='2030-10-10T08:00:00+08:00', source='hermes:mimi_memory',
+                    source_ref='synthetic-ref', expected_version=0, expected_scope_revision='0', request_key='original')
+        self.assertTrue(self.write(**args)['applied'])
+        digest = context.request_digest('upsert_context', args, owner_ref='alice', scope='shared')
+        self.store.close()
+        self.store = Store(self.root/'db', self.root/'blobs')
+        before = self.state()
+        normalized = dict(args, subject_key=' SUBJECT ', summary='original\nfact', valid_until='2030-10-10T00:00:00Z')
+        self.assertEqual(self.write(**normalized)['reason'], 'already_recorded')
+        mutations = dict(subject_key='other', summary='other', domain='work', importance='low', lifecycle='active',
+                         valid_until='2031-10-10', source='other', source_ref='other',
+                         expected_version=1, expected_scope_revision='1')
+        for field, value in mutations.items():
+            with self.subTest(field=field):
+                self.assertEqual(self.write(**dict(args, **{field:value}))['reason'], 'idempotency_conflict')
+                self.assertEqual(self.state(), before)
+        self.assertEqual(context.replay_status(self.store.conn, 'original', digest, owner_ref='alice', scope='shared'),
+                         {'state':'recorded'})
+        for owner, scope in (('bob', 'shared'), ('alice', 'working:t')):
+            self.assertEqual(context.replay_status(self.store.conn, 'original', digest, owner_ref=owner, scope=scope),
+                             {'state':'unknown'})
+        self.assertTrue(self.write(summary='later fact', expected_version=1, request_key='later')['applied'])
+        before = self.state()
+        self.assertEqual(self.write(**args)['reason'], 'already_recorded')
+        self.assertEqual(self.write(**dict(args, summary='later fact'))['reason'], 'idempotency_conflict')
+        self.assertEqual(self.state(), before)
+        self.store.command('withdraw_context', dict(subject_key='subject', expected_version=2, request_key='forget'),
+                           NOW, owner_ref='alice')
+        self.store.close()
+        self.store = Store(self.root/'db', self.root/'blobs')
+        before = self.state()
+        replay = self.write(**args)
+        self.assertEqual((replay['applied'], replay['reason']), (False, 'withdrawn'))
+        self.assertEqual(replay['context']['version'], 3)
+        self.assertNotIn('original fact', str(before))
+        self.assertEqual(context.replay_status(self.store.conn, 'original', digest, owner_ref='alice', scope='shared'),
+                         {'state':'conflict'})
+        self.assertEqual(self.state(), before)
+
+    def test_close_and_forget_compare_full_original_cas_after_restart(self):
+        for operation in ('close_context', 'withdraw_context'):
+            with self.subTest(operation=operation):
+                self.write(subject_key=operation)
+                args = dict(subject_key=operation, expected_version=1,
+                            expected_scope_revision=context.get_memory_snapshot(
+                                self.store.conn, owner_ref='alice', scope='shared', now=NOW)['scope_revision'],
+                            request_key=operation)
+                first = self.store.command(operation, args, NOW, owner_ref='alice')
+                self.assertTrue(first['applied'])
+                self.store.close()
+                self.store = Store(self.root/'db', self.root/'blobs')
+                before = self.state()
+                self.assertEqual(self.store.command(operation, args, NOW, owner_ref='alice')['reason'], 'already_recorded')
+                self.write(subject_key='subject')
+                for changed in ({'expected_version':None}, {'expected_version':2}, {'expected_scope_revision':None},
+                                {'expected_scope_revision':'changed'}, {'subject_key':'subject'}):
+                    before = self.state()
+                    self.assertEqual(self.store.command(operation, dict(args, **changed), NOW, owner_ref='alice')['reason'],
+                                     'idempotency_conflict')
+                    self.assertEqual(self.state(), before)
+
+
 class ContextMigrationTests(unittest.TestCase):
     def test_v16_upgrade_preserves_rows_events_and_reader_does_not_upgrade(self):
         from assisthub_core import contracts
@@ -296,10 +368,57 @@ class ContextMigrationTests(unittest.TestCase):
                 item = context.get_context(store.conn)[0]
                 self.assertEqual((item['context_id'], item['version'], item['owner_ref'], item['scope']),
                                  ('c', 4, 'legacy', 'shared'))
-                self.assertEqual(store.command('upsert_context', {'subject_key':'subject','summary':'old', 'request_key':'old-key'}, NOW)['reason'], 'already_recorded')
+                self.assertEqual(store.command('upsert_context', {'subject_key':'subject','summary':'old', 'request_key':'old-key'}, NOW)['reason'], 'idempotency_conflict')
                 self.assertEqual(store.conn.execute('SELECT id FROM context_events').fetchone()[0], 7)
                 self.assertEqual(store.conn.execute('PRAGMA foreign_key_check').fetchall(), [])
                 self.assertEqual(store.conn.execute('PRAGMA integrity_check').fetchone()[0], 'ok')
+
+    def test_v19_upgrade_retains_unprovable_events_without_inventing_request(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            db = root/'db'
+            with sqlite3.connect(db) as conn:
+                for version, path in MIGRATIONS:
+                    if version <= 19:
+                        conn.executescript(path.read_text())
+                conn.execute("INSERT INTO schema_meta VALUES('schema_version','19')")
+                conn.execute("INSERT INTO context_items VALUES('c','subject','study','latest','active','high',NULL,'hermes:mimi_memory','ref',2,'now','now','alice','shared')")
+                conn.execute("INSERT INTO context_events VALUES(7,'c','create','old','active','old-key',1,'then','alice','shared')")
+                conn.execute("INSERT INTO context_events VALUES(8,'c','update','latest','active','later-key',2,'now','alice','shared')")
+                rows = conn.execute('SELECT * FROM context_items').fetchall()
+                events = conn.execute('SELECT * FROM context_events').fetchall()
+            with Store(db, root/'blobs') as store:
+                self.assertEqual(store.conn.execute("SELECT value FROM schema_meta WHERE key='schema_version'").fetchone()[0], '20')
+                self.assertEqual([tuple(r) for r in store.conn.execute('SELECT * FROM context_items')], rows)
+                self.assertEqual([tuple(r) for r in store.conn.execute('SELECT * FROM context_events')], [r+(None,) for r in events])
+                for summary in ('old', 'latest'):
+                    args = dict(subject_key='subject', summary=summary, request_key='old-key')
+                    self.assertEqual(store.command('upsert_context', args, NOW, owner_ref='alice')['reason'], 'idempotency_conflict')
+                self.assertEqual(context.replay_status(store.conn, 'old-key', '0'*64, owner_ref='alice', scope='shared'),
+                                 {'state':'conflict'})
+                self.assertEqual(store.conn.execute('PRAGMA foreign_key_check').fetchall(), [])
+                self.assertEqual(store.conn.execute('PRAGMA integrity_check').fetchone()[0], 'ok')
+                new = dict(subject_key='subject', summary='new', expected_version=2, request_key='new')
+                self.assertTrue(store.command('upsert_context', new, NOW, owner_ref='alice')['applied'])
+            with Store(db, root/'blobs') as store:
+                self.assertEqual(store.command('upsert_context', new, NOW, owner_ref='alice')['reason'], 'already_recorded')
+
+    def test_failed_v20_migration_rolls_back_column_and_version(self):
+        from assisthub_core.store import _apply_migrations, _split_sql_statements
+        with sqlite3.connect(':memory:') as conn:
+            conn.isolation_level = None
+            for version, path in MIGRATIONS:
+                if version <= 19:
+                    conn.executescript(path.read_text())
+            conn.execute("INSERT INTO schema_meta VALUES('schema_version','19')")
+            before = conn.execute('SELECT name,sql FROM sqlite_master ORDER BY name').fetchall()
+            with patch('assisthub_core.store._split_sql_statements', side_effect=lambda sql:
+                       _split_sql_statements(sql)+['INSERT INTO missing_fixture_table VALUES (1)']):
+                with self.assertRaises(sqlite3.OperationalError):
+                    _apply_migrations(conn, [(v,p) for v,p in MIGRATIONS if v == 20])
+            self.assertEqual(conn.execute('SELECT name,sql FROM sqlite_master ORDER BY name').fetchall(), before)
+            self.assertEqual(conn.execute("SELECT value FROM schema_meta WHERE key='schema_version'").fetchone()[0], '19')
+            self.assertFalse(conn.in_transaction)
 
     def test_failed_v17_migration_rolls_back_schema_rows_and_history(self):
         from assisthub_core.store import _apply_migrations, _split_sql_statements
