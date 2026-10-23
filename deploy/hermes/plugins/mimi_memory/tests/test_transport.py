@@ -1,5 +1,7 @@
 """Pinned native Hermes loader -> concrete port -> real Core socket."""
 import importlib
+import ast
+from types import SimpleNamespace
 import json
 import os
 from pathlib import Path
@@ -10,6 +12,7 @@ from unittest.mock import patch
 
 from assisthub_core.core_protocol import CoreClient
 from assisthub_core.server import CoreServer
+from fake_core_port import MemoryCase, FakeBoundPort
 
 HERMES_SOURCE = Path('/Users/run176504/.hermes/hermes-agent')
 PLUGIN = Path(__file__).resolve().parents[1]
@@ -60,8 +63,8 @@ class NativeTransportTests(unittest.TestCase):
         self.assertIsNotNone(provider)
         return provider
 
-    def initialize(self, provider, context='primary'):
-        provider.initialize('synthetic-session', hermes_home=str(self.home), user_id='synthetic-user',
+    def initialize(self, provider, context='primary', session='synthetic-session'):
+        provider.initialize(session, hermes_home=str(self.home), user_id='synthetic-user',
                             agent_identity='default', agent_context=context)
 
     def tool(self, provider, action, **args):
@@ -92,6 +95,73 @@ class NativeTransportTests(unittest.TestCase):
         self.assertEqual(recalled['facts'], [])
         self.assertEqual(recalled['validity'], 'withdrawn')
 
+    def request(self, provider, cached, override=None):
+        from agent.memory_manager import MemoryManager
+        from agent.turn_request_assembly import assemble_api_request
+        import agent.turn_context as turn_context
+        from deploy.hermes.patch_hermes_memory_prompt import patched_source
+        # Compile the production function from patched pinned source. No write to
+        # the installed Hermes checkout, no copied harness implementation.
+        source = patched_source((HERMES_SOURCE/'agent/turn_context.py').read_text())
+        tree = ast.parse(source)
+        function = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == 'build_api_messages')
+        namespace = dict(vars(turn_context))
+        exec(compile(ast.Module(body=[function], type_ignores=[]), 'patched-turn-context', 'exec'), namespace)
+        build_api_messages = namespace['build_api_messages']
+        from agent.transports.chat_completions import ChatCompletionsTransport
+        from agent.system_prompt import _memory_parts
+        manager = MemoryManager()
+        manager.add_provider(provider)
+        agent = SimpleNamespace(
+            _memory_manager=manager, _memory_store=None,
+            _cached_system_prompt=cached, _cached_system_prompt_static=cached,
+            _mimi_memory_system_message=override,
+            enabled_toolsets=['memory'], valid_tool_names={'memory'},
+            _current_turn_timestamp=10000.0, ephemeral_system_prompt=None,
+            _copy_reasoning_content_for_api=lambda *_: None,
+            _should_sanitize_tool_calls=lambda: False,
+            prefill_messages=[], api_mode='chat_completions', tools=[],
+            _use_prompt_caching=False, provider='synthetic', model='synthetic',
+            client=None, context_compressor=None,
+            _sanitize_api_messages=lambda messages: messages,
+            _drop_thinking_only_and_merge_users=lambda messages, **_: messages,
+        )
+        agent._build_system_prompt = lambda override=None: (override or 'STATIC_POLICY') + '\n\n' + '\n\n'.join(_memory_parts(agent))
+        with patch('agent.turn_request_assembly.build_api_messages', build_api_messages):
+            request = assemble_api_request(
+                agent, messages=[{'role': 'user', 'content': 'next complete request'}],
+                current_turn_user_idx=0, _ext_prefetch_cache='', _plugin_user_context='',
+                moa_config=None, active_system_prompt=cached, original_user_message='next complete request',
+                pending_moa_prepared_request=None, request_logger=None)
+        return dict(model=agent.model, tools=request.tools_for_api,
+                    messages=ChatCompletionsTransport().convert_messages(request.api_messages))
+
+    def test_two_primary_sessions_forget_removes_cached_complete_request(self):
+        server = self.start()
+        a = self.load()
+        self.initialize(a, session='A')
+        created = self.tool(a, 'remember', subject_key='secret', summary='FORGOTTEN_SENTINEL')
+        b = self.load()
+        self.initialize(b, session='B')
+        self.assertNotEqual(a._session_id, b._session_id)
+        cached = 'STATIC_POLICY\n\n' + b.system_prompt_block()
+        self.assertIn('FORGOTTEN_SENTINEL', json.dumps(self.request(b, cached)))
+        deleted = self.tool(a, 'forget', subject_key='secret', expected_revision=created['revision'])
+        self.assertTrue(deleted['applied'], deleted)
+        # No recall or turn hook: the actual request assembly must refresh.
+        self.assertNotIn('FORGOTTEN_SENTINEL', json.dumps(self.request(b, cached)))
+        stale = self.tool(b, 'remember', subject_key='secret', summary='FORGOTTEN_SENTINEL',
+                          expected_revision=created['revision'])
+        self.assertIn(stale['reason'], ('withdrawn', 'version_conflict'))
+        self.assertEqual(self.tool(b, 'recall')['facts'], [])
+        self.assertNotIn('FORGOTTEN_SENTINEL', json.dumps(self.request(b, cached)))
+        server.stop()
+        self.start()
+        cold = self.load()
+        self.initialize(cold, session='B-cold')
+        self.assertEqual(self.tool(cold, 'recall')['facts'], [])
+        self.assertNotIn('FORGOTTEN_SENTINEL', json.dumps(self.request(cold, cached)))
+
     def test_nonprimary_contexts_are_read_only_on_real_transport(self):
         self.start()
         for context in ('subagent', 'cron'):
@@ -121,8 +191,10 @@ class NativeTransportTests(unittest.TestCase):
         self.assertTrue(result['applied'], result)
         self.assertIsNone(result['revision'])
         writes.assert_called_once()
+        self.assertEqual(provider._prompt, '')
         provider.on_turn_start(3, 'next')
-        self.assertEqual(provider.system_prompt_block(), '')
+        self.assertIn('new private', provider.system_prompt_block())
+        self.assertNotIn('old private', provider.system_prompt_block())
         self.assertEqual(CoreClient(self.root/'host').memory('get_memory_snapshot', selector='opaque')['facts'][0]['summary'], 'new private')
 
     def test_missing_mapping_grants_and_host_configuration_never_connect(self):
@@ -175,3 +247,58 @@ class NativeTransportTests(unittest.TestCase):
         self.assertTrue(port.close_context('s', expected_version=1)['applied'])
         self.assertEqual(port.get_context(), [])
         self.assertEqual(port.get_context(include_historical=True)[0]['lifecycle'], 'historical')
+
+
+class RequestAssemblyTests(MemoryCase):
+    request = NativeTransportTests.request
+
+    def test_two_primary_sessions_refresh_full_request_and_fail_closed(self):
+        a = self.provider(session='A', agent_context='primary')
+        first = self.remember(a, summary='FORGOTTEN_SENTINEL')
+        b = self.provider(session='B', agent_context='primary')
+        cached = 'STATIC_POLICY\n\n' + b.system_prompt_block()
+        self.assertIn('FORGOTTEN_SENTINEL', json.dumps(self.request(b, cached)))
+        self.tool(a, 'forget', scope='shared:preferences', subject_key='style',
+                  expected_revision=first['revision'])
+        sent = json.dumps(self.request(b, cached))
+        self.assertNotIn('FORGOTTEN_SENTINEL', sent)
+        self.assertIn('STATIC_POLICY', sent)
+        self.assertIn('CUSTOM_POLICY', json.dumps(self.request(b, cached, override='CUSTOM_POLICY')))
+        self.assertEqual(self.tool(b, 'recall', scope='shared:preferences')['facts'], [])
+        self.assertEqual(self.remember(b, summary='FORGOTTEN_SENTINEL',
+                                      expected_revision=first['revision'])['reason'], 'withdrawn')
+        cold = self.provider(session='B-cold')
+        self.assertNotIn('FORGOTTEN_SENTINEL', json.dumps(self.request(cold, cached)))
+        with patch.object(FakeBoundPort, 'get_memory_snapshot', side_effect=OSError('offline')):
+            self.assertNotIn('FORGOTTEN_SENTINEL', json.dumps(self.request(b, cached)))
+
+    def test_replay_lookup_uses_bound_read_transport_without_write_grant(self):
+        from mimi_memory.core_port import SocketCoreContextPort
+        port = SocketCoreContextPort('/synthetic/not-connected', 'bound-selector', read=True, write=False)
+        with patch.object(port._client, 'memory', return_value={'state': 'recorded'}) as memory:
+            self.assertEqual(port.replay_status('host-key', 'a'*64), {'state': 'recorded'})
+            memory.assert_called_once_with('replay_status',
+                {'idempotency_key': 'host-key', 'payload_digest': 'a'*64}, selector='bound-selector')
+        denied = SocketCoreContextPort('/synthetic/not-connected', 'bound-selector', read=False, write=True)
+        with patch.object(denied._client, 'memory') as memory, self.assertRaises(ValueError):
+            denied.replay_status('host-key', 'a'*64)
+        memory.assert_not_called()
+
+    def test_prompt_patch_is_idempotent_rejects_drift_and_preserves_override(self):
+        from deploy.hermes.patch_hermes_memory_prompt import patched_source, TURN_OLD, TURN_NEW, REQUEST_NEW
+        source = (HERMES_SOURCE/'agent/turn_context.py').read_text()
+        fixed = patched_source(source)
+        self.assertEqual(patched_source(fixed), fixed)
+        for bad in (source.replace(TURN_OLD, ''), fixed.replace(REQUEST_NEW, ''),
+                    fixed.replace(TURN_NEW, TURN_NEW.replace('= system_message', '= None'))):
+            with self.assertRaises(ValueError):
+                patched_source(bad)
+        # Exercise the actual prologue assignment rather than only checking text.
+        tree = ast.parse(fixed)
+        assignment = next(n for n in ast.walk(tree) if isinstance(n, ast.Assign)
+                          and any(isinstance(t, ast.Attribute) and t.attr == '_mimi_memory_system_message'
+                                  for t in n.targets))
+        agent = SimpleNamespace()
+        exec(compile(ast.Module(body=[assignment], type_ignores=[]), 'patched-override', 'exec'),
+             dict(agent=agent, system_message='CUSTOM_POLICY'))
+        self.assertEqual(agent._mimi_memory_system_message, 'CUSTOM_POLICY')
