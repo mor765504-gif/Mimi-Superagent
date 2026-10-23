@@ -62,6 +62,53 @@ class MemoryRecoveryTests(unittest.TestCase):
         self.addCleanup(lambda: target.close())
         return self.guarded(target)
 
+    def test_complete_request_replay_precedes_scope_cas_without_effects(self):
+        from assisthub_core.context import request_digest
+        service = self.guarded()
+        args = dict(subject_key='style', summary='original', domain='study', importance='high',
+                    lifecycle='stable', source='hermes:mimi_memory', source_ref='ref', valid_until='2099-01-01',
+                    request_key='original', expected_version=0, expected_scope_revision='0')
+        self.assertTrue(self.call(service, 'upsert_context', **args)['applied'])
+        self.assertTrue(self.put(service, 'later', expected_version=1, expected_scope_revision='1')['applied'])
+
+        def state():
+            return (self.call(service, 'get_memory_snapshot'),
+                    [tuple(r) for r in self.live.conn.execute('SELECT * FROM context_items')],
+                    [tuple(r) for r in self.live.conn.execute('SELECT * FROM context_events')])
+
+        before = state()
+        for changed, reason in (({}, 'already_recorded'), ({'source_ref':'changed'}, 'idempotency_conflict'),
+                                ({'expected_version':2}, 'idempotency_conflict'),
+                                ({'expected_scope_revision':'2'}, 'idempotency_conflict'),
+                                ({'request_key':'new'}, 'version_conflict')):
+            receipt = self.call(service, 'upsert_context', **dict(args, **changed))
+            self.assertEqual((receipt['applied'], receipt['reason']), (False, reason))
+            self.assertEqual(state(), before)
+        digest = request_digest('upsert_context', args, owner_ref='owner-a', scope='shared:preferences')
+        lookup = dict(idempotency_key='original', payload_digest=digest)
+        with patch.object(self.live, 'command', side_effect=AssertionError('read-only lookup wrote')):
+            self.assertEqual(self.call(service, 'replay_status', **lookup), {'state':'recorded'})
+            self.assertEqual(service.call('replay_status', lookup, 'opaque-read'), {'state':'recorded'})
+            self.assertEqual(service.call('replay_status', lookup, 'opaque-b'), {'state':'unknown'})
+            self.assertEqual(self.call(service, 'replay_status', **dict(lookup, payload_digest='0'*64)), {'state':'conflict'})
+            self.assert_reason('memory_grant_denied', lambda: service.call('replay_status', lookup, 'opaque-write'), ServiceRejected)
+        self.assertEqual(state(), before)
+        forget = dict(subject_key='style', expected_version=2, expected_scope_revision='2', request_key='forget')
+        self.assertTrue(self.call(service, 'withdraw_context', **forget)['applied'])
+        before = state()
+        receipt = self.call(service, 'upsert_context', **args)
+        self.assertEqual((receipt['applied'], receipt['reason'], receipt['context']), (False, 'withdrawn', None))
+        self.assertEqual(self.call(service, 'withdraw_context', **forget)['reason'], 'already_recorded')
+        self.assertEqual(self.call(service, 'withdraw_context', **dict(forget, expected_scope_revision='3'))['reason'],
+                         'idempotency_conflict')
+        self.assertEqual(self.call(service, 'replay_status', **lookup), {'state':'conflict'})
+        self.assertEqual(state(), before)
+        for invalid in ({'payload_digest':'bad'}, {'idempotency_key':''}, {'payload_digest':None}, {'extra':True}):
+            with self.subTest(invalid=invalid), self.assertRaises(contracts.ContractError):
+                self.call(service, 'replay_status', **dict(lookup, **invalid))
+        service.recovery_guard.control_path.unlink()
+        self.assert_reason('memory_recovery_quarantined', lambda: self.call(service, 'replay_status', **lookup))
+
     def test_default_guard_is_fail_closed(self):
         service = MemoryService(self.live, GRANTS, self.now)
         for op, args in [('get_context', {}), ('get_memory_snapshot', {}),
@@ -1099,7 +1146,7 @@ class MemoryTransportTests(unittest.TestCase):
                 self.assertEqual(caught.exception.code, 'BAD_REQUEST')
 
     def test_public_socket_rejects_every_memory_operation(self):
-        for op in ('get_context', 'get_memory_snapshot', 'upsert_context', 'close_context', 'withdraw_context', 'unknown'):
+        for op in ('get_context', 'get_memory_snapshot', 'upsert_context', 'close_context', 'withdraw_context', 'replay_status', 'unknown'):
             with self.subTest(op=op):
                 self.denied(op, {}, code='SERVICE_REJECTED', client=self.public)
         self.assertNotIn('memory', contracts.NAMED_TOOLS)
@@ -1110,7 +1157,7 @@ class MemoryTransportTests(unittest.TestCase):
         self.assertEqual(len(self.call('get_context', selector='opaque-read')), 1)
         for op in ('upsert_context', 'close_context', 'withdraw_context'):
             self.denied(op, {}, 'opaque-read', 'SERVICE_REJECTED')
-        for op in ('get_context', 'get_memory_snapshot'):
+        for op in ('get_context', 'get_memory_snapshot', 'replay_status'):
             self.denied(op, {}, 'opaque-write', 'SERVICE_REJECTED')
 
     def test_cross_owner_same_subject_scope_isolation_and_public_privacy(self):
@@ -1142,13 +1189,36 @@ class MemoryTransportTests(unittest.TestCase):
 
     def test_close_expiry_and_nondefault_source_replay(self):
         self.put(expected_version=0, request_key='r', source='hermes:mimi_memory')
-        self.assertEqual(self.put(expected_version=0, request_key='r', source='hermes:mimi_memory')['reason'], 'idempotency_conflict')
+        self.assertEqual(self.put(expected_version=0, request_key='r', source='hermes:mimi_memory')['reason'], 'already_recorded')
         self.assertEqual(self.call('close_context', dict(subject_key='style', expected_version=2))['reason'], 'version_conflict')
         self.assertTrue(self.call('close_context', dict(subject_key='style', expected_version=1))['applied'])
         self.assertEqual(self.call('get_memory_snapshot')['facts'], [])
         self.assertEqual(len(self.call('get_context', {'include_historical': True})), 1)
         self.call('upsert_context', dict(subject_key='expired', summary='expired private', valid_until='2000-01-01T00:00:00Z'))
         self.assertEqual(self.call('get_memory_snapshot')['facts'], [])
+
+    def test_replay_status_is_read_only_scoped_validated_and_guarded(self):
+        from assisthub_core.context import request_digest
+        args = dict(subject_key='style', summary='private fact', source='hermes:mimi_memory',
+                    expected_version=0, expected_scope_revision='0', request_key='r')
+        digest = request_digest('upsert_context', args, owner_ref='owner-a', scope='shared:preferences')
+        lookup = dict(idempotency_key='r', payload_digest=digest)
+        self.assertEqual(self.call('replay_status', lookup), {'state':'unknown'})
+        self.assertTrue(self.call('upsert_context', args)['applied'])
+        with patch.object(self.server.store, 'command', side_effect=AssertionError('read-only lookup wrote')):
+            self.assertEqual(self.call('replay_status', lookup, selector='opaque-read'), {'state':'recorded'})
+            for selector in ('opaque-b', 'opaque-work'):
+                self.assertEqual(self.call('replay_status', lookup, selector=selector), {'state':'unknown'})
+            self.assertEqual(self.call('replay_status', dict(lookup, payload_digest='0'*64)), {'state':'conflict'})
+            for changed in (dict(lookup, payload_digest='bad'), dict(lookup, payload_digest='A'*64),
+                            dict(lookup, idempotency_key=''), dict(lookup, owner_ref='owner-a'),
+                            {'idempotency_key':'r'}, dict(lookup, payload_digest={})):
+                with self.subTest(changed=changed):
+                    self.denied('replay_status', changed)
+        self.denied('replay_status', lookup, selector='opaque-write', code='SERVICE_REJECTED')
+        self.denied('replay_status', lookup, client=self.public, code='SERVICE_REJECTED')
+        self.server.memory_guard.control_path.unlink()
+        self.denied('replay_status', lookup, code='SERVICE_UNAVAILABLE')
 
     def test_nonzero_creation_cas_cannot_create_missing_subject(self):
         receipt = self.put(expected_version=7)
@@ -1185,3 +1255,83 @@ class MemoryConfigurationTests(unittest.TestCase):
                 self.assertEqual(snapshot['facts'], [])
                 self.assertEqual(snapshot['recovery_guard']['state'], 'ready')
                 self.assertIs(host.services.student_admin.memory_guard, host.services.memory.recovery_guard)
+
+
+from core.tests.test_memory_startup import StartupCase as _StartupCase
+
+
+class MemoryReplayProcessTests(_StartupCase):
+    """Persisted requests over real sockets across distinct Core CLI processes."""
+    def test_replay_after_process_restart_later_correction_and_withdrawal(self):
+        import sqlite3
+        from assisthub_core.context import request_digest
+        self.write_config()
+        process = self.spawn(config=self.config)
+        self.ready(process)
+        host = CoreClient(self.host_path)
+
+        def call(operation, args=None):
+            return host.memory(operation, args, selector='opaque-rw')
+
+        def state():
+            with sqlite3.connect(self.db) as conn:
+                rows = conn.execute('SELECT * FROM context_items ORDER BY context_id').fetchall()
+                events = conn.execute('SELECT * FROM context_events ORDER BY id').fetchall()
+            return rows, events, call('get_memory_snapshot')
+
+        def restart():
+            nonlocal process
+            self.close_process(process)
+            process = self.spawn(config=self.config)
+            self.ready(process)
+
+        original = dict(subject_key='style', summary='sentinel original', domain='study', lifecycle='stable',
+                        importance='high', source='hermes:mimi_memory', source_ref='original-ref',
+                        valid_until='2099-01-01T08:00:00+08:00', expected_version=0,
+                        expected_scope_revision='0', request_key='remember')
+        self.assertTrue(call('upsert_context', original)['applied'])
+        original_digest = request_digest('upsert_context', original, owner_ref='synthetic-owner', scope='work:synthetic')
+        restart()
+        before = state()
+        self.assertEqual(call('upsert_context', original)['reason'], 'already_recorded')
+        self.assertEqual(call('replay_status', dict(idempotency_key='remember', payload_digest=original_digest)),
+                         {'state':'recorded'})
+        self.assertEqual(call('upsert_context', dict(original, source_ref='changed'))['reason'], 'idempotency_conflict')
+        self.assertEqual(call('upsert_context', dict(original, expected_scope_revision='1'))['reason'], 'idempotency_conflict')
+        self.assertEqual(call('upsert_context', dict(original, request_key='new'))['reason'], 'version_conflict')
+        self.assertEqual(state(), before)
+
+        correction = dict(original, summary='sentinel corrected', expected_version=1,
+                          expected_scope_revision=before[2]['scope_revision'], request_key='correct')
+        self.assertTrue(call('upsert_context', correction)['applied'])
+        # Change every nondefault field so the latest row cannot prove the original.
+        later = dict(original, summary='legal later', domain='work', lifecycle='active', importance='low',
+                     source='later', source_ref='later-ref', valid_until='2098-01-01', expected_version=2,
+                     expected_scope_revision=call('get_memory_snapshot')['scope_revision'], request_key='later')
+        self.assertTrue(call('upsert_context', later)['applied'])
+        restart()
+        before = state()
+        for args in (original, correction):
+            self.assertEqual(call('upsert_context', args)['reason'], 'already_recorded')
+            self.assertEqual(call('upsert_context', dict(args, summary='legal later'))['reason'], 'idempotency_conflict')
+            self.assertEqual(state(), before)
+        forget = dict(subject_key='style', expected_version=3, expected_scope_revision=before[2]['scope_revision'],
+                      request_key='forget')
+        self.assertTrue(call('withdraw_context', forget)['applied'])
+        forget_digest = request_digest('withdraw_context', forget, owner_ref='synthetic-owner', scope='work:synthetic')
+        restart()
+        before = state()
+        self.assertEqual(before[0][0][9], 4)  # row version
+        self.assertEqual(len(before[1]), 4)
+        self.assertEqual(before[2]['scope_revision'], '4')
+        for args in (original, correction):
+            receipt = call('upsert_context', args)
+            self.assertEqual((receipt['applied'], receipt['reason'], receipt['context']), (False, 'withdrawn', None))
+        self.assertEqual(call('withdraw_context', forget)['reason'], 'already_recorded')
+        self.assertEqual(call('withdraw_context', dict(forget, expected_version=4))['reason'], 'idempotency_conflict')
+        self.assertEqual(call('replay_status', dict(idempotency_key='remember', payload_digest=original_digest)),
+                         {'state':'conflict'})
+        self.assertEqual(call('replay_status', dict(idempotency_key='forget', payload_digest=forget_digest)),
+                         {'state':'recorded'})
+        self.assertEqual(state(), before)
+        self.assertNotIn('sentinel', str(before))
