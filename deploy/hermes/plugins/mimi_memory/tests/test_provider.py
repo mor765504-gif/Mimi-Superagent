@@ -8,7 +8,6 @@ import subprocess
 import sys
 from unittest.mock import Mock, patch
 
-from assisthub_core import context as core_context
 
 from fake_core_port import FakeBoundPort, MemoryCase, RealBoundPort, RealMemoryCase
 
@@ -505,7 +504,6 @@ class RealProviderBoundaryTests(RealMemoryCase):
         recall = self.tool(p, 'recall', scope='shared:preferences')
         self.assertEqual(recall['facts'][0]['version'], 2)
 
-    @(unittest.expectedFailure if not hasattr(core_context, 'replay_status') else lambda test: test)
     def test_real_replay_respects_nondefault_source_and_withdraw_replays(self):
         p = self.provider()
         first = self.remember(p)
