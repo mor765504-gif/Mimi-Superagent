@@ -8,7 +8,9 @@ Keep credentials, private personas, databases, conversations, raw captures and p
 
 ## Automatic updates
 
-.github/workflows/org-sync.yml runs on source main pushes, hourly checks and manual dispatch. It exports, checks privacy and syntax, runs Gitleaks, then updates sync/sanitized-main and one organization PR using ordinary commits. It never auto-merges. The inventory preserves organization-owned additions and refuses to overwrite organization edits to managed files.
+.github/workflows/org-sync.yml runs on source main pushes, hourly checks and manual dispatch. It exports, checks privacy and syntax, runs Gitleaks, then updates sync/sanitized-main and one organization PR using ordinary commits. It never auto-merges. Organization text edits merge with incoming source using the previous source base, recovered from full target Git history by digest when needed. The v2 inventory stores sanitized source bases only for overlays, so later source changes continue flowing. Organization-owned additions and workflows remain untouched.
+
+Overlapping edits, binary drift, missing bases, deletion conflicts and new managed-path collisions retain the organization file and leave that path explicitly pending while other paths update. Paths/reasons appear in the sync PR, Actions summary and log, without file contents. The inventory's source SHA is the latest attempted export, not a full-sync claim; unresolved paths keep their old baseline and incoming digest. Repeated identical inputs do not create another commit. Merged outputs still require privacy/syntax validation and the publisher's retained-tree Gitleaks gate. Unsafe paths, symlinks, invalid inventories and conflict markers fail closed.
 
 Source Actions secret: MIMI_ORG_SYNC_TOKEN. Use a fine-grained token restricted to the target repository, with Contents and Pull requests read/write. Workflows permission is unnecessary because target workflows remain organization-owned. Never put a token in Git, logs or chat.
 
@@ -23,4 +25,4 @@ python3.12 deploy/org_sync/export.py --source SOURCE_CHECKOUT --destination NEW_
 
 Only Git-tracked files are exported; commit source changes first. First adoption uses an explicitly audited sync.py --baseline inventory. Later runs use the target .org-sync-manifest.json. Exact, file-scoped synthetic fixture exceptions do not exempt whole test files or new secret values.
 
-Disable the workflow to stop automatic updates. Revert the source or target PR normally to roll back code, preserving independent organization commits and business data.
+Disable the workflow to stop automatic updates. Revert the source or target PR normally to roll back code, preserving independent organization commits and business data. Include inventory changes when reverting to pre-v2 sync code; older readers refuse v2 rather than discarding overlays. Never relabel the inventory or reset target history to bypass reconciliation.
