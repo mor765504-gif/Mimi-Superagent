@@ -11,7 +11,7 @@ import subprocess
 import sys
 
 from export import Refusal, stop_check
-from sync import synchronize
+from sync import synchronize, report_actions
 
 BRANCH = 'sync/sanitized-main'
 
@@ -58,7 +58,8 @@ def publish(target, export_dir, policy, repository, token):
     # ordinary merge, never branch recreation/rebase/force. Conflicts stop publication.
     git('merge', '--no-edit', 'origin/main')
     git('merge-base', '--is-ancestor', 'origin/main', 'HEAD')
-    synchronize(export_dir, target, policy)
+    result = synchronize(export_dir, target, policy)
+    reconciliation = report_actions(result)
     # Also scan retained organization files using gitleaks. No findings printed.
     command(['gitleaks', 'dir', '.', '--redact', '--no-banner', '--config', str(Path(__file__).with_name('gitleaks.toml').resolve()), '--exit-code', '1'], target)
     git('add', '--all')
@@ -85,6 +86,7 @@ def publish(target, export_dir, policy, repository, token):
     body = ('Clean source snapshot plus factual PR progress. Open work is not integrated. '
             'No runtime deployment or overall RC acceptance is implied. '
             'Target-owned additions and workflows are retained. Review and normal CI are required; no automatic merge.')
+    body += '\n\n' + reconciliation
     if prs:
         command(['gh', 'pr', 'edit', str(prs[0]['number']), '--repo', repository,
                  '--title', title, '--body', body], target, env)

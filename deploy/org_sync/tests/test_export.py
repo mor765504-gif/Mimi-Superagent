@@ -1,4 +1,4 @@
-"""Synthetic fixtures only: no source export, network, git, or publication."""
+"""Synthetic fixtures only: no real source export, network, or publication."""
 import ast
 from contextlib import redirect_stderr
 import copy
@@ -299,13 +299,12 @@ class SyncTests(FixtureCase):
         sync.synchronize(self.root/'new', target, POLICY)
         self.assertEqual(before, self.snapshot(target))
 
-    def test_conflict_refused_before_any_target_change(self):
+    def test_managed_edit_kept_while_unrelated_files_update(self):
         target = self.prepare_sync()
         (target/'core/code.py').write_text('local = True\n')
-        before = self.snapshot(target)
-        with self.assertRaises(ex.Refusal):
-            sync.synchronize(self.root/'new', target, POLICY)
-        self.assertEqual(before, self.snapshot(target))
+        result = sync.synchronize(self.root/'new', target, POLICY)
+        self.assertEqual((target/'core/code.py').read_text(), 'local = True\n')
+        self.assertEqual(result['warnings'], [{'path': 'core/code.py', 'reason': 'no recoverable source base'}])
 
     def test_removal_only_previously_managed(self):
         target = self.prepare_sync()
@@ -325,15 +324,15 @@ class SyncTests(FixtureCase):
         sync.synchronize(self.root/'new', target, POLICY, self.root/'old'/ex.MANIFEST)
         self.assertEqual((target/'core/code.py').read_text(), 'version = 2\n')
 
-    def test_new_target_owned_collision_and_symlink_refused(self):
+    def test_new_target_owned_collision_kept_and_symlink_refused(self):
         target = self.prepare_sync()
         self.put('core/new.py', 'new = True\n')
         self.run_export('collision')
         (target/'core/new.py').write_text('owned = True\n')
-        before = self.snapshot(target)
-        with self.assertRaises(ex.Refusal):
-            sync.synchronize(self.root/'collision', target, POLICY)
-        self.assertEqual(before, self.snapshot(target))
+        result = sync.synchronize(self.root/'collision', target, POLICY)
+        self.assertEqual((target/'core/new.py').read_text(), 'owned = True\n')
+        self.assertEqual((target/'core/code.py').read_text(), 'version = 2\n')
+        self.assertEqual(result['warnings'], [{'path': 'core/new.py', 'reason': 'new managed path collides with target addition'}])
         (target/'core/new.py').unlink()
         (target/'core/new.py').symlink_to(self.root/'outside')
         with self.assertRaises(ex.Refusal):
@@ -355,18 +354,20 @@ class PublisherTests(unittest.TestCase):
                 publish.publish(Path('.'), Path('.'), POLICY, 'example/project', '')
             cmd.assert_not_called()
 
-    def fake_publisher(self, stale=False):
+    def fake_publisher(self, stale=False, sync_result=None, noop=False, scan_failure=False):
         calls = []
         status_calls = []
         main_sha = 'c'*40
         branch_sha = 'd'*40
         def execute(args, cwd, env=None, ok=(0,)):
             calls.append(args)
+            if args[0] == 'gitleaks' and scan_failure:
+                raise ex.Refusal('publisher command failed')
             if args[:3] == ['git', 'remote', 'get-url']:
                 return 'https://github.com/example/project'
             if args[:3] == ['git', 'status', '--porcelain']:
                 status_calls.append(True)
-                return '' if len(status_calls) == 1 else ' M core/code.py'
+                return '' if len(status_calls) == 1 or noop else ' M core/code.py'
             if args[:2] == ['git', 'ls-remote']:
                 if args[-1] == 'refs/heads/main':
                     return ('e'*40 if stale else main_sha) + '\trefs/heads/main'
@@ -374,17 +375,17 @@ class PublisherTests(unittest.TestCase):
             if args[:2] == ['git', 'rev-parse']:
                 return main_sha
             if args[:2] == ['git', 'diff']:
-                return 'core/code.py'
+                return '' if noop else 'core/code.py'
             if args[:3] == ['gh', 'pr', 'list']:
                 return '[{"number": 7, "url": "https://github.com/example/project/pull/7"}]'
             return ''
-        with patch.object(publish, 'command', side_effect=execute), patch.object(publish, 'synchronize'), patch.dict(os.environ, {'GITHUB_EVENT_NAME': 'push'}):
-            if stale:
-                with self.assertRaisesRegex(ex.Refusal, 'advanced'):
+        with patch.object(publish, 'command', side_effect=execute), patch.object(publish, 'synchronize', return_value=sync_result or {'warnings': []}), patch.dict(os.environ, {'GITHUB_EVENT_NAME': 'push'}):
+            if stale or scan_failure:
+                with self.assertRaisesRegex(ex.Refusal, 'advanced' if stale else 'command failed'):
                     publish.publish(Path('.'), Path('.'), POLICY, 'example/project', 'synthetic-token')
             else:
                 self.assertEqual(publish.publish(Path('.'), Path('.'), POLICY, 'example/project', 'synthetic-token'),
-                                 'https://github.com/example/project/pull/7')
+                                 'No changes to propose.' if noop else 'https://github.com/example/project/pull/7')
         return calls
 
     def test_existing_branch_retains_history_and_updates_same_pr(self):
