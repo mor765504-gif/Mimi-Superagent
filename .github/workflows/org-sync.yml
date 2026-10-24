@@ -19,6 +19,31 @@ jobs:
       TARGET_REPOSITORY: Mimi-personal-agent/assisthub
       PYTHONDONTWRITEBYTECODE: '1'
     steps:
+      - name: Use the existing macOS system proxy for this sync job
+        run: |
+          python3 - <<'PYTHON'
+          import os, re, socket, subprocess
+          from pathlib import Path
+          if not (os.environ.get('HTTPS_PROXY') or os.environ.get('https_proxy')):
+              settings = subprocess.check_output(['/usr/sbin/scutil', '--proxy'], text=True)
+              def value(name):
+                  match = re.search(r'^\s*' + name + r'\s*:\s*(\S+)\s*$', settings, re.M)
+                  return match.group(1) if match else ''
+              if value('HTTPSEnable') == '1':
+                  host, port_text = value('HTTPSProxy'), value('HTTPSPort')
+                  if host not in ('127.0.0.1', 'localhost') or not port_text.isdigit():
+                      raise SystemExit('Expected the existing local macOS HTTPS proxy')
+                  port = int(port_text)
+                  if not 1 <= port <= 65535:
+                      raise SystemExit('Invalid system proxy port')
+                  with socket.create_connection((host, port), timeout=3):
+                      pass
+                  proxy = 'http://' + host + ':' + str(port)
+                  with Path(os.environ['GITHUB_ENV']).open('a') as output:
+                      for name in ('HTTP_PROXY', 'HTTPS_PROXY', 'http_proxy', 'https_proxy'):
+                          output.write(name + '=' + proxy + '\n')
+                  print('Using the existing local macOS system proxy for this job')
+          PYTHON
       - name: Check target token configuration
         env:
           TARGET_TOKEN: ${{ secrets.MIMI_ORG_SYNC_TOKEN }}

@@ -12,6 +12,8 @@ Keep credentials, private personas, databases, conversations, raw captures and p
 
 Overlapping edits, binary drift, missing bases, deletion conflicts and new managed-path collisions retain the organization file and leave that path explicitly pending while other paths update. Paths/reasons appear in the sync PR, Actions summary and log, without file contents. The inventory's source SHA is the latest attempted export, not a full-sync claim; unresolved paths keep their old baseline and incoming digest. Repeated identical inputs do not create another commit. Merged outputs still require privacy/syntax validation and the publisher's retained-tree Gitleaks gate. Unsafe paths, symlinks, invalid inventories and conflict markers fail closed.
 
+Before checkout, the macOS sync job honors an existing HTTPS proxy environment or reads the enabled local macOS system HTTPS proxy for this job only. It checks that the configured local endpoint is reachable; it does not change the system proxy, runner configuration or credentials. With no enabled system proxy it retains direct mode.
+
 Source Actions secret: MIMI_ORG_SYNC_TOKEN. Use a fine-grained token restricted to the target repository, with Contents and Pull requests read/write. Workflows permission is unnecessary because target workflows remain organization-owned. Never put a token in Git, logs or chat.
 
 ## Verification and rollback
