@@ -1,0 +1,110 @@
+{
+  "line": 21,
+  "feature_id": "workshop_flags",
+  "name": "督工疑点、决定与撤销",
+  "original_group": "必须补代码逻辑",
+  "owner": "U21 负责人",
+  "branch": "feat/ui26-u21-workshop_flags",
+  "worktree": "../ui26-worktrees/u21-workshop_flags",
+  "bounded_deliverable": "复用疑点与证据展示，补唯一决定写方、幂等决定和追加更正；“重做”进入实际 redo 链，“没问题”只关闭对应疑点。",
+  "proposed_owned_paths": [
+    "web/features/workshop_flags/",
+    "server/features/workshop_flags/",
+    "tests/features/workshop_flags/"
+  ],
+  "minimum_acceptance": "决定刷新后存在且带 decision_ref；重复点击不重复记录；撤销产生指向旧决定的更正；没问题不改任务验收，撤销不倒转已发生执行。",
+  "implementation_start_condition": "先冻结 incident_id、decision_ref、supersedes、版本与允许动作契约即可并行开发。",
+  "live_acceptance_condition": "事件/疑点读源与决定持久化事务可用；重做按钮联调时依赖 U18。",
+  "parallel_start": true,
+  "original_index": 33,
+  "reused_ui": {
+    "objects": [
+      "FLAGS",
+      "openFlag"
+    ],
+    "functions": [
+      "needYou",
+      "renderPanel",
+      "renderList",
+      "logTo"
+    ],
+    "actions": [
+      "flag-ev",
+      "flag=redo",
+      "flag=ok",
+      "flag-undo"
+    ],
+    "source": "https://github.com/mor765504-gif/research-agent-v2/blob/6f53951dc4fe13293dab06bc362a692050f548e8/docs/ui/workshop-panel.html"
+  },
+  "existing_gap": "需绑定唯一决定写方与更正语义，标为没问题不等于验收通过，撤销标签不能逆转已发生的执行。",
+  "backend_evidence": [
+    {
+      "repo": "mor765504-gif/research-agent-v2",
+      "path": "tools/agent-monitor/agent_monitor.py",
+      "symbol": "Watcher.evaluate / collect_control",
+      "api": "GET /api/status；JSON anomalies；sources.control.decisions 最近 8 条",
+      "ref": "4a92006e515147d994491a19c196cc3ad76f47e6",
+      "url": "https://github.com/mor765504-gif/research-agent-v2/blob/4a92006e515147d994491a19c196cc3ad76f47e6/tools/agent-monitor/agent_monitor.py",
+      "branch": "main（已核验固定源）",
+      "note": ""
+    },
+    {
+      "repo": "mor765504-gif/assisthub",
+      "path": "engineering/parallel_control/monitor.py",
+      "symbol": "classify_event / EventConsumer.consume / P1Monitor.poll",
+      "api": "incident_id/evidence 去重与既有 decision_ref",
+      "ref": "6c09ec925395ead87fd97c95198a6c34b3db872d",
+      "url": "https://github.com/mor765504-gif/assisthub/blob/6c09ec925395ead87fd97c95198a6c34b3db872d/engineering/parallel_control/monitor.py",
+      "branch": "main",
+      "note": ""
+    },
+    {
+      "repo": "mor765504-gif/assisthub",
+      "path": "engineering/parallel_control/contracts.py",
+      "symbol": "AppendObservation",
+      "api": "追加观察，不是完整 decision CRUD",
+      "ref": "6c09ec925395ead87fd97c95198a6c34b3db872d",
+      "url": "https://github.com/mor765504-gif/assisthub/blob/6c09ec925395ead87fd97c95198a6c34b3db872d/engineering/parallel_control/contracts.py#L325",
+      "branch": "main",
+      "note": ""
+    },
+    {
+      "repo": "mor765504-gif/assisthub",
+      "path": "engineering/parallel_control/store.py",
+      "symbol": "Store._apply",
+      "api": "AppendObservation 持久追加",
+      "ref": "6c09ec925395ead87fd97c95198a6c34b3db872d",
+      "url": "https://github.com/mor765504-gif/assisthub/blob/6c09ec925395ead87fd97c95198a6c34b3db872d/engineering/parallel_control/store.py#L632",
+      "branch": "main",
+      "note": ""
+    }
+  ],
+  "reuse_interpretation": "按以下路径和符号复用既有能力；不表示浏览器接口已存在、宿主已绑定或已部署。",
+  "line_id": "U21",
+  "cross_feature_final_acceptance": [
+    "workshop_redo"
+  ],
+  "dependency_note": "上列是共享契约/最终联调交点，不要求先等另一条前端完成或ACCEPTED；本线可直接调用既有后端原语，并以冻结契约fixture同期开工。",
+  "lab_adapter_scope": "server/features仅写浏览器到既有/同线新增后端的适配、身份绑定和状态投影；不在lab成为新的领域状态权威。",
+  "backend_reuse_rule": "backend_evidence中“不是/不等于”条目是排除误配的邻近证据，不能当成可直接复用实现；生产复用只取其实际存在的子能力。",
+  "same_line_backend_work": {
+    "repo": "mor765504-gif/assisthub",
+    "proposed_paths": [
+      "engineering/parallel_control/（决定/更正持久化）"
+    ],
+    "scope_note": "路径含“拟/接点”者是设计落点，需实施时按现有结构确定；仅补缺口，复用现成实现。UI源/官方Hermes不在此设计阶段改写。"
+  },
+  "required_contracts": [
+    "incident/decision/supersedes",
+    "幂等决定事务",
+    "AppendObservation 不是完整决定 CRUD；拟新增 record_ui_decision/correct_ui_decision/read_ui_decisions，supersedes 保留更正，不反转已经发生的执行。"
+  ],
+  "document_kind": "construction_guidance",
+  "implementation_status_at_preparation": "NOT_IMPLEMENTED_NOT_ACCEPTED",
+  "guide": "docs/worklines/U21/IMPLEMENTATION.md",
+  "start_requires": "incident/decision/supersedes、版本与动作字段 fixture；不等待 U18 页面或 live monitor。",
+  "integration_requires": "U17 控制适配、同线决定持久化 companion PR、I0 公共注册；重做出口对接 U18。",
+  "acceptance_requires": "真实疑点/事件读源、持久事务及重载回读；重做组合路径需要 U18 的真实 attempt 转换。",
+  "direct_reuse_owned": [],
+  "source_precision_note": "已同步施工指导中的源符号补正；拟新增接口不是现有端点，历史分支引用不代表已合入。"
+}
