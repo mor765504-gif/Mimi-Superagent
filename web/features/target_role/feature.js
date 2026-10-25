@@ -14,9 +14,9 @@ function composerTarget(ctx,view){
 }
 function emptyComposer(ctx){
  const s=state(ctx),view=getView(ctx);if(!s || s.bindings.has(view) || view!=='mimi')return;
- const thread=ctx.slots.thread;if(!thread || thread.querySelector('[data-chat-toolbar]'))return;
+ const thread=ctx.slots.thread;if(!thread || thread.parentElement?.querySelector(':scope > [data-chat-toolbar]'))return;
  const toolbar=thread.ownerDocument.createElement('div');toolbar.className='stamp';toolbar.dataset.chatToolbar='';
- toolbar.innerHTML='<span role="status">请创建或选择会话</span> <button data-act="chat:sessions">会话</button> <button data-act="chat:new">新会话</button>';thread.prepend(toolbar);
+ toolbar.innerHTML='<span role="status">请创建或选择会话</span> <button data-act="chat:sessions">会话</button> <button data-act="chat:new">新会话</button>';thread.parentElement.insertBefore(toolbar,thread);
 }
 function project(ctx, session, redraw = false) {
   const s = state(ctx); if (!s || s.disposed) return;
@@ -26,14 +26,14 @@ function project(ctx, session, redraw = false) {
     if (s.sender.get(binding.session_id) !== session) continue;
     const previous = threads[view] || [];
     const projected = session.messages.filter(m => ['user','assistant'].includes(m.role)).map(m => {
-      const old = previous.find(p => m.message_id != null ? p.message_id === m.message_id : p.local_key === m.local_key);
-      return {...old, ...m, id:m.message_id ?? m.local_key, t:'', me:m.role === 'user', text:'',
+      const old = previous.find(p => p.presentation_key === m.presentation_key);
+      return {...old, ...m, id:m.presentation_key || m.local_key, t:'', me:m.role === 'user', text:old?.ui?.record?.text ?? '',
         who:m.target?.seat_id || binding.seat_id || 'mimi'};
     });
     threads[view] = projected;
     if (getView(ctx) !== view) continue;
     const thread = ctx.slots.thread;
-    const signature = projected.map(m => `${m.role}:${m.message_id ?? m.local_key}`).join('|');
+    const signature = projected.map(m => `${m.role}:${m.presentation_key || m.local_key}`).join('|');
     if (redraw || thread?.dataset.chatSignature !== signature) {
       if(s.shellHook && !s.drawing){s.drawing=true;try{ctx.prototype.call('renderThread');}finally{s.drawing=false;}}
       else ctx.prototype.call('original:renderThread');
@@ -45,17 +45,22 @@ function project(ctx, session, redraw = false) {
     const nodes = [...(thread?.querySelectorAll('.mine,.grp .bub') || [])];
     projected.forEach((m,i) => {
       const node=nodes[i];if(!node)return;
-      node.dataset.sessionId=session.session_id;if(m.message_id!=null)node.dataset.messageId=m.message_id;
+      node.dataset.sessionId=session.session_id;if(m.message_id!=null)node.dataset.messageId=m.message_id;else delete node.dataset.messageId;
+      node.dataset.presentationKey=m.presentation_key;node.dataset.nativeIdentity=m.native_identity;
       if(m.run_id)node.dataset.runId=m.run_id;
+      // U09's quote action consumes a canonical selector; the row/menu UI key stays stable.
+      node.querySelectorAll('[data-act="m-quote"]').forEach(button=>{button.dataset.id=String(m.message_id ?? m.presentation_key);});
       node.dataset.chatStatus=m.status || session.status;
+      // U13 owns markup inside its rendered message, including its text projection.
+      if(m.ui?.record){node.querySelector('[data-chat-text]')?.remove();return;}
       let text=node.querySelector('[data-chat-text]');
       if(!text){text=node.ownerDocument.createElement('span');text.dataset.chatText='';node.prepend(text);}
-      const native=session.messages.find(x=>m.message_id!=null ? x.message_id===m.message_id : x.local_key===m.local_key);
+      const native=session.messages.find(x=>x.presentation_key===m.presentation_key);
       const content=m.ui?.record?.text ?? native.content;
       text.textContent=typeof content==='string'?content:JSON.stringify(content);
     });
-    let toolbar = thread?.querySelector('[data-chat-toolbar]');
-    if (!toolbar && thread) { toolbar=thread.ownerDocument.createElement('div');toolbar.className='stamp';toolbar.dataset.chatToolbar='';thread.prepend(toolbar); }
+    let toolbar = thread?.parentElement?.querySelector(':scope > [data-chat-toolbar]');
+    if (!toolbar && thread) { toolbar=thread.ownerDocument.createElement('div');toolbar.className='stamp';toolbar.dataset.chatToolbar='';thread.parentElement.insertBefore(toolbar,thread); }
     if(toolbar) toolbar.innerHTML=`<span role="status">${esc(labels[session.status] || session.status)}${session.error?' · '+esc(session.error):''}${session.target?' · '+esc(session.target.seat_id):''}${session.run_id?' · '+esc(session.run_id):''}</span> <button data-act="chat:recover">回读</button> <button data-act="chat:sessions">会话</button> <button data-act="chat:new">新会话</button>`;
     const subtitle=ctx.slots.ident?.querySelector('small');if(subtitle)subtitle.textContent=`${labels[session.status] || session.status} · ${session.session_id}`;
     ctx.emit('chat:projection',{view,session_id:session.session_id,messages:projected,status:session.status});
@@ -104,7 +109,7 @@ export default {
   s.persistence=persistence(ctx,s);s.persistence.restore();
   const safely=fn=>Promise.resolve().then(fn).catch(e=>{ctx.ui.toast(e.message);ctx.emit('chat:error',{error:e});});
   let previousView=getView(ctx);
-  const off=[ctx.on('shell:before-render-thread',detail=>{s.shellHook=true;const b=s.bindings.get(detail.view);if(!b)return;detail.handled=true;const previous=s.drawing;s.drawing=true;try{project(ctx,s.sender.get(b.session_id),true);}finally{s.drawing=previous;}}),
+  const off=[ctx.on('shell:before-render-thread',detail=>{s.shellHook=true;const b=s.bindings.get(detail.view);if(!b){ctx.slots.thread?.parentElement?.querySelector(':scope > [data-chat-toolbar]')?.remove();return;}detail.handled=true;const previous=s.drawing;s.drawing=true;try{project(ctx,s.sender.get(b.session_id),true);}finally{s.drawing=previous;}}),
    ctx.on('shell:render-thread',({view,handled})=>{const b=s.bindings.get(view);if(b && !handled)project(ctx,s.sender.get(b.session_id),true);else if(!b)emptyComposer(ctx);}),
    ctx.on('shell:view',({id})=>{s.drafts.set(previousView,input(ctx).value);input(ctx).value=s.drafts.get(id)||'';previousView=id;composerTarget(ctx,id);const b=s.bindings.get(id);if(b)project(ctx,s.sender.get(b.session_id),true);}),
    ctx.on('org:seat-open',p=>void safely(()=>openSeat(p,ctx))),
@@ -112,7 +117,7 @@ export default {
    ctx.on('groups:changed',({items})=>{s.groups=new Map(items.map(x=>[x.resource_id,x]));for(const item of items)s.bindings.set(item.resource_id,{session_id:item.session_id});}),
    ctx.on('groups:session-selected',p=>{s.bindings.set(p.view,{session_id:p.session_id});ctx.emit('chat:session',p);}),
    ctx.on('groups:history',p=>{const x=s.sender.get(s.bindings.get(p.view)?.session_id || p.session_id);x.restore(p);ctx.emit('chat:history',{...p,messages:x.messages});project(ctx,x,true);}),
-   ctx.on('chat:refresh',p=>void safely(async()=>{const x=await s.sender.recover(p.session_id);project(ctx,x,true);})),
+   ctx.on('chat:refresh',p=>void safely(async()=>{const x=await s.sender.recover(p.session_id);project(ctx,x);})),
    ctx.on('org:registry-unavailable',()=>{s.targets=[];}),
    ctx.on('shell:ready',()=>{const view=getView(ctx),b=s.bindings.get(view);if(b)ctx.emit('chat:session',{view,session_id:b.session_id});})];
   try{
@@ -121,7 +126,7 @@ export default {
    if(s.sessionList.length)await bind(ctx,'mimi',s.sessionList[0].id);else emptyComposer(ctx);
   }catch(error){ctx.ui.toast(error.message);emptyComposer(ctx);}
   try{await refreshTargets(ctx);const b=s.bindings.get(getView(ctx));if(b)project(ctx,s.sender.get(b.session_id),true);}catch(error){ctx.ui.toast(error.message);}
-  return()=>{s.disposed=true;off.forEach(fn=>fn());mounted.delete(ctx);};
+  return()=>{s.disposed=true;ctx.slots.thread?.parentElement?.querySelector(':scope > [data-chat-toolbar]')?.remove();off.forEach(fn=>fn());mounted.delete(ctx);};
  },
  actions:{
   'mention-menu':async(p,ctx)=>{
@@ -150,7 +155,6 @@ export default {
    let material=null;
    try{material=await ctx.dispatch('attachments:prepare-send',{session_id:b.session_id});}
    catch(error){if(error.code!=='FEATURE_UNAVAILABLE')throw error;}
-   const beforeIds=new Set(x.messages.filter(m=>m.message_id!=null).map(m=>String(m.message_id)));
    const quotes=[p.quote,...(material?.quotes||[]).map(q=>q.text)].filter(Boolean).join('\n');
    s.outgoing.set(x,{view,text:p.value});
    const done=s.sender.send({session_id:b.session_id,text:p.value,...selected,...(group?.kind==='group'?{group_id:group.group_id,group_expected_version:group.version}:{}),attachments:material?.attachments || p.attachments || [],quote:quotes});
@@ -158,12 +162,9 @@ export default {
    try{
     const result=await done;
     if(material){
-      const history=await s.sender.api.history(b.session_id);
-      // Match immutable source references in newly observed native user messages,
-      // never the UI index, timestamp, display name or plain message text.
-      const candidates=history.data.filter(m=>m.role==='user'&&!beforeIds.has(String(m.id))&&material.attachments.every(a=>typeof m.content==='string'&&m.content.includes(a.material_ref.blob_ref)&&m.content.includes(a.material_ref.sha256)));
-      if(candidates.length!==1)throw chatError('MATERIAL_BINDING_UNKNOWN','消息已提交，附件绑定结果待回读，请勿重发');
-      await ctx.dispatch('attachments:commit-send',{token:material.token,message_id:candidates[0].id});
+      const user=result.messages.find(m=>m.role==='user' && m.run_id===result.run_id && m.native_identity==='verified');
+      if(!user)throw chatError('MATERIAL_BINDING_UNKNOWN','消息已提交，附件绑定结果待回读，请勿重发');
+      await ctx.dispatch('attachments:commit-send',{token:material.token,message_id:user.message_id});
     }
     return result;
    }catch(error){
@@ -171,7 +172,7 @@ export default {
     throw error;
    }finally{s.outgoing.delete(x);project(ctx,x);}
   },
-  'chat:recover':async(_,ctx)=>{const s=state(ctx),b=s.bindings.get(getView(ctx));if(!b)throw chatError('SESSION_REQUIRED','尚未绑定会话');const x=await s.sender.recover(b.session_id);project(ctx,x,true);return x;},
+  'chat:recover':async(_,ctx)=>{const s=state(ctx),b=s.bindings.get(getView(ctx));if(!b)throw chatError('SESSION_REQUIRED','尚未绑定会话');const x=await s.sender.recover(b.session_id);project(ctx,x);return x;},
   'chat:open':async(p,ctx)=>{const x=await bind(ctx,p.view || 'mimi',p.session_id || p.id);await ctx.dispatch('view',{id:p.view || 'mimi'});project(ctx,x,true);return x;},
   'chat:new':async(_,ctx)=>{const s=state(ctx);const r=await s.sender.api.create({});const x=await bind(ctx,'mimi',r.session.id);await ctx.dispatch('view',{id:'mimi'});project(ctx,x,true);return r;},
   'chat:sessions':async(p,ctx)=>{

@@ -55,12 +55,12 @@ test('a second turn resets prior target; malformed/truncated stream remains unkn
 });
 test('authoritative history replaces completed streaming IDs without text-based duplicates',()=>{
  const s=new ChatSession('s1');s.apply({name:'assistant.completed',payload:{session_id:'s1',run_id:'r1',message_id:'stream-m',content:'same'}});
- s.restore({session_id:'s2',data:[{id:44,role:'assistant',content:'same'}]},{run_id:'r1',status:'completed'});
- assert.equal(s.messages.length,1);assert.equal(s.messages[0].message_id,44);assert.equal(s.session_id,'s2');
+ s.restore({session_id:'s2',data:[{id:44,session_id:'s2',role:'assistant',content:'same',native_message_identity:{origin_session_id:'s1',session_id:'s2',run_id:'r1',stream_message_id:'stream-m',message_id:44,native_identity:'verified',role:'assistant'}}]},{run_id:'r1',status:'completed'});
+ assert.equal(s.messages.length,1);assert.equal(s.messages[0].message_id,'44');assert.equal(s.session_id,'s2');
 });
 test('late queued deltas cannot resurrect a terminal run read back during streaming',()=>{
  const s=new ChatSession('s1');s.apply({name:'assistant.delta',payload:{session_id:'s1',run_id:'r1',message_id:'m1',delta:'part'}});
- s.restore({session_id:'s1',data:[{id:9,role:'assistant',content:'final'}]},{run_id:'r1',status:'cancelled',output:'final'});
+ s.restore({session_id:'s1',data:[{id:9,session_id:'s1',role:'assistant',content:'final',native_message_identity:{origin_session_id:'s1',session_id:'s1',run_id:'r1',stream_message_id:'m1',message_id:9,native_identity:'verified',role:'assistant'}}]},{run_id:'r1',status:'cancelled',output:'final'});
  assert.equal(s.apply({name:'assistant.delta',payload:{session_id:'s1',run_id:'r1',message_id:'m1',delta:'late'}}),false);
  assert.equal(s.messages.length,1);assert.equal(s.messages[0].content,'final');assert.equal(s.status,'cancelled');
 });

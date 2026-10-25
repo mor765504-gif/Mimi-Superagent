@@ -1,0 +1,818 @@
+{
+  "wire": "event: run.started\ndata: {\"user_message\": {\"role\": \"user\", \"content\": \"same\"}, \"runtime\": {}, \"session_id\": \"original\", \"run_id\": \"run_7658e62a8331485a970e384480153044\", \"seq\": 1, \"ts\": 1792964767.170445}\n\nevent: message.started\ndata: {\"message\": {\"id\": \"msg_f44ff3bd192749d1b55150774913ac00\", \"role\": \"assistant\"}, \"session_id\": \"original\", \"run_id\": \"run_7658e62a8331485a970e384480153044\", \"seq\": 2, \"ts\": 1792964767.170455}\n\nevent: assistant.delta\ndata: {\"message_id\": \"msg_f44ff3bd192749d1b55150774913ac00\", \"delta\": \"same\", \"session_id\": \"original\", \"run_id\": \"run_7658e62a8331485a970e384480153044\", \"seq\": 3, \"ts\": 1792964767.1721861}\n\nevent: assistant.completed\ndata: {\"session_id\": \"rotated\", \"message_id\": \"msg_f44ff3bd192749d1b55150774913ac00\", \"content\": \"same\", \"native_message_identity\": {\"origin_session_id\": \"original\", \"run_id\": \"run_7658e62a8331485a970e384480153044\", \"stream_message_id\": \"msg_f44ff3bd192749d1b55150774913ac00\", \"session_id\": \"rotated\", \"message_id\": 5, \"native_identity\": \"verified\", \"role\": \"assistant\", \"run_status\": \"completed\"}, \"native_user_message_identity\": {\"origin_session_id\": \"original\", \"run_id\": \"run_7658e62a8331485a970e384480153044\", \"stream_message_id\": \"msg_f44ff3bd192749d1b55150774913ac00\", \"session_id\": \"rotated\", \"message_id\": 2, \"native_identity\": \"verified\", \"role\": \"user\", \"run_status\": \"completed\"}, \"completed\": true, \"partial\": false, \"interrupted\": false, \"runtime\": {}, \"run_id\": \"run_7658e62a8331485a970e384480153044\", \"seq\": 4, \"ts\": 1792964767.1731331}\n\nevent: run.completed\ndata: {\"session_id\": \"rotated\", \"message_id\": \"msg_f44ff3bd192749d1b55150774913ac00\", \"native_message_identity\": {\"origin_session_id\": \"original\", \"run_id\": \"run_7658e62a8331485a970e384480153044\", \"stream_message_id\": \"msg_f44ff3bd192749d1b55150774913ac00\", \"session_id\": \"rotated\", \"message_id\": 5, \"native_identity\": \"verified\", \"role\": \"assistant\", \"run_status\": \"completed\"}, \"native_user_message_identity\": {\"origin_session_id\": \"original\", \"run_id\": \"run_7658e62a8331485a970e384480153044\", \"stream_message_id\": \"msg_f44ff3bd192749d1b55150774913ac00\", \"session_id\": \"rotated\", \"message_id\": 2, \"native_identity\": \"verified\", \"role\": \"user\", \"run_status\": \"completed\"}, \"completed\": true, \"partial\": false, \"interrupted\": false, \"messages\": [{\"role\": \"user\", \"content\": \"same\", \"timestamp\": 1792964767.172213, \"_db_persisted\": true, \"_row_id\": 2}, {\"role\": \"assistant\", \"content\": \"same\", \"tool_calls\": [{\"id\": \"t\", \"type\": \"function\", \"function\": {\"name\": \"fixture\", \"arguments\": \"{}\"}}], \"_db_persisted\": true, \"_row_id\": 3, \"timestamp\": 1792964767.172357}, {\"role\": \"tool\", \"tool_call_id\": \"t\", \"content\": \"same\", \"_db_persisted\": true, \"_row_id\": 4, \"timestamp\": 1792964767.172358}, {\"role\": \"assistant\", \"content\": \"same\", \"_db_persisted\": true, \"_row_id\": 5, \"timestamp\": 1792964767.172359}], \"usage\": {\"input_tokens\": 0, \"output_tokens\": 0, \"total_tokens\": 0}, \"runtime\": {}, \"run_id\": \"run_7658e62a8331485a970e384480153044\", \"seq\": 5, \"ts\": 1792964767.1731572}\n\nevent: done\ndata: {\"session_id\": \"original\", \"run_id\": \"run_7658e62a8331485a970e384480153044\", \"seq\": 6, \"ts\": 1792964767.173166}\n\n",
+  "events": [
+    {
+      "name": "run.started",
+      "payload": {
+        "user_message": {
+          "role": "user",
+          "content": "same"
+        },
+        "runtime": {},
+        "session_id": "original",
+        "run_id": "run_7658e62a8331485a970e384480153044",
+        "seq": 1,
+        "ts": 1792964767.170445
+      }
+    },
+    {
+      "name": "message.started",
+      "payload": {
+        "message": {
+          "id": "msg_f44ff3bd192749d1b55150774913ac00",
+          "role": "assistant"
+        },
+        "session_id": "original",
+        "run_id": "run_7658e62a8331485a970e384480153044",
+        "seq": 2,
+        "ts": 1792964767.170455
+      }
+    },
+    {
+      "name": "assistant.delta",
+      "payload": {
+        "message_id": "msg_f44ff3bd192749d1b55150774913ac00",
+        "delta": "same",
+        "session_id": "original",
+        "run_id": "run_7658e62a8331485a970e384480153044",
+        "seq": 3,
+        "ts": 1792964767.1721861
+      }
+    },
+    {
+      "name": "assistant.completed",
+      "payload": {
+        "session_id": "rotated",
+        "message_id": "msg_f44ff3bd192749d1b55150774913ac00",
+        "content": "same",
+        "native_message_identity": {
+          "origin_session_id": "original",
+          "run_id": "run_7658e62a8331485a970e384480153044",
+          "stream_message_id": "msg_f44ff3bd192749d1b55150774913ac00",
+          "session_id": "rotated",
+          "message_id": 5,
+          "native_identity": "verified",
+          "role": "assistant",
+          "run_status": "completed"
+        },
+        "native_user_message_identity": {
+          "origin_session_id": "original",
+          "run_id": "run_7658e62a8331485a970e384480153044",
+          "stream_message_id": "msg_f44ff3bd192749d1b55150774913ac00",
+          "session_id": "rotated",
+          "message_id": 2,
+          "native_identity": "verified",
+          "role": "user",
+          "run_status": "completed"
+        },
+        "completed": true,
+        "partial": false,
+        "interrupted": false,
+        "runtime": {},
+        "run_id": "run_7658e62a8331485a970e384480153044",
+        "seq": 4,
+        "ts": 1792964767.1731331
+      }
+    },
+    {
+      "name": "run.completed",
+      "payload": {
+        "session_id": "rotated",
+        "message_id": "msg_f44ff3bd192749d1b55150774913ac00",
+        "native_message_identity": {
+          "origin_session_id": "original",
+          "run_id": "run_7658e62a8331485a970e384480153044",
+          "stream_message_id": "msg_f44ff3bd192749d1b55150774913ac00",
+          "session_id": "rotated",
+          "message_id": 5,
+          "native_identity": "verified",
+          "role": "assistant",
+          "run_status": "completed"
+        },
+        "native_user_message_identity": {
+          "origin_session_id": "original",
+          "run_id": "run_7658e62a8331485a970e384480153044",
+          "stream_message_id": "msg_f44ff3bd192749d1b55150774913ac00",
+          "session_id": "rotated",
+          "message_id": 2,
+          "native_identity": "verified",
+          "role": "user",
+          "run_status": "completed"
+        },
+        "completed": true,
+        "partial": false,
+        "interrupted": false,
+        "messages": [
+          {
+            "role": "user",
+            "content": "same",
+            "timestamp": 1792964767.172213,
+            "_db_persisted": true,
+            "_row_id": 2
+          },
+          {
+            "role": "assistant",
+            "content": "same",
+            "tool_calls": [
+              {
+                "id": "t",
+                "type": "function",
+                "function": {
+                  "name": "fixture",
+                  "arguments": "{}"
+                }
+              }
+            ],
+            "_db_persisted": true,
+            "_row_id": 3,
+            "timestamp": 1792964767.172357
+          },
+          {
+            "role": "tool",
+            "tool_call_id": "t",
+            "content": "same",
+            "_db_persisted": true,
+            "_row_id": 4,
+            "timestamp": 1792964767.172358
+          },
+          {
+            "role": "assistant",
+            "content": "same",
+            "_db_persisted": true,
+            "_row_id": 5,
+            "timestamp": 1792964767.172359
+          }
+        ],
+        "usage": {
+          "input_tokens": 0,
+          "output_tokens": 0,
+          "total_tokens": 0
+        },
+        "runtime": {},
+        "run_id": "run_7658e62a8331485a970e384480153044",
+        "seq": 5,
+        "ts": 1792964767.1731572
+      }
+    },
+    {
+      "name": "done",
+      "payload": {
+        "session_id": "original",
+        "run_id": "run_7658e62a8331485a970e384480153044",
+        "seq": 6,
+        "ts": 1792964767.173166
+      }
+    }
+  ],
+  "history": {
+    "object": "list",
+    "session_id": "rotated",
+    "data": [
+      {
+        "id": 1,
+        "session_id": "rotated",
+        "role": "user",
+        "content": "native compression handoff",
+        "tool_call_id": null,
+        "tool_calls": null,
+        "tool_name": null,
+        "timestamp": 1792964767.171676,
+        "token_count": null,
+        "finish_reason": null,
+        "reasoning": null,
+        "reasoning_content": null,
+        "display_kind": null
+      },
+      {
+        "id": 2,
+        "session_id": "rotated",
+        "role": "user",
+        "content": "same",
+        "tool_call_id": null,
+        "tool_calls": null,
+        "tool_name": null,
+        "timestamp": 1792964767.172213,
+        "token_count": null,
+        "finish_reason": null,
+        "reasoning": null,
+        "reasoning_content": null,
+        "display_kind": null,
+        "native_message_identity": {
+          "origin_session_id": "original",
+          "run_id": "run_7658e62a8331485a970e384480153044",
+          "stream_message_id": "msg_f44ff3bd192749d1b55150774913ac00",
+          "session_id": "rotated",
+          "message_id": 2,
+          "native_identity": "verified",
+          "role": "user",
+          "run_status": "completed"
+        }
+      },
+      {
+        "id": 3,
+        "session_id": "rotated",
+        "role": "assistant",
+        "content": "same",
+        "tool_call_id": null,
+        "tool_calls": [
+          {
+            "id": "t",
+            "type": "function",
+            "function": {
+              "name": "fixture",
+              "arguments": "{}"
+            }
+          }
+        ],
+        "tool_name": null,
+        "timestamp": 1792964767.172357,
+        "token_count": null,
+        "finish_reason": null,
+        "reasoning": null,
+        "reasoning_content": null,
+        "display_kind": null
+      },
+      {
+        "id": 4,
+        "session_id": "rotated",
+        "role": "tool",
+        "content": "same",
+        "tool_call_id": "t",
+        "tool_calls": null,
+        "tool_name": null,
+        "timestamp": 1792964767.172358,
+        "token_count": null,
+        "finish_reason": null,
+        "reasoning": null,
+        "reasoning_content": null,
+        "display_kind": null
+      },
+      {
+        "id": 5,
+        "session_id": "rotated",
+        "role": "assistant",
+        "content": "same",
+        "tool_call_id": null,
+        "tool_calls": null,
+        "tool_name": null,
+        "timestamp": 1792964767.172359,
+        "token_count": null,
+        "finish_reason": null,
+        "reasoning": null,
+        "reasoning_content": null,
+        "display_kind": null,
+        "native_message_identity": {
+          "origin_session_id": "original",
+          "run_id": "run_7658e62a8331485a970e384480153044",
+          "stream_message_id": "msg_f44ff3bd192749d1b55150774913ac00",
+          "session_id": "rotated",
+          "message_id": 5,
+          "native_identity": "verified",
+          "role": "assistant",
+          "run_status": "completed"
+        }
+      }
+    ],
+    "pagination": {
+      "limit": 500,
+      "offset": 0,
+      "order": "latest",
+      "returned": 5
+    }
+  },
+  "run": {
+    "object": "hermes.run",
+    "run_id": "run_7658e62a8331485a970e384480153044",
+    "status": "completed",
+    "updated_at": 1792964767.173163,
+    "created_at": 1792964767.170078,
+    "session_id": "rotated",
+    "model": "external-model-fixture",
+    "last_event": "run.completed",
+    "output": "same",
+    "usage": {
+      "input_tokens": 0,
+      "output_tokens": 0,
+      "total_tokens": 0
+    },
+    "native_message_identity": {
+      "origin_session_id": "original",
+      "run_id": "run_7658e62a8331485a970e384480153044",
+      "stream_message_id": "msg_f44ff3bd192749d1b55150774913ac00",
+      "session_id": "rotated",
+      "message_id": 5,
+      "native_identity": "verified",
+      "role": "assistant",
+      "run_status": "completed"
+    },
+    "native_user_message_identity": {
+      "origin_session_id": "original",
+      "run_id": "run_7658e62a8331485a970e384480153044",
+      "stream_message_id": "msg_f44ff3bd192749d1b55150774913ac00",
+      "session_id": "rotated",
+      "message_id": 2,
+      "native_identity": "verified",
+      "role": "user",
+      "run_status": "completed"
+    },
+    "completed": true,
+    "partial": false,
+    "interrupted": false
+  },
+  "link": {
+    "origin_session_id": "original",
+    "run_id": "run_7658e62a8331485a970e384480153044",
+    "stream_message_id": "msg_f44ff3bd192749d1b55150774913ac00",
+    "session_id": "rotated",
+    "message_id": 5,
+    "native_identity": "verified",
+    "role": "assistant",
+    "run_status": "completed"
+  },
+  "next": {
+    "wire": "event: run.started\ndata: {\"user_message\": {\"role\": \"user\", \"content\": \"same\"}, \"runtime\": {}, \"session_id\": \"rotated\", \"run_id\": \"run_4d54245a4bc9461cbebc8d14f17e2f38\", \"seq\": 1, \"ts\": 1792964767.221972}\n\nevent: message.started\ndata: {\"message\": {\"id\": \"msg_b015220e8afd4d5a879eba233297950b\", \"role\": \"assistant\"}, \"session_id\": \"rotated\", \"run_id\": \"run_4d54245a4bc9461cbebc8d14f17e2f38\", \"seq\": 2, \"ts\": 1792964767.2219782}\n\nevent: assistant.delta\ndata: {\"message_id\": \"msg_b015220e8afd4d5a879eba233297950b\", \"delta\": \"same\", \"session_id\": \"rotated\", \"run_id\": \"run_4d54245a4bc9461cbebc8d14f17e2f38\", \"seq\": 3, \"ts\": 1792964767.222434}\n\nevent: assistant.completed\ndata: {\"session_id\": \"rotated\", \"message_id\": \"msg_b015220e8afd4d5a879eba233297950b\", \"content\": \"same\", \"native_message_identity\": {\"origin_session_id\": \"rotated\", \"run_id\": \"run_4d54245a4bc9461cbebc8d14f17e2f38\", \"stream_message_id\": \"msg_b015220e8afd4d5a879eba233297950b\", \"session_id\": \"rotated\", \"message_id\": 9, \"native_identity\": \"verified\", \"role\": \"assistant\", \"run_status\": \"completed\"}, \"native_user_message_identity\": {\"origin_session_id\": \"rotated\", \"run_id\": \"run_4d54245a4bc9461cbebc8d14f17e2f38\", \"stream_message_id\": \"msg_b015220e8afd4d5a879eba233297950b\", \"session_id\": \"rotated\", \"message_id\": 6, \"native_identity\": \"verified\", \"role\": \"user\", \"run_status\": \"completed\"}, \"completed\": true, \"partial\": false, \"interrupted\": false, \"runtime\": {}, \"run_id\": \"run_4d54245a4bc9461cbebc8d14f17e2f38\", \"seq\": 4, \"ts\": 1792964767.223574}\n\nevent: run.completed\ndata: {\"session_id\": \"rotated\", \"message_id\": \"msg_b015220e8afd4d5a879eba233297950b\", \"native_message_identity\": {\"origin_session_id\": \"rotated\", \"run_id\": \"run_4d54245a4bc9461cbebc8d14f17e2f38\", \"stream_message_id\": \"msg_b015220e8afd4d5a879eba233297950b\", \"session_id\": \"rotated\", \"message_id\": 9, \"native_identity\": \"verified\", \"role\": \"assistant\", \"run_status\": \"completed\"}, \"native_user_message_identity\": {\"origin_session_id\": \"rotated\", \"run_id\": \"run_4d54245a4bc9461cbebc8d14f17e2f38\", \"stream_message_id\": \"msg_b015220e8afd4d5a879eba233297950b\", \"session_id\": \"rotated\", \"message_id\": 6, \"native_identity\": \"verified\", \"role\": \"user\", \"run_status\": \"completed\"}, \"completed\": true, \"partial\": false, \"interrupted\": false, \"messages\": [{\"role\": \"user\", \"content\": \"native compression handoff\", \"_db_persisted\": true, \"timestamp\": 1792964767.171676}, {\"role\": \"user\", \"content\": \"same\", \"_db_persisted\": true, \"display_metadata\": {\"ui26_chat_identity_v1\": {\"origin_session_id\": \"original\", \"run_id\": \"run_7658e62a8331485a970e384480153044\", \"stream_message_id\": \"msg_f44ff3bd192749d1b55150774913ac00\", \"session_id\": \"rotated\", \"message_id\": 2, \"native_identity\": \"verified\", \"role\": \"user\", \"run_status\": \"completed\"}}, \"timestamp\": 1792964767.172213}, {\"role\": \"assistant\", \"content\": \"same\", \"_db_persisted\": true, \"timestamp\": 1792964767.172357, \"tool_calls\": [{\"id\": \"t\", \"type\": \"function\", \"function\": {\"name\": \"fixture\", \"arguments\": \"{}\"}}]}, {\"role\": \"tool\", \"content\": \"same\", \"_db_persisted\": true, \"timestamp\": 1792964767.172358, \"tool_call_id\": \"t\"}, {\"role\": \"assistant\", \"content\": \"same\", \"_db_persisted\": true, \"display_metadata\": {\"ui26_chat_identity_v1\": {\"origin_session_id\": \"original\", \"run_id\": \"run_7658e62a8331485a970e384480153044\", \"stream_message_id\": \"msg_f44ff3bd192749d1b55150774913ac00\", \"session_id\": \"rotated\", \"message_id\": 5, \"native_identity\": \"verified\", \"role\": \"assistant\", \"run_status\": \"completed\"}}, \"timestamp\": 1792964767.172359}, {\"role\": \"user\", \"content\": \"same\", \"timestamp\": 1792964767.222475, \"_db_persisted\": true, \"_row_id\": 6}, {\"role\": \"assistant\", \"content\": \"same\", \"tool_calls\": [{\"id\": \"t\", \"type\": \"function\", \"function\": {\"name\": \"fixture\", \"arguments\": \"{}\"}}], \"_db_persisted\": true, \"_row_id\": 7, \"timestamp\": 1792964767.222574}, {\"role\": \"tool\", \"tool_call_id\": \"t\", \"content\": \"same\", \"_db_persisted\": true, \"_row_id\": 8, \"timestamp\": 1792964767.222575}, {\"role\": \"assistant\", \"content\": \"same\", \"_db_persisted\": true, \"_row_id\": 9, \"timestamp\": 1792964767.222576}], \"usage\": {\"input_tokens\": 0, \"output_tokens\": 0, \"total_tokens\": 0}, \"runtime\": {}, \"run_id\": \"run_4d54245a4bc9461cbebc8d14f17e2f38\", \"seq\": 5, \"ts\": 1792964767.2235808}\n\nevent: done\ndata: {\"session_id\": \"rotated\", \"run_id\": \"run_4d54245a4bc9461cbebc8d14f17e2f38\", \"seq\": 6, \"ts\": 1792964767.223593}\n\n",
+    "events": [
+      {
+        "name": "run.started",
+        "payload": {
+          "user_message": {
+            "role": "user",
+            "content": "same"
+          },
+          "runtime": {},
+          "session_id": "rotated",
+          "run_id": "run_4d54245a4bc9461cbebc8d14f17e2f38",
+          "seq": 1,
+          "ts": 1792964767.221972
+        }
+      },
+      {
+        "name": "message.started",
+        "payload": {
+          "message": {
+            "id": "msg_b015220e8afd4d5a879eba233297950b",
+            "role": "assistant"
+          },
+          "session_id": "rotated",
+          "run_id": "run_4d54245a4bc9461cbebc8d14f17e2f38",
+          "seq": 2,
+          "ts": 1792964767.2219782
+        }
+      },
+      {
+        "name": "assistant.delta",
+        "payload": {
+          "message_id": "msg_b015220e8afd4d5a879eba233297950b",
+          "delta": "same",
+          "session_id": "rotated",
+          "run_id": "run_4d54245a4bc9461cbebc8d14f17e2f38",
+          "seq": 3,
+          "ts": 1792964767.222434
+        }
+      },
+      {
+        "name": "assistant.completed",
+        "payload": {
+          "session_id": "rotated",
+          "message_id": "msg_b015220e8afd4d5a879eba233297950b",
+          "content": "same",
+          "native_message_identity": {
+            "origin_session_id": "rotated",
+            "run_id": "run_4d54245a4bc9461cbebc8d14f17e2f38",
+            "stream_message_id": "msg_b015220e8afd4d5a879eba233297950b",
+            "session_id": "rotated",
+            "message_id": 9,
+            "native_identity": "verified",
+            "role": "assistant",
+            "run_status": "completed"
+          },
+          "native_user_message_identity": {
+            "origin_session_id": "rotated",
+            "run_id": "run_4d54245a4bc9461cbebc8d14f17e2f38",
+            "stream_message_id": "msg_b015220e8afd4d5a879eba233297950b",
+            "session_id": "rotated",
+            "message_id": 6,
+            "native_identity": "verified",
+            "role": "user",
+            "run_status": "completed"
+          },
+          "completed": true,
+          "partial": false,
+          "interrupted": false,
+          "runtime": {},
+          "run_id": "run_4d54245a4bc9461cbebc8d14f17e2f38",
+          "seq": 4,
+          "ts": 1792964767.223574
+        }
+      },
+      {
+        "name": "run.completed",
+        "payload": {
+          "session_id": "rotated",
+          "message_id": "msg_b015220e8afd4d5a879eba233297950b",
+          "native_message_identity": {
+            "origin_session_id": "rotated",
+            "run_id": "run_4d54245a4bc9461cbebc8d14f17e2f38",
+            "stream_message_id": "msg_b015220e8afd4d5a879eba233297950b",
+            "session_id": "rotated",
+            "message_id": 9,
+            "native_identity": "verified",
+            "role": "assistant",
+            "run_status": "completed"
+          },
+          "native_user_message_identity": {
+            "origin_session_id": "rotated",
+            "run_id": "run_4d54245a4bc9461cbebc8d14f17e2f38",
+            "stream_message_id": "msg_b015220e8afd4d5a879eba233297950b",
+            "session_id": "rotated",
+            "message_id": 6,
+            "native_identity": "verified",
+            "role": "user",
+            "run_status": "completed"
+          },
+          "completed": true,
+          "partial": false,
+          "interrupted": false,
+          "messages": [
+            {
+              "role": "user",
+              "content": "native compression handoff",
+              "_db_persisted": true,
+              "timestamp": 1792964767.171676
+            },
+            {
+              "role": "user",
+              "content": "same",
+              "_db_persisted": true,
+              "display_metadata": {
+                "ui26_chat_identity_v1": {
+                  "origin_session_id": "original",
+                  "run_id": "run_7658e62a8331485a970e384480153044",
+                  "stream_message_id": "msg_f44ff3bd192749d1b55150774913ac00",
+                  "session_id": "rotated",
+                  "message_id": 2,
+                  "native_identity": "verified",
+                  "role": "user",
+                  "run_status": "completed"
+                }
+              },
+              "timestamp": 1792964767.172213
+            },
+            {
+              "role": "assistant",
+              "content": "same",
+              "_db_persisted": true,
+              "timestamp": 1792964767.172357,
+              "tool_calls": [
+                {
+                  "id": "t",
+                  "type": "function",
+                  "function": {
+                    "name": "fixture",
+                    "arguments": "{}"
+                  }
+                }
+              ]
+            },
+            {
+              "role": "tool",
+              "content": "same",
+              "_db_persisted": true,
+              "timestamp": 1792964767.172358,
+              "tool_call_id": "t"
+            },
+            {
+              "role": "assistant",
+              "content": "same",
+              "_db_persisted": true,
+              "display_metadata": {
+                "ui26_chat_identity_v1": {
+                  "origin_session_id": "original",
+                  "run_id": "run_7658e62a8331485a970e384480153044",
+                  "stream_message_id": "msg_f44ff3bd192749d1b55150774913ac00",
+                  "session_id": "rotated",
+                  "message_id": 5,
+                  "native_identity": "verified",
+                  "role": "assistant",
+                  "run_status": "completed"
+                }
+              },
+              "timestamp": 1792964767.172359
+            },
+            {
+              "role": "user",
+              "content": "same",
+              "timestamp": 1792964767.222475,
+              "_db_persisted": true,
+              "_row_id": 6
+            },
+            {
+              "role": "assistant",
+              "content": "same",
+              "tool_calls": [
+                {
+                  "id": "t",
+                  "type": "function",
+                  "function": {
+                    "name": "fixture",
+                    "arguments": "{}"
+                  }
+                }
+              ],
+              "_db_persisted": true,
+              "_row_id": 7,
+              "timestamp": 1792964767.222574
+            },
+            {
+              "role": "tool",
+              "tool_call_id": "t",
+              "content": "same",
+              "_db_persisted": true,
+              "_row_id": 8,
+              "timestamp": 1792964767.222575
+            },
+            {
+              "role": "assistant",
+              "content": "same",
+              "_db_persisted": true,
+              "_row_id": 9,
+              "timestamp": 1792964767.222576
+            }
+          ],
+          "usage": {
+            "input_tokens": 0,
+            "output_tokens": 0,
+            "total_tokens": 0
+          },
+          "runtime": {},
+          "run_id": "run_4d54245a4bc9461cbebc8d14f17e2f38",
+          "seq": 5,
+          "ts": 1792964767.2235808
+        }
+      },
+      {
+        "name": "done",
+        "payload": {
+          "session_id": "rotated",
+          "run_id": "run_4d54245a4bc9461cbebc8d14f17e2f38",
+          "seq": 6,
+          "ts": 1792964767.223593
+        }
+      }
+    ],
+    "history": {
+      "object": "list",
+      "session_id": "rotated",
+      "data": [
+        {
+          "id": 1,
+          "session_id": "rotated",
+          "role": "user",
+          "content": "native compression handoff",
+          "tool_call_id": null,
+          "tool_calls": null,
+          "tool_name": null,
+          "timestamp": 1792964767.171676,
+          "token_count": null,
+          "finish_reason": null,
+          "reasoning": null,
+          "reasoning_content": null,
+          "display_kind": null
+        },
+        {
+          "id": 2,
+          "session_id": "rotated",
+          "role": "user",
+          "content": "same",
+          "tool_call_id": null,
+          "tool_calls": null,
+          "tool_name": null,
+          "timestamp": 1792964767.172213,
+          "token_count": null,
+          "finish_reason": null,
+          "reasoning": null,
+          "reasoning_content": null,
+          "display_kind": null,
+          "native_message_identity": {
+            "origin_session_id": "original",
+            "run_id": "run_7658e62a8331485a970e384480153044",
+            "stream_message_id": "msg_f44ff3bd192749d1b55150774913ac00",
+            "session_id": "rotated",
+            "message_id": 2,
+            "native_identity": "verified",
+            "role": "user",
+            "run_status": "completed"
+          }
+        },
+        {
+          "id": 3,
+          "session_id": "rotated",
+          "role": "assistant",
+          "content": "same",
+          "tool_call_id": null,
+          "tool_calls": [
+            {
+              "id": "t",
+              "type": "function",
+              "function": {
+                "name": "fixture",
+                "arguments": "{}"
+              }
+            }
+          ],
+          "tool_name": null,
+          "timestamp": 1792964767.172357,
+          "token_count": null,
+          "finish_reason": null,
+          "reasoning": null,
+          "reasoning_content": null,
+          "display_kind": null
+        },
+        {
+          "id": 4,
+          "session_id": "rotated",
+          "role": "tool",
+          "content": "same",
+          "tool_call_id": "t",
+          "tool_calls": null,
+          "tool_name": null,
+          "timestamp": 1792964767.172358,
+          "token_count": null,
+          "finish_reason": null,
+          "reasoning": null,
+          "reasoning_content": null,
+          "display_kind": null
+        },
+        {
+          "id": 5,
+          "session_id": "rotated",
+          "role": "assistant",
+          "content": "same",
+          "tool_call_id": null,
+          "tool_calls": null,
+          "tool_name": null,
+          "timestamp": 1792964767.172359,
+          "token_count": null,
+          "finish_reason": null,
+          "reasoning": null,
+          "reasoning_content": null,
+          "display_kind": null,
+          "native_message_identity": {
+            "origin_session_id": "original",
+            "run_id": "run_7658e62a8331485a970e384480153044",
+            "stream_message_id": "msg_f44ff3bd192749d1b55150774913ac00",
+            "session_id": "rotated",
+            "message_id": 5,
+            "native_identity": "verified",
+            "role": "assistant",
+            "run_status": "completed"
+          }
+        },
+        {
+          "id": 6,
+          "session_id": "rotated",
+          "role": "user",
+          "content": "same",
+          "tool_call_id": null,
+          "tool_calls": null,
+          "tool_name": null,
+          "timestamp": 1792964767.222475,
+          "token_count": null,
+          "finish_reason": null,
+          "reasoning": null,
+          "reasoning_content": null,
+          "display_kind": null,
+          "native_message_identity": {
+            "origin_session_id": "rotated",
+            "run_id": "run_4d54245a4bc9461cbebc8d14f17e2f38",
+            "stream_message_id": "msg_b015220e8afd4d5a879eba233297950b",
+            "session_id": "rotated",
+            "message_id": 6,
+            "native_identity": "verified",
+            "role": "user",
+            "run_status": "completed"
+          }
+        },
+        {
+          "id": 7,
+          "session_id": "rotated",
+          "role": "assistant",
+          "content": "same",
+          "tool_call_id": null,
+          "tool_calls": [
+            {
+              "id": "t",
+              "type": "function",
+              "function": {
+                "name": "fixture",
+                "arguments": "{}"
+              }
+            }
+          ],
+          "tool_name": null,
+          "timestamp": 1792964767.222574,
+          "token_count": null,
+          "finish_reason": null,
+          "reasoning": null,
+          "reasoning_content": null,
+          "display_kind": null
+        },
+        {
+          "id": 8,
+          "session_id": "rotated",
+          "role": "tool",
+          "content": "same",
+          "tool_call_id": "t",
+          "tool_calls": null,
+          "tool_name": null,
+          "timestamp": 1792964767.222575,
+          "token_count": null,
+          "finish_reason": null,
+          "reasoning": null,
+          "reasoning_content": null,
+          "display_kind": null
+        },
+        {
+          "id": 9,
+          "session_id": "rotated",
+          "role": "assistant",
+          "content": "same",
+          "tool_call_id": null,
+          "tool_calls": null,
+          "tool_name": null,
+          "timestamp": 1792964767.222576,
+          "token_count": null,
+          "finish_reason": null,
+          "reasoning": null,
+          "reasoning_content": null,
+          "display_kind": null,
+          "native_message_identity": {
+            "origin_session_id": "rotated",
+            "run_id": "run_4d54245a4bc9461cbebc8d14f17e2f38",
+            "stream_message_id": "msg_b015220e8afd4d5a879eba233297950b",
+            "session_id": "rotated",
+            "message_id": 9,
+            "native_identity": "verified",
+            "role": "assistant",
+            "run_status": "completed"
+          }
+        }
+      ],
+      "pagination": {
+        "limit": 500,
+        "offset": 0,
+        "order": "latest",
+        "returned": 9
+      }
+    },
+    "run": {
+      "object": "hermes.run",
+      "run_id": "run_4d54245a4bc9461cbebc8d14f17e2f38",
+      "status": "completed",
+      "updated_at": 1792964767.223588,
+      "created_at": 1792964767.221621,
+      "session_id": "rotated",
+      "model": "external-model-fixture",
+      "last_event": "run.completed",
+      "output": "same",
+      "usage": {
+        "input_tokens": 0,
+        "output_tokens": 0,
+        "total_tokens": 0
+      },
+      "native_message_identity": {
+        "origin_session_id": "rotated",
+        "run_id": "run_4d54245a4bc9461cbebc8d14f17e2f38",
+        "stream_message_id": "msg_b015220e8afd4d5a879eba233297950b",
+        "session_id": "rotated",
+        "message_id": 9,
+        "native_identity": "verified",
+        "role": "assistant",
+        "run_status": "completed"
+      },
+      "native_user_message_identity": {
+        "origin_session_id": "rotated",
+        "run_id": "run_4d54245a4bc9461cbebc8d14f17e2f38",
+        "stream_message_id": "msg_b015220e8afd4d5a879eba233297950b",
+        "session_id": "rotated",
+        "message_id": 6,
+        "native_identity": "verified",
+        "role": "user",
+        "run_status": "completed"
+      },
+      "completed": true,
+      "partial": false,
+      "interrupted": false
+    },
+    "link": {
+      "origin_session_id": "rotated",
+      "run_id": "run_4d54245a4bc9461cbebc8d14f17e2f38",
+      "stream_message_id": "msg_b015220e8afd4d5a879eba233297950b",
+      "session_id": "rotated",
+      "message_id": 9,
+      "native_identity": "verified",
+      "role": "assistant",
+      "run_status": "completed"
+    }
+  }
+}

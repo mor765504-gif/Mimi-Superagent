@@ -3,10 +3,25 @@ export const terminalStatuses = new Set(['completed', 'failed', 'cancelled']);
 export const chatError = (code, message) => Object.assign(new Error(message), {code});
 export class ChatSession {
   constructor(session_id) {
-    this.origin_session_id = this.session_id = session_id;
+    this.run_origin_session_id = this.origin_session_id = this.session_id = session_id;
     this.messages = []; this.runs = new Map(); this.status = 'idle'; this.run_id = null;
+    this.identity_changes = [];
     this.pending = false; this.target = null; this.draft = ''; this.error = null;
   }
+  identity(link, role = 'assistant') {
+    if (!link || link.native_identity !== 'verified' || link.role !== role ||
+        link.origin_session_id !== this.run_origin_session_id || link.run_id !== this.run_id ||
+        link.session_id !== this.session_id || !((typeof link.message_id === 'string' && link.message_id.length) || Number.isSafeInteger(link.message_id)) || !link.stream_message_id) return false;
+    const message = this.messages.find(m => m.run_id === link.run_id && m.role === role &&
+      (role === 'user' || m.stream_message_id === link.stream_message_id));
+    if (!message || (message.native_identity === 'verified' && String(message.message_id) !== String(link.message_id))) return false;
+    if (message.native_identity === 'verified') return true;
+    Object.assign(message, {message_id:String(link.message_id), native_message_id:String(link.message_id),
+      native_identity:'verified', session_id:link.session_id});
+    if (role === 'assistant') this.identity_changes.push({...link,message_id:String(link.message_id)});
+    return true;
+  }
+  drainIdentities() { return this.identity_changes.splice(0); }
   apply(event) {
     const name=event.name,p=event.payload || event.data;
     if (!p || typeof p !== 'object') throw chatError('INVALID_EVENT', 'Invalid Session event');
@@ -24,18 +39,20 @@ export class ChatSession {
     if (name === 'run.started') {
       this.status = 'running'; this.error = null;
       if (p.user_message && !this.messages.some(m => m.run_id === rid && m.role === 'user')) {
-        this.messages.push({...p.user_message, message_id:p.user_message.id ?? null,
-          local_key:rid + ':user',session_id:this.session_id,run_id:rid,target:this.target});
+        this.messages.push({...p.user_message, message_id:null, native_identity:'pending', stream_message_id:null,
+          presentation_key:rid + ':user', local_key:rid + ':user',origin_session_id:this.run_origin_session_id,session_id:this.session_id,run_id:rid,target:this.target});
       }
     }
     const mid = p.message_id ?? p.message?.id;
     if (mid != null && ['message.started', 'assistant.delta', 'assistant.completed'].includes(name)) {
-      let message = this.messages.find(m => m.message_id === mid && m.run_id === rid);
-      if (!message) { message = {message_id: mid, id: mid, session_id: this.session_id, run_id: rid, role: 'assistant', content: '', status: 'running', target: this.target}; this.messages.push(message); }
+      let message = this.messages.find(m => m.stream_message_id === mid && m.run_id === rid);
+      if (!message) { message = {message_id:null, native_identity:'pending', stream_message_id:mid, local_key:rid + ':' + mid, presentation_key:rid + ':' + mid, id:rid + ':' + mid, origin_session_id:this.run_origin_session_id, session_id: this.session_id, run_id: rid, role: 'assistant', content: '', status: 'running', target: this.target}; this.messages.push(message); }
       message.session_id = this.session_id;
       if (name === 'assistant.delta') message.content += p.delta || '';
       if (name === 'assistant.completed') { message.content = p.content ?? ''; message.complete = true; }
     }
+    this.identity(p.native_message_identity);
+    this.identity(p.native_user_message_identity, 'user');
     let status = name.startsWith('run.') ? name.slice(4) : null;
     if(status==='completed' && (p.cancelled || p.interrupted || p.unfinished || p.failed || p.error))status=p.cancelled||p.interrupted?'cancelled':'failed';
     if (terminalStatuses.has(status)) {
@@ -49,26 +66,39 @@ export class ChatSession {
   restore(history, run) {
     if (history.session_id) this.session_id = history.session_id;
     const rows = history.data || [];
-    // History IDs are native; never match by text, UI index or timestamps.
-    const byId = new Map(this.messages.filter(m => m.message_id != null).map(m => [String(m.message_id), m]));
+    // Recover explicit native links before merging. No content/order correlation.
+    for (const row of rows) {
+      const link = row.native_message_identity;
+      if (link && String(link.message_id) === String(row.id) && link.session_id === row.session_id && link.role === row.role)
+        this.identity(link, row.role);
+    }
+    if (run) {
+      this.identity(run.native_message_identity);
+      this.identity(run.native_user_message_identity, 'user');
+    }
+    const byId = new Map(this.messages.filter(m => m.message_id != null).map(m => [JSON.stringify([m.session_id,String(m.message_id)]), m]));
     const restored = [];
     for (const row of rows) {
       if (row.id == null) continue;
-      const old = byId.get(String(row.id));
-      const message = {...old, ...row, message_id: row.id, session_id: row.session_id || this.session_id};
-      byId.set(String(row.id), message); restored.push(message);
+      const sid = row.session_id || this.session_id;
+      const old = byId.get(JSON.stringify([sid,String(row.id)]));
+      const link = row.native_message_identity;
+      const key = old?.presentation_key || ('history:' + sid + ':' + row.id);
+      const message = {...old, ...row, message_id:String(row.id), native_message_id:String(row.id), native_identity:'verified',
+        session_id:sid, local_key:key, presentation_key:key,
+        stream_message_id:old?.stream_message_id ?? (link?.role === 'assistant' ? link.stream_message_id : null),
+        run_id:old?.run_id ?? link?.run_id, origin_session_id:old?.origin_session_id ?? link?.origin_session_id ?? sid, status:old?.status || link?.run_status || 'unknown'};
+      restored.push(message);
     }
-    const nativeIds = new Set(rows.map(r => String(r.id)));
-    const status = run?.status || this.status;
-    const inflight = terminalStatuses.has(status) ? [] : this.messages.filter(m => m.run_id === this.run_id && !nativeIds.has(String(m.message_id)));
-    this.messages = [...restored, ...inflight];
+    // Keep unproven visible records pending, including successful terminal streams.
+    const retained = this.messages.filter(m => (m.native_identity !== 'verified' || history.unavailable === true) && !restored.some(r => r.presentation_key === m.presentation_key));
+    this.messages = [...restored, ...retained];
     if (run) {
       this.run_id = run.run_id || run.id || this.run_id;
-      this.status = run.status || 'unknown';
+      this.status = run.status || this.status;
       this.runs.set(this.run_id,{...(this.runs.get(this.run_id)||{}),status:this.status});
       this.error = run.error || null;
-      // Some Hermes histories use database IDs distinct from streaming IDs. Keep
-      // final stream message identity, but read authoritative output on recovery.
+      // Run output can recover content; it can never establish a row identity.
       if (typeof run.output === 'string') {
         const m = this.messages.find(m => m.run_id === this.run_id && m.role === 'assistant');
         if (m) m.content = run.output;

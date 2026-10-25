@@ -1,0 +1,87 @@
+{
+  "wire_id": "msg_9ed3f1faf4d541ff996cfbd576e4d181",
+  "history": {
+    "object": "list",
+    "session_id": "original",
+    "data": [
+      {
+        "id": 1,
+        "session_id": "original",
+        "role": "user",
+        "content": "same",
+        "tool_call_id": null,
+        "tool_calls": null,
+        "tool_name": null,
+        "timestamp": 1792964766.506559,
+        "token_count": null,
+        "finish_reason": null,
+        "reasoning": null,
+        "reasoning_content": null,
+        "display_kind": null
+      },
+      {
+        "id": 2,
+        "session_id": "original",
+        "role": "assistant",
+        "content": "same",
+        "tool_call_id": null,
+        "tool_calls": [
+          {
+            "id": "t",
+            "type": "function",
+            "function": {
+              "name": "fixture",
+              "arguments": "{}"
+            }
+          }
+        ],
+        "tool_name": null,
+        "timestamp": 1792964766.5067859,
+        "token_count": null,
+        "finish_reason": null,
+        "reasoning": null,
+        "reasoning_content": null,
+        "display_kind": null
+      },
+      {
+        "id": 3,
+        "session_id": "original",
+        "role": "tool",
+        "content": "same",
+        "tool_call_id": "t",
+        "tool_calls": null,
+        "tool_name": null,
+        "timestamp": 1792964766.5067868,
+        "token_count": null,
+        "finish_reason": null,
+        "reasoning": null,
+        "reasoning_content": null,
+        "display_kind": null
+      },
+      {
+        "id": 4,
+        "session_id": "original",
+        "role": "assistant",
+        "content": "same",
+        "tool_call_id": null,
+        "tool_calls": null,
+        "tool_name": null,
+        "timestamp": 1792964766.5067878,
+        "token_count": null,
+        "finish_reason": null,
+        "reasoning": null,
+        "reasoning_content": null,
+        "display_kind": null
+      }
+    ],
+    "pagination": {
+      "limit": 500,
+      "offset": 0,
+      "order": "latest",
+      "returned": 4
+    }
+  },
+  "assertion": "displayed SSE ID must be native history member",
+  "actual_assertion": "'msg_9ed3f1faf4d541ff996cfbd576e4d181' not found in {'1', '3', '4', '2'}",
+  "status": "FAIL"
+}
