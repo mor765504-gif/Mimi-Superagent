@@ -1,0 +1,86 @@
+{
+  "fixed_lab": "70262a593b90115a921727a0be932c955af40966",
+  "fixed_backend": "30feeb7a471fc83171d628ca0198facc8cd2ff38",
+  "identity_note": "C0 supplied refs; no Git commands used. Browser records exact read-only I0 producer hashes and own U12 source overlay.",
+  "platform": "macOS-15.3.1-arm64-arm-64bit",
+  "prior_source_hash_checks": {
+    ".local/backend/core/tests/test_ui26_notifications.py": {
+      "sha256": "0a490bc97541908b0fbc26705c6c629788e57c9ea3cbcb5b4e04aaad90e6eeae",
+      "a2_sha256": "0a490bc97541908b0fbc26705c6c629788e57c9ea3cbcb5b4e04aaad90e6eeae",
+      "unchanged_from_a2": true
+    },
+    ".local/backend/tests/ui26/notifications/fixtures/pr369-receipts.patch": {
+      "sha256": "4795f07c55fbec581a0c620a84afcb15db42bfd01a6ad814fab731e08b0aee59",
+      "a2_sha256": "4795f07c55fbec581a0c620a84afcb15db42bfd01a6ad814fab731e08b0aee59",
+      "unchanged_from_a2": true
+    },
+    ".local/backend/tests/ui26/notifications/fixtures/README.md": {
+      "sha256": "2f5f51e1f484c4c44406a352bcf37fddddb0deeaaf89f5a7510d17d69641dfb9",
+      "a2_sha256": "2f5f51e1f484c4c44406a352bcf37fddddb0deeaaf89f5a7510d17d69641dfb9",
+      "unchanged_from_a2": true
+    },
+    ".local/upstream-evidence/upstream-369.patch": {
+      "sha256": "f6cb852c121ed32eb8764c00b82273a01c82286cb21ba24feac85ab1ed5da117",
+      "a2_sha256": "f6cb852c121ed32eb8764c00b82273a01c82286cb21ba24feac85ab1ed5da117",
+      "unchanged_from_a2": true
+    },
+    ".local/upstream-evidence/upstream-369.json": {
+      "sha256": "a32fa840286886933b591e915d842a075b7f8d7265678f3668138eef76704a0c",
+      "a2_sha256": "a32fa840286886933b591e915d842a075b7f8d7265678f3668138eef76704a0c",
+      "unchanged_from_a2": true
+    },
+    "web/features/notifications/feature.js": {
+      "sha256": "c2c12bba4b325f568934b9b2cf8d79a2d1eeae4f40350697f7ca662bf057a13e",
+      "a2_sha256": "2a5a4e2b5f07193d4424fe162f731f1f8e4a4f8cbfacf35bad18fd5c25cc586d",
+      "unchanged_from_a2": false
+    },
+    "server/features/notifications/feature.py": {
+      "sha256": "291195a65ffcdb965a9cc52df1b34315b60aef520fc4ca6260018496eee44f6d",
+      "a2_sha256": "291195a65ffcdb965a9cc52df1b34315b60aef520fc4ca6260018496eee44f6d",
+      "unchanged_from_a2": true
+    },
+    "server/features/notifications/core_client.py": {
+      "sha256": "e12c5dd295aa12f71ea71bafbb45f3d35e2b1ea4760117af1c2335fe332fc2f8",
+      "a2_sha256": "e12c5dd295aa12f71ea71bafbb45f3d35e2b1ea4760117af1c2335fe332fc2f8",
+      "unchanged_from_a2": true
+    },
+    ".local/backend/adapters/notify/ui26_notifications.py": {
+      "sha256": "7976e98b6fb92ec8f1984bbeedb464a1badd884353362301680d31833915e728",
+      "a2_sha256": "7976e98b6fb92ec8f1984bbeedb464a1badd884353362301680d31833915e728",
+      "unchanged_from_a2": true
+    },
+    ".local/backend/deploy/hermes/plugins/wecom_outbox/ui26_read_model.py": {
+      "sha256": "ee08675b0ba240391a17ba411172e3b440e212c4307797bec92dfd4cbedf7e35",
+      "a2_sha256": "ee08675b0ba240391a17ba411172e3b440e212c4307797bec92dfd4cbedf7e35",
+      "unchanged_from_a2": true
+    },
+    ".local/backend/core/assisthub_core/ui26_schema_notifications.sql": {
+      "sha256": "3faf34c02993bdd86f872ce029b87f17036660eed5d68d46bd70f7e2dc8b9330",
+      "a2_sha256": "3faf34c02993bdd86f872ce029b87f17036660eed5d68d46bd70f7e2dc8b9330",
+      "unchanged_from_a2": true
+    }
+  },
+  "stop_requested": false,
+  "independent_luna": "NOT_RUN_C0_SCHEDULES_SUBSEQUENT_REVIEW",
+  "final_real_candidate": "NOT_RUN_I0_INTEGRATION_REQUIRED",
+  "final_browser_driver_sha256": "b1d5acf20af9640df38fab436cc81ff805988b166a1cebae2166f54688e78fa7",
+  "same_i0_sources_red_green": true,
+  "browser_results": {
+    "red": {
+      "checks": 18,
+      "exit": 1
+    },
+    "green": {
+      "checks": 18,
+      "exit": 0
+    },
+    "red-tabs": {
+      "checks": 8,
+      "exit": 1
+    },
+    "green-tabs": {
+      "checks": 22,
+      "exit": 0
+    }
+  }
+}
