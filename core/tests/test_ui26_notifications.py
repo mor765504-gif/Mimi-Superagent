@@ -2,6 +2,7 @@
 import asyncio
 from copy import deepcopy
 from pathlib import Path
+import hashlib
 import json
 import tempfile
 import unittest
@@ -127,7 +128,12 @@ class NotificationTests(unittest.TestCase):
 
     def test_supplied_pr369_successful_receipt_helper_is_consumed_when_present(self):
         from adapters.notify import receipts
-        patch_text = (Path(__file__).parents[3]/'upstream-evidence/upstream-369.patch').read_text()
+        # Backend-owned, pinned upstream code fixture; no lab evidence cache needed.
+        fixture = Path(__file__).resolve().parents[2]/'tests/ui26/notifications/fixtures/pr369-receipts.patch'
+        patch_bytes = fixture.read_bytes()
+        self.assertEqual(hashlib.sha256(patch_bytes).hexdigest(),
+                         '4795f07c55fbec581a0c620a84afcb15db42bfd01a6ad814fab731e08b0aee59')
+        patch_text = patch_bytes.decode('utf-8')
         hunk = patch_text.split('diff --git a/adapters/notify/receipts.py',1)[1].split('diff --git ',1)[0]
         added = '\n'.join(line[1:] for line in hunk.splitlines() if line.startswith('+') and not line.startswith('+++'))
         namespace = dict(read_receipt=receipts.read_receipt)
