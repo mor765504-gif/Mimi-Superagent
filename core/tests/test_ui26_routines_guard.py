@@ -138,6 +138,101 @@ class RoutineTests(unittest.TestCase):
         for _ in range(3):
             self.assertEqual(self.get()['run_count'],21)
 
+    def default_guard_policy(self):
+        # Omit overrides so these regressions exercise product defaults (20 / 3 days).
+        self.binding.pop('guard_after')
+        self.binding.pop('inactivity_seconds')
+        self.restart()
+
+    def view_result(self, run_id):
+        payload = {'provider':'hermes','job_id':'native-1','run_id':str(run_id)}
+        loaded = self.service.call('result', payload, AUTH)
+        return self.service.call('mark_result_viewed',
+                                 {**payload, 'view_token':loaded['view_token']}, AUTH)
+
+    def test_default_initial_trigger_keeps_count_and_inactivity_requirements(self):
+        self.default_guard_policy()
+        for n in range(19):
+            self.run_event(n)
+        self.now += timedelta(days=3)
+        self.assertFalse(self.get()['should_prompt'])  # Old enough, fewer than 20.
+        viewed = self.view_result(18)
+        self.run_event(19)
+        self.assertEqual(self.get()['run_count'],20)
+        self.assertFalse(self.get()['should_prompt'])  # 20, but just viewed.
+        self.now += timedelta(days=3, microseconds=-1)
+        self.restart()
+        self.assertFalse(self.get()['should_prompt'])
+        self.now += timedelta(microseconds=1)
+        initial = self.get()
+        self.assertTrue(initial['should_prompt'])
+        self.assertEqual(initial['last_viewed_at'],viewed['last_viewed_at'])
+        self.assertIsNotNone(initial['prompt'])
+        self.assertFalse(self.view_result(19)['should_prompt'])
+        self.assertIsNone(self.get()['prompt'])
+
+    def test_default_keep_20th_unique_terminal_recent_view_and_restart(self):
+        self.default_guard_policy()
+        for n in range(20):
+            self.run_event(n)
+        self.now += timedelta(days=3)
+        self.assertTrue(self.get()['should_prompt'])
+        chosen = self.command(mode='keep')
+        self.assertEqual(chosen['guard']['remind_at_count'],40)
+        consumer = adapters.RoutineConsumer(self.service,[AUTH])
+        for n in range(20,39):
+            self.now += timedelta(seconds=1)
+            event = {'provider':'hermes','job_id':'native-1','run_id':str(n),
+                     'status':'failed' if n%2 else 'succeeded',
+                     'terminal_at':self.now,'result_ref':'result-'+str(n)}
+            self.assertTrue(consumer.terminal(event)['inserted'])
+            self.assertFalse(consumer.terminal(event)['inserted'])
+        viewed = self.view_result(38)
+        self.assertEqual(viewed['run_count'],39)
+        self.assertFalse(viewed['should_prompt'])
+        self.assertIsNone(viewed['prompt'])
+        self.restart()
+        consumer = adapters.RoutineConsumer(self.service,[AUTH])
+        self.assertFalse(consumer.tick()[0]['items'][0]['should_prompt'])
+        self.now += timedelta(seconds=1)
+        event = {'provider':'hermes','job_id':'native-1','run_id':'39',
+                 'status':'cancelled','terminal_at':self.now,'result_ref':'result-39'}
+        terminal = consumer.terminal(event)
+        self.assertTrue(terminal['inserted'])
+        actual = terminal['projections'][0]['items'][0]
+        self.assertEqual(actual['run_count'],40)
+        self.assertEqual((actual['provider'],actual['job_id']),('hermes','native-1'))
+        self.assertEqual(actual['last_viewed_at'],viewed['last_viewed_at'])
+        self.assertTrue(actual['should_prompt'])  # One second since viewing, +20 reached.
+        self.assertIsNotNone(actual['prompt'])
+        self.assertFalse(consumer.terminal(event)['inserted'])
+        self.restart()
+        reloaded = self.get()
+        self.assertEqual(reloaded['guard'],chosen['guard'])
+        self.assertEqual(reloaded['run_count'],40)
+        self.assertEqual(reloaded['prompt'],actual['prompt'])
+        self.assertTrue(reloaded['should_prompt'])
+
+    def test_default_snooze_exact_30x24h_recent_view_and_restart(self):
+        self.default_guard_policy()
+        for n in range(20):
+            self.run_event(n)
+        self.now += timedelta(days=3)
+        self.assertTrue(self.get()['should_prompt'])
+        chosen = self.command(mode='snooze')
+        self.now += timedelta(hours=30*24, microseconds=-1)
+        viewed = self.view_result(19)
+        self.restart()
+        self.assertFalse(self.get()['should_prompt'])
+        self.now += timedelta(microseconds=1)
+        actual = adapters.RoutineConsumer(self.service,[AUTH]).tick()[0]['items'][0]
+        self.assertEqual(actual['observed_at'],chosen['guard']['suppress_until'])
+        self.assertEqual(actual['last_viewed_at'],viewed['last_viewed_at'])
+        self.assertTrue(actual['should_prompt'])
+        self.assertIsNotNone(actual['prompt'])
+        self.restart()
+        self.assertEqual(self.get()['prompt'],actual['prompt'])
+
     def test_timeout_consumer_pauses_after_one_day_and_restart(self):
         self.run_event(1)
         initial = self.get()

@@ -114,9 +114,12 @@ class RoutineService:
             (guard['mode'] == 'snooze' and now < aware(guard['suppress_until'])) or
             (guard['mode'] == 'keep' and count is not None and count < guard['remind_at_count'])))
         last_seen = state['last_viewed_at'] or (runs[-1]['terminal_at'] if runs else None)
-        eligible = bool(source['enabled'] and count is not None and count >= b.get('guard_after', 20) and
-                        last_seen and (now - aware(last_seen)).total_seconds() >= b.get('inactivity_seconds', 3 * 86400))
-        due = bool(eligible and not suppress)
+        initial_due = bool(count is not None and count >= b.get('guard_after', 20) and
+                           last_seen and (now - aware(last_seen)).total_seconds() >= b.get('inactivity_seconds', 3 * 86400))
+        # Inactivity triggers the initial offer. An explicit decision instead
+        # promises its own boundary; a recent view must not extend that promise.
+        policy_due = bool(guard and guard['mode'] in ('snooze', 'keep') and not suppress)
+        due = bool(source['enabled'] and count is not None and not suppress and (initial_due or policy_due))
         return {**{k: b.get(k) for k in ('name', 'owner', 'timezone', 'session_id')},
                 'id': key[0] + ':' + key[1], 'provider': key[0], 'job_id': key[1],
                 'enabled': source['enabled'], 'configuration_revision': fingerprint(source['configuration']),
