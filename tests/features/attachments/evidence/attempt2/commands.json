@@ -1,0 +1,128 @@
+{
+  "recorded_at": "2026-10-25T18:01:59.254712+00:00",
+  "cwd": "/Users/run176504/Documents/Codex/ui26/U09",
+  "operator_provided_baselines": {
+    "lab": "a010ad8f0aaee213b50c1c676212c277ff470213",
+    "backend": "ce9e0fa30a0c359238a5af4ba78f3248f3677e21",
+    "I0_reproduced_by_C0": "4284af1"
+  },
+  "commit_verification": "No Git used; current I0 concurrent runtimeKey source identified by served and local sha256.",
+  "commands": [
+    {
+      "argv": [
+        "node",
+        "--test",
+        "--test-name-pattern=mount integrates",
+        "tests/features/attachments/controller.test.mjs"
+      ],
+      "exit_code": 1,
+      "phase": "before runtime-key repair",
+      "evidence": "mount-before.txt"
+    },
+    {
+      "argv": [
+        "node",
+        "--test",
+        "tests/features/attachments/controller.test.mjs"
+      ],
+      "exit_code": 0,
+      "phase": "runtime-key repair, before preview correction",
+      "evidence": "controller-after.txt",
+      "passed": 10
+    },
+    {
+      "argv": [
+        "/private/tmp/ui26-u09-runtime/bin/python",
+        "-m",
+        "unittest",
+        "discover",
+        "-s",
+        "tests/features/attachments",
+        "-p",
+        "test_mount.py"
+      ],
+      "exit_code": 0,
+      "evidence": "http-mount.txt",
+      "passed": 2
+    },
+    {
+      "argv": [
+        "node",
+        "tests/features/attachments/browser-check.mjs"
+      ],
+      "exit_code": 0,
+      "phase": "first tiny PNG",
+      "evidence": "browser-command.txt"
+    },
+    {
+      "argv": [
+        "node",
+        "tests/features/attachments/browser-check.mjs"
+      ],
+      "exit_code": 0,
+      "phase": "visible source PNG before preview correction",
+      "evidence": "browser-command-final.txt"
+    },
+    {
+      "argv": [
+        "node",
+        "tests/features/attachments/browser-check.mjs"
+      ],
+      "exit_code": 0,
+      "phase": "final source with full viewport assertion",
+      "evidence": "browser-command-preview-fix.txt"
+    },
+    {
+      "argv": [
+        "node",
+        "--test",
+        "--test-name-pattern=mount integrates|consumer feature contexts|legacy context",
+        "tests/features/attachments/controller.test.mjs"
+      ],
+      "exit_code": 0,
+      "phase": "final source",
+      "evidence": "mount-final.txt",
+      "passed": 3
+    },
+    {
+      "argv": [
+        "node",
+        "--check",
+        "web/features/attachments/feature.js"
+      ],
+      "exit_code": 0,
+      "phase": "final source"
+    },
+    {
+      "argv": [
+        "node",
+        "--check",
+        "tests/features/attachments/browser-check.mjs"
+      ],
+      "exit_code": 0,
+      "phase": "final source"
+    }
+  ],
+  "source_sha256": {
+    "web/features/attachments/feature.js": "7a6f98b0a65a5938912f7107ce7744e294b96763cbebd97944f2d6a92a12c663",
+    "web/features/attachments/README.md": "027c698affceb161a8c7c464c265d866818b984b1dcc5d5c5e3a901ef3cff229",
+    "tests/features/attachments/controller.test.mjs": "54ec78b1a1a30ece2b495217125a3815674a5f9cab119576f6f00837a8213bfd",
+    "tests/features/attachments/browser-check.mjs": "f4e17c6408dc5ddc085a007549f95a80dabe9b3024c24a4348488ebdf6505f84",
+    "tests/features/attachments/isolated_host.py": "118d8311108f51d69aa8c2198fc6fbea88bd1fe39d45b6a4c282926d7fdee7d9",
+    "../I0/web/shell/runtime.js": "ebafc1548138be5c7f2a86b623e59b5dce80edc80fdaaad606abe4bd94d20760",
+    "../I0/web/shared/ui/events.js": "977d7d3304447aefd678e3b5a173b5ebcfd99fc206a25f946b5439da900984a2",
+    ".local/backend/adapters/multimodal/ui26_materials.py": "c6d7c16b5336994cd83a60bdfeae9d97d2faf970362a355fe376c7f29bb01655",
+    ".local/backend/core/assisthub_core/ui26_schema_attachments.sql": "995b98572f6ad694b140ab413d71cd5bc69d0160b147ff7ec8628ca70ea10996"
+  },
+  "final_browser_served_sha256": {
+    "/web/shell/runtime.js": "ebafc1548138be5c7f2a86b623e59b5dce80edc80fdaaad606abe4bd94d20760",
+    "/web/features/attachments/feature.js": "7a6f98b0a65a5938912f7107ce7744e294b96763cbebd97944f2d6a92a12c663"
+  },
+  "ports_connect_ex_after_teardown": {
+    "18390": 61,
+    "18391": 61,
+    "18399": 61
+  },
+  "STOP_REQUESTED": false,
+  "receipt_scope": "Local implementation verification; actual HTTP/Core/UI with synthetic trusted identity and controlled source bytes; no joint U01/Hermes live or independent acceptance."
+}
