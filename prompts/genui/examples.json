@@ -1,0 +1,17 @@
+[
+  {
+    "id": "planning",
+    "description": "Local controls and current state in an ordinary next turn",
+    "markup": "<Card title=\"阅读计划\"><Slider name=\"hours\" label=\"每天阅读\" min=\"1\" max=\"4\" step=\"1\" value=\"2\" unit=\" 小时\"/><Row><Stat label=\"预计天数\" value=\"{ceil(8/hours)}\"/></Row><Checklist name=\"tasks\"><Item done>明确问题</Item><Item>阅读材料</Item></Checklist><If test=\"tasks.left>0\"><Text muted>还剩 {tasks.left} 项</Text></If><Actions><Button primary turn=\"请按每天 {hours} 小时继续讨论阅读计划，还剩 {tasks.left} 项\">继续讨论</Button></Actions></Card>"
+  },
+  {
+    "id": "comparison",
+    "description": "Choice, table, bars and copy without sending a turn",
+    "markup": "<Card title=\"方案比较（示例数据）\"><Table cols=\"方案|时长\"><Tr hl>短篇|2 小时</Tr><Tr>长篇|4 小时</Tr></Table><Bars unit=\"小时\"><Bar label=\"短篇\" value=\"2\"/><Bar label=\"长篇\" value=\"4\"/></Bars><Choice name=\"pick\" label=\"选择\" options=\"短篇|长篇\" value=\"短篇\"/><Actions><Button turn=\"继续讨论 {pick}\">讨论选择</Button><Button copy=\"当前选择：{pick}\">复制选择</Button></Actions></Card>"
+  },
+  {
+    "id": "sandbox",
+    "description": "Local App only when trusted host enables App",
+    "markup": "<App height=\"96\"><p>本地计数：<output id=\"count\">0</output></p><button id=\"add\">加一</button><script>let n=0;document.getElementById('add').onclick=()=>{document.getElementById('count').textContent=String(++n)};</script></App>"
+  }
+]
