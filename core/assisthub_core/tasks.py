@@ -125,23 +125,29 @@ def _load_for_change(conn, args):
     return task, None
 
 
-def _update(conn, task, command, args, now, **fields):
+def _update(conn, task, command, args, now, *, event_args=None, **fields):
     fields["version"] = task["version"] + 1
     fields["updated_at"] = _utc(now)
     sets = ", ".join("%s = ?" % k for k in fields)
     conn.execute("UPDATE tasks SET %s WHERE task_id = ? AND version = ?" % sets,
                  list(fields.values()) + [task["task_id"], task["version"]])
-    _log(conn, task["task_id"], command, args, fields["version"], now)
+    _log(conn, task["task_id"], command, event_args if event_args is not None else args, fields["version"], now)
     return {"applied": True, "reason": None, "task": _row(conn, task["task_id"])}
 
 
 def complete_task(conn, args, now):
+    from .ui26_task_restore import task_replay
+    replay = task_replay(conn, "complete_task", args)
+    if replay is not None:
+        return replay
     task, refusal = _load_for_change(conn, args)
     if refusal:
         return refusal
     if task["status"] == "done":
         return {"applied": False, "reason": "already_done", "task": task}
-    receipt = _update(conn, task, "complete_task", args, now, status="done", completed_at=_utc(now),
+    from .ui26_task_restore import plan_snapshot
+    event_args = dict(args, _ui26_restore_plans=plan_snapshot(conn, task["task_id"]))
+    receipt = _update(conn, task, "complete_task", args, now, event_args=event_args, status="done", completed_at=_utc(now),
                       snoozed_until=None)
     from .day_plans import finish_task
     finish_task(conn, task["task_id"], now)
@@ -149,6 +155,10 @@ def complete_task(conn, args, now):
 
 
 def snooze(conn, args, now):
+    from .ui26_task_restore import task_replay
+    replay = task_replay(conn, "snooze", args)
+    if replay is not None:
+        return replay
     until = parse_until(args.get("until"))
     task, refusal = _load_for_change(conn, args)
     if refusal:
@@ -159,6 +169,10 @@ def snooze(conn, args, now):
 
 
 def reschedule_task(conn, args, now):
+    from .ui26_task_restore import task_replay
+    replay = task_replay(conn, "reschedule_task", args)
+    if replay is not None:
+        return replay
     if "due" not in args:
         raise TaskInputError("due is required (null clears it)")
     due_at, due_kind = parse_due(args.get("due"))
@@ -177,6 +191,10 @@ TASK_KINDS = ("FIXED", "SEMI_FIXED", "MOVABLE")
 def update_task(conn, args, now):
     """Set what planning needs: how long it takes, how movable it is, and the earliest
     it can start. Only the fields present in args change."""
+    from .ui26_task_restore import task_replay
+    replay = task_replay(conn, "update_task", args)
+    if replay is not None:
+        return replay
     fields = {}
     if "title" in args:
         fields["title"] = _title(args)
@@ -204,8 +222,28 @@ def update_task(conn, args, now):
     return _update(conn, task, "update_task", args, now, **fields)
 
 
+def reopen_task(conn, args, now):
+    """Restore a completed task and only day-plan states changed by that completion."""
+    from .ui26_task_restore import task_replay, restore_plans
+    replay = task_replay(conn, "reopen_task", args)
+    if replay is not None:
+        return replay
+    task, refusal = _load_for_change(conn, args)
+    if refusal:
+        return refusal
+    if task["status"] != "done":
+        return {"applied": False, "reason": "already_open", "task": task}
+    restored = restore_plans(conn, task, now)
+    receipt = _update(conn, task, "reopen_task", args, now, status="open", completed_at=None, snoozed_until=None)
+    receipt["restored_plan_ids"] = restored
+    return receipt
+
+
 COMMANDS = {"record_task": record_task, "complete_task": complete_task, "snooze": snooze,
-            "reschedule_task": reschedule_task, "update_task": update_task}
+            "reschedule_task": reschedule_task, "update_task": update_task, "reopen_task": reopen_task}
+
+from .ui26_task_restore import manage_event_tracking
+COMMANDS["manage_event_tracking"] = manage_event_tracking
 
 
 def open_tasks(conn, now, include_snoozed=False):
