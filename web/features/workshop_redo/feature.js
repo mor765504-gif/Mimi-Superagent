@@ -1,0 +1,70 @@
+import { projectTasks, tasksHTML, taskSummary, taskDetail, taskHTML, escapeHTML } from '../../shared/workshop/tasks.js';
+import { createWorkshopActions } from '../../shared/workshop/collect.js';
+
+const mounted = new WeakMap();
+async function action(kind, payload, ctx) {
+  const state = mounted.get(ctx);
+  if (!state) throw new Error('工坊任务模块尚未挂载');
+  let result;
+  try { result = await state.actions.run(kind, payload); }
+  catch (error) { await state.refresh(); throw error; }
+  ctx.ui.toast(result.status === 'started' ? `已启动 ${result.attempt_id}` :
+    result.status === 'collected' ? `结果已收集 · ${result.task_state}` :
+    result.status === 'unknown' ? '启动回执未确认，续查同一次尝试' : '等待旧尝试退出核验，可继续查询');
+  await state.refresh();
+  return result;
+}
+
+export default {
+  id: 'workshop_redo',
+  async mount(ctx) {
+    const state = {tasks:[], error:null, actions:createWorkshopActions(ctx)};
+    mounted.set(ctx, state);
+    const renderers = {tasksHTML, taskSummary, taskDetail, taskHTML};
+    const previous = new Map(Object.keys(renderers).map(k => [k, ctx.prototype.get(k)]));
+    Object.entries(renderers).forEach(([k,v]) => ctx.prototype.set(k,v));
+    function renderPanel(detail) {
+      const sub = detail?.panelSub ?? ctx.prototype.get('panelSub');
+      const view = detail?.view ?? ctx.prototype.get('view');
+      const body = detail?.element ?? ctx.slots['p-body'];
+      if (!body) return;
+      const task = sub?.startsWith('tk:') ? state.tasks.find(t => t.id === sub.slice(3)) : null;
+      if (task) {
+        if (ctx.slots['p-title']) ctx.slots['p-title'].textContent = task.name;
+        body.innerHTML = taskDetail(task);
+      } else if (!sub && view === 'c0') {
+        if (ctx.slots['p-title']) ctx.slots['p-title'].textContent = '任务';
+        body.innerHTML = state.error ? `<p class="ro" role="alert">${escapeHTML(state.error.message)}</p><button data-act="workshop:refresh">重新连接任务</button>` : `<p class="wlead">${escapeHTML(taskSummary(state.tasks))}</p>${tasksHTML(state.tasks)}`;
+      }
+    }
+    let disposed = false;
+    state.refresh = async () => {
+      try {
+        const data = await ctx.http('/api/features/workshop_redo/tasks');
+        if (disposed) return;
+        state.tasks = projectTasks(data); state.error = null;
+        state.actions.setTasks(state.tasks);
+        ctx.prototype.set('TASKS',state.tasks);
+      } catch (error) {
+        if (disposed) return;
+        state.error = error;
+        state.tasks = []; state.actions.setTasks([]); ctx.prototype.set('TASKS',[]);
+        ctx.emit('workshop:unavailable',{error});
+      }
+      if (!disposed) { ctx.ui.refresh(); renderPanel(); }
+    };
+    const unsubscribers = [ctx.on('shell:render-panel',renderPanel),
+      ctx.on('shell:view',() => { void state.refresh(); })];
+    await state.refresh();
+    return () => {
+      disposed = true; unsubscribers.forEach(fn => fn());
+      previous.forEach((value,key) => ctx.prototype.set(key,value));
+      mounted.delete(ctx);
+    };
+  },
+  actions: {
+    'task:redo': (payload,ctx) => action('redo',payload,ctx),
+    'task:collect': (payload,ctx) => action('collect',payload,ctx),
+    'workshop:refresh': (_payload,ctx) => mounted.get(ctx).refresh(),
+  }
+};
