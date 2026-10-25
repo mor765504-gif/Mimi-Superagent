@@ -1,0 +1,265 @@
+{
+  "feature_count": 36,
+  "construction_lines": 26,
+  "groups": {
+    "logic": 22,
+    "new_domain": 3,
+    "injection": 1
+  },
+  "lines": [
+    {
+      "id": "U01",
+      "feature_id": "target_role",
+      "name": "岗位 @ 与定向发言",
+      "branch": "feat/ui26-u01-target_role",
+      "guide": "docs/worklines/U01/IMPLEMENTATION.md",
+      "task": "docs/worklines/U01/task.json"
+    },
+    {
+      "id": "U02",
+      "feature_id": "groups",
+      "name": "自建群与成员管理",
+      "branch": "feat/ui26-u02-groups",
+      "guide": "docs/worklines/U02/IMPLEMENTATION.md",
+      "task": "docs/worklines/U02/task.json"
+    },
+    {
+      "id": "U03",
+      "feature_id": "mimi_today_brief",
+      "name": "今天摘要与早报",
+      "branch": "feat/ui26-u03-mimi_today_brief",
+      "guide": "docs/worklines/U03/IMPLEMENTATION.md",
+      "task": "docs/worklines/U03/task.json"
+    },
+    {
+      "id": "U04",
+      "feature_id": "mimi_tasks",
+      "name": "待办列表、完成与续费提醒",
+      "branch": "feat/ui26-u04-mimi_tasks",
+      "guide": "docs/worklines/U04/IMPLEMENTATION.md",
+      "task": "docs/worklines/U04/task.json"
+    },
+    {
+      "id": "U05",
+      "feature_id": "mimi_memory",
+      "name": "记忆列表、记住与删除",
+      "branch": "feat/ui26-u05-mimi_memory",
+      "guide": "docs/worklines/U05/IMPLEMENTATION.md",
+      "task": "docs/worklines/U05/task.json"
+    },
+    {
+      "id": "U06",
+      "feature_id": "mimi_feed_source",
+      "name": "Feed 来源与内容详情",
+      "branch": "feat/ui26-u06-mimi_feed_source",
+      "guide": "docs/worklines/U06/IMPLEMENTATION.md",
+      "task": "docs/worklines/U06/task.json"
+    },
+    {
+      "id": "U07",
+      "feature_id": "connections",
+      "name": "连接健康与连接操作",
+      "branch": "feat/ui26-u07-connections",
+      "guide": "docs/worklines/U07/IMPLEMENTATION.md",
+      "task": "docs/worklines/U07/task.json"
+    },
+    {
+      "id": "U08",
+      "feature_id": "preferences",
+      "name": "习惯偏好与界面设置",
+      "branch": "feat/ui26-u08-preferences",
+      "guide": "docs/worklines/U08/IMPLEMENTATION.md",
+      "task": "docs/worklines/U08/task.json"
+    },
+    {
+      "id": "U09",
+      "feature_id": "attachments",
+      "name": "文件与图片附件",
+      "branch": "feat/ui26-u09-attachments",
+      "guide": "docs/worklines/U09/IMPLEMENTATION.md",
+      "task": "docs/worklines/U09/task.json"
+    },
+    {
+      "id": "U10",
+      "feature_id": "asr",
+      "name": "录音输入与持久转写任务",
+      "branch": "feat/ui26-u10-asr",
+      "guide": "docs/worklines/U10/IMPLEMENTATION.md",
+      "task": "docs/worklines/U10/task.json"
+    },
+    {
+      "id": "U11",
+      "feature_id": "approval",
+      "name": "等待点头、批准与停止",
+      "branch": "feat/ui26-u11-approval",
+      "guide": "docs/worklines/U11/IMPLEMENTATION.md",
+      "task": "docs/worklines/U11/task.json"
+    },
+    {
+      "id": "U12",
+      "feature_id": "notifications",
+      "name": "通知排队、投递与回执",
+      "branch": "feat/ui26-u12-notifications",
+      "guide": "docs/worklines/U12/IMPLEMENTATION.md",
+      "task": "docs/worklines/U12/task.json"
+    },
+    {
+      "id": "U13",
+      "feature_id": "gu_renderer",
+      "name": "生成式 UI 目录与流式渲染",
+      "branch": "feat/ui26-u13-gu_renderer",
+      "guide": "docs/worklines/U13/IMPLEMENTATION.md",
+      "task": "docs/worklines/U13/task.json"
+    },
+    {
+      "id": "U14",
+      "feature_id": "gu_actions",
+      "name": "生成式 UI 按钮、应用块与纯文降级",
+      "branch": "feat/ui26-u14-gu_actions",
+      "guide": "docs/worklines/U14/IMPLEMENTATION.md",
+      "task": "docs/worklines/U14/task.json"
+    },
+    {
+      "id": "U15",
+      "feature_id": "org_formal",
+      "name": "正式组织、岗位与权限详情",
+      "branch": "feat/ui26-u15-org_formal",
+      "guide": "docs/worklines/U15/IMPLEMENTATION.md",
+      "task": "docs/worklines/U15/task.json"
+    },
+    {
+      "id": "U16",
+      "feature_id": "org_actual",
+      "name": "实际协作图、30 天调用与建议",
+      "branch": "feat/ui26-u16-org_actual",
+      "guide": "docs/worklines/U16/IMPLEMENTATION.md",
+      "task": "docs/worklines/U16/task.json"
+    },
+    {
+      "id": "U17",
+      "feature_id": "workshop_hold_stop",
+      "name": "先放着与停止 Worker",
+      "branch": "feat/ui26-u17-workshop_hold_stop",
+      "guide": "docs/worklines/U17/IMPLEMENTATION.md",
+      "task": "docs/worklines/U17/task.json"
+    },
+    {
+      "id": "U18",
+      "feature_id": "workshop_redo",
+      "name": "换思路重派与新尝试",
+      "branch": "feat/ui26-u18-workshop_redo",
+      "guide": "docs/worklines/U18/IMPLEMENTATION.md",
+      "task": "docs/worklines/U18/task.json"
+    },
+    {
+      "id": "U19",
+      "feature_id": "workshop_accept",
+      "name": "派验收与证据门禁",
+      "branch": "feat/ui26-u19-workshop_accept",
+      "guide": "docs/worklines/U19/IMPLEMENTATION.md",
+      "task": "docs/worklines/U19/task.json"
+    },
+    {
+      "id": "U20",
+      "feature_id": "workshop_deliver",
+      "name": "交付动作与权威回读",
+      "branch": "feat/ui26-u20-workshop_deliver",
+      "guide": "docs/worklines/U20/IMPLEMENTATION.md",
+      "task": "docs/worklines/U20/task.json"
+    },
+    {
+      "id": "U21",
+      "feature_id": "workshop_flags",
+      "name": "督工疑点、决定与撤销",
+      "branch": "feat/ui26-u21-workshop_flags",
+      "guide": "docs/worklines/U21/IMPLEMENTATION.md",
+      "task": "docs/worklines/U21/task.json"
+    },
+    {
+      "id": "U22",
+      "feature_id": "routines_guard",
+      "name": "例程启停、运行记录与花费提醒",
+      "branch": "feat/ui26-u22-routines_guard",
+      "guide": "docs/worklines/U22/IMPLEMENTATION.md",
+      "task": "docs/worklines/U22/task.json"
+    },
+    {
+      "id": "U23",
+      "feature_id": "mimi_goals",
+      "name": "目标、步骤与推进",
+      "branch": "feat/ui26-u23-mimi_goals",
+      "guide": "docs/worklines/U23/IMPLEMENTATION.md",
+      "task": "docs/worklines/U23/task.json"
+    },
+    {
+      "id": "U24",
+      "feature_id": "mimi_feed_state",
+      "name": "Feed 已读与有用评价",
+      "branch": "feat/ui26-u24-mimi_feed_state",
+      "guide": "docs/worklines/U24/IMPLEMENTATION.md",
+      "task": "docs/worklines/U24/task.json"
+    },
+    {
+      "id": "U25",
+      "feature_id": "chat_feedback",
+      "name": "聊天消息赞与踩",
+      "branch": "feat/ui26-u25-chat_feedback",
+      "guide": "docs/worklines/U25/IMPLEMENTATION.md",
+      "task": "docs/worklines/U25/task.json"
+    },
+    {
+      "id": "U26",
+      "feature_id": "gu_injection",
+      "name": "生成式 UI 提示注入、目录导出与示例",
+      "branch": "feat/ui26-u26-gu_injection",
+      "guide": "docs/worklines/U26/IMPLEMENTATION.md",
+      "task": "docs/worklines/U26/task.json"
+    }
+  ],
+  "direct_reuse": [
+    {
+      "feature_id": "mimi_chat",
+      "owner": "U01"
+    },
+    {
+      "feature_id": "mimi_side",
+      "owner": "U02"
+    },
+    {
+      "feature_id": "mimi_waiting",
+      "owner": "U04"
+    },
+    {
+      "feature_id": "mimi_schedule",
+      "owner": "U03"
+    },
+    {
+      "feature_id": "links_preview",
+      "owner": "U09"
+    },
+    {
+      "feature_id": "workshop_overview",
+      "owner": "U17"
+    },
+    {
+      "feature_id": "workshop_tasks",
+      "owner": "U18"
+    },
+    {
+      "feature_id": "workshop_workers",
+      "owner": "U17"
+    },
+    {
+      "feature_id": "workshop_collect",
+      "owner": "U18"
+    },
+    {
+      "feature_id": "workshop_quota",
+      "owner": "U22"
+    },
+    {
+      "feature_id": "workshop_artifacts",
+      "owner": "U20"
+    }
+  ]
+}
