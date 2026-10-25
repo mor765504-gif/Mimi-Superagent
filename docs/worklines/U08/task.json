@@ -1,0 +1,105 @@
+{
+  "line": 8,
+  "feature_id": "preferences",
+  "name": "习惯偏好与界面设置",
+  "original_group": "必须补代码逻辑",
+  "owner": "U08 负责人",
+  "branch": "feat/ui26-u08-preferences",
+  "worktree": "../ui26-worktrees/u08-preferences",
+  "bounded_deliverable": "保留主题、字体与布局；将现有三个习惯开关做成持久字段并接各自明确消费者：谷时刷站、评分后收藏/关注、每日主动提议上限。",
+  "proposed_owned_paths": [
+    "web/features/preferences/",
+    "server/features/preferences/",
+    "tests/features/preferences/"
+  ],
+  "minimum_acceptance": "刷新后主题和习惯值恢复；三个现有习惯开关分别被实际消费者读取并改变下一次对应行为；关闭、再打开和重复提交结果一致。未绑定消费者只能标实施未完成或联调受阻，不计本线完成。",
+  "implementation_start_condition": "确定三开关字段、时区、默认值与消费者声明后可独立开发设置页和配置存储。",
+  "live_acceptance_condition": "各行为消费者实际读取新配置并返回生效版本；B站独立分支与相关定时任务配置可运行。",
+  "parallel_start": true,
+  "original_index": 14,
+  "reused_ui": {
+    "objects": [
+      "PREFS",
+      "FONTS",
+      "FONT"
+    ],
+    "functions": [
+      "settingsPanel",
+      "applyCalm",
+      "setLayout"
+    ],
+    "actions": [
+      "pref",
+      "font",
+      "theme",
+      "roster-toggle",
+      "drawer",
+      "scrim"
+    ],
+    "source": "https://github.com/mor765504-gif/research-agent-v2/blob/6f53951dc4fe13293dab06bc362a692050f548e8/docs/ui/workshop-panel.html"
+  },
+  "existing_gap": "需分别定义行为开关的持久字段与运行时消费者，保存说明不能声称已改变自动执行策略。",
+  "backend_evidence": [
+    {
+      "repo": "mor765504-gif/assisthub",
+      "path": "deploy/hermes/plugins/mimi_memory/provider.py",
+      "symbol": "MimiMemoryProvider.handle_tool_call / system_prompt_block（分派 recall/remember/forget 工具）",
+      "api": "授权 shared:preferences scope 的事实存储",
+      "ref": "6c09ec925395ead87fd97c95198a6c34b3db872d",
+      "url": "https://github.com/mor765504-gif/assisthub/blob/6c09ec925395ead87fd97c95198a6c34b3db872d/deploy/hermes/plugins/mimi_memory/provider.py",
+      "branch": "main",
+      "note": ""
+    },
+    {
+      "repo": "mor765504-gif/assisthub",
+      "path": "deploy/mimi-bili/bili_job.py",
+      "symbol": "load_keywords / main",
+      "api": "interests.yaml.core 与 job-runs 评论节奏；不消费 PREFS 三个布尔",
+      "ref": "e49f38bce1d83c54bb26716f95f362b343be631a",
+      "url": "https://github.com/mor765504-gif/assisthub/blob/e49f38bce1d83c54bb26716f95f362b343be631a/deploy/mimi-bili/bili_job.py",
+      "branch": "独立 bili 分支；不在 main",
+      "note": ""
+    },
+    {
+      "repo": "mor765504-gif/research-agent-v2",
+      "path": "docs/ui/workshop-panel.html",
+      "symbol": "settingsPanel / setLayout / theme / font",
+      "api": "浏览器主题、字体与布局本地交互",
+      "ref": "6f53951dc4fe13293dab06bc362a692050f548e8",
+      "url": "https://github.com/mor765504-gif/research-agent-v2/blob/6f53951dc4fe13293dab06bc362a692050f548e8/docs/ui/workshop-panel.html#L1272",
+      "branch": "main；workshop-panel.html 与已核验源相同",
+      "note": ""
+    }
+  ],
+  "reuse_interpretation": "按以下路径和符号复用既有能力；不表示浏览器接口已存在、宿主已绑定或已部署。",
+  "line_id": "U08",
+  "cross_feature_final_acceptance": [
+    "connections",
+    "routines_guard"
+  ],
+  "dependency_note": "上列是共享契约/最终联调交点，不要求先等另一条前端完成或ACCEPTED；本线可直接调用既有后端原语，并以冻结契约fixture同期开工。",
+  "lab_adapter_scope": "server/features仅写浏览器到既有/同线新增后端的适配、身份绑定和状态投影；不在lab成为新的领域状态权威。",
+  "backend_reuse_rule": "backend_evidence中“不是/不等于”条目是排除误配的邻近证据，不能当成可直接复用实现；生产复用只取其实际存在的子能力。",
+  "same_line_backend_work": {
+    "repo": "mor765504-gif/assisthub",
+    "proposed_paths": [
+      "core/assisthub_core/preferences.py（拟新增最小配置）",
+      "实际B站/主动提议消费者"
+    ],
+    "scope_note": "路径含“拟/接点”者是设计落点，需实施时按现有结构确定；仅补缺口，复用现成实现。UI源/官方Hermes不在此设计阶段改写。"
+  },
+  "required_contracts": [
+    "三习惯字段",
+    "配置版本",
+    "消费者读取点",
+    "现有 bili_job 评论节奏和 bili_api 的 aid_of/top_comments/post 不构成收藏/关注接口；补足三习惯真实消费者，不能只保存布尔配置。"
+  ],
+  "document_kind": "construction_guidance",
+  "implementation_status_at_preparation": "NOT_IMPLEMENTED_NOT_ACCEPTED",
+  "guide": "docs/worklines/U08/IMPLEMENTATION.md",
+  "start_requires": "三个字段、时区、默认值、评分输入和实际消费者契约明确即可；用固定时钟/来源 fixture 并行。",
+  "integration_requires": "同线 Core 配置、实际 B站/主动提议消费者及缺失动作可用；U07 来源绑定，U22 调度钩子和 U06 内容身份可接。",
+  "acceptance_requires": "隔离持久配置与可调用的三类真实消费者；B站独立候选/实际账号决定相关外部 live，未绑定消费者不得报本线完成。",
+  "direct_reuse_owned": [],
+  "source_precision_note": "已同步施工指导中的源符号补正；拟新增接口不是现有端点，历史分支引用不代表已合入。"
+}
