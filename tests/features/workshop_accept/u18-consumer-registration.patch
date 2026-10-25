@@ -1,0 +1,8 @@
+--- a/web/features/workshop_redo/feature.js
++++ b/web/features/workshop_redo/feature.js
+@@
+     const unsubscribers = [ctx.on('shell:render-panel',renderPanel),
++      ctx.on('workshop:acceptance', detail => {
++        if (detail?.accepted === true && detail.state === 'ACCEPTED') void state.refresh();
++      }),
+       ctx.on('shell:view',() => { void state.refresh(); })];

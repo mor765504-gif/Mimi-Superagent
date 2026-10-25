@@ -1,0 +1,39 @@
+{
+  "status": "PASS",
+  "stage": "isolated_browser_application_with_candidate_fixture",
+  "checks": [
+    {
+      "name": "original layout and acceptance controls coexist",
+      "status": "PASS"
+    },
+    {
+      "name": "actual action resolves current Store ACCEPTED",
+      "status": "PASS"
+    },
+    {
+      "name": "native evidence command, producer and output shown",
+      "status": "PASS"
+    },
+    {
+      "name": "reload reads same authoritative request/run/evidence",
+      "status": "PASS"
+    },
+    {
+      "name": "repeat original action does not create another run",
+      "status": "PASS"
+    }
+  ],
+  "evidence": {
+    "run_id": "run-fixture",
+    "request_key": "14f51368-c866-4187-8003-18a57107311a",
+    "evidence_refs": [
+      "7493257c10c44cce8ceb6748df7f967b",
+      "43dbce3a1e69452caacc5bd2098d68a5"
+    ]
+  },
+  "limitations": [
+    "U17 patch applied only in memory",
+    "Git candidate preparation/tree identity fixture",
+    "No U18 combined flow or independent Luna/live acceptance"
+  ]
+}
