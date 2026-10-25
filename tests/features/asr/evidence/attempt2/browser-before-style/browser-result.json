@@ -1,0 +1,42 @@
+{
+  "status": "PASS",
+  "level": "isolated_chrome_fake_microphone_actual_UI_U09_Core_synthetic_provider_auth_draft",
+  "profile": "/var/folders/0q/mbzb046d4y91vmcf3dpmvbm00000gn/T/ui26-u10-attempt2-chrome-ME5n3D",
+  "ports": {
+    "http": 18400,
+    "cdp": 18409
+  },
+  "checks": [
+    {
+      "case": "no-job-prepare-loss-reload-visible-recover",
+      "status": "PASS",
+      "key": "36433de1-551c-4e4b-ba1c-ea465a06f9c1",
+      "attempt_id": "ui26-asr-227387c070404276be1a800dd49bc3eb",
+      "provider_calls": 0,
+      "source_sha256": "8f2adfe8f7e94e6965294022b7b2f274dcc75ae8e8a1747ea6996953d3f233ce"
+    },
+    {
+      "case": "explicit-submit-then-refresh-resume-no-duplicate-dispatch",
+      "status": "PASS",
+      "provider_calls": 1,
+      "attempt_id": "ui26-asr-227387c070404276be1a800dd49bc3eb"
+    },
+    {
+      "case": "persisted-prepare-response-loss-visible-recover",
+      "status": "PASS",
+      "attempt_id": "ui26-asr-bffbd47347e24b50a8e8e1a10429f598",
+      "provider_calls": 1
+    },
+    {
+      "case": "upload-response-loss-no-job-reload-visible-recover",
+      "status": "PASS",
+      "provider_calls": 1
+    },
+    {
+      "case": "no-authoritative-bytes-after-reload-no-fabricated-registration",
+      "status": "PASS",
+      "provider_calls": 1
+    }
+  ],
+  "errors": []
+}
