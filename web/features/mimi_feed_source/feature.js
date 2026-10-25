@@ -1,0 +1,142 @@
+import { feedItem, prototypeItem, listHTML, detailHTML, conversationReference, shareText } from '../../shared/feed/content.js';
+
+const mounted = new WeakMap();
+const base = '/api/features/mimi_feed_source/items';
+const route = 'feed-source:';
+
+function state(ctx) {
+  const value = mounted.get(ctx);
+  if (!value) throw new Error('Feed is not mounted');
+  return value;
+}
+function currentItems(ctx) { return ctx.prototype.get('FEED'); }
+function activeDetail(ctx) {
+  const sub = ctx.prototype.get('panelSub');
+  return typeof sub === 'string' && sub.startsWith(route) ? sub.slice(route.length) : null;
+}
+function renderOwned(ctx, node, html) {
+  const s = state(ctx), previous = s.rendered.get(node);
+  if (previous?.desired === html && node.innerHTML === previous.actual) return;
+  node.innerHTML = html;
+  s.rendered.set(node, { desired: html, actual: node.innerHTML });
+}
+function paint(ctx) {
+  const s = state(ctx), body = ctx.slots['p-body'];
+  if (!body) return;
+  const sub = ctx.prototype.get('panelSub'), id = activeDetail(ctx);
+  const view = ctx.prototype.get('view');
+  const isMimi = ctx.prototype.call('isMimiView');
+  if (!id && (!isMimi || sub)) return;
+  const items = currentItems(ctx);
+  if (id) {
+    const item = items.find(f => f.content_id === id);
+    const html = item ? detailHTML(item, { pending: s.pending.has(id), error: s.sendError }) : '<p class="ro">内容当前不可用</p><button data-act="feed-back">返回</button>';
+    renderOwned(ctx, body, html);
+    if (ctx.slots['p-title']) ctx.slots['p-title'].textContent = item?.kind || '来源内容';
+    return;
+  }
+  // Own only the feed region; preserve U03 summary, tasks, goals and mascot.
+  let region = body.querySelector('[data-feed-source]');
+  if (!region) {
+    const old = [...body.querySelectorAll('[data-act="feed"]')];
+    const first = old[0];
+    const label = first?.previousElementSibling;
+    region = body.ownerDocument.createElement('section');
+    region.dataset.feedSource = '';
+    if (first) body.insertBefore(region, first);
+    else body.prepend(region);
+    old.forEach(el => el.remove());
+    if (label?.classList.contains('label')) label.remove();
+  }
+  const html = listHTML(items, s.sources, s.error);
+  renderOwned(ctx, region, html);
+  // A lone unavailable-mode navigation button should not claim fresh content.
+  s.view = view;
+}
+async function refresh(ctx) {
+  const s = state(ctx), generation = ++s.generation;
+  try {
+    const result = await ctx.http(base);
+    const old = new Map(currentItems(ctx).map(f => [f.content_id, f]));
+    const items = result.items.map(raw => prototypeItem(feedItem(raw), old.get(raw.content_id)));
+    if (generation !== s.generation || s.disposed) return;
+    ctx.prototype.set('FEED', items);
+    s.sources = result.sources; s.error = '';
+    ctx.emit('feed:items', { items: currentItems(ctx), sources: s.sources });
+  } catch (error) {
+    if (generation !== s.generation || s.disposed) return;
+    // Never retain a fresh label after request/auth/source failure.
+    if (error.status === 401 || error.status === 403) ctx.prototype.set('FEED', []);
+    else ctx.prototype.set('FEED', currentItems(ctx).map(f => ({ ...f, freshness: 'stale' })));
+    s.sources = s.sources.map(source => ({ ...source, status: 'unavailable', freshness: 'stale' }));
+    s.error = '来源读取失败；只保留已标注时间的旧缓存。';
+  }
+  paint(ctx);
+}
+async function open(payload, ctx) {
+  const s = state(ctx), id = payload.id;
+  if (!id) { ctx.prototype.set('panelSub', null); ctx.prototype.call('renderPanel'); paint(ctx); ctx.prototype.call('showPanelWide'); return; }
+  // Load detail through the actual adapter, never by array index/prototype sample.
+  const attempt = ++s.openAttempt, view = ctx.prototype.get('view'), sub = ctx.prototype.get('panelSub');
+  const result = await ctx.http(`${base}/${encodeURIComponent(id)}`);
+  if (s.disposed || s.openAttempt !== attempt || ctx.prototype.get('view') !== view || ctx.prototype.get('panelSub') !== sub) return;
+  const item = feedItem(result.item);
+  if (item.content_id !== id) throw new Error('Detail identity mismatch');
+  const items = currentItems(ctx), index = items.findIndex(f => f.content_id === id);
+  const projected = prototypeItem(item, index < 0 ? {} : items[index]);
+  if (index < 0) items.push(projected); else items[index] = projected;
+  s.sendError = '';
+  // Avoid the prototype's feed: path, which mutates U24 unread state on render.
+  ctx.prototype.set('panelSub', route + id);
+  ctx.prototype.call('renderPanel'); paint(ctx); ctx.prototype.call('showPanelWide');
+  ctx.emit('feed:opened', { content_id: id, item: projected });
+  return projected;
+}
+async function share(payload, ctx) {
+  const s = state(ctx), id = payload.id;
+  if (s.pending.has(id)) return s.pending.get(id);
+  const targetView = ctx.prototype.get('view');
+  const item = currentItems(ctx).find(f => f.content_id === id);
+  if (!item) throw new Error('内容当前不可用');
+  if (!ctx.auth.authenticated || !ctx.auth.principal) throw new Error('需要可信会话身份');
+  s.sendError = '';
+  const operation = Promise.resolve().then(async () => {
+    const reference = conversationReference(item);
+    // U01 resolves this captured view to the authoritative session and enforces
+    // allowed_sessions. Plain text preserves source identity in native history.
+    const receipt = await ctx.dispatch('chat:send', { view: targetView, value: shareText(item),
+      attachments: [], quote: reference, references: [reference] });
+    if (!receipt?.session_id || !receipt?.message_id) throw new Error('发送入口尚未返回真实会话消息回执');
+    ctx.emit('feed:shared', { content_id: id, reference, receipt });
+    return receipt;
+  }).catch(error => { s.sendError = error.message; throw error; }).finally(() => {
+    s.pending.delete(id); if (!s.disposed) paint(ctx);
+  });
+  s.pending.set(id, operation); paint(ctx);
+  return operation;
+}
+
+export default {
+  id: 'mimi_feed_source',
+  async mount(ctx) {
+    const s = { sources: [], error: '', sendError: '', pending: new Map(), rendered: new WeakMap(), generation: 0, openAttempt: 0, disposed: false };
+    mounted.set(ctx, s);
+    // Discard prototype FEED samples even in fixture mode. Only explicit source
+    // fixtures injected through the real backend/HTTP adapter may populate it.
+    ctx.prototype.set('FEED', []);
+    const offs = ['shell:render-panel', 'shell:view', 'shell:ready', 'feed:state'].map(name => ctx.on(name, () => paint(ctx)));
+    // Original fixture renderers predate shell events. Observe only the panel;
+    // do not replace shared renderers or the actions of another owner.
+    const Observer = ctx.root.ownerDocument.defaultView?.MutationObserver;
+    const observer = Observer && new Observer(() => { if (!s.disposed) paint(ctx); });
+    observer?.observe(ctx.slots['p-body'], { childList: true, subtree: true });
+    await refresh(ctx);
+    return () => { s.disposed = true; s.generation++; observer?.disconnect(); offs.forEach(off => off()); mounted.delete(ctx); };
+  },
+  actions: {
+    feed: open,
+    share,
+    'feed-refresh': (_payload, ctx) => refresh(ctx),
+    'feed-back': (_payload, ctx) => { ctx.prototype.set('panelSub', null); ctx.prototype.call('renderPanel'); paint(ctx); },
+  },
+};
