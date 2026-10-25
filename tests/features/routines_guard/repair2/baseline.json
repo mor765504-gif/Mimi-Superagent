@@ -1,0 +1,14 @@
+{
+  "provided_baseline": {
+    "lab": "f816f5c8d0450cf15c867e681c03ace521c125d6",
+    "backend": "bf0211c91adc09617163010109a387b2ba94ccfb"
+  },
+  "local_ref_files": {
+    "lab": "f816f5c8d0450cf15c867e681c03ace521c125d6",
+    "backend": "bf0211c91adc09617163010109a387b2ba94ccfb"
+  },
+  "before_sha256": {
+    ".local/backend/core/assisthub_core/ui26_routines.py": "1965e8f127bb94c9727cb4b1c4c71bc55d96a83946ca121b81ab6243c3cde8f2",
+    ".local/backend/core/tests/test_ui26_routines_guard.py": "a6e7ac2706c88d299ac1bd9580ffba6695f033cd04d3b3faa32eee2fa57cc9b9"
+  }
+}
