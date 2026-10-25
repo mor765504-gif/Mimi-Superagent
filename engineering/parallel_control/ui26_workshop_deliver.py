@@ -225,10 +225,17 @@ def git_cas_action(*, name: str, target_ref: str, repo: Path, expected_sha: str,
     receipt_root.mkdir(mode=0o700, parents=True, exist_ok=True)
     config = json.dumps(dict(repo=str(repo), git=str(git), ref=ref, old=expected_sha,
                              new=desired_sha, receipts=str(receipt_root)))
-    # Both exit and target readback are bound to P3's op_id + payload digest.
+    # Git publishes the operation proof and target CAS in ONE ref transaction.
+    # The separate receipt is advisory: a child/host may die before writing it.
+    # An unreferenced proof blob (pre-CAS crash) is never execution evidence.
     script = '''import hashlib,json,os,pathlib,subprocess,sys
 c=json.loads(sys.argv[1]); op=os.environ['P3_OP_ID']
-r=subprocess.run([c['git'],'-C',c['repo'],'-c','core.hooksPath=/dev/null','update-ref',c['ref'],c['new'],c['old']],stdin=subprocess.DEVNULL,capture_output=True,text=True)
+proof={'op_id':op,'digest':os.environ['P3_PAYLOAD_DIGEST'],'ref':c['ref'],'old':c['old'],'new':c['new']}
+proof_ref='refs/ui26-delivery/'+hashlib.sha256(op.encode()).hexdigest()
+base=[c['git'],'-C',c['repo'],'-c','core.hooksPath=/dev/null']
+blob=subprocess.run(base+['hash-object','-w','--stdin'],input=json.dumps(proof,sort_keys=True,separators=(',',':')),capture_output=True,text=True,check=True).stdout.strip()
+transaction='start\\nupdate {} {} {}\\ncreate {} {}\\nprepare\\ncommit\\n'.format(c['ref'],c['new'],c['old'],proof_ref,blob)
+r=subprocess.run(base+['update-ref','--stdin'],input=transaction,capture_output=True,text=True)
 p=pathlib.Path(c['receipts'])/(hashlib.sha256(op.encode()).hexdigest()+'.json')
 with p.open('x') as f:
  json.dump({'op_id':op,'digest':os.environ['P3_PAYLOAD_DIGEST'],'exit':r.returncode},f); f.flush(); os.fsync(f.fileno())
@@ -240,21 +247,43 @@ with p.open('x') as f:
 
     def readback(op):
         import hashlib
+        if (op.kind != name or op.target_ref != target_ref
+                or op.payload_digest != action.payload_digest
+                or op.expected_target_version != expected_sha):
+            raise ValueError('sink operation identity mismatch')
         path = receipt_root / (hashlib.sha256(op.op_id.encode()).hexdigest() + '.json')
-        if not path.is_file():
-            return None
-        raw = json.loads(path.read_text())
-        if raw.get('op_id') != op.op_id or raw.get('digest') != op.payload_digest:
+        try:
+            raw = json.loads(path.read_text()) if path.is_file() else None
+        except json.JSONDecodeError:
+            # A crash during the separate file write is recoverable only when
+            # the native Git proof below establishes this exact operation.
+            raw = None
+        if raw is not None and (raw.get('op_id') != op.op_id or raw.get('digest') != op.payload_digest):
             raise ValueError('sink receipt identity mismatch')
-        observed = version()
-        if raw['exit'] == 0:
-            return ('SUCCEEDED', (str(path),)) if observed == desired_sha else None
-        return 'FAILED', (str(path),)
+        proof_ref = 'refs/ui26-delivery/' + hashlib.sha256(op.op_id.encode()).hexdigest()
+        result = subprocess.run([str(git), '-C', str(repo), 'show-ref', '--verify', '--hash', proof_ref],
+                                stdin=subprocess.DEVNULL, capture_output=True, text=True)
+        if result.returncode:
+            # A matching SHA or a prepared blob alone cannot identify its writer.
+            return ('FAILED', (str(path),)) if raw is not None and raw['exit'] != 0 else None
+        oid = result.stdout.strip()
+        proof = subprocess.run([str(git), '-C', str(repo), 'cat-file', 'blob', oid],
+                               stdin=subprocess.DEVNULL, capture_output=True, text=True, check=True)
+        if json.loads(proof.stdout) != dict(op_id=op.op_id, digest=op.payload_digest,
+                                          ref=ref, old=expected_sha, new=desired_sha):
+            raise ValueError('sink Git proof identity mismatch')
+        if raw is not None and raw['exit'] != 0:
+            return None
+        if version() != desired_sha:
+            return None
+        # This stable, op-bound Git ref remains locatable without a receipt file.
+        return 'SUCCEEDED', (str(repo) + '#' + proof_ref + '@' + oid,)
 
-    return ActionBinding(name=name, target_ref=target_ref, cwd=repo,
+    action = ActionBinding(name=name, target_ref=target_ref, cwd=repo,
                          argv=(sys.executable, '-c', script, config),
                          target_version=version, readback=readback,
                          binding_revision='git-cas:' + ref + ':' + expected_sha + ':' + desired_sha)
+    return action
 
 
 class DeliveryMaterials:
