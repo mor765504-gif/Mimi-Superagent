@@ -270,6 +270,33 @@ class WecomSource(Source):
         self._on_loop(change())
 
 
+class RemoteWecomSource(Source):
+    """Core-side concrete source; kernel-authenticated native gateway IPC only.
+
+    Host constructs BridgeClient with fixed socket/selector/profile/bot_id. The
+    browser never supplies these values. Native secrets stay inside Hermes.
+    """
+    def __init__(self, client):
+        super().__init__()
+        self.client = client
+        self.profile, self.bot_id = client.profile, client.bot_id
+
+    def _call(self, operation):
+        from deploy.hermes.ui26_connections_bridge import BridgeError
+        try:
+            return self.client.call(operation)
+        except BridgeError as exc:
+            raise ConnectionError(exc.code, exc.status) from None
+
+    def observe(self):
+        return self._call('observe')
+
+    def activate(self, enabled):
+        result = self._call('connect' if enabled else 'disconnect')
+        if result['lifecycle_enabled'] is not enabled:
+            raise ConnectionError('wecom_adapter_readback_failed', 502)
+
+
 class ConnectionService:
     """Called inside Core's trusted service host, never opens a second Core writer.
 
@@ -428,7 +455,7 @@ class ConnectionService:
                 if operation == 'connect':
                     before = self._observe(scope, source)
                     # Native WeCom authentication happens during adapter.connect.
-                    if ((before['authorized'] is not True and not isinstance(runtime, WecomSource))
+                    if ((before['authorized'] is not True and not isinstance(runtime, (WecomSource, RemoteWecomSource)))
                             or not before['target']):
                         raise ConnectionError(before['reason'] or 'source_authorization_missing', 403)
                     target = before['target']

@@ -1,7 +1,7 @@
 """Host composition, not a second database writer or credential setup command."""
 from adapters.ui26_connections import (
     BilibiliSource, CalendarSource, ConnectionService, GmailSource,
-    SystemdUnit, WecomSource, ZoteroSource,
+    RemoteWecomSource, SystemdUnit, WecomSource, ZoteroSource,
 )
 
 
@@ -16,6 +16,7 @@ def compose(store, *, sources, grants, clock=None):
     owners = set()
     controls = set()
     native_adapters = set()
+    remote_bindings = set()
     for scope, entries in sources.items():
         if len(scope) != 2 or not all(isinstance(x, str) and x for x in scope):
             raise ValueError('source_scope_invalid')
@@ -27,6 +28,14 @@ def compose(store, *, sources, grants, clock=None):
                 if id(runtime.adapter) in native_adapters:
                     raise ValueError('wecom_adapter_must_be_scope_owned')
                 native_adapters.add(id(runtime.adapter))
+            if isinstance(runtime, RemoteWecomSource):
+                if runtime.profile != scope[1] or source != 'wecom':
+                    raise ValueError('wecom_remote_scope_mismatch')
+                client = runtime.client
+                key = client.binding_key
+                if key in remote_bindings:
+                    raise ValueError('wecom_adapter_must_be_scope_owned')
+                remote_bindings.add(key)
             control = getattr(runtime, 'lifecycle', None)
             if isinstance(control, SystemdUnit):
                 key = (control.user, control.unit)
