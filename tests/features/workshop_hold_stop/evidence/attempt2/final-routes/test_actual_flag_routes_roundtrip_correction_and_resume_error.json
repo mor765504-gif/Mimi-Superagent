@@ -1,0 +1,236 @@
+{
+  "test": "__main__.CompanionRoutes.test_actual_flag_routes_roundtrip_correction_and_resume_error",
+  "evidence_level": "isolated_real_P5_IPC_processes_actual_owner_routes",
+  "candidate_evidence": "U19/U20 positive final candidate NOT_RUN; no Git executed",
+  "incident_input": "explicit synthetic FAIL source",
+  "observations": [
+    {
+      "feature": "workshop_flags",
+      "route": "incidents",
+      "http_status": 200,
+      "result": {
+        "incidents_count": 1
+      }
+    },
+    {
+      "feature": "workshop_flags",
+      "route": "decisions",
+      "http_status": 200,
+      "result": {
+        "version": 1,
+        "history_count": 1,
+        "decision": {
+          "decision_ref": "decision-1995e3b431714da4a6af8333fa7d47f5",
+          "incident_id": "route-incident",
+          "action": "ok",
+          "version": 1,
+          "supersedes": null,
+          "author_ref": "c0",
+          "author_source": "host-control-channel",
+          "created_at": 1792971807.2169962,
+          "reason": null,
+          "request_key": "flag-route",
+          "task_id": "task",
+          "attempt_id": null,
+          "evidence_refs": [
+            "route-failure-input"
+          ],
+          "related_op_ref": null
+        },
+        "effects": {}
+      }
+    },
+    {
+      "feature": "workshop_flags",
+      "route": "decisions",
+      "http_status": 200,
+      "result": {
+        "version": 1,
+        "history_count": 1,
+        "decision": {
+          "action": "ok",
+          "attempt_id": null,
+          "author_ref": "c0",
+          "author_source": "host-control-channel",
+          "created_at": 1792971807.2169962,
+          "decision_ref": "decision-1995e3b431714da4a6af8333fa7d47f5",
+          "evidence_refs": [
+            "route-failure-input"
+          ],
+          "incident_id": "route-incident",
+          "reason": null,
+          "related_op_ref": null,
+          "request_key": "flag-route",
+          "supersedes": null,
+          "task_id": "task",
+          "version": 1
+        },
+        "effects": {}
+      }
+    },
+    {
+      "feature": "workshop_flags",
+      "route": "decisions",
+      "http_status": 200,
+      "result": {
+        "version": 1,
+        "history_count": 1,
+        "effects": {}
+      }
+    },
+    {
+      "feature": "workshop_flags",
+      "route": "corrections",
+      "http_status": 200,
+      "result": {
+        "version": 2,
+        "history_count": 2,
+        "decision": {
+          "decision_ref": "decision-62255773465e4caea27c4f14b72ff08a",
+          "incident_id": "route-incident",
+          "action": "correct",
+          "version": 2,
+          "supersedes": "decision-1995e3b431714da4a6af8333fa7d47f5",
+          "author_ref": "c0",
+          "author_source": "host-control-channel",
+          "created_at": 1792971807.226864,
+          "reason": "correct synthetic route input",
+          "request_key": "correction-route",
+          "task_id": "task",
+          "attempt_id": null,
+          "evidence_refs": [
+            "route-failure-input"
+          ],
+          "related_op_ref": null
+        },
+        "effects": {}
+      }
+    },
+    {
+      "feature": "workshop_flags",
+      "route": "redo",
+      "http_status": 404,
+      "code": "NOT_FOUND"
+    },
+    {
+      "feature": "workshop_flags",
+      "route": "decisions",
+      "http_status": 200,
+      "result": {
+        "version": 3,
+        "history_count": 3,
+        "decision": {
+          "decision_ref": "decision-1076cc47a15e43e58e97b2128246912a",
+          "incident_id": "route-incident",
+          "action": "redo",
+          "version": 3,
+          "supersedes": null,
+          "author_ref": "c0",
+          "author_source": "host-control-channel",
+          "created_at": 1792971807.235362,
+          "reason": null,
+          "request_key": "flag-real-redo",
+          "task_id": "task",
+          "attempt_id": null,
+          "evidence_refs": [
+            "route-failure-input"
+          ],
+          "related_op_ref": null
+        },
+        "effects": {
+          "decision-1076cc47a15e43e58e97b2128246912a": {
+            "decision_ref": "decision-1076cc47a15e43e58e97b2128246912a",
+            "status": "dispatching"
+          }
+        }
+      }
+    },
+    {
+      "feature": "workshop_flags",
+      "route": "redo",
+      "http_status": 200,
+      "result": {
+        "status": "dispatching",
+        "decision_ref": "decision-1076cc47a15e43e58e97b2128246912a"
+      }
+    },
+    {
+      "feature": "workshop_flags",
+      "route": "redo",
+      "http_status": 200,
+      "result": {
+        "status": "dispatching",
+        "decision_ref": "decision-1076cc47a15e43e58e97b2128246912a"
+      }
+    },
+    {
+      "feature": "workshop_flags",
+      "route": "redo",
+      "http_status": 200,
+      "result": {
+        "status": "accepted",
+        "new_attempt_id": "attempt-909edac833cf4d2e9a956e6915e7a5b8",
+        "decision_ref": "decision-1076cc47a15e43e58e97b2128246912a"
+      }
+    },
+    {
+      "feature": "workshop_flags",
+      "route": "corrections",
+      "http_status": 200,
+      "result": {
+        "version": 4,
+        "history_count": 4,
+        "decision": {
+          "decision_ref": "decision-3e972d27aa4f42d4872e4930870a36ad",
+          "incident_id": "route-incident",
+          "action": "correct",
+          "version": 4,
+          "supersedes": "decision-1076cc47a15e43e58e97b2128246912a",
+          "author_ref": "c0",
+          "author_source": "host-control-channel",
+          "created_at": 1792971807.368992,
+          "reason": "keep execution receipt",
+          "request_key": "preserve-real-redo",
+          "task_id": "task",
+          "attempt_id": null,
+          "evidence_refs": [
+            "route-failure-input"
+          ],
+          "related_op_ref": null
+        },
+        "effects": {
+          "decision-1076cc47a15e43e58e97b2128246912a": {
+            "decision_ref": "decision-1076cc47a15e43e58e97b2128246912a",
+            "new_attempt_id": "attempt-909edac833cf4d2e9a956e6915e7a5b8",
+            "status": "accepted"
+          }
+        }
+      }
+    }
+  ],
+  "final_revision": 13,
+  "tasks": [
+    {
+      "task_id": "task",
+      "state": "READY",
+      "attempt_id": null
+    },
+    {
+      "task_id": "redo-6cf804f9f1e890f46aadd67a14bc04297b88ae16",
+      "state": "RUNNING",
+      "attempt_id": "attempt-909edac833cf4d2e9a956e6915e7a5b8"
+    }
+  ],
+  "attempts": [
+    {
+      "attempt_id": "attempt-909edac833cf4d2e9a956e6915e7a5b8",
+      "task_id": "redo-6cf804f9f1e890f46aadd67a14bc04297b88ae16",
+      "state": "RUNNING",
+      "generation": 1,
+      "exit_registered": false
+    }
+  ],
+  "claims": [
+    "attempt-909edac833cf4d2e9a956e6915e7a5b8"
+  ]
+}

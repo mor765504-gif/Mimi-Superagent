@@ -1,0 +1,17 @@
+{
+  "test": "__main__.CompanionRoutes.test_all_companions_share_host_identity_repo_fence",
+  "evidence_level": "isolated_real_P5_IPC_processes_actual_owner_routes",
+  "candidate_evidence": "U19/U20 positive final candidate NOT_RUN; no Git executed",
+  "incident_input": "explicit synthetic FAIL source",
+  "observations": [],
+  "final_revision": 2,
+  "tasks": [
+    {
+      "task_id": "task",
+      "state": "READY",
+      "attempt_id": null
+    }
+  ],
+  "attempts": [],
+  "claims": []
+}

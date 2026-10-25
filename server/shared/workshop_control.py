@@ -6,6 +6,27 @@ browser token, PID, grant or display name. No domain state lives in this module.
 """
 from dataclasses import dataclass
 import time
+from typing import Protocol
+
+
+class CompanionPort(Protocol):
+    """U18 WorkshopRedo / U20 DeliveryService / U21 WorkshopFlagsClient."""
+    def call(self, operation: str, payload: dict, identity: dict) -> dict: ...
+
+
+class AcceptancePort(Protocol):
+    """U19's named methods, deliberately not a generic ControlClient dispatch."""
+    def context(self, task_id: str, identity: dict, attempt_id: str = None) -> dict: ...
+    def dispatch_acceptance(self, payload: dict, identity: dict) -> dict: ...
+
+
+REDO_OPERATIONS = frozenset(('workshop_redo.tasks', 'workshop_redo.redo', 'workshop_redo.collect'))
+ACCEPTANCE_OPERATIONS = frozenset(('workshop_accept.current', 'workshop_accept.dispatch'))
+DELIVERY_OPERATIONS = frozenset(('delivery.describe', 'delivery.execute', 'delivery.reconcile',
+    'delivery.artifacts', 'delivery.resolve_artifact', 'delivery.preview', 'delivery.runs',
+    'delivery.github_status', 'delivery.github_refresh'))
+FLAGS_OPERATIONS = frozenset(('read_ui_incidents', 'read_ui_decisions',
+    'record_ui_decision', 'correct_ui_decision', 'resume_ui_redo'))
 
 
 class WorkshopError(Exception):
@@ -20,6 +41,10 @@ class HostBinding:
     supervisor: object = None
     cancel_grant: str = None
     confirm_exit: object = None
+    redo: CompanionPort = None
+    acceptance: AcceptancePort = None
+    delivery: CompanionPort = None
+    flags: CompanionPort = None
 
 
 class WorkshopControl:
@@ -48,6 +73,29 @@ class WorkshopControl:
             raise WorkshopError(400, 'HOST_FIELDS_FORBIDDEN', '进程与权限必须来自可信宿主')
         client = binding.client
         try:
+            # Resolve authentication/repository/host-field fences above before
+            # handing an intent to the existing owner. No domain state here.
+            if operation in REDO_OPERATIONS:
+                if binding.redo is None:
+                    raise WorkshopError(503, 'REDO_COMPANION_UNAVAILABLE', 'U18 companion is not bound')
+                return binding.redo.call(operation, payload, identity)
+            if operation in ACCEPTANCE_OPERATIONS:
+                if binding.acceptance is None:
+                    raise WorkshopError(503, 'ACCEPTANCE_COMPANION_UNAVAILABLE', 'U19 acceptance companion is not bound')
+                if operation == 'workshop_accept.current':
+                    return binding.acceptance.context(payload['task_id'], identity, payload.get('attempt_id'))
+                return binding.acceptance.dispatch_acceptance(payload, identity)
+            if operation in DELIVERY_OPERATIONS:
+                if binding.delivery is None:
+                    raise WorkshopError(503, 'DELIVERY_UNAVAILABLE', 'Host delivery finalizer is not bound')
+                return binding.delivery.call(operation, payload, identity)
+            if operation in FLAGS_OPERATIONS:
+                if binding.flags is None:
+                    raise WorkshopError(503, 'FLAGS_COMPANION_UNAVAILABLE', 'U21 decision writer is not bound')
+                # U21's IPC payload has an exact shape; repo is already bound
+                # by this boundary and by the issued P5 channel, not a field.
+                return binding.flags.call(operation,
+                    {k: v for k, v in payload.items() if k != 'repo_id'}, identity)
             if operation == 'snapshot':
                 view = client.snapshot(repo_id)
                 holds = client.holds(repo_id) if hasattr(client, 'holds') else None
