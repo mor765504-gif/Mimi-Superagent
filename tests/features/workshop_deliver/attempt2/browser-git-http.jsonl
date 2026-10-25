@@ -1,0 +1,6 @@
+{"operation": "delivery.describe", "state": "READY", "op_id": "4a40c8ab361c493d866d5a78ea839170", "launch_count": 0, "evidence_level": "actual disposable Git/P1/P3/P6; U19/U09/monitor fixtures"}
+{"operation": "delivery.describe", "state": "READY", "op_id": "4a40c8ab361c493d866d5a78ea839170", "launch_count": 0, "evidence_level": "actual disposable Git/P1/P3/P6; U19/U09/monitor fixtures"}
+{"operation": "delivery.describe", "state": "READY", "op_id": "4a5c98f0bc6b4628a8217b57f7520a6e", "launch_count": 0, "evidence_level": "actual disposable Git/P1/P3/P6; U19/U09/monitor fixtures"}
+{"operation": "delivery.describe", "state": "READY", "op_id": "4a5c98f0bc6b4628a8217b57f7520a6e", "launch_count": 0, "evidence_level": "actual disposable Git/P1/P3/P6; U19/U09/monitor fixtures"}
+{"operation": "delivery.describe", "state": "READY", "op_id": "4a5c98f0bc6b4628a8217b57f7520a6e", "launch_count": 0, "evidence_level": "actual disposable Git/P1/P3/P6; U19/U09/monitor fixtures"}
+{"operation": "delivery.execute", "state": "DENIED", "op_id": "4a5c98f0bc6b4628a8217b57f7520a6e", "launch_count": 0, "evidence_level": "actual disposable Git/P1/P3/P6; U19/U09/monitor fixtures"}

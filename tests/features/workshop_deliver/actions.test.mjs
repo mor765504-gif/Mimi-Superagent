@@ -23,7 +23,8 @@ test('accepted is pending; only authoritative equal version + receipt produces d
   const delivered={...nominal,observed_version:'new'};
   assert.equal(verifiedDelivery(delivered),true);
   assert.match(renderDelivery(delivered,{at:4},ctx),/class="tdone"/);
-  assert.match(renderDelivery(delivered,{at:4},ctx),/native phase 5/);
+  // Fixed original chainHTML completes only at STEPS.length (six), not index 5.
+  assert.match(renderDelivery(delivered,{at:4},ctx),/native phase 6/);
 });
 
 test('original task:deliver action deduplicates pending clicks and preserves binding',async()=>{

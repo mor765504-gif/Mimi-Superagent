@@ -1,0 +1,67 @@
+{
+  "ready": {
+    "text": "交付\n已验收 · 下一步：总控合并交付\n\n已验收，待交付\n\n目标 target:isolated · 动作 deliver-isolated\n预期旧版本 a71066c8f6ef95654fcecf7de8c51dd3cd87b4cd\n交付版本 280164a45c6f674757c4f2dcc5d8dda7b938fa3f\n权威回读 a71066c8f6ef95654fcecf7de8c51dd3cd87b4cd\n操作 1764b2d58e034a1c83e66853c678f823\n执行交付\n查询同一操作\n结果引用\n产物与运行结果\n刷新 GitHub",
+    "status": "已验收，待交付",
+    "done": false
+  },
+  "unknown": {
+    "text": "交付\n已验收 · 下一步：总控合并交付\n\n结果未知，请查询同一操作\n\n目标 target:isolated · 动作 deliver-isolated\n预期旧版本 a71066c8f6ef95654fcecf7de8c51dd3cd87b4cd\n交付版本 280164a45c6f674757c4f2dcc5d8dda7b938fa3f\n权威回读 280164a45c6f674757c4f2dcc5d8dda7b938fa3f\n操作 1764b2d58e034a1c83e66853c678f823\n\nno authoritative driver readback; claims retained\n\n交付 / 恢复查询\n查询同一操作\n结果引用\n产物与运行结果\n刷新 GitHub",
+    "status": "结果未知，请查询同一操作",
+    "done": false
+  },
+  "reloaded": {
+    "text": "交付\n已验收 · 下一步：总控合并交付\n\n结果未知，请查询同一操作\n\n目标 target:isolated · 动作 deliver-isolated\n预期旧版本 a71066c8f6ef95654fcecf7de8c51dd3cd87b4cd\n交付版本 280164a45c6f674757c4f2dcc5d8dda7b938fa3f\n权威回读 280164a45c6f674757c4f2dcc5d8dda7b938fa3f\n操作 1764b2d58e034a1c83e66853c678f823\n交付 / 恢复查询\n查询同一操作\n结果引用\n产物与运行结果\n刷新 GitHub",
+    "status": "结果未知，请查询同一操作",
+    "done": false
+  },
+  "recovered": {
+    "text": "交付\n已交付\n已交付\n\n交付成功\n\n目标 target:isolated · 动作 deliver-isolated\n预期旧版本 a71066c8f6ef95654fcecf7de8c51dd3cd87b4cd\n交付版本 280164a45c6f674757c4f2dcc5d8dda7b938fa3f\n权威回读 280164a45c6f674757c4f2dcc5d8dda7b938fa3f\n操作 1764b2d58e034a1c83e66853c678f823\n交付 / 恢复查询\n查询同一操作\n结果引用\n/private/tmp/u20-_l0zkgz8/repo#refs/ui26-delivery/98369cbc1d8b687e955545bf8deeadda0443290b7806fa3b49d8b8a0d148302d@b7cbb73e54ddab943459de0d0d49bd7f94616722\n产物与运行结果\n刷新 GitHub",
+    "status": "交付成功",
+    "done": true
+  },
+  "events": [
+    {
+      "operation": "delivery.describe",
+      "state": "READY",
+      "op_id": "1764b2d58e034a1c83e66853c678f823",
+      "launch_count": 0,
+      "evidence_level": "actual disposable Git/P1/P3/P6; U19/U09/monitor fixtures"
+    },
+    {
+      "operation": "delivery.describe",
+      "state": "READY",
+      "op_id": "1764b2d58e034a1c83e66853c678f823",
+      "launch_count": 0,
+      "evidence_level": "actual disposable Git/P1/P3/P6; U19/U09/monitor fixtures"
+    },
+    {
+      "operation": "delivery.execute",
+      "state": "UNKNOWN",
+      "op_id": "1764b2d58e034a1c83e66853c678f823",
+      "launch_count": 1,
+      "evidence_level": "actual disposable Git/P1/P3/P6; U19/U09/monitor fixtures"
+    },
+    {
+      "operation": "delivery.describe",
+      "state": "UNKNOWN",
+      "op_id": "1764b2d58e034a1c83e66853c678f823",
+      "launch_count": 1,
+      "evidence_level": "actual disposable Git/P1/P3/P6; U19/U09/monitor fixtures"
+    },
+    {
+      "operation": "delivery.describe",
+      "state": "UNKNOWN",
+      "op_id": "1764b2d58e034a1c83e66853c678f823",
+      "launch_count": 1,
+      "evidence_level": "actual disposable Git/P1/P3/P6; U19/U09/monitor fixtures"
+    },
+    {
+      "operation": "delivery.reconcile",
+      "state": "SUCCEEDED",
+      "op_id": "1764b2d58e034a1c83e66853c678f823",
+      "launch_count": 1,
+      "evidence_level": "actual disposable Git/P1/P3/P6; U19/U09/monitor fixtures"
+    }
+  ],
+  "errors": []
+}
