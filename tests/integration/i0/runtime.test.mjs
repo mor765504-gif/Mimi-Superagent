@@ -69,6 +69,38 @@ test('failed async mount removes only its subscriptions, including a shared call
   assert.deepEqual(calls, ['shell'], 'shared shell bus remains usable after feature teardown');
 });
 
+test('runtimeKey shares frozen identity across base and sibling contexts, isolated per runtime', async () => {
+  const app = runtime(), other = runtime(), contexts = [], actionContexts = [];
+  for (const id of ['first', 'sibling']) {
+    await app.mount({ id, mount(ctx) { contexts.push(ctx); }, actions: {
+      [id]: (_payload, ctx) => { actionContexts.push(ctx); },
+    } }, id);
+  }
+  let otherCtx;
+  await other.mount({ id: 'first', mount(ctx) { otherCtx = ctx; } }, 'first');
+  assert.equal(typeof app.ctx.runtimeKey, 'object');
+  assert.notEqual(app.ctx.runtimeKey, null);
+  assert.equal(Object.isFrozen(app.ctx.runtimeKey), true);
+  assert.deepEqual(Reflect.ownKeys(app.ctx.runtimeKey), [], 'runtime key contains no data');
+  assert.notEqual(app.ctx.runtimeKey, other.ctx.runtimeKey);
+  assert.equal(otherCtx.runtimeKey, other.ctx.runtimeKey);
+  assert.equal(Object.isFrozen(other.ctx.runtimeKey), true);
+  assert.notEqual(contexts[0], app.ctx);
+  assert.notEqual(contexts[0], contexts[1]);
+  for (const ctx of [app.ctx, ...contexts]) {
+    assert.equal(ctx.runtimeKey, app.ctx.runtimeKey);
+    assert.equal(Object.isFrozen(ctx), true);
+    assert.throws(() => { ctx.runtimeKey = {}; }, TypeError);
+    assert.throws(() => { ctx.runtimeKey.extra = true; }, TypeError);
+  }
+  await app.ctx.dispatch('first');
+  await app.ctx.dispatch('sibling');
+  assert.deepEqual(actionContexts, contexts);
+  assert.equal(actionContexts[0], contexts[0]);
+  assert.equal(actionContexts[1], contexts[1]);
+  app.dispose(); other.dispose();
+});
+
 test('mount and actions share a scoped context; dispose releases subscriptions even if cleanup throws', async () => {
   const app = runtime(), calls = []; let mountedCtx, actionCtx, cleanupCalls = 0;
   await app.mount({ id: 'good', mount(ctx) {

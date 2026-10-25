@@ -15,10 +15,11 @@ export class FeatureUnavailable extends Error {
 
 export function createRuntime({ http, auth, fixture = false, root, ui }) {
   const handlers = new Map(), mounted = new Set(), scopes = new Set(), events = createEvents();
+  const runtimeKey = Object.freeze({});
   let disposed = false;
   let prototype;
   const ctx = {
-    root, fixture, auth, http, ...events, ui,
+    root, fixture, auth, http, ...events, ui, runtimeKey,
     slots: Object.fromEntries([...root.querySelectorAll('[id]'), root].map(el => [el.id, el])),
     prototype: {
       get: name => prototype.get(name), set: (name, value) => prototype.set(name, value),

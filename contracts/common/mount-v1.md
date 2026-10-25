@@ -30,6 +30,11 @@ Local navigation, layout, menus and input editing remain shell behavior.
 `ctx` is stable for the mounted lifetime:
 
 - `root` (#app), `fixture` (boolean; server-authorized explicit fixture mode).
+- `runtimeKey`: one opaque frozen object created per runtime, identical on
+  `runtime.ctx` and all of that runtime's feature contexts; independent runtimes
+  have distinct keys. It carries identity only, no auth or business data. Owners
+  sharing a controller through a WeakMap normalize lookup, store and delete with
+  `ctx.runtimeKey ?? ctx`; keep using the scoped context's `on` for subscriptions.
 - `http(path, {method, body, headers, signal})`: same-origin JSON fetch; throws an
   Error with `status`, `code`, `details` on failure. No credential in browser JS.
 - `auth`: frozen `/api/context` identity `{authenticated, principal, profile,
