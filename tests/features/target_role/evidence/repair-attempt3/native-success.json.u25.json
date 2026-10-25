@@ -1,0 +1,63 @@
+{
+  "projected": {
+    "message_id": "8",
+    "native_identity": "verified",
+    "stream_message_id": "msg_c8aa7f98767d47af8aa1ef34efa8645e",
+    "local_key": "run_9424d372ad38426a913e4a8197edc748:msg_c8aa7f98767d47af8aa1ef34efa8645e",
+    "presentation_key": "run_9424d372ad38426a913e4a8197edc748:msg_c8aa7f98767d47af8aa1ef34efa8645e",
+    "id": 8,
+    "origin_session_id": "original",
+    "session_id": "original",
+    "run_id": "run_9424d372ad38426a913e4a8197edc748",
+    "role": "assistant",
+    "content": "same",
+    "status": "completed",
+    "target": null,
+    "complete": true,
+    "native_message_id": "8",
+    "tool_call_id": null,
+    "tool_calls": null,
+    "tool_name": null,
+    "timestamp": 1792964766.548251,
+    "token_count": null,
+    "finish_reason": null,
+    "reasoning": null,
+    "reasoning_content": null,
+    "display_kind": null,
+    "native_message_identity": {
+      "origin_session_id": "original",
+      "run_id": "run_9424d372ad38426a913e4a8197edc748",
+      "stream_message_id": "msg_c8aa7f98767d47af8aa1ef34efa8645e",
+      "session_id": "original",
+      "message_id": 8,
+      "native_identity": "verified",
+      "role": "assistant",
+      "run_status": "completed"
+    }
+  },
+  "saved": {
+    "applied": true,
+    "reason": "saved",
+    "feedback": {
+      "session_id": "original",
+      "message_id": "8",
+      "rating": "up",
+      "version": 1,
+      "updated_at": "2026-10-25T21:46:06.817046+00:00"
+    },
+    "request_key": "actual-projected-id"
+  },
+  "reopened": {
+    "feedback": [
+      {
+        "session_id": "original",
+        "message_id": "8",
+        "rating": "up",
+        "version": 1,
+        "updated_at": "2026-10-25T21:46:06.817046+00:00"
+      }
+    ]
+  },
+  "command_stdout": "(node:86279) ExperimentalWarning: `--experimental-loader` may be removed in the future; instead use `register()`:\n--import 'data:text/javascript,import { register } from \"node:module\"; import { pathToFileURL } from \"node:url\"; register(\"/Users/run176504/Documents/Codex/ui26/U01/tests/features/target_role/consumer-loader.mjs\", pathToFileURL(\"./\"));'\n(Use `node --trace-warnings ...` to show where the warning was created)\nPASS native stream -> U01 canonical projection / recovery / pending gate 8\n",
+  "wire_rejected": "assistant_message_not_found"
+}

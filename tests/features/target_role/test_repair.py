@@ -6,6 +6,7 @@ import concurrent.futures
 import importlib.util
 import io
 import json
+import os
 from pathlib import Path
 import sys
 import tempfile
@@ -205,7 +206,7 @@ class InjectionTests(unittest.TestCase):
             self.assertNotIn('system_message',body)
             self.assertEqual(set(body),{'message','instructions'})
         self.assertIn('"h":4',posts[-1][2]['message'])
-        dest = ROOT/'tests/features/target_role/evidence/repair-attempt2'
+        dest = Path(os.environ.get('U01_EVIDENCE_DIR',str(ROOT/'tests/features/target_role/evidence/repair-attempt2')))
         dest.mkdir(parents=True,exist_ok=True)
         (dest/'native-outbound-fixture.json').write_text(json.dumps({'evidence_level':'actual U01/HermesClient + actual U26 injector + actual U14 NativeSessionSender; urllib opener fixture; no model',
             'catalog_digest':self.app.services['gu_injection'].bundle['catalog_digest'],'requests':self.capture.calls},ensure_ascii=False,indent=2))
@@ -244,15 +245,31 @@ class InjectionTests(unittest.TestCase):
                 for schema in (u13/'.local/backend/core/assisthub_core/ui26_schema_gu_renderer.sql',
                                U14/'.local/backend/core/assisthub_core/ui26_schema_gu_actions.sql'):
                     store.conn.executescript(schema.read_text())
-                blocks = blocks_module.CoreBlockRepository(store,blocks_module.NativeRenderer(u13/'web/shared/genui/validate.mjs'))
-                content = '```mimi-ui\n<Card><Slider name="h" value="2"/><Actions><Button turn="Read {h} hours">Continue</Button></Actions></Card>\n```'
-                for name, fields in (('assistant.completed',{'content':content}),('run.completed',{})):
-                    blocks.observe({'name':name,'payload':{'session_id':'main','message_id':'m1','run_id':'r1',**fields}},self.auth)
-                record = blocks.control({'session_id':'main','message_id':'m1','block_id':'ui_0','name':'h','value':4,'expected_version':0},self.auth)
+                # Replay actual pinned-native SQLite/SSE evidence, then retain the
+                # original state/action/injection assertions. This is a captured
+                # native-history boundary; the native test also runs this verifier
+                # against the still-open real SessionDB.
+                source=ROOT/'tests/features/target_role/evidence/repair-attempt3/native-app.json'
+                evidence=json.loads(source.read_text())
+                import assisthub_core
+                assisthub_core.__path__.append(str(ROOT.parent/'U25/.local/backend/core/assisthub_core'))
+                from assisthub_core.chat_feedback import HermesMessageAuthorizer
+                class History:
+                    def request(self,service,path):return evidence['history']
+                self.auth['allowed_sessions'].append('original')
+                blocks = blocks_module.CoreBlockRepository(store,blocks_module.NativeRenderer(u13/'web/shared/genui/validate.mjs'),HermesMessageAuthorizer(History()))
+                notifications=json.loads(Path(str(source)+'.projection.json').read_text())['notifications']
+                for notification in notifications:
+                    if notification['name']=='chat:event':event=notification['p']
+                    elif notification['name']=='chat:identity':event={'name':'chat:identity','payload':notification['p']}
+                    else:continue
+                    blocks.observe(event,self.auth)
+                sid=evidence['link']['session_id'];mid=str(evidence['link']['message_id'])
+                record = blocks.control({'session_id':sid,'message_id':mid,'block_id':'ui_0','name':'h','value':4,'expected_version':0},self.auth)
                 block = record['blocks'][0]
                 key = next(k for k,v in block['actions'].items() if 'turn' in v)
                 service = actions.CoreActionService(store,blocks,actions.NativeSessionSender(self.app.services['u01_authenticated_request']))
-                payload = dict(kind='turn',session_id='main',message_id='m1',block_id='ui_0',state_revision=1,action_key=key,request_key='next-turn')
+                payload = dict(kind='turn',session_id=sid,message_id=mid,block_id='ui_0',state_revision=1,action_key=key,request_key='next-turn')
                 receipt = service.submit(payload,self.auth)
                 self.assertEqual(receipt['status'],'accepted')
                 self.assertEqual(service.submit(payload,self.auth)['status'],'accepted')
@@ -261,7 +278,7 @@ class InjectionTests(unittest.TestCase):
                 self.assertIn('Read 4 hours',posts[0][2]['message'])
                 self.assertIn('"h":4',posts[0][2]['message'])
                 self.assertIn('[mimi-ui capabilities]',posts[0][2]['instructions'])
-                dest = ROOT/'tests/features/target_role/evidence/repair-attempt2'
+                dest = Path(os.environ.get('U01_EVIDENCE_DIR',str(ROOT/'tests/features/target_role/evidence/repair-attempt2')))
                 dest.mkdir(parents=True,exist_ok=True)
                 (dest/'u14-core-outbound-fixture.json').write_text(json.dumps({'receipt':receipt,'requests':self.capture.calls,
                     'evidence_level':'actual U13/Core state + U14 CoreActionService/NativeSessionSender + U01 + U26; native opener fixture'},ensure_ascii=False,indent=2))
