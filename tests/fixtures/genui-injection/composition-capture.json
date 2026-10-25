@@ -1,0 +1,21 @@
+{
+  "evidence_level": "fixture_actual_U13_U14_no_model_no_network",
+  "catalog_version": "mimi-ui/1",
+  "turn": {
+    "kind": "turn",
+    "session_id": "fixture-session",
+    "message_id": "fixture-message",
+    "block_id": "ui_0",
+    "state_revision": 1,
+    "action_key": "k.0.4.0",
+    "request_key": "[\"fixture-session\",\"fixture-message\",\"ui_0\",1,\"k.0.4.0\",\"turn\"]",
+    "message": "请按每天 4 小时继续讨论阅读计划，还剩 1 项\n\n当前控件状态：{\"__cl\":{\"tasks\":[true,false]},\"hours\":4}"
+  },
+  "copy": "当前选择：短篇",
+  "receipt": {
+    "status": "accepted",
+    "session_id": "fixture-session",
+    "message_id": "fixture-next-message",
+    "run_id": "fixture-next-run"
+  }
+}
