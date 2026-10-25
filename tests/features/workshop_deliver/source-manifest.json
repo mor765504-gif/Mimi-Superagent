@@ -1,0 +1,20 @@
+{
+  "assigned_lab_baseline": "f9784612005f2f63fb62c451f1829461d5ef1784",
+  "assigned_backend_baseline": "6c09ec925395ead87fd97c95198a6c34b3db872d",
+  "candidate": "uncommitted_scoped_working_sources",
+  "observed_at": "2026-10-25T17:43:19.212166+00:00",
+  "files": {
+    "web/features/workshop_deliver/feature.js": "b6008cf8a8bc1ed61b700cb43f82b59dd693c4c17e58e8182c50c181827eddbd",
+    "web/shared/workshop/artifacts.js": "e02bdd503402d49139a8890f1b089fb364003b2bc1aeec3982503d99498b094f",
+    "server/features/workshop_deliver/feature.py": "5898de0fe439d84952e2508e24730c2725d49e41412fd0693921ee6354c85af1",
+    "server/features/workshop_deliver/CONTRACT.md": "5d63479aa780e5d1dc27977f0df4b4fa10f1ed3ad578b3fcd59ef688fd720b82",
+    ".local/backend/engineering/parallel_control/ui26_workshop_deliver.py": "b2350d3820e1e1f8da7dfcaec3d912ef7b1f81a5e6b673c986a53a05acbe3012",
+    ".local/backend/tests/ui26/workshop_deliver/isolated_git_acceptance.py": "42ccb9de76a8ced677a76f95c68a807b7683068ef41b9bfa139f4441ca6ad22f",
+    ".local/backend/tests/ui26/workshop_deliver/test_delivery.py": "932c7ae5f0e3ec75d5363a482062759ded655972525dec1c4489f575d064e645",
+    "tests/features/workshop_deliver/browser_host.py": "49cc1964038c0a480b9614c745bf4a769c5fca2c97b3e8c7c6f39df2ec7344f6",
+    "tests/features/workshop_deliver/test_contract.py": "ffe5bc613168701c0d6dba75f2dd48b0e2ff2060d5029b132bdd339650b2203e",
+    "tests/features/workshop_deliver/test_minimum.py": "30561aa6a9e955055aa8efd31a5bc0b856e9e213275a6f97f5bc205cf6315b60",
+    "tests/features/workshop_deliver/actions.test.mjs": "f3806756cd4277fb37bfef0a789b0e966a06217f4f00febdcfb61fe979a23e0e",
+    "tests/features/workshop_deliver/u17-delivery-registration.patch": "d388b8f245d12f329bcf38bbd15c4fa10e217bfbbf083b91ee662827e3308351"
+  }
+}
