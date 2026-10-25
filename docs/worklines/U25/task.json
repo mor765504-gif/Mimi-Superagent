@@ -1,0 +1,101 @@
+{
+  "line": 25,
+  "feature_id": "chat_feedback",
+  "name": "聊天消息赞与踩",
+  "original_group": "未定位对应实现",
+  "owner": "U25 负责人",
+  "branch": "feat/ui26-u25-chat_feedback",
+  "worktree": "../ui26-worktrees/u25-chat_feedback",
+  "bounded_deliverable": "把消息菜单赞/踩/取消接到 owner/session_id/message_id 的轻量持久评价；刷新恢复，移除“已经学会偏好”的未经证实文案。",
+  "proposed_owned_paths": [
+    "web/features/chat_feedback/",
+    "server/features/chat_feedback/",
+    "tests/features/chat_feedback/"
+  ],
+  "minimum_acceptance": "同一真实助手消息 up→down→null 后刷新正确；其他用户/会话无权改；重试不重复；保存成功不声称模型训练或偏好学习已发生。",
+  "implementation_start_condition": "使用原生消息 ID fixture 与下述评价契约可先完成；无需构建反馈分析系统。",
+  "live_acceptance_condition": "真实消息身份、会话归属校验和评价持久服务可用。",
+  "parallel_start": true,
+  "original_index": 18,
+  "reused_ui": {
+    "objects": [
+      "rated",
+      "THREADS"
+    ],
+    "functions": [
+      "renderThread"
+    ],
+    "actions": [
+      "m-rate"
+    ],
+    "source": "https://github.com/mor765504-gif/research-agent-v2/blob/6f53951dc4fe13293dab06bc362a692050f548e8/docs/ui/workshop-panel.html"
+  },
+  "existing_gap": "需按认证 owner/session/message_id 绑定轻量评价持久层，已有领域反馈只能借鉴幂等与 revision 方式。",
+  "backend_evidence": [
+    {
+      "repo": "mor765504-gif/assisthub",
+      "path": "db/migrations/011_personal_feedback.sql",
+      "symbol": "feedback_events",
+      "api": "task/assignment 领域反馈；不支持 message up/down",
+      "ref": "6c09ec925395ead87fd97c95198a6c34b3db872d",
+      "url": "https://github.com/mor765504-gif/assisthub/blob/6c09ec925395ead87fd97c95198a6c34b3db872d/db/migrations/011_personal_feedback.sql",
+      "branch": "main",
+      "note": ""
+    },
+    {
+      "repo": "mor765504-gif/research-agent-v2",
+      "path": "docs/ui/workshop-panel.html",
+      "symbol": "case 'm-rate'",
+      "api": "rated[message_id] 本地状态",
+      "ref": "6f53951dc4fe13293dab06bc362a692050f548e8",
+      "url": "https://github.com/mor765504-gif/research-agent-v2/blob/6f53951dc4fe13293dab06bc362a692050f548e8/docs/ui/workshop-panel.html#L2005",
+      "branch": "main；workshop-panel.html 与已核验源相同",
+      "note": ""
+    }
+  ],
+  "reuse_interpretation": "按以下路径和符号复用既有能力；不表示浏览器接口已存在、宿主已绑定或已部署。",
+  "minimal_contract": {
+    "fields": [
+      "owner(宿主绑定)",
+      "session_id",
+      "message_id",
+      "rating(up|down|null)",
+      "version",
+      "updated_at"
+    ],
+    "commands": [
+      "get_batch(session_id,message_ids)",
+      "set_rating(message_id,value,expected_version,request_key)"
+    ],
+    "boundaries": "不复用 task/assignment feedback_events，不新增训练、推荐、自动评价、分析看板。",
+    "authority": "状态权威放assisthub对应新增领域模块及迁移；lab只做认证后的浏览器适配。本线同时负责相关后端PR，不新增建设线。"
+  },
+  "line_id": "U25",
+  "cross_feature_final_acceptance": [
+    "target_role"
+  ],
+  "dependency_note": "上列是共享契约/最终联调交点，不要求先等另一条前端完成或ACCEPTED；本线可直接调用既有后端原语，并以冻结契约fixture同期开工。",
+  "lab_adapter_scope": "server/features仅写浏览器到既有/同线新增后端的适配、身份绑定和状态投影；不在lab成为新的领域状态权威。",
+  "backend_reuse_rule": "backend_evidence中“不是/不等于”条目是排除误配的邻近证据，不能当成可直接复用实现；生产复用只取其实际存在的子能力。",
+  "same_line_backend_work": {
+    "repo": "mor765504-gif/assisthub",
+    "proposed_paths": [
+      "core/assisthub_core/chat_feedback.py（拟新增）",
+      "core/assisthub_core/schema_v*.sql（拟新增，版本由I0分配；I0更新store.py:MIGRATIONS与contracts.py:SCHEMA_VERSION）"
+    ],
+    "scope_note": "路径含“拟/接点”者是设计落点，需实施时按现有结构确定；仅补缺口，复用现成实现。UI源/官方Hermes不在此设计阶段改写。"
+  },
+  "required_contracts": [
+    "原生session/message_id",
+    "owner/message评价",
+    "可信原生 session/message 归属验证后写 up/down/null；不接受浏览器自报 owner。"
+  ],
+  "document_kind": "construction_guidance",
+  "implementation_status_at_preparation": "NOT_IMPLEMENTED_NOT_ACCEPTED",
+  "guide": "docs/worklines/U25/IMPLEMENTATION.md",
+  "start_requires": "原生助手消息 ID fixture 与最小评价契约；不需要反馈分析系统。",
+  "integration_requires": "同线 Core companion PR、I0 迁移/注册、U01 身份/history、U07 owner 与真实消息归属验证。",
+  "acceptance_requires": "真实助手消息和可校验会话归属、持久服务重载；主聊/侧聊切换组合只验受影响路径。",
+  "direct_reuse_owned": [],
+  "source_precision_note": "已同步施工指导中的源符号补正；拟新增接口不是现有端点，历史分支引用不代表已合入。"
+}
