@@ -22,9 +22,13 @@ class HermesSessionClient:
                           headers={**self.headers, 'Content-Type': 'application/json'}, method='POST')
         with self._open(request, timeout=120) as response:
             result = json.load(response)
+        # Native _run_agent may rotate sessions; validate the effective ID's
+        # shape, not equality with the requested ID (pinned api_server:3344-3352).
         if (not isinstance(result, dict) or result.get('object') != 'hermes.session.chat.completion'
-                or not result.get('session_id') or not isinstance(result.get('message'), dict)
-                or result['message'].get('role') != 'assistant' or not result['message'].get('content')):
+                or not isinstance(result.get('session_id'), str) or not result['session_id'].strip()
+                or not isinstance(result.get('message'), dict)
+                or result['message'].get('role') != 'assistant'
+                or not isinstance(result['message'].get('content'), str) or not result['message']['content'].strip()):
             raise ValueError('Hermes did not return a completed nonempty suggestion')
         return result
 

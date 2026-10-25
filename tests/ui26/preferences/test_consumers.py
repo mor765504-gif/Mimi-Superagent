@@ -142,6 +142,87 @@ class ConsumersTests(unittest.TestCase):
         self.assertEqual(replay['status'], 'unknown')
         self.assertEqual(len(self.calls), 1)
 
+    def test_native_rotated_session_receipt_is_accepted_and_replayed(self):
+        # Pinned sources/hermes-api_server.py:3330,3343-3352 returns the
+        # effective session from _run_agent, which may rotate the requested ID.
+        self.save({'proactive_suggestions_enabled': True}, 'on')
+        identity = {'authenticated': True, 'principal': 'alice', 'profile': self.profile,
+                    'allowed_sessions': ['native/session']}
+        self.response = {'object': 'hermes.session.chat.completion', 'session_id': 'native/rotated',
+                         'message': {'role': 'assistant', 'content': 'A useful native suggestion'}}
+        consumer = ProactiveConsumer(self.prefs, HermesSessionClient('http://127.0.0.1:18389', opener=self.open))
+        args = dict(proposal_id='rotated', session_id='native/session', prompt='Suggest something useful')
+        result = consumer.propose(identity, **args)
+        self.assertEqual(result['status'], 'succeeded')
+        self.assertEqual(result['hermes_receipt'], self.response)
+        self.assertEqual(urlsplit(self.calls[-1].full_url).path, '/api/sessions/native%2Fsession/chat')
+        self.assertEqual(json.loads(self.calls[-1].data), {'message': args['prompt']})
+        replay = consumer.propose(identity, **args)
+        self.assertEqual(replay['reason'], 'duplicate')
+        self.assertEqual(replay['status'], 'succeeded')
+        self.assertEqual(replay['receipt']['session_id'], 'native/rotated')
+        self.assertEqual(len(self.calls), 1)
+
+    def test_malformed_hermes_receipts_persist_unknown_without_resend(self):
+        valid = {'object': 'hermes.session.chat.completion', 'session_id': 'native/rotated',
+                 'message': {'role': 'assistant', 'content': 'A useful native suggestion'}}
+        invalid = []
+        for field in ('session_id', 'content'):
+            for label, value in [('empty', ''), ('blank', ' \t\n'), ('null', None),
+                                 ('number', 7), ('bool', True), ('list', ['text']),
+                                 ('dict', {'text': 'text'})]:
+                receipt = {**valid, 'message': dict(valid['message'])}
+                (receipt if field == 'session_id' else receipt['message'])[field] = value
+                invalid.append((field + '-' + label, receipt))
+            receipt = {**valid, 'message': dict(valid['message'])}
+            del (receipt if field == 'session_id' else receipt['message'])[field]
+            invalid.append((field + '-missing', receipt))
+        invalid.extend([
+            ('wrong-object', {**valid, 'object': 'other.completion'}),
+            ('wrong-role', {**valid, 'message': {'role': 'user', 'content': 'text'}}),
+            ('message-list', {**valid, 'message': ['text']}),
+            ('result-list', [valid]),
+        ])
+        for label, receipt in invalid:
+            with self.subTest(receipt=label):
+                principal = 'alice-' + label
+                self.prefs.save(principal, self.profile, {'proactive_suggestions_enabled': True},
+                                request_key='on', expected_version=0)
+                identity = {'authenticated': True, 'principal': principal, 'profile': self.profile,
+                            'allowed_sessions': ['native/session']}
+                args = dict(proposal_id='uncertain', session_id='native/session', prompt='Offer a suggestion')
+                self.response = receipt
+                consumer = ProactiveConsumer(self.prefs, HermesSessionClient('http://127.0.0.1:18389', opener=self.open))
+                count = len(self.calls)
+                with self.assertRaises(ValueError):
+                    consumer.propose(identity, **args)
+                self.assertEqual(len(self.calls), count + 1)
+                row = self.store.conn.execute(
+                    "SELECT status,receipt_json FROM ui26_preference_effects WHERE principal=? "
+                    "AND consumer='proactive' AND request_key='uncertain'", (principal,)).fetchone()
+                self.assertEqual(row[0], 'unknown')
+                self.assertEqual(json.loads(row[1]), {'code': 'HERMES_OUTCOME_UNKNOWN'})
+
+                # Reopen the actual Core DB and consumer, then present a valid
+                # response: replay must still return persisted unknown, no send.
+                self.store.close()
+                root = Path(self.tmp.name)
+                self.store = Store(root / 'core.db', root / 'blobs')
+                self.prefs = PreferencesService(self.store, clock=lambda: self.now)
+                consumer = ProactiveConsumer(self.prefs, HermesSessionClient('http://127.0.0.1:18389', opener=self.open))
+                self.response = valid
+                replay = consumer.propose(identity, **args)
+                self.assertFalse(replay['allowed'])
+                self.assertEqual(replay['reason'], 'duplicate')
+                self.assertEqual(replay['status'], 'unknown')
+                self.assertEqual(replay['receipt'], {'code': 'HERMES_OUTCOME_UNKNOWN'})
+                self.assertEqual(len(self.calls), count + 1)
+                self.assertEqual(consumer.propose(identity, **{**args, 'proposal_id': 'second'})['status'], 'succeeded')
+                limited = consumer.propose(identity, **{**args, 'proposal_id': 'third'})
+                self.assertFalse(limited['allowed'])
+                self.assertEqual(limited['reason'], 'daily_limit')
+                self.assertEqual(len(self.calls), count + 2)
+
 
 if __name__ == '__main__':
     unittest.main()
