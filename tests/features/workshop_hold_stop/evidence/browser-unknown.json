@@ -1,0 +1,37 @@
+{
+  "status": "PASS",
+  "stage": "actual_P1_unknown_UI_without_process_launch",
+  "checks": [
+    {
+      "name": "normal shell mounts actual U17 feature",
+      "status": "PASS"
+    },
+    {
+      "name": "workers navigation from Mimi and roster use real read model",
+      "status": "PASS"
+    },
+    {
+      "name": "UNKNOWN filter displays actual P1 uncertainty",
+      "status": "PASS"
+    },
+    {
+      "name": "UNKNOWN stop retains claims and no release control",
+      "status": "PASS"
+    },
+    {
+      "name": "failed query keeps UNKNOWN visible and allows another query",
+      "status": "PASS"
+    },
+    {
+      "name": "unknown-ipad.png stays within viewport",
+      "status": "PASS"
+    },
+    {
+      "name": "unknown-mobile.png stays within viewport",
+      "status": "PASS"
+    }
+  ],
+  "exceptions": [],
+  "real_process_stop": "NOT_RUN in this bounded check; see prior full browser and process receipts",
+  "independent_acceptance": "NOT_RUN"
+}
