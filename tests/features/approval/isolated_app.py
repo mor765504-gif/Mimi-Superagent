@@ -56,7 +56,7 @@ def main():
       try:
        body=json.loads(self.rfile.read(int(self.headers.get('Content-Length','0')))) if self.command=='POST' else None
        if url.path=='/api/test/execute':status,data=200,service.execute(body['approval_id'])
-       elif url.path=='/api/test/evidence':status,data=200,{'calls':calls,'effects':[p.name for p in root.glob('effect*')]}
+       elif url.path=='/api/test/evidence':status,data=200,{'calls':calls,'effects':[p.name for p in root.glob('effect*')],'effect_details':[{'name':p.name,'content':p.read_text()} for p in root.glob('effect*')]}
        else:status,data=app.handle(Request(self.command,url.path,parse_qs(url.query),dict(self.headers),body))
       except ApiError as error:status,data=error.status,error.payload()
       except patch.ApprovalError as error:status,data=error.status,{'error':{'code':error.code,'message':str(error)}}
