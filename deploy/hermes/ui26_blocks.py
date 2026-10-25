@@ -45,8 +45,24 @@ class CoreBlockRepository:
     register this object as app.services['gu_renderer']; do not open an extra
     writer from lab. The pending SQL must have been applied by Core/I0 first.
     """
-    def __init__(self, store, renderer):
+    def __init__(self, store, renderer, message_authorizer=None):
         self.store, self.renderer = store, renderer
+        # Host supplies the existing canonical native-history verifier (e.g. U25's
+        # HermesMessageAuthorizer). Browser metadata never grants membership.
+        self.message_authorizer = message_authorizer
+        self._pending = {}  # transient previews, never Core rows keyed by wire IDs
+
+    def _verify(self, record, identity):
+        if record.get('native_identity') != 'verified' or record.get('message_id') is None:
+            raise BlockError('NATIVE_IDENTITY_PENDING', 'Canonical native identity is not verified', 409)
+        if not callable(self.message_authorizer):
+            raise BlockError('NATIVE_VERIFIER_UNAVAILABLE', 'Trusted native history verifier is not configured', 503)
+        try:
+            accepted = self.message_authorizer(identity, record['session_id'], [str(record['message_id'])])
+        except ValueError as error:
+            raise BlockError('NATIVE_MESSAGE_FORBIDDEN', 'Canonical assistant message is not in authorized native history', getattr(error, 'status', 403)) from error
+        if accepted is not True:
+            raise BlockError('NATIVE_MESSAGE_FORBIDDEN', 'Canonical assistant message is not in authorized native history', 403)
 
     @staticmethod
     def _identity(identity, session_id):
@@ -80,13 +96,19 @@ class CoreBlockRepository:
     def get(self, session_id, message_id, identity):
         scope = self._identity(identity, session_id)
         with self.store._lock:
-            return self._read(scope, message_id)
+            record = self._read(scope, message_id)
+            if record is not None:
+                self._verify(record, identity)
+            return record
 
     def history(self, session_id, identity):
         scope = self._identity(identity, session_id)
         with self.store._lock:
-            return [json.loads(row['record_json']) for row in self.store.conn.execute(
+            records = [json.loads(row['record_json']) for row in self.store.conn.execute(
                 'SELECT record_json FROM ui26_gu_messages WHERE owner_ref=? AND profile=? AND session_id=? ORDER BY rowid', scope)]
+            for record in records:
+                self._verify(record, identity)
+            return records
 
     def observe(self, event, identity):
         """Called ONLY from the trusted U01 upstream event adapter (not a browser route)."""
@@ -97,29 +119,32 @@ class CoreBlockRepository:
         run_id = p.get('run_id')
         if not isinstance(run_id, str) or not run_id:
             raise BlockError('INVALID_EVENT', 'Native run_id required')
-        message_id = p.get('message_id') or (p.get('message') or {}).get('id')
         with self.store._lock, self.store.conn:
-            if not message_id:
-                row = self.store.conn.execute(
-                    'SELECT message_id FROM ui26_gu_messages WHERE owner_ref=? AND profile=? AND session_id=? AND run_id=?',
-                    (*scope, run_id)).fetchone()
-                message_id = row['message_id'] if row else None
-            record = self._read(scope, message_id) if message_id else None
-            if record and record['run_id'] != run_id:
-                raise BlockError('RUN_ID_CONFLICT', 'Message belongs to another native run', 409)
-            seq = p.get('seq')
-            if isinstance(seq, int) and not isinstance(seq, bool):
-                row = self.store.conn.execute('SELECT 1 FROM ui26_gu_events WHERE owner_ref=? AND profile=? AND session_id=? AND run_id=? AND seq=?',
-                                              (*scope, run_id, seq)).fetchone()
-                if row:
-                    return record
-            # Associate terminal events lacking message_id using the persisted native run.
-            bound_event = {'name': event.get('name'), 'payload': {**p, **({'message_id': message_id} if message_id else {})}}
-            rendered = self.renderer.call({'operation': 'event', 'record': record, 'event': bound_event})
-            if rendered is not None:
-                self._write(scope, rendered)
-            if isinstance(seq, int) and not isinstance(seq, bool):
-                self.store.conn.execute('INSERT INTO ui26_gu_events VALUES(?,?,?,?,?)', (*scope, run_id, seq))
+            pending_key = (*scope, run_id)
+            row = self.store.conn.execute(
+                'SELECT record_json FROM ui26_gu_messages WHERE owner_ref=? AND profile=? AND session_id=? AND run_id=?',
+                (*scope, run_id)).fetchone()
+            record = json.loads(row['record_json']) if row else self._pending.get(pending_key)
+            # Only the trusted U01 producer can publish these native proof fields.
+            canonical = p.get('native_message_id')
+            if event.get('name') == 'chat:identity':
+                canonical = p.get('message_id')
+            if p.get('native_identity') == 'verified' and canonical is not None:
+                self._verify({'session_id': p['session_id'], 'message_id': canonical, 'native_identity': 'verified'}, identity)
+            rendered = self.renderer.call({'operation': 'event', 'record': record, 'event': event})
+            if rendered is None:
+                return record
+            if rendered.get('native_identity') != 'verified':
+                self._pending[pending_key] = rendered
+                return rendered
+            self._verify(rendered, identity)
+            existing = self._read(scope, rendered['message_id'])
+            if existing and existing.get('run_id') != run_id:
+                raise BlockError('RUN_ID_CONFLICT', 'Canonical message belongs to another native run', 409)
+            if record and record.get('native_identity') == 'verified' and record['message_id'] != rendered['message_id']:
+                raise BlockError('NATIVE_IDENTITY_CONFLICT', 'Native canonical identity changed', 409)
+            self._write(scope, rendered)
+            self._pending.pop(pending_key, None)
             return rendered
 
     def control(self, payload, identity):
@@ -128,6 +153,7 @@ class CoreBlockRepository:
             record = self._read(scope, payload.get('message_id'))
             if record is None:
                 raise BlockError('BLOCK_NOT_FOUND', 'UI history not found', 404)
+            self._verify(record, identity)
             block = next((b for b in record['blocks'] if b['block_id'] == payload.get('block_id')), None)
             if not block:
                 raise BlockError('BLOCK_NOT_FOUND', 'UI block not found', 404)
