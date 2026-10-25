@@ -206,5 +206,6 @@ def configured_service(config=None):
         spec = importlib.util.spec_from_file_location('ui26_bili_feed', module_path)
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
-        providers['bilibili'] = module.BiliArtifactProvider(bili_path, runtime_version=version)
+        providers['bilibili'] = module.BiliArtifactProvider(
+            bili_path, runtime_version=version, artifact_root=config.get('UI26_BILI_ARTIFACT_ROOT'))
     return FeedService(providers)
