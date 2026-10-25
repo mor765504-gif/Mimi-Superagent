@@ -62,16 +62,38 @@ Use Python 3.11+ (the macOS system Python 3.9 cannot import existing P1 contract
   the host ownership mapping, not browser auth state.
 - Optional `instructions(auth,sid)` supplies trusted existing instructions.
   When U26 registers its real `app.services['gu_injection']`, U01 calls its exact
-  `prepare_session_chat` before submission; U26 owns catalog/persona composition.
+  `prepare_session_chat` after authorization and before submission on both the
+  normal and streaming paths; U26 owns catalog/persona composition. A declared
+  U26 feature with no service rejects with `GENUI_UNAVAILABLE`. Permission and
+  capability errors reject before native requests (403/503 respectively).
 - Actual U09 `app.services['attachments'].call('lookup',payload,identity)` verifies
   submitted request keys and immutable MaterialRefs before their existing
   `mimi-materials` envelope is sent. Browser actions call U09 prepare/commit/release
   ports. A non-unique native user-message readback leaves binding unknown.
+- Every turn in a host declaring groups first calls U02's trusted
+  `group_for_session` reverse lookup. Missing/substituted browser group bindings
+  reject with `GROUP_BINDING_REQUIRED`; normal and side sessions with no group
+  mapping retain ordinary behavior. A declared groups host without its Core or
+  adapter rejects with `GROUPS_CORE_UNAVAILABLE`, rather than treating missing
+  authority as a normal session. Standalone hosts without a groups domain keep
+  their existing explicit session grants.
 - Group sends call actual U02 `dispatch_group(app,payload,identity,admit)` at the
   physical admission boundary. `group_expected_version` becomes U02's native
   `expected_version`; U01's `expected_version` remains the registry version.
   U02 Core owns membership/version persistence and its writer lock. These files
   must be integrated for group sends; plain/seat chats start independently.
+
+`register` also exports the host-only
+`app.services['u01_authenticated_request'](method,path,body,identity=...)` for
+U14's actual `NativeSessionSender`. It accepts native session history and
+ordinary chat/chat-stream only, reuses U01's authorized HermesClient, session
+busy lock and the same U26 preparation, and returns the original native normal
+completion or streaming Response. It adds no browser endpoint. Bind the export
+to U14's `CoreActionService` sender after U01 registration; U14's existing
+`chat:refresh` is consumed by U01's ordinary history recovery. No browser
+instructions, runtime/target overrides or arbitrary proxy paths are accepted.
+Group action turns still need a trusted current group/target binding; an
+ordinary U14 envelope cannot bypass this requirement.
 
 Feature routes (new lab adapters, not claimed preexisting upstream endpoints):
 `GET /api/features/target_role/targets`, `GET|POST .../sessions`,

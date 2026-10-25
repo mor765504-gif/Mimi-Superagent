@@ -1,0 +1,57 @@
+{
+  "version_provenance": "C0/user supplied fixed versions; no Git commands or remote verification",
+  "fixed_baseline": {
+    "U01_lab": "72a44ae04682454ff448b76d38bd98d2f2e60a9d",
+    "U01_backend": "f81e664b01316fe0de7e574e77d4900167c0afe6",
+    "PR": 1
+  },
+  "fixed_producers": {
+    "U02_lab": "07e7f68d39ba5429d8c972b1c503debf51a666ba",
+    "U02_backend": "71a508929e94eaf649b7feb64e579cd94d2a1c2b",
+    "U26_lab": "ede34ac717abc332020a27edbec2194d16c2dbfe",
+    "U26_backend": "607e393841a0c95b84774e0b30cfa3dc587c899d"
+  },
+  "producer_unchanged_check": [
+    {
+      "path": "/Users/run176504/Documents/Codex/ui26/U02/server/features/groups/feature.py",
+      "before_sha256": "c5e92cae25e1bdb9634aed3b4c2d442fc4585e2c5e57ef26e77e52247cc8270e",
+      "after_sha256": "c5e92cae25e1bdb9634aed3b4c2d442fc4585e2c5e57ef26e77e52247cc8270e",
+      "unchanged": true
+    },
+    {
+      "path": "/Users/run176504/Documents/Codex/ui26/U02/.local/backend/core/assisthub_core/groups.py",
+      "before_sha256": "a42b3c55976111f25419ad74b710afbc738764e5ee491b39ad2d368a06cee234",
+      "after_sha256": "a42b3c55976111f25419ad74b710afbc738764e5ee491b39ad2d368a06cee234",
+      "unchanged": true
+    },
+    {
+      "path": "/Users/run176504/Documents/Codex/ui26/U26/server/features/gu_injection/feature.py",
+      "before_sha256": "f18203e3d11f6a5b5463b7de180c5fe9ffdcf50de8a49390706adcf0baf15db6",
+      "after_sha256": "f18203e3d11f6a5b5463b7de180c5fe9ffdcf50de8a49390706adcf0baf15db6",
+      "unchanged": true
+    },
+    {
+      "path": "/Users/run176504/Documents/Codex/ui26/U26/.local/backend/deploy/hermes/ui26_gu_injection.py",
+      "before_sha256": "db6a7de599ac45657246201b69a8fabd8f71aaaa0f2b1fe49a3ef3c85c38f493",
+      "after_sha256": "db6a7de599ac45657246201b69a8fabd8f71aaaa0f2b1fe49a3ef3c85c38f493",
+      "unchanged": true
+    },
+    {
+      "path": "/Users/run176504/Documents/Codex/ui26/U26/prompts/genui/catalog.generated.json",
+      "before_sha256": "d2a0eef775d4cd43bec049d8a640b58ccd958318452af0533d1eb520a6e84174",
+      "after_sha256": "d2a0eef775d4cd43bec049d8a640b58ccd958318452af0533d1eb520a6e84174",
+      "unchanged": true
+    }
+  ],
+  "owned_delivery_sources": {
+    "server/features/target_role/feature.py": "b6e53b3ea12486dd4ea51059b3fb30533f4383bb854568f35d2625ce668c8223",
+    "server/features/target_role/README.md": "9ac24680155d38c0392e73f025152cb763eef8b664c8e2f895b7a93e05bbeb33",
+    "tests/features/target_role/test_repair.py": "a1b3af2d4009ea5592b61a6e8f789849032d320800903b5fcfd7689caeac5a7a",
+    "tests/features/target_role/run_u02_checks.py": "b254e830ac456f190d2d162a4e52fbb3e9ef33ae0b1a7f304ad408aeec69520d",
+    "tests/features/target_role/verify_repair.py": "a498394db1137b48ab32a700cb281df269260da2a6f2a068dabf09affcffb81b"
+  },
+  "additional_real_consumers": {
+    "/Users/run176504/Documents/Codex/ui26/U14/.local/backend/deploy/hermes/ui26_actions.py": "9ec4ee550d1580b330b0a3a356d678697775de017951b969bc9aaef03b87ed14",
+    "/Users/run176504/Documents/Codex/ui26/U13/.local/backend/deploy/hermes/ui26_blocks.py": "a60cbac95fe46ffa9903d71cc71ba9e1203c6d2446f73af3c7c485b919863c96"
+  }
+}

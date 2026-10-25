@@ -1,9 +1,10 @@
 """mount-v1 thin chat/seat adapter; domain authority remains Hermes/P1/Core."""
 import json
+import re
 import threading
-from urllib.parse import quote
+from urllib.parse import quote, unquote
 from .hermes import HermesClient
-from server.app import Response
+from server.app import Request, Response
 from server.shared.transport import ApiError
 
 BASE='/api/features/target_role'
@@ -88,18 +89,54 @@ class ChatService:
         if dispatcher and hasattr(dispatcher,'recover'):dispatcher.recover(auth,run)
         return run
 
+    def group_chat(self,request,sid,body,auth,group_admission=None):
+        config=self.app.services.get('groups') if self.app else None
+        if not isinstance(config,dict) or not callable(getattr(config.get('core'),'call',None)):
+            raise ApiError(503,'GROUPS_CORE_UNAVAILABLE','Host Core GroupsService is not bound')
+        if group_admission is None:
+            # Derive group scope from Core's trusted session mapping, not a
+            # browser-supplied group_id which can be omitted or substituted.
+            from server.features.groups.feature import dispatch_group, group_for_session
+            group = group_for_session(self.app, auth, sid)
+            if group is not None or body.get('group_id'):
+                if group is None or body.get('group_id') != group['group_id']:
+                    raise ApiError(403,'GROUP_BINDING_REQUIRED','Group session requires its current group binding')
+                if group['state'] != 'active':
+                    raise ApiError(410,'GROUP_UNAVAILABLE','Group is not active')
+                return dispatch_group(self.app,{'group_id':group['group_id'],'session_id':sid,
+                    'seat_id':body.get('seat_id'),'expected_version':body.get('group_expected_version')},auth,
+                    lambda admitted:self.chat(request,sid,group_admission=admitted))
+
+    def authenticated_request(self,method,path,body=None,*,identity):
+        """Host-only U14 port; reuse the ordinary authorization/preparation path."""
+        match=re.fullmatch(r'/api/sessions/([^/]+)/(messages|chat|chat/stream)',path)
+        if not match or (method,match[2]) not in {('GET','messages'),('POST','chat'),('POST','chat/stream')}:
+            raise ApiError(400,'INVALID_NATIVE_PATH','Only native session history and chat are supported')
+        request=Request(method,path,{}, {},body,auth=identity)
+        sid=unquote(match[1])
+        if method=='GET':return self.history(request,sid)
+        # U14 ordinary turns cannot introduce a new role/runtime selection.
+        if not isinstance(body,dict) or set(body)!={'message'}:
+            raise ApiError(400,'INVALID_CHAT','Trusted action sender accepts only ordinary message text')
+        request.u01_stream=match[2]=='chat/stream'
+        return self.chat(request,sid)
+
     def chat(self,request,sid,group_admission=None):
         from adapters.capability_contracts.ui26_dispatch import DispatchRejected
         auth=self.session(request,sid);client=self.client(auth)
         body=request.json
         if not isinstance(body,dict) or set(body)-{'message','seat_id','expected_version','attachments','quote','group_id','group_expected_version'}:
             raise ApiError(400,'INVALID_CHAT','Only native message, target, attachments and quote are accepted')
-        if body.get('group_id') and group_admission is None:
-            # Exact U02 Core membership/version gate spans physical admission.
-            from server.features.groups.feature import dispatch_group
-            return dispatch_group(self.app,{'group_id':body['group_id'],'session_id':sid,
-                'seat_id':body.get('seat_id'),'expected_version':body.get('group_expected_version')},auth,
-                lambda admitted:self.chat(request,sid,group_admission=admitted))
+        # An absent group domain is a standalone normal-session host. Once the
+        # host declares groups, a missing/broken Core must never become bypass.
+        if group_admission is None and ((self.app and ('groups' in self.app.services or 'groups' in self.app.features)) or 'group_id' in body):
+            try:
+                response=self.group_chat(request,sid,body,auth)
+            except ModuleNotFoundError as error:
+                if error.name not in ('server.features.groups','server.features.groups.feature'):raise
+                raise ApiError(503,'GROUPS_CORE_UNAVAILABLE','U02 group admission adapter is not installed') from error
+            if response is not None:return response
+        stream=getattr(request,'u01_stream',True)
         message=body.get('message')
         if not isinstance(message,str) or not message.strip():raise ApiError(400,'EMPTY_MESSAGE','Nonempty message required')
         attachments=body.get('attachments') or []
@@ -126,8 +163,15 @@ class ChatService:
         instructions=self.config.get('instructions')
         if callable(instructions):native['instructions']=instructions(auth,sid)
         injector=self.app.services.get('gu_injection') if self.app else None
+        if injector is None and self.app and 'gu_injection' in self.app.features:
+            raise ApiError(503,'GENUI_UNAVAILABLE','UI capability injection is not registered')
         if injector is not None:
-            native=injector.prepare_session_chat(auth,sid,native,trusted_instructions=native.get('instructions'))
+            try:
+                native=injector.prepare_session_chat(auth,sid,native,trusted_instructions=native.get('instructions'))
+            except PermissionError as error:
+                raise ApiError(403,'GENUI_SESSION_FORBIDDEN',str(error)) from error
+            except ValueError as error:
+                raise ApiError(503,'GENUI_CAPABILITY_INVALID',str(error)) from error
         before=client.open('GET','/api/sessions/'+escaped(sid)+'/messages')
         key=(client.base_url,str(auth.get('profile')),before['session_id'])
         with self.guard:
@@ -148,9 +192,9 @@ class ChatService:
                 native['model_options']={**binding.get('model_options',{}), **({'reasoning':{'enabled':True,'effort':target['effort']}} if target.get('effort') else {})}
                 with dispatcher.adapter.authority._lock:
                     dispatcher.fence(receipt)
-                    upstream=client.open('POST','/api/sessions/'+escaped(sid)+'/chat/stream',native,stream=True)
+                    upstream=client.open('POST','/api/sessions/'+escaped(sid)+'/chat'+('/stream' if stream else ''),native,stream=stream)
             else:
-                upstream=client.open('POST','/api/sessions/'+escaped(sid)+'/chat/stream',native,stream=True)
+                upstream=client.open('POST','/api/sessions/'+escaped(sid)+'/chat'+('/stream' if stream else ''),native,stream=stream)
         except DispatchRejected as error:
             with self.guard:self.locks.discard(key)
             raise ApiError(error.status,error.code,str(error)) from error
@@ -160,6 +204,9 @@ class ChatService:
             raise
         def release():
             with self.guard:self.locks.discard(key)
+        if not stream:
+            release()
+            return upstream
         return Response(SessionProxy(upstream,client,sid,receipt,dispatcher,release),'text/event-stream; charset=utf-8')
 
 
@@ -216,6 +263,7 @@ def register(app):
     service=ChatService(app.services.get('target_role',{}),app)
     # Expose only the same host adapter for U02/I0 composition, no new ledger.
     app.services['target_role_adapter']=service
+    app.services['u01_authenticated_request']=service.authenticated_request
     @app.route('GET',BASE+'/targets')
     def targets(request):return service.targets(request)
     @app.route('GET',BASE+'/sessions')

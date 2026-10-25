@@ -1,0 +1,6 @@
+{
+  "command": "PYTHONDONTWRITEBYTECODE=1 NET=1 python3.11 -m unittest discover -s tests/features/target_role -p test_repair.py -k test_actual_u14_core_next_turn -v",
+  "exit": 1,
+  "outer_timeout_seconds": 180,
+  "result": "subprocess.TimeoutExpired; no PASS; collector did not retain partial stdout; diagnostic rerun retains faulthandler output"
+}
