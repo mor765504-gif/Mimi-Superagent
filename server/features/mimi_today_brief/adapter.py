@@ -141,12 +141,19 @@ class BriefAdapter:
         try:
             brief = self.tool('get_brief', {}, identity)
         except Exception as error:
-            brief = unavailable(error)
+            # tool() retains the native unavailable envelope in ApiError.details.
+            # Keep its source clock/error instead of replacing it with a new read.
+            details = error.details if isinstance(error, ApiError) else None
+            brief = details if isinstance(details, dict) and details.get('status') == 'unavailable' else unavailable(error)
         data = brief.get('data') or {}
         result = {k: data.get(k) for k in ('date', 'weekday', 'timezone', 'revision', 'notification')}
         result.update(as_of=brief.get('as_of'), status=brief.get('status', 'unknown'))
+        if brief.get('status') == 'unavailable':
+            result['error'] = brief.get('error')
         for name in ('tasks', 'waiting', 'schedule', 'actions'):
-            result[name] = section(data.get(name), brief.get('as_of'))
+            result[name] = ({'status': 'unavailable', 'error': brief.get('error'), 'as_of': brief.get('as_of')}
+                            if brief.get('status') == 'unavailable'
+                            else section(data.get(name), brief.get('as_of')))
         result.update(feed=self._read(self.feed, identity), goals=self._read(self.goals, identity),
                       morning=self._read(self.job, identity))
         return result
