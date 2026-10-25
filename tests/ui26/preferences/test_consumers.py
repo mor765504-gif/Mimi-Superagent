@@ -27,9 +27,9 @@ class ConsumersTests(unittest.TestCase):
         self.prefs = PreferencesService(self.store, clock=lambda: self.now)
         self.profile = {'timezone': 'Asia/Shanghai'}
         self.calls = []
-        self.response = {'code': 0, 'data': {'result': [{'bvid': 'BVrealNative1', 'aid': 123, 'mid': 456}]}}
+        self.response = {'code': 0, 'data': {'result': [{'bvid': 'BV1c3na6mE2c', 'aid': 123, 'mid': 456}]}}
         self.api = BiliAPI(cookie='test-boundary-only', csrf='test-boundary-only', opener=self.open)
-        self.config = dict(principal='alice', profile=self.profile, threshold=80, folder_id=99,
+        self.config = dict(principal='alice', profile=self.profile, threshold=80, author_threshold=0.7, folder_id=99,
                            authorized=lambda principal, operation: principal == 'alice')
 
     def tearDown(self):
@@ -38,9 +38,12 @@ class ConsumersTests(unittest.TestCase):
 
     def open(self, request, timeout):
         self.calls.append(request)
-        if isinstance(self.response, Exception):
-            raise self.response
-        return io.BytesIO(json.dumps(self.response).encode())
+        response = self.response
+        if urlsplit(request.full_url).path == '/x/web-interface/view':
+            response = {'code': 0, 'data': {'bvid': 'BV1c3na6mE2c', 'aid': 123, 'owner': {'mid': 456}}}
+        elif isinstance(response, Exception):
+            raise response
+        return io.BytesIO(json.dumps(response).encode())
 
     def save(self, changes, key):
         return self.prefs.save('alice', self.profile, changes, request_key=key,
@@ -56,9 +59,9 @@ class ConsumersTests(unittest.TestCase):
         self.assertEqual(len(self.calls), count)
         self.save({'off_peak_browsing_enabled': True}, 'on')
         self.assertEqual(run_automatic(self.prefs, self.api, keyword='research', **self.config)['version'], 2)
-        video = {'content_id': 'bilibili:BVrealNative1', 'bvid': 'BVrealNative1', 'aid': 123, 'mid': 456}
+        video = {'content_id': 'bilibili:BV1c3na6mE2c', 'bvid': 'BV1c3na6mE2c', 'aid': 123, 'mid': 456}
         def rate(score, event):
-            return rated_video(self.prefs, self.api, video=video, score=score, rating_id=event, **self.config)
+            return rated_video(self.prefs, self.api, video=video, author_score=0.6 if score < 80 else 0.9, score=score, rating_id=event, **self.config)
         count = len(self.calls)
         self.assertEqual(rate(79, 'low')['collect']['reason'], 'below_threshold')
         self.assertEqual(len(self.calls), count)
@@ -86,26 +89,28 @@ class ConsumersTests(unittest.TestCase):
         config = {**self.config, 'authorized': lambda *_: False}
         self.assertEqual(run_automatic(self.prefs, self.api, keyword='test', **config)['reason'], 'source_not_authorized')
         self.assertEqual(self.calls, [])
-        video = {'content_id': 'bilibili:BVrealNative1', 'bvid': 'BVrealNative1', 'aid': 123, 'mid': 456}
-        denied = rated_video(self.prefs, self.api, video=video, score=90, rating_id='denied', **config)
+        video = {'content_id': 'bilibili:BV1c3na6mE2c', 'bvid': 'BV1c3na6mE2c', 'aid': 123, 'mid': 456}
+        denied = rated_video(self.prefs, self.api, video=video, author_score=0.9, score=90, rating_id='denied', **config)
         self.assertEqual(denied['collect'], {'allowed': False, 'reason': 'source_not_authorized', 'version': 0})
         self.assertEqual(self.calls, [])
         malformed_auth = {**self.config, 'authorized': lambda *_: {'connected': False}}
         self.assertEqual(run_automatic(self.prefs, self.api, keyword='test', **malformed_auth)['reason'], 'source_not_authorized')
         self.assertEqual(self.calls, [])
         self.response = {'code': -101, 'message': 'test refusal'}
-        result = rated_video(self.prefs, self.api, video=video, score=90, rating_id='rejected', **self.config)
+        result = rated_video(self.prefs, self.api, video=video, author_score=0.9, score=90, rating_id='rejected', **self.config)
         self.assertEqual(result['collect']['status'], 'failed')
         self.assertEqual(result['follow']['source_receipt'], {'code': -101})
         self.response = TimeoutError('test unknown outcome')
         with self.assertRaises(TimeoutError):
-            rated_video(self.prefs, self.api, video=video, score=90, rating_id='timeout', **self.config)
+            rated_video(self.prefs, self.api, video=video, author_score=0.9, score=90, rating_id='timeout', **self.config)
+        self.assertEqual(self.calls[-1].method, 'POST')
+        self.assertEqual(urlsplit(self.calls[-1].full_url).path, '/x/v3/fav/resource/deal')
         count = len(self.calls)
         self.response = {'code': 0}
-        result = rated_video(self.prefs, self.api, video=video, score=90, rating_id='timeout', **self.config)
+        result = rated_video(self.prefs, self.api, video=video, author_score=0.9, score=90, rating_id='timeout', **self.config)
         self.assertEqual(result['collect']['status'], 'unknown')
         # Only follow, which was never attempted, may execute.
-        self.assertEqual(len(self.calls), count + 1)
+        self.assertEqual(len(self.calls), count + 2)
 
     def test_hermes_actual_session_protocol_daily_limit_and_replay(self):
         identity = {'authenticated': True, 'principal': 'alice', 'profile': self.profile, 'allowed_sessions': ['native/session']}
