@@ -898,21 +898,27 @@ addEventListener('message',e=>{ if(!e.data||e.data.gu!=='h') return; const f=[..
 
 const originalRenderers={renderList,renderHead,renderThread,renderPanel};
 if(!ctx.fixture){
- [TASKS,ROUTINES,RUNS,POOLS,PKGS,FLAGS,WORKERS,SIDES,FEED,TRACK,GOALS,CONNECT,PREFS,MEMORY,SEATS,CALLS,PROPOSALS].forEach(a=>a.splice(0));
+ [TASKS,ROUTINES,RUNS,POOLS,PKGS,FLAGS,WORKERS,SIDES,FEED,TRACK,GOALS,MEMORY,SEATS,CALLS,PROPOSALS].forEach(a=>a.splice(0));
  [SPARK,LOGS,ARTS,THREADS].forEach(o=>Object.keys(o).forEach(k=>delete o[k]));
+ BOTS.forEach(b=>{ LOGS[b.id]=[] });
+ // These are static control definitions, not sample domain records.
+ CONNECT.forEach(row=>{ row.on=false }); PREFS.forEach(row=>{ row.on=false });
  BOTS.forEach(b=>{ b.act='尚未连接'; b.t=''; b.st='rest'; b.model=''; b.face='idle' });
  GROUPS.forEach(g=>{ g.act='尚未连接'; g.t=''; g.members=[] });
  const originalHead=renderHead;
  renderHead=function(){ if(view==='org'){ $('#ident').innerHTML='<span class="t"><b>组织</b><small>尚未连接</small></span>'; return } originalHead(); if(isMimiView()) $('#ident small').textContent='尚未连接' };
  renderThread=function(){
+  const projection={view,element:thread,handled:false};
+  ctx.emit('shell:before-render-thread',projection);
+  if(projection.handled){ctx.emit('shell:render-thread',projection);return;}
   $('#app').classList.toggle('org-mode',view==='org');
   thread.innerHTML=view==='org'?`<div class="org-tabs"><button data-act="orgmode" data-id="formal">正式组织</button><button data-act="orgmode" data-id="actual">实际协作</button></div><p class="ro">组织数据尚未连接</p>`:`<div class="hero">${dango('idle',104,96)}<b>秘秘</b><span>会话尚未连接</span></div>`;
   ctx.emit('shell:render-thread',{view,element:thread});
  };
  renderPanel=function(){
-  $('#sub-back').hidden=!panelSub; $('#p-title').textContent=panelSub==='settings'?'设置':panelSub==='workers'?'Worker':'详情';
-  const links=panelSub==='settings'?[['memory','记忆'],['connect','连接'],['pref','习惯偏好'],['font','系统字体','sys']]:[['feed','Feed'],['track','待办'],['new-goal','新建目标'],['workers','Worker'],['pools','额度'],['routine','例程']];
-  $('#p-body').innerHTML='<p class="ro">对应服务尚未连接。操作不会生成样例成功。</p>'+links.map(([a,n,id])=>`<button class="item" data-act="${a}"${id?` data-id="${id}"`:''}><span class="t"><b>${n}</b></span></button>`).join('');
+  // Render the original native views from the real owner-populated models.
+  // Runtime emits post-render decorators after all owner wrappers complete.
+  originalRenderers.renderPanel();
   ctx.emit('shell:render-panel',{view,panelSub,element:$('#p-body')});
  };
 }

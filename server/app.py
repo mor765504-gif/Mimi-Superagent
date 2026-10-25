@@ -52,6 +52,7 @@ class App:
         self.routes = []
         self.features = []
         self.auth_provider = None
+        self.max_body_bytes = 32 * 1024 * 1024
 
     def route(self, method, path):
         method = method.upper()
@@ -78,11 +79,15 @@ class App:
             path = self.root / 'server/features' / name / 'feature.py'
             if not path.is_file():
                 continue
-            spec = importlib.util.spec_from_file_location('server.features.' + name + '.feature', path)
-            module = importlib.util.module_from_spec(spec)
-            # Relative sibling imports work through namespace packages under server/features.
-            sys.modules[spec.name] = module
-            spec.loader.exec_module(module)
+            module_name = 'server.features.' + name + '.feature'
+            module = sys.modules.get(module_name)
+            # Composition may already have imported the concrete adapter class.
+            # Re-executing its module here breaks isinstance and class identity.
+            if module is None or Path(module.__file__).resolve() != path.resolve():
+                spec = importlib.util.spec_from_file_location(module_name, path)
+                module = importlib.util.module_from_spec(spec)
+                sys.modules[spec.name] = module
+                spec.loader.exec_module(module)
             module.register(self)
             self.features.append(name)
 
@@ -183,7 +188,9 @@ def create_server(app, port=18260):
                         length = int(length_header)
                     except ValueError:
                         raise ApiError(400, 'INVALID_BODY', 'Invalid content length')
-                    if length < 0 or length > 32 * 1024 * 1024:
+                    if self.headers.get('Transfer-Encoding'):
+                        raise ApiError(400, 'INVALID_BODY', 'Explicit content length is required')
+                    if length < 0 or length > app.max_body_bytes:
                         raise ApiError(413, 'BODY_TOO_LARGE', 'Request body exceeds limit')
                     raw = self.rfile.read(length)
                     try:

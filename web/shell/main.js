@@ -21,7 +21,7 @@ try {
   runtime.attachPrototype(mountPrototype(runtime.ctx));
   if (!context.fixture) document.querySelector('.mebtn .who b').textContent = context.auth.profile?.display_name || '访客';
   const banner = document.createElement('div'); banner.className = 'shell-mode'; banner.setAttribute('role', 'status');
-  banner.textContent = context.fixture ? 'FIXTURE · 样例交互，未连接真实服务' : '本地应用 · 等待功能服务连接';
+  banner.textContent = context.fixture ? 'FIXTURE · 样例交互，未连接真实服务' : '本地组合候选 · 服务状态见各功能回执';
   document.body.append(banner);
   const failed = [];
   for (const entry of featureEntries) {

@@ -15,11 +15,28 @@ export class FeatureUnavailable extends Error {
 
 export function createRuntime({ http, auth, fixture = false, root, ui }) {
   const handlers = new Map(), mounted = new Set(), scopes = new Set(), events = createEvents();
+  const actionOwners = new Map();
+  // Both owners export a refresh action for their own real read models.
+  const jointActions = { 'workshop:refresh': new Set(['workshop_hold_stop', 'workshop_redo']) };
+  let pendingPanel, panelQueued = false;
+  function emit(name, detail) {
+    if (name !== 'shell:render-panel') return events.emit(name, detail);
+    // Owner renderers can wrap each other. Decorate their FINAL synchronous
+    // result without replacing function identities used by owner teardown.
+    pendingPanel = detail;
+    if (panelQueued) return;
+    panelQueued = true;
+    queueMicrotask(() => {
+      panelQueued = false;
+      const latest = pendingPanel; pendingPanel = undefined;
+      if (!disposed && latest) events.emit(name, latest);
+    });
+  }
   const runtimeKey = Object.freeze({});
   let disposed = false;
   let prototype;
   const ctx = {
-    root, fixture, auth, http, ...events, ui, runtimeKey,
+    root, fixture, auth, http, ...events, emit, ui, runtimeKey,
     slots: Object.fromEntries([...root.querySelectorAll('[id]'), root].map(el => [el.id, el])),
     prototype: {
       get: name => prototype.get(name), set: (name, value) => prototype.set(name, value),
@@ -28,7 +45,9 @@ export function createRuntime({ http, auth, fixture = false, root, ui }) {
     async dispatch(action, payload = {}) {
       const handler = handlers.get(resolveAction(action, payload)) || handlers.get(action);
       if (!handler) { if (prototype && actionMap[action] === 'I0') return prototype.action(action, payload); throw new FeatureUnavailable(action); }
-      return handler(payload, ctx);
+      const result = await handler(payload, ctx);
+      if (['orgmode', 'orgview', 'og-collab'].includes(action)) events.emit('org:controls', { mode: prototype.get('orgMode') });
+      return result;
     },
     // Original local shell controls continue unless a feature claims the action.
     async route(action, payload) {
@@ -60,7 +79,8 @@ export function createRuntime({ http, auth, fixture = false, root, ui }) {
       const entries = Object.entries(feature.actions || {});
       for (const [action, handler] of entries) {
         if (typeof handler !== 'function') throw new Error(`Invalid action handler: ${action}`);
-        if (handlers.has(action)) throw new Error(`Duplicate action: ${action}`);
+        if (handlers.has(action) && (!jointActions[action]?.has(feature.id) ||
+            !jointActions[action]?.has(actionOwners.get(action)))) throw new Error(`Duplicate action: ${action}`);
       }
       const subscriptions = new Set();
       let active = true, cleanup;
@@ -79,7 +99,21 @@ export function createRuntime({ http, auth, fixture = false, root, ui }) {
         cleanup?.();
       };
       scopes.add(release);
-      entries.forEach(([action, handler]) => handlers.set(action, payload => handler(payload, featureCtx)));
+      const previousHandlers = new Map(entries.map(([action]) => [action, handlers.get(action)]));
+      const previousOwners = new Map(entries.map(([action]) => [action, actionOwners.get(action)]));
+      entries.forEach(([action, handler]) => {
+        const previous = handlers.get(action);
+        handlers.set(action, previous ? async payload => {
+          const results = await Promise.allSettled([
+            Promise.resolve().then(() => previous(payload)),
+            Promise.resolve().then(() => handler(payload, featureCtx)),
+          ]);
+          const errors = results.filter(result => result.status === 'rejected').map(result => result.reason);
+          if (errors.length) throw new AggregateError(errors, errors.map(error => error.message).join('; '));
+          return results.map(result => result.value);
+        } : payload => handler(payload, featureCtx));
+        actionOwners.set(action, feature.id);
+      });
       mounted.add(feature.id);
       try {
         const result = await feature.mount?.(featureCtx);
@@ -89,16 +123,20 @@ export function createRuntime({ http, auth, fixture = false, root, ui }) {
         }
       } catch (error) {
         release();
-        entries.forEach(([action]) => handlers.delete(action)); mounted.delete(feature.id); throw error;
+        entries.forEach(([action]) => {
+          if (previousHandlers.get(action)) { handlers.set(action, previousHandlers.get(action)); actionOwners.set(action, previousOwners.get(action)); }
+          else { handlers.delete(action); actionOwners.delete(action); }
+        }); mounted.delete(feature.id); throw error;
       }
     },
     dispose() {
       disposed = true;
+      pendingPanel = undefined;
       const errors = [];
       for (const release of [...scopes].reverse()) {
         try { release(); } catch (error) { errors.push(error); }
       }
-      handlers.clear(); mounted.clear();
+      handlers.clear(); actionOwners.clear(); mounted.clear();
       if (errors.length) throw new AggregateError(errors, 'Feature cleanup failed');
     },
     mounted,
