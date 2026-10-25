@@ -1,0 +1,132 @@
+{
+  "package": "U13",
+  "self_final_acceptance": false,
+  "checks": [
+    {
+      "status": "PASS",
+      "stage": "native_renderer_and_consumers",
+      "expected": "16-tag canonical catalog, complete/chunk equivalence, inert failure/partial UI, exact replay, actual U14/U26 consumers",
+      "actual": "13 Node tests passed; actual U26 examples validated by U13 and actual U14 revision gate exercised",
+      "evidence": [
+        "node.log"
+      ],
+      "suspected_class": null,
+      "reproducibility": "UI26_U14_ROOT=/Users/run176504/Documents/Codex/ui26/U14 UI26_U26_ROOT=/Users/run176504/Documents/Codex/ui26/U26 node --test tests/features/gu_renderer/renderer.test.mjs tests/features/gu_renderer/consumers.test.mjs; exit 0",
+      "downstream_impact": [
+        "U14 uses U13 blocks/revisions",
+        "U26 imports GU_CAT/CATALOG_VERSION"
+      ]
+    },
+    {
+      "status": "PASS",
+      "stage": "core_repository_and_existing_client",
+      "expected": "Core-owned persistence, native event outcome, identity isolation, stale-version rejection, actual CoreClient IPC",
+      "actual": "5 Python tests passed with real Core Store and canonical renderer; actual CoreClient/host adapter over isolated Unix socket with fixture registration; conflict remains 409, missing service 503",
+      "evidence": [
+        "backend.log"
+      ],
+      "suspected_class": null,
+      "reproducibility": "PYTHONDONTWRITEBYTECODE=1 UI26_LAB_ROOT=\"$PWD\" python3 -m unittest discover -s .local/backend/core/tests -p test_ui26_gu_renderer.py -v; exit 0",
+      "downstream_impact": [
+        "I0 host-only domain registration/migration required",
+        "U01 trusted observer required"
+      ]
+    },
+    {
+      "status": "PASS",
+      "stage": "actual_host_routes",
+      "expected": "actual I0 App -> U13 register(app) -> Core state/history, browser cannot set raw markup/outcome/identity",
+      "actual": "3 adapter tests passed; real Core state persisted, re-read, version/permissions enforced, anonymous 401 and missing backend 503",
+      "evidence": [
+        "adapter.log"
+      ],
+      "suspected_class": null,
+      "reproducibility": "PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tests/features/gu_renderer -p 'test_*.py' -v; exit 0",
+      "downstream_impact": [
+        "app.services[gu_renderer] must be host-injected"
+      ]
+    },
+    {
+      "status": "PASS",
+      "stage": "isolated_browser_application",
+      "expected": "native shell layout/mascot, inert incomplete UI, actual U14 controls, history replay, iframe node/context retained, session switching isolation",
+      "actual": "14 browser assertions passed against actual I0/U13/U14 and real isolated Core/HTTP adapter; only U01 upstream events are fixture input; no turn/model/live send exercised",
+      "evidence": [
+        "browser.log",
+        "browser-result.json",
+        "browser.png",
+        "browser-server.log"
+      ],
+      "suspected_class": null,
+      "reproducibility": "PYTHONDONTWRITEBYTECODE=1 python3 tests/features/gu_renderer/browser_server.py; node tests/features/gu_renderer/run-browser.mjs; browser runner exit 0",
+      "downstream_impact": [
+        "U01 real event/history identity remains a joint integration gate"
+      ]
+    },
+    {
+      "status": "PASS",
+      "stage": "i0_registration_patch_context",
+      "expected": "exact shared-file patch fits supplied backend baseline without writing those files",
+      "actual": "patch --dry-run returned 0 for service_host.py and core_protocol.py; patch remains unapplied",
+      "evidence": [
+        "../../../../.local/backend/tests/ui26/gu_renderer/i0-registration.patch"
+      ],
+      "suspected_class": null,
+      "reproducibility": "cd .local/backend && patch --dry-run -p1 -i tests/ui26/gu_renderer/i0-registration.patch; exit 0",
+      "downstream_impact": [
+        "I0 alone applies/reconciles registration and migration version"
+      ]
+    }
+  ],
+  "not_run": [
+    {
+      "status": "NOT_RUN",
+      "stage": "shared_registration_and_real_u01",
+      "expected": "Core registry/migration and actual U01 session stream/history bound to this candidate",
+      "actual": "Exact adapters and unapplied patch delivered; this worker did not change shared registration or U01 files",
+      "evidence": [],
+      "suspected_class": "ENVIRONMENT",
+      "reproducibility": "C0/I0 integration action required",
+      "downstream_impact": [
+        "real stream/history roundtrip",
+        "native stream-to-SessionDB message ID and rotation mapping"
+      ]
+    },
+    {
+      "status": "NOT_RUN",
+      "stage": "real_model_joint_chain",
+      "expected": "U26 real generation -> U13 render -> U14 next turn -> refresh under same catalog",
+      "actual": "No external model or real send was attempted",
+      "evidence": [],
+      "suspected_class": "ENVIRONMENT",
+      "reproducibility": "C0/I0 integration action required",
+      "downstream_impact": [
+        "joint acceptance remains pending"
+      ]
+    },
+    {
+      "status": "NOT_RUN",
+      "stage": "independent_luna_acceptance",
+      "expected": "gpt-6-luna high independent acceptance",
+      "actual": "NOT_RUN; worker may not recursively dispatch; C0 must assign Luna",
+      "evidence": [],
+      "suspected_class": "ENVIRONMENT",
+      "reproducibility": "C0/I0 integration action required",
+      "downstream_impact": [
+        "no self-final-acceptance"
+      ]
+    },
+    {
+      "status": "NOT_RUN",
+      "stage": "git_collection",
+      "expected": "C0 collects scoped commits/PRs/backend companion change",
+      "actual": "No Git command, commit, push, merge or PR-state operation performed per contract",
+      "evidence": [],
+      "suspected_class": "ENVIRONMENT",
+      "reproducibility": "C0/I0 integration action required",
+      "downstream_impact": [
+        "C0 collection required"
+      ]
+    }
+  ]
+}
