@@ -1,0 +1,11 @@
+{
+  "status": "FAIL",
+  "checks": [
+    {
+      "name": "actual feature mounted in explicit host mode",
+      "status": "PASS"
+    }
+  ],
+  "exceptions": [],
+  "error": "AssertionError [ERR_ASSERTION]: arbitrary IDs render all graph depths without sample roots\n\nfalse !== true\n\n    at check (file:///Users/run176504/Documents/Codex/ui26/U15/tests/features/org_formal/browser-check.mjs:25:47)\n    at async file:///Users/run176504/Documents/Codex/ui26/U15/tests/features/org_formal/browser-check.mjs:33:3"
+}

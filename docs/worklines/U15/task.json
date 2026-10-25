@@ -1,0 +1,96 @@
+{
+  "line": 15,
+  "feature_id": "org_formal",
+  "name": "正式组织、岗位与权限详情",
+  "original_group": "必须补代码逻辑",
+  "owner": "U15 负责人",
+  "branch": "feat/ui26-u15-org_formal",
+  "worktree": "../ui26-worktrees/u15-org_formal",
+  "bounded_deliverable": "保留正式组织图/列表/岗位详情，按现有 seats schema 读取真实 registry，显示模型、权限、上下级和可用性；页面维持只读。",
+  "proposed_owned_paths": [
+    "web/features/org_formal/",
+    "server/features/org_formal/",
+    "tests/features/org_formal/",
+    "contracts/seats.json"
+  ],
+  "minimum_acceptance": "registry 中新增或停用的岗位回读后准确呈现；详情与实际 stable seat_id 一致；示例 YAML 不显示为真实组织。",
+  "implementation_start_condition": "以现有 seats schema 和 fixture 实现只读适配与现有图形提取。",
+  "live_acceptance_condition": "宿主正式 seats 文件、路径与读取身份确定；真实 registry 可读，当前仅有规范/示例不是运行服务。",
+  "parallel_start": true,
+  "original_index": 23,
+  "reused_ui": {
+    "objects": [
+      "SEATS",
+      "LAYERS"
+    ],
+    "functions": [
+      "orgHTML",
+      "orgChart",
+      "orgList",
+      "formalEdges",
+      "seatDetail",
+      "graphHTML",
+      "graphMount"
+    ],
+    "actions": [
+      "orgmode",
+      "orgview",
+      "oseat",
+      "org-bg",
+      "oseat-go",
+      "og-zoom"
+    ],
+    "source": "https://github.com/mor765504-gif/research-agent-v2/blob/6f53951dc4fe13293dab06bc362a692050f548e8/docs/ui/workshop-panel.html"
+  },
+  "existing_gap": "需核验宿主正式 seats 文件并绑定读取，示例 YAML 与前端 SEATS 不能作为真实组织事实。",
+  "backend_evidence": [
+    {
+      "repo": "mor765504-gif/research-agent-v2",
+      "path": "docs/ui/org/seats-registry.md",
+      "symbol": "seats schema / 组织页怎么从它生成",
+      "api": "正式 ~/.control-plane/ seats registry 约定；面板只读",
+      "ref": "4a92006e515147d994491a19c196cc3ad76f47e6",
+      "url": "https://github.com/mor765504-gif/research-agent-v2/blob/4a92006e515147d994491a19c196cc3ad76f47e6/docs/ui/org/seats-registry.md",
+      "branch": "main（已核验固定源）",
+      "note": ""
+    },
+    {
+      "repo": "mor765504-gif/research-agent-v2",
+      "path": "docs/ui/org/seats.example.yaml",
+      "symbol": "seats / rules",
+      "api": "id/name/layer/parent/entry/model/memory/permissions/spawn/budget/status",
+      "ref": "4a92006e515147d994491a19c196cc3ad76f47e6",
+      "url": "https://github.com/mor765504-gif/research-agent-v2/blob/4a92006e515147d994491a19c196cc3ad76f47e6/docs/ui/org/seats.example.yaml",
+      "branch": "main（已核验固定源）",
+      "note": ""
+    }
+  ],
+  "reuse_interpretation": "按以下路径和符号复用既有能力；不表示浏览器接口已存在、宿主已绑定或已部署。",
+  "line_id": "U15",
+  "cross_feature_final_acceptance": [
+    "connections"
+  ],
+  "dependency_note": "上列是共享契约/最终联调交点，不要求先等另一条前端完成或ACCEPTED；本线可直接调用既有后端原语，并以冻结契约fixture同期开工。",
+  "lab_adapter_scope": "server/features仅写浏览器到既有/同线新增后端的适配、身份绑定和状态投影；不在lab成为新的领域状态权威。",
+  "backend_reuse_rule": "backend_evidence中“不是/不等于”条目是排除误配的邻近证据，不能当成可直接复用实现；生产复用只取其实际存在的子能力。",
+  "same_line_backend_work": {
+    "repo": "mor765504-gif/assisthub",
+    "proposed_paths": [
+      "现有宿主registry读取入口（只读）"
+    ],
+    "scope_note": "路径含“拟/接点”者是设计落点，需实施时按现有结构确定；仅补缺口，复用现成实现。UI源/官方Hermes不在此设计阶段改写。"
+  },
+  "required_contracts": [
+    "正式seats schema",
+    "可信registry读取",
+    "原 registry id 映射 stable seat_id；active/paused/archived；可信实际 registry 读取，宿主实际文件名须核验。"
+  ],
+  "document_kind": "construction_guidance",
+  "implementation_status_at_preparation": "NOT_IMPLEMENTED_NOT_ACCEPTED",
+  "guide": "docs/worklines/U15/IMPLEMENTATION.md",
+  "start_requires": "现有 schema、共享 seats fixture、独立写集满足即可开工，不等待真实宿主文件部署。",
+  "integration_requires": "可信读路径、I0/U07 身份配置和 U01/U02/U16 的同版 seats 契约消费就绪。",
+  "acceptance_requires": "正式文件存在且可读、来源版本可核验；真实新增/停用回读使用隔离测试配置，不擅改生产组织。",
+  "direct_reuse_owned": [],
+  "source_precision_note": "已同步施工指导中的源符号补正；拟新增接口不是现有端点，历史分支引用不代表已合入。"
+}
