@@ -32,6 +32,10 @@ class BoundPort:
     def get_memory_snapshot(self):
         return self.service.call('get_memory_snapshot', {}, 'trusted')
 
+    def replay_status(self, idempotency_key, payload_digest):
+        return self.service.call('replay_status', dict(idempotency_key=idempotency_key,
+            payload_digest=payload_digest), 'trusted')
+
     def upsert_context(self, **args):
         return self.service.call('upsert_context', args, 'trusted')
 

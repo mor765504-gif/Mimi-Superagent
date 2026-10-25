@@ -3,14 +3,16 @@ from __future__ import annotations
 
 from copy import deepcopy
 import hashlib
+import fcntl
 import json
 import os
+import tempfile
 from pathlib import Path
 from typing import Callable
 
 from agent.memory_provider import MemoryProvider
 from adapters.capability_contracts import MemoryProjection, strip_model_supplied_bindings
-from .core_port import CoreContextPort, read_binding, socket_port_factory, validate_socket_binding
+from .core_port import CoreContextPort, memory_payload_digest, read_binding, socket_port_factory, validate_socket_binding
 
 
 class MimiMemoryProvider(MemoryProvider):
@@ -161,28 +163,31 @@ class MimiMemoryProvider(MemoryProvider):
         self._known[scope] = self._snapshot(scope)
         self._rebuild_prompt()
 
-    def system_prompt_block(self) -> str:
-        # The prompt accessor is also used by request assembly paths that do not
-        # invoke on_turn_start. Never hand another session's withdrawn fact to
-        # those paths merely because this provider was initialized earlier.
+    def _refresh_prompt(self) -> bool:
+        # Publish only a complete validated read set. Never fall back to a stale
+        # prompt when one scope is unavailable or its binding is uncertain.
+        self._prompt = ''
+        self._known = {}
         if not self._ready:
-            return ''
-        if self._write_readback_unknown:
-            # A tool caller was explicitly told that post-write revision was
-            # unknown. Keep prompt injection quarantined until explicit recall
-            # reconciles every scope (or the provider is reinitialized).
-            return ''
+            return False
         try:
             snapshots = {scope: self._snapshot(scope) for scope in self._binding['read_scopes']}
             self._known = snapshots
             self._rebuild_prompt()
             self._reason = ''
+            return True
         except Exception:
-            # Current authority is unknown. Invalidate ALL scopes atomically;
-            # keep the initialized binding so a subsequent read can recover.
             self._known = {}
             self._prompt = ''
             self._reason = 'current_snapshot_unavailable'
+            return False
+
+    def system_prompt_block(self) -> str:
+        # Passive request assembly must not release an unknown write-readback.
+        # Explicit recall or the next turn's complete refresh reconciles it.
+        if not self._ready or self._write_readback_unknown:
+            return ''
+        self._refresh_prompt()
         return self._prompt
 
     def get_tool_schemas(self) -> list[dict]:
@@ -246,18 +251,18 @@ class MimiMemoryProvider(MemoryProvider):
             return self._error('read_only')
         if not recall and not self._author_allowed:
             return self._error('author_mismatch')
+        if recall:
+            if not self._refresh_prompt():
+                return self._error('unavailable')
+            self._write_readback_unknown = False
+            return self._projection(scope, self._known[scope]).to_dict()
         try:
             snapshot = self._snapshot(scope)
         except Exception:
             self._known = {}
             self._prompt = ''
             return self._error('unavailable')
-        if recall:
-            self._known[scope] = snapshot
-            if all(scope in self._known for scope in self._binding['read_scopes']):
-                self._write_readback_unknown = False
-                self._rebuild_prompt()
-            return self._projection(scope, snapshot).to_dict()
+
         subject = args.get('subject_key')
         if not isinstance(subject, str) or not subject.strip():
             return self._error('invalid_args')
@@ -285,37 +290,118 @@ class MimiMemoryProvider(MemoryProvider):
         cache_key = (scope, request)
         intent = (name, subject, summary if name == 'mimi_memory_remember' else None,
                   args.get('expected_revision'))
-        if cache_key in self._requests:
-            method, payload, original_intent = self._requests[cache_key]
-            if intent != original_intent:
-                return self._error('idempotency_conflict', revision=self._revision(snapshot), context=None)
-            receipt = getattr(self._port(scope), method)(**payload)
-            return self._finish(scope, receipt, method == 'upsert_context' and bool(known))
         expected = args.get('expected_revision')
-        correction = current is not None
-        if (correction or name == 'mimi_memory_forget') and expected is None:
-            return self._error('expected_revision_required')
         if expected is not None and not isinstance(expected, str):
             return self._error('invalid_args')
+        correction = current is not None
+        method = 'withdraw_context' if name == 'mimi_memory_forget' else 'upsert_context'
+        payload = dict(subject_key=subject, request_key=request,
+                       expected_version=known['version'] if known else 0,
+                       expected_scope_revision=expected)
+        if method == 'upsert_context':
+            payload.update(summary=summary, lifecycle='active', source='hermes:mimi_memory', source_ref=None)
+            if expected is None:
+                payload['expected_version'] = 0
+        if cache_key in self._requests:
+            old_method, old_payload, original_intent = self._requests[cache_key]
+            if intent != original_intent:
+                return self._error('idempotency_conflict', revision=self._revision(snapshot), context=None)
+            method, payload = old_method, old_payload
+        metadata_key = hashlib.sha256(json.dumps(
+            [self._binding['owner_ref'], scope, request], ensure_ascii=True).encode('utf-8')).hexdigest()
+        intent_digest = hashlib.sha256(json.dumps(intent, ensure_ascii=True).encode('utf-8')).hexdigest()
+        try:
+            metadata = self._request_metadata(metadata_key) if expected is not None else None
+        except (OSError, ValueError, TypeError):
+            return self._error('unavailable')
+        if metadata is not None:
+            if metadata['intent_digest'] != intent_digest:
+                return self._error('idempotency_conflict', context=None)
+            payload['expected_version'] = metadata['expected_version']
+        # Only Core's durable, bound lookup can establish replay success. This is
+        # deliberately before the local scope/subject CAS and missing-CAS fences.
+        digest = memory_payload_digest(method, payload, owner_ref=self._binding['owner_ref'], scope=scope)
+        status = self._port(scope).replay_status(request, digest)
+        if (not isinstance(status, dict) or set(status) != {'state'}
+                or status['state'] not in ('recorded', 'conflict', 'unknown')):
+            return self._error('unavailable')
+        if status['state'] == 'conflict':
+            return self._error('idempotency_conflict', revision=self._revision(snapshot), context=None)
+        if status['state'] == 'recorded':
+            result = self._finish(scope, self._error('already_recorded', context=None), correction)
+            if method == 'withdraw_context':
+                result['validity'] = 'withdrawn'
+            self._requests[cache_key] = (method, payload, intent)
+            return result
+        if (correction or name == 'mimi_memory_forget') and expected is None:
+            return self._error('expected_revision_required')
         if expected is not None and expected != self._revision(snapshot):
             return self._error('version_conflict', revision=self._revision(snapshot), context=None)
         # Keep the separately observed subject version as an additional CAS fence.
         if current and (known is None or known['version'] != current['version']):
             return self._error('version_conflict', revision=self._revision(snapshot), context=None)
-        if name == 'mimi_memory_forget':
-            method = 'withdraw_context'
-            payload = dict(subject_key=subject, request_key=request,
-                           expected_version=known['version'] if known else 0)
-        else:
-            method = 'upsert_context'
-            payload = dict(subject_key=subject, summary=summary, lifecycle='active',
-                           source='hermes:mimi_memory', source_ref=None, request_key=request,
-                           expected_version=known['version'] if known else 0)
+        # Persist the original CAS before dispatch, including when the host loses
+        # the acknowledgement. No summaries, subjects, raw keys or receipts persist.
+        try:
+            metadata = (self._request_metadata(metadata_key, dict(
+                intent_digest=intent_digest, expected_version=payload['expected_version']))
+                if expected is not None else dict(intent_digest=intent_digest, expected_version=0))
+        except (OSError, ValueError, TypeError):
+            return self._error('unavailable')
+        if metadata['intent_digest'] != intent_digest:
+            return self._error('idempotency_conflict', context=None)
+        payload['expected_version'] = metadata['expected_version']
         receipt = getattr(self._port(scope), method)(**payload)
         result = self._finish(scope, receipt, correction)
-        if result.get('applied'):
+        if result.get('success'):
             self._requests[cache_key] = (method, payload, intent)
         return result
+
+    def _request_metadata(self, key: str, reserve: dict | None = None) -> dict | None:
+        # This is transport replay metadata, never a memory/receipt authority.
+        # Lock + atomic replace preserve disjoint sessions and interrupted writes.
+        home = Path(self._binding['home'])
+        path = home / 'mimi_memory_replay.json'
+        if reserve is None and not path.exists():
+            return None
+        flags = os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW
+        with os.fdopen(os.open(str(path) + '.lock', flags, 0o600), 'r+') as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            try:
+                fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+            except FileNotFoundError:
+                entries = {}
+            else:
+                with os.fdopen(fd) as source:
+                    entries = json.load(source)
+            if not isinstance(entries, dict):
+                raise ValueError('invalid_replay_metadata')
+            record = entries.get(key)
+            if record is not None:
+                if (not isinstance(record, dict) or set(record) != {'intent_digest', 'expected_version'}
+                        or not isinstance(record['intent_digest'], str) or len(record['intent_digest']) != 64
+                        or type(record['expected_version']) is not int or record['expected_version'] < 0):
+                    raise ValueError('invalid_replay_metadata')
+                return record
+            if reserve is None:
+                return None
+            entries[key] = reserve
+            fd, temporary = tempfile.mkstemp(prefix='.mimi-replay-', dir=home)
+            try:
+                with os.fdopen(fd, 'w') as output:
+                    json.dump(entries, output, sort_keys=True, separators=(',', ':'))
+                    output.flush()
+                    os.fsync(output.fileno())
+                os.replace(temporary, path)
+                directory = os.open(home, os.O_RDONLY)
+                try:
+                    os.fsync(directory)
+                finally:
+                    os.close(directory)
+            finally:
+                if os.path.exists(temporary):
+                    os.unlink(temporary)
+            return reserve
 
     def _finish(self, scope: str, receipt: dict, corrected: bool) -> dict:
         if not isinstance(receipt, dict) or type(receipt.get('applied')) is not bool:
@@ -339,6 +425,7 @@ class MimiMemoryProvider(MemoryProvider):
             self._prompt = ''
             self._write_readback_unknown = True
         result = deepcopy(receipt)
+        result['success'] = result['applied'] or result.get('reason') == 'already_recorded'
         result['revision'] = revision
         context = result.get('context')
         if context and context.get('lifecycle') == 'withdrawn':
@@ -348,6 +435,9 @@ class MimiMemoryProvider(MemoryProvider):
         return result
 
     def on_turn_start(self, turn_number: int, message: str, **kwargs) -> None:
+        if self._refresh_prompt():
+            # An active turn boundary reconciles ALL read scopes before reuse.
+            self._write_readback_unknown = False
         author = kwargs.get('author_id')
         self._author_allowed = bool(self._binding) and (
             author is None or author == self._binding['owner_user_id']) and not kwargs.get('author_is_bot', False)
