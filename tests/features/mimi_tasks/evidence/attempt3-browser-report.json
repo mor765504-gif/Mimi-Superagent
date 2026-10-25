@@ -1,0 +1,87 @@
+{
+  "status": "FAIL",
+  "checks": [
+    {
+      "name": "actual I0 + U03 + U04 mounts without sample fallback",
+      "status": "PASS"
+    },
+    {
+      "name": "collapsed list keeps native first-three projection",
+      "status": "PASS"
+    },
+    {
+      "name": "expand shows all four domain types",
+      "status": "PASS"
+    },
+    {
+      "name": "task checkbox waits for Core receipt and fresh read",
+      "status": "PASS"
+    },
+    {
+      "name": "waiting checkbox waits for Core receipt and fresh read",
+      "status": "PASS"
+    },
+    {
+      "name": "event checkbox waits for Core receipt and fresh read",
+      "status": "PASS"
+    },
+    {
+      "name": "subscription checkbox waits for Core receipt and fresh read",
+      "status": "PASS"
+    },
+    {
+      "name": "full page reload reads persisted domain state",
+      "status": "PASS"
+    },
+    {
+      "name": "task completion survives reload",
+      "status": "PASS"
+    },
+    {
+      "name": "task undo persists through real domain command",
+      "status": "PASS"
+    },
+    {
+      "name": "waiting completion survives reload",
+      "status": "PASS"
+    },
+    {
+      "name": "waiting undo persists through real domain command",
+      "status": "PASS"
+    },
+    {
+      "name": "event completion survives reload",
+      "status": "PASS"
+    },
+    {
+      "name": "event undo persists through real domain command",
+      "status": "PASS"
+    },
+    {
+      "name": "subscription completion survives reload",
+      "status": "PASS"
+    },
+    {
+      "name": "subscription undo persists through real domain command",
+      "status": "PASS"
+    },
+    {
+      "name": "task snooze submits actual form",
+      "status": "PASS"
+    },
+    {
+      "name": "task reschedule submits actual form",
+      "status": "PASS"
+    },
+    {
+      "name": "waiting record actual form is persisted and rendered",
+      "status": "PASS"
+    },
+    {
+      "name": "iPad shell fits viewport",
+      "status": "PASS"
+    }
+  ],
+  "exceptions": [],
+  "error": "Error: {\"exceptionId\":1,\"text\":\"Uncaught\",\"lineNumber\":0,\"columnNumber\":229,\"scriptId\":\"18\",\"stackTrace\":{\"callFrames\":[{\"functionName\":\"\",\"scriptId\":\"18\",\"url\":\"\",\"lineNumber\":0,\"columnNumber\":235},{\"functionName\":\"\",\"scriptId\":\"18\",\"url\":\"\",\"lineNumber\":0,\"columnNumber\":304}]},\"exception\":{\"type\":\"object\",\"subtype\":\"error\",\"className\":\"Error\",\"description\":\"Error: Hidden #pbtn\\n    at <anonymous>:1:236\\n    at <anonymous>:1:305\",\"objectId\":\"-7179016883793807381.3.2\"}}\n    at evaluate (file:///Users/run176504/Documents/Codex/ui26/U04/tests/features/mimi_tasks/browser.test.mjs:22:152)\n    at async click (file:///Users/run176504/Documents/Codex/ui26/U04/tests/features/mimi_tasks/browser.test.mjs:25:15)\n    at async file:///Users/run176504/Documents/Codex/ui26/U04/tests/features/mimi_tasks/browser.test.mjs:75:2"
+}

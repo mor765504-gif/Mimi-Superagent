@@ -1,0 +1,52 @@
+--- a/core/assisthub_core/contracts.py
++++ b/core/assisthub_core/contracts.py
+@@ -231,6 +231,7 @@
+ _NO_CAPABILITY_OUTCOME = object()
+ 
+ NAMED_TOOLS = {
++    "get_task_tracking": "P0", "reopen_task": "P0", "manage_event_tracking": "P0",
+     "get_subscriptions": "P0", "record_subscription": "P0",
+     "record_subscription_observation": "P0", "manage_subscription_reminder": "P1",
+     # Profile adapters own orchestration/ingress; envelope registration does not
+--- a/core/assisthub_core/tools/registry.py
++++ b/core/assisthub_core/tools/registry.py
+@@ -39,13 +39,13 @@
+ # contracts.NAMED_TOOLS which also lists tools well beyond current scope
+ # (record_task, stage_action, ...). get_system_overview's "tools" field
+ # reports this set, not a static Hermes-exposed subset.
+-COMMAND_TOOLS = ("record_case", "update_case", "manage_subscription_reminder", "record_subscription", "record_subscription_observation", "record_task", "complete_task", "snooze", "reschedule_task",
++COMMAND_TOOLS = ("reopen_task", "manage_event_tracking", "record_case", "update_case", "manage_subscription_reminder", "record_subscription", "record_subscription_observation", "record_task", "complete_task", "snooze", "reschedule_task",
+                  "record_waiting", "update_waiting",
+                  "record_event", "confirm_event", "cancel_event", "plan_schedule", "move_day_plan",
+                  "stage_action", "approve_action", "execute_approved_action", "cancel_action",
+                  "sync_source_tasks", "sync_source_events", "update_task",
+                  "sync_timetable", "sync_email_items", "upsert_context", "close_context", "withdraw_context", "reconcile_mail")
+-IMPLEMENTED_TOOLS = ("get_subscriptions", "get_source_health", "get_system_overview", "get_ai_cost", "get_attendance", "get_brief",
++IMPLEMENTED_TOOLS = ("get_task_tracking", "get_subscriptions", "get_source_health", "get_system_overview", "get_ai_cost", "get_attendance", "get_brief",
+                      "get_tasks", "get_waiting", "get_schedule", "get_actions", "get_inbox", "get_context",
+                      "get_email_thread", "get_moodle_assignments", "get_cases") + COMMAND_TOOLS + _moodle_gateway.TOOL_NAMES
+ 
+@@ -379,7 +379,23 @@
+                               now.isoformat(), data=data, coverage_gaps=gaps, freshness_s=0)
+ 
+ 
++def _dispatch_get_task_tracking(args, ctx):
++    from ..ui26_task_restore import read_tracking
++    if args:
++        raise ContractError("get_task_tracking takes no fields")
++    now = ctx.now()
++    conn = ctx.reader()
++    try:
++        conn.execute("BEGIN")
++        data = read_tracking(conn, now)
++        conn.execute("COMMIT")
++    finally:
++        conn.close()
++    return make_tool_response("get_task_tracking", "ok", now.isoformat(), data=data, freshness_s=0)
++
++
+ _DISPATCH = {
++    "get_task_tracking": _dispatch_get_task_tracking,
+     "get_subscriptions": _dispatch_get_subscriptions,
+     "get_source_health": _dispatch_get_source_health,
+     "get_system_overview": _dispatch_get_system_overview,
