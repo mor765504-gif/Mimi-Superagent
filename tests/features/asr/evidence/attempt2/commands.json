@@ -1,0 +1,119 @@
+[
+  {
+    "name": "red-exact-no-job-trigger",
+    "command": [
+      "node",
+      "--test",
+      "--test-name-pattern=no-job prepare ambiguity",
+      "tests/features/asr/recovery.test.mjs"
+    ],
+    "exit_code": 1,
+    "output": "red.log"
+  },
+  {
+    "name": "green-exact-no-job-trigger",
+    "command": [
+      "node",
+      "--test",
+      "--test-name-pattern=no-job prepare ambiguity",
+      "tests/features/asr/recovery.test.mjs"
+    ],
+    "exit_code": 0,
+    "output": "green-exact-no-job-trigger.log"
+  },
+  {
+    "name": "frontend-affected",
+    "command": [
+      "node",
+      "--test",
+      "tests/features/asr/asr.test.mjs",
+      "tests/features/asr/recovery.test.mjs"
+    ],
+    "exit_code": 1,
+    "output": "frontend-affected.log"
+  },
+  {
+    "name": "frontend-affected-policy-corrected",
+    "command": [
+      "node",
+      "--test",
+      "tests/features/asr/asr.test.mjs",
+      "tests/features/asr/recovery.test.mjs"
+    ],
+    "exit_code": 0,
+    "output": "frontend-affected-policy-corrected.log"
+  },
+  {
+    "name": "mount-affected",
+    "command": [
+      "/private/tmp/ui26-u09-runtime/bin/python",
+      "-m",
+      "unittest",
+      "discover",
+      "-s",
+      "tests/features/asr",
+      "-p",
+      "test_*.py",
+      "-v"
+    ],
+    "environment": {
+      "PYTHONDONTWRITEBYTECODE": "1",
+      "PYTHONPATH": ".local/backend:.local/backend/core"
+    },
+    "exit_code": 0,
+    "output": "mount-affected.log"
+  },
+  {
+    "name": "browser-consumer",
+    "command": [
+      "node",
+      "tests/features/asr/recovery_browser.mjs"
+    ],
+    "exit_code": 0,
+    "output": "browser-consumer.log"
+  },
+  {
+    "name": "frontend-final",
+    "command": [
+      "node",
+      "--test",
+      "tests/features/asr/asr.test.mjs",
+      "tests/features/asr/recovery.test.mjs"
+    ],
+    "exit_code": 0,
+    "output": "frontend-final.log"
+  },
+  {
+    "name": "browser-consumer-final",
+    "command": [
+      "node",
+      "tests/features/asr/recovery_browser.mjs"
+    ],
+    "exit_code": 0,
+    "output": "browser-consumer-final.log"
+  },
+  {
+    "name": "fixed-action-red",
+    "command": [
+      "node",
+      "--test",
+      "tests/features/asr/action_recovery.test.mjs"
+    ],
+    "environment": {
+      "U10_FIXED_SOURCE": "1"
+    },
+    "exit_code": 1,
+    "output": "fixed-action-red.log"
+  },
+  {
+    "name": "current-action-green",
+    "command": [
+      "node",
+      "--test",
+      "tests/features/asr/action_recovery.test.mjs"
+    ],
+    "environment": {},
+    "exit_code": 0,
+    "output": "current-action-green.log"
+  }
+]

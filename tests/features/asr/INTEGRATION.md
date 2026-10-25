@@ -101,8 +101,14 @@ attempt_id,job_ref,material_ref,options,state,capability_result?}`; job_ref equa
 the original native attempt_id. `capability_result` retains exact native status,
 data, gaps, usage/evidence refs. UI maps running to processing, ok to completed,
 partial to partial, and keeps failed/unknown/unavailable/needs_authorization
-separate. Unknown does not auto-submit or auto-poll; its visible action only
-resumes. Processing polls at three seconds. A prepared job after refresh requires
+separate. Unknown does not auto-submit or auto-poll. Its visible action resumes an
+existing attempt, or recovers a pre-attempt registration with the original
+upload/request key, exact MaterialRef/options and captured session/draft binding.
+Recovery queries U09 and reuses idempotent prepare only when the source is
+registered; it never submits. Same-tab reload hints contain only binding
+metadata, not audio or business authority. If no bytes reached U09 and no local
+Blob remains, recovery shows the missing source and does not prepare.
+Processing polls at three seconds. A prepared job after refresh requires
 explicit submission; a claimed attempt can never be reset to prepared.
 
 ## Validation and C0 commands
@@ -111,10 +117,12 @@ From U10 worktree, using the existing installed runtime:
 
 ```sh
 node --test tests/features/asr/asr.test.mjs
+node --test tests/features/asr/asr.test.mjs tests/features/asr/recovery.test.mjs
 PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=.local/backend:.local/backend/core /private/tmp/ui26-u09-runtime/bin/python -m unittest discover -s .local/backend/tests/ui26/asr -v
 PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=.local/backend:.local/backend/core /private/tmp/ui26-u09-runtime/bin/python -m unittest discover -s tests/features/asr -p 'test_*.py' -v
 PYTHONDONTWRITEBYTECODE=1 /private/tmp/ui26-u09-runtime/bin/python tests/features/asr/http_smoke.py
 PYTHONDONTWRITEBYTECODE=1 /private/tmp/ui26-u09-runtime/bin/python tests/features/asr/isolated_host.py --port 18400
+node tests/features/asr/recovery_browser.mjs
 ```
 
 Node 26.10.0 rejects `--experimental-default-type=module`; its native ESM detection
@@ -122,12 +130,21 @@ was used instead (root package untouched). System Python 3.9 cannot load the
 existing backend's Python 3.10+ annotations; installed Python 3.11 plus existing
 httpx runtime was used. No dependency installation or lockfile change occurred.
 
-The loopback harness uses real I0 shell/HTTP, U09 upload, Core SQL and native MM
+The attempt2 recovery browser harness owns HTTP 18400 and CDP 18409 while it runs;
+it refuses occupied ports and launches its own temporary Chrome profile with a
+fake microphone. It blocks non-loopback page requests and closes its own
+processes. Do not run it alongside other harnesses on these ports. Evidence is
+in `evidence/attempt2/`; it proves visible recovery/reload and native capture of
+synthetic audio, not real speech transcription. U01 draft actions, auth and the
+provider are explicit fixtures. The original a1 NOT_RUN browser record is
+retained without relabelling.
+
+The original a1 loopback harness uses real I0 shell/HTTP, U09 upload, Core SQL and native MM
 files, but synthetic auth/processing authority/provider and a test-only draft
-port. Actual microphone audio, target browser codec execution, real provider
-transcription, real U01 refresh dedup and live-host processing authorization must
-be checked by C0/Luna. Browser tab creation timed out twice during this run;
-there is no claimed browser recording or screenshot acceptance.
+port. Actual microphone audio, real provider transcription, real U01 refresh
+dedup and live-host processing authorization must be checked by C0/Luna. A1
+browser tab creation timed out twice. A2 adds isolated Chrome fake-microphone
+capture/recovery evidence; it does not supersede the remaining live conditions.
 
 For live acceptance use C0's approved isolated host/provider/consent and actual
 U01 ports: record a distinctive phrase, stop, inspect stopped tracks and WAV

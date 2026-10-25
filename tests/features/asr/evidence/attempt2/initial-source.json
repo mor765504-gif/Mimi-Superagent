@@ -1,0 +1,18 @@
+{
+  "lab": "93a16527119064c40e5dd081eb027bc172677986",
+  "backend": "7ced75dbc25584c3d41663b783f2e7f5fd28d03c",
+  "git_verification": "NOT_RUN per execution contract",
+  "original_manifest_matches": {
+    "web/features/asr/capture.js": true,
+    "web/features/asr/client.js": true,
+    "web/features/asr/feature.js": true,
+    "server/features/asr/feature.py": true,
+    ".local/backend/adapters/multimodal/ui26_asr.py": true,
+    ".local/backend/core/assisthub_core/ui26_schema_asr.sql": true,
+    ".local/backend/tests/ui26/asr/test_asr.py": true,
+    "tests/features/asr/asr.test.mjs": true,
+    "tests/features/asr/test_mount.py": true,
+    "tests/features/asr/isolated_host.py": true,
+    "tests/features/asr/http_smoke.py": true
+  }
+}
