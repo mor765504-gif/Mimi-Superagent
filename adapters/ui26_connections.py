@@ -186,9 +186,18 @@ class BilibiliSource(Source):
     CookieStore is absent in the locked main snapshot. No shadow CookieStore or
     credential writer is created. The host supplies its existing cookie header.
     """
-    def __init__(self, cookie_reader, account_id, *, lifecycle=None, http=json_http):
+    def __init__(self, cookie_reader, account_id, *, lifecycle=None, http=json_http,
+                 installed_operations=None):
         super().__init__(lifecycle)
         self.cookie_reader, self.account_id, self.http = cookie_reader, str(account_id), http
+        # Host declares the actual account-bound BiliAPI methods it installed.
+        # Capability is separate from the current Core grant, checked per read.
+        from types import MappingProxyType
+        operations = {} if installed_operations is None else installed_operations
+        if (not isinstance(operations, dict) or set(operations) - {'collect', 'follow'}
+                or any(not callable(value) for value in operations.values())):
+            raise ValueError('bilibili_installed_operations_invalid')
+        self.installed_operations = MappingProxyType(dict(operations))
 
     def probe(self):
         cookie = self.cookie_reader()
@@ -202,7 +211,7 @@ class BilibiliSource(Source):
         if actual != self.account_id:
             raise ConnectionError('bilibili_account_mismatch', 403)
         return dict(configured=True, authorized=True, healthy=True, target=actual,
-                    permissions=['read'], consumer_ready=self.lifecycle is not None,
+                    permissions=['read'] + sorted(self.installed_operations), consumer_ready=self.lifecycle is not None,
                     reason=None if self.lifecycle else 'bilibili_job_control_missing')
 
     def activate(self, enabled):

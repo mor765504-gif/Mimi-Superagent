@@ -1,4 +1,4 @@
-"""Owner-UID authenticated AF_UNIX bridge on the existing Hermes event loop.
+"""Explicit service-UID authenticated AF_UNIX bridge on the existing Hermes event loop.
 
 Offline patcher: python ui26_connections_bridge.py ISOLATED_HERMES_ROOT [--check]
 I0 provisions UI26_CONNECTIONS_BRIDGE_CONFIG (a private non-secret JSON file).
@@ -64,6 +64,44 @@ def private_path(path, *, is_socket=False, is_file=False):
     return path
 
 
+def access_policy(peer_uids, group_gid):
+    """Trusted host configuration only; group access never authenticates a peer."""
+    own = os.getuid()
+    if peer_uids is None:
+        peers = frozenset({own})
+    else:
+        if (not isinstance(peer_uids, (list, tuple, set, frozenset)) or not peer_uids
+                or any(type(uid) is not int or uid <= 0 for uid in peer_uids)):
+            raise BridgeError('wecom_bridge_access_invalid')
+        peers = frozenset(peer_uids)
+    if group_gid is None:
+        if peers != {own}:
+            raise BridgeError('wecom_bridge_shared_group_required')
+    elif (type(group_gid) is not int or group_gid <= 0
+          or group_gid not in {*os.getgroups(), os.getegid()}):
+        raise BridgeError('wecom_bridge_shared_group_invalid')
+    return peers, group_gid
+
+
+def socket_path(path, *, owner_uids, group_gid, is_socket=False):
+    if group_gid is None:
+        return private_path(path, is_socket=is_socket)
+    path = Path(path)
+    if not path.is_absolute() or path.parent.resolve() != path.parent:
+        raise BridgeError('wecom_bridge_path_invalid')
+    parent = path.parent.stat()
+    # Hermes owns namespace mutation. Core gets search only, never rename/write.
+    if (not stat.S_ISDIR(parent.st_mode) or parent.st_uid not in owner_uids
+            or parent.st_gid != group_gid or stat.S_IMODE(parent.st_mode) != 0o2710):
+        raise BridgeError('wecom_bridge_directory_not_private')
+    if is_socket:
+        info = path.lstat()
+        if (not stat.S_ISSOCK(info.st_mode) or info.st_uid not in owner_uids
+                or info.st_gid != group_gid or stat.S_IMODE(info.st_mode) != 0o660):
+            raise BridgeError('wecom_bridge_endpoint_not_private')
+    return path
+
+
 def validate_bindings(bindings):
     if not isinstance(bindings, dict) or not bindings:
         raise BridgeError('wecom_bridge_bindings_invalid')
@@ -80,8 +118,9 @@ def validate_bindings(bindings):
 
 
 class NativeBridge:
-    def __init__(self, runner, path, bindings, platform):
+    def __init__(self, runner, path, bindings, platform, *, allowed_peer_uids=None, socket_group_gid=None):
         validate_bindings(bindings)
+        self.allowed_peer_uids, self.socket_group_gid = access_policy(allowed_peer_uids, socket_group_gid)
         self.runner, self.path, self.bindings, self.platform = runner, Path(path), bindings, platform
         self.server, self.inode = None, None
         self.locks, self.handlers = {}, set()
@@ -101,7 +140,7 @@ class NativeBridge:
         return owned
 
     async def start(self):
-        path = private_path(self.path)
+        path = socket_path(self.path, owner_uids={os.getuid()}, group_gid=self.socket_group_gid)
         # Refuse any existing endpoint, including stale sockets; never unlink another owner.
         if path.exists() or path.is_symlink():
             raise BridgeError('wecom_bridge_endpoint_exists')
@@ -114,8 +153,9 @@ class NativeBridge:
         sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         try:
             sock.bind(str(path))
-            os.chmod(path, 0o600)
-            self.inode = path.stat().st_ino
+            self.inode = path.lstat().st_ino
+            os.chmod(path, 0o600 if self.socket_group_gid is None else 0o660)
+            socket_path(path, owner_uids={os.getuid()}, group_gid=self.socket_group_gid, is_socket=True)
             sock.setblocking(False)
             self.server = await asyncio.start_unix_server(self.handle, sock=sock, limit=LIMIT + 1)
         except BaseException:
@@ -191,7 +231,7 @@ class NativeBridge:
         self.handlers.add(task)
         try:
             try:
-                if peer_uid(writer.get_extra_info('socket')) != os.getuid():
+                if peer_uid(writer.get_extra_info('socket')) not in self.allowed_peer_uids:
                     raise BridgeError('wecom_bridge_peer_denied', 403)
                 raw = await asyncio.wait_for(reader.readline(), timeout=5)
                 if not raw.endswith(b'\n') or len(raw) > LIMIT:
@@ -208,8 +248,11 @@ class NativeBridge:
             except Exception:
                 # Native exceptions may contain credentials. Never serialize them.
                 response = {'error': {'code': 'wecom_bridge_runtime_failed', 'status': 503}}
-            writer.write(json.dumps(response, separators=(',', ':')).encode() + b'\n')
-            await writer.drain()
+            try:
+                writer.write(json.dumps(response, separators=(',', ':')).encode() + b'\n')
+                await writer.drain()
+            except (ConnectionError, OSError):
+                pass  # Peer closed before response; no delivery or effect is inferred.
         finally:
             writer.close()
             try:
@@ -222,19 +265,22 @@ class NativeBridge:
 
 class BridgeClient:
     """Synchronous Core-side client; no auto-retry of ambiguous native effects."""
-    def __init__(self, path, selector, profile, bot_id, *, timeout=TIMEOUT):
+    def __init__(self, path, selector, profile, bot_id, *, timeout=TIMEOUT,
+                 trusted_server_uids=None, socket_group_gid=None):
         validate_bindings({selector: dict(profile=profile, bot_id=bot_id)})
         self.path, self.selector, self.profile, self.bot_id = Path(path), selector, profile, bot_id
+        self.trusted_server_uids, self.socket_group_gid = access_policy(trusted_server_uids, socket_group_gid)
         self.timeout = timeout
         self.binding_key = (str(self.path.resolve()), profile, bot_id)
 
     def call(self, operation):
         try:
-            path = private_path(self.path, is_socket=True)
+            path = socket_path(self.path, owner_uids=self.trusted_server_uids,
+                               group_gid=self.socket_group_gid, is_socket=True)
             with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
                 sock.settimeout(self.timeout)
                 sock.connect(str(path))
-                if peer_uid(sock) != os.getuid():
+                if peer_uid(sock) not in self.trusted_server_uids:
                     raise BridgeError('wecom_bridge_peer_denied', 403)
                 sock.sendall(json.dumps(dict(selector=self.selector, profile=self.profile,
                     bot_id=self.bot_id, operation=operation)).encode() + b'\n')
@@ -293,10 +339,15 @@ async def start_from_config(runner):
     if len(raw) > LIMIT:
         raise BridgeError('wecom_bridge_config_invalid')
     config = json.loads(raw)
-    if not isinstance(config, dict) or set(config) != {'socket', 'bindings'}:
+    if (not isinstance(config, dict) or set(config) not in
+            ({'socket', 'bindings'}, {'socket', 'bindings', 'access'})):
         raise BridgeError('wecom_bridge_config_invalid')
+    access = config.get('access', {})
+    if (not isinstance(access, dict) or (access and set(access) !=
+            {'allowed_peer_uids', 'socket_group_gid'})):
+        raise BridgeError('wecom_bridge_access_invalid')
     from gateway.config import Platform
-    bridge = NativeBridge(runner, config['socket'], config['bindings'], Platform.WECOM)
+    bridge = NativeBridge(runner, config['socket'], config['bindings'], Platform.WECOM, **access)
     runner._ui26_connections_bridge = await bridge.start()
 
 
