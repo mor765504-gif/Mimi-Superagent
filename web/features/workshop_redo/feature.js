@@ -1,4 +1,4 @@
-import { projectTasks, tasksHTML, taskSummary, taskDetail, taskHTML, escapeHTML } from '../../shared/workshop/tasks.js';
+import { projectTasks, tasksHTML, taskSummary, taskDetail as renderTaskDetail, taskHTML, escapeHTML } from '../../shared/workshop/tasks.js';
 import { createWorkshopActions } from '../../shared/workshop/collect.js';
 
 const mounted = new WeakMap();
@@ -8,11 +8,20 @@ async function action(kind, payload, ctx) {
   let result;
   try { result = await state.actions.run(kind, payload); }
   catch (error) { await state.refresh(); throw error; }
-  ctx.ui.toast(result.status === 'started' ? `已启动 ${result.attempt_id}` :
+  ctx.ui.toast(result.status === 'started' ? `已启动 ${result.linked ? `关联任务 ${result.task_id} · ` : ''}${result.attempt_id}` :
     result.status === 'collected' ? `结果已收集 · ${result.task_state}` :
     result.status === 'unknown' ? '启动回执未确认，续查同一次尝试' : '等待旧尝试退出核验，可继续查询');
   await state.refresh();
   return result;
+}
+
+function revisedEditor(payload, ctx) {
+  const state = mounted.get(ctx);
+  const task = state?.tasks.find(t => t.id === payload.id);
+  const editor = payload.element?.closest('[data-redo-editor]');
+  const field = editor?.querySelector('[data-redo-goal]');
+  if (!task || !field) throw new Error('请在任务详情中编辑新思路');
+  return {task, editor, field};
 }
 
 export default {
@@ -20,6 +29,7 @@ export default {
   async mount(ctx) {
     const state = {tasks:[], error:null, actions:createWorkshopActions(ctx)};
     mounted.set(ctx, state);
+    const taskDetail = task => renderTaskDetail(task, state.actions.pendingRedo(task.id));
     const renderers = {tasksHTML, taskSummary, taskDetail, taskHTML};
     const previous = new Map(Object.keys(renderers).map(k => [k, ctx.prototype.get(k)]));
     Object.entries(renderers).forEach(([k,v]) => ctx.prototype.set(k,v));
@@ -65,6 +75,21 @@ export default {
   actions: {
     'task:redo': (payload,ctx) => action('redo',payload,ctx),
     'task:collect': (payload,ctx) => action('collect',payload,ctx),
+    'workshop:redo-revised': (payload,ctx) => {
+      const {task, field} = revisedEditor(payload,ctx);
+      const goal = field.value.trim();
+      if (!goal || goal === task.spec.goal.trim()) {
+        ctx.ui.toast(!goal ? '请填写新的任务目标与思路' : '请修改思路，或选择按原任务重派');
+        field.focus();
+        return;
+      }
+      return action('redo',{id:task.id,task_spec:{...task.spec,goal}},ctx);
+    },
+    'workshop:redo-cancel': (payload,ctx) => {
+      const {task, editor, field} = revisedEditor(payload,ctx);
+      field.value = task.spec.goal;
+      editor.open = false;
+    },
     'workshop:refresh': (_payload,ctx) => mounted.get(ctx).refresh(),
   }
 };
