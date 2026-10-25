@@ -1,0 +1,18 @@
+{
+  "scope": "real shell + U25 + Core; fixture Hermes history/identity; no live acceptance",
+  "supplied_lab_head": "e572f160a18501b69c6aaa5c66abc76928da3d4f",
+  "supplied_backend_base": "6c09ec925395ead87fd97c95198a6c34b3db872d",
+  "candidate": "uncommitted scoped files; hashes below identify tested content",
+  "sha256": {
+    "/Users/run176504/Documents/Codex/ui26/U25/web/features/chat_feedback/feature.js": "b42b5bef87eb0e8d789418f53cc551576c023a3c51e2d702be7dcbf22fb06724",
+    "/Users/run176504/Documents/Codex/ui26/U25/server/features/chat_feedback/feature.py": "9ec18cb5ade18b8f93846cbb27d78c8f31d6ef1a92e92aeb860c5010fa1a97d7",
+    "/Users/run176504/Documents/Codex/ui26/U25/.local/backend/core/assisthub_core/chat_feedback.py": "e563a55ce4d43f7f42e51eb1fb1579294781e6f8e5aae0d607b65435b82975de",
+    "/Users/run176504/Documents/Codex/ui26/U25/.local/backend/core/assisthub_core/ui26_schema_chat_feedback.sql": "d28495849ef2ba913c22aa6cc8f2b4e1a8f9c264ef81c1d832ed1309eb5e1ef7",
+    "/Users/run176504/Documents/Codex/ui26/I0/index.html": "8a4c4d8310c7eea75835213524fc9cc09f5b89969b66a0351efd06b82814b828",
+    "/Users/run176504/Documents/Codex/ui26/I0/web/shell/main.js": "d534e9424f22c0b206a6109846ac1e6db58d878d5e3e056e61ffff09ab9b0959",
+    "/Users/run176504/Documents/Codex/ui26/I0/web/shell/runtime.js": "1bf83d47895af70ea7422c8bf0709fa1cc5354c7a2996596a64acddf6e8b57c7",
+    "/Users/run176504/Documents/Codex/ui26/I0/web/shell/prototype.js": "9bc625f37ff983153ec7c2756a07a2e075904c258c158297f99bc5bc8b87741d",
+    "/Users/run176504/Documents/Codex/ui26/I0/server/app.py": "38d774c8fbdc80fff2ea25e6ca05faf19c87caeb740c4cfdfa4f0bf50aeb7573",
+    "/Users/run176504/Documents/Codex/ui26/I0/tools/build-feature-registry.mjs": "bf08f607e82a24752fee1c4036c17e79cbabe2df35c900349702acb0cbe9837d"
+  }
+}
