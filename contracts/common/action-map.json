@@ -1,0 +1,578 @@
+[
+  {
+    "action": "view",
+    "owner": "I0",
+    "source": "document click switch",
+    "fixture_fallback": true
+  },
+  {
+    "action": "orgmode",
+    "owner": "I0",
+    "source": "document click switch",
+    "fixture_fallback": true
+  },
+  {
+    "action": "orgview",
+    "owner": "I0",
+    "source": "document click switch",
+    "fixture_fallback": true
+  },
+  {
+    "action": "og-collab",
+    "owner": "I0",
+    "source": "document click switch",
+    "fixture_fallback": true
+  },
+  {
+    "action": "og-zoom",
+    "owner": "I0",
+    "source": "document click switch",
+    "fixture_fallback": true
+  },
+  {
+    "action": "oseat",
+    "owner": "I0",
+    "source": "document click switch",
+    "fixture_fallback": true
+  },
+  {
+    "action": "org-bg",
+    "owner": "I0",
+    "source": "document click switch",
+    "fixture_fallback": true
+  },
+  {
+    "action": "org-prop",
+    "owner": "I0",
+    "source": "document click switch",
+    "fixture_fallback": true
+  },
+  {
+    "action": "oseat-go",
+    "owner": "I0",
+    "source": "document click switch",
+    "fixture_fallback": true
+  },
+  {
+    "action": "prop",
+    "owner": "U16",
+    "source": "document click switch",
+    "fixture_fallback": true
+  },
+  {
+    "action": "prop-undo",
+    "owner": "U16",
+    "source": "document click switch",
+    "fixture_fallback": true
+  },
+  {
+    "action": "workers",
+    "owner": "I0",
+    "source": "document click switch",
+    "fixture_fallback": true
+  },
+  {
+    "action": "wfilter",
+    "owner": "I0",
+    "source": "document click switch",
+    "fixture_fallback": true
+  },
+  {
+    "action": "flag-ev",
+    "owner": "I0",
+    "source": "document click switch",
+    "fixture_fallback": true
+  },
+  {
+    "action": "flag",
+    "owner": "U21",
+    "source": "document click switch",
+    "fixture_fallback": true
+  },
+  {
+    "action": "flag-undo",
+    "owner": "U21",
+    "source": "document click switch",
+    "fixture_fallback": true
+  },
+  {
+    "action": "pkg",
+    "owner": "I0",
+    "source": "document click switch",
+    "fixture_fallback": true
+  },
+  {
+    "action": "worker",
+    "owner": "I0",
+    "source": "document click switch",
+    "fixture_fallback": true
+  },
+  {
+    "action": "wcollect",
+    "owner": "U18",
+    "source": "document click switch",
+    "fixture_fallback": true
+  },
+  {
+    "action": "wredo",
+    "owner": "U18",
+    "source": "document click switch",
+    "fixture_fallback": true
+  },
+  {
+    "action": "wstop",
+    "owner": "U17",
+    "source": "document click switch",
+    "fixture_fallback": true
+  },
+  {
+    "action": "find",
+    "owner": "I0",
+    "source": "document click switch",
+    "fixture_fallback": true
+  },
+  {
+    "action": "new-group",
+    "owner": "I0",
+    "source": "document click switch",
+    "fixture_fallback": true
+  },
+  {
+    "action": "menu-cancel",
+    "owner": "I0",
+    "source": "document click switch",
+    "fixture_fallback": true
+  },
+  {
+    "action": "create-group",
+    "owner": "U02",
+    "source": "document click switch",
+    "fixture_fallback": true
+  },
+  {
+    "action": "drop-group",
+    "owner": "U02",
+    "source": "document click switch",
+    "fixture_fallback": true
+  },
+  {
+    "action": "theme",
+    "owner": "I0",
+    "source": "document click switch",
+    "fixture_fallback": true
+  },
+  {
+    "action": "drawer",
+    "owner": "I0",
+    "source": "document click switch",
+    "fixture_fallback": true
+  },
+  {
+    "action": "scrim",
+    "owner": "I0",
+    "source": "document click switch",
+    "fixture_fallback": true
+  },
+  {
+    "action": "roster-toggle",
+    "owner": "I0",
+    "source": "document click switch",
+    "fixture_fallback": true
+  },
+  {
+    "action": "panel",
+    "owner": "I0",
+    "source": "document click switch",
+    "fixture_fallback": true
+  },
+  {
+    "action": "panel-close",
+    "owner": "I0",
+    "source": "document click switch",
+    "fixture_fallback": true
+  },
+  {
+    "action": "settings",
+    "owner": "I0",
+    "source": "document click switch",
+    "fixture_fallback": true
+  },
+  {
+    "action": "memory",
+    "owner": "I0",
+    "source": "document click switch",
+    "fixture_fallback": true
+  },
+  {
+    "action": "connect",
+    "owner": "U07",
+    "source": "document click switch",
+    "fixture_fallback": true
+  },
+  {
+    "action": "pref",
+    "owner": "U08",
+    "source": "document click switch",
+    "fixture_fallback": true
+  },
+  {
+    "action": "font",
+    "owner": "I0",
+    "source": "document click switch",
+    "fixture_fallback": true
+  },
+  {
+    "action": "del-mem",
+    "owner": "U05",
+    "source": "document click switch",
+    "fixture_fallback": true
+  },
+  {
+    "action": "add-mem",
+    "owner": "I0",
+    "source": "document click switch",
+    "fixture_fallback": true
+  },
+  {
+    "action": "feed",
+    "owner": "I0",
+    "source": "document click switch",
+    "fixture_fallback": true
+  },
+  {
+    "action": "goal",
+    "owner": "I0",
+    "source": "document click switch",
+    "fixture_fallback": true
+  },
+  {
+    "action": "new-goal",
+    "owner": "I0",
+    "source": "document click switch",
+    "fixture_fallback": true
+  },
+  {
+    "action": "mark-read",
+    "owner": "U24",
+    "source": "document click switch",
+    "fixture_fallback": true
+  },
+  {
+    "action": "track",
+    "owner": "U04",
+    "source": "document click switch",
+    "fixture_fallback": true
+  },
+  {
+    "action": "more-track",
+    "owner": "I0",
+    "source": "document click switch",
+    "fixture_fallback": true
+  },
+  {
+    "action": "more-goals",
+    "owner": "I0",
+    "source": "document click switch",
+    "fixture_fallback": true
+  },
+  {
+    "action": "rate",
+    "owner": "U24",
+    "source": "document click switch",
+    "fixture_fallback": true
+  },
+  {
+    "action": "share",
+    "owner": "U06",
+    "source": "document click switch",
+    "fixture_fallback": true
+  },
+  {
+    "action": "step",
+    "owner": "U23",
+    "source": "document click switch",
+    "fixture_fallback": true
+  },
+  {
+    "action": "push-goal",
+    "owner": "U23",
+    "source": "document click switch",
+    "fixture_fallback": true
+  },
+  {
+    "action": "del-goal",
+    "owner": "U23",
+    "source": "document click switch",
+    "fixture_fallback": true
+  },
+  {
+    "action": "restore-goal",
+    "owner": "U23",
+    "source": "document click switch",
+    "fixture_fallback": true
+  },
+  {
+    "action": "save-goal",
+    "owner": "U23",
+    "source": "document click switch",
+    "fixture_fallback": true
+  },
+  {
+    "action": "mic",
+    "owner": "U10",
+    "source": "document click switch",
+    "fixture_fallback": true
+  },
+  {
+    "action": "stop-rec",
+    "owner": "U10",
+    "source": "document click switch",
+    "fixture_fallback": true
+  },
+  {
+    "action": "pick-file",
+    "owner": "I0",
+    "source": "document click switch",
+    "fixture_fallback": true
+  },
+  {
+    "action": "pick-img",
+    "owner": "I0",
+    "source": "document click switch",
+    "fixture_fallback": true
+  },
+  {
+    "action": "quote",
+    "owner": "I0",
+    "source": "document click switch",
+    "fixture_fallback": true
+  },
+  {
+    "action": "quote-one",
+    "owner": "I0",
+    "source": "document click switch",
+    "fixture_fallback": true
+  },
+  {
+    "action": "unattach",
+    "owner": "I0",
+    "source": "document click switch",
+    "fixture_fallback": true
+  },
+  {
+    "action": "m-quote",
+    "owner": "I0",
+    "source": "document click switch",
+    "fixture_fallback": true
+  },
+  {
+    "action": "m-copy",
+    "owner": "I0",
+    "source": "document click switch",
+    "fixture_fallback": true
+  },
+  {
+    "action": "m-src",
+    "owner": "I0",
+    "source": "document click switch",
+    "fixture_fallback": true
+  },
+  {
+    "action": "gu-tab",
+    "owner": "I0",
+    "source": "document click switch",
+    "fixture_fallback": true
+  },
+  {
+    "action": "gu-pick",
+    "owner": "U14",
+    "source": "document click switch",
+    "fixture_fallback": true
+  },
+  {
+    "action": "gu-tick",
+    "owner": "U14",
+    "source": "document click switch",
+    "fixture_fallback": true
+  },
+  {
+    "action": "gu-btn",
+    "owner": "U14",
+    "source": "document click switch",
+    "fixture_fallback": true
+  },
+  {
+    "action": "m-rate",
+    "owner": "U25",
+    "source": "document click switch",
+    "fixture_fallback": true
+  },
+  {
+    "action": "nk",
+    "owner": "I0",
+    "source": "document click switch",
+    "fixture_fallback": true
+  },
+  {
+    "action": "create-side",
+    "owner": "U02",
+    "source": "document click switch",
+    "fixture_fallback": true
+  },
+  {
+    "action": "drop-side",
+    "owner": "U02",
+    "source": "document click switch",
+    "fixture_fallback": true
+  },
+  {
+    "action": "sub-back",
+    "owner": "I0",
+    "source": "document click switch",
+    "fixture_fallback": true
+  },
+  {
+    "action": "pools",
+    "owner": "I0",
+    "source": "document click switch",
+    "fixture_fallback": true
+  },
+  {
+    "action": "tdetail",
+    "owner": "I0",
+    "source": "document click switch",
+    "fixture_fallback": true
+  },
+  {
+    "action": "hold",
+    "owner": "U17",
+    "source": "document click switch",
+    "fixture_fallback": true
+  },
+  {
+    "action": "manage-members",
+    "owner": "I0",
+    "source": "document click switch",
+    "fixture_fallback": true
+  },
+  {
+    "action": "art",
+    "owner": "I0",
+    "source": "document click switch",
+    "fixture_fallback": true
+  },
+  {
+    "action": "routine",
+    "owner": "U22",
+    "source": "document click switch",
+    "fixture_fallback": true
+  },
+  {
+    "action": "member",
+    "owner": "U02",
+    "source": "document click switch",
+    "fixture_fallback": true
+  },
+  {
+    "action": "task",
+    "owner": "U18/U19/U20",
+    "source": "document click switch",
+    "fixture_fallback": true
+  },
+  {
+    "action": "decide",
+    "owner": "U11",
+    "source": "document click switch",
+    "fixture_fallback": true
+  },
+  {
+    "action": "undo",
+    "owner": "U11",
+    "source": "document click switch",
+    "fixture_fallback": true
+  },
+  {
+    "action": "guard",
+    "owner": "U22",
+    "source": "document click switch",
+    "fixture_fallback": true
+  },
+  {
+    "action": "guard-undo",
+    "owner": "U22",
+    "source": "document click switch",
+    "fixture_fallback": true
+  },
+  {
+    "action": "mention-menu",
+    "owner": "I0",
+    "source": "document click switch",
+    "fixture_fallback": true
+  },
+  {
+    "action": "mention",
+    "owner": "I0",
+    "source": "document click switch",
+    "fixture_fallback": true
+  },
+  {
+    "action": "chat:send",
+    "owner": "U01",
+    "source": "non-click event bridge",
+    "fixture_fallback": true
+  },
+  {
+    "action": "attachments:file",
+    "owner": "U09",
+    "source": "non-click event bridge",
+    "fixture_fallback": true
+  },
+  {
+    "action": "attachments:image",
+    "owner": "U09",
+    "source": "non-click event bridge",
+    "fixture_fallback": true
+  },
+  {
+    "action": "goal:add-step",
+    "owner": "U23",
+    "source": "non-click event bridge",
+    "fixture_fallback": true
+  },
+  {
+    "action": "gu:slider",
+    "owner": "U14",
+    "source": "non-click event bridge",
+    "fixture_fallback": true
+  },
+  {
+    "action": "task:redo",
+    "owner": "U18",
+    "source": "task[data-v=redo] (resolved alias)",
+    "fixture_fallback": false
+  },
+  {
+    "action": "task:collect",
+    "owner": "U18",
+    "source": "task[data-v=collect] (resolved alias)",
+    "fixture_fallback": false
+  },
+  {
+    "action": "task:accept",
+    "owner": "U19",
+    "source": "task[data-v=accept] (resolved alias)",
+    "fixture_fallback": false
+  },
+  {
+    "action": "task:deliver",
+    "owner": "U20",
+    "source": "task[data-v=deliver] (resolved alias)",
+    "fixture_fallback": false
+  },
+  {
+    "action": "task:nudge",
+    "owner": "U18",
+    "source": "task[data-v=nudge] (resolved alias)",
+    "fixture_fallback": false
+  }
+]

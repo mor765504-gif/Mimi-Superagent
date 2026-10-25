@@ -1,0 +1,13 @@
+{
+  "name": "ui26-native-shell",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node tools/build-feature-registry.mjs",
+    "start": "python3 server/app.py",
+    "start:fixture": "python3 server/app.py --fixture --port 18261",
+    "test": "node --test tests/integration/i0/*.test.mjs && python3 -m unittest discover -s tests/integration/i0 -p 'test_*.py'",
+    "test:browser": "node tests/integration/i0/browser-check.mjs"
+  }
+}

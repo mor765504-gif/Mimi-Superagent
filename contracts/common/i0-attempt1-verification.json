@@ -1,0 +1,82 @@
+{
+  "status": "PASS",
+  "stage": "I0_local_implementation_verification",
+  "environment": {
+    "system": "macOS-15.3.1-arm64-arm-64bit",
+    "python": "3.9.6",
+    "node": "v26.10.0",
+    "browser": "isolated local Google Chrome headless; 1440x1000 and 390x844"
+  },
+  "source": "6f53951dc4fe13293dab06bc362a692050f548e8",
+  "source_sha256": "9e48b7af8cb51e8bbcd60936c38aa583cf215656e9c4c6c7dca4899790e6a072",
+  "candidate": "scoped workspace files; Git intentionally not invoked",
+  "commands": [
+    {
+      "command": "npm run build",
+      "exit_status": 0,
+      "actual": "Generated registry with zero current producer entries"
+    },
+    {
+      "command": "npm test",
+      "exit_status": 0,
+      "actual": "7 Node checks and 10 Python integration checks",
+      "evidence": ".local/tests-i0-final.log"
+    },
+    {
+      "command": "UI26_PROTOTYPE_SOURCE=/Users/run176504/Documents/Codex/ui26/sources/workshop-panel.html npm run test:browser",
+      "exit_status": 0,
+      "actual": "14 isolated browser checks; no uncaught exceptions",
+      "evidence": ".local/i0-browser/report.json"
+    }
+  ],
+  "visual_comparison": {
+    "status": "PASS",
+    "scope": "1440x1000 Chrome; optional fonts blocked; animations disabled; difference confined to mode-label rectangle",
+    "changed_pixels": 989,
+    "total_pixels": 1440000,
+    "bbox": [
+      633,
+      23,
+      807,
+      34
+    ]
+  },
+  "running_hosts": {
+    "normal": "http://127.0.0.1:18260",
+    "fixture": "http://127.0.0.1:18261",
+    "context_observed": "200; anonymous identity; features=[]; fixture flag differs explicitly"
+  },
+  "independent_acceptance": "Not performed; C0 must arrange gpt-6-luna high acceptance",
+  "live_acceptance": "Not performed; no domain backend configured or called",
+  "remaining": [
+    "U07 verified host auth/profile and backend facts",
+    "U01 real chat/session/SSE; U13 renderer; U14 actions",
+    "Remaining producers and real Today/panel composition at I0 integration",
+    "C0 Git publication and independent/browser/live acceptance"
+  ],
+  "file_hashes": {
+    "index.html": "8a4c4d8310c7eea75835213524fc9cc09f5b89969b66a0351efd06b82814b828",
+    "package.json": "3a0b2301aa0527a2bca57a1d4e854dd58727e924802a5c147a6c10d39fd32a95",
+    "package-lock.json": "f94d24e1c0323bb9cc88ee39cac8bc293a59f142faba4cac386e8b8c1f068d8f",
+    "tools/build-feature-registry.mjs": "bf08f607e82a24752fee1c4036c17e79cbabe2df35c900349702acb0cbe9837d",
+    "server/app.py": "38d774c8fbdc80fff2ea25e6ca05faf19c87caeb740c4cfdfa4f0bf50aeb7573",
+    "server/auth/context.py": "04211a886b5f739e29e522bb723fdf751a7a7c802c954b413b301a2268c2ab4d",
+    "server/shared/transport.py": "74e9e33f519ee45eba9c977222d5787b87a9227c2ac247e50979f4effde21da4",
+    "web/shared/http.js": "d651386ddc7b8324fcda10c3d1ed1ebf68de7c4e5f32cdcf9c964798dd72bcc2",
+    "web/shared/ui/events.js": "977d7d3304447aefd678e3b5a173b5ebcfd99fc206a25f946b5439da900984a2",
+    "web/styles/base.css": "aa8bfbc3e3f296a65122227eb6e64253d01108b027d98f473a0a4fde81e3d279",
+    "web/shell/action-map.js": "63aa19623197161f0c36657b4a9f399dca9b971f81ead680350abaaa1e7a6be3",
+    "web/shell/feature-registry.generated.js": "83e72d2709b71c554c0aa7cd6d5e6d1f251d45d8a31766b5a500468cba87f2c9",
+    "web/shell/import-manifest.json": "f54aebe28d0480469a7427e1e6063625e78db1de77dc6541487ccc4faa18a668",
+    "web/shell/main.js": "d534e9424f22c0b206a6109846ac1e6db58d878d5e3e056e61ffff09ab9b0959",
+    "web/shell/prototype.js": "9bc625f37ff983153ec7c2756a07a2e075904c258c158297f99bc5bc8b87741d",
+    "web/shell/runtime.js": "9add97365d6b723c85b20144b209d16a2a12217df6d57a7054b9f8ac584b87e5",
+    "tests/integration/i0/browser-check.mjs": "b5aa9e80f3b32494ac351eab76f1669b21d0e3d51dd42ab1afe7971f6c3d6f93",
+    "tests/integration/i0/import.test.mjs": "e92d16f88a6b9c95df4f0528e49b6fb87f45b567572631ab776445c3ee327f2c",
+    "tests/integration/i0/runtime.test.mjs": "a135c22359d1c7abc17bc766fb3c146c6b4b11059050726314699b940b015fd1",
+    "tests/integration/i0/test_host.py": "d8004a6af26ea3ec8cb9c56925ac587d37621d02f117dfe00ca688b30bb865f1",
+    "contracts/common/mount-v1.md": "df2d6bb9473db8d46e39854f6a408ad15eff076599ba7cf49f4260565a6c270c",
+    "contracts/common/integration-map.md": "692cf23519911343302518f395fc411cb327c4ded743093c641e93b32f2172f3",
+    "contracts/common/action-map.json": "c696b14e7a4cd2ead09a34e25b353b4ce5918db249cc5852b09f0659794c841f"
+  }
+}
