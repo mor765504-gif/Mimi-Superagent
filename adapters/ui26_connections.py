@@ -273,7 +273,7 @@ class WecomSource(Source):
 class ConnectionService:
     """Called inside Core's trusted service host, never opens a second Core writer.
 
-    grants: {(principal, profile): {source: {'read','connect','disconnect'}}}.
+    grants: {(principal, profile): {source: {'read','connect','disconnect','receive',...}}}.
     sources: {(principal, profile): {source: concrete Source}}. Source scope never
     crosses owner/profile. read_binding is the guarded consumer entry.
     """
@@ -474,10 +474,12 @@ class ConnectionService:
     def read_binding(self, identity, source, *, permission='read', session_id=None):
         """Consumer gate: resolves host object only after current authorization/readback.
 
+        The requested permission needs both a current host grant and an observed
+        provider capability; neither grants the other.
         Existing autonomous readers must be wired here by their owner; this gate
         makes no claim to have revoked access in any other consumer or channel.
         """
-        scope = self._scope(identity, source)
+        scope = self._scope(identity, source, operation=permission)
         if session_id is not None and session_id not in (identity.get('allowed_sessions') or []):
             raise ConnectionError('session_permission_denied', 403)
         with self.store._lock:
