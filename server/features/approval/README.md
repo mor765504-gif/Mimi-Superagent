@@ -21,3 +21,11 @@ The companion NativeHermesApproval uses actual native `/v1/runs/{id}/approval`
 with `{choice,request_id}`, `/stop`, and GET run; no invented Hermes undo endpoint.
 Cancellation/compensation is implemented in the Core-owned authority, not Hermes.
 See `tests/features/approval/I0-INTEGRATION.md` for mandatory execution wiring.
+
+Attempt 3 adds concrete pinned native terminal guard/effect wiring in the owned
+companion patch. Runs does not provide a native message_id: the native enrollment
+uses session/run/request/approval mapping plus `card_correlation_id` and the
+legacy UI message slot explicitly labelled `message_id_source='ui_only'`.
+Native-managed deadlines and expiry follow the actual waiter, including its
+first-settlement race. See `tests/features/approval/U11-a3.md` for executed native
+methods, bounded evidence and remaining combined-host/live limits.

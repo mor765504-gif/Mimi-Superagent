@@ -15,9 +15,10 @@ const banner=document.createElement('p');banner.textContent='U11 隔离 Core 应
 const wait=async predicate=>{const until=Date.now()+5000;while(!predicate()){if(Date.now()>until)throw new Error('Browser condition timeout');await new Promise(r=>setTimeout(r,20));}};
 const card=id=>document.querySelector(`[data-approval-id="${id}"]`);
 function assert(value,label){if(!value)throw new Error(label);checks.push({status:'PASS',label});}
-window.smoke={checks,ready:false};
+window.smoke={checks,ready:false,bindings:[],receipts:[]};
 try {
  await wait(()=>card('a1')&&card('a3'));
+ window.smoke.bindings=(await http('/api/features/approval/items?session_id=s1')).items.map(({approval_id,session_id,run_id,request_id,message_id})=>({approval_id,session_id,run_id,request_id,message_id}));
  assert(card('a3').textContent.includes('已过期，未执行'),'expired is not executed');
  const approve=card('a1').querySelector('[data-act="decide"][data-v="once"]');approve.click();approve.click();
  await wait(()=>card('a1').textContent.includes('已授权'));
@@ -26,7 +27,10 @@ try {
  await http('/api/test/execute',{method:'POST',body:{approval_id:'a1'}});
  evidence=await http('/api/test/evidence');assert(evidence.effects.length===0,'cancelled action cannot execute');
  card('a2').querySelector('[data-act="decide"][data-v="once"]').click();await wait(()=>card('a2').textContent.includes('已授权'));
- await http('/api/test/execute',{method:'POST',body:{approval_id:'a2'}});
+ const executed=await http('/api/test/execute',{method:'POST',body:{approval_id:'a2'}});
+ evidence=await http('/api/test/evidence');
+ assert(evidence.effect_details.some(x=>x.name==='effect2'&&x.content==='approved effect'),'actual isolated effect file readback');
+ window.smoke.receipts.push({approval_id:executed.approval_id,session_id:executed.session_id,run_id:executed.run_id,request_id:executed.request_id,receipt:executed.receipt,effect_readback:evidence.effect_details});
  card('a2').querySelector('[data-act="approval-refresh"]').click();await wait(()=>card('a2').textContent.includes('已完成'));
  card('a2').querySelector('[data-act="undo"]').click();await wait(()=>card('a2').textContent.includes('补偿已完成'));
  evidence=await http('/api/test/evidence');assert(evidence.effects.length===0&&card('a2').textContent.includes('原执行记录保留'),'compensation removes isolated effect and preserves execution fact');

@@ -1,0 +1,87 @@
+[
+  {
+    "stage": "original_frontend",
+    "status": "PASS",
+    "command": [
+      "node",
+      "--test",
+      "tests/features/approval/approval.test.mjs"
+    ],
+    "cwd": "/Users/run176504/Documents/Codex/ui26/U11",
+    "exit_status": 0,
+    "evidence_level": "original controller assertions",
+    "output": "tests/features/approval/a2-node.txt"
+  },
+  {
+    "stage": "original_adapter",
+    "status": "PASS",
+    "command": [
+      "/Library/Developer/CommandLineTools/usr/bin/python3",
+      "-m",
+      "unittest",
+      "discover",
+      "-s",
+      "tests/features/approval",
+      "-p",
+      "test_*.py"
+    ],
+    "cwd": "/Users/run176504/Documents/Codex/ui26/U11",
+    "exit_status": 0,
+    "evidence_level": "original host/adapter assertions",
+    "output": "tests/features/approval/a2-adapter.txt"
+  },
+  {
+    "stage": "approval_lifecycle_and_native_source",
+    "status": "PASS",
+    "command": [
+      "/Library/Developer/CommandLineTools/usr/bin/python3",
+      "-m",
+      "unittest",
+      "discover",
+      "-s",
+      ".local/backend/tests/ui26/approval",
+      "-p",
+      "test_*.py"
+    ],
+    "cwd": "/Users/run176504/Documents/Codex/ui26/U11",
+    "exit_status": 0,
+    "evidence_level": "original authority lifecycle + exact extracted native producer/route; real Core temporary Store; missing native tool guard wait is a double",
+    "output": "tests/features/approval/a2-backend.txt"
+  },
+  {
+    "stage": "original_core",
+    "status": "PASS",
+    "command": [
+      "/Library/Developer/CommandLineTools/usr/bin/python3",
+      "-m",
+      "unittest",
+      "discover",
+      "-s",
+      ".local/backend/core/tests",
+      "-p",
+      "test_ui26_approval.py"
+    ],
+    "cwd": "/Users/run176504/Documents/Codex/ui26/U11",
+    "exit_status": 0,
+    "evidence_level": "original real Core persistence/race assertions",
+    "output": "tests/features/approval/a2-core.txt"
+  },
+  {
+    "stage": "original_localization",
+    "status": "PASS",
+    "command": [
+      "/Library/Developer/CommandLineTools/usr/bin/python3",
+      "-m",
+      "unittest",
+      "discover",
+      "-s",
+      "adapters/tests",
+      "-p",
+      "test_hermes_approval_patch.py"
+    ],
+    "cwd": "/Users/run176504/Documents/Codex/ui26/U11/.local/backend",
+    "exit_status": 0,
+    "evidence_level": "original patch anchor assertions",
+    "output": "tests/features/approval/a2-localization.txt"
+  }
+]

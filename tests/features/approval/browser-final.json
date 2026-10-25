@@ -1,0 +1,127 @@
+{
+  "status": "PASS",
+  "stage": "isolated_browser_final",
+  "baseline": {
+    "lab": "c724f6d70c9d3811d903895c9d64fcac80901e32",
+    "backend": "a48b58345f87e23e61235503863351ebf75a858c"
+  },
+  "evidence_level": "actual shell/U11/Core temp DB/file effects; Hermes protocol fixture",
+  "smoke": {
+    "checks": [
+      {
+        "status": "PASS",
+        "label": "expired is not executed"
+      },
+      {
+        "status": "PASS",
+        "label": "duplicate clicks authorize once without claiming execution"
+      },
+      {
+        "status": "PASS",
+        "label": "cancelled action cannot execute"
+      },
+      {
+        "status": "PASS",
+        "label": "actual isolated effect file readback"
+      },
+      {
+        "status": "PASS",
+        "label": "compensation removes isolated effect and preserves execution fact"
+      },
+      {
+        "status": "PASS",
+        "label": "stop targets the original native run"
+      },
+      {
+        "status": "PASS",
+        "label": "native success fixture text is replaced"
+      }
+    ],
+    "ready": true,
+    "bindings": [
+      {
+        "approval_id": "a1",
+        "session_id": "s1",
+        "run_id": "r1",
+        "request_id": "q1",
+        "message_id": "m1"
+      },
+      {
+        "approval_id": "a2",
+        "session_id": "s1",
+        "run_id": "r1",
+        "request_id": "q2",
+        "message_id": "m2"
+      },
+      {
+        "approval_id": "a3",
+        "session_id": "s1",
+        "run_id": "r1",
+        "request_id": "q3",
+        "message_id": "m3"
+      }
+    ],
+    "receipts": [
+      {
+        "approval_id": "a2",
+        "session_id": "s1",
+        "run_id": "r1",
+        "request_id": "q2",
+        "receipt": {
+          "receipt_id": "effect2",
+          "detail": "isolated file written",
+          "status": "succeeded"
+        },
+        "effect_readback": [
+          {
+            "name": "effect2",
+            "content": "approved effect"
+          }
+        ]
+      }
+    ],
+    "status": "PASS"
+  },
+  "evidence": {
+    "calls": [
+      {
+        "path": "/v1/runs/r1/approval",
+        "method": "POST",
+        "body": {
+          "choice": "once",
+          "request_id": "q1"
+        }
+      },
+      {
+        "path": "/v1/runs/r1/approval",
+        "method": "POST",
+        "body": {
+          "choice": "once",
+          "request_id": "q2"
+        }
+      },
+      {
+        "path": "/v1/runs/r1/stop",
+        "method": "POST",
+        "body": {}
+      }
+    ],
+    "effects": [],
+    "effect_details": []
+  },
+  "cards": [
+    {
+      "id": "a1",
+      "text": "隔离文件动作 1期限：10/26/2026, 2:23:58 AM已撤回，未执行撤销停止刷新状态执行前撤回；执行门已关闭"
+    },
+    {
+      "id": "a2",
+      "text": "隔离文件动作 2期限：10/26/2026, 2:23:58 AM已完成；补偿已完成，原执行记录保留；正在停止原运行撤销停止刷新状态动作回执：effect2 · isolated file writtenisolated file removed"
+    },
+    {
+      "id": "a3",
+      "text": "隔离文件动作 3期限：10/26/2026, 2:18:57 AM已过期，未执行撤销停止刷新状态"
+    }
+  ],
+  "exceptions": []
+}
