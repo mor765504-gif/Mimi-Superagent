@@ -1,0 +1,169 @@
+// U16: native organization presentation, Core-backed proposals and call evidence.
+const mounted = new WeakMap();
+const esc = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const state = ctx => { const s=mounted.get(ctx); if(!s) throw new Error('Actual organization is not mounted'); return s; };
+const actual = ctx => ctx.prototype.get('view')==='org' && ctx.prototype.get('orgMode')==='actual';
+const slot = (ctx,id) => ctx.root.querySelector(`#${id}`) || ctx.slots[id];
+const count = (data,id) => data?.history.seat_totals?.find(c=>c.seat_id===id)?.count ?? data?.history.counts.filter(c=>c.seat_id===id).reduce((sum,c)=>sum+c.count,0) ?? 0;
+const temps = (data,id) => data?.history.current.runs.filter(r=>r.spawned_by===id && (r.kind==='temporary' || r.seat_id!==id)).length ?? 0;
+const name = (data,id) => data?.seats.find(s=>s.id===id)?.name || id || '未归属';
+const mismatch = (data,id) => {const seat=data?.seats.find(s=>s.id===id);return seat?data.history.counts.filter(c=>c.seat_id===id && c.count>=5 && ![seat.parent,...(seat.called_via||[])].includes(c.caller_seat_id)):[];};
+
+export function coverageHTML(data) {
+  const h=data.history,c=h.coverage;
+  const scope=c.complete?'完整观察':c.ratio==null?'覆盖未知':`部分观察 ${(c.ratio*100).toFixed(1)}%`;
+  return `<div class="ro" data-org-coverage><p>当前协作 · ${esc(h.current.source)} · ${esc(h.current.as_of)}<br>读取文件更新 ${esc(h.current.file_updated_at)} · 仅已观察运行记录，非完整当前宿主清单</p>`+
+    `<p>30 天调用 · [${esc(h.window_start)}, ${esc(h.window_end)}) · ${esc(h.timezone)}<br>${esc(scope)} · 同步 ${esc(c.synced_at || '未知')} · 来源 ${esc(h.source.id)}<br>稳定 run_id + call_id 去重；临时 agent 归入 spawned_by。未归属 ${h.unassigned.reduce((a,c)=>a+(c.count || 1),0)} 次；不可计数记录 ${h.diagnostics.length} 条。</p>`+
+    c.intervals.map(i=>`<p>${esc(i.start)} → ${esc(i.end)} · ${esc(i.evidence_ref)}</p>`).join('')+'</div>';
+}
+
+export function graphLayout(data, vertical, collab) {
+  const nodes=new Map(), links=[], seats=data.seats;
+  const byId=new Map(seats.map(s=>[s.id,s])); let index=0,leaf=0;
+  const visit=(seat,depth,seen=new Set())=>{
+    if(nodes.has(seat.id)||seen.has(seat.id))return;
+    const node={id:seat.id,label:seat.name,kind:seat.layer,role:seat.purpose || '',temps:temps(data,seat.id),x:vertical?depth*64:0,y:vertical?index++*90:depth*196};
+    nodes.set(seat.id,node);
+    const children=seats.filter(s=>s.parent===seat.id); children.forEach(s=>visit(s,depth+1,new Set([...seen,seat.id])));
+    if(!vertical)node.x=children.length?children.reduce((a,s)=>a+nodes.get(s.id).x,0)/children.length:leaf++*144;
+  };
+  seats.filter(s=>!byId.has(s.parent)).forEach(s=>visit(s,0));seats.forEach(s=>visit(s,0));
+  const seen=new Set(),add=(a,b,cls,n=0)=>{if(a===b||!nodes.has(a)||!nodes.has(b))return;const key=`${a}/${b}/${cls}`;if(seen.has(key))return;seen.add(key);links.push({s:a,t:b,cls,count:n});};
+  // The current graph uses only current run evidence; 30-day counts animate
+  // separate optional links, labelled as historical rather than current runs.
+  data.history.current.runs.forEach(r=>add(r.spawned_by,byId.has(r.seat_id)?r.seat_id:r.spawned_by,'p'));
+  if(collab){
+    data.history.counts.forEach(c=>add(c.caller_seat_id,c.seat_id,mismatch(data,c.seat_id).includes(c)?'off':'v',c.count));
+    seats.forEach(s=>{if(s.parent)add(s.parent,s.id,'g');});
+  }
+  return {nodes,links,vh:Math.max(0,(index-1)*90),caps:[],boxes:[],bands:[]};
+}
+
+function proposals(ctx) {
+  const s=state(ctx); if(!s.data)return '';
+  // Keep the fixed propsHTML renderer and original prop/prop-undo controls.
+  const html=ctx.prototype.call('propsHTML');
+  const receipts=s.data.decisions.map(d=>`<div class="ro" style="overflow-wrap:anywhere" data-decision-ref="${esc(d.decision_ref)}">${esc(d.decision_ref)} · v${d.revision} · ${esc(d.state)}${d.correction_of?` · 更正 ${esc(d.correction_of)}`:''}<br>${esc(d.before_version)} → ${esc(d.after_version)}</div>`).join('');
+  return html.replace('模型对照登记表和 30 天调用记录写的','对照登记表和有来源的调用证据提出')+receipts;
+}
+function mark(ctx,seat,size=24) {
+  // Native mascot and icon renderer, with concrete seat object (no sample ID).
+  const groups=ctx.prototype.get('GROUPS');
+  return ctx.prototype.call('seatMark',seat.id==='build'&&!groups.length?{...seat,id:'generic'}:seat,size);
+}
+function row(ctx,seat) {
+  const d=state(ctx).data,n=count(d,seat.id),off=mismatch(d,seat.id);
+  return `<button class="orow ${ctx.prototype.get('orgSel')===seat.id?'sel':''}" data-act="oseat" data-id="${esc(seat.id)}"><span class="om">${mark(ctx,seat)}</span><span class="ot"><b>${esc(seat.name)}</b><span class="opur">${esc(seat.purpose || '')}</span><span class="ometa"><i>${esc(seat.id)}</i><i>${temps(d,seat.id)} 个临时在跑</i>${off.map(c=>`<i class="offtag">${esc(name(d,c.caller_seat_id))}常叫 · 未登记</i>`).join('')}</span></span><span class="ou"><b>${n}<small>次已观察</small></b></span></button>`;
+}
+function viewHTML(ctx) {
+  const s=state(ctx),graph=ctx.prototype.get('orgView')==='graph';
+  const tabs=`<div class="seg oseg2" role="tablist"><button role="tab" data-act="orgview" data-id="graph" aria-selected="${graph}">图谱</button><button role="tab" data-act="orgview" data-id="list" aria-selected="${!graph}">列表</button></div>`;
+  const error=s.error?`<p class="ro" role="alert">${esc(s.error.message)} · ${esc(s.error.code || 'READ_FAILED')}</p>`:'';
+  return `<div class="org">${tabs}<button data-act="org-actual-refresh">刷新实际协作</button>${error}`+(s.data?
+    `${s.data.source.kind==='fixture'?'<p class="ro">FIXTURE · 非 live</p>':''}${coverageHTML(s.data)}`+
+    (graph && s.data.seats.length?ctx.prototype.call('graphHTML')+'<div class="oglegend"><span><i class="lk p"></i>当前运行派生关系</span><span><i class="lk v"></i>协作开关显示 30 天历史调用</span><span><i class="lk g"></i>正式组织参照</span></div>':`<div class="ocols"><div class="ocol"><div class="otree">${s.data.seats.map(seat=>row(ctx,seat)).join('')}</div></div></div>`)+proposals(ctx):'<p class="ro">实际协作尚未连接；未使用样例数据。</p>')+'</div>';
+}
+function panel(ctx,element) {
+  if(!actual(ctx))return;
+  const s=state(ctx),seat=s.data?.seats.find(x=>x.id===ctx.prototype.get('orgSel'));
+  const body=element||slot(ctx,'p-body'),title=slot(ctx,'p-title');
+  if(title)title.textContent=seat?.name || '实际协作';
+  if(!body)return;
+  if(!s.data){body.innerHTML='<p class="ro">实际协作尚未连接</p>';return;}
+  const d=s.data,h=d.history;
+  const evidence=h.counts.filter(c=>!seat||c.seat_id===seat.id);
+  body.innerHTML=(seat?`<div class="d-title">${esc(seat.purpose || seat.name)}</div>`:'')+
+    `<div class="ostat"><div><b>${seat?count(d,seat.id):(h.seat_totals || h.counts).reduce((a,c)=>a+c.count,0)}</b><span>30 天已观察调用</span></div><div><b>${seat?temps(d,seat.id):h.current.runs.length}</b><span>当前运行记录</span></div></div>`+
+    coverageHTML(d)+
+    `<div class="d-h">和登记表不一致</div>${(seat?mismatch(d,seat.id):d.seats.flatMap(x=>mismatch(d,x.id))).map(c=>`<div class="kv"><span>${esc(name(d,c.caller_seat_id))} → ${esc(name(d,c.seat_id))}</span><b>${c.count} 次</b></div>`).join('')}`+
+    `<div class="d-h">调用证据</div>${evidence.map(c=>`<details><summary>${esc(name(d,c.caller_seat_id))} → ${esc(name(d,c.seat_id))} · ${c.count} 次</summary>${c.evidence.map(e=>`<p class="ro">${esc(e.run_id)} / ${esc(e.call_id)} · ${esc(e.occurred_at || `${e.interval_start} → ${e.interval_end}`)} · ${e.count || 1} 次 · ${esc(e.evidence_ref)}</p>`).join('')}</details>`).join('')}`+
+    `<div class="d-h">未归属</div>${h.unassigned.map(c=>`<p class="ro">${esc(c.run_id)} / ${esc(c.call_id)} · ${esc(c.unassigned_reason || '身份未知')} · ${esc(c.evidence_ref)}</p>`).join('')}`;
+}
+function modeTabs(ctx) {
+  if(ctx.prototype.get('view')!=='org')return;
+  const thread=slot(ctx,'thread');if(!thread||thread.querySelector('.org-tabs'))return;
+  const mode=ctx.prototype.get('orgMode');
+  thread.insertAdjacentHTML('afterbegin',`<div class="org-tabs"><button data-act="orgmode" data-id="formal" aria-pressed="${mode==='formal'}">正式组织</button><button data-act="orgmode" data-id="actual" aria-pressed="${mode==='actual'}">实际协作</button></div>`);
+}
+function render(ctx) {
+  if(!actual(ctx)){modeTabs(ctx);return;}
+  const thread=slot(ctx,'thread');if(thread)thread.innerHTML=viewHTML(ctx);
+  if(state(ctx).data?.seats.length && ctx.prototype.get('orgView')==='graph')ctx.prototype.call('graphMount');
+  panel(ctx);modeTabs(ctx);
+}
+function ingest(ctx,data) {
+  if(data.contract_version!=='org_actual.v1'||!Array.isArray(data.seats)||!Array.isArray(data.proposals)||!Array.isArray(data.history?.counts))throw new Error('实际协作契约不匹配');
+  if((data.source.kind==='fixture'||data.history.source.kind==='fixture')&&!ctx.fixture)throw new Error('真实模式拒绝 fixture 数据');
+  const s=state(ctx);s.data=data;s.error=null;
+  // These are U16-owned compatibility projections, never the authority. U15
+  // owns SEATS; mutation emits a readback event rather than writing its state.
+  ctx.prototype.set('CALLS',data.history.counts.map(c=>[c.caller_seat_id,c.seat_id,c.count]));
+  ctx.prototype.set('PROPOSALS',data.proposals.map(p=>({id:p.proposal_id,seat:p.seat_id,kind:p.kind || '组织建议',text:p.text,
+    info:!p.operations.length,st:p.status==='open'?null:p.status==='rejected'?'no':'ok'})));
+}
+async function refresh(ctx,{throwErrors=false,force=false}={}) {
+  const s=state(ctx);if(s.busy.size&&!force){s.refreshQueued=true;return;}const token=++s.request;
+  try {const data=await ctx.http('/api/features/org_actual/snapshot');if(s.disposed||token!==s.request)return;ingest(ctx,data);}
+  catch(error){if(s.disposed||token!==s.request)return;s.error=error;s.data=null;ctx.prototype.set('CALLS',[]);ctx.prototype.set('PROPOSALS',[]);if(throwErrors){render(ctx);throw error;}}
+  render(ctx);
+}
+async function decide(payload,ctx,undo=false) {
+  const s=state(ctx),id=payload.id || payload.args?.[0];
+  if(s.busy.has(id))throw new Error('此建议正在写回，请等待回执');
+  const p=s.data?.proposals.find(p=>p.proposal_id===id);if(!p)throw new Error('建议已变更，请刷新');
+  const value=payload.value ?? payload.dataset?.v ?? payload.args?.[1];
+  const choice=undo?'undo':value==='ok'?'accept':value==='no'?'reject':null;if(!choice)throw new Error('未知组织决定');
+  if(!ctx.auth.authenticated||!ctx.auth.principal)throw new Error('可信宿主身份尚未连接');
+  const signature=JSON.stringify([id,choice,p.revision,s.data.registry_version]);
+  // Retain key after transport failure so a real retry replays the same intent.
+  let pending=s.pending.get(id);if(pending?.signature!==signature){pending={signature,key:globalThis.crypto.randomUUID()};s.pending.set(id,pending);}
+  const token=++s.request;s.busy.add(id);
+  try {
+    const data=await ctx.http('/api/features/org_actual/decisions',{method:'POST',body:{proposal_id:id,choice,
+      expected_version:p.revision,expected_registry_version:s.data.registry_version,request_key:pending.key}});
+    if(!s.disposed&&token===s.request){ingest(ctx,data);s.pending.delete(id);ctx.emit('org:registry-changed',{registry_version:data.registry_version,decision_ref:data.receipt.decision_ref});render(ctx);}
+    return data.receipt;
+  }catch(error){
+    if(!s.disposed){s.error=error;if(error.status===409){s.pending.delete(id);await refresh(ctx,{force:true});s.error=error;}render(ctx);}
+    throw error;
+  }finally{s.busy.delete(id);if(!s.busy.size&&s.refreshQueued){s.refreshQueued=false;await refresh(ctx);}}
+}
+
+export default {
+  id:'org_actual',
+  async mount(ctx) {
+    const s={data:null,error:null,request:0,disposed:false,busy:new Set(),pending:new Map()};mounted.set(ctx,s);
+    const original=new Map(),replace=(key,fn)=>{original.set(key,ctx.prototype.get(key));ctx.prototype.set(key,fn);};
+    replace('treeLayout',()=>{if(!actual(ctx))return original.get('treeLayout')();if(s.data)Object.assign(ctx.prototype.get('GR'),graphLayout(s.data,ctx.prototype.get('GR').vert,ctx.prototype.get('orgCollab')));});
+    replace('nodeMark',node=>actual(ctx)&&s.data?mark(ctx,s.data.seats.find(s=>s.id===node.id),node.kind==='apex'||node.kind==='middle'?26:20):original.get('nodeMark')(node));
+    replace('graphTip',id=>{
+      if(!actual(ctx))return original.get('graphTip')(id);
+      const el=slot(ctx,'ogtip'),seat=s.data?.seats.find(s=>s.id===id),gr=ctx.prototype.get('GR'),node=gr.nodes.get(id);
+      if(!el)return;if(!seat||!node){el.hidden=true;return;}
+      el.innerHTML=`<b>${esc(seat.name)}</b><span>30 天已观察 ${count(s.data,id)} 次 · ${s.data.history.coverage.complete?'完整观察':'覆盖不完整/未知'}</span><small>${esc(s.data.history.current.as_of)}</small>`;
+      el.hidden=false;el.style.left=Math.max(10,Math.min(gr.w-240,gr.tx+node.x*gr.k+40))+'px';el.style.top=Math.max(10,gr.ty+node.y*gr.k-36)+'px';
+    });
+    replace('graphMount',()=>{
+      if(!actual(ctx))return original.get('graphMount')();if(!s.data?.seats.length)return;
+      original.get('graphMount')();
+      const graph=slot(ctx,'ograph');
+      const select=id=>{if(!s.data.seats.some(x=>x.id===id))return;ctx.prototype.set('orgSel',ctx.prototype.get('orgSel')===id?null:id);ctx.prototype.call('graphHL');panel(ctx);if(ctx.prototype.get('orgSel'))ctx.prototype.call('openPanel');};
+      if(graph){
+        graph.onpointerup=event=>{const gr=ctx.prototype.get('GR'),pan=gr.pan;gr.pan=null;if(!pan||pan.moved)return;if(pan.node)select(pan.node);else{ctx.prototype.set('orgSel',null);ctx.prototype.call('graphHL');panel(ctx);}};
+        graph.onkeydown=event=>{const node=event.target.closest('.gn2');if(node&&['Enter',' '].includes(event.key)){event.preventDefault();select(node.dataset.id);}};
+        graph.ondblclick=event=>{const id=event.target.closest('.gn2')?.dataset.id;if(id)void ctx.dispatch('oseat-go',{id}).catch(error=>ctx.ui.toast(error.message));};
+      }
+      graph?.querySelectorAll('.gn2').forEach(node=>{node.classList.remove('idle');const sub=node.querySelector('small');if(sub)sub.textContent=`已观察 ${count(s.data,node.dataset.id)} 次`;node.setAttribute('aria-label',name(s.data,node.dataset.id));});
+    });
+    const off=[ctx.on('shell:render-thread',({view})=>{if(view==='org')render(ctx);}),ctx.on('shell:render-panel',({view,element})=>{if(view==='org')panel(ctx,element);}),
+      ctx.on('shell:view',({id})=>{if(id==='org')void refresh(ctx);}),ctx.on('org:controls',()=>render(ctx)),ctx.on('org:registry',()=>{if(actual(ctx))render(ctx);})];
+    await refresh(ctx);
+    return ()=>{s.disposed=true;s.request++;off.forEach(fn=>fn());original.forEach((value,key)=>ctx.prototype.set(key,value));mounted.delete(ctx);};
+  },
+  actions:{
+    'org-actual-refresh':(_,ctx)=>refresh(ctx,{throwErrors:true}),
+    'org-prop':({id},ctx)=>{ctx.prototype.set('orgMode','actual');ctx.prototype.set('orgView','list');render(ctx);const el=ctx.root.ownerDocument.getElementById(`prop-${id}`);el?.scrollIntoView({behavior:'smooth',block:'center'});},
+    'prop':(payload,ctx)=>decide(payload,ctx),
+    'prop-undo':(payload,ctx)=>decide(payload,ctx,true)
+  }
+};

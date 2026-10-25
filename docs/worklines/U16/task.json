@@ -1,0 +1,104 @@
+{
+  "line": 16,
+  "feature_id": "org_actual",
+  "name": "实际协作图、30 天调用与建议",
+  "original_group": "必须补代码逻辑",
+  "owner": "U16 负责人",
+  "branch": "feat/ui26-u16-org_actual",
+  "worktree": "../ui26-worktrees/u16-org_actual",
+  "bounded_deliverable": "保留实际协作图、30 天调用和组织建议；从现有观察/事件补 30 天聚合与覆盖率；建议采纳/撤销写成有版本的决定，正式组织变化需合法写入口。 本线补齐采纳/撤销对应的正式组织或成员配置最小写回能力。",
+  "proposed_owned_paths": [
+    "web/features/org_actual/",
+    "server/features/org_actual/",
+    "tests/features/org_actual/"
+  ],
+  "minimum_acceptance": "当前协作与30天计数分别标注窗口/覆盖；采纳建议完成对应真实配置写回并可回读，刷新保留决定；撤销对尚可恢复的配置产生有版本更正并回读；无正式写入口是本线待补工作，不以只读呈现算完成。",
+  "implementation_start_condition": "先固定 run/seat/call 来源、窗口和建议决定契约；已有层级快照与历史 fixture 足以开发。",
+  "live_acceptance_condition": "历史事件可覆盖所声明窗口；cloud层级来源的同步时间可验证；正式组织修改与决定持久化入口完成。",
+  "parallel_start": true,
+  "original_index": 24,
+  "reused_ui": {
+    "objects": [
+      "CALLS",
+      "PROPOSALS",
+      "SEATS"
+    ],
+    "functions": [
+      "orgOverview",
+      "propsHTML",
+      "calledN",
+      "offCalls",
+      "graphPaint",
+      "graphHL"
+    ],
+    "actions": [
+      "og-collab",
+      "org-prop",
+      "prop",
+      "prop-undo"
+    ],
+    "source": "https://github.com/mor765504-gif/research-agent-v2/blob/6f53951dc4fe13293dab06bc362a692050f548e8/docs/ui/workshop-panel.html"
+  },
+  "existing_gap": "当前协作树不能替代 30 天调用计数，需补长期聚合与建议写回，并保留 cloud 同步时间和归属证据口径。",
+  "backend_evidence": [
+    {
+      "repo": "mor765504-gif/assisthub",
+      "path": "deploy/runcaihub-monitor/panels/agent_monitor.py",
+      "symbol": "collect_hierarchy / Monitor.collect_once",
+      "api": "GET /api/status；JSON sources.hierarchy：controllers/unassigned/counts/rule/window_s/c0_rule",
+      "ref": "fc079e2dbefb78e7f093638be7495c8fc40979f2",
+      "url": "https://github.com/mor765504-gif/assisthub/blob/fc079e2dbefb78e7f093638be7495c8fc40979f2/deploy/runcaihub-monitor/panels/agent_monitor.py",
+      "branch": "runcaihub-monitor-cloud；不在 main",
+      "note": ""
+    },
+    {
+      "repo": "mor765504-gif/research-agent-v2",
+      "path": "tools/agent-monitor/monitor_view.py",
+      "symbol": "describe / build_execution",
+      "api": "GET /api/status；JSON sources.execution；任务与执行者观察",
+      "ref": "4a92006e515147d994491a19c196cc3ad76f47e6",
+      "url": "https://github.com/mor765504-gif/research-agent-v2/blob/4a92006e515147d994491a19c196cc3ad76f47e6/tools/agent-monitor/monitor_view.py",
+      "branch": "main（已核验固定源）",
+      "note": ""
+    },
+    {
+      "repo": "mor765504-gif/research-agent-v2",
+      "path": "docs/ui/org/seats-registry.md",
+      "symbol": "运行日志里临时 agent 的最少字段",
+      "api": "run_id/spawned_by/seat/kind/pkg/model/started/ended/calls 契约",
+      "ref": "4a92006e515147d994491a19c196cc3ad76f47e6",
+      "url": "https://github.com/mor765504-gif/research-agent-v2/blob/4a92006e515147d994491a19c196cc3ad76f47e6/docs/ui/org/seats-registry.md",
+      "branch": "main（已核验固定源）",
+      "note": ""
+    }
+  ],
+  "reuse_interpretation": "按以下路径和符号复用既有能力；不表示浏览器接口已存在、宿主已绑定或已部署。",
+  "line_id": "U16",
+  "cross_feature_final_acceptance": [
+    "org_formal",
+    "workshop_flags"
+  ],
+  "dependency_note": "上列是共享契约/最终联调交点，不要求先等另一条前端完成或ACCEPTED；本线可直接调用既有后端原语，并以冻结契约fixture同期开工。",
+  "lab_adapter_scope": "server/features仅写浏览器到既有/同线新增后端的适配、身份绑定和状态投影；不在lab成为新的领域状态权威。",
+  "backend_reuse_rule": "backend_evidence中“不是/不等于”条目是排除误配的邻近证据，不能当成可直接复用实现；生产复用只取其实际存在的子能力。",
+  "same_line_backend_work": {
+    "repo": "mor765504-gif/assisthub",
+    "proposed_paths": [
+      "engineering/parallel_control/（历史调用聚合/建议决定）"
+    ],
+    "scope_note": "路径含“拟/接点”者是设计落点，需实施时按现有结构确定；仅补缺口，复用现成实现。UI源/官方Hermes不在此设计阶段改写。"
+  },
+  "required_contracts": [
+    "call事件/时间窗/覆盖",
+    "proposal decision",
+    "对应配置写回"
+  ],
+  "document_kind": "construction_guidance",
+  "implementation_status_at_preparation": "NOT_IMPLEMENTED_NOT_ACCEPTED",
+  "guide": "docs/worklines/U16/IMPLEMENTATION.md",
+  "start_requires": "run/seat/call、时间窗/覆盖与 proposal 决定契约固定即可开发，不等待 30 天真实观察。",
+  "integration_requires": "U15 seats、历史事件源、可信控制宿主及本线决定/配置写回 companion PR；群变更使用 U02 契约。",
+  "acceptance_requires": "声明窗口有对应覆盖证据，cloud 来源时间可验证；采纳/撤销真实写回和刷新回读已完成。",
+  "direct_reuse_owned": [],
+  "source_precision_note": "已同步施工指导中的源符号补正；拟新增接口不是现有端点，历史分支引用不代表已合入。"
+}
