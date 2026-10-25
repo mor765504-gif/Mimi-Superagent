@@ -1,0 +1,163 @@
+{
+  "line": 20,
+  "feature_id": "workshop_deliver",
+  "name": "交付动作与权威回读",
+  "original_group": "必须补代码逻辑",
+  "owner": "U20 负责人",
+  "branch": "feat/ui26-u20-workshop_deliver",
+  "worktree": "../ui26-worktrees/u20-workshop_deliver",
+  "bounded_deliverable": "按具体交付目标将按钮接现有 finalizer/EffectPort，显示执行、未知、成功与权威回读；维护产物/运行结果/GitHub证据的只读展示。",
+  "proposed_owned_paths": [
+    "web/features/workshop_deliver/",
+    "server/features/workshop_deliver/",
+    "tests/features/workshop_deliver/",
+    "web/shared/workshop/artifacts.js"
+  ],
+  "minimum_acceptance": "已验收不自动显示已发布；动作实际完成且目标版本回读一致才显示成功；缺回读保持 UNKNOWN 可查询；产物引用可授权预览。",
+  "implementation_start_condition": "以一个明确的测试交付类型、target/expected_version/receipt 契约开始；测试目标可为隔离沙箱。",
+  "live_acceptance_condition": "对应目标 finalizer、权限与权威 readback 完成绑定；实际生产交付不属于本设计阶段动作。",
+  "parallel_start": true,
+  "original_index": 32,
+  "reused_ui": {
+    "objects": [
+      "TASKS",
+      "RUNS",
+      "ARTS"
+    ],
+    "functions": [
+      "taskHTML",
+      "chainHTML",
+      "advance",
+      "logTo"
+    ],
+    "actions": [
+      "task=deliver"
+    ],
+    "source": "https://github.com/mor765504-gif/research-agent-v2/blob/6f53951dc4fe13293dab06bc362a692050f548e8/docs/ui/workshop-panel.html"
+  },
+  "existing_gap": "需为具体交付类型绑定目标、动作、版本和权限，缺 readback 应保留 UNKNOWN，不能将已验收直接显示已发布。",
+  "backend_evidence": [
+    {
+      "repo": "mor765504-gif/assisthub",
+      "path": "engineering/parallel_control/integration.py",
+      "symbol": "Integration.bind_finalizer / finalize_candidate",
+      "api": "host P3 finalizer binding；原子 CAS 前置条件",
+      "ref": "6c09ec925395ead87fd97c95198a6c34b3db872d",
+      "url": "https://github.com/mor765504-gif/assisthub/blob/6c09ec925395ead87fd97c95198a6c34b3db872d/engineering/parallel_control/integration.py#L182",
+      "branch": "main",
+      "note": ""
+    },
+    {
+      "repo": "mor765504-gif/assisthub",
+      "path": "engineering/parallel_control/effects.py",
+      "symbol": "EffectPort.prepare / execute / reconcile",
+      "api": "真实命令执行、权威 readback、SUCCEEDED/UNKNOWN 与 claims",
+      "ref": "6c09ec925395ead87fd97c95198a6c34b3db872d",
+      "url": "https://github.com/mor765504-gif/assisthub/blob/6c09ec925395ead87fd97c95198a6c34b3db872d/engineering/parallel_control/effects.py#L231",
+      "branch": "main",
+      "note": ""
+    },
+    {
+      "repo": "mor765504-gif/assisthub",
+      "path": "engineering/parallel_control/cli.py",
+      "symbol": "controlled-run",
+      "api": "controlled-run --descriptor <approved-basename>",
+      "ref": "6c09ec925395ead87fd97c95198a6c34b3db872d",
+      "url": "https://github.com/mor765504-gif/assisthub/blob/6c09ec925395ead87fd97c95198a6c34b3db872d/engineering/parallel_control/cli.py#L157",
+      "branch": "main",
+      "note": ""
+    }
+  ],
+  "reuse_interpretation": "按以下路径和符号复用既有能力；不表示浏览器接口已存在、宿主已绑定或已部署。",
+  "line_id": "U20",
+  "cross_feature_final_acceptance": [
+    "workshop_accept"
+  ],
+  "dependency_note": "上列是共享契约/最终联调交点，不要求先等另一条前端完成或ACCEPTED；本线可直接调用既有后端原语，并以冻结契约fixture同期开工。",
+  "lab_adapter_scope": "server/features仅写浏览器到既有/同线新增后端的适配、身份绑定和状态投影；不在lab成为新的领域状态权威。",
+  "backend_reuse_rule": "backend_evidence中“不是/不等于”条目是排除误配的邻近证据，不能当成可直接复用实现；生产复用只取其实际存在的子能力。",
+  "same_line_backend_work": {
+    "repo": "mor765504-gif/assisthub",
+    "proposed_paths": [
+      "engineering/parallel_control/（具体交付finalizer绑定）"
+    ],
+    "scope_note": "路径含“拟/接点”者是设计落点，需实施时按现有结构确定；仅补缺口，复用现成实现。UI源/官方Hermes不在此设计阶段改写。"
+  },
+  "required_contracts": [
+    "具体target/action/version",
+    "finalizer绑定",
+    "receipt/readback",
+    "隔离 Git 目标 CAS 更新作为明确测试交付类型，实际目标单独绑定；UNKNOWN 只对账同一 op_id，不以测试目标结果冒充实际交付。"
+  ],
+  "document_kind": "construction_guidance",
+  "implementation_status_at_preparation": "NOT_IMPLEMENTED_NOT_ACCEPTED",
+  "guide": "docs/worklines/U20/IMPLEMENTATION.md",
+  "start_requires": "明确隔离 Git 目标、target/action/version 与 receipt fixture；不等待 U19 前端页面通过。",
+  "integration_requires": "U17 控制适配、I0 命名 finalizer/授权注册、U19 candidate/evidence 输出；产物读取对接 U09。",
+  "acceptance_requires": "隔离目标真实 CAS 执行和 readback、授权产物存储；组合 U19→U20，外部 live 仅验证已授权目标。",
+  "direct_reuse_owned": [
+    {
+      "feature_id": "workshop_artifacts",
+      "name": "产物、运行结果与 GitHub 交付证据",
+      "owner_line": 20,
+      "owner_feature_id": "workshop_deliver",
+      "owned_path": "web/shared/workshop/artifacts.js",
+      "scope": "授权产物预览、证据与GitHub状态只读",
+      "backend_evidence": [
+        {
+          "repo": "mor765504-gif/assisthub",
+          "path": "engineering/parallel_control/contracts.py",
+          "symbol": "EvidenceRecord",
+          "api": "candidate/target SHA、producer、environment、command、outcome、output_refs、valid_until",
+          "ref": "6c09ec925395ead87fd97c95198a6c34b3db872d",
+          "url": "https://github.com/mor765504-gif/assisthub/blob/6c09ec925395ead87fd97c95198a6c34b3db872d/engineering/parallel_control/contracts.py",
+          "branch": "main",
+          "note": ""
+        },
+        {
+          "repo": "mor765504-gif/assisthub",
+          "path": "engineering/parallel_control/projections.py",
+          "symbol": "project_state",
+          "api": "completion/evidence/decision_refs/exceptions 投影",
+          "ref": "6c09ec925395ead87fd97c95198a6c34b3db872d",
+          "url": "https://github.com/mor765504-gif/assisthub/blob/6c09ec925395ead87fd97c95198a6c34b3db872d/engineering/parallel_control/projections.py",
+          "branch": "main",
+          "note": ""
+        },
+        {
+          "repo": "mor765504-gif/research-agent-v2",
+          "path": "tools/github-branch-monitor/github_branch_monitor.py",
+          "symbol": "Monitor.status / Monitor.refresh / build_view / GBMHandler",
+          "api": "GET /api/status（branches host）；POST /api/refresh → 202/429/409",
+          "ref": "4a92006e515147d994491a19c196cc3ad76f47e6",
+          "url": "https://github.com/mor765504-gif/research-agent-v2/blob/4a92006e515147d994491a19c196cc3ad76f47e6/tools/github-branch-monitor/github_branch_monitor.py",
+          "branch": "main（已核验固定源）",
+          "note": "刷新只重新读取 GitHub，不合并或部署。"
+        },
+        {
+          "repo": "mor765504-gif/assisthub",
+          "path": "deploy/runcaihub-monitor/panels/storyboard_monitor.py",
+          "symbol": "BoardHandler.do_GET",
+          "api": "GET /api/index、/api/set/<set>、/img/...",
+          "ref": "fc079e2dbefb78e7f093638be7495c8fc40979f2",
+          "url": "https://github.com/mor765504-gif/assisthub/blob/fc079e2dbefb78e7f093638be7495c8fc40979f2/deploy/runcaihub-monitor/panels/storyboard_monitor.py",
+          "branch": "runcaihub-monitor-cloud；不在 main",
+          "note": "cloud 独立分支现有产物展示；保留镜像同步时间。"
+        },
+        {
+          "repo": "mor765504-gif/assisthub",
+          "path": "apps/asset-hub/server.py",
+          "symbol": "ClaimStore / AssetHubServer.catalog / AssetHubHandler.dispatch",
+          "api": "GET /data/catalog.json 与静态报告；claims API 仅匿名领取",
+          "ref": "8cae9c9516c5d9bd8c81646be10bd8bb6cdbf1b2",
+          "url": "https://github.com/mor765504-gif/assisthub/blob/8cae9c9516c5d9bd8c81646be10bd8bb6cdbf1b2/apps/asset-hub/server.py",
+          "branch": "PR 372；open，未合入 main",
+          "note": "不是工坊任务执行、验收或交付账本；PR373 后端同 blob。"
+        }
+      ],
+      "minimum_acceptance": "可读取真实 output_refs、验收证据、PR/分支/CI 状态与已有产物目录；不要继续展示 ARTS 内存字符串。 art 查看是读取；刷新 GitHub 状态是重新采集，实际合并或发布走独立交付链。",
+      "count_as_feature_line": false
+    }
+  ],
+  "source_precision_note": "已同步施工指导中的源符号补正；拟新增接口不是现有端点，历史分支引用不代表已合入。"
+}
