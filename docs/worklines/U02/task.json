@@ -1,0 +1,115 @@
+{
+  "line": 2,
+  "feature_id": "groups",
+  "name": "自建群与成员管理",
+  "original_group": "必须补代码逻辑",
+  "owner": "U02 负责人",
+  "branch": "feat/ui26-u02-groups",
+  "worktree": "../ui26-worktrees/u02-groups",
+  "bounded_deliverable": "保留现有建群、群名、成员增删、删群与独立聊天；新增 group_id 到原生 session_id、member seat_id 的最小持久映射与发言路由。",
+  "proposed_owned_paths": [
+    "web/features/groups/",
+    "server/features/groups/",
+    "tests/features/groups/",
+    "web/shared/chat/sides.js"
+  ],
+  "minimum_acceptance": "建群、改成员、刷新后成员和历史一致；移除成员后下一次定向发言被服务端拒绝；删群不删除其他会话。",
+  "implementation_start_condition": "以 group/session/member 契约和模拟读写开始；原生侧聊 CRUD/fork 接线也由本线维护。",
+  "live_acceptance_condition": "群映射持久层、可信 dm/group 上下文与成员调度绑定就绪。",
+  "parallel_start": true,
+  "original_index": 4,
+  "reused_ui": {
+    "objects": [
+      "GROUPS",
+      "THREADS",
+      "manageMembers"
+    ],
+    "functions": [
+      "crew",
+      "renderList",
+      "renderPanel",
+      "go"
+    ],
+    "actions": [
+      "create-group",
+      "drop-group",
+      "manage-members",
+      "member"
+    ],
+    "source": "https://github.com/mor765504-gif/research-agent-v2/blob/6f53951dc4fe13293dab06bc362a692050f548e8/docs/ui/workshop-panel.html"
+  },
+  "existing_gap": "需补自建群成员持久化及发言调度绑定，不能把企微群守卫或历史 group_claim 文档当成群管理后端。",
+  "backend_evidence": [
+    {
+      "repo": "mor765504-gif/assisthub",
+      "path": "deploy/hermes/plugins/wecom_chat_guard/__init__.py",
+      "symbol": "pre_tool_call",
+      "api": "可信 dm/group 会话上下文与 public_tools 群权限守卫",
+      "ref": "6c09ec925395ead87fd97c95198a6c34b3db872d",
+      "url": "https://github.com/mor765504-gif/assisthub/blob/6c09ec925395ead87fd97c95198a6c34b3db872d/deploy/hermes/plugins/wecom_chat_guard/__init__.py",
+      "branch": "main",
+      "note": "群权限保护已实现；不提供 UI 自建群成员 CRUD。"
+    },
+    {
+      "repo": "mor765504-gif/assisthub",
+      "path": "deploy/hermes/wecom-office/README.md",
+      "symbol": "office profile isolation",
+      "api": "企微 office profile 的会话、记忆与工具隔离约定",
+      "ref": "6c09ec925395ead87fd97c95198a6c34b3db872d",
+      "url": "https://github.com/mor765504-gif/assisthub/blob/6c09ec925395ead87fd97c95198a6c34b3db872d/deploy/hermes/wecom-office/README.md",
+      "branch": "main",
+      "note": ""
+    }
+  ],
+  "reuse_interpretation": "按以下路径和符号复用既有能力；不表示浏览器接口已存在、宿主已绑定或已部署。",
+  "line_id": "U02",
+  "cross_feature_final_acceptance": [
+    "target_role",
+    "org_formal"
+  ],
+  "dependency_note": "上列是共享契约/最终联调交点，不要求先等另一条前端完成或ACCEPTED；本线可直接调用既有后端原语，并以冻结契约fixture同期开工。",
+  "lab_adapter_scope": "server/features仅写浏览器到既有/同线新增后端的适配、身份绑定和状态投影；不在lab成为新的领域状态权威。",
+  "backend_reuse_rule": "backend_evidence中“不是/不等于”条目是排除误配的邻近证据，不能当成可直接复用实现；生产复用只取其实际存在的子能力。",
+  "same_line_backend_work": {
+    "repo": "mor765504-gif/assisthub",
+    "proposed_paths": [
+      "core/assisthub_core/groups.py（拟新增）"
+    ],
+    "scope_note": "路径含“拟/接点”者是设计落点，需实施时按现有结构确定；仅补缺口，复用现成实现。UI源/官方Hermes不在此设计阶段改写。"
+  },
+  "required_contracts": [
+    "group_id→session_id",
+    "member seat_id与持久成员变更"
+  ],
+  "document_kind": "construction_guidance",
+  "implementation_status_at_preparation": "NOT_IMPLEMENTED_NOT_ACCEPTED",
+  "guide": "docs/worklines/U02/IMPLEMENTATION.md",
+  "start_requires": "group/session/member 契约、CRUD/fork fixture 和独占写集固定即可，先不依赖 U01/U15 页面完成。",
+  "integration_requires": "同线 Core 群持久层、U01 原生会话/发送、U15 正式 seat 提供者、U07 可信 dm/group 绑定可用。",
+  "acceptance_requires": "隔离 Core/Hermes 测试资源和可派发成员；群内权限、刷新及删除隔离获得真实应用证据。",
+  "direct_reuse_owned": [
+    {
+      "feature_id": "mimi_side",
+      "name": "侧聊创建、分叉与删除",
+      "owner_line": 2,
+      "owner_feature_id": "groups",
+      "owned_path": "web/shared/chat/sides.js",
+      "scope": "原生session创建/更名/删除/fork及侧聊标签映射",
+      "backend_evidence": [
+        {
+          "repo": "NousResearch/hermes-agent",
+          "path": "gateway/platforms/api_server.py",
+          "symbol": "_handle_create_session / _handle_patch_session / _handle_delete_session / _handle_fork_session",
+          "api": "POST /api/sessions；PATCH/DELETE /api/sessions/{session_id}；POST /api/sessions/{session_id}/fork",
+          "ref": "c07501ec411b5364e5b12b7258c25a6a4c758545",
+          "url": "https://github.com/NousResearch/hermes-agent/blob/c07501ec411b5364e5b12b7258c25a6a4c758545/gateway/platforms/api_server.py#L2884",
+          "branch": "上游固定版本",
+          "note": ""
+        }
+      ],
+      "minimum_acceptance": "原生 session 与 messages 可承载侧聊列表和独立历史；UI side ID 需要稳定映射。 新建、改名、删除和会话 fork 均有原生端点；前端目前只改 SIDES 与 THREADS。",
+      "count_as_feature_line": false
+    }
+  ],
+  "source_precision_note": "已同步施工指导中的源符号补正；拟新增接口不是现有端点，历史分支引用不代表已合入。"
+}
