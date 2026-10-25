@@ -92,6 +92,50 @@ test('mount integrates with actual frozen I0 context and shared actions',async()
  runtime.dispose();assert.throws(()=>getAttachments(runtime.ctx),/尚未挂载/);
 });
 
+test('consumer feature contexts share only their own runtime controller and cleanup',async()=>{
+ const {createRuntime}=await import('../../../../I0/web/shell/runtime.js');
+ const {default:feature,getAttachments}=await import('../../../web/features/attachments/feature.js');
+ function app(){
+  const state={attached:[],view:'native-session'};
+  const runtime=createRuntime({http:async()=>{},auth:{authenticated:true,allowed_sessions:['native-session','second']},
+   root:{id:'app',querySelectorAll:()=>[],querySelector:()=>null},ui:{toast(){}}});
+  runtime.attachPrototype({get:k=>state[k],set:(k,v)=>state[k]=v,call(){}});
+  return runtime;
+ }
+ const first=app(),second=app();
+ let producer,consumer,other;
+ try {
+  await first.mount({...feature,mount(ctx){producer=ctx;return feature.mount(ctx);}},'attachments');
+  await first.mount({id:'consumer',mount(ctx){consumer=ctx;},actions:{'consumer:attachments':(_,ctx)=>getAttachments(ctx)}},'consumer');
+  await second.mount({...feature,mount(ctx){other=ctx;return feature.mount(ctx);}},'attachments');
+  assert.notEqual(first.ctx,producer);assert.notEqual(producer,consumer);
+  assert.equal(Object.isFrozen(first.ctx.runtimeKey),true);
+  assert.equal(producer.runtimeKey,first.ctx.runtimeKey);
+  assert.equal(consumer.runtimeKey,first.ctx.runtimeKey);
+  assert.notEqual(first.ctx.runtimeKey,second.ctx.runtimeKey);
+  const api=getAttachments(first.ctx),otherApi=getAttachments(second.ctx);
+  assert.equal(getAttachments(consumer),api);assert.equal(getAttachments(producer),api);
+  assert.equal(await first.ctx.dispatch('consumer:attachments'),api);
+  assert.equal(getAttachments(other),otherApi);assert.notEqual(api,otherApi);
+  first.ctx.emit('chat:session',{session_id:'second'});
+  assert.equal(api.prepareSend().session_id,'second');
+  assert.equal(otherApi.prepareSend().session_id,'native-session');
+  first.dispose();
+  for(const ctx of [first.ctx,producer,consumer])assert.throws(()=>getAttachments(ctx),/尚未挂载/);
+  assert.equal(getAttachments(second.ctx),otherApi);
+  second.dispose();assert.throws(()=>getAttachments(other),/尚未挂载/);
+ } finally {first.dispose();second.dispose();}
+});
+
+test('legacy context without runtimeKey preserves exported API',async()=>{
+ const {default:feature,getAttachments}=await import('../../../web/features/attachments/feature.js');
+ const ctx=Object.freeze({auth:{authenticated:true,allowed_sessions:['legacy']},
+  root:{querySelector:()=>null},prototype:{get:()=>null,set(){},call(){}},http(){},emit(){},on:()=>()=>{}});
+ const cleanup=feature.mount(ctx);
+ assert.equal(getAttachments(ctx).prepareSend().session_id,'legacy');
+ cleanup();assert.throws(()=>getAttachments(ctx),/尚未挂载/);
+});
+
 test('bound history projects native chips and stale session response does not render',async()=>{
  const {api,client}=setup();
  client.history=async({session_id,message_id})=>({session_id,message_id,attachments:[{

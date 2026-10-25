@@ -6,6 +6,12 @@ attachment retry/cancel/preview/link actions. No shell or root edit is needed.
 
 U01 imports `getAttachments` from this feature and uses `const attachments = getAttachments(ctx)` (ctx itself is frozen). Equivalent registered actions are attachments:set-session/prepare-send/commit-send/release-send.
 
+Controller identity uses `ctx.runtimeKey ?? ctx` for lookup, mount and disposal.
+I0 supplies one opaque frozen runtimeKey shared by base/feature contexts and a
+different key per runtime; producer and consumer contexts therefore resolve the
+same controller without leaking drafts between applications. Legacy contexts
+without runtimeKey retain the original exported API.
+
 U01 integration (same native session locked throughout):
 
 1. After resolving a native session, call `attachments.setSession(session_id)`

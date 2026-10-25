@@ -147,8 +147,12 @@ export function createAttachmentController(ctx,{client=createMaterialsClient(ctx
     const objectURL=url.createObjectURL(result.blob);originalURLs.add(objectURL);
     // HTML is delivered as a download to avoid running original source markup.
     if(result.ref.mime.startsWith('image/')) {
+      // The shell positions the menu synchronously. Reserve decoded dimensions
+      // before opening it so a late image load cannot grow below the viewport.
+      const image=ctx.root.ownerDocument.createElement('img');image.src=objectURL;
+      await image.decode();
       ctx.prototype.call('openMenu',ctx.root.querySelector('.comp .add'),
-        `<h6>${escape(result.ref.original_name)}</h6><img src="${escape(objectURL)}" alt="${escape(result.ref.original_name)}" style="max-width:100%;max-height:60vh">`);
+        `<h6>${escape(result.ref.original_name)}</h6><img src="${escape(objectURL)}" alt="${escape(result.ref.original_name)}" width="${image.naturalWidth}" height="${image.naturalHeight}" style="max-width:80vw;max-height:60vh;object-fit:contain">`);
       return result.ref;
     }
     const anchor=ctx.root.ownerDocument.createElement('a');anchor.href=objectURL;
@@ -180,7 +184,7 @@ export function createAttachmentController(ctx,{client=createMaterialsClient(ctx
   };
 }
 
-export function getAttachments(ctx) {const value=controllers.get(ctx);if(!value)throw new Error('附件尚未挂载');return value;}
+export function getAttachments(ctx) {const value=controllers.get(ctx.runtimeKey??ctx);if(!value)throw new Error('附件尚未挂载');return value;}
 const control=getAttachments;
 function choose(payload,ctx,id){ctx.prototype.call('closeMenu');const input=ctx.root.querySelector(id);input.click();}
 function quoteMenu(payload,ctx){
@@ -192,13 +196,13 @@ function quoteMenu(payload,ctx){
 export default {
   id:'attachments',
   mount(ctx){
-    const api=createAttachmentController(ctx);controllers.set(ctx,api);
+    const api=createAttachmentController(ctx);controllers.set(ctx.runtimeKey??ctx,api);
     const off=ctx.on('chat:session',event=>api.setSession(event.session_id));
     // Native view identifiers are usable only if they ARE authorized native IDs.
     const view=ctx.prototype.get('view');
     if(ctx.auth.allowed_sessions.includes(view))api.setSession(view);
     else if(ctx.auth.allowed_sessions.length===1)api.setSession(ctx.auth.allowed_sessions[0]);
-    return ()=>{off();api.dispose();controllers.delete(ctx);};
+    return ()=>{off();api.dispose();controllers.delete(ctx.runtimeKey??ctx);};
   },
   actions:{
     'attachment-original':(p,c)=>control(c).openOriginal(p.dataset.session,p.dataset.key),
