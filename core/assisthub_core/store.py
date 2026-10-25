@@ -75,6 +75,21 @@ MIGRATIONS = [
     (18, SCHEMA_DIR / "schema_v18.sql"),
     (19, SCHEMA_DIR / "schema_v19.sql"),
     (20, SCHEMA_DIR / "schema_v20.sql"),
+    (21, SCHEMA_DIR / "schema_v21.sql"),
+    (22, SCHEMA_DIR / "schema_v22.sql"),
+    (23, SCHEMA_DIR / "schema_v23.sql"),
+    (24, SCHEMA_DIR / "schema_v24.sql"),
+    (25, SCHEMA_DIR / "schema_v25.sql"),
+    (26, SCHEMA_DIR / "schema_v26.sql"),
+    (27, SCHEMA_DIR / "schema_v27.sql"),
+    (28, SCHEMA_DIR / "schema_v28.sql"),
+    (29, SCHEMA_DIR / "schema_v29.sql"),
+    (30, SCHEMA_DIR / "schema_v30.sql"),
+    (31, SCHEMA_DIR / "schema_v31.sql"),
+    (32, SCHEMA_DIR / "schema_v32.sql"),
+    (33, SCHEMA_DIR / "schema_v33.sql"),
+    (34, SCHEMA_DIR / "schema_v34.sql"),
+    (35, SCHEMA_DIR / "schema_v35.sql"),
 ]
 
 

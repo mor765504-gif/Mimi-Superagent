@@ -18,11 +18,16 @@ class MorningBriefPromptContractTests(unittest.TestCase):
 
     def test_checker_rejects_missing_required_elements(self) -> None:
         for element in (
-            "get_context", "today_work", "confirm", "attendance.week", "已替你收掉",
+            "get_context", "today_work", "confirm", "考勤和 Moodle 已废除", "已替你收掉",
             "today_commitments", "unfinished_yesterday", "unplaced", "changed_locked_days",
         ):
             with self.subTest(element=element):
                 self.assertTrue(find_issues(self.prompt.replace(element, "")))
+
+    def test_checker_rejects_retired_moodle_and_attendance_reads(self) -> None:
+        for retired in ("get_moodle_assignments", "attendance.week"):
+            with self.subTest(retired=retired):
+                self.assertTrue(find_issues(self.prompt + retired))
 
     def test_checker_rejects_relaxed_write_limits(self) -> None:
         for original, relaxed in (
