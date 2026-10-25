@@ -116,3 +116,39 @@ test('a synchronous local rejection clears in-flight state for the next real act
  await feature.actions.flag({id:'canonical-incident',value:'ok'},h.ctx);
  assert.equal(h.calls.filter(c=>c.options).length,1);h.dispose();
 });
+
+test('corrected unresolved history exposes recovery of the original decision',async()=>{
+ const h=await harness();
+ const redo={action:'redo',decision_ref:'original-ref',version:1};
+ const correction={action:'correct',decision_ref:'correction-ref',version:2,supersedes:'original-ref'};
+ h.rows.items[0]={...h.rows.items[0],version:2,current:correction,history:[redo,correction],effects:{'original-ref':{status:'unknown'}}};
+ await h.events.get('shell:view')();await new Promise(resolve=>setImmediate(resolve));
+ const html=flagHTML(h.rows.items[0],{expanded:new Set(),errors:new Map()});
+ assert.match(html,/data-act="flag-redo-retry"[^>]*data-decision-ref="original-ref"/);
+ await feature.actions['flag-redo-retry']({id:'canonical-incident',dataset:{decisionRef:'original-ref'}},h.ctx);
+ const write=h.calls.find(c=>c.options);
+ assert.equal(write.path,'/api/features/workshop_flags/redo');
+ assert.deepEqual(write.options.body,{decision_ref:'original-ref'});
+ h.dispose();
+});
+
+test('historical pending/dispatching/unknown remain recoverable after further decisions',()=>{
+ const redo={action:'redo',decision_ref:'original-ref',version:1};
+ const correction={action:'correct',decision_ref:'correction-ref',version:2,supersedes:'original-ref'};
+ for(const status of ['pending','dispatching','unknown']) {
+  const item={...baseItem(),version:3,current:{action:'ok',decision_ref:'ok-ref',version:3},
+   history:[redo,correction],effects:{'original-ref':{status}}};
+  const html=flagHTML(item,{expanded:new Set(),errors:new Map()});
+  assert.match(html,/data-act="flag-redo-retry"[^>]*data-decision-ref="original-ref"/);
+ }
+});
+
+test('recovery rejects a reference outside this incident without sending it',async()=>{
+ const h=await harness();
+ const redo={action:'redo',decision_ref:'original-ref',version:1};
+ h.rows.items[0]={...h.rows.items[0],version:1,current:redo,history:[redo],effects:{'original-ref':{status:'unknown'}}};
+ await h.events.get('shell:view')();await new Promise(resolve=>setImmediate(resolve));
+ await assert.rejects(feature.actions['flag-redo-retry']({id:'canonical-incident',dataset:{decisionRef:'foreign-ref'}},h.ctx),/没有可恢复/);
+ assert.equal(h.calls.filter(c=>c.options).length,0);
+ h.dispose();
+});
