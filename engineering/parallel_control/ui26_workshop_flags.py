@@ -20,6 +20,7 @@ from .store import Store
 
 READS = frozenset(('read_ui_incidents', 'read_ui_decisions'))
 WRITES = frozenset(('record_ui_decision', 'correct_ui_decision', 'resume_ui_redo'))
+UNRESOLVED_EFFECTS = frozenset(('pending', 'dispatching', 'unknown'))
 
 
 def encoded(value):
@@ -201,6 +202,18 @@ class WorkshopFlagsWriter:
         ref = decision['decision_ref']
         try:
             db.execute('BEGIN IMMEDIATE')
+            # A correction changes the decision history, never the execution
+            # intent. Fence a fresh redo in the SAME writer transaction until
+            # every earlier intent for this incident has an authoritative result.
+            # Replays above still return their original receipt; ok/corrections
+            # and other incidents do not acquire this gate.
+            if decision['action'] == 'redo':
+                unresolved = [d['decision_ref'] for d in history if d['action'] == 'redo'
+                              and (self._effect(d['decision_ref']) or {}).get('status') in UNRESOLVED_EFFECTS]
+                if unresolved:
+                    raise DecisionError('REDO_UNRESOLVED',
+                        '先按原决定查询或继续重派：' + ', '.join(unresolved),
+                        self._projection(ctx.repo_id, p['incident_id']))
             db.execute('INSERT INTO ui26_flag_decisions VALUES(?,?,?,?,?,?,?)',
                        (ref, ctx.repo_id, p['incident_id'], decision['version'], p['request_key'], binding, encoded(decision)))
             if decision['action'] == 'redo':
@@ -265,12 +278,7 @@ class WorkshopFlagsWriter:
                 raise DecisionError('NOT_FOUND', 'redo decision not found')
             decision = json.loads(row['body'])
             effect = self._effect(ref)
-            history = self._history(ctx.repo_id, decision['incident_id'])
             if effect['status'] in ('accepted', 'failed', 'cancelled') or ref in self._active_effects:
-                return effect
-            if effect['status'] == 'pending' and history[-1]['decision_ref'] != ref:
-                effect.update(status='cancelled', reason='corrected before dispatch')
-                self._save_effect(ref, effect)
                 return effect
             if self.redo is None:
                 return {**effect, 'reason': 'U18 redo port is not bound'}

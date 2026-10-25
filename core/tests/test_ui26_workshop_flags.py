@@ -147,16 +147,19 @@ class FlagsTests(IsolatedFlagsCase):
         self.assertEqual(self.redo.submissions[0]['decision_ref'], ref)
         self.assertEqual(self.redo.submissions[0]['evidence_refs'], ['e-incident-1'])
 
-    def test_unbound_redo_and_corrected_pending_never_executes(self):
+    def test_unbound_redo_and_corrected_pending_retains_original_intent(self):
         self.writer.redo = None
         first = self.decide('redo')
         ref = first['decision']['decision_ref']
         self.assertEqual(first['effects'][ref]['status'], 'pending')
         self.correct(first['decision'])
+        pending = self.writer.call('resume_ui_redo', {'decision_ref': ref}, self.ctx)
+        self.assertEqual(pending['status'], 'pending')
+        self.assertEqual(self.redo.submissions, [])
         self.writer.redo = self.redo
         receipt = self.writer.call('resume_ui_redo', {'decision_ref': ref}, self.ctx)
-        self.assertEqual(receipt['status'], 'cancelled')
-        self.assertEqual(self.redo.submissions, [])
+        self.assertEqual(receipt['status'], 'accepted')
+        self.assertEqual([d['decision_ref'] for d in self.redo.submissions], [ref])
 
     def test_transaction_failure_leaves_no_history_event_or_index(self):
         before = self.store.snapshot('r').revision
