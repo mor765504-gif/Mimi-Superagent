@@ -101,11 +101,129 @@ class MemoryPort:
         return self.host.call('memory', dict(selector=selector, operation=operation, args=args), privileged=True)
 
 
+class NativeSessionOwnership:
+    """Use the host's EXISTING profile-bound Hermes SessionDB, never a lab DB.
+
+    Only U01's successful native create callback calls grant_session. Native
+    user_id/profile_name persist the trusted binding; reads recheck native rows.
+    U02 group/side mappings stay separate and revocable in their Core authority.
+    """
+    def __init__(self, stores):
+        self.stores = dict(stores)
+
+    def _store(self, identity):
+        scope = (identity.get('principal'), identity.get('profile'))
+        if identity.get('authenticated') is not True or scope not in self.stores:
+            raise PermissionError('native_session_scope_unavailable')
+        return self.stores[scope], scope
+
+    def sessions(self, identity):
+        db, (principal, profile) = self._store(identity)
+        # Native read helper uses its existing connection/serialization policy.
+        return [row['id'] for row in db._read_all(
+            "SELECT id FROM sessions WHERE source='api_server' AND user_id=? AND profile_name=?",
+            (principal, profile))]
+
+    def grant_session(self, identity, session_id):
+        db, (principal, profile) = self._store(identity)
+        def bind(conn):
+            row = conn.execute('SELECT source,user_id,profile_name FROM sessions WHERE id=?', (session_id,)).fetchone()
+            if (row is None or row['source'] != 'api_server'
+                    or row['user_id'] not in (None, principal)
+                    or row['profile_name'] not in (None, profile)):
+                raise PermissionError('native_session_ownership_conflict')
+            conn.execute('UPDATE sessions SET user_id=?,profile_name=? WHERE id=?', (principal, profile, session_id))
+        db._execute_write(bind)
+
+
+class NativeMMHost:
+    """Join U09/U10 to already provisioned native MM roots and host ports.
+
+    bindings[principal,profile] has store, context_factory and grants. The host
+    factory supplies current provider/processing/read authority and admits the
+    stored attempt; this composition never initializes/reopens a recovery owner.
+    """
+    def __init__(self, registry_root, bindings):
+        import hashlib
+        from adapters.multimodal.production import MMJobStore
+        from adapters.multimodal.ui26_asr import NativeASRExecutor, recovery_registry_factory
+        self.bindings, roots = dict(bindings), {}
+        self.executors = {}
+        for scope, binding in self.bindings.items():
+            owner = json.dumps(list(scope), ensure_ascii=False, sort_keys=True, separators=(',', ':'))
+            expected = Path(registry_root).absolute()/hashlib.sha256(owner.encode()).hexdigest()/'media'
+            store = binding['store']
+            if not isinstance(store, MMJobStore) or store.guard.root != expected or expected in roots:
+                raise ValueError('mm_host_requires_exact_single_recovery_root')
+            if store.guard.status().get('state') != 'READY':
+                raise ValueError('mm_host_requires_existing_ready_recovery')
+            roots[expected] = store
+            factory = binding['context_factory']
+            if not callable(factory) or not callable(binding['grants']):
+                raise ValueError('mm_native_context_and_grants_required')
+            def context(identity, row, *, scope=scope, binding=binding, owner=owner):
+                from adapters.multimodal.production import MaterialRegistry
+                actual = (identity.get('principal'), identity.get('profile'))
+                if actual != scope:
+                    raise PermissionError('mm_host_scope_mismatch')
+                mm = binding['store']
+                registry = MaterialRegistry(mm.guard.root, owner, recovery_guard=mm.guard)
+                ctx = binding['context_factory'](identity, row)
+                if ctx.get('job_store') is not mm or ctx.get('blob_root') != mm.guard.root:
+                    raise ValueError('mm_context_recovery_owner_mismatch')
+                supplied = ctx.get('material_registry')
+                if supplied is not None and (supplied.root != registry.root or supplied.owner != owner
+                        or supplied.state.guard is not mm.guard):
+                    raise ValueError('mm_context_registry_mismatch')
+                result = dict(ctx, material_registry=registry, resolve_blob=registry.resolve)
+                for name in ('audio_profile', 'audio_source', 'audio_upload'):
+                    result.setdefault(name, getattr(registry, name))
+                return result
+            self.executors[scope] = NativeASRExecutor(binding['grants'], context)
+        self.registry_factory = recovery_registry_factory(lambda root: roots[root])
+
+    def executor(self, row, identity, *, resume):
+        scope = (identity.get('principal'), identity.get('profile'))
+        if scope not in self.executors:
+            raise PermissionError('mm_host_scope_unavailable')
+        return self.executors[scope](row, identity, resume=resume)
+
+
+def prepare_native_sources(root):
+    """Compose exact U01/U05/U11 patches on an explicitly marked source copy.
+
+    Validate every source before any write. No installed checkout is discovered.
+    The caller supplies a disposable copy and the marker, never a production root.
+    """
+    from deploy.hermes import ui26_message_identity as identity
+    from deploy.hermes import patch_hermes_memory_prompt as memory
+    from deploy.hermes import patch_hermes_approval as approval
+    root = Path(root).resolve()
+    if not (root/'.ui26-isolated-native').is_file():
+        raise ValueError('explicit_isolated_native_source_marker_required')
+    paths = ('gateway/platforms/api_server.py', 'agent/turn_finalizer.py', 'agent/turn_context.py')
+    planned = identity.patched_sources({path: (root/path).read_text() for path in paths})
+    planned['agent/turn_context.py'] = memory.patched_source(planned['agent/turn_context.py'])
+    for path, patch in (
+        ('gateway/platforms/api_server_runs.py', approval.patch_native_runs_source),
+        ('agent/tool_executor.py', approval.patch_native_executor_source),
+        ('tools/approval_gateway_wait.py', approval.patch_native_waiter_source),
+        ('tools/terminal_tool.py', approval.patch_native_terminal_source),
+    ):
+        planned[path] = patch((root/path).read_text())
+    planned['ui26_message_identity.py'] = Path(identity.__file__).read_text()
+    for path, source in planned.items():
+        compile(source, path, 'exec')
+    for path, source in planned.items():
+        (root/path).write_text(source)
+    return tuple(planned)
+
+
 def compose(core_host, *, lab_root, identity_for, native_for, u01_request,
             legacy_scopes=(), tool_env=None, source_objects=None, source_grants=None,
             feed_providers=None, preference_profiles=None, routine_providers=None,
             routine_bindings=(), memory_grants=(), registry=None, observations=None,
-            materials=None, material_registry_factory=None, asr_executor=None, notification=None, approval=None,
+            materials=None, material_registry_factory=None, asr_executor=None, mm_bindings=None, notification=None, approval=None,
             clock=None):
     """Return concrete services for App, reusing exactly core_host.store.
 
@@ -127,6 +245,8 @@ def compose(core_host, *, lab_root, identity_for, native_for, u01_request,
     root = Path(lab_root).resolve()
     clock = clock or (lambda: datetime.now(timezone.utc))
     service = {}
+    if mm_bindings is not None and not materials:
+        raise ValueError('mm_host_requires_actual_attachments')
     service['connections'] = connections(store, sources=source_objects or {}, grants=source_grants or {}, clock=clock)
     service['groups'] = {'core': GroupsService(store)}
     service['mimi_goals'] = GoalsService(store)
@@ -139,6 +259,7 @@ def compose(core_host, *, lab_root, identity_for, native_for, u01_request,
     # The authorizer chooses a native transport from the CURRENT trusted identity.
     def message_authorizer(identity, session_id, message_ids):
         return HermesMessageAuthorizer(NativeTransport(native_for(identity)))(identity, session_id, message_ids)
+    service['gu_renderer'].message_authorizer = message_authorizer
     service['chat_feedback'] = ChatFeedbackService(store, message_authorizer, clock)
     service['core_host'] = core_host
     # Core's native tools and recovery guard, never a copy of domain algorithms.
@@ -160,6 +281,13 @@ def compose(core_host, *, lab_root, identity_for, native_for, u01_request,
     if materials:
         from adapters.multimodal.ui26_materials import AttachmentMaterials, HermesMessageReader
         service['attachments'] = AttachmentMaterials(core_host, **materials)
+        if mm_bindings is not None:
+            if material_registry_factory is not None or asr_executor is not None:
+                raise ValueError('duplicate_mm_host_binding')
+            mm = NativeMMHost(materials['registry_root'], mm_bindings)
+            material_registry_factory = mm.registry_factory
+            asr_executor = mm.executor
+            service['ui26.mm_host'] = mm
         if material_registry_factory is not None:
             # Existing U09/U10 documented seam, preserving the native recovery guard.
             service['attachments']._registry_type = material_registry_factory
@@ -179,8 +307,15 @@ def compose(core_host, *, lab_root, identity_for, native_for, u01_request,
         host = NotificationHost(service['notifications'], identity_for)
         core_host.bind_ui26('ui26_notifications', host.call)
     if approval:
-        from deploy.hermes.patch_hermes_approval import create_core_approval_service
+        from deploy.hermes.patch_hermes_approval import create_core_approval_service, install_native_approval_bridge
         service['approval'] = create_core_approval_service(store, approval['transport'], approval['action_bindings'])
+        if approval.get('native_adapter') is not None:
+            resolver = approval.get('identity_for_run')
+            if not callable(resolver):
+                raise ValueError('trusted_native_run_identity_required')
+            service['ui26.approval_bridge'] = install_native_approval_bridge(
+                approval['native_adapter'], service['approval'], identity_for_run=resolver,
+                compensation_for_call=approval.get('compensation_for_call'))
     # These handlers retain CoreServiceHost's existing owner-only socket guard.
     # No handler becomes a generic MCP/model tool.
     def identities_get(selector):

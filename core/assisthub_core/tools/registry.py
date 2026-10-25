@@ -319,7 +319,7 @@ def _dispatch_get_brief(args, ctx):
             conn.execute("BEGIN")
             canonical = brief_revision.build_brief_inputs(
                 conn, now, owner_ref=ctx.owner_ref, scope=ctx.scope)
-            tasks = _tasks.open_tasks(conn, now)
+            tasks = _tasks.open_tasks(conn, now, include_snoozed=True)
             waiting = _waiting.open_waiting(conn, now)
             schedule = _events.get_schedule(conn, now, 1)
             action_groups = _actions.get_actions(conn, now, False)
