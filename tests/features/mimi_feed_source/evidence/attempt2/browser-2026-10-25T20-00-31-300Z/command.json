@@ -1,0 +1,85 @@
+{
+  "profile": "/private/tmp/ui26-u06-chrome-a2-wtsJ4S",
+  "ports": {
+    "server": 18369,
+    "cdp": 18360
+  },
+  "evidence": "/Users/run176504/Documents/Codex/ui26/U06/tests/features/mimi_feed_source/evidence/attempt2/browser-2026-10-25T20-00-31-300Z",
+  "page": {
+    "status": "FAIL",
+    "error": "Cannot assign to read only property 'dispatch' of object '#<Object>'",
+    "checks": [
+      {
+        "name": "U06 mounted through actual I0 native runtime",
+        "status": "PASS"
+      },
+      {
+        "name": "actual RSS fixture projects four real adapter items",
+        "status": "PASS"
+      },
+      {
+        "name": "pinned producer-shaped cumulative report projects two Bilibili items",
+        "status": "PASS"
+      },
+      {
+        "name": "native mascot retained",
+        "status": "PASS"
+      },
+      {
+        "name": "artifact is explicitly unknown freshness",
+        "status": "PASS"
+      },
+      {
+        "name": "native list title retains readable width beside compact status",
+        "status": "PASS"
+      },
+      {
+        "name": "detail retains native title/summary and missing-field labels",
+        "status": "PASS"
+      },
+      {
+        "name": "original source is clickable",
+        "status": "PASS"
+      },
+      {
+        "name": "opening does not change U24 read state",
+        "status": "PASS"
+      },
+      {
+        "name": "missing U01 rejects without a prototype success message",
+        "status": "PASS"
+      },
+      {
+        "name": "share failure stays visible",
+        "status": "PASS"
+      },
+      {
+        "name": "native back restores list",
+        "status": "PASS"
+      },
+      {
+        "name": "producer title author transcript and points reach actual detail renderer",
+        "status": "PASS"
+      },
+      {
+        "name": "Bilibili detail has original URL and truthful unknown publication time",
+        "status": "PASS"
+      },
+      {
+        "name": "producer artifact provenance survives HTTP and frontend projection",
+        "status": "PASS"
+      }
+    ]
+  },
+  "blocked_non_loopback": [],
+  "chrome_exit": {
+    "code": 0,
+    "signal": null
+  },
+  "server_exit": {
+    "code": 0,
+    "signal": null
+  },
+  "status": "FAIL",
+  "error": "AssertionError [ERR_ASSERTION]: {\"status\":\"FAIL\",\"error\":\"Cannot assign to read only property 'dispatch' of object '#<Object>'\",\"checks\":[{\"name\":\"U06 mounted through actual I0 native runtime\",\"status\":\"PASS\"},{\"name\":\"actual RSS fixture projects four real adapter items\",\"status\":\"PASS\"},{\"name\":\"pinned producer-shaped cumulative report projects two Bilibili items\",\"status\":\"PASS\"},{\"name\":\"native mascot retained\",\"status\":\"PASS\"},{\"name\":\"artifact is explicitly unknown freshness\",\"status\":\"PASS\"},{\"name\":\"native list title retains readable width beside compact status\",\"status\":\"PASS\"},{\"name\":\"detail retains native title/summary and missing-field labels\",\"status\":\"PASS\"},{\"name\":\"original source is clickable\",\"status\":\"PASS\"},{\"name\":\"opening does not change U24 read state\",\"status\":\"PASS\"},{\"name\":\"missing U01 rejects without a prototype success message\",\"status\":\"PASS\"},{\"name\":\"share failure stays visible\",\"status\":\"PASS\"},{\"name\":\"native back restores list\",\"status\":\"PASS\"},{\"name\":\"producer title author transcript and points reach actual detail renderer\",\"status\":\"PASS\"},{\"name\":\"Bilibili detail has original URL and truthful unknown publication time\",\"status\":\"PASS\"},{\"name\":\"producer artifact provenance survives HTTP and frontend projection\",\"status\":\"PASS\"}]}\n\n'FAIL' !== 'PASS'\n\n    at file:///Users/run176504/Documents/Codex/ui26/U06/tests/features/mimi_feed_source/browser-cdp.mjs:98:10"
+}
