@@ -36,6 +36,10 @@ Local navigation, layout, menus and input editing remain shell behavior.
   allowed_sessions, allowed_seats}`; unknown values are null/empty, never inferred
   from UI labels, headers supplied by the browser or localStorage.
 - `dispatch(name,payload)`, `on(name,fn)` (returns unsubscribe), `emit(name,detail)`.
+  Each feature receives its own stable context, shared by its mount and actions.
+  Subscriptions through that context are released automatically if mount rejects
+  or the runtime is disposed; sibling and shell subscriptions remain independent.
+  Return a cleanup function for other owned resources (timers, DOM hooks, etc.).
 - `prototype.call(name,...args)`, `prototype.get(name)`, `prototype.set(name,value)`:
   narrow compatibility port into the imported original render functions/state.
   Use owner-scoped state only; authoritative business state stays in Core/Hermes.

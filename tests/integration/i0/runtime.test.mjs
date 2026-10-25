@@ -48,6 +48,48 @@ test('failed feature mount rolls back its handlers and events unsubscribe', asyn
   assert.equal(app.mounted.has('bad'), false);
 });
 
+test('failed async mount removes only its subscriptions, including a shared callback', async () => {
+  const app = runtime(), calls = [], shared = () => calls.push('shared');
+  app.ctx.on('shell:view', () => calls.push('shell'));
+  await app.mount({ id: 'sibling', mount(ctx) {
+    ctx.on('shell:view', shared);
+    ctx.on('shell:view', () => calls.push('sibling'));
+  } }, 'sibling');
+  await assert.rejects(app.mount({ id: 'bad', actions: { track() {} }, async mount(ctx) {
+    ctx.on('shell:view', shared);
+    await Promise.resolve();
+    ctx.on('shell:view', () => calls.push('failed'));
+    throw Error('mount failed');
+  } }, 'bad'), /mount failed/);
+  app.ctx.emit('shell:view');
+  assert.deepEqual(calls, ['shell', 'shared', 'sibling']);
+  assert.equal(app.mounted.has('bad'), false);
+  await assert.rejects(app.ctx.dispatch('track'), { code: 'FEATURE_UNAVAILABLE' });
+  app.dispose(); calls.length = 0; app.ctx.emit('shell:view');
+  assert.deepEqual(calls, ['shell'], 'shared shell bus remains usable after feature teardown');
+});
+
+test('mount and actions share a scoped context; dispose releases subscriptions even if cleanup throws', async () => {
+  const app = runtime(), calls = []; let mountedCtx, actionCtx, cleanupCalls = 0;
+  await app.mount({ id: 'good', mount(ctx) {
+    mountedCtx = ctx; ctx.on('fact', () => calls.push('mount'));
+    return () => { cleanupCalls++; };
+  }, actions: { track(_payload, ctx) {
+    actionCtx = ctx; ctx.on('fact', () => calls.push('action'));
+  } } }, 'good');
+  await app.mount({ id: 'throws', mount(ctx) {
+    ctx.on('fact', () => calls.push('throws'));
+    return () => { throw Error('cleanup failed'); };
+  } }, 'throws');
+  await app.ctx.dispatch('track'); assert.equal(actionCtx, mountedCtx);
+  app.ctx.emit('fact'); assert.deepEqual(calls, ['mount', 'throws', 'action']);
+  assert.throws(() => app.dispose(), /cleanup/i);
+  calls.length = 0; app.ctx.emit('fact'); assert.deepEqual(calls, []);
+  assert.equal(cleanupCalls, 1); assert.equal(app.mounted.size, 0);
+  await assert.rejects(app.ctx.dispatch('track'), { code: 'FEATURE_UNAVAILABLE' });
+  app.dispose(); assert.equal(cleanupCalls, 1);
+});
+
 test('registry discovers existing feature.js only in declared workline order', async () => {
   const temp = await mkdtemp(path.resolve('.local/registry-'));
   try {

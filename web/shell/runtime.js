@@ -14,7 +14,8 @@ export class FeatureUnavailable extends Error {
 }
 
 export function createRuntime({ http, auth, fixture = false, root, ui }) {
-  const handlers = new Map(), mounted = new Set(), cleanups = [], events = createEvents();
+  const handlers = new Map(), mounted = new Set(), scopes = new Set(), events = createEvents();
+  let disposed = false;
   let prototype;
   const ctx = {
     root, fixture, auth, http, ...events, ui,
@@ -52,6 +53,7 @@ export function createRuntime({ http, auth, fixture = false, root, ui }) {
     ctx: Object.freeze(ctx),
     attachPrototype(value) { prototype = value; },
     async mount(feature, expectedId) {
+      if (disposed) throw new Error('Runtime disposed');
       if (!feature || feature.id !== expectedId || typeof feature.id !== 'string') throw new Error(`Feature ID mismatch: ${expectedId}`);
       if (mounted.has(feature.id)) throw new Error(`Duplicate feature ID: ${feature.id}`);
       const entries = Object.entries(feature.actions || {});
@@ -59,16 +61,45 @@ export function createRuntime({ http, auth, fixture = false, root, ui }) {
         if (typeof handler !== 'function') throw new Error(`Invalid action handler: ${action}`);
         if (handlers.has(action)) throw new Error(`Duplicate action: ${action}`);
       }
-      entries.forEach(([action, handler]) => handlers.set(action, handler));
+      const subscriptions = new Set();
+      let active = true, cleanup;
+      const featureCtx = Object.freeze({ ...ctx, on(name, fn) {
+        if (!active) return () => {};
+        // A unique wrapper keeps identical callbacks owned by separate mounts.
+        const unsubscribe = events.on(name, detail => fn(detail));
+        const off = () => { unsubscribe(); subscriptions.delete(off); };
+        subscriptions.add(off); return off;
+      } });
+      const release = () => {
+        if (!active) return;
+        active = false;
+        for (const off of subscriptions) off();
+        scopes.delete(release);
+        cleanup?.();
+      };
+      scopes.add(release);
+      entries.forEach(([action, handler]) => handlers.set(action, payload => handler(payload, featureCtx)));
       mounted.add(feature.id);
       try {
-        const cleanup = await feature.mount?.(ctx);
-        if (typeof cleanup === 'function') cleanups.push(cleanup);
+        const result = await feature.mount?.(featureCtx);
+        if (typeof result === 'function') {
+          if (active) cleanup = result;
+          else result(); // dispose may have run while the async mount was pending.
+        }
       } catch (error) {
+        release();
         entries.forEach(([action]) => handlers.delete(action)); mounted.delete(feature.id); throw error;
       }
     },
-    dispose() { cleanups.splice(0).reverse().forEach(fn => fn()); handlers.clear(); mounted.clear(); },
+    dispose() {
+      disposed = true;
+      const errors = [];
+      for (const release of [...scopes].reverse()) {
+        try { release(); } catch (error) { errors.push(error); }
+      }
+      handlers.clear(); mounted.clear();
+      if (errors.length) throw new AggregateError(errors, 'Feature cleanup failed');
+    },
     mounted,
   };
 }

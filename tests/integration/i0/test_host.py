@@ -152,7 +152,27 @@ class HostTests(unittest.TestCase):
             (root / 'docs/worklines').mkdir(parents=True)
             (root / 'docs/worklines/index.json').write_text(json.dumps({'lines': [{'feature_id': 'probe'}]}))
             (root / 'server/features/probe').mkdir(parents=True)
-            (root / 'server/features/probe/feature.py').write_text("from server.app import Response\ndef register(app):\n    @app.route('GET','/api/features/probe/raw')\n    def raw(request):\n        return Response(b'executable-response','text/plain')\n")
+            gate = root / 'release-terminal'
+            waiting = root / 'waiting-for-terminal'
+            terminal = root / 'terminal-produced'
+            (root / 'server/features/probe/feature.py').write_text(
+                "from server.app import Response\nfrom pathlib import Path\nimport time\n"
+                "def register(app):\n"
+                "    @app.route('GET','/api/features/probe/raw')\n"
+                "    def raw(request):\n"
+                "        return Response(b'executable-response','text/plain')\n"
+                "    @app.route('GET','/api/features/probe/stream')\n"
+                "    def stream(request):\n"
+                "        def frames():\n"
+                "            yield b'event: fixture.delta\\ndata: {\"text\":\"first\"}\\n\\n'\n"
+                f"            Path({str(waiting)!r}).touch()\n"
+                "            deadline = time.monotonic() + 5\n"
+                f"            while not Path({str(gate)!r}).exists():\n"
+                "                if time.monotonic() > deadline: raise TimeoutError('terminal gate')\n"
+                "                time.sleep(.01)\n"
+                f"            Path({str(terminal)!r}).touch()\n"
+                "            yield b'event: fixture.completed\\ndata: {}\\n\\n'\n"
+                "        return Response(frames(), 'text/event-stream')\n")
             process = subprocess.Popen([sys.executable, str(root / 'server/app.py'), '--port', '18266', '--fixture'], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
             try:
                 for attempt in range(50):
@@ -169,6 +189,35 @@ class HostTests(unittest.TestCase):
                 else:
                     self.fail('isolated executable did not start')
                 self.assertEqual((status, data), (200, b'executable-response'))
+                connection = http.client.HTTPConnection('127.0.0.1', 18266, timeout=2)
+                started = time.monotonic()
+                try:
+                    connection.request('GET', '/api/features/probe/stream')
+                    response = connection.getresponse()
+                    self.assertEqual(response.status, 200)
+                    self.assertEqual(response.getheader('Content-Type'), 'text/event-stream')
+                    first = b''.join(response.readline() for _ in range(3))
+                    observed = time.monotonic()
+                    self.assertEqual(first, b'event: fixture.delta\ndata: {"text":"first"}\n\n')
+                    for _ in range(50):
+                        if waiting.exists(): break
+                        time.sleep(.01)
+                    self.assertTrue(waiting.exists(), 'generator is waiting after yielding first frame')
+                    self.assertFalse(gate.exists())
+                    self.assertFalse(terminal.exists(), 'first frame observed before terminal is even produced')
+                    time.sleep(.3)  # Deliberately delay terminal while the first frame is already readable.
+                    gate.touch()
+                    rest = response.read()
+                    completed = time.monotonic()
+                    self.assertEqual(rest, b'event: fixture.completed\ndata: {}\n\n')
+                    self.assertTrue(terminal.exists())
+                    self.assertGreaterEqual(completed - observed, .3)
+                    print(json.dumps({'check': 'executable_sse_frames', 'status': 'PASS',
+                        'first_frame_seconds': observed - started,
+                        'terminal_seconds': completed - started,
+                        'first_observed_before_terminal_release': True}))
+                finally:
+                    connection.close()
             finally:
                 process.terminate(); process.communicate(timeout=5)
 
