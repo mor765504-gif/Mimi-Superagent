@@ -1,0 +1,11 @@
+{
+  "web/features/mimi_memory/feature.js": "4314a188c1a041d9aacc2a379fd02f358a8b0bfd7bf8e5d0a42ef8dbb94ef9b5",
+  "server/features/mimi_memory/feature.py": "dd5f2c9af64446bec9380002450b3ad5d010dc3bfccc470e3ccc5bcc70933928",
+  ".local/backend/deploy/hermes/plugins/mimi_memory/provider.py": "bf3e6b513ab4d726a5ff9d0b24d9553b5306f989ce3bc18750065b4f9af6f1c4",
+  ".local/backend/core/tests/test_ui26_mimi_memory.py": "be3b31e5d0b9be758fdf9a55e0693aa1d0d694a6c2148589433a430b84473d49",
+  ".local/backend/deploy/hermes/plugins/mimi_memory/tests/test_transport.py": "788c7293c8b75cccb868cbc531b125065ae2d90c41c63221de0d4584e44373f8",
+  "tests/features/mimi_memory/test_adapter.py": "c323b65d5c4221da1049f8346ad201d15d6b88fd5585ace62d2ac92a24c6f0f5",
+  "tests/features/mimi_memory/test_full_request.py": "e57ddfaedf5ec7035ca933439a78983d9728a9b7a90e1d3d0ab499b8c6ee48a5",
+  "tests/features/mimi_memory/retry_bridge.py": "a8fecc8c9321b5bb9f3cc1d438c71908299572aa63e57fa4121815250da51bde",
+  "tests/features/mimi_memory/retry-flow.test.mjs": "5207a583ff5b5de141001d11dba51cfcc0098b1f3c7a16391c925d457a38c59d"
+}

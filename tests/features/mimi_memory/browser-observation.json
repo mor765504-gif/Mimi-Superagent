@@ -1,0 +1,13 @@
+{
+  "status": "PASS",
+  "stage": "isolated_real_core_socket_browser",
+  "expected": "Native memory action saves a fact, page refresh reads it back, delete removes it and advances scope revision",
+  "actual": "Chrome at 127.0.0.1:18350: explicit native composer saved U05 浏览器隔离验收 sentinel 20261026; full page reload retained context_id 7f6e0882ce5e42cead802d31dcde0007, version 1, scope_revision 1; delete showed 暂时没有 and scope_revision 2",
+  "evidence": ["ui-harness.log", "Browser tool AX observations and screenshots in this execution transcript"],
+  "suspected_class": null,
+  "reproducibility": "serve_isolated.py with temporary Core host; manually repeat settings -> memory -> add -> native composer send -> reload -> delete",
+  "downstream_impact": ["U07 trusted identity and actual I0 host mount not covered", "Full cached Hermes outgoing request not covered", "External model live not run"],
+  "identity": "fixed isolated TEST principal user/profile default; not proof of production authentication",
+  "historical_failures": ["First browser add action exposed unavailable prototype isWide port; changed to the exact native matchMedia breakpoint, reloaded, and the save/reload/delete path passed", "Browser locator wait immediately after reload timed out; subsequent actual AX read showed the persisted fact without another write"],
+  "source_note": "Save/reload/delete happy path observed before final error-classification/refresh-button changes; final frontend was reloaded and its new refresh button clicked: empty list and scope_revision 2 persisted. Final adapter error behavior checked by adapter tests."
+}
