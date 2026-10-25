@@ -20,7 +20,8 @@ function requestFor(view) {
 export function renderDelivery(view, task, ctx) {
   const success = verifiedDelivery(view);
   const state = view.state === 'SUCCEEDED' && !success ? 'UNKNOWN' : view.state;
-  const nativeTask = {...task, at:success ? 5 : Math.min(task?.at ?? 4, 4)};
+  // The fixed prototype has six stages; chainHTML completes at STEPS.length.
+  const nativeTask = {...task, at:success ? 6 : Math.min(task?.at ?? 4, 4)};
   const chain = ctx.prototype.call('chainHTML', nativeTask);
   return `<div class="task" data-delivery-task="${e(view.task_id)}"><div class="top"><b>交付</b>${success?'<span class="tdone">已交付</span>':''}</div>${chain}<p role="status">${e(labels[state] || state)}</p><div class="d-meta">目标 ${e(view.target_ref)} · 动作 ${e(view.action_ref)}</div><div class="code">预期旧版本 ${e(view.expected_version)}\n交付版本 ${e(view.desired_version)}\n权威回读 ${e(view.observed_version ?? 'UNKNOWN')}\n操作 ${e(view.op_id)}</div>${view.reason?`<p class="ro">${e(view.reason)}</p>`:''}<div class="three two"><button data-act="task" data-v="deliver" data-id="${e(view.task_id)}">${state==='READY'?'执行交付':'交付 / 恢复查询'}</button><button data-act="delivery-query" data-id="${e(view.task_id)}">查询同一操作</button></div><div class="d-h">结果引用</div><div class="code">${e((view.result_refs || []).join('\n'))}</div><div class="three two"><button data-act="delivery-artifacts" data-id="${e(view.task_id)}">产物与运行结果</button><button data-act="delivery-github" data-id="${e(view.task_id)}">刷新 GitHub</button></div><div data-delivery-artifacts></div><div data-delivery-runs></div><div data-delivery-github></div><div data-delivery-preview></div></div>`;
 }

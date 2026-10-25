@@ -1,0 +1,8 @@
+{
+  "lab": "3017054b0b0005392f07c216aff93b254b16d9ef",
+  "backend": "e9bf04b63a41e25ca1aa8db2e31f91873e01df41",
+  "sha256": {
+    ".local/backend/engineering/parallel_control/ui26_workshop_deliver.py": "b2350d3820e1e1f8da7dfcaec3d912ef7b1f81a5e6b673c986a53a05acbe3012",
+    ".local/backend/tests/ui26/workshop_deliver/isolated_git_acceptance.py": "42ccb9de76a8ced677a76f95c68a807b7683068ef41b9bfa139f4441ca6ad22f"
+  }
+}
