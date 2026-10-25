@@ -1,0 +1,59 @@
+{
+  "status": "PASS",
+  "stage": "isolated_composed_browser",
+  "evidence_level": "actual I0 shell/U13 renderer/U14 adapter/Core temp DB; native Hermes and clipboard explicit fixtures",
+  "checks": [
+    {
+      "name": "actual U13 native controls and sandboxed App mounted",
+      "status": "PASS"
+    },
+    {
+      "name": "Slider Choice Checklist persist via real HTTP adapter/Core and click reads new state",
+      "status": "PASS"
+    },
+    {
+      "name": "App cannot read parent DOM or host dispatch",
+      "status": "PASS"
+    },
+    {
+      "name": "opaque App parent access throws SecurityError",
+      "status": "PASS"
+    },
+    {
+      "name": "ordinary thread redraw retains actual iframe context and local state",
+      "status": "PASS"
+    },
+    {
+      "name": "forged height from parent ignored",
+      "status": "PASS"
+    },
+    {
+      "name": "own iframe resize accepted",
+      "status": "PASS"
+    },
+    {
+      "name": "copy failure shown truthfully and creates zero turns",
+      "status": "PASS"
+    },
+    {
+      "name": "copy content uses current state without send",
+      "status": "PASS"
+    },
+    {
+      "name": "source plain tab and message copy preserve real action meanings",
+      "status": "PASS"
+    },
+    {
+      "name": "double turn sends exactly once to original native session with bound state",
+      "status": "PASS"
+    },
+    {
+      "name": "channel route contains command and copy, not button label command",
+      "status": "PASS"
+    },
+    {
+      "name": "reload state/action identity restored from actual Core; no second ordinary turn",
+      "status": "PASS"
+    }
+  ]
+}

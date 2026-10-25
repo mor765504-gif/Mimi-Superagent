@@ -1,0 +1,36 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "ui26/genui/actions/v1",
+  "title": "U14 revision-bound generated UI action envelope",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["kind", "session_id", "message_id", "block_id", "state_revision", "action_key", "request_key"],
+  "properties": {
+    "kind": {"enum": ["turn", "copy"]},
+    "session_id": {"type": "string", "minLength": 1, "maxLength": 2048},
+    "message_id": {"type": "string", "minLength": 1, "maxLength": 2048},
+    "block_id": {"type": "string", "minLength": 1, "maxLength": 2048},
+    "state_revision": {"type": "integer", "minimum": 0},
+    "action_key": {"type": "string", "minLength": 1, "maxLength": 2048},
+    "request_key": {"type": "string", "minLength": 1, "maxLength": 2048}
+  },
+  "x-semantics": {
+    "producer": "U13 createBlockStore.snapshot returns blocks.actions[action_key]; only complete+closed+valid+successful terminal enables actions",
+    "identity": "principal/profile come only from mount-v1 host auth, never from this envelope",
+    "turn": "Core resolves action and current state from U13 persisted block at exact state_revision. Ordinary U01 session chat receives only {message: turn + newline + current state JSON}.",
+    "copy": "Local clipboard only; await writeText before copied result. Never POST a copy to the turn route.",
+    "ambiguous": "Both turn and copy, neither, or non-string value rejects visibly.",
+    "deduplication": "Core unique(owner,profile,session_id,message_id,block_id,action_key,state_revision); request_key also unique per owner/profile. sending/unknown never automatically replay; later revisions wait for unresolved action.",
+    "unknown": "Read original U01 native session history; no native request-key lookup exists. Text equality cannot establish delivery; unresolved state remains unknown.",
+    "App": "U13 native sandbox=allow-scripts, no same-origin/top-navigation/tool ports. Only source-window-validated finite height messages; clamp 48..640. Preserve iframe DOM/browsing context with U13 guMorph.",
+    "plain": "Use real evaluated turn plus current state, and actual copy contents. No title-as-command substitution. App described as panel-only local widget. Channel delivery remains U12/existing authorized adapter."
+  },
+  "x-registration": {
+    "browser": "web/features/gu_actions/feature.js default {id,mount,actions}",
+    "server": "server/features/gu_actions/feature.py register(app)",
+    "actions": ["gu-btn", "gu-pick", "gu-tick", "gu:slider", "m-copy"],
+    "routes": ["POST /api/features/gu_actions/turns", "POST /api/features/gu_actions/status", "GET /api/features/gu_actions/plain?session_id=...&message_id=..."],
+    "backend_service": "app.services['gu_actions'] = CoreActionService(existing_core_store, u13_blocks, NativeSessionSender(u01_authenticated_request))",
+    "pending_sql": "core/assisthub_core/ui26_schema_gu_actions.sql; I0 assigns migration version"
+  }
+}
