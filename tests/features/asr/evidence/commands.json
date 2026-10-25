@@ -1,0 +1,67 @@
+[
+  {
+    "name": "frontend",
+    "command": [
+      "node",
+      "--test",
+      "tests/features/asr/asr.test.mjs"
+    ],
+    "environment": {},
+    "exit_status": 0,
+    "status": "PASS",
+    "evidence": "tests/features/asr/evidence/frontend.log"
+  },
+  {
+    "name": "backend",
+    "command": [
+      "/private/tmp/ui26-u09-runtime/bin/python",
+      "-m",
+      "unittest",
+      "discover",
+      "-s",
+      ".local/backend/tests/ui26/asr",
+      "-v"
+    ],
+    "environment": {
+      "PYTHONPATH": ".local/backend:.local/backend/core",
+      "PYTHONDONTWRITEBYTECODE": "1"
+    },
+    "exit_status": 0,
+    "status": "PASS",
+    "evidence": "tests/features/asr/evidence/backend.log"
+  },
+  {
+    "name": "mount",
+    "command": [
+      "/private/tmp/ui26-u09-runtime/bin/python",
+      "-m",
+      "unittest",
+      "discover",
+      "-s",
+      "tests/features/asr",
+      "-p",
+      "test_*.py",
+      "-v"
+    ],
+    "environment": {
+      "PYTHONPATH": ".local/backend:.local/backend/core",
+      "PYTHONDONTWRITEBYTECODE": "1"
+    },
+    "exit_status": 0,
+    "status": "PASS",
+    "evidence": "tests/features/asr/evidence/mount.log"
+  },
+  {
+    "name": "http",
+    "command": [
+      "/private/tmp/ui26-u09-runtime/bin/python",
+      "tests/features/asr/http_smoke.py"
+    ],
+    "environment": {
+      "PYTHONDONTWRITEBYTECODE": "1"
+    },
+    "exit_status": 0,
+    "status": "PASS",
+    "evidence": "tests/features/asr/evidence/http.log"
+  }
+]
