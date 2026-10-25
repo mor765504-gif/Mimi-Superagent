@@ -28,6 +28,7 @@ class MimiMemoryProvider(MemoryProvider):
         self._init_kwargs = {}
         self._primary = False
         self._author_allowed = True
+        self._write_readback_unknown = False
 
     @property
     def name(self) -> str:
@@ -53,6 +54,7 @@ class MimiMemoryProvider(MemoryProvider):
         self._ports = {}
         self._known = {}
         self._requests = {}
+        self._write_readback_unknown = False
         self._session_id = session_id
         self._init_kwargs = dict(kwargs)
         self._author_allowed = True
@@ -160,6 +162,27 @@ class MimiMemoryProvider(MemoryProvider):
         self._rebuild_prompt()
 
     def system_prompt_block(self) -> str:
+        # The prompt accessor is also used by request assembly paths that do not
+        # invoke on_turn_start. Never hand another session's withdrawn fact to
+        # those paths merely because this provider was initialized earlier.
+        if not self._ready:
+            return ''
+        if self._write_readback_unknown:
+            # A tool caller was explicitly told that post-write revision was
+            # unknown. Keep prompt injection quarantined until explicit recall
+            # reconciles every scope (or the provider is reinitialized).
+            return ''
+        try:
+            snapshots = {scope: self._snapshot(scope) for scope in self._binding['read_scopes']}
+            self._known = snapshots
+            self._rebuild_prompt()
+            self._reason = ''
+        except Exception:
+            # Current authority is unknown. Invalidate ALL scopes atomically;
+            # keep the initialized binding so a subsequent read can recover.
+            self._known = {}
+            self._prompt = ''
+            self._reason = 'current_snapshot_unavailable'
         return self._prompt
 
     def get_tool_schemas(self) -> list[dict]:
@@ -226,9 +249,14 @@ class MimiMemoryProvider(MemoryProvider):
         try:
             snapshot = self._snapshot(scope)
         except Exception:
+            self._known = {}
+            self._prompt = ''
             return self._error('unavailable')
         if recall:
             self._known[scope] = snapshot
+            if all(scope in self._known for scope in self._binding['read_scopes']):
+                self._write_readback_unknown = False
+                self._rebuild_prompt()
             return self._projection(scope, snapshot).to_dict()
         subject = args.get('subject_key')
         if not isinstance(subject, str) or not subject.strip():
@@ -309,6 +337,7 @@ class MimiMemoryProvider(MemoryProvider):
             # An acknowledged write invalidates the old prompt even if readback fails.
             self._known.pop(scope, None)
             self._prompt = ''
+            self._write_readback_unknown = True
         result = deepcopy(receipt)
         result['revision'] = revision
         context = result.get('context')
