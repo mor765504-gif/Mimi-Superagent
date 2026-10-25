@@ -622,7 +622,7 @@ class RealSharePublicationTests(RealAuthorityFixture):
         self.authority.channels = {'link': 'owner'}
         del self.share._send  # Exercise real ShareIntake -> notifier -> local spool.
         out = self.share.create(self.url, 'link')
-        self.assertTrue(out['cards_delivered'], out)
+        self.assertFalse(out['cards_delivered'], out)
         sid = out['snapshot']['snapshot_id']
         rows = [json.loads(p.read_text()) for p in (notifier.spool_dir / 'new').glob('*.json')]
         self.assertEqual(len(rows), 3)
@@ -638,9 +638,15 @@ class RealSharePublicationTests(RealAuthorityFixture):
         self.assertEqual(parse_button_key(buttons[0]['key'])[2]['snapshot_id'], sid)
         binding = self.authority.binding_for(sid, operation='deliver', destination='owner',
                                              idempotency_key='si-pr-' + sid)
-        self.assertEqual(self.journal.lookup(binding)['receipt_id'], card['id'])
+        row = self.journal.lookup(binding)
+        self.assertEqual(row['status'], 'pending')
+        self.assertNotIn('receipt_id', row)
+        self.assertTrue(row['outbox_complete'])
         self.assertEqual(self.http(urlsplit(out['snapshot']['download_url']).path + '?' +
                                    urlsplit(out['snapshot']['download_url']).query).split(b' ')[1], b'200')
+        self.now += timedelta(seconds=1)
+        self.assertFalse(self.share.create(self.url, 'link')['cards_delivered'])
+        self.assertEqual(len(list((notifier.spool_dir / 'new').glob('*.json'))), 3)
         self.state.revoke(sid, reason='local smoke completed')
         refused = self.share.create(self.url, 'link')
         self.assertEqual(refused['status'], 'refused')
@@ -715,7 +721,9 @@ class RealSharePublicationTests(RealAuthorityFixture):
         self.assertEqual(len(rows), 1)
         self.assertEqual((rows[0]['kind'], rows[0]['dedupe_key']), ('markdown', key + ':text'))
         binding = self.authority.binding_for(sid, operation='deliver', destination='owner', idempotency_key=key)
-        self.assertEqual(self.journal.lookup(binding)['receipt_id'], rows[0]['id'])
+        self.assertIsNone(receipt)
+        self.assertEqual(self.journal.lookup(binding)['status'], 'pending')
+        self.assertNotIn('receipt_id', self.journal.lookup(binding))
 
     def test_missing_companion_result_does_not_dispatch_action_card(self):
         from adapters.notify import WecomOutboxNotifier
@@ -731,7 +739,7 @@ class RealSharePublicationTests(RealAuthorityFixture):
 
 
 class RealLinkHostIssuanceTests(RealAuthorityFixture):
-    def create(self, *, media=False, missing_authority=False):
+    def create(self, *, media=False, missing_authority=False, delivery_mode=None):
         from assisthub_core.store import Store
         from adapters.link_intake.fetch import SecureFetcher
         from adapters.link_intake.media_backend import MediaBackend, clean_metadata
@@ -770,9 +778,34 @@ class RealLinkHostIssuanceTests(RealAuthorityFixture):
         self.share = ShareIntake(self.store, SECRET, 'https://fixture.invalid', None,
             channels={'link': (object(), TARGET)}, link_host=self.host, now=lambda: self.now)
         self.share._send = Mock(return_value='transport-receipt')
+        if delivery_mode == 'failed':
+            self.share._send.return_value = None
+        elif delivery_mode == 'unknown':
+            self.share._send.side_effect = OSError('transport outcome unknown')
+        elif delivery_mode == 'queued':
+            from adapters.notify import WecomOutboxNotifier
+            self.share.channels = {'link':(WecomOutboxNotifier(self.root/'queued-host', source='share_intake'), 'owner')}
+            self.authority.channels = {'link':'owner'}
+            del self.share._send
         url = ('https://www.youtube.com/watch?v=jNQXAC9IVRw' if media
                else 'https://x.com/fixture/status/' + ID)
         return self.host.create(url, 'link', self.share)
+
+    def assert_no_sent_claim(self, mode):
+        out = self.create(delivery_mode=mode)
+        self.assertTrue(out['files'], out)
+        self.assertFalse(out['cards_delivered'], out)
+        self.assertNotIn('已发送', out['message'])
+        self.assertTrue(all(f.get('delivery_message_id') is None for f in out['files']))
+
+    def test_failed_delivery_response_never_claims_sent(self):
+        self.assert_no_sent_claim('failed')
+
+    def test_unknown_delivery_response_never_claims_sent(self):
+        self.assert_no_sent_claim('unknown')
+
+    def test_real_queued_host_response_never_claims_sent(self):
+        self.assert_no_sent_claim('queued')
 
     def sent_paths(self, out):
         self.assertTrue(out['cards_delivered'], out)
@@ -995,6 +1028,154 @@ class RealDeliveryTests(RealAuthorityFixture):
         self.assertEqual(row['binding'], binding.to_dict())
         self.assertEqual(self.deliver()['action'], 'reconcile')
         self.share._send.assert_not_called()
+
+
+class RealWecomDeliveryTests(RealAuthorityFixture):
+    def setUp(self):
+        super().setUp()
+        from adapters.notify import WecomOutboxNotifier
+        from deploy.hermes.plugins.wecom_outbox.consumer import OutboxConsumer
+        from deploy.hermes.plugins.wecom_outbox.tests.test_consumer import FakeAdapter
+        self.notifier = WecomOutboxNotifier(self.root/'outbox', source='share_intake')
+        self.authority.channels = {'link':'owner'}
+        self.share = ShareIntake(self.store, SECRET, 'https://fixture.invalid', None,
+            channels={'link':(self.notifier, 'owner')}, link_host=self.host, authority=self.authority)
+        self.adapter = FakeAdapter()
+        self.consumer = OutboxConsumer(self.notifier.spool_dir, lambda:self.adapter,
+            release_authority=self.authority, receipt_journal=self.journal)
+        self.binding = self.authority.binding_for(self.sid, operation='deliver',
+            destination='owner', idempotency_key=REQUEST)
+
+    def publish(self):
+        return self.share._publish('link', {'elements':[{'tag':'markdown', 'content':'file ready'}]},
+                                   self.sid, REQUEST)
+
+    def consume(self):
+        import asyncio
+        with patch.dict('os.environ', {'ASSISTHUB_WECOM_OWNER_USERID':'local-owner'}):
+            asyncio.run(self.consumer.process_once())
+
+    def test_enqueue_is_pending_and_only_terminal_ack_confirms(self):
+        self.assertIsNone(self.publish())
+        self.assertIsNone(self.publish())
+        row = self.journal.lookup(self.binding)
+        self.assertEqual(row['status'], 'pending')
+        self.assertNotIn('receipt_id', row)
+        self.assertEqual(len(row['outbox']), 1)
+        self.consume()
+        self.assertEqual(self.journal.lookup(self.binding)['status'], 'pending')
+        self.assertEqual(self.publish(), 'remote-id')
+        confirmed = ShareReceiptJournal(self.journal.root).lookup(self.binding)
+        self.assertEqual(confirmed['status'], 'confirmed')
+        self.assertEqual(confirmed['receipt_id'], 'remote-id')
+        self.assertEqual(self.publish(), 'remote-id')
+        self.assertEqual(len(self.adapter.calls), 1)
+
+    def test_revocation_after_queue_blocks_actual_consumer_including_restart(self):
+        from deploy.hermes.plugins.wecom_outbox.consumer import OutboxConsumer
+        self.publish()
+        self.state.revoke(self.sid, reason='revoked while queued')
+        # Default production constructor reads host config, never envelope paths.
+        self.consumer = OutboxConsumer(self.notifier.spool_dir, lambda:self.adapter)
+        with patch.dict('os.environ', {'SHARE_INTAKE_ROOT':str(self.root),
+                                      'SHARE_INTAKE_PRINCIPAL':OWNER}):
+            self.consume()
+            self.consume()
+        self.assertEqual(self.adapter.calls, [])
+        self.assertIsNone(self.publish())
+        self.assertNotEqual(self.journal.lookup(self.binding)['status'], 'confirmed')
+        rows = list((self.notifier.spool_dir/'failed').glob('*.receipt.json'))
+        self.assertEqual(json.loads(rows[0].read_text())['status'], 'rejected')
+
+    def test_default_host_configuration_consumes_current_authorized_intent(self):
+        from deploy.hermes.plugins.wecom_outbox.consumer import OutboxConsumer
+        self.publish()
+        self.consumer = OutboxConsumer(self.notifier.spool_dir, lambda:self.adapter)
+        with patch.dict('os.environ', {'SHARE_INTAKE_ROOT':str(self.root),
+                                      'SHARE_INTAKE_PRINCIPAL':OWNER}):
+            self.consume()
+        self.assertEqual(self.publish(), 'remote-id')
+        self.assertEqual(len(self.adapter.calls), 1)
+
+    def test_revocation_blocks_companion_and_card_without_unguarded_alert(self):
+        self.journal.begin(self.binding)
+        writer = self.notifier.with_release(self.binding, self.journal)
+        first = writer.send_markdown('companion', dedupe_key=REQUEST+':companion')
+        last = writer.send_card({'card_type':'text_notice'}, after=first, dedupe_key=REQUEST+':card')
+        self.journal.seal_outbox(self.binding, last)
+        self.state.revoke(self.sid, reason='revoke whole logical proposal')
+        self.consume(); self.consume()
+        self.assertEqual(self.adapter.calls, [])
+        self.assertEqual(list((self.notifier.spool_dir/'new').glob('*.json')), [])
+        self.assertEqual(len(list((self.notifier.spool_dir/'failed').glob('*.receipt.json'))), 2)
+        self.assertIsNone(self.publish())
+
+    def test_revocation_after_consumer_journal_before_io_is_rechecked(self):
+        self.publish()
+        begin = self.consumer._begin_send
+        def revoke(receipt):
+            begin(receipt)
+            self.state.revoke(self.sid, reason='at actual send boundary')
+        with patch.object(self.consumer, '_begin_send', side_effect=revoke):
+            self.consume()
+        self.assertEqual(self.adapter.calls, [])
+        self.assertIsNone(self.publish())
+
+    def test_tampered_queued_payload_cannot_reuse_exact_intent(self):
+        self.publish()
+        path = next((self.notifier.spool_dir/'new').glob('*.json'))
+        message = json.loads(path.read_text())
+        message['body']['content'] = 'different content'
+        path.write_text(json.dumps(message))
+        self.consume()
+        self.assertEqual(self.adapter.calls, [])
+        self.assertIsNone(self.publish())
+
+    def test_legacy_queue_uuid_confirmation_is_not_a_platform_ack_or_replayed(self):
+        self.journal.begin(self.binding)
+        mid = self.notifier.send_markdown('legacy queue', dedupe_key=REQUEST)
+        self.journal.confirm(self.binding, mid)  # prior product behavior
+        self.assertIsNone(self.publish())
+        self.assertEqual(len(list((self.notifier.spool_dir/'new').glob('*.json'))), 1)
+        self.assertEqual(self.adapter.calls, [])
+
+    def test_real_process_death_after_io_unknown_recovery_only_reads_no_resend(self):
+        import os, subprocess, sys
+        self.publish()
+        code = '''
+import asyncio, os, sys
+from pathlib import Path
+from types import SimpleNamespace
+from deploy.hermes.plugins.wecom_outbox.consumer import OutboxConsumer
+root = Path(sys.argv[1])
+class Adapter:
+    is_connected = True
+    _ws = SimpleNamespace(closed=False)
+    async def _send_proactive_markdown(self, *args):
+        with (root/'attempts').open('a') as stream:
+            stream.write('send\\n'); stream.flush(); os.fsync(stream.fileno())
+        os._exit(23)
+asyncio.run(OutboxConsumer(root/'outbox', lambda:Adapter()).process_once())
+'''
+        env = dict(os.environ, SHARE_INTAKE_ROOT=str(self.root), SHARE_INTAKE_PRINCIPAL=OWNER,
+                   ASSISTHUB_WECOM_OWNER_USERID='local-owner')
+        first = subprocess.run([sys.executable, '-B', '-c', code, str(self.root)],
+            env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=20)
+        self.assertEqual(first.returncode, 23, first.stdout+first.stderr)
+        self.journal.mark_unknown(self.binding, reason='transport_process_died')
+        # A completely new process recovers the FULL-synchronous sending row.
+        for _ in range(2):
+            recovered = subprocess.run([sys.executable, '-B', '-c', code, str(self.root)],
+                env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=20)
+            self.assertEqual(recovered.returncode, 0, recovered.stdout+recovered.stderr)
+            self.assertIsNone(self.publish())
+        self.assertEqual((self.root/'attempts').read_text(), 'send\n')
+        row = self.journal.lookup(self.binding)
+        self.assertEqual(row['status'], 'unknown')
+        self.assertNotIn('receipt_id', row)
+        self.assertEqual(len(row['outbox']), 1)
+        receipt = next((self.notifier.spool_dir/'failed').glob('*.receipt.json'))
+        self.assertEqual(json.loads(receipt.read_text())['status'], 'delivery_unknown')
 
 
 class RealRevocationGCTests(RealAuthorityFixture):

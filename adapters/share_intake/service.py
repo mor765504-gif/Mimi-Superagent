@@ -99,12 +99,14 @@ class ShareIntake:
                 lines.append(element["content"])
         return "\n\n".join(lines)
 
-    def _send_proposals(self, channel, pset, uuid):
+    def _send_proposals(self, channel, pset, uuid, *, release=None):
         sender, target = self.channels.get(channel, (None, None))
         if not sender:
             return None
         if not self._is_wecom(sender):
             return self._send(channel, cards.proposals_card(pset), uuid)
+        if release is not None:
+            sender = sender.with_release(*release)
         from deploy.hermes.wecom_cards import share_card
         try:
             try:
@@ -119,12 +121,14 @@ class ShareIntake:
         except Exception:  # noqa: BLE001 - notification failure does not undo saved analysis
             return None
 
-    def _send(self, channel, card, uuid):
+    def _send(self, channel, card, uuid, *, release=None):
         sender, target = self.channels.get(channel, (None, None))
         if not sender:
             return None
         try:
             if self._is_wecom(sender):
+                if release is not None:
+                    sender = sender.with_release(*release)
                 return sender.send_markdown(self._card_markdown(card), to=target, dedupe_key=uuid)
             return sender.send_card(target, card, uuid)
         except Exception:  # noqa: BLE001 - a card that did not go out is reported, not fatal
@@ -157,7 +161,7 @@ class ShareIntake:
             # Bind only trusted local values; model/query input cannot provide
             # a callback, destination or request key.
             dispatch = (None if pset is None else
-                        lambda: self._send_proposals(channel, pset, request_uuid))
+                        lambda **kwargs: self._send_proposals(channel, pset, request_uuid, **kwargs))
             plan = LinkHost._deliver(ports, self, channel, card, snapshot_id,
                                      request_uuid, dispatch=dispatch)
             if plan['action'] == 'report_confirmed':
@@ -351,17 +355,21 @@ class ShareIntake:
     def _result(self, meta, pset, now, link=None, exp=None, reused=False):
         channel = meta.get("channel") or DEFAULT_CHANNEL
         receipts = [meta.get("download_message_id"), meta.get("proposals_message_id")]
-        if link is None:  # Reuse has its existing exp-bound intents in this window.
+        if link is None:  # Refresh the locator while preserving uncertain transport intents.
             try:
                 link, exp = self._download_url(meta["snapshot_id"], now)
             except Exception:
                 return {"status": "refused", "reason": "current_release_authority_unavailable",
                         "message": "当前下载授权无法确认，暂时无法提供下载。", "cards_delivered": False}
+            sender = self.channels.get(channel, (None, None))[0]
+            # A refreshed locator cannot turn a pending WeCom dispatch into a
+            # new intent. Reconcile its original ids even after this window.
+            suffix = '' if self._is_wecom(sender) else '-%d' % exp
             receipts = [self._publish(channel, cards.download_card(meta, link, exp), meta["snapshot_id"],
-                                      "si-dl-%s-%d" % (meta["snapshot_id"], exp))]
+                                      "si-dl-" + meta["snapshot_id"] + suffix)]
             if pset is not None:
                 message_id = self._publish(channel, cards.proposals_card(pset), meta["snapshot_id"],
-                                           "si-pr-%s-%d" % (meta["snapshot_id"], exp), pset=pset)
+                                           "si-pr-" + meta["snapshot_id"] + suffix, pset=pset)
                 receipts.append(message_id)
                 if message_id:
                     self.store.update_meta(meta["snapshot_id"], proposals_message_id=message_id, channel=channel)

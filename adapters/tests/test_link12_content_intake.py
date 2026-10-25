@@ -113,3 +113,101 @@ class OfflineSnapshotSafetyTests(unittest.TestCase):
             with self.assertRaises(OSError):read_adopted_snapshot(store,row)
             for bad in ('../escape','/absolute','https://host/path'):
                 with self.assertRaises(ValueError):read_adopted_snapshot(store,dict(row,snapshot_id=bad))
+
+
+from adapters.tests.test_delivery_callers_real_authority import RealAuthorityFixture as _RealAuthorityFixture
+
+
+class OptionalFailureHostTests(_RealAuthorityFixture):
+    """Real host/Core store/HTTP handler, bounded provider and parser fault injection."""
+    def exercise_optional(self, mode):
+        from datetime import timedelta
+        from unittest.mock import patch
+        from assisthub_core.store import Store
+        from adapters.link_intake.contracts import Candidate, LinkResolution
+        from adapters.link_intake.fetch import SecureFetcher
+        from adapters.link_intake.service import ProviderRegistry
+        from adapters.link_intake.tests.test_fetch import Transport, Response, PDF
+        from adapters.share_intake.link_host import LinkHost
+        from adapters.share_intake.service import ShareIntake
+        stage = self.root/'optional-stage'; stage.mkdir(mode=0o700)
+        core_store = Store(self.root/'optional-db', self.root/'blobs')
+        self.addCleanup(core_store.close)
+        case = self
+        class CorePort:
+            def service(self, domain, operation, args):
+                case.assertEqual((domain, operation), ('materials', 'adopt_original'))
+                return core_store.adopt_original(stage, **args)
+        class Provider:
+            def can_handle(self, url): return True
+            def resolve(self, url, context):
+                end = (case.now+timedelta(minutes=10)).isoformat()
+                candidates = [Candidate('original', 'document', 'application/pdf', 'original.pdf',
+                    context['locators'].issue('https://example.org/original.pdf', end), end)]
+                if mode in ('fetch', 'positive', 'both'):
+                    candidates.append(Candidate('optional-document', 'document', 'application/pdf', 'optional.pdf',
+                        context['locators'].issue('https://example.org/optional.pdf', end), end))
+                return LinkResolution('fixture', 'item', url, 'document', 'Original', None, None,
+                    'public', case.now.isoformat(), end, tuple(candidates))
+            def describe_original(self, resolution, candidate, stage):
+                return dict(requested_scope='original_document', required=['text'],
+                    text=dict(status='complete', expected=1, observed=1),
+                    media=dict(status='complete', expected=0, observed=0),
+                    attachments=dict(status='complete', expected=0, observed=0),
+                    source_snapshot_sha256=stage.sha256, missing_reasons=[])
+        # The real provider context supplies the invocation-local locator vault.
+        def registry(fetcher, locators, **kwargs):
+            from types import SimpleNamespace
+            provider = Provider()
+            resolve = provider.resolve
+            provider.resolve = lambda url, context: resolve(url, dict(context, locators=locators))
+            return ProviderRegistry({'fixture':provider, **{name:SimpleNamespace(can_handle=lambda url:False)
+                for name in ('wechat','xiaohongshu','x','reddit','instagram','bilibili')}})
+        transport = Transport([Response(PDF), Response(PDF, status=503) if mode in ('fetch','both') else Response(PDF)])
+        host = LinkHost(SecureFetcher(stage, resolver=lambda *a:['93.184.216.34'], transport=transport),
+            CorePort(), self.root/'blobs', self.root/'refs', clock=lambda:self.now,
+            release_authority=self.authority, receipt_journal=self.journal)
+        from adapters.tests.test_delivery_callers_real_authority import SECRET
+        share = ShareIntake(self.store, SECRET, 'https://fixture.invalid', None,
+            channels={'link':(object(), 'fixed-chat')}, link_host=host, authority=self.authority)
+        share._send = lambda *a: 'local-terminal'
+        with patch('adapters.share_intake.link_host.provider_registry', side_effect=registry):
+            if mode in ('derive', 'both'):
+                with patch('adapters.share_intake.document_deriver.NativeDocumentDeriver.derive',
+                           side_effect=RuntimeError('optional parser failed')):
+                    out = host.create('https://example.org/item', 'link', share, requested_outputs=('document',))
+            else:
+                out = host.create('https://example.org/item', 'link', share)
+        self.assertTrue(out['files'], out)
+        original = next(f for f in out['files'] if f['filename']=='original.pdf')
+        # Actual HTTP request parsing, signature, current authority and byte readback.
+        parts = urlsplit(original['download_url'])
+        response = self.http(parts.path+'?'+parts.query)
+        self.assertEqual(int(response.split(b' ', 2)[1]), 200, response)
+        payload = response.split(b'\r\n\r\n', 1)[1]
+        import hashlib
+        self.assertEqual(payload, PDF)
+        self.assertEqual(len(payload), original['size_bytes'])
+        self.assertEqual(hashlib.sha256(payload).hexdigest(), original['sha256'])
+        return out
+
+    def test_successful_original_optional_fetch_failure_is_partial_and_downloadable(self):
+        out = self.exercise_optional('fetch')
+        self.assertEqual(out['status'], 'partial', out)
+        self.assertTrue(any(p['phase']=='fetch' and p['status']!='ok' for p in out['phases']), out)
+
+    def test_successful_original_optional_derive_failure_is_partial_and_downloadable(self):
+        out = self.exercise_optional('derive')
+        self.assertEqual(out['status'], 'partial', out)
+        failed = [p for p in out['phases'] if p['phase']=='derive' and p['status']!='ok']
+        self.assertTrue(failed, out)
+        self.assertEqual(failed[0]['reason'], 'derive_state_unknown_no_resend')
+
+    def test_all_original_candidates_succeed_positive_host_is_ok(self):
+        self.assertEqual(self.exercise_optional('positive')['status'], 'ok')
+
+    def test_optional_fetch_and_derive_failures_both_remain_in_host_response(self):
+        out = self.exercise_optional('both')
+        self.assertEqual(out['status'], 'partial', out)
+        self.assertEqual({p['phase'] for p in out['phases']
+                          if p['status']!='ok' and p['phase'] in ('fetch','derive')}, {'fetch','derive'})
