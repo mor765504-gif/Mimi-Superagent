@@ -1,0 +1,67 @@
+{
+  "status": "PASS",
+  "checks": [
+    {
+      "name": "real generated owner mounts with native mascot retained",
+      "status": "PASS"
+    },
+    {
+      "name": "native menu save up",
+      "status": "PASS"
+    },
+    {
+      "name": "page reload restores up",
+      "status": "PASS"
+    },
+    {
+      "name": "native menu save down",
+      "status": "PASS"
+    },
+    {
+      "name": "page reload restores down",
+      "status": "PASS"
+    },
+    {
+      "name": "native menu save null",
+      "status": "PASS"
+    },
+    {
+      "name": "page reload restores null",
+      "status": "PASS"
+    },
+    {
+      "name": "native menu save up",
+      "status": "PASS"
+    },
+    {
+      "name": "same renderer ID in another native session has no leaked rating",
+      "status": "PASS"
+    },
+    {
+      "name": "returning main chat retains authoritative selection",
+      "status": "PASS"
+    },
+    {
+      "name": "forged owner is rejected at actual HTTP boundary",
+      "status": "PASS"
+    },
+    {
+      "name": "wrong session/message pair rejected by actual Core/history verifier",
+      "status": "PASS"
+    },
+    {
+      "name": "temporary identity retains visible actionable explanation",
+      "status": "PASS"
+    },
+    {
+      "name": "same rendered message becomes rateable when native identity arrives",
+      "status": "PASS"
+    },
+    {
+      "name": "save text makes no learned-preference promise",
+      "status": "PASS"
+    }
+  ],
+  "exceptions": [],
+  "evidence_level": "real isolated shell/adapter/Core; fixture Hermes/identity, not live or independent acceptance"
+}
