@@ -60,7 +60,13 @@ const WORKERS=(()=>{ const out=[]; let n=0; const models=['gpt-6.1-sol high','ha
   out.push({id:'wk'+n,pkg:pk,model:models[(n+pi)%4],st,what:st==='stuck'?'同一失败两轮没有新证据':st==='wait'?'写完了，等总控收结果':st==='run'?'在跑测试':'已交回结果',t:(8+(n%3))+':'+String((n*13)%60).padStart(2,'0')}) } });
  return out })();
 let wFilter='all', wq='', openPkg=new Set();
-const bot=id=>BOTS.find(b=>b.id===id), grp=id=>GROUPS.find(g=>g.id===id);
+const bot=id=>{
+ const legacy=BOTS.find(b=>b.id===id);
+ if(legacy) return legacy;
+ const s=SEATS.find(x=>x.seat_id===id||x.id===id);
+ // Display projection only: registry activation is neither runtime health nor authorization.
+ return {id,seat_id:id,kind:'seat',name:s?.name||id,ico:'file',face:'idle',st:'rest',act:s?.purpose||'',t:''};
+}, grp=id=>GROUPS.find(g=>g.id===id);
 /* ---------- 秘秘（默认入口）：从秘秘面板并入 ---------- */
 const MOOD={idle:['在','var(--ok)'],thinking:['在想','var(--busy)'],searching:['在找','var(--busy)'],listening:['在听','var(--busy)'],writing:['在写','var(--busy)'],waiting:['等你点头','var(--ink-2)'],found:['找到了','var(--busy)'],done:['好了','var(--ok)'],sleeping:['在休息','var(--rest)']};
 let mood='idle', mimiOpen=false, attached=[], rated={};
