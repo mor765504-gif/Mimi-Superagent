@@ -86,7 +86,9 @@ class AdapterTests(unittest.TestCase):
         self.remember()
         duplicate = self.remember()
         self.assertFalse(duplicate['receipt']['applied'])
-        self.assertEqual(duplicate['receipt']['reason'], 'version_conflict')
+        self.assertEqual(duplicate['receipt']['reason'], 'already_recorded')
+        self.assertEqual(duplicate['snapshot']['scope_revision'], '1')
+        self.assertEqual(self.store.conn.execute('SELECT COUNT(*) FROM context_events').fetchone()[0], 1)
         updated = self.remember(summary='New fact', expected_version=1, expected_scope_revision='1', request_key='write-2')
         self.assertTrue(updated['receipt']['applied'])
         stale = self.call('forget',dict(scope=GRANT['scope'],subject_key='style',request_key='delete',
@@ -129,8 +131,11 @@ class AdapterTests(unittest.TestCase):
         self.assertIsNone(result['receipt']['applied'])
         self.assertEqual(result['receipt']['reason'], 'outcome_unknown')
         self.assertEqual(len(result['snapshot']['facts']), 1)
-        self.remember()
+        retry = self.remember()
+        self.assertEqual(retry['receipt']['reason'], 'already_recorded')
+        self.assertEqual(retry['readback'], 'current')
         self.assertEqual(len(self.call('snapshot')['facts']), 1)
+        self.assertEqual(self.store.conn.execute('SELECT COUNT(*) FROM context_events').fetchone()[0], 1)
 
     def test_missing_authority_is_not_fixture_success(self):
         self.host.services.clear()
