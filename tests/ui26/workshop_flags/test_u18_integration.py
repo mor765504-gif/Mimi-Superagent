@@ -5,6 +5,7 @@ This is local composition evidence, not U17 wiring/live/independent acceptance.
 """
 import hashlib
 import importlib.util
+import json
 import os
 from pathlib import Path
 import sys
@@ -22,6 +23,12 @@ from engineering.parallel_control.ui26_workshop_flags import WorkshopFlagsContro
 
 class U18IntegrationTests(fixture.IsolatedFlagsCase):
     def test_real_new_attempt_retains_decision_and_undo_never_rolls_it_back(self):
+        self.exercise_redo(False)
+
+    def test_unknown_correction_gates_new_redo_and_recovers_same_actual_u18_journal(self):
+        self.exercise_redo(True)
+
+    def exercise_redo(self, correction_while_unknown):
         source = Path(os.environ.get('UI26_U18_SOURCE', str(BACKEND.parents[2] / 'U18/.local/backend/engineering/parallel_control/ui26_workshop_redo.py')))
         self.assertTrue(source.is_file(), str(source))
         spec = importlib.util.spec_from_file_location('engineering.parallel_control.u21_test_u18', source)
@@ -64,6 +71,39 @@ class U18IntegrationTests(fixture.IsolatedFlagsCase):
                 client.call('resume_ui_redo', {'decision_ref':ref}, identity)
                 time.sleep(.05)
             self.assertTrue(lost, 'actual Supervisor start must precede acknowledgement-loss recovery')
+            # Wait for the dropped acknowledgement to be durably unknown before
+            # appending the correction; no synthetic effect status is injected.
+            deadline = time.monotonic() + 3
+            unknown = client.call('read_ui_decisions', {'incident_id':'incident-1'}, identity)
+            while unknown['effects'][ref]['status'] != 'unknown' and time.monotonic() < deadline:
+                time.sleep(.01)
+                unknown = client.call('read_ui_decisions', {'incident_id':'incident-1'}, identity)
+            self.assertEqual(unknown['effects'][ref]['status'], 'unknown')
+            original_send = unknown['effects'][ref]['u18_payload']
+            journals = list((self.root / 'redo').glob('*.json'))
+            self.assertEqual(len(journals), 1)
+            original_journal = json.loads(journals[0].read_text())
+            view_before_correction = native.snapshot('r')
+            if correction_while_unknown:
+                corrected = client.call('correct_ui_decision', dict(request_key='unknown-undo', incident_id='incident-1',
+                    supersedes=ref, expected_version=1, reason='更正未知重派'), identity)
+                self.assertEqual(corrected['current']['supersedes'], ref)
+                self.assertEqual(corrected['effects'][ref]['status'], 'unknown')
+                revision = native.snapshot('r').revision
+                self.assertError('REDO_UNRESOLVED', lambda: client.call('record_ui_decision',
+                    dict(request_key='must-not-create', incident_id='incident-1', action='redo', expected_version=2), identity))
+                self.assertEqual(native.snapshot('r').revision, revision)
+                self.assertEqual(native.snapshot('r').attempts, view_before_correction.attempts)
+                self.assertEqual(client.call('record_ui_decision', payload, identity)['decision'], first['decision'])
+                self.assertError('VERSION_CONFLICT', lambda: client.call('record_ui_decision',
+                    dict(request_key='stale', incident_id='incident-1', action='redo', expected_version=1), identity))
+                self.assertError('NOT_FOUND', lambda: client.call('resume_ui_redo', {'decision_ref':'other-ref'}, identity))
+                # These are real producer replays: changing scope or version
+                # under its original key must conflict, never make another op.
+                for change in ({'expected_version':original_send['expected_version']+1}, {'task_id':'another-task'}):
+                    with self.assertRaises(producer.RedoError) as raised:
+                        real_call('workshop_redo.redo', {**original_send, **change}, identity)
+                    self.assertEqual(raised.exception.code, 'REQUEST_CONFLICT')
             # Rebuild BOTH consumers from durable journals, as on a host restart.
             restored = producer.WorkshopRedo(client=native, supervisor=supervisor, repo_id='r',
                 journal_root=self.root / 'redo', cancel_grant='cancel', confirm_exit=self.authority.confirm_exit,
@@ -88,8 +128,9 @@ class U18IntegrationTests(fixture.IsolatedFlagsCase):
             second = client.call('record_ui_decision', payload, identity)
             self.assertEqual(second['effects'][ref]['new_attempt_id'], aid)
             self.assertEqual(len(native.snapshot('r').attempts), 1)
-            corrected = client.call('correct_ui_decision', dict(request_key='real-undo', incident_id='incident-1',
-                supersedes=ref, expected_version=1, reason='用户撤销'), identity)
+            if not correction_while_unknown:
+                corrected = client.call('correct_ui_decision', dict(request_key='real-undo', incident_id='incident-1',
+                    supersedes=ref, expected_version=1, reason='用户撤销'), identity)
             self.assertEqual(corrected['current']['supersedes'], ref)
             after = native.snapshot('r')
             self.assertEqual(after.attempts, view.attempts)
@@ -97,6 +138,15 @@ class U18IntegrationTests(fixture.IsolatedFlagsCase):
             reread = client.call('read_ui_decisions', {'incident_id':'incident-1'}, identity)
             self.assertEqual(reread['history'][0]['decision_ref'], ref)
             self.assertEqual(reread['effects'][ref]['new_attempt_id'], aid)
+            self.assertEqual(reread['effects'][ref]['u18_payload'], original_send)
+            self.assertEqual(reread['version'], 2)
+            self.assertEqual(reread['current']['action'], 'correct')
+            self.assertEqual(list((self.root / 'redo').glob('*.json')), journals)
+            self.assertEqual(json.loads(journals[0].read_text()), original_journal)
+            for _ in range(2):
+                self.assertEqual(client.call('resume_ui_redo', {'decision_ref':ref}, identity)['new_attempt_id'], aid)
+            self.assertEqual(len(native.snapshot('r').attempts), 1)
+            print('same journal, exact send payload/version, one attempt; correction_while_unknown=' + str(correction_while_unknown))
         finally:
             for attempt in native.snapshot('r').attempts:
                 observed = supervisor.reconcile(attempt.attempt_id)
