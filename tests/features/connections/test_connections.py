@@ -111,6 +111,7 @@ class ConnectionTests(unittest.TestCase):
             request_key=key or source + '-' + operation, expected_version=version))
     def test_five_sources_bind_readback_and_disable(self):
         self.assertEqual(set(SOURCE_IDS), set(self.sources))
+        self.grants[SCOPE]['wecom'].add('receive')
         for source in SOURCE_IDS:
             with self.subTest(source=source):
                 bound = self.action(source)
@@ -135,6 +136,42 @@ class ConnectionTests(unittest.TestCase):
         self.assertTrue(all(method == 'GET' for method, url in self.google.calls if '/token' not in url))
         with sqlite3.connect(self.zotero) as db:
             self.assertEqual(db.execute('SELECT * FROM items').fetchall(), [(17, 1)])
+    def test_consumer_permission_requires_current_host_grant(self):
+        status = self.action('wecom')['current']
+        self.assertTrue(status['full_ready'])
+        self.assertIn('receive', status['permissions'])
+        self.assertNotIn('receive', self.grants[SCOPE]['wecom'])
+        with self.assertRaisesRegex(ConnectionError, '^source_permission_denied$') as error:
+            self.service.read_binding(IDENTITY, 'wecom', permission='receive', session_id='s-1')
+        self.assertEqual(error.exception.status, 403)
+    def test_consumer_explicit_grant_and_revoked_grant_replay(self):
+        self.grants[SCOPE]['wecom'].add('receive')
+        self.assertEqual(self.action('wecom', key='consumer-connect', version=0)['status'], 'PASS')
+        runtime, status = self.service.read_binding(IDENTITY, 'wecom', permission='receive', session_id='s-1')
+        self.assertIs(runtime, self.sources['wecom'])
+        self.assertTrue(status['full_ready'])
+        with self.assertRaisesRegex(ConnectionError, '^authentication_required$'):
+            self.service.read_binding(dict(IDENTITY, authenticated=False), 'wecom', permission='receive', session_id='s-1')
+        for override in (dict(principal='mallory'), dict(profile='office')):
+            with self.subTest(override=override):
+                with self.assertRaisesRegex(ConnectionError, '^source_permission_denied$'):
+                    self.service.read_binding(dict(IDENTITY, **override), 'wecom', permission='receive', session_id='s-1')
+        with self.assertRaisesRegex(ConnectionError, '^session_permission_denied$'):
+            self.service.read_binding(IDENTITY, 'wecom', permission='receive', session_id='private-other')
+        self.native.is_connected = False
+        with self.assertRaisesRegex(ConnectionError, '^wecom_bot_disconnected$'):
+            self.service.read_binding(IDENTITY, 'wecom', permission='receive', session_id='s-1')
+        self.native.is_connected = True
+        self.grants[SCOPE]['wecom'].remove('receive')
+        self.service = compose(self.store, sources={SCOPE: self.sources}, grants=self.grants, clock=lambda: NOW)
+        replay = self.action('wecom', key='consumer-connect', version=0)
+        self.assertTrue(replay['replayed'])
+        self.assertTrue(replay['current']['full_ready'])
+        self.assertIn('receive', replay['current']['permissions'])
+        with self.assertRaisesRegex(ConnectionError, '^source_permission_denied$') as error:
+            self.service.read_binding(IDENTITY, 'wecom', permission='receive', session_id='s-1')
+        self.assertEqual(error.exception.status, 403)
+        self.assertEqual(self.native.starts, 1)
     def test_google_authorizations_separate_and_failure_persisted(self):
         self.google.gmail_status = 403
         failed = self.action('gmail')
@@ -190,7 +227,8 @@ class ConnectionTests(unittest.TestCase):
             self.assertEqual(self.action(source)['status'], 'FAIL')
         self.google.account = 'test@example.invalid'
         self.action('calendar', key='correct-account')
-        with self.assertRaises(ConnectionError):
+        self.grants[SCOPE]['calendar'].add('calendar.write')
+        with self.assertRaisesRegex(ConnectionError, '^source_not_executable$'):
             self.service.read_binding(IDENTITY, 'calendar', permission='calendar.write')
         self.bili_http.return_value = 200, dict(code=0, data=dict(isLogin=True, mid=99))
         self.assertEqual(self.action('bilibili')['reason'], 'bilibili_account_mismatch')
