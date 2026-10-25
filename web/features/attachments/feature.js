@@ -179,7 +179,7 @@ export function createAttachmentController(ctx,{client=createMaterialsClient(ctx
     remove: index=>cancel(list().filter(x=>!['cancelled','bound'].includes(x.status))[index]),
     preview: key=>preview(find(key)),history:(session_id,message_id)=>client.history({session_id:session(session_id),message_id}),
     original:(session_id,request_key)=>client.original({session_id:session(session_id),request_key}),
-    links:createLinks(client,()=>session()),items:()=>list(),
+    links:createLinks(client,id=>session(id)),items:()=>list(),
     dispose(){for(const values of drafts.values())values.forEach(revoke);originalURLs.forEach(x=>url.revokeObjectURL(x));},
   };
 }
@@ -231,19 +231,20 @@ export default {
       const receipt=await control(c).links.create(text,p.requested_outputs||[]);
       renderLinkReceipt(c,receipt);return receipt;
     },
-    'attachment-link-apply':async(p,c)=>{const receipt=await control(c).links.apply(p.dataset.snapshot,p.dataset.hash);
+    'attachment-link-apply':async(p,c)=>{const receipt=await control(c).links.apply(p.dataset.snapshot,p.dataset.hash,p.dataset.session);
       c.ui.toast(JSON.stringify(receipt));return receipt;},
-    'attachment-link-dismiss':async(p,c)=>{const receipt=await control(c).links.dismiss(p.dataset.snapshot,p.dataset.hash);
+    'attachment-link-dismiss':async(p,c)=>{const receipt=await control(c).links.dismiss(p.dataset.snapshot,p.dataset.hash,p.dataset.session);
       c.ui.toast(JSON.stringify(receipt));return receipt;},
   },
 };
 
 export function renderLinkReceipt(ctx,receipt) {
+  if(typeof receipt.session_id!=='string'||!receipt.session_id)throw new Error('链接回执缺少原始会话');
   const files=[...(receipt.files||[]),...(receipt.snapshot?.download_url?[receipt.snapshot]:[])], snapshot=receipt.snapshot?.snapshot_id||receipt.snapshot_id;
   const hash=receipt.analysis?.proposal_set_hash||receipt.proposal_set_hash;
   const links=files.map(file=>{try{return `<a href="${escape(signedPreview(file))}" target="_blank" rel="noopener noreferrer">${escape(file.filename||'原件')}</a>`;}
     catch(error){return `<span>${escape(file.filename)}：${escape(error.message)}</span>`;}}).join(' · ');
-  const controls=snapshot&&hash?`<button data-act="attachment-link-apply" data-snapshot="${escape(snapshot)}" data-hash="${escape(hash)}">采纳</button><button data-act="attachment-link-dismiss" data-snapshot="${escape(snapshot)}" data-hash="${escape(hash)}">忽略</button>`:'';
-  const body=`<h6>链接收取</h6><p>${escape(receipt.status||'')}</p>${links}<p>${receipt.cards_delivered?'下载卡片已投递':''}</p><pre>${escape(JSON.stringify(receipt,null,2))}</pre>${controls}`;
+  const controls=snapshot&&hash?`<button data-act="attachment-link-apply" data-session="${escape(receipt.session_id)}" data-snapshot="${escape(snapshot)}" data-hash="${escape(hash)}">采纳</button><button data-act="attachment-link-dismiss" data-session="${escape(receipt.session_id)}" data-snapshot="${escape(snapshot)}" data-hash="${escape(hash)}">忽略</button>`:'';
+  const body=`<div style="width:min(560px,calc(100vw - 44px));overflow-wrap:anywhere"><h6>链接收取</h6><p>${escape(receipt.status||'')}</p>${links}<p>${receipt.cards_delivered?'下载卡片已投递':''}</p><div style="max-height:40vh;overflow:auto"><pre style="white-space:pre-wrap">${escape(JSON.stringify(receipt,null,2))}</pre></div>${controls}</div>`;
   ctx.prototype.call('openMenu',ctx.root.querySelector('.comp .add'),body);
 }

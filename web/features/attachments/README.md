@@ -41,5 +41,16 @@ analysis/proposal_set_hash, per-item apply/dismiss results and cards_delivered
 are preserved. The UI never repeats delivery or promotes original success to
 processing success. Links expire according to actual download_expires_at.
 
+The trusted U09 backend adds `session_id` to link create/apply/dismiss receipts.
+Each snapshot control retains that receipt session alongside snapshot/hash.
+`links.apply(snapshot_id, hash, session_id, proposal_ids=null)` and
+`links.dismiss(snapshot_id, hash, session_id)` require the explicit original
+session and recheck current authorization. Switching the active view never
+changes it, including after response loss and an explicit retry. Missing or
+mismatched receipt sessions fail visibly. Browser attributes grant no authority:
+the backend still validates principal/profile/session, snapshot channel and hash.
+Receipt details scroll inside the existing menu so full JSON remains readable
+while the apply/dismiss buttons fit within the viewport.
+
 Feed quotes consume actual `FEED[*].content_id` supplied by U06, not prototype
 array indices/IDs. Message quote projection needs native `message_id` from U01.

@@ -1,10 +1,27 @@
 export function createLinks(client,session) {
+  function scopedReceipt(receipt,id) {
+    if(!receipt||receipt.session_id!==id)throw new Error('链接回执会话不匹配或缺失');
+    return receipt;
+  }
+  function receiptSession(id) {
+    if(typeof id!=='string'||!id)throw new Error('链接操作缺少原始会话');
+    return session(id);
+  }
   return {
-    create: (text,requested_outputs=[]) => client.link('create',{session_id:session(),text,requested_outputs}),
-    apply: (snapshot_id,proposal_set_hash,proposal_ids=null) => client.link('apply',{
-      session_id:session(),snapshot_id,proposal_set_hash,proposal_ids}),
-    dismiss: (snapshot_id,proposal_set_hash) => client.link('dismiss',{
-      session_id:session(),snapshot_id,proposal_set_hash}),
+    create: async(text,requested_outputs=[]) => {
+      const session_id=session();
+      return scopedReceipt(await client.link('create',{session_id,text,requested_outputs}),session_id);
+    },
+    apply: async(snapshot_id,proposal_set_hash,session_id,proposal_ids=null) => {
+      session_id=receiptSession(session_id);
+      return scopedReceipt(await client.link('apply',{
+        session_id,snapshot_id,proposal_set_hash,proposal_ids}),session_id);
+    },
+    dismiss: async(snapshot_id,proposal_set_hash,session_id) => {
+      session_id=receiptSession(session_id);
+      return scopedReceipt(await client.link('dismiss',{
+        session_id,snapshot_id,proposal_set_hash}),session_id);
+    },
   };
 }
 // Signed source URLs are provided by the existing LinkHost. This does not fetch
