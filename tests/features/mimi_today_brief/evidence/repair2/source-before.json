@@ -1,0 +1,27 @@
+{
+  "lab": {
+    "ref": "refs/heads/feat/ui26-u03-mimi_today_brief",
+    "head": "9644e18912d184d9a63f635760b53b94915b5f1c"
+  },
+  "backend": {
+    "ref": "refs/heads/codex/ui26-u03",
+    "head": "7179d2fcbe612c3733a14341b5924bb58367a957"
+  },
+  "I0": {
+    "ref": "refs/heads/codex/ui26-i0",
+    "head": "86ba4fc0ad3d0dda5fa85462c60ab925caf45962"
+  },
+  "files": {
+    "server/features/mimi_today_brief/adapter.py": "933a02ece89ad7b1ec33343e92042bf35bf81656245edc8d201a7eb7b1a81b2e",
+    "web/features/mimi_today_brief/view.js": "aaa485d58ee9d37ee917992bfdf547ab0b7e97d39cc1a9585555485a52e136a3",
+    "web/shared/tracking/schedule.js": "0bebdc5738f58d1325f36247b4117e4f30a0ab7d2197f0f7ebe3c7e62294fcb4",
+    ".local/backend/core/assisthub_core/tools/brief.py": "665555e35ebd5bf9b49067133c05a500b43cf465a8088bd0778fc15cf95deec7",
+    ".local/backend/core/assisthub_core/tools/registry.py": "382a501dd10cbfa63edc0f08b42bb46c5cd141435e78872eeddf6c16d1cb1712",
+    ".local/backend/core/assisthub_core/tasks.py": "33bcd845765e0075588320e3a05d7796b9999079c14342cb8a82f8eb040a0439",
+    ".local/backend/core/assisthub_core/projections.py": "a27f6b4dad97b1e5f9bbd259f3947f689ca11a301c5567e016306d0413d96e03",
+    ".local/backend/deploy/hermes/cron/morning-brief.md": "e685dcbb05e0fee6d80092e7dc435c8df40f6f2f5f8bbc44677f08e64e97b9b1",
+    ".local/backend/core/tests/test_ui26_mimi_today_brief.py": "aaf080b70b896ff009f85cb19f308a1fe81479f5f0531fc99228de1175734edb",
+    "tests/features/mimi_today_brief/test_adapter.py": "39d1a616a3791c8d0e91a4cc21c0d0b6e2e7688b6de7906e87c9814489b85520",
+    "../I0/server/shared/transport.py": "74e9e33f519ee45eba9c977222d5787b87a9227c2ac247e50979f4effde21da4"
+  }
+}
