@@ -2,6 +2,7 @@
 import json
 import re
 import threading
+from copy import deepcopy
 from urllib.parse import quote, unquote
 from .hermes import HermesClient
 from server.app import Request, Response
@@ -124,6 +125,7 @@ class ChatService:
     def chat(self,request,sid,group_admission=None):
         from adapters.capability_contracts.ui26_dispatch import DispatchRejected
         auth=self.session(request,sid);client=self.client(auth)
+        observer=TrustedObservation(self.config.get('observe_session_event'),auth,sid)
         body=request.json
         if not isinstance(body,dict) or set(body)-{'message','seat_id','expected_version','attachments','quote','group_id','group_expected_version'}:
             raise ApiError(400,'INVALID_CHAT','Only native message, target, attachments and quote are accepted')
@@ -205,17 +207,81 @@ class ChatService:
         def release():
             with self.guard:self.locks.discard(key)
         if not stream:
-            release()
-            return upstream
-        return Response(SessionProxy(upstream,client,sid,receipt,dispatcher,release),'text/event-stream; charset=utf-8')
+            try:
+                # Native synchronous completion publishes its own committed-row
+                # link. No history search or text/order matching is permitted.
+                observer.completion(upstream)
+                return upstream
+            finally:release()
+        return Response(SessionProxy(upstream,client,sid,receipt,dispatcher,release,observer),'text/event-stream; charset=utf-8')
+
+
+class TrustedObservation:
+    """Host-only publication of already parsed native events to U13."""
+    def __init__(self,callback,identity,origin_session_id):
+        if callback is not None and not callable(callback):raise ApiError(503,'OBSERVER_UNBOUND','Trusted event observer must be callable')
+        self.callback,self.identity,self.origin=callback,identity,origin_session_id
+        self.link=None;self.last=None;self.terminal=False
+
+    def publish(self,name,payload):
+        if self.callback is None:return
+        # Native queue scaffolding retains the POST origin even after rotation.
+        # Once a terminal was published, done adds no result or identity.
+        if name=='done' and self.terminal:return
+        if not callable(self.callback):raise ApiError(503,'OBSERVER_UNBOUND','Trusted event observer must be callable')
+        p=deepcopy(payload)
+        if (name=='done' and self.link and p.get('session_id')==self.origin
+            and p.get('run_id')==self.link['run_id']):
+            p['session_id']=self.link['session_id']
+        if not p.get('session_id') or not p.get('run_id'):return
+        self.last=p
+        link=p.get('native_message_identity')
+        wire=p.get('message_id')
+        if link is not None:
+            if (not isinstance(link,dict) or link.get('native_identity')!='verified' or link.get('role')!='assistant'
+                or link.get('origin_session_id')!=self.origin or link.get('session_id')!=p['session_id']
+                or link.get('run_id')!=p['run_id'] or not link.get('stream_message_id')
+                or not ((isinstance(link.get('message_id'),str) and link['message_id']) or type(link.get('message_id')) is int)
+                or (wire is not None and link['stream_message_id']!=wire)):
+                raise ApiError(502,'HERMES_IDENTITY','Native identity does not match its event')
+            if self.link and self.link!=link:raise ApiError(502,'HERMES_IDENTITY','Native identity changed within a run')
+            self.link=link
+        p.update(native_identity='pending',native_message_id=None,origin_session_id=self.origin)
+        if self.link:
+            if (self.link['session_id'],self.link['run_id'])!=(p['session_id'],p['run_id']):
+                raise ApiError(502,'HERMES_IDENTITY','Native identity changed within a run')
+            p.update(native_identity='verified',native_message_id=str(self.link['message_id']))
+        p['stream_message_id']=wire or (self.link or {}).get('stream_message_id')
+        event={'name':name,'payload':p,'origin_session_id':self.origin}
+        # The same parsed event both creates the preview and binds authoritative
+        # identity before completed/terminal bytes reach browser consumers.
+        self.callback(event,identity=self.identity)
+        if name in ('run.completed','run.failed','run.cancelled','error','done'):self.terminal=True
+
+    def completion(self,result):
+        if self.callback is None:return
+        link=result.get('native_message_identity') if isinstance(result,dict) else None
+        if not link:return  # Old/unpatched native completions remain unproven.
+        p={'session_id':result.get('session_id'),'run_id':link.get('run_id'),
+           'message_id':link.get('stream_message_id'),'native_message_identity':link,
+           'content':result.get('message',{}).get('content'),**result.get('ui26_terminal_fields',{})}
+        self.publish('assistant.completed',p)
+        status=link.get('run_status')
+        if status in ('completed','failed','cancelled'):self.publish('run.'+status,p)
+        else:self.publish('done',p)
+
+    def close(self):
+        if self.callback is not None and self.last and not self.terminal:
+            self.publish('done',{**self.last,'interrupted':True,'seq':None})
 
 
 class SessionProxy:
     """Forward native bytes without buffering the run; cleanup also before iteration."""
-    def __init__(self,upstream,client,sid,receipt,dispatcher,release):
+    def __init__(self,upstream,client,sid,receipt,dispatcher,release,observer=None):
         self.upstream,self.client,self.sid=upstream,client,sid
         self.receipt,self.dispatcher,self.release=receipt,dispatcher,release
         self.closed=False;self.run_id=None
+        self.observer=observer
     def __iter__(self):
         try:
             if self.receipt:
@@ -236,6 +302,7 @@ class SessionProxy:
                             if self.run_id and p['run_id']!=self.run_id:raise ApiError(502,'HERMES_PROTOCOL','Run identity changed within a stream')
                             self.run_id=p['run_id']
                             if name=='run.started' and self.receipt:self.dispatcher.started(self.receipt,self.run_id)
+                        if self.observer:self.observer.publish(name,p)
                     name=None;data=[];size=0
                 yield line
         finally:self.close()
@@ -256,7 +323,10 @@ class SessionProxy:
                         except ApiError:pass
                     self.dispatcher.complete(self.receipt,run)
                 else:self.dispatcher.unknown(self.receipt)
-        finally:self.release()
+        finally:
+            try:
+                if self.observer:self.observer.close()
+            finally:self.release()
 
 
 def register(app):

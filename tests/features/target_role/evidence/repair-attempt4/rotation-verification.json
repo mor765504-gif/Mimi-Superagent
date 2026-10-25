@@ -1,0 +1,28 @@
+[
+  {
+    "name": "observation",
+    "command": [
+      "/Users/run176504/.local/share/uv/tools/browser-use/bin/python",
+      "-m",
+      "unittest",
+      "discover",
+      "-s",
+      "tests/features/target_role",
+      "-p",
+      "test_observation.py",
+      "-v"
+    ],
+    "cwd": "/Users/run176504/Documents/Codex/ui26/U01",
+    "exit": 0,
+    "status": "PASS",
+    "log": "observation.log",
+    "env": {
+      "PYTHONDONTWRITEBYTECODE": "1",
+      "PYTHONPATH": "/Users/run176504/Documents/Codex/ui26/U01/.local/backend:/Users/run176504/.local/share/uv/python/cpython-3.11.16-macos-aarch64-none/lib/python3.11/site-packages",
+      "NODE_OPTIONS": "--experimental-loader=/Users/run176504/Documents/Codex/ui26/U01/tests/features/target_role/consumer-loader.mjs",
+      "U01_EVIDENCE_DIR": "/Users/run176504/Documents/Codex/ui26/U01/tests/features/target_role/evidence/repair-attempt4",
+      "UI26_U01_ROOT": "/Users/run176504/Documents/Codex/ui26/U01",
+      "NET": "1"
+    }
+  }
+]

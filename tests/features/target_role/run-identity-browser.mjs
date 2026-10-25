@@ -7,11 +7,12 @@ import { spawn } from 'node:child_process';
 import { writeFile, mkdir, mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-const out=new URL('./evidence/repair-attempt3/browser/',import.meta.url);await mkdir(out,{recursive:true});
+const evidence=process.env.U01_EVIDENCE_DIR ? path.resolve(process.env.U01_EVIDENCE_DIR) : fileURLToPath(new URL('./evidence/repair-attempt3/',import.meta.url));
+const out=new URL('file://'+evidence+'/browser/');await mkdir(out,{recursive:true});
 const lab=fileURLToPath(new URL('../../../',import.meta.url));
 const u01=lab;const i0=path.resolve(lab,'../I0');const u13=path.resolve(lab,'../U13');
 const u14=path.resolve(process.env.UI26_U14_ROOT||path.resolve(lab,'../U14'));
-const inputs=[path.resolve(lab,'tests/features/target_role/evidence/repair-attempt3/native-app.json'),...['web/shared/chat/session.js','web/shared/chat/send.js','web/features/target_role/feature.js','tests/features/target_role/identity-browser.mjs'].map(p=>path.resolve(lab,p)),...['web/shared/genui-state.js','web/shared/genui/renderer.js','web/features/gu_renderer/feature.js'].map(p=>path.resolve(u13,p)),path.resolve(i0,'web/shell/prototype.js')];
+const inputs=[path.resolve(evidence,'native-app.json'),...['web/shared/chat/session.js','web/shared/chat/send.js','web/features/target_role/feature.js','tests/features/target_role/identity-browser.mjs'].map(p=>path.resolve(lab,p)),...['web/shared/genui-state.js','web/shared/genui/renderer.js','web/features/gu_renderer/feature.js'].map(p=>path.resolve(u13,p)),path.resolve(i0,'web/shell/prototype.js')];
 const sha=b=>createHash('sha256').update(b).digest('hex');
 const baseline=Object.fromEntries(await Promise.all(inputs.map(async p=>[p,sha(await readFile(p))])));
 await writeFile(new URL('browser-sources.json',out),JSON.stringify(baseline,null,2)+'\n');
@@ -20,7 +21,7 @@ const server=createServer(async(req,res)=>{
   const relative=decodeURIComponent(new URL(req.url,'http://localhost').pathname).slice(1);
   let base=lab,target=relative;
   if(!relative){base=i0;target='index.html'}
-  else if(relative==='native-app.json')target='tests/features/target_role/evidence/repair-attempt3/native-app.json';
+  else if(relative==='native-app.json'){base=evidence;target='native-app.json';}
   else if(relative.startsWith('web/shared/genui')||relative.startsWith('web/features/gu_renderer/'))base=u13;
   else if(relative==='web/features/gu_actions/actions.js')base=u14;
   else if(relative.startsWith('web/shell/')||relative.startsWith('web/styles/')||relative.startsWith('web/shared/ui/'))base=i0;

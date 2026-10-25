@@ -1,0 +1,6 @@
+{
+  "message_id": 5,
+  "session_id": "original",
+  "role": "user",
+  "source": "actual U09 HermesMessageReader -> pinned native API -> real SQLite"
+}
