@@ -380,7 +380,8 @@ class ShareIntakeMaterials:
                     or len(outputs)!=len(set(outputs))):
                 raise MaterialsError('invalid_link_arguments')
             # No second fetcher, downloader, proposal engine or delivery retry.
-            return self.service.create(text,channel,requested_outputs=outputs)
+            # The trusted binding, not browser display identity, scopes the receipt.
+            return dict(self.service.create(text,channel,requested_outputs=outputs),session_id=binding[2])
         snapshot = payload['snapshot_id']
         if not isinstance(snapshot,str) or not re.fullmatch(r'si_[A-Za-z0-9_-]+',snapshot):
             raise MaterialsError('invalid_snapshot_id')
@@ -395,5 +396,5 @@ class ShareIntakeMaterials:
             ids = payload['proposal_ids']
             if ids is not None and (not isinstance(ids,list) or any(not isinstance(x,str) for x in ids)):
                 raise MaterialsError('invalid_proposal_ids')
-            return self.service.apply(snapshot,payload['proposal_set_hash'],ids)
-        return self.service.dismiss(snapshot,payload['proposal_set_hash'])
+            return dict(self.service.apply(snapshot,payload['proposal_set_hash'],ids),session_id=binding[2])
+        return dict(self.service.dismiss(snapshot,payload['proposal_set_hash']),session_id=binding[2])

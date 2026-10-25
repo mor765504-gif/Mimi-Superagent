@@ -49,6 +49,7 @@ class ExistingLinksTests(unittest.TestCase):
         from adapters.share_intake.release_authority import make_download_context
         from adapters.tests.test_share_intake_apply import SECRET
         result=self.create();self.assertEqual(result['status'],'ok');self.assertTrue(result['cards_delivered'])
+        self.assertEqual(result['session_id'],'native-session')
         self.assertEqual(len(self.sender.sent),2)
         snapshot=result['snapshot'];sid=snapshot['snapshot_id'];hash_=result['analysis']['proposal_set_hash']
         # Native service's read route enforces its actual signature, release binding and TTL.
@@ -60,12 +61,15 @@ class ExistingLinksTests(unittest.TestCase):
         bad=self.bridge.call('apply',dict(session_id='native-session',snapshot_id=sid,
             proposal_set_hash='wrong',proposal_ids=None),self.auth)
         self.assertEqual(bad['reason'],'hash_mismatch')
+        self.assertEqual(bad['session_id'],'native-session')
         applied=self.bridge.call('apply',dict(session_id='native-session',snapshot_id=sid,
             proposal_set_hash=hash_,proposal_ids=None),self.auth)
         self.assertIn(applied['status'],('ok','partial'))
+        self.assertEqual(applied['session_id'],'native-session')
         dismissed=self.bridge.call('dismiss',dict(session_id='native-session',snapshot_id=sid,
             proposal_set_hash=hash_),self.auth)
         self.assertEqual(dismissed['status'],'ok')
+        self.assertEqual(dismissed['session_id'],'native-session')
         self.clock[0]+=timedelta(hours=2)
         status,_,_=download_response_guarded(self.service.store,SECRET,path,self.clock[0],binding=binding,authority=authority)
         self.assertNotEqual(status,200)
@@ -80,5 +84,31 @@ class ExistingLinksTests(unittest.TestCase):
             self.bridge.call('dismiss',dict(session_id='native-session',snapshot_id='../x',proposal_set_hash=hash_),self.auth)
         with self.assertRaisesRegex(MaterialsError,'link_ingress_unconfigured'):
             self.bridge.call('create',dict(session_id='native-session',text='x',requested_outputs=[]),dict(self.auth,principal='other'))
+
+    def test_original_session_scope_and_explicit_tampering_rejections(self):
+        result=self.create();sid=result['snapshot']['snapshot_id'];hash_=result['analysis']['proposal_set_hash']
+        self.auth['allowed_sessions'].append('second-session')
+        self.bridge.bindings[('owner','test','second-session')]='link'
+        original=self.service.store.read_json(sid,'meta.json')
+        for operation in ('apply','dismiss'):
+            payload=dict(session_id='native-session',snapshot_id=sid,proposal_set_hash=hash_)
+            if operation=='apply':payload['proposal_ids']=None
+            with self.assertRaisesRegex(MaterialsError,'snapshot_forbidden'):
+                self.bridge.call(operation,dict(payload,session_id='second-session'),self.auth)
+            for field in ('principal','profile'):
+                with self.assertRaisesRegex(MaterialsError,'link_ingress_unconfigured'):
+                    self.bridge.call(operation,payload,dict(self.auth,**{field:'spoof'}))
+            with self.assertRaisesRegex(MaterialsError,'session_forbidden'):
+                self.bridge.call(operation,payload,dict(self.auth,allowed_sessions=['second-session']))
+            with self.assertRaisesRegex(MaterialsError,'invalid_link_arguments'):
+                self.bridge.call(operation,dict(payload,principal='spoof'),self.auth)
+            bad=self.bridge.call(operation,dict(payload,proposal_set_hash='tampered'),self.auth)
+            self.assertEqual((bad['status'],bad['reason'],bad['session_id']),('refused','hash_mismatch','native-session'))
+            self.assertEqual(self.service.store.read_json(sid,'meta.json'),original)
+            completed=self.bridge.call(operation,payload,self.auth)
+            self.assertIn(completed['status'],('ok','partial'))
+            self.assertEqual(completed['session_id'],'native-session')
+            self.assertEqual(self.service.store.read_json(sid,'meta.json')['channel'],original['channel'])
+            original=self.service.store.read_json(sid,'meta.json')
 
 if __name__=='__main__':unittest.main()
