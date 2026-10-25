@@ -1,0 +1,7 @@
+{
+  "status": "FAIL",
+  "checks": [],
+  "errors": [],
+  "error": "Error: not ready: http://127.0.0.1:18320/api/health\n    at waitFor (file:///Users/run176504/Documents/Codex/ui26/U02/tests/features/groups/browser-check.mjs:12:130)\n    at async file:///Users/run176504/Documents/Codex/ui26/U02/tests/features/groups/browser-check.mjs:16:3",
+  "bot_patch_in_test_overlay": true
+}

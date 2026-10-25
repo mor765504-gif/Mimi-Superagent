@@ -1,0 +1,7 @@
+--- a/web/shell/prototype.js
++++ b/web/shell/prototype.js
+@@ -62,3 +62,3 @@
+ let wFilter='all', wq='', openPkg=new Set();
+-const bot=id=>BOTS.find(b=>b.id===id), grp=id=>GROUPS.find(g=>g.id===id);
++const bot=id=>BOTS.find(b=>b.id===id)||(()=>{const s=SEATS.find(x=>x.seat_id===id||x.id===id);return {...(s||{}),id,seat_id:id,kind:'seat',name:s?.name||id,face:'idle',st:s?.status==='active'?'ok':'rest',act:s?.purpose||'',t:''}})(), grp=id=>GROUPS.find(g=>g.id===id);
+ /* ---------- 秘秘（默认入口）：从秘秘面板并入 ---------- */
