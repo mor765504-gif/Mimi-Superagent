@@ -25,7 +25,7 @@ class FakeCore:
         return FakeBoundPort(self, binding['owner_ref'], scope)
 
     def writes(self):
-        return [c for c in self.calls if c['operation'] not in ('get_context', 'get_memory_snapshot')]
+        return [c for c in self.calls if c['operation'] not in ('get_context', 'get_memory_snapshot', 'replay_status')]
 
 
 class FakeBoundPort:
@@ -63,6 +63,34 @@ class FakeBoundPort:
             tombstones=[{k: r[k] for k in ('subject_key', 'version', 'updated_at')}
                         for r in rows if r['lifecycle'] == 'withdrawn']))
 
+    def _digest(self, operation, args):
+        # Independent contract model (do not call the client's digest helper).
+        import hashlib
+        payload = dict(subject_key=args['subject_key'].strip().lower())
+        if operation == 'upsert_context':
+            payload.update(summary=' '.join(args['summary'].split()), domain=args.get('domain'),
+                           lifecycle=args.get('lifecycle', 'active'), importance=args.get('importance', 'medium'),
+                           valid_until=args.get('valid_until'), source=args.get('source', 'hermes'),
+                           source_ref=args.get('source_ref'))
+        revision = args.get('expected_scope_revision')
+        normalized = dict(operation=operation, payload=payload, expected_scope_revision=revision,
+                          expected_version=args.get('expected_version'),
+                          owner_ref=self.owner, scope=self.scope)
+        return hashlib.sha256(json.dumps(normalized, sort_keys=True, separators=(',', ':'),
+                                         ensure_ascii=True).encode('utf-8')).hexdigest()
+
+    def replay_status(self, idempotency_key, payload_digest):
+        self._call('replay_status', dict(idempotency_key=idempotency_key, payload_digest=payload_digest))
+        recorded = self.store.requests.get((self.owner, self.scope, idempotency_key))
+        if recorded is None:
+            return {'state': 'unknown'}
+        operation, key, original = recorded
+        row = self.store.rows.get(key)
+        matches = self._digest(operation, original) == payload_digest
+        if row and row['lifecycle'] == 'withdrawn' and operation != 'withdraw_context':
+            matches = False
+        return {'state': 'recorded' if matches else 'conflict'}
+
     def _event(self, request_key, operation, key, args):
         self.store.events.append((len(self.store.events) + 1, self.owner, self.scope))
         if request_key:
@@ -73,11 +101,11 @@ class FakeBoundPort:
 
     def upsert_context(self, subject_key, summary, domain=None, lifecycle='active',
                        importance='medium', valid_until=None, request_key=None,
-                       expected_version=None, source='hermes', source_ref=None):
+                       expected_version=None, source='hermes', source_ref=None, expected_scope_revision=None):
         args = dict(subject_key=subject_key, summary=summary, domain=domain,
                     lifecycle=lifecycle, importance=importance, valid_until=valid_until,
                     request_key=request_key, expected_version=expected_version,
-                    source=source, source_ref=source_ref)
+                    source=source, source_ref=source_ref, expected_scope_revision=expected_scope_revision)
         self._call('upsert_context', args)
         key = (self.owner, self.scope, subject_key.strip().lower())
         row = self.store.rows.get(key)
@@ -86,9 +114,8 @@ class FakeBoundPort:
             return self._receipt(False, 'withdrawn', row)
         if request_key and request in self.store.requests:
             operation, original_key, original = self.store.requests[request]
-            unrepresented = (domain or valid_until or source_ref or importance != 'medium' or source != 'hermes')
-            matches = (operation == 'upsert_context' and original_key == key and not unrepresented and
-                       (original['summary'], original['lifecycle']) == (summary, lifecycle))
+            matches = (operation == 'upsert_context' and original_key == key and
+                       self._digest(operation, original) == self._digest('upsert_context', args))
             return self._receipt(False, 'already_recorded' if matches else 'idempotency_conflict',
                                  self.store.rows[original_key])
         if row and expected_version is not None and expected_version != row['version']:
@@ -108,13 +135,14 @@ class FakeBoundPort:
     def close_context(self, subject_key, request_key=None):
         return self._close('close_context', 'historical', subject_key, request_key)
 
-    def withdraw_context(self, subject_key, *, expected_version, request_key=None):
-        return self._close('withdraw_context', 'withdrawn', subject_key, request_key, expected_version)
+    def withdraw_context(self, subject_key, *, expected_version, request_key=None, expected_scope_revision=None):
+        return self._close('withdraw_context', 'withdrawn', subject_key, request_key, expected_version, expected_scope_revision)
 
-    def _close(self, operation, lifecycle, subject_key, request_key, expected_version=None):
+    def _close(self, operation, lifecycle, subject_key, request_key, expected_version=None, expected_scope_revision=None):
         args = dict(subject_key=subject_key, request_key=request_key)
         if operation == 'withdraw_context':
             args['expected_version'] = expected_version
+            args['expected_scope_revision'] = expected_scope_revision
         self._call(operation, args)
         key = (self.owner, self.scope, subject_key.strip().lower())
         row = self.store.rows.get(key)
@@ -122,7 +150,7 @@ class FakeBoundPort:
         if request_key and request in self.store.requests:
             original_operation, original_key, original = self.store.requests[request]
             matches = (original_operation == operation and original_key == key and
-                       original.get('expected_version') == expected_version)
+                       self._digest(operation, original) == self._digest(operation, args))
             return self._receipt(False, 'already_recorded' if matches else 'idempotency_conflict',
                                  self.store.rows[original_key])
         if row is None:
@@ -199,6 +227,20 @@ class RealCore(FakeCore):
 
 
 class RealBoundPort(FakeBoundPort):
+    def replay_status(self, idempotency_key, payload_digest):
+        from assisthub_core import context
+        from assisthub_core.store import open_reader
+        if not hasattr(context, 'replay_status'):
+            # Baseline Core predates R3A; never fake a recorded result.
+            return super().replay_status(idempotency_key, payload_digest)
+        self._call('replay_status', dict(idempotency_key=idempotency_key, payload_digest=payload_digest))
+        reader = open_reader(self.store.store.db_path)
+        try:
+            return context.replay_status(reader, idempotency_key, payload_digest,
+                                         owner_ref=self.owner, scope=self.scope)
+        finally:
+            reader.close()
+
     def get_context(self, include_historical=False):
         from assisthub_core.context import get_context
         from assisthub_core.store import open_reader
