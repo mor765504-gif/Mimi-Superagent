@@ -1,0 +1,6 @@
+{
+  "status": "FAIL",
+  "checks": [],
+  "exceptions": [],
+  "error": "Error: Not ready: http://127.0.0.1:18319/json/version\n    at ready (file:///Users/run176504/Documents/Codex/ui26/U01/tests/features/target_role/browser-check.mjs:8:118)\n    at async file:///Users/run176504/Documents/Codex/ui26/U01/tests/features/target_role/browser-check.mjs:14:2"
+}
