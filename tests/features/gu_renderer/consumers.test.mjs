@@ -16,7 +16,7 @@ test('actual U26 exporter consumes actual U13 catalog/parser and validates its e
 });
 test('actual U14 controller consumes U13 gate/action identity and persisted state revision',async()=>{
  const store=createBlockStore(),content='```mimi-ui\n<Card><Slider name="h" value="2"/><Actions><Button turn="Use {h}">go</Button><Button copy="Copy {h}">copy</Button></Actions></Card>\n```';let seq=0;
- const emit=name=>store.consume({name,payload:{session_id:'s1',message_id:'m1',run_id:'r1',content,seq:++seq}});
+ const emit=name=>store.consume({name,payload:{session_id:'s1',message_id:'m1',native_message_id:'m1',native_identity:'verified',run_id:'r1',content,seq:++seq}});
  emit('assistant.completed');
  let submits=0,copies=[];
  const controller=createActionController({getBlock:()=>store.snapshot('s1','m1').blocks[0],authorize:s=>s==='s1',submit:async envelope=>{submits++;return{status:'fixture-captured',envelope}},lookup:async()=>({status:'unknown'}),writeText:async t=>copies.push(t)});
