@@ -1,0 +1,84 @@
+{
+  "line": 7,
+  "feature_id": "connections",
+  "name": "连接健康与连接操作",
+  "original_group": "必须补代码逻辑",
+  "owner": "U07 负责人",
+  "branch": "feat/ui26-u07-connections",
+  "worktree": "../ui26-worktrees/u07-connections",
+  "bounded_deliverable": "将五类连接按钮映射至各来源真实可用的认证/绑定/启停操作；分开展示 configured、healthy、enabled、full_ready。维护统一浏览器到可信宿主入口、认证与错误回执。",
+  "proposed_owned_paths": [
+    "web/features/connections/",
+    "server/features/connections/",
+    "tests/features/connections/"
+  ],
+  "minimum_acceptance": "五类原有连接操作各自走真实绑定/启停路径并回读结果；连接失败保留原因；configured、healthy、enabled与可执行分开；缺操作入口由本线补适配，缺凭据标联调受阻，均不通过翻转本地on或隐藏按钮宣称完成。",
+  "implementation_start_condition": "先固定身份上下文、来源状态枚举、错误与请求键契约；各来源入口未完成时可开发全套真实状态展示。",
+  "live_acceptance_condition": "每个要验收的来源提供已确认的操作入口/绑定方式；没有统一 connect/disconnect 时按来源实现，不伪造通用接口。",
+  "parallel_start": true,
+  "original_index": 13,
+  "reused_ui": {
+    "objects": [
+      "CONNECT"
+    ],
+    "functions": [
+      "settingsPanel",
+      "renderPanel"
+    ],
+    "actions": [
+      "settings",
+      "connect"
+    ],
+    "source": "https://github.com/mor765504-gif/research-agent-v2/blob/6f53951dc4fe13293dab06bc362a692050f548e8/docs/ui/workshop-panel.html"
+  },
+  "existing_gap": "需逐来源映射真实认证与连接操作，并把 configured、healthy、enabled 和可执行状态分开。",
+  "backend_evidence": [
+    {
+      "repo": "mor765504-gif/assisthub",
+      "path": "core/assisthub_core/tools/source_health.py",
+      "symbol": "COMPONENT_TO_SOURCE / resolve_source / build_source_health",
+      "api": "source health：color/freshness_s/last_verified/reason_code/components",
+      "ref": "6c09ec925395ead87fd97c95198a6c34b3db872d",
+      "url": "https://github.com/mor765504-gif/assisthub/blob/6c09ec925395ead87fd97c95198a6c34b3db872d/core/assisthub_core/tools/source_health.py",
+      "branch": "main",
+      "note": "KNOWN_SOURCES 是旧 whatsapp/moodle/attendance 映射；row.source 可扩展，但不能证明页面企微/Zotero/B站/Gmail/日历已有完整探针或统一 connect API。"
+    },
+    {
+      "repo": "mor765504-gif/assisthub",
+      "path": "deploy/mimi_cli/capabilities.py",
+      "symbol": "capability_state_list",
+      "api": "enabled/declaration/binding/consumer/activation/full_ready 状态",
+      "ref": "6c09ec925395ead87fd97c95198a6c34b3db872d",
+      "url": "https://github.com/mor765504-gif/assisthub/blob/6c09ec925395ead87fd97c95198a6c34b3db872d/deploy/mimi_cli/capabilities.py",
+      "branch": "main",
+      "note": "capability_state_list 描述配置、声明、绑定与激活边界，不加载凭据/消费者，不提供 connect/disconnect；full_ready 不直接等于账号已连接。"
+    }
+  ],
+  "reuse_interpretation": "按以下路径和符号复用既有能力；不表示浏览器接口已存在、宿主已绑定或已部署。",
+  "line_id": "U07",
+  "cross_feature_final_acceptance": [],
+  "dependency_note": "上列是共享契约/最终联调交点，不要求先等另一条前端完成或ACCEPTED；本线可直接调用既有后端原语，并以冻结契约fixture同期开工。",
+  "lab_adapter_scope": "server/features仅写浏览器到既有/同线新增后端的适配、身份绑定和状态投影；不在lab成为新的领域状态权威。",
+  "backend_reuse_rule": "backend_evidence中“不是/不等于”条目是排除误配的邻近证据，不能当成可直接复用实现；生产复用只取其实际存在的子能力。",
+  "same_line_backend_work": {
+    "repo": "mor765504-gif/assisthub",
+    "proposed_paths": [
+      "deploy/mimi_cli/",
+      "adapters/各来源现有认证绑定入口"
+    ],
+    "scope_note": "路径含“拟/接点”者是设计落点，需实施时按现有结构确定；仅补缺口，复用现成实现。UI源/官方Hermes不在此设计阶段改写。"
+  },
+  "required_contracts": [
+    "可信身份",
+    "SourceStatus",
+    "每来源绑定/启停回执"
+  ],
+  "document_kind": "construction_guidance",
+  "implementation_status_at_preparation": "NOT_IMPLEMENTED_NOT_ACCEPTED",
+  "guide": "docs/worklines/U07/IMPLEMENTATION.md",
+  "start_requires": "身份、SourceStatus、逐源动作/回执契约可冻结即可；来源未登录不阻塞 UI/adapter fixture。",
+  "integration_requires": "五类来源实际操作提供者或同线最小补齐可用；I0 挂载公共认证，U01 负责流式语义。",
+  "acceptance_requires": "逐来源真实测试账号/配置、有效观察和授权；五类承诺逐项回读，缺凭据仅约束该来源 live 节点。",
+  "direct_reuse_owned": [],
+  "source_precision_note": "已同步施工指导中的源符号补正；拟新增接口不是现有端点，历史分支引用不代表已合入。"
+}
