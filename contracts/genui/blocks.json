@@ -1,18 +1,65 @@
 {
   "contract_version": "mimi-ui-blocks/1",
   "catalog_module": "web/shared/genui/catalog.js",
-  "catalog_exports": ["GU_CAT", "CATALOG_VERSION"],
+  "catalog_exports": [
+    "GU_CAT",
+    "CATALOG_VERSION"
+  ],
   "catalog_version": "mimi-ui/1",
   "envelope": "A Markdown fenced code block whose info string is exactly mimi-ui. Its contents use the sixteen native catalog tags.",
   "block_id": "ui_<zero-based mimi-ui fence ordinal within the native message>",
-  "identity": ["session_id", "message_id", "block_id"],
-  "stored_fields": ["session_id", "message_id", "run_id", "block_id", "raw_markup", "catalog_version", "status", "state", "state_revision", "closed"],
-  "statuses": ["streaming", "complete", "invalid", "incomplete", "failed", "cancelled", "interrupted"],
-  "action_gate": "closed && valid && assistant.completed received && successful run.completed && !failure",
-  "action_identity": ["session_id", "message_id", "block_id", "state_revision"],
-  "consumer_events": {"chat:event": "U01 {name,payload}; native payload retains session_id/message_id/run_id/seq", "chat:history": "{session_id,messages}; optional message.ui_record is a trusted Core record", "genui:restore": "trusted Core message record"},
-  "producer_events": {"genui:message": "complete message projection with blocks; action map values retain native turn/copy", "genui:ready": "{store}; U14 can also import getRenderer(ctx)"},
-  "history_rule": "Raw native history without a stored successful terminal remains inert. Persisted terminal and state come from the server-side U01 observer and Core, never client completion flags.",
+  "identity": [
+    "session_id",
+    "message_id",
+    "block_id"
+  ],
+  "stored_fields": [
+    "session_id",
+    "message_id",
+    "run_id",
+    "block_id",
+    "raw_markup",
+    "catalog_version",
+    "status",
+    "state",
+    "state_revision",
+    "closed",
+    "origin_session_id",
+    "stream_message_id",
+    "native_identity",
+    "presentation_key"
+  ],
+  "statuses": [
+    "streaming",
+    "complete",
+    "invalid",
+    "incomplete",
+    "failed",
+    "cancelled",
+    "interrupted"
+  ],
+  "action_gate": "closed && valid && assistant.completed received && successful run.completed && !failure && native_identity == verified && canonical message_id != null",
+  "action_identity": [
+    "session_id",
+    "message_id",
+    "block_id",
+    "state_revision"
+  ],
+  "consumer_events": {
+    "chat:event": "U01 normalized {name,payload,origin_session_id}; payload.message_id stays wire ID; only native_message_id + native_identity=verified bind canonical identity",
+    "chat:identity": "{origin_session_id,session_id,run_id,stream_message_id,message_id,native_identity:verified}; explicit U01 native evidence, no text/order inference",
+    "chat:history": "U01 normalized {origin_session_id,session_id,messages}; canonical IDs with explicit native_identity; raw history alone does not prove successful terminal",
+    "genui:restore": "Untrusted preview record; cannot authorize controls. Authenticated Core GET/state responses use store.restore(record,{provenance:core})."
+  },
+  "producer_events": {
+    "genui:message": "complete message projection with blocks; action map values retain native turn/copy",
+    "genui:ready": "{store}; U14 can also import getRenderer(ctx)"
+  },
+  "history_rule": "Authenticated Core responses require canonical verified identity plus persisted final/terminal and state. U01 authenticated normalized native history establishes ID only; it does not establish Core terminal/state. Serialized ui_record, browser flags, plausible strings and UI IDs grant no authority. Legacy unverified Core rows require producer recovery; they are never enabled by string shape.",
   "revision_rule": "state_revision increases only on a persisted control change; expected_version must equal current state_revision",
-  "plain_fallback": "Native diagnostics plus escaped raw markup, visibly labelled 纯文本降级; actions disabled"
+  "plain_fallback": "Native diagnostics plus escaped raw markup, visibly labelled 纯文本降级; actions disabled",
+  "chat_identity_version": "chat_identity.v1",
+  "presentation_rule": "Block DOM key and renderer data-gu use presentation_key + block_id and survive canonical binding. Canonical IDs alone appear in enabled action/control datasets. bindIdentity changes no markup/state/revision. Native history and Core recovery merge into the original record and keep its presentation key.",
+  "persistence_rule": "CoreBlockRepository stages unverified previews only in memory. Durable records are keyed only by canonical IDs, after trusted native-history membership verification. Reads and controls recheck membership via host-installed message_authorizer(identity,session_id,[message_id]) returning True (existing U25 HermesMessageAuthorizer is compatible). No migration or route is added.",
+  "compiler_rule": "compileBlock is also the pure U26 syntax/example exporter. Runtime createBlockStore always supplies explicit native_identity and gates it; pure syntax compilation without identity metadata is not a runtime authorization record."
 }

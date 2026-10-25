@@ -1,0 +1,46 @@
+{
+  "package": "U13",
+  "attempt": 2,
+  "self_final_acceptance": false,
+  "stage": "targeted_actual_owner_module_composition",
+  "checks": [
+    {
+      "status": "PASS",
+      "stage": "original_defect_reproduction",
+      "exit_code": 0,
+      "actual": "Original dual-kind block valid/action-enabled; actual U14 actionKind and click reject it; zero effects",
+      "evidence": [
+        "original-probe.json"
+      ]
+    },
+    {
+      "status": "FAIL",
+      "stage": "pre_fix_regression_expected_red",
+      "command": "UI26_U14_ROOT=/Users/run176504/Documents/Codex/ui26/U14 UI26_U26_ROOT=/Users/run176504/Documents/Codex/ui26/U26 node tests/features/gu_renderer/run-composed.mjs",
+      "exit_code": 1,
+      "actual": "24 tests: 21 pass, 3 fail; original defect and missing semantic diagnostic reproduced",
+      "evidence": [
+        "red.log"
+      ]
+    },
+    {
+      "status": "PASS",
+      "stage": "repaired_renderer_u14_u26_boundary",
+      "command": "UI26_U14_ROOT=/Users/run176504/Documents/Codex/ui26/U14 UI26_U26_ROOT=/Users/run176504/Documents/Codex/ui26/U26 node tests/features/gu_renderer/run-composed.mjs",
+      "exit_code": 0,
+      "actual": "24 tests passed, no failures/skips; actual U14 unchanged semantics/controller, zero effects for invalid block, valid turn/copy, three U26 examples and exact JSON/Markdown match",
+      "evidence": [
+        "green.log",
+        "manifest.json",
+        "blocks.delta.patch"
+      ]
+    }
+  ],
+  "not_run": [
+    "C0 scoped commit/push",
+    "Luna exact repaired joint-node recheck",
+    "new browser/frozen-shell iframe run",
+    "real U01/model/next-turn/channel delivery"
+  ],
+  "preserved_prior_evidence": true
+}

@@ -4,9 +4,19 @@ import { guMorph, esc } from '../../shared/genui/renderer.js';
 const instances=new WeakMap();
 const same=(b,d)=>b.session_id===d.sessionId && b.message_id===d.messageId && b.block_id===d.blockId;
 export function blockHTML(b) {
- return `<div data-k="${encodeURIComponent(JSON.stringify([b.session_id,b.message_id,b.block_id]))}" data-gu-block="${encodeURIComponent(JSON.stringify([b.session_id,b.message_id,b.block_id]))}" data-status="${esc(b.status)}">${b.html}</div>`;
+ return `<div data-k="${encodeURIComponent(JSON.stringify([b.presentation_key||[b.session_id,b.message_id],b.block_id]))}" data-gu-block="${encodeURIComponent(JSON.stringify([b.presentation_key||[b.session_id,b.message_id],b.block_id]))}" data-status="${esc(b.status)}">${b.html}</div>`;
 }
 export function getRenderer(ctx) { return instances.get(ctx.root); }
+export function restoreNativeHistory(store,history) {
+ for(const m of history.messages||[]) {
+  const sid=m.session_id||history.session_id,mid=m.message_id??m.stream_message_id;
+  if(m.role!=='assistant'||typeof m.content!=='string'||mid==null)continue;
+  store.restore({session_id:sid,message_id:m.message_id??null,stream_message_id:m.stream_message_id,
+   origin_session_id:history.origin_session_id||m.origin_session_id||sid,run_id:m.run_id||null,
+   native_identity:m.native_identity,presentation_key:m.presentation_key||m.local_key,
+   content:m.content,blocks:[],final_received:true,terminal:null,failure:null},{provenance:'native-history'});
+ }
+}
 export default {
  id:'gu_renderer',
  mount(ctx) {
@@ -17,17 +27,18 @@ export default {
   }});
   instances.set(ctx.root,store);
   store.persistControl=payload=>persistControl(payload,ctx);
-  function project(record) {
+  let projecting=false;
+  function project(record,redraw=true) {
     const threads=ctx.prototype.get('THREADS');
     // U01 owns message insertion and session/view mapping; never create a parallel chat store.
     const messages=Object.values(threads).flat();
-    const m=messages.find(m=>(m.message_id||m.id)===record.message_id && m.session_id===record.session_id);
+    const m=messages.find(m=>m.session_id===record.session_id && ((record.message_id!=null&&m.message_id!=null&&String(m.message_id)===record.message_id) || (record.stream_message_id!=null&&m.stream_message_id===record.stream_message_id) || m.local_key===record.presentation_key || m.presentation_key===record.presentation_key));
     if(!m) return;
     m.text=record.text; m.ui={...(m.ui||{}),record,blocks:record.blocks,src:record.blocks.map(b=>b.raw_markup).join('\n'),
       S:record.blocks[0]?.state||{__cl:{}},done:record.blocks.length>0&&record.blocks.every(b=>b.actions_enabled),
       diag:record.blocks.flatMap(b=>b.diagnostics),acts:record.blocks[0]?.actions||{}};
     const current=threads[ctx.prototype.get('view')]||[];
-    if(current.includes(m)) ctx.prototype.call('renderThread');
+    if(redraw&&current.includes(m)&&!projecting) {projecting=true;try{ctx.prototype.call('renderThread')}finally{projecting=false}}
   }
   originals.guHTML=ctx.prototype.get('guHTML');
   ctx.prototype.set('guHTML',m=>m.ui?.blocks?m.ui.blocks.map(blockHTML).join(''):originals.guHTML(m));
@@ -52,17 +63,11 @@ export default {
     }});
     try{return originals.renderThread(...args)}finally{if(ownDescriptor)Object.defineProperty(thread,'innerHTML',ownDescriptor);else delete thread.innerHTML}
   });
-  const off=[ctx.on('chat:event',e=>store.consume(e)),ctx.on('chat:history',history=>{
+  const off=[ctx.on('chat:event',e=>store.consume(e)),ctx.on('chat:identity',p=>store.bindIdentity(p)),ctx.on('chat:projection',()=>{for(const r of store.all())project(r,false)}),ctx.on('chat:history',history=>{
     // Historical native text proves no run outcome. Restore trusted persisted blocks separately.
-    for(const m of history.messages||[]) {
-      const sid=m.session_id||history.session_id, mid=m.message_id||m.id;
-      if(m.ui_record) store.restore(m.ui_record);
-      else if(m.role==='assistant'&&typeof m.content==='string'&&mid) {
-        store.restore({session_id:sid,message_id:mid,run_id:m.run_id||null,content:m.content,blocks:[],final_received:true,terminal:null,failure:null});
-      }
-    }
+    restoreNativeHistory(store,history);
     if(history.session_id) void ctx.http('/api/features/gu_renderer/blocks?session_id='+encodeURIComponent(history.session_id))
-      .then(({records})=>{for(const record of records||[])store.restore(record)})
+      .then(({records})=>{for(const record of records||[])store.restore(record,{provenance:'core'})})
       .catch(error=>ctx.ui.toast('UI 历史恢复失败：'+error.message));
   }),ctx.on('genui:restore',record=>store.restore(record)),ctx.on('shell:view',()=>{for(const r of store.all())project(r)})];
   // U01 mounts first and may have loaded history before this subscriber existed.
@@ -70,16 +75,11 @@ export default {
   const sessions=new Set();
   for(const m of initial) {
     if(!m.session_id||!(m.role==='assistant'||m.who==='mimi'))continue;
-    if(m.ui?.record) store.restore(m.ui.record);
-    else {
-      const content=m.content??m.text;
-      if(typeof content==='string')store.restore({session_id:m.session_id,message_id:m.message_id||m.id,run_id:m.run_id||null,
-        content,blocks:[],final_received:true,terminal:null,failure:null});
-    }
+    restoreNativeHistory(store,{session_id:m.session_id,messages:[{...m,role:'assistant',content:m.content??m.text}]});
     sessions.add(m.session_id);
   }
   for(const sid of sessions) void ctx.http('/api/features/gu_renderer/blocks?session_id='+encodeURIComponent(sid))
-    .then(({records})=>{for(const record of records||[])store.restore(record)})
+    .then(({records})=>{for(const record of records||[])store.restore(record,{provenance:'core'})})
     .catch(error=>ctx.ui.toast('UI 历史恢复失败：'+error.message));
   // U14 consumes this exact store and its revision-bound actions; no second catalog/state copy.
   ctx.emit('genui:ready',{store});
@@ -96,13 +96,14 @@ export default {
 };
 export async function persistControl(payload,ctx) {
  const store=instances.get(ctx.root),d=payload.dataset||payload.element?.dataset||{};
- const b=store.snapshot(d.sessionId,d.messageId)?.blocks.find(b=>same(b,d));
+ const b=store?.snapshot(d.sessionId,d.messageId)?.blocks.find(b=>same(b,d));
  if(!b)throw new Error('UI block not found');
+ if(b.native_identity!=='verified'||!b.actions_enabled||!b.message_id)throw new Error('Canonical native identity and complete UI block required');
  const value=d.act==='gu-tick'?Number(d.i):payload.value??d.v;
  // State is persisted by Core first; local success is never invented on a failed adapter call.
  const saved=await ctx.http('/api/features/gu_renderer/state',{method:'PUT',body:{session_id:b.session_id,message_id:b.message_id,block_id:b.block_id,
    name:d.name,value,expected_version:Number(d.stateRevision)}});
  if(!saved.record)throw new Error('Core returned no UI state record');
- store.restore(saved.record);
+ store.restore(saved.record,{provenance:'core'});
  return saved;
 }

@@ -7,8 +7,11 @@ try {
  if(req.operation==='catalog') console.log(JSON.stringify({catalog_version:CATALOG_VERSION,tags:GU_CAT}));
  else {
   const store=createBlockStore();
-  if(req.record) store.restore(req.record);
-  if(req.operation==='event') store.consume(req.event);
+  if(req.record) store.restore(req.record,{provenance:'core'});
+  if(req.operation==='event') {
+   if(req.event.name==='chat:identity')store.bindIdentity(req.event.payload);
+   else store.consume(req.event);
+  }
   if(req.operation==='control') {
    const p=req.control;
    store.setControl(req.record.session_id,req.record.message_id,p.block_id,p.name,p.value,p.expected_version);

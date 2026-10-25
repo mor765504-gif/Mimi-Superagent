@@ -5,7 +5,7 @@ import { GU_CAT, CATALOG_VERSION } from '../../../web/shared/genui/catalog.js';
 
 const content = '前文\n```mimi-ui\n<Card title="计划"><Slider name="h" value="2"/><Text>{ceil(9/h)}</Text><Actions><Button turn="每天 {h} 小时">确定</Button></Actions></Card>\n```\n后文';
 function event(store, name, payload, seq) {
-  return store.consume({name, payload:{session_id:'s1', message_id:'m1', run_id:'r1', seq, ...payload}});
+  return store.consume({name, payload:{session_id:'s1', message_id:'m1', native_message_id:'m1', native_identity:'verified', run_id:'r1', seq, ...payload}});
 }
 function complete(chunks) {
   const store=createBlockStore(); let seq=0;
@@ -49,7 +49,7 @@ test('duplicate deltas are ignored and another session cannot take ownership',()
 });
 test('raw markup and control revision survive history replay through the same renderer',()=>{
  const store=complete([content]); store.setControl('s1','m1','ui_0','h',3,0);
- const saved=store.snapshot('s1','m1'); const refreshed=createBlockStore(); refreshed.restore(saved);
+ const saved=store.snapshot('s1','m1'); const refreshed=createBlockStore(); refreshed.restore(saved,{provenance:'core'});
  assert.deepEqual(refreshed.snapshot('s1','m1'),saved);
  assert.equal(saved.blocks[0].state_revision,1);
  assert.equal(Object.values(saved.blocks[0].actions)[0].turn,'每天 3 小时');
@@ -77,7 +77,7 @@ test('App completeness, hidden expressions, unsafe names and catalog drift keep 
   const store=createBlockStore();event(store,'assistant.completed',{content:'```mimi-ui\n'+raw+'\n```'},1);event(store,'run.completed',{},2);
   const b=store.snapshot('s1','m1').blocks[0];assert.equal(b.actions_enabled,false,raw);assert.ok(b.diagnostics.length);
  }
- const record=complete([content]).snapshot('s1','m1');record.blocks[0].catalog_version='older-catalog';const store=createBlockStore();store.restore(record);
+ const record=complete([content]).snapshot('s1','m1');record.blocks[0].catalog_version='older-catalog';const store=createBlockStore();store.restore(record,{provenance:'core'});
  assert.equal(store.snapshot('s1','m1').blocks[0].actions_enabled,false);assert.match(store.snapshot('s1','m1').blocks[0].diagnostics.join(''),/版本/);
 });
 test('terminal errors without message_id bind to their native run',()=>{
