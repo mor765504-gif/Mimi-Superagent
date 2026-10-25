@@ -1,0 +1,142 @@
+{
+  "status": "FAIL",
+  "checks": [
+    {
+      "name": "real current owners mount without fixture mode or failures",
+      "status": "PASS"
+    },
+    {
+      "name": "formal mode controls survive initial owner render",
+      "status": "PASS"
+    },
+    {
+      "name": "formal registry diagnostics and unknowns retained",
+      "status": "PASS"
+    },
+    {
+      "name": "normal mode click renders U16 controls and fixture observation provenance",
+      "status": "PASS"
+    },
+    {
+      "name": "actual native graph mounted with all four seats",
+      "status": "PASS"
+    },
+    {
+      "name": "native actual graph zoom responds to normal UI click",
+      "status": "PASS"
+    },
+    {
+      "name": "U16 create-seat decision persists to real file; caller permissions unchanged",
+      "status": "PASS"
+    }
+  ],
+  "responses": [
+    {
+      "url": "http://127.0.0.1:18450/api/features/org_formal/registry",
+      "status": 200
+    },
+    {
+      "url": "http://127.0.0.1:18450/api/features/org_actual/snapshot",
+      "status": 200
+    },
+    {
+      "url": "http://127.0.0.1:18450/api/features/org_formal/registry",
+      "status": 200
+    },
+    {
+      "url": "http://127.0.0.1:18450/api/features/org_actual/snapshot",
+      "status": 200
+    },
+    {
+      "url": "http://127.0.0.1:18450/api/features/org_actual/decisions",
+      "status": 200
+    }
+  ],
+  "exceptions": [],
+  "error": "AssertionError [ERR_ASSERTION]: accepted U16 mutation automatically refreshes visible U15 formal list\n\nfalse !== true\n\n    at check (file:///Users/run176504/Documents/Codex/ui26/U15/tests/features/org_formal/u16-browser.mjs:41:47)\n    at async file:///Users/run176504/Documents/Codex/ui26/U15/tests/features/org_formal/u16-browser.mjs:77:3",
+  "dom": {
+    "mode": "formal",
+    "view": "list",
+    "seats": [
+      {
+        "id": "run",
+        "name": "测试操作者",
+        "parent": null,
+        "layer": "apex",
+        "status": "active",
+        "seat_id": "run",
+        "runtime_availability": "unknown",
+        "temp_count": null
+      },
+      {
+        "id": "mimi",
+        "name": "秘秘",
+        "parent": "run",
+        "layer": "middle",
+        "status": "active",
+        "purpose": "保留原有形象与交互",
+        "seat_id": "mimi",
+        "runtime_availability": "unknown",
+        "temp_count": null
+      },
+      {
+        "id": "c0",
+        "name": "总控",
+        "parent": "run",
+        "layer": "middle",
+        "status": "active",
+        "seat_id": "c0",
+        "runtime_availability": "unknown",
+        "temp_count": null
+      },
+      {
+        "id": "sec",
+        "name": "网安",
+        "parent": "run",
+        "layer": "support",
+        "status": "active",
+        "called_via": [
+          "mimi"
+        ],
+        "seat_id": "sec",
+        "runtime_availability": "unknown",
+        "temp_count": null,
+        "via": [
+          "mimi"
+        ]
+      }
+    ],
+    "html": "<div class=\"org-tabs\"><button data-act=\"orgmode\" data-id=\"formal\" aria-pressed=\"true\">正式组织</button><button data-act=\"orgmode\" data-id=\"actual\" aria-pressed=\"false\">实际协作</button></div><div class=\"org\"><div class=\"seg oseg2\" role=\"tablist\"><button role=\"tab\" data-act=\"orgview\" data-id=\"graph\" aria-selected=\"false\">图谱</button><button role=\"tab\" data-act=\"orgview\" data-id=\"list\" aria-selected=\"true\">列表</button></div><p class=\"ro\" style=\"overflow-wrap:anywhere\" data-org-source=\"\">正式 registry · isolated-test-registry · sha256:2deb837b60efe6f4ad2a11d4c682a404040662020bee1fc88b692f9f4005f894 · 2026-10-25T23:49:47.947629+00:00</p><button data-act=\"org-refresh\">刷新登记表</button><div class=\"ocols\"><div class=\"ocol\"><button class=\"orow \" data-act=\"oseat\" data-id=\"run\"><span class=\"om\"><svg viewBox=\"0 0 36 36\" style=\"width:32px;height:32px\"><circle cx=\"18\" cy=\"18\" r=\"18\" fill=\"var(--mist-2)\"></circle><circle cx=\"18\" cy=\"14.6\" r=\"6.2\" fill=\"var(--ink-3)\" opacity=\".7\"></circle><path d=\"M5.5 37c0-7.6 5.6-12.6 12.5-12.6S30.5 29.4 30.5 37z\" fill=\"var(--ink-3)\" opacity=\".7\"></path></svg></span><span class=\"ot\"><b>测试操作者</b><span class=\"opur\"></span><span class=\"ometa\"><i>run</i><i>启用</i><i>未配置 / 未知</i></span></span><span class=\"ou\">未知</span></button><div class=\"osub\"><div class=\"otree\"><button class=\"orow \" data-act=\"oseat\" data-id=\"mimi\"><span class=\"om\"><svg class=\"av\" style=\"width:38px;height:36px\" viewBox=\"0 0 240 220\" aria-hidden=\"true\"><svg x=\"0\" y=\"0\" width=\"240\" height=\"220\" viewBox=\"5.5 54.5 420 385\" preserveAspectRatio=\"xMidYMid meet\" overflow=\"hidden\"><use href=\"#atlas-img\"></use></svg></svg></span><span class=\"ot\"><b>秘秘</b><span class=\"opur\">保留原有形象与交互</span><span class=\"ometa\"><i>mimi</i><i>启用</i><i>未配置 / 未知</i></span></span><span class=\"ou\">未知</span></button><button class=\"orow \" data-act=\"oseat\" data-id=\"c0\"><span class=\"om\"><svg class=\"conductor\" data-busy=\"false\" width=\"38\" height=\"38\" viewBox=\"0 0 64 64\" role=\"img\" aria-label=\"总控\"><circle class=\"c-ring\" cx=\"32\" cy=\"32\" r=\"21\"></circle><circle class=\"c-core\" cx=\"32\" cy=\"32\" r=\"10.5\"></circle><g class=\"orbit\"><circle class=\"c-sat\" cx=\"32\" cy=\"11\" r=\"3.6\"></circle></g></svg></span><span class=\"ot\"><b>总控</b><span class=\"opur\"></span><span class=\"ometa\"><i>c0</i><i>启用</i><i>未配置 / 未知</i></span></span><span class=\"ou\">未知</span></button><button class=\"orow \" data-act=\"oseat\" data-id=\"sec\"><span class=\"om\"><svg class=\"ico dico\" style=\"width:30px;height:30px\"><use href=\"#d-sec\"></use></svg></span><span class=\"ot\"><b>网安</b><span class=\"opur\"></span><span class=\"ometa\"><i>sec</i><i>启用</i><i>未配置 / 未知</i></span></span><span class=\"ou\">未知</span></button></div></div></div></div><p class=\"ro\">24 项未配置字段；岗位详情显示未知。</p></div>",
+    "panel": "4 个登记岗位。点任一岗位查看配置与权限；此页只读。",
+    "events": [
+      {
+        "name": "org:registry",
+        "version": "sha256:2deb837b60efe6f4ad2a11d4c682a404040662020bee1fc88b692f9f4005f894",
+        "source": {
+          "kind": "registry",
+          "id": "isolated-test-registry",
+          "readable": true
+        }
+      },
+      {
+        "name": "org:controls"
+      },
+      {
+        "name": "org:controls"
+      },
+      {
+        "name": "org:controls"
+      },
+      {
+        "name": "org:controls"
+      },
+      {
+        "name": "org:registry-changed",
+        "version": "sha256:d3962665c770e59acd9eb18771e38f7f794a0f5fdf5748fc7f90ff0f6dbe21c0"
+      },
+      {
+        "name": "org:controls"
+      }
+    ]
+  }
+}

@@ -1,0 +1,175 @@
+{
+  "contract_version": "seats.v1",
+  "source": {
+    "kind": "registry",
+    "id": "isolated-test-registry",
+    "readable": true
+  },
+  "version": "sha256:2deb837b60efe6f4ad2a11d4c682a404040662020bee1fc88b692f9f4005f894",
+  "as_of": "2026-10-25T23:50:44.450952+00:00",
+  "seats": [
+    {
+      "id": "run",
+      "name": "测试操作者",
+      "parent": null,
+      "layer": "apex",
+      "status": "active",
+      "seat_id": "run",
+      "runtime_availability": "unknown"
+    },
+    {
+      "id": "mimi",
+      "name": "秘秘",
+      "parent": "run",
+      "layer": "middle",
+      "status": "active",
+      "purpose": "保留原有形象与交互",
+      "seat_id": "mimi",
+      "runtime_availability": "unknown"
+    },
+    {
+      "id": "c0",
+      "name": "总控",
+      "parent": "run",
+      "layer": "middle",
+      "status": "active",
+      "seat_id": "c0",
+      "runtime_availability": "unknown"
+    },
+    {
+      "id": "sec",
+      "name": "网安",
+      "parent": "run",
+      "layer": "support",
+      "status": "active",
+      "called_via": [
+        "mimi"
+      ],
+      "seat_id": "sec",
+      "runtime_availability": "unknown"
+    }
+  ],
+  "instances": null,
+  "diagnostics": [
+    {
+      "path": "seats[0].entry",
+      "message": "Not configured",
+      "severity": "warning"
+    },
+    {
+      "path": "seats[0].model",
+      "message": "Not configured",
+      "severity": "warning"
+    },
+    {
+      "path": "seats[0].memory",
+      "message": "Not configured",
+      "severity": "warning"
+    },
+    {
+      "path": "seats[0].permissions",
+      "message": "Not configured",
+      "severity": "warning"
+    },
+    {
+      "path": "seats[0].spawn",
+      "message": "Not configured",
+      "severity": "warning"
+    },
+    {
+      "path": "seats[0].budget",
+      "message": "Not configured",
+      "severity": "warning"
+    },
+    {
+      "path": "seats[1].entry",
+      "message": "Not configured",
+      "severity": "warning"
+    },
+    {
+      "path": "seats[1].model",
+      "message": "Not configured",
+      "severity": "warning"
+    },
+    {
+      "path": "seats[1].memory",
+      "message": "Not configured",
+      "severity": "warning"
+    },
+    {
+      "path": "seats[1].permissions",
+      "message": "Not configured",
+      "severity": "warning"
+    },
+    {
+      "path": "seats[1].spawn",
+      "message": "Not configured",
+      "severity": "warning"
+    },
+    {
+      "path": "seats[1].budget",
+      "message": "Not configured",
+      "severity": "warning"
+    },
+    {
+      "path": "seats[2].entry",
+      "message": "Not configured",
+      "severity": "warning"
+    },
+    {
+      "path": "seats[2].model",
+      "message": "Not configured",
+      "severity": "warning"
+    },
+    {
+      "path": "seats[2].memory",
+      "message": "Not configured",
+      "severity": "warning"
+    },
+    {
+      "path": "seats[2].permissions",
+      "message": "Not configured",
+      "severity": "warning"
+    },
+    {
+      "path": "seats[2].spawn",
+      "message": "Not configured",
+      "severity": "warning"
+    },
+    {
+      "path": "seats[2].budget",
+      "message": "Not configured",
+      "severity": "warning"
+    },
+    {
+      "path": "seats[3].entry",
+      "message": "Not configured",
+      "severity": "warning"
+    },
+    {
+      "path": "seats[3].model",
+      "message": "Not configured",
+      "severity": "warning"
+    },
+    {
+      "path": "seats[3].memory",
+      "message": "Not configured",
+      "severity": "warning"
+    },
+    {
+      "path": "seats[3].permissions",
+      "message": "Not configured",
+      "severity": "warning"
+    },
+    {
+      "path": "seats[3].spawn",
+      "message": "Not configured",
+      "severity": "warning"
+    },
+    {
+      "path": "seats[3].budget",
+      "message": "Not configured",
+      "severity": "warning"
+    }
+  ]
+}

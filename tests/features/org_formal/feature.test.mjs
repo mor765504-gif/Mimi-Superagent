@@ -44,3 +44,36 @@ test('overlapping refresh responses cannot restore an obsolete registry',async()
   resolve({...data(),version:'obsolete'});await slow;
   assert.match(h.elements.thread.innerHTML,/newest/);assert.doesNotMatch(h.elements.thread.innerHTML,/obsolete/);
 });
+test('owner redraw announces controls in formal and actual modes, but not other views',async()=>{
+  const h=context(), cleanup=await feature.mount(h.ctx);
+  h.emitted.length=0;
+  feature.actions.orgmode({id:'actual'},h.ctx);
+  assert.ok(h.emitted.some(([name])=>name==='org:controls'));
+  h.emitted.length=0;
+  feature.actions.orgmode({id:'formal'},h.ctx);
+  assert.ok(h.emitted.some(([name])=>name==='org:controls'));
+  h.ports.view='mimi';h.emitted.length=0;
+  await feature.actions['org-refresh']({},h.ctx);
+  assert.ok(!h.emitted.some(([name])=>name==='org:controls'));
+  cleanup();
+});
+test('U16 registry mutation event rereads authority, retains diagnostics and unsubscribes',async()=>{
+  const h=context(), cleanup=await feature.mount(h.ctx);
+  await feature.actions.oseat({id:'stable-b'},h.ctx);
+  h.ctx.http=async()=>{const d=data();d.version='core-writeback';d.seats[1].name='Core 改名';d.seats[1].status='archived';d.diagnostics=[{severity:'warning',path:'seats[1].model',message:'Not configured'}];return d;};
+  assert.equal(typeof h.events.get('org:registry-changed'),'function');
+  h.events.get('org:registry-changed')({registry_version:'untrusted-event-hint'});
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.match(h.elements.thread.innerHTML,/core-writeback/);
+  assert.doesNotMatch(h.elements.thread.innerHTML,/untrusted-event-hint/);
+  assert.match(h.elements.thread.innerHTML,/1 项未配置字段/);
+  assert.equal(h.elements['p-title'].textContent,'Core 改名');
+  assert.match(h.elements['p-body'].innerHTML,/归档/);
+  assert.match(h.elements['p-body'].innerHTML,/未配置 \/ 未知/);
+  h.ctx.http=async()=>{throw Object.assign(Error('unreadable'),{code:'REGISTRY_UNREADABLE'});};
+  h.events.get('org:registry-changed')({});
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(h.ports.SEATS.length,0);
+  assert.match(h.elements.thread.innerHTML,/REGISTRY_UNREADABLE/);
+  cleanup();assert.equal(h.events.size,0);
+});

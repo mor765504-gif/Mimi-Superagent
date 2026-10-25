@@ -1,0 +1,136 @@
+[
+  {
+    "name": "org:controls",
+    "source": "org_formal"
+  },
+  {
+    "name": "org:registry",
+    "version": "sha256:2deb837b60efe6f4ad2a11d4c682a404040662020bee1fc88b692f9f4005f894",
+    "source": {
+      "kind": "registry",
+      "id": "isolated-test-registry",
+      "readable": true
+    }
+  },
+  {
+    "name": "org:controls",
+    "source": "org_formal"
+  },
+  {
+    "name": "org:controls",
+    "source": "org_formal"
+  },
+  {
+    "name": "org:controls"
+  },
+  {
+    "name": "org:controls",
+    "source": "org_formal"
+  },
+  {
+    "name": "org:controls",
+    "source": "org_formal"
+  },
+  {
+    "name": "org:controls"
+  },
+  {
+    "name": "org:controls",
+    "source": "org_formal"
+  },
+  {
+    "name": "org:controls"
+  },
+  {
+    "name": "org:controls",
+    "source": "org_formal"
+  },
+  {
+    "name": "org:controls"
+  },
+  {
+    "name": "org:registry-changed",
+    "version": "sha256:d3962665c770e59acd9eb18771e38f7f794a0f5fdf5748fc7f90ff0f6dbe21c0"
+  },
+  {
+    "name": "org:registry",
+    "version": "sha256:d3962665c770e59acd9eb18771e38f7f794a0f5fdf5748fc7f90ff0f6dbe21c0",
+    "source": {
+      "kind": "registry",
+      "id": "isolated-test-registry",
+      "readable": true
+    }
+  },
+  {
+    "name": "org:controls",
+    "source": "org_formal"
+  },
+  {
+    "name": "org:controls",
+    "source": "org_formal"
+  },
+  {
+    "name": "org:controls",
+    "source": "org_formal"
+  },
+  {
+    "name": "org:controls"
+  },
+  {
+    "name": "org:controls",
+    "source": "org_formal"
+  },
+  {
+    "name": "org:controls",
+    "source": "org_formal"
+  },
+  {
+    "name": "org:controls"
+  },
+  {
+    "name": "org:controls",
+    "source": "org_formal"
+  },
+  {
+    "name": "org:controls",
+    "source": "org_formal"
+  },
+  {
+    "name": "org:controls"
+  },
+  {
+    "name": "org:controls",
+    "source": "org_formal"
+  },
+  {
+    "name": "org:controls"
+  },
+  {
+    "name": "org:registry-changed",
+    "version": "sha256:2deb837b60efe6f4ad2a11d4c682a404040662020bee1fc88b692f9f4005f894"
+  },
+  {
+    "name": "org:registry",
+    "version": "sha256:2deb837b60efe6f4ad2a11d4c682a404040662020bee1fc88b692f9f4005f894",
+    "source": {
+      "kind": "registry",
+      "id": "isolated-test-registry",
+      "readable": true
+    }
+  },
+  {
+    "name": "org:controls",
+    "source": "org_formal"
+  },
+  {
+    "name": "org:controls",
+    "source": "org_formal"
+  },
+  {
+    "name": "org:controls",
+    "source": "org_formal"
+  },
+  {
+    "name": "org:controls"
+  }
+]

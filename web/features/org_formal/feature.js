@@ -65,11 +65,13 @@ function orgHTML(ctx) {
     (s.data?.diagnostics.length ? `<p class="ro">${s.data.diagnostics.length} 项未配置字段；岗位详情显示未知。</p>` : '') + '</div>';
 }
 function render(ctx) {
-  if (ctx.prototype.get('view') !== 'org' || !isFormal(ctx)) return;
+  if (ctx.prototype.get('view') !== 'org') return;
+  if (!isFormal(ctx)) { ctx.emit('org:controls', {source:'org_formal'}); return; }
   const thread=ctx.slots.thread || ctx.root.querySelector('#thread');
   if (thread) { thread.innerHTML=orgHTML(ctx); if (state(ctx).data?.seats.length && ctx.prototype.get('orgView')==='graph') ctx.prototype.call('graphMount'); }
   syncHeader(ctx);
   renderPanel(ctx);
+  ctx.emit('org:controls', {source:'org_formal'});
 }
 function renderPanel(ctx, element) {
   if (ctx.prototype.get('view') !== 'org' || !isFormal(ctx)) return;
@@ -158,7 +160,7 @@ export default {
       });
       if(graph)graph.ondblclick=event=>{const id=event.target.closest('.gn2')?.dataset.id;if(id)void openSeat({id},ctx).catch(error=>ctx.ui.toast(error.message));};
     });
-    const off=[ctx.on('shell:render-thread',({view})=>{if(view==='org')render(ctx);}),
+    const off=[ctx.on('org:registry-changed',()=>{void refresh(ctx);}),ctx.on('shell:render-thread',({view})=>{if(view==='org')render(ctx);}),
       ctx.on('shell:render-panel',({view,element})=>{if(view==='org')renderPanel(ctx,element);}),
       ctx.on('shell:view',({id})=>{if(id==='org')void refresh(ctx);})];
     await refresh(ctx);
