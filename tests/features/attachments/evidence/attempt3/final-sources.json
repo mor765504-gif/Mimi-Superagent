@@ -1,0 +1,80 @@
+{
+  "recorded_at": "2026-10-25T20:07:30.720152+00:00",
+  "provided_baselines": {
+    "lab": "0f45e9418bedc8fc9239d32594c099c40fae836c",
+    "backend": "ce9e0fa30a0c359238a5af4ba78f3248f3677e21"
+  },
+  "baseline_verification": "Operator-supplied; no Git used. Candidate is scoped uncommitted delta identified below.",
+  "source_sha256": {
+    "web/features/attachments/feature.js": "d971a9c11fdf02d73c24ba22b541e064b120079fa8cb88082211aec5d4a2381b",
+    "web/shared/materials/links.js": "03589da05d8e2bf2ed52c6f4407c30cf965185c21c2fbb202708d778bd7b84f5",
+    "web/features/attachments/README.md": "3f72375d50bdda01c1d235e44f319f679908d37dcb1bcab0a93d9036a9a93233",
+    ".local/backend/adapters/multimodal/ui26_materials.py": "e8289f455e5be456720846149f5172b80083a50cec0ec3071389ff048ce79d19",
+    ".local/backend/core/tests/test_ui26_attachments.py": "846a99936c93a5d42d726d7a360bec2aa688f68652bc22e3ef0260e37ecc4f28",
+    "server/features/attachments/feature.py": "0ee35614ab59726db14ea92e2b01b4bd38752716d59a581a5fc43100e7664e4e",
+    "server/shared/materials.py": "5fbaccef7e48d68f1d58d6d731f17536ba68f381056d15542916c26aae45e8af",
+    "web/shared/materials/client.js": "76b050fb50ff5aae347bdf5350283e7e228de3884cc5b9b0ad53f6eb250314b7",
+    "../I0/web/shell/runtime.js": "ebafc1548138be5c7f2a86b623e59b5dce80edc80fdaaad606abe4bd94d20760",
+    "../I0/web/shell/prototype.js": "f0e7cdf08e3155b377e5c9043ee702b0068a935ab19ba71c4009e3ddcf9cdcf7",
+    "../I0/web/shared/http.js": "d651386ddc7b8324fcda10c3d1ed1ebf68de7c4e5f32cdcf9c964798dd72bcc2",
+    "../I0/server/app.py": "38d774c8fbdc80fff2ea25e6ca05faf19c87caeb740c4cfdfa4f0bf50aeb7573",
+    ".local/backend/adapters/share_intake/service.py": "51f82f46a63248abc26ab2922a167fd7cf19b5ae067db45a375d5a7e86b4644a",
+    ".local/backend/adapters/share_intake/cache.py": "06786862f519134c2e7d9a58eb2492fd318a878aff76731bdd59963da395a63d",
+    ".local/backend/adapters/tests/test_share_intake_apply.py": "3b66d2ca4946eb662990f1557f0ca524152d3ad58581fecd168a943a5abfa8ba",
+    ".local/backend/core/assisthub_core/ui26_schema_attachments.sql": "995b98572f6ad694b140ab413d71cd5bc69d0160b147ff7ec8628ca70ea10996",
+    "tests/features/attachments/controller.test.mjs": "54ec78b1a1a30ece2b495217125a3815674a5f9cab119576f6f00837a8213bfd",
+    "tests/features/attachments/browser-check.mjs": "f4e17c6408dc5ddc085a007549f95a80dabe9b3024c24a4348488ebdf6505f84",
+    "tests/features/attachments/isolated_host.py": "118d8311108f51d69aa8c2198fc6fbea88bd1fe39d45b6a4c282926d7fdee7d9",
+    "tests/features/attachments/link-session.test.mjs": "075be2deedb4ccb8459712b79106b47d267d84a9e4dc59bf7466c2e0ab571dd9",
+    "tests/features/attachments/browser-links-check.mjs": "d1bc634b8ec961bfe9a40b541298a598f8f7a8b328d489081cafc00dc17dab1d",
+    "tests/features/attachments/isolated_links_host.py": "4cd00c40c35a6b19be24c78b0c3970b3efcec8819ede12c63c3b5a250a29cc26",
+    "tests/features/attachments/run_attempt3.py": "ed3efeed7d6e8342f547fab5470086050bcba6d68b6647529920c85ec969423b",
+    "tests/features/attachments/U09-a3.md": "0401ab5d23f5d700184ad3d0d8863f8f3aa2e6d9766b6bc57f6d5465e6dc91f9"
+  },
+  "preexisting_evidence_unchanged": {
+    "tests/features/attachments/evidence/initial.txt": true,
+    "tests/features/attachments/evidence/lab-tests.txt": true,
+    "tests/features/attachments/evidence/browser-shell.png": true,
+    "tests/features/attachments/evidence/commands.json": true,
+    "tests/features/attachments/evidence/harness-notes.txt": true,
+    "tests/features/attachments/evidence/media-readback-before-fix.txt": true,
+    "tests/features/attachments/evidence/browser-controller.txt": true,
+    "tests/features/attachments/evidence/audio-fixture.txt": true,
+    "tests/features/attachments/evidence/backend-tests.txt": true,
+    "tests/features/attachments/evidence/attempt2/browser-http.txt": true,
+    "tests/features/attachments/evidence/attempt2/browser-errors.png": true,
+    "tests/features/attachments/evidence/attempt2/http-mount.txt": true,
+    "tests/features/attachments/evidence/attempt2/controller-after.txt": true,
+    "tests/features/attachments/evidence/attempt2/browser-first-report.json": true,
+    "tests/features/attachments/evidence/attempt2/mount-final.txt": true,
+    "tests/features/attachments/evidence/attempt2/browser-before-preview-fix.json": true,
+    "tests/features/attachments/evidence/attempt2/browser-command.txt": true,
+    "tests/features/attachments/evidence/attempt2/mount-before.txt": true,
+    "tests/features/attachments/evidence/attempt2/commands.json": true,
+    "tests/features/attachments/evidence/attempt2/browser-preview.png": true,
+    "tests/features/attachments/evidence/attempt2/browser-command-preview-fix.txt": true,
+    "tests/features/attachments/evidence/attempt2/browser-command-final.txt": true,
+    "tests/features/attachments/evidence/attempt2/browser-preview-before-fix.png": true,
+    "tests/features/attachments/evidence/attempt2/browser-report.json": true,
+    "tests/features/attachments/evidence/attempt2/browser-cancelled.png": true
+  },
+  "preserved_sources": {
+    "tests/features/attachments/controller.test.mjs": "54ec78b1a1a30ece2b495217125a3815674a5f9cab119576f6f00837a8213bfd",
+    "tests/features/attachments/browser-check.mjs": "f4e17c6408dc5ddc085a007549f95a80dabe9b3024c24a4348488ebdf6505f84",
+    "tests/features/attachments/isolated_host.py": "118d8311108f51d69aa8c2198fc6fbea88bd1fe39d45b6a4c282926d7fdee7d9",
+    "../I0/web/shell/runtime.js": "ebafc1548138be5c7f2a86b623e59b5dce80edc80fdaaad606abe4bd94d20760"
+  },
+  "schema_matches_attempt2": true,
+  "served": {
+    "/web/shell/runtime.js": "ebafc1548138be5c7f2a86b623e59b5dce80edc80fdaaad606abe4bd94d20760",
+    "/web/features/attachments/feature.js": "d971a9c11fdf02d73c24ba22b541e064b120079fa8cb88082211aec5d4a2381b",
+    "/web/shared/materials/links.js": "03589da05d8e2bf2ed52c6f4407c30cf965185c21c2fbb202708d778bd7b84f5"
+  },
+  "ports_connect_ex_after_teardown": {
+    "18390": 61,
+    "18391": 61,
+    "18399": 61
+  },
+  "STOP_REQUESTED": false,
+  "scope": "Targeted local repair only; independent Luna recheck, shared/live integration and final acceptance NOT_RUN."
+}
